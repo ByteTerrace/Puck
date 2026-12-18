@@ -6,7 +6,7 @@ using Puck.Formats;
 namespace Puck.Laws;
 
 public static partial class ServeLaws {
-    [GeneratedRegex(@"^slice\.puck: rebuilt shape in [0-9.]+ ms, [0-9.]+ ms from the save \(wake [0-9.]+, read [0-9.]+, parse [0-9.]+, check [0-9.]+, lower [0-9.]+, x86-64 [0-9.]+, image [0-9.]+, compose [0-9.]+, write [0-9.]+\)$")]
+    [GeneratedRegex(@"^slice\.puck: rebuilt shape in [0-9.]+ ms, [0-9.]+ ms from the save \(wake [0-9.]+, read [0-9.]+, parse [0-9.]+, check [0-9.]+, lower [0-9.]+, x86-64 [0-9.]+, spir-v [0-9.]+, image [0-9.]+, compose [0-9.]+, write [0-9.]+\)$")]
     private static partial Regex Rebuilt();
 
     /// <summary>
@@ -32,7 +32,7 @@ public static partial class ServeLaws {
             var (file, output) = (Path.Combine(dir, "slice.puck"), Path.Combine(dir, "out"));
             var text = FrontLaws.Fixture("slice");
             File.WriteAllText(file, text);
-            var serve = new Thread(() => new Serve([file], output, null, log.Add).Run(stop.Token));
+            var serve = new Thread(() => new Serve([file], output, log.Add).Run(stop.Token));
             serve.Start();
             Next(l => l.StartsWith("watching", StringComparison.Ordinal), "the start");
             var plans = new HashSet<string>();

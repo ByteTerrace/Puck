@@ -6,7 +6,7 @@ using Puck.Pir;
 namespace Puck.Compiler.X64;
 
 /// <summary>A function in the text: where it lies, its unwind data, and the most stack a call of it takes.</summary>
-public sealed record PlacedFunction(string Name, int Offset, int Size, byte[]? Unwind, ulong Stack);
+public sealed record PlacedFunction(string Name, int Offset, int Size, byte[]? Unwind, ulong Stack, IReadOnlyList<int> Epilogues);
 
 /// <summary>
 /// A set of functions as machine code: 16-aligned in one text, with the read-only tables beside it. References to other
@@ -84,7 +84,7 @@ public static class Linker {
             var code = made[name];
             offsets.Add(name, text.Count);
             fixups.AddRange(code.Fixups.Select(x => new Fixup(x.At + text.Count, x.Next + text.Count, x.Target)));
-            placed.Add(new PlacedFunction(name, text.Count, code.Code.Length, code.Unwind, StackOf(name)));
+            placed.Add(new PlacedFunction(name, text.Count, code.Code.Length, code.Unwind, StackOf(name), code.Epilogues));
             text.AddRange(code.Code);
         }
         // Calls inside the text are final: both ends move together.
@@ -194,6 +194,8 @@ public static class Linker {
         }).ToList();
         return new ExecutableImage(platform, code.Text, code.Tables, new byte[64 * code.Cells.Count],
             [.. code.Imports.Select(e => new ExecutableImport(e.Library, e.Symbol, e.Version))], fixups, (uint)code.Function("start").Offset,
-            [.. code.Functions.Where(f => f.Unwind is not null).Select(f => new UnwindEntry((uint)f.Offset, (uint)(f.Offset + f.Size), f.Unwind))]);
+            [.. code.Functions.Where(f => f.Unwind is not null).Select(f => new UnwindEntry((uint)f.Offset, (uint)(f.Offset + f.Size), f.Unwind))],
+            Symbols: [.. code.Functions.Select(f => new ExecutableSymbol(f.Name.Replace(' ', ':'), (uint)f.Offset, (uint)f.Size,
+                f.Name == "start" ? FrameKind.Entry : f.Unwind is null ? FrameKind.Leaf : FrameKind.Rbp, f.Name == "start" || f.Unwind is null ? null : [.. f.Epilogues.Select(e => (uint)e)]))]);
     }
 }

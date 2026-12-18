@@ -3,7 +3,10 @@ using Puck.Pir;
 namespace Puck.Compiler.X64;
 
 /// <summary>A function's bytes: what is left to patch, its Windows unwind data (null for a leaf without a frame), and its frame.</summary>
-public sealed record FunctionCode(string Name, byte[] Code, List<Fixup> Fixups, byte[]? Unwind, int FrameBytes, IReadOnlyList<string> Callees);
+public sealed record FunctionCode(string Name, byte[] Code, List<Fixup> Fixups, byte[]? Unwind, int FrameBytes, IReadOnlyList<string> Callees) {
+    /// <summary>Where each <c>ret</c> after the frame is taken down lies: what an unwinder needs past the prologue.</summary>
+    public IReadOnlyList<int> Epilogues { get; init; } = [];
+}
 
 /// <summary>
 /// A frame's prologue and its UNWIND_INFO, made together so they cannot disagree (Microsoft's x64 exception handling,
@@ -169,6 +172,7 @@ public sealed class Emitter {
     readonly int frame;
     readonly bool framed;
     readonly Frame prologue;
+    readonly List<int> epilogues = [];
 
     Emitter(MachineFunction f, bool needsFrame) {
         this.f = f;
@@ -208,7 +212,7 @@ public sealed class Emitter {
             c();
         }
         var (code, fixups, place) = a.Finish();
-        return new FunctionCode(f.Name, code, fixups, framed ? prologue.Unwind(place) : null, framed ? 16 + 8 * homes.Saved.Length + frame : 8, callees);
+        return new FunctionCode(f.Name, code, fixups, framed ? prologue.Unwind(place) : null, framed ? 16 + 8 * homes.Saved.Length + frame : 8, callees) { Epilogues = [.. epilogues.Select(place)] };
     }
 
     void Epilogue() {
@@ -220,6 +224,7 @@ public sealed class Emitter {
                 a.Pop(r);
             }
             a.Pop(Gpr.Rbp);
+            epilogues.Add(a.Position);
         }
         a.Return();
     }

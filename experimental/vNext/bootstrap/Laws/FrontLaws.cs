@@ -192,7 +192,7 @@ public static partial class FrontLaws {
     public static void EveryCode() {
         var compiler = Path.Combine(Paths.Root, "bootstrap", "Compiler");
         var given = new[] { "Front", "Products" }.SelectMany(d => Directory.GetFiles(Path.Combine(compiler, d), "*.cs")).SelectMany(f => DiagnosticCode().Matches(File.ReadAllText(f))).Select(m => m.Groups[1].Value).Distinct().Order(StringComparer.Ordinal).ToList();
-        var shown = Planted.Select(p => p.Code).Concat(["F004", "F005"]).ToHashSet();  // products/migrate-unused, products/migrate-two-layouts
+        var shown = Planted.Select(p => p.Code).Concat(["F004", "F005", "W008"]).ToHashSet();  // products/migrate-unused, products/migrate-two-layouts, products/native-module
         var page = File.ReadAllText(Path.Combine(Paths.Spec, "lang.md"));
         Assert.Equal("", string.Join(' ', given.Where(c => !shown.Contains(c))), "codes without a planted error");
         Assert.Equal("", string.Join(' ', shown.Where(c => !given.Contains(c)).Order(StringComparer.Ordinal)), "planted codes nothing gives");

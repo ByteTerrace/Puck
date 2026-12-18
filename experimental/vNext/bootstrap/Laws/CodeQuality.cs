@@ -103,12 +103,12 @@ public static unsafe class CodeQuality {
 
     /// <summary>
     /// Times a loop once it has settled. RyuJIT compiles a method up to four times as it heats (tier 0, on-stack
-    /// replacement, instrumented, optimized), each in the background 100 ms after the last, so the loop is run and left
-    /// alone until its fastest time has stopped falling for three rounds.
+    /// replacement, instrumented, optimized), each in the background 100 ms after the last, so its loop is run and left
+    /// alone for at least eight rounds and until its fastest time has stopped falling for four.
     /// </summary>
-    static (double Median, double Low, double High) Time(Action run) {
+    static (double Median, double Low, double High) Time(Action run, bool jitted) {
         var (best, still) = (double.MaxValue, 0);
-        for (var round = 0; round < 20 && still < 3; round++) {
+        for (var round = 0; jitted && (round < 8 || (still < 4 && round < 30)); round++) {
             var now = Enumerable.Range(0, 8).Min(_ => Once(run));
             still = now < best * 0.95 ? 0 : still + 1;
             best = Math.Min(best, now);
@@ -150,7 +150,7 @@ public static unsafe class CodeQuality {
         var memory = (byte*)NativeMemory.AllocZeroed(256);
         try {
             void Report(string what, Action emitted, Action jitted) {
-                var (e, j) = (Time(emitted), Time(jitted));
+                var (e, j) = (Time(emitted, false), Time(jitted, true));
                 string N(double v) => v.ToString("0.00", CultureInfo.InvariantCulture);
                 Console.WriteLine($"  {what}: emitted {N(e.Median)} ns ({N(e.Low)} to {N(e.High)}), RyuJIT {N(j.Median)} ns ({N(j.Low)} to {N(j.High)}), ratio {N(e.Median / j.Median)}");
             }

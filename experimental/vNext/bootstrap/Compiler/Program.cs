@@ -1,30 +1,28 @@
 using System.Text;
 using System.Text.Json;
+using Puck.Executables;
 
 namespace Puck.Compiler;
 
-/// <summary>The command line: <c>puckc check | build | compose | serve</c>.</summary>
+/// <summary>The command line: <c>puckc check | build | compose | serve | link</c>.</summary>
 public static class Program {
     const string Usage = """
         puckc check <path>... [--fix] [--json]    read and check the sources; --fix applies every diagnostic's fix
         puckc build <path>... [--out <dir>]       compile the modules to images, interfaces and shaders, by hash
         puckc compose <path>... [--out <dir>]     build, then plan each world; a plan already in <dir> is migrated from
         puckc serve <path>... [--out <dir>]       stay, watch the sources, and compose on every save
+        puckc link <path>... --platform <p>       link the module with an entry, and what it imports, into a program for
+                     [--out <file>]               windows or linux
         A path is a .puck file or a directory of them; <dir> is 'out' unless given.
         """;
 
-    /// <summary>
-    /// The SPIR-V back end, P2's <c>Puck.SpirV</c>. Until it is in this build there is none, and a plan whose world has a
-    /// pass carries no frame program rather than a pretended one.
-    /// </summary>
-    static ShaderBackEnd? Shaders => null;
-
     public static int Main(string[] args) {
         var paths = new List<string>();
-        var (output, fix, json) = ("out", false, false);
+        var (output, platform, fix, json) = ("out", "", false, false);
         for (var i = 1; i < args.Length; i++) {
             switch (args[i]) {
                 case "--out" when i + 1 < args.Length: output = args[++i]; break;
+                case "--platform" when args[0] == "link" && i + 1 < args.Length: platform = args[++i]; break;
                 case "--fix" when args[0] == "check": fix = true; break;
                 case "--json" when args[0] == "check": json = true; break;
                 case var option when option.StartsWith("--", StringComparison.Ordinal):
@@ -33,7 +31,7 @@ public static class Program {
                 default: paths.Add(args[i]); break;
             }
         }
-        if (args.Length == 0 || args[0] is not ("check" or "build" or "compose" or "serve") || paths.Count == 0) {
+        if (args.Length == 0 || args[0] is not ("check" or "build" or "compose" or "serve" or "link") || paths.Count == 0 || (args[0] == "link" && platform is not ("windows" or "linux"))) {
             Console.Error.WriteLine(Usage);
             return 2;
         }
@@ -47,7 +45,7 @@ public static class Program {
                 e.Cancel = true;
                 stop.Cancel();
             };
-            new Serve(paths, output, Shaders, Console.WriteLine).Run(stop.Token);
+            new Serve(paths, output, Console.WriteLine).Run(stop.Token);
             return 0;
         }
         var files = Files.Find(paths);
@@ -56,7 +54,10 @@ public static class Program {
         if (args[0] == "check") {
             return Check(sources, root, fix, json);
         }
-        var session = new Session(Shaders);
+        if (args[0] == "link") {
+            return Link(sources, platform == "windows" ? ExecutablePlatform.Windows : ExecutablePlatform.Linux, output == "out" ? null : output);
+        }
+        var session = new Session();
         foreach (var world in Directory.Exists(Path.Combine(output, "w")) ? Directory.GetFiles(Path.Combine(output, "w")) : []) {
             if (Files.Load(output, Path.GetFileName(world)) is { } running) {
                 session.Accept(running);
@@ -68,19 +69,46 @@ public static class Program {
         }
         Files.Write(output, result);
         foreach (var m in result.Modules.Values) {
-            Console.WriteLine($"module {m.Name} image {m.Image} interface {m.Interface.Hash} build {m.BuildKey}");
+            Console.WriteLine($"module {m.Name} {(m.Code is null ? "no image (it imports from the OS, so it links into a program)" : $"image {m.Image}")} interface {m.Interface.Hash} build {m.BuildKey}");
         }
         foreach (var w in result.Worlds) {
             Console.WriteLine($"world {w.World} plan {w.Plan.Hash} sim {w.Plan.SimPlan} cpu {w.Plan.Budget.CpuNeed} of {w.Plan.Budget.CpuDeclared}, tick {w.Plan.Budget.TickOps} operations, stack {w.Plan.Budget.StackBytes}");
             foreach (var d in w.Dropped) {
                 Console.WriteLine($"  a switch drops {d}");
             }
-            if (w.Frame is null && result.Modules.Values.Any(m => m.Pass is not null)) {
-                Console.WriteLine("  no frame program: this build of puckc has no SPIR-V back end");
-            }
         }
         Console.WriteLine($"{result.Stages} ms");
         return 0;
+    }
+
+    static int Link(List<Source> sources, ExecutablePlatform platform, string? output) {
+        var result = new Session().Compile(sources, false);
+        if (!result.Succeeded) {
+            return Report(result.Diagnostics, false);
+        }
+        var programs = result.Modules.Values.Where(m => m.Symbol!.Entry is not null).ToList();
+        if (programs.Count != 1) {
+            Console.Error.WriteLine($"puckc: a program has one entry, and these sources have {programs.Count}{(programs.Count == 0 ? "" : $", in {string.Join(", ", programs.Select(p => p.Name))}")}");
+            return 1;
+        }
+        try {
+            var image = Builder.Executable(programs[0], result.Modules, platform);
+            if (platform == ExecutablePlatform.Windows) {
+                Console.Error.WriteLine("puckc: this build has no PE32+ writer yet, so it links for linux only");
+                return 1;
+            }
+            var bytes = ElfWriter.Write(image);
+            var path = output ?? programs[0].Name;
+            File.WriteAllBytes(path, bytes);
+            if (!OperatingSystem.IsWindows()) {
+                File.SetUnixFileMode(path, File.GetUnixFileMode(path) | UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute);
+            }
+            Console.WriteLine($"program {programs[0].Name} {Formats.Digest.Of(bytes)} {bytes.Length} bytes, {path}");
+            return 0;
+        } catch (Formats.Refusal r) {
+            Console.Error.WriteLine($"puckc: {r.Message}");
+            return 1;
+        }
     }
 
     static int Check(List<Source> sources, string root, bool fix, bool json) {

@@ -56,8 +56,9 @@ public static class Thunks {
             a.Arith(Alu.Add, Gpr.Rsp, bytes);
         }
         a.Pop(Gpr.Rbp);
+        var end = a.Position;
         a.Return();
-        return Finish(Outbound(s).Name, a, frame, 16 + bytes, []);
+        return Finish(Outbound(s).Name, a, frame, 16 + bytes, [], end);
     }
 
     /// <summary>
@@ -116,8 +117,9 @@ public static class Thunks {
             a.Pop(Gpr.Rdi);
         }
         a.Pop(Gpr.Rbp);
+        var end = a.Position;
         a.Return();
-        return Finish(Inbound(function).Name, a, frame, 16 + (win ? 16 : 0) + bytes, [function]);
+        return Finish(Inbound(function).Name, a, frame, 16 + (win ? 16 : 0) + bytes, [function], end);
     }
 
     /// <summary>
@@ -144,8 +146,8 @@ public static class Thunks {
         return Finish("start", a, windows ? frame : null, 48, ["entry"]);
     }
 
-    static FunctionCode Finish(string name, Assembler a, Frame? frame, int bytes, IReadOnlyList<string> callees) {
+    static FunctionCode Finish(string name, Assembler a, Frame? frame, int bytes, IReadOnlyList<string> callees, int? epilogue = null) {
         var (code, fixups, place) = a.Finish();
-        return new FunctionCode(name, code, fixups, frame?.Unwind(place), bytes, callees);
+        return new FunctionCode(name, code, fixups, frame?.Unwind(place), bytes, callees) { Epilogues = epilogue is { } at ? [place(at)] : [] };
     }
 }

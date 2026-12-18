@@ -68,8 +68,8 @@ public static class Files {
 /// The resident compiler (choice 19): it watches the sources, and each save goes through one session to new products and
 /// plans, with every stage's time in the log. A save that does not compile leaves what ran running.
 /// </summary>
-public sealed class Serve(IReadOnlyList<string> paths, string output, ShaderBackEnd? shaders, Action<string> log) {
-    readonly Session session = new(shaders);
+public sealed class Serve(IReadOnlyList<string> paths, string output, Action<string> log) {
+    readonly Session session = new();
     readonly BlockingCollection<long> changes = [];
     readonly Dictionary<string, Source> sources = new(StringComparer.Ordinal);
     string root = "";
@@ -103,7 +103,7 @@ public sealed class Serve(IReadOnlyList<string> paths, string output, ShaderBack
     void Warm(List<string> files) {
         var all = files.Select(f => Files.Read(root, f)).ToList();
         for (var i = 0; i < 30; i++) {
-            new Session(shaders).Compile(all, true);
+            new Session().Compile(all, true);
         }
     }
 

@@ -470,18 +470,12 @@ public static unsafe class ProductLaws {
 
     // ---- the stub's executable image
 
-    /// <summary>
-    /// lang.md's program, linked for this platform through the seam the PE and ELF writers take: sections placed and
-    /// patched as they will, the imports resolved by the OS, and entered at its entry point. Its exit function is ours,
-    /// which returns here instead of ending the process.
-    /// </summary>
-    [Law("products/executable")]
-    public static void Executable() {
-        var (platform, foreign) = OperatingSystem.IsWindows()
-            ? (ExecutablePlatform.Windows, "foreign win64 \"kernel32.dll\" {\n  fn GetCurrentProcessId() -> u32\n}\n")
-            : (ExecutablePlatform.Linux, "foreign sysv \"libc.so.6\" {\n  fn GetCurrentProcessId() -> u32 as \"getpid\" version \"GLIBC_2.2.5\"\n}\n");
+    /// <summary>A program over two modules with a cell, tables and a foreign call, linked for a platform.</summary>
+    static ExecutableImage Linked(ExecutablePlatform platform) {
+        var foreign = platform == ExecutablePlatform.Windows ? "foreign win64 \"kernel32.dll\" {\n  fn GetCurrentProcessId() -> u32\n}\n"
+            : "foreign sysv \"libc.so.6\" {\n  fn GetCurrentProcessId() -> u32 as \"getpid\" version \"GLIBC_2.2.5\"\n}\n";
         var text = "module Main\nimport Sums\ncell seen\n" + foreign + """
-            const weights: [u32; 4] = (1, 10, 100, 1000)
+            const weights: [u32; 4] = (1, 10, 100, 8)
             entry(start: ptr) -> u32 {
               store(u32, address(seen), 5)
               var total = load(u32, address(seen))
@@ -494,15 +488,23 @@ public static unsafe class ProductLaws {
             const bias: [u32; 1] = (1)
             export fn add(a: u32, b: u32) -> u32 { return wrap(a + b + bias[0]) }
             """;
-        var d = new Diagnostics();
-        var tree = Puck.Compiler.Parser.Parse(new Source("main.puck", text), d);
-        var modules = tree.Root.All(SyntaxKind.Module).ToList();
-        var sums = new Session().Compile([new Source("main.puck", text)], false);
-        Assert.True(sums.Succeeded || sums.Diagnostics.Count == 0, string.Join("\n", sums.Diagnostics));
-        var face = sums.Modules["Sums"].Interface;
-        var main = Lowering.Lower(Checker.Check(modules[0], d, new Dictionary<string, ModuleInterface> { ["Sums"] = face }));
-        Assert.True(!d.Any, string.Join("\n", d.All));
-        var image = Builder.Executable([main, sums.Modules["Sums"].Pir!], platform);
+        var c = new Session().Compile([new Source("main.puck", text)], false);
+        Assert.True(c.Succeeded, string.Join("\n", c.Diagnostics));
+        Assert.True(c.Modules["Main"].Code is null && c.Modules["Sums"].Code is not null, "a module that imports from the OS has no image");
+        return Builder.Executable(c.Modules["Main"], c.Modules, platform);
+    }
+
+    const uint ExitCode = 5 + 119 + 4;
+
+    /// <summary>
+    /// The program through the seam the PE and ELF writers take: sections placed and patched as they will, the imports
+    /// resolved by the OS, and entered at its entry point. Its exit function is ours, which returns here instead of ending
+    /// the process.
+    /// </summary>
+    [Law("products/executable")]
+    public static void Executable() {
+        var platform = OperatingSystem.IsWindows() ? ExecutablePlatform.Windows : ExecutablePlatform.Linux;
+        var image = Linked(platform);
         Assert.Equal(platform == ExecutablePlatform.Windows ? "kernel32.dll!GetCurrentProcessId kernel32.dll!ExitProcess" : "libc.so.6!getpid libc.so.6!exit", string.Join(' ', image.Imports.Select(i => $"{i.Library}!{i.Symbol}")), "the imports a writer names");
         Assert.True(image.Fixups.All(f => f.Target != FixupTarget.Text), "calls inside the text are already final");
         if (OperatingSystem.IsWindows()) {
@@ -526,8 +528,66 @@ public static unsafe class ProductLaws {
             *(nint*)(at + imports + (8 * i)) = import.Symbol is "ExitProcess" or "exit" ? Escape.Exit : System.Runtime.InteropServices.NativeLibrary.GetExport(library, import.Symbol);
         }
         Native.Memory.Protect(at, (nuint)readOnly, true);
-        Assert.Equal(5 + 1111 + 4u, Escape.Run(at + (nint)image.EntryOffset), "the exit code the program gave the platform");
+        Assert.Equal(ExitCode, Escape.Run(at + (nint)image.EntryOffset), "the exit code the program gave the platform");
         Native.Memory.Free(at, (nuint)(imports + 4096));
+    }
+
+    /// <summary>The same program as a file P2's writer made, started by the kernel and ld.so.</summary>
+    [Law("products/elf-runs")]
+    public static void ElfRuns() {
+        var bytes = ElfWriter.Write(Linked(ExecutablePlatform.Linux));
+        if (OperatingSystem.IsWindows()) {
+            throw new LawFailure("not run: the program is an ELF64, which starts on x86-64 Linux only");
+        }
+        var path = Path.Combine(Path.GetTempPath(), $"puckc-{Environment.ProcessId}");
+        File.WriteAllBytes(path, bytes);
+        File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+        try {
+            using var p = System.Diagnostics.Process.Start(path);
+            p.WaitForExit();
+            Assert.Equal((int)ExitCode, p.ExitCode, "the program's exit code");
+        } finally {
+            File.Delete(path);
+        }
+    }
+
+    /// <summary>A world cannot instance a module that imports from the OS, directly or through another.</summary>
+    [Law("products/native-module")]
+    public static void NativeModule() {
+        var text = """
+            module Clock
+            foreign win64 "kernel32.dll" { fn GetTickCount64() -> u64 }
+            export fn now() -> u64 { return GetTickCount64() }
+
+            module Face
+            import Clock
+            export fn read() -> u64 { return Clock.now() }
+
+            world Wall {
+              rate 60
+              Face()
+              budget { cpu 64 KiB, gpu 0 }
+            }
+            """;
+        var c = new Session().Compile([new Source("wall.puck", text)], true);
+        Assert.Equal("W008", string.Join(' ', c.Diagnostics.Select(d => d.Code)), $"it is refused: {string.Join("\n", c.Diagnostics)}");
+        Assert.True(new Session().Compile([new Source("wall.puck", Diagnostics.Apply(c.Diagnostics[0].Source, c.Diagnostics))], true).Succeeded, "its fix composes");
+    }
+
+    /// <summary>The slice's shaders, from its source, pass the Khronos validator (spec/frame.md §2).</summary>
+    [Law("products/shaders")]
+    public static void Shaders() {
+        var c = Compiled(new Session(), "slice");
+        var pass = c.Modules["shape"].Pass!;
+        var frame = c.Worlds[0].Frame!;
+        Assert.Equal((pass.Vertex, pass.Fragment), (frame.Passes[0].Vertex, frame.Passes[0].Fragment), "the frame program names the shaders");
+        Assert.Equal(frame.Hash, c.Worlds[0].Plan.FrameProgram, "and the plan the frame program");
+        if (SpirV.SpirvVal.Tool is null) {
+            throw new LawFailure("not run: spirv-val is not on this machine");
+        }
+        foreach (var shader in new[] { pass.Vertex, pass.Fragment }) {
+            SpirV.SpirvVal.Check(Objects(c)(shader));
+        }
     }
 
     /// <summary>

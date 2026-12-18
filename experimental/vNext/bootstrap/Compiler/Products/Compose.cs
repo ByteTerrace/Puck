@@ -69,6 +69,13 @@ public static class Composer {
             new("_world", Seq<string>.Empty, Keep(block), 0, (uint)block.Size, Block.None, Block.None, Block.None, Seq<uint>.Empty, Seq<uint>.Empty),
         };
         var code = new List<CodeEntry>();
+        foreach (var i in world.Instances) {
+            if (Native(modules[i.Module], modules) is { } native) {
+                var node = world.Syntax.All(SyntaxKind.Instance).First(n => Checker.NameOf(n, 0) == i.Key);
+                diagnostics.Add("W008", world.Source, i.Span, $"'{native}' imports from the OS, which only a program does; a world's modules reach it through the node", new Edit(node.Span, ""));
+                return null;
+            }
+        }
         // One mapped binding for each image bound one way: what an image imports comes before it.
         uint Entry(ModuleProduct m) {
             var slots = m.Code!.Imports.Select(i => i.Kind == ImportKind.DataCell ? CodeSlot.DataCell
@@ -131,6 +138,10 @@ public static class Composer {
         return new WorldProduct(world.Name, plan, frame, bytes, layouts) { Dropped = dropped };
     }
 
+    /// <summary>The module, among these and what they import, that has no image because it imports from the OS.</summary>
+    static string? Native(ModuleProduct m, IReadOnlyDictionary<string, ModuleProduct> modules) =>
+        m.Code is null ? m.Name : m.Imports.Select(i => Native(modules[i], modules)).FirstOrDefault(n => n is not null);
+
     /// <summary>
     /// The frame's CPU recording operations (spec/budget.md §2): per pass, begin, bind, push, draw and end, one per
     /// pushed value, and one per barrier.
@@ -141,20 +152,18 @@ public static class Composer {
 
     /// <summary>
     /// One frame program from every instance's pass, in instance order, and the present fields its <c>shown</c> values
-    /// name (spec/plan.md §5). Without shader products there is no frame program, and the plan says so by having none.
+    /// name (spec/plan.md §5). A world without a pass has none.
     /// </summary>
     static (FrameProgram? Frame, Seq<Copy> Present, uint Size) Frame(WorldSymbol world, IReadOnlyDictionary<string, ModuleProduct> modules, List<Block> blocks) {
         var present = new List<Copy>();
         var passes = new List<FramePass>();
         var constants = new ByteWriter();
         var end = 0u;
-        var complete = true;
         for (var b = 1; b < blocks.Count; b++) {
             var m = modules[world.Instances[b - 1].Module];
             if (m.Pass is not { } pass) {
                 continue;
             }
-            complete &= pass.Vertex is not null && pass.Fragment is not null;
             var at = new Dictionary<int, uint>();  // where in the present block each shown field lies
             var sources = new List<PushSource>();
             foreach (var part in pass.Parts) {
@@ -183,10 +192,10 @@ public static class Composer {
                     }
                 }
             }
-            passes.Add(new FramePass(1, FramePass.Swapchain, passes.Count == 0 ? 0u : 1u, pass.Clear, pass.Vertex ?? Digest.Zero, pass.Fragment ?? Digest.Zero, Digest.Zero,
+            passes.Add(new FramePass(1, FramePass.Swapchain, passes.Count == 0 ? 0u : 1u, pass.Clear, pass.Vertex, pass.Fragment, Digest.Zero,
                 pass.Push?.Hash ?? Digest.Zero, (uint)(pass.Push?.Size ?? 0), pass.Vertices, 1, new uint[] { 0, 0, 0 }, sources.ToArray(), Seq<FrameBarrier>.Empty));
         }
-        var frame = passes.Count == 0 || !complete ? null : new FrameProgram(Seq<FrameResource>.Empty, passes.ToArray(), constants.ToArray());
+        var frame = passes.Count == 0 ? null : new FrameProgram(Seq<FrameResource>.Empty, passes.ToArray(), constants.ToArray());
         frame?.Validate(end);
         return (frame, present.ToArray(), end);
     }

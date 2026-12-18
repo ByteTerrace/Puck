@@ -15,7 +15,7 @@ public sealed record Compiled(IReadOnlyList<Diagnostic> Diagnostics, IReadOnlyDi
 /// by build key, so a compile rebuilds the modules whose source or whose imports' interfaces changed and no other, and
 /// the plans that run, which the next ones migrate from.
 /// </summary>
-public sealed class Session(ShaderBackEnd? shaders = null) {
+public sealed class Session {
     readonly Dictionary<Digest, ModuleProduct> built = [];
     readonly Dictionary<(string Path, string Text), (Tree Tree, IReadOnlyList<Diagnostic> Errors)> parsed = [];
     readonly Dictionary<string, WorldProduct> running = new(StringComparer.Ordinal);
@@ -136,7 +136,7 @@ public sealed class Session(ShaderBackEnd? shaders = null) {
             return null;  // checked, and nothing runs to migrate from: there is no old layout to build against
         }
         try {
-            var product = Builder.Build(symbol, full, imports, shaders, stages);
+            var product = Builder.Build(symbol, full, imports, stages);
             built[full] = product;
             if (migrates) {
                 migrated[key] = full;
