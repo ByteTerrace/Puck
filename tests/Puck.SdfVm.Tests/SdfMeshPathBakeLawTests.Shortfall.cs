@@ -51,7 +51,7 @@ public sealed partial class SdfMeshPathBakeLawTests {
         }
         rig.Engine.UploadProgram(program);
         rig.Engine.ForceMeshLimit(bytes: ((ulong)SdfMeshRegion.PlacedBytesOf(mesh: meshes[0])));
-        LandRootCut(rig, run.Dresser.Dress(frame));
+        LandRootCut(rig: rig, frame: run.Dresser.Dress(frame));
         rig.Engine.GpuWork.Pump(rig.Engine);
         bake.ObserveResidency(tables: rig.Engine);
         Assert.True(condition: rig.Engine.MeshStands(mesh: meshes[0]));
@@ -60,15 +60,15 @@ public sealed partial class SdfMeshPathBakeLawTests {
         var baseline = account.ReadAdmission(pool: PhysicalMemory.Host);
 
         account.SetBudget(bytes: ((account.Headroom + baseline.Held) + baseline.Promised));
-        Assert.False(condition: Exchange(bake, rig.Engine, run.Dresser));
-        Assert.Contains("exchange-refusals=1 ", rig.Engine.DescribeLanding());
+        Assert.False(condition: Exchange(bake: bake, tables: rig.Engine, dresser: run.Dresser));
+        Assert.Contains(expectedSubstring: "exchange-refusals=1 ", actualString: rig.Engine.DescribeLanding());
         Assert.True(condition: rig.Engine.MeshStands(mesh: meshes[0]));
-        Assert.Equal(baseline.Promised, account.ReadAdmission(pool: PhysicalMemory.Host).Promised);
+        Assert.Equal(expected: baseline.Promised, actual: account.ReadAdmission(pool: PhysicalMemory.Host).Promised);
 
         var upload = (SdfMeshRegion.PlacedBytesOf(mesh: meshes[1]) + SdfMeshRegion.PlacedBytesOf(mesh: meshes[2]));
 
         account.SetBudget(bytes: (((account.Headroom + baseline.Held) + baseline.Promised) + upload));
-        Assert.False(condition: Exchange(bake, rig.Engine, run.Dresser));
+        Assert.False(condition: Exchange(bake: bake, tables: rig.Engine, dresser: run.Dresser));
         TestLiveness.Until(reason: rig.Engine.DescribeLanding,
             step: () => rig.Engine.DescribeLanding().Contains(comparisonType: StringComparison.Ordinal, value: "exchange-packed=1 "));
         // Keep the pack waiting longer than the refusal interval. The old rows and all staged
@@ -80,11 +80,11 @@ public sealed partial class SdfMeshPathBakeLawTests {
             Assert.True(condition: rig.Engine.MeshStands(mesh: meshes[0]));
             Assert.False(condition: rig.Engine.DrawsAwaitMeshes);
         }
-        Assert.True(condition: Exchange(bake, rig.Engine, run.Dresser), userMessage: rig.Engine.DescribeLanding());
+        Assert.True(condition: Exchange(bake: bake, tables: rig.Engine, dresser: run.Dresser), userMessage: rig.Engine.DescribeLanding());
         Assert.False(condition: previous.Drawn);
         Assert.True(condition: next.Drawn);
-        Assert.Equal(upload, account.ReadAdmission(pool: PhysicalMemory.Host).Retired);
-        RenderRootCut(rig, run.Dresser.Dress(frame));
+        Assert.Equal(expected: upload, actual: account.ReadAdmission(pool: PhysicalMemory.Host).Retired);
+        RenderRootCut(rig: rig, frame: run.Dresser.Dress(frame));
         bake.ObserveResidency(tables: rig.Engine);
         Assert.True(condition: rig.Engine.MeshStands(mesh: meshes[1]));
         Assert.True(condition: rig.Engine.MeshStands(mesh: meshes[2]));
@@ -92,7 +92,7 @@ public sealed partial class SdfMeshPathBakeLawTests {
         _ = ServiceRetirements(tables: rig.Engine);
         var after = account.ReadAdmission(pool: PhysicalMemory.Host);
 
-        Assert.Equal((baseline.Promised, 0L), (after.Promised, after.Retired));
+        Assert.Equal(expected: (baseline.Promised, 0L), actual: (after.Promised, after.Retired));
     }
     [InlineData(false, false, false)]
     [InlineData(false, true, false)]
@@ -145,7 +145,7 @@ public sealed partial class SdfMeshPathBakeLawTests {
             using var other = account.CreateOwner("other", memoryClass: MemoryClass.Workspace);
 
             if (scratch) {
-                Assert.True(condition: other.TryReserveWithin(1, TimeSpan.Zero, new Puck.Abstractions.Waiting.WaitReason(Subsystem: "law", WaitsFor: "room")));
+                Assert.True(condition: other.TryReserveWithin(peak: 1, patience: TimeSpan.Zero, reason: new Puck.Abstractions.Waiting.WaitReason(Subsystem: "law", WaitsFor: "room")));
             }
             TestLiveness.Until(reason: bake.Describe, step: () => {
                 _ = run.Dresser.Dress(frame);
@@ -162,7 +162,7 @@ public sealed partial class SdfMeshPathBakeLawTests {
                 _ = run.Dresser.Dress(frame);
                 bake.ObserveResidency(tables: rig.Engine);
             }
-            Assert.Contains("loads-declined=1 ", bake.Describe());
+            Assert.Contains(expectedSubstring: "loads-declined=1 ", actualString: bake.Describe());
             Assert.True(condition: store.Contains(geometry: floor, identity: 7));
             if (recover) {
                 other.ReleaseReservation();
@@ -180,17 +180,17 @@ public sealed partial class SdfMeshPathBakeLawTests {
                     bake.ObserveResidency(tables: rig.Engine);
                     Assert.True(condition: bake.Pending, userMessage: bake.DescribeUnsettled());
                 }
-                Assert.Contains("loaded=0 ", bake.Describe());
+                Assert.Contains(expectedSubstring: "loaded=0 ", actualString: bake.Describe());
                 // A lone read can use the headroom. There is still no space for a normal play
                 // reservation, but the scratch and the decoded planes now fit together.
                 other.ReleaseReservation();
                 account.SetHostBar((64L << 20));
-                Assert.Equal(0L, account.ReadAdmission(pool: PhysicalMemory.Host).Room);
+                Assert.Equal(expected: 0L, actual: account.ReadAdmission(pool: PhysicalMemory.Host).Room);
                 for (var at = 0; ((at < MostAhead) && bake.Pending); at++) {
                     _ = run.Dresser.Dress(frame);
                     bake.ObserveResidency(tables: rig.Engine);
                 }
-                Assert.Contains("room-wait-arrivals=0 ", bake.DescribeResidency(radius: 100f));
+                Assert.Contains(expectedSubstring: "room-wait-arrivals=0 ", actualString: bake.DescribeResidency(radius: 100f));
             }
 
             TestLiveness.Until(reason: bake.DescribeUnsettled, step: () => {
@@ -204,9 +204,9 @@ public sealed partial class SdfMeshPathBakeLawTests {
             Assert.Contains(actualString: report, expectedSubstring: "dispatches=0 ");
             Assert.Contains(actualString: report, expectedSubstring: ((recover || warm) ? "loads-declined=1 " : "loads-declined=2 "));
             Assert.Contains(actualString: report, expectedSubstring: (warm ? "loaded=0 " : "loaded=1 "));
-            if (warm) { Assert.Same(shared, run.Dresser.Dress(frame).DressedDraws().Single(predicate: draw => (draw.Mesh is not null)).Mesh); }
-            Assert.Equal(2, store.EntryPaths().Count);
-            Assert.Equal(0L, run.Bake.Library.LostRevision);
+            if (warm) { Assert.Same(expected: shared, actual: run.Dresser.Dress(frame).DressedDraws().Single(predicate: draw => (draw.Mesh is not null)).Mesh); }
+            Assert.Equal(expected: 2, actual: store.EntryPaths().Count);
+            Assert.Equal(expected: 0L, actual: run.Bake.Library.LostRevision);
         }
     }
     [Fact]
@@ -228,18 +228,18 @@ public sealed partial class SdfMeshPathBakeLawTests {
         var landing = rig.Engine.PassValues.LandingReach;
 
         Assert.NotNull(value: landing);
-        Assert.InRange(landing.Value, 0f, 2f);
-        Assert.Equal(float.PositiveInfinity, rig.Engine.Grant.ResidentReach);
+        Assert.InRange(actual: landing.Value, low: 0f, high: 2f);
+        Assert.Equal(expected: float.PositiveInfinity, actual: rig.Engine.Grant.ResidentReach);
         ObserveCoverage(bake, null, withheld: true);
         ObserveCoverage(bake, landing, withheld: false);
-        Assert.Contains("haze-frames=1 holes=0 hole-frames=0", bake.DescribeFloors());
+        Assert.Contains(expectedSubstring: "haze-frames=1 holes=0 hole-frames=0", actualString: bake.DescribeFloors());
 
         Drive(bake, run.Dresser, frame, materials, shapes);
-        LandRootCut(rig, run.Dresser.Dress(frame));
+        LandRootCut(rig: rig, frame: run.Dresser.Dress(frame));
         bake.ObserveResidency(tables: rig.Engine);
         Assert.Null(value: rig.Engine.PassValues.LandingReach);
         Assert.False(condition: MissingVisibleMeshes(bake: bake));
-        Assert.Contains("holes=0 hole-frames=0", bake.DescribeFloors());
+        Assert.Contains(expectedSubstring: "holes=0 hole-frames=0", actualString: bake.DescribeFloors());
     }
     [Fact]
     public void ARefusedStoredDetailLeavesItsStandingFloorAndEndsTheHandoff() {
@@ -291,15 +291,15 @@ public sealed partial class SdfMeshPathBakeLawTests {
             reason: () => $"{bake.Describe()} {bake.DescribeFloors()} {bake.DescribeResidency(radius: 100f)}", step: () => {
                 var dressed = run.Dresser.Dress(frame);
 
-                Assert.Same(floor, dressed.DressedDraws().Single(predicate: draw => (draw.Mesh is not null)).Mesh);
+                Assert.Same(expected: floor, actual: dressed.DressedDraws().Single(predicate: draw => (draw.Mesh is not null)).Mesh);
                 bake.ObserveResidency(tables: rig.Engine);
                 return (!bake.Pending && !bake.IrradiancePending && bake.DetailSettled &&
                     bake.Describe().Contains(comparisonType: StringComparison.Ordinal, value: "loads-declined=1 "));
             });
         Assert.True(condition: rig.Engine.MeshStands(mesh: floor));
-        Assert.Contains("reloads-held=0 ", bake.Describe());
-        Assert.Contains("dispatches=0 ", bake.Describe());
-        Assert.Contains("holes=0 hole-frames=0 ", bake.DescribeFloors());
+        Assert.Contains(expectedSubstring: "reloads-held=0 ", actualString: bake.Describe());
+        Assert.Contains(expectedSubstring: "dispatches=0 ", actualString: bake.Describe());
+        Assert.Contains(expectedSubstring: "holes=0 hole-frames=0 ", actualString: bake.DescribeFloors());
     }
     [InlineData(false)]
     [InlineData(true)]
@@ -351,7 +351,7 @@ public sealed partial class SdfMeshPathBakeLawTests {
         TestLiveness.Until(reason: bake.DescribeUnsettled, step: () => {
             var dressed = run.Dresser.Dress(frame);
 
-            Assert.Same(floor, dressed.DressedDraws().Single(predicate: draw => (draw.Mesh is not null)).Mesh);
+            Assert.Same(expected: floor, actual: dressed.DressedDraws().Single(predicate: draw => (draw.Mesh is not null)).Mesh);
             if (bake.TryTake(bake.Program, out var batch)) { bake.Complete(batch: batch, samples: Answer(batch: batch, materials: materials, shapes: shapes)); }
             bake.ObserveResidency(tables: rig.Engine);
             return (!bake.Pending && !bake.IrradiancePending && bake.DetailSettled);
@@ -359,9 +359,9 @@ public sealed partial class SdfMeshPathBakeLawTests {
         var report = bake.DescribeResidency(radius: 100f);
 
         Assert.Contains(actualString: report, expectedSubstring: (includeAuthoring ? "workspace-refusals=1 parked-stages=0" : "copy-refusals=1 parked-copies=0 "));
-        Assert.Contains("holes=0 hole-frames=0 ", bake.DescribeFloors());
+        Assert.Contains(expectedSubstring: "holes=0 hole-frames=0 ", actualString: bake.DescribeFloors());
         Assert.True(condition: rig.Engine.MeshStands(mesh: floor));
-        Assert.Equal(0L, account.ReadAdmission(pool: PhysicalMemory.Host).AuthoringPromised);
+        Assert.Equal(expected: 0L, actual: account.ReadAdmission(pool: PhysicalMemory.Host).AuthoringPromised);
     }
 
     // No process sample or low-memory signal from the test runner changes the profile under test.
@@ -412,10 +412,10 @@ public sealed partial class SdfMeshPathBakeLawTests {
         if (exceedsCapacity) {
             Assert.Contains(actualString: report, expectedSubstring: "capacity-refused=1 ");
             Assert.Contains(actualString: report, expectedSubstring: $"tier=8 request=Readback allowance=Authoring need={SdfMeshPathBake.ReadbackBytes}B capacity=1B");
-            Assert.Contains("exceeds host capacity", bake.DescribeUnsettled());
+            Assert.Contains(expectedSubstring: "exceeds host capacity", actualString: bake.DescribeUnsettled());
         } else {
             Assert.Contains(actualString: report, expectedSubstring: "capacity-refused=0 ");
-            Assert.Contains("wait for host room", bake.DescribeUnsettled());
+            Assert.Contains(expectedSubstring: "wait for host room", actualString: bake.DescribeUnsettled());
         }
 
         // The room returns. Nothing else changes: no demand, program or camera moves.
@@ -429,7 +429,7 @@ public sealed partial class SdfMeshPathBakeLawTests {
 
             Step();
             if (!staged && bake.DescribeResidency(radius: 100f).Contains(comparisonType: StringComparison.Ordinal, value: "request=Landing")) {
-                Assert.Contains("allowance=Play need=4B capacity=0B", bake.DescribeResidency(radius: 100f));
+                Assert.Contains(expectedSubstring: "allowance=Play need=4B capacity=0B", actualString: bake.DescribeResidency(radius: 100f));
                 Assert.True(condition: bake.Pending);
                 account.SetHostBar(null);
                 staged = true;
@@ -445,8 +445,8 @@ public sealed partial class SdfMeshPathBakeLawTests {
         LandRootCut(frame: landed, rig: rig);
         bake.ObserveResidency(tables: rig.Engine);
         Assert.True(condition: rig.Engine.MeshStands(mesh: landed.DressedDraws().Single(predicate: draw => (draw.Mesh is not null)).Mesh));
-        Assert.Contains($"room-waits=0 room-resumed={(exceedsCapacity ? 2 : 1)} ", bake.DescribeResidency(radius: 100f));
-        Assert.Contains("capacity-refused=0 ", bake.DescribeResidency(radius: 100f));
+        Assert.Contains(expectedSubstring: $"room-waits=0 room-resumed={(exceedsCapacity ? 2 : 1)} ", actualString: bake.DescribeResidency(radius: 100f));
+        Assert.Contains(expectedSubstring: "capacity-refused=0 ", actualString: bake.DescribeResidency(radius: 100f));
 
         void Step() {
             var dressed = run.Dresser.Dress(frame);
@@ -506,7 +506,7 @@ public sealed partial class SdfMeshPathBakeLawTests {
             Step();
             return (!bake.Pending && !bake.IrradiancePending && bake.DetailSettled);
         });
-        Assert.Same(floor, run.Dresser.Dress(frame).DressedDraws().Single(predicate: draw => (draw.Mesh is not null)).Mesh);
+        Assert.Same(expected: floor, actual: run.Dresser.Dress(frame).DressedDraws().Single(predicate: draw => (draw.Mesh is not null)).Mesh);
         var refused = bake.DescribeResidency(radius: 100f);
 
         // The room returns. Nothing else changes: no demand, program or camera moves.
@@ -520,7 +520,7 @@ public sealed partial class SdfMeshPathBakeLawTests {
             Step();
             if (!stagingRefused && bake.DescribeResidency(radius: 100f).Contains(comparisonType: StringComparison.Ordinal, value: "request=Landing")) {
                 Assert.True(condition: rig.Engine.MeshStands(mesh: floor));
-                Assert.Contains("allowance=Play need=4B capacity=0B", bake.DescribeResidency(radius: 100f));
+                Assert.Contains(expectedSubstring: "allowance=Play need=4B capacity=0B", actualString: bake.DescribeResidency(radius: 100f));
                 account.SetHostBar(null);
                 stagingRefused = true;
             }
@@ -535,7 +535,7 @@ public sealed partial class SdfMeshPathBakeLawTests {
         Assert.Contains(actualString: refused, expectedSubstring: (includeAuthoring ? "request=Readback" : "request=Publication"));
         Assert.Contains(actualString: refused, expectedSubstring: "capacity-refused=1 ");
         Assert.True(condition: stagingRefused);
-        Assert.Contains("room-waits=0 room-resumed=2 ", bake.DescribeResidency(radius: 100f));
+        Assert.Contains(expectedSubstring: "room-waits=0 room-resumed=2 ", actualString: bake.DescribeResidency(radius: 100f));
 
         void Step() {
             var dressed = run.Dresser.Dress(frame);
@@ -627,8 +627,8 @@ public sealed partial class SdfMeshPathBakeLawTests {
         // The same group can also owe a finer draw. The ladder request survives
         // while that replacement temporarily takes the group's place.
         if (exceedsCapacity) { Assert.Contains(actualString: whileShort, expectedSubstring: "exceeds host capacity group=-1 tier=7 request=Readback"); } else { Assert.Contains(actualString: whileShort, expectedSubstring: "capacity-refused=0 "); }
-        Assert.Contains("capacity-refused=0 ", bake.DescribeResidency(radius: 100f));
-        Assert.DoesNotContain("ladder incomplete", bake.DescribeUnsettled());
+        Assert.Contains(expectedSubstring: "capacity-refused=0 ", actualString: bake.DescribeResidency(radius: 100f));
+        Assert.DoesNotContain(expectedSubstring: "ladder incomplete", actualString: bake.DescribeUnsettled());
 
         void Step() {
             var dressed = run.Dresser.Dress(frame);
@@ -650,11 +650,11 @@ public sealed partial class SdfMeshPathBakeLawTests {
         using var rig = new Rig(slots: 1, selector: selector, clock: clock);
         var vertices = Enumerable.Range(count: 4096, start: 0).Select(selector: i => new Vector3(x: i, y: (i % 2), z: (i % 3))).ToArray();
         var mesh = new SdfMesh(vertices, new uint[] { 0, 1, 2, 2, 3, 0 }, triangleMaterials: new uint[] { 0, 1 },
-            normals: Enumerable.Repeat(Vector3.UnitY, vertices.Length).ToArray(),
-            members: new[] { new SdfMeshMember(0, Vector3.Zero, Quaternion.Identity) },
+            normals: Enumerable.Repeat(element: Vector3.UnitY, count: vertices.Length).ToArray(),
+            members: new[] { new SdfMeshMember(SlotOffset: 0, Position: Vector3.Zero, Orientation: Quaternion.Identity) },
             vertexMembers: new byte[vertices.Length]) {
             Levels = [new SdfMeshLevel(Error: 0.25f, Indices: new uint[] { 2, 3, 0 }, TriangleMaterials: new uint[] { 1 })],
-            Clusters = new SdfMeshClusters([vertices[0], vertices[2]], [vertices[2], vertices[3]], [1, 1]),
+            Clusters = new SdfMeshClusters(low: [vertices[0], vertices[2]], high: [vertices[2], vertices[3]], triangles: [1, 1]),
         };
         var draw = HostDraw(identity: "sliced", x: 0) with { Mesh = mesh, FrameSlot = 0 };
         var baseline = account.ReadAdmission(pool: PhysicalMemory.Host);
@@ -677,21 +677,21 @@ public sealed partial class SdfMeshPathBakeLawTests {
         Assert.Contains(actualString: report, expectedSubstring: "landing-stale=0 ");
         Assert.Contains(actualString: report, expectedSubstring: "owed=0B ");
         Assert.True(condition: rig.Engine.MeshStands(mesh: mesh));
-        Assert.True(condition: Placement(rig.Engine.MeshStore, mesh, out var layout));
-        var actual = MemoryMarshal.Cast<byte, uint>(span: rig.Gpu.DeviceLocalOf(part: "mesh-region").AsSpan()).Slice(layout.VertexWord, total);
+        Assert.True(condition: Placement(store: rig.Engine.MeshStore, mesh: mesh, placement: out var layout));
+        var actual = MemoryMarshal.Cast<byte, uint>(span: rig.Gpu.DeviceLocalOf(part: "mesh-region").AsSpan()).Slice(start: layout.VertexWord, length: total);
         var expected = new uint[total];
         using var held = mesh.Hold();
 
-        SdfMeshRegion.WriteMesh(in held, layout with {
+        SdfMeshRegion.WriteMesh(held: in held, placement: layout with {
             VertexWord = 0,
             MaterialWord = (layout.MaterialWord - layout.VertexWord),
             IndexWord = (layout.IndexWord - layout.VertexWord),
             SkinWord = (layout.SkinWord - layout.VertexWord),
-        }, expected);
-        Assert.Equal(expected, actual.ToArray());
+        }, destination: expected);
+        Assert.Equal(expected: expected, actual: actual.ToArray());
         var after = account.ReadAdmission(pool: PhysicalMemory.Host);
 
-        Assert.Equal((baseline.Held, baseline.Promised, 0L), (after.Held, after.Promised, after.OverLimit));
+        Assert.Equal(expected: (baseline.Held, baseline.Promised, 0L), actual: (after.Held, after.Promised, after.OverLimit));
     }
     [InlineData(false)]
     [InlineData(true)]
@@ -739,34 +739,34 @@ public sealed partial class SdfMeshPathBakeLawTests {
         rig.Engine.GpuWork.Pump(rig.Engine);
         Assert.True(condition: rig.Engine.MeshStands(mesh: floor.Mesh));
         Assert.True(condition: rig.Engine.MeshStands(mesh: detail.Mesh));
-        Assert.Contains("owed=0B ", rig.Engine.DescribeLanding());
+        Assert.Contains(expectedSubstring: "owed=0B ", actualString: rig.Engine.DescribeLanding());
         Assert.True(condition: SdfMeshStore.WaitForWrites(timeout: TestLiveness.Bound));
         if (writable) {
-            Assert.Contains("store-finished-skipped=0 ", store.DescribeReads());
+            Assert.Contains(expectedSubstring: "store-finished-skipped=0 ", actualString: store.DescribeReads());
             var plan = Assert.Single(collection: SdfMeshBakeGroup.Plan(program, frame.DynamicTransforms, frame.FarDistance,
                 static (selector, dynamic) => new SdfMeshBakeGroup(dynamic: dynamic, selector: selector), tier: _ => detail.Tier));
             using var fresh = new SdfMeshLibrary(store, allocator: allocator);
 
             Assert.True(condition: fresh.TryLoad(7, plan.Sealed, plan.MaterialOrder, out var reused, out var refusal, out _), userMessage: refusal);
-            try { Assert.Equal(detail.Mesh.TriangleCount, reused!.TriangleCount); } finally { reused?.Release(); }
+            try { Assert.Equal(expected: detail.Mesh.TriangleCount, actual: reused!.TriangleCount); } finally { reused?.Release(); }
             return;
         }
 
         Assert.Empty(collection: store.EntryPaths());
-        Assert.Contains("store-volume-shortfall=2147483648B", store.DescribeReads());
-        Assert.Contains("store-finished-written=0 ", store.DescribeReads());
-        Assert.DoesNotContain("store-finished-skipped=0 ", store.DescribeReads());
+        Assert.Contains(expectedSubstring: "store-volume-shortfall=2147483648B", actualString: store.DescribeReads());
+        Assert.Contains(expectedSubstring: "store-finished-written=0 ", actualString: store.DescribeReads());
+        Assert.DoesNotContain(expectedSubstring: "store-finished-skipped=0 ", actualString: store.DescribeReads());
         // Keep the whole admitted roster but leave no room even for the next staging word. No
         // disk read, larger cap, device pressure or camera movement can bail this handoff out.
         var held = account.ReadAdmission(pool: PhysicalMemory.Host);
 
         account.SetBudget(bytes: ((account.Headroom + held.Held) + held.Promised));
-        Assert.Equal(0L, account.ReadAdmission(pool: PhysicalMemory.Host).Room);
-        Assert.Equal(0L, selector.Excess);
+        Assert.Equal(expected: 0L, actual: account.ReadAdmission(pool: PhysicalMemory.Host).Room);
+        Assert.Equal(expected: 0L, actual: selector.Excess);
         var extra = HostDraw(identity: "arrival", x: 8f);
         var arrived = frame with { MeshDraws = [extra], MeshDrawsRevision = 1 };
 
-        RenderRootCut(rig, run.Dresser.Dress(arrived));
+        RenderRootCut(rig: rig, frame: run.Dresser.Dress(arrived));
         Assert.True(condition: rig.Engine.RefusesMesh(mesh: extra.Mesh), userMessage: rig.Engine.DescribeLanding());
         Assert.True(condition: rig.Engine.MeshStands(mesh: detail.Mesh));
         Assert.True(condition: rig.Engine.MeshStands(mesh: floor.Mesh));
@@ -776,7 +776,7 @@ public sealed partial class SdfMeshPathBakeLawTests {
         TestLiveness.Within(frames: 64, building: () => rig.Engine.MeshesPacking,
             reason: () => $"{rig.Engine.MeshResidencyPending()} {rig.Engine.DescribeLanding()} {bake.DescribeUnsettled()} lighting pending={bake.IrradiancePending}", step: () => {
                 clock.Advance(by: VirtualClock.Frame);
-                RenderRootCut(rig, run.Dresser.Dress(arrived));
+                RenderRootCut(rig: rig, frame: run.Dresser.Dress(arrived));
                 _ = ServiceRetirements(tables: rig.Engine);
                 bake.ObserveResidency(tables: rig.Engine);
                 Assert.True(condition: rig.Engine.MeshStands(mesh: floor.Mesh));
@@ -785,15 +785,15 @@ public sealed partial class SdfMeshPathBakeLawTests {
             });
         Assert.True(condition: rig.Engine.MeshStands(mesh: extra.Mesh));
         Assert.False(condition: rig.Engine.DrawsAwaitMeshes);
-        Assert.Contains(" evicted=1 ", bake.DescribeFloors());
-        Assert.Contains("holes=0 hole-frames=0 ", bake.DescribeFloors());
-        Assert.Contains("owed=0B ", rig.Engine.DescribeLanding());
-        Assert.Contains("landing-blocked=0B ", rig.Engine.DescribeLanding());
+        Assert.Contains(expectedSubstring: " evicted=1 ", actualString: bake.DescribeFloors());
+        Assert.Contains(expectedSubstring: "holes=0 hole-frames=0 ", actualString: bake.DescribeFloors());
+        Assert.Contains(expectedSubstring: "owed=0B ", actualString: rig.Engine.DescribeLanding());
+        Assert.Contains(expectedSubstring: "landing-blocked=0B ", actualString: rig.Engine.DescribeLanding());
         Assert.Empty(collection: store.EntryPaths());
         var after = account.ReadAdmission(pool: PhysicalMemory.Host);
 
         Assert.True(condition: (after.Held < held.Held));
-        Assert.Equal(0L, after.OverLimit);
-        Assert.Equal(0L, after.AuthoringPromised);
+        Assert.Equal(expected: 0L, actual: after.OverLimit);
+        Assert.Equal(expected: 0L, actual: after.AuthoringPromised);
     }
 }

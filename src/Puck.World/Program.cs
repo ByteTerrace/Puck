@@ -1036,7 +1036,7 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
         admissionServer.Grants.IsOperator(principal: Principal.Console)) {
         var watch = host.Services.GetServices<ICommandModule>().OfType<WorldWatchCommandModule>().Single();
 
-        Console.Error.WriteLine(value: watch.Start(Principal.Console, bootReads).Output);
+        Console.Error.WriteLine(value: watch.Start(principal: Principal.Console, bootReads: bootReads).Output);
     }
     var pacing = host.Services.GetRequiredService<PresentPacingControl>();
 
