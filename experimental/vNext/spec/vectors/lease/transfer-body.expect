@@ -1,5 +1,5 @@
 meaning: the signing input of the epoch-1 lease to the test node from tick 301, naming the checkpoint above; signed by the epoch-0 holder
 expect: accept
-sha256: 040c18285ea48e921588082826350250fe9f3de3b574b6145eb973b109f0b602
+sha256: 3762018d627a168202c66840b6d5888350dc2692d00c59407ca636f8488f237c
 epoch: 1
 from-tick: 301

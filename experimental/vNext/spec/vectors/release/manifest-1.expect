@@ -1,8 +1,8 @@
-meaning: the slice's first release on channel test: stand-in stubs for linux and win, both node plans, the slice's world plan, its closure; signed by the test signer (ML-DSA-87) over every byte above the signature line
+meaning: the slice's first release on channel test: stand-in stubs for linux and win, both node plans, the slice's world plan, its closure; signed by the test signer (ML-DSA-87 with ECDSA P-384) over every byte above the signature line
 expect: accept
-sha256: a6c041567c67cbbf810b3aee2971c34c928b3fefc7a739ebe333b28678b10bcc
+sha256: 2ff954d1ec1491a6001ab10da093e54474d38689daa92ef55e089d73d3807d46
 in.kind: manifest
 sequence: 1
 closure: 7
 signing-input-length: 1108
-signing-input-sha256: 9ef36ee7a5942c8af65137e03d30af4f97ed2523eb44f6720e2b921e04d8b197
+signing-input-sha256: ae02aaee17b23e89561183608104c8238e80768c419b45be22831bcd4c60b734

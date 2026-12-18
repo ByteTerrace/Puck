@@ -46,12 +46,29 @@ foreach (var a in new[] { SlhDsaAlgorithm.SlhDsaSha2_128s, SlhDsaAlgorithm.SlhDs
 }
 
 {
-    var (secret, publicKey) = SlhDsaSha2128s.GenerateKey();
-    var signature = SlhDsaSha2128s.Sign(secret, message, [], RandomNumberGenerator.GetBytes(16));
-    var keygen = Time(() => SlhDsaSha2128s.GenerateKey());
-    var sign = Time(() => SlhDsaSha2128s.Sign(secret, message, [], RandomNumberGenerator.GetBytes(16)));
-    var verify = Time(() => Check(SlhDsaSha2128s.Verify(publicKey, message, [], signature)));
-    Console.WriteLine($"SLH-DSA-SHA2-128s (Puck's C#, bootstrap/Crypto, hedged): pk {SlhDsaSha2128s.PublicKeySize} B, sk {SlhDsaSha2128s.SecretKeySize} B, sig {SlhDsaSha2128s.SignatureSize} B; keygen {T(keygen)}; sign {T(sign)}; verify {T(verify)}");
+    var (secret, publicKey) = SlhDsaSha2256s.GenerateKey();
+    var signature = SlhDsaSha2256s.Sign(secret, message, [], RandomNumberGenerator.GetBytes(32));
+    var keygen = Time(() => SlhDsaSha2256s.GenerateKey());
+    var sign = Time(() => SlhDsaSha2256s.Sign(secret, message, [], RandomNumberGenerator.GetBytes(32)));
+    var verify = Time(() => Check(SlhDsaSha2256s.Verify(publicKey, message, [], signature)));
+    Console.WriteLine($"SLH-DSA-SHA2-256s (Puck's C#, bootstrap/Crypto, hedged): pk {SlhDsaSha2256s.PublicKeySize} B, sk {SlhDsaSha2256s.SecretKeySize} B, sig {SlhDsaSha2256s.SignatureSize} B; keygen {T(keygen)}; sign {T(sign)}; verify {T(verify)}");
+}
+{
+    var secret = SlhDsa256sEcdsaP384.NewSecretKey();
+    var publicKey = SlhDsa256sEcdsaP384.PublicKey(secret);
+    var signature = SlhDsa256sEcdsaP384.Sign(secret, message);
+    var sign = Time(() => SlhDsa256sEcdsaP384.Sign(secret, message));
+    var verify = Time(() => Check(SlhDsa256sEcdsaP384.Verify(publicKey, message, signature)));
+    Console.WriteLine($"root composite slhdsa256s-ecdsa-p384-sha512 (Puck: SLH-DSA C# + .NET ECDsa): pk {publicKey.Length} B, sk {secret.Length} B, sig {signature.Length} B; sign {T(sign)}; verify {T(verify)}");
+}
+{
+    var secret = MlDsa87EcdsaP384.NewSecretKey();
+    var publicKey = MlDsa87EcdsaP384.PublicKey(secret);
+    var signature = MlDsa87EcdsaP384.Sign(secret, message);
+    var keygen = Time(() => MlDsa87EcdsaP384.PublicKey(MlDsa87EcdsaP384.NewSecretKey()));
+    var sign = Time(() => MlDsa87EcdsaP384.Sign(secret, message));
+    var verify = Time(() => Check(MlDsa87EcdsaP384.Verify(publicKey, message, signature)));
+    Console.WriteLine($"signer composite mldsa87-ecdsa-p384-sha512 (.NET CompositeMLDsa): pk {publicKey.Length} B, sk {secret.Length} B, sig {signature.Length} B; keygen {T(keygen)}; sign {T(sign)}; verify {T(verify)}");
 }
 
 static (double Median, double Max) Time(Action action) {

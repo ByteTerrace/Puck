@@ -5,17 +5,23 @@ bytes (driver 5). This file defines the canonical text manifest, the signer cert
 accepts a head, the install record and its selector, and the stub's update through the join path (choices 13 and 14).
 The reader and writer are `bootstrap/Formats/Release.cs`.
 
-**Signatures are post-quantum** (choice 14). The owner's **root** is an SLH-DSA-SHA2-128s key (FIPS 205: hash-based,
-SHA-256 only; public key 32 bytes, signature 7,856), which signs certificates rarely; each publishing machine's
-**signer** is an ML-DSA-87 key (FIPS 204: public key 2,592 bytes, signature 4,627), which signs manifests and build
-associations. Both sign the pure variant (the message itself, never a prehash) with an empty context, hedged with
-fresh randomness, and each signed text names its scheme, so any FIPS 204 or FIPS 205 implementation verifies a
-release with no Puck code. In `bootstrap/Crypto`, ML-DSA-87 is .NET's `MLDsa` and SLH-DSA-SHA2-128s is written in C#
-from FIPS 205 (.NET's `SlhDsa` has no Windows provider); both are checked against NIST's ACVP vectors and OpenSSL 3.5
-(`spec/vectors/ml-dsa-87`, `spec/vectors/slh-dsa-sha2-128s`), and the stub's verifier in the language is checked
-against the same. Measured on the slowest machine (the 2060, `design/probes-p3/pq-sign`): an ML-DSA-87 signature in
-0.5 ms, verified in 0.13 ms; an SLH-DSA-SHA2-128s signature in 1.24 s, verified in 1.3 ms (OpenSSL: 0.82 s and 0.78 ms). Names are SHA-256 (FIPS
-180-4) of the exact bytes, never an embedded self-hash (the attack on A 7). Considered and not used: minisign and
+**Every signature is a composite at NIST category 5** (choice 14), valid only if both halves verify, so each rests on
+two independent assumptions. Each publishing machine's **signer** (and each node, `spec/input.md`) is
+`mldsa87-ecdsa-p384-sha512`: draft-ietf-lamps-pq-composite-sigs-15's id-MLDSA87-ECDSA-P384-SHA512, ML-DSA-87 (FIPS 204)
+with ECDSA P-384 (FIPS 186-5, SHA-384), public key 2,689 bytes, signature 4,627 bytes then a DER ECDSA signature. The
+owner's **root** is `slhdsa256s-ecdsa-p384-sha512`: SLH-DSA-SHA2-256s (FIPS 205, hash-based) with ECDSA P-384 in the
+same construction under Puck's label `PUCK-COMPSIG-SLHDSA256S-ECDSA-P384-SHA512` (no IETF composite pairs SLH-DSA with
+ECDSA), public key 161 bytes, signature 29,792 bytes then a DER ECDSA signature; it signs certificates and the owner's
+leases, rarely. Both follow draft-15 §2.2 to §4: each half signs M' = Prefix ‖ Label ‖ len(ctx) ‖ ctx ‖ SHA-512(M), the
+post-quantum half with the label as its own FIPS 204 or FIPS 205 context, ECDSA with SHA-384; the context is empty here;
+signing is hedged. A signature is the post-quantum half, fixed in size, then one canonical DER Ecdsa-Sig-Value (RFC 3279
+§2.2.3) of 8 to 104 bytes. In `bootstrap/Crypto`, the signer's composite is .NET's `CompositeMLDsa`, checked against
+draft-15's own vector; SLH-DSA-SHA2-256s is written in C# from FIPS 205 (.NET's `SlhDsa` has no Windows provider),
+checked against NIST's ACVP vectors and OpenSSL 3.5; ECDSA P-384 is .NET's `ECDsa` (`spec/vectors/composite`,
+`ml-dsa-87`, `slh-dsa-sha2-256s`); the stub's verifier in the language is checked against the same. Measured on the
+slowest machine (the 2060, `design/probes-p3/pq-sign`): a signer signature in 1.7 ms, verified in 0.68 ms; a root
+signature in 1.95 s, verified in 3.4 ms. Names are SHA-256 (FIPS 180-4) of the exact bytes, never an embedded self-hash
+(the attack on A 7); a key's name is the SHA-256 of its public key, both halves. Considered and not used: minisign and
 signify (signature files with no certificate chain, which the per-machine signers need), and OCI's distribution
 manifests (JSON, which the stub would have to parse).
 
@@ -33,7 +39,7 @@ node <platform> <hash> <size>     the node plan per platform (spec/plan.md §2),
 world <family> <hash> <size>      each world plan, sorted by family
 object <hash> <size>              every other product the stubs and plans name, sorted by hash, each once
 signer <hash>                     the signer certificate's hash (§2)
-signature ml-dsa-87 <9254 hex>    ML-DSA-87 by the certificate's key over every byte above this line
+signature mldsa87-ecdsa-p384-sha512 <hex>   the signer composite by the certificate's key over every byte above this line
 ```
 
 Hashes are 64 lowercase hex digits, sizes decimal byte counts. The **closure** is every product a listed stub or plan
@@ -49,11 +55,11 @@ shared:
 
 ```
 puck-cert 1
-key ml-dsa-87 <5184 hex>          the signer's ML-DSA-87 public key (FIPS 204, 2,592 bytes)
+key mldsa87-ecdsa-p384-sha512 <5378 hex>   the signer's composite public key (2,689 bytes: ML-DSA-87, then the P-384 point)
 channels <name>[,<name>…]         the channels it may sign, sorted, each once
 not-after <seconds>               Unix time, UTC; the certificate is invalid after it
-root slh-dsa-sha2-128s <64 hex>    the root public key that signed it (FIPS 205: PK.seed ‖ PK.root, 32 bytes)
-signature slh-dsa-sha2-128s <15712 hex>   SLH-DSA-SHA2-128s by the root over every byte above this line
+root slhdsa256s-ecdsa-p384-sha512 <322 hex>   the root public key that signed it (161 bytes: SLH-DSA PK.seed ‖ PK.root, then the point)
+signature slhdsa256s-ecdsa-p384-sha512 <hex>  the root composite over every byte above this line
 ```
 
 The root public key is compiled into the stub. A trusted install provisions the first stub by a digest pinned out of
@@ -119,7 +125,7 @@ it: a selector update staged as a trial selector that the old selector launches 
 |---|---|
 | `REL01` | `{kind} line {n} is '{line}' but must be '{expected}'; write the {kind} as spec/release.md shows` |
 | `REL02` | `{kind} ends without its {field} line; add it` |
-| `REL03` | `'{text}' is not 64 lowercase hex digits; write the SHA-256 as 64 characters 0-9a-f`, or for a key or signature `'{text}' is not {n} lowercase hex digits ({bytes} bytes of {scheme}); write it as hex` |
+| `REL03` | `'{text}' is not 64 lowercase hex digits; write the SHA-256 as 64 characters 0-9a-f`, for a key `'{text}' is not {n} lowercase hex digits ({bytes} bytes of {scheme}); write it as hex`, or for a signature `'{text}' is not a {scheme} signature ({bytes} bytes, then a DER ECDSA signature of 8 to 104 bytes) in lowercase hex; write it as hex` |
 | `REL04` | `'{text}' is not a decimal without leading zeros; write the number plainly` |
 | `REL05` | `channel name '{name}' is not 1 to 32 of a-z, 0-9 and -; rename the channel` |
 | `REL06` | `{lines} are not sorted or repeat '{key}'; sort them and list each once` |
@@ -132,17 +138,18 @@ it: a selector update staged as a trial selector that the old selector launches 
 | `REL14` | `the {kind}'s signature does not verify under the {scheme} {key}; it was altered or signed by another key, so fetch it again` |
 | `REL15` | `head {sequence} does not reach the last verified manifest {last} through its parents; the channel forked, so refuse it and report` |
 | `REL16` | `head {sequence} is not after the last verified {last}; a channel never goes back, so refuse it` |
-| `REL18` | `{line} names the scheme '{scheme}', but v1 uses {expected} there; write the scheme spec/release.md names` |
 | `REL17` | `install record line {n} is '{line}' but must be '{expected}'; write the record as spec/release.md §4 shows` |
+| `REL18` | `{line} names the scheme '{got}', but v1 uses '{expected}' there; write the scheme spec/release.md names` |
 
 ## Vectors
 
 `spec/vectors/release/`: the slice's manifest at sequence 1 and 2 (stubs and node plans for win and linux, the slice's
 world plan and its closure), a certificate, an install record with a trial, and refusals for `REL01`–`REL09` and `REL17`.
 Each signed text's `.expect` gives its signing input's length and SHA-256, and its signature is real: the **test
-root** is the SLH-DSA-SHA2-128s key whose SK.seed, SK.prf and PK.seed are the first 48 bytes of
-`SHA-512(tag("puck.test.root"))` (`slh_keygen_internal`), and the **test signer** the ML-DSA-87 key of the seed
-`SHA-256(tag("puck.test.signer"))` (`ML-DSA.KeyGen_internal`): public, for vectors and laws only (a stub built with the
+root**'s SLH-DSA half has SK.seed, SK.prf and PK.seed `SHA-256(tag("puck.test.root.sk-seed"))`, `(...sk-prf)` and
+`(...pk-seed)` (`slh_keygen_internal`) and its ECDSA half the scalar `SHA-384(tag("puck.test.root.ecdsa"))`; the **test
+signer**'s ML-DSA seed is `SHA-256(tag("puck.test.signer"))` and its scalar `SHA-384(tag("puck.test.signer.ecdsa"))`:
+public, for vectors and laws only (a stub built with the
 test root trusts anyone who reads this line). Signing is hedged, so a regenerated vector keeps the signature on disk
 while its signing input is unchanged and the signature verifies. Refusals add `REL18` (`refuse-scheme`) and a short
 signature (`refuse-signature-size`, `REL03`).

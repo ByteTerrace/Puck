@@ -5,8 +5,8 @@ using Puck.Formats;
 namespace Puck.Laws;
 
 /// <summary>
-/// spec/input.md's signed records with real keys: the genesis lease signed by the owner's root (SLH-DSA-SHA2-128s), a
-/// lease, the prepare and the report signed by the test node (ML-DSA-87), each named by the SHA-256 of its public key;
+/// spec/input.md's signed records with real keys: the genesis lease signed by the owner's root (SLH-DSA-SHA2-256s with ECDSA P-384), a
+/// lease, the prepare and the report signed by the test node (ML-DSA-87 with ECDSA P-384), each named by the SHA-256 of its public key;
 /// the vectors' bodies are the signing inputs.
 /// </summary>
 public static class InputSignatureLaws {
@@ -15,11 +15,11 @@ public static class InputSignatureLaws {
     [Law("input/signed-files")]
     public static void OnDisk() {
         var (lease, signer, signature) = Lease.Decode(Vector("lease", "genesis"));
-        Signatures.VerifyRecord(lease.Body(), signature, signer, Releases.Root.Bytes);
+        Signatures.VerifyRecord(lease.Body(), signature, signer, Convert.FromHexString(Releases.Root));
         var alteredLease = lease.Body();
         alteredLease[^1] ^= 1;
-        Assert.Refuses("INP18", () => Signatures.VerifyRecord(alteredLease, signature, signer, Releases.Root.Bytes), "one changed lease byte");
-        var nodeKey = MlDsa87.PublicKey(Releases.NodeSecret);
+        Assert.Refuses("INP18", () => Signatures.VerifyRecord(alteredLease, signature, signer, Convert.FromHexString(Releases.Root)), "one changed lease byte");
+        var nodeKey = MlDsa87EcdsaP384.PublicKey(Releases.NodeSecret);
         var (p, ps) = Prepare.Decode(Vector("prepare", "ready-signed"));
         Signatures.VerifyRecord(p.Body(), ps, p.Node, nodeKey);
         var alteredPrepare = p.Body();
@@ -34,10 +34,10 @@ public static class InputSignatureLaws {
         }
     }
 
-    [Law("input/signatures")]
+    [Law("input/signatures", Slow = true)]
     public static void Signed() {
-        var rootKey = Releases.Root.Bytes.ToArray();
-        var nodeKey = MlDsa87.PublicKey(Releases.NodeSecret);
+        var rootKey = Convert.FromHexString(Releases.Root);
+        var nodeKey = MlDsa87EcdsaP384.PublicKey(Releases.NodeSecret);
         var owner = Signatures.NodeId(rootKey);
         var node = Signatures.NodeId(nodeKey);
 

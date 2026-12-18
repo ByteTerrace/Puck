@@ -1,5 +1,5 @@
-meaning: the signing input of the slice's epoch-0 lease: held by the owner from tick 1; the owner's root signs these bytes (slh-dsa-sha2-128s, law input/signatures)
+meaning: the signing input of the slice's epoch-0 lease: held by the owner from tick 1; the owner's root composite signs these bytes (slhdsa256s-ecdsa-p384-sha512, law input/signatures)
 expect: accept
-sha256: 9869e064613a8881306234577a4cdfa29384fe5c5415f938e2dc3828df1034af
+sha256: cc878c8e9c0eac94ce011550bad8ac5633d7c751b3fa2de4824e566fde47cbc9
 epoch: 0
 from-tick: 1

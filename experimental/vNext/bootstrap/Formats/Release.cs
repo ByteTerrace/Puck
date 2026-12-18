@@ -38,9 +38,18 @@ static partial class Lines {
     /// <summary>A line's two fields, a scheme and its bytes in hex: the scheme must be the one the line takes (REL18),
     /// the hex exactly its size (REL03).</summary>
     public static string Keyed(string[] fields, string scheme, int bytes, string what) {
-        Require.That(fields[0] == scheme, "REL18", $"{what} names the scheme '{fields[0]}', but v1 uses {scheme} there; write the scheme spec/release.md names");
+        Require.That(fields[0] == scheme, "REL18", $"{what} names the scheme '{fields[0]}', but v1 uses '{scheme}' there; write the scheme spec/release.md names");
         var hex = fields[1];
         Require.That(hex.Length == 2 * bytes && Hex.IsLower(hex), "REL03", $"'{(hex.Length > 80 ? hex[..80] + "..." : hex)}' is not {2 * bytes} lowercase hex digits ({bytes} bytes of {scheme}); write it as hex");
+        return hex;
+    }
+
+    /// <summary>A signature line's two fields: the scheme (REL18), then the signature's hex in the scheme's shape (REL03).</summary>
+    public static string Signed(string[] fields, string scheme, string what) {
+        Require.That(fields[0] == scheme, "REL18", $"{what} names the scheme '{fields[0]}', but v1 uses '{scheme}' there; write the scheme spec/release.md names");
+        var hex = fields[1];
+        Require.That(hex.Length % 2 == 0 && Hex.IsLower(hex) && Schemes.IsSignature(scheme, Convert.FromHexString(hex)), "REL03",
+            $"'{(hex.Length > 80 ? hex[..80] + "..." : hex)}' is not a {scheme} signature ({Schemes.PqBytes(scheme)} bytes, then a DER ECDSA signature of {Schemes.EcdsaMin} to {Schemes.EcdsaMax} bytes) in lowercase hex; write it as hex");
         return hex;
     }
 
@@ -74,18 +83,60 @@ static partial class Lines {
     }
 }
 
-/// <summary>The signature schemes (spec/release.md): ML-DSA-87 (FIPS 204) for every publishing machine's key, SLH-DSA-SHA2-128s
-/// (FIPS 205) for the owner's root; each signed text names its scheme.</summary>
+/// <summary>
+/// The signature schemes (spec/release.md): composites at NIST category 5, each valid only if both halves verify. Signers
+/// and nodes are draft-ietf-lamps-pq-composite-sigs-15's id-MLDSA87-ECDSA-P384-SHA512; the owner's root is SLH-DSA-SHA2-256s
+/// with ECDSA P-384 in the same construction. A signature is the post-quantum half, fixed in size, then one canonical DER
+/// Ecdsa-Sig-Value (RFC 3279 §2.2.3) of 8 to 104 bytes; each signed text names its scheme.
+/// </summary>
 public static class Schemes {
-    public const string Signer = "ml-dsa-87";
-    public const int SignerKeyBytes = 2592;
-    public const int SignerSignatureBytes = 4627;
-    public const string Root = "slh-dsa-sha2-128s";
-    public const int RootKeyBytes = 32;
-    public const int RootSignatureBytes = 7856;
+    public const string Signer = "mldsa87-ecdsa-p384-sha512";
+    public const int SignerKeyBytes = 2689;
+    public const int SignerPqBytes = 4627;
+    public const string Root = "slhdsa256s-ecdsa-p384-sha512";
+    public const int RootKeyBytes = 161;
+    public const int RootPqBytes = 29792;
+    public const int EcdsaMin = 8, EcdsaMax = 104;
 
-    /// <summary>A placeholder signature of zeros, for a text not yet signed.</summary>
-    public static string Unsigned(int bytes) => new('0', 2 * bytes);
+    public static int PqBytes(string scheme) => scheme switch {
+        Signer => SignerPqBytes,
+        Root => RootPqBytes,
+        _ => -1,
+    };
+
+    /// <summary>Whether the bytes have the scheme's shape: its post-quantum half, then one canonical DER ECDSA signature.</summary>
+    public static bool IsSignature(string scheme, ReadOnlySpan<byte> bytes) {
+        var pq = PqBytes(scheme);
+        return pq > 0 && bytes.Length >= pq + EcdsaMin && bytes.Length <= pq + EcdsaMax && IsEcdsaDer(bytes[pq..]);
+    }
+
+    /// <summary>A placeholder for a text not yet signed: zeros, then the DER of r = s = 0 (well formed, never valid).</summary>
+    public static byte[] Unsigned(string scheme) => [.. new byte[PqBytes(scheme)], 0x30, 0x06, 0x02, 0x01, 0x00, 0x02, 0x01, 0x00];
+    public static string UnsignedHex(string scheme) => Convert.ToHexStringLower(Unsigned(scheme));
+
+    /// <summary>SEQUENCE { INTEGER r, INTEGER s } in DER: short lengths, each integer non-negative, minimal and at most 49
+    /// bytes (P-384's order is 48 bytes, plus a zero byte before a set high bit), nothing after.</summary>
+    static bool IsEcdsaDer(ReadOnlySpan<byte> d) {
+        if (d.Length < 2 || d[0] != 0x30 || d[1] >= 0x80 || d[1] != d.Length - 2) {
+            return false;
+        }
+        var at = 2;
+        for (var i = 0; i < 2; i++) {
+            if (at + 2 > d.Length || d[at] != 0x02) {
+                return false;
+            }
+            int n = d[at + 1];
+            if (n == 0 || n > 49 || at + 2 + n > d.Length) {
+                return false;
+            }
+            var v = d.Slice(at + 2, n);
+            if ((v[0] & 0x80) != 0 || (n > 1 && v[0] == 0 && (v[1] & 0x80) == 0)) {
+                return false;
+            }
+            at += 2 + n;
+        }
+        return at == d.Length;
+    }
 }
 
 /// <summary>A release manifest (spec/release.md §1). The signature is carried, not checked: bootstrap/Crypto checks it.</summary>
@@ -139,7 +190,7 @@ public sealed record Manifest(string Channel, ulong Sequence, Digest Parent, Seq
         }
         Lines.Sorted(objects.Select(o => o.Hash.ToString()), "object");
         var signer = Lines.Hash(c.Take("signer", 1)[0]);
-        var signature = Lines.Keyed(c.Take("signature", 2), Schemes.Signer, Schemes.SignerSignatureBytes, "the manifest's signature");
+        var signature = Lines.Signed(c.Take("signature", 2), Schemes.Signer, "the manifest's signature");
         c.End();
         var m = new Manifest(channel, sequence, parent, stubs.ToArray(), nodes.ToArray(), worlds.ToArray(), objects.ToArray(), signer, signature);
         var roles = m.Stubs.Concat(m.Nodes).Concat(m.Worlds).Select(r => r.Hash.ToString()).ToHashSet();
@@ -170,8 +221,8 @@ public sealed record Manifest(string Channel, ulong Sequence, Digest Parent, Seq
 }
 
 /// <summary>A signer certificate (spec/release.md §2).</summary>
-/// <summary>A signer certificate (spec/release.md §2): an ML-DSA-87 key (hex) the SLH-DSA-SHA2-128s root vouches for.</summary>
-public sealed record Certificate(string Key, Seq<string> Channels, ulong NotAfter, Digest Root, string Signature) {
+/// <summary>A signer certificate (spec/release.md §2): a signer's composite key the owner's composite root vouches for, both in hex.</summary>
+public sealed record Certificate(string Key, Seq<string> Channels, ulong NotAfter, string Root, string Signature) {
     public string SigningInput => $"puck-cert 1\nkey {Schemes.Signer} {Key}\nchannels {string.Join(',', Channels)}\nnot-after {NotAfter}\nroot {Schemes.Root} {Root}\n";
     public string Text => SigningInput + $"signature {Schemes.Root} {Signature}\n";
     public Digest Name => Digest.Of(Encoding.ASCII.GetBytes(Text));
@@ -186,8 +237,8 @@ public sealed record Certificate(string Key, Seq<string> Channels, ulong NotAfte
         }
         Lines.Sorted(channels, "channels");
         var notAfter = Lines.Number(c.Take("not-after", 1)[0]);
-        var root = Lines.Hash(Lines.Keyed(c.Take("root", 2), Schemes.Root, Schemes.RootKeyBytes, "the certificate's root"));
-        var signature = Lines.Keyed(c.Take("signature", 2), Schemes.Root, Schemes.RootSignatureBytes, "the certificate's signature");
+        var root = Lines.Keyed(c.Take("root", 2), Schemes.Root, Schemes.RootKeyBytes, "the certificate's root");
+        var signature = Lines.Signed(c.Take("signature", 2), Schemes.Root, "the certificate's signature");
         c.End();
         var cert = new Certificate(key, channels, notAfter, root, signature);
         Require.That(cert.Text == text, "REL01", "certificate line 1 is not canonical; write the certificate as spec/release.md shows");
@@ -195,8 +246,8 @@ public sealed record Certificate(string Key, Seq<string> Channels, ulong NotAfte
     }
 
     /// <summary>The checks of §3 step 2 that need no signature: root, channel, expiry.</summary>
-    public void Allows(Digest stubRoot, string channel, ulong now) {
-        Require.That(Root == stubRoot, "REL11", $"certificate {Name} is signed by root {Root}, not this stub's root; sign it with the owner's root");
+    public void Allows(string stubRoot, string channel, ulong now) {
+        Require.That(Root == stubRoot, "REL11", $"certificate {Name} is signed by root {Root[..16]}..., not this stub's root; sign it with the owner's root");
         Require.That(Channels.Contains(channel), "REL12", $"certificate {Name} may sign {string.Join(",", Channels)}, not '{channel}'; issue a certificate for the channel");
         Require.That(now <= NotAfter, "REL13", $"certificate {Name} expired at {NotAfter}; issue a new certificate");
     }

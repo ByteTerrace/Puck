@@ -10,12 +10,12 @@ namespace Puck.Channel;
 /// <summary>puck-channel: the channel server and the publisher, for developer machines (spec/channel.md).</summary>
 public static class Program {
     const string Usage = """
-        puck-channel serve <store directory> <root public key, 64 hex> [<address:port>, default 127.0.0.1:7311]
+        puck-channel serve <store directory> <root public key, 322 hex> [<address:port>, default 127.0.0.1:7311]
             serves the store's channels until Ctrl+C; heads are accepted only if they verify under the root
         puck-channel root <secret file>
-            makes the owner's SLH-DSA-SHA2-128s root secret in the file if it has none, and prints its public key
+            makes the owner's root secret (SLH-DSA-SHA2-256s with ECDSA P-384) in the file if it has none, and prints its public key
         puck-channel key <secret file>
-            makes this machine's ML-DSA-87 signing seed in the file if it has none, and prints its public key
+            makes this machine's signing secret (ML-DSA-87 with ECDSA P-384) in the file if it has none, and prints its public key
         puck-channel certify <root secret file> <signer public key file> <channel>[,<channel>...] <not-after, Unix seconds>
             prints a signer certificate (spec/release.md §2) for the key printed by 'key', signed by the root
         puck-channel publish <host:port> <channel> <secret file> <certificate file> <product>...
@@ -43,7 +43,7 @@ public static class Program {
     }
 
     static async Task<int> Serve(string dir, string rootKey, string at) {
-        var root = Digest.Parse(rootKey, "REL03", "root public key");
+        var root = rootKey.Length == 2 * Schemes.RootKeyBytes && Hex.IsLower(rootKey) ? rootKey : throw new ArgumentException($"the root public key is {2 * Schemes.RootKeyBytes} lowercase hex digits ({Schemes.Root}), as puck-channel root prints it");
         var server = new ChannelServer(new Store(dir), root, () => (ulong)DateTimeOffset.UtcNow.ToUnixTimeSeconds());
         var bound = server.Start(IPEndPoint.Parse(at));
         Console.WriteLine($"puck-channel serving {Path.GetFullPath(dir)} on {bound}, root {root}");
@@ -59,24 +59,24 @@ public static class Program {
 
     static int Root(string file) {
         if (!File.Exists(file)) {
-            File.WriteAllBytes(file, SlhDsaSha2128s.GenerateKey().Secret);
+            File.WriteAllBytes(file, SlhDsa256sEcdsaP384.NewSecretKey());
         }
-        Console.WriteLine(Signatures.RootKey(Secret(file, SlhDsaSha2128s.SecretKeySize)));
+        Console.WriteLine(Signatures.RootKey(Secret(file, SlhDsa256sEcdsaP384.SecretKeySize)));
         return 0;
     }
 
     static int Key(string file) {
         if (!File.Exists(file)) {
-            File.WriteAllBytes(file, MlDsa87.NewSeed());
+            File.WriteAllBytes(file, MlDsa87EcdsaP384.NewSecretKey());
         }
-        Console.WriteLine(Signatures.SignerKey(Secret(file, MlDsa87.SeedSize)));
+        Console.WriteLine(Signatures.SignerKey(Secret(file, MlDsa87EcdsaP384.SecretKeySize)));
         return 0;
     }
 
     static int Certify(string rootSecret, string keyFile, string channels, string notAfter) {
-        var secret = Secret(rootSecret, SlhDsaSha2128s.SecretKeySize);
+        var secret = Secret(rootSecret, SlhDsa256sEcdsaP384.SecretKeySize);
         var key = File.ReadAllText(keyFile, Encoding.ASCII).Trim();
-        var unsigned = new Certificate(key, channels.Split(','), Lines(notAfter), Signatures.RootKey(secret), Schemes.Unsigned(Schemes.RootSignatureBytes));
+        var unsigned = new Certificate(key, channels.Split(','), Lines(notAfter), Signatures.RootKey(secret), Schemes.UnsignedHex(Schemes.Root));
         Console.Write(Certificate.Parse(Signatures.Sign(Certificate.Parse(unsigned.Text), secret).Text).Text);
         return 0;
     }
@@ -103,7 +103,7 @@ public static class Program {
             }
         }
         await using var client = new ChannelClient(host, port);
-        var m = await new Publisher(client, channel, certificate, Secret(secretFile, MlDsa87.SeedSize)).PublishAsync(new Release(stubs, nodes, worlds, objects));
+        var m = await new Publisher(client, channel, certificate, Secret(secretFile, MlDsa87EcdsaP384.SecretKeySize)).PublishAsync(new Release(stubs, nodes, worlds, objects));
         Console.WriteLine($"channel {channel} head {m.Sequence} {m.Name}");
         return 0;
     }

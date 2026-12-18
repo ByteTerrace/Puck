@@ -4,16 +4,17 @@ using System.Security.Cryptography;
 namespace Puck.Crypto;
 
 /// <summary>
-/// SLH-DSA-SHA2-128s (FIPS 205, security category 1): the owner's root key (spec/release.md §2), which signs certificates
-/// rarely. Written in C# from FIPS 205, each method naming its algorithm, because .NET's SlhDsa has no Windows provider
-/// (and is [Experimental] in .NET 11); it is the reference the stub's verifier in the language is checked against. The
-/// SHA2-128 sets hash with SHA-256 alone (§11.2.1): F, H, T_l and PRF over the compressed address, PRF_msg as
-/// HMAC-SHA-256 and H_msg as MGF1-SHA-256, all on the platform's SHA-256 (FIPS 180-4). Not constant-time: the root
-/// signs on its owner's machine, and verification handles only public data.
+/// SLH-DSA-SHA2-256s (FIPS 205, security category 5): the hash-based half of the owner's root key (spec/release.md §2),
+/// which signs certificates rarely. Written in C# from FIPS 205, each method naming its algorithm, because .NET's SlhDsa
+/// has no Windows provider (and is [Experimental] in .NET 11); it is the reference the stub's verifier in the language
+/// is checked against. At category 5 the SHA2 functions are §11.2.2's: F and PRF are SHA-256 over PK.seed padded to one
+/// 64-byte block, H and T_l SHA-512 over PK.seed padded to one 128-byte block, PRF_msg HMAC-SHA-512 and H_msg
+/// MGF1-SHA-512, all on the platform's SHA-2 (FIPS 180-4). Not constant-time: the root signs on its owner's machine, and
+/// verification handles only public data.
 /// </summary>
-public static class SlhDsaSha2128s {
-    // FIPS 205 Table 2, SLH-DSA-SHA2-128s.
-    const int N = 16, H = 63, D = 7, HPrime = 9, A = 12, K = 14, LgW = 4;
+public static class SlhDsaSha2256s {
+    // FIPS 205 Table 2, SLH-DSA-SHA2-256s.
+    const int N = 32, H = 64, D = 8, HPrime = 8, A = 14, K = 22, LgW = 4;
     const int W = 1 << LgW;
     const int Len1 = 8 * N / LgW;              // (5.1)
     const int Len2 = 3;                        // (5.3): floor(log2(len1 (w - 1)) / lg_w) + 1
@@ -35,7 +36,7 @@ public static class SlhDsaSha2128s {
     /// <summary>slh_keygen_internal (Algorithm 18): SK = SK.seed ‖ SK.prf ‖ PK.seed ‖ PK.root, PK = PK.seed ‖ PK.root.</summary>
     public static (byte[] Secret, byte[] Public) KeyGen(ReadOnlySpan<byte> skSeed, ReadOnlySpan<byte> skPrf, ReadOnlySpan<byte> pkSeed) {
         if (skSeed.Length != N || skPrf.Length != N || pkSeed.Length != N) {
-            throw new ArgumentException($"SLH-DSA-SHA2-128s seeds are {N} bytes each");
+            throw new ArgumentException($"SLH-DSA-SHA2-256s seeds are {N} bytes each");
         }
         var c = new Hashes(pkSeed.ToArray(), skSeed.ToArray());
         var adrs = new Adrs();
@@ -61,7 +62,7 @@ public static class SlhDsaSha2128s {
     /// <summary>slh_sign_internal (Algorithm 19).</summary>
     public static byte[] SignInternal(ReadOnlySpan<byte> secret, ReadOnlySpan<byte> message, ReadOnlySpan<byte> addrnd) {
         if (secret.Length != SecretKeySize || addrnd.Length is not (0 or N)) {
-            throw new ArgumentException($"an SLH-DSA-SHA2-128s secret key is {SecretKeySize} bytes and addrnd {N} bytes (or none, for the deterministic variant)");
+            throw new ArgumentException($"an SLH-DSA-SHA2-256s secret key is {SecretKeySize} bytes and addrnd {N} bytes (or none, for the deterministic variant)");
         }
         var skSeed = secret[..N];
         var skPrf = secret[N..(2 * N)];
@@ -69,7 +70,7 @@ public static class SlhDsaSha2128s {
         var pkRoot = secret[(3 * N)..];
         var c = new Hashes(pkSeed.ToArray(), skSeed.ToArray());
         var signature = new byte[SignatureSize];
-        using (var prf = IncrementalHash.CreateHMAC(HashAlgorithmName.SHA256, skPrf)) {  // PRF_msg(SK.prf, opt_rand, M)
+        using (var prf = IncrementalHash.CreateHMAC(HashAlgorithmName.SHA512, skPrf)) {  // PRF_msg(SK.prf, opt_rand, M)
             prf.AppendData(addrnd.Length == 0 ? pkSeed : addrnd);
             prf.AppendData(message);
             prf.GetHashAndReset().AsSpan(0, N).CopyTo(signature);
@@ -105,23 +106,24 @@ public static class SlhDsaSha2128s {
         return HtVerify(c, pkFors, signature[(N + ForsSize)..], idxTree, idxLeaf, pkRoot);
     }
 
-    /// <summary>H_msg (§11.2.1) and Algorithm 19's lines 7-10: the FORS message, the tree and the leaf.</summary>
+    /// <summary>H_msg (§11.2.2) and Algorithm 19's lines 7-10: the FORS message, the tree and the leaf.</summary>
     static (byte[] Md, ulong Tree, uint Leaf) Digest(ReadOnlySpan<byte> r, ReadOnlySpan<byte> pkSeed, ReadOnlySpan<byte> pkRoot, ReadOnlySpan<byte> message) {
-        Span<byte> seed = stackalloc byte[2 * N + 32 + 4];
-        using (var inner = IncrementalHash.CreateHash(HashAlgorithmName.SHA256)) {
+        Span<byte> seed = stackalloc byte[2 * N + 64 + 4];
+        using (var inner = IncrementalHash.CreateHash(HashAlgorithmName.SHA512)) {
             inner.AppendData(r);
             inner.AppendData(pkSeed);
             inner.AppendData(pkRoot);
             inner.AppendData(message);
-            inner.GetHashAndReset(seed.Slice(2 * N, 32));
+            inner.GetHashAndReset(seed.Slice(2 * N, 64));
         }
         r.CopyTo(seed);
         pkSeed.CopyTo(seed[N..]);
-        Span<byte> digest = stackalloc byte[32];  // MGF1-SHA-256(R ‖ PK.seed ‖ SHA-256(...), m = 30): one block, counter 0
-        SHA256.HashData(seed, digest);
-        var md = digest[..21].ToArray();                                        // ceil(k a / 8)
-        var tree = BinaryPrimitives.ReadUInt64BigEndian([0, .. digest.Slice(21, 7)]) & ((1UL << (H - H / D)) - 1);
-        var leaf = (uint)BinaryPrimitives.ReadUInt16BigEndian(digest.Slice(28, 2)) & ((1u << (H / D)) - 1);
+        Span<byte> digest = stackalloc byte[64];  // MGF1-SHA-512(R ‖ PK.seed ‖ SHA-512(...), m = 47): one block, counter 0
+        SHA512.HashData(seed, digest);
+        const int Md = (K * A + 7) / 8, TreeBytes = (H - H / D + 7) / 8;      // 39 and 7
+        var md = digest[..Md].ToArray();
+        var tree = BinaryPrimitives.ReadUInt64BigEndian([0, .. digest.Slice(Md, TreeBytes)]) & ((1UL << (H - H / D)) - 1);
+        var leaf = (uint)digest[Md + TreeBytes] & ((1u << (H / D)) - 1);   // ceil(h / 8d) = 1 byte
         return (md, tree, leaf);
     }
 
@@ -144,7 +146,7 @@ public static class SlhDsaSha2128s {
     static void Chain(Hashes c, Span<byte> x, int i, int s, Adrs adrs) {
         for (var j = i; j < i + s; j++) {
             adrs.SetHash((uint)j);
-            c.Tweak(adrs, x, x);
+            c.F(adrs, x, x);
         }
     }
 
@@ -175,7 +177,7 @@ public static class SlhDsaSha2128s {
         var pkAdrs = adrs.Copy();
         pkAdrs.SetTypeAndClear(WotsPk);
         pkAdrs.SetKeyPair(adrs.KeyPair);
-        c.Tweak(pkAdrs, tmp, pk);
+        c.T(pkAdrs, tmp, pk);
     }
 
     /// <summary>wots_sign (Algorithm 7).</summary>
@@ -207,7 +209,7 @@ public static class SlhDsaSha2128s {
         var pkAdrs = adrs.Copy();
         pkAdrs.SetTypeAndClear(WotsPk);
         pkAdrs.SetKeyPair(adrs.KeyPair);
-        c.Tweak(pkAdrs, tmp, pk);
+        c.T(pkAdrs, tmp, pk);
     }
 
     /// <summary>xmss_node (Algorithm 9).</summary>
@@ -224,7 +226,7 @@ public static class SlhDsaSha2128s {
         adrs.SetTypeAndClear(Tree);
         adrs.SetTreeHeight((uint)z);
         adrs.SetTreeIndex(i);
-        c.Tweak(adrs, pair, node);
+        c.T(adrs, pair, node);
     }
 
     /// <summary>xmss_sign (Algorithm 10): the WOTS+ signature, then the authentication path.</summary>
@@ -258,7 +260,7 @@ public static class SlhDsaSha2128s {
                 auth.CopyTo(pair);
                 node.CopyTo(pair[N..]);
             }
-            c.Tweak(adrs, pair, node);
+            c.T(adrs, pair, node);
         }
         node.CopyTo(root);
     }
@@ -315,7 +317,7 @@ public static class SlhDsaSha2128s {
             ForsSkGen(c, adrs, i, sk);
             adrs.SetTreeHeight(0);
             adrs.SetTreeIndex(i);
-            c.Tweak(adrs, sk, node);
+            c.F(adrs, sk, node);
             return;
         }
         Span<byte> pair = stackalloc byte[2 * N];
@@ -323,7 +325,7 @@ public static class SlhDsaSha2128s {
         ForsNode(c, 2 * i + 1, z - 1, adrs, pair[N..]);
         adrs.SetTreeHeight((uint)z);
         adrs.SetTreeIndex(i);
-        c.Tweak(adrs, pair, node);
+        c.T(adrs, pair, node);
     }
 
     /// <summary>fors_sign (Algorithm 16): per tree, the secret value then its authentication path.</summary>
@@ -350,7 +352,7 @@ public static class SlhDsaSha2128s {
             var part = sig.Slice(i * (A + 1) * N, (A + 1) * N);
             adrs.SetTreeHeight(0);
             adrs.SetTreeIndex((uint)((i << A) + indices[i]));
-            c.Tweak(adrs, part[..N], node);
+            c.F(adrs, part[..N], node);
             for (var j = 0; j < A; j++) {
                 adrs.SetTreeHeight((uint)(j + 1));
                 var auth = part.Slice((1 + j) * N, N);
@@ -363,31 +365,38 @@ public static class SlhDsaSha2128s {
                     auth.CopyTo(pair);
                     node.CopyTo(pair[N..]);
                 }
-                c.Tweak(adrs, pair, node);
+                c.T(adrs, pair, node);
             }
             node.CopyTo(roots.Slice(i * N, N));
         }
         var pkAdrs = adrs.Copy();
         pkAdrs.SetTypeAndClear(ForsRoots);
         pkAdrs.SetKeyPair(adrs.KeyPair);
-        c.Tweak(pkAdrs, roots, pk);
+        c.T(pkAdrs, roots, pk);
     }
 
-    /// <summary>F, H, T_l and PRF of the SHA2 sets at category 1 (§11.2.1): Trunc_n(SHA-256(PK.seed ‖ toByte(0, 64 - n) ‖
-    /// ADRSc ‖ M)), where PRF's M is SK.seed.</summary>
+    /// <summary>The tweakable hashes of the SHA2 sets at category 5 (§11.2.2): F and PRF are Trunc_n(SHA-256(PK.seed ‖
+    /// toByte(0, 64 - n) ‖ ADRSc ‖ M)), PRF's M being SK.seed; H and T_l are Trunc_n(SHA-512(PK.seed ‖ toByte(0, 128 - n) ‖
+    /// ADRSc ‖ M)).</summary>
     sealed class Hashes(byte[] pkSeed, byte[] skSeed) {
-        public void Tweak(Adrs adrs, ReadOnlySpan<byte> m, Span<byte> output) {
-            Span<byte> input = stackalloc byte[64 + 22 + m.Length];
+        public void F(Adrs adrs, ReadOnlySpan<byte> m, Span<byte> output) => Tweak(adrs, m, output, 64);
+        public void T(Adrs adrs, ReadOnlySpan<byte> m, Span<byte> output) => Tweak(adrs, m, output, 128);
+        public void Prf(Adrs adrs, Span<byte> output) => Tweak(adrs, skSeed, output, 64);
+
+        void Tweak(Adrs adrs, ReadOnlySpan<byte> m, Span<byte> output, int block) {
+            Span<byte> input = stackalloc byte[block + 22 + m.Length];
             pkSeed.CopyTo(input);
-            input[N..64].Clear();
-            adrs.Compress(input.Slice(64, 22));
-            m.CopyTo(input[86..]);
-            Span<byte> h = stackalloc byte[32];
-            SHA256.HashData(input, h);
+            input[N..block].Clear();
+            adrs.Compress(input.Slice(block, 22));
+            m.CopyTo(input[(block + 22)..]);
+            Span<byte> h = stackalloc byte[64];
+            if (block == 64) {
+                SHA256.HashData(input, h);
+            } else {
+                SHA512.HashData(input, h);
+            }
             h[..N].CopyTo(output);
         }
-
-        public void Prf(Adrs adrs, Span<byte> output) => Tweak(adrs, skSeed, output);
     }
 
     /// <summary>The 32-byte address (§4.2) and its 22-byte compression for the SHA2 sets (§11.2).</summary>

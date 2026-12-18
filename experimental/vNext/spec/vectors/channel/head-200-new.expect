@@ -1,6 +1,6 @@
 meaning: the long-poll woken by release/manifest-2
 expect: accept
-sha256: e6ee05d1bf634bf0b5b44e396ae3880b4645517e12ba3909b8fcb7e09a1c5840
+sha256: cfcb4dee9ae57275369e8f19ad930db99687581f233032473097104371f75b73
 start: HTTP/1.1 200 OK
-etag: "1cee640697a0662d1589f5229a1593c36bc2a701f7f4e23db253a0127070c577"
-body-length: 10383
+etag: "36e437bdf18b4dac7ef388bc6d89787164d0983a52c7a58be63fe8acf263467a"
+body-length: 10603

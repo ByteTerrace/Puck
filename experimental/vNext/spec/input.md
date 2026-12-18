@@ -9,9 +9,11 @@ code is `bootstrap/Formats/Input.cs`.
 ## 1. Identities
 
 ```
-WorldId = SHA-256(tag("puck.world.v1") ‖ owner key[32] ‖ str family ‖ nonce[16])    fixed at genesis; survives every update
-NodeId  = the SHA-256 of the node's ML-DSA-87 public key (FIPS 204, 2,592 bytes), made when a node is installed; the
-          public key is a product named by its NodeId, so a verifier fetches it like any object (spec/channel.md §4)
+WorldId = SHA-256(tag("puck.world.v1") ‖ owner[32] ‖ str family ‖ nonce[16])    fixed at genesis; survives every update
+owner   = the SHA-256 of the owner's root public key (both halves, 161 bytes, spec/release.md §2): the key that signs
+          the world's epoch-0 lease
+NodeId  = the SHA-256 of the node's composite public key (mldsa87-ecdsa-p384-sha512, both halves, 2,689 bytes), made
+          when a node is installed; the public key is a product named by its NodeId, so a verifier fetches it like any object (spec/channel.md §4)
 ```
 
 A world has one authority at a time (its lease holder, §4), and each node runs each world as authority, replica (it
@@ -63,14 +65,14 @@ machine and a stream that crossed an authority transfer give the same state hash
 ```
 lease body  = tag("puck.lease.v1") ‖ world[32] ‖ u32 epoch ‖ holder[32] ‖ u64 from tick ‖ checkpoint[32] ‖ previous lease[32]
 lease       = lease body ‖ signer[32] ‖ signature
-signature   = str scheme ‖ u32 n ‖ n bytes        ml-dsa-87 (4,627 bytes) by a node, slh-dsa-sha2-128s (7,856) by the owner's root
+signature   = str scheme ‖ u32 n ‖ n bytes        mldsa87-ecdsa-p384-sha512 by a node, slhdsa256s-ecdsa-p384-sha512 by the owner's root
 checkpoint  = tag("puck.checkpoint.v1") ‖ world[32] ‖ u32 epoch ‖ u64 tick ‖ chain[32] ‖ plan[32] ‖ state[32] ‖ snapshot[32]
 ```
 
 - The **lease** at epoch 0 is signed by the owner, with `from tick = 1`, checkpoint and previous lease zero. Epoch
   `e + 1` is signed by the holder of epoch `e`. `signer` names the signing key as a NodeId does (the owner's: the
-  SHA-256 of the root's public key, `spec/release.md` §2), and the signature, in that key's scheme (the root's
-  SLH-DSA-SHA2-128s, a node's ML-DSA-87), is over the lease body's exact bytes, pure, with an empty context. A lease's name is the SHA-256 of its
+  SHA-256 of the root's public key, `spec/release.md` §2), and the signature, in that key's composite scheme (the root's
+  or a node's, `spec/release.md`: both halves must verify), is over the lease body's exact bytes, with an empty context. A lease's name is the SHA-256 of its
   bytes, which the next lease's `previous lease` names.
 - A **checkpoint** is a product: the chain, plan and state hash after `tick`, and `snapshot`, the hash of the arena's raw
   bytes (a product too). Pending events, acknowledgement floors and routes are in the arena, so the checkpoint carries
@@ -158,7 +160,7 @@ statistics (`spec/frame.md` §2); reserve everything B needs alongside A (`spec/
 ```
 prepare body = tag("puck.prepare.v1") ‖ world[32] ‖ u32 epoch ‖ node[32] ‖ predecessor plan[32] ‖ candidate plan[32] ‖
                u32 status (1 ready, 2 refused) ‖ str reason ('' when ready)
-prepare      = prepare body ‖ signature             ml-dsa-87 by the node's key over the body (signature as in §4)
+prepare      = prepare body ‖ signature             mldsa87-ecdsa-p384-sha512 by the node's key over the body (as in §4)
 ```
 
 **Commit:** the authority writes `switch B` into `TickInput_T` only after every replica in the set acknowledged ready for
@@ -182,7 +184,7 @@ epoch <decimal>
 release <64 hex>                 the manifest's hash
 plan <64 hex>                    the candidate plan
 outcome accepted <tick>          or: outcome refused <tick, or 'prepare'> <reason, to the end of the line>
-signature ml-dsa-87 <9254 hex>   ML-DSA-87 by the node's key over every byte above this line
+signature mldsa87-ecdsa-p384-sha512 <hex>   the node's composite over every byte above this line
 ```
 
 ASCII, LF line endings, exactly these lines in this order, decimals without leading zeros, hex lowercase.
@@ -206,12 +208,12 @@ so replacement characters cannot change the bytes being verified (`INP12`).
 | `INP10` | `TickInput has {n} bytes after its end; nothing follows the acknowledgements` |
 | `INP11` | `the stream's tick {tick} does not follow {previous}; ticks are consecutive from 1` |
 | `INP12` | `report line {n} is '{line}' but must be '{expected}'; write the report as spec/input.md §6 does` |
+| `INP13` | `prepare status {status} must be 1 (ready, with no reason) or 2 (refused, with a reason); write the prepare as spec/input.md §6 does` |
 | `INP14` | `{what} is not a value of its type ({reason}); quantize it to the type (an axis to [-32767, 32767]) before recording it` |
 | `INP15` | `port {port} changes destination with {n} events pending; wait for their acknowledgement before re-routing` |
 | `INP16` | `port {port}'s event comes from {sender}, not its source {source}; record events from the port's source only` |
-| `INP17` | `the {record}'s signature names the scheme '{scheme}' with {n} bytes, but a {record} is signed with {scheme} ({size} bytes); sign it with the scheme spec/input.md names` |
+| `INP17` | `the {record}'s signature is '{got}' with {n} bytes, but a {record} is signed with {expected} (its fixed half, then a DER ECDSA signature); sign it with the scheme spec/input.md names` |
 | `INP18` | `the signature does not verify under the named key. Check the signer and fetch the record again` |
-| `INP13` | `prepare status {status} must be 1 (ready, with no reason) or 2 (refused, with a reason); write the prepare as spec/input.md §6 does` |
 
 ## Vectors
 
@@ -224,7 +226,8 @@ Omitting the callback checks only plan and value constraints. The scheduler must
 state hash, across the constant edit's switch at tick 301 (law `chain/slice-trace`); law `chain/plan-in-chain` shows the
 attack on C 1's case (one input under two plans chains differently). `spec/vectors/lease/`,
 `prepare/` and `report/` give signing inputs and records checked by `input/signed-files` under the test keys (the owner's root,
-`spec/release.md` Vectors; the test node, the ML-DSA-87 key of the seed `SHA-256(tag("puck.test.node"))`).
+`spec/release.md` Vectors; the test node, made as the test signer is from `"puck.test.node"`: the ML-DSA seed `SHA-256(tag("puck.test.node"))`
+and the scalar `SHA-384(tag("puck.test.node.ecdsa"))`).
 `checkpoint/slice` binds the chain and state at tick 300 to the raw arena in `state/slice-tick300`. The transfer example
 branches here, with a successor lease from tick 301. The main trace keeps epoch 0. Short lease and checkpoint records
 give `INP01`. `lease/genesis` and `prepare/ready-signed` carry the complete records (`in.record: signed`) with a

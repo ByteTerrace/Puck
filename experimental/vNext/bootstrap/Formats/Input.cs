@@ -212,26 +212,22 @@ public static class Chain {
 
 /// <summary>
 /// A signature in a binary record (spec/input.md §4, §6): str scheme ‖ u32 n ‖ n bytes, the scheme one of spec/release.md's
-/// (ml-dsa-87 for nodes, slh-dsa-sha2-128s for the owner's root) and n its signature size.
+/// composites (mldsa87-ecdsa-p384-sha512 for nodes, slhdsa256s-ecdsa-p384-sha512 for the owner's root) and the bytes in
+/// its shape (Schemes.IsSignature).
 /// </summary>
 public sealed record TaggedSignature(string Scheme, byte[] Bytes) {
-    public static int Size(string scheme) => scheme switch {
-        Schemes.Signer => Schemes.SignerSignatureBytes,
-        Schemes.Root => Schemes.RootSignatureBytes,
-        _ => -1,
-    };
-
-    /// <summary>A placeholder of zeros, for a record not yet signed.</summary>
-    public static TaggedSignature Unsigned(string scheme) => new(scheme, new byte[Size(scheme)]);
+    /// <summary>A placeholder, for a record not yet signed.</summary>
+    public static TaggedSignature Unsigned(string scheme) => new(scheme, Schemes.Unsigned(scheme));
 
     public void Write(ByteWriter w) => w.Str(Scheme).U32((uint)Bytes.Length).Bytes(Bytes);
 
     public static TaggedSignature Read(ref ByteReader r, string record, params string[] schemes) {
         var scheme = r.Str("signature scheme", "INP01");
         var n = r.U32("signature length");
-        Require.That(schemes.Contains(scheme) && n == Size(scheme), "INP17",
-            $"the {record}'s signature names the scheme '{scheme}' with {n} bytes, but a {record} is signed with {string.Join(" or ", schemes.Select(s => $"{s} ({Size(s)} bytes)"))}; sign it with the scheme spec/input.md names");
-        return new TaggedSignature(scheme, r.Bytes((int)n, "signature").ToArray());
+        var bytes = r.Bytes((int)Math.Min(n, int.MaxValue), "signature").ToArray();
+        Require.That(schemes.Contains(scheme) && Schemes.IsSignature(scheme, bytes), "INP17",
+            $"the {record}'s signature is '{scheme}' with {n} bytes, but a {record} is signed with {string.Join(" or ", schemes)} (its fixed half, then a DER ECDSA signature); sign it with the scheme spec/input.md names");
+        return new TaggedSignature(scheme, bytes);
     }
 }
 
@@ -332,7 +328,7 @@ public sealed record Report(Digest World, Digest Node, uint Epoch, Digest Releas
         return Decode(Encoding.ASCII.GetString(bytes));
     }
 
-    /// <summary>Reads a report (the signing input, then 'signature ml-dsa-87' and its hex), giving the report and the signature.</summary>
+    /// <summary>Reads a report (the signing input, then 'signature mldsa87-ecdsa-p384-sha512' and its hex), giving the report and the signature.</summary>
     public static (Report Report, byte[] Signature) Decode(string text) {
         var lines = text.Split('\n');
         Require.That(lines.Length == 9 && lines[^1] == "", "INP12", $"the report has {lines.Length - 1} lines (and must end with a newline) but a report has 8; write the report as spec/input.md §6 does");
@@ -360,8 +356,8 @@ public sealed record Report(Digest World, Digest Node, uint Epoch, Digest Releas
             report = new Report(world, node, (uint)epoch, release, plan, false, when == "prepare" ? null : Decimal(when, 7), rest[(space + 1)..]);
         }
         var sig = Line(7, "signature").Split(' ');
-        Require.That(sig.Length == 2 && sig[0] == Schemes.Signer && sig[1].Length == 2 * Schemes.SignerSignatureBytes && Hex.IsLower(sig[1]), "INP17",
-            $"the report's signature line names '{sig[0]}' with {(sig.Length == 2 ? sig[1].Length : 0)} hex digits, but a report is signed with {Schemes.Signer} ({2 * Schemes.SignerSignatureBytes} lowercase hex digits); sign it with the scheme spec/input.md names");
+        Require.That(sig.Length == 2 && sig[0] == Schemes.Signer && sig[1].Length % 2 == 0 && Hex.IsLower(sig[1]) && Schemes.IsSignature(Schemes.Signer, Convert.FromHexString(sig[1])), "INP17",
+            $"the report's signature line is '{(sig.Length > 0 ? sig[0] : "")}' with {(sig.Length == 2 ? sig[1].Length / 2 : 0)} bytes, but a report is signed with {Schemes.Signer} (its fixed half, then a DER ECDSA signature); sign it with the scheme spec/input.md names");
         var signature = Convert.FromHexString(sig[1]);
         Require.That(report.Text(signature) == text, "INP12", "report line 1 is not canonical; write the report as spec/input.md §6 does");
         return (report, signature);

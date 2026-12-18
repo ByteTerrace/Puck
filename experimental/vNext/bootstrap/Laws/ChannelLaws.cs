@@ -211,7 +211,7 @@ public static class ChannelLaws {
             await client.SendAsync("PUT", $"/o/{Digest.Of(bytes)}", [Octet], bytes);
         }
         var key = Digest.Of(Ascii("a build_key"));
-        var unsigned = new BuildAssociation("test", key, new Product(Digest.Of(Ascii("an image")), 8), new Product(Digest.Of(Ascii("an interface")), 12), Seq<Product>.Empty, Releases.Cert.Name, Schemes.Unsigned(Schemes.SignerSignatureBytes));
+        var unsigned = new BuildAssociation("test", key, new Product(Digest.Of(Ascii("an image")), 8), new Product(Digest.Of(Ascii("an interface")), 12), Seq<Product>.Empty, Releases.Cert.Name, Schemes.UnsignedHex(Schemes.Signer));
         var b = Signatures.Sign(unsigned, Releases.Cert, Releases.SignerSecret);
         Assert.Equal(404, (await client.SendAsync("GET", $"/d/{key}")).Status, "no association yet");
         Assert.Equal(428, (await client.SendAsync("PUT", $"/d/{key}", [Plain], Ascii(b.Text))).Status, "publishing needs If-None-Match: *");
@@ -228,7 +228,7 @@ public static class ChannelLaws {
         Assert.Equal((409, Digest.Of([4]) + "\n"), (missing.Status, missing.Text), "outputs the server lacks");
     });
 
-    static string ReportText(int n) => new Report(Slice.World, Digest.Of([2]), 0, Releases.Second.Name, Digest.Of([(byte)n]), true, (ulong)(300 + n), "").Text(new byte[Schemes.SignerSignatureBytes]);
+    static string ReportText(int n) => new Report(Slice.World, Digest.Of([2]), 0, Releases.Second.Name, Digest.Of([(byte)n]), true, (ulong)(300 + n), "").Text(Schemes.Unsigned(Schemes.Signer));
 
     [Law("channel/reports")]
     public static void Reports() => Run("reports", async loop => {

@@ -11,8 +11,8 @@ vectors use are `bootstrap/Formats/Http.cs`.
 ## 1. Messages
 
 - `HTTP/1.1` only. Every request carries `Host`. A request with a body carries `Content-Length`; `Transfer-Encoding` is
-  refused with 501. Every response carries `Content-Length` (never chunked), except 204 and 304, which carry none
-  (RFC 9110 §8.6). Header names are case-insensitive; the
+  refused with 501. Every response carries `Content-Length` (never chunked), except 204, which carries none (RFC 9110 §8.6), and 304,
+  where the channel omits it. Header names are case-insensitive; the
   vectors write them as below. Connections are persistent (`keep-alive`).
 - `HttpMessage.DecodeHead` reads just the header block. Object streams use a 64-bit length. The bootstrap server
   defaults to a 4 GiB object limit and refuses larger declarations with 413 before reading the body.
@@ -27,12 +27,11 @@ vectors use are `bootstrap/Formats/Http.cs`.
 | plain | `200` with the head manifest and `ETag: "<manifest name>"`; `404` when the channel has none |
 | `If-None-Match: "<name>"` and `Prefer: wait=25` (the long-poll) | the server holds the request until the head's name differs, then `200` with the new head; after the wait (at most 25 s, and `Preference-Applied: wait=25`), `304 Not Modified` with `ETag: "<name>"` |
 
-Choice 15's `?after=<sequence>` long-poll is this conditional GET: the client names the head it has by its ETag. The
-client verifies every head it is given (`spec/release.md` §3); the server is not trusted.
+The client verifies every head it is given (`spec/release.md` §3); the server is not trusted.
 
 ## 3. Publishing a head: `PUT /c/<channel>/head`
 
-Compare-and-swap (choice 15's `POST … with compare-and-swap on parent and sequence`), as HTTP's conditional PUT:
+Compare-and-swap, as HTTP's conditional PUT:
 
 | Request | Response |
 |---|---|
@@ -71,7 +70,7 @@ image <hash> <size>
 interface <hash> <size>
 shader <hash> <size>              zero or more, sorted by hash
 signer <hash>                     a certificate (spec/release.md §2)
-signature ml-dsa-87 <9254 hex>    ML-DSA-87 by its key over every byte above this line
+signature mldsa87-ecdsa-p384-sha512 <hex>   the signer composite by its key over every byte above this line
 ```
 
 A node accepts an association only from a certificate its root allows for the association's channel (`REL11`–`REL13`),

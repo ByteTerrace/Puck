@@ -9,6 +9,11 @@ const t = ([m, x]) => f(m) + ' ms median, ' + f(x) + ' ms max';
 console.log('node ' + process.version + ', OpenSSL ' + process.versions.openssl + ', ' + process.platform + ' ' + process.arch);
 const h = time(() => { for (let i = 0; i < 1000; i++) crypto.createHash('sha256').update(message).digest(); });
 console.log('SHA-256 of 4 KiB: ' + f(h[0]) + ' us median, ' + f(h[1]) + ' us max per hash (20 samples of 1000 hashes, node call overhead included)');
+{
+  const ec = crypto.generateKeyPairSync('ec', { namedCurve: 'P-384' });
+  const sig = crypto.sign('sha384', message, ec.privateKey);
+  console.log('ecdsa-p384-sha384: sig ' + sig.length + ' B (DER); sign ' + t(time(() => crypto.sign('sha384', message, ec.privateKey))) + '; verify ' + t(time(() => { if (!crypto.verify('sha384', message, ec.publicKey, sig)) throw new Error('verify'); })));
+}
 for (const alg of ['ml-dsa-65', 'ml-dsa-87', 'slh-dsa-sha2-128s', 'slh-dsa-sha2-128f', 'slh-dsa-sha2-192f', 'slh-dsa-sha2-256s']) {
   const keygen = time(() => crypto.generateKeyPairSync(alg));
   const { publicKey, privateKey } = crypto.generateKeyPairSync(alg);

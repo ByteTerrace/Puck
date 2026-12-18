@@ -7,7 +7,7 @@ namespace Puck.Laws;
 
 /// <summary>
 /// The release vectors' signatures (spec/release.md §2-§3, spec/channel.md §5): the texts on disk verify under the test
-/// keys (SLH-DSA-SHA2-128s root, ML-DSA-87 signer), and every signature refusal holds with real signatures.
+/// keys (the SLH-DSA-SHA2-256s with ECDSA P-384 root, the ML-DSA-87 with ECDSA P-384 signer), and every signature refusal holds with real signatures.
 /// </summary>
 public static class ReleaseSignatureLaws {
     static string Read(string name) => File.ReadAllText(Path.Combine(Paths.Vectors, "release", name + ".txt"));
@@ -41,19 +41,19 @@ public static class ReleaseSignatureLaws {
         Assert.Refuses("REL14", () => Signatures.Verify(BuildAssociation.Parse(Changed("build")), cert, Releases.Root, now), "build");
     }
 
-    [Law("release/refuse-signatures")]
+    [Law("release/refuse-signatures", Slow = true)]
     public static void Refusals() {
         var (m1, cert, root) = (Releases.First, Releases.Cert, Releases.Root);
         const ulong now = 1_800_000_000;
         Signatures.Verify(m1, cert, root, now);
         var altered = m1 with { Sequence = 7, Parent = Digest.Of([7]) };
         Assert.Refuses("REL14", () => Signatures.Verify(altered, cert, root, now), "a manifest altered after signing");
-        var otherSeed = SHA256.HashData("another signer"u8);
+        var otherSeed = MlDsa87EcdsaP384.SecretKey(SHA256.HashData("another signer"u8), SHA384.HashData("another signer"u8));
         var swapped = cert with { Key = Signatures.SignerKey(otherSeed) };
         var forged = Signatures.Sign(m1 with { Signer = swapped.Name }, swapped, otherSeed);
         Assert.Refuses("REL14", () => Signatures.Verify(forged, swapped, root, now), "a certificate whose key was changed after the root signed it");
         Assert.Refuses("REL14", () => Signatures.Verify(m1 with { Signature = Releases.Second.Signature }, cert, root, now), "another manifest's signature");
-        var otherRoot = SlhDsaSha2128s.KeyGen(new byte[16], new byte[16], Enumerable.Repeat((byte)1, 16).ToArray()).Secret;
+        var otherRoot = SlhDsa256sEcdsaP384.SecretKey(new byte[32], new byte[32], Enumerable.Repeat((byte)1, 32).ToArray(), Enumerable.Repeat((byte)7, 48).ToArray());
         var selfRooted = Signatures.Sign(cert with { Root = Signatures.RootKey(otherRoot) }, otherRoot);
         Signatures.Verify(selfRooted, Signatures.RootKey(otherRoot), "test", now);
         Assert.Refuses("REL11", () => Signatures.Verify(m1 with { Signer = selfRooted.Name }, selfRooted, root, now), "a certificate signed by another root");
