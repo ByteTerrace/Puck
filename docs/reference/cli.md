@@ -6659,7 +6659,7 @@ a new request settles it first.
 The next leg starts a fresh session. Its first prompt (the baton) names the
 leg's number and its own run id and gives it ownership of the work. It holds
 the current goal and constraints, the preceding leg's latest message
-and state, the commit log since the first leg's base, and the note. All three CLIs get an environment hint and working terms read afresh from `.agents/working-terms.md`. `start --obligation <id>` is repeatable and defaults to `goal`. Supply `--constraints <text>` at start or replace it with `send`. `send --goal <text>` corrects the shared goal.
+and state, the commit log since the first leg's base, and the note. All three CLIs get an environment hint and working terms read afresh from `.agents/working-terms.md`. `start --obligation <id>` is repeatable and defaults to `goal`. Supply `--constraints <text>` at start or replace it with `send`. `send --goal <text>` corrects the shared goal. A continued session (a `send`, a live message or a check's retry) receives the message and only the parts of the goal, constraints, environment and hand-off format it has not yet received. Messages queued for a turn that stopped or failed before taking them open the next turn.
 
 The hand-off begins with one plain line per id, `PUCK <id> passed <full HEAD hash> <evidence>` or `PUCK <id> failed|blocked|unverified <reason>`. Status marks missing, duplicate, stale or dirty evidence unverified. The separate line `PUCK converged` requests convergence. The lead judges the evidence and accepts the work separately.
 

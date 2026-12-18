@@ -162,10 +162,13 @@ and counts the first leg. Only the next leg receives arguments after `--`.
 ## Reading the result
 
 At start, give each required outcome a stable `--obligation <id>` (default
-`goal`). Use `--constraints` for instructions that might change. The
-supervisor reads working guidance afresh on each turn. A correction
-sent with `--goal` or `--constraints` replaces that part for later legs.
-A plain message leaves both intact. After a stop, `send` restores the held plan. Use the shared run id to reach a
+`goal`). Use `--constraints` for instructions that might change. Each new
+session gets the goal, constraints, environment, working terms (read afresh)
+and hand-off format. A continued session (a `send`, a live message or a check's
+retry) gets the message and only the parts it has not yet received, so a
+correction sent with `--goal` or `--constraints` reaches it and later legs.
+A plain message leaves both intact. After a stop, `send` restores the held plan,
+and messages the stopped or failed turn never took open the next turn. Use the shared run id to reach a
 different session. A CLI's native agent list can be limited to its own
 session. The Operator and CLI use the same local store.
 

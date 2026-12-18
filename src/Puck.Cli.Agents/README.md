@@ -79,7 +79,7 @@ Claude's zero-turn task notifications cannot start the shutdown timer.
 
 ## Passing the work
 
-`send` writes a numbered message during a turn. `AgentInput` acknowledges Claude replay UUIDs and Codex steer replies. `AgentRuns.CompleteAsync` takes undelivered messages, including Antigravity's sequential input, into a new turn before settlement. A send after a stop restores the plan. A missing worktree refuses continuation
+`send` writes a numbered message during a turn. `AgentInput` acknowledges Claude replay UUIDs and Codex steer replies. `AgentRuns.CompleteAsync` takes undelivered messages, including Antigravity's sequential input, into a new turn before settlement; a send after a stopped or failed turn opens with the messages it never took. `AgentMission.Compose` gives a new session every part of the mission and a continued one the message and only the parts its earlier inputs and accepted messages lack. A send after a stop restores the plan. A missing worktree refuses continuation
 before a new turn can mask the last recorded end. `relay` gives a new session the same
 worktree and branch. `AgentRelays` records one successor in `.claude/agents/<id>/relay.json` and
 fires it once the turn has ended, or holds it with an `AgentHoldReason` in
