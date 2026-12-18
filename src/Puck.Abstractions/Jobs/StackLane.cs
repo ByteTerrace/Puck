@@ -108,7 +108,7 @@ public sealed class StackLane : IDisposable {
         Post(call: call);
         call.Await(lane: m_name, reason: in reason);
 
-        return call.Result;
+        return call.Take();
     }
     /// <summary>Stops the lane: it accepts no further call, a call still queued is answered with
     /// <see cref="ObjectDisposedException"/>, each thread finishes the call it runs and ends, and the method waits for
@@ -205,13 +205,14 @@ public sealed class StackLane : IDisposable {
     }
 
     // One call: the work, the thread that took it, and its outcome, behind the call's own monitor, which only its caller
-    // waits on.
+    // waits on. A lane's thread can still hold the call while it waits for its next one, so the call lets go of what it
+    // read (its state, its work and the caller's context) once it has run, and of its result once the caller takes it.
     private abstract class Call {
         private ExceptionDispatchInfo? m_fault;
         private bool m_finished;
         private WaitConsumer? m_worker;
 
-        public ExecutionContext? Context { get; init; }
+        public ExecutionContext? Context { get; set; }
 
         protected abstract void Invoke();
 
@@ -225,11 +226,14 @@ public sealed class StackLane : IDisposable {
 
             ExceptionDispatchInfo? fault = null;
 
+            var context = Context;
+
+            Context = null;
             try {
-                if (Context is null) {
+                if (context is null) {
                     Invoke();
                 } else {
-                    ExecutionContext.Run(callback: static call => ((Call)call!).Invoke(), executionContext: Context, state: this);
+                    ExecutionContext.Run(callback: static call => ((Call)call!).Invoke(), executionContext: context, state: this);
                 }
             } catch (Exception exception) {
                 fault = ExceptionDispatchInfo.Capture(source: exception);
@@ -268,8 +272,22 @@ public sealed class StackLane : IDisposable {
         }
     }
     private sealed class Call<TState, TResult>(TState state, Func<TState, TResult> work) : Call {
-        public TResult Result { get; private set; } = default!;
+        private TState m_state = state;
+        private Func<TState, TResult>? m_work = work;
+        private TResult m_result = default!;
 
-        protected override void Invoke() => Result = work(arg: state);
+        // Hands the caller the result, which the call holds no longer.
+        public TResult Take() {
+            var result = m_result;
+
+            m_result = default!;
+            return result;
+        }
+        protected override void Invoke() {
+            var (state, work) = (m_state, m_work!);
+
+            (m_state, m_work) = (default!, null);
+            m_result = work(arg: state);
+        }
     }
 }
