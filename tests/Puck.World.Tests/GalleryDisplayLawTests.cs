@@ -3,23 +3,18 @@ using Puck.Abstractions.Presentation;
 using Puck.Launcher;
 using Puck.Shaders;
 using Puck.World.Client;
-using Puck.World.Transpiler;
 using Xunit;
 
 namespace Puck.World.Tests;
 
-[CollectionDefinition(DisableParallelization = true)]
-public sealed class GalleryCollection;
-
 [Collection(typeof(GalleryCollection))]
-public sealed class GalleryDisplayLawTests {
+public sealed class GalleryDisplayLawTests(GalleryDefinition gallery) {
+    [Fact]
+    public void LoadingGalleryLeavesNoProductsInTheSharedCompiler() => Assert.Equal((0L, 0), gallery.Retained);
+
     [Fact]
     public void TheGalleryFollowsTheDisplayAndTheDeckRespondsToTimedViews() {
-        var shared = WorldCompileSession.Shared;
-        var before = (shared.HeldDocumentBytes, shared.Kept.Count);
-        using var fixture = CompiledWorldFixtures.BootAuthored(relative: "worlds/gallery/gallery.puck");
-        Assert.Equal(before, (shared.HeldDocumentBytes, shared.Kept.Count));
-        var definition = fixture.Server.Definition;
+        var definition = gallery.Definition;
         var host = definition.Host;
         var profile = WorldDeviceProfiles.Select(render: definition.Render, adapterName: "AMD Custom GPU 0932 (RADV VANGOGH)");
 

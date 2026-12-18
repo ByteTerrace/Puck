@@ -4,10 +4,11 @@ using Xunit;
 
 namespace Puck.World.Tests;
 
-public sealed class GalleryCheckpointLawTests(ITestOutputHelper output) {
+[Collection(typeof(GalleryCollection))]
+public sealed class GalleryCheckpointLawTests(GalleryDefinition gallery, ITestOutputHelper output) {
     [Fact]
     public void GalleryRootRestoresTheSameAuthoritativeHash() {
-        using var fixture = CompiledWorldFixtures.BootAuthored("worlds/gallery/gallery.puck");
+        using var fixture = gallery.Boot();
         var server = fixture.Server;
         using var runtime = WorldAddonRuntime.Create(server.Definition, server);
         fixture.Step();
