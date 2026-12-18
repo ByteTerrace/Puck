@@ -127,6 +127,7 @@ public static partial class VectorFiles {
         yield return In("slice-right", right, "slice", "tick 1 of the trace: seat 0 (pad) full right, x = 32767, y = 0, no buttons");
         var buttons = right with { Tick = 2, Commands = new[] { new Command(0, [0x01, 0x80, 0x00, 0x40, 0x01, 0x00]) } };
         yield return In("slice-buttons", buttons, "slice", "tick 2: x = -32767, y = 16384, buttons = 1");
+        yield return In("slice-spin", buttons with { Switch = Plans.Spin.Hash }, "slice-spin", "branch after slice-right: switch at tick 2 to the added spin field, then apply slice-buttons");
         yield return In("slice-switch", Trace.Input(Trace.SwitchAt), "slice-constant", "the trace's tick 301: the switch to plan/slice-constant by its full hash, then the stick");
         var stick = new byte[] { 0xFF, 0x7F, 0, 0, 0, 0 };
         var player = Digest.Of(Encoding.ASCII.GetBytes("a player world"));
