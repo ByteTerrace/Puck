@@ -543,8 +543,9 @@ compiler's outputs and the overlay's glyph packs in the install's data folder
 (`PlayerBuildLayout.DeviceCacheDirectories`), never in the installed version's,
 so an update keeps them: each is keyed by what it was made from (backend,
 adapter, driver and kernel set; source closure; font, code and repertoire).
-The same folder holds `derived/code`, the memo of code walks. Each walk checks
-the module identities it read before reusing its answer. On
+The player first reads the code walks shipped in `cache/derived/code` without
+stamping them. It keeps additional walks under `derived/code` in the install's
+data cache. Both stores check the module identities before reusing a walk. On
 the Steam Machine's RADV that pipeline cache alone (6.9 MB) turns a 64.8 s cold
 first view into 16.0 s, as Mesa's own disk cache alone does; a release does not
 ship one for a device, which would make every release candidate run on that

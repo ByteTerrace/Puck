@@ -99,21 +99,41 @@ public sealed class CodeIdentity {
     // World artifact per source state, a worktree's), so none walks again because another took the entry's place.
     private const int KeptRecords = 8;
 
+    private UInt128? Read(ContentAddressedStore store, ContentPin input, out string[] records) {
+        records = [];
+        if (store.TryResolveDerived(kind: Kind, inputHash: input, hash: out var pin) && store.TryGet(pin: pin, content: out var entry)) {
+            records = Encoding.UTF8.GetString(bytes: entry).Split(options: StringSplitOptions.RemoveEmptyEntries, separator: RecordSeparator);
+            foreach (var record in records) {
+                if (TryStand(record: record, hash: out var held)) { return held; }
+            }
+        }
+        return null;
+    }
     // The hash a remembered record holds while every assembly it names still carries the version it was walked under,
     // else the walk's, which is remembered for the next process beside the records it did not replace.
     private UInt128 Remembered() {
         var input = InputPin();
+        var directory = (MemoDirectory ?? Path.Join(path1: PuckUserDirectory.Resolve(name: "derived"), path2: "code"));
+
+        // A release's headless boot already walked the code needed to open the window. Reuse those records
+        // even on the first start, under the very same module checks as a locally remembered walk.
+        if (DerivedBytes.DefaultDirectory is { } derived) {
+            var package = Path.Join(path1: derived, path2: "code");
+
+            if (!PuckPaths.Comparer.Equals(x: package, y: directory)) {
+                try {
+                    if (Read(input: input, records: out _, store: ContentAddressedStore.OpenPackage(root: package)) is { } shipped) { return shipped; }
+                } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException or BadImageFormatException)) {
+                    // A missing or unreadable package leaves the writable cache in play.
+                }
+            }
+        }
         ContentAddressedStore? store = null;
         string[] records = [];
 
         try {
-            store = new ContentAddressedStore(root: (MemoDirectory ?? Path.Join(path1: PuckUserDirectory.Resolve(name: "derived"), path2: "code")), retention: new CacheBound(MaxBytes: (4L << 20), MaxEntries: 4096));
-            if (store.TryResolveDerived(kind: Kind, inputHash: input, hash: out var pin) && store.TryGet(pin: pin, content: out var entry)) {
-                records = Encoding.UTF8.GetString(bytes: entry).Split(options: StringSplitOptions.RemoveEmptyEntries, separator: RecordSeparator);
-                foreach (var record in records) {
-                    if (TryStand(record: record, hash: out var held)) { return held; }
-                }
-            }
+            store = new ContentAddressedStore(root: directory, retention: new CacheBound(MaxBytes: (4L << 20), MaxEntries: 4096));
+            if (Read(input: input, records: out records, store: store) is { } held) { return held; }
         } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException)) {
             store = null;
         } catch (BadImageFormatException) {

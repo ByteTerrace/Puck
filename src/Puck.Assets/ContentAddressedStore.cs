@@ -42,7 +42,9 @@ public sealed class ContentAddressedStore {
     /// <param name="retention">The bound that makes the store a cache, or <see langword="null"/> to keep
     /// everything.</param>
     /// <exception cref="ArgumentException"><paramref name="root"/> is <see langword="null"/>, empty, or whitespace.</exception>
-    public ContentAddressedStore(string root, CacheBound? retention = null) {
+    public ContentAddressedStore(string root, CacheBound? retention = null) : this(create: true, retention: retention, root: root) { }
+
+    private ContentAddressedStore(string root, CacheBound? retention, bool create) {
         ArgumentException.ThrowIfNullOrWhiteSpace(argument: root);
 
         Retention = retention;
@@ -51,6 +53,7 @@ public sealed class ContentAddressedStore {
             path1: Root,
             path2: "refs"
         );
+        if (!create) { return; }
         _ = Directory.CreateDirectory(path: Path.Combine(
             path1: Root,
             path2: "objects",
@@ -58,6 +61,9 @@ public sealed class ContentAddressedStore {
         ));
         _ = Directory.CreateDirectory(path: m_refsDirectory);
     }
+
+    // A package may be absent or partial. Looking for a shipped entry never creates a directory or stamps a read.
+    internal static ContentAddressedStore OpenPackage(string root) => new(create: false, retention: null, root: root);
 
     private string ObjectPath(ContentPin pin) =>
         ObjectPath(
@@ -173,7 +179,7 @@ public sealed class ContentAddressedStore {
 
                     pending.Commit();
                 }
-            } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException) && Holds(objectPath: objectPath, pin: pin)) {
+            } catch (Exception exception) when (((exception is IOException or UnauthorizedAccessException) && Holds(objectPath: objectPath, pin: pin))) {
                 // An identical concurrent writer already published the object.
             }
 

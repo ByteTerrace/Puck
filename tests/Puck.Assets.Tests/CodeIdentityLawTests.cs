@@ -23,7 +23,7 @@ public sealed class CodeIdentityLawTests {
             var stamp = DateTime.UnixEpoch;
 
             Assert.NotEmpty(collection: entries);
-            foreach (var entry in entries) { File.SetLastWriteTimeUtc(path: entry, lastWriteTimeUtc: stamp); }
+            foreach (var entry in entries) { File.SetLastWriteTimeUtc(lastWriteTimeUtc: stamp, path: entry); }
             CodeIdentity.MemoDirectory = writable;
             Assert.Equal(expected: expected, actual: Read());
             Assert.All(collection: entries, action: entry => Assert.Equal(expected: stamp, actual: File.GetLastWriteTimeUtc(path: entry)));

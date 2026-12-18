@@ -29,7 +29,7 @@ public sealed class DerivedBytes {
     public static bool TryReadShipped(string kind, ContentPin input, out byte[] content) {
         if (Directory.Exists(path: ShippingDirectory)) {
             try {
-                var store = new ContentAddressedStore(root: ShippingDirectory);
+                var store = ContentAddressedStore.OpenPackage(root: ShippingDirectory);
 
                 if (store.TryResolveDerived(hash: out var pin, inputHash: input, kind: kind) && store.TryGet(content: out content, pin: pin)) {
                     return true;
@@ -211,8 +211,8 @@ public sealed class DerivedBytes {
         void Publish(byte[] content) {
             // Shipping is an explicit write: failure must fail packaging, not claim a prewarmed player.
             if (package is null) { throw new IOException(message: $"Cannot write shipping cache {packageDirectory}."); }
-            package.SetDerived(m_name, identity, package.Put(content: content));
-            package.SetDerived($"{m_name}-toolchain", sourcePin, package.Put(content: Encoding.UTF8.GetBytes(s: compilerIdentity!)));
+            package.SetDerived(kind: m_name, inputHash: identity, outputHash: package.Put(content: content));
+            package.SetDerived(kind: $"{m_name}-toolchain", inputHash: sourcePin, outputHash: package.Put(content: Encoding.UTF8.GetBytes(s: compilerIdentity!)));
         }
     }
     private void Miss(string inputs, TimeSpan derivedIn) {
