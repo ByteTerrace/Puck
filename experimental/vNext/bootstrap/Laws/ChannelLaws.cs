@@ -21,6 +21,16 @@ public static class ChannelLaws {
     static byte[] Ascii(string s) => Encoding.ASCII.GetBytes(s);
     static string Tag(Digest d) => $"\"{d}\"";
 
+    [Law("channel/stream-length")]
+    public static void StreamLength() {
+        // The store and HTTP transport stream objects up to 4 GiB. No body is allocated for a header.
+        var wire = "PUT /o/" + Digest.Of([1]) + " HTTP/1.1\r\nHost: localhost\r\nContent-Length: 4294967296\r\n\r\n";
+        var connection = new HttpConnection(new MemoryStream(Ascii(wire)));
+        var head = connection.ReadHeadAsync(default).GetAwaiter().GetResult()!;
+        Assert.Equal("4294967296", head.Header("Content-Length"), "4 GiB upload header");
+        Assert.Refuses("CHN01", () => HttpMessage.Decode(Ascii(wire)), "a whole message still needs its declared body");
+    }
+
     static Release R(int n) => new(
         [("linux", Ascii($"stub linux {n}")), ("win", Ascii($"stub win {n}"))],
         [("linux", Ascii($"node linux {n}")), ("win", Ascii($"node win {n}"))],
