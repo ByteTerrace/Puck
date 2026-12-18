@@ -835,6 +835,12 @@ public sealed partial class SdfMeshPathBake {
     public bool StillPending => (((Volatile.Read(location: ref m_owing) & OwingStill) != 0) || StillDressOwed());
     private int m_failedProducts;
     private int m_shapeRefusedProducts;
+    // The listed groups whose product the host refused room for (Group.RoomPeak): each waits for that room, so none is a
+    // shape's own refusal.
+    private int m_roomRefusedProducts;
+    private void CountRefused(Group group, int change) {
+        if (group.RoomPeak > 0L) { m_roomRefusedProducts += change; } else { m_shapeRefusedProducts += change; }
+    }
     private int m_placementRefusedProducts;
     private long m_staticProductRevision;
     private bool GoesIntoStaticScene(Group group) => (!group.Dynamic || m_fixedAssetSlots.ContainsKey(key: group.Slot)) && !group.Glass;
@@ -901,6 +907,10 @@ public sealed partial class SdfMeshPathBake {
             if (m_shapeRefusedProducts > 0) { parts.Add(item: $"{m_shapeRefusedProducts} required mesh shape(s) refused"); }
             if (m_placementRefusedProducts > 0) { parts.Add(item: $"{m_placementRefusedProducts} required mesh placement(s) refused"); }
             if (LandsAhead && m_drawRetries.Count > 0) { parts.Add(item: $"{m_drawRetries.Count} mesh product(s) awaiting retry"); }
+            if (m_roomWaits.Count > 0) {
+                parts.Add(item: string.Create(provider: System.Globalization.CultureInfo.InvariantCulture,
+                    handler: $"{m_roomWaits.Count} mesh rung(s) wait for host room, {m_roomArrivals} of them drawing nothing: the largest needs {RoomWaitPeak()} B and the account leaves {m_roomRead} B ({SdfMeshBakeReport.RoomLimit(account: HostAccount)})"));
+            }
             var ahead = m_ahead.Count(static group => group.Ahead && !group.Retired);
             if (ahead > 0) { parts.Add(item: $"{ahead} product(s) landing ahead of the draws"); }
             if ((m_program is not null) && (m_dressedRevision != m_productRevision)) { parts.Add(item: "a landed product the dressed frame has not taken"); }
@@ -935,7 +945,7 @@ public sealed partial class SdfMeshPathBake {
     private bool Owes() => (DressOwed() || OwesWork());
     // Owes, less a landed product the dressed frame has not taken. Under the gate.
     private bool OwesWork() {
-        if (m_slice is not null || m_successors > 0 || m_firstDetailsOwed > 0 || (LandsAhead && m_drawRetries.Count > 0)) { return true; }
+        if (m_slice is not null || m_successors > 0 || m_firstDetailsOwed > 0 || (LandsAhead && (m_drawRetries.Count > 0 || m_roomArrivals > 0))) { return true; }
         return (DoneThrough() < m_groups.Count);
     }
     // Advances and returns the done cursor: the index every group before which is done. A group's Done only turns on, so
@@ -947,7 +957,7 @@ public sealed partial class SdfMeshPathBake {
     // OwesWork, less live geometry's next plans once it draws a mesh of its own shape (StillPending). Under the gate.
     private bool OwesStill() {
         if (m_slice is not null || m_firstDetailsOwed > 0 ||
-            (LandsAhead && (m_drawRetries.Count > 0 || m_formsHeld > 0 || m_standIns.Count > 0))) { return true; }
+            (LandsAhead && (m_drawRetries.Count > 0 || m_roomArrivals > 0 || m_formsHeld > 0 || m_standIns.Count > 0))) { return true; }
         foreach (var group in m_ahead) {
             if (!group.Retired && group.Ahead && !group.PlacementRefused && !group.Live) { return true; }
         }
@@ -5157,7 +5167,7 @@ public sealed partial class SdfMeshPathBake {
             get => m_listed;
             set {
                 if (value != m_listed && Failed && Owner is { } owner) { owner.m_failedProducts += value ? 1 : -1; }
-                if (value != m_listed && ShapeRefused && Owner is { } refusedOwner) { refusedOwner.m_shapeRefusedProducts += value ? 1 : -1; }
+                if (value != m_listed && ShapeRefused && Owner is { } refusedOwner) { refusedOwner.CountRefused(group: this, change: value ? 1 : -1); }
                 if (value != m_listed && PlacementRefused && Owner is { } placementOwner) { placementOwner.m_placementRefusedProducts += value ? 1 : -1; }
                 if (value != m_listed) { CountShape(listed: value); }
                 if (!value) { CancelDrawExchange(); }
@@ -5427,6 +5437,10 @@ public sealed partial class SdfMeshPathBake {
         public int AheadFrames { get; set; }
         public int RefusedFrames { get; set; }
         public bool RetryPending { get; set; }
+        // The bytes of host room the account refused the group's product for (RefuseHostProduct), which its rung waits for
+        // (AwaitRoom), or zero for a product the host never refused. Set once, before the refused outcome, which counts the
+        // group by it (ShapeRefused); a later rung is another group.
+        public long RoomPeak { get; set; }
         public bool FailureRetried { get; set; }
 
         public void ReleaseKeptFloor() => SetFloor(floor: null, geometry: null);
@@ -5663,7 +5677,7 @@ public sealed partial class SdfMeshPathBake {
         public bool ShapeRefused {
             get => m_shapeRefused;
             set {
-                if (value != m_shapeRefused && Listed && Owner is { } owner) { owner.m_shapeRefusedProducts += value ? 1 : -1; }
+                if (value != m_shapeRefused && Listed && Owner is { } owner) { owner.CountRefused(group: this, change: value ? 1 : -1); }
                 m_shapeRefused = value;
             }
         }
@@ -5724,7 +5738,7 @@ public sealed partial class SdfMeshPathBake {
         // Keep the key listed until this attempt has returned its GPU and worker work.
         private void EndShare() {
             if (Interlocked.Exchange(location1: ref m_share, value: null) is { } led) {
-                foreach (var waiter in led.Bake.Library.Resolve(samples: TakenSamples, share: led, outcome: CpuOutcome)) {
+                foreach (var waiter in led.Bake.Library.Resolve(samples: TakenSamples, share: led, outcome: CpuOutcome, roomPeak: RoomPeak)) {
                     _ = waiter.Bake.ScheduleJoined(group: ((Group)waiter.Group), share: led);
                 }
             }

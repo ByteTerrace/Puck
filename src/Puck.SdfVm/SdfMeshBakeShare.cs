@@ -54,6 +54,9 @@ public sealed class SdfMeshBakeShare {
     internal SdfMeshPathBake Bake { get; }
     internal long Samples { get; set; }
     internal SdfProductOutcome Outcome { get; set; }
+    // The host room the leader's product was refused for (SdfMeshPathBake.Group.RoomPeak), which each waiter then waits
+    // for too, or zero.
+    internal long RoomPeak { get; set; }
 
     // The groups waiting on the share, and whether it has resolved. Under the library's gate.
     internal List<Waiter> Waiters { get; } = [];

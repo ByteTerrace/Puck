@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Puck.Abstractions.Memory;
 using Puck.Hosting.Jobs;
 using BakeGate = Puck.SdfVm.SdfMeshBakeReport.Gate;
@@ -9,8 +10,16 @@ public sealed partial class SdfMeshPathBake {
     // storage is authoring storage, which the account never refuses once the group holds a slot (MemoryAccount.Owner.
     // TryAcquire), so a stage or an answer meets no refusal of its own. Play's storage can still refuse: a sample set the
     // store keeps or reads past play's room is dropped or missed (SdfMeshStore.KeepSamples, TryReadSamples), and a copy
-    // into the library waits parked while a residency offers its unstored detail to make room. If
-    // the minimum still cannot fit, return the draws to the predecessor or try the next coarser rung.
+    // into the library waits parked while a residency offers its unstored detail to make room. If the minimum still
+    // cannot fit within its exchange window, the work is given up (RefuseHostProduct): the draws return to the
+    // predecessor, or a cheaper rung draws meanwhile, and the refused rung waits for room (AwaitRoom).
+    //
+    // Invariant: a host room refusal is a wait, never an outcome. Every product the account refused room for is asked
+    // again, at the rung it was refused at, once the account's room holds the peak it was refused (ResumeRoomWaits, the
+    // one place a wait ends), whatever else the frame does: no demand, program or camera has to move. Meanwhile a group
+    // with nothing to draw reads pending, never empty, and the residency names what it waits for and how much room the
+    // account leaves (DescribeUnsettled, DescribeResidency). So the machine's free memory and the authored bar pace when
+    // a rung bakes, never which rungs a view ends up drawing.
 
     // The work whose copy into the library the account refused, each with its group, the bytes the copy needs and the
     // owner that reserves them in the copy's own allowance, waiting for room (ResumeParked). Under the gate.
@@ -63,7 +72,7 @@ public sealed partial class SdfMeshPathBake {
             }
             m_waitingStages.RemoveAt(at);
             stage.Discard();
-            if (current) { RefuseWorkspace(group); }
+            if (current) { RefuseWorkspace(group, peak); }
         }
         if (m_waitingSlab is { } slab) {
             var waiting = m_waitingReadback ? Volatile.Read(ref m_readbackRefusedEpoch) >= 0 : Volatile.Read(ref m_workspaceBlocked);
@@ -72,7 +81,7 @@ public sealed partial class SdfMeshPathBake {
                 m_waitingSlab = null;
             } else if (waiting && m_preparedFrames - m_waitingSlabSince >= MostAheadFrames) {
                 m_waitingSlab = null;
-                RefuseWorkspace(slab);
+                RefuseWorkspace(slab, m_waitingSlabPeak);
             } else {
                 request = Math.Max(request, m_waitingReadback ? m_waitingSlabPeak : m_waitingSlabPeak - slab.Memory.Bytes);
             }
@@ -80,9 +89,9 @@ public sealed partial class SdfMeshPathBake {
         return request;
     }
 
-    private void RefuseWorkspace(Group group) {
+    private void RefuseWorkspace(Group group, long peak) {
         m_workspaceRefusals++;
-        RefuseHostProduct(group, stored: false, workspace: true);
+        RefuseHostProduct(group, peak, stored: false, workspace: true);
     }
 
     // Count prepared frames, not a worker's attempts to take a job. A burst of denied copies gets
@@ -103,26 +112,125 @@ public sealed partial class SdfMeshPathBake {
             m_parked.RemoveAt(index);
             room.Dispose();
             m_copyRefusals++;
-            RefuseHostProduct(group, stored: false);
+            RefuseHostProduct(group, bytes, stored: false);
         }
         Volatile.Write(ref grant.HostCopyRequest, request);
     }
 
-    // A refused replacement gives back its predecessor through FinishReplacements. An arrival
-    // with no coverage can try a cheaper rung. Never start a fresh bake for a sound stored entry
-    // whose read was refused, since the bake needs more memory than the read.
-    private void RefuseHostProduct(Group group, bool stored, bool workspace = false) {
+    // Gives up the product of a group whose `peak` bytes the account refused room for, and has the rung wait for that room
+    // (AwaitRefusedRoom). The product ends refused, so its followers and its share's waiters finish (Follow, Took), each
+    // waiting for the same room.
+    private void RefuseHostProduct(Group group, long peak, bool stored, bool workspace = false) {
+        var why = (workspace ? "host refused bake workspace" : (stored ? "host refused stored mesh" : "host refused mesh publication"));
+
         group.Contouring = false;
         group.Joined = null;
         group.Waiter = null;
-        CompleteDraw(group, SdfProductOutcome.ShapeRefused,
-            reason: workspace ? "host refused bake workspace" : stored ? "host refused stored mesh" : "host refused mesh publication");
+        // Set before the outcome, which counts the group by it (Group.ShapeRefused).
+        group.RoomPeak = Math.Max(val1: 1L, val2: peak);
+        m_roomRefusals++;
+        SdfMeshBakeReport.RoomRefused(account: HostAccount, peak: group.RoomPeak, residency: Residency, selector: group.Selector, tier: group.Tier, why: why);
+        CompleteDraw(group, SdfProductOutcome.ShapeRefused, reason: why);
+        AwaitRefusedRoom(group: group, stored: stored);
+    }
+    // What a group whose product the account refused room for (Group.RoomPeak) draws while the room is short, and how its
+    // rung is asked again. A fill's rung, and a replacement whose predecessor draws, wait through FinishReplacements: the
+    // predecessor keeps drawing and declines the rung until the room returns. An arrival with no coverage draws a cheaper
+    // rung meanwhile, which declines the refused one until then (Retier), or, with none, waits for the room to bake the
+    // rung itself, pending. Never start a fresh bake for a sound stored entry whose read was refused, since the bake needs
+    // more memory than the read. Under the gate.
+    private void AwaitRefusedRoom(Group group, bool stored) {
         if (group.Fill || group.Replaces is { DrawsOwn: true, Shown: not null }) { return; }
         for (var tier = group.Tier + 1; tier <= group.CoarsestTier; tier++) {
             if (stored && StoresRung(group, tier, group.Identity) != true) { continue; }
             QueueDrawRetry(group, m_preparedFrames, tier);
             return;
         }
+        AwaitRoom(holder: group, peak: group.RoomPeak, resume: RoomResume.Arrival);
+    }
+
+    // What a room wait starts again once the room holds its peak: an arrival's own rung (Arrival, the group refused,
+    // drawing nothing), a finer rung a drawing group declined (Decline), a drawing group's floor (Floor) or trace (Trace),
+    // or a ladder's next rung (Ladder).
+    private enum RoomResume : byte { Arrival, Decline, Floor, Trace, Ladder }
+    private readonly record struct RoomWait(Group Holder, long Peak, RoomResume Resume, long Since, Ladder? Ladder);
+
+    // The rungs waiting for host room, oldest first, and how many of them are arrivals, which the bake owes (OwesWork).
+    // Under the gate.
+    private readonly List<RoomWait> m_roomWaits = [];
+    private int m_roomArrivals;
+    private long m_roomRefusals;
+    private long m_roomResumed;
+    // The workspace room the account read at the latest wait's check, for the reports.
+    private long m_roomRead;
+
+    // Has a rung wait for `peak` bytes of host room. An arrival reads pending meanwhile (DrawOutcome), and no tier decision
+    // plans it (Decide). Under the gate.
+    private void AwaitRoom(Group holder, long peak, RoomResume resume, Ladder? ladder = null) {
+        if (resume == RoomResume.Arrival) {
+            holder.RetryPending = true;
+            m_roomArrivals++;
+        }
+        m_roomWaits.Add(item: new RoomWait(Holder: holder, Ladder: ladder, Peak: peak, Resume: resume, Since: Stopwatch.GetTimestamp()));
+    }
+    // Ends each wait whose peak the account's room now holds, starting its rung again, and drops each whose holder left
+    // the bake or no longer waits; the one place a room wait ends. One read of the account a frame, while any waits;
+    // none otherwise. Under the gate, on the frame's thread, before the frame's retries run.
+    private void ResumeRoomWaits() {
+        if (m_roomWaits.Count == 0) { return; }
+
+        var room = (m_roomRead = HostAccount.ReadWorkspaceRoom());
+        var kept = 0;
+
+        for (var at = 0; (at < m_roomWaits.Count); at++) {
+            var wait = m_roomWaits[at];
+            var holder = wait.Holder;
+            var waits = (GroupList.Holds(group: holder) && !holder.Retired && wait.Resume switch {
+                RoomResume.Arrival => holder.RetryPending && holder.ShapeRefused,
+                RoomResume.Decline => (holder.DeclinedTier == TierDecline.Room),
+                RoomResume.Floor => (holder.FloorOutcome == SdfProductOutcome.ShapeRefused),
+                RoomResume.Trace => holder.TraceTried,
+                _ => wait.Ladder!.WaitsForRoom,
+            });
+
+            if (waits && (wait.Peak > room)) {
+                m_roomWaits[kept++] = wait;
+                continue;
+            }
+            if (wait.Resume == RoomResume.Arrival) {
+                m_roomArrivals--;
+                holder.RetryPending = false;
+            }
+            // A ladder whose holder left asks its rung again of whichever group draws its geometry next.
+            if (wait.Resume == RoomResume.Ladder) { wait.Ladder!.RoomReturned(); }
+            if (!waits) { continue; }
+            m_roomResumed++;
+            SdfMeshBakeReport.RoomResumed(peak: wait.Peak, residency: Residency, room: room, selector: holder.Selector, tier: holder.Tier,
+                waited: Stopwatch.GetElapsedTime(startingTimestamp: wait.Since), what: wait.Resume.ToString());
+            switch (wait.Resume) {
+                case RoomResume.Arrival: QueueDrawRetry(group: holder, due: m_preparedFrames, tier: holder.Tier); break;
+                case RoomResume.Decline:
+                    holder.DeclinedTier = TierDecline.None;
+                    Attend(group: holder);
+                    break;
+                case RoomResume.Floor:
+                    holder.FloorOutcome = null;
+                    QueueFloor(group: holder);
+                    break;
+                case RoomResume.Trace:
+                    holder.TraceTried = false;
+                    QueueTrace(group: holder);
+                    break;
+            }
+        }
+        m_roomWaits.RemoveRange(index: kept, count: (m_roomWaits.Count - kept));
+    }
+    // The largest peak a rung waits for, for the reports. Under the gate.
+    private long RoomWaitPeak() {
+        var peak = 0L;
+
+        foreach (var wait in m_roomWaits) { peak = Math.Max(val1: peak, val2: wait.Peak); }
+        return peak;
     }
 
     // Parks a group's copy into the library that the account refused, to run again as `work` once `bytes` can be

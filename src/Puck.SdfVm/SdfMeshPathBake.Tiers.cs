@@ -20,7 +20,7 @@ public sealed partial class SdfMeshPathBake {
     // them in display pixels and the longest owed interval in frames; the worst of each before every group first landed
     // (the warm-up, NoteOwed) and since; and the finer tiers that landed, those the library already held among them.
     private int m_tiersOwed;
-    private readonly int[] m_tiersDropped = new int[(int)TierDecline.Evicted + 1];
+    private readonly int[] m_tiersDropped = new int[(int)TierDecline.Room + 1];
     private float m_owedError;
     private int m_owedFrames;
     private float m_warmupWorstOwedError;
@@ -271,6 +271,8 @@ public sealed partial class SdfMeshPathBake {
                 m_replacing.RemoveAt(index: at);
                 if (group.FillingFloor || group.FillingTrace) {
                     if (group.FillingTrace && replaced.ProbeCandidate is null) { m_traceUnavailable++; }
+                    // A floor or a trace the host refused room for is asked again once the room returns.
+                    if (group.RoomPeak > 0L) { AwaitRoom(holder: replaced, peak: group.RoomPeak, resume: (group.FillingFloor ? RoomResume.Floor : RoomResume.Trace)); }
                     GiveBack(group, replaced, index);
                 }
                 else { FinishFill(fill: group, index: index, replaced: replaced); }
@@ -286,12 +288,15 @@ public sealed partial class SdfMeshPathBake {
                 replaced is { DrawsOwn: true, Shown: not null }) || (group.EmptyResult && group.Tier > replaced.Tier)) {
                 // The replaced group keeps drawing, and a finer tier is not tried until the demand asks another; the
                 // replacement retires, letting go of the floor it kept.
+                // One the host refused room for is declined until that room returns (AwaitRoom), the others until the
+                // demand asks another tier.
                 replaced.DeclinedTier = group.CpuOutcome switch {
                     SdfProductOutcome.Empty => TierDecline.Empty,
                     SdfProductOutcome.Failed => TierDecline.Failed,
-                    SdfProductOutcome.ShapeRefused => TierDecline.ShapeRefused,
+                    SdfProductOutcome.ShapeRefused => ((group.RoomPeak > 0L) ? TierDecline.Room : TierDecline.ShapeRefused),
                     _ => TierDecline.PlacementRefused,
                 };
+                if (replaced.DeclinedTier == TierDecline.Room) { AwaitRoom(holder: replaced, peak: group.RoomPeak, resume: RoomResume.Decline); }
                 GiveBack(index: index, replaced: replaced, replacement: group);
                 continue;
             }
@@ -917,8 +922,9 @@ public sealed partial class SdfMeshPathBake {
     // held moves the detail between meshes already held and settles nothing (Group.Took).
     private enum TierStart : byte { None, Landed, Baking }
 
-    // A terminal answer for the group's current demanded tier. Retier clears it when the demand names a different rung.
-    private enum TierDecline : byte { None, Empty, Failed, ShapeRefused, PlacementRefused, NoPlan, Evicted }
+    // A terminal answer for the group's current demanded tier. Retier clears it when the demand names a different rung, and
+    // Room once the host's room holds the peak it was refused (ResumeRoomWaits).
+    private enum TierDecline : byte { None, Empty, Failed, ShapeRefused, PlacementRefused, NoPlan, Evicted, Room }
 
     // Plans a group again at another tier, as Plan would plan it at this frame, and starts it in the group's place: the
     // library's mesh of that geometry lands at once, and otherwise the group bakes (or loads from the store) while the
@@ -950,7 +956,11 @@ public sealed partial class SdfMeshPathBake {
         group.FirstDetail = first || (retry && old.FirstDetail);
         group.FailureRetried = retry && old.Failed;
         group.FirstDetailOwed = group.FailureRetried && old.FirstDetailOwed;
-        if (retry && !old.Failed) { group.DeclinedTier = TierDecline.PlacementRefused; }
+        // A cheaper rung drawn for one the host refused room for declines the refused rung until that room returns; the
+        // refused rung asked again declines nothing. A refused placement declines it until the demand moves.
+        if (retry && !old.Failed) {
+            group.DeclinedTier = ((old.RoomPeak > 0L) ? ((tier == old.Tier) ? TierDecline.None : TierDecline.Room) : TierDecline.PlacementRefused);
+        }
         group.RetierDeltaBytes = delta;
         group.OwedFrames = old.OwedFrames;
         group.DemandedTier = old.DemandedTier;
@@ -959,6 +969,7 @@ public sealed partial class SdfMeshPathBake {
         var started = StartReplacement(group: group, index: index, old: old, pressed: pressed, retry: retry);
 
         if (started != TierStart.None && tier != old.Tier) { NoteRetierAfterSettle(from: old.Tier, tier: tier); }
+        if ((started != TierStart.None) && (group.DeclinedTier == TierDecline.Room)) { AwaitRoom(holder: group, peak: old.RoomPeak, resume: RoomResume.Decline); }
         return started;
     }
     // Starts a replacement planned for a landed group in that group's place: the library's mesh of its geometry is its

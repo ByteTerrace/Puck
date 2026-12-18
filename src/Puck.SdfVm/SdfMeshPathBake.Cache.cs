@@ -102,6 +102,12 @@ public sealed partial class SdfMeshPathBake {
         public string? Failure { get; private set; }
         private int m_failures;
 
+        // Whether the rung in hand waits for the host room its fill was refused (AwaitRoom): no attempt is spent on it, and
+        // the ladder is asked again once the room returns.
+        public bool WaitsForRoom { get; private set; }
+        public void AwaitRoom() => WaitsForRoom = true;
+        public void RoomReturned() => WaitsForRoom = false;
+
         // Each rung has exactly one initial attempt and one retry. A gap stays visible and owed.
         public void Miss(Group group, string reason) {
             if (++m_failures != 2) { return; }
@@ -213,7 +219,7 @@ public sealed partial class SdfMeshPathBake {
                 m_loadLast = now;
                 group.LoadsRung = null;
                 group.LoadsForm = false;
-                RefuseHostProduct(group, stored: true);
+                RefuseHostProduct(group, workspace + destination, stored: true);
                 continue;
             }
 
@@ -454,6 +460,11 @@ public sealed partial class SdfMeshPathBake {
             var key = group.LadderKey ?? group.Sealed;
             if (!ladders.TryGetValue(key, out var ladder)) { ladders.Add(key, ladder = new Ladder(group.CoarsestTier)); }
             if (ladder.Next < group.FinestTier || ladder.Filling is not null) { continue; }
+            if (ladder.WaitsForRoom) {
+                owed++;
+                first ??= $"group={group.Selector} tier={ladder.Next} waits for host room";
+                continue;
+            }
             if (fills >= SdfMeshTier.MaxInFlight) {
                 owed++;
                 first ??= group.State();
@@ -530,6 +541,10 @@ public sealed partial class SdfMeshPathBake {
         if (fill.Generation == m_generation && fill.Tier == ladder.Next) {
             if (ladder.Advance(this, fill, fill.CpuOutcome)) {
                 Library.Cache.Count(kind: SdfMeshCache.RungsFilled);
+            } else if (fill.RoomPeak > 0L) {
+                // A rung the host refused room for is no attempt: the ladder holds it until the room returns.
+                ladder.AwaitRoom();
+                AwaitRoom(holder: replaced, ladder: ladder, peak: fill.RoomPeak, resume: RoomResume.Ladder);
             } else {
                 ladder.Miss(fill, fill.Outcome ?? $"{fill.CpuOutcome} without a stored result");
             }

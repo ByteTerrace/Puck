@@ -845,6 +845,16 @@ public sealed class MemoryAccount {
             return elastic == 0 || FitsHostBar(PhysicalMemory.Host, workspace + elastic);
         }
     }
+    /// <summary>Reads the bytes a new authoring workspace reservation could take now, with nothing else of its producer
+    /// running (<see cref="Owner.TryReserveWorkspace"/>): the machine's room apart from play, less the authoring margin,
+    /// or, where authoring counts as play, play's room under its limit, which the authored host bar bounds. What a
+    /// producer that gave refused work up compares the peak it needed with before it starts that work again, so a
+    /// refusal lasts exactly while its reason does. Reserves nothing: another caller may take the room first.</summary>
+    /// <returns>The bytes, negative when the pool already stands past its limit.</returns>
+    public long ReadWorkspaceRoom() {
+        RefreshAvailable();
+        lock (m_gate) { return (AuthoringOnPlayBar ? (RoomOf(pool: PhysicalMemory.Host) ?? long.MaxValue) : AuthoringRoomLocked()); }
+    }
     /// <summary>Reads one pool's admission figures under the account's lock: its limit, what it holds and has promised,
     /// and both by class.</summary>
     /// <param name="pool">The pool.</param>
