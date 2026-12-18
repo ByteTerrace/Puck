@@ -20,7 +20,12 @@ public static class Files {
         return root;
     }
 
-    public static Source Read(string root, string file) => new(Path.GetRelativePath(root, file).Replace('\\', '/'), File.ReadAllText(file, Encoding.UTF8));
+    /// <summary>Reads a source without holding it: an editor may write, replace or delete it meanwhile, so no save ever fails for us.</summary>
+    public static Source Read(string root, string file) {
+        using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var reader = new StreamReader(stream, Encoding.UTF8);
+        return new Source(Path.GetRelativePath(root, file).Replace('\\', '/'), reader.ReadToEnd());
+    }
 
     /// <summary>
     /// Writes products to <c>o/&lt;hash&gt;</c> and each world's plan hash to <c>w/&lt;world&gt;</c>, the channel's own paths

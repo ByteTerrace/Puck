@@ -9,6 +9,36 @@ public static partial class ServeLaws {
     [GeneratedRegex(@"^slice\.puck: rebuilt shape in [0-9.]+ ms, [0-9.]+ ms from the save \(wake [0-9.]+, read [0-9.]+, parse [0-9.]+, check [0-9.]+, lower [0-9.]+, x86-64 [0-9.]+, spir-v [0-9.]+, image [0-9.]+, compose [0-9.]+, write [0-9.]+\)$")]
     private static partial Regex Rebuilt();
 
+    /// <summary>A save lands while the compiler reads: the read must not hold the file against its editor.</summary>
+    [Law("serve/shares")]
+    public static void Shares() {
+        var file = Path.GetTempFileName();
+        try {
+            File.WriteAllText(file, FrontLaws.Fixture("slice"));
+            using var stop = new CancellationTokenSource();
+            var reader = new Thread(() => {
+                while (!stop.IsCancellationRequested) {
+                    try {
+                        Files.Read(Path.GetDirectoryName(file)!, file);
+                    } catch (IOException) {
+                        // the editor holds it for this moment; serve looks again
+                    }
+                }
+            });
+            reader.Start();
+            try {
+                for (var i = 0; i < 500; i++) {
+                    File.WriteAllText(file, FrontLaws.Fixture("slice"));
+                }
+            } finally {
+                stop.Cancel();
+                reader.Join();
+            }
+        } finally {
+            File.Delete(file);
+        }
+    }
+
     /// <summary>
     /// puckc serve over a real file: ten saves of the constant, each rebuilt with every stage's time in the log; an edit
     /// that is refused leaves the plan that runs; and the products on disk are the last plan's, each under its own hash.
