@@ -272,10 +272,14 @@ public static class AssemblePlayerCommand {
                 // Everything but the device caches is rebuilt. Each cache entry is keyed by its inputs and the code that
                 // derives it, so the rebuilt engine reads only the entries its own identities name and a rerun bakes only
                 // what changed or was never baked.
+                // The device-free caches go too: the build that ships fills them again with its own entries, where kept they
+                // grew with every rerun and shipped every earlier build's compilations.
                 if (Directory.Exists(path: output)) {
-                    foreach (var part in Directory.EnumerateFileSystemEntries(path: output)) {
-                        if (string.Equals(a: Path.GetFileName(path: part), b: CacheName, comparisonType: StringComparison.Ordinal)) { continue; }
-                        if (Directory.Exists(path: part)) { Directory.Delete(path: part, recursive: true); } else { File.Delete(path: part); }
+                    var cache = Path.Combine(path1: output, path2: CacheName);
+
+                    foreach (var part in Directory.EnumerateFileSystemEntries(path: output).Concat(second: (Directory.Exists(path: cache) ? Directory.EnumerateFileSystemEntries(path: cache) : []))) {
+                        if (string.Equals(a: part, b: cache, comparisonType: StringComparison.Ordinal) || (DeviceCaches.Contains(value: Path.GetFileName(path: part)) && InCache(part: part, cache: cache))) { continue; }
+                        if (Directory.Exists(path: part)) { Puck.Confinement.ConfinedDirectory.RemoveTree(path: part); } else { File.Delete(path: part); }
                     }
                 }
                 _ = Directory.CreateDirectory(path: output);
@@ -474,6 +478,10 @@ public static class AssemblePlayerCommand {
     internal static string MeshSet(string backend, JsonNode? fill, int of, bool present) => ((fill is null)
         ? (present ? $"{backend} meshes kept from an earlier bake or a cache set, how whole unknown" : $"no {backend} meshes shipped")
         : string.Create(provider: CultureInfo.InvariantCulture, handler: $"{backend} meshes baked at {Math.Max(val1: 0, val2: (((int?)fill["places"] ?? 1) - 1))} of {of} places, {((int?)fill["refusedGroups"] ?? 0)} group(s) refused{((((bool?)fill["settled"]) ?? false) ? string.Empty : ", not settled")}"));
+
+    // The caches a rerun keeps: what a device made, which costs a GPU and minutes to make again.
+    private static readonly string[] DeviceCaches = [Puck.Launcher.Release.PlayerBuildLayout.MeshesDirectoryName, $"{Puck.Launcher.Release.PlayerBuildLayout.MeshesDirectoryName}-intermediates", "pipelines", "shaders"];
+    private static bool InCache(string part, string cache) => string.Equals(a: Path.GetDirectoryName(path: part), b: cache, comparisonType: StringComparison.Ordinal);
 
     // Whether the folder holds a mesh set of its own build's identity for a backend.
     private static bool HoldsMeshes(string backend, string folder) =>
