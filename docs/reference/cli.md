@@ -362,7 +362,7 @@ nothing, 2 an archive of another commit or platform, or `--shard` with
 
 ```sh
 puck assemble worlds [<entry>...] --output <folder> [--tree <directory>] [--hosted] [--check] [--wait <seconds>]
-puck assemble player <package|entry> --output <directory> [--rid <runtime> --from <player folder>] [--extension <project>...] [--sign-in <file>] [--backend directx vulkan] [--target [profile@]WIDTHxHEIGHT...] [--worlds-only] [--no-bake] [--bake-seconds <n>] [--direct3d-agility] [--wait <seconds>]
+puck assemble player <package|entry> --output <directory> [--rid <runtime> --from <player folder>] [--extension <project>...] [--sign-in <file>] [--backend directx vulkan] [--target [profile@]WIDTHxHEIGHT...] [--worlds-only] [--no-bake] [--direct3d-agility] [--wait <seconds>]
 puck assemble host <package> --output <directory> [--extension <project>...] [--tls-front] [--wait <seconds>]
 puck assemble browser [--wait <seconds>]
 ```
@@ -498,7 +498,7 @@ the published engine itself, windowed, with `--cache-dir cache`. Every boot
 waits for its bakes to settle where it spawns and then at each spawn point the
 world's documents author, posing the first body there (`body.pose spawn:<id>`),
 so the residencies a place opens (a portal's far side, a screen's session) are
-drawn too.
+drawn too. Each place waits for the engine to report settled without a time limit. Cancelling the command stops the boot and leaves the build incomplete.
 
 - **The fill**, once per `--backend`, runs with `--mesh-cache ladder`: it bakes
   every detail tier of every mesh those places draw, not only the tier its own
