@@ -1,0 +1,23 @@
+# Machine: Windows 11 10.0.26300, RTX 4070 (driver 0x9B4BC000) + AMD iGPU, .NET 11 Release x64. Command:
+# puck lease gpu --holder vnext-attack-agy -- experimental/vNext/design/probes/attack-vk-env/bin/Release/net11.0/attack-vk-env.exe
+probe=attack-vk-env os=Microsoft Windows 10.0.26300
+instance_layers_visible=22 [VK_LAYER_AMD_switchable_graphics,VK_LAYER_NV_optimus,VK_LAYER_NV_present,VK_LAYER_NV_nomad_release_public_2026_2_0,VK_LAYER_NV_GPU_Trace_release_public_2026_2_0,VK_LAYER_NV_ngfx_capture_release_public_2026_2_0,VK_LAYER_NV_shader_debugger_release_public_2026_2_0,VK_LAYER_NV_nsight-sys,VK_LAYER_EOS_Overlay,VK_LAYER_RENDERDOC_Capture,VK_LAYER_VALVE_steam_overlay,VK_LAYER_VALVE_steam_fossilize,VK_LAYER_ROCKSTAR_GAMES_social_club,VK_LAYER_LUNARG_api_dump,VK_LAYER_LUNARG_gfxreconstruct,VK_LAYER_KHRONOS_synchronization2,VK_LAYER_KHRONOS_validation,VK_LAYER_LUNARG_monitor,VK_LAYER_LUNARG_screenshot,VK_LAYER_KHRONOS_profiles,VK_LAYER_KHRONOS_shader_object,VK_LAYER_LUNARG_crash_diagnostic]
+physical_devices=2 [NVIDIA GeForce RTX 4070(type=2),AMD Radeon(TM) Graphics(type=1)] using="NVIDIA GeForce RTX 4070" driverVersion=0x9B4BC000
+device_ext VK_KHR_swapchain=yes
+device_ext VK_GOOGLE_display_timing=NO
+device_ext VK_KHR_present_id=yes
+device_ext VK_KHR_present_wait=yes
+device_ext VK_KHR_present_id2=yes
+device_ext VK_KHR_present_wait2=yes
+device_ext VK_EXT_present_timing=yes
+device_ext VK_KHR_pipeline_executable_properties=yes
+device_ext VK_AMD_shader_info=NO
+pipeline_create_us unique_spirv_x10 median=2148.4 min=2103.2 max=8503.6 | same_spirv_x10 median=22.6 min=21.6 max=58.9 (no VkPipelineCache in either)
+pipeline_executable[0] name="CS" stats: Register Count=16; Binary Size=384; Stack Size=0; Local Memory Size=68719476736; Shared Memory Size=0
+private_bytes_MiB before_loader=8.1 after_vkCreateInstance=38.7 after_vkCreateDevice=61.5 after_11_pipelines=88.0
+threads before_loader=8 after_vkCreateDevice=16
+modules_added_by_loader_and_driver=41 [amdenc64.dll,amdihk64.dll,amdvlk64.dll,CFGMGR32.dll,clbcatq.dll,CRYPT32.dll,cryptbase.dll,cryptnet.dll,CRYPTSP.dll,devobj.dll,directxdatabasehelper.dll,drvstore.dll,dwmapi.dll,dxcore.dll,dxgi.dll,imagehlp.dll,msasn1.dll,ntmarta.dll,nvgpucomp64.dll,nvoglv64.dll,nvrtum64.dll,nvspcap64.dll,powrprof.dll,profapi.dll,rometadata.dll,rsaenh.dll,SETUPAPI.dll,SHCORE.dll,shlwapi.dll,SspiCli.dll,System.Memory.dll,UMPDC.dll,uxtheme.dll,vulkan-1.dll,windows.staterepositorycore.dll,windows.storage.dll,WINMM.dll,WINTRUST.dll,WinTypes.dll,wldp.dll,WTSAPI32.dll]
+# second run (fresh unique SPIR-V again):
+pipeline_create_us unique_spirv_x10 median=2161.9 min=2101.4 max=10390.3 | same_spirv_x10 median=20.9 min=20.7 max=41.6 (no VkPipelineCache in either)
+# designer's probe re-run for comparison (same SPIR-V five times; first is the only cold one):
+create_shader_plus_pipeline_cold_us_5 median=25.60 min=22.20 max=8967.30
