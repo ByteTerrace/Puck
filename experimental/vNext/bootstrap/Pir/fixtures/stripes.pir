@@ -5,14 +5,15 @@ fn @stripe(%limit: u32, %start: u32) -> (vec2<u32>) effect pure {
   %two = const u32 2
   %sum, %step = loop %i bound 4 carry(%s: u32 = %start, %d: u32 = %one) -> (u32, u32) {
     %first = lt %i, %two
-    %delta = if %first -> (u32) {
-      yield %d
+    %delta, %inc = if %first -> (u32, u32) {
+      %small = add %d, %one
+      yield %d, %small
     } else {
       %twice = mul %d, %two
-      yield %twice
+      %big = add %d, %two
+      yield %twice, %big
     }
     %total = add %s, %delta
-    %inc = add %d, %one
     %more = lt %d, %limit
     next %total, %inc while %more
   }

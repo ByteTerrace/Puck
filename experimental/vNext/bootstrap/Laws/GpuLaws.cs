@@ -37,10 +37,10 @@ public static unsafe class GpuLaws {
         var fragment = SpirVLaws.Shader("stripes", "stripes");
         SpirVLaws.Validate(fragment);
         var (pixels, device) = Draw(fragment);
-        // @stripe adds 1, 2, 6, 8. The left half exits after two steps, the right reaches the bound.
+        // @stripe adds 1, 2, 6, 10. The step advances by 1 in the first arm and by 2 in the second.
         // Blue comes from a second call starting at 8 on both sides. Alpha overwrites the copied blue lane.
-        Assert.Bytes([5, 3, 25, 255], Pixel(pixels, 39, 21), $"early exit on {device}");
-        Assert.Bytes([19, 5, 25, 255], Pixel(pixels, 40, 21), $"bound reached on {device}");
+        Assert.Bytes([5, 3, 27, 255], Pixel(pixels, 39, 21), $"early exit on {device}");
+        Assert.Bytes([21, 7, 27, 255], Pixel(pixels, 40, 21), $"bound reached on {device}");
     }
 
     static byte[] Pixel(byte[] pixels, int x, int y) => pixels[((y * Size + x) * 4)..((y * Size + x) * 4 + 4)];

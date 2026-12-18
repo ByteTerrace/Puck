@@ -161,7 +161,7 @@ and the builder probe. It introduces no build or runtime dependency.
 |---|---|---|
 | region with parameters | a block with `OpPhi`s | a block; parameters become `phi`s at its head |
 | `if %c -> (T) { yield a } else { yield b }` | `OpSelectionMerge`, `OpBranchConditional`, `OpPhi` in the merge block | `if` (condition, then, else blocks), arms end in `yield`, results as `phi` |
-| `loop … bound N … next v while c` | `OpLoopMerge` with a header block: `OpPhi` for the index and carries, `i + 1 < N && c` branches to the continue target or the merge | `loop` with a body block, `phi`s for the index and carries, the `i + 1 < N && c` test choosing `continue` or `break` (Shokado's loops carry no trip count, so the bound is that explicit test) |
+| `loop … bound N … next v while c` | `OpLoopMerge` and `OpPhi` for the index and carries in the header. The continue block tests `i + 1 < N && c` and branches to the header or the merge. | `loop` with a body block, `phi`s for the index and carries, the `i + 1 < N && c` test choosing `continue` or `break` (Shokado's loops carry no trip count, so the bound is that explicit test) |
 | `add sub mul div min max` on `f32` / `i32` / `u32` | `OpFAdd`/`OpIAdd`, `OpFDiv`/`OpSDiv`/`OpUDiv`, `GLSL.std.450` `FMin`/`SMin`/`UMin`, … | `fadd`/`iadd`, `idiv`/`udiv`, `fmin`/`imin`/`umin`, … (opcodes are typed by kind; a scalar operand of a vector op splats, typing `SAME_SPLAT`) |
 | `rem` on `u32` and its vectors | `OpUMod`. Signed remainder is refused even inside an inlined pure helper (`PIR11`). | `urem` |
 | `eq lt …` | `OpFOrdEqual`, `OpSLessThan`, `OpULessThan`, … | `feq`, `ilt`, `ult`, `flt`, … |
@@ -193,7 +193,8 @@ The fragment entry returns the colour at location 0. See also `design/probes-spe
 clamp(pos + vel, −1, 1)`), `@draw_vertex` and `@draw_fragment` with the
 push block of `spec/vectors/layout/push-draw`. `control.pir` exercises an `if` with merged results inside a counted loop,
 an early-exit loop, a `pure` function called from `sim` and `gpu` code, and a compute entry. In `stripes.pir`, adjacent
-fragments take different exits from a two-carry loop in a twice-inlined helper. `gpu/stripes-readback` checks both
+fragments take different exits from a two-carry loop in a twice-inlined helper. Each arm yields both the amount
+to add and the next step. `gpu/stripes-readback` checks both
 results in the colour attachment after validation with `spirv-val`. `fixtures/refuse/*.pir`
 hold one refusal each, the expected code on their first line.
 

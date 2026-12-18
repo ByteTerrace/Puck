@@ -37,7 +37,7 @@ public static class SpirVLaws {
 
     [LawSource]
     public static IEnumerable<Law> Emitted() {
-        foreach (var (module, entry) in new[] { ("shape", "draw_vertex"), ("shape", "draw_fragment"), ("control", "fill") }) {
+        foreach (var (module, entry) in new[] { ("shape", "draw_vertex"), ("shape", "draw_fragment"), ("control", "fill"), ("stripes", "stripes") }) {
             yield return new Law($"spirv/{module}-{entry}", () => {
                 var blob = Shader(module, entry);
                 Assert.Bytes(blob, Shader(module, entry), $"@{entry} compiled twice");
