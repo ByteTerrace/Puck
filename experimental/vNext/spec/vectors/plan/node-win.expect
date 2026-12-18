@@ -1,0 +1,13 @@
+meaning: a node plan for Windows: entry block sched, run ordinal 0, a data-cell slot, node pools
+expect: accept
+sha256: b3a89382393d06b84bf082fde5f51bc3a9ff516a00add08761aea62bc58a0036
+kind: node
+os: windows
+family: node
+sim-plan: abdf011312d09b10e436b04350b823e5ea2abc37e15b1447ed096bd545c8eb88
+present-schema: ea44b55095c99a7120833983681d080be9fed806b7cf1f7fc0a46a13065cc778
+arena-digest: ee8a11551c83576a9c8b4b7a801788fbbdb12e9f02023e58a06e5778211287a3
+code: 5fd9e336[] f62a80c5[0#0,cell]
+blocks: _world@0+0 sched@64+16
+migrations: 
+cpu-need: 0

@@ -1,0 +1,147 @@
+# Frame
+
+The GPU subset the compiler emits (choice 17), the push and uniform layouts that come from one descriptor, the frame
+program's shape, what the frame thread may do, and present timing (choice 18). The frame program's reader and writer
+are `bootstrap/Formats/FrameProgram.cs`. P2 builds the SPIR-V back end and the `gpu` module to this file.
+
+## 1. Vulkan
+
+- **Vulkan 1.3 core** with `dynamicRendering` and `synchronization2` enabled; no render passes or framebuffers.
+- Instance extensions: `VK_KHR_surface` and `VK_KHR_win32_surface` or `VK_KHR_xcb_surface`. Device extension:
+  `VK_KHR_swapchain`.
+- Optional, used when present: `VK_KHR_present_id` and `VK_KHR_present_wait` (present timing, §6);
+  `VK_EXT_swapchain_maintenance1` with the instance extensions it requires (`VK_EXT_surface_maintenance1`,
+  `VK_KHR_get_surface_capabilities2`; the attack on X 7 measured the validation error without them), for present
+  fences; `VK_KHR_pipeline_executable_properties` (register statistics, §2). Their absence changes no frame's result:
+  without present fences the `gpu` module retires a swapchain image's semaphore after the frame two later has been
+  acquired; without present timing it reports `present_ns = 0`. `VK_GOOGLE_display_timing` is not used (it is absent on
+  NVIDIA Windows).
+- Swapchain: FIFO; format `B8G8R8A8_SRGB`, else `R8G8B8A8_SRGB`, else `B8G8R8A8_UNORM`; colour space `SRGB_NONLINEAR`;
+  usage `COLOR_ATTACHMENT`; at least `minImageCount + 1` images.
+- One graphics queue for the slice; background work (pipeline creation, uploads) on worker threads and other queues
+  where they exist. A queue is used from one thread at a time.
+- Every entry point comes from `vkGetInstanceProcAddr` / `vkGetDeviceProcAddr`.
+
+## 2. The GPU subset
+
+Every SPIR-V module the compiler emits is:
+
+- **SPIR-V 1.6**, `Shader` capability, `Logical` addressing, `GLSL450` memory model, one entry point per module named
+  `main`, whose interface lists **every** global variable the entry point references, push constants included (the
+  attack on X 14 and on A 9 measured `spirv-val` refusing the omission, and lavapipe failing it).
+- **Call-free**: every function is inlined into `main` (a real `OpFunctionCall` lost the device on NVIDIA,
+  `docs/upstream/nvidia-vulkan-spirv-defects.md`).
+- Free of `OpSRem` and `OpSMod` (signed remainder is wrong on NVIDIA for negative operands); an unsigned remainder is
+  used where the operands are proved non-negative, and the language refuses the rest.
+- Free of dynamically indexed `Function`-storage arrays (they spill to local memory); a local table is indexed by
+  constants only.
+- Free of undefined behaviour the compiler can see: division by a value not proved non-zero, `OpSDiv` of `MIN / -1`,
+  shifts by a count not proved in `[0, 31]`, an index not proved in range (the compiler emits a guard where it cannot
+  prove one), reads of undefined values.
+- **Race-free:** a compute invocation writes only locations no other invocation reads or writes (writes proved disjoint
+  from every access of other invocations), or reads only immutable inputs and writes separate outputs. Graphics stages
+  write no storage. No atomics or subgroup operations in v1.
+- Validated: `spirv-val --target-env vulkan1.3` passes every blob before it is published (until our own checker covers
+  its rules), and the publisher refuses a blob that fails (`FRM01`).
+
+At prepare, on each device, the `gpu` module creates each pipeline on a worker and, where
+`VK_KHR_pipeline_executable_properties` exists, reads its statistics: a pipeline with a non-zero spill or scratch
+statistic is refused on that device with the statistic's name and value (`FRM02`). A register-count limit per device
+profile is open until wave 0's RADV figures (choice.md, "Open").
+
+## 3. Push and uniform layouts
+
+A pass's push block is a struct laid out by the `gpu` rule (`spec/layout.md` §2), which is std430's rule for its types,
+so its CPU bytes and its SPIR-V `Offset` decorations come from the one descriptor whose hash the frame program names.
+The SPIR-V block is a struct decorated `Block`, each member `Offset`-decorated with the descriptor's offset, in a
+`PushConstant` variable; the pipeline layout has one push range, offset 0, the block's size rounded up to 4, stages
+`VERTEX | FRAGMENT` for graphics or `COMPUTE`. A push block is at most 128 bytes (Vulkan's guaranteed minimum,
+`FRM03`). Uniform blocks follow the same rule when they come (v1 has none).
+
+## 4. The frame program
+
+The composer writes one frame program per plan (`spec/plan.md` §2, present section): passes in order, each with its
+shaders, push block and push sources, and the barriers derived from every overlapping access (read→write, write→read,
+write→write) of the resources it touches. Its bytes (magic `PUCKFRM` then `01`):
+
+```
+off  size  field
+0    8     magic 50 55 43 4B 46 52 4D 01
+8    4     flags = 0
+12   4     resource count R
+16   4     pass count N
+20   4     constant bytes length C
+24   R × 32  resources {u32 kind (1 image, 2 buffer), u32 format (a VkFormat; 0 for a buffer), u32 max width,
+                       u32 max height, u64 bytes (a buffer's), u32 usage (Vk*UsageFlags), u32 alias group}
+     N passes, each:
+       u32 kind (1 graphics, 2 compute)
+       u32 target (0xFFFFFFFF: the swapchain image; else a resource index)
+       u32 load (0 clear, 1 load, 2 don't care)
+       f32 clear[4] (linear RGBA)
+       D vertex, D fragment, D compute    SPIR-V products (zero when the stage is absent)
+       D push layout                       its descriptor (zero: no push block)
+       u32 push size
+       u32 vertices, u32 instances         graphics: vkCmdDraw(vertices, instances, 0, 0)
+       u32 groups[3]                       compute: vkCmdDispatch
+       u32 n, push sources[n]              {u32 kind, u32 to, u32 count, u32 from, u32 interpolate}, sorted by 'to'
+       u32 b, barriers[b]                  {u32 resource, u32 old layout, u32 new layout, u32 0,
+                                            u64 src stage, u64 src access, u64 dst stage, u64 dst access}
+     C constant bytes
+```
+
+**Push sources** fill the push block each frame: kind 1 copies `count × 4` bytes from the constant bytes at `from`; kind
+2 reads `count` `fixed` values from the present block at `from` and converts each to `f32`; kind 3 the same from
+`fixed32`; kind 4 copies `count × 4` raw bytes from the present block. With `interpolate = 1` (kinds 2 and 3), the value
+is `previous + (current - previous) × alpha` in `f32`, from the slot's two halves (`spec/layout.md` §10), or the current
+half alone when the slot's flags say the previous half is not valid. A constant `push` value such as a colour lives in
+the constant bytes, so editing it changes the frame program and the plan but not `sim_plan`.
+
+**The swapchain target's barriers** are fixed, not listed: before the pass, `UNDEFINED → COLOR_ATTACHMENT_OPTIMAL` with
+`src stage = COLOR_ATTACHMENT_OUTPUT`, `src access = 0`, `dst stage = COLOR_ATTACHMENT_OUTPUT`, `dst access =
+COLOR_ATTACHMENT_WRITE` (the acquire semaphore is waited at `COLOR_ATTACHMENT_OUTPUT`; the attack on X 7); after the last
+pass that writes it, `COLOR_ATTACHMENT_OPTIMAL → PRESENT_SRC_KHR` from `COLOR_ATTACHMENT_OUTPUT` /
+`COLOR_ATTACHMENT_WRITE` to `NONE` / `0`.
+
+## 5. The frame thread
+
+A platform thread owns the window and input; the frame thread only presents (choice 18). Per frame it may:
+
+- read the newest present slot (`spec/layout.md` §10) and the clock;
+- acquire a swapchain image (it blocks there in FIFO, bounded by a 100 ms timeout: a timeout skips the frame);
+- write the frame's push bytes;
+- record the frame program's passes into a command buffer it owns and submit to the graphics queue;
+- present, and with `present_wait`, wait for frame `n - 2`'s presentation (pacing, bounded by the same timeout);
+- **poll** (never wait on) timeline semaphores, to learn which background work and which retired objects are done.
+
+It never waits on background work, creates or destroys pipelines, allocates memory, compiles, reads files, or touches
+the network. It uses the newest plan whose pipelines are ready and whose present slot has a matching schema; a plan's GPU
+objects are destroyed after the timeline passes the last frame that used them. The frame records, per frame, what M7
+needs: `frame`, `present id`, the slot's `tick`, `alpha`, nanoseconds spent recording, submitting, blocked in acquire,
+blocked in present or its wait.
+
+## 6. Present timing
+
+With `VK_KHR_present_id` and `VK_KHR_present_wait`, each present carries `present id = frame number`, and the frame
+thread's wait on frame `n - 2` gives the time it was presented: `present_ns`, the `now_ns` after the wait returns. M1's
+"changed pixels" is the first frame whose present slot is at or after the switch tick and whose `present_ns` is known.
+
+## Refusals
+
+| Code | Text |
+|---|---|
+| `FRM01` | `SPIR-V {hash} fails spirv-val: {message}; the back end emitted an invalid module, so fix the emitter, not the shader` |
+| `FRM02` | `pipeline {pass} on {device} reports {statistic} = {value}: it spills, which ACO has miscompiled; simplify the pass or split it` |
+| `FRM03` | `push block of {size} bytes is over 128; move data to a uniform or storage buffer` |
+| `FRM04` | `frame program ends inside {field}; the bytes are truncated: fetch it again by hash` |
+| `FRM05` | `magic is not PUCKFRM version 1; this is not a frame program, or it is from a newer composer` |
+| `FRM06` | `pass {i}: {field} is {value}, which is not allowed: {why}; recompose the plan` |
+| `FRM07` | `pass {i}'s push source {k} reads {from}..{end} of a {size}-byte {place} or writes past the push block; recompose the plan` |
+| `FRM99` | `frame program is not in canonical form at byte {offset}; recompose it` |
+
+## Vectors
+
+`spec/vectors/frame/`: the slice's frame program (one graphics pass to the swapchain, clear `(0.05, 0.05, 0.08, 1)`,
+three vertices, the push block of `spec/vectors/layout/push-draw`, `at` interpolated from the present block, `size` and
+`color` constants), the same after the colour edit, and refusals for `FRM03`–`FRM07` and `FRM99`. The slice's two
+shaders as PIR text are `bootstrap/Pir/fixtures/draw.pir` (`spec/pir.md`); their SPIR-V is P2's to emit, so the frame
+program vectors name them by stand-in digests until P2's back end publishes real ones.

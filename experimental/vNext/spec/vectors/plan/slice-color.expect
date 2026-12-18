@@ -1,0 +1,13 @@
+meaning: after the colour edit: only the frame program differs, so sim-plan equals the slice's and state hashes run on unchanged
+expect: accept
+sha256: c9c52fec611c55594d289e32a409e2494cc5b0ed772ba059b7942a966651052e
+kind: world
+os: any
+family: slice
+sim-plan: 8d097efc9ff1f6b5cbdff830dba7e2c253229598dc5d7efc5cbc6aca27a60acc
+present-schema: ba60d98f66a2ace16144f87705b5a4928a3d559290aa0faa100386d9f8588f68
+arena-digest: bffae41e54b36516351a7f65780bf30d241d02d96e47f64af343f7681b0292e5
+code: 4a7e331f[]
+blocks: _world@0+6 shape@64+32
+migrations: 
+cpu-need: 12652

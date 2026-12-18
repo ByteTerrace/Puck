@@ -1,0 +1,3 @@
+meaning: a plan whose magic is damaged
+defect: byte 3 is 00
+expect: refuse PLN02

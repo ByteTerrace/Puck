@@ -1,0 +1,39 @@
+namespace Puck.Formats;
+
+/// <summary>The CPU need of spec/budget.md §3.</summary>
+public static class Budgets {
+    static ulong Round(ulong x, ulong a) => (x + a - 1) / a * a;
+
+    public static ulong Slots(Plan p) => 3 * Round(64 + 2 * Round(p.PresentSize, 8), 64);
+
+    public static ulong Envs(Plan p) => p.Blocks.Skip(1).Aggregate(0UL, (sum, b) => sum + Round(24 + 8UL * (ulong)(b.Reads.Count + b.Writes.Count), 8));
+
+    /// <summary>The largest TickInput the plan accepts; <paramref name="layouts"/> gives each seat's command size.</summary>
+    public static ulong MaxTickInput(Plan p, Func<Digest, LayoutDescriptor> layouts) {
+        var eventPorts = (ulong)p.Ports.Count(x => x.Kind is PortKind.EventIn or PortKind.EventOut);
+        ulong size = 8 + 1 + 32 + 2 + 34 * eventPorts;
+        size += 2 + p.Seats.Aggregate(0UL, (s, seat) => s + 4 + (ulong)layouts(seat.Layout).Size);
+        size += 2 + p.Ports.Where(x => x.Kind == PortKind.SampledIn).Aggregate(0UL, (s, x) => s + 46 + x.MaxBytes);
+        size += 2 + p.Ports.Where(x => x.Kind == PortKind.EventIn).Aggregate(0UL, (s, x) => s + (ulong)x.Capacity * (46 + x.MaxBytes));
+        size += 2 + 10 * (ulong)p.Ports.Count(x => x.Kind == PortKind.EventOut);
+        return size;
+    }
+
+    public static ulong CpuNeed(Plan next, IEnumerable<Plan> predecessors, Func<Digest, LayoutDescriptor> layouts) {
+        var old = predecessors.Select(a => (ulong)a.ArenaSize + Slots(a)).DefaultIfEmpty(0UL).Max();
+        return old + next.ArenaSize + Slots(next) + Envs(next) + next.Rate * MaxTickInput(next, layouts);
+    }
+
+    /// <summary>The composer's refusal when the need exceeds the declaration (BUD01).</summary>
+    public static void CheckCpu(string world, Plan next, IEnumerable<Plan> predecessors, Func<Digest, LayoutDescriptor> layouts) {
+        var preds = predecessors.ToList();
+        var need = CpuNeed(next, preds, layouts);
+        if (need > next.Budget.CpuDeclared) {
+            var terms = new (string Name, ulong Bytes)[] {
+                ("the arena", next.ArenaSize), ("the predecessor's arena and slots", need - (next.ArenaSize + Slots(next) + Envs(next) + next.Rate * MaxTickInput(next, layouts))),
+                ("retained inputs", next.Rate * MaxTickInput(next, layouts)), ("present slots", Slots(next)),
+            }.OrderByDescending(t => t.Bytes).Take(2);
+            throw new Refusal("BUD01", $"world '{world}' needs {need} of cpu but declares {next.Budget.CpuDeclared}: {string.Join(", ", terms.Select(t => $"{t.Name} {t.Bytes}"))}; lower a capacity or raise 'budget cpu'");
+        }
+    }
+}

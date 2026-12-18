@@ -1,0 +1,3 @@
+meaning: ports out of key order
+defect: departures before arrivals
+expect: refuse PLN09

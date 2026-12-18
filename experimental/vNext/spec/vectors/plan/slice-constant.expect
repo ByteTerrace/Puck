@@ -1,0 +1,13 @@
+meaning: after the constant edit (accel 0.006): only shape's image differs; the arena digest is the slice's, so the switch carries state by identity
+expect: accept
+sha256: 8438db1fae2160855454c4641d2e7be7c5683c291e393af590e8b98092215c94
+kind: world
+os: any
+family: slice
+sim-plan: 26a73d566cd709d8de1d8833793a5ce455e02a36ee960a449921a4d894d137c2
+present-schema: ac571f0e8ac0369a8618bf25476e79e50902b8c88ddf49fb1752df98f7a792d0
+arena-digest: bffae41e54b36516351a7f65780bf30d241d02d96e47f64af343f7681b0292e5
+code: 35b3dd59[]
+blocks: _world@0+6 shape@64+32
+migrations: 
+cpu-need: 12652

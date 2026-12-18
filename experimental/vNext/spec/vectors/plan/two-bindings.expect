@@ -1,0 +1,13 @@
+meaning: two instances of the caller image, bound to two different answer images: two code entries, two mapped bindings
+expect: accept
+sha256: fff44db87bb5b076ec36d039dc5d6e31ddbed7fff3c0a2f7bdd8050f315337b9
+kind: world
+os: any
+family: pair
+sim-plan: fbc1e539e05405663739bb5da5ea49934e8c99688989022d6c02c92aa48c5a31
+present-schema: ea44b55095c99a7120833983681d080be9fed806b7cf1f7fc0a46a13065cc778
+arena-digest: 4411ccf772003aaf7afb1e78262c198d4194191074e7d6b8a399e0c508e7f658
+code: 26d2a2ce[] 4e805c26[] 6085c691[0#0] 6085c691[1#0]
+blocks: _world@0+6 left@64+32 right@128+32
+migrations: 
+cpu-need: 8012

@@ -1,0 +1,361 @@
+using System.Buffers.Binary;
+
+namespace Puck.Formats;
+
+/// <summary>A migration op (spec/plan.md §6).</summary>
+public abstract record MigrationOp {
+    public sealed record CopyBytes(uint From, uint To, uint Length) : MigrationOp;
+    public sealed record Extend(bool Signed, uint From, uint To, uint Count, byte FromSize, byte ToSize) : MigrationOp;
+    public sealed record Shrink(uint Pool, uint OldCapacity, uint NewCapacity) : MigrationOp;
+    public sealed record NullHandles(uint First, uint Count, uint Stride, uint Limit) : MigrationOp;
+    public sealed record Seed(uint To, string Instance, string Path) : MigrationOp;
+    public sealed record Call(uint Block, uint OldOffset, uint OldSize) : MigrationOp;
+
+    public static void Write(ByteWriter w, Seq<MigrationOp> program) {
+        w.U32(program.Count);
+        foreach (var op in program) {
+            switch (op) {
+                case CopyBytes c: w.U8(1).Zeros(3).U32(c.From).U32(c.To).U32(c.Length); break;
+                case Extend e: w.U8(e.Signed ? 2 : 3).Zeros(3).U32(e.From).U32(e.To).U32(e.Count).U8(e.FromSize).U8(e.ToSize).U16(0); break;
+                case Shrink s: w.U8(4).Zeros(3).U32(s.Pool).U32(s.OldCapacity).U32(s.NewCapacity); break;
+                case NullHandles n: w.U8(5).Zeros(3).U32(n.First).U32(n.Count).U32(n.Stride).U32(n.Limit); break;
+                case Seed s: w.U8(6).Zeros(3).U32(s.To).Str(s.Instance).Str(s.Path); break;
+                case Call c: w.U8(7).Zeros(3).U32(c.Block).U32(c.OldOffset).U32(c.OldSize); break;
+            }
+        }
+    }
+
+    public static Seq<MigrationOp> Read(ref ByteReader r) {
+        var n = r.U32("migration op count");
+        Require.That(n <= (uint)r.Remaining, "PLN01", $"plan ends inside a migration: {n} ops cannot fit; fetch the plan again by hash");
+        var ops = new List<MigrationOp>();
+        for (var i = 0; i < n; i++) {
+            var code = r.U8("migration op");
+            r.Zeros(3, "migration op's reserved bytes", "PLN11");
+            ops.Add(code switch {
+                1 => new CopyBytes(r.U32("copy from"), r.U32("copy to"), r.U32("copy length")),
+                2 or 3 => ReadExtend(ref r, code == 2),
+                4 => new Shrink(r.U32("shrink pool"), r.U32("old capacity"), r.U32("new capacity")),
+                5 => new NullHandles(r.U32("nullh first"), r.U32("nullh count"), r.U32("nullh stride"), r.U32("nullh limit")),
+                6 => new Seed(r.U32("seed to"), r.Str("seed instance", "PLN11"), r.Str("seed path", "PLN11")),
+                7 => new Call(r.U32("call block"), r.U32("call old offset"), r.U32("call old size")),
+                _ => throw new Refusal("PLN11", $"migration op {i} is {code}, which is not an op or has bytes outside an arena; recompose the plan"),
+            });
+        }
+        return ops.ToArray();
+    }
+
+    static Extend ReadExtend(ref ByteReader r, bool signed) {
+        var e = new Extend(signed, r.U32("extend from"), r.U32("extend to"), r.U32("extend count"), r.U8("from size"), r.U8("to size"));
+        r.Zeros(2, "extend's reserved bytes", "PLN11");
+        return e;
+    }
+
+    /// <summary>The structural checks a plan makes on its programs (PLN11): writes inside the new arena, sizes sane.</summary>
+    public static void Check(Seq<MigrationOp> program, Plan plan) {
+        for (var i = 0; i < program.Count; i++) {
+            var op = program[i];
+            var ok = op switch {
+                CopyBytes c => (ulong)c.To + c.Length <= plan.ArenaSize,
+                Extend e => e.FromSize is 1 or 2 or 4 && e.ToSize is 2 or 4 or 8 && e.FromSize < e.ToSize && (ulong)e.To + (ulong)e.Count * e.ToSize <= plan.ArenaSize,
+                Shrink s => s.NewCapacity < s.OldCapacity,
+                NullHandles n => n.Stride >= 8 && (ulong)n.First + (n.Count == 0 ? 0 : (ulong)(n.Count - 1) * n.Stride + 8) <= plan.ArenaSize,
+                Seed s => (ulong)s.To + 16 <= plan.ArenaSize,
+                Call c => c.Block < plan.Blocks.Count && plan.Blocks[(int)c.Block].Migrate != Block.None,
+                _ => false,
+            };
+            Require.That(ok, "PLN11", $"migration op {i} is {op}, which is not an op or has bytes outside an arena; recompose the plan");
+        }
+    }
+}
+
+/// <summary>Arena images: defaults, genesis, and the reference interpreter of migration programs.</summary>
+public static class Arena {
+    /// <summary>The plan's default arena: every block's default image at its offset, gaps zero.</summary>
+    public static byte[] Defaults(Plan plan, Func<Digest, LayoutDescriptor> layouts) {
+        var arena = new byte[plan.ArenaSize];
+        foreach (var b in plan.Blocks) {
+            var d = layouts(b.Layout);
+            Require.That(d.Size == b.Size, "PLN05", $"block '{b.Key}' at {b.Offset} (size {b.Size}) overlaps another, leaves the arena of {plan.ArenaSize} bytes, or is not 64-aligned; recompose the plan");
+            d.Defaults.CopyTo(arena, (int)b.Offset);
+        }
+        return arena;
+    }
+
+    /// <summary>Genesis (tick 0): the defaults, with every stream seeded from the world, its block key and its path.</summary>
+    public static byte[] Genesis(Plan plan, Func<Digest, LayoutDescriptor> layouts, Digest world) {
+        var arena = Defaults(plan, layouts);
+        foreach (var b in plan.Blocks) {
+            foreach (var (path, at) in Streams(layouts(b.Layout))) {
+                SeedAt(arena, (int)(b.Offset + at), world, b.Key, path);
+            }
+        }
+        return arena;
+    }
+
+    public static IEnumerable<(string Path, int Offset)> Streams(LayoutDescriptor d) {
+        var found = new List<(string, int)>();
+        void Walk(LType t, string path, int at) {
+            if (t is StreamType) {
+                found.Add((path, at));
+            } else if (t is StructType st) {
+                var (_, _, offsets) = Measure.Struct(st, d.Rule);
+                for (var i = 0; i < st.Fields.Count; i++) {
+                    Walk(st.Fields[i].Type, path.Length == 0 ? st.Fields[i].Key : $"{path}/{st.Fields[i].Key}", at + offsets[i]);
+                }
+            }
+        }
+        Walk(d.Root, "", 0);
+        return found;
+    }
+
+    static void SeedAt(byte[] arena, int at, Digest world, string instance, string path) {
+        var g = Pcg32.SeedField(world, instance, path);
+        BinaryPrimitives.WriteUInt64LittleEndian(arena.AsSpan(at), g.State);
+        BinaryPrimitives.WriteUInt64LittleEndian(arena.AsSpan(at + 8), g.Inc);
+    }
+
+    /// <summary>
+    /// Runs a migration program (spec/plan.md §6): old arena to a new arena that starts as the new plan's defaults.
+    /// A data-dependent refusal is PLN20. <paramref name="call"/> runs an authored migrate (null: refuse such ops).
+    /// </summary>
+    public static byte[] Migrate(Seq<MigrationOp> program, ReadOnlySpan<byte> old, Plan next, Func<Digest, LayoutDescriptor> layouts,
+        Digest world, ulong tick, Func<uint, byte[], byte[], string?>? call = null) {
+        var arena = Defaults(next, layouts);
+        foreach (var op in program) {
+            switch (op) {
+                case MigrationOp.CopyBytes c:
+                    In(old, c.From, c.Length);
+                    old.Slice((int)c.From, (int)c.Length).CopyTo(arena.AsSpan((int)c.To));
+                    break;
+                case MigrationOp.Extend e:
+                    In(old, e.From, e.Count * e.FromSize);
+                    for (var i = 0; i < e.Count; i++) {
+                        var src = old.Slice((int)(e.From + i * e.FromSize), e.FromSize);
+                        long v = e.FromSize switch {
+                            1 => e.Signed ? (sbyte)src[0] : src[0],
+                            2 => e.Signed ? BinaryPrimitives.ReadInt16LittleEndian(src) : BinaryPrimitives.ReadUInt16LittleEndian(src),
+                            _ => e.Signed ? BinaryPrimitives.ReadInt32LittleEndian(src) : BinaryPrimitives.ReadUInt32LittleEndian(src),
+                        };
+                        var dst = arena.AsSpan((int)(e.To + i * e.ToSize), e.ToSize);
+                        BitConverter.GetBytes(v).AsSpan(0, e.ToSize).CopyTo(dst);  // little-endian on x86-64
+                    }
+                    break;
+                case MigrationOp.Shrink s:
+                    for (var i = s.NewCapacity; i < s.OldCapacity; i++) {
+                        var word = BinaryPrimitives.ReadUInt64LittleEndian(old[(int)(s.Pool + 8 * (i / 64))..]);
+                        if ((word >> (int)(i % 64) & 1) != 0) {
+                            throw new Refusal("PLN20", $"the switch to {next.Hash} was refused at tick {tick}: the pool at {s.Pool} would shrink to {s.NewCapacity} but slot {i} is live; the running plan continues");
+                        }
+                    }
+                    break;
+                case MigrationOp.NullHandles n:
+                    for (var k = 0; k < n.Count; k++) {
+                        var at = (int)(n.First + k * n.Stride);
+                        if (BinaryPrimitives.ReadUInt32LittleEndian(arena.AsSpan(at)) >= n.Limit) {
+                            arena.AsSpan(at, 8).Clear();
+                        }
+                    }
+                    break;
+                case MigrationOp.Seed s:
+                    SeedAt(arena, (int)s.To, world, s.Instance, s.Path);
+                    break;
+                case MigrationOp.Call c:
+                    if (call is null) {
+                        throw new NotSupportedException("this interpreter was given no way to run an authored migrate");
+                    }
+                    var b = next.Blocks[(int)c.Block];
+                    var newBlock = arena.AsSpan((int)b.Offset, (int)b.Size).ToArray();
+                    var reason = call(c.Block, old.Slice((int)c.OldOffset, (int)c.OldSize).ToArray(), newBlock);
+                    if (reason is not null) {
+                        throw new Refusal("PLN20", $"the switch to {next.Hash} was refused at tick {tick}: {reason}; the running plan continues");
+                    }
+                    newBlock.CopyTo(arena, (int)b.Offset);
+                    break;
+            }
+        }
+        return arena;
+    }
+
+    static void In(ReadOnlySpan<byte> old, ulong from, ulong length) =>
+        Require.That(from + length <= (ulong)old.Length, "PLN11", $"migration op reads {from}..{from + length}, outside the old arena of {old.Length} bytes; recompose the plan against the running plan");
+}
+
+/// <summary>Derives a migration program from two plans' layouts (spec/layout.md §7, spec/plan.md §6).</summary>
+public static class Derive {
+    public sealed record Result(Seq<MigrationOp> Program, Seq<string> Dropped);
+
+    public static Result Program(Plan old, Plan next, Func<Digest, LayoutDescriptor> layouts) {
+        var ops = new List<MigrationOp>();
+        var dropped = new List<string>();
+        var matched = new HashSet<int>();
+        for (var bi = 0; bi < next.Blocks.Count; bi++) {
+            var nb = next.Blocks[bi];
+            var oi = Enumerable.Range(0, old.Blocks.Count).FirstOrDefault(i => old.Blocks[i].Key == nb.Key || nb.Was.Contains(old.Blocks[i].Key), -1);
+            var nd = layouts(nb.Layout);
+            if (oi < 0) {
+                foreach (var (path, at) in Arena.Streams(nd)) {
+                    ops.Add(new MigrationOp.Seed((uint)(nb.Offset + at), nb.Key, path));
+                }
+                continue;
+            }
+            matched.Add(oi);
+            var ob = old.Blocks[oi];
+            if (ob.Layout == nb.Layout) {
+                ops.Add(new MigrationOp.CopyBytes(ob.Offset, nb.Offset, nb.Size));
+                continue;
+            }
+            var od = layouts(ob.Layout);
+            var ctx = new Ctx(ops, nb.Key, nb.Migrate != Block.None, nd.Rule);
+            ctx.Struct(od.Root, (int)ob.Offset, nd.Root, (int)nb.Offset, "", dropped);
+            ctx.NullHandles(nd.Root, (int)nb.Offset, 1, 8);
+            if (ctx.NeedsCall) {
+                ops.Add(new MigrationOp.Call((uint)bi, ob.Offset, ob.Size));
+            }
+        }
+        for (var i = 0; i < old.Blocks.Count; i++) {
+            if (!matched.Contains(i)) {
+                dropped.Add(old.Blocks[i].Key);
+            }
+        }
+        return new Result(ops.ToArray(), dropped.ToArray());
+    }
+
+    sealed class Ctx(List<MigrationOp> ops, string instance, bool authored, LayoutRule rule) {
+        public bool NeedsCall { get; private set; }
+        readonly List<(string Pool, uint Limit)> shrunk = [];
+
+        static string Join(string path, string key) => path.Length == 0 ? key : $"{path}/{key}";
+
+        public void Struct(StructType o, int oAt, StructType n, int nAt, string path, List<string> dropped) {
+            var (_, _, oOff) = Measure.Struct(o, rule);
+            var (_, _, nOff) = Measure.Struct(n, rule);
+            foreach (var r in o.Retired) {
+                Require.That(n.Retired.Contains(r), "LAY07", $"field '{Join(path, r)}' disappeared but its key is not retired; add '{r}' to the struct's retired keys, or keep the field");
+            }
+            var used = new HashSet<int>();
+            for (var i = 0; i < n.Fields.Count; i++) {
+                var f = n.Fields[i];
+                var j = Enumerable.Range(0, o.Fields.Count).FirstOrDefault(k => o.Fields[k].Key == f.Key || f.Was.Contains(o.Fields[k].Key), -1);
+                if (j < 0) {
+                    continue;  // added: the default is already in place
+                }
+                used.Add(j);
+                Value(o.Fields[j].Type, oAt + oOff[j], f.Type, nAt + nOff[i], Join(path, f.Key));
+            }
+            for (var j = 0; j < o.Fields.Count; j++) {
+                if (used.Contains(j)) {
+                    continue;
+                }
+                var key = o.Fields[j].Key;
+                Require.That(n.Retired.Contains(key), "LAY07", $"field '{Join(path, key)}' disappeared but its key is not retired; add '{key}' to the struct's retired keys, or keep the field");
+                dropped.Add($"{instance}/{Join(path, key)}");
+            }
+        }
+
+        /// <summary>Zeroes every handle in the new block into a pool that shrank (spec/layout.md §3).</summary>
+        public void NullHandles(LType t, int at, int count, int stride) {
+            switch (t) {
+                case HandleType h:
+                    foreach (var (pool, limit) in shrunk.Where(p => p.Pool == h.Pool)) {
+                        ops.Add(new MigrationOp.NullHandles((uint)at, (uint)count, (uint)stride, limit));
+                    }
+                    break;
+                case StructType st: {
+                    var (_, _, off) = Measure.Struct(st, rule);
+                    for (var i = 0; i < st.Fields.Count; i++) {
+                        NullHandles(st.Fields[i].Type, at + off[i], count, stride);
+                    }
+                    break;
+                }
+                case ArrayType a: {
+                    var (s, al) = Measure.Of(a.Element, rule);
+                    for (var i = 0; i < a.Count; i++) {
+                        NullHandles(a.Element, at + i * Measure.Round(s, al), count, stride);
+                    }
+                    break;
+                }
+                case PoolType p: {
+                    var m = Measure.Pool(p, rule);
+                    if (count == 1) {
+                        NullHandles(p.Element, at + m.Slots, p.Capacity, m.Stride);
+                    }
+                    break;
+                }
+            }
+        }
+
+        void Value(LType o, int oAt, LType n, int nAt, string path) {
+            if (o == n) {
+                ops.Add(new MigrationOp.CopyBytes((uint)oAt, (uint)nAt, (uint)Measure.Of(n, rule).Size));
+                return;
+            }
+            switch (o, n) {
+                case (ScalarType os, ScalarType ns) when Widening(os.Kind, ns.Kind) is { } w:
+                    ops.Add(new MigrationOp.Extend(w.Signed, (uint)oAt, (uint)nAt, 1, w.From, w.To));
+                    return;
+                case (VecType ov, VecType nv) when ov.Count == nv.Count && Widening(ov.Element, nv.Element) is { } w:
+                    ops.Add(new MigrationOp.Extend(w.Signed, (uint)oAt, (uint)nAt, (uint)ov.Count, w.From, w.To));
+                    return;
+                case (ArrayType oa, ArrayType na) when na.Count >= oa.Count: {
+                    var (os, oal) = Measure.Of(oa.Element, rule);
+                    var (ns, nal) = Measure.Of(na.Element, rule);
+                    if (oa.Element == na.Element) {
+                        ops.Add(new MigrationOp.CopyBytes((uint)oAt, (uint)nAt, (uint)(oa.Count * Measure.Round(os, oal))));
+                        return;
+                    }
+                    for (var i = 0; i < oa.Count; i++) {
+                        Value(oa.Element, oAt + i * Measure.Round(os, oal), na.Element, nAt + i * Measure.Round(ns, nal), path);
+                    }
+                    return;
+                }
+                case (StructType ost, StructType nst):
+                    Struct(ost, oAt, nst, nAt, path, []);
+                    return;
+                case (PoolType op, PoolType np): {
+                    var o1 = Measure.Pool(op, rule);
+                    var n1 = Measure.Pool(np, rule);
+                    var keep = Math.Min(op.Capacity, np.Capacity);
+                    if (np.Capacity < op.Capacity) {
+                        ops.Add(new MigrationOp.Shrink((uint)oAt, (uint)op.Capacity, (uint)np.Capacity));
+                        shrunk.Add((path, (uint)np.Capacity));
+                    }
+                    ops.Add(new MigrationOp.CopyBytes((uint)oAt, (uint)nAt, (uint)(8 * Math.Min(o1.Words, n1.Words))));
+                    // bits >= the new capacity in the last kept word are zero, or the shrink check refused
+                    ops.Add(new MigrationOp.CopyBytes((uint)(oAt + o1.Generations), (uint)(nAt + n1.Generations), (uint)(4 * keep)));
+                    if (op.Element == np.Element) {
+                        ops.Add(new MigrationOp.CopyBytes((uint)(oAt + o1.Slots), (uint)(nAt + n1.Slots), (uint)(keep * o1.Stride)));
+                    } else {
+                        for (var i = 0; i < keep; i++) {
+                            Value(op.Element, oAt + o1.Slots + i * o1.Stride, np.Element, nAt + n1.Slots + i * n1.Stride, path);
+                        }
+                    }
+                    return;
+                }
+            }
+            if (authored) {
+                NeedsCall = true;  // the instance's migrate assigns it; the default stays until then
+                return;
+            }
+            throw new Refusal("LAY08", $"'{instance}/{path}' changes from {o} to {n}, which cannot be derived; keep the type, or add a migrate that assigns it");
+        }
+
+        static (bool Signed, byte From, byte To)? Widening(Scalar from, Scalar to) {
+            static int Rank(Scalar s) => s switch {
+                Scalar.I8 or Scalar.U8 => 1, Scalar.I16 or Scalar.U16 => 2, Scalar.I32 or Scalar.U32 => 4, Scalar.I64 or Scalar.U64 => 8, _ => 0,
+            };
+            static bool IsSigned(Scalar s) => s is Scalar.I8 or Scalar.I16 or Scalar.I32 or Scalar.I64;
+            if (from == Scalar.Fixed32 && to == Scalar.Fixed) {
+                return (true, 4, 8);
+            }
+            var (rf, rt) = (Rank(from), Rank(to));
+            if (rf == 0 || rt == 0 || rf >= rt) {
+                return null;
+            }
+            if (IsSigned(from) && !IsSigned(to)) {
+                return null;  // a negative value has no unsigned widening
+            }
+            return (IsSigned(from), (byte)rf, (byte)rt);
+        }
+    }
+}

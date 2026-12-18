@@ -72,6 +72,56 @@ public static class Slice {
         new Field("1", "pos", new VecType(Scalar.Fixed, 2), Seq<string>.Empty),
         new Field("2", "vel", new VecType(Scalar.Fixed, 2), Seq<string>.Empty)));
 
+    /// <summary>Every layout the slice's vectors name, by hash.</summary>
+    public static LayoutDescriptor Layout(Digest hash) =>
+        Layouts.TryGetValue(hash, out var d) ? d : throw new KeyNotFoundException($"no slice layout {hash}");
+
+    static readonly Dictionary<Digest, LayoutDescriptor> Layouts = new[] { StickLayout, Shape, WorldBlock, Push, ShapeWithSpin, ShapeIntPos, Rich, ShapeTagged }
+        .ToDictionary(d => d.Hash);
+
+    /// <summary>Stand-in product names for what P1 and P2 will compile (a real image or SPIR-V replaces each).</summary>
+    public static Digest StandIn(string what) => Digest.Of(System.Text.Encoding.ASCII.GetBytes($"puck-stand-in {what}"));
+
+    static readonly float[] Clear = [0.05f, 0.05f, 0.08f, 1f];
+
+    /// <summary>The draw pass's frame program: at from shown(pos), size 0.1 and the colour as constants.</summary>
+    public static FrameProgram Frame(float r = 1f, float g = 0.6f, float b = 0.1f) {
+        var constants = new ByteWriter().F32(0.1f).F32(r).F32(g).F32(b).F32(1f).ToArray();
+        var pass = new FramePass(1, FramePass.Swapchain, 0, Clear,
+            StandIn("spirv draw.vertex"), StandIn("spirv draw.fragment"), Digest.Zero, Push.Hash, (uint)Push.Size, 3, 1, new uint[] { 0, 0, 0 },
+            new PushSource[] {
+                new(PushSource.PresentFixed, 0, 2, 0, 1),   // at = shown(pos), interpolated
+                new(PushSource.Constant, 8, 1, 0, 0),       // size = 0.1
+                new(PushSource.Constant, 16, 4, 4, 0),      // color
+            }, Seq<FrameBarrier>.Empty);
+        return new FrameProgram(Seq<FrameResource>.Empty, new[] { pass }, constants);
+    }
+
+    /// <summary>The declared budget; the composer fills the needs (spec/budget.md §3, §4).</summary>
+    public static Budget SliceBudget { get; } = new(64 * 1024, 0, 1 << 20, 0, 40, 60, 256, 0,
+        new TimeTarget[] { new("deck", 20_000, 1_000_000) });
+
+    /// <summary>The slice's world plan; <paramref name="shapeImage"/> and <paramref name="frame"/> change with the edits.</summary>
+    public static Plan WorldPlan(string shapeImage = "image shape", LayoutDescriptor? shape = null, FrameProgram? frame = null, Seq<MigrationEntry>? migrations = null, Plan[]? predecessors = null) {
+        var plan = Compose(shapeImage, shape, frame, migrations);
+        return plan with { Budget = plan.Budget with { CpuNeed = Budgets.CpuNeed(plan, predecessors ?? [], Layout) } };
+    }
+
+    static Plan Compose(string shapeImage, LayoutDescriptor? shape, FrameProgram? frame, Seq<MigrationEntry>? migrations) {
+        shape ??= Shape;
+        var blocks = new Block[] {
+            new("_world", Seq<string>.Empty, WorldBlock.Hash, 0, (uint)WorldBlock.Size, Block.None, Block.None, Block.None, Seq<uint>.Empty, Seq<uint>.Empty),
+            new("shape", Seq<string>.Empty, shape.Hash, 64, (uint)shape.Size, 0, 0, Block.None, new uint[] { 0 }, Seq<uint>.Empty),
+        };
+        return new Plan(PlanKind.World, PlanOs.Any, "slice", 60, 4096, Block.None, Block.None,
+            new[] { new CodeEntry(StandIn(shapeImage), Seq<CodeSlot>.Empty) }, blocks, new uint[] { 1 }, Seq<Copy>.Empty,
+            new[] { new Seat("pad", StickLayout.Hash, 0) }, Seq<Port>.Empty, Seq<PlanExport>.Empty,
+            migrations ?? Seq<MigrationEntry>.Empty, 16, new[] { new Copy(64, 0, 16) }, (frame ?? Frame()).Hash, SliceBudget);
+    }
+
+    /// <summary>A world id for the vectors: owner key 32 × 0x01, family 'slice', nonce zero (spec/input.md §1).</summary>
+    public static Digest World { get; } = WorldId.Make(new Digest(Enumerable.Repeat((byte)1, 32).ToArray()), "slice", new byte[16]);
+
     public const string Accel = "0.004";
     public const string Drag = "0.9";
 
