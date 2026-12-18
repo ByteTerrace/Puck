@@ -26,6 +26,10 @@ pages only. Asking for a whole array materializes a live view for the rest of
 that buffer's lifetime. `UploadModelMemoryLawTests` bounds a transfer across
 page boundaries and checks a clear through a borrowed view.
 
+`CollectorWatchLawTests` waits for an induced pause and growth in the watched
+type's sampled bytes. It puts six large allocators in the same window to
+exercise sampling beyond the six entries printed by `CollectorWatch.Describe`.
+
 `CacheRetentionLawTests` holds the per-user caches' one retention policy: least
 recently used out under a count and a byte bound, the entry in use kept and
 counted first, an age bound, an enforcement that leaves a file a reader holds,

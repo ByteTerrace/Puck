@@ -9,6 +9,7 @@ namespace Puck.Mcp.Tests;
 // Exercises the parameter schemas, limits and output outlines of McpInput.cs through the live stdio server.
 public sealed class McpInputLawTests {
     private static CancellationToken Token => TestContext.Current.CancellationToken;
+
     private static readonly TimeSpan Guard = TimeSpan.FromSeconds(seconds: 30);
 
     private static async Task<(McpClient Client, Func<Task> Stop)> WorkerAsync() {
@@ -33,15 +34,15 @@ public sealed class McpInputLawTests {
             """);
         var agents = new OperatorAgents(
             Schemas: new OperatorAgentSchemas(Probe: nestedClosedSchema, Receipt: nestedClosedSchema, Stats: nestedClosedSchema, Status: nestedClosedSchema),
-            Probe: (_, _, _, _) => Task.FromResult(new OperatorAgentAnswer(Data: null, Text: "ok")),
-            Start: (_, _) => Task.FromResult(new OperatorAgentAnswer(Data: null, Text: "ok")),
-            Relay: (_, _, _) => Task.FromResult(new OperatorAgentAnswer(Data: null, Text: "ok")),
-            Status: (_, _) => Task.FromResult(new OperatorAgentAnswer(Data: null, Text: "ok")),
-            Stats: (_, _, _) => Task.FromResult(new OperatorAgentAnswer(Data: null, Text: "ok")),
-            Wait: (_, _, _) => Task.FromResult(new OperatorAgentAnswer(Data: null, Text: "ok")),
-            WaitRelay: (_, _) => Task.FromResult(new OperatorAgentAnswer(Data: null, Text: "ok")),
-            Send: (_, _, _, _) => Task.FromResult(new OperatorAgentAnswer(Data: null, Text: "ok")),
-            Stop: (_, _) => Task.FromResult(new OperatorAgentAnswer(Data: null, Text: "ok"))
+            Probe: (_, _, _, _) => Task.FromResult(result: new OperatorAgentAnswer(Data: null, Text: "ok")),
+            Start: (_, _) => Task.FromResult(result: new OperatorAgentAnswer(Data: null, Text: "ok")),
+            Relay: (_, _, _) => Task.FromResult(result: new OperatorAgentAnswer(Data: null, Text: "ok")),
+            Status: (_, _) => Task.FromResult(result: new OperatorAgentAnswer(Data: null, Text: "ok")),
+            Stats: (_, _, _) => Task.FromResult(result: new OperatorAgentAnswer(Data: null, Text: "ok")),
+            Wait: (_, _, _) => Task.FromResult(result: new OperatorAgentAnswer(Data: null, Text: "ok")),
+            WaitRelay: (_, _) => Task.FromResult(result: new OperatorAgentAnswer(Data: null, Text: "ok")),
+            Send: (_, _, _, _, _, _) => Task.FromResult(result: new OperatorAgentAnswer(Data: null, Text: "ok")),
+            Stop: (_, _) => Task.FromResult(result: new OperatorAgentAnswer(Data: null, Text: "ok"))
         );
         var language = new OperatorLanguage(
             Check: (_, _) => throw new InvalidOperationException(),
@@ -79,34 +80,34 @@ public sealed class McpInputLawTests {
             var tools = (await client.ListToolsAsync(cancellationToken: Token)).ToDictionary(keySelector: static tool => tool.Name, elementSelector: static tool => tool.ProtocolTool);
 
             // Text parameter options: maxLength, pattern, default, and omission when unset.
-            var command = tools["puck_exec"].InputSchema.GetProperty("properties").GetProperty("command");
+            var command = tools["puck_exec"].InputSchema.GetProperty(propertyName: "properties").GetProperty(propertyName: "command");
 
-            Assert.Equal(1, command.GetProperty("minLength").GetInt32());
-            Assert.Equal(8192, command.GetProperty("maxLength").GetInt32());
-            Assert.False(command.TryGetProperty("default", out _));
-            Assert.False(command.TryGetProperty("pattern", out _));
+            Assert.Equal(expected: 1, actual: command.GetProperty(propertyName: "minLength").GetInt32());
+            Assert.Equal(expected: 8192, actual: command.GetProperty(propertyName: "maxLength").GetInt32());
+            Assert.False(condition: command.TryGetProperty(propertyName: "default", value: out _));
+            Assert.False(condition: command.TryGetProperty(propertyName: "pattern", value: out _));
 
-            var startProperties = tools["puck_world_start"].InputSchema.GetProperty("properties");
-            var document = startProperties.GetProperty("document");
-            var connectKey = startProperties.GetProperty("connectKey");
+            var startProperties = tools["puck_world_start"].InputSchema.GetProperty(propertyName: "properties");
+            var document = startProperties.GetProperty(propertyName: "document");
+            var connectKey = startProperties.GetProperty(propertyName: "connectKey");
 
-            Assert.Equal("worlds/gallery/gallery.puck", document.GetProperty("default").GetString());
-            Assert.False(document.TryGetProperty("maxLength", out _));
-            Assert.Equal("^[0-9a-f]{64}$", connectKey.GetProperty("pattern").GetString());
+            Assert.Equal(expected: "worlds/gallery/gallery.puck", actual: document.GetProperty(propertyName: "default").GetString());
+            Assert.False(condition: document.TryGetProperty(propertyName: "maxLength", value: out _));
+            Assert.Equal(expected: "^[0-9a-f]{64}$", actual: connectKey.GetProperty(propertyName: "pattern").GetString());
 
             // Choice parameter options: enum values and optional default.
-            var captureTool = startProperties.GetProperty("captureTool");
-            var mode = tools["puck_capture_frame"].InputSchema.GetProperty("properties").GetProperty("mode");
+            var captureTool = startProperties.GetProperty(propertyName: "captureTool");
+            var mode = tools["puck_capture_frame"].InputSchema.GetProperty(propertyName: "properties").GetProperty(propertyName: "mode");
 
-            Assert.Equal(["pix", "renderdoc"], captureTool.GetProperty("enum").EnumerateArray().Select(static item => item.GetString()));
-            Assert.False(captureTool.TryGetProperty("default", out _));
-            Assert.Equal(["settled", "presented"], mode.GetProperty("enum").EnumerateArray().Select(static item => item.GetString()));
-            Assert.Equal("settled", mode.GetProperty("default").GetString());
+            Assert.Equal(expected: ["pix", "renderdoc"], actual: captureTool.GetProperty(propertyName: "enum").EnumerateArray().Select(selector: static item => item.GetString()));
+            Assert.False(condition: captureTool.TryGetProperty(propertyName: "default", value: out _));
+            Assert.Equal(expected: ["settled", "presented"], actual: mode.GetProperty(propertyName: "enum").EnumerateArray().Select(selector: static item => item.GetString()));
+            Assert.Equal(expected: "settled", actual: mode.GetProperty(propertyName: "default").GetString());
 
             // An output schema is an open outline: each member's type, and neither its nested shape nor a closed object.
             var outline = JsonElement.Parse("""{ "type": "object", "properties": { "inner": { "type": "object" }, "variants": {} } }""");
 
-            Assert.True(JsonElement.DeepEquals(element1: outline, element2: tools["puck_agents"].OutputSchema!.Value), tools["puck_agents"].OutputSchema!.Value.GetRawText());
+            Assert.True(condition: JsonElement.DeepEquals(element1: outline, element2: tools["puck_agents"].OutputSchema!.Value), userMessage: tools["puck_agents"].OutputSchema!.Value.GetRawText());
 
             // Parser enforcement of Text and Choice parameters (without depending on a live World attachment).
             foreach (var (tool, args, invalidName) in new (string, Dictionary<string, object?>, string)[] {
@@ -119,8 +120,8 @@ public sealed class McpInputLawTests {
             }) {
                 var result = await client.CallToolAsync(tool, args, cancellationToken: Token).AsTask().WaitAsync(timeout: Guard, cancellationToken: Token);
 
-                Assert.True(result.IsError);
-                Assert.Contains($"Invalid argument: {invalidName}.", Assert.IsType<TextContentBlock>(Assert.Single(result.Content)).Text);
+                Assert.True(condition: result.IsError);
+                Assert.Contains(expectedSubstring: $"Invalid argument: {invalidName}.", actualString: Assert.IsType<TextContentBlock>(@object: Assert.Single(collection: result.Content)).Text);
             }
         } finally {
             await stop();

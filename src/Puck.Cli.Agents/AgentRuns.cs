@@ -14,8 +14,10 @@ namespace Puck.Cli.Agents;
 /// <param name="Id">The run's name, or <see langword="null"/> to name it from the CLI and the time.</param>
 /// <param name="TimeoutMinutes">When the supervisor stops the first turn, or <see langword="null"/> for never.</param>
 /// <param name="Extra">Further CLI arguments every turn passes.</param>
+/// <param name="Constraints">Replaceable instructions shared by the chain.</param>
+/// <param name="Obligations">Stable evidence ids.</param>
 public sealed record AgentStartRequest(string Cli, string Worktree, string Prompt, string? Model = null, string? Effort = null, string? Id = null,
-    int? TimeoutMinutes = null, IReadOnlyList<string>? Extra = null);
+    int? TimeoutMinutes = null, IReadOnlyList<string>? Extra = null, string? Constraints = null, IReadOnlyList<string>? Obligations = null);
 /// <summary>
 /// The operations on agent runs that <c>puck agents</c> and the Operator's <c>puck_agent_*</c> tools share: start a run,
 /// read its status, wait for its turn to end, continue it, relay it, stop it, list, report and prune runs. A run's state
@@ -32,9 +34,11 @@ public sealed class AgentRuns {
     /// <summary>How long <see cref="NextLegAsync"/> gives a relay's next leg to launch once the leg before it has ended:
     /// its launch resolves the repository's defaults, which can list the CLI's models, before it claims the first turn.</summary>
     public static readonly TimeSpan NextLegLaunch = TimeSpan.FromMinutes(minutes: 2);
+
     /// <summary>How many runs that are not running <see cref="Overview"/> lists: the last day or two of a busy store, at a
     /// couple of hundred characters each.</summary>
     public const int RecentRuns = 8;
+
     private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(seconds: 2);
     private static readonly TimeSpan ProgressInterval = TimeSpan.FromSeconds(seconds: 30);
 
@@ -153,7 +157,9 @@ public sealed class AgentRuns {
     /// <param name="timeoutMinutes">When the supervisor stops the turn, or <see langword="null"/> for never.</param>
     /// <param name="cancellationToken">Cancels the git calls.</param>
     /// <returns>The run's status, or the refusal.</returns>
-    public async Task<AgentAnswer> SendAsync(string id, string prompt, int? timeoutMinutes = null, CancellationToken cancellationToken = default) {
+    /// <param name="goal">An optional replacement goal.</param>
+    /// <param name="constraints">An optional replacement for current constraints.</param>
+    public async Task<AgentAnswer> SendAsync(string id, string prompt, int? timeoutMinutes = null, CancellationToken cancellationToken = default, string? goal = null, string? constraints = null) {
         try {
             using var hold = await HoldRunAsync(cancellationToken: cancellationToken, id: id).ConfigureAwait(continueOnCapturedContext: false);
 
@@ -163,7 +169,18 @@ public sealed class AgentRuns {
             var last = Store.LastTurn(id: id);
 
             if (last == 0) { return AgentAnswer.Refuse(why: AgentRefusals.NoTurn(id: id)); }
-            if (m_turns.IsRunning(run: run)) { return AgentAnswer.Refuse(why: $"turn {last} of {id} is still running; wait for it or stop it first."); }
+            if ((goal is not null) && string.IsNullOrWhiteSpace(value: goal)) { return AgentAnswer.Refuse(why: "the corrected goal is empty."); }
+            var mission = AgentMission.Read(store: Store, run: run);
+            var updated = mission with { Goal = (goal ?? mission.Goal), Constraints = (constraints ?? mission.Constraints) };
+
+            if (m_turns.IsRunning(run: run)) {
+                if (updated != mission) { updated.Save(store: Store, run: run); }
+                new AgentMail(store: Store, id: run.Id, turn: last).Enqueue(text: prompt);
+                var status = await m_statuses.FullAsync(cancellationToken: cancellationToken, run: run).ConfigureAwait(continueOnCapturedContext: false);
+                var mode = ((run.Cli == AgentCli.Antigravity) ? "queued for the next turn when this one ends" : "queued for live delivery, otherwise the next turn");
+
+                return AgentAnswer.Of(status: status with { Activity = mode });
+            }
             if (!Directory.Exists(path: run.Worktree)) { return AgentAnswer.Refuse(why: AgentRefusals.MissingWorktree(path: run.Worktree)); }
             var session = Enumerable.Range(count: last, start: 1).Select(selector: turn => m_turns.Reading(number: turn, run: run).Session).FirstOrDefault(predicate: static found => (found is not null));
 
@@ -172,9 +189,16 @@ public sealed class AgentRuns {
             // claim replace the turn whose changes and relay decision are due.
             await SettleHeldAsync(cancellationToken: cancellationToken, run: run).ConfigureAwait(continueOnCapturedContext: false);
             if (m_relays.Conflict(run: run) is { } why) { return AgentAnswer.Refuse(why: why); }
+            if (updated != mission) { updated.Save(store: Store, run: run); }
+            if ((Store.RelayHold(id: id)?.Reason == AgentHoldReason.Stopped) && (Store.Relay(id: id) is { } plan)) {
+                Store.ReplaceHeldRelay(id: id, relay: plan with { RequestedUtc = m_clock.GetUtcNow(), AfterEnd = false });
+            }
+            // Messages queued for the last turn that it never took (it stopped or failed) open this one.
+            string[] carried = [.. new AgentMail(store: Store, id: id, turn: last).Waiting().Select(selector: static entry => entry.Text), prompt];
+
             return await LaunchAsync(
                 cancellationToken: cancellationToken,
-                prompt: prompt,
+                prompt: string.Join(separator: "\n\n", values: carried),
                 run: run,
                 session: session,
                 timeoutMinutes: timeoutMinutes,
@@ -207,8 +231,8 @@ public sealed class AgentRuns {
                 ).ConfigureAwait(continueOnCapturedContext: false)) {
                 // The end is recorded before the process records are read, and the supervisor reads the end after writing the
                 // process record, so a stop racing the agent's start is seen by one of the two.
-                if (Store.Supervisor(id: id, turn: turn) is { } supervisor) { RecordedProcess.Kill(processId: supervisor.ProcessId, startTicks: supervisor.StartTicks); }
-                if (Store.Process(id: id, turn: turn) is { } agent) { RecordedProcess.Kill(processId: agent.ProcessId, startTicks: agent.StartTicks); }
+                if (OperatingSystem.IsWindows() && (run.Machine == Environment.MachineName) && (Store.Supervisor(id: id, turn: turn) is { } supervisor)) { RecordedProcess.Kill(processId: supervisor.ProcessId, startTicks: supervisor.StartTicks); }
+                if ((run.Machine == Environment.MachineName) && (Store.Process(id: id, turn: turn) is { } agent)) { RecordedProcess.Kill(processId: agent.ProcessId, startTicks: agent.StartTicks); }
                 // The supervisor that would have settled the turn is gone: a queued relay holds here, so the caller can ask again.
                 await SettleHeldAsync(cancellationToken: cancellationToken, run: run).ConfigureAwait(continueOnCapturedContext: false);
             }
@@ -324,6 +348,15 @@ public sealed class AgentRuns {
         ((AgentRunStore.IsValidId(id: id) && Directory.Exists(path: Store.RunDirectory(id: id)))
             ? Store.HoldAsync(cancellationToken: cancellationToken)
             : Task.FromResult<FileStream?>(result: null));
+    // Resolve the caller against live CLI identities, never by branch or recycled PID.
+    private string? Owner() {
+        foreach (var candidate in Store.Runs().Reverse()) {
+            if ((candidate.Machine != Environment.MachineName) || !m_turns.IsRunning(run: candidate)) { continue; }
+            if ((Store.Process(id: candidate.Id, turn: Store.LastTurn(id: candidate.Id)) is { } process) &&
+                Puck.Hosting.ProcessInspection.IsSelfOrAncestor(pid: process.ProcessId, ticks: process.StartTicks)) { return candidate.Id; }
+        }
+        return null;
+    }
     // A run's name and its CLI, judged before anything is recorded.
     private string? Admit(AgentCli cli, string? id) {
         if ((id is not null) && !AgentRunStore.IsValidId(id: id)) { return AgentRefusals.InvalidId(id: id); }
@@ -336,6 +369,10 @@ public sealed class AgentRuns {
         if (!Directory.Exists(path: request.Worktree)) { return AgentAnswer.Refuse(why: AgentRefusals.MissingWorktree(path: request.Worktree)); }
         if (string.IsNullOrWhiteSpace(value: request.Prompt)) { return AgentAnswer.Refuse(why: AgentRefusals.EmptyPrompt); }
         if (Admit(cli: cli, id: request.Id) is { } refused) { return AgentAnswer.Refuse(why: refused); }
+        if ((request.Obligations is { Count: > 0 } ids) && (ids.Any(predicate: static id => !AgentRunStore.IsValidId(id: id)) ||
+            (ids.Distinct(comparer: StringComparer.Ordinal).Count() != ids.Count))) {
+            return AgentAnswer.Refuse(why: "obligations need distinct ids using the run id syntax.");
+        }
         var worktree = Path.GetFullPath(path: request.Worktree);
         // What the run asks for: as given, and what it leaves unset from the repository's defaults.
         var asked = await AgentDefaults.ResolveAsync(
@@ -359,6 +396,7 @@ public sealed class AgentRuns {
             Id: id,
             Machine: Environment.MachineName,
             Model: asked.Model,
+            Owner: ((handoff is null) ? Owner() : Store.Run(id: handoff.Source)?.Owner),
             RelayOf: handoff?.Source,
             Worktree: worktree
         );
@@ -374,7 +412,9 @@ public sealed class AgentRuns {
             ? await m_relays.HoldAsync(cancellationToken: CancellationToken.None, run: run).ConfigureAwait(continueOnCapturedContext: false)
             : null);
 
-        if (handoff is not null) { m_relays.QueueFollowingLeg(relay: handoff.Relay); }
+        if (handoff is not null) { m_relays.QueueFollowingLeg(relay: handoff.Relay); } else {
+            new AgentMission(Goal: request.Prompt, Constraints: request.Constraints, Obligations: ((request.Obligations is { Count: > 0 }) ? request.Obligations : ["goal"])).Save(store: Store, run: run);
+        }
         return await LaunchAsync(
             cancellationToken: cancellationToken,
             prompt: request.Prompt,
@@ -386,14 +426,21 @@ public sealed class AgentRuns {
     }
     // Claims a turn, writes its prompt and starts its detached supervisor. A supervisor that does not start ends the turn
     // as not started, and the relay queued on the run, which no supervisor will settle, is settled here.
-    private async Task<AgentAnswer> LaunchAsync(AgentRunRecord run, int turn, string prompt, string? session, int? timeoutMinutes, CancellationToken cancellationToken) {
-        if (!Store.TryClaimTurn(id: run.Id, turn: new AgentTurnRecord(CreatedUtc: m_clock.GetUtcNow(), Session: session, TimeoutMinutes: timeoutMinutes, Turn: turn)) ||
-            !Store.TryWritePrompt(id: run.Id, prompt: prompt, turn: turn)) {
+    private async Task<AgentAnswer> LaunchAsync(AgentRunRecord run, int turn, string prompt, string? session, int? timeoutMinutes, CancellationToken cancellationToken, int attempt = 1, AgentEndRecord? previous = null) {
+        var message = (((turn == 1) && (run.RelayOf is null)) ? null : prompt);
+        var input = AgentMission.Read(store: Store, run: run).Compose(message: message, run: run, seen: ((session is null) ? null : AgentMission.Seen(id: run.Id, store: Store, through: (turn - 1))));
+
+        if (!Store.TryClaimTurn(id: run.Id, turn: new AgentTurnRecord(Attempt: attempt, CreatedUtc: m_clock.GetUtcNow(), Session: session, TimeoutMinutes: timeoutMinutes, Turn: turn)) ||
+            !Store.TryWritePrompt(id: run.Id, prompt: input, turn: turn)) {
             return AgentAnswer.Refuse(why: $"turn {turn} of {run.Id} was launched by someone else at the same time.");
         }
+        if (previous is not null) { Store.TryWriteEnd(id: run.Id, turn: (turn - 1), end: previous); }
         try {
             await m_launcher.LaunchAsync(run: run, turn: turn).ConfigureAwait(continueOnCapturedContext: false);
         } catch (Exception exception) when ((exception is Win32Exception or IOException or UnauthorizedAccessException)) {
+            if (!Store.TryOwnLaunch(id: run.Id, turn: turn, supervisor: false)) {
+                return await AnswerAsync(cancellationToken: cancellationToken, run: run).ConfigureAwait(continueOnCapturedContext: false);
+            }
             var why = $"the supervisor did not start: {exception.Message}";
 
             await TryEndAsync(cancellationToken: cancellationToken, detail: why, reason: AgentEndReason.NotStarted, run: run, turn: turn).ConfigureAwait(continueOnCapturedContext: false);
@@ -402,6 +449,30 @@ public sealed class AgentRuns {
         }
         return await AnswerAsync(cancellationToken: cancellationToken, run: run).ConfigureAwait(continueOnCapturedContext: false);
     }
+
+    // The end, inbox and next claim share one decision with send/stop. Publish a retry's claim
+    // before the previous end so a waiter never observes a transient successful finish.
+    internal async Task<AgentAnswer?> CompleteAsync(string id, int turn, AgentEndRecord end) {
+        var run = Store.Run(id: id)!;
+        using var chain = await m_relays.HoldAsync(run: run, cancellationToken: CancellationToken.None).ConfigureAwait(continueOnCapturedContext: false);
+
+        if ((turn != Store.LastTurn(id: id)) || (Store.End(id: id, turn: turn) is not null)) { return null; }
+        var launch = Store.Turn(id: id, turn: turn)!;
+        var reading = m_turns.Reading(number: turn, run: run);
+        var retry = (end.Reason == AgentEndReason.ChecksFailed);
+        var mail = new AgentMail(store: Store, id: id, turn: turn).Waiting().Select(selector: static entry => entry.Text).ToList();
+
+        if (((reading.Session ?? launch.Session) is { } session) && ((retry && (launch.Attempt < 3)) ||
+            ((mail.Count > 0) && (end.Reason == AgentEndReason.Exited) && (end.ExitCode == 0) && reading.Succeeded))) {
+            if (retry) { mail.Add(item: $"Checks failed on attempt {launch.Attempt} of 3. Correct the failure and finish.\n{end.Detail}"); }
+            return await LaunchAsync(run: run, turn: (turn + 1), prompt: string.Join(separator: "\n\n", values: mail), session: session,
+                timeoutMinutes: launch.TimeoutMinutes, cancellationToken: CancellationToken.None, previous: end, attempt: (retry ? (launch.Attempt + 1) : 1)).ConfigureAwait(continueOnCapturedContext: false);
+        }
+        if (retry) { end = end with { Detail = $"Gave up on checks after {launch.Attempt} attempt(s){((launch.Attempt < 3) ? " (no session to resume)" : "")}. {end.Detail}" }; }
+        Store.TryWriteEnd(end: end, id: id, turn: turn);
+        return await SettleHeldAsync(run: run, cancellationToken: CancellationToken.None).ConfigureAwait(continueOnCapturedContext: false);
+    }
+
     // What follows a turn's end, whoever recorded it, under the store's hold. A turn's changes are facts of the turn: kept
     // now, while its worktree and branch still answer, so that neither removing the worktree nor deleting its branch and
     // collecting its commits loses them.

@@ -14,7 +14,9 @@ namespace Puck.Confinement;
 /// install that keeps none (a hosting machine's).</param>
 /// <param name="LogsDirectory">The folder each run's log is written to, outside the install root; <see langword="null"/>
 /// keeps no log.</param>
-public sealed record StubConfiguration(string AppExecutableFileName, int MaxAttempts = 3, string? SavesDirectory = null, string? LogsDirectory = null) {
+/// <param name="CachesDirectory">The folder the install's versions keep what they make on this machine (baked meshes), outside
+/// the install root and beside the saves; <see langword="null"/> for an install that keeps none.</param>
+public sealed record StubConfiguration(string AppExecutableFileName, int MaxAttempts = 3, string? SavesDirectory = null, string? LogsDirectory = null, string? CachesDirectory = null) {
     /// <summary>Returns the file's bytes for this configuration.</summary>
     /// <returns>The bytes.</returns>
     public byte[] Serialize() => JsonSerializer.SerializeToUtf8Bytes(jsonTypeInfo: InstallJsonContext.Default.StubConfiguration, value: this);

@@ -112,18 +112,17 @@ public sealed class WorldProcess : IDisposable {
             return false;
         }
     }
-
     /// <summary>Asks the World to shut down.</summary>
     /// <returns>Whether the shutdown command was sent.</returns>
     public bool Quit() => Send(line: "quit");
     /// <summary>Waits for a line a predicate accepts, looking at the lines from a position on.</summary>
     /// <param name="from">The first line index to look at.</param>
     /// <param name="accept">Whether a line is the one waited for.</param>
-    /// <param name="timeout">How long to wait.</param>
+    /// <param name="timeout">How long to wait. <see cref="Timeout.InfiniteTimeSpan"/> waits until an answer, cancellation or process exit.</param>
     /// <param name="cancellation">Ends the wait promptly when cancelled.</param>
     /// <returns>The line, or <see langword="null"/> when cancelled, timed out or the World exited.</returns>
     public WorldOutputLine? WaitFor(int from, Func<WorldOutputLine, bool> accept, TimeSpan timeout, CancellationToken cancellation = default) {
-        var deadline = (Stopwatch.GetTimestamp() + ((long)(timeout.TotalSeconds * Stopwatch.Frequency)));
+        var started = Stopwatch.GetTimestamp();
         var cursor = from;
         using var registration = cancellation.Register(callback: () => {
             lock (m_gate) {
@@ -139,7 +138,7 @@ public sealed class WorldProcess : IDisposable {
                     }
                 }
 
-                var remaining = TimeSpan.FromSeconds(value: ((deadline - Stopwatch.GetTimestamp()) / ((double)Stopwatch.Frequency)));
+                var remaining = ((timeout == Timeout.InfiniteTimeSpan) ? TimeSpan.MaxValue : (timeout - Stopwatch.GetElapsedTime(startingTimestamp: started)));
 
                 if (cancellation.IsCancellationRequested) {
                     return null;

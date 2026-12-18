@@ -1,6 +1,6 @@
 # The owner's ruling: Codex runs with the same rights as Claude Code in this checkout, and its approval
 # requests go to the automatic reviewer rather than a person (Codex's counterpart of Claude Code's auto mode). A
-# permission profile carries it; a session launched with `codex exec` (no --sandbox flag) runs under it. Under MXC
+# permission profile carries it; a session launched with `codex app-server` runs under it. Under MXC
 # (prefer_mxc on Windows) the profile gives shell commands network access and makes the shared leases under
 # .claude/leases/ and the repository's .git writable, so an agent commits on its own branch directly. Main branch
 # pushes and force-pushes are blocked by tracked .githooks/pre-push and .codex/rules/git.rules.
@@ -32,6 +32,7 @@ extends = ":workspace"
 [permissions.puck.filesystem.":workspace_roots"]
 ".git" = "write"
 ".claude/leases" = "write"
+"experimental" = "read"
 
 [permissions.puck.network]
 enabled = true

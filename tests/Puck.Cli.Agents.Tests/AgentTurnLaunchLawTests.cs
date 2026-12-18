@@ -49,31 +49,26 @@ public sealed class AgentTurnLaunchLawTests {
             }
 
             if (cli == "codex") {
-                string[] prefix = ((session is null) ? ["exec"] : ["exec", "resume", session]);
-
-                Assert.Equal(expected: prefix, actual: words.Take(count: prefix.Length));
-                words.RemoveRange(index: 0, count: prefix.Length);
-                Assert.Equal(expected: "-", actual: words[^1]);
-                words.RemoveAt(index: (words.Count - 1));
+                Require(name: "app-server");
+                Require(name: "--listen", value: "stdio://");
             }
             Assert.Equal(expected: extra, actual: words.TakeLast(count: extra.Length));
             words.RemoveRange(index: (words.Count - extra.Length), count: extra.Length);
-            if (cli == "codex") {
-                Require("--json");
-                if (session is null) { Require(name: "--cd", value: Worktree); }
-            } else {
+            if (cli != "codex") {
                 Require(name: "--output-format", value: "stream-json");
-                Require(name: "--input-format", value: ((cli == "agy") ? "stream-json" : "text"));
+                Require(name: "--input-format", value: "stream-json");
                 if (cli == "claude") {
                     Require("--print");
+                    Require("--replay-user-messages");
                     Require("--verbose");
                     Require(name: "--permission-prompts", value: "none");
                 }
+                if (cli == "agy") { Require(name: "--settings", value: words[(words.IndexOf(item: "--settings") + 1)]); }
                 if (session is not null) { Require(name: ((cli == "agy") ? "--conversation" : "--resume"), value: session); }
             }
-            if (configured) {
+            if (configured && (cli != "codex")) {
                 Require(name: "--model", value: "opus");
-                if (cli == "codex") { Require(name: "--config", value: "model_reasoning_effort=\"high\""); } else { Require(name: "--effort", value: "high"); }
+                Require(name: "--effort", value: "high");
             }
             Assert.Empty(collection: words);
         }
@@ -93,8 +88,8 @@ public sealed class AgentTurnLaunchLawTests {
     [Theory]
     [MemberData(memberName: nameof(Prompts))]
     public void The_prompt_travels_whole_on_standard_input(string prompt) {
-        Assert.Equal(expected: prompt, actual: AgentCli.Claude.TurnInput(prompt: prompt));
-        Assert.Equal(expected: prompt, actual: AgentCli.Codex.TurnInput(prompt: prompt));
+        Assert.Equal(expected: prompt, actual: JsonNode.Parse(json: AgentCli.Claude.TurnInput(prompt: prompt))!["message"]!["content"]!.GetValue<string>());
+        Assert.Equal(expected: prompt, actual: JsonNode.Parse(json: AgentCli.Codex.TurnInput(prompt: prompt))![0]!["text"]!.GetValue<string>());
         var input = AgentCli.Antigravity.TurnInput(prompt: prompt);
 
         Assert.EndsWith(actualString: input, comparisonType: StringComparison.Ordinal, expectedEndString: "\n");

@@ -27,18 +27,22 @@ public static class PlayerRelease {
                 return $"the {payload.Rid} build's {PlayerBuildLayout.RecordName} does not parse: {exception.Message}";
             }
         }
-        if (builds.Count == 0) { return null; }
+        if ((builds.Count == 0) && (manifest.App != ChannelReleaseCommand.App)) { return null; }
+        if (builds.Count != manifest.Payloads.Count) { return $"every player platform needs its {PlayerBuildLayout.RecordName}"; }
         if (PlayerBuildLayout.Platforms.Except(second: builds.Select(selector: static build => build.Payload.Rid), comparer: StringComparer.Ordinal).ToArray() is { Length: > 0 } missing) {
             return $"it lacks {string.Join(separator: " and ", values: missing)}: a player release is made for {string.Join(separator: " and ", values: PlayerBuildLayout.Platforms)} together";
         }
 
-        var (first, sources) = (builds[0].Payload, Sources(record: builds[0].Record));
+        var (first, sources) = (builds[0].Payload, ((string?)builds[0].Record["sources"]));
 
         foreach (var (payload, record) in builds) {
-            if ((string?)record["runtime"] != payload.Rid) { return $"the {payload.Rid} payload holds a build for {(string?)record["runtime"]}"; }
-            if ((bool?)record["complete"] != true) { return $"the {payload.Rid} build is not complete ({PlayerBuildLayout.RecordName} says so)"; }
-            if (Sources(record: record) != sources) { return $"its platforms were built from different sources: {first.Rid} from {sources}, {payload.Rid} from {Sources(record: record)}"; }
-            foreach (var launcher in (string[])["Puck.Launcher.Setup", "Puck.Launcher.Stub"]) {
+            if (((string?)record["runtime"]) != payload.Rid) { return $"the {payload.Rid} payload holds a build for {((string?)record["runtime"])}"; }
+            if (((bool?)record["complete"]) != true) { return $"the {payload.Rid} build is not complete ({PlayerBuildLayout.RecordName} says so)"; }
+            var builtFrom = ((string?)record["sources"]);
+
+            if (string.IsNullOrWhiteSpace(value: builtFrom)) { return $"the {payload.Rid} build does not record its sources"; }
+            if (builtFrom != sources) { return $"its platforms were built from different sources: {first.Rid} from {sources}, {payload.Rid} from {builtFrom}"; }
+            foreach (var launcher in ((string[])["Puck.Launcher.Setup", "Puck.Launcher.Stub"])) {
                 var path = LauncherFile(name: launcher, rid: payload.Rid);
 
                 if (!payload.Files.Any(predicate: file => (file.Path == path))) { return $"the {payload.Rid} build carries no {path}"; }
@@ -53,7 +57,6 @@ public static class PlayerRelease {
     /// <returns>The slashed path.</returns>
     public static string LauncherFile(string name, string rid) => $"{PlayerBuildLayout.LauncherDirectoryName}/{name}{(rid.StartsWith(comparisonType: StringComparison.Ordinal, value: "win") ? ".exe" : string.Empty)}";
 
-    private static string Sources(JsonNode record) => ((string?)record["sources"] is { Length: > 0 } sources) ? sources : "unrecorded sources";
     // The first world file one payload holds otherwise than the other, or null when the two ship the same worlds.
     private static string? DifferentWorld(ReleasePayload left, ReleasePayload right) {
         static Dictionary<string, string> Worlds(ReleasePayload payload) => payload.Files

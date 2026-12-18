@@ -65,8 +65,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         name: Look for the deployment's sign-in configuration
         run: |
-          run="$(gh run list --workflow azure.yml --branch main --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')"
-          if [ -n "$run" ] && gh run download "$run" --name azure-production-release --dir artifacts/deployment && [ -f artifacts/deployment/world-authentication.json ]; then
+          if run="$(gh run list --workflow azure.yml --branch main --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')" &&
+             [ -n "$run" ] && gh run download "$run" --name azure-production-release --dir artifacts/deployment &&
+             [ -f artifacts/deployment/world-authentication.json ]; then
             echo "SIGN_IN=--extension src/Puck.World.Azure --sign-in artifacts/deployment/world-authentication.json" >> "$GITHUB_ENV"
           else
             echo "::notice::No deployment has published a sign-in configuration that is still kept; this release plays offline."

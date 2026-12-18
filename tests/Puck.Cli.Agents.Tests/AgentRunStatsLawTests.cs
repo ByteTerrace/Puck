@@ -52,11 +52,11 @@ public sealed class AgentRunStatsLawTests {
         var status = await runs.StatusAsync(id: "two", cancellationToken: Token);
         var row = Row(report: await runs.StatsAsync(cancellationToken: Token), id: "two");
 
-        Assert.Equal(actual: (next is not null), expected: edits);
-        Assert.Equal((edits ? null : AgentHoldReason.Converged), status!.Relay!.Held);
-        Assert.Equal((edits ? ["before", "after"] : Array.Empty<string>()), status.Commits!.Select(selector: commit => commit.Subject));
-        Assert.Equal((edits ? (2, 3) : (0, 0)), (row.Commits, row.LinesChanged));
-        Assert.Equal(!edits, row.Converged);
+        Assert.NotNull(@object: next);
+        Assert.Null(@object: status!.Relay!.Held);
+        Assert.Equal(expected: (edits ? ["before", "after"] : Array.Empty<string>()), actual: status.Commits!.Select(selector: commit => commit.Subject));
+        Assert.Equal(expected: (edits ? (2, 3) : (0, 0)), actual: (row.Commits, row.LinesChanged));
+        Assert.False(condition: row.Converged);
     }
     [Fact]
     public async Task A_lost_turn_counts_only_until_its_last_beat_and_does_not_overlap_later_work() {
@@ -75,10 +75,10 @@ public sealed class AgentRunStatsLawTests {
             var report = await runs.StatsAsync(cancellationToken: Token);
             var lost = Row(id: "lost", report: report);
 
-            Assert.Equal(AgentRunState.Lost, lost.State);
-            Assert.Equal(10, lost.Minutes);
-            Assert.Equal("later", lost.FollowedBy?.Id);
-            Assert.Equal(0, Assert.Single(collection: report.Groups).SharedWorktreeRuns);
+            Assert.Equal(expected: AgentRunState.Lost, actual: lost.State);
+            Assert.Equal(expected: 10, actual: lost.Minutes);
+            Assert.Equal(expected: "later", actual: lost.FollowedBy?.Id);
+            Assert.Equal(expected: 0, actual: Assert.Single(collection: report.Groups).SharedWorktreeRuns);
         }
     }
     [Fact]
@@ -92,8 +92,8 @@ public sealed class AgentRunStatsLawTests {
         }
         var report = await runs.StatsAsync(cancellationToken: Token);
 
-        Assert.Equal(["next", "b", "c", "next", null], report.Runs.Select(selector: static row => row.FollowedBy?.Id));
-        Assert.Equal([true, true, true, true, false], report.Runs.Select(selector: static row => row.SharedWorktree));
+        Assert.Equal(expected: ["next", "b", "c", "next", null], actual: report.Runs.Select(selector: static row => row.FollowedBy?.Id));
+        Assert.Equal(expected: [true, true, true, true, false], actual: report.Runs.Select(selector: static row => row.SharedWorktree));
     }
     // A resumed session's recorded streams, a third turn stopped without usage. Claude Code's per-turn reports add class by
     // class; Codex's and Antigravity's session totals replace the turn before's, so adding them would count the first turn
@@ -125,10 +125,10 @@ public sealed class AgentRunStatsLawTests {
         var report = await runs.StatsAsync(cancellationToken: Token);
         var group = Assert.Single(collection: report.Groups);
 
-        Assert.Equal(expected, Assert.Single(collection: report.Runs).Tokens);
-        Assert.Equal((expected, 0), (group.Tokens, group.UnreportedUsageRuns));
-        Assert.Equal(expected, (await runs.StatusAsync(cancellationToken: Token, id: "lane"))?.Tokens);
-        Assert.Equal(expected, Assert.Single(collection: runs.List(cancellationToken: Token, running: false)).Tokens);
+        Assert.Equal(expected: expected, actual: Assert.Single(collection: report.Runs).Tokens);
+        Assert.Equal(expected: (expected, 0), actual: (group.Tokens, group.UnreportedUsageRuns));
+        Assert.Equal(expected: expected, actual: (await runs.StatusAsync(cancellationToken: Token, id: "lane"))?.Tokens);
+        Assert.Equal(expected: expected, actual: Assert.Single(collection: runs.List(cancellationToken: Token, running: false)).Tokens);
     }
     // One end-of-turn report each. The Claude Code and Antigravity reports are recorded runs' (first-guess-codex-claude,
     // agents-docs), where cache reads outgrow fresh input many times over. Codex's are SYNTHETIC: no recorded report has
@@ -150,7 +150,7 @@ public sealed class AgentRunStatsLawTests {
         scratch.End(id: "one", reason: AgentEndReason.Exited, turn: 1);
         var row = Assert.Single(collection: (await runs.StatsAsync(cancellationToken: Token)).Runs);
 
-        Assert.Equal(new AgentTokens(CacheReads: reads, CacheWrites: writes, FreshInput: fresh, Output: output), row.Tokens);
+        Assert.Equal(expected: new AgentTokens(CacheReads: reads, CacheWrites: writes, FreshInput: fresh, Output: output), actual: row.Tokens);
     }
     // A group's class sums the runs that report it and is unknown only when none does; a run that reported no usage at all
     // (stopped before its end-of-turn event) adds to no sum, and the group counts it apart, so a sum is never read as
@@ -172,9 +172,9 @@ public sealed class AgentRunStatsLawTests {
         var claude = Group(cli: "claude", report: report);
         var agy = Group(cli: "agy", report: report);
 
-        Assert.Equal(default(AgentTokens), Row(id: "silent", report: report).Tokens);
-        Assert.Equal((new AgentTokens(CacheReads: (89919 + 35741), CacheWrites: (16297 + 114), FreshInput: (6 + 2), Output: (486 + 29)), 1), (claude.Tokens, claude.UnreportedUsageRuns));
-        Assert.Equal((new AgentTokens(CacheReads: (46234 + 58230), CacheWrites: null, FreshInput: (22443 + 24760), Output: (487 + 647)), 0), (agy.Tokens, agy.UnreportedUsageRuns));
+        Assert.Equal(expected: default(AgentTokens), actual: Row(id: "silent", report: report).Tokens);
+        Assert.Equal(expected: (new AgentTokens(CacheReads: (89919 + 35741), CacheWrites: (16297 + 114), FreshInput: (6 + 2), Output: (486 + 29)), 1), actual: (claude.Tokens, claude.UnreportedUsageRuns));
+        Assert.Equal(expected: (new AgentTokens(CacheReads: (46234 + 58230), CacheWrites: null, FreshInput: (22443 + 24760), Output: (487 + 647)), 0), actual: (agy.Tokens, agy.UnreportedUsageRuns));
         var text = $"{AgentText.Describe(stats: report.Summary())}\n{AgentText.Describe(stats: report.Page())}";
 
         Assert.Contains(actualString: text, expectedSubstring: "8 fresh in / 16411 cache writes / 125660 cache reads / 515 out tokens (1 reported no usage), ");
@@ -202,23 +202,23 @@ public sealed class AgentRunStatsLawTests {
         StandInLauncher.End(endCommit: end, id: "leg", store: store);
         checkout.Git("worktree", "remove", worktree);
         Assert.Null(@object: store.Change(id: "leg"));
-        Assert.Equal(baseline, checkout.Git("rev-parse", "HEAD").Trim());
+        Assert.Equal(expected: baseline, actual: checkout.Git("rev-parse", "HEAD").Trim());
 
         var report = await runs.StatsAsync(cancellationToken: Token);
         var row = Assert.Single(collection: report.Runs);
         var group = Assert.Single(collection: report.Groups);
 
-        Assert.Equal((1, 3), (row.Commits, row.LinesChanged));
-        Assert.Equal((1, 3), (group.Commits, group.LinesChanged));
-        Assert.Equal(new AgentChangeRecord(Commits: 1, From: baseline, Lines: 3, To: end), store.Change(id: "leg"));
+        Assert.Equal(expected: (1, 3), actual: (row.Commits, row.LinesChanged));
+        Assert.Equal(expected: (1, 3), actual: (group.Commits, group.LinesChanged));
+        Assert.Equal(expected: new AgentChangeRecord(Commits: 1, From: baseline, Lines: 3, To: end), actual: store.Change(id: "leg"));
 
         // A continuation in the missing directory would mask the last recorded end with a new turn
         // whose HEAD can never be read.
         var refused = await runs.SendAsync(cancellationToken: Token, id: "leg", prompt: "Continue.");
 
-        Assert.Contains("does not exist", refused.Refusal);
-        Assert.Equal(1, store.LastTurn(id: "leg"));
-        Assert.Equal(row, Assert.Single(collection: (await runs.StatsAsync(cancellationToken: Token)).Runs));
+        Assert.Contains(expectedSubstring: "does not exist", actualString: refused.Refusal);
+        Assert.Equal(expected: 1, actual: store.LastTurn(id: "leg"));
+        Assert.Equal(expected: row, actual: Assert.Single(collection: (await runs.StatsAsync(cancellationToken: Token)).Runs));
     }
     [Fact]
     public async Task Stats_count_each_run_under_its_model_and_effort_with_what_it_and_its_successor_changed() {
@@ -242,26 +242,26 @@ public sealed class AgentRunStatsLawTests {
         var two = Row(id: "two", report: report);
         var side = Row(id: "side", report: report);
 
-        Assert.Equal(store.Root, report.Store);
-        Assert.Equal(("claude-haiku-5-5", "opus", "high"), (one.Model, one.ModelAsked, one.Effort));
-        Assert.Equal(("default", "default"), (two.Model, two.Effort));
-        Assert.Equal((1, 2), (one.Commits, one.LinesChanged));
-        Assert.Equal(486, one.Tokens.Output);
-        Assert.Equal(329, two.Tokens.Output);
-        Assert.Equal(("two", AgentCli.Codex, 0), (one.FollowedBy?.Id, one.FollowedBy?.Cli, one.FollowedBy?.Commits));
+        Assert.Equal(expected: store.Root, actual: report.Store);
+        Assert.Equal(expected: ("claude-haiku-5-5", "opus", "high"), actual: (one.Model, one.ModelAsked, one.Effort));
+        Assert.Equal(expected: ("default", "default"), actual: (two.Model, two.Effort));
+        Assert.Equal(expected: (1, 2), actual: (one.Commits, one.LinesChanged));
+        Assert.Equal(expected: 486, actual: one.Tokens.Output);
+        Assert.Equal(expected: 329, actual: two.Tokens.Output);
+        Assert.Equal(expected: ("two", AgentCli.Codex, 0), actual: (one.FollowedBy?.Id, one.FollowedBy?.Cli, one.FollowedBy?.Commits));
         Assert.False(condition: one.Converged);
-        Assert.True(condition: two.Converged);
-        Assert.Equal("one", two.RelayOf);
-        Assert.Equal((false, true, true), (one.SharedWorktree, two.SharedWorktree, side.SharedWorktree));
-        Assert.Equal(AgentRunState.Running, side.State);
-        Assert.Equal(["agy", "claude", "codex"], report.Groups.Select(selector: group => group.Cli.Name));
+        Assert.False(condition: two.Converged);
+        Assert.Equal(expected: "one", actual: two.RelayOf);
+        Assert.Equal(expected: (false, true, true), actual: (one.SharedWorktree, two.SharedWorktree, side.SharedWorktree));
+        Assert.Equal(expected: AgentRunState.Running, actual: side.State);
+        Assert.Equal(expected: ["agy", "claude", "codex"], actual: report.Groups.Select(selector: group => group.Cli.Name));
         var claude = Group(cli: "claude", report: report);
         var codex = Group(cli: "codex", report: report);
 
-        Assert.Equal((1, 1, 2, 1, 0), (claude.Runs, claude.Commits, claude.LinesChanged, claude.FollowedRuns, claude.LinesChangedAfter));
-        Assert.Equal(1, claude.States[AgentRunState.Succeeded]);
-        Assert.Equal((1, 1, 1), (codex.Runs, codex.SharedWorktreeRuns, codex.ConvergedLegs));
-        Assert.Contains("\"succeeded\": 1", AgentJson.Write(stats: report.Summary()));
+        Assert.Equal(expected: (1, 1, 2, 1, 0), actual: (claude.Runs, claude.Commits, claude.LinesChanged, claude.FollowedRuns, claude.LinesChangedAfter));
+        Assert.Equal(expected: 1, actual: claude.States[AgentRunState.Succeeded]);
+        Assert.Equal(expected: (1, 1, 0), actual: (codex.Runs, codex.SharedWorktreeRuns, codex.ConvergedLegs));
+        Assert.Contains(expectedSubstring: "\"succeeded\": 1", actualString: AgentJson.Write(stats: report.Summary()));
         var text = $"{AgentText.Describe(stats: report.Summary())}\n{AgentText.Describe(stats: report.Page())}";
 
         Assert.Contains(actualString: text, expectedSubstring: "claude claude-haiku-5-5 effort high: 1 runs (1 succeeded)");
@@ -288,7 +288,7 @@ public sealed class AgentRunStatsLawTests {
         checkout.Commit(message: "by hand");
         var one = Row(report: await runs.StatsAsync(cancellationToken: Token), id: "one");
 
-        Assert.Equal((1, 2), (one.Commits, one.LinesChanged));
+        Assert.Equal(expected: (1, 2), actual: (one.Commits, one.LinesChanged));
         Assert.Null(@object: one.FollowedBy);
     }
     [InlineData(null)]
@@ -330,10 +330,10 @@ public sealed class AgentRunStatsLawTests {
         var two = Row(id: "two", report: report);
         var claude = Group(cli: "claude", report: report);
 
-        Assert.Equal((1, 2), (two.Commits, two.LinesChanged));
-        Assert.Equal(("two", 1, 2), (one.FollowedBy?.Id, one.FollowedBy?.Commits, one.FollowedBy?.LinesChanged));
-        Assert.Equal(1, claude.FollowedRuns);
-        Assert.Equal(((shared is null) ? 2 : 0), claude.LinesChangedAfter);
+        Assert.Equal(expected: (1, 2), actual: (two.Commits, two.LinesChanged));
+        Assert.Equal(expected: ("two", 1, 2), actual: (one.FollowedBy?.Id, one.FollowedBy?.Commits, one.FollowedBy?.LinesChanged));
+        Assert.Equal(expected: 1, actual: claude.FollowedRuns);
+        Assert.Equal(expected: ((shared is null) ? 2 : 0), actual: claude.LinesChangedAfter);
     }
     [Fact]
     public async Task The_group_median_interpolates_the_two_middle_durations() {
@@ -350,7 +350,7 @@ public sealed class AgentRunStatsLawTests {
         }
         var group = Group(report: await runs.StatsAsync(cancellationToken: Token), cli: "claude");
 
-        Assert.Equal(3.5, group.MedianMinutes);
+        Assert.Equal(expected: 3.5, actual: group.MedianMinutes);
     }
     // A turn's changes are facts of the turn: whoever records its end (its supervisor, then settling the run; or stop) keeps
     // them while the repository still answers, so a report made once no Git can answer for the worktree, its branch or its
@@ -382,8 +382,8 @@ public sealed class AgentRunStatsLawTests {
         try {
             var row = Row(report: await runs.StatsAsync(cancellationToken: Token), id: "one");
 
-            Assert.Equal(new AgentChangeRecord(Commits: 1, From: baseline, Lines: 3, To: end), store.Change(id: "one"));
-            Assert.Equal((1, 3), (row.Commits, row.LinesChanged));
+            Assert.Equal(expected: new AgentChangeRecord(Commits: 1, From: baseline, Lines: 3, To: end), actual: store.Change(id: "one"));
+            Assert.Equal(expected: (1, 3), actual: (row.Commits, row.LinesChanged));
         } finally {
             Directory.Move(destDirName: git, sourceDirName: $"{git}-gone");
         }
@@ -404,12 +404,12 @@ public sealed class AgentRunStatsLawTests {
         StandInLauncher.End(endCommit: checkout.Commit(message: "fix it"), id: "one", store: store);
         var first = Row(report: await runs.StatsAsync(cancellationToken: Token), id: "one");
 
-        Assert.Equal((1, 2), (first.Commits, first.LinesChanged));
+        Assert.Equal(expected: (1, 2), actual: (first.Commits, first.LinesChanged));
         Directory.Move(destDirName: Path.Combine(path1: checkout.Root, path2: ".git-gone"), sourceDirName: Path.Combine(path1: checkout.Root, path2: ".git"));
         try {
             var again = Row(report: await runs.StatsAsync(cancellationToken: Token), id: "one");
 
-            Assert.Equal((1, 2), (again.Commits, again.LinesChanged));
+            Assert.Equal(expected: (1, 2), actual: (again.Commits, again.LinesChanged));
         } finally {
             Directory.Move(destDirName: Path.Combine(path1: checkout.Root, path2: ".git"), sourceDirName: Path.Combine(path1: checkout.Root, path2: ".git-gone"));
         }

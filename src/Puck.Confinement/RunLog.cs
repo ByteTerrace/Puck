@@ -18,9 +18,9 @@ public sealed partial class RunLog : IDisposable {
     /// <summary>The most log files a folder keeps.</summary>
     public const int MaximumFiles = 100;
     /// <summary>The most bytes a folder keeps before a new run starts.</summary>
-    public const long MaximumBytes = (32L * 1024L * 1024L);
+    public const long MaximumBytes = ((32L * 1024L) * 1024L);
     /// <summary>The size at which a run's log starts its next part.</summary>
-    public const int SegmentBytes = (2 * 1024 * 1024);
+    public const int SegmentBytes = ((2 * 1024) * 1024);
     /// <summary>The extension every log file carries.</summary>
     public const string Extension = ".log";
 
@@ -30,6 +30,7 @@ public sealed partial class RunLog : IDisposable {
 
     private readonly Lock m_gate = new();
     private readonly string? m_stem;
+
     private Stream? m_file;
     private long m_written;
     private int m_part;
@@ -57,7 +58,8 @@ public sealed partial class RunLog : IDisposable {
         try {
             _ = Directory.CreateDirectory(path: directory);
             Prune(directory: directory);
-            var stem = System.IO.Path.Combine(path1: directory, path2: string.Create(provider: CultureInfo.InvariantCulture, handler: $"{DateTime.UtcNow:yyyy-MM-dd_HH-mm-ss}-{name}-{Environment.ProcessId}"));
+            // To the millisecond, so the names sort as the runs began: two runs in one second otherwise sorted by process id.
+            var stem = System.IO.Path.Combine(path1: directory, path2: string.Create(provider: CultureInfo.InvariantCulture, handler: $"{DateTime.UtcNow:yyyy-MM-dd_HH-mm-ss-fff}-{name}-{Environment.ProcessId}"));
 
             return new RunLog(file: Create(path: (stem + Extension)), stem: stem);
         } catch (Exception error) when (IsIo(error: error)) {
@@ -107,7 +109,7 @@ public sealed partial class RunLog : IDisposable {
 
     private static bool IsIo(Exception error) => (error is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException or System.Security.SecurityException or ObjectDisposedException);
     // Unbuffered, so a written line is the operating system's at once and outlives this process.
-    private static FileStream Create(string path) => new(path: path, options: new FileStreamOptions { Access = FileAccess.Write, BufferSize = 0, Mode = FileMode.Create, Share = (FileShare.ReadWrite | FileShare.Delete) });
+    private static FileStream Create(string path) => new(path: path, options: new FileStreamOptions { Access = FileAccess.Write, BufferSize = 0, Mode = FileMode.Create, Share = FileShare.ReadWrite | FileShare.Delete });
     // The newest files within both bounds stay, with room for the run about to start.
     private static void Prune(string directory) {
         var kept = 0;
@@ -130,11 +132,11 @@ public sealed partial class RunLog : IDisposable {
     }
     // The first part stays as it is; after it the last two alternate, so the end of a long run is always there.
     private void NextPart() {
-        var latest = (m_stem + ".latest" + Extension);
+        var latest = ((m_stem + ".latest") + Extension);
 
         m_file!.Dispose();
         m_file = null;
-        if (m_part++ > 0) { File.Move(destFileName: (m_stem + ".earlier" + Extension), overwrite: true, sourceFileName: latest); }
+        if (m_part++ > 0) { File.Move(destFileName: ((m_stem + ".earlier") + Extension), overwrite: true, sourceFileName: latest); }
         m_file = Create(path: latest);
         m_written = 0;
     }

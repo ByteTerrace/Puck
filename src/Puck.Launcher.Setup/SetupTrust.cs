@@ -19,20 +19,23 @@ public static class SetupTrust {
     public static async Task<(ChannelSubscription? Subscription, string? Refusal)> SubscribeAsync(SetupArguments arguments, OfficialRelease official, CancellationToken cancellationToken) {
         ArgumentNullException.ThrowIfNull(argument: arguments);
         ArgumentNullException.ThrowIfNull(argument: official);
-        var source = (arguments.Source?.TrimEnd('/') ?? official.Source);
+        var source = (arguments.Source?.TrimEnd(trimChar: '/') ?? official.Source);
         var channel = (arguments.Channel ?? official.Channel);
         var isOfficial = string.Equals(a: channel, b: official.Channel, comparisonType: StringComparison.OrdinalIgnoreCase);
 
-        if (isOfficial && string.Equals(a: source, b: official.Source, comparisonType: StringComparison.Ordinal)) {
+        if (isOfficial) {
+            if (!string.Equals(a: source, b: official.Source, comparisonType: StringComparison.Ordinal) &&
+                !string.Equals(a: arguments.Trust, b: official.TrustAnchor.Domain, comparisonType: StringComparison.OrdinalIgnoreCase)) {
+                return (null, $"'{official.Channel}' is the official channel's name, which another address may only carry under the official root key; name this channel with --channel");
+            }
             if (arguments.Test) { return (null, "the official release is not a test channel; leave --test out"); }
-            if (ChannelSubscription.IsPlainHttp(source: source)) { return (null, $"the official release is only read over https, not from {source}"); }
+            if (!Uri.TryCreate(result: out var address, uriKind: UriKind.Absolute, uriString: source) || (address.Scheme != Uri.UriSchemeHttps)) {
+                return (null, $"the official release is only read over https, not from {source}");
+            }
             if (!official.IsConfirmed) { return (null, "this installer was built before anybody confirmed the official root key, so it installs no official release; a test channel still installs with --test"); }
             return (((arguments.Trust is { } named) && !string.Equals(a: named, b: official.TrustAnchor.Domain, comparisonType: StringComparison.OrdinalIgnoreCase))
                 ? (null, $"the official root key is {official.TrustAnchor.Domain}, not the {named} --trust names")
-                : (new ChannelSubscription(Channel: official.Channel, Source: official.Source, TrustAnchor: official.TrustAnchor), null));
-        }
-        if (isOfficial && !string.Equals(a: arguments.Trust, b: official.TrustAnchor.Domain, comparisonType: StringComparison.OrdinalIgnoreCase)) {
-            return (null, $"'{official.Channel}' is the official channel's name, which another address may only carry under the official root key; name this channel with --channel");
+                : (new ChannelSubscription(Channel: official.Channel, Source: source, TrustAnchor: official.TrustAnchor), null));
         }
         if (arguments.Trust is not { } expected) {
             return (null, $"{source} is not the official release, so the installer does not know whom to trust there: name its root key's fingerprint with --trust (whoever runs the channel can read it with `puck channel key`)");
@@ -61,13 +64,15 @@ public static class SetupTrust {
 
                 if (!response.IsSuccessStatusCode) { return (null, $"{location} answered {((int)response.StatusCode)} {response.StatusCode}; is the channel published?"); }
                 await using var body = await response.Content.ReadAsStreamAsync(cancellationToken: deadline.Token).ConfigureAwait(continueOnCapturedContext: false);
+
                 bytes = (await FileContent.ReadAtMostAsync(cancellationToken: deadline.Token, maximumBytes: MaximumBytes, stream: body).ConfigureAwait(continueOnCapturedContext: false)
                     ?? throw new InvalidDataException(message: $"{location} is larger than a trust file."));
             } else {
                 await using var file = File.OpenRead(path: location);
+
                 bytes = (FileContent.ReadAtMost(maximumBytes: MaximumBytes, stream: file) ?? throw new InvalidDataException(message: $"{location} is larger than a trust file."));
             }
-        } catch (Exception exception) when (exception is HttpRequestException or IOException or UnauthorizedAccessException or InvalidDataException or OperationCanceledException) {
+        } catch (Exception exception) when ((exception is HttpRequestException or IOException or UnauthorizedAccessException or InvalidDataException or OperationCanceledException)) {
             return (null, $"the channel's root key could not be read from {location}: {exception.Message}");
         }
 
