@@ -821,7 +821,7 @@ public sealed partial class SdfMeshPathBake {
     /// reached the dressed frame yet: one the dresser has not listed, or one still landing in the mesh region ahead
     /// of the draws that will name it (<see cref="ObserveResidency"/>). Never waits: it reads what the latest release of
     /// the bake's lock left, and whether the dressed frame has taken the latest product.</summary>
-    public bool Pending => ((Volatile.Read(location: ref m_owing) != 0) || DressOwed());
+    public bool Pending => ((Volatile.Read(ref m_owing) & (OwingWork | OwingAhead | OwingStill)) != 0 || DressOwed());
     /// <summary>Gets whether the frame's draws still follow the bake: <see cref="Pending"/> less the products landing
     /// in the mesh region ahead of the draws, which move no draw until they take them. A view whose latest render
     /// stands need not render again while only those wait. Never waits, as <see cref="Pending"/>.</summary>
@@ -835,6 +835,9 @@ public sealed partial class SdfMeshPathBake {
     public bool StillPending => (((Volatile.Read(location: ref m_owing) & OwingStill) != 0) || StillDressOwed());
     private int m_failedProducts;
     private int m_shapeRefusedProducts;
+    private void CountRefused(Group group, int change) {
+        if (!group.Room.Refused) { m_shapeRefusedProducts += change; }
+    }
     private int m_placementRefusedProducts;
     private long m_staticProductRevision;
     private bool GoesIntoStaticScene(Group group) => (!group.Dynamic || m_fixedAssetSlots.ContainsKey(key: group.Slot)) && !group.Glass;
@@ -855,11 +858,14 @@ public sealed partial class SdfMeshPathBake {
     private const int OwingWork = 2;
     // Work or a product ahead of the draws that is not live geometry's next plan (StillPending).
     private const int OwingStill = 4;
+    // Wake to check room even when a predecessor draws and the view has no outstanding work.
+    private const int OwingRoom = 8;
 
     // Publishes what the bake owes, at a release of its lock. Under the gate.
     private void PublishOwing() => Volatile.Write(location: ref m_owing, value:
         (m_ahead.Exists(static group => group.Ahead && !group.Retired) ? OwingAhead : 0) | (OwesWork() ? OwingWork : 0) |
-        (OwesStill() ? OwingStill : 0));
+        (OwesStill() ? OwingStill : 0) |
+        (m_roomWaits.Count + m_reloads.Count + m_parked.Count + m_waitingStages.Count > 0 ? OwingRoom : 0));
     // Whether a landed product has not reached the dressed frame: the dresser acknowledges outside the lock.
     internal bool DressOwed() => DressedBefore(revision: Volatile.Read(location: ref m_productRevision));
     // Whether a landed product of anything but live geometry has not reached the dressed frame.
@@ -901,6 +907,7 @@ public sealed partial class SdfMeshPathBake {
             if (m_shapeRefusedProducts > 0) { parts.Add(item: $"{m_shapeRefusedProducts} required mesh shape(s) refused"); }
             if (m_placementRefusedProducts > 0) { parts.Add(item: $"{m_placementRefusedProducts} required mesh placement(s) refused"); }
             if (LandsAhead && m_drawRetries.Count > 0) { parts.Add(item: $"{m_drawRetries.Count} mesh product(s) awaiting retry"); }
+            if (m_roomWaits.Count > 0) { parts.Add(DescribeRoom(residency: false)); }
             var ahead = m_ahead.Count(static group => group.Ahead && !group.Retired);
             if (ahead > 0) { parts.Add(item: $"{ahead} product(s) landing ahead of the draws"); }
             if ((m_program is not null) && (m_dressedRevision != m_productRevision)) { parts.Add(item: "a landed product the dressed frame has not taken"); }
@@ -935,7 +942,7 @@ public sealed partial class SdfMeshPathBake {
     private bool Owes() => (DressOwed() || OwesWork());
     // Owes, less a landed product the dressed frame has not taken. Under the gate.
     private bool OwesWork() {
-        if (m_slice is not null || m_successors > 0 || m_firstDetailsOwed > 0 || (LandsAhead && m_drawRetries.Count > 0)) { return true; }
+        if (m_slice is not null || m_successors > 0 || m_firstDetailsOwed > 0 || (LandsAhead && (m_drawRetries.Count > 0 || m_roomArrivals > 0))) { return true; }
         return (DoneThrough() < m_groups.Count);
     }
     // Advances and returns the done cursor: the index every group before which is done. A group's Done only turns on, so
@@ -947,7 +954,7 @@ public sealed partial class SdfMeshPathBake {
     // OwesWork, less live geometry's next plans once it draws a mesh of its own shape (StillPending). Under the gate.
     private bool OwesStill() {
         if (m_slice is not null || m_firstDetailsOwed > 0 ||
-            (LandsAhead && (m_drawRetries.Count > 0 || m_formsHeld > 0 || m_standIns.Count > 0))) { return true; }
+            (LandsAhead && (m_drawRetries.Count > 0 || m_roomArrivals > 0 || m_formsHeld > 0 || m_standIns.Count > 0))) { return true; }
         foreach (var group in m_ahead) {
             if (!group.Retired && group.Ahead && !group.PlacementRefused && !group.Live) { return true; }
         }
@@ -4930,11 +4937,11 @@ public sealed partial class SdfMeshPathBake {
         if (retry) { QueueDrawRetry(group, m_preparedFrames + SdfMeshTier.HandFrames); }
     }
     // Finishes the followers of the leaders done since it last ran (Follow), then records the bake's wall time once every
-    // group is done and no floor owes its first detail, and reports it: the done line of the work its accounts opened
-    // (BeginAccounts), once.
+    // group is done, no floor owes its first detail and no arrival waits for host room, and reports it: the done line of
+    // the work its accounts opened (BeginAccounts), once.
     //
     // Invariant: a live bake whose accounts are open, whose groups are all done and whose arrivals owe no first detail
-    // reports, whatever path made the last group done (a landing, a load, a library take a replacement starts with, a
+    // and wait for no room reports, whatever path made the last group done (a landing, a load, a library take a replacement starts with, a
     // replacement given back, an evicted floor, a follower), and a retiring bake never does: its groups end because the
     // residency let them go, not because their work finished. Every change to a group happens under the gate, and
     // GateScope.Dispose, the one release of the gate, calls this before it publishes what the bake owes, so no path that
@@ -4942,7 +4949,7 @@ public sealed partial class SdfMeshPathBake {
     // (EndReports, Retire). Under the gate.
     private void SettleCompletion() {
         if (m_followable.Count > 0) { Follow(); }
-        if (m_reported || m_retiring || !m_tally.Running || (m_firstDetailsOwed > 0) || (DoneThrough() < m_groups.Count)) { return; }
+        if (m_reported || m_retiring || !m_tally.Running || (m_firstDetailsOwed > 0) || (m_roomArrivals > 0) || (DoneThrough() < m_groups.Count)) { return; }
         var wall = m_tally.Wall(stop: true);
         m_reported = true;
         // The large pool keeps its arrays past the bake: a world in play restarts a bake at every program change, in each
@@ -5157,7 +5164,7 @@ public sealed partial class SdfMeshPathBake {
             get => m_listed;
             set {
                 if (value != m_listed && Failed && Owner is { } owner) { owner.m_failedProducts += value ? 1 : -1; }
-                if (value != m_listed && ShapeRefused && Owner is { } refusedOwner) { refusedOwner.m_shapeRefusedProducts += value ? 1 : -1; }
+                if (value != m_listed && ShapeRefused && Owner is { } refusedOwner) { refusedOwner.CountRefused(group: this, change: value ? 1 : -1); }
                 if (value != m_listed && PlacementRefused && Owner is { } placementOwner) { placementOwner.m_placementRefusedProducts += value ? 1 : -1; }
                 if (value != m_listed) { CountShape(listed: value); }
                 if (!value) { CancelDrawExchange(); }
@@ -5427,6 +5434,10 @@ public sealed partial class SdfMeshPathBake {
         public int AheadFrames { get; set; }
         public int RefusedFrames { get; set; }
         public bool RetryPending { get; set; }
+        // The host room the account refused the group's product for (RefuseHostProduct), which its rung waits for
+        // (AwaitRoom), or none for a product the host never refused. Set once, before the refused outcome, which counts the
+        // group by it (ShapeRefused); a later rung is another group.
+        public SdfHostRoom Room { get; set; }
         public bool FailureRetried { get; set; }
 
         public void ReleaseKeptFloor() => SetFloor(floor: null, geometry: null);
@@ -5663,7 +5674,7 @@ public sealed partial class SdfMeshPathBake {
         public bool ShapeRefused {
             get => m_shapeRefused;
             set {
-                if (value != m_shapeRefused && Listed && Owner is { } owner) { owner.m_shapeRefusedProducts += value ? 1 : -1; }
+                if (value != m_shapeRefused && Listed && Owner is { } owner) { owner.CountRefused(group: this, change: value ? 1 : -1); }
                 m_shapeRefused = value;
             }
         }
@@ -5724,7 +5735,7 @@ public sealed partial class SdfMeshPathBake {
         // Keep the key listed until this attempt has returned its GPU and worker work.
         private void EndShare() {
             if (Interlocked.Exchange(location1: ref m_share, value: null) is { } led) {
-                foreach (var waiter in led.Bake.Library.Resolve(samples: TakenSamples, share: led, outcome: CpuOutcome)) {
+                foreach (var waiter in led.Bake.Library.Resolve(samples: TakenSamples, share: led, outcome: CpuOutcome, room: Room)) {
                     _ = waiter.Bake.ScheduleJoined(group: ((Group)waiter.Group), share: led);
                 }
             }
