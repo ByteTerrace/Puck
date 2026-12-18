@@ -1,0 +1,3 @@
+meaning: the binding slots alone exceed the image extent
+defect: import count 0xffffffff
+expect: refuse PKM12

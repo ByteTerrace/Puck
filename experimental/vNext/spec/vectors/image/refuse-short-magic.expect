@@ -1,0 +1,3 @@
+meaning: hello cut before the version
+defect: only the first seven bytes
+expect: refuse PKM01

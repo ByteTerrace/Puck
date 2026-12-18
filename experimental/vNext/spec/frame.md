@@ -20,18 +20,24 @@ names one frame program per code target (`spec/plan.md` §2), so it stays one pl
 - Optional, used when present: `VK_KHR_present_id` and `VK_KHR_present_wait` (present timing, §6);
   `VK_EXT_swapchain_maintenance1` with the instance extensions it requires (`VK_EXT_surface_maintenance1`,
   `VK_KHR_get_surface_capabilities2`; the attack on X 7 measured the validation error without them), for present
-  fences; `VK_KHR_pipeline_executable_properties` (register statistics, §2). Their absence changes no frame's result:
-  without present fences the `gpu` module retires a swapchain image's semaphore after the frame two later has been
-  acquired; without present timing it reports `present_ns = 0`. `VK_GOOGLE_display_timing` is not used (it is absent on
-  NVIDIA Windows).
+  fences and `VK_KHR_pipeline_executable_properties` (register statistics, §2). Without present timing report
+  `present_ns = 0`. `VK_GOOGLE_display_timing` is absent on NVIDIA Windows.
+- Use one present wait semaphore per swapchain image. Reuse it only after the image's present fence signals or
+  after acquiring **that same image** and waiting on the acquire semaphore or fence. The rendering submission
+  can perform that wait. Acquiring images 1 and 2 after presenting image 0 gives no such evidence about image 0.
+  Retain outstanding presentation resources through swapchain replacement until their presentation use completes.
+  See the [Vulkan Guide on semaphore reuse](https://docs.vulkan.org/guide/latest/swapchain_semaphore_reuse.html).
 - Swapchain: FIFO; format `B8G8R8A8_SRGB`, else `R8G8B8A8_SRGB`, else `B8G8R8A8_UNORM`; colour space `SRGB_NONLINEAR`;
-  usage `COLOR_ATTACHMENT`; at least `minImageCount + 1` images.
+  usage `COLOR_ATTACHMENT`. Request `minImageCount + 1` images capped at a nonzero `maxImageCount`
+  ([VkSwapchainCreateInfoKHR](https://docs.vulkan.org/refpages/latest/refpages/source/VkSwapchainCreateInfoKHR.html)).
 - One graphics queue for the slice; background work (pipeline creation, uploads) on worker threads and other queues
   where they exist. A queue is used from one thread at a time.
 - Every entry point comes from `vkGetInstanceProcAddr` / `vkGetDeviceProcAddr`.
 
 ## 2. The GPU subset
 
+The GPU subset checker refuses a violation with `FRM01`. It names the rule, explains the violation and gives
+the fix. A module can pass SPIR-V validation and still break a GPU rule, for example by calling a function.
 Every SPIR-V module the compiler emits is:
 
 - for target 1, **SPIR-V 1.6**, `Shader` capability, `Logical` addressing, `GLSL450` memory model, one entry point per module named
@@ -49,8 +55,9 @@ Every SPIR-V module the compiler emits is:
 - **Race-free:** a compute invocation writes only locations no other invocation reads or writes (writes proved disjoint
   from every access of other invocations), or reads only immutable inputs and writes separate outputs. Graphics stages
   write no storage. No atomics or subgroup operations in v1.
-- Validated: `spirv-val --target-env vulkan1.3` passes every blob before it is published (until our own checker covers
-  its rules), and the publisher refuses a blob that fails (`FRM01`).
+
+Before publication, each blob must also pass `spirv-val --target-env vulkan1.3` until our own checker covers its
+rules. A failure here carries the validator's message (`FRM08`).
 
 At prepare, on each device, the `gpu` module creates each pipeline on a worker and, where
 `VK_KHR_pipeline_executable_properties` exists, reads its statistics: a pipeline with a non-zero spill or scratch
@@ -58,6 +65,13 @@ statistic is refused on that device with the statistic's name and value (`FRM02`
 profile is open until wave 0's RADV figures (choice.md, "Open").
 
 ## 3. Push and uniform layouts
+
+For the form-A triangle in lang.md §1, `draw 3` draws one triangle list instance, first vertex and first instance
+zero, with culling disabled. Use the full target and a positive-height viewport. Bind `i` to `vertex_index`,
+`position` to clip position and `color0` to location 0. `corner(i)` for 0, 1, 2 gives respectively
+`(-0.05, -0.05)`, `(0, 0.05)`, `(0.05, -0.05)` as f32 pairs. These are the offsets of the vector fixture
+in pir.md §7 at its default size of 0.1. A source push block contains only the members the author wrote.
+`shown` uses the interpolated fixed or fixed32 source below. Clear and colour tuples are linear RGBA.
 
 A pass's push block is a struct laid out by the `gpu` rule (`spec/layout.md` §2), which is std430's rule for its types,
 so its CPU bytes and its SPIR-V `Offset` decorations come from the one descriptor whose hash the frame program names.
@@ -104,7 +118,10 @@ off  size  field
 | Accesses | `0 none`, `1 color write`, `2 sampled read`, `3 storage read`, `4 storage write`, `5 copy read`, `6 copy write`, `7 depth write`, `8 present` |
 
 The composer derives a barrier for every overlapping pair of accesses to one resource across passes (read→write,
-write→read, write→write; choice 17), from each resource's last access to its next. The Vulkan executor maps each
+write→read, write→write, choice 17), from each resource's last access to its next. Equal access numbers are valid
+for consecutive writes (1, 4, 6 or 7), even if the image layout stays the same. For example two passes clearing
+resource 0 as a colour target require `{0, 1, 1}` before the second (`frame/color-write-after-write`).
+The Vulkan executor maps each
 format to its `VK_FORMAT_*`, each usage to `VkImageUsageFlags`/`VkBufferUsageFlags`, and each access to a
 synchronization2 stage, access mask and image layout (`color write` is `COLOR_ATTACHMENT_OUTPUT` /
 `COLOR_ATTACHMENT_WRITE` / `COLOR_ATTACHMENT_OPTIMAL`; `sampled read` is `FRAGMENT_SHADER` / `SHADER_SAMPLED_READ` /
@@ -142,21 +159,24 @@ blocked in present or its wait.
 
 ## 6. Present timing
 
-With `VK_KHR_present_id` and `VK_KHR_present_wait`, each present carries `present id = frame number`, and the frame
-thread's wait on frame `n - 2` gives the time it was presented: `present_ns`, the `now_ns` after the wait returns. M1's
-"changed pixels" is the first frame whose present slot is at or after the switch tick and whose `present_ns` is known.
+With `VK_KHR_present_id` and `VK_KHR_present_wait`, number submitted presents from 1 per swapchain. Attribute
+a successful wait for `n - 2` to that earlier present. Record `present_ns` as `now_ns` at that observation,
+zero on timeout or error. This is a host observation. [vkWaitForPresentKHR](https://docs.vulkan.org/refpages/latest/refpages/source/vkWaitForPresentKHR.html)
+gives no precise pixel timestamp. For M1 report the observation for the first changed frame (accepted plan and
+slot tick at or after the switch) and mark the measurement unavailable if completion was unobserved.
 
 ## Refusals
 
 | Code | Text |
 |---|---|
-| `FRM01` | `SPIR-V {hash} fails spirv-val: {message}; the back end emitted an invalid module, so fix the emitter, not the shader` |
+| `FRM01` | `SPIR-V {hash} fails the GPU rule {name}: {reason}; {fix}` |
 | `FRM02` | `pipeline {pass} on {device} reports {statistic} = {value}: it spills, which ACO has miscompiled; simplify the pass or split it` |
 | `FRM03` | `push block of {size} bytes is over 128; move data to a uniform or storage buffer` |
 | `FRM04` | `frame program ends inside {field}; the bytes are truncated: fetch it again by hash` |
 | `FRM05` | `magic is not PUCKFRM version 1; this is not a frame program, or it is from a newer composer` |
 | `FRM06` | `pass {i}: {field} is {value}, which is not allowed: {why}; recompose the plan` |
 | `FRM07` | `pass {i}'s push source {k} reads {from}..{end} of a {size}-byte {place} or writes past the push block; recompose the plan` |
+| `FRM08` | `SPIR-V {hash} fails spirv-val: {message}; the back end emitted an invalid module, so fix the emitter, not the shader` |
 | `FRM99` | `frame program is not in canonical form at byte {offset}; recompose it` |
 
 ## Vectors
@@ -166,3 +186,4 @@ three vertices, the push block of `spec/vectors/layout/push-draw`, `at` interpol
 `color` constants), the same after the colour edit, and refusals for `FRM03`–`FRM07` and `FRM99`. The slice's two
 shaders as PIR text are in `bootstrap/Pir/fixtures/shape.pir` (`spec/pir.md` §7); their SPIR-V is P2's to emit, so the frame
 program vectors name them by stand-in digests until P2's back end publishes real ones.
+P2 checks `FRM01` with modules that violate a named GPU rule and `FRM08` with an invalid module sent to the validator.

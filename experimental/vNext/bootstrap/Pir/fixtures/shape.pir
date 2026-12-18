@@ -1,5 +1,5 @@
-# The slice's module, shape (design/claude/core.md §9, written in form A), as PIR: its tick and its two shaders.
-# Canonical text: the printer gives exactly these lines once the comment lines are removed (law pir/round-trip).
+# The vector-based slice of design/claude/core.md §9. The scalar form-A program is design/probes-spec/T1/slice.puck.
+# Canonical text: the printer gives these instructions without the comments (law pir/shape).
 module shape
 
 # The draw pass's push block, laid out by the gpu rule (std430): spec/vectors/layout/push-draw.

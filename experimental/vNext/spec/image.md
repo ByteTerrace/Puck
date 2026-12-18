@@ -57,8 +57,10 @@ the mapped base, sorted by `begin`, non-overlapping, each `begin < end ≤ text 
 and 4-aligned, the `UNWIND_INFO` it names in Microsoft's version-1 format. Every function that is not a leaf has one, so
 ETW and crash dumps walk through our frames. On Linux the stub registers nothing (frame pointers serve `perf`).
 
-**Check order.** A reader checks, and refuses at the first failure: the magic; the header's fields in offset order; the
-derived RVAs; the extent (`PKM12`, before any table is read, so a huge extent never makes the reader read far); each
+**Check order.** A reader checks, and refuses at the first failure: the magic (fewer than eight bytes is `PKM01`,
+eight wrong bytes is `PKM02`); the header's fields in offset order; the
+derived RVAs; the extent (`PKM12`, before any table is read); whether both tables fit in the remaining file
+(`PKM01`); each
 import record; each export record; the padding before text; text; the padding before const; const; trailing bytes; the
 unwind rows.
 
@@ -70,7 +72,8 @@ unwind rows.
 | `[const RVA, binding RVA)` | const, zero-filled to the page | R |
 | `[binding RVA, binding RVA + round(8m, 4096))` | the binding slots, one `u64` each | R |
 
-The **extent** is `binding RVA + round(8m, 4096)`, and must stay below 2^31 − 4096 so every `rip`-relative reference
+Compute all derived RVAs, table lengths and the **extent** `binding RVA + round(8m, 4096)` in u64, rounding up
+without wrapping. The extent must stay below 2^31 − 4096 so every `rip`-relative reference
 reaches (`PKM12`). Code reaches its own const and its slots `rip`-relative, and calls another module as
 `call [rip + slot]`: there are no relocations, so mapping never patches text or const. No page is ever writable and
 executable at once.
@@ -151,7 +154,7 @@ New CPU code (a changed tick) needs a new executable. v1 builds none of this.
 ## Vectors
 
 `spec/vectors/image/`: `hello` (one export, `run`, which logs "hello, puck" through `host.log` and returns 0: slice step
-1's image), `answer` (one export returning 42) and `caller` (imports `answer` and returns its result plus 1000 through
-`call [rip + slot]` and a const), all three with unwind rows and real x86-64 code a mapper can run; then refusals for each
+1's image), `answer` (a leaf returning 42, no unwind rows) and `caller` (imports `answer` and returns its result plus 1000 through
+`call [rip + slot]` and a const). Both non-leaves have unwind rows. All three have real x86-64 code a mapper can run. Refusals cover each
 of `PKM01`–`PKM12`. Law `image/bindings` seals plan/two-bindings against its images (`Binding.Check`) and refuses a
 wrong ordinal (`PKM21`), interface (`PKM22`) and signature (`PKM23`).
