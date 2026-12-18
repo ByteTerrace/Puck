@@ -18,12 +18,12 @@ public sealed class ReleaseAdmissionLawTests {
         public CompiledWorldCache Cache { get; }
 
         public Installation(string? replace = null) {
-            const string version = "1.0.0";
-            const string root = "versions/1.0.0/worlds/example/";
+            const string Version = "1.0.0";
+            const string Root = "versions/1.0.0/worlds/example/";
             var engine = m_files.PathOf("versions/1.0.0");
-            var patch = m_files.WriteBytes(root + PatchBeside, File.ReadAllBytes(ShippedPatch()));
-            Basis = m_files.WriteText(root + "basis.world.json", CompiledWorldFixtures.World.Replace("PATCH", PatchBeside, StringComparison.Ordinal));
-            Path = m_files.WriteText(root + "test.world.json", """{"imports":[{"document":"basis","defaults":true}]}""");
+            var patch = m_files.WriteBytes(Root + PatchBeside, File.ReadAllBytes(ShippedPatch()));
+            Basis = m_files.WriteText(Root + "basis.world.json", CompiledWorldFixtures.World.Replace("PATCH", PatchBeside, StringComparison.Ordinal));
+            Path = m_files.WriteText(Root + "test.world.json", """{"imports":[{"document":"basis","defaults":true}]}""");
             var file = CompiledWorld.Beside(Path);
             Assert.True(WorldCompileSession.Shared.TryCompileWorld(Path, File.ReadAllBytes(Path), out var bytes, out var reason,
                 Catalog.CompositionFingerprint, Catalog), reason);
@@ -37,7 +37,7 @@ public sealed class ReleaseAdmissionLawTests {
             string[] pins = [.. new[] { Path, Basis, file, patch }.Select(static name => "sha256/" + ContentDigest.HexOf(File.ReadAllBytes(name)))];
             using var install = InstallTransaction.TryBegin(m_files.RootPath);
             Assert.NotNull(install);
-            Assert.Null(install.CommitApply(version, "test", 1, pins[0], pins, static (_, _) => 1, false, out _));
+            Assert.Null(install.CommitApply(Version, "test", 1, pins[0], pins, static (_, _) => 1, false, out _));
             if (replace is "root" or "import") { File.AppendAllText(replace == "root" ? Path : Basis, " "); }
             if (replace == "product") { File.AppendAllText(file, " "); }
             var trust = new WorldFolderTrust(engine, m_files.PathOf("checkouts"), m_files.PathOf("own"));

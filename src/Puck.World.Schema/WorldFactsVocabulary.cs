@@ -526,15 +526,7 @@ public sealed class WorldFactsCompileContext : RuleCompileContext {
     /// <returns>The placement ordinal.</returns>
     public int PlacementOrdinal(string channel, string placementId, string ruleName) {
         var placements = Definition.Placements;
-
-        for (var ordinal = 0; (ordinal < placements.Count); ordinal++) {
-            if (!string.Equals(
-                a: placements[ordinal].Id,
-                b: placementId,
-                comparisonType: StringComparison.Ordinal
-            )) {
-                continue;
-            }
+        if (WorldPlacementIndex.ById(placements).TryGetPosition(placementId, out var ordinal)) {
             if (placements[ordinal].Inhabit is not { StandsOneBody: true }) {
                 throw new RuleException(
                     detail: $"'{channel}' names 'placement:{placementId}', which does not carry an inhabit facet that stands one body (a count of 1, or a count cell over a one-sample disc)",
