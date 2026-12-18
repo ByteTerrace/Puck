@@ -11,18 +11,18 @@ public sealed class AgentPermissionLawTests {
 
         checkout.Write(name: "file", text: "base");
         _ = checkout.Commit(message: "base");
-        var original = checkout.AddWorktree(name: "private.index", revision: "HEAD", detached: true);
+        var original = checkout.AddWorktree(detached: true, name: "private.index", revision: "HEAD");
         var tree = Path.Combine(path1: checkout.Root, path2: "lane");
 
         checkout.Git("worktree", "move", original, tree);
         var directory = checkout.Git("-C", tree, "rev-parse", "--absolute-git-dir").Trim();
         var launch = new AgentTurnLaunch(Effort: null, Extra: [], MainCheckout: checkout.Root, Model: null, Session: null, Worktree: tree);
 
-        Assert.EndsWith(expectedEndString: "/worktrees/private.index", actualString: directory);
+        Assert.EndsWith(actualString: directory, expectedEndString: "/worktrees/private.index");
         foreach (var session in new string?[] { null, AgentStreams.CodexSession }) {
             var arguments = AgentCli.Codex.TurnArguments(launch: launch with { Session = session });
 
-            Assert.Equal(expected: ["app-server", "--listen", "stdio://", "--config", $"permissions.puck.filesystem={{ \"{directory}\" = \"write\" }}"], actual: arguments);
+            Assert.Equal(actual: arguments, expected: ["app-server", "--listen", "stdio://", "--config", $"permissions.puck.filesystem={{ \"{directory}\" = \"write\" }}"]);
         }
         string[] ordinary = ["app-server", "--listen", "stdio://"];
 
@@ -34,7 +34,6 @@ public sealed class AgentPermissionLawTests {
         File.Copy(sourceFileName: Path.Combine(path1: tree, path2: ".git"), destFileName: Path.Combine(path1: copy, path2: ".git"));
         Assert.Equal(expected: ordinary, actual: AgentCli.Codex.TurnArguments(launch: launch with { Worktree = copy }));
     }
-
     [Fact]
     public void Linked_commits_accept_prose_but_refuse_every_trailer_spelling_before_advancing_HEAD() {
         using var checkout = new GitScratchCheckout();
@@ -47,7 +46,7 @@ public sealed class AgentPermissionLawTests {
         checkout.Git("config", "user.name", "law");
         checkout.Git("config", "user.email", "law@example.invalid");
         checkout.Git("config", "commit.gpgsign", "false");
-        var tree = checkout.AddWorktree(name: "linked tree", revision: "HEAD", detached: true);
+        var tree = checkout.AddWorktree(detached: true, name: "linked tree", revision: "HEAD");
 
         File.WriteAllText(path: Path.Combine(path1: tree, path2: "file"), contents: "changed");
         checkout.Git("-C", tree, "add", "--", "file");

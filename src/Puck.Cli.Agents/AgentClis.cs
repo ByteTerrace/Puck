@@ -139,7 +139,7 @@ public abstract partial class AgentCli {
 
             return [
                 "app-server", "--listen", "stdio://",
-                .. (directory is null ? [] : (string[])["--config", $"permissions.puck.filesystem={{ {JsonValue.Create(value: directory).ToJsonString()} = \"write\" }}"]),
+                .. ((directory is null) ? [] : (string[])["--config", $"permissions.puck.filesystem={{ {JsonValue.Create(value: directory).ToJsonString()} = \"write\" }}"]),
                 .. launch.Extra,
             ];
         }
