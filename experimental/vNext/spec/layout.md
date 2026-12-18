@@ -161,6 +161,7 @@ A migration (`spec/plan.md` §6) is derived from the old and new descriptors, bl
 | unchanged, moved or reordered field | byte copy |
 | added field | its default (already in the new arena's default image); each stream in it is seeded (`seed`, `spec/plan.md` §6) |
 | removed field | list its path once in the composer's `Derive.Result.Dropped` (the wire report carries the outcome only). Its key and all previous keys must be in `retired` (`LAY07`) |
+| seat, port or `prev` copy gone from the world block (§6) | dropped and listed: the block is the composer's, so no source retires the key, and a later plan may have the seat again |
 | renamed field | copy, matched through `was` |
 | `i8 → i16 → i32 → i64`, `u8 → … → u64`, `u8/u16/u32 → wider signed`, `fixed32 → fixed` | exact widening (sign- or zero-extension) |
 | `vecN<T> → vecN<U>`, `[T; N] → [U; M ≥ N]` with `T → U` derivable | element by element; new elements default |

@@ -238,7 +238,9 @@ public static class Derive {
             }
             var od = layouts(ob.Layout);
             var ctx = new Ctx(ops, nb.Key, nb.Migrate != Block.None, nd.Rule);
-            ctx.Struct(od.Root, (int)ob.Offset, nd.Root, (int)nb.Offset, "", dropped);
+            // The world block's fields are the composer's, one per seat, port and prev copy: one that is gone is dropped.
+            var mine = bi == 0 ? nd.Root with { Retired = od.Root.Fields.Select(f => f.Key).Except(nd.Root.Fields.Select(f => f.Key)).ToArray() } : nd.Root;
+            ctx.Struct(od.Root, (int)ob.Offset, mine, (int)nb.Offset, "", dropped);
             ctx.NullHandles(nd.Root, (int)nb.Offset, 1, 8);
             if (ctx.NeedsCall) {
                 ops.Add(new MigrationOp.Call((uint)bi, ob.Offset, ob.Size));
