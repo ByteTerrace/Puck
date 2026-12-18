@@ -193,9 +193,12 @@ public sealed class AgentRuns {
             if ((Store.RelayHold(id: id)?.Reason == AgentHoldReason.Stopped) && (Store.Relay(id: id) is { } plan)) {
                 Store.ReplaceHeldRelay(id: id, relay: plan with { RequestedUtc = m_clock.GetUtcNow(), AfterEnd = false });
             }
+            // Messages queued for the last turn that it never took (it stopped or failed) open this one.
+            string[] carried = [.. new AgentMail(store: Store, id: id, turn: last).Waiting().Select(selector: static entry => entry.Text), prompt];
+
             return await LaunchAsync(
                 cancellationToken: cancellationToken,
-                prompt: prompt,
+                prompt: string.Join(separator: "\n\n", values: carried),
                 run: run,
                 session: session,
                 timeoutMinutes: timeoutMinutes,
