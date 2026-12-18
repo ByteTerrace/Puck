@@ -134,6 +134,37 @@ public sealed class TurnBoundaryLawTests {
         Assert.DoesNotContain(actualString: input, expectedSubstring: "earlier guidance");
         Assert.DoesNotContain(actualString: input, expectedSubstring: "old rule");
     }
+    // A check-retry restating the goal sent Codex back to the start of its plan (l2-steer-codex re-ran the goal's 90-second
+    // wait instead of committing). A continued session already holds the goal, guidance and hand-off format.
+    [Fact]
+    public async Task A_continued_session_gets_the_message_and_only_corrections_it_has_not_seen() {
+        using var scratch = new ScratchStore();
+        var runs = Open(scratch: scratch);
+
+        StandInLauncher.Status(answer: await runs.StartAsync(request: new AgentStartRequest(Cli: "claude", Worktree: scratch.Worktree, Id: "one", Prompt: "original goal", Constraints: "first rule"), cancellationToken: Token));
+        StandInLauncher.End(store: scratch.Store, id: "one");
+        StandInLauncher.Status(answer: await runs.SendAsync(id: "one", prompt: "continue", cancellationToken: Token));
+        var continued = File.ReadAllText(path: scratch.Store.PromptOf(id: "one", turn: 2));
+
+        Assert.StartsWith(expectedStartString: "continue", actualString: continued);
+        Assert.DoesNotContain(actualString: continued, expectedSubstring: "original goal");
+        Assert.DoesNotContain(actualString: continued, expectedSubstring: "first rule");
+        Assert.DoesNotContain(actualString: continued, expectedSubstring: "Your environment");
+        Assert.DoesNotContain(actualString: continued, expectedSubstring: "Hand-off");
+        StandInLauncher.End(store: scratch.Store, id: "one");
+        StandInLauncher.Status(answer: await runs.SendAsync(id: "one", prompt: "again", goal: "corrected goal", cancellationToken: Token));
+        var corrected = File.ReadAllText(path: scratch.Store.PromptOf(id: "one", turn: 3));
+
+        Assert.Contains(actualString: corrected, expectedSubstring: "corrected goal");
+        Assert.DoesNotContain(actualString: corrected, expectedSubstring: "first rule");
+        StandInLauncher.End(store: scratch.Store, id: "one");
+        StandInLauncher.Status(answer: await runs.RelayAsync(id: "one", request: new AgentRelayRequest(Cli: "codex", Id: "two"), cancellationToken: Token));
+        var leg = File.ReadAllText(path: scratch.Store.PromptOf(id: "two", turn: 1));
+
+        Assert.Contains(actualString: leg, expectedSubstring: "corrected goal");
+        Assert.Contains(actualString: leg, expectedSubstring: "first rule");
+        Assert.Contains(actualString: leg, expectedSubstring: "Hand-off");
+    }
     [Fact]
     public async Task Evidence_covers_named_obligations_only_on_the_clean_revision_tested() {
         using var checkout = new GitScratchCheckout();
