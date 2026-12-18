@@ -20,11 +20,31 @@ public sealed class RunLogLawTests : IDisposable {
     }
 
     private static string Read(string path) {
-        using var reader = new StreamReader(stream: new FileStream(access: FileAccess.Read, mode: FileMode.Open, path: path, share: (FileShare.ReadWrite | FileShare.Delete)));
+        using var reader = new StreamReader(stream: new FileStream(access: FileAccess.Read, mode: FileMode.Open, path: path, share: FileShare.ReadWrite | FileShare.Delete));
 
         return reader.ReadToEnd();
     }
 
+    // A report and a reader take the newest log by its name, so the names sort as the runs began, two in one second too.
+    [Fact]
+    public void LogsSortAsTheirRunsBegan() {
+        var directory = Directory.CreateTempSubdirectory(prefix: "puck-run-log-order-").FullName;
+
+        try {
+            var names = new List<string>();
+
+            for (var run = 0; (run < 3); run++) {
+                using var log = RunLog.Open(directory: directory, name: "play");
+
+                names.Add(item: Path.GetFileName(path: log.Path!));
+                Thread.Sleep(millisecondsTimeout: 5);
+            }
+            Assert.Equal(expected: names, actual: names.Order(comparer: StringComparer.Ordinal));
+            Assert.Equal(expected: 3, actual: names.Distinct(comparer: StringComparer.Ordinal).Count());
+        } finally {
+            Directory.Delete(path: directory, recursive: true);
+        }
+    }
     [Fact]
     public void ALineIsOnDiskTheMomentItIsWritten() {
         using var log = RunLog.Open(directory: m_directory.PathOf(name: "logs"), name: "play");

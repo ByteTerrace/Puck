@@ -87,6 +87,8 @@ puck channel serve --tree .tmp/release/channel --lan
 
 **The official player channel.** Installers trust one root key, whose fingerprint is in [`official-release.json`](../src/Puck.Launcher/Release/official-release.json). `puck channel push` publishes to that channel only with that key, and only once a person has compared the fingerprint with the vault's (`puck channel key --host azure`) and recorded it under `confirmed`.
 
+**What making a release costs the machine.** The engine is compiled ahead of time as one composite image of the .NET framework and every Puck assembly, so a player's start leaves about 700 methods for the JIT where one image per assembly leaves 35,000. Making that image takes one crossgen2 process with about 10 GB of memory for about two minutes, for each platform. Make a release when the machine has that free.
+
 **Baked meshes.** CI has no GPU. Run `puck channel caches produce` on a machine that has one before a release whose bakes changed; without it a player's machine bakes them on its first start.
 
 **When saves change.** Raise `--state-generation` when an older release cannot read what this one writes. [What happens to the saves](reference/install-record.md#the-persons-saves) explains what that protects.

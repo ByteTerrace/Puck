@@ -32,7 +32,7 @@ public static class ChannelCommand {
         var to = new Option<string?>(name: "--to") { Description = "Mirror the channel into this directory instead of a provider's host, signed by --signing-key." };
         var key = new Option<string?>(name: "--signing-key") { Description = "With --to: the PKCS#8 root key file, created on first use." };
         var validity = CliOptions.Count(defaultValue: ((int)ReleaseSigner.DefaultValidity.TotalDays), description: "Days the signature verifies; at most the consumers' replay horizon.", maximum: ((int)ReleaseSigner.DefaultValidity.TotalDays), minimum: 1, name: "--validity-days");
-        var command = new Command(name: "push", description: "Sign a channel publish tree's release in place with a channel host's root key and write the tree through the host.") {
+        var command = new Command(description: "Sign a channel publish tree's release in place with a channel host's root key and write the tree through the host.", name: "push") {
             tree, channel, sequence, host, to, key, validity,
         };
 
@@ -63,6 +63,7 @@ public static class ChannelCommand {
         });
         return command;
     }
+
     /// <summary>Signs and pushes a channel's release.</summary>
     /// <param name="tree">The release-source tree's root.</param>
     /// <param name="channel">The channel's name.</param>
@@ -78,12 +79,13 @@ public static class ChannelCommand {
 
         try {
             manifest = (JsonSerializer.Deserialize<ReleaseManifest>(options: DocumentJsonOptions.Shared, utf8Json: File.ReadAllBytes(path: manifestPath)) ?? throw new JsonException(message: "the manifest is empty"));
-        } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException) {
+        } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException or JsonException)) {
             return CliExit.Refuse(verb: Verb, what: CliPaths.ToDisplay(fullPath: manifestPath), why: $"is not a release manifest: {exception.Message}");
         }
 
         // Both are judged before any key is loaded: a release that is not whole, and the official channel while nobody has
         // confirmed its key.
+        if (manifest.Channel != channel) { return CliExit.Refuse(verb: Verb, what: $"--channel {channel}", why: $"does not match the manifest's channel '{manifest.Channel}'."); }
         if (PlayerRelease.Refuse(manifest: manifest, tree: tree) is { } unfit) { return CliExit.Refuse(verb: Verb, what: $"{manifest.App} {channel} {manifest.Version}", why: $"is not one release: {unfit}."); }
         if (OfficialRelease.Current.RefuseToPublish(channel: channel, rootKey: OfficialRelease.Current.TrustAnchor.Domain) is { } unconfirmed) { return CliExit.Refuse(verb: Verb, what: $"--channel {channel}", why: $"{unconfirmed}."); }
 
@@ -126,10 +128,10 @@ public static class ChannelCommand {
             if (channel == OfficialRelease.Current.Channel) {
                 var downloads = new ChannelDownloads(Address: OfficialRelease.Current.Source, Anchor: signed.TrustAnchor, Manifest: signed.Manifest);
 
-                foreach (var name in (string[])[ChannelDownloads.Page, ChannelDownloads.Shell, ChannelDownloads.PowerShell]) {
+                foreach (var name in ((string[])[ChannelDownloads.Page, ChannelDownloads.Shell, ChannelDownloads.PowerShell])) {
                     if (downloads.Write(name: name) is { } download) { Puck.Confinement.AtomicFile.WriteAllText(contents: download.Text, path: Path.Combine(path1: channelDirectory, path2: name)); }
                 }
-                foreach (var name in (string[])[ChannelDownloads.Windows, ChannelDownloads.Linux]) {
+                foreach (var name in ((string[])[ChannelDownloads.Windows, ChannelDownloads.Linux])) {
                     if (downloads.Installer(rid: ChannelDownloads.RuntimeOf(name: name)!) is { } installer) {
                         _ = Puck.Confinement.AtomicFile.CopyIfChanged(destination: Path.Combine(path1: channelDirectory, path2: name), source: Puck.Assets.ContentAddressedStore.ObjectPath(pin: Puck.Assets.ContentPin.Parse(text: installer.Hash), root: tree));
                     }
@@ -137,14 +139,14 @@ public static class ChannelCommand {
             }
             var documents = Directory.EnumerateFiles(path: channelDirectory, searchOption: SearchOption.AllDirectories, searchPattern: "*")
                 .Select(selector: path => Puck.Abstractions.PuckPaths.Relative(path: path, relativeTo: tree))
-                .Where(predicate: path => !path.EndsWith(value: $"/{ChannelSubscription.ManifestFileName}", comparisonType: StringComparison.Ordinal))
+                .Where(predicate: path => !path.EndsWith(comparisonType: StringComparison.Ordinal, value: $"/{ChannelSubscription.ManifestFileName}"))
                 .Order(comparer: StringComparer.Ordinal)
                 .Append(element: $"{channel}/{ChannelSubscription.ManifestFileName}")
                 .ToArray();
 
             Console.Out.WriteLine(value: $"{Verb}: signed {manifest.App} {channel} {manifest.Version} (sequence {sequence}, root key {signed.TrustAnchor.Domain}); writing {objects.Distinct(comparer: StringComparer.Ordinal).Count()} object(s) the host lacks and {documents.Length} document(s) to {host.Describe}.");
             await host.UploadAsync(cancellationToken: cancellationToken, documents: documents, objects: [.. objects.Distinct(comparer: StringComparer.Ordinal).Order(comparer: StringComparer.Ordinal)], tree: tree).ConfigureAwait(continueOnCapturedContext: false);
-        } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException or InvalidDataException or System.Security.Cryptography.CryptographicException) {
+        } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException or InvalidOperationException or InvalidDataException or System.Security.Cryptography.CryptographicException)) {
             Console.Error.WriteLine(value: $"{Verb}: {exception.Message}");
             return 1;
         }

@@ -15,14 +15,12 @@ namespace Puck.Cli.Agents;
 /// <param name="Effort">The reasoning effort to ask for, or <see langword="null"/> for the CLI's configured default.</param>
 /// <param name="Extra">Further arguments passed to the CLI as given, after the ones this launch spells.</param>
 public sealed record AgentTurnLaunch(string Worktree, string? Session, string? Model, string? Effort, IReadOnlyList<string> Extra);
-
 /// <summary>One model a CLI reports it can run.</summary>
 /// <param name="Slug">The name the CLI's model option takes.</param>
 /// <param name="Name">The CLI's display name, or <see langword="null"/> when it reports none.</param>
 /// <param name="Efforts">The reasoning efforts the model takes, as the CLI spells them; empty when the CLI does not say.</param>
 /// <param name="DefaultEffort">The effort the model runs at when none is asked for, or <see langword="null"/>.</param>
 public sealed record AgentModel(string Slug, string? Name, IReadOnlyList<string> Efforts, string? DefaultEffort);
-
 /// <summary>The tokens a run used, by the CLI's own count, in the classes a provider prices apart. A class the CLI's stream
 /// does not report is <see langword="null"/>, never a guessed 0, and so is every class of a run that reported no usage.</summary>
 /// <param name="FreshInput">The input tokens neither read from nor written to the prompt cache.</param>
@@ -44,7 +42,6 @@ public readonly record struct AgentTokens(long? FreshInput, long? CacheWrites, l
 
     private static long? Add(long? left, long? right) => ((left is { } known) ? (known + (right ?? 0)) : right);
 }
-
 /// <summary>What one turn's event stream says so far: a fold of its events, which a later event extends.</summary>
 /// <param name="Session">The CLI's session id, once the stream has named it.</param>
 /// <param name="Finished">Whether the stream holds the CLI's own end-of-turn event.</param>
@@ -70,7 +67,6 @@ public sealed record AgentTurnReading(bool Finished, bool Succeeded, int Events,
     [JsonIgnore]
     public string? Refusal => (Succeeded ? null : (Exhausted ?? AgentCli.ExhaustionIn(text: Error)));
 }
-
 /// <summary>Reads and writes an <see cref="AgentCli"/> as its <see cref="AgentCli.Name"/>, refusing a name no CLI answers to.</summary>
 public sealed class AgentCliJsonConverter : JsonConverter<AgentCli> {
     /// <inheritdoc/>
@@ -80,14 +76,13 @@ public sealed class AgentCliJsonConverter : JsonConverter<AgentCli> {
         }
         var name = reader.GetString();
 
-        return ((name is not null) && (AgentCli.Named(name: name) is { } cli))
+        return (((name is not null) && (AgentCli.Named(name: name) is { } cli))
             ? cli
-            : throw new JsonException(message: $"names no CLI: {name}.");
+            : throw new JsonException(message: $"names no CLI: {name}."));
     }
     /// <inheritdoc/>
     public override void Write(Utf8JsonWriter writer, AgentCli value, JsonSerializerOptions options) => writer.WriteStringValue(value: value.Name);
 }
-
 /// <summary>
 /// One coding-agent CLI <c>puck agents</c> drives: how a turn is launched and continued without a terminal, how the
 /// prompt reaches it (always on standard input, so a long brief meets no command-line limit), how its machine-readable
@@ -116,11 +111,12 @@ public abstract partial class AgentCli {
     public abstract IReadOnlyList<string> Aliases { get; }
     /// <summary>Gets what an agent running in this CLI needs to know about its environment to take over work, as the
     /// baton of a relay tells it; <see langword="null"/> when nothing.</summary>
-    public virtual string? BatonHint => null;
+    public abstract string BatonHint { get; }
     /// <summary>Gets the arguments that report whether the CLI is signed in.</summary>
     public abstract IReadOnlyList<string> SignInArguments { get; }
     /// <summary>Gets the arguments that list the CLI's models, or <see langword="null"/> when it has no such report.</summary>
     public virtual IReadOnlyList<string>? ModelArguments => null;
+
     /// <summary>Gets whether each turn's usage is the session's running total (so the latest turn's is the run's) rather
     /// than the turn's own.</summary>
     protected abstract bool UsageIsCumulative { get; }
@@ -135,10 +131,10 @@ public abstract partial class AgentCli {
     /// <param name="launch">The turn.</param>
     /// <returns>The arguments, the CLI's executable not included.</returns>
     public abstract IReadOnlyList<string> TurnArguments(AgentTurnLaunch launch);
-    /// <summary>What the turn's standard input carries for <paramref name="prompt"/>; the input is closed after it.</summary>
+    /// <summary>What the turn's standard input carries for <paramref name="prompt"/>.</summary>
     /// <param name="prompt">The prompt.</param>
     /// <returns>The input.</returns>
-    public virtual string TurnInput(string prompt) => prompt;
+    public abstract string TurnInput(string prompt);
     /// <summary>Whether a sign-in report says the CLI is signed in.</summary>
     /// <param name="result">The report's process result.</param>
     /// <returns>Whether it is signed in.</returns>
@@ -155,7 +151,6 @@ public abstract partial class AgentCli {
     /// <returns>The model, or <see langword="null"/> when none is of the family, and the effort to pass with it.</returns>
     public virtual (string? Model, string? Effort) ResolveFamily(string family, string? effort, IReadOnlyList<AgentModel> catalog) =>
         (Newest(catalog: catalog, family: family, keep: null)?.Slug, effort);
-
     /// <summary>Reads a turn's event stream from its start, one JSON event a line.</summary>
     /// <param name="lines">The stream's lines.</param>
     /// <returns>What the stream says.</returns>
@@ -173,7 +168,7 @@ public abstract partial class AgentCli {
     /// <param name="line">The line, without its end.</param>
     /// <returns>The reading with the line.</returns>
     public AgentTurnReading Fold(AgentTurnReading reading, ReadOnlySpan<byte> line) {
-        if (line.IsEmpty || (line[0] != (byte)'{')) { return reading; }
+        if (line.IsEmpty || (line[0] != ((byte)'{'))) { return reading; }
         try {
             var reader = new Utf8JsonReader(jsonData: line);
 
@@ -186,6 +181,7 @@ public abstract partial class AgentCli {
             return reading;
         }
     }
+
     /// <summary>Extends a run's token count by one turn's usage report: a turn's own report adds to the count, a session's
     /// running total replaces it, and a turn without one leaves it.</summary>
     /// <param name="previous">The count through the turn before.</param>
@@ -208,14 +204,15 @@ public abstract partial class AgentCli {
     /// <see langword="null"/>); the first listed wins a tie.</summary>
     protected static AgentModel? Newest(IReadOnlyList<AgentModel> catalog, string family, Func<string[], bool>? keep) => catalog
         .Select(selector: static (model, index) => (Model: model, Index: index, Words: model.Slug.Split(separator: '-')))
-        .Where(predicate: entry => family.Split(separator: '-').All(predicate: word => entry.Words.Contains(
+        .Where(predicate: entry => (family.Split(separator: '-').All(predicate: word => entry.Words.Contains(
             value: word,
             comparer: StringComparer.OrdinalIgnoreCase
-        )) && ((keep is null) || keep(arg: entry.Words)))
+        )) && ((keep is null) || keep(arg: entry.Words))))
         .OrderByDescending(keySelector: static entry => Version(words: entry.Words))
         .ThenBy(keySelector: static entry => entry.Index)
         .Select(selector: static entry => entry.Model)
         .FirstOrDefault();
+
     // The version a slug carries in its numeric words, such as 6.3 in gpt-6.3-astra or 4 in gemini-4-neon-xhigh.
     private static Version Version(string[] words) {
         foreach (var word in words) {
@@ -228,13 +225,15 @@ public abstract partial class AgentCli {
     /// what a CLI reports as a failure or an error, never to what the agent says, which may well discuss rate limits.</summary>
     /// <param name="text">The failure's text.</param>
     /// <returns>The refusal, or <see langword="null"/>.</returns>
-    public static string? ExhaustionIn(string? text) => (((text is not null) && Refusal().IsMatch(input: text)) ? Clip(text: text, length: 240) : null);
+    public static string? ExhaustionIn(string? text) => (((text is not null) && Refusal().IsMatch(input: text)) ? Clip(length: 240, text: text) : null);
+
     // The words a provider uses when it refuses a turn for its account rather than for anything the agent did.
     [GeneratedRegex(
-        options: (RegexOptions.IgnoreCase | RegexOptions.CultureInvariant),
+        options: RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
         pattern: @"usage[ _-]limit|rate[ _-]?limit|(?<!disk )quota|resource[ _]exhausted|\b429\b|at capacity|no capacity|credit balance|insufficient credits|out of credits"
     )]
     private static partial Regex Refusal();
+
     /// <summary>Clips <paramref name="text"/> to one line of at most <paramref name="length"/> characters.</summary>
     /// <param name="text">The text.</param>
     /// <param name="length">The most characters, the ellipsis included.</param>
@@ -245,31 +244,32 @@ public abstract partial class AgentCli {
 
         return ((line.Length <= length) ? line : (line[..(length - 1)] + "…"));
     }
+
     /// <summary>Reads a member of an object, or an undefined element when <paramref name="node"/> is no object or lacks it.</summary>
     protected static JsonElement Member(JsonElement node, string member) =>
         (((node.ValueKind == JsonValueKind.Object) && node.TryGetProperty(propertyName: member, value: out var value)) ? value : default);
     /// <summary>Reads a string member, or <see langword="null"/> when it is absent or not a string.</summary>
     protected static string? Text(JsonElement node, string member) =>
-        ((Member(node: node, member: member) is { ValueKind: JsonValueKind.String } value) ? value.GetString() : null);
+        ((Member(member: member, node: node) is { ValueKind: JsonValueKind.String } value) ? value.GetString() : null);
     /// <summary>Reads an id member, or <see langword="null"/> when it is absent, not a string or empty: a CLI that fails
     /// before it opens a session reports the session's id as an empty string, which names nothing to continue.</summary>
     protected static string? Id(JsonElement node, string member) =>
-        ((Text(node: node, member: member) is { } id) && !string.IsNullOrWhiteSpace(value: id)) ? id : null;
+        (((Text(member: member, node: node) is { } id) && !string.IsNullOrWhiteSpace(value: id)) ? id : null);
     /// <summary>Reads a token count member, or <see langword="null"/> when it is absent or not a whole number.</summary>
     protected static long? Count(JsonElement node, string member) =>
         (((Member(member: member, node: node) is { ValueKind: JsonValueKind.Number } count) && count.TryGetInt64(value: out var tokens)) ? tokens : null);
     /// <summary>Reads a Boolean member, or <see langword="null"/> when it is absent or not a Boolean.</summary>
-    protected static bool? Flag(JsonElement node, string member) => Member(node: node, member: member).ValueKind switch {
+    protected static bool? Flag(JsonElement node, string member) => Member(member: member, node: node).ValueKind switch {
         JsonValueKind.True => true,
         JsonValueKind.False => false,
         _ => null,
     };
     /// <summary>A member's JSON as written, clipped to one line, or <see langword="null"/> when it is absent.</summary>
     protected static string? Json(JsonElement node, string member, int length) =>
-        ((Member(node: node, member: member) is { ValueKind: not JsonValueKind.Undefined } value) ? Clip(length: length, text: value.GetRawText()) : null);
+        ((Member(member: member, node: node) is { ValueKind: not JsonValueKind.Undefined } value) ? Clip(length: length, text: value.GetRawText()) : null);
     /// <summary>A usage report kept beyond the event it came in, or <see langword="null"/> when the event has none.</summary>
     protected static JsonElement? Usage(JsonElement node) =>
-        ((Member(node: node, member: "usage") is { ValueKind: JsonValueKind.Object } usage) ? usage.Clone() : null);
+        ((Member(member: "usage", node: node) is { ValueKind: JsonValueKind.Object } usage) ? usage.Clone() : null);
     /// <summary>The arguments asking for a model and an effort the way most CLIs spell them.</summary>
     protected static IEnumerable<string> ModelAndEffort(AgentTurnLaunch launch, string modelOption = "--model", string effortOption = "--effort") {
         if (launch.Model is { Length: > 0 } model) { yield return modelOption; yield return model; }
