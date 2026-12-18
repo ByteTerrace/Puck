@@ -240,8 +240,10 @@ public sealed class DeviceLossRecoveryLawTests {
     public async Task TheOffscreenHostRecoversThroughItsRegisteredRebuildAndProducesAgain() {
         var log = new List<string>();
         var root = new LosingRoot(log: log);
+        var time = new ManualTime();
         var rebuild = new ScriptedRebuild(
             absentRebuilds: 0,
+            time: time,
             log: log
         );
         var builder = Host.CreateApplicationBuilder(settings: new HostApplicationBuilderSettings {
@@ -249,6 +251,7 @@ public sealed class DeviceLossRecoveryLawTests {
         });
 
         builder.Logging.ClearProviders();
+        builder.Services.AddSingleton<TimeProvider>(time);
         builder.Services.AddSingleton(implementationInstance: new LauncherOptions {
             ExitAfter = TimeSpan.FromMilliseconds(value: 300),
         });
@@ -291,8 +294,10 @@ public sealed class DeviceLossRecoveryLawTests {
         var log = new List<string>();
         var root = new ArmedRoot(log: log);
         var request = root.Arm();
+        var time = new ManualTime();
         var rebuild = new ScriptedRebuild(
             absentRebuilds: 0,
+            time: time,
             log: log
         );
         var faults = new GpuCreationFaults();
@@ -301,6 +306,7 @@ public sealed class DeviceLossRecoveryLawTests {
         });
 
         faults.ArmLoss(nth: 2);
+        builder.Services.AddSingleton<TimeProvider>(time);
         builder.Logging.ClearProviders();
         builder.Services.AddSingleton(implementationInstance: new LauncherOptions {
             ExitAfter = TimeSpan.FromMilliseconds(value: 300),
@@ -403,7 +409,7 @@ public sealed class DeviceLossRecoveryLawTests {
         public override long GetTimestamp() => m_now;
         public void Sleep(TimeSpan duration) => m_now += duration.Ticks;
     }
-    private sealed class ScriptedRebuild(int absentRebuilds, List<string> log) : IDeviceRebuild {
+    private sealed class ScriptedRebuild(int absentRebuilds, List<string> log, ManualTime? time = null) : IDeviceRebuild {
         private int m_absent = absentRebuilds;
 
         public int Calls { get; private set; }
@@ -411,6 +417,8 @@ public sealed class DeviceLossRecoveryLawTests {
         public void Rebuild() {
             Calls++;
             log.Add(item: "rebuild");
+            // The pump can lose a whole second to rebuilding before it gets to the next frame.
+            time?.Sleep(TimeSpan.FromSeconds(1));
 
             if (m_absent > 0) {
                 m_absent--;

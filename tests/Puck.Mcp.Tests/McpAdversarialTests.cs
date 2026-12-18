@@ -270,6 +270,17 @@ public sealed class McpAdversarialTests {
     // replayed, and never ends the adapter. A stalled call is closed by whichever deadline reaches it, the adapter's or
     // the World's, or by the client cancelling it; the next call attaches anew. With no World to attach, calls are
     // refused before anything is dispatched while discovery still answers.
+    [Fact]
+    public async Task AReplyAlreadyInFlightAtCancellationCannotAnswerTheNextCall() {
+        if (!OperatingSystem.IsWindows()) { Assert.Skip(reason: "Windows capability ACLs are required."); return; }
+        await using var adapter = new InProcessAdapter(createSession: () => new ScriptedSession(entered: null));
+
+        adapter.Send(InProcessAdapter.Request(id: 3, parameters: """{"name":"puck_exec","arguments":{"command":"alive"}}"""));
+        await adapter.WhenReplyBufferedAsync();
+        adapter.Cancel(id: 3);
+        Assert.Equal("completed", Status(await adapter.ExecAsync(id: 11, command: "alive")));
+    }
+
     [InlineData("adapter-deadline")]
     [InlineData("host-deadline")]
     [InlineData("client-cancel")]
@@ -360,11 +371,7 @@ public sealed class McpAdversarialTests {
             if (closure == "client-cancel") {
                 // A cancelled request is answered by nothing, and ends only its own wait: its operation still runs,
                 // listed with its id, until that id's cancel closes its attachment with an unknown outcome.
-                adapter.Send(line: InProcessAdapter.Request(
-                    id: null,
-                    method: "notifications/cancelled",
-                    parameters: """{"requestId":3}"""
-                ));
+                adapter.Cancel(id: 3);
                 using var listing = await adapter.RequestAsync(id: 10, parameters: """{"name":"puck_worlds","arguments":{}}""");
                 var running = Assert.Single(collection: listing.RootElement.GetProperty(propertyName: "result").GetProperty(propertyName: "structuredContent").GetProperty(propertyName: "operations").EnumerateArray(),
                     predicate: static operation => (operation.GetProperty(propertyName: "status").GetString() == "pending"));
@@ -835,6 +842,8 @@ public sealed class McpAdversarialTests {
             return reply.RootElement.GetProperty(propertyName: "result").GetProperty(propertyName: "structuredContent").Clone();
         }
         internal void Send(string line) => Input.Send(line: line);
+        internal void Cancel(int id) => Send(Request(id: null, method: "notifications/cancelled", parameters: $$"""{"requestId":{{id}}}"""));
+        internal Task WhenReplyBufferedAsync() => m_output.WhenBufferedAsync().WaitAsync(HangGuard, Token);
         // Sends an exec the session holds until cancelled, due after the stall deadline, and waits until the session
         // has it. Its reply, if any, is read by the caller.
         internal async Task StallAsync(int id, TaskCompletionSource entered) {
@@ -958,6 +967,7 @@ public sealed class McpAdversarialTests {
         private readonly List<byte> m_partial = [];
 
         internal async Task<string> NextLineAsync(CancellationToken cancellationToken) => await m_lines.Reader.ReadAsync(cancellationToken: cancellationToken);
+        internal async Task WhenBufferedAsync() => Assert.True(await m_lines.Reader.WaitToReadAsync(Token));
 
         public override void Write(byte[] buffer, int offset, int count) {
             base.Write(

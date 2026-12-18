@@ -2,6 +2,7 @@ using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Puck.Abstractions.Gpu;
+using Puck.Hosting.Jobs;
 using Puck.SdfVm;
 using Puck.Shaders;
 using Puck.Testing;
@@ -35,6 +36,16 @@ public sealed class SdfMeshIrradianceTraceDeviceLawTests(ITestOutputHelper outpu
     }
 
     private void Verify(GpuDeviceServices gpu, string extension) {
+        // Device laws run serially. Model no spare room in the host without consuming the machine's RAM.
+        MemoryAccount.Shared.SetHostBar(bytes: 0, includeAuthoring: true);
+        try {
+            VerifyTrace(gpu, extension);
+        } finally {
+            MemoryAccount.Shared.SetHostBar(bytes: null);
+        }
+    }
+
+    private void VerifyTrace(GpuDeviceServices gpu, string extension) {
         var mesh = Box();
         SdfMeshDraw[] draws = [
             new(identity: new object(), material: 2, mesh: mesh, objectToWorld: Matrix4x4.Identity),

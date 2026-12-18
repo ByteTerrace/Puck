@@ -37,7 +37,9 @@ public sealed class MutationMemoryLawTests {
     // The measure, the same suite under the limit it gives, and an edit that runs away under that same limit.
     [Fact]
     public async Task ASuiteThatHoldsMuchPassesUnderItsOwnLimitAndARunawayStillEndsAlone() {
-        var measured = await RunChildAsync(memoryLimitBytes: null, method: nameof(LargeHealthyChild));
+        // A control inherits the caller's heap budget before the runner has a measurement to size it by.
+        var measured = await RunChildAsync(memoryLimitBytes: null, method: nameof(LargeHealthyChild),
+            inherited: MutateCommand.HostEnvironment(active: null, hits: null, memoryLimitBytes: LimitBytes));
 
         Assert.Single(collection: measured.Executed);
         Assert.NotNull(@object: measured.PeakCommitMb);
