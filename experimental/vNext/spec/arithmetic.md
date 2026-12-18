@@ -143,5 +143,5 @@ line grammar). They cover: ties in both directions and both signs for `mul` and 
 `mul` and `div` at both ends; division by `±1 ulp` and of the extremes; `fixed32` saturation; every conversion,
 `snorm16`'s Vulkan rule at its extremes and midpoints; literals (`0.004`, `0.9`, `0.006` and ties); integer plain, wrap and sat forms at every
 width's edges, truncating `div` and `rem` of negative operands, shifts; the PCG32 reference sequence and the seed rule;
-and one refusal file per code. A second law (`fixed/rational-agrees`) checks the evaluator against an independent
+and every refusal code (`refuse.txt`). A second law (`fixed/rational-agrees`) checks the evaluator against an independent
 exact-rational implementation over 200,000 seeded random operand pairs.

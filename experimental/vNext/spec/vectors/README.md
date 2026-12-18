@@ -33,6 +33,7 @@ at the top of the file.
 | `abi/` | table | `abi.md` | `abi/locate`, `abi/signatures`, `abi/host` |
 | `layout/` | bytes | `layout.md` §4 | `layout/<case>` |
 | `restore/` | bytes | `layout.md` §8 | `restore/<case>` |
+| `present/` | bytes | `layout.md` §10 | `present/<case>` |
 | `state/` | bytes | `layout.md` §9, `plan.md` §3 | `state/<case>` |
 | `image/` | bytes | `image.md` | `image/<case>`, and `image/run-*`, which map the fixture images and call them |
 | `plan/` | bytes | `plan.md` | `plan/<case>`, `plan/edits`, `plan/migrate-runs`, `plan/shrink-refuses` |

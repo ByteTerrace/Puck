@@ -187,6 +187,7 @@ ASCII, LF line endings, exactly these lines in this order, decimals without lead
 
 `spec/vectors/input/`: the slice's first ticks (the empty input; a full-right stick; a stick with buttons), a tick with
 a switch, a tick with every record kind against a plan with ports, and refusals for `INP01`–`INP10`.
-`spec/vectors/chain/`: genesis and the first ticks of a 10-tick trace with its state hashes, the trace across the
-constant edit's switch, and the attack on C 1's case (one trace, two plans: the chains differ). `spec/vectors/lease/`,
+`spec/vectors/chain/slice-trace.txt`: the slice's golden trace, genesis then 600 ticks with each `TickInput`, chain and
+state hash, across the constant edit's switch at tick 301 (law `chain/slice-trace`); law `chain/plan-in-chain` shows the
+attack on C 1's case (one input under two plans chains differently). `spec/vectors/lease/`,
 `checkpoint/`, `prepare/` and `report/` give the signing input of each, Ed25519 left to P3's laws.

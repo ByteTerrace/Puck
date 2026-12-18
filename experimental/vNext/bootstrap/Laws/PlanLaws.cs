@@ -21,6 +21,13 @@ public static class PlanLaws {
         Assert.True(authored.Program[^1] is MigrationOp.Call, "with an authored migrate, the program ends with its call");
     }
 
+    [Law("plan/migration-from")]
+    public static void MigrationFrom() {
+        Assert.True(Plans.Constant.MigrationFrom(Plans.Slice.ArenaDigest) is null, "an equal arena digest carries by identity");
+        Assert.Equal(3, Plans.Spin.MigrationFrom(Plans.Slice.ArenaDigest)!.Count, "the field edit runs its derived program");
+        Assert.Refuses("PLN10", () => Plans.Spin.MigrationFrom(Plans.Ports.ArenaDigest), "a switch from an arena compose was not given");
+    }
+
     [Law("plan/migrate-runs")]
     public static void MigrateRuns() {
         var old = Arena.Genesis(Plans.Slice, Slice.Layout, Slice.World);

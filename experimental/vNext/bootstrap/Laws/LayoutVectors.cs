@@ -20,7 +20,14 @@ public static partial class VectorFiles {
             Restore.Check(LayoutDescriptor.Decode(layoutVector.Bytes), bytes);
             return [V("restored", "ok")];
         });
+        Reader("present", (b, e) => {
+            var size = int.Parse(e["in.present-size"]);
+            var slot = PresentSlot.Decode(b, size);
+            Assert.Bytes(b, slot.Encode(), "present slot re-encoded");
+            return [V("publication", slot.Publication), V("tick", slot.Tick), V("flags", slot.Flags)];
+        });
         Source(LayoutVectors);
+        Source(PresentVectors);
         Source(RestoreVectors);
     }
 
@@ -110,6 +117,21 @@ public static partial class VectorFiles {
         yield return Bad("rich-occupancy", Set(rich, b => b[people] = 0b1001), "rich", "occupancy bit 3 is set in a pool of 3", $"byte {people} is 0x09");
         yield return Bad("rich-stream", Set(rich, b => PutU64(b, rng + 8, 2)), "rich", "the stream's inc is even", $"the u64 at {rng + 8} is 2");
         yield return Bad("rich-padding", Set(rich, b => b[alive + 1] = 7), "rich", "a padding byte after alive is not zero", $"byte {alive + 1} is 7");
+    }
+
+    static IEnumerable<Vector> PresentVectors() {
+        const string D = "present";
+        var pos = new byte[16];
+        PutU64(pos, 0, 262);
+        var before = new byte[16];
+        var slot = new PresentSlot(7, 2, Plans.Slice.PresentSchema, 0, PresentSlot.PreviousValid, before, pos);
+        var inputs = new[] { ("in.present-size", "16") };
+        yield return new Vector(D, "slice", slot.Encode(), "a slot of the slice's 16-byte present block (shape.pos): publication 7, tick 2, the slice's present schema, previous half valid; latest would be (7 << 2) | slot", "accept") {
+            Inputs = inputs, Values = [V("publication", 7), V("tick", 2), V("flags", 1)] };
+        var switched = slot with { Flags = 0, Previous = pos };
+        yield return new Vector(D, "after-switch", switched.Encode(), "the first slot after a switch that changed the schema: flags 0, so the frame draws the current half alone", "accept") {
+            Inputs = inputs, Values = [V("publication", 7), V("tick", 2), V("flags", 0)] };
+        yield return new Vector(D, "refuse-flags", Set(slot.Encode(), b => b[52] = 3), "flags with bit 1 set", "refuse LAY10") { Inputs = inputs, Defect = "byte 52 is 3" };
     }
 
     static byte[] Set(byte[] good, Action<byte[]> change) {

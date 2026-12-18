@@ -55,7 +55,7 @@ public sealed record Pkm(
         r.Position = 8;
         Header(r.U32("header size"), HeaderSize, "header size");
         Header(r.U32("flags"), 0, "flags");
-        Header(r.U32("target"), 1, "target");
+        Header(r.U32("isa"), 1, "isa");
         Header(r.U32("page"), Page, "page");
         var iface = r.D("interface hash");
         var key = r.D("build_key");

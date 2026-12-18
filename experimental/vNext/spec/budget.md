@@ -122,5 +122,5 @@ of private bytes on the 4070 through device creation and one pipeline: that is t
 
 ## Vectors
 
-`spec/vectors/budget/need.txt`: the CPU need and max `TickInput` size of the slice's plans (first, after an edit), of a
-plan with ports, and refusal cases (`BUD01`). The budget section's bytes are in every plan vector.
+Law `budget/need`: the CPU need and the largest `TickInput` of the slice's plans (first, and after an edit), and
+`BUD01`. The budget section's bytes are in every plan vector (`spec/vectors/plan/`), its needs among their values.

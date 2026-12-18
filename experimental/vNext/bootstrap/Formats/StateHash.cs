@@ -133,3 +133,32 @@ public static class Restore {
         }
     }
 }
+
+/// <summary>A present slot (spec/layout.md §10): the 64-byte header, then the previous and current halves.</summary>
+public sealed record PresentSlot(ulong Publication, ulong Tick, Digest Schema, uint Pins, uint Flags, byte[] Previous, byte[] Current) {
+    public const uint PreviousValid = 1;
+    public static int Size(int presentSize) => 64 + (presentSize + 7) / 8 * 8 + presentSize;
+
+    public byte[] Encode() {
+        if (Previous.Length != Current.Length) {
+            throw new ArgumentException("both halves have the present block's size");
+        }
+        var w = new ByteWriter().U64(Publication).U64(Tick).D(Schema).U32(Pins).U32(Flags).U64(0).Bytes(Previous);
+        w.AlignTo(8);
+        return w.Bytes(Current).ToArray();
+    }
+
+    public static PresentSlot Decode(ReadOnlySpan<byte> bytes, int presentSize) {
+        Require.That(bytes.Length == Size(presentSize), "LAY10", $"restored bytes break the layout at offset 0: a present slot of a {presentSize}-byte block is {Size(presentSize)} bytes, not {bytes.Length}; the snapshot is corrupt or from another layout, so fetch it again by hash");
+        var r = new ByteReader(bytes, "LAY01", "present slot");
+        var slot = new PresentSlot(r.U64("publication"), r.U64("tick"), r.D("schema"), r.U32("pins"), r.U32("flags"), [], []);
+        Require.That(slot.Flags <= PreviousValid, "LAY10", $"restored bytes break the layout at offset 52: flags {slot.Flags} set bits other than 0; the snapshot is corrupt or from another layout, so fetch it again by hash");
+        r.Zeros(8, "the slot header's reserved word", "LAY10");
+        var previous = r.Bytes(presentSize, "previous half").ToArray();
+        r.AlignTo(8, "padding between the halves", "LAY10");
+        return slot with { Previous = previous, Current = r.Bytes(presentSize, "current half").ToArray() };
+    }
+
+    /// <summary>The shared word: (publication &lt;&lt; 2) | slot.</summary>
+    public static ulong Latest(ulong publication, int slot) => (publication << 2) | (uint)slot;
+}

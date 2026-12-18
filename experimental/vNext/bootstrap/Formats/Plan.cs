@@ -93,6 +93,19 @@ public sealed record Plan(
 
     public Digest PresentSchema => Formats.Hash.Tagged("puck.present.v1", PresentSection());
 
+    /// <summary>
+    /// The program a switch from a running plan with arena digest <paramref name="from"/> runs (spec/plan.md §6): null
+    /// for an identical arena (identity), else this plan's program from it, else PLN10.
+    /// </summary>
+    public Seq<MigrationOp>? MigrationFrom(Digest from) {
+        if (from == ArenaDigest) {
+            return null;
+        }
+        var m = Migrations.FirstOrDefault(x => x.From == from);
+        Require.That(m is not null, "PLN10", $"no migration from arena {from}; the predecessor was not given to compose, so recompose against the running plan");
+        return m!.Program;
+    }
+
     public Digest ArenaDigest {
         get {
             var w = new ByteWriter().U32(ArenaSize).U32(Blocks.Count);

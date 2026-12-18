@@ -234,4 +234,4 @@ interpolates across schemas.
 `Stick` seat type, a push block by the `gpu` rule (`vec2<f32>`, `f32`, `vec4<f32>`: 32 bytes), a block with a pool, a
 handle, a stream and a renamed field, and refusals for every code above. `spec/vectors/state/`: the slice's arena at
 genesis and after one tick with its state hash, an arena with two blocks, and a restore refusal for each §8 check.
-`spec/vectors/present/`: a slot's bytes.
+`spec/vectors/present/`: a slot of the slice's present block, the first slot after a schema change, and a refusal.
