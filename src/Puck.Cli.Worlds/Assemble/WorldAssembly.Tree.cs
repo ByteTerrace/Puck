@@ -1,4 +1,3 @@
-using System.Text;
 using Puck.Abstractions;
 using Puck.Assets.Documents;
 using Puck.Confinement;
@@ -320,6 +319,7 @@ public static partial class WorldAssembly {
         );
         var packages = new Dictionary<string, string>(comparer: PuckPaths.Comparer);
 
+        var catalog = CliWorldVocabulary.EnsureInstalled();
         foreach (var (compiledWorld, owner) in written.Where(predicate: static entry => entry.Key.EndsWith(
             comparisonType: StringComparison.OrdinalIgnoreCase,
             value: CompiledWorld.Extension
@@ -327,8 +327,9 @@ public static partial class WorldAssembly {
             comparer: StringComparer.Ordinal,
             keySelector: static entry => entry.Key
         ).ToArray()) {
-            if (!TryReadDrawn(
-                compiledWorld: compiledWorld,
+            if (!WorldDefinitionFileSource.TryBindRelease(
+                path: WorldDocumentName.DocumentFile(compiledWorld[..^CompiledWorld.Extension.Length]),
+                catalog: catalog,
                 definition: out var definition,
                 reason: out var reason
             )) {
@@ -435,48 +436,6 @@ public static partial class WorldAssembly {
         return 0;
     }
     // The drawn definition a compiled world carries in its DEFN chunk: the rows the World runs.
-    private static bool TryReadDrawn(string compiledWorld, [System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: true)] out WorldDefinition? definition, out string reason) {
-        definition = null;
-
-        byte[] bytes;
-
-        try {
-            bytes = File.ReadAllBytes(path: compiledWorld);
-        } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException)) {
-            reason = exception.Message;
-
-            return false;
-        }
-
-        if (!CompiledWorld.TryDecode(
-            container: out var container,
-            content: bytes,
-            header: out _,
-            reason: out reason
-        )) {
-            return false;
-        }
-
-        if (!container.TryFind(
-            chunk: out var chunk,
-            code: DefinitionChunk.Instance.Code
-        )) {
-            reason = "it holds no DEFN chunk.";
-
-            return false;
-        }
-
-        return WorldDefinitionFileSource.TryParseDocument(
-            definition: out definition,
-            json: Encoding.UTF8.GetString(bytes: chunk.Payload.Span),
-            reason: out reason,
-            sourceName: compiledWorld
-        );
-    }
-    // A hand-authored document ships under the output as it stands, with its compiled world beside it, when it carries
-    // its name among the tree's carriers (`carrierOf`, resolved before anything was written): a source emitting the
-    // name wins only beside the document of its own exact stem, and carries the document, which is skipped. A document
-    // file the run already wrote, given twice, is two claims to one name, refused in the words every door uses.
     private static int ShipDocument(string source, string relative, string destination, IReadOnlyDictionary<string, string> carrierOf, Dictionary<string, string> written) {
         var target = Path.GetFullPath(path: destination);
         var name = WorldDocumentName.OfDocumentFile(path: Puck.Abstractions.PuckPaths.Slashed(path: relative));

@@ -911,7 +911,7 @@ public static partial class WorldDefinitionValidator {
     // overload needs (BrowserErrorPaths, the ratchet test) without a second walk of the whole document. deferredSink
     // carries ValidateAdmission's platform-deferred notices (see TrustListEntry.ValidateShape/ValidateKeyMaterial) —
     // never populated when throwOnErrors is true, since none of those callers read it.
-    private static WorldRuleCompilation? ValidateCore(WorldDefinition definition, IWorldNeighbourResolver? neighbours, bool validateAdjacencyClaims, bool retainCompilation, bool throwOnErrors, ICollection<string>? errorSink, ICollection<string>? deferredSink, IMachineValidationCatalog? machines = null, bool proveCensusOutcomes = true, bool delivered = false, bool parallel = true) {
+    private static WorldRuleCompilation? ValidateCore(WorldDefinition definition, IWorldNeighbourResolver? neighbours, bool validateAdjacencyClaims, bool retainCompilation, bool throwOnErrors, ICollection<string>? errorSink, ICollection<string>? deferredSink, IMachineValidationCatalog? machines = null, bool proveCensusOutcomes = true, bool delivered = false, bool parallel = true, IReadOnlyList<int>?[]? plan = null) {
         ArgumentNullException.ThrowIfNull(definition);
 
         var run = new WorldValidationRun {
@@ -925,7 +925,7 @@ public static partial class WorldDefinitionValidator {
             ValidateAdjacencyClaims = validateAdjacencyClaims,
         };
 
-        RunPartitions(run: run, plan: null, parallel: parallel);
+        RunPartitions(run: run, plan: plan, parallel: parallel);
 
         if (throwOnErrors) {
             RefuseCollected(errors: run.Errors);
