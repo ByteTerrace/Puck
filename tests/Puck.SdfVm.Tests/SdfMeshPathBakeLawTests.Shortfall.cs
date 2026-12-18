@@ -350,7 +350,10 @@ public sealed partial class SdfMeshPathBakeLawTests {
             if (bake.WorkingGroups > 0) { _ = SdfMeshPathBake.WaitForProgress(seen, TimeSpan.FromMilliseconds(250)); }
             return false;
         });
-        Assert.True(rig.Engine.MeshStands(run.Dresser.Dress(frame).DressedDraws().Single(draw => draw.Mesh is not null).Mesh));
+        var landed = run.Dresser.Dress(frame);
+        LandRootCut(rig, landed);
+        bake.ObserveResidency(rig.Engine);
+        Assert.True(rig.Engine.MeshStands(landed.DressedDraws().Single(draw => draw.Mesh is not null).Mesh));
         Assert.True(pendingWhileShort);
         Assert.Contains("wait for host room", waiting);
         Assert.Contains("room-waits=0 room-resumed=1 ", bake.DescribeResidency(100f));
