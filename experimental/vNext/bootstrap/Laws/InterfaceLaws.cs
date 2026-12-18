@@ -125,15 +125,32 @@ public static unsafe class InterfaceLaws {
         }
         """, ["one"]));
 
-    /// <summary>A HostTable with one entry, now_ns, as the node's would be.</summary>
+    /// <summary>
+    /// A HostTable with one entry, now_ns, as the stub's would be: a Puck function (spec/abi.md §5), which reaches this
+    /// platform's clock through an outbound thunk. A Win64 function put there itself would write its home space over the frame
+    /// of the Puck code that calls it.
+    /// </summary>
     sealed class HostTableBlock : IDisposable {
+        readonly Native code = Native.Load($$"""
+            module host
+
+            extern @clock {{(Native.Platform == Convention.Win64 ? "win64" : "sysv")}} "test" "clock" () -> (u64) effect node
+
+            fn @now_ns() -> (u64) effect node {
+              %t = call @clock() -> (u64)
+              return %t
+            }
+            """, ["now_ns"], new Dictionary<string, nint> { ["clock"] = (nint)(delegate* unmanaged<ulong>)&Now });
         public nint Base { get; } = Native.Memory.Allocate(4096);
         public HostTableBlock() {
             HostTable.InterfaceHash.Bytes.CopyTo(new Span<byte>((void*)Base, 32));
-            *(nint*)(Base + HostTable.Offset(1)) = (nint)(delegate* unmanaged<ulong>)&Now;
+            *(nint*)(Base + HostTable.Offset(1)) = code.Body("now_ns");
         }
         [System.Runtime.InteropServices.UnmanagedCallersOnly] static ulong Now() => (ulong)System.Diagnostics.Stopwatch.GetTimestamp() | 1;
-        public void Dispose() => Native.Memory.Free(Base, 4096);
+        public void Dispose() {
+            Native.Memory.Free(Base, 4096);
+            code.Dispose();
+        }
     }
 
     [Law("interfaces/refuse-missing")]
