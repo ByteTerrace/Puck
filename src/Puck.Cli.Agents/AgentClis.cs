@@ -67,8 +67,8 @@ public abstract partial class AgentCli {
                 case "result":
                     var succeeded = ((Flag(member: "is_error", node: element) is false) && (Text(member: "subtype", node: element) == "success"));
                     // A resumed background task reports a zero-turn result before Claude starts our prompt.
-                if (succeeded && (Member(member: "num_turns", node: element) is { ValueKind: JsonValueKind.Number } count) && count.TryGetInt32(value: out var turns) && (turns == 0)) { return reading; }
-                var said = Text(member: "result, node: element);
+                    if (succeeded && (Count(member: "num_turns", node: element) == 0)) { return reading; }
+                    var said = Text(member: "result", node: element);
 
                     reading = reading with { Finished = true, Message = (said ?? reading.Message), Succeeded = succeeded, Usage = Usage(node: element) };
                     if (succeeded) { return reading; }
@@ -235,7 +235,7 @@ public abstract partial class AgentCli {
         private static string Permissions(string worktree) {
             var profile = Environment.GetFolderPath(folder: Environment.SpecialFolder.UserProfile);
             var path = Path.Combine(path1: profile, path2: ".gemini/antigravity-cli/settings.json");
-            var deny = ((File.Exists(path: path) ? JsonNode.Parse(json: File.ReadAllText(path: path), documentOptions: new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip })?["permissions"]?["deny"]?.DeepClone().AsArray() : null) ?? []);
+            var deny = ((File.Exists(path: path) ? JsonNode.Parse(json: File.ReadAllText(path: path), documentOptions: new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip })?["permissions"]?["deny"]?.DeepClone().AsArray() : null) ?? new JsonArray());
             deny.Add(value: @"command(regex:(?i).*\bgh\s+(pr\s+merge\b.*|api\s+.*merge.*))");
             deny.Add(value: @"command(regex:(?i).*\bgit\s+(stash\s+(drop|pop|clear)|reset\s+.*--hard|clean|checkout\s+--|push\s+(-f|--force|--force-with-lease|--force-if-includes|--mirror|--all|--branches|--delete|-d|--prune|origin\s+(HEAD:)?(refs/heads/)?main))(\s.*|=.*|$))");
             deny.Add(value: $"write_file({PuckPaths.Slashed(path: Path.Combine(path1: worktree, path2: "experimental"))})");
