@@ -53,6 +53,11 @@ Compare-and-swap (choice 15's `POST … with compare-and-swap on parent and sequ
 A client streams an object into its store while hashing it and keeps it only if the hash equals the name
 (`spec/abi.md` §5, `fetch`).
 
+The store flushes each temporary file before installing an object or named record. On Linux it also calls
+[fsync(2)](https://man7.org/linux/man-pages/man2/fsync.2.html) on the destination directory and `tmp` after
+the move, and on the parent of each new directory. A failed directory flush fails the write. The Linux law
+`channel/linux-directory-sync` uses `strace -y` on a child writer to check file and directory descriptors in order.
+
 ## 5. Build associations: `/d/<build_key>`
 
 `GET` returns `200` with a signed **build association** (`404` if none); `PUT` with `If-None-Match: *` publishes one (`201`)

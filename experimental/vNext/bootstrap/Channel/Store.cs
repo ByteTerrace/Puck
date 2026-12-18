@@ -1,3 +1,5 @@
+using System.ComponentModel;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using Puck.Formats;
 
@@ -21,8 +23,8 @@ public sealed class Store {
         Root = Path.GetFullPath(root);
         objects = Path.Combine(Root, "objects");
         tmp = Path.Combine(Root, "tmp");
-        Directory.CreateDirectory(objects);
-        Directory.CreateDirectory(tmp);
+        CreateDirectory(objects);
+        CreateDirectory(tmp);
     }
 
     public string Root { get; }
@@ -57,12 +59,7 @@ public sealed class Store {
             if (got != name) {
                 return PutResult.Mismatch;
             }
-            try {
-                File.Move(temporary, PathOf(name), overwrite: false);
-                return PutResult.Stored;
-            } catch (IOException) when (Has(name)) {
-                return PutResult.Present;  // another writer stored the same bytes first
-            }
+            return Install(temporary, PathOf(name), replace: false) ? PutResult.Stored : PutResult.Present;
         } finally {
             File.Delete(temporary);
         }
@@ -77,23 +74,77 @@ public sealed class Store {
     /// <paramref name="replace"/> false, an existing record is kept and false returned.</summary>
     public bool WriteRecord(string relative, ReadOnlySpan<byte> bytes, bool replace) {
         var path = Path.Combine(Root, relative);
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        CreateDirectory(Path.GetDirectoryName(path)!);
         var temporary = Path.Combine(tmp, Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16)));
         try {
             using (var file = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None)) {
                 file.Write(bytes);
                 file.Flush(flushToDisk: true);
             }
-            try {
-                File.Move(temporary, path, replace);
-                return true;
-            } catch (IOException) when (!replace && File.Exists(path)) {
-                return false;
-            }
+            return Install(temporary, path, replace);
         } finally {
             File.Delete(temporary);
         }
     }
+
+    bool Install(string temporary, string path, bool replace) {
+        try {
+            File.Move(temporary, path, replace);
+        } catch (IOException) when (!replace && File.Exists(path)) {
+            // Another writer may have installed the name but not flushed it yet.
+            SyncDirectory(Path.GetDirectoryName(path)!);
+            return false;
+        }
+        // Outside the catch: a failed flush must never look like an existing object.
+        SyncDirectory(Path.GetDirectoryName(path)!);
+        SyncDirectory(tmp);
+        return true;
+    }
+
+    static void CreateDirectory(string path) {
+        if (!OperatingSystem.IsLinux() || Directory.Exists(path)) {
+            Directory.CreateDirectory(path);
+            return;
+        }
+        // Make newly created parents durable too, including reports/<channel> on its first write.
+        var parent = Directory.GetParent(path)!.FullName;
+        CreateDirectory(parent);
+        Directory.CreateDirectory(path);
+        SyncDirectory(parent);
+    }
+
+    // Linux fsync(2): flushing a file does not persist its directory entry.
+    static void SyncDirectory(string path) {
+        if (!OperatingSystem.IsLinux()) {
+            return;
+        }
+        const int DirectoryOnly = 0x10000, CloseOnExec = 0x80000; // Linux x86-64, O_RDONLY is zero
+        var fd = open(path, DirectoryOnly | CloseOnExec);
+        if (fd < 0) {
+            throw Error("open", path);
+        }
+        try {
+            while (fsync(fd) != 0) {
+                if (Marshal.GetLastPInvokeError() != 4) { // EINTR
+                    throw Error("fsync", path);
+                }
+            }
+        } finally {
+            close(fd);
+        }
+
+        static IOException Error(string call, string path) {
+            var cause = new Win32Exception(Marshal.GetLastPInvokeError());
+            return new IOException($"{call} of directory '{path}' failed: {cause.Message}", cause);
+        }
+    }
+
+    [DllImport("libc", SetLastError = true)]
+    static extern int open([MarshalAs(UnmanagedType.LPUTF8Str)] string path, int flags);
+    [DllImport("libc", SetLastError = true)]
+    static extern int fsync(int fd);
+    [DllImport("libc")]
+    static extern int close(int fd);
 
     public byte[]? ReadRecord(string relative) {
         var path = Path.Combine(Root, relative);
