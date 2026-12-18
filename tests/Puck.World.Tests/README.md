@@ -7,6 +7,11 @@ in-session history over a host, and every device law that opens a Vulkan or
 Direct3D device. Rendering and complete game interaction still need verification
 by running Puck.World.
 
+The Gallery display and checkpoint laws share one admitted definition. A local
+compilation session scopes its products to the load. Only the checkpoint law
+starts a server. The catalog law counts tags and declaring projects together
+using a fixed character buffer, including across long lines.
+
 Quarantined: every law that boots a full host through `WorldBootHarness`, or
 reads a world quarantined with the shipped worlds, sits in
 [`experimental/tests/Puck.World.Tests`](../../experimental/tests/Puck.World.Tests),
@@ -36,6 +41,10 @@ release, and verifies that the same reports do nothing without bindings.
 when the device leaves its seat.
 
 ## Device laws
+
+`SdfMeshIrradianceTraceDeviceLawTests` builds its CPU reference and tie checks
+with a private memory account. The comparison runs on both graphics backends
+even when the shared account has no room for a scene build.
 
 `GpuWorkDetailDeviceLawTests` runs the generated counting functions on Vulkan
 and Direct3D 12, crossing the low-word boundary in both a plain row and a named

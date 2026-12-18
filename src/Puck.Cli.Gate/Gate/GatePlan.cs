@@ -85,6 +85,24 @@ public static class GatePlan {
 
     public static string Detail() => ("Steps, in order:\n" + string.Join(separator: "\n", values: Steps.Select(selector: (step, index) =>
         $"  {(index + 1)}. {step.Name}: {((step.Kind is GateStepKind.Build or GateStepKind.Analysis or GateStepKind.FileApp or GateStepKind.DeviceSuite or GateStepKind.Suites) ? "dotnet " : "puck ")}{string.Join(separator: ' ', values: step.Arguments.Select(selector: Quoted))}{When(step: step)}.")));
+    /// <summary>Build just the suites the fast gate will run, leaving expensive qualification to the full gate.</summary>
+    /// <param name="plan">The expanded change-scoped steps.</param>
+    /// <returns>The fast steps, in order.</returns>
+    public static IEnumerable<GateStep> Fast(IEnumerable<GateStep> plan) {
+        foreach (var step in plan) {
+            if (step.Kind == GateStepKind.Suites) {
+                var selected = step.Arguments.Where(predicate: static suite => !HostProcesses.IsHeavyTestAssembly(assembly: suite)).ToArray();
+
+                foreach (var suite in selected) {
+                    yield return new GateStep(Name: $"build {suite}", Kind: GateStepKind.Build,
+                        Arguments: ["build", SuiteArguments(suite: suite)[2], "-c", CliOptions.DefaultConfiguration, CliOptions.NoNodeReuse, "-v", "q", "-nologo"], Heavy: true);
+                }
+                if (selected.Length > 0) { yield return step with { Arguments = selected }; }
+            } else if ((step.Kind == GateStepKind.DocsCheck) || step.Sources) {
+                yield return step;
+            }
+        }
+    }
     /// <summary>Expands the plan into the steps one run takes, in order, each plan-driven step carrying the plan's own
     /// items.</summary>
     /// <param name="fileList">The JSON list of changed sources the format step checks.</param>

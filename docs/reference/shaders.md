@@ -131,7 +131,9 @@ spanning filesystem volumes also retain volume identity in their layout, so
 they do not share the usual cross-checkout relocation guarantee.
 
 A compile runs DXC over a snapshot under the operating system's temporary
-directory, named `puck-dxc-<id>`. It mirrors the closure's directory tree and
+directory, named `puck-dxc-<pid>-<token>`. The compiler holds the root through
+the last output read so a sweep that cannot see its PID leaves the live
+snapshot alone. It mirrors the closure's directory tree and
 preserves include directives as written, because their spelling can affect
 DXIL bytes. An absolute include, or one whose join within that tree exceeds
 160 characters, is rewritten to its snapshot path. That choice depends on the closure's

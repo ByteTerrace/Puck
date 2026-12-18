@@ -136,7 +136,6 @@ public static class WorldBootComposition {
         services.AddSingleton<Puck.Abstractions.Counting.IWorkCounterSource>(implementationFactory: static sp => sp.GetRequiredService<WorldRenderProbe>().MeshCache);
         services.AddSingleton<Puck.Abstractions.Counting.IWorkCounterSource>(implementationFactory: static sp => sp.GetRequiredService<WorldRenderProbe>().MeshIrradiance);
     }
-
     // Both GPU shapes inspect their actual composed view through one cursor feed and picker. Offscreen has no
     // window observer or overlay; its console override supplies the point and its HUD store stays empty.
     private static void AddWorldInspection(IServiceCollection services) {
@@ -340,7 +339,7 @@ public static class WorldBootComposition {
 
             return new WorldHapticDirector(
                 domains: sp.GetRequiredService<WorldValueDomainGuard>(),
-                outputResolver: (gamepads is not null
+                outputResolver: ((gamepads is not null)
                     ? deviceId => (gamepads.TryGetOutput(
                         deviceId: deviceId,
                         output: out var output
@@ -444,7 +443,7 @@ public static class WorldBootComposition {
             );
 
             // The local client sink stays attached for the whole process lifetime, so its lease is deliberately never disposed.
-            _ = sp.GetRequiredService<WorldServer>().AttachLocalPresentation(client);
+            _ = sp.GetRequiredService<WorldServer>().AttachLocalPresentation(sink: client);
 
             return client;
         });
@@ -833,9 +832,9 @@ public static class WorldBootComposition {
                 ),
                 // The opening frame has no history. Let the installed grid gather a whole cycle after it.
                 stillSamples: ((sp.GetService<PresentPacingControl>() is { } pacing)
-                    ? (Func<int>)(() => pacing.TickLocked
-                        ? (int)(renderProbe?.Views?.TemporalStatus(WorldViewGraphs.WorldInstance)?.Period ?? SdfWorldPackage.NativeTemporalPeriod) + 1
-                        : 0)
+                    ? (Func<int>)(() => (pacing.TickLocked
+                        ? (((int)(renderProbe?.Views?.TemporalStatus(instance: WorldViewGraphs.WorldInstance)?.Period ?? SdfWorldPackage.NativeTemporalPeriod)) + 1)
+                        : 0))
                     : null),
                 measurement: sp.GetService<Puck.Abstractions.Counting.IMeasurementState>(),
                 worldFile: Path.GetFileName(path: sp.GetRequiredService<WorldDefinitionSource>().SourcePath)
@@ -924,7 +923,8 @@ public static class WorldBootComposition {
         });
         services.AddSingleton(implementationFactory: static sp => {
             var readings = new PresentationReadings();
-            sp.GetService<HostFrameTimeline>()?.RegisterReadings(readings);
+
+            sp.GetService<HostFrameTimeline>()?.RegisterReadings(readings: readings);
             // Each local seat body's innermost place in the boot world (body.place's `at`), for a HUD template to bind,
             // as the last collect copied it.
             var feed = sp.GetRequiredService<WorldPresentationFeed>();
@@ -1390,18 +1390,19 @@ public static class WorldBootComposition {
         var seatBindings = new WorldSeatBindings(definition: worldSource.Definition);
 
         services.AddSingleton(implementationInstance: seatBindings);
-        services.AddSingleton<IAlwaysActiveInputBindings>(new TerminalInputBindings(slot => {
-            seatBindings.GetRoutedState(slot, out var definition, out _);
+        services.AddSingleton<IAlwaysActiveInputBindings>(implementationInstance: new TerminalInputBindings(sourceForSeat: slot => {
+            seatBindings.GetRoutedState(slot: slot, definition: out var definition, state: out _);
             return definition.PlayerDefaults.ConsoleToggle;
         }));
         // The authoritative core registers in every shape; the GPU host, render root, overlays, audio device,
         // screens/machines, gamepads, and editor register only when presentation is composed. WorldPostBuildWiring
         // holds the shared every-shape wiring that runs once the container is built.
         services.AddWorldAuthoritativeCore(liveCapture: inputs.LiveCapture, scenario: inputs.Scenario);
-        if (inputs.Scenario || inputs.ConnectionSubject is not null) {
-            object[] arguments = inputs.ConnectionSubject is { } connectionSubject
+        if (inputs.Scenario || (inputs.ConnectionSubject is not null)) {
+            object[] arguments = ((inputs.ConnectionSubject is { } connectionSubject)
                 ? [connectionSubject, inputs.Scenario]
-                : [inputs.Scenario];
+                : [inputs.Scenario]);
+
             services.AddSingleton(implementationFactory: sp => {
                 var server = ActivatorUtilities.CreateInstance<WorldServer>(sp, arguments);
 
@@ -1659,7 +1660,7 @@ public static class WorldBootComposition {
         // The render probe, and the plain per-frame state a bare world render (no overlay) still composes through:
         // per-seat viewport rects, markers, the icon table (the SDF document emitter's material palette reads it),
         // and the SDF document intake itself. None of these touch a window or the GPU.
-        AddRenderProbe(services);
+        AddRenderProbe(services: services);
         AddWorldInspection(services: services);
         services.AddSingleton(implementationFactory: static sp => new WorldEditorPointer(client: sp.GetRequiredService<WorldClient>(), continuum: sp.GetRequiredService<WorldContinuum>(), presenter: sp.GetRequiredService<WorldFramePresenter>, viewports: sp.GetRequiredService<WorldSeatViewports>()));
         services.AddSingleton<MarkerStore>();
@@ -1780,12 +1781,14 @@ public static class WorldBootComposition {
         services.AddGpuCreationFaults();
         services.AddGpuCaptureCommand();
 
-        // The world speaker device: the hosted service owning the mixer + the WASAPI governor/pump threads. One
-        // dedicated bounded-join worker owns the device lifecycle, so a stalled device cannot wedge shutdown; a
-        // platform without a render backend has no IAudioRenderDeviceFactory registered (Puck.Platform.Linux
-        // registers none) and the service parks as 'unsupported'.
+        // The world speaker device: the hosted service owning the mixer + the governor thread, over the platform's
+        // render device (WASAPI on Windows, PipeWire on Linux), which owns its pump thread. One dedicated bounded-join
+        // worker owns the device lifecycle, so a stalled device cannot wedge shutdown; a platform without a render
+        // backend has no IAudioRenderDeviceFactory registered and the service parks as 'unsupported'.
         if (OperatingSystem.IsWindows()) {
             services.AddWindowsAudioRender();
+        } else {
+            services.AddLinuxAudioRender();
         }
         services.AddSingleton(implementationFactory: static sp => new WorldAudioRenderService(
             director: sp.GetRequiredService<WorldAudioDirector>(),
@@ -1862,14 +1865,15 @@ public static class WorldBootComposition {
                 var focus = sp.GetRequiredService<IInputFocus>();
 
                 return new InputArbiter(
-                    acceptMotion: device => (focus.IsActiveFor(device) && (roster.Seat(slot: roster.MappedSlot(device))?.MotionControlsActive == true)),
+                    acceptMotion: device => (focus.IsActiveFor(deviceId: device) && (roster.Seat(slot: roster.MappedSlot(device: device))?.MotionControlsActive == true)),
                     manager: sp.GetRequiredService<GamepadManager>()
                 );
             });
             services.AddSingleton<ISnapshotInputCapture>(implementationFactory: static sp => {
                 var roster = sp.GetRequiredService<PlayerRoster>();
                 var bindings = sp.GetRequiredService<WorldSeatBindings>();
-                var presentation = new WorldGamepadPresentation(roster, bindings, sp.GetRequiredService<GamepadManager>());
+                var presentation = new WorldGamepadPresentation(roster: roster, bindings: bindings, gamepads: sp.GetRequiredService<GamepadManager>());
+
                 return new GamepadSnapshotInputCapture(
                     arbiter: sp.GetRequiredService<IInputArbiter>(),
                     router: sp.GetRequiredService<InputRouter>(),
@@ -2067,7 +2071,7 @@ public static class WorldBootComposition {
 
         // The render probe the world.debug-view verb and world.counters' gpu section read the live render nodes
         // through — a mutable holder the render-root factory below fills in once the world's residency exists.
-        AddRenderProbe(services);
+        AddRenderProbe(services: services);
 
         // The first-party puck.sdf.v1 geometry-document emitter (world.sdf.load) — a singleton so the command
         // module and the render-root factory below share the SAME instance regardless of resolution order.

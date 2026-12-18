@@ -11,7 +11,7 @@ namespace Puck.Commands;
 /// <remarks>
 /// <para>Everything is read from what the verbs say about themselves: their names, the forms they declare
 /// (<see cref="CommandForms"/>) and their purpose, the opening clause of their description
-/// (<see cref="PurposeOf"/>). A guess is a namespace and words (<c>world.step</c>); one whose first segment no verb uses
+/// (<see cref="PurposeOf"/>). A guess is a namespace and words (the namespace <c>world</c> and the word <c>step</c>); one whose first segment no verb uses
 /// as a namespace is words alone. How near a verb is to it, nearest first, is a <see cref="Nearness"/>.</para>
 /// <para>Only the nearest and what stands one step behind it are answered, at most <see cref="MaxSuggestions"/>, so one
 /// good answer is not buried under passing matches. Within a step a verb that only reads comes before one that changes

@@ -9,6 +9,37 @@ namespace Puck.Cli.Format.Tests;
 // Synthetic source files let a reader keep a mapping across a real replacement.
 public sealed class FormatIntegrationTests {
     [Fact]
+    public async Task TheBuildTasksSharedSourcesBindAgainstTheSameFacadesAsCsc() {
+        using var scratch = FormatNamedArgsClosureTests.PinnedScratch(prefix: "puck-format-build-task-");
+        var root = scratch.RootPath;
+        var task = Path.Combine(path1: root, path2: "PuckBuildTasks.targets");
+        var source = Path.Combine(path1: root, path2: "SourceTreeStamp.cs");
+
+        Directory.CreateDirectory(path: Path.Combine(path1: root, path2: ".git"));
+        File.Copy(sourceFileName: RepositoryPaths.Resolve(relativePath: "build/PuckBuildTasks.targets"), destFileName: task);
+        File.WriteAllText(path: Path.Combine(path1: root, path2: "PuckBuildTasks.cs"), contents: "internal class TaskBody {}");
+        File.WriteAllText(path: Path.Combine(path1: root, path2: "ProjectArchitecture.cs"), contents: "internal class Architecture {}");
+        File.WriteAllText(contents: """
+            internal static class Stamp {
+                internal static string Clean(string text) => text.Trim('"').Substring(1);
+            }
+            """, path: source);
+
+        var (code, _, report) = ConsoleCapture.RunSplit(run: () => SuiteRoot.Invoke(args: ["format", source]));
+
+        Assert.True(condition: (code == 0), userMessage: report);
+        var build = await CliProcess.RunAsync(
+            arguments: ["msbuild", task, "-t:PuckCompileBuildTasks", "--disable-build-servers"],
+            cancellationToken: TestContext.Current.CancellationToken,
+            capture: true,
+            fileName: "dotnet",
+            workingDirectory: root
+        );
+
+        Assert.True(condition: (build.ExitCode == 0), userMessage: (build.Stdout + build.Stderr));
+        Assert.Contains(actualString: File.ReadAllText(path: source), expectedSubstring: """Trim('"').Substring(startIndex: 1)""");
+    }
+    [Fact]
     public void AnInlineTaskResolvesSdkTasksWithoutExecutingItsBody() {
         using var scratch = new TemporaryDirectory(prefix: "puck-format-inline-task-");
         var source = Path.Combine(path1: scratch.RootPath, path2: "Probe.cs");
@@ -58,9 +89,9 @@ public sealed class FormatIntegrationTests {
             leaveOpen: true
         );
         using var view = mapping.CreateViewStream(
-            0,
-            stream.Length,
-            System.IO.MemoryMappedFiles.MemoryMappedFileAccess.Read
+            offset: 0,
+            size: stream.Length,
+            access: System.IO.MemoryMappedFiles.MemoryMappedFileAccess.Read
         );
 
         RewriteIo.WriteText(
@@ -68,19 +99,29 @@ public sealed class FormatIntegrationTests {
             text: "new source\n"
         );
         Assert.Equal(
-            "new source\n",
-            File.ReadAllText(path: path)
+            expected: "new source\n",
+            actual: File.ReadAllText(path: path)
         );
         using var reader = new StreamReader(stream: view);
 
         Assert.Equal(
-            "old source",
-            reader.ReadToEnd()
+            expected: "old source",
+            actual: reader.ReadToEnd()
         );
         Assert.Single(collection: Directory.EnumerateFiles(path: root));
     }
 }
 public sealed class FormatStandaloneAppIntegrationTests {
+    [Fact]
+    public void TheLauncherCompilesWithOneCopyOfEachSharedSource() {
+        // The SDK converts the launcher's helpers with and without Link metadata into local files.
+        // Use the real launcher so the repository's file-app inputs participate on both builds.
+        Assert.Equal(expected: 0, actual: FormatFileProject.Run(
+            check: true,
+            file: RepositoryPaths.Resolve(relativePath: "build/puck.cs"),
+            selected: ["null-pattern"]
+        ));
+    }
     /// <summary>
     /// A root is formatted as the selection of every file under it, so a file-based app found there goes through its
     /// disposable project, rather than being parsed without its directives and reported as a syntax error and a file no

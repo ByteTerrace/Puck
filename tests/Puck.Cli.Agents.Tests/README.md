@@ -12,8 +12,8 @@ summary keeps a turn visible even when the reader cannot see the supervisor proc
 supervisor's account of the latest event, and a bounded wait ends at its bound on the runs' clock while telling its
 progress. The state laws cover running, lost, succeeded, failed, exhausted, stopped, timed-out, a launch under way, a
 launch whose launcher ended after starting it, and a supervisor that never started. A turn stopped while still being
-launched is never started. `send` is refused while a turn runs and when no session was reported. Each CLI gets its own argument vector for a first and a resumed
-turn, and the prompt always goes on standard input. Codex and Antigravity model listings parse, and so does each CLI's
+launched is never started. `send` accepts mail while a turn runs and refuses an ended run with no session. Each CLI gets its own argument vector for a first and a resumed
+turn, and the prompt travels as stream JSON or an app-server turn on standard input. Codex and Antigravity model listings parse, and so does each CLI's
 sign-in report. An unreadable defaults file refuses a run that would use it.
 
 `AgentSupervisorLawTests` runs a fixture executable that never reads its

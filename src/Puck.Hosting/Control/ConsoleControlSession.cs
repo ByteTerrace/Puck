@@ -93,6 +93,7 @@ public sealed class ConsoleControlSession : IControlSession {
                 region: ((options.Region is [var x, var y, var width, var height]) ? new FrameCaptureRegion(Height: height, Width: width, X: x, Y: y) : null)
             )
             : new FrameCaptureRequest(path: path));
+
         request.Measurement = m_measurement;
         FrameCaptureRequest? capture = null;
         var pinned = options?.Tick;
@@ -169,7 +170,7 @@ public sealed class ConsoleControlSession : IControlSession {
                 id,
                 "completed",
                 (presented
-                    ? $"Next presented frame ({measurementStamp}), read as the display showed it; completion does not certify an earlier mutation or an exact simulation tick.\n{PresentedFrameReport.Format(frames: result.Presented, region: result.Region, measurementStamp: measurementStamp, range: result.Range)}"
+                    ? $"Next presented frame ({measurementStamp}), read as the display showed it; completion does not certify an earlier mutation or an exact simulation tick.\n{PresentedFrameReport.Format(frames: result.Presented, region: result.Region, measurementStamp: measurementStamp, range: result.Range, includePaths: false)}"
                     : ((request.StateStamp is { } stamp)
                         ? $"Settled still ({measurementStamp}) held at {stamp}; the frame shows tick {(result.Tick?.ToString(provider: System.Globalization.CultureInfo.InvariantCulture) ?? "unknown")}."
                         : $"Next composed frame ({measurementStamp}); completion does not certify an earlier mutation or an exact simulation tick.")),
@@ -216,7 +217,6 @@ public sealed class ConsoleControlSession : IControlSession {
             );
         }
     }
-
     // Closes the text ingress and tells the script it ran what the close dropped.
     private void CloseIngress() {
         var dropped = m_session.Close();
@@ -271,7 +271,7 @@ public sealed class ConsoleControlSession : IControlSession {
             }
             // Before the cancellation below can close the ingress, so a close always finds the script it ends.
             Volatile.Write(location: ref m_script, value: script);
-            Volatile.Write(location: ref m_outcome, value: ((IControlOutcome?)capture ?? script));
+            Volatile.Write(location: ref m_outcome, value: (((IControlOutcome?)capture) ?? script));
         }
         cancellationToken = deadline.Token;
         using var close = cancellationToken.Register(
@@ -297,7 +297,7 @@ public sealed class ConsoleControlSession : IControlSession {
                 capture.Answer(response: answer);
                 return answer;
             }
-            await QueueAsync(script: script!, cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
+            await QueueAsync(cancellationToken: cancellationToken, script: script!).ConfigureAwait(continueOnCapturedContext: false);
             await script!.Settled.WaitAsync(cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
             // Lines a close dropped are the outcome's to report, never this call's answer.
             if (!script.Ran) { cancellationToken.ThrowIfCancellationRequested(); }

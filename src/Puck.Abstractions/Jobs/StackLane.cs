@@ -44,9 +44,13 @@ public sealed class StackLane : IDisposable {
 
     // A monitor rather than a System.Threading.Lock, which has no Monitor.Wait.
     private readonly object m_gate = new();
+
     private readonly string m_name;
+
     private readonly Queue<Call> m_queued = new();
+
     private readonly HostThreadClass m_threadClass;
+
     private readonly List<Thread> m_threads = [];
 
     // Threads running a call, from taking it until just before its outcome is published.
@@ -164,7 +168,9 @@ public sealed class StackLane : IDisposable {
                     threadClass: m_threadClass
                 );
 
-                thread.Start();
+                // A call brings its own ExecutionContext. Inheriting the first caller's here would root its
+                // AsyncLocals for the worker's lifetime and expose them to callers that suppress flow.
+                thread.UnsafeStart();
                 m_threads.Add(item: thread);
             }
 
@@ -177,31 +183,36 @@ public sealed class StackLane : IDisposable {
 
         var consumer = HostWaits.ClaimConsumer(reason: in IdleWait);
 
-        while (true) {
-            Call call;
+        while (WorkOne(consumer: consumer)) { }
+    }
+    // End the entire frame that holds the call, its inputs and its outcome (including a thrown exception)
+    // before the thread waits again. Otherwise the JIT can keep any of them live across the idle wait.
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private bool WorkOne(WaitConsumer consumer) {
+        Call call;
 
-            lock (m_gate) {
-                while (m_queued.Count == 0) {
-                    if (m_stopping) {
-                        return;
-                    }
-
-                    HostWaits.IdleOnCondition(consumer: consumer, monitor: m_gate);
+        lock (m_gate) {
+            while (m_queued.Count == 0) {
+                if (m_stopping) {
+                    return false;
                 }
 
-                call = m_queued.Dequeue();
-                m_running++;
+                HostWaits.IdleOnCondition(consumer: consumer, monitor: m_gate);
             }
 
-            var fault = call.Execute(worker: consumer);
-
-            // The thread counts as free before its caller can go on, so a call the caller posts next finds it.
-            lock (m_gate) {
-                m_running--;
-            }
-
-            call.Finish(fault: fault);
+            call = m_queued.Dequeue();
+            m_running++;
         }
+
+        var fault = call.Execute(worker: consumer);
+
+        // The thread counts as free before its caller can go on, so a call the caller posts next finds it.
+        lock (m_gate) {
+            m_running--;
+        }
+
+        call.Finish(fault: fault);
+        return true;
     }
 
     // One call: the work, the thread that took it, and its outcome, behind the call's own monitor, which only its caller
@@ -226,11 +237,10 @@ public sealed class StackLane : IDisposable {
             ExceptionDispatchInfo? fault = null;
 
             try {
-                if (Context is null) {
-                    Invoke();
-                } else {
-                    ExecutionContext.Run(callback: static call => ((Call)call!).Invoke(), executionContext: Context, state: this);
-                }
+                // Suppressing flow gives us no caller context. Run under the clean worker context
+                // in that case, still restoring it if the work sets an AsyncLocal or throws.
+                ExecutionContext.Run(callback: static call => ((Call)call!).Invoke(),
+                    executionContext: (Context ?? ExecutionContext.Capture()!), state: this);
             } catch (Exception exception) {
                 fault = ExceptionDispatchInfo.Capture(source: exception);
             }

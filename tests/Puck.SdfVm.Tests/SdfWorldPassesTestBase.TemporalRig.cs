@@ -20,15 +20,22 @@ public abstract partial class SdfWorldPassesTestBase {
         // The device's clock moves one display period for each frame the rig produces, so the frames it drives, never the
         // wall time they take, decide when the background work they meter lands.
         private readonly VirtualClock m_clock = VirtualClock.ForDevice();
+
         // The frames that carry the clock past the volume's lighting interval (a tenth of a second).
         private const int SettledFrames = 8;
         // The most uploads one shadow redraw is spread over (SdfMeshOcclusion.MaxSlices), which bounds a first redraw.
         private const int MostShadowShares = 256;
+
         private readonly UploadModelGpu m_gpu;
+        private readonly SdfWorldResidency m_first;
+
+        /// <summary>Gets the model device the rig records on.</summary>
+        public UploadModelGpu Gpu => m_gpu;
 
         private readonly FrameContext m_context;
         private readonly TaintingFeed? m_feed;
         private readonly SdfSkyEnvironmentPasses? m_environment;
+
         private readonly SdfSkyCandidateModel m_candidates = new();
 
         private SdfFrame m_sourceFrame;
@@ -47,7 +54,7 @@ public abstract partial class SdfWorldPassesTestBase {
                     EnableCadenceGate = cadence,
                     Sky = SdfEnvironmentFixture.GradientSky(),
                     Lights = (lights ?? SdfEnvironmentFixture.ShadowedDirectional()),
-                    UpdateRates = (cadence ? (SdfUpdateRates.ShadowFar | SdfUpdateRates.ShadowDistant) : SdfUpdateRates.None),
+                    UpdateRates = (cadence ? SdfUpdateRates.ShadowFar | SdfUpdateRates.ShadowDistant : SdfUpdateRates.None),
                 };
 
                 if (glass) { frame = frame with { Program = GlassProgram() }; }
@@ -57,7 +64,8 @@ public abstract partial class SdfWorldPassesTestBase {
                 frame = frame with { Views = [.. Enumerable.Repeat(element: frame.Views[0], count: views)] };
                 sky?.Invoke(obj: frame.Sky);
                 m_sourceFrame = frame;
-                Selected = Residency(name: "first");
+                m_first = Residency(name: "first");
+                Selected = m_first;
                 Second = (secondResidency ? Residency(name: "second") : null);
                 Passes = new SdfWorldPasses(resolve: _ => new SdfWorldView(Residency: Selected, View: ViewIndex));
                 var packages = new RenderGraphPackageRecorders(regionCopy: pipelines.RegionCopy);
@@ -91,7 +99,7 @@ public abstract partial class SdfWorldPassesTestBase {
                     root: "world", runtime: out var runtime, set: set), userMessage: refusal?.Message);
                 Runtime = runtime!;
                 // A paced display shows each frame for one refresh of a fixed signal at its rate.
-                m_context = SdfTestFrames.Context(device: m_gpu, height: Extent, width: Extent, displayHertz: displayHertz) with {
+                m_context = SdfTestFrames.Context(device: m_gpu, displayHertz: displayHertz, height: Extent, width: Extent) with {
                     FrameDeltaTicks = ((displayHertz > 0) ? (Puck.Maths.FixedTickConversion.TicksPerSecond / ((ulong)displayHertz)) : 0UL),
                 };
                 // The pipelines build on the thread pool, so the rig waits on them under the liveness bound.
@@ -118,35 +126,34 @@ public abstract partial class SdfWorldPassesTestBase {
                 SdfWorldResidency Residency(string name) => new(
                     frameSource: new CapturingFrameSource(capture: () => m_sourceFrame),
                     height: Extent, kernels: SdfTestPipelines.Kernels(), meshLibrary: meshLibrary, name: name, pipelines: pipelines, width: Extent);
-            }
-            catch {
+            } catch {
                 Dispose();
                 throw;
             }
         }
 
         public IReadOnlyList<UploadModelBufferBarrier> BufferBarriers => m_gpu.BufferBarriers;
+        public ulong BufferBytes => m_gpu.BufferBytes;
+        public Func<GpuObjectName, ulong, GpuBufferPages?>? DestinationPages {
+            set => m_gpu.DestinationPages = value;
+        }
         public bool Filling {
             set => m_feed!.Filling = value;
         }
         public Puck.SignedDistance.SdfLights Lights => m_sourceFrame.Lights;
-        public Func<GpuObjectName, ulong, GpuBufferPages?>? DestinationPages {
-            set => m_gpu.DestinationPages = value;
-        }
         public GpuMemoryProfile MemoryProfile {
             set => m_gpu.MemoryProfile = value;
         }
         public SdfWorldPasses Passes { get; }
-        public bool ShadowsEnabled {
-            set => m_sourceFrame = m_sourceFrame with { Views = [m_sourceFrame.Views[0] with { Quality = m_sourceFrame.Views[0].Quality with { DisableSoftShadows = !value } }] };
-        }
-
         public float RenderGrid {
             set => m_sourceFrame = m_sourceFrame with { Views = [m_sourceFrame.Views[0] with { ResolvedRenderScale = value }] };
         }
         public RenderGraphRuntime Runtime { get; }
         public SdfWorldResidency? Second { get; }
         public SdfWorldResidency Selected { get; set; }
+        public bool ShadowsEnabled {
+            set => m_sourceFrame = m_sourceFrame with { Views = [m_sourceFrame.Views[0] with { Quality = m_sourceFrame.Views[0].Quality with { DisableSoftShadows = !value } }] };
+        }
         public SdfFrame SourceFrame { get => m_sourceFrame; set => m_sourceFrame = value; }
         public int ViewIndex { get; set; }
 
@@ -200,10 +207,12 @@ public abstract partial class SdfWorldPassesTestBase {
         public void RefuseRenderSubmission() => m_gpu.FencedSubmissionsBeforeRefusal = 1;
         // Refuses the next background job's submission (a bake's or the lighting's), whichever frame submits it.
         public void RefuseBackgroundSubmission() => m_gpu.BackgroundSubmissionsBeforeRefusal = 0;
+
         public bool RefusedBackgroundSubmission => (m_gpu.BackgroundSubmissionsBeforeRefusal < 0);
+
         public uint HistoryFrames() => BitConverter.ToUInt32(value: Block(), startIndex: Offset(member: SdfWorldPackage.HistoryFrames));
         public uint Period() => BitConverter.ToUInt32(value: Block(), startIndex: Offset(member: SdfWorldPackage.Temporal));
-        public bool Temporal() => Period() != 0u;
+        public bool Temporal() => (Period() != 0u);
         // Whether the latest render settled from a moved change, the resolve's phase restart armed (passGroup.temporalMoved).
         public bool TemporalMoved() => (BitConverter.ToUInt32(value: Block(), startIndex: Offset(member: SdfWorldPackage.TemporalMoved)) != 0u);
         public Vector2 Jitter() {
@@ -218,8 +227,8 @@ public abstract partial class SdfWorldPassesTestBase {
             var offset = (Offset(member: SdfWorldPackage.PreviousView) + (16 * sizeof(float)));
 
             return new Vector2(
-                x: BitConverter.ToSingle(value: block, startIndex: offset),
-                y: BitConverter.ToSingle(value: block, startIndex: (offset + sizeof(float)))
+                x: BitConverter.ToSingle(startIndex: offset, value: block),
+                y: BitConverter.ToSingle(startIndex: (offset + sizeof(float)), value: block)
             );
         }
         // The bytes of the history surface the resolve of one more frame writes.
@@ -235,15 +244,17 @@ public abstract partial class SdfWorldPassesTestBase {
             Runtime?.Dispose();
             m_feed?.Dispose();
             m_environment?.Dispose();
-            Selected?.Dispose();
+            m_first?.Dispose();
             Second?.Dispose();
             // A released residency's tables wait in the device's retirement until the host's teardown drains it, as the
             // windowed host's does.
             if (DrainsOnDispose) { m_gpu?.Services.Retirement.Drain(); }
         }
+
         // Whether disposing the rig also drains the device's retirement, which a law reading what a release leaves there turns
         // off.
         public bool DrainsOnDispose { get; set; } = true;
+
         public void Drain() => m_gpu.Services.Retirement.Drain();
         // Moves the device's clock on without producing a frame.
         public void Advance(TimeSpan by) => m_clock.Advance(by: by);
@@ -253,6 +264,7 @@ public abstract partial class SdfWorldPassesTestBase {
         private byte[] Block() => m_gpu.Memory(bufferHandle: m_gpu.BufferAt(set: m_gpu.BoundSetOf(group: ((uint)ShaderInterfaceGroup.Pass), part: SdfWorldPackage.Parts.Composite), binding: 0));
         private static int Offset(string member) => ((int)SdfWorldInterfaces.SkyParameters.BlockOffsetOf(member: member));
     }
+
     // An external producer handing out one image, tainted until it fills.
     private sealed class TaintingFeed(UploadModelGpu gpu) : IRenderGraphExternalProducer {
         private IGpuImage? m_image;

@@ -43,6 +43,16 @@ The Linux concrete backends behind `Puck.Platform`'s contracts.
 - **Precise waiting**—`LinuxPrecisionWaiter`, a `clock_nanosleep` on
   `CLOCK_MONOTONIC` behind `Puck.Abstractions.Pacing.IPrecisionWaiter`
   (`AddLinuxPrecisionWaiter`), which the host loop's pacer sleeps on.
+- **Audio render**—`PipeWireAudioRenderDeviceFactory` (`AddLinuxAudioRender`)
+  behind `Puck.Platform.Audio.IAudioRenderDeviceFactory`: one playback
+  `pw_stream` from libpipewire-0.3, loaded when the first stream opens, on a
+  `pw_main_loop` the device's own thread runs. The stream offers interleaved
+  stereo s16 at the caller's rate, asks for a quantum of the largest fill
+  quantum (`node.latency`), and fills each buffer the graph requests directly
+  in its mapping. The session manager links it to the default sink and relinks
+  it when that changes; a missing library or server declines with a reason, and
+  a stream error parks on `Fault`, so the world speaker service plays silent
+  and retries.
 - **Declining recording**—`AddLinuxRecordingPlatform` registers
   `Puck.Platform.Recording`'s `DecliningVideoEncoderFactory`/
   `DecliningAudioCaptureSourceFactory`: no Linux video-encoder or
@@ -51,13 +61,11 @@ The Linux concrete backends behind `Puck.Platform`'s contracts.
 
 ## What is absent
 
-No camera-capture, desktop-capture, or audio-render backend.
+No camera-capture or desktop-capture backend.
 `AddLinuxCameraCapture` registers `Puck.Platform.NullCameraCaptureService` and
 `NullNativeImageCaptureService` (a probe reading a view or another probe runs on
 the Vulkan render device through `GpuDeviceProbeKernelHost`, and only a
-camera-triggered probe has no host); no `IAudioRenderDeviceFactory` is registered
-at all (`WorldAudioRenderService` already treats an unresolved factory as
-"no render backend" and parks as `unsupported`).
+camera-triggered probe has no host).
 
 ## Verification
 

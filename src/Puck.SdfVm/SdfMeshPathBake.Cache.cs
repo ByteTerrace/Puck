@@ -133,9 +133,9 @@ public sealed partial class SdfMeshPathBake {
 
     // Ladder builds prepare another process's store. A resident play copy alone cannot satisfy one.
     private bool LadderStores(Group group, int tier) {
-        if (Library.Disk is not { } disk) { return (StoresRung(group, tier, group.Identity) == true); }
-        if ((group.SealedAt(tier: tier) is { } geometry) && disk.Holds(group.Identity, geometry)) { return true; }
-        return (group.Dynamic && disk.Holds(group.Identity, SdfMeshLibrary.FormGeometry(form: group.FormAt(tier: tier, transforms: m_slotPoses))));
+        if (Library.Disk is not { } disk) { return (StoresRung(planned: group, tier: tier, identity: group.Identity) == true); }
+        if ((group.SealedAt(tier: tier) is { } geometry) && disk.Holds(identity: group.Identity, geometry: geometry)) { return true; }
+        return (group.Dynamic && disk.Holds(identity: group.Identity, geometry: SdfMeshLibrary.FormGeometry(form: group.FormAt(tier: tier, transforms: m_slotPoses))));
     }
 
     private long m_fillsStarted;
@@ -533,7 +533,7 @@ public sealed partial class SdfMeshPathBake {
                     if (GroupList.Holds(group: group)) {
                         // A failed restore invalidated the library take. Start as a miss, just
                         // as if it had failed before StartReplacement took the mesh.
-                        if (deferred) { WriteFill(group, disk, mesh.Acquire(), materials); return; }
+                        if (deferred) { WriteFill(group: group, disk: disk, mesh: mesh.Acquire(), materials: materials); return; }
                         if (lost) { CountStarted(how: Start(group: group)); return; }
                         if (!group.Fill) { CompleteDraw(group, SdfProductOutcome.Ready, mesh.Acquire(), numbering: new SdfMeshNumbering(materials, Closed: false)); } else { CompleteDraw(group, (written ? SdfProductOutcome.Ready : SdfProductOutcome.Failed), reason: (written ? null : "store write failed")); }
                     }

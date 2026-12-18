@@ -10,6 +10,7 @@
         <RootNamespace>Puck.Shaders</RootNamespace>
     </PropertyGroup>
     <ItemGroup>
+        <Compile Include="../../build/RunDirectory.cs" Link="Properties/RunDirectory.cs" />
         <ProjectReference Include="../Puck.Abstractions/Puck.Abstractions.csproj" />
         <ProjectReference Include="../Puck.Assets/Puck.Assets.csproj" />
         <ProjectReference Include="../Puck.Confinement/Puck.Confinement.csproj" />

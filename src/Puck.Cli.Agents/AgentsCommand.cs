@@ -8,14 +8,15 @@ namespace Puck.Cli.Agents;
 public static class AgentsCommand {
     /// <summary>The exit code of a wait that ended while the turn still runs.</summary>
     public const int StillRunning = 3;
-    private const string Verb = "agents";
+
     private const string ReceiptJson = "Write the receipt, or with --wait the status, as one JSON object.";
     private const string StatusJson = "Write the status as one JSON object.";
+    private const string Verb = "agents";
 
     /// <summary>Creates <c>puck agents</c>.</summary>
     /// <param name="clock">The CLI host's clock, which every run, wait and age runs on.</param>
     /// <returns>The command.</returns>
-    public static Command Create(TimeProvider clock) => Create(clock: clock, checkout: null);
+    public static Command Create(TimeProvider clock) => Create(checkout: null, clock: clock);
     /// <summary>Creates <c>puck agents</c> bound to <paramref name="checkout"/>, or the working directory when
     /// <see langword="null"/>.</summary>
     /// <param name="clock">The CLI host's clock, which every run, wait and age runs on.</param>
@@ -46,8 +47,8 @@ public static class AgentsCommand {
             CLI session. puck agents starts each turn in a supervisor process of its own that outlives whoever
             started it, records the run under the main checkout's .claude/agents/<id>/ (shared by every
             worktree), and reads the CLI's own event stream back into one status: running, succeeded, failed,
-            exhausted (provider refusal), stopped, timed-out or lost (supervisor gone with no end recorded).
-            Succeeded means the CLI's own end-of-turn event reported success, not merely that it exited 0.
+            exhausted (provider refusal), stopped, checks-failed, timed-out or lost (supervisor gone with no end recorded).
+            Success requires a successful end-of-turn event, exit zero and any required hand-off checks.
             An unset model or effort takes the repository's default (.agents/puck-agents.json, its family
             resolved to the newest listed model), else the CLI's configured default; nothing else picks a CLI,
             model, effort or permission mode, and each CLI runs under its own configuration for the worktree.
@@ -116,10 +117,13 @@ public static class AgentsCommand {
     private static Command Start(TimeProvider clock, string? checkout) {
         var cliOption = new Option<string>(name: "--cli") { Description = "The CLI: claude, codex or agy.", Required = true };
         var worktreeOption = new Option<string?>(name: "--worktree") { Description = "The directory the agent works in; the current directory by default." };
+        var constraintsOption = new Option<string?>(name: "--constraints") { Description = "Current working constraints for every leg." };
+        var obligationOption = new Option<string[]>(name: "--obligation") { Description = "Stable evidence id. Repeat for each obligation. Default: goal." };
         var newWorktreeOption = new Option<string?>(name: "--new-worktree") {
             Description = "Create a worktree of this name under the main checkout's .claude/worktrees, on a new branch of the same name, set it up (puck setup) and run the agent there.",
         };
         var baseOption = new Option<string?>(name: "--base") { Description = "With --new-worktree: the commit or branch it starts from; the current checkout's HEAD by default." };
+
         var (briefOption, promptOption) = PromptOptions();
         var (modelOption, effortOption) = ModelOptions(whose: "the CLI");
         var nameOption = new Option<string?>(name: "--name") { Description = "The run's name; the CLI's name and the time when unset." };
@@ -130,7 +134,7 @@ public static class AgentsCommand {
         var command = new Command(
             description: "Start a run: one agent CLI working in one directory, its first turn launched in a supervisor that outlives this command.",
             name: "start"
-        ) { cliOption, worktreeOption, newWorktreeOption, baseOption, briefOption, promptOption, modelOption, effortOption, nameOption, timeoutOption, waitOption, jsonOption, cliArguments };
+        ) { constraintsOption, obligationOption, cliOption, worktreeOption, newWorktreeOption, baseOption, briefOption, promptOption, modelOption, effortOption, nameOption, timeoutOption, waitOption, jsonOption, cliArguments };
 
         CliOptions.Exclusive(command, worktreeOption, newWorktreeOption);
         CliOptions.Exclusive(command, briefOption, promptOption);
@@ -146,8 +150,8 @@ public static class AgentsCommand {
             Prints a receipt at once (the run's id, state, worktree and what to run next), or with --wait its full
             status after its first turn ends (and, while it waits, a progress line on standard error every 30 seconds). Arguments after -- reach the CLI on every turn as
             given, option-shaped ones included.
-            Exit codes: 0 started (with --wait: the turn succeeded); 1 with --wait, the turn ended without
-            succeeding; 2 refused (an unknown CLI, a CLI not installed, a missing worktree or prompt, a run
+            Exit codes: 0 started (with --wait, succeeded), 2 refused. With --wait the other codes are
+            1 failed, 3 running, 6 stopped and 7 checks-failed. Refusal reasons (an unknown CLI, a CLI not installed, a missing worktree or prompt, a run
             name already taken).
             """);
         command.SetAction(action: WithRuns(checkout: checkout, clock: clock, verb: "start", act: async (result, runs, cancellationToken) => {
@@ -156,7 +160,7 @@ public static class AgentsCommand {
             }
             var cli = result.GetRequiredValue(option: cliOption);
             var name = result.GetValue(option: nameOption);
-            var worktree = (result.GetValue(option: worktreeOption) ?? checkout ?? Environment.CurrentDirectory);
+            var worktree = (result.GetValue(option: worktreeOption) ?? (checkout ?? Environment.CurrentDirectory));
 
             if (result.GetValue(option: newWorktreeOption) is { } newWorktree) {
                 if (runs.ValidateStart(cli: cli, id: name, prompt: prompt) is { } refused) {
@@ -173,6 +177,7 @@ public static class AgentsCommand {
                 worktree = created;
             }
             var answer = await runs.StartAsync(cancellationToken: cancellationToken, request: new AgentStartRequest(
+                Constraints: result.GetValue(option: constraintsOption), Obligations: result.GetValue(option: obligationOption),
                 Cli: cli,
                 Effort: result.GetValue(option: effortOption),
                 Extra: (result.GetValue(argument: cliArguments) ?? []),
@@ -196,29 +201,33 @@ public static class AgentsCommand {
     }
     private static Command Send(TimeProvider clock, string? checkout) {
         var idArgument = RunArgument();
+
         var (briefOption, promptOption) = PromptOptions();
         var timeoutOption = TimeoutOption();
         var waitOption = WaitOption();
         var jsonOption = CliOptions.Json(description: ReceiptJson);
+        var goalOption = new Option<string?>(name: "--goal") { Description = "Replace the shared goal for this and subsequent legs." };
+        var constraintsOption = new Option<string?>(name: "--constraints") { Description = "Replace the shared constraints." };
         var command = new Command(
-            description: "Continue a run with another turn in the same CLI session, once its last turn has ended.",
+            description: "Steer the active turn or continue the same session.",
             name: "send"
-        ) { idArgument, briefOption, promptOption, timeoutOption, waitOption, jsonOption };
+        ) { goalOption, constraintsOption, idArgument, briefOption, promptOption, timeoutOption, waitOption, jsonOption };
 
         CliOptions.Exclusive(command, briefOption, promptOption);
         command.Detail(detail: """
             Use: puck agents send <id> (--brief <file> | --prompt <text>) [--timeout-minutes <minutes>] [--wait] [--json]
-            The CLI continues the session the run's turns have used (codex exec resume, agy --conversation,
-            claude --resume). Send settles a queued relay before resuming. A leg can resume only when
-            the whole relay is idle. Prints a receipt, or with --wait the full status.
-            Exit codes: 0 sent (with --wait: the turn succeeded); 1 with --wait, the turn ended without
-            succeeding; 2 refused (no such run, missing worktree, busy relay, running turn, or no session to continue).
+            During a turn, queue for live Claude or Codex delivery or for the next Antigravity turn.
+            After stop, resume the session and restore its queued plan. --goal and --constraints replace
+            the chain's instructions. Prints a receipt, or with --wait the full status.
+            Exit codes: 0 sent (with --wait, succeeded), 2 refused. With --wait the other codes are
+            1 failed, 3 running, 6 stopped and 7 checks-failed. Refusal reasons (no such run, missing worktree, busy relay or no session to continue).
             """);
         command.SetAction(action: WithRuns(checkout: checkout, clock: clock, verb: "send", act: async (result, runs, cancellationToken) => {
             if (ReadPrompt(brief: result.GetValue(option: briefOption), prompt: result.GetValue(option: promptOption), why: out var why) is not { } prompt) {
                 return CliExit.Refuse(verb: $"{Verb} send", what: "the prompt", why: why);
             }
             var answer = await runs.SendAsync(
+                goal: result.GetValue(option: goalOption), constraints: result.GetValue(option: constraintsOption),
                 cancellationToken: cancellationToken,
                 id: result.GetRequiredValue(argument: idArgument),
                 prompt: prompt,
@@ -287,7 +296,7 @@ public static class AgentsCommand {
         var relayOption = new Option<bool>(name: "--relay") { Description = "Follow the entire relay from any leg until a hold, final turn, lost leg or missing successor." };
         var secondsOption = CliOptions.OptionalCount<int>(
             description: "Wait at most this many seconds. With no bound, wait until the turn ends.",
-            maximum: (int)((uint.MaxValue - 1L) / 1000),
+            maximum: ((int)((uint.MaxValue - 1L) / 1000)),
             minimum: 1,
             name: "--seconds"
         );
@@ -300,16 +309,18 @@ public static class AgentsCommand {
         command.Detail(detail: $"""
             Use: puck agents wait <id> [--relay] [--seconds <n>] [--json]
             --relay waits silently across hand-offs and returns the chain and reason. Repeat with any leg id.
-            Exit codes for --relay: 0 succeeded, converged or max-legs, 1 needs attention, 2 no such relay, {StillRunning} pending.
+            Exit codes for --relay: 0 succeeded, 1 failed, 2 no such relay, {StillRunning} pending, 4 converged, 5 max-legs, 6 stopped, 7 checks-failed.
             A single turn wait prints a progress line on standard error every 30 seconds.
-            Exit codes: 0 the turn succeeded; 1 it ended without succeeding (failed, exhausted, stopped, timed-out or
-            lost); {StillRunning} it still runs when --seconds ran out; 2 refused (no such run).
+            A turn wait returns 0 for success, 1 for failure, exhaustion, timeout or loss, 2 for no such run,
+            {StillRunning} when still running, 6 for stopped and 7 for checks-failed.
             """);
         command.SetAction(action: WithRuns(checkout: checkout, clock: clock, verb: "wait", act: async (result, runs, cancellationToken) => {
             var id = result.GetRequiredValue(argument: idArgument);
             TimeSpan? timeout = ((result.GetValue(option: secondsOption) is { } seconds) ? TimeSpan.FromSeconds(seconds: seconds) : null);
+
             if (result.GetValue(option: relayOption)) {
                 var relay = await runs.WaitRelayAsync(cancellationToken: cancellationToken, id: id, timeout: timeout).ConfigureAwait(continueOnCapturedContext: false);
+
                 Console.Out.WriteLine(value: (result.GetValue(option: jsonOption) ? AgentJson.Write(relay: relay) : AgentText.Describe(relay: relay)));
                 return relay.ExitCode;
             }
@@ -355,13 +366,15 @@ public static class AgentsCommand {
     private static Command Relay(TimeProvider clock, string? checkout) {
         var idArgument = RunArgument();
         var cliOption = new Option<string>(name: "--cli") { Description = "The CLI that takes the work over: claude, codex or agy.", Required = true };
+
         var (modelOption, effortOption) = ModelOptions(whose: "the next leg's CLI");
         var nameOption = new Option<string?>(name: "--name") { Description = "The next leg's run name; this run's name and the CLI's when unset." };
+
         var (briefOption, promptOption) = PromptOptions(what: "A note added to the baton");
         var timeoutOption = TimeoutOption();
         var thenOption = new Option<string[]>(name: "--then") {
             AllowMultipleArgumentsPerToken = false,
-            Description = "A further leg, cli[:model[:effort]], after the next one. Repeat in order. A successful leg needs a commit to advance the plan.",
+            Description = "A further leg, cli[:model[:effort]], after the next one. Repeat in order. A successful leg advances unless it declares convergence with current evidence.",
         };
         var cycleOption = new Option<bool>(name: "--cycle") { Description = "Repeat the next leg and every --then until the plan is held. Requires --max-legs." };
         var maxLegsOption = CliOptions.OptionalCount<int>(description: "The most legs the relay runs, its first included.", minimum: 2, name: "--max-legs");
@@ -381,22 +394,19 @@ public static class AgentsCommand {
                    [--brief <file> | --prompt <note>] [--timeout-minutes <minutes>] [--then <cli[:model[:effort]]>]...
                    [--cycle --max-legs <n>] [--wait] [--json] [-- <cli arguments>...]
             A relay passes the work itself, not a review of it: the next leg starts in the same worktree, on the
-            same branch, from a baton built from the run store (the relay's goal, which is its first leg's first
-            prompt; the previous leg's hand-off; the commits so far; and the note given here). It fixes what it
-            judges wrong and carries the work on. A leg that changes nothing ends the relay: its status reports
-            relay.converged. Asked while the run's turn is running, the relay waits for that turn to end (its
+            same branch, with the current goal, constraints, checkout guidance, previous hand-off, commits and note.
+            A successful leg can declare convergence with evidence at HEAD for every obligation. Asked while the run's turn is running, the relay waits for that turn to end (its
             supervisor starts the next leg), so two agents never work in the worktree at once; asked after,
             the next leg starts at once regardless of the outcome. A run takes one successor. A held request
             can be replaced. A failed, timed-out, stopped or lost turn holds a queued relay even if it
             committed, as does a next leg refused before it starts (not-started). An exhausted turn (the
             provider refused the account) passes unfinished work to a different CLI and holds for the same CLI.
-            Each --then follows a successful leg only if it committed. A zero count holds the plan as converged,
-            an unavailable count as unknown-commits. --cycle repeats the legs up to --max-legs. Every plan leg
+            A failed fast gate gives the session three attempts in all, then holds as checks-failed. --cycle repeats the legs up to --max-legs. Every plan leg
             gets the note and timeout. Arguments after -- reach the next leg only. The baton tells each leg
             its run's name and what its CLI's environment needs. Prints the source run's receipt, naming the
             next leg and whether it waits, or with --wait that leg's full status.
-            Exit codes: 0 relayed (with --wait: the next leg's first turn succeeded); 1 with --wait, it ended
-            without succeeding or never started; 2 refused (no such run, an unknown or missing CLI, a relay
+            Exit codes: 0 relayed (with --wait, successor succeeded), 1 failed or never started, 3 running,
+            6 stopped, 7 checks-failed, 2 refused (no such run, an unknown or missing CLI, a relay
             already asked, or a run already named --name).
             """);
         command.SetAction(action: WithRuns(checkout: checkout, clock: clock, verb: "relay", act: async (result, runs, cancellationToken) => {
@@ -476,7 +486,7 @@ public static class AgentsCommand {
             A turn's end keeps its range while the worktree and branch exist, so removing them erases nothing.
             Stats estimate a lost turn's end from its last heartbeat or, without one, its launch.
             Group totals exclude overlapping runs. The count of lines changed after a run excludes pairs where
-            either run shared its worktree. A converged leg is a relay leg that succeeded without a commit.
+            either run shared its worktree. A converged leg explicitly reported current evidence for every obligation.
             Exit codes: 0 printed; 2 refused (not in a git repository, or no run has the --before id).
             """);
         command.SetAction(action: WithRuns(checkout: checkout, clock: clock, verb: "stats", act: async (result, runs, cancellationToken) => {
@@ -540,13 +550,13 @@ public static class AgentsCommand {
             var store = new AgentRunStore(root: result.GetRequiredValue(option: storeOption));
             var turn = result.GetValue(option: turnOption);
 
+            if (!result.GetValue(option: launchOption)) { AgentSupervisor.ContainSupervisor(); }
             return (result.GetValue(option: launchOption)
                 ? Task.FromResult(result: AgentSupervisor.Launch(id: id, store: store, turn: turn))
                 : AgentSupervisor.RunAsync(clock: clock, id: id, store: store, turn: turn));
         });
         return command;
     }
-
     // A verb's action on the checkout's runs; outside a repository there is no run store, and the verb refuses.
     private static Func<ParseResult, CancellationToken, Task<int>> WithRuns(string verb, TimeProvider clock, string? checkout, Func<ParseResult, AgentRuns, CancellationToken, Task<int>> act) =>
         async (result, cancellationToken) => {
@@ -579,14 +589,14 @@ public static class AgentsCommand {
     );
     private static (Option<string?> Model, Option<string?> Effort) ModelOptions(string whose) => (
         new Option<string?>(name: "--model") {
-            Description = $"The model to ask {whose} for; when unset, the repository's default (.agents/puck-agents.json, its family's newest model), " +
-                "else the CLI's configured default (puck agents probe shows both).",
+            Description = ($"The model to ask {whose} for; when unset, the repository's default (.agents/puck-agents.json, its family's newest model), " +
+                "else the CLI's configured default (puck agents probe shows both)."),
         },
         new Option<string?>(name: "--effort") { Description = $"The reasoning effort to ask {whose} for; when unset, the repository's default, else the CLI's configured default." }
     );
     private static Option<int?> TimeoutOption() => CliOptions.OptionalCount<int>(
         description: "Stop the turn and its process tree after this many minutes, including prompt delivery. No limit by default. Status reports quietMinutes for the caller to judge.",
-        maximum: (int)((uint.MaxValue - 1L) / 60_000),
+        maximum: ((int)((uint.MaxValue - 1L) / 60_000)),
         minimum: 1,
         name: "--timeout-minutes"
     );
@@ -602,7 +612,7 @@ public static class AgentsCommand {
         }
         try {
             return ((brief == "-") ? Console.In.ReadToEnd() : File.ReadAllText(path: brief));
-        } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
+        } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException)) {
             why = $"--brief {brief} cannot be read: {exception.Message}";
             return null;
         }
@@ -621,6 +631,8 @@ public static class AgentsCommand {
     }
     private static int ExitOf(AgentRunState state) => state switch {
         AgentRunState.Succeeded => CliExit.Success,
+        AgentRunState.Stopped => 6,
+        AgentRunState.ChecksFailed => 7,
         AgentRunState.Running => StillRunning,
         _ => CliExit.Failed,
     };

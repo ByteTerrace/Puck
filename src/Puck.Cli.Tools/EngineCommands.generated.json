@@ -2828,6 +2828,14 @@
       "Arguments": [],
       "Options": [
         {
+          "Name": "--fast",
+          "Description": "Build affected CPU suites under the build lease, then run them outside it, plus changed-source format and docs checks. Defer heavy suites and full qualification.",
+          "Max": 1,
+          "Flag": true,
+          "Default": "False",
+          "Aliases": []
+        },
+        {
           "Name": "--merge-base",
           "Description": "Required. The branch the change lands on, such as origin/main or the integration branch your brief names; the change is read against its merge base with HEAD.",
           "Min": 1,

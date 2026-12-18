@@ -61,6 +61,7 @@ internal sealed class FakeGpuDevice :
 
     // A recorder identifies each open list by its handle. Every fake resource draws from one source across devices.
     private static long LastHandle = 0x10000;
+
     internal static nint NextHandle() => checked((nint)Interlocked.Increment(location: ref LastHandle));
 
     /// <summary>Initializes a new instance of the <see cref="FakeGpuDevice"/> class.</summary>
@@ -108,8 +109,11 @@ internal sealed class FakeGpuDevice :
     public bool DefersBatches { get; set; }
     /// <summary>Gets how often an open batch was handed to the queue before its flush.</summary>
     public int BatchSplits { get; private set; }
+
     private bool m_batchOpen;
+
     private readonly List<Fence> m_deferred = [];
+
     // Puts every deferred submission on the queue, in order, setting the signals their completions owe.
     private void HandOffBatch(bool split) {
         if (m_deferred.Count == 0) { return; }
@@ -117,6 +121,7 @@ internal sealed class FakeGpuDevice :
         foreach (var fence in m_deferred) { fence.Undefer(); }
         m_deferred.Clear();
     }
+
     public Action<ulong, ulong>? OnBufferCopy { get; set; }
     /// <summary>Gets or sets optional observations of the actual direct dispatch group counts.</summary>
     public Action<uint, uint, uint>? OnDispatch { get; set; }
@@ -124,6 +129,10 @@ internal sealed class FakeGpuDevice :
     public List<(nint Source, nint Destination, ulong Bytes, ulong SourceOffset, ulong DestinationOffset)>? BufferCopies { get; set; }
     /// <summary>Gets or sets optional observations of the buffers and ranges cleared.</summary>
     public List<(nint Buffer, ulong Bytes)>? BufferClears { get; set; }
+    /// <summary>Gets or sets an optional log, in recording order, of every buffer range a clear zeroes (Counted false) and
+    /// every argument-record range a counted indirect draw may execute (Counted true): its buffer, first byte and byte
+    /// length, which is <c>maxDrawCount</c> records.</summary>
+    public List<(bool Counted, nint Buffer, ulong Offset, ulong Bytes)>? ArgumentRanges { get; set; }
     /// <summary>Gets or sets optional observations of actual buffer access transitions.</summary>
     public List<(nint Buffer, GpuAccess SourceAccess, GpuAccess DestinationAccess, GpuStage SourceStage, GpuStage DestinationStage)>? BufferTransitions { get; set; }
     public Action<int>? OnReadback { get; set; }
@@ -159,7 +168,6 @@ internal sealed class FakeGpuDevice :
     private uint m_pushed;
 
     public GpuDeviceCapabilities? Capabilities => null;
-
     /// <summary>Gets every object created while the device tracks objects, in creation order: a copy taken under the
     /// tracking gate, since a pool's build may create beside the reader.</summary>
     public List<Creation> Created {
@@ -169,6 +177,7 @@ internal sealed class FakeGpuDevice :
             }
         }
     }
+
     private readonly List<Creation> m_created = [];
 
     /// <summary>The native device handle the fake's tracked memory is counted under.</summary>
@@ -182,16 +191,17 @@ internal sealed class FakeGpuDevice :
 
     /// <summary>Gets every fence a submission has reached the device with.</summary>
     public HashSet<Fence> SubmittedFences { get; } = [];
+
     /// <summary>Gets the device-local memory of the tracked images and device-local buffers: an image is its width times
     /// its height times four bytes, a buffer its size.</summary>
     public GpuDeviceMemoryWork Memory { get; }
-
     /// <summary>Gets or sets the memory profile the device reports; the default reports nothing.</summary>
     public GpuMemoryProfile MemoryProfile { get; set; }
     public GpuMemoryReading MemoryReading => GpuMemoryReading.Absent;
     /// <summary>Gets the clock the device hands its background work (<see cref="IGpuDeviceContext.Time"/>): the one it was
     /// made with, the host's when it was made with none.</summary>
     public TimeProvider Clock { get; }
+
     TimeProvider IGpuDeviceContext.Time => Clock;
 
     public void RefreshMemoryReading() { }
@@ -334,11 +344,14 @@ internal sealed class FakeGpuDevice :
         OnDispatch?.Invoke(groupCountX, groupCountY, groupCountZ);
     }
     void IGpuRecorder.DispatchIndirect(nint commandBufferHandle, nint argumentBufferHandle, ulong argumentBufferOffset) => Hit(key: "IGpuRecorder.DispatchIndirect");
-
-    void IGpuRecorder.DrawIndirectCount(nint commandBufferHandle, nint pipelineLayoutHandle, nint argumentBufferHandle, ulong argumentBufferOffset, nint countBufferHandle, ulong countBufferOffset, uint maxDrawCount) => Hit(key: "IGpuRecorder.DrawIndirectCount");
+    void IGpuRecorder.DrawIndirectCount(nint commandBufferHandle, nint pipelineLayoutHandle, nint argumentBufferHandle, ulong argumentBufferOffset, nint countBufferHandle, ulong countBufferOffset, uint maxDrawCount) {
+        ArgumentRanges?.Add(item: (true, argumentBufferHandle, argumentBufferOffset, (((ulong)maxDrawCount) * GpuDrawIndirectCommand.StrideBytes)));
+        Hit(key: "IGpuRecorder.DrawIndirectCount");
+    }
     void IGpuRecorder.ClearStorageImage(nint commandBufferHandle, nint imageHandle, GpuPixelFormat format) => Hit(key: "IGpuRecorder.ClearStorageImage");
     void IGpuRecorder.ClearStorageBuffer(nint commandBufferHandle, nint bufferHandle, ulong sizeBytes, ulong offsetBytes) {
         BufferClears?.Add(item: (bufferHandle, sizeBytes));
+        ArgumentRanges?.Add(item: (false, bufferHandle, offsetBytes, sizeBytes));
         Hit(key: "IGpuRecorder.ClearStorageBuffer");
     }
     void IGpuRecorder.CopyImage(nint commandBufferHandle, nint sourceImageHandle, nint destinationImageHandle, uint width, uint height) => Hit(key: "IGpuRecorder.CopyImage");
@@ -535,22 +548,27 @@ internal sealed class FakeGpuDevice :
 
         return fence;
     }
+
     GpuQueueTimeline IGpuQueueSubmitter.Timeline {
         get {
             Hit(key: "IGpuQueueSubmitter.Timeline");
 
-            return (m_timeline ??= new SubmissionTimeline(this));
+            return (m_timeline ??= new SubmissionTimeline(gpu: this));
         }
     }
+
     private SubmissionTimeline? m_timeline;
+
     private sealed class SubmissionTimeline(FakeGpuDevice gpu) : GpuQueueTimeline {
         private readonly Queue<(ulong Value, long Order)> m_pending = new();
+
         private ulong m_completed;
-        protected override void Signal(ulong value) => m_pending.Enqueue((value, gpu.m_armed));
+
+        protected override void Signal(ulong value) => m_pending.Enqueue(item: (value, gpu.m_armed));
         protected override ulong ReadCompleted() {
-            while (m_pending.TryPeek(out var point)) {
+            while (m_pending.TryPeek(result: out var point)) {
                 foreach (var fence in gpu.SubmittedFences) {
-                    if (fence.Order <= point.Order && !fence.Abandoned && !fence.IsSignaled) { return m_completed; }
+                    if ((fence.Order <= point.Order) && !fence.Abandoned && !fence.IsSignaled) { return m_completed; }
                 }
                 m_completed = m_pending.Dequeue().Value;
             }
@@ -558,6 +576,7 @@ internal sealed class FakeGpuDevice :
         }
         protected override void DisposeNative() { }
     }
+
     void IGpuQueueSubmitter.Submit(ReadOnlySpan<nint> commandBufferHandles) {
         Hit(key: "IGpuQueueSubmitter.Submit");
         Submissions++;
@@ -647,8 +666,8 @@ internal sealed class FakeGpuDevice :
         return new Resource(
             creation: Track(kind: "framebuffer"),
             gpu: this,
-            height: (image?.Height ?? extent?.Height ?? 1U),
-            width: (image?.Width ?? extent?.Width ?? 1U)
+            height: (image?.Height ?? (extent?.Height ?? 1U)),
+            width: (image?.Width ?? (extent?.Width ?? 1U))
         );
     }
     IGpuShaderModule IGpuShaderModuleFactory.Create(GpuShaderStage stage, ReadOnlyMemory<byte> bytecode, string name) {
@@ -721,6 +740,7 @@ internal sealed class FakeGpuDevice :
 
         return created;
     }
+
     ulong IGpuBufferFactory.MappedChunkBytes {
         get {
             Hit(key: "IGpuBufferFactory.MappedChunkBytes");
@@ -728,6 +748,7 @@ internal sealed class FakeGpuDevice :
             return 0UL;
         }
     }
+
     IGpuBuffer IGpuBufferFactory.CreateDeviceLocal(ulong sizeBytes, GpuBufferUsage usage, in GpuObjectName name) {
         Hit(key: "IGpuBufferFactory.CreateDeviceLocal");
 
@@ -858,7 +879,9 @@ internal sealed class FakeGpuDevice :
     /// completion no later submission implies, as one on another queue would be.</summary>
     public sealed class Fence(FakeGpuDevice gpu, Creation? creation = null) : IGpuSubmissionFence {
         private long m_order;
+
         internal long Order => m_order;
+
         private bool m_completed;
         private EventWaitHandle? m_signal;
 
@@ -879,13 +902,6 @@ internal sealed class FakeGpuDevice :
         public bool Pinned { get; set; }
         /// <summary>Gets the signal the outstanding submission asked to be set on its completion, or null.</summary>
         public EventWaitHandle? CompletionSignal => m_signal;
-        public bool ReachedQueue {
-            get {
-                gpu.Hit(key: "IGpuSubmissionFence.ReachedQueue");
-
-                return (!Abandoned && !Deferred);
-            }
-        }
         public bool IsSignaled {
             get {
                 gpu.Hit(key: "IGpuSubmissionFence.IsSignaled");
@@ -895,7 +911,13 @@ internal sealed class FakeGpuDevice :
                 return Retired;
             }
         }
+        public bool ReachedQueue {
+            get {
+                gpu.Hit(key: "IGpuSubmissionFence.ReachedQueue");
 
+                return (!Abandoned && !Deferred);
+            }
+        }
         /// <summary>Gets whether an open batch still defers the fence's submission (<see cref="DefersBatches"/>).</summary>
         public bool Deferred { get; internal set; }
 
@@ -910,6 +932,7 @@ internal sealed class FakeGpuDevice :
             gpu.Hit(key: "IGpuSubmissionFence.HandOff");
             if (Deferred) { gpu.HandOffBatch(split: true); }
         }
+
         internal void Undefer() {
             Deferred = false;
             if (Retired) { _ = m_signal?.Set(); }
@@ -985,7 +1008,7 @@ internal sealed class FakeGpuDevice :
     private static IReadOnlyList<nint> GroupLayoutsOf(GpuPipelineLayoutDescription? layout) {
         if (layout?.Groups is not { Count: > 0 } groups) { return []; }
 
-        var handles = new nint[groups.Max(selector: static group => group.Ordinal) + 1];
+        var handles = new nint[(groups.Max(selector: static group => group.Ordinal) + 1)];
 
         foreach (var group in groups) { handles[group.Ordinal] = NextHandle(); }
 
@@ -994,13 +1017,16 @@ internal sealed class FakeGpuDevice :
 
     private sealed class MappedBuffer(Creation? creation, ulong sizeBytes) : IGpuMappedBuffer {
         public nint BufferHandle { get; } = (creation?.Handle ?? NextHandle());
+
         public ulong ChunkBytes => ((ulong)GpuBufferPages.MinimumPageBytes);
         public ulong MappedBytes => 0UL;
-        public GpuBufferPages Pages { get; } = new(bytes: checked((long)Math.Max(sizeBytes, sizeof(uint))), writable: false);
+
+        public GpuBufferPages Pages { get; } = new(bytes: checked((long)Math.Max(val1: sizeBytes, val2: sizeof(uint))), writable: false);
+
         public ulong SizeBytes => sizeBytes;
         public ulong SpareBytes => 0UL;
-        public void EnsureRoom(ulong bytes) { }
 
+        public void EnsureRoom(ulong bytes) { }
         public void Dispose() => creation?.Release();
         public void Map(ulong offset, ulong bytes) { }
         public GpuMappedRelease Unmap(ulong offset, ulong bytes) => GpuMappedRelease.None;
@@ -1019,9 +1045,13 @@ internal sealed class FakeGpuDevice :
 
         public nint BufferHandle => m_handle;
         public nint CommandBufferHandle => m_handle;
-        public nint DescriptorSetLayoutHandle { get; } = (groupLayouts is null ? 0 : NextHandle());
+
+        public nint DescriptorSetLayoutHandle { get; } = ((groupLayouts is null) ? 0 : NextHandle());
+
         public IReadOnlyList<nint> GroupLayoutHandles => (groupLayouts ?? []);
+
         public GpuRenderPassDescription Description { get; } = new(Colors: [new GpuColorAttachment(FinalLayout: GpuImageLayout.ShaderReadOnly, Format: GpuPixelFormat.R8G8B8A8Unorm, Load: GpuAttachmentLoad.Clear, Store: GpuAttachmentStore.Store)]);
+
         public GpuPixelFormat Format => GpuPixelFormat.R8G8B8A8Unorm;
         public IGpuRenderPass RenderPass => this;
         public GpuImageUsage Usage => GpuImageUsage.Sampled;
@@ -1033,7 +1063,9 @@ internal sealed class FakeGpuDevice :
         public uint Height => height;
         public nint ImageHandle => m_handle;
         public nint ImageViewHandle => imageViewHandle;
-        public nint LayoutHandle { get; } = (groupLayouts is null ? 0 : NextHandle());
+
+        public nint LayoutHandle { get; } = ((groupLayouts is null) ? 0 : NextHandle());
+
         public ulong SizeBytes => sizeBytes;
         public uint Width => width;
 

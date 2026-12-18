@@ -18,6 +18,7 @@ public sealed partial class SdfMeshPathBakeLawTests : IClassFixture<SdfMeshPathB
     // A static copy of two shapes turned 30 degrees about up: a wide plate and a small block standing on it, the block
     // baking with the plate (one run), then a lone block elsewhere.
     private static readonly Quaternion Turn = Quaternion.CreateFromAxisAngle(angle: (MathF.PI / 6f), axis: Vector3.UnitY);
+
     internal static readonly Shape[] Shapes = [
         new(Center: new Vector3(x: 0f, y: 0.3f, z: 0f), Half: new Vector3(x: 3f, y: 0.3f, z: 3f), Rotation: Turn, Material: 0),
         new(Center: new Vector3(x: 0.4f, y: 0.7f, z: -0.2f), Half: new Vector3(value: 0.1f), Rotation: Turn, Material: 1),
@@ -299,13 +300,16 @@ public sealed partial class SdfMeshPathBakeLawTests : IClassFixture<SdfMeshPathB
         // again lands after the ones it loaded: the law pairs each draw with the other run's draw of the same mesh, in
         // whatever row it stands.
         static bool Same(SdfMesh source, SdfMesh decoded) {
-            if (!source.Indices.Span.SequenceEqual(other: decoded.Indices.Span) ||
-                !source.TriangleMaterials.Span.SequenceEqual(other: decoded.TriangleMaterials.Span) ||
-                (source.Positions.Length != decoded.Positions.Length)) {
+            using var original = source.Hold();
+            using var loaded = decoded.Hold();
+
+            if (!original.Indices.Span.SequenceEqual(other: loaded.Indices.Span) ||
+                !original.TriangleMaterials.Span.SequenceEqual(other: loaded.TriangleMaterials.Span) ||
+                (original.Positions.Length != loaded.Positions.Length)) {
                 return false;
             }
-            for (var vertex = 0; (vertex < source.Positions.Length); vertex++) {
-                if (Vector3.Distance(value1: source.Positions.Span[vertex], value2: decoded.Positions.Span[vertex]) > (source.BakeCell.Length() / 1024f)) { return false; }
+            for (var vertex = 0; (vertex < original.Positions.Length); vertex++) {
+                if (Vector3.Distance(value1: original.Positions.Span[vertex], value2: loaded.Positions.Span[vertex]) > (source.BakeCell.Length() / 1024f)) { return false; }
             }
             return true;
         }
@@ -313,7 +317,7 @@ public sealed partial class SdfMeshPathBakeLawTests : IClassFixture<SdfMeshPathB
             var first = expected.Dresser.Dress(frame: frame).DressedDraws();
             var second = actual.Dresser.Dress(frame: frame).DressedDraws().ToList();
 
-            Assert.Equal(first.Count, second.Count);
+            Assert.Equal(expected: first.Count, actual: second.Count);
             foreach (var draw in first) {
                 var match = second.FindIndex(match: other => Same(decoded: other.Mesh, source: draw.Mesh));
 
@@ -516,7 +520,7 @@ public sealed partial class SdfMeshPathBakeLawTests : IClassFixture<SdfMeshPathB
         var words = new uint[layout.Words];
         var entries = new uint[SdfMeshRecord.EntryWords];
 
-        SdfMeshRegion.Write(destination: words, entries: entries, draws: [draw], generations: [1u], layout: layout, meshes: placements);
+        SdfMeshRegion.Write(destination: words, draws: [draw], entries: entries, generations: [1u], layout: layout, meshes: placements);
 
         var skin = ((int)entries[SdfMeshRecord.EntrySkinWord]);
 
@@ -536,72 +540,77 @@ public sealed partial class SdfMeshPathBakeLawTests : IClassFixture<SdfMeshPathB
         Assert.Equal(expected: mesh.Members.ToArray(), actual: reloaded.Members.ToArray());
         Assert.Equal(expected: vertexMembers, actual: reloaded.VertexMembers.ToArray());
     }
-    [Theory]
     [InlineData(0.004f, 0.15f)]
     [InlineData(0f, 0.15f)]
     [InlineData(0f, 0.028f)]
+    [Theory]
     public void SharedClosingPlanesMergeOnlyBuriedCellsAndLeaveTheExteriorClosed(float detail, float plate) {
-        var half = new Vector3(0.12f, 0.18f, 0.18f);
-        var plane = new Vector3(half.X, -half.Y, -half.Z);
+        var half = new Vector3(x: 0.12f, y: 0.18f, z: 0.18f);
+        var plane = new Vector3(x: half.X, y: -half.Y, z: -half.Z);
 
         (SdfMeshGeometry Key, int Caps, int ContourVertices, int Triangles, int Exterior) Bake(bool shared) {
             var builder = new SdfProgramBuilder();
-            var material = builder.AddMaterial(new SdfMaterial(Albedo: Vector3.One));
+            var material = builder.AddMaterial(material: new SdfMaterial(Albedo: Vector3.One));
             var program = builder.BeginInstance(boundCenter: Vector3.Zero, boundRadius: 0.4f,
                     box: (-half, half), detail: detail)
                 .PushField(compose: SdfBlendOp.Union)
-                .ResetPoint().Box(halfExtents: new Vector3(0.3f, plate, 0.15f), material: material, round: 0f)
-                .EndBoxedInstance(material, shared ? [(plane, half)] : []).Build();
-            var group = Assert.Single(SdfMeshBakeGroup.Plan(program, [], 100f,
-                static (selector, dynamic) => new SdfMeshBakeGroup(selector: selector, dynamic: dynamic)));
+                .ResetPoint().Box(halfExtents: new Vector3(x: 0.3f, y: plate, z: 0.15f), material: material, round: 0f)
+                .EndBoxedInstance(material: material, siblingFaces: (shared ? [(plane, half)] : [])).Build();
+            var group = Assert.Single(collection: SdfMeshBakeGroup.Plan(program, [], 100f,
+                static (selector, dynamic) => new SdfMeshBakeGroup(dynamic: dynamic, selector: selector)));
             var caps = 0;
             var contours = 0;
             var cell = Vector3.Zero;
             using var run = new MeshBakeTestRun(new SdfMeshPathBake {
-                PlannedTier = MeshBakeTestRun.PlannedTier, Residency = "closing",
+                PlannedTier = MeshBakeTestRun.PlannedTier,
+                Residency = "closing",
                 RefinementObserver = (_, map) => (caps, contours, cell) = (map.ClosingCells, map.ContourVertices, map.Cell),
             });
             var field = new SdfMeshCpuField(SdfMeshAudit.Field(program, group));
             var frame = new SdfFrame(Program: program, ProgramChanged: true, Time: 0f, Views: []) { FarDistance = 100f };
+
             TestLiveness.Until(reason: run.Bake.Describe, step: () => {
                 _ = run.Dresser.Dress(frame);
                 if (run.Bake.TryTake(run.Bake.Program, out var batch)) {
                     var bytes = new byte[batch.OutputBytes];
                     var offset = 0;
+
                     foreach (var lattice in batch.Lattices) {
                         _ = field.Answer(lattice, bytes, offset);
                         offset += lattice.OutputBytes;
                     }
-                    run.Bake.Complete(batch, bytes);
+                    run.Bake.Complete(batch: batch, samples: bytes);
                 }
                 return !run.Bake.Pending;
             });
-            var mesh = Assert.Single(run.Dresser.Dress(frame).DressedDraws()).Mesh;
-            var (open, nonManifold, _) = SdfMeshAudit.EdgeCounts(mesh);
-            Assert.Equal(0, open);
-            Assert.Equal(0, nonManifold);
+            var mesh = Assert.Single(collection: run.Dresser.Dress(frame).DressedDraws()).Mesh;
+
+            var (open, nonManifold, _) = SdfMeshAudit.EdgeCounts(mesh: mesh);
+            Assert.Equal(actual: open, expected: 0);
+            Assert.Equal(actual: nonManifold, expected: 0);
             // The two exposed faces can end anywhere inside the sibling rectangle.
             // Preserve one whole cell next to each. Even a long strip of buried cells
             // must not be merged all the way to the tilted or clipped part of its rim.
-            var rows = Math.Max(0, (int)MathF.Floor(2f * plate / cell.Y) - 2);
-            var columns = Math.Max(0, (int)MathF.Floor(0.3f / cell.Z) - 2);
-            Assert.InRange(caps, 0, rows * columns);
+            var rows = Math.Max(val1: 0, val2: (((int)MathF.Floor(x: ((2f * plate) / cell.Y))) - 2));
+            var columns = Math.Max(val1: 0, val2: (((int)MathF.Floor(x: (0.3f / cell.Z))) - 2));
+
+            Assert.InRange(actual: caps, high: (rows * columns), low: 0);
             var positions = mesh.Positions.ToArray();
             // The downstream planar simplifier also removes flat interiors on the untiled
             // mesh. Compare the actual contours, then the final untouched exterior.
             return (group.Sealed, caps, contours, mesh.TriangleCount,
-                positions.Count(p => Math.Abs(p.X + half.X) < 0.0001f));
+                positions.Count(predicate: p => (Math.Abs(value: (p.X + half.X)) < 0.0001f)));
         }
-        var plain = Bake(false);
-        var tiled = Bake(true);
-        Assert.NotEqual(plain.Key, tiled.Key);
-        Assert.Equal(0, plain.Caps);
-        Assert.True(tiled.Caps > 0);
-        Assert.True(tiled.ContourVertices < plain.ContourVertices, $"shared {tiled}, separate {plain}");
-        Assert.True(tiled.Triangles <= plain.Triangles, $"shared {tiled}, separate {plain}");
-        Assert.Equal(plain.Exterior, tiled.Exterior);
-    }
+        var plain = Bake(shared: false);
+        var tiled = Bake(shared: true);
 
+        Assert.NotEqual(actual: tiled.Key, expected: plain.Key);
+        Assert.Equal(actual: plain.Caps, expected: 0);
+        Assert.True(condition: (tiled.Caps > 0));
+        Assert.True(condition: (tiled.ContourVertices < plain.ContourVertices), userMessage: $"shared {tiled}, separate {plain}");
+        Assert.True(condition: (tiled.Triangles <= plain.Triangles), userMessage: $"shared {tiled}, separate {plain}");
+        Assert.Equal(actual: tiled.Exterior, expected: plain.Exterior);
+    }
     // A slot's group refines toward the finest detail its instances declare, over their bounds, as a static instance's
     // does: two boxes riding one slot, each its own instance, bake into more triangles and refined cells when they
     // declare a detail finer than the slot's lattice (a pooled creation's embossed text), and the detail keys the mesh.
@@ -722,23 +731,24 @@ public sealed partial class SdfMeshPathBakeLawTests : IClassFixture<SdfMeshPathB
             var spacing = lattice.TapSpacing;
 
             if (lattice.Searches) {
-                _ = lattice.Search(output: bytes.AsSpan(offset, lattice.OutputBytes), probe: SdfMeshBakeTaps.Probe(field: point => Nearest(count: count, first: first, point: point, shapes: shapes).Value, spacing: spacing));
+                _ = lattice.Search(output: bytes.AsSpan(start: offset, length: lattice.OutputBytes), probe: SdfMeshBakeTaps.Probe(field: point => Nearest(count: count, first: first, point: point, shapes: shapes).Value, spacing: spacing));
                 offset += lattice.OutputBytes;
                 continue;
             }
-            for (var local = 0; local < lattice.Samples; local++) {
+            for (var local = 0; (local < lattice.Samples); local++) {
                 var position = lattice.SampleAt(local: local);
 
                 var (value, shape) = Nearest(count: count, first: first, point: position, shapes: shapes);
                 var gradient = (lattice.Gradients ? SdfMeshBakeTaps.Gradient(field: point => Nearest(count: count, first: first, point: point, shapes: shapes).Value, point: position, spacing: spacing) : Vector3.Zero);
 
-                lattice.WriteSample(bytes.AsSpan(offset, lattice.OutputBytes), local, value, materials[shapes[shape].Material], gradient);
+                lattice.WriteSample(output: bytes.AsSpan(start: offset, length: lattice.OutputBytes), local: local, value: value, material: materials[shapes[shape].Material], gradient: gradient);
             }
             offset += lattice.OutputBytes;
         }
 
         return bytes;
     }
+
     // The bake kernel's answer to a pair's batch: each sample's value, material and tetrahedral gradient over the shapes, the
     // first riding slot one and the second slot two; a points lattice without gradients answers the winning shape's slot in
     // the first gradient word.
@@ -750,16 +760,17 @@ public sealed partial class SdfMeshPathBakeLawTests : IClassFixture<SdfMeshPathB
             var spacing = lattice.TapSpacing;
 
             if (lattice.Searches) {
-                _ = lattice.Search(output: bytes.AsSpan(offset, lattice.OutputBytes), probe: SdfMeshBakeTaps.Probe(field: point => Nearest(count: shapes.Length, first: 0, point: point, shapes: shapes).Value, spacing: spacing));
+                _ = lattice.Search(output: bytes.AsSpan(start: offset, length: lattice.OutputBytes), probe: SdfMeshBakeTaps.Probe(field: point => Nearest(count: shapes.Length, first: 0, point: point, shapes: shapes).Value, spacing: spacing));
                 offset += lattice.OutputBytes;
                 continue;
             }
-            for (var local = 0; local < lattice.Samples; local++) {
+            for (var local = 0; (local < lattice.Samples); local++) {
                 var position = lattice.SampleAt(local: local);
 
                 var (value, shape) = Nearest(count: shapes.Length, first: 0, point: position, shapes: shapes);
-                var gradient = lattice.Gradients ? SdfMeshBakeTaps.Gradient(field: point => Nearest(count: shapes.Length, first: 0, point: point, shapes: shapes).Value, point: position, spacing: spacing) : Vector3.Zero;
-                lattice.WriteSample(bytes.AsSpan(offset, lattice.OutputBytes), local, value, shapes[shape].Material, gradient);
+                var gradient = (lattice.Gradients ? SdfMeshBakeTaps.Gradient(field: point => Nearest(count: shapes.Length, first: 0, point: point, shapes: shapes).Value, point: position, spacing: spacing) : Vector3.Zero);
+
+                lattice.WriteSample(output: bytes.AsSpan(start: offset, length: lattice.OutputBytes), local: local, value: value, material: shapes[shape].Material, gradient: gradient);
             }
             offset += lattice.OutputBytes;
         }

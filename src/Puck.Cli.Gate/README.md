@@ -2,6 +2,8 @@
 
 Puck.Cli.Gate holds the verbs that choose and run verification: `affected`, `gate`, `baselines` and `deps`; and `profile`, which reads another .NET process's heap, allocation and thread time through its diagnostics port. The gate shares `locks` with [Core](../Puck.Cli.Core/README.md). These verbs reference none of the verbs composed beside them and no World runtime.
 
+`puck gate --fast --merge-base <base> --suite-jobs 1` projects the expanded plan onto changed-source formatting, selected docs checks and affected CPU suites outside the heavy set. Each selected project builds under the build lease. Tests run after that hold is released. Full qualification retains the same selection and adds solution-wide and heavy steps.
+
 ## Documentation
 
 - [`puck affected`](../../docs/reference/cli.md#puck-affectedthe-checks-a-change-needs)

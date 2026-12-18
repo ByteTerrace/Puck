@@ -24,6 +24,7 @@ public sealed class McpAdversarialTests {
         "_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"adapter-law","version":"1"},"io.modelcontextprotocol/clientCapabilities":{}}
         """;
     private const int StallMilliseconds = 100;
+    private const int StallWindowMilliseconds = 5000;
 
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
@@ -72,10 +73,10 @@ public sealed class McpAdversarialTests {
         using var unnamed = await adapter.ReplyAsync();
         var result = unnamed.RootElement.GetProperty(propertyName: "result");
 
-        Assert.False(condition: result.TryGetProperty(propertyName: "isError", value: out var flagged) && flagged.GetBoolean());
+        Assert.False(condition: (result.TryGetProperty(propertyName: "isError", value: out var flagged) && flagged.GetBoolean()));
         var text = result.GetProperty(propertyName: "content")[0].GetProperty(propertyName: "text").GetString();
 
-        Assert.Contains(expectedSubstring: "1 refused (line 2: [wire.reject: unknown command 'bad'", actualString: text);
+        Assert.Contains(actualString: text, expectedSubstring: "1 refused (line 2: [wire.reject: unknown command 'bad'");
         var structured = result.GetProperty(propertyName: "structuredContent");
 
         Assert.Equal(expected: "refused", actual: structured.GetProperty(propertyName: "status").GetString());
@@ -88,7 +89,7 @@ public sealed class McpAdversarialTests {
 
         var named = world.GetProperty(propertyName: "processId").GetInt32().ToString(provider: CultureInfo.InvariantCulture);
 
-        adapter.Send(line: InProcessAdapter.Request(id: 2, parameters: ("""{"name":"puck_exec","arguments":{"command":"ok","world":""" + $"\"{named}\"" + "}}")));
+        adapter.Send(line: InProcessAdapter.Request(id: 2, parameters: (((string)$"{{\"name\":\"puck_exec\",\"arguments\":{{\"command\":\"ok\",\"world\":\"{named}\"") + "}}")));
         using var selected = await adapter.ReplyAsync();
 
         Assert.False(condition: selected.RootElement.GetProperty(propertyName: "result").GetProperty(propertyName: "structuredContent").TryGetProperty(propertyName: "world", value: out _));
@@ -108,7 +109,7 @@ public sealed class McpAdversarialTests {
         if (!OperatingSystem.IsWindows()) { Assert.Skip(reason: "Windows capability ACLs are required."); return; }
         await using var adapter = new InProcessAdapter(() => new ScriptedSession(entered: null));
 
-        adapter.Send(line: InProcessAdapter.Request(id: 1, parameters: ("""{"name":"puck_exec","arguments":""" + arguments + "}")));
+        adapter.Send(line: InProcessAdapter.Request(id: 1, parameters: (("""{"name":"puck_exec","arguments":""" + arguments) + "}")));
         using var reply = await adapter.ReplyAsync();
         var structured = reply.RootElement.GetProperty(propertyName: "result").GetProperty(propertyName: "structuredContent");
         var answer = (structured.TryGetProperty(propertyName: "commands", value: out var commands) ? commands[0] : structured);
@@ -118,16 +119,16 @@ public sealed class McpAdversarialTests {
         } else {
             var text = answer.GetProperty(propertyName: "output").GetString()!;
 
-            var cut = answer.TryGetProperty(propertyName: "truncated", value: out var truncated) && truncated.GetBoolean();
+            var cut = (answer.TryGetProperty(propertyName: "truncated", value: out var truncated) && truncated.GetBoolean());
 
-            if (expected.StartsWith(value: "truncated", comparisonType: StringComparison.Ordinal)) {
+            if (expected.StartsWith(comparisonType: StringComparison.Ordinal, value: "truncated")) {
                 Assert.True(condition: cut);
                 Assert.InRange(actual: System.Text.Encoding.UTF8.GetByteCount(s: text), low: 1, high: 256);
-                Assert.Contains(expectedSubstring: expected, actualString: text);
+                Assert.Contains(actualString: text, expectedSubstring: expected);
             } else {
                 Assert.False(condition: cut);
                 // The scripted session echoes the command. A filter that returns the whole echo also contains the match.
-                var kept = text.Split(separator: '\n').TakeWhile(predicate: static line => !line.StartsWith(value: "[puck_exec:", comparisonType: StringComparison.Ordinal));
+                var kept = text.Split(separator: '\n').TakeWhile(predicate: static line => !line.StartsWith(comparisonType: StringComparison.Ordinal, value: "[puck_exec:"));
 
                 Assert.Equal(expected: expected, actual: string.Join(separator: '\n', values: kept));
             }
@@ -266,10 +267,18 @@ public sealed class McpAdversarialTests {
             Assert.True(condition: input.Closed);
         } finally { input.Dispose(); await run; }
     }
-    // Law: invalid parameters are refused without touching the attachment, and a closed attachment is reported, never
-    // replayed, and never ends the adapter. A stalled call is closed by whichever deadline reaches it, the adapter's or
-    // the World's, or by the client cancelling it; the next call attaches anew. With no World to attach, calls are
-    // refused before anything is dispatched while discovery still answers.
+    // The client decides to cancel before reading the reply already on the wire.
+    [Fact]
+    public async Task AReplyAlreadyInFlightAtCancellationCannotAnswerTheNextCall() {
+        if (!OperatingSystem.IsWindows()) { Assert.Skip(reason: "Windows capability ACLs are required."); return; }
+        await using var adapter = new InProcessAdapter(createSession: () => new ScriptedSession(entered: null));
+
+        adapter.Send(line: InProcessAdapter.Request(id: 3, parameters: """{"name":"puck_exec","arguments":{"command":"alive"}}"""));
+        await adapter.WhenReplyBufferedAsync();
+        adapter.Cancel(id: 3);
+        Assert.Equal("completed", Status(result: await adapter.ExecAsync(command: "alive", id: 11)));
+    }
+    // Cancelling a request releases its wait. Only the separate operation cancel closes the stalled attachment.
     [InlineData("adapter-deadline")]
     [InlineData("host-deadline")]
     [InlineData("client-cancel")]
@@ -358,13 +367,12 @@ public sealed class McpAdversarialTests {
                 id: 3
             );
             if (closure == "client-cancel") {
-                // A cancelled request is answered by nothing, and ends only its own wait: its operation still runs,
-                // listed with its id, until that id's cancel closes its attachment with an unknown outcome.
-                adapter.Send(line: InProcessAdapter.Request(
-                    id: null,
-                    method: "notifications/cancelled",
-                    parameters: """{"requestId":3}"""
-                ));
+                // Prove delivery: the request's wait goes away without advancing time or ending the operation.
+                var window = TimeSpan.FromMilliseconds(milliseconds: StallWindowMilliseconds);
+
+                await adapter.AdapterClock.WhenArmedAsync(window, count: 1, ct: Token).WaitAsync(HangGuard, Token);
+                adapter.Cancel(id: 3);
+                await adapter.AdapterClock.WhenDisarmedAsync(window, Token).WaitAsync(HangGuard, Token);
                 using var listing = await adapter.RequestAsync(id: 10, parameters: """{"name":"puck_worlds","arguments":{}}""");
                 var running = Assert.Single(collection: listing.RootElement.GetProperty(propertyName: "result").GetProperty(propertyName: "structuredContent").GetProperty(propertyName: "operations").EnumerateArray(),
                     predicate: static operation => (operation.GetProperty(propertyName: "status").GetString() == "pending"));
@@ -474,6 +482,7 @@ public sealed class McpAdversarialTests {
         Assert.False(condition: structured.TryGetProperty(propertyName: "processId", value: out _));
         // The launch is asked for a windowed Vulkan World of the checkout, booting no physical device.
         var request = Assert.Single(collection: asked);
+
         Assert.Equal(expected: (Path.TrimEndingDirectorySeparator(path: scratch.RootPath), Puck.World.WorldBackendPreference.Vulkan, true, false), actual: (request.Checkout, request.Backend, request.Windowed, request.OwnerPlay));
     }
     [Fact]
@@ -482,16 +491,15 @@ public sealed class McpAdversarialTests {
         await using var adapter = new InProcessAdapter(
             createSession: () => new ScriptedSession(entered: null),
             language: new OperatorLanguage(
-                Check: static (source, _) => new OperatorCompileAnswer(false, [.. Enumerable.Range(1, 30).Select(line => new OperatorDiagnostic("test", "error", "bad\nsyntax", source, line, 1))], [], 0, null),
+                Check: static (source, _) => new OperatorCompileAnswer(false, [.. Enumerable.Range(count: 30, start: 1).Select(selector: line => new OperatorDiagnostic(Code: "test", Column: 1, Line: line, Message: "bad\nsyntax", Path: source, Severity: "error"))], [], 0, null),
                 Search: static (_, _) => throw new InvalidOperationException(),
                 Test: static _ => throw new InvalidOperationException()
             )
         );
         using var answer = await adapter.RequestAsync(id: 1, parameters: """{"name":"puck_compile","arguments":{"source":"broken.puck"}}""");
 
-        Assert.Equal(30, answer.RootElement.GetProperty("result").GetProperty("structuredContent").GetProperty("diagnostics").GetArrayLength());
+        Assert.Equal(30, answer.RootElement.GetProperty(propertyName: "result").GetProperty(propertyName: "structuredContent").GetProperty(propertyName: "diagnostics").GetArrayLength());
     }
-
     // Law: a puck_library answer that missed a source which did not parse is an error naming the source, so a broken
     // library file never reads as no match.
     [Fact]
@@ -588,7 +596,7 @@ public sealed class McpAdversarialTests {
                 Start: async (_, stage, token) => {
                     stage(obj: "waiting for the GPU");
                     waiting.TrySetResult();
-                    try { await Task.Delay(delay: Timeout.InfiniteTimeSpan, cancellationToken: token); } finally { cancelled.TrySetResult(); }
+                    try { await Task.Delay(cancellationToken: token, delay: Timeout.InfiniteTimeSpan); } finally { cancelled.TrySetResult(); }
                     throw new InvalidOperationException(message: "unreachable");
                 }
             )
@@ -749,9 +757,9 @@ public sealed class McpAdversarialTests {
     private static string? Status(JsonElement result) => result.GetProperty(propertyName: "status").GetString();
 
     // One adapter and the host it attaches to: pinned to that host's capability file, or following the newest World
-    // in the directory the host publishes into. Requests are sent serially and each reply is read before the next
-    // request, so a reply line always belongs to the request that preceded it.
+    // in the directory the host publishes into. A cancelled request can still have a reply in flight.
     private sealed class InProcessAdapter : IAsyncDisposable {
+        private readonly HashSet<int> m_cancelled = [];
         private readonly LineCaptureStream m_output = new();
         private readonly CancellationTokenSource m_stop = CancellationTokenSource.CreateLinkedTokenSource(token: Token);
 
@@ -806,13 +814,20 @@ public sealed class McpAdversarialTests {
         }
         // Every structured tool reply in these laws must also be readable by a text-only client.
         internal async Task<JsonDocument> ReplyAsync() {
-            var reply = JsonDocument.Parse(json: await m_output.NextLineAsync(cancellationToken: Token).WaitAsync(HangGuard, Token));
+            JsonDocument reply;
 
-            if (reply.RootElement.TryGetProperty("result", out var result) && result.TryGetProperty("structuredContent", out var data)) {
-                var lines = result.GetProperty("content")[0].GetProperty("text").GetString()!.Split('\n');
+            while (true) {
+                reply = JsonDocument.Parse(json: await m_output.NextLineAsync(cancellationToken: Token).WaitAsync(HangGuard, Token));
+                // Discard only a response to an id this client actually cancelled, once.
+                if (!m_cancelled.Remove(item: reply.RootElement.GetProperty(propertyName: "id").GetInt32())) { break; }
+                reply.Dispose();
+            }
+
+            if (reply.RootElement.TryGetProperty(propertyName: "result", value: out var result) && result.TryGetProperty(propertyName: "structuredContent", value: out var data)) {
+                var lines = result.GetProperty(propertyName: "content")[0].GetProperty(propertyName: "text").GetString()!.Split('\n');
 
                 Assert.InRange(lines.Length, 1, 2);
-                Assert.True(JsonElement.DeepEquals(data, JsonElement.Parse(lines[^1])));
+                Assert.True(condition: JsonElement.DeepEquals(element1: data, element2: JsonElement.Parse(lines[^1])));
             }
             return reply;
         }
@@ -822,7 +837,10 @@ public sealed class McpAdversarialTests {
                 method: method,
                 parameters: parameters
             ));
-            return await ReplyAsync();
+            var reply = await ReplyAsync();
+
+            Assert.Equal(id, reply.RootElement.GetProperty(propertyName: "id").GetInt32());
+            return reply;
         }
         // Reads the next reply, which must answer the given request, and returns its structured result.
         internal async Task<JsonElement> ResultAsync(int id) {
@@ -835,12 +853,20 @@ public sealed class McpAdversarialTests {
             return reply.RootElement.GetProperty(propertyName: "result").GetProperty(propertyName: "structuredContent").Clone();
         }
         internal void Send(string line) => Input.Send(line: line);
+        internal void Cancel(int id) {
+            Assert.True(condition: m_cancelled.Add(item: id));
+            Send(line: Request(id: null, method: "notifications/cancelled", parameters: $$"""{"requestId":{{id}}}"""));
+        }
+        internal Task WhenReplyBufferedAsync() => m_output.WhenBufferedAsync().WaitAsync(HangGuard, Token);
         // Sends an exec the session holds until cancelled, due after the stall deadline, and waits until the session
         // has it. Its reply, if any, is read by the caller.
         internal async Task StallAsync(int id, TaskCompletionSource entered) {
             Send(line: Request(
                 id: id,
-                parameters: (("""{"name":"puck_exec","arguments":{"command":"stall","timeoutMs":""" + StallMilliseconds.ToString(provider: CultureInfo.InvariantCulture)) + "}}")
+                parameters: JsonSerializer.Serialize(new {
+                    name = "puck_exec",
+                    arguments = new { command = "stall", timeoutMs = StallMilliseconds, waitMs = StallWindowMilliseconds },
+                })
             ));
             await entered.Task.WaitAsync(
                 HangGuard,
@@ -958,6 +984,7 @@ public sealed class McpAdversarialTests {
         private readonly List<byte> m_partial = [];
 
         internal async Task<string> NextLineAsync(CancellationToken cancellationToken) => await m_lines.Reader.ReadAsync(cancellationToken: cancellationToken);
+        internal async Task WhenBufferedAsync() => Assert.True(condition: await m_lines.Reader.WaitToReadAsync(cancellationToken: Token));
 
         public override void Write(byte[] buffer, int offset, int count) {
             base.Write(

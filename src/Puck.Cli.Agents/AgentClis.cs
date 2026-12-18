@@ -6,13 +6,15 @@ using Puck.Abstractions;
 namespace Puck.Cli.Agents;
 
 public abstract partial class AgentCli {
-    // Claude Code in print mode: the prompt on standard input as text, the stream as stream-json (which needs --verbose).
+    // Claude Code in print mode uses stream JSON on both pipes and echoes replay UUIDs.
     // Nobody answers a permission prompt, so one is denied rather than left waiting; the permission mode is the user's.
     private sealed class ClaudeCli : AgentCli {
+        public override IReadOnlyList<string> Aliases { get; } = ["claude-code"];
+        public override string BatonHint => "Claude Code runs headless. Keep checks in the foreground and use puck agents for other runs in this repository.";
         public override string Name => "claude";
         public override string Product => "Claude Code";
-        public override IReadOnlyList<string> Aliases { get; } = ["claude-code"];
         public override IReadOnlyList<string> SignInArguments { get; } = ["auth", "status"];
+
         // Each turn reports its own usage: its result event sums the turn's requests, whose own usage its assistant events
         // carry.
         protected override bool UsageIsCumulative => false;
@@ -31,11 +33,15 @@ public abstract partial class AgentCli {
         // resolves itself to that family's newest model.
         public override (string? Model, string? Effort) ResolveFamily(string family, string? effort, IReadOnlyList<AgentModel> catalog) => (family, effort);
         public override IReadOnlyList<string> TurnArguments(AgentTurnLaunch launch) => [
-            "--print", "--output-format", "stream-json", "--verbose", "--input-format", "text", "--permission-prompts", "none",
+            "--print", "--output-format", "stream-json", "--verbose", "--input-format", "stream-json", "--replay-user-messages", "--permission-prompts", "none",
             .. ((launch.Session is { } session) ? (string[])["--resume", session] : []),
             .. ModelAndEffort(launch: launch),
             .. launch.Extra,
         ];
+        public override string TurnInput(string prompt) => (new JsonObject {
+            ["type"] = "user",
+            ["message"] = new JsonObject { ["role"] = "user", ["content"] = prompt },
+        }.ToJsonString() + "\n");
         public override bool SignedIn(ChildProcessResult result) {
             if (result.ExitCode != 0) { return false; }
             try {
@@ -46,15 +52,16 @@ public abstract partial class AgentCli {
                 return false;
             }
         }
+
         protected override AgentTurnReading Fold(AgentTurnReading reading, JsonElement element) {
             reading = reading with { Session = (reading.Session ?? Id(member: "session_id", node: element)) };
             switch (Text(member: "type", node: element)) {
                 case "system" when (Text(member: "subtype", node: element) == "init"):
                     return reading with { Model = (reading.Model ?? Text(member: "model", node: element)) };
                 // A rate limit that is not allowed is the provider refusing the account.
-                case "rate_limit_event" when (Member(member: "rate_limit_info", node: element) is var limit) &&
-                    (Text(member: "status", node: limit) is { } status and not ("allowed" or "allowed_warning")):
-                    return reading with { Exhausted = (reading.Exhausted ?? $"rate limit {status} ({Text(member: "rateLimitType", node: limit) ?? "unknown window"})") };
+                case "rate_limit_event" when ((Member(member: "rate_limit_info", node: element) is var limit) &&
+                    (Text(member: "status", node: limit) is { } status and not ("allowed" or "allowed_warning"))):
+                    return reading with { Exhausted = (reading.Exhausted ?? $"rate limit {status} ({(Text(member: "rateLimitType", node: limit) ?? "unknown window")})") };
                 case "assistant" when (Member(member: "content", node: Member(member: "message", node: element)) is { ValueKind: JsonValueKind.Array } content):
                     foreach (var block in content.EnumerateArray()) {
                         reading = Text(member: "type", node: block) switch {
@@ -64,8 +71,14 @@ public abstract partial class AgentCli {
                         };
                     }
                     return reading;
+                // A message Claude takes after a result (one sent while it wrote its answer) opens another turn in the
+                // same process, which ends with its own result.
+                case "user" when (reading.Finished && (Flag(member: "isReplay", node: element) is true)):
+                    return reading with { Finished = false, Succeeded = false };
                 case "result":
                     var succeeded = ((Flag(member: "is_error", node: element) is false) && (Text(member: "subtype", node: element) == "success"));
+                    // A resumed background task reports a zero-turn result before Claude starts our prompt.
+                    if (succeeded && (Count(member: "num_turns", node: element) == 0)) { return reading; }
                     var said = Text(member: "result", node: element);
 
                     reading = reading with { Finished = true, Message = (said ?? reading.Message), Succeeded = succeeded, Usage = Usage(node: element) };
@@ -89,19 +102,16 @@ public abstract partial class AgentCli {
             }
         }
     }
-
-    // Codex exec: the prompt on standard input (`-`), the stream as --json JSONL. A resumed session keeps the working
-    // directory and sandbox it was started with.
+    // The app server accepts turn/steer. Stored exec events from earlier runs also feed the same reading.
     private sealed class CodexCli : AgentCli {
-        public override string Name => "codex";
-        public override string Product => "Codex";
         public override IReadOnlyList<string> Aliases { get; } = ["openai-codex"];
         public override string BatonHint =>
-            "You run in Codex's sandbox. It ends whatever a command leaves running when the command returns, and it may refuse writes outside this " +
-            "worktree until they are approved. To start, wait on or relay another agent, use the Operator's puck_agent_* tools, which run outside the " +
-            "sandbox, or puck agents with --wait.";
-        public override IReadOnlyList<string> SignInArguments { get; } = ["login", "status"];
+            "You run in Codex's sandbox. It ends whatever a command leaves running when the command returns, and it may refuse writes outside this worktree until they are approved. To start, wait on or relay another agent, use the Operator's puck_agent_* tools, which run outside the sandbox, or puck agents with --wait.";
         public override IReadOnlyList<string>? ModelArguments { get; } = ["debug", "models"];
+        public override string Name => "codex";
+        public override string Product => "Codex";
+        public override IReadOnlyList<string> SignInArguments { get; } = ["login", "status"];
+
         // Each turn reports the session's running total.
         protected override bool UsageIsCumulative => true;
 
@@ -109,28 +119,23 @@ public abstract partial class AgentCli {
         // but does not say whether those tokens overlap the non-cached count. Preserve a
         // nonzero write count without guessing how much of the remainder is fresh.
         protected override AgentTokens Tokens(JsonElement usage) {
-            var reads = Count(member: "cached_input_tokens", node: usage);
+            var reads = (Count(member: "cachedInputTokens", node: usage) ?? Count(member: "cached_input_tokens", node: usage));
             var writes = Count(member: "cache_write_input_tokens", node: usage);
-            var fresh = (Count(member: "input_tokens", node: usage) - reads);
+            var fresh = ((Count(member: "inputTokens", node: usage) ?? Count(member: "input_tokens", node: usage)) - reads);
 
             // A report that counts more cache than input says nothing reliable of its fresh input.
             return new AgentTokens(
                 CacheReads: reads,
                 CacheWrites: writes,
                 FreshInput: (((fresh >= 0) && (writes is null or 0)) ? fresh : null),
-                Output: Count(member: "output_tokens", node: usage)
+                Output: (Count(member: "outputTokens", node: usage) ?? Count(member: "output_tokens", node: usage))
             );
         }
 
         public override IReadOnlyList<string> TurnArguments(AgentTurnLaunch launch) => [
-            "exec",
-            .. ((launch.Session is { } session) ? (string[])["resume", session] : ["--cd", launch.Worktree]),
-            "--json",
-            .. ((launch.Model is { Length: > 0 } model) ? (string[])["--model", model] : []),
-            .. ((launch.Effort is { Length: > 0 } effort) ? (string[])["--config", $"model_reasoning_effort=\"{effort}\""] : []),
-            .. launch.Extra,
-            "-",
+            "app-server", "--listen", "stdio://", .. launch.Extra,
         ];
+        public override string TurnInput(string prompt) => new JsonArray(new JsonObject { ["type"] = "text", ["text"] = prompt }).ToJsonString();
         public override IReadOnlyList<AgentModel> Models(string stdout) {
             try {
                 using var catalog = JsonDocument.Parse(json: stdout);
@@ -140,7 +145,7 @@ public abstract partial class AgentCli {
                     node: root
                 ) is { ValueKind: JsonValueKind.Array } models) ? models : Member(member: "data", node: root)) : root);
 
-                return (listed.ValueKind != JsonValueKind.Array) ? [] : [.. listed.EnumerateArray()
+                return ((listed.ValueKind != JsonValueKind.Array) ? [] : [.. listed.EnumerateArray()
                     .Where(predicate: static model => (Text(member: "visibility", node: model) is null or "list"))
                     .Select(selector: static model => new AgentModel(
                         DefaultEffort: Text(member: "default_reasoning_level", node: model),
@@ -148,7 +153,7 @@ public abstract partial class AgentCli {
                         Name: Text(member: "display_name", node: model),
                         Slug: (Text(member: "slug", node: model) ?? string.Empty)
                     ))
-                    .Where(predicate: static model => (model.Slug.Length > 0))];
+                    .Where(predicate: static model => (model.Slug.Length > 0))]);
             } catch (JsonException) {
                 return [];
             }
@@ -162,8 +167,41 @@ public abstract partial class AgentCli {
                 })
                 .OfType<string>()]);
         }
+
         protected override AgentTurnReading Fold(AgentTurnReading reading, JsonElement element) {
-            var item = Member(member: "item", node: element);
+            var payload = Member(member: "params", node: element);
+            var item = Member(member: "item", node: payload);
+
+            switch (Text(member: "method", node: element)) {
+                case "thread/started":
+                    return reading with { Session = Id(member: "id", node: Member(member: "thread", node: payload)) };
+                case "turn/started":
+                    return reading with { Session = (Id(member: "threadId", node: payload) ?? reading.Session) };
+                case "thread/tokenUsage/updated":
+                    var total = Member(member: "total", node: Member(member: "tokenUsage", node: payload));
+                    return reading with { Usage = ((total.ValueKind == JsonValueKind.Object) ? total.Clone() : null) };
+                case "item/started":
+                case "item/completed":
+                    return Text(member: "type", node: item) switch {
+                        "agentMessage" when (Text(member: "text", node: item) is { Length: > 0 } message) => reading with { Message = message, Activity = Clip(text: message) },
+                        "commandExecution" => reading with { Activity = Clip(text: Text(member: "command", node: item)) },
+                        "fileChange" => reading with { Activity = "file change" },
+                        "mcpToolCall" => reading with { Activity = Text(member: "tool", node: item) },
+                        _ => reading,
+                    };
+                case "turn/completed":
+                    var turn = Member(member: "turn", node: payload);
+                    var success = (Text(member: "status", node: turn) == "completed");
+                    return reading with {
+                        Finished = true,
+                        Succeeded = success,
+                        Error = (success ? null : (Text(member: "message", node: Member(member: "error", node: turn)) ?? Text(member: "status", node: turn))),
+                    };
+            }
+            if ((Member(member: "id", node: element).ValueKind == JsonValueKind.Number) && (Member(member: "error", node: element) is { ValueKind: JsonValueKind.Object } error)) {
+                return reading with { Error = Text(member: "message", node: error) };
+            }
+            item = Member(member: "item", node: element);
 
             return Text(member: "type", node: element) switch {
                 "thread.started" => reading with { Session = (reading.Session ?? Id(member: "thread_id", node: element)) },
@@ -186,18 +224,17 @@ public abstract partial class AgentCli {
             };
         }
     }
-
     // Antigravity: the prompt as one stream-json user event on standard input (closing the input ends the session after
     // the turn), the stream as stream-json; a continuation names the conversation.
     private sealed class AntigravityCli : AgentCli {
-        public override string Name => "agy";
-        public override string Product => "Antigravity";
         public override IReadOnlyList<string> Aliases { get; } = ["antigravity"];
         public override string BatonHint =>
-            "You run in Antigravity. Run git, builds, tests and puck commands with BypassSandbox: true, since its terminal sandbox refuses writes " +
-            "outside this worktree; and run them in the foreground, since a command left in the background can end your turn before it finishes.";
-        public override IReadOnlyList<string> SignInArguments { get; } = ["login", "--status"];
+            "Keep the Antigravity sandbox on. Run checks in the foreground. A missing launcher needs a read_file grant for the user's .puck folder. Report refused operations, including writes to shared Git or caches, with the path and permission needed.";
         public override IReadOnlyList<string>? ModelArguments { get; } = ["models"];
+        public override string Name => "agy";
+        public override string Product => "Antigravity";
+        public override IReadOnlyList<string> SignInArguments { get; } = ["login", "--status"];
+
         // Each turn reports the session's running total, summed over its model calls.
         protected override bool UsageIsCumulative => true;
 
@@ -223,16 +260,31 @@ public abstract partial class AgentCli {
                 ? (exact.Slug, null)
                 : (Newest(catalog: catalog, family: family, keep: null)?.Slug, effort));
         public override IReadOnlyList<string> TurnArguments(AgentTurnLaunch launch) => [
-            "--input-format", "stream-json", "--output-format", "stream-json",
+            "--input-format", "stream-json", "--output-format", "stream-json", "--settings", Permissions(worktree: launch.Worktree),
             .. ((launch.Session is { } session) ? (string[])["--conversation", session] : []),
             .. ModelAndEffort(launch: launch),
             .. launch.Extra,
         ];
+
+        // agy matches the whole line on Windows. Preserve the account's allow/ask rules and
+        // include its denials too, since a session override can replace an array.
+        private static string Permissions(string worktree) {
+            var profile = Environment.GetFolderPath(folder: Environment.SpecialFolder.UserProfile);
+            var path = Path.Combine(path1: profile, path2: ".gemini/antigravity-cli/settings.json");
+            var deny = ((File.Exists(path: path) ? JsonNode.Parse(json: File.ReadAllText(path: path), documentOptions: new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip })?["permissions"]?["deny"]?.DeepClone().AsArray() : null) ?? new JsonArray());
+
+            deny.Add(value: @"command(regex:(?i).*\bgh\s+(pr\s+merge\b.*|api\s+.*merge.*))");
+            deny.Add(value: @"command(regex:(?i).*\bgit\s+(stash\s+(drop|pop|clear)|reset\s+.*--hard|clean|checkout\s+--|push\s+(-f|--force|--force-with-lease|--force-if-includes|--mirror|--all|--branches|--delete|-d|--prune|origin\s+(HEAD:)?(refs/heads/)?main))(\s.*|=.*|$))");
+            deny.Add(value: $"write_file({PuckPaths.Slashed(path: Path.Combine(path1: worktree, path2: "experimental"))})");
+            return new JsonObject { ["permissions"] = new JsonObject { ["deny"] = deny } }.ToJsonString();
+        }
+
         public override string TurnInput(string prompt) => (new JsonObject { ["event"] = "user", ["message"] = new JsonObject { ["content"] = prompt } }.ToJsonString() + "\n");
         public override IReadOnlyList<AgentModel> Models(string stdout) => [.. stdout.Split(separator: '\n')
             .Select(selector: static line => line.TrimEnd(trimChar: '\r').Split(separator: '\t'))
             .Where(predicate: static fields => ((fields.Length == 2) && (fields[0].Length > 0) && !fields[0].Contains(value: ' ')))
             .Select(selector: static fields => new AgentModel(DefaultEffort: null, Efforts: [], Name: fields[1].Trim(), Slug: fields[0].Trim()))];
+
         protected override AgentTurnReading Fold(AgentTurnReading reading, JsonElement element) {
             switch (Text(member: "event", node: element)) {
                 case "init":
@@ -240,7 +292,7 @@ public abstract partial class AgentCli {
 
                     return reading with {
                         Model = (reading.Model ?? Text(member: "model", node: ((init.ValueKind == JsonValueKind.Object) ? init : element))),
-                        Session = (reading.Session ?? Id(member: "conversation_id", node: element) ?? Id(member: "conversation_id", node: init)),
+                        Session = (reading.Session ?? (Id(member: "conversation_id", node: element) ?? Id(member: "conversation_id", node: init))),
                     };
                 case "step_update":
                     var step = Payload(element: element, name: "step_update");
@@ -276,7 +328,7 @@ public abstract partial class AgentCli {
                 var called = $"{(Text(member: "name", node: tool) ?? Text(member: "tool_name", node: step))} {Json(length: 120, member: "parameters", node: tool)}";
 
                 return ((Member(member: "error", node: tool) is { ValueKind: not (JsonValueKind.Undefined or JsonValueKind.Null) } failure)
-                    ? $"{called} failed: {Clip(length: 160, text: ((failure.ValueKind == JsonValueKind.Object) ? Text(member: "message", node: failure) : null) ?? failure.GetRawText())}"
+                    ? $"{called} failed: {Clip(length: 160, text: (((failure.ValueKind == JsonValueKind.Object) ? Text(member: "message", node: failure) : null) ?? failure.GetRawText()))}"
                     : called);
             }
         }

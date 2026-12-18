@@ -8,7 +8,7 @@ namespace Puck.Cli.Gate;
 public static class GateCommand {
     private const string Verb = "gate";
 
-    private static int Run(string target, bool gpu, int suiteJobs, int gpuJobs, TimeProvider clock, CancellationToken cancellationToken) {
+    private static int Run(string target, bool fast, bool gpu, int suiteJobs, int gpuJobs, TimeProvider clock, CancellationToken cancellationToken) {
         if (!CliPaths.TryGetRepositoryRoot(repositoryRoot: out var repositoryRoot)) {
             return CliExit.Refused;
         }
@@ -24,6 +24,7 @@ public static class GateCommand {
         var directory = RunDirectory.CreatePath(prefix: "puck-gate-");
 
         return GateRun.Run(
+            fast: fast,
             directory: directory,
             gpu: gpu,
             gpuJobs: gpuJobs,
@@ -40,14 +41,16 @@ public static class GateCommand {
     /// <returns>The command.</returns>
     public static Command Create(TimeProvider clock) {
         var mergeBaseOption = AffectedCommand.MergeBase(description: "Required. The branch the change lands on, such as origin/main or the integration branch your brief names; the change is read against its merge base with HEAD.");
+        var fastOption = new Option<bool>(name: "--fast") { Description = "Build affected CPU suites under the build lease, then run them outside it, plus changed-source format and docs checks. Defer heavy suites and full qualification." };
         var gpuOption = new Option<bool>(name: "--gpu") { Description = "Add the canaries the change reaches (puck test, up to --gpu-jobs legs on the GPU), then the device suites, docs citations and the windowed verbs check, one step after another: real-World and GPU work, so run it on a machine with no competing build or GPU load." };
         var gpuJobsOption = Canary.CanaryGpuJobs.Create();
         var suiteJobsOption = GateSuites.Jobs();
         var command = new Command(
             description: "Build the solution and run the checks a branch's change needs, against its merge base.",
             name: Verb
-        ) { mergeBaseOption, gpuOption, gpuJobsOption, suiteJobsOption };
+        ) { fastOption, mergeBaseOption, gpuOption, gpuJobsOption, suiteJobsOption };
 
+        CliOptions.Exclusive(command, fastOption, gpuOption);
         mergeBaseOption.Required = true;
         command.Detail(detail: (GatePlan.Detail() + $"""
 
@@ -73,6 +76,7 @@ public static class GateCommand {
             admission timeout, or a CLI running from the checkout it would rebuild).
             """));
         command.SetAction(action: (parseResult, cancellationToken) => Task.FromResult(result: Run(
+            fast: parseResult.GetValue(option: fastOption),
             gpu: parseResult.GetValue(option: gpuOption),
             gpuJobs: parseResult.GetValue(option: gpuJobsOption),
             suiteJobs: parseResult.GetValue(option: suiteJobsOption),

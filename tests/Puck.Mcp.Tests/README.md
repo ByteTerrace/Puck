@@ -1,5 +1,9 @@
 # Puck.Mcp.Tests
 
+The stdio cancellation laws observe the request timer disarming while its operation stays live.
+They also buffer a reply before cancellation and check that the client ignores just that id,
+as specified by [MCP cancellation](https://modelcontextprotocol.io/specification/2026-07-28/basic/utilities/cancellation).
+
 These laws hold the MCP server, its remote proxy and its hosting over a fixture World server: standard input that ends
 only at a well-formed end of file, a blocked standard output's deadline and bounded reply queue, cancellation, closed
 and followed attachments, hosted configuration and readiness, and grant revocation and the validated caller. The

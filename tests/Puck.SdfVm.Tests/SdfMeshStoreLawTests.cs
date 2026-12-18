@@ -19,59 +19,65 @@ public sealed class SdfMeshStoreLawTests {
     [Fact]
     public void APlayerReadsAndRestoresThePackageWithoutStampingItAndKeepsReplacementsLocally() {
         using var scratch = new TemporaryDirectory(prefix: "puck-mesh-package-");
-        var producer = new SdfMeshStore(scratch.PathOf("package"));
-        Assert.True(producer.Write(Identity, Geometry, Mesh(), []));
-        Assert.True(SdfMeshStore.WaitForWrites(TimeSpan.FromSeconds(30)));
-        var entry = Assert.Single(producer.EntryPaths());
-        var original = File.ReadAllBytes(entry);
-        File.SetLastWriteTimeUtc(entry, DateTime.UnixEpoch);
-        var stamp = File.GetLastWriteTimeUtc(entry);
-        var player = new SdfMeshStore(scratch.PathOf("install"), packageDirectory: producer.Directory);
-        Assert.True(player.Contains(Identity, Geometry));
-        Assert.True(player.Holds(Identity, Geometry));
-        Assert.True(player.MayHold(Identity, Geometry));
-        Assert.True(player.TryRead(Identity, Geometry, out var mesh, out _, out var why), why);
-        Assert.NotNull(mesh);
+        var producer = new SdfMeshStore(scratch.PathOf(name: "package"));
+
+        Assert.True(condition: producer.Write(Identity, Geometry, Mesh(), []));
+        Assert.True(condition: SdfMeshStore.WaitForWrites(timeout: TimeSpan.FromSeconds(seconds: 30)));
+        var entry = Assert.Single(collection: producer.EntryPaths());
+        var original = File.ReadAllBytes(path: entry);
+
+        File.SetLastWriteTimeUtc(lastWriteTimeUtc: DateTime.UnixEpoch, path: entry);
+        var stamp = File.GetLastWriteTimeUtc(path: entry);
+        var player = new SdfMeshStore(scratch.PathOf(name: "install"), packageDirectory: producer.Directory);
+
+        Assert.True(condition: player.Contains(geometry: Geometry, identity: Identity));
+        Assert.True(condition: player.Holds(geometry: Geometry, identity: Identity));
+        Assert.True(condition: player.MayHold(geometry: Geometry, identity: Identity));
+        Assert.True(condition: player.TryRead(identity: Identity, geometry: Geometry, mesh: out var mesh, materials: out _, refusal: out var why), userMessage: why);
+        Assert.NotNull(@object: mesh);
         mesh.Release();
-        Assert.False(Directory.Exists(player.Directory));
-        Assert.Equal(stamp, File.GetLastWriteTimeUtc(entry));
+        Assert.False(condition: Directory.Exists(path: player.Directory));
+        Assert.Equal(expected: stamp, actual: File.GetLastWriteTimeUtc(path: entry));
 
-        Assert.True(player.Write(Identity, Geometry, null, []));
-        Assert.True(player.TryPeek(Identity, Geometry, out var local, out _, out why), why);
-        Assert.Null(local);
-        Assert.True(producer.TryPeek(Identity, Geometry, out var shipped, out _, out why), why);
-        Assert.NotNull(shipped);
+        Assert.True(condition: player.Write(Identity, Geometry, null, []));
+        Assert.True(condition: player.TryPeek(identity: Identity, geometry: Geometry, mesh: out var local, materials: out _, refusal: out why), userMessage: why);
+        Assert.Null(@object: local);
+        Assert.True(condition: producer.TryPeek(identity: Identity, geometry: Geometry, mesh: out var shipped, materials: out _, refusal: out why), userMessage: why);
+        Assert.NotNull(@object: shipped);
         shipped.Release();
-        Assert.Equal(original, File.ReadAllBytes(entry));
-        Assert.Equal(stamp, File.GetLastWriteTimeUtc(entry));
-        Assert.Throws<ArgumentException>(() => new SdfMeshStore(producer.Directory, packageDirectory: producer.Directory));
-        Assert.Throws<ArgumentException>(() => new SdfMeshStore(player.Directory, packageDirectory: player.IntermediateDirectory));
+        Assert.Equal(expected: original, actual: File.ReadAllBytes(path: entry));
+        Assert.Equal(expected: stamp, actual: File.GetLastWriteTimeUtc(path: entry));
+        Assert.Throws<ArgumentException>(testCode: () => new SdfMeshStore(producer.Directory, packageDirectory: producer.Directory));
+        Assert.Throws<ArgumentException>(testCode: () => new SdfMeshStore(player.Directory, packageDirectory: player.IntermediateDirectory));
     }
-
     [Fact]
     public void ARejectedPackageEntryStaysOnDiskWhileTheInstallRepairsIt() {
         using var scratch = new TemporaryDirectory(prefix: "puck-mesh-repair-");
-        var producer = new SdfMeshStore(scratch.PathOf("package"));
-        Assert.True(producer.Write(Identity, Geometry, null, []));
-        Assert.True(SdfMeshStore.WaitForWrites(TimeSpan.FromSeconds(30)));
-        var entry = Assert.Single(producer.EntryPaths());
-        var damaged = File.ReadAllBytes(entry);
+        var producer = new SdfMeshStore(scratch.PathOf(name: "package"));
+
+        Assert.True(condition: producer.Write(Identity, Geometry, null, []));
+        Assert.True(condition: SdfMeshStore.WaitForWrites(timeout: TimeSpan.FromSeconds(seconds: 30)));
+        var entry = Assert.Single(collection: producer.EntryPaths());
+        var damaged = File.ReadAllBytes(path: entry);
+
         damaged[^1] ^= 1;
-        File.WriteAllBytes(entry, damaged);
-        var player = new SdfMeshStore(scratch.PathOf("install"), packageDirectory: producer.Directory);
-        Assert.False(player.TryRead(Identity, Geometry, out _, out _, out var refusal));
-        Assert.NotNull(refusal);
-        Assert.False(player.Holds(Identity, Geometry));
-        Assert.True(player.Write(Identity, Geometry, null, []));
-        Assert.True(player.Holds(Identity, Geometry));
-        Assert.True(player.TryRead(Identity, Geometry, out _, out _, out var why), why);
-        Assert.Equal(damaged, File.ReadAllBytes(entry));
+        File.WriteAllBytes(bytes: damaged, path: entry);
+        var player = new SdfMeshStore(scratch.PathOf(name: "install"), packageDirectory: producer.Directory);
+
+        Assert.False(condition: player.TryRead(identity: Identity, geometry: Geometry, mesh: out _, materials: out _, refusal: out var refusal));
+        Assert.NotNull(@object: refusal);
+        Assert.False(condition: player.Holds(geometry: Geometry, identity: Identity));
+        Assert.True(condition: player.Write(Identity, Geometry, null, []));
+        Assert.True(condition: player.Holds(geometry: Geometry, identity: Identity));
+        Assert.True(condition: player.TryRead(identity: Identity, geometry: Geometry, mesh: out _, materials: out _, refusal: out var why), userMessage: why);
+        Assert.Equal(expected: damaged, actual: File.ReadAllBytes(path: entry));
     }
 
     private sealed class Messages : Puck.Abstractions.IEngineDiagnosticSink {
         public readonly System.Collections.Concurrent.ConcurrentQueue<string> Lines = new();
+
         public void WriteLine(string source, string? value) {
-            if (value?.StartsWith("[sdf.mesh-store]", StringComparison.Ordinal) == true) { Lines.Enqueue(value); }
+            if (value?.StartsWith(comparisonType: StringComparison.Ordinal, value: "[sdf.mesh-store]") == true) { Lines.Enqueue(item: value); }
         }
     }
 
@@ -79,34 +85,34 @@ public sealed class SdfMeshStoreLawTests {
     public void AShortVolumeReportsEachSkippedMeshButOnlyOnePauseAndRecovery() {
         using var scratch = new TemporaryDirectory(prefix: "puck-mesh-reserve-");
         var clock = VirtualClock.ForDevice();
-        var space = new Puck.Hosting.HostVolumeReading(TotalBytes: 256L << 30, AvailableBytes: 14L << 30);
-        var store = new SdfMeshStore(scratch.PathOf("meshes"), readVolume: _ => space, time: clock);
+        var space = new Puck.Hosting.HostVolumeReading(AvailableBytes: (14L << 30), TotalBytes: (256L << 30));
+        var store = new SdfMeshStore(scratch.PathOf(name: "meshes"), readVolume: _ => space, time: clock);
         var messages = new Messages();
-        using var capture = Puck.Abstractions.EngineDiagnostics.Capture(messages);
-        var identity = SdfMeshStore.IdentityOf(new SdfKernelSet(SdfKernelSet.Kernels.Select(
-            kernel => new ReadOnlyMemory<byte>([((byte)kernel)])).ToArray()));
-        store.Record(identity);
-        Assert.False(store.Write(identity.Value, Geometry, Mesh(), []));
-        Assert.False(store.Write(identity.Value, Geometry, Mesh(), []));
-        Assert.True(SdfMeshStore.WaitForWrites(TimeSpan.FromSeconds(30)));
-        Assert.Empty(store.EntryPaths());
-        Assert.False(Directory.Exists(store.SetDirectoryOf(identity.Value)));
-        Assert.Contains("below the volume reserve", store.ExplainMisses(identity));
-        Assert.Contains("store-finished-skipped=2 ", store.DescribeReads());
-        Assert.Contains("store-volume-shortfall=2147483648B", store.DescribeReads());
-        Assert.Contains("store-writes-dropped=0 ", store.DescribeReads());
-        Assert.Contains("writes paused", Assert.Single(messages.Lines));
-        space = space with { AvailableBytes = 17L << 30 };
-        clock.Advance(TimeSpan.FromSeconds(3));
-        Assert.True(store.Write(identity.Value, Geometry, Mesh(), []));
-        Assert.True(SdfMeshStore.WaitForWrites(TimeSpan.FromSeconds(30)));
-        Assert.Single(store.EntryPaths());
-        Assert.Contains("store-finished-written=1 ", store.DescribeReads());
-        Assert.Contains("store-volume-shortfall=0B", store.DescribeReads());
-        Assert.Collection(messages.Lines, line => Assert.Contains("writes paused", line),
-            line => Assert.Contains("writes resumed", line));
-    }
+        using var capture = Puck.Abstractions.EngineDiagnostics.Capture(sink: messages);
+        var identity = SdfMeshStore.IdentityOf(kernels: new SdfKernelSet(SdfKernelSet.Kernels.Select(
+            selector: kernel => new ReadOnlyMemory<byte>(array: [((byte)kernel)])).ToArray()));
 
+        store.Record(identity: identity);
+        Assert.False(condition: store.Write(identity.Value, Geometry, Mesh(), []));
+        Assert.False(condition: store.Write(identity.Value, Geometry, Mesh(), []));
+        Assert.True(condition: SdfMeshStore.WaitForWrites(timeout: TimeSpan.FromSeconds(seconds: 30)));
+        Assert.Empty(collection: store.EntryPaths());
+        Assert.False(condition: Directory.Exists(path: store.SetDirectoryOf(identity: identity.Value)));
+        Assert.Contains(expectedSubstring: "below the volume reserve", actualString: store.ExplainMisses(identity: identity));
+        Assert.Contains(expectedSubstring: "store-finished-skipped=2 ", actualString: store.DescribeReads());
+        Assert.Contains(expectedSubstring: "store-volume-shortfall=2147483648B", actualString: store.DescribeReads());
+        Assert.Contains(expectedSubstring: "store-writes-dropped=0 ", actualString: store.DescribeReads());
+        Assert.Contains(expectedSubstring: "writes paused", actualString: Assert.Single(collection: messages.Lines));
+        space = space with { AvailableBytes = (17L << 30) };
+        clock.Advance(by: TimeSpan.FromSeconds(seconds: 3));
+        Assert.True(condition: store.Write(identity.Value, Geometry, Mesh(), []));
+        Assert.True(condition: SdfMeshStore.WaitForWrites(timeout: TimeSpan.FromSeconds(seconds: 30)));
+        Assert.Single(collection: store.EntryPaths());
+        Assert.Contains(expectedSubstring: "store-finished-written=1 ", actualString: store.DescribeReads());
+        Assert.Contains(expectedSubstring: "store-volume-shortfall=0B", actualString: store.DescribeReads());
+        Assert.Collection(messages.Lines, line => Assert.Contains(actualString: line, expectedSubstring: "writes paused"),
+            line => Assert.Contains(actualString: line, expectedSubstring: "writes resumed"));
+    }
     [Fact]
     public void PaletteRegistrationNeverChangesStoredBytesAndLoadsIntoTheReadersPalette() {
         using var scratch = new TemporaryDirectory(prefix: "puck-mesh-store-");
@@ -131,10 +137,10 @@ public sealed class SdfMeshStoreLawTests {
 
                 Assert.True(condition: library.TryLoad(Identity, Geometry, palette, out var loaded, out _, out _));
                 Assert.NotNull(@object: loaded);
-                Assert.Equal(source.TriangleMaterials.ToArray(), loaded.TriangleMaterials.ToArray());
+                Assert.Equal(expected: source.TriangleMaterials.ToArray(), actual: loaded.TriangleMaterials.ToArray());
                 var read = (chunked ? loaded.Chunks[0] : loaded);
 
-                Assert.Equal(piece.LevelMaterials(level: 1).ToArray(), read.LevelMaterials(level: 1).ToArray());
+                Assert.Equal(expected: piece.LevelMaterials(level: 1).ToArray(), actual: read.LevelMaterials(level: 1).ToArray());
                 loaded.Release();
             }
         }
@@ -195,7 +201,7 @@ public sealed class SdfMeshStoreLawTests {
         Assert.Equal(expected: mesh.Normals.ToArray(), actual: read.Normals.ToArray());
         Assert.Equal(expected: mesh.Indices.ToArray(), actual: read.Indices.ToArray());
         Assert.Equal(expected: new uint[] { 0, 1 }, actual: read.TriangleMaterials.ToArray());
-        Assert.Equal(mesh.BakeCell, read.BakeCell);
+        Assert.Equal(expected: mesh.BakeCell, actual: read.BakeCell);
 
         var level = Assert.Single(collection: read.Levels);
 
@@ -271,8 +277,9 @@ public sealed class SdfMeshStoreLawTests {
         // Nor will it write there; the store is a cache, and says so rather than throwing.
         Assert.False(condition: store.Write(geometry: Geometry, identity: Identity, materials: [], mesh: Mesh()));
         Assert.True(condition: Directory.Exists(path: path));
-        Assert.Contains("store-finished-failed=1 ", store.DescribeReads());
+        Assert.Contains(expectedSubstring: "store-finished-failed=1 ", actualString: store.DescribeReads());
     }
+
     // The store codes every position on its whole mesh's vertex grid (SdfMeshVertexGrid), whatever the mesh's bake cell:
     // a decoded position lies within one step of the grid of the original, a step on each axis.
     private static float GridStep(SdfMesh mesh) => (mesh.VertexGrid.Half.Length() / SdfMeshVertexGrid.CodeScale);
@@ -286,10 +293,10 @@ public sealed class SdfMeshStoreLawTests {
         var indices = Enumerable.Range(count: 300, start: 0).Select(selector: index => ((uint)index)).ToArray();
         var palette = Enumerable.Range(count: 100, start: 0).Select(selector: index => ((uint)(index % 3))).ToArray();
         var mesh = new SdfMesh(positions, indices, normals, palette,
-            new SdfMeshMember[] { new(2, new Vector3(value: 0.3f), Quaternion.Identity) },
+            new SdfMeshMember[] { new(SlotOffset: 2, Position: new Vector3(value: 0.3f), Orientation: Quaternion.Identity) },
             Enumerable.Range(count: 300, start: 0).Select(selector: index => (((index % 2) == 0) ? (byte)0 : SdfMesh.NoMember)).ToArray()) {
             BakeCell = new Vector3(value: 0.1f),
-            Levels = [new SdfMeshLevel(indices.AsMemory(length: 30, start: 0), palette.AsMemory(length: 10, start: 0), 0.2f)],
+            Levels = [new SdfMeshLevel(Indices: indices.AsMemory(length: 30, start: 0), TriangleMaterials: palette.AsMemory(length: 10, start: 0), Error: 0.2f)],
         };
 
         foreach (var cell in new[] { new Vector3(value: 0.1f), new Vector3(value: 0.0001f), Vector3.Zero }) {
@@ -299,15 +306,17 @@ public sealed class SdfMeshStoreLawTests {
             Assert.True(condition: store.TryRead(geometry: Geometry, identity: Identity, materials: out _, mesh: out var decoded, refusal: out _));
             Assert.NotNull(@object: decoded);
             Assert.Equal(expected: cell, actual: decoded.BakeCell);
+            using var held = decoded.Hold();
+
             for (var index = 0; (index < positions.Length); index++) {
-                Assert.InRange(Vector3.Distance(value1: positions[index], value2: decoded.Positions.Span[index]), 0f, GridStep(mesh: source));
-                Assert.InRange(Vector3.Distance(value1: normals[index], value2: decoded.Normals.Span[index]), 0f, 0.0001f);
+                Assert.InRange(actual: Vector3.Distance(value1: positions[index], value2: held.Positions.Span[index]), low: 0f, high: GridStep(mesh: source));
+                Assert.InRange(actual: Vector3.Distance(value1: normals[index], value2: held.Normals.Span[index]), low: 0f, high: 0.0001f);
             }
-            Assert.Equal(indices, decoded.Indices.ToArray());
-            Assert.Equal(palette, decoded.TriangleMaterials.ToArray());
-            Assert.Equal(mesh.Members.ToArray(), decoded.Members.ToArray());
-            Assert.Equal(mesh.VertexMembers.ToArray(), decoded.VertexMembers.ToArray());
-            Assert.Equal(mesh.LevelIndices(level: 1).ToArray(), decoded.LevelIndices(level: 1).ToArray());
+            Assert.Equal(expected: indices, actual: decoded.Indices.ToArray());
+            Assert.Equal(expected: palette, actual: decoded.TriangleMaterials.ToArray());
+            Assert.Equal(expected: mesh.Members.ToArray(), actual: decoded.Members.ToArray());
+            Assert.Equal(expected: mesh.VertexMembers.ToArray(), actual: decoded.VertexMembers.ToArray());
+            Assert.Equal(expected: mesh.LevelIndices(level: 1).ToArray(), actual: decoded.LevelIndices(level: 1).ToArray());
         }
         var authored = new SdfMesh(positions.AsMemory(length: 3, start: 0), new uint[] { 0, 2, 1 },
             new Vector3[] { Vector3.Zero, new(x: 2, y: 3, z: 4), Vector3.UnitX }, new uint[] { uint.MaxValue });
@@ -316,10 +325,10 @@ public sealed class SdfMeshStoreLawTests {
         Assert.True(condition: store.Write(geometry: Geometry, identity: Identity, materials: [], mesh: chunks));
         Assert.True(condition: store.TryRead(geometry: Geometry, identity: Identity, materials: out _, mesh: out var joined, refusal: out _));
         Assert.NotNull(@object: joined);
-        Assert.Equal(2, joined.Chunks.Count);
+        Assert.Equal(expected: 2, actual: joined.Chunks.Count);
         // A stored normal is its octahedral word: a unit direction, and +z for a zero normal.
-        Assert.Equal(authored.Normals.ToArray().Select(selector: SdfMeshVertexGrid.ConformNormal).ToArray(), joined.Chunks[0].Normals.ToArray());
-        Assert.Equal(authored.TriangleMaterials.ToArray(), joined.Chunks[1].TriangleMaterials.ToArray());
+        Assert.Equal(expected: authored.Normals.ToArray().Select(selector: SdfMeshVertexGrid.ConformNormal).ToArray(), actual: joined.Chunks[0].Normals.ToArray());
+        Assert.Equal(expected: authored.TriangleMaterials.ToArray(), actual: joined.Chunks[1].TriangleMaterials.ToArray());
     }
     [InlineData(0.1f)]
     [InlineData(0.0001f)]
@@ -337,14 +346,14 @@ public sealed class SdfMeshStoreLawTests {
         Assert.True(condition: store.Write(geometry: Geometry, identity: Identity, materials: [], mesh: source));
         Assert.True(condition: store.TryRead(geometry: Geometry, identity: Identity, materials: out _, mesh: out var decoded, refusal: out _));
         Assert.NotNull(@object: decoded);
-        Assert.Equal(decoded.Chunks[0].Positions.Span[2], decoded.Chunks[1].Positions.Span[2]);
+        Assert.Equal(expected: decoded.Chunks[0].Positions.Span[2], actual: decoded.Chunks[1].Positions.Span[2]);
         for (var chunk = 0; (chunk < source.Chunks.Count); chunk++) {
-            var original = source.Chunks[chunk];
-            var read = decoded.Chunks[chunk];
+            using var original = source.Chunks[chunk].Hold();
+            using var read = decoded.Chunks[chunk].Hold();
 
-            Assert.Equal(original.Indices.ToArray(), read.Indices.ToArray());
+            Assert.Equal(expected: original.Indices.ToArray(), actual: read.Indices.ToArray());
             for (var vertex = 0; (vertex < original.Positions.Length); vertex++) {
-                Assert.InRange(Vector3.Distance(value1: original.Positions.Span[vertex], value2: read.Positions.Span[vertex]), 0f, GridStep(mesh: source));
+                Assert.InRange(actual: Vector3.Distance(value1: original.Positions.Span[vertex], value2: read.Positions.Span[vertex]), low: 0f, high: GridStep(mesh: source));
             }
         }
     }
@@ -362,8 +371,8 @@ public sealed class SdfMeshStoreLawTests {
         Assert.True(condition: store.Write(geometry: Geometry, identity: Identity, materials: [], mesh: mesh));
         Assert.True(condition: store.TryRead(geometry: Geometry, identity: Identity, materials: out _, mesh: out var read, refusal: out _));
         Assert.NotNull(@object: read);
-        Assert.Equal(mesh.Indices.ToArray(), read.Indices.ToArray());
-        Assert.Equal(positions, read.Positions.ToArray());
+        Assert.Equal(expected: mesh.Indices.ToArray(), actual: read.Indices.ToArray());
+        Assert.Equal(expected: positions, actual: read.Positions.ToArray());
         Assert.Empty(collection: read.Normals.ToArray());
         Assert.Empty(collection: read.TriangleMaterials.ToArray());
     }
@@ -385,7 +394,7 @@ public sealed class SdfMeshStoreLawTests {
 
         // Room for two entries and the low-water margin a trim leaves (CacheBound.LowWater): the write keeps itself and the
         // more recent of the two.
-        var store = new SdfMeshStore(capacityBytes: (2 * entry.Length) + (entry.Length / 2), directory: directory) { RetainedSets = 0 };
+        var store = new SdfMeshStore(capacityBytes: ((2 * entry.Length) + (entry.Length / 2)), directory: directory) { RetainedSets = 0 };
 
         Assert.True(condition: store.Write(geometry: Geometry, identity: Identity, materials: [], mesh: Mesh()));
         // The bound is enforced on the store's writer once the entry stands.
@@ -403,7 +412,7 @@ public sealed class SdfMeshStoreLawTests {
         using var scratch = new TemporaryDirectory(prefix: "puck-mesh-store-");
         var directory = scratch.PathOf(name: "meshes");
         var entry = File.ReadAllBytes(path: WrittenEntry(directory: scratch.PathOf(name: "sizing")));
-        var store = new SdfMeshStore(capacityBytes: (3 * entry.Length) + (entry.Length / 2), directory: directory) { RetainedSets = 0 };
+        var store = new SdfMeshStore(capacityBytes: ((3 * entry.Length) + (entry.Length / 2)), directory: directory) { RetainedSets = 0 };
         var now = DateTime.UtcNow;
         var active = store.SetDirectoryOf(identity: 1);
         var idle = store.SetDirectoryOf(identity: 2);
@@ -437,7 +446,7 @@ public sealed class SdfMeshStoreLawTests {
         using var scratch = new TemporaryDirectory(prefix: "puck-mesh-store-");
         var directory = scratch.PathOf(name: "meshes");
         var entry = File.ReadAllBytes(path: WrittenEntry(directory: scratch.PathOf(name: "sizing")));
-        var store = new SdfMeshStore(capacityBytes: (2 * entry.Length) + (entry.Length / 2), directory: directory) { RetainedSets = 0 };
+        var store = new SdfMeshStore(capacityBytes: ((2 * entry.Length) + (entry.Length / 2)), directory: directory) { RetainedSets = 0 };
         var own = store.SetDirectoryOf(identity: Identity);
         var now = DateTime.UtcNow;
 
@@ -655,7 +664,9 @@ public sealed class SdfMeshStoreLawTests {
     );
 
     private static SdfMeshLevel Level() => new(Error: 0.25f, Indices: LevelIndices, TriangleMaterials: new uint[] { 9u });
+
     private static readonly uint[] LevelIndices = [0, 1, 2];
+
     // The file an entry is kept in: the name a write of it to a store of its own takes.
     private static string Entry(SdfMeshStore store, SdfMeshGeometry geometry) {
         var probe = new SdfMeshStore(directory: Path.Combine(path1: store.Directory, path2: "probe"));

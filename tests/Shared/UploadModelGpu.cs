@@ -7,12 +7,12 @@ namespace Puck.Testing;
 
 /// <summary>
 /// A device-free GPU that models memory for the one kernel whose effect a host law can predict: the region copy,
-/// <c>region-copy.comp</c>, which every staged <see cref="GpuRegion"/> records. Every buffer is backed by bytes and
+/// <c>region-copy.comp</c>, which every staged <see cref="GpuRegion"/> records. Every buffer has zero-filled storage and
 /// carries its own handle; host writes land in those bytes and are tallied per buffer; descriptor sets remember which
 /// buffer each binding names; and a dispatch recorded while the pipeline built from <see cref="RegionCopyBytecode"/> is
 /// bound runs that kernel's copy at record time: binding 0 holds requests, binding 2 source data, and binding 1 the
 /// destination. The seven-word header states count, runs, source/destination bases, row width and source/destination
-/// strides. The run table maps thread ordinal to logical word (a linear search here; the kernel uses binary search).
+/// strides. The run table maps thread ordinal to logical word (one ordered walk here, binary search in the kernel).
 /// A zero row width reads packed source data by ordinal; a nonzero width maps the logical row and column through each
 /// buffer's stride. Both modes copy uints bit-exactly; packed regions alias their request and source-data bindings. The
 /// dispatch must carry exactly the groups the count needs, and nothing pushes constants to the copy. The copy runs when it
@@ -49,12 +49,16 @@ internal sealed class UploadModelGpu :
     // orders the same way in one command buffer; a copy recorded under neither is refused.
     private readonly HashSet<nint> m_readsOrdered = [];
     private readonly HashSet<(nint CommandBuffer, nint Buffer)> m_bufferReadsOrdered = [];
+
     // The predicate that drops a reset command buffer's reads is made once, so recording allocates none.
     private Predicate<(nint CommandBuffer, nint Buffer)>? m_ofResetCommandBuffer;
     private nint m_resetCommandBuffer;
+
     private readonly nint[] m_boundSets = new nint[8];
+
     // The pass whose debug group is open, and the set each pass last bound at each group (BoundSetOf).
     private string? m_pass;
+
     private readonly Dictionary<(string Part, uint Group), nint> m_passSets = [];
 
     private nint m_boundPipeline;
@@ -62,7 +66,6 @@ internal sealed class UploadModelGpu :
 
     /// <summary>Gets the pipeline the most recent bind selected.</summary>
     public string BoundPipelineName => m_pipelineNames[m_boundPipeline];
-
 
     /// <summary>Initializes a new instance of the <see cref="UploadModelGpu"/> class.</summary>
     /// <param name="clock">The clock the device hands its background work (<see cref="IGpuDeviceContext.Time"/>), which a
@@ -102,6 +105,7 @@ internal sealed class UploadModelGpu :
     /// <summary>Gets the clock the device hands its background work: its inner device's
     /// (<see cref="FakeGpuDevice.Clock"/>).</summary>
     public TimeProvider Clock => m_inner.Clock;
+
     TimeProvider IGpuDeviceContext.Time => Clock;
 
     public void RefreshMemoryReading() { }
@@ -149,7 +153,7 @@ internal sealed class UploadModelGpu :
     /// <summary>Gets every live buffer as its object-name part and created size (<c>part:bytes</c>), in a stable order, so
     /// two readings name the buffers that came or went between them.</summary>
     public IReadOnlyList<string> LiveBuffers => [.. m_buffers.Values
-        .Select(selector: static buffer => $"{buffer.Part ?? "unnamed"}:{buffer.SizeBytes}")
+        .Select(selector: static buffer => $"{(buffer.Part ?? "unnamed")}:{buffer.SizeBytes}")
         .Order(comparer: StringComparer.Ordinal)];
     /// <summary>Gets the host-visible buffers created in host memory and still live.</summary>
     public int HostBuffers => m_buffers.Values.Count(predicate: static buffer => (buffer.HostVisible && !buffer.Aperture));
@@ -197,16 +201,20 @@ internal sealed class UploadModelGpu :
     /// <param name="bufferHandle">The buffer's handle.</param>
     /// <returns>The buffer's current contents.</returns>
     public byte[] Memory(nint bufferHandle) => m_buffers[bufferHandle].Memory;
+
+    /// <summary>Gets every live buffer's handle, the part of its name and its size, so a law can find a table by name.</summary>
+    public IReadOnlyList<(nint Handle, string? Part, ulong SizeBytes, bool HostVisible)> Buffers =>
+        [.. m_buffers.Values.Select(selector: static buffer => (buffer.BufferHandle, buffer.Part, buffer.SizeBytes, buffer.HostVisible))];
+
     /// <summary>Gets the host-visible bytes written since the last <see cref="ResetTallies"/>, per buffer size, for
     /// every storage buffer that received any; uniform blocks are <see cref="BlockBytes"/>'s.</summary>
     /// <returns>Each written buffer's size and the bytes written to it.</returns>
     public (ulong SizeBytes, long Written)[] HostWrites() => [.. m_buffers.Values
         .Where(predicate: buffer => (!buffer.Uniform && (buffer.Written > 0L)))
         .Select(selector: buffer => (buffer.SizeBytes, buffer.Written))];
-    public string DescribeHostWrites() => string.Join(", ", m_buffers.Values
-        .Where(static buffer => !buffer.Uniform && buffer.Written > 0)
-        .Select(static buffer => $"{buffer.Part ?? "unnamed"}={buffer.Written}B"));
-
+    public string DescribeHostWrites() => string.Join(separator: ", ", values: m_buffers.Values
+        .Where(predicate: static buffer => (!buffer.Uniform && (buffer.Written > 0)))
+        .Select(selector: static buffer => $"{(buffer.Part ?? "unnamed")}={buffer.Written}B"));
     /// <summary>Gets the host-visible bytes written to storage buffers since the last <see cref="ResetTallies"/>.</summary>
     /// <returns>The byte count.</returns>
     public long HostBytes() => m_buffers.Values.Where(predicate: static buffer => !buffer.Uniform).Sum(selector: buffer => buffer.Written);
@@ -281,19 +289,25 @@ internal sealed class UploadModelGpu :
     /// <summary>Gets the families every host-visible buffer was created under.</summary>
     public HashSet<string> HostVisibleFamilies { get; } = new(comparer: StringComparer.Ordinal);
 
-    IGpuStorageBuffer IGpuBufferFactory.CreateHostVisibleDeviceLocal(ulong sizeBytes, GpuBufferUsage usage, in GpuObjectName name) => Buffer(aperture: true, hostVisible: true, sizeBytes: sizeBytes, uniform: usage.HasFlag(flag: GpuBufferUsage.Uniform));
+    IGpuStorageBuffer IGpuBufferFactory.CreateHostVisibleDeviceLocal(ulong sizeBytes, GpuBufferUsage usage, in GpuObjectName name) => Buffer(aperture: true, hostVisible: true, sizeBytes: sizeBytes, uniform: usage.HasFlag(flag: GpuBufferUsage.Uniform), part: name.Part);
+
     public Func<GpuObjectName, ulong, GpuBufferPages?>? DestinationPages { get; set; }
+
     IGpuBuffer IGpuBufferFactory.CreateDeviceLocal(ulong sizeBytes, GpuBufferUsage usage, in GpuObjectName name) {
         var pages = DestinationPages?.Invoke(name, sizeBytes);
         var buffer = Buffer(hostVisible: false, sizeBytes: sizeBytes, part: name.Part);
-        return pages is null ? buffer : new PagedBuffer(buffer, pages);
+
+        return ((pages is null) ? buffer : new PagedBuffer(buffer: buffer, pages: pages));
     }
+
     private sealed class PagedBuffer(IGpuBuffer buffer, GpuBufferPages pages) : IGpuPagedBuffer {
-        public GpuBufferPages Pages => pages;
         public nint BufferHandle => buffer.BufferHandle;
+        public GpuBufferPages Pages => pages;
         public ulong SizeBytes => buffer.SizeBytes;
+
         public void Dispose() => buffer.Dispose();
     }
+
     IGpuReadbackBuffer IGpuBufferFactory.CreateReadback(ulong sizeBytes, in GpuObjectName name) => Buffer(hostVisible: true, sizeBytes: sizeBytes);
     IGpuPipeline IGpuPipelineFactory.Create(IGpuRenderPass renderPass, IGpuShaderModule vertexShaderModule, IGpuShaderModule? fragmentShaderModule, GpuGraphicsPipelineDescription description, in GpuObjectName name) =>
         m_inner.Services.PipelineFactory.Create(description: description, fragmentShaderModule: fragmentShaderModule, name: name, renderPass: renderPass, vertexShaderModule: vertexShaderModule);
@@ -340,12 +354,31 @@ internal sealed class UploadModelGpu :
     void IGpuRecorder.DrawIndexed(nint commandBufferHandle, uint indexCount) { }
     void IGpuRecorder.DispatchIndirect(nint commandBufferHandle, nint argumentBufferHandle, ulong argumentBufferOffset) { }
 
-    // The model rasterizes nothing, so a counted indirect draw records nothing, as Draw does.
-    void IGpuRecorder.DrawIndirectCount(nint commandBufferHandle, nint pipelineLayoutHandle, nint argumentBufferHandle, ulong argumentBufferOffset, nint countBufferHandle, ulong countBufferOffset, uint maxDrawCount) { }
+    /// <summary>Gets or sets an optional log of every counted indirect draw: its argument buffer and first record's byte
+    /// offset, the records it may execute (<c>maxDrawCount</c>), and how many of those hold a nonzero index or instance
+    /// count. The model runs no compaction kernel, so every record a counted draw reaches should read empty here; a record
+    /// that does not is one a backend without counted draws would execute.</summary>
+    public List<(nint Buffer, ulong Offset, uint Records, int Occupied)>? CountedDraws { get; set; }
+
+    // The model rasterizes nothing, so a counted indirect draw records nothing but its argument records' state.
+    void IGpuRecorder.DrawIndirectCount(nint commandBufferHandle, nint pipelineLayoutHandle, nint argumentBufferHandle, ulong argumentBufferOffset, nint countBufferHandle, ulong countBufferOffset, uint maxDrawCount) {
+        if ((CountedDraws is not { } log) || !m_buffers.TryGetValue(key: argumentBufferHandle, value: out var buffer)) { return; }
+        var occupied = 0;
+        Span<uint> words = stackalloc uint[GpuDrawIndirectCommand.Words];
+
+        for (var record = 0u; (record < maxDrawCount); record++) {
+            var at = checked((argumentBufferOffset + (((ulong)record) * GpuDrawIndirectCommand.StrideBytes)));
+
+            buffer.Read(destination: MemoryMarshal.AsBytes(span: words), sourceOffsetBytes: at);
+
+            if ((words[GpuDrawIndirectCommand.IndexCountWord] != 0u) || (words[GpuDrawIndirectCommand.InstanceCountWord] != 0u)) { occupied++; }
+        }
+        log.Add(item: (argumentBufferHandle, argumentBufferOffset, maxDrawCount, occupied));
+    }
     void IGpuRecorder.ClearStorageImage(nint commandBufferHandle, nint imageHandle, GpuPixelFormat format) { }
     void IGpuRecorder.ClearStorageBuffer(nint commandBufferHandle, nint bufferHandle, ulong sizeBytes, ulong offsetBytes) {
         if (m_buffers.TryGetValue(key: bufferHandle, value: out var buffer)) {
-            buffer.Memory.AsSpan(length: checked((int)sizeBytes), start: 0).Clear();
+            buffer.Clear(length: sizeBytes, offset: offsetBytes);
         }
     }
     void IGpuRecorder.CopyImage(nint commandBufferHandle, nint sourceImageHandle, nint destinationImageHandle, uint width, uint height) { }
@@ -355,8 +388,7 @@ internal sealed class UploadModelGpu :
     void IGpuRecorder.CopyBufferToImage(nint commandBufferHandle, nint bufferHandle, nint imageHandle, in GpuCopyFootprint footprint) { }
     void IGpuRecorder.CopyImageToBuffer(nint commandBufferHandle, nint imageHandle, nint bufferHandle, in GpuCopyFootprint footprint) { }
     void IGpuRecorder.CopyBuffer(nint commandBufferHandle, nint sourceBufferHandle, nint destinationBufferHandle, ulong sizeBytes, ulong sourceOffsetBytes, ulong destinationOffsetBytes) {
-        m_buffers[sourceBufferHandle].Memory.AsSpan(length: checked((int)sizeBytes), start: checked((int)sourceOffsetBytes))
-            .CopyTo(destination: m_buffers[destinationBufferHandle].Memory.AsSpan(start: checked((int)destinationOffsetBytes)));
+        m_buffers[sourceBufferHandle].CopyTo(destination: m_buffers[destinationBufferHandle], from: sourceOffsetBytes, to: destinationOffsetBytes, length: sizeBytes);
         BufferCopyBytes += sizeBytes;
         if (m_buffers[destinationBufferHandle].Part is { } part) {
             m_copiedInto[part] = (BufferCopyBytesInto(part: part) + sizeBytes);
@@ -399,9 +431,9 @@ internal sealed class UploadModelGpu :
             throw new InvalidOperationException(message: "A region copy was recorded with no barrier ordering the earlier compute reads of its destination before it.");
         }
 
-        var request = MemoryMarshal.Cast<byte, uint>(span: m_buffers[m_bindings[(m_boundSet, GpuRegion.CopyRequestBinding)]].Memory.AsSpan());
-        var source = MemoryMarshal.Cast<byte, uint>(span: m_buffers[m_bindings[(m_boundSet, GpuRegion.CopySourceBinding)]].Memory.AsSpan());
-        var destination = MemoryMarshal.Cast<byte, uint>(span: m_buffers[m_bindings[(m_boundSet, 1u)]].Memory.AsSpan());
+        var request = m_buffers[m_bindings[(m_boundSet, GpuRegion.CopyRequestBinding)]];
+        var source = m_buffers[m_bindings[(m_boundSet, GpuRegion.CopySourceBinding)]];
+        var destination = m_buffers[m_bindings[(m_boundSet, 1u)]];
 
         var (count, runCount, blockBase, destinationBase) = (request[0], request[1], request[2], request[3]);
         const uint Header = GpuRegion.CopyHeaderWords;
@@ -412,13 +444,16 @@ internal sealed class UploadModelGpu :
 
         // The kernel's thread t is its row times CopyRowThreads plus its column, and copies every word from t in steps of
         // the dispatch's threads, so together they copy each word below the count once.
+        // Unlike simultaneous shader threads the model visits ordinals in order. Each run boundary
+        // needs one lookup, even when a probe upload scatters millions of words across many pages.
+        var run = 0u;
+        var next = ((runCount > 1) ? request[(((int)Header) + 3)] : count);
+
         for (var thread = 0u; (thread < count); thread++) {
-            var run = (runCount - 1u);
-
-            while (request[((int)((Header + (run * 2u)) + 1u))] > thread) {
-                run--;
+            while (thread >= next) {
+                run++;
+                next = (((run + 1) < runCount) ? request[((int)((Header + (run * 2)) + 3))] : count);
             }
-
             var word = (request[((int)(Header + (run * 2u)))] + (thread - request[((int)((Header + (run * 2u)) + 1u))]));
             var sourceWord = (blockBase + thread);
             var destinationWord = (destinationBase + word);
@@ -471,8 +506,10 @@ internal sealed class UploadModelGpu :
     );
 
     void IGpuQueueSubmitter.AddExternalWait(GpuExternalWait wait) => m_inner.Services.QueueSubmitter.AddExternalWait(wait: wait);
+
     GpuQueueTimeline IGpuQueueSubmitter.Timeline => m_inner.Services.QueueSubmitter.Timeline;
-    IGpuSubmissionFence IGpuQueueSubmitter.CreateSubmissionFence(GpuObjectName name) => m_inner.Services.QueueSubmitter.CreateSubmissionFence(name);
+
+    IGpuSubmissionFence IGpuQueueSubmitter.CreateSubmissionFence(GpuObjectName name) => m_inner.Services.QueueSubmitter.CreateSubmissionFence(name: name);
     void IGpuQueueSubmitter.Submit(ReadOnlySpan<nint> commandBufferHandles) {
         m_inner.Services.QueueSubmitter.Submit(commandBufferHandles: commandBufferHandles);
     }
@@ -497,18 +534,109 @@ internal sealed class UploadModelGpu :
     }
     void IGpuQueueSubmitter.BeginBatch() => m_inner.Services.QueueSubmitter.BeginBatch();
     void IGpuQueueSubmitter.FlushBatch() => m_inner.Services.QueueSubmitter.FlushBatch();
+
     private sealed class MemoryBuffer(nint handle, bool hostVisible, bool aperture, ConcurrentDictionary<nint, MemoryBuffer> owner, ulong sizeBytes, bool uniform, string? part) : IGpuStorageBuffer, IGpuReadbackBuffer {
+        // A model can bind hundreds of MiB of probe, mesh and readback space without running a shader
+        // that writes a byte. Back only written pages. A law asking for the array borrows a live view,
+        // so from that point onward all reads and writes must use that same contiguous storage.
+        private const int Page = (16 * 1024);
+
+        private byte[]? m_bytes = ((sizeBytes <= Page) ? new byte[sizeBytes] : null);
+        private byte[]?[]? m_pages = ((sizeBytes > Page) ? new byte[(1 + ((checked((int)sizeBytes) - 1) / Page))][] : null);
+
+        public byte[] Memory {
+            get {
+                if (m_bytes is null) {
+                    var bytes = new byte[sizeBytes];
+
+                    Read(bytes);
+                    m_bytes = bytes;
+                    m_pages = null;
+                }
+                return m_bytes;
+            }
+        }
+
+        // The copy kernel addresses aligned words. A word never straddles two pages.
+        public uint this[int word] {
+            get {
+                var offset = checked((word * sizeof(uint)));
+
+                CheckRange(length: sizeof(uint), offset: ((ulong)offset));
+                var bytes = PartAt(offset, sizeof(uint), write: false);
+
+                return (bytes.IsEmpty ? 0 : MemoryMarshal.Read<uint>(source: bytes));
+            }
+            set {
+                var offset = checked((word * sizeof(uint)));
+
+                CheckRange(length: sizeof(uint), offset: ((ulong)offset));
+                var bytes = PartAt(offset, sizeof(uint), write: (value != 0));
+
+                if (!bytes.IsEmpty) { MemoryMarshal.Write(destination: bytes, value: in value); }
+            }
+        }
+
+        private void CheckRange(ulong offset, ulong length) {
+            ArgumentOutOfRangeException.ThrowIfGreaterThan(offset, sizeBytes);
+            ArgumentOutOfRangeException.ThrowIfGreaterThan(length, (sizeBytes - offset));
+        }
+        // Empty denotes an untouched page. Even a copy from one must erase old destination bytes.
+        private Span<byte> PartAt(int offset, int count, bool write) {
+            if (m_bytes is not null) { return m_bytes.AsSpan(length: count, start: offset); }
+            ref var page = ref m_pages![(offset / Page)];
+
+            if (write) { page ??= new byte[Page]; }
+            return ((page is null) ? default : page.AsSpan(length: count, start: (offset % Page)));
+        }
+
+        public void Clear(ulong offset, ulong length) {
+            CheckRange(length: length, offset: offset);
+            while (length > 0) {
+                var count = Math.Min(val1: length, val2: (Page - (offset % Page)));
+
+                PartAt(((int)offset), ((int)count), write: false).Clear();
+                offset += count;
+                length -= count;
+            }
+        }
+        public void CopyTo(MemoryBuffer destination, ulong from, ulong to, ulong length) {
+            CheckRange(length: length, offset: from);
+            destination.CheckRange(length: length, offset: to);
+            while (length > 0) {
+                var count = Math.Min(val1: length, val2: (Page - Math.Max(val1: (from % Page), val2: (to % Page))));
+                var source = PartAt(((int)from), ((int)count), write: false);
+                var target = destination.PartAt(((int)to), ((int)count), write: !source.IsEmpty);
+
+                if (source.IsEmpty) { target.Clear(); } else { source.CopyTo(destination: target); }
+                from += count;
+                to += count;
+                length -= count;
+            }
+        }
+
         public bool Aperture => aperture;
         public nint BufferHandle => handle;
         public bool HostVisible => hostVisible;
-        public byte[] Memory { get; } = new byte[checked((int)sizeBytes)];
         public string? Part => part;
         public ulong SizeBytes => sizeBytes;
         public bool Uniform => uniform;
         public long Written { get; set; }
 
         public void Dispose() => _ = owner.TryRemove(key: handle, value: out _);
-        public void Read(Span<byte> destination, ulong sourceOffsetBytes = 0UL) => Memory.AsSpan(length: destination.Length, start: checked((int)sourceOffsetBytes)).CopyTo(destination: destination);
+        public void Read(Span<byte> destination, ulong sourceOffsetBytes = 0UL) {
+            CheckRange(offset: sourceOffsetBytes, length: ((ulong)destination.Length));
+            var offset = ((int)sourceOffsetBytes);
+
+            while (!destination.IsEmpty) {
+                var count = Math.Min(val1: destination.Length, val2: (Page - (offset % Page)));
+                var source = PartAt(offset, count, write: false);
+
+                if (source.IsEmpty) { destination[..count].Clear(); } else { source.CopyTo(destination: destination); }
+                destination = destination[count..];
+                offset += count;
+            }
+        }
         public void Write<T>(ReadOnlySpan<T> data) where T : unmanaged => Write(
             data: data,
             destinationOffsetBytes: 0UL
@@ -516,8 +644,17 @@ internal sealed class UploadModelGpu :
         public void Write<T>(ReadOnlySpan<T> data, ulong destinationOffsetBytes) where T : unmanaged {
             var bytes = MemoryMarshal.AsBytes(span: data);
 
-            bytes.CopyTo(destination: Memory.AsSpan(start: checked((int)destinationOffsetBytes)));
+            CheckRange(offset: destinationOffsetBytes, length: ((ulong)bytes.Length));
             Written += bytes.Length;
+            var offset = ((int)destinationOffsetBytes);
+
+            while (!bytes.IsEmpty) {
+                var count = Math.Min(val1: bytes.Length, val2: (Page - (offset % Page)));
+
+                bytes[..count].CopyTo(destination: PartAt(offset, count, write: true));
+                bytes = bytes[count..];
+                offset += count;
+            }
         }
     }
 }

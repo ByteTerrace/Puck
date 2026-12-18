@@ -87,13 +87,13 @@ public static class FormatFileProject {
             var document = XDocument.Load(uri: project);
             var items = new XElement(name: "ItemGroup");
 
-            // Conversion copies linked sources locally. Drop inherited links so each source appears
-            // once in the project, regardless of which helpers a particular file app imports.
+            // Conversion copies the file app's helpers locally. Remove the second set inherited
+            // from Directory.Build.props, including the launcher's items without Link metadata.
             items.Add(content: new XElement(
                 name: "Compile",
                 content: new XAttribute(
                     name: "Remove",
-                    value: "@(Compile->HasMetadata('Link'))"
+                    value: "@(Compile->WithMetadataValue('DefiningProjectFullPath', '$(DirectoryBuildPropsPath)'))"
                 )
             ));
 
