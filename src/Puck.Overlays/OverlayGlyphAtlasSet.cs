@@ -18,12 +18,15 @@ public sealed class OverlayGlyphAtlasSet {
     private const string OverlayPackName = "overlay-glyphs.pack";
 
     private readonly string m_fontsDirectory;
+    private readonly string m_packsDirectory;
 
     /// <summary>Initializes a new instance of the <see cref="OverlayGlyphAtlasSet"/> class over an assets root.</summary>
-    /// <param name="fontsDirectory">The directory holding <c>source/JetBrainsMono-Regular.ttf</c>, where the derived
-    /// packs are cached.</param>
+    /// <param name="fontsDirectory">The directory holding <c>source/JetBrainsMono-Regular.ttf</c>.</param>
+    /// <param name="packsDirectory">The directory the derived packs are cached in; <paramref name="fontsDirectory"/> when
+    /// <see langword="null"/>. A host whose fonts ship in an installed version names a directory of the person's own, so
+    /// nothing is written into the install.</param>
     /// <exception cref="ArgumentException"><paramref name="fontsDirectory"/> is <see langword="null"/>, empty, or whitespace.</exception>
-    public OverlayGlyphAtlasSet(string fontsDirectory) {
+    public OverlayGlyphAtlasSet(string fontsDirectory, string? packsDirectory = null) {
         if (string.IsNullOrWhiteSpace(value: fontsDirectory)) {
             throw new ArgumentException(
                 message: "A fonts directory must be provided.",
@@ -32,6 +35,7 @@ public sealed class OverlayGlyphAtlasSet {
         }
 
         m_fontsDirectory = fontsDirectory;
+        m_packsDirectory = (packsDirectory ?? fontsDirectory);
     }
 
     // The appended codepoint list's key contribution — plain int32 little-endian, in caller order, so two callers
@@ -117,7 +121,7 @@ public sealed class OverlayGlyphAtlasSet {
         );
 
         var packPath = Path.Combine(
-            path1: m_fontsDirectory,
+            path1: m_packsDirectory,
             path2: ((extraCodePoints is { Count: > 0 })
                 ? $"overlay-glyphs-{Convert.ToHexStringLower(bytes: extraHash)}.pack"
                 : OverlayPackName)

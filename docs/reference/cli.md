@@ -538,7 +538,15 @@ stored tiers under a memory budget. With `--no-bake` (a machine without a GPU)
 one headless boot fills the device-free caches instead, and the mesh store
 stays empty until `channel caches fetch` fills it. The mesh store keys by the
 bake's code and kernel bytecode, never the adapter. The driver's pipeline cache
-is per adapter and is not shipped. The folder's `Puck.World` started with no
+is per adapter and is not shipped. A player boot keeps it, the shader
+compiler's outputs and the overlay's glyph packs in the person's Puck folder
+(`PlayerBuildLayout.DeviceCacheDirectories`), never in the installed version's,
+so an update keeps them: each is keyed by what it was made from (backend,
+adapter, driver and kernel set; source closure; font, code and repertoire). On
+the Steam Machine's RADV that pipeline cache alone (6.9 MB) turns a 64.8 s cold
+first view into 16.0 s, as Mesa's own disk cache alone does; a release does not
+ship one for a device, which would make every release candidate run on that
+device before it is signed. The folder's `Puck.World` started with no
 arguments opens the world `player.json` names. The verb writes `player.json` at
 its first write (incomplete) and again at its end, and rebuilds only a folder
 that holds one: everything but `cache/` is replaced, and the caches stay, since
@@ -560,8 +568,10 @@ one, since only Windows compiles Direct3D 12 shaders.
 
 A completed player's `cache/meshes` is read-only. The World, `mesh audit` and
 `bench scene` first look for a replacement under the user's
-`Puck/meshes-players/<version>/meshes`, then in the package. The version key
-covers both the installation path and the player record. Pins, cleanup, access
+`Puck/meshes-players/meshes`, then in the package. Every completed player shares that
+store, outside its own folder: a mesh in it is keyed by its bake identity and
+geometry, so an update with an unchanged bake identity keeps every mesh the
+device baked, and the store evicts other builds' sets only past its bound. Pins, cleanup, access
 stamps, intermediate work and repairs stay in the writable store. A producer
 still fills the incomplete player folder directly. A separate `--cache-dir`
 continues to give an isolated run a private store.

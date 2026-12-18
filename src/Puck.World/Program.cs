@@ -34,6 +34,7 @@ CodeRevision.Applied += static types => Console.Error.WriteLine(value: $"[world.
 // A test worker runs one batch of scenarios (`--test-batch <legs.json>`) and exits.
 if ((args.Length >= 3) && (args[0] == "--devices") && (args[1] == "none") && WorldTestWorker.IsWorkerFlag(argument: args[2])) {
     var batchHost = new WorldTestHost();
+
     Task<int> Boot(string[] arguments, string? script) => RunWorldAsync(args: arguments, batchHost: batchHost, script: script);
 
     return ((args.Length == 4) ? await WorldTestBatch.RunAsync(path: args[3], host: batchHost, boot: Boot) : 2);
@@ -422,17 +423,19 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
     // A player's build keeps every one of them with its own version, so it and a local build never read each other's.
     var cacheRoot = (parseResult.GetValue(option: cacheDirOption) ?? playerBuild.CacheDirectory);
     var runsAsPlayer = playerBuild.IsPlayer;
-    var meshes = Puck.Launcher.Release.PlayerBuildLayout.MeshDirectories(cacheRoot, PuckUserDirectory.Resolve(name: "meshes"));
+    var meshes = Puck.Launcher.Release.PlayerBuildLayout.MeshDirectories(cacheRoot: cacheRoot, userMeshes: PuckUserDirectory.Resolve(name: "meshes"));
 
     Puck.Assets.DerivedBytes.DefaultDirectory = ((cacheRoot is null) ? null : Path.Join(path1: cacheRoot, path2: "derived"));
     PrepareCodeIdentities();
+    var devices = Puck.Launcher.Release.PlayerBuildLayout.DeviceCacheDirectories(cacheRoot: cacheRoot);
     var caches = new WorldCacheRoots(
         compilations: ((cacheRoot is null) ? PuckUserDirectory.Resolve(name: "compilations") : Path.Join(path1: cacheRoot, path2: "compilations")),
         compiledWorlds: ((cacheRoot is null) ? PuckUserDirectory.Resolve(name: "compiled-worlds") : Path.Join(path1: cacheRoot, path2: "compiled-worlds")),
         meshes: meshes.Writable,
-        pipelines: ((cacheRoot is null) ? PuckUserDirectory.Resolve(name: "pipelines") : Path.Join(path1: cacheRoot, path2: "pipelines")),
-        shaders: ((cacheRoot is null) ? Puck.Shaders.ShaderCompiler.DefaultCacheDirectory : Path.Join(path1: cacheRoot, path2: "shaders"))
+        pipelines: devices.Pipelines,
+        shaders: devices.Shaders
     ) {
+        Glyphs = devices.Glyphs,
         PackageMeshes = meshes.Package,
         // A player's build starts from the meshes its channel shipped and bakes what they lack. A producer or a check
         // boot of a folder not yet marked complete names its policy.
@@ -504,6 +507,7 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
         return 1;
     }
     var machineCatalogFingerprint = WorldBootComposition.MachineCatalogFingerprint(machineCatalog: machineCatalog);
+
     ProcessClock.Mark(name: "extensions");
     // The federation identity door — deny-by-default, mirroring --listen's own absent-means-closed posture: an
     // unconfigured authenticator refuses the federation dialect outright at WorldPeerHost's IsConfigured gate, leaving
@@ -517,9 +521,9 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
     // Read before the world so an override it carries reaches the document before its one admission, never after. An
     // authority's run-named namespace is one: the server's identity and the federation signing subject below both read
     // the admitted document's host.authorityNamespace.
-    Func<WorldDefinition, WorldDefinition>? bootOverrides = ((connectTarget is null) && (authorityNamespace is { } ownNamespace))
+    Func<WorldDefinition, WorldDefinition>? bootOverrides = (((connectTarget is null) && (authorityNamespace is { } ownNamespace))
         ? definition => (definition with { HostRaw = definition.Host with { AuthorityNamespace = ownNamespace } })
-        : null;
+        : null);
 
     if (parseResult.GetValue(option: authenticationConfigFileOption) is { } authenticationPath) {
         try {
@@ -586,9 +590,10 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
     var bootReads = new CompileInputLog();
     WorldDefinitionSource worldSource;
     string worldFailure;
-    using (CompileInputs.Record(bootReads)) {
+
+    using (CompileInputs.Record(log: bootReads)) {
         if (!PuckWorldLoader.TryResolveWorld(
-            preview: batchHost is not null,
+            preview: (batchHost is not null),
             caches: caches,
             entry: parseResult.GetValue(option: entryOption),
             worldPath: worldPath,
@@ -605,11 +610,12 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
     }
     ProcessClock.Mark(name: "world");
     using var compositionWorkspace = worldSource.Staging;
-    if (batchHost is null && connectTarget is null) {
+
+    if ((batchHost is null) && (connectTarget is null)) {
         try {
-            LocalWorldMigration.RemoveRetiredPrivateDrawFiles(stateRoot);
-        } catch (Exception error) when (error is IOException or UnauthorizedAccessException) {
-            Console.Error.WriteLine($"[world] LocalWorldMigrationRefused: {error.Message}");
+            LocalWorldMigration.RemoveRetiredPrivateDrawFiles(state: stateRoot);
+        } catch (Exception error) when ((error is IOException or UnauthorizedAccessException)) {
+            Console.Error.WriteLine(value: $"[world] LocalWorldMigrationRefused: {error.Message}");
             return 1;
         }
     }
@@ -873,7 +879,8 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
     // A player's build bakes what its shipped caches lack on the play bar, degrading (a bake deferred, a coarser rung drawn
     // meanwhile) instead of drawing on headroom the player never offered. Anywhere else (a checkout, a player folder's own
     // baking boots) authoring draws on the machine's headroom.
-    var playerBudget = runsAsPlayer || caches.MeshPolicy == Puck.SdfVm.SdfMeshCachePolicy.Stored;
+    var playerBudget = (runsAsPlayer || (caches.MeshPolicy == Puck.SdfVm.SdfMeshCachePolicy.Stored));
+
     Puck.Hosting.Jobs.MemoryAccount.Shared.SetAuthoringOnPlayBar(onPlayBar: playerBudget);
     // Everything the boot resolved above becomes the one service collection its shape needs; the composition laws build
     // the same collection through the same method.
@@ -904,7 +911,7 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
             : parseResult.GetValue(option: debugLayersOption)),
         Software = parseResult.GetValue(option: softwareGpuOption),
         WithheldGpu = (parseResult.GetValue(option: withholdGpuOption) ?? []).Aggregate(seed: GpuOptionalCapabilities.None,
-            func: static (withheld, name) => (GpuOptionalCapabilitiesSpelling.TryParse(name: name, capability: out var capability) ? (withheld | capability) : withheld)),
+            func: static (withheld, name) => (GpuOptionalCapabilitiesSpelling.TryParse(name: name, capability: out var capability) ? withheld | capability : withheld)),
         ExtensionsConfiguration = extensionsConfiguration,
         FederationKeyFile = parseResult.GetValue(option: federationKeyFileOption),
         Issuer = issuer,
@@ -913,7 +920,7 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
             Seed: (parseResult.GetValue(option: peerJitterSeedOption) ?? 1UL)
         ),
         ScheduleDirectory = parseResult.GetValue(option: scheduleDirOption),
-        Scenario = batchHost is not null,
+        Scenario = (batchHost is not null),
         StorageTarget = storageTarget,
         StorageUserId = parseResult.GetValue(option: userIdOption),
         Unpaced = unpaced,
@@ -972,7 +979,8 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
     // that install, and version monotonicity is judged from it. A process outside any install reports the compiled
     // assembly version; updates re-check the release record's current version under the install's transaction.
     var updateInstalledVersion = (Puck.Confinement.InstallRegistration.Process?.Version
-        ?? System.Reflection.Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "0.0.0");
+        ?? (System.Reflection.Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "0.0.0"));
+
     services.AddSelfUpdate(
         options: new Puck.Launcher.Release.UpdateOptions(
             App: "puck.world",
@@ -986,6 +994,7 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
         releaseSource: releaseSource
     );
     var host = (batchHost?.Build(builder: builder) ?? builder.Build());
+
     ProcessClock.Mark(name: "services");
     // The Direct3D 12 device's bring-up (the driver's own, seconds on some adapters) needs no window, so it runs beside
     // the wiring and the render root's build rather than inside the presenter's activation, which waits for it if it is
@@ -1017,17 +1026,18 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
     // A large document can leave more free space inside managed segments than the entire
     // player reserve. Reclaim that space after loading and before the first frame or mesh
     // admission. A running World never has to compact in response to a frame's allocation.
-    if (playerBudget && GC.GetGCMemoryInfo().FragmentedBytes >= Puck.Hosting.Jobs.MemoryAccount.Shared.Headroom) {
+    if (playerBudget && (GC.GetGCMemoryInfo().FragmentedBytes >= Puck.Hosting.Jobs.MemoryAccount.Shared.Headroom)) {
         System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
         GC.Collect(generation: GC.MaxGeneration, mode: GCCollectionMode.Aggressive, blocking: true, compacting: true);
     }
     ProcessClock.Mark(name: "wired");
-    if (connectTarget is null && hostSettings.Listen is null && batchHost is null &&
-        parseResult.GetValue(scheduleDirOption) is null &&
-        worldSource.SourcePath.EndsWith(".puck", StringComparison.OrdinalIgnoreCase) &&
-        admissionServer.Grants.IsOperator(Principal.Console)) {
+    if ((connectTarget is null) && (hostSettings.Listen is null) && (batchHost is null) &&
+        (parseResult.GetValue(option: scheduleDirOption) is null) &&
+        worldSource.SourcePath.EndsWith(comparisonType: StringComparison.OrdinalIgnoreCase, value: ".puck") &&
+        admissionServer.Grants.IsOperator(principal: Principal.Console)) {
         var watch = host.Services.GetServices<ICommandModule>().OfType<WorldWatchCommandModule>().Single();
-        Console.Error.WriteLine(watch.Start(Principal.Console, bootReads).Output);
+
+        Console.Error.WriteLine(value: watch.Start(principal: Principal.Console, bootReads: bootReads).Output);
     }
     var pacing = host.Services.GetRequiredService<PresentPacingControl>();
 

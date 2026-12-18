@@ -363,8 +363,10 @@ The overlay's mono face (JetBrains Mono Regular) and its OFL license text are
 vendored at `Assets/Fonts/source/`—OFL-1.1 requires the license notice to
 travel with the font data. Nothing derived from it is committed:
 `Puck.Overlays`' `OverlayGlyphAtlasSet` generates the overlay glyph pack from the
-font with `ManagedFontAtlasGenerator` and caches it beside the font, keyed by
-the font's bytes, the generating code and the icon repertoire.
+font with `ManagedFontAtlasGenerator` and caches it where its host names (the
+World: the person's `Puck/glyphs`, never an installed version's folder; beside
+the font when none is named), keyed by the font's bytes, the generating code and
+the icon repertoire.
 
 ## Plugging in a generator
 
