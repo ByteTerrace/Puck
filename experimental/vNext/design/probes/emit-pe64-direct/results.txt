@@ -1,0 +1,5 @@
+probe=emit-pe64-direct status=PASS os=Microsoft Windows 10.0.26300
+pe64_size_bytes=1536 imports=kernel32.dll(GetStdHandle,WriteFile,VirtualAlloc,VirtualProtect,ExitProcess) relocs=0
+emit_us_200 median=4.50 min=2.60 max=62.10
+exec_check=PASS stdout="puck-stub: ok" exit_code=42
+exec_ms_20 cold=44.42 median=11.28 min=10.79 max=44.42
