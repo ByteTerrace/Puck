@@ -203,7 +203,10 @@ same command. An agent needs no preparation beyond `puck setup` in a new
 worktree.
 
 Once per machine, install the native launcher from a trusted checkout with
-the pinned .NET SDK and Native AOT compiler prerequisites. Choose a dedicated
+the pinned .NET SDK and Native AOT compiler prerequisites. On Linux, Native
+AOT links with clang or gcc on PATH; without either, setup refuses before it
+publishes and names what to install, including a container route for a
+read-only system image such as SteamOS's. Choose a dedicated
 directory on PATH, ahead of any older .NET global tool. For example, in
 PowerShell:
 
