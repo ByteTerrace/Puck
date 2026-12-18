@@ -296,6 +296,34 @@ public sealed record CompileClosure(string? AssemblyName, IReadOnlyList<string> 
         );
     }
 
+    // This target compiles a library directly with Csc. Its helpers also compile in modern SDK
+    // projects, whose overloads (for example string.Trim(char)) need not exist on the task's facades.
+    internal static CompileClosure EvaluateBuildTask(string project) {
+        var result = RunEvaluation(
+            arguments: [
+                "-t:PuckBuildTaskInputs;PuckCompileBuildTasks",
+                "-getItem:_PuckBuildTasksReference,_PuckBuildTasksSource",
+                "-getProperty:PuckBuildTasksAssembly",
+            ],
+            cancellationToken: default,
+            clock: null,
+            project: project,
+            workingDirectory: Path.GetDirectoryName(path: project)
+        );
+
+        if (result.ExitCode != 0) {
+            throw new InvalidOperationException(message: $"MSBuild could not resolve {project}: {result.Stderr}{result.Stdout}");
+        }
+
+        return Read(
+            configuration: "build task",
+            json: result.Stdout,
+            referenceItem: "_PuckBuildTasksReference",
+            sourceItem: "_PuckBuildTasksSource",
+            targetProperty: "PuckBuildTasksAssembly"
+        );
+    }
+
     // One runner for pooled and individual queries. The global property reaches the SDK's nested GetTargetFrameworks
     // and GetTargetPath requests; the node limit also bounds custom project targets. A timeout is a refusal, not an empty
     // answer: returning no closures would make the caller repeat the same stalled graph once per project.
@@ -319,7 +347,7 @@ public sealed record CompileClosure(string? AssemblyName, IReadOnlyList<string> 
 
     // Reads a closure from MSBuild's -getItem/-getProperty report: the `TargetPath` property, the reference set under
     // `referenceItem`, and the compile items under `sourceItem`.
-    internal static CompileClosure Read(string json, string configuration, string referenceItem, string sourceItem) {
+    internal static CompileClosure Read(string json, string configuration, string referenceItem, string sourceItem, string targetProperty = "TargetPath") {
         JsonDocument document;
 
         try {
@@ -335,7 +363,7 @@ public sealed record CompileClosure(string? AssemblyName, IReadOnlyList<string> 
                 value: out var properties
             ) ||
                 !properties.TryGetProperty(
-                propertyName: "TargetPath",
+                propertyName: targetProperty,
                 value: out var targetPath
             ) ||
                 !document.RootElement.TryGetProperty(

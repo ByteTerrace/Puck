@@ -5498,6 +5498,12 @@ unparseable source, or a tool failure.
   global-usings file and any emitted generator output from that configuration's
   `obj/`.
 
+  The build task also compiles shared helpers against classic framework
+  facades. Its `PuckBuildTaskInputs` target supplies the formatter with the
+  same source files and references that MSBuild passes to Csc. That binding
+  takes precedence over a project linking the same helper, even when both
+  appear in the selection.
+
   A project is reported as **not checked**, by name, in every mode — marking
   the summary incomplete and exiting 1 unless `--allow-unchecked` is passed —
   when the requested configuration has no output, when an assembly the closure

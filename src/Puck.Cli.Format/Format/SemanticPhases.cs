@@ -40,7 +40,7 @@ public static class SemanticPhases {
         CSharpParseOptions parseOptions,
         out string? refusal
     ) {
-        var closure = closures.Resolve(
+        var closure = closures.BuildTask(directory: projectRoot) ?? closures.Resolve(
             configuration: configuration,
             projectRoot: projectRoot
         );
@@ -157,6 +157,15 @@ public static class SemanticPhases {
 
         foreach (var orphan in orphans) {
             var path = Path.GetFullPath(path: orphan);
+            var directory = Path.GetDirectoryName(path: path)!;
+
+            // The build task owns its sources even if this selection also includes projects
+            // linking them. A linked copy can bind to newer framework overloads.
+            if (closures.BuildTask(directory: directory)?.Sources.Contains(value: path, comparer: StringComparer.OrdinalIgnoreCase) == true) {
+                hosts[path] = directory;
+
+                continue;
+            }
             var host = candidates.FirstOrDefault(predicate: root => closures.Resolve(
                 configuration: configuration,
                 projectRoot: root
@@ -271,8 +280,14 @@ public static class SemanticPhases {
         }
 
         foreach (var (projectRoot, projectFiles) in work) {
-            if (!SourceFiles.TryEnumerate(
-                files: out var compilationFiles,
+            string[] compilationFiles;
+
+            // A direct Csc invocation has an exact source list. Other files alongside it
+            // include unrelated bootstrap programs with their own compilation contexts.
+            if (closures.BuildTask(directory: projectRoot) is { } task) {
+                compilationFiles = [.. task.Sources];
+            } else if (!SourceFiles.TryEnumerate(
+                files: out compilationFiles,
                 rootArgument: projectRoot,
                 scanRoot: out _,
                 verb: "format"
