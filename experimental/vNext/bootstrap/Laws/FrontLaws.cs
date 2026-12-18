@@ -126,6 +126,8 @@ public static partial class FrontLaws {
 
     /// <summary>Each planted error: its code, the base program, what is replaced by what.</summary>
     static readonly (string Code, string Base, string From, string To)[] Planted = [
+        ("N005", Stub, "foreign win64 {", "foreign puck \"os\" {"),
+        ("T012", Stub, "fn pointer(x: u32)", "} foreign puck { fn pointer(x: u32, ...)"),
         ("L001", Lift, "height + step", "height ! step"), ("L002", Lift, "0.01", "0.01f"), ("L003", Stub, "\"kernel32.dll\"", "\"kernel32.dll"),
         ("S001", Lift, "offset: fixed = 0.1", "offset fixed = 0.1"), ("S002", Lift, "  on: bool", "  ) on: bool"), ("S003", Lift, "const stride", "const if"),
         ("S004", Lift, "state {", "stat {"), ("S004", Lift, "module Lift\n", ""), ("S005", Stub, " bound 8", ""), ("S006", Lift, "x * 2 }", $"{new string('(', 300)}x{new string(')', 300)} }}"),

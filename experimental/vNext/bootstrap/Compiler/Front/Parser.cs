@@ -385,7 +385,7 @@ public sealed class Parser {
     void Foreign() {
         var m = Mark();
         Take();
-        DeclaredName("the calling convention (win64 or sysv)", "win64");
+        DeclaredName("the calling convention (win64, sysv or puck)", "win64");
         Accept(TokenKind.String);
         Expect(TokenKind.OpenBrace, "{");
         while (Kind is not (TokenKind.End or TokenKind.CloseBrace)) {

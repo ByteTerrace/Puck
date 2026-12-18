@@ -34,8 +34,8 @@ public static class Verifier {
         }
         foreach (var f in m.Functions) {
             Require.That(f.Inbound == Convention.Puck || (f.Effect == Effect.Node && f.Stage == Stage.None), "PIR08", $"@{f.Name} is entered from foreign code with effect {f.Effect.ToString().ToLowerInvariant()}; only node code faces the OS, so its effect is node");
-            if (f.Inbound != Convention.Puck) {
-                Require.That(symbols.TryAdd(f.Name, null), "PIR12", $"inbound function @{f.Name} shares its name with a table or cell; name each once");
+            if (f.Stage == Stage.None && f.Effect != Effect.Gpu) {
+                Require.That(symbols.TryAdd(f.Name, null), "PIR12", $"CPU function @{f.Name} shares its name with a table or cell; name each once");
             }
         }
         foreach (var f in m.Functions) {
@@ -429,7 +429,7 @@ public static class Verifier {
                     Is(symbols.TryGetValue(l.Table, out var element) && element == l.Result.Type && l.Index.Type is { IsInt: true, IsVector: false }, $"reads @{l.Table} as {l.Result.Type} by a {l.Index.Type}; name a table of this module, its element type and an integer index");
                     break;
                 case AddressOf a:
-                    Is(symbols.ContainsKey(a.Symbol), $"names @{a.Symbol}, which is not a table, a cell or an inbound function of this module");
+                    Is(symbols.ContainsKey(a.Symbol), $"names @{a.Symbol}, which is not a table, a cell or a CPU function of this module");
                     break;
                 case Stack s:
                     Is(s.Bytes >= 1, "needs at least one byte");

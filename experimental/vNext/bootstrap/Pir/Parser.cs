@@ -519,7 +519,7 @@ public sealed class Parser {
                 return new Lookup(One(type), table, Use());
             }
             case "address":
-                return new AddressOf(One(PType.Ptr), Take(T.Func, "a table, cell or inbound function, @name").Text[1..]);
+                return new AddressOf(One(PType.Ptr), Take(T.Func, "a table, cell or CPU function, @name").Text[1..]);
             case "stack":
                 return new Stack(One(PType.Ptr), Int("a number of bytes"));
             case "index": {

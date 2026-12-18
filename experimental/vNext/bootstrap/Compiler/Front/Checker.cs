@@ -229,17 +229,25 @@ public sealed partial class Checker {
     void Foreign(Syntax s) {
         var conventionToken = s.Token(TokenKind.Name, 1);
         var text = conventionToken is { } ct ? s.TextOf(ct) : "";
-        var convention = text == "win64" ? Convention.Win64 : Convention.SysV;
-        if (conventionToken is { } bad && text is not ("win64" or "sysv")) {
-            Error("N005", bad.Span, $"'{text}' is not a calling convention; they are win64 and sysv", Replace(bad.Span, Nearest.To(text, ["win64", "sysv"]) ?? "win64"));
+        var convention = text switch { "win64" => Convention.Win64, "puck" => Convention.Puck, _ => Convention.SysV };
+        if (conventionToken is { } bad && text is not ("win64" or "sysv" or "puck")) {
+            Error("N005", bad.Span, $"'{text}' is not a calling convention; they are win64, sysv and puck", Replace(bad.Span, Nearest.To(text, ["win64", "sysv", "puck"]) ?? "win64"));
         }
         var library = s.Token(TokenKind.String) is { } l ? Unquote(s.TextOf(l)) : null;
+        if (convention == Convention.Puck && s.Token(TokenKind.String) is { } dll) {
+            Error("N005", dll.Span, "a Puck call through a pointer takes its address at the call site; remove the library", Stand(dll.Span, ""));
+        }
         foreach (var f in s.All(SyntaxKind.ForeignFunction)) {
             if (f.Token(TokenKind.Name, 1) is not { } n || !Declare(f.TextOf(n), "a foreign function", n.Span)) {
                 continue;
             }
             var symbol = new FunctionSymbol(f.TextOf(n), f) { Inbound = convention };
             Header(symbol);
+            var variadic = f.Child(SyntaxKind.Parameters)?.Token(TokenKind.Ellipsis);
+            if (convention == Convention.Puck && variadic is { } dots) {
+                var start = symbol.Parameters.Count == 0 ? dots.Start : f.Child(SyntaxKind.Parameters)!.Value.All(SyntaxKind.Parameter).Last().Span.End;
+                Error("T012", dots.Span, "the Puck ABI has a fixed parameter list; declare every argument", Stand(new Span(start, dots.End), ""));
+            }
             foreach (var (type, span) in symbol.Parameters.Select(p => (p.Type, p.Span)).Append((symbol.Result, n.Span))) {
                 if (!type.IsUnknown && type != Ty.None && AbiOf(type) is null) {
                     Error("T012", span, $"{type} cannot cross a foreign boundary; pass an integer, bool, f32 or ptr", TypeEdit(f, span, "ptr"));
@@ -256,7 +264,7 @@ public sealed partial class Checker {
             var versioned = f.Has("version") ? f.Token(TokenKind.String, renamed ? 1 : 0) : null;
             externals.Add(symbol.Name, new ExternalSymbol(symbol.Name, convention, library, renamed && first is { } a ? Unquote(f.TextOf(a)) : symbol.Name,
                 versioned is { } v ? Unquote(f.TextOf(v)) : null, symbol.Parameters.Select(p => p.Type).ToArray(), symbol.Result,
-                f.Child(SyntaxKind.Parameters)?.Token(TokenKind.Ellipsis) is not null, Effect.Node, n.Span));
+                variadic is not null, Effect.Node, n.Span));
         }
     }
 

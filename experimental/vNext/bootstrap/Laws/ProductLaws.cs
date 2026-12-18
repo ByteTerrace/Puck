@@ -590,18 +590,8 @@ public static unsafe class ProductLaws {
     /// <summary>The stub calls the node's mapped run by address and supplies a Puck function in the HostTable.</summary>
     [Law("products/dispatch")]
     public static void Dispatch() {
-        var launcher = FrontLaws.Compile("""
-            module Launch
-            foreign puck { fn run(host: ptr, arena: ptr) -> u32 }
-            fn report(dest: ptr, count: u64) {
-              store(u64, dest, count)
-            }
-            export fn launch(target: ptr, arena: ptr) -> u32 {
-              let host = stack(272)
-              store(ptr, host + 56, address(report))
-              return run(target, host, arena)
-            }
-            """);
+        var example = FrontLaws.LanguageExamples().Single(s => s.StartsWith("module Launch\n", StringComparison.Ordinal));
+        var launcher = FrontLaws.Compile(example + "\nexport fn count() -> u32 { return load(u32, address(last)) }");
         Assert.True(launcher.Succeeded, string.Join("\n", launcher.Diagnostics));
         var node = FrontLaws.Compile("""
             module Node
@@ -611,12 +601,17 @@ public static unsafe class ProductLaws {
             }
             """);
         Assert.True(node.Succeeded, string.Join("\n", node.Diagnostics));
-        var images = new[] { launcher.Modules["Launch"].Image, node.Modules["Node"].Image };
-        var plan = Plans.Slice with { Code = images.Select(i => new CodeEntry(i, Seq<CodeSlot>.Empty)).ToArray() };
+        var plan = Plans.Slice with { Code = new CodeEntry[] {
+            new(launcher.Modules["Launch"].Image, new[] { CodeSlot.DataCell }),
+            new(node.Modules["Node"].Image, Seq<CodeSlot>.Empty),
+        } };
         using var code = new Mapping(plan, Objects(launcher, node));
-        ulong result = 0;
-        Assert.Equal(42u, Enter(code.Export(0, 0), code.Export(1, 0), (nint)(&result)), "the node's return");
-        Assert.Equal(42UL, result, "the callback's write");
+        var host = stackalloc byte[HostTable.Size];
+        new Span<byte>(host, HostTable.Size).Clear();
+        HostTable.InterfaceHash.Bytes.CopyTo(new Span<byte>(host, 32));
+        ulong arena = 17;
+        Assert.Equal(17u, Enter(code.Export(0, 0), code.Export(1, 0), (nint)host, (nint)(&arena)), "the node's return");
+        Assert.Equal(42u, Enter(code.Export(0, 1), 0, 0), "the callback's write");
     }
 
     /// <summary>A program over two modules with a cell, tables and a foreign call, linked for a platform.</summary>

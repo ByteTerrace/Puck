@@ -175,6 +175,39 @@ fn line(host: Host) { host.log("ready", length("ready")) }
 - `entry` makes the module a program: it takes the platform's start value (the PEB on Windows, the address of `argc` on Linux)
   and gives the exit code.
 
+The stub calls a mapped export with `foreign puck`. Declare its fixed signature without a library, then pass the export
+address first. `address(f)` on a local function gives its Puck address, or the inbound thunk for a `win64` or `sysv`
+callback. The declaration must match the target. All arguments and results across these boundaries are scalars.
+The example installs one entry into a HostTable whose header and other slots the caller has prepared (`abi.md` §5).
+
+```puck
+module Launch
+foreign puck { fn run(host: ptr, arena: ptr) -> u32 }
+cell last
+fn log(bytes: ptr, count: u64) {
+  store(u64, address(last), count)
+}
+export fn launch(target: ptr, host: ptr, arena: ptr) -> u32 {
+  store(ptr, host + 56, address(log))
+  return run(target, host, arena)
+}
+```
+
+Use `0x` for hexadecimal integers. Pointer offsets count bytes. `address` also accepts a constant table.
+Inside quoted text, `\n`, `\r`, `\t`, `\0`, `\"` and `\\` give newline, carriage return, tab, zero, quote and backslash.
+Extra arguments to a variadic foreign call are integers, bools or pointers. A Linux example uses a versioned import.
+
+```puck
+module Probe
+foreign sysv "libc.so.6" {
+  fn print(format: ptr, ...) -> i32 as "printf" version "GLIBC_2.2.5"
+}
+entry(args: ptr) -> u32 {
+  let n = print("%s %d\n", "ready", 7)
+  return u32(n & 255)
+}
+```
+
 ### 6 · Worlds
 
 Two instances of a module have their own names, `left: Lift(lever = pad)`, and a renamed one keeps its state by

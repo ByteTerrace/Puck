@@ -287,7 +287,8 @@ public sealed class Selector {
             }
             case AddressOf a: {
                 var kind = module.Cells.Contains(a.Symbol) ? SymbolKind.Cell : module.Tables.Any(t => t.Name == a.Symbol) ? SymbolKind.Table : SymbolKind.Function;
-                var symbol = kind == SymbolKind.Function ? Thunks.Inbound(a.Symbol) : new Symbol(kind, a.Symbol);
+                var foreign = kind == SymbolKind.Function && module.Functions.First(f => f.Name == a.Symbol).Inbound != Convention.Puck;
+                var symbol = foreign ? Thunks.Inbound(a.Symbol) : new Symbol(kind, a.Symbol);
                 Add(new Operation(Code.AddressOf, [Define(a.Result)[0].Register], []) { Symbol = symbol, Number = kind == SymbolKind.Cell && !executable ? 1 : 0 });
                 break;
             }

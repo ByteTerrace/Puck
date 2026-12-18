@@ -194,7 +194,7 @@ public sealed record Lookup(Value Result, string Table, Value Index) : Instr {
     public override IEnumerable<Value> Uses => [Index];
 }
 
-/// <summary>Node code only: the address of a table, a data cell or an inbound foreign function of this module.</summary>
+/// <summary>Node code only: the address of a table, a data cell or a CPU function in its declared convention.</summary>
 public sealed record AddressOf(Value Result, string Symbol) : Instr {
     public override IEnumerable<Value> Defines => [Result];
 }
