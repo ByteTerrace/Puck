@@ -542,7 +542,10 @@ The display follows the extent its host asks each frame to fill
 a resize or a maximize renders at the window's own pixels, and the document's
 `host.width` and `host.height` are only the window's first client size. The
 window starts maximized when both are omitted, unless an explicit size or
-`--frame-bar` is supplied. Gamescope gets a fullscreen request. The restored
+`--frame-bar` is supplied. `--frame-bar <profile>` opens at that profile's
+bar; `--frame-bar auto` opens restored and takes the bar of the profile the
+opened device selects (`world.device-profile`) once that selection applies,
+the selection whose table, memory bars and pacing the process runs by. Gamescope gets a fullscreen request. The restored
 and offscreen size defaults to 800×600. A minimized window keeps the last
 extent and composes at most twice a second. On the frame that reports a new
 extent, the render root (`RenderGraphRuntimeNode.Resize`) schedules every

@@ -66,7 +66,7 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
     var frameBarOption = new Option<string?>(name: "--frame-bar") {
         Arity = ArgumentArity.ZeroOrOne,
         DefaultValueFactory = static _ => null,
-        Description = "Open the window at a device profile's frame bar (render.devices' frameBar): the size that device's frame time is judged at. With no value, or auto, the profile the adapter selects, its name read before the device opens; with a name, that profile. Refuses the boot, naming the profiles that author a bar, when none applies, and refuses beside --width or --height.",
+        Description = "Open the window at a device profile's frame bar (render.devices' frameBar): the size that device's frame time is judged at. With a name, that profile's, from the first frame; with no value, or auto, the profile the process runs under, which the opened device selects by the name it reports (world.device-profile), taken as that selection applies, a moment after the window opens. A named profile the world lacks, or one without a bar, refuses the boot; auto with no bar to take says so and keeps the window's size. Refuses beside --width or --height, and auto refuses a host with no window.",
     };
     var exitAfterSecondsOption = new Option<int?>(name: "--exit-after-seconds") {
         DefaultValueFactory = static _ => null,
@@ -678,7 +678,12 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
     var widthOverride = parseResult.GetValue(option: widthOption);
     var heightOverride = parseResult.GetValue(option: heightOption);
 
-    // A default makes the option's result implicit on every parse, so only a named --frame-bar counts.
+    // A default makes the option's result implicit on every parse, so only a named --frame-bar counts. A profile named
+    // sizes the window at boot. auto takes the frame bar of the profile the process runs under once its device has opened
+    // and selected it (WorldDeviceProfileState.BootSettled, below), the one selection its table, memory bars and pacing
+    // answer too: no name read before the device opens can stand in for the one the device reports.
+    var frameBarFollowsDevice = false;
+
     if (parseResult.GetResult(option: frameBarOption) is { Implicit: false }) {
         if ((widthOverride is not null) || (heightOverride is not null)) {
             Console.Error.WriteLine(value: "--frame-bar sizes the window from the device profile; it refuses beside --width or --height.");
@@ -687,22 +692,18 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
         }
 
         var request = (parseResult.GetValue(option: frameBarOption) ?? "auto");
-        string? adapterName = null;
 
         if (string.Equals(a: request, b: "auto", comparisonType: StringComparison.Ordinal)) {
-            using var telemetry = Puck.Hosting.Telemetry.AdapterTelemetry.Open();
-
-            adapterName = telemetry.Info.Adapter;
-        }
-        if (WorldDeviceProfiles.FrameBarOf(adapterName: adapterName, refusal: out var refusal, render: worldSource.Definition.Render, request: request) is not { FrameBar: { } bar } profile) {
+            frameBarFollowsDevice = true;
+        } else if (WorldDeviceProfiles.FrameBarOf(adapterName: null, refusal: out var refusal, render: worldSource.Definition.Render, request: request, selected: null) is not { FrameBar: { } bar } profile) {
             Console.Error.WriteLine(value: $"--frame-bar {request}: {refusal}.");
 
             return 1;
+        } else {
+            widthOverride = bar.Width;
+            heightOverride = bar.Height;
+            Console.Error.WriteLine(value: string.Create(provider: System.Globalization.CultureInfo.InvariantCulture, handler: $"[world.host] window {bar.Width}x{bar.Height}: the frame bar of the device profile '{profile.Name}', {bar.Hertz} Hz"));
         }
-
-        widthOverride = bar.Width;
-        heightOverride = bar.Height;
-        Console.Error.WriteLine(value: string.Create(provider: System.Globalization.CultureInfo.InvariantCulture, handler: $"[world.host] window {bar.Width}x{bar.Height}: the frame bar of the device profile '{profile.Name}'{((adapterName is null) ? string.Empty : $" (adapter '{adapterName}')")}, {bar.Hertz} Hz"));
     }
 
     var hostSettings = WorldHostSettings.Resolve(
@@ -730,6 +731,15 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
     }
     var unpaced = parseResult.GetValue(option: unpacedOption);
 
+    if (frameBarFollowsDevice) {
+        if (hostSettings.Presentation != WorldHostPresentation.Windowed) {
+            Console.Error.WriteLine(value: "--frame-bar auto sizes a window once its device selects a profile; a host with no window names the profile (--frame-bar <profile>).");
+
+            return 1;
+        }
+        // The window opens restored, at its first size, and takes the bar once the device selects the profile.
+        hostSettings = hostSettings with { StartMaximized = false };
+    }
     if (unpaced && !hostSettings.Headless) {
         Console.Error.WriteLine(value: "--unpaced requires a headless host (--headless true or host.presentation none).");
 
@@ -989,6 +999,9 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
     }
     var pacing = host.Services.GetRequiredService<PresentPacingControl>();
 
+    if (frameBarFollowsDevice) {
+        FollowDeviceFrameBar(profiles: host.Services.GetRequiredService<WorldDeviceProfileState>(), render: worldSource.Definition.Render, window: host.Services.GetRequiredService<HostWindowPlacement>());
+    }
     if (parseResult.GetValue(option: lockstepOption)) { pacing.SetTickLocked(locked: true); }
     if (parseResult.GetValue(option: budgetedLightingOption)) { pacing.SetLightingConvergence(enabled: false); }
     Puck.SdfVm.SdfGpuWork.ExactDriveDefault = parseResult.GetValue(option: exactBakeOption);
@@ -1045,3 +1058,21 @@ static void OpenDeviceEarly(IGpuDeviceContext device) =>
             Console.Error.WriteLine(value: $"[world.host] the device's early bring-up failed, and the presenter tries again: {exception.GetType().Name}: {exception.Message}");
         }
     });
+// --frame-bar auto: once the boot's device profile selection settles, where the window may be placed, the window takes
+// the frame bar of the profile the process runs under, as world.window frame-bar auto takes it.
+static void FollowDeviceFrameBar(WorldDeviceProfileState profiles, WorldRenderDefaults render, HostWindowPlacement window) =>
+    profiles.BootSettled += selection => {
+        if (!window.TryEnter(refusal: out var absence, window: out var placement)) {
+            Console.Error.WriteLine(value: $"[world.host] --frame-bar auto: {absence}");
+
+            return;
+        }
+
+        var sized = WorldWindowCommandModule.TrySizeToFrameBar(note: out var note, placement: placement, refusal: out var refusal, render: render, request: "auto", selection: selection);
+
+        Console.Error.WriteLine(value: (sized switch {
+            true => string.Create(provider: System.Globalization.CultureInfo.InvariantCulture, handler: $"[world.host] window {placement.Placement.Width}x{placement.Placement.Height}: {note}"),
+            false => $"[world.host] --frame-bar auto: the window refused the frame bar: {refusal}",
+            null => $"[world.host] --frame-bar auto: {refusal}; the window keeps its size",
+        }));
+    };

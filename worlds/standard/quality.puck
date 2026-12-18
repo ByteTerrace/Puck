@@ -232,13 +232,14 @@ render {
     }
   }
   // The device profiles: for each graphics device the standard ships for, the quality table it runs and the memory it may
-  // use. The engine selects a profile by the adapter's name (`match`, a case-insensitive part of it) once the device
-  // opens, or by name (`world.device-profile <name>`), applies its table as `world.quality` does and admits memory
+  // use. The engine selects a profile by the name the opened device reports (`match`, any case-insensitive part of it),
+  // or by name (`world.device-profile <name>`), applies its table as `world.quality` does and admits memory
   // against its bars: the device pool's limit is the lower of `deviceMemoryMiB` and the adapter's own budget less a
   // tenth. On a discrete GPU the host and device have separate bars. The Steam Deck shares one host bar between the
   // process and GPU. A device runs its tier's preset unless it authors a `table` of its own, the highest quality that device
   // reaches its bar by. Its `frameBar` is the window size its frame time is read at and the rate it holds there: a World
-  // started with `--frame-bar` opens at that size, and a benchmark judges each iteration against that rate's period. The
+  // started with `--frame-bar` takes that size, automatic pacing holds that rate on whole refreshes of the display, and
+  // a benchmark judges each iteration against its period. The
   // Steam Deck's is its own panel in its native configuration.
   //
   // The RTX 2060's table is the `high` look along the 2060's own path, at 1920 by 1080. Its views shade three quarters
@@ -341,7 +342,8 @@ render {
     }
     {
       name: "steamdeck"
-      // RADV names the chip. Before a device opens, amdgpu reports its product name.
+      // RADV follows the product's name with the chip's (VANGOGH); a driver that reports the product alone calls the OLED
+      // Deck "AMD Custom GPU 0932".
       match [ "VANGOGH", "AMD Custom GPU 0932" ]
       quality: high
       hostMemoryMiB: 10240

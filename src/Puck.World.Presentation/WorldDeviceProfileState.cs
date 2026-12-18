@@ -32,6 +32,13 @@ public sealed class WorldDeviceProfileState(PresentPacingControl? pacing = null,
     private readonly Lock m_gate = new();
 
     private Selection m_current = Selection.None;
+    private int m_settled;
+
+    /// <summary>Raised once, where the authority may be written (the <c>authority</c> door <see cref="ApplyAtBoot"/>
+    /// takes), when the boot's selection has settled: with what the process runs as then, the profile its device
+    /// selected, the one a command named before it, or none. A window that takes the frame bar of the profile its device
+    /// selects (<c>--frame-bar auto</c>) is sized here.</summary>
+    public event Action<Selection>? BootSettled;
 
     /// <summary>One selection: a profile or none, how it came about, and what it applied.</summary>
     /// <param name="Profile">The profile's name, or <see langword="null"/> for none.</param>
@@ -95,25 +102,42 @@ public sealed class WorldDeviceProfileState(PresentPacingControl? pacing = null,
         ArgumentNullException.ThrowIfNull(argument: authority);
         ArgumentNullException.ThrowIfNull(argument: report);
 
+        bool chosen;
+
         lock (m_gate) {
-            if (m_current != Selection.None) { return; }
-            _ = ApplyLocked(adapter: adapter, profile: profile, source: "auto", table: (((profile is not null) && (presets is not null)) ? PendingTable : null));
+            chosen = (m_current == Selection.None);
+            if (chosen) {
+                _ = ApplyLocked(adapter: adapter, profile: profile, source: "auto", table: (((profile is not null) && (presets is not null)) ? PendingTable : null));
+            }
         }
 
-        if (profile is null) {
-            report(obj: new CommandResult(Output: Echo()));
+        if (!chosen || (profile is null)) {
+            if (chosen) {
+                report(obj: new CommandResult(Output: Echo()));
+            }
+            authority(obj: Settle);
 
             return;
         }
 
         authority(obj: () => {
             // A selection made meanwhile (a command's, in an earlier window) stands: the boot never overrides one.
-            lock (m_gate) {
-                if ((m_current.Source != "auto") || (m_current.Profile != profile.Name)) { return; }
-            }
+            bool superseded;
 
-            report(obj: Select(adapter: adapter, presets: presets, principal: Principal.Console, profile: profile, render: render, source: "auto"));
+            lock (m_gate) {
+                superseded = ((m_current.Source != "auto") || (m_current.Profile != profile.Name));
+            }
+            if (!superseded) {
+                report(obj: Select(adapter: adapter, presets: presets, principal: Principal.Console, profile: profile, render: render, source: "auto"));
+            }
+            Settle();
         });
+    }
+    // Raises BootSettled once, with the selection the process runs under now.
+    private void Settle() {
+        if (Interlocked.Exchange(location1: ref m_settled, value: 1) == 0) {
+            BootSettled?.Invoke(obj: Current);
+        }
     }
     /// <summary>Applies a profile: its memory bars, then its quality table (its own, or the world's preset of its tier)
     /// through the presets where a renderer is composed. The selection reads <see cref="PendingTable"/> until the
