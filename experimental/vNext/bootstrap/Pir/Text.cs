@@ -75,6 +75,21 @@ public static class Printer {
             }
             sb.Append("}\n");
         }
+        foreach (var t in m.Tables) {
+            sb.Append('\n').Append("table @").Append(t.Name).Append(' ').Append(t.Element).Append(" [")
+                .Append(string.Join(", ", t.Values.Select(v => Literals.Print(t.Element, v)))).Append("]\n");
+        }
+        foreach (var c in m.Cells) {
+            sb.Append('\n').Append("cell @").Append(c).Append('\n');
+        }
+        foreach (var e in m.Externals) {
+            sb.Append('\n').Append("extern @").Append(e.Name).Append(' ').Append(Lower(e.Convention)).Append(" \"").Append(e.Library).Append("\" \"").Append(e.Symbol).Append('"');
+            if (e.Version is { } version) {
+                sb.Append(" version \"").Append(version).Append('"');
+            }
+            sb.Append(" (").Append(string.Join(", ", e.Params)).Append(e.Variadic ? e.Params.Count > 0 ? ", ..." : "..." : "").Append(") -> (")
+                .Append(string.Join(", ", e.Results)).Append(") effect ").Append(Lower(e.Effect)).Append('\n');
+        }
         foreach (var f in m.Functions) {
             sb.Append('\n');
             Function(sb, f);
@@ -112,6 +127,9 @@ public static class Printer {
         }
         if (f.Push is { } push) {
             sb.Append(" push ").Append(push);
+        }
+        if (f.Inbound != Convention.Puck) {
+            sb.Append(" inbound ").Append(Lower(f.Inbound));
         }
         sb.Append(" {\n");
         Body(sb, f.Body.Body, 1);
@@ -174,6 +192,27 @@ public static class Printer {
                 break;
             case PushLoad p:
                 sb.Append(p.Result).Append(" = push ").Append(p.Block).Append('.').Append(p.Member).Append(" : ").Append(p.Result.Type);
+                break;
+            case Lookup l:
+                sb.Append(l.Result).Append(" = lookup ").Append(l.Result.Type).Append(", @").Append(l.Table).Append(", ").Append(l.Index);
+                break;
+            case AddressOf a:
+                sb.Append(a.Result).Append(" = address @").Append(a.Symbol);
+                break;
+            case Stack s:
+                sb.Append(s.Result).Append(" = stack ").Append(s.Bytes);
+                break;
+            case Indexed x:
+                sb.Append(x.Result).Append(" = index ").Append(x.Address).Append(", ").Append(x.Count).Append(", ").Append(x.Stride);
+                break;
+            case CallPointer c:
+                if (c.Results.Count > 0) {
+                    sb.Append(Names(c.Results)).Append(" = ");
+                }
+                sb.Append("callptr ").Append(Lower(c.Convention)).Append(c.Variadic ? " variadic " : " ").Append(c.Target).Append('(').Append(Names(c.Args)).Append(')');
+                if (c.Results.Count > 0) {
+                    sb.Append(" -> (").Append(string.Join(", ", c.Results.Select(r => r.Type))).Append(')');
+                }
                 break;
             case Call c:
                 if (c.Results.Count > 0) {

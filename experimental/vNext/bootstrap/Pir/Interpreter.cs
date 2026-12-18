@@ -107,6 +107,14 @@ public sealed class Interpreter(Module module, byte[] memory) {
             case Offset o:
                 Set(o.Result, [V(o.Address)[0] + o.Bytes]);
                 break;
+            case Lookup l: {
+                var table = module.Tables.First(t => t.Name == l.Table);
+                Set(l.Result, [FromBits(table.Element, table.Values[(int)V(l.Index)[0]])]);
+                break;
+            }
+            case Indexed x:
+                Set(x.Result, [V(x.Address)[0] + V(x.Count)[0] * x.Stride]);
+                break;
             case Puck.Pir.Call c: {
                 var results = Call(c.Callee, [.. c.Args.Select(V)]);
                 for (var k = 0; k < c.Results.Count; k++) {

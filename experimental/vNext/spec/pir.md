@@ -76,6 +76,27 @@ results are the values of that last `next`. So every loop is total and its cost 
 attack on C 6's "bounded-loop exhaustion"): a `for i in 0..N` is `loop %i bound N`, and a `while … bound N` is a loop with
 `next … while`.
 
+### 3.2 CPU-only forms
+
+What the stub and the node need and GPU code never sees (P2's back end may refuse them by effect). Module items come
+after the push blocks, before the functions, in this order:
+
+| Text | Record | Meaning |
+|---|---|---|
+| `table @k u32 [1, 2]` | `Table` | a read-only array of scalars in the image's const section |
+| `cell @c` | `Module.Cells` | a 64-byte zeroed writable cell the stub owns, one per mapped binding (abi.md §7) |
+| `extern @f puck "Module" "export" (u32) -> (u32) effect pure` | `External` | another module's export, called through an import slot (image.md §3) |
+| `extern @f win64 "kernel32.dll" "ExitProcess" (u32) -> () effect node` | `External` | a system library's function, by its convention; `version "GLIBC_2.34"` names a symbol version, a last `...` a variadic one. Only an executable imports it (image.md §1) |
+| `fn @f(…) -> (…) effect node inbound win64 { … }` | `Function.Inbound` | a function foreign code enters, through a generated inbound thunk (abi.md §2) |
+
+| Text | Record | Effects | Meaning |
+|---|---|---|---|
+| `%x = lookup u32, @k, %i` | `Lookup` | all but `gpu` | element `%i` of a table; the front end proves the index |
+| `%q = index %p, %i, 8` | `Indexed` | those with memory | `%p + %i × 8`, modulo 2^64 |
+| `%p = address @k` | `AddressOf` | `node` | the address of a table, a cell or an inbound function |
+| `%p = stack 64` | `Stack` | `node` | that many zeroed bytes in the function's frame, 16-aligned; zeroed each time it runs |
+| `%r = callptr win64 %f(%a) -> (u32)` | `CallPointer` | `node` | a call through an address, by a convention (`puck` for a HostTable entry); `callptr sysv variadic %f(…)` for a variadic one |
+
 ## 4. Effects and the verifier
 
 The effect is written on each function (the front end infers it from the block it came from, choice 20). What each
@@ -87,7 +108,9 @@ allows:
 | `present` | all | `load store offset` | `present`, `pure` |
 | `gpu` | `bool i32 u32 f32 f16` and their vectors | none; push blocks in stage entries | `gpu`, `pure` |
 | `node` | all | all | anything but `gpu` |
-| `pure` | all | none | `pure` |
+| `pure` | all | none but `lookup` | `pure` |
+
+A foreign external is callable from `node` only; a Puck external carries its export's effect and follows the table.
 
 `Verifier.Verify` checks, and refuses with:
 
@@ -157,11 +180,11 @@ generator emits no `OpFunctionCall` and no `OpSRem`; and which SPIR-V version it
 
 `bootstrap/Pir/fixtures/shape.pir` is the slice: `@tick` (shape's tick, `vel = vel × drag + dir × accel`, `pos =
 clamp(pos + vel, −1, 1)`, reading the seat through `TickEnv.read[0]`), `@draw_vertex` and `@draw_fragment` with the
-push block of `spec/vectors/layout/push-draw`. `control.pir` exercises an `if` with merged results inside a counted loop,
+push block of `spec/vectors/layout/push-draw`. `node.pir` has every form of §3.2. `control.pir` exercises an `if` with merged results inside a counted loop,
 an early-exit loop, a `pure` function called from `sim` and `gpu` code, and a compute entry. `fixtures/refuse/*.pir`
 hold one refusal each, the expected code on their first line.
 
-Laws: `pir/shape`, `pir/control` (parse, verify, print, and the printed text equals the fixture with its comment lines
+Laws: `pir/shape`, `pir/control`, `pir/node` (parse, verify, print, and the printed text equals the fixture with its comment lines
 removed; printing is stable), `pir/literals`, `pir/push-matches-layout`, `pir/refuse-*`, and `pir/tick-runs` (the
 reference interpreter of `bootstrap/Pir/Interpreter.cs` runs `@tick` and agrees with the reference evaluator's slice
 tick over a stick trace).
@@ -172,4 +195,4 @@ tick over a stick trace).
 
 ## Vectors
 
-The fixtures of §7: `fixtures/shape.pir`, `fixtures/control.pir` and `fixtures/refuse/*.pir`, one law each.
+The fixtures of §7: `fixtures/shape.pir`, `fixtures/control.pir`, `fixtures/node.pir` and `fixtures/refuse/*.pir`, one law each.

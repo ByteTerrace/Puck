@@ -5,7 +5,7 @@ namespace Puck.Pir;
 
 /// <summary>Reads PIR text (spec/pir.md §3) into records. Comments run from <c>#</c> to the end of the line.</summary>
 public sealed class Parser {
-    enum T { Word, Value, Func, Number, Punct, End }
+    enum T { Word, Value, Func, Number, Punct, Text, End }
 
     readonly record struct Token(T Kind, string Text, int Line, int Column);
 
@@ -47,10 +47,21 @@ public sealed class Parser {
             } else if (char.IsAsciiLetter(c) || c == '_') {
                 while (i < s.Length && (char.IsAsciiLetterOrDigit(s[i]) || s[i] == '_')) { i++; }
                 kind = T.Word;
+            } else if (c == '"') {
+                i++;
+                while (i < s.Length && s[i] is not ('"' or '\n')) { i++; }
+                if (i == s.Length || s[i] == '\n') {
+                    throw Bad(line, col, "a closing '\"'", "the line's end");
+                }
+                i++;
+                kind = T.Text;
             } else if (c == '-' && i + 1 < s.Length && s[i + 1] == '>') {
                 i += 2;
                 kind = T.Punct;
-            } else if ("(){}<>,:=+.".Contains(c)) {
+            } else if (c == '.' && i + 2 < s.Length && s[i + 1] == '.' && s[i + 2] == '.') {
+                i += 3;
+                kind = T.Punct;
+            } else if ("(){}<>[],:=+.".Contains(c)) {
                 i++;
                 kind = T.Punct;
             } else {
@@ -103,10 +114,19 @@ public sealed class Parser {
         var name = Take(T.Word, "the module's name").Text;
         var pushes = new List<PushBlock>();
         var functions = new List<Function>();
-        // Signatures first, so a call may name a function defined later.
+        var tables = new List<Table>();
+        var cells = new List<string>();
+        var externals = new List<External>();
+        // Signatures and tables first, so an instruction may name one defined later.
         var save = at;
         while (Peek.Kind != T.End) {
-            if (Peek.Text == "fn") {
+            if (Peek is { Kind: T.Word, Text: "table" } && tokens[at + 1].Kind == T.Func) {
+                at++;
+                var t = Table();
+                tableTypes.TryAdd(t.Name, t.Element);
+                continue;
+            }
+            if (Peek is { Kind: T.Word, Text: "fn" }) {
                 at++;
                 var fname = Take(T.Func, "a function name, @name").Text[1..];
                 Expect("(");
@@ -132,11 +152,66 @@ public sealed class Parser {
                 pushes.Add(p);
             } else if (Peek.Text == "fn") {
                 functions.Add(Function());
+            } else if (Accept("table")) {
+                tables.Add(Table());
+            } else if (Accept("cell")) {
+                cells.Add(Take(T.Func, "a cell's name, @name").Text[1..]);
+            } else if (Accept("extern")) {
+                externals.Add(External());
             } else {
-                throw Expected("'push' or 'fn'");
+                throw Expected("'push', 'table', 'cell', 'extern' or 'fn'");
             }
         }
-        return new Module(name, pushes.ToArray(), functions.ToArray());
+        return new Module(name, pushes.ToArray(), functions.ToArray()) { Tables = tables.ToArray(), Cells = cells.ToArray(), Externals = externals.ToArray() };
+    }
+
+    /// <summary>Each table's element type, for <c>lookup</c>'s result.</summary>
+    readonly Dictionary<string, PType> tableTypes = new(StringComparer.Ordinal);
+
+    Table Table() {
+        var name = Take(T.Func, "a table's name, @name").Text[1..];
+        var element = Type();
+        Expect("[");
+        var values = new List<ulong>();
+        while (!Accept("]")) {
+            if (values.Count > 0) { Expect(","); }
+            values.Add(Literal(element));
+        }
+        return new Table(name, element, values.ToArray());
+    }
+
+    Convention Convention() {
+        var t = Take(T.Word, "a convention (puck, win64, sysv)");
+        return t.Text switch { "puck" => Formats.Convention.Puck, "win64" => Formats.Convention.Win64, "sysv" => Formats.Convention.SysV, _ => throw Bad(t.Line, t.Column, "a convention (puck, win64, sysv)", t.Text) };
+    }
+
+    Effect EffectName() {
+        var et = Take(T.Word, "an effect (pure, sim, present, gpu, node)");
+        return Enum.TryParse<Effect>(et.Text, true, out var e) && e.ToString().ToLowerInvariant() == et.Text ? e : throw Bad(et.Line, et.Column, "an effect (pure, sim, present, gpu, node)", et.Text);
+    }
+
+    External External() {
+        var name = Take(T.Func, "an external's name, @name").Text[1..];
+        var convention = Convention();
+        var library = Take(T.Text, "a library or module, in quotes").Text[1..^1];
+        var symbol = Take(T.Text, "a symbol or export, in quotes").Text[1..^1];
+        var version = Accept("version") ? Take(T.Text, "a symbol version, in quotes").Text[1..^1] : null;
+        Expect("(");
+        var ps = new List<PType>();
+        var variadic = false;
+        while (!Accept(")")) {
+            if (ps.Count > 0) { Expect(","); }
+            if (Accept("...")) {
+                variadic = true;
+                Expect(")");
+                break;
+            }
+            ps.Add(Type());
+        }
+        Expect("->");
+        var rs = ResultTypes(out _);
+        Expect("effect");
+        return new External(name, convention, library, symbol, version, ps.ToArray(), rs.ToArray(), variadic, EffectName());
     }
 
     void SkipBinding() {
@@ -224,8 +299,7 @@ public sealed class Parser {
         Expect("->");
         var rs = ResultTypes(out var rb);
         Expect("effect");
-        var et = Take(T.Word, "an effect (pure, sim, present, gpu, node)");
-        var effect = Enum.TryParse<Effect>(et.Text, true, out var e) && e.ToString().ToLowerInvariant() == et.Text ? e : throw Bad(et.Line, et.Column, "an effect (pure, sim, present, gpu, node)", et.Text);
+        var effect = EffectName();
         var stage = Stage.None;
         var local = new List<int>();
         if (Accept("stage")) {
@@ -247,9 +321,10 @@ public sealed class Parser {
             push = Take(T.Word, "a push block's name").Text;
         }
         currentPush = push;
+        var inbound = Accept("inbound") ? Convention() : Formats.Convention.Puck;
         Expect("{");
         var body = Body();
-        return new Function(name, pb.ToArray(), rs.ToArray(), rb.ToArray(), effect, stage, push, new Region(ps.ToArray(), body), local.ToArray());
+        return new Function(name, pb.ToArray(), rs.ToArray(), rb.ToArray(), effect, stage, push, new Region(ps.ToArray(), body), local.ToArray()) { Inbound = inbound };
     }
 
     Value Define(Token t, PType type) {
@@ -420,6 +495,40 @@ public sealed class Parser {
                 var member = Take(T.Word, "a push member's name").Text;
                 Expect(":");
                 return new PushLoad(One(Type()), block, member);
+            }
+            case "lookup": {
+                var type = Type();
+                Expect(",");
+                var table = Take(T.Func, "a table, @name").Text[1..];
+                Expect(",");
+                return new Lookup(One(type), table, Use());
+            }
+            case "address":
+                return new AddressOf(One(PType.Ptr), Take(T.Func, "a table, cell or inbound function, @name").Text[1..]);
+            case "stack":
+                return new Stack(One(PType.Ptr), Int("a number of bytes"));
+            case "index": {
+                var a = Use();
+                Expect(",");
+                var n = Use();
+                Expect(",");
+                return new Indexed(One(PType.Ptr), a, n, Int("a stride in bytes"));
+            }
+            case "callptr": {
+                var convention = Convention();
+                var variadic = Accept("variadic");
+                var target = Use();
+                Expect("(");
+                var args = new List<Value>();
+                while (!Accept(")")) {
+                    if (args.Count > 0) { Expect(","); }
+                    args.Add(Use());
+                }
+                var types = Peek.Text == "->" ? Arrow() : [];
+                if (types.Count != results.Count) {
+                    throw Bad(op.Line, op.Column, $"{results.Count} result types after the call", $"{types.Count}");
+                }
+                return new CallPointer(results.Select((t, i) => Define(t, types[i])).ToArray(), convention, variadic, target, args.ToArray());
             }
             case "call": {
                 var callee = Take(T.Func, "a function, @name");
