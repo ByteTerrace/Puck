@@ -140,6 +140,16 @@ public static partial class VectorFiles {
         yield return Bad("refuse-sample-axis", (all with { Samples = new[] { all.Samples[0] with { Bytes = [0, 128, 0, 0, 0, 0] } } }).Encode(), "INP14", "an invalid Stick arriving as a sampled record", "sample x is -32768", ("in.plan", "ports"), ("in.port-state", "0:3:0 1:2:6"));
         yield return Bad("refuse-seq", all.Encode(), "INP08", "events 4 and 5 when the port's floor is 4: seq 4 is a duplicate", "the port state says floor 4", ("in.plan", "ports"), ("in.port-state", "0:4:0 1:2:6"));
         yield return Bad("refuse-ack", all.Encode(), "INP09", "an acknowledgement of 3 when 3 is already acknowledged", "the port state says acked 3", ("in.plan", "ports"), ("in.port-state", "0:3:0 1:3:6"));
+        var reroute = TickInput.Empty(9) with { Routes = new[] { new Route(1, Slice.World) } };
+        yield return Bad("refuse-pending", reroute.Encode(), "INP15", "departures still has three pending events", "route changes before acknowledgements", ("in.plan", "ports"), ("in.port-state", "1:2:6"));
+        var foreign = all with { Events = new[] { all.Events[0] with { Sender = Slice.World } } };
+        yield return Bad("refuse-sender", foreign.Encode(), "INP16", "an event from another world", "sender differs from the route", ("in.plan", "ports"), ("in.port-state", "0:3:0 1:2:6"));
+        var changed = all with { Routes = new[] { new Route(0, Slice.World) },
+            Events = new[] { all.Events[0] with { Sender = Slice.World, Seq = 1 } } };
+        yield return new Vector("input", "ports-rebound", changed.Encode(), "changing the source resets its floor before delivery", "accept") {
+            Inputs = [("in.plan", "ports"), ("in.port-state", "0:3:0 1:2:6")],
+            Values = [V("tick", 9), V("switch", "none"), V("records", "routes 1 commands 1 samples 1 events 1 acks 1")],
+        };
         yield return Bad("refuse-trailing", [.. r, 0], "INP10", "slice-right with one byte after its acknowledgements", "one zero byte appended");
 
         var owner = new Digest(Enumerable.Repeat((byte)1, 32).ToArray());

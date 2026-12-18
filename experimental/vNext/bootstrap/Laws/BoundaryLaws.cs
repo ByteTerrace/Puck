@@ -3,6 +3,14 @@ using Puck.Formats;
 namespace Puck.Laws;
 
 static class BoundaryLaws {
+    [Law("pir/ssa-use-type")]
+    static void TypeOfUse() {
+        var m = Pir.Parser.Parse("module a\nfn @f(%n: i32) -> (u32) effect pure { return %n }\n");
+        var f = m.Functions.Single();
+        var ret = new Pir.Return(new Pir.Value[] { new("n", Pir.PType.U32) });
+        var forged = f with { Body = new Pir.Region(f.Params, new Pir.Instr[] { ret }) };
+        Assert.Refuses("PIR04", () => Pir.Verifier.Verify(m with { Functions = new[] { forged } }), "i32 parameter reused as u32");
+    }
     [LawSource]
     static IEnumerable<Law> PlansAtBoundary() {
         var p = Plans.Ports;
