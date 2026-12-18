@@ -147,7 +147,7 @@ through settlement of its relay.
 
 `AgentLauncher` starts the supervisor from the caller's immutable CLI and
 waits for it to pin that build and open its turn log. The supervisor keeps
-its own pin for the turn. A create-only ownership record arbitrates a slow launch against its timeout. Each Windows supervisor joins a lifetime job before spawning the CLI. The inner turn job denies breakaway and closes before verification. Linux uses a separate process group when setsid is installed. Nested runs report the parent run when its CLI can be identified by PID and start time. The supervisor waits at 90% observed commit charge before starting the CLI. A CLI still running 60 seconds after its end-of-turn event is
+its own pin for the turn. A create-only ownership record arbitrates a slow launch against its timeout. Each Windows supervisor joins a lifetime job before spawning the CLI. The inner turn job denies breakaway and closes before verification. Linux uses a separate process group when setsid is installed. Nested runs report the parent run when its CLI can be identified by PID and start time. The supervisor waits at 90% observed commit charge before starting the CLI. An end-of-turn event ends the turn only once no live correction is in flight (`AgentInput.InFlight`); a replayed message after Claude's result reopens the turn until its next result. A CLI still running 60 seconds after that is
 ended with its tree. Turns have no time limit by default; an explicit
 `--timeout-minutes` records `timed-out` if it wins. The supervisor watches
 both deadlines while it delivers the prompt, even if the CLI never reads stdin.

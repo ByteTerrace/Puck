@@ -6490,9 +6490,11 @@ summary and folds only the complete lines after its offset
 (`AgentEventStream.Fold`), so reading a turn costs the same at its twentieth
 hour as at its first minute; without a summary it folds the whole stream. The
 final summary is published before the end record. After the CLI emits its
-end-of-turn event it has 60 seconds to exit. If still alive, the supervisor
-ends its process tree and records `exited`, so the event still decides
-success. The separate turn timeout can expire first.
+end-of-turn event, with no correction in flight, it has 60 seconds to exit.
+A correction Claude takes after its result reopens the turn until the next
+result. If still alive, the supervisor ends its process tree and records
+`exited` with exit -1, which reads `failed`. The separate turn timeout can
+expire first.
 
 Every time the state derivation compares comes from the records, measured on
 the caller's injected clock (`TimeProvider`); format-2 turns read no file time,

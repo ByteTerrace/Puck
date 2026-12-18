@@ -198,8 +198,10 @@ After three attempts, or if there is no session to continue, it reports
 - `succeeded` needs a successful CLI end event, exit zero and applicable checks. A failed exit
   with evidence of a provider refusal in failure events or stderr reads
   `exhausted`. Other unsuccessful exits and failed launches read `failed`. Explicit
-  `stopped` and `timed-out` ends take precedence. A CLI still alive 60 seconds
-  after its end event is ended with its tree. Foreground verification keeps
+  `stopped` and `timed-out` ends take precedence. A correction still in flight
+  keeps the turn open: Claude can take one after its result and answer it with
+  another. A CLI still alive 60 seconds after its last end event, with nothing
+  in flight, is ended with its tree and reads `failed`. Foreground verification keeps
   background work from disappearing at turn cleanup.
 - Windows turn jobs keep nested processes in the job. An enclosing job can prevent detachment (`detached: false`). An Operator outside
   that sandbox can launch runs, or `--wait` keeps the caller alive. CLI turn
