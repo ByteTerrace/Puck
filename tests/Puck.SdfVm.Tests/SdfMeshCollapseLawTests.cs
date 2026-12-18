@@ -362,7 +362,11 @@ public sealed class SdfMeshCollapseLawTests {
         // Each clustered level's triangles are its clusters' runs, each run within its cluster's box; and every position
         // two clusters share at level zero is a vertex of both at every clustered level.
         HashSet<Vector3>[] Runs(int level) {
+            var start = GC.GetAllocatedBytesForCurrentThread();
             var indices = levelled.LevelIndices(level: level).Span;
+            // One index plane and growing sets of unique vertices, with room for hash table growth.
+            // Check early as well as at the end so a copy per corner cannot churn through gigabytes.
+            var limit = (1L << 20) + 128L * indices.Length;
             var sets = new HashSet<Vector3>[clusters.Count];
             var first = 0;
 
@@ -375,9 +379,11 @@ public sealed class SdfMeshCollapseLawTests {
 
                     Assert.True(condition: (Vector3.Min(value1: point, value2: clusters.Low(cluster: cluster)) == clusters.Low(cluster: cluster)) && (Vector3.Max(value1: point, value2: clusters.High(cluster: cluster)) == clusters.High(cluster: cluster)));
                     sets[cluster].Add(item: point);
+                    if ((corner & 63) == 63) { Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - start, 0L, limit); }
                 }
                 first += clusters.Triangles(cluster: cluster, level: level);
             }
+            Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - start, 0L, limit);
             return sets;
         }
         var own = Runs(level: 0);
