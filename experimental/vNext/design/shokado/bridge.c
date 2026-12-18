@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include "skd_host.h"
 #include "skd_ir_image.h"
+#include "skd_ir_verify.h"
 #include "skd_gen.h"
 
 typedef const SKDType *Type;
