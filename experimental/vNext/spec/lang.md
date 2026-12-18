@@ -124,7 +124,7 @@ tick {
 - **Functions:** `clamp min max abs wide narrow round floor`, and a type's name converts: `fixed(n)`, `u8(x)`. `fn` sees its parameters
   only and ends in `return`; its blocks hold statements, and the last may be a call. A pass's blocks end in their value. No recursion.
 - **Loops** stop: `for i in a..b` counts up to but not including `b`, `while c bound N` runs at most `N` times, and a `for` whose length
-  is not known to be small states its `bound` too.
+  is not known to be small states its `bound` too. With `bound N`, `i` stays below `a + N`.
 - **Whole numbers are proved.** `+ - *` must fit their type, a divisor must not be zero, a shift must be below the width, an index
   inside its table. Ranges come from loops, comparisons, `clamp`, `min`, `max`, `&` and `%`. Where a range is not enough, `wrap(a + b)` keeps the
   low bits (of everything inside it) and `sat(a + b)` saturates the one operation. `fixed` always saturates and needs neither.

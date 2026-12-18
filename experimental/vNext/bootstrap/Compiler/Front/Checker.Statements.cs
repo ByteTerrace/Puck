@@ -403,7 +403,8 @@ public sealed partial class Checker {
         var before = flow;
         flow = before.Clone();
         flow.Assign(counter);
-        var span = new Range(first.Range.Low, end.Range.High - 1);
+        // It steps by one from its first value, and PIR's loop stops at the bound whatever the end says (spec/pir.md §3.1).
+        var span = new Range(first.Range.Low, Int128.Min(end.Range.High, first.Range.High + bound) - 1);
         flow.Know(Whole(counter), span.IsEmpty ? first.Range : span);
         var statements = Loop(body, result);
         flow = before;
