@@ -106,11 +106,62 @@ reports `presentId2Supported` and `presentWait2Supported`.
     `libSPIRV-Tools`, `libstdc++`, `libffi`, `libz` and `libzstd`.
   - No `libX11.so.6` (Xlib) was loaded.
 
+## Under gamescope (the Deck's Game Mode compositor), nested
+
+`gamescope -w 1280 -h 800 -W 1280 -H 800 -r 60 -- dotnet /tmp/vnext-wsi/wsi.dll` (gamescope 3.16.30.2, nested in the
+KDE session through its Wayland backend; same probe, same build, under the GPU lease).
+
+- **What the probe gets:** gamescope's own XWayland (`DISPLAY=:1`, `XDG_SESSION_TYPE=x11`, X.Org 11.0, a 1280×800
+  screen) with `GAMESCOPE_WAYLAND_DISPLAY=gamescope-0` and `ENABLE_GAMESCOPE_WSI=1`. The probe still asks for an xcb
+  surface. The implicit layer **`VK_LAYER_FROG_gamescope_wsi_x86_64` is loaded** (`libVkLayer_FROG_gamescope_wsi_x86_64.so`
+  is mapped; the loader inserts it first). It turns the xcb window into a gamescope Wayland surface ("Made gamescope
+  surface for xid: 0x400000 ... wayland surface res id: 6") and logs "Forcing on VK_EXT_swapchain_maintenance1".
+- **Surface:**
+  - formats B8G8R8A8_SRGB, B8G8R8A8_UNORM, R8G8B8A8_SRGB, R8G8B8A8_UNORM, R16G16B16A16_SFLOAT and four 10-bit packed
+    formats (97, 91, 64, 58), each in SRGB_NONLINEAR and PASS_THROUGH, and the first is taken;
+  - present modes MAILBOX and FIFO only;
+  - `minImageCount` 3 and `maxImageCount` 0, so 4 images; composite alpha OPAQUE | PRE_MULTIPLIED;
+  - `presentId2Supported` 1, `presentWait2Supported` 1, and **`presentTimingSupported` 1** with stage queries
+    QUEUE_OPERATIONS_END | IMAGE_FIRST_PIXEL_OUT (0x5). The same probe query under KWin's XWayland gives
+    `presentTimingSupported` 0. Under gamescope an xcb client can have scan-out timestamps.
+
+| Phase (gamescope) | present_wait completion → completion (ms), median / p99 / max | vkQueuePresentKHR call → call (ms), median / p99 / max | present call → its wait returns (ms), median | blocked in acquire (ms), median | blocked in present_wait (ms), median |
+|---|---|---|---|---|---|
+| opened, frames 0–199 | 16.688 / 17.207 / 17.504 | 16.686 / 31.380 / 32.538 | 33.6 | 15.99 | 0.15 |
+| four resizes, 200–399 | 16.678 / 17.105 / 17.122 | 16.667 / 32.719 / 32.997 | 33.6 | 15.98 | 0.21 |
+| "minimized", 400–499 | 16.681 / 16.835 / 16.835 | 16.673 / 32.715 / 32.715 | 33.6 | 15.99 | 0.17 |
+| "restored", 500–599 | 16.679 / 16.870 / 16.870 | 16.682 / 17.033 / 17.033 | 33.6 | 15.98 | 0.25 |
+
+- **Pacing moves to acquire.** Under gamescope the frame thread blocks about 16 ms in `vkAcquireNextImageKHR`, and the
+  present_wait on n − 2 returns at once. Under KWin it is the other way round. The present-to-wait time is two refreshes
+  (33.6 ms), not three.
+- **No frame is shown twice in any phase.** The completion-to-completion maximum is 17.5 ms over 598 waited presents.
+  The occasional 31–33 ms call-to-call gap (about 1 % of frames, in every phase including the first) does not appear in
+  the completions, so the frames stay queued: it is the layer's pacing at acquire, not a missed refresh. 600 frames ran
+  in 9.70 s.
+- **Resize:** gamescope applies the nested window's `xcb_configure_window` (a ConfigureNotify of the new size comes
+  back). It scales the window to its output. Present then returns **`VK_ERROR_OUT_OF_DATE_KHR` once per resize**, never
+  SUBOPTIMAL, so each resize costs one build. The initial `vkCreateSwapchainKHR` takes 12.1–12.8 ms; rebuilds take
+  0.65–0.90 ms, with a 0.8–1.0 ms handover. Present fences retire the old swapchain 1.2–2.2 ms after the switch. Across
+  each switch the last old and first new presents complete 0.7–0.8 refreshes apart, which is continuous.
+- **gamescope logs `wlserver: create_swapchain: Surface already had a gamescope_swapchain! Warning!`** on every rebuild
+  with `oldSwapchain`, while the old swapchain still exists, and then retires the old one. Nothing visible follows.
+- **Minimize:** there is no window manager in gamescope, so the ICCCM `WM_CHANGE_STATE` request does nothing (no
+  UnmapNotify). Restoring is a map of an already-mapped window. Both phases simply keep presenting.
+- **Validation** (`VK_LAYER_KHRONOS_validation` 1.4.350.1, which the loader inserts **below** the gamescope layer)
+  reports 20 × `VUID-VkSwapchainPresentModeInfoKHR-swapchainCount-arraylength` and 20 × `…-swapchainCount-07760` on
+  `vkQueuePresentKHR`: a `VkSwapchainPresentModeInfoKHR` with `swapchainCount` 0. The probe never chains that
+  structure, so it is the layer's injection (inferred from its "Forcing on VK_EXT_swapchain_maintenance1"). The probe's
+  own calls validate clean under KWin.
+- `vulkaninfo` itself crashes with SIGSEGV under this nested gamescope after "[Gamescope WSI] Failed to get Wayland
+  objects", so the surface facts above come from the probe's own `vkGetPhysicalDeviceSurfaceCapabilities2KHR` query.
+
 ## Not tested
 
 - A user clicking close: the `WM_DELETE_WINDOW` path is wired but was not triggered.
 - `VK_ERROR_OUT_OF_DATE_KHR`, which never occurred.
-- gamescope or Game Mode, the Deck, and a native Wayland surface.
+- gamescope as the session compositor (Game Mode on the device, embedded DRM backend), the Deck, and a native Wayland
+  surface; here gamescope ran nested in KDE.
 - Other monitors, VRR and HDR.
 - The no-`swapchain_maintenance1` fallback (retiring by the timeline).
 - Device loss.
