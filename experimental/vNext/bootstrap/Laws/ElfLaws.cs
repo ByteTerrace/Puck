@@ -258,6 +258,14 @@ public static class ElfLaws {
         return new ExecutableImage(ExecutablePlatform.Linux, c.Done(), new byte[16], new byte[16], [new("libc.so.6", "exit", "GLIBC_2.2.5"), new("libc.so.6", "write", "GLIBC_2.2.5")], c.Fixups, 0, []);
     }
 
+    [Law("elf/empty-data")]
+    public static void EmptyData() {
+        // This image calls exit(0) through its import slot. No fixup needs a writable data section.
+        var image = Probe(_ => { }) with { Data = ReadOnlyMemory<byte>.Empty };
+        var elf = ElfWriter.Write(image);
+        Assert.Bytes(elf, ElfWriter.Write(image), "an image without .data written twice");
+    }
+
     static void KilledBySegv(ExecutableImage image, string what) {
         LinuxOnly();
         var path = WriteFile(ElfWriter.Write(image));
