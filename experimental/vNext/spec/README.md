@@ -2,7 +2,7 @@
 
 The normative interfaces of Puck vNext: what crosses a boundary between the slice's pieces, byte-exact where bytes cross,
 thin in features and final in shape. P1 (compiler, composer, scheduler), P2 (GPU back end, ELF writer, Linux and RADV)
-and P3 (SHA-256, the composite signatures, manifest, publisher, channel, store, PE writer) each build to these files and check
+and P3 (SHA-256, P-384 signatures, manifest, publisher, channel, store, PE writer) each build to these files and check
 themselves against `vectors/`. The code that reads and writes every format is `../bootstrap/Formats` and PIR is
 `../bootstrap/Pir`; their laws run with `dotnet run --project experimental/vNext/bootstrap/Laws`. Where a file and that
 code disagree, the code's laws decide, and the disagreement is a defect to fix in the same change. `lang.md` (the
@@ -40,7 +40,7 @@ language's one page) is the lead's, from `../design/syntax/form-a.md`.
 - **Refusals** have a code (three letters for the file, two digits) and a text that states the problem and its fix.
   Prefixes: `ABI` abi, `PKM` image, `PIR` pir, `LAY` layout, `PLN` plan, `INP` input, `FIX` arithmetic, `FRM` frame,
   `BUD` budget, `REL` release, `CHN` channel, `EXE` executables. The language's own diagnostics (one letter, three digits) are `lang.md`'s.
-- **Standards reused**, cited where used: SHA-256 and SHA-512 (FIPS 180-4), ML-DSA (FIPS 204), SLH-DSA (FIPS 205), ECDSA P-384 (FIPS 186-5), composite signatures (draft-ietf-lamps-pq-composite-sigs-15), HTTP/1.1 (RFC 9110, 9112), `Prefer`
+- **Standards reused**, cited where used: SHA-256 and SHA-384 (FIPS 180-4), ECDSA P-384 (FIPS 186-5), SEC1 points, IEEE P1363 signatures, HTTP/1.1 (RFC 9110, 9112), `Prefer`
   (RFC 7240), `immutable` (RFC 8246), the System V AMD64 psABI, Microsoft's x64 calling convention and unwind data, PE/COFF,
   ELF, std430 (Vulkan's layout rules), Vulkan 1.3 with synchronization2, SPIR-V 1.6, IEEE 754 roundTiesToEven, PCG32
   (O'Neill), SSA (Cytron et al.).
@@ -64,7 +64,7 @@ language's one page) is the lead's, from `../design/syntax/form-a.md`.
 | 11 | The core updates itself: stub-owned gates, safe points, park, the node arena migrated, a stub-owned handle table | abi.md §5–§6; plan.md §6 |
 | 12 | PKM for modules; the Puck ABI; generated thunks; unwind; data-import cells; x86-64-v3; one image pool | abi.md; image.md |
 | 13 | The stub written in the language, PE32+ and ELF64 by `puckc`; immutable stubs, one atomic record, a selector, a health acknowledgement | release.md §4–§5; executables.md (the PE32+ and ELF64 writers); image.md (what the stub refuses) |
-| 14 | SHA-256 names; composite signatures at category 5 (an SLH-DSA-SHA2-256s + P-384 root, ML-DSA-87 + P-384 signers and nodes); the canonical text manifest naming its scheme; a root compiled in, per-machine certificates; the last head persisted | release.md §1–§3 |
+| 14 | SHA-256 names, canonical P-384 signatures, a scheme on each signed record, a root compiled into the stub, per-machine certificates and the last verified head persisted | release.md §0–§3 |
 | 15 | HTTP/1.1; head long-poll; objects with ranges; compare-and-swap; build associations; reports | channel.md |
 | 16 | Budgets proved by the composer, node pools reserved at boot, commit at prepare, the driver's real requirements, outside memory measured | budget.md |
 | 17 | GPU safety: inlined calls, no signed remainder, disjoint writes, derived barriers, `spirv-val`, register statistics at prepare | frame.md §2, §4; pir.md §4 |

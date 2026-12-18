@@ -70,7 +70,7 @@ image <hash> <size>
 interface <hash> <size>
 shader <hash> <size>              zero or more, sorted by hash
 signer <hash>                     a certificate (spec/release.md §2)
-signature mldsa87-ecdsa-p384-sha512 <hex>   the signer composite by its key over every byte above this line
+signature ecdsa-p384-sha384 <192 hex>   by the certificate's key over every byte above this line
 ```
 
 A node accepts an association only from a certificate its root allows for the association's channel (`REL11`–`REL13`),
