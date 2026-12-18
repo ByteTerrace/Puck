@@ -6,9 +6,9 @@ using Puck.Pir;
 namespace Puck.Laws;
 
 /// <summary>
-/// Random ticks in the language itself. Most do not check as written; the compiler's own fixes make them check, and then
-/// every proof it carried into PIR is put to the interpreter, which refuses a false one (a divisor that is zero, a plain
-/// sum past its type, an index past its table), and the emitted code must leave the same state.
+/// Random ticks in the language itself, each calling a fn made the same way. Most do not check as written; the compiler's
+/// own fixes make them check, and then every proof it carried into PIR is put to the interpreter, which refuses a false one
+/// (a divisor that is zero, a plain sum past its type, an index past its table), and the emitted code must leave the same state.
 /// </summary>
 public static class SourcePrograms {
     sealed class Generator(Random rng) {
@@ -16,6 +16,8 @@ public static class SourcePrograms {
         readonly StringBuilder sb = new();
         readonly List<(string Name, string Type, bool Mutable)> scope = [];
         int next, depth, loops;
+        /// <summary>What the names that stand throughout begin with: a fn's are not the state's.</summary>
+        string own = "";
 
         string Pick(params string[] a) => a[rng.Next(a.Length)];
         void Line(string s) => sb.Append(' ', 2 * (depth + 1)).Append(s).Append('\n');
@@ -49,7 +51,7 @@ public static class SourcePrograms {
         }
 
         void Statement() {
-            switch (rng.Next(depth < 4 ? 10 : 5)) {
+            switch (rng.Next(depth < 4 ? 11 : 5)) {
                 case 5 or 6: {
                     Line($"if {Value("bool", 2)} {{");
                     Block(rng.Next(1, 4));
@@ -62,7 +64,9 @@ public static class SourcePrograms {
                 }
                 case 7: {
                     var n = $"i{next++}";
-                    Line($"for {n} in {rng.Next(3)}..{Pick("3", "5", "b", "c")}{Pick("", " bound 4")} {{");
+                    var (from, to) = (Pick("0", "1", "2", own + "b"), Pick("3", "5", own + "b", own + "c"));
+                    // The fix for a missing bound writes 1024, and two nested loops of that keep the interpreter for minutes.
+                    Line($"for {n} in {from}..{to}{(char.IsDigit(from[0]) && char.IsDigit(to[0]) ? Pick("", " bound 4", " bound 7") : Pick(" bound 4", " bound 7"))} {{");
                     loops++;
                     scope.Add((n, "u32", false));
                     Block(rng.Next(1, 4), n);
@@ -78,7 +82,10 @@ public static class SourcePrograms {
                     Line("}");
                     break;
                 case 9 when loops > 0:
-                    Line($"if {Value("bool", 1)} {{ {Pick("break", "continue", "return")} }}");
+                    Line($"if {Value("bool", 1)} {{ {Pick("break", "continue", own == "" ? "return" : $"return {Value("i64", 1)}")} }}");
+                    break;
+                case 10:
+                    Line($"none({Value("i32", 1)})");
                     break;
                 case 0: {
                     var (n, t) = ($"n{next++}", Types[rng.Next(Types.Length)]);
@@ -110,12 +117,23 @@ public static class SourcePrograms {
         }
 
         public string Program() {
-            sb.Append("module Fuzz\nstate {\n  a: i32 = 0\n  b: u32 = 0\n  c: u8 = 0\n  d: i64 = 0\n  x: fixed = 0\n  y: fixed = 0\n  on: bool = false\n}\nconst primes: [u32; 5] = (2, 3, 5, 7, 11)\ntick {\n");
-            scope.AddRange([("a", "i32", true), ("b", "u32", true), ("c", "u8", true), ("d", "i64", true), ("x", "fixed", true), ("y", "fixed", true), ("on", "bool", true)]);
-            depth = 0;
-            for (var i = 0; i < 8; i++) {
-                Statement();
+            (string Name, string Type)[] fields = [("a", "i32"), ("b", "u32"), ("c", "u8"), ("d", "i64"), ("x", "fixed"), ("y", "fixed"), ("on", "bool")];
+            void Code(string name) {
+                own = name;
+                scope.Clear();
+                scope.AddRange(fields.Select(f => (own + f.Name, f.Type, true)));
+                for (var i = 0; i < 8; i++) {
+                    Statement();
+                }
             }
+            sb.Append($"module Fuzz\nstate {{\n{string.Concat(fields.Select(f => $"  {f.Name}: {f.Type} = {(f.Type == "bool" ? "false" : "0")}\n"))}}}\nconst primes: [u32; 5] = (2, 3, 5, 7, 11)\n");
+            sb.Append("fn none(v: i32) { let same = v }\n");
+            sb.Append($"fn step({string.Join(", ", fields.Select(f => $"p{f.Name}: {f.Type}"))}) -> i64 {{\n{string.Concat(fields.Select(f => $"  var f{f.Name} = p{f.Name}\n"))}");
+            Code("f");
+            Line($"return {Value("i64", 2)}");
+            sb.Append("}\ntick {\n");
+            Code("");
+            Line($"d = step({string.Join(", ", fields.Select(f => f.Name))})");
             return sb.Append("}\n").ToString();
         }
     }
