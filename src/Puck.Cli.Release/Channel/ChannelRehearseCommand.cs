@@ -230,15 +230,20 @@ public static class ChannelRehearseCommand {
         private string[] SetupArguments() => (m_machine.IsDisposable
             ? []
             : ["--to", m_root, "--data", m_data, "--no-shortcuts"]);
-        private (int ExitCode, string Output) Update() => m_machine.Run(Installer);
+        private (int ExitCode, string Output) Update() => m_machine.Run(Installer, SetupArguments());
         private string Measured(TimeSpan took, long bytes) => string.Create(provider: CultureInfo.InvariantCulture, handler: $"{(bytes / 1e6):F1} MB downloaded in {took.TotalSeconds:F0} s");
-        // An installer that is downloading, with a tenth of what it needs already there.
+        // Interrupt only a live download. A large mesh set can take many minutes even on a healthy line.
         private RehearsalProgram Downloading(long atLeast) {
             m_server.Megabits = SlowMegabits;
             var before = m_server.Served;
-            var running = m_machine.Start(Installer);
+            var running = m_machine.Start(Installer, SetupArguments());
+            var progress = before;
 
             for (var waited = Stopwatch.StartNew(); ((m_server.Served - before) < atLeast); Thread.Sleep(millisecondsTimeout: 50)) {
+                if (m_server.Served > progress) {
+                    progress = m_server.Served;
+                    waited.Restart();
+                }
                 Expect(condition: (!running.Process.HasExited && (waited.Elapsed < TimeSpan.FromMinutes(minutes: 3))), message: $"the installer did not download: {Tail(text: running.Output())}");
             }
             return running;
@@ -260,8 +265,8 @@ public static class ChannelRehearseCommand {
                 : $"#!/bin/sh\necho ran > '{m_machine.Join(m_machine.Folder, "foreign-puck-ran")}'\n"));
         }
         private async Task PlayAsync() {
-            // One 10 MB stretch is enough to say a download was under way, whatever the release weighs.
-            const long Halfway = 10_000_000L;
+            var payload = m_base.Payloads.Single(predicate: candidate => (candidate.Rid == m_machine.Rid));
+            var halfway = payload.Files.DistinctBy(keySelector: static file => file.Hash).Sum(selector: static file => (file.Packed?.Size ?? file.Size)) / 2;
 
             Publish(version: 8);
             await ScenarioAsync(act: () => {
@@ -307,10 +312,12 @@ public static class ChannelRehearseCommand {
             Publish(version: 10);
             await ScenarioAsync(act: async () => {
                 m_machine.Delete(path: m_machine.Join(m_root, "objects"));
-                var running = Downloading(atLeast: Halfway);
+                var first = m_server.Served;
+                var running = Downloading(atLeast: halfway);
 
                 m_machine.Kill(text: "Puck.Launcher.Setup");
                 _ = RehearsalMachine.Finish(running: running);
+                var interrupted = m_server.Served - first;
                 Holds(version: 9);
                 _ = Start(expected: 9);
                 var (before, took) = (m_server.Served, Stopwatch.StartNew());
@@ -321,12 +328,12 @@ public static class ChannelRehearseCommand {
                 Expect(condition: (exitCode == 0), message: $"the update did not go on: {exitCode}: {Tail(text: output)}");
                 Holds(version: 10);
                 await Task.CompletedTask.ConfigureAwait(continueOnCapturedContext: false);
-                return $"the old version ran in between; the second run took {Measured(bytes: (m_server.Served - before), took: took.Elapsed)}";
+                return $"interrupted after {interrupted} bytes; the old version ran in between; the second run took {Measured(bytes: (m_server.Served - before), took: took.Elapsed)}";
             }, name: "update cut off halfway, then run again", runs: 10).ConfigureAwait(continueOnCapturedContext: false);
             Publish(version: 11);
             await ScenarioAsync(act: async () => {
                 m_machine.Delete(path: m_machine.Join(m_root, "objects"));
-                var running = Downloading(atLeast: Halfway);
+                var running = Downloading(atLeast: Math.Min(val1: halfway, val2: 10_000_000L));
                 var froze = m_machine.Freeze(stopped: true, text: "Puck.Launcher.Setup");
 
                 // Asleep or not, the connections are gone when the machine wakes, and the network needs a moment.

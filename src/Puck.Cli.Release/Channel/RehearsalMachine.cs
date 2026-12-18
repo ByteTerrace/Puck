@@ -134,6 +134,10 @@ internal sealed class LocalRehearsalMachine(string folder) : RehearsalMachine {
     }
     public override string? Read(string path) => (File.Exists(path: path) ? File.ReadAllText(path: path) : null);
     public override RehearsalProgram Start(string program, params string[] arguments) {
+        if (Path.GetFileName(program) == "Puck.Launcher.Setup.exe" &&
+            !arguments.Contains(value: "--report") && !arguments.Contains(value: "--no-shortcuts")) {
+            throw new InvalidOperationException(message: "A Windows rehearsal must leave the host's shortcuts and uninstall entry alone.");
+        }
         var startInfo = new ProcessStartInfo(arguments: arguments, fileName: program) { WorkingDirectory = folder };
         var own = startInfo.Environment.ToDictionary(comparer: StringComparer.OrdinalIgnoreCase, elementSelector: static pair => pair.Value, keySelector: static pair => pair.Key);
         var temporary = Directory.CreateDirectory(path: Path.Combine(path1: folder, path2: "temp")).FullName;
