@@ -108,7 +108,10 @@ off  size  field
 | Accesses | `0 none`, `1 color write`, `2 sampled read`, `3 storage read`, `4 storage write`, `5 copy read`, `6 copy write`, `7 depth write`, `8 present` |
 
 The composer derives a barrier for every overlapping pair of accesses to one resource across passes (read→write,
-write→read, write→write; choice 17), from each resource's last access to its next. The Vulkan executor maps each
+write→read, write→write, choice 17), from each resource's last access to its next. Equal access numbers are valid
+for consecutive writes (1, 4, 6 or 7), even if the image layout stays the same. For example two passes clearing
+resource 0 as a colour target require `{0, 1, 1}` before the second (`frame/color-write-after-write`).
+The Vulkan executor maps each
 format to its `VK_FORMAT_*`, each usage to `VkImageUsageFlags`/`VkBufferUsageFlags`, and each access to a
 synchronization2 stage, access mask and image layout (`color write` is `COLOR_ATTACHMENT_OUTPUT` /
 `COLOR_ATTACHMENT_WRITE` / `COLOR_ATTACHMENT_OPTIMAL`; `sampled read` is `FRAGMENT_SHADER` / `SHADER_SAMPLED_READ` /

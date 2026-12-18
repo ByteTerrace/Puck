@@ -140,7 +140,10 @@ public sealed record FrameProgram(Seq<FrameResource> Resources, Seq<FramePass> P
             Require.That(p.PushSize <= MaxPush, "FRM03", $"push block of {p.PushSize} bytes is over 128; move data to a uniform or storage buffer");
             Field(p.PushLayout.IsZero == (p.PushSize == 0), "push layout", p.PushLayout.IsZero ? "zero" : "set", "a push block has both a layout and a size, or neither");
             foreach (var b in p.Barriers) {
-                Field(b.Resource < Resources.Count && b.Before <= Access.Last && b.After <= Access.Last && b.Before != b.After, "barrier", $"{b.Resource}:{b.Before}->{b.After}", "a barrier names a resource and two different accesses");
+                var repeatedWrite = b.Before is Access.ColorWrite or Access.StorageWrite or Access.CopyWrite or Access.DepthWrite;
+                Field(b.Resource < Resources.Count && b.Before <= Access.Last && b.After <= Access.Last &&
+                    (b.Before != b.After || repeatedWrite), "barrier", $"{b.Resource}:{b.Before}->{b.After}",
+                    "a barrier names a resource and two accesses, which may be identical for consecutive writes");
             }
             uint lastTo = 0;
             for (var k = 0; k < p.Push.Count; k++) {
