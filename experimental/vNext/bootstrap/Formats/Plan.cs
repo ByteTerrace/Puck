@@ -209,9 +209,9 @@ public sealed record Plan(
         var os = r.U32("os");
         var ok = (kind == 1 && os == 0) || (kind == 2 && os is 1 or 2);
         Require.That(ok, "PLN03", $"kind {kind} with os {os}; a world plan has kind 1 and os 0, a node plan kind 2 and os 1 or 2");
-        var simSize = (int)r.U32("sim section size");
-        var presentSize = (int)r.U32("present section size");
-        var budgetSize = (int)r.U32("budget section size");
+        var simSize = r.U32("sim section size");
+        var presentSize = r.U32("present section size");
+        var budgetSize = r.U32("budget section size");
         r.Zeros(4, "header bytes 28..32", "PLN99");
         Require.That((long)32 + simSize + presentSize + budgetSize <= bytes.Length, "PLN01", $"plan ends inside its sections: the header gives {simSize} + {presentSize} + {budgetSize} bytes after byte 32 of {bytes.Length}; fetch the plan again by hash");
         var family = r.Str("family", "PLN99");
@@ -357,9 +357,17 @@ public sealed record Plan(
     /// <summary>The structural rules of spec/plan.md §2-§4 (PLN05-PLN11).</summary>
     public void Validate() {
         Require.That(ArenaSize > 0 && ArenaSize % StateHash.BlockSize == 0, "PLN05", $"block '_world' at 0 (size {ArenaSize}) overlaps another, leaves the arena of {ArenaSize} bytes, or is not 64-aligned; recompose the plan");
-        Require.That(Blocks.Count >= 1 && Blocks[0].Key == "_world" && Blocks[0].Code == Block.None, "PLN05", "block '_world' at 0 (size 0) overlaps another, leaves the arena of {ArenaSize} bytes, or is not 64-aligned; recompose the plan");
+        Require.That(Blocks.Count >= 1 && Blocks[0].Key == "_world" && Blocks[0].Code == Block.None &&
+            Blocks[0].Offset == 0 && Blocks[0].Tick == Block.None && Blocks[0].Migrate == Block.None,
+            "PLN05", "block 0 must be '_world' at arena offset 0 with no code or exports; recompose the plan");
+        Require.That(Kind == PlanKind.World ? EntryBlock == Block.None && RunOrdinal == Block.None
+            : EntryBlock < Blocks.Count && Blocks[(int)EntryBlock].Code != Block.None && RunOrdinal != Block.None,
+            "PLN03", $"entry block {EntryBlock} and run ordinal {RunOrdinal} must name a node instance and its run export, or both be 0xffffffff for a world; recompose the plan");
         ulong end = 0;
+        var keys = new HashSet<string>(StringComparer.Ordinal);
         foreach (var b in Blocks) {
+            foreach (var key in b.Was.Prepend(b.Key))
+                Require.That(keys.Add(key), "PLN09", $"blocks have a duplicate key '{key}' in their names or lineage; give each instance its own keys");
             var fits = b.Offset % 64 == 0 && b.Offset >= end && (ulong)b.Offset + b.Size <= ArenaSize;
             Require.That(fits, "PLN05", $"block '{b.Key}' at {b.Offset} (size {b.Size}) overlaps another, leaves the arena of {ArenaSize} bytes, or is not 64-aligned; recompose the plan");
             end = (ulong)b.Offset + b.Size;
@@ -383,6 +391,24 @@ public sealed record Plan(
         var instances = Enumerable.Range(1, Blocks.Count - 1).Select(i => (uint)i).ToHashSet();
         Require.That(Schedule.Count == instances.Count && Schedule.All(instances.Contains) && Schedule.Distinct().Count() == Schedule.Count, "PLN07",
             $"the schedule is not each instance once in an order where every read follows its writer: it lists [{string.Join(", ", Schedule)}] for instances 1..{Blocks.Count - 1}; recompose, and break a same-tick cycle with prev");
+        // The world block contains seats, ports and prev shadows. Reads into any other
+        // block require that instance to have finished. Blocks are in arena order.
+        foreach (var index in Schedule) {
+            foreach (var read in Blocks[(int)index].Reads) {
+                int lo = 0, hi = Blocks.Count;
+                while (lo < hi) {
+                    int mid = lo + (hi - lo) / 2;
+                    var b = Blocks[mid];
+                    if ((ulong)b.Offset + b.Size <= read) lo = mid + 1;
+                    else hi = mid;
+                }
+                Require.That(lo < Blocks.Count && Blocks[lo].Offset <= read, "PLN08",
+                    $"read offset {read} falls in an arena gap; bind the read to a field");
+                Require.That(!instances.Contains((uint)lo), "PLN07",
+                    $"the schedule reads '{Blocks[lo].Key}' before its writer finishes; recompose, and break a same-tick cycle with prev");
+            }
+            instances.Remove(index);
+        }
         var world = Blocks[0];
         foreach (var c in PrevCopies) {
             Require.That((ulong)c.From + c.Length <= ArenaSize && c.To >= world.Offset && (ulong)c.To + c.Length <= (ulong)world.Offset + world.Size, "PLN08", $"prev copy offset {c.To} (length {c.Length}) is outside the arena or the world block; recompose the plan");
@@ -396,7 +422,17 @@ public sealed record Plan(
         foreach (var p in Ports) {
             Require.That(p.Kind != PortKind.SampledIn || p.Capacity == 1, "PLN16", $"sampled port '{p.Key}' has capacity {p.Capacity}; a sampled port holds one record: capacity 1 and max bytes its record's size");
             Require.That(p.Kind == PortKind.SampledIn || p.Capacity >= 1, "PLN16", $"event port '{p.Key}' has capacity 0; give it room for at least one event");
+            // For u32 maxima even a u64 product can overflow. Compare the slot count with
+            // the number of whole entries that fit after the port header.
+            var available = (long)world.Size - p.Offset;
+            var fits = p.Kind == PortKind.SampledIn
+                ? available >= ((40L + p.MaxBytes + 7) & ~7L)
+                : available >= 48 && p.Capacity <= (available - 48) / ((16L + p.MaxBytes + 7) & ~7L);
+            Require.That(fits, "PLN08", $"port '{p.Key}' at {p.Offset} exceeds the world block; recompose the plan");
         }
+        foreach (var e in Exports)
+            Require.That((ulong)e.Offset + e.Size <= ArenaSize, "PLN08",
+                $"export '{e.Key}' offset {e.Offset} (length {e.Size}) is outside the arena; recompose the plan");
         Sorted("seats", Seats.Select(s => s.Key));
         Sorted("ports", Ports.Select(p => p.Key));
         Sorted("exports", Exports.Select(e => e.Key));
@@ -414,6 +450,21 @@ public sealed record Plan(
         foreach (var m in Migrations) {
             MigrationOp.Check(m.Program, this);
         }
+    }
+
+    /// <summary>Validate the record lengths once their descriptors are available at compose or admission.</summary>
+    public void CheckLayouts(Func<Digest, LayoutDescriptor> layouts) {
+        foreach (var s in Seats) {
+            var length = layouts(s.Layout).Size;
+            Require.That(length <= ushort.MaxValue && (ulong)s.Offset + (uint)length <= Blocks[0].Size, "PLN08",
+                $"seat '{s.Key}' at {s.Offset} (length {length}) exceeds the command or world block; recompose the plan");
+        }
+        foreach (var p in Ports.Where(p => p.Kind == PortKind.SampledIn))
+            Require.That(p.MaxBytes == layouts(p.Layout).Size, "PLN16",
+                $"sampled port '{p.Key}' has max bytes {p.MaxBytes}; use its record's size");
+        foreach (var e in Exports.Where(e => e.Kind == ExportKind.Sampled))
+            Require.That(e.Size == layouts(e.Layout).Size, "PLN08",
+                $"sampled export '{e.Key}' has length {e.Size}; use its record's size");
     }
 
     void Acyclic() {
@@ -452,7 +503,10 @@ public static class BuildKey {
     public static Digest Source(IEnumerable<(string Path, byte[] Bytes)> files) {
         var sorted = files.OrderBy(f => Encoding.UTF8.GetBytes(f.Path), ByteOrder.Instance).ToList();
         var w = new ByteWriter().U32(sorted.Count);
+        string? previous = null;
         foreach (var (path, bytes) in sorted) {
+            Require.That(path != previous, "PLN99", $"source path '{path}' occurs twice; give each file a unique module-relative path");
+            previous = path;
             Require.That(path.Length > 0 && !path.StartsWith('/') && !path.Contains('\\') && path.Split('/').All(s => s is not ("" or "." or "..")), "PLN99", $"source path '{path}' is not relative and '/'-separated without '.' or '..'; name module files that way");
             w.Str(path).U64((ulong)bytes.Length).Bytes(bytes);
         }

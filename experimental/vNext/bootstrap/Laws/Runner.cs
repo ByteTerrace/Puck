@@ -16,61 +16,92 @@ public sealed class LawAttribute(string name) : Attribute {
 [AttributeUsage(AttributeTargets.Method)]
 public sealed class LawSourceAttribute : Attribute;
 
-/// <summary>A law's failure, with the reason in words.</summary>
-public sealed class LawFailure(string message) : Exception(message);
+/// <summary>Reserve "not run: reason" for a missing prerequisite detected by a law.</summary>
+public sealed class LawFailure(string message) : Exception(message) {
+    const string Prefix = "not run: ";
+    public bool NotRun => Message.StartsWith(Prefix, StringComparison.Ordinal) && !string.IsNullOrWhiteSpace(Message[Prefix.Length..]);
+}
 
 public static class Runner {
     /// <summary>
-    /// Runs every law whose name contains each filter argument (all laws without one). Prints one line per law,
-    /// then a count; exits 1 if any law failed or none matched. <c>--list</c> prints the names only.
+    /// Runs every law whose name contains any filter argument (all laws without one).
+    /// <c>--require prefix</c> demands that selected laws under that prefix exist and run.
+    /// <c>--list</c> prints the names only.
     /// <c>--write-vectors</c> rewrites the generated positive vectors under spec/vectors (see Vectors.cs).
     /// </summary>
     public static int Main(string[] args) {
-        var list = args.Contains("--list");
-        if (args.Contains("--write-vectors")) {
+        if (args is ["--write-vectors"]) {
             var written = VectorFiles.WriteGenerated();
             Console.WriteLine($"wrote {written} generated vector files under {Paths.Vectors}");
             return 0;
         }
-        var filters = args.Where(a => !a.StartsWith("--", StringComparison.Ordinal)).ToArray();
-        var laws = Discover()
-            .Where(l => filters.All(f => l.Name.Contains(f, StringComparison.Ordinal)))
+        return Run(args, Discover(), Console.Out);
+    }
+
+    internal static int Run(string[] args, IEnumerable<Law> discovered, TextWriter output) {
+        var list = false;
+        var filters = new List<string>();
+        var required = new List<string>();
+        for (var i = 0; i < args.Length; i++) {
+            var arg = args[i];
+            if (arg == "--list") {
+                list = true;
+            } else if (arg == "--require") {
+                if (++i == args.Length || string.IsNullOrWhiteSpace(args[i]) || args[i].StartsWith("--", StringComparison.Ordinal)) {
+                    output.WriteLine("FAIL --require needs a law name prefix, for example --require gpu/");
+                    return 1;
+                }
+                required.Add(args[i]);
+            } else if (arg.StartsWith("--", StringComparison.Ordinal)) {
+                output.WriteLine($"FAIL unexpected option {arg}; use --list, --require prefix or --write-vectors alone");
+                return 1;
+            } else {
+                filters.Add(arg);
+            }
+        }
+        var laws = discovered
+            .Where(l => filters.Count == 0 || filters.Any(f => l.Name.Contains(f, StringComparison.Ordinal)))
             .OrderBy(l => l.Name, StringComparer.Ordinal)
             .ToList();
         var duplicate = laws.GroupBy(l => l.Name).FirstOrDefault(g => g.Count() > 1);
         if (duplicate is not null) {
-            Console.WriteLine($"FAIL two laws are named '{duplicate.Key}'; give each law its own name");
+            output.WriteLine($"FAIL two laws are named '{duplicate.Key}'; give each law its own name");
             return 1;
         }
         if (laws.Count == 0) {
-            Console.WriteLine("FAIL no law matches; run with --list to see the names");
+            output.WriteLine("FAIL no law matches; run with --list to see the names");
             return 1;
+        }
+        foreach (var prefix in required) {
+            if (!laws.Any(l => l.Name.StartsWith(prefix, StringComparison.Ordinal))) {
+                output.WriteLine($"FAIL no selected law starts with required prefix '{prefix}'; check the filters with --list");
+                return 1;
+            }
         }
         if (list) {
             foreach (var law in laws) {
-                Console.WriteLine(law.Name);
+                output.WriteLine(law.Name);
             }
             return 0;
         }
         var failed = 0;
+        var notRun = 0;
         var total = Stopwatch.StartNew();
         foreach (var law in laws) {
             var clock = Stopwatch.StartNew();
-            string? failure = null;
             try {
                 law.Check();
+                output.WriteLine($"pass {law.Name} ({clock.Elapsed.TotalMilliseconds:0.0} ms)");
+            } catch (LawFailure e) when (e.NotRun && !required.Any(p => law.Name.StartsWith(p, StringComparison.Ordinal))) {
+                notRun++;
+                output.WriteLine($"{law.Name} ({clock.Elapsed.TotalMilliseconds:0.0} ms): {e.Message.ReplaceLineEndings(" | ")}");
             } catch (Exception e) {
-                failure = e is LawFailure ? e.Message : $"{e.GetType().Name}: {e.Message}";
-            }
-            var ms = clock.Elapsed.TotalMilliseconds;
-            if (failure is null) {
-                Console.WriteLine($"pass {law.Name} ({ms:0.0} ms)");
-            } else {
                 failed++;
-                Console.WriteLine($"FAIL {law.Name} ({ms:0.0} ms): {failure.ReplaceLineEndings(" | ")}");
+                var failure = e is LawFailure ? e.Message : $"{e.GetType().Name}: {e.Message}";
+                output.WriteLine($"FAIL {law.Name} ({clock.Elapsed.TotalMilliseconds:0.0} ms): {failure.ReplaceLineEndings(" | ")}");
             }
         }
-        Console.WriteLine($"{laws.Count - failed} of {laws.Count} laws hold, {failed} failed ({total.Elapsed.TotalMilliseconds:0} ms)");
+        output.WriteLine($"{laws.Count - failed - notRun} of {laws.Count} laws hold, {failed} failed, {notRun} not run ({total.Elapsed.TotalMilliseconds:0} ms)");
         return failed == 0 ? 0 : 1;
     }
 

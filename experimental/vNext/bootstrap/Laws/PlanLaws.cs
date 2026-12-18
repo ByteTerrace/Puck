@@ -97,6 +97,10 @@ public static class SourceLaws {
             var eq = line.LastIndexOf(" = ", StringComparison.Ordinal);
             var lhs = line[..eq];
             var want = line[(eq + 3)..].Trim();
+            if (want.StartsWith("refuse ", StringComparison.Ordinal)) {
+                Assert.Refuses(want[7..], () => Files(lhs[7..]), lhs);
+                continue;
+            }
             string got;
             if (lhs.StartsWith("source ", StringComparison.Ordinal)) {
                 got = Files(lhs[7..]).ToString();

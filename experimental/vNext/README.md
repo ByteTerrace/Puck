@@ -11,7 +11,9 @@ build or port it from here.
 - `bootstrap/`: the C# bootstrap libraries and tools. `Formats` reads and writes every format of the spec and holds the
   fixed-point reference evaluator; `Pir` is PIR (records, text form, verifier, a reference interpreter) with the slice's
   tick and shaders as fixtures; `Laws` is the law runner.
-- `src/` (code in the language) and `worlds/` come later, from the pieces.
+- [Independent probes](design/probes-spec/README.md) exercise the wire formats, PIR, form A and an added-field switch.
+- The solution also includes the wave-1 project boundaries for Compiler, SpirV, Executables, Crypto and Channel.
+  `src/` (code in the language) and `worlds/` come later, from the pieces.
 
 ## Build and laws
 
@@ -24,8 +26,19 @@ any package reference, any project reference and any source file outside `experi
 dotnet build experimental/vNext/vNext.slnx -c Release
 dotnet run --project experimental/vNext/bootstrap/Laws -c Release              # every law; name filters may follow
 dotnet run --project experimental/vNext/bootstrap/Laws -c Release -- --list
+dotnet run --project experimental/vNext/bootstrap/Laws -c Release -- gpu/ spirv/ --require gpu/
 dotnet run --project experimental/vNext/bootstrap/Laws -c Release -- --write-vectors   # rewrite the generated vectors
 ```
 
-The runner prints one line per law and exits non-zero when any fails. `global.json` here applies when the current
+Filters are case-sensitive substrings. A match on any one selects a law, once. With no filters all laws run.
+The runner prints one line per law. For a missing prerequisite, throw `new LawFailure("not run: reason")`.
+The summary counts these separately from passes and failures. A repeated `--require prefix` can name several
+groups. It leaves selection unchanged and makes a missing group or a selected law that cannot run under that
+prefix a failure. The example selects GPU and SPIR-V laws and requires GPU laws. Any failure or empty selection
+exits 1. Use `--write-vectors` alone.
+
+`global.json` here applies when the current
 directory is inside `experimental/vNext`; from the repository root the root's `global.json` picks the same SDK.
+
+When exporting the standalone tree, include its `.gitattributes`. This keeps C# and language sources and all text
+vectors LF even on Windows. A changed line ending changes a signed message or a compiler input.

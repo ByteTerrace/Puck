@@ -2,6 +2,8 @@
 #   source <path>=<text> [<path>=<text>...] = <source_hash>      text in C-style escapes (\n); files in any order
 #   build <files> | <compiler text> | <target> | <options or -> | <name>:<interface text> ... = <build_key>
 # where '<x> text' means SHA-256 of that ASCII text stands in for the digest.
+source a.pk=a a.pk=b = refuse PLN99   # one relative name cannot denote two files
+source ../a.pk=a = refuse PLN99      # a path cannot escape the module
 source shape.pk=module\sshape\n = df1b44955b854cf5aaeb6ee2189e71ed1647808253c7171d45a5876796005bec
 source b.pk=b a.pk=a = bd9f9e625bac0107ef07a3c9f8ad0a9e1755f2afc36480ad2db05f6a0c96b4c7                                 # sorted by path: a.pk first, whatever the order given
 source a.pk=a b.pk=b = bd9f9e625bac0107ef07a3c9f8ad0a9e1755f2afc36480ad2db05f6a0c96b4c7                                 # the same set: the same hash

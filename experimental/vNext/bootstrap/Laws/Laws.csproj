@@ -11,6 +11,7 @@
     </PropertyGroup>
 
     <ItemGroup>
+        <Compile Include="../../design/probes-spec/*.cs" />
         <ProjectReference Include="../Pir/Pir.csproj" />
         <ProjectReference Include="../Formats/Formats.csproj" />
         <ProjectReference Include="../Executables/Executables.csproj" />

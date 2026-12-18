@@ -19,7 +19,7 @@ public static class Trace {
     }
 
     /// <summary>Runs the slice from genesis: plan Slice, then Constant from the switch; one line per tick.</summary>
-    public static string Text() {
+    public static string Text(Action<Checkpoint, byte[]>? capture = null) {
         var sb = new StringBuilder();
         sb.Append("# The slice's golden trace (spec/input.md §3, spec/layout.md §9): world, genesis, then one line per tick:\n");
         sb.Append("#   tick <t> epoch <e> plan <plan hash> input <TickInput hex> chain <chain_t> state <state_t> pos <x> <y> vel <x> <y>\n");
@@ -50,6 +50,8 @@ public static class Trace {
             var bytes = input.Encode();
             chain = Chain.Next(chain, Slice.World, 0, (ulong)t, plan.Hash, bytes);
             var state = StateHash.Compute(Slice.World, (ulong)t, plan.SimPlan, arena);
+            if (t == SwitchAt - 1 && capture != null)
+                capture(new Checkpoint(Slice.World, 0, (ulong)t, chain, plan.Hash, state, Digest.Of(arena)), arena.ToArray());
             sb.Append($"tick {t} epoch 0 plan {plan.Hash} input {Convert.ToHexStringLower(bytes)} chain {chain} state {state} pos {pos[0]} {pos[1]} vel {vel[0]} {vel[1]}\n");
         }
         return sb.ToString();
@@ -64,10 +66,11 @@ public static partial class VectorFiles {
         Assert.Bytes(bytes, input.Encode(), "TickInput re-encoded");
         if (expect.TryGetValue("in.plan", out var planName)) {
             var plan = Plans.Named(planName);
-            Func<ushort, (ulong, ulong)>? state = expect.TryGetValue("in.port-state", out var ps)
-                ? port => ps.Split(' ').Select(x => x.Split(':')).Where(x => x[0] == port.ToString()).Select(x => (ulong.Parse(x[1]), ulong.Parse(x[2]))).First()
+            Func<ushort, EventState>? state = expect.TryGetValue("in.port-state", out var ps)
+                ? port => ps.Split(' ').Select(x => x.Split(':')).Where(x => x[0] == port.ToString())
+                    .Select(x => new EventState(Digest.Parse(expect["in.peer"], "LAW", "peer"), ulong.Parse(x[1]), ulong.Parse(x[2]))).First()
                 : null;
-            input.Check(plan, i => Plans.Layouts(plan.Seats[i].Layout), state);
+            input.Check(plan, Plans.Layouts, state);
         }
         yield return V("tick", input.Tick);
         yield return V("switch", input.Switch?.ToString() ?? "none");
@@ -76,7 +79,17 @@ public static partial class VectorFiles {
 
     static partial void RegisterInput() {
         Reader("input", ReadInput);
-        Reader("lease", b => {
+        Reader("chain", (b, e) => {
+            var plan = Plans.Named(e["in.plan"]).Hash;
+            var world = Digest.Parse(e["in.world"], "LAW", "world");
+            return [V("chain", Chain.Next(Chain.Genesis(world, plan), world, 0, 1, plan, b))];
+        });
+        Reader("lease", (b, e) => {
+            if (e.TryGetValue("in.record", out var form) && form == "signed") {
+                var (lease, signer, signature) = Lease.Decode(b);
+                Assert.Bytes(b, lease.Signed(signer, signature), "lease with signature");
+                return [V("epoch", lease.Epoch), V("from-tick", lease.FromTick), V("signer", signer)];
+            }
             var l = Lease.DecodeBody(b);
             Assert.Bytes(b, l.Body(), "lease body re-encoded");
             return [V("epoch", l.Epoch), V("from-tick", l.FromTick)];
@@ -86,13 +99,18 @@ public static partial class VectorFiles {
             Assert.Bytes(b, c.Encode(), "checkpoint re-encoded");
             return [V("tick", c.Tick), V("state", c.State)];
         });
-        Reader("prepare", b => {
+        Reader("prepare", (b, e) => {
+            if (e.TryGetValue("in.record", out var form) && form == "signed") {
+                var (prepare, signature) = Prepare.Decode(b);
+                Assert.Bytes(b, prepare.Signed(signature), "prepare with signature");
+                return [V("status", prepare.Status), V("reason", prepare.Reason.Length == 0 ? "none" : prepare.Reason)];
+            }
             var p = Prepare.DecodeBody(b);
             Assert.Bytes(b, p.Body(), "prepare body re-encoded");
             return [V("status", p.Status), V("reason", p.Reason.Length == 0 ? "none" : p.Reason)];
         });
         Reader("report", b => {
-            var (r, _) = Report.Decode(Encoding.ASCII.GetString(b));
+            var (r, _) = Report.Decode(b);
             return [V("outcome", r.Accepted ? $"accepted {r.Tick}" : $"refused {(r.Tick?.ToString() ?? "prepare")}")];
         });
         Reader("state", (b, e) => {
@@ -108,10 +126,18 @@ public static partial class VectorFiles {
 
     static IEnumerable<Vector> InputVectors() {
         var right = Trace.Input(1);
+        (string, string)[] first = [("in.world", Slice.World.ToString()), ("in.plan", "slice")];
+        yield return new Vector("chain", "first", right.Encode(), "first input after genesis at epoch 0", "accept") {
+            Inputs = first, Values = [V("chain", Chain.Next(Chain.Genesis(Slice.World, Plans.Slice.Hash), Slice.World, 0, 1, Plans.Slice.Hash, right.Encode()))]
+        };
+        yield return new Vector("chain", "refuse-gap", (right with { Tick = 2 }).Encode(), "tick 2 immediately after genesis", "refuse INP11") {
+            Inputs = first, Defect = "missing tick 1"
+        };
         yield return In("slice-empty", TickInput.Empty(1), "slice", "tick 1 with nothing: no seat command (the stick is centred), no deliveries");
         yield return In("slice-right", right, "slice", "tick 1 of the trace: seat 0 (pad) full right, x = 32767, y = 0, no buttons");
         var buttons = right with { Tick = 2, Commands = new[] { new Command(0, [0x01, 0x80, 0x00, 0x40, 0x01, 0x00]) } };
         yield return In("slice-buttons", buttons, "slice", "tick 2: x = -32767, y = 16384, buttons = 1");
+        yield return In("slice-spin", buttons with { Switch = Plans.Spin.Hash }, "slice-spin", "branch after slice-right: switch at tick 2 to the added spin field, then apply slice-buttons");
         yield return In("slice-switch", Trace.Input(Trace.SwitchAt), "slice-constant", "the trace's tick 301: the switch to plan/slice-constant by its full hash, then the stick");
         var stick = new byte[] { 0xFF, 0x7F, 0, 0, 0, 0 };
         var player = Digest.Of(Encoding.ASCII.GetBytes("a player world"));
@@ -122,12 +148,13 @@ public static partial class VectorFiles {
             new[] { new Event(0, player, 4, new byte[] { 1, 2, 3 }), new Event(0, player, 5, new byte[] { 4 }) },
             new[] { new Ack(1, 3) });
         yield return new Vector("input", "ports", all.Encode(), "every record kind against plan/ports: a route for arrivals, a command, a sample on visitor (sent at the player's tick 8), events 4 and 5 on arrivals, an acknowledgement of 3 on departures", "accept") {
-            Inputs = [("in.plan", "ports"), ("in.port-state", "0:3:0 1:2:6")],
-            Values = [.. ReadInput(all.Encode(), new Dictionary<string, string> { ["in.plan"] = "ports", ["in.port-state"] = "0:3:0 1:2:6" })],
+            Inputs = [("in.plan", "ports"), ("in.port-state", "0:3:0 1:2:6"), ("in.peer", player.ToString())],
+            Values = [.. ReadInput(all.Encode(), new Dictionary<string, string> { ["in.plan"] = "ports", ["in.port-state"] = "0:3:0 1:2:6", ["in.peer"] = player.ToString() })],
         };
 
         Vector Bad(string name, byte[] bytes, string code, string meaning, string defect, params (string, string)[] inputs) =>
-            new("input", name, bytes, meaning, $"refuse {code}") { Defect = defect, Inputs = inputs };
+            new("input", name, bytes, meaning, $"refuse {code}") { Defect = defect,
+                Inputs = inputs.Any(x => x.Item1 == "in.port-state") ? [.. inputs, ("in.peer", player.ToString())] : inputs };
         var r = right.Encode();
         yield return Bad("refuse-truncated", r[..12], "INP01", "slice-right cut inside its counts", "only the first 12 bytes");
         yield return Bad("refuse-flags", Set(r, b => b[8] = 2), "INP02", "flags with bit 1 set", "byte 8 is 2");
@@ -137,20 +164,46 @@ public static partial class VectorFiles {
         yield return Bad("refuse-zero", (right with { Commands = new[] { new Command(0, new byte[6]) } }).Encode(), "INP05", "an all-zero command, which must be omitted", "command bytes all zero");
         yield return Bad("refuse-port", (all with { Samples = new[] { all.Samples[0] with { Port = 0 } } }).Encode(), "INP06", "a sample on port 0 (arrivals), an event port", "sample port 0", ("in.plan", "ports"), ("in.port-state", "0:3:0 1:2:6"));
         yield return Bad("refuse-sample-length", (all with { Samples = new[] { all.Samples[0] with { Bytes = [1, 2] } } }).Encode(), "INP07", "a 2-byte sample for a 6-byte record", "sample length 2", ("in.plan", "ports"), ("in.port-state", "0:3:0 1:2:6"));
+        yield return Bad("refuse-sample-axis", (all with { Samples = new[] { all.Samples[0] with { Bytes = [0, 128, 0, 0, 0, 0] } } }).Encode(), "INP14", "an invalid Stick arriving as a sampled record", "sample x is -32768", ("in.plan", "ports"), ("in.port-state", "0:3:0 1:2:6"));
         yield return Bad("refuse-seq", all.Encode(), "INP08", "events 4 and 5 when the port's floor is 4: seq 4 is a duplicate", "the port state says floor 4", ("in.plan", "ports"), ("in.port-state", "0:4:0 1:2:6"));
         yield return Bad("refuse-ack", all.Encode(), "INP09", "an acknowledgement of 3 when 3 is already acknowledged", "the port state says acked 3", ("in.plan", "ports"), ("in.port-state", "0:3:0 1:3:6"));
+        var reroute = TickInput.Empty(9) with { Routes = new[] { new Route(1, Slice.World) } };
+        yield return Bad("refuse-pending", reroute.Encode(), "INP15", "departures still has three pending events", "route changes before acknowledgements", ("in.plan", "ports"), ("in.port-state", "1:2:6"));
+        var foreign = all with { Events = new[] { all.Events[0] with { Sender = Slice.World } } };
+        yield return Bad("refuse-sender", foreign.Encode(), "INP16", "an event from another world", "sender differs from the route", ("in.plan", "ports"), ("in.port-state", "0:3:0 1:2:6"));
+        var changed = all with { Routes = new[] { new Route(0, Slice.World) },
+            Events = new[] { all.Events[0] with { Sender = Slice.World, Seq = 1 } } };
+        yield return new Vector("input", "ports-rebound", changed.Encode(), "changing the source resets its floor before delivery", "accept") {
+            Inputs = [("in.plan", "ports"), ("in.port-state", "0:3:0 1:2:6"), ("in.peer", player.ToString())],
+            Values = [V("tick", 9), V("switch", "none"), V("records", "routes 1 commands 1 samples 1 events 1 acks 1")],
+        };
         yield return Bad("refuse-trailing", [.. r, 0], "INP10", "slice-right with one byte after its acknowledgements", "one zero byte appended");
 
         var owner = new Digest(Enumerable.Repeat((byte)1, 32).ToArray());
         var genesis = new Lease(Slice.World, 0, owner, 1, Digest.Zero, Digest.Zero);
         yield return new Vector("lease", "genesis-body", genesis.Body(), "the signing input of the slice's epoch-0 lease: held by the owner key from tick 1; Ed25519 by the owner over these bytes is P3's", "accept") { Values = [V("epoch", 0), V("from-tick", 1)] };
         var arena = Arena.Genesis(Plans.Slice, Slice.Layout, Slice.World);
-        var checkpoint = new Checkpoint(Slice.World, 0, 300, Chain.Genesis(Slice.World, Plans.Slice.Hash), Plans.Slice.Hash, StateHash.Compute(Slice.World, 0, Plans.Slice.SimPlan, arena), Digest.Of(arena));
-        yield return new Vector("checkpoint", "slice", checkpoint.Encode(), "a checkpoint of the slice (stand-in chain and state values): the product a lease names", "accept") { Values = [V("tick", 300), V("state", checkpoint.State)] };
+        yield return RefusedBytes("lease", "refuse-short", genesis.Body()[..^1], "INP01", "truncated genesis signing input", "last byte missing");
+        yield return new Vector("lease", "genesis", genesis.Signed(owner, new byte[64]), "full lease named by transfer-body, with zero signature for P3", "accept") {
+            Inputs = [("in.record", "signed")], Values = [V("epoch", 0), V("from-tick", 1), V("signer", owner)]
+        };
+        (Checkpoint Record, byte[] Snapshot)? cut = null;
+        Trace.Text((record, snapshot) => cut = (record, snapshot));
+        var (checkpoint, snapshot) = cut ?? throw new LawFailure("missing pre-switch checkpoint");
+        yield return new Vector("state", "slice-tick300", snapshot, "the trace's arena before the switch, named by checkpoint/slice", "accept") {
+            Inputs = at(checkpoint.Tick), Values = [V("state-hash", checkpoint.State)]
+        };
+        yield return new Vector("checkpoint", "slice", checkpoint.Encode(), "the trace at tick 300, naming state/slice-tick300", "accept") { Values = [V("tick", checkpoint.Tick), V("state", checkpoint.State)] };
+        yield return RefusedBytes("checkpoint", "refuse-short", checkpoint.Encode()[..^1], "INP01", "truncated checkpoint", "snapshot hash lacks its last byte");
         var holderB = new Digest(Enumerable.Repeat((byte)2, 32).ToArray());
-        var next = new Lease(Slice.World, 1, holderB, 301, Digest.Of(checkpoint.Encode()), Digest.Of(genesis.Signed(owner, new byte[64])));
+        var next = new Lease(Slice.World, 1, holderB, checkpoint.Tick + 1, Digest.Of(checkpoint.Encode()), Digest.Of(genesis.Signed(owner, new byte[64])));
         yield return new Vector("lease", "transfer-body", next.Body(), "the signing input of the epoch-1 lease to node 02…02 from tick 301, naming the checkpoint above; signed by the epoch-0 holder", "accept") { Values = [V("epoch", 1), V("from-tick", 301)] };
         var ready = new Prepare(Slice.World, 0, holderB, Plans.Slice.Hash, Plans.Constant.Hash, Prepare.Ready, "");
+        var signed = new Vector("prepare", "ready-signed", ready.Signed(new byte[64]), "full prepare record, with zero signature for P3", "accept") {
+            Inputs = [("in.record", "signed")], Values = [V("status", 1), V("reason", "none")]
+        };
+        yield return signed;
+        yield return signed with { Name = "refuse-signature-length", Bytes = signed.Bytes[..^1], Meaning = "truncated prepare record", Expect = "refuse INP01", Defect = "63 signature bytes", Values = [] };
         yield return new Vector("prepare", "ready", ready.Body(), "node 02…02's ready acknowledgement for slice → slice-constant (signing input)", "accept") { Values = [V("status", 1), V("reason", "none")] };
         var refused = ready with { Status = Prepare.Refused, Reason = "pipeline draw on RADV reports Scratch Memory Size = 1024" };
         yield return new Vector("prepare", "refused", refused.Body(), "a refusal at prepare with its reason (signing input)", "accept") { Values = [V("status", 2), V("reason", refused.Reason)] };
@@ -161,6 +214,9 @@ public static partial class VectorFiles {
         var zeroSig = new string('0', 128);
         yield return new Vector("report", "accepted", Encoding.ASCII.GetBytes(accepted.SigningInput() + $"signature {zeroSig}\n"), "the slice's report: slice-constant accepted at tick 301; the signature is a zero placeholder, P3's law signs the signing input (every line above it)", "accept", Text: true) { Values = [V("outcome", "accepted 301")] };
         var refusedReport = accepted with { Accepted = false, Tick = 4120, Reason = "the pool at 64 would shrink to 4 but slot 5 is live" };
+        var invalid = Encoding.ASCII.GetBytes(refusedReport.SigningInput() + $"signature {zeroSig}\n");
+        invalid[invalid.AsSpan().IndexOf("the pool"u8)] = 0xff;
+        yield return RefusedBytes("report", "refuse-nonascii", invalid, "INP12", "a byte outside the report alphabet", "0xff in the reason");
         yield return new Vector("report", "refused", Encoding.ASCII.GetBytes(refusedReport.SigningInput() + $"signature {zeroSig}\n"), "a switch refused at tick 4120 with the migration's reason", "accept", Text: true) { Values = [V("outcome", "refused 4120")] };
         yield return new Vector("report", "refuse-order", Encoding.ASCII.GetBytes(accepted.SigningInput().Replace("epoch 0\n", "") + $"epoch 0\nsignature {zeroSig}\n"), "the epoch line moved after outcome", "refuse INP12", Text: true) { Defect = "line order" };
 
