@@ -5423,7 +5423,7 @@ passes it names.
 | `trailing-comma` | trailing comma on a multi-line initializer's last element; a `{ key, value }` element initializer, which admits none, is left as written. |
 | `decl-spacing` | one blank line between a local-declaration run and the next statement. |
 | `literal-var` | `uint x = 0;` → `var x = 0U;` for suffix-bearing primitives. |
-| `named-args` | call arguments named and alphabetized (semantic). |
+| `named-args` | call arguments named and, where order permits, alphabetized (semantic). |
 | `puck` | every `.puck` source parsed and printed back (see above). |
 
 Required braces are `.editorconfig`'s job (`IDE0011`, `csharp_prefer_braces`),
@@ -5472,9 +5472,14 @@ unparseable source, or a tool failure.
   call before emitting it and drops the rewrite unless it still resolves to the
   same method. A call whose arguments or receiver do not resolve reports
   candidates rather than a chosen method, and candidates are never named from.
-- **Evaluation-order rewriters are conservative, not omniscient.** `named-args`
-  uses the semantic model and declines calls whose moved arguments contain calls,
-  mutations, indexers, construction, awaits, or property getters. `init-order`
+- **Naming and ordering are separate decisions.** `named-args` keeps the written
+  order in expression trees (including query lambdas) and for parameters with
+  `InterpolatedStringHandlerArgument` or `DynamicallyAccessedMembers`. A handler
+  needs its inputs before its interpolation. Expression trees require names in
+  parameter order. Trim analysis also depends on argument positions.
+  Calls with declarations, throws, nested calls, mutations, indexers, construction,
+  awaits, or property getters in their arguments get names in place so that later
+  arguments can depend on earlier ones. `init-order`
   has no semantic model: it applies the syntactic value guard but cannot inspect
   setter bodies, so initializer setters must be order-independent.
 - **The semantic passes need the project built, in the configuration they are

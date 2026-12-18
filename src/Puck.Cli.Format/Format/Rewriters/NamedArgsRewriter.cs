@@ -3,6 +3,7 @@ using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Operations;
 
 namespace Puck.Cli.Format.Rewriters;
 
@@ -13,12 +14,8 @@ namespace Puck.Cli.Format.Rewriters;
 // the naming half and still gets the sort. Left as written (skipped) when there is no resolvable method
 // symbol (function-pointer / delegate invokes have none), a mix of named and positional arguments, a
 // `params` parameter, an omitted optional argument, a comment or #directive on any argument or
-// separator, or when the sort would move a side-effecting argument (see ExpressionSafety) — the cases
-// where naming-and-reordering is unsafe or ambiguous. An out/ref/in keyword rides with its argument
-// (named arguments allow it: `value: out x`). A call whose target has a [DynamicallyAccessedMembers]
-// parameter is named but never sorted: ILLink's trim dataflow binds arguments to parameters by
-// position even when they are named, so moving the annotated argument out of its declared slot turns
-// a clean build into IL2072 under IsAotCompatible.
+// separator. An out/ref/in keyword rides with its argument (named arguments allow it: `value: out x`).
+// Calls whose argument order matters still get names in their written positions.
 //
 // A rewrite may never move a call to another overload, so the named and reordered argument list is
 // speculatively re-bound before it is emitted and dropped unless it still resolves to the same method
@@ -33,11 +30,33 @@ public sealed class NamedArgsRewriter : CSharpSyntaxRewriter {
         m_model = model;
     }
 
-    // True when the parameter carries System.Diagnostics.CodeAnalysis.DynamicallyAccessedMembersAttribute
-    // — the trim/AOT dataflow annotation that pins its argument to the declared position.
-    private static bool HasTrimAnnotation(IParameterSymbol parameter) => parameter.GetAttributes().Any(predicate: static attribute =>
-        ((attribute.AttributeClass is { Name: "DynamicallyAccessedMembersAttribute" } attributeClass)
-        && (attributeClass.ContainingNamespace.ToDisplayString() == "System.Diagnostics.CodeAnalysis")));
+    // A handler is constructed at its argument's position and needs its forwarded arguments by then
+    // (CS8950). ILLink tracks trim annotations by position even in named calls (IL2072).
+    private static bool PinsOrder(IParameterSymbol parameter) => parameter.GetAttributes().Any(predicate: static attribute =>
+        attribute.AttributeClass?.ToDisplayString() is
+            "System.Runtime.CompilerServices.InterpolatedStringHandlerArgumentAttribute" or
+            "System.Diagnostics.CodeAnalysis.DynamicallyAccessedMembersAttribute");
+
+    // Expression trees can represent names only in parameter order (CS9307). The operation tree
+    // includes the implicit lambdas in query syntax as well as explicitly written lambdas.
+    private bool InExpressionTree(SyntaxNode call) {
+        for (var operation = m_model.GetOperation(node: call); operation is not null; operation = operation.Parent) {
+            if (operation is IAnonymousFunctionOperation { Parent.Type: INamedTypeSymbol { Name: "Expression", Arity: 1 } type }
+                && (type.ContainingNamespace.ToDisplayString() == "System.Linq.Expressions")) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+    // Arguments evaluate left to right. Even a pattern with no calls or mutations can introduce
+    // a local used by a later argument, and a throw can guard a subsequent dereference.
+    private bool CanReorder(SyntaxNode call, ImmutableArray<IParameterSymbol> parameters, SeparatedSyntaxList<ArgumentSyntax> arguments) =>
+        !parameters.Any(predicate: PinsOrder)
+        && !InExpressionTree(call: call)
+        && !arguments.Any(predicate: argument =>
+            argument.Expression.DescendantNodesAndSelf().Any(predicate: static node => node is SingleVariableDesignationSyntax or ThrowExpressionSyntax)
+            || ExpressionSafety.HasSideEffect(expression: argument.Expression, model: m_model));
     // The written arguments carrying their parameter names, permuted into `order`. The same construction
     // produces the emitted list and the list the speculative re-bind is run against, so the two can never
     // disagree about which name lands on which expression.
@@ -244,59 +263,21 @@ public sealed class NamedArgsRewriter : CSharpSyntaxRewriter {
             return null;
         }
 
-        // A target with a [DynamicallyAccessedMembers] parameter keeps its written argument order:
-        // ILLink's trim dataflow binds arguments positionally, named or not, so a sort would move the
-        // annotated argument out of its declared slot and fail the build with IL2072. Naming in place
-        // is still safe — the positions do not move.
-        var sortable = !parameters.Any(predicate: static parameter => HasTrimAnnotation(parameter: parameter));
-
-        // Naming preserves written positions, but the alphabetical SORT moves them. When that move is
-        // real AND any argument is side-effecting, leave the call as written — C# evaluates arguments
-        // left-to-right in WRITTEN order (named or not), so reordering would change evaluation order.
-        // The written name is the argument's own name colon when it has one (a fully named call may
-        // already sit in any order), else the parameter at its position.
-        var writtenNames = arguments.Select(selector: (argument, index) => (argument.NameColon?.Name.Identifier.ValueText ?? parameters[index].Name)).ToArray();
-
-        if (
-            sortable &&
-            !writtenNames.SequenceEqual(second: writtenNames.OrderBy(
-            keySelector: static name => name,
-            comparer: StringComparer.Ordinal
-        )) &&
-            originalArguments.Any(predicate: argument => ExpressionSafety.HasSideEffect(
-            expression: argument.Expression,
-            model: m_model
-        ))
-        ) {
-            return null;
-        }
-
-        // Slots are addressed by original position and then permuted; the per-slot trivia is reassigned
-        // afterwards so the call's existing single-line or one-argument-per-line layout survives the
-        // reorder unchanged.
-        var order = Enumerable.Range(
-            count: arguments.Count,
-            start: 0
+        // Keep the source permutation as the fallback, including for an already named call whose
+        // written order differs from declaration order. Only inspect evaluation if a move is proposed.
+        var written = Enumerable.Range(count: arguments.Count, start: 0).ToArray();
+        var alphabetical = written.OrderBy(
+            comparer: StringComparer.Ordinal,
+            keySelector: index => (arguments[index].NameColon?.Name.Identifier.ValueText ?? parameters[index].Name)
         ).ToArray();
+        var reorder = !written.SequenceEqual(second: alphabetical)
+            && CanReorder(arguments: originalArguments, call: originalCall, parameters: parameters);
 
-        if (sortable) {
-            order = [.. order.OrderBy(
-                keySelector: index => writtenNames[index],
-                comparer: StringComparer.Ordinal
-            )];
-        }
-
-        // A call that is already fully named and already in order has nothing to rewrite, so it never
-        // reaches the re-bind probe.
-        if (
-            (namedCount == arguments.Count) &&
-            order.SequenceEqual(second: Enumerable.Range(
-            count: arguments.Count,
-            start: 0
-        ))
-        ) {
+        if (!reorder && (namedCount == arguments.Count)) {
             return null;
         }
+
+        var order = (reorder ? alphabetical : written);
 
         if (!BindsToSameMethod(
             arguments: SyntaxFactory.ArgumentList(arguments: SyntaxFactory.SeparatedList(nodes: NameAndOrder(
