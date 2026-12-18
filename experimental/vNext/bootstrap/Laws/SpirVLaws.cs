@@ -349,8 +349,8 @@ public static class SpirVLaws {
             "every GPU rule has a planted violation"));
     }
 
-    [Law("spirv/validator-code")]
-    public static void ValidatorCode() => AssertValidatorRefusal(Build(Plants.Single(p => p.Rule == "interface-complete")));
+    [Law("spirv/refuse-spirv-val")]
+    public static void RefuseSpirvVal() => AssertValidatorRefusal(Build(Plants.Single(p => p.Rule == "interface-complete")));
 
     static void AssertValidatorRefusal(byte[] blob) {
         var refusal = Assert.Refuses("FRM08", () => Validate(blob), "spirv-val rejecting invalid SPIR-V");
