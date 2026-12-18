@@ -49,12 +49,16 @@ internal sealed class UploadModelGpu :
     // orders the same way in one command buffer; a copy recorded under neither is refused.
     private readonly HashSet<nint> m_readsOrdered = [];
     private readonly HashSet<(nint CommandBuffer, nint Buffer)> m_bufferReadsOrdered = [];
+
     // The predicate that drops a reset command buffer's reads is made once, so recording allocates none.
     private Predicate<(nint CommandBuffer, nint Buffer)>? m_ofResetCommandBuffer;
     private nint m_resetCommandBuffer;
+
     private readonly nint[] m_boundSets = new nint[8];
+
     // The pass whose debug group is open, and the set each pass last bound at each group (BoundSetOf).
     private string? m_pass;
+
     private readonly Dictionary<(string Part, uint Group), nint> m_passSets = [];
 
     private nint m_boundPipeline;
@@ -62,7 +66,6 @@ internal sealed class UploadModelGpu :
 
     /// <summary>Gets the pipeline the most recent bind selected.</summary>
     public string BoundPipelineName => m_pipelineNames[m_boundPipeline];
-
 
     /// <summary>Initializes a new instance of the <see cref="UploadModelGpu"/> class.</summary>
     /// <param name="clock">The clock the device hands its background work (<see cref="IGpuDeviceContext.Time"/>), which a
@@ -102,6 +105,7 @@ internal sealed class UploadModelGpu :
     /// <summary>Gets the clock the device hands its background work: its inner device's
     /// (<see cref="FakeGpuDevice.Clock"/>).</summary>
     public TimeProvider Clock => m_inner.Clock;
+
     TimeProvider IGpuDeviceContext.Time => Clock;
 
     public void RefreshMemoryReading() { }
@@ -149,7 +153,7 @@ internal sealed class UploadModelGpu :
     /// <summary>Gets every live buffer as its object-name part and created size (<c>part:bytes</c>), in a stable order, so
     /// two readings name the buffers that came or went between them.</summary>
     public IReadOnlyList<string> LiveBuffers => [.. m_buffers.Values
-        .Select(selector: static buffer => $"{buffer.Part ?? "unnamed"}:{buffer.SizeBytes}")
+        .Select(selector: static buffer => $"{(buffer.Part ?? "unnamed")}:{buffer.SizeBytes}")
         .Order(comparer: StringComparer.Ordinal)];
     /// <summary>Gets the host-visible buffers created in host memory and still live.</summary>
     public int HostBuffers => m_buffers.Values.Count(predicate: static buffer => (buffer.HostVisible && !buffer.Aperture));
@@ -197,16 +201,20 @@ internal sealed class UploadModelGpu :
     /// <param name="bufferHandle">The buffer's handle.</param>
     /// <returns>The buffer's current contents.</returns>
     public byte[] Memory(nint bufferHandle) => m_buffers[bufferHandle].Memory;
+
+    /// <summary>Gets every live buffer's handle, the part of its name and its size, so a law can find a table by name.</summary>
+    public IReadOnlyList<(nint Handle, string? Part, ulong SizeBytes, bool HostVisible)> Buffers =>
+        [.. m_buffers.Values.Select(selector: static buffer => (buffer.BufferHandle, buffer.Part, buffer.SizeBytes, buffer.HostVisible))];
+
     /// <summary>Gets the host-visible bytes written since the last <see cref="ResetTallies"/>, per buffer size, for
     /// every storage buffer that received any; uniform blocks are <see cref="BlockBytes"/>'s.</summary>
     /// <returns>Each written buffer's size and the bytes written to it.</returns>
     public (ulong SizeBytes, long Written)[] HostWrites() => [.. m_buffers.Values
         .Where(predicate: buffer => (!buffer.Uniform && (buffer.Written > 0L)))
         .Select(selector: buffer => (buffer.SizeBytes, buffer.Written))];
-    public string DescribeHostWrites() => string.Join(", ", m_buffers.Values
-        .Where(static buffer => !buffer.Uniform && buffer.Written > 0)
-        .Select(static buffer => $"{buffer.Part ?? "unnamed"}={buffer.Written}B"));
-
+    public string DescribeHostWrites() => string.Join(separator: ", ", values: m_buffers.Values
+        .Where(predicate: static buffer => (!buffer.Uniform && (buffer.Written > 0)))
+        .Select(selector: static buffer => $"{(buffer.Part ?? "unnamed")}={buffer.Written}B"));
     /// <summary>Gets the host-visible bytes written to storage buffers since the last <see cref="ResetTallies"/>.</summary>
     /// <returns>The byte count.</returns>
     public long HostBytes() => m_buffers.Values.Where(predicate: static buffer => !buffer.Uniform).Sum(selector: buffer => buffer.Written);
@@ -281,19 +289,25 @@ internal sealed class UploadModelGpu :
     /// <summary>Gets the families every host-visible buffer was created under.</summary>
     public HashSet<string> HostVisibleFamilies { get; } = new(comparer: StringComparer.Ordinal);
 
-    IGpuStorageBuffer IGpuBufferFactory.CreateHostVisibleDeviceLocal(ulong sizeBytes, GpuBufferUsage usage, in GpuObjectName name) => Buffer(aperture: true, hostVisible: true, sizeBytes: sizeBytes, uniform: usage.HasFlag(flag: GpuBufferUsage.Uniform));
+    IGpuStorageBuffer IGpuBufferFactory.CreateHostVisibleDeviceLocal(ulong sizeBytes, GpuBufferUsage usage, in GpuObjectName name) => Buffer(aperture: true, hostVisible: true, sizeBytes: sizeBytes, uniform: usage.HasFlag(flag: GpuBufferUsage.Uniform), part: name.Part);
+
     public Func<GpuObjectName, ulong, GpuBufferPages?>? DestinationPages { get; set; }
+
     IGpuBuffer IGpuBufferFactory.CreateDeviceLocal(ulong sizeBytes, GpuBufferUsage usage, in GpuObjectName name) {
         var pages = DestinationPages?.Invoke(name, sizeBytes);
         var buffer = Buffer(hostVisible: false, sizeBytes: sizeBytes, part: name.Part);
-        return pages is null ? buffer : new PagedBuffer(buffer, pages);
+
+        return ((pages is null) ? buffer : new PagedBuffer(buffer: buffer, pages: pages));
     }
+
     private sealed class PagedBuffer(IGpuBuffer buffer, GpuBufferPages pages) : IGpuPagedBuffer {
-        public GpuBufferPages Pages => pages;
         public nint BufferHandle => buffer.BufferHandle;
+        public GpuBufferPages Pages => pages;
         public ulong SizeBytes => buffer.SizeBytes;
+
         public void Dispose() => buffer.Dispose();
     }
+
     IGpuReadbackBuffer IGpuBufferFactory.CreateReadback(ulong sizeBytes, in GpuObjectName name) => Buffer(hostVisible: true, sizeBytes: sizeBytes);
     IGpuPipeline IGpuPipelineFactory.Create(IGpuRenderPass renderPass, IGpuShaderModule vertexShaderModule, IGpuShaderModule? fragmentShaderModule, GpuGraphicsPipelineDescription description, in GpuObjectName name) =>
         m_inner.Services.PipelineFactory.Create(description: description, fragmentShaderModule: fragmentShaderModule, name: name, renderPass: renderPass, vertexShaderModule: vertexShaderModule);
@@ -340,12 +354,29 @@ internal sealed class UploadModelGpu :
     void IGpuRecorder.DrawIndexed(nint commandBufferHandle, uint indexCount) { }
     void IGpuRecorder.DispatchIndirect(nint commandBufferHandle, nint argumentBufferHandle, ulong argumentBufferOffset) { }
 
-    // The model rasterizes nothing, so a counted indirect draw records nothing, as Draw does.
-    void IGpuRecorder.DrawIndirectCount(nint commandBufferHandle, nint pipelineLayoutHandle, nint argumentBufferHandle, ulong argumentBufferOffset, nint countBufferHandle, ulong countBufferOffset, uint maxDrawCount) { }
+    /// <summary>Gets or sets an optional log of every counted indirect draw: its argument buffer and first record's byte
+    /// offset, the records it may execute (<c>maxDrawCount</c>), and how many of those hold a nonzero index or instance
+    /// count. The model runs no compaction kernel, so every record a counted draw reaches should read empty here; a record
+    /// that does not is one a backend without counted draws would execute.</summary>
+    public List<(nint Buffer, ulong Offset, uint Records, int Occupied)>? CountedDraws { get; set; }
+
+    // The model rasterizes nothing, so a counted indirect draw records nothing but its argument records' state.
+    void IGpuRecorder.DrawIndirectCount(nint commandBufferHandle, nint pipelineLayoutHandle, nint argumentBufferHandle, ulong argumentBufferOffset, nint countBufferHandle, ulong countBufferOffset, uint maxDrawCount) {
+        if ((CountedDraws is not { } log) || !m_buffers.TryGetValue(key: argumentBufferHandle, value: out var buffer)) { return; }
+        var occupied = 0;
+
+        for (var record = 0u; (record < maxDrawCount); record++) {
+            var at = checked((int)(argumentBufferOffset + (((ulong)record) * GpuDrawIndirectCommand.StrideBytes)));
+            var words = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, uint>(span: buffer.Memory.AsSpan(length: ((int)GpuDrawIndirectCommand.StrideBytes), start: at));
+
+            if ((words[((int)GpuDrawIndirectCommand.IndexCountWord)] != 0u) || (words[(((int)GpuDrawIndirectCommand.IndexCountWord) + 1)] != 0u)) { occupied++; }
+        }
+        log.Add(item: (argumentBufferHandle, argumentBufferOffset, maxDrawCount, occupied));
+    }
     void IGpuRecorder.ClearStorageImage(nint commandBufferHandle, nint imageHandle, GpuPixelFormat format) { }
     void IGpuRecorder.ClearStorageBuffer(nint commandBufferHandle, nint bufferHandle, ulong sizeBytes, ulong offsetBytes) {
         if (m_buffers.TryGetValue(key: bufferHandle, value: out var buffer)) {
-            buffer.Memory.AsSpan(length: checked((int)sizeBytes), start: 0).Clear();
+            buffer.Memory.AsSpan(length: checked((int)sizeBytes), start: checked((int)offsetBytes)).Clear();
         }
     }
     void IGpuRecorder.CopyImage(nint commandBufferHandle, nint sourceImageHandle, nint destinationImageHandle, uint width, uint height) { }
@@ -471,8 +502,10 @@ internal sealed class UploadModelGpu :
     );
 
     void IGpuQueueSubmitter.AddExternalWait(GpuExternalWait wait) => m_inner.Services.QueueSubmitter.AddExternalWait(wait: wait);
+
     GpuQueueTimeline IGpuQueueSubmitter.Timeline => m_inner.Services.QueueSubmitter.Timeline;
-    IGpuSubmissionFence IGpuQueueSubmitter.CreateSubmissionFence(GpuObjectName name) => m_inner.Services.QueueSubmitter.CreateSubmissionFence(name);
+
+    IGpuSubmissionFence IGpuQueueSubmitter.CreateSubmissionFence(GpuObjectName name) => m_inner.Services.QueueSubmitter.CreateSubmissionFence(name: name);
     void IGpuQueueSubmitter.Submit(ReadOnlySpan<nint> commandBufferHandles) {
         m_inner.Services.QueueSubmitter.Submit(commandBufferHandles: commandBufferHandles);
     }
@@ -497,6 +530,7 @@ internal sealed class UploadModelGpu :
     }
     void IGpuQueueSubmitter.BeginBatch() => m_inner.Services.QueueSubmitter.BeginBatch();
     void IGpuQueueSubmitter.FlushBatch() => m_inner.Services.QueueSubmitter.FlushBatch();
+
     private sealed class MemoryBuffer(nint handle, bool hostVisible, bool aperture, ConcurrentDictionary<nint, MemoryBuffer> owner, ulong sizeBytes, bool uniform, string? part) : IGpuStorageBuffer, IGpuReadbackBuffer {
         public bool Aperture => aperture;
         public nint BufferHandle => handle;
