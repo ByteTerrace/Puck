@@ -42,6 +42,13 @@ public sealed class WorldCacheRoots {
     /// <summary>Gets the absolute directory the baked-mesh store (<see cref="Puck.SdfVm.SdfMeshStore"/>) keeps its
     /// entries in.</summary>
     public string Meshes { get; }
+    /// <summary>Gets whether the boot's shader compiler may run a shader toolchain the machine holds: false for a player
+    /// build, which shades with the variants its release prepared (and the interpreter where none applies) and never
+    /// compiles on the device.</summary>
+    public bool CompilesShaders { get; init; } = true;
+    /// <summary>Gets the directory the overlay's glyph packs are cached in, or <see langword="null"/> to cache them beside
+    /// the shipped font.</summary>
+    public string? Glyphs { get; init; }
     /// <summary>Gets the immutable meshes of a completed player build, if any.</summary>
     public string? PackageMeshes { get; init; }
     /// <summary>Gets the absolute directory each device's driver pipeline cache persists under

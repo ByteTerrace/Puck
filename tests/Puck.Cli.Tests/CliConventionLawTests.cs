@@ -26,16 +26,16 @@ public sealed partial class CliConventionLawTests {
         var tools = ToolsRoot.Create();
         var engine = PuckRootCommand.Create(clock: clock);
 
-        Assert.Equal(PuckRootCommand.Contract(clock: clock).Render(), EngineCommands.Load().Render());
-        Compare(tools, engine, []);
+        Assert.Equal(expected: PuckRootCommand.Contract(clock: clock).Render(), actual: EngineCommands.Load().Render());
+        Compare(actual: engine, path: [], projected: tools);
 
         void Compare(Command projected, Command actual, string[] path) {
-            Assert.Equal(actual.Subcommands.Select(command => command.Name), projected.Subcommands.Select(command => command.Name));
-            Assert.Equal(actual.Options.Select(option => option.Name), projected.Options.Select(option => option.Name));
-            Assert.Equal(actual.Arguments.Select(argument => argument.Name), projected.Arguments.Select(argument => argument.Name));
-            Assert.Equal(Help(engine, path), Help(tools, path));
-            foreach (var (child, original) in projected.Subcommands.Zip(actual.Subcommands)) {
-                Compare(child, original, [.. path, original.Name]);
+            Assert.Equal(expected: actual.Subcommands.Select(selector: command => command.Name), actual: projected.Subcommands.Select(selector: command => command.Name));
+            Assert.Equal(expected: actual.Options.Select(selector: option => option.Name), actual: projected.Options.Select(selector: option => option.Name));
+            Assert.Equal(expected: actual.Arguments.Select(selector: argument => argument.Name), actual: projected.Arguments.Select(selector: argument => argument.Name));
+            Assert.Equal(expected: Help(path: path, root: engine), actual: Help(path: path, root: tools));
+            foreach (var (child, original) in projected.Subcommands.Zip(second: actual.Subcommands)) {
+                Compare(projected: child, actual: original, path: [.. path, original.Name]);
             }
         }
         static string Help(RootCommand root, string[] path) {
@@ -45,13 +45,21 @@ public sealed partial class CliConventionLawTests {
             configuration.Output = text;
             var result = root.Parse(args: [.. path, "--help"]);
 
-            Assert.Equal(0, result.Invoke(configuration: configuration));
+            Assert.Equal(expected: 0, actual: result.Invoke(configuration: configuration));
             return text.ToString();
         }
     }
-
     // Help and names never read a value, so a projected slot can look right and still refuse or throw on the first
     // command line that fills it.
+    // The command tree is generated on one host and checked on every other, so no default in it may be computed from the
+    // host: assemble player's --rid once declared this machine's runtime, so the tree a Windows host wrote never matched
+    // a Linux one. A host-dependent default is described instead (CliHelp.DescribedDefault).
+    [Fact]
+    public void TheCommandTreeCarriesNoDefaultOfTheHostThatGeneratesIt() {
+        var rendered = PuckRootCommand.Contract(clock: TimeProvider.System).Render();
+
+        Assert.DoesNotContain(expectedSubstring: $"\"Default\": \"{System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier}\"", actualString: rendered);
+    }
     [Fact]
     public void TheToolsImageReadsEveryValueAnEngineCommandTakes() {
         var tools = ToolsRoot.Create();
@@ -68,20 +76,19 @@ public sealed partial class CliConventionLawTests {
             string[] line = [
                 .. path,
                 .. command.Arguments.SelectMany(selector: static argument => Enumerable.Range(count: Count(arity: argument.Arity), start: 1).Select(selector: static number => $"value{number}")),
-                .. command.Options.Where(predicate: static option => (option.Action is null)).SelectMany(selector: static option => (option.ValueType == typeof(bool))
+                .. command.Options.Where(predicate: static option => (option.Action is null)).SelectMany(selector: static option => ((option.ValueType == typeof(bool))
                     ? [option.Name]
-                    : Enumerable.Range(count: Count(arity: option.Arity), start: 1).SelectMany(selector: number => (string[])[option.Name, $"value{number}"])),
+                    : Enumerable.Range(count: Count(arity: option.Arity), start: 1).SelectMany(selector: number => ((string[])[option.Name, $"value{number}"])))),
             ];
 
             try {
                 // What the values may be is the engine's to say; the tools image has only to reach the command.
                 if (tools.Parse(args: line).CommandResult.Command != command) { unread.Add(item: $"puck {string.Join(separator: ' ', value: line)}: read as another command"); }
-            } catch (Exception exception) when (exception is ArgumentException or InvalidOperationException) {
+            } catch (Exception exception) when ((exception is ArgumentException or InvalidOperationException)) {
                 unread.Add(item: $"puck {string.Join(separator: ' ', value: line)}: {exception.Message}");
             }
         }
     }
-
     [Fact]
     public void EveryCommandKeepsEveryConvention() {
         var violations = CliConventions.Violations(root: PuckRootCommand.Create(clock: TimeProvider.System)).OrderBy(keySelector: static violation => violation.Key).Select(selector: static violation => $"{violation.Key}: {violation.Value}").ToList();

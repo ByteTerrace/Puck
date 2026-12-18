@@ -45,11 +45,21 @@ for machine setup and launcher protocol changes.
 - **GPU headroom:** `puck lease load --json` shows `deviceUsedGb` and `deviceTotalGb` even when idle. On Windows use the adapter's dedicated usage. Shared surfaces appear under multiple processes. A busy holder can share below the threshold. An unmeasured GPU (including Linux) admits one holder at a time.
 - **Junction-safe traversal:** `Directory.EnumerateFiles(..., AllDirectories)` follows junctions and symlinks—never feed its output into deletion (`ConfinedDirectory.RemoveTree` is link-refusing).
 - **Run directories:** A sandbox may see shared scratch but miss its owner's PID. Create scratch such as DXC snapshots through `RunDirectory` so the root is held against confined removal. A matching name alone makes it sweepable. Conclude it or use `RunDirectory.TryDelete` to release the hold before cleanup.
+- **Player caches:** Resolve writable device stores with `PlayerBuildLayout.DeviceCacheDirectories` before the first code walk. `DerivedBytes.PackageDirectory` serves packaged products and code walks without stamping. `DerivedBytes.DefaultDirectory` takes writes in the install data folder.
 - **Hard-linked build outputs:** Root `Directory.Build.props` enables hard links on copy; never mutate copied build/output files in place—stage and replace atomically (`AtomicFile`).
 - **Launcher keys are frozen per protocol:** Installed launchers compile `CliSources`, `ProjectClosure` and `SourceTreeStamp.IsBuildInput`. A change to the key they compute for an existing protocol makes those launchers miss on every call. Keep that computation and raise the protocol in `build/cli.inputs` and `CliSources.Protocol`.
 - **A kept answer must follow everything it was read from:** a new input to a project's compiler command line belongs in `ProjectFactsSet.Stale`, and a new kind of edit in `CodeAnalysisLawTests`, or a warm answer parts from a cold one.
 - **Resolver fixes need a higher capability:** A machine serves misses with the live build its lease record names. Raise `CliSources.ResolverCapability` with a resolver fix. A published tools build offers its resolver at startup even when the command takes no lease. Only lease acquisition can raise the lease protocol.
 - **Locked NuGet restores:** `RestoreLockedMode=true` fails with `NU1004` on graph drift; refresh lockfiles via `puck locks`.
+
+## Installed release checks
+
+Run the installed [Setup](../../../src/Puck.Launcher.Setup/README.md#checking-the-installed-release)
+with `--check` in Desktop Mode. It copies only the bytes the current version's install record pins, since
+runs write hints, pipelines and compiled worlds into the version folder. It isolates Mesa and points child
+`PUCK_DXC_BIN` at an empty directory. Only the separate input world opens devices.
+Linux can suspend the machine if automatic wake is available. The frames row describes sample
+coverage at the profile bar. No installed performance verdict follows from host timings.
 
 ## Key verification verbs
 

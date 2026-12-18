@@ -54,8 +54,8 @@ public sealed class WorldFolderTrustBootLawTests {
         directXAvailable: false,
         exitAfterSecondsOverride: null,
         heightOverride: null,
-        presentationOverride: WorldHostPresentation.None,
         presentModeOverride: null,
+        presentationOverride: WorldHostPresentation.None,
         widthOverride: null
     );
     private static string Answer(IServiceProvider services, string line) => services.GetRequiredService<CommandRegistry>().Submit(line: line).Output;
@@ -66,7 +66,25 @@ public sealed class WorldFolderTrustBootLawTests {
     [Fact]
     public async Task TheLaunchFolderDoesNotSupplyHostConfiguration() {
         using var files = new TemporaryDirectory(bestEffortDelete: true, prefix: "puck-trust-config-");
+
         _ = files.WriteText(name: "appsettings.json", text: "invalid host configuration");
+        await RunHeadless(files: files);
+    }
+    [Fact]
+    public async Task OnlyAProducerWritesCodeIdentitiesIntoThePlayerFolder() {
+        using var files = new TemporaryDirectory(prefix: "puck-player-code-");
+        var record = files.WriteText(name: "player.json", text: """{"complete":true}""");
+        var code = files.PathOf(name: "cache/derived/code");
+
+        await RunHeadless(files: files);
+        Assert.False(condition: Directory.Exists(path: code), userMessage: code);
+
+        File.WriteAllText(contents: """{"complete":false}""", path: record);
+        await RunHeadless(files: files);
+        Assert.True(condition: Directory.Exists(path: code), userMessage: code);
+    }
+
+    private static async Task RunHeadless(TemporaryDirectory files) {
         File.WriteAllBytes(bytes: Fixtures.DefaultWorldBytes(), path: files.PathOf(name: "entry.world.json"));
         // The test output shares Hosting with the silo via the ASP.NET Core framework. Use that same framework
         // selection for the desktop entry point in this output.
@@ -84,6 +102,7 @@ public sealed class WorldFolderTrustBootLawTests {
         Assert.True(condition: (run.ExitCode == 0), userMessage: run.Stderr);
         Assert.Contains(actualString: run.Stdout, expectedSubstring: " account saved ");
     }
+
     [Fact]
     public void AnOrdinaryBootHasNoCameraOrDesktopCaptureService() {
         // Check the selected backends without enumerating or opening any devices.
@@ -92,21 +111,22 @@ public sealed class WorldFolderTrustBootLawTests {
             Assert.IsType<NullNativeImageCaptureService>(@object: services.GetRequiredService<INativeImageCaptureService>());
         });
     }
-    [Theory]
     [InlineData(true, false)]
     [InlineData(false, true)]
     [InlineData(true, true)]
+    [Theory]
     public void TheTwoLiveImagePermissionsAreIndependent(bool camera, bool desktop) {
         var services = new ServiceCollection();
+
         services.AddWorldAuthoritativeCore(liveCapture: new WorldFolderTrust.LiveCapture(Camera: camera, Desktop: desktop), scenario: false);
         using var provider = services.BuildServiceProvider();
 
         Assert.Equal(actual: (provider.GetRequiredService<ICameraCaptureService>() is not NullCameraCaptureService), expected: (camera && OperatingSystem.IsWindows()));
         Assert.Equal(actual: (provider.GetRequiredService<INativeImageCaptureService>() is not NullNativeImageCaptureService), expected: (desktop && OperatingSystem.IsWindows()));
     }
-    [Theory]
     [InlineData("camera", "--allow-camera")]
     [InlineData("capture", "--allow-desktop-capture")]
+    [Theory]
     public void AnUnapprovedScreenNamesTheLaunchOption(string producer, string option) {
         using var files = new TemporaryDirectory(bestEffortDelete: true, prefix: "puck-live-screens-");
         var definition = Document(listen: null);
@@ -119,13 +139,13 @@ public sealed class WorldFolderTrustBootLawTests {
             Assert.Contains(actualString: Answer(line: "world.status", services: services), expectedSubstring: option);
         }, path: files.PathOf(name: "world.json"));
     }
-    [Theory]
     [InlineData(true)]
     [InlineData(false)]
+    [Theory]
     public void AFullscreenRequestCannotHideTheOnlyAccountWarning(bool readOnly) {
         using var files = new TemporaryDirectory(bestEffortDelete: true, prefix: "puck-trust-window-");
         var definition = Document(listen: null);
-        using var first = readOnly ? new WorldOwnedWorlds(directory: files.RootPath, exclusive: true, machineId: Guid.NewGuid(), template: definition) : null;
+        using var first = (readOnly ? new WorldOwnedWorlds(directory: files.RootPath, exclusive: true, machineId: Guid.NewGuid(), template: definition) : null);
         using var account = new WorldOwnedWorlds(directory: files.RootPath, exclusive: true, machineId: Guid.NewGuid(), template: definition);
         var settings = Settings(allowedListen: null, host: definition.Host) with { Fullscreen = true, Title = "Gallery" };
         var services = new ServiceCollection();
@@ -139,8 +159,7 @@ public sealed class WorldFolderTrustBootLawTests {
 
         Assert.Equal(actual: account.ReadOnly, expected: readOnly);
         Assert.Equal(actual: window.StartFullscreen, expected: !readOnly);
-        if (readOnly) { Assert.StartsWith(actualString: window.Title, expectedStartString: WorldHostNotices.ReadOnlyTitle); }
-        else { Assert.Equal(actual: window.Title, expected: "Gallery"); }
+        if (readOnly) { Assert.StartsWith(actualString: window.Title, expectedStartString: WorldHostNotices.ReadOnlyTitle); } else { Assert.Equal(actual: window.Title, expected: "Gallery"); }
     }
     [Fact]
     public void ADocumentsListenerOpensOnlyWhenTheBootAllowsOne() {
@@ -213,11 +232,13 @@ public sealed class WorldFolderTrustBootLawTests {
         Assert.True(condition: toasts.TrySnapshot(frame: out var toast));
         Assert.Equal(actual: (toast.Sequence, toast.Message), expected: (1, notices.Lines[0]));
     }
+
     private sealed class Readiness : IWorldEngineReadiness {
         public bool CapturesSettled => true;
         public bool IsReady { get; set; }
         public string? NotReadyReason => null;
     }
+
     [Fact]
     public void NeitherSaveWritesIntoAnInstalledRelease() {
         using var files = new TemporaryDirectory(bestEffortDelete: true, prefix: "puck-trust-boot-");

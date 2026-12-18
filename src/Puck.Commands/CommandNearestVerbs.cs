@@ -25,6 +25,7 @@ internal static class CommandNearestVerbs {
     /// <summary>The most suggestions one refusal carries (and the most of one prefix named one by one, or of another
     /// namespace or optional clause).</summary>
     internal const int MaxSuggestions = 4;
+
     // The most verbs whose purposes may hold a word before the word stops telling them apart.
     private const int SpokenByFew = 10;
     // A purpose that speaks the word within this many words is about it; a later mention is not offered.
@@ -60,7 +61,6 @@ internal static class CommandNearestVerbs {
     internal readonly record struct Candidate(string Name, string? Grammar, CommandForms? Forms, string Purpose);
 
     private readonly record struct Suggestion(string Text, string Key, Nearness Nearness, bool Reads, int Spoken);
-
     // A guess read against the registry: its segments, the namespace it names (null when no verb uses it), and its words.
     private readonly record struct Guess(string[] Segments, string? Space, string[] Words);
 
@@ -78,8 +78,8 @@ internal static class CommandNearestVerbs {
         var space = written.Split(separator: '.')[0];
         var family = verbs.Count(predicate: verb => IsIn(space: space, verb: verb.Name));
 
-        return "no verb here is named for it or says it does it; `help --names` lists every verb" +
-            ((family > 0) ? $", `help {space}.` describes the {family} under {space}" : string.Empty);
+        return ("no verb here is named for it or says it does it; `help --names` lists every verb" +
+            ((family > 0) ? $", `help {space}.` describes the {family} under {space}" : string.Empty));
     }
     /// <summary>Finds the verbs nearest a written name, each as the text a suggestion names it by: the verb with its
     /// grammar, or the form that matched, then its purpose; or a prefix with its verb count.</summary>
@@ -88,7 +88,7 @@ internal static class CommandNearestVerbs {
     /// <returns>Up to <see cref="MaxSuggestions"/> suggestions, nearest first; empty when none is near.</returns>
     internal static string[] Among(string written, IEnumerable<Candidate> candidates) {
         var verbs = candidates.DistinctBy(keySelector: static candidate => candidate.Name, comparer: StringComparer.OrdinalIgnoreCase).ToArray();
-        var segments = written.ToLowerInvariant().Split(separator: '.', options: StringSplitOptions.RemoveEmptyEntries);
+        var segments = written.ToLowerInvariant().Split(options: StringSplitOptions.RemoveEmptyEntries, separator: '.');
 
         if (segments.Length == 0) { return []; }
 
@@ -124,12 +124,12 @@ internal static class CommandNearestVerbs {
 
         if ((forms is not null) && text.StartsWith(value: forms.Spelling, comparisonType: StringComparison.Ordinal)) {
             text = text[forms.Spelling.Length..];
-        } else if (text.StartsWith(value: name, comparisonType: StringComparison.Ordinal) && (text.IndexOf(value: " — ", comparisonType: StringComparison.Ordinal) is >= 0 and var dash)) {
+        } else if (text.StartsWith(comparisonType: StringComparison.Ordinal, value: name) && (text.IndexOf(comparisonType: StringComparison.Ordinal, value: " — ") is >= 0 and var dash)) {
             text = text[dash..];
         }
         text = text.TrimStart(trimChars: " —-:.");
-        foreach (var stop in (ReadOnlySpan<string>)[". ", ": ", " — ", " ("]) {
-            if (text.IndexOf(value: stop, comparisonType: StringComparison.Ordinal) is > 0 and var at) { text = text[..at]; }
+        foreach (var stop in ((ReadOnlySpan<string>)[". ", ": ", " — ", " ("])) {
+            if (text.IndexOf(comparisonType: StringComparison.Ordinal, value: stop) is > 0 and var at) { text = text[..at]; }
         }
         text = text.TrimEnd(trimChars: " .;,");
         return Clip(length: PurposeCharacters, text: text.ToString());
@@ -181,11 +181,11 @@ internal static class CommandNearestVerbs {
             } else if (IsSameWords(left: words, right: own)) {
                 named = true;
                 if ((space is null) || (words.Length > 1)) { Offer(nearness: Nearness.Named, verb: verb); } else { elsewhere.Add(item: verb); }
-            } else if (local && Holds(words: words, within: own)) {
+            } else if (local && Holds(within: own, words: words)) {
                 holding.Add(item: (verb, PrefixThrough(parts: parts, word: words[^1])));
-            } else if (local && (words.Length == 1) && LedForms(slots: false, verb: verb, word: words[0]) is { } keyword) {
+            } else if (local && (words.Length == 1) && (LedForms(slots: false, verb: verb, word: words[0]) is { } keyword)) {
                 Offer(grammar: keyword, nearness: Nearness.Named, verb: verb);
-            } else if ((space is not null) && local && (words.Length == 1) && LedForms(slots: true, verb: verb, word: words[0]) is { } argument) {
+            } else if ((space is not null) && local && (words.Length == 1) && (LedForms(slots: true, verb: verb, word: words[0]) is { } argument)) {
                 Offer(grammar: argument, nearness: Nearness.Related, verb: verb);
             } else if (telling && spoken.TryGetValue(key: verb.Name, value: out var at) && (at < LeadingWords)) {
                 Offer(nearness: ((at == WholePhrase) ? Nearness.Named : Nearness.Related), verb: verb);
@@ -238,7 +238,7 @@ internal static class CommandNearestVerbs {
             if (Holds(within: purpose, words: guess.Words)) {
                 var at = Array.FindIndex(array: purpose, match: word => IsSameWord(left: guess.Words[0], right: word));
                 var phrase = ((guess.Space is { } subject) && (guess.Words.Length == 1) && (at is > 0 and < LeadingWords) &&
-                    (purpose[at - 1] == subject) && verb.Purpose.Contains(value: $"{subject} {purpose[at]}", comparisonType: StringComparison.OrdinalIgnoreCase));
+                    (purpose[(at - 1)] == subject) && verb.Purpose.Contains(value: $"{subject} {purpose[at]}", comparisonType: StringComparison.OrdinalIgnoreCase));
 
                 spoken[verb.Name] = (phrase ? WholePhrase : at);
             }
@@ -279,8 +279,7 @@ internal static class CommandNearestVerbs {
 
         return $"{text[..((cut > 0) ? cut : length)].TrimEnd(trimChars: [' ', ',', '|'])} …";
     }
-
-    private static bool IsIn(string space, string verb) => ((verb.Length > space.Length) && (verb[space.Length] == '.') && verb.StartsWith(value: space, comparisonType: StringComparison.OrdinalIgnoreCase));
+    private static bool IsIn(string space, string verb) => ((verb.Length > space.Length) && (verb[space.Length] == '.') && verb.StartsWith(comparisonType: StringComparison.OrdinalIgnoreCase, value: space));
     // Whether a purpose opens by saying the verb reads something back.
     private static bool Reads(string purpose) => ((WordsIn(text: purpose) is [var first, ..]) && (first is "reads" or "reports" or "lists" or "echoes" or "shows" or "prints" or "counts" or "measures"));
     // The same segments, each in another number or misspelled where it differs.
@@ -294,7 +293,7 @@ internal static class CommandNearestVerbs {
         if (DocumentNearestNames.Distance(candidate: meant, name: written) is <= 1) { return true; }
         var at = written.AsSpan().CommonPrefixLength(other: meant);
 
-        return ((written.Length == meant.Length) && ((at + 1) < written.Length) && (written[at] == meant[at + 1]) && (written[at + 1] == meant[at]) &&
+        return ((written.Length == meant.Length) && ((at + 1) < written.Length) && (written[at] == meant[(at + 1)]) && (written[(at + 1)] == meant[at]) &&
             written.AsSpan(start: (at + 2)).SequenceEqual(other: meant.AsSpan(start: (at + 2))));
     }
     private static bool Holds(string[] words, string[] within) => words.All(predicate: word => within.Any(predicate: other => IsSameWord(left: word, right: other)));
@@ -302,7 +301,7 @@ internal static class CommandNearestVerbs {
     // A verb's name through its last segment that holds a word: world.instance for world.instance.status and instances.
     private static string PrefixThrough(string[] parts, string word) =>
         string.Join(separator: '.', value: parts[..(Array.FindLastIndex(array: parts, match: part => Holds(within: WordsOf(segments: [part]), words: [word])) + 1)]);
-    private static string[] WordsOf(string[] segments) => [.. segments.SelectMany(selector: static segment => segment.Split(separator: '-', options: StringSplitOptions.RemoveEmptyEntries))];
+    private static string[] WordsOf(string[] segments) => [.. segments.SelectMany(selector: static segment => segment.Split(options: StringSplitOptions.RemoveEmptyEntries, separator: '-'))];
     // A text's words, lower-cased, a possessive read as its owner (the world's, world).
     private static string[] WordsIn(string text) {
         var words = new List<string>();
@@ -316,7 +315,7 @@ internal static class CommandNearestVerbs {
             if (start < 0) { continue; }
             var word = text[start..index].ToLowerInvariant().Replace(newChar: '\'', oldChar: '’').TrimEnd(trimChar: '\'');
 
-            words.Add(item: (word.EndsWith(value: "'s", comparisonType: StringComparison.Ordinal) ? word[..^2] : word));
+            words.Add(item: (word.EndsWith(comparisonType: StringComparison.Ordinal, value: "'s") ? word[..^2] : word));
             start = -1;
         }
         return [.. words];
@@ -325,8 +324,8 @@ internal static class CommandNearestVerbs {
     private static bool IsSameWord(string left, string right) => ((left == right) || Stems(word: left).Intersect(second: Stems(word: right)).Any());
     private static IEnumerable<string> Stems(string word) {
         yield return word;
-        if (word.EndsWith(value: "ies", comparisonType: StringComparison.Ordinal) && (word.Length > 4)) { yield return (word[..^3] + "y"); }
-        if (word.EndsWith(value: "es", comparisonType: StringComparison.Ordinal) && (word.Length > 3)) { yield return word[..^2]; }
+        if (word.EndsWith(comparisonType: StringComparison.Ordinal, value: "ies") && (word.Length > 4)) { yield return (word[..^3] + "y"); }
+        if (word.EndsWith(comparisonType: StringComparison.Ordinal, value: "es") && (word.Length > 3)) { yield return word[..^2]; }
         if (word.EndsWith(value: 's') && (word.Length > 2)) { yield return word[..^1]; }
     }
 }

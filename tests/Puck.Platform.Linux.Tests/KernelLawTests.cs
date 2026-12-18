@@ -1,5 +1,6 @@
 using System.Numerics;
 using Puck.Input;
+using Puck.Launcher.Setup;
 using Puck.Input.Devices;
 using Puck.Input.Output;
 using Puck.Platform.Linux.Gamepad;
@@ -71,6 +72,20 @@ public sealed class KernelLawTests {
     private static SteamInputEnvironment Launched(string listing) => Nodes.LaunchedBySteam(("SteamVirtualGamepadInfo", listing));
     private static string Listed(string controller) => $"[slot 7]\n{controller}\n";
 
+    [Fact]
+    public async Task The_installed_check_can_find_its_pad_by_name_and_drive_both_sticks() {
+        Assert.SkipUnless(condition: UinputPad.IsAvailable, reason: "this kernel offers no /dev/uinput");
+        using var machine = new Machine(listing: string.Empty, steam: static _ => Nodes.FromATerminal());
+        using var pad = UinputPad.CreateCheckPad();
+
+        await machine.UntilAsync(condition: () => (machine.Find(name: UinputPad.CheckName) is not null), what: "the named check pad");
+        pad.Sticks(forward: 1, turn: 0);
+        await machine.UntilAsync(condition: () => (machine.State(UinputPad.CheckName).LeftStick.Y > 0.95f), what: "forward");
+        pad.Sticks(forward: 0, turn: 1);
+        await machine.UntilAsync(condition: () => (machine.State(UinputPad.CheckName).RightStick.X > 0.95f), what: "look");
+        pad.Sticks(forward: 0, turn: 0);
+        await machine.UntilAsync(condition: () => (machine.State(UinputPad.CheckName).RightStick == Vector2.Zero), what: "release");
+    }
     [Fact]
     public async Task Steams_pad_plays_rumbles_leaves_and_returns_as_itself() {
         Assert.SkipUnless(condition: UinputPad.IsAvailable, reason: "this kernel offers no /dev/uinput");

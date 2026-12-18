@@ -9,6 +9,7 @@ namespace Puck.Shaders;
 public sealed class ShaderToolchain {
     private readonly Lock m_identityGate = new();
     private readonly string? m_dxc;
+    private readonly bool m_none;
 
     private IdentityReading? m_identity;
 
@@ -21,8 +22,15 @@ public sealed class ShaderToolchain {
         dxc: null
     ) { }
 
+    /// <summary>Gets the toolchain that finds no tool, whatever the machine holds: a compiler over it compiles nothing and
+    /// answers from its cache alone, keyed as a machine with no <c>dxc</c> keys it. A player build compiles under it, so
+    /// a <c>dxc</c> a person's machine happens to hold (a developer's PATH or <c>PUCK_DXC_BIN</c>) never compiles on the
+    /// device and never keys the shipped variants out of reach.</summary>
+    public static ShaderToolchain None { get; } = new(directory: null, dxc: null, none: true);
+
     // A named executable resolves on PATH unless the command itself specifies a directory.
-    private ShaderToolchain(string? directory, string? dxc) {
+    private ShaderToolchain(string? directory, string? dxc, bool none = false) {
+        m_none = none;
         m_dxc = (((dxc is null) || (dxc.IndexOfAny(anyOf: ['/', '\\']) < 0)) ? dxc : Path.GetFullPath(path: dxc));
         Directory = (((m_dxc is null) || !Path.IsPathRooted(path: m_dxc)) ? directory : Path.GetDirectoryName(path: m_dxc));
     }
@@ -151,8 +159,7 @@ public sealed class ShaderToolchain {
         }
     }
     private static string? LocateExecutable(string name, string? directory = null) {
-        try { return ChildProcess.FindExecutable(name, directory); }
-        catch (FileNotFoundException) { return null; }
+        try { return ChildProcess.FindExecutable(directory: directory, name: name); } catch (FileNotFoundException) { return null; }
     }
     private bool IsDxc(string name) =>
         ((m_dxc is not null) && (string.Equals(a: name, b: ShaderCompiler.DxcTool, comparisonType: StringComparison.OrdinalIgnoreCase) || string.Equals(a: name, b: (ShaderCompiler.DxcTool + ".exe"), comparisonType: StringComparison.OrdinalIgnoreCase)));
@@ -162,6 +169,7 @@ public sealed class ShaderToolchain {
     /// <param name="name">The tool's file name, with or without the <c>.exe</c> extension.</param>
     /// <returns>The tool's full path, or <see langword="null"/> when it is not found.</returns>
     public string? Locate(string name) {
+        if (m_none) { return null; }
         if (IsDxc(name: name)) {
             return ((Directory is null) ? LocateExecutable(name: m_dxc!) : (File.Exists(path: m_dxc) ? m_dxc : null));
         }
@@ -181,8 +189,8 @@ public sealed class ShaderToolchain {
 
         if (found is not null) { return found; }
         throw new ShaderToolMissingException(
-            name,
-            Directory
+            tool: name,
+            directory: Directory
         );
     }
 }

@@ -185,10 +185,9 @@
             },
             {
               "Name": "--rid",
-              "Description": "The runtime the folder is for: linux-x64 or win-x64. Another than this machine\u0027s needs --from.",
+              "Description": "The runtime the folder is for: linux-x64 or win-x64. Another than this machine\u0027s needs --from. Default: this machine\u0027s runtime.",
               "Min": 1,
               "Max": 1,
-              "Default": "win-x64",
               "Aliases": []
             },
             {

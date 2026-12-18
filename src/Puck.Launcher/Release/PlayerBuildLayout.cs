@@ -36,7 +36,10 @@ public static class PlayerBuildLayout {
     /// <returns>The folder's path.</returns>
     public static string CachesDirectory(string channel, string? data = null) => Path.Join(path1: (data ?? Puck.Abstractions.PuckUserDirectory.Root), path2: "caches", path3: channel.ToLowerInvariant());
     /// <summary>Resolves the two mesh roots shared by player boots, scene queries and audits. A complete player
-    /// ships immutable sets. A producer filling an incomplete player and a private benchmark store write directly.</summary>
+    /// ships immutable sets. A producer filling an incomplete player and a private benchmark store write directly. Versions
+    /// share one writable store per install or, for tools, per person, outside any version's folder: a mesh in it is keyed by its
+    /// bake identity and geometry, so an update whose bake identity is unchanged keeps every mesh the device baked, and
+    /// the store keeps the running build's set whole and evicts other builds' only past its bound.</summary>
     /// <param name="cacheRoot">The device cache root, or null for the default user store.</param>
     /// <param name="userMeshes">The host's default writable store.</param>
     /// <param name="installCaches">For an install's or a player folder's own run, its <see cref="CachesDirectory"/>: the
@@ -44,21 +47,40 @@ public static class PlayerBuildLayout {
     /// <returns>The writable store and optional package store, as absolute paths.</returns>
     public static (string Writable, string? Package) MeshDirectories(string? cacheRoot, string userMeshes, string? installCaches = null) {
         if (cacheRoot is null) { return (Path.GetFullPath(path: userMeshes), null); }
-        var root = Path.TrimEndingDirectorySeparator(path: Path.GetFullPath(path: cacheRoot));
-        var meshes = Path.Join(path1: root, path2: MeshesDirectoryName);
+        var meshes = Path.Join(path1: Path.TrimEndingDirectorySeparator(path: Path.GetFullPath(path: cacheRoot)), path2: MeshesDirectoryName);
 
-        if (!Puck.Abstractions.PuckPaths.Comparer.Equals(x: Path.GetFileName(path: root), y: CacheDirectoryName) ||
-            (Path.GetDirectoryName(path: root) is not { } folder) || !TryReadComplete(folder: folder, record: out var record, why: out _)) {
-            return (meshes, null);
-        }
+        if (!IsCompletePlayerCache(cacheRoot: cacheRoot)) { return (meshes, null); }
         if (installCaches is not null) { return (Path.Join(path1: Path.GetFullPath(path: installCaches), path2: MeshesDirectoryName), meshes); }
-        // A folder a tool runs (a benchmark, an audit) names no install: each such folder writes its own store. One may be
-        // replaced in place, so include
-        // its build record too. Put each writable store beside the author's store, outside its eviction scope.
-        var version = Puck.Maths.IdentityKeyBuilder.HexOfText(text: ((Puck.Abstractions.PuckPaths.Key(path: folder) + "\n") + record.ToJsonString()));
-        var installs = (Path.TrimEndingDirectorySeparator(path: Path.GetFullPath(path: userMeshes)) + "-players");
+        // The players' writable store sits beside the author's store, outside its eviction scope, and outside every
+        // version's folder, so it outlives an update.
+        var players = (Path.TrimEndingDirectorySeparator(path: Path.GetFullPath(path: userMeshes)) + "-players");
 
-        return (Path.Join(path1: installs, path2: version, path3: MeshesDirectoryName), meshes);
+        return (Path.Join(path1: players, path2: MeshesDirectoryName), meshes);
+    }
+    /// <summary>Returns whether a device cache root is a complete player build's own (<c>&lt;build&gt;/cache</c> beside a
+    /// complete <see cref="RecordName"/>): an installed version's folder, which a boot reads and never writes.</summary>
+    /// <param name="cacheRoot">The device cache root (<c>--cache-dir</c>).</param>
+    /// <returns>Whether the root is a complete player build's.</returns>
+    public static bool IsCompletePlayerCache(string cacheRoot) {
+        var root = Path.TrimEndingDirectorySeparator(path: Path.GetFullPath(path: cacheRoot));
+
+        return (Puck.Abstractions.PuckPaths.Comparer.Equals(x: Path.GetFileName(path: root), y: CacheDirectoryName) &&
+            (Path.GetDirectoryName(path: root) is { } folder) && TryReadComplete(folder: folder, record: out _, why: out _));
+    }
+    /// <summary>Resolves writable device caches. Producers and isolated runs fill their own root.
+    /// Versions of a complete player share the install's caches, outside the package.</summary>
+    /// <param name="cacheRoot">The device cache root (<c>--cache-dir</c>), or <see langword="null"/>.</param>
+    /// <param name="installCaches">The install's data cache directory, or null for the per-user default.</param>
+    /// <returns>The directories, as absolute paths.</returns>
+    public static (string Pipelines, string Shaders, string Glyphs, string Derived, string? PackageDerived) DeviceCacheDirectories(string? cacheRoot, string? installCaches = null) {
+        var complete = ((cacheRoot is not null) && IsCompletePlayerCache(cacheRoot: cacheRoot));
+        var root = Path.GetFullPath(path: (((cacheRoot is null) || complete)
+            ? (installCaches ?? Puck.Abstractions.PuckUserDirectory.Root)
+            : cacheRoot));
+
+        return (Path.Join(path1: root, path2: "pipelines"), Path.Join(path1: root, path2: "shaders"),
+            Path.Join(path1: root, path2: "glyphs"), Path.Join(path1: root, path2: "derived"),
+            (complete ? Path.Join(path1: Path.GetFullPath(path: cacheRoot!), path2: "derived") : null));
     }
 
     /// <summary>The launcher: the stub and the installer, each one self-contained file, which the installer lays beside

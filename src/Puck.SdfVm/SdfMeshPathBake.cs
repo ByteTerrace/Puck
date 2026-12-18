@@ -924,6 +924,23 @@ public sealed partial class SdfMeshPathBake {
             }
         }
     }
+    /// <summary>Gets whether the frame shows every group's current form: each draws its own geometry
+    /// (<see cref="DrawsOwn"/>) or, while a tier of its own still bakes or lands, a mesh of its own shape at another tier
+    /// (its kept floor, or a predecessor of the same shape that showed its form), or has finished with none. A finer tier
+    /// in flight refines a form already shown, so it holds nothing here; a group that draws nothing, or a shape from
+    /// before a change, does. <see langword="false"/> before the first program. It walks every group under the bake's
+    /// lock, so a caller reads it to measure, not every frame.</summary>
+    public bool ShowsWhole {
+        get {
+            using (EnterGate(site: BakeGate.Read)) {
+                if (m_program is null) { return false; }
+                foreach (var group in m_groups) {
+                    if (!group.ShowsOwnForm) { return false; }
+                }
+                return true;
+            }
+        }
+    }
 
     /// <summary>Names what keeps the bake from settled: each part of <see cref="Pending"/> that holds (products landing
     /// ahead of the draws, a landed product the dressed frame has not taken, a field slice, successors, first details
@@ -2991,7 +3008,7 @@ public sealed partial class SdfMeshPathBake {
     private static void ShowReplaced(Group group, Group? old) {
         if ((old is null) || (old.Dynamic != group.Dynamic)) { return; }
         group.KeepFloorOf(old: old);
-        if (old.Shown is { Lost: false } shown) { _ = group.TryStandIn(mesh: shown, numbering: old.ShownNumbering); }
+        if (old.Shown is { Lost: false } shown) { _ = group.TryStandIn(mesh: shown, numbering: old.ShownNumbering, showsForm: ((old.Shape == group.Shape) && old.ShowsOwnForm)); }
     }
     // Starts each group, of the listed indices or every one, still waiting on a leader the bake has retired: it starts its
     // geometry itself (Start). A follower owed the frame nothing (OwesFrame: its mesh was its leader's work), and one
@@ -5579,10 +5596,11 @@ public sealed partial class SdfMeshPathBake {
         // Takes a predecessor's mesh as the stand-in the group draws until a product of its own takes the draws: the
         // mesh before the change, numbered as the predecessor numbered it. Refused (false, no claim taken) where that
         // numbering does not shift onto the group's order. Only a group drawing nothing yet takes one.
-        public bool TryStandIn(SdfMesh mesh, SdfMeshNumbering numbering) {
+        public bool TryStandIn(SdfMesh mesh, SdfMeshNumbering numbering, bool showsForm = false) {
             if ((m_mesh is not null) || (m_shown is not null) || (numbering.ShiftTo(to: MaterialOrder) is null)) { return false; }
             SetDraw(DrawChange.Offer, mesh.Acquire(), numbering);
             m_standIn = m_mesh;
+            m_standInShowsForm = showsForm;
             return true;
         }
         // Takes a predecessor's own landed product as the group's product, without a bake or a landing: the predecessor
@@ -5628,6 +5646,12 @@ public sealed partial class SdfMeshPathBake {
         // it took from the group it replaced, and not nothing while it bakes.
         public bool DrawsOwn => (!Failed && !ShapeRefused && !PlacementRefused &&
             ((Shown is { } shown) ? !ReferenceEquals(objA: shown, objB: m_standIn) : Done));
+        // Whether the frame shows the group's current form: it draws its own geometry (DrawsOwn), or, while a tier of its
+        // own still bakes or lands, a mesh of its own shape at another tier, its kept floor or the stand-in of a
+        // predecessor of the same shape that itself showed its form. A finer tier on its way is a refinement of a form
+        // already shown; only a mesh of a shape before a change, or nothing, leaves the form unshown.
+        public bool ShowsOwnForm => (DrawsOwn || (!Failed && !ShapeRefused && !PlacementRefused &&
+            ((Shown is { } shown) ? (ReferenceEquals(objA: shown, objB: m_standIn) && m_standInShowsForm) : (CurrentFloor is not null))));
         public bool EmptyResult => (CpuOutcome == SdfProductOutcome.Empty);
         public SdfProductOutcome CpuOutcome => (!Done ? SdfProductOutcome.Pending
             : (Failed ? SdfProductOutcome.Failed
@@ -5642,6 +5666,8 @@ public sealed partial class SdfMeshPathBake {
         // The replaced group's mesh the group draws until a product of its own takes the draws; held only for that
         // comparison and cleared once the stand-in no longer draws, so it never keeps a released mesh reachable.
         private SdfMesh? m_standIn;
+        // Whether the stand-in shows the group's own form: its predecessor was of the group's shape and showed its form.
+        private bool m_standInShowsForm;
 
         public SdfMeshBakeRequest? Next { get => m_next; set { m_next = value; Settle(); } }
 

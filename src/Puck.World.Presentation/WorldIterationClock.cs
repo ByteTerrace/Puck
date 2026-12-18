@@ -20,8 +20,9 @@ namespace Puck.World;
 /// (<see cref="SdfWorldResidency.ShadesWhole"/>), the moment an edited shading program's look shows once its
 /// specialization compiles; the line's <c>worst-frame</c> is the longest wait between two produced frames until then,
 /// never counting the wait before the first one, so a boot's start is not read as a held frame.
-/// <c>shown</c>: every mesh group of that program draws its own geometry at some tier
-/// (<see cref="SdfMeshPathBake.DrawsOwn"/>), the moment a changed form shows whole. <c>meshes</c>: the bakes are settled
+/// <c>shown</c>: every mesh group of that program shows its current form (<see cref="SdfMeshPathBake.ShowsWhole"/>):
+/// its own geometry, or a mesh of its own shape at another tier while a finer one is on its way, the moment a changed
+/// form shows whole; an optional refinement in flight holds nothing. <c>meshes</c>: the bakes are settled
 /// at the detail their demand asks and resident in the mesh region (<see cref="IWorldBakeReadiness.IsResidentSince"/>),
 /// counted from the frame the edit reached. <c>lit</c>: the world residency's irradiance volume is lit
 /// (<see cref="SdfLightingReadiness.Lit"/>: no tracing or relighting left, or under a moving lighting such as a day
@@ -55,10 +56,9 @@ public sealed class WorldIterationClock(WorldPresentationFeed feed) : IWorldIter
         WorldBootWork.Validations,
         WorldBootWork.CompileStampReads,
     ];
-
     // The irradiance settling terms a loop's lit wait is split over: one per bit SdfMeshSettling names.
     private static readonly SdfMeshSettling[] Settlings = [.. Enum.GetValues<SdfMeshSettling>().Where(predicate: static term => (term != SdfMeshSettling.None))];
-    private static readonly int SettlingTerms = (System.Numerics.BitOperations.Log2(value: (uint)Settlings.Max()) + 1);
+    private static readonly int SettlingTerms = (System.Numerics.BitOperations.Log2(value: ((uint)Settlings.Max())) + 1);
 
     private Action<WorldIterationLoop, bool>? m_follow;
     private WorldIterationLoop? m_boot;
@@ -72,13 +72,12 @@ public sealed class WorldIterationClock(WorldPresentationFeed feed) : IWorldIter
     /// need (a background warm-up) waits behind it rather than contending with the start. Never completes on a host
     /// that produces no frame.</summary>
     public Task FirstFrame => m_firstFrame.Task;
-
     /// <summary>Gets whether the boot's world shows whole: every mesh group its program draws draws its own geometry
     /// (the boot loop's <c>shown</c> stage), or the boot loop has ended, or there is none. Until then a first start
     /// shows a world still arriving, which the boot's notice (<see cref="WorldBootNotice"/>) says.</summary>
     public bool BootShowsWhole => ((m_boot is not { } boot) || (boot.Shown is not null) || !boot.Open);
     /// <inheritdoc/>
-    public long Loops =>((Chain.Latest ?? m_boot)?.Number ?? Chain.Count);
+    public long Loops => ((Chain.Latest ?? m_boot)?.Number ?? Chain.Count);
 
     /// <summary>Gets the loops begun besides the boot's, and the rule that decides which of them follow the frames.</summary>
     public WorldIterationLoops Chain { get; } = new();
@@ -101,7 +100,6 @@ public sealed class WorldIterationClock(WorldPresentationFeed feed) : IWorldIter
         m_presented = presented;
         m_boot ??= new WorldIterationLoop(after: default, name: "boot", named: false, number: Chain.NextNumber(), shaderInstalls: 0L, started: Puck.Abstractions.ProcessClock.StartTimestamp) { WorkAtStart = new long[Work.Length] };
     }
-
     /// <summary>Begins a loop for an edit about to be made, timed from now. Call on the host pump before the edit is
     /// submitted.</summary>
     /// <param name="name">The loop's name, as <c>world.iteration</c> reports it.</param>
@@ -145,7 +143,7 @@ public sealed class WorldIterationClock(WorldPresentationFeed feed) : IWorldIter
     /// already reached its frame or stopped is left as it stands. Call on the host pump.</summary>
     /// <param name="number">The loop's number, as <see cref="Begin"/> returned it.</param>
     /// <param name="refusal">The refusal's text.</param>
-    public void Refuse(long number, string refusal) => Report(resumed: Chain.End(number: number, reason: $"refused: {refusal}", afterFrame: false));
+    public void Refuse(long number, string refusal) => Report(resumed: Chain.End(afterFrame: false, number: number, reason: $"refused: {refusal}"));
     /// <summary>Ends a loop whose edit will never reach a frame (a source unchanged since the revision the authority holds),
     /// naming why. Call on the host pump.</summary>
     /// <param name="number">The loop's number, as <see cref="Begin"/> returned it.</param>
@@ -154,7 +152,7 @@ public sealed class WorldIterationClock(WorldPresentationFeed feed) : IWorldIter
     /// and the loop it superseded when it began takes its place (<see cref="WorldIterationLoops.End"/>). A loop that
     /// has already settled or stopped is left as it stands; one that reached a frame meanwhile hands the frames it
     /// recorded to the loop it superseded, since they showed that loop's edit.</remarks>
-    public void End(long number, string reason) => Report(resumed: Chain.End(number: number, reason: reason, afterFrame: true));
+    public void End(long number, string reason) => Report(resumed: Chain.End(afterFrame: true, number: number, reason: reason));
 
     // Prints the line of a loop that settled while another held the latest and became the latest again.
     private void Report(WorldIterationLoop? resumed) {
@@ -166,6 +164,7 @@ public sealed class WorldIterationClock(WorldPresentationFeed feed) : IWorldIter
     private void Print(WorldIterationLoop loop, WorldRenderProbe probe) {
         if (EngineDiagnostics.For(source: "Puck.World.Presentation") is not { } output) { return; }
         var body = Line(loop: loop, probe: probe);
+
         var (number, name, from, to) = (loop.Number, loop.Name, loop.Started, loop.Lit);
 
         _ = Task.Run(action: () => output.WriteLine(value: $"[world.iteration] {Headed(body: body, from: from, name: name, number: number, to: to)}"));
@@ -176,7 +175,6 @@ public sealed class WorldIterationClock(WorldPresentationFeed feed) : IWorldIter
         string.Create(provider: CultureInfo.InvariantCulture, handler: $"#{number} {name} timing=[{Puck.Hosting.QuietWindow.Since(from: from, to: to).Stamp}]{body}");
     private string Headed(WorldIterationLoop loop, WorldRenderProbe probe) =>
         Headed(body: Line(loop: loop, probe: probe), from: loop.Started, name: loop.Name, number: loop.Number, to: loop.Lit);
-
     // The residency the first seat's view renders through, the world's own when no other answers.
     private SdfWorldResidency? Presented() => (m_presented?.Invoke() ?? m_probe?.Residency);
     // The composition a residency films: a routed scene's own, or the world's for the world's residency.
@@ -192,7 +190,7 @@ public sealed class WorldIterationClock(WorldPresentationFeed feed) : IWorldIter
 
         m_lastFrame = now;
         // A hot-reload edit begins its loop at the first frame after the runtime applied it, timed from the application.
-        if (Puck.Abstractions.CodeRevision.Current is var code && (code != m_code)) {
+        if ((Puck.Abstractions.CodeRevision.Current is var code) && (code != m_code)) {
             m_code = code;
             _ = BeginAt(code: code, live: false, name: "hot-reload", named: false, shaderRequest: 0L, started: Puck.Abstractions.CodeRevision.AppliedAt);
         }
@@ -215,6 +213,7 @@ public sealed class WorldIterationClock(WorldPresentationFeed feed) : IWorldIter
     private (long Now, long Previous) m_followed;
     // When the latest produced frame was observed, zero before the first.
     private long m_lastFrame;
+
     // The code revision the latest hot-reload loop began at, or the process's own before any.
     private int m_code = Puck.Abstractions.CodeRevision.Current;
 
@@ -244,7 +243,7 @@ public sealed class WorldIterationClock(WorldPresentationFeed feed) : IWorldIter
             loop.LightingMark = residency.MeshIrradiance.LightingMatches;
             loop.LitWaits = new long[SettlingTerms];
         } else if ((loop.Lit is null) && (loop.LitWaits is { } waits)) {
-            var settling = (uint)residency.MeshIrradiance.SettlingNow;
+            var settling = ((uint)residency.MeshIrradiance.SettlingNow);
             var waited = (now - Math.Max(val1: previous, val2: loop.Frame.Value));
 
             for (; (settling != 0U); settling &= (settling - 1U)) { waits[System.Numerics.BitOperations.TrailingZeroCount(value: settling)] += waited; }
@@ -256,7 +255,7 @@ public sealed class WorldIterationClock(WorldPresentationFeed feed) : IWorldIter
             loop.Shaded = now;
         }
         if (loop.Shown is null) {
-            if (!ReferenceEquals(objA: residency.MeshPathBake.Program, objB: composition.Program) || !residency.MeshPathBake.DrawsOwn) { return; }
+            if (!ReferenceEquals(objA: residency.MeshPathBake.Program, objB: composition.Program) || !residency.MeshPathBake.ShowsWhole) { return; }
             loop.Shown = now;
         }
         if (loop.Meshes is null) {
@@ -268,22 +267,19 @@ public sealed class WorldIterationClock(WorldPresentationFeed feed) : IWorldIter
         loop.WorkAtLit = ReadWork();
         if (report) { Print(loop: loop, probe: probe); }
     }
-
     // Whether the volume shows the loop's light: it answered a frame after the one that carried the edit, so it captured
     // the edit's lighting, and its readiness is lit (SdfLightingReadiness.Lit: nothing owed, or under a moving lighting its
     // owed work within its bound). The settled stamp reads the same verdict's Settled, which also waits for the correction
     // histories to fill, so the clock may call an edit lit before a reading may be taken.
     private static bool Lit(WorldIterationLoop loop, SdfWorldResidency residency) =>
-        (residency.MeshIrradiance.LightingMatches > loop.LightingMark) && residency.Readiness.Lighting.Lit;
-
+        ((residency.MeshIrradiance.LightingMatches > loop.LightingMark) && residency.Readiness.Lighting.Lit);
     // Whether the frame carries the loop's edit: a document past the one installed when it began (any delivered document
     // for the boot), a kernel batch installed since, for a live state edit a tick collected after the one it began at, or for
     // a hot-reload edit a program every emitter emitted under its code revision.
     private bool Reaches(SdfFrame frame, WorldIterationLoop loop, SdfWorldResidency residency, SdfCompositionFrameSource composition) =>
-        ((frame.DiagnosticSource is WorldDocumentVersion version) && version.IsDelivered && !loop.After.Covers(other: version)) ||
+        (((frame.DiagnosticSource is WorldDocumentVersion version) && version.IsDelivered && !loop.After.Covers(other: version)) ||
         (residency.ShaderBatchesInstalled > loop.ShaderInstalls) || ((loop.LiveTick is { } live) && (feed.CompletedTick > (live + 1UL))) ||
-        ((loop.Code is { } code) && (composition.BuiltCodeRevision >= code));
-
+        ((loop.Code is { } code) && (composition.BuiltCodeRevision >= code)));
     // Why a loop whose only edit is a kernel reload will never reach a frame (it changed no pipeline or failed), or null.
     private static string? UnchangedReason(WorldIterationLoop loop, SdfWorldResidency residency) {
         if ((loop.ShaderRequest <= 0L) || (residency.ShaderBatchesInstalled > loop.ShaderInstalls)) { return null; }
@@ -292,18 +288,14 @@ public sealed class WorldIterationClock(WorldPresentationFeed feed) : IWorldIter
         if ((status.RequestId != loop.ShaderRequest) || (status.State == "pending")) { return null; }
         return $"the kernel reload was {status.State}{((status.Error is { } error) ? $": {error}" : string.Empty)}";
     }
-
     private static long[] ReadWork() => [.. Work.Select(selector: static kind => WorldBootWork.Process.Read(kind: kind))];
-
     private static bool ShaderPending(WorldIterationLoop loop, SdfWorldResidency residency) =>
         ((loop.ShaderRequest > 0L) && (residency.ShaderReloadStatus is { State: "pending" } status) && (status.RequestId == loop.ShaderRequest));
 
     /// <inheritdoc/>
-    public bool IsSettledSince(long mark) => ((Chain.Latest ?? m_boot) is { } latest) && (latest.Number >= mark) && (latest.Lit is not null);
-
+    public bool IsSettledSince(long mark) => (((Chain.Latest ?? m_boot) is { } latest) && (latest.Number >= mark) && (latest.Lit is not null));
     /// <inheritdoc/>
-    public string? Describe() => (((Chain.Latest ?? m_boot) is { } latest) && (m_probe is { } probe)) ? Headed(loop: latest, probe: probe) : null;
-
+    public string? Describe() => ((((Chain.Latest ?? m_boot) is { } latest) && (m_probe is { } probe)) ? Headed(loop: latest, probe: probe) : null);
     /// <summary>Returns the report <c>world.iteration</c> answers: one line for the boot loop and one for each kept loop,
     /// oldest first.</summary>
     /// <returns>The lines, separated by <c>\n</c>.</returns>
@@ -315,7 +307,7 @@ public sealed class WorldIterationClock(WorldPresentationFeed feed) : IWorldIter
         var text = new StringBuilder();
 
         foreach (var loop in ((m_boot is { } boot) ? Chain.All.Prepend(element: boot) : Chain.All)) {
-            _ = text.Append(value: (text.Length == 0) ? string.Empty : "\n").Append(value: "[world.iteration: ").Append(value: Headed(loop: loop, probe: probe)).Append(value: ']');
+            _ = text.Append(value: ((text.Length == 0) ? string.Empty : "\n")).Append(value: "[world.iteration: ").Append(value: Headed(loop: loop, probe: probe)).Append(value: ']');
         }
         return ((text.Length == 0) ? "[world.iteration: no loop has begun]" : text.ToString());
     }
@@ -334,22 +326,22 @@ public sealed class WorldIterationClock(WorldPresentationFeed feed) : IWorldIter
         Stage(name: "shown", at: loop.Shown, why: static () => "a mesh group still draws the geometry before the edit, or nothing, while it bakes");
         Stage(name: "meshes", at: loop.Meshes, why: () => (m_bakes?.PendingResidencyReasonSince(mark: loop.ContentMark) ?? "the kernel reload is still installing"));
         Stage(name: "lit", at: loop.Lit, why: static () => "the irradiance volume is still tracing, or its relight trails the lighting past its age bound");
-        _ = text.Append(culture, $" presented={loop.Presented} builds={loop.Builds} appearances={loop.Appearances} worst-frame={Stopwatch.GetElapsedTime(startingTimestamp: 0L, endingTimestamp: loop.WorstFrame).TotalMilliseconds:0.0}ms");
+        _ = text.Append(provider: culture, handler: $" presented={loop.Presented} builds={loop.Builds} appearances={loop.Appearances} worst-frame={Stopwatch.GetElapsedTime(startingTimestamp: 0L, endingTimestamp: loop.WorstFrame).TotalMilliseconds:0.0}ms");
 
         var work = (loop.WorkAtLit ?? ReadWork());
 
         for (var index = 0; (index < Work.Length); index++) {
-            _ = text.Append(culture, $" {Work[index].Name["world.boot.".Length..]}={work[index] - loop.WorkAtStart[index]}");
+            _ = text.Append(provider: culture, handler: $" {Work[index].Name["world.boot.".Length..]}={(work[index] - loop.WorkAtStart[index])}");
         }
         // What the lit stage waited on, by settling term, and for the boot where its time went before the first frame.
         if (loop.LitWaits is { } waits) {
             var named = false;
 
             foreach (var term in Settlings) {
-                var ticks = waits[System.Numerics.BitOperations.Log2(value: (uint)term)];
+                var ticks = waits[System.Numerics.BitOperations.Log2(value: ((uint)term))];
 
                 if (ticks == 0L) { continue; }
-                _ = text.Append(value: named ? ", " : " lit-waits=(").Append(culture, $"{term.ToString().ToLowerInvariant()} {Stopwatch.GetElapsedTime(startingTimestamp: 0L, endingTimestamp: ticks).TotalSeconds:0.000}s");
+                _ = text.Append(value: (named ? ", " : " lit-waits=(")).Append(provider: culture, handler: $"{term.ToString().ToLowerInvariant()} {Stopwatch.GetElapsedTime(endingTimestamp: ticks, startingTimestamp: 0L).TotalSeconds:0.000}s");
                 named = true;
             }
             if (named) { _ = text.Append(value: ')'); }
@@ -357,27 +349,26 @@ public sealed class WorldIterationClock(WorldPresentationFeed feed) : IWorldIter
         if (ReferenceEquals(objA: loop, objB: m_boot) && (Puck.Abstractions.ProcessClock.Marks() is { Length: > 0 } marks)) {
             _ = text.Append(value: " phases=(");
             for (var index = 0; (index < marks.Length); index++) {
-                _ = text.Append(value: (index == 0) ? string.Empty : ", ").Append(culture, $"{marks[index].Name} {Puck.Abstractions.ProcessClock.SecondsAt(timestamp: marks[index].Timestamp):0.000}s");
+                _ = text.Append(value: ((index == 0) ? string.Empty : ", ")).Append(provider: culture, handler: $"{marks[index].Name} {Puck.Abstractions.ProcessClock.SecondsAt(timestamp: marks[index].Timestamp):0.000}s");
             }
             _ = text.Append(value: ')');
         }
-        if (loop.Ended is { } ended) { _ = text.Append(culture, $" ended=({ended})"); }
+        if (loop.Ended is { } ended) { _ = text.Append(provider: culture, handler: $" ended=({ended})"); }
         return text.ToString();
 
         void Stage(string name, long? at, Func<string> why) {
             if (at is { } timestamp) {
-                _ = text.Append(culture, $" {name}={Stopwatch.GetElapsedTime(startingTimestamp: loop.Started, endingTimestamp: timestamp).TotalSeconds:0.000}s");
+                _ = text.Append(provider: culture, handler: $" {name}={Stopwatch.GetElapsedTime(startingTimestamp: loop.Started, endingTimestamp: timestamp).TotalSeconds:0.000}s");
             } else if (!waiting) {
                 waiting = true;
-                _ = text.Append(culture, $" {name}=pending{((loop.Ended is null) ? $" ({why()})" : string.Empty)}");
+                _ = text.Append(provider: culture, handler: $" {name}=pending{((loop.Ended is null) ? $" ({why()})" : string.Empty)}");
             }
         }
     }
-
     // What the frame stage waits on.
     private static string FrameWaits(WorldIterationLoop loop, WorldRenderProbe probe) =>
         (!probe.IsReady ? (probe.NotReadyReason ?? "the engine is not ready")
-        : (probe.Composition is { Building: true }) ? "the edited content's program is building"
-        : (loop.ShaderRequest > 0L) ? "no reloaded kernel has installed"
-        : "no frame has rendered a document past the one installed when the loop began");
+        : ((probe.Composition is { Building: true }) ? "the edited content's program is building"
+        : ((loop.ShaderRequest > 0L) ? "no reloaded kernel has installed"
+        : "no frame has rendered a document past the one installed when the loop began")));
 }

@@ -142,7 +142,9 @@ scope's distance correction; unsupported parts use the generic interpreter.
 The shader implementation is in `Assets/Shaders/Sdf/field/sdf-parts.hlsli`.
 
 Mesh cache identity follows the production calls walked by `SdfMeshBakeClosure`
-and both bake kernels. The store can resume from lossless samples, contours and
+and both bake kernels, and only code that can change a mesh: the walk stops at what
+schedules, paces, counts or reports the bake (the job pool, waits, work counters,
+`LongSteps` and `EngineDiagnostics`), so a change there keeps every stored bake. The store can resume from lossless samples, contours and
 simplified meshes. A restored contour includes material cuts and skin weights.
 `puck mesh identity --against` reports reuse by stage. `SdfMeshDresser` owns presentation:
 retained topology, poses, clipping, picking and mesh claims. It reads live landed products through the bake's locked
