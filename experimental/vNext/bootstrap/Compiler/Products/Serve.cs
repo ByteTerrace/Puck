@@ -97,7 +97,8 @@ public static class Files {
 /// </summary>
 public sealed class Serve(IReadOnlyList<string> paths, string output, Action<string> log) {
     readonly Session session = Files.Resume(output);
-    readonly BlockingCollection<long> changes = [];
+    // A wake-up always scans all inputs. Only one more scan can be pending.
+    readonly BlockingCollection<long> changes = new(1);
     readonly Dictionary<string, Source> sources = new(StringComparer.Ordinal);
     string root = "";
 
@@ -106,17 +107,12 @@ public sealed class Serve(IReadOnlyList<string> paths, string output, Action<str
     public void Run(CancellationToken stop) {
         var files = Files.Find(paths);
         root = Files.Root(files);
-        Warm(files);
         var watchers = paths.Select(p => Directory.Exists(p) ? Path.GetFullPath(p) : Path.GetDirectoryName(Path.GetFullPath(p))!).Distinct().Select(Watch).ToList();
         try {
             Rebuild(0);
             log($"watching {files.Count} file{(files.Count == 1 ? "" : "s")} under {root}");
             foreach (var seen in changes.GetConsumingEnumerable(stop)) {
-                var last = seen;
-                while (changes.TryTake(out var more)) {
-                    last = more;  // one save raises several events
-                }
-                Rebuild(last);
+                Rebuild(seen);
             }
         } catch (OperationCanceledException) {
         } finally {
@@ -127,8 +123,7 @@ public sealed class Serve(IReadOnlyList<string> paths, string output, Action<str
     }
 
     /// <summary>Compiles what is there a few times and throws it away, so the first save meets compiled code, not the JIT.</summary>
-    void Warm(List<string> files) {
-        var all = files.Select(f => Files.Read(root, f)).ToList();
+    static void Warm(List<Source> all) {
         for (var i = 0; i < 30; i++) {
             new Session().Compile(all, true);
         }
@@ -136,7 +131,7 @@ public sealed class Serve(IReadOnlyList<string> paths, string output, Action<str
 
     FileSystemWatcher Watch(string directory) {
         var w = new FileSystemWatcher(directory, "*.puck") { IncludeSubdirectories = true, NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.Size };
-        void Seen(object s, FileSystemEventArgs e) => changes.Add(Stopwatch.GetTimestamp());
+        void Seen(object s, FileSystemEventArgs e) => changes.TryAdd(Stopwatch.GetTimestamp());
         w.Changed += Seen;
         w.Created += Seen;
         w.Renamed += Seen;
@@ -155,13 +150,14 @@ public sealed class Serve(IReadOnlyList<string> paths, string output, Action<str
         var changed = new List<string>();
         try {
             stages.Run("read", () => {
-                var files = Files.Find(paths);
-                foreach (var gone in sources.Keys.Except(files).ToList()) {
+                // Read the whole snapshot before recording any changes. A failed read must leave
+                // edits in the earlier files visible to the next scan.
+                var snapshot = Files.Find(paths).ToDictionary(f => f, f => Files.Read(root, f), StringComparer.Ordinal);
+                foreach (var gone in sources.Keys.Except(snapshot.Keys).ToList()) {
                     sources.Remove(gone);
                     changed.Add(gone);
                 }
-                foreach (var f in files) {
-                    var now = Files.Read(root, f);
+                foreach (var (f, now) in snapshot) {
                     if (!sources.TryGetValue(f, out var was) || was.Text != now.Text) {
                         sources[f] = now;
                         changed.Add(f);
@@ -171,8 +167,11 @@ public sealed class Serve(IReadOnlyList<string> paths, string output, Action<str
                 }
                 return 0;
             });
+        } catch (FileNotFoundException) {
+            return;  // a replacement or recreation will wake the watcher
         } catch (IOException) {
-            changes.Add(Stopwatch.GetTimestamp());  // still being written: look again
+            Thread.Sleep(5);
+            changes.TryAdd(Stopwatch.GetTimestamp());  // still being written: look again
             return;
         } catch (Refusal r) {
             log($"error {r.Message}; {(session.Running.Count == 0 ? "nothing runs yet" : "the running version is unchanged")}");
@@ -182,7 +181,14 @@ public sealed class Serve(IReadOnlyList<string> paths, string output, Action<str
             return;
         }
         var names = string.Join(", ", changed.Select(c => Path.GetRelativePath(root, c).Replace('\\', '/')));
-        var result = session.Compile([.. sources.Values], true, stages);
+        var inputs = sources.Values.ToList();
+        if (seen == 0) {
+            stages.Run("warm", () => {
+                Warm(inputs);
+                return 0;
+            });
+        }
+        var result = session.Compile(inputs, true, stages);
         if (!result.Succeeded) {
             foreach (var d in result.Diagnostics) {
                 log(d.ToString());
@@ -198,7 +204,7 @@ public sealed class Serve(IReadOnlyList<string> paths, string output, Action<str
             session.Accept(w);
         }
         var total = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
-        var sinceSave = seen == 0 ? "" : $", {Ms((DateTime.UtcNow - saved).TotalMilliseconds)} ms from the save";
+        var sinceSave = seen == 0 || saved == DateTime.MinValue ? "" : $", {Ms((DateTime.UtcNow - saved).TotalMilliseconds)} ms from the save";
         log($"{names}: rebuilt {(result.Rebuilt.Count == 0 ? "nothing" : string.Join(", ", result.Rebuilt))} in {Ms(total)} ms{sinceSave} ({stages})");
         foreach (var w in result.Worlds) {
             log($"  world {w.World} plan {w.Plan.Hash}{(w.Dropped.Count == 0 ? "" : $", dropping {string.Join(", ", w.Dropped)}")}");
