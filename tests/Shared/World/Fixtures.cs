@@ -316,7 +316,7 @@ internal static partial class Fixtures {
                 BodyContactsRaw = (collision.BodyContactsRaw ?? new WorldBodyContactPolicy(
                     RigidRestSpeed: 0.05f, RigidRestHoldSeconds: 0.25f, RigidPairRestitutionSpeed: 0.05f,
                     ContactHertz: 30f, ContactDampingRatio: 10f, ContactSpeed: 3f)),
-                EventsRaw = (collision.EventsRaw ?? new WorldCollisionEvents(CandidateBudget: 32, MaxPairsPerBody: 8, BeginBudget: 1024)),
+                EventsRaw = (collision.EventsRaw ?? new WorldCollisionEvents(BeginBudget: 1024, CandidateBudget: 32, MaxPairsPerBody: 8)),
             },
             HostRaw: StandardHost,
             // The engine ships no rig (Assets/worlds/standard.puck authors the standard one), and a nonzero
@@ -490,8 +490,10 @@ internal static partial class Fixtures {
             ),
         ]
     );
+
     /// <summary>The id of the inhabited placement <see cref="BuildCameraBodyDocument"/> adds.</summary>
     public const string CameraPlacementId = "fixture-camera-placement";
+
     /// <summary>Extends <see cref="BuildDocument"/> with the inhabited <see cref="CameraPlacementId"/> placement a
     /// camera-targeting <c>seatModes</c> state needs a body from — the coupling
     /// <c>WorldDefinitionValidator.ValidateSeatModes</c> refuses a document for missing.</summary>

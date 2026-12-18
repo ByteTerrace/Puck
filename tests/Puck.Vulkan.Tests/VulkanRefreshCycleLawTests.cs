@@ -29,7 +29,7 @@ public sealed unsafe class VulkanRefreshCycleLawTests {
         var created = VulkanSwapchain.RefreshCycleOf(device: device, swapchainHandle: 60);
         var swapchain = new VulkanSwapchain(60, device, default(DisplayOutput), 8, 8, 2, new SwapchainApi(), created);
 
-        Assert.Equal(expected: 16_666_666UL, actual: created);
+        Assert.Equal(actual: created, expected: 16_666_666UL);
         Assert.Equal(expected: 0UL, actual: swapchain.RefreshCycleNanoseconds());
         // The compositor sends the panel's 45 Hz, and later a 60 Hz frame limit, which is now the engine's own.
         Answer = 22_222_222UL;

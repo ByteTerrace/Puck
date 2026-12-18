@@ -10,7 +10,7 @@ namespace Puck.World.Tests;
 public sealed class GalleryDisplayLawTests {
     [Fact]
     public void TheGalleryFollowsTheDisplayAndTheDeckRespondsToTimedViews() {
-        using var fixture = CompiledWorldFixtures.BootAuthored("worlds/gallery/gallery.puck");
+        using var fixture = CompiledWorldFixtures.BootAuthored(relative: "worlds/gallery/gallery.puck");
         var definition = fixture.Server.Definition;
         var host = definition.Host;
         var profile = WorldDeviceProfiles.Select(render: definition.Render, adapterName: "AMD Custom GPU 0932 (RADV VANGOGH)");
@@ -23,7 +23,7 @@ public sealed class GalleryDisplayLawTests {
         Assert.Equal(expected: "steamdeck", actual: profile.Name);
         Assert.Same(expected: profile, actual: WorldDeviceProfiles.Select(render: definition.Render, adapterName: "AMD Custom GPU 0405 (RADV VANGOGH)"));
         Assert.Null(@object: WorldDeviceProfiles.Select(render: definition.Render, adapterName: "AMD Custom GPU 0000"));
-        Assert.Equal(expected: new WorldFrameBar(Width: 1280, Height: 800, Hertz: 45), actual: profile.FrameBar);
+        Assert.Equal(expected: new WorldFrameBar(Height: 800, Hertz: 45, Width: 1280), actual: profile.FrameBar);
         Assert.True(condition: profile.TableIn(render: definition.Render)?.DynamicResolution);
         Assert.False(condition: definition.Render.Preset(tier: profile.Quality)?.DynamicResolution);
 
@@ -39,48 +39,50 @@ public sealed class GalleryDisplayLawTests {
         // leg's run had --frame-bar auto read the adapter's name before the device opened ("AMD Custom GPU 0932", the
         // Deck's own refusal) and match it with a second pattern; an LCD Deck's "AMD Custom GPU 0405" matched neither.
         Assert.Null(@object: WorldDeviceProfiles.FrameBarOf(adapterName: null, refusal: out var unopened, render: definition.Render, request: "auto", selected: state.Current.Profile));
-        Assert.Equal(expected: "the process runs under no device profile (no device has opened); name one of the profiles that author a frame bar (rtx4070, rtx2060, steamdeck, steam-machine)", actual: unopened);
+        Assert.Equal(actual: unopened, expected: "the process runs under no device profile (no device has opened); name one of the profiles that author a frame bar (rtx4070, rtx2060, steamdeck, steam-machine)");
         state.BootSettled += settled.Add;
         try {
             state.ApplyAtBoot(adapter: "AMD Custom GPU 0405 (RADV VANGOGH)", authority: static work => work(), presets: null, profile: profile, render: definition.Render, report: static _ => { });
             Assert.Equal(expected: "steamdeck", actual: Assert.Single(collection: settled).Profile);
             Assert.Same(expected: profile, actual: WorldDeviceProfiles.FrameBarOf(adapterName: settled[0].Adapter, refusal: out var reason, render: definition.Render, request: "auto", selected: settled[0].Profile));
             Assert.Null(@object: reason);
-            Assert.Equal(expected: new DevicePacingBar(Profile: "steamdeck", Hertz: 45), actual: pacing.DeviceBar);
-            Check(window: null, presenter: new Timing(45), expected: 45);
-            Check(window: new Timing(90), presenter: null, expected: 45);
-            Check(window: null, presenter: null, expected: 45);
+            Assert.Equal(expected: new DevicePacingBar(Hertz: 45, Profile: "steamdeck"), actual: pacing.DeviceBar);
+            Check(window: null, presenter: new Timing(hertz: 45), expected: 45);
+            Check(window: new Timing(hertz: 90), presenter: null, expected: 45);
+            Check(expected: 45, presenter: null, window: null);
         } finally {
             _ = state.Apply(adapter: null, profile: null, source: "none", table: null);
         }
         Assert.Null(@object: pacing.DeviceBar);
-        Check(window: new Timing(90), presenter: null, expected: 90);
+        Check(window: new Timing(hertz: 90), presenter: null, expected: 90);
 
         void Check(Timing? window, Timing? presenter, int expected) {
-            var timing = new DisplayTimingSources(window: window, presenter: presenter).QueryDisplayTiming();
+            var timing = new DisplayTimingSources(presenter: presenter, window: window).QueryDisplayTiming();
             var decision = PresentPacingPolicy.Resolve(deviceHertz: (pacing.DeviceBar?.Hertz ?? 0d), requestedHertz: host.TargetHertz, timing: timing);
-            var hertz = (int)Math.Round(decision.TargetHertz);
-            Assert.Equal(expected: expected, actual: hertz);
+            var hertz = ((int)Math.Round(a: decision.TargetHertz));
+
+            Assert.Equal(actual: hertz, expected: expected);
 
             // Isolate the controller with no other GPU work. A busy frame also deducts work outside the view.
             var controller = new WorldDynamicResolution();
-            var budget = WorldDynamicResolution.BudgetOf(periodSeconds: (1d / hertz), outsideSeconds: 0d);
+            var budget = WorldDynamicResolution.BudgetOf(outsideSeconds: 0d, periodSeconds: (1d / hertz));
             var scale = controller.Advance(load: new SlowView(), displayHertz: hertz, ceiling: 1f, floor: 0.5f, pin: 0f, budgetSeconds: budget);
 
             Assert.Equal(expected: WorldDynamicResolutionSignal.Gpu, actual: controller.Signal);
             Assert.Equal(expected: 0.050, actual: controller.MeanLoad);
-            Assert.Equal(expected: ((1d - WorldDynamicResolution.Headroom) / expected / (1d + WorldDynamicResolution.Deadband)), actual: controller.Budget, precision: 9);
-            Assert.True(condition: scale < 1f);
+            Assert.Equal(expected: (((1d - WorldDynamicResolution.Headroom) / expected) / (1d + WorldDynamicResolution.Deadband)), actual: controller.Budget, precision: 9);
+            Assert.True(condition: (scale < 1f));
         }
     }
 
     private sealed class Timing(double hertz) : IDisplayTimingInfo {
         public ulong DisplayConfigurationVersion => 0;
+
         public DisplayTimingSnapshot QueryDisplayTiming() => new(Signal: new DisplaySignalTiming(hertz: hertz), VariableRefresh: default);
     }
-
     private sealed class SlowView : IWorldFrameLoadSource {
         public PresentTimingSample LastPresentTiming => PresentTimingSample.Unavailable;
+
         public void RequireGpuTiming(bool required) { }
         public void RequireCompletions(bool required) { }
         public ShaderPipelineCompletions TakeCompletions() => default;

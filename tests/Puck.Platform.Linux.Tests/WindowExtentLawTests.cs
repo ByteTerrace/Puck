@@ -10,11 +10,12 @@ public sealed class WindowExtentLawTests {
     public void OnlyTheActiveRandrModeSuppliesTheDesktopRate() {
         // Two xcb_randr_mode_info_t entries. A 222.75 MHz dot clock with blanking totals 2200 by 1125.
         Span<byte> modes = stackalloc byte[64];
+
         modes.Clear();
         modes[32] = 7;
-        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(modes[40..], 222750000);
-        System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(modes[48..], 2200);
-        System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(modes[56..], 1125);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(destination: modes[40..], value: 222750000);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(destination: modes[48..], value: 2200);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(destination: modes[56..], value: 1125);
 
         Assert.Equal(expected: 90d, actual: XcbNativeWindow.SignalOf(mode: 7, records: modes).Hertz);
         Assert.False(condition: XcbNativeWindow.SignalOf(mode: 8, records: modes).IsKnown);
@@ -23,7 +24,6 @@ public sealed class WindowExtentLawTests {
         modes[56..].Clear();
         Assert.False(condition: XcbNativeWindow.SignalOf(mode: 7, records: modes).IsKnown);
     }
-
     [Fact]
     public void Wayland_suspension_is_independent_of_activation_and_clears_with_the_next_state_list() {
         Assert.True(condition: WaylandNativeWindow.Suspended(states: [1, 4, 9]));
@@ -31,7 +31,6 @@ public sealed class WindowExtentLawTests {
         Assert.False(condition: WaylandNativeWindow.Suspended(states: [1]));
         Assert.False(condition: WaylandNativeWindow.Suspended(states: []));
     }
-
     [Fact]
     public void Under_Gamescope_a_window_takes_its_screen() =>
         Assert.Equal(expected: (1280U, 800U), actual: LinuxWindowExtent.Fit(fills: LinuxWindowExtent.InGamescope(environment: Environment(("XDG_CURRENT_DESKTOP", "gamescope"))), height: 900U, screenHeight: 800U, screenWidth: 1280U, width: 1280U));

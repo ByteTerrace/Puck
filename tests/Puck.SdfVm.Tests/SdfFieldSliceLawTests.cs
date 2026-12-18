@@ -22,7 +22,9 @@ public sealed class SdfFieldSliceLawTests {
     });
 
     private static readonly Vector3 SphereCentre = new(x: 0.2f, y: 0.5f, z: -0.1f);
+
     private const float SphereRadius = 0.6f;
+
     private static readonly Vector3 GaugeRadii = new(x: 0.9f, y: 0.3f, z: 0.5f);
 
     // An exact sphere.
@@ -30,7 +32,6 @@ public sealed class SdfFieldSliceLawTests {
     // The exponent-2 superellipsoid gauge, minR·(|p/r| - 1): a bound that underestimates away from the smallest radius.
     private static float Gauge(Vector3 point) => (MathF.Min(x: GaugeRadii.X, y: MathF.Min(x: GaugeRadii.Y, y: GaugeRadii.Z)) * ((point / GaugeRadii).Length() - 1f));
     private static float Far(Vector3 point) => 1.0e9f;
-
     // The bake kernel's answer to a batch: at each lattice's points, the field the selector names (every instance, or the
     // segments no instance owns), with the tetrahedral gradient a sixty-fourth of the lattice's cell out.
     private static byte[] Answer(SdfMeshBakeBatch batch, Func<Vector3, float> instances, Func<Vector3, float> world) {
@@ -46,7 +47,7 @@ public sealed class SdfFieldSliceLawTests {
                 offset += lattice.OutputBytes;
                 continue;
             }
-            for (var local = 0; local < lattice.Samples; local++) {
+            for (var local = 0; (local < lattice.Samples); local++) {
                 var position = lattice.SampleAt(local: local);
                 var gradient = (lattice.Gradients ? SdfMeshBakeTaps.Gradient(field: field, point: position, spacing: spacing) : Vector3.Zero);
 
@@ -119,19 +120,19 @@ public sealed class SdfFieldSliceLawTests {
         // An empty program: every lattice samples the unowned segments alone, here the sphere.
         _ = Drive(bake: bake, dresser: dresser, done: () => (completions > 0), instances: Far, slice: slice, world: Sphere);
 
-        Assert.Equal(expected: 1, actual: completions);
+        Assert.Equal(actual: completions, expected: 1);
         Assert.True(condition: slice.Done);
         Assert.False(condition: bake.Pending);
 
         var described = slice.Describe();
 
-        Assert.StartsWith(expectedStartString: "z=0.3 centre=(0.2,0.5) half=1 64x64 bands=0.1 d=[-0.19", actualString: described, comparisonType: StringComparison.Ordinal);
+        Assert.StartsWith(actualString: described, comparisonType: StringComparison.Ordinal, expectedStartString: "z=0.3 centre=(0.2,0.5) half=1 64x64 bands=0.1 d=[-0.19");
         // The stencil's float rounding reads a thousandth either side of one.
-        Assert.Matches(expectedRegexPattern: @"clipped=0% world=100% \|grad d\| min=(0\.999|1) mean=1 max=(1\.001|1) off=0% near-surface\(\|d\|<=0\.0938\) min=(0\.999|1) mean=1 max=(1\.001|1) off=0%$", actualString: described);
+        Assert.Matches(actualString: described, expectedRegexPattern: @"clipped=0% world=100% \|grad d\| min=(0\.999|1) mean=1 max=(1\.001|1) off=0% near-surface\(\|d\|<=0\.0938\) min=(0\.999|1) mean=1 max=(1\.001|1) off=0%$");
 
         var rgba = slice.Render();
 
-        Assert.Equal(expected: ((2 * 64) * 64 * 4), actual: rgba.Length);
+        Assert.Equal(expected: (((2 * 64) * 64) * 4), actual: rgba.Length);
         // The centre is inside (cool), a corner outside (warm); the gradient panel is white outside and dimmed inside.
         var inside = Pixel(column: 32, rgba: rgba, row: 32, width: 128);
         var outside = Pixel(column: 0, rgba: rgba, row: 0, width: 128);
@@ -142,7 +143,7 @@ public sealed class SdfFieldSliceLawTests {
         Assert.Equal(expected: new Vector3(value: 204f), actual: Pixel(column: (64 + 32), rgba: rgba, row: 32, width: 128));
         // The surface crosses the middle row the circle's radius right of the centre: black on the gradient panel, white on
         // the left.
-        var surface = (32 + (int)MathF.Round(x: ((MathF.Sqrt(x: ((SphereRadius * SphereRadius) - 0.16f)) / (2f / 64f)) - 0.5f)));
+        var surface = (32 + ((int)MathF.Round(x: ((MathF.Sqrt(x: ((SphereRadius * SphereRadius) - 0.16f)) / (2f / 64f)) - 0.5f))));
 
         Assert.Equal(expected: Vector3.Zero, actual: Pixel(column: (64 + surface), rgba: rgba, row: 32, width: 128));
         Assert.Equal(expected: new Vector3(value: 255f), actual: Pixel(column: surface, rgba: rgba, row: 32, width: 128));
@@ -166,13 +167,14 @@ public sealed class SdfFieldSliceLawTests {
         var lattice = first.Lattices[0];
 
         Assert.Equal((2 * slice.Chunks), first.Lattices.Length);
-        Assert.All(first.Lattices, request => Assert.True(request.Gradients));
+        Assert.All(first.Lattices, request => Assert.True(condition: request.Gradients));
         Assert.Equal(expected: -1, actual: lattice.Selector);
         Assert.Equal(expected: (0, 1), actual: lattice.Selection.RunAt(index: 0));
         Assert.True(condition: lattice.Gradients);
         // An abandoned dispatch hands its lattice back, and the next frame takes it again.
         bake.Abandon(batch: first);
         var again = TakeBatch(bake: bake);
+
         Assert.Equal(expected: lattice.Points, actual: again.Lattices[0].Points);
         bake.Complete(batch: again, samples: Answer(batch: again, instances: Gauge, world: Far));
         // The answer lands as the next frame applies it under the bake's gate, and the answer that completes the slice
@@ -180,15 +182,15 @@ public sealed class SdfFieldSliceLawTests {
         _ = dresser.Dress(frame: frame);
         Assert.True(condition: slice.Done);
         TestLiveness.Until(reason: bake.Describe, step: () => (completions > 0));
-        Assert.Equal(expected: 1, actual: completions);
+        Assert.Equal(actual: completions, expected: 1);
         // The box's group still bakes after the slice.
         Assert.True(condition: bake.Pending);
 
         var described = slice.Describe();
 
-        Assert.Contains(expectedSubstring: "y=0.1 centre=(0,0) half=1.2 512x512 bands=0.05", actualString: described, comparisonType: StringComparison.Ordinal);
-        Assert.DoesNotContain(expectedSubstring: "max=1 off=0%", actualString: described, comparisonType: StringComparison.Ordinal);
-        Assert.Matches(expectedRegexPattern: @"\|grad d\| min=0\.[0-5]\d* mean=0\.\d+ max=1(\.0\d*)? off=\d", actualString: described);
+        Assert.Contains(actualString: described, comparisonType: StringComparison.Ordinal, expectedSubstring: "y=0.1 centre=(0,0) half=1.2 512x512 bands=0.05");
+        Assert.DoesNotContain(actualString: described, comparisonType: StringComparison.Ordinal, expectedSubstring: "max=1 off=0%");
+        Assert.Matches(actualString: described, expectedRegexPattern: @"\|grad d\| min=0\.[0-5]\d* mean=0\.\d+ max=1(\.0\d*)? off=\d");
 
         var rgba = slice.Render();
         // Along X at the centre row the gauge's rate is minR/rX: a third, so the gradient panel is blue there.
@@ -212,11 +214,11 @@ public sealed class SdfFieldSliceLawTests {
 
         _ = dresser.Dress(frame: next);
         bake.Complete(batch: stale, samples: Answer(batch: stale, instances: Sphere, world: Far));
-        Assert.Equal(expected: 0, actual: completions);
+        Assert.Equal(actual: completions, expected: 0);
         Assert.False(condition: slice.Done);
 
-        _ = Drive(bake: bake, dresser: dresser, done: () => (completions > 0), frame: next, instances: Sphere, slice: slice, world: Far);
-        Assert.Equal(expected: 1, actual: completions);
+        _ = Drive(bake: bake, done: () => (completions > 0), dresser: dresser, frame: next, instances: Sphere, slice: slice, world: Far);
+        Assert.Equal(actual: completions, expected: 1);
         Assert.Contains(expectedSubstring: "off=0%", actualString: slice.Describe(), comparisonType: StringComparison.Ordinal);
     }
     // A field twice the distance overestimates it: its gradient reads two and draws red. A field that holds no surface
@@ -250,6 +252,7 @@ public sealed class SdfFieldSliceLawTests {
     [Fact]
     public void AClippedLatticeReadsOneNearTheSurfaceAndPaintsItsPlateauClipped() {
         const float Ceiling = 0.1288f;
+
         static float Clipped(Vector3 point) {
             var distance = Sphere(point: point);
 
@@ -267,15 +270,15 @@ public sealed class SdfFieldSliceLawTests {
 
         _ = dresser.Dress(frame: frame);
         Assert.True(condition: bake.Probe(slice: slice));
-        _ = Drive(bake: bake, dresser: dresser, done: () => (completions > 0), frame: frame, instances: Clipped, slice: slice, world: Far);
+        _ = Drive(bake: bake, done: () => (completions > 0), dresser: dresser, frame: frame, instances: Clipped, slice: slice, world: Far);
 
         var described = slice.Describe();
 
-        Assert.Matches(expectedRegexPattern: @"d=\[-0\.19\d*,0\.1\d*\] inside=\d+(\.\d)?% clipped=(8|9)\d(\.\d)?% from d=0\.1[23]\d* world=0% \|grad d\| min=0\.\d+ mean=(0\.9\d*|1) max=(1\.00\d|1) off=\d+(\.\d)?% near-surface\(\|d\|<=0\.0938\) min=(0\.999|1) mean=1 max=(1\.001|1) off=0%$", actualString: described);
+        Assert.Matches(actualString: described, expectedRegexPattern: @"d=\[-0\.19\d*,0\.1\d*\] inside=\d+(\.\d)?% clipped=(8|9)\d(\.\d)?% from d=0\.1[23]\d* world=0% \|grad d\| min=0\.\d+ mean=(0\.9\d*|1) max=(1\.00\d|1) off=\d+(\.\d)?% near-surface\(\|d\|<=0\.0938\) min=(0\.999|1) mean=1 max=(1\.001|1) off=0%$");
 
         var (clipped, ceiling) = slice.Clipping();
 
-        Assert.InRange(actual: ceiling, low: Ceiling, high: (Ceiling + 0.01f));
+        Assert.InRange(actual: ceiling, high: (Ceiling + 0.01f), low: Ceiling);
         Assert.True(condition: clipped[0]);
 
         var rgba = slice.Render();
@@ -301,15 +304,15 @@ public sealed class SdfFieldSliceLawTests {
         Assert.Equal(expected: new Vector3(value: 128f), actual: Pixel(column: 3, rgba: slice.Render(), row: 5, width: 32));
         Assert.Equal(expected: new Vector3(x: 0f, y: 0f, z: 0f), actual: slice.PlanePoint(u: 0f, v: 0f));
     }
-    [Theory]
     [InlineData(3, 0f, 1f, 64, 0.1f, "axis")]
     [InlineData(2, float.NaN, 1f, 64, 0.1f, "offset")]
     [InlineData(2, 0f, 0f, 64, 0.1f, "half")]
     [InlineData(2, 0f, 1f, 64, 0f, "bands")]
     [InlineData(2, 0f, 1f, 8, 0.1f, "resolution")]
     [InlineData(2, 0f, 1f, 1024, 0.1f, "resolution")]
+    [Theory]
     public void ASliceOutsideItsRangesIsRefused(uint axis, float offset, float half, int resolution, float bands, string parameter) {
-        var refusal = Assert.ThrowsAny<ArgumentOutOfRangeException>(testCode: () => new SdfFieldSlice(axis: (SdfAxis)axis, bands: bands, centre: Vector2.Zero, half: half, offset: offset, resolution: resolution));
+        var refusal = Assert.ThrowsAny<ArgumentOutOfRangeException>(testCode: () => new SdfFieldSlice(axis: ((SdfAxis)axis), bands: bands, centre: Vector2.Zero, half: half, offset: offset, resolution: resolution));
 
         Assert.Equal(expected: parameter, actual: refusal.ParamName);
     }

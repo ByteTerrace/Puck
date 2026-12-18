@@ -15,6 +15,7 @@ public sealed class WorldReadinessAnnouncerLawTests {
     private sealed class FlagBakes : IWorldBakeReadiness {
         public long Frames { get; set; }
         public bool IsSettled { get; set; }
+
         public bool IsSettledSince(long mark) => (IsSettled && ((Frames - mark) >= SettleFrames));
         public string? PendingReasonSince(long mark) => (IsSettledSince(mark: mark) ? null : "still baking: world");
         public bool IsResidentSince(long mark) => IsSettledSince(mark: mark);
@@ -40,7 +41,7 @@ public sealed class WorldReadinessAnnouncerLawTests {
 
         // The boot: the engine comes ready while the bakes still run, then the bakes settle and stay settled.
         Frames(count: 6);
-        Assert.Empty(Lines());
+        Assert.Empty(collection: Lines());
         engine = true;
         Frames(count: 6);
         Assert.Equal(expected: ["[engine: ready at tick 7]"], actual: Lines());
@@ -58,7 +59,7 @@ public sealed class WorldReadinessAnnouncerLawTests {
             Frames(count: 20);
         }
         Assert.Equal(expected: 5, actual: Lines().Length);
-        Assert.All(collection: Lines()[1..], action: static line => Assert.StartsWith(expectedStartString: WorldReadinessLines.BakesSettledPrefix, actualString: line));
+        Assert.All(collection: Lines()[1..], action: static line => Assert.StartsWith(actualString: line, expectedStartString: WorldReadinessLines.BakesSettledPrefix));
         Assert.DoesNotContain(expectedSubstring: WorldReadinessLines.ReleasedBy, actualString: error.ToString());
     }
 }

@@ -10,11 +10,11 @@ public sealed class LongStepsLawTests {
         public ConcurrentQueue<string> Lines { get; } = new();
 
         public void WriteLine(string source, string? value) {
-            if (value?.StartsWith(value: "[law.long-steps]", comparisonType: StringComparison.Ordinal) == true) { Lines.Enqueue(item: value); }
+            if (value?.StartsWith(comparisonType: StringComparison.Ordinal, value: "[law.long-steps]") == true) { Lines.Enqueue(item: value); }
         }
     }
 
-    private static long Ticks(double milliseconds) => ((long)(milliseconds * Stopwatch.Frequency / 1000d));
+    private static long Ticks(double milliseconds) => ((long)((milliseconds * Stopwatch.Frequency) / 1000d));
     private static void Run(long start, double milliseconds, string tag) {
         ReadOnlySpan<long> marks = [start, (start + Ticks(milliseconds: (milliseconds / 2d))), (start + Ticks(milliseconds: milliseconds))];
 
@@ -37,7 +37,7 @@ public sealed class LongStepsLawTests {
             Run(milliseconds: 80d, start: (start + Ticks(milliseconds: 6_000d)), tag: tag);
             // The first 20 ms run, then the 60 and the 80; the 55 and the 99 runs alike are counted.
             Assert.Equal(expected: 3, actual: messages.Lines.Count);
-            Assert.All(collection: messages.Lines, action: static line => Assert.Contains(expectedSubstring: " first=", actualString: line));
+            Assert.All(collection: messages.Lines, action: static line => Assert.Contains(actualString: line, expectedSubstring: " first="));
             // A minute on, the next counted run writes the minute's count first.
             Run(milliseconds: 20d, start: (start + Ticks(milliseconds: 61_000d)), tag: tag);
         }

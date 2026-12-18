@@ -23,11 +23,11 @@ public sealed partial class Win32PassthroughWindowTests {
         Assert.False(condition: window.IsVisible);
         window.Show();
         Assert.True(condition: window.IsVisible);
-        _ = ShowWindow(window: handle, command: 7); // SW_SHOWMINNOACTIVE
+        _ = ShowWindow(command: 7, window: handle); // SW_SHOWMINNOACTIVE
         Assert.False(condition: window.IsVisible);
-        _ = ShowWindow(window: handle, command: 9); // SW_RESTORE
+        _ = ShowWindow(command: 9, window: handle); // SW_RESTORE
         Assert.True(condition: window.IsVisible);
-        _ = ShowWindow(window: handle, command: 0); // SW_HIDE
+        _ = ShowWindow(command: 0, window: handle); // SW_HIDE
         Assert.False(condition: window.IsVisible);
     }
 
