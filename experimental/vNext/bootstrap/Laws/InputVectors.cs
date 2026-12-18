@@ -77,6 +77,11 @@ public static partial class VectorFiles {
 
     static partial void RegisterInput() {
         Reader("input", ReadInput);
+        Reader("chain", (b, e) => {
+            var plan = Plans.Named(e["in.plan"]).Hash;
+            var world = Digest.Parse(e["in.world"], "LAW", "world");
+            return [V("chain", Chain.Next(Chain.Genesis(world, plan), world, 0, 1, plan, b))];
+        });
         Reader("lease", b => {
             var l = Lease.DecodeBody(b);
             Assert.Bytes(b, l.Body(), "lease body re-encoded");
@@ -109,6 +114,13 @@ public static partial class VectorFiles {
 
     static IEnumerable<Vector> InputVectors() {
         var right = Trace.Input(1);
+        (string, string)[] first = [("in.world", Slice.World.ToString()), ("in.plan", "slice")];
+        yield return new Vector("chain", "first", right.Encode(), "first input after genesis at epoch 0", "accept") {
+            Inputs = first, Values = [V("chain", Chain.Next(Chain.Genesis(Slice.World, Plans.Slice.Hash), Slice.World, 0, 1, Plans.Slice.Hash, right.Encode()))]
+        };
+        yield return new Vector("chain", "refuse-gap", (right with { Tick = 2 }).Encode(), "tick 2 immediately after genesis", "refuse INP11") {
+            Inputs = first, Defect = "missing tick 1"
+        };
         yield return In("slice-empty", TickInput.Empty(1), "slice", "tick 1 with nothing: no seat command (the stick is centred), no deliveries");
         yield return In("slice-right", right, "slice", "tick 1 of the trace: seat 0 (pad) full right, x = 32767, y = 0, no buttons");
         var buttons = right with { Tick = 2, Commands = new[] { new Command(0, [0x01, 0x80, 0x00, 0x40, 0x01, 0x00]) } };

@@ -48,6 +48,9 @@ chain_0 = SHA-256(tag("puck.chain.genesis.v1") ‖ world[32] ‖ genesis plan[32
 chain_t = SHA-256(tag("puck.chain.v1") ‖ chain_{t-1} ‖ world[32] ‖ u32 epoch ‖ u64 t ‖ plan_t[32] ‖ u32 n ‖ TickInput_t[n])
 ```
 
+Use the expected successor of the previous tick as `t`. Before hashing, check that the canonical input starts
+with this same nonzero tick (`INP11`, vectors `chain/first` and `chain/refuse-gap`).
+
 `plan_t` is the plan that computed tick `t`: the switch's plan when its migration succeeded, the running plan when the
 migration refused (§6). `epoch` is the lease epoch under which the authority sealed `t`. Authority metadata (epoch,
 holder, replica set) is in the chain and the lease, never in the state hash (`spec/layout.md` §9), so a replay on one

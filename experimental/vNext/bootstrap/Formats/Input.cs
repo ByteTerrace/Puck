@@ -200,8 +200,14 @@ public static class Chain {
     public static Digest Genesis(Digest world, Digest plan) =>
         Hash.Tagged("puck.chain.genesis.v1", new ByteWriter().D(world).D(plan).ToArray());
 
-    public static Digest Next(Digest previous, Digest world, uint epoch, ulong tick, Digest plan, ReadOnlySpan<byte> input) =>
-        Hash.Tagged("puck.chain.v1", new ByteWriter().D(previous).D(world).U32(epoch).U64(tick).D(plan).U32(input.Length).Bytes(input).ToArray());
+    /// <summary>Extend a verified chain with canonical TickInput bytes. Pass the expected successor tick.</summary>
+    public static Digest Next(Digest previous, Digest world, uint epoch, ulong tick, Digest plan, ReadOnlySpan<byte> input) {
+        var reader = new ByteReader(input, "INP01", "TickInput");
+        var actual = reader.U64("tick");
+        Require.That(tick != 0 && actual == tick, "INP11",
+            $"the stream's tick {actual} does not follow {(tick == 0 ? ulong.MaxValue : tick - 1)}; ticks are consecutive from 1");
+        return Hash.Tagged("puck.chain.v1", new ByteWriter().D(previous).D(world).U32(epoch).U64(tick).D(plan).U32(input.Length).Bytes(input).ToArray());
+    }
 }
 
 /// <summary>The lease's signing input and record (spec/input.md §4). The signature is Ed25519, P3's.</summary>
