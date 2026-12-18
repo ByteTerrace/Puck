@@ -37,6 +37,7 @@ public sealed class KernelLawTests {
         }
 
         public List<string> Log { get; } = [];
+
         public GamepadManager Manager { get; }
 
         public void Dispose() {
@@ -86,7 +87,7 @@ public sealed class KernelLawTests {
 
         var state = machine.State(name: "PlayStation5");
 
-        Assert.Equal(expected: (GamepadButtons.ButtonSouth | GamepadButtons.ButtonWest | GamepadButtons.DpadUp), actual: state.Buttons);
+        Assert.Equal(expected: GamepadButtons.ButtonSouth | GamepadButtons.ButtonWest | GamepadButtons.DpadUp, actual: state.Buttons);
         Assert.Equal(expected: (Vector2.UnitX, 1f, 0f), actual: (state.LeftStick, state.RightTrigger, state.LeftTrigger));
 
         Assert.True(condition: machine.Manager.TryGetOutput(deviceId: id, output: out var output));
@@ -139,7 +140,7 @@ public sealed class KernelLawTests {
 
         await machine.UntilAsync(
             condition: () => {
-                deck.Send(report: DeckReports.State(buttons: (0x80UL | (0x200UL << 32)), gyro: (0, 0, 16384), packet: ++packet).AsSpan(start: 1));
+                deck.Send(report: DeckReports.State(buttons: 0x80UL | (0x200UL << 32), gyro: (0, 0, 16384), packet: ++packet).AsSpan(start: 1));
 
                 return (machine.State(name: "SteamDeck").Buttons == (GamepadButtons.ButtonSouth | GamepadButtons.LeftUpperGrip));
             },
@@ -204,6 +205,7 @@ public sealed class KernelLawTests {
             what: "motion"
         );
         var gated = machine.State(name: "SteamDeck");
+
         Assert.Equal(expected: (GamepadButtons.None, Vector3.Zero, Vector3.Zero), actual: (gated.Buttons, gated.Accelerometer, gated.Gyro));
         Assert.True(condition: machine.Manager.TryGetOutput(deviceId: machine.Find(name: "SteamDeck")!.Value, output: out var output));
         Assert.True(condition: output.PlayTrackpadHaptic(effect: TrackpadHapticEffect.Pulse(offMicroseconds: 1, onMicroseconds: 1, repeat: 1, side: TrackpadSide.Both)));
@@ -238,12 +240,18 @@ public sealed class KernelLawTests {
         using var pad = new UinputPad(name: "Puck law pad", product: 0x0001, vendor: 0x1234);
 
         await Laws.UntilAsync(condition: system.TakeChange, what: "the new node");
+        // The kernel creates the node for root alone; udev grants this seat's user a moment later (its uaccess ACL),
+        // a permission change the watch reports as it does an arrival. A scan before the grant reads no access.
+        await Laws.UntilAsync(
+            condition: () => (system.Scan().Events.SingleOrDefault(predicate: static node => (node.Name == "Puck law pad"))?.Access == (NodeAccess.Read | NodeAccess.Write)),
+            what: "udev's grant of the new node"
+        );
 
         var node = system.Scan().Events.Single(predicate: static node => (node.Name == "Puck law pad"));
 
         Assert.True(condition: (node.IsGamepad && node.OffersRumble));
         Assert.Equal(expected: (((ushort)0x1234), ((ushort)0x0001)), actual: (node.VendorId, node.ProductId));
-        Assert.Equal(expected: (NodeAccess.Read | NodeAccess.Write), actual: node.Access);
+        Assert.Equal(expected: NodeAccess.Read | NodeAccess.Write, actual: node.Access);
     }
 
     // The kernel hands an unnumbered report to the driver with its zero id in front or without it, by path.

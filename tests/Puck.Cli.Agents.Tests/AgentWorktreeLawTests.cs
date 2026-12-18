@@ -26,13 +26,13 @@ public sealed class AgentWorktreeLawTests {
         var skills = Path.Combine(paths: [checkout.Root, ".claude", "worktrees", "lane", ".agents", "skills"]);
 
         try {
-            Assert.Null(refusal);
+            Assert.Null(@object: refusal);
             Assert.Equal(Path.Combine(path1: checkout.Root, path2: ".claude", path3: "worktrees", path4: "lane"), path);
             Assert.Equal("lane", CliGit.Run(arguments: ["rev-parse", "--abbrev-ref", "HEAD"], repository: path!).Stdout.Trim());
             Assert.Equal(base1, CliGit.Run(arguments: ["rev-parse", "HEAD"], repository: path!).Stdout.Trim());
             Assert.Equal("base", File.ReadAllText(path: Path.Combine(path1: path!, path2: "file")));
             Assert.Equal(".githooks", CliGit.Run(arguments: ["config", "core.hooksPath"], repository: path!).Stdout.Trim());
-            Assert.NotNull(new DirectoryInfo(path: skills).LinkTarget);
+            Assert.NotNull(@object: new DirectoryInfo(path: skills).LinkTarget);
         } finally {
             // The scratch checkout's teardown never deletes through a link, so the link setup made goes first.
             if (new DirectoryInfo(path: skills).LinkTarget is not null) { Directory.Delete(path: skills); }
@@ -41,28 +41,30 @@ public sealed class AgentWorktreeLawTests {
     [Fact]
     public async Task A_refused_name_an_existing_directory_or_a_failed_git_call_creates_nothing() {
         using var checkout = new GitScratchCheckout();
+
         _ = Checkout(checkout: checkout);
         var worktrees = Path.Combine(path1: checkout.Root, path2: ".claude", path3: "worktrees");
 
         var (invalid, why) = await AgentWorktree.CreateAsync(baseRef: null, cancellationToken: Token, checkout: checkout.Root, name: "../escape");
-        Assert.Null(invalid);
-        Assert.Contains("Invalid worktree name", why);
+        Assert.Null(@object: invalid);
+        Assert.Contains(actualString: why, expectedSubstring: "Invalid worktree name");
         var (missing, failed) = await AgentWorktree.CreateAsync(baseRef: "no-such-ref", cancellationToken: Token, checkout: checkout.Root, name: "lane");
-        Assert.Null(missing);
-        Assert.StartsWith("git worktree add exited ", failed);
-        Assert.False(Directory.Exists(path: Path.Combine(path1: worktrees, path2: "lane")));
+        Assert.Null(@object: missing);
+        Assert.StartsWith(actualString: failed, expectedStartString: "git worktree add exited ");
+        Assert.False(condition: Directory.Exists(path: Path.Combine(path1: worktrees, path2: "lane")));
         Assert.DoesNotContain("lane", checkout.Git("branch", "--list", "lane"));
 
         _ = Directory.CreateDirectory(path: Path.Combine(path1: worktrees, path2: "taken"));
         var (taken, exists) = await AgentWorktree.CreateAsync(baseRef: null, cancellationToken: Token, checkout: checkout.Root, name: "taken");
-        Assert.Null(taken);
-        Assert.Contains("already exists", exists);
-        Assert.Empty(Directory.EnumerateFileSystemEntries(path: Path.Combine(path1: worktrees, path2: "taken")));
+        Assert.Null(@object: taken);
+        Assert.Contains(actualString: exists, expectedSubstring: "already exists");
+        Assert.Empty(collection: Directory.EnumerateFileSystemEntries(path: Path.Combine(path1: worktrees, path2: "taken")));
         Assert.DoesNotContain("taken", checkout.Git("branch", "--list", "taken"));
 
         using var outside = new Puck.Testing.TemporaryDirectory(prefix: "puck-no-repo-");
+
         var (none, nowhere) = await AgentWorktree.CreateAsync(baseRef: null, cancellationToken: Token, checkout: outside.RootPath, name: "lane");
-        Assert.Null(none);
-        Assert.Contains("is in no git repository", nowhere);
+        Assert.Null(@object: none);
+        Assert.Contains(actualString: nowhere, expectedSubstring: "is in no git repository");
     }
 }

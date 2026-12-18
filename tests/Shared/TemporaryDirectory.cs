@@ -113,6 +113,17 @@ internal sealed class TemporaryDirectory(string prefix = "puck-test-", TimeSpan?
 
         return files;
     }
+    // The first link under the root, found without following one, or null when there is none or the tree cannot be read.
+    private static string? LinkUnder(string root) {
+        try {
+            return new DirectoryInfo(path: root).EnumerateFileSystemInfos(
+                enumerationOptions: new EnumerationOptions { AttributesToSkip = 0, IgnoreInaccessible = true, RecurseSubdirectories = true },
+                searchPattern: "*"
+            ).FirstOrDefault(predicate: static entry => (entry.LinkTarget is not null))?.FullName;
+        } catch (Exception error) when ((error is IOException or UnauthorizedAccessException)) {
+            return null;
+        }
+    }
     private string Describe(Exception? lastFailure, List<string> strays) {
         var remaining = (Directory.Exists(path: RootPath)
             ? Directory.EnumerateFileSystemEntries(
@@ -231,6 +242,11 @@ internal sealed class TemporaryDirectory(string prefix = "puck-test-", TimeSpan?
                         var deleted = TryDelete(failure: out lastFailure, path: RootPath);
 
                         if (!deleted) {
+                            // A link the law made never goes, however long the teardown waits: a confined removal
+                            // never deletes through one. Name it now rather than when the bound runs out.
+                            if (LinkUnder(root: RootPath) is { } link) {
+                                throw new IOException(message: $"'{Path.GetRelativePath(path: link, relativeTo: RootPath)}' under {RootPath} is a link; a teardown never deletes through one, so a law removes the links it makes before it ends.");
+                            }
                             Volatile.Write(location: ref m_teardownStep, value: Describe(lastFailure: lastFailure, strays: strays));
                         }
 

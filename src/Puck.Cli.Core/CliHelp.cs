@@ -18,7 +18,65 @@ public static class CliHelp {
     private static readonly ConditionalWeakTable<Command, Func<string>> Details = [];
     [SideTable(reason: "attaches leading example invocations to each command")]
     private static readonly ConditionalWeakTable<Command, string[]> ExampleTable = [];
+    [SideTable(reason: "attaches the words for a default an option reads from the machine it runs on")]
+    private static readonly ConditionalWeakTable<Option, string> DescribedDefaults = [];
 
+    /// <summary>Names in words the default of <paramref name="option"/>, whose value the machine decides (such as a share
+    /// of its logical processors). The words end the option's description, and help prints them in place of this
+    /// machine's value, so the generated command contract, the tools' help and the engine's help read the same on every
+    /// machine.</summary>
+    /// <typeparam name="T">The option's type.</typeparam>
+    /// <param name="option">The option.</param>
+    /// <param name="description">The default in words, such as <c>a quarter of the logical processors</c>.</param>
+    /// <returns><paramref name="option"/>.</returns>
+    public static T DescribedDefault<T>(this T option, string description) where T : Option {
+        DescribedDefaults.AddOrUpdate(key: option, value: description);
+        option.Description = $"{option.Description} Default: {description}.";
+
+        return option;
+    }
+
+    // Help appends an option's default value to its row as "[default: value]", wrapped with the description. For an
+    // option whose default the machine decides, the description already says it in words, so the value goes: from
+    // "[default:" through its "]", on whichever of the row's lines it falls, and any line that leaves empty.
+    private static string[] WithoutMachineDefaults(Command command, string[] lines) {
+        var described = command.Options.Where(predicate: static option => (DescribedDefaultOf(option: option) is not null)).ToArray();
+
+        if (described.Length == 0) { return lines; }
+        var kept = new List<string>(capacity: lines.Length);
+        var inRow = false;
+        var stripping = false;
+
+        foreach (var original in lines) {
+            var line = original;
+            var trimmed = line.TrimStart();
+
+            // A row starts at its option's first column; its description continues on deeper-indented lines.
+            if ((trimmed.Length == 0) || !line.StartsWith(value: ' ') || trimmed.StartsWith(value: '-')) {
+                inRow = described.Any(predicate: option => option.Aliases.Prepend(element: option.Name).Any(predicate: name =>
+                    (trimmed.StartsWith(comparisonType: StringComparison.Ordinal, value: name) && ((trimmed.Length == name.Length) || (trimmed[name.Length] is ' ' or ',')))));
+            }
+            if (inRow || stripping) {
+                var at = (stripping ? (line.Length - trimmed.Length) : line.IndexOf(comparisonType: StringComparison.Ordinal, value: "[default:"));
+
+                if (at >= 0) {
+                    var close = line.IndexOf(startIndex: at, value: ']');
+
+                    stripping = (close < 0);
+                    line = (line[..at] + (stripping ? "" : line[(close + 1)..])).TrimEnd();
+                    if (line.Trim().Length == 0) { continue; }
+                }
+            }
+            kept.Add(item: line);
+        }
+        return [.. kept];
+    }
+
+    /// <summary>Gets the words <see cref="DescribedDefault"/> gave <paramref name="option"/>'s default, or
+    /// <see langword="null"/>.</summary>
+    /// <param name="option">The option to read.</param>
+    /// <returns>The described default, or <see langword="null"/> when its default is a fixed value or it has none.</returns>
+    public static string? DescribedDefaultOf(Option option) => (DescribedDefaults.TryGetValue(key: option, value: out var described) ? described : null);
     /// <summary>Attaches working example invocations printed at the top of <paramref name="command"/>'s own help,
     /// before <c>Usage:</c>.</summary>
     /// <param name="command">The command the examples belong to.</param>
@@ -101,7 +159,7 @@ public static class CliHelp {
             }
 
             var prefix = ("  " + RootCommand.ExecutableName);
-            var lines = buffer.ToString().ReplaceLineEndings(replacementText: "\n").TrimEnd(trimChar: '\n').Split('\n');
+            var lines = WithoutMachineDefaults(command: parseResult.CommandResult.Command, lines: buffer.ToString().ReplaceLineEndings(replacementText: "\n").TrimEnd(trimChar: '\n').Split('\n'));
             var inUsage = false;
 
             if (ExamplesOf(command: parseResult.CommandResult.Command) is { Count: > 0 } examples) {

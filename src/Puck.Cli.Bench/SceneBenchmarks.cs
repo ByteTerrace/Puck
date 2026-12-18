@@ -33,7 +33,7 @@ public static class SceneBenchmarks {
         var cacheOption = new Option<string?>(name: "--cache-dir") { Description = "The device-cache root the World booted with (its --cache-dir); absent reads the per-user store." };
         var buildOption = new Option<string?>(name: "--build") { Description = "The directory of the World build whose bake stored the meshes; absent uses this tool's own build." };
         var identityOption = new Option<string?>(name: "--identity") { Description = "The bake identity the meshes are stored under (32 hex digits), in place of --build." };
-        var backendOption = new Option<string>(name: "--backend") { DefaultValueFactory = static _ => "directx", Description = "The backend the World baked on: directx or vulkan." };
+        var backendOption = new Option<string>(name: "--backend") { DefaultValueFactory = static _ => "auto", Description = "The backend the World baked on: auto (the one this machine runs, Direct3D 12 on Windows and Vulkan elsewhere), directx or vulkan." };
         var waitOption = HeavyLease.WaitOption();
         var command = new Command(
             description: "Time the irradiance volume's CPU trace scene over a world's stored static meshes: a full build, a probe-ray trace and the update for a change of one draw.",
@@ -193,7 +193,7 @@ public static class SceneBenchmarks {
         var allocated = GC.GetTotalAllocatedBytes(precise: true);
         var words = scene.ExportGpu(placements: placements);
 
-        allocated = (GC.GetTotalAllocatedBytes(precise: true) - allocated - ((long)words.Length * sizeof(uint)));
+        allocated = ((GC.GetTotalAllocatedBytes(precise: true) - allocated) - (((long)words.Length) * sizeof(uint)));
         output.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture, handler: $"  export: words={words.Length} prefix-words={scene.PrefixWords} allocated-bytes-beyond-words={allocated} tree-hash={TreeHash(words: words):x16}"));
     }
     // The exported tree as the trace walks it from word zero's root, nearer child first, independent of where the export
@@ -203,18 +203,18 @@ public static class SceneBenchmarks {
     private static ulong TreeHash(uint[] words) {
         var hash = Puck.Maths.ProbeHash.Create();
 
-        if (words[0] != 0u) { Node(word: (int)words[0], top: true); }
+        if (words[0] != 0u) { Node(word: ((int)words[0]), top: true); }
         return hash.Value;
 
         // A top-level node holds float bounds; a geometry node its packed steps (SdfMeshProbeTrace.PackedNodeWords).
         void Node(int word, bool top) {
             var stride = (top ? SdfMeshProbeTrace.NodeWords : SdfMeshProbeTrace.PackedNodeWords);
-            var link = words[(word + stride - 1)];
-            var count = (int)(link & ((1u << SdfMeshProbeTrace.NodeCountBits) - 1u));
-            var first = (int)(link >> SdfMeshProbeTrace.NodeCountBits);
+            var link = words[((word + stride) - 1)];
+            var count = ((int)(link & ((1u << SdfMeshProbeTrace.NodeCountBits) - 1u)));
+            var first = ((int)(link >> SdfMeshProbeTrace.NodeCountBits));
 
-            hash.Add(values: System.Runtime.InteropServices.MemoryMarshal.AsBytes(span: words.AsSpan(start: word, length: (stride - 1))));
-            hash.Add(value: (uint)count);
+            hash.Add(values: System.Runtime.InteropServices.MemoryMarshal.AsBytes(span: words.AsSpan(length: (stride - 1), start: word)));
+            hash.Add(value: ((uint)count));
             if (count == 0) {
                 Node(top: top, word: first);
                 Node(top: top, word: (first + stride));
@@ -228,9 +228,9 @@ public static class SceneBenchmarks {
 
                 var entry = (first + (leaf * SdfMeshProbeTrace.EntryWords));
 
-                hash.Add(values: System.Runtime.InteropServices.MemoryMarshal.AsBytes(span: words.AsSpan(start: (int)words[entry], length: SdfMeshProbeTrace.InstanceWords)));
-                hash.Add(values: System.Runtime.InteropServices.MemoryMarshal.AsBytes(span: words.AsSpan(start: (int)words[(entry + 2)], length: SdfMeshProbeTrace.FrameWords)));
-                Node(top: false, word: (int)words[(entry + 1)]);
+                hash.Add(values: System.Runtime.InteropServices.MemoryMarshal.AsBytes(span: words.AsSpan(start: ((int)words[entry]), length: SdfMeshProbeTrace.InstanceWords)));
+                hash.Add(values: System.Runtime.InteropServices.MemoryMarshal.AsBytes(span: words.AsSpan(start: ((int)words[(entry + 2)]), length: SdfMeshProbeTrace.FrameWords)));
+                Node(top: false, word: ((int)words[(entry + 1)]));
             }
         }
     }
@@ -239,9 +239,9 @@ public static class SceneBenchmarks {
     // distance and the lit hits, which two scenes of the same geometry answer alike.
     private static void Trace(SdfMeshIrradianceScene scene, Vector3 center, string label, TextWriter output) {
         // Read here rather than in a static field, so creating the command for help initializes nothing from Puck.SdfVm.
-        var window = SdfMeshIrradiance.LevelsOf(SdfIndirectTier.High)[0];
+        var window = SdfMeshIrradiance.LevelsOf(tier: SdfIndirectTier.High)[0];
         var dims = window.Dims;
-        var cell = center / window.Spacing;
+        var cell = (center / window.Spacing);
         var low = new Vector3(x: (MathF.Floor(x: cell.X) - (dims.X / 2)), y: (MathF.Floor(x: cell.Y) - (dims.Y / 2)), z: (MathF.Floor(x: cell.Z) - (dims.Z / 2)));
         var probes = new List<Vector3>();
         var sun = Vector3.Normalize(value: new Vector3(x: 0.4f, y: 0.8f, z: 0.3f));

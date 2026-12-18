@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
 using Puck.Abstractions;
@@ -52,8 +51,8 @@ public sealed class WorktreeStatusLawTests {
             File.WriteAllText(path: Path.Combine(path1: Paths["lane-a"], path2: "tracked.txt"), contents: "changed\n");
             Commit(worktree: Paths["lane-c"], name: "c.txt", message: "lane-c: work");
             Commit(worktree: Paths["lane-d"], name: "d.txt", message: "lane-d: work");
-            using var self = Process.GetCurrentProcess();
-            var ticks = self.StartTime.ToUniversalTime().Ticks;
+            // The start identity lease files record and LeaseFiles compares, which on Linux Process.StartTime is not.
+            var ticks = Puck.Hosting.ProcessInspection.StartTicks(processId: Environment.ProcessId);
 
             // The holder and the live waiter are named for no lane; only the checkouts recorded beside them say whose
             // they are. The guard is what makes the holder live.
@@ -110,7 +109,7 @@ public sealed class WorktreeStatusLawTests {
         Assert.Equal(expected: ("queued", "7", 0), actual: (b.State, b.Ticket, b.Ahead));
         Assert.False(condition: rows["lane-b"].Stall);
         // Two hours without a write, holding and awaiting no lease: stalled, whatever their history.
-        Assert.All(collection: (string[])["lane-c", "lane-d", "lane-e"], action: name => Assert.Equal(expected: ("active", true), actual: (rows[name].State, rows[name].Stall)));
+        Assert.All(collection: ((string[])["lane-c", "lane-d", "lane-e"]), action: name => Assert.Equal(expected: ("active", true), actual: (rows[name].State, rows[name].Stall)));
         Assert.Equal(expected: (1, 0), actual: (rows["lane-c"].Ahead, rows["lane-e"].Ahead));
         Assert.Contains(expectedSubstring: "STALL", actualString: WorktreeStatus.Line(row: rows["lane-e"], now: DateTimeOffset.UtcNow.AddHours(hours: 2)));
         // The same layout read now has written within the interval, so nothing stalls.
@@ -153,7 +152,7 @@ public sealed class WorktreeStatusLawTests {
         var (tag, what, why) = await WorktreeBase.ResolveAsync(cancellationToken: TestContext.Current.CancellationToken, given: "only-a-tag", repository: layout.Checkout.Root, warnings: []);
 
         Assert.Null(@object: tag);
-        Assert.Equal(expected: ("only-a-tag", "names no local or remote-tracking branch."), actual: (what, why));
+        Assert.Equal(actual: (what, why), expected: ("only-a-tag", "names no local or remote-tracking branch."));
         _ = layout.Checkout.Git("update-ref", "refs/remotes/origin/lane-c", "lane-c");
         var remote = await BaseAsync(name: "origin/lane-c", repository: layout.Checkout.Root);
 
@@ -167,7 +166,7 @@ public sealed class WorktreeStatusLawTests {
     // checkout called Puck); the watch compared rows by name, so two of them threw instead of printing what changed.
     [Fact]
     public void WorktreesSharingADirectoryNameAreToldApartByTheirPaths() {
-        static WorktreeStatus.Row Row(string path, bool stall) => new(Ahead: 0, Branch: "lane", CommitAt: null, Error: null, Files: 0, Leases: [], Main: false, Name: "Puck", Path: path, Stall: stall, Staged: 0, State: "active", Subject: string.Empty, Unstaged: 0, WriteAt: null);
+        static WorktreeStatus.Row Row(string path, bool stall) => new(Ahead: 0, Branch: "lane", CommitAt: null, Error: null, Files: 0, Leases: [], Main: false, Name: "Puck", Path: path, Staged: 0, Stall: stall, State: "active", Subject: string.Empty, Unstaged: 0, WriteAt: null);
         WorktreeStatus.Row[] before = [Row(path: "C:/lanes/a/Puck", stall: false), Row(path: "C:/lanes/b/Puck", stall: false)];
         WorktreeStatus.Row[] after = [Row(path: "C:/lanes/a/Puck", stall: false), Row(path: "C:/lanes/b/Puck", stall: true), Row(path: "C:/lanes/c/Puck", stall: false)];
 

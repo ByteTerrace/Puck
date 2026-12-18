@@ -8,10 +8,10 @@ namespace Puck.Cli.Agents.Tests;
 // Only this collection may change the process's executable search path.
 [CollectionDefinition(name: nameof(AgentPathCollection), DisableParallelization = true)]
 public sealed class AgentPathCollection;
-
 [Collection(nameof(AgentPathCollection))]
 public sealed class AgentSupervisorLawTests {
     private static CancellationToken Token => TestContext.Current.CancellationToken;
+
     private static readonly TimeSpan HangGuard = TimeSpan.FromSeconds(seconds: 15);
 
     // A CLI can stall before it reads a single byte. A prompt larger than the pipe must not prevent
@@ -27,18 +27,21 @@ public sealed class AgentSupervisorLawTests {
         var reportsEnd = (reason == AgentEndReason.Exited);
         var limit = TimeSpan.FromMinutes(minutes: 3);
         var fixture = CreateFixture(directory: scratch.Worktree);
-        var run = scratch.Run(created: clock.GetUtcNow(), id: "lane") with { Extra = [reportsEnd ? "finish" : "stall"] };
-        Assert.True(store.TryCreate(run: run));
-        Assert.True(store.TryClaimTurn(id: run.Id, turn: new AgentTurnRecord(Turn: 1, CreatedUtc: clock.GetUtcNow(), TimeoutMinutes: (reportsEnd ? null : (int)limit.TotalMinutes))));
-        Assert.True(store.TryWritePrompt(id: run.Id, prompt: new string(c: 'x', count: 2_000_000), turn: 1));
+        var run = scratch.Run(created: clock.GetUtcNow(), id: "lane") with { Extra = [(reportsEnd ? "finish" : "stall")] };
+
+        Assert.True(condition: store.TryCreate(run: run));
+        Assert.True(condition: store.TryClaimTurn(id: run.Id, turn: new AgentTurnRecord(Turn: 1, CreatedUtc: clock.GetUtcNow(), TimeoutMinutes: (reportsEnd ? null : (int)limit.TotalMinutes))));
+        Assert.True(condition: store.TryWritePrompt(id: run.Id, prompt: new string(c: 'x', count: 2_000_000), turn: 1));
 
         var path = Environment.GetEnvironmentVariable(variable: "PATH");
         Task<int>? turn = null;
+
         try {
-            Environment.SetEnvironmentVariable(variable: "PATH", value: (scratch.Worktree + Path.PathSeparator + path));
+            Environment.SetEnvironmentVariable(variable: "PATH", value: ((scratch.Worktree + Path.PathSeparator) + path));
             Assert.Equal(fixture, Puck.Abstractions.ChildProcess.FindExecutable(name: run.Cli.Name));
             turn = AgentSupervisor.RunAsync(clock: clock, id: run.Id, store: store, turn: 1);
             var deadline = (reportsEnd ? AgentSupervisor.EndGrace : limit);
+
             if (reason == AgentEndReason.Stopped) {
                 // The caller can write the end but cannot reach either process. Wait until the supervisor
                 // is past its startup checks, then leave it to notice the stop itself.
@@ -49,17 +52,17 @@ public sealed class AgentSupervisorLawTests {
             await clock.ExpireAsync(ct: Token, dueTime: deadline, pending: turn).WaitAsync(timeout: HangGuard, cancellationToken: Token);
             await turn.WaitAsync(timeout: HangGuard, cancellationToken: Token);
 
-            var end = Assert.IsType<AgentEndRecord>(store.End(id: run.Id, turn: 1));
+            var end = Assert.IsType<AgentEndRecord>(@object: store.End(id: run.Id, turn: 1));
+
             Assert.Equal(reason, end.Reason);
-            Assert.Equal((reason == AgentEndReason.Stopped) ? run.CreatedUtc : clock.GetUtcNow(), end.EndedUtc);
+            Assert.Equal(((reason == AgentEndReason.Stopped) ? run.CreatedUtc : clock.GetUtcNow()), end.EndedUtc);
             Assert.Equal(reportsEnd, store.Summary(id: run.Id, turn: 1)?.Reading.Succeeded);
             Assert.Equal(fixture, store.Process(id: run.Id, turn: 1)?.Executable);
         } finally {
-            Environment.SetEnvironmentVariable(variable: "PATH", value: path);
+            Environment.SetEnvironmentVariable(value: path, variable: "PATH");
             Kill(store: store, id: run.Id, turn: turn);
         }
     }
-
     // The prompt is the CLI's whole input: its exact UTF-8 bytes with no byte-order mark, then the end of input, which a
     // CLI that reads to the end needs before it starts work. The fixture answers with the bytes it read, in hex.
     [Fact]
@@ -70,14 +73,16 @@ public sealed class AgentSupervisorLawTests {
         var clock = new VirtualClock();
         var fixture = CreateFixture(directory: scratch.Worktree);
         var run = scratch.Run(created: clock.GetUtcNow(), id: "lane") with { Extra = ["echo"] };
-        Assert.True(store.TryCreate(run: run));
-        Assert.True(store.TryClaimTurn(id: run.Id, turn: new AgentTurnRecord(Turn: 1, CreatedUtc: clock.GetUtcNow(), TimeoutMinutes: null)));
-        Assert.True(store.TryWritePrompt(id: run.Id, prompt: Prompt, turn: 1));
+
+        Assert.True(condition: store.TryCreate(run: run));
+        Assert.True(condition: store.TryClaimTurn(id: run.Id, turn: new AgentTurnRecord(Turn: 1, CreatedUtc: clock.GetUtcNow(), TimeoutMinutes: null)));
+        Assert.True(condition: store.TryWritePrompt(id: run.Id, prompt: Prompt, turn: 1));
 
         var path = Environment.GetEnvironmentVariable(variable: "PATH");
         Task<int>? turn = null;
+
         try {
-            Environment.SetEnvironmentVariable(variable: "PATH", value: (scratch.Worktree + Path.PathSeparator + path));
+            Environment.SetEnvironmentVariable(variable: "PATH", value: ((scratch.Worktree + Path.PathSeparator) + path));
             Assert.Equal(fixture, Puck.Abstractions.ChildProcess.FindExecutable(name: run.Cli.Name));
             turn = AgentSupervisor.RunAsync(clock: clock, id: run.Id, store: store, turn: 1);
             await clock.ExpireAsync(ct: Token, dueTime: AgentSupervisor.EndGrace, pending: turn).WaitAsync(timeout: HangGuard, cancellationToken: Token);
@@ -85,11 +90,10 @@ public sealed class AgentSupervisorLawTests {
 
             Assert.Equal(Convert.ToHexString(inArray: System.Text.Encoding.UTF8.GetBytes(s: Prompt)), store.Summary(id: run.Id, turn: 1)?.Reading.Message);
         } finally {
-            Environment.SetEnvironmentVariable(variable: "PATH", value: path);
+            Environment.SetEnvironmentVariable(value: path, variable: "PATH");
             Kill(store: store, id: run.Id, turn: turn);
         }
     }
-
     [Fact]
     public async Task A_normal_exit_records_events_errors_summary_and_zero_exit_code() {
         using var scratch = new ScratchStore();
@@ -98,41 +102,40 @@ public sealed class AgentSupervisorLawTests {
         var fixture = CreateFixture(directory: scratch.Worktree);
         var run = scratch.Run(created: clock.GetUtcNow(), id: "lane") with { Extra = ["normal"] };
 
-        Assert.True(store.TryCreate(run: run));
-        Assert.True(store.TryClaimTurn(id: run.Id, turn: new AgentTurnRecord(Turn: 1, CreatedUtc: clock.GetUtcNow(), TimeoutMinutes: null)));
-        Assert.True(store.TryWritePrompt(id: run.Id, prompt: "go", turn: 1));
+        Assert.True(condition: store.TryCreate(run: run));
+        Assert.True(condition: store.TryClaimTurn(id: run.Id, turn: new AgentTurnRecord(Turn: 1, CreatedUtc: clock.GetUtcNow(), TimeoutMinutes: null)));
+        Assert.True(condition: store.TryWritePrompt(id: run.Id, prompt: "go", turn: 1));
 
         var path = Environment.GetEnvironmentVariable(variable: "PATH");
         Task<int>? turn = null;
 
         try {
-            Environment.SetEnvironmentVariable(variable: "PATH", value: (scratch.Worktree + Path.PathSeparator + path));
+            Environment.SetEnvironmentVariable(variable: "PATH", value: ((scratch.Worktree + Path.PathSeparator) + path));
             Assert.Equal(fixture, Puck.Abstractions.ChildProcess.FindExecutable(name: run.Cli.Name));
             turn = AgentSupervisor.RunAsync(clock: clock, id: run.Id, store: store, turn: 1);
             var exit = await turn.WaitAsync(timeout: HangGuard, cancellationToken: Token);
 
-            Assert.Equal(0, exit);
-            var end = Assert.IsType<AgentEndRecord>(store.End(id: run.Id, turn: 1));
+            Assert.Equal(actual: exit, expected: 0);
+            var end = Assert.IsType<AgentEndRecord>(@object: store.End(id: run.Id, turn: 1));
 
             Assert.Equal(AgentEndReason.Exited, end.Reason);
             Assert.Equal(0, end.ExitCode);
             if (OperatingSystem.IsWindows()) {
-                Assert.NotNull(end.PeakCommitGb);
-                Assert.True(end.PeakCommitGb > 0);
+                Assert.NotNull(value: end.PeakCommitGb);
+                Assert.True(condition: (end.PeakCommitGb > 0));
             }
             Assert.Contains("warning on stderr", File.ReadAllText(path: store.ErrorsOf(id: run.Id, turn: 1)));
             var summary = store.Summary(id: run.Id, turn: 1);
 
-            Assert.NotNull(summary);
-            Assert.True(summary!.Reading.Succeeded);
+            Assert.NotNull(@object: summary);
+            Assert.True(condition: summary!.Reading.Succeeded);
             Assert.Equal("done", summary.Reading.Message);
             Assert.Equal(new FileInfo(fileName: store.EventsOf(id: run.Id, turn: 1)).Length, summary.Through);
         } finally {
-            Environment.SetEnvironmentVariable(variable: "PATH", value: path);
+            Environment.SetEnvironmentVariable(value: path, variable: "PATH");
             Kill(store: store, id: run.Id, turn: turn);
         }
     }
-
     [Fact]
     public async Task An_already_ended_or_missing_prompt_turn_returns_failed_without_starting_a_CLI() {
         using var scratch = new ScratchStore();
@@ -142,15 +145,15 @@ public sealed class AgentSupervisorLawTests {
         scratch.Claim(id: "ended", turn: 1, at: clock.GetUtcNow());
         scratch.End(id: "ended", turn: 1, reason: AgentEndReason.Stopped, at: clock.GetUtcNow());
         Assert.Equal(CliExit.Failed, await AgentSupervisor.RunAsync(clock: clock, id: "ended", store: store, turn: 1));
-        Assert.Null(store.Process(id: "ended", turn: 1));
+        Assert.Null(@object: store.Process(id: "ended", turn: 1));
 
         var missing = scratch.Run(created: clock.GetUtcNow(), id: "missing-prompt");
 
-        Assert.True(store.TryCreate(run: missing));
-        Assert.True(store.TryClaimTurn(id: missing.Id, turn: new AgentTurnRecord(Turn: 1, CreatedUtc: clock.GetUtcNow(), TimeoutMinutes: null)));
+        Assert.True(condition: store.TryCreate(run: missing));
+        Assert.True(condition: store.TryClaimTurn(id: missing.Id, turn: new AgentTurnRecord(Turn: 1, CreatedUtc: clock.GetUtcNow(), TimeoutMinutes: null)));
         Assert.Equal(CliExit.Failed, await AgentSupervisor.RunAsync(clock: clock, id: missing.Id, store: store, turn: 1));
         Assert.Equal(AgentEndReason.NotStarted, store.End(id: missing.Id, turn: 1)?.Reason);
-        Assert.Null(store.Process(id: missing.Id, turn: 1));
+        Assert.Null(@object: store.Process(id: missing.Id, turn: 1));
     }
 
     // Ends a fixture the supervisor left running when a law failed.
@@ -158,8 +161,9 @@ public sealed class AgentSupervisorLawTests {
         if ((turn is { IsCompleted: false }) && (store.Process(id: id, turn: 1) is { } started)) {
             try {
                 using var child = System.Diagnostics.Process.GetProcessById(processId: started.ProcessId);
-                if (child.StartTime.ToUniversalTime().Ticks == started.StartTicks) { child.Kill(entireProcessTree: true); }
-            } catch (Exception exception) when (exception is ArgumentException or InvalidOperationException) {
+
+                if (Puck.Hosting.ProcessInspection.StartTicks(process: child) == started.StartTicks) { child.Kill(entireProcessTree: true); }
+            } catch (Exception exception) when ((exception is ArgumentException or InvalidOperationException)) {
                 // The fixture already exited.
             }
         }
@@ -167,7 +171,8 @@ public sealed class AgentSupervisorLawTests {
     private static string CreateFixture(string directory) {
         if (!OperatingSystem.IsWindows()) {
             var script = Path.Combine(path1: directory, path2: "claude");
-            File.WriteAllText(path: script, contents: """
+
+            File.WriteAllText(contents: """
                 #!/bin/sh
                 for arg do
                     if [ "$arg" = finish ]; then echo '{"type":"result","subtype":"success","is_error":false}'; fi
@@ -175,12 +180,13 @@ public sealed class AgentSupervisorLawTests {
                     if [ "$arg" = normal ]; then echo '{"type":"result","subtype":"success","is_error":false,"result":"done"}'; echo 'warning on stderr' >&2; exit 0; fi
                 done
                 exec sleep 60
-                """);
-            File.SetUnixFileMode(path: script, mode: UnixFileMode.UserRead | UnixFileMode.UserExecute);
+                """, path: script);
+            File.SetUnixFileMode(mode: UnixFileMode.UserRead | UnixFileMode.UserExecute, path: script);
             return script;
         }
-        var runtime = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Microsoft.NET/Framework64/v4.0.30319/mscorlib.dll");
-        if (!File.Exists(runtime)) { Assert.Skip(reason: "Requires the Windows desktop runtime."); }
+        var runtime = Path.Combine(path1: Environment.GetFolderPath(folder: Environment.SpecialFolder.Windows), path2: "Microsoft.NET/Framework64/v4.0.30319/mscorlib.dll");
+
+        if (!File.Exists(path: runtime)) { Assert.Skip(reason: "Requires the Windows desktop runtime."); }
         var executable = Path.Combine(path1: directory, path2: "claude.exe");
         var compilation = CSharpCompilation.Create(
             assemblyName: "fixture",
@@ -209,7 +215,8 @@ public sealed class AgentSupervisorLawTests {
         );
         using var file = File.Create(path: executable);
         var emitted = compilation.Emit(peStream: file, cancellationToken: Token);
-        Assert.True(emitted.Success, string.Join('\n', emitted.Diagnostics));
+
+        Assert.True(condition: emitted.Success, userMessage: string.Join(separator: '\n', values: emitted.Diagnostics));
         return executable;
     }
 }

@@ -80,14 +80,14 @@ public sealed class AgentProbeLawTests {
 
         scratch.Claim(id: "finished", turn: 1, at: DateTimeOffset.UtcNow.AddMinutes(minutes: -5));
         scratch.End(id: "finished", turn: 1, reason: AgentEndReason.Exited, exitCode: 0, at: DateTimeOffset.UtcNow.AddMinutes(minutes: -4));
-        scratch.Claim(id: "running", turn: 1, at: DateTimeOffset.UtcNow, supervisor: (Environment.ProcessId, System.Diagnostics.Process.GetCurrentProcess().StartTime.ToUniversalTime().Ticks));
+        scratch.Claim(id: "running", turn: 1, at: DateTimeOffset.UtcNow, supervisor: (Environment.ProcessId, Puck.Hosting.ProcessInspection.StartTicks(process: System.Diagnostics.Process.GetCurrentProcess())));
         scratch.Beat(id: "running", turn: 1, at: DateTimeOffset.UtcNow);
         var runs = new AgentRuns(store: store, clock: TimeProvider.System, launcher: new StandInLauncher(store: store));
 
         var previousPath = Environment.GetEnvironmentVariable(variable: "PATH");
 
         try {
-            Environment.SetEnvironmentVariable(variable: "PATH", value: (bin.FullName + Path.PathSeparator + previousPath));
+            Environment.SetEnvironmentVariable(variable: "PATH", value: ((bin.FullName + Path.PathSeparator) + previousPath));
 
             var all = await AgentProbe.ReadAsync(
                 cancellationToken: Token,
@@ -101,28 +101,28 @@ public sealed class AgentProbeLawTests {
             var claude = all.Clis[0];
             var agy = all.Clis[1];
 
-            Assert.True(claude.Installed);
+            Assert.True(condition: claude.Installed);
             Assert.Equal(PuckPaths.Slashed(path: claudeStub), claude.Path);
             Assert.Equal("claude 2.1.0", claude.Version);
-            Assert.True(claude.SignedIn);
-            Assert.Empty(claude.Models!);
+            Assert.True(condition: claude.SignedIn);
+            Assert.Empty(collection: claude.Models!);
             Assert.Equal(new AgentDefaultReport(Effort: "xhigh", Family: "opus", Model: "opus"), claude.Default);
 
-            Assert.True(agy.Installed);
+            Assert.True(condition: agy.Installed);
             Assert.Equal(PuckPaths.Slashed(path: agyStub), agy.Path);
             Assert.Equal("agy 1.0.0", agy.Version);
-            Assert.True(agy.SignedIn);
-            var model = Assert.Single(agy.Models!);
+            Assert.True(condition: agy.SignedIn);
+            var model = Assert.Single(collection: agy.Models!);
 
             Assert.Equal("gemini-4-neon-xhigh", model.Slug);
             Assert.Equal(new AgentDefaultReport(Effort: null, Family: "neon", Model: "gemini-4-neon-xhigh"), agy.Default);
 
-            Assert.NotNull(all.Runs);
+            Assert.NotNull(@object: all.Runs);
             Assert.Equal(PuckPaths.Slashed(path: store.Root), all.Runs!.Store);
-            Assert.Equal("running", Assert.Single(all.Runs.Running!).Id);
-            Assert.Equal("finished", Assert.Single(all.Runs.Recent).Id);
-            Assert.True(all.Machine!.Cores > 0);
-            Assert.True(all.Machine.MemoryGb > 0);
+            Assert.Equal("running", Assert.Single(collection: all.Runs.Running!).Id);
+            Assert.Equal("finished", Assert.Single(collection: all.Runs.Recent).Id);
+            Assert.True(condition: (all.Machine!.Cores > 0));
+            Assert.True(condition: (all.Machine.MemoryGb > 0));
 
             // Models are left out unless asked for, and the default they resolve is reported all the same.
             var brief = await AgentProbe.ReadAsync(
@@ -132,7 +132,7 @@ public sealed class AgentProbeLawTests {
                 runs: runs
             );
 
-            Assert.Null(Assert.Single(brief.Clis!).Models);
+            Assert.Null(@object: Assert.Single(collection: brief.Clis!).Models);
             Assert.Equal("gemini-4-neon-xhigh", brief.Clis![0].Default?.Model);
 
             // The page before a run repeats neither the CLIs, the machine nor the running runs.
@@ -143,10 +143,10 @@ public sealed class AgentProbeLawTests {
                 runs: runs
             );
 
-            Assert.Null(older.Clis);
-            Assert.Null(older.Machine);
-            Assert.Null(older.Runs!.Running);
-            Assert.Equal("finished", Assert.Single(older.Runs.Recent).Id);
+            Assert.Null(@object: older.Clis);
+            Assert.Null(@object: older.Machine);
+            Assert.Null(@object: older.Runs!.Running);
+            Assert.Equal("finished", Assert.Single(collection: older.Runs.Recent).Id);
 
             // A malformed defaults file populates Default.Error without failing the probe.
             File.WriteAllText(contents: "{ \"defaults\": ", path: Path.Combine(path1: agentsDir.FullName, path2: "puck-agents.json"));
@@ -157,13 +157,12 @@ public sealed class AgentProbeLawTests {
                 runs: null
             );
 
-            Assert.Null(malformed.Runs);
-            Assert.NotNull(malformed.Clis![0].Default?.Error);
+            Assert.Null(@object: malformed.Runs);
+            Assert.NotNull(@object: malformed.Clis![0].Default?.Error);
         } finally {
-            Environment.SetEnvironmentVariable(variable: "PATH", value: previousPath);
+            Environment.SetEnvironmentVariable(value: previousPath, variable: "PATH");
         }
     }
-
     [Fact]
     public async Task Probe_reports_absent_CLIs_as_not_installed() {
         using var scratch = new ScratchStore();
@@ -179,16 +178,16 @@ public sealed class AgentProbeLawTests {
                 clis: [AgentCli.Claude],
                 runs: null
             );
-            var cli = Assert.Single(report.Clis!);
+            var cli = Assert.Single(collection: report.Clis!);
 
-            Assert.False(cli.Installed);
-            Assert.Null(cli.Path);
-            Assert.Null(cli.Version);
-            Assert.Null(cli.SignedIn);
-            Assert.Null(cli.Models);
-            Assert.Null(cli.Default);
+            Assert.False(condition: cli.Installed);
+            Assert.Null(@object: cli.Path);
+            Assert.Null(@object: cli.Version);
+            Assert.Null(value: cli.SignedIn);
+            Assert.Null(@object: cli.Models);
+            Assert.Null(@object: cli.Default);
         } finally {
-            Environment.SetEnvironmentVariable(variable: "PATH", value: previousPath);
+            Environment.SetEnvironmentVariable(value: previousPath, variable: "PATH");
         }
     }
 
@@ -196,12 +195,12 @@ public sealed class AgentProbeLawTests {
         if (!OperatingSystem.IsWindows()) {
             var script = Path.Combine(path1: directory, path2: name);
 
-            File.WriteAllText(path: script, contents: $"#!/bin/sh\n{unixBody}\n");
-            File.SetUnixFileMode(path: script, mode: (UnixFileMode.UserRead | UnixFileMode.UserExecute));
+            File.WriteAllText(contents: $"#!/bin/sh\n{unixBody}\n", path: script);
+            File.SetUnixFileMode(mode: UnixFileMode.UserRead | UnixFileMode.UserExecute, path: script);
             return script;
         }
 
-        var runtime = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Microsoft.NET/Framework64/v4.0.30319/mscorlib.dll");
+        var runtime = Path.Combine(path1: Environment.GetFolderPath(folder: Environment.SpecialFolder.Windows), path2: "Microsoft.NET/Framework64/v4.0.30319/mscorlib.dll");
 
         if (!File.Exists(path: runtime)) { Assert.Skip(reason: "Requires the Windows desktop runtime."); }
         var executable = Path.Combine(path1: directory, path2: $"{name}.exe");
@@ -215,7 +214,7 @@ public sealed class AgentProbeLawTests {
         using var file = File.Create(path: executable);
         var emitted = compilation.Emit(cancellationToken: Token, peStream: file);
 
-        Assert.True(emitted.Success, string.Join('\n', emitted.Diagnostics));
+        Assert.True(condition: emitted.Success, userMessage: string.Join(separator: '\n', values: emitted.Diagnostics));
         return executable;
     }
 }

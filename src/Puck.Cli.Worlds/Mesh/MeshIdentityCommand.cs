@@ -23,7 +23,7 @@ public static class MeshIdentityCommand {
     public static Command Create() {
         var buildOption = new Option<string?>(name: "--build") { Description = "The directory of the World build to read (its Puck.World.dll's directory); absent reads this tool's own build." };
         var againstOption = new Option<string?>(name: "--against") { Description = "Another build's directory: name each part and code member whose hash differs between the two." };
-        var backendOption = new Option<string>(name: "--backend") { DefaultValueFactory = static _ => "directx", Description = "The backend whose bake kernels key the meshes: directx or vulkan." };
+        var backendOption = new Option<string>(name: "--backend") { DefaultValueFactory = static _ => "auto", Description = "The backend whose bake kernels key the meshes: auto (the one this machine runs, Direct3D 12 on Windows and Vulkan elsewhere), directx or vulkan." };
         var membersOption = new Option<bool>(name: "--members") { Description = "Also print every code member the bake runs with its hash." };
         var strictOption = new Option<bool>(name: "--strict") { Description = "Fail if a build has hidden members without a neutrality reason." };
         var whyOption = new Option<string?>(name: "--why") { Description = "Print, for each code member whose name holds this text, the chain of members that reached it from a root of the bake." };
@@ -43,6 +43,7 @@ public static class MeshIdentityCommand {
 
         return command;
     }
+
     private static int Run(string? build, string? against, string backend, bool members, bool strict, string? why) {
         if (!CliWorldDocuments.TryExtension(backend: backend, extension: out var extension, verb: Verb)) {
             return 2;
@@ -54,7 +55,7 @@ public static class MeshIdentityCommand {
 
         var output = new StringBuilder();
         var assemblies = identity.Members.Keys
-            .GroupBy(keySelector: static member => member[..member.IndexOf(value: '!', comparisonType: StringComparison.Ordinal)], comparer: StringComparer.Ordinal)
+            .GroupBy(keySelector: static member => member[..member.IndexOf(comparisonType: StringComparison.Ordinal, value: '!')], comparer: StringComparer.Ordinal)
             .Select(selector: static group => string.Create(provider: CultureInfo.InvariantCulture, handler: $"{group.Key} {group.Count()}"));
 
         output.Append(provider: CultureInfo.InvariantCulture, handler: $"mesh identity {identity.Value:x32} ({backend}, build {buildDirectory}, entry version {identity.EntryVersion})\n");
@@ -64,6 +65,7 @@ public static class MeshIdentityCommand {
             output.Append(provider: CultureInfo.InvariantCulture, handler: $"  {stage} {hash:x32}\n");
         }
         var unlisted = AppendHidden(output, identity);
+
         if (members) {
             foreach (var (member, hash) in identity.Members) {
                 output.Append(provider: CultureInfo.InvariantCulture, handler: $"    {hash:x32} {member}\n");
@@ -72,9 +74,9 @@ public static class MeshIdentityCommand {
         if (why is not null) {
             var reasons = identity.Reasons;
 
-            foreach (var member in reasons.Keys.Where(predicate: member => member.Contains(value: why, comparisonType: StringComparison.Ordinal))) {
+            foreach (var member in reasons.Keys.Where(predicate: member => member.Contains(comparisonType: StringComparison.Ordinal, value: why))) {
                 output.Append(value: "  why ").Append(value: member).Append(value: '\n');
-                for (var step = reasons[member]; (step != "root") && reasons.TryGetValue(key: step, value: out var next); step = next) {
+                for (var step = reasons[member]; ((step != "root") && reasons.TryGetValue(key: step, value: out var next)); step = next) {
                     output.Append(value: "    from ").Append(value: step).Append(value: '\n');
                 }
             }
@@ -94,21 +96,22 @@ public static class MeshIdentityCommand {
             foreach (var member in changed) {
                 output.Append(provider: CultureInfo.InvariantCulture, handler: $"      {(identity.Members.ContainsKey(key: member) ? (other.Members.ContainsKey(key: member) ? "changed" : "added") : "removed")} {member}\n");
             }
-            unlisted += AppendHidden(output, other, identity);
+            unlisted += AppendHidden(alreadyPrinted: identity, identity: other, output: output);
         }
 
-        if (unlisted > 0) { output.Append("  ").AppendLine(CodeClosure.UnlistedGuidance); }
+        if (unlisted > 0) { output.Append(value: "  ").AppendLine(value: CodeClosure.UnlistedGuidance); }
         Console.Out.Write(value: output.ToString());
 
-        return strict && (unlisted > 0) ? CliExit.Failed : 0;
+        return ((strict && (unlisted > 0)) ? CliExit.Failed : 0);
     }
-
     private static int AppendHidden(StringBuilder output, MeshBuildIdentity identity, MeshBuildIdentity? alreadyPrinted = null) {
-        var unlisted = identity.Hidden.Count(static entry => entry.Value.Reason is null);
+        var unlisted = identity.Hidden.Count(predicate: static entry => (entry.Value.Reason is null));
+
         output.Append(provider: CultureInfo.InvariantCulture, handler: $"  hidden members {identity.Hidden.Count} ({unlisted} unlisted)\n");
         foreach (var (member, finding) in identity.Hidden) {
-            if (alreadyPrinted is not null && alreadyPrinted.Hidden.TryGetValue(member, out var prior) && (prior == finding)) { continue; }
-            var explanation = finding.Reason ?? "Unlisted. Folded into the identity.";
+            if ((alreadyPrinted is not null) && alreadyPrinted.Hidden.TryGetValue(key: member, value: out var prior) && (prior == finding)) { continue; }
+            var explanation = (finding.Reason ?? "Unlisted. Folded into the identity.");
+
             output.Append(provider: CultureInfo.InvariantCulture, handler: $"    {member}\n      {explanation}\n      from {finding.Chain}\n");
         }
         return unlisted;
@@ -117,7 +120,7 @@ public static class MeshIdentityCommand {
         try {
             identity = MeshBuildIdentity.Read(buildDirectory: directory, extension: extension);
             return true;
-        } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or BadImageFormatException or InvalidOperationException) {
+        } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException or BadImageFormatException or InvalidOperationException)) {
             Console.Error.WriteLine(value: $"{Verb}: cannot read the bake identity of the build in '{directory}' — {exception.Message}");
             identity = null!;
             return false;
