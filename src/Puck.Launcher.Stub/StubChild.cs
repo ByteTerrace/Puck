@@ -73,11 +73,15 @@ internal sealed partial class StubChild(RunLog log) : IDisposable {
                 _ = ForwardInputAsync();
             }
             say(obj: $"[stub: started pid={process.Id}]");
+            using var watching = new CancellationTokenSource();
+            var watch = WatchClockAsync(say: say, stopping: watching.Token);
             var output = (startInfo.RedirectStandardOutput ? process.StandardOutput.BaseStream.CopyToAsync(destination: Console.OpenStandardOutput()) : Task.CompletedTask);
             var errors = ForwardErrorsAsync(source: process.StandardError.BaseStream);
 
             await process.WaitForExitAsync().ConfigureAwait(continueOnCapturedContext: false);
             await Task.WhenAll(output, errors).ConfigureAwait(continueOnCapturedContext: false);
+            await watching.CancelAsync().ConfigureAwait(continueOnCapturedContext: false);
+            await watch.ConfigureAwait(continueOnCapturedContext: false);
             lock (m_gate) { m_process = null; }
             Console.CancelKeyPress -= Wait;
             say(obj: $"[stub: ended with exit code {process.ExitCode}{((!OperatingSystem.IsWindows() && (process.ExitCode > 128)) ? $" (signal {(process.ExitCode - 128)})" : string.Empty)} after {Stopwatch.GetElapsedTime(startingTimestamp: started).TotalSeconds:F1} s]");
@@ -92,6 +96,23 @@ internal sealed partial class StubChild(RunLog log) : IDisposable {
     }
 
     private static void Wait(object? sender, ConsoleCancelEventArgs arguments) => arguments.Cancel = true;
+    // A sleeping machine stops every process, and the wall clock goes on: a tick that comes ten seconds or more late says the
+    // machine slept, or the launcher was stopped, at any moment of a run, a world that is still loading included.
+    private static async Task WatchClockAsync(Action<string> say, CancellationToken stopping) {
+        using var timer = new PeriodicTimer(period: TimeSpan.FromSeconds(seconds: 1));
+        var clock = DateTime.UtcNow;
+
+        try {
+            while (await timer.WaitForNextTickAsync(cancellationToken: stopping).ConfigureAwait(continueOnCapturedContext: false)) {
+                var now = DateTime.UtcNow;
+
+                if ((now - clock) > TimeSpan.FromSeconds(seconds: 10)) {
+                    say(obj: string.Create(provider: System.Globalization.CultureInfo.InvariantCulture, handler: $"[stub: stood still from {clock:HH:mm:ss} to {now:HH:mm:ss} UTC ({(now - clock).TotalSeconds:F0} s): the machine slept, or the launcher was stopped]"));
+                }
+                clock = now;
+            }
+        } catch (OperationCanceledException) { }
+    }
     private async Task ForwardInputAsync() {
         var buffer = new byte[8192];
         using var source = Console.OpenStandardInput();

@@ -391,15 +391,17 @@ public static class ChannelRehearseCommand {
             await ScenarioAsync(act: async () => {
                 var running = m_machine.Start(Stub, "--headless", "--devices", "none");
 
-                for (var waited = Stopwatch.StartNew(); !running.Output().Contains(comparisonType: StringComparison.Ordinal, value: "saves in "); await Task.Delay(delay: TimeSpan.FromMilliseconds(milliseconds: 200)).ConfigureAwait(continueOnCapturedContext: false)) {
+                // Playing: the world is loaded and running, which takes a while after the run's first line.
+                for (var waited = Stopwatch.StartNew(); !running.Output().Contains(comparisonType: StringComparison.Ordinal, value: "Application started"); await Task.Delay(delay: TimeSpan.FromMilliseconds(milliseconds: 200)).ConfigureAwait(continueOnCapturedContext: false)) {
                     Expect(condition: (!running.Process.HasExited && (waited.Elapsed < TimeSpan.FromMinutes(minutes: 3))), message: $"the game did not start: {Tail(text: running.Output())}");
                 }
                 await Task.Delay(delay: TimeSpan.FromSeconds(seconds: 8)).ConfigureAwait(continueOnCapturedContext: false);
-                var froze = m_machine.Freeze(stopped: true, text: "versions/");
+                // A sleep stops the launcher and the game alike.
+                var froze = m_machine.Freeze(stopped: true, text: $"player-{Channel}/");
 
                 if (froze) {
                     await Task.Delay(delay: TimeSpan.FromSeconds(seconds: 25)).ConfigureAwait(continueOnCapturedContext: false);
-                    _ = m_machine.Freeze(stopped: false, text: "versions/");
+                    _ = m_machine.Freeze(stopped: false, text: $"player-{Channel}/");
                     await Task.Delay(delay: TimeSpan.FromSeconds(seconds: 5)).ConfigureAwait(continueOnCapturedContext: false);
                     Expect(condition: !running.Process.HasExited, message: "the game did not survive the sleep");
                 }

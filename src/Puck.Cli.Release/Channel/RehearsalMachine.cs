@@ -115,7 +115,7 @@ internal sealed class LocalRehearsalMachine(string folder) : RehearsalMachine {
 
     public override string AddressOf(int port) => string.Create(provider: CultureInfo.InvariantCulture, handler: $"http://127.0.0.1:{port}");
     public override void Delete(string path) {
-        if (Directory.Exists(path: path)) { Puck.Confinement.ConfinedDirectory.RemoveTree(path: path); } else { File.Delete(path: path); }
+        if (Directory.Exists(path: path)) { Puck.Confinement.ConfinedDirectory.RemoveTree(path: path); } else if (File.Exists(path: path)) { File.Delete(path: path); }
     }
     public override string Digest(string path) => (Directory.Exists(path: path)
         ? string.Join(separator: '\n', values: Directory.EnumerateFiles(path: path, searchOption: SearchOption.AllDirectories, searchPattern: "*").Select(selector: file => $"{Puck.Abstractions.PuckPaths.Relative(path: file, relativeTo: path)} {ContentPin.OfFile(path: file)}").Order(comparer: StringComparer.Ordinal))

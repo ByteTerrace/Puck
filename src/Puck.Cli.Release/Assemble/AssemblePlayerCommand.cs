@@ -846,7 +846,9 @@ public static class AssemblePlayerCommand {
             }
             bool Wait(string place) {
                 stood++;
-                while (true) {
+                // A place waits again while its bakes still land, for at most ten waits: a trickle of bakes the engine keeps
+                // retrying would otherwise hold the boot for ever.
+                for (var waits = 1; ; waits++) {
                     var mark = process.LineCount;
 
                     _ = process.RunScript(lines: [string.Create(provider: CultureInfo.InvariantCulture, handler: $"world.wait bakes {bakeSeconds}")], timeout: TimeSpan.FromSeconds(seconds: (bakeSeconds + 60)));
@@ -861,7 +863,7 @@ public static class AssemblePlayerCommand {
                     var landed = ((after.Dispatches > before.Dispatches) || (after.RungsFilled > before.RungsFilled));
 
                     before = after;
-                    if (landed) { continue; }
+                    if (landed && (waits < 10)) { continue; }
 
                     // The answer, with what holds each bake, without the residency reports it appends after them.
                     var report = answer.Text.IndexOf(value: " [sdf.mesh-bake]", comparisonType: StringComparison.Ordinal);
