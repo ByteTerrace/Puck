@@ -43,13 +43,13 @@ internal sealed class StringMergeRewriter : CSharpSyntaxRewriter {
             return visited;
         }
 
-        var left = (LiteralExpressionSyntax)visited.Left;
-        var right = (LiteralExpressionSyntax)visited.Right;
+        var left = ((LiteralExpressionSyntax)visited.Left);
+        var right = ((LiteralExpressionSyntax)visited.Right);
 
         return SyntaxFactory.LiteralExpression(
             kind: SyntaxKind.StringLiteralExpression,
             token: SyntaxFactory.Literal(value: (left.Token.ValueText + right.Token.ValueText))
-        ).WithTriviaFrom(visited);
+        ).WithTriviaFrom(node: visited);
     }
     public override SyntaxNode? VisitParenthesizedExpression(ParenthesizedExpressionSyntax node) {
         var visited = ((ParenthesizedExpressionSyntax)base.VisitParenthesizedExpression(node: node)!);

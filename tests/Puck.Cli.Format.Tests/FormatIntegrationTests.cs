@@ -19,15 +19,15 @@ public sealed class FormatIntegrationTests {
         File.Copy(sourceFileName: RepositoryPaths.Resolve(relativePath: "build/PuckBuildTasks.targets"), destFileName: task);
         File.WriteAllText(path: Path.Combine(path1: root, path2: "PuckBuildTasks.cs"), contents: "internal class TaskBody {}");
         File.WriteAllText(path: Path.Combine(path1: root, path2: "ProjectArchitecture.cs"), contents: "internal class Architecture {}");
-        File.WriteAllText(path: source, contents: """
+        File.WriteAllText(contents: """
             internal static class Stamp {
                 internal static string Clean(string text) => text.Trim('"').Substring(1);
             }
-            """);
+            """, path: source);
 
         var (code, _, report) = ConsoleCapture.RunSplit(run: () => SuiteRoot.Invoke(args: ["format", source]));
 
-        Assert.True(code == 0, report);
+        Assert.True(condition: (code == 0), userMessage: report);
         var build = await CliProcess.RunAsync(
             arguments: ["msbuild", task, "-t:PuckCompileBuildTasks", "--disable-build-servers"],
             cancellationToken: TestContext.Current.CancellationToken,
@@ -36,7 +36,7 @@ public sealed class FormatIntegrationTests {
             workingDirectory: root
         );
 
-        Assert.True(build.ExitCode == 0, build.Stdout + build.Stderr);
+        Assert.True(condition: (build.ExitCode == 0), userMessage: (build.Stdout + build.Stderr));
         Assert.Contains(actualString: File.ReadAllText(path: source), expectedSubstring: """Trim('"').Substring(startIndex: 1)""");
     }
     [Fact]
@@ -89,9 +89,9 @@ public sealed class FormatIntegrationTests {
             leaveOpen: true
         );
         using var view = mapping.CreateViewStream(
-            0,
-            stream.Length,
-            System.IO.MemoryMappedFiles.MemoryMappedFileAccess.Read
+            offset: 0,
+            size: stream.Length,
+            access: System.IO.MemoryMappedFiles.MemoryMappedFileAccess.Read
         );
 
         RewriteIo.WriteText(
@@ -99,14 +99,14 @@ public sealed class FormatIntegrationTests {
             text: "new source\n"
         );
         Assert.Equal(
-            "new source\n",
-            File.ReadAllText(path: path)
+            expected: "new source\n",
+            actual: File.ReadAllText(path: path)
         );
         using var reader = new StreamReader(stream: view);
 
         Assert.Equal(
-            "old source",
-            reader.ReadToEnd()
+            expected: "old source",
+            actual: reader.ReadToEnd()
         );
         Assert.Single(collection: Directory.EnumerateFiles(path: root));
     }

@@ -33,15 +33,14 @@ public sealed class NamedArgsRewriter : CSharpSyntaxRewriter {
     // A handler is constructed at its argument's position and needs its forwarded arguments by then
     // (CS8950). ILLink tracks trim annotations by position even in named calls (IL2072).
     private static bool PinsOrder(IParameterSymbol parameter) => parameter.GetAttributes().Any(predicate: static attribute =>
-        attribute.AttributeClass?.ToDisplayString() is
+        (attribute.AttributeClass?.ToDisplayString() is
             "System.Runtime.CompilerServices.InterpolatedStringHandlerArgumentAttribute" or
-            "System.Diagnostics.CodeAnalysis.DynamicallyAccessedMembersAttribute");
-
+            "System.Diagnostics.CodeAnalysis.DynamicallyAccessedMembersAttribute"));
     // Expression trees can represent names only in parameter order (CS9307). The operation tree
     // includes the implicit lambdas in query syntax as well as explicitly written lambdas.
     private bool InExpressionTree(SyntaxNode call) {
-        for (var operation = m_model.GetOperation(node: call); operation is not null; operation = operation.Parent) {
-            if (operation is IAnonymousFunctionOperation { Parent.Type: INamedTypeSymbol { Name: "Expression", Arity: 1 } type }
+        for (var operation = m_model.GetOperation(node: call); (operation is not null); operation = operation.Parent) {
+            if ((operation is IAnonymousFunctionOperation { Parent.Type: INamedTypeSymbol { Name: "Expression", Arity: 1 } type })
                 && (type.ContainingNamespace.ToDisplayString() == "System.Linq.Expressions")) {
                 return true;
             }
@@ -52,11 +51,11 @@ public sealed class NamedArgsRewriter : CSharpSyntaxRewriter {
     // Arguments evaluate left to right. Even a pattern with no calls or mutations can introduce
     // a local used by a later argument, and a throw can guard a subsequent dereference.
     private bool CanReorder(SyntaxNode call, ImmutableArray<IParameterSymbol> parameters, SeparatedSyntaxList<ArgumentSyntax> arguments) =>
-        !parameters.Any(predicate: PinsOrder)
+        (!parameters.Any(predicate: PinsOrder)
         && !InExpressionTree(call: call)
         && !arguments.Any(predicate: argument =>
-            argument.Expression.DescendantNodesAndSelf().Any(predicate: static node => node is SingleVariableDesignationSyntax or ThrowExpressionSyntax)
-            || ExpressionSafety.HasSideEffect(expression: argument.Expression, model: m_model));
+            (argument.Expression.DescendantNodesAndSelf().Any(predicate: static node => (node is SingleVariableDesignationSyntax or ThrowExpressionSyntax))
+            || ExpressionSafety.HasSideEffect(expression: argument.Expression, model: m_model))));
     // The written arguments carrying their parameter names, permuted into `order`. The same construction
     // produces the emitted list and the list the speculative re-bind is run against, so the two can never
     // disagree about which name lands on which expression.
@@ -270,8 +269,8 @@ public sealed class NamedArgsRewriter : CSharpSyntaxRewriter {
             comparer: StringComparer.Ordinal,
             keySelector: index => (arguments[index].NameColon?.Name.Identifier.ValueText ?? parameters[index].Name)
         ).ToArray();
-        var reorder = !written.SequenceEqual(second: alphabetical)
-            && CanReorder(arguments: originalArguments, call: originalCall, parameters: parameters);
+        var reorder = (!written.SequenceEqual(second: alphabetical)
+            && CanReorder(arguments: originalArguments, call: originalCall, parameters: parameters));
 
         if (!reorder && (namedCount == arguments.Count)) {
             return null;

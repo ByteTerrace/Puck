@@ -40,10 +40,10 @@ public static class SemanticPhases {
         CSharpParseOptions parseOptions,
         out string? refusal
     ) {
-        var closure = closures.BuildTask(directory: projectRoot) ?? closures.Resolve(
+        var closure = (closures.BuildTask(directory: projectRoot) ?? closures.Resolve(
             configuration: configuration,
             projectRoot: projectRoot
-        );
+        ));
 
         refusal = closure.Refusal;
 
