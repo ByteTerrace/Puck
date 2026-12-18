@@ -1,0 +1,178 @@
+using Puck.Formats;
+
+namespace Puck.Compiler;
+
+/// <summary>What one compile gave: every module that built, every world that composed, what was rebuilt, and why not.</summary>
+public sealed record Compiled(IReadOnlyList<Diagnostic> Diagnostics, IReadOnlyDictionary<string, ModuleProduct> Modules, IReadOnlyList<WorldProduct> Worlds, IReadOnlyList<string> Rebuilt, Stages Stages) {
+    public bool Succeeded => Diagnostics.Count == 0;
+
+    /// <summary>Every product's bytes by hash.</summary>
+    public IEnumerable<KeyValuePair<Digest, byte[]>> Products => Modules.Values.SelectMany(m => m.Bytes).Concat(Worlds.SelectMany(w => w.Bytes)).DistinctBy(p => p.Key);
+}
+
+/// <summary>
+/// A compile session: the one path the command line, <c>serve</c> and the laws all take. It keeps each module's products
+/// by build key, so a compile rebuilds the modules whose source or whose imports' interfaces changed and no other, and
+/// the plans that run, which the next ones migrate from.
+/// </summary>
+public sealed class Session(ShaderBackEnd? shaders = null) {
+    readonly Dictionary<Digest, ModuleProduct> built = [];
+    readonly Dictionary<(string Path, string Text), (Tree Tree, IReadOnlyList<Diagnostic> Errors)> parsed = [];
+    readonly Dictionary<string, WorldProduct> running = new(StringComparer.Ordinal);
+
+    /// <summary>The plans the next compile's worlds may be switched from: what the last accepted one gave.</summary>
+    public IReadOnlyDictionary<string, WorldProduct> Running => running;
+    public void Accept(WorldProduct world) => running[world.World] = world;
+
+    /// <summary>Compiles the sources; <paramref name="compose"/> also plans their worlds. Nothing is accepted yet.</summary>
+    public Compiled Compile(IReadOnlyList<Source> sources, bool compose, Stages? stages = null) {
+        stages ??= new Stages();
+        var errors = new List<Diagnostic>();
+        var modules = new Dictionary<string, Syntax>(StringComparer.Ordinal);
+        var worlds = new Dictionary<string, Syntax>(StringComparer.Ordinal);
+        foreach (var s in sources.OrderBy(s => s.Path, StringComparer.Ordinal)) {
+            var (tree, found) = stages.Run("parse", () => Parse(s));
+            errors.AddRange(found);
+            foreach (var n in tree.Root.Nodes.Where(n => n.Kind is SyntaxKind.Module or SyntaxKind.World)) {
+                var name = Checker.NameOf(n, 1) ?? "Main";
+                if (!(n.Kind == SyntaxKind.Module ? modules : worlds).TryAdd(name, n)) {
+                    var token = n.Token(TokenKind.Name, 1)!.Value;
+                    errors.Add(new Diagnostic("N002", tree.Source, token.Span, $"another {(n.Kind == SyntaxKind.Module ? "module" : "world")} is named '{name}'; names are distinct", [new Edit(token.Span, name + "2")]));
+                }
+            }
+        }
+        var broken = errors.Count > 0;
+        var products = new Dictionary<string, ModuleProduct>(StringComparer.Ordinal);
+        var faces = modules.Keys.ToDictionary(n => n, _ => (ModuleInterface?)null, StringComparer.Ordinal);
+        var rebuilt = new List<string>();
+        foreach (var name in Order(modules, errors)) {
+            var d = new Diagnostics();
+            if (Module(modules[name], name, worlds, products, d, stages, broken, rebuilt) is { } p) {
+                products.Add(name, p);
+                faces[name] = p.Interface;
+            }
+            errors.AddRange(d.All);
+        }
+        var planned = new List<WorldProduct>();
+        foreach (var (name, syntax) in worlds) {
+            var d = new Diagnostics();
+            var world = stages.Run("check", () => WorldChecker.Check(syntax, d, faces, worlds));
+            if (compose && !broken && !d.Any && world.Instances.All(i => products.ContainsKey(i.Module))) {
+                var old = running.TryGetValue(name, out var r) ? new[] { r } : [];
+                if (stages.Run("compose", () => Composer.Compose(world, products, old, d)) is { } plan) {
+                    planned.Add(plan);
+                }
+            }
+            errors.AddRange(d.All);
+        }
+        return new Compiled([.. errors.DistinctBy(e => (e.Code, e.Source.Path, e.Span)).OrderBy(e => e.Source.Path, StringComparer.Ordinal).ThenBy(e => e.Span.Start)], products, planned, rebuilt, stages);
+    }
+
+    (Tree, IReadOnlyList<Diagnostic>) Parse(Source s) {
+        if (!parsed.TryGetValue((s.Path, s.Text), out var known)) {
+            foreach (var stale in parsed.Keys.Where(k => k.Path == s.Path).ToList()) {
+                parsed.Remove(stale);
+            }
+            var d = new Diagnostics();
+            known = (Parser.Parse(s, d), d.All);
+            parsed.Add((s.Path, s.Text), known);
+        }
+        return known;
+    }
+
+    /// <summary>Modules after the modules they import; an import that closes a cycle is refused.</summary>
+    static List<string> Order(Dictionary<string, Syntax> modules, List<Diagnostic> errors) {
+        var order = new List<string>();
+        var state = new Dictionary<string, int>(StringComparer.Ordinal);
+        void Visit(string name) {
+            state[name] = 1;
+            foreach (var (import, span) in Checker.ImportsOf(modules[name])) {
+                if (!modules.ContainsKey(import)) {
+                    continue;  // the checker says so
+                }
+                if (state.GetValueOrDefault(import) == 1) {
+                    var node = modules[name].All(SyntaxKind.Import).First(i => Checker.NameOf(i, 1) == import);
+                    errors.Add(new Diagnostic("N013", modules[name].Tree.Source, span, $"'{name}' and '{import}' import each other; move what both use into a third module", [new Edit(node.Span, "")]));
+                } else if (state.GetValueOrDefault(import) == 0) {
+                    Visit(import);
+                }
+            }
+            state[name] = 2;
+            order.Add(name);
+        }
+        foreach (var name in modules.Keys.Order(StringComparer.Ordinal)) {
+            if (state.GetValueOrDefault(name) == 0) {
+                Visit(name);
+            }
+        }
+        return order;
+    }
+
+    ModuleProduct? Module(Syntax syntax, string name, Dictionary<string, Syntax> worlds, Dictionary<string, ModuleProduct> products, Diagnostics d, Stages stages, bool broken, List<string> rebuilt) {
+        var source = syntax.Tree.Source;
+        var imports = Checker.ImportsOf(syntax).Where(i => products.ContainsKey(i.Name)).Select(i => i.Name).Distinct().ToDictionary(i => i, i => products[i].Interface, StringComparer.Ordinal);
+        var ordered = Checker.ImportsOf(syntax).Where(i => imports.ContainsKey(i.Name)).Select(i => (i.Name, imports[i.Name].Hash)).ToList();
+        var migrates = syntax.Child(SyntaxKind.Migrate) is not null;
+        // A migrating module that has not changed since it was built stands as it is: what it migrated from is past.
+        var key = Builder.Key(source, ordered, null);
+        if (migrates && migrated.TryGetValue((name, key), out var kept) && built.TryGetValue(kept, out var same)) {
+            return same;
+        }
+        var (previous, two) = migrates ? Previous(name, worlds) : (null, false);
+        if (two) {
+            var token = syntax.Child(SyntaxKind.Migrate)!.Value;
+            d.Add("F005", source, token.Span, $"the running worlds hold '{name}' in two layouts, and one migrate reads one; bring them to one version first", new Edit(token.Span, ""));
+            return null;
+        }
+        var full = previous is null ? key : Builder.Key(source, ordered, previous);
+        if (built.TryGetValue(Named(name, full), out var known)) {
+            return known;
+        }
+        var symbol = stages.Run("check", () => Checker.Check(syntax, d, imports, previous));
+        if (d.Any || broken) {
+            return null;
+        }
+        if (symbol.Migrate is not null && previous is null) {
+            return null;  // checked, and nothing runs to migrate from: there is no old layout to build against
+        }
+        try {
+            var product = Builder.Build(symbol, full, imports, shaders, stages);
+            built[Named(name, full)] = product;
+            if (migrates) {
+                migrated[(name, key)] = Named(name, full);
+            }
+            rebuilt.Add(name);
+            return product;
+        } catch (Refusal r) {
+            d.Add(r.Code, source, syntax.Token(TokenKind.Name, 1)?.Span ?? syntax.Span, r.Text);
+            return null;
+        }
+    }
+
+    readonly Dictionary<(string Name, Digest Key), Digest> migrated = [];
+
+    /// <summary>A file may hold several modules, whose build keys then differ only by which one is built.</summary>
+    static Digest Named(string module, Digest key) => Hash.Tagged("puckc.module", new ByteWriter().Str(module).D(key).ToArray());
+
+    /// <summary>The state layout a module's instances have in the running plans, found by each instance's key and its earlier ones.</summary>
+    (LayoutDescriptor? Layout, bool Two) Previous(string module, Dictionary<string, Syntax> worlds) {
+        var layouts = new List<LayoutDescriptor>();
+        foreach (var (name, world) in worlds) {
+            if (!running.TryGetValue(name, out var old)) {
+                continue;
+            }
+            foreach (var i in world.All(SyntaxKind.Instance)) {
+                var aliased = i.Token(TokenKind.Colon) is not null;
+                if (Checker.NameOf(i, aliased ? 1 : 0) != module) {
+                    continue;
+                }
+                var keys = (i.Child(SyntaxKind.Lineage)?.All(SyntaxKind.Name).Select(n => n.Text) ?? []).Prepend(Checker.NameOf(i, 0)).ToList();
+                if (old.Plan.Blocks.FirstOrDefault(b => keys.Contains(b.Key)) is { } block) {
+                    layouts.Add(old.Layout(block.Layout));
+                }
+            }
+        }
+        var distinct = layouts.DistinctBy(l => l.Hash).ToList();
+        return (distinct.FirstOrDefault(), distinct.Count > 1);
+    }
+}

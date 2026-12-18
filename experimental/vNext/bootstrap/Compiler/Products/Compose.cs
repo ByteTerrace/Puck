@@ -1,0 +1,240 @@
+using Puck.Formats;
+
+namespace Puck.Compiler;
+
+/// <summary>A composed world: its plan, the bytes of what the composer itself made, and the layouts the plan names.</summary>
+public sealed record WorldProduct(string World, Plan Plan, FrameProgram? Frame, IReadOnlyDictionary<Digest, byte[]> Bytes, IReadOnlyDictionary<Digest, LayoutDescriptor> Layouts) {
+    /// <summary>What a migration from each predecessor drops, for the switch's report (spec/layout.md §7).</summary>
+    public IReadOnlyList<string> Dropped { get; init; } = [];
+    public LayoutDescriptor Layout(Digest hash) => Layouts.TryGetValue(hash, out var d) ? d : throw new KeyNotFoundException($"the plan of '{World}' names no layout {hash}");
+}
+
+/// <summary>
+/// The composer (spec/plan.md): a world and the products it instances to one plan. It reads interfaces, layouts and
+/// costs, derives each predecessor's migration, proves the memory budget, and refuses before anything is published.
+/// </summary>
+public static class Composer {
+    /// <summary>
+    /// Composes a world, or reports why not. <paramref name="predecessors"/> are the plans it may be switched from; the
+    /// running one is enough.
+    /// </summary>
+    public static WorldProduct? Compose(WorldSymbol world, IReadOnlyDictionary<string, ModuleProduct> modules, IReadOnlyList<WorldProduct> predecessors, Diagnostics diagnostics) {
+        try {
+            var made = Make(world, modules, predecessors, diagnostics);
+            if (made is not null) {
+                made.Plan.Validate();
+                made.Plan.CheckLayouts(made.Layout);
+                Budgets.CheckCpu(world.Name, made.Plan, predecessors.Select(p => p.Plan), made.Layout);
+                Binding.Check(made.Plan, d => modules.Values.First(m => m.Image == d).Code!);
+            }
+            return made;
+        } catch (Refusal r) when (r.Code == "BUD01") {
+            var need = Budgets.CpuNeed(Make(world, modules, predecessors, new Diagnostics())!.Plan, predecessors.Select(p => p.Plan), d => Known(d, modules, predecessors, world));
+            var item = world.Syntax.Child(SyntaxKind.Budget)!.Value.All(SyntaxKind.BudgetItem).First(b => Checker.NameOf(b, 0) == "cpu");
+            diagnostics.Add(r.Code, world.Source, item.Span, r.Text, new Edit(item.Span, $"cpu {(need + 1023) / 1024} KiB"));
+            return null;
+        }
+    }
+
+    static LayoutDescriptor Known(Digest d, IReadOnlyDictionary<string, ModuleProduct> modules, IReadOnlyList<WorldProduct> predecessors, WorldSymbol world) =>
+        modules.Values.Select(m => m.State).Append(StickLayout).Append(WorldBlock(world).Layout).FirstOrDefault(l => l.Hash == d) ?? predecessors.First(p => p.Layouts.ContainsKey(d)).Layout(d);
+
+    static readonly LayoutDescriptor StickLayout = new(LayoutRule.State, (StructType)Ty.Stick.ToLayout());
+
+    static uint Align(uint x, uint a) => (x + a - 1) / a * a;
+
+    /// <summary>The world block (spec/layout.md §6): the seats, then the ports, each sorted by key.</summary>
+    static (LayoutDescriptor Layout, List<SeatSymbol> Seats, List<PortSymbol> Ports) WorldBlock(WorldSymbol w) {
+        var seats = w.Seats.OrderBy(s => s.Name, StringComparer.Ordinal).ToList();
+        var ports = w.Ports.OrderBy(p => p.Name, StringComparer.Ordinal).ToList();
+        var fields = seats.Select(s => new Field($"seat_{s.Name}", s.Name, s.Type.ToLayout(), Seq<string>.Empty))
+            .Concat(ports.Select(p => new Field($"port_{p.Name}", p.Name, new StructType(
+                new Field("sender", new ArrayType(LType.Of(Scalar.U8), 32)), new Field("sender_tick", LType.Of(Scalar.U64)), new Field("record", p.Type.ToLayout())), Seq<string>.Empty)));
+        return (new LayoutDescriptor(LayoutRule.State, new StructType(fields.ToArray())), seats, ports);
+    }
+
+    static WorldProduct? Make(WorldSymbol world, IReadOnlyDictionary<string, ModuleProduct> modules, IReadOnlyList<WorldProduct> predecessors, Diagnostics diagnostics) {
+        var layouts = new Dictionary<Digest, LayoutDescriptor>();
+        var bytes = new Dictionary<Digest, byte[]>();
+        Digest Keep(LayoutDescriptor d) {
+            var encoded = d.Encode();
+            var hash = Digest.Of(encoded);
+            layouts[hash] = d;
+            bytes[hash] = encoded;
+            return hash;
+        }
+        var (block, seats, ports) = WorldBlock(world);
+        var stick = Keep(StickLayout);
+        var blocks = new List<Block> {
+            new("_world", Seq<string>.Empty, Keep(block), 0, (uint)block.Size, Block.None, Block.None, Block.None, Seq<uint>.Empty, Seq<uint>.Empty),
+        };
+        var code = new List<CodeEntry>();
+        // One mapped binding for each image bound one way: what an image imports comes before it.
+        uint Entry(ModuleProduct m) {
+            var slots = m.Code!.Imports.Select(i => i.Kind == ImportKind.DataCell ? CodeSlot.DataCell
+                : new CodeSlot(Entry(modules.Values.First(x => x.Interface.Hash == i.Interface)), i.Ordinal)).ToArray();
+            var entry = new CodeEntry(m.Image, slots);
+            var at = code.IndexOf(entry);
+            if (at < 0) {
+                code.Add(entry);
+                at = code.Count - 1;
+            }
+            return (uint)at;
+        }
+        uint Input(string source) => seats.FindIndex(s => s.Name == source) is >= 0 and var i ? (uint)block.Locate($"seat_{seats[i].Name}").Offset
+            : (uint)block.Locate($"port_{source}/record").Offset;  // a sampled read points at the record (spec/plan.md §3)
+        var end = (uint)block.Size;
+        foreach (var i in world.Instances) {
+            var m = modules[i.Module];
+            var offset = Align(end, 64);
+            blocks.Add(new Block(i.Key, i.Was, Keep(m.State), offset, (uint)m.State.Size, Entry(m), m.Tick, m.Migrate, i.Inputs.Select(Input).ToArray(), Seq<uint>.Empty));
+            end = offset + (uint)m.State.Size;
+        }
+        // Instances read only seats and ports in v1, so the order is the keys' (spec/plan.md §4).
+        var schedule = Enumerable.Range(1, blocks.Count - 1).OrderBy(i => blocks[i].Key, StringComparer.Ordinal).Select(i => (uint)i).ToArray();
+        var (frame, present, presentSize) = Frame(world, modules, blocks);
+        if (frame is not null) {
+            bytes[frame.Hash] = frame.Encode();
+        }
+        var plan = new Plan(PlanKind.World, PlanOs.Any, world.Name, world.Rate, Align(Math.Max(end, 1), StateHash.BlockSize), Block.None, Block.None,
+            code.ToArray(), blocks.ToArray(), schedule, Seq<Copy>.Empty,
+            seats.Select(s => new Seat(s.Name, stick, (uint)block.Locate($"seat_{s.Name}").Offset)).ToArray(),
+            ports.Select(p => new Port(p.Name, PortKind.SampledIn, stick, (uint)block.Locate($"port_{p.Name}").Offset, 1, (uint)StickLayout.Size, $"{p.World}.{p.Export}")).ToArray(),
+            world.Exports.OrderBy(e => e.Name, StringComparer.Ordinal).Select(e => new PlanExport(e.Name, ExportKind.Sampled, stick, (uint)block.Locate($"seat_{e.Seat}").Offset, (uint)StickLayout.Size)).ToArray(),
+            Seq<MigrationEntry>.Empty, presentSize, present, frame is null ? Seq<TargetProgram>.Empty : new[] { new TargetProgram(TargetProgram.SpirV, frame.Hash) },
+            new Budget(world.Cpu, 0, world.Gpu, 0,
+                world.Instances.Aggregate(0UL, (sum, i) => sum + modules[i.Module].Operations), FrameOperations(frame),
+                world.Instances.Select(i => modules[i.Module].Stack).DefaultIfEmpty(0UL).Max(), world.Bake, world.Targets.ToArray()));
+        var all = new Dictionary<Digest, LayoutDescriptor>(layouts);
+        foreach (var (d, l) in predecessors.SelectMany(p => p.Layouts)) {
+            all[d] = l;
+        }
+        var migrations = new List<MigrationEntry>();
+        var dropped = new List<string>();
+        foreach (var old in predecessors.Where(p => p.Plan.ArenaDigest != plan.ArenaDigest).DistinctBy(p => p.Plan.ArenaDigest)) {
+            try {
+                var derived = Derive.Program(old.Plan, plan, d => all[d]);
+                migrations.Add(new MigrationEntry(old.Plan.ArenaDigest, derived.Program));
+                dropped.AddRange(derived.Dropped.Except(dropped));
+                UnusedMigrates(world, modules, blocks, old, derived.Program, diagnostics);
+            } catch (Refusal r) when (r.Code is "LAY07" or "LAY08") {
+                Refused(r, world, modules, old, diagnostics);
+                return null;
+            }
+        }
+        if (diagnostics.Any) {
+            return null;
+        }
+        plan = plan with { Migrations = migrations.OrderBy(m => m.From.ToString(), StringComparer.Ordinal).ToArray() };
+        plan = plan with { Budget = plan.Budget with { CpuNeed = Budgets.CpuNeed(plan, predecessors.Select(p => p.Plan), d => all[d]) } };
+        bytes[plan.Hash] = plan.Encode();
+        return new WorldProduct(world.Name, plan, frame, bytes, layouts) { Dropped = dropped };
+    }
+
+    /// <summary>
+    /// The frame's CPU recording operations (spec/budget.md §2): per pass, begin, bind, push, draw and end, one per
+    /// pushed value, and one per barrier.
+    /// </summary>
+    static ulong FrameOperations(FrameProgram? f) => f is null ? 0 : f.Passes.Aggregate(0UL, (sum, p) => sum + 5 + (ulong)p.Push.Sum(s => s.Count) + (ulong)p.Barriers.Count);
+
+    // ---- the frame
+
+    /// <summary>
+    /// One frame program from every instance's pass, in instance order, and the present fields its <c>shown</c> values
+    /// name (spec/plan.md §5). Without shader products there is no frame program, and the plan says so by having none.
+    /// </summary>
+    static (FrameProgram? Frame, Seq<Copy> Present, uint Size) Frame(WorldSymbol world, IReadOnlyDictionary<string, ModuleProduct> modules, List<Block> blocks) {
+        var present = new List<Copy>();
+        var passes = new List<FramePass>();
+        var constants = new ByteWriter();
+        var end = 0u;
+        var complete = true;
+        for (var b = 1; b < blocks.Count; b++) {
+            var m = modules[world.Instances[b - 1].Module];
+            if (m.Pass is not { } pass) {
+                continue;
+            }
+            complete &= pass.Vertex is not null && pass.Fragment is not null;
+            var at = new Dictionary<int, uint>();  // where in the present block each shown field lies
+            var sources = new List<PushSource>();
+            foreach (var part in pass.Parts) {
+                if (part.Constant is { } bytes) {
+                    sources.Add(new PushSource(part.Kind, part.To, part.Count, (uint)constants.Length, 0));
+                    constants.Bytes(bytes);
+                    continue;
+                }
+                var (_, _, offsets) = Measure.Struct(m.State.Root, LayoutRule.State);
+                for (var k = 0u; k < part.Count; k++) {
+                    // A part may run over neighbouring fields; each is presented whole, once.
+                    var field = Enumerable.Range(0, offsets.Length).Last(i => offsets[i] <= part.Offset + (k * part.Size));
+                    if (!at.ContainsKey(field)) {
+                        var (size, align) = Measure.Of(m.State.Root.Fields[field].Type, LayoutRule.State);
+                        end = Align(end, (uint)align);
+                        at.Add(field, end);
+                        present.Add(new Copy(blocks[b].Offset + (uint)offsets[field], end, (uint)size));
+                        end += (uint)size;
+                    }
+                    var from = at[field] + (uint)(part.Offset + (k * part.Size) - offsets[field]);
+                    var interpolate = part.Kind == PushSource.PresentRaw ? 0u : 1u;
+                    if (k > 0 && sources[^1].From + (sources[^1].Count * (uint)part.Size) == from) {
+                        sources[^1] = sources[^1] with { Count = sources[^1].Count + 1 };
+                    } else {
+                        sources.Add(new PushSource(part.Kind, part.To + (4 * k), 1, from, interpolate));
+                    }
+                }
+            }
+            passes.Add(new FramePass(1, FramePass.Swapchain, passes.Count == 0 ? 0u : 1u, pass.Clear, pass.Vertex ?? Digest.Zero, pass.Fragment ?? Digest.Zero, Digest.Zero,
+                pass.Push?.Hash ?? Digest.Zero, (uint)(pass.Push?.Size ?? 0), pass.Vertices, 1, new uint[] { 0, 0, 0 }, sources.ToArray(), Seq<FrameBarrier>.Empty));
+        }
+        var frame = passes.Count == 0 || !complete ? null : new FrameProgram(Seq<FrameResource>.Empty, passes.ToArray(), constants.ToArray());
+        frame?.Validate(end);
+        return (frame, present.ToArray(), end);
+    }
+
+    // ---- refusals, pointed at the source
+
+    /// <summary>
+    /// A layout change the deriver refuses (spec/layout.md §7), at the field, with the old version's type or the retired
+    /// name as its fix. The running plan is untouched.
+    /// </summary>
+    static void Refused(Refusal r, WorldSymbol world, IReadOnlyDictionary<string, ModuleProduct> modules, WorldProduct old, Diagnostics diagnostics) {
+        var path = r.Path?.Split('/') ?? [];
+        var instance = world.Instances.FirstOrDefault(i => path.Length > 0 && i.Key == path[0]);
+        if (instance is null || modules[instance.Module].Symbol is not { } symbol) {
+            diagnostics.Add(r.Code, world.Source, world.Syntax.Span, r.Text);
+            return;
+        }
+        if (path.Length == 1 && r.Key is { } earlier) {
+            var node = world.Syntax.All(SyntaxKind.Instance).First(i => Checker.NameOf(i, 0) == instance.Key);
+            diagnostics.Add(r.Code, world.Source, instance.Span, r.Text, new Edit(Span.At(node.Span.End), instance.Was.Count == 0 ? $" from {earlier}" : $", {earlier}"));
+            return;
+        }
+        var field = symbol.Fields.FirstOrDefault(f => path.Length > 1 && f.Variable.Name == path[1]);
+        var before = old.Plan.Blocks.First(b => b.Key == instance.Key || instance.Was.Contains(b.Key));
+        if (r.Code == "LAY08" && field is not null) {
+            var was = old.Layout(before.Layout).Root.Fields.First(f => f.Key == field.Variable.Name || field.Was.Contains(f.Key));
+            diagnostics.Add(r.Code, symbol.Source, field.Type, r.Text, new Edit(field.Type, Ty.FromLayout(was.Type).ToString()));
+            return;
+        }
+        // A name that vanished is retired; a lineage that was cut is given back.
+        if (field is not null && r.Key is { } alias) {
+            diagnostics.Add(r.Code, symbol.Source, field.Name, r.Text, new Edit(Span.At(field.All.End), field.Was.Count == 0 ? $" from {alias}" : $", {alias}"));
+            return;
+        }
+        var state = symbol.Syntax.Child(SyntaxKind.State);
+        var gone = r.Key ?? path[^1];
+        diagnostics.Add(r.Code, symbol.Source, state?.Token(TokenKind.Name)?.Span ?? symbol.Syntax.Span, r.Text, state is { } s
+            ? new Edit(Span.At(s.Span.End - 1), $"  retired {gone}\n") : new Edit(Span.At(symbol.Syntax.Token(TokenKind.Name, 1)!.Value.End), $"\nstate {{ retired {gone} }}"));
+    }
+
+    /// <summary>A migrate the derived program never calls would be code that looks as if it ran (spec/plan.md §6).</summary>
+    static void UnusedMigrates(WorldSymbol world, IReadOnlyDictionary<string, ModuleProduct> modules, List<Block> blocks, WorldProduct old, Seq<MigrationOp> program, Diagnostics diagnostics) {
+        for (var b = 1; b < blocks.Count; b++) {
+            var m = modules[world.Instances[b - 1].Module];
+            var mine = m.Migrates && m.Symbol?.Previous is { } previous && old.Plan.Blocks.Any(x => x.Layout == previous.Hash && (x.Key == blocks[b].Key || blocks[b].Was.Contains(x.Key)));
+            if (mine && !program.Any(op => op is MigrationOp.Call c && c.Block == b) && m.Symbol!.Syntax.Child(SyntaxKind.Migrate) is { } s) {
+                diagnostics.Add("F004", m.Symbol.Source, s.Span, "this migrate never runs: every field comes across without it; remove it", new Edit(s.Span, ""));
+            }
+        }
+    }
+}

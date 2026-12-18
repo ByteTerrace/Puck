@@ -746,20 +746,34 @@ public sealed class Parser {
         _ => false,
     };
 
+    /// <summary>The token the outermost expression being read began at, or -1 outside one.</summary>
+    int expressionStart = -1;
+
+    /// <summary>Refuses nesting no stack should follow; the fix cuts the whole expression (or statement) that holds it.</summary>
     void TooDeep() {
         var m = Mark();
-        var start = tokens[at].Start;
-        var level = 0;
-        do {
-            level += Kind is TokenKind.OpenParen or TokenKind.OpenBrace ? 1 : Kind is TokenKind.CloseParen or TokenKind.CloseBrace ? -1 : 0;
+        var from = expressionStart < 0 ? at : expressionStart;
+        int End(int i) {
+            var level = 0;
+            do {
+                level += tokens[i].Kind is TokenKind.OpenParen or TokenKind.OpenBrace or TokenKind.OpenBracket ? 1 : tokens[i].Kind is TokenKind.CloseParen or TokenKind.CloseBrace or TokenKind.CloseBracket ? -1 : 0;
+                i++;
+            } while (tokens[i].Kind != TokenKind.End && (level > 0 || tokens[i].Kind is not (TokenKind.CloseParen or TokenKind.CloseBrace or TokenKind.CloseBracket or TokenKind.Comma)));
+            return i;
+        }
+        var span = new Span(tokens[from].Start, tokens[End(from) - 1].End);
+        Report("S006", tokens[at].Span, $"this is nested more than {MaxDepth} deep; name a part with 'let'", new Edit(span, expressionStart < 0 ? "" : "0"));
+        for (var end = End(at); at < end;) {
             Take();
-        } while (Kind != TokenKind.End && (level > 0 || Kind is not (TokenKind.CloseParen or TokenKind.CloseBrace or TokenKind.Comma)));
-        var span = new Span(start, Math.Max(start, AfterPrevious));
-        Report("S006", span, $"this is nested more than {MaxDepth} deep; name a part with 'let'", new Edit(span, "0"));
+        }
         Close(m, SyntaxKind.Error);
     }
 
     void Expression() {
+        var outermost = expressionStart < 0;
+        if (outermost) {
+            expressionStart = at;
+        }
         if (++depth > MaxDepth) {
             TooDeep();
         } else if (Is("if")) {
@@ -771,6 +785,9 @@ public sealed class Parser {
             Climb(1);
         }
         depth--;
+        if (outermost) {
+            expressionStart = -1;
+        }
     }
 
     void ThenElse(int m) {
@@ -846,8 +863,16 @@ public sealed class Parser {
         Close(m, SyntaxKind.Unary);
     }
 
+    /// <summary>Whether the token stands on a later line than the one before it.</summary>
+    bool OnNewLine => source.Text.AsSpan(tokens[at].Start - tokens[at].Trivia, tokens[at].Trivia).Contains('\n');
+
+    /// <summary>
+    /// A value and what follows it. Only a name is called, and its '(' stands on its line: a '(' on the next line begins
+    /// the next value, as a vertex block's last line does.
+    /// </summary>
     void Postfix() {
         var m = Mark();
+        var callable = Kind == TokenKind.Name;
         switch (Kind) {
             case TokenKind.Number:
                 Take();
@@ -884,11 +909,13 @@ public sealed class Parser {
                 } else {
                     Missing("a member's name", "x");
                 }
+                callable = true;
                 Close(m, SyntaxKind.Select);
-            } else if (Kind == TokenKind.OpenParen) {
+            } else if (Kind == TokenKind.OpenParen && callable && !OnNewLine) {
                 Arguments();
                 Close(m, SyntaxKind.Invoke);
-            } else if (Kind == TokenKind.OpenBracket) {
+                callable = false;
+            } else if (Kind == TokenKind.OpenBracket && !OnNewLine) {
                 Take();
                 Expression();
                 Expect(TokenKind.CloseBracket, "]");

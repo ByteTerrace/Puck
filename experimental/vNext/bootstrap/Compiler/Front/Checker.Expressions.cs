@@ -149,7 +149,7 @@ public sealed partial class Checker {
     /// <summary>Node code: raw memory, the host, foreign calls. A tick or shader may hold none of it.</summary>
     void Node(Span span, string what) {
         if (where is Where.Tick or Where.Migrate) {
-            Error("E002", span, $"{what}, and simulation reaches neither memory, the host nor foreign code", Replace(span, "null"));
+            Error("E002", span, $"{what}, and simulation reaches neither memory, the host nor foreign code", Replace(span, "0"));
         } else if (where is Where.Shader or Where.Push) {
             Error("E003", span, $"{what}, and shaders reach no memory; push the value instead", Replace(span, "0"));
         }

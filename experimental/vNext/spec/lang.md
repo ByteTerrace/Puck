@@ -78,3 +78,131 @@ world Hall {
   budget { cpu 64 KiB, gpu 1 MiB }
 }
 ```
+
+## Beyond the page
+
+What the slice's `vec2` state and the stub need, in the same style: one way to write each thing, and context gives the
+type. The page above stays the whole of what a world's author meets first.
+
+### 4 · Values and control
+
+```puck
+module Meter
+input lever: Stick
+struct Reach { low: fixed high: fixed }
+state {
+  pos: vec2 = (0, 0)
+  count: u32 = 0
+  retired total
+}
+const limits: [fixed; 3] = (0.25, 0.5, 1)  // a table: read by index
+fn within(x: fixed, reach: Reach) -> fixed {
+  if x < reach.low { return reach.low }
+  return min(x, reach.high)
+}
+tick {
+  var best = limits[0]
+  for i in 0..3 {
+    if limits[i] < abs(pos.x) { continue }
+    best = limits[i]
+    break
+  }
+  pos = pos + lever.dir * 0.01
+  pos.y = within(pos.y, Reach(low = -best, high = best))
+  count = wrap(count + 1)
+}
+```
+
+- **Types:** `bool`, `i8`…`i64`, `u8`…`u64`, `fixed`, `fixed32`, `vec2` `vec3` `vec4` (of `fixed`, or `vec2<i32>`), a `struct`,
+  and in a pass `f32`, `f32x2` `f32x3` `f32x4`. A number nothing else types is `i32` when whole, else `fixed` (`f32` in a pass).
+- **Values:** `let` keeps its value, `var` changes. Each needs a type or a first value, and is read only where every path gave
+  it one. A struct names its members. Names are distinct, inside a module too.
+- **Operators,** loosest first: `or`, `and`, `not`; `== != < <= > >=`, which do not chain; `|`, `^`, `&`, `<< >>`, `+ -`, `* / %`;
+  unary `-` and `~`. `if c then a else b` is a value. `and` and `or` run their right side only when it matters.
+- **Functions:** `clamp min max abs wide narrow round floor`, and a type's name converts: `fixed(n)`, `u8(x)`. `fn` sees its parameters
+  only and ends in `return`. A pass's blocks end in their value. No recursion.
+- **Loops** stop: `for i in a..b` counts up to but not including `b`, `while c bound N` runs at most `N` times, and a `for` whose length
+  is not known to be small states its `bound` too.
+- **Whole numbers are proved.** `+ - *` must fit their type, a divisor must not be zero, a shift must be below the width, an index
+  inside its table. Ranges come from loops, comparisons, `clamp`, `min`, `max`, `&` and `%`. Where a range is not enough, `wrap(a + b)` keeps the
+  low bits (of everything inside it) and `sat(a + b)` saturates the one operation. `fixed` always saturates and needs neither.
+- A comment runs from `//` to the end of the line. A `(` or `[` on a new line begins a new value.
+- A field removed from state leaves its name behind: `retired total`. State holds no arrays, pools, handles or streams yet.
+
+### 5 · The node and the stub
+
+Code that reaches memory, the host or the OS. The effect is inferred, as everywhere: a tick or a shader that calls it is
+refused.
+
+```puck
+module Hello
+import Words
+cell context
+foreign win64 "kernel32.dll" {
+  fn GetStdHandle(which: u32) -> ptr
+  fn WriteFile(file: ptr, bytes: ptr, count: u32, written: ptr, overlapped: ptr) -> i32
+}
+foreign win64 {
+  fn window(handle: ptr, message: u32, w: u64, l: i64) -> i64 {
+    store(u32, address(context), message)
+    return 0
+  }
+  fn callback(value: u32) -> u32
+}
+entry(start: ptr) -> u32 {
+  let written = stack(8)
+  let out = GetStdHandle(Words.output())
+  if WriteFile(out, "hello, puck", u32(length("hello, puck")), written, null) == 0 { return 1 }
+  return load(u32, written) & 1
+}
+
+module Words
+export fn output() -> u32 { return 4294967285 }
+fn line(host: Host) { host.log("ready", length("ready")) }
+```
+
+- `ptr` is an address: `load(u32, p + 4)`, `store(u32, p, x)`, `null`, `u64(p)` and `ptr(n)`. `stack(64)` is a zeroed buffer of the
+  function's own; `"text"` the address of UTF-8 bytes and a zero, `length("text")` their count without it; `cell context`
+  64 bytes the stub owns (`abi.md` §7), `address(context)` where they are.
+- `export fn` is what another module's `import` calls as `Words.output()`. An exported function passes numbers, bools and addresses.
+- `host: Host` is the HostTable (`abi.md` §5): its entries are called by name.
+- `foreign win64` or `foreign sysv` declares foreign functions (`abi.md` §2). With a library, an executable imports them
+  (`as "symbol"` and `version "GLIBC_2.34"` may follow one); without one, the call's first argument is the function's
+  address, `callback(p, 1)`. One with a body is entered by foreign code, and `address(window)` is what the OS is given. A last
+  `...` parameter makes it variadic.
+- `entry` makes the module a program: it takes the platform's start value (the PEB on Windows, the address of `argc` on Linux)
+  and gives the exit code.
+
+### 6 · Worlds
+
+Two instances of a module have their own names, `left: Lift(lever = pad)`, and a renamed one keeps its state by
+`Elevator(lever = pad) from Lift`. A budget may also state `tick 20 us @ deck`, `frame 1 ms @ deck` and `bake 0` (`budget.md` §1).
+
+## Diagnostics
+
+`path:line:column: error CODE: problem`, then the fix as edits; `puckc check --json` gives both as data and `--fix` applies them.
+What the composer refuses keeps its spec's code and text (`LAY08`, `BUD01`, ...), with a place and a fix.
+
+| Codes | About |
+|---|---|
+| `L001` `L002` `L003` | a character outside the language; a number with a suffix; an unclosed string |
+| `S001` `S002` `S003` `S004` | a missing token; a stray one; a word of the language as a name; no item or world begins here |
+| `S005` `S006` `S007` `S008` | a `while` without `bound`; nesting past 200; `&&` for `and`; chained comparisons |
+| `N001` `N002` `N003` `N004` | an unknown name, with the nearest; a name used twice; a second tick, state, pass or stage; an unknown module |
+| `N005` `N006` `N007` `N008` | an unknown convention, stage output or input; a constant defined by itself; `old` outside a migrate; a name of the wrong kind |
+| `N009` `N010` `N011` `N012` `N013` | state or an input out of reach; an unknown member; an assignment to what keeps its value; a pass without a part; imports in a circle |
+| `T001` `T002` `T003` `T004` | one type where another is needed; a number outside its type; a fraction in a whole type; a vector of the wrong length |
+| `T005` `T006` `T007` `T008` | `fixed32` and `fixed` mixed; an operator on the wrong kind; values that do not compare; an address in state |
+| `T009` `T010` `T011` `T012` | an input that is no device record; an empty struct; a table used whole; a type no foreign call takes |
+| `T013` `T014` `T015` `T016` | a vector of non-numbers; a type not in the language yet; a constant of the wrong kind; a table of the wrong length |
+| `T017` `T018` `T019` `T020` | a type no export passes; the wrong number of arguments; a conversion that changes nothing; an index on no table |
+| `T021` `T022` `T023` | a struct's members; a value nothing takes, or a call that gives none; a push block over 128 bytes |
+| `E001` `E002` `E003` `E004` | a float in simulation; node code in simulation; a type or call no shader has; recursion |
+| `E005` `E006` `E007` | live state in a pass; `corner` outside a vertex; a push member that is computed |
+| `R001` `R002` `R003` `R004` | a result that may not fit; a divisor that may be zero; the least value over -1; a shift past the width |
+| `R005` `R006` `R007` `R008` `R009` | an index past the table; `clamp`'s bounds crossed; a rounding that may not fit; a count that is no whole constant; a loop without a small bound |
+| `A001` `A002` `A003` `A004` | a value read before it has one; a migrate that misses or repeats a field; a field without a default; a constant that is not one |
+| `A005` `A006` `A007` `A008` | `break` outside a loop; code never reached; a path that gives no result; a value without type or start |
+| `F001` `F002` `F003` `F004` `F005` | a name given to two fields; a retired name used; a name over 64 characters; a migrate that never runs; one migrate for two old layouts |
+| `W001` `W002` `W003` `W004` | a world without a rate; a rate that does not divide 50400; no such seat or port; no such input |
+| `W005` `W006` `W007` | an input bound to nothing; a budget missing; a budget that cannot be read |

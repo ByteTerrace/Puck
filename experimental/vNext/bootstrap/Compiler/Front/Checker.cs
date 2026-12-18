@@ -468,7 +468,7 @@ public sealed partial class Checker {
                 }
             }
         }
-        if (!diagnostics.Any) {
+        if (!diagnostics.Any && module.Fields.All(f => !f.Variable.Type.IsUnknown)) {
             module.State = Layout();
         }
     }

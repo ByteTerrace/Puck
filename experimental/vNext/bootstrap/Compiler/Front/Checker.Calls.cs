@@ -25,9 +25,6 @@ public sealed partial class Checker {
         if (callee.Kind == SyntaxKind.Select) {
             return MemberCall(s, callee);
         }
-        if (callee.Kind != SyntaxKind.Name) {
-            return Bad("T020", callee.Span, "only a name is called", Replace(s.Span, callee.Text));
-        }
         var name = callee.Text;
         if (functions.TryGetValue(name, out var f)) {
             return FunctionCall(s, f);

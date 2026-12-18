@@ -4,6 +4,7 @@
     <PropertyGroup>
         <RootNamespace>Puck.Compiler</RootNamespace>
         <AssemblyName>puckc</AssemblyName>
+        <OutputType>Exe</OutputType>
     </PropertyGroup>
 
     <ItemGroup>
