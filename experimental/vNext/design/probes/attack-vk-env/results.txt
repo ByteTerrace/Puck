@@ -46,3 +46,7 @@ private_bytes_MiB before_loader=81.6 after_vkCreateInstance=83.7 after_vkCreateD
 threads before_loader=10 after_vkCreateDevice=44
 instance_layers_visible=3 [VK_LAYER_MESA_device_select,VK_LAYER_INTEL_nullhw,VK_LAYER_MESA_overlay]
 device_ext VK_GOOGLE_display_timing=NO VK_KHR_present_wait=NO VK_EXT_present_timing=NO VK_KHR_pipeline_executable_properties=NO (lavapipe)
+
+# Label correction: "after_11_pipelines" above means after 21 pipelines were created and destroyed (10 unique, 10 repeated,
+# 1 with statistics); the source now prints after_21_pipelines_created_and_destroyed. "modules_added" includes one managed
+# assembly (System.Memory.dll): 40 native DLLs on Windows.

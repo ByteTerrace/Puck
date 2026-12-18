@@ -173,7 +173,7 @@ internal static unsafe class Program
         long priv3 = Priv();
         var added = Modules(); added.ExceptWith(mods0);
         var names = added.Select(Path.GetFileName).OrderBy(s => s, StringComparer.OrdinalIgnoreCase).ToList();
-        Console.WriteLine($"private_bytes_MiB before_loader={priv0 / 1048576.0:F1} after_vkCreateInstance={priv1 / 1048576.0:F1} after_vkCreateDevice={priv2 / 1048576.0:F1} after_11_pipelines={priv3 / 1048576.0:F1}");
+        Console.WriteLine($"private_bytes_MiB before_loader={priv0 / 1048576.0:F1} after_vkCreateInstance={priv1 / 1048576.0:F1} after_vkCreateDevice={priv2 / 1048576.0:F1} after_21_pipelines_created_and_destroyed={priv3 / 1048576.0:F1}");
         Console.WriteLine($"threads before_loader={thr0} after_vkCreateDevice={thr2}");
         Console.WriteLine($"modules_added_by_loader_and_driver={names.Count} [{string.Join(",", names)}]");
         return 0;
