@@ -11,6 +11,11 @@ view leaves the first residency alive until teardown, when the rig releases
 both and drains device retirement. The crossing law checks that no model buffer
 remains live.
 
+Mesh scans read the planes through a hold for the duration of the loop.
+The test extensions in `SdfMeshPlanes` copy a whole plane on each access.
+Use them when the copy has to outlive a hold. The large cluster law bounds
+allocations while checking every corner and seam.
+
 `SdfWorkDetailLawTests` holds sky and shadow labels to the packed detail row
 address and checks that sky evaluations, hashes and texture loads count beside
 their kernel operations. Device execution remains with the GPU counter gates.

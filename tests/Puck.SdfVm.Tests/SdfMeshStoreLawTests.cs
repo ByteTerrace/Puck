@@ -299,9 +299,10 @@ public sealed class SdfMeshStoreLawTests {
             Assert.True(condition: store.TryRead(geometry: Geometry, identity: Identity, materials: out _, mesh: out var decoded, refusal: out _));
             Assert.NotNull(@object: decoded);
             Assert.Equal(expected: cell, actual: decoded.BakeCell);
+            using var held = decoded.Hold();
             for (var index = 0; (index < positions.Length); index++) {
-                Assert.InRange(Vector3.Distance(value1: positions[index], value2: decoded.Positions.Span[index]), 0f, GridStep(mesh: source));
-                Assert.InRange(Vector3.Distance(value1: normals[index], value2: decoded.Normals.Span[index]), 0f, 0.0001f);
+                Assert.InRange(Vector3.Distance(value1: positions[index], value2: held.Positions.Span[index]), 0f, GridStep(mesh: source));
+                Assert.InRange(Vector3.Distance(value1: normals[index], value2: held.Normals.Span[index]), 0f, 0.0001f);
             }
             Assert.Equal(indices, decoded.Indices.ToArray());
             Assert.Equal(palette, decoded.TriangleMaterials.ToArray());
@@ -339,8 +340,8 @@ public sealed class SdfMeshStoreLawTests {
         Assert.NotNull(@object: decoded);
         Assert.Equal(decoded.Chunks[0].Positions.Span[2], decoded.Chunks[1].Positions.Span[2]);
         for (var chunk = 0; (chunk < source.Chunks.Count); chunk++) {
-            var original = source.Chunks[chunk];
-            var read = decoded.Chunks[chunk];
+            using var original = source.Chunks[chunk].Hold();
+            using var read = decoded.Chunks[chunk].Hold();
 
             Assert.Equal(original.Indices.ToArray(), read.Indices.ToArray());
             for (var vertex = 0; (vertex < original.Positions.Length); vertex++) {

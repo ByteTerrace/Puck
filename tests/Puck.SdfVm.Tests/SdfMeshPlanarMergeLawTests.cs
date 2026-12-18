@@ -117,8 +117,9 @@ public sealed class SdfMeshPlanarMergeLawTests {
         Assert.True(condition: (merged.TriangleCount < plane.TriangleCount));
         Assert.DoesNotContain(expected: plane.Positions.Span[((6 * (Cells + 1)) + 6)], collection: kept);
         Assert.Equal(expected: Mixed(mesh: plane), actual: Mixed(mesh: merged));
+        using var grid = plane.Hold();
         for (var y = 0; (y <= (Cells / 2)); y++) {
-            Assert.Contains(expected: plane.Positions.Span[((y * (Cells + 1)) + (Cells / 2))], collection: kept);
+            Assert.Contains(expected: grid.Positions.Span[((y * (Cells + 1)) + (Cells / 2))], collection: kept);
         }
 
         // A mesh that carries no vertex normals, or one triangle, or no region of two, is the mesh itself; here the first
@@ -226,11 +227,13 @@ public sealed class SdfMeshPlanarMergeLawTests {
         var beforeMembers = before.VertexMembers.Span;
         var afterMembers = after.VertexMembers.Span;
 
-        for (var vertex = 0; (vertex < before.Positions.Length); vertex++) {
-            _ = vertices.Add(item: (before.Positions.Span[vertex], before.Normals.Span[vertex], (beforeMembers.IsEmpty ? SdfMesh.NoMember : beforeMembers[vertex])));
+        using var original = before.Hold();
+        using var merged = after.Hold();
+        for (var vertex = 0; (vertex < original.Positions.Length); vertex++) {
+            _ = vertices.Add(item: (original.Positions.Span[vertex], original.Normals.Span[vertex], (beforeMembers.IsEmpty ? SdfMesh.NoMember : beforeMembers[vertex])));
         }
-        for (var vertex = 0; (vertex < after.Positions.Length); vertex++) {
-            Assert.Contains(expected: (after.Positions.Span[vertex], after.Normals.Span[vertex], (afterMembers.IsEmpty ? SdfMesh.NoMember : afterMembers[vertex])), collection: vertices);
+        for (var vertex = 0; (vertex < merged.Positions.Length); vertex++) {
+            Assert.Contains(expected: (merged.Positions.Span[vertex], merged.Normals.Span[vertex], (afterMembers.IsEmpty ? SdfMesh.NoMember : afterMembers[vertex])), collection: vertices);
         }
 
         var (areaBefore, areaAfter) = (Areas(mesh: before), Areas(mesh: after));

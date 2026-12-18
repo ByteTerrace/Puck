@@ -299,13 +299,15 @@ public sealed partial class SdfMeshPathBakeLawTests : IClassFixture<SdfMeshPathB
         // again lands after the ones it loaded: the law pairs each draw with the other run's draw of the same mesh, in
         // whatever row it stands.
         static bool Same(SdfMesh source, SdfMesh decoded) {
-            if (!source.Indices.Span.SequenceEqual(other: decoded.Indices.Span) ||
-                !source.TriangleMaterials.Span.SequenceEqual(other: decoded.TriangleMaterials.Span) ||
-                (source.Positions.Length != decoded.Positions.Length)) {
+            using var original = source.Hold();
+            using var loaded = decoded.Hold();
+            if (!original.Indices.Span.SequenceEqual(other: loaded.Indices.Span) ||
+                !original.TriangleMaterials.Span.SequenceEqual(other: loaded.TriangleMaterials.Span) ||
+                (original.Positions.Length != loaded.Positions.Length)) {
                 return false;
             }
-            for (var vertex = 0; (vertex < source.Positions.Length); vertex++) {
-                if (Vector3.Distance(value1: source.Positions.Span[vertex], value2: decoded.Positions.Span[vertex]) > (source.BakeCell.Length() / 1024f)) { return false; }
+            for (var vertex = 0; (vertex < original.Positions.Length); vertex++) {
+                if (Vector3.Distance(value1: original.Positions.Span[vertex], value2: loaded.Positions.Span[vertex]) > (source.BakeCell.Length() / 1024f)) { return false; }
             }
             return true;
         }

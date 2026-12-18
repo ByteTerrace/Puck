@@ -77,13 +77,15 @@ public sealed class SdfMeshCollapseLawTests {
     }
     private static HashSet<(Vector3, Vector3)> FeatureEdges(SdfMesh mesh, ReadOnlyMemory<uint> indices) {
         var edges = new Dictionary<(Vector3, Vector3), HashSet<(uint, uint)>>();
+        using var held = mesh.Hold();
+        var positions = held.Positions.Span;
 
         for (var at = 0; (at < indices.Length); at += 3) {
             for (var corner = 0; (corner < 3); corner++) {
                 var a = indices.Span[(at + corner)];
                 var b = indices.Span[(at + ((corner + 1) % 3))];
-                var pa = mesh.Positions.Span[((int)a)];
-                var pb = mesh.Positions.Span[((int)b)];
+                var pa = positions[(int)a];
+                var pb = positions[(int)b];
 
                 if ((pa.X, pa.Y, pa.Z).CompareTo(other: (pb.X, pb.Y, pb.Z)) > 0) { (pa, pb) = (pb, pa); (a, b) = (b, a); }
                 if (!edges.TryGetValue(key: (pa, pb), value: out var copies)) { copies = []; edges.Add(key: (pa, pb), value: copies); }
@@ -238,14 +240,15 @@ public sealed class SdfMeshCollapseLawTests {
         // triangle order. A midpoint can first see either incident face. If its
         // first witness is too far away, the rest of the old fan must still count.
         foreach (var source in new[] { Sphere(8), Cube(8), Plane(12) }) {
-            var indices = new uint[source.Indices.Length];
-            var materials = new uint[source.TriangleMaterials.Length];
+            using var held = source.Hold();
+            var indices = new uint[held.Indices.Length];
+            var materials = new uint[held.TriangleMaterials.Length];
             for (var triangle = 0; triangle < source.TriangleCount; triangle++) {
                 var opposite = source.TriangleCount - 1 - triangle;
                 for (var corner = 0; corner < 3; corner++) {
-                    indices[3 * triangle + corner] = source.Indices.Span[3 * opposite + (triangle + corner) % 3];
+                    indices[3 * triangle + corner] = held.Indices.Span[3 * opposite + (triangle + corner) % 3];
                 }
-                if (materials.Length > 0) { materials[triangle] = source.TriangleMaterials.Span[opposite]; }
+                if (materials.Length > 0) { materials[triangle] = held.TriangleMaterials.Span[opposite]; }
             }
             var mesh = new SdfMesh(source.Positions, indices, source.Normals, materials) { BakeCell = source.BakeCell };
             var levelled = SdfMeshCollapse.Levels(mesh);
@@ -351,7 +354,7 @@ public sealed class SdfMeshCollapseLawTests {
         var large = new SdfMesh(indices: sphere.Indices, normals: sphere.Normals, positions: sphere.Positions.ToArray().Select(selector: static point => (3f * point)).ToArray()) { BakeCell = (3f * sphere.BakeCell) };
         var levelled = SdfMeshCollapse.Levels(mesh: large);
         var clusters = Assert.IsType<SdfMeshClusters>(@object: levelled.Clusters);
-        var positions = levelled.Positions.Span;
+        using var held = levelled.Hold();
 
         Assert.InRange(actual: clusters.Count, low: 2, high: SdfMeshClusters.MostClusters);
         Assert.InRange(actual: clusters.Levels, low: 2, high: Math.Min(val1: SdfMeshClusters.MostLevels, val2: (levelled.Levels.Count + 1)));
@@ -361,9 +364,10 @@ public sealed class SdfMeshCollapseLawTests {
 
         // Each clustered level's triangles are its clusters' runs, each run within its cluster's box; and every position
         // two clusters share at level zero is a vertex of both at every clustered level.
-        HashSet<Vector3>[] Runs(int level) {
+        HashSet<Vector3>[] Runs(SdfMesh.Held planes, int level) {
             var start = GC.GetAllocatedBytesForCurrentThread();
-            var indices = levelled.LevelIndices(level: level).Span;
+            var positions = planes.Positions.Span;
+            var indices = planes.LevelIndices(level: level).Span;
             // One index plane and growing sets of unique vertices, with room for hash table growth.
             // Check early as well as at the end so a copy per corner cannot churn through gigabytes.
             var limit = (1L << 20) + 128L * indices.Length;
@@ -375,7 +379,7 @@ public sealed class SdfMeshCollapseLawTests {
                 sets[cluster] = [];
                 Assert.Equal(expected: first, actual: clusters.FirstTriangle(cluster: cluster, level: level));
                 for (var corner = (3 * first); (corner < (3 * (first + clusters.Triangles(cluster: cluster, level: level)))); corner++) {
-                    var point = levelled.Positions.Span[((int)indices[corner])];
+                    var point = positions[(int)indices[corner]];
 
                     Assert.True(condition: (Vector3.Min(value1: point, value2: clusters.Low(cluster: cluster)) == clusters.Low(cluster: cluster)) && (Vector3.Max(value1: point, value2: clusters.High(cluster: cluster)) == clusters.High(cluster: cluster)));
                     sets[cluster].Add(item: point);
@@ -386,10 +390,10 @@ public sealed class SdfMeshCollapseLawTests {
             Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - start, 0L, limit);
             return sets;
         }
-        var own = Runs(level: 0);
+        var own = Runs(held, level: 0);
 
         for (var level = 1; (level < clusters.Levels); level++) {
-            var sets = Runs(level: level);
+            var sets = Runs(held, level: level);
 
             for (var a = 0; (a < clusters.Count); a++) {
                 for (var b = (a + 1); (b < clusters.Count); b++) {
@@ -400,7 +404,7 @@ public sealed class SdfMeshCollapseLawTests {
                 }
             }
         }
-        Assert.True(condition: (positions.Length >= large.VertexCount));
+        Assert.True(condition: (held.Positions.Length >= large.VertexCount));
     }
     [Fact]
     public void AMaterialsEdgeAndAnOpenEdgeStay() {
