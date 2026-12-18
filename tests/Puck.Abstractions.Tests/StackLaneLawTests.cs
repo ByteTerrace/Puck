@@ -15,58 +15,61 @@ public sealed class StackLaneLawTests {
     public void ACallWithFlowSuppressedDoesNotLeaveValuesOnTheWorker() {
         using var lane = new StackLane(name: "isolated lane", stackBytes: (1 << 20));
         var local = new AsyncLocal<byte[]?>();
+
         using (ExecutionContext.SuppressFlow()) {
-            _ = lane.Run(local, static slot => {
+            _ = lane.Run(state: local, work: static slot => {
                 slot.Value = new byte[1024];
                 return true;
-            }, in Reason);
-            Assert.Null(lane.Run(local, static slot => slot.Value, in Reason));
+            }, reason: in Reason);
+            Assert.Null(@object: lane.Run(state: local, work: static slot => slot.Value, reason: in Reason));
         }
     }
-
     [Fact]
     public void TheFirstCallDoesNotSetTheThreadsAmbientContext() {
         using var lane = new StackLane(name: "context lane", stackBytes: (1 << 20));
         var local = new AsyncLocal<byte[]?>();
-        var first = WithContext(lane, local);
+        var first = WithContext(lane: lane, local: local);
 
         GC.Collect();
-        Assert.False(first.TryGetTarget(out _), "the idle worker kept its first caller's AsyncLocal");
+        Assert.False(condition: first.TryGetTarget(target: out _), userMessage: "the idle worker kept its first caller's AsyncLocal");
         using (ExecutionContext.SuppressFlow()) {
-            Assert.Null(lane.Run(local, static slot => slot.Value, in Reason));
+            Assert.Null(@object: lane.Run(state: local, work: static slot => slot.Value, reason: in Reason));
         }
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static WeakReference<byte[]> WithContext(StackLane lane, AsyncLocal<byte[]?> local) {
         local.Value = new byte[1024];
-        var value = lane.Run(local, static slot => slot.Value, in Reason);
-        Assert.Same(local.Value, value);
+        var value = lane.Run(state: local, work: static slot => slot.Value, reason: in Reason);
+
+        Assert.Same(expected: local.Value, actual: value);
         local.Value = null;
-        return new(value!);
+        return new(target: value!);
     }
 
     [Fact]
     public void AnIdleLaneDoesNotKeepAFailedCallsException() {
         using var lane = new StackLane(name: "fault lane", stackBytes: (1 << 20));
-        var fault = FailOnce(lane);
+        var fault = FailOnce(lane: lane);
 
         GC.Collect();
-        Assert.False(fault.TryGetTarget(out _), "the idle worker kept the fault");
+        Assert.False(condition: fault.TryGetTarget(target: out _), userMessage: "the idle worker kept the fault");
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static WeakReference<Exception> FailOnce(StackLane lane) {
         var failure = new InvalidOperationException();
-        var caught = Assert.Throws<InvalidOperationException>(() =>
-            lane.Run<Exception, int>(failure, static error => throw error, in Reason));
-        Assert.Same(failure, caught);
-        return new(caught);
+        var caught = Assert.Throws<InvalidOperationException>(testCode: () =>
+            lane.Run<Exception, int>(state: failure, work: static error => throw error, reason: in Reason));
+
+        Assert.Same(actual: caught, expected: failure);
+        return new(target: caught);
     }
 
     [Fact]
     public void AnIdleLaneThreadHoldsNothingOfItsLastCall() {
         using var lane = new StackLane(name: "law lane", stackBytes: (1 << 20));
+
         var (state, result) = RunOnce(lane: lane);
 
         GC.Collect();

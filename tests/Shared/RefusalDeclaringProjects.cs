@@ -27,15 +27,18 @@ internal static class RefusalDeclaringProjects {
         var projects = new List<string>();
         var tags = 0;
         var buffer = new char[8192];
+
         foreach (var name in closure) {
             var before = tags;
-            var directory = Path.Combine(repositoryRoot, "src", name);
-            foreach (var file in Directory.EnumerateFiles(directory, "*.cs", SearchOption.AllDirectories)) {
-                var path = file.Replace('\\', '/');
-                if (path.Contains("/obj/", StringComparison.Ordinal) || path.Contains("/bin/", StringComparison.Ordinal)) { continue; }
-                tags += CountTags(file, buffer);
+            var directory = Path.Combine(path1: repositoryRoot, path2: "src", path3: name);
+
+            foreach (var file in Directory.EnumerateFiles(path: directory, searchOption: SearchOption.AllDirectories, searchPattern: "*.cs")) {
+                var path = file.Replace(newChar: '/', oldChar: '\\');
+
+                if (path.Contains(comparisonType: StringComparison.Ordinal, value: "/obj/") || path.Contains(comparisonType: StringComparison.Ordinal, value: "/bin/")) { continue; }
+                tags += CountTags(buffer: buffer, file: file);
             }
-            if (tags != before) { projects.Add(name); }
+            if (tags != before) { projects.Add(item: name); }
         }
         return (projects, tags);
     }
@@ -44,14 +47,15 @@ internal static class RefusalDeclaringProjects {
     // a partial match crosses a read boundary, even for a source consisting of one long line.
     private static int CountTags(string file, Span<char> buffer) {
         const string Tag = "[Refusal(";
-        using var reader = File.OpenText(file);
+        using var reader = File.OpenText(path: file);
         var count = 0;
         var matched = 0;
         int read;
-        while ((read = reader.Read(buffer)) > 0) {
+
+        while ((read = reader.Read(buffer: buffer)) > 0) {
             foreach (var c in buffer[..read]) {
                 if (c == '\n') { matched = 0; continue; }
-                if (matched < 0 || (matched == 0 && char.IsWhiteSpace(c))) { continue; }
+                if ((matched < 0) || ((matched == 0) && char.IsWhiteSpace(c: c))) { continue; }
                 if (c != Tag[matched]) { matched = -1; continue; }
                 if (++matched == Tag.Length) {
                     count++;

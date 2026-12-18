@@ -66,16 +66,18 @@ public sealed partial class WorldCompileSession : IWorldCompositionStore, IWorld
     // What every view of one session shares; a view rooted at an already compiled source (WithRoot) shares it whole.
     private sealed class State(string? directory, PuckSourceTable sources) {
         public string? Directory = directory;
+
         public bool DeferWrites;
         public bool ScopeProductsToPass;
 
         public ConcurrentDictionary<string, Lock> Compiling { get; } = new(comparer: StringComparer.Ordinal);
         public CodeDerivedCache<string, WorldCompiledSource> Held { get; } =
-            new(capacity: MaxHeldCompiles, weigh: static source => source.RetainedBytes, weightCapacity: 512L << 20);
+            new(capacity: MaxHeldCompiles, weigh: static source => source.RetainedBytes, weightCapacity: (512L << 20));
         public CodeDerivedCache<string, HeldBuffer> Buffers { get; } = new(capacity: MaxHeldBuffers);
         public Lock PersistLock { get; } = new();
         public PuckSourceTable Sources { get; } = sources;
         public Puck.Transpiler.Lowering.DocumentKeptEvaluations Kept { get; } = new();
+
         public KeptDirectory? KeptIndex;
     }
     // An editor buffer's latest compile: the text and vocabulary it compiled, and the compilation, whose diagnostics are
@@ -96,6 +98,7 @@ public sealed partial class WorldCompileSession : IWorldCompositionStore, IWorld
             sources: new PuckSourceTable()
         )
     ) { }
+
     private WorldCompileSession(State state, WorldCompiledSource? root) {
         m_state = state;
         m_rootPath = (((root is { Inputs.Count: > 0 }) && (root.Inputs[0].Kind == CompileInputKind.Content))
@@ -112,8 +115,7 @@ public sealed partial class WorldCompileSession : IWorldCompositionStore, IWorld
     public static WorldCompileSession Shared { get; } = new(root: null, state: new State(directory: null, sources: PuckSourceTable.Shared));
 
     /// <inheritdoc/>
-    public bool ScopeProductsToPass => Volatile.Read(ref m_state.ScopeProductsToPass);
-
+    public bool ScopeProductsToPass => Volatile.Read(location: ref m_state.ScopeProductsToPass);
     /// <summary>The compiled UTF-8 payload held across loads in this session, in bytes.</summary>
     public long HeldDocumentBytes => m_state.Held.Weight;
 
@@ -122,7 +124,7 @@ public sealed partial class WorldCompileSession : IWorldCompositionStore, IWorld
     /// bakes) holds none of them. Subsequent loads share compiled documents and composed images within one input pass
     /// and reopen verified entries from the persistent directory on the next.</summary>
     public void ReleaseBetweenLoads() {
-        Volatile.Write(ref m_state.ScopeProductsToPass, true);
+        Volatile.Write(location: ref m_state.ScopeProductsToPass, value: true);
         m_state.Held.Clear();
         m_state.Buffers.Clear();
         m_state.Kept.Clear();
@@ -140,7 +142,8 @@ public sealed partial class WorldCompileSession : IWorldCompositionStore, IWorld
 
     // TryCompile always runs inside a pass, including calls through rooted sessions.
     private CodeDerivedCache<string, WorldCompiledSource> Compiles =>
-        ScopeProductsToPass ? CompileInputs.InPass(m_state.Held)! : m_state.Held;
+        (ScopeProductsToPass ? CompileInputs.InPass(cache: m_state.Held)! : m_state.Held);
+
     /// <summary>Gets the directory held compiles persist in, or <see langword="null"/> when they are held in memory
     /// only.</summary>
     public string? Directory => Volatile.Read(location: ref m_state.Directory);
@@ -157,10 +160,12 @@ public sealed partial class WorldCompileSession : IWorldCompositionStore, IWorld
     // renderer, a physics solver, the World's client) leaves it standing, so the restart after such an edit compiles
     // nothing.
     internal static string CompilerIdentity => CompilerCode.Value.Applied();
+
     /// <summary>Works out the compiler's code identity now, on the calling thread, so a host can start it beside its other
     /// start work; the first compile then finds it, or waits for the one under way. Reading a remembered identity is a
     /// few header reads; a build whose compiler code no earlier build carried walks it.</summary>
     public static void PrepareIdentity() => _ = CompilerCode.Value.Hash;
+
     // The compile's code: every method and layout the compiler, the import index and this session's own persistence reach.
     private static readonly Lazy<CodeIdentity> CompilerCode = new(valueFactory: static () => CodeIdentity.Of(
         directory: AppContext.BaseDirectory,
@@ -172,6 +177,7 @@ public sealed partial class WorldCompileSession : IWorldCompositionStore, IWorld
         stopTypes: new HashSet<string>(collection: [typeof(CodeClosure).FullName!, typeof(CodeIdentity).FullName!, typeof(WorldCacheIdentity).FullName!], comparer: StringComparer.Ordinal),
         neutralHidden: WorldCacheIdentity.Members
     ));
+
     // A served compilation reports into a bag of its caller's own, so nothing a caller reports reaches the held one.
     private static WorldCompilation WithOwnDiagnostics(WorldCompilation compilation) {
         var diagnostics = new DiagnosticBag();
@@ -386,7 +392,7 @@ public sealed partial class WorldCompileSession : IWorldCompositionStore, IWorld
         var fullPath = Path.GetFullPath(path: path);
         // A held compile is a product of the compiler, so the compiler's identity keys it in memory as on disk: a compile
         // held before an update to the compiler was applied is never served after it.
-        var key = (CompilerIdentity + "\0" + Puck.Abstractions.PuckPaths.Key(path: fullPath) + (includeTests ? "\0tests" : "\0document"));
+        var key = (((CompilerIdentity + "\0") + Puck.Abstractions.PuckPaths.Key(path: fullPath)) + (includeTests ? "\0tests" : "\0document"));
 
         failure = null;
 
@@ -405,7 +411,7 @@ public sealed partial class WorldCompileSession : IWorldCompositionStore, IWorld
         // The nested reader takes a private compile in that case and leaves publication to the lock holder.
         if (WorldCompiler.ReadingInheritedState) {
             if (!gate.TryEnter()) {
-                return CompileUnheld(out compiled, out failure);
+                return CompileUnheld(refused: out failure, result: out compiled);
             }
         } else {
             gate.Enter();
@@ -416,7 +422,7 @@ public sealed partial class WorldCompileSession : IWorldCompositionStore, IWorld
                 return true;
             }
 
-            if (!CompileUnheld(out compiled, out failure)) { return false; }
+            if (!CompileUnheld(refused: out failure, result: out compiled)) { return false; }
             // Only the caller holding this source's lock stores a compile, so the one it stores is the newest.
             if (hold) {
                 Compiles.Set(key: key, value: compiled!);
@@ -433,21 +439,22 @@ public sealed partial class WorldCompileSession : IWorldCompositionStore, IWorld
 
         bool CompileUnheld(out WorldCompiledSource? result, out WorldCompilation? refused) {
             if (!includeTests &&
-                (Compiles.TryGetValue(key, out var prior)
-                    ? WorldCompiledLiteral.TryEdit(prior!, out result)
+                (Compiles.TryGetValue(key: key, value: out var prior)
+                    ? WorldCompiledLiteral.TryEdit(compiled: out result, prior: prior!)
                     : TryReadPersisted(key, out result, forEdit: true))) {
                 refused = null;
                 return true;
             }
             var compilation = CompileFile(includeTests: includeTests, allowMultiple: true, path: fullPath);
-            result = compilation.Success ? WorldCompiledSource.From(compilation: compilation) : null;
-            if (!includeTests && result is not null) {
+
+            result = (compilation.Success ? WorldCompiledSource.From(compilation: compilation) : null);
+            if (!includeTests && (result is not null)) {
                 result = result with {
-                    Literals = WorldCompiledLiteral.Index(compilation, result),
-                    Declarations = WorldCompiledDeclarations.Index(compilation, result),
+                    Literals = WorldCompiledLiteral.Index(compilation: compilation, compiled: result),
+                    Declarations = WorldCompiledDeclarations.Index(compilation: compilation, compiled: result),
                 };
             }
-            refused = compilation.Success ? null : compilation;
+            refused = (compilation.Success ? null : compilation);
             return compilation.Success;
         }
     }
@@ -497,37 +504,42 @@ public sealed partial class WorldCompileSession : IWorldCompositionStore, IWorld
         // An edit can use an indexed declaration or a directly authored literal. The
         // old entry must still pass the integrity check before any byte can be used.
         bool Eligible(BinaryReader reader) {
-            var facts = ReadInputs(reader);
-            return forEdit ? reader.ReadBoolean() || reader.ReadInt32() > 0 : CompileInputs.Stand(facts);
+            var facts = ReadInputs(reader: reader);
+
+            return (forEdit ? (reader.ReadBoolean() || (reader.ReadInt32() > 0)) : CompileInputs.Stand(facts));
         }
         compiled = ReadPersisted(key: key, stands: Eligible, read: reader => {
             var inputs = ReadInputs(reader: reader);
             WorldCompiledDeclarations? declarations = null;
+
             if (reader.ReadBoolean()) {
                 var shape = reader.ReadString();
                 var imports = reader.ReadBoolean();
                 var work = reader.ReadInt64();
-                var bindings = BinaryCacheEntry.ReadTexts(reader);
-                var sections = new WorldCompiledDeclarations.Section[BinaryCacheEntry.ReadCount(reader)];
-                for (var i = 0; i < sections.Length; i++) {
-                    sections[i] = new(reader.ReadString(), reader.ReadInt32(), reader.ReadInt32());
+                var bindings = BinaryCacheEntry.ReadTexts(reader: reader);
+                var sections = new WorldCompiledDeclarations.Section[BinaryCacheEntry.ReadCount(reader: reader)];
+
+                for (var i = 0; (i < sections.Length); i++) {
+                    sections[i] = new(Name: reader.ReadString(), Output: reader.ReadInt32(), Length: reader.ReadInt32());
                 }
-                var sites = new WorldCompiledDeclarations.Site[BinaryCacheEntry.ReadCount(reader)];
-                for (var i = 0; i < sites.Length; i++) {
-                    sites[i] = new(reader.ReadString(), reader.ReadInt32(), reader.ReadInt32(), reader.ReadString());
+                var sites = new WorldCompiledDeclarations.Site[BinaryCacheEntry.ReadCount(reader: reader)];
+
+                for (var i = 0; (i < sites.Length); i++) {
+                    sites[i] = new(Key: reader.ReadString(), Output: reader.ReadInt32(), Length: reader.ReadInt32(), Digest: reader.ReadString());
                 }
-                declarations = new(shape, imports, work, bindings, sections, sites);
+                declarations = new(Bindings: bindings, Imports: imports, Sections: sections, Shape: shape, Sites: sites, Work: work);
             }
-            var literals = new WorldCompiledLiteral[BinaryCacheEntry.ReadCount(reader)];
-            for (var i = 0; i < literals.Length; i++) {
-                literals[i] = new(reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32());
+            var literals = new WorldCompiledLiteral[BinaryCacheEntry.ReadCount(reader: reader)];
+
+            for (var i = 0; (i < literals.Length); i++) {
+                literals[i] = new(Input: reader.ReadInt32(), Source: reader.ReadInt32(), Output: reader.ReadInt32(), Length: reader.ReadInt32());
             }
-            var length = reader.ReadBoolean() ? BinaryCacheEntry.ReadCount(reader) : -1;
+            var length = (reader.ReadBoolean() ? BinaryCacheEntry.ReadCount(reader: reader) : -1);
             var start = reader.BaseStream.Position;
             byte[]? document = null;
+
             if (length >= 0) {
-                if (forEdit) { reader.BaseStream.Position += length; }
-                else { document = reader.ReadBytes(length); }
+                if (forEdit) { reader.BaseStream.Position += length; } else { document = reader.ReadBytes(count: length); }
             }
             var emitsDocument = reader.ReadBoolean();
             var worlds = ReadWorlds(reader: reader);
@@ -556,11 +568,13 @@ public sealed partial class WorldCompileSession : IWorldCompositionStore, IWorld
                 Schema: schema,
                 Tests: tests,
                 Worlds: worlds
-            ) { Literals = literals, Declarations = declarations };
+            ) { Declarations = declarations, Literals = literals };
+
             if (!forEdit) { return result; }
             var end = reader.BaseStream.Position;
+
             reader.BaseStream.Position = start;
-            if (length <= 0 || !WorldCompiledLiteral.TryEdit(result, reader.BaseStream, length, out var edited)) { return null!; }
+            if ((length <= 0) || !WorldCompiledLiteral.TryEdit(prior: result, source: reader.BaseStream, length: length, compiled: out var edited)) { return null!; }
             reader.BaseStream.Position = end;
             return edited!;
         });
@@ -568,33 +582,33 @@ public sealed partial class WorldCompileSession : IWorldCompositionStore, IWorld
     }
     private void WriteCompile(string key, WorldCompiledSource compiled) => ScheduleWrite(key: key, write: writer => {
         WriteInputs(inputs: compiled.Inputs, writer: writer);
-        writer.Write(compiled.Declarations is not null);
+        writer.Write(value: (compiled.Declarations is not null));
         if (compiled.Declarations is { } declarations) {
-            writer.Write(declarations.Shape);
-            writer.Write(declarations.Imports);
-            writer.Write(declarations.Work);
-            writer.Write(declarations.Bindings.Length);
-            foreach (var binding in declarations.Bindings) { writer.Write(binding); }
-            writer.Write(declarations.Sections.Length);
+            writer.Write(value: declarations.Shape);
+            writer.Write(value: declarations.Imports);
+            writer.Write(value: declarations.Work);
+            writer.Write(value: declarations.Bindings.Length);
+            foreach (var binding in declarations.Bindings) { writer.Write(value: binding); }
+            writer.Write(value: declarations.Sections.Length);
             foreach (var section in declarations.Sections) {
-                writer.Write(section.Name);
-                writer.Write(section.Output);
-                writer.Write(section.Length);
+                writer.Write(value: section.Name);
+                writer.Write(value: section.Output);
+                writer.Write(value: section.Length);
             }
-            writer.Write(declarations.Sites.Length);
+            writer.Write(value: declarations.Sites.Length);
             foreach (var site in declarations.Sites) {
-                writer.Write(site.Key);
-                writer.Write(site.Output);
-                writer.Write(site.Length);
-                writer.Write(site.Digest);
+                writer.Write(value: site.Key);
+                writer.Write(value: site.Output);
+                writer.Write(value: site.Length);
+                writer.Write(value: site.Digest);
             }
         }
-        writer.Write(compiled.Literals.Length);
+        writer.Write(value: compiled.Literals.Length);
         foreach (var site in compiled.Literals) {
-            writer.Write(site.Input);
-            writer.Write(site.Source);
-            writer.Write(site.Output);
-            writer.Write(site.Length);
+            writer.Write(value: site.Input);
+            writer.Write(value: site.Source);
+            writer.Write(value: site.Output);
+            writer.Write(value: site.Length);
         }
         writer.Write(value: (compiled.Document is not null));
         if (compiled.Document is { } document) {
@@ -632,7 +646,7 @@ public sealed partial class WorldCompileSession : IWorldCompositionStore, IWorld
     private static void WriteInputs(BinaryWriter writer, IReadOnlyList<CompileInput> inputs) {
         writer.Write(value: inputs.Count);
         foreach (var input in inputs) {
-            Puck.Assets.BinaryCacheEntry.WriteInput(writer: writer, input: input);
+            Puck.Assets.BinaryCacheEntry.WriteInput(input: input, writer: writer);
         }
     }
     private static CompileInput[] ReadInputs(BinaryReader reader) {

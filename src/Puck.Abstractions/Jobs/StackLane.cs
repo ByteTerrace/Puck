@@ -44,9 +44,13 @@ public sealed class StackLane : IDisposable {
 
     // A monitor rather than a System.Threading.Lock, which has no Monitor.Wait.
     private readonly object m_gate = new();
+
     private readonly string m_name;
+
     private readonly Queue<Call> m_queued = new();
+
     private readonly HostThreadClass m_threadClass;
+
     private readonly List<Thread> m_threads = [];
 
     // Threads running a call, from taking it until just before its outcome is published.
@@ -179,9 +183,8 @@ public sealed class StackLane : IDisposable {
 
         var consumer = HostWaits.ClaimConsumer(reason: in IdleWait);
 
-        while (WorkOne(consumer)) { }
+        while (WorkOne(consumer: consumer)) { }
     }
-
     // End the entire frame that holds the call, its inputs and its outcome (including a thrown exception)
     // before the thread waits again. Otherwise the JIT can keep any of them live across the idle wait.
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
@@ -237,7 +240,7 @@ public sealed class StackLane : IDisposable {
                 // Suppressing flow gives us no caller context. Run under the clean worker context
                 // in that case, still restoring it if the work sets an AsyncLocal or throws.
                 ExecutionContext.Run(callback: static call => ((Call)call!).Invoke(),
-                    executionContext: Context ?? ExecutionContext.Capture()!, state: this);
+                    executionContext: (Context ?? ExecutionContext.Capture()!), state: this);
             } catch (Exception exception) {
                 fault = ExceptionDispatchInfo.Capture(source: exception);
             }
