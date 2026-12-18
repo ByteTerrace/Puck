@@ -1,7 +1,7 @@
 meaning: the channel's first release: only if it has no head
 expect: accept
-sha256: c8548d65dfe1a7b6fb056404616738144123cd5d99f2b555373bc4ccb1eabd1b
+sha256: cb03f3c646c634c9157753f54e54ad42215771b0f00363da8b8b91658b99a29f
 start: PUT /c/test/head HTTP/1.1
 route: head test
 if-none-match: *
-body-length: 1265
+body-length: 1247

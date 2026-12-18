@@ -27,7 +27,6 @@ stub <platform> <hash> <size>     one per platform, sorted bytewise: linux, win 
 node <platform> <hash> <size>     the node plan per platform (spec/plan.md §2), sorted bytewise
 world <family> <hash> <size>      each world plan, sorted by family
 object <hash> <size>              every other product the stubs and plans name, sorted by hash, each once
-algorithm <name>                  manifest signature algorithm, 1 to 32 of [a-z0-9-]
 signer <hash>                     the signer certificate's hash (§2)
 signature <128 hex>               Ed25519 by the certificate's key over every byte above this line
 ```
@@ -36,9 +35,7 @@ Hashes are 64 lowercase hex digits, sizes decimal byte counts. The **closure** i
 names, transitively (images, layouts, frame programs, shaders), excluding the role lines' own products; each appears
 once, and nothing else does. The certificate is not in the closure: it is fetched by its hash. The **signing input** is
 the manifest's bytes up to and including the newline that ends the `signer` line. A manifest's **name** is the SHA-256
-of all its bytes, signature line included. The signed `algorithm` is mandatory. The reader preserves the exact name.
-At verification the name must be supported by the stub and match the certificate's key algorithm (`REL14`).
-Never infer the algorithm from a length or try another algorithm on failure.
+of all its bytes, signature line included.
 
 ## 2. The signer certificate
 
@@ -63,7 +60,7 @@ root it carries (the attack on C 7).
 A node holds the last verified manifest's name and sequence in its install record (§4). It accepts a fetched head `H`
 only if, in order:
 
-1. `H` parses canonically (`REL01`–`REL10`).
+1. `H` parses canonically (`REL01`–`REL09`).
 2. The certificate `H.signer` names verifies under the stub's root, lists `H.channel`, and has not expired
    (`REL11`–`REL13`); `H.signature` verifies under its key (`REL14`).
 3. `H.sequence > last`, and either `H.sequence = last + 1` with `H.parent = last's name`, or the node walks `parent`
@@ -123,7 +120,6 @@ it: a selector update staged as a trial selector that the old selector launches 
 | `REL07` | `the manifest's {line} lines name an unknown platform '{platform}'; v1 has win and linux` |
 | `REL08` | `sequence 1 must have parent 64 zeros, and a later sequence a non-zero parent; fix the parent` |
 | `REL09` | `the text has a CR, a tab, trailing space or non-ASCII byte at line {n}; write LF-terminated ASCII` |
-| `REL10` | `signature algorithm '{algorithm}' must use 1 to 32 characters from a-z, 0-9 and -` |
 | `REL11` | `certificate {hash} is signed by root {root}, not this stub's root; sign it with the owner's root` |
 | `REL12` | `certificate {hash} may sign {channels}, not '{channel}'; issue a certificate for the channel` |
 | `REL13` | `certificate {hash} expired at {not-after}; issue a new certificate` |
@@ -136,7 +132,6 @@ it: a selector update staged as a trial selector that the old selector launches 
 
 `spec/vectors/release/`: the slice's manifest at sequence 1 and 2 (stubs and node plans for win and linux, the slice's
 world plan and its closure), a certificate, an install record with a trial, and refusals for `REL01`–`REL09` and `REL17`.
-`release/signed-algorithm` checks omission, spelling (`REL10`), and coverage by the signing input and manifest name.
 Each signed text's `.expect` gives its signing input's length and SHA-256; the signatures are 64 zero bytes, which P3's
 laws replace by signing the signing input. `release/accept` checks §3's sequence and parent rules
 (`Manifest.Follows`), the signature checks being P3's.

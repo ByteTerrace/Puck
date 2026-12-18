@@ -70,8 +70,8 @@ static partial class Lines {
     }
 }
 
-/// <summary>A release manifest (spec/release.md §1). P3 checks the named algorithm and signature against the certificate.</summary>
-public sealed record Manifest(string Channel, ulong Sequence, Digest Parent, Seq<Role> Stubs, Seq<Role> Nodes, Seq<Role> Worlds, Seq<Product> Objects, string Algorithm, Digest Signer, string Signature) {
+/// <summary>A release manifest (spec/release.md §1). The signature is carried, not checked: Ed25519 is P3's.</summary>
+public sealed record Manifest(string Channel, ulong Sequence, Digest Parent, Seq<Role> Stubs, Seq<Role> Nodes, Seq<Role> Worlds, Seq<Product> Objects, Digest Signer, string Signature) {
     public static readonly string[] Platforms = ["linux", "win"];
 
     public string SigningInput {
@@ -83,7 +83,7 @@ public sealed record Manifest(string Channel, ulong Sequence, Digest Parent, Seq
             foreach (var n in Nodes) { sb.Append($"node {n.Platform} {n.Hash} {n.Size}\n"); }
             foreach (var w in Worlds) { sb.Append($"world {w.Platform} {w.Hash} {w.Size}\n"); }
             foreach (var o in Objects) { sb.Append($"object {o.Hash} {o.Size}\n"); }
-            sb.Append($"algorithm {Algorithm}\nsigner {Signer}\n");
+            sb.Append($"signer {Signer}\n");
             return sb.ToString();
         }
     }
@@ -120,12 +120,10 @@ public sealed record Manifest(string Channel, ulong Sequence, Digest Parent, Seq
             objects.Add(new Product(Lines.Hash(f[0]), Lines.Number(f[1])));
         }
         Lines.Sorted(objects.Select(o => o.Hash.ToString()), "object");
-        var algorithm = c.Take("algorithm", 1)[0];
-        Require.That(Lines.Channel().IsMatch(algorithm), "REL10", $"signature algorithm '{algorithm}' must use 1 to 32 characters from a-z, 0-9 and -");
         var signer = Lines.Hash(c.Take("signer", 1)[0]);
         var signature = Lines.Signature(c.Take("signature", 1)[0]);
         c.End();
-        var m = new Manifest(channel, sequence, parent, stubs.ToArray(), nodes.ToArray(), worlds.ToArray(), objects.ToArray(), algorithm, signer, signature);
+        var m = new Manifest(channel, sequence, parent, stubs.ToArray(), nodes.ToArray(), worlds.ToArray(), objects.ToArray(), signer, signature);
         var roles = m.Stubs.Concat(m.Nodes).Concat(m.Worlds).Select(r => r.Hash.ToString()).ToHashSet();
         foreach (var o in m.Objects) {
             Require.That(!roles.Contains(o.Hash.ToString()), "REL06", $"object lines are not sorted or repeat '{o.Hash}'; sort them and list each once (a role line's product is not an object too)");
