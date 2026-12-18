@@ -27,6 +27,7 @@ itself, and the next start opens it.
 | `<Puck folder>/player` | The official install; another channel's is `player-<channel>`. |
 | `<Puck folder>/saves/<channel>` | Characters, worlds and settings. A local build keeps its own in `world`. |
 | `<Puck folder>/logs/<channel>` | The log of each run, the installer's included. |
+| `<Puck folder>/caches/<channel>` | What the game makes on this machine, such as the shapes it bakes; uninstalling removes it. |
 
 The Puck folder is `%LOCALAPPDATA%\Puck` on Windows and `~/.local/share/Puck` on
 Linux. Each run's log is one file there, named for when it started and what ran
@@ -43,7 +44,8 @@ Puck.Launcher.Setup --uninstall           remove Puck; your saves stay
 Puck.Launcher.Setup <address> --channel <name> --trust <root key fingerprint> [--test]
 ```
 
-`--help` lists the rest: `--to` and `--data` for other folders, `--no-shortcuts`,
+`--help` lists the rest: `--to` for another install folder and `--data` for another
+folder for all it writes (saves, logs and caches), `--no-shortcuts`,
 `--window`, and what hosting machines pass. Exit 0 means it is done, 1 that nothing
 could be installed, removed or collected, and 2 a usage error.
 

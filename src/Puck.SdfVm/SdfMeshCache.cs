@@ -11,9 +11,8 @@ namespace Puck.SdfVm;
 public enum SdfMeshCachePolicy : byte {
     /// <summary>Bakes the rung the demand asks, and no other: what an author's own boot does.</summary>
     Demand,
-    /// <summary>Bakes the rung the demand asks and then every other rung of each group's ladder, into the store alone:
-    /// what the producer of a whole cache does, so a later boot that draws only stored rungs
-    /// (<see cref="Stored"/>) finds whichever one its own demand, window size or memory budget asks.</summary>
+    /// <summary>Bakes the demanded rung and fills the store from coarsest to finest for later
+    /// <see cref="Stored"/> boots. A covered ladder can settle at the host's capacity limit.</summary>
     Ladder,
     /// <summary>Starts from stored rungs, a shipped cache being a warm start: a group arriving draws the nearest stored
     /// rung of its shape, coarser first, before anything bakes, and a rung the store lacks is counted
@@ -84,7 +83,6 @@ public static class SdfMeshCache {
     /// <summary>Counts each group that began baking a tier whose mesh a stored rung of its geometry equals, found once its
     /// box settled, and loaded that rung in place of sampling its final lattice.</summary>
     public static readonly WorkKind RungsEqual = new(name: "sdf.mesh-cache.rungs-equal", unit: "groups", workClass: WorkClass.Pacing);
-
     /// <summary>Counts each group of <see cref="GroupsBaked"/> by why its tier was asked, as its <c>bake-begun</c> line names
     /// it: an arrival, a first detail over a floor, a finer or a coarser tier than the one drawn, a ladder's fill, an
     /// evicted detail's floor, or the drawn tier again.</summary>

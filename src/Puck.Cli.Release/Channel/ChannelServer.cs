@@ -20,11 +20,15 @@ namespace Puck.Cli.Channel;
 internal sealed class ChannelServer : IAsyncDisposable {
     private readonly Dictionary<string, string> m_contentTypes = new(comparer: StringComparer.Ordinal);
     private readonly Lock m_gate = new();
+
     private readonly string[] m_roots;
+
     private long m_free = System.Diagnostics.Stopwatch.GetTimestamp();
     private CancellationTokenSource m_connected = new();
+
     private bool m_isDown;
     private long m_served;
+    private long m_objectBytes;
     private WebApplication? m_server;
 
     private ChannelServer(IReadOnlyList<string> roots, int port) {
@@ -37,6 +41,8 @@ internal sealed class ChannelServer : IAsyncDisposable {
     public int Port { get; }
     /// <summary>Gets the body bytes sent so far.</summary>
     public long Served => Interlocked.Read(location: ref m_served);
+    /// <summary>Gets the bytes sent from the object store. The two signed manifest reads precede the payload.</summary>
+    public long ObjectBytes => Interlocked.Read(location: ref m_objectBytes);
     /// <summary>Gets or sets the megabits a second every connection together is held to, or <see langword="null"/> for no
     /// limit.</summary>
     public int? Megabits { get; set; }
@@ -73,7 +79,7 @@ internal sealed class ChannelServer : IAsyncDisposable {
         server.Run(handler: channel.HandleAsync);
         try {
             await server.StartAsync(cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
-        } catch (Exception exception) when (exception is IOException or SocketException) {
+        } catch (Exception exception) when ((exception is IOException or SocketException)) {
             await server.DisposeAsync().ConfigureAwait(continueOnCapturedContext: false);
             throw new IOException(innerException: exception, message: exception.Message);
         }
@@ -90,7 +96,7 @@ internal sealed class ChannelServer : IAsyncDisposable {
             var anchor = ChannelSubscription.ParseAnchor(bytes: File.ReadAllBytes(path: Path.Combine(path1: root, path2: channel, path3: ChannelSubscription.TrustFileName)));
 
             return (((anchor is not null) && (manifest?.Schema == ReleaseManifest.CurrentSchema) && (manifest.Signature is not null)) ? (manifest, anchor) : null);
-        } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException) {
+        } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException or JsonException)) {
             return null;
         }
     }
@@ -140,15 +146,15 @@ internal sealed class ChannelServer : IAsyncDisposable {
         // Taking the network down ends every request under way, as it does on a real one.
         using var gone = m_connected.Token.Register(callback: context.Abort);
 
-        context.Features.Set<IHttpResponseBodyFeature>(instance: new StreamResponseBodyFeature(stream: new LineStream(inner: response.Body, line: this)));
+        var isObject = relative.StartsWith(comparisonType: StringComparison.Ordinal, value: "objects/");
+
+        context.Features.Set<IHttpResponseBodyFeature>(instance: new StreamResponseBodyFeature(stream: new LineStream(inner: response.Body, isObject: isObject, line: this)));
         try {
             if (await TryDownloadAsync(context: context, relative: relative).ConfigureAwait(continueOnCapturedContext: false)) { return; }
 
             var path = m_roots.Select(selector: root => (Root: root, Path: Path.GetFullPath(path: Path.Combine(path1: root, path2: relative)))).FirstOrDefault(predicate: static candidate => (PuckPaths.IsWithin(path: candidate.Path, root: candidate.Root) && File.Exists(path: candidate.Path))).Path;
 
             if (path is null) { response.StatusCode = StatusCodes.Status404NotFound; return; }
-
-            var isObject = relative.StartsWith(comparisonType: StringComparison.Ordinal, value: "objects/");
 
             // A release replaces what stands at a channel's own paths; an object never changes.
             response.Headers.CacheControl = (isObject ? "public, max-age=31536000, immutable" : "max-age=60");
@@ -164,7 +170,7 @@ internal sealed class ChannelServer : IAsyncDisposable {
                 enableRangeProcessing: true,
                 path: path
             ).ExecuteAsync(httpContext: context).ConfigureAwait(continueOnCapturedContext: false);
-        } catch (Exception exception) when (exception is OperationCanceledException or ConnectionAbortedException or IOException) {
+        } catch (Exception exception) when ((exception is OperationCanceledException or ConnectionAbortedException or IOException)) {
             // The reader went away.
         }
     }
@@ -212,7 +218,7 @@ internal sealed class ChannelServer : IAsyncDisposable {
         }
     }
 
-    private sealed class LineStream(Stream inner, ChannelServer line) : Stream {
+    private sealed class LineStream(Stream inner, ChannelServer line, bool isObject) : Stream {
         private const int Piece = 65536;
 
         public override bool CanRead => false;
@@ -236,6 +242,7 @@ internal sealed class ChannelServer : IAsyncDisposable {
                 if (turn > TimeSpan.Zero) { await Task.Delay(cancellationToken: cancellationToken, delay: turn).ConfigureAwait(continueOnCapturedContext: false); }
                 await inner.WriteAsync(buffer: piece, cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
                 _ = Interlocked.Add(location1: ref line.m_served, value: piece.Length);
+                if (isObject) { _ = Interlocked.Add(location1: ref line.m_objectBytes, value: piece.Length); }
                 buffer = buffer[piece.Length..];
             }
         }

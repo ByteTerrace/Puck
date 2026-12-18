@@ -364,7 +364,7 @@ nothing, 2 an archive of another commit or platform, or `--shard` with
 
 ```sh
 puck assemble worlds [<entry>...] --output <folder> [--tree <directory>] [--hosted] [--check] [--wait <seconds>]
-puck assemble player <package|entry> --output <directory> [--rid <runtime> --from <player folder>] [--extension <project>...] [--sign-in <file>] [--backend directx vulkan] [--target [profile@]WIDTHxHEIGHT...] [--worlds-only] [--no-bake] [--bake-seconds <n>] [--direct3d-agility] [--wait <seconds>]
+puck assemble player <package|entry> --output <directory> [--rid <runtime> --from <player folder>] [--extension <project>...] [--sign-in <file>] [--backend directx vulkan] [--target [profile@]WIDTHxHEIGHT...] [--worlds-only] [--no-bake] [--direct3d-agility] [--wait <seconds>]
 puck assemble host <package> --output <directory> [--extension <project>...] [--tls-front] [--wait <seconds>]
 puck assemble browser [--wait <seconds>]
 ```
@@ -500,12 +500,12 @@ the published engine itself, windowed, with `--cache-dir cache`. Every boot
 waits for its bakes to settle where it spawns and then at each spawn point the
 world's documents author, posing the first body there (`body.pose spawn:<id>`),
 so the residencies a place opens (a portal's far side, a screen's session) are
-drawn too.
+drawn too. Each place waits for the engine to report settled without a time limit. Cancelling the command stops the boot and leaves the build incomplete.
 
 - **The fill**, once per `--backend`, runs with `--mesh-cache ladder`: it bakes
-  every detail tier of every mesh those places draw, not only the tier its own
-  view asks, so the tiers a target's window size, distance or memory budget
-  asks are all in the store. It fills `cache/` with the baked meshes, compiled
+  each mesh those places draw from coarsest to finest. A tier over the host's
+  entire capacity stops that ladder once the group draws its own geometry.
+  Temporary shortages keep the fill pending. It fills `cache/` with the baked meshes, compiled
   worlds and compiles a consumer's boot of the same folder reads. The bakes'
   intermediates (stage checkpoints and sample sets) land in
   `cache/meshes-intermediates/` under their own bound, where a rerun reuses
@@ -558,10 +558,12 @@ the backend the platform's players draw with, whose bake identity must be the
 same in both builds. Windows makes both platforms. Linux cannot make the Windows
 one, since only Windows compiles Direct3D 12 shaders.
 
-A completed player's `cache/meshes` is read-only. The World, `mesh audit` and
-`bench scene` first look for a replacement under the user's
-`Puck/meshes-players/<version>/meshes`, then in the package. The version key
-covers both the installation path and the player record. Pins, cleanup, access
+A completed player's `cache/meshes` is read-only. An installed release (or an
+unpacked player folder) writes what it bakes beyond that into its install's own
+`caches/<channel>/meshes`, in the Puck folder or under the installer's `--data`,
+shared by the install's versions and removed by uninstalling; `mesh audit` and
+`bench scene`, which run a folder no install names, use the user's
+`Puck/meshes-players/<version>/meshes`, keyed by the folder's path and record. Pins, cleanup, access
 stamps, intermediate work and repairs stay in the writable store. A producer
 still fills the incomplete player folder directly. A separate `--cache-dir`
 continues to give an isolated run a private store.

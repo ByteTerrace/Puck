@@ -38,25 +38,8 @@ public sealed class DirectoryReleaseSource(string root) : IReleaseSource {
     /// its download is smaller. The launcher's files never are: a first install fetches them by their own hash.</param>
     /// <returns>The manifest written.</returns>
     /// <exception cref="IOException">No file was admitted, or a file cannot be read or written.</exception>
-    [OffPool(reason: OffPoolReason.Tool)]
     public ReleaseManifest Publish(IReadOnlyList<(string Rid, string Input)> inputs, ReleaseManifest manifest, Func<ReleaseManifest, ReleaseManifest>? sign = null, Func<string, bool>? include = null, bool pack = false) {
-        var store = new ContentAddressedStore(m_root);
-        var payloads = new List<ReleasePayload>();
-
-        foreach (var (rid, input) in inputs) {
-            var directory = Path.GetFullPath(path: input);
-            var paths = Directory.EnumerateFiles(path: directory, searchOption: SearchOption.AllDirectories, searchPattern: "*")
-                .Where(predicate: path => include?.Invoke(arg: Puck.Abstractions.PuckPaths.Relative(path: path, relativeTo: directory)) ?? true)
-                .ToArray();
-            var files = new ReleasePayloadFile[paths.Length];
-
-            if (files.Length == 0) { throw new IOException(message: $"No release files under {directory}"); }
-            // Compressing is the whole cost of a publish; half the machine keeps it responsive.
-            Parallel.For(body: index => files[index] = Store(pack: pack, path: paths[index], relative: Puck.Abstractions.PuckPaths.Relative(path: paths[index], relativeTo: directory), store: store),
-                fromInclusive: 0, parallelOptions: new ParallelOptions { MaxDegreeOfParallelism = (pack ? Math.Max(val1: 1, val2: (Environment.ProcessorCount / 2)) : 1) }, toExclusive: paths.Length);
-            payloads.Add(item: new ReleasePayload(Files: files, Rid: rid));
-        }
-        manifest = manifest with { Payloads = payloads };
+        manifest = manifest with { Payloads = [.. inputs.Select(selector: input => StorePayload(include: include, input: input.Input, pack: pack, rid: input.Rid))] };
         manifest = (sign?.Invoke(manifest) ?? manifest);
         var canonical = ReleaseCanonicalizer.Canonicalize(manifest);
         var channel = Path.Combine(path1: m_root, path2: manifest.Channel);
@@ -65,11 +48,34 @@ public sealed class DirectoryReleaseSource(string root) : IReleaseSource {
         Puck.Confinement.AtomicFile.WriteAllBytes(Path.Combine(path1: channel, path2: ChannelSubscription.ManifestFileName), canonical.Bytes);
         return manifest;
     }
+    /// <summary>Stores one runtime's objects without changing the visible channel. A publisher can check the entire
+    /// release before replacing the manifest.</summary>
+    /// <param name="input">The built directory.</param>
+    /// <param name="rid">The runtime identifier.</param>
+    /// <param name="include">Selects files by their relative paths.</param>
+    /// <param name="pack">Whether to compress files that benefit.</param>
+    /// <returns>The inventory for this runtime.</returns>
+    [OffPool(reason: OffPoolReason.Tool)]
+    public ReleasePayload StorePayload(string input, string rid, Func<string, bool>? include, bool pack) {
+        var store = new ContentAddressedStore(m_root);
+        var directory = Path.GetFullPath(path: input);
+        var paths = Directory.EnumerateFiles(path: directory, searchOption: SearchOption.AllDirectories, searchPattern: "*")
+            .Where(predicate: path => (include?.Invoke(arg: Puck.Abstractions.PuckPaths.Relative(path: path, relativeTo: directory)) ?? true))
+            .ToArray();
+        var files = new ReleasePayloadFile[paths.Length];
+
+        if (files.Length == 0) { throw new IOException(message: $"No release files under {directory}"); }
+        // Compressing is the whole cost of a publish; half the machine keeps it responsive.
+        Parallel.For(body: index => files[index] = Store(pack: pack, path: paths[index], relative: Puck.Abstractions.PuckPaths.Relative(path: paths[index], relativeTo: directory), store: store),
+            fromInclusive: 0, parallelOptions: new ParallelOptions { MaxDegreeOfParallelism = (pack ? Math.Max(val1: 1, val2: (Environment.ProcessorCount / 2)) : 1) }, toExclusive: paths.Length);
+        return new ReleasePayload(Files: files, Rid: rid);
+    }
+
     private static ReleasePayloadFile Store(ContentAddressedStore store, string path, string relative, bool pack) {
         var bytes = File.ReadAllBytes(path: path);
         var executable = ReleaseFileMode.IsExecutable(content: bytes, path: path);
 
-        if (pack && (bytes.LongLength >= SmallestPacked) && !relative.StartsWith(value: $"{PlayerBuildLayout.LauncherDirectoryName}/", comparisonType: StringComparison.Ordinal)) {
+        if (pack && (bytes.LongLength >= SmallestPacked) && !relative.StartsWith(comparisonType: StringComparison.Ordinal, value: $"{PlayerBuildLayout.LauncherDirectoryName}/")) {
             var packed = ReleasePacking.Pack(content: bytes);
 
             if (packed.LongLength <= (bytes.LongLength * WorthPacking)) {
@@ -78,6 +84,7 @@ public sealed class DirectoryReleaseSource(string root) : IReleaseSource {
         }
         return new ReleasePayloadFile(Executable: executable, Hash: store.Put(content: bytes).ToString(), Path: relative, Size: bytes.LongLength);
     }
+
     /// <inheritdoc/>
     public async Task<bool> TryGetFileAsync(ContentPin pin, Stream destination, long length, CancellationToken cancellationToken) {
         ArgumentNullException.ThrowIfNull(argument: destination);
