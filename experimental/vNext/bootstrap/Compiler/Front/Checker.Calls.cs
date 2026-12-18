@@ -395,7 +395,7 @@ public sealed partial class Checker {
         var t = a.Type.Pir;
         var to = new Ty.Plain(scalar with { Lanes = t?.Lanes ?? 1 });
         if (to == a.Type) {
-            return Bad("T019", s.Span, $"this is {a.Type} already", Replace(s.Span, inner.Text));
+            return a;  // a type's name may also just say the type, where context gives another
         }
         if (a.Type == Ty.Bool && scalar.IsInt) {
             return new Choose(to, a, Constant(to, 1), Constant(to, 0)) { Range = new Range(0, 1) };

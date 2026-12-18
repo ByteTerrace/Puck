@@ -147,6 +147,9 @@ public sealed class Serve(IReadOnlyList<string> paths, string output, Action<str
         } catch (IOException) {
             changes.Add(Stopwatch.GetTimestamp());  // still being written: look again
             return;
+        } catch (Refusal r) {
+            log($"error {r.Message}; {(session.Running.Count == 0 ? "nothing runs yet" : "the running version is unchanged")}");
+            return;
         }
         if (changed.Count == 0) {
             return;

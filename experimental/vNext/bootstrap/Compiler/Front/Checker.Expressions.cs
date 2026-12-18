@@ -644,7 +644,8 @@ public sealed partial class Checker {
             return new Operate(type, op, Mode.Proved, a, b);
         }
         if (op is Arith.Div or Arith.Rem && !b.Range.ExcludesZero) {
-            return Bad("R002", right, "this divisor is not proved non-zero; guard the division, or give zero a meaning", Replace(right, type.Type.IsVector && tb.IsVector ? Nonzero(tb) : $"(if {Text(right)} == 0 then 1 else {Text(right)})"));
+            return Bad("R002", right, "this divisor is not proved non-zero; guard the division, or give zero a meaning", // A condition proves a name non-zero, but nothing about evaluating an expression a second time.
+                Replace(right, type.Type.IsVector && tb.IsVector ? Nonzero(tb) : b is Read ? $"(if {Text(right)} == 0 then 1 else {Text(right)})" : $"max({Text(right)}, 1)"));
         }
         return t.IsFixed ? FixedArithmetic(op, type, a, b) : IntegerArithmetic(op, type, a, b, left, right, all, mode);
     }

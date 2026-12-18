@@ -16,9 +16,20 @@ public sealed record Compiled(IReadOnlyList<Diagnostic> Diagnostics, IReadOnlyDi
 /// the plans that run, which the next ones migrate from.
 /// </summary>
 public sealed class Session {
+    /// <summary>
+    /// How many modules' products a session holds, or twice what its sources have when that is more: a resident one meets a
+    /// new build key with every save.
+    /// </summary>
+    public const int MostBuilt = 64;
+    int most = MostBuilt;
+
     readonly Dictionary<Digest, ModuleProduct> built = [];
+    readonly Queue<Digest> order = [];
     readonly Dictionary<(string Path, string Text), (Tree Tree, IReadOnlyList<Diagnostic> Errors)> parsed = [];
     readonly Dictionary<string, WorldProduct> running = new(StringComparer.Ordinal);
+
+    /// <summary>How many modules' products it holds now.</summary>
+    public int Held => built.Count;
 
     /// <summary>The plans the next compile's worlds may be switched from: what the last accepted one gave.</summary>
     public IReadOnlyDictionary<string, WorldProduct> Running => running;
@@ -42,6 +53,7 @@ public sealed class Session {
             }
         }
         var broken = errors.Count > 0;
+        most = Math.Max(MostBuilt, 2 * modules.Count);
         var products = new Dictionary<string, ModuleProduct>(StringComparer.Ordinal);
         var faces = modules.Keys.ToDictionary(n => n, _ => (ModuleInterface?)null, StringComparer.Ordinal);
         var rebuilt = new List<string>();
@@ -138,8 +150,16 @@ public sealed class Session {
         try {
             var product = Builder.Build(symbol, full, imports, stages);
             built[full] = product;
+            order.Enqueue(full);
             if (migrates) {
                 migrated[key] = full;
+            }
+            while (order.Count > most) {
+                var oldest = order.Dequeue();
+                built.Remove(oldest);
+                foreach (var gone in migrated.Where(m => m.Value == oldest).Select(m => m.Key).ToList()) {
+                    migrated.Remove(gone);
+                }
             }
             rebuilt.Add(name);
             return product;

@@ -187,7 +187,7 @@ What the composer refuses keeps its spec's code and text (`LAY08`, `BUD01`, ...)
 |---|---|
 | `L001` `L002` `L003` | a character outside the language; a number with a suffix; an unclosed string |
 | `S001` `S002` `S003` `S004` | a missing token; a stray one; a word of the language as a name; no item or world begins here |
-| `S005` `S006` `S007` `S008` | a `while` without `bound`; nesting past 200; `&&` for `and`; chained comparisons |
+| `S005` `S006` `S007` `S008` `S009` | a `while` without `bound`; nesting past 200; `&&` for `and`; chained comparisons; a file past 1,048,576 characters, which is refused whole and has no fix |
 | `N001` `N002` `N003` `N004` | an unknown name, with the nearest; a name used twice; a second tick, state, pass or stage; an unknown module |
 | `N005` `N006` `N007` `N008` | an unknown convention, stage output or input; a constant defined by itself; `old` outside a migrate; a name of the wrong kind |
 | `N009` `N010` `N011` `N012` `N013` | state or an input out of reach; an unknown member; an assignment to what keeps its value; a pass without a part; imports in a circle |

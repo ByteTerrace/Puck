@@ -24,6 +24,23 @@ public sealed class LawFailure(string message) : Exception(message) {
 
 public static class Runner {
     /// <summary>
+    /// The most private memory the runner may ever hold, in bytes: it shares its machine with other agents and a game. The
+    /// law that takes it past this fails by name, and the managed heap alone can never pass 512 MiB (Laws.csproj), so a
+    /// runaway law stops itself rather than the machine.
+    /// </summary>
+    public const long PeakBound = 256L << 20;
+
+    /// <summary>The process's peak so far: private commit on Windows, resident memory on Linux, which keeps no peak of the first.</summary>
+    internal static long Peak() {
+        if (OperatingSystem.IsWindows()) {
+            using var p = Process.GetCurrentProcess();
+            return p.PeakPagedMemorySize64;
+        }
+        var line = File.ReadLines("/proc/self/status").First(l => l.StartsWith("VmHWM:", StringComparison.Ordinal));
+        return long.Parse(line.Split(' ', StringSplitOptions.RemoveEmptyEntries)[^2], System.Globalization.CultureInfo.InvariantCulture) << 10;
+    }
+
+    /// <summary>
     /// Runs every law whose name contains any filter argument (all laws without one).
     /// <c>--require prefix</c> demands that selected laws under that prefix exist and run.
     /// <c>--list</c> prints the names only.
@@ -38,7 +55,8 @@ public static class Runner {
         return Run(args, Discover(), Console.Out);
     }
 
-    internal static int Run(string[] args, IEnumerable<Law> discovered, TextWriter output) {
+    internal static int Run(string[] args, IEnumerable<Law> discovered, TextWriter output, Func<long>? peak = null) {
+        peak ??= Peak;
         var list = false;
         var filters = new List<string>();
         var required = new List<string>();
@@ -87,10 +105,16 @@ public static class Runner {
         var failed = 0;
         var notRun = 0;
         var total = Stopwatch.StartNew();
+        var highest = peak();
         foreach (var law in laws) {
             var clock = Stopwatch.StartNew();
             try {
                 law.Check();
+                var (before, now) = (highest, peak());
+                highest = Math.Max(highest, now);
+                if (now > PeakBound && before <= PeakBound) {
+                    throw new LawFailure($"it took the runner's peak memory from {before >> 20} to {now >> 20} MiB, and the bound is {PeakBound >> 20}; bound what it makes");
+                }
                 output.WriteLine($"pass {law.Name} ({clock.Elapsed.TotalMilliseconds:0.0} ms)");
             } catch (LawFailure e) when (e.NotRun && !required.Any(p => law.Name.StartsWith(p, StringComparison.Ordinal))) {
                 notRun++;
@@ -101,6 +125,7 @@ public static class Runner {
                 output.WriteLine($"FAIL {law.Name} ({clock.Elapsed.TotalMilliseconds:0.0} ms): {failure.ReplaceLineEndings(" | ")}");
             }
         }
+        output.WriteLine($"peak {peak() >> 20} MiB of {PeakBound >> 20}");
         output.WriteLine($"{laws.Count - failed - notRun} of {laws.Count} laws hold, {failed} failed, {notRun} not run ({total.Elapsed.TotalMilliseconds:0} ms)");
         return failed == 0 ? 0 : 1;
     }

@@ -48,13 +48,22 @@ public static class Program {
             new Serve(paths, output, Console.WriteLine).Run(stop.Token);
             return 0;
         }
+        try {
+            return Compile(args[0], paths, output, platform, fix, json);
+        } catch (Formats.Refusal r) {
+            Console.Error.WriteLine($"puckc: {r.Message}");
+            return 1;
+        }
+    }
+
+    static int Compile(string verb, List<string> paths, string output, string platform, bool fix, bool json) {
         var files = Files.Find(paths);
         var root = Files.Root(files);
         var sources = files.Select(f => Files.Read(root, f)).ToList();
-        if (args[0] == "check") {
+        if (verb == "check") {
             return Check(sources, root, fix, json);
         }
-        if (args[0] == "link") {
+        if (verb == "link") {
             return Link(sources, platform == "windows" ? ExecutablePlatform.Windows : ExecutablePlatform.Linux, output == "out" ? null : output);
         }
         var session = new Session();
@@ -63,7 +72,7 @@ public static class Program {
                 session.Accept(running);
             }
         }
-        var result = session.Compile(sources, args[0] == "compose");
+        var result = session.Compile(sources, verb == "compose");
         if (!result.Succeeded) {
             return Report(result.Diagnostics, json);
         }

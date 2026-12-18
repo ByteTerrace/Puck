@@ -9,9 +9,16 @@ public readonly record struct Span(int Start, int End) {
 
 /// <summary>A source file: its path as the module names it (relative, <c>/</c>-separated) and its text.</summary>
 public sealed class Source {
+    /// <summary>The longest source, in characters (design/claude/core.md §10): every stage's memory follows from it.</summary>
+    public const int MostCharacters = 1 << 20;
+
     readonly int[] lines;
 
+    /// <summary>A source over <see cref="MostCharacters"/> is refused here, before anything is made from it.</summary>
     public Source(string path, string text) {
+        if (text.Length > MostCharacters) {
+            throw new Formats.Refusal("S009", $"'{path}' is {text.Length} characters, and a source is at most {MostCharacters}; split it into modules of their own files");
+        }
         Path = path;
         Text = text;
         var starts = new List<int> { 0 };
@@ -59,8 +66,12 @@ public sealed record Diagnostic(string Code, Source Source, Span Span, string Pr
     }
 }
 
-/// <summary>Collects a compile's diagnostics, at most one per code and place.</summary>
+/// <summary>
+/// Collects diagnostics, at most one per code and place, and at most <see cref="Most"/>: each may quote the code it
+/// replaces, and a reader mends the first ones first.
+/// </summary>
 public sealed class Diagnostics {
+    public const int Most = 200;
     readonly List<Diagnostic> all = [];
     readonly HashSet<(string, Source, int)> seen = [];
 
@@ -68,7 +79,7 @@ public sealed class Diagnostics {
     public bool Any => all.Count > 0;
 
     public void Add(string code, Source source, Span span, string problem, params Edit[] fix) {
-        if (seen.Add((code, source, span.Start))) {
+        if (all.Count < Most && seen.Add((code, source, span.Start))) {
             all.Add(new Diagnostic(code, source, span, problem, fix));
         }
     }

@@ -192,11 +192,34 @@ public static partial class FrontLaws {
     public static void EveryCode() {
         var compiler = Path.Combine(Paths.Root, "bootstrap", "Compiler");
         var given = new[] { "Front", "Products" }.SelectMany(d => Directory.GetFiles(Path.Combine(compiler, d), "*.cs")).SelectMany(f => DiagnosticCode().Matches(File.ReadAllText(f))).Select(m => m.Groups[1].Value).Distinct().Order(StringComparer.Ordinal).ToList();
-        var shown = Planted.Select(p => p.Code).Concat(["F004", "F005", "W008"]).ToHashSet();  // products/migrate-unused, products/migrate-two-layouts, products/native-module
+        var shown = Planted.Select(p => p.Code).Concat(["F004", "F005", "S009", "W008"]).ToHashSet();  // products/migrate-unused, products/migrate-two-layouts, front/bounds, products/native-module
         var page = File.ReadAllText(Path.Combine(Paths.Spec, "lang.md"));
         Assert.Equal("", string.Join(' ', given.Where(c => !shown.Contains(c))), "codes without a planted error");
         Assert.Equal("", string.Join(' ', shown.Where(c => !given.Contains(c)).Order(StringComparer.Ordinal)), "planted codes nothing gives");
         Assert.Equal("", string.Join(' ', given.Where(c => !page.Contains($"`{c}`", StringComparison.Ordinal))), "codes spec/lang.md does not list");
+    }
+
+    /// <summary>
+    /// What a compile holds is bounded by its sources (driver 9): a file past a mebibyte is refused before it is read into
+    /// anything, the largest one compiles inside the stated memory, and a session that meets hundreds of versions keeps few.
+    /// </summary>
+    [Law("front/bounds")]
+    public static void Bounds() {
+        Assert.Refuses("S009", () => _ = new Source("big.puck", new string(' ', Source.MostCharacters + 1)), "a source past the bound");
+        var one = "fn f0(x: i32) -> i32 { return clamp(x, 0, 9) * 2 + missing }\n";
+        var sb = new System.Text.StringBuilder("module Big\n");
+        for (var i = 0; sb.Length + one.Length + 8 < Source.MostCharacters; i++) {
+            sb.Append(one.Replace("f0", $"f{i}", StringComparison.Ordinal));
+        }
+        var big = Compile(sb.ToString());
+        Assert.Equal(Diagnostics.Most, big.Diagnostics.Count, "a file of errors reports its first ones");
+        Assert.True(Runner.Peak() <= Runner.PeakBound, $"the largest source, {sb.Length} characters, compiles within {Runner.PeakBound >> 20} MiB; it took the peak to {Runner.Peak() >> 20}");
+        var session = new Session();
+        var text = Fixture("slice");
+        for (var i = 1; i <= 300; i++) {
+            Assert.True(session.Compile([new Source("slice.puck", text.Replace("0.004", $"0.{i:0000}", StringComparison.Ordinal))], true).Succeeded, "an edit composes");
+        }
+        Assert.True(session.Held <= Session.MostBuilt, $"300 edits leave {session.Held} modules' products held");
     }
 
     // ---- recovery

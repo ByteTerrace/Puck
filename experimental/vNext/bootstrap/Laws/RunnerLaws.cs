@@ -23,6 +23,23 @@ static class RunnerLaws {
         Check(["absent"], 1, "no law matches");
     }
 
+    /// <summary>
+    /// A law that takes the runner past its memory bound fails by name, though it passed on its own terms; the laws after it
+    /// are not blamed for it. The bound itself is real: this process is inside it now.
+    /// </summary>
+    [Law("runner/peak-bound")]
+    static void PeakBound() {
+        var peak = 10L << 20;
+        Law[] laws = [new("a/small", () => { }), new("b/greedy", () => peak = Runner.PeakBound + (1L << 20)), new("c/after", () => { })];
+        using var output = new StringWriter();
+        Assert.Equal(1, Runner.Run([], laws, output, () => peak), "the run fails");
+        var text = output.ToString();
+        Assert.True(text.Contains("FAIL b/greedy", StringComparison.Ordinal) && text.Contains("from 10 to 257 MiB, and the bound is 256", StringComparison.Ordinal), text);
+        Assert.True(text.Contains("pass a/small", StringComparison.Ordinal) && text.Contains("pass c/after", StringComparison.Ordinal) && text.Contains("2 of 3 laws hold, 1 failed", StringComparison.Ordinal), text);
+        Assert.True(Runner.Peak() is > 0 and <= Runner.PeakBound, $"this runner's own peak, {Runner.Peak() >> 20} MiB, is inside its bound");
+        Assert.True(GC.GetGCMemoryInfo().TotalAvailableMemoryBytes <= 512L << 20, "the collector is told the heap's limit");
+    }
+
     [Law("runner/required-prefix")]
     static void Require() {
         Check(["elf/"], 0, "not run: Linux only", "0 of 1 laws hold, 0 failed, 1 not run");
