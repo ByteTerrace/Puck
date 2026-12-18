@@ -19,16 +19,15 @@ public sealed class CodeIdentityLawTests {
             var entries = Directory.GetFiles(path: package, searchOption: SearchOption.AllDirectories, searchPattern: "*");
 
             foreach (var entry in entries) { File.SetLastWriteTimeUtc(lastWriteTimeUtc: DateTime.UnixEpoch, path: entry); }
-            Assert.Equal(expected: (byte)7, actual: Assert.Single(collection: product.Get(derive: static () => throw new InvalidOperationException(), inputs: "one")));
+            Assert.Equal(expected: ((byte)7), actual: Assert.Single(collection: product.Get(derive: static () => throw new InvalidOperationException(), inputs: "one")));
             Assert.All(collection: entries, action: entry => Assert.Equal(expected: DateTime.UnixEpoch, actual: File.GetLastWriteTimeUtc(path: entry)));
-            Assert.Equal(expected: (byte)8, actual: Assert.Single(collection: product.Get(derive: static () => [8], inputs: "two")));
+            Assert.Equal(expected: ((byte)8), actual: Assert.Single(collection: product.Get(derive: static () => [8], inputs: "two")));
             Assert.Equal(expected: entries.Length, actual: Directory.GetFiles(path: package, searchOption: SearchOption.AllDirectories, searchPattern: "*").Length);
             Assert.True(condition: product.TryRead(bytes: out _, directory: writable, inputs: "two"));
         } finally {
             (DerivedBytes.DefaultDirectory, DerivedBytes.PackageDirectory) = previous;
         }
     }
-
     [Fact]
     public void AColdPlayerUsesTheWalkItShipsWithoutStampingItAndKeepsMissingWalksLocally() {
         using var files = new TemporaryDirectory(prefix: "puck-memo-");

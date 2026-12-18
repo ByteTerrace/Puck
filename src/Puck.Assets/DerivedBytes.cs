@@ -9,7 +9,6 @@ namespace Puck.Assets;
 public sealed class DerivedBytes {
     /// <summary>Optional host-selected cache root; all products otherwise use the per-user derived directory.</summary>
     public static string? DefaultDirectory { get; set; }
-
     /// <summary>Gets or sets the read-only store of derived products from the player assembly's boot.
     /// A miss falls through to the writable <see cref="DefaultDirectory"/>.</summary>
     public static string? PackageDirectory { get; set; }
@@ -141,7 +140,6 @@ public sealed class DerivedBytes {
         bytes = [];
         return false;
     }
-
     // Reads an entry from one store, an unreadable store or entry being an ordinary miss.
     private bool TryReadFrom(Func<ContentAddressedStore> open, ContentPin identity, out byte[] bytes) {
         try {
