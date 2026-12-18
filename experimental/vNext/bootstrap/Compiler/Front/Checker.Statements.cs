@@ -103,7 +103,11 @@ public sealed partial class Checker {
         }
         f.Body = Statements(block, f.Result);
         if (!flow.Dead && f.Result != Ty.None) {
-            Error("A007", Span.At(Math.Max(block.Span.Start, block.Span.End - 1)), $"'{f.Name}' gives {f.Result}, and this end of it gives nothing", Insert(block.Span.End - (block.Text.EndsWith('}') ? 1 : 0), $" return {Zero(f.Result)} "));
+            // A last call that gives what the function does is most plainly its result.
+            var fix = f.Body.Count == block.Nodes.Count && f.Body.LastOrDefault() is Do { Call.Type: var given } && given == f.Result
+                ? Insert(block.Nodes[^1].Span.Start, "return ")
+                : Insert(block.Span.End - (block.Text.EndsWith('}') ? 1 : 0), $" return {Zero(f.Result)} ");
+            Error("A007", Span.At(Math.Max(block.Span.Start, block.Span.End - 1)), $"'{f.Name}' gives {f.Result}, and this end of it gives nothing", fix);
         }
         foreach (var p in f.Parameters) {
             Retire(p);
@@ -160,7 +164,8 @@ public sealed partial class Checker {
             case SyntaxKind.If: return If(s, result);
             case SyntaxKind.For: return For(s, result);
             case SyntaxKind.While: return While(s, result);
-            case SyntaxKind.Return or SyntaxKind.Value: return Give(s, result);
+            case SyntaxKind.Return: return Give(s, result);
+            case SyntaxKind.Value: return where == Where.Shader ? Give(s, result) : Last(s, result);
             case SyntaxKind.Break or SyntaxKind.Continue:
                 if (loops == 0) {
                     Error("A005", s.Span, $"'{s.Text}' leaves a loop, and no loop is here", Stand(s.Span, ""));
@@ -426,10 +431,6 @@ public sealed partial class Checker {
         if (s.Nodes.Count > 0) {
             var node = s.Nodes[^1];
             if (result == Ty.None) {
-                // A block without a result may end in a call, whose place is a statement's.
-                if (s.Kind == SyntaxKind.Value && node.Kind == SyntaxKind.Invoke) {
-                    return CallStatement(s);
-                }
                 Error("T022", node.Span, "this code gives no value, so nothing takes this one", Stand(node.Span, ""));
                 return null;
             }
@@ -440,6 +441,15 @@ public sealed partial class Checker {
         }
         flow.Dead = true;
         return value is { Type.IsUnknown: true } ? null : new Leave(value);
+    }
+
+    /// <summary>An expression that ends a block of statements: a call, or a value that only <c>return</c> gives (spec/lang.md §4).</summary>
+    Statement? Last(Syntax s, Ty result) {
+        if (result == Ty.None || loops > 0 || s.Nodes.Count == 0 || s.Nodes[^1].Kind is SyntaxKind.Invoke or SyntaxKind.Missing or SyntaxKind.Error) {
+            return CallStatement(s);
+        }
+        Error("T022", s.Span, $"'{current.Name}' gives its value with 'return'", Insert(s.Span.Start, "return "));
+        return Give(s, result);
     }
 
     Statement? CallStatement(Syntax s) {

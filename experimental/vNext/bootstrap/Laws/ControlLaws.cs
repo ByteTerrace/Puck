@@ -126,7 +126,7 @@ public static class ControlLaws {
             Assert.True(FrontLaws.Compile(mended).Succeeded, "and then it checks");
         }
         Mended("T022", "module M\nfn f(x: i32) -> i32 { x }\n", "module M\nfn f(x: i32) -> i32 { return x }\n");
-        Mended("T022", "module M\nfn f(x: i32) -> i32 { if x > 0 { 1 } else { x } }\n", "module M\nfn f(x: i32) -> i32 { if x > 0 { return 1 } else { return x } }\n");
+        Mended("T022 T022", "module M\nfn f(x: i32) -> i32 { if x > 0 { 1 } else { x } }\n", "module M\nfn f(x: i32) -> i32 { if x > 0 { return 1 } else { return x } }\n");
         Mended("A007", "module M\nfn g() -> i32 { return 1 }\nfn f() -> i32 { g() }\n", "module M\nfn g() -> i32 { return 1 }\nfn f() -> i32 { return g() }\n");
         var pass = FrontLaws.Fixture("slice");
         var at = pass.IndexOf("fragment -> color0 {", StringComparison.Ordinal);
