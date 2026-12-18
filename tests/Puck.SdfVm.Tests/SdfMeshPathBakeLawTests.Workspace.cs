@@ -8,6 +8,40 @@ namespace Puck.SdfVm.Tests;
 
 public sealed partial class SdfMeshPathBakeLawTests {
     [Fact]
+    public void AProfiledBakeSecuresExtractionBeforeIssuingTheFirstSurfaceWindow() {
+        var account = ShortfallAccount();
+        account.SetHostBar(1L << 30, includeAuthoring: true);
+        using var run = new MeshBakeTestRun(new SdfMeshPathBake { HostAccount = account, PlannedTier = MeshBakeTestRun.PlannedTier });
+        var bake = run.Bake;
+        LandAhead(bake, true);
+        Shape[] shapes = [Shapes[2]];
+        var (program, materials) = Program(shapes);
+        var frame = new SdfFrame(program, true, [], 0f) { FarDistance = 100f };
+        SdfMeshBakeBatch? surface = null;
+        TestLiveness.Until(reason: bake.Describe, step: () => {
+            var seen = SdfMeshPathBake.Progress;
+            _ = run.Dresser.Dress(frame);
+            if (bake.TryTake(bake.Program, out var batch)) {
+                if (Assert.Single(batch.Lattices).Searches) {
+                    surface = batch;
+                    return true;
+                }
+                bake.Complete(batch, Answer(batch, materials, shapes));
+            } else if (bake.WorkingGroups > 0) {
+                _ = SdfMeshPathBake.WaitForProgress(seen, TimeSpan.FromMilliseconds(250));
+            }
+            return !bake.Pending;
+        });
+        Assert.NotNull(surface);
+        var owner = Assert.Single(account.ReadOwners().Owners, o => o.Name == "mesh-bake-group");
+        bake.Retire();
+        bake.Abandon(surface);
+        // A surface request still owns its input. Only the contour's larger peak can leave this room promised.
+        Assert.True(owner.ReservationPeak > owner.Owned, $"surface holds {owner.Owned} of {owner.ReservationPeak}");
+        Assert.Equal(0L, account.ReadAdmission(PhysicalMemory.Host).AuthoringPromised);
+    }
+
+    [Fact]
     public void ThreeSurfaceAnswersCanGrowOnTheirOwnSlotsUnderPressure() {
         var account = new MemoryAccount(availablePhysicalBytes: static () => null,
             installedPhysicalBytes: 64L << 30, lowMemorySignaled: static () => false);

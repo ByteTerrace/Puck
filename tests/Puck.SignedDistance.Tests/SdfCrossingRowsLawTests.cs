@@ -7,6 +7,28 @@ using Xunit;
 namespace Puck.SignedDistance.Tests;
 
 public sealed class SdfCrossingRowsLawTests {
+    [Fact]
+    public void PlanningADenseSurfaceDoesNotBuyItsCrossingAnswers() {
+        const int Side = 33;
+        var values = new float[Side * Side * Side];
+        // Odd row and layer pitches put a crossing on every edge of all three axes.
+        for (var i = 0; i < values.Length; i++) { values[i] = (i & 1) - 0.5f; }
+        var ledger = new Ledger();
+        using (var lattice = new SdfSampledLattice(Vector3.Zero, Vector3.One, Side, Side, Side, values, new int[values.Length], observer: ledger)) {
+            var initial = ledger.Bytes;
+            var plan = lattice.PlanSurfaceRows(257);
+            var edges = 3 * (Side - 1) * Side * Side;
+            Assert.Equal(edges, lattice.CrossingEdgeCount);
+            // Keys, crossed cells and gradient indices, including spare capacity. No answer per edge.
+            Assert.InRange(ledger.Bytes - initial, 1L, 24L * edges);
+            var planned = ledger.Bytes;
+            using var listing = lattice.BeginSurfaceRows(0, 257);
+            while (!listing.Advance(WorkBudget.Unbounded)) { }
+            Assert.Equal(planned + plan.Bytes, ledger.Bytes);
+        }
+        Assert.Equal(0L, ledger.Bytes);
+    }
+
     // Every X line has one root. Squaring the field makes each linear estimate differ from its searched
     // root, so losing even one row in a collision moves the tangent planes of the cells sharing that edge.
     [Theory]
