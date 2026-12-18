@@ -2,7 +2,7 @@
 
 The normative interfaces of Puck vNext: what crosses a boundary between the slice's pieces, byte-exact where bytes cross,
 thin in features and final in shape. P1 (compiler, composer, scheduler), P2 (GPU back end, ELF writer, Linux and RADV)
-and P3 (SHA-256, ML-DSA-87 and SLH-DSA-SHA2-128s, manifest, publisher, channel, store, PE writer) each build to these files and check
+and P3 (SHA-256, P-384 signatures, manifest, publisher, channel, store, PE writer) each build to these files and check
 themselves against `vectors/`. The code that reads and writes every format is `../bootstrap/Formats` and PIR is
 `../bootstrap/Pir`; their laws run with `dotnet run --project experimental/vNext/bootstrap/Laws`. Where a file and that
 code disagree, the code's laws decide, and the disagreement is a defect to fix in the same change. `lang.md` (the
@@ -40,7 +40,7 @@ language's one page) is the lead's, from `../design/syntax/form-a.md`.
 - **Refusals** have a code (three letters for the file, two digits) and a text that states the problem and its fix.
   Prefixes: `ABI` abi, `PKM` image, `PIR` pir, `LAY` layout, `PLN` plan, `INP` input, `FIX` arithmetic, `FRM` frame,
   `BUD` budget, `REL` release, `CHN` channel, `EXE` executables. The language's own diagnostics (one letter, three digits) are `lang.md`'s.
-- **Standards reused**, cited where used: SHA-256 (FIPS 180-4), ML-DSA (FIPS 204), SLH-DSA (FIPS 205), HTTP/1.1 (RFC 9110, 9112), `Prefer`
+- **Standards reused**, cited where used: SHA-256 and SHA-384 (FIPS 180-4), ECDSA P-384 (FIPS 186-5), SEC1 points, IEEE P1363 signatures, HTTP/1.1 (RFC 9110, 9112), `Prefer`
   (RFC 7240), `immutable` (RFC 8246), the System V AMD64 psABI, Microsoft's x64 calling convention and unwind data, PE/COFF,
   ELF, std430 (Vulkan's layout rules), Vulkan 1.3 with synchronization2, SPIR-V 1.6, IEEE 754 roundTiesToEven, PCG32
   (O'Neill), SSA (Cytron et al.).
@@ -63,8 +63,8 @@ language's one page) is the lead's, from `../design/syntax/form-a.md`.
 | 10 | Prepare, then commit by `switch`; a deterministic refusal at T; per-release reports; rollback forward | input.md §6; plan.md §6; budget.md §5; channel.md §6 |
 | 11 | The core updates itself: stub-owned gates, safe points, park, the node arena migrated, a stub-owned handle table | abi.md §5–§6; plan.md §6 |
 | 12 | PKM for modules; the Puck ABI; generated thunks; unwind; data-import cells; x86-64-v3; one image pool | abi.md; image.md |
-| 13 | The stub written in the language, PE32+ and ELF64 by `puckc`; immutable stubs, one atomic record, a selector, a health acknowledgement | release.md §4–§5; image.md (what the stub refuses) |
-| 14 | SHA-256 names; an SLH-DSA-SHA2-128s root and ML-DSA-87 signers; the canonical text manifest naming its scheme; a root compiled in, per-machine certificates; the last head persisted | release.md §1–§3 |
+| 13 | The stub written in the language, PE32+ and ELF64 by `puckc`; immutable stubs, one atomic record, a selector, a health acknowledgement | release.md §4–§5; executables.md (the PE32+ and ELF64 writers); image.md (what the stub refuses) |
+| 14 | SHA-256 names, canonical P-384 signatures, a scheme on each signed record, a root compiled into the stub, per-machine certificates and the last verified head persisted | release.md §0–§3 |
 | 15 | HTTP/1.1; head long-poll; objects with ranges; compare-and-swap; build associations; reports | channel.md |
 | 16 | Budgets proved by the composer, node pools reserved at boot, commit at prepare, the driver's real requirements, outside memory measured | budget.md |
 | 17 | GPU safety: inlined calls, no signed remainder, disjoint writes, derived barriers, `spirv-val`, register statistics at prepare | frame.md §2, §4; pir.md §4 |
@@ -110,7 +110,6 @@ Each is decided by the charter (thin in features, final in shape; determinism; r
 |---|---|
 | The input relay's transport (`TickInput` streams, prepare acknowledgements, event deliveries) | channel.md §7: the four-machine M2 run |
 | TLS before a channel leaves the LAN | decide before any internet channel exists |
-| A register-count limit per device | frame.md §2: the RADV and Turing statistics measured in wave 0 (done) |
 | Windows stack walks through our frames (the exact `UNWIND_INFO` the emitter writes) | image.md §2: register `image/hello`'s rows with `RtlAddFunctionTable` and walk them in WPA |
 | Replacing the selector in band | release.md §5 |
 | `std.cross`'s exact messages over event ports | a two-world crossing test on one node, then two |
@@ -119,6 +118,6 @@ Each is decided by the charter (thin in features, final in shape; determinism; r
 ## Doors (built later, not closed now)
 
 AArch64 (ISA 2, AAPCS64) in abi.md §1–§2; UEFI and console platforms in the HostTable (abi.md §5), the plan's platform
-field (plan.md §2) and the manifest's platforms (release.md §1); a PE subsystem for EFI applications (release.md §5);
+field (plan.md §2) and the manifest's platforms (release.md §1); a PE subsystem for EFI applications (executables.md §3);
 ahead-of-time-linked plans where code cannot be mapped at run time (image.md §8, plan.md §6); other GPU executors and
 code targets (frame.md, the seam).

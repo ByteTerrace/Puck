@@ -1,6 +1,6 @@
-meaning: a build association for a one-file module: its image (image/hello as a stand-in) and interface; signed by the test signer (ML-DSA-87)
+meaning: a build association for a one-file module: its image (image/hello as a stand-in) and interface; signed by the test signer (P-384)
 expect: accept
-sha256: adc346ad434ca0593d86ed1a9238dfbf474c7561c935ef0ebe4a7f62562dc874
+sha256: 72356f6059e9cd3c82474e518385e7c1441db7f39ca519b4618c760462d8e29f
 in.kind: build
 key: 00ca4631a4a6ad1ac76dafbd02364ee13f58c03f729a0a261aba7f28cce0387f
-signing-input-sha256: 76fd5208facb834709dd326e37c472ce8ab66d0a5886f042d80667b863835292
+signing-input-sha256: 118eec5517a6b1882a848d10995bdb1f9ac2c33c157c81ab4f348835656c4556

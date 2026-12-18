@@ -1,6 +1,6 @@
-meaning: the wait passed with no new head; a 304 carries no Content-Length (RFC 9110 §8.6)
+meaning: the wait passed with no new head; the channel omits Content-Length on a 304 (RFC 9110 §8.6 allows it only equal to the 200's)
 expect: accept
-sha256: ba22d4bc1ce42a84822fce283bdd77171b0a65f32142a0a86801b651ab0889ce
+sha256: 2a705e8472405909b260d7ed6384e4d7092796eb6806b85616c09beccc142436
 start: HTTP/1.1 304 Not Modified
-etag: "a6c041567c67cbbf810b3aee2971c34c928b3fefc7a739ebe333b28678b10bcc"
+etag: "4ccf38b6fdeb9b03af9e1b79ad67994ad2c880393a16cca7c2357b432ff2adc2"
 body-length: 0

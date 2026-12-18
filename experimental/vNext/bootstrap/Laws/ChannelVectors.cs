@@ -44,7 +44,7 @@ public static partial class VectorFiles {
         yield return Ok("head-get", HttpMessage.Request("GET", "/c/test/head", [("Host", Host)]), "a node asks for channel test's head");
         yield return Ok("head-200", HttpMessage.Response(200, "OK", [plain, ("ETag", etag1)], text(m1.Text)), "the head: release/manifest-1, its name as the ETag");
         yield return Ok("head-poll", HttpMessage.Request("GET", "/c/test/head", [("Host", Host), ("If-None-Match", etag1), ("Prefer", "wait=25")]), "the long-poll: 'tell me when the head is not manifest-1', waiting up to 25 s (RFC 9110 §13.1.2, RFC 7240 §4.3)");
-        yield return Ok("head-304", new HttpMessage("HTTP/1.1 304 Not Modified", new[] { ("ETag", etag1), ("Preference-Applied", "wait=25") }, []), "the wait passed with no new head; a 304 carries no Content-Length (RFC 9110 §8.6)");
+        yield return Ok("head-304", new HttpMessage("HTTP/1.1 304 Not Modified", new[] { ("ETag", etag1), ("Preference-Applied", "wait=25") }, []), "the wait passed with no new head; the channel omits Content-Length on a 304 (RFC 9110 §8.6 allows it only equal to the 200's)");
         yield return Ok("head-200-new", HttpMessage.Response(200, "OK", [plain, ("ETag", etag2)], text(m2.Text)), "the long-poll woken by release/manifest-2");
         yield return Ok("head-put", HttpMessage.Request("PUT", "/c/test/head", [("Host", Host), plain, ("If-Match", etag1)], text(m2.Text)), "publishing manifest-2 by compare-and-swap on manifest-1 (RFC 9110 §13.1.1)");
         yield return Ok("head-put-200", HttpMessage.Response(200, "OK", [("ETag", etag2), ("Content-Length", "0")]), "the swap succeeded: manifest-2 is the head");

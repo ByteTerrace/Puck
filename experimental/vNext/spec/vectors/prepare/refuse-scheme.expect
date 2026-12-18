@@ -1,4 +1,4 @@
-meaning: a prepare signed with the owner's root scheme, which nodes do not use
-defect: slh-dsa-sha2-128s in place of ml-dsa-87
+meaning: a prepare naming a scheme v1 does not use
+defect: ed25519
 expect: refuse INP17
 in.record: signed

@@ -55,7 +55,7 @@ public sealed class Publisher(ChannelClient client, string channel, Certificate 
             release.Stubs.Select(R).OrderBy(r => r.Platform, StringComparer.Ordinal).ToArray(),
             release.Nodes.Select(R).OrderBy(r => r.Platform, StringComparer.Ordinal).ToArray(),
             release.Worlds.Select(R).OrderBy(r => r.Platform, StringComparer.Ordinal).ToArray(),
-            objects, certificate.Name, Schemes.Unsigned(Schemes.SignerSignatureBytes));
+            objects, certificate.Name, P384Signature.PlaceholderHex);
         return Manifest.Parse(m.Text);
     }
 
