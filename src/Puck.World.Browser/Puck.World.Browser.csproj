@@ -113,6 +113,17 @@
         <TrimmerRootAssembly Include="Puck.World.Authoring" />
         <TrimmerRootAssembly Include="Puck.World.Schema" />
     </ItemGroup>
+    <!-- The lock file pins Microsoft.NET.Sdk.WebAssembly.Pack, a package the SDK references on its own. An installed
+         wasm-tools workload replaces the version the SDK ships with its own, so the pinned version depended on which
+         workload a machine had last installed: the same commit restored on one machine and failed NU1004 on another. The
+         pack follows the SDK global.json pins, as every other package the SDK references does. -->
+    <Target Name="PuckWebAssemblyPackFollowsTheSdk" BeforeTargets="ProcessFrameworkReferences">
+        <ItemGroup>
+            <KnownWebAssemblySdkPack>
+                <WebAssemblySdkPackVersion>$(BundledNETCoreAppPackageVersion)</WebAssemblySdkPackVersion>
+            </KnownWebAssemblySdkPack>
+        </ItemGroup>
+    </Target>
     <!-- Puck.Platform's mimalloc None items carry the build machine's own platform's binaries unless a RuntimeIdentifier
          reaches the library as a global property, and a referenced library never sees the browser-wasm RuntimeIdentifier
          THIS project sets for itself, so Puck.Platform copies the machine's binaries into ITS OWN output, which then flow

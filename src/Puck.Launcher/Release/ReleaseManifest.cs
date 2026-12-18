@@ -16,7 +16,15 @@ namespace Puck.Launcher.Release;
 /// <param name="Size">The file's exact byte size.</param>
 /// <param name="Executable">Whether the file installs with execute permission on Unix (<see cref="ReleaseFileMode"/>
 /// reads it from the published tree and applies it at install). Windows ignores it.</param>
-public sealed record ReleasePayloadFile(string Path, string Hash, long Size, [property: JsonRequired] bool Executable);
+/// <param name="Packed">The compressed object the file is downloaded as, or <see langword="null"/> when the channel holds
+/// the file itself. It says how the bytes travel, never what they are: the unpacked bytes answer to <paramref name="Hash"/>,
+/// and two releases that pack the same file differently install the same payload.</param>
+public sealed record ReleasePayloadFile(string Path, string Hash, long Size, [property: JsonRequired] bool Executable,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ReleasePackedObject? Packed = null);
+/// <summary>A payload file compressed with Brotli, as the channel holds it.</summary>
+/// <param name="Hash">The compressed object's content hash, as <c>sha256/&lt;hex64&gt;</c>.</param>
+/// <param name="Size">The compressed object's exact byte size.</param>
+public sealed record ReleasePackedObject(string Hash, long Size);
 /// <summary>One RID's complete file set for a release, plus an optional single-archive fallback for a transport
 /// that cannot fetch individual files.</summary>
 /// <param name="Rid">The .NET runtime identifier this payload targets (e.g. <c>win-x64</c>, <c>linux-x64</c>).</param>
@@ -142,6 +150,13 @@ public static class ReleaseCanonicalizer {
             errors.Add(item: new(
                 Message: "must not be negative.",
                 Path: $"{path}.size"
+            ));
+        }
+
+        if ((file.Packed is { } packed) && (!ContentPin.TryParse(pin: out _, text: packed.Hash) || (packed.Size <= 0))) {
+            errors.Add(item: new(
+                Message: "a packed object needs a well-formed sha256/<64 lowercase hex> content hash and a positive size.",
+                Path: $"{path}.packed"
             ));
         }
     }
@@ -289,6 +304,18 @@ public static class ReleaseCanonicalizer {
             errors.Add(item: new(
                 Message: "a version must be a single portable directory name.",
                 Path: "version"
+            ));
+        } else if (!ReleaseVersion.IsOrdered(version: document.Version)) {
+            errors.Add(item: new(
+                Message: $"'{document.Version}' is not a semantic version, so no install could tell whether it is newer.",
+                Path: "version"
+            ));
+        }
+
+        if ((document.MinimumSupported is { } minimumSupported) && !ReleaseVersion.IsOrdered(version: minimumSupported)) {
+            errors.Add(item: new(
+                Message: $"'{minimumSupported}' is not a semantic version, so no install could be held to it.",
+                Path: "minimumSupported"
             ));
         }
 

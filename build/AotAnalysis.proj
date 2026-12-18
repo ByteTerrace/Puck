@@ -1,0 +1,18 @@
+<Project DefaultTargets="Build">
+    <!-- Compiles every AOT-compatible project under src with the AOT, trim and single-file analyzers CI builds with, and
+         nothing else: each project compiles against the binaries the ordinary Release build wrote (build that first), into
+         obj/aot, so neither a reference nor an output of the ordinary build is touched. The gate runs it after the solution
+         build; `dotnet build build/AotAnalysis.proj` runs it alone. -->
+    <ItemGroup>
+        <PuckAnalyzedProject Include="$(MSBuildThisFileDirectory)../src/*/*.csproj" />
+    </ItemGroup>
+    <Target Name="Build">
+        <MSBuild
+            BuildInParallel="true"
+            Projects="@(PuckAnalyzedProject)"
+            Properties="Configuration=Release;PuckAotAnalysis=true;BuildProjectReferences=false;ProduceReferenceAssembly=false;EmitCompilerGeneratedFiles=false;IntermediateOutputPath=obj/aot/"
+            Targets="PuckAnalyzeAot"
+        />
+    </Target>
+    <Target Name="Restore" />
+</Project>

@@ -208,21 +208,10 @@ public static class GpuFenceWait {
         var owner = Queuing is { } queued ? $" queued by {queued.Describe()}" : string.Empty;
         return $"[gpu: thread '{Thread.CurrentThread.Name ?? Environment.CurrentManagedThreadId.ToString(provider: System.Globalization.CultureInfo.InvariantCulture)}' has waited {waited.TotalSeconds:0} s on {fence}{owner}{progress}. The device reports no removal, so the wait goes on. Site {SiteNow()}]";
     }
-    // The methods the stalled wait blocked under, outside the fence's and the door's own types, innermost first.
-    private static string SiteNow(int limit = 10) {
-        try {
-            var names = new List<string>(capacity: limit);
-            foreach (var frame in new StackTrace(fNeedFileInfo: false).GetFrames()) {
-                if ((frame.GetMethod() is not { DeclaringType: { } type } method) || (type.Namespace == typeof(GpuFenceWait).Namespace) || (type.Namespace == typeof(HostWaits).Namespace)) { continue; }
-                names.Add(item: $"{type.Name}.{method.Name}");
-                if (names.Count == limit) { break; }
-            }
-            return string.Join(separator: " < ", values: names);
-        } catch (Exception) {
-            // Missing stack metadata must never interrupt a live wait.
-            return "unavailable";
-        }
-    }
+    // The methods the stalled wait blocked under, outside the fence's and the door's own types.
+    private static string SiteNow() => CallSites.Nearest(limit: 10, skips: static method => IsOf(method: method, space: typeof(GpuFenceWait).Namespace!) || IsOf(method: method, space: typeof(HostWaits).Namespace!));
+    private static bool IsOf(DiagnosticMethodInfo method, string space) =>
+        ((method.DeclaringTypeName is { } type) && (type.LastIndexOf(value: '.') == space.Length) && type.StartsWith(comparisonType: StringComparison.Ordinal, value: space));
 }
 
 /// <summary>A fence wait a teardown bounded (<see cref="GpuTeardown"/>) reached the teardown's deadline with the device

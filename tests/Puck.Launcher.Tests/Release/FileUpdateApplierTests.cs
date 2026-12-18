@@ -27,7 +27,7 @@ public sealed class FileUpdateApplierTests : IDisposable {
         var result = Apply(file: file, version: "1.0.1-alpha");
 
         Assert.False(condition: result.Applied);
-        Assert.Contains(expectedSubstring: "collides", actualString: result.RefusalReason!);
+        Assert.Contains(expectedSubstring: "does not exceed the current install", actualString: result.RefusalReason!);
     }
     [Fact]
     public void Apply_RefusesDowngradeAndReapplyAgainstTheCurrentVersion() {

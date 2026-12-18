@@ -41,6 +41,11 @@ puck library <words>
 
 Keep `.puck` sources as hand-authored truth (`puck assemble worlds <entry> --output <folder>` lays the packages an entry reads out as a bootable folder's `worlds/`; bare `puck compile <file>` validates and writes derived adjacent `.world.json`, which is never committed for `.puck`-backed worlds, and `puck lint <file>` checks without writing). Inspect MCP equivalents (`puck_compile`, `puck_library`, `puck_test`) in `world-operator`.
 
+Assembly binds the shipped documents after writing the tree. Its PWLD
+products add an `ADMT` chunk to the ordinary compile output. The
+[installed player](../../../docs/reference/world-folder-trust.md#installed-world-admission)
+checks every recorded source digest before using that evidence.
+
 ## Deep-dive references and docs
 
 - Compiler internals, origin tracing, and `CompileInputs` caching: [Compiler internals](references/compiler-internals.md).

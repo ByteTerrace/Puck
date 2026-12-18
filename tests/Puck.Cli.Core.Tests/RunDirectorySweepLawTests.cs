@@ -13,16 +13,20 @@ public sealed class RunDirectorySweepLawTests : IDisposable {
     private readonly TemporaryDirectory m_root = new(prefix: "puck-sweeproot-");
 
     // A finished run's directory: this process's id with a creation time that makes the process a later reuse of the id.
+    // The law ages it (Age) once it holds what the law puts in it: Linux has no settable birth time, so .NET sets the
+    // directory's last write time there, and its creation time reads as the earlier of the two; adding an entry writes
+    // the directory again and would make it new.
     private string StaleDirectory(string token) {
         var path = m_root.PathOf(name: $"puck-{Kind}-{Environment.ProcessId}-{token}");
 
         _ = Directory.CreateDirectory(path: path);
-        Directory.SetCreationTimeUtc(
-            creationTimeUtc: (DateTime.UtcNow - TimeSpan.FromDays(value: 2)),
-            path: path
-        );
+        Age(path: path);
 
         return path;
+    }
+    private static void Age(string path) {
+        Directory.SetCreationTimeUtc(creationTimeUtc: (DateTime.UtcNow - TimeSpan.FromDays(value: 2)), path: path);
+        Directory.SetLastWriteTimeUtc(lastWriteTimeUtc: (DateTime.UtcNow - TimeSpan.FromDays(value: 2)), path: path);
     }
 
     [Fact]
@@ -45,6 +49,7 @@ public sealed class RunDirectorySweepLawTests : IDisposable {
             using (current.OpenFile(create: true, name: "leaf.txt")) { }
             current.Dispose();
         }
+        Age(path: stale);
 
         var report = new StringWriter();
         var removed = -1;
@@ -57,7 +62,7 @@ public sealed class RunDirectorySweepLawTests : IDisposable {
 
         sweeper.Start();
         sweeper.Join();
-        Assert.Equal(expected: 1, actual: removed);
+        Assert.Equal(actual: removed, expected: 1);
         Assert.False(condition: Directory.Exists(path: stale));
         Assert.Equal(expected: "", actual: report.ToString());
     }
@@ -70,6 +75,7 @@ public sealed class RunDirectorySweepLawTests : IDisposable {
         File.WriteAllText(contents: "kept", path: Path.Combine(path1: outside, path2: "evidence.txt"));
         File.WriteAllText(contents: "gone", path: Path.Combine(path1: stale, path2: "loose.txt"));
         DirectoryLinks.Create(link: Path.Combine(path1: stale, path2: "escape"), target: outside);
+        Age(path: stale);
 
         var report = new StringWriter();
 
@@ -82,9 +88,9 @@ public sealed class RunDirectorySweepLawTests : IDisposable {
         var next = StaleDirectory(token: "plain");
 
         File.WriteAllText(contents: "gone", path: Path.Combine(path1: next, path2: "loose.txt"));
+        Age(path: next);
         Assert.Equal(expected: 1, actual: RunDirectory.Sweep(age: TimeSpan.FromHours(value: 1), prefix: Kind, report: new StringWriter(), root: m_root.RootPath));
         Assert.False(condition: Directory.Exists(path: next));
     }
-
     public void Dispose() => m_root.Dispose();
 }

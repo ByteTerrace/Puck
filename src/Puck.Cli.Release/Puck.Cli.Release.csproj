@@ -16,6 +16,8 @@
         <ProjectReference Include="../Puck.Cli.Runs/Puck.Cli.Runs.csproj" />
         <ProjectReference Include="../Puck.Cli.Source/Puck.Cli.Source.csproj" />
         <ProjectReference Include="../Puck.Cli.Worlds/Puck.Cli.Worlds.csproj" />
+        <!-- What an installer reads from the end of its own file (SetupChannel), the server writes there. -->
+        <ProjectReference Include="../Puck.Launcher.Setup/Puck.Launcher.Setup.csproj" />
         <ProjectReference Include="../Puck.Mcp/Puck.Mcp.csproj" />
         <ProjectReference Include="../Puck.World.Silo/Puck.World.Silo.csproj" />
     </ItemGroup>

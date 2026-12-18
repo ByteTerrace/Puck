@@ -582,6 +582,7 @@ public static class ModuleResolver {
 
         try {
             var cost = MeasureImportedModules(
+                ceiling: (DocumentEvaluationBudget.WorkLimit - budget.Work),
                 context: context,
                 source: fullPath,
                 depths: new(comparer: Puck.Abstractions.PuckPaths.Comparer),
@@ -621,7 +622,11 @@ public static class ModuleResolver {
     // imported through) is one load however many routes reach it, as CollectModules loads it, so a library many
     // libraries share costs its declarations once and a graph's charge grows with the libraries it holds, never with the
     // routes through it. A load costs one plus the source length of a library that declares anything (the rewrite its
-    // declarations take), and an aliased import rewrites the declarations its load brought in once more.
+    // declarations take), and an aliased import rewrites the declarations its load brought in once more. Aliases are
+    // part of a load's namespace, so in a graph whose libraries import one library under two aliases every route is a
+    // load of its own and the loads double with each level. The measure therefore stops once its charge passes
+    // `ceiling`, the work the compile has left, as the budget charges work before making it: a refused graph costs the
+    // loads up to the budget, never every route through it.
     private static ImportCost MeasureImportedModules(
         DocumentNode document,
         string source,
@@ -629,6 +634,7 @@ public static class ModuleResolver {
         HashSet<ModuleImportIdentity> loaded,
         Dictionary<string, int> depths,
         ImportContext context,
+        long ceiling,
         int traversalDepth = 1,
         string? currentSourcePath = null
     ) {
@@ -664,12 +670,13 @@ public static class ModuleResolver {
                 ? Math.Max(val1: 1, val2: context.SourceLength(path: path))
                 : 0L
             );
-            var descendants = MeasureImportedModules(imported, path, nextNamespace, loaded, depths, context, (traversalDepth + 1), currentSourcePath: path);
+            var descendants = MeasureImportedModules(imported, path, nextNamespace, loaded, depths, context, ceiling: (ceiling - work), traversalDepth: (traversalDepth + 1), currentSourcePath: path);
             var loadRewrite = AddBounded(left: ownRewriteWork, right: descendants.RewriteWork);
 
             rewriteWork = AddBounded(left: rewriteWork, right: loadRewrite);
             work = AddBounded(left: work, right: AddBounded(left: AddBounded(left: 1, right: ownRewriteWork), right: descendants.Work));
             if (import.Alias is not null) { work = AddBounded(left: work, right: loadRewrite); }
+            if (work > ceiling) { break; }
         }
         return new ImportCost(RewriteWork: rewriteWork, Work: work);
     }

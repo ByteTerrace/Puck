@@ -56,14 +56,13 @@ public static class AnalysisEmitter {
         return builder.ToString();
     }
 
+    /// <summary>Renders each record as the line a verb prints.</summary>
+    public static IEnumerable<string> Lines(IEnumerable<AnalysisRecord> records, bool json) =>
+        records.Select(selector: record => (json ? ToJson(record: record) : ToText(record: record)));
     // 0 when anything was found, 1 when nothing was.
     public static int Emit(IReadOnlyList<AnalysisRecord> records, bool json, bool quiet) {
         if (!quiet) {
-            foreach (var record in records) {
-                Console.Out.WriteLine(value: (json
-                    ? ToJson(record: record)
-                    : ToText(record: record)));
-            }
+            foreach (var line in Lines(json: json, records: records)) { Console.Out.WriteLine(value: line); }
         }
 
         return ((records.Count > 0)

@@ -44,6 +44,7 @@ adapter's layout depends on it.
 | --- | --- | --- |
 | Primary 200 | <img src="assets/puck-logo-200.png" alt="Primary Puck square mark" width="96"> | Documentation site and package icon |
 | Portal 256 | <img src="assets/puck-logo-256.png" alt="Dashboard portal Puck mark" width="96"> | Dashboard header |
+| Steam library | <img src="assets/puck-steam-wide.png" alt="Puck mark on its Steam library banner" width="96"> | The installed game in the Steam library: cover, banner, background and logo (`puck-steam-*.png`), composed from the marks at their authored sizes |
 | Editor 128 | <img src="assets/puck-editor-icon-128.png" alt="Puck editor extension mark" width="96"> | VS Code extension |
 
 ## Distribution map

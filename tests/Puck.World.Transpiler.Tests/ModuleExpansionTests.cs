@@ -641,6 +641,43 @@ public sealed class ModuleExpansionTests {
 
         Assert.Contains(collection: compilation.Diagnostics, filter: static diagnostic => (diagnostic.Code == PuckDiagnosticCodes.EvaluationLimit));
     }
+    // The import walk measures an aliased DAG's loads against the work the compile has left and stops once they pass
+    // it: each level imports the next under two aliases, so the loads double with every level (2^22 routes here), and a
+    // measure that walked every route before comparing its charge with the budget allocated gigabytes for a refusal
+    // decided a few hundred thousand loads in. The walk runs on the calling thread, so its allocation is that thread's.
+    [Fact]
+    public void AnAliasedImportDagIsRefusedWithinTheWorkTheBudgetLeaves() {
+        using var directory = new TemporaryDirectory(prefix: "puck-module-import-ceiling-");
+
+        const int LastIndex = 22;
+
+        File.WriteAllText(path: Path.Combine(path1: directory.RootPath, path2: $"level-{LastIndex}.puck"), contents: "");
+        for (var index = (LastIndex - 1); (index >= 0); index--) {
+            File.WriteAllText(
+                path: Path.Combine(path1: directory.RootPath, path2: $"level-{index}.puck"),
+                contents: $"import \"level-{(index + 1)}\" as left\nimport \"level-{(index + 1)}\" as right\nlet unused{index} = 0"
+            );
+        }
+
+        var rootPath = Path.Combine(path1: directory.RootPath, path2: "level-0.puck");
+        var root = PuckParser.ParseDocument(source: File.ReadAllText(path: rootPath));
+        var diagnostics = new DiagnosticBag();
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var imported = Puck.Transpiler.Modules.ModuleResolver.ImportModules(
+            budget: new Puck.Transpiler.Lowering.DocumentEvaluationBudget(),
+            diagnostics: diagnostics,
+            parsed: out _,
+            rootDoc: root,
+            rootPath: rootPath,
+            sources: new Puck.Transpiler.Modules.PuckSourceTable()
+        );
+        var allocated = (GC.GetAllocatedBytesForCurrentThread() - before);
+
+        Assert.Null(@object: imported);
+        Assert.Contains(collection: diagnostics, filter: static diagnostic => (diagnostic.Code == PuckDiagnosticCodes.EvaluationLimit));
+        // About 200 MiB measured on Linux x64; walking every route allocated about 13.5 GiB.
+        Assert.True(condition: (allocated < (1L << 30)), userMessage: $"allocated {(allocated >> 20)} MiB");
+    }
     [Fact]
     public void ImportedParameterDefaultsAndLoopBindersShadowGlobalConstants() {
         using var directory = new TemporaryDirectory(prefix: "puck-module-import-shadow-");
@@ -698,7 +735,6 @@ public sealed class ModuleExpansionTests {
 
         // Both importers may declare their own `helper` because kit's `helper` is private.
         File.WriteAllText(
-            path: fullRoot,
             contents: """
                 schema: "puck.world.definition.v1"
                 documentId: "pair"
@@ -709,10 +745,10 @@ public sealed class ModuleExpansionTests {
                     slot total = publicSum(helper)
                   }
                 }
-                """
+                """,
+            path: fullRoot
         );
         File.WriteAllText(
-            path: selectiveRoot,
             contents: """
                 schema: "puck.world.definition.v1"
                 documentId: "pair"
@@ -723,7 +759,8 @@ public sealed class ModuleExpansionTests {
                     slot total = publicSum(helper)
                   }
                 }
-                """
+                """,
+            path: selectiveRoot
         );
 
         var fullComp = WorldCompileSession.Shared.CompileFile(path: fullRoot, cancellationToken: TestContext.Current.CancellationToken);
@@ -741,16 +778,16 @@ public sealed class ModuleExpansionTests {
         var privateRoot = Path.Combine(path1: directory.RootPath, path2: "private.puck");
 
         File.WriteAllText(
-            path: privateRoot,
             contents: """
                 schema: "puck.world.definition.v1"
                 import "kit" { helper, publicSm }
-                """
+                """,
+            path: privateRoot
         );
         var privateComp = WorldCompileSession.Shared.CompileFile(path: privateRoot, cancellationToken: TestContext.Current.CancellationToken);
 
-        Assert.Contains(collection: privateComp.Diagnostics, filter: static d => ((d.Code == PuckDiagnosticCodes.ImportTargetMissing) && d.Message.Contains(value: "'helper' is private", comparisonType: StringComparison.Ordinal)));
-        Assert.Contains(collection: privateComp.Diagnostics, filter: static d => ((d.Code == PuckDiagnosticCodes.ImportTargetMissing) && d.Message.Contains(value: "Did you mean 'publicSum'?", comparisonType: StringComparison.Ordinal)));
+        Assert.Contains(collection: privateComp.Diagnostics, filter: static d => ((d.Code == PuckDiagnosticCodes.ImportTargetMissing) && d.Message.Contains(comparisonType: StringComparison.Ordinal, value: "'helper' is private")));
+        Assert.Contains(collection: privateComp.Diagnostics, filter: static d => ((d.Code == PuckDiagnosticCodes.ImportTargetMissing) && d.Message.Contains(comparisonType: StringComparison.Ordinal, value: "Did you mean 'publicSum'?")));
 
         // Exporting an undeclared name in a library refuses with PUCK017.
         File.WriteAllText(
@@ -762,16 +799,16 @@ public sealed class ModuleExpansionTests {
         );
         var badExportRoot = Path.Combine(path1: directory.RootPath, path2: "bad-export-root.puck");
 
-        File.WriteAllText(path: badExportRoot, contents: "import \"bad-export\"\n");
+        File.WriteAllText(contents: "import \"bad-export\"\n", path: badExportRoot);
         var badExportComp = WorldCompileSession.Shared.CompileFile(path: badExportRoot, cancellationToken: TestContext.Current.CancellationToken);
 
-        Assert.Contains(collection: badExportComp.Diagnostics, filter: static d => ((d.Code == PuckDiagnosticCodes.ImportGraph) && d.Message.Contains(value: "Did you mean 'realName'?", comparisonType: StringComparison.Ordinal)));
+        Assert.Contains(collection: badExportComp.Diagnostics, filter: static d => ((d.Code == PuckDiagnosticCodes.ImportGraph) && d.Message.Contains(comparisonType: StringComparison.Ordinal, value: "Did you mean 'realName'?")));
 
         // Formatting round-trips selective imports and library exports.
         const string SelectiveSource = "import \"kit\" { publicSum } as k\nexport publicSum\n";
         var formatted = PuckFormat.Format(source: SelectiveSource);
 
-        Assert.Equal(expected: SelectiveSource, actual: formatted);
+        Assert.Equal(actual: formatted, expected: SelectiveSource);
         Assert.Equal(expected: formatted, actual: PuckFormat.Format(source: formatted));
     }
 }

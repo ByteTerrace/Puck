@@ -17,52 +17,54 @@ public sealed class AgentPruneLawTests {
         using var scratch = new ScratchStore();
         var store = scratch.Store;
         var runs = new AgentRuns(clock: TimeProvider.System, store: store);
+
         Ended(at: DateTimeOffset.UnixEpoch, id: "goal", scratch: scratch);
-        Assert.True(store.TryCreate(run: scratch.Run(created: DateTimeOffset.UnixEpoch, id: "lane") with { RelayOf = "goal" }));
+        Assert.True(condition: store.TryCreate(run: scratch.Run(created: DateTimeOffset.UnixEpoch, id: "lane") with { RelayOf = "goal" }));
         scratch.Claim(at: DateTimeOffset.UnixEpoch, id: "lane", supervisor: (int.MaxValue, 0), turn: 1);
         var path = store.SupervisorLogOf(id: "lane", turn: 1);
 
-        using (var log = new StreamWriter(path: path, append: true)) {
+        using (var log = new StreamWriter(append: true, path: path)) {
             var report = runs.Prune(age: TimeSpan.Zero, cancellationToken: Token, dryRun: false);
 
-            Assert.Empty(report.Removed);
+            Assert.Empty(collection: report.Removed);
             Assert.Equal(["lane"], report.Running);
-            Assert.Equal("lane", Assert.Single(runs.List(cancellationToken: Token, running: true)).Id);
+            Assert.Equal("lane", Assert.Single(collection: runs.List(cancellationToken: Token, running: true)).Id);
             scratch.End(id: "lane", reason: AgentEndReason.Stopped, turn: 1);
-            Assert.Empty(runs.Prune(age: TimeSpan.Zero, cancellationToken: Token, dryRun: false).Removed);
+            Assert.Empty(collection: runs.Prune(age: TimeSpan.Zero, cancellationToken: Token, dryRun: false).Removed);
         }
         using var reading = File.OpenRead(path: path);
         var dry = runs.Prune(age: TimeSpan.Zero, cancellationToken: Token, dryRun: true);
 
         Assert.Equal(["goal", "lane"], dry.Removed);
-        Assert.Empty(dry.Running);
+        Assert.Empty(collection: dry.Running);
     }
-
     [Fact]
     public async Task Send_waits_for_pruning_and_cannot_recreate_a_removed_run() {
         using var scratch = new ScratchStore();
         var store = scratch.Store;
         var runs = new AgentRuns(clock: TimeProvider.System, launcher: new StandInLauncher(store: store), store: store);
+
         scratch.Claim(id: "lane", turn: 1);
         StandInLauncher.End(id: "lane", store: store);
         Task<AgentAnswer> send;
 
         using (var pruning = FileLock.TryAcquire(path: Path.Combine(path1: store.Root, path2: ".prune.lock"))) {
-            Assert.NotNull(pruning);
+            Assert.NotNull(@object: pruning);
             send = runs.SendAsync(cancellationToken: Token, id: "lane", prompt: "Continue.");
-            Assert.False(send.IsCompleted);
+            Assert.False(condition: send.IsCompleted);
             Directory.Move(sourceDirName: store.RunDirectory(id: "lane"), destDirName: Path.Combine(path1: scratch.Worktree, path2: "removed"));
         }
         var result = await send.WaitAsync(timeout: TimeSpan.FromSeconds(seconds: 10), cancellationToken: Token);
-        Assert.Equal(AgentRefusals.NoRun(id: "lane"), result.Refusal);
-        Assert.False(Directory.Exists(path: store.RunDirectory(id: "lane")));
-    }
 
+        Assert.Equal(AgentRefusals.NoRun(id: "lane"), result.Refusal);
+        Assert.False(condition: Directory.Exists(path: store.RunDirectory(id: "lane")));
+    }
     [Fact]
     public async Task A_launch_excludes_deletion_until_the_turn_is_visible() {
         using var scratch = new ScratchStore();
         var store = scratch.Store;
         var runs = new AgentRuns(clock: TimeProvider.System, launcher: new PruningLauncher(store: store), store: store);
+
         Ended(at: DateTimeOffset.UnixEpoch, id: "old", scratch: scratch);
 
         StandInLauncher.Status(answer: await runs.StartAsync(cancellationToken: Token, request: new AgentStartRequest(
@@ -80,9 +82,9 @@ public sealed class AgentPruneLawTests {
             var other = new AgentRuns(clock: TimeProvider.System, store: store);
             var report = other.Prune(age: TimeSpan.Zero, cancellationToken: Token, dryRun: false);
 
-            Assert.Empty(report.Removed);
-            Assert.Contains("busy", Assert.Single(report.Failed));
-            Assert.NotNull(store.Run(id: "old"));
+            Assert.Empty(collection: report.Removed);
+            Assert.Contains("busy", Assert.Single(collection: report.Failed));
+            Assert.NotNull(@object: store.Run(id: "old"));
             return new StandInLauncher(store: store).LaunchAsync(run: run, turn: turn);
         }
     }
@@ -136,7 +138,6 @@ public sealed class AgentPruneLawTests {
         Assert.Equal(expected: ["a1", "a2"], actual: pruned.Removed);
         Assert.Equal(expected: ["b1", "b2"], actual: scratch.Store.Runs().Select(selector: static run => run.Id));
     }
-
     [Fact]
     public void A_lost_run_ages_from_its_last_heartbeat_before_its_launch() {
         using var scratch = new ScratchStore();

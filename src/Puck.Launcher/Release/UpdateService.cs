@@ -273,10 +273,10 @@ public sealed class UpdateService(IReleaseSource source, IReleaseVerifier verifi
         }
     }
     // What the release record's current version requires of a release before it is staged and again before it is selected:
-    // it follows the current version and meets its minimumSupported, and its name collides with no active install directory.
+    // it follows the current version and meets its minimumSupported. A name that differs from the current one in case alone
+    // has the same precedence, so it never follows it.
     private static string? Admission(InstallTransaction transaction, ReleaseManifest manifest, bool recovering, out bool alreadyCurrent) {
         var current = transaction.Policy.Current;
-        var rollbackTarget = transaction.RollbackTarget();
 
         alreadyCurrent = (recovering && string.Equals(a: current, b: manifest.Version, comparisonType: InstallLayout.NameComparison));
         if (!alreadyCurrent && !string.IsNullOrEmpty(value: current)) {
@@ -287,10 +287,7 @@ public sealed class UpdateService(IReleaseSource source, IReleaseVerifier verifi
                 return $"version '{manifest.Version}' does not exceed the current install '{current}'";
             }
         }
-        return ((!alreadyCurrent && !string.IsNullOrEmpty(value: current) && string.Equals(a: manifest.Version, b: current, comparisonType: StringComparison.OrdinalIgnoreCase)) ||
-            (!string.IsNullOrEmpty(value: rollbackTarget) && string.Equals(a: manifest.Version, b: rollbackTarget, comparisonType: StringComparison.OrdinalIgnoreCase)))
-            ? $"version '{manifest.Version}' collides case-insensitively with an active install directory"
-            : null;
+        return null;
     }
     private static void RetireIntent(InstallTransaction transaction, string intentPath) {
         if (!File.Exists(path: intentPath)) { return; }

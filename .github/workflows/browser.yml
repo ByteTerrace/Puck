@@ -44,7 +44,8 @@ jobs:
         name: Install the pinned .NET SDK
         uses: ./.github/actions/setup-dotnet
       - name: Install WebAssembly tools
-        run: dotnet workload install wasm-tools
+        # The workload the pinned SDK shipped with; without the switch each run takes whatever Microsoft published last.
+        run: dotnet workload install wasm-tools --skip-manifest-update
       # The restore and publish are the two commands `puck assemble browser` runs on a shared machine, where it also takes
       # the heavy lease at the publish's measured peak; this runner holds nothing else, so the job runs them bare.
       - name: Restore locked dependencies

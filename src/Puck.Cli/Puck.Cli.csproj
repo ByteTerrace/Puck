@@ -30,6 +30,7 @@
     <!-- The puck root composes one command tree from the verb assemblies (PuckRootCommand); each assembly references only
          what its own verbs need, so a change reaches the suites of the verbs it can change and no others. -->
     <ItemGroup>
+        <PackageReference Include="Microsoft.Build.Framework" Version="[18.*, )" />
         <ProjectReference Include="../Puck.Cli.Bench/Puck.Cli.Bench.csproj" />
         <ProjectReference Include="../Puck.Cli.Content/Puck.Cli.Content.csproj" />
         <ProjectReference Include="../Puck.Cli.Core/Puck.Cli.Core.csproj" />

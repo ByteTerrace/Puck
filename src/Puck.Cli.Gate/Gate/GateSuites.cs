@@ -27,10 +27,10 @@ public static class GateSuites {
     /// <returns>The option.</returns>
     public static Option<int> Jobs() => CliOptions.Count(
         defaultValue: DefaultJobs,
-        description: "Maximum test suites to run at once (default: a quarter of the logical processors). A heavy suite starts first and waits for host admission before it runs.",
+        description: "Maximum test suites to run at once. A heavy suite starts first and waits for host admission before it runs.",
         minimum: 1,
         name: "--suite-jobs"
-    );
+    ).DescribedDefault(description: "a quarter of the logical processors, at least 1");
     /// <summary>The order suites start in: heavy suites first, since they run longest, then the rest in the plan's
     /// order.</summary>
     /// <param name="suites">The chosen suites, in the plan's order.</param>

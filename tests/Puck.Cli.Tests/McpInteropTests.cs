@@ -74,11 +74,12 @@ public sealed class McpInteropTests {
         Assert.Contains($"HEAD={head}", version, StringComparison.Ordinal);
         Assert.Contains("fallback=no", version, StringComparison.Ordinal);
 
-        // The client comes from the tools lock file, but the out-of-process Roslyn build host is supplied
-        // by Puck.Cli.Source. Only the published image exercises the two ends of that protocol together.
+        // The published tools must serve semantic questions even when the engine cannot build.
         var references = await Run(peer, TimeSpan.FromMinutes(2), "references", "CliLeaseSpeaker", "--project", "src/Puck.Cli.Core/Puck.Cli.Core.csproj");
+        var service = await Run(peer, HangGuard, "analysis", "status");
 
         Assert.Contains("CliLease.cs:", references, StringComparison.Ordinal);
+        Assert.Contains($"build {sources.Key}", service, StringComparison.Ordinal);
 
         // A warm project.assets.json can satisfy NuGet's no-op check even after a lock-only edit.
         // The publish must check the new lock instead of storing the old packages under its key.
@@ -87,7 +88,7 @@ public sealed class McpInteropTests {
         var changed = JsonNode.Parse(original)!;
         var framework = changed["dependencies"]!.AsObject().Single().Value!;
 
-        Assert.True(framework.AsObject().Remove("Microsoft.CodeAnalysis.Workspaces.MSBuild"));
+        Assert.True(framework.AsObject().Remove("Microsoft.CodeAnalysis.CSharp.Workspaces"));
         File.WriteAllText(lockFile, changed.ToJsonString());
         var drift = await Puck.Abstractions.ChildProcess.RunAsync(fileName: launcher, arguments: ["--version"], workingDirectory: peer,
             input: "", timeout: TimeSpan.FromMinutes(2), cancellationToken: Token);
@@ -162,6 +163,10 @@ public sealed class McpInteropTests {
             ["declarations", "--name", "CliResolver", "src/Puck.Cli.Harness"],
             ["agents", "stats", "--json"], ["worktrees", "status"], ["docs", "check"], ["--help"], ["bench", "--help"]
         }) { _ = await Run(peer, HangGuard, args); }
+
+        // This fixture owns the entire repository, including the published tools under .git.
+        // Close the service after the last code question so it releases that publication too.
+        Assert.Contains($"build {sources.Key}", await Run(peer, HangGuard, "analysis", "stop"), StringComparison.Ordinal);
 
         await using var session = await Session(owner: false);
         using var bound = CancellationTokenSource.CreateLinkedTokenSource(Token);

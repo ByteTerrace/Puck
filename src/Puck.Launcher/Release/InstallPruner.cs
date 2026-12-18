@@ -322,7 +322,7 @@ public static class InstallPruner {
         }
     }
     private static IEnumerable<string> ManifestObjects(ReleaseManifest manifest) =>
-        PinHexes(pins: manifest.Payloads.SelectMany(selector: static payload => payload.Files.Select(selector: static file => file.Hash)));
+        PinHexes(pins: manifest.Payloads.SelectMany(selector: static payload => payload.Files.SelectMany(selector: static file => ((file.Packed is { } packed) ? (string[])[file.Hash, packed.Hash] : [file.Hash]))));
     // An intent whose manifest is absent or fails validation may name any version, so it fails the validation phase.
     private static (ReleaseManifest? Manifest, IReadOnlyList<string> Objects) ReadIntent(ConfinedDirectory root) {
         if (ReadBounded(directory: root, name: InstallLayout.InstallIntentFileName) is not { } bytes) { return (null, []); }

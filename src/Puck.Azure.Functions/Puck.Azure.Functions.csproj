@@ -44,7 +44,7 @@
         <PackageReference Include="Microsoft.Azure.Functions.Worker.Extensions.Http.AspNetCore" Version="[2.*,3.0)" />
         <PackageReference Include="Microsoft.Azure.Functions.Worker.Extensions.Storage.Blobs" Version="[6.*,7.0)" />
         <PackageReference Include="Microsoft.Azure.Functions.Worker.OpenTelemetry" Version="[1.*,2.0)" />
-        <PackageReference Include="Microsoft.Azure.StackExchangeRedis" Version="[3.*,4.0)" />
+        <PackageReference Include="Microsoft.Azure.StackExchangeRedis" Version="[4.*,5.0)" />
         <PackageReference Include="Microsoft.Extensions.Caching.Hybrid" Version="[11.*,12.0)" />
         <PackageReference Include="Microsoft.Extensions.Caching.StackExchangeRedis" Version="[11.*,12.0)" />
         <PackageReference Include="Microsoft.FeatureManagement" Version="[4.*,5.0)" />

@@ -34,6 +34,9 @@ public sealed partial class ConfinedDirectory {
             [FieldOffset(96)] public long ModifiedNanoseconds;
         }
 
+        // AT_FDCWD: a path argument resolves as a path, from the working directory when relative.
+        private const int CurrentDirectory = -100;
+
         public static int Fd(SafeFileHandle handle) => checked((int)handle.DangerousGetHandle());
         public static string ProcPath(SafeFileHandle handle) => $"/proc/self/fd/{Fd(handle: handle)}";
         public static SafeFileHandle OpenPath(string path) {
@@ -126,6 +129,22 @@ public sealed partial class ConfinedDirectory {
                 (RenameAt(newName: destinationName, newParent: Fd(handle: destinationParent), oldName: sourceName, oldParent: Fd(handle: sourceParent)) == 0)) { return; }
             throw Error(message: $"Cannot move confined entry '{sourceName}' to '{destinationName}'");
         }
+        // Moves a file to a name only while that name is free: renameat2 with RENAME_NOREPLACE, or on a file system
+        // without it a hard link to the new name, which fails on an existing one, then the old name's unlink. A plain
+        // rename(2) replaces an existing destination, so checking first and renaming lets every racer publish.
+        public static void RenameNoReplace(string source, string destination) {
+            if (RenameAt2(flags: 1, newName: destination, newParent: CurrentDirectory, oldName: source, oldParent: CurrentDirectory) == 0) { return; }
+            var code = Marshal.GetLastPInvokeError();
+
+            if (code is InvalidArgument or NotImplemented) {
+                if (LinkAt(flags: 0, newName: destination, newParent: CurrentDirectory, oldName: source, oldParent: CurrentDirectory) == 0) {
+                    _ = UnlinkAt(flags: 0, name: source, parent: CurrentDirectory);
+                    return;
+                }
+                code = Marshal.GetLastPInvokeError();
+            }
+            throw Error(code: code, message: ((code == Exists) ? $"'{destination}' already exists." : $"Cannot move '{source}' to '{destination}'"));
+        }
         public static void RenameReplace(SafeFileHandle parent, string sourceName, string destinationName) {
             if (RenameAt(newName: destinationName, newParent: Fd(handle: parent), oldName: sourceName, oldParent: Fd(handle: parent)) != 0) {
                 throw Error(message: $"Cannot replace confined file '{destinationName}'");
@@ -182,6 +201,8 @@ public sealed partial class ConfinedDirectory {
         private static partial int RenameAt(int oldParent, string oldName, int newParent, string newName);
         [LibraryImport("libc", EntryPoint = "renameat2", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
         private static partial int RenameAt2(int oldParent, string oldName, int newParent, string newName, uint flags);
+        [LibraryImport("libc", EntryPoint = "linkat", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
+        private static partial int LinkAt(int oldParent, string oldName, int newParent, string newName, int flags);
         [LibraryImport("libc", EntryPoint = "unlinkat", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
         private static partial int UnlinkAt(int parent, string name, int flags);
         [LibraryImport("libc", EntryPoint = "fsync", SetLastError = true)]

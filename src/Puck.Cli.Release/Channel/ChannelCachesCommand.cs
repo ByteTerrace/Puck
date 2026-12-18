@@ -262,7 +262,7 @@ public static class ChannelCachesCommand {
         if (held.Count == 0) { return 0; }
 
         var text = MissingText(
-            closing: "\nA release of this build holds the player channel until they exist. Produce them on the GPU machine before pushing `main`; the release's player job also waits for them:\n\n",
+            closing: "\nA release of this build ships without them. Produce them on the GPU machine before the release to ship them with it:\n\n",
             headline: "## This build has no complete mesh cache set\n\n",
             held: held
         );
@@ -274,7 +274,7 @@ public static class ChannelCachesCommand {
         }
         return 1;
     }
-    private static async Task<int> FetchAsync(string folder, string store, string? notes, TimeSpan wait, TimeProvider clock, CancellationToken cancellationToken) {
+    internal static async Task<int> FetchAsync(string folder, string store, string? notes, TimeSpan wait, TimeProvider clock, CancellationToken cancellationToken) {
         if (!PlayerBuildLayout.TryReadComplete(folder: folder, record: out var record, why: out var refusal)) { return CliExit.Refuse(verb: Verb, what: CliPaths.ToDisplay(fullPath: folder), why: refusal!); }
 
         var source = OpenStore(store: store);
@@ -412,17 +412,14 @@ public static class ChannelCachesCommand {
         }
 
         var hold = MissingText(
-            closing: "\nThe channel keeps its last complete release. To release this build, produce its sets on the GPU machine, then run the release again:\n\n",
-            headline: "## The player channel's publish is held for this build\n\n",
+            closing: "\nTo ship them with the next release, produce them on the GPU machine:\n\n",
+            headline: "## This build ships without a complete mesh cache set\n\n",
             held: held
         );
 
         if (notes is not null) { await File.WriteAllTextAsync(cancellationToken: cancellationToken, contents: hold, path: notes).ConfigureAwait(continueOnCapturedContext: false); }
-        if (File.Exists(path: Path.Combine(path1: folder, path2: "README.md"))) {
-            await File.AppendAllTextAsync(cancellationToken: cancellationToken, contents: ("\n" + hold), path: Path.Combine(path1: folder, path2: "README.md")).ConfigureAwait(continueOnCapturedContext: false);
-        }
         CliGitHub.Summarize(message: hold);
-        Console.Error.WriteLine(value: $"{Verb}: held, so the player channel publishes nothing for this build ({held.Count} of {outcomes.Count} backend(s) lack a complete cache set).");
+        Console.Error.WriteLine(value: $"{Verb}: {held.Count} of {outcomes.Count} backend(s) lack a complete cache set for this build; a player's machine bakes what they would have held.");
         return 1;
     }
     // The text a held build (its README, notes file, job summary and error) or a status check carries: what is missing and

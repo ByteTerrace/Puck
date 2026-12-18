@@ -37,7 +37,7 @@ public static class AtomicFile {
     public static bool IsTemporary(string path) {
         ArgumentNullException.ThrowIfNull(argument: path);
 
-        return Path.GetFileName(path: path.AsSpan()).EndsWith(value: TemporarySuffix, comparisonType: StringComparison.OrdinalIgnoreCase);
+        return Path.GetFileName(path: path.AsSpan()).EndsWith(comparisonType: StringComparison.OrdinalIgnoreCase, value: TemporarySuffix);
     }
     /// <summary>Determines whether no live writer owns a temporary, so a cleanup may delete it. Every temporary this
     /// class stages, and every backup a replacement sets aside, carries its writer's claim in its name: the host, the
@@ -53,7 +53,7 @@ public static class AtomicFile {
         if (!IsTemporary(path: path)) { return false; }
         var name = Path.GetFileName(path: path.AsSpan())[..^TemporarySuffix.Length];
 
-        if (name.EndsWith(value: BackupMarker, comparisonType: StringComparison.OrdinalIgnoreCase)) { name = name[..^BackupMarker.Length]; }
+        if (name.EndsWith(comparisonType: StringComparison.OrdinalIgnoreCase, value: BackupMarker)) { name = name[..^BackupMarker.Length]; }
         var claim = name[(name.LastIndexOf(value: '.') + 1)..];
         Span<Range> fields = stackalloc Range[5];
 
@@ -62,7 +62,7 @@ public static class AtomicFile {
             !long.TryParse(s: claim[fields[2]], provider: System.Globalization.CultureInfo.InvariantCulture, result: out var startSeconds)) {
             return true;
         }
-        return (claim[fields[0]].SequenceEqual(other: WriterClaim.Host.AsSpan()) &&!WriterClaim.IsRunning(process: process, startSeconds: startSeconds));
+        return (claim[fields[0]].SequenceEqual(other: WriterClaim.Host.AsSpan()) && !WriterClaim.IsRunning(process: process, startSeconds: startSeconds));
     }
 
     // A replacement's backup of the old destination: the temporary's own name with this marker before the suffix.
@@ -76,6 +76,7 @@ public static class AtomicFile {
         private const long StartToleranceSeconds = 2;
 
         public static readonly string Host = HostOf();
+
         private static readonly long StartSeconds = StartOf(process: System.Diagnostics.Process.GetCurrentProcess());
         private static readonly string Prefix = string.Create(provider: System.Globalization.CultureInfo.InvariantCulture, handler: $"{Host}_{Environment.ProcessId}_{StartSeconds}_");
 
@@ -88,10 +89,10 @@ public static class AtomicFile {
                 using var running = System.Diagnostics.Process.GetProcessById(processId: process);
 
                 return (Math.Abs(value: (startSeconds - StartOf(process: running))) <= StartToleranceSeconds);
-            } catch (Exception exception) when (exception is ArgumentException or InvalidOperationException) {
+            } catch (Exception exception) when ((exception is ArgumentException or InvalidOperationException)) {
                 // No process has that id, or it exited while being inspected.
                 return false;
-            } catch (Exception exception) when (exception is System.ComponentModel.Win32Exception or NotSupportedException) {
+            } catch (Exception exception) when ((exception is System.ComponentModel.Win32Exception or NotSupportedException)) {
                 // Its start time cannot be read (another user's process): it may be the writer, so it is kept.
                 return true;
             }
@@ -259,7 +260,12 @@ public static class AtomicFile {
 
             try {
                 try {
-                    File.Move(destFileName: m_destination, overwrite: overwrite, sourceFileName: m_temporary);
+                    if (overwrite) {
+                        File.Move(destFileName: m_destination, overwrite: true, sourceFileName: m_temporary);
+                    } else {
+                        // File.Move without replacement checks and then renames on Linux, so racing writers each won.
+                        ConfinedDirectory.MoveFileNoReplace(destination: m_destination, source: m_temporary);
+                    }
                 } catch (Exception exception) when ((overwrite && (exception is IOException or UnauthorizedAccessException) && File.Exists(path: m_destination))) {
                     backup = Path.ChangeExtension(extension: (BackupMarker[1..] + TemporarySuffix), path: m_temporary);
                     File.Replace(destinationBackupFileName: backup, destinationFileName: m_destination, sourceFileName: m_temporary);
@@ -323,7 +329,7 @@ public static class AtomicFile {
     /// <exception cref="UnauthorizedAccessException">The caller may not create the temporary or replace the destination.</exception>
     /// <param name="unixCreateMode">Optional permissions for the replacement file on Unix.</param>
     public static void WriteAllBytesDurably(string path, ReadOnlySpan<byte> bytes, UnixFileMode? unixCreateMode = null) {
-        using var pending = StageAllBytes(path, bytes, unixCreateMode);
+        using var pending = StageAllBytes(bytes: bytes, path: path, unixCreateMode: unixCreateMode);
 
         pending.CommitDurably();
     }

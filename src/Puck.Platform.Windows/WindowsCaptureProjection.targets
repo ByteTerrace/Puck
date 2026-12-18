@@ -7,11 +7,11 @@
          hand-copies the import; the ItemGroup self-selects to any project that ProjectReferences Puck.Platform.Windows
          on Windows. The $(OS) half of the guard matters even though Puck.World references Puck.Platform.Windows
          unconditionally on every host OS: it keeps a Linux-host build of Puck.World from acquiring a hard reference to
-         the Windows SDK ref pack it will never load. The import lands after each project's body, so
+         the Windows SDK ref pack it will never load, as the $(PuckNativeOs) half keeps a Linux player published here. The import lands after each project's body, so
          @(ProjectReference) is populated when the condition is evaluated. Version and pack path come from
          $(WindowsSdkNetRefVersion)/$(WindowsSdkNetRefRoot) in Directory.Build.props (PackageDownload requires an exact
          pin, so that single property is the whole guard). -->
-    <ItemGroup Condition="'$(OS)' == 'Windows_NT' AND '@(ProjectReference->AnyHaveMetadataValue('Filename', 'Puck.Platform.Windows'))' == 'true'">
+    <ItemGroup Condition="'$(OS)' == 'Windows_NT' AND '$(PuckNativeOs)' != 'linux' AND '@(ProjectReference->AnyHaveMetadataValue('Filename', 'Puck.Platform.Windows'))' == 'true'">
         <Reference Include="Microsoft.Windows.SDK.NET">
             <HintPath>$(WindowsSdkNetRefRoot)/Microsoft.Windows.SDK.NET.dll</HintPath>
             <Private>true</Private>
@@ -20,5 +20,17 @@
             <HintPath>$(WindowsSdkNetRefRoot)/WinRT.Runtime.dll</HintPath>
             <Private>true</Private>
         </Reference>
+        <!-- The projection describes all of Windows and the capture calls a handful of its types, so it is compiled as it
+             is used: ahead of time it would be one of the largest parts of a player's download. -->
+        <PublishReadyToRunExclude Include="Microsoft.Windows.SDK.NET.dll" />
     </ItemGroup>
+    <!-- Published for Linux from a Windows machine, the two assemblies still arrive beside Puck.Platform.Windows.dll, where
+         the compiler's dependency search finds them. Nothing on Linux loads them. -->
+    <Target Name="PuckDropWindowsCaptureProjection" AfterTargets="ResolveAssemblyReferences" Condition="'$(OS)' == 'Windows_NT' AND '$(PuckNativeOs)' == 'linux'">
+        <ItemGroup>
+            <_PuckWindowsCaptureProjection Include="@(ReferenceCopyLocalPaths);@(ReferenceDependencyPaths)" Condition="'%(Filename)' == 'Microsoft.Windows.SDK.NET' OR '%(Filename)' == 'WinRT.Runtime'" />
+            <ReferenceCopyLocalPaths Remove="@(_PuckWindowsCaptureProjection)" />
+            <ReferenceDependencyPaths Remove="@(_PuckWindowsCaptureProjection)" />
+        </ItemGroup>
+    </Target>
 </Project>

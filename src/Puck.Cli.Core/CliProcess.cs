@@ -17,6 +17,12 @@ public static class CliProcess {
     // At most three UTF-8 bytes a character, so the head stays inside the smallest default pipe buffer (4 KiB).
     private const int InputHeadCharacters = 1024;
 
+    /// <summary>Finds the host a new process of this CLI runs under: the one running this process, else the one on PATH.</summary>
+    /// <returns>The host's full path.</returns>
+    /// <exception cref="FileNotFoundException">There is none.</exception>
+    public static string DotnetHost() => (((Environment.ProcessPath is { } host) && Path.GetFileNameWithoutExtension(path: host).Equals(comparisonType: StringComparison.OrdinalIgnoreCase, value: "dotnet"))
+        ? host
+        : ChildProcess.FindExecutable(name: "dotnet"));
     // Runs one tool to exit and requires exit code zero: a nonzero exit throws InvalidOperationException naming the
     // diagnostics stream (captured standard output can be a token, so it is never repeated), and a timeout throws
     // TimeoutException. A credential may travel on stdin (docker login --password-stdin), never in an argument.
@@ -128,6 +134,7 @@ public static class CliProcess {
 
         return text.ToString();
     }
+
     public static async Task<CliProcessResult> RunCapturedAsync(string fileName, IReadOnlyList<string> arguments, string input, TimeSpan timeout,
         Func<CliProcessOutputLine, bool>? continueWhen = null, string continuationInput = "", Task? continuationGate = null, TimeProvider? clock = null, CancellationToken cancellationToken = default, string? workingDirectory = null,
         IReadOnlyDictionary<string, string?>? environment = null, Action<CliProcessOutputLine>? onOutput = null, bool retainOutput = true, Action<Process>? started = null,
@@ -262,7 +269,6 @@ public static class CliProcess {
             TimedOut: timedOut
         );
     }
-
     // Writes the input's first characters synchronously and returns the rest. The head stays under a pipe buffer, so the
     // write never blocks on a child that has not started reading; a child that has already exited or closed its input
     // fails it, and the rest of the input meets the same pipe.

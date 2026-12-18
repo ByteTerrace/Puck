@@ -111,8 +111,11 @@ public sealed class IdentityStoreLawTests {
         Assert.Equal(expected: 7L, actual: kind.AsInt);
         Assert.Equal(expected: 0, actual: traveller.CountRecords(pool: Notes));
     }
-    [Fact]
-    public void AnEmptyAccountMintsTheTemplatesFirstCharacter_HoldingNoneOfTheHostWorld() {
+    // An assembled folder ships a source as the document it compiled to, under the name the world still spells as a source.
+    [InlineData("template.puck")]
+    [InlineData("template.world.json")]
+    [Theory]
+    public void AnEmptyAccountMintsTheTemplatesFirstCharacter_HoldingNoneOfTheHostWorld(string named) {
         using var directory = new TemporaryDirectory(prefix: "puck-identity-store-");
         var templatePath = Path.Combine(path1: directory.RootPath, path2: "template.world.json");
 
@@ -120,7 +123,7 @@ public sealed class IdentityStoreLawTests {
 
         var host = Fixtures.BuildDocument() with {
             DocumentDirectory = directory.RootPath,
-            PlayerDefaultsRaw = WorldPlayerDefaults.Default with { IdentityTemplate = "template.world.json" },
+            PlayerDefaultsRaw = WorldPlayerDefaults.Default with { IdentityTemplate = named },
         };
         var account = new WorldOwnedWorlds(directory: Path.Combine(path1: directory.RootPath, path2: "account"), machineId: Guid.NewGuid(), template: host);
         var character = Assert.Single(collection: account.All);

@@ -35,8 +35,8 @@ guarantee has been verified against a power cut on hardware.
 `ReleasePolicy` is an install root's release record,
 `state/release-policy.json`: the current version, startup attempts per payload
 identity, proofs of health by exact install (version, sequence and payload
-identity), rejected payloads, accepted revocations and the state generation
-floor. `InstallRecord` is a version's `versions/<version>/install-record.json`. Both live here
+identity), rejected payloads, accepted revocations, the state generation
+floor and whether the person's saves are kept for an undecided update. `InstallRecord` is a version's `versions/<version>/install-record.json`. Both live here
 because the stub, every installed entry point's registration and the launcher
 must share them. `InstallTransaction` holds `update.lock` and is the only writer
 of either: `SelectLaunch` for the stub, `CommitApply` and `MergeRevocations`
@@ -46,6 +46,18 @@ registration, and `Compact` for the pruner, each one durable commit.
 validate throws `InvalidDataException`, and every caller fails closed. The
 launcher's [release record section](../Puck.Launcher/README.md#the-release-record)
 describes how the updater uses it.
+
+`InstallSaves` copies the person's saves before a version of a later state
+generation first starts and puts them back when it never does
+([the person's saves](../../docs/reference/install-record.md#the-persons-saves)).
+
+## Run logs
+
+`RunLog` is one run's log on disk: the stub's and the installer's. It stamps each
+line with the time and hands it to the operating system at once, removes values
+named as secrets and the home folder's path, keeps a long run's start and end, and
+removes the oldest logs past its bounds. No failure of it reaches its caller, so a
+log that cannot be opened or written changes nothing about the run.
 
 ## Usage
 

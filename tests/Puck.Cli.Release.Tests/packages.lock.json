@@ -112,14 +112,6 @@
         "resolved": "11.0.1",
         "contentHash": "FC0dFwWQH1P+oaCaHLT0pBYqzkHxEK0O7Ad1faVKx480/BFVw1t3a7q5pmWPVH/DqOsV8F+G+/BViy4oisbTAg=="
       },
-      "Microsoft.Build.Framework": {
-        "type": "Transitive",
-        "resolved": "18.7.1",
-        "contentHash": "OkLtppCHnD0hrfeTQDZNSe6oxYW2/1qKmtE/iyF8ZzsdC541Txv0pUGrDZQTNr0E/OYxzpt5oVHqR26A6mzYnw==",
-        "dependencies": {
-          "Microsoft.NET.StringTools": "18.7.1"
-        }
-      },
       "Microsoft.CodeAnalysis.Analyzers": {
         "type": "Transitive",
         "resolved": "5.9.0",
@@ -163,21 +155,6 @@
           "Humanizer.Core": "2.14.1",
           "Microsoft.CodeAnalysis.Analyzers": "5.9.0",
           "Microsoft.CodeAnalysis.Common": "[5.12.0]",
-          "System.Composition": "10.0.10"
-        }
-      },
-      "Microsoft.CodeAnalysis.Workspaces.MSBuild": {
-        "type": "Transitive",
-        "resolved": "5.12.0",
-        "contentHash": "wDeCVWmNtyS9aZoReduw2frWXB8RHPt342nMFgEQmk++Gn4t+enWk4/mg4u5y94/d0tBurJX0RFD2LARd/NtRA==",
-        "dependencies": {
-          "Humanizer.Core": "2.14.1",
-          "Microsoft.Build.Framework": "18.7.1",
-          "Microsoft.CodeAnalysis.Analyzers": "5.9.0",
-          "Microsoft.CodeAnalysis.Workspaces.Common": "[5.12.0]",
-          "Microsoft.Extensions.DependencyInjection": "10.0.10",
-          "Microsoft.Extensions.Logging": "10.0.10",
-          "Microsoft.VisualStudio.SolutionPersistence": "1.0.52",
           "System.Composition": "10.0.10"
         }
       },
@@ -447,11 +424,6 @@
           "Microsoft.IdentityModel.Logging": "8.19.2"
         }
       },
-      "Microsoft.NET.StringTools": {
-        "type": "Transitive",
-        "resolved": "18.7.1",
-        "contentHash": "OhuO9c4ZqYBaqB7INwOpDLa7wX0VkR2T3MhjUSsPebLvZi0/Z7QzeeD5uiINd9L9Wev+EwvNUiF3N2hWVtdFPQ=="
-      },
       "Microsoft.Orleans.Analyzers": {
         "type": "Transitive",
         "resolved": "10.4.2",
@@ -677,11 +649,6 @@
           "Microsoft.Testing.Platform": "[2.5.3, 3.0.0)"
         }
       },
-      "Microsoft.VisualStudio.SolutionPersistence": {
-        "type": "Transitive",
-        "resolved": "1.0.52",
-        "contentHash": "oNv2JtYXhpdJrX63nibx1JT3uCESOBQ1LAk7Dtz/sr0+laW0KRM6eKp4CZ3MHDR2siIkKsY8MmUkeP5DKkQQ5w=="
-      },
       "Microsoft.Win32.Registry": {
         "type": "Transitive",
         "resolved": "5.0.0",
@@ -715,6 +682,11 @@
         "type": "Transitive",
         "resolved": "13.0.4",
         "contentHash": "pdgNNMai3zv51W5aq268sujXUyx7SNdE2bj1wZcWjAQrKMFZV260lbqYop1d2GM67JI1huLRwxo9ZqnfF/lC6A=="
+      },
+      "NuGet.Versioning": {
+        "type": "Transitive",
+        "resolved": "8.0.1",
+        "contentHash": "wZgNkIgvMznTQ4LCD9CA8+XjvovmvgoqNzAGpacj8jX5MLRFHnrbtIht87dbecGgQLt/uCZ2FjT4hMSVuFpUcA=="
       },
       "Parlot": {
         "type": "Transitive",
@@ -1221,6 +1193,7 @@
           "ByteTerrace.Puck.Hosting": "[0.1.0-alpha, )",
           "ByteTerrace.Puck.Networking": "[0.1.0-alpha, )",
           "FSharp.Core": "[11.*, )",
+          "NuGet.Versioning": "[8.*, )",
           "Resharp": "[1.*, )",
           "System.CommandLine": "[3.*, )"
         }
@@ -1243,7 +1216,7 @@
           "ByteTerrace.Puck.Assets": "[0.1.0-alpha, )",
           "ByteTerrace.Puck.Commands": "[0.1.0-alpha, )",
           "ByteTerrace.Puck.Confinement": "[0.1.0-alpha, )",
-          "Microsoft.CodeAnalysis.CSharp": "[5.*, )",
+          "Microsoft.CodeAnalysis.CSharp": "[5.12.0, 5.12.0]",
           "Puck.Cli.Core": "[1.0.0, )"
         }
       },
@@ -1256,6 +1229,7 @@
           "Puck.Cli.Runs": "[1.0.0, )",
           "Puck.Cli.Source": "[1.0.0, )",
           "Puck.Cli.Worlds": "[1.0.0, )",
+          "Puck.Launcher.Setup": "[1.0.0, )",
           "Puck.Mcp": "[1.0.0, )",
           "Puck.World.Silo": "[1.0.0, )"
         }
@@ -1284,9 +1258,8 @@
         "type": "Project",
         "dependencies": {
           "ByteTerrace.Puck.Confinement": "[0.1.0-alpha, )",
-          "Microsoft.CodeAnalysis.CSharp": "[5.*, )",
-          "Microsoft.CodeAnalysis.CSharp.Workspaces": "[5.*, )",
-          "Microsoft.CodeAnalysis.Workspaces.MSBuild": "[5.*, )",
+          "Microsoft.CodeAnalysis.CSharp": "[5.12.0, 5.12.0]",
+          "Microsoft.CodeAnalysis.CSharp.Workspaces": "[5.12.0, 5.12.0]",
           "Puck.Cli.Core": "[1.0.0, )",
           "Puck.Cli.Harness": "[1.0.0, )",
           "Wasmtime": "[50.0.1, 50.0.1]"
@@ -1322,7 +1295,14 @@
           "ByteTerrace.Puck.Confinement": "[0.1.0-alpha, )",
           "ByteTerrace.Puck.Hosting": "[0.1.0-alpha, )",
           "ByteTerrace.Puck.Input": "[0.1.0-alpha, )",
-          "Microsoft.Extensions.Hosting": "[11.*, )"
+          "Microsoft.Extensions.Hosting": "[11.*, )",
+          "NuGet.Versioning": "[8.*, )"
+        }
+      },
+      "puck.launcher.setup": {
+        "type": "Project",
+        "dependencies": {
+          "Puck.Launcher": "[1.0.0, )"
         }
       },
       "puck.mcp": {
@@ -1520,6 +1500,7 @@
         "dependencies": {
           "ByteTerrace.Puck.Commands": "[0.1.0-alpha, )",
           "ByteTerrace.Puck.Hosting": "[0.1.0-alpha, )",
+          "Microsoft.CodeAnalysis.Workspaces.Common": "[5.12.0, 5.12.0]",
           "Microsoft.Orleans.Server": "[10.*, )",
           "Puck.Launcher": "[1.0.0, )",
           "Puck.Platform.Linux": "[1.0.0, )",

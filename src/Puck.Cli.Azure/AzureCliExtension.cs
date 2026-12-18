@@ -25,7 +25,7 @@ public sealed class AzureCliExtension : IPuckExtension {
     // leaves in artifacts/production-outputs.json, or the platform deployment's own where no deploy ran.
     private sealed class AzureChannelHost : Puck.Cli.Channel.ReleaseChannelHost {
         public override string Describe => "the Azure deployment's official content (releases/)";
-        public override Task<System.Security.Cryptography.ECDsa> LoadSigningKeyAsync(CancellationToken cancellationToken) => AzureCommand.LoadReleaseChannelKeyAsync();
+        public override Task<System.Security.Cryptography.ECDsa> LoadSigningKeyAsync(bool create, CancellationToken cancellationToken) => AzureCommand.LoadReleaseChannelKeyAsync(create: create);
         public override Task UploadAsync(string tree, IReadOnlyList<string> objects, IReadOnlyList<string> documents, CancellationToken cancellationToken) =>
             AzureCommand.UploadReleaseChannelAsync(documents: documents, tree: tree);
     }

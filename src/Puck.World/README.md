@@ -411,7 +411,7 @@ the [player channel](../../docs/contributing.md) carries the
 deployment's sign-in and its provider, so from the install:
 
 ```text
-Puck.Launcher.Stub.exe --world worlds/debug --cache-dir cache --connect play.puck.byteterrace.com:7825 --authentication-config-file world-authentication.json
+Puck.Launcher.Stub.exe --connect play.puck.byteterrace.com:7825 --authentication-config-file world-authentication.json
 ```
 
 A source build uses the generated authentication configuration from the deployed

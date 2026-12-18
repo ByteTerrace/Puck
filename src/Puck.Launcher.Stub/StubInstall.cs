@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Puck.Confinement;
 
 namespace Puck.Launcher.Stub;
@@ -31,6 +32,32 @@ public static class StubInstall {
             throw new IOException(message: $"'{InstallLayout.VersionsDirectoryName}/{version}' is being removed.");
         }
         return held;
+    }
+    /// <summary>Returns whether a version has ever started healthy on this machine.</summary>
+    /// <param name="installRoot">The install root.</param>
+    /// <param name="version">The version.</param>
+    /// <returns><see langword="true"/> when it has, or when the record cannot say: an unknown answer starts nothing again.</returns>
+    public static bool HasStarted(string installRoot, string version) {
+        try {
+            using var transaction = InstallTransaction.Begin(cancellationToken: CancellationToken.None, installRoot: installRoot, timeout: LeaseWait);
+
+            return ((transaction.ReadRecord(version: version) is not { } record) || transaction.IsProven(record: record, version: version));
+        } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException or InvalidDataException or PlatformNotSupportedException)) {
+            return true;
+        }
+    }
+    /// <summary>Reads the commit a version was built from, for the log alone.</summary>
+    /// <param name="installRoot">The install root.</param>
+    /// <param name="version">The version.</param>
+    /// <returns>The commit, or <c>unknown</c>.</returns>
+    public static string SourceCommit(string installRoot, string version) {
+        try {
+            using var record = JsonDocument.Parse(utf8Json: File.ReadAllBytes(path: Path.Combine(path1: VersionDirectory(installRoot: installRoot, version: version), path2: "player.json")));
+
+            return (record.RootElement.GetProperty(propertyName: "commit").GetString() ?? "unknown");
+        } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or KeyNotFoundException)) {
+            return "unknown";
+        }
     }
     /// <summary>Resolves a version's directory.</summary>
     /// <param name="installRoot">The install root.</param>

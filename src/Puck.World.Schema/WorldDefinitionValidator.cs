@@ -911,7 +911,7 @@ public static partial class WorldDefinitionValidator {
     // overload needs (BrowserErrorPaths, the ratchet test) without a second walk of the whole document. deferredSink
     // carries ValidateAdmission's platform-deferred notices (see TrustListEntry.ValidateShape/ValidateKeyMaterial) —
     // never populated when throwOnErrors is true, since none of those callers read it.
-    private static WorldRuleCompilation? ValidateCore(WorldDefinition definition, IWorldNeighbourResolver? neighbours, bool validateAdjacencyClaims, bool retainCompilation, bool throwOnErrors, ICollection<string>? errorSink, ICollection<string>? deferredSink, IMachineValidationCatalog? machines = null, bool proveCensusOutcomes = true, bool delivered = false) {
+    private static WorldRuleCompilation? ValidateCore(WorldDefinition definition, IWorldNeighbourResolver? neighbours, bool validateAdjacencyClaims, bool retainCompilation, bool throwOnErrors, ICollection<string>? errorSink, ICollection<string>? deferredSink, IMachineValidationCatalog? machines = null, bool proveCensusOutcomes = true, bool delivered = false, bool parallel = true, IReadOnlyList<int>?[]? plan = null) {
         ArgumentNullException.ThrowIfNull(definition);
 
         var run = new WorldValidationRun {
@@ -925,7 +925,7 @@ public static partial class WorldDefinitionValidator {
             ValidateAdjacencyClaims = validateAdjacencyClaims,
         };
 
-        RunPartitions(run: run, plan: null);
+        RunPartitions(run: run, plan: plan, parallel: parallel);
 
         if (throwOnErrors) {
             RefuseCollected(errors: run.Errors);
@@ -1776,6 +1776,13 @@ public static partial class WorldDefinitionValidator {
     private static readonly Puck.Abstractions.CodeDerivedTable<WorldDefinition, WorldRuleCompilation> ValidatedPrograms = new();
 
     // The checks and compilation of executable rules form one product. Only that product vouches for its inputs.
+    private static WorldRuleBatch CompileRuleBatch(WorldDefinition definition) {
+        WorldFactsCompileContext? context = null;
+        var errors = new List<string>();
+        var rules = WorldDocumentReads.Record(() => ValidateRules(definition.Rules, definition, errors, ref context), out var reads);
+        return new(rules, context, errors, reads);
+    }
+
     private static WorldRuleCompilation? ValidatePrograms(WorldValidationRun run) {
         if (run.Delivered) { return null; }
         var definition = run.Definition;
@@ -1803,8 +1810,11 @@ public static partial class WorldDefinitionValidator {
 
         try {
             // Rules, groups and interactions intern their typed programs in this catalog's shared context.
-            WorldFactsCompileContext? context = null;
-            rules = ValidateRules(definition.Rules, definition, errors, ref context);
+            var batch = run.Rules ?? CompileRuleBatch(definition);
+            WorldDocumentReads.Note(batch.Reads);
+            errors.AddRange(batch.Errors);
+            rules = batch.Programs;
+            var context = batch.Context;
             groups = ValidateRuleGroups(definition, rules, errors, ref context);
             interactions = ValidateInteractions(definition.Interactions, definition, errors, ref context);
             if (errors.Count > 0) { return null; }
@@ -1993,8 +2003,9 @@ public static partial class WorldDefinitionValidator {
     /// <param name="errors">The collected structural and provider refusals.</param>
     /// <param name="deferred">The collected checks this environment cannot prove.</param>
     /// <param name="compilation">The validated rule programs, or null on refusal.</param>
+    /// <param name="parallel">Run independent checks concurrently. Turn off for a single-threaded host.</param>
     /// <returns>Whether validation added no errors.</returns>
-    public static bool TryValidateLocally(WorldDefinition definition, IMachineValidationCatalog? machines, ICollection<string> errors, ICollection<string>? deferred, out WorldRuleCompilation? compilation) {
+    public static bool TryValidateLocally(WorldDefinition definition, IMachineValidationCatalog? machines, ICollection<string> errors, ICollection<string>? deferred, out WorldRuleCompilation? compilation, bool parallel = true) {
         ArgumentNullException.ThrowIfNull(argument: errors);
 
         var before = errors.Count;
@@ -2007,6 +2018,7 @@ public static partial class WorldDefinitionValidator {
             throwOnErrors: false,
             errorSink: errors,
             deferredSink: deferred,
+            parallel: parallel,
             machines: machines
         );
 
