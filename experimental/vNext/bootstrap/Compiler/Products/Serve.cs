@@ -1,0 +1,215 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Globalization;
+using System.Text;
+using Puck.Formats;
+
+namespace Puck.Compiler;
+
+/// <summary>Files: the sources under what the command line names, and products written by their hash.</summary>
+public static class Files {
+    /// <summary>Every <c>.puck</c> file under the given files and directories, each named relative to <paramref name="root"/>.</summary>
+    public static List<string> Find(IEnumerable<string> paths) => [.. paths.SelectMany(p => Directory.Exists(p) ? Directory.EnumerateFiles(p, "*.puck", SearchOption.AllDirectories) : [p]).Select(Path.GetFullPath).Distinct().Order(StringComparer.Ordinal)];
+
+    /// <summary>The directory every file is named from: the deepest that holds them all.</summary>
+    public static string Root(IReadOnlyList<string> files) {
+        var root = files.Count == 0 ? Environment.CurrentDirectory : Path.GetDirectoryName(files[0])!;
+        while (files.Any(f => !f.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.Ordinal)) && Path.GetDirectoryName(root) is { } up) {
+            root = up;
+        }
+        return root;
+    }
+
+    /// <summary>Reads a source without holding it: an editor may write, replace or delete it meanwhile, so no save ever fails for us.</summary>
+    public static Source Read(string root, string file) {
+        using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var reader = new StreamReader(stream, Encoding.UTF8);
+        var path = Path.GetRelativePath(root, file).Replace('\\', '/');
+        var text = new StringBuilder();
+        Span<char> chunk = stackalloc char[4096];
+        int read;
+        while ((read = reader.Read(chunk)) != 0) {
+            Source.CheckLength(path, text.Length + read);
+            text.Append(chunk[..read]);
+        }
+        return new Source(path, text.ToString());
+    }
+
+    /// <summary>
+    /// Writes products to <c>o/&lt;hash&gt;</c> and each world's plan hash to <c>w/&lt;world&gt;</c>, the channel's own paths
+    /// (spec/channel.md §3). A product present is never written again, and one that appears is whole: it is renamed in.
+    /// </summary>
+    public static void Write(string directory, Compiled c) {
+        var objects = Directory.CreateDirectory(Path.Combine(directory, "o")).FullName;
+        foreach (var (hash, bytes) in c.Products) {
+            var path = Path.Combine(objects, hash.ToString());
+            if (!File.Exists(path)) {
+                Whole(path, bytes);
+            }
+        }
+        if (c.Worlds.Count > 0) {
+            var worlds = Directory.CreateDirectory(Path.Combine(directory, "w")).FullName;
+            foreach (var w in c.Worlds) {
+                Whole(Path.Combine(worlds, w.World), Encoding.ASCII.GetBytes(w.Plan.Hash + "\n"));
+            }
+        }
+    }
+
+    static void Whole(string path, byte[] bytes) {
+        File.WriteAllBytes(path + ".part", bytes);
+        File.Move(path + ".part", path, true);
+    }
+
+    /// <summary>Every process starts from the same accepted plans, including the watcher's first rebuild.</summary>
+    internal static Session Resume(string directory) {
+        var session = new Session();
+        var heads = Path.Combine(directory, "w");
+        if (Directory.Exists(heads)) {
+            foreach (var path in Directory.EnumerateFiles(heads)) {
+                if (!path.EndsWith(".part", StringComparison.Ordinal) && Load(directory, Path.GetFileName(path)) is { } running) {
+                    session.Accept(running);
+                }
+            }
+        }
+        return session;
+    }
+
+    /// <summary>The plan a world last wrote to a directory, with the layouts it names: what the next one migrates from.</summary>
+    public static WorldProduct? Load(string directory, string world) {
+        var head = Path.Combine(directory, "w", world);
+        if (!File.Exists(head)) {
+            return null;
+        }
+        byte[] Object(string hash) {
+            var bytes = File.ReadAllBytes(Path.Combine(directory, "o", hash));
+            return Digest.Of(bytes).ToString() == hash ? bytes : throw new Refusal("PKM20", $"the bytes of {hash} hash to {Digest.Of(bytes)}; they were not verified against the name the plan gives, so fetch them again");
+        }
+        var plan = Plan.Decode(Object(File.ReadAllText(head).Trim()));
+        var layouts = plan.Blocks.Select(b => b.Layout).Concat(plan.Seats.Select(s => s.Layout)).Concat(plan.Ports.Select(p => p.Layout)).Concat(plan.Exports.Select(e => e.Layout)).Distinct()
+            .ToDictionary(d => d, d => LayoutDescriptor.Decode(Object(d.ToString())));
+        return new WorldProduct(world, plan, null, new Dictionary<Digest, byte[]>(), layouts);
+    }
+}
+
+/// <summary>
+/// The resident compiler (choice 19): it watches the sources, and each save goes through one session to new products and
+/// plans, with every stage's time in the log. A save that does not compile leaves what ran running.
+/// </summary>
+public sealed class Serve(IReadOnlyList<string> paths, string output, Action<string> log) {
+    readonly Session session = Files.Resume(output);
+    // A wake-up always scans all inputs. Only one more scan can be pending.
+    readonly BlockingCollection<long> changes = new(1);
+    readonly Dictionary<string, Source> sources = new(StringComparer.Ordinal);
+    string root = "";
+
+    static string Ms(double ms) => ms.ToString("0.00", CultureInfo.InvariantCulture);
+
+    public void Run(CancellationToken stop) {
+        var files = Files.Find(paths);
+        root = Files.Root(files);
+        var watchers = paths.Select(p => Directory.Exists(p) ? Path.GetFullPath(p) : Path.GetDirectoryName(Path.GetFullPath(p))!).Distinct().Select(Watch).ToList();
+        try {
+            Rebuild(0);
+            log($"watching {files.Count} file{(files.Count == 1 ? "" : "s")} under {root}");
+            foreach (var seen in changes.GetConsumingEnumerable(stop)) {
+                Rebuild(seen);
+            }
+        } catch (OperationCanceledException) {
+        } finally {
+            foreach (var w in watchers) {
+                w.Dispose();
+            }
+        }
+    }
+
+    /// <summary>Compiles what is there a few times and throws it away, so the first save meets compiled code, not the JIT.</summary>
+    static void Warm(List<Source> all) {
+        for (var i = 0; i < 30; i++) {
+            new Session().Compile(all, true);
+        }
+    }
+
+    FileSystemWatcher Watch(string directory) {
+        var w = new FileSystemWatcher(directory, "*.puck") { IncludeSubdirectories = true, NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.Size };
+        void Seen(object s, FileSystemEventArgs e) => changes.TryAdd(Stopwatch.GetTimestamp());
+        w.Changed += Seen;
+        w.Created += Seen;
+        w.Renamed += Seen;
+        w.Deleted += Seen;
+        w.EnableRaisingEvents = true;
+        return w;
+    }
+
+    void Rebuild(long seen) {
+        var start = Stopwatch.GetTimestamp();
+        var stages = new Stages();
+        if (seen != 0) {
+            stages.Add("wake", Stopwatch.GetElapsedTime(seen, start));
+        }
+        var saved = DateTime.MinValue;
+        var changed = new List<string>();
+        try {
+            stages.Run("read", () => {
+                // Read the whole snapshot before recording any changes. A failed read must leave
+                // edits in the earlier files visible to the next scan.
+                var snapshot = Files.Find(paths).ToDictionary(f => f, f => Files.Read(root, f), StringComparer.Ordinal);
+                foreach (var gone in sources.Keys.Except(snapshot.Keys).ToList()) {
+                    sources.Remove(gone);
+                    changed.Add(gone);
+                }
+                foreach (var (f, now) in snapshot) {
+                    if (!sources.TryGetValue(f, out var was) || was.Text != now.Text) {
+                        sources[f] = now;
+                        changed.Add(f);
+                        var written = File.GetLastWriteTimeUtc(f);
+                        saved = written > saved ? written : saved;
+                    }
+                }
+                return 0;
+            });
+        } catch (FileNotFoundException) {
+            return;  // a replacement or recreation will wake the watcher
+        } catch (IOException) {
+            Thread.Sleep(5);
+            changes.TryAdd(Stopwatch.GetTimestamp());  // still being written: look again
+            return;
+        } catch (Refusal r) {
+            log($"error {r.Message}; {(session.Running.Count == 0 ? "nothing runs yet" : "the running version is unchanged")}");
+            return;
+        }
+        // An in-place save can be observed between truncation and the first write. With no
+        // source text there is nothing to publish. The write will wake the watcher again.
+        if (changed.Count == 0 || sources.Values.All(s => s.Text.Length == 0)) {
+            return;
+        }
+        var names = string.Join(", ", changed.Select(c => Path.GetRelativePath(root, c).Replace('\\', '/')));
+        var inputs = sources.Values.ToList();
+        if (seen == 0) {
+            stages.Run("warm", () => {
+                Warm(inputs);
+                return 0;
+            });
+        }
+        var result = session.Compile(inputs, true, stages);
+        if (!result.Succeeded) {
+            foreach (var d in result.Diagnostics) {
+                log(d.ToString());
+            }
+            log($"{names}: {result.Diagnostics.Count} error{(result.Diagnostics.Count == 1 ? "" : "s")}, {stages}; {(session.Running.Count == 0 ? "nothing runs yet" : "the running version is unchanged")}");
+            return;
+        }
+        stages.Run("write", () => {
+            Files.Write(output, result);
+            return 0;
+        });
+        foreach (var w in result.Worlds) {
+            session.Accept(w);
+        }
+        var total = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        var sinceSave = seen == 0 || saved == DateTime.MinValue ? "" : $", {Ms((DateTime.UtcNow - saved).TotalMilliseconds)} ms from the save";
+        log($"{names}: rebuilt {(result.Rebuilt.Count == 0 ? "nothing" : string.Join(", ", result.Rebuilt))} in {Ms(total)} ms{sinceSave} ({stages})");
+        foreach (var w in result.Worlds) {
+            log($"  world {w.World} plan {w.Plan.Hash}{(w.Dropped.Count == 0 ? "" : $", dropping {string.Join(", ", w.Dropped)}")}");
+        }
+    }
+}

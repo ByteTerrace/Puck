@@ -1,0 +1,410 @@
+using System.Buffers.Binary;
+
+namespace Puck.Compiler.X64;
+
+public enum Gpr : byte { Rax, Rcx, Rdx, Rbx, Rsp, Rbp, Rsi, Rdi, R8, R9, R10, R11, R12, R13, R14, R15 }
+public enum Xmm : byte { X0, X1, X2, X3, X4, X5, X6, X7, X8, X9, X10, X11, X12, X13, X14, X15 }
+
+/// <summary>The two-operand integer operations, by their opcode extension (Intel SDM vol. 2, "ADD" and its kin).</summary>
+public enum Alu : byte { Add, Or, Adc, Sbb, And, Sub, Xor, Cmp }
+public enum Shift : byte { Left = 4, Right = 5, ArithmeticRight = 7 }
+/// <summary>Condition codes, by their encoding.</summary>
+public enum Cc : byte { Overflow, NoOverflow, Below, AboveEqual, Equal, NotEqual, BelowEqual, Above, Sign, NoSign, Parity, NoParity, Less, GreaterEqual, LessEqual, Greater }
+/// <summary>Scalar single operations, by opcode.</summary>
+public enum Sse : byte { Add = 0x58, Mul = 0x59, Sub = 0x5C, Min = 0x5D, Div = 0x5E, Max = 0x5F }
+
+/// <summary>What a rip-relative reference names; the linker knows where each lies.</summary>
+public enum SymbolKind : byte { Function, Table, Import, Cell }
+public readonly record struct Symbol(SymbolKind Kind, string Name);
+
+/// <summary>
+/// An address: <c>[base + index × scale + disp]</c>, or a symbol by <c>rip</c>. There is no absolute form, so code
+/// cannot hold an address (spec/image.md §3).
+/// </summary>
+public readonly record struct Mem(Gpr Base, int Disp, Gpr? Index = null, byte Scale = 1, Symbol? Symbol = null) {
+    public static Mem Of(Symbol s) => new(Gpr.Rax, 0, null, 1, s);
+}
+
+/// <summary>A 32-bit displacement to patch once the sections are placed: at <see cref="At"/>, counted from <see cref="Next"/>.</summary>
+public readonly record struct Fixup(int At, int Next, Symbol Target);
+
+public readonly record struct Label(int Id);
+
+/// <summary>
+/// A typed x86-64 encoder (Intel SDM vol. 2): a register, an xmm register and an address are different types, so an
+/// operand that does not encode does not compile. Branches take labels and are sized at the end, each starting short and
+/// growing only when its target is out of reach (Szymanski, <i>Assembling Code for Machines with Span-Dependent
+/// Instructions</i>, 1978); growth is monotonic, so it ends.
+/// </summary>
+public sealed class Assembler {
+    readonly List<byte> code = [];
+    readonly List<Fixup> fixups = [];
+    readonly List<int> labels = [];
+    /// <summary>Branches in order: where the bytes so far stand, the condition (null: jmp), and the target.</summary>
+    readonly List<(int At, Cc? Condition, int Target)> branches = [];
+
+    /// <summary>Bytes so far, without the branches, whose size is not yet known.</summary>
+    public int Position => code.Count;
+    public bool HasBranches => branches.Count > 0;
+
+    public Label NewLabel() {
+        labels.Add(-1);
+        return new Label(labels.Count - 1);
+    }
+
+    readonly Dictionary<int, int> branchesBefore = [];
+
+    public void Bind(Label l) {
+        labels[l.Id] = code.Count;
+        branchesBefore[l.Id] = branches.Count;
+    }
+
+    public void Jump(Label l) => branches.Add((code.Count, null, l.Id));
+    public void Jump(Cc c, Label l) => branches.Add((code.Count, c, l.Id));
+
+    // ---- encoding
+
+    void Byte(int b) => code.Add((byte)b);
+
+    void Int32(int v) {
+        Span<byte> b = stackalloc byte[4];
+        BinaryPrimitives.WriteInt32LittleEndian(b, v);
+        foreach (var x in b) {
+            code.Add(x);
+        }
+    }
+
+    void Rex(bool w, int reg, int index, int rm, bool force = false) {
+        var b = 0x40 | (w ? 8 : 0) | (reg >> 3 << 2) | (index >> 3 << 1) | (rm >> 3);
+        if (b != 0x40 || force) {
+            Byte(b);
+        }
+    }
+
+    void Direct(int reg, int rm) => Byte(0xC0 | (reg & 7) << 3 | (rm & 7));
+
+    /// <summary>ModRM, SIB and displacement; <paramref name="trailing"/> is the immediate's size after them.</summary>
+    void Address(int reg, Mem m, int trailing = 0) {
+        reg = (reg & 7) << 3;
+        if (m.Symbol is { } s) {
+            Byte(reg | 5);
+            fixups.Add(new Fixup(code.Count, code.Count + 4 + trailing, s));
+            Int32(0);
+            return;
+        }
+        var b = (int)m.Base & 7;
+        var mod = m.Disp == 0 && b != 5 ? 0 : m.Disp is >= -128 and <= 127 ? 0x40 : 0x80;
+        if (m.Index is { } index) {
+            if (index == Gpr.Rsp) {
+                throw new ArgumentException("rsp is no index");
+            }
+            Byte(mod | reg | 4);
+            Byte((m.Scale switch { 1 => 0, 2 => 1, 4 => 2, 8 => 3, _ => throw new ArgumentException("a scale is 1, 2, 4 or 8") }) << 6 | ((int)index & 7) << 3 | b);
+        } else if (b == 4) {
+            Byte(mod | reg | 4);
+            Byte(0x24);
+        } else {
+            Byte(mod | reg | b);
+        }
+        if (mod == 0x40) {
+            Byte(m.Disp);
+        } else if (mod == 0x80) {
+            Int32(m.Disp);
+        }
+    }
+
+    /// <summary>One instruction with a register and an address or register operand.</summary>
+    void Op(int prefix, bool w, int escape, int opcode, int reg, Gpr rm, bool force = false) {
+        if (prefix != 0) { Byte(prefix); }
+        Rex(w, reg, 0, (int)rm, force);
+        Escape(escape);
+        Byte(opcode);
+        Direct(reg, (int)rm);
+    }
+
+    void Op(int prefix, bool w, int escape, int opcode, int reg, Mem m, int trailing = 0, bool force = false) {
+        if (prefix != 0) { Byte(prefix); }
+        Rex(w, reg, m.Index is { } i ? (int)i : 0, m.Symbol is null ? (int)m.Base : 0, force);
+        Escape(escape);
+        Byte(opcode);
+        Address(reg, m, trailing);
+    }
+
+    void Escape(int escape) {
+        if (escape != 0) {
+            Byte(0x0F);
+        }
+        if (escape > 1) {
+            Byte(escape);
+        }
+    }
+
+    // ---- moves
+
+    public void Move(Gpr d, Gpr s) {
+        if (d != s) {
+            Op(0, true, 0, 0x8B, (int)d, s);
+        }
+    }
+
+    /// <summary>Copies the low 32 bits and clears the rest.</summary>
+    public void Move32(Gpr d, Gpr s) => Op(0, false, 0, 0x8B, (int)d, s);
+
+    /// <summary>A constant, in the shortest form that leaves the flags alone.</summary>
+    public void Move(Gpr d, ulong v) {
+        if (v <= uint.MaxValue) {
+            Rex(false, 0, 0, (int)d);
+            Byte(0xB8 | ((int)d & 7));
+            Int32((int)(uint)v);
+        } else if ((long)v is >= int.MinValue and < 0) {
+            Rex(true, 0, 0, (int)d);
+            Byte(0xC7);
+            Direct(0, (int)d);
+            Int32((int)(long)v);
+        } else {
+            Rex(true, 0, 0, (int)d);
+            Byte(0xB8 | ((int)d & 7));
+            Int32((int)(uint)v);
+            Int32((int)(uint)(v >> 32));
+        }
+    }
+
+    public void Load(Gpr d, Mem m) => Op(0, true, 0, 0x8B, (int)d, m);
+
+    /// <summary>Loads 1, 2, 4 or 8 bytes, extended to 64 bits.</summary>
+    public void Load(Gpr d, Mem m, int size, bool signed) {
+        switch (size, signed) {
+            case (1, false): Op(0, false, 1, 0xB6, (int)d, m); break;
+            case (1, true): Op(0, true, 1, 0xBE, (int)d, m); break;
+            case (2, false): Op(0, false, 1, 0xB7, (int)d, m); break;
+            case (2, true): Op(0, true, 1, 0xBF, (int)d, m); break;
+            case (4, false): Op(0, false, 0, 0x8B, (int)d, m); break;
+            case (4, true): Op(0, true, 0, 0x63, (int)d, m); break;
+            default: Load(d, m); break;
+        }
+    }
+
+    /// <summary>Extends a register's low 1, 2 or 4 bytes to 64 bits.</summary>
+    public void Extend(Gpr d, Gpr s, int size, bool signed) {
+        switch (size, signed) {
+            case (1, false): Op(0, false, 1, 0xB6, (int)d, s, s >= Gpr.Rsp); break;
+            case (1, true): Op(0, true, 1, 0xBE, (int)d, s); break;
+            case (2, false): Op(0, false, 1, 0xB7, (int)d, s); break;
+            case (2, true): Op(0, true, 1, 0xBF, (int)d, s); break;
+            case (4, false): Move32(d, s); break;
+            case (4, true): Op(0, true, 0, 0x63, (int)d, s); break;
+            default: Move(d, s); break;
+        }
+    }
+
+    public void Store(Mem m, Gpr s, int size) {
+        switch (size) {
+            case 1: Op(0, false, 0, 0x88, (int)s, m, 0, s >= Gpr.Rsp); break;
+            case 2: Op(0x66, false, 0, 0x89, (int)s, m); break;
+            case 4: Op(0, false, 0, 0x89, (int)s, m); break;
+            default: Op(0, true, 0, 0x89, (int)s, m); break;
+        }
+    }
+
+    /// <summary>Stores a 32-bit constant, sign-extended to 64 bits when <paramref name="size"/> is 8.</summary>
+    public void Store(Mem m, int v, int size) {
+        Op(0, size == 8, 0, 0xC7, 0, m, 4);
+        Int32(v);
+    }
+
+    public void Address(Gpr d, Mem m) => Op(0, true, 0, 0x8D, (int)d, m);
+    public void Push(Gpr r) { Rex(false, 0, 0, (int)r); Byte(0x50 | ((int)r & 7)); }
+    public void Pop(Gpr r) { Rex(false, 0, 0, (int)r); Byte(0x58 | ((int)r & 7)); }
+
+    // ---- integer operations, 64-bit unless the name says 32
+
+    public void Arith(Alu op, Gpr d, Gpr s) => Op(0, true, 0, (int)op << 3 | 3, (int)d, s);
+    public void Arith(Alu op, Gpr d, Mem s) => Op(0, true, 0, (int)op << 3 | 3, (int)d, s);
+
+    public void Arith(Alu op, Gpr d, int v) {
+        if (v is >= -128 and <= 127) {
+            Op(0, true, 0, 0x83, (int)op, d);
+            Byte(v);
+        } else {
+            Op(0, true, 0, 0x81, (int)op, d);
+            Int32(v);
+        }
+    }
+
+    public void Arith(Alu op, Mem d, int v) {
+        var small = v is >= -128 and <= 127;
+        Op(0, true, 0, small ? 0x83 : 0x81, (int)op, d, small ? 1 : 4);
+        if (small) {
+            Byte(v);
+        } else {
+            Int32(v);
+        }
+    }
+
+    public void And32(Gpr d, int v) {
+        if (v is >= -128 and <= 127) {
+            Op(0, false, 0, 0x83, 4, d);
+            Byte(v);
+        } else {
+            Op(0, false, 0, 0x81, 4, d);
+            Int32(v);
+        }
+    }
+
+    public void Test(Gpr a, Gpr b) => Op(0, true, 0, 0x85, (int)b, a);
+    /// <summary>Reads four bytes and sets flags: a stack probe's touch.</summary>
+    public void Touch(Mem m) => Op(0, false, 0, 0x85, 0, m);
+    public void Zero(Gpr d) => Op(0, false, 0, 0x33, (int)d, d);
+    public void Multiply(Gpr d, Gpr s) => Op(0, true, 1, 0xAF, (int)d, s);
+    public void Multiply(Gpr d, Mem s) => Op(0, true, 1, 0xAF, (int)d, s);
+    /// <summary>rdx:rax = rax × s.</summary>
+    public void MultiplyWide(Gpr s, bool signed) => Op(0, true, 0, 0xF7, signed ? 5 : 4, s);
+    public void MultiplyWide(Mem s, bool signed) => Op(0, true, 0, 0xF7, signed ? 5 : 4, s);
+    /// <summary>rax, rdx = rdx:rax ÷ s, its remainder.</summary>
+    public void Divide(Gpr s, bool signed, bool wide = true) => Op(0, wide, 0, 0xF7, signed ? 7 : 6, s);
+    public void Negate(Gpr d) => Op(0, true, 0, 0xF7, 3, d);
+    public void Not(Gpr d) => Op(0, true, 0, 0xF7, 2, d);
+    /// <summary>rdx = the sign of rax (cqo, or cdq for the low halves).</summary>
+    public void SignIntoRdx(bool wide) {
+        if (wide) {
+            Byte(0x48);
+        }
+        Byte(0x99);
+    }
+
+    public void Shifted(Shift op, Gpr d, int count) {
+        if (count != 0) {
+            Op(0, true, 0, 0xC1, (int)op, d);
+            Byte(count);
+        }
+    }
+
+    /// <summary>Shifts by a register without touching flags or rcx (BMI2: shlx, shrx, sarx).</summary>
+    public void Shifted(Shift op, Gpr d, Gpr s, Gpr count) {
+        Byte(0xC4);
+        Byte((d < Gpr.R8 ? 0x80 : 0) | 0x40 | (s < Gpr.R8 ? 0x20 : 0) | 2);
+        Byte(0x80 | (~(int)count & 15) << 3 | op switch { Shift.Left => 1, Shift.Right => 3, _ => 2 });
+        Byte(0xF7);
+        Direct((int)d, (int)s);
+    }
+
+    /// <summary>d = low 64 bits of high:d shifted right (shrd).</summary>
+    public void ShiftRightDouble(Gpr d, Gpr high, int count) {
+        Op(0, true, 1, 0xAC, (int)high, d);
+        Byte(count);
+    }
+
+    public void Set(Cc c, Gpr d) {
+        Op(0, false, 1, 0x90 | (int)c, 0, d, d >= Gpr.Rsp);
+        Extend(d, d, 1, false);
+    }
+
+    /// <summary>Sets one byte and leaves the rest of the register.</summary>
+    public void SetByte(Cc c, Gpr d) => Op(0, false, 1, 0x90 | (int)c, 0, d, d >= Gpr.Rsp);
+    public void AndByte(Gpr d, Gpr s) => Op(0, false, 0, 0x22, (int)d, s, d >= Gpr.Rsp || s >= Gpr.Rsp);
+    public void OrByte(Gpr d, Gpr s) => Op(0, false, 0, 0x0A, (int)d, s, d >= Gpr.Rsp || s >= Gpr.Rsp);
+    public void Select(Cc c, Gpr d, Gpr s) => Op(0, true, 1, 0x40 | (int)c, (int)d, s);
+    public void Select(Cc c, Gpr d, Mem s) => Op(0, true, 1, 0x40 | (int)c, (int)d, s);
+
+    // ---- control
+
+    public void Return() => Byte(0xC3);
+    public void Trap() => Byte(0xCC);
+    public void Call(Symbol function) {
+        Byte(0xE8);
+        fixups.Add(new Fixup(code.Count, code.Count + 4, function));
+        Int32(0);
+    }
+    public void Call(Mem target) => Op(0, false, 0, 0xFF, 2, target);
+    public void Call(Gpr target) => Op(0, false, 0, 0xFF, 2, target);
+
+    // ---- scalar single precision
+
+    public void Move(Xmm d, Xmm s) {
+        if (d != s) {
+            Op(0, false, 1, 0x28, (int)d, (Gpr)s);
+        }
+    }
+
+    public void Load(Xmm d, Mem m) => Op(0xF3, false, 1, 0x10, (int)d, m);
+    public void Store(Mem m, Xmm s) => Op(0xF3, false, 1, 0x11, (int)s, m);
+    public void Move(Xmm d, Gpr s) => Op(0x66, false, 1, 0x6E, (int)d, s);
+    public void Move(Gpr d, Xmm s) => Op(0x66, false, 1, 0x7E, (int)s, d);
+    public void Arith(Sse op, Xmm d, Xmm s) => Op(0xF3, false, 1, (int)op, (int)d, (Gpr)s);
+    public void Compare(Xmm a, Xmm b) => Op(0, false, 1, 0x2E, (int)a, (Gpr)b);
+    /// <summary>The f32 nearest a signed 64-bit integer.</summary>
+    public void Convert(Xmm d, Gpr s) => Op(0xF3, true, 1, 0x2A, (int)d, s);
+    public void Zero(Xmm d) => Op(0, false, 1, 0x57, (int)d, (Gpr)d);
+    public void StoreAll(Mem m, Xmm s) => Op(0, false, 1, 0x11, (int)s, m);
+    public void SaveAligned(Mem m, Xmm s) => Op(0, false, 1, 0x29, (int)s, m);
+    public void RestoreAligned(Xmm d, Mem m) => Op(0, false, 1, 0x28, (int)d, m);
+    public void SaveControl(Mem m) => Op(0, false, 1, 0xAE, 3, m);
+    public void LoadControl(Mem m) => Op(0, false, 1, 0xAE, 2, m);
+    public void ZeroUpper() { Byte(0xC5); Byte(0xF8); Byte(0x77); }
+
+    // ---- layout
+
+    /// <summary>Sizes the branches and gives the bytes, with the fixups moved to where their bytes now lie.</summary>
+    public (byte[] Code, List<Fixup> Fixups, Func<int, int> Place) Finish() {
+        var longForm = new bool[branches.Count];
+        var starts = new int[branches.Count + 1];  // how many branch bytes come before branch i
+        int Size(int i) => longForm[i] ? branches[i].Condition is null ? 5 : 6 : 2;
+        for (var grown = true; grown;) {
+            for (var i = 0; i < branches.Count; i++) {
+                starts[i + 1] = starts[i] + Size(i);
+            }
+            grown = false;
+            for (var i = 0; i < branches.Count; i++) {
+                if (longForm[i]) {
+                    continue;
+                }
+                var distance = Target(i) - (branches[i].At + starts[i] + 2);
+                if (distance is < -128 or > 127) {
+                    longForm[i] = true;
+                    grown = true;
+                }
+            }
+        }
+        int Target(int i) {
+            var label = branches[i].Target;
+            return labels[label] < 0 ? throw new InvalidOperationException("a branch's label was never bound") : labels[label] + starts[branchesBefore[label]];
+        }
+        var output = new List<byte>(code.Count + starts[^1]);
+        var at = 0;
+        for (var i = 0; i < branches.Count; i++) {
+            var (position, condition, _) = branches[i];
+            output.AddRange(code.GetRange(at, position - at));
+            at = position;
+            var distance = Target(i) - (output.Count + Size(i));
+            if (!longForm[i]) {
+                output.Add((byte)(condition is { } c ? 0x70 | (int)c : 0xEB));
+                output.Add((byte)distance);
+                continue;
+            }
+            if (condition is { } far) {
+                output.Add(0x0F);
+                output.Add((byte)(0x80 | (int)far));
+            } else {
+                output.Add(0xE9);
+            }
+            output.AddRange(BitConverter.GetBytes(distance));
+        }
+        output.AddRange(code.GetRange(at, code.Count - at));
+        // A position moves by the branches that came before it; one right after a branch follows it.
+        int Place(int p) {
+            var n = 0;
+            while (n < branches.Count && branches[n].At <= p) {
+                n++;
+            }
+            return p + starts[n];
+        }
+        int PlaceInside(int p) {
+            var n = 0;
+            while (n < branches.Count && branches[n].At < p) {
+                n++;
+            }
+            return p + starts[n];
+        }
+        return ([.. output], [.. fixups.Select(f => new Fixup(PlaceInside(f.At), PlaceInside(f.At) + (f.Next - f.At), f.Target))], Place);
+    }
+}

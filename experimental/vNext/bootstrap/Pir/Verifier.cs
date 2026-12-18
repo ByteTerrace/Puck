@@ -17,8 +17,29 @@ public static class Verifier {
         foreach (var f in m.Functions) {
             Require.That(functions.TryAdd(f.Name, f), "PIR12", $"function @{f.Name} is declared twice; name each function once");
         }
+        var externals = new Dictionary<string, External>(StringComparer.Ordinal);
+        var symbols = new Dictionary<string, PType?>(StringComparer.Ordinal);
+        foreach (var e in m.Externals) {
+            Require.That(!functions.ContainsKey(e.Name) && externals.TryAdd(e.Name, e), "PIR12", $"external @{e.Name} is declared twice, or names a function this module defines; name each function once");
+            Require.That(e.Convention != Convention.Puck || !e.Variadic, "PIR04", $"external @{e.Name} is variadic, which the Puck ABI has not (spec/abi.md §4); declare its arguments");
+            Require.That(e.Convention == Convention.Puck || e.Effect == Effect.Node, "PIR08", $"external @{e.Name} is foreign with effect {e.Effect.ToString().ToLowerInvariant()}; only node code reaches the OS (spec/abi.md §2), so its effect is node");
+        }
+        foreach (var t in m.Tables) {
+            Require.That(symbols.TryAdd(t.Name, t.Element), "PIR12", $"table @{t.Name} is declared twice; name each table once");
+            Require.That(!t.Element.IsVector && t.Element.Kind != Kind.Ptr && t.Values.Count > 0, "PIR04", $"table @{t.Name} holds {t.Values.Count} of {t.Element}; a table holds at least one scalar, and no pointers");
+        }
+        var tables = m.Tables.ToDictionary(t => t.Name, StringComparer.Ordinal);
+        foreach (var c in m.Cells) {
+            Require.That(symbols.TryAdd(c, null), "PIR12", $"cell @{c} is declared twice; name each cell once");
+        }
         foreach (var f in m.Functions) {
-            new FunctionCheck(f, functions, pushes).Run();
+            Require.That(f.Inbound == Convention.Puck || (f.Effect == Effect.Node && f.Stage == Stage.None), "PIR08", $"@{f.Name} is entered from foreign code with effect {f.Effect.ToString().ToLowerInvariant()}; only node code faces the OS, so its effect is node");
+            if (f.Stage == Stage.None && f.Effect != Effect.Gpu) {
+                Require.That(symbols.TryAdd(f.Name, null), "PIR12", $"CPU function @{f.Name} shares its name with a table or cell; name each once");
+            }
+        }
+        foreach (var f in m.Functions) {
+            new FunctionCheck(f, functions, pushes, externals, symbols, tables).Run();
         }
         Acyclic(m, functions);
         // Pure helpers still have to be legal at each inlining site. Check once per target
@@ -26,9 +47,9 @@ public static class Verifier {
         var seen = new HashSet<(string, Effect)>();
         void CheckHelpers(Function caller, Effect effect) {
             foreach (var name in Calls(caller.Body)) {
-                var helper = functions[name];
-                if (helper.Effect != Effect.Pure || !seen.Add((name, effect))) continue;
-                new FunctionCheck(helper with { Effect = effect }, functions, pushes).Run();
+                // Another module's export was checked there, against the effect its interface states.
+                if (!functions.TryGetValue(name, out var helper) || helper.Effect != Effect.Pure || !seen.Add((name, effect))) continue;
+                new FunctionCheck(helper with { Effect = effect }, functions, pushes, externals, symbols, tables).Run();
                 CheckHelpers(helper, effect);
             }
         }
@@ -99,9 +120,11 @@ public static class Verifier {
         }
     }
 
-    sealed class FunctionCheck(Function f, Dictionary<string, Function> functions, Dictionary<string, PushBlock> pushes) {
+    sealed class FunctionCheck(Function f, Dictionary<string, Function> functions, Dictionary<string, PushBlock> pushes, Dictionary<string, External> externals, Dictionary<string, PType?> symbols, Dictionary<string, Table> tables) {
         readonly Dictionary<string, PType> names = new(StringComparer.Ordinal);
         readonly List<HashSet<string>> scopes = [];
+        /// <summary>What is proved of a value (spec/pir.md §3.3): a constant's own lanes, or a prove's range.</summary>
+        readonly Dictionary<string, (Int128 Low, Int128 High, bool NotZero)> facts = new(StringComparer.Ordinal);
 
         string Where => $"in @{f.Name}";
 
@@ -209,6 +232,7 @@ public static class Verifier {
             }
             Effects(instr);
             Typecheck(instr);
+            Facts(instr);
             switch (instr) {
                 case If i: {
                     Require.That(i.Cond.Type == PType.Bool, "PIR04", $"{Where}: if needs a bool condition; compare {i.Cond} with a value first");
@@ -247,6 +271,43 @@ public static class Verifier {
             }
         }
 
+        /// <summary>Division, shifts and table reads rest on a proof, which is here or the module is refused (PIR13).</summary>
+        void Facts(Instr instr) {
+            (Int128 Low, Int128 High, bool NotZero) Known(Value v) => facts.TryGetValue(v.Name, out var f) ? f : (Int128.MinValue, Int128.MaxValue, false);
+            switch (instr) {
+                case Const c when c.Result.Type is { IsInt: true } or { IsFixed: true }: {
+                    var lanes = c.Lanes.Select(l => Literals.Value(c.Result.Type.Element, l)).ToList();
+                    facts[c.Result.Name] = (lanes.Min(), lanes.Max(), lanes.All(l => l != 0));
+                    break;
+                }
+                case Prove p:
+                    Require.That(p.Low <= p.High, "PIR04", $"{Where}: prove gives {p.A} a range from {p.Low} to {p.High}, which is empty; give the lower bound first");
+                    facts[p.Result.Name] = (p.Low, p.High, p.NotZero || p.Low > 0 || p.High < 0);
+                    break;
+                case Binary { Op: Arith.Div or Arith.Rem } b when !b.A.Type.IsFloat: {
+                    var (low, high, notZero) = Known(b.B);
+                    Require.That(notZero, "PIR13", $"{Where}: {Name(instr)} {b.Result} divides by {b.B}, which nothing here proves non-zero; divide by a constant, or by a 'prove {b.B}, low, high, nonzero' of it");
+                    if (b.A.Type.IsSigned) {
+                        var least = Int.MinOf(Enum.Parse<IntType>(b.A.Type.Kind.ToString()));
+                        Require.That(low > -1 || high < -1 || Known(b.A).Low is var l && l > least && l != Int128.MinValue, "PIR13", $"{Where}: {Name(instr)} {b.Result} may divide {b.A.Type.Element}'s least value by -1, which has no answer; prove the divisor above -1, or the dividend above {least}");
+                    }
+                    break;
+                }
+                case Binary { Op: Arith.Shl or Arith.Shr } b: {
+                    var (low, high, _) = Known(b.B);
+                    var width = Width(b.Result.Type);
+                    Require.That(low >= 0 && high < width, "PIR13", $"{Where}: {Name(instr)} {b.Result} shifts by {b.B}, which nothing here proves from 0 to {width - 1}; shift by a constant, or by a 'prove {b.B}, 0, {width - 1}' of it");
+                    break;
+                }
+                case Lookup l: {
+                    var (low, high, _) = Known(l.Index);
+                    var count = tables[l.Table].Values.Count;
+                    Require.That(low >= 0 && high < count, "PIR13", $"{Where}: lookup {l.Result} reads @{l.Table} at {l.Index}, which nothing here proves from 0 to {count - 1}; use a constant, or a 'prove {l.Index}, 0, {count - 1}' of it");
+                    break;
+                }
+            }
+        }
+
         void Matches(IEnumerable<Value> values, IEnumerable<PType> types, string what) {
             var vs = values.ToList();
             var ts = types.ToList();
@@ -257,7 +318,9 @@ public static class Verifier {
         }
 
         void Effects(Instr instr) {
-            var memory = instr is Load or Store or Offset;
+            var memory = instr is Load or Store or Offset or Indexed;
+            Require.That(f.Effect == Effect.Node || instr is not (AddressOf or Stack or CallPointer or Conversion { A.Type.Kind: Kind.Ptr } or Conversion { Result.Type.Kind: Kind.Ptr }), "PIR08", $"{Where}: {Name(instr)} is node code (spec/pir.md §3.2); only the node reaches raw memory and foreign code, so give the function effect node");
+            Require.That(f.Effect != Effect.Gpu || instr is not Lookup, "PIR08", $"{Where}: lookup reads CPU memory, which gpu code has none of; pass values through parameters or the push block");
             switch (f.Effect) {
                 case Effect.Gpu:
                     Require.That(!memory, "PIR08", $"{Where}: {Name(instr)} is CPU memory access, which gpu code has none of; pass values through parameters or the push block");
@@ -277,21 +340,29 @@ public static class Verifier {
                 var member = pushes[p.Block].Members.FirstOrDefault(x => x.Name == p.Member);
                 Require.That(member is not null && member.Type == p.Result.Type, "PIR10", $"{Where}: push block '{p.Block}' has no member '{p.Member}' of type {p.Result.Type}; read a declared member with its type");
             }
-            if (instr is Call c) {
+            if (instr is Call { } x && externals.TryGetValue(x.Callee, out var e)) {
+                var may = e.Convention != Convention.Puck ? f.Effect == Effect.Node : MayCall(e.Effect);
+                Require.That(may, "PIR09", $"{Where} ({f.Effect.ToString().ToLowerInvariant()}) calls external @{e.Name} ({e.Effect.ToString().ToLowerInvariant()}), which its effect does not allow; spec/pir.md §4 lists what each effect may call");
+                Matches(x.Args.Take(e.Params.Count), e.Params, $"@{e.Name}'s arguments");
+                Require.That(x.Args.Count == e.Params.Count || e.Variadic, "PIR06", $"{Where}: @{e.Name}'s arguments are {e.Params.Count} values but {x.Args.Count} are given; give one per parameter");
+                Matches(x.Results, e.Results, $"@{e.Name}'s results");
+            } else if (instr is Call c) {
                 Require.That(functions.TryGetValue(c.Callee, out var g), "PIR09", $"{Where}: calls @{c.Callee}, which this module does not define; define it or call another");
                 Require.That(g!.Stage == Stage.None, "PIR09", $"{Where}: calls @{g.Name}, a stage entry; entries are called by the pipeline, not by code");
-                var allowed = f.Effect switch {
-                    Effect.Pure => g.Effect == Effect.Pure,
-                    Effect.Sim => g.Effect is Effect.Sim or Effect.Pure,
-                    Effect.Present => g.Effect is Effect.Present or Effect.Pure,
-                    Effect.Gpu => g.Effect is Effect.Gpu or Effect.Pure,
-                    _ => g.Effect != Effect.Gpu,
-                };
-                Require.That(allowed, "PIR09", $"{Where} ({f.Effect.ToString().ToLowerInvariant()}) calls @{g.Name} ({g.Effect.ToString().ToLowerInvariant()}), which its effect does not allow; spec/pir.md §4 lists what each effect may call");
+                Require.That(g.Inbound == Convention.Puck, "PIR09", $"{Where}: calls @{g.Name}, which foreign code enters; take its address for the OS, or call a Puck function");
+                Require.That(MayCall(g.Effect), "PIR09", $"{Where} ({f.Effect.ToString().ToLowerInvariant()}) calls @{g.Name} ({g.Effect.ToString().ToLowerInvariant()}), which its effect does not allow; spec/pir.md §4 lists what each effect may call");
                 Matches(c.Args, g.Params.Select(p => p.Type), $"@{g.Name}'s arguments");
                 Matches(c.Results, g.Results, $"@{g.Name}'s results");
             }
         }
+
+        bool MayCall(Effect callee) => f.Effect switch {
+            Effect.Pure => callee == Effect.Pure,
+            Effect.Sim => callee is Effect.Sim or Effect.Pure,
+            Effect.Present => callee is Effect.Present or Effect.Pure,
+            Effect.Gpu => callee is Effect.Gpu or Effect.Pure,
+            _ => callee != Effect.Gpu,
+        };
 
         void Typecheck(Instr instr) {
             void Is(bool ok, string why) => Require.That(ok, "PIR04", $"{Where}: {Name(instr)} {why}");
@@ -330,6 +401,9 @@ public static class Verifier {
                 case Conversion c:
                     Is(Converts(c.Op, c.A.Type, c.Result.Type), $"cannot take {c.A.Type} to {c.Result.Type}; spec/pir.md §3 lists each conversion's pairs");
                     break;
+                case Prove p:
+                    Is(p.Result.Type == p.A.Type && (p.A.Type.IsInt || p.A.Type.IsFixed), $"proves a range of an integer or fixed value and gives it back, not {p.A.Type} to {p.Result.Type}");
+                    break;
                 case Construct c:
                     Is(c.Result.Type.IsVector && c.Parts.Count == c.Result.Type.Lanes && c.Parts.All(p => p.Type == c.Result.Type.Element), $"builds {c.Result.Type} from {c.Parts.Count} parts of types {string.Join(", ", c.Parts.Select(p => p.Type))}; give one {c.Result.Type.Element} per lane");
                     break;
@@ -351,6 +425,22 @@ public static class Verifier {
                     Is(o.Result.Type == PType.Ptr, "must return ptr");
                     Is(o.Address.Type == PType.Ptr, "needs a ptr");
                     break;
+                case Lookup l:
+                    Is(symbols.TryGetValue(l.Table, out var element) && element == l.Result.Type && l.Index.Type is { IsInt: true, IsVector: false }, $"reads @{l.Table} as {l.Result.Type} by a {l.Index.Type}; name a table of this module, its element type and an integer index");
+                    break;
+                case AddressOf a:
+                    Is(symbols.ContainsKey(a.Symbol), $"names @{a.Symbol}, which is not a table, a cell or a CPU function of this module");
+                    break;
+                case Stack s:
+                    Is(s.Bytes >= 1, "needs at least one byte");
+                    break;
+                case Indexed x:
+                    Is(x.Address.Type == PType.Ptr && x.Count.Type is { IsInt: true, IsVector: false } && x.Stride >= 1, "needs a ptr, an integer and a stride of at least 1");
+                    break;
+                case CallPointer c:
+                    Is(c.Target.Type == PType.Ptr && c.Args.Concat(c.Results).All(v => !v.Type.IsVector) && c.Results.Count <= 1, "needs a ptr, scalar arguments and at most one scalar result");
+                    Is(c.Convention != Convention.Puck || !c.Variadic, "is variadic, which the Puck ABI has not; name a foreign convention");
+                    break;
                 case Yield or Next or Return or Call or If or Loop or PushLoad:
                     break;
             }
@@ -368,6 +458,7 @@ public static class Verifier {
                     || (a.Kind == Kind.Fixed32 && b.Kind == Kind.Fixed)
                     || (a.Kind == Kind.Snorm16 && b.IsFixed)
                     || (a.IsInt && b.IsFixed)
+                    || (a.Kind, b.Kind) is (Kind.Ptr, Kind.U64) or (Kind.U64, Kind.Ptr)
                     || ((a.IsInt || a.IsFixed || a.IsFloat || a.Kind == Kind.Snorm16) && b.IsFloat)),
                 ConvertOp.Round or ConvertOp.Floor => a.IsFixed && b.IsInt,
                 ConvertOp.Narrow => (a.Kind == Kind.Fixed && b.Kind == Kind.Fixed32) || (a.IsInt && b.IsInt && Width(a) > Width(b)) || (a.IsInt && b.IsInt && a.IsSigned != b.IsSigned),

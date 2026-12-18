@@ -1,0 +1,27 @@
+module shape
+input steer: Stick
+state {
+  pos: vec2<i32> = (0, 0)
+  vel: vec2 = (0, 0)
+}
+const accel: fixed = 0.004  // per tick at full stick
+const drag: fixed = 0.9
+tick {
+  vel = vel * drag + steer.dir * accel
+  pos = clamp(sat(pos + sat(round(vel))), (-1, -1), (1, 1))
+}
+pass draw: graphics(screen, clear = (0.05, 0.05, 0.08, 1)) {
+  push { at: vec2<i32> = shown(pos), size: f32 = 0.1, color: f32x4 = (1, 0.6, 0.1, 1) }
+  vertex(i: vertex_index) -> position {
+    (corner(i) * size + f32(at), 0, 1)
+  }
+  fragment -> color0 { color }
+  draw 3
+}
+
+world slice {
+  rate 60
+  seat pad: Stick
+  shape(steer = pad)
+  budget { cpu 64 KiB, gpu 1 MiB, tick 20 us @ deck, frame 1 ms @ deck, bake 0 }
+}

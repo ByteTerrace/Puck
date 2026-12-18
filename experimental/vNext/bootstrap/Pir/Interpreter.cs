@@ -75,6 +75,14 @@ public sealed class Interpreter(Module module, byte[] memory) {
             case Conversion c:
                 Set(c.Result, [.. V(c.A).Select(a => Convert(c.Op, c.A.Type.Element, c.Result.Type.Element, a))]);
                 break;
+            case Prove p: {
+                var v = V(p.A);
+                if (v.Any(x => x < p.Low || x > p.High || (p.NotZero && x == 0))) {
+                    throw new Refusal("PIR13", $"{p.Result} is proved from {p.Low} to {p.High}{(p.NotZero ? " and not zero" : "")} and holds {string.Join(", ", v)}; the front end's proof is wrong");
+                }
+                Set(p.Result, v);
+                break;
+            }
             case Construct c:
                 Set(c.Result, [.. c.Parts.Select(p => V(p)[0])]);
                 break;
@@ -106,6 +114,14 @@ public sealed class Interpreter(Module module, byte[] memory) {
             }
             case Offset o:
                 Set(o.Result, [V(o.Address)[0] + o.Bytes]);
+                break;
+            case Lookup l: {
+                var table = module.Tables.First(t => t.Name == l.Table);
+                Set(l.Result, [FromBits(table.Element, table.Values[(int)V(l.Index)[0]])]);
+                break;
+            }
+            case Indexed x:
+                Set(x.Result, [V(x.Address)[0] + V(x.Count)[0] * x.Stride]);
                 break;
             case Puck.Pir.Call c: {
                 var results = Call(c.Callee, [.. c.Args.Select(V)]);
@@ -199,6 +215,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
         (ConvertOp.Convert, Kind.Fixed32, Kind.Fixed) => Fixed.ToFixed((long)a),
         (ConvertOp.Convert, _, _) when from.IsInt && to.IsFixed => Fixed.FromInt(FT(to), a),
         (ConvertOp.Convert, _, _) when from.IsInt && to.IsInt => a,
+        (ConvertOp.Convert, Kind.Ptr, _) or (ConvertOp.Convert, _, Kind.Ptr) => a,
         (ConvertOp.Round, _, _) => Int.Proved(IT(to), "round", Fixed.RoundToInt(FT(from), (long)a)),
         (ConvertOp.Floor, _, _) => Int.Proved(IT(to), "floor", Fixed.FloorToInt(FT(from), (long)a)),
         (ConvertOp.Narrow, Kind.Fixed, Kind.Fixed32) => Fixed.ToFixed32((long)a),

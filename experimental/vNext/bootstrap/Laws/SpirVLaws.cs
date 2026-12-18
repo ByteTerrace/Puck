@@ -157,12 +157,12 @@ public static class SpirVLaws {
     }
 
     static readonly (string Name, string Code, string Body)[] Refusals = [
-        ("divisor", "PIR11", "%d = div %x, %y"),
-        ("divisor-minus-one", "PIR11", "%s = wrap i32, %x\n  %m1 = const i32 -1\n  %d = div %s, %m1"),
-        ("remainder-divisor", "PIR11", "%d = rem %x, %y"),
+        ("divisor", "PIR13", "%d = div %x, %y"),
+        ("divisor-minus-one", "PIR13", "%s = wrap i32, %x\n  %m1 = const i32 -1\n  %d = div %s, %m1"),
+        ("remainder-divisor", "PIR13", "%d = rem %x, %y"),
         ("signed-remainder", "PIR11", "%s = wrap i32, %x\n  %three = const i32 3\n  %d = rem %s, %three"),
-        ("shift", "PIR11", "%d = shl %x, %y"),
-        ("shift-32", "PIR11", "%n = const u32 32\n  %d = shr %x, %n"),
+        ("shift", "PIR13", "%d = shl %x, %y"),
+        ("shift-32", "PIR13", "%n = const u32 32\n  %d = shr %x, %n"),
         ("saturating", "PIR11", "%d = add.sat %x, %y"),
         ("f16", "PIR11", "%h = const f16 1"),
     ];

@@ -19,12 +19,27 @@ build_key   = SHA-256(tag("puck.build.v1") ‖ source_hash ‖ compiler_id ‖ s
                  the imports in source order, as the module names them, each with the interface hash its lock resolves
 target      = "x86-64-v3+spirv-1.6"      the products one build makes: the PKM image and the module's SPIR-V shaders
 options     = "" in v1; later "key=value" pairs sorted by key, joined by ';'
+code_key    = SHA-256(tag("puck.code.v1") ‖ compiler_id ‖ str target ‖ u32 n ‖ (str import ‖ interface hash)*n ‖
+                      u64 length ‖ PIR text)
+                 what an image is made from: the canonical PIR (spec/pir.md §3) of the functions its exports reach, with
+                 the tables, cells and externals they use, and each module they call by the interface it was read from
 ```
 
 Imports are **ordered and named** in `build_key`, so swapping which interface two import names resolve to changes the
 key (the attack on C 4 found the sorted multiset of hashes did not). A `build_key` names one build's outputs: the image,
 the interface and the shaders. The channel's `GET /d/<build_key>` (`spec/channel.md`) returns a signed association, so
 a machine that finds the key there fetches the outputs and never rebuilds.
+
+A `.puck` file may hold several modules and worlds, so a module's source is its own text in each: the path is
+`<file>/<module>` and the bytes run from the word `module` to the end of its last item. Two modules of one file have two
+keys, and an edit to a world rebuilds no module.
+
+A module that migrates (`lang.md` §2) reads its predecessor's state, so its image depends on that layout: its
+`build_key` has one more import, last, named `old`, whose hash is the predecessor's layout hash. `old` is a word of the
+language, so no module has the name.
+
+An image's header holds `code_key`, not `build_key`: the source also holds the pass, so a `build_key` in the image would
+give a colour edit a new image, a new `sim_plan` (§2) and new state hashes.
 
 **The interface** is the compiler's product (types, signatures, effects, costs, layouts of exported types, the order of
 export ordinals). Its bytes are the compiler's to define (P1); every other piece treats it as a digest. The
