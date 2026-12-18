@@ -427,10 +427,10 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
     var installCaches = ((parseResult.GetValue(option: cacheDirOption) is null) ? playerBuild.InstallCaches : null);
     var meshes = Puck.Launcher.Release.PlayerBuildLayout.MeshDirectories(cacheRoot: cacheRoot, installCaches: installCaches, userMeshes: PuckUserDirectory.Resolve(name: "meshes"));
 
-    Puck.Assets.DerivedBytes.DefaultDirectory = ((cacheRoot is null) ? null : Path.Join(path1: cacheRoot, path2: "derived"));
     var devices = Puck.Launcher.Release.PlayerBuildLayout.DeviceCacheDirectories(cacheRoot: cacheRoot, installCaches: installCaches);
 
-    Puck.Assets.CodeIdentity.MemoDirectory = devices.Code;
+    Puck.Assets.DerivedBytes.DefaultDirectory = devices.Derived;
+    Puck.Assets.DerivedBytes.PackageDirectory = devices.PackageDerived;
     PrepareCodeIdentities();
     var caches = new WorldCacheRoots(
         compilations: ((cacheRoot is null) ? PuckUserDirectory.Resolve(name: "compilations") : Path.Join(path1: cacheRoot, path2: "compilations")),

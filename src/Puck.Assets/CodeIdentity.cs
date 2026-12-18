@@ -17,14 +17,10 @@ namespace Puck.Assets;
 /// read keeps the record (deterministic builds give an unchanged assembly the same identity), and an edit to an assembly
 /// it read walks again. The walk itself runs only when the hash is not remembered or a caller asks what the
 /// closure reads (<see cref="Reads"/>, which a hot-reloaded process asks to fold <see cref="CodeRevision.AppliedTo"/>).
-/// The entries are derived products in a content-addressed store (<see cref="MemoDirectory"/>, else code under the
+/// The entries are derived products in a content-addressed store (code under <see cref="DerivedBytes.DefaultDirectory"/>, else the
 /// per-user derived directory); an absent, damaged or stale entry is an ordinary miss.
 /// </summary>
 public sealed class CodeIdentity {
-    /// <summary>Gets or sets the host-selected store for code walks. Set before starting any walks. A player
-    /// reads packaged derived products but remembers its walks outside the package.</summary>
-    public static string? MemoDirectory { get; set; }
-
     // The kind an entry is set under in the store.
     private const string Kind = "code-identity";
 
@@ -113,19 +109,17 @@ public sealed class CodeIdentity {
     // else the walk's, which is remembered for the next process beside the records it did not replace.
     private UInt128 Remembered() {
         var input = InputPin();
-        var directory = (MemoDirectory ?? Path.Join(path1: PuckUserDirectory.Resolve(name: "derived"), path2: "code"));
+        var directory = Path.Join(path1: (DerivedBytes.DefaultDirectory ?? PuckUserDirectory.Resolve(name: "derived")), path2: "code");
 
         // A release's headless boot already walked the code needed to open the window. Reuse those records
         // even on the first start, under the very same module checks as a locally remembered walk.
-        if (DerivedBytes.DefaultDirectory is { } derived) {
+        if (DerivedBytes.PackageDirectory is { } derived) {
             var package = Path.Join(path1: derived, path2: "code");
 
-            if (!PuckPaths.Comparer.Equals(x: package, y: directory)) {
-                try {
-                    if (Read(input: input, records: out _, store: ContentAddressedStore.OpenPackage(root: package)) is { } shipped) { return shipped; }
-                } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException or BadImageFormatException)) {
-                    // A missing or unreadable package leaves the writable cache in play.
-                }
+            try {
+                if (Read(input: input, records: out _, store: ContentAddressedStore.OpenPackage(root: package)) is { } shipped) { return shipped; }
+            } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException or BadImageFormatException)) {
+                // A missing or unreadable package leaves the writable cache in play.
             }
         }
         ContentAddressedStore? store = null;

@@ -10,6 +10,10 @@ public sealed class DerivedBytes {
     /// <summary>Optional host-selected cache root; all products otherwise use the per-user derived directory.</summary>
     public static string? DefaultDirectory { get; set; }
 
+    /// <summary>Gets or sets the read-only store of derived products from the player assembly's boot.
+    /// A miss falls through to the writable <see cref="DefaultDirectory"/>.</summary>
+    public static string? PackageDirectory { get; set; }
+
     /// <summary>The name of a player's shipping cache directory, which a packaging step writes beside the player.</summary>
     public const string ShippingDirectoryName = "derived";
 
@@ -95,12 +99,13 @@ public sealed class DerivedBytes {
     public bool TryRead(string inputs, out byte[] bytes, string? directory = null) {
         var identity = IdentityOf(source: SourceOf(inputs: inputs));
 
-        if (Directory.Exists(path: ShippingDirectory) && TryReadFrom(bytes: out bytes, identity: identity, open: static () => new ContentAddressedStore(root: ShippingDirectory))) {
+        if (Directory.Exists(path: ShippingDirectory) && TryReadFrom(bytes: out bytes, identity: identity, open: static () => ContentAddressedStore.OpenPackage(root: ShippingDirectory))) {
             Hit(inputs: inputs);
 
             return true;
         }
-        if (TryReadFrom(bytes: out bytes, identity: identity, open: () => LocalStore(directory: directory))) {
+        if (TryReadPackage(bytes: out bytes, directory: directory, identity: identity) ||
+            TryReadFrom(bytes: out bytes, identity: identity, open: () => LocalStore(directory: directory))) {
             Hit(inputs: inputs);
 
             return true;
@@ -125,6 +130,16 @@ public sealed class DerivedBytes {
         var package = new ContentAddressedStore(root: packageDirectory);
 
         package.SetDerived(kind: m_name, inputHash: IdentityOf(source: SourceOf(inputs: inputs)), outputHash: package.Put(content: bytes));
+    }
+
+    private bool TryReadPackage(string? directory, ContentPin identity, out byte[] bytes) {
+        if ((directory is null) && (PackageDirectory is { } package)) {
+            var root = ((m_bound is null) ? package : Path.Join(path1: package, path2: m_name));
+
+            return TryReadFrom(bytes: out bytes, identity: identity, open: () => ContentAddressedStore.OpenPackage(root: root));
+        }
+        bytes = [];
+        return false;
     }
 
     // Reads an entry from one store, an unreadable store or entry being an ordinary miss.
@@ -176,7 +191,7 @@ public sealed class DerivedBytes {
 
         if ((shipped is not null) && (prewarm || Directory.Exists(path: shipped))) {
             try {
-                package = new ContentAddressedStore(shipped);
+                package = (prewarm ? new ContentAddressedStore(root: shipped) : ContentAddressedStore.OpenPackage(root: shipped));
                 if (!prewarm && package.TryResolveDerived(hash: out var compilerPin, inputHash: sourcePin, kind: $"{m_name}-toolchain")
                     && package.TryGet(content: out var compiler, pin: compilerPin)) {
                     var packagedIdentity = ContentPin.OfText(text: $"{source}\n{Encoding.UTF8.GetString(bytes: compiler)}");
@@ -190,6 +205,11 @@ public sealed class DerivedBytes {
         }
         var compilerIdentity = toolchain?.Invoke();
         var identity = IdentityOf(source: ((toolchain is null) ? source : $"{source}\n{compilerIdentity}"));
+
+        if (!prewarm && TryReadPackage(bytes: out var packaged, directory: directory, identity: identity)) {
+            Hit(inputs: inputs);
+            return packaged;
+        }
         ContentAddressedStore? store = null;
 
         try {

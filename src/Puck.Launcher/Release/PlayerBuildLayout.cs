@@ -72,13 +72,15 @@ public static class PlayerBuildLayout {
     /// <param name="cacheRoot">The device cache root (<c>--cache-dir</c>), or <see langword="null"/>.</param>
     /// <param name="installCaches">The install's data cache directory, or null for the per-user default.</param>
     /// <returns>The directories, as absolute paths.</returns>
-    public static (string Pipelines, string Shaders, string Glyphs, string Code) DeviceCacheDirectories(string? cacheRoot, string? installCaches = null) {
-        var root = Path.GetFullPath(path: (((cacheRoot is null) || IsCompletePlayerCache(cacheRoot: cacheRoot))
+    public static (string Pipelines, string Shaders, string Glyphs, string Derived, string? PackageDerived) DeviceCacheDirectories(string? cacheRoot, string? installCaches = null) {
+        var complete = ((cacheRoot is not null) && IsCompletePlayerCache(cacheRoot: cacheRoot));
+        var root = Path.GetFullPath(path: (((cacheRoot is null) || complete)
             ? (installCaches ?? Puck.Abstractions.PuckUserDirectory.Root)
             : cacheRoot));
 
         return (Path.Join(path1: root, path2: "pipelines"), Path.Join(path1: root, path2: "shaders"),
-            Path.Join(path1: root, path2: "glyphs"), Path.Join(path1: root, path2: "derived", path3: "code"));
+            Path.Join(path1: root, path2: "glyphs"), Path.Join(path1: root, path2: "derived"),
+            (complete ? Path.Join(path1: Path.GetFullPath(path: cacheRoot!), path2: "derived") : null));
     }
 
     /// <summary>The launcher: the stub and the installer, each one self-contained file, which the installer lays beside

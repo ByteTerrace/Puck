@@ -25,17 +25,18 @@ public sealed class PlayerDeviceCacheLawTests {
         // A producer filling the build, or an isolated run, keeps its caches under its own root.
         var producing = PlayerBuildLayout.DeviceCacheDirectories(cacheRoot: cache, installCaches: person);
 
-        Assert.All(collection: ((string[])[producing.Pipelines, producing.Shaders, producing.Glyphs, producing.Code]), action: path => Assert.True(condition: Puck.Abstractions.PuckPaths.IsWithin(path: path, root: cache), userMessage: path));
+        Assert.Null(@object: producing.PackageDerived);
+        Assert.All(collection: ((string[])[producing.Pipelines, producing.Shaders, producing.Glyphs, producing.Derived]), action: path => Assert.True(condition: Puck.Abstractions.PuckPaths.IsWithin(path: path, root: cache), userMessage: path));
 
         // The complete build an install holds is read, never written: every device cache is the person's own, the same
         // for every version.
         File.WriteAllText(path: Path.Join(path1: folder, path2: PlayerBuildLayout.RecordName), contents: """{"complete":true,"version":"one"}""");
         var first = PlayerBuildLayout.DeviceCacheDirectories(cacheRoot: cache, installCaches: person);
 
-        Assert.Equal(expected: (PerUser(name: "pipelines"), PerUser(name: "shaders"), PerUser(name: "glyphs"), Path.Join(path1: PerUser(name: "derived"), path2: "code")), actual: first);
+        Assert.Equal(expected: (PerUser(name: "pipelines"), PerUser(name: "shaders"), PerUser(name: "glyphs"), PerUser(name: "derived"), Path.Join(path1: cache, path2: "derived")), actual: first);
         File.WriteAllText(path: Path.Join(path1: folder, path2: PlayerBuildLayout.RecordName), contents: """{"complete":true,"version":"two"}""");
         Assert.Equal(expected: first, actual: PlayerBuildLayout.DeviceCacheDirectories(cacheRoot: cache, installCaches: person));
-        Assert.Equal(expected: PlayerBuildLayout.DeviceCacheDirectories(cacheRoot: null), actual: PlayerBuildLayout.DeviceCacheDirectories(cacheRoot: cache));
+        Assert.Equal(expected: PlayerBuildLayout.DeviceCacheDirectories(cacheRoot: null).Derived, actual: PlayerBuildLayout.DeviceCacheDirectories(cacheRoot: cache).Derived);
     }
     [Fact]
     public void AGlyphPackIsCachedWhereItsHostNamesNeverBesideAnInstalledFont() {
