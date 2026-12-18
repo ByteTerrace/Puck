@@ -46,6 +46,7 @@ at the top of the file.
 | `report/` | text | `input.md` §6 | `report/<case>` |
 | `release/` | text | `release.md`, `channel.md` §5 | `release/<case>`, `release/accept`, `release/selector` |
 | `channel/` | bytes (CRLF) | `channel.md` | `channel/<case>` |
+| `ed25519/` | table | `release.md` (RFC 8032) | `ed25519/rfc8032` (§7.1's vectors and refusals), `ed25519/openssl` (cases signed by OpenSSL) |
 
 Signed texts (manifests, certificates, build associations, reports) and signing inputs (leases, prepares) carry
 placeholder signatures of zeros: Ed25519 is P3's, whose laws sign these exact inputs and verify them.
