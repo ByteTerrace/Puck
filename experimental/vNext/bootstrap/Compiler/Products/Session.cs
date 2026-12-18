@@ -35,8 +35,13 @@ public sealed class Session {
     public IReadOnlyDictionary<string, WorldProduct> Running => running;
     public void Accept(WorldProduct world) => running[world.World] = world;
 
+    /// <summary>Check a draft without requiring a previous layout for an authored migrate.</summary>
+    public Compiled Check(IReadOnlyList<Source> sources) => Compile(sources, false, null, true);
+
     /// <summary>Compiles the sources; <paramref name="compose"/> also plans their worlds. Nothing is accepted yet.</summary>
-    public Compiled Compile(IReadOnlyList<Source> sources, bool compose, Stages? stages = null) {
+    public Compiled Compile(IReadOnlyList<Source> sources, bool compose, Stages? stages = null) => Compile(sources, compose, stages, false);
+
+    Compiled Compile(IReadOnlyList<Source> sources, bool compose, Stages? stages, bool checking) {
         stages ??= new Stages();
         var errors = new List<Diagnostic>();
         var modules = new Dictionary<string, Syntax>(StringComparer.Ordinal);
@@ -62,6 +67,8 @@ public sealed class Session {
             if (Module(modules[name], name, worlds, products, d, stages, broken, rebuilt) is { } p) {
                 products.Add(name, p);
                 faces[name] = p.Interface;
+            } else if (!checking && !broken && !d.Any && modules[name].Child(SyntaxKind.Migrate) is { } migrate) {
+                d.Add("F004", migrate.Tree.Source, migrate.Span, $"no previous layout for '{name}' is available to migrate; use the running world's output directory or remove the migrate for a new world", new Edit(migrate.Span, "", StandIn: true));
             }
             errors.AddRange(d.All);
         }
@@ -69,7 +76,7 @@ public sealed class Session {
         foreach (var (name, syntax) in worlds) {
             var d = new Diagnostics();
             var world = stages.Run("check", () => WorldChecker.Check(syntax, d, faces, worlds));
-            if (compose && !broken && !d.Any && world.Instances.All(i => products.ContainsKey(i.Module))) {
+            if (compose && errors.Count == 0 && !d.Any) {
                 var old = running.TryGetValue(name, out var r) ? new[] { r } : [];
                 if (stages.Run("compose", () => Composer.Compose(world, products, old, d)) is { } plan) {
                     planned.Add(plan);

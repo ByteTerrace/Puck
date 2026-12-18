@@ -113,7 +113,7 @@ public static class Program {
     }
 
     static int Check(List<Source> sources, string root, bool fix, bool json) {
-        var result = new Session().Compile(sources, false);
+        var result = new Session().Check(sources);
         if (!fix) {
             return Report(result.Diagnostics, json);
         }
@@ -128,7 +128,7 @@ public static class Program {
                 Console.WriteLine($"fixed {now.Path}");
             }
             sources = next;
-            result = new Session().Compile(sources, false);
+            result = new Session().Check(sources);
         }
         return Report(result.Diagnostics, json);
     }

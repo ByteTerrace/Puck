@@ -7,7 +7,10 @@ namespace Puck.Laws;
 /// <summary>spec/lang.md: what the front end takes, what it refuses and by which code, and that each fix it offers works.</summary>
 public static partial class FrontLaws {
     internal static string Fixture(string name) => File.ReadAllText(Path.Combine(Paths.Root, "bootstrap", "Compiler", "fixtures", name, "slice.puck")).ReplaceLineEndings("\n");
-    internal static Compiled Compile(string text, bool compose = false) => new Session().Compile([new Source("slice.puck", text)], compose);
+    internal static Compiled Compile(string text, bool compose = false) {
+        Source[] sources = [new("slice.puck", text)];
+        return compose ? new Session().Compile(sources, true) : new Session().Check(sources);
+    }
     static string Told(Compiled c) => string.Join("\n", c.Diagnostics);
 
     static void Clean(string text, string what) {

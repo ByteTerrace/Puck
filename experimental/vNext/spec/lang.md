@@ -58,6 +58,8 @@ migrate {
 }
 ```
 
+Use the same output directory for both versions. `check` accepts a draft with no old layout and leaves the types of
+`old` reads open. Building it requires the previous plan and layout (`F004` if missing).
 At the next edit remove that migration. Names carry identity. To rename height, write `level: fixed = 0 from height` and use level for its state references. Keep that lineage on later edits.
 
 ### 3 · Remote lift
