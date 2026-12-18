@@ -23,6 +23,14 @@ public sealed class SdfMeshIrradianceTraceDeviceLawTests(ITestOutputHelper outpu
     // error by 1/abs(n.d), so grazing rays get that explicit conditioning factor, not a distance-relative bound.
     private const float Roundoff = 64 * (1f / 8388608);
 
+    // The CPU reference must be available even when the host would decline optional work.
+    private readonly MemoryAccount m_reference = new(
+        availablePhysicalBytes: static () => 2L << 30,
+        installedPhysicalBytes: 4L << 30,
+        lowMemorySignaled: static () => false,
+        processUsage: static () => (0L, 0L)
+    );
+
     [Fact]
     public void DirectXTracesTheCpuScene() {
         using var device = DirectXTestDevices.Hardware();
@@ -135,7 +143,7 @@ public sealed class SdfMeshIrradianceTraceDeviceLawTests(ITestOutputHelper outpu
     }
 
     private void Compare(GpuDeviceServices gpu, string extension, SdfMeshDraw[] draws, Vector4[] origins, bool skipNode = false) {
-        using var scene = SdfMeshIrradianceScene.Build(draws);
+        using var scene = SdfMeshIrradianceScene.Build(draws, account: m_reference);
         var placements = new Dictionary<SdfMesh, SdfMeshRegionMesh>();
         var layout = SdfMeshRegion.Plan(draws, placements);
         var meshes = new uint[Math.Max(1, layout.Words)];
@@ -223,7 +231,7 @@ public sealed class SdfMeshIrradianceTraceDeviceLawTests(ITestOutputHelper outpu
                     // Reuse the CPU tracer on the claimed triangle alone: a close distance cannot excuse an
                     // unrelated identity, a missed triangle or an incorrect normal/material word.
                     var candidateMesh = new SdfMesh(positions: draw.Mesh.Positions.ToArray(), indices: draw.Mesh.Indices.Slice(3 * gpuTriangle, 3).ToArray());
-                    using var candidateScene = SdfMeshIrradianceScene.Build([draw with { Mesh = candidateMesh }]);
+                    using var candidateScene = SdfMeshIrradianceScene.Build([draw with { Mesh = candidateMesh }], account: m_reference);
                     var candidate = new uint[SdfMeshProbeDepth.HitWords];
                     SdfMeshProbeDepth.TraceHits(candidateScene, point, origin.W, candidate, out _);
                     signed = BitConverter.UInt32BitsToSingle(candidate[word]);
