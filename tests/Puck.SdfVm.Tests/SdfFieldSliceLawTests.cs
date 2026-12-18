@@ -68,6 +68,14 @@ public sealed class SdfFieldSliceLawTests {
             .EndInstance();
         return new SdfFrame(Program: builder.Build(), ProgramChanged: true, Time: 0f, Views: []) { FarDistance = 100f };
     }
+    // A worker can hold the gate when TryTake asks. Inspect the very first batch granted, without consuming
+    // any other batch or advancing the frame while the worker finishes.
+    private static SdfMeshBakeBatch TakeBatch(SdfMeshPathBake bake) {
+        SdfMeshBakeBatch? batch = null;
+
+        TestLiveness.Until(reason: bake.Describe, step: () => bake.TryTake(batch: out batch, field: bake.Program));
+        return batch!;
+    }
     // Answers the slice's lattices frame by frame until its completion runs, and returns how many frames that took. An
     // answer lands as the bake's next frame applies it under the bake's gate, and the answer that completes the slice
     // hands its completion to the bake's pool (SdfMeshPathBake.Probe), so after each frame the law waits out a completion
@@ -151,7 +159,7 @@ public sealed class SdfFieldSliceLawTests {
 
         _ = dresser.Dress(frame: frame);
         Assert.True(condition: bake.Probe(slice: slice));
-        Assert.True(condition: bake.TryTake(batch: out var first, field: bake.Program));
+        var first = TakeBatch(bake: bake);
         // Every slice lattice precedes the box's group, even when the whole slice fits in one batch. The group's first
         // lattice is a coarse search's grid, which the take hands to the pool to be bounded before it samples
         // (QueueBounds), so the first batch holds the slice's lattices alone.
@@ -164,7 +172,7 @@ public sealed class SdfFieldSliceLawTests {
         Assert.True(condition: lattice.Gradients);
         // An abandoned dispatch hands its lattice back, and the next frame takes it again.
         bake.Abandon(batch: first);
-        Assert.True(condition: bake.TryTake(batch: out var again, field: bake.Program));
+        var again = TakeBatch(bake: bake);
         Assert.Equal(expected: lattice.Points, actual: again.Lattices[0].Points);
         bake.Complete(batch: again, samples: Answer(batch: again, instances: Gauge, world: Far));
         // The answer lands as the next frame applies it under the bake's gate, and the answer that completes the slice
@@ -198,7 +206,7 @@ public sealed class SdfFieldSliceLawTests {
 
         _ = dresser.Dress(frame: Frame(half: new Vector3(value: 0.25f)));
         Assert.True(condition: bake.Probe(slice: slice));
-        Assert.True(condition: bake.TryTake(batch: out var stale, field: bake.Program));
+        var stale = TakeBatch(bake: bake);
         // The program changes while the lattice is in flight: its answer lands on nothing, and the slice samples anew.
         var next = Frame(half: new Vector3(value: 0.3f));
 
