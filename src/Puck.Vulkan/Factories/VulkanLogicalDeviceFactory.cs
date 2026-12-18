@@ -78,9 +78,10 @@ public sealed class VulkanLogicalDeviceFactory : IVulkanLogicalDeviceFactory {
     ];
     /// <summary>The display's refresh cycle as the presentation engine shows the swapchain's frames
     /// (<c>vkGetRefreshCycleDurationGOOGLE</c>, <see cref="Interop.VulkanSwapchain.RefreshCycleNanoseconds"/>): Gamescope's
-    /// WSI layer offers it on every surface it composes, a Steam Deck's included, where no window protocol tells a game
-    /// the panel's rate or Steam's frame limit. Enabled whenever a presenting device offers it; it adds nothing to a
-    /// present unless one chains its timing structure, which none does.</summary>
+    /// WSI layer offers it on every device, a Steam Deck's included, and answers the panel's cycle or Steam's frame limit
+    /// once its compositor has sent the window's, where no window protocol tells a game either. Enabled whenever a
+    /// presenting device offers it; it adds nothing to a present unless one chains its timing structure, which none
+    /// does.</summary>
     private const string DisplayTimingExtension = "VK_GOOGLE_display_timing";
 
     // The 0-based VkPhysicalDeviceFeatures flag index of shaderSampledImageArrayDynamicIndexing: an array of sampled

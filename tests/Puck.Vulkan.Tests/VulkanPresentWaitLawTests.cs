@@ -26,7 +26,7 @@ public sealed unsafe class VulkanPresentWaitLawTests {
         var presenter = new VulkanFramePresenter(new PresentationApi { SubmitResult = VkResult.ErrorOutOfDeviceMemory });
         var resources = new VulkanCommandResources(device, [41], 40, new CommandResourcesApi());
         using var frame = new VulkanFrameSynchronization(device, 50, 51, [52], new SignaledFences());
-        var swapchain = new VulkanSwapchain(60, device, default(DisplayOutput), 8, 8, 2, new SwapchainApi());
+        var swapchain = new VulkanSwapchain(60, device, default(DisplayOutput), 8, 8, 2, new SwapchainApi(), 0UL);
 
         Assert.Throws<VulkanException>(() => presenter.Present(resources, frame, logical, 0, static (_, _) => { }, swapchain));
         Assert.Contains("ErrorOutOfDeviceMemory", Assert.Throws<InvalidOperationException>(() => frame.WaitForInFlightFence()).Message);
@@ -44,7 +44,7 @@ public sealed unsafe class VulkanPresentWaitLawTests {
         var presenter = new VulkanFramePresenter(framePresentationApi: api);
         var resources = new VulkanCommandResources(device, [41], 40, new CommandResourcesApi());
         var frame = new VulkanFrameSynchronization(device, 50, 51, [52], sync);
-        var swapchain = new VulkanSwapchain(60, device, default(DisplayOutput), 8, 8, 2, new SwapchainApi());
+        var swapchain = new VulkanSwapchain(60, device, default(DisplayOutput), 8, 8, 2, new SwapchainApi(), 0UL);
 
         void Frame() {
             api.Queue();
@@ -94,7 +94,7 @@ public sealed unsafe class VulkanPresentWaitLawTests {
         var presenter = new VulkanFramePresenter(api);
         var resources = new VulkanCommandResources(device, [41], 40, new CommandResourcesApi());
         using var frame = new VulkanFrameSynchronization(device, 50, 51, [52], new SignaledFences());
-        var swapchain = new VulkanSwapchain(60, device, default(DisplayOutput), 8, 8, 2, new SwapchainApi());
+        var swapchain = new VulkanSwapchain(60, device, default(DisplayOutput), 8, 8, 2, new SwapchainApi(), 0UL);
         var recorded = new int[256];
         _ = api.Presented.EnsureCapacity(recorded.Length);
         var bytes = Puck.Abstractions.Counting.AllocationWindow.Least(() => {

@@ -5,8 +5,9 @@ using Puck.Platform.Linux.Interop;
 
 namespace Puck.Platform.Linux;
 
-// On an X11 desktop, follow the active output covering most of the client. In Gaming Mode the
-// Xwayland mode can stay fixed when Steam changes the rate. Leave it to the Vulkan presenter there.
+// On an X11 desktop, follow the active output covering most of the client. Under Gamescope a game's Xwayland mode can
+// stay at its launch rate, since Gamescope moves only Steam's server's mode when it runs more than one, and never
+// carries the frame limit. Leave it to the Vulkan presenter there.
 internal sealed partial class XcbNativeWindow : IDisplayTimingInfo {
     private byte m_randrEvent;
 

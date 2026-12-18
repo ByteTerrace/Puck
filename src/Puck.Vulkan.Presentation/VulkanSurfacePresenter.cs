@@ -11,8 +11,9 @@ namespace Puck.Vulkan.Presentation;
 /// window and swapchain owner plus the per-frame GPU gate) and its <see cref="SurfaceCompositor"/> (the
 /// fullscreen display encode), so the host loop drives Vulkan presentation through the backend-neutral seam
 /// without referencing either concrete type. It reports the display's cadence as the presentation engine shows its
-/// frames (<see cref="IDisplayTimingInfo"/>, <see cref="VulkanRenderer.RefreshCycle"/>), which under Gamescope is the only
-/// source of a Steam Deck panel's rate a game can read; a window that knows its display's timing itself is read first.
+/// frames (<see cref="IDisplayTimingInfo"/>, <see cref="VulkanRenderer.RefreshCycle"/>) once the engine has reported one
+/// of its own, which under Gamescope is the one live source of a Steam Deck panel's rate and frame limit a game can
+/// read; a window that knows its display's timing itself is read first.
 /// </summary>
 public sealed class VulkanSurfacePresenter : ISurfacePresenter, IPresentSurfaceReadback, IPresentTimingFeedback, ISwapChainPacing, IDeviceLostRecoverable, IDisplayTimingInfo {
     // How many presents pass between two readings of the refresh cycle: about a second at the rates a cycle changes
