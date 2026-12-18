@@ -117,6 +117,19 @@ public static partial class VectorFiles {
 }
 
 public static class ReleaseLaws {
+    [Law("release/signed-algorithm")]
+    public static void SignedAlgorithm() {
+        var m = Releases.First;
+        var line = m.SigningInput.Split('\n').SingleOrDefault(l => l.StartsWith("algorithm ", StringComparison.Ordinal));
+        Assert.True(line is not null, "the manifest does not name its signature algorithm in the signed bytes");
+        var unsigned = m.Text.Replace(line! + "\n", "", StringComparison.Ordinal);
+        Assert.Refuses("REL01", () => Manifest.Parse(unsigned), "no implicit signature algorithm");
+        Assert.Refuses("REL10", () => Manifest.Parse(m.Text.Replace(line!, "algorithm Bad")), "noncanonical name");
+        var changed = Manifest.Parse(m.Text.Replace(line!, "algorithm test-scheme"));
+        Assert.Equal(m.SigningInput.Replace(line!, "algorithm test-scheme"), changed.SigningInput, "signed algorithm round-trip");
+        Assert.True(changed.Name != m.Name, "changing the algorithm changes the manifest name");
+    }
+
     [Law("release/accept")]
     public static void Accept() {
         var (m1, m2) = (Releases.First, Releases.Second);
