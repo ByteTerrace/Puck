@@ -84,8 +84,8 @@ public static class Builder {
     /// A module's build key. A module that migrates also imports its predecessor's state layout, named <c>old</c>: its
     /// image depends on it, so its key does (spec/plan.md §1).
     /// </summary>
-    public static Digest Key(Source source, IEnumerable<(string Name, Digest Interface)> imports, LayoutDescriptor? previous) =>
-        BuildKey.Of(BuildKey.Source([(source.Path, Encoding.UTF8.GetBytes(source.Text))]), CompilerId, BuildKey.Target, "",
+    public static Digest Key(Syntax module, string name, IEnumerable<(string Name, Digest Interface)> imports, LayoutDescriptor? previous) =>
+        BuildKey.Of(BuildKey.Source([($"{module.Tree.Source.Path}/{name}", Encoding.UTF8.GetBytes(module.Text))]), CompilerId, BuildKey.Target, "",
             previous is null ? imports : imports.Append(("old", previous.Hash)));
 
     public static ModuleProduct Build(ModuleSymbol symbol, Digest key, IReadOnlyDictionary<string, ModuleInterface> imports, ShaderBackEnd? shaders, Stages stages) {
@@ -98,7 +98,7 @@ public static class Builder {
         var signatures = cpu.Functions.ToDictionary(f => f.Name, StringComparer.Ordinal);
         ulong Operations(string f) => Cost.Operations(cpu, f, e => ImportCost(e, x => x.Operations));
         var face = new ModuleInterface(symbol.Name, symbol.Inputs.Select(i => (i.Name, new LayoutDescriptor(LayoutRule.State, (StructType)i.Type.ToLayout()).Hash)).ToArray(),
-            exported.Select(e => new InterfaceExport(e, Linker.SignatureOf(signatures[e]), signatures[e].Effect, ModuleInterface.Class(Operations(e)), ModuleInterface.Class(code.Function(e).Stack))).ToArray());
+            exported.Select(e => new InterfaceExport(e, Linker.SignatureOf(signatures[e]), signatures[e].Params.Select(p => p.Type.ToString()).ToArray(), signatures[e].Results.Count == 0 ? "" : signatures[e].Results[0].ToString(), signatures[e].Effect, ModuleInterface.Class(Operations(e)), ModuleInterface.Class(code.Function(e).Stack))).ToArray());
         return stages.Run("image", () => {
             var bytes = new Dictionary<Digest, byte[]>();
             Digest Add(byte[] b) {

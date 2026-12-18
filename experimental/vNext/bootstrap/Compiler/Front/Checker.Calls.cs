@@ -124,12 +124,12 @@ public sealed partial class Checker {
                 var near = Nearest.To(name, import.Exports.Select(x => x.Name).Where(x => x != "tick"));
                 return Bad("N010", member.Span, $"module '{left.Text}' exports no function '{name}'" + (near is null ? "" : $"; did you mean '{near}'?"), near is null ? Replace(s.Span, "0") : Replace(member.Span, near));
             }
-            var types = export.Signature.Args.Select(TypeOf).ToList();
+            var types = export.Parameters.Select(p => Plains[p]).ToList();
             if (!Counted(s, $"{left.Text}.{name}", types.Count, types)) {
                 return UnknownValue;
             }
             var args = Arguments(s, types);
-            var symbol = new ExternalSymbol($"{left.Text}.{name}", Convention.Puck, left.Text, name, null, types.ToArray(), export.Signature.Result is { } r ? TypeOf(r) : Ty.None, false, export.Effect, default);
+            var symbol = new ExternalSymbol($"{left.Text}.{name}", Convention.Puck, left.Text, name, null, types.ToArray(), export.Result.Length > 0 ? Plains[export.Result] : Ty.None, false, export.Effect, default);
             Use(symbol);
             current.OutsideCalls.Add((symbol, s.Span));
             if (export.Effect == Effect.Node) {

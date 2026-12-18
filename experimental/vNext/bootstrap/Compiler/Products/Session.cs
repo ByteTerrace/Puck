@@ -114,19 +114,19 @@ public sealed class Session(ShaderBackEnd? shaders = null) {
         var ordered = Checker.ImportsOf(syntax).Where(i => imports.ContainsKey(i.Name)).Select(i => (i.Name, imports[i.Name].Hash)).ToList();
         var migrates = syntax.Child(SyntaxKind.Migrate) is not null;
         // A migrating module that has not changed since it was built stands as it is: what it migrated from is past.
-        var key = Builder.Key(source, ordered, null);
-        if (migrates && migrated.TryGetValue((name, key), out var kept) && built.TryGetValue(kept, out var same)) {
-            return same;
+        var key = Builder.Key(syntax, name, ordered, null);
+        if (migrates && migrated.TryGetValue(key, out var kept)) {
+            return Placed(built[kept]);
         }
         var (previous, two) = migrates ? Previous(name, worlds) : (null, false);
         if (two) {
-            var token = syntax.Child(SyntaxKind.Migrate)!.Value;
-            d.Add("F005", source, token.Span, $"the running worlds hold '{name}' in two layouts, and one migrate reads one; bring them to one version first", new Edit(token.Span, ""));
+            var node = syntax.Child(SyntaxKind.Migrate)!.Value;
+            d.Add("F005", source, node.Span, $"the running worlds hold '{name}' in two layouts, and one migrate reads one; bring them to one version first", new Edit(node.Span, ""));
             return null;
         }
-        var full = previous is null ? key : Builder.Key(source, ordered, previous);
-        if (built.TryGetValue(Named(name, full), out var known)) {
-            return known;
+        var full = previous is null ? key : Builder.Key(syntax, name, ordered, previous);
+        if (built.TryGetValue(full, out var known)) {
+            return Placed(known);
         }
         var symbol = stages.Run("check", () => Checker.Check(syntax, d, imports, previous));
         if (d.Any || broken) {
@@ -137,9 +137,9 @@ public sealed class Session(ShaderBackEnd? shaders = null) {
         }
         try {
             var product = Builder.Build(symbol, full, imports, shaders, stages);
-            built[Named(name, full)] = product;
+            built[full] = product;
             if (migrates) {
-                migrated[(name, key)] = Named(name, full);
+                migrated[key] = full;
             }
             rebuilt.Add(name);
             return product;
@@ -147,12 +147,14 @@ public sealed class Session(ShaderBackEnd? shaders = null) {
             d.Add(r.Code, source, syntax.Token(TokenKind.Name, 1)?.Span ?? syntax.Span, r.Text);
             return null;
         }
+
+        // The products stand, but the file around the module may have moved it: a refusal must point at today's lines.
+        ModuleProduct Placed(ModuleProduct p) => ReferenceEquals(p.Symbol!.Source, source) ? p
+            : built[p.BuildKey] = p with { Symbol = stages.Run("check", () => Checker.Check(syntax, new Diagnostics(), imports, p.Symbol.Previous)) };
     }
 
-    readonly Dictionary<(string Name, Digest Key), Digest> migrated = [];
-
-    /// <summary>A file may hold several modules, whose build keys then differ only by which one is built.</summary>
-    static Digest Named(string module, Digest key) => Hash.Tagged("puckc.module", new ByteWriter().Str(module).D(key).ToArray());
+    /// <summary>The build key a migrating module's source was last built under, which also names the layout it read.</summary>
+    readonly Dictionary<Digest, Digest> migrated = [];
 
     /// <summary>The state layout a module's instances have in the running plans, found by each instance's key and its earlier ones.</summary>
     (LayoutDescriptor? Layout, bool Two) Previous(string module, Dictionary<string, Syntax> worlds) {

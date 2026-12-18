@@ -46,6 +46,10 @@ public sealed partial class Checker {
         if (s.Child(SyntaxKind.Block) is not { } b) {
             return;
         }
+        if (module.Previous is { } previous && module.State is { } state && previous.Root == state.Root) {
+            Error("F004", s.Span, "this migrate never runs: the state that runs already has this layout; remove it", Replace(s.Span, ""));
+            return;
+        }
         Code(f, b, Where.Migrate);
         var missing = module.Fields.Where(x => !last.Assigned(x.Variable) && !last.Dead).ToList();
         if (missing.Count > 0) {

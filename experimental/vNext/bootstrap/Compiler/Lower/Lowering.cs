@@ -601,7 +601,7 @@ public sealed class Lowering {
             if (e is Literal || (!always && e.Range.Low <= Range.Of(v.Type.Element).Low && e.Range.High >= Range.Of(v.Type.Element).High)) {
                 return v;
             }
-            return Emit(x => new Prove(x, v, e.Range.Low, e.Range.High, e.Range.ExcludesZero && e.Range.Low < 0 && e.Range.High > 0), v.Name.Split('.')[0], v.Type);
+            return Emit(x => new Prove(x, v, e.Range.Low, e.Range.High, e.Range.ExcludesZero && e.Range.Low <= 0 && e.Range.High >= 0), v.Name.Split('.')[0], v.Type);
         }
 
         static ulong Bits(float f) => (uint)BitConverter.SingleToInt32Bits(f);
