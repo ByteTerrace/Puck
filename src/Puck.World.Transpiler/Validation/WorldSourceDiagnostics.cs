@@ -227,7 +227,7 @@ public static class WorldSourceDiagnostics {
                         sourceCompilation: sourceCompilation,
                         sourceMap: output.SourceMap,
                         sourcePath: sourcePath
-                    ) is { } composedWorld) {
+                    )?.Tree is { } composedWorld) {
                         Reach(composed: composedWorld, lowered: output.Json, map: output.SourceMap, path: sourcePath, tests: output.TestWorlds);
                         PuckLinter.LintReferences(catalogFingerprint: catalogFingerprint, composed: composedWorld, diagnostics: diagnostics, document: output.Json, machines: machines, sourceMap: output.SourceMap, sourcePath: sourcePath);
                     }
@@ -266,7 +266,7 @@ public static class WorldSourceDiagnostics {
             sourceCompilation: sourceCompilation,
             sourceMap: sourceMap,
             sourcePath: sourcePath
-        ) is { } composed) {
+        )?.Tree is { } composed) {
             cancellationToken.ThrowIfCancellationRequested();
             Reach(composed: composed, lowered: json, map: sourceMap, path: sourcePath, tests: compilation.TestWorlds);
             PuckLinter.LintReferences(
@@ -282,6 +282,7 @@ public static class WorldSourceDiagnostics {
 
         return Acknowledged(compilation: compilation, diagnostics: diagnostics);
     }
+
     // A finding the source itself, or a library it imports, acknowledges with an `allow` line is not reported; the
     // locator already dropped one a basis or an import document acknowledges.
     private static DiagnosticBag Acknowledged(WorldCompilation compilation, DiagnosticBag diagnostics) {

@@ -243,9 +243,10 @@ public static class WorldSemanticValidator {
     /// <param name="machines">The deployment's machine vocabulary, supplied without loading code from the document.</param>
     /// <param name="catalogFingerprint">The stable metadata fingerprint for composition under <paramref name="machines"/>.</param>
     /// <param name="sourceCompilation">The already compiled root and its input facts, when available.</param>
-    /// <returns>The composed document, validated when it is a root; <see langword="null"/> when the composition was
-    /// refused (reported as PUCK035). Whether the validation passed is in <paramref name="diagnostics"/>.</returns>
-    public static JsonObject? ValidateComposedWorld(JsonObject loweredJson, SourceMap? sourceMap, DiagnosticBag diagnostics, string sourcePath, IMachineValidationCatalog? machines = null, string catalogFingerprint = "", WorldCompiledSource? sourceCompilation = null) {
+    /// <returns>The composed document, validated when it is a root, with its bytes and its parsed definition for the
+    /// consumers that read them (a compiled world); <see langword="null"/> when the composition was refused (reported as
+    /// PUCK035). Whether the validation passed is in <paramref name="diagnostics"/>.</returns>
+    public static WorldComposedRoot? ValidateComposedWorld(JsonObject loweredJson, SourceMap? sourceMap, DiagnosticBag diagnostics, string sourcePath, IMachineValidationCatalog? machines = null, string catalogFingerprint = "", WorldCompiledSource? sourceCompilation = null) {
         // The composition keeps no origins: tracking where every value was written costs a large share of a compose
         // and is read only to place a finding no layer of the source authors. Such a finding is first read against the
         // documents the composition read (WorldFindingLocator's sole writer), and composes again with origins, once,
@@ -254,6 +255,7 @@ public static class WorldSemanticValidator {
             catalogFingerprint: catalogFingerprint,
             chain: out var chain,
             composed: out var composed,
+            composedJson: out var composedJson,
             diagnostics: diagnostics,
             loweredJson: loweredJson,
             machines: machines,
@@ -265,9 +267,13 @@ public static class WorldSemanticValidator {
             return null;
         }
 
+        WorldDefinition? authored = null;
+
         if (IsRootDocument(loweredJson: loweredJson)) {
             _ = ValidatePlaced(
+                authored: out authored,
                 catalogFingerprint: catalogFingerprint,
+                composedJson: composedJson,
                 diagnostics: diagnostics,
                 documents: ((chain is null) ? null : () => WorldCompileSession.Shared.ComposedReads(chain: chain)),
                 loweredJson: composed,
@@ -279,6 +285,7 @@ public static class WorldSemanticValidator {
                         catalogFingerprint: catalogFingerprint,
                         chain: out _,
                         composed: out var tracked,
+                        composedJson: out _,
                         diagnostics: new DiagnosticBag(),
                         loweredJson: loweredJson,
                         machines: machines,
@@ -294,7 +301,7 @@ public static class WorldSemanticValidator {
             );
         }
 
-        return composed;
+        return new WorldComposedRoot(Authored: authored, Json: composedJson, Tree: composed);
     }
     /// <summary>Composes <paramref name="loweredJson"/>'s <c>basis</c>/<c>imports</c> graph, rooted beside
     /// <paramref name="sourcePath"/>, through <see cref="WorldCompileSession"/>, and reports a refused composition
@@ -307,6 +314,8 @@ public static class WorldSemanticValidator {
     /// resolve relative to its directory.</param>
     /// <param name="composed">The composed document; <paramref name="loweredJson"/> itself when it names neither a
     /// basis nor imports.</param>
+    /// <param name="composedJson">The composed document's compact UTF-8 JSON as the composition's held image keeps it,
+    /// or <see langword="null"/> when nothing composed or no image keeps them; shared, and never to be written.</param>
     /// <param name="machines">The deployment's machine vocabulary, supplied without loading code from the document.</param>
     /// <param name="catalogFingerprint">The stable metadata fingerprint for composition under <paramref name="machines"/>.</param>
     /// <param name="sourceCompilation">The already compiled root and its input facts, when available.</param>
@@ -316,7 +325,7 @@ public static class WorldSemanticValidator {
     /// <param name="chain">Every document the composition read, or <see langword="null"/> when the root names no
     /// imports.</param>
     /// <returns><see langword="true"/> when the graph composed.</returns>
-    public static bool TryComposeWorld(JsonObject loweredJson, SourceMap? sourceMap, DiagnosticBag diagnostics, string sourcePath, out JsonObject composed, out IReadOnlyList<WorldComposedLink>? chain,
+    public static bool TryComposeWorld(JsonObject loweredJson, SourceMap? sourceMap, DiagnosticBag diagnostics, string sourcePath, out JsonObject composed, out byte[]? composedJson, out IReadOnlyList<WorldComposedLink>? chain,
         IMachineValidationCatalog? machines = null, string catalogFingerprint = "", WorldCompiledSource? sourceCompilation = null, WorldDocumentOrigins? origins = null) {
         ArgumentNullException.ThrowIfNull(loweredJson);
         ArgumentNullException.ThrowIfNull(diagnostics);
@@ -324,6 +333,7 @@ public static class WorldSemanticValidator {
 
         composed = loweredJson;
         chain = null;
+        composedJson = null;
 
         if (loweredJson["imports"] is null) {
             return true;
@@ -336,6 +346,7 @@ public static class WorldSemanticValidator {
             catalogFingerprint: catalogFingerprint,
             chain: out chain,
             composed: out var composedTree,
+            composedJson: out composedJson,
             origins: origins,
             reason: out var composeReason,
             rootBytes: rootBytes,
@@ -386,6 +397,7 @@ public static class WorldSemanticValidator {
 
         return SourceSpan.None;
     }
+
     /// <summary>Validates a lowered world definition JsonObject using Puck.World.Schema's engine validator. The
     /// document is validated exactly as given — a document naming a <c>basis</c> or <c>imports</c> must already be
     /// composed (see <see cref="ValidateComposedWorld"/>), or fields the basis chain would have filled in read as
@@ -404,21 +416,23 @@ public static class WorldSemanticValidator {
     /// <remarks>A finding against a row only a basis or an import authors is reported without a location; the
     /// compose-and-validate path (<see cref="ValidateComposedWorld"/>) places it on the line that authored it.</remarks>
     public static bool ValidateWorld(JsonObject loweredJson, SourceMap? sourceMap, DiagnosticBag diagnostics, IMachineValidationCatalog? machines = null, string catalogFingerprint = "", JsonObject? source = null, string? sourcePath = null) =>
-        ValidatePlaced(catalogFingerprint: catalogFingerprint, diagnostics: diagnostics, documents: null, loweredJson: loweredJson, machines: machines, provenance: null, source: source, sourceMap: sourceMap, sourcePath: sourcePath);
+        ValidatePlaced(authored: out _, catalogFingerprint: catalogFingerprint, composedJson: null, diagnostics: diagnostics, documents: null, loweredJson: loweredJson, machines: machines, provenance: null, source: source, sourceMap: sourceMap, sourcePath: sourcePath);
+
     // `provenance` composes the world again with its authored origins when a finding no layer of the source authors asks
     // to be placed on the basis or import line that wrote it, and dropped when that source acknowledges it with an
     // `allow` line; null reports such a finding without a location. `documents` reads the documents the composition read,
     // which answer such a finding's one writer first (WorldFindingLocator); null when there are none to read.
-    private static bool ValidatePlaced(JsonObject loweredJson, SourceMap? sourceMap, DiagnosticBag diagnostics, IMachineValidationCatalog? machines, string catalogFingerprint, JsonObject? source, string? sourcePath,
-        Func<WorldFindingProvenance?>? provenance, Func<WorldComposedReads?>? documents) {
+    // `composedJson` is the document's bytes when the composition kept them, read in place of writing the tree again;
+    // `authored` the definition parsed beside the document's directory, before its mounted placements are posed.
+    private static bool ValidatePlaced(JsonObject loweredJson, byte[]? composedJson, SourceMap? sourceMap, DiagnosticBag diagnostics, IMachineValidationCatalog? machines, string catalogFingerprint, JsonObject? source, string? sourcePath,
+        Func<WorldFindingProvenance?>? provenance, Func<WorldComposedReads?>? documents, out WorldDefinition? authored) {
         ArgumentNullException.ThrowIfNull(loweredJson);
         ArgumentNullException.ThrowIfNull(diagnostics);
 
-        var jsonString = loweredJson.ToJsonString();
-
+        authored = null;
         if (!WorldDefinitionFileSource.TryReadDocument(
             definition: out var definition,
-            json: jsonString,
+            utf8: (composedJson ?? Encoding.UTF8.GetBytes(s: loweredJson.ToJsonString())),
             reason: out var parseReason,
             refusal: out var refusal,
             sourceName: "document"
@@ -444,6 +458,7 @@ public static class WorldSemanticValidator {
         if (sourcePath is not null) {
             definition = definition with { DocumentDirectory = WorldDocumentPaths.DirectoryOf(documentPath: sourcePath) };
         }
+        authored = definition;
 
         // A mounted placement is posed by its mount before admission (WorldStateSettlement.SettleBeforeAdmission does it
         // on every boot), so the document is validated as it boots.
@@ -525,6 +540,7 @@ public static class WorldSemanticValidator {
             diagnostics.Report(diagnostic: finding);
         }
     }
+
     /// <summary>Returns a warning for each blend of an animated creation's pooled groups that joins shapes moving
     /// independently (<see cref="CreationMotion.MovingBlends"/>) and whose group creases
     /// (<see cref="CreationMotion.Creases"/>) or which a moving cutter takes part in as an operand
@@ -578,6 +594,7 @@ public static class WorldSemanticValidator {
             return rig.Contests.Select(selector: contest => ($"effectors[{contest.Later}].chain", CreationMotion.DescribeContest(contest: contest, rig: rig)));
         }
     );
+
     // A warning for each member `warn` names in each creation, its document path carried as structured data and its
     // message written in authored terms (creation id and sentence, with no internal JSON path prefix).
     private static IReadOnlyList<WorldValidationFinding> CreationWarnings(WorldDefinition definition, Func<CreationDocument, IEnumerable<(string Path, string Text)>> warn) {
@@ -591,14 +608,13 @@ public static class WorldSemanticValidator {
             foreach (var (path, text) in warn(arg: document)) {
                 warnings.Add(item: new WorldValidationFinding(
                     Message: $"creation '{creations[index].Id}' {text}",
-                    Path: $"{WorldDefinitionValidator.CreationDocumentPath(index)}.{path}"
+                    Path: $"{WorldDefinitionValidator.CreationDocumentPath(index: index)}.{path}"
                 ));
             }
         }
 
         return warnings;
     }
-
     // The engine words each refusal once (WorldDefinitionValidator.UndeclaredRowEnum and UndeclaredRecordFieldEnum);
     // the ones this document draws are that refusal for each authored row and each record field naming an enum the
     // composed section does not declare, and they are the refusals coded PUCK119.
@@ -636,3 +652,13 @@ public static class WorldSemanticValidator {
         return refusals;
     }
 }
+/// <summary>A root composed with its basis and imports (<see cref="WorldSemanticValidator.ValidateComposedWorld"/>): the
+/// tree the validation read, and the bytes and parsed definition a later consumer reads in place of composing it
+/// again.</summary>
+/// <param name="Tree">The composed tree; the lowered root itself when it names neither a basis nor imports.</param>
+/// <param name="Json">The composed document's compact UTF-8 JSON as the composition's held image keeps it, or
+/// <see langword="null"/> when nothing composed or no image keeps them; shared, and never to be written.</param>
+/// <param name="Authored">The definition the validation parsed from the composed document, beside the source's
+/// directory and before its mounted placements were posed; <see langword="null"/> when the root was not validated or
+/// did not parse.</param>
+public sealed record WorldComposedRoot(JsonObject Tree, byte[]? Json, WorldDefinition? Authored);

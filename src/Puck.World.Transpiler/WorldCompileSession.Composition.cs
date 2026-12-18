@@ -23,7 +23,7 @@ public sealed partial class WorldCompileSession {
     /// <inheritdoc />
     public bool ResolvesFiles => true;
     /// <inheritdoc />
-    public IWorldCompositionStore? Compositions => (Directory is null ? null : this);
+    public IWorldCompositionStore? Compositions => ((Directory is null) ? null : this);
 
     /// <inheritdoc />
     public bool RecordInputs(string resolvedName, byte[] content) => StillReads(content: content, resolvedName: resolvedName);
@@ -152,7 +152,8 @@ public sealed partial class WorldCompileSession {
         passed = null;
 
         var index = WorldSourceIndex.Index(directory: directory);
-        if (!index.TrySelectDocument(name: leaf, carrier: out carrier, reason: out reason)) { return false; }
+
+        if (!index.TrySelectDocument(carrier: out carrier, name: leaf, reason: out reason)) { return false; }
 
         if (carrier is not { } found) {
             if (index.PassedSource(name: leaf) is { } file) {
@@ -274,12 +275,14 @@ public sealed partial class WorldCompileSession {
         WorldDocumentOrigins? origins = null,
         WorldCompiledSource? sourceCompilation = null,
         bool retainRoot = true
-    ) => TryComposeWithChain(catalog: catalog, catalogFingerprint: catalogFingerprint, chain: out _, composed: out composed, origins: origins, reason: out reason, retainRoot: retainRoot,
+    ) => TryComposeWithChain(catalog: catalog, catalogFingerprint: catalogFingerprint, chain: out _, composed: out composed, composedJson: out _, origins: origins, reason: out reason, retainRoot: retainRoot,
         rootBytes: rootBytes, rootResolvedPath: rootResolvedPath, sourceCompilation: sourceCompilation);
     /// <summary>Composes as <see cref="TryCompose"/> does, and hands back every document the composition read.</summary>
     /// <param name="rootResolvedPath">The root's resolved path.</param>
     /// <param name="rootBytes">The root document's bytes.</param>
     /// <param name="composed">The composed tree.</param>
+    /// <param name="composedJson">The composed tree's compact UTF-8 JSON as its held image keeps it, or
+    /// <see langword="null"/> (<see cref="WorldDefinitionFileSource.TryComposeChainWithImports"/>).</param>
     /// <param name="chain">Every document the composition read, the root first, or <see langword="null"/> when nothing
     /// composed.</param>
     /// <param name="reason">The refusal, or empty on success.</param>
@@ -293,6 +296,7 @@ public sealed partial class WorldCompileSession {
         string rootResolvedPath,
         byte[] rootBytes,
         out JsonObject? composed,
+        out byte[]? composedJson,
         out IReadOnlyList<WorldComposedLink>? chain,
         out string reason,
         string catalogFingerprint = "",
@@ -310,6 +314,7 @@ public sealed partial class WorldCompileSession {
             retainRoot: retainRoot,
             chain: out chain,
             composed: out composed,
+            composedJson: out composedJson,
             reason: out reason,
             rootBytes: rootBytes,
             rootResolvedName: Puck.Abstractions.PuckPaths.Slashed(path: rootResolvedPath),
@@ -479,10 +484,10 @@ public sealed partial class WorldCompileSession {
                     (ParseObject(bytes: content!) is not { } found)) {
                     continue;
                 }
-                var composed = ((found["imports"] is not null) &&
+                var composed = (((found["imports"] is not null) &&
                     TryCompose(composed: out var layered, reason: out _, rootBytes: content!, rootResolvedPath: resolved) && (layered is not null))
                     ? layered
-                    : found;
+                    : found);
 
                 pending.Enqueue(item: (composed, resolved));
 

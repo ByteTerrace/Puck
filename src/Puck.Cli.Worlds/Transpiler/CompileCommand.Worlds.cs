@@ -29,6 +29,7 @@ public static partial class CompileCommand {
             ? [.. CliText.PathList(text: File.ReadAllText(path: list)).Select(selector: entry => Path.GetFullPath(path: Path.Combine(path1: root, path2: entry)))]
             : []);
     }
+
     // The rule price sheet of a composed, validated world, as `world.budget.rules` reads it from a running one: the tick's
     // total against the ceiling, the share of each module instance (a line's name before its generated joiner) and of
     // the world's own lines, then the costliest `lines` lines.
@@ -142,7 +143,7 @@ public static partial class CompileCommand {
             return new WorldSourceCheck(Diagnostics: [], Documents: [], EvaluationWork: 0, Refusal: "a cartridge source is compiled by `puck compile`, which writes its document; this check reads world sources.", Source: source, Success: false);
         }
 
-        var (compilation, diagnostics, outputs, _) = CompileWorld(budgetLines: 0, imports: ImportHandling.Validate, ruleCalibration: null, source: source, sourcePath: sourcePath, updateAssets: false, validate: validate);
+        var (compilation, diagnostics, outputs, _, _) = CompileWorld(budgetLines: 0, imports: ImportHandling.Validate, ruleCalibration: null, source: source, sourcePath: sourcePath, updateAssets: false, validate: validate);
 
         return new WorldSourceCheck(
             Diagnostics: [.. diagnostics],
@@ -155,15 +156,17 @@ public static partial class CompileCommand {
     }
 
     private static int ExecuteWorldCompilation(string source, string sourcePath, string? outputPath, ImportHandling imports, bool strict, bool updateAssets, IDictionary<string, string>? written = null, int budgetLines = 0, Puck.State.Rules.RuleCostCalibration? ruleCalibration = null) {
-        var (compilation, diagnostics, outputs, sourceCompilation) = CompileWorld(budgetLines: budgetLines, imports: imports, ruleCalibration: ruleCalibration, source: source, sourcePath: sourcePath, updateAssets: updateAssets, validate: true);
+        var (compilation, diagnostics, outputs, sourceCompilation, composed) = CompileWorld(budgetLines: budgetLines, imports: imports, ruleCalibration: ruleCalibration, source: source, sourcePath: sourcePath, updateAssets: updateAssets, validate: true);
 
         PrintDiagnostics(diagnostics: diagnostics, filePath: sourcePath, sourceText: source);
         if (diagnostics.HasErrors || (strict && diagnostics.HasWarnings) || !compilation.Success) { return 1; }
-        return WriteWorldOutputs(compilation: compilation, diagnostics: diagnostics, outputPath: outputPath, outputs: outputs, source: source, sourceCompilation: sourceCompilation, sourcePath: sourcePath, written: written);
+        return WriteWorldOutputs(compilation: compilation, compositions: composed, diagnostics: diagnostics, outputPath: outputPath, outputs: outputs, source: source, sourceCompilation: sourceCompilation, sourcePath: sourcePath, written: written);
     }
     // The compile and the validation a world source's every check shares, with acknowledged warnings removed; nothing is
     // printed or written.
-    private static (WorldCompilation Compilation, DiagnosticBag Diagnostics, WorldOutput[] Outputs, WorldCompiledSource? SourceCompilation) CompileWorld(string source, string sourcePath, ImportHandling imports, bool validate, bool updateAssets, int budgetLines, Puck.State.Rules.RuleCostCalibration? ruleCalibration) {
+    // Each output's composition, as its validation composed it (null where none was validated), so writing the output's
+    // compiled world reads it rather than composing the document again.
+    private static (WorldCompilation Compilation, DiagnosticBag Diagnostics, WorldOutput[] Outputs, WorldCompiledSource? SourceCompilation, WorldComposedRoot?[] Composed) CompileWorld(string source, string sourcePath, ImportHandling imports, bool validate, bool updateAssets, int budgetLines, Puck.State.Rules.RuleCostCalibration? ruleCalibration) {
         _ = DocumentMetadata.Value;
 
         // A compile whose every input is unchanged since the last is served whole; refreshing an asset lock reads the
@@ -180,14 +183,17 @@ public static partial class CompileCommand {
         // declares, or the one document an ordinary source lowers to, under its stem. A module library emits none.
         var outputs = compilation.DocumentNames(sourcePath: sourcePath).Select(selector: name => (compilation.Worlds.FirstOrDefault(predicate: world => string.Equals(a: world.Name, b: name, comparisonType: StringComparison.Ordinal))
             ?? new WorldOutput(name, compilation.Json!, compilation.SourceMap, compilation.TestWorlds))).ToArray();
+        var composed = new WorldComposedRoot?[outputs.Length];
 
         if ((validate || updateAssets) && !diagnostics.HasErrors) {
             var machines = CliWorldVocabulary.EnsureInstalled();
             var fingerprint = CliWorldVocabulary.Fingerprint(catalog: machines);
 
-            foreach (var output in outputs) {
+            for (var index = 0; (index < outputs.Length); index++) {
+                var output = outputs[index];
+
                 if (WorldSemanticValidator.IsRootDocument(loweredJson: output.Json)) {
-                    var validated = WorldSemanticValidator.ValidateComposedWorld(output.Json, output.SourceMap, diagnostics, sourcePath, machines, fingerprint, sourceCompilation: sourceCompilation);
+                    var validated = (composed[index] = WorldSemanticValidator.ValidateComposedWorld(output.Json, output.SourceMap, diagnostics, sourcePath, machines, fingerprint, sourceCompilation: sourceCompilation))?.Tree;
 
                     // A test world's expectations compile at its install; compiling them here refuses offline what
                     // that install would.
@@ -208,10 +214,10 @@ public static partial class CompileCommand {
             }
         }
         compilation.Acknowledgements.Acknowledge(diagnostics: diagnostics);
-        return (compilation, diagnostics, outputs, sourceCompilation);
+        return (compilation, diagnostics, outputs, sourceCompilation, composed);
     }
     // Writes what a checked world source emits, as `puck compile` does once its check passes.
-    private static int WriteWorldOutputs(WorldCompilation compilation, DiagnosticBag diagnostics, WorldOutput[] outputs, string source, WorldCompiledSource? sourceCompilation, string sourcePath, string? outputPath, IDictionary<string, string>? written) {
+    private static int WriteWorldOutputs(WorldCompilation compilation, WorldComposedRoot?[] compositions, DiagnosticBag diagnostics, WorldOutput[] outputs, string source, WorldCompiledSource? sourceCompilation, string sourcePath, string? outputPath, IDictionary<string, string>? written) {
         // A module library declares no world and lowers to an empty document, so it has no document to write; the
         // sources that import it carry what it defines. This is the design, not a notable outcome, so a tree build
         // compiling every module fragment beside its worlds prints nothing for it.
@@ -311,6 +317,7 @@ public static partial class CompileCommand {
                         path1: Path.GetDirectoryName(path: sourcePath)!,
                         path2: WorldDocumentName.DocumentFile(name: outputs[index].Name)
                     ),
+                    composition: compositions[index],
                     document: composedDocuments[index],
                     sourceCompilation: sourceCompilation,
                     written: written

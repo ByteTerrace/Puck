@@ -228,21 +228,33 @@ public sealed partial class DocumentKeptEvaluations {
 
     // Only the receiver's binding read receives this token. Selector expressions have their own reads.
     internal sealed class Selection {
-        private List<(DocumentValue From, MemberStep Step, DocumentValue? To)>? m_walk;
+        // The first step a read takes is held inline, as most reads take one; later steps spill to a list.
+        private (DocumentValue From, MemberStep Step, DocumentValue? To) m_first;
+        private List<(DocumentValue From, MemberStep Step, DocumentValue? To)>? m_more;
+        private bool m_walked;
 
         public DocumentValue? Result { get; set; }
 
         // A member or element the read took, by the name or position it took it at: a value shared at two places is
         // read at the one the read named.
-        public void Walked(DocumentValue from, string? name, int index, DocumentValue? to) =>
-            (m_walk ??= []).Add(item: (from, new MemberStep(Index: index, Name: name), to));
+        public void Walked(DocumentValue from, string? name, int index, DocumentValue? to) {
+            var step = (from, new MemberStep(Index: index, Name: name), to);
+
+            if (!m_walked) {
+                (m_first, m_walked) = (step, true);
+            } else {
+                (m_more ??= []).Add(item: step);
+            }
+        }
         // The steps the read took from `root` to its result, or null when it reached the result some other way.
         public MemberStep[]? From(DocumentValue root) {
-            if ((m_walk is null) || (Result is null) || ReferenceEquals(objA: root, objB: Result)) { return null; }
+            if (!m_walked || (Result is null) || ReferenceEquals(objA: root, objB: Result)) { return null; }
             var steps = new List<MemberStep>();
             var current = root;
 
-            foreach (var (from, step, to) in m_walk) {
+            for (var at = -1; (at < (m_more?.Count ?? 0)); at++) {
+                var (from, step, to) = ((at < 0) ? m_first : m_more![at]);
+
                 if (!ReferenceEquals(objA: from, objB: current)) { continue; }
                 steps.Add(item: step);
                 current = to;

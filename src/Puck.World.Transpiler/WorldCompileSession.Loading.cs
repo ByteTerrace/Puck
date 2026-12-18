@@ -92,6 +92,7 @@ public sealed partial class WorldCompileSession {
         return TryComposeAndParse(authored: out authored, catalog: catalog, catalogFingerprint: catalogFingerprint, composed: out _,
             document: document, path: path, reason: out reason, sourceCompilation: sourceCompilation);
     }
+
     // Composes the document and parses the composition beside the document's directory, keeping the composed bytes a
     // compiled world's header pins.
     private bool TryComposeAndParse(string path, byte[] document, [System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: true)] out WorldDefinition? authored,
@@ -115,6 +116,7 @@ public sealed partial class WorldCompileSession {
             utf8: composed
         ));
     }
+
     /// <summary>Composes and parses <paramref name="document"/> (<see cref="TryReadAuthored"/>) and derives its
     /// compiled world fresh for the boot instance (<see cref="CompiledWorld.TryCompile"/>): the file <c>puck compile</c>
     /// and the build write beside a document, carrying the standard chunks.</summary>
@@ -156,7 +158,34 @@ public sealed partial class WorldCompileSession {
             sourceName: path
         ));
     }
+    /// <summary>Derives the compiled world of a document already composed and parsed
+    /// (<see cref="Validation.WorldSemanticValidator.ValidateComposedWorld"/>), as <see cref="TryCompileWorld"/> derives
+    /// it from the document it composes: the header pins <paramref name="composed"/>, the bytes a boot composing the same
+    /// document keys the compiled world by.</summary>
+    /// <param name="path">The full path the document is read as.</param>
+    /// <param name="composed">The composed document's compact UTF-8 JSON.</param>
+    /// <param name="authored">The definition parsed from <paramref name="composed"/> beside <paramref name="path"/>'s
+    /// directory.</param>
+    /// <param name="compiledWorld">The compiled world, or <see langword="null"/> on refusal.</param>
+    /// <param name="reason">Why the document has no compiled world, or empty on success.</param>
+    /// <param name="catalogFingerprint">The stable metadata fingerprint for the selected host catalog.</param>
+    /// <returns><see langword="true"/> when every chunk derived.</returns>
+    public static bool TryCompileComposed(string path, byte[] composed, WorldDefinition authored, [System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: true)] out byte[]? compiledWorld, out string reason,
+        string catalogFingerprint = "") {
+        ArgumentNullException.ThrowIfNull(argument: composed);
+        ArgumentNullException.ThrowIfNull(argument: authored);
 
+        return CompiledWorld.TryCompile(
+            authored: authored,
+            bytes: out compiledWorld,
+            catalogFingerprint: catalogFingerprint,
+            chunks: CompiledWorldChunks.Standard,
+            instanceIdentity: WorldDefinitionLoader.BootInstanceName,
+            reason: out reason,
+            sourceHash: AssetContentHash.Compute(content: composed),
+            sourceName: path
+        );
+    }
     /// <summary>Composes <paramref name="document"/>' basis-and-imports graph through this session as
     /// <see cref="TryCompose"/> does, taking the composed document as its bytes: a held composition's image, which is
     /// shared and never to be written, or the composed tree written once; no tree is built for a held image. Hands back

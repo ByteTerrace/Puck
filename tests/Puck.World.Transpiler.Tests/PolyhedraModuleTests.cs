@@ -80,6 +80,7 @@ public sealed class PolyhedraModuleTests {
         var composedOk = WorldSemanticValidator.TryComposeWorld(
             chain: out _,
             composed: out var composedTree,
+            composedJson: out _,
             diagnostics: compilation.Diagnostics,
             loweredJson: json,
             sourceMap: compilation.SourceMap,
@@ -90,8 +91,10 @@ public sealed class PolyhedraModuleTests {
         Assert.False(condition: compilation.Diagnostics.HasErrors, userMessage: compilation.Diagnostics.FormatReport(Source));
         Assert.NotNull(@object: composedTree);
     }
+
     // A compiled number, whichever numeric kind the document holds it as.
     private static float Number(JsonNode? node) => float.Parse(provider: System.Globalization.CultureInfo.InvariantCulture, s: node!.ToJsonString());
+
     // Each standard die lies on a face: its own field, built from the compiled shape (solid, radius, rounding, position
     // and rotation), reads zero across the ground under its centre, a flat face's contact, and positive just below it,
     // so it neither hovers nor sinks nor balances on an edge or a vertex.
@@ -118,12 +121,12 @@ public sealed class PolyhedraModuleTests {
 
         var shape = Assert.IsType<JsonObject>(@object: compilation.RequireJson()["prototypes"]![0]!["document"]!["shapes"]![0]);
         var solid = Enum.Parse<SdfPolyhedron>(value: shape["polyhedron"]!.ToString());
-        var radius = Number(shape["scale"]![0]);
-        var rounding = ((shape["rounding"] is { } rounded) ? Number(rounded) : 0f);
-        var position = new Vector3(x: Number(shape["position"]![0]), y: Number(shape["position"]![1]), z: Number(shape["position"]![2]));
-        var rotation = (shape["rotation"] is JsonArray turn)
-            ? new Quaternion(x: Number(turn[0]), y: Number(turn[1]), z: Number(turn[2]), w: Number(turn[3]))
-            : Quaternion.Identity;
+        var radius = Number(node: shape["scale"]![0]);
+        var rounding = ((shape["rounding"] is { } rounded) ? Number(node: rounded) : 0f);
+        var position = new Vector3(x: Number(node: shape["position"]![0]), y: Number(node: shape["position"]![1]), z: Number(node: shape["position"]![2]));
+        var rotation = ((shape["rotation"] is JsonArray turn)
+            ? new Quaternion(x: Number(node: turn[0]), y: Number(node: turn[1]), z: Number(node: turn[2]), w: Number(node: turn[3]))
+            : Quaternion.Identity);
         var builder = new SdfProgramBuilder();
         var material = builder.AddMaterial(material: new SdfMaterial(Albedo: Vector3.One));
 
@@ -133,10 +136,10 @@ public sealed class PolyhedraModuleTests {
         var unturn = Quaternion.Inverse(value: Quaternion.Normalize(value: rotation));
 
         float Distance(Vector3 world) {
-            var local = Vector3.Transform(value: (world - position), rotation: unturn);
+            var local = Vector3.Transform(rotation: unturn, value: (world - position));
 
             Assert.True(condition: field.TryDistance(distance: out var distance, material: out _, position: FixedPosition.FromLocal(local: new FixedVector3(X: FixedQ4816.FromDouble(value: local.X), Y: FixedQ4816.FromDouble(value: local.Y), Z: FixedQ4816.FromDouble(value: local.Z)))));
-            return (float)(double)distance;
+            return ((float)((double)distance));
         }
 
         // A tenth of a millimetre: the stored turn's six places and the fixed-point field, far under a die's size.

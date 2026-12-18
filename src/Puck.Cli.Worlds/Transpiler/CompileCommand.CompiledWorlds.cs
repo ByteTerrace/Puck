@@ -19,6 +19,7 @@ public static partial class CompileCommand {
 
         return (catalog, CliWorldVocabulary.Fingerprint(catalog: catalog));
     });
+
     // `puck compile <name>.world.json`: a document has nothing to lower, so compiling it writes only its compiled
     // world. `besidePath` is where the document stands for the compiled world's name: the document itself, or its
     // mirrored place under a tree run's output.
@@ -39,6 +40,7 @@ public static partial class CompileCommand {
             written: written
         );
     }
+
     // Writes the compiled world of `document`, composed as the file `composeAt` (where its basis and imports resolve),
     // beside `besidePath`. A module fragment, which declares no world, has no compiled world; that is reported and is
     // not a failure. A document that declares a world and does not draw is refused.
@@ -62,25 +64,32 @@ public static partial class CompileCommand {
     // so it alone is allowed to have no compiled world.
     private static bool DeclaresWorld(byte[] document) {
         try {
-            return (JsonNode.Parse(utf8Json: document) is JsonObject root) &&
-                (WorldSemanticValidator.IsRootDocument(loweredJson: root) || (root["documentId"] is not null));
+            return ((JsonNode.Parse(utf8Json: document) is JsonObject root) &&
+                (WorldSemanticValidator.IsRootDocument(loweredJson: root) || (root["documentId"] is not null)));
         } catch (JsonException) {
             return false;
         }
     }
-    private static int WriteCompiledWorld(string composeAt, byte[] document, string besidePath, IDictionary<string, string>? written, WorldCompiledSource? sourceCompilation = null) {
+    // A composition the validation already made (`composition`, when it kept its bytes and parsed its definition) is
+    // read rather than made again.
+    private static int WriteCompiledWorld(string composeAt, byte[] document, string besidePath, IDictionary<string, string>? written, WorldCompiledSource? sourceCompilation = null, WorldComposedRoot? composition = null) {
         var (catalog, fingerprint) = CompiledWorldMachines.Value;
         var destination = CompiledWorld.Beside(documentPath: besidePath);
+        byte[]? bytes;
+        string reason;
+        var compiled = ((composition is { Json: { } composedJson, Authored: { } authored })
+            ? WorldCompileSession.TryCompileComposed(authored: authored, catalogFingerprint: fingerprint, compiledWorld: out bytes, composed: composedJson, path: composeAt, reason: out reason)
+            : WorldCompileSession.Shared.TryCompileWorld(
+                catalog: catalog,
+                catalogFingerprint: fingerprint,
+                compiledWorld: out bytes,
+                document: document,
+                path: composeAt,
+                reason: out reason,
+                sourceCompilation: sourceCompilation
+            ));
 
-        if (!WorldCompileSession.Shared.TryCompileWorld(
-            catalog: catalog,
-            catalogFingerprint: fingerprint,
-            compiledWorld: out var bytes,
-            document: document,
-            sourceCompilation: sourceCompilation,
-            path: composeAt,
-            reason: out var reason
-        )) {
+        if (!compiled || (bytes is null)) {
             // A document that declares a world is refused, as `puck world` would refuse to boot it. Only a fragment,
             // which declares none, is allowed to have no compiled world, and the loader's refusal is no finding about it:
             // a fragment reads as missing every member its importer supplies, so its line names what it is, not that.

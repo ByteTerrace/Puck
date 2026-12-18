@@ -60,6 +60,7 @@ public static partial class WorldDefinitionFileSource {
             return true;
         }
     }
+
     /// <summary>Composes <paramref name="rootBytes"/>' whole imports graph over <paramref name="source"/>, resolving
     /// the root's (and every imported document's) own <c>imports</c> list (see <see cref="WorldDocumentBasis"/>'s
     /// remarks). The caller has already read the root document's own bytes.</summary>
@@ -70,6 +71,9 @@ public static partial class WorldDefinitionFileSource {
     /// reference composed; <see langword="null"/> when the root names none, or its bytes are not a parseable JSON
     /// object at all — in either case the caller's own strict parse of its own already-decoded bytes owns the refusal
     /// wording, and must never dereference this as non-null.</param>
+    /// <param name="composedJson">The composed tree's compact UTF-8 JSON as its held image keeps it, so a consumer that
+    /// reads the document as bytes (a typed parse, a compiled world's pin) reads these rather than writing the tree
+    /// again; <see langword="null"/> when no image holds them. The array is shared and is never to be written.</param>
     /// <param name="chain">Every document the composition read, each once, the root first, or <see langword="null"/>
     /// when nothing composed (the root names no imports, or does not parse).</param>
     /// <param name="reason">The one-line refusal reason, or empty on success.</param>
@@ -79,12 +83,12 @@ public static partial class WorldDefinitionFileSource {
     /// <param name="origins">Optional authored scalar origins. A flat root returns its tracked tree when supplied;
     /// reused images must carry origins so every retained scalar identifies the document and value that authored it.</param>
     /// <param name="retainRoot">Whether to retain the root image after composition. Imported documents are retained either way.</param>
-    public static bool TryComposeChainWithImports(IWorldDocumentSource source, string rootResolvedName, byte[] rootBytes, out JsonObject? composed, out IReadOnlyList<WorldComposedLink>? chain, out string reason, string catalogFingerprint = "", IMachineValidationCatalog? catalog = null, WorldDocumentOrigins? origins = null, bool retainRoot = true) => TryComposeGraph(
+    public static bool TryComposeChainWithImports(IWorldDocumentSource source, string rootResolvedName, byte[] rootBytes, out JsonObject? composed, out byte[]? composedJson, out IReadOnlyList<WorldComposedLink>? chain, out string reason, string catalogFingerprint = "", IMachineValidationCatalog? catalog = null, WorldDocumentOrigins? origins = null, bool retainRoot = true) => TryComposeGraph(
         catalog: catalog,
         catalogFingerprint: catalogFingerprint,
         chain: out chain,
         composed: out composed,
-        composedJson: out _,
+        composedJson: out composedJson,
         origins: origins,
         parse: true,
         reason: out reason,
@@ -151,11 +155,12 @@ public static partial class WorldDefinitionFileSource {
 
         return composedOk;
     }
+
     // With `parse` false, a composition whose image holds its bytes answers them in `composedJson` and leaves `composed`
-    // null; otherwise `composed` is the tree and `composedJson` is null.
+    // null; otherwise `composed` is the tree, and `composedJson` the bytes its held image keeps, when one keeps them.
     private static bool TryComposeGraph(IWorldDocumentSource source, string rootResolvedName, byte[] rootBytes, bool parse, out JsonObject? composed, out byte[]? composedJson, out IReadOnlyList<WorldComposedLink>? chain, out string reason, string catalogFingerprint, IMachineValidationCatalog? catalog, WorldDocumentOrigins? origins, bool retainRoot) {
         ArgumentNullException.ThrowIfNull(argument: source);
-        using var pass = source.ScopeProductsToPass ? Puck.Assets.CompileInputs.Pass() : default;
+        using var pass = (source.ScopeProductsToPass ? Puck.Assets.CompileInputs.Pass() : default);
 
         composed = null;
         composedJson = null;
@@ -168,7 +173,7 @@ public static partial class WorldDefinitionFileSource {
             return true;
         }
 
-        if (!members.Any(predicate: static member => member.Name is WorldDocumentBasis.ImportsMemberName)) {
+        if (!members.Any(predicate: static member => (member.Name is WorldDocumentBasis.ImportsMemberName))) {
             if ((origins is not null) && (ParseJson(bytes: rootBytes) is JsonObject root)) {
                 origins.Capture(node: root, documentPath: rootResolvedName);
                 composed = root;
@@ -200,10 +205,10 @@ public static partial class WorldDefinitionFileSource {
         var tree = (parse || (image is null));
 
         composed = (tree ? result : null);
-        composedJson = (tree ? null : image!.ComposedJson);
+        composedJson = image?.ComposedJson;
         chain = touched.Links;
-        if (!tree && image!.Inputs is not null && image.Chain.Count > 1) {
-            WorldEditSource.RememberComposition(image, rootBytes, catalog, catalogFingerprint, source);
+        if (!tree && (image!.Inputs is not null) && (image.Chain.Count > 1)) {
+            WorldEditSource.RememberComposition(catalog: catalog, fingerprint: catalogFingerprint, image: image, root: rootBytes, source: source);
         }
 
         return true;

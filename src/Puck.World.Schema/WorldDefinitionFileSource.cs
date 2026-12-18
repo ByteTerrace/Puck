@@ -248,7 +248,8 @@ public static partial class WorldDefinitionFileSource {
                 return false;
             }
 
-            var imports = new List<WorldImport>(importsArray.Count);
+            var imports = new List<WorldImport>(capacity: importsArray.Count);
+
             foreach (var entry in importsArray) {
                 if (!TryReadImportEntry(
                     entry: entry,
@@ -258,10 +259,10 @@ public static partial class WorldDefinitionFileSource {
                 )) {
                     return false;
                 }
-                imports.Add(import!);
+                imports.Add(item: import!);
             }
 
-            foreach (var import in imports.OrderByDescending(static import => import.Defaults)) {
+            foreach (var import in imports.OrderByDescending(keySelector: static import => import.Defaults)) {
                 if (!TryReadDocument(
                     content: out var importContent,
                     name: import.Document,
@@ -356,9 +357,8 @@ public static partial class WorldDefinitionFileSource {
         path: path,
         reason: out reason
     );
-
     /// <summary>The live save beside a source world. Imports always resolve to the authored source.</summary>
-    public static string SourceSavePath(string path) => path + ".save.world.json";
+    public static string SourceSavePath(string path) => (path + ".save.world.json");
 
     // The composition and content pin every file read shares: the admission door draws, settles and admits what it
     // returns, and the pin read keeps only the hash. It returns the parsed, undrawn document, which nothing may
@@ -392,9 +392,9 @@ public static partial class WorldDefinitionFileSource {
 
         var bytes = read!;
 
-        if (source is not null && documents is not null && source.TryReadComposition(
-                bytes, path, shown, documents, catalog, out definition, out contentHash)) {
-            if (string.Equals(contentHash, unchangedFrom, StringComparison.Ordinal)) { definition = null; }
+        if ((source is not null) && (documents is not null) && source.TryReadComposition(
+                catalog: catalog, edited: out definition, path: path, pin: out contentHash, root: bytes, shown: shown, source: documents)) {
+            if (string.Equals(a: contentHash, b: unchangedFrom, comparisonType: StringComparison.Ordinal)) { definition = null; }
             reason = string.Empty;
             return true;
         }
@@ -511,6 +511,7 @@ public static partial class WorldDefinitionFileSource {
         }
 
         string? alias = null;
+
         if (
             entryObject.TryGetPropertyValue(
             jsonNode: out var aliasNode,
@@ -540,14 +541,15 @@ public static partial class WorldDefinitionFileSource {
         }
 
         var defaults = false;
-        if (entryObject.TryGetPropertyValue(WorldImport.DefaultsMemberName, out var defaultsNode) &&
-            (!(defaultsNode is JsonValue defaultsValue) || !defaultsValue.TryGetValue(out defaults))) {
+
+        if (entryObject.TryGetPropertyValue(propertyName: WorldImport.DefaultsMemberName, jsonNode: out var defaultsNode) &&
+            (!(defaultsNode is JsonValue defaultsValue) || !defaultsValue.TryGetValue(value: out defaults))) {
             reason = $"'{WorldDocumentBasis.ImportsMemberName}' entry {documentText} in {WorldDocumentLabel.Of(path: referrerPath)}: '{WorldImport.DefaultsMemberName}' must be a boolean.";
 
             return false;
         }
 
-        import = new WorldImport(Document: documentText, As: alias, Defaults: defaults);
+        import = new WorldImport(As: alias, Defaults: defaults, Document: documentText);
         reason = string.Empty;
 
         return true;
@@ -611,7 +613,7 @@ public static partial class WorldDefinitionFileSource {
 
         if (!whole) {
             image = null;
-            _ = ImagesOf(source)?.Remove(key: CacheKey(
+            _ = ImagesOf(source: source)?.Remove(key: CacheKey(
                 fingerprint: catalogFingerprint,
                 path: resolvedPath,
                 source: source
@@ -631,6 +633,7 @@ public static partial class WorldDefinitionFileSource {
 
         return true;
     }
+
     private static readonly Lock LocalDocumentsInstall = new();
 
     private static IWorldDocumentSource? InstalledLocalDocuments;
@@ -770,10 +773,11 @@ public static partial class WorldDefinitionFileSource {
 
         return NormalizeRelativeDocumentName(path: combined);
     }
+
     internal static string HashLengthPrefixedParts(IEnumerable<byte[]> parts) {
         Span<byte> hash = stackalloc byte[Sha256Digest.SizeInBytes];
 
-        HashLengthPrefixedParts(parts, hash);
+        HashLengthPrefixedParts(hash: hash, parts: parts);
         return AssetContentHash.FromDigest(digest: hash).ToString();
     }
     // Each part contributes its 64-bit little-endian length followed by its bytes, in caller order.
@@ -793,6 +797,7 @@ public static partial class WorldDefinitionFileSource {
 
         _ = sha.GetHashAndReset(destination: hash);
     }
+
     /// <summary>Computes the canonical <c>sha256-64/{16 lowercase hex}</c> content-address pin of
     /// <paramref name="content"/>: the text form of <see cref="AssetContentHash"/>, which every "sha256-64/" pin in the
     /// tree computes and parses through.</summary>
@@ -860,14 +865,14 @@ public static partial class WorldDefinitionFileSource {
 
     // The image a composition of `resolvedPath` just held, read without proving its chain again: the caller composed
     // it a moment ago through the same local source.
-    internal static byte[]? PeekComposedImage(string resolvedPath, string catalogFingerprint) => (ImagesOf(LocalDocuments)?.TryGetValue(
+    internal static byte[]? PeekComposedImage(string resolvedPath, string catalogFingerprint) => ((ImagesOf(source: LocalDocuments)?.TryGetValue(
         key: CacheKey(
             fingerprint: catalogFingerprint,
             path: resolvedPath,
             source: LocalDocuments
         ),
         value: out var image
-    ) == true
+    ) == true)
         ? image.ComposedJson
         : null
     );
@@ -1137,6 +1142,20 @@ public static partial class WorldDefinitionFileSource {
             sourceName: sourceName
         );
     }
+    /// <summary>Loads a composed document from its UTF-8 bytes exactly as
+    /// <see cref="TryReadDocument(string, string, out WorldDefinition?, out string, out WorldPayloadRefusal?)"/> loads its
+    /// text, reading the bytes a composition keeps rather than a text written from its tree.</summary>
+    /// <param name="utf8">The composed JSON bytes.</param>
+    /// <param name="sourceName">The origin echoed in refusals.</param>
+    /// <param name="definition">The parsed document, or <see langword="null"/> on refusal.</param>
+    /// <param name="reason">The named parse or schema failure.</param>
+    /// <param name="refusal">The schema's refusal of the payload, or <see langword="null"/>.</param>
+    /// <returns>Whether parsing and schema checks succeeded. No adjacency or local-world validation runs here.</returns>
+    public static bool TryReadDocument(ReadOnlyMemory<byte> utf8, string sourceName, out WorldDefinition? definition, out string reason, out WorldPayloadRefusal? refusal) {
+        WorldBootWork.Count(kind: WorldBootWork.Parses);
+
+        return TryReadCompiledDocument(definition: out definition, reason: out reason, refusal: out refusal, sourceName: sourceName, utf8: utf8);
+    }
     /// <summary>Parses a compiled world's drawn definition exactly as <see cref="TryParseDocument(string, string, out WorldDefinition?, out string)"/> parses a composed
     /// document, without counting a <see cref="WorldBootWork.Parses"/>. The parse is the work of a compiled-world hit,
     /// which <see cref="WorldBootWork.CompiledHits"/> counts; whether a boot finds a compiled world depends on the
@@ -1181,13 +1200,14 @@ public static partial class WorldDefinitionFileSource {
     /// <param name="reason">The named parse or schema failure.</param>
     /// <returns>Whether parsing and schema checks succeeded. No adjacency or local-world validation runs here.</returns>
     public static bool TryParseDocument(ReadOnlyMemory<byte> utf8, string sourceName, out WorldDefinition? definition, out string reason) =>
-        TryParseSource(utf8, sourceName, null, out definition, out reason);
+        TryParseSource(definition: out definition, reason: out reason, source: null, sourceName: sourceName, utf8: utf8);
 
     internal static bool TryParseSource(ReadOnlyMemory<byte> utf8, string sourceName, WorldEditSource? source, out WorldDefinition? definition, out string reason) {
         WorldBootWork.Count(kind: WorldBootWork.Parses);
 
-        return TryReadCompiledDocument(definition: out definition, reason: out reason, refusal: out _, sourceName: sourceName, utf8: utf8, source: source);
+        return TryReadCompiledDocument(definition: out definition, reason: out reason, refusal: out _, source: source, sourceName: sourceName, utf8: utf8);
     }
+
     // The one parse of a composed or drawn document: the strict read from its bytes, the schema check, and the refusal
     // of an authored name carrying the file joiner (WorldAuthoredNames), which reads a tree only when the bytes could
     // spell one.
@@ -1206,7 +1226,8 @@ public static partial class WorldDefinitionFileSource {
 
         // This is the loader's first parse: a reference into a draw site that has not filled yet stays attached and
         // resolves on the post-draw pass (WorldDefinitionLoader), the one door that runs the draw resolver.
-        var reduced = EditBytes(text, source?.Previous, out var reuse);
+        var reduced = EditBytes(document: text, previous: source?.Previous, reuse: out var reuse);
+
         if (!WorldJsonPayload.TryRead(
             utf8: reduced,
             reuse: reuse,
@@ -1239,11 +1260,12 @@ public static partial class WorldDefinitionFileSource {
             return false;
         }
 
-        if (source is not null) { RememberSourceMembers(text.Span, parsed); }
+        if (source is not null) { RememberSourceMembers(text: text.Span, definition: parsed); }
         definition = parsed;
         reason = string.Empty;
         return true;
     }
+
     /// <summary>Reads a document's imports just far enough to resolve them — the save-side peek <c>world.save</c> uses
     /// to decide between a derivation-preserving delta write and a flat write. The file is the one source of truth for
     /// its own derivation; nothing caches this between load and save.</summary>
@@ -1386,7 +1408,7 @@ public static partial class WorldDefinitionFileSource {
             // local-only spelling, meaningless in the cloud's flat namespace), so each is rewritten to the bare name
             // of the document it resolves to. Every imported document lives in that same directory and names its own
             // imports as bare siblings, so only the root needs rewriting.
-            var rootObject = (JsonObject)ParseJson(bytes: bytes)!;
+            var rootObject = ((JsonObject)ParseJson(bytes: bytes)!);
             var unresolved = string.Empty;
 
             WorldImport.MapDocuments(root: rootObject, map: document => {

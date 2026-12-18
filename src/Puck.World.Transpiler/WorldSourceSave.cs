@@ -21,12 +21,12 @@ namespace Puck.World.Transpiler;
 public static class WorldSourceSave {
     // One source of the tree: its text and its own lowered document, which the save edits.
     private sealed class Source {
-        public required string Path { get; init; }
-        public required string Text { get; init; }
         public required bool ByteOrderMark { get; init; }
         public required JsonObject Document { get; init; }
         public bool Edited { get; set; }
+        public required string Path { get; init; }
         public string Rewritten { get; set; } = string.Empty;
+        public required string Text { get; init; }
     }
 
     /// <summary>Saves a snapshot into the source tree rooted at <paramref name="path"/>, or into a new source there.</summary>
@@ -51,7 +51,6 @@ public static class WorldSourceSave {
     /// <returns>Whether the sources were verified and written.</returns>
     public static bool TrySave(WorldDefinition definition, string path, out long bytesWritten, out IReadOnlyList<string> written, out string reason, string catalogFingerprint = "", IMachineValidationCatalog? catalog = null) =>
         TrySaveCore(definition, path, out bytesWritten, out written, out reason, catalogFingerprint, catalog, sourceRows: null);
-
     /// <summary>Writes the live cells of the named state tables into the loaded source as their seeds, and nothing else:
     /// each must be a plain data table authored in <paramref name="path"/> itself whose shape (kind, bounds, capacity,
     /// overflow) still matches the live row. The recomposed document is proved as <see cref="TrySave(WorldDefinition, string, out long, out IReadOnlyList{string}, out string, string, IMachineValidationCatalog?)"/>
@@ -81,28 +80,30 @@ public static class WorldSourceSave {
         // The saved source and the snapshot beside it share a directory, so one answer covers both.
         if (!WorldFolderTrust.Process.MayWrite(path: path, refusal: out reason)) { return false; }
 
-        var snapshot = WorldDefinitionSerialization.SerializeBeside(definition, path);
+        var snapshot = WorldDefinitionSerialization.SerializeBeside(definition: definition, path: path);
 
-        var privateDraws = definition.AuthoredState.Any(row => row.Draw?.PrivateStream == true);
+        var privateDraws = definition.AuthoredState.Any(predicate: row => (row.Draw?.PrivateStream == true));
         var target = JsonNode.Parse(snapshot)!.AsObject();
-        var save = WorldDefinitionFileSource.SourceSavePath(path);
-        var basisName = Path.GetFileName(save)[..^".world.json".Length];
+        var save = WorldDefinitionFileSource.SourceSavePath(path: path);
+        var basisName = Path.GetFileName(path: save)[..^".world.json".Length];
+
         if (sourceRows is not null) {
-            reason = (sourceRows.Count == 0) ? "name at least one table"
-                : !File.Exists(path: path) ? $"{path} does not exist; seeds are written into the loaded source"
-                : privateDraws ? "a source with private draws saves its whole snapshot; seeds are not written into it"
-                : string.Empty;
+            reason = ((sourceRows.Count == 0) ? "name at least one table"
+                : (!File.Exists(path: path) ? $"{path} does not exist; seeds are written into the loaded source"
+                : (privateDraws ? "a source with private draws saves its whole snapshot; seeds are not written into it"
+                : string.Empty)));
             if (reason.Length != 0) { return false; }
         }
         if (!File.Exists(path: path)) {
             if (privateDraws) {
                 // A new entry imports the complete snapshot without asking the decompiler to invent generated names.
                 var snapshotName = JsonValue.Create(basisName)!.ToJsonString();
-                var entry = Encoding.UTF8.GetBytes($"schema: \"{WorldDefinition.SchemaVersion}\"\n\nimport {snapshotName} defaults\n");
+                var entry = Encoding.UTF8.GetBytes(s: $"schema: \"{WorldDefinition.SchemaVersion}\"\n\nimport {snapshotName} defaults\n");
+
                 Puck.Confinement.AtomicFile.WriteAllBytesDurably(save, snapshot);
                 Puck.Confinement.AtomicFile.WriteAllBytesDurably(path, entry);
-                bytesWritten = snapshot.Length + entry.Length;
-                written = [PuckPaths.Normalize(path), PuckPaths.Normalize(save)];
+                bytesWritten = (snapshot.Length + entry.Length);
+                written = [PuckPaths.Normalize(path: path), PuckPaths.Normalize(path: save)];
                 reason = string.Empty;
                 return true;
             }
@@ -115,13 +116,13 @@ public static class WorldSourceSave {
             return false;
         }
         // A saved entry may itself be backed by its live snapshot. The entry has no authored rows to rewrite.
-        if (privateDraws && root!.Document.Count == 2 &&
-            root.Document[WorldDocumentBasis.ImportsMemberName] is JsonArray { Count: 1 } savedImports &&
-            savedImports[0]?[WorldImport.DocumentMemberName] is JsonValue snapshotValue &&
-            snapshotValue.TryGetValue<string>(out var savedSnapshot) && StringComparer.Ordinal.Equals(savedSnapshot, basisName)) {
+        if (privateDraws && (root!.Document.Count == 2) &&
+            (root.Document[WorldDocumentBasis.ImportsMemberName] is JsonArray { Count: 1 } savedImports) &&
+            (savedImports[0]?[WorldImport.DocumentMemberName] is JsonValue snapshotValue) &&
+            snapshotValue.TryGetValue<string>(value: out var savedSnapshot) && StringComparer.Ordinal.Equals(x: savedSnapshot, y: basisName)) {
             Puck.Confinement.AtomicFile.WriteAllBytesDurably(save, snapshot);
             bytesWritten = snapshot.Length;
-            written = [PuckPaths.Normalize(save)];
+            written = [PuckPaths.Normalize(path: save)];
             return true;
         }
         sources[root!.Path] = root;
@@ -137,14 +138,16 @@ public static class WorldSourceSave {
         if (sourceRows is null) {
             KeepAuthoredSimulation(authored: canonical!, target: target);
             var delta = WorldDocumentBasis.Diff(basis: canonical!, target: target);
+
             if (!WorldDocumentBasis.TryMerge(basis: before!, composed: out var after, overlay: delta, reason: out reason, origins: origins) ||
                 !new SourceTree(origins: origins, root: root, sources: sources).TryApply(now: after, old: before, pointer: string.Empty, reason: out reason)) {
                 return false;
             }
         } else {
             var live = target;
-            target = (JsonObject)canonical!.DeepClone();
-            if (!TryPromoteStateRows(root.Document, target, live, sourceRows, out var changed, out reason)) {
+
+            target = ((JsonObject)canonical!.DeepClone());
+            if (!TryPromoteStateRows(root: root.Document, authored: target, live: live, names: sourceRows, changed: out var changed, reason: out reason)) {
                 return false;
             }
             root.Edited = changed;
@@ -173,24 +176,24 @@ public static class WorldSourceSave {
         foreach (var source in edited) {
             bytesWritten += Write(bom: source.ByteOrderMark, path: source.Path, text: source.Rewritten);
         }
-        written = privateDraws
-            ? [.. edited.Select(static source => source.Path).Append(PuckPaths.Normalize(save)).Order(PuckPaths.Comparer)]
-            : [.. edited.Select(static source => source.Path)];
+        written = (privateDraws
+            ? [.. edited.Select(selector: static source => source.Path).Append(element: PuckPaths.Normalize(path: save)).Order(comparer: PuckPaths.Comparer)]
+            : [.. edited.Select(selector: static source => source.Path)]);
         reason = string.Empty;
         return true;
     }
-
     private static bool TryPromoteStateRows(JsonObject root, JsonObject authored, JsonObject live, IReadOnlySet<string> names, out bool changed, out string reason) {
         changed = false;
         static Dictionary<string, JsonObject> Tables(JsonObject document) =>
             ((document["state"]?["world"] as JsonArray)?.OfType<JsonObject>() ?? [])
-                .ToDictionary(static row => row["name"]!.GetValue<string>(), StringComparer.Ordinal);
+                .ToDictionary(keySelector: static row => row["name"]!.GetValue<string>(), comparer: StringComparer.Ordinal);
 
-        var local = Tables(root);
-        var seeds = Tables(authored);
-        var snapshot = Tables(live);
-        foreach (var name in names.Order(StringComparer.Ordinal)) {
-            if (!local.TryGetValue(name, out var localRow) || !seeds.TryGetValue(name, out var seed) || !snapshot.TryGetValue(name, out var current)) {
+        var local = Tables(document: root);
+        var seeds = Tables(document: authored);
+        var snapshot = Tables(document: live);
+
+        foreach (var name in names.Order(comparer: StringComparer.Ordinal)) {
+            if (!local.TryGetValue(key: name, value: out var localRow) || !seeds.TryGetValue(key: name, value: out var seed) || !snapshot.TryGetValue(key: name, value: out var current)) {
                 reason = $"state row '{name}' is not a live table authored in the loaded root";
                 return false;
             }
@@ -201,33 +204,32 @@ public static class WorldSourceSave {
 
             // Compare the row contract in both directions. A disk edit to the table's bounds, kind or capacity must
             // not silently absorb values captured against the old contract.
-            var currentShape = (JsonObject)current.DeepClone();
-            var seedShape = (JsonObject)seed.DeepClone();
-            currentShape.Remove("cells");
-            currentShape.Remove("cellSlots");
-            currentShape.Remove("reservedCapacity");
-            seedShape.Remove("cells");
-            if (!JsonNode.DeepEquals(currentShape, seedShape)) {
+            var currentShape = ((JsonObject)current.DeepClone());
+            var seedShape = ((JsonObject)seed.DeepClone());
+
+            currentShape.Remove(propertyName: "cells");
+            currentShape.Remove(propertyName: "cellSlots");
+            currentShape.Remove(propertyName: "reservedCapacity");
+            seedShape.Remove(propertyName: "cells");
+            if (!JsonNode.DeepEquals(node1: currentShape, node2: seedShape)) {
                 reason = $"state row '{name}' changed shape; reload before saving its cells";
                 return false;
             }
-            if (!JsonNode.DeepEquals(seed["cells"], current["cells"])) {
-                Keep(authored: current, target: seed, name: "cells");
-                Keep(authored: current, target: localRow, name: "cells");
+            if (!JsonNode.DeepEquals(node1: seed["cells"], node2: current["cells"])) {
+                Keep(authored: current, name: "cells", target: seed);
+                Keep(authored: current, name: "cells", target: localRow);
                 changed = true;
             }
         }
         reason = string.Empty;
         return true;
     }
-
     private static bool PlainTable(JsonObject row, bool live = false) =>
-        row["capacity"] is not null && (row["kind"]?.GetValue<string>() is "Int" or "Fixed" or "Bool" or "Text") &&
-        row.All(member => (member.Key is "name" or "kind" or "min" or "max" or "capacity" or "overflow" or "cells") ||
-            (live && (member.Key is "cellSlots" or "reservedCapacity"))) &&
-        (row["cells"] is not JsonArray cells ||
-            cells.All(static cell => cell is JsonObject data && data.All(static member => member.Key is "key" or "value")));
-
+        ((row["capacity"] is not null) && (row["kind"]?.GetValue<string>() is "Int" or "Fixed" or "Bool" or "Text") &&
+        row.All(predicate: member => ((member.Key is "name" or "kind" or "min" or "max" or "capacity" or "overflow" or "cells") ||
+            (live && (member.Key is "cellSlots" or "reservedCapacity")))) &&
+        ((row["cells"] is not JsonArray cells) ||
+            cells.All(predicate: static cell => ((cell is JsonObject data) && data.All(predicate: static member => (member.Key is "key" or "value"))))));
     // A source writes the world as it starts, so what the simulation writes keeps its authored value: the `state`
     // section, and the response mask (`holding`) the sweep writes on a placement row from that state.
     private static void KeepAuthoredSimulation(JsonObject authored, JsonObject target) {
@@ -264,7 +266,7 @@ public static class WorldSourceSave {
 
         // The snapshot spells an absent member as null, which composes the same as no member and keeps a row from
         // printing as its construct.
-        try { candidate = WorldDecompiler.Decompile(root: (JsonObject)WorldDecompiler.WithoutNulls(node: target)!); } catch (WorldDecompileRefusedException exception) {
+        try { candidate = WorldDecompiler.Decompile(root: ((JsonObject)WorldDecompiler.WithoutNulls(node: target)!)); } catch (WorldDecompileRefusedException exception) {
             reason = $"{exception.Message}; rename the generated row before saving source, or save a JSON delta";
             return false;
         }
@@ -299,7 +301,7 @@ public static class WorldSourceSave {
             reason = $"{WorldDocumentLabel.Of(path: path)} does not compile to one document: {compilation.Diagnostics.FormatReport()}";
             return false;
         }
-        source = new Source { ByteOrderMark = bom, Document = (JsonObject)compilation.Json.DeepClone(), Path = PuckPaths.Normalize(path: path), Text = text };
+        source = new Source { ByteOrderMark = bom, Document = ((JsonObject)compilation.Json.DeepClone()), Path = PuckPaths.Normalize(path: path), Text = text };
         reason = string.Empty;
         return true;
     }
@@ -310,6 +312,7 @@ public static class WorldSourceSave {
         WorldDefinitionFileSource.TryComposeChainWithImports(
             catalog: catalog,
             catalogFingerprint: catalogFingerprint,
+            composedJson: out _,
             chain: out _,
             composed: out composed,
             origins: (origins ?? new WorldDocumentOrigins()),
@@ -376,7 +379,6 @@ public static class WorldSourceSave {
             return true;
         }
     }
-
     // The documents a composed tree's changes belong in. Each change is made to the lowered document that authored
     // the node it changes, which is loaded the first time a change reaches it.
     private sealed class SourceTree(WorldDocumentOrigins origins, Source root, Dictionary<string, Source> sources) {
@@ -515,7 +517,6 @@ public static class WorldSourceSave {
             reason = string.Empty;
             return true;
         }
-
         // A new row as the source printing it lowers it. The snapshot spells every member, an absent one as null and a
         // default one as its value; the printed row leaves both to the lowering, which the rewrite's own check
         // compares against.
@@ -528,14 +529,13 @@ public static class WorldSourceSave {
             }
             fragment["schema"] = WorldDefinition.SchemaVersion;
             try {
-                var compiled = WorldCompileSession.Shared.Compile(source: WorldDecompiler.Decompile(root: (JsonObject)fragment));
+                var compiled = WorldCompileSession.Shared.Compile(source: WorldDecompiler.Decompile(root: ((JsonObject)fragment)));
 
                 return ((compiled.Success && (DocumentJsonPointer.At(pointer: (pointer + "/0"), root: compiled.Json) is { } lowered)) ? lowered.DeepClone() : bare);
             } catch (WorldDecompileRefusedException) {
                 return bare;
             }
         }
-
         // The document, and the node in it, that authored `node`: every value inside `node` must name that one
         // document and agree on where `node` stands in it.
         private bool TryOwner(JsonNode? node, string pointer, out Source? source, out JsonNode? at, out string reason) {
@@ -590,7 +590,7 @@ public static class WorldSourceSave {
             if (node.Parent is JsonObject parent) {
                 parent[node.GetPropertyName()] = value?.DeepClone();
             } else {
-                var list = (JsonArray)node.Parent!;
+                var list = ((JsonArray)node.Parent!);
 
                 list[list.IndexOf(item: node)] = value?.DeepClone();
             }

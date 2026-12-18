@@ -820,7 +820,7 @@ internal sealed class DocumentWriteMaskJsonConverter : NameListMaskJsonConverter
 internal sealed class WorldStateRowJsonConverter : StateRowJsonConverter<WorldStateRow> {
     /// <inheritdoc/>
     public override void Write(Utf8JsonWriter writer, WorldStateRow value, JsonSerializerOptions options) =>
-        base.Write(writer, value.InstallationInput, options);
+        base.Write(writer: writer, value: value.InstallationInput, options: options);
 
     /// <inheritdoc/>
     protected override IReadOnlyList<string> SchemaCycleExclusiveMembers => ["field"];
@@ -1334,7 +1334,7 @@ internal sealed class CreationDocumentJsonConverter : JsonConverter<Puck.World.A
         Puck.World.Authoring.CreationDocumentJson.Read(reader: ref reader);
     /// <inheritdoc/>
     public override void Write(Utf8JsonWriter writer, Puck.World.Authoring.CreationDocument value, JsonSerializerOptions options) =>
-        JsonSerializer.Serialize(writer, value, Puck.World.Authoring.CreationJsonContext.Document.CreationDocument);
+        JsonSerializer.Serialize(writer: writer, value: value, jsonTypeInfo: Puck.World.Authoring.CreationJsonContext.Document.CreationDocument);
 }
 
 /// <summary>
@@ -1588,6 +1588,7 @@ public static partial class WorldDefinitionSerialization {
             catalogFingerprint: catalogFingerprint,
             chain: out _,
             composed: out var composed,
+            composedJson: out _,
             reason: out reason,
             rootBytes: written,
             rootResolvedName: Puck.Abstractions.PuckPaths.Normalize(path: path),

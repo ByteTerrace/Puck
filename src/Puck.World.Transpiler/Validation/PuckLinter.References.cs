@@ -35,7 +35,6 @@ namespace Puck.World.Transpiler.Validation;
 // the SAME shapes array, a purely local scope no basis or importer could ever change, so it always runs and always
 // reports.
 public static partial class PuckLinter {
-
     // Read from RuleFacts' own constants, trimmed of their trailing ':'/'[' separator, so a channel added there is
     // known here without a second edit.
     private static readonly string[] KnownChannelPrefixes = [
@@ -86,6 +85,7 @@ public static partial class PuckLinter {
                 catalogFingerprint: catalogFingerprint,
                 chain: out _,
                 composed: out catalogSource,
+                composedJson: out _,
                 diagnostics: diagnostics,
                 loweredJson: document,
                 machines: machines,
@@ -120,11 +120,11 @@ public static partial class PuckLinter {
 
             // A computed key can read let slots from the enclosing program. Walk its typed instructions so the
             // diagnostic spelling of a slot never reads back as a row name.
-            if (field.Role == WorldNameRole.Key && (Nullable.GetUnderlyingType(memberType) ?? memberType) == typeof(StateChannelRef) &&
-                value is JsonObject call &&
-                call["channel"] is JsonValue channel && channel.TryGetValue<string>(out var name) && name == "expr" &&
-                call["arguments"] is JsonArray { Count: 1 } arguments && arguments[0] is JsonObject argument &&
-                argument["expression"] is JsonObject expression) {
+            if ((field.Role == WorldNameRole.Key) && ((Nullable.GetUnderlyingType(nullableType: memberType) ?? memberType) == typeof(StateChannelRef)) &&
+                (value is JsonObject call) &&
+                (call["channel"] is JsonValue channel) && channel.TryGetValue<string>(value: out var name) && (name == "expr") &&
+                (call["arguments"] is JsonArray { Count: 1 } arguments) && (arguments[0] is JsonObject argument) &&
+                (argument["expression"] is JsonObject expression)) {
                 WorldModuleNamespace.Visit(node: expression, type: typeof(ExpressionProgram), visitor: CheckSite);
                 return;
             }
@@ -174,6 +174,7 @@ public static partial class PuckLinter {
             return names;
         }
     }
+
     // What the lint resolves at a registered site of each kind beyond a state row's: the code and words of the finding.
     // Every other kind is refused by the engine's own validation with a better message than a lint could give.
     private static readonly Dictionary<WorldNameKind, (string Code, string Noun)> ResolvedKinds = new() {
@@ -264,13 +265,13 @@ public static partial class PuckLinter {
                 }
                 for (var index = 0; (index < arr.Count); index++) {
                     WalkForReferences(
-                        arr[index],
-                        DocumentJsonPointer.Child(index: index, pointer: pointer),
-                        catalog,
-                        sourceMap,
-                        diagnostics,
-                        registered,
-                        resolveGlobalReferences
+                        node: arr[index],
+                        pointer: DocumentJsonPointer.Child(index: index, pointer: pointer),
+                        catalog: catalog,
+                        sourceMap: sourceMap,
+                        diagnostics: diagnostics,
+                        registered: registered,
+                        resolveGlobalReferences: resolveGlobalReferences
                     );
                 }
                 break;

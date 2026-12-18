@@ -25,13 +25,14 @@ public sealed class ShapeRefinementLawTests {
         var composed = WorldSemanticValidator.TryComposeWorld(
             chain: out _,
             composed: out var tree,
+            composedJson: out _,
             diagnostics: diagnostics,
             loweredJson: compiled.RequireJson(),
             sourceMap: compiled.SourceMap,
             sourcePath: path
         );
 
-        return (composed ? JsonDocument.Parse(json: tree.ToJsonString()) : null!, diagnostics);
+        return ((composed ? JsonDocument.Parse(json: tree.ToJsonString()) : null!), diagnostics);
     }
     private static CreationDocument Read(JsonDocument composed) {
         var document = composed.RootElement.GetProperty(propertyName: "prototypes")[0].GetProperty(propertyName: "document");
@@ -72,6 +73,6 @@ public sealed class ShapeRefinementLawTests {
         );
 
         Assert.Null(@object: composed);
-        Assert.Contains("prototypes[id=\"thing\"].document.shapes cannot refine the basis creation's shapes", diagnostics.FormatReport());
+        Assert.Contains(expectedSubstring: "prototypes[id=\"thing\"].document.shapes cannot refine the basis creation's shapes", actualString: diagnostics.FormatReport());
     }
 }
