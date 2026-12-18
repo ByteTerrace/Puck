@@ -1,0 +1,5 @@
+meaning: an invalid Stick arriving as a sampled record
+defect: sample x is -32768
+expect: refuse INP14
+in.plan: ports
+in.port-state: 0:3:0 1:2:6

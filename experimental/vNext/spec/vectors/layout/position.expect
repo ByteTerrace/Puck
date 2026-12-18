@@ -1,0 +1,8 @@
+meaning: plan/ports: pos exports only the position pair, 16 bytes
+expect: accept
+sha256: d7a3bbec723152cad51cf6c3eeebffb08c4cbc0f2b49855cd15a2d546216c1ce
+rule: state
+size: 16
+align: 8
+fields: pos@0:vec2<fixed>
+default-runs: 0
