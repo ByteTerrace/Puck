@@ -284,10 +284,30 @@ public static class SpirVLaws {
 
     [Law("spirv/nested-local-array")]
     public static void NestedLocalArray() {
-        var blob = Build(new Plant("no-dynamic-local-array", false, (a, u32, x, local) => {
-            var ptr = a.Result(Ops.AccessChain, a.TypePointer(7, u32), local, a.Constant(u32, 0), x);
-            a.Code(Ops.Store, ptr, x);
-        }, Nested: true));
+        foreach (var split in new[] { false, true }) {
+            byte[] Access(bool dynamicIndex) => Build(new Plant("no-dynamic-local-array", false, (a, u32, x, local) => {
+                var member = a.Constant(u32, 0);
+                var index = dynamicIndex ? x : a.Constant(u32, 3);
+                var array = a.TypeArray(u32, a.Constant(u32, 4));
+                var ptr = split
+                    ? a.Result(Ops.InBoundsAccessChain, a.TypePointer(7, u32),
+                        a.Result(Ops.AccessChain, a.TypePointer(7, array), local, member), index)
+                    : a.Result(Ops.AccessChain, a.TypePointer(7, u32), local, member, index);
+                a.Code(Ops.Store, ptr, x);
+            }, Nested: true));
+            var good = Access(false);
+            Validate(good);
+            GpuRules.Check(good);
+            var bad = Access(true);
+            Validate(bad);
+            AssertRule(bad, "no-dynamic-local-array");
+        }
+    }
+
+    [Law("spirv/local-array-past-end")]
+    public static void LocalArrayPastEnd() {
+        var blob = Build(new Plant("no-dynamic-local-array", false, (a, u32, x, local) =>
+            a.Code(Ops.Store, a.Result(Ops.AccessChain, a.TypePointer(7, u32), local, a.Constant(u32, 4)), x)));
         Validate(blob);
         AssertRule(blob, "no-dynamic-local-array");
     }
