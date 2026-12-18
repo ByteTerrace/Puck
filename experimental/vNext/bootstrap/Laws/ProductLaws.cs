@@ -591,7 +591,7 @@ public static unsafe class ProductLaws {
     [Law("products/dispatch")]
     public static void Dispatch() {
         var example = FrontLaws.LanguageExamples().Single(s => s.StartsWith("module Launch\n", StringComparison.Ordinal));
-        var launcher = FrontLaws.Compile(example + "\nexport fn count() -> u32 { return load(u32, address(last)) }");
+        var launcher = FrontLaws.Compile(example + "\nexport fn lastCount() -> u32 { return load(u32, address(last)) }");
         Assert.True(launcher.Succeeded, string.Join("\n", launcher.Diagnostics));
         var node = FrontLaws.Compile("""
             module Node
