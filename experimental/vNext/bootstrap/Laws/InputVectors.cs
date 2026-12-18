@@ -174,6 +174,9 @@ public static partial class VectorFiles {
         yield return new Vector("lease", "genesis-body", genesis.Body(), "the signing input of the slice's epoch-0 lease: held by the owner key from tick 1; Ed25519 by the owner over these bytes is P3's", "accept") { Values = [V("epoch", 0), V("from-tick", 1)] };
         var arena = Arena.Genesis(Plans.Slice, Slice.Layout, Slice.World);
         yield return RefusedBytes("lease", "refuse-short", genesis.Body()[..^1], "INP01", "truncated genesis signing input", "last byte missing");
+        yield return new Vector("lease", "genesis", genesis.Signed(owner, new byte[64]), "full lease named by transfer-body, with zero signature for P3", "accept") {
+            Inputs = [("in.record", "signed")], Values = [V("epoch", 0), V("from-tick", 1), V("signer", owner)]
+        };
         (Checkpoint Record, byte[] Snapshot)? cut = null;
         Trace.Text((record, snapshot) => cut = (record, snapshot));
         var (checkpoint, snapshot) = cut ?? throw new LawFailure("missing pre-switch checkpoint");
@@ -186,6 +189,11 @@ public static partial class VectorFiles {
         var next = new Lease(Slice.World, 1, holderB, checkpoint.Tick + 1, Digest.Of(checkpoint.Encode()), Digest.Of(genesis.Signed(owner, new byte[64])));
         yield return new Vector("lease", "transfer-body", next.Body(), "the signing input of the epoch-1 lease to node 02…02 from tick 301, naming the checkpoint above; signed by the epoch-0 holder", "accept") { Values = [V("epoch", 1), V("from-tick", 301)] };
         var ready = new Prepare(Slice.World, 0, holderB, Plans.Slice.Hash, Plans.Constant.Hash, Prepare.Ready, "");
+        var signed = new Vector("prepare", "ready-signed", [.. ready.Body(), .. new byte[64]], "full prepare record, with zero signature for P3", "accept") {
+            Inputs = [("in.record", "signed")], Values = [V("status", 1), V("reason", "none")]
+        };
+        yield return signed;
+        yield return signed with { Name = "refuse-signature-length", Bytes = signed.Bytes[..^1], Meaning = "truncated prepare record", Expect = "refuse INP01", Defect = "63 signature bytes", Values = [] };
         yield return new Vector("prepare", "ready", ready.Body(), "node 02…02's ready acknowledgement for slice → slice-constant (signing input)", "accept") { Values = [V("status", 1), V("reason", "none")] };
         var refused = ready with { Status = Prepare.Refused, Reason = "pipeline draw on RADV reports Scratch Memory Size = 1024" };
         yield return new Vector("prepare", "refused", refused.Body(), "a refusal at prepare with its reason (signing input)", "accept") { Values = [V("status", 2), V("reason", refused.Reason)] };
