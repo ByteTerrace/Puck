@@ -11,8 +11,8 @@ namespace Puck.Cli.Agents;
 /// <param name="Note">What to add to the baton, or <see langword="null"/>.</param>
 /// <param name="TimeoutMinutes">When the next leg's supervisor stops it, or <see langword="null"/> for never.</param>
 /// <param name="Extra">Further CLI arguments the next leg passes.</param>
-/// <param name="Then">The legs after the next one. A successful leg must commit to advance the plan.</param>
-/// <param name="Cycle">Whether the plan repeats until a leg changes nothing or <paramref name="MaxLegs"/>.</param>
+/// <param name="Then">The legs after the next one.</param>
+/// <param name="Cycle">Whether the plan repeats until convergence, another hold or <paramref name="MaxLegs"/>.</param>
 /// <param name="MaxLegs">The most legs the relay runs, its first included; <see langword="null"/> for no bound.</param>
 public sealed record AgentRelayRequest(string Cli, string? Model = null, string? Effort = null, string? Id = null, string? Note = null, int? TimeoutMinutes = null,
     IReadOnlyList<string>? Extra = null, IReadOnlyList<AgentLegSpec>? Then = null, bool Cycle = false, int? MaxLegs = null);
@@ -34,9 +34,6 @@ internal sealed class AgentRelays(AgentRunStore store, AgentTurns turns, AgentCh
     Func<AgentStartRequest, AgentHandoff, CancellationToken, Task<AgentAnswer>> startLeg) {
     // The longest stem a derived leg name takes, leaving room for a numeric suffix within a run id's 80 characters.
     private const int StemLength = 76;
-
-    // What every leg is told of the relay it joins: it owns the work, and a leg that changes nothing ends the relay.
-
 
     // A leg can be continued well after it handed off. Serialize writer decisions at the first leg, which
     // cannot change while the caller holds the store against prune. Readers and unrelated runs never wait.
@@ -143,8 +140,8 @@ internal sealed class AgentRelays(AgentRunStore store, AgentTurns turns, AgentCh
         Hold(id: id, reason: AgentHoldReason.NotStarted);
         return answer;
     }
-    /// <summary>Writes, on the leg about to start, its own part of the plan: the next plan leg, which needs a commit to
-    /// fire. A cycling plan puts the leg about to start back at its end.</summary>
+    /// <summary>Writes, on the leg about to start, its own part of the plan: the next plan leg.
+    /// A cycling plan puts the leg about to start back at its end.</summary>
     public void QueueFollowingLeg(AgentRelayRecord relay) {
         List<AgentLegSpec> plan = [.. (relay.Then ?? []), .. (relay.Cycle ? (AgentLegSpec[])[new AgentLegSpec(Cli: relay.Cli, Effort: relay.Effort, Model: relay.Model)] : [])];
 
@@ -227,7 +224,7 @@ internal sealed class AgentRelays(AgentRunStore store, AgentTurns turns, AgentCh
 
     // Why a leg's ended turn holds its relay rather than firing it, or null when it fires. A caller asking after the end
     // knows the outcome. An automatic hand-off requires success, except when the provider refused the account and a
-    // different CLI can take over the unfinished work; a plan leg also requires a commit.
+    // different CLI can take over the unfinished work.
     private AgentHoldReason? HoldFor(AgentRelayRecord relay, AgentTurnView leg) {
         if (!relay.AfterEnd) {
             switch (leg.State) {

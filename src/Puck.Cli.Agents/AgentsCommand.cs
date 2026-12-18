@@ -47,8 +47,8 @@ public static class AgentsCommand {
             CLI session. puck agents starts each turn in a supervisor process of its own that outlives whoever
             started it, records the run under the main checkout's .claude/agents/<id>/ (shared by every
             worktree), and reads the CLI's own event stream back into one status: running, succeeded, failed,
-            exhausted (provider refusal), stopped, timed-out or lost (supervisor gone with no end recorded).
-            Succeeded means the CLI's own end-of-turn event reported success, not merely that it exited 0.
+            exhausted (provider refusal), stopped, checks-failed, timed-out or lost (supervisor gone with no end recorded).
+            Success requires a successful end-of-turn event, exit zero and any required hand-off checks.
             An unset model or effort takes the repository's default (.agents/puck-agents.json, its family
             resolved to the newest listed model), else the CLI's configured default; nothing else picks a CLI,
             model, effort or permission mode, and each CLI runs under its own configuration for the worktree.
@@ -150,8 +150,8 @@ public static class AgentsCommand {
             Prints a receipt at once (the run's id, state, worktree and what to run next), or with --wait its full
             status after its first turn ends (and, while it waits, a progress line on standard error every 30 seconds). Arguments after -- reach the CLI on every turn as
             given, option-shaped ones included.
-            Exit codes: 0 started (with --wait: the turn succeeded); 1 with --wait, the turn ended without
-            succeeding; 2 refused (an unknown CLI, a CLI not installed, a missing worktree or prompt, a run
+            Exit codes: 0 started (with --wait, succeeded), 2 refused. With --wait the other codes are
+            1 failed, 3 running, 6 stopped and 7 checks-failed. Refusal reasons (an unknown CLI, a CLI not installed, a missing worktree or prompt, a run
             name already taken).
             """);
         command.SetAction(action: WithRuns(checkout: checkout, clock: clock, verb: "start", act: async (result, runs, cancellationToken) => {
@@ -219,8 +219,8 @@ public static class AgentsCommand {
             During a turn, queue for live Claude or Codex delivery or for the next Antigravity turn.
             After stop, resume the session and restore its queued plan. --goal and --constraints replace
             the chain's instructions. Prints a receipt, or with --wait the full status.
-            Exit codes: 0 sent (with --wait: the turn succeeded); 1 with --wait, the turn ended without
-            succeeding; 2 refused (no such run, missing worktree, busy relay or no session to continue).
+            Exit codes: 0 sent (with --wait, succeeded), 2 refused. With --wait the other codes are
+            1 failed, 3 running, 6 stopped and 7 checks-failed. Refusal reasons (no such run, missing worktree, busy relay or no session to continue).
             """);
         command.SetAction(action: WithRuns(checkout: checkout, clock: clock, verb: "send", act: async (result, runs, cancellationToken) => {
             if (ReadPrompt(brief: result.GetValue(option: briefOption), prompt: result.GetValue(option: promptOption), why: out var why) is not { } prompt) {
@@ -311,8 +311,8 @@ public static class AgentsCommand {
             --relay waits silently across hand-offs and returns the chain and reason. Repeat with any leg id.
             Exit codes for --relay: 0 succeeded, 1 failed, 2 no such relay, {StillRunning} pending, 4 converged, 5 max-legs, 6 stopped, 7 checks-failed.
             A single turn wait prints a progress line on standard error every 30 seconds.
-            Exit codes: 0 the turn succeeded; 1 it ended without succeeding (failed, exhausted, stopped, timed-out or
-            lost); {StillRunning} it still runs when --seconds ran out; 2 refused (no such run).
+            A turn wait returns 0 for success, 1 for failure, exhaustion, timeout or loss, 2 for no such run,
+            {StillRunning} when still running, 6 for stopped and 7 for checks-failed.
             """);
         command.SetAction(action: WithRuns(checkout: checkout, clock: clock, verb: "wait", act: async (result, runs, cancellationToken) => {
             var id = result.GetRequiredValue(argument: idArgument);
@@ -374,7 +374,7 @@ public static class AgentsCommand {
         var timeoutOption = TimeoutOption();
         var thenOption = new Option<string[]>(name: "--then") {
             AllowMultipleArgumentsPerToken = false,
-            Description = "A further leg, cli[:model[:effort]], after the next one. Repeat in order. A successful leg needs a commit to advance the plan.",
+            Description = "A further leg, cli[:model[:effort]], after the next one. Repeat in order. A successful leg advances unless it declares convergence with current evidence.",
         };
         var cycleOption = new Option<bool>(name: "--cycle") { Description = "Repeat the next leg and every --then until the plan is held. Requires --max-legs." };
         var maxLegsOption = CliOptions.OptionalCount<int>(description: "The most legs the relay runs, its first included.", minimum: 2, name: "--max-legs");
@@ -405,8 +405,8 @@ public static class AgentsCommand {
             gets the note and timeout. Arguments after -- reach the next leg only. The baton tells each leg
             its run's name and what its CLI's environment needs. Prints the source run's receipt, naming the
             next leg and whether it waits, or with --wait that leg's full status.
-            Exit codes: 0 relayed (with --wait: the next leg's first turn succeeded); 1 with --wait, it ended
-            without succeeding or never started; 2 refused (no such run, an unknown or missing CLI, a relay
+            Exit codes: 0 relayed (with --wait, successor succeeded), 1 failed or never started, 3 running,
+            6 stopped, 7 checks-failed, 2 refused (no such run, an unknown or missing CLI, a relay
             already asked, or a run already named --name).
             """);
         command.SetAction(action: WithRuns(checkout: checkout, clock: clock, verb: "relay", act: async (result, runs, cancellationToken) => {

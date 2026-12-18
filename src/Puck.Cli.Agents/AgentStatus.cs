@@ -110,7 +110,7 @@ public sealed record AgentStatusFiles(string Prompt, string Events, string Stder
 /// <param name="Legs">The legs that started, in order.</param>
 /// <param name="Next">The successor asked of the last leg and not yet started, or <see langword="null"/>.</param>
 /// <param name="Held">Why the last leg's relay did not fire, or <see langword="null"/>.</param>
-/// <param name="Converged">Whether several legs started, none is pending, and the last explicitly converged with current evidence.</param>
+/// <param name="Converged">Whether the final leg declared convergence with evidence valid at the end of its turn.</param>
 public sealed record AgentRelayStatus(IReadOnlyList<AgentRelayLeg> Legs, AgentRelayNext? Next, AgentHoldReason? Held, bool Converged);
 /// <summary>One leg of a relay.</summary>
 /// <param name="Id">Its run id.</param>

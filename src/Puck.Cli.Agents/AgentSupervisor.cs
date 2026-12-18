@@ -10,7 +10,7 @@ namespace Puck.Cli.Agents;
 
 /// <summary>
 /// The process that runs one turn of an agent run, started detached by <see cref="AgentLauncher"/> so the turn outlives
-/// whoever launched it. It starts the CLI in the run's worktree, writes the prompt to its standard input and closes it,
+/// whoever launched it. It starts the CLI in the run's worktree, delivers the prompt and any live corrections,
 /// copies its standard output line by line to the turn's event stream and its standard error to the turn's error log,
 /// folds each event into the turn's summary as it arrives, stops the CLI with its whole process tree at the turn's time
 /// limit, and records how it ended. The summary is republished at most once a <see cref="Publish"/> while events arrive and

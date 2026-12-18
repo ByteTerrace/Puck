@@ -144,9 +144,9 @@ public sealed record AgentChangeRecord(string From, string To, int Commits, int 
 /// <param name="TimeoutMinutes">When the next leg's supervisor stops it, or <see langword="null"/> for never.</param>
 /// <param name="Extra">Further CLI arguments the next leg passes.</param>
 /// <param name="RequestedUtc">When the relay was asked.</param>
-/// <param name="Then">The legs after the next one, in order. A successful leg must commit to advance the plan.</param>
+/// <param name="Then">The legs after the next one, in order.</param>
 /// <param name="Cycle">Whether the plan repeats: each leg fired goes back to the end of <paramref name="Then"/>, so the relay
-/// runs until a leg changes nothing or <paramref name="MaxLegs"/>.</param>
+/// runs until convergence, another hold or <paramref name="MaxLegs"/>.</param>
 /// <param name="MaxLegs">The most legs the relay runs, the first included; <see langword="null"/> for no bound but
 /// convergence.</param>
 /// <param name="AfterEnd">Whether the caller asked once the turn had ended and could see the outcome. Such a request

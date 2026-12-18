@@ -20,7 +20,7 @@ public sealed record OperatorAgentStart(
     IReadOnlyList<string> Obligations
 );
 /// <summary>The next run to take over a worktree and its goal, and the plan of legs after it: <c>Then</c> holds
-/// <c>cli[:model[:effort]]</c> legs. A successful leg must commit to advance. <c>Cycle</c> repeats them, bounded
+/// <c>cli[:model[:effort]]</c> legs. <c>Cycle</c> repeats them, bounded
 /// by <c>MaxLegs</c>.</summary>
 public sealed record OperatorAgentRelay(
     string Cli,
@@ -137,7 +137,7 @@ public sealed record OperatorAgents(
             McpParameter.Text(name: "name", description: "Next run's id. Default: from this run and the CLI."),
             McpParameter.Text(name: "note", description: "Added to the goal and hand-off the next legs read."),
             TimeoutMinutes, Args,
-            Strings(description: "Legs after the next, each cli[:model[:effort]]. A leg must commit for the plan to go on.", name: "then"),
+            Strings(description: "Legs after the next, each cli[:model[:effort]]. A successful leg advances unless it declares convergence with current evidence.", name: "then"),
             McpParameter.Flag(name: "cycle", description: "Repeat the plan until it holds. Needs maxLegs."),
             McpParameter.Integer(name: "maxLegs", description: "Most legs in all, the first included.", minimum: 2, maximum: int.MaxValue)
         ), ReadOnly: false, OpenWorld: true, Output: ReceiptSchema, Invoke: static (agents, read, token) => agents.Relay(read.Text(name: "id")!, new OperatorAgentRelay(

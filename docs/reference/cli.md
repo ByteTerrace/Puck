@@ -6618,8 +6618,8 @@ in the goal. Leave the turn unlimited or set `--timeout-minutes` to at least
 1440, including when the turn belongs to a relay plan.
 
 Exit codes: **0** started (with `--wait`: turn `succeeded`); **1** with
-`--wait`, turn ended without succeeding (`failed`, `exhausted`, `stopped`, `timed-out`, or
-`lost`); **3** (`AgentsCommand.StillRunning`) if `--wait` is cancelled while the
+`--wait` for `failed`, `exhausted`, `timed-out` or `lost`. A stopped turn returns **6**
+and `checks-failed` returns **7**. The command returns **3** (`AgentsCommand.StillRunning`) if `--wait` is cancelled while the
 turn still runs (uncaught cancellation elsewhere exits **130**); **2** refused
 (outside a git repository, unknown or uninstalled CLI, missing worktree, empty
 or unreadable prompt, invalid or taken `--name`, `--new-worktree` failure, or
@@ -6681,8 +6681,8 @@ The command prints the source run's receipt and exits **0** on acceptance. With
 (`AgentRuns.NextLegLaunch`) for the next run to launch (`AgentRuns.NextLegAsync`),
 then waits for that run's first turn and prints its status.
 If the relay is held it prints the source status and stops waiting.
-Exit **0** means that turn succeeded, **1** means it did not succeed or the
-next run did not launch, and **2** means refusal, including a duplicate
+Exit **0** means that turn succeeded, **6** means it stopped and **7** means its checks failed.
+Other failures including a missing successor return **1**. Exit **2** means refusal, including a duplicate
 request, an unavailable CLI or a taken name.
 
 ### `puck agents send`—continue a run
@@ -6698,7 +6698,8 @@ Independent runs started in the same directory can still overlap. A new turn inh
 minute) is per-turn and defaults to unlimited when omitted.
 
 Exit codes: **0** sent (with `--wait`: turn `succeeded`); **1** with `--wait`,
-turn ended without succeeding; **3** if `--wait` is cancelled while still
+turn failed, exhausted, timed out or was lost. A stopped turn returns **6** and
+`checks-failed` returns **7**. The command returns **3** if `--wait` is cancelled while still
 running; **2** refused (outside a git repository, unknown `<id>`, empty or
 unreadable prompt, missing worktree, busy relay, no recorded session, concurrent
 launch on the same turn, or supervisor failed to start).
@@ -6794,9 +6795,9 @@ elapses, or cancellation fires, then prints full status. During turn waits, `wai
 the run id, turn, event count and latest activity when available. Standard
 output stays available for the result, including with `--json`.
 
-Exit codes: **0** the turn `succeeded`; **1** the turn ended without succeeding
-(`failed`, `exhausted`, `stopped`, `timed-out`, or `lost`); **3**
-(`AgentsCommand.StillRunning`) the turn still runs when `--seconds` elapsed or
+A turn wait returns **0** for `succeeded`, **1** for `failed`, `exhausted`, `timed-out` or `lost`,
+**6** for `stopped` and **7** for `checks-failed`. It returns **3** when
+the turn still runs after `--seconds` elapsed or
 waiting was cancelled; **2** refused (outside a git repository, unknown
 `<id>` or no turn launched).
 

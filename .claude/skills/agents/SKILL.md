@@ -43,7 +43,7 @@ status.
 | Hand-off | The previous leg's latest message, run id, CLI and state | What changed and why, evidence for decisions, commands run and their results, what remains open or unverified, and any local edits the commits miss. This is where the reason for a surprising choice survives. |
 | Commits | Subjects and short hashes from the first leg's starting commit to `HEAD`, oldest first | A map into the actual changes. `git show <hash>` gives the detail behind a decision. The range spans the relay even when the hand-off covers only one leg. |
 | Environment | Each CLI's environment hint and the checkout's `.agents/working-terms.md` | The commands that must run outside the sandbox or in the foreground, and the Operator tools that reach other runs. |
-| Note | Optional text given to `relay` | A new observation, a narrowed question or a constraint for the next leg and every leg of its plan. A later `send` leaves the goal unchanged. |
+| Note | Optional text given to `relay` | A new observation, a narrowed question or a constraint for the next leg and every leg of its plan. A plain `send` leaves the goal unchanged. |
 
 For example, a goal of “make waits scriptable” leaves room for conflicting
 interpretations. “A caller waiting with `--json` can parse stdout as one status
@@ -165,7 +165,7 @@ At start, give each required outcome a stable `--obligation <id>` (default
 `goal`). Use `--constraints` for instructions that might change. The
 supervisor reads working guidance afresh on each turn. A correction
 sent with `--goal` or `--constraints` replaces that part for later legs.
-A plain message leaves both intact. Use the shared run id to reach a
+A plain message leaves both intact. After a stop, `send` restores the held plan. Use the shared run id to reach a
 different session. A CLI's native agent list can be limited to its own
 session. The Operator and CLI use the same local store.
 

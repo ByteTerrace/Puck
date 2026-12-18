@@ -222,16 +222,19 @@ public sealed class McpInteropTests {
             assemblyName: "fixture-agent",
             options: new CSharpCompilationOptions(outputKind: OutputKind.ConsoleApplication),
             references: [MetadataReference.CreateFromFile(path: runtime)],
-            syntaxTrees: [CSharpSyntaxTree.ParseText(text: """
+            syntaxTrees: [CSharpSyntaxTree.ParseText(text: $$"""
                 using System;
                 using System.Threading;
                 class Program {
                     static void Main(string[] args) {
-                        string prompt = Console.In.ReadToEnd();
+                        string prompt = Console.In.ReadLine();
                         if (args.Length < 2 || args[args.Length - 2] != "--release" || prompt.Length == 0) return;
                         using (var release = EventWaitHandle.OpenExisting(args[args.Length - 1])) {
                             if (release.WaitOne(30000)) {
-                                Console.WriteLine("{\"type\":\"result\",\"session_id\":\"fixture-session\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"finished\"}");
+                                var answer = args[args.Length - 1].EndsWith(" next")
+                                    ? "PUCK goal passed {{baseline}} fixture released\\nPUCK converged"
+                                    : "finished";
+                                Console.WriteLine("{\"type\":\"result\",\"session_id\":\"fixture-session\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"" + answer + "\"}");
                             }
                         }
                     }
@@ -312,7 +315,7 @@ public sealed class McpInteropTests {
             var result = await next.Client.CallToolAsync("puck_wait", new Dictionary<string, object?> { ["operationId"] = operationId }, cancellationToken: Token);
             var followed = result.StructuredContent!.Value.GetProperty("relay");
             Assert.Equal("converged", followed.GetProperty("reason").GetString());
-            Assert.Equal(0, followed.GetProperty("exitCode").GetInt32());
+            Assert.Equal(4, followed.GetProperty("exitCode").GetInt32());
             Assert.Equal(["fixture", "successor"], followed.GetProperty("legs").EnumerateArray().Select(leg => leg.GetString()));
             await successor.WaitForExitAsync(Token).WaitAsync(HangGuard, Token);
             Assert.Equal(baseline, store.End(id: "successor", turn: 1)!.EndCommit);

@@ -613,7 +613,7 @@ When `model` or `effort` is omitted on `puck_agent_start` or
 `puck_agent_relay`, the run resolves the repository's default in
 `.agents/puck-agents.json` (its family's newest listed model at launch), else the
 CLI's configured default. Every answer about a run names it by `id`, with its CLI, `turn`, `worktree` and `state`
-(`running`, `succeeded`, `failed`, `exhausted`, `stopped`, `timed-out` or `lost`).
+(`running`, `succeeded`, `failed`, `exhausted`, `stopped`, `checks-failed`, `timed-out` or `lost`).
 
 - **A brief** is a listing's line: those, with `quietMinutes` and the latest step
   in `activity` while the turn runs, and `endedUtc` and a clipped `error` after it.
@@ -640,7 +640,7 @@ output schema (`McpOutput`).
 For start and relay, `args` is the argument list after `--` in
 [`puck agents`](../../docs/reference/cli.md#puck-agentscoding-agent-clis-and-runs).
 Omit the separator and supply one string per argument, for example
-`["--add-dir", "two words"]`. The new run passes them verbatim on every turn.
+`["--add-dir", "two words"]` for Claude. The new run passes them verbatim on every turn. Codex takes `app-server` arguments.
 
 Each run accepts one successor. A new request on an ended turn fires
 immediately regardless of outcome. It can replace a held request, whose
