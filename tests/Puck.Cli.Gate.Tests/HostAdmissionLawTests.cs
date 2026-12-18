@@ -463,20 +463,61 @@ public sealed class HostAdmissionLawTests {
         // A step that opens no device never waits on the GPU.
         Assert.True(HostAdmission.Wait("build", false, false, () => Sample(gpu: "Puck.World 9", deviceTotal: 12, deviceUsed: 11.9), clock, clock.Advance, error, CancellationToken.None, Thresholds, TimeSpan.FromSeconds(seconds: 25)));
     }
-    // The counter's instances are one per process and adapter: the instances that share an adapter's luid add up, and the
-    // busiest adapter's total is the memory in use.
+    // RTX 4070, 2026-12-17 21:38:09 CST. Both paths in one Get-Counter sample, with the driver's qwMemorySize.
     [Fact]
-    public void TheDeviceMemoryInUseIsTheBusiestAdaptersInstancesAddedUp() {
-        const long Gb = 1073741824;
+    public void ADeviceStartUsesTheAdaptersReadingEvenWhenProcessCountersExceedCapacity() {
+        const double Gb = 1073741824.0;
+        const string Adapter = "luid_0x00000000_0x00010ff4_phys_0";
+        const long Capacity = 12_878_610_432;
+        const long Dedicated = 1_467_092_992;
+        (int Pid, long Bytes)[] processes = [
+            (10624, 19_277_000_704), (2080, 4_857_405_440), (17472, 278_614_016), (10892, 189_612_032),
+            (5452, 178_098_176), (1640, 123_916_288), (8900, 115_802_112), (16076, 46_698_496),
+            (74780, 19_488_768), (13960, 17_268_736), (13556, 13_987_840), (3916, 13_983_744),
+            (10992, 13_574_144), (19748, 13_000_704), (13936, 12_734_464), (10964, 8_540_160),
+            (11876, 8_540_160), (4, 4_235_264), (12808, 0), (12888, 0), (14260, 0), (13620, 0),
+        ];
+        IEnumerable<(string? Instance, long Bytes)> Counters(string path) => path switch {
+            @"\GPU Adapter Memory(*)\Dedicated Usage" => [(Adapter, Dedicated), ("luid_0x00000000_0x00013ae4_phys_0", 0), ("luid_0x00000000_0x00013b23_phys_0", 417_792)],
+            @"\GPU Process Memory(*)\Dedicated Usage" => processes.Select(selector: static row => ((string?)$"pid_{row.Pid}_{Adapter}", row.Bytes)),
+            _ => throw new InvalidOperationException(message: path),
+        };
 
-        Assert.Equal(expected: 5.0, actual: HostGpuMeter.Used([
-            ("pid_100_luid_0x00000000_0x0000AAAA_phys_0", (3 * Gb)),
-            ("pid_200_luid_0x00000000_0x0000AAAA_phys_0", (1 * Gb)),
-            ("pid_300_luid_0x00000000_0x0000AAAA_phys_1", (1 * Gb)),
-            ("pid_100_luid_0x00000000_0x0000BBBB_phys_0", (2 * Gb)),
-            ("pid_300_luid_0x00000000_0x0000BBBB_phys_0", (1 * Gb)),
-        ]));
-        Assert.Equal(expected: 0.0, actual: HostGpuMeter.Used([]));
+        var sum = Counters(path: @"\GPU Process Memory(*)\Dedicated Usage").Sum(selector: static row => row.Bytes);
+        var memory = HostGpuMeter.Read(totalGb: (Capacity / Gb), counters: Counters);
+
+        Assert.Equal(expected: 25_192_501_248, actual: sum);
+        Assert.True(condition: (sum > Capacity));
+        Assert.NotNull(@object: memory);
+        Assert.Equal(expected: (Dedicated / Gb), actual: memory.Value.UsedGb);
+
+        bool Admits(double used) => HostAdmission.Wait("start", true, false,
+            () => Sample(gpu: "Puck.World 9", deviceTotal: memory.Value.TotalGb, deviceUsed: used),
+            new GateClock(), _ => Assert.Fail(message: "zero wait"), TextWriter.Null, CancellationToken.None, Desk, TimeSpan.Zero);
+
+        Assert.False(condition: Admits(used: (sum / Gb)));
+        Assert.True(condition: Admits(used: memory.Value.UsedGb));
+    }
+    [Fact]
+    public void OnlyLinkedPhysicalGpusContributeToTheSameAdaptersUsage() {
+        const long Gb = 1073741824;
+        var reading = HostGpuMeter.Read(totalGb: 12, counters: static _ => [
+            ("luid_0x00000000_0x0000AAAA_phys_0", (3 * Gb)),
+            ("luid_0x00000000_0x0000BBBB_phys_0", (4 * Gb)),
+            ("luid_0x00000000_0x0000AAAA_phys_1", (2 * Gb)),
+            ("_Total", (9 * Gb)),
+        ]);
+
+        Assert.Equal(expected: new HostDeviceMemory(TotalGb: 12, UsedGb: 5), actual: reading);
+    }
+    [Fact]
+    public void AMissingAdapterReadingIsUnmeasuredEvenWhenProcessCountersExist() {
+        Assert.Null(@object: HostGpuMeter.Read(totalGb: 12, counters: static path => path switch {
+            @"\GPU Adapter Memory(*)\Dedicated Usage" => [],
+            _ => throw new InvalidOperationException(message: $"Unexpected fallback to {path}"),
+        }));
+        Assert.Null(@object: HostGpuMeter.Read(totalGb: 12, counters: static _ => [(null, 0), ("pid_100_luid_0x00000000_0x0000AAAA_phys_0", 1024)]));
+        Assert.Equal(expected: new HostDeviceMemory(TotalGb: 12, UsedGb: 0), actual: HostGpuMeter.Read(totalGb: 12, counters: static _ => [("luid_0x00000000_0x0000AAAA_phys_0", 0)]));
     }
     [Fact]
     public void PersistentPressureStopsAtTheBoundAndCancellationStartsNothing() {

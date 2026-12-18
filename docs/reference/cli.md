@@ -6182,10 +6182,14 @@ wait ends.
 and before the command runs, the one `gate`, `affected` and the MCP server's World start wait on
 (the thresholds [`puck lease load`](#puck-lease-loadthe-load-admission-judges) reads): free disk
 over the pressure threshold, and, for `gpu`, room on the GPU: while another device process or another
-process's device hold is working (an idle one gives its place back), the dedicated video memory in use
-(`HostGpuMeter`: the `GPU Process Memory` counters against the adapter's recorded size) must be under
-`HostLoadThresholds.DeviceFullPercent` (95%) of the device's, and a GPU the platform cannot measure
-reads as full. A lone device start is never held back. A `heavy` start beside another process's running heavy hold also waits while the CPU
+process's device hold is working (an idle one gives its place back), dedicated video memory in use
+must be under `HostLoadThresholds.DeviceFullPercent` (95%) of capacity. On Windows `HostGpuMeter`
+reads `\GPU Adapter Memory(*)\Dedicated Usage` in bytes, combines physical GPUs with the same
+adapter LUID and compares the busiest adapter's usage with the largest capacity recorded by the
+display drivers. [Windows counts shared surfaces in each process that uses them](https://devblogs.microsoft.com/directx/gpus-in-the-task-manager/),
+so adding process counters would count those surfaces repeatedly. Without a valid adapter reading
+or capacity, including on Linux, a second device start waits for the holder. A lone start never
+waits for device memory. A `heavy` start beside another process's running heavy hold also waits while the CPU
 is at or over the capacity threshold (`no CPU headroom: cpu=95% with 1 other heavy holder(s) running ...`);
 a lone one runs under any CPU load, which only slows it. Another process's hold counts from the grant, before any
 start in it appears, and goes idle as a start does. The process's own holds and its ancestors' are left out, so a
@@ -6255,11 +6259,12 @@ CAPACITY cpu=<percent> freeRAM=<GB> freeDisk=<GB> reuseNodes=<count>
 `id`, `kind`, `cpuSeconds` and `idleSince`), `reuseNodes`, `gpuHolder`, `deviceTotalGb`,
 `deviceUsedGb`, `heavyTestHolder`, `admission`, `thresholds` (`capacityCpuPercent`,
 `pressureDiskGb` and `deviceFullPercent`) and `provenance`; a figure the platform did
-not report is `null`. Text readings add a `start` line for each live start after each
+not report is `null`. The device figures are sampled even when idle. `GPU busy` means another
+holder is working. Another device start can still run while measured usage is below the threshold.
+Text readings add a `start` line for each live start after each
 transition: its kind, PID and CPU time, and the time it went idle when it has. Free
-memory is a reading only: no admission judges it, and no start is held back or refused for
-memory. The capacity lines judge CPU and disk pressure, and device admission separately
-checks GPU ownership.
+RAM is informational. The capacity lines judge CPU and disk pressure. Device admission separately
+checks GPU ownership and dedicated memory.
 
 - `GPU busy` or `GPU idle` appears at the first reading and on every change
   after. GPU work is the World (`Puck.World` or `Puck.World.dll`) when its
@@ -6534,8 +6539,8 @@ output renders a null or false `signedIn` as `NOT signed in`.
 Host readings combine `GC.GetGCMemoryInfo().TotalAvailableMemoryBytes`
 (`memoryGb`) with a 250 ms `HostProbe` sample (`freeMemoryGb`, `freeDiskGb`,
 `cpuPercent`, nullable `gpuMemoryGb`/`gpuMemoryUsedGb` even without a GPU
-holder—`gpuMemoryUsedGb` is null and omitted from text if the meter exceeds
-`gpuMemoryGb`—`gpuHolder`, and live admitted GPU/heavy `leases`). When run
+holder, `gpuHolder`, and live admitted GPU/heavy `leases`). The GPU figures use the same adapter
+reading as [the load report](#puck-lease-loadthe-load-admission-judges). When run
 inside a git repository, `runs` reports `store`, every run whose turn is
 `running`, the eight newest of the rest in `recent` (`AgentRuns.RecentRuns`), how
 many are `older`, and, when any are, the id to ask for them with in `before`;

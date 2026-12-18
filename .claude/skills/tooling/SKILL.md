@@ -41,7 +41,8 @@ for machine setup and launcher protocol changes.
 ## Hazards that bite
 
 - **No module-initializer exits:** Never run a stale-binary refusal inside a module initializer—process exit from a module initializer hangs on earlier initializers' teardown work (`tests/Shared/TestHostAdmission.cs` runs after module initializers).
-- **Admission criteria:** Route heavy verbs through `WorldAdmission.HoldHeavy` within the start deadline; admission judges disk, CPU, and GPU room (never memory), and `HostIdleness` is the single idle observer.
+- **Admission criteria:** Route heavy verbs through `WorldAdmission.HoldHeavy` within the start deadline. Admission judges disk, CPU and GPU room. Free RAM is informational. `HostIdleness` is the single idle observer.
+- **GPU headroom:** `puck lease load --json` shows `deviceUsedGb` and `deviceTotalGb` even when idle. On Windows use the adapter's dedicated usage. Shared surfaces appear under multiple processes. A busy holder can share below the threshold. An unmeasured GPU (including Linux) admits one holder at a time.
 - **Junction-safe traversal:** `Directory.EnumerateFiles(..., AllDirectories)` follows junctions and symlinks—never feed its output into deletion (`ConfinedDirectory.RemoveTree` is link-refusing).
 - **Hard-linked build outputs:** Root `Directory.Build.props` enables hard links on copy; never mutate copied build/output files in place—stage and replace atomically (`AtomicFile`).
 - **Launcher keys are frozen per protocol:** Installed launchers compile `CliSources`, `ProjectClosure` and `SourceTreeStamp.IsBuildInput`. A change to the key they compute for an existing protocol makes those launchers miss on every call. Keep that computation and raise the protocol in `build/cli.inputs` and `CliSources.Protocol`.
