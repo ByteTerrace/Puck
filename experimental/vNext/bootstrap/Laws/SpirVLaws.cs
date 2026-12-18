@@ -350,11 +350,19 @@ public static class SpirVLaws {
     }
 
     [Law("spirv/refuse-spirv-val")]
-    public static void RefuseSpirvVal() => AssertValidatorRefusal(Build(Plants.Single(p => p.Rule == "interface-complete")));
+    public static void RefuseSpirvVal() {
+        // The operand count is right but a bool is not an integer. Only the external gate checks this.
+        var blob = Build(new Plant("operand-type", true, (a, u32, x, _) =>
+            a.Result(Ops.IAdd, u32, x, a.ConstantBool(a.TypeBool(), true))));
+        GpuRules.Check(blob);
+        AssertValidatorRefusal(blob);
+    }
 
     static void AssertValidatorRefusal(byte[] blob) {
         var refusal = Assert.Refuses("FRM08", () => Validate(blob), "spirv-val rejecting invalid SPIR-V");
-        Assert.True(refusal.Text.StartsWith($"SPIR-V {Digest.Of(blob)} fails spirv-val:", StringComparison.Ordinal), refusal.Text);
+        var prefix = $"SPIR-V {Digest.Of(blob)} fails spirv-val: ";
+        Assert.True(refusal.Text.StartsWith(prefix, StringComparison.Ordinal)
+            && refusal.Text.IndexOf(';', prefix.Length) > prefix.Length, $"include the validator's diagnostic: {refusal.Text}");
     }
 
     [Law("spirv/cfg-phi-arity")]

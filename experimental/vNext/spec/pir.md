@@ -157,6 +157,11 @@ recommends direct emission for P2. The comparison below uses [Shokado at 6eceee0
 its source tables (`src/lib/shokado/tab/ir_opcode.inl`, `ir_builtin.inl`, `ir_stage.inl`, `layout.inl`, `skd_ir.h`)
 and the builder probe. It introduces no build or runtime dependency.
 
+Target 1 emits `bool`, `i32`, `u32`, `f32` and their vectors. Only the numeric types cross an entry interface
+or occupy a push block. Lowering refuses `f16` and saturating integer arithmetic (`PIR11`). For integer division,
+remainder and shifts the current proof is a constant in every divisor or count lane, including after a scalar
+broadcast. Divisors must be nonzero, signed divisors must also differ from −1, and counts must be in 0…31.
+
 | PIR | SPIR-V | Shokado IR |
 |---|---|---|
 | region with parameters | a block with `OpPhi`s | a block; parameters become `phi`s at its head |
