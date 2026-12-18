@@ -26,6 +26,8 @@
         <IncludeNativeLibrariesForSelfExtract Condition="'$(PuckSelfContained)' == 'true'">true</IncludeNativeLibrariesForSelfExtract>
     </PropertyGroup>
     <ItemGroup>
+        <Compile Include="../Puck.Platform.Linux/Gamepad/EvdevCodes.cs" Link="EvdevCodes.cs" />
+        <EmbeddedResource Include="input.json" LogicalName="input.world.json" />
         <!-- The icon a Linux desktop entry names. It lies beside the launcher, outside the single file. -->
         <Content Include="../../branding/assets/puck-app-icon-192.png" Link="puck.png" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
         <!-- What the Steam library shows for it (SetupSteam). -->

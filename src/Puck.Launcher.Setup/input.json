@@ -1,0 +1,191 @@
+{
+  "schema": "puck.world.definition.v1",
+  "documentId": "installed-input",
+  "bodies": {
+    "localSeats": 1,
+    "seatPose": {
+      "position": [
+        0,
+        0,
+        0
+      ]
+    }
+  },
+  "simulation": {
+    "rateHz": 240
+  },
+  "spawnPoints": [
+    {
+      "id": "origin",
+      "position": [
+        0,
+        0,
+        0
+      ]
+    }
+  ],
+  "channels": [
+    {
+      "name": "forward",
+      "shape": "Bipolar",
+      "role": "MoveAdvance"
+    },
+    {
+      "name": "strafe",
+      "shape": "Bipolar",
+      "role": "MoveStrafe"
+    },
+    {
+      "name": "turn",
+      "shape": "Bipolar",
+      "role": "Turn"
+    }
+  ],
+  "collision": {
+    "requirements": [],
+    "contactSkin": 0.02,
+    "maxIterations": 4,
+    "maxSlopeDegrees": 60,
+    "gradientProbe": 0
+  },
+  "bodyMotionPrograms": [
+    {
+      "name": "grounded",
+      "version": "puck.body.program.v1",
+      "kind": "Motion",
+      "operations": [
+        "ResolveYawAttitudeAndPlanarFrame",
+        "ResolveHold",
+        "ComputePlanarTargetVelocity",
+        "ShapeVelocity",
+        "SnapYawToPlanarIntent",
+        "ApplyHold",
+        "IntegratePlanarAndVerticalVelocity",
+        "CommitPose"
+      ]
+    }
+  ],
+  "kits": {
+    "rows": [
+      {
+        "name": "idle",
+        "bodyMotionProgram": "grounded",
+        "motion": {
+          "speed": {
+            "value": 4
+          },
+          "turn": {
+            "rate": 2
+          },
+          "shaping": [
+            {
+              "turnScale": 1,
+              "along": {
+                "engage": 40,
+                "release": 50
+              }
+            }
+          ],
+          "holds": [
+            {
+              "bond": "Free",
+              "hold": "None",
+              "name": "free"
+            }
+          ],
+          "moveFrame": "World"
+        }
+      }
+    ]
+  },
+  "defaultSeatKit": "idle",
+  "views": {
+    "layouts": [],
+    "seatControl": {
+      "yawReference": "World",
+      "minPitch": -0.35,
+      "maxPitch": 1.2
+    },
+    "seatRig": {
+      "name": "seatChase",
+      "version": "puck.camera.program.v1",
+      "operations": [
+        {
+          "$type": "orbit",
+          "distance": 5.4626001,
+          "yaw": 0,
+          "pitch": 0.4145069,
+          "pivotOffset": [
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "$type": "lookAt",
+          "subject": {
+            "$type": "reference"
+          },
+          "targetOffset": [
+            0,
+            1,
+            0
+          ],
+          "worldAxes": false
+        },
+        {
+          "$type": "fieldOfView",
+          "fieldOfViewRadians": 0.9599311
+        }
+      ]
+    }
+  },
+  "host": {
+    "exitAfterSeconds": 0,
+    "fullscreen": false,
+    "width": 800,
+    "height": 500,
+    "presentation": "Windowed"
+  },
+  "bindingOverlays": [
+    {
+      "id": "check",
+      "document": {
+        "version": "puck.input.bindings.v1",
+        "chords": [
+          {
+            "chord": [],
+            "group": "play",
+            "page": {
+              "entries": [{"id":"confirm", "command":"player.confirm","sources":["gamepad.buttonSouth"],"activateOn":"Started"},
+                {
+                  "command": "player.move",
+                  "sources": [
+                    "gamepad.leftStick"
+                  ],
+                  "id": "move"
+                },
+                {
+                  "command": "player.look",
+                  "sources": [
+                    "gamepad.rightStick"
+                  ],
+                  "id": "look"
+                }
+              ],
+              "id": "base"
+            }
+          }
+        ],
+        "modifiers": []
+      }
+    }
+  ],
+  "seatDefaults": { "identities":[{"id":"check","name":"Check","color":"#24A87C"}],
+    "seatCameraFeel": {
+      "invertYaw": false, "invertPitch": false, "stickLookRate": 3.5,
+      "pitchSensitivity": 0.001,
+      "yawSensitivity": 0.001
+    }
+  }
+}

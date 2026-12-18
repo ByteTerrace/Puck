@@ -12,6 +12,7 @@
     <ItemGroup>
         <!-- Puck.Platform.Linux grants this suite its internals, its own copy of this attribute among them. -->
         <Compile Remove="../../build/OffPoolAttribute.cs" />
+        <Compile Include="../../src/Puck.Launcher.Setup/UinputPad.cs" Link="UinputPad.cs" />
         <Compile Include="../Shared/DeckReports.cs" Link="DeckReports.cs" />
         <Compile Include="../Shared/TestHidDevice.cs" Link="TestHidDevice.cs" />
         <Compile Include="../Shared/VirtualClock.cs" Link="VirtualClock.cs" />

@@ -52,6 +52,15 @@ for machine setup and launcher protocol changes.
 - **Resolver fixes need a higher capability:** A machine serves misses with the live build its lease record names. Raise `CliSources.ResolverCapability` with a resolver fix. A published tools build offers its resolver at startup even when the command takes no lease. Only lease acquisition can raise the lease protocol.
 - **Locked NuGet restores:** `RestoreLockedMode=true` fails with `NU1004` on graph drift; refresh lockfiles via `puck locks`.
 
+## Installed release checks
+
+Run the installed [Setup](../../../src/Puck.Launcher.Setup/README.md#checking-the-installed-release)
+with `--check` in Desktop Mode. It copies only the bytes the current version's install record pins, since
+runs write hints, pipelines and compiled worlds into the version folder. It isolates Mesa and points child
+`PUCK_DXC_BIN` at an empty directory. Only the separate input world opens devices.
+Linux can suspend the machine if automatic wake is available. The frames row describes sample
+coverage at the profile bar. No installed performance verdict follows from host timings.
+
 ## Key verification verbs
 
 Help examples live on the commands (`CliHelp.Examples`). Use a real input and
