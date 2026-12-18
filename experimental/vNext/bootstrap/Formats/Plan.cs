@@ -209,9 +209,9 @@ public sealed record Plan(
         var os = r.U32("os");
         var ok = (kind == 1 && os == 0) || (kind == 2 && os is 1 or 2);
         Require.That(ok, "PLN03", $"kind {kind} with os {os}; a world plan has kind 1 and os 0, a node plan kind 2 and os 1 or 2");
-        var simSize = (int)r.U32("sim section size");
-        var presentSize = (int)r.U32("present section size");
-        var budgetSize = (int)r.U32("budget section size");
+        var simSize = r.U32("sim section size");
+        var presentSize = r.U32("present section size");
+        var budgetSize = r.U32("budget section size");
         r.Zeros(4, "header bytes 28..32", "PLN99");
         Require.That((long)32 + simSize + presentSize + budgetSize <= bytes.Length, "PLN01", $"plan ends inside its sections: the header gives {simSize} + {presentSize} + {budgetSize} bytes after byte 32 of {bytes.Length}; fetch the plan again by hash");
         var family = r.Str("family", "PLN99");
