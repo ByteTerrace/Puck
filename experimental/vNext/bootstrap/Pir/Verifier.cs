@@ -100,7 +100,7 @@ public static class Verifier {
     }
 
     sealed class FunctionCheck(Function f, Dictionary<string, Function> functions, Dictionary<string, PushBlock> pushes) {
-        readonly HashSet<string> names = new(StringComparer.Ordinal);
+        readonly Dictionary<string, PType> names = new(StringComparer.Ordinal);
         readonly List<HashSet<string>> scopes = [];
 
         string Where => $"in @{f.Name}";
@@ -177,13 +177,14 @@ public static class Verifier {
         }
 
         void Define(Value v) {
-            Require.That(names.Add(v.Name), "PIR02", $"{Where}: {v} is defined twice; SSA values are defined once per function, so rename one");
+            Require.That(names.TryAdd(v.Name, v.Type), "PIR02", $"{Where}: {v} is defined twice; SSA values are defined once per function, so rename one");
             scopes[^1].Add(v.Name);
             TypeAllowed(v.Type, v.ToString());
         }
 
         void Use(Value v) {
             Require.That(scopes.Any(s => s.Contains(v.Name)), "PIR03", $"{Where}: {v} is used where no definition reaches it (undefined, defined later, or inside another region); define it before this use in this region or an enclosing one");
+            Require.That(names[v.Name] == v.Type, "PIR04", $"{Where}: {v} is defined as {names[v.Name]} but used as {v.Type}; use its declared type or insert a conversion");
         }
 
         /// <summary>Checks a region whose terminator must be of <paramref name="kind"/>; returns the terminator.</summary>

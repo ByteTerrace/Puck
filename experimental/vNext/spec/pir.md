@@ -118,7 +118,7 @@ allows:
 | `PIR01` | the text parses (the parser's refusal, with line and column) |
 | `PIR02` | each value is defined once in its function |
 | `PIR03` | each use is reached by its definition: earlier in its region or an enclosing one |
-| `PIR04` | operand and result types fit each instruction |
+| `PIR04` | operand and result types fit each instruction. Each use has the type of its definition, including in directly constructed records |
 | `PIR05` | each region ends in its one terminator of the right kind, and nothing follows it |
 | `PIR06` | `yield`, `next`, `return` and calls give the right number and types of values |
 | `PIR07` | every loop has a static bound, between 1 and 2^32 − 1 |
