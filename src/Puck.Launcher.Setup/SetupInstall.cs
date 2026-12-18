@@ -73,6 +73,7 @@ public static class SetupInstall {
         var subscription = Path.Combine(path1: installRoot, path2: ChannelSubscription.FileName);
 
         if (!File.Exists(path: subscription)) { return $"{installRoot} holds no Puck install"; }
+        EndRunning(installRoot: installRoot);
         using (var transaction = InstallTransaction.TryBegin(installRoot: installRoot)) {
             if (transaction is null) { return "Puck is starting or updating; try again in a moment"; }
             using var versions = transaction.Root.Child(name: InstallLayout.VersionsDirectoryName);
@@ -94,6 +95,42 @@ public static class SetupInstall {
         return null;
     }
 
+    // Uninstalling is the person's word that the game should end too: every program running from the install (the launcher
+    // and the game it started, never this installer) is asked to end as a closed session would, and ended ten seconds on.
+    private static void EndRunning(string installRoot) {
+        var root = (Path.TrimEndingDirectorySeparator(path: Path.GetFullPath(path: installRoot)) + Path.DirectorySeparatorChar);
+        var running = new List<System.Diagnostics.Process>();
+
+        foreach (var process in System.Diagnostics.Process.GetProcesses()) {
+            string? image;
+
+            try {
+                image = ((process.Id == Environment.ProcessId) ? null : process.MainModule?.FileName);
+            } catch (Exception exception) when (exception is System.ComponentModel.Win32Exception or InvalidOperationException or NotSupportedException) {
+                image = null;
+            }
+            if ((image is not null) && image.StartsWith(comparisonType: (OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal), value: root)) { running.Add(item: process); } else { process.Dispose(); }
+        }
+        try {
+            if (running.Count == 0) { return; }
+            if (!OperatingSystem.IsWindows()) {
+                // The launcher passes the request on to the game, which closes as it would when its session ends.
+                using var asked = System.Diagnostics.Process.Start(startInfo: new System.Diagnostics.ProcessStartInfo(arguments: ["-TERM", .. running.Select(selector: static process => process.Id.ToString(provider: System.Globalization.CultureInfo.InvariantCulture))], fileName: "kill") { UseShellExecute = false });
+
+                _ = asked?.WaitForExit(timeout: TimeSpan.FromSeconds(seconds: 5));
+            }
+            foreach (var process in running) {
+                try {
+                    if (OperatingSystem.IsWindows() || !process.WaitForExit(timeout: TimeSpan.FromSeconds(seconds: 10))) { process.Kill(entireProcessTree: true); }
+                    _ = process.WaitForExit(timeout: TimeSpan.FromSeconds(seconds: 10));
+                } catch (Exception exception) when (exception is System.ComponentModel.Win32Exception or InvalidOperationException) {
+                    // It ended meanwhile.
+                }
+            }
+        } finally {
+            foreach (var process in running) { process.Dispose(); }
+        }
+    }
     // Windows deletes no running program, and the installer an install keeps is the one its owner runs to remove it. A
     // running program can still be renamed, so it leaves the root first; a detached command deletes it once this process
     // has ended.

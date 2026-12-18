@@ -446,14 +446,24 @@ public static class ChannelRehearseCommand {
                 Expect(condition: ((exitCode == 0) && (m_machine.Read(path: path) is not null)), message: $"the report ended with {exitCode}: {Tail(text: output)}");
                 return Task.FromResult(result: output.Trim());
             }, name: "report").ConfigureAwait(continueOnCapturedContext: false);
-            await ScenarioAsync(act: () => {
-                var (exitCode, output) = m_machine.Run(Installer, [.. (string[])["--uninstall"], .. (m_machine.IsDisposable ? (string[])[] : ["--no-shortcuts"])]);
+            await ScenarioAsync(act: async () => {
+                // A person uninstalls with the game still open: uninstalling ends it first.
+                var game = m_machine.Start(Stub, "--headless", "--devices", "none");
 
+                for (var waited = Stopwatch.StartNew(); !game.Output().Contains(comparisonType: StringComparison.Ordinal, value: "Application started"); await Task.Delay(delay: TimeSpan.FromMilliseconds(milliseconds: 200)).ConfigureAwait(continueOnCapturedContext: false)) {
+                    Expect(condition: (!game.Process.HasExited && (waited.Elapsed < TimeSpan.FromMinutes(minutes: 3))), message: $"the game did not start: {Tail(text: game.Output())}");
+                }
+                var (exitCode, output) = m_machine.Run(Installer, [.. (string[])["--uninstall"], .. (m_machine.IsDisposable ? (string[])[] : ["--no-shortcuts"])]);
+                var ended = game.Process.WaitForExit(timeout: TimeSpan.FromSeconds(seconds: 20));
+
+                if (!ended) { m_machine.Kill(text: "Puck.World"); }
+                _ = RehearsalMachine.Finish(running: game);
+                Expect(condition: ended, message: "the game ran on after it was uninstalled");
                 Expect(condition: (exitCode == 0), message: $"uninstalling ended with {exitCode}: {Tail(text: output)}");
                 Expect(condition: (m_machine.Digest(path: m_root).Length == 0), message: "something of the install is left");
                 if (m_machine.IsDisposable) { Expect(condition: (m_machine.Read(path: m_machine.Join(m_machine.Folder, ".local/share/applications", $"puck-player-{Channel}.desktop")) is null), message: "its icon is left"); }
-                return Task.FromResult(result: "the saves and logs stay");
-            }, name: "uninstall").ConfigureAwait(continueOnCapturedContext: false);
+                return "the game that was open ended, the install is gone, and the saves and logs stay";
+            }, name: "uninstall while the game is open").ConfigureAwait(continueOnCapturedContext: false);
         }
         // A person opens the one file they downloaded; the rehearsal opens the same file, saying where instead of clicking.
         private (int ExitCode, string Output) InstallOnWindows() {
