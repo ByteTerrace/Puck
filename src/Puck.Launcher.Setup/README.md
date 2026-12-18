@@ -77,8 +77,11 @@ arguments and 3 means a prerequisite was missing with no measured failure. A mis
 permission to wake is reported as blocked. Exit 0 means the automated checks completed.
 The report includes device names, paths, log excerpts and game images. Review it before sharing.
 
-Setup reads the installed subscription, release state, stub and selected version. It runs copied
-bytes in temporary storage with private state, caches, logs and bundle extraction. The private
+Setup reads the installed subscription, release state, stub and selected version. It copies only the
+files whose bytes the version's install record pins. Runs write shade-set hints, pipeline caches and
+compiled worlds into the version folder, and a first start must not inherit them. The install row lists
+every file left out, including any shipped file that has changed. It runs the copy in temporary storage
+with private state, caches, logs and bundle extraction. The private
 channel points at an empty directory while playing. Only the explicit update probe uses the
 pinned source and ordinary verifier, rollout, staging and activation. It asks the stub to start
 the copy again and compares the running player's version with the verified offer. No icons or
@@ -87,6 +90,8 @@ Steam entries are created. Interrupt with Ctrl+C to request teardown.
 * The first Gallery launch uses the player window. The repeat requests the selected profile's
   frame bar. Both request Vulkan. The first starts with empty private Mesa and Puck pipeline
   caches. The report records the file counts before each start. Other driver caches may be warm.
+  A responsive world answers a camera query at a tick after the engine is ready. A drawn world
+  whose simulation has not yet stepped does not count, and the two times can differ by seconds.
 * Startup measures the wait image from window open (2 seconds) and a drawn world that answers
   a tick-fenced camera query from stub launch (30 seconds first, 15 repeat). The player reports
   first-frame and draw times on its process clock. Setup adds the elapsed time to the stub's
@@ -103,7 +108,9 @@ Steam entries are created. Interrupt with Ctrl+C to request teardown.
 * The embedded `input.json` world has its own identity, movement and look bindings. It opens
   physical input to enumerate controllers. Linux adds a named virtual pad through `/dev/uinput`.
   Windows drives the sticks with `player.signal`. Both measure horizontal movement and camera yaw.
-  Synthetic touch and mouse probes read the resulting contacts and pointer state. Physical hardware,
+  Synthetic touch and mouse probes read the resulting contacts and pointer state. A mouse signal
+  joins the next tick, so the probe reads the pointer 24 ticks later. These probes start at the
+  world's own touch and mouse doors, not at the operating system's devices. Physical hardware,
   Gaming Mode, haptics, tilt and feel need hands-on testing.
 * **Sleep can suspend the whole machine.** Linux only requests it when it can arm a 30-second wake
   alarm and ask systemd without prompting. The check compares clocks including and excluding time

@@ -83,11 +83,13 @@ public sealed class InstalledCheckLawTests {
         var report = new CheckReport();
         var run = Gallery(name: "repeat");
 
-        run.FrameSummary = "[host.frames: 600 iterations, partial(engine: waiting for residency)]";
+        run.FrameSummary = "[host.frames: 600 iterations, partial(bakes: 1 mesh rung(s) wait for host room (limit=machine); lighting: worker), no verdict: shared machine | avg=22.22]";
         for (var index = 0; (index < 600); index++) { run.Intervals[index] = 22.22; }
         report.Measure(evidence: run);
         Assert.Equal("fail", report.Checks["frames"].Status);
         Assert.Equal("fail", report.Checks["memory"].Status);
+        Assert.Contains("bakes: 1 mesh rung(s) wait for host room (limit=machine).", report.Checks["frames"].Detail);
+        Assert.Contains("No settled reading: bakes: 1 mesh rung(s) wait for host room (limit=machine).", report.Checks["memory"].Detail);
     }
     [Fact]
     public void AQuickInputWindowDoesNotProveThePadOrPostWakeInput() {

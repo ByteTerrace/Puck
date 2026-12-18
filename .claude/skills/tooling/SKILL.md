@@ -53,8 +53,9 @@ for machine setup and launcher protocol changes.
 ## Installed release checks
 
 Run the installed [Setup](../../../src/Puck.Launcher.Setup/README.md#checking-the-installed-release)
-with `--check` in Desktop Mode. It copies the current release before launch, isolates Mesa and Puck
-pipelines and points child `PUCK_DXC_BIN` at an empty directory. Only the separate input world opens devices.
+with `--check` in Desktop Mode. It copies only the bytes the current version's install record pins, since
+runs write hints, pipelines and compiled worlds into the version folder. It isolates Mesa and points child
+`PUCK_DXC_BIN` at an empty directory. Only the separate input world opens devices.
 Linux can suspend the machine if automatic wake is available. The frames row describes sample
 coverage at the profile bar. No installed performance verdict follows from host timings.
 

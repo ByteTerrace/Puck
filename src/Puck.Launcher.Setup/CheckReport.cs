@@ -146,7 +146,7 @@ public sealed class CheckReport {
         }
         Record("memory", (ok && evidence.Settled && (pools.Count > 0)), (evidence.Settled
             ? "Compare the settled and peak charges with all authored caps. Unified memory uses the host bar."
-            : "No settled reading. Current charges and peak values are retained."), pools);
+            : $"No settled reading: {evidence.Waiting ?? "no frame reading"}. Current charges and peak values are retained."), pools);
     }
 
     internal static int Rate(string? bar) => (int.TryParse(Regex.Match(input: (bar ?? ""), pattern: @", (\d+) Hz").Groups[1].Value, CultureInfo.InvariantCulture, out var hz) ? hz : 0);
@@ -176,7 +176,7 @@ public sealed class CheckReport {
         Array.Sort(array: samples);
         var settled = evidence.Settled;
 
-        Record("frames", settled, ((settled ? "Sample complete." : "Player did not report settled iterations.") + " Misses are estimates from host iterations rounded to target periods. No delivery or rate verdict."), new {
+        Record("frames", settled, ((settled ? "Sample complete." : $"Not settled when sampled: {evidence.Waiting}.") + " Misses are estimates from host iterations rounded to target periods. No delivery or rate verdict."), new {
             size,
             hz,
             count = samples.Length,
@@ -243,6 +243,26 @@ public sealed class StartEvidence(string name) {
     public string? Failure { get; set; }
 
     internal bool Settled => (FrameSummary?.StartsWith(comparisonType: StringComparison.Ordinal, value: "[host.frames: 600 iterations, settled,") == true);
+
+    /// <summary>Gets what the player said was still moving when the frames were read: the first reason of the frame
+    /// summary's <c>partial(...)</c> stamp, or <see langword="null"/> when it was settled or never read.</summary>
+    public string? Waiting {
+        get {
+            const string Stamp = ", partial(";
+
+            if ((FrameSummary is not { } summary) || (summary.IndexOf(comparisonType: StringComparison.Ordinal, value: Stamp) is not (>= 0 and var start))) { return null; }
+            var text = summary.AsSpan(start: (start + Stamp.Length));
+            var depth = 0;
+            var end = 0;
+
+            for (; (end < text.Length) && !((depth == 0) && (text[end] is ')' or ';')); end++) {
+                depth += text[end] switch { '(' => 1, ')' => -1, _ => 0 };
+            }
+            var reason = text[..end].Trim();
+
+            return ((reason.Length > 240) ? $"{reason[..240]}…" : reason.ToString());
+        }
+    }
 
     /// <summary>Gets or sets the original host iteration summary.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
