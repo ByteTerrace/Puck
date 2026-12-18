@@ -28,6 +28,8 @@ public sealed class SdfBinnedViewsKernelsLawTests : SdfWorldPassesTestBase {
         // The up-front views kernel translates as a cold driver does, until the law lets it through.
         gpu.ComputePipelineGateName = SdfKernelSet.StemOf(kernel: SdfKernel.Views);
         gpu.ComputePipelineGate = gate;
+        // Held for as long as the law runs, however loaded the machine: the law opens it, and TestLiveness bounds it.
+        gpu.ComputePipelineGateTimeout = Timeout.InfiniteTimeSpan;
         try {
             using var view = new SdfTestView(device: gpu, extent: Extent, hostsOnDirectX: false, pipelines: pipelines,
                 residency: new SdfWorldResidency(frameSource: new CapturingFrameSource(capture: () => frame), height: Extent,
@@ -39,7 +41,8 @@ public sealed class SdfBinnedViewsKernelsLawTests : SdfWorldPassesTestBase {
 
                 return BinnedViews.All(predicate: gpu.CreatedPipelineNames.Contains);
             }, reason: () => $"created: [{string.Join(separator: ", ", values: gpu.CreatedPipelineNames.Order())}]; {view.NotReadyReason}");
-            // Built while the frame still waits on the views kernel: the residency is not ready yet.
+            // Built while the views kernel is still held: the frame still waits on it, so the residency is not ready yet.
+            Assert.DoesNotContain(collection: gpu.CreatedPipelineNames, expected: SdfKernelSet.StemOf(kernel: SdfKernel.Views));
             Assert.False(condition: view.Residency.IsReady);
         } finally {
             gate.Set();

@@ -117,6 +117,11 @@ internal sealed class UploadModelGpu :
     public ManualResetEventSlim? ComputePipelineGate { get; set; }
     /// <summary>Gets or sets the name of the compute pipeline <see cref="ComputePipelineGate"/> holds.</summary>
     public string? ComputePipelineGateName { get; set; }
+
+    /// <summary>Gets or sets the longest a held creation waits on <see cref="ComputePipelineGate"/> before it goes on
+    /// anyway: a minute by default, so a law that never opens the gate still ends.</summary>
+    public TimeSpan ComputePipelineGateTimeout { get; set; } = TimeSpan.FromSeconds(value: 60);
+
     /// <summary>Gets the model's buffers, bindings, pipelines, shader modules and recorder, and the
     /// <see cref="FakeGpuDevice"/>'s other services.</summary>
     public GpuDeviceServices Services { get; }
@@ -252,7 +257,7 @@ internal sealed class UploadModelGpu :
         // A held gate is a driver compiling on a cold cache: the creation waits in the build's pool thread until the
         // harness opens it, so the frames produced meanwhile are the ones a slow build leaves to the installed graph.
         if ((ComputePipelineGate is { } gate) && string.Equals(a: description.Name, b: ComputePipelineGateName, comparisonType: StringComparison.Ordinal)) {
-            _ = gate.Wait(timeout: TimeSpan.FromSeconds(value: 60));
+            _ = gate.Wait(timeout: ComputePipelineGateTimeout);
         }
         var pipeline = m_inner.Services.PipelineFactory.Create(computeShaderModule: computeShaderModule, description: description, name: name);
 
