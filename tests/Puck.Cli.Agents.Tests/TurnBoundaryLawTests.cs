@@ -165,6 +165,31 @@ public sealed class TurnBoundaryLawTests {
         Assert.Contains(actualString: leg, expectedSubstring: "first rule");
         Assert.Contains(actualString: leg, expectedSubstring: "Hand-off");
     }
+    // send answers "queued for the next turn when this one ends"; a stop or failure must not turn that into silence.
+    [InlineData(AgentEndReason.Stopped)]
+    [InlineData(AgentEndReason.Exited)]
+    [Theory]
+    public async Task A_message_queued_for_a_turn_that_did_not_take_it_reaches_the_next_turn(AgentEndReason reason) {
+        using var scratch = new ScratchStore();
+        var runs = Open(scratch: scratch);
+
+        StandInLauncher.Status(answer: await runs.StartAsync(request: new AgentStartRequest(Cli: "agy", Worktree: scratch.Worktree, Id: "one", Prompt: "goal"), cancellationToken: Token));
+        scratch.Events(cli: "agy", id: "one", stream: "first", turn: 1);
+        Assert.Contains(expectedSubstring: "queued", actualString: StandInLauncher.Status(answer: await runs.SendAsync(id: "one", prompt: "queued correction", cancellationToken: Token)).Activity);
+        if (reason == AgentEndReason.Stopped) {
+            StandInLauncher.Status(answer: await runs.StopAsync(id: "one", cancellationToken: Token));
+        } else {
+            scratch.End(id: "one", turn: 1, reason: reason, exitCode: 1);
+        }
+        StandInLauncher.Status(answer: await runs.SendAsync(id: "one", prompt: "later message", cancellationToken: Token));
+        var next = File.ReadAllText(path: scratch.Store.PromptOf(id: "one", turn: 2));
+
+        Assert.Contains(actualString: next, expectedSubstring: "queued correction");
+        Assert.Contains(actualString: next, expectedSubstring: "later message");
+        StandInLauncher.End(store: scratch.Store, id: "one");
+        StandInLauncher.Status(answer: await runs.SendAsync(id: "one", prompt: "third", cancellationToken: Token));
+        Assert.DoesNotContain(actualString: File.ReadAllText(path: scratch.Store.PromptOf(id: "one", turn: 3)), expectedSubstring: "queued correction");
+    }
     [Fact]
     public async Task Evidence_covers_named_obligations_only_on_the_clean_revision_tested() {
         using var checkout = new GitScratchCheckout();
