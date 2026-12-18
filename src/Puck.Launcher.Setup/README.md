@@ -70,11 +70,14 @@ In PowerShell, run
 & "$env:LOCALAPPDATA\Puck\player-test\Puck.Launcher.Setup.exe" --check
 ```
 
-Allow several minutes, space for a private copy of the current release and room for an offered update.
-The default report is `puck-check-<date>-<time>.json` in the home folder. An explicit path must be
-unused. Keep the two presented Gallery PNGs beside it. Exit 1 means a failure, 2 means invalid
-arguments and 3 means a prerequisite was missing with no measured failure. A missing update or
+Allow about a quarter of an hour, space for a private copy of the current release and room for an
+offered update. The default report is `puck-check-<date>-<time>.json` in the home folder. An explicit
+path must be unused. Keep the two presented Gallery PNGs beside it. Exit 1 means a failure, 2 means
+invalid arguments and 3 means a prerequisite was missing with no measured failure. A missing update or
 permission to wake is reported as blocked. Exit 0 means the automated checks completed.
+The update row needs a release newer than the installed one. Run the check after the channel
+publishes it and before the game installs it on its own while it runs. After that, nothing newer
+is offered.
 The report includes device names, paths, log excerpts and game images. Review it before sharing.
 
 Setup reads the installed subscription, release state, stub and selected version. It copies only the
