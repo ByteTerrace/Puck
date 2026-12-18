@@ -95,6 +95,9 @@ public abstract class DocumentValue {
 public sealed class DocumentPrimitive : DocumentValue {
     private readonly JsonValue m_value;
 
+    // 1 once m_value stands in a document (ToNode), or for a view, whose value already has a parent.
+    private int m_placed;
+
     private DocumentPrimitive(JsonValue value, int text, TypeCode held) : base(work: (1L + text), depth: 0) => (m_value, Held) = (value, held);
 
     // The CLR type the scalar holds its value as (TypeCode.Object for a parsed JSON element, TypeCode.Empty for one no
@@ -122,7 +125,7 @@ public sealed class DocumentPrimitive : DocumentValue {
 
     // A scalar standing for `value` for one read and no longer: it holds the node as it is, parent and all, so it is
     // never kept, placed or handed on.
-    internal static DocumentPrimitive View(JsonValue value) => new(held: HeldOf(value: value), text: TextLength(value: value), value: value);
+    internal static DocumentPrimitive View(JsonValue value) => new(held: HeldOf(value: value), text: TextLength(value: value), value: value) { m_placed = 1 };
 
     /// <summary>Returns a string value, as <see cref="JsonValue.Create(string?, JsonNodeOptions?)"/> makes it.</summary>
     public static DocumentPrimitive Create(string value) {
@@ -143,7 +146,9 @@ public sealed class DocumentPrimitive : DocumentValue {
     /// on the node it was made from converts.</summary>
     public bool TryGetValue<T>(out T value) => m_value.TryGetValue(value: out value!);
     /// <inheritdoc/>
-    public override JsonNode ToNode() => m_value.DeepClone();
+    /// <remarks>The first document to place the scalar receives the JSON value the scalar is read through, which stands
+    /// under no parent until then; every later one, a copy.</remarks>
+    public override JsonNode ToNode() => ((Interlocked.Exchange(location1: ref m_placed, value: 1) == 0) ? m_value : m_value.DeepClone());
     /// <inheritdoc/>
     public override void WriteTo(Utf8JsonWriter writer) => m_value.WriteTo(writer: writer);
     /// <summary>Returns the scalar as <see cref="JsonNode.ToString"/> spells it: a string's own text, anything else its
