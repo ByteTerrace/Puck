@@ -39,7 +39,7 @@ An `ET_DYN` position-independent executable, file offsets equal to virtual addre
 | Symbols | `.symtab` and `.strtab`: each symbol a local function in `.text`; section headers and `.shstrtab` |
 | Call frames | `.eh_frame`: one CIE (CFA = `rsp + 8`, return address at CFA − 8) and one FDE per symbol (an `rbp` frame's prologue and epilogues; an `entry`'s undefined return address); `.eh_frame_hdr` with its sorted table, located by `PT_GNU_EH_FRAME` |
 
-The formats are the System V gABI (ELF-64 1.5), the AMD64 psABI 1.0 (DWARF registers rsp 7, rbp 6, rip 16; §4.4
+The formats are the System V gABI and ELF-64 1.5, the AMD64 psABI 1.0 (DWARF registers rsp 7, rbp 6, rip 16; §4.4
 relocations), DWARF 5 §6.4 and the LSB Core 5.0's `.eh_frame`, `.eh_frame_hdr` (§10.6) and symbol versioning (§10.7).
 
 ## 3. PE32+ (Windows and UEFI)

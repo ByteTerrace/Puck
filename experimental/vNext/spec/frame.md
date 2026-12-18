@@ -19,9 +19,9 @@ names one frame program per code target (`spec/plan.md` §2), so it stays one pl
   `VK_KHR_swapchain`.
 - Optional, used when present: `VK_KHR_present_id2` and `VK_KHR_present_wait2` where the surface reports them
   (`VkSurfaceCapabilitiesPresentId2KHR`, `VkSurfaceCapabilitiesPresentWait2KHR`; the swapchain is created with
-  `PRESENT_ID_2 | PRESENT_WAIT_2`), else `VK_KHR_present_id` and `VK_KHR_present_wait` (present timing, §6). Only the
-  second pair's `vkWaitForPresent2KHR` may wait on a retired swapchain; `vkWaitForPresentKHR` may not
-  (`VUID-vkWaitForPresentKHR-swapchain-04997`), so with the first pair the frames still queued on a replaced swapchain
+  `PRESENT_ID_2 | PRESENT_WAIT_2`), else `VK_KHR_present_id` and `VK_KHR_present_wait` (present timing, §6). Only
+  `vkWaitForPresent2KHR` (present_wait2) may wait on a retired swapchain; `vkWaitForPresentKHR` (present_wait) may not
+  (`VUID-vkWaitForPresentKHR-swapchain-04997`), so with present_wait the frames still queued on a replaced swapchain
   go unpaced;
   `VK_EXT_swapchain_maintenance1` with the instance extensions it requires (`VK_EXT_surface_maintenance1`,
   `VK_KHR_get_surface_capabilities2`; the attack on X 7 measured the validation error without them), for present

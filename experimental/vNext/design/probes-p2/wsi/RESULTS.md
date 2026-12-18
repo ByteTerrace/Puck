@@ -210,7 +210,7 @@ gamescope):
 ## Not tested
 
 - A user clicking close: the `WM_DELETE_WINDOW` path is wired but was not triggered.
-- `VK_ERROR_OUT_OF_DATE_KHR`, which never occurred.
+- `VK_ERROR_OUT_OF_DATE_KHR` under KWin's XWayland, where it never occurred (gamescope returns it once per resize, above).
 - gamescope as the session compositor (Game Mode on the device, embedded DRM backend), the Deck, and a native Wayland
   surface; here gamescope ran nested in KDE.
 - Other monitors, VRR and HDR.
