@@ -120,25 +120,25 @@ public static class PeLaws {
     public static void Refusals() {
         var good = Hello();
         void Refuse(string code, ExecutableImage image, string what) => Assert.Refuses(code, () => PeWriter.Write(image), what);
-        Refuse("EXE01", good with { Platform = ExecutablePlatform.Linux }, "a Linux image");
-        Refuse("EXE02", good with { Subsystem = (PeSubsystem)7 }, "subsystem 7");
-        Refuse("EXE03", good with { Text = Array.Empty<byte>(), Fixups = [], Unwind = [] }, "an empty text");
-        Refuse("EXE04", good with { EntryOffset = (uint)good.Text.Length }, "an entry past the text");
-        Refuse("EXE05", good with { Fixups = [.. good.Fixups, new Rel32Fixup((uint)good.Text.Length - 2, (uint)good.Text.Length + 2, FixupTarget.Data, 0)] }, "a fixup past the text");
-        Refuse("EXE05", good with { Fixups = [.. good.Fixups, good.Fixups[0] with { At = good.Fixups[0].At + 2, NextInstruction = good.Fixups[0].At + 6 }] }, "two fixups on overlapping bytes");
-        Refuse("EXE05", good with { Fixups = [good.Fixups[0] with { NextInstruction = good.Fixups[0].At + 2 }] }, "a next instruction inside the displacement");
-        Refuse("EXE06", good with { Fixups = [good.Fixups[0] with { Target = FixupTarget.Import, TargetOffset = 48 }] }, "import slot 6 of 6");
-        Refuse("EXE06", good with { Fixups = [good.Fixups[0] with { Target = FixupTarget.Import, TargetOffset = 4 }] }, "an import offset not a multiple of 8");
-        Refuse("EXE06", good with { Fixups = [good.Fixups[0] with { Target = FixupTarget.ReadOnly, TargetOffset = (uint)good.ReadOnly.Length + 1 }] }, "past the read-only data");
-        Refuse("EXE06", good with { Data = Array.Empty<byte>() }, "a fixup into data the image does not have");
-        Refuse("EXE07", good with { Imports = [.. good.Imports.Take(5), new ExecutableImport("ntdll.dll", "")] }, "an import without a symbol");
-        Refuse("EXE07", good with { Imports = [.. good.Imports.Take(5), new ExecutableImport("KERNEL32.dll", "WriteFile")] }, "a repeated import (library names compare without case, as Windows does)");
-        Refuse("EXE08", good with { Unwind = [good.Unwind[0] with { End = (uint)good.Text.Length + 1 }] }, "an unwind range past the text");
-        Refuse("EXE08", good with { Unwind = [good.Unwind[0], good.Unwind[0]] }, "overlapping unwind ranges");
-        Refuse("EXE09", good with { Unwind = [good.Unwind[0] with { UnwindInfo = new byte[] { 0x02, 0x04, 0x01, 0x00, 0x04, 0x62, 0, 0 } }] }, "UNWIND_INFO version 2");
-        Refuse("EXE09", good with { Unwind = [good.Unwind[0] with { UnwindInfo = new byte[] { 0x09, 0x04, 0x01, 0x00, 0x04, 0x62, 0, 0 } }] }, "an exception handler flag");
-        Refuse("EXE09", good with { Unwind = [good.Unwind[0] with { UnwindInfo = new byte[] { 0x01, 0x04, 0x01, 0x00, 0x04, 0x62 } }] }, "an odd code count without its padding");
-        Refuse("EXE10", Efi() with { Imports = [new ExecutableImport("kernel32.dll", "ExitProcess")] }, "an EFI application with an import");
+        Refuse("EXE40", good with { Platform = ExecutablePlatform.Linux }, "a Linux image");
+        Refuse("EXE41", good with { Subsystem = (PeSubsystem)7 }, "subsystem 7");
+        Refuse("EXE42", good with { Text = Array.Empty<byte>(), Fixups = [], Unwind = [] }, "an empty text");
+        Refuse("EXE43", good with { EntryOffset = (uint)good.Text.Length }, "an entry past the text");
+        Refuse("EXE44", good with { Fixups = [.. good.Fixups, new Rel32Fixup((uint)good.Text.Length - 2, (uint)good.Text.Length + 2, FixupTarget.Data, 0)] }, "a fixup past the text");
+        Refuse("EXE44", good with { Fixups = [.. good.Fixups, good.Fixups[0] with { At = good.Fixups[0].At + 2, NextInstruction = good.Fixups[0].At + 6 }] }, "two fixups on overlapping bytes");
+        Refuse("EXE44", good with { Fixups = [good.Fixups[0] with { NextInstruction = good.Fixups[0].At + 2 }] }, "a next instruction inside the displacement");
+        Refuse("EXE45", good with { Fixups = [good.Fixups[0] with { Target = FixupTarget.Import, TargetOffset = 48 }] }, "import slot 6 of 6");
+        Refuse("EXE45", good with { Fixups = [good.Fixups[0] with { Target = FixupTarget.Import, TargetOffset = 4 }] }, "an import offset not a multiple of 8");
+        Refuse("EXE45", good with { Fixups = [good.Fixups[0] with { Target = FixupTarget.ReadOnly, TargetOffset = (uint)good.ReadOnly.Length + 1 }] }, "past the read-only data");
+        Refuse("EXE45", good with { Data = Array.Empty<byte>() }, "a fixup into data the image does not have");
+        Refuse("EXE46", good with { Imports = [.. good.Imports.Take(5), new ExecutableImport("ntdll.dll", "")] }, "an import without a symbol");
+        Refuse("EXE46", good with { Imports = [.. good.Imports.Take(5), new ExecutableImport("KERNEL32.dll", "WriteFile")] }, "a repeated import (library names compare without case, as Windows does)");
+        Refuse("EXE47", good with { Unwind = [good.Unwind[0] with { End = (uint)good.Text.Length + 1 }] }, "an unwind range past the text");
+        Refuse("EXE47", good with { Unwind = [good.Unwind[0], good.Unwind[0]] }, "overlapping unwind ranges");
+        Refuse("EXE48", good with { Unwind = [good.Unwind[0] with { UnwindInfo = new byte[] { 0x02, 0x04, 0x01, 0x00, 0x04, 0x62, 0, 0 } }] }, "UNWIND_INFO version 2");
+        Refuse("EXE48", good with { Unwind = [good.Unwind[0] with { UnwindInfo = new byte[] { 0x09, 0x04, 0x01, 0x00, 0x04, 0x62, 0, 0 } }] }, "an exception handler flag");
+        Refuse("EXE48", good with { Unwind = [good.Unwind[0] with { UnwindInfo = new byte[] { 0x01, 0x04, 0x01, 0x00, 0x04, 0x62 } }] }, "an odd code count without its padding");
+        Refuse("EXE49", Efi() with { Imports = [new ExecutableImport("kernel32.dll", "ExitProcess")] }, "an EFI application with an import");
     }
 
     [Law("pe/run-hello")]

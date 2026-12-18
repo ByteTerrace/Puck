@@ -37,7 +37,7 @@ language's one page) is the lead's, from `../design/syntax/form-a.md`.
   byte: `PUCKPKM 01`, `PUCKPLN 01`, `PUCKLAY 01`, `PUCKFRM 01`.
 - **Refusals** have a code (three letters for the file, two digits) and a text that states the problem and its fix.
   Prefixes: `ABI` abi, `PKM` image, `PIR` pir, `LAY` layout, `PLN` plan, `INP` input, `FIX` arithmetic, `FRM` frame,
-  `BUD` budget, `REL` release, `CHN` channel, `EXE` the executable writers (release.md §5). The language's own diagnostics (one letter, three digits) are `lang.md`'s.
+  `BUD` budget, `REL` release, `CHN` channel, `EXE` the executable writers (image.md). The language's own diagnostics (one letter, three digits) are `lang.md`'s.
 - **Standards reused**, cited where used: SHA-256 (FIPS 180-4), Ed25519 (RFC 8032), HTTP/1.1 (RFC 9110, 9112), `Prefer`
   (RFC 7240), `immutable` (RFC 8246), the System V AMD64 psABI, Microsoft's x64 calling convention and unwind data, PE/COFF,
   ELF, std430 (Vulkan's layout rules), Vulkan 1.3 with synchronization2, SPIR-V 1.6, IEEE 754 roundTiesToEven, PCG32

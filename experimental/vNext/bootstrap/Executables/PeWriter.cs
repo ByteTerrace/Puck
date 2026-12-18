@@ -195,17 +195,17 @@ public static class PeWriter {
 
     /// <summary>Every refusal, before any byte is written.</summary>
     static void Check(ExecutableImage image) {
-        Require.That(image.Platform == ExecutablePlatform.Windows, "EXE01", $"the image is for {image.Platform}, and the PE writer writes Windows and UEFI executables; write a Linux image with the ELF writer");
-        Require.That(Enum.IsDefined(image.Subsystem), "EXE02", $"subsystem {(ushort)image.Subsystem} is not Windows GUI (2), Windows console (3) or EFI application (10); choose one of them");
+        Require.That(image.Platform == ExecutablePlatform.Windows, "EXE40", $"the image is for {image.Platform}, and the PE writer writes Windows and UEFI executables; write a Linux image with the ELF writer");
+        Require.That(Enum.IsDefined(image.Subsystem), "EXE41", $"subsystem {(ushort)image.Subsystem} is not Windows GUI (2), Windows console (3) or EFI application (10); choose one of them");
         var text = image.Text.Length;
-        Require.That(text > 0, "EXE03", "the text is empty; an executable needs the code its entry runs");
-        Require.That(image.EntryOffset < text, "EXE04", $"the entry at text offset {image.EntryOffset} is not inside the text of {text} bytes; point the entry at code");
+        Require.That(text > 0, "EXE42", "the text is empty; an executable needs the code its entry runs");
+        Require.That(image.EntryOffset < text, "EXE43", $"the entry at text offset {image.EntryOffset} is not inside the text of {text} bytes; point the entry at code");
         var ordered = image.Fixups.Select((f, i) => (f, i)).OrderBy(p => p.f.At).ToList();
         for (var k = 0; k < ordered.Count; k++) {
             var (f, i) = ordered[k];
-            Require.That((ulong)f.At + 4 <= (ulong)text && f.NextInstruction >= f.At + 4 && f.NextInstruction <= text, "EXE05",
+            Require.That((ulong)f.At + 4 <= (ulong)text && f.NextInstruction >= f.At + 4 && f.NextInstruction <= text, "EXE44",
                 $"fixup {i}'s displacement at text offset {f.At} (next instruction {f.NextInstruction}) is not four bytes inside the text of {text} bytes that end at or before its next instruction; place the fixup on the instruction's disp32");
-            Require.That(k == 0 || ordered[k - 1].f.At + 4 <= f.At, "EXE05",
+            Require.That(k == 0 || ordered[k - 1].f.At + 4 <= f.At, "EXE44",
                 $"fixup {i} at text offset {f.At} overlaps fixup {ordered[Math.Max(k - 1, 0)].i} at {ordered[Math.Max(k - 1, 0)].f.At}; give each displacement one fixup");
             var (size, what) = f.Target switch {
                 FixupTarget.Text => (text, "the text"),
@@ -215,26 +215,26 @@ public static class PeWriter {
                 _ => (-1, $"target {(int)f.Target}"),
             };
             var inside = f.Target == FixupTarget.Import ? f.TargetOffset % 8 == 0 && f.TargetOffset < size : size > 0 && f.TargetOffset <= size;
-            Require.That(inside, "EXE06",
+            Require.That(inside, "EXE45",
                 $"fixup {i} targets offset {f.TargetOffset} of {what} ({Math.Max(size, 0)} bytes){(f.Target == FixupTarget.Import ? ", which must be 8 times an import's index" : "")}; point it inside its section");
         }
         var seen = new HashSet<(string, string)>();
         for (var i = 0; i < image.Imports.Count; i++) {
             var (library, symbol) = (image.Imports[i].Library, image.Imports[i].Symbol);
             static bool Name(string s) => s.Length is > 0 and <= 255 && s.All(c => c is > ' ' and <= '~');
-            Require.That(Name(library) && Name(symbol), "EXE07", $"import {i} '{library}!{symbol}' needs a library and a symbol of 1 to 255 printable ASCII characters; name the function as its library exports it");
-            Require.That(seen.Add((library.ToLowerInvariant(), symbol)), "EXE07", $"import {i} '{library}!{symbol}' repeats an earlier import; import each function once and share its slot");
+            Require.That(Name(library) && Name(symbol), "EXE46", $"import {i} '{library}!{symbol}' needs a library and a symbol of 1 to 255 printable ASCII characters; name the function as its library exports it");
+            Require.That(seen.Add((library.ToLowerInvariant(), symbol)), "EXE46", $"import {i} '{library}!{symbol}' repeats an earlier import; import each function once and share its slot");
         }
         for (var i = 0; i < image.Unwind.Count; i++) {
             var u = image.Unwind[i];
-            Require.That(u.Begin < u.End && u.End <= text && (i == 0 || image.Unwind[i - 1].End <= u.Begin), "EXE08",
+            Require.That(u.Begin < u.End && u.End <= text && (i == 0 || image.Unwind[i - 1].End <= u.Begin), "EXE47",
                 $"unwind entry {i} covers [{u.Begin}, {u.End}), which is not a non-empty range inside the text of {text} bytes after the previous entry; sort the entries and keep them disjoint");
             var info = u.UnwindInfo.Span;
             var codes = info.Length >= 4 ? info[2] : 0;
-            Require.That(info.Length >= 4 && (info[0] & 7) == 1 && info[0] >> 3 == 0 && info.Length == 4 + 2 * (codes + (codes & 1)), "EXE09",
+            Require.That(info.Length >= 4 && (info[0] & 7) == 1 && info[0] >> 3 == 0 && info.Length == 4 + 2 * (codes + (codes & 1)), "EXE48",
                 $"unwind entry {i}'s UNWIND_INFO ({info.Length} bytes) is not version 1 with no handler or chained entry and exactly its {codes} unwind codes, padded to an even count; write Microsoft's x64 UNWIND_INFO");
         }
-        Require.That(image.Subsystem != PeSubsystem.EfiApplication || image.Imports.Count == 0, "EXE10",
+        Require.That(image.Subsystem != PeSubsystem.EfiApplication || image.Imports.Count == 0, "EXE49",
             $"an EFI application imports {image.Imports.Count} functions, but UEFI loads no import table; reach the firmware through the system table its entry receives");
     }
 }
