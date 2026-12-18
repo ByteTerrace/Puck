@@ -54,6 +54,8 @@ public static class GateRun {
             return CliExit.Refuse(verb: Verb, what: refused, why: error);
         }
 
+        // Only the selected steps need to survive while the suites run.
+        Puck.World.Transpiler.WorldCompileSession.FinishBatchCompilation();
         return Execute(change: change, clock: clock, directory: directory, gpu: gpu, gpuJobs: gpuJobs, repositoryRoot: repositoryRoot, runner: runner, suiteJobs: suiteJobs);
     }
     /// <summary>Reads what a run qualifies, once: the change against the merge base of HEAD and <paramref name="target"/>,

@@ -167,12 +167,12 @@ kept for one root is served to another only where those answer alike. A served c
 and work unit for work unit (`IncrementalCompositionLawTests`); `world.boot.kept-served` and `world.boot.kept-work`
 count what was served.
 
-A process that has finished compiling lets go of all of it: `ReleaseBetweenLoads` drops the session's held compiles,
-its kept evaluations and its table's parses (later loads read them again, from the persistent directory where it has
-them), and `WorldDefinitionFileSource.ForgetComposedDocuments` the composed images. A player calls both after its boot,
-and `puck assemble player` once its composing is done, before the boots it waits on for hours. The lowering's stack lane
-keeps nothing of a finished compile either: a lane's call lets go of what it read and returned (`StackLane`), and a
-thread's spare recorders keep no storage a large evaluation grew (`KeptRecorderMemoryLawTests`).
+`ReleaseBetweenLoads` drops the session's held compiles, editor buffers, kept evaluations and parses.
+Later loads can reopen verified entries from the persistent directory. A player calls this and
+`WorldDefinitionFileSource.ForgetComposedDocuments` after boot. Before waiting on children, `puck gate` and
+`puck assemble player` call `FinishBatchCompilation` to release both caches and compact the heap once.
+An idle lowering thread retains neither the call's execution context nor its result or exception (`StackLane`).
+Spare recorders drop storage grown by a large evaluation (`KeptRecorderMemoryLawTests`).
 
 A cold source compile composes its imports to read inherited enum declarations.
 The composer attributes that work to `world.boot.compile-documents-read`,

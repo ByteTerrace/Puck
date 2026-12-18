@@ -117,15 +117,25 @@ public sealed partial class WorldCompileSession : IWorldCompositionStore, IWorld
     /// <summary>The compiled UTF-8 payload held across loads in this session, in bytes.</summary>
     public long HeldDocumentBytes => m_state.Held.Weight;
 
-    /// <summary>Ends the boot cache's lifetime: the session lets go of its held compiles, the evaluations it kept and the
+    /// <summary>Ends the boot cache's lifetime: the session lets go of its held compiles, editor buffers, evaluations and the
     /// parses of its table, so a process that has finished compiling (a player after its boot, a release driving its
     /// bakes) holds none of them. Subsequent loads share compiled documents and composed images within one input pass
     /// and reopen verified entries from the persistent directory on the next.</summary>
     public void ReleaseBetweenLoads() {
         Volatile.Write(ref m_state.ScopeProductsToPass, true);
         m_state.Held.Clear();
+        m_state.Buffers.Clear();
         m_state.Kept.Clear();
         m_state.Sources.Clear();
+    }
+    /// <summary>Ends the shared compilation batch before a long wait for child processes. Call after releasing
+    /// the caller's own references to the products. A waiting host allocates too little to trigger collection of
+    /// even gigabytes of discarded work, so reclaim the space, including large arrays, once at the handover.</summary>
+    public static void FinishBatchCompilation() {
+        Shared.ReleaseBetweenLoads();
+        WorldDefinitionFileSource.ForgetComposedDocuments();
+        System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
+        GC.Collect(generation: GC.MaxGeneration, mode: GCCollectionMode.Aggressive, blocking: true, compacting: true);
     }
 
     // TryCompile always runs inside a pass, including calls through rooted sessions.
