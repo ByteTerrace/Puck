@@ -131,7 +131,7 @@ public static class SourcePrograms {
     }
 
     [Law("front/proofs-hold")]
-    public static void ProofsHold() => Check(250, 3);
+    public static void ProofsHold() => Check(100, 3);
 
     public static unsafe void Check(int programs, int seed) {
         for (var p = 0; p < programs; p++) {

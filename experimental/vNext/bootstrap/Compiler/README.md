@@ -1,0 +1,55 @@
+# puckc
+
+The bootstrap compiler: `.puck` sources to images, interfaces, shaders, frame programs and plans, each named by the hash
+of its bytes, and programs for the OS to start. One session does it all (`Products/Session.cs`); the command line, `serve` and the
+laws are its callers.
+
+```
+puckc check <path>... [--fix] [--json]    puckc build <path>... [--out dir]     puckc compose <path>... [--out dir]
+puckc serve <path>... [--out dir]         puckc link <path>... --platform linux|windows [--out file]
+```
+
+| Stage | Where | Method |
+|---|---|---|
+| lex, parse | `Front/Lexer.cs`, `Parser.cs`, `Syntax.cs` | hand-written; precedence climbing; recovery by one token in or out, then to the next item; a lossless tree in flat arrays |
+| check | `Front/Checker*.cs`, `Types.cs`, `Worlds.cs` | one walk for names, types, effects, ranges (Moore's intervals, narrowed by conditions and loops) and definite assignment; fixes are edits |
+| lower | `Lower/Lowering.cs` | structured SSA made directly (Braun et al.); an early exit is a flag, since PIR has none; unused values removed |
+| x86-64 | `X64/` | selection to operations on virtual registers; linear scan (Poletto and Sarkar) over dataflow liveness; a typed encoder with branch relaxation (Szymanski); thunks and frames from the ABI's one table |
+| SPIR-V | `../SpirV` | P2's, one module per stage |
+| image, compose | `Products/Build.cs`, `X64/Linker.cs`, `Products/Compose.cs` | PKM or the executable writers' seam; plans with derived migrations |
+
+Every frame begins `push rbp; mov rbp, rsp` and carries Windows unwind data made by the code that makes the prologue
+(`X64/Emitter.cs`, `Frame`); law `x86/walk` walks emitted frames by `RtlVirtualUnwind` and by the `rbp` chain.
+
+**Bounds.** A source is at most 1,048,576 characters, a compile reports at most 200 diagnostics, a session holds the products
+of 64 modules (or twice its sources'), and the managed heap stops at 512 MiB. The largest source compiles in about 110 MiB.
+
+## Laws
+
+`front/` (the language, one planted error per diagnostic, its fix applied until the program checks, damaged files, proofs put to
+the interpreter), `pir/slice-lowers-to-shape`, `x86/` (the arithmetic vectors, random operands and random programs against the
+reference evaluator and interpreter, calls, thunks, probes, walks, the golden trace from mapped images), `products/` (the
+plan vectors byte for byte, migrations, imports, programs), `serve/`, `measure/`.
+
+## Measured
+
+On the lead's PC (Ryzen 7 7800X3D, Windows 11 26300, .NET 11.0.1), 2026-12-18, the machine otherwise idle (1 to 2% CPU).
+
+**Emitted code against RyuJIT** (law `measure/x86-against-ryujit`): the same work in C# written straight from `spec/arithmetic.md`
+(`bootstrap/Laws/CodeQuality.cs`), each side a loop of its own, RyuJIT timed once it has reached its last tier. Nanoseconds per
+operation, the median of 41 trials and its 10th to 90th percentile, the middle one of three runs. A record, not a bar.
+
+| Work | puckc | RyuJIT | Ratio (three runs) |
+|---|---|---|---|
+| `fixed` add, the vectors | 0.87 (0.86 to 1.01) | 1.28 (1.27 to 1.32) | 0.52 to 0.70 |
+| `fixed` mul, the vectors | 1.50 (1.48 to 1.53) | 2.53 (2.53 to 3.09) | 0.53 to 0.60 |
+| `fixed` div, the vectors | 1.68 (1.67 to 1.68) | 4.80 (4.63 to 6.45) | 0.34 to 0.43 |
+| the slice's tick | 7.59 (7.41 to 7.71) | 15.32 (15.28 to 15.73) | 0.49 to 0.51 |
+
+Under WSL on the same PC the tick's ratio is 0.47. The C# is the plain reading of the rules through `Int128`; a hand-tuned one would
+be closer.
+
+**Edit to products** (`puckc serve`, ten saves of the slice's constant, three runs of ten): 3.1 to 3.5 ms in the median and 5.2 ms at
+most from waking to the plan written, against the 100 ms target; 4.4 to 5.2 ms in the median and 12.5 ms at most counted from the
+file's write time. By stage, median and worst: read 0.2, 0.3; parse 0.05, 0.13; check 0.3, 0.6; lower 0.4, 2.4; x86-64 0.2, 0.5;
+SPIR-V 0.5, 1.0; image 0.1, 0.3; compose 0.2, 1.7; write 0.9, 1.1. `spirv-val` is the publisher's gate and is not in these.

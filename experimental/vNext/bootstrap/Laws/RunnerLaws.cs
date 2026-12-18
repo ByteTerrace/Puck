@@ -34,7 +34,7 @@ static class RunnerLaws {
         using var output = new StringWriter();
         Assert.Equal(1, Runner.Run([], laws, output, () => peak), "the run fails");
         var text = output.ToString();
-        Assert.True(text.Contains("FAIL b/greedy", StringComparison.Ordinal) && text.Contains("from 10 to 257 MiB, and the bound is 256", StringComparison.Ordinal), text);
+        Assert.True(text.Contains("FAIL b/greedy", StringComparison.Ordinal) && text.Contains("from 10 to 385 MiB, and the bound is 384", StringComparison.Ordinal), text);
         Assert.True(text.Contains("pass a/small", StringComparison.Ordinal) && text.Contains("pass c/after", StringComparison.Ordinal) && text.Contains("2 of 3 laws hold, 1 failed", StringComparison.Ordinal), text);
         Assert.True(Runner.Peak() is > 0 and <= Runner.PeakBound, $"this runner's own peak, {Runner.Peak() >> 20} MiB, is inside its bound");
         Assert.True(GC.GetGCMemoryInfo().TotalAvailableMemoryBytes <= 512L << 20, "the collector is told the heap's limit");

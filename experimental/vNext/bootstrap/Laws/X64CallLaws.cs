@@ -172,6 +172,54 @@ public static unsafe partial class X64CallLaws {
         Assert.Equal(250 - 3 + 100 + 4000000000L, native.Call("narrow", 0x7FFFFF00L | 250, 0x1234_0000 | 0xFFFD, 1, unchecked((long)0xABCD_0000_0000_0000) | 4000000000L), "narrow arguments with unknown upper bits are extended on the way in");
     }
 
+    // ---- memory
+
+    /// <summary>
+    /// Tables of every kind, read by an index the proof bounds and by a constant; strided addresses at every stride the
+    /// address modes have and some they lack; offsets both ways; and all of it with more addresses alive than registers.
+    /// </summary>
+    [Law("x86/memory")]
+    public static void MemoryForms() {
+        var kinds = new (string Type, string[] Values, long[] Raw)[] {
+            ("bool", ["true", "false", "true"], [1, 0, 1]), ("i8", ["-128", "0", "127"], [-128, 0, 127]), ("u8", ["0", "200", "255"], [0, 200, 255]),
+            ("i16", ["-32768", "1", "32767"], [-32768, 1, 32767]), ("u16", ["0", "1", "65535"], [0, 1, 65535]), ("i32", ["-2147483648", "5", "2147483647"], [int.MinValue, 5, int.MaxValue]),
+            ("u32", ["0", "5", "4294967295"], [0, 5, uint.MaxValue]), ("i64", ["-9223372036854775808", "5", "9223372036854775807"], [long.MinValue, 5, long.MaxValue]),
+            ("u64", ["0", "5", "18446744073709551615"], [0, 5, -1]), ("fixed", ["-1", "0.5", "2"], [-65536, 32768, 131072]), ("fixed32", ["-1", "0.5", "2"], [-65536, 32768, 131072]),
+        };
+        var strides = new[] { 1, 2, 3, 4, 8, 12, 24 };
+        var pir = "module m\n\n" + string.Concat(kinds.Select(k => $"table @t_{k.Type} {k.Type} [{string.Join(", ", k.Values)}]\n\n"))
+            + string.Concat(kinds.Select(k => $"fn @at_{k.Type}(%i: u32) -> ({k.Type}) effect pure {{\n  %p = prove %i, 0, 2\n  %x = lookup {k.Type}, @t_{k.Type}, %p\n  return %x\n}}\n\nfn @last_{k.Type}() -> ({k.Type}) effect pure {{\n  %i = const u32 2\n  %x = lookup {k.Type}, @t_{k.Type}, %i\n  return %x\n}}\n\n"))
+            + "table @f f32 [0.5, -2]\n\nfn @at_f32(%i: u32) -> (f32) effect pure {\n  %p = prove %i, 0, 1\n  %x = lookup f32, @f, %p\n  return %x\n}\n\n"
+            + string.Concat(strides.Select(s => $"fn @step_{s}(%p: ptr, %i: i32) -> (i64) effect node {{\n  %q = index %p, %i, {s}\n  %b = offset %q + -8\n  %x = load i64, %b + 8\n  return %x\n}}\n\n"))
+            + "fn @many(%p: ptr, %i: u32) -> (i64) effect node {\n  %k = const i64 3\n" + string.Concat(Enumerable.Range(0, 20).Select(n => $"  %a{n} = offset %p + {8 * n}\n"))
+            + string.Concat(Enumerable.Range(0, 20).Select(n => $"  %q{n} = index %a{n}, %i, 8\n  %x{n} = load i64, %q{n} + 0\n  %y{n} = mul.wrap %x{n}, %k\n  store %y{n}, %q{n} + 0\n"))
+            + "  %s0 = const i64 0\n" + string.Concat(Enumerable.Range(0, 20).Select(n => $"  %z{n} = load i64, %a{n} + 0\n  %s{n + 1} = add.wrap %s{n}, %z{n}\n")) + "  return %s20\n}\n";
+        var module = Parser.Parse(pir);
+        Verifier.Verify(module);
+        using var native = Native.Load(module, [.. module.Functions.Select(f => f.Name)]);
+        foreach (var (type, _, raw) in kinds) {
+            for (var i = 0; i < 3; i++) {
+                Assert.Equal(raw[i], native.Call($"at_{type}", i), $"a table of {type} at {i}, extended by its type");
+            }
+            Assert.Equal(raw[2], native.Call($"last_{type}"), $"a table of {type} at a constant");
+        }
+        Assert.Equal(-2f, ((delegate* unmanaged<uint, float>)native.Entry("at_f32"))(1), "a table of f32");
+        var bytes = Enumerable.Range(0, 512).Select(i => (byte)(i * 7)).ToArray();
+        var words = Enumerable.Range(1, 64).Select(i => (long)i).ToArray();
+        fixed (byte* b = bytes) {
+            foreach (var s in strides) {
+                foreach (var i in new[] { -5, 0, 1, 7 }) {
+                    Assert.Equal(BitConverter.ToInt64(bytes, 200 + (i * s)), native.Call($"step_{s}", (long)(b + 200), i), $"an index of {i} at a stride of {s}");
+                }
+            }
+        }
+        // Each step triples the word one past its own; the sum then runs over the first twenty.
+        var want = Enumerable.Range(0, 20).Sum(n => n == 0 ? 1L : 3 * (n + 1));
+        fixed (long* w = words) {
+            Assert.Equal(want, native.Call("many", (long)w, 1), "twenty addresses alive at once");
+        }
+    }
+
     // ---- the stack
 
     /// <summary>

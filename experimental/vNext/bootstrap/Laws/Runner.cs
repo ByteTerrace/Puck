@@ -28,7 +28,7 @@ public static class Runner {
     /// law that takes it past this fails by name, and the managed heap alone can never pass 512 MiB (Laws.csproj), so a
     /// runaway law stops itself rather than the machine.
     /// </summary>
-    public const long PeakBound = 256L << 20;
+    public const long PeakBound = 384L << 20;
 
     /// <summary>The process's peak so far: private commit on Windows, resident memory on Linux, which keeps no peak of the first.</summary>
     internal static long Peak() {

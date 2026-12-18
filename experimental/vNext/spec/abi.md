@@ -21,7 +21,7 @@ registers the way ISA 1 builds on System V's; the layout rules and PIR are alrea
 | Integer and pointer arguments | `rdi rsi rdx rcx r8 r9`, in argument order among integer arguments |
 | `f32` arguments (presentation code only) | `xmm0`–`xmm7`, in order among float arguments |
 | Further arguments | on the stack, 8 bytes each, in argument order: the first at `[rsp + 8]` on entry |
-| Results | integer or pointer in `rax` (a second in `rdx`); `f32` in `xmm0` (a second in `xmm1`) |
+| Results | integer or pointer in `rax` (a second in `rdx`); `f32` in `xmm0` (a second in `xmm1`). A function called only inside its module may give more: each further one has the next 8-byte slot above the stack arguments, which its caller makes |
 | Narrow integers | arguments and results narrower than 64 bits are sign- or zero-extended to 64 bits by whoever produces them; `bool` is 0 or 1 |
 | Callee-saved | `rbx rbp r12 r13 r14 r15`; every other general register and every `xmm`/`ymm` register is caller-saved |
 | Stack | `rsp` is 16-byte aligned at every `call` (so `rsp ≡ 8 mod 16` on entry) |
