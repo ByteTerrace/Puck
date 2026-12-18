@@ -481,7 +481,7 @@ public sealed partial class SdfMeshPathBakeLawTests {
         account.SetHostBar(1, includeAuthoring: true);
         TestLiveness.Until(reason: () => $"{bake.DescribeUnsettled()} {bake.DescribeResidency(100f)}", step: () => {
             Step();
-            return bake.DescribeUnsettled().Contains("host room", StringComparison.Ordinal);
+            return !bake.DescribeResidency(100f).Contains(" workspace-refusals=0 ", StringComparison.Ordinal);
         });
         for (var at = 0; at < 2 * MostAhead; at++) {
             Step();
