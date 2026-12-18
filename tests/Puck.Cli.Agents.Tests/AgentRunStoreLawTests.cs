@@ -17,28 +17,29 @@ public sealed class AgentRunStoreLawTests {
     public void A_record_that_names_a_different_directory_is_no_run() {
         using var scratch = new ScratchStore();
         var store = scratch.Store;
-        Assert.True(store.TryCreate(run: scratch.Run(id: "original")));
+
+        Assert.True(condition: store.TryCreate(run: scratch.Run(id: "original")));
         Directory.Move(sourceDirName: store.RunDirectory(id: "original"), destDirName: store.RunDirectory(id: "copy"));
 
-        Assert.Null(store.Run(id: "copy"));
-        Assert.Empty(store.Runs());
+        Assert.Null(@object: store.Run(id: "copy"));
+        Assert.Empty(collection: store.Runs());
     }
-
     [Fact]
     public void Incomplete_records_cannot_supply_a_default_end_reason_or_hide_a_stream() {
         using var scratch = new ScratchStore();
         var store = scratch.Store;
+
         scratch.Claim(cli: "codex", id: "lane", turn: 1);
         scratch.Events(cli: "codex", id: "lane", stream: "first", turn: 1);
         File.WriteAllText(path: store.FileOf(id: "lane", name: "turn-1.end.json"), contents: """{"endedUtc":"2026-01-01T00:00:00Z"}""");
         File.WriteAllText(path: store.FileOf(id: "lane", name: "turn-1.summary.json"), contents: """{"beatUtc":"2026-01-01T00:00:00Z","through":99999}""");
 
-        Assert.Null(store.End(id: "lane", turn: 1));
-        Assert.Null(store.Summary(id: "lane", turn: 1));
+        Assert.Null(@object: store.End(id: "lane", turn: 1));
+        Assert.Null(@object: store.Summary(id: "lane", turn: 1));
         var runs = new AgentRuns(clock: TimeProvider.System, store: store);
-        Assert.Equal(AgentStreams.CodexSession, Assert.Single(runs.List(cancellationToken: TestContext.Current.CancellationToken, running: true)).Session);
-    }
 
+        Assert.Equal(AgentStreams.CodexSession, Assert.Single(collection: runs.List(cancellationToken: TestContext.Current.CancellationToken, running: true)).Session);
+    }
     [Fact]
     public void A_run_is_created_once() {
         using var scratch = new ScratchStore();
@@ -57,7 +58,7 @@ public sealed class AgentRunStoreLawTests {
         Assert.True(condition: store.TryCreate(run: scratch.Run(id: "lane")));
         Assert.True(condition: store.TryClaimTurn(id: "lane", turn: Claim(turn: 1)));
         Assert.False(condition: store.TryClaimTurn(id: "lane", turn: Claim(session: "s", turn: 1)));
-        Assert.Null(store.Turn(id: "lane", turn: 1)?.Session);
+        Assert.Null(@object: store.Turn(id: "lane", turn: 1)?.Session);
         Assert.True(condition: store.TryWritePrompt(id: "lane", prompt: "first", turn: 1));
         Assert.False(condition: store.TryWritePrompt(id: "lane", prompt: "second", turn: 1));
         Assert.Equal(expected: "first", actual: File.ReadAllText(path: store.PromptOf(id: "lane", turn: 1)));
@@ -88,13 +89,13 @@ public sealed class AgentRunStoreLawTests {
         File.WriteAllText(path: store.FileOf(id: "lane", name: "turn-1.end.json"), contents: $$"""{"endedUtc":"2026-01-01T00:00:00+00:00","reason":{{reason}}}""");
         Assert.Equal(expected: read, actual: (store.End(id: "lane", turn: 1) is not null));
     }
-    [Theory]
     [InlineData("\"claude\"", true)]
     [InlineData("\"unknown\"", false)]
     [InlineData("1", false)]
     [InlineData("{}", false)]
     [InlineData("[]", false)]
     [InlineData("true", false)]
+    [Theory]
     public void A_run_CLI_is_read_only_as_a_known_CLI_name(string cli, bool read) {
         using var scratch = new ScratchStore();
         var store = scratch.Store;
@@ -116,23 +117,24 @@ public sealed class AgentRunStoreLawTests {
 
         scratch.Claim(id: "lane", turn: 1);
         StandInLauncher.End(id: "lane", store: store, stream: "failed");
-        Assert.True(store.TryWriteRelay(id: "lane", relay: request));
-        Assert.True(store.TryWriteRelayHold(id: "lane", hold: hold));
+        Assert.True(condition: store.TryWriteRelay(id: "lane", relay: request));
+        Assert.True(condition: store.TryWriteRelayHold(hold: hold, id: "lane"));
         var token = TestContext.Current.CancellationToken;
-        var attempts = Enumerable.Range(start: 0, count: 8).Select(writer => Task.Run(async () => {
+        var attempts = Enumerable.Range(count: 8, start: 0).Select(selector: writer => Task.Run(async () => {
             var runs = new AgentRuns(clock: TimeProvider.System, launcher: new StandInLauncher(store: store), store: store);
             var answer = await runs.RelayAsync(id: "lane", request: new AgentRelayRequest(Cli: "claude", Id: $"next-{writer}"), cancellationToken: token);
+
             return !answer.Refused;
         }, token));
-        var won = await Task.WhenAll(attempts);
+        var won = await Task.WhenAll(tasks: attempts);
 
-        Assert.Single(won, static value => value);
-        Assert.Equal($"next-{Array.IndexOf(won, true)}", store.Relay(id: "lane")?.Next);
-        Assert.Null(store.RelayHold(id: "lane"));
+        Assert.Single(collection: won, predicate: static value => value);
+        Assert.Equal($"next-{Array.IndexOf(array: won, value: true)}", store.Relay(id: "lane")?.Next);
+        Assert.Null(@object: store.RelayHold(id: "lane"));
         Assert.Equal(2, store.Runs().Count);
         Assert.Contains("original", File.ReadAllText(path: store.FileOf(id: "lane", name: "relay.1.json")));
         Assert.Contains("\"failed\"", File.ReadAllText(path: store.FileOf(id: "lane", name: "relay.1.held.json")));
-        Assert.False(File.Exists(path: store.FileOf(id: "lane", name: "relay.2.json")));
+        Assert.False(condition: File.Exists(path: store.FileOf(id: "lane", name: "relay.2.json")));
     }
     // Writers racing for one end record: exactly one wins, and the record is the winner's.
     [Fact]
@@ -146,7 +148,7 @@ public sealed class AgentRunStoreLawTests {
         var won = new bool[Writers];
 
         // Threads of their own, so every writer reaches the barrier however few pool threads there are.
-        var threads = Enumerable.Range(start: 0, count: Writers).Select(selector: writer => new Thread(start: () => {
+        var threads = Enumerable.Range(count: Writers, start: 0).Select(selector: writer => new Thread(start: () => {
             start.SignalAndWait();
             won[writer] = store.TryWriteEnd(end: new AgentEndRecord(Detail: $"writer {writer}", EndedUtc: DateTimeOffset.UtcNow, ExitCode: writer, Reason: AgentEndReason.Exited), id: "lane", turn: 1);
         })).ToArray();
@@ -156,7 +158,6 @@ public sealed class AgentRunStoreLawTests {
         Assert.Single(collection: won, predicate: static w => w);
         Assert.Equal(expected: Array.IndexOf(array: won, value: true), actual: store.End(id: "lane", turn: 1)?.ExitCode);
     }
-    [Theory]
     [InlineData("a", true)]
     [InlineData("agents-tests", true)]
     [InlineData("claude-20261216-235334-2", true)]
@@ -172,6 +173,7 @@ public sealed class AgentRunStoreLawTests {
     [InlineData("a b", false)]
     [InlineData("a:b", false)]
     [InlineData("lané", false)]
+    [Theory]
     public void A_run_id_is_letters_digits_and_dash_underscore_dot_starting_with_a_letter_or_digit(string id, bool valid) => Assert.Equal(expected: valid, actual: AgentRunStore.IsValidId(id: id));
     [Fact]
     public void A_run_id_is_at_most_80_characters() {
@@ -192,7 +194,7 @@ public sealed class AgentRunStoreLawTests {
         using var scratch = new ScratchStore();
         var path = Path.Combine(path1: scratch.Worktree, path2: "stream.jsonl");
 
-        File.WriteAllText(path: path, contents: written);
+        File.WriteAllText(contents: written, path: path);
         var (reading, folded) = AgentEventStream.Fold(cli: AgentCli.Claude, path: path, reading: AgentTurnReading.Empty, through: 0);
 
         Assert.Equal(expected: (events, through), actual: (reading.Events, folded));
@@ -219,7 +221,7 @@ public sealed class AgentRunStoreLawTests {
         var whole = AgentEventStream.Fold(cli: reader, path: path, reading: AgentTurnReading.Empty, through: 0);
 
         Assert.Equal(expected: Shape(reading: reader.Read(lines: lines)), actual: Shape(reading: whole.Reading));
-        for (var split = 0; split <= lines.Length; split++) {
+        for (var split = 0; (split <= lines.Length); split++) {
             var head = reader.Read(lines: lines[..split]);
             var offset = lines[..split].Sum(selector: static line => (Encoding.UTF8.GetByteCount(s: line) + 1L));
             var resumed = AgentEventStream.Fold(cli: reader, path: path, reading: head, through: offset);
@@ -243,7 +245,7 @@ public sealed class AgentRunStoreLawTests {
         File.WriteAllText(path: scratch.Store.EventsOf(id: "lane", turn: 1), contents: $"{junk}\n{lines[^1]}\n");
         scratch.Beat(at: DateTimeOffset.UtcNow, id: "lane", reading: covered, through: (junk.Length + 1), turn: 1);
         scratch.End(exitCode: 0, id: "lane", reason: AgentEndReason.Exited, turn: 1);
-        var status = Assert.Single(runs.List(cancellationToken: TestContext.Current.CancellationToken, running: false));
+        var status = Assert.Single(collection: runs.List(cancellationToken: TestContext.Current.CancellationToken, running: false));
 
         Assert.Equal(expected: lines.Length, actual: status.Events);
         Assert.Equal(expected: AgentRunState.Succeeded, actual: status.State);
@@ -259,8 +261,8 @@ public sealed class AgentRunStoreLawTests {
         scratch.Events(cli: "codex", id: "lane", stream: "first", turn: 1);
         File.WriteAllText(path: scratch.Store.FileOf(id: "lane", name: "turn-1.summary.json"), contents: "{\"beatUtc\":");
         scratch.End(exitCode: 0, id: "lane", reason: AgentEndReason.Exited, turn: 1);
-        Assert.Null(scratch.Store.Summary(id: "lane", turn: 1));
-        Assert.Equal(expected: AgentRunState.Succeeded, actual: Assert.Single(runs.List(cancellationToken: TestContext.Current.CancellationToken, running: false)).State);
+        Assert.Null(@object: scratch.Store.Summary(id: "lane", turn: 1));
+        Assert.Equal(expected: AgentRunState.Succeeded, actual: Assert.Single(collection: runs.List(cancellationToken: TestContext.Current.CancellationToken, running: false)).State);
     }
     // A turn is launched once its launcher claimed it, before its prompt and supervisor exist; turns are counted in order,
     // so a stray later claim past a gap is no turn.
@@ -304,7 +306,6 @@ public sealed class AgentRunStoreLawTests {
         Assert.Null(@object: store.End(id: "lane", turn: 1));
         Assert.Null(@object: store.Run(id: "no-such-run"));
     }
-
     [Fact]
     public void Tail_drops_a_partial_first_line_when_seeking_into_a_long_log() {
         using var scratch = new ScratchStore();

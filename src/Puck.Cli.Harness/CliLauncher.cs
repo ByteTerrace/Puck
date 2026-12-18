@@ -18,6 +18,17 @@ public static class CliLauncher {
     // The newest helper and the one before it: a refresh leaves a running launcher's helper in place.
     private const int HelperCapacity = 2;
 
+    /// <summary>Says what a machine lacks to compile the native launcher, or <see langword="null"/> when it lacks nothing
+    /// this can see: .NET Native AOT links the image with the platform's C toolchain, which on Linux is clang or gcc on
+    /// PATH. Without one the SDK fails deep inside the publish with "Platform linker ('clang' or 'gcc') not found".</summary>
+    /// <param name="found">Whether an executable of the given name is on PATH.</param>
+    /// <returns>The refusal's reason, naming what to install, or <see langword="null"/>.</returns>
+    public static string? MissingLinker(Func<string, bool> found) {
+        ArgumentNullException.ThrowIfNull(argument: found);
+        if (!OperatingSystem.IsLinux() || found(arg: "clang") || found(arg: "gcc")) { return null; }
+
+        return "the launcher is compiled with .NET Native AOT, which links it with clang or gcc, and neither is on PATH. Install clang (Debian and Ubuntu: sudo apt install clang zlib1g-dev; Fedora: sudo dnf install clang zlib-devel; Arch: sudo pacman -S clang), or on a read-only system image such as SteamOS's, install it in a container and export it to PATH (distrobox create --name dev; distrobox enter dev -- sudo apt install clang zlib1g-dev; distrobox-export --bin /usr/bin/clang --export-path ~/.local/bin), then run puck setup --launcher again";
+    }
     /// <summary>Installs or refreshes the launcher in <paramref name="directory"/> from <paramref name="root"/>, with a
     /// copy of the checkout's published CLI as the helper. The native image may be mapped for hours: <see cref="AtomicFile"/>
     /// moves a mapped image aside on Windows. A helper a running launcher holds stays published until it is released.</summary>
@@ -41,6 +52,10 @@ public static class CliLauncher {
         using var slot = await CliLease.AcquireAsync(name: "build", ancestor: ProcessInspection.IsAncestor, checkout: root, holder: "puck setup",
             root: await CliLease.RootAsync(cancellationToken: cancellationToken, checkout: root).ConfigureAwait(continueOnCapturedContext: false),
             cancellationToken: cancellationToken, clock: TimeProvider.System, wait: CliLease.DefaultWait).ConfigureAwait(continueOnCapturedContext: false);
+
+        if (MissingLinker(found: static name => (SourceTreeStamp.OnPath(name: name) is not null)) is { } missing) {
+            return CliExit.Refuse(verb: Verb, what: "--launcher", why: missing);
+        }
         using var staging = RunDirectory.Create(prefix: "puck-launcher-", keepOnFailure: false);
 
         // File-based apps accept SDK switches only. Directory.Build.rsp already disables node reuse.

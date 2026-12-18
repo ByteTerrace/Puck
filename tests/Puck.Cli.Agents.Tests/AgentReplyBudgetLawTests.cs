@@ -15,22 +15,23 @@ namespace Puck.Cli.Agents.Tests;
 /// 420 characters; groups grow with the kinds of run, not their number.
 /// </remarks>
 public sealed class AgentReplyBudgetLawTests {
-    private const int OverviewCharacters = 5_500;
     private const int GroupsCharacters = 6_000;
+    private const int OverviewCharacters = 5_500;
     private const int PageCharacters = 5_500;
+
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
     // A store of ended runs and four running ones, every message, step and id long.
     private static AgentRuns Fill(ScratchStore scratch, int ended) {
-        var clock = new VirtualClock(start: new DateTimeOffset(year: 2026, month: 12, day: 1, hour: 0, minute: 0, second: 0, offset: TimeSpan.Zero));
+        var clock = new VirtualClock(start: new DateTimeOffset(day: 1, hour: 0, minute: 0, month: 12, offset: TimeSpan.Zero, second: 0, year: 2026));
         var said = new string(c: 'm', count: 6_000);
 
         for (var index = 0; (index < (ended + 4)); index++) {
             var id = string.Create(provider: CultureInfo.InvariantCulture, handler: $"run-{index:D4}-{new string(c: 'n', count: 40)}");
-            var cli = (string[])["claude", "codex", "agy"];
+            var cli = ((string[])["claude", "codex", "agy"]);
             var at = clock.GetUtcNow();
 
-            Assert.True(scratch.Store.TryCreate(run: scratch.Run(cli: cli[index % 3], created: at, id: id) with { Effort = (((index % 2) == 0) ? "high" : "medium"), Model = $"model-{((index / 6) % 2)}" }));
+            Assert.True(condition: scratch.Store.TryCreate(run: scratch.Run(cli: cli[(index % 3)], created: at, id: id) with { Effort = (((index % 2) == 0) ? "high" : "medium"), Model = $"model-{((index / 6) % 2)}" }));
             scratch.Claim(at: at, id: id, turn: 1);
             scratch.Beat(at: at, id: id, reading: (AgentTurnReading.Empty with { Activity = new string(c: 's', count: 900), Message = said }), turn: 1);
             if (index < ended) { scratch.End(at: at.AddMinutes(minutes: 1), detail: new string(c: 'e', count: 900), id: id, reason: AgentEndReason.TimedOut, turn: 1); }
@@ -62,7 +63,6 @@ public sealed class AgentReplyBudgetLawTests {
             high: 200, low: -200
         );
     }
-
     // Law: the pages, followed by the id each names, hold every run once, newest first, even while new runs start.
     [Fact]
     public async Task Pages_followed_by_the_id_each_names_hold_every_run_once() {
@@ -80,7 +80,7 @@ public sealed class AgentReplyBudgetLawTests {
             } else {
                 var report = new AgentProbeReport(Runs: page);
 
-                Assert.False(AgentJson.Element(report: report).GetProperty("runs").TryGetProperty("running", out _));
+                Assert.False(condition: AgentJson.Element(report: report).GetProperty(propertyName: "runs").TryGetProperty(propertyName: "running", value: out _));
                 Assert.DoesNotContain("running", AgentText.Describe(report: report));
             }
             listed.AddRange(collection: page.Recent.Select(selector: static run => run.Id));
@@ -97,12 +97,12 @@ public sealed class AgentReplyBudgetLawTests {
         do {
             var page = stats.Page(before: before);
 
-            Assert.Null(page.Groups);
+            Assert.Null(@object: page.Groups);
             Assert.InRange(actual: page.Runs!.Count, high: AgentStatsReport.PageRuns, low: 1);
             counted.AddRange(collection: page.Runs.Select(selector: static run => run.Id));
             before = page.Before;
         } while (before is not null);
         Assert.Equal(stats.Runs.Select(selector: static run => run.Id).Reverse(), counted);
-        Assert.Null(stats.Summary().Runs);
+        Assert.Null(@object: stats.Summary().Runs);
     }
 }
