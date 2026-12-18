@@ -14,7 +14,7 @@ public sealed class StackLaneLawTests {
     [Fact]
     public void TheFirstCallDoesNotSetTheThreadsAmbientContext() {
         using var lane = new StackLane(name: "context lane", stackBytes: (1 << 20));
-        var local = new AsyncLocal<byte[]>();
+        var local = new AsyncLocal<byte[]?>();
         var first = WithContext(lane, local);
 
         GC.Collect();
@@ -25,7 +25,7 @@ public sealed class StackLaneLawTests {
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static WeakReference<byte[]> WithContext(StackLane lane, AsyncLocal<byte[]> local) {
+    private static WeakReference<byte[]> WithContext(StackLane lane, AsyncLocal<byte[]?> local) {
         local.Value = new byte[1024];
         var value = lane.Run(local, static slot => slot.Value, in Reason);
         Assert.Same(local.Value, value);
