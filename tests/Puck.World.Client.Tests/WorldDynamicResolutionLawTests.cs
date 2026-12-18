@@ -56,6 +56,38 @@ public sealed class WorldDynamicResolutionLawTests {
         Assert.True(settings.Temporal);
     }
 
+    // The Deck's release 2 read "floor=quarter" from the echo, then had "pin 0.5" refused as "outside floor 0.5019608..ceiling
+    // 0.8666667" while the echo said ceiling=native; after a 75% pin the echo read ceiling 86.7%.
+    [Fact]
+    public void APinHoldsExactlyTheRangeTheEchoNamesAndLeavingItRestoresTheCeiling() {
+        var settings = new WorldRenderSettings(new WorldRenderDefaults());
+        var view = WorldViewGraphs.WorldInstance;
+        var (floor, ceiling) = settings.PinRange(view);
+
+        Assert.Equal("quarter..three-quarter", $"{WorldRenderScaleTiers.Spell(floor)}..{WorldRenderScaleTiers.Spell(ceiling)}");
+        Assert.Equal("native", WorldRenderScaleTiers.Spell(settings.Ceiling(view)));
+        foreach (var typed in new[] { 0.5f, 0.502f, floor, 0.75f, 0.867f, ceiling, 1f }) {
+            Assert.True(settings.CanPin(view, typed, out var why), why);
+        }
+        Assert.False(settings.CanPin(view, 0.25f, out var below));
+        Assert.Equal("pin 25% for 'world' is outside its range quarter..three-quarter, or 1 for native", below);
+        Assert.False(settings.CanPin(view, 0.9f, out var above));
+        Assert.Equal("pin 90% for 'world' is outside its range quarter..three-quarter, or 1 for native", above);
+
+        Assert.True(settings.SetResolution("*", WorldRenderScaleOperation.Pin, 0.5f, out var refusal), refusal);
+        Assert.Equal(floor, settings.Resolution(view).Pin);
+        Assert.Equal(floor, settings.Floor(view));
+        Assert.True(settings.SetResolution("*", WorldRenderScaleOperation.Pin, 0.75f, out refusal), refusal);
+        Assert.Equal(ceiling, settings.Ceiling(view));
+        Assert.Equal((floor, ceiling), settings.PinRange(view));
+        // Auto keeps adapting under the same ceiling; off renders native again.
+        Assert.True(settings.SetResolution("*", WorldRenderScaleOperation.Auto, 0f, out refusal), refusal);
+        Assert.Equal(ceiling, settings.Ceiling(view));
+        Assert.True(settings.SetResolution("*", WorldRenderScaleOperation.Off, 0f, out refusal), refusal);
+        Assert.Equal(1f, settings.Ceiling(view));
+        Assert.Equal((floor, ceiling), settings.PinRange(view));
+    }
+
     [Fact]
     public void ScaledViewsReuseTheirQualityUntilAnInputChanges() {
         var first = new WorldRenderDefaults();
