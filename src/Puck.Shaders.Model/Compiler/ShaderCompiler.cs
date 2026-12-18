@@ -478,17 +478,10 @@ public sealed partial class ShaderCompiler {
     private async Task<StageOutcome> BuildAsync(StageWork work, IReadOnlyList<ShaderTarget> targets, string[] keys, byte[]?[] bytecode, CancellationToken cancellationToken) {
         var stage = work.Stage;
         var diagnostics = new List<ShaderDiagnostic>();
-        // In the temporary directory, not the cache, and short: every path below it reaches DXC, which refuses paths past
-        // the Windows 260-character limit, and a cache may lie anywhere. The per-key gate already serializes builds of one
-        // key, so 48 random bits never collide in practice. The name is a run directory's (build/RunDirectory.cs), owned by
-        // this process, so a killed compile's leftover is swept once the process has finished.
-        var buildId = Guid.NewGuid().ToString(format: "N")[..12];
-        var buildRoot = Path.Combine(
-            path1: Path.GetTempPath(),
-            path2: $"puck-dxc-{Environment.ProcessId.ToString(provider: CultureInfo.InvariantCulture)}-{buildId}"
-        );
+        // DXC needs short paths even when the cache is deep. Hold the snapshot through the
+        // last output read, since a sweeper in another sandbox may not see this process.
+        var buildRoot = RunDirectory.CreatePath(prefix: "dxc");
 
-        Directory.CreateDirectory(path: buildRoot);
         try {
             foreach (var dependency in work.Closure.Contents) {
                 var dependencyPath = SnapshotPath(
@@ -616,11 +609,7 @@ public sealed partial class ShaderCompiler {
                 RanTool: true
             );
         } finally {
-            try {
-                ConfinedDirectory.RemoveTree(path: buildRoot);
-            } catch (Exception error) when ((error is IOException or UnauthorizedAccessException or PlatformNotSupportedException)) {
-                // Scratch cleanup is optional: a directory that stays, or a host without confined removal, never replaces the build's outcome or failure.
-            }
+            _ = RunDirectory.TryDelete(path: buildRoot);
         }
     }
     // Collects one stage's closure and the layout its snapshot gives it: every file by its path below the deepest
