@@ -121,6 +121,11 @@ internal sealed unsafe partial class WaylandNativeWindow : INativeWindow, INativ
         AddListener(listener: ToplevelListener, proxy: m_toplevel);
 
         ApplyTitleAndAppId();
+        if (m_options.StartFullscreen || LinuxWindowExtent.InGamescope(environment: Environment.GetEnvironmentVariable)) {
+            WaylandClient.Fullscreen(toplevel: m_toplevel);
+        } else if (m_options.StartMaximized) {
+            WaylandClient.Maximize(toplevel: m_toplevel);
+        }
 
         WaylandClient.Commit(surface: m_surface);
         _ = WaylandClient.wl_display_roundtrip(display: m_display);

@@ -1,5 +1,5 @@
-// The debug world set: what every world of the set shares, whatever ground it stands on and whoever plays it. The
-// bodies, gravity, collision and pacing, a clear midday sun under a pale studio sky with light studio air. It seats no
+// The gallery set: what every world of the set shares, whatever ground it stands on and whoever plays it. The
+// bodies, gravity and collision, a clear midday sun under a pale studio sky with light studio air. It seats no
 // character and brings no ground, spawn point or camera: a world built on it composes its player (player.puck, the
 // standard player module wearing the default character, or another avatar such as the standard's walker), stands its own ground,
 // names the spawn point its seats boot at (`bodies.seatSpawns`) and overrides what it needs of the rest by id. The labs'
@@ -33,14 +33,8 @@ gravity: uniformGravity()
 host {
   backend: auto
   exitAfterSeconds: 0
-  fullscreen: false
-  height: 900
   journalDepth: 2000
-  presentMode: Vsync
-  presentation: Windowed
   surfaceFormat: r8g8b8a8
-  targetHertz: 60
-  width: 1280
 }
 
 render {

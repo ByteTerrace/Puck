@@ -735,13 +735,8 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
 
         return 1;
     }
-    // The engine holds no window size of its own (WorldHostDefaults.Absent has zero extent), so a windowed boot of a
-    // document that authors none would open a window one pixel wide: refuse it as configuration instead.
-    if (
-        !hostSettings.Headless &&
-        (((widthOverride ?? worldSource.Definition.Host.Width) <= 0) || ((heightOverride ?? worldSource.Definition.Host.Height) <= 0))
-    ) {
-        Console.Error.WriteLine(value: "[world.host: refused: a windowed boot needs a window size, and the document authors no host.width and host.height; author them (a lab builds on the labs' stage, `import \"stage\" defaults`) or pass --width and --height]");
+    if ((widthOverride is <= 0 or > WorldHostDefaults.MaxDisplayExtent) || (heightOverride is <= 0 or > WorldHostDefaults.MaxDisplayExtent)) {
+        Console.Error.WriteLine(value: $"[world.host: refused: --width and --height take 1..{WorldHostDefaults.MaxDisplayExtent} pixels]");
 
         return 1;
     }

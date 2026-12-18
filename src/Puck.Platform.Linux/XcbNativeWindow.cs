@@ -136,7 +136,7 @@ internal sealed partial class XcbNativeWindow : INativeWindow, IWindowInputSourc
         var fills = (m_options.StartFullscreen || LinuxWindowExtent.InGamescope(environment: Environment.GetEnvironmentVariable));
         (Width, Height) = LinuxWindowExtent.Fit(fills: fills, height: m_options.Height, screenHeight: m_screenHeight, screenWidth: m_screenWidth, width: m_options.Width);
 
-        if ((Width != m_options.Width) || (Height != m_options.Height)) {
+        if (fills || (Width != m_options.Width) || (Height != m_options.Height)) {
             EngineDiagnostics.For(source: "Puck.Platform.Linux")?.WriteLine(value: $"[window] {Width}x{Height}, {(fills ? "filling" : "within")} its {m_screenWidth}x{m_screenHeight} screen{(fills && !m_options.StartFullscreen ? " under Gamescope" : string.Empty)}; the host asked for {m_options.Width}x{m_options.Height}");
         }
 
@@ -160,7 +160,11 @@ internal sealed partial class XcbNativeWindow : INativeWindow, IWindowInputSourc
         ApplyTitle();
         m_stateAtom = InternAtom(name: "_NET_WM_STATE");
         m_hiddenAtom = InternAtom(name: "_NET_WM_STATE_HIDDEN");
-        if (fills) { RequestFullscreen(); }
+        if (fills) {
+            RequestState(InternAtom(name: "_NET_WM_STATE_FULLSCREEN"));
+        } else if (m_options.StartMaximized) {
+            RequestState(InternAtom(name: "_NET_WM_STATE_MAXIMIZED_HORZ"), InternAtom(name: "_NET_WM_STATE_MAXIMIZED_VERT"));
+        }
         m_deleteWindowAtom = RegisterDeleteWindowProtocol();
         SelectTouch();
         _ = Xcb.xcb_flush(connection: m_connection);
@@ -535,19 +539,16 @@ internal sealed partial class XcbNativeWindow : INativeWindow, IWindowInputSourc
             Libc.free(pointer: reply);
         }
     }
-    // Asks the window manager, before the window maps, to show it fullscreen (EWMH's _NET_WM_STATE_FULLSCREEN), which
-    // Gamescope answers by sizing a game's window to its screen.
-    private void RequestFullscreen() {
-        var fullscreenAtom = InternAtom(name: "_NET_WM_STATE_FULLSCREEN");
-
-        if ((m_stateAtom == 0) || (fullscreenAtom == 0)) {
+    // Before the window maps, ask the window manager for fullscreen or maximization on its chosen monitor.
+    private void RequestState(params uint[] atoms) {
+        if ((m_stateAtom == 0) || atoms.Contains(value: 0U)) {
             return;
         }
 
         _ = Xcb.xcb_change_property_atom(
             connection: m_connection,
-            data: [fullscreenAtom],
-            dataLength: 1,
+            data: atoms,
+            dataLength: (uint)atoms.Length,
             format: 32,
             mode: XcbPropModeReplace,
             property: m_stateAtom,

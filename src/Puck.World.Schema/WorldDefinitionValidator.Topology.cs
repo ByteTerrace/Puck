@@ -164,16 +164,18 @@ public static partial class WorldDefinitionValidator {
             errors.Add(item: $"host.presentation '{host.Presentation}' is not a defined WorldHostPresentation.");
         }
 
+        var minimum = (((host.Width, host.Height) == (0, 0)) ? 0 : 1);
+
         RequireIntRange(
             value: host.Width,
-            min: 1,
+            min: minimum,
             max: WorldHostDefaults.MaxDisplayExtent,
             name: "host.width",
             errors: errors
         );
         RequireIntRange(
             value: host.Height,
-            min: 1,
+            min: minimum,
             max: WorldHostDefaults.MaxDisplayExtent,
             name: "host.height",
             errors: errors

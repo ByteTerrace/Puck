@@ -1761,6 +1761,7 @@ public static class WorldBootComposition {
             );
             options.Mode = NativeWindowMode.PlatformWindow;
             options.StartFullscreen = hostSettings.Fullscreen;
+            options.StartMaximized = hostSettings.StartMaximized;
             options.Title = (hostSettings.Title ?? WorldApplicationDefaults.WindowTitle);
             options.Width = ((uint)hostSettings.Width);
         });

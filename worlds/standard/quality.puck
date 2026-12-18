@@ -345,6 +345,8 @@ render {
       quality: high
       hostMemoryMiB: 10240
       frameBar { width: 1280, height: 800, hertz: 45 }
+      // Keep the high preset's ceiling and floor. Follow the cost of the views on this display.
+      table: qualityTiers.high with { dynamicResolution: true }
     }
     // The Steam Machine is a device target of its own, beside the Deck: a discrete adapter (RADV names it "AMD Steam
     // Machine (RADV NAVI33)", 8 GiB of its own memory) on a 16 GiB host, so, unlike the Deck, its host and device bars

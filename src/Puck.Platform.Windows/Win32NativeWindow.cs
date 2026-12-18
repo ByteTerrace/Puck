@@ -20,6 +20,7 @@ internal sealed partial class Win32NativeWindow : INativeWindow, INativeWindowCu
     private const int GwlpUserData = -21;
     private const int MonitorDefaultToNearest = 2;
     private const int PmRemove = 0x0001;
+    private const int SwShowMaximized = 3;
     private const int SwShow = 5;
     private const int SwpFrameChanged = 0x0020;
     private const int SwpNoActivate = 0x0010;
@@ -269,7 +270,7 @@ internal sealed partial class Win32NativeWindow : INativeWindow, INativeWindowCu
         }
 
         if (!User32.ShowWindow(
-            command: SwShow,
+            command: ((m_options.StartMaximized && !m_options.StartFullscreen) ? SwShowMaximized : SwShow),
             windowHandle: m_windowHandle
         )) {
             _ = Marshal.GetLastWin32Error();

@@ -55,7 +55,7 @@ public sealed class DisplayTimingSourcesLawTests {
         Assert.Null(@object: DisplayTimingSources.Of(presenter: new object(), window: new object()));
         Assert.Equal(expected: DisplayTimingSnapshot.Unknown, actual: new DisplayTimingSources(presenter: null, window: null).QueryDisplayTiming());
     }
-    // The Deck: the gallery authors 60 Hz, Gamescope's refresh cycle reads 45 Hz, and the swap chain then presents on
+    // An explicit limit: a world authors 60 Hz, Gamescope's refresh cycle reads 45 Hz, and the swap chain then presents on
     // every one of the panel's refreshes.
     [Fact]
     public void AnAuthoredSixtyOnAFortyFiveHertzPanelPacesAtFortyFive() {

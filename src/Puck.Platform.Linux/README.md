@@ -25,7 +25,9 @@ The Linux concrete backends behind `Puck.Platform`'s contracts.
   position to set. The X11 window opens within its screen, and at its screen's
   size, asking for EWMH fullscreen, when it starts fullscreen or runs under
   Gamescope (`LinuxWindowExtent`), where a window of another size is scaled
-  down between bars. X11 tracks map and unmap events and the window manager's
+  down between bars. With no requested size the window manager maximizes the
+  window. Wayland requests maximization or fullscreen before its first configure
+  and uses the compositor's dimensions. X11 tracks map and unmap events and the window manager's
   `_NET_WM_STATE_HIDDEN` flag, including mapped previews. Wayland takes the
   suspended state from xdg-shell v6 where offered. Earlier versions have no
   such state. Losing focus alone leaves either window visible.

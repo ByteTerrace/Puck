@@ -155,6 +155,8 @@ internal static unsafe partial class WaylandClient {
     public static nint CreateSurface(nint compositor) => Create(@interface: SurfaceInterface, opcode: WlCompositorCreateSurfaceOpcode, parent: compositor);
     public static nint GetXdgSurface(nint wmBase, nint surface) => Create(parent: wmBase, opcode: XdgWmBaseGetXdgSurfaceOpcode, @interface: XdgSurfaceInterface, surface);
     public static nint GetToplevel(nint xdgSurface) => Create(@interface: XdgToplevelInterface, opcode: XdgSurfaceGetToplevelOpcode, parent: xdgSurface);
+    public static void Maximize(nint toplevel) => Request(proxy: toplevel, opcode: 9);
+    public static void Fullscreen(nint toplevel) => Request(proxy: toplevel, opcode: 11, 0);
     public static void SetToplevelTitle(nint toplevel, nint titleUtf8) => Request(proxy: toplevel, opcode: XdgToplevelSetTitleOpcode, titleUtf8);
     public static void SetToplevelAppId(nint toplevel, nint appIdUtf8) => Request(proxy: toplevel, opcode: XdgToplevelSetAppIdOpcode, appIdUtf8);
     public static void AckConfigure(nint xdgSurface, uint serial) => Request(proxy: xdgSurface, opcode: XdgSurfaceAckConfigureOpcode, (nint)serial);
@@ -476,12 +478,20 @@ internal static unsafe partial class WaylandClient {
                     ("configure_bounds", "4ii", null),
                     ("wm_capabilities", "5a", null)
                 ]),
-                methodCount: 4,
+                methodCount: 12,
                 methods: BuildMessages(messages: [
                     ("destroy", "", null),
                     ("set_parent", "?o", null),
                     ("set_title", "s", null),
-                    ("set_app_id", "s", null)
+                    ("set_app_id", "s", null),
+                    ("show_window_menu", "ouii", null),
+                    ("move", "ou", null),
+                    ("resize", "ouu", null),
+                    ("set_max_size", "ii", null),
+                    ("set_min_size", "ii", null),
+                    ("set_maximized", "", null),
+                    ("unset_maximized", "", null),
+                    ("set_fullscreen", "?o", null)
                 ]),
                 name: "xdg_toplevel",
                 version: XdgVersion

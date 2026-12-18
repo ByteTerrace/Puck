@@ -216,8 +216,7 @@ public enum WorldHostPresentation : byte {
 /// <see cref="Absent"/> (no presentation).
 /// </summary>
 /// <param name="Presentation">Which boot shape the world composes — see <see cref="WorldHostPresentation"/>. Defaults
-/// to <see cref="WorldHostPresentation.Windowed"/>, so every world authored before this field existed boots
-/// byte-identically; the <c>--headless</c> CLI flag reflects <see cref="WorldHostPresentation.None"/> for a single run
+/// to <see cref="WorldHostPresentation.Windowed"/> within a host section. The <c>--headless</c> CLI flag reflects <see cref="WorldHostPresentation.None"/> for a single run
 /// without editing the document.</param>
 /// <param name="BackendRow">A scalar kind=Text state row whose slot names the backend token, read at boot after
 /// state first-fills. Declaring this beside a literal <paramref name="Backend"/> is refused. This boot-only site
@@ -231,8 +230,8 @@ public enum WorldHostPresentation : byte {
 /// <para>Declared together with <paramref name="Backend"/> it is refused by name — this record is a class, so
 /// presence is honestly observable here, unlike <c>bodies.capacityRow</c>'s struct-typed
 /// site.</para></param>
-/// <param name="Width">The window client width in pixels.</param>
-/// <param name="Height">The window client height in pixels.</param>
+/// <param name="Width">The window client width in pixels. Omit both dimensions to let the display choose.</param>
+/// <param name="Height">The window client height in pixels. Omit both dimensions to let the display choose.</param>
 /// <param name="SurfaceFormat">The preferred swapchain format: <see cref="GpuPixelFormat.R8G8B8A8Unorm"/> or
 /// <see cref="GpuPixelFormat.B8G8R8A8Unorm"/>, authored as <c>r8g8b8a8</c> or <c>b8g8r8a8</c>.</param>
 /// <param name="Fullscreen">Whether the window enters borderless fullscreen when first shown.</param>
@@ -281,14 +280,14 @@ public enum WorldHostPresentation : byte {
 /// <see langword="null"/> for <see cref="DisplayOutput.SdrWhiteNits"/>. An SDR output shows white at its own white
 /// level whatever this is.</param>
 public sealed record WorldHostDefaults(
-    WorldHostPresentation Presentation,
-    int Width,
-    int Height,
-    GpuPixelFormat SurfaceFormat,
-    bool Fullscreen,
-    PresentMode PresentMode,
-    double TargetHertz,
-    int ExitAfterSeconds,
+    WorldHostPresentation Presentation = WorldHostPresentation.Windowed,
+    int Width = 0,
+    int Height = 0,
+    GpuPixelFormat SurfaceFormat = GpuPixelFormat.R8G8B8A8Unorm,
+    bool Fullscreen = false,
+    PresentMode PresentMode = PresentMode.Vsync,
+    double TargetHertz = 0,
+    int ExitAfterSeconds = 0,
     // OPTIONAL: both are documented as null-by-default (loopback-only, no genlock), so absence is the ordinary
     // case and saying so with a default is what keeps a world document from spelling the absence out.
     [property: DocumentText("a clock election policy")]
@@ -311,6 +310,13 @@ public sealed record WorldHostDefaults(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] DisplayColorSpace ColorSpace = DisplayColorSpace.Srgb,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? PaperWhiteNits = null
 ) {
+    /// <summary>Gets the size for offscreen composition and the restored desktop window. With no authored
+    /// dimensions the visible window starts maximized and the display supplies its actual extent.</summary>
+    [JsonIgnore]
+    public (int Width, int Height) InitialExtent => ((Width, Height) == (0, 0))
+        ? (Puck.Abstractions.Windowing.NativeWindowOptions.DefaultWidth, Puck.Abstractions.Windowing.NativeWindowOptions.DefaultHeight)
+        : (Width, Height);
+
     /// <summary>The default number of document edits retained for undo.</summary>
     public const int DefaultJournalDepth = 128;
 
