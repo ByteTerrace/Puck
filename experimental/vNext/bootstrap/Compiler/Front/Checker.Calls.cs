@@ -42,7 +42,7 @@ public sealed partial class Checker {
             return Bad("N008", callee.Span, $"'{name}' is {(other.What is null ? "a value" : other.What)}, not a function", Replace(s.Span, name));
         }
         var near = Nearest.To(name, functions.Keys.Concat(externals.Keys).Concat(BuiltIns.Keys).Concat(Conversions));
-        return Bad("N001", callee.Span, $"no function is named '{name}'" + (near is null ? "" : $"; did you mean '{near}'?"), near is null ? Replace(s.Span, "0") : Replace(callee.Span, near));
+        return Bad("N001", callee.Span, $"no function is named '{name}'" + (near is null ? "" : $"; did you mean '{near}'?"), near is null ? Stand(s.Span, "0") : Replace(callee.Span, near));
     }
 
     /// <summary>Checks a count of arguments; a fix adds zeros or cuts what is extra.</summary>
@@ -59,7 +59,7 @@ public sealed partial class Checker {
 
     Expr FunctionCall(Syntax s, FunctionSymbol f) {
         if (where == Where.Constant) {
-            return Bad("A004", s.Span, "a constant is known when the module compiles, and a function runs later", Replace(s.Span, Zero(f.Result)));
+            return Bad("A004", s.Span, "a constant is known when the module compiles, and a function runs later", Stand(s.Span, Zero(f.Result)));
         }
         if (f.Inbound != Convention.Puck) {
             return Bad("N008", s.Span, $"'{f.Name}' is entered by foreign code, not called; its address is address({f.Name})", Replace(s.Span, $"address({f.Name})"));
@@ -91,7 +91,7 @@ public sealed partial class Checker {
         foreach (var (a, i) in (args ?? Seq<Expr>.Empty).Select((a, i) => (a, i)).Skip(types.Count)) {
             if (AbiOf(a.Type) is null or AbiType.F32) {
                 var node = ArgumentsOf(s)[i].Value;
-                return Bad("T012", node.Span, $"an argument past '...' is an integer, bool or ptr, not {a.Type}", Replace(node.Span, "0"));
+                return Bad("T012", node.Span, $"an argument past '...' is an integer, bool or ptr, not {a.Type}", Stand(node.Span, "0"));
             }
         }
         if (args is null || e.Result.IsUnknown) {
@@ -122,7 +122,7 @@ public sealed partial class Checker {
             var export = import.Exports.FirstOrDefault(x => x.Name == name);
             if (export is null || name is "tick") {
                 var near = Nearest.To(name, import.Exports.Select(x => x.Name).Where(x => x != "tick"));
-                return Bad("N010", member.Span, $"module '{left.Text}' exports no function '{name}'" + (near is null ? "" : $"; did you mean '{near}'?"), near is null ? Replace(s.Span, "0") : Replace(member.Span, near));
+                return Bad("N010", member.Span, $"module '{left.Text}' exports no function '{name}'" + (near is null ? "" : $"; did you mean '{near}'?"), near is null ? Stand(s.Span, "0") : Replace(member.Span, near));
             }
             var types = export.Parameters.Select(p => Plains[p]).ToList();
             if (!Counted(s, $"{left.Text}.{name}", types.Count, types)) {
@@ -167,7 +167,7 @@ public sealed partial class Checker {
             var i = a.Name is null ? -1 : r.Find(a.Name);
             if (i < 0 || parts[i] is not null) {
                 return Bad("T021", a.Node.Span, a.Name is null ? $"a {r.Name} names its members: {string.Join(", ", r.Members.Select(m => $"{m.Name} = ..."))}"
-                    : i < 0 ? $"{r.Name} has no member '{a.Name}'" : $"'{a.Name}' is given twice", Replace(s.Span, Zero(r)));
+                    : i < 0 ? $"{r.Name} has no member '{a.Name}'" : $"'{a.Name}' is given twice", Stand(s.Span, Zero(r)));
             }
             parts[i] = Unwrapped(() => Coerce(Bind(a.Value, r.Members[i].Type), r.Members[i].Type, a.Value.Span));
             bad |= parts[i]!.Type.IsUnknown;
@@ -213,7 +213,7 @@ public sealed partial class Checker {
                     return a;
                 }
                 if (a.Type.Pir is not { IsFixed: true } t) {
-                    return Bad("T001", first.Span, $"'{name}' takes a {(name == "wide" ? "fixed32" : "fixed")}, and this is {a.Type}", Replace(s.Span, ConvertText(a.Type, new Ty.Plain((a.Type.Pir ?? PType.Fixed) with { Kind = target }), first.Text)));
+                    return Bad("T001", first.Span, $"'{name}' takes a {(name == "wide" ? "fixed32" : "fixed")}, and this is {a.Type}", Convert(s.Span, a.Type, new Ty.Plain((a.Type.Pir ?? PType.Fixed) with { Kind = target }), first.Text));
                 }
                 return t.Kind == target ? Bad("T019", s.Span, $"this is {a.Type} already", Replace(s.Span, first.Text)) : Converted(new Ty.Plain(t with { Kind = target }), a, Mode.Sat, s.Span, first);
             }
@@ -221,7 +221,7 @@ public sealed partial class Checker {
             case "shown": return ShownValue(s, first);
             case "corner": {
                 var a = Unwrapped(() => Coerce(Bind(first, Ty.I32), Ty.I32, first.Span));
-                return where != Where.Shader ? Bad("E006", s.Span, "corner gives a vertex its place, so only a vertex block uses it", Replace(s.Span, "(0, 0)"))
+                return where != Where.Shader ? Bad("E006", s.Span, "corner gives a vertex its place, so only a vertex block uses it", Stand(s.Span, "(0, 0)"))
                     : a.Type.IsUnknown ? a : new Corner(a);
             }
             case "load": {
@@ -230,7 +230,7 @@ public sealed partial class Checker {
                 Node(s.Span, "it reads memory");
                 return type is null || at.Type.IsUnknown ? UnknownValue : new MemoryRead(type, at);
             }
-            case "store": return Bad("T022", s.Span, "store writes memory and gives no value; write it as a statement of its own", Replace(s.Span, "0"));
+            case "store": return Bad("T022", s.Span, "store writes memory and gives no value; write it as a statement of its own", Stand(s.Span, "0"));
             case "stack": {
                 var bytes = Whole(first, "a buffer's size");
                 Node(s.Span, "it takes the address of a buffer");
@@ -246,12 +246,12 @@ public sealed partial class Checker {
                 }
                 if (!tables.ContainsKey(symbol) && !module.Cells.Contains(symbol) && !(functions.TryGetValue(symbol, out var g) && g.Inbound != Convention.Puck)) {
                     var near = Nearest.To(symbol, tables.Keys.Concat(module.Cells).Concat(functions.Values.Where(x => x.Inbound != Convention.Puck).Select(x => x.Name)));
-                    return Bad("N008", first.Span, "only a table, a cell or a function foreign code enters has an address", near is null ? Replace(s.Span, "null") : Replace(first.Span, near));
+                    return Bad("N008", first.Span, "only a table, a cell or a function foreign code enters has an address", near is null ? Stand(s.Span, "null") : Replace(first.Span, near));
                 }
                 Node(s.Span, "it takes an address");
                 return new SymbolAddress(symbol);
             }
-            case "length": return first.Kind != SyntaxKind.Text ? Bad("T001", first.Span, "length counts a text's bytes, and this is not a text in quotes", Replace(s.Span, "0"))
+            case "length": return first.Kind != SyntaxKind.Text ? Bad("T001", first.Span, "length counts a text's bytes, and this is not a text in quotes", Stand(s.Span, "0"))
                 : Constant(Ty.U64, System.Text.Encoding.UTF8.GetByteCount(Unquote(first.Text)));
             default: return Conversion(s, name, first, wrapping ? Mode.Wrap : Mode.Proved);
         }
@@ -464,10 +464,10 @@ public sealed partial class Checker {
             return value;
         }
         if (value is not Read { Place: { Root.Kind: VariableKind.State } p }) {
-            return Bad("E007", inner.Span, "shown takes a state field or a part of one; compute with it in the tick or the vertex", Replace(s.Span, "0"));
+            return Bad("E007", inner.Span, "shown takes a state field or a part of one; compute with it in the tick or the vertex", Stand(s.Span, "0"));
         }
         if (Presented(value.Type) is not { } type) {
-            return Bad("E007", inner.Span, $"a {value.Type} cannot be shown; show a fixed, i32 or u32", Replace(s.Span, "0"));
+            return Bad("E007", inner.Span, $"a {value.Type} cannot be shown; show a fixed, i32 or u32", Stand(s.Span, "0"));
         }
         return new Shown(p, type);
     }

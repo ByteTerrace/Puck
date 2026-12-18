@@ -184,6 +184,18 @@ public static partial class FrontLaws {
         }
     }
 
+    /// <summary>
+    /// What <c>--fix</c> does by itself never loses code: a slip of two letters is put right, an unknown name with nothing near
+    /// it stays for its author, marked as a stand-in.
+    /// </summary>
+    [Law("front/fix-keeps-code")]
+    public static void FixKeepsCode() {
+        var text = Fixture("slice").Replace("vel * drag", "vle * drag + thrust", StringComparison.Ordinal).Replace("rate 60", "rate 61", StringComparison.Ordinal);
+        var c = Compile(text);
+        Assert.Equal("N001 False, N001 True, W002 False", string.Join(", ", c.Diagnostics.Select(d => $"{d.Code} {d.StandIn}")), Told(c));
+        Assert.Equal(Fixture("slice").Replace("vel * drag", "vel * drag + thrust", StringComparison.Ordinal), Diagnostics.Apply(c.Diagnostics[0].Source, c.Diagnostics, false), "the slips are mended and 'thrust' is left");
+    }
+
     [GeneratedRegex("\"([LSNTERAFW][0-9]{3})\"")]
     private static partial Regex DiagnosticCode();
 

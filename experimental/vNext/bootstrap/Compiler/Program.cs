@@ -7,7 +7,7 @@ namespace Puck.Compiler;
 /// <summary>The command line: <c>puckc check | build | compose | serve | link</c>.</summary>
 public static class Program {
     const string Usage = """
-        puckc check <path>... [--fix] [--json]    read and check the sources; --fix applies every diagnostic's fix
+        puckc check <path>... [--fix] [--json]    read and check the sources; --fix applies each fix that keeps your code
         puckc build <path>... [--out <dir>]       compile the modules to images, interfaces and shaders, by hash
         puckc compose <path>... [--out <dir>]     build, then plan each world; a plan already in <dir> is migrated from
         puckc serve <path>... [--out <dir>]       stay, watch the sources, and compose on every save
@@ -127,7 +127,7 @@ public static class Program {
         }
         // One fix can uncover the next, so check again until nothing is left or nothing changes.
         for (var round = 0; round < 20 && !result.Succeeded; round++) {
-            var next = sources.Select(s => new Source(s.Path, Diagnostics.Apply(s, result.Diagnostics))).ToList();
+            var next = sources.Select(s => new Source(s.Path, Diagnostics.Apply(s, result.Diagnostics, false))).ToList();
             if (next.Zip(sources).All(p => p.First.Text == p.Second.Text)) {
                 break;
             }
@@ -155,6 +155,7 @@ public static class Program {
                 w.WriteString("path", d.Source.Path);
                 Where(w, d.Source, d.Span);
                 w.WriteString("problem", d.Problem);
+                w.WriteBoolean("standIn", d.StandIn);
                 w.WriteStartArray("fix");
                 foreach (var e in d.Fix) {
                     w.WriteStartObject();

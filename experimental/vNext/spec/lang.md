@@ -180,7 +180,9 @@ Two instances of a module have their own names, `left: Lift(lever = pad)`, and a
 
 ## Diagnostics
 
-`path:line:column: error CODE: problem`, then the fix as edits; `puckc check --json` gives both as data and `--fix` applies them.
+`path:line:column: error CODE: problem`, then the fix as edits; `puckc check --json` gives both as data. Some fixes only
+make the program check, a zero for an unknown name or a statement removed: those are marked as stand-ins, and `--fix`
+applies the others and leaves them to the author.
 What the composer refuses keeps its spec's code and text (`LAY08`, `BUD01`, ...), with a place and a fix.
 
 | Codes | About |

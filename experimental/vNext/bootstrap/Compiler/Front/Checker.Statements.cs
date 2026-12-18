@@ -139,7 +139,7 @@ public sealed partial class Checker {
             case SyntaxKind.Return or SyntaxKind.Value: return Give(s, result);
             case SyntaxKind.Break or SyntaxKind.Continue:
                 if (loops == 0) {
-                    Error("A005", s.Span, $"'{s.Text}' leaves a loop, and no loop is here", Replace(s.Span, ""));
+                    Error("A005", s.Span, $"'{s.Text}' leaves a loop, and no loop is here", Stand(s.Span, ""));
                     return null;
                 }
                 flow.Dead = true;
@@ -171,7 +171,7 @@ public sealed partial class Checker {
             Error("A008", n.Span, $"'{s.TextOf(n)}' needs a type or a first value", Insert(n.End, " = 0"));
         }
         if (value is { Type: var none } && none == Ty.None) {
-            Error("T022", valueNode!.Value.Span, "this call gives no value", Replace(valueNode!.Value.Span, "0"));
+            Error("T022", valueNode!.Value.Span, "this call gives no value", Stand(valueNode!.Value.Span, "0"));
             value = UnknownValue;
         }
         var variable = new Variable(s.TextOf(n), type ?? value?.Type ?? Ty.Unknown, VariableKind.Local, n.Span) { Mutable = s.Kind == SyntaxKind.Var };
@@ -207,13 +207,13 @@ public sealed partial class Checker {
             return null;
         }
         if (value.Type == Ty.None) {
-            Error("T022", right.Span, "this call gives no value", Replace(right.Span, Zero(p.Type)));
+            Error("T022", right.Span, "this call gives no value", Stand(right.Span, Zero(p.Type)));
             return null;
         }
         value = Coerce(value, p.Type, right.Span);
         if (where == Where.Migrate && p.Root.Kind == VariableKind.State) {
             if (flow.Assigned(p.Root) || loops > 0 || p.Type != p.Root.Type) {
-                Error("A002", s.Span, $"a migrate assigns every field once, whole; '{p.Root.Name}' {(flow.Assigned(p.Root) ? "already has its value" : loops > 0 ? "is assigned in a loop" : "is assigned in part")}", Replace(s.Span, ""));
+                Error("A002", s.Span, $"a migrate assigns every field once, whole; '{p.Root.Name}' {(flow.Assigned(p.Root) ? "already has its value" : loops > 0 ? "is assigned in a loop" : "is assigned in part")}", Stand(s.Span, ""));
                 return null;
             }
         }
@@ -235,13 +235,13 @@ public sealed partial class Checker {
             root = root.Nodes[0];
         }
         if (root.Kind != SyntaxKind.Name) {
-            Error("N011", s.Span, "only a state field or a var is assigned", Replace(statement.Span, ""));
+            Error("N011", s.Span, "only a state field or a var is assigned", Stand(statement.Span, ""));
             return null;
         }
         var name = root.Text;
         if (Find(name) is not { } v) {
             if (declared.TryGetValue(name, out var other) || name == "old") {
-                Error("N011", root.Span, $"'{name}' is {other.What ?? "the previous state"}, which code does not assign", Replace(statement.Span, ""));
+                Error("N011", root.Span, $"'{name}' is {other.What ?? "the previous state"}, which code does not assign", Stand(statement.Span, ""));
                 return null;
             }
             var near = Nearest.To(name, locals.Values.Where(x => x.Mutable).Select(x => x.Name).Concat(where is Where.Tick or Where.Migrate ? module.Fields.Select(f => f.Variable.Name) : []));
@@ -253,7 +253,7 @@ public sealed partial class Checker {
             if (v.Kind == VariableKind.Local && Text(new Span(Math.Max(0, v.Span.Start - 4), v.Span.Start)) == "let ") {
                 fix = Replace(new Span(v.Span.Start - 4, v.Span.Start - 1), "var");
             } else {
-                fix = Replace(statement.Span, "");
+                fix = Stand(statement.Span, "");
             }
             Error("N011", root.Span, v.Kind switch {
                 VariableKind.State => $"'{name}' is state, which only the tick and migrate assign",
@@ -275,7 +275,7 @@ public sealed partial class Checker {
                 place = new Place(v, place.Leaf, 1, lane, new Ty.Plain(vec.Element));
             } else {
                 var names = place.Type is Ty.Record q ? q.Members.Select(x => x.Name).ToList() : place.Type.Pir is { IsVector: true } w ? [.. "xyzw"[..w.Lanes].Select(c => c.ToString())] : [];
-                Error("N010", m.Span, $"{place.Type} has no member '{part}'" + (names.Count == 0 ? "" : $"; it has {string.Join(", ", names)}"), names.Count == 0 ? Replace(new Span(m.Start - 1, m.End), "") : Replace(m.Span, Nearest.To(part, names) ?? names[0]));
+                Error("N010", m.Span, $"{place.Type} has no member '{part}'" + (names.Count == 0 ? "" : $"; it has {string.Join(", ", names)}"), names.Count == 0 ? Stand(new Span(m.Start - 1, m.End), "") : Replace(m.Span, Nearest.To(part, names) ?? names[0]));
                 return null;
             }
         }
@@ -354,7 +354,7 @@ public sealed partial class Checker {
             if (first.Type != end.Type) {
                 Mismatch(first.Type, end.Type, parts[0], parts[1]);
             } else {
-                Error("T001", parts[1].Span, $"a loop counts whole numbers, and this is {end.Type}", Replace(parts[0].Span, "0"), Replace(parts[1].Span, "1"));
+                Error("T001", parts[1].Span, $"a loop counts whole numbers, and this is {end.Type}", Stand(parts[0].Span, "0"), Replace(parts[1].Span, "1"));
             }
             return null;
         }
@@ -406,11 +406,11 @@ public sealed partial class Checker {
                 if (s.Kind == SyntaxKind.Value && node.Kind == SyntaxKind.Invoke) {
                     return CallStatement(s);
                 }
-                Error("T022", node.Span, "this code gives no value, so nothing takes this one", Replace(node.Span, ""));
+                Error("T022", node.Span, "this code gives no value, so nothing takes this one", Stand(node.Span, ""));
                 return null;
             }
             value = Bind(node, result);
-            value = value.Type == Ty.None ? Bad("T022", node.Span, "this call gives no value", Replace(node.Span, Zero(result))) : Coerce(value, result, node.Span);
+            value = value.Type == Ty.None ? Bad("T022", node.Span, "this call gives no value", Stand(node.Span, Zero(result))) : Coerce(value, result, node.Span);
         } else if (result != Ty.None && !result.IsUnknown) {
             Error("A007", s.Span, $"'{current.Name}' gives {result}, and this return gives nothing", Insert(s.Span.End, " " + Zero(result)));
         }
@@ -427,7 +427,7 @@ public sealed partial class Checker {
             return null;
         }
         if (call.Kind != SyntaxKind.Invoke) {
-            Error("T022", call.Span, "nothing takes this value; a statement assigns, calls or controls", Replace(call.Span, ""));
+            Error("T022", call.Span, "nothing takes this value; a statement assigns, calls or controls", Stand(call.Span, ""));
             return null;
         }
         if (call.Nodes[0] is { Kind: SyntaxKind.Name, Text: "store" }) {
@@ -439,7 +439,7 @@ public sealed partial class Checker {
             var at = Coerce(Bind(args[1].Value, Ty.Ptr), Ty.Ptr, args[1].Value.Span);
             var value = type is null ? UnknownValue : Coerce(Bind(args[2].Value, type), type, args[2].Value.Span);
             if (where is Where.Tick or Where.Migrate or Where.Shader) {
-                Error(where == Where.Shader ? "E003" : "E002", call.Span, $"store writes memory, which {(where == Where.Shader ? "shaders" : "simulation")} cannot reach; assign a state field", Replace(call.Span, ""));
+                Error(where == Where.Shader ? "E003" : "E002", call.Span, $"store writes memory, which {(where == Where.Shader ? "shaders" : "simulation")} cannot reach; assign a state field", Stand(call.Span, ""));
                 return null;
             }
             current.Node ??= (call.Span, "it writes memory");
@@ -450,7 +450,7 @@ public sealed partial class Checker {
             return new Do(bound);
         }
         if (!bound.Type.IsUnknown) {
-            Error("T022", call.Span, "nothing takes this value; a statement assigns, calls or controls", Replace(call.Span, ""));
+            Error("T022", call.Span, "nothing takes this value; a statement assigns, calls or controls", Stand(call.Span, ""));
         }
         return null;
     }
@@ -506,7 +506,7 @@ public sealed partial class Checker {
             Error("N012", pass.Token(TokenKind.Name, 1)!.Value.Span, $"the pass has no {what}", Insert(pass.Span.End - (pass.Text.EndsWith('}') ? 1 : 0), text));
         }
         foreach (var extra in all.Skip(1)) {
-            Error("N003", extra.Span, $"a pass has one {what}, and this one already has it", Replace(extra.Span, ""));
+            Error("N003", extra.Span, $"a pass has one {what}, and this one already has it", Stand(extra.Span, ""));
         }
     }
 
@@ -533,7 +533,7 @@ public sealed partial class Checker {
         }
         var value = Coerce(Bind(valueNode, type), type, valueNode.Span);
         if (!value.Type.IsUnknown && Computed(value)) {
-            Error("E007", valueNode.Span, "a push member is shown state, a constant, or a tuple of them; compute with it in the vertex", Replace(valueNode.Span, Zero(type)));
+            Error("E007", valueNode.Span, "a push member is shown state, a constant, or a tuple of them; compute with it in the vertex", Stand(valueNode.Span, Zero(type)));
         }
         var variable = new Variable(m.TextOf(n), type, VariableKind.Push, n.Span, pass.Push.Count);
         pass.Push.Add(new PushMemberSymbol(variable, value, m.Span));
@@ -550,7 +550,7 @@ public sealed partial class Checker {
         if (size > FrameProgram.MaxPush) {
             var over = known[^1];
             var before = known.Count > 1 ? known[^2].Span.End : over.Span.Start;
-            Error("T023", over.Span, $"the push block is {size} bytes, and every device takes 128; push less", Replace(new Span(before, over.Span.End), ""));
+            Error("T023", over.Span, $"the push block is {size} bytes, and every device takes 128; push less", Stand(new Span(before, over.Span.End), ""));
         }
     }
 
@@ -571,7 +571,7 @@ public sealed partial class Checker {
             }
             if (kind == SyntaxKind.Fragment || p.Nodes[0].Text is not ("vertex_index" or "instance_index")) {
                 Error("N005", p.Nodes[0].Span, kind == SyntaxKind.Fragment ? "a fragment takes nothing yet; read the push block" : $"a vertex takes vertex_index or instance_index, not '{p.Nodes[0].Text}'",
-                    kind == SyntaxKind.Fragment ? Replace(s.Child(SyntaxKind.Parameters)!.Value.Span, "") : Replace(p.Nodes[0].Span, "vertex_index"));
+                    kind == SyntaxKind.Fragment ? Stand(s.Child(SyntaxKind.Parameters)!.Value.Span, "") : Replace(p.Nodes[0].Span, "vertex_index"));
                 continue;
             }
             f.Parameters.Add(new Variable(p.TextOf(n), Ty.I32, VariableKind.Parameter, n.Span, p.Nodes[0].Text == "vertex_index" ? 0 : 1));

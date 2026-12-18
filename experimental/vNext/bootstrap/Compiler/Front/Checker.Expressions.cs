@@ -104,7 +104,7 @@ public sealed partial class Checker {
                 return Constant(ty, Formats.Fixed.Literal(ft, text));
             } catch (Refusal) {
                 var limit = (negative ? "-" : "") + (Formats.Fixed.Max(ft) >> 16).ToString(CultureInfo.InvariantCulture);
-                return Bad("T002", s.Span, $"{text} is outside {ty}'s range, ±{Formats.Fixed.Max(ft) >> 16}", Replace(s.Span, limit.TrimStart('-')));
+                return Bad("T002", s.Span, $"{text} is outside {ty}'s range, ±{Formats.Fixed.Max(ft) >> 16}", Stand(s.Span, limit.TrimStart('-')));
             }
         }
         if (type.IsFloat) {
@@ -112,12 +112,12 @@ public sealed partial class Checker {
         }
         if (!whole) {
             var rounded = Math.Round(decimal.TryParse(text, CultureInfo.InvariantCulture, out var d) ? d : 0).ToString(CultureInfo.InvariantCulture);
-            return Bad("T003", s.Span, $"{text} is not a whole number, and {ty} holds whole numbers", Replace(s.Span, rounded.TrimStart('-')));
+            return Bad("T003", s.Span, $"{text} is not a whole number, and {ty} holds whole numbers", Stand(s.Span, rounded.TrimStart('-')));
         }
         var range = Range.Of(type);
         if (text.Length > 30 || !Int128.TryParse(text, CultureInfo.InvariantCulture, out var n) || n < range.Low || n > range.High) {
             var limit = Int128.Abs(negative ? range.Low : range.High).ToString(CultureInfo.InvariantCulture);
-            return Bad("T002", s.Span, $"{text} is outside {ty}'s range, {range.Low} to {range.High}", Replace(s.Span, limit));
+            return Bad("T002", s.Span, $"{text} is outside {ty}'s range, {range.Low} to {range.High}", Stand(s.Span, limit));
         }
         return Constant(ty, n);
     }
@@ -149,9 +149,9 @@ public sealed partial class Checker {
     /// <summary>Node code: raw memory, the host, foreign calls. A tick or shader may hold none of it.</summary>
     void Node(Span span, string what) {
         if (where is Where.Tick or Where.Migrate) {
-            Error("E002", span, $"{what}, and simulation reaches neither memory, the host nor foreign code", Replace(span, "0"));
+            Error("E002", span, $"{what}, and simulation reaches neither memory, the host nor foreign code", Stand(span, "0"));
         } else if (where is Where.Shader or Where.Push) {
-            Error("E003", span, $"{what}, and shaders reach no memory; push the value instead", Replace(span, "0"));
+            Error("E003", span, $"{what}, and shaders reach no memory; push the value instead", Stand(span, "0"));
         }
         current.Node ??= (span, what);
     }
@@ -192,19 +192,19 @@ public sealed partial class Checker {
                 return UnknownValue;
             }
             if (e.Type.Pir is not { } p || p.Element != element.Type) {
-                return Bad("T001", n.Span, $"this part is {e.Type}, and the vector holds {element}", Replace(n.Span, ConvertText(e.Type, element, n.Text)));
+                return Bad("T001", n.Span, $"this part is {e.Type}, and the vector holds {element}", Convert(n.Span, e.Type, element, n.Text));
             }
             parts.Add(e);
             lanes += p.Lanes;
         }
         var need = target?.Lanes ?? lanes;
         if (want is Ty.Record r) {
-            return Bad("T001", s.Span, $"{r.Name} is a struct; name its members", Replace(s.Span, Zero(r)));
+            return Bad("T001", s.Span, $"{r.Name} is a struct; name its members", Stand(s.Span, Zero(r)));
         }
         if (lanes != need || lanes is < 2 or > 4) {
             var goal = Math.Clamp(need, 2, 4);
             return Bad("T004", s.Span, $"{(target is null ? "a vector" : want!.ToString())} has {(target is null ? "2 to 4" : need)} values, and this has {lanes}",
-                lanes < goal ? Insert(s.Span.End - (s.Text.EndsWith(')') ? 1 : 0), string.Concat(Enumerable.Repeat(s.Nodes.Count == 0 ? "0, " : ", 0", goal - lanes)).TrimEnd(' ', ',')) : Replace(s.Span, Zero(new Ty.Plain(PType.Vec(element.Type.Kind, goal)))));
+                lanes < goal ? Insert(s.Span.End - (s.Text.EndsWith(')') ? 1 : 0), string.Concat(Enumerable.Repeat(s.Nodes.Count == 0 ? "0, " : ", 0", goal - lanes)).TrimEnd(' ', ',')) : Stand(s.Span, Zero(new Ty.Plain(PType.Vec(element.Type.Kind, goal)))));
         }
         return Vector(new Ty.Plain(PType.Vec(element.Type.Kind, lanes)), parts);
     }
@@ -243,7 +243,7 @@ public sealed partial class Checker {
                 Node(s.Span, "it names an address");
                 return Constant(Ty.Ptr, 0);
             case "old":
-                return Bad("N007", s.Span, where == Where.Migrate ? "'old' is the previous state; read one of its fields" : "'old' is the previous state, which only a migrate reads", Replace(s.Span, "0"));
+                return Bad("N007", s.Span, where == Where.Migrate ? "'old' is the previous state; read one of its fields" : "'old' is the previous state, which only a migrate reads", Stand(s.Span, "0"));
         }
         if (Find(name) is { } v) {
             return ReadOf(v, s.Span);
@@ -256,10 +256,10 @@ public sealed partial class Checker {
             return value;
         }
         if (declared.TryGetValue(name, out var other)) {
-            return Bad("N008", s.Span, $"'{name}' is {other.What}, not a value", functions.TryGetValue(name, out var f) && f.Parameters.Count == 0 ? Insert(s.Span.End, "()") : Replace(s.Span, "0"));
+            return Bad("N008", s.Span, $"'{name}' is {other.What}, not a value", functions.TryGetValue(name, out var f) && f.Parameters.Count == 0 ? Insert(s.Span.End, "()") : Stand(s.Span, "0"));
         }
         var near = Nearest.To(name, Visible());
-        return Bad("N001", s.Span, $"nothing is named '{name}' here" + (near is null ? "" : $"; did you mean '{near}'?"), Replace(s.Span, near ?? "0"));
+        return Bad("N001", s.Span, $"nothing is named '{name}' here" + (near is null ? "" : $"; did you mean '{near}'?"), near is null ? Stand(s.Span, "0") : Replace(s.Span, near));
     }
 
     IEnumerable<string> Visible() => locals.Keys.Concat(constants.Keys)
@@ -323,7 +323,7 @@ public sealed partial class Checker {
                 break;
             }
         }
-        return Bad("N009", span, $"'{v.Name}' is {what}, which only the tick reads", Replace(span, Zero(v.Type)));
+        return Bad("N009", span, $"'{v.Name}' is {what}, which only the tick reads", Stand(span, Zero(v.Type)));
     }
 
     int? pushAt;
@@ -355,7 +355,7 @@ public sealed partial class Checker {
         if (i < 0) {
             var renamed = module.Fields.FirstOrDefault(f => f.Variable.Name == name)?.Was.FirstOrDefault(w => fields.Any(f => f.Key == w));
             var near = renamed ?? Nearest.To(name, fields.Select(f => f.Key));
-            return Bad("N001", span, $"the previous state has no field '{name}'" + (near is null ? "" : $"; did you mean '{near}'?"), near is null ? Replace(new Span(span.Start - 4, span.End), "0") : Replace(span, near));
+            return Bad("N001", span, $"the previous state has no field '{name}'" + (near is null ? "" : $"; did you mean '{near}'?"), near is null ? Stand(new Span(span.Start - 4, span.End), "0") : Replace(span, near));
         }
         var v = new Variable(name, Ty.FromLayout(fields[i].Type), VariableKind.Old, span, i);
         return v.Type.IsUnknown ? UnknownValue : ReadPlace(Whole(v));
@@ -427,7 +427,7 @@ public sealed partial class Checker {
             return at;
         }
         if (at.Type.Scalar is not { IsInt: true } t) {
-            return Bad("T001", s.Nodes[1].Span, $"a table is read by a whole number, and this is {at.Type}", Replace(s.Nodes[1].Span, "0"));
+            return Bad("T001", s.Nodes[1].Span, $"a table is read by a whole number, and this is {at.Type}", Stand(s.Nodes[1].Span, "0"));
         }
         var last = table.Values.Count - 1;
         if (!at.Range.Within(new Range(0, last))) {
@@ -436,7 +436,7 @@ public sealed partial class Checker {
                 Replace(s.Nodes[1].Span, t.IsSigned ? $"clamp({text}, 0, {last})" : $"min({text}, {last})"));
         }
         if (where is Where.Shader or Where.Push) {
-            return Bad("E003", s.Span, "a shader cannot read a table yet; compute the value, or push it", Replace(s.Span, "0"));
+            return Bad("E003", s.Span, "a shader cannot read a table yet; compute the value, or push it", Stand(s.Span, "0"));
         }
         current.OutsideGpu ??= (s.Span, "a table");
         var ty = new Ty.Plain(table.Element);
@@ -553,7 +553,7 @@ public sealed partial class Checker {
             return Mismatch(a.Type, b.Type, l, r);
         }
         if (a.Type.Pir is not { IsVector: false } t) {
-            return Bad("T007", s.Span, $"only single values compare, and these are {a.Type}; compare their members", a.Type.Pir is null ? Replace(s.Span, "false") : Replace(s.Span, $"{Wrap(l)}.x {s.TextOf(s.Operator!.Value)} {Wrap(r)}.x"));
+            return Bad("T007", s.Span, $"only single values compare, and these are {a.Type}; compare their members", a.Type.Pir is null ? Stand(s.Span, "false") : Replace(s.Span, $"{Wrap(l)}.x {s.TextOf(s.Operator!.Value)} {Wrap(r)}.x"));
         }
         if (t.Kind is Kind.Bool or Kind.Ptr && cmp is not (Cmp.Eq or Cmp.Ne)) {
             return Bad("T007", s.Operator!.Value.Span, $"{a.Type} has no order; compare with == or !=", Replace(s.Operator!.Value.Span, "=="));
@@ -573,9 +573,9 @@ public sealed partial class Checker {
     /// <summary>Two types that must be one: the fix converts the side that converts without loss.</summary>
     Expr Mismatch(Ty a, Ty b, Syntax l, Syntax r) {
         if (Narrower(a, b)) {
-            return Bad(a.Pir?.Kind == Kind.Fixed32 ? "T005" : "T001", l.Span, $"this is {a} and the other side is {b}", Replace(l.Span, ConvertText(a, b, l.Text)));
+            return Bad(a.Pir?.Kind == Kind.Fixed32 ? "T005" : "T001", l.Span, $"this is {a} and the other side is {b}", Convert(l.Span, a, b, l.Text));
         }
-        return Bad(b.Pir?.Kind == Kind.Fixed32 ? "T005" : "T001", r.Span, $"this is {b} and the other side is {a}", Replace(r.Span, ConvertText(b, a, r.Text)));
+        return Bad(b.Pir?.Kind == Kind.Fixed32 ? "T005" : "T001", r.Span, $"this is {b} and the other side is {a}", Convert(r.Span, b, a, r.Text));
     }
 
     static bool Narrower(Ty a, Ty b) {
@@ -584,6 +584,9 @@ public sealed partial class Checker {
         };
         return Rank(a) < Rank(b);
     }
+
+    /// <summary>The fix that converts a value, or stands in for it where no conversion exists.</summary>
+    static Edit Convert(Span span, Ty from, Ty to, string text) => ConvertText(from, to, text) is var made && made.Contains(text, StringComparison.Ordinal) ? Replace(span, made) : Stand(span, made);
 
     /// <summary>A conversion as the source writes it; where none exists, a value of the wanted type.</summary>
     static string ConvertText(Ty from, Ty to, string text) {
@@ -621,7 +624,7 @@ public sealed partial class Checker {
             if (e.Type.Pir is not { IsNumeric: true } p) {
                 var word = e.Type == Ty.Bool && op is Arith.And or Arith.Or ? op == Arith.And ? "and" : "or" : null;
                 return Bad("T006", span, $"arithmetic takes numbers, and this is {e.Type}" + (word is null ? "" : $"; '{word}' joins bools"),
-                    word is null ? Replace(span, ConvertText(e.Type, Ty.I32, Text(span))) : Replace(all, $"{Text(left)} {word} {Text(right)}"));
+                    word is null ? Convert(span, e.Type, Ty.I32, Text(span)) : Replace(all, $"{Text(left)} {word} {Text(right)}"));
             }
             if (p.Kind == Kind.Fixed32 && op is Arith.Add or Arith.Sub or Arith.Mul or Arith.Div) {
                 return Bad("T005", span, "widen a fixed32 before arithmetic, so the sum is kept in full", Replace(span, $"wide({Text(span)})"));
@@ -631,8 +634,8 @@ public sealed partial class Checker {
         if (ta.Element != tb.Element || (ta.IsVector && tb.IsVector && ta.Lanes != tb.Lanes)) {
             var other = ta.Element != tb.Element ? (A: new Ty.Plain(tb.Element with { Lanes = ta.Lanes }), B: new Ty.Plain(ta.Element with { Lanes = tb.Lanes })) : (A: b.Type, B: a.Type);
             return Narrower(a.Type, b.Type)
-                ? Bad("T001", left, $"this is {a.Type} and the other side is {b.Type}", Replace(left, ConvertText(a.Type, other.A, Text(left))))
-                : Bad("T001", right, $"this is {b.Type} and the other side is {a.Type}", Replace(right, ConvertText(b.Type, other.B, Text(right))));
+                ? Bad("T001", left, $"this is {a.Type} and the other side is {b.Type}", Convert(left, a.Type, other.A, Text(left)))
+                : Bad("T001", right, $"this is {b.Type} and the other side is {a.Type}", Convert(right, b.Type, other.B, Text(right)));
         }
         var type = new Ty.Plain(Types.Broadcast(ta, tb));
         var t = type.Type.Element;
@@ -794,6 +797,6 @@ public sealed partial class Checker {
             return e;
         }
         var code = (e.Type.Pir?.Kind, want.Pir?.Kind) is (Kind.Fixed32, Kind.Fixed) or (Kind.Fixed, Kind.Fixed32) ? "T005" : "T001";
-        return Bad(code, span, $"this is {e.Type}, and {want} is needed here", Replace(span, ConvertText(e.Type, want, Text(span))));
+        return Bad(code, span, $"this is {e.Type}, and {want} is needed here", Convert(span, e.Type, want, Text(span)));
     }
 }

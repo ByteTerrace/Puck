@@ -49,6 +49,7 @@ public sealed class WorldChecker {
 
     void Error(string code, Span span, string problem, params Edit[] fix) => diagnostics.Add(code, syntax.Tree.Source, span, problem, fix);
     static Edit Replace(Span span, string text) => new(span, text);
+    static Edit Stand(Span span, string text) => new(span, text, true);
     static Edit Insert(int at, string text) => new(Span.At(at), text);
     int End => syntax.Span.End - (syntax.Text.EndsWith('}') ? 1 : 0);
 
@@ -87,7 +88,7 @@ public sealed class WorldChecker {
             return;
         }
         foreach (var extra in rates.Skip(1)) {
-            Error("N003", extra.Span, "a world has one rate, and this one already has it", Replace(extra.Span, ""));
+            Error("N003", extra.Span, "a world has one rate, and this one already has it", Stand(extra.Span, ""));
         }
         if (rates[0].Token(TokenKind.Number) is not { } n) {
             return;
@@ -155,7 +156,7 @@ public sealed class WorldChecker {
         var module = i.TextOf(moduleToken);
         if (!modules.TryGetValue(module, out var face)) {
             var near = Nearest.To(module, modules.Keys);
-            Error("N004", moduleToken.Span, $"no module is named '{module}'" + (near is null ? "" : $"; did you mean '{near}'?"), near is null ? Replace(i.Span, "") : Replace(moduleToken.Span, near));
+            Error("N004", moduleToken.Span, $"no module is named '{module}'" + (near is null ? "" : $"; did you mean '{near}'?"), near is null ? Stand(i.Span, "") : Replace(moduleToken.Span, near));
             return;
         }
         if (declared.ContainsKey(i.TextOf(key)) && !aliased) {
@@ -204,7 +205,7 @@ public sealed class WorldChecker {
         }
         var was = i.Child(SyntaxKind.Lineage) is { } l ? l.All(SyntaxKind.Name).Select(x => x.Text).Where(x => x.Length > 0).ToArray() : [];
         foreach (var w in was.Where(w => declared.TryGetValue(w, out _))) {
-            Error("F001", i.Child(SyntaxKind.Lineage)!.Value.Span, $"'{w}' names {declared[w]} in this world, so it cannot also be an earlier name", Replace(i.Child(SyntaxKind.Lineage)!.Value.Span, ""));
+            Error("F001", i.Child(SyntaxKind.Lineage)!.Value.Span, $"'{w}' names {declared[w]} in this world, so it cannot also be an earlier name", Stand(i.Child(SyntaxKind.Lineage)!.Value.Span, ""));
         }
         world.Instances.Add(new InstanceSymbol(i.TextOf(key), module, was, face.Inputs.Select(x => bound[x.Name]).ToArray(), key.Span));
     }
@@ -212,7 +213,7 @@ public sealed class WorldChecker {
     void Budget() {
         var budgets = syntax.All(SyntaxKind.Budget).ToList();
         foreach (var extra in budgets.Skip(1)) {
-            Error("N003", extra.Span, "a world has one budget, and this one already has it", Replace(extra.Span, ""));
+            Error("N003", extra.Span, "a world has one budget, and this one already has it", Stand(extra.Span, ""));
         }
         if (budgets.Count == 0) {
             Error("W006", syntax.Token(TokenKind.Name, 1)?.Span ?? syntax.Span, "a world declares its memory, which the composer proves it keeps", Insert(End, " budget { cpu 64 KiB, gpu 1 MiB } "));

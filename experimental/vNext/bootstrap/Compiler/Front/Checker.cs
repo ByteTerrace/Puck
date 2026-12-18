@@ -54,6 +54,8 @@ public sealed partial class Checker {
 
     void Error(string code, Span span, string problem, params Edit[] fix) => diagnostics.Add(code, source, span, problem, fix);
     static Edit Replace(Span span, string text) => new(span, text);
+    /// <summary>A fix that only makes the program check: the author's own code goes.</summary>
+    static Edit Stand(Span span, string text) => new(span, text, true);
     static Edit Insert(int at, string text) => new(Span.At(at), text);
     string Text(Span span) => source.Slice(span);
 
@@ -96,7 +98,7 @@ public sealed partial class Checker {
     void Once(List<Syntax> items, SyntaxKind kind, string what, Action<Syntax> check) {
         var all = items.Where(i => i.Kind == kind).ToList();
         foreach (var extra in all.Skip(1)) {
-            Error("N003", extra.Span, $"a module has one {what}, and this one already has it", Replace(extra.Span, ""));
+            Error("N003", extra.Span, $"a module has one {what}, and this one already has it", Stand(extra.Span, ""));
         }
         if (all.Count > 0) {
             check(all[0]);
@@ -109,7 +111,7 @@ public sealed partial class Checker {
             case SyntaxKind.Import when Name(1) is { } n:
                 if (Declare(s.TextOf(n), "an import", n.Span) && !imports.ContainsKey(s.TextOf(n))) {
                     var near = Nearest.To(s.TextOf(n), imports.Keys);
-                    Error("N004", n.Span, $"no module is named '{s.TextOf(n)}'", near is null ? Replace(s.Span, "") : Replace(n.Span, near));
+                    Error("N004", n.Span, $"no module is named '{s.TextOf(n)}'", near is null ? Stand(s.Span, "") : Replace(n.Span, near));
                 }
                 module.Imports.Add(s.TextOf(n));
                 break;
@@ -378,7 +380,7 @@ public sealed partial class Checker {
     Expr Constant(string name, Span use) {
         if (constantValues.TryGetValue(name, out var known)) {
             if (known is null) {
-                Error("N006", use, $"constant '{name}' is defined by itself; give it a value of its own", Replace(constants[name].Nodes[^1].Span, "0"));
+                Error("N006", use, $"constant '{name}' is defined by itself; give it a value of its own", Stand(constants[name].Nodes[^1].Span, "0"));
             }
             return known ?? UnknownValue;
         }
@@ -405,7 +407,7 @@ public sealed partial class Checker {
         if (value.Type.IsUnknown || IsConstant(value)) {
             return value;
         }
-        Error("A004", s.Span, $"{what} needs a value known when the module compiles", Replace(s.Span, Zero(type)));
+        Error("A004", s.Span, $"{what} needs a value known when the module compiles", Stand(s.Span, Zero(type)));
         return UnknownValue;
     }
 
@@ -436,7 +438,7 @@ public sealed partial class Checker {
     void State(List<Syntax> items) {
         var blocks = items.Where(i => i.Kind == SyntaxKind.State).ToList();
         foreach (var extra in blocks.Skip(1)) {
-            Error("N003", extra.Span, "a module has one state block, and this one already has it", Replace(extra.Span, ""));
+            Error("N003", extra.Span, "a module has one state block, and this one already has it", Stand(extra.Span, ""));
         }
         if (blocks.Count == 0) {
             return;
@@ -452,7 +454,7 @@ public sealed partial class Checker {
             }
             foreach (var n in lineage.All(SyntaxKind.Name).Where(n => n.Span.Length > 0)) {
                 if (keys.TryGetValue(n.Text, out var what)) {
-                    Error("F001", n.Span, $"'{n.Text}' is {what} here, so it cannot also be an earlier name; a name belongs to one field for good", Replace(lineage.Span, ""));
+                    Error("F001", n.Span, $"'{n.Text}' is {what} here, so it cannot also be an earlier name; a name belongs to one field for good", Stand(lineage.Span, ""));
                 } else {
                     keys.Add(n.Text, $"the earlier name of '{NameOf(f, 0)}'");
                 }
@@ -461,7 +463,7 @@ public sealed partial class Checker {
         foreach (var r in blocks[0].All(SyntaxKind.Retired)) {
             foreach (var n in r.All(SyntaxKind.Name).Where(n => n.Span.Length > 0)) {
                 if (keys.TryGetValue(n.Text, out var what)) {
-                    Error("F002", n.Span, $"'{n.Text}' is retired and also {what}; a retired name is never used again", Replace(r.Span, ""));
+                    Error("F002", n.Span, $"'{n.Text}' is retired and also {what}; a retired name is never used again", Stand(r.Span, ""));
                 } else {
                     keys.Add(n.Text, "a retired name");
                     module.Retired.Add((n.Text, n.Span));
@@ -563,22 +565,22 @@ public sealed partial class Checker {
         foreach (var f in new[] { module.Tick, module.Migrate }.OfType<FunctionSymbol>()) {
             foreach (var (callee, span) in f.Calls) {
                 if (callee.Node is { } node) {
-                    Error("E002", span, $"a {f.Name} cannot call '{callee.Name}': {node.What}, and simulation reaches neither memory, the host nor foreign code", Replace(span, Zero(callee.Result)));
+                    Error("E002", span, $"a {f.Name} cannot call '{callee.Name}': {node.What}, and simulation reaches neither memory, the host nor foreign code", Stand(span, Zero(callee.Result)));
                 } else if (callee.Float is not null) {
-                    Error("E001", span, $"a {f.Name} cannot call '{callee.Name}', which uses floats: simulation gives the same bits on every machine", Replace(span, Zero(callee.Result)));
+                    Error("E001", span, $"a {f.Name} cannot call '{callee.Name}', which uses floats: simulation gives the same bits on every machine", Stand(span, Zero(callee.Result)));
                 }
             }
             foreach (var (callee, span) in f.OutsideCalls.Where(c => c.Callee.Effect == Effect.Node)) {
-                Error("E002", span, $"a {f.Name} cannot call '{callee.Name}', which is node code: simulation reaches neither memory, the host nor foreign code", Replace(span, Zero(callee.Result)));
+                Error("E002", span, $"a {f.Name} cannot call '{callee.Name}', which is node code: simulation reaches neither memory, the host nor foreign code", Stand(span, Zero(callee.Result)));
             }
         }
         foreach (var f in new[] { module.Pass?.Vertex, module.Pass?.Fragment }.OfType<FunctionSymbol>()) {
             foreach (var (callee, span) in f.Calls.Where(c => c.Callee.Node is not null || c.Callee.OutsideGpu is not null)) {
                 var why = callee.Node is { } node ? node.What : $"it uses {callee.OutsideGpu!.Value.Type}";
-                Error("E003", span, $"a shader cannot call '{callee.Name}': {why}, and shaders have bool, i32, u32 and f32 only", Replace(span, Zero(callee.Result)));
+                Error("E003", span, $"a shader cannot call '{callee.Name}': {why}, and shaders have bool, i32, u32 and f32 only", Stand(span, Zero(callee.Result)));
             }
             foreach (var (callee, span) in f.OutsideCalls) {
-                Error("E003", span, $"a shader cannot call '{callee.Name}' of another module; its code is inlined, so write the function here", Replace(span, Zero(callee.Result)));
+                Error("E003", span, $"a shader cannot call '{callee.Name}' of another module; its code is inlined, so write the function here", Stand(span, Zero(callee.Result)));
             }
         }
         Recursion();
@@ -594,7 +596,7 @@ public sealed partial class Checker {
             state[f] = 1;
             foreach (var (callee, span) in f.Calls) {
                 if (state.GetValueOrDefault(callee) == 1) {
-                    Error("E004", span, $"'{callee.Name}' calls itself{(callee == f ? "" : $" through '{f.Name}'")}; recursion has no bound on its stack, so write a loop", Replace(span, Zero(callee.Result)));
+                    Error("E004", span, $"'{callee.Name}' calls itself{(callee == f ? "" : $" through '{f.Name}'")}; recursion has no bound on its stack, so write a loop", Stand(span, Zero(callee.Result)));
                 } else if (state.GetValueOrDefault(callee) == 0) {
                     Visit(callee);
                 }
@@ -608,10 +610,10 @@ public sealed partial class Checker {
 
     void Exportable(FunctionSymbol f) {
         foreach (var p in f.Parameters.Where(p => !p.Type.IsUnknown && AbiOf(p.Type) is null)) {
-            Error("T017", p.Span, $"'{f.Name}' is exported, and {p.Type} does not cross a module boundary; pass its parts", Replace(f.Syntax.Token(TokenKind.Name)!.Value.Span, ""));
+            Error("T017", p.Span, $"'{f.Name}' is exported, and {p.Type} does not cross a module boundary; pass its parts", Stand(f.Syntax.Token(TokenKind.Name)!.Value.Span, ""));
         }
         if (f.Result != Ty.None && !f.Result.IsUnknown && AbiOf(f.Result) is null) {
-            Error("T017", ResultNode(f.Syntax)!.Value.Span, $"'{f.Name}' is exported, and {f.Result} does not cross a module boundary; return one number, or keep the function inside the module", Replace(f.Syntax.Token(TokenKind.Name)!.Value.Span, ""));
+            Error("T017", ResultNode(f.Syntax)!.Value.Span, $"'{f.Name}' is exported, and {f.Result} does not cross a module boundary; return one number, or keep the function inside the module", Stand(f.Syntax.Token(TokenKind.Name)!.Value.Span, ""));
         }
     }
 }

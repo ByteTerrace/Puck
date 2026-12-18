@@ -42,18 +42,25 @@ public sealed class Source {
     }
 }
 
-/// <summary>One replacement a fix makes: <paramref name="Text"/> in place of <paramref name="Span"/>.</summary>
-public readonly record struct Edit(Span Span, string Text);
+/// <summary>
+/// One replacement a fix makes: <paramref name="Text"/> in place of <paramref name="Span"/>. <paramref name="StandIn"/> says it
+/// makes the program check by dropping what the author wrote (a zero for an unknown name, a statement removed), so a tool
+/// offers it and leaves the choice to them.
+/// </summary>
+public readonly record struct Edit(Span Span, string Text, bool StandIn = false);
 
 /// <summary>
 /// A diagnostic (spec/lang.md): a code (one letter and three digits, or a spec refusal's own code), where, the problem
 /// in one sentence, and its fix as data: edits a tool applies, never text to parse.
 /// </summary>
 public sealed record Diagnostic(string Code, Source Source, Span Span, string Problem, IReadOnlyList<Edit> Fix) {
+    /// <summary>Whether its fix loses something the author wrote.</summary>
+    public bool StandIn => Fix.Any(e => e.StandIn);
+
     public override string ToString() {
         var (line, column) = Source.Position(Span.Start);
         var text = $"{Source.Path}:{line}:{column}: error {Code}: {Problem}";
-        return Fix.Count == 0 ? text : text + "\n  fix: " + string.Join("; ", Fix.Select(Describe));
+        return Fix.Count == 0 ? text : text + $"\n  {(StandIn ? "stand-in" : "fix")}: " + string.Join("; ", Fix.Select(Describe));
     }
 
     string Describe(Edit e) {
@@ -86,11 +93,12 @@ public sealed class Diagnostics {
 
     /// <summary>
     /// Applies the fixes of <paramref name="source"/>'s diagnostics to its text, in order of place; a fix that overlaps
-    /// one already taken waits for the next round.
+    /// one already taken waits for the next round. Without <paramref name="standIns"/> a fix that would lose the author's
+    /// code is left for the author.
     /// </summary>
-    public static string Apply(Source source, IEnumerable<Diagnostic> diagnostics) {
+    public static string Apply(Source source, IEnumerable<Diagnostic> diagnostics, bool standIns = true) {
         var taken = new List<Edit>();
-        foreach (var d in diagnostics.Where(d => d.Source == source && d.Fix.Count > 0).OrderBy(d => d.Span.Start)) {
+        foreach (var d in diagnostics.Where(d => d.Source == source && d.Fix.Count > 0 && (standIns || !d.StandIn)).OrderBy(d => d.Span.Start)) {
             if (d.Fix.All(e => taken.All(t => e.Span.End <= t.Span.Start && e.Span != t.Span || e.Span.Start >= t.Span.End && e.Span != t.Span))) {
                 taken.AddRange(d.Fix);
             }
@@ -103,7 +111,7 @@ public sealed class Diagnostics {
     }
 }
 
-/// <summary>"Did you mean" by edit distance (Levenshtein 1966), as the old front end did it.</summary>
+/// <summary>"Did you mean" by edit distance, two letters swapped counting as one slip (Damerau 1964).</summary>
 public static class Nearest {
     public static string? To(string name, IEnumerable<string> candidates) =>
         candidates.Select(c => (Name: c, Distance: Distance(name, c)))
@@ -111,16 +119,15 @@ public static class Nearest {
             .OrderBy(c => c.Distance).ThenBy(c => c.Name, StringComparer.Ordinal).Select(c => c.Name).FirstOrDefault();
 
     static int Distance(string a, string b) {
-        var row = Enumerable.Range(0, b.Length + 1).ToArray();
-        for (var i = 1; i <= a.Length; i++) {
-            var diagonal = row[0];
-            row[0] = i;
-            for (var j = 1; j <= b.Length; j++) {
-                var above = row[j];
-                row[j] = Math.Min(Math.Min(above + 1, row[j - 1] + 1), diagonal + (a[i - 1] == b[j - 1] ? 0 : 1));
-                diagonal = above;
+        var d = new int[a.Length + 1, b.Length + 1];
+        for (var i = 0; i <= a.Length; i++) {
+            for (var j = 0; j <= b.Length; j++) {
+                d[i, j] = i == 0 || j == 0 ? i + j : Math.Min(Math.Min(d[i - 1, j] + 1, d[i, j - 1] + 1), d[i - 1, j - 1] + (a[i - 1] == b[j - 1] ? 0 : 1));
+                if (i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1]) {
+                    d[i, j] = Math.Min(d[i, j], d[i - 2, j - 2] + 1);
+                }
             }
         }
-        return row[b.Length];
+        return d[a.Length, b.Length];
     }
 }
