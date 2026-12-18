@@ -49,8 +49,8 @@ public static partial class WorldDocumentEmitter {
     // A cell of a numeric kind is a place of that kind: `slot n: Int = 7 / 2` holds 3, as a rule writing it would.
     // `lowered` is the value the expression already lowered to, when the caller holds it (DocumentLowering.LowerInKind).
     private static JsonNode? KindedValue(ExpressionNode expr, string kind, DocumentScope scope, JsonNode? lowered = null) => kind switch {
-        "Int" => DocumentLowering.LowerInKind(expr: expr, kind: Puck.State.CellKind.Int, lowered: lowered, scope: scope),
-        "Fixed" => DocumentLowering.LowerInKind(expr: expr, kind: Puck.State.CellKind.Fixed, lowered: lowered, scope: scope),
+        "Int" => DocumentLowering.LowerNodeInKind(expr: expr, kind: Puck.State.CellKind.Int, lowered: lowered, scope: scope),
+        "Fixed" => DocumentLowering.LowerNodeInKind(expr: expr, kind: Puck.State.CellKind.Fixed, lowered: lowered, scope: scope),
         _ => (lowered ?? DocumentLowering.LowerValue(expr: expr, scope: scope)),
     };
 

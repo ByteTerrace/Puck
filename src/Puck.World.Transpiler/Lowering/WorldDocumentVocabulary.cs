@@ -88,12 +88,12 @@ public sealed partial class WorldDocumentVocabulary(WorldConstructTable? constru
 
     /// <inheritdoc />
     /// <remarks>Every string written in a source with a directory is recorded with that directory on the compilation's
-    /// budget, which carries the record through every copy, so a file path reaching a file-path member through a
+    /// budget, where it stays with the string's one value wherever it is shared, so a file path reaching a file-path member through a
     /// <c>let</c>, a module argument, a collection or any other expression is re-expressed from where its literal was
     /// written (<see cref="RelocateFileReference"/>). The record never asks which document is being lowered: an
     /// evaluation that carries the string reads the same whichever document uses it, and only relocation, which reads the
     /// document's directory through its annotation, depends on it.</remarks>
-    public void NoteWrittenString(System.Text.Json.Nodes.JsonValue value, DocumentScope scope) {
+    public void NoteWrittenString(DocumentPrimitive value, DocumentScope scope) {
         if (scope.BasePath is { } written) {
             scope.Budget.NoteWrittenBeside(directory: WorldDocumentPaths.FullDirectory(directory: written), value: value);
         }
@@ -125,7 +125,7 @@ public sealed partial class WorldDocumentVocabulary(WorldConstructTable? constru
     /// holds a program when it is written in a program's own form.</remarks>
     public bool LowersByField(string fieldKey) => string.Equals(a: fieldKey, b: "shade", comparisonType: StringComparison.Ordinal);
     /// <inheritdoc />
-    public bool TryLowerValue(ExpressionNode expression, DocumentScope scope, string? fieldKey, out System.Text.Json.Nodes.JsonNode? value) {
+    public bool TryLowerValue(ExpressionNode expression, DocumentScope scope, string? fieldKey, out DocumentValue? value) {
         // A program member held null clears what a basis brings, as any member held null does, so it is no program to lower.
         var held = (expression is LiteralExpressionNode { Value: null });
         var context = DocumentLowering.MemberContext(scope: scope);
@@ -165,7 +165,7 @@ public sealed partial class WorldDocumentVocabulary(WorldConstructTable? constru
                 return true;
             }
             if (expression is IdentifierExpressionNode { Name: "auto" } or OperandExpressionNode { Text: "auto" }) {
-                value = System.Text.Json.Nodes.JsonValue.Create(value: "auto");
+                value = DocumentPrimitive.Create(value: "auto");
                 return true;
             }
             value = DocumentLowering.EvaluateAtNoPosition(expr: expression, fieldKey: null, scope: scope);
@@ -184,7 +184,7 @@ public sealed partial class WorldDocumentVocabulary(WorldConstructTable? constru
             if ((WorldDocumentEmitter.AssetContextAnnotation.Read(scope: scope) is not { } assetContext) || (scope.BasePath is null)) {
                 scope.Diagnostics.ReportError(code: Puck.Transpiler.Diagnostics.PuckDiagnosticCodes.InvalidValue, message: "An asset reference requires a source path and its sibling asset lock.", span: asset.Span);
             } else if (assetContext.TryResolve(asset.Path, scope.BasePath, asset.Span, scope.Diagnostics, out _)) {
-                value = System.Text.Json.Nodes.JsonValue.Create(value: RelocateFileReference(path: asset.Path, scope: scope, writtenBeside: scope.BasePath));
+                value = DocumentPrimitive.Create(value: RelocateFileReference(path: asset.Path, scope: scope, writtenBeside: scope.BasePath));
             }
             return true;
         }
@@ -193,17 +193,18 @@ public sealed partial class WorldDocumentVocabulary(WorldConstructTable? constru
         if (ReferenceEquals(objA: context, objB: FileReferencePosition)) {
             var borrowed = DocumentLowering.EvaluateAtNoPosition(expr: expression, fieldKey: fieldKey, scope: scope);
 
-            value = (((borrowed is System.Text.Json.Nodes.JsonValue written) && written.TryGetValue<string>(value: out var path) && (path.Length > 0))
-                ? System.Text.Json.Nodes.JsonValue.Create(value: RelocateFileReference(
+            value = (((borrowed is DocumentPrimitive written) && written.TryGetValue<string>(value: out var path) && (path.Length > 0))
+                ? DocumentPrimitive.Create(value: RelocateFileReference(
                     path: path,
                     scope: scope,
                     writtenBeside: (scope.Budget.TryGetWrittenBeside(directory: out var beside, value: borrowed) ? beside : null)
                 ))
-                : scope.Budget.Copy(span: expression.Span, value: borrowed)
+                : scope.Budget.Take(span: expression.Span, value: borrowed)
             );
             return true;
         }
-        if (WorldDocumentEmitter.TryLowerInteractionValue(expression: expression, fieldKey: fieldKey, scope: scope, value: out value)) {
+        if (WorldDocumentEmitter.TryLowerInteractionValue(expression: expression, fieldKey: fieldKey, scope: scope, value: out var interaction)) {
+            value = DocumentValue.From(node: interaction);
             return true;
         }
         if (
@@ -215,7 +216,7 @@ public sealed partial class WorldDocumentVocabulary(WorldConstructTable? constru
             return true;
         }
         if (expression is OperandExpressionNode operand) {
-            value = WorldDocumentEmitter.LowerOperandArgument(operand: operand, scope: scope);
+            value = DocumentValue.From(node: WorldDocumentEmitter.LowerOperandArgument(operand: operand, scope: scope));
             return true;
         }
         // A family's member read by index (`turn[seat]`); a name a local or constant binds is that binding, never a family
@@ -223,9 +224,9 @@ public sealed partial class WorldDocumentVocabulary(WorldConstructTable? constru
         if ((expression is IndexExpressionNode { Target: IdentifierExpressionNode { Name: var familyName } }) &&
             !scope.Locals.ContainsKey(key: familyName) && !scope.Constants.ContainsKey(key: familyName) &&
             WorldDocumentEmitter.GetOrCreateStateFamilies(scope: scope).ContainsKey(key: familyName)) {
-            value = WorldDocumentEmitter.LowerOperandArgument(
+            value = DocumentValue.From(node: WorldDocumentEmitter.LowerOperandArgument(
                 operand: Puck.Transpiler.Parsing.PuckParser.CreateOperand(expression: expression, form: DocumentValueForm.Name),
-                scope: scope);
+                scope: scope));
             return true;
         }
 
@@ -358,7 +359,7 @@ public sealed partial class WorldDocumentVocabulary(WorldConstructTable? constru
         WorldCallArguments.IsChoiceWord(member: memberName, owner: owner, word: word)
     );
     /// <inheritdoc />
-    public System.Text.Json.Nodes.JsonNode? NormalizeMemberValue(System.Text.Json.Nodes.JsonNode? value, DocumentValueForm form, DocumentScope scope) => (
+    public DocumentValue? NormalizeMemberValue(DocumentValue? value, DocumentValueForm form, DocumentScope scope) => (
         ((form is DocumentValueForm.Name or DocumentValueForm.Key) &&
         (ModelTypeOf(context: DocumentLowering.MemberContext(scope: scope)) is { } type) &&
         ((Nullable.GetUnderlyingType(type) ?? type) == typeof(Puck.State.StateChannelRef)))
@@ -366,8 +367,8 @@ public sealed partial class WorldDocumentVocabulary(WorldConstructTable? constru
             : value
     );
     /// <inheritdoc />
-    public object? RefineContext(object? context, string memberName, System.Text.Json.Nodes.JsonNode? value, DocumentScope scope) {
-        if ((memberName != "clock") || (JsonNodeExtensions.StringValue(node: value) is not { Length: > 0 } clockName)) {
+    public object? RefineContext(object? context, string memberName, DocumentValue? value, DocumentScope scope) {
+        if ((memberName != "clock") || (value is not DocumentPrimitive named) || !named.TryGetValue<string>(value: out var clockName) || (clockName.Length == 0)) {
             return context;
         }
 

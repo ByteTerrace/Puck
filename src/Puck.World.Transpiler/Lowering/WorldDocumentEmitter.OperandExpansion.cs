@@ -1,4 +1,3 @@
-using System.Text.Json.Nodes;
 using Puck.Assets.Documents;
 using Puck.Transpiler.Ast;
 using Puck.Transpiler.Lowering;
@@ -192,9 +191,9 @@ public static partial class WorldDocumentEmitter {
         // The list a fold's first argument stands for, when the compiler knows it: a list written out, a binding holding
         // a list, a collection builtin's result (range, map, concat and the rest), or a read of a list through a
         // compile-time record. Anything else (a row, a runtime name) is null.
-        private JsonArray? CompileTimeList(Syntax.SyntaxNode node, OperandExpressionNode operand) {
+        private DocumentArray? CompileTimeList(Syntax.SyntaxNode node, OperandExpressionNode operand) {
             node = Syntax.Ungrouped(node: ChooseList(node: node, operand: operand));
-            return (IsListShaped(node: node) ? (DocumentLowering.LowerValue(ToCompileTime(node: node, operand: operand), scope) as JsonArray) : null);
+            return (IsListShaped(node: node) ? (DocumentLowering.PlaceValue(ToCompileTime(node: node, operand: operand), scope) as DocumentArray) : null);
         }
         private Syntax.SyntaxNode ChooseList(Syntax.SyntaxNode node, OperandExpressionNode operand) {
             while ((Syntax.Ungrouped(node: node) is Syntax.Ternary choice) && TryChooseArm(choice, operand, out var arm, out _)) {
@@ -204,12 +203,12 @@ public static partial class WorldDocumentEmitter {
         }
         // A list or name is a document value. Evaluate its selector before opening either arm and pass the
         // chosen syntax back to the consumer, which lowers it in the same form as a value written directly there.
-        private bool TryChooseArm(Syntax.Ternary choice, OperandExpressionNode operand, out Syntax.SyntaxNode? arm, out JsonNode? refusal) {
+        private bool TryChooseArm(Syntax.Ternary choice, OperandExpressionNode operand, out Syntax.SyntaxNode? arm, out DocumentValue? refusal) {
             arm = null;
             refusal = null;
             if (!IsCompileTime(node: choice.Condition)) { return false; }
 
-            var condition = DocumentLowering.LowerValue(expr: ToCompileTime(node: choice.Condition, operand: operand), scope: scope);
+            var condition = DocumentLowering.PlaceValue(expr: ToCompileTime(node: choice.Condition, operand: operand), scope: scope);
 
             if (DocumentLowering.IsRefusedRead(value: condition)) { refusal = condition; }
             else { arm = (DocumentLowering.IsTruthy(node: condition) ? choice.WhenTrue : choice.WhenFalse); }
@@ -220,7 +219,7 @@ public static partial class WorldDocumentEmitter {
         private bool IsListShaped(Syntax.SyntaxNode node) => node switch {
             Syntax.SourceList => true,
             Syntax.SourceName { Quoted: false } name => (!name.Name.StartsWith(value: '$') && !IsRuntimeName(name: name.Name) &&
-                scope.TryReadBinding(name.Name, out var bound) && (bound is JsonArray)),
+                scope.TryReadBinding(name.Name, out var bound) && (bound is DocumentArray)),
             Syntax.SourceCall call => DocumentBuiltins.Collections.ContainsKey(key: call.Name),
             Syntax.SourceAccess or Syntax.SourceIndex => HasBoundRoot(node: node),
             _ => false,
@@ -231,7 +230,7 @@ public static partial class WorldDocumentEmitter {
         private Syntax.SyntaxNode LowerBinding(string name, Syntax.SyntaxNode body, Syntax.SyntaxNode value, OperandExpressionNode operand) {
             var carried = DocumentLowering.IsClosedArithmetic(value);
             if (!carried && IsCompileTime(value) && !ReadsLocalByComputedName(value, operand)) {
-                return Expand(BindName(name, body, operand, DocumentLowering.LowerValue(ToCompileTime(value, operand), scope)), operand);
+                return Expand(BindName(name, body, operand, DocumentLowering.PlaceValue(ToCompileTime(value, operand), scope)), operand);
             }
 
             value = Fold(value, operand);
@@ -296,7 +295,7 @@ public static partial class WorldDocumentEmitter {
         // A computed name such as $\"along{e}\" can name a runtime rule local.
         private bool ReadsLocalByComputedName(Syntax.SyntaxNode node, OperandExpressionNode operand) => Syntax.SourceAny(node: node, match: current =>
             ((current is Syntax.SourceAtom atom) && (RuleLocalsOf(scope) is { } locals) &&
-                (DocumentLowering.LowerValue(AtomAt(atom.Index, operand), scope) is JsonValue computed) &&
+                (DocumentLowering.PlaceValue(AtomAt(atom.Index, operand), scope) is DocumentPrimitive computed) &&
                 computed.TryGetValue<string>(out var text) && locals.Contains(text)));
         // Whether the compiler knows the value: every name it reads is a compile-time binding, an enum member or a
         // literal name, and every call is a builtin over such values. A row read, a rule local, a reserved `$` name or
@@ -340,17 +339,17 @@ public static partial class WorldDocumentEmitter {
         // through a record or list the value holds reads at compile time as far as its keys are known, and an
         // interpolated string reading the name is lowered with the name bound. A lambda or let binding the same name
         // hides it.
-        private Syntax.SyntaxNode BindName(string name, Syntax.SyntaxNode node, OperandExpressionNode operand, JsonNode? value) {
+        private Syntax.SyntaxNode BindName(string name, Syntax.SyntaxNode node, OperandExpressionNode operand, DocumentValue? value) {
             return Rebind(current: node);
 
             Syntax.SyntaxNode Rebind(Syntax.SyntaxNode current) => current switch {
                 Syntax.SourceName { Quoted: false } read when (read.Name == name) => ElementSyntax(operand: operand, value: value),
-                Syntax.SourceAccess or Syntax.SourceIndex when ((value is JsonObject or JsonArray) && (Root(node: current) is Syntax.SourceName { Quoted: false } root) && (root.Name == name)) =>
+                Syntax.SourceAccess or Syntax.SourceIndex when ((value is DocumentObject or DocumentArray) && (Root(node: current) is Syntax.SourceName { Quoted: false } root) && (root.Name == name)) =>
                     Spelled(read: ReadThrough(node: current)),
                 // A hole reads the name bare or as the head of a dotted read (`$"seat{place.side}"`), so either one
                 // spells the atom per element.
                 Syntax.SourceAtom atom when (DocumentLowering.Reads(name: name, node: AtomAt(index: atom.Index, operand: operand), vocabulary: scope.Vocabulary) > 0) =>
-                    ElementSyntax(operand: operand, value: DocumentLowering.LowerValue(AtomAt(index: atom.Index, operand: operand), scope.WithLocal(name: name, value: value))),
+                    ElementSyntax(operand: operand, value: DocumentLowering.PlaceValue(AtomAt(index: atom.Index, operand: operand), scope.WithLocal(name: name, value: value))),
                 Syntax.SourceLambda lambda when ((lambda.Binder == name) || lambda.AdditionalParameters.Contains(value: name)) => lambda,
                 Syntax.SourceLet let when (let.Name == name) => let with { Value = Rebind(current: let.Value) },
                 _ => Syntax.MapSourceChildren(map: Rebind, node: current),
@@ -360,14 +359,14 @@ public static partial class WorldDocumentEmitter {
             // (a name held in a record is a row, and `[$each]` its runtime key).
             // A read answers its compile-time value, with no syntax, while the chain is known, and its syntax once it
             // reads state.
-            (JsonNode? Value, Syntax.SyntaxNode? Syntax) ReadThrough(Syntax.SyntaxNode node) {
+            (DocumentValue? Value, Syntax.SyntaxNode? Syntax) ReadThrough(Syntax.SyntaxNode node) {
                 switch (node) {
                     case Syntax.SourceName:
                         return (value, null);
                     case Syntax.SourceAccess access: {
                             var target = ReadThrough(node: access.Target);
 
-                            if ((target.Syntax is null) && (target.Value is JsonObject or JsonArray)) {
+                            if ((target.Syntax is null) && (target.Value is DocumentObject or DocumentArray)) {
                                 return (ReadAt(target: target.Value, key: new LiteralExpressionNode(access.Member)), null);
                             }
                             return (null, access with { Target = Spelled(read: target) });
@@ -376,7 +375,7 @@ public static partial class WorldDocumentEmitter {
                             var target = ReadThrough(node: index.Target);
                             var key = Fold(node: Rebind(current: index.Index), operand: operand);
 
-                            if ((target.Syntax is null) && (target.Value is JsonObject or JsonArray)) {
+                            if ((target.Syntax is null) && (target.Value is DocumentObject or DocumentArray)) {
                                 if (IsCompileTime(node: key)) {
                                     return (ReadAt(target: target.Value, key: ToCompileTime(node: key, operand: operand)), null);
                                 }
@@ -391,26 +390,26 @@ public static partial class WorldDocumentEmitter {
                         return (null, node);
                 }
             }
-            Syntax.SyntaxNode Spelled((JsonNode? Value, Syntax.SyntaxNode? Syntax) read) => (read.Syntax ?? ElementSyntax(operand: operand, value: read.Value));
+            Syntax.SyntaxNode Spelled((DocumentValue? Value, Syntax.SyntaxNode? Syntax) read) => (read.Syntax ?? ElementSyntax(operand: operand, value: read.Value));
             // The member or element a compile-time key reads, through the document's own index rules and refusals.
-            JsonNode? ReadAt(JsonNode target, ExpressionNode key) {
+            DocumentValue? ReadAt(DocumentValue target, ExpressionNode key) {
                 const string Held = "$held";
 
-                return DocumentLowering.LowerValue(new IndexExpressionNode(new IdentifierExpressionNode(Held), key), scope.WithLocal(name: Held, value: target));
+                return DocumentLowering.PlaceValue(new IndexExpressionNode(new IdentifierExpressionNode(Held), key), scope.WithLocal(name: Held, value: target));
             }
         }
         // A compile-time value as the syntax a binding holding it is written as: a number (or a truth) as its literal,
         // a name or text as an atom holding it, which WriteValue writes as WriteName writes a bound name, and a list
         // as the list of its elements, which only a fold or a compile-time index may read.
-        private Syntax.SyntaxNode ElementSyntax(OperandExpressionNode operand, JsonNode? value) {
+        private Syntax.SyntaxNode ElementSyntax(OperandExpressionNode operand, DocumentValue? value) {
             if (DocumentLowering.OperandNumber(value: value) is { } number) {
                 return new Syntax.Literal(Value: number);
             }
-            if ((value is JsonValue scalar) && scalar.TryGetValue<string>(value: out var text)) {
+            if ((value is DocumentPrimitive scalar) && scalar.TryGetValue<string>(value: out var text)) {
                 m_inlinedAtoms.Add(item: new InterpolatedStringNode(Segments: [new InterpolationSegment.Literal(Text: text)]));
                 return new Syntax.SourceAtom(Index: ((operand.Atoms.Count + m_inlinedAtoms.Count) - 1));
             }
-            if (value is JsonArray list) {
+            if (value is DocumentArray list) {
                 return new Syntax.SourceList(Items: [.. list.Select(selector: item => ElementSyntax(operand: operand, value: item))]);
             }
             Refuse(message: DiagnosticText.Compose(

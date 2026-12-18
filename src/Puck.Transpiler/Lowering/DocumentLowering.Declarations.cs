@@ -1,4 +1,3 @@
-using System.Text.Json.Nodes;
 using Puck.Assets.Documents;
 using Puck.Transpiler.Ast;
 using Puck.Transpiler.Diagnostics;
@@ -169,7 +168,7 @@ public static partial class DocumentLowering {
             return ComputedText(expression: expression, scope: scope, what: "A row reference's name");
         }
 
-        return (((written.Length > 0) && scope.TryReadBinding(written, out var bound) && (bound is JsonValue text) && text.TryGetValue<string>(value: out var named) && (named.Length > 0))
+        return (((written.Length > 0) && scope.TryReadBinding(written, out var bound) && (bound is DocumentPrimitive text) && text.TryGetValue<string>(value: out var named) && (named.Length > 0))
             ? named
             : written);
     }
@@ -183,7 +182,7 @@ public static partial class DocumentLowering {
         ArgumentNullException.ThrowIfNull(expression);
         ArgumentNullException.ThrowIfNull(scope);
 
-        if (KeyText(node: LowerValue(expr: expression, scope: scope)) is { Length: > 0 } text) {
+        if (KeyText(node: PlaceValue(expr: expression, scope: scope)) is { Length: > 0 } text) {
             return text;
         }
 

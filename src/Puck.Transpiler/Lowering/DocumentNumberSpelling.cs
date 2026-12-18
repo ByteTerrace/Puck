@@ -64,27 +64,28 @@ public static class DocumentNumberSpelling {
 
         return (Rational.FromDecimal(value: result) == expected);
     }
-    /// <summary>Returns the node an exact number lowers to: an integer when it is one a signed 64-bit value holds,
+    /// <summary>Returns the value an exact number evaluates to: an integer when it is one a signed 64-bit value holds,
     /// and otherwise the decimal with no trailing zeros, so one value has one spelling.</summary>
     /// <param name="number">The number.</param>
-    /// <returns>The node.</returns>
-    public static JsonNode ExactNode(decimal number) {
+    /// <returns>The value.</returns>
+    public static DocumentPrimitive ExactNode(decimal number) {
         if (
             (number >= long.MinValue) &&
             (number <= long.MaxValue) &&
             (decimal.Truncate(d: number) == number)
         ) {
-            return JsonValue.Create(value: ((long)number));
+            return DocumentPrimitive.Create(value: ((long)number));
         }
 
         // Dividing by one written to the full scale drops the trailing zeros and keeps the value.
-        return JsonValue.Create(value: (number / 1.0000000000000000000000000000m));
+        return DocumentPrimitive.Create(value: (number / 1.0000000000000000000000000000m));
     }
     /// <summary>Returns the node a lowered number is written as, so one value has one spelling in a document however
     /// it was reached. A computed double writes its shortest round-trip digits, as a literal of those digits does,
     /// except at the small and large magnitudes where it would take an exponent; there it is written as the decimal
     /// those digits spell (<c>1 / 3 / 100000</c> writes a plain decimal, as a literal of its digits does).</summary>
-    /// <param name="node">The lowered node.</param>
+    /// <param name="node">The lowered node: a written document's, or an evaluated scalar's
+    /// (<see cref="DocumentPrimitive.Json"/>), which it reads and never changes.</param>
     /// <returns>A number node holding the same digits without an exponent, or <paramref name="node"/> itself when it
     /// holds no computed double or already writes without an exponent.</returns>
     /// <remarks>Only the written spelling changes; the value read back from it is the same double. A value parsed from

@@ -132,7 +132,7 @@ public static partial class WorldDocumentEmitter {
                     if (property.Value is ArrayExpressionNode entries) {
                         foreach (var entry in entries.Elements) {
                             if ((entry is ObjectExpressionNode declaration) && (declaration.Properties.FirstOrDefault(predicate: static member => (member.Name == "name")) is { } named) &&
-                                (DocumentLowering.EvaluateValue(named.Value, statementScope) is JsonValue value) && value.TryGetValue<string>(value: out var declared) && (declared.Length > 0)) {
+                                (DocumentLowering.EvaluateValue(named.Value, statementScope) is DocumentPrimitive value) && value.TryGetValue<string>(value: out var declared) && (declared.Length > 0)) {
                                 _ = localNames.Add(item: declared);
                             }
                         }
@@ -430,7 +430,7 @@ public static partial class WorldDocumentEmitter {
     private static PropertyNode ZoneTableLiteral(PropertyNode property, DocumentScope scope) {
         if ((property.Name != "zones") ||
             (property.Value is not (IdentifierExpressionNode or CallExpressionNode)) ||
-            (DocumentLowering.EvaluateValue(expr: property.Value, scope: scope) is not JsonArray names)) {
+            (DocumentLowering.EvaluateValue(expr: property.Value, scope: scope) is not DocumentArray names)) {
             return property;
         }
 
@@ -438,7 +438,7 @@ public static partial class WorldDocumentEmitter {
         var value = property.Value;
 
         for (var index = 0; (index < elements.Length); index++) {
-            if ((names[index] is not JsonValue element) || !element.TryGetValue<string>(value: out var name)) {
+            if ((names[index] is not DocumentPrimitive element) || !element.TryGetValue<string>(value: out var name)) {
                 return property;
             }
 
@@ -782,14 +782,14 @@ public static partial class WorldDocumentEmitter {
                     if ((cmp.Comparator == "!=") && (cmp.Right.Offset == 0) && (cmp.Right.Length == 0) &&
                         (Unwrap(node: right.Syntax) is ExpressionSpelling.Literal { Value: 0m }) &&
                         TryCompileTimeGateValue(operand: left, scope: scope, value: out var truthValue) &&
-                        (truthValue is null or JsonObject or JsonArray)) {
+                        (truthValue is null or DocumentObject or DocumentArray)) {
                         return (null, DocumentLowering.IsTruthy(node: truthValue));
                     }
                     if ((cmp.Comparator is "==" or "!=") &&
                         TryCompileTimeGateValue(operand: left, scope: scope, value: out var leftValue) &&
                         TryCompileTimeGateValue(operand: right, scope: scope, value: out var rightValue) &&
-                        ((leftValue is null or JsonObject or JsonArray) || (rightValue is null or JsonObject or JsonArray))) {
-                        var equal = DocumentValueEqualityComparer.Values.Equals(x: leftValue, y: rightValue);
+                        ((leftValue is null or DocumentObject or DocumentArray) || (rightValue is null or DocumentObject or DocumentArray))) {
+                        var equal = DocumentValueEquality.Values.Equals(x: leftValue, y: rightValue);
 
                         return (null, ((cmp.Comparator == "==") ? equal : !equal));
                     }
@@ -857,7 +857,7 @@ public static partial class WorldDocumentEmitter {
     }
     // The compile-time value a gate operand stands for when it holds a literal, `null`, a string, a record, an array
     // or a read through one, so compile-time `if` conditions such as `liveScale == null` or `cue != null` fold.
-    private static bool TryCompileTimeGateValue(OperandExpressionNode operand, DocumentScope scope, out JsonNode? value) {
+    private static bool TryCompileTimeGateValue(OperandExpressionNode operand, DocumentScope scope, out DocumentValue? value) {
         value = null;
         if (operand.Syntax is not { } written) {
             return false;
@@ -866,19 +866,19 @@ public static partial class WorldDocumentEmitter {
 
         switch (syntax) {
             case ExpressionSpelling.Literal literal:
-                value = JsonValue.Create(value: literal.Value);
+                value = DocumentPrimitive.Create(value: literal.Value);
                 return true;
             case ExpressionSpelling.SourceString text:
-                value = JsonValue.Create(value: text.Value);
+                value = DocumentPrimitive.Create(value: text.Value);
                 return true;
             case ExpressionSpelling.SourceName { Quoted: false, Name: "null" }:
                 value = null;
                 return true;
             case ExpressionSpelling.SourceName { Quoted: false, Name: "true" or "false" } flag:
-                value = JsonValue.Create(value: (flag.Name == "true"));
+                value = DocumentPrimitive.Create(value: (flag.Name == "true"));
                 return true;
             case ExpressionSpelling.SourceAtom atom:
-                value = DocumentLowering.LowerValue(operand.Atoms[atom.Index].Value, scope);
+                value = DocumentLowering.PlaceValue(operand.Atoms[atom.Index].Value, scope);
                 return true;
             case ExpressionSpelling.SourceName { Quoted: false } name when TryReadCompileTimeName(bound: out var bound, name: name.Name, scope: scope):
                 if (scope.TryRefuseRead(name: name.Name, span: operand.Span)) {
@@ -887,7 +887,7 @@ public static partial class WorldDocumentEmitter {
                 value = bound;
                 return true;
             case ExpressionSpelling.SourceAccess or ExpressionSpelling.SourceIndex when HasCompileTimeGateRoot(node: syntax, scope: scope):
-                value = DocumentLowering.LowerValue(CompileTimeOperand(operand: operand, scope: scope), scope);
+                value = DocumentLowering.PlaceValue(CompileTimeOperand(operand: operand, scope: scope), scope);
                 return true;
             default:
                 return false;
@@ -906,7 +906,7 @@ public static partial class WorldDocumentEmitter {
                         current = index.Target;
                         break;
                     case ExpressionSpelling.SourceName { Quoted: false } root:
-                        return (TryReadCompileTimeName(bound: out var bound, name: root.Name, scope: scope) && (bound is JsonObject or JsonArray));
+                        return (TryReadCompileTimeName(bound: out var bound, name: root.Name, scope: scope) && (bound is DocumentObject or DocumentArray));
                     default:
                         return false;
                 }
@@ -1825,7 +1825,7 @@ public static partial class WorldDocumentEmitter {
     private static string? CompileTimeText(OperandExpressionNode operand, DocumentScope scope) {
         var syntax = ((operand.Syntax is { } written) ? ExpressionSpelling.Ungrouped(node: written) : null);
         var value = syntax switch {
-            ExpressionSpelling.SourceAtom atom => DocumentLowering.LowerValue(operand.Atoms[atom.Index].Value, scope),
+            ExpressionSpelling.SourceAtom atom => DocumentLowering.PlaceValue(operand.Atoms[atom.Index].Value, scope),
             ExpressionSpelling.SourceName { Quoted: false } name when (!IsRuntimeRead(name: name.Name, scope: scope) &&
                 !IsLocalParameter(name: name.Name, scope: scope) &&
                 scope.TryLowerBinding(name.Name, out var bound)) => bound,
@@ -1834,7 +1834,7 @@ public static partial class WorldDocumentEmitter {
             _ => null,
         };
 
-        return (((value is JsonValue scalar) && scalar.TryGetValue<string>(value: out var text) && !decimal.TryParse(text, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out _)) ? text : null);
+        return (((value is DocumentPrimitive scalar) && scalar.TryGetValue<string>(value: out var text) && !decimal.TryParse(text, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out _)) ? text : null);
     }
     // A single unkeyed state read supplies fromState. A keyed read stays an expression.
     private static void ApplyOperandRhs(JsonObject obj, OperandExpressionNode operand, DocumentScope scope, bool isVectorRow = false, string? targetRowSpace = null, SourceSpan span = default, JsonObject? ruleObj = null) {
@@ -1910,7 +1910,7 @@ public static partial class WorldDocumentEmitter {
         operand = FoldOperand(operand: operand, scope: scope);
         var binder = new OperandBinder(scope: scope);
 
-        if (binder.TryReadWholeValue(operand: operand, value: out var value)) { return value; }
+        if (binder.TryReadWholeValue(operand: operand, value: out var value)) { return DocumentLowering.Write(value: value); }
         if (operand.Form == DocumentValueForm.Expression) {
             return ProgramNode(binder.BindProgram(operand));
         }
@@ -1972,28 +1972,31 @@ public static partial class WorldDocumentEmitter {
     // its spelling. A dot in a name position is a dotted reference, never part of a row's name (no row name holds a
     // dot): the rule compiler reads it as a live pool binding's field or a declared row's cell (RuleCompiler.ResolveDot).
     // Keys and expressions keep their own grammars.
-    internal static JsonNode? NormalizeChannelReference(JsonNode? value) {
-        if (value is JsonArray array) {
+    internal static DocumentValue? NormalizeChannelReference(DocumentValue? value) {
+        if (value is DocumentArray array) {
+            DocumentValue?[]? normalizedItems = null;
+
             for (var index = 0; (index < array.Count); index++) {
                 var item = array[index];
                 var normalized = NormalizeChannelReference(value: item);
 
+                // The array stands as it was; one whose element changed is a new array sharing the others.
                 if (!ReferenceEquals(objA: item, objB: normalized)) {
-                    array[index] = normalized;
+                    (normalizedItems ??= [.. array.Items])[index] = normalized;
                 }
             }
-            return array;
+            return ((normalizedItems is null) ? array : DocumentArray.Of(items: normalizedItems));
         }
         if (
-            (value is JsonValue scalar) && scalar.TryGetValue<string>(value: out var text) &&
+            (value is DocumentPrimitive scalar) && scalar.TryGetValue<string>(value: out var text) &&
             text.Length > 0
         ) {
             if (text.Contains('.') && ExpressionSpelling.TryParse(text, out var program, out _) &&
                 program.Instructions is [{ Payload: InstructionPayload.State { Name.PoolField: not null, Key: null } state }]) {
-                return StateChannelRefJsonConverter.ToNode(state.Name);
+                return DocumentValue.From(node: StateChannelRefJsonConverter.ToNode(state.Name));
             }
             var reference = StateChannelRef.Parse(text);
-            return reference.Call is null ? value : StateChannelRefJsonConverter.ToNode(reference);
+            return reference.Call is null ? value : DocumentValue.From(node: StateChannelRefJsonConverter.ToNode(reference));
         }
 
         return value;
@@ -2047,7 +2050,7 @@ public static partial class WorldDocumentEmitter {
         // A row named by a binding that holds a name (a template parameter, a loop variable) is that row, as the same
         // name read in an expression is.
         if (!PoolBindings(scope: scope).Names.Contains(item: target.Name) && IdentifierSpelling.IsName(text: target.Name) &&
-            scope.TryReadBinding(target.Name, out var boundRow) && (boundRow is JsonValue rowName) && rowName.TryGetValue<string>(value: out var named) &&
+            scope.TryReadBinding(target.Name, out var boundRow) && (boundRow is DocumentPrimitive rowName) && rowName.TryGetValue<string>(value: out var named) &&
             !scope.TryRefuseRead(name: target.Name, span: target.Span)) {
             target = target with { Name = named };
         }
@@ -2166,7 +2169,7 @@ public static partial class WorldDocumentEmitter {
     // is that pool, as the same name is the row it holds in every other effect.
     private static string ResolvePoolName(string name, DocumentScope scope, SourceSpan span) => ((
         !PoolBindings(scope: scope).Names.Contains(item: name) &&
-        scope.TryReadBinding(name, out var bound) && (bound is JsonValue value) && value.TryGetValue<string>(value: out var named) &&
+        scope.TryReadBinding(name, out var bound) && (bound is DocumentPrimitive value) && value.TryGetValue<string>(value: out var named) &&
         !scope.TryRefuseRead(name: name, span: span)
     ) ? named : name);
     private static JsonObject LowerTransaction(TransactionStatementNode transaction, DocumentScope scope, string pointer, JsonObject? ruleObj = null) {

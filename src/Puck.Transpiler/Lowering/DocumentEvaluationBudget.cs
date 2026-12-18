@@ -1,8 +1,6 @@
 using Puck.Abstractions.Jobs;
 using Puck.Abstractions.Waiting;
 using Puck.Transpiler.Diagnostics;
-using System.Text.Json;
-using System.Text.Json.Nodes;
 
 namespace Puck.Transpiler.Lowering;
 
@@ -46,7 +44,7 @@ public sealed class DocumentEvaluationBudget {
     private int m_keptRecorded;
     private int m_keptMissed;
     private int m_keptWork;
-    private Dictionary<JsonNode, UInt128>? m_keptDigests;
+    private Dictionary<DocumentValue, UInt128>? m_keptDigests;
     private Dictionary<string, object?>? m_catalogs;
     internal Dictionary<string, object?> Catalogs => (m_catalogs ??= new(comparer: StringComparer.Ordinal));
     private readonly List<(string? SourcePath, SourceSpan Span, string Label)> m_expansionFrames = [];
@@ -55,7 +53,7 @@ public sealed class DocumentEvaluationBudget {
     // through every copy this budget makes. The budget lives for one compilation, which holds the nodes it noted until it
     // ends: a weak table's handle a node cost more than the nodes it would have let go.
     [SideTable(reason: "records the directory each node was written beside, carried through copies")]
-    private Dictionary<JsonNode, string>? m_writtenBeside;
+    private Dictionary<DocumentValue, string>? m_writtenBeside;
 
     /// <summary>Gets the cancellation signal shared by all evaluations in this compilation.</summary>
     public CancellationToken CancellationToken { get; init; }
@@ -90,7 +88,7 @@ public sealed class DocumentEvaluationBudget {
     /// counted but did not do.</summary>
     public int KeptWork => m_keptWork;
     // A value's digest by its node, for the kept evaluations' proofs; a node is one value for the compilation's life.
-    internal Dictionary<JsonNode, UInt128> KeptDigests => (m_keptDigests ??= new(comparer: ReferenceEqualityComparer.Instance));
+    internal Dictionary<DocumentValue, UInt128> KeptDigests => (m_keptDigests ??= new(comparer: ReferenceEqualityComparer.Instance));
 
     // Whether an evaluation that charged `work` and nested `nesting` evaluations and `expansion` expansions past where it
     // began fits in what this compilation has left, from where it stands now.
@@ -167,42 +165,72 @@ public sealed class DocumentEvaluationBudget {
             span: span
         );
     }
-    /// <summary>Copies a borrowed value into owned output, charging every copied node and string as it is copied.</summary>
-    /// <param name="value">The borrowed value.</param>
-    /// <param name="span">The expression requesting a copy.</param>
-    /// <returns>An independently owned JSON value.</returns>
-    /// <remarks>One walk charges, copies and carries each string's <see cref="NoteWrittenBeside"/> record, charging each
-    /// node as <see cref="Measure"/> counts it, so a value costs the same and is refused alike either way.</remarks>
-    public JsonNode? Copy(JsonNode? value, SourceSpan span) => CopyCharged(
-        depth: 0,
-        node: value,
-        span: span
-    );
-    /// <summary>Takes a value into output: an owned one as it stands (<see cref="Adopt"/>), a borrowed one as a copy
-    /// (<see cref="Copy"/>). The one door through which an evaluated value enters a container.</summary>
+    /// <summary>Places a value: charges what it costs (<see cref="DocumentValue.Charge"/>, one unit for JSON null) and
+    /// hands it back, shared with whatever else holds it. The one door through which an evaluated value enters a
+    /// container or a document, so whatever a value is built from, and however often it is placed, a compilation is
+    /// charged for what its values expand to.</summary>
     /// <param name="value">The value.</param>
-    /// <param name="owned">Whether nothing but the caller holds <paramref name="value"/> or any node beneath it.</param>
-    /// <param name="span">The expression that produced it.</param>
-    /// <returns>The value to place, charged the same whichever way it came.</returns>
-    public JsonNode? Take(JsonNode? value, bool owned, SourceSpan span) => (owned
-        ? Adopt(span: span, value: value)
-        : Copy(span: span, value: value)
-    );
-    /// <summary>Records the directory of the source whose literal produced a string node, so the record follows the
-    /// node and every copy <see cref="Copy"/> makes of it, whatever expression carries it.</summary>
-    /// <param name="value">The string node, as the evaluation produced it.</param>
+    /// <param name="span">The expression that places it.</param>
+    /// <returns><paramref name="value"/>.</returns>
+    /// <exception cref="DocumentEvaluationException">The value nests <see cref="DepthLimit"/> levels or deeper, or its
+    /// work exceeds what the compilation has left; nothing it would expand to has been built.</exception>
+    public DocumentValue? Take(DocumentValue? value, SourceSpan span) {
+        Spend(
+            charge: Measure(value: value),
+            span: span
+        );
+        return value;
+    }
+    /// <summary>Copies part of a document being written, charging it what placing the value it spells would
+    /// (<see cref="Take"/>), before anything is copied.</summary>
+    /// <param name="node">The written JSON.</param>
+    /// <param name="span">The statement that copies it.</param>
+    /// <returns>A copy no other document holds.</returns>
+    public System.Text.Json.Nodes.JsonNode? CopyWritten(System.Text.Json.Nodes.JsonNode? node, SourceSpan span) {
+        var work = 0L;
+        var depth = MeasureWritten(depth: 0, node: node, work: ref work);
+
+        Spend(charge: new DocumentCharge(Depth: depth, Work: work), span: span);
+        return node?.DeepClone();
+    }
+    // What a written node and everything beneath it charge, as a value of the same JSON charges
+    // (DocumentValue.Charge): returns the deepest level reached, descending no level at the limit.
+    private static int MeasureWritten(System.Text.Json.Nodes.JsonNode? node, int depth, ref long work) {
+        work += 1;
+        if (depth >= DepthLimit) { return depth; }
+        var deepest = depth;
+
+        switch (node) {
+            case System.Text.Json.Nodes.JsonArray array:
+                foreach (var element in array) { deepest = Math.Max(val1: deepest, val2: MeasureWritten(depth: (depth + 1), node: element, work: ref work)); }
+                break;
+            case System.Text.Json.Nodes.JsonObject obj:
+                foreach (var (name, member) in obj) {
+                    work += name.Length;
+                    deepest = Math.Max(val1: deepest, val2: MeasureWritten(depth: (depth + 1), node: member, work: ref work));
+                }
+                break;
+            case System.Text.Json.Nodes.JsonValue scalar when ((scalar.GetValueKind() == System.Text.Json.JsonValueKind.String) && scalar.TryGetValue<string>(value: out var text)):
+                work += text.Length;
+                break;
+        }
+        return deepest;
+    }
+    /// <summary>Records the directory of the source whose literal produced a string value, so whatever expression
+    /// carries the value, and wherever it is placed, it is known to have been written beside that directory.</summary>
+    /// <param name="value">The string value, as the evaluation produced it.</param>
     /// <param name="directory">The full path of the writing source's directory.</param>
-    public void NoteWrittenBeside(JsonValue value, string directory) {
+    public void NoteWrittenBeside(DocumentPrimitive value, string directory) {
         ArgumentNullException.ThrowIfNull(argument: value);
         ArgumentNullException.ThrowIfNull(argument: directory);
 
         (m_writtenBeside ??= new(comparer: ReferenceEqualityComparer.Instance))[value] = directory;
     }
-    /// <summary>Returns the directory recorded for a node by <see cref="NoteWrittenBeside"/>, carried through copies.</summary>
-    /// <param name="value">The node.</param>
+    /// <summary>Returns the directory recorded for a value by <see cref="NoteWrittenBeside"/>.</summary>
+    /// <param name="value">The value.</param>
     /// <param name="directory">The recorded directory, or empty when none is recorded.</param>
     /// <returns><see langword="true"/> when a directory is recorded for <paramref name="value"/>.</returns>
-    public bool TryGetWrittenBeside(JsonNode? value, out string directory) {
+    public bool TryGetWrittenBeside(DocumentValue? value, out string directory) {
         directory = string.Empty;
 
         if ((value is null) || (m_writtenBeside is null) || !m_writtenBeside.TryGetValue(key: value, value: out var recorded)) {
@@ -211,33 +239,11 @@ public sealed class DocumentEvaluationBudget {
         directory = recorded;
         return true;
     }
-    /// <summary>Takes a value the evaluation built itself into output, charging it exactly as <see cref="Copy"/>
-    /// charges a borrowed one.</summary>
-    /// <param name="value">A value no binding, cache or other container holds.</param>
-    /// <param name="span">The expression that built it.</param>
-    /// <returns><paramref name="value"/> itself.</returns>
-    /// <remarks>A value reaches output either way at the same cost to the budget, so whether it had to be copied
-    /// never changes what a compilation is allowed to produce.</remarks>
-    public JsonNode? Adopt(JsonNode? value, SourceSpan span) {
-        Spend(
-            charge: Measure(value: value),
-            span: span
-        );
-        return value;
-    }
-    /// <summary>Returns what taking <paramref name="value"/> into output charges (<see cref="Adopt"/>), without charging
-    /// it: one unit a node, and a unit a character of every member name and string. A value derived once and placed in
-    /// many compilations is measured once, and each compilation spends the measure
-    /// (<see cref="Spend(DocumentCharge, SourceSpan)"/>) rather than walking the value again.</summary>
-    /// <param name="value">The value; it is read, and nothing beneath a level at <see cref="DepthLimit"/> is.</param>
+    /// <summary>Returns what placing <paramref name="value"/> charges (<see cref="Take"/>), without charging it.</summary>
+    /// <param name="value">The value, or <see langword="null"/> for JSON null, which charges one unit.</param>
     /// <returns>The charge.</returns>
-    public static DocumentCharge Measure(JsonNode? value) {
-        var work = 0L;
-        var depth = MeasureNode(depth: 0, node: value, work: ref work);
-
-        return new DocumentCharge(Depth: depth, Work: work);
-    }
-    /// <summary>Charges what placing a measured value costs (<see cref="Measure"/>), as <see cref="Adopt"/> charges the
+    public static DocumentCharge Measure(DocumentValue? value) => (value?.Charge ?? new DocumentCharge(Depth: 0, Work: 1L));
+    /// <summary>Charges what placing a measured value costs (<see cref="Measure"/>), as <see cref="Take"/> charges the
     /// value itself.</summary>
     /// <param name="charge">The measure.</param>
     /// <param name="span">The expression that places the value.</param>
@@ -255,108 +261,7 @@ public sealed class DocumentEvaluationBudget {
             span: span
         );
     }
-    // A node's work and everything beneath it, added to `work`; returns the deepest level reached, descending no level at
-    // the limit, since such a value is refused whatever lies under it.
-    private static int MeasureNode(JsonNode? node, int depth, ref long work) {
-        work += 1;
-        if (depth >= DepthLimit) {
-            return depth;
-        }
-        var deepest = depth;
 
-        switch (node) {
-            case JsonArray array:
-                for (var index = 0; (index < array.Count); index++) {
-                    deepest = Math.Max(val1: deepest, val2: MeasureNode(depth: (depth + 1), node: array[index], work: ref work));
-                }
-                break;
-            case JsonObject obj:
-                for (var index = 0; (index < obj.Count); index++) {
-                    var pair = obj.GetAt(index: index);
-
-                    work += pair.Key.Length;
-                    deepest = Math.Max(val1: deepest, val2: MeasureNode(depth: (depth + 1), node: pair.Value, work: ref work));
-                }
-                break;
-            case JsonValue scalar:
-                work += TextLength(scalar: scalar);
-                break;
-        }
-        return deepest;
-    }
-
-    // Charges one node before anything beneath it, as Measure counts it.
-    private void ChargeNode(int depth, SourceSpan span) {
-        if (depth >= DepthLimit) {
-            throw new DocumentEvaluationException(
-                "Generated JSON exceeds 64 levels of nesting.",
-                span
-            );
-        }
-        Spend(
-            count: 1,
-            span: span
-        );
-    }
-    private void ChargeText(JsonValue scalar, SourceSpan span) => Spend(
-        count: TextLength(scalar: scalar),
-        span: span
-    );
-    // A string's length, and zero for any other scalar: asking a number for text boxes it, so only a value that is
-    // text is asked.
-    private static int TextLength(JsonValue scalar) => (((scalar.GetValueKind() == JsonValueKind.String) && scalar.TryGetValue<string>(value: out var text))
-        ? text.Length
-        : 0);
-    // Charge and copy in one walk: each node is charged before it is copied and before anything beneath it.
-    private JsonNode? CopyCharged(JsonNode? node, int depth, SourceSpan span) {
-        ChargeNode(depth: depth, span: span);
-        switch (node) {
-            case JsonArray array: {
-                    var items = new JsonNode?[array.Count];
-
-                    for (var index = 0; (index < items.Length); index++) {
-                        items[index] = CopyCharged(
-                            depth: (depth + 1),
-                            node: array[index],
-                            span: span
-                        );
-                    }
-                    return ((array.Options is { } options) ? new JsonArray(options: options, items: items) : new JsonArray(items: items));
-                }
-            case JsonObject obj: {
-                    var copy = new JsonObject(options: obj.Options);
-
-                    for (var index = 0; (index < obj.Count); index++) {
-                        var pair = obj.GetAt(index: index);
-
-                        Spend(
-                            count: pair.Key.Length,
-                            span: span
-                        );
-                        copy.Add(
-                            propertyName: pair.Key,
-                            value: CopyCharged(
-                                depth: (depth + 1),
-                                node: pair.Value,
-                                span: span
-                            )
-                        );
-                    }
-                    return copy;
-                }
-            case JsonValue scalar: {
-                    ChargeText(scalar: scalar, span: span);
-                    var copy = scalar.DeepClone();
-
-                    if ((m_writtenBeside is not null) && m_writtenBeside.TryGetValue(key: scalar, value: out var directory)) {
-                        m_writtenBeside[copy] = directory;
-                    }
-                    return copy;
-                }
-            default:
-                return null;
-        }
-    }
 
     /// <summary>Charges one evaluation step and checks the compiling thread's stack.</summary>
     /// <param name="span">The evaluated source.</param>

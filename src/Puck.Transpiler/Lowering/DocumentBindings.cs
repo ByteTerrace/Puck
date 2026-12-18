@@ -91,7 +91,7 @@ public sealed class DocumentBindings<TValue> {
     // or nothing an evaluation depends on (the scope a template argument is evaluated in).
     private static readonly DocumentBindingRole Role = ((typeof(TValue) == typeof(Puck.Transpiler.Ast.ExpressionNode))
         ? DocumentBindingRole.Declaration
-        : ((typeof(TValue) == typeof(System.Text.Json.Nodes.JsonNode))
+        : ((typeof(TValue) == typeof(DocumentValue))
             ? DocumentBindingRole.Local
             : DocumentBindingRole.None));
     /// <summary>Returns whether a name is bound.</summary>

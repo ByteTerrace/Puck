@@ -1,4 +1,3 @@
-using System.Text.Json.Nodes;
 using Puck.Assets.Documents;
 using Puck.Transpiler.Ast;
 using Puck.Transpiler.Diagnostics;
@@ -269,7 +268,7 @@ public static class DocumentDimensions {
     // and a let or a template's argument is inferred from its expression where it was written.
     internal static InferredDimension Identifier(string name, DocumentScope scope) {
         if (scope.Locals.TryGetValue(key: name, value: out var local)) {
-            return ((local is JsonValue value) && DocumentLowering.TryReadNumber(node: value, number: out _))
+            return ((local is DocumentPrimitive value) && DocumentLowering.TryReadNumber(node: value, number: out _))
                 ? InferredDimension.Free
                 : InferredDimension.Unknown;
         }

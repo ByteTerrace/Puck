@@ -318,7 +318,7 @@ public static partial class WorldDocumentEmitter {
             var memberScope = scope;
 
             if (family.MemberIndex is { } binder) {
-                memberScope = scope.WithLocal(name: binder, value: JsonValue.Create(value: ((long)registered.Indices[member])));
+                memberScope = scope.WithLocal(name: binder, value: DocumentPrimitive.Create(value: ((long)registered.Indices[member])));
             }
 
             yield return (DocumentLowering.NamedDeclaration(member: true, name: registered.MemberNames[member], statement: declaration), memberScope);

@@ -1,4 +1,3 @@
-using System.Text.Json.Nodes;
 using Puck.Assets.Documents;
 using Puck.State;
 using Puck.Transpiler.Ast;
@@ -53,18 +52,18 @@ public static class DocumentCallableReference {
     /// <summary>Returns a reference to the template declared as <paramref name="name"/>.</summary>
     /// <param name="name">The template's declared name.</param>
     /// <returns>The reference.</returns>
-    public static JsonObject Template(string name) => new() { [TemplateMember] = name };
+    public static DocumentObject Template(string name) => DocumentObject.Of(members: [KeyValuePair.Create(TemplateMember, (DocumentValue?)name)]);
     /// <summary>Returns a reference to the function declared as <paramref name="name"/>.</summary>
     /// <param name="name">The function's declared name.</param>
     /// <returns>The reference.</returns>
-    public static JsonObject Function(string name) => new() { [FunctionMember] = name };
+    public static DocumentObject Function(string name) => DocumentObject.Of(members: [KeyValuePair.Create(FunctionMember, (DocumentValue?)name)]);
     /// <summary>Reads the callable a value refers to.</summary>
     /// <param name="value">The value.</param>
     /// <param name="member">The kind of reference read: <see cref="TemplateMember"/> or <see cref="FunctionMember"/>.</param>
     /// <param name="name">The referenced callable's declared name, or empty when the value is no such reference.</param>
     /// <returns><see langword="true"/> when the value is a reference of that kind.</returns>
-    public static bool TryRead(JsonNode? value, string member, out string name) {
-        if ((value is JsonObject { Count: 1 } reference) && (reference[member] is JsonValue held) && held.TryGetValue<string>(value: out var named)) {
+    public static bool TryRead(DocumentValue? value, string member, out string name) {
+        if ((value is DocumentObject { Count: 1 } reference) && (reference[member] is DocumentPrimitive held) && held.TryGetValue<string>(value: out var named)) {
             name = named;
             return true;
         }
@@ -301,7 +300,7 @@ public static partial class DocumentLowering {
             return null;
         }
         var invocation = callee.Scope.WithConstants(invocationConstants: callee.Scope.Constants.Derive());
-        var locals = (callee.Captures ? callee.Scope.Locals.Derive() : new DocumentBindings<JsonNode?>());
+        var locals = (callee.Captures ? callee.Scope.Locals.Derive() : new DocumentBindings<DocumentValue?>());
 
         for (var at = 0; (at < bound.Length); at++) {
             var formal = callee.Parameters[at];
@@ -337,8 +336,8 @@ public static partial class DocumentLowering {
     // The values a kept call is keyed by (DocumentKeptEvaluations.Call), when every argument is one whose value reading
     // it cannot refuse and no field it lands in converts (a literal with no unit, a colour, a local's value): reading
     // those for the key changes nothing a call by need reads. Null for any other call, which is evaluated as it stands.
-    private static JsonNode?[]? KeyArguments(CallExpressionNode call, DocumentCallable callee, int[] bound, DocumentScope scope) {
-        var values = new JsonNode?[bound.Length];
+    private static DocumentValue?[]? KeyArguments(CallExpressionNode call, DocumentCallable callee, int[] bound, DocumentScope scope) {
+        var values = new DocumentValue?[bound.Length];
 
         for (var at = 0; (at < bound.Length); at++) {
             var formal = callee.Parameters[at];

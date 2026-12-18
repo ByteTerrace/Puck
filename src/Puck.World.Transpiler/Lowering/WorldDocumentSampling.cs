@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Text.Json.Nodes;
 using Puck.Maths;
 using Puck.Transpiler.Ast;
 using Puck.Transpiler.Diagnostics;
@@ -14,7 +13,7 @@ internal static class WorldDocumentSampling {
     private static readonly string[] BlueNoise3DArguments = ["width", "height", "depth", "minSpacing", "seed", "worldSeed"];
 
     /// <summary>Evaluates 2D progressive blue-noise candidates centered at the origin, returning <c>[x, 0, z]</c> positions.</summary>
-    public static JsonArray BlueNoise2D(CallExpressionNode call, DocumentScope scope) {
+    public static DocumentArray BlueNoise2D(CallExpressionNode call, DocumentScope scope) {
         var (values, supplied) = ReadArguments(call: call, caller: "blueNoisePoints", names: BlueNoise2DArguments, requiredCount: 3, scope: scope);
         var width = ReadPositiveNumber(values: values, index: 0, name: "width", caller: "blueNoisePoints", span: call.Span);
         var depth = ReadPositiveNumber(values: values, index: 1, name: "depth", caller: "blueNoisePoints", span: call.Span);
@@ -37,15 +36,15 @@ internal static class WorldDocumentSampling {
         );
         scope.Budget.Collection(count: samples.Count, span: call.Span);
 
-        var result = new JsonArray();
+        var result = new DocumentArrayBuilder();
 
         foreach (var sample in samples) {
-            result.AppendNode(item: new JsonArray(JsonValue.Create(((double)sample.X)), JsonValue.Create(0), JsonValue.Create(((double)sample.Z))));
+            result.Add(item: DocumentArray.Of(items: [DocumentPrimitive.Create(((double)sample.X)), DocumentPrimitive.Create(0), DocumentPrimitive.Create(((double)sample.Z))]));
         }
-        return result;
+        return result.ToValue();
     }
     /// <summary>Evaluates 3D progressive blue-noise candidates centered at the origin, returning <c>[x, y, z]</c> positions.</summary>
-    public static JsonArray BlueNoise3D(CallExpressionNode call, DocumentScope scope) {
+    public static DocumentArray BlueNoise3D(CallExpressionNode call, DocumentScope scope) {
         var (values, supplied) = ReadArguments(call: call, caller: "blueNoisePoints3D", names: BlueNoise3DArguments, requiredCount: 4, scope: scope);
         var width = ReadPositiveNumber(values: values, index: 0, name: "width", caller: "blueNoisePoints3D", span: call.Span);
         var height = ReadPositiveNumber(values: values, index: 1, name: "height", caller: "blueNoisePoints3D", span: call.Span);
@@ -67,16 +66,16 @@ internal static class WorldDocumentSampling {
         );
         scope.Budget.Collection(count: samples.Count, span: call.Span);
 
-        var result = new JsonArray();
+        var result = new DocumentArrayBuilder();
 
         foreach (var sample in samples) {
-            result.AppendNode(item: new JsonArray(JsonValue.Create(((double)sample.Position.X)), JsonValue.Create(((double)sample.Position.Y)), JsonValue.Create(((double)sample.Position.Z))));
+            result.Add(item: DocumentArray.Of(items: [DocumentPrimitive.Create(((double)sample.Position.X)), DocumentPrimitive.Create(((double)sample.Position.Y)), DocumentPrimitive.Create(((double)sample.Position.Z))]));
         }
-        return result;
+        return result.ToValue();
     }
 
-    private static (JsonNode?[] Values, bool[] Supplied) ReadArguments(CallExpressionNode call, DocumentScope scope, string[] names, int requiredCount, string caller) {
-        var values = new JsonNode?[names.Length];
+    private static (DocumentValue?[] Values, bool[] Supplied) ReadArguments(CallExpressionNode call, DocumentScope scope, string[] names, int requiredCount, string caller) {
+        var values = new DocumentValue?[names.Length];
         var supplied = new bool[names.Length];
         var positional = 0;
 
@@ -96,7 +95,7 @@ internal static class WorldDocumentSampling {
         }
         return (values, supplied);
     }
-    private static FixedQ4816 ReadPositiveNumber(JsonNode?[] values, int index, string name, string caller, Puck.Transpiler.Diagnostics.SourceSpan span) {
+    private static FixedQ4816 ReadPositiveNumber(DocumentValue?[] values, int index, string name, string caller, Puck.Transpiler.Diagnostics.SourceSpan span) {
         if (!double.TryParse(values[index]?.ToJsonString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) || !double.IsFinite(d: parsed) || (parsed <= 0)) {
             throw new DocumentEvaluationException(code: PuckDiagnosticCodes.InvalidValue, message: $"{caller}: '{name}' must be positive and finite.", span: span);
         }
@@ -107,7 +106,7 @@ internal static class WorldDocumentSampling {
         }
         return fixedValue;
     }
-    private static uint ReadSeed(JsonNode?[] values, bool[] supplied, int index, string caller, Puck.Transpiler.Diagnostics.SourceSpan span) {
+    private static uint ReadSeed(DocumentValue?[] values, bool[] supplied, int index, string caller, Puck.Transpiler.Diagnostics.SourceSpan span) {
         if (!supplied[index]) {
             return 0u;
         }
@@ -116,7 +115,7 @@ internal static class WorldDocumentSampling {
         }
         return seed;
     }
-    private static ulong ReadWorldSeed(JsonNode?[] values, bool[] supplied, int index, string caller, Puck.Transpiler.Diagnostics.SourceSpan span) {
+    private static ulong ReadWorldSeed(DocumentValue?[] values, bool[] supplied, int index, string caller, Puck.Transpiler.Diagnostics.SourceSpan span) {
         if (!supplied[index]) {
             return 0UL;
         }

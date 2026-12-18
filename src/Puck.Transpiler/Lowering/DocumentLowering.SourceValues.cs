@@ -1,4 +1,3 @@
-using System.Text.Json.Nodes;
 using Puck.Transpiler.Ast;
 
 namespace Puck.Transpiler.Lowering;
@@ -28,15 +27,15 @@ public static partial class DocumentLowering {
     }
     // An array element lowered at its index: under a value location, mapped to the text that wrote it and lowered with
     // its own pointer as the location; elsewhere lowered as it stands, naming no pointer.
-    private static JsonNode? LowerElement(ExpressionNode element, DocumentScope scope, string? fieldKey, int index) {
+    private static DocumentValue? LowerElement(ExpressionNode element, DocumentScope scope, string? fieldKey, int index) {
         if (ValueLocationAnnotation.Read(scope: scope) is not { } location) {
-            return LowerValue(expr: element, fieldKey: fieldKey, scope: scope);
+            return PlaceValue(expr: element, fieldKey: fieldKey, scope: scope);
         }
         var pointer = Puck.Assets.Documents.DocumentJsonPointer.Child(index: (index + location.IndexOffset), pointer: location.Pointer);
 
         scope.SourceMap?.RegisterValue(jsonPointer: pointer, span: element.Span, form: DocumentValueForm.Unclassified);
         using var held = ValueLocationAnnotation.Hold(scope: scope, value: new ValueLocation(IndexOffset: 0, Pointer: pointer));
 
-        return LowerValue(expr: element, fieldKey: fieldKey, scope: scope);
+        return PlaceValue(expr: element, fieldKey: fieldKey, scope: scope);
     }
 }

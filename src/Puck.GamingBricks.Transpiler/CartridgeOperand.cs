@@ -75,7 +75,7 @@ public static class CartridgeOperand {
                             }
                             (expanding ??= new(comparer: StringComparer.Ordinal)).Add(item: name);
                             var program = (Puck.State.Rules.RuleCompiler.TryFoldContextFree(expression: parsed, kind: out var kind, raw: out var whole) && kind == CellKind.Int)
-                                ? Substitute(expanding: expanding, node: JsonValue.Create(value: whole), reason: out reason, scope: scope)
+                                ? Substitute(expanding: expanding, node: DocumentPrimitive.Create(value: whole), reason: out reason, scope: scope)
                                 : Resolve(expanding: expanding, reason: out reason, scope: scope, tokens: parsed.Instructions);
                             _ = expanding.Remove(item: name);
                             if (program is null) {
@@ -160,10 +160,10 @@ public static class CartridgeOperand {
 
         return result;
     }
-    private static List<Instruction>? Substitute(JsonNode? node, DocumentScope scope, out string? reason, HashSet<string>? expanding = null) {
+    private static List<Instruction>? Substitute(DocumentValue? node, DocumentScope scope, out string? reason, HashSet<string>? expanding = null) {
         reason = null;
 
-        if (node is not JsonValue value) {
+        if (node is not DocumentPrimitive value) {
             reason = "a bound name stands for a number or an expression";
 
             return null;
@@ -190,7 +190,7 @@ public static class CartridgeOperand {
 
         // A lowered number arrives in whichever numeric backing the value lowering produced, so each is asked for
         // rather than assuming one.
-        if (Number(value: value) is { } number) {
+        if (Number(value: value.Json) is { } number) {
             if (
                 (number != decimal.Truncate(d: number)) ||
                 (number < 0) ||
@@ -467,7 +467,7 @@ public static class CartridgeOperand {
             _ => false,
         });
         bool Bound(string name) => (scope.Constants.ContainsKey(key: name) || scope.Locals.ContainsKey(key: name));
-        bool BoundContainer(string name) => (Bound(name: name) && scope.TryReadBinding(name: name, value: out var bound) && (bound is JsonObject or JsonArray));
+        bool BoundContainer(string name) => (Bound(name: name) && scope.TryReadBinding(name: name, value: out var bound) && (bound is DocumentObject or DocumentArray));
     }
     /// <summary>Converts one operand's source text into an expression node.</summary>
     /// <param name="text">The text as written.</param>

@@ -98,7 +98,7 @@ public static partial class DocumentLowering {
                     return new FunctionInliner(argument.Scope, inBody: true, captureConstants: (argument is LazyArgument { IsDefault: true }), bindsOnce: bindsOnce, outer: outer, outlines: outlines, trace: trace, own: ArgumentOrigin).Apply(expression: argument.Source);
                 case IndexExpressionNode { Target: IdentifierExpressionNode target, Index: LiteralExpressionNode } index when
                     (captureConstants && (shadowed?.Contains(item: target.Name) != true) &&
-                     scope.TryReadBinding(name: target.Name, value: out var indexed) && (indexed is System.Text.Json.Nodes.JsonArray or System.Text.Json.Nodes.JsonObject)):
+                     scope.TryReadBinding(name: target.Name, value: out var indexed) && (indexed is DocumentArray or DocumentObject)):
                     return PuckPrinter.ValueSyntax(value: EvaluateValue(expr: index, scope: scope));
                 case IdentifierExpressionNode id when (inBody && (shadowed?.Contains(item: id.Name) != true)):
                     if (scope.Locals.TryGetValue(key: id.Name, value: out var value)) { return PuckPrinter.ValueSyntax(value: value); }
@@ -109,7 +109,7 @@ public static partial class DocumentLowering {
                     }
                     // A default reads its definition's constants before an operand can capture their names.
                     if (captureConstants && scope.Constants.ContainsKey(key: id.Name) &&
-                        scope.TryReadBinding(name: id.Name, value: out var constant) && (constant is null or System.Text.Json.Nodes.JsonValue)) {
+                        scope.TryReadBinding(name: id.Name, value: out var constant) && (constant is null or DocumentPrimitive)) {
                         return PuckPrinter.ValueSyntax(value: constant);
                     }
                     if (!id.Name.StartsWith(value: '`') && !id.Name.StartsWith(value: '$') &&
@@ -120,7 +120,7 @@ public static partial class DocumentLowering {
                             var resolved = true;
 
                             foreach (var segment in path.Segments.Skip(count: 1)) {
-                                if ((walked is System.Text.Json.Nodes.JsonObject obj) && obj.TryGetPropertyValue(jsonNode: out var next, propertyName: segment)) {
+                                if ((walked is DocumentObject obj) && obj.TryGetValue(name: segment, value: out var next)) {
                                     walked = next;
                                 } else {
                                     resolved = false;
@@ -239,7 +239,7 @@ public static partial class DocumentLowering {
                 !list.Arguments.All(predicate: item => Known(expression: item.Value, scope: scope, binders: shadowed)) ||
                 !Known(expression: callee.Body, scope: callee.Scope, binders: ParameterNames(callee: callee)) ||
                 callee.Parameters.Any(predicate: parameter => ((parameter.DefaultValue is { } fallback) && !Known(expression: fallback, scope: callee.Scope, binders: null))) ||
-                (LowerValue(list, scope) is not System.Text.Json.Nodes.JsonArray value)) {
+                (PlaceValue(list, scope) is not DocumentArray value)) {
                 return fold;
             }
             var arguments = fold.Arguments.ToArray();

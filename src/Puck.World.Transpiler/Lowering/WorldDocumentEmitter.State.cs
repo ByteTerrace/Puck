@@ -27,7 +27,7 @@ public static partial class WorldDocumentEmitter {
             !GetOrCreateEnums(scope: scope).ContainsKey(key: enumName) &&
             !GetOrCreateRecords(scope: scope).ContainsKey(key: enumName) &&
             scope.TryReadBinding(fieldKey: null, name: enumName, value: out var bound) &&
-            (bound is JsonValue value) &&
+            (bound is DocumentPrimitive value) &&
             value.TryGetValue<string>(value: out var text) &&
             (text.Length > 0)
         ) {
@@ -1789,7 +1789,7 @@ public static partial class WorldDocumentEmitter {
                 if (bound is null) {
                     return;
                 }
-                if ((bound is JsonValue boundVal) && boundVal.TryGetValue<string>(value: out var boundText) && (boundText.Length > 0)) {
+                if ((bound is DocumentPrimitive boundVal) && boundVal.TryGetValue<string>(value: out var boundText) && (boundText.Length > 0)) {
                     target[documentKey] = boundText;
 
                     return;
@@ -1838,12 +1838,12 @@ public static partial class WorldDocumentEmitter {
                     if (bound is null) {
                         return;
                     }
-                    if (bound is JsonObject boundObj) {
-                        target[documentKey] = boundObj.DeepClone();
+                    if (bound is DocumentObject boundObj) {
+                        target[documentKey] = boundObj.ToNode();
 
                         return;
                     }
-                    if ((bound is JsonValue boundVal) && boundVal.TryGetValue<string>(value: out var boundRow) && (boundRow.Length > 0)) {
+                    if ((bound is DocumentPrimitive boundVal) && boundVal.TryGetValue<string>(value: out var boundRow) && (boundRow.Length > 0)) {
                         target[documentKey] = new JsonObject { ["row"] = boundRow };
 
                         return;

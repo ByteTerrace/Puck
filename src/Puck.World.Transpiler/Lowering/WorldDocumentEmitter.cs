@@ -483,7 +483,7 @@ public static partial class WorldDocumentEmitter {
                         sourceIndexOffset: offset
                     );
 
-                    var refined = scope.Vocabulary.RefineContext(context: holderContext, memberName: propNode.Name, scope: scope, value: lowered);
+                    var refined = scope.Vocabulary.RefineContext(context: holderContext, memberName: propNode.Name, scope: scope, value: DocumentValue.From(node: (lowered as JsonValue)));
 
                     if (!ReferenceEquals(objA: refined, objB: holderContext)) {
                         DocumentLowering.MemberContextAnnotation.Set(scope: scope, value: refined);
@@ -788,8 +788,8 @@ public static partial class WorldDocumentEmitter {
                 BlockNode nested => nested.Identifier,
                 _ => string.Empty,
             }))
-                ? WorldShadeLowering.AdmitSpatial(scope: scope, span: block.Span, value: DocumentLowering.At(context: position, lower: () => LowerBlockToObject(block: block, scope: scope), scope: scope))
-                : WorldShadeLowering.LowerSpatialBlock(block: block, scope: scope));
+                ? DocumentLowering.Write(value: WorldShadeLowering.AdmitSpatial(scope: scope, span: block.Span, value: DocumentValue.From(node: DocumentLowering.At(context: position, lower: () => LowerBlockToObject(block: block, scope: scope), scope: scope))))
+                : DocumentLowering.Write(value: WorldShadeLowering.LowerSpatialBlock(block: block, scope: scope)));
 
             scope.CurrentPointer = oldPointerSpatial;
             DocumentLowering.AssignMember(

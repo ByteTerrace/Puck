@@ -16,14 +16,14 @@ namespace Puck.Transpiler.Lowering;
 public static partial class DocumentLowering {
     // The placeholders refused reads lowered to (DocumentScope.TryRefuseRead), each its own node.
     [SideTable(reason: "marks the placeholder nodes refused reads lowered to")]
-    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<JsonNode, object> RefusedReads = new();
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<DocumentValue, object> RefusedReads = new();
 
     // Whether a value is the placeholder a refused read lowered to: a name whose value no read may take
     // (DocumentScope.BindRefused), or a let whose arithmetic has none, was reported where it was read, and the
     // placeholder stands in its place. Evaluate marks the source of every such value (DiagnosticBag.MarkRefused), so
     // what judges it downstream is dropped rather than reporting the same mistake again as a value of the wrong kind.
     /// <summary>Whether evaluation returned the placeholder for an already reported failure.</summary>
-    public static bool IsRefusedRead(JsonNode? value) => (
+    public static bool IsRefusedRead(DocumentValue? value) => (
         (value is not null) &&
         RefusedReads.TryGetValue(
             key: value,
@@ -31,8 +31,8 @@ public static partial class DocumentLowering {
         )
     );
     // A new placeholder for a refusal already reported where it was read (IsRefusedRead).
-    internal static JsonValue RefusedRead() {
-        var placeholder = JsonValue.Create(value: 0L);
+    internal static DocumentPrimitive RefusedRead() {
+        var placeholder = DocumentPrimitive.Create(value: 0L);
 
         RefusedReads.AddOrUpdate(key: placeholder, value: placeholder);
         return placeholder;
@@ -40,23 +40,22 @@ public static partial class DocumentLowering {
     // The one way an evaluation refuses: the mistake is reported where it stands, and the value it stands for is the
     // refusal's placeholder, so a consumer propagates it rather than reporting the same mistake again as a value of
     // the wrong kind, and null keeps meaning only "absent".
-    internal static JsonValue Refuse(DocumentScope scope, string code, string message, SourceSpan span) {
+    internal static DocumentPrimitive Refuse(DocumentScope scope, string code, string message, SourceSpan span) {
         scope.Diagnostics.ReportError(code: code, message: message, span: span);
         return RefusedRead();
     }
     // The first of the values that is a refusal's placeholder, which a step over them answers as it stands.
-    private static JsonNode? FirstRefused(JsonNode? first, JsonNode? second) => (IsRefusedRead(value: first) ? first : (IsRefusedRead(value: second) ? second : null));
-    /// <summary>Evaluates an expression to a borrowed, read-only value: a binding's cached node, or one element of a
-    /// cached array, rather than a copy. Clone it before it enters an output container; never mutate it.</summary>
+    private static DocumentValue? FirstRefused(DocumentValue? first, DocumentValue? second) => (IsRefusedRead(value: first) ? first : (IsRefusedRead(value: second) ? second : null));
+    /// <summary>Evaluates an expression to its value: a binding's own value, or one element of a held array, shared
+    /// rather than copied.</summary>
     /// <param name="expr">The expression.</param>
     /// <param name="scope">The lowering scope.</param>
     /// <param name="fieldKey">The key a unit on the value is classified by.</param>
-    /// <returns>The borrowed value, which keeps the identity a vocabulary observed it by
+    /// <returns>The value, which keeps the identity a vocabulary observed it by
     /// (<see cref="IDocumentVocabulary.NoteWrittenString"/>).</returns>
-    public static JsonNode? EvaluateValue(ExpressionNode expr, DocumentScope scope, string? fieldKey = null) => Evaluate(
+    public static DocumentValue? EvaluateValue(ExpressionNode expr, DocumentScope scope, string? fieldKey = null) => Evaluate(
         expr: expr,
         fieldKey: fieldKey,
-        owned: out _,
         scope: scope
     );
 
@@ -129,20 +128,17 @@ public static partial class DocumentLowering {
         public void Dispose() => (EvaluatingField, EvaluatedField, EvaluatedDestination, ActiveDestination) = outer;
     }
 
-    /// <summary>Evaluates an expression and says whether the result is owned: a value this evaluation built from
-    /// nothing any binding, cache or vocabulary holds, every node beneath it included, so it can go into a container
-    /// as it stands. Everything else is borrowed, and a container takes a copy
-    /// (<see cref="DocumentEvaluationBudget.Take"/>).</summary>
+    /// <summary>Evaluates an expression to its value, shared with every binding, cache and container that holds it: a
+    /// container places it as it stands (<see cref="DocumentEvaluationBudget.Take"/>), charged for what it expands to.</summary>
     /// <param name="expr">The expression.</param>
     /// <param name="scope">The lowering scope.</param>
     /// <param name="fieldKey">The key a unit on the value is classified by.</param>
-    /// <param name="owned">Whether the caller alone holds the result.</param>
     /// <param name="requireBinding">Whether a standalone bare name must resolve to a value.</param>
     /// <param name="selection">The member read for which this expression supplies the receiver.</param>
     /// <returns>The value, or <see langword="null"/> for a null literal or an unrecognized expression.</returns>
     /// <remarks>An expression entered for another field than the one being evaluated (the value a field receives, not
     /// a part of it) has its dimension checked first, once (<see cref="DocumentDimensions.CheckField"/>).</remarks>
-    internal static JsonNode? Evaluate(ExpressionNode expr, DocumentScope scope, string? fieldKey, out bool owned, bool requireBinding = false, DocumentKeptEvaluations.Selection? selection = null) {
+    internal static DocumentValue? Evaluate(ExpressionNode expr, DocumentScope scope, string? fieldKey, bool requireBinding = false, DocumentKeptEvaluations.Selection? selection = null) {
         ArgumentNullException.ThrowIfNull(expr);
         ArgumentNullException.ThrowIfNull(scope);
 
@@ -156,7 +152,7 @@ public static partial class DocumentLowering {
         (EvaluatingField, EvaluatedField, EvaluatedDestination) = (true, fieldKey, currentDestination);
 
         try {
-            var value = EvaluateInField(expr: expr, fieldKey: fieldKey, owned: out owned, requireBinding: requireBinding, scope: scope, selection: selection);
+            var value = EvaluateInField(expr: expr, fieldKey: fieldKey, requireBinding: requireBinding, scope: scope, selection: selection);
 
             // Every vocabulary read passes here, so whatever judges this value later is known to judge a refusal's
             // placeholder (DiagnosticBag.MarkRefused) without any vocabulary checking for one.
@@ -173,13 +169,12 @@ public static partial class DocumentLowering {
     }
 
     /// <summary>Evaluates a standalone author query. A bare name without a binding is an error in this position.</summary>
-    public static JsonNode? EvaluateQuery(ExpressionNode expression, DocumentScope scope) =>
-        DocumentEvaluationBudget.RunLowering(lower: () => Evaluate(expr: expression, fieldKey: null, owned: out _, requireBinding: true, scope: scope));
+    public static DocumentValue? EvaluateQuery(ExpressionNode expression, DocumentScope scope) =>
+        DocumentEvaluationBudget.RunLowering(lower: () => Evaluate(expr: expression, fieldKey: null, requireBinding: true, scope: scope));
 
-    private static JsonNode? EvaluateInField(ExpressionNode expr, DocumentScope scope, string? fieldKey, out bool owned, bool requireBinding, DocumentKeptEvaluations.Selection? selection) {
+    private static DocumentValue? EvaluateInField(ExpressionNode expr, DocumentScope scope, string? fieldKey, bool requireBinding, DocumentKeptEvaluations.Selection? selection) {
         using var evaluation = scope.Budget.Enter(span: expr.Span);
 
-        owned = false;
         if (scope.Vocabulary.TryLowerValue(
             expression: expr,
             fieldKey: fieldKey,
@@ -192,13 +187,11 @@ public static partial class DocumentLowering {
             return specialized;
         }
 
-        owned = true;
 
         switch (expr) {
             case CallbackBody callback when (callback.Callable.Builtin is not null):
-                return Evaluate(callback.Callable.BuiltinCall(call: callback.Call), scope, fieldKey, out owned);
+                return Evaluate(callback.Callable.BuiltinCall(call: callback.Call), scope, fieldKey);
             case CallbackBody callback:
-                owned = false;
                 return CallFunction(call: callback.Call, callee: callback.Callable, fieldKey: fieldKey, scope: scope);
             // An argument is read as if at the call that wrote it, so a call there of a function being expanded now is
             // the call it was, never a recursion.
@@ -225,9 +218,8 @@ public static partial class DocumentLowering {
                             argument.Value = new(Node: node, Height: detached.Height);
                         }
                     }
-                    owned = false;
                     // An angle, held in radians, read by a field written in degrees is read as that field reads it.
-                    JsonNode? read;
+                    DocumentValue? read;
 
                     if (DocumentDimensions.ReadsInFieldUnit(fieldKey: fieldKey, lexical: argument.Scope, scope: scope, written: argument.Source)) {
                         using (scope.Budget.Detach(name: argument.Name, span: argument.Span))
@@ -253,7 +245,6 @@ public static partial class DocumentLowering {
                         if (DocumentKeptEvaluations.Proving) { DocumentKeptEvaluations.NoteProofAssignment(table: let.Values, key: (fieldKey ?? "")); }
                         let.Values[fieldKey ?? ""] = value;
                     }
-                    owned = false;
                     if (!announced && DocumentKeptEvaluations.Recording) { DocumentKeptEvaluations.ReadAtDoor(binding: let.ByNeed); }
                     return value.Node;
                 }
@@ -266,16 +257,15 @@ public static partial class DocumentLowering {
                 );
 
             case UnitAnnotationNode annotated: {
-                    var value = Evaluate(expr: annotated.Value, fieldKey: fieldKey, owned: out owned, scope: scope);
+                    var value = Evaluate(expr: annotated.Value, fieldKey: fieldKey, scope: scope);
 
                     if (!DocumentDimensions.ReadsInUnit(annotation: annotated, scope: scope) || !TryReadNumber(node: value, number: out var number)) {
                         return value;
                     }
 
-                    owned = true;
 
                     return LowerUnitLiteral(
-                        authored: (DocumentNumbers.TryExact(node: value, number: out var exact) ? exact : null),
+                        authored: (DocumentNumbers.TryExact(node: DocumentValue.ScalarJson(value: value), number: out var exact) ? exact : null),
                         fieldKey: fieldKey,
                         numVal: number,
                         scope: scope,
@@ -295,7 +285,7 @@ public static partial class DocumentLowering {
                                 break;
 
                             case InterpolationSegment.Hole hole:
-                                built.Append(value: FormatHole(node: LowerValue(
+                                built.Append(value: FormatHole(node: PlaceValue(
                                     expr: hole.Expression,
                                     scope: scope
                                 )));
@@ -309,7 +299,7 @@ public static partial class DocumentLowering {
                             );
                         }
                     }
-                    var interpolatedText = JsonValue.Create(value: built.ToString());
+                    var interpolatedText = DocumentPrimitive.Create(value: built.ToString());
 
                     scope.Vocabulary.NoteWrittenString(scope: scope, value: interpolatedText);
                     return interpolatedText;
@@ -317,7 +307,7 @@ public static partial class DocumentLowering {
 
             case ColorExpressionNode color:
                 // The parser admitted the literal, so it canonicalizes: every spelling of one colour lowers to one text.
-                return JsonValue.Create(value: (HexColor.TryCanonicalize(canonical: out var canonical, value: color.Hex) ? canonical : color.Hex));
+                return DocumentPrimitive.Create(value: (HexColor.TryCanonicalize(canonical: out var canonical, value: color.Hex) ? canonical : color.Hex));
 
             case IdentifierExpressionNode ident:
                 if (scope.TryRefuseRead(name: ident.Name, span: ident.Span)) {
@@ -348,7 +338,6 @@ public static partial class DocumentLowering {
                     out var noValue,
                     selection: selection
                 )) {
-                    owned = false;
 
                     return bound;
                 }
@@ -377,27 +366,27 @@ public static partial class DocumentLowering {
                     b: "true",
                     comparisonType: StringComparison.Ordinal
                 )) {
-                    return JsonValue.Create(value: true);
+                    return DocumentPrimitive.Create(value: true);
                 }
                 if (string.Equals(
                     a: ident.Name,
                     b: "false",
                     comparisonType: StringComparison.Ordinal
                 )) {
-                    return JsonValue.Create(value: false);
+                    return DocumentPrimitive.Create(value: false);
                 }
                 if (string.Equals(
                     a: ident.Name,
                     b: "auto",
                     comparisonType: StringComparison.Ordinal
                 )) {
-                    return JsonValue.Create(value: "auto");
+                    return DocumentPrimitive.Create(value: "auto");
                 }
                 if (QualifiedName.HasMember(text: ident.Name)) {
-                    return EvaluateRead(expr: ident, fieldKey: fieldKey, optional: false, owned: out owned, scope: scope, selection: selection);
+                    return EvaluateRead(expr: ident, fieldKey: fieldKey, optional: false, scope: scope, selection: selection);
                 }
                 if (scope.TryQualify(qualified: out var instanceName, reference: ident.Name)) {
-                    return JsonValue.Create(value: instanceName);
+                    return DocumentPrimitive.Create(value: instanceName);
                 }
                 if ((requireBinding || ident.Name.Contains(value: QualifiedName.Separator)) &&
                     scope.Diagnostics.MayComeFromFailedImport(name: ident.Name)) {
@@ -409,17 +398,17 @@ public static partial class DocumentLowering {
 
                 // A bare word is its own text, and a backquoted name (`attach-figure`) the name it quotes, in every
                 // position, so a name the printer backquotes reads back as the name it printed.
-                return JsonValue.Create(value: (((ident.Name.Length >= 2) && (ident.Name[0] == '`') && (ident.Name[^1] == '`')) ? ident.Name[1..^1] : ident.Name));
+                return DocumentPrimitive.Create(value: (((ident.Name.Length >= 2) && (ident.Name[0] == '`') && (ident.Name[^1] == '`')) ? ident.Name[1..^1] : ident.Name));
 
             case MemberAccessExpressionNode:
-                return EvaluateRead(expr: expr, fieldKey: fieldKey, optional: false, owned: out owned, scope: scope, selection: selection);
+                return EvaluateRead(expr: expr, fieldKey: fieldKey, optional: false, scope: scope, selection: selection);
 
             case ArrayExpressionNode arr: {
                     scope.Budget.Collection(
                         count: arr.Elements.Count,
                         span: arr.Span
                     );
-                    var jsonArr = new JsonArray();
+                    var jsonArr = new DocumentArrayBuilder();
 
                     AppendArrayElements(
                         elements: arr.Elements,
@@ -428,11 +417,11 @@ public static partial class DocumentLowering {
                         scope: scope
                     );
 
-                    return jsonArr;
+                    return jsonArr.ToValue();
                 }
 
             case ForExpressionNode loop: {
-                    var jsonArr = new JsonArray();
+                    var jsonArr = new DocumentArrayBuilder();
 
                     AppendForExpression(
                         fieldKey: fieldKey,
@@ -441,11 +430,11 @@ public static partial class DocumentLowering {
                         scope: scope
                     );
 
-                    return jsonArr;
+                    return jsonArr.ToValue();
                 }
 
             case ObjectExpressionNode obj: {
-                    var jsonObj = new JsonObject();
+                    var jsonObj = new DocumentObjectBuilder();
 
                     var holder = MemberContext(scope: scope);
                     // A discriminated object and its call spelling share one member contract. Choose the arm
@@ -469,7 +458,7 @@ public static partial class DocumentLowering {
 
                     if (clockProperty is not null) {
                         var clockPointer = ValueChild(scope: scope, member: clockProperty.Name);
-                        var clockValue = LowerMember(
+                        var clockValue = PlaceMember(
                             fieldKey: clockProperty.Name,
                             holder: holder,
                             holderName: null,
@@ -488,7 +477,7 @@ public static partial class DocumentLowering {
                             continue;
                         }
                         var pointer = ValueChild(scope: scope, member: prop.Name);
-                        var lowered = LowerMember(
+                        var lowered = PlaceMember(
                             fieldKey: prop.Name,
                             holder: holder,
                             holderName: null,
@@ -502,16 +491,16 @@ public static partial class DocumentLowering {
                         holder = scope.Vocabulary.RefineContext(context: holder, memberName: prop.Name, scope: scope, value: lowered);
                     }
 
-                    return jsonObj;
+                    return jsonObj.ToValue();
                 }
 
             // The base's object with the overrides' members in place of its own, the ones it lacks added: the object
             // written out, lowered at this value's position like any object literal.
             case WithExpressionNode derived: {
-                    var basedOn = Evaluate(expr: derived.Base, fieldKey: fieldKey, owned: out var baseOwned, scope: scope);
+                    var basedOn = Evaluate(expr: derived.Base, fieldKey: fieldKey, scope: scope);
 
                     if (IsRefusedRead(value: basedOn)) { return basedOn; }
-                    if (basedOn is not JsonObject based) {
+                    if (basedOn is not DocumentObject based) {
                         return Refuse(
                             scope: scope,
                             code: PuckDiagnosticCodes.InvalidValue,
@@ -522,18 +511,15 @@ public static partial class DocumentLowering {
                             span: derived.Base.Span
                         );
                     }
-                    var result = (baseOwned ? based : ((JsonObject)based.DeepClone()));
+                    // The base stands as it was; the derived object shares its members and the overrides' values.
+                    var result = new DocumentObjectBuilder();
 
-                    var overriding = Evaluate(expr: derived.Overrides, fieldKey: fieldKey, owned: out var overridesOwned, scope: scope);
+                    foreach (var (key, value) in based) { result.Add(name: key, value: value); }
 
-                    if (overriding is JsonObject overrides) {
-                        var written = overrides.ToArray();
+                    var overriding = Evaluate(expr: derived.Overrides, fieldKey: fieldKey, scope: scope);
 
-                        // Overrides the evaluation alone holds give their members up; borrowed ones lend copies.
-                        if (overridesOwned) { overrides.Clear(); }
-                        foreach (var (key, value) in written) {
-                            result[key] = (overridesOwned ? value : value?.DeepClone());
-                        }
+                    if (overriding is DocumentObject overrides) {
+                        foreach (var (key, value) in overrides) { result[key] = value; }
                     } else if (IsRefusedRead(value: overriding)) {
                         return overriding;
                     } else {
@@ -549,19 +535,18 @@ public static partial class DocumentLowering {
                         );
                     }
 
-                    return result;
+                    return result.ToValue();
                 }
 
             // The value is bound by need (BindLazily): evaluated once, when the body first reads it, and never when the
             // body does not.
             case LetExpressionNode let:
-                return Evaluate(expr: let.Body, fieldKey: fieldKey, owned: out owned, scope: BindLazily(name: let.Name, scope: scope, value: let.Value));
+                return Evaluate(expr: let.Body, fieldKey: fieldKey, scope: BindLazily(name: let.Name, scope: scope, value: let.Value));
 
             case CallExpressionNode { IsBuiltin: false } call when (CallableNamed(name: call.Name, scope: scope) is { } callee): {
                     if (callee.Builtin is not null) {
-                        return Evaluate(expr: callee.BuiltinCall(call: call), fieldKey: fieldKey, owned: out owned, scope: scope);
+                        return Evaluate(expr: callee.BuiltinCall(call: call), fieldKey: fieldKey, scope: scope);
                     }
-                    owned = false;
 
                     return CallFunction(call: call, callee: callee, fieldKey: fieldKey, scope: scope);
                 }
@@ -589,12 +574,9 @@ public static partial class DocumentLowering {
                     if ((call.IsBuiltin || (context is null) || (arm is null)) && DocumentBuiltins.TryFold(
                         call: call,
                         fieldKey: fieldKey,
-                        owned: out var builtinOwned,
                         result: out var builtin,
                         scope: scope
                     )) {
-                        owned = builtinOwned;
-
                         return builtin;
                     }
                     // A call that is no compile-time function and no arm the vocabulary declares anywhere would reach the
@@ -623,7 +605,7 @@ public static partial class DocumentLowering {
                         );
                     }
 
-                    var jsonObj = new JsonObject {
+                    var jsonObj = new DocumentObjectBuilder {
                         ["$type"] = call.Name,
                     };
                     var positionalIndex = 0;
@@ -636,7 +618,7 @@ public static partial class DocumentLowering {
 
                         // Classified by the qualified `call.argument` key, so a unit reads against the argument's own
                         // dimension rather than whatever a same-named block property elsewhere means.
-                        jsonObj[key] = LowerMember(
+                        jsonObj[key] = PlaceMember(
                             fieldKey: QualifiedName.Parse(text: call.Name).Append(member: key).ToString(),
                             holder: arm,
                             holderName: call.Name,
@@ -648,20 +630,19 @@ public static partial class DocumentLowering {
                         positionalIndex++;
                     }
 
-                    return jsonObj;
+                    return jsonObj.ToValue();
                 }
 
             // A vocabulary that classifies an argument as an operand lowers it; one that does not never produces the
             // node, so the text reaches the document as written.
             case OperandExpressionNode operand:
-                return JsonValue.Create(value: SpliceAtoms(operand: operand, scope: scope));
+                return DocumentPrimitive.Create(value: SpliceAtoms(operand: operand, scope: scope));
 
             case IndexExpressionNode:
-                return EvaluateRead(expr: expr, fieldKey: fieldKey, optional: false, owned: out owned, scope: scope, selection: selection);
+                return EvaluateRead(expr: expr, fieldKey: fieldKey, optional: false, scope: scope, selection: selection);
 
             case BinaryExpressionNode bin:
                 // A coalescence answers one of its operands as it stands, which may be a binding's own value.
-                owned = (bin.Operator != "??");
 
                 return EvaluateBinary(
                     bin: bin,
@@ -684,7 +665,6 @@ public static partial class DocumentLowering {
                     return Evaluate(
                         expr: (IsTruthy(node: condition) ? conditional.WhenTrue : conditional.WhenFalse),
                         fieldKey: fieldKey,
-                        owned: out owned,
                         scope: scope
                     );
                 }
@@ -697,12 +677,12 @@ public static partial class DocumentLowering {
                 );
 
             case RangeExpressionNode range: {
-                    var rangeArr = new JsonArray();
+                    var rangeArr = new DocumentArrayBuilder();
 
-                    rangeArr.AppendNode(item: ((range.Start is { } start) ? LowerValue(expr: start, fieldKey: fieldKey, scope: scope) : null));
-                    rangeArr.AppendNode(item: ((range.End is { } end) ? LowerValue(expr: end, fieldKey: fieldKey, scope: scope) : null));
+                    rangeArr.Add(item: ((range.Start is { } start) ? PlaceValue(expr: start, fieldKey: fieldKey, scope: scope) : null));
+                    rangeArr.Add(item: ((range.End is { } end) ? PlaceValue(expr: end, fieldKey: fieldKey, scope: scope) : null));
 
-                    return rangeArr;
+                    return rangeArr.ToValue();
                 }
 
             case LambdaExpressionNode lambda:
@@ -769,8 +749,8 @@ public static partial class DocumentLowering {
     private static readonly DocumentAnnotation<HashSet<SyntaxNode>> CallingFunctions = DocumentAnnotation<HashSet<SyntaxNode>>.Ledger(name: "CallingFunctions");
     // Which source wrote each member of an object the lowering built. A kept evaluation carries the origins its value's
     // objects hold (NoteMemberOrigin and its record's marks).
-    private static readonly DocumentAnnotation<Dictionary<JsonObject, Dictionary<string, (string? SourcePath, SourceSpan Span)>>> MemberOriginsAnnotation =
-        DocumentAnnotation<Dictionary<JsonObject, Dictionary<string, (string? SourcePath, SourceSpan Span)>>>.Ledger(name: "MemberOrigins");
+    private static readonly DocumentAnnotation<Dictionary<System.Text.Json.Nodes.JsonObject, Dictionary<string, (string? SourcePath, SourceSpan Span)>>> MemberOriginsAnnotation =
+        DocumentAnnotation<Dictionary<System.Text.Json.Nodes.JsonObject, Dictionary<string, (string? SourcePath, SourceSpan Span)>>>.Ledger(name: "MemberOrigins");
 
     /// <summary>Returns the value function a name calls in this scope.</summary>
     /// <param name="name">The called name.</param>
@@ -938,7 +918,7 @@ public static partial class DocumentLowering {
     // door, so a kept call's proof reads the new call's parameters where its body would. Each argument is bound by need,
     // so an argument the body never reads is never evaluated. A lambda passed as an argument runs as if where it was
     // written (DocumentCallable.Expanding).
-    private static JsonNode? CallFunction(CallExpressionNode call, DocumentCallable callee, string? fieldKey, DocumentScope scope) {
+    private static DocumentValue? CallFunction(CallExpressionNode call, DocumentCallable callee, string? fieldKey, DocumentScope scope) {
         if ((BindFunctionArguments(arguments: call.Arguments, name: call.Name, parameters: callee.Parameters, scope: scope, span: call.Span) is not { } bound) ||
             (BodyScope(boundAt: out var boundAt, call: call, callee: callee, scope: scope) is not { } body)) {
             return RefusedRead();
@@ -969,8 +949,9 @@ public static partial class DocumentLowering {
 
         return MemberContextAnnotation.Read(scope: scope);
     }
-    /// <summary>Lowers one member of an object or a call in the member's one spelling: the vocabulary says what the
-    /// member holds, a misspelling is refused, and the value is lowered at the member's own position.</summary>
+    /// <summary>Evaluates one member of an object or a call in the member's one spelling to the value it places: the
+    /// vocabulary says what the member holds, a misspelling is refused, and the value is evaluated at the member's own
+    /// position.</summary>
     /// <param name="holder">The position of the object or call holding the member.</param>
     /// <param name="holderName">The call's name, or <see langword="null"/> for an object.</param>
     /// <param name="memberName">The member's name.</param>
@@ -980,7 +961,7 @@ public static partial class DocumentLowering {
     /// <param name="sourcePointer">An exact authored value pointer to map, or null when the caller maps a semantic construct separately.</param>
     /// <param name="sourceIndexOffset">The final start index when this property's array appends to an existing array.</param>
     /// <returns>The lowered value.</returns>
-    public static JsonNode? LowerMember(object? holder, string? holderName, string memberName, ExpressionNode value, string? fieldKey, DocumentScope scope, string? sourcePointer = null, int sourceIndexOffset = 0) {
+    public static DocumentValue? PlaceMember(object? holder, string? holderName, string memberName, ExpressionNode value, string? fieldKey, DocumentScope scope, string? sourcePointer = null, int sourceIndexOffset = 0) {
         ArgumentNullException.ThrowIfNull(argument: memberName);
         ArgumentNullException.ThrowIfNull(argument: scope);
         ArgumentNullException.ThrowIfNull(argument: value);
@@ -993,7 +974,7 @@ public static partial class DocumentLowering {
         RefuseMisspelledMember(form: form, holderName: holderName, memberName: memberName, scope: scope, value: value);
         if ((value is IdentifierExpressionNode word) && scope.Vocabulary.IsChoiceWord(context: holder, memberName: memberName, word: word.Name) &&
             !scope.Locals.ContainsKey(key: word.Name)) {
-            return JsonValue.Create(value: word.Name);
+            return DocumentPrimitive.Create(value: word.Name);
         }
 
         var destination = scope.Vocabulary.ClassifyDestination(context: holder, memberName: memberName, scope: scope);
@@ -1008,7 +989,7 @@ public static partial class DocumentLowering {
                     lower: static member => member.Scope.Vocabulary.NormalizeMemberValue(
                         form: member.Form,
                         scope: member.Scope,
-                        value: LowerValue(expr: member.Value, fieldKey: member.FieldKey, form: member.Form, scope: member.Scope)
+                        value: PlaceValue(expr: member.Value, fieldKey: member.FieldKey, form: member.Form, scope: member.Scope)
                     ),
                     state: member
                 ),
@@ -1062,7 +1043,7 @@ public static partial class DocumentLowering {
     /// <param name="scope">The lowering scope.</param>
     /// <param name="fieldKey">The key a unit on the value is classified by.</param>
     /// <returns>The value, borrowed as <see cref="EvaluateValue"/> returns it.</returns>
-    public static JsonNode? EvaluateAtNoPosition(ExpressionNode expr, DocumentScope scope, string? fieldKey) => At(
+    public static DocumentValue? EvaluateAtNoPosition(ExpressionNode expr, DocumentScope scope, string? fieldKey) => At(
         context: null,
         lower: static state => EvaluateValue(expr: state.Expression, fieldKey: state.FieldKey, scope: state.Scope),
         scope: scope,
@@ -1097,14 +1078,14 @@ public static partial class DocumentLowering {
     // Whether a dotted name reads down a binding: its head is a binding holding an object, or an array with a component
     // suffix. The one test that evaluation and the member-spelling refusal share, so a name one evaluates is never
     // refused by the other as an unbound word.
-    private static bool TryReadQualifiedHead(string name, DocumentScope scope, out JsonNode? head, out QualifiedName path) {
+    private static bool TryReadQualifiedHead(string name, DocumentScope scope, out DocumentValue? head, out QualifiedName path) {
         path = QualifiedName.Parse(text: name);
         head = null;
 
         return (
             path is { IsQualified: true, Head.Length: > 0 } &&
             scope.TryEvaluateBinding(fieldKey: null, name: path.Head, value: out head) &&
-            ((head is JsonObject) || ((head is JsonArray) && TryComponentIndex(member: path.Segments[1], index: out _)))
+            ((head is DocumentObject) || ((head is DocumentArray) && TryComponentIndex(member: path.Segments[1], index: out _)))
         );
     }
     // Its own method so the closure is built only for an array, never for every member value on the way past.
@@ -1263,12 +1244,12 @@ public static partial class DocumentLowering {
         return into.ToString();
     }
 
-    private static JsonNode? EvaluateBinary(BinaryExpressionNode bin, DocumentScope scope, string? fieldKey) {
+    private static DocumentValue? EvaluateBinary(BinaryExpressionNode bin, DocumentScope scope, string? fieldKey) {
         // The left side of a coalescence is an optional read: a member or element it does not find is absent, never
         // refused, and the right side is read only then.
         if (bin.Operator == "??") {
             var read = (IsReadShape(expression: bin.Left, scope: scope)
-                ? EvaluateRead(expr: bin.Left, fieldKey: fieldKey, optional: true, owned: out _, scope: scope)
+                ? EvaluateRead(expr: bin.Left, fieldKey: fieldKey, optional: true, scope: scope)
                 : EvaluateValue(expr: bin.Left, scope: scope, fieldKey: fieldKey));
 
             return (read ?? EvaluateValue(
@@ -1287,10 +1268,10 @@ public static partial class DocumentLowering {
             if (IsRefusedRead(value: leftNode)) { return leftNode; }
             var left = IsTruthy(node: leftNode);
 
-            if (ShortCircuits(left: left, symbol: bin.Operator)) { return JsonValue.Create(value: (left ? 1L : 0L)); }
+            if (ShortCircuits(left: left, symbol: bin.Operator)) { return DocumentPrimitive.Create(value: (left ? 1L : 0L)); }
             var right = EvaluateValue(bin.Right, scope, fieldKey);
 
-            return (IsRefusedRead(value: right) ? right : JsonValue.Create(value: (IsTruthy(node: right) ? 1L : 0L)));
+            return (IsRefusedRead(value: right) ? right : DocumentPrimitive.Create(value: (IsTruthy(node: right) ? 1L : 0L)));
         }
 
         return ApplyBinary(
@@ -1319,9 +1300,9 @@ public static partial class DocumentLowering {
     /// <param name="leftNode">The evaluated left operand.</param>
     /// <param name="rightNode">The evaluated right operand.</param>
     /// <param name="scope">The lowering scope.</param>
-    /// <returns>The folded value, or a refusal's placeholder (<see cref="IsRefusedRead"/>) after a refusal reported
+    /// <returns>The folded value, or a refusal's placeholder (<see cref="IsRefusedRead(DocumentValue?)"/>) after a refusal reported
     /// into the scope.</returns>
-    internal static JsonNode? ApplyBinary(BinaryExpressionNode bin, JsonNode? leftNode, JsonNode? rightNode, DocumentScope scope) {
+    internal static DocumentValue? ApplyBinary(BinaryExpressionNode bin, DocumentValue? leftNode, DocumentValue? rightNode, DocumentScope scope) {
         // A refused operand was reported where it was read; the operation stands for the same refusal.
         if (FirstRefused(first: leftNode, second: rightNode) is { } refused) { return refused; }
         // The operator's row is the one description of what it means, in a value as in a rule. A binary node the
@@ -1360,17 +1341,17 @@ public static partial class DocumentLowering {
             );
         }
 
-        if ((row.Operation is ExpressionOp.Add or ExpressionOp.Subtract or ExpressionOp.Multiply or ExpressionOp.Divide or ExpressionOp.Remainder) && ((leftNode is JsonArray) || (rightNode is JsonArray))) {
+        if ((row.Operation is ExpressionOp.Add or ExpressionOp.Subtract or ExpressionOp.Multiply or ExpressionOp.Divide or ExpressionOp.Remainder) && ((leftNode is DocumentArray) || (rightNode is DocumentArray))) {
             return EvaluateArrayBinary(bin: bin, leftNode: leftNode, rightNode: rightNode, row: row, scope: scope);
         }
         // Equality reads any two values; two numbers compare as numbers (`1 == 1.0`, `true == 1`). Anything else is equal
-        // when it is the same value (DocumentValueEqualityComparer.Values): two strings ordinally, arrays element by
+        // when it is the same value (DocumentValueEquality.Values): two strings ordinally, arrays element by
         // element and objects member by member under the same rule, and `null` (an absent optional, `foot = null`) only
         // to `null`.
         if ((row.Operation is ExpressionOp.Equal or ExpressionOp.NotEqual) && !(TryReadNumber(node: leftNode, number: out _) && TryReadNumber(node: rightNode, number: out _))) {
-            var equal = DocumentValueEqualityComparer.Values.Equals(x: leftNode, y: rightNode);
+            var equal = DocumentValueEquality.Values.Equals(x: leftNode, y: rightNode);
 
-            return JsonValue.Create(value: (((row.Operation == ExpressionOp.Equal) == equal) ? 1L : 0L));
+            return DocumentPrimitive.Create(value: (((row.Operation == ExpressionOp.Equal) == equal) ? 1L : 0L));
         }
         return EvaluateNumberBinary(bin: bin, leftNode: leftNode, rightNode: rightNode, row: row, scope: scope);
     }
@@ -1378,9 +1359,9 @@ public static partial class DocumentLowering {
     // Arithmetic over numeric arrays is element-wise: two arrays of one length pair their elements, and a number meets
     // every element of an array (`2 * p`, `p * 2`, `p / 2`; a number over an array is refused as meaningless). Nested
     // arrays recurse, so a list of points scales as one value.
-    private static JsonNode? EvaluateArrayBinary(BinaryExpressionNode bin, ExpressionOperator row, DocumentScope scope, JsonNode? leftNode, JsonNode? rightNode) {
-        var leftArray = (leftNode as JsonArray);
-        var rightArray = (rightNode as JsonArray);
+    private static DocumentValue? EvaluateArrayBinary(BinaryExpressionNode bin, ExpressionOperator row, DocumentScope scope, DocumentValue? leftNode, DocumentValue? rightNode) {
+        var leftArray = (leftNode as DocumentArray);
+        var rightArray = (rightNode as DocumentArray);
 
         if ((leftArray is not null) && (rightArray is not null) && (leftArray.Count != rightArray.Count)) {
             return Refuse(
@@ -1419,27 +1400,27 @@ public static partial class DocumentLowering {
         var count = (leftArray ?? rightArray)!.Count;
 
         scope.Budget.Collection(count: count, span: bin.Span);
-        var result = new JsonArray();
+        var result = new DocumentArrayBuilder();
 
         for (var index = 0; (index < count); index++) {
             var left = ((leftArray is null) ? leftNode : leftArray[index]);
             var right = ((rightArray is null) ? rightNode : rightArray[index]);
 
-            result.AppendNode(item: (((left is JsonArray) || (right is JsonArray))
+            result.Add(item: (((left is DocumentArray) || (right is DocumentArray))
                 ? EvaluateArrayBinary(bin: bin, leftNode: left, rightNode: right, row: row, scope: scope)
                 : EvaluateNumberBinary(bin: bin, leftNode: left, rightNode: right, row: row, scope: scope)));
         }
 
-        return result;
+        return result.ToValue();
     }
-    private static JsonNode? EvaluateIntegerBinary(BinaryExpressionNode bin, ExpressionOp operation, JsonNode? leftNode, JsonNode? rightNode, DocumentScope scope) {
+    private static DocumentValue? EvaluateIntegerBinary(BinaryExpressionNode bin, ExpressionOp operation, DocumentValue? leftNode, DocumentValue? rightNode, DocumentScope scope) {
         if (
             !DocumentNumbers.TryInteger(
-                node: leftNode,
+                node: DocumentValue.ScalarJson(value: leftNode),
                 number: out var left
             ) ||
             !DocumentNumbers.TryInteger(
-                node: rightNode,
+                node: DocumentValue.ScalarJson(value: rightNode),
                 number: out var right
             )
         ) {
@@ -1471,7 +1452,7 @@ public static partial class DocumentLowering {
             );
         }
 
-        return JsonValue.Create(value: value);
+        return DocumentPrimitive.Create(value: value);
     }
     // The arithmetic of a document value: a number held as a whole number, an authored decimal or a computed double, an
     // operator meaning what its row means over the reals. Whole operands with a whole result evaluate through the Int
@@ -1480,7 +1461,7 @@ public static partial class DocumentLowering {
     // a family size, which refuse one that is not whole rather than truncate it). A cell of kind Int or Fixed folds its
     // value in its kind (DocumentLowering.Kinds), and a rule operand reads a let as its expression, so `7 / 2` is 3
     // where an Int cell holds it.
-    private static JsonNode? EvaluateNumberBinary(BinaryExpressionNode bin, ExpressionOperator row, DocumentScope scope, JsonNode? leftNode, JsonNode? rightNode) {
+    private static DocumentValue? EvaluateNumberBinary(BinaryExpressionNode bin, ExpressionOperator row, DocumentScope scope, DocumentValue? leftNode, DocumentValue? rightNode) {
         if (FirstRefused(first: leftNode, second: rightNode) is { } refused) { return refused; }
         leftNode = TruthAsNumber(value: leftNode);
         rightNode = TruthAsNumber(value: rightNode);
@@ -1495,8 +1476,8 @@ public static partial class DocumentLowering {
         )
         ) {
             var joiningText = row.Operation == ExpressionOp.Add &&
-                leftNode is JsonValue leftText && leftText.TryGetValue<string>(value: out _) &&
-                rightNode is JsonValue rightText && rightText.TryGetValue<string>(value: out _);
+                leftNode is DocumentPrimitive leftText && leftText.TryGetValue<string>(value: out _) &&
+                rightNode is DocumentPrimitive rightText && rightText.TryGetValue<string>(value: out _);
 
             return Refuse(
                 scope: scope,
@@ -1519,15 +1500,15 @@ public static partial class DocumentLowering {
             _ = ExpressionArithmetic.TryBinary(
                 kind: CellKind.Int,
                 left: DocumentNumbers.Compare(
-                    left: leftNode,
-                    right: rightNode
+                    left: DocumentValue.ScalarJson(value: leftNode),
+                    right: DocumentValue.ScalarJson(value: rightNode)
                 ),
                 operation: row.Operation,
                 right: 0L,
                 value: out var verdict
             );
 
-            return JsonValue.Create(value: verdict);
+            return DocumentPrimitive.Create(value: verdict);
         }
         if (row.Operation is not (ExpressionOp.Add or ExpressionOp.Subtract or ExpressionOp.Multiply or ExpressionOp.Divide or ExpressionOp.Remainder)) {
             throw new InvalidOperationException(message: $"The operator table gained the numeric infix operator '{row.Symbol}', which a document value does not fold.");
@@ -1550,11 +1531,11 @@ public static partial class DocumentLowering {
 
         if (
             DocumentNumbers.TryInteger(
-                node: leftNode,
+                node: DocumentValue.ScalarJson(value: leftNode),
                 number: out var left
             ) &&
             DocumentNumbers.TryInteger(
-                node: rightNode,
+                node: DocumentValue.ScalarJson(value: rightNode),
                 number: out var right
             ) &&
             ((row.Operation != ExpressionOp.Divide) || (right == -1L) || ((left % right) == 0L))
@@ -1573,7 +1554,7 @@ public static partial class DocumentLowering {
                 ) { NoValue = true };
             }
 
-            return JsonValue.Create(value: whole);
+            return DocumentPrimitive.Create(value: whole);
         }
 
         // Arithmetic on exact operands stays decimal when a decimal holds the result
@@ -1582,11 +1563,11 @@ public static partial class DocumentLowering {
         // in double below, which keeps the magnitude a rounded decimal would lose.
         if (
             DocumentNumbers.TryExact(
-                node: leftNode,
+                node: DocumentValue.ScalarJson(value: leftNode),
                 number: out var exactLeft
             ) &&
             DocumentNumbers.TryExact(
-                node: rightNode,
+                node: DocumentValue.ScalarJson(value: rightNode),
                 number: out var exactRight
             ) &&
             DocumentNumberSpelling.TryExactArithmetic(
@@ -1628,10 +1609,10 @@ public static partial class DocumentLowering {
     private const string ComponentNames = "xyzw";
     // The operand is lowered under the SAME fieldKey, so a unit inside it converts against the field the sign is
     // written for; the sign is then applied to the converted number.
-    private static JsonNode? EvaluateUnary(UnaryExpressionNode un, DocumentScope scope, string? fieldKey) =>
+    private static DocumentValue? EvaluateUnary(UnaryExpressionNode un, DocumentScope scope, string? fieldKey) =>
         ApplyUnary(operand: EvaluateValue(un.Operand, scope, fieldKey), @operator: un.Operator, scope: scope, span: un.Span);
     // A run of one prefix operator applies it once per writing, innermost first, over its operand evaluated once.
-    private static JsonNode? EvaluatePrefixes(PrefixChainExpressionNode prefixes, DocumentScope scope, string? fieldKey) {
+    private static DocumentValue? EvaluatePrefixes(PrefixChainExpressionNode prefixes, DocumentScope scope, string? fieldKey) {
         var value = EvaluateValue(prefixes.Operand, scope, fieldKey);
 
         for (var index = 0; (index < prefixes.Count); index++) {
@@ -1641,7 +1622,7 @@ public static partial class DocumentLowering {
     }
     // A run of one operator level folds left to right as the operations it stands for (ChainExpressionNode.Link), each
     // operator applied by the one binary fold, and `and`/`or` stop where what is folded so far decides them.
-    private static JsonNode? EvaluateChain(ChainExpressionNode chain, DocumentScope scope, string? fieldKey) {
+    private static DocumentValue? EvaluateChain(ChainExpressionNode chain, DocumentScope scope, string? fieldKey) {
         var value = EvaluateValue(expr: chain.Operands[0], scope: scope, fieldKey: fieldKey);
 
         for (var index = 0; (index < chain.Operators.Count); index++) {
@@ -1652,12 +1633,12 @@ public static partial class DocumentLowering {
                 var truth = IsTruthy(node: value);
 
                 if (ShortCircuits(left: truth, symbol: symbol)) {
-                    value = JsonValue.Create(value: (truth ? 1L : 0L));
+                    value = DocumentPrimitive.Create(value: (truth ? 1L : 0L));
                     continue;
                 }
                 var right = EvaluateValue(expr: chain.Operands[index + 1], scope: scope, fieldKey: fieldKey);
 
-                value = (IsRefusedRead(value: right) ? right : JsonValue.Create(value: (IsTruthy(node: right) ? 1L : 0L)));
+                value = (IsRefusedRead(value: right) ? right : DocumentPrimitive.Create(value: (IsTruthy(node: right) ? 1L : 0L)));
                 continue;
             }
             value = ApplyBinary(
@@ -1669,26 +1650,26 @@ public static partial class DocumentLowering {
         }
         return value;
     }
-    private static JsonNode? ApplyUnary(JsonNode? operand, string @operator, SourceSpan span, DocumentScope scope) {
+    private static DocumentValue? ApplyUnary(DocumentValue? operand, string @operator, SourceSpan span, DocumentScope scope) {
         if (IsRefusedRead(value: operand)) { return operand; }
-        if (@operator == "not") { return JsonValue.Create(value: (IsTruthy(node: operand) ? 0L : 1L)); }
+        if (@operator == "not") { return DocumentPrimitive.Create(value: (IsTruthy(node: operand) ? 0L : 1L)); }
         operand = TruthAsNumber(value: operand);
         // A sign applies to every element of a numeric array, as arithmetic does (EvaluateArrayBinary), so `-p` is the
         // point opposite `p`; nested arrays recurse.
-        if ((@operator is "-" or "+") && (operand is JsonArray elements)) {
+        if ((@operator is "-" or "+") && (operand is DocumentArray elements)) {
             scope.Budget.Collection(count: elements.Count, span: span);
-            var signed = new JsonArray();
+            var signed = new DocumentArrayBuilder();
 
             foreach (var element in elements) {
-                signed.AppendNode(item: ApplyUnary(operand: element, @operator: @operator, span: span, scope: scope));
+                signed.Add(item: ApplyUnary(operand: element, @operator: @operator, span: span, scope: scope));
             }
-            return signed;
+            return signed.ToValue();
         }
 
         if (@operator == "~") {
             if (
                 !DocumentNumbers.TryInteger(
-                    node: operand,
+                    node: DocumentValue.ScalarJson(value: operand),
                     number: out var bits
                 ) ||
                 !ExpressionArithmetic.TryUnary(
@@ -1709,11 +1690,11 @@ public static partial class DocumentLowering {
                 );
             }
 
-            return JsonValue.Create(value: complement);
+            return DocumentPrimitive.Create(value: complement);
         }
 
         if (DocumentNumbers.TryInteger(
-            node: operand,
+            node: DocumentValue.ScalarJson(value: operand),
             number: out var integer
         )) {
             if (
@@ -1726,12 +1707,12 @@ public static partial class DocumentLowering {
                     PuckDiagnosticCodes.InvalidValue
                 );
             }
-            return JsonValue.Create(((@operator == "-")
+            return DocumentPrimitive.Create(((@operator == "-")
                 ? -integer
                 : integer));
         }
         if (DocumentNumbers.TryExact(
-            node: operand,
+            node: DocumentValue.ScalarJson(value: operand),
             number: out var exact
         )) {
             return DocumentNumberSpelling.ExactNode(number: ((@operator == "-")
@@ -1763,8 +1744,8 @@ public static partial class DocumentLowering {
 
     // A hole's value as it reads inside a string. A whole number prints without a decimal point, so
     // `$"row-{floor(i / 4)}"` reads "row-1" rather than "row-1.0".
-    internal static string FormatHole(JsonNode? node) {
-        if (node is not JsonValue value) {
+    internal static string FormatHole(DocumentValue? node) {
+        if (node is not DocumentPrimitive value) {
             return (node?.ToJsonString() ?? string.Empty);
         }
 
@@ -1784,20 +1765,20 @@ public static partial class DocumentLowering {
             return whole.ToString(provider: CultureInfo.InvariantCulture);
         }
 
-        return DocumentNumberSpelling.Canonical(node: value)!.ToJsonString();
+        return DocumentNumberSpelling.Canonical(node: value.Json)!.ToJsonString();
     }
 
-    private static JsonNode? LowerLiteral(LiteralExpressionNode lit, string? fieldKey, DocumentScope scope) {
+    private static DocumentValue? LowerLiteral(LiteralExpressionNode lit, string? fieldKey, DocumentScope scope) {
         if (lit.Value is null) {
             return null;
         }
 
         if (lit.Value is bool b) {
-            return JsonValue.Create(value: b);
+            return DocumentPrimitive.Create(value: b);
         }
 
         if (lit.Value is string s) {
-            var literalText = JsonValue.Create(value: s);
+            var literalText = DocumentPrimitive.Create(value: s);
 
             scope.Vocabulary.NoteWrittenString(scope: scope, value: literalText);
             return literalText;
@@ -1847,13 +1828,13 @@ public static partial class DocumentLowering {
                 PuckDiagnosticCodes.InvalidValue
             );
         }
-        return JsonValue.Create(value: numVal);
+        return DocumentPrimitive.Create(value: numVal);
     }
     // A number with a unit lowers to its value in the canonical units: metres, seconds, lumens, candela, kelvin, and an
     // angle in degrees where the field holds degrees and in radians everywhere else. Whether the value's dimension
     // belongs in its field is DocumentDimensions' judgement, made on the whole expression the field receives, so a
     // unit here only converts; a unit no suffix spells is refused.
-    private static JsonNode LowerUnitLiteral(double numVal, decimal? authored, string unit, string? fieldKey, SourceSpan span, DocumentScope scope) {
+    private static DocumentValue LowerUnitLiteral(double numVal, decimal? authored, string unit, string? fieldKey, SourceSpan span, DocumentScope scope) {
         if (!UnitConversion.TryRead(
             degrees: (DocumentDimensions.DestinationOf(fieldKey: fieldKey, scope: scope)?.Degrees == true),
             unit: unit,
@@ -1861,7 +1842,7 @@ public static partial class DocumentLowering {
         )) {
             DocumentDimensions.ReportUnknownUnit(scope: scope, span: span, unit: unit);
 
-            return JsonValue.Create(value: numVal);
+            return DocumentPrimitive.Create(value: numVal);
         }
 
         if ((authored is { } exact) && (read.Exact is { } worth) && UnitConversion.TryScaleExact(scaled: out var scaled, value: exact, worth: worth)) {
@@ -1940,7 +1921,7 @@ public static partial class DocumentLowering {
             !names.Contains(item: written) ||
             shadowed.Contains(item: written) ||
             !scope.TryReadBinding(written, out var bound) ||
-            (bound is not JsonValue text) ||
+            (bound is not DocumentPrimitive text) ||
             !text.TryGetValue<string>(value: out var renamed) ||
             (renamed.Length == 0)
         ) {
@@ -1954,245 +1935,6 @@ public static partial class DocumentLowering {
         });
     }
 
-    /// <summary>Writes a lowered value into a section, extending rather than replacing when both the value and
-    /// what is already there are arrays.</summary>
-    /// <param name="target">The object the section belongs to.</param>
-    /// <param name="key">The section name.</param>
-    /// <param name="value">The lowered value.</param>
-    /// <remarks>A section's array is built in statement order: a sugar block appends one row and a property
-    /// carrying an array appends its rows, so the two compose instead of the later one erasing the earlier.
-    /// Assigning over a statement-built array is how rows went missing with no diagnostic.</remarks>
-    public static void AssignOrExtend(JsonObject target, string key, JsonNode? value) {
-        ArgumentNullException.ThrowIfNull(target);
-        ArgumentNullException.ThrowIfNull(key);
-
-        if (
-            (target[key] is JsonArray existing) &&
-            (value is JsonArray addition)
-        ) {
-            var items = addition.ToList();
-
-            addition.Clear();
-
-            foreach (var item in items) {
-                existing.AppendNode(item: item);
-            }
-
-            return;
-        }
-
-        target[key] = value;
-    }
-    /// <summary>Writes a member the document's author wrote, composing with what an earlier statement already wrote
-    /// there instead of replacing it.</summary>
-    /// <param name="target">The object the member belongs to.</param>
-    /// <param name="key">The member name.</param>
-    /// <param name="value">The lowered value.</param>
-    /// <param name="scope">The scope that reports the refusal.</param>
-    /// <param name="span">Where the later writing stands.</param>
-    /// <remarks>This is the one rule for a member written twice, whatever spelled it (a property, a block, a section
-    /// block): two arrays append, two objects merge member by member under the same rule, and anything else is
-    /// <see cref="PuckDiagnosticCodes.RepeatedMember"/> at the later writing, because one of the two would otherwise
-    /// vanish without a trace.</remarks>
-    public static void AssignMember(JsonObject target, string key, JsonNode? value, DocumentScope scope, SourceSpan span) =>
-        AssignMember(
-            key: key,
-            path: key,
-            scope: scope,
-            sourcePath: scope?.SourcePath,
-            span: span,
-            target: target,
-            value: value
-        );
-
-    /// <summary>Writes every member of <paramref name="incoming"/> into <paramref name="target"/> as each was written into
-    /// <paramref name="incoming"/>, composing with what <paramref name="target"/> already holds (<see cref="AssignMember(JsonObject, string, JsonNode?, DocumentScope, SourceSpan)"/>):
-    /// an array extends, an object merges member by member, and a member assigned twice is reported where it was
-    /// written. A member written in place rather than assigned replaces what it finds, unless both are collections.
-    /// <paramref name="incoming"/> is left empty.</summary>
-    /// <param name="target">The object the members land in.</param>
-    /// <param name="incoming">The object holding them, such as a template body's overlay.</param>
-    /// <param name="scope">The lowering scope.</param>
-    public static void AssignMembers(JsonObject target, JsonObject incoming, DocumentScope scope) {
-        ArgumentNullException.ThrowIfNull(target);
-        ArgumentNullException.ThrowIfNull(incoming);
-        ArgumentNullException.ThrowIfNull(scope);
-        var incomingOrigins = MemberOrigins(scope: scope).GetValueOrDefault(key: incoming);
-
-        foreach (var (name, member) in incoming.ToList()) {
-            _ = incoming.Remove(propertyName: name);
-            if ((incomingOrigins is not null) && incomingOrigins.TryGetValue(key: name, value: out var recorded)) {
-                AssignMember(key: name, path: name, scope: scope, sourcePath: recorded.SourcePath, span: recorded.Span, target: target, value: member);
-            } else if ((target[name], member) is (JsonArray, JsonArray) or (JsonObject, JsonObject) || !target.ContainsKey(propertyName: name)) {
-                AssignMember(key: name, path: name, scope: scope, sourcePath: scope.SourcePath, span: SourceSpan.None, target: target, value: member);
-            } else {
-                target[name] = member;
-            }
-        }
-        DocumentKeptEvaluations.NoteMergedMembers(source: incoming);
-    }
-    // Origins belong to the objects written by lowering. The kept door copies those reachable from its overlay.
-    internal static Dictionary<JsonObject, Dictionary<string, (string? SourcePath, SourceSpan Span)>> MemberOrigins(DocumentScope scope) {
-        if (MemberOriginsAnnotation.Read(scope: scope) is { } origins) {
-            return origins;
-        }
-        origins = new(comparer: ReferenceEqualityComparer.Instance);
-        MemberOriginsAnnotation.Set(scope: scope, value: origins);
-        return origins;
-    }
-
-    private static void AssignMember(JsonObject target, string key, string path, JsonNode? value, DocumentScope scope, SourceSpan span, string? sourcePath) {
-        ArgumentNullException.ThrowIfNull(target);
-        ArgumentNullException.ThrowIfNull(key);
-        ArgumentNullException.ThrowIfNull(scope);
-
-        var origins = MemberOrigins(scope: scope);
-
-        if (!target.ContainsKey(propertyName: key)) {
-            DocumentKeptEvaluations.NoteMemberOrigin(scope: scope, target: target);
-            target[key] = value;
-            if (!origins.TryGetValue(key: target, value: out var members)) {
-                members = new Dictionary<string, (string? SourcePath, SourceSpan Span)>(comparer: StringComparer.Ordinal);
-                if (DocumentKeptEvaluations.Proving) { DocumentKeptEvaluations.NoteProofInsertion(table: origins, key: target); }
-                origins[target] = members;
-            }
-            if (DocumentKeptEvaluations.Proving) { DocumentKeptEvaluations.NoteProofAssignment(table: members, key: key); }
-            members[key] = (sourcePath, span);
-
-            return;
-        }
-
-        switch (target[key], value) {
-            case (JsonArray existingArray, JsonArray addition):
-                AssignOrExtend(
-                    key: key,
-                    target: target,
-                    value: addition
-                );
-
-                break;
-
-            case (JsonObject existingObject, JsonObject incoming): {
-                    var incomingOrigins = origins.GetValueOrDefault(key: incoming);
-
-                    foreach (var (name, member) in incoming.ToList()) {
-                        _ = incoming.Remove(propertyName: name);
-                        var (memberSourcePath, memberSpan) = (((incomingOrigins is not null) && incomingOrigins.TryGetValue(key: name, value: out var recorded))
-                            ? recorded
-                            : (sourcePath, span));
-
-                        AssignMember(
-                            key: name,
-                            path: $"{path}.{name}",
-                            scope: scope,
-                            sourcePath: memberSourcePath,
-                            span: memberSpan,
-                            target: existingObject,
-                            value: member
-                        );
-                    }
-                    DocumentKeptEvaluations.NoteMergedMembers(source: incoming);
-
-                    break;
-                }
-
-            default: {
-                    DiagnosticRelated? earlierLink = null;
-
-                    if (origins.TryGetValue(key: target, value: out var existingMembers) && existingMembers.TryGetValue(key: key, value: out var earlier) && (earlier.Span.Line > 0)) {
-                        earlierLink = new DiagnosticRelated(
-                            Message: $"'{path}' was first written here.",
-                            SourcePath: earlier.SourcePath,
-                            Span: earlier.Span
-                        );
-                    }
-                    scope.Diagnostics.Report(diagnostic: Diagnostic.Error(
-                        code: PuckDiagnosticCodes.RepeatedMember,
-                        message: DiagnosticText.Compose(
-                            fix: "Write each member once, or merge the two writings into one",
-                            problem: $"'{path}' is written more than once, and the later writing would silently replace the earlier one"
-                        ),
-                        span: span
-                    ) with {
-                        Related = earlierLink,
-                        SourcePath = sourcePath,
-                    });
-
-                    break;
-                }
-        }
-    }
-
-    [ThreadStatic]
-    private static KeyValuePair<string, JsonNode?>[]? MemberSortScratch;
-
-    /// <summary>Canonicalizes a JSON node in place. Every object puts its <c>$type</c> discriminator first and sorts
-    /// its other properties ordinally. Arrays keep their order and numbers take their canonical spelling
-    /// (<see cref="DocumentNumberSpelling.Canonical"/>).</summary>
-    /// <param name="node">The node to canonicalize; the caller owns it, and it is reordered where it stands.</param>
-    /// <returns><paramref name="node"/> itself, its canonical number when it is a bare number, or
-    /// <see langword="null"/> when the input was null.</returns>
-    /// <remarks>The document being canonicalized is the lowering's own output, so it is reordered rather than
-    /// rebuilt: rebuilding it copied every node of a document that is discarded the moment the copy exists. An
-    /// object already in order is left untouched, and only a number whose spelling changes is replaced.</remarks>
-    public static JsonNode? Canonicalize(JsonNode? node) {
-        switch (node) {
-            case JsonObject obj:
-                if (!IsSorted(obj: obj)) {
-                    var entries = ((obj.Count <= 64)
-                        ? (MemberSortScratch ??= new KeyValuePair<string, JsonNode?>[64]).AsSpan(start: 0, length: obj.Count)
-                        : new KeyValuePair<string, JsonNode?>[obj.Count]);
-
-                    for (var index = 0; (index < entries.Length); index++) {
-                        entries[index] = obj.GetAt(index: index);
-                    }
-                    entries.Sort(comparison: static (left, right) => CompareMembers(left: left.Key, right: right.Key));
-                    obj.Clear();
-                    foreach (var entry in entries) {
-                        obj.Add(property: entry);
-                    }
-                    entries.Clear();
-                }
-                for (var index = 0; (index < obj.Count); index++) {
-                    var member = obj.GetAt(index: index).Value;
-
-                    if ((Canonicalize(node: member) is var canonical) && !ReferenceEquals(objA: canonical, objB: member)) {
-                        obj.SetAt(index: index, value: canonical);
-                    }
-                }
-
-                return obj;
-
-            case JsonArray arr:
-                for (var index = 0; (index < arr.Count); index++) {
-                    var element = arr[index];
-
-                    if ((Canonicalize(node: element) is var canonical) && !ReferenceEquals(objA: canonical, objB: element)) {
-                        arr[index] = canonical;
-                    }
-                }
-
-                return arr;
-
-            default:
-                return DocumentNumberSpelling.Canonical(node: node);
-        }
-
-        static bool IsSorted(JsonObject obj) {
-            for (var index = 1; (index < obj.Count); index++) {
-                if (CompareMembers(left: obj.GetAt(index: (index - 1)).Key, right: obj.GetAt(index: index).Key) > 0) {
-                    return false;
-                }
-            }
-
-            return true;
-        }
-
-        static int CompareMembers(string left, string right) {
-            var metadataOrder = (right == "$type").CompareTo(left == "$type");
-            return ((metadataOrder != 0) ? metadataOrder : string.CompareOrdinal(strA: left, strB: right));
-        }
-    }
     /// <summary>Expands a <c>for</c> block, emitting its body once per element of the sequence.</summary>
     /// <param name="loop">The loop as written.</param>
     /// <param name="target">The object the body's statements land in.</param>
@@ -2340,7 +2082,7 @@ public static partial class DocumentLowering {
             );
 
             yield return ((indexName is { } ordinal)
-                ? scope.WithLocals(first: itemName, firstValue: sequence[index], second: ordinal, secondValue: JsonValue.Create(value: ((long)index)))
+                ? scope.WithLocals(first: itemName, firstValue: sequence[index], second: ordinal, secondValue: DocumentPrimitive.Create(value: ((long)index)))
                 : scope.WithLocal(name: itemName, value: sequence[index]));
         }
     }
@@ -2386,7 +2128,7 @@ public static partial class DocumentLowering {
         return bound;
     }
 
-    private static void AppendArrayElements(IReadOnlyList<ExpressionNode> elements, JsonArray into, string? fieldKey, DocumentScope scope) {
+    private static void AppendArrayElements(IReadOnlyList<ExpressionNode> elements, DocumentArrayBuilder into, string? fieldKey, DocumentScope scope) {
         for (var index = 0; (index < elements.Count); index++) {
             var element = elements[index];
 
@@ -2400,7 +2142,7 @@ public static partial class DocumentLowering {
                 continue;
             }
 
-            into.AppendNode(item: LowerElement(
+            into.Add(item: LowerElement(
                 element: element,
                 fieldKey: fieldKey,
                 index: into.Count,
@@ -2408,7 +2150,7 @@ public static partial class DocumentLowering {
             ));
         }
     }
-    private static void AppendForExpression(ForExpressionNode loop, JsonArray into, string? fieldKey, DocumentScope scope) {
+    private static void AppendForExpression(ForExpressionNode loop, DocumentArrayBuilder into, string? fieldKey, DocumentScope scope) {
         using var expansion = scope.Budget.Expand(label: "Expanded 'for' loop here.", sourcePath: scope.SourcePath, span: loop.Span);
 
         foreach (var iteration in IterateForSequence(
@@ -2900,7 +2642,7 @@ public static partial class DocumentLowering {
         }
         return invocation;
     }
-    private static bool ValidateModuleArgument(TemplateParameterNode parameter, ExpressionNode value, DocumentScope scope, out JsonNode? lowered) {
+    private static bool ValidateModuleArgument(TemplateParameterNode parameter, ExpressionNode value, DocumentScope scope, out DocumentValue? lowered) {
         lowered = null;
         if (parameter.Kind is null) {
             return true;
@@ -2911,12 +2653,12 @@ public static partial class DocumentLowering {
             lower: () => EvaluateValue(value, scope, parameter.Kind switch { "Point" => "position", "Angle" => "yawDegrees", _ => null })
         );
         var valid = parameter.Kind switch {
-            "Point" => ((lowered is JsonArray point) && (point.Count is 2 or 3) && point.All(predicate: IsNumber)),
-            "Angle" => ((lowered is JsonValue angle) && (angle.TryGetValue<long>(value: out _) || angle.TryGetValue<double>(value: out _) || angle.TryGetValue<decimal>(value: out _))),
-            "Asset" => ((lowered is JsonValue asset) && asset.TryGetValue<string>(value: out var assetPath) && (assetPath.Length > 0)),
+            "Point" => ((lowered is DocumentArray point) && (point.Count is 2 or 3) && point.All(predicate: IsNumber)),
+            "Angle" => ((lowered is DocumentPrimitive angle) && (angle.TryGetValue<long>(value: out _) || angle.TryGetValue<double>(value: out _) || angle.TryGetValue<decimal>(value: out _))),
+            "Asset" => ((lowered is DocumentPrimitive asset) && asset.TryGetValue<string>(value: out var assetPath) && (assetPath.Length > 0)),
             "Pool" => IsDeclaredReference(catalog: scope.DeclaredPools, lowered: lowered),
             "Row" => IsDeclaredReference(catalog: scope.DeclaredRows, lowered: lowered),
-            "Gate" => (((lowered is JsonValue gate) && gate.TryGetValue<bool>(value: out _)) || IsDeclaredReference(catalog: scope.DeclaredGates, lowered: lowered)),
+            "Gate" => (((lowered is DocumentPrimitive gate) && gate.TryGetValue<bool>(value: out _)) || IsDeclaredReference(catalog: scope.DeclaredGates, lowered: lowered)),
             "Module" => ValidateModuleSurface(lowered: lowered, parameter: parameter, scope: scope),
             _ => false,
         };
@@ -2933,13 +2675,13 @@ public static partial class DocumentLowering {
         }
         return valid;
 
-        static bool IsNumber(JsonNode? node) => ((node is JsonValue number) &&
+        static bool IsNumber(DocumentValue? node) => ((node is DocumentPrimitive number) &&
             (number.TryGetValue<long>(value: out _) || number.TryGetValue<double>(value: out _) || number.TryGetValue<decimal>(value: out _)));
     }
-    private static bool IsDeclaredReference(JsonNode? lowered, DocumentCatalogView<bool> catalog) =>
-        ((lowered is JsonValue value) && value.TryGetValue<string>(value: out var name) && catalog.ContainsKey(key: name));
-    private static bool ValidateModuleSurface(TemplateParameterNode parameter, JsonNode? lowered, DocumentScope scope) =>
-        lowered is JsonValue value && value.TryGetValue<string>(value: out var name) &&
+    private static bool IsDeclaredReference(DocumentValue? lowered, DocumentCatalogView<bool> catalog) =>
+        ((lowered is DocumentPrimitive value) && value.TryGetValue<string>(value: out var name) && catalog.ContainsKey(key: name));
+    private static bool ValidateModuleSurface(TemplateParameterNode parameter, DocumentValue? lowered, DocumentScope scope) =>
+        lowered is DocumentPrimitive value && value.TryGetValue<string>(value: out var name) &&
         scope.TryTemplate(name: name, template: out var module) && module.IsModule &&
         (parameter.RequiredExports.Count == 0 || module.Parameters.Any(predicate: static argument => (argument.DefaultValue is null)) ||
             scope.Vocabulary.ModuleExports(name: name, required: parameter.RequiredExports, span: parameter.Span, scope: scope));
@@ -2949,8 +2691,8 @@ public static partial class DocumentLowering {
     /// and a present container is true.</summary>
     /// <param name="node">The lowered node.</param>
     /// <returns><see langword="true"/> when the node reads as true.</returns>
-    public static bool IsTruthy(JsonNode? node) {
-        if (node is not JsonValue value) {
+    public static bool IsTruthy(DocumentValue? node) {
+        if (node is not DocumentPrimitive value) {
             return (node is not null);
         }
 
@@ -2974,8 +2716,8 @@ public static partial class DocumentLowering {
     /// it in (<see cref="DocumentNumberSpelling.Canonical"/>), and anything else as nothing.</summary>
     /// <param name="node">The lowered node.</param>
     /// <returns>The key text, or <see langword="null"/> when the value cannot key an object.</returns>
-    public static string? KeyText(JsonNode? node) {
-        if (node is not JsonValue value) {
+    public static string? KeyText(DocumentValue? node) {
+        if (node is not DocumentPrimitive value) {
             return null;
         }
 
@@ -2984,7 +2726,7 @@ public static partial class DocumentLowering {
         }
 
         if (DocumentNumbers.TryInteger(
-            node: node,
+            node: DocumentValue.ScalarJson(value: node),
             number: out var integer
         )) {
             return integer.ToString(provider: CultureInfo.InvariantCulture);
@@ -2993,11 +2735,12 @@ public static partial class DocumentLowering {
             node: node,
             number: out _
         )
-            ? DocumentNumberSpelling.Canonical(node: node)!.ToJsonString()
+            ? DocumentNumberSpelling.Canonical(node: DocumentValue.ScalarJson(value: node))!.ToJsonString()
             : null
         );
     }
-    /// <summary>Lowers one expression to JSON.</summary>
+    /// <summary>Evaluates one expression to the value a container or document places, charged for what it expands to
+    /// (<see cref="DocumentEvaluationBudget.Take"/>): the value itself, shared, never a copy.</summary>
     /// <param name="expr">The expression to lower.</param>
     /// <param name="scope">The lowering scope.</param>
     /// <param name="fieldKey">The enclosing JSON key this expression fills — a property name, or a call argument's
@@ -3005,25 +2748,22 @@ public static partial class DocumentLowering {
     /// through an array, object, range, arithmetic or <c>let</c> indirection) validates against the field it
     /// actually lands on. <see langword="null"/> when no such key applies.</param>
     /// <param name="form">The vocabulary's operand form when the expression fills a classified position.</param>
-    /// <returns>The lowered node, or <see langword="null"/> for a null literal or an unrecognized expression.</returns>
-    /// <remarks>A value the evaluation built itself goes into output as it stands; only a borrowed one is copied.
-    /// Either way the budget is charged for the whole value.</remarks>
-    public static JsonNode? LowerValue(ExpressionNode expr, DocumentScope scope, string? fieldKey = null, DocumentValueForm form = DocumentValueForm.Unclassified) {
+    /// <returns>The value, or <see langword="null"/> for a null literal or an unrecognized expression.</returns>
+    public static DocumentValue? PlaceValue(ExpressionNode expr, DocumentScope scope, string? fieldKey = null, DocumentValueForm form = DocumentValueForm.Unclassified) {
         var value = Evaluate(
             expr: Operand(form: form, scope: scope, value: expr),
             fieldKey: fieldKey,
-            owned: out var owned,
             scope: scope
         );
 
-        return IsRefusedRead(value) ? RefusedRead() : scope.Budget.Take(value: value, owned: owned, span: expr.Span);
+        return IsRefusedRead(value) ? RefusedRead() : scope.Budget.Take(value: value, span: expr.Span);
     }
     /// <summary>Narrows an integral result back to a long, so arithmetic and a written literal reach the document as
     /// the same JSON kind.</summary>
     /// <param name="value">The folded number.</param>
     /// <param name="span">The expression responsible for the result.</param>
     /// <returns>A long-valued node when the value is integral, a double-valued one otherwise.</returns>
-    public static JsonNode NumberNode(double value, SourceSpan span = default) {
+    public static DocumentValue NumberNode(double value, SourceSpan span = default) {
         if (!double.IsFinite(d: value)) {
             throw new DocumentEvaluationException(
                 code: PuckDiagnosticCodes.InvalidValue,
@@ -3036,10 +2776,10 @@ public static partial class DocumentLowering {
             (value < 9223372036854775808d) &&
             (Math.Truncate(d: value) == value)
         ) {
-            return JsonValue.Create(value: ((long)value));
+            return DocumentPrimitive.Create(value: ((long)value));
         }
 
-        return JsonValue.Create(value: value);
+        return DocumentPrimitive.Create(value: value);
     }
     /// <summary>Returns a block's name, resolving an interpolated header.</summary>
     /// <param name="block">The block.</param>
@@ -3166,7 +2906,7 @@ public static partial class DocumentLowering {
                             // A parameter or binding holding a template (a rule template passed by name) splices the
                             // template it holds, as BindTemplate expands it.
                             resolvedName = heldTemplate;
-                        } else if (active.TryReadBinding(call.Name, out var indirectName) && (indirectName is JsonValue indirectValue) && indirectValue.TryGetValue<string>(value: out var boundName)) {
+                        } else if (active.TryReadBinding(call.Name, out var indirectName) && (indirectName is DocumentPrimitive indirectValue) && indirectValue.TryGetValue<string>(value: out var boundName)) {
                             resolvedName = boundName;
                         }
                         if (inRuleBody) {
@@ -3270,10 +3010,10 @@ public static partial class DocumentLowering {
             return written;
         }
 
-        return (((LowerValue(
+        return (((PlaceValue(
             expr: nameExpression,
             scope: scope
-        ) is JsonValue value) && value.TryGetValue<string>(value: out var text))
+        ) is DocumentPrimitive value) && value.TryGetValue<string>(value: out var text))
             ? text
             : written
         );
@@ -3284,8 +3024,8 @@ public static partial class DocumentLowering {
     /// field the document types as a truth turns a number back into one where the value lands.</summary>
     /// <param name="value">The value.</param>
     /// <returns>The number for a truth; any other value as it stands.</returns>
-    public static JsonNode? TruthAsNumber(JsonNode? value) => (((value is JsonValue scalar) && scalar.TryGetValue<bool>(value: out var truth))
-        ? JsonValue.Create(value: (truth ? 1L : 0L))
+    public static DocumentValue? TruthAsNumber(DocumentValue? value) => (((value is DocumentPrimitive scalar) && scalar.TryGetValue<bool>(value: out var truth))
+        ? DocumentPrimitive.Create(value: (truth ? 1L : 0L))
         : value);
     /// <summary>Reads a lowered number whatever JSON numeric kind it landed as.</summary>
     /// <param name="node">The node to read.</param>
@@ -3293,10 +3033,10 @@ public static partial class DocumentLowering {
     /// <returns><see langword="true"/> when the node held a number.</returns>
     /// <remarks>A lowered number reaches a caller as a long whenever it came out integral, so a reader that asks
     /// only for a double refuses every whole number.</remarks>
-    public static bool TryReadNumber(JsonNode? node, out double number) {
+    public static bool TryReadNumber(DocumentValue? node, out double number) {
         number = 0;
 
-        if (node is not JsonValue value) {
+        if (node is not DocumentPrimitive value) {
             return false;
         }
         // `true` is 1 and `false` 0, the values a comparison gives, so a truth is the same number to every reader.

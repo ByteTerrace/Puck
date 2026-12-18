@@ -1,4 +1,3 @@
-using System.Text.Json.Nodes;
 using Puck.Abstractions.Collections;
 using Puck.Transpiler.Ast;
 using Puck.Transpiler.Units;
@@ -6,7 +5,7 @@ using Puck.Transpiler.Units;
 namespace Puck.Transpiler.Lowering;
 
 internal readonly record struct DocumentBindingKey(ByReference<ExpressionNode> Expression, string? Field, FieldUnit? Destination, object? Position = null);
-internal readonly record struct DocumentBindingValue(JsonNode? Node, DocumentDepth Height);
+internal readonly record struct DocumentBindingValue(DocumentValue? Node, DocumentDepth Height);
 
 // A by-need parameter typically has one reader. Hold that read inline and index only additional destinations.
 internal sealed class DocumentBindingMemo {

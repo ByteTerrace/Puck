@@ -1,4 +1,3 @@
-using System.Text.Json.Nodes;
 using Puck.Assets.Documents;
 using Puck.State;
 using Puck.Transpiler.Ast;
@@ -35,7 +34,7 @@ public static class DocumentScalars {
 
     // An integer-domain function is the engine's to evaluate: integers are exact in both languages, so calling the
     // rule evaluator is what makes a numeric disagreement impossible rather than merely unlikely.
-    private static JsonNode? Delegated(CallExpressionNode call, ExpressionFunction function, DocumentScope scope, string? fieldKey) {
+    private static DocumentValue? Delegated(CallExpressionNode call, ExpressionFunction function, DocumentScope scope, string? fieldKey) {
         var arguments = new long[function.Arity];
 
         for (var index = 0; (index < arguments.Length); ++index) {
@@ -47,7 +46,7 @@ public static class DocumentScalars {
 
             if (DocumentLowering.IsRefusedRead(value: argument)) { return argument; }
             if (!DocumentNumbers.TryInteger(
-                node: argument,
+                node: DocumentValue.ScalarJson(value: argument),
                 number: out arguments[index]
             )) {
                 return Refuse(
@@ -71,15 +70,15 @@ public static class DocumentScalars {
             );
         }
 
-        return JsonValue.Create(value: value);
+        return DocumentPrimitive.Create(value: value);
     }
 
     /// <summary>Folds a scalar call to the value it denotes.</summary>
     /// <param name="call">The call as written.</param>
     /// <param name="scope">The lowering scope.</param>
     /// <param name="fieldKey">The enclosing JSON key, threaded into each argument's own lowering.</param>
-    /// <returns>The folded node, or <see langword="null"/> when the call was refused.</returns>
-    public static JsonNode? Evaluate(CallExpressionNode call, DocumentScope scope, string? fieldKey) {
+    /// <returns>The folded value, or <see langword="null"/> when the call was refused.</returns>
+    public static DocumentValue? Evaluate(CallExpressionNode call, DocumentScope scope, string? fieldKey) {
         ArgumentNullException.ThrowIfNull(call);
         ArgumentNullException.ThrowIfNull(scope);
 
@@ -102,14 +101,14 @@ public static class DocumentScalars {
             if (call.Arguments.Count != 1) { return Refuse(scope, call, $"{call.Name} takes one argument"); }
             var argument = DocumentLowering.EvaluateValue(call.Arguments[0].Value, scope, fieldKey);
             var inputKind = CellKind.Int;
-            if (!DocumentNumbers.TryInteger(argument, out var raw)) {
-                if (DocumentNumbers.TryExact(argument, out var exact) && NumericLiteral.TryToFixed(exact, out var fixedValue)) {
+            if (!DocumentNumbers.TryInteger(DocumentValue.ScalarJson(argument), out var raw)) {
+                if (DocumentNumbers.TryExact(DocumentValue.ScalarJson(argument), out var exact) && NumericLiteral.TryToFixed(exact, out var fixedValue)) {
                     raw = fixedValue.Value;
                 }
                 // A computed value (a rotated point, a cosine) is a double, which rounds to the nearest fixed-point
                 // value as a Fixed row's cell written from it does.
                 else if (
-                    (argument is JsonValue computed) &&
+                    (argument is DocumentPrimitive computed) &&
                     computed.TryGetValue<double>(out var real) &&
                     (Math.Abs(real) < (double)Puck.Maths.FixedQ4816.MaxValue)
                 ) {
@@ -124,8 +123,8 @@ public static class DocumentScalars {
                 return Refuse(scope, call, $"{call.Name} overflows its numeric range");
             }
             return function.Operation == ExpressionOp.ToInt
-                ? JsonValue.Create(converted)
-                : JsonValue.Create(converted / (decimal)(1L << Puck.Maths.FixedQ4816.FractionBitCount));
+                ? DocumentPrimitive.Create(converted)
+                : DocumentPrimitive.Create(converted / (decimal)(1L << Puck.Maths.FixedQ4816.FractionBitCount));
         }
 
         if (
@@ -163,7 +162,7 @@ public static class DocumentScalars {
             "arcCosine" or "arcSine" or "arcTangent" or "arcTangent2" => null,
             _ => fieldKey,
         };
-        var arguments = new JsonNode?[function.Arity];
+        var arguments = new DocumentValue?[function.Arity];
 
         // An argument that is not a number refuses the call before a later argument is evaluated.
         for (var index = 0; (index < arguments.Length); ++index) {
@@ -194,7 +193,7 @@ public static class DocumentScalars {
     /// <param name="scope">The lowering scope, whose diagnostics take a refusal.</param>
     /// <returns>The folded number, exact when every argument is whole and the function keeps whole numbers whole, or
     /// <see langword="null"/> after a refusal reported into the scope.</returns>
-    internal static JsonNode? Apply(CallExpressionNode call, IReadOnlyList<JsonNode?> arguments, DocumentScope scope) {
+    internal static DocumentValue? Apply(CallExpressionNode call, IReadOnlyList<DocumentValue?> arguments, DocumentScope scope) {
         var function = ExpressionVocabulary.Functions[call.Name];
         var numbers = new double[arguments.Count];
         var integers = new long[arguments.Count];
@@ -206,7 +205,7 @@ public static class DocumentScalars {
         arguments = [.. arguments.Select(selector: static argument => DocumentLowering.TruthAsNumber(value: argument))];
         for (var index = 0; (index < arguments.Count); ++index) {
             allIntegers &= DocumentNumbers.TryInteger(
-                node: arguments[index],
+                node: DocumentValue.ScalarJson(value: arguments[index]),
                 number: out integers[index]
             );
 
@@ -224,7 +223,7 @@ public static class DocumentScalars {
 
         if (
             (call.Name == "clamp") &&
-            (DocumentNumbers.Compare(left: arguments[1], right: arguments[2]) > 0)
+            (DocumentNumbers.Compare(left: DocumentValue.ScalarJson(value: arguments[1]), right: DocumentValue.ScalarJson(value: arguments[2])) > 0)
         ) {
             return Refuse(
                 call: call,
@@ -288,7 +287,7 @@ public static class DocumentScalars {
                 ExpressionOp.Clamp => ExpressionArithmetic.TryClamp(integers[0], integers[1], integers[2], out value),
                 _ => ExpressionArithmetic.TryFunction(function.Operation, CellKind.Int, integers, out value),
             };
-            return evaluated ? JsonValue.Create(value) : Refuse(scope, call, $"{call.Name} overflows a signed 64-bit integer");
+            return evaluated ? DocumentPrimitive.Create(value) : Refuse(scope, call, $"{call.Name} overflows a signed 64-bit integer");
         }
 
         // A choice among the arguments is the chosen argument's value exactly, however it is held, and an exact decimal
@@ -296,16 +295,16 @@ public static class DocumentScalars {
         // round, and a width it bounds would disagree with the subtraction of the same two values.
         if (call.Name is "minimum" or "maximum" or "clamp") {
             var chosen = (call.Name switch {
-                "minimum" => ((DocumentNumbers.Compare(left: arguments[1], right: arguments[0]) < 0) ? 1 : 0),
-                "maximum" => ((DocumentNumbers.Compare(left: arguments[1], right: arguments[0]) > 0) ? 1 : 0),
-                _ => ((DocumentNumbers.Compare(left: arguments[0], right: arguments[1]) < 0) ? 1 : ((DocumentNumbers.Compare(left: arguments[0], right: arguments[2]) > 0) ? 2 : 0)),
+                "minimum" => ((DocumentNumbers.Compare(left: DocumentValue.ScalarJson(value: arguments[1]), right: DocumentValue.ScalarJson(value: arguments[0])) < 0) ? 1 : 0),
+                "maximum" => ((DocumentNumbers.Compare(left: DocumentValue.ScalarJson(value: arguments[1]), right: DocumentValue.ScalarJson(value: arguments[0])) > 0) ? 1 : 0),
+                _ => ((DocumentNumbers.Compare(left: DocumentValue.ScalarJson(value: arguments[0]), right: DocumentValue.ScalarJson(value: arguments[1])) < 0) ? 1 : ((DocumentNumbers.Compare(left: DocumentValue.ScalarJson(value: arguments[0]), right: DocumentValue.ScalarJson(value: arguments[2])) > 0) ? 2 : 0)),
             });
 
-            return (DocumentNumbers.TryExact(node: arguments[chosen], number: out var exactChoice)
+            return (DocumentNumbers.TryExact(node: DocumentValue.ScalarJson(value: arguments[chosen]), number: out var exactChoice)
                 ? DocumentNumberSpelling.ExactNode(number: exactChoice)
                 : DocumentLowering.NumberNode(span: call.Span, value: numbers[chosen]));
         }
-        if ((call.Name is "absolute" or "ceiling" or "floor" or "round") && DocumentNumbers.TryExact(node: arguments[0], number: out var exact)) {
+        if ((call.Name is "absolute" or "ceiling" or "floor" or "round") && DocumentNumbers.TryExact(node: DocumentValue.ScalarJson(value: arguments[0]), number: out var exact)) {
             return DocumentNumberSpelling.ExactNode(number: call.Name switch {
                 "absolute" => Math.Abs(value: exact),
                 "ceiling" => decimal.Ceiling(d: exact),

@@ -1,4 +1,3 @@
-using System.Text.Json.Nodes;
 using Puck.Assets.Documents;
 using Puck.State;
 using Puck.Transpiler.Ast;
@@ -56,7 +55,6 @@ public static partial class DocumentBuiltins {
         ),
         ["reduce"] = new(
             description: "Folds elements into an accumulated value starting with initial.",
-            borrows: true,
             evaluate: static (call, scope, fieldKey) => Reduce(args: call.Arguments, call: call, fieldKey: fieldKey, scope: scope),
             signature: "reduce(array, initial, (accumulator, item) => value)"
         ),
@@ -239,36 +237,19 @@ public static partial class DocumentBuiltins {
             .FirstOrDefault();
     }
 
-    // Applies an element lambda whose optional second parameter is the zero-based index, allocating the index node
-    // only when the lambda actually declares that second parameter.
-    private static JsonNode? ApplyIndexed(LambdaExpressionNode lambda, DocumentScope scope, string? fieldKey, JsonNode? first, int index) => ApplyOwnedIndexed(
-        fieldKey: fieldKey,
-        first: first,
-        index: index,
-        lambda: lambda,
-        owned: out _,
-        scope: scope
-    );
-    private static JsonNode? ApplyOwnedIndexed(LambdaExpressionNode lambda, DocumentScope scope, string? fieldKey, JsonNode? first, int index, out bool owned) => ApplyOwned(
+    // Applies an element lambda whose optional second parameter is the zero-based index, making the index value only
+    // when the lambda actually declares that second parameter.
+    private static DocumentValue? ApplyIndexed(LambdaExpressionNode lambda, DocumentScope scope, string? fieldKey, DocumentValue? first, int index) => Apply(
         fieldKey: fieldKey,
         first: first,
         lambda: lambda,
-        owned: out owned,
         scope: scope,
-        second: ((lambda.Parameters.Count > 1) ? JsonValue.Create(value: ((long)index)) : null)
+        second: ((lambda.Parameters.Count > 1) ? DocumentPrimitive.Create(value: ((long)index)) : null)
     );
-    // The lambda's parameters are bound as locals rather than as constants: a bound value is an already-lowered
-    // JSON node, not an expression that could be lowered again. The result is borrowed: read it, or take it into a
-    // container through ApplyOwned's ownership.
-    private static JsonNode? Apply(LambdaExpressionNode lambda, DocumentScope scope, string? fieldKey, JsonNode? first, JsonNode? second) => ApplyOwned(
-        fieldKey: fieldKey,
-        first: first,
-        lambda: lambda,
-        owned: out _,
-        scope: scope,
-        second: second
-    );
-    private static JsonNode? ApplyOwned(LambdaExpressionNode lambda, DocumentScope scope, string? fieldKey, JsonNode? first, JsonNode? second, out bool owned) {
+    // The lambda's parameters are bound as locals rather than as constants: a bound value is an already-evaluated
+    // value, not an expression that could be evaluated again. The result is shared with whatever else holds it: read
+    // it, or place it in a container through the budget (DocumentEvaluationBudget.Take).
+    private static DocumentValue? Apply(LambdaExpressionNode lambda, DocumentScope scope, string? fieldKey, DocumentValue? first, DocumentValue? second) {
         if (
             (lambda.Parameters.Count > 1) &&
             (lambda.Parameters[0] == lambda.Parameters[1])
@@ -282,143 +263,93 @@ public static partial class DocumentBuiltins {
         return DocumentLowering.Evaluate(
             expr: lambda.Body,
             fieldKey: fieldKey,
-            owned: out owned,
             scope: Applied(first: first, lambda: lambda, scope: scope, second: second)
         );
     }
     // The scope a lambda's body evaluates in for one application: its parameters bound as locals.
-    internal static DocumentScope Applied(LambdaExpressionNode lambda, DocumentScope scope, JsonNode? first, JsonNode? second) => ((lambda.Parameters.Count > 1)
+    internal static DocumentScope Applied(LambdaExpressionNode lambda, DocumentScope scope, DocumentValue? first, DocumentValue? second) => ((lambda.Parameters.Count > 1)
         ? scope.WithLocals(first: lambda.Parameters[0], firstValue: first, second: lambda.Parameters[1], secondValue: second)
         : scope.WithLocal(name: lambda.Parameters[0], value: first));
     // The scope an element lambda's body evaluates in for the element at `index`, its optional second parameter the
     // zero-based index (ApplyIndexed).
-    internal static DocumentScope AppliedIndexed(LambdaExpressionNode lambda, DocumentScope scope, JsonNode? first, int index) =>
-        Applied(first: first, lambda: lambda, scope: scope, second: ((lambda.Parameters.Count > 1) ? JsonValue.Create(value: ((long)index)) : null));
+    internal static DocumentScope AppliedIndexed(LambdaExpressionNode lambda, DocumentScope scope, DocumentValue? first, int index) =>
+        Applied(first: first, lambda: lambda, scope: scope, second: ((lambda.Parameters.Count > 1) ? DocumentPrimitive.Create(value: ((long)index)) : null));
     // Appends `lowered` to `arr`: an array splices its items in, anything else is one item. The one rule concat and
     // flatMap share, so the two spellings of a flatten cannot drift.
-    private static void AppendSpliced(JsonArray arr, JsonNode? lowered, bool owned, DocumentScope scope, SourceSpan span) {
+    private static void AppendSpliced(DocumentArrayBuilder arr, DocumentValue? lowered, DocumentScope scope, SourceSpan span) {
         scope.Budget.Collection(
-            count: (arr.Count + ((lowered is JsonArray list)
+            count: (arr.Count + ((lowered is DocumentArray list)
             ? list.Count
             : 1)),
             span: span
         );
 
-        if (lowered is JsonArray nested) {
-            var items = new Lent(list: nested, owned: owned);
-
-            for (var index = 0; (index < items.Count); index++) {
-                arr.AppendNode(item: items.Take(budget: scope.Budget, index: index, span: span));
+        if (lowered is DocumentArray nested) {
+            foreach (var item in nested.Items) {
+                arr.Add(item: scope.Budget.Take(span: span, value: item));
             }
 
             return;
         }
 
-        arr.AppendNode(item: scope.Budget.Take(
-            owned: owned,
+        arr.Add(item: scope.Budget.Take(
             span: span,
             value: lowered
         ));
     }
-    private static JsonNode Concat(IReadOnlyList<ArgumentNode> args, DocumentScope scope, string? fieldKey) {
-        var arr = new JsonArray();
+    private static DocumentValue Concat(IReadOnlyList<ArgumentNode> args, DocumentScope scope, string? fieldKey) {
+        var arr = new DocumentArrayBuilder();
 
         foreach (var arg in args) {
             var lowered = DocumentLowering.Evaluate(
                 expr: arg.Value,
                 fieldKey: fieldKey,
-                owned: out var owned,
                 scope: scope
             );
 
             AppendSpliced(
                 arr: arr,
                 lowered: lowered,
-                owned: owned,
                 scope: scope,
                 span: arg.Span
             );
         }
 
-        return arr;
+        return arr.ToValue();
     }
 
-    /// <summary>The elements of a list a builtin reads, and how the builtin's result takes them: from a list the
-    /// evaluation alone holds, an element moves, the list letting go of every element first; from a borrowed list,
-    /// the result takes a copy. Either way the budget charges the element as it enters the result.</summary>
-    /// <remarks>An owned list owns every node beneath it (<see cref="DocumentLowering.Evaluate"/>), so an element
-    /// moved out of one is held by nothing else. Each element is taken at most once.</remarks>
-    private readonly struct Lent {
-        private readonly JsonArray? m_borrowed;
-        private readonly JsonNode?[]? m_released;
-
-        /// <summary>Initializes a new instance of the <see cref="Lent"/> struct over a list.</summary>
-        /// <param name="list">The list, which an owned list leaves empty.</param>
-        /// <param name="owned">Whether the evaluation alone holds <paramref name="list"/>.</param>
-        /// <param name="isText">Whether the elements came from a string.</param>
-        public Lent(JsonArray list, bool owned, bool isText = false) {
-            IsText = isText;
-
-            if (owned) {
-                m_released = new JsonNode?[list.Count];
-                ((ICollection<JsonNode?>)list).CopyTo(array: m_released, arrayIndex: 0);
-                // Clearing detaches every element from the list, so each can take a new parent.
-                list.Clear();
-            } else {
-                m_borrowed = list;
-            }
-        }
-
-        /// <summary>Gets the number of elements.</summary>
-        public int Count => (m_released?.Length ?? m_borrowed!.Count);
-
-        /// <summary>Gets whether the elements came from a string.</summary>
-        public bool IsText { get; }
-
-        /// <summary>Gets an element to read.</summary>
-        /// <param name="index">The element's position.</param>
-        public JsonNode? this[int index] => ((m_released is { } released) ? released[index] : m_borrowed![index]);
-
-        /// <summary>Takes an element into a container: the element itself from an owned list, else a copy.</summary>
-        /// <param name="budget">The compilation's budget, which charges the element.</param>
-        /// <param name="index">The element's position.</param>
-        /// <param name="span">The call taking it.</param>
-        /// <returns>The node to place.</returns>
-        public JsonNode? Take(DocumentEvaluationBudget budget, int index, SourceSpan span) => budget.Take(
-            owned: (m_released is not null),
-            span: span,
-            value: this[index]
-        );
-    }
-
-    // The list a builtin reads as its first argument, lent: its elements move from a list the evaluation alone holds.
-    private static bool TryLend(ExpressionNode expr, DocumentScope scope, string? fieldKey, out Lent list, bool acceptsText = false) {
-        var value = DocumentLowering.Evaluate(expr: expr, fieldKey: fieldKey, owned: out var owned, scope: scope);
-        if ((acceptsText ? AsSequence(value: value, scope: scope, span: expr.Span) : value as JsonArray) is { } read) {
-            var isText = value is not JsonArray;
-            list = new Lent(list: read, owned: owned || isText, isText: isText);
+    // The list a builtin reads as its first argument: an array as it stands, or, when the builtin accepts text, a
+    // string's Unicode scalar values (AsSequence), which `isText` reports.
+    private static bool TryReadSequence(ExpressionNode expr, DocumentScope scope, string? fieldKey, [System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: true)] out DocumentArray? list, out bool isText, bool acceptsText = false) {
+        var value = DocumentLowering.Evaluate(expr: expr, fieldKey: fieldKey, scope: scope);
+        if ((acceptsText ? AsSequence(value: value, scope: scope, span: expr.Span) : value as DocumentArray) is { } read) {
+            list = read;
+            isText = (value is not DocumentArray);
             return true;
         }
 
-        list = default;
+        list = null;
+        isText = false;
         return false;
     }
 
-    internal static JsonArray? AsSequence(JsonNode? value, DocumentScope scope, SourceSpan span) {
-        if (value is JsonArray array) {
+    // A value read as a sequence: an array as it stands, a string as its Unicode scalar values, one string each, and
+    // anything else as none.
+    internal static DocumentArray? AsSequence(DocumentValue? value, DocumentScope scope, SourceSpan span) {
+        if (value is DocumentArray array) {
             return array;
         }
-        if (value is not JsonValue scalar || !scalar.TryGetValue<string>(value: out var text)) {
+        if (value is not DocumentPrimitive scalar || !scalar.TryGetValue<string>(value: out var text)) {
             return null;
         }
 
         var runes = text.EnumerateRunes();
         scope.Budget.Collection(count: runes.Count(), span: span);
-        return new JsonArray(items: runes.Select(selector: static rune => (JsonNode?)JsonValue.Create(value: rune.ToString())).ToArray());
+        return DocumentArray.Of(items: [.. runes.Select(selector: static rune => (DocumentValue?)DocumentPrimitive.Create(value: rune.ToString()))]);
     }
     // `flatMap(array, lambda)` is `reduce(array, [], (all, item) => concat(all, lambda(item)))` without recopying the
     // running array each step: an array the lambda yields is spliced in, anything else is one item.
-    private static JsonNode? FlatMap(CallExpressionNode call, IReadOnlyList<ArgumentNode> args, DocumentScope scope, string? fieldKey) {
+    private static DocumentValue? FlatMap(CallExpressionNode call, IReadOnlyList<ArgumentNode> args, DocumentScope scope, string? fieldKey) {
         if (!TryReadOperand(
             array: out _,
             args: args,
@@ -426,7 +357,6 @@ public static partial class DocumentBuiltins {
             expected: 2,
             fieldKey: fieldKey,
             lambda: out var lambda,
-            owned: out var sourceOwned,
             scope: scope,
             source: out var source
         )) {
@@ -441,32 +371,30 @@ public static partial class DocumentBuiltins {
             );
         }
 
-        var arr = new JsonArray();
+        var arr = new DocumentArrayBuilder();
 
         for (var index = 0; (index < source!.Count); ++index) {
-            var lowered = ApplyOwnedIndexed(
+            var lowered = ApplyIndexed(
                 lambda: lambda,
                 scope: scope,
                 fieldKey: fieldKey,
                 first: source[index],
-                index: index,
-                owned: out var owned
+                index: index
             );
 
             AppendSpliced(
                 arr: arr,
                 lowered: lowered,
-                owned: owned,
                 scope: scope,
                 span: call.Span
             );
         }
 
-        return arr;
+        return arr.ToValue();
     }
     // `distinct(array)` keeps the first of each equal run by VALUE, not by reference: two separately-written
     // `[0, 1]` literals are one element, which is what an author generating coordinates means by it.
-    private static JsonNode? Distinct(CallExpressionNode call, IReadOnlyList<ArgumentNode> args, DocumentScope scope, string? fieldKey) {
+    private static DocumentValue? Distinct(CallExpressionNode call, IReadOnlyList<ArgumentNode> args, DocumentScope scope, string? fieldKey) {
         if (args.Count != 1) {
             return Refuse(
                 call: call,
@@ -475,7 +403,7 @@ public static partial class DocumentBuiltins {
             );
         }
 
-        if (!TryLend(expr: args[0].Value, fieldKey: fieldKey, list: out var source, scope: scope, acceptsText: true)) {
+        if (!TryReadSequence(expr: args[0].Value, fieldKey: fieldKey, isText: out _, list: out var source, scope: scope, acceptsText: true)) {
             return Refuse(
                 call: call,
                 message: "distinct's first argument must be an array or a string",
@@ -483,25 +411,25 @@ public static partial class DocumentBuiltins {
             );
         }
 
-        var arr = new JsonArray();
+        var arr = new DocumentArrayBuilder();
 
         scope.Budget.Collection(
             count: source.Count,
             span: call.Span
         );
-        var seen = new HashSet<JsonNode?>(comparer: DocumentValueEqualityComparer.Values);
+        var seen = new HashSet<DocumentValue?>(comparer: DocumentValueEquality.Values);
 
         for (var index = 0; (index < source.Count); ++index) {
             if (!seen.Add(item: source[index])) {
                 continue;
             }
 
-            arr.AppendNode(item: source.Take(budget: scope.Budget, index: index, span: call.Span));
+            arr.Add(item: scope.Budget.Take(span: call.Span, value: source[index]));
         }
 
-        return arr;
+        return arr.ToValue();
     }
-    private static JsonNode? Filter(CallExpressionNode call, IReadOnlyList<ArgumentNode> args, DocumentScope scope, string? fieldKey) {
+    private static DocumentValue? Filter(CallExpressionNode call, IReadOnlyList<ArgumentNode> args, DocumentScope scope, string? fieldKey) {
         if (!TryReadOperand(
             array: out _,
             args: args,
@@ -509,7 +437,6 @@ public static partial class DocumentBuiltins {
             expected: 2,
             fieldKey: fieldKey,
             lambda: out var lambda,
-            owned: out var sourceOwned,
             scope: scope,
             source: out var source
         )) {
@@ -524,27 +451,26 @@ public static partial class DocumentBuiltins {
             );
         }
 
-        var arr = new JsonArray();
-        var items = new Lent(list: source!, owned: sourceOwned);
+        var arr = new DocumentArrayBuilder();
 
-        for (var index = 0; (index < items.Count); ++index) {
+        for (var index = 0; (index < source!.Count); ++index) {
             var kept = ApplyIndexed(
                 lambda: lambda,
                 scope: scope,
                 fieldKey: fieldKey,
-                first: items[index],
+                first: source[index],
                 index: index
             );
 
             if (DocumentLowering.IsTruthy(node: kept)) {
-                arr.AppendNode(item: items.Take(budget: scope.Budget, index: index, span: call.Span));
+                arr.Add(item: scope.Budget.Take(span: call.Span, value: source[index]));
             }
         }
 
-        return arr;
+        return arr.ToValue();
     }
 
-    private static JsonNode? GroupBy(CallExpressionNode call, IReadOnlyList<ArgumentNode> args, DocumentScope scope, string? fieldKey) {
+    private static DocumentValue? GroupBy(CallExpressionNode call, IReadOnlyList<ArgumentNode> args, DocumentScope scope, string? fieldKey) {
         if (!TryReadOperand(
             array: out _,
             args: args,
@@ -552,7 +478,6 @@ public static partial class DocumentBuiltins {
             expected: 2,
             fieldKey: fieldKey,
             lambda: out var lambda,
-            owned: out var sourceOwned,
             scope: scope,
             source: out var source
         )) {
@@ -567,19 +492,19 @@ public static partial class DocumentBuiltins {
             );
         }
 
-        var grouped = new JsonArray();
-        var buckets = new Dictionary<JsonNode, JsonArray>(comparer: DocumentValueEqualityComparer.Instance);
-        var items = new Lent(list: source!, owned: sourceOwned);
+        // Each group's key and items in first-seen order, every group made once its items are all known.
+        var groups = new List<(DocumentValue? Key, DocumentArrayBuilder Items)>();
+        var buckets = new Dictionary<DocumentValue, DocumentArrayBuilder>(comparer: DocumentValueEquality.Instance);
 
-        for (var index = 0; (index < items.Count); ++index) {
+        for (var index = 0; (index < source!.Count); ++index) {
             var key = ApplyIndexed(
                 lambda: lambda,
                 scope: scope,
                 fieldKey: fieldKey,
-                first: items[index],
+                first: source[index],
                 index: index
             );
-            if (key is not JsonValue scalar || (!scalar.TryGetValue<string>(value: out _) && !DocumentLowering.TryReadNumber(node: key, number: out _))) {
+            if (key is not DocumentPrimitive scalar || (!scalar.TryGetValue<string>(value: out _) && !DocumentLowering.TryReadNumber(node: key, number: out _))) {
                 return Refuse(
                     call: call,
                     message: "groupBy's lambda yields a string or a number to key by",
@@ -587,21 +512,27 @@ public static partial class DocumentBuiltins {
                 );
             }
 
-            if (!buckets.TryGetValue(key: key, value: out var bucket)) {
-                bucket = [];
-                buckets.Add(key: key, value: bucket);
-                grouped.Add(item: new JsonObject {
-                    ["key"] = scope.Budget.Copy(value: key, span: call.Span),
-                    ["items"] = bucket,
-                });
+            if (!buckets.TryGetValue(key: scalar, value: out var bucket)) {
+                bucket = new DocumentArrayBuilder();
+                buckets.Add(key: scalar, value: bucket);
+                groups.Add(item: (Key: scope.Budget.Take(span: call.Span, value: scalar), Items: bucket));
             }
 
-            bucket.AppendNode(item: items.Take(budget: scope.Budget, index: index, span: call.Span));
+            bucket.Add(item: scope.Budget.Take(span: call.Span, value: source[index]));
         }
 
-        return grouped;
+        var grouped = new DocumentValue?[groups.Count];
+
+        for (var index = 0; (index < grouped.Length); ++index) {
+            grouped[index] = DocumentObject.Of(members: [
+                new KeyValuePair<string, DocumentValue?>(key: "key", value: groups[index].Key),
+                new KeyValuePair<string, DocumentValue?>(key: "items", value: groups[index].Items.ToValue()),
+            ]);
+        }
+
+        return DocumentArray.Of(items: grouped);
     }
-    private static JsonNode? Length(CallExpressionNode call, IReadOnlyList<ArgumentNode> args, DocumentScope scope, string? fieldKey) {
+    private static DocumentValue? Length(CallExpressionNode call, IReadOnlyList<ArgumentNode> args, DocumentScope scope, string? fieldKey) {
         if (args.Count != 1) {
             return Refuse(
                 call: call,
@@ -615,9 +546,9 @@ public static partial class DocumentBuiltins {
             scope: scope,
             fieldKey: fieldKey
         ) switch {
-            JsonArray arr => JsonValue.Create(value: ((long)arr.Count)),
-            JsonObject obj => JsonValue.Create(value: ((long)obj.Count)),
-            JsonValue value when value.TryGetValue<string>(value: out var text) => JsonValue.Create(value: ((long)text.EnumerateRunes().Count())),
+            DocumentArray arr => DocumentPrimitive.Create(value: ((long)arr.Count)),
+            DocumentObject obj => DocumentPrimitive.Create(value: ((long)obj.Count)),
+            DocumentPrimitive value when value.TryGetValue<string>(value: out var text) => DocumentPrimitive.Create(value: ((long)text.EnumerateRunes().Count())),
             _ => Refuse(
             call: call,
             message: "length(value) reads an array, an object or a string",
@@ -627,7 +558,7 @@ public static partial class DocumentBuiltins {
     }
     // Text judged a character at a time (a typed word, a spelled answer) is authored as the string it is: this hands
     // the rule language the numbers a Text input event carries, so no author writes code points by hand.
-    private static JsonNode? Scalars(CallExpressionNode call, IReadOnlyList<ArgumentNode> args, DocumentScope scope, string? fieldKey) {
+    private static DocumentValue? Scalars(CallExpressionNode call, IReadOnlyList<ArgumentNode> args, DocumentScope scope, string? fieldKey) {
         if (args.Count != 1) {
             return Refuse(
                 call: call,
@@ -641,7 +572,7 @@ public static partial class DocumentBuiltins {
                 expr: args[0].Value,
                 scope: scope,
                 fieldKey: fieldKey
-            ) is not JsonValue value) ||
+            ) is not DocumentPrimitive value) ||
             !value.TryGetValue<string>(value: out var text)
         ) {
             return Refuse(
@@ -651,34 +582,34 @@ public static partial class DocumentBuiltins {
             );
         }
 
-        var scalars = new JsonArray();
+        var scalars = new DocumentArrayBuilder();
 
         foreach (var rune in text.EnumerateRunes()) {
-            scalars.Add(item: JsonValue.Create(value: ((long)rune.Value)));
+            scalars.Add(item: DocumentPrimitive.Create(value: ((long)rune.Value)));
         }
 
-        return scalars;
+        return scalars.ToValue();
     }
-    private static JsonNode? Map(CallExpressionNode call, IReadOnlyList<ArgumentNode> args, DocumentScope scope, string? fieldKey) {
+    private static DocumentValue? Map(CallExpressionNode call, IReadOnlyList<ArgumentNode> args, DocumentScope scope, string? fieldKey) {
         // A let's own `map`, evaluated for the let's value at no position, lists the let's elements for its closing into
         // places of a kind as it goes (DocumentWritten), as the closing would list them: each element is evaluated in the
         // scope it is closed in, and the closing takes the leaves this evaluation found there rather than evaluating them
         // again.
         var listing = (((fieldKey is null) && (scope.WrittenOf(expression: call) is { Listed: false } written) &&
             (DocumentLowering.MemberContext(scope: scope) is null) && !DocumentLowering.HasValueLocation(scope: scope)) ? written : null);
-        JsonArray? source;
+        DocumentArray? source;
         LambdaExpressionNode? lambda;
         bool array;
         DocumentDepth height = default;
 
         if (listing is null) {
-            if (!TryReadOperand(array: out array, args: args, call: call, expected: 2, fieldKey: fieldKey, lambda: out lambda, owned: out _, scope: scope, source: out source)) {
+            if (!TryReadOperand(array: out array, args: args, call: call, expected: 2, fieldKey: fieldKey, lambda: out lambda, scope: scope, source: out source)) {
                 return null;
             }
         } else {
             using var measured = scope.Budget.MeasureHeight();
 
-            if (!TryReadOperand(array: out array, args: args, call: call, expected: 2, fieldKey: fieldKey, lambda: out lambda, owned: out _, scope: scope, source: out source)) {
+            if (!TryReadOperand(array: out array, args: args, call: call, expected: 2, fieldKey: fieldKey, lambda: out lambda, scope: scope, source: out source)) {
                 return null;
             }
             // The list's own evaluation as the let's closing lists it: the collection, and the list read inside it.
@@ -693,23 +624,21 @@ public static partial class DocumentBuiltins {
             );
         }
 
-        var items = new JsonNode?[source!.Count];
+        var items = new DocumentValue?[source!.Count];
         var elements = (((listing is not null) && array && ((lambda.Parameters.Count == 1) || (lambda.Parameters[0] != lambda.Parameters[1])))
             ? new DocumentLowering.WrittenElement[items.Length]
             : null);
 
         for (var index = 0; (index < items.Length); ++index) {
-            JsonNode? mapped;
-            bool owned;
+            DocumentValue? mapped;
 
             if (elements is null) {
-                mapped = ApplyOwnedIndexed(
+                mapped = ApplyIndexed(
                     lambda: lambda,
                     scope: scope,
                     fieldKey: fieldKey,
                     first: source[index],
-                    index: index,
-                    owned: out owned
+                    index: index
                 );
             } else {
                 var applied = AppliedIndexed(first: source[index], index: index, lambda: lambda, scope: scope);
@@ -718,16 +647,16 @@ public static partial class DocumentBuiltins {
                 applied.Written = new DocumentWritten(expression: lambda.Body, key: key, name: listing!.Name, path: DocumentWritten.Child(key: key, path: listing.Path),
                     scope: applied, serial: listing.Serial, taps: true);
                 elements[index] = new DocumentLowering.WrittenElement(Expression: lambda.Body, Key: key, Scope: applied);
-                mapped = DocumentLowering.Evaluate(expr: lambda.Body, fieldKey: fieldKey, owned: out owned, scope: applied);
+                mapped = DocumentLowering.Evaluate(expr: lambda.Body, fieldKey: fieldKey, scope: applied);
             }
 
-            items[index] = scope.Budget.Take(owned: owned, span: call.Span, value: mapped);
+            items[index] = scope.Budget.Take(span: call.Span, value: mapped);
         }
         if (elements is not null) { listing!.SetElements(array: true, elements: elements, height: height); }
 
-        return new JsonArray(items: items);
+        return DocumentArray.Of(items: items);
     }
-    private static JsonNode? Range(CallExpressionNode call, IReadOnlyList<ArgumentNode> args, DocumentScope scope) {
+    private static DocumentValue? Range(CallExpressionNode call, IReadOnlyList<ArgumentNode> args, DocumentScope scope) {
         if (args.Count != 2) {
             return Refuse(
                 call: call,
@@ -786,15 +715,15 @@ public static partial class DocumentBuiltins {
         );
 
         // Collection holds the count to CollectionLimit, so it is an array's length.
-        var items = new JsonNode?[count];
+        var items = new DocumentValue?[count];
 
         for (var index = 0; (index < items.Length); ++index) {
-            items[index] = JsonValue.Create(value: (start + index));
+            items[index] = DocumentPrimitive.Create(value: (start + index));
         }
 
-        return new JsonArray(items: items);
+        return DocumentArray.Of(items: items);
     }
-    private static JsonNode? Reduce(CallExpressionNode call, IReadOnlyList<ArgumentNode> args, DocumentScope scope, string? fieldKey) {
+    private static DocumentValue? Reduce(CallExpressionNode call, IReadOnlyList<ArgumentNode> args, DocumentScope scope, string? fieldKey) {
         if (args.Count != 3) {
             return Refuse(
                 call: call,
@@ -839,7 +768,7 @@ public static partial class DocumentBuiltins {
             fieldKey: fieldKey
         );
 
-        foreach (var item in source.ToList()) {
+        foreach (var item in source) {
             accumulated = Apply(
                 fieldKey: fieldKey,
                 first: accumulated,
@@ -852,7 +781,7 @@ public static partial class DocumentBuiltins {
         return accumulated;
     }
 
-    internal static JsonNode? Refuse(DocumentScope scope, CallExpressionNode call, string message) => DocumentLowering.Refuse(
+    internal static DocumentPrimitive Refuse(DocumentScope scope, CallExpressionNode call, string message) => DocumentLowering.Refuse(
         code: PuckDiagnosticCodes.BuiltinRefused,
         message: message,
         scope: scope,
@@ -862,7 +791,7 @@ public static partial class DocumentBuiltins {
     // `sort(array)` and `sort(array, lambda)` — the lambda projects each item to the key it sorts by. The order is
     // STABLE and total: numbers before strings before everything else, so a mixed array has one answer rather than
     // depending on which comparison happened to run.
-    private static JsonNode? Sort(CallExpressionNode call, IReadOnlyList<ArgumentNode> args, DocumentScope scope, string? fieldKey) {
+    private static DocumentValue? Sort(CallExpressionNode call, IReadOnlyList<ArgumentNode> args, DocumentScope scope, string? fieldKey) {
         if (args.Count is < 1 or > 2) {
             return Refuse(
                 call: call,
@@ -871,7 +800,7 @@ public static partial class DocumentBuiltins {
             );
         }
 
-        if (!TryLend(expr: args[0].Value, fieldKey: fieldKey, list: out var items, scope: scope, acceptsText: true)) {
+        if (!TryReadSequence(expr: args[0].Value, fieldKey: fieldKey, isText: out _, list: out var items, scope: scope, acceptsText: true)) {
             return Refuse(
                 call: call,
                 message: "sort's first argument must be an array or a string",
@@ -905,7 +834,7 @@ public static partial class DocumentBuiltins {
             count: items.Count,
             span: call.Span
         );
-        var keyed = new List<(JsonNode? Key, int Index)>(capacity: items.Count);
+        var keyed = new List<(DocumentValue? Key, int Index)>(capacity: items.Count);
 
         for (var index = 0; (index < items.Count); ++index) {
             keyed.Add(item: (
@@ -921,28 +850,28 @@ public static partial class DocumentBuiltins {
                 Index: index));
         }
 
-        var arr = new JsonArray();
+        var arr = new DocumentArrayBuilder(capacity: items.Count);
 
         foreach (var entry in keyed.OrderBy(
             keySelector: static entry => entry.Key,
             comparer: DocumentValueComparer.Instance
         )) {
-            arr.AppendNode(item: items.Take(budget: scope.Budget, index: entry.Index, span: call.Span));
+            arr.Add(item: scope.Budget.Take(span: call.Span, value: items[entry.Index]));
         }
 
-        return arr;
+        return arr.ToValue();
     }
     // A fold over a list evaluates an element's term only when the chain ListFolds describes reaches it, and folds the
     // values one step at a time (DocumentFoldSteps), so the fold's arithmetic is the document's own `+`, `or`, `and`,
     // `minimum`, `maximum` and choice, it evaluates what the chain written out evaluates and nothing more, and no
     // evaluation nests deeper as the list grows. A fold over truth values folds each term's truth, as the rule language
     // reads it.
-    private static JsonNode? ListFold(CallExpressionNode call, DocumentScope scope, string? fieldKey) {
+    private static DocumentValue? ListFold(CallExpressionNode call, DocumentScope scope, string? fieldKey) {
         var args = call.Arguments;
         var list = DocumentLowering.EvaluateValue(expr: args[0].Value, scope: scope, fieldKey: fieldKey);
 
         if (DocumentLowering.IsRefusedRead(value: list)) { return list; }
-        if (list is not JsonArray source) {
+        if (list is not DocumentArray source) {
             return Refuse(call: call, message: $"{call.Name}'s first argument is a list", scope: scope);
         }
         var first = (call.Name == "first");
@@ -965,7 +894,7 @@ public static partial class DocumentBuiltins {
             term: index => {
                 var read = Apply(fieldKey: fieldKey, first: source[index], lambda: term, scope: scope, second: Position(index: index));
 
-                return new(Node: ((truth && !DocumentLowering.IsRefusedRead(value: read)) ? JsonValue.Create(value: (DocumentLowering.IsTruthy(node: read) ? 1L : 0L)) : read));
+                return new(Node: ((truth && !DocumentLowering.IsRefusedRead(value: read)) ? DocumentPrimitive.Create(value: (DocumentLowering.IsTruthy(node: read) ? 1L : 0L)) : read));
             },
             value: (first ? index => new FoldValue(Node: ((value is null) ? source[index] : Apply(fieldKey: fieldKey, first: source[index], lambda: value, scope: scope, second: Position(index: index)))) : null)
         ) is not { } folded) {
@@ -973,12 +902,12 @@ public static partial class DocumentBuiltins {
         }
         return folded.Node;
 
-        JsonValue? Position(int index) => (needsIndex ? JsonValue.Create(value: ((long)index)) : null);
+        DocumentPrimitive? Position(int index) => (needsIndex ? DocumentPrimitive.Create(value: ((long)index)) : null);
     }
 
-    // One value of a fold: a term's or a lambda's value as it was produced (borrowed), or a step's result. A null node
-    // is a value, the null literal's.
-    private sealed record FoldValue(JsonNode? Node);
+    // One value of a fold: a term's or a lambda's value as it was produced, shared, or a step's result. A null value is
+    // a value, the null literal's.
+    private sealed record FoldValue(DocumentValue? Node);
     // A fold's steps evaluated as ListFolds makes them, each over values already evaluated: what evaluating the chain
     // written out gives, without nesting. Each step applies the document's own operator (DocumentLowering.ApplyBinary
     // and ShortCircuits, DocumentScalars.Apply, IsTruthy), and a refusal is placed at the fold's call.
@@ -997,7 +926,7 @@ public static partial class DocumentBuiltins {
                 if (DocumentLowering.IsRefusedRead(value: right.Node)) { return right; }
                 var truth = DocumentLowering.IsTruthy(node: left.Node);
 
-                return new(Node: JsonValue.Create(value: ((DocumentLowering.ShortCircuits(left: truth, symbol: symbol) ? truth : DocumentLowering.IsTruthy(node: right.Node)) ? 1L : 0L)));
+                return new(Node: DocumentPrimitive.Create(value: ((DocumentLowering.ShortCircuits(left: truth, symbol: symbol) ? truth : DocumentLowering.IsTruthy(node: right.Node)) ? 1L : 0L)));
             }
             return new(Node: DocumentLowering.ApplyBinary(
                 bin: new BinaryExpressionNode(Column: call.Column, Left: call, Length: call.Length, Line: call.Line, Offset: call.Offset, Operator: symbol, Right: call),
@@ -1036,13 +965,11 @@ public static partial class DocumentBuiltins {
         int expected,
         DocumentScope scope,
         string? fieldKey,
-        out JsonArray? source,
-        out bool owned,
+        out DocumentArray? source,
         out LambdaExpressionNode? lambda,
         out bool array
     ) {
         source = null;
-        owned = false;
         lambda = null;
         array = false;
 
@@ -1056,7 +983,7 @@ public static partial class DocumentBuiltins {
             return false;
         }
 
-        var value = DocumentLowering.Evaluate(expr: args[0].Value, fieldKey: fieldKey, owned: out var read, scope: scope);
+        var value = DocumentLowering.Evaluate(expr: args[0].Value, fieldKey: fieldKey, scope: scope);
 
         if (AsSequence(value: value, scope: scope, span: args[0].Value.Span) is not { } arr) {
             Refuse(
@@ -1083,15 +1010,14 @@ public static partial class DocumentBuiltins {
             span: call.Span
         );
         source = arr;
-        array = (value is JsonArray);
-        owned = read || !array;
+        array = (value is DocumentArray);
         lambda = written;
 
         return true;
     }
-    private static bool TryWholeNumber(JsonNode? node, out long value) {
+    private static bool TryWholeNumber(DocumentValue? node, out long value) {
         return DocumentNumbers.TryInteger(
-            node: node,
+            node: DocumentValue.ScalarJson(value: node),
             number: out value
         );
     }
@@ -1100,18 +1026,15 @@ public static partial class DocumentBuiltins {
     /// <param name="call">The call as written.</param>
     /// <param name="scope">The lowering scope.</param>
     /// <param name="fieldKey">The enclosing JSON key, threaded into each element's own lowering.</param>
-    /// <param name="result">The evaluated node.</param>
-    /// <param name="owned">Whether the caller alone holds <paramref name="result"/> (<see cref="DocumentLowering.Evaluate"/>):
-    /// every builtin builds its result afresh except <c>reduce</c> and a list fold, which may answer a value a binding
-    /// holds.</param>
+    /// <param name="result">The evaluated value, which may be one something else holds too (<c>reduce</c>'s seed, the
+    /// element <c>find</c> answers): a value is shared, never copied.</param>
     /// <returns><see langword="true"/> when <paramref name="call"/> names a builtin; refusals are reported into the
     /// scope's diagnostics and yield a null <paramref name="result"/>.</returns>
-    public static bool TryFold(CallExpressionNode call, DocumentScope scope, string? fieldKey, out JsonNode? result, out bool owned) {
+    public static bool TryFold(CallExpressionNode call, DocumentScope scope, string? fieldKey, out DocumentValue? result) {
         ArgumentNullException.ThrowIfNull(call);
         ArgumentNullException.ThrowIfNull(scope);
 
         result = null;
-        owned = false;
 
         var canonicalName = Canonical(name: call.Name);
         var callback = canonicalName switch {
@@ -1156,16 +1079,13 @@ public static partial class DocumentBuiltins {
             return false;
         }
 
-        var isCollection = Collections.TryGetValue(key: call.Name, value: out var collection);
-
-        result = (isCollection
-            ? collection!.Evaluate(arg1: call, arg2: scope, arg3: fieldKey)
+        result = (Collections.TryGetValue(key: call.Name, value: out var collection)
+            ? collection.Evaluate(arg1: call, arg2: scope, arg3: fieldKey)
             : DocumentScalars.Evaluate(
                 call: call,
                 fieldKey: fieldKey,
                 scope: scope
             ));
-        owned = !(isCollection && collection!.Borrows);
 
         return true;
     }
@@ -1175,20 +1095,16 @@ public static partial class DocumentBuiltins {
 /// <param name="signature">The call as an author writes it, its lambda's parameters named.</param>
 /// <param name="description">What the call produces, in one or two sentences.</param>
 /// <param name="evaluate">The evaluation of a call: the call as written, the lowering scope and the enclosing JSON
-/// key, returning the produced node or <see langword="null"/> after reporting a refusal into the scope.</param>
+/// key, returning the produced value or <see langword="null"/> after reporting a refusal into the scope.</param>
 /// <param name="positionalOnly">Whether a call that names any argument is not this builtin: a vocabulary arm of the same
 /// name (<c>all(predicates: [...])</c>) reads its named arguments, so a call written that way is the arm's.</param>
-/// <param name="borrows">Whether a call may answer a value something else holds (<c>reduce</c> answers its seed or
-/// its lambda's value as they stand); every other builtin builds its result afresh.</param>
-public sealed class DocumentCollectionBuiltin(string signature, string description, Func<CallExpressionNode, DocumentScope, string?, JsonNode?> evaluate, bool positionalOnly = false, bool borrows = false) {
+public sealed class DocumentCollectionBuiltin(string signature, string description, Func<CallExpressionNode, DocumentScope, string?, DocumentValue?> evaluate, bool positionalOnly = false) {
     /// <summary>Gets the call as an author writes it.</summary>
     public string Signature { get; } = signature;
     /// <summary>Gets what the call produces.</summary>
     public string Description { get; } = description;
     /// <summary>Gets whether a call naming any argument belongs to a vocabulary arm instead of this builtin.</summary>
     public bool PositionalOnly { get; } = positionalOnly;
-    /// <summary>Gets whether a call may answer a value something else holds, so its result is borrowed.</summary>
-    public bool Borrows { get; } = borrows;
 
-    internal Func<CallExpressionNode, DocumentScope, string?, JsonNode?> Evaluate { get; } = evaluate;
+    internal Func<CallExpressionNode, DocumentScope, string?, DocumentValue?> Evaluate { get; } = evaluate;
 }

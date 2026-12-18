@@ -93,7 +93,7 @@ internal sealed class DocumentByNeed(long boundAt) {
     public long BoundAt { get; } = boundAt;
 
     /// <summary>Gets the binding's values as its reads took them, by field and destination, whichever scope read them
-    /// (<see cref="DocumentScope.TryEvaluateBinding(string, string?, out JsonNode?, DocumentKeptEvaluations.Selection?)"/>).</summary>
+    /// (<see cref="DocumentScope.TryEvaluateBinding(string, string?, out DocumentValue?, DocumentKeptEvaluations.Selection?)"/>).</summary>
     public DocumentBindingMemo Values => (field ??= new());
 
     /// <summary>Stamps one evaluation of the value with the frames that saw it, keeping only the frames that saw every
@@ -228,37 +228,39 @@ public sealed partial class DocumentKeptEvaluations {
 
     // Only the receiver's binding read receives this token. Selector expressions have their own reads.
     internal sealed class Selection {
-        public JsonNode? Result { get; set; }
+        private List<(DocumentValue From, MemberStep Step, DocumentValue? To)>? m_walk;
+
+        public DocumentValue? Result { get; set; }
+
+        // A member or element the read took, by the name or position it took it at: a value shared at two places is
+        // read at the one the read named.
+        public void Walked(DocumentValue from, string? name, int index, DocumentValue? to) =>
+            (m_walk ??= []).Add(item: (from, new MemberStep(Name: name, Index: index), to));
+        // The steps the read took from `root` to its result, or null when it reached the result some other way.
+        public MemberStep[]? From(DocumentValue root) {
+            if ((m_walk is null) || (Result is null) || ReferenceEquals(objA: root, objB: Result)) { return null; }
+            var steps = new List<MemberStep>();
+            var current = root;
+
+            foreach (var (from, step, to) in m_walk) {
+                if (!ReferenceEquals(objA: from, objB: current)) { continue; }
+                steps.Add(item: step);
+                current = to;
+                if (ReferenceEquals(objA: current, objB: Result)) { return [.. steps]; }
+            }
+            return null;
+        }
     }
 
-    private readonly record struct MemberStep(string? Name, int Index);
+    internal readonly record struct MemberStep(string? Name, int Index);
     private sealed record MemberPath(MemberStep[] Steps) {
-        public static MemberPath? From(JsonNode? root, JsonNode? selected) {
-            if ((root is null) || (selected?.Parent is null) || ReferenceEquals(objA: root, objB: selected)) { return null; }
-            var current = selected;
-            var count = 0;
-
-            while (!ReferenceEquals(objA: current, objB: root)) {
-                current = current.Parent;
-                if (current is null) { return null; }
-                count++;
-            }
-            var steps = new MemberStep[count];
-
-            current = selected;
-            for (var index = (count - 1); (index >= 0); index--) {
-                steps[index] = ((current.Parent is JsonObject)
-                    ? new MemberStep(Name: current.GetPropertyName(), Index: 0)
-                    : new MemberStep(Name: null, Index: current.GetElementIndex()));
-                current = current.Parent!;
-            }
-            return new MemberPath(Steps: steps);
-        }
-        public JsonNode? Read(JsonNode? node) {
+        public static MemberPath? From(DocumentValue? root, Selection selection) =>
+            (((root is not null) && (selection.From(root: root) is { } steps)) ? new MemberPath(Steps: steps) : null);
+        public DocumentValue? Read(DocumentValue? node) {
             foreach (var step in Steps) {
                 node = ((step.Name is { } name)
-                    ? ((node is JsonObject obj) ? obj[name] : null)
-                    : (((node is JsonArray array) && (step.Index < array.Count)) ? array[step.Index] : null));
+                    ? ((node is DocumentObject obj) ? obj[name] : null)
+                    : (((node is DocumentArray array) && (step.Index < array.Count)) ? array[step.Index] : null));
                 if (node is null) { return null; }
             }
             return node;
@@ -500,7 +502,7 @@ public sealed partial class DocumentKeptEvaluations {
         if (asked is null) { return false; }
         BindingProofDepth++;
         try {
-            JsonNode? value;
+            DocumentValue? value;
             var found = ((read.Kind is ReadKind.ValueAt or ReadKind.ArgumentAt)
                 ? asked.TryLowerBindingAtHeld(fieldKey: read.Field, name: read.Name, position: read.Position!, value: out value)
                 : asked.TryEvaluateBinding(fieldKey: read.Field, name: read.Name, value: out value));
@@ -951,7 +953,7 @@ public sealed partial class DocumentKeptEvaluations {
     /// <param name="boundAt">The serial the parameters were bound at (<see cref="DocumentByNeed.BoundAt"/>).</param>
     /// <param name="evaluate">The call's evaluation: its body inlined in <paramref name="body"/>.</param>
     /// <returns>The call's value, borrowed.</returns>
-    internal static JsonNode? Call(DocumentCallable callee, JsonNode?[]? arguments, int[] bound, CallExpressionNode call, DocumentScope caller, string? fieldKey, DocumentScope body, long boundAt, Func<JsonNode?> evaluate) {
+    internal static DocumentValue? Call(DocumentCallable callee, DocumentValue?[]? arguments, int[] bound, CallExpressionNode call, DocumentScope caller, string? fieldKey, DocumentScope body, long boundAt, Func<DocumentValue?> evaluate) {
         var scope = callee.Scope;
         using var cleared = DocumentLowering.ClearValueLocation(scope: scope);
 
@@ -966,14 +968,14 @@ public sealed partial class DocumentKeptEvaluations {
         var position = DocumentLowering.MemberContext(scope: scope);
 
         if (arguments is not null) {
-            return kept.Through(arguments: arguments, body: body, boundAt: boundAt, calling: caller, declaration: declaration, evaluate: static evaluation => evaluation(), evaluation: evaluate, fieldKey: fieldKey, keyed: true, kind: 'F', position: position, scope: scope).Value;
+            return ((DocumentValue?)kept.Through(arguments: arguments, body: body, boundAt: boundAt, calling: caller, declaration: declaration, evaluate: static evaluation => evaluation(), evaluation: evaluate, fieldKey: fieldKey, keyed: true, kind: 'F', position: position, scope: scope).Value);
         }
         // Each argument as written keys the call, since a body may read a parameter's source as well as its value (an
         // operand inlines it); its value is a read the proof asks again in the new call's body scope. Where it was
         // written keys it too: a default's names resolve in the call's own invocation (another parameter), an argument's
         // where the call stands, and following a callable through either reads no value the proof asks again.
-        return kept.Through(arguments: [], body: body, boundAt: boundAt, calling: caller, declaration: declaration, evaluate: static evaluation => evaluation(), evaluation: evaluate, fieldKey: fieldKey, keyed: false, kind: 'A', position: position, scope: scope,
-            spelling: new CallSpelling(Call: call, Parameters: callee.Parameters, Bound: bound)).Value;
+        return ((DocumentValue?)kept.Through(arguments: [], body: body, boundAt: boundAt, calling: caller, declaration: declaration, evaluate: static evaluation => evaluation(), evaluation: evaluate, fieldKey: fieldKey, keyed: false, kind: 'A', position: position, scope: scope,
+            spelling: new CallSpelling(Call: call, Parameters: callee.Parameters, Bound: bound)).Value);
     }
     /// <summary>Evaluates a document-level binding's value through the door, at no position or at
     /// <paramref name="position"/>: served from a kept evaluation that still stands, or evaluated and kept. A binding
@@ -985,19 +987,19 @@ public sealed partial class DocumentKeptEvaluations {
     /// <param name="position">The position it lowers at, or <see langword="null"/> for none.</param>
     /// <param name="positioned">Whether the binding's value lowers where it lands.</param>
     /// <returns>The binding's value, borrowed.</returns>
-    internal static JsonNode? Binding(ExpressionNode expression, DocumentScope lexical, string? fieldKey, object? position, bool positioned) {
+    internal static DocumentValue? Binding(ExpressionNode expression, DocumentScope lexical, string? fieldKey, object? position, bool positioned) {
         var evaluation = (Expression: expression, Scope: lexical, Field: fieldKey, Position: position, Positioned: positioned);
         // A bound expression (a by-need argument, a vocabulary's argument) is evaluated where it was written, in a context
         // its text does not spell, so it is evaluated as it stands.
         if ((expression is DocumentBoundExpression) || (lexical.Budget.Kept is not { } kept) || !lexical.ReadsDocumentConstants || !lexical.Locals.IsEmpty || DocumentLowering.HasValueLocation(scope: lexical)) {
             return Evaluate(evaluation: evaluation);
         }
-        return kept.Through(arguments: [], body: null, boundAt: long.MinValue, calling: lexical, declaration: expression, evaluate: Evaluate, evaluation: evaluation, fieldKey: fieldKey, keyed: false, kind: ((position is null) ? 'L' : 'P'), position: position, scope: lexical).Value;
+        return ((DocumentValue?)kept.Through(arguments: [], body: null, boundAt: long.MinValue, calling: lexical, declaration: expression, evaluate: Evaluate, evaluation: evaluation, fieldKey: fieldKey, keyed: false, kind: ((position is null) ? 'L' : 'P'), position: position, scope: lexical).Value);
 
-        static JsonNode? Evaluate((ExpressionNode Expression, DocumentScope Scope, string? Field, object? Position, bool Positioned) evaluation) =>
+        static DocumentValue? Evaluate((ExpressionNode Expression, DocumentScope Scope, string? Field, object? Position, bool Positioned) evaluation) =>
             (evaluation.Positioned
                 ? DocumentLowering.At(context: evaluation.Position, state: evaluation, scope: evaluation.Scope,
-                    lower: static evaluation => DocumentLowering.LowerValue(expr: evaluation.Expression, fieldKey: evaluation.Field, scope: evaluation.Scope))
+                    lower: static evaluation => DocumentLowering.PlaceValue(expr: evaluation.Expression, fieldKey: evaluation.Field, scope: evaluation.Scope))
                 : DocumentLowering.EvaluateAtNoPosition(expr: evaluation.Expression, fieldKey: evaluation.Field, scope: evaluation.Scope));
     }
     // A child owns its reads, including its argument binding. The parent can ask for it again only at a
@@ -1068,7 +1070,7 @@ public sealed partial class DocumentKeptEvaluations {
     /// <summary>Returns a declaration's reusable identity, including its source, or null when it carries a live binding.</summary>
     public static UInt128? SyntaxDigest(SyntaxNode declaration) => Digests.Of(node: declaration);
 
-    private (JsonNode? Value, Kept? Record, UInt128 Digest, DocumentDepth Height) Through<T>(char kind, SyntaxNode declaration, DocumentScope scope, DocumentScope? body, long boundAt, bool keyed, DocumentScope calling, string? fieldKey, object? position, JsonNode?[] arguments, Func<T, JsonNode?> evaluate, T evaluation, JsonObject? overlay = null, SourceMap.IsolatedEntries? entries = null, string?[]? inputs = null, DocumentScope? definition = null, CallSpelling? spelling = null, bool materialize = true, ReplayExpansion? replay = null) {
+    private (object? Value, Kept? Record, UInt128 Digest, DocumentDepth Height) Through<T>(char kind, SyntaxNode declaration, DocumentScope scope, DocumentScope? body, long boundAt, bool keyed, DocumentScope calling, string? fieldKey, object? position, DocumentValue?[] arguments, Func<T, object?> evaluate, T evaluation, JsonObject? overlay = null, SourceMap.IsolatedEntries? entries = null, string?[]? inputs = null, DocumentScope? definition = null, CallSpelling? spelling = null, bool materialize = true, ReplayExpansion? replay = null) {
         var budget = scope.Budget;
 
         definition ??= scope;
@@ -1123,7 +1125,7 @@ public sealed partial class DocumentKeptEvaluations {
         }
         return (value, record, key.Digest, (record?.Height ?? default));
 
-        (JsonNode?, Kept?, UInt128, DocumentDepth) EvaluateUnkept() => ((materialize ? evaluate(evaluation) : null), null, default, default);
+        (object?, Kept?, UInt128, DocumentDepth) EvaluateUnkept() => ((materialize ? evaluate(evaluation) : null), null, default, default);
     }
     private bool BackOff(UInt128 declared) {
         if (!m_unkept.TryGetValue(key: declared, value: out var unkept) || (unkept < UnkeptLimit)) { return false; }
@@ -1143,7 +1145,7 @@ public sealed partial class DocumentKeptEvaluations {
         hash.Reset();
         return hash;
     }
-    private static Key? KeyOf(char kind, UInt128 declared, DocumentScope scope, DocumentEvaluationBudget budget, string? fieldKey, object? position, JsonNode?[] arguments, string?[]? inputs, CallSpelling? spelling) {
+    private static Key? KeyOf(char kind, UInt128 declared, DocumentScope scope, DocumentEvaluationBudget budget, string? fieldKey, object? position, DocumentValue?[] arguments, string?[]? inputs, CallSpelling? spelling) {
         var hash = Fresh(held: ref KeyHasher);
 
         AppendKind(hash: hash, kind: kind);
@@ -1298,7 +1300,7 @@ public sealed partial class DocumentKeptEvaluations {
     }
     // A served record charges what its evaluation charged, tells every evaluation it stands inside what it expanded (a
     // served call, the function itself too), and answers a copy of its value carrying the records the value carried.
-    private static JsonNode? Serve(Kept kept, DocumentScope scope, SyntaxNode? declaration, DocumentDepth height, bool materialize) {
+    private static object? Serve(Kept kept, DocumentScope scope, SyntaxNode? declaration, DocumentDepth height, bool materialize) {
         var budget = scope.Budget;
         var threshold = long.MaxValue;
 
@@ -1315,7 +1317,7 @@ public sealed partial class DocumentKeptEvaluations {
         }
         return value;
     }
-    private (JsonNode? Value, Kept? Record) Record<T>(Key key, UInt128 unkeptKey, DocumentScope scope, DocumentScope definition, DocumentEvaluationBudget budget, Kept[]? variants, long argumentsAt, bool keyed, Func<T, JsonNode?> evaluate, T evaluation, JsonObject? overlay, IReadOnlyDictionary<string, SourceOrigin>? entries) {
+    private (object? Value, Kept? Record) Record<T>(Key key, UInt128 unkeptKey, DocumentScope scope, DocumentScope definition, DocumentEvaluationBudget budget, Kept[]? variants, long argumentsAt, bool keyed, Func<T, object?> evaluate, T evaluation, JsonObject? overlay, IReadOnlyDictionary<string, SourceOrigin>? entries) {
         // Every frame made from here on (its lambdas' and loops' locals) is the evaluation's own, and a call's from where
         // its parameters were bound. The clock advances, so a binding made after this record began is never mistaken
         // for one made before it.
@@ -1325,7 +1327,7 @@ public sealed partial class DocumentKeptEvaluations {
         using var depths = budget.MeasureHeight();
 
         frame.Depth = budget.Depth;
-        JsonNode? value = null;
+        object? value = null;
         var finished = false;
 
         Top = frame;
@@ -1377,7 +1379,7 @@ public sealed partial class DocumentKeptEvaluations {
     }
     // The record of a finished evaluation: its reads as digests, what it expanded, and a copy of its value with the
     // records the value's nodes carry. Null when a read cannot be spelled as a digest.
-    private static Kept? Keep(DocumentScope scope, DocumentEvaluationBudget budget, Recorder frame, JsonNode? value, int work, DocumentDepth height) {
+    private static Kept? Keep(DocumentScope scope, DocumentEvaluationBudget budget, Recorder frame, object? value, int work, DocumentDepth height) {
         var reads = new Read[frame.Reads.Count];
         var argumentTrial = 0L;
 
@@ -1408,9 +1410,9 @@ public sealed partial class DocumentKeptEvaluations {
                     digest = ((UInt128)found.Node!);
                     break;
                 default:
-                    var node = ((JsonNode?)found.Node);
+                    var node = ((DocumentValue?)found.Node);
                     if (position is Selection selection) {
-                        position = MemberPath.From(root: node, selected: selection.Result);
+                        position = MemberPath.From(root: node, selection: selection);
                         if (position is not null) { node = selection.Result; }
                     }
                     digest = ValueDigest(budget: budget, node: node);
@@ -1479,7 +1481,7 @@ public sealed partial class DocumentKeptEvaluations {
     }
     // A value's digest within one compilation, held by its node: what a binding found, proved against what it found
     // when it was recorded.
-    private static UInt128 ValueDigest(DocumentEvaluationBudget budget, JsonNode? node) {
+    private static UInt128 ValueDigest(DocumentEvaluationBudget budget, DocumentValue? node) {
         if (node is null) { return default; }
         var held = budget.KeptDigests;
 
@@ -1493,7 +1495,7 @@ public sealed partial class DocumentKeptEvaluations {
     }
     // A value exactly: its structure, each object's members in order, each scalar's kind and value as it is held, and
     // the record its nodes carry (the directory a string was written beside).
-    private static void AppendValue(XxHash128 hash, JsonNode? node, DocumentEvaluationBudget budget) {
+    private static void AppendValue(XxHash128 hash, DocumentValue? node, DocumentEvaluationBudget budget) {
         Span<byte> tag = stackalloc byte[1];
 
         switch (node) {
@@ -1501,13 +1503,13 @@ public sealed partial class DocumentKeptEvaluations {
                 tag[0] = 0;
                 hash.Append(source: tag);
                 return;
-            case JsonArray array:
+            case DocumentArray array:
                 tag[0] = 1;
                 hash.Append(source: tag);
                 AppendCount(count: array.Count, hash: hash);
                 foreach (var element in array) { AppendValue(budget: budget, hash: hash, node: element); }
                 break;
-            case JsonObject obj:
+            case DocumentObject obj:
                 tag[0] = 2;
                 hash.Append(source: tag);
                 AppendCount(count: obj.Count, hash: hash);
@@ -1516,7 +1518,7 @@ public sealed partial class DocumentKeptEvaluations {
                     AppendValue(budget: budget, hash: hash, node: member);
                 }
                 break;
-            case JsonValue scalar:
+            case DocumentPrimitive scalar:
                 // A refusal's placeholder (DocumentLowering.IsRefusedRead) is no value: a read that found one finds
                 // something else than the value it stands in for, which its consumers propagate rather than read.
                 tag[0] = ((byte)(DocumentLowering.IsRefusedRead(value: scalar) ? 4 : 3));
@@ -1528,7 +1530,7 @@ public sealed partial class DocumentKeptEvaluations {
                 break;
         }
     }
-    private static void AppendScalar(XxHash128 hash, JsonValue scalar) {
+    private static void AppendScalar(XxHash128 hash, DocumentPrimitive scalar) {
         if (scalar.TryGetValue<JsonElement>(value: out var element)) {
             AppendText(hash: hash, text: "E");
             AppendText(hash: hash, text: element.GetRawText());

@@ -1,7 +1,6 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
-using System.Text.Json.Nodes;
 using Puck.State;
 using Puck.Transpiler.Ast;
 using Puck.Transpiler.Diagnostics;
@@ -18,17 +17,17 @@ namespace Puck.Transpiler.Formatting;
 /// <see cref="SyntaxTrivia"/>.</remarks>
 public static partial class PuckPrinter {
     /// <summary>Prints a lowered value as a standalone Puck literal.</summary>
-    public static string PrintValue(JsonNode? value) => PrintExpression(expression: ValueSyntax(value: value));
+    public static string PrintValue(DocumentValue? value) => PrintExpression(expression: ValueSyntax(value: value));
     /// <summary>Represents a lowered value as a Puck literal tree.</summary>
-    /// <param name="value">The JSON value.</param>
+    /// <param name="value">The value.</param>
     /// <returns>The corresponding literal expression.</returns>
-    public static ExpressionNode ValueSyntax(JsonNode? value) => value switch {
+    public static ExpressionNode ValueSyntax(DocumentValue? value) => value switch {
         null => new LiteralExpressionNode(Value: null),
-        JsonArray array => new ArrayExpressionNode(Elements: [.. array.Select(selector: ValueSyntax)]),
-        JsonObject record => new ObjectExpressionNode(Properties: [.. record.Select(selector: pair =>
+        DocumentArray array => new ArrayExpressionNode(Elements: [.. array.Select(selector: ValueSyntax)]),
+        DocumentObject record => new ObjectExpressionNode(Properties: [.. record.Select(selector: pair =>
             new PropertyNode(Name: pair.Key, Value: ValueSyntax(value: pair.Value)))]),
-        JsonValue scalar when (scalar.GetValueKind() == JsonValueKind.String) => new LiteralExpressionNode(Value: scalar.GetValue<string>()),
-        JsonValue scalar when (scalar.GetValueKind() is JsonValueKind.True or JsonValueKind.False) => new LiteralExpressionNode(Value: scalar.GetValue<bool>()),
+        DocumentPrimitive scalar when (scalar.GetValueKind() == JsonValueKind.String) => new LiteralExpressionNode(Value: scalar.GetValue<string>()),
+        DocumentPrimitive scalar when (scalar.GetValueKind() is JsonValueKind.True or JsonValueKind.False) => new LiteralExpressionNode(Value: scalar.GetValue<bool>()),
         _ => PuckParser.ParseExpression(source: value.ToJsonString()),
     };
 

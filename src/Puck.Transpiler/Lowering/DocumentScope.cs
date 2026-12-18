@@ -18,7 +18,7 @@ public interface IDocumentVocabulary {
     /// <returns>Whether this vocabulary owns the field's value semantics.</returns>
     /// <remarks>The vocabulary records inputs and effects through the scope, even when it answers
     /// <see langword="false"/>.</remarks>
-    bool TryLowerValue(ExpressionNode expression, DocumentScope scope, string? fieldKey, out JsonNode? value) {
+    bool TryLowerValue(ExpressionNode expression, DocumentScope scope, string? fieldKey, out DocumentValue? value) {
         value = null;
         return false;
     }
@@ -52,7 +52,7 @@ public interface IDocumentVocabulary {
     /// <param name="value">The member's lowered value.</param>
     /// <param name="scope">The active lowering scope.</param>
     /// <returns>The refined container position.</returns>
-    object? RefineContext(object? context, string memberName, JsonNode? value, DocumentScope scope) => context;
+    object? RefineContext(object? context, string memberName, DocumentValue? value, DocumentScope scope) => context;
     /// <summary>Returns the JSON key a call's positional argument fills.</summary>
     /// <param name="callName">The call's name as written.</param>
     /// <param name="positionalIndex">The argument's 0-based position.</param>
@@ -117,13 +117,13 @@ public interface IDocumentVocabulary {
     /// expression later carries it, records the node here; the node is the one every borrowed read returns.</summary>
     /// <param name="value">The produced string node.</param>
     /// <param name="scope">The scope that evaluated the literal.</param>
-    void NoteWrittenString(JsonValue value, DocumentScope scope) { }
+    void NoteWrittenString(DocumentPrimitive value, DocumentScope scope) { }
     /// <summary>Materializes a computed member value in its document representation after evaluation.</summary>
     /// <param name="value">The owned, lowered value, including results of interpolation or bindings.</param>
     /// <param name="form">The member's classified form.</param>
     /// <param name="scope">The active scope, positioned at the member's value type.</param>
     /// <returns>The document value. The default leaves it unchanged.</returns>
-    JsonNode? NormalizeMemberValue(JsonNode? value, DocumentValueForm form, DocumentScope scope) => value;
+    DocumentValue? NormalizeMemberValue(DocumentValue? value, DocumentValueForm form, DocumentScope scope) => value;
     /// <summary>Resolves what an <c>import</c> names beside the importing source. A name is either a module library,
     /// a <c>.puck</c> source that emits no document, whose <c>let</c> and template declarations the import brings
     /// into the importer's compile; or a document, which the importer's own document composes in at load. Which one
@@ -207,7 +207,7 @@ public sealed partial class DocumentScope {
         currentPointer: currentPointer,
         diagnostics: (diagnostics ?? new DiagnosticBag()),
         evaluating: new(comparer: StringComparer.Ordinal),
-        locals: DocumentBindings<JsonNode?>.Empty,
+        locals: DocumentBindings<DocumentValue?>.Empty,
         schema: schema,
         sourceMap: sourceMap,
         sourcePath: null,
@@ -232,7 +232,7 @@ public sealed partial class DocumentScope {
         string? schema,
         string currentPointer,
         DocumentAnnotations annotations,
-        DocumentBindings<JsonNode?> locals,
+        DocumentBindings<DocumentValue?> locals,
         DocumentEvaluationBudget budget,
         DocumentBindingMemo values,
         DocumentBindings<(DocumentScope Scope, IReadOnlyList<string>? RequiredExports, DocumentByNeed? TemplateBinding)> arguments,
@@ -278,7 +278,7 @@ public sealed partial class DocumentScope {
     /// <summary>Gets the lambda parameters bound in this scope, as already-lowered values.</summary>
     /// <remarks>Separate from <see cref="Constants"/> because a bound value is a JSON node, not an expression that
     /// could be lowered again; a local shadows a constant of the same name.</remarks>
-    public DocumentBindings<JsonNode?> Locals { get; }
+    public DocumentBindings<DocumentValue?> Locals { get; }
     /// <summary>Gets the lowering's annotations this scope shares: its state outside the document's bindings, read and
     /// written only through a <see cref="DocumentAnnotation{T}"/> or a <see cref="DocumentCatalog"/>.</summary>
     public DocumentAnnotations Annotations { get; }
@@ -433,20 +433,20 @@ public sealed partial class DocumentScope {
     /// placed in a container.</param>
     /// <param name="fieldKey">The destination field used to validate unit suffixes.</param>
     /// <returns>True when a local, template argument or constant bears the name.</returns>
-    public bool TryReadBinding(string name, out JsonNode? value, string? fieldKey = null) => TryEvaluateBinding(
+    public bool TryReadBinding(string name, out DocumentValue? value, string? fieldKey = null) => TryEvaluateBinding(
         fieldKey: fieldKey,
         name: name,
         value: out value
     );
     // Evaluator-only borrowed values: never mutate or attach these nodes to an output container.
-    internal bool TryEvaluateBinding(string name, string? fieldKey, out JsonNode? value, DocumentKeptEvaluations.Selection? selection = null) =>
+    internal bool TryEvaluateBinding(string name, string? fieldKey, out DocumentValue? value, DocumentKeptEvaluations.Selection? selection = null) =>
         TryEvaluateBinding(fieldKey: fieldKey, name: name, noValue: out _, value: out value, selection: selection);
     // A let of arithmetic with no real value (DocumentEvaluationException.NoValue) holds none: it answers false, as a
     // name with no value, and `noValue` says why, so the one place that reads a value as a number (an identifier's
     // evaluation) refuses it where it is read. A place of a kind reads the let's expression instead
     // (DocumentLowering.ClosedArithmetic) and folds it in that kind; nothing else is refused, so an unused one is not
     // an error.
-    internal bool TryEvaluateBinding(string name, string? fieldKey, out JsonNode? value, out DocumentEvaluationException? noValue, DocumentKeptEvaluations.Selection? selection = null) {
+    internal bool TryEvaluateBinding(string name, string? fieldKey, out DocumentValue? value, out DocumentEvaluationException? noValue, DocumentKeptEvaluations.Selection? selection = null) {
         noValue = null;
         if (Locals.TryGetValue(
             key: name,
@@ -461,7 +461,7 @@ public sealed partial class DocumentScope {
         )) {
             // The language's named constants sit outside every scope, so a binding of the same name hides one.
             if (DocumentBuiltins.NamedConstants.TryGetValue(key: name, value: out var named)) {
-                value = JsonValue.Create(value: named);
+                value = DocumentPrimitive.Create(value: named);
                 return true;
             }
             return false;
@@ -490,7 +490,7 @@ public sealed partial class DocumentScope {
             try {
                 value = EvaluateBinding(expression: expression, fieldKey: fieldKey, lexical: lexical, name: name, templateBinding: argument.TemplateBinding, height: out height);
             } catch (DocumentEvaluationException fault) when (fault.NoValue && arithmetic) {
-                value = JsonValue.Create(value: 0L);
+                value = DocumentPrimitive.Create(value: 0L);
                 NoValues.AddOrUpdate(key: value, value: fault);
             } finally {
                 HoldsNoValue = outer;
@@ -523,13 +523,13 @@ public sealed partial class DocumentScope {
     internal static bool HoldsNoValue { get; private set; }
     // The memo entries of lets of arithmetic with no real value, each to why it has none.
     [SideTable(reason: "marks the memo entries of lets whose arithmetic has no real value")]
-    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<JsonNode, DocumentEvaluationException> NoValues = new();
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<DocumentValue, DocumentEvaluationException> NoValues = new();
     // A closure is built at the start of the method that declares what it captures, so each binding's guarded
     // evaluation is its own method: the closure is built for a binding evaluated, never for a read of a local or the
     // memo. A binding's value is data until something uses it, and it is kept across uses, so it is evaluated at no
     // position: what it holds is classified where it lands, never where it was first read, and it maps nothing under the
     // value of the reader that happened to read it first.
-    private JsonNode? EvaluateBinding(string name, ExpressionNode expression, string? fieldKey, DocumentScope lexical, DocumentByNeed? templateBinding, out DocumentDepth height) =>
+    private DocumentValue? EvaluateBinding(string name, ExpressionNode expression, string? fieldKey, DocumentScope lexical, DocumentByNeed? templateBinding, out DocumentDepth height) =>
         Guarded(evaluate: static (evaluation, _) => {
             using var cleared = DocumentLowering.ClearValueLocation(scope: evaluation.Scope);
 
@@ -541,7 +541,7 @@ public sealed partial class DocumentScope {
                 positioned: false
             );
         }, evaluation: (Expression: expression, Field: fieldKey, Scope: lexical), expression: expression, lexical: lexical, name: name, templateBinding: templateBinding, height: out height);
-    private JsonNode? LowerBindingAt(string name, ExpressionNode expression, string? fieldKey, object position, DocumentScope lexical, DocumentByNeed? templateBinding, out DocumentDepth height) =>
+    private DocumentValue? LowerBindingAt(string name, ExpressionNode expression, string? fieldKey, object position, DocumentScope lexical, DocumentByNeed? templateBinding, out DocumentDepth height) =>
         Guarded(evaluate: static (evaluation, _) => DocumentKeptEvaluations.Binding(
             expression: evaluation.Expression,
             fieldKey: evaluation.Field,
@@ -555,17 +555,17 @@ public sealed partial class DocumentScope {
     /// <param name="name">The let's name.</param>
     /// <param name="fieldKey">The destination field used to validate units.</param>
     /// <param name="position">The position, in the vocabulary's own terms.</param>
-    /// <param name="value">The lowered value, owned by the caller.</param>
+    /// <param name="value">The value, shared with the memo that holds it.</param>
     /// <returns><see langword="true"/> when the name is a let and no local shadows it.</returns>
     /// <exception cref="DocumentEvaluationException">The let refers to itself.</exception>
-    public bool TryLowerBindingAt(string name, string? fieldKey, object position, out JsonNode? value) {
+    public bool TryLowerBindingAt(string name, string? fieldKey, object position, out DocumentValue? value) {
         var found = TryLowerBindingAtHeld(fieldKey: fieldKey, name: name, position: position, value: out var lowered);
 
-        value = lowered?.DeepClone();
+        value = lowered;
         return found;
     }
     // TryLowerBindingAt's lowered value as the memo holds it, never placed: what a kept evaluation's proof reads.
-    internal bool TryLowerBindingAtHeld(string name, string? fieldKey, object position, out JsonNode? value) {
+    internal bool TryLowerBindingAtHeld(string name, string? fieldKey, object position, out DocumentValue? value) {
         value = null;
         if (Locals.ContainsKey(key: name) || !Constants.TryGetValue(key: name, serial: out var serial, value: out var expression)) {
             return false;
@@ -688,7 +688,7 @@ public sealed partial class DocumentScope {
             currentPointer: CurrentPointer,
             diagnostics: Diagnostics,
             evaluating: m_evaluating,
-            locals: DocumentBindings<JsonNode?>.Empty,
+            locals: DocumentBindings<DocumentValue?>.Empty,
             schema: Schema,
             sourceMap: SourceMap,
             sourcePath: SourcePath,
@@ -714,7 +714,7 @@ public sealed partial class DocumentScope {
                 currentPointer: CurrentPointer,
                 diagnostics: Diagnostics,
                 evaluating: m_evaluating,
-                locals: DocumentBindings<JsonNode?>.Empty,
+                locals: DocumentBindings<DocumentValue?>.Empty,
                 schema: Schema,
                 sourceMap: SourceMap,
                 sourcePath: definitionPath,
@@ -840,42 +840,35 @@ public sealed partial class DocumentScope {
         static bool IsBoolean(ExpressionNode? value) => (value is LiteralExpressionNode { Value: bool });
     }
 
-    /// <summary>Resolves a lexical binding into an independently owned JSON value.</summary>
+    /// <summary>Resolves a lexical binding to the value it places, charged as <see cref="DocumentEvaluationBudget.Take"/>
+    /// charges it.</summary>
     /// <param name="name">The binding's name.</param>
     /// <param name="value">The resolved value, which may be null.</param>
     /// <param name="fieldKey">The destination field used to validate unit suffixes.</param>
     /// <returns>True when a local, template argument or constant bears the name.</returns>
-    public bool TryLowerBinding(string name, out JsonNode? value, string? fieldKey = null) {
+    public bool TryLowerBinding(string name, out DocumentValue? value, string? fieldKey = null) {
         var found = TryEvaluateBinding(
             fieldKey: fieldKey,
             name: name,
             value: out value
         );
 
-        value = Budget.Copy(
-            value,
-            (Constants.TryGetValue(
-                key: name,
-                value: out var expression
-            )
-            ? expression.Span
-            : new SourceSpan(
-                    Column: 1,
-                    Length: 1,
-                    Line: 1,
-                    Offset: 0
-                ))
+        value = Budget.Take(
+            value: value,
+            span: (Constants.TryGetValue(key: name, value: out var expression)
+                ? expression.Span
+                : new SourceSpan(Column: 1, Length: 1, Line: 1, Offset: 0))
         );
         return found;
     }
     /// <summary>Lowers a binding at its use site's document position without caching contextual output as data.</summary>
     /// <param name="name">The lexical binding's name.</param>
     /// <param name="fieldKey">The destination field used to validate units.</param>
-    /// <param name="value">The independently owned document value.</param>
+    /// <param name="value">The value.</param>
     /// <returns>Whether a constant or template argument bears the name.</returns>
     /// <remarks>Constants and arguments keep their defining lexical environment. Only lowering annotations come
     /// from the use site, including its model position and active runtime bindings.</remarks>
-    public bool TryLowerContextualBinding(string name, string? fieldKey, out JsonNode? value) {
+    public bool TryLowerContextualBinding(string name, string? fieldKey, out DocumentValue? value) {
         value = null;
         if (Locals.ContainsKey(key: name) || !Constants.TryGetValue(key: name, value: out var expression)) {
             return false;
@@ -883,8 +876,8 @@ public sealed partial class DocumentScope {
         value = LowerContextualBinding(expression: expression, fieldKey: fieldKey, lexical: LexicalScopeOf(name: name), name: name);
         return true;
     }
-    private JsonNode? LowerContextualBinding(string name, ExpressionNode expression, string? fieldKey, DocumentScope lexical) =>
-        Guarded(evaluate: (_, bindingSourcePath) => DocumentLowering.LowerValue(expr: expression, fieldKey: fieldKey, scope: new DocumentScope(
+    private DocumentValue? LowerContextualBinding(string name, ExpressionNode expression, string? fieldKey, DocumentScope lexical) =>
+        Guarded(evaluate: (_, bindingSourcePath) => DocumentLowering.PlaceValue(expr: expression, fieldKey: fieldKey, scope: new DocumentScope(
             annotations: Annotations,
             arguments: lexical.m_arguments,
             basePath: lexical.BasePath,
@@ -924,7 +917,7 @@ public sealed partial class DocumentScope {
         currentPointer: CurrentPointer,
         diagnostics: (diagnostics ?? Diagnostics),
         evaluating: new(comparer: StringComparer.Ordinal),
-        locals: DocumentBindings<JsonNode?>.Empty,
+        locals: DocumentBindings<DocumentValue?>.Empty,
         schema: Schema,
         sourceMap: SourceMap,
         sourcePath: (sourcePath ?? SourcePath),
@@ -945,7 +938,7 @@ public sealed partial class DocumentScope {
         currentPointer: CurrentPointer,
         diagnostics: Diagnostics,
         evaluating: new(comparer: StringComparer.Ordinal),
-        locals: DocumentBindings<JsonNode?>.Empty,
+        locals: DocumentBindings<DocumentValue?>.Empty,
         schema: Schema,
         sourceMap: SourceMap,
         sourcePath: SourcePath,
@@ -958,13 +951,13 @@ public sealed partial class DocumentScope {
     /// body sees, or another scope's locals carried over.</summary>
     /// <param name="lambdaLocals">The locals the nested scope sees.</param>
     /// <returns>The nested scope.</returns>
-    public DocumentScope WithLocals(DocumentBindings<JsonNode?> lambdaLocals) => Derive(activeTemplateParameters: ActiveTemplateParameters, locals: lambdaLocals, ruleBinders: RuleBinders);
+    public DocumentScope WithLocals(DocumentBindings<DocumentValue?> lambdaLocals) => Derive(activeTemplateParameters: ActiveTemplateParameters, locals: lambdaLocals, ruleBinders: RuleBinders);
     /// <summary>Creates a scope identical to this one that also binds one local over its own, for one application of a
     /// lambda, an iteration of a loop or a value <c>let</c>.</summary>
     /// <param name="name">The local's name, hiding a local or constant of the same name.</param>
     /// <param name="value">The local's already-lowered value.</param>
     /// <returns>The nested scope.</returns>
-    public DocumentScope WithLocal(string name, JsonNode? value) => WithLocals(lambdaLocals: Locals.With(name: name, value: value));
+    public DocumentScope WithLocal(string name, DocumentValue? value) => WithLocals(lambdaLocals: Locals.With(name: name, value: value));
     /// <summary>Creates a scope identical to this one that also binds two locals over its own; the second wins when the
     /// names are the same.</summary>
     /// <param name="first">The first local's name.</param>
@@ -972,7 +965,7 @@ public sealed partial class DocumentScope {
     /// <param name="second">The second local's name.</param>
     /// <param name="secondValue">The second local's already-lowered value.</param>
     /// <returns>The nested scope.</returns>
-    public DocumentScope WithLocals(string first, JsonNode? firstValue, string second, JsonNode? secondValue) => WithLocals(lambdaLocals: Locals.With(first: first, firstValue: firstValue, second: second, secondValue: secondValue));
+    public DocumentScope WithLocals(string first, DocumentValue? firstValue, string second, DocumentValue? secondValue) => WithLocals(lambdaLocals: Locals.With(first: first, firstValue: firstValue, second: second, secondValue: secondValue));
     /// <summary>Creates a scope identical to this one that reports diagnostics into <paramref name="diagnostics"/>.</summary>
     /// <param name="diagnostics">The bag refusals are reported into.</param>
     /// <returns>The derived scope.</returns>
@@ -982,7 +975,7 @@ public sealed partial class DocumentScope {
         locals: Locals,
         ruleBinders: RuleBinders
     );
-    private DocumentScope Derive(DocumentBindings<JsonNode?> locals, IReadOnlySet<string> ruleBinders, IReadOnlySet<string> activeTemplateParameters, DiagnosticRelated? originRelated = null, bool overrideOriginRelated = false, DiagnosticBag? diagnostics = null, ExpansionLevel? level = null, bool overrideLevel = false) => new(
+    private DocumentScope Derive(DocumentBindings<DocumentValue?> locals, IReadOnlySet<string> ruleBinders, IReadOnlySet<string> activeTemplateParameters, DiagnosticRelated? originRelated = null, bool overrideOriginRelated = false, DiagnosticBag? diagnostics = null, ExpansionLevel? level = null, bool overrideLevel = false) => new(
         annotations: Annotations,
         arguments: m_arguments,
         basePath: BasePath,

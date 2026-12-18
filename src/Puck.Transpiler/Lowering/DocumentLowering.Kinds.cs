@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Text.Json.Nodes;
 using Puck.Assets.Documents;
 using Puck.State;
 using Puck.State.Rules;
@@ -226,7 +225,7 @@ public static partial class DocumentLowering {
 
         if (arguments.Any(predicate: static argument => (argument.Name is not null)) || (term.Parameters.Count > 2) || (value?.Parameters.Count > 2) ||
             (first && (((arguments.Count == 4) && (value is null)) || (arguments[^1].Value is LambdaExpressionNode))) ||
-            (EvaluateValue(expr: arguments[0].Value, scope: scope) is not JsonArray items)) {
+            (EvaluateValue(expr: arguments[0].Value, scope: scope) is not DocumentArray items)) {
             return Leaf(value: EvaluateValue(expr: fold, scope: scope));
         }
         var closes = true;
@@ -294,7 +293,7 @@ public static partial class DocumentLowering {
                 }
             case CallExpressionNode { Name: "map", Arguments: [{ Name: null } list, { Name: null, Value: LambdaExpressionNode { Parameters.Count: 1 or 2 } lambda }] } when
                 (!scope.Constants.ContainsKey(key: "map") && ((lambda.Parameters.Count == 1) || (lambda.Parameters[0] != lambda.Parameters[1])) &&
-                (EvaluateValue(expr: list.Value, scope: scope) is JsonArray items)): {
+                (EvaluateValue(expr: list.Value, scope: scope) is DocumentArray items)): {
                     var elements = new WrittenElement[items.Count];
 
                     for (var index = 0; (index < items.Count); index++) {
@@ -387,7 +386,7 @@ public static partial class DocumentLowering {
                     : null);
             case MemberAccessExpressionNode access:
                 return ((WrittenElements(expr: access.Target, open: open, scope: scope) is { } record)
-                    ? Select(collection: record, key: JsonValue.Create(value: access.Member))
+                    ? Select(collection: record, key: DocumentPrimitive.Create(value: access.Member))
                     : null);
             // A dotted name whose head is a let holding a collection walks its members (`look.speed`).
             case IdentifierExpressionNode ident when ((QualifiedName.ParseMember(text: ident.Name) is { } path) &&
@@ -396,7 +395,7 @@ public static partial class DocumentLowering {
                     var members = WrittenElements(expr: new IdentifierExpressionNode(path.Head), open: open, scope: scope);
 
                     foreach (var segment in path.Segments.Skip(count: 1)) {
-                        if ((members is not { } current) || (Select(collection: current, key: JsonValue.Create(value: segment)) is not { } selected)) {
+                        if ((members is not { } current) || (Select(collection: current, key: DocumentPrimitive.Create(value: segment)) is not { } selected)) {
                             return null;
                         }
                         element = selected;
@@ -409,10 +408,10 @@ public static partial class DocumentLowering {
         }
     }
     // An array is read by a whole index or a component name (`.x` is `[0]`), a record by a member name.
-    private static WrittenElement? Select((bool Array, IReadOnlyList<WrittenElement> Elements, bool OwnScopes) collection, JsonNode? key) {
+    private static WrittenElement? Select((bool Array, IReadOnlyList<WrittenElement> Elements, bool OwnScopes) collection, DocumentValue? key) {
         int index;
 
-        if ((key is JsonValue text) && text.TryGetValue<string>(value: out var name)) {
+        if ((key is DocumentPrimitive text) && text.TryGetValue<string>(value: out var name)) {
             if (!collection.Array) {
                 foreach (var element in collection.Elements) {
                     if (element.Key == name) { return element; }
@@ -420,7 +419,7 @@ public static partial class DocumentLowering {
                 return null;
             }
             if (!TryComponentIndex(index: out index, member: name)) { return null; }
-        } else if (collection.Array && DocumentNumbers.TryInteger(node: key, number: out var whole) && (whole >= 0) && (whole < collection.Elements.Count)) {
+        } else if (collection.Array && DocumentNumbers.TryInteger(node: DocumentValue.ScalarJson(value: key), number: out var whole) && (whole >= 0) && (whole < collection.Elements.Count)) {
             index = (int)whole;
         } else {
             return null;
@@ -455,13 +454,13 @@ public static partial class DocumentLowering {
     /// After a refusal reported into the scope, a zero placeholder whose source is marked
     /// (<see cref="DiagnosticBag.MarkRefused"/>), so the place writes its kind's zero without refusing the value a
     /// second time.</returns>
-    public static JsonNode? LowerInKind(ExpressionNode expr, DocumentScope scope, CellKind kind, string? fieldKey = null, JsonNode? lowered = null) {
+    public static DocumentValue? LowerInKind(ExpressionNode expr, DocumentScope scope, CellKind kind, string? fieldKey = null, DocumentValue? lowered = null) {
         ArgumentNullException.ThrowIfNull(argument: expr);
         ArgumentNullException.ThrowIfNull(argument: scope);
 
         // A lone number has no arithmetic to fold, and its place refuses it in its own words when it does not fit.
         if (expr is LiteralExpressionNode or UnitAnnotationNode || (ClosedArithmetic(expr: expr, scope: scope) is not { } closed) || (Syntax.Ungrouped(node: closed) is Syntax.Literal)) {
-            return (lowered ?? LowerValue(expr: expr, fieldKey: fieldKey, scope: scope));
+            return (lowered ?? PlaceValue(expr: expr, fieldKey: fieldKey, scope: scope));
         }
         if (FoldInKind(kind: kind, program: closed, scope: scope, span: expr.Span) is { } folded) { return folded; }
         scope.Diagnostics.MarkRefused(span: expr.Span);
@@ -489,14 +488,14 @@ public static partial class DocumentLowering {
     /// <param name="scope">The scope refusals are reported into.</param>
     /// <param name="span">Where a refusal is reported.</param>
     /// <returns>The owned value, or <see langword="null"/> after a refusal reported into the scope.</returns>
-    public static JsonNode? FoldInKind(Syntax.SyntaxNode program, CellKind kind, DocumentScope scope, SourceSpan span) {
+    public static DocumentValue? FoldInKind(Syntax.SyntaxNode program, CellKind kind, DocumentScope scope, SourceSpan span) {
         ArgumentNullException.ThrowIfNull(argument: program);
         ArgumentNullException.ThrowIfNull(argument: scope);
 
         if (TryFold(kind: kind, program: program, raw: out var raw, refusal: out var refusal)) {
             return ((kind == CellKind.Fixed)
                 ? DocumentNumberSpelling.ExactNode(number: (raw / 65536m))
-                : JsonValue.Create(value: raw));
+                : DocumentPrimitive.Create(value: raw));
         }
         var place = ((kind == CellKind.Int) ? "an Int" : $"a {StateSpelling.Kind(kind: kind)}");
         var text = Syntax.PrintSyntax(atom: static _ => "0", syntax: program);
@@ -523,8 +522,8 @@ public static partial class DocumentLowering {
     /// decimal exactly, a computed real as its JSON spelling reads back, and a truth value as one or zero.</summary>
     /// <param name="value">The value.</param>
     /// <returns>The number, or <see langword="null"/> when the value is not a number or a truth value.</returns>
-    public static decimal? OperandNumber(JsonNode? value) {
-        if (value is not JsonValue scalar) {
+    public static decimal? OperandNumber(DocumentValue? value) {
+        if (value is not DocumentPrimitive scalar) {
             return null;
         }
         var text = (scalar.TryGetValue<string>(value: out var written) ? written : scalar.ToJsonString());
@@ -533,7 +532,7 @@ public static partial class DocumentLowering {
             : (decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) ? parsed : null));
     }
     // A number operand of a closed program; a negative one is grouped so no printed sign meets another.
-    private static Syntax.SyntaxNode? Leaf(JsonNode? value) => (((value is JsonValue scalar) && !scalar.TryGetValue<string>(value: out _) && (OperandNumber(value: value) is { } number))
+    private static Syntax.SyntaxNode? Leaf(DocumentValue? value) => (((value is DocumentPrimitive scalar) && !scalar.TryGetValue<string>(value: out _) && (OperandNumber(value: value) is { } number))
         ? Grouped(node: new Syntax.Literal(Value: number))
         : null);
     private static Syntax.SyntaxNode Grouped(Syntax.SyntaxNode node) =>

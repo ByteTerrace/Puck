@@ -391,7 +391,7 @@ public static class WorldCompositionLinks {
     internal static JsonObject? FindNamed(JsonArray? rows, string member, string name) => rows?.OfType<JsonObject>().FirstOrDefault(predicate: row => string.Equals(a: StringValue(node: row[member]), b: name, comparisonType: StringComparison.Ordinal));
     private static JsonNode? Copy(JsonNode? node, WorldCompositionLink link, DocumentEvaluationBudget? budget) => ((budget is null)
         ? node?.DeepClone()
-        : budget.Copy(value: node, span: link.Span)
+        : budget.CopyWritten(node: node, span: link.Span)
     );
     private static bool HasValidSectionShapes(JsonObject world, out string reason) {
         foreach (var sectionName in new[] { "references", "destinations", "adjacencies", "prototypes", "spawnPoints" }) {

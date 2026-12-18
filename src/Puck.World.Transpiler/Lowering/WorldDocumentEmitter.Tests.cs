@@ -669,7 +669,7 @@ public static partial class WorldDocumentEmitter {
 
         if (
             host.TryReadBinding(subject.Name, out var bound) &&
-            (bound is JsonValue leaf) &&
+            (bound is DocumentPrimitive leaf) &&
             leaf.TryGetValue<string>(value: out var boundName)
         ) {
             moduleName = boundName;
@@ -926,7 +926,7 @@ public static partial class WorldDocumentEmitter {
     }
     // A test's given or expect lines with every `for` expanded: each line once per element, with the names that
     // iteration binds (null outside every loop).
-    private static IEnumerable<(string? World, TLine Line, Dictionary<string, JsonNode?>? Bound)> ExpandedLines<TLine>(IReadOnlyList<SyntaxNode> items, string? world, Dictionary<string, JsonNode?>? bound, DocumentScope scope) where TLine : SyntaxNode {
+    private static IEnumerable<(string? World, TLine Line, Dictionary<string, DocumentValue?>? Bound)> ExpandedLines<TLine>(IReadOnlyList<SyntaxNode> items, string? world, Dictionary<string, DocumentValue?>? bound, DocumentScope scope) where TLine : SyntaxNode {
         foreach (var item in items) {
             switch (item) {
                 case ITestWorldNode addressed:
@@ -952,7 +952,7 @@ public static partial class WorldDocumentEmitter {
     }
     // A test's when steps with every loop expanded, a `for`'s bound names substituted into each seat step's command and
     // each `ticks` step's count read with them; Ticks is zero on every other step.
-    private static IEnumerable<(string? World, TestStepNode Step, ulong Ticks)> WhenLines(IReadOnlyList<TestStepNode> steps, string? world, Dictionary<string, JsonNode?>? bound, DocumentScope scope) {
+    private static IEnumerable<(string? World, TestStepNode Step, ulong Ticks)> WhenLines(IReadOnlyList<TestStepNode> steps, string? world, Dictionary<string, DocumentValue?>? bound, DocumentScope scope) {
         foreach (var step in steps) {
             switch (step) {
                 case TestWhenWorldNode addressed:
@@ -994,8 +994,8 @@ public static partial class WorldDocumentEmitter {
         }
     }
     // The names each iteration of a test's `for` binds, over the enclosing loop's.
-    private static IEnumerable<Dictionary<string, JsonNode?>> LoopBindings(string item, string? index, ExpressionNode sequence, SourceSpan span, Dictionary<string, JsonNode?>? bound, DocumentScope scope) {
-        if (DocumentLowering.EvaluateValue(expr: sequence, scope: Evaluating(bound: bound, scope: scope)) is not JsonArray elements) {
+    private static IEnumerable<Dictionary<string, DocumentValue?>> LoopBindings(string item, string? index, ExpressionNode sequence, SourceSpan span, Dictionary<string, DocumentValue?>? bound, DocumentScope scope) {
+        if (DocumentLowering.EvaluateValue(expr: sequence, scope: Evaluating(bound: bound, scope: scope)) is not DocumentArray elements) {
             scope.Diagnostics.ReportError(
                 code: PuckDiagnosticCodes.ForSequenceRefused,
                 message: "a 'for' in a test walks an array known at compile time",
@@ -1008,22 +1008,22 @@ public static partial class WorldDocumentEmitter {
         for (var position = 0; (position < elements.Count); position++) {
             scope.Budget.Spend(count: 1, span: span);
 
-            var iteration = ((bound is null) ? new Dictionary<string, JsonNode?>(comparer: StringComparer.Ordinal) : new Dictionary<string, JsonNode?>(dictionary: bound, comparer: StringComparer.Ordinal));
+            var iteration = ((bound is null) ? new Dictionary<string, DocumentValue?>(comparer: StringComparer.Ordinal) : new Dictionary<string, DocumentValue?>(dictionary: bound, comparer: StringComparer.Ordinal));
 
-            iteration[item] = elements[position]?.DeepClone();
+            iteration[item] = elements[position];
             if (index is { } ordinal) {
-                iteration[ordinal] = JsonValue.Create(value: ((long)position));
+                iteration[ordinal] = DocumentPrimitive.Create(value: ((long)position));
             }
 
             yield return iteration;
         }
     }
     // A loop's count or sequence is read with the enclosing loops' names bound, as a step's command line is.
-    private static DocumentScope Evaluating(DocumentScope scope, Dictionary<string, JsonNode?>? bound) => ((bound is null)
+    private static DocumentScope Evaluating(DocumentScope scope, Dictionary<string, DocumentValue?>? bound) => ((bound is null)
         ? scope
         : scope.WithLocals(lambdaLocals: scope.Locals.With(bindings: bound)));
-    private static long RepeatCount(TestWhenLoopNode loop, Dictionary<string, JsonNode?>? bound, DocumentScope scope) {
-        if ((DocumentLowering.EvaluateValue(expr: loop.Sequence, scope: Evaluating(bound: bound, scope: scope)) is JsonValue value) && value.TryGetValue(value: out long count) && (count >= 0L)) {
+    private static long RepeatCount(TestWhenLoopNode loop, Dictionary<string, DocumentValue?>? bound, DocumentScope scope) {
+        if ((DocumentLowering.EvaluateValue(expr: loop.Sequence, scope: Evaluating(bound: bound, scope: scope)) is DocumentPrimitive value) && value.TryGetValue(value: out long count) && (count >= 0L)) {
             return count;
         }
 
@@ -1035,13 +1035,13 @@ public static partial class WorldDocumentEmitter {
 
         return 0L;
     }
-    private static ulong TickCount(TestTicksStepNode ticks, Dictionary<string, JsonNode?>? bound, DocumentScope scope) {
+    private static ulong TickCount(TestTicksStepNode ticks, Dictionary<string, DocumentValue?>? bound, DocumentScope scope) {
         var evalScope = Evaluating(bound: bound, scope: scope);
         var inferred = DocumentDimensions.Infer(expression: ticks.Ticks, scope: evalScope);
 
         if (
             ((inferred.Knowledge != DimensionKnowledge.Known) || inferred.Dimension.IsNone) &&
-            (DocumentLowering.EvaluateValue(expr: ticks.Ticks, scope: evalScope) is JsonValue value) &&
+            (DocumentLowering.EvaluateValue(expr: ticks.Ticks, scope: evalScope) is DocumentPrimitive value) &&
             value.TryGetValue(value: out long count) &&
             (count > 0L)
         ) {
@@ -1060,7 +1060,7 @@ public static partial class WorldDocumentEmitter {
     // every enclosing `for`'s names bound beside the document's own (a let, a module parameter, a function call):
     // `body.pose {p}` inside `for p in poses`, or `body.pose {pose(2, 0, 0, 90)}` anywhere. `{{` and `}}` are literal
     // braces.
-    private static TestStepNode Substituted(TestSeatStepNode seat, Dictionary<string, JsonNode?>? bound, DocumentScope scope) {
+    private static TestStepNode Substituted(TestSeatStepNode seat, Dictionary<string, DocumentValue?>? bound, DocumentScope scope) {
         var text = seat.Command;
 
         if (text.AsSpan().IndexOfAny(values: "{}") < 0) {
@@ -1106,7 +1106,7 @@ public static partial class WorldDocumentEmitter {
     // A seat step's hole as text: a name an enclosing `for` binds reads its element, and anything else is parsed and read
     // as a compile-time expression in the document's scope, its diagnostics held for the step's own refusal (their spans
     // are the hole's, not the source's).
-    private static string? HoleText(string hole, Dictionary<string, JsonNode?>? bound, DocumentScope scope, out string? reason) {
+    private static string? HoleText(string hole, Dictionary<string, DocumentValue?>? bound, DocumentScope scope, out string? reason) {
         reason = null;
         if ((bound is not null) && bound.TryGetValue(key: hole, value: out var element)) {
             return DocumentLowering.KeyText(node: element);

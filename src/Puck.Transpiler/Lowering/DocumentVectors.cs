@@ -1,4 +1,3 @@
-using System.Text.Json.Nodes;
 using Puck.Assets.Documents;
 using Puck.Transpiler.Ast;
 using Puck.Transpiler.Diagnostics;
@@ -20,7 +19,7 @@ public static class DocumentVectors {
     /// <param name="call">The call as written.</param>
     /// <param name="scope">The lowering scope.</param>
     /// <returns>The quaternion, or <see langword="null"/> after reporting a refusal.</returns>
-    public static JsonNode? Rotate(CallExpressionNode call, DocumentScope scope) {
+    public static DocumentValue? Rotate(CallExpressionNode call, DocumentScope scope) {
         ArgumentNullException.ThrowIfNull(call);
         ArgumentNullException.ThrowIfNull(scope);
 
@@ -47,7 +46,7 @@ public static class DocumentVectors {
     /// <param name="call">The call as written.</param>
     /// <param name="scope">The lowering scope.</param>
     /// <returns>The quaternion, or <see langword="null"/> after reporting a refusal.</returns>
-    public static JsonNode? Compose(CallExpressionNode call, DocumentScope scope) {
+    public static DocumentValue? Compose(CallExpressionNode call, DocumentScope scope) {
         ArgumentNullException.ThrowIfNull(call);
         ArgumentNullException.ThrowIfNull(scope);
 
@@ -72,7 +71,7 @@ public static class DocumentVectors {
     /// <param name="call">The call as written.</param>
     /// <param name="scope">The lowering scope.</param>
     /// <returns>The point, or <see langword="null"/> after reporting a refusal.</returns>
-    public static JsonNode? RotatePoint(CallExpressionNode call, DocumentScope scope) {
+    public static DocumentValue? RotatePoint(CallExpressionNode call, DocumentScope scope) {
         ArgumentNullException.ThrowIfNull(call);
         ArgumentNullException.ThrowIfNull(scope);
 
@@ -100,7 +99,7 @@ public static class DocumentVectors {
     /// <param name="call">The call as written.</param>
     /// <param name="scope">The lowering scope.</param>
     /// <returns>The point, or <see langword="null"/> after reporting a refusal.</returns>
-    public static JsonNode? PolarPoint(CallExpressionNode call, DocumentScope scope) {
+    public static DocumentValue? PolarPoint(CallExpressionNode call, DocumentScope scope) {
         ArgumentNullException.ThrowIfNull(call);
         ArgumentNullException.ThrowIfNull(scope);
 
@@ -127,7 +126,7 @@ public static class DocumentVectors {
     /// <param name="call">The call as written.</param>
     /// <param name="scope">The lowering scope.</param>
     /// <returns>1 or 0, or <see langword="null"/> after reporting a refusal.</returns>
-    public static JsonNode? Overlaps(CallExpressionNode call, DocumentScope scope) {
+    public static DocumentValue? Overlaps(CallExpressionNode call, DocumentScope scope) {
         ArgumentNullException.ThrowIfNull(call);
         ArgumentNullException.ThrowIfNull(scope);
 
@@ -138,13 +137,13 @@ public static class DocumentVectors {
             return null;
         }
 
-        return JsonValue.Create(value: (((a[0] < b[1]) && (b[0] < a[1])) ? 1L : 0L));
+        return DocumentPrimitive.Create(value: (((a[0] < b[1]) && (b[0] < a[1])) ? 1L : 0L));
     }
     /// <summary>Folds <c>within(x, span)</c>: 1 when <c>low &lt;= x &lt;= high</c> for the span <c>[low, high]</c>, else 0.</summary>
     /// <param name="call">The call as written.</param>
     /// <param name="scope">The lowering scope.</param>
     /// <returns>1 or 0, or <see langword="null"/> after reporting a refusal.</returns>
-    public static JsonNode? Within(CallExpressionNode call, DocumentScope scope) {
+    public static DocumentValue? Within(CallExpressionNode call, DocumentScope scope) {
         ArgumentNullException.ThrowIfNull(call);
         ArgumentNullException.ThrowIfNull(scope);
 
@@ -155,7 +154,7 @@ public static class DocumentVectors {
             return null;
         }
 
-        return JsonValue.Create(value: (((span[0] <= x) && (x <= span[1])) ? 1L : 0L));
+        return DocumentPrimitive.Create(value: (((span[0] <= x) && (x <= span[1])) ? 1L : 0L));
     }
 
     /// <summary>Folds <c>fraction(x)</c>: <c>x - floor(x)</c>, the part of a number above its floor.</summary>
@@ -163,7 +162,7 @@ public static class DocumentVectors {
     /// <param name="scope">The lowering scope.</param>
     /// <param name="fieldKey">The enclosing JSON key, which the argument is read under.</param>
     /// <returns>The fraction, or <see langword="null"/> after reporting a refusal.</returns>
-    public static JsonNode? Fraction(CallExpressionNode call, DocumentScope scope, string? fieldKey) {
+    public static DocumentValue? Fraction(CallExpressionNode call, DocumentScope scope, string? fieldKey) {
         ArgumentNullException.ThrowIfNull(call);
         ArgumentNullException.ThrowIfNull(scope);
 
@@ -173,12 +172,12 @@ public static class DocumentVectors {
 
         var lowered = DocumentLowering.EvaluateValue(expr: call.Arguments[0].Value, fieldKey: fieldKey, scope: scope);
 
-        if (DocumentNumbers.TryInteger(node: lowered, number: out _)) {
-            return JsonValue.Create(value: 0L);
+        if (DocumentNumbers.TryInteger(node: DocumentValue.ScalarJson(value: lowered), number: out _)) {
+            return DocumentPrimitive.Create(value: 0L);
         }
         // A decimal an author wrote keeps its digits: its part above the floor is exact in decimal, as `x - floor(x)`
         // written out is.
-        if (DocumentNumbers.TryExact(node: lowered, number: out var exact)) {
+        if (DocumentNumbers.TryExact(node: DocumentValue.ScalarJson(value: lowered), number: out var exact)) {
             return DocumentNumberSpelling.ExactNode(number: (exact - decimal.Floor(d: exact)));
         }
         if (!DocumentLowering.TryReadNumber(node: lowered, number: out var value)) {
@@ -235,7 +234,7 @@ public static class DocumentVectors {
         vector = new double[length];
 
         if (
-            (DocumentLowering.EvaluateValue(expr: call.Arguments[index].Value, fieldKey: DocumentDimensions.ArgumentPosition, scope: scope) is JsonArray array) &&
+            (DocumentLowering.EvaluateValue(expr: call.Arguments[index].Value, fieldKey: DocumentDimensions.ArgumentPosition, scope: scope) is DocumentArray array) &&
             (array.Count == length)
         ) {
             var read = true;
@@ -245,7 +244,7 @@ public static class DocumentVectors {
             }
 
             if (read) {
-                if (length == 2 && DocumentNumbers.Compare(left: array[0], right: array[1]) > 0) {
+                if (length == 2 && DocumentNumbers.Compare(left: DocumentValue.ScalarJson(value: array[0]), right: DocumentValue.ScalarJson(value: array[1])) > 0) {
                     Refuse(call: call, message: $"{call.Name}'s argument {index + 1} is a reversed span; low must be at most high", scope: scope);
                     return false;
                 }
@@ -263,16 +262,17 @@ public static class DocumentVectors {
 
         return false;
     }
-    private static JsonArray Vector(SourceSpan span, double[] values) {
-        var array = new JsonArray();
+    private static DocumentArray Vector(SourceSpan span, double[] values) {
+        var components = new DocumentValue?[values.Length];
 
-        foreach (var value in values) {
+        for (var index = 0; (index < components.Length); index++) {
+            var value = values[index];
             // A component within rounding of a whole number is that number, so rotate([0, 1, 0], 180) writes 0, not 6e-17.
             var rounded = Math.Round(a: value);
 
-            array.Add(item: DocumentLowering.NumberNode(span: span, value: ((Math.Abs(value: (value - rounded)) < 1e-12) ? rounded : value)));
+            components[index] = DocumentLowering.NumberNode(span: span, value: ((Math.Abs(value: (value - rounded)) < 1e-12) ? rounded : value));
         }
 
-        return array;
+        return DocumentArray.Of(items: components);
     }
 }

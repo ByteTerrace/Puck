@@ -162,7 +162,7 @@ public static partial class WorldDocumentEmitter {
                     document: world,
                     scope: scope
                 );
-                MergeExpandedModule(world, ((JsonObject)scope.Budget.Copy(common, pending.Declaration.Span)!), pending.Declaration, scope, commonOrigins, "");
+                MergeExpandedModule(world, ((JsonObject)scope.Budget.CopyWritten(node: common, span: pending.Declaration.Span)!), pending.Declaration, scope, commonOrigins, "");
                 if ((world["documentId"] is { } id) && ((id is not JsonValue idValue) || !idValue.TryGetValue<string>(value: out var authoredId) || (authoredId != pending.Name))) {
                     Refuse(message: $"World '{pending.Name}' cannot declare a different documentId; its declaration owns its identity.", node: pending.Declaration, scope: scope);
                 }
