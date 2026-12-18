@@ -246,22 +246,6 @@
               "Aliases": []
             },
             {
-              "Name": "--bake-seconds",
-              "Description": "Seconds a boot waits for its bakes to settle at each place it stands, 1 to 600.",
-              "Min": 1,
-              "Max": 1,
-              "Default": "600",
-              "Aliases": []
-            },
-            {
-              "Name": "--bake-places",
-              "Description": "Stand the baking boots at only the world\u0027s first this many spawn points, where a start begins; a player\u0027s machine bakes what the others show. 0, every spawn point.",
-              "Min": 1,
-              "Max": 1,
-              "Default": "0",
-              "Aliases": []
-            },
-            {
               "Name": "--direct3d-agility",
               "Description": "Ship Microsoft\u0027s Direct3D 12 Agility SDK runtime in the engine\u0027s D3D12/ folder, so its Direct3D 12 devices come from that runtime rather than the operating system\u0027s. An opt-in vendor package: its licence asks the distributor to bind end users to terms protecting Microsoft and to indemnify it (docs/decisions/runtime-and-delivery.md, vendor binaries). Omitted, the build carries no Microsoft binary.",
               "Max": 1,
@@ -1390,22 +1374,6 @@
               "Max": 100000,
               "Aliases": [],
               "Multiple": true
-            },
-            {
-              "Name": "--bake-places",
-              "Description": "Stand the baking boots at only the world\u0027s first this many spawn points, where a start begins; a player\u0027s machine bakes what the others show. 0, every spawn point.",
-              "Min": 1,
-              "Max": 1,
-              "Default": "0",
-              "Aliases": []
-            },
-            {
-              "Name": "--bake-seconds",
-              "Description": "Seconds a boot waits for its bakes to settle at each place it stands, 1 to 600.",
-              "Min": 1,
-              "Max": 1,
-              "Default": "600",
-              "Aliases": []
             },
             {
               "Name": "--state-generation",
