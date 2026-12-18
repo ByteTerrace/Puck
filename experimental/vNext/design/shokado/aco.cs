@@ -71,8 +71,8 @@ unsafe {
     if (execFeature[4] == 0) throw new Exception("pipelineExecutableInfo unavailable");
     Ptr(dynamicRendering, 2, execFeature);
     var extension = Marshal.StringToCoTaskMemUTF8("VK_KHR_pipeline_executable_properties");
-    device[10] = 1;
-    Ptr(device, 12, &extension);
+    device[12] = 1; // enabledExtensionCount, after the two legacy layer fields
+    Ptr(device, 14, &extension);
     var dev=Create(inst,"Device",pd,device);
     void Destroy(string kind,nint obj) =>
         ((delegate* unmanaged<nint,nint,nint,void>)Fn(inst,"Destroy"+kind))(dev,obj,0);
