@@ -246,6 +246,54 @@ public static partial class FrontLaws {
         Assert.Equal(Diagnostics.Most, Compile(text).Diagnostics.Count, "the bound covers the entire compilation");
     }
 
+    [Law("front/missing-name-after-main")]
+    public static void MissingModuleName() {
+        var text = "module Main\nmodule\n";
+        var c = Compile(text);
+        Assert.True(c.Diagnostics.Any(d => d.Code == "S001"), Told(c));
+        Assert.True(Fixed(text).Last.Succeeded, "a missing name next to the suggested one can be repaired");
+    }
+
+    [Law("front/read-bound")]
+    public static void ReadBound() {
+        var file = Path.GetTempFileName();
+        try {
+            using (var stream = File.OpenWrite(file)) {
+                stream.SetLength(16 * Source.MostCharacters);
+            }
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            Assert.Refuses("S009", () => Files.Read(Path.GetDirectoryName(file)!, file), "a file past the bound");
+            var bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+            Assert.True(bytes < 8 * Source.MostCharacters, $"reading an oversized source allocated {bytes} bytes");
+        } finally {
+            File.Delete(file);
+        }
+    }
+
+    [Law("front/fix-json")]
+    public static void FixJson() {
+        var file = Path.GetTempFileName();
+        var stdout = Console.Out;
+        using var log = new StringWriter();
+        try {
+            File.WriteAllText(file, "module M state { height: fixed = 0 } tick { height = hieght + strength }");
+            Console.SetOut(log);
+            Assert.Equal(1, Compiler.Program.Main(["check", file, "--json", "--fix"]), "a stand-in remains");
+            using var json = System.Text.Json.JsonDocument.Parse(log.ToString());
+            var error = json.RootElement;
+            Assert.Equal("N001", error.GetProperty("code").GetString(), "unknown name");
+            Assert.True(error.GetProperty("standIn").GetBoolean(), "replacement loses code");
+            var edited = File.ReadAllText(file);
+            var fix = error.GetProperty("fix")[0];
+            var (start, end) = (fix.GetProperty("start").GetInt32(), fix.GetProperty("end").GetInt32());
+            Assert.Equal("strength", edited[start..end], "offsets refer to the file after --fix");
+            Clean(edited[..start] + fix.GetProperty("text").GetString() + edited[end..], "applying the JSON edit");
+        } finally {
+            Console.SetOut(stdout);
+            File.Delete(file);
+        }
+    }
+
     // ---- recovery
 
     /// <summary>
