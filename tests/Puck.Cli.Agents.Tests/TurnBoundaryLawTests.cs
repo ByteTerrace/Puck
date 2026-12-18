@@ -81,6 +81,31 @@ public sealed class TurnBoundaryLawTests {
     }
 
     [Fact]
+    public async Task An_unchanged_leg_needs_explicit_current_evidence_to_converge() {
+        using var checkout = new GitScratchCheckout();
+        using var scratch = new ScratchStore();
+        var runs = Open(scratch: scratch);
+        checkout.Write(name: "file", text: "base");
+        checkout.Commit(message: "base");
+        StandInLauncher.Status(answer: await runs.StartAsync(request: new AgentStartRequest(Cli: "claude", Id: "one", Worktree: checkout.Root, Prompt: "go"), cancellationToken: Token));
+        StandInLauncher.End(store: scratch.Store, id: "one");
+        StandInLauncher.Status(answer: await runs.RelayAsync(id: "one", request: new AgentRelayRequest(Cli: "agy", Id: "next", Then: [new AgentLegSpec(Cli: AgentCli.Codex)]), cancellationToken: Token));
+        StandInLauncher.End(store: scratch.Store, id: "next");
+        var following = await runs.SettleAsync(id: "next", cancellationToken: Token);
+        Assert.NotNull(@object: following);
+        Assert.False(condition: following.Status!.Relay!.Converged);
+    }
+
+    [Theory]
+    [InlineData("claude", "--input-format", "stream-json")]
+    [InlineData("codex", "app-server", "--listen")]
+    public void Steerable_transports_are_opened(string cli, string option, string value) {
+        var args = AgentStreams.Cli(cli: cli).TurnArguments(launch: new AgentTurnLaunch(Worktree: ".", Session: null, Model: null, Effort: null, Extra: [])).ToList();
+        Assert.Contains(option, args);
+        Assert.Equal(value, args[args.IndexOf(item: option) + 1]);
+    }
+
+    [Fact]
     public void Outcomes_have_distinct_exit_codes() {
         string[] reasons = ["ended", "converged", "max-legs", "stopped", "checks-failed", "failed"];
         var exits = reasons.Select(selector: reason => new AgentRelayResult(Id: "one", Reason: reason, Legs: ["one"], State: AgentRunState.Succeeded).ExitCode);

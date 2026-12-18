@@ -157,6 +157,44 @@ public sealed class AgentSupervisorLawTests {
     }
 
     // Ends a fixture the supervisor left running when a law failed.
+    [Fact]
+    public async Task A_dirty_hand_off_with_no_session_cannot_pass_checks() {
+        using var scratch = new ScratchStore();
+        using var checkout = new GitScratchCheckout();
+        checkout.Write(name: "Puck.slnx", text: "fixture");
+        var head = checkout.Commit(message: "base");
+        checkout.Write(name: "dirty", text: "forgotten");
+        var store = scratch.Store;
+        var fixture = CreateFixture(directory: scratch.Worktree);
+        var run = scratch.Run(id: "dirty") with { BaseCommit = head, Worktree = checkout.Root, Extra = ["normal"] };
+        Assert.True(condition: store.TryCreate(run: run));
+        scratch.Claim(id: run.Id, turn: 1);
+        var path = Environment.GetEnvironmentVariable(variable: "PATH");
+        try {
+            Environment.SetEnvironmentVariable(variable: "PATH", value: ((scratch.Worktree + Path.PathSeparator) + path));
+            Assert.Equal(fixture, Puck.Abstractions.ChildProcess.FindExecutable(name: run.Cli.Name));
+            await AgentSupervisor.RunAsync(clock: TimeProvider.System, id: run.Id, store: store, turn: 1).WaitAsync(timeout: HangGuard, cancellationToken: Token);
+            var status = await new AgentRuns(store: store, clock: TimeProvider.System).StatusAsync(id: run.Id, cancellationToken: Token);
+            Assert.Equal("checks-failed", AgentText.Name(state: status!.State));
+        } finally {
+            Environment.SetEnvironmentVariable(value: path, variable: "PATH");
+        }
+    }
+
+    [Fact]
+    public async Task A_sub_run_names_its_owner() {
+        using var scratch = new ScratchStore();
+        var runs = new AgentRuns(store: scratch.Store, clock: TimeProvider.System, launcher: new StandInLauncher(store: scratch.Store));
+        var previous = Environment.GetEnvironmentVariable(variable: "PUCK_AGENT_RUN");
+        try {
+            Environment.SetEnvironmentVariable(variable: "PUCK_AGENT_RUN", value: "parent");
+            var status = StandInLauncher.Status(answer: await runs.StartAsync(request: new AgentStartRequest(Cli: "agy", Id: "child", Worktree: scratch.Worktree, Prompt: "go"), cancellationToken: Token));
+            Assert.Contains("\"parent\"", AgentJson.Write(status: status));
+        } finally {
+            Environment.SetEnvironmentVariable(variable: "PUCK_AGENT_RUN", value: previous);
+        }
+    }
+
     private static void Kill(AgentRunStore store, string id, Task<int>? turn) {
         if ((turn is { IsCompleted: false }) && (store.Process(id: id, turn: 1) is { } started)) {
             try {
