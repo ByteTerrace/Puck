@@ -165,3 +165,11 @@ Laws: `pir/shape`, `pir/control` (parse, verify, print, and the printed text equ
 removed; printing is stable), `pir/literals`, `pir/push-matches-layout`, `pir/refuse-*`, and `pir/tick-runs` (the
 reference interpreter of `bootstrap/Pir/Interpreter.cs` runs `@tick` and agrees with the reference evaluator's slice
 tick over a stick trace).
+
+## Refusals
+
+`PIR01`–`PIR12`, §4's table; each text is `Verifier.cs`'s or `Parser.cs`'s, and states the fix.
+
+## Vectors
+
+The fixtures of §7: `fixtures/shape.pir`, `fixtures/control.pir` and `fixtures/refuse/*.pir`, one law each.

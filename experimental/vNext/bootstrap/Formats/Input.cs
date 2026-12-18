@@ -227,7 +227,7 @@ public sealed record Prepare(Digest World, uint Epoch, Digest Node, Digest Prede
         var r = new ByteReader(bytes, "INP01", "prepare") { Position = tag.Length };
         var p = new Prepare(r.D("world"), r.U32("epoch"), r.D("node"), r.D("predecessor"), r.D("candidate"), r.U32("status"), r.Str("reason", "INP01"));
         r.End("INP10");
-        Require.That(p.Status is Ready or Refused && (p.Status == Ready) == (p.Reason.Length == 0), "INP12", $"report line 1 is 'status {p.Status}' but must be 1 (ready, no reason) or 2 (refused, with a reason); write the prepare as spec/input.md §6 does");
+        Require.That(p.Status is Ready or Refused && (p.Status == Ready) == (p.Reason.Length == 0), "INP13", $"prepare status {p.Status} must be 1 (ready, with no reason) or 2 (refused, with a reason); write the prepare as spec/input.md §6 does");
         return p;
     }
 }

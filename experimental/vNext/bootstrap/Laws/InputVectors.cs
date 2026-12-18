@@ -153,7 +153,7 @@ public static partial class VectorFiles {
         yield return new Vector("prepare", "ready", ready.Body(), "node 02…02's ready acknowledgement for slice → slice-constant (signing input)", "accept") { Values = [V("status", 1), V("reason", "none")] };
         var refused = ready with { Status = Prepare.Refused, Reason = "pipeline draw on RADV reports Scratch Memory Size = 1024" };
         yield return new Vector("prepare", "refused", refused.Body(), "a refusal at prepare with its reason (signing input)", "accept") { Values = [V("status", 2), V("reason", refused.Reason)] };
-        yield return new Vector("prepare", "refuse-status", (ready with { Status = 3 }).Body(), "status 3, which is neither ready nor refused", "refuse INP12") { Defect = "status 3" };
+        yield return new Vector("prepare", "refuse-status", (ready with { Status = 3 }).Body(), "status 3, which is neither ready nor refused", "refuse INP13") { Defect = "status 3" };
 
         var release = Digest.Of(Encoding.ASCII.GetBytes("a release manifest"));
         var accepted = new Report(Slice.World, holderB, 0, release, Plans.Constant.Hash, true, 301, "");

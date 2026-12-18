@@ -181,6 +181,7 @@ ASCII, LF line endings, exactly these lines in this order, decimals without lead
 | `INP10` | `TickInput has {n} bytes after its end; nothing follows the acknowledgements` |
 | `INP11` | `the stream's tick {tick} does not follow {previous}; ticks are consecutive from 1` |
 | `INP12` | `report line {n} is '{line}' but must be '{expected}'; write the report as spec/input.md §6 does` |
+| `INP13` | `prepare status {status} must be 1 (ready, with no reason) or 2 (refused, with a reason); write the prepare as spec/input.md §6 does` |
 
 ## Vectors
 

@@ -27,6 +27,26 @@ at the top of the file.
 
 ## Index
 
-| Directory | Spec | Law prefix |
-|---|---|---|
-| `fixed/` | `arithmetic.md` | `fixed/` |
+| Directory | Kind | Spec | Laws |
+|---|---|---|---|
+| `fixed/` | table | `arithmetic.md` | `fixed/<file>`, `fixed/rational-agrees`, `fixed/shortest-round-trips` |
+| `abi/` | table | `abi.md` | `abi/locate`, `abi/signatures`, `abi/host` |
+| `layout/` | bytes | `layout.md` §4 | `layout/<case>` |
+| `restore/` | bytes | `layout.md` §8 | `restore/<case>` |
+| `state/` | bytes | `layout.md` §9, `plan.md` §3 | `state/<case>` |
+| `image/` | bytes | `image.md` | `image/<case>`, and `image/run-*`, which map the fixture images and call them |
+| `plan/` | bytes | `plan.md` | `plan/<case>`, `plan/edits`, `plan/migrate-runs`, `plan/shrink-refuses` |
+| `source/` | table | `plan.md` §1 | `source/keys` |
+| `frame/` | bytes | `frame.md` §4 | `frame/<case>` |
+| `budget` | (laws) | `budget.md` §3 | `budget/need` |
+| `input/` | bytes | `input.md` §2, §5 | `input/<case>` |
+| `chain/` | generated table | `input.md` §3 | `chain/slice-trace` (600 ticks across a switch), `chain/plan-in-chain` |
+| `lease/`, `checkpoint/`, `prepare/` | bytes | `input.md` §4, §6 | `<dir>/<case>` |
+| `report/` | text | `input.md` §6 | `report/<case>` |
+| `release/` | text | `release.md`, `channel.md` §5 | `release/<case>`, `release/accept`, `release/selector` |
+| `channel/` | bytes (CRLF) | `channel.md` | `channel/<case>` |
+
+Signed texts (manifests, certificates, build associations, reports) and signing inputs (leases, prepares) carry
+placeholder signatures of zeros: Ed25519 is P3's, whose laws sign these exact inputs and verify them.
+
+`bootstrap/Pir/fixtures` holds PIR text (`pir.md` §7): laws `pir/<fixture>`, `pir/refuse-<fixture>`, `pir/tick-runs`.
