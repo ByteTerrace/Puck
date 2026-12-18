@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Globalization;
+using System.Reflection.PortableExecutable;
 using System.Text;
 using Puck.Executables;
 using Puck.Formats;
@@ -103,7 +104,8 @@ public static class PeLaws {
 
     [Law("pe/headers-efi")]
     public static void HeadersEfi() {
-        var pe = Pe.Read(PeWriter.Write(Efi()));
+        var file = PeWriter.Write(Efi());
+        var pe = Pe.Read(file);
         Assert.Equal(0x20B, pe.Magic, "PE32+");
         Assert.Equal(0x8664, pe.Machine, "x64, the only UEFI machine the writer targets");
         Assert.Equal(10, pe.Subsystem, "EFI application");
@@ -114,6 +116,88 @@ public static class PeLaws {
         Assert.True(pe.ExceptionRva == 0, "no function table without unwind entries");
         Assert.Equal(pe.Sections[0].Rva, pe.Entry, "efi_main is the start of .text");
         Assert.Equal(0, pe.Characteristics & 0x0001, "relocations not stripped, so a UEFI loader may place it at any base");
+
+        // Microsoft PE/COFF, optional header and section table, through the SDK's independent reader.
+        using var reader = new PEReader(new MemoryStream(file));
+        var headers = reader.PEHeaders;
+        var optional = headers.PEHeader!;
+        Assert.Equal(Machine.Amd64, headers.CoffHeader.Machine, "EFI machine");
+        Assert.Equal(PEMagic.PE32Plus, optional.Magic, "EFI optional header");
+        Assert.Equal(Subsystem.EfiApplication, optional.Subsystem, "EFI subsystem");
+        Assert.Equal((4096, 512), (optional.SectionAlignment, optional.FileAlignment), "page and file alignments");
+        Assert.Equal(0UL, optional.ImageBase % 65536, "64 KiB image base alignment");
+        Assert.Equal(16, optional.NumberOfRvaAndSizes, "directory count");
+        Assert.Equal((0, 0), (optional.ImportTableDirectory.Size, optional.ImportAddressTableDirectory.Size), "no imports");
+        Assert.Equal(512, optional.SizeOfHeaders, "three sections fit in one file block");
+        var raw = optional.SizeOfHeaders;
+        var rva = optional.SectionAlignment;
+        foreach (var section in headers.SectionHeaders) {
+            Assert.Equal((raw, rva), (section.PointerToRawData, section.VirtualAddress), section.Name);
+            Assert.Equal((section.VirtualSize + 511) / 512 * 512, section.SizeOfRawData, section.Name + " file size");
+            raw += section.SizeOfRawData;
+            rva += (section.VirtualSize + 4095) / 4096 * 4096;
+        }
+        Assert.Equal((raw, rva), (file.Length, optional.SizeOfImage), "file and mapped extents");
+        Assert.Bytes(Efi().Text.Span, reader.GetSectionData(optional.AddressOfEntryPoint).GetContent().AsSpan(), "EFI entry code");
+    }
+
+    [Law("pe/virtual-unwind")]
+    public static void VirtualUnwind() {
+        if (!OperatingSystem.IsWindows()) {
+            throw new LawFailure("not run: RtlVirtualUnwind requires Windows x64");
+        }
+        // Capture the executing inner frame. Walk to the call site in entry, then to Windows.
+        // Check both recovered registers against the live stack, without synthesizing a CONTEXT.
+        const uint Capture = 0, Lookup = 8, Unwind = 16, Exit = 24;
+        ExecutableImport[] imports = [
+            new("ntdll.dll", "RtlCaptureContext"), new("ntdll.dll", "RtlLookupFunctionEntry"),
+            new("ntdll.dll", "RtlVirtualUnwind"), new("kernel32.dll", "ExitProcess"),
+        ];
+        // winnt.h AMD64 CONTEXT occupies the first 1232 bytes of page-aligned .data.
+        const uint Rsp = 152, Rip = 248, Image = 1232, HandlerData = 1240, Establisher = 1248;
+        var a = new X64();
+        a.B(0x48, 0x83, 0xEC, 0x28).Local("inner");                       // entry reserves 40 bytes
+        var resume = (uint)a.Here;
+        a.B(0x31, 0xC9).Label("die").Call(Exit).B(0xCC);
+        var inner = (uint)a.Here;
+        a.Label("inner").B(0x48, 0x83, 0xEC, 0x48);                       // 72 bytes for eight arguments
+        a.Rip([0x48, 0x8D, 0x0D], FixupTarget.Data, 0).Call(Capture);
+
+        void Walk(int error) {
+            a.Rip([0x48, 0x8B, 0x0D], FixupTarget.Data, Rip);             // rcx = captured pc
+            a.Rip([0x48, 0x8D, 0x15], FixupTarget.Data, Image).B(0x45, 0x31, 0xC0).Call(Lookup);
+            a.Fail(0x48, 0x85, 0xC0, error, jumpIfZero: true);
+            a.B(0x49, 0x89, 0xC1).B(0x31, 0xC9);                          // r9 = function, ecx = UNW_FLAG_NHANDLER
+            a.Rip([0x48, 0x8B, 0x15], FixupTarget.Data, Image);
+            a.Rip([0x4C, 0x8B, 0x05], FixupTarget.Data, Rip);
+            void Pointer(byte slot, uint offset) =>
+                a.Rip([0x48, 0x8D, 0x05], FixupTarget.Data, offset).B(0x48, 0x89, 0x44, 0x24, slot);
+            Pointer(0x20, 0);
+            Pointer(0x28, HandlerData);
+            Pointer(0x30, Establisher);
+            a.B(0x48, 0xC7, 0x44, 0x24, 0x38).U32(0).Call(Unwind);        // ContextPointers = NULL
+        }
+        void CheckRax(uint field, int error) =>
+            a.Rip([0x48, 0x3B, 0x05], FixupTarget.Data, field).Fail(error, jumpIfZero: false);
+
+        Walk(1);
+        a.Rip([0x48, 0x8D, 0x05], FixupTarget.Text, resume);
+        CheckRax(Rip, 2);
+        a.B(0x48, 0x8D, 0x44, 0x24, 0x50);                               // lea rax, [rsp + 72 + 8]
+        CheckRax(Rsp, 3);
+        Walk(4);
+        a.B(0x48, 0x8B, 0x44, 0x24, 0x78);                               // entry's saved Windows return address
+        CheckRax(Rip, 5);
+        a.B(0x48, 0x8D, 0x84, 0x24).U32(128);                             // both frames and both return addresses
+        CheckRax(Rsp, 6);
+        a.B(0x48, 0x83, 0xC4, 0x48, 0xC3);
+        var image = new ExecutableImage(ExecutablePlatform.Windows, a.Bytes(), ReadOnlyMemory<byte>.Empty, new byte[1256],
+            imports, a.Fixups, 0, [
+                new(0, inner, new byte[] { 1, 4, 1, 0, 4, 0x42, 0, 0 }),   // UWOP_ALLOC_SMALL 40
+                new(inner, (uint)a.Here, new byte[] { 1, 4, 1, 0, 4, 0x82, 0, 0 }), // 72
+            ]);
+        var (exit, _) = Run(Emit("unwind", image));
+        Assert.Equal(0, exit, "inner → entry → Windows (1/4 lookup, 2/5 RIP, 3/6 RSP)");
     }
 
     [Law("pe/refusals")]
@@ -146,7 +230,7 @@ public static class PeLaws {
         if (!OperatingSystem.IsWindows()) {
             throw new LawFailure("not run: a Windows executable runs only on Windows; the ELF writer's laws run its image on Linux");
         }
-        var (exit, output) = Run(Emit("run"));
+        var (exit, output) = Run(Emit("run", Hello()));
         Assert.Equal(0, exit, $"hello's exit code (2 WriteFile, 3-4 its function entry, 5 LoadLibraryW, 6 GetProcAddress, 7 vkEnumerateInstanceVersion, 8 the second WriteFile); output '{output}'");
         var lines = output.Split('\n');
         Assert.Equal(Line1, lines[0] + "\n", "the first line");
@@ -163,7 +247,7 @@ public static class PeLaws {
             throw new LawFailure("not run: Windows Defender exists only on Windows");
         }
         var started = DateTime.Now.AddSeconds(-1);
-        var path = Emit("defender");
+        var path = Emit("defender", Hello());
         var efi = Path.Combine(Path.GetDirectoryName(path)!, "efi.efi");
         File.WriteAllBytes(efi, PeWriter.Write(Efi()));
         Assert.Equal(0, Run(path).Exit, "the emitted executable runs");
@@ -186,11 +270,11 @@ public static class PeLaws {
         Assert.Equal("realtime True log True detections 0 events 0", output, $"Defender on the emitted executables in {dir} (stderr: '{errors}')");
     }
 
-    static string Emit(string name) {
+    static string Emit(string name, ExecutableImage image) {
         var dir = Path.Combine(AppContext.BaseDirectory, "pe", name);
         Directory.CreateDirectory(dir);
         var path = Path.Combine(dir, "hello.exe");
-        File.WriteAllBytes(path, PeWriter.Write(Hello()));
+        File.WriteAllBytes(path, PeWriter.Write(image));
         return path;
     }
 

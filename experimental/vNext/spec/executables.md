@@ -104,4 +104,7 @@ entry with ntdll's `RtlLookupFunctionEntry`, loads `vulkan-1.dll` with `LoadLibr
 through `GetProcAddress` and exits 0, printing the version and the base it was loaded at) and `pe/defender` (no
 detection and no Defender event naming the emitted files). `pe/headers` and `pe/headers-efi` read every property of
 §3 back with a reader written from PE/COFF apart from the writer, and `pe/refusals` exercises `EXE40`–`EXE49`, on
-every host.
+every host. The EFI check also reads the [PE/COFF](https://learn.microsoft.com/en-us/windows/win32/debug/pe-format)
+headers and entry bytes through .NET's `PEReader`. On Windows, `pe/virtual-unwind` captures a live x64 context inside
+a second emitted image. Two calls to [RtlVirtualUnwind](https://learn.microsoft.com/en-us/windows/win32/api/winnt/nf-winnt-rtlvirtualunwind)
+check RIP and RSP from the inner function to its caller and back to Windows.
