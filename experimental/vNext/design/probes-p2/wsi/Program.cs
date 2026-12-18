@@ -147,6 +147,14 @@ unsafe {
     fixed (uint* m = modes) getModes(pd, surface, &mc, m);
     var caps0 = New<SurfaceCaps>();
     getCaps(pd, surface, caps0);
+    var getCaps2 = (delegate* unmanaged<nint, SurfaceInfo2*, SurfaceCaps2*, int>)I(inst, "vkGetPhysicalDeviceSurfaceCapabilities2KHR");
+    var timing = New<TimingCaps>(); timing->SType = 1000208008;                                         // VkPresentTimingSurfaceCapabilitiesEXT
+    var waitCaps = New<Feature>(); waitCaps->SType = 1000480000; waitCaps->Next = timing;             // VkSurfaceCapabilitiesPresentWait2KHR
+    var idCaps = New<Feature>(); idCaps->SType = 1000479000; idCaps->Next = waitCaps;                 // VkSurfaceCapabilitiesPresentId2KHR
+    var caps2 = New<SurfaceCaps2>(); caps2->SType = 1000119001; caps2->Next = idCaps;
+    var surfaceInfo = New<SurfaceInfo2>(); surfaceInfo->SType = 1000119000; surfaceInfo->Surface = surface;
+    var c2 = getCaps2(pd, surfaceInfo, caps2);
+    Console.WriteLine($"surface capabilities 2 ({c2}): presentId2Supported={idCaps->Enable} presentWait2Supported={waitCaps->Enable} presentTimingSupported={timing->Supported} atAbsolute={timing->Absolute} atRelative={timing->Relative} stageQueries=0x{timing->Stages:x}");
     Console.WriteLine($"surface: formats [{string.Join(" ", Enumerable.Range(0, (int)fc).Select(i => $"{formats[2 * i]}/{formats[2 * i + 1]}"))}] chose {format}; present modes [{string.Join(" ", modes)}]; images min {caps0->MinImageCount} max {caps0->MaxImageCount}; current extent {caps0->CurrentW}x{caps0->CurrentH}; composite alpha 0x{caps0->CompositeAlpha:x}; usage 0x{caps0->Usage:x}");
 
     var frame = 0;
@@ -528,6 +536,9 @@ record Rec(int Frame, double Acquire, double Record, double Present, double Wait
 [StructLayout(LayoutKind.Sequential)] unsafe struct DeviceInfo { public int SType; public void* Next; public uint Flags; public uint QueueInfoCount; public QueueInfo* QueueInfos; public uint LayerCount; public byte** Layers; public uint ExtensionCount; public byte** Extensions; public void* Features; }
 [StructLayout(LayoutKind.Sequential)] unsafe struct Feature { public int SType; public void* Next; public uint Enable; }
 [StructLayout(LayoutKind.Sequential)] unsafe struct Vulkan13Features { public int SType; public void* Next; public uint RobustImageAccess, InlineUniformBlock, InlineUpdateAfterBind, PipelineCreationCacheControl, PrivateData, DemoteToHelper, TerminateInvocation, SubgroupSizeControl, ComputeFullSubgroups, Synchronization2, AstcHdr, ZeroInitializeWorkgroupMemory, DynamicRendering, IntegerDotProduct, Maintenance4; }
+[StructLayout(LayoutKind.Sequential)] unsafe struct SurfaceInfo2 { public int SType; public void* Next; public ulong Surface; }
+[StructLayout(LayoutKind.Sequential)] unsafe struct SurfaceCaps2 { public int SType; public void* Next; public SurfaceCaps Caps; }
+[StructLayout(LayoutKind.Sequential)] unsafe struct TimingCaps { public int SType; public void* Next; public uint Supported, Absolute, Relative, Stages; }
 [StructLayout(LayoutKind.Sequential)] struct SurfaceCaps { public uint MinImageCount, MaxImageCount, CurrentW, CurrentH, MinW, MinH, MaxW, MaxH, MaxLayers, Transforms, CurrentTransform, CompositeAlpha, Usage; }
 [StructLayout(LayoutKind.Sequential)] unsafe struct SwapchainInfo { public int SType; public void* Next; public uint Flags; public ulong Surface; public uint MinImageCount, Format, ColorSpace, Width, Height, ArrayLayers, Usage, Sharing, FamilyCount; public uint* Families; public uint PreTransform, CompositeAlpha, PresentMode, Clipped; public ulong Old; }
 [StructLayout(LayoutKind.Sequential)] unsafe struct ViewInfo { public int SType; public void* Next; public uint Flags; public ulong Image; public uint ViewType, Format, R, G, B, A, Aspect, BaseLevel, LevelCount, BaseLayer, LayerCount; }
