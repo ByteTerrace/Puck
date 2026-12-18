@@ -69,11 +69,13 @@ public static class AgentSupervisor {
     /// <returns>The CLI's exit code, or <see cref="CliExit.Failed"/> when it never ran.</returns>
     /// <param name="memory">The machine's commit reading, or the host observer by default.</param>
     /// <param name="launcher">Launcher for any continuation or successor.</param>
-    public static async Task<int> RunAsync(AgentRunStore store, string id, int turn, TimeProvider clock, Func<(long Charge, long Limit)?>? memory = null, IAgentLauncher? launcher = null) {
+    /// <param name="available">The machine's free physical memory, which admits the turn-end gate; the host's by default.</param>
+    public static async Task<int> RunAsync(AgentRunStore store, string id, int turn, TimeProvider clock, Func<(long Charge, long Limit)?>? memory = null, IAgentLauncher? launcher = null,
+        Func<long?>? available = null) {
         using var log = new StreamWriter(append: true, encoding: new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), path: store.SupervisorLogOf(id: id, turn: turn)) { AutoFlush = true };
 
         if (!store.TryOwnLaunch(id: id, supervisor: true, turn: turn)) { return CliExit.Failed; }
-        var supervisor = new Supervision(clock: clock, commit: (memory ?? HostMemory.CommitBytes), id: id, log: log, store: store, turn: turn);
+        var supervisor = new Supervision(available: (available ?? HostMemory.AvailablePhysicalBytes), clock: clock, commit: (memory ?? HostMemory.CommitBytes), id: id, log: log, store: store, turn: turn);
         var end = await supervisor.RunAsync().ConfigureAwait(continueOnCapturedContext: false);
 
         if (end is null) { return CliExit.Failed; }
@@ -96,7 +98,7 @@ public static class AgentSupervisor {
     }
 
     // One turn under supervision: its CLI, its streams, its summary and its end.
-    private sealed class Supervision(AgentRunStore store, string id, int turn, TimeProvider clock, StreamWriter log, Func<(long Charge, long Limit)?> commit) {
+    private sealed class Supervision(AgentRunStore store, string id, int turn, TimeProvider clock, StreamWriter log, Func<(long Charge, long Limit)?> commit, Func<long?> available) {
         private readonly Lock m_lock = new();
         private readonly TaskCompletionSource<AgentEndRecord> m_stopped = new(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
         private AgentTurnReading m_reading = AgentTurnReading.Empty;
@@ -146,7 +148,7 @@ public static class AgentSupervisor {
                     }
                     m_stop.Token.ThrowIfCancellationRequested();
                     end = await RunTurnAsync(launch: launch, run: run).ConfigureAwait(continueOnCapturedContext: false);
-                    end = await AgentChecks.FinishAsync(store: store, run: run, end: end, reading: m_reading, activity: Activity,
+                    end = await AgentChecks.FinishAsync(store: store, run: run, end: end, reading: m_reading, activity: Activity, available: available,
                         clock: clock, cancellationToken: m_stop.Token).ConfigureAwait(continueOnCapturedContext: false);
                 } catch (OperationCanceledException) when (m_stop.IsCancellationRequested) {
                     return null;

@@ -17,6 +17,7 @@ public sealed class AgentSupervisorLawTests {
     // A host under pressure may wait indefinitely. Only the admission law changes
     // this input, independently of the virtual deadlines and process fixtures.
     private static (long Charge, long Limit)? Room() => ((1L << 30), (8L << 30));
+    private static long? Free() => (16L << 30);
 
     // A CLI can stall before it reads a single byte. A prompt larger than the pipe must not prevent
     // either deadline from ending the process. Only the virtual clock can expire the deadlines.
@@ -273,6 +274,42 @@ public sealed class AgentSupervisorLawTests {
             Environment.SetEnvironmentVariable(value: path, variable: "PATH");
         }
     }
+    // l2-gate-claude's second and third attempts changed nothing, yet each ran the gate again on the commit it had failed.
+    [Fact]
+    public async Task A_retry_that_changes_nothing_keeps_the_gates_verdict_without_running_it_again() {
+        using var scratch = new ScratchStore();
+        using var checkout = new GitScratchCheckout();
+
+        checkout.Write(name: "Puck.slnx", text: "fixture");
+        var start = checkout.Commit(message: "base");
+
+        checkout.Write(name: "file", text: "change");
+        checkout.Commit(message: "change");
+        var fixture = CreateFixture(directory: scratch.Worktree);
+        var gate = Path.Combine(path1: scratch.Worktree, path2: "gate-runs");
+
+        File.Copy(destFileName: Path.Combine(path1: scratch.Worktree, path2: (OperatingSystem.IsWindows() ? "puck.exe" : "puck")), sourceFileName: fixture);
+        var store = scratch.Store;
+        var run = scratch.Run(id: "gate") with { Worktree = checkout.Root, BaseCommit = start, Extra = ["normal"] };
+
+        Assert.True(condition: store.TryCreate(run: run));
+        scratch.Claim(id: run.Id, turn: 1, session: "session");
+        var launcher = new RetryLauncher();
+        var runs = new AgentRuns(clock: TimeProvider.System, store: store, launcher: launcher);
+        var path = Environment.GetEnvironmentVariable(variable: "PATH");
+
+        try {
+            Environment.SetEnvironmentVariable(variable: "PATH", value: ((scratch.Worktree + Path.PathSeparator) + path));
+            for (var attempt = 1; (attempt <= 3); attempt++) {
+                await AgentSupervisor.RunAsync(clock: TimeProvider.System, id: run.Id, memory: Room, available: Free, store: store, turn: attempt, launcher: launcher).WaitAsync(timeout: HangGuard, cancellationToken: Token);
+                Assert.Single(collection: File.ReadAllLines(path: gate));
+            }
+            Assert.Contains(expectedSubstring: "Unchanged since the gate failed", actualString: File.ReadAllText(path: store.PromptOf(id: run.Id, turn: 3)));
+            Assert.Equal(expected: AgentRunState.ChecksFailed, actual: (await runs.StatusAsync(id: run.Id, cancellationToken: Token))!.State);
+        } finally {
+            Environment.SetEnvironmentVariable(value: path, variable: "PATH");
+        }
+    }
     [Fact]
     public async Task Stop_reaps_a_grandchild_after_its_launcher_exits_and_spares_an_unrelated_worker() {
         if (!OperatingSystem.IsWindows() && !File.Exists(path: "/usr/bin/setsid")) { Assert.Skip(reason: "Requires Windows jobs or setsid."); }
@@ -331,6 +368,7 @@ public sealed class AgentSupervisorLawTests {
 
             File.WriteAllText(contents: """
                 #!/bin/sh
+                if [ "$1" = gate ]; then echo run >> "$(dirname "$0")/gate-runs"; echo 'gate: FAILED: fixture'; exit 1; fi
                 for arg do
                     if [ "$arg" = orphan ]; then
                         read line
@@ -357,6 +395,11 @@ public sealed class AgentSupervisorLawTests {
             syntaxTrees: [CSharpSyntaxTree.ParseText(text: """
                 class Program {
                     static void Main(string[] args) {
+                        if (args[0] == "gate") {
+                            System.IO.File.AppendAllText(System.IO.Path.Combine(System.IO.Path.GetDirectoryName(System.Reflection.Assembly.GetExecutingAssembly().Location), "gate-runs"), "run\n");
+                            System.Console.WriteLine("gate: FAILED: fixture");
+                            System.Environment.Exit(1);
+                        }
                         var mode = args[args.Length - 1];
                         if (mode == "orphan" || mode == "middle") {
                             if (mode == "orphan") { System.Console.ReadLine(); }

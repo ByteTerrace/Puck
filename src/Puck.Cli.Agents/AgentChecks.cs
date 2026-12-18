@@ -1,12 +1,11 @@
 using System.ComponentModel;
 using Puck.Abstractions;
-using Puck.Hosting;
 
 namespace Puck.Cli.Agents;
 
 internal static class AgentChecks {
     internal static async Task<AgentEndRecord> FinishAsync(AgentRunStore store, AgentRunRecord run, AgentEndRecord end, AgentTurnReading reading,
-        Action<string> activity, TimeProvider clock, CancellationToken cancellationToken) {
+        Action<string> activity, Func<long?> available, TimeProvider clock, CancellationToken cancellationToken) {
         var head = await AgentGit.HeadAsync(worktree: run.Worktree, cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
 
         end = end with { EndCommit = head };
@@ -18,7 +17,7 @@ internal static class AgentChecks {
         var changed = (head != run.BaseCommit);
 
         if (changed && File.Exists(path: Path.Combine(path1: run.Worktree, path2: "Puck.slnx"))) {
-            while (HostMemory.AvailablePhysicalBytes() is < (10L << 30)) {
+            while (available() is < (10L << 30)) {
                 activity(obj: "queued for gate: waiting for 10 GiB free");
                 await Task.Delay(cancellationToken: cancellationToken, delay: AgentSupervisor.Publish, timeProvider: clock).ConfigureAwait(continueOnCapturedContext: false);
             }
