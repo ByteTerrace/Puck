@@ -561,6 +561,64 @@ public static unsafe class ProductLaws {
 
     // ---- the stub's executable image
 
+    [Law("products/start-name")]
+    public static void StartName() {
+        var result = FrontLaws.Compile("module M export fn start() -> u32 { return 7 }");
+        Assert.True(result.Succeeded, string.Join("\n", result.Diagnostics));
+        using var code = Native.Load(result.Modules["M"].Pir!, ["start"]);
+        Assert.Equal(7L, code.Call("start"), "an ordinary function called start");
+    }
+
+    [Law("products/import-aliases")]
+    public static void ImportAliases() {
+        var c = FrontLaws.Compile("""
+            module Main
+            import Query
+            foreign win64 "kernel32.dll" { fn get() -> u32 as "GetCurrentProcessId" }
+            entry(peb: ptr) -> u32 { return get() ^ Query.thread() }
+
+            module Query
+            foreign win64 "kernel32.dll" { fn get() -> u32 as "GetCurrentThreadId" }
+            export fn thread() -> u32 { return get() }
+            """);
+        Assert.True(c.Succeeded, string.Join("\n", c.Diagnostics));
+        var image = Builder.Executable(c.Modules["Main"], c.Modules, ExecutablePlatform.Windows);
+        var symbols = image.Fixups.Where(f => f.Target == FixupTarget.Import).Select(f => image.Imports[(int)f.TargetOffset / 8].Symbol);
+        Assert.Equal("ExitProcess GetCurrentProcessId GetCurrentThreadId", string.Join(' ', symbols.Order(StringComparer.Ordinal)), "each module's local name resolves to its own symbol");
+    }
+
+    /// <summary>The stub calls the node's mapped run by address and supplies a Puck function in the HostTable.</summary>
+    [Law("products/dispatch")]
+    public static void Dispatch() {
+        var launcher = FrontLaws.Compile("""
+            module Launch
+            foreign puck { fn run(host: ptr, arena: ptr) -> u32 }
+            fn report(dest: ptr, count: u64) {
+              store(u64, dest, count)
+            }
+            export fn launch(target: ptr, arena: ptr) -> u32 {
+              let host = stack(272)
+              store(ptr, host + 56, address(report))
+              return run(target, host, arena)
+            }
+            """);
+        Assert.True(launcher.Succeeded, string.Join("\n", launcher.Diagnostics));
+        var node = FrontLaws.Compile("""
+            module Node
+            export fn run(host: Host, arena: ptr) -> u32 {
+              host.log(arena, 42)
+              return load(u32, arena)
+            }
+            """);
+        Assert.True(node.Succeeded, string.Join("\n", node.Diagnostics));
+        var images = new[] { launcher.Modules["Launch"].Image, node.Modules["Node"].Image };
+        var plan = Plans.Slice with { Code = images.Select(i => new CodeEntry(i, Seq<CodeSlot>.Empty)).ToArray() };
+        using var code = new Mapping(plan, Objects(launcher, node));
+        ulong result = 0;
+        Assert.Equal(42u, Enter(code.Export(0, 0), code.Export(1, 0), (nint)(&result)), "the node's return");
+        Assert.Equal(42UL, result, "the callback's write");
+    }
+
     /// <summary>A program over two modules with a cell, tables and a foreign call, linked for a platform.</summary>
     static ExecutableImage Linked(ExecutablePlatform platform) {
         var foreign = platform == ExecutablePlatform.Windows ? "foreign win64 \"kernel32.dll\" {\n  fn GetCurrentProcessId() -> u32\n}\n"
