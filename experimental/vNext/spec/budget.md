@@ -53,8 +53,11 @@ and 256 are a model's figures, as their image names are.
 For plan `B` composed against predecessors `P` (the plans its migrations come from, `spec/plan.md` §6):
 
 ```
-cpu need(B) = max over A in P ∪ {none} of (arena(A) + slots(A))      the plan being replaced, during the swap
-            + arena(B) + slots(B) + envs(B) + inputs(B)
+cpu need(B) = max over A in P ∪ {none} of (arena(A) + slots(A) + beside(A, B))     the plan being replaced, during the swap
+            + arena(B) + slots(B) + running(B)
+running(X)  = envs(X) + inputs(X)                                     what a ticking world has beside its arena and slots
+beside(A, B) = running(A) where running(A) < running(B)               A ticks until the switch: both sets stand
+             = running(A) − running(B) otherwise                      B takes over A's memory at the switch, in place
 arena(X)    = X's arena size (a multiple of 4096)
 slots(X)    = 64 + 3 × round(64 + round(P_X, 8) + P_X, 64)           the present region (spec/layout.md §10)
 envs(B)     = Σ over instance blocks of round(24 + 8 × (reads + writes), 8)    each TickEnv (spec/abi.md §1)
@@ -67,7 +70,8 @@ max TickInput(B) = 8 + 1 + 32                                          tick, fla
                  + 2 + 10 × (outbound event ports)
 ```
 
-Older inputs go to the store (durable, on disk), never to memory. The slice, with no predecessor: arena 4096, present
+The retained inputs are a ring in the world's own memory, where each tick's `TickInput` is sealed, so nothing that holds one is
+sized for a kind of seat. Older inputs go to the store (durable, on disk), never to memory. The slice, with no predecessor: arena 4096, present
 region 64 + 3 × 128 = 448, one `TickEnv` of 32, inputs 60 × 61 = 3660: **8236 bytes**, against 64 KiB declared. After an
 edit (a predecessor of the same shape) the need is 12780. The composer refuses a plan whose need exceeds its declaration
 (`BUD01`), naming the largest terms.
@@ -135,5 +139,5 @@ of private bytes on the 4070 through device creation and one pipeline: that is t
 
 ## Vectors
 
-Law `budget/need`: the CPU need and the largest `TickInput` of the slice's plans (first, and after an edit), and
+Law `budget/swap`: what stands during a swap between plans whose inputs differ in size. Law `budget/need`: the CPU need and the largest `TickInput` of the slice's plans (first, and after an edit), and
 `BUD01`. The budget section's bytes are in every plan vector (`spec/vectors/plan/`), its needs among their values.
