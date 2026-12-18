@@ -37,6 +37,9 @@ public sealed partial class SdfWorldTables {
     private uint m_posedVertices;
     private uint[] m_poseTableWords = [];
     private uint[] m_poseSetWords = [];
+    // The sets' rows this lay computes, compared with the last laid (m_poseSetWords) and written from; their own array, as
+    // the per-row words' rewrite fills m_poseTableWords whole between the two.
+    private uint[] m_poseSetLaid = [];
     private uint[] m_poseJobWords = [];
     private readonly uint[] m_poseFlowWords = new uint[SdfMeshPosed.FlowWords];
     private readonly uint[] m_consumedPoseFlow = new uint[SdfMeshPosed.FlowInputWords];
@@ -165,9 +168,9 @@ public sealed partial class SdfWorldTables {
         // The sets' rows: each set's overlay and its first place.
         var setWordCount = (4 * sets);
 
-        ArrayCapacity.EnsureLength(ref m_poseTableWords, setWordCount);
+        ArrayCapacity.EnsureLength(ref m_poseSetLaid, setWordCount);
 
-        var setWords = m_poseTableWords.AsSpan(start: 0, length: setWordCount);
+        var setWords = m_poseSetLaid.AsSpan(start: 0, length: setWordCount);
 
         for (var set = 0; (set < sets); set++) {
             var overlay = SdfPoseOverlay.OverlayOf(views: frame.Views, set: set);
