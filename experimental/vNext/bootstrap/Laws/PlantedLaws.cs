@@ -19,4 +19,17 @@ public static class PlantedLaws {
         var refusal = Assert.Refuses("FRM01", () => GpuRules.Check(blob), "a module of two functions");
         Assert.True(refusal.Text.Contains("call-free", StringComparison.Ordinal), refusal.Text);
     }
+
+    /// <summary>A shift by 31 stands and one by 32, the first that is poison (SPIR-V, OpShiftLeftLogical), is refused by its constant (spec/frame.md §2, proved-shift).</summary>
+    [Law("spirv/shift-by-the-width")]
+    public static void ShiftByTheWidth() {
+        var module = Parser.Parse("module shift\nfn @pixel(%x: u32 @location(0)) -> (u32 @location(0)) effect gpu stage fragment {\n  %n = const u32 31\n  %r = shl %x, %n\n  return %r\n}\n");
+        var words = MemoryMarshal.Cast<byte, uint>(Backend.Compile(module, "pixel")).ToArray();
+        GpuRules.Check(MemoryMarshal.AsBytes<uint>(words));
+        var at = Array.FindIndex(words, w => w == ((4u << 16) | Ops.Constant)) + 3;
+        Assert.Equal(31u, words[at], "the shift's constant, which is the module's only one");
+        words[at] = 32;
+        var refusal = Assert.Refuses("FRM01", () => GpuRules.Check(MemoryMarshal.AsBytes<uint>(words)), "a shift by 32");
+        Assert.True(refusal.Text.Contains("proved-shift", StringComparison.Ordinal), refusal.Text);
+    }
 }

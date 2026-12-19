@@ -17,7 +17,7 @@ namespace Puck.Laws;
 /// <item>it starts only from a tree git calls clean, whose laws are built;</item>
 /// <item>it plants in a copy under <c>out/plant</c> and never writes in the checkout, so a run that is killed leaves nothing there, and the next
 /// run brings the copy back to the checkout;</item>
-/// <item>the copy's build has to give each Puck library that the checkout's has, byte for byte (a build here is the same in every directory),
+/// <item>the copy's build has to give each library that the checkout's has, byte for byte (a build here is the same in every directory),
 /// before the first bug and again after each one is taken out; where one differs the run ends;</item>
 /// <item>a bug in C# has to change some library, or nothing was planted.</item>
 /// </list>
@@ -208,11 +208,11 @@ public static class Planting {
             }
         }
 
-        /// <summary>Each Puck library a tree's laws run on, by its name and the digest of its bytes.</summary>
+        /// <summary>Each library a tree's laws run on, by its name and the digest of its bytes: all are its own, since vNext takes no package.</summary>
         static SortedDictionary<string, string> Libraries(string root) {
             var found = new SortedDictionary<string, string>(StringComparer.Ordinal);
             if (Directory.Exists(Output(root))) {
-                foreach (var f in Directory.GetFiles(Output(root), "Puck.*.dll")) {
+                foreach (var f in Directory.GetFiles(Output(root), "*.dll")) {
                     found[Path.GetFileName(f)] = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(f)));
                 }
             }

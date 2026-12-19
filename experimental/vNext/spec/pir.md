@@ -289,7 +289,9 @@ target 1 does not read it yet.
 "Precision and Operation of SPIR-V Instructions"): `+ - ×` and a whole number's conversion are correctly rounded, in a direction that is the device's own; `/` is within 2.5
 units in the last place for a divisor of magnitude 2⁻¹²⁶ to 2¹²⁶; negation, `abs`, `min`, `max` and comparisons are exact; a subnormal may become zero;
 and nothing is promised of an infinity or a NaN. Target 1 writes neither `NoContraction` nor the float controls, so a device may also
-fuse and rearrange several operations as if they were exact ("implementations are allowed to implement a + b - a … as b"). So an `f32` in GPU
+fuse and rearrange several operations as if they were exact ("implementations are allowed to implement a + b - a … as b"), and devices
+do: the RTX 4070 (driver 621.47) gives some expressions of three sums a value that no rounding of them in order gives (`gpu/values` without
+its decorations, seed 798886). So an `f32` in GPU
 code is IEEE 754's only up to that, where CPU code gives its nearest result. Open: whether the language should offer a way to ask for exactness.
 
 **Judged by values.** Law `spirv/forms` runs every form an instruction of the subset has (740: each operation, kind, number of lanes and broadcast that
