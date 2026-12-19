@@ -314,6 +314,9 @@ fn range(server: ptr, text: ptr, first_text: ptr, last_text: ptr) -> u32 {
 }
 
 fn head(server: ptr, channel: ptr, known: ptr, wait_text: ptr) -> u32 {
+  // Http builds its path and headers in buffers made for a channel's name and a manifest's (spec/release.md §1), so nothing longer goes there.
+  if Bytes.length(channel, 33) > 32 { return usage() }
+  if u64(known) != 0 and not name(known, stack(32)) { return usage() }
   let wait = if u64(wait_text) == 0 then 0 else decimal_argument(wait_text)
   if wait > 3600 { return usage() }
   let text = Os.reserve(1048576)

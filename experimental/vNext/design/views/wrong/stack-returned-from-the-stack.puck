@@ -1,0 +1,7 @@
+// refused E011: S5. What was stored in lines is the stack's.
+module Wrong
+export fn wrong() -> [u8] {
+  let lines = stack([[u8]; 2])
+  lines[0] = stack([u8; 64])
+  return lines[0]
+}

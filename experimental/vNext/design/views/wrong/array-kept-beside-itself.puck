@@ -1,0 +1,9 @@
+// refused E011: keep is right by itself, and may store in mine a view of mine.
+module Wrong
+struct Box { view: [u8] name: [u8; 64] }
+fn keep(box: &Box) { box.view = box.name }
+export fn wrong() -> [u8] {
+  let mine = stack(Box)
+  keep(&mine)
+  return mine.view
+}

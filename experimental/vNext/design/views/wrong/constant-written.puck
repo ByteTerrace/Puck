@@ -1,0 +1,11 @@
+// refused T001, at fill(&lines): through &[[u8]] it would store a text that only reads, and lines would then write it.
+module Wrong
+fn fill(lines: &[[u8]]) {
+  if length(lines) > 0 { lines[0] = "constant" }
+}
+export fn wrong(lines: &[&[u8]]) {
+  if length(lines) == 0 { return }
+  fill(&lines)
+  let line = lines[0]
+  if length(line) > 0 { line[0] = 1 }
+}

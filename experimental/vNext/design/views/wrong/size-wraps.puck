@@ -1,0 +1,7 @@
+// gives 0: wrong(140737488355328): S1. 2^47 elements of 2^18 bytes are 2^65 bytes; a view has 2^47 at most, so the claim has no answer.
+module Wrong
+struct Big { bytes: [u8; 262144] }
+export fn wrong(count: u64) -> u64 {
+  let some = claim([Big], ptr(4096), count) else { return 0 }
+  return size(some) + 1
+}

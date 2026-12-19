@@ -1,0 +1,4 @@
+// refused T031: S3. This reads a view nobody made, and no law counts it. claim([Line], p, 1) says what it does.
+module Wrong
+struct Line { text: [u8] }
+export fn wrong(p: ptr) -> u64 { return length(Line(p).text) }

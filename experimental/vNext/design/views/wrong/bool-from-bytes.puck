@@ -1,0 +1,7 @@
+// refused T031: S3. A byte of 2 is no bool.
+module Wrong
+struct Flag { set: bool }
+export fn wrong(data: [u8]) -> bool {
+  let flag = [Flag; 1](data) else { return false }
+  return flag[0].set
+}

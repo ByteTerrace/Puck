@@ -1,0 +1,4 @@
+// refused T012: S5. No interface's hash says that both sides agree what it is. Pass an address and a count.
+module Wrong
+foreign puck { fn run(text: [u8]) -> u32 }
+export fn wrong(entry: ptr, text: [u8]) -> u32 { return run(entry, text) }

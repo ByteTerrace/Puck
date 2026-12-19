@@ -1,0 +1,8 @@
+// refused N011: what is reached through a view that only reads only reads.
+module Wrong
+struct Writer { to: &[u8] }
+export fn wrong(writers: [Writer]) {
+  if length(writers) == 0 { return }
+  let to = writers[0].to
+  if length(to) > 0 { to[0] = 1 }
+}
