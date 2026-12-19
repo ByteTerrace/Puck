@@ -7,7 +7,7 @@ namespace Puck.Laws;
 
 /// <summary>The node's own libraries (src/node), compiled, mapped by the stub and called, against the C# formats that define the spec's bytes.</summary>
 public static unsafe class NodeLibraryLaws {
-    static readonly Lazy<MappedModules> Code = new(() => new MappedModules(MappedModules.Node.Value, "Migrations", "Devices", "Presents", "Inputs"));
+    static readonly Shared<MappedModules> Code = new("the node's libraries, mapped", () => new MappedModules(MappedModules.Node.Value, "Migrations", "Devices", "Presents", "Inputs"));
 
     static ulong Call(string module, string export, params long[] args) => Code.Value.Call(module, export, args);
 
