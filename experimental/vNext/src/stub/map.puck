@@ -1,0 +1,164 @@
+// The two-phase map (spec/image.md §5), host.map's only door to executable memory: check every entry's image, assign
+// every base, then seal every binding, so a failure anywhere unmaps all of it and nothing ran.
+//
+// A mapping is pages the caller gets from map: at 0 the entry count n, then n entries of 64 bytes:
+//   0 the image's verified bytes (ptr)   8 their length (u64)   16 the base (ptr)   24 the extent (u64)
+//   32 the entry's offset in the plan (u64)   40 the data cells' page (ptr, null if none)   48 the plan (ptr)
+module Map
+import Os
+import Cas
+import Pkm
+import Plan
+import Bytes
+
+fn entry(mapping: ptr, i: u32) -> ptr { return mapping + 64 + u64(i) * 64 }
+
+// Maps the node plan's code; 0 with the mapping's address at out, else the refusal's PKM number (20 for bytes that do
+// not hash to their name, 21 to 23 for a slot, 1 to 12 from an image) or 100 when the OS refused.
+export fn map(root: ptr, plan: ptr, out: ptr) -> u32 {
+  let n = Plan.code_count(plan)
+  let mapping = Os.reserve(64 + u64(n) * 64)
+  if u64(mapping) == 0 { return 100 }
+  store(u32, mapping, n)
+  // 1. Check: each image verified against its name, read, and its slots paired with its imports.
+  for i in 0..n bound 4096 {
+    let e = entry(mapping, i)
+    let at = Plan.entry_at(plan, i)
+    store(u64, e + 32, at)
+    store(ptr, e + 48, plan)
+    let name = Plan.image_of(plan, at)
+    if u64(name) == 0 { return failed(mapping, i, 3) }
+    let code = Cas.open_object(root, name, e, e + 8)
+    if code == 1 or code == 2 { return failed(mapping, i, 20) }
+    if code != 0 { return failed(mapping, i, 100) }
+    let image = load(ptr, e)
+    let refusal = Pkm.check(image, load(u64, e + 8))
+    if refusal != 0 { return failed(mapping, i + 1, refusal) }
+    if Plan.slot_count(plan, at) != Pkm.imports(image) { return failed(mapping, i + 1, 21) }
+    for s in 0..Pkm.imports(image) bound 65536 {
+      let kind = load(u32, Pkm.import_at(image, s) + 64)
+      let target = Plan.slot_target(plan, at, s)
+      let ordinal = Plan.slot_ordinal(plan, at, s)
+      // A function import names an entry and its own ordinal; a data cell's slot is the cell, a platform import's the
+      // platform (spec/image.md §5 step 1).
+      var paired = false
+      if kind == 1 { paired = target < n and ordinal == load(u32, Pkm.import_at(image, s) + 68) }
+      if kind == 2 { paired = target == 0xFFFFFFFF and ordinal == 0 }
+      if kind == 3 { paired = target == 0xFFFFFFFE and ordinal == 0 }
+      if not paired { return failed(mapping, i + 1, 21) }
+    }
+  }
+  // 2. Assign bases: each entry's extent, read-write, with its text and const copied in.
+  for i in 0..n bound 4096 {
+    let e = entry(mapping, i)
+    let image = load(ptr, e)
+    let extent = Pkm.extent(image)
+    let base = Os.reserve(extent)
+    if u64(base) == 0 { return unmapped(mapping, 100) }
+    store(ptr, e + 16, base)
+    store(u64, e + 24, extent)
+    Bytes.copy(base, Pkm.text_at(image), u64(Pkm.text_size(image)))
+    Bytes.copy(base + u64(Pkm.const_rva(image)), Pkm.const_at(image), u64(Pkm.const_size(image)))
+  }
+  // 3. Seal bindings: each slot by its kind, then text RX, const and slots R, and the unwind rows registered.
+  for i in 0..n bound 4096 {
+    let refusal = seal(mapping, i)
+    if refusal != 0 { return unmapped(mapping, refusal) }
+  }
+  store(ptr, out, mapping)
+  return 0
+}
+
+fn seal(mapping: ptr, i: u32) -> u32 {
+  let e = entry(mapping, i)
+  let image = load(ptr, e)
+  let base = load(ptr, e + 16)
+  let plan = load(ptr, e + 48)
+  let at = load(u64, e + 32)
+  let slots = base + u64(Pkm.binding_rva(image))
+  let m = Pkm.imports(image)
+  if m > 0 {
+    let cells = Os.reserve(u64(m) * 64)
+    if u64(cells) == 0 { return 100 }
+    store(ptr, e + 40, cells)
+  }
+  for s in 0..m bound 65536 {
+    let value = stack(8)
+    let refusal = binding(mapping, e, s, value)
+    if refusal != 0 { return refusal }
+    store(ptr, slots + u64(s) * 8, load(ptr, value))
+  }
+  let code = u64(Pkm.const_rva(image))
+  let extent = load(u64, e + 24)
+  if not Os.protect(base, code, true) { return 100 }
+  if extent > code and not Os.protect(base + code, wrap(extent - code), false) { return 100 }
+  let rows = base + u64(Pkm.unwind_rva(image))
+  if not Os.add_unwind(rows, Pkm.unwind_count(image), base) { return 100 }
+  return 0
+}
+
+// The value of slot s of entry e, by its import's kind (spec/image.md §5 step 3), into value; 0, or the refusal.
+fn binding(mapping: ptr, e: ptr, s: u32, value: ptr) -> u32 {
+  let image = load(ptr, e)
+  let record = Pkm.import_at(image, s)
+  let kind = load(u32, record + 64)
+  // 1, a function: the target entry's base plus its export's offset, once interface, ordinal and signature agree.
+  if kind == 1 {
+    let plan = load(ptr, e + 48)
+    let at = load(u64, e + 32)
+    let target = entry(mapping, min(Plan.slot_target(plan, at, s), 4095))
+    let ordinal = Plan.slot_ordinal(plan, at, s)
+    let other = load(ptr, target)
+    if not Bytes.equal(Pkm.interface(other), record, 32) { return 22 }
+    if ordinal >= Pkm.exports(other) { return 21 }
+    let export = Pkm.export_at(other, ordinal)
+    if not Bytes.equal(export + 16, record + 32, 32) { return 23 }
+    store(ptr, value, load(ptr, target + 16) + u64(load(u32, export + 8)))
+    return 0
+  }
+  // 2, a data cell: a fresh zeroed 64-byte cell of the stub's.
+  if kind == 2 {
+    store(ptr, value, load(ptr, e + 40) + u64(s) * 64)
+    return 0
+  }
+  // 3, a platform import: this image's own thunk for the stub's C convention (Formats' PkmImport.ThunkFor): the
+  // System V thunk at ordinal, the Win64 thunk at alternate.
+  let thunk = if Os.convention() == 1 then load(u32, record + 68) else load(u32, record + 72)
+  store(ptr, value, load(ptr, e + 16) + u64(thunk))
+  return 0
+}
+
+// The address of export ordinal of code entry index, or null.
+export fn export_address(mapping: ptr, index: u32, ordinal: u32) -> ptr {
+  if index >= load(u32, mapping) { return null }
+  let e = entry(mapping, index)
+  let image = load(ptr, e)
+  if ordinal >= Pkm.exports(image) { return null }
+  return load(ptr, e + 16) + u64(load(u32, Pkm.export_at(image, ordinal) + 8))
+}
+
+fn failed(mapping: ptr, opened: u32, refusal: u32) -> u32 {
+  for i in 0..opened bound 4096 {
+    let view = load(ptr, entry(mapping, i))
+    if u64(view) != 0 { Cas.drop(view) }
+  }
+  Os.release(mapping)
+  return refusal
+}
+
+fn unmapped(mapping: ptr, refusal: u32) -> u32 {
+  unmap(mapping)
+  return refusal
+}
+
+// Unmaps everything a mapping holds (its pages released; the image pool's reuse is the node's budget, spec/image.md §7).
+export fn unmap(mapping: ptr) {
+  let n = load(u32, mapping)
+  for i in 0..n bound 4096 {
+    let e = entry(mapping, i)
+    if u64(load(ptr, e + 16)) != 0 { Os.release(load(ptr, e + 16)) }
+    if u64(load(ptr, e + 40)) != 0 { Os.release(load(ptr, e + 40)) }
+    if u64(load(ptr, e)) != 0 { Cas.drop(load(ptr, e)) }
+  }
+  Os.release(mapping)
+}

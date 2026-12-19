@@ -1,0 +1,366 @@
+// The stub's channel client (spec/channel.md): HTTP/1.1 GETs over plain sockets, one request per connection, with
+// byte ranges and the head's long-poll. Integrity comes from hashes: an object is streamed into the store while it is
+// hashed and kept only if it hashes to its name (Cas).
+//
+// Each function gives 0 when it did what it says, an HTTP status (100 to 599) when the response is well formed but is
+// not that, or one of:
+//   1 to 7   CHN01 to CHN07, the message reader's refusals
+//   8        no connection (the address is not a.b.c.d:port, or connect or send failed)
+//   9        the object's bytes do not hash to its name, so nothing was kept
+//   10       a 206's Content-Range is not the range asked for
+//   11       the store refused (the OS)
+//   12       the body is larger than the buffer given
+//
+// A response's facts go to info, 128 bytes the caller owns: 0 status (u32), 4 flags (u32: 1 Content-Length, 2
+// Transfer-Encoding, 4 ETag, 8 Content-Range), 8 Content-Length (u64), 16 first, 24 last, 32 total (Content-Range),
+// 40 the ETag's text (up to 64 bytes, without its quotes), 104 its length (u32).
+module Http
+import Os
+import Bytes
+import Cas
+
+// A connection is 16,448 bytes: 0 the socket (u64), 8 bytes buffered (u64), 16 bytes consumed (u64), 64 the buffer.
+fn buffer(c: ptr) -> ptr { return c + 64 }
+
+fn put(to: ptr, at: u64, text: ptr) -> u64 { return Bytes.append(to, u32(min(at, 3800)), text) }
+
+// a.b.c.d:port, as IPv4 (most significant byte first) and port; false for anything else.
+fn endpoint(server: ptr, ipv4: ptr, port: ptr) -> bool {
+  var at: u64 = 0
+  var value: u32 = 0
+  for part in 0..5 {
+    var width: u64 = 0
+    var n: u32 = 0
+    while width < 6 bound 6 {
+      let c = load(u8, server + at)
+      if c < 48 or c > 57 { break }
+      n = min(n, 100000) * 10 + u32(c - 48)
+      width = width + 1
+      at = wrap(at + 1)
+    }
+    if width == 0 { return false }
+    let c = load(u8, server + at)
+    if part < 3 {
+      if c != 46 or n > 255 { return false }
+      value = (value << 8) | n
+      at = wrap(at + 1)
+    } else {
+      if part == 3 {
+        if c != 58 or n > 255 { return false }
+        store(u32, ipv4, (value << 8) | n)
+        at = wrap(at + 1)
+      } else {
+        if c != 0 or n == 0 or n > 65535 { return false }
+        store(u32, port, n)
+        return true
+      }
+    }
+  }
+  return false
+}
+
+// Connects and sends a GET of path with Host and the extra header lines (each ending CRLF, or an empty string).
+fn request(c: ptr, server: ptr, path: ptr, extra: ptr) -> bool {
+  let ipv4 = stack(8)
+  let port = stack(8)
+  if not endpoint(server, ipv4, port) { return false }
+  let s = Os.connect_tcp(load(u32, ipv4), load(u32, port))
+  if s == 0 { return false }
+  store(u64, c, s)
+  store(u64, c + 8, 0)
+  store(u64, c + 16, 0)
+  let text = stack(4096)
+  var n = put(text, 0, "GET ")
+  n = put(text, n, path)
+  n = put(text, n, " HTTP/1.1\r\nHost: ")
+  n = put(text, n, server)
+  n = put(text, n, "\r\n")
+  n = put(text, n, extra)
+  n = put(text, n, "\r\n")
+  if not Os.send_all(s, text, n) {
+    Os.close_socket(s)
+    return false
+  }
+  return true
+}
+
+fn more(c: ptr) -> bool {
+  let filled = min(load(u64, c + 8), 16384)
+  if filled == 16384 { return false }
+  let got = Os.receive(load(u64, c), buffer(c) + filled, 16384 - filled)
+  if got == 0 { return false }
+  store(u64, c + 8, filled + min(got, 16384 - filled))
+  return true
+}
+
+// The offset just past the blank line ending the head in the first filled bytes, or 0.
+fn head_end(data: ptr, filled: u64) -> u64 {
+  if filled < 4 { return 0 }
+  for i in 0..filled - 3 bound 16384 {
+    if load(u8, data + i) == 13 and load(u8, data + i + 1) == 10 and load(u8, data + i + 2) == 13 and load(u8, data + i + 3) == 10 { return i + 4 }
+  }
+  return 0
+}
+
+fn lower(c: u8) -> u8 { return if c >= 65 and c <= 90 then c + 32 else c }
+
+// Whether the count bytes at a are name, ignoring ASCII case (header names are case-insensitive).
+fn named(a: ptr, count: u64, name: ptr) -> bool {
+  if count != Bytes.length(name, 64) { return false }
+  for i in 0..count bound 64 {
+    if lower(load(u8, a + i)) != load(u8, name + i) { return false }
+  }
+  return true
+}
+
+// The decimal at text, up to the first byte that is not a digit; its length goes to used.
+fn digits(text: ptr, limit: u64, used: ptr) -> u64 {
+  var n: u64 = 0
+  while n < limit and n < 19 bound 19 {
+    let c = load(u8, text + n)
+    if c < 48 or c > 57 { break }
+    n = n + 1
+  }
+  store(u64, used, n)
+  return Bytes.number(text, n)
+}
+
+// "bytes first-last/total" into info's range fields; false if it is not that.
+fn content_range(value: ptr, count: u64, info: ptr) -> bool {
+  if count < 9 or not Bytes.equal(value, "bytes ", 6) { return false }
+  let used = stack(8)
+  var at: u64 = 6
+  let first = digits(value + at, wrap(count - at), used)
+  at = wrap(at + load(u64, used))
+  if first == 18446744073709551615 or at >= count or load(u8, value + at) != 45 { return false }
+  at = wrap(at + 1)
+  let last = digits(value + at, wrap(count - at), used)
+  at = wrap(at + load(u64, used))
+  if last == 18446744073709551615 or at >= count or load(u8, value + at) != 47 { return false }
+  at = wrap(at + 1)
+  let total = digits(value + at, wrap(count - at), used)
+  at = wrap(at + load(u64, used))
+  if total == 18446744073709551615 or at != count { return false }
+  store(u64, info + 16, first)
+  store(u64, info + 24, last)
+  store(u64, info + 32, total)
+  return true
+}
+
+// Reads and parses the response head into info; 0, or a CHN number.
+fn head(c: ptr, info: ptr) -> u32 {
+  Bytes.fill(info, 0, 128)
+  var end: u64 = 0
+  while end == 0 bound 16384 {
+    end = head_end(buffer(c), min(load(u64, c + 8), 16384))
+    if end == 0 {
+      if load(u64, c + 8) >= 8192 { return 7 }
+      if not more(c) { return 1 }
+    }
+  }
+  if end > 8192 { return 7 }
+  let data = buffer(c)
+  // The status line: HTTP/1.1, a space, three digits, then a space or the line's end.
+  if end < 14 or not Bytes.equal(data, "HTTP/1.1 ", 9) { return 2 }
+  let a = load(u8, data + 9)
+  let b = load(u8, data + 10)
+  let d = load(u8, data + 11)
+  let after = load(u8, data + 12)
+  if a < 49 or a > 53 or b < 48 or b > 57 or d < 48 or d > 57 or (after != 32 and after != 13) { return 2 }
+  store(u32, info, u32(a - 48) * 100 + u32(b - 48) * 10 + u32(d - 48))
+  var at: u64 = 12
+  while at < end and load(u8, data + at) != 10 bound 8192 { at = wrap(at + 1) }
+  at = wrap(at + 1)
+  // Header lines up to the blank line.
+  while wrap(at + 2) < end bound 8192 {
+    var line_end = at
+    while line_end < end and load(u8, data + line_end) != 13 bound 8192 { line_end = wrap(line_end + 1) }
+    var colon = at
+    while colon < line_end and load(u8, data + colon) != 58 bound 8192 { colon = wrap(colon + 1) }
+    if colon == line_end or colon == at { return 3 }
+    var value = wrap(colon + 1)
+    while value < line_end and load(u8, data + value) == 32 bound 8192 { value = wrap(value + 1) }
+    var value_end = line_end
+    while value_end > value and load(u8, data + wrap(value_end - 1)) == 32 bound 8192 { value_end = wrap(value_end - 1) }
+    let name = data + at
+    let name_count = wrap(colon - at)
+    let v = data + value
+    let count = wrap(value_end - value)
+    let flags = load(u32, info + 4)
+    if named(name, name_count, "content-length") {
+      let used = stack(8)
+      let length = digits(v, count, used)
+      if length == 18446744073709551615 or load(u64, used) != count { return 4 }
+      store(u64, info + 8, length)
+      store(u32, info + 4, flags | 1)
+    }
+    if named(name, name_count, "transfer-encoding") { store(u32, info + 4, flags | 2) }
+    if named(name, name_count, "etag") and count >= 2 and count <= 66 and load(u8, v) == 34 and load(u8, v + wrap(count - 1)) == 34 {
+      Bytes.copy(info + 40, v + 1, wrap(count - 2))
+      store(u32, info + 104, u32(wrap(count - 2)))
+      store(u32, info + 4, flags | 4)
+    }
+    if named(name, name_count, "content-range") {
+      if content_range(v, count, info) { store(u32, info + 4, load(u32, info + 4) | 8) }
+    }
+    at = wrap(line_end + 2)
+  }
+  store(u64, c + 16, end)
+  let status = load(u32, info)
+  let bodiless = status == 204 or status == 304 or status < 200
+  if not bodiless and (load(u32, info + 4) & 2 != 0 or load(u32, info + 4) & 1 == 0) { return 4 }
+  return 0
+}
+
+// Reads the body's Content-Length bytes into a store writer (when writer is not null) or into buffer; 0, or 1 when the
+// connection ends inside it, 11 when the store refused, 12 when it does not fit.
+fn body(c: ptr, info: ptr, writer: ptr, into: ptr, capacity: u64) -> u32 {
+  let want = load(u64, info + 8)
+  if u64(writer) == 0 and want > capacity { return 12 }
+  var have: u64 = 0
+  var consumed = min(load(u64, c + 16), 16384)
+  while have < want bound 4294967295 {
+    let filled = min(load(u64, c + 8), 16384)
+    if consumed >= filled {
+      store(u64, c + 8, 0)
+      consumed = 0
+      if not more(c) { return 1 }
+    } else {
+      let part = min(wrap(filled - consumed), wrap(want - have))
+      if u64(writer) != 0 {
+        if not Cas.part(writer, buffer(c) + consumed, part) { return 11 }
+      } else {
+        Bytes.copy(into + have, buffer(c) + consumed, part)
+      }
+      have = wrap(have + part)
+      consumed = wrap(consumed + part)
+    }
+  }
+  return 0
+}
+
+fn close(c: ptr) { Os.close_socket(load(u64, c)) }
+
+fn object_path(path: ptr, name: ptr) {
+  put(path, 0, "/o/")
+  Bytes.hex(path + 3, name, 32)
+}
+
+// GET /o/<name> into the store under root, kept only if it hashes to name. With chunk 0 it is one request; otherwise
+// ranged requests of chunk bytes each (206 and Content-Range checked), resumable by design.
+export fn object(server: ptr, root: ptr, name: ptr, chunk: u64) -> u32 {
+  let c = stack(16448)
+  let info = stack(128)
+  let path = stack(80)
+  let writer = stack(1024)
+  object_path(path, name)
+  if not Cas.begin(root, writer) { return 11 }
+  if chunk == 0 {
+    if not request(c, server, path, "") { return abandon(writer, 8) }
+    let refusal = head(c, info)
+    if refusal != 0 { return done(c, writer, refusal) }
+    if load(u32, info) != 200 { return done(c, writer, load(u32, info)) }
+    let read = body(c, info, writer, null, 0)
+    close(c)
+    if read != 0 { return abandon(writer, read) }
+  } else {
+    var first: u64 = 0
+    var total: u64 = 1
+    while first < total bound 4294967295 {
+      let last = wrap(sat(first + chunk) - 1)
+      let extra = stack(128)
+      var n = put(extra, 0, "Range: bytes=")
+      n = wrap(n + Bytes.decimal(extra + min(n, 64), first))
+      n = put(extra, n, "-")
+      n = wrap(n + Bytes.decimal(extra + min(n, 96), last))
+      put(extra, n, "\r\n")
+      if not request(c, server, path, extra) { return abandon(writer, 8) }
+      let refusal = head(c, info)
+      if refusal != 0 { return done(c, writer, refusal) }
+      if load(u32, info) != 206 { return done(c, writer, load(u32, info)) }
+      let got_last = load(u64, info + 24)
+      total = load(u64, info + 32)
+      if load(u32, info + 4) & 8 == 0 or load(u64, info + 16) != first or got_last > last or got_last >= total or load(u64, info + 8) != wrap(wrap(got_last - first) + 1) { return done(c, writer, 10) }
+      let read = body(c, info, writer, null, 0)
+      close(c)
+      if read != 0 { return abandon(writer, read) }
+      first = wrap(got_last + 1)
+    }
+  }
+  let kept = Cas.finish(writer, root, name)
+  if kept == 2 { return 9 }
+  if kept != 0 { return 11 }
+  return 0
+}
+
+fn done(c: ptr, writer: ptr, code: u32) -> u32 {
+  close(c)
+  return abandon(writer, code)
+}
+
+fn abandon(writer: ptr, code: u32) -> u32 {
+  Cas.abandon(writer)
+  return code
+}
+
+// One GET /o/<name> of bytes first to last into buffer; info holds the response. 0 for a 206 whose Content-Range is
+// the range asked for, else as above.
+export fn range(server: ptr, name: ptr, first: u64, last: u64, into: ptr, capacity: u64, info: ptr) -> u32 {
+  let c = stack(16448)
+  let path = stack(80)
+  object_path(path, name)
+  let extra = stack(128)
+  var n = put(extra, 0, "Range: bytes=")
+  n = wrap(n + Bytes.decimal(extra + min(n, 64), first))
+  n = put(extra, n, "-")
+  n = wrap(n + Bytes.decimal(extra + min(n, 96), last))
+  put(extra, n, "\r\n")
+  if not request(c, server, path, extra) { return 8 }
+  let refusal = head(c, info)
+  if refusal != 0 {
+    close(c)
+    return refusal
+  }
+  let status = load(u32, info)
+  let read = body(c, info, null, into, capacity)
+  close(c)
+  if read != 0 { return read }
+  if status != 206 { return status }
+  if load(u32, info + 4) & 8 == 0 or load(u64, info + 16) != first or load(u64, info + 24) > last { return 10 }
+  return 0
+}
+
+// GET /c/<channel>/head into buffer. With known (a manifest name's 64 hex characters, or null) it is conditional, and
+// with wait > 0 the long-poll (Prefer: wait). Gives 0 for a 200 (the manifest in buffer, its length at info + 8 and its
+// name at info + 40), 304 when the head is still known, else as above.
+export fn head_of(server: ptr, channel: ptr, known: ptr, wait: u32, into: ptr, capacity: u64, info: ptr) -> u32 {
+  let c = stack(16448)
+  let path = stack(128)
+  var p = put(path, 0, "/c/")
+  p = put(path, p, channel)
+  put(path, p, "/head")
+  let extra = stack(256)
+  var n: u64 = 0
+  if u64(known) != 0 {
+    n = put(extra, n, "If-None-Match: \"")
+    n = put(extra, n, known)
+    n = put(extra, n, "\"\r\n")
+  }
+  if wait > 0 {
+    n = put(extra, n, "Prefer: wait=")
+    n = wrap(n + Bytes.decimal(extra + min(n, 200), u64(wait)))
+    put(extra, n, "\r\n")
+  }
+  if not request(c, server, path, extra) { return 8 }
+  let refusal = head(c, info)
+  if refusal != 0 {
+    close(c)
+    return refusal
+  }
+  let status = load(u32, info)
+  let read = if status == 200 then body(c, info, null, into, capacity) else 0
+  close(c)
+  if read != 0 { return read }
+  if status != 200 { return status }
+  return 0
+}

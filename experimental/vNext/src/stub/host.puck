@@ -1,0 +1,218 @@
+// The HostTable v1 (spec/abi.md §5): the one table the stub gives the node, its header and its 27 entries, each a Puck
+// function of the stub. Entries v1's slice does not use yet answer as their contracts say for "none" (0, null, a failure
+// code), so a node that calls them sees a refusal, never a crash.
+module Host
+import Os
+import Cas
+import Map
+import Plan
+import Sha256
+import Bytes
+import Http
+
+// SHA-256(tag("puck.host.v1") ‖ the table's text), spec/abi.md §5; law stub/host-hash checks it against Formats.
+const interface: [u8; 32] = (126, 239, 247, 111, 3, 99, 135, 246, 20, 205, 246, 70, 0, 35, 61, 239, 27, 69, 63, 126, 232, 50, 196, 203, 54, 196, 0, 206, 12, 116, 40, 48)
+
+// state: 0 the store's root (ptr), 8 sealed (u32), 16 the handle table (ptr, 256 entries of 16 bytes), 24 the next
+// node plan (ptr, 32 bytes), 32 the channel server's a.b.c.d:port (ptr, null if none).
+cell state
+
+export fn table(directory: ptr) -> ptr {
+  let t = Os.reserve(4096)
+  if u64(t) == 0 { return null }
+  for i in 0..32 {
+    store(u8, t + i, interface[i])
+  }
+  store(u32, t + 32, 1)
+  store(u32, t + 36, Os.platform())
+  store(u32, t + 40, 1)
+  store(u32, t + 44, 4096)
+  store(u32, t + 48, 1)
+  store(u32, t + 52, 27)
+  store(ptr, t + 56, address(log))
+  store(ptr, t + 64, address(now_ns))
+  store(ptr, t + 72, address(sym))
+  store(ptr, t + 80, address(object))
+  store(ptr, t + 88, address(fetch))
+  store(ptr, t + 96, address(keep))
+  store(ptr, t + 104, address(release))
+  store(ptr, t + 112, address(map))
+  store(ptr, t + 120, address(unmap))
+  store(ptr, t + 128, address(exported))
+  store(ptr, t + 136, address(reserve))
+  store(ptr, t + 144, address(seal))
+  store(ptr, t + 152, address(commit))
+  store(ptr, t + 160, address(decommit))
+  store(ptr, t + 168, address(thread))
+  store(ptr, t + 176, address(wait))
+  store(ptr, t + 184, address(wake))
+  store(ptr, t + 192, address(quiescent))
+  store(ptr, t + 200, address(gate))
+  store(ptr, t + 208, address(handle_put))
+  store(ptr, t + 216, address(handle_get))
+  store(ptr, t + 224, address(handle_drop))
+  store(ptr, t + 232, address(next))
+  store(ptr, t + 240, address(stage_stub))
+  store(ptr, t + 248, address(spawn))
+  store(ptr, t + 256, address(install))
+  store(ptr, t + 264, address(cpu))
+  store(ptr, address(state), directory)
+  store(u32, address(state) + 8, 0)
+  store(ptr, address(state) + 16, Os.reserve(4096))
+  store(ptr, address(state) + 24, Os.reserve(4096))
+  if not Os.protect(t, 4096, false) { return null }
+  return t
+}
+
+// The channel server fetch reaches, as a.b.c.d:port; until one is set, fetch answers 1 (the channel lacks it).
+export fn set_channel(server: ptr) { store(ptr, address(state) + 32, server) }
+
+fn store_root() -> ptr { return load(ptr, address(state)) }
+
+// 0 log: one line to the node's log, here standard output.
+fn log(bytes: ptr, count: u64) {
+  Os.out(bytes, count)
+  Os.out("\n", 1)
+}
+
+// 1 now_ns: monotonic nanoseconds.
+fn now_ns() -> u64 { return Os.now_ns() }
+
+// 2 sym: a library's symbol, for os modules.
+fn sym(library: ptr, name: ptr) -> ptr { return Os.symbol(library, name) }
+
+// 3 object: a view of a verified object of the store and its length, or null.
+fn object(digest: ptr, length: ptr) -> ptr {
+  let view = stack(8)
+  if Cas.open_object(store_root(), digest, view, length) != 0 { return null }
+  return load(ptr, view)
+}
+
+// 4 fetch: makes an object present and verified (0), 1 the channel lacks it (or no server is set), 2 its bytes did
+// not hash to its name, 3 a network failure or a refused response.
+fn fetch(digest: ptr) -> u32 {
+  if Cas.has(store_root(), digest) { return 0 }
+  let server = load(ptr, address(state) + 32)
+  if u64(server) == 0 { return 1 }
+  let code = Http.object(server, store_root(), digest, 0)
+  if code == 0 { return 0 }
+  if code == 404 { return 1 }
+  if code == 9 { return 2 }
+  return 3
+}
+
+// 5 store: the bytes under their SHA-256, written durably; 0 ok, 1 failed.
+fn keep(bytes: ptr, count: u64, digest: ptr) -> u32 {
+  Sha256.hash(bytes, count, digest)
+  if Cas.put(store_root(), digest, bytes, count) != 0 { return 1 }
+  return 0
+}
+
+// 6 release: ends a view object gave.
+fn release(view: ptr) { Cas.drop(view) }
+
+// 7 map: maps a plan's code in two phases (spec/image.md §5); 0 with the handle, else the refusal's PKM number.
+fn map(plan: ptr, handle: ptr) -> u32 {
+  let view = stack(8)
+  let length = stack(8)
+  let code = Cas.open_object(store_root(), plan, view, length)
+  if code != 0 { return 20 }
+  let bytes = load(ptr, view)
+  if Plan.check(bytes, load(u64, length), Os.platform()) != 0 { return 21 }
+  let mapping = stack(8)
+  let refusal = Map.map(store_root(), bytes, mapping)
+  if refusal != 0 { return refusal }
+  store(u64, handle, u64(load(ptr, mapping)))
+  return 0
+}
+
+// 8 unmap: retires a mapped plan; v1 unmaps it at once (the node calls it only after its last use).
+fn unmap(handle: u64) {
+  if handle != 0 { Map.unmap(ptr(handle)) }
+}
+
+// 9 export: the address of an instance's export in its mapped binding, or null.
+fn exported(handle: u64, instance: u32, ordinal: u32) -> ptr {
+  if handle == 0 { return null }
+  return Map.export_address(ptr(handle), instance, ordinal)
+}
+
+// 10 reserve: committed, zeroed pages during node start only (null after seal).
+fn reserve(pool: u32, bytes: u64) -> ptr {
+  if load(u32, address(state) + 8) != 0 { return null }
+  return Os.reserve(bytes)
+}
+
+// 11 seal: ends node start.
+fn seal() { store(u32, address(state) + 8, 1) }
+
+// 12 commit: reserve already committed the pages, so this succeeds.
+fn commit(at: ptr, bytes: u64) -> u32 { return 0 }
+
+// 13 decommit: the pages stay with their reservation.
+fn decommit(at: ptr, bytes: u64) { }
+
+// 14 thread: not in v1's stub yet: 0, a failure.
+fn thread(ordinal: u32, argument: u64, bytes: u64) -> u32 { return 0 }
+
+// 15 wait: 1 when the value differs; else waits up to timeout_ns in 1 ms steps and answers 0 when it changed, 2 when it did not.
+fn wait(at: ptr, expected: u32, timeout: u64) -> u32 {
+  if load(u32, at) != expected { return 1 }
+  let steps = min(timeout / 1000000, 4294967295)
+  for i in 0..steps bound 4294967295 {
+    Os.sleep_ms(1)
+    if load(u32, at) != expected { return 0 }
+  }
+  return 2
+}
+
+// 16 wake: waiters poll, so there is nothing to signal.
+fn wake(at: ptr, count: u32) { }
+
+// 17 quiescent: the stub creates no threads yet, so every retirement is immediate.
+fn quiescent() { }
+
+// 18 gate: not in v1's stub yet: null, which the node must treat as "no gate".
+fn gate(index: u32, class: u32, target: ptr, closed: u64) -> ptr { return null }
+
+fn slot(id: u32) -> ptr { return load(ptr, address(state) + 16) + u64(id & 255) * 16 }
+
+// 19 handle_put: a stable id (1 to 255) for a native value; 0 when full.
+fn handle_put(kind: u32, value: u64) -> u32 {
+  for id in 1..256 {
+    if load(u32, slot(id)) == 0 {
+      store(u32, slot(id), max(kind, 1))
+      store(u64, slot(id) + 8, value)
+      return id
+    }
+  }
+  return 0
+}
+
+// 20 handle_get: the native value of an id, or 0.
+fn handle_get(id: u32) -> u64 {
+  if id == 0 or id > 255 { return 0 }
+  return load(u64, slot(id) + 8)
+}
+
+// 21 handle_drop: removes an id.
+fn handle_drop(id: u32) {
+  if id > 0 and id < 256 { Bytes.fill(slot(id), 0, 16) }
+}
+
+// 22 next: names the node plan run swaps to when it returns 1.
+fn next(plan: ptr) { Bytes.copy(load(ptr, address(state) + 24), plan, 32) }
+
+export fn next_plan() -> ptr { return load(ptr, address(state) + 24) }
+
+// 23 stage_stub: not in v1's stub yet: 1, a failure.
+fn stage_stub(digest: ptr) -> u32 { return 1 }
+
+// 24 spawn: not in v1's stub yet: 0, a failure.
+fn spawn(product: ptr, arguments: ptr, length: u64) -> u32 { return 0 }
+
+// 25 install: persists the last verified head in the install record (spec/release.md §4); 0 ok.
+fn install(manifest: ptr, sequence: u64) -> u32 { return 1 }
+
+// 26 cpu: the language cannot run CPUID, so no feature bit beyond the x86-64-v3 baseline is claimed.
+fn cpu() -> u64 { return 0 }
