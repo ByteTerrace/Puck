@@ -1,10 +1,15 @@
-// SHA-384 (FIPS 180-4 §6.5): SHA-512's compression on 64-bit words with its own initial value, the digest its first
-// 48 bytes. Rotations are the rotr built-in (one rorx each) and big-endian words bswap of a load or a store (movbe). Streaming: begin, update with any pieces, finish. It hashes public data only (manifests, certificates,
-// objects), so nothing here needs to run in constant time.
-//
-// A context is 208 bytes the caller owns: h[8] at 0, the byte count (u64) at 64, the bytes buffered (u32) at 72, the
-// 128-byte buffer at 80.
+/// SHA-384 (FIPS 180-4): `hash` for bytes that lie together, or `begin`, `update` and `finish` for those that come in
+/// pieces. What it hashes is public, so nothing here takes the same time whatever the bytes are.
 module Sha384
+import Views
+
+/// A hash being made.
+export struct Hash {
+  words: [u64; 8]
+  length: u64          /// bytes taken so far
+  used: u32            /// bytes held back, fewer than a block
+  held: [u8; 128]
+}
 
 // The first 64 bits of the fractional parts of the cube roots of the first 80 primes (FIPS 180-4 §4.2.3).
 const k: [u64; 80] = [
@@ -32,114 +37,97 @@ const initial: [u64; 8] = [
   0x8eb44a8768581511, 0xdb0c2e0d64f98fa7, 0x47b5481dbefa4fa4
 ]
 
-// A big-endian word: one movbe.
-fn big(p: ptr) -> u64 { return bswap(load(u64, p)) }
-
-// §6.4.2: one 128-byte block into the eight words at state.
-export fn compress(state: ptr, block: ptr) {
-  let w = stack(640)
-  for i in 0..16 {
-    store(u64, w + u64(i) * 8, big(p = block + u64(i) * 8))
+// Takes the whole blocks of 128 bytes that data begins with, and gives what is over.
+fn compress(words: &[u64; 8], data: [u8]) -> [u8] {
+  let w = stack([u64; 80])
+  var rest = data
+  while length(rest) >= 128 bound 4294967295 {
+    let block = rest[0..128]
+    for i in 0..16 { w[i] = bswap(load(u64, block[i * 8..])) }
+    for i in 16..80 {
+      let a = w[i - 15]
+      let b = w[i - 2]
+      let s0 = rotr(a, 1) ^ rotr(a, 8) ^ (a >> 7)
+      let s1 = rotr(b, 19) ^ rotr(b, 61) ^ (b >> 6)
+      w[i] = wrap(w[i - 16] + s0 + w[i - 7] + s1)
+    }
+    var a = words[0]
+    var b = words[1]
+    var c = words[2]
+    var d = words[3]
+    var e = words[4]
+    var f = words[5]
+    var g = words[6]
+    var h = words[7]
+    for i in 0..80 {
+      let t1 = wrap(h + (rotr(e, 14) ^ rotr(e, 18) ^ rotr(e, 41)) + ((e & f) ^ (~e & g)) + k[i] + w[i])
+      let t2 = wrap((rotr(a, 28) ^ rotr(a, 34) ^ rotr(a, 39)) + ((a & b) ^ (a & c) ^ (b & c)))
+      h = g
+      g = f
+      f = e
+      e = wrap(d + t1)
+      d = c
+      c = b
+      b = a
+      a = wrap(t1 + t2)
+    }
+    words[0] = wrap(words[0] + a)
+    words[1] = wrap(words[1] + b)
+    words[2] = wrap(words[2] + c)
+    words[3] = wrap(words[3] + d)
+    words[4] = wrap(words[4] + e)
+    words[5] = wrap(words[5] + f)
+    words[6] = wrap(words[6] + g)
+    words[7] = wrap(words[7] + h)
+    rest = rest[128..]
   }
-  for i in 16..80 {
-    let a = load(u64, w + u64(i - 15) * 8)
-    let b = load(u64, w + u64(i - 2) * 8)
-    let s0 = rotr(a, 1) ^ rotr(a, 8) ^ (a >> 7)
-    let s1 = rotr(b, 19) ^ rotr(b, 61) ^ (b >> 6)
-    store(u64, w + u64(i) * 8, wrap(load(u64, w + u64(i - 16) * 8) + s0 + load(u64, w + u64(i - 7) * 8) + s1))
-  }
-  var a = load(u64, state)
-  var b = load(u64, state + 8)
-  var c = load(u64, state + 16)
-  var d = load(u64, state + 24)
-  var e = load(u64, state + 32)
-  var f = load(u64, state + 40)
-  var g = load(u64, state + 48)
-  var h = load(u64, state + 56)
-  for i in 0..80 {
-    let t1 = wrap(h
-        + (rotr(e, 14) ^ rotr(e, 18) ^ rotr(e, 41))
-        + ((e & f) ^ (~e & g))
-        + k[i]
-        + load(u64, w + u64(i) * 8))
-    let t2 = wrap((rotr(a, 28) ^ rotr(a, 34) ^ rotr(a, 39)) + ((a & b) ^ (a & c) ^ (b & c)))
-    h = g
-    g = f
-    f = e
-    e = wrap(d + t1)
-    d = c
-    c = b
-    b = a
-    a = wrap(t1 + t2)
-  }
-  store(u64, state, wrap(load(u64, state) + a))
-  store(u64, state + 8, wrap(load(u64, state + 8) + b))
-  store(u64, state + 16, wrap(load(u64, state + 16) + c))
-  store(u64, state + 24, wrap(load(u64, state + 24) + d))
-  store(u64, state + 32, wrap(load(u64, state + 32) + e))
-  store(u64, state + 40, wrap(load(u64, state + 40) + f))
-  store(u64, state + 48, wrap(load(u64, state + 48) + g))
-  store(u64, state + 56, wrap(load(u64, state + 56) + h))
+  return rest
 }
 
-export fn begin(context: ptr) {
-  for i in 0..8 {
-    store(u64, context + u64(i) * 8, initial[i])
-  }
-  store(u64, context + 64, 0)
-  store(u32, context + 72, 0)
+/// Makes `h` the hash of nothing yet.
+export fn begin(h: &Hash) {
+  for i in 0..8 { h.words[i] = initial[i] }
+  h.length = 0
+  h.used = 0
 }
 
-export fn update(context: ptr, data: ptr, count: u64) {
-  store(u64, context + 64, wrap(load(u64, context + 64) + count))
-  let used = u64(load(u32, context + 72) & 127)
-  let take = if used == 0 then 0 else min(128 - used, count)
-  for i in 0..128 {
-    if u64(i) >= take { break }
-    store(u8, context + 80 + used + u64(i), load(u8, data + u64(i)))
-  }
+/// Adds the next bytes.
+export fn update(h: &Hash, data: [u8]) {
+  h.length = wrap(h.length + length(data))
+  var rest = data
+  let used = h.used & 127
   if used > 0 {
-    if used + take < 128 {
-      store(u32, context + 72, u32(used + take))
+    let room = h.held[used..]
+    Views.copy(to = room, from = rest)
+    if length(rest) < length(room) {
+      h.used = used + u32(length(rest))
       return
     }
-    compress(state = context, block = context + 80)
+    compress(words = h.words, data = h.held)
+    rest = rest[length(room)..]
   }
-  let rest = wrap(count - take)
-  let blocks = rest / 128
-  for b in 0..blocks bound 4294967295 {
-    compress(state = context, block = data + take + b * 128)
-  }
-  let tail = rest % 128
-  let from = data + take + blocks * 128
-  for i in 0..128 {
-    if u64(i) >= tail { break }
-    store(u8, context + 80 + u64(i), load(u8, from + u64(i)))
-  }
-  store(u32, context + 72, u32(tail))
+  let over = compress(words = h.words, data = rest)
+  Views.copy(to = h.held, from = over)
+  h.used = u32(length(over))
 }
 
-// §5.1.2's padding (a one bit, zeros, the 128-bit bit length), then the first six words big-endian into the 48 bytes
-// at out.
-export fn finish(context: ptr, out: ptr) {
-  let count = load(u64, context + 64)
-  let pad = stack(128)
-  store(u8, pad, 0x80)
-  let used = u64(load(u32, context + 72) & 127)
-  let zeros = if used < 112 then 111 - used else 239 - used
-  update(context = context, data = pad, count = zeros + 1)
-  let length = stack(16)
-  store(u64, length, bswap(count >> 61))
-  store(u64, length + 8, bswap(wrap(count << 3)))
-  update(context = context, data = length, count = 16)
-  for i in 0..6 {
-    store(u64, out + u64(i) * 8, bswap(load(u64, context + u64(i) * 8)))
-  }
+/// Ends the hash: its name goes to `out`, and `h` is used up.
+export fn finish(h: &Hash, out: &[u8; 48]) {
+  let bytes = h.length
+  let used = h.used & 127
+  let pad = stack([u8; 144])
+  pad[0] = 0x80
+  let zeros = if used < 112 then 112 - used else 240 - used
+  store(u64, pad[zeros..], bswap(bytes >> 61))
+  store(u64, pad[zeros + 8..], bswap(wrap(bytes << 3)))
+  update(h = &h, data = pad[0..zeros + 16])
+  for i in 0..6 { store(u64, out[i * 8..], bswap(h.words[i])) }
 }
 
-export fn hash(data: ptr, count: u64, out: ptr) {
-  let context = stack(208)
-  begin(context = context)
-  update(context = context, data = data, count = count)
-  finish(context = context, out = out)
+/// Hashes `data` into `out`.
+export fn hash(data: [u8], out: &[u8; 48]) {
+  let h = stack(Hash)
+  begin(h = &h)
+  update(h = &h, data = data)
+  finish(h = &h, out = out)
 }

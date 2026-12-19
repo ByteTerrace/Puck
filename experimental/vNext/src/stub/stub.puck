@@ -23,6 +23,7 @@ import Pool
 import Release
 import Heads
 import Texts
+import Views
 import Boots
 import Identities
 import Records
@@ -438,7 +439,7 @@ fn give_worlds(r: &Records.Record, text: [u8], plays: ptr, played: u32) -> ptr {
     }
     let born = &r.worlds[i]
     Bytes.fill(to = address(born), value = 0, count = size(Records.World))
-    Sha256.hash(data = Root.point(), count = 97, out = address(born.identity.federation))
+    Sha256.hash(data = claim([u8], Root.point(), 97), out = claim(&[u8], address(born.identity.federation), 32))
     Bytes.copy(to = address(born.identity.family), from = family, count = 64)
     if not Os.random(buffer = address(born.identity.nonce), count = 16) {
       return "refused: the OS gave no random bytes for a new world's name"
@@ -506,7 +507,7 @@ fn update_from(root: ptr, server: ptr, selected: ptr, waiting: bool) -> u32 {
   }
   let m = stack(Release.Manifest)
   let accepted_name = stack(32)
-  Sha256.hash(data = address(head.rest), count = length(head.rest), out = accepted_name)
+  Sha256.hash(data = head.rest, out = claim(&[u8], accepted_name, 32))
   // A rollback changes what runs, while the next release continues from the last verified head.
   let has_tried = not Bytes.blank(from = address(r.tried), count = 32)
   let last = if has_tried then address(r.tried) else address(r.manifest)
@@ -674,7 +675,7 @@ fn first_install(root: ptr, server: ptr, channel: ptr, own_text: ptr) -> u32 {
     return 1
   }
   let accepted_name = stack(32)
-  Sha256.hash(data = address(head.rest), count = length(head.rest), out = accepted_name)
+  Sha256.hash(data = head.rest, out = claim(&[u8], accepted_name, 32))
   if Cas.put(root = root, name = accepted_name, bytes = address(head.rest), count = length(head.rest)) != 0 {
     say_store(text = "refused: the store could not keep the head")
     return 1
@@ -731,7 +732,7 @@ fn plan_of(text: [u8], key: [u8], of: [u8], plan: ptr) -> bool {
   let hash = stack([u8; 32])
   while true bound 1048576 {
     let listed = Release.next_plan(r = &lines, key = key, plan = hash) else { break }
-    if Texts.equal(a = listed, b = of) {
+    if Views.equal(a = listed, b = of) {
       Bytes.copy(to = plan, from = address(hash), count = 32)
       return true
     }

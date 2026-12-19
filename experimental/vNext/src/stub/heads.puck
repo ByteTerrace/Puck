@@ -2,7 +2,6 @@
 /// that all it needs is here.
 module Heads
 import Os
-import Bytes
 import Cas
 import Http
 import P384
@@ -10,6 +9,7 @@ import Release
 import Root
 import Sha256
 import Texts
+import Views
 
 /// What became of a head. A number without a name is that of the REL code it is refused with.
 export enum Verdict: u32 {
@@ -32,8 +32,6 @@ export fn platform() -> [u8] {
   return "win"
 }
 
-fn same(a: [u8; 32], b: [u8; 32]) -> bool { return Bytes.equal(a = address(a), b = address(b), count = 32) }
-
 // Opens an object, fetched unless the store has it whole. Cas.drop ends it.
 fn present(root: ptr, server: [u8], name: [u8; 32], most: u64, to: &Texts.Cursor) -> Verdict {
   let code = Http.open(server = server, root = root, name = name, most = most, to = &to)
@@ -50,23 +48,19 @@ fn check_signer(root: ptr, server: [u8], m: &Release.Manifest) -> Verdict {
   let c = stack(Release.Certificate)
   var refused = u32(Release.certificate(text = text.rest, c = &c))
   if refused == 0 {
-    if not Bytes.equal(a = address(c.root), b = Root.point(), count = 97) {
+    if not Views.equal(a = c.root, b = claim([u8], Root.point(), 97)) {
       refused = 11
     } else if not Release.may_sign(c = &c, channel = m.channel) {
       refused = 12
     } else if Os.unix_seconds() > c.not_after {
       refused = 13
-    } else if not signed(text = c.signed, signature = c.signature, key = Root.point())
-        or not signed(text = m.signed, signature = m.signature, key = address(c.key)) {
+    } else if not P384.verify(message = c.signed, signature = c.signature, key = c.root)
+        or not P384.verify(message = m.signed, signature = m.signature, key = c.key) {
       refused = 14
     }
   }
   Cas.drop(view = address(text.rest))
   return Verdict(refused)
-}
-
-fn signed(text: [u8], signature: [u8; 96], key: ptr) -> bool {
-  return P384.verify(message = address(text), count = length(text), signature = address(signature), key = key)
 }
 
 /// Reads `head`, the channel's answer, into `m`, and gets what it needs into the store at `root`. `last` is the
@@ -85,15 +79,15 @@ export fn accept(
   let refused = Release.manifest(text = head, platform = platform(), m = &m)
   if refused != Release.Refusal.none { return Verdict(u32(refused)) }
   // A server may answer with another channel's head, rightly signed (REL31).
-  if not Texts.equal(a = m.channel, b = channel) { return Verdict(31) }
-  let first = not Bytes.blank(from = address(pinned), count = 32)
+  if not Views.equal(a = m.channel, b = channel) { return Verdict(31) }
+  let first = not Views.blank(of = pinned)
   // Before anything is fetched.
-  if first and not (m.has_stub and same(a = m.stub, b = pinned)) { return Verdict.other_stub }
+  if first and not (m.has_stub and Views.equal(a = m.stub, b = pinned)) { return Verdict.other_stub }
   let signer = check_signer(root = root, server = server, m = &m)
   if signer != Verdict.accepted { return signer }
   let name = stack([u8; 32])
-  Sha256.hash(data = address(head), count = length(head), out = address(name))
-  if same(a = name, b = last) { return Verdict.known }
+  Sha256.hash(data = head, out = name)
+  if Views.equal(a = name, b = last) { return Verdict.known }
   if not first {
     if m.sequence <= sequence { return Verdict(16) }
     if not follows(root = root, server = server, m = &m, last = last, sequence = sequence) { return Verdict(15) }
@@ -106,11 +100,11 @@ export fn accept(
 fn follows(root: ptr, server: [u8], m: &Release.Manifest, last: [u8; 32], sequence: u64) -> bool {
   let parent = stack([u8; 32])
   for i in 0..32 { parent[i] = m.parent[i] }
-  if m.sequence == sat(sequence + 1) { return same(a = parent, b = last) }
+  if m.sequence == sat(sequence + 1) { return Views.equal(a = parent, b = last) }
   let text = stack(Texts.Cursor)
   let older = stack(Release.Manifest)
   for step in 0..65536 {
-    if same(a = parent, b = last) { return true }
+    if Views.equal(a = parent, b = last) { return true }
     if present(root = root, server = server, name = parent, most = Http.text_most, to = &text) != Verdict.accepted {
       return false
     }

@@ -127,7 +127,7 @@ public sealed partial class Checker {
                     : $"'{callee}' takes '{names[i]}' here and '{a.Name}' elsewhere; its arguments stand in the order it declares: {string.Join(", ", names)}";
                 var reordered = names.Distinct(StringComparer.Ordinal).Count() == names.Count && names.All(n => each[n].Count() == 1);
                 Edit[] fix = reordered
-                    ? [.. args.Skip(skip).Select((x, k) => (x.Node.Span, Want: each[names[k]].Single().Node.Text)).Where(p => Text(p.Span) != p.Want).Select(p => Replace(p.Span, p.Want))]
+                    ? Sorted([.. args.Skip(skip)], names.Select(n => each[n].Single()))
                     : [names.Contains(a.Name) ? Stand(a.Node.Token(TokenKind.Name)!.Value.Span, names[i]) : Replace(a.Node.Token(TokenKind.Name)!.Value.Span, names[i])];
                 Error("T033", a.Node.Span, problem, fix);
                 right = false;
@@ -258,6 +258,16 @@ public sealed partial class Checker {
 
     static Ty TypeOf(Kind t) => new Ty.Plain(PType.Of(t));
 
+    /// <summary>The same arguments in another order: a stand-in where one of them does something, since something else runs first then.</summary>
+    Edit[] Sorted(List<Argument> args, IEnumerable<Argument> order) {
+        var acts = args.Any(a => Acts(a.Value));
+        return [.. args.Zip(order).Where(p => p.First.Node.Span != p.Second.Node.Span).Select(p => new Edit(p.First.Node.Span, p.Second.Node.Text, acts))];
+    }
+
+    /// <summary>Whether an expression calls a function or changes a word that threads share.</summary>
+    bool Acts(Syntax s) => s.Kind == SyntaxKind.Invoke && (s.Nodes[0].Kind == SyntaxKind.Select ? TypeNamed(s.Nodes[0]) is null : s.Nodes[0].Text is var f
+        && (functions.ContainsKey(f) || externals.ContainsKey(f) || f is "add" or "exchange" or "swap_if")) || s.Nodes.Any(Acts);
+
     Expr RecordValue(Syntax s, Ty.Record r) {
         var args = ArgumentsOf(s);
         if (r.HoldsArray) {
@@ -280,6 +290,10 @@ public sealed partial class Checker {
             var list = s.Child(SyntaxKind.Arguments)!.Value;
             return Bad("T021", s.Span, $"{r} needs a value for {string.Join(", ", missing.Select(m => $"'{m.Name}'"))}",
                 Insert(list.Span.End - 1, (args.Count > 0 ? ", " : "") + string.Join(", ", missing.Select(m => $"{m.Name} = {Zero(m.Type)}"))));
+        }
+        if (args.Zip(r.Members).FirstOrDefault(p => p.First.Name != p.Second.Name) is { First.Name: not null } wrong) {
+            return Bad("T033", wrong.First.Node.Span, $"{r} takes '{wrong.Second.Name}' here and '{wrong.First.Name}' elsewhere; its members stand in the order it declares: {string.Join(", ", r.Members.Select(m => m.Name))}",
+                Sorted(args, args.OrderBy(a => r.Find(a.Name!))));
         }
         return bad ? UnknownValue : new Build(r, parts.Select(p => p!).ToArray());
     }
@@ -415,7 +429,7 @@ public sealed partial class Checker {
                 }
                 return bytes is null ? UnknownValue : new Buffer((int)bytes.Value);
             }
-            case "size" when first.Kind is not SyntaxKind.Name || locals.ContainsKey(first.Text): {
+            case "size" when first.Kind is not SyntaxKind.Name || Find(first.Text) is not null: {
                 if (Lengths(first) is { } of) {
                     return After(of.First, Scaled(of.Length, of.Type.Stride));
                 }
@@ -709,9 +723,59 @@ public sealed partial class Checker {
         return list.Count == 1 ? list[0] : Vector(to, [.. list]);
     }
 
+    // Keep the storage layout separate from the shader's arithmetic. Only the indices
+    // are shader expressions, so neither a live state read nor a CPU address enters one.
+    Expr Sample(Syntax call, Syntax inner, Variable field) {
+        var offset = 0;
+        var indices = new List<(Expr, int)>();
+        Ty Path(Syntax part) {
+            if (part.Kind == SyntaxKind.Name) {
+                Noted(part.Span, "", "state", field.Name, Uses.Reads);
+                return field.Type;
+            }
+            var from = Path(part.Nodes[0]);
+            if (from.IsUnknown) return from;
+            if (part.Kind == SyntaxKind.Element && part.Nodes.Count == 2 && from is Ty.Array a) {
+                var index = ArrayIndex(part, a);
+                if (index.Type.IsUnknown) return Ty.Unknown;
+                indices.Add((index, new Ty.View(a.Element, false).Stride));
+                return a.Element;
+            }
+            if (part.Kind == SyntaxKind.Select && part.Token(TokenKind.Name) is { } member) {
+                var name = part.TextOf(member);
+                if (from is Ty.Record r && r.Find(name) is >= 0 and var i) {
+                    Noted(member.Span, r, name, Uses.Reads);
+                    var (_, _, offsets) = Measure.Struct((StructType)r.ToLayout(), LayoutRule.State);
+                    offset += offsets[i];
+                    return r.Members[i].Type;
+                }
+                if (from.Pir is { IsVector: true } v && name.Length == 1 && "xyzw"[..v.Lanes].IndexOf(name[0]) is >= 0 and var lane) {
+                    offset += lane * v.Kind.Size;
+                    return new Ty.Plain(v.Element);
+                }
+            }
+            Error("E007", part.Span, $"this does not select an element or member of {from}", Stand(call.Span, "0"));
+            return Ty.Unknown;
+        }
+        var leaf = Path(inner);
+        if (leaf.IsUnknown) return UnknownValue;
+        if (indices.Count == 0 || leaf.Held is not { } stored || !stored.IsFixed && stored.Width > 32) {
+            return Bad("E007", inner.Span, "show an indexed fixed number, bool or integer of at most 32 bits, or a vector of them", Stand(call.Span, "0"));
+        }
+        var kind = stored.IsFixed ? Kind.Float32 : stored.IsInt ? stored.IsSigned ? Kind.I32 : Kind.U32 : stored.Kind;
+        var read = new Sampled(field, offset, indices.ToArray(), stored, new Ty.Plain(stored with { Kind = kind }), call.Span) {
+            Range = stored.IsFixed ? Range.Any : Range.Of(stored),
+        };
+        module.Pass?.Samples.Add(read);
+        return read;
+    }
+
     Expr ShownValue(Syntax s, Syntax inner) {
         if (where != Where.Push) {
             if (where == Where.Shader) {
+                if (RootOf(inner) is { Kind: SyntaxKind.Name } root && Find(root.Text) is { Kind: VariableKind.State, Type.HoldsArray: true } field) {
+                    return Sample(s, inner, field);
+                }
                 return Bad("E005", s.Span, "a shader reads state only through the push block; show it there", Replace(s.Span, inner.Text));
             }
             return Bad("E001", s.Span, $"shown gives a float to a push block, and nothing else shows state; {Floating}", Replace(s.Span, inner.Text));

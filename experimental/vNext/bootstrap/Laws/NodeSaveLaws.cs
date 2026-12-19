@@ -8,7 +8,82 @@ public static unsafe partial class NodeLaws {
     // The life of a store with two worlds, run after run: each saves once a minute, and goes on until it is asked to end or something befalls it at a step that
     // changes the disk, drawn at random. A crash loses at most the minute; nothing a record names, or one a power cut may bring back, is ever missing; what was
     // there before a run stays; and a run that nothing befell leaves two saves of each world and its quit's, and no more.
-    public static void SaveLife() => SaveLife(2026_12_19, 3);
+    public static void SaveLife() {
+        Shoal();
+        SaveLife(2026_12_19, 3);
+    }
+
+    // Eight fish through a restart, growth to ten slots and an authored shrink. Neither edit changes
+    // the play, so an uninterrupted interpreter must get the same bytes as the native node.
+    static void Shoal() {
+        var source = MappedModules.Sources("worlds/shoal").Single();
+        var session = new Session();
+        using var store = new StoreDirectory();
+        WorldProduct Compose(string text) {
+            var c = session.Compile([new Source(source.Path, text)], true);
+            Assert.True(c.Succeeded, $"shoal composes: {string.Join('\n', c.Diagnostics)}");
+            store.Put(c.Products);
+            var w = c.Worlds.Single();
+            session.Accept(w);
+            return w;
+        }
+        var first = Compose(source.Text);
+        var wide = Compose(source.Text.Replace("[Fish; 8]", "[Fish; 10]", StringComparison.Ordinal));
+        var back = Compose(source.Text.Replace("pass draw", """
+            migrate {
+              for i in 0..8 { fish[i] = old.fish[i] }
+              leader = front(school = old.fish[0..8])
+            }
+            pass draw
+            """, StringComparison.Ordinal));
+        var of = new Identity(Release, default, first.World, new string('2', 32));
+        new InstallRecord { Active = Digest.Of("the active stub"u8), Manifest = Release, Sequence = 1, Worlds = new[] { new InstallRecord.World(of) } }.Write(store.Path);
+        var block = first.Plan.Blocks[1];
+        var model = new byte[block.Size];
+        var tick = new Pir.Interpreter(new Session().Compile([source], false).Modules["Pond"].Pir!, model);
+        ulong played = 0;
+        foreach (var stop in new ulong[] { 90, 180 }) {
+            var saved = InstallRecord.Of(store.Path).Worlds.Single().Newer;
+            using var host = new NodeHost(Product, MappedModules.Node.Value.Products, store: store);
+            var edits = new Queue<WorldProduct>(saved.IsZero ? [] : [wide, back]);
+            var running = first;
+            host.Between = () => {
+                var now = host.Number("worlds[0]/tick");
+                if (now >= stop) host.Quit();
+                else if (now > played && edits.Count > 0 && Running(host, 0) == running.Plan.Hash) {
+                    running = edits.Dequeue();
+                    Assert.True(Offer(host, 0, running.Plan.Hash, now + 2), "shoal accepts an edit");
+                }
+            };
+            host.Start(Boot(new BootWorld(of, first.Plan.Hash, default) { Checkpoint = saved }) with { Record = saved.IsZero });
+            Assert.Equal(0u, host.Finish(), "shoal quits cleanly");
+            if (!saved.IsZero) {
+                Assert.True(host.Log.Any(l => l.EndsWith($"resumes after tick {played} from checkpoint {saved}", StringComparison.Ordinal)), "shoal resumed its saved tick");
+            }
+            var c = Checkpoint.Decode(store.Get(InstallRecord.Of(store.Path).Worlds.Single().Newer));
+            Assert.Equal(saved.IsZero ? first.Plan.Hash : back.Plan.Hash, c.Plan, $"shoal runs the edits: {string.Join('\n', host.Log)}");
+            Assert.True(c.Tick >= stop, "shoal saved after play");
+            while (played < c.Tick) {
+                tick.Call("tick", [[0], [0]]);
+                played++;
+            }
+            var arena = PlaySnapshot.Arena(c, store.Get(c.Snapshot));
+            Assert.Equal(c.State, StateHash.Compute(of.World, c.Tick, running.Plan.SimPlan, arena), "shoal checkpoint hash");
+            Assert.True(arena.Slice((int)block.Offset, model.Length).SequenceEqual(model), "shoal resumed with every fish and mark");
+            var grid = first.Layouts[block.Layout].Locate("depth").Offset;
+            Assert.Equal(8 * (int)played, model.Skip(grid).Take(256).Sum(b => (int)b), "each fish marked one cell per tick");
+            Console.WriteLine($"shoal: tick {played}, {running.Plan.Budget.TickOps} operations, state {c.State}");
+            if (saved.IsZero) {
+                var tape = Digest.Parse(host.Log.Single(l => l.Contains(": recorded ", StringComparison.Ordinal)).Split(' ')[^1], "LAW", "shoal recording");
+                using var replay = new NodeHost(Product, MappedModules.Node.Value.Products, store: store);
+                replay.Between = () => { if (replay.Number("worlds[0]/state") == 3) replay.Quit(); };
+                replay.Start(Boot(new BootWorld(of, first.Plan.Hash, tape)));
+                Assert.Equal(0u, replay.Finish(), "shoal replay quits cleanly");
+                var end = $"checkpoint {InstallRecord.Of(store.Path).Worlds.Single().Newer} after tick {played}";
+                Assert.True(replay.Log.Any(l => l.EndsWith(end, StringComparison.Ordinal)), "shoal replay reaches the same checkpoint");
+            }
+        }
+    }
 
     // rounds: how often everything befalls a run.
     internal static void SaveLife(int seed, int rounds) {

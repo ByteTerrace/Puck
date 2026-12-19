@@ -12,8 +12,8 @@ public static unsafe class Sha256Laws {
     // uneven parts; the interpreter, whose processor claims nothing, gives it too; and the choice is the one this processor allows.
     public static void Paths() {
         var std = StdLaws.StdModules();
-        var whole = Compiler.X64.Linker.Merge([std["Sha256"], std["Cpu"]]);
-        using var native = Native.Enter([std["Sha256"], std["Cpu"]], ["hash", "begin", "update", "finish", "by_word", "by_instruction", "compress"]);
+        var whole = Compiler.X64.Linker.Merge([std["Sha256"], std["Cpu"], std["Views"]]);
+        using var native = Native.Enter([std["Sha256"], std["Cpu"], std["Views"]], ["hash", "begin", "update", "finish", "by_word", "by_instruction", "compress"]);
         var rng = new Random(180);
         var messages = new List<byte[]> { "abc"u8.ToArray(), "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"u8.ToArray() };
         messages.AddRange(Enumerable.Range(0, 301).Append(4096).Append(100_000).Select(n => {
@@ -45,16 +45,16 @@ public static unsafe class Sha256Laws {
             for (var i = 0; i < 8; i++) { start[i] = (uint)rng.NextInt64(); }
             uint[] Run(string path) {
                 var state = (uint[])start.Clone();
-                fixed (uint* s = state) fixed (byte* d = data) { native.Call(path, (nint)s, (nint)d, blocks); }
+                fixed (uint* s = state) fixed (byte* d = data) { native.Call(path, (nint)s, (nint)d, 64 * blocks); }
                 return state;
             }
             var memory = new byte[1024];
             System.Buffer.BlockCopy(start, 0, memory, 0, 32);
             data.CopyTo(memory, 64);
             var (copy, chosen) = ((byte[])memory.Clone(), (byte[])memory.Clone());
-            new Interpreter(whole, memory).Call("by_word", [0], [64], [blocks]);
-            new Interpreter(whole, copy).Call("by_instruction", [0], [64], [blocks]);
-            new Interpreter(whole, chosen).Call("compress", [0], [64], [blocks]);
+            new Interpreter(whole, memory).Call("by_word", [0], [64], [64 * blocks]);
+            new Interpreter(whole, copy).Call("by_instruction", [0], [64], [64 * blocks]);
+            new Interpreter(whole, chosen).Call("compress", [0], [64], [64 * blocks]);
             Assert.Bytes(memory, chosen, $"{blocks} blocks on a processor that claims nothing");
             var want = string.Join(' ', Enumerable.Range(0, 8).Select(i => BitConverter.ToUInt32(memory, 4 * i)));
             Assert.Equal(want, string.Join(' ', Enumerable.Range(0, 8).Select(i => BitConverter.ToUInt32(copy, 4 * i))), $"{blocks} blocks by the steps, in the interpreter");
