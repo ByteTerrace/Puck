@@ -80,3 +80,11 @@ example {
   above(x = 7, y = 8)
   not above(x = 4, y = 7)
 }
+
+/// Fills spans from each opening mark up to its closing mark, continuing to the end for an unmatched opening.
+export fn between(marks: u64) -> u64 { return wrap(u64(clmul(marks, all))) }
+
+example {
+  between(marks = 18) == 14
+  between(marks = 1) == all
+}
