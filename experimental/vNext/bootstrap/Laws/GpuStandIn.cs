@@ -57,6 +57,14 @@ internal sealed unsafe class GpuStandIn : IDisposable {
     public Action? Rung { get; set; }
     /// <summary>The window's size, which the surface's extent follows.</summary>
     public (uint Width, uint Height) Window { get; set; } = (1280, 720);
+    // Refuse a particular call once, leaving undefined output handles unusable.
+    public string? Fail { get; set; }
+    public int After { get; set; }
+    public bool HoldFences { get; set; }
+    public int Acquires => acquires;
+    public int Presents => presents;
+    public int Objects => alive.Count;
+    readonly HashSet<ulong> acquired = [];
     Exception? fault;
     bool apart;
 
@@ -460,7 +468,7 @@ internal sealed unsafe class GpuStandIn : IDisposable {
         public required int Number;
         public readonly List<Shown> Presents = [];
         public int Acquired;
-        public bool Gone;
+        public bool Gone, Retired;
     }
 
     sealed class Shown {
@@ -485,6 +493,18 @@ internal sealed unsafe class GpuStandIn : IDisposable {
         int Make(int kind, int at) {
             *(ulong*)a[at] = Handle(kind);
             return 0;
+        }
+        if (name == "vkCreateSwapchainKHR" && *(ulong*)(P(1) + 96) is > 0 and var previous) {
+            var old = Swapchain(previous);
+            Assert.True(!old.Retired, "oldSwapchain must be non-retired");
+            old.Retired = true;     // VkSwapchainCreateInfoKHR: even on failure
+        }
+        if (name == Fail && After-- == 0) {
+            Fail = null;
+            if (name.StartsWith("vkCreate", StringComparison.Ordinal) || name == "vkAllocateMemory") {
+                *(ulong*)P(Called.Single(c => c.Name == name).Arguments.Length - 1) = 0xBAD;
+            }
+            return name == "vkWaitForFences" ? 2 : -1;
         }
         switch (name) {
             case "vkEnumerateInstanceExtensionProperties":
@@ -538,7 +558,7 @@ internal sealed unsafe class GpuStandIn : IDisposable {
             }
             case "vkDestroySwapchainKHR": {
                 var chain = Swapchain(H(1));
-                if (chain.Presents.Count > 0 && chain.Presents[^1].Flip > Clock && machine.Optional && presents > 0 && !apart) {
+                if (chain.Presents.Count > 0 && chain.Presents[^1].Flip > Clock && machine.Optional && presents > 0) {
                     throw new LawFailure($"swapchain {chain.Number} is destroyed while its last present waits");
                 }
                 chain.Gone = true;
@@ -593,7 +613,7 @@ internal sealed unsafe class GpuStandIn : IDisposable {
                 *(uint*)P(2) = (uint)said.Length;
                 return 0;
             }
-            case "vkGetFenceStatus": return fences[H(1)] <= Clock ? 0 : 1;
+            case "vkGetFenceStatus": return !HoldFences && fences[H(1)] <= Clock ? 0 : 1;
             case "vkWaitForFences": {
                 var until = fences[*(ulong*)P(2)];
                 if (until == ulong.MaxValue) {
@@ -615,8 +635,19 @@ internal sealed unsafe class GpuStandIn : IDisposable {
             case "vkGetSemaphoreCounterValue":
                 *(ulong*)P(2) = timeline.Where(t => t.At <= Clock).Select(t => t.Value).DefaultIfEmpty(0UL).Max();
                 return 0;
-            case "vkAcquireNextImageKHR": return Acquire(Swapchain(H(1)), H(2), (uint*)P(5));
+            case "vkAcquireNextImageKHR": {
+                var chain = Swapchain(H(1));
+                Assert.True(!chain.Retired, "acquiring from a retired swapchain");
+                var result = Acquire(chain, H(2), (uint*)P(5));
+                if (result is 0 or Suboptimal) {
+                    Assert.True(acquired.Add(H(3)), "reusing a still signalled acquire semaphore");
+                }
+                return result;
+            }
             case "vkQueueSubmit2": {
+                if (*(uint*)(P(2) + 20) == 1) {
+                    Assert.True(acquired.Remove(*(ulong*)(*(nint*)(P(2) + 24) + 16)), "submit must consume the acquire");
+                }
                 Clock += 120_000;
                 var at = Math.Max(Clock, drawn) + 2_000_000 + Some(700_000);
                 drawn = at;
@@ -666,7 +697,7 @@ internal sealed unsafe class GpuStandIn : IDisposable {
                 if (name is "vkDestroyDevice") {
                     return alive.Count == 0 ? 0 : throw new LawFailure($"the device is destroyed before {string.Join(", ", alive.Select(Hex))}");
                 }
-                return name is "vkDestroyInstance" or "vkDestroySurfaceKHR" || name is "vkDestroySwapchainKHR" | alive.Remove(H(1)) ? 0 : throw new LawFailure($"{name} is given {Hex(H(1))}, which does not stand");
+                return H(1) == 0 || name is "vkDestroyInstance" or "vkDestroySurfaceKHR" || name is "vkDestroySwapchainKHR" | alive.Remove(H(1)) ? 0 : throw new LawFailure($"{name} is given {Hex(H(1))}, which does not stand");
             default: throw new LawFailure($"the stand-in does not answer {name}");
         }
     }

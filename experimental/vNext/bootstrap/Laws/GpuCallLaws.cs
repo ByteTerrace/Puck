@@ -11,7 +11,7 @@ namespace Puck.Laws;
 /// suboptimal or out of date, a view that is not the screen, and the end. The sessions are recorded in spec/vectors/calls: an edit that should
 /// change nothing changes no line, and one that should shows a reviewer which calls it changed.
 /// </summary>
-public static unsafe class GpuCallLaws {
+public static unsafe partial class GpuCallLaws {
     /// <param name="Frames">How many frames the session has.</param>
     /// <param name="Written">Whether the recording has its calls, or only their count and digest.</param>
     sealed record Session(string Name, string Shows, GpuStandIn.Machine Machine, int Frames, bool Written) {

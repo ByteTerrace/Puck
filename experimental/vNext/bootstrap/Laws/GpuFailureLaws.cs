@@ -1,0 +1,185 @@
+namespace Puck.Laws;
+
+public static unsafe partial class GpuCallLaws {
+    /// <summary>A session driven one operation at a time so a law can stop between an acquire and a submit or between a handover and its reply.</summary>
+    sealed class Window : IDisposable {
+        public readonly GpuStandIn Driver = new(new());
+        readonly nint block, program, schema, region;
+        readonly int length;
+        public readonly Places Gpu;
+        public nint Device => Gpu.At("device");
+        public nint Drawing => Gpu.At("drawing");
+
+        public Window(bool fragment = true, bool resources = false) {
+            var layout = new Layouts(GpuStandIn.Compiled, "Gpu", "Block");
+            block = Driver.Room(layout.Size);
+            Gpu = new(block, layout);
+            Assert.Equal(0L, Driver.Call("Gpu", "open", Driver.Table, block, Driver.Room(4096)), "open");
+            var (slice, other, shaders) = Programs();
+            Driver.Serve(shaders[0]);
+            if (fragment) {
+                Driver.Serve(shaders[1]);
+            }
+            var bytes = resources ? other : slice;
+            program = Driver.Room(bytes);
+            length = bytes.Length;
+            schema = Driver.Room(Plans.Slice.PresentSchema.Bytes);
+            region = Region(Driver);
+            Publish(region, 7);
+        }
+
+        public long Prepare() => Driver.Call("Drawing", "prepare", Driver.Table, Device, Drawing, 0, program, length, 16, schema);
+        public bool Target() => (Driver.Call("Drawing", "offscreen", Device, Drawing, 256, 128) & 1) != 0;
+        public bool Begin() => (Driver.Call("Gpu", "begin_frame", Driver.Table, block) & 1) != 0;
+        public void Draw(string view, long tick) => Assert.Equal(0L, Driver.Call("Drawing", "execute", Driver.Table, Device, Drawing, Gpu.At(view), 0, region, tick << 16), "draw");
+        public bool Present() => (Driver.Call("Gpu", "present", Driver.Table, block) & 1) != 0;
+        public void Resize() {
+            Driver.Window = (960, 540);
+            Driver.Call("Swapchains", "resized", Gpu.At("swapchains"));
+        }
+        public void Work() => Driver.Apart(() => Driver.Call("Swapchains", "work", Driver.Table, Device, Gpu.At("swapchains"), Gpu.At("pacer"), (long)Gpu["timeline"]));
+        public void Frame() {
+            Assert.True(Begin(), "the frame begins");
+            Draw("view", 7);
+            Assert.True(Present(), "present");
+        }
+        public void Dispose() {
+            try {
+                Driver.Call("Gpu", "close", block);
+            } finally {
+                Driver.Dispose();
+            }
+        }
+    }
+
+    [Law("gpu/submit-again")]
+    public static void SubmitAgain() {
+        using var w = new Window();
+        Assert.Equal(0L, w.Prepare(), "prepare");
+        w.Frame();
+        foreach (var failure in new[] { "vkQueueSubmit2", "vkEndCommandBuffer", "vkBeginCommandBuffer", "vkResetCommandBuffer", "vkResetFences" }) {
+            w.Driver.Fail = failure;
+            var before = w.Driver.Acquires;
+            if (w.Begin()) {
+                w.Draw("view", 7);
+                Assert.True(!w.Present(), failure);
+            }
+            w.Frame();
+            Assert.Equal(before + 1, w.Driver.Acquires, $"reuse the acquired image after {failure}");
+        }
+        w.Driver.Fail = "vkWaitForFences";
+        Assert.True(!w.Begin(), "a slot still in flight cannot be reused");
+        w.Frame();
+    }
+
+    [Law("gpu/all-present-fences")]
+    public static void AllPresentFences() {
+        using var w = new Window();
+        Assert.Equal(0L, w.Prepare(), "prepare");
+        w.Driver.HoldFences = true;
+        for (var i = 0; i < 32; i++) {
+            w.Frame();
+        }
+        Assert.Equal(32UL, w.Gpu["swapchains.chains[0].outstanding"], "the last fence counts");
+        var began = w.Begin();
+        if (began) {
+            w.Present();
+        }
+        Assert.Equal(32, w.Driver.Presents, "no present without a fence");
+        Assert.Equal(32, w.Driver.Acquires, "no image taken without a fence");
+        w.Driver.HoldFences = false;
+        w.Frame();
+        Assert.Equal(33, w.Driver.Presents, "resumes when one is free");
+    }
+
+    [Law("gpu/missing-fragment")]
+    public static void MissingFragment() {
+        using var w = new Window(fragment: false);
+        Assert.Equal(7L, w.Prepare(), "no pipeline when the fragment is absent");
+        // The stand-in checks that nothing survives the device, including the vertex module.
+    }
+
+    [Law("gpu/late-worker")]
+    public static void LateWorker() {
+        using var w = new Window();
+        Assert.Equal(0L, w.Prepare(), "prepare");
+        w.Resize();
+        w.Frame();      // no worker answers any of the ten waits
+        Assert.True(!w.Begin(), "the worker still owns oldSwapchain after timeout");
+        w.Work();
+        w.Frame();
+        Assert.Equal(1UL, w.Gpu["swapchains.current"], "takes the late answer once");
+    }
+
+    [Law("gpu/replacement-failed")]
+    public static void ReplacementFailed() {
+        foreach (var call in new[] { "vkCreateSwapchainKHR", "vkGetSwapchainImagesKHR", "vkCreateImageView", "vkCreateSemaphore" }) {
+            using var w = new Window();
+            Assert.Equal(0L, w.Prepare(), "prepare");
+            w.Driver.Rung = w.Work;
+            w.Resize();
+            w.Driver.Fail = call;
+            w.Frame();
+            Assert.Equal(1UL, w.Gpu["swapchains.builds"], $"{call} cannot publish a partial swapchain");
+            if (!w.Begin()) {
+                Assert.True(w.Begin(), "retry the replacement");
+            }
+            w.Draw("view", 7);
+            Assert.True(w.Present(), "the replacement works");
+            Assert.Equal(2UL, w.Gpu["swapchains.builds"], "a fresh swapchain, with no retired predecessor given to Vulkan");
+        }
+    }
+
+    [Law("gpu/window-and-view")]
+    public static void WindowAndView() {
+        using var w = new Window();
+        Assert.Equal(0L, w.Prepare(), "prepare");
+        Assert.True(w.Target() && w.Begin(), "both targets");
+        w.Draw("view", 7);
+        w.Driver.Call("Drawing", "begin_view", w.Device, w.Drawing);
+        w.Draw("drawing.offscreen.view", 8);
+        Assert.True(w.Driver.Call("Drawing", "end_view", w.Device, w.Drawing) != 0, "readback");
+        Assert.True(w.Present(), "present window");
+        Assert.Equal(7UL << 16, w.Gpu["pacer.records[1].world"], "the window's time is its own");
+    }
+
+    [Law("gpu/offscreen-failed")]
+    public static void OffscreenFailed() {
+        using var w = new Window();
+        var before = w.Driver.Objects;
+        foreach (var call in new[] { "vkBindImageMemory", "vkCreateImageView", "vkCreateBuffer", "vkAllocateMemory", "vkBindBufferMemory", "vkMapMemory" }) {
+            w.Driver.Fail = call;
+            Assert.True(!w.Target(), call);
+            Assert.Equal(before, w.Driver.Objects, $"release the partial target after {call}");
+        }
+        Assert.True(w.Target(), "one target works after the failures");
+        Assert.True(!w.Target(), "a second does not overwrite the first");
+    }
+
+    [Law("gpu/prepare-failed")]
+    public static void PrepareFailed() {
+        using var w = new Window(resources: true);
+        foreach (var call in new[] { "vkCreateImage", "vkAllocateMemory", "vkBindImageMemory", "vkCreateImageView" }) {
+            w.Driver.After = 1;
+            w.Driver.Fail = call;
+            Assert.Equal(8L, w.Prepare(), call);
+            Assert.Equal(0UL, w.Gpu["drawing.programs[0].groups"], $"release partial allocations after {call}");
+        }
+        Assert.Equal(0L, w.Prepare(), "the slot is usable");
+    }
+
+    [Law("gpu/open-failed")]
+    public static void OpenFailed() {
+        foreach (var call in new[] { "vkCreateInstance", "vkEnumeratePhysicalDevices", "vkCreateDevice", "vkGetPhysicalDeviceSurfaceFormatsKHR", "vkCreateCommandPool",
+            "vkAllocateCommandBuffers", "vkCreateSemaphore", "vkCreateFence", "vkGetPhysicalDeviceSurfaceCapabilitiesKHR", "vkCreateSwapchainKHR", "vkGetSwapchainImagesKHR", "vkCreateImageView" }) {
+            using var s = new GpuStandIn(new()) { Fail = call, After = call == "vkCreateFence" ? 34 : 0 };
+            var area = s.Room((int)s.Call("Frames", "room"));
+            Assert.Equal(0L, s.Call("Frames", "open", s.Table, area) & 1, $"opening fails at {call}");
+            Assert.Equal(0, s.Objects, $"release everything after {call}");
+            int Count(string name) => s.Lines.Count(l => l.StartsWith(name + "(", StringComparison.Ordinal));
+            Assert.Equal(call == "vkCreateInstance" ? 0 : 1, Count("vkDestroyInstance"), $"instance after {call}");
+            Assert.Equal(call == "vkCreateInstance" ? 0 : 1, Count("vkDestroySurfaceKHR"), $"surface after {call}");
+            Assert.Equal(Count("vkGetDeviceQueue"), Count("vkDestroyDevice"), $"device after {call}");
+        }
+    }
+}
