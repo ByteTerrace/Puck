@@ -400,4 +400,159 @@ public static partial class StubLaws {
             System.Runtime.InteropServices.Marshal.FreeHGlobal(root);
         }
     }
+    /// <summary>
+    /// A quit while the stub waits on the channel: 'puck run <store> <server>' asks the channel for its head before it
+    /// launches, and a channel that takes the connection and never answers leaves it in its receive. SIGTERM then ends it
+    /// within two seconds, with 0, whichever thread the kernel gives the signal to: the quit ends the receive, not only the
+    /// node (spec/abi.md §5 entry 28).
+    /// </summary>
+    [Law("stub/quit-in-receive", Slow = true)]
+    public static void QuitInReceive() {
+        if (OperatingSystem.IsWindows()) {
+            throw new LawFailure("not run: the receive's quit is Linux's (a signal); Windows' is the quit event");
+        }
+        var (root, _, _) = NodeStore("quit-in-receive");
+        var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
+        var held = new System.Collections.Concurrent.ConcurrentBag<System.Net.Sockets.TcpClient>();
+        _ = Task.Run(() => {
+            while (true) {
+                try { held.Add(listener.AcceptTcpClient()); } catch (System.Net.Sockets.SocketException) { return; } catch (ObjectDisposedException) { return; }
+            }
+        });
+        using var p = Start("run", root, $"127.0.0.1:{port}");
+        try {
+            var watch = Stopwatch.StartNew();
+            while (held.IsEmpty && watch.Elapsed < TimeSpan.FromSeconds(10)) {
+                Thread.Sleep(20);
+            }
+            Assert.True(!held.IsEmpty, "the stub connects to the channel");
+            Thread.Sleep(1000);                          // in its receive, for a head that never comes
+            using (var kill = Process.Start(new ProcessStartInfo("kill") { ArgumentList = { "-TERM", p.Id.ToString(CultureInfo.InvariantCulture) }, UseShellExecute = false })!) {
+                kill.WaitForExit();
+            }
+            var quit = Stopwatch.StartNew();
+            var ended = p.WaitForExit(2_000);
+            Console.WriteLine($"quit-in-receive: SIGTERM 1 s into the channel's receive: {(ended ? $"exited {p.ExitCode} after {quit.ElapsedMilliseconds} ms" : "still running 2 s after")}");
+            Assert.True(ended, "the stub ends within 2 s of SIGTERM while it waits on the channel");
+            Assert.Equal(0, p.ExitCode, "and exits 0");
+        } finally {
+            Killed(p);
+            listener.Stop();
+            foreach (var c in held) {
+                c.Dispose();
+            }
+        }
+    }
+    const string NetQuit = """
+        module NetQuit
+        import Os
+        import Bytes
+        entry(start: ptr) -> u32 {
+          let mode = stack(32)
+          let port_text = stack(32)
+          if Os.argument(start, 1, mode, 32) == 18446744073709551615 or Os.argument(start, 2, port_text, 32) == 18446744073709551615 { return 9 }
+          let port = u32(min(Bytes.number(port_text, Bytes.length(port_text, 20)), 65535))
+          Os.listen_quit()
+          if Bytes.equal(mode, "connect", 8) {
+            Os.out("ready\n", 6)
+            let s = Os.connect_tcp(0x7F000001, port)
+            Os.out(if s == 0 then "no connection\n" else "connected\n", if s == 0 then 14 else 10)
+            return 0
+          }
+          let s = Os.connect_tcp(0x7F000001, port)
+          if s == 0 { return 8 }
+          let bytes = Os.reserve(67108864)
+          Os.out("ready\n", 6)
+          let sent = Os.send_all(s, bytes, 67108864)
+          Os.out(if sent then "sent\n" else "not sent\n", if sent then 5 else 9)
+          return 0
+        }
+        """;
+
+    /// <summary>The NetQuit program asked to connect or send to port, and SIGTERM 1 s after it says it is ready: what it did.</summary>
+    static (bool Ended, int Exit, long Ms, string Said) QuitDuring(string mode, int port) {
+        var program = LinkProgram("net-quit", NetQuit);
+        var start = new ProcessStartInfo(program) { RedirectStandardOutput = true, UseShellExecute = false };
+        start.ArgumentList.Add(mode);
+        start.ArgumentList.Add(port.ToString(CultureInfo.InvariantCulture));
+        using var p = Process.Start(start)!;
+        try {
+            var ready = p.StandardOutput.ReadLineAsync();
+            Assert.True(ready.Wait(TimeSpan.FromSeconds(10)) && ready.Result == "ready", $"the program is ready to {mode}");
+            Thread.Sleep(1000);
+            Assert.True(!p.HasExited, $"the program still waits on the network a second in, before it is asked to end (it said '{(p.HasExited ? p.StandardOutput.ReadToEnd().Trim() : "")}')");
+            using (var kill = Process.Start(new ProcessStartInfo("kill") { ArgumentList = { "-TERM", p.Id.ToString(CultureInfo.InvariantCulture) }, UseShellExecute = false })!) {
+                kill.WaitForExit();
+            }
+            var watch = Stopwatch.StartNew();
+            var ended = p.WaitForExit(2_000);
+            return (ended, ended ? p.ExitCode : -1, watch.ElapsedMilliseconds, ended ? p.StandardOutput.ReadToEnd().Trim() : "");
+        } finally {
+            Killed(p);
+        }
+    }
+
+    /// <summary>
+    /// A quit never waits on the network: a connect the peer never answers (a listener whose accept queue is full, so the
+    /// kernel drops the SYN and connect(2) would retry it for about two minutes) ends within 2 s of SIGTERM, with no
+    /// connection.
+    /// </summary>
+    [Law("stub/quit-in-connect", Slow = true)]
+    public static void QuitInConnect() {
+        if (OperatingSystem.IsWindows()) {
+            throw new LawFailure("not run: the network's quit is Linux's (a signal); Windows' is the quit event");
+        }
+        using var listener = new System.Net.Sockets.Socket(System.Net.Sockets.AddressFamily.InterNetwork, System.Net.Sockets.SocketType.Stream, System.Net.Sockets.ProtocolType.Tcp);
+        listener.Bind(new System.Net.IPEndPoint(System.Net.IPAddress.Loopback, 0));
+        listener.Listen(0);
+        var port = ((System.Net.IPEndPoint)listener.LocalEndPoint!).Port;
+        var fillers = Enumerable.Range(0, 4).Select(_ => new System.Net.Sockets.Socket(System.Net.Sockets.AddressFamily.InterNetwork, System.Net.Sockets.SocketType.Stream, System.Net.Sockets.ProtocolType.Tcp)).ToList();
+        try {
+            foreach (var f in fillers) {
+                _ = f.ConnectAsync(System.Net.IPAddress.Loopback, port);
+            }
+            Thread.Sleep(200);                           // the accept queue is full: the next SYN is dropped
+            var (ended, exit, ms, said) = QuitDuring("connect", port);
+            Console.WriteLine($"quit-in-connect: SIGTERM 1 s into a connect nobody answers: {(ended ? $"exited {exit} after {ms} ms, '{said}'" : "still running 2 s after")}");
+            Assert.True(ended, "the program ends within 2 s of SIGTERM while it connects");
+            Assert.Equal((0, "no connection"), (exit, said), "with 0, and no connection");
+        } finally {
+            foreach (var f in fillers) {
+                f.Dispose();
+            }
+        }
+    }
+
+    /// <summary>
+    /// A quit never waits on the network: sending 64 MiB to a peer that takes the connection and never reads (the socket's
+    /// buffers fill and send(2) would wait for ever) ends within 2 s of SIGTERM, not sent.
+    /// </summary>
+    [Law("stub/quit-in-send", Slow = true)]
+    public static void QuitInSend() {
+        if (OperatingSystem.IsWindows()) {
+            throw new LawFailure("not run: the network's quit is Linux's (a signal); Windows' is the quit event");
+        }
+        var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
+        var held = new System.Collections.Concurrent.ConcurrentBag<System.Net.Sockets.TcpClient>();
+        _ = Task.Run(() => {
+            while (true) {
+                try { held.Add(listener.AcceptTcpClient()); } catch (System.Net.Sockets.SocketException) { return; } catch (ObjectDisposedException) { return; }
+            }
+        });
+        try {
+            var (ended, exit, ms, said) = QuitDuring("send", port);
+            Console.WriteLine($"quit-in-send: SIGTERM 1 s into a send nobody reads: {(ended ? $"exited {exit} after {ms} ms, '{said}'" : "still running 2 s after")}");
+            Assert.True(ended, "the program ends within 2 s of SIGTERM while it sends");
+            Assert.Equal((0, "not sent"), (exit, said), "with 0, not sent");
+        } finally {
+            listener.Stop();
+            foreach (var c in held) {
+                c.Dispose();
+            }
+        }
+    }
 }

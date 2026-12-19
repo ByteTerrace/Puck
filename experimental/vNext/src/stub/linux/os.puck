@@ -30,6 +30,9 @@ foreign sysv "libc.so.6" {
   fn sys_connect(s: i32, address: ptr, length: u32) -> i32 as "connect" version "GLIBC_2.2.5"
   fn sys_send(s: i32, bytes: ptr, count: u64, flags: i32) -> i64 as "send" version "GLIBC_2.2.5"
   fn sys_recv(s: i32, bytes: ptr, count: u64, flags: i32) -> i64 as "recv" version "GLIBC_2.2.5"
+  fn sys_poll(fds: ptr, count: u64, timeout: i32) -> i32 as "poll" version "GLIBC_2.2.5"
+  fn sys_getsockopt(s: i32, level: i32, name: i32, value: ptr, length: ptr) -> i32 as "getsockopt" version "GLIBC_2.2.5"
+  fn sys_fcntl(fd: i32, command: i32, ...) -> i32 as "fcntl" version "GLIBC_2.2.5"
   fn sys_clock_gettime(clock: i32, time: ptr) -> i32 as "clock_gettime" version "GLIBC_2.17"
   fn sys_getrandom(bytes: ptr, count: u64, flags: u32) -> i64 as "getrandom" version "GLIBC_2.25"
   fn sys_nanosleep(time: ptr, rest: ptr) -> i32 as "nanosleep" version "GLIBC_2.2.5"
@@ -215,8 +218,11 @@ export fn decommit_pages(at: ptr, bytes: u64) {
 }
 
 // Connects to an IPv4 address (four bytes, most significant first) and port; gives the socket, or 0.
+// Connects to ipv4:port; the socket, or 0 when it could not, or once the process is asked to end. The connect is started
+// non-blocking and waited for in poll slices that read the quit word (ready), so a peer that drops the SYN, which
+// connect(2) would retry for about two minutes, never holds a quit (stub/quit-in-connect); then the socket blocks again.
 export fn connect_tcp(ipv4: u32, port: u32) -> u64 {
-  let s = sys_socket(2, 0x80001, 6)
+  let s = sys_socket(2, 0x80801, 6)                // SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC
   if s < 0 { return 0 }
   let to = stack(16)
   store(u16, to, 2)
@@ -227,24 +233,61 @@ export fn connect_tcp(ipv4: u32, port: u32) -> u64 {
   store(u8, to + 6, u8((ipv4 >> 8) & 255))
   store(u8, to + 7, u8(ipv4 & 255))
   if sys_connect(s, to, 16) != 0 {
-    sys_close(s)
-    return 0
+    let failed = stack(16)
+    let length = stack(16)
+    store(i32, failed, 0)
+    store(u32, length, 4)
+    // EINPROGRESS: done once the socket is writable, then SO_ERROR says how
+    if load(i32, sys_errno()) != 115 or not ready(s, 4) or sys_getsockopt(s, 1, 4, failed, length) != 0 or load(i32, failed) != 0 {
+      sys_close(s)
+      return 0
+    }
   }
+  sys_fcntl(s, 4, sys_fcntl(s, 3) & -2049)         // F_SETFL without O_NONBLOCK
   return handle(s)
 }
 
+// Waits until the socket is ready for events (POLLIN 1, POLLOUT 4) in poll(2) slices of 50 ms, reading the quit word
+// between them: true when it is (or the peer is gone, which the call after says), false on a failure or once the process
+// is asked to end. SA_RESTART restarts a blocked socket call after the quit's handler, and the kernel may give the signal
+// to another thread, so no socket call here blocks on a peer.
+fn ready(s: i32, events: u16) -> bool {
+  let one = stack(16)
+  store(i32, one, s)
+  store(u16, one + 4, events)
+  for slice in 0..4294967295 bound 4294967295 {
+    if load(u32, address(quitting)) != 0 { return false }
+    store(u16, one + 6, 0)
+    let got = sys_poll(one, 1, 50)
+    if got > 0 { return true }
+    if got < 0 and load(i32, sys_errno()) != 4 { return false }   // EINTR waits again
+  }
+  return false
+}
+
+// Sends all count bytes; false on a failure or once the process is asked to end. Each send is MSG_DONTWAIT (with
+// MSG_NOSIGNAL), and a full socket is waited on with ready, so a peer that stops reading never holds a quit
+// (stub/quit-in-send).
 export fn send_all(s: u64, bytes: ptr, count: u64) -> bool {
   var at: u64 = 0
   while at < count bound 4294967295 {
-    let done = sys_send(fd(s), bytes + at, min(wrap(count - at), 1048576), 0x4000)
-    if done <= 0 { return false }
-    at = wrap(at + u64(done))
+    let done = sys_send(fd(s), bytes + at, min(wrap(count - at), 1048576), 0x4040)
+    if done < 0 and load(i32, sys_errno()) == 11 {    // EAGAIN: wait until it can take more
+      if not ready(fd(s), 4) { return false }
+    } else {
+      if done <= 0 { return false }
+      at = wrap(at + u64(done))
+    }
   }
   return true
 }
 
-// Receives up to count bytes; gives how many, 0 when the peer closed or on failure.
+// Receives up to count bytes; gives how many, 0 when the peer closed, on failure, or once the process is asked to end. It
+// waits in poll(2) in 50 ms slices and reads the quit word between them: SA_RESTART restarts a blocked recv after the
+// handler, and the kernel may give the signal to another thread, so a recv waiting for a peer that never answers would
+// hold a quit for ever (stub/quit-in-receive).
 export fn receive(s: u64, buffer: ptr, count: u64) -> u64 {
+  if not ready(fd(s), 1) { return 0 }              // POLLIN
   let got = sys_recv(fd(s), buffer, min(count, 1048576), 0)
   if got <= 0 { return 0 }
   return u64(got)
