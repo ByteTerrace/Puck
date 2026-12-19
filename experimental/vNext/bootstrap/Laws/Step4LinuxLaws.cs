@@ -16,6 +16,9 @@ public static partial class Step4LinuxLaws {
     [GeneratedRegex(@"^frames: (\d+) in (\d+) ms, call-to-call mean (\d+) us, longest (\d+) us, (\d+) over (?:one refresh by 1 ms|1\.5 targets); shown tick (\d+) pos (-?\d+) (-?\d+); extent (\d+)x(\d+) builds (\d+);")]
     private static partial Regex FrameReport();
 
+    [GeneratedRegex(@", target (\d+) us, first pixel ")]
+    private static partial Regex PaceTarget();
+
     sealed record Report(int Frames, int Ms, int MeanUs, int LongestUs, int Late, ulong Tick, long X, long Y, int Width, int Height, int Builds);
 
     /// <summary>Another client of the X server, as a person dragging the window's frame is: it finds the node's window by its
@@ -181,27 +184,29 @@ public static partial class Step4LinuxLaws {
         Assert.True(mine.Any(l => l.StartsWith("1 of 1 laws hold", StringComparison.Ordinal)), $"under gamescope, {law} holds: {string.Join(" | ", mine.Where(l => l.StartsWith("FAIL", StringComparison.Ordinal)))}");
     }
     /// <summary>
-    /// The review point's replay on Linux: the golden trace's recording played through the real stub with the window up,
-    /// 'puck run <store> --play slice <recording>' over the Linux node plan and the slice composed by puckc. Every tick
+    /// The review point's replay, on Linux and Windows: the golden trace's recording played through the real stub with the window up,
+    /// 'puck run <store> --play slice <recording>' over this OS's node plan and the slice composed by puckc. Every tick
     /// line the node logs (world slice <id>: tick <t> chain <hex> state <hex>) is NodeLaws.Model's over the same real plans,
     /// in order and none missing, while the frame thread presents: its frame reports come during the replay at the
     /// display's rate.
     /// </summary>
     [Law("step4/replay", Slow = true)]
     public static void Replay() {
-        if (!OperatingSystem.IsLinux() || string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY"))) {
-            throw new LawFailure("not run: slice step 4 on Linux needs Linux and an X server");
+        var windows = OperatingSystem.IsWindows();
+        if (!windows && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY"))) {
+            throw new LawFailure("not run: the replay's window needs an X server");
         }
+        using var turn = WinDesk.Turn();
         var node = MappedModules.Node.Value;
         Assert.True(node.Succeeded, string.Join("\n", node.Diagnostics));
-        var product = node.Worlds.Single(w => w.World == "Linux");
+        var product = node.Worlds.Single(w => w.World == (windows ? "Windows" : "Linux"));
         var first = Slices.First.Worlds.Single();
         using var store = new StoreDirectory();
         store.Put(node.Products.Concat(Slices.First.Products));
         store.Put(product.Plan.Encode());
         store.Put(first.Plan.Encode());
         var zero = new string('0', 64);
-        var manifest = store.Put(System.Text.Encoding.ASCII.GetBytes($"puck-release 1\nchannel test\nsequence 1\nparent {zero}\nstub linux {zero} 0\nstub win {zero} 0\nnode linux {product.Plan.Hash} {product.Plan.Encode().Length}\nworld slice {first.Plan.Hash} {first.Plan.Encode().Length}\nsigner {zero}\nsignature ecdsa-p384-sha384 {new string('0', 192)}\n"));
+        var manifest = store.Put(System.Text.Encoding.ASCII.GetBytes($"puck-release 1\nchannel test\nsequence 1\nparent {zero}\nstub linux {zero} 0\nstub win {zero} 0\nnode {(windows ? "win" : "linux")} {product.Plan.Hash} {product.Plan.Encode().Length}\nworld slice {first.Plan.Hash} {first.Plan.Encode().Length}\nsigner {zero}\nsignature ecdsa-p384-sha384 {new string('0', 192)}\n"));
         var install = $"puck-install 1\nchannel test\nactive {Digest.Of("the active stub"u8)}\nprevious {zero}\ntrial {zero}\nattempts 0\nmanifest {manifest}\nsequence 1\n";
         File.WriteAllText(Path.Combine(store.Path, "install"), install);
         var recording = NodeLaws.Record(Slice.World, Trace.Ticks);
@@ -239,7 +244,12 @@ public static partial class Step4LinuxLaws {
         Assert.True(firstDiff.x.First is null, $"tick line {firstDiff.i + 1} is the model's: got '{firstDiff.x.First}', the model has '{firstDiff.x.Second}'");
         Assert.Equal(model.Count, ticks.Count, $"every tick of the replay, none missing; it said: {string.Join(" | ", lines.Where(l => !l.StartsWith($"world slice {id}: tick ", StringComparison.Ordinal)).Take(8))}");
         Assert.True(reports.Count >= 1, $"the window is up and presenting through the replay (a frame report every 300 frames); it said: {string.Join(" | ", lines.Where(l => !l.StartsWith($"world slice {id}: tick ", StringComparison.Ordinal)).Take(8))}");
-        Assert.True(reports.All(r => r.MeanUs is > 15_000 and < 18_500), $"frames come at the display's rate while it replays: means {string.Join(" ", reports.Select(r => r.MeanUs))} us");
+        if (device.Contains("llvmpipe", StringComparison.Ordinal)) {
+            throw new LawFailure($"not run: {device} is a CPU implementation and nothing paces its frames; the {ticks.Count} ticks are the model's");
+        }
+        // Windows' desktop may be any: what the report says of the display is its rate.
+        var rate = windows ? lines.Where(l => FrameReport().IsMatch(l)).Select(l => int.Parse(PaceTarget().Match(l).Groups[1].Value, CultureInfo.InvariantCulture)).First(t => t > 0) : 16_667;
+        Assert.True(reports.All(r => r.MeanUs > rate * 0.9 && r.MeanUs < rate * 1.11), $"frames come at the display's rate, {rate} us, while it replays: means {string.Join(" ", reports.Select(r => r.MeanUs))} us");
         Assert.Equal(install, File.ReadAllText(Path.Combine(store.Path, "install")), "a replay writes nothing in the install record");
     }
 

@@ -93,11 +93,12 @@ public static class WinDeskLaws {
         using var desk = WinDesk.Watch();
         int[] Pumps() => [.. desk.Log.Where(l => l.StartsWith("pumps ", StringComparison.Ordinal)).Select(l => int.Parse(l.Split(' ')[1], System.Globalization.CultureInfo.InvariantCulture))];
         Assert.True(desk.Wait(() => Pumps().Length >= 3, 8000), "three seconds pass");
-        var shown = Pumps()[1..].Min();
+        // The best second of three: a busy machine can take some from any, and a timer left at 64 Hz gives 64 in every one.
+        var shown = Pumps()[1..].Max();
         desk.Show(6);
         var from = Pumps().Length;
         Assert.True(desk.Wait(() => Pumps().Length >= from + 3, 8000), "three more pass");
-        var minimized = Pumps()[(from + 1)..].Min();
+        var minimized = Pumps()[(from + 1)..].Max();
         Console.WriteLine($"pumps a second with 4 ms waits: {shown} shown, {minimized} minimized");
         Assert.True(shown > 150 && minimized > 150, $"a wait of 4 ms ends within about a millisecond of it: {shown} a second shown, {minimized} minimized");
         desk.Show(9);
@@ -193,6 +194,63 @@ public static class WinDeskLaws {
         desk.Close();
     }
 
+    /// <summary>
+    /// Slice step 4 on Windows: the installed slice through the real stub, moved by a seat's stick and seen on the screen. The
+    /// stick comes as raw events in the node's ring, after the arrow keys the law holds (Win/Driven.puck, added to Win), so it needs
+    /// no pad; step4/windows-pad is the same with one that XInput reads, through Win as it is.
+    /// </summary>
+    [Law("step4/windows", Slow = true, Most = 144)]  // two nodes, the stub and the slice compiled
+    public static void Step4() {
+        const string Polled = "  poll_pads(os)\n", After = "  store(ptr, os + events, null)\n";
+        var added = File.ReadAllText(Path.Combine(Paths.Root, "bootstrap", "Laws", "Win", "Driven.puck")).ReplaceLineEndings("\n");
+        var node = new Compiler.Session().Compile([.. MappedModules.Sources("src/node", "src/std", "src/os", "src/gpu")
+            .Select(s => s.Path.EndsWith("win.puck", StringComparison.Ordinal) ? new Compiler.Source(s.Path, s.Text.Replace(Polled + After, Polled + "  driven(os, before)\n" + After, StringComparison.Ordinal) + added) : s)], true);
+        Assert.True(node.Succeeded, string.Join("\n", node.Diagnostics));
+        Assert.True(node.Modules["Win"].Image != MappedModules.Node.Value.Modules["Win"].Image && node.Modules["Gpu"].Image == MappedModules.Node.Value.Modules["Gpu"].Image,
+            "only Win is the law's own");
+        using var desk = WinDesk.Slice(through: node);
+        Moves(desk, () => desk.Key(0x27, true), () => desk.Key(0x27, false));
+    }
+
+    static void Moves(WinDesk desk, Action right, Action let) {
+        (long X, long Y)[] Seen() => [.. desk.Log.Where(l => l.StartsWith("frames: 300 ", StringComparison.Ordinal))
+            .Select(l => l[(l.IndexOf(" pos ", StringComparison.Ordinal) + 5)..l.IndexOf(';', l.IndexOf(" pos ", StringComparison.Ordinal))].Split(' '))
+            .Select(p => (long.Parse(p[0], System.Globalization.CultureInfo.InvariantCulture), long.Parse(p[1], System.Globalization.CultureInfo.InvariantCulture)))];
+        bool Next(int more) {
+            var from = Seen().Length;
+            return desk.Wait(() => Seen().Length >= from + more, 20_000);
+        }
+        Assert.True(Next(1), $"the slice presents; the log: {Last(desk)}");
+        desk.Activate();
+        var still = Seen()[^1];
+        right();
+        Assert.True(Next(2), "frames keep coming");
+        var moved = Seen()[^1];
+        let();
+        Assert.True(Next(3), "and after the stick is let go");
+        var (rest, end) = (Seen()[^2], Seen()[^1]);
+        Console.WriteLine($"pos {string.Join(", ", Seen().Select(p => $"{p.X / 65536.0:F3} {p.Y / 65536.0:F3}"))}");
+        Assert.Equal((0L, 0L), still, "at rest before the stick moves");
+        // a push of 1000 / 32767 moves it 0.0012 a tick, 0.37 between two reports
+        Assert.True(moved.X is > 16384 and < 65536 && moved.Y == 0, $"the shape goes right with the stick: {moved.X / 65536.0:F3} {moved.Y / 65536.0:F3}");
+        // Let go it all but stops: the slice's vel * drag is rounded to the nearest 1/65536, so 4 of them stay 4 and it creeps
+        // 1200 between two reports for ever, where the push moved it 24,000.
+        Assert.True(end.X - rest.X is >= 0 and <= 1500 && end.Y == 0, $"and all but stops once the stick is let go: {rest}, then {end}");
+        desk.Close();
+    }
+
+    /// <summary>step4/windows with a pad plugged in, read by XInput, and unplugged with its stick held.</summary>
+    [Law("step4/windows-pad", Slow = true, Most = 128)]  // the node, the stub and the slice compiled
+    public static void Step4Pad() {
+        using var desk = WinDesk.Slice();
+        WinDesk.Pad? pad = null;
+        try {
+            Moves(desk, () => (pad = new WinDesk.Pad()).Set(lx: 1000), () => pad!.Dispose());
+        } finally {
+            pad?.Dispose();
+        }
+    }
+
     /// <summary>The slice's frame dragged by its corner for two seconds: the window follows and frames keep coming.</summary>
     [Law("os-win/resizing", Slow = true, Most = 128)]  // the node, the stub and the slice compiled
     public static void Resizing() {
@@ -204,12 +262,20 @@ public static class WinDeskLaws {
         var from = Reports().Length;
         desk.Move(desk.Corner);
         WinDesk.Mouse(2);
-        for (var i = 0; i < 120; i++) {
+        // Windows ends a drag, and puts the window back, when another window takes the foreground, for however short a time.
+        string? thief = null;
+        for (var i = 0; i < 120 && thief is null; i++) {
             WinDesk.Mouse(1, i < 60 ? -4 : 2, i < 60 ? -2 : 1);
-            Thread.Sleep(16);
+            for (var k = 0; k < 4 && thief is null; k++) {
+                Thread.Sleep(4);
+                thief = desk.Foreground ? null : WinDesk.Foremost;
+            }
         }
         var answers = desk.Answers;
         WinDesk.Mouse(4);
+        if (thief is not null) {
+            throw new LawFailure($"not run: the foreground went to {thief} during the drag, which ends it");
+        }
         Assert.True(desk.Wait(() => Reports().Length >= from + 2, 20_000), $"frames keep coming; the log: {Last(desk)}");
         var now = desk.Client;
         foreach (var l in Reports()) {
@@ -220,6 +286,15 @@ public static class WinDeskLaws {
         Assert.True(now.Width < width - 50 && now.Height < height - 20, $"the window followed the drag: {width}x{height}, then {now.Width}x{now.Height}");
         Assert.True(Reports()[^1].Contains($"extent {now.Width}x{now.Height} ", StringComparison.Ordinal), $"the swapchain has the window's size: {Reports()[^1]}");
         desk.Close();
+    }
+
+    /// <summary>A report's longest interval, the tries in it that had no image to draw, and what no part accounts for (frames.puck).</summary>
+    static (long Us, int Tries, long Elsewhere) Longest(string report) {
+        long Number(string before, string after) {
+            var end = report.IndexOf(after, report.IndexOf(before, StringComparison.Ordinal) + before.Length, StringComparison.Ordinal);
+            return long.Parse(report[(report.LastIndexOf(' ', end - 1) + 1)..end], System.Globalization.CultureInfo.InvariantCulture);
+        }
+        return (Number(" us, longest ", " us, "), (int)Number(" waiting for ", " starts, ") - 1, Number(" tries with no image, ", " elsewhere"));
     }
 
     [Law("os-win/minimized", Slow = true, Most = 128)]  // the node, the stub and the slice compiled
@@ -241,6 +316,10 @@ public static class WinDeskLaws {
         var back = desk.Wait(() => Reports() >= from + 2, 15_000);
         Console.WriteLine($"cores: shown {shown:F3}, minimized {hidden:F3}; {string.Join(" | ", desk.Log.Where(l => l.StartsWith("frames", StringComparison.Ordinal)))}");
         Assert.True(back, "a restored window presents again");
+        // The frame thread presented nothing meanwhile, and its report says where it was: every microsecond is accounted for.
+        var gap = desk.Log.Where(l => l.StartsWith("frames: 300 ", StringComparison.Ordinal)).Select(Longest).MaxBy(g => g.Us);
+        Assert.True(gap.Us > 3_000_000 && gap.Tries > 10, $"the report names the minimized time: {gap}");
+        Assert.True(gap.Elsewhere < 5000, $"and leaves nothing of it unnamed: {gap}");
         Assert.True(hidden < 0.1, $"a minimized window costs {hidden:F2} of a core, and {shown:F2} when shown");
         desk.Close();
     }
