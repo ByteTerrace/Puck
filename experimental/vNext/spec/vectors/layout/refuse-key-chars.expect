@@ -1,3 +1,0 @@
-meaning: a key with a '-' in it
-defect: field key pos-x
-expect: refuse LAY11

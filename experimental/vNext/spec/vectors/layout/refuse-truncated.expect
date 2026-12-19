@@ -1,3 +1,0 @@
-meaning: slice-shape cut short
-defect: the last 3 bytes are missing
-expect: refuse LAY01

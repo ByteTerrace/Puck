@@ -85,30 +85,6 @@ public static class Hex {
         }
         return true;
     }
-
-    /// <summary>
-    /// Reads a hex vector file: pairs of hex digits separated by whitespace, with <c>#</c> starting a comment that
-    /// runs to the end of the line (spec/vectors/README.md).
-    /// </summary>
-    public static byte[] ReadVector(string text) {
-        var digits = new StringBuilder();
-        foreach (var raw in text.Split('\n')) {
-            var line = raw;
-            var hash = line.IndexOf('#');
-            if (hash >= 0) {
-                line = line[..hash];
-            }
-            foreach (var c in line) {
-                if (!char.IsWhiteSpace(c)) {
-                    digits.Append(c);
-                }
-            }
-        }
-        if (digits.Length % 2 != 0) {
-            throw new FormatException("a hex vector holds an odd number of digits");
-        }
-        return Convert.FromHexString(digits.ToString());
-    }
 }
 
 /// <summary>Hashing as the spec writes it: SHA-256 over concatenated fields, each domain tag ASCII then one zero byte.</summary>

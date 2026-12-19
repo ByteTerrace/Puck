@@ -160,6 +160,11 @@ Open: migrate the node arena. The stub reuses it in place (`abi.md` §6).
 A truncated plan gives `PLN01` and noncanonical bytes give `PLN99`. An invalid code index or cycle gives `PLN06`.
 Open: reserved codes `PLN12` (unbound import), `PLN13` (wrong interface), `PLN14` (duplicate export) and `PLN15` (port type mismatch) are not emitted.
 
-## Vectors
+## Example of a build key
 
-The [plan](vectors/README.md#plan), [source](vectors/README.md#source) and [product](vectors/README.md#products) vectors pin the bytes and keys.
+For module `shape`, hashing the bytes of `module shape` with one trailing LF gives
+`source_hash = 24c6b1e7df1643390664247059f494f0921b6c4baab524f5f2b4c8cb415fef42`.
+Omitting that LF gives `f25d659084634b76967f0001ebec680081ab827bb59e51525e979719421219f8`.
+
+Use the first hash, `SHA-256(ASCII "a compiler")` for `compiler_id`, target `x86-64-v3+spirv-1.6`,
+empty options and no imports. The build key is `5938c1d554dd2bf2c4d81722c96402d1ece4cb5f8e80515ff1eb6f741f32d4c4`.

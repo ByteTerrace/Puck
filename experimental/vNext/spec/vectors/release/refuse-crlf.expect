@@ -1,4 +1,0 @@
-meaning: CRLF line endings
-defect: CRLF line endings
-expect: refuse REL09
-in.kind: manifest

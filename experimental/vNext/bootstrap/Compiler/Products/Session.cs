@@ -15,24 +15,20 @@ public sealed record Compiled(IReadOnlyList<Diagnostic> Diagnostics, IReadOnlyDi
 /// by build key, so a compile rebuilds the modules whose source or whose imports' interfaces changed and no other, and
 /// the plans that run, which the next ones migrate from.
 /// </summary>
-/// <param name="compiler">The compiler's identity in its build keys: <see cref="CompilerIdentity.Own"/>, unless a law stands another in.</param>
-public sealed class Session(Digest? compiler = null) {
-    readonly Digest compiler = compiler ?? CompilerIdentity.Own;
+public sealed class Session {
+    readonly Digest compiler = CompilerIdentity.Own;
 
     /// <summary>
     /// How many modules' products a session holds, or twice what its sources have when that is more: a resident one meets a
     /// new build key with every save.
     /// </summary>
-    public const int MostBuilt = 64;
+    const int MostBuilt = 64;
     int most = MostBuilt;
 
     readonly Dictionary<Digest, ModuleProduct> built = [];
     readonly Queue<Digest> order = [];
     readonly Dictionary<(string Path, string Text), (Tree Tree, IReadOnlyList<Diagnostic> Errors)> parsed = [];
     readonly Dictionary<string, WorldProduct> running = new(StringComparer.Ordinal);
-
-    /// <summary>How many modules' products it holds now.</summary>
-    public int Held => built.Count;
 
     /// <summary>The plans the next compile's worlds may be switched from: what the last accepted one gave.</summary>
     public IReadOnlyDictionary<string, WorldProduct> Running => running;

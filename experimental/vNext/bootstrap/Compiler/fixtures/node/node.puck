@@ -1,4 +1,4 @@
-// The node plans of spec/vectors/plan (node-win, node-linux): a scheduler that keeps two numbers and calls an os module.
+// A scheduler that keeps two numbers and calls an os module.
 module sched
 import os
 cell context

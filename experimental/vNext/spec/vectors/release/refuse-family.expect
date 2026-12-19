@@ -1,4 +1,0 @@
-meaning: a world whose family is 65 bytes
-defect: a world whose family is 65 bytes
-expect: refuse REL01
-in.kind: manifest

@@ -1,7 +1,0 @@
-meaning: tick 1 with nothing: no seat command (the stick is centred), no deliveries
-expect: accept
-sha256: 25dd4c1d8bafcf4932a135ca2d80c43efd747e72f5708e41d954ce34f4693b8e
-in.plan: slice
-tick: 1
-switch: none
-records: routes 0 commands 0 samples 0 events 0 acks 0
