@@ -398,6 +398,7 @@ public sealed partial class Selector {
 
     /// <summary>An address, as the operand of what reads and writes there; in a register too where anything wants it as a value.</summary>
     void Reach(Value result, Address p) {
+        addresses.Remove(result.Name);  // what follows an if is selected for each arm, and the other's address is not this one's
         if (p.Index is null && Moved(p.From, p.Past) is { } near) {
             values[result.Name] = [near];
         } else if (useCounts.GetValueOrDefault(result.Name) == reached.GetValueOrDefault(result.Name)) {
