@@ -3,6 +3,7 @@
 //
 // All of it is made once, on the thread that opens the window and before any other starts; afterwards only the worker replaces a lost surface.
 module Device
+import Bytes
 import Os
 import Vk
 
@@ -102,13 +103,6 @@ export fn created(result: Vk.Result, out: ptr) -> bool {
   return false
 }
 
-/// The length of a zero-terminated text, 255 at most.
-export fn length(text: ptr) -> u64 {
-  var n: u64 = 0
-  while n < 255 and load(u8, text + n) != 0 bound 256 { n = n + 1 }
-  return n
-}
-
 /// Two zero-terminated names, equal up to 256 bytes.
 export fn same(a: ptr, b: ptr) -> bool {
   for i in 0..256 {
@@ -178,7 +172,7 @@ fn choose(host: Host, d: &Block, a: &Candidates) -> bool {
       d.physical = a.of[i]
       d.family = q
       for b in 0..256 { d.name[b] = a.properties.deviceName[b] }
-      host.log(address(d.name), length(address(d.name)))
+      host.log(address(d.name), Bytes.length(address(d.name), 255))
       return true
     }
   }

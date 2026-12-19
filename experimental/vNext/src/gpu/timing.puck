@@ -2,6 +2,7 @@
 // (VK_EXT_present_timing), in the surface's clock brought to host.now_ns's (VK_KHR_calibrated_timestamps), and the moment a wait for a present
 // came back (VK_KHR_present_wait2). The frame thread calls it, but for begin, which the swapchain worker calls for a swapchain it builds.
 module Timing
+import Bytes
 import Device
 import Pacer
 import Vk
@@ -128,9 +129,9 @@ struct Calibration { info: Vk.CalibratedTimestampInfoKHR swapchain: Vk.Swapchain
 
 /// Where a stage's clock stands against now_ns (VkSwapchainCalibratedTimestampInfoEXT), read between two now_ns. False when the driver does not
 /// say.
-fn calibrate(host: Host, d: &Device.Block, swapchain: u64, t: &Chain, stage: Vk.PresentStageFlagsEXT, a: &Calibration, out: ptr) -> bool {
+fn calibrate(host: Host, d: &Device.Block, swapchain: u64, t: &Chain, stage: Vk.PresentStageFlagsEXT, a: &Calibration) -> bool {
   if t.clock == Vk.TimeDomainKHR.clock_monotonic {                 // now_ns's own
-    store(u64, out, 0)
+    a.time = 0
     return true
   }
   if d.vk.getCalibratedTimestampsKHR == null { return false }
@@ -143,7 +144,7 @@ fn calibrate(host: Host, d: &Device.Block, swapchain: u64, t: &Chain, stage: Vk.
   a.info.timeDomain = t.clock
   let before = host.now_ns()
   if Vk.getCalibratedTimestampsKHR(&d.vk, 1, &a.info, address(a.time), address(a.deviation)) != Vk.Result.success { return false }
-  store(u64, out, wrap(before + wrap(host.now_ns() - before) / 2 - a.time))
+  a.time = wrap(before + wrap(host.now_ns() - before) / 2 - a.time)
   return true
 }
 
@@ -183,8 +184,10 @@ fn read_reports(host: Host, d: &Device.Block, b: &Block, swapchain: u64, t: &Cha
   read_display(&d, swapchain, &t, &p.displays[k & 3], a.properties.timingPropertiesCounter)
   if n != 0 and not t.known {
     let c = stack(size(Calibration))
-    if calibrate(host, &d, swapchain, &t, Vk.PresentStageFlagsEXT.queue_operations_end, &Calibration(c), address(t.drawn)) {
-      t.known = calibrate(host, &d, swapchain, &t, Vk.PresentStageFlagsEXT.image_first_pixel_out, &Calibration(c), address(t.shown))
+    if calibrate(host, &d, swapchain, &t, Vk.PresentStageFlagsEXT.queue_operations_end, &Calibration(c)) {
+      t.drawn = Calibration(c).time
+      t.known = calibrate(host, &d, swapchain, &t, Vk.PresentStageFlagsEXT.image_first_pixel_out, &Calibration(c))
+      if t.known { t.shown = Calibration(c).time }
     }
   }
   for i in 0..n bound 8 {
@@ -233,7 +236,7 @@ fn told(host: Host, v: Pacer.Verdict, c: Pacer.Clock) {
   }
 }
 
-fn say(host: Host, text: ptr) { host.log(text, Device.length(text)) }
+fn say(host: Host, text: ptr) { host.log(text, Bytes.length(text, 255)) }
 
 // ---- waits for presents
 

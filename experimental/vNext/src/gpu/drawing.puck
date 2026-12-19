@@ -6,6 +6,7 @@
 // A frame program is prepared into the slot the frame does not draw and taken at a frame boundary, so nothing the frame thread reads is
 // rewritten under execute.
 module Drawing
+import Bytes
 import Device
 import Vk
 
@@ -128,40 +129,20 @@ fn digest_equal(a: ptr, b: ptr) -> bool {
   return true
 }
 
-fn copy32(to: ptr, from: ptr) {
-  for i in 0..4 { store(u64, to + u64(i) * 8, load(u64, from + u64(i) * 8)) }
-}
-
 /// Appends a zero-terminated text to the 512-byte line at n; the new length (511 at most).
 fn put(line: ptr, n: u64, text: ptr) -> u64 {
-  var k = min(n, 511)
-  for i in 0..256 {
-    let ch = load(u8, text + u64(i))
-    if ch == 0 or k >= 511 { break }
-    store(u8, line + k, ch)
-    k = k + 1
-  }
-  return k
+  let room = sat(511 - n)
+  let count = Bytes.length(text, min(room, 256))
+  Bytes.copy(line + n, text, count)
+  return n + count
 }
 
 /// Appends v in decimal to the 512-byte line at n; the new length (511 at most).
 fn put_decimal(line: ptr, n: u64, v: u64) -> u64 {
-  let digits = stack(32)
-  var x = v
-  var d: u64 = 0
-  for i in 0..20 {
-    store(u8, digits + u64(i), u8(48 + x % 10))
-    d = u64(i) + 1
-    x = x / 10
-    if x == 0 { break }
-  }
-  var k = min(n, 511)
-  for i in 0..20 {
-    if u64(i) >= d or k >= 511 { break }
-    store(u8, line + k, load(u8, digits + wrap(d - 1 - u64(i))))
-    k = k + 1
-  }
-  return k
+  let digits = stack(24)
+  let count = min(Bytes.decimal(digits, v), sat(511 - n))
+  Bytes.copy(line + n, digits, count)
+  return n + count
 }
 
 // ---- our terms as Vulkan's (spec/frame.md §4.1)
@@ -313,7 +294,7 @@ fn layout_for(d: &Device.Block, w: &Block, digest: ptr, push_size: u32) -> u32 {
     Vk.PipelineLayoutCreateInfo(info).pPushConstantRanges = range
   }
   if Vk.createPipelineLayout(&d.vk, &Vk.PipelineLayoutCreateInfo(info), address(w.layouts[n].handle)) != Vk.Result.success { return none }
-  copy32(address(w.layouts[n].digest), digest)
+  Bytes.copy(address(w.layouts[n].digest), digest, 32)
   w.layouts[n].push_size = push_size
   w.layout_count = n + 1
   return n
@@ -370,8 +351,8 @@ fn pipeline_for(host: Host, d: &Device.Block, w: &Block, pass: &Pass, number: u3
     Vk.destroyPipeline(&d.vk, w.pipelines[n].handle)
     return Outcome.spills
   }
-  copy32(address(w.pipelines[n].vertex), address(pass.vertex))
-  copy32(address(w.pipelines[n].fragment), address(pass.fragment))
+  Bytes.copy(address(w.pipelines[n].vertex), address(pass.vertex), 32)
+  Bytes.copy(address(w.pipelines[n].fragment), address(pass.fragment), 32)
   w.pipelines[n].layout = layout
   w.pipelines[n].format = format
   w.pipeline_count = n + 1
@@ -535,7 +516,7 @@ fn prepare_into(host: Host, d: &Device.Block, w: &Block, s: &Prepared, program: 
   if length < size(Program) { return Outcome.truncated }
   if Program(program).magic != program_magic or Program(program).target != 1 { return Outcome.not_a_program }
   s.present = present
-  copy32(address(s.schema), schema)
+  Bytes.copy(address(s.schema), schema, 32)
   let n = min(Program(program).passes, most_passes)
   var pass = resource(program, resource_count(program))
   for i in 0..n bound 16 {
@@ -783,7 +764,7 @@ fn record(host: Host, d: &Device.Block, w: &Block, s: &Prepared, v: &View, regio
   if copy.read == Read.mismatched {
     if w.mismatched == 0 {
       let text = "FRM09: the present slot's schema is not the frame program's plan's; this frame draws no present fields: publish with the plan's present schema, or switch to its plan"
-      host.log(text, Device.length(text))
+      host.log(text, Bytes.length(text, 255))
     }
     w.mismatched = wrap(w.mismatched + 1)
   }
