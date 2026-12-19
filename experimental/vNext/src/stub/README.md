@@ -48,6 +48,49 @@ tries a last time. Laws `stub/record-held`, `stub/promote-held`, `stub/checkpoin
 `stub/ready-no-files` (what `ready`, `wait` and `quiescent` can reach, by the stub's calls) and `stub/ready-time`. On the Surface
 (i7-1255U, 2026-12-18) `ready` takes 22 to 42 us, the record held or free.
 
+## What it reads, and what bounds it
+
+Every length the stub and the selector take from outside, and the memory it goes to. Neither reads the environment. A law in brackets fails without
+the bound; a row without one rests on the code named.
+
+| From | What | Into | Bound |
+|---|---|---|---|
+| the command line | each argument | 1,024 bytes | `Os.argument` copies 1,023 and a zero, and leaves the rest out without a word (`stub/arguments-fit`) |
+| | the store's root | the first 512 of each path's 1,024 | `Cas.root_fits`, before anything else (`stub/store-path-bounds`) |
+| | a hash | 32 bytes | `name`: 64 digits, no more and no fewer |
+| | a played family, its switches, the plays | 64 bytes, 16, 16 | `entry` refuses more as usage |
+| | a server | a request's `Host`, 4,096 bytes with the rest | `Http.endpoint` takes `a.b.c.d:port` alone, 34 bytes at most, before the text is made |
+| | a channel (`first`, `head`) and a known name (`head`) | a path of 128 bytes, headers of 256 | **nothing here**: see below |
+| the selector | the stub's arguments | 2,048 bytes | a root of 512, then arguments of 1,023: each place lies past the last (`stub/selector-long-server`) |
+| the install record | the file | 65,536 bytes | `Cas.read_install`: the record's bounds, `spec/release.md` §4 (`stub/record-bounds`) |
+| | its names, sequence, channel, server | 80, 20 digits, 32, 64 | each copy's own count; a name is read as hex before it is used |
+| | its worlds | 128 bytes each, 120 | `launch_installed` refuses a family over 64 bytes, and reads no line past the record's end |
+| | a new record | 65,536 bytes | each loop stops a longest line, 271 bytes with its newline, short of the end; `Cas.replace_install` refuses one past the record's bounds |
+| the network | a response's head | 16,384 bytes | `Http.more` asks for what is left; a head over 8,192 is `CHN07` |
+| | an ETag | 64 bytes of 128 | `Http.head` takes 2 to 66 with its quotes |
+| | a body | a file, or the caller's buffer | to a file, its `Content-Length`; to a buffer, code 12 when that is larger |
+| | a manifest, a certificate | 65,536 and 4,096 lines of 16 bytes, 8 fields, 512 bytes of results | `Release.split` and `fields` refuse more; keys and signatures have their length checked before `unhex` |
+| | a manifest's worlds | a launch's 48, the record's 120 | `Release.manifest` refuses a 49th and a family over 64 bytes; `worlds_fit` a family the record has no place for (`stub/record-worlds-full`) |
+| the store | an object | pages of its size | `Cas.open_object`: at most 4 GiB, its hash its name |
+| | a plan | the object's bytes | `Plan.check` walks the code, the targets and the pools, not the block table: see below |
+| | a plan's arena and entry block | the arena's pages | the block lies in it whole, and a swapped plan's arena is no larger than the first's (`stub/arena-bounds`) |
+| | an image | its extent in the code pool | `Pkm.check` before any field is used; `Map` gives each a slot count that matches its plan's |
+| | a recording, a checkpoint | the object's bytes | `commands_only` asks before each field; a checkpoint is 175 bytes |
+| | unwind rows to look up (`map`) | 4,096 of 8 bytes | `Map.unwind_pcs` stops there |
+| the OS | its own path | 1,024 bytes | Windows: a longer one is refused. Linux: `readlink` cuts it at 1,023, and `root_fits` refuses what is left |
+| | a signature's path (Windows) | 1,024 UTF-16 units | `MultiByteToWideChar` is told so, and fails |
+| the node | a log line | 4,096 bytes | `Host.log` copies a shorter one and writes a longer one where it lies |
+
+Open on this branch, and closed on two others: a channel from the command line runs past its 128 bytes, which `stub/channel-bounds`
+(`surface-updater-attack`) shows and refuses as `REL05`; a known name runs past 256, which `stub/head-arguments` (`desktop-2060-views`) does; and a block table
+that leaves its plan's bytes is read there, which `stub/plan-bounds` (`surface-updater-attack`) shows.
+
+Cut or unasked, and no memory is at risk:
+
+- An argument over 1,023 bytes names another file or none.
+- A `bound` ends a loop without a word. The ones that a long input reaches: `commands_only` passes ticks past 1,048,576 unread, and the node reads them all again.
+- Most `Os.reserve` results are used without asking for null, so a machine with no memory left ends the stub by a fault at address 0.
+
 ## Measurement (M3)
 
 A long run's whole-process committed bytes stay inside the plan's declared pools plus the stub's fixed overhead (law

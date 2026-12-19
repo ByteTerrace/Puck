@@ -810,6 +810,9 @@ public static partial class StubLaws {
             ("an unknown platform", m1.Replace("stub win ", "stub xbox ", StringComparison.Ordinal), false),
             ("an object that is a role's", m1.Replace(objectLine, $"object {nodeHash} 1\n{objectLine}"[..^0], StringComparison.Ordinal), false),
             ("a zero r", m1.Replace(signature, "signature ecdsa-p384-sha384 " + new string('0', 96) + signature[^96..], StringComparison.Ordinal), false),
+            ("a family of 64 bytes", m1.Replace("world slice ", $"world {new string('a', 64)} ", StringComparison.Ordinal), false),
+            ("a world with no family", m1.Replace("world slice ", "world  ", StringComparison.Ordinal), false),
+            ("48 worlds", VectorFiles.WithWorlds(m1, 48), false),
             ("an extra line", m1 + "signer " + new string('0', 64) + "\n", false),
             ("a compressed key", cert.Replace("key ecdsa-p384-sha384 04", "key ecdsa-p384-sha384 02", StringComparison.Ordinal), true),
             ("a key off the curve", cert.Replace(Line(cert, "key ").Split(' ')[2], "04" + new string('0', 192), StringComparison.Ordinal), true),
@@ -1157,7 +1160,8 @@ public static partial class StubLaws {
         if (!OperatingSystem.IsWindows()) {
             throw new LawFailure("not run: Windows Defender exists only on Windows");
         }
-        var dir = Fresh("defender");
+        using var place = new PeLaws.Scanned("stub-defender");
+        var dir = place.Dir;
         var store = Path.Combine(dir, "store");
         Directory.CreateDirectory(store);
         var blocked = new List<string>();
@@ -1177,7 +1181,7 @@ public static partial class StubLaws {
             }
         }
         blocked.ForEach(Console.WriteLine);
-        PeLaws.Undetected(Scratch.Run, dir, Process.GetCurrentProcess().StartTime);
+        PeLaws.Undetected(place, place.Told is null ? Scratch.Run : dir, Process.GetCurrentProcess().StartTime);
         Assert.True(blocked.Count == 0, $"Windows starts every stub and selector: {string.Join("; ", blocked)}");
     }
 

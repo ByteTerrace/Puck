@@ -129,6 +129,9 @@ fn signature_code(signature: ptr) -> u32 {
   return 0
 }
 
+// The worlds one launch takes (launch_installed, the boot record), and so the most a manifest lists (REL32).
+const worlds_most: u32 = 48
+
 // Whether one of the object lines from first up to end, sorted by hash, has the 64 digits at name (a binary search).
 fn among(text: ptr, lines: ptr, first: u32, end: u32, name: ptr) -> bool {
   var low = first
@@ -182,6 +185,7 @@ export fn manifest(text: ptr, size: u64, lines: ptr, capacity: u32, platform: pt
     let key = if kind == 0 then "stub" else (if kind == 1 then "node" else "world")
     var previous: u64 = 0
     var previous_length: u64 = 0
+    var listed: u32 = 0
     var first = true
     while peek(text, lines, count, at, key) bound 65536 {
       r = take(text, lines, count, at, key, 3, f)
@@ -189,10 +193,12 @@ export fn manifest(text: ptr, size: u64, lines: ptr, capacity: u32, platform: pt
       let name = text + field_at(f, 1)
       let length = field_length(f, 1)
       if kind < 2 and not ((length == 3 and Bytes.equal(name, "win", 3)) or (length == 5 and Bytes.equal(name, "linux", 5))) { return 7 }
+      if kind == 2 and (length == 0 or length > 64) { return 1 }
       if hash(text, f, 2, scratch) != 0 { return 3 }
       let bytes = number(text, f, 3)
       if bytes == 18446744073709551615 { return 4 }
       if not first and order(text + previous, previous_length, name, length) >= 0 { return 6 }
+      listed = wrap(listed + 1)
       first = false
       previous = field_at(f, 1)
       previous_length = length
@@ -205,6 +211,7 @@ export fn manifest(text: ptr, size: u64, lines: ptr, capacity: u32, platform: pt
       }
       at = wrap(at + 1)
     }
+    if kind == 2 and listed > worlds_most { return 32 }
   }
   let objects = at
   var previous_object: u64 = 0

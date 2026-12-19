@@ -101,6 +101,10 @@ entry(start: ptr) -> u32 {
   let has_b = argument(start, 3, b)
   let has_c = argument(start, 4, c)
   let has_d = argument(start, 5, d)
+  if has_a and in_store(verb) and not Cas.root_fits(a) {
+    say(Cas.root_refused())
+    return 1
+  }
   if Bytes.equal(verb, "run", 4) and has_a {
     // run <store> [<server>] [--trial] [--record] [--play <family> <recording> [--switch <tick> <plan>]... [--from <checkpoint>]]...
     // A play is 800 bytes: the family's 64 bytes and length (u32 at 64), the recording's name at 68, the switch count
@@ -137,7 +141,7 @@ entry(start: ptr) -> u32 {
             continue
           }
           if Bytes.equal(word, "--switch", 9) {
-            let tick_text = stack(64)
+            let tick_text = stack(1024)
             let plan_text = stack(1024)
             if played == 0 or not argument(start, i + 1, tick_text) or not argument(start, i + 2, plan_text) { return usage() }
             let entry = plays + u64(min(played - 1, 15)) * 800
@@ -190,6 +194,12 @@ entry(start: ptr) -> u32 {
   if Bytes.equal(verb, "range", 6) and has_d { return range(a, b, c, d) }
   if Bytes.equal(verb, "head", 5) and has_b { return head(a, b, if has_c then c else null, if has_d then d else null) }
   return usage()
+}
+
+// Whether the verb's first argument is a store.
+fn in_store(verb: ptr) -> bool {
+  return Bytes.equal(verb, "run", 4) or Bytes.equal(verb, "first", 6) or Bytes.equal(verb, "plan", 5) or Bytes.equal(verb, "image", 6)
+    or Bytes.equal(verb, "map", 4) or Bytes.equal(verb, "put", 4) or Bytes.equal(verb, "get", 4) or Bytes.equal(verb, "fetch", 6)
 }
 
 fn usage() -> u32 {
@@ -783,13 +793,16 @@ fn check_signer(root: ptr, server: ptr, text: ptr, m: ptr) -> u32 {
   return refusal
 }
 
-// spec/release.md §3 for the head's size bytes at head against the last verified manifest (last, last_sequence): 0 to
+// spec/release.md §3 for the head of channel, its size bytes at latest, against the last verified manifest (last, last_sequence): 0 to
 // accept it, 255 when it is that manifest (nothing to do), a REL number, 120 for a closure object that is not its line
 // (PKM20) or 200 when the channel gave an object the walk or the closure needs no bytes.
-fn accept(root: ptr, server: ptr, latest: ptr, size: u64, last: ptr, last_sequence: u64, m: ptr, pinned: ptr) -> u32 {
+fn accept(root: ptr, server: ptr, channel: ptr, latest: ptr, size: u64, last: ptr, last_sequence: u64, m: ptr, pinned: ptr) -> u32 {
   let lines = Os.reserve(1048576)
   let parsed = Release.manifest(latest, size, lines, 65536, platform_name(), m)
   if parsed != 0 { return parsed }
+  // The head is of the channel asked for (REL31): a server may answer with another channel's, rightly signed.
+  let asked = Bytes.length(channel, 33)
+  if load(u64, m + 8) != asked or not Bytes.equal(latest + load(u64, m), channel, asked) { return 31 }
   // The first install: the head's stub for this platform must be the digest pinned out of band, checked before
   // anything is fetched; there is no last manifest to follow.
   if u64(pinned) != 0 and (load(u32, m + 280) == 0 or not Bytes.equal(m + 240, pinned, 32)) { return 230 }
@@ -997,7 +1010,7 @@ fn update(root: ptr, server: ptr) -> u32 {
     say(" was tried and rolled back; running the installed release\n")
     return 0
   }
-  let verdict = accept(root, server, latest, size, last, last_sequence, m, null)
+  let verdict = accept(root, server, channel, latest, size, last, last_sequence, m, null)
   if verdict == 255 { return 0 }
   if verdict != 0 {
     if verdict == 120 { say("refused PKM20") }
@@ -1008,6 +1021,10 @@ fn update(root: ptr, server: ptr) -> u32 {
       say_number(u64(verdict))
     }
     say("; running the installed release\n")
+    return 0
+  }
+  if not worlds_fit(record, count, latest, size, null, 0) {
+    say("refused REL33; running the installed release\n")
     return 0
   }
   if Cas.put(root, accepted_name, latest, size) != 0 {
@@ -1106,7 +1123,7 @@ fn first_install(root: ptr, server: ptr, channel: ptr, own_text: ptr) -> u32 {
   let size = load(u64, info + 8)
   let m = stack(512)
   let zero = stack(32)
-  let verdict = accept(root, server, latest, size, zero, 0, m, own)
+  let verdict = accept(root, server, channel, latest, size, zero, 0, m, own)
   if verdict != 0 {
     if verdict == 230 { say("refused: the head's stub for this platform is not the pinned digest\n") }
     if verdict == 120 { say("refused PKM20\n") }
@@ -1178,13 +1195,36 @@ fn family_plan(text: ptr, size: u64, family: ptr, length: u64) -> ptr {
   return null
 }
 
+// Whether the install record, its count bytes at record, has a place for a line of each family the manifest, its size bytes at text, lists and it
+// does not have: it keeps 120 worlds and gives none up (spec/release.md §4, REL33). A played family gets no line.
+fn worlds_fit(record: ptr, count: u64, text: ptr, size: u64, plays: ptr, played: u32) -> bool {
+  var kept: u32 = 0
+  var at: u64 = 0
+  while at < count bound 4096 {
+    if wrap(count - at) > 6 and Bytes.equal(record + at, "world ", 6) { kept = wrap(kept + 1) }
+    while at < count and load(u8, record + at) != 10 bound 4096 { at = wrap(at + 1) }
+    at = wrap(at + 1)
+  }
+  at = 0
+  while at < size bound 1048576 {
+    if wrap(size - at) > 6 and Bytes.equal(text + at, "world ", 6) {
+      var f: u64 = 0
+      while f < 64 and wrap(wrap(at + 6) + f) < size and load(u8, text + at + 6 + f) != 32 bound 64 { f = wrap(f + 1) }
+      if u64(family_plan(record, count, text + at + 6, f)) == 0 and not has_family_in(plays, played, 800, text + at + 6, f) { kept = wrap(kept + 1) }
+    }
+    while at < size and load(u8, text + at) != 10 bound 1048576 { at = wrap(at + 1) }
+    at = wrap(at + 1)
+  }
+  return kept <= 120
+}
+
 // The launch: the install record's manifest (the last one the node verified), its node plan for this platform, and
 // its world plans for the boot record.
 fn launch_installed(root: ptr, server: ptr, trial: bool, recorded: bool, plays: ptr, played: u32) -> u32 {
   let record = stack(65536)
   var count = Cas.read_install(root, record)
   if count == 18446744073709551615 {
-    say(if Cas.install_present(root) then "refused REL17: the install record is over 53312 bytes, has a line over 270 bytes or more than 250 lines, or does not end in a newline; write the record as spec/release.md §4 shows\n" else "refused: there is no install record in the store\n")
+    say(Cas.install_refusal(root))
     return 1
   }
   if count < 15 or not Bytes.equal(record, "puck-install 1\n", 15) {
@@ -1234,6 +1274,10 @@ fn launch_installed(root: ptr, server: ptr, trial: bool, recorded: bool, plays: 
   for p in 0..played bound 16 {
     let refused = played_world(root, text, size, plays + u64(p) * 800, playing + u64(p) * 232)
     if refused != 0 { return refused }
+  }
+  if not worlds_fit(record, count, text, size, plays, played) {
+    say_refusal("REL", 33)
+    return 1
   }
   // The worlds to run: each 'world <family> <nonce> <WorldId>' line of the install record keeps a world this machine
   // created (spec/release.md §4); a family the manifest lists with no line is born here: the stub draws its nonce,
@@ -1451,7 +1495,9 @@ fn launch(root: ptr, given: ptr, manifest: ptr, named: ptr, sequence: u64, first
   }
   let current = stack(32)
   if u64(named) != 0 { Bytes.copy(current, named, 32) }
+  // The arena the first plan declares, for as long as the process runs: a plan swapped in takes it as it is (spec/abi.md §6).
   var arena = null
+  var arena_bytes: u64 = 0
   var retiring = null
   var reason = first_reason
   for ordinal in 0..4294967295 bound 4294967295 {
@@ -1498,9 +1544,24 @@ fn launch(root: ptr, given: ptr, manifest: ptr, named: ptr, sequence: u64, first
       if refusal < 100 { say_refusal("PKM", refusal) }
       return 1
     }
-    if u64(arena) == 0 { arena = Os.reserve(u64(max(Plan.arena_size(bytes), 64))) }
+    if u64(arena) == 0 {
+      arena_bytes = u64(max(Plan.arena_size(bytes), 64))
+      arena = Os.reserve(arena_bytes)
+      if u64(arena) == 0 {
+        say("refused: the OS refused the arena's pages\n")
+        return 1
+      }
+    }
     if not plain {
-      if Plan.entry_offset(bytes) >= max(Plan.arena_size(bytes), 64) {
+      if u64(Plan.arena_size(bytes)) > arena_bytes {
+        say("refused: the next node plan's arena is ")
+        say_number(u64(Plan.arena_size(bytes)))
+        say(" bytes and this process has ")
+        say_number(arena_bytes)
+        say(" for it; restart the stub into that plan\n")
+        return 1
+      }
+      if u64(Plan.entry_offset(bytes)) + u64(Plan.entry_size(bytes)) > u64(Plan.arena_size(bytes)) {
         say("refused: the entry block lies outside the arena\n")
         return 1
       }

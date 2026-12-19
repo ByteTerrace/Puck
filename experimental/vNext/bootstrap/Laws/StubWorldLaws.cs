@@ -109,7 +109,7 @@ public static partial class StubLaws {
     /// <summary>
     /// What a run's checkpoint does to the world's line (spec/release.md §4): it takes the place of the one the run resumed from, which stays as the
     /// older; a newer one that the run could not use is set aside; one already there is looked at again as it leaves, and the log says whether
-    /// it was whole; and a run that resumed from neither, or began at genesis beside a checkpoint, changes nothing (REL31).
+    /// it was whole; and a run that resumed from neither, or began at genesis beside a checkpoint, changes nothing (REL34).
     /// </summary>
     [Law("stub/checkpoint-continues", Slow = true)]
     public static void CheckpointContinues() {
@@ -124,7 +124,7 @@ public static partial class StubLaws {
         foreach (var (before, from, whole, after, says) in new[] {
             ("", "", "", "D", ""), ("N", "N", "", "DN", ""), ("NO", "N", "", "DN", ""), ("N-A", "N", "", "DNA", ""), ("NOA", "N", "", "DNA", ""),
             ("NO", "O", "", "DON", ""), ("NOA", "O", "", "DON", "it is still damaged or missing"), ("NOA", "O", "A", "DON", "it is whole after all: the store still has it"),
-            ("N", "", "", "N", "refused REL31: "), ("NO", "", "", "NO", "refused REL31: "), ("NO", "X", "", "NO", "refused REL31: "), ("NOA", "A", "", "NOA", "refused REL31: "), ("", "X", "", "", "refused REL31: "),
+            ("N", "", "", "N", "refused REL34: "), ("NO", "", "", "NO", "refused REL34: "), ("NO", "X", "", "NO", "refused REL34: "), ("NOA", "A", "", "NOA", "refused REL34: "), ("", "X", "", "", "refused REL34: "),
         }) {
             var what = $"{before} resumed from {(from.Length == 0 ? "genesis" : from)}{(whole.Length == 0 ? "" : $", {whole} whole")}";
             var store = Path.Combine(Fresh("checkpoint-continues"), "store");

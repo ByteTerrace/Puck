@@ -696,7 +696,7 @@ fn keep_checkpoint(world: ptr, from: ptr, digest: ptr) -> u32 {
   }
   if not installed { return 2 }
   if not continues {
-    say_checkpoint("refused REL31: the install record keeps a checkpoint that this run did not resume from, so its line stays; checkpoint ", digest, world, " is in the store alone\n")
+    say_checkpoint("refused REL34: the install record keeps a checkpoint that this run did not resume from, so its line stays; checkpoint ", digest, world, " is in the store alone\n")
     return 3
   }
   if not placed { length = put_checkpoint(out, length, id, names) }

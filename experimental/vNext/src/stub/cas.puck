@@ -46,6 +46,11 @@ export fn failure() -> ptr {
 // A writer is 1,024 bytes the caller owns: at 0 the file (u64), at 8 the count written (u64), at 16 the SHA-256 context
 // (112 bytes), at 128 the temporary file's path.
 
+// Every path of a store is made in 1,024 bytes, its root the first 512 of them: a longer root would be cut there, and name another
+// directory. The stub and the selector ask this of a root before anything else (law stub/store-path-bounds).
+export fn root_fits(root: ptr) -> bool { return Bytes.length(root, 513) <= 512 }
+export fn root_refused() -> ptr { return "refused: the store's path is over 512 bytes; keep the game in a directory nearer the top of its disk\n" }
+
 fn object_path(root: ptr, name: ptr, out: ptr) {
   let n = Bytes.append(out, 0, root)
   let m = Bytes.append(out, u32(min(n, 512)), "/objects/")
@@ -414,8 +419,13 @@ export fn replace_install(root: ptr, before: ptr, before_count: u64, after: ptr,
   return code
 }
 
-// Whether <root>/install is there, for a caller of read_install to tell a record it refused from none (REL17).
-export fn install_present(root: ptr) -> bool {
+// What the stub and the selector say when read_install gave none: the record is past its bounds (install_limit, and the lines read_install
+// takes), or there is none.
+export fn install_refusal(root: ptr) -> ptr {
+  return if install_present(root) then "refused REL17: the install record is over 53312 bytes, has a line over 270 bytes or more than 250 lines, or does not end in a newline; write the record as spec/release.md §4 shows\n" else "refused: there is no install record in the store\n"
+}
+
+fn install_present(root: ptr) -> bool {
   let path = stack(1024)
   let p = Bytes.append(path, 0, root)
   Bytes.append(path, u32(min(p, 512)), "/install")

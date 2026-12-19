@@ -45,7 +45,7 @@ sequence <n>                      decimal, no leading zeros, ≥ 1
 parent <hash>                     the previous manifest's hash; 64 zeros at sequence 1
 stub <platform> <hash> <size>     one per platform, sorted bytewise: linux, win (efi and the consoles are doors)
 node <platform> <hash> <size>     the node plan per platform (spec/plan.md §2), sorted bytewise
-world <family> <hash> <size>      each world plan, sorted by family
+world <family> <hash> <size>      each world plan, sorted by family: 1 to 64 bytes, and 48 worlds at most, what one launch takes
 object <hash> <size>              every other product the stubs and plans name, sorted by hash, each once
 signer <hash>                     the signer certificate's hash (§2)
 signature ecdsa-p384-sha384 <192 hex>   by the certificate's key over every byte above this line
@@ -83,7 +83,8 @@ written. Only an accepted install keeps the stub under `stubs/<hash>/`.
 A node holds the last verified manifest's name and sequence in its install record (§4). It accepts a fetched head `H`
 only if, in order:
 
-1. `H` parses canonically (`REL01`–`REL09`, `REL18`–`REL20`).
+1. `H` parses canonically (`REL01`–`REL09`, `REL18`–`REL20`, `REL32`), and `H.channel` is the channel asked for (`REL31`): a key may sign for
+   several, so a signature does not say which one a server answered with. The first install asks this too.
 2. The certificate `H.signer` names verifies under the stub's root, lists `H.channel`, and has not expired
    (`REL11`–`REL13`, `REL21` for an invalid point), and `H.signature` verifies under its key (`REL14`).
 3. `H.sequence > last`, and either `H.sequence = last + 1` with `H.parent = last's name`, or the node walks `parent`
@@ -99,7 +100,8 @@ runs: each world switches only when its authority commits the switch (`spec/inpu
 The OS launches a minimal **selector**, written in the language like the stub and installed by the trusted install. It
 reads one record, replaced atomically (written to a temporary file, flushed, then renamed with `FileRenameInfoEx`
 and POSIX semantics followed by a flush, falling back to `MoveFileExA(MOVEFILE_REPLACE_EXISTING |
-MOVEFILE_WRITE_THROUGH)` on Windows, or `rename(2)` and an `fsync` of the directory on Linux):
+MOVEFILE_WRITE_THROUGH)` on Windows, or `rename(2)` and an `fsync` of the directory on Linux). The store's
+path is at most 512 bytes; the stub and the selector refuse a longer one before they read or write in it. The record:
 
 ```
 puck-install 1
@@ -121,6 +123,8 @@ checkpoint <WorldId> <newer> [<older> [<aside>]]
 
 A record is at most 53,312 bytes: up to ten header lines, 120 world lines and 120 checkpoint lines, each line at most 270
 bytes and ending in a newline. The stub and the selector refuse a larger or ill-formed one (`REL17`) and never rewrite it in part.
+It gives no world up, so a release with a new family for a record that has 120 is refused (`REL33`): as an update, and the installed one runs on;
+and as the installed one, which then does not run.
 
 The `world` lines are why a world keeps its identity, and the `checkpoint` lines why it keeps its state. A node that ends
 (`run` returns 0: a quit, `host.quit`, or its window closed) checkpoints each world it ticked after the tick in hand and
@@ -142,7 +146,7 @@ the rule, whatever the node does:
 | the newer | the new one, the newer, and what was aside |
 | the older, the newer being damaged or refused | the new one, the older, and the newer set aside |
 | genesis, and the world has no line | the new one |
-| anything else | as it was: `REL31`, with the new one in the store alone |
+| anything else | as it was: `REL34`, with the new one in the store alone |
 
 The place aside holds one, so a later one takes it. The one that leaves is looked at once more, and the log names it and says whether it was still
 damaged or missing, or whole after all. Objects are never collected, so the store still has it. Laws `stub/checkpoint-continues`,
@@ -351,7 +355,10 @@ it: a selector update staged as a trial selector that the old selector launches 
 | `REL28` | `{program} was not signed: {why}`, with what SignTool said |
 | `REL29` | `the signing settings {path}: {why}` |
 | `REL30` | `stub win is not signed and the last release's is, so every player's stub would refuse it; give signing=<signing settings>` |
-| `REL31` | `the install record keeps a checkpoint that this run did not resume from, so its line stays; checkpoint {hash} of world {id} is in the store alone` |
+| `REL31` | `head {hash} is of channel '{got}', not '{asked}'; the server answers for another channel, so refuse it and report` |
+| `REL32` | `the manifest lists {n} worlds, and one launch takes {most}; release fewer` |
+| `REL33` | the stub: the install record has 120 worlds and the release a new family; nothing is changed |
+| `REL34` | `the install record keeps a checkpoint that this run did not resume from, so its line stays; checkpoint {hash} of world {id} is in the store alone` |
 
 ## Vectors
 

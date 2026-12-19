@@ -159,6 +159,7 @@ fn ready_stub(root: ptr, server: ptr, record: ptr, count: u64, hex: ptr, path: p
 }
 
 // Runs the stub at path: run <store> [<server>] [--trial].
+// A root has 512 bytes at most and an argument 1,023, so no place below is cut short: after both, n is 1,540 at most.
 fn run_stub(path: ptr, root: ptr, server: ptr, trial: bool) -> u32 {
   let arguments = stack(2048)
   var n = Bytes.append(arguments, 0, "run")
@@ -169,13 +170,20 @@ fn run_stub(path: ptr, root: ptr, server: ptr, trial: bool) -> u32 {
     count = 3
   }
   if trial {
-    Bytes.append(arguments, u32(min(n, 1200)) + 1, "--trial")
+    Bytes.append(arguments, u32(min(n, 1600)) + 1, "--trial")
     count = count + 1
   }
   return Os.run_program(path, arguments, count)
 }
 
 fn argument(start: ptr, index: u32, buffer: ptr) -> bool { return Os.argument(start, index, buffer, 1024) != 18446744073709551615 }
+
+// Whether a store's root is one its paths hold (Cas.root_fits); says so when it is not.
+fn fits(root: ptr) -> bool {
+  if Cas.root_fits(root) { return true }
+  say(Cas.root_refused())
+  return false
+}
 
 entry(start: ptr) -> u32 {
   let a = stack(1024)
@@ -189,24 +197,24 @@ entry(start: ptr) -> u32 {
       say("refused: the selector cannot find its own directory\n")
       return 1
     }
-    return launch(a, null)
+    return if fits(a) then launch(a, null) else 1
   }
   if Bytes.equal(a, "setup", 6) {
     if not (argument(start, 2, b) and argument(start, 3, c) and argument(start, 4, d) and argument(start, 5, e)) {
       say("selector setup <dir> <server> <channel> <digest>\n")
       return 2
     }
-    return setup(b, c, d, e)
+    return if fits(b) then setup(b, c, d, e) else 1
   }
   if Bytes.equal(a, "install", 8) {
     if not (argument(start, 2, b) and argument(start, 3, c) and argument(start, 4, d) and argument(start, 5, e)) {
       say("selector install <store> <server> <channel> <digest>\n")
       return 2
     }
-    return install(b, c, d, e)
+    return if fits(b) then install(b, c, d, e) else 1
   }
   let server = if argument(start, 2, b) then b else null
-  return launch(a, server)
+  return if fits(a) then launch(a, server) else 1
 }
 
 // The directory this selector's program is in, into buffer.
@@ -336,7 +344,7 @@ fn launch(root: ptr, server: ptr) -> u32 {
   for round in 0..16 {
     let count = Cas.read_install(root, record)
     if count == 18446744073709551615 {
-      say(if Cas.install_present(root) then "refused REL17: the install record is over 53312 bytes, has a line over 270 bytes or more than 250 lines, or does not end in a newline; write the record as spec/release.md §4 shows\n" else "refused: there is no install record\n")
+      say(Cas.install_refusal(root))
       return 1
     }
     let active = value_of(record, count, "active ")
@@ -413,8 +421,8 @@ fn install(root: ptr, server: ptr, channel: ptr, digest_text: ptr) -> u32 {
   var n = Bytes.append(arguments, 0, "first")
   n = Bytes.append(arguments, u32(min(n, 8)) + 1, root)
   n = Bytes.append(arguments, u32(min(n, 600)) + 1, server)
-  n = Bytes.append(arguments, u32(min(n, 1000)) + 1, channel)
-  Bytes.append(arguments, u32(min(n, 1100)) + 1, digest_text)
+  n = Bytes.append(arguments, u32(min(n, 600)) + 1, channel)
+  Bytes.append(arguments, u32(min(n, 1700)) + 1, digest_text)
   let accepted = Os.run_program(full, arguments, 5)
   if accepted != 0 {
     Os.remove(full)
