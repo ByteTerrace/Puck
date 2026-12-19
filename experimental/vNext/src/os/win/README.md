@@ -68,9 +68,8 @@ posts to its own window and supplies fixed XInput packets through the node's pri
 resolver. The window law also checks that a host with no libraries gets a refusal before opening a real window.
 Pixel checks read the composed client with
 [PrintWindow](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-printwindow) after
-DwmFlush. The shape law also samples the offscreen image and compares GPU image digests from the Win and
-Linux compositions. `gpu-win/validated` requires the Khronos validation layer and checks for synchronization
-validation startup in all three child workloads.
+DwmFlush. `gpu-win/validated` requires the Khronos validation layer and checks for synchronization
+validation startup in both child workloads.
 
 The [Scheduler law](../../../bootstrap/Laws/WinSchedulerLaws.cs) starts the installed slice via `puck run`,
 asks its HWND for the title length, resizes it, waits for the 300-frame report and closes it with WM_CLOSE.

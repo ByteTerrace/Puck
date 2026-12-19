@@ -23,12 +23,19 @@ Open: other executors, code targets and native Wayland surfaces.
   on `VK_ERROR_OUT_OF_DATE_KHR`. Hand over `oldSwapchain` at frame end and suspend acquisition until the worker answers,
   even if the ten 100 ms waits expire. Creation retires the old chain even on failure, so retry without a predecessor.
   On surface loss check the new surface against queue, format and present features. Keep the old surface until its
-  last chain is destroyed. A never-presented chain is released at handover. Otherwise release after two later presents.
-  Destroy the released chain, views and semaphores once all present fences signal or, without fences, the timeline
-  reaches its last frame. Hold the frame gate from `begin_frame` through present and exclusively for destruction
+  last chain is destroyed. A never-submitted chain is released at handover. Otherwise wait for its last submission's
+  slot fence and every present fence. Without present fences, follow [Khronos's swapchain recreation example](https://docs.vulkan.org/samples/latest/samples/api/swapchain_recreation/README.html).
+  Wait until a submission has reacquired a previously presented image on a later chain on the same queue,
+  waited for its acquire semaphore and signalled its slot fence. Only then destroy the old chains, views and semaphores.
+  Hold the frame gate from `begin_frame` through present and exclusively for destruction
   (100 ms frame wait limit). Layers can otherwise free state inside an acquire or present. Serialize each queue.
 
-Open: ensure completion without fences. The fallback timeline signals at `COLOR_ATTACHMENT_OUTPUT`, before the final transition is guaranteed complete.
+If the native window is still in use after a surface loss, or all places hold unfenced chains that cannot acquire
+again, the worker drains the queue during handover. The frame releases all chains, still subject to their present
+fences. The worker destroys them under the gate before retrying. On shutdown wait for any unconsumed acquire,
+the pending present fences and device idle. In both cases, without present fences
+[Vulkan gives no final presentation guarantee for queue or device idle](https://docs.vulkan.org/guide/latest/swapchain_semaphore_reuse.html).
+An image may still be on screen after the implementation takes its own reference to it.
 
 ## 2. The GPU subset
 
@@ -62,58 +69,32 @@ range at 0 for both graphics stages, size rounded up to 4 and at most 128 bytes 
 
 ```
 off  size    field
-0    8       magic 50 55 43 4B 46 52 4D 01 ("PUCKFRM", version 1; FRM05)
+0    8       magic 50 55 43 4B 46 52 4D 02 ("PUCKFRM", version 2; FRM05)
 8    4       GPU code target: 1 (SPIR-V 1.6 for Vulkan 1.3)
-12   4       resource count R
-16   4       pass count N
-20   4       constant bytes length C
-24   R × 32  resources {u32 kind (1 image, 2 buffer), u32 format, u32 max width, u32 max height,
-                        u64 bytes, u32 usage, u32 alias group}
+12   4       pass count N, 1 to 16
+16   4       constant bytes length C
+20   16      float32 clear[4] (linear RGBA)
      N passes, each:
-       u32 kind (1 graphics, 2 compute)
-       u32 target (0xFFFFFFFF screen, else resource index)
-       u32 load (0 clear, 1 load, 2 don't care)
-       float32 clear[4] (linear RGBA)
-       D vertex, D fragment, D compute (zero when absent)
+       D vertex, D fragment
        D push layout (zero when absent), u32 push size
-       u32 vertices, u32 instances
-       u32 groups[3]                      dispatch counts x, y, z for compute
+       u32 vertices
        u32 n, push sources[n] {u32 kind, u32 to, u32 count, u32 from, u32 interpolate}, sorted by 'to' (FRM07)
-       u32 b, barriers[b]     {u32 resource, u32 access before, u32 access after}
      C constant bytes
 ```
 
-### 4.1 Our terms
+The screen is cleared, then each pass drawn over it in order, all in one rendering, so nothing lies between passes to wait for. `puckc` takes the
+passes in instance order and the clear of the first. Push size is zero exactly when its layout digest is zero. Invalid fields give `FRM06`,
+truncation `FRM04` and trailing bytes `FRM99`. There is no depth, no blending, no target but the screen and no compute until a world needs one.
 
-| Field | Values |
-|---|---|
-| Formats | `1 rgba8_unorm`, `2 rgba8_srgb`, `3 bgra8_srgb`, `4 rgba16_float`, `5 r32_float`, `6 depth32_float` |
-| Usage bits | `1 color target`, `2 sampled`, `4 storage`, `8 copy source`, `16 copy target`, `32 depth target` |
-| Accesses | `0 none`, `1 color write`, `2 sampled read`, `3 storage read`, `4 storage write`, `5 copy read`, `6 copy write`, `7 depth write`, `8 present` |
-
-An image has a positive extent, a listed format and zero bytes in the bytes field. A buffer has positive bytes and
-format zero. Usage is a nonempty subset of the bits above. Graphics requires a vertex shader, no compute shader
-and positive vertex and instance counts. Compute has only a compute shader. Push size is zero exactly when its
-layout digest is zero. Invalid fields or barriers give `FRM06`, truncation `FRM04` and trailing bytes `FRM99`.
-
-`puckc` emits screen passes in instance order, clearing first and loading thereafter, with no resource barriers.
-For resource programs, list barriers before the next overlapping access if either it or the last access writes.
-Only consecutive writes may repeat the same access number, e.g. `{0, 1, 1}` on a second clear of resource 0.
-Use `Drawing.scope_of` for each synchronization2 barrier. A color write uses `COLOR_ATTACHMENT_OUTPUT`,
-`COLOR_ATTACHMENT_WRITE` and `COLOR_ATTACHMENT_OPTIMAL`. A sampled read uses `FRAGMENT_SHADER`,
-`SHADER_SAMPLED_READ` and `SHADER_READ_ONLY_OPTIMAL`. Transition an image target from `UNDEFINED` on first use per frame.
-Keep screen transitions out of the list. Wait for acquire at `COLOR_ATTACHMENT_OUTPUT`, transition for color writes,
-then to `PRESENT_SRC_KHR` with stage `NONE` and access 0. Signal at `ALL_COMMANDS` to include the final transition.
+Wait for acquire at `COLOR_ATTACHMENT_OUTPUT`, transition from `UNDEFINED` for color writes, then to `PRESENT_SRC_KHR` with stage `NONE` and access 0
+(`Drawing.transition`). Signal at `ALL_COMMANDS` to include the final transition.
 
 Zero the push block each pass. `from` and `to` are byte offsets. Destinations strictly increase. Each source writes
 `count > 0` four-byte words within the block. Kind 1 copies from constant bytes, kind 4 from current present bytes.
 Kinds 2 and 3 convert present `fixed64` and `fixed32` respectively to `float32`. Only these may set `interpolate` to 1.
 With a valid previous half use `previous + (current − previous) × (alpha / 65536)`, otherwise use current.
-`FrameProgram.cs` checks these fields and source bounds (`FRM07`) given the present size.
-The executor (`drawing.puck`) draws graphics passes to the screen or images and refuses compute passes. It records
-buffer barriers but allocates only images. Images in one alias group must have disjoint lifetimes. Bind each at
-offset zero in one device-local allocation sized for the largest requirement, using a memory type common to all.
-The limits are 32 groups, 64 resources, 16 passes, 64 sources and 64 barriers per pass, and 1024 present bytes.
+`FrameProgram.cs` checks these fields and source bounds (`FRM07`) given the present size. The executor (`drawing.puck`)
+has room for 64 sources a pass and 1024 present bytes.
 Open: check `FRM03`, `FRM07` and `FRM99` at runtime prepare.
 
 ## 5. The frame thread
@@ -122,7 +103,9 @@ The platform thread owns the window. The frame thread waits for its start, then 
 (100 ms each). Skip on timeout or when all present fences are busy. Record passes using the prepared program and
 the slot selected in §6. Without a matching slot, skip draws needing present fields (`FRM09` on schema mismatch).
 On recording or submission failure keep the acquired image and signalled semaphore for retry. Only a successful
-submission arms the fence and advances program retirement. Present, bound the queue on this chain via `present_wait2`
+submission arms the fence and advances program retirement. A failed present requires a replacement before acquiring
+again. Count its fence on `OUT_OF_DATE` or `SURFACE_LOST` (the waits are enqueued), return it unused on allocation
+failure, and never wait for a rejected present id. Present, bound the queue on this chain via `present_wait2`
 (§6, 100 ms) and hand over on resize. Background work,
 swapchain and pipeline creation stay off this thread.
 
@@ -184,7 +167,7 @@ keeps. `played/run` counts them by the kernel's own number and `gpu-win/present`
 | Code | Text |
 |---|---|
 | `FRM03` | `push block of {size} bytes is over 128; move data to a uniform or storage buffer` |
-| `FRM05` | `magic is not PUCKFRM version 1; this is not a frame program, or it is from a newer composer` |
+| `FRM05` | `magic is not PUCKFRM version 2; this is not a frame program, or it is from another composer` |
 | `FRM07` | `pass {i}'s push source {k} reads {from}..{end} of a {size}-byte {place} or writes past the push block; recompose the plan` |
 | `FRM10` | `this frame program is not drawn: {why}; the one before it is drawn on`, in the log |
 

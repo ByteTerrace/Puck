@@ -48,21 +48,26 @@ export fn publish(region: ptr, slot: ptr, count: u32, t: u64, schema: ptr, flags
 
 // ---- the frame thread
 
+// Pins slot i (0 to 2) and gives it where it holds publication n, or null: it was overtaken, or there is no such one. Its halves stay as they are
+// until unpin.
+export fn hold(region: ptr, i: u64, n: u64, count: u32) -> ptr {
+  let slot = at(region = region, i = i % 3, count = count)
+  let others = add(u32, address(Slot(slot).pins), 1)
+  if n != 0 and load(u64, address(Slot(slot).publication)) == n { return slot }
+  unpin(slot = slot)
+  return null
+}
+
 // Pins the newest slot and gives it, or null when nothing is published, or when it was overtaken three times: the frame then
-// draws what it has. The halves stay as they are until unpin.
+// draws what it has.
 export fn pin(region: ptr, count: u32) -> ptr {
   for attempt in 0..3 {
     let newest = Region(region).latest
     if newest >> 2 == 0 { return null }
-    let slot = at(region = region, i = newest & 3, count = count)
-    let others = add(u32, address(Slot(slot).pins), 1)
-    if load(u64, address(Slot(slot).publication)) == newest >> 2 { return slot }
-    unpin(slot = slot)
+    let slot = hold(region = region, i = newest & 3, n = newest >> 2, count = count)
+    if slot != null { return slot }
   }
   return null
 }
 
 export fn unpin(slot: ptr) { let others = add(u32, address(Slot(slot).pins), 0xffffffff) }
-export fn tick_of(slot: ptr) -> u64 { return Slot(slot).tick }
-export fn whole(slot: ptr) -> bool { return Slot(slot).flags & 1 != 0 }
-export fn schema_of(slot: ptr) -> ptr { return address(Slot(slot).schema) }
