@@ -33,7 +33,7 @@ public static class StubLaws {
         var dir = Fresh("program");
         var path = Path.Combine(dir, Windows ? "puck.exe" : "puck");
         var platform = Windows ? ExecutablePlatform.Windows : ExecutablePlatform.Linux;
-        string[] args = ["link", .. StubFiles(platform), "--platform", Windows ? "windows" : "linux", "--out", path];
+        string[] args = ["link", .. StubFiles(platform), "--platform", Windows ? "windows" : "linux", .. (Windows ? new[] { "--subsystem", "gui" } : []), "--out", path];
         Assert.Equal(0, Compiler.Program.Main(args), "puckc link of the stub");
         if (!OperatingSystem.IsWindows()) {
             File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
@@ -311,15 +311,41 @@ public static class StubLaws {
         Says(Run("run", store), 1, "refused: there is no install record in the store\n", "no install record");
         File.WriteAllText(Path.Combine(store, "install"), "puck-install 2\n");
         Says(Run("run", store), 1, "refused REL17: install record line 1 must be 'puck-install 1'\n", "a record of another version");
-        File.WriteAllText(Path.Combine(store, "install"), $"puck-install 1\nchannel test\nactive {zero}\nprevious {zero}\ntrial {zero}\nattempts 0\nmanifest {Hex(name)}\nsequence 7\nworld slice {Hex(worldId)}\n");
-        Says(Run("run", store), 0, Ran2, "puck run");
-        var boots = Kept(store, [n.First, n.Second, n.FirstImage, n.SecondImage, n.LibImage, manifest]);
+        var head = $"puck-install 1\nchannel test\nactive {zero}\nprevious {zero}\ntrial {zero}\nattempts 0\nmanifest {Hex(name)}\nsequence 7\n";
+        var put = new List<byte[]> { n.First, n.Second, n.FirstImage, n.SecondImage, n.LibImage, manifest };
+
+        // A world the record keeps: its WorldId goes into the boot record as it is, and nothing is drawn.
+        var nonce = "00112233445566778899aabbccddeeff";
+        File.WriteAllText(Path.Combine(store, "install"), head + $"world slice {nonce} {Hex(worldId)}\n");
+        Says(Run("run", store), 0, Ran2, "puck run, with the world in the record");
+        var boots = Kept(store, put);
         var first = boots.Single(b => b.NodePlan == n.FirstName);
         Assert.Equal(7ul, first.Sequence, "the accepted manifest's sequence");
         Assert.Equal(name, first.Manifest, "the accepted manifest's name");
+        Assert.Equal(BootReason.Restart, first.Reason, "a record that keeps its worlds: the stub started again");
         Assert.Equal(1, first.Worlds.Count, "the record's one world");
         Assert.Equal(("slice", worldPlan, worldId, Digest.Zero), (first.Worlds[0].Family, first.Worlds[0].Plan, first.Worlds[0].World, first.Worlds[0].Recording), "its family, plan, WorldId and no recording");
         Assert.Equal(BootReason.Switch, boots.Single(b => b.NodePlan == n.SecondName).Reason, "the swap");
+        Assert.Equal(head + $"world slice {nonce} {Hex(worldId)}\n", File.ReadAllText(Path.Combine(store, "install")), "the record as it was");
+
+        // Genesis: the manifest's family has no line, so the stub draws a nonce, computes the WorldId under its compiled-in
+        // root (spec/input.md §1) and writes the line before it calls run (spec/release.md §4).
+        foreach (var f in Directory.GetFiles(Path.Combine(store, "objects")).Where(f => !put.Select(b => Hex(Digest.Of(b))).Contains(Path.GetFileName(f)))) {
+            File.Delete(f);
+        }
+        File.WriteAllText(Path.Combine(store, "install"), head);
+        Says(Run("run", store), 0, Ran2, "puck run, at genesis");
+        var record = File.ReadAllText(Path.Combine(store, "install"));
+        var line = Regex.Match(record, @"^world slice ([0-9a-f]{32}) ([0-9a-f]{64})\n\z", RegexOptions.Multiline);
+        Assert.True(record.StartsWith(head, StringComparison.Ordinal) && line.Success, $"the record gains the world's line: {record}");
+        var owner = Digest.Of(Convert.FromHexString(Releases.Root));
+        var genesis = Formats.Hash.Tagged("puck.world.v1", new ByteWriter().D(owner).Str("slice").Bytes(Convert.FromHexString(line.Groups[1].Value)).ToArray());
+        Assert.Equal(Hex(genesis), line.Groups[2].Value, "WorldId = SHA-256(tag(puck.world.v1) ‖ owner ‖ family ‖ nonce), owner the stub's root");
+        var born = Kept(store, put).Single(b => b.NodePlan == n.FirstName);
+        Assert.Equal(BootReason.Fresh, born.Reason, "the first node of this install");
+        Assert.Equal(genesis, born.Worlds.Single().World, "the boot record carries the new WorldId");
+        File.WriteAllText(Path.Combine(store, "install"), head + "world slice 00112233 " + Hex(worldId) + "\n");
+        Says(Run("run", store), 1, "refused REL03: a world line's nonce is not 32 lowercase hex digits\n", "a nonce of the wrong length");
     }
 
     /// <summary>Two plans, the second named by the first's host.next: compiled, planned, put in a fresh store.</summary>
@@ -427,6 +453,107 @@ public static class StubLaws {
             }
             """, "ParkSecond", Seq<CodeSlot>.Empty, 0, 1);
         Says(Run("plan", store, Hex(first)), 0, "first: two workers ran and parked\nsecond: both workers resumed by the same ordinal\n", "puck plan");
+    }
+
+    /// <summary>
+    /// host.map and host.export from the node (spec/abi.md §5, entries 7 to 9): a world plan (kind 1, os 0) maps; an
+    /// instance's export is found through its block's code entry, not by its index as an entry; unmap retires it.
+    /// </summary>
+    [Law("stub/host-map", Slow = true)]
+    public static void HostMap() {
+        var a = Compile("module WorldA\nexport fn seven() -> u32 {\n  let s = stack(64)\n  store(u32, s, 7)\n  return load(u32, s)\n}\n");
+        var b = Compile("module WorldB\nexport fn eight() -> u32 { return 8 }\n");
+        var (imageA, imageB) = (ImageOf(a, "WorldA"), ImageOf(b, "WorldB"));
+        var world = WorldPlan(imageA, imageB);
+        var node = Compile($$"""
+            module MapNode
+            foreign puck { fn probe() -> u32 }
+            const world: [u8; 32] = ({{Table(Digest.Of(world))}})
+            export fn run(host: Host, arena: ptr, boot: ptr) -> u32 {
+              let handle = stack(8)
+              if host.map(address(world), handle) != 0 {
+                host.log("node: map refused", length("node: map refused"))
+                return 0
+              }
+              host.log("node: mapped the world plan", length("node: mapped the world plan"))
+              let seven = host.export(load(u64, handle), 2, 0)
+              let eight = host.export(load(u64, handle), 1, 0)
+              if u64(seven) != 0 and probe(seven) == 7 { host.log("node: instance 2 is code entry 0", length("node: instance 2 is code entry 0")) }
+              if u64(eight) != 0 and probe(eight) == 8 { host.log("node: instance 1 is code entry 1", length("node: instance 1 is code entry 1")) }
+              if u64(host.export(load(u64, handle), 0, 0)) == 0 and u64(host.export(load(u64, handle), 3, 0)) == 0 { host.log("node: the world block and instance 3 have no export", length("node: the world block and instance 3 have no export")) }
+              host.unmap(load(u64, handle))
+              host.log("node: unmapped", length("node: unmapped"))
+              return 0
+            }
+            """);
+        var nodeImage = ImageOf(node, "MapNode");
+        var plan = NodePlan(new[] { new CodeEntry(Digest.Of(nodeImage), Seq<CodeSlot>.Empty) }, 0).Encode();
+        var store = Path.Combine(Fresh("host-map"), "store");
+        foreach (var x in new[] { imageA, imageB, world, nodeImage, plan }) {
+            Put(store, x);
+        }
+        Says(Run("plan", store, Hex(Digest.Of(plan))), 0, "node: mapped the world plan\nnode: instance 2 is code entry 0\nnode: instance 1 is code entry 1\nnode: the world block and instance 3 have no export\nnode: unmapped\n", "puck plan");
+    }
+
+    /// <summary>A world plan of two code entries whose instances name them crosswise: instance 1 is entry 1, instance 2 entry 0.</summary>
+    static byte[] WorldPlan(byte[] imageA, byte[] imageB) {
+        var blocks = new Block[] {
+            new("_world", Seq<string>.Empty, Empty.Hash, 0, 0, Block.None, Block.None, Block.None, Seq<uint>.Empty, Seq<uint>.Empty),
+            new("b", Seq<string>.Empty, Empty.Hash, 64, 64, 1, Block.None, Block.None, Seq<uint>.Empty, Seq<uint>.Empty),
+            new("a", Seq<string>.Empty, Empty.Hash, 128, 64, 0, Block.None, Block.None, Seq<uint>.Empty, Seq<uint>.Empty),
+        };
+        var budget = new Budget(0, 0, 0, 0, 0, 0, 64 * 1024, 0, Seq<TimeTarget>.Empty);
+        return new Plan(PlanKind.World, PlanOs.Any, "probe", 60, 4096, 0, 0,
+            new[] { new CodeEntry(Digest.Of(imageA), Seq<CodeSlot>.Empty), new CodeEntry(Digest.Of(imageB), Seq<CodeSlot>.Empty) }, blocks, new uint[] { 1, 2 },
+            Seq<Copy>.Empty, Seq<Seat>.Empty, Seq<Port>.Empty, Seq<PlanExport>.Empty, Seq<MigrationEntry>.Empty, 0, Seq<Copy>.Empty, Seq<TargetProgram>.Empty, budget).Encode();
+    }
+
+    /// <summary>
+    /// Unmapping deletes a binding's unwind rows before its pages go (spec/image.md §7): 'puck map' maps a plan, counts the
+    /// rows Windows finds for its functions, unmaps it and counts again. Linux registers none (frame pointers serve).
+    /// </summary>
+    [Law("stub/unmap-unwind", Slow = true)]
+    public static void UnmapUnwind() {
+        var a = Compile("module WorldA\nexport fn seven() -> u32 {\n  let s = stack(64)\n  store(u32, s, 7)\n  return load(u32, s)\n}\n");
+        var b = Compile("module WorldB\nexport fn eight() -> u32 { return 8 }\n");
+        var (imageA, imageB) = (ImageOf(a, "WorldA"), ImageOf(b, "WorldB"));
+        var world = WorldPlan(imageA, imageB);
+        var store = Path.Combine(Fresh("unmap-unwind"), "store");
+        foreach (var x in new[] { imageA, imageB, world }) {
+            Put(store, x);
+        }
+        var rows = Pkm.Decode(imageA).UnwindCount + Pkm.Decode(imageB).UnwindCount;
+        Assert.True(rows > 0, "WorldA's seven has a frame, so its image has an unwind row");
+        Says(Run("map", store, Hex(Digest.Of(world))), 0, $"mapped 2 entries, {(Windows ? rows : 0)} unwind rows found\nunmapped, 0 unwind rows found\n", "puck map");
+    }
+
+    /// <summary>
+    /// The node's pools (spec/budget.md §5, abi.md §5 entries 10 to 13): reserve gives address space, commit makes pages
+    /// usable, decommit returns them so they come back zeroed, and after seal reserve gives 0.
+    /// </summary>
+    [Law("stub/pools", Slow = true)]
+    public static void Pools() {
+        var node = Compile("""
+            module PoolNode
+            export fn run(host: Host, arena: ptr, boot: ptr) -> u32 {
+              let pool = host.reserve(1, 16777216)
+              if u64(pool) == 0 { return 9 }
+              if host.commit(pool, 65536) != 0 { return 8 }
+              store(u64, pool + 4096, 0x1234)
+              if load(u64, pool + 4096) == 0x1234 { host.log("node: committed pages hold what is stored", length("node: committed pages hold what is stored")) }
+              host.decommit(pool, 65536)
+              if host.commit(pool, 65536) == 0 and load(u64, pool + 4096) == 0 { host.log("node: decommitted pages come back zeroed", length("node: decommitted pages come back zeroed")) }
+              host.seal()
+              if u64(host.reserve(1, 4096)) == 0 { host.log("node: reserve after seal gives 0", length("node: reserve after seal gives 0")) }
+              return 0
+            }
+            """);
+        var image = ImageOf(node, "PoolNode");
+        var plan = NodePlan(new[] { new CodeEntry(Digest.Of(image), Seq<CodeSlot>.Empty) }, 0).Encode();
+        var store = Path.Combine(Fresh("pools"), "store");
+        Put(store, image);
+        Put(store, plan);
+        Says(Run("plan", store, Hex(Digest.Of(plan))), 0, "node: committed pages hold what is stored\nnode: decommitted pages come back zeroed\nnode: reserve after seal gives 0\n", "puck plan");
     }
 
     /// <summary>

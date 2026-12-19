@@ -125,17 +125,25 @@ fn keep(bytes: ptr, count: u64, digest: ptr) -> u32 {
 // 6 release: ends a view object gave.
 fn release(view: ptr) { Cas.drop(view) }
 
-// 7 map: maps a plan's code in two phases (spec/image.md §5); 0 with the handle, else the refusal's PKM number.
+// 7 map: maps a world plan (kind 1, os 0) or a node plan for this platform in two phases (spec/image.md §5); 0 with
+// the handle, else the refusal's PKM number.
 fn map(plan: ptr, handle: ptr) -> u32 {
   let view = stack(8)
   let length = stack(8)
   let code = Cas.open_object(store_root(), plan, view, length)
   if code != 0 { return 20 }
   let bytes = load(ptr, view)
-  if Plan.check(bytes, load(u64, length), Os.platform()) != 0 { return 21 }
+  if Plan.check(bytes, load(u64, length), Os.platform()) != 0 {
+    Cas.drop(bytes)
+    return 21
+  }
   let mapping = stack(8)
   let refusal = Map.map(store_root(), bytes, mapping)
-  if refusal != 0 { return refusal }
+  if refusal != 0 {
+    Cas.drop(bytes)
+    return refusal
+  }
+  Map.own(load(ptr, mapping), bytes)
   store(u64, handle, u64(load(ptr, mapping)))
   return 0
 }
@@ -145,26 +153,29 @@ fn unmap(handle: u64) {
   if handle != 0 { Map.unmap(ptr(handle)) }
 }
 
-// 9 export: the address of an instance's export in its mapped binding, or null.
+// 9 export: the address of an instance's export in its mapped binding (the code entry its block names), or null.
 fn exported(handle: u64, instance: u32, ordinal: u32) -> ptr {
   if handle == 0 { return null }
-  return Map.export_address(ptr(handle), instance, ordinal)
+  return Map.export_instance(ptr(handle), instance, ordinal)
 }
 
-// 10 reserve: committed, zeroed pages during node start only (null after seal).
+// 10 reserve: a pool's address space during node start only (null after seal); the node commits pages inside it.
 fn reserve(pool: u32, bytes: u64) -> ptr {
   if load(u32, address(state) + 8) != 0 { return null }
-  return Os.reserve(bytes)
+  return Os.reserve_space(bytes)
 }
 
 // 11 seal: ends node start.
 fn seal() { store(u32, address(state) + 8, 1) }
 
-// 12 commit: reserve already committed the pages, so this succeeds.
-fn commit(at: ptr, bytes: u64) -> u32 { return 0 }
+// 12 commit: commits pages inside a reservation, at prepare (Windows commit charge, Linux touched pages); 0 ok, 1 refused.
+fn commit(at: ptr, bytes: u64) -> u32 {
+  if Os.commit_pages(at, bytes) { return 0 }
+  return 1
+}
 
-// 13 decommit: the pages stay with their reservation.
-fn decommit(at: ptr, bytes: u64) { }
+// 13 decommit: returns committed pages to their reservation; their contents are gone.
+fn decommit(at: ptr, bytes: u64) { Os.decommit_pages(at, bytes) }
 
 fn worker_at(i: u32) -> ptr { return load(ptr, address(run) + 24) + u64(i & 63) * 32 }
 
