@@ -4,16 +4,40 @@ using Puck.Pir;
 
 namespace Puck.Compiler.X64;
 
-/// <summary>An operand before registers are chosen: a virtual register, or a constant's bits extended to 64.</summary>
+/// <summary>
+/// An operand before registers are chosen: a virtual register, or what takes none: a constant's bits extended to 64, the address of
+/// a frame buffer or of a symbol (made by a <c>lea</c> wherever a register must hold it: rematerialization, Briggs, Cooper and
+/// Torczon 1992), or memory, whose base and index are further uses of the same operation, so that they are seen to live.
+/// </summary>
 public readonly record struct Operand(int Register, ulong Constant) {
+    const int Plain = -1, InFrame = -2, ToSymbol = -3, Loaded = -4, None = 255;
     public static Operand Reg(int r) => new(r, 0);
-    public static Operand Const(ulong v) => new(-1, v);
-    public bool IsConstant => Register < 0;
+    public static Operand Const(ulong v) => new(Plain, v);
+    /// <summary>The address some bytes into the n-th of <see cref="MachineFunction.Buffers"/>, or past the n-th of its symbols.</summary>
+    public static Operand Buffer(int number, int past = 0) => new(InFrame, (ulong)number << 32 | (uint)past);
+    public static Operand Of(int symbol, int past = 0) => new(ToSymbol, (ulong)symbol << 32 | (uint)past);
+    /// <summary>The memory at <c>uses[from] + uses[index] × scale + past</c>.</summary>
+    public static Operand Memory(int from, int? index, int scale, int past) => new(Loaded, (ulong)(uint)past | (ulong)scale << 32 | (ulong)from << 40 | (ulong)(index ?? None) << 48);
+
+    public bool IsRegister => Register >= 0;
+    public bool IsConstant => Register == Plain;
+    public bool IsBuffer => Register == InFrame;
+    public bool IsSymbol => Register == ToSymbol;
+    public bool IsMemory => Register == Loaded;
+    /// <summary>A buffer's or a symbol's number.</summary>
+    public int Number => (int)(Constant >> 32);
+    public int Past => (int)(uint)Constant;
+    public int Scale => (int)(Constant >> 32 & 255);
+    public int From => (int)(Constant >> 40 & 255);
+    public int? Index => (int)(Constant >> 48 & 255) is var i && i == None ? null : i;
+
+    /// <summary>The same buffer's or symbol's address, another number of bytes past its start.</summary>
+    public Operand At(int past) => new(Register, Constant & ~(ulong)uint.MaxValue | (uint)past);
 }
 
 public enum Code : byte {
     Label, Jump, JumpUnless, Moves, Parameters, Return, Call,
-    Arith, Unary, Compare, Select, Convert, Load, Store, Atomic, Advance, Table, AddressOf, Buffer, MultiplyWide, Carry, Packed,
+    Arith, Unary, Compare, Select, Convert, Load, Store, Atomic, Address, AddressOf, Buffer, MultiplyWide, Carry, Packed,
 }
 
 /// <summary>
@@ -38,7 +62,7 @@ public sealed class Operation(Code code, int[] defines, Operand[] uses) {
     public bool ByFlag { get; init; }
     /// <summary>A load or store of the bytes in the other order (movbe).</summary>
     public bool Swapped { get; init; }
-    /// <summary>A byte offset, a stride, a label's number or a buffer's place.</summary>
+    /// <summary>A label's number, a buffer's, or an instruction's immediate.</summary>
     public int Number { get; init; }
     public Symbol Symbol { get; init; }
     public CallShape? Call { get; init; }
@@ -91,6 +115,8 @@ public sealed class MachineFunction(string name) {
     public List<bool> IsPacked { get; } = [];
     /// <summary>The whole 16s each buffer takes, which the frame reserves and the fill writes; <see cref="Operation.Number"/> indexes it.</summary>
     public List<int> Buffers { get; } = [];
+    /// <summary>What <see cref="Operand.Of"/> names, and how many bytes it has.</summary>
+    public List<(Symbol Symbol, int Bytes)> Symbols { get; } = [];
     /// <summary>The 8-byte slots the calls it makes need below the frame.</summary>
     public int OutgoingSlots { get; set; }
     public bool MakesCalls { get; set; }
@@ -111,7 +137,8 @@ public sealed class MachineFunction(string name) {
 
 /// <summary>
 /// Instruction selection: PIR's CPU subset to machine operations, one scalar at a time (a vector is its lanes). A
-/// compare whose one use is a branch becomes the branch. Structured control gives each merge its own registers, which
+/// compare whose one use is a branch becomes the branch, and an address only memory is read or written at becomes those
+/// instructions' operand. Structured control gives each merge its own registers, which
 /// the arms move into (SSA destruction by parallel copies, Sreedhar et al. 1999).
 /// </summary>
 public sealed partial class Selector {
@@ -125,6 +152,13 @@ public sealed partial class Selector {
     readonly Function function;
     /// <summary>The value the newest load or unary operation made, and how many operations there were then: what a movbe is made of.</summary>
     (string Name, int Count) last;
+
+    /// <summary>An address as one instruction takes it.</summary>
+    readonly record struct Address(Operand From, Operand? Index, int Scale, int Past);
+    /// <summary>Addresses no register holds, by the value's name.</summary>
+    readonly Dictionary<string, Address> addresses = new(StringComparer.Ordinal);
+    /// <summary>How many of an address's uses take it apart: a load's, a store's, and those of an address some bytes on.</summary>
+    readonly Dictionary<string, int> reached = new(StringComparer.Ordinal);
 
     Selector(Module module, Function f, bool executable, Convention platform) {
         (this.module, this.executable, this.platform, function) = (module, executable, platform, f);
@@ -142,6 +176,7 @@ public sealed partial class Selector {
     /// <c>c</c> call; an image serves both, and calls a <c>c</c> signature's platform thunk through its slot.
     /// </summary>
     public static MachineFunction Select(Module module, Function f, bool executable, Convention platform) {
+        f = Values.Run(module, f);
         var s = new Selector(module, f, executable, platform);
         s.Parameters();
         s.Region(f.Body);
@@ -153,6 +188,9 @@ public sealed partial class Selector {
         foreach (var i in r.Body) {
             foreach (var u in i.Uses) {
                 useCounts[u.Name] = useCounts.GetValueOrDefault(u.Name) + 1;
+            }
+            if (i switch { Load l => l.Address, Pir.Store s => s.Address, Atomic a => a.Address, Offset o => o.Address, _ => null } is { } at) {
+                reached[at.Name] = reached.GetValueOrDefault(at.Name) + 1;
             }
             foreach (var n in i.Regions) {
                 CountUses(n);
@@ -254,6 +292,43 @@ public sealed partial class Selector {
         }
     }
 
+    // ---- addresses
+
+    /// <summary>A buffer's or a symbol's address some bytes on, where that needs no register: near the buffer, and inside what the symbol names.</summary>
+    Operand? Moved(Operand from, long by) => from.IsBuffer && from.Past + by is >= -(1 << 20) and <= 1 << 20 || from.IsSymbol && from.Past + by is >= 0 and var past && past < made.Symbols[from.Number].Bytes
+        ? from.At((int)(from.Past + by)) : null;
+
+    Address At(Value address) => addresses.TryGetValue(address.Name, out var p) ? p : new(One(address), null, 1, 0);
+
+    /// <summary>An address, as the operand of what reads and writes there; in a register too where anything wants it as a value.</summary>
+    void Reach(Value result, Address p) {
+        if (p.Index is null && Moved(p.From, p.Past) is { } near) {
+            values[result.Name] = [near];
+        } else if (useCounts.GetValueOrDefault(result.Name) == reached.GetValueOrDefault(result.Name)) {
+            addresses[result.Name] = p;
+        } else {
+            Add(new Operation(Code.Address, [Define(result)[0].Register], Memory(p, 0)));
+        }
+    }
+
+    /// <summary>The uses of an operation on memory: the memory, the operands given, and the registers the address is made of.</summary>
+    Operand[] Memory(Address p, long past, params ReadOnlySpan<Operand> others) {
+        past += p.Past;
+        if (p.Index is { IsConstant: true } n && (long)n.Constant * p.Scale + past is >= int.MinValue and <= int.MaxValue and var whole && (long)n.Constant is >= int.MinValue and <= int.MaxValue) {
+            (p, past) = (p with { Index = null }, whole);
+        }
+        if (Moved(p.From, past) is { } near) {
+            (p, past) = (p with { From = near }, 0);
+        } else if (past is < int.MinValue or > int.MaxValue) {
+            var at = Operand.Reg(made.New(Kind.Ptr));
+            Add(new Operation(Code.Address, [at.Register], Memory(p with { Past = 0 }, p.Past)));
+            (p, past) = (new(at, null, 1, 0), past - p.Past);
+        }
+        var from = 1 + others.Length;
+        var memory = Operand.Memory(from, p.Index is null ? null : from + 1, p.Scale, (int)past);
+        return p.Index is { } index ? [memory, .. others, p.From, index] : [memory, .. others, p.From];
+    }
+
     static Operand Lane(Operand[] v, int k) => v[v.Length == 1 ? 0 : k];
 
     void Instruction(Instr instr) {
@@ -305,7 +380,7 @@ public sealed partial class Selector {
             }
             case Unary { Op: UnaryOp.Bswap } u when u.A.Type.Kind != Kind.U16 && useCounts[u.A.Name] == 1 && last == (u.A.Name, made.Operations.Count) && made.Operations[^1] is { Code: Code.Load } l:
                 // Nothing else reads the word as it lay, and nothing came between: one load takes it turned.
-                made.Operations[^1] = new Operation(Code.Load, [Define(u.Result)[0].Register], l.Uses) { Number = l.Number, Kind = l.Kind, Swapped = true };
+                made.Operations[^1] = new Operation(Code.Load, [Define(u.Result)[0].Register], l.Uses) { Kind = l.Kind, Swapped = true };
                 break;
             case Unary u: {
                 var (x, d) = (Of(u.A), Define(u.Result));
@@ -351,37 +426,47 @@ public sealed partial class Selector {
                 break;
             }
             case Load l: {
-                var (at, d, kind) = (One(l.Address), Define(l.Result), Part(l.Result.Type.Kind));
+                var (at, d, kind) = (At(l.Address), Define(l.Result), Part(l.Result.Type.Kind));
                 for (var k = 0; k < d.Length; k++) {
-                    Add(new Operation(Code.Load, [d[k].Register], [at]) { Number = l.Offset + k * Size(kind), Kind = kind });
+                    Add(new Operation(Code.Load, [d[k].Register], Memory(at, l.Offset + (long)k * Size(kind))) { Kind = kind });
                 }
                 last = (l.Result.Name, d.Length == 1 ? made.Operations.Count : -1);
                 break;
             }
             case Pir.Store s: {
-                var (at, v, kind) = (One(s.Address), Of(s.Stored), Part(s.Stored.Type.Kind));
+                var (at, v, kind) = (At(s.Address), Of(s.Stored), Part(s.Stored.Type.Kind));
                 if (s.Stored.Type.Kind is Kind.U32 or Kind.U64 && useCounts[s.Stored.Name] == 1 && last == (s.Stored.Name, made.Operations.Count) && made.Operations[^1] is { Code: Code.Unary, UnaryOp: UnaryOp.Bswap } turn) {
-                    made.Operations[^1] = new Operation(Code.Store, [], [at, turn.Uses[0]]) { Number = s.Offset, Kind = kind, Swapped = true };
+                    made.Operations.RemoveAt(made.Operations.Count - 1);
+                    Add(new Operation(Code.Store, [], Memory(at, s.Offset, turn.Uses[0])) { Kind = kind, Swapped = true });
                     break;
                 }
                 for (var k = 0; k < v.Length; k++) {
-                    Add(new Operation(Code.Store, [], [at, v[k]]) { Number = s.Offset + k * Size(kind), Kind = kind });
+                    Add(new Operation(Code.Store, [], Memory(at, s.Offset + (long)k * Size(kind), v[k])) { Kind = kind });
                 }
                 break;
             }
             case Atomic x: {
-                var uses = x.Uses.Select(One).ToArray();
-                Add(new Operation(Code.Atomic, [Define(x.Result)[0].Register], uses) { AtomicOp = x.Op, Number = x.Offset, Kind = x.Result.Type.Kind });
+                Operand[] others = x.Expected is { } expected ? [One(expected), One(x.Operand)] : [One(x.Operand)];
+                var uses = Memory(At(x.Address), x.Offset, others);
+                Add(new Operation(Code.Atomic, [Define(x.Result)[0].Register], uses) { AtomicOp = x.Op, Kind = x.Result.Type.Kind });
                 break;
             }
             case Offset o: {
-                var at = One(o.Address);
-                Add(new Operation(Code.Advance, [Define(o.Result)[0].Register], [at, Operand.Const((ulong)(long)o.Bytes)]) { Number = 1 });
+                var p = At(o.Address);
+                if ((long)p.Past + o.Bytes is < int.MinValue or > int.MaxValue) {
+                    var from = Operand.Reg(made.New(Kind.Ptr));
+                    Add(new Operation(Code.Address, [from.Register], Memory(p, 0)));
+                    p = new(from, null, 1, 0);
+                }
+                Reach(o.Result, p with { Past = p.Past + o.Bytes });
                 break;
             }
             case Indexed x: {
-                var uses = new[] { One(x.Address), One(x.Count) };
-                Add(new Operation(Code.Advance, [Define(x.Result)[0].Register], uses) { Number = x.Stride });
+                var (count, scale) = (One(x.Count), x.Stride);
+                if (scale is not (1 or 2 or 4 or 8)) {
+                    (count, scale) = (wide.Word(Arith.Mul, Kind.U64, count, Operand.Const((ulong)scale)), 1);
+                }
+                Reach(x.Result, new(One(x.Address), count, scale, 0));
                 break;
             }
             case Lookup l: {
@@ -390,7 +475,7 @@ public sealed partial class Selector {
                     at = wide.Word(Arith.Shl, Kind.U64, at, Operand.Const(1));  // an address scales by 8 at most
                 }
                 for (var k = 0; k < d.Length; k++) {
-                    Add(new Operation(Code.Table, [d[k].Register], [at]) { Symbol = new(SymbolKind.Table, l.Table), Kind = kind, Number = 8 * k });
+                    Add(new Operation(Code.Load, [d[k].Register], Memory(new(Named(new(SymbolKind.Table, l.Table)), at, Size(kind), 0), 8 * k)) { Kind = kind });
                 }
                 break;
             }
@@ -398,12 +483,17 @@ public sealed partial class Selector {
                 var kind = module.Cells.Contains(a.Symbol) ? SymbolKind.Cell : module.Tables.Any(t => t.Name == a.Symbol) ? SymbolKind.Table : SymbolKind.Function;
                 var foreign = kind == SymbolKind.Function && module.Functions.First(f => f.Name == a.Symbol).Inbound != Convention.Puck;
                 var symbol = foreign ? Thunks.Inbound(a.Symbol) : new Symbol(kind, a.Symbol);
-                Add(new Operation(Code.AddressOf, [Define(a.Result)[0].Register], []) { Symbol = symbol, Number = kind == SymbolKind.Cell && !executable ? 1 : 0 });
+                if (kind == SymbolKind.Cell && !executable) {
+                    Add(new Operation(Code.AddressOf, [Define(a.Result)[0].Register], []) { Symbol = symbol });
+                } else {
+                    values[a.Result.Name] = [Named(symbol)];
+                }
                 break;
             }
             case Pir.Stack s:
                 made.Buffers.Add((s.Bytes + 15) / 16 * 16);
-                Add(new Operation(Code.Buffer, [Define(s.Result)[0].Register], []) { Number = made.Buffers.Count - 1 });
+                Add(new Operation(Code.Buffer, [], []) { Number = made.Buffers.Count - 1 });
+                values[s.Result.Name] = [Operand.Buffer(made.Buffers.Count - 1)];
                 break;
             case Pir.Call c:
                 Call(c);
@@ -427,6 +517,16 @@ public sealed partial class Selector {
             default:
                 throw new Refusal("PIR08", $"the x86-64 back end was given {instr.GetType().Name.ToLowerInvariant()}, which is GPU code; compile the function's CPU form");
         }
+    }
+
+    /// <summary>A symbol's address, where the code itself knows it: an image's cell is the stub's, and its slot says where.</summary>
+    Operand Named(Symbol symbol) {
+        var at = made.Symbols.FindIndex(s => s.Symbol == symbol);
+        if (at < 0) {
+            at = made.Symbols.Count;
+            made.Symbols.Add((symbol, symbol.Kind switch { SymbolKind.Cell => 64, SymbolKind.Table => module.Tables.First(t => t.Name == symbol.Name) is var t ? t.Values.Count * Size(t.Element.Kind) : 0, _ => 1 }));
+        }
+        return Operand.Of(at);
     }
 
     readonly HashSet<string> branches = new(StringComparer.Ordinal);

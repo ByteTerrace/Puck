@@ -169,7 +169,7 @@ static class Flags {
             return;
         }
         var uses = new int[f.IsFloat.Count];
-        foreach (var u in ops.SelectMany(o => o.Uses).Where(u => !u.IsConstant)) {
+        foreach (var u in ops.SelectMany(o => o.Uses).Where(u => u.IsRegister)) {
             uses[u.Register]++;
         }
         for (var i = 0; i < ops.Count; i++) {
@@ -193,9 +193,8 @@ static class Flags {
 
     /// <summary>Whether the emitter makes an operation without an instruction that writes the flags.</summary>
     static bool Keeps(Operation o) => o.Code switch {
-        Code.Load or Code.Store or Code.Moves or Code.AddressOf or Code.Table => true,
+        Code.Load or Code.Store or Code.Moves or Code.AddressOf or Code.Address => true,
         Code.MultiplyWide => o.Kind == Kind.U64,
-        Code.Advance => Emitter.ByAddress(o),
         _ => false,
     };
 }

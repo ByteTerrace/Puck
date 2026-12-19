@@ -18,15 +18,15 @@ public enum SymbolKind : byte { Function, Table, Import, Cell }
 public readonly record struct Symbol(SymbolKind Kind, string Name);
 
 /// <summary>
-/// An address: <c>[base + index × scale + disp]</c>, or a symbol by <c>rip</c>. There is no absolute form, so code
-/// cannot hold an address (spec/image.md §3).
+/// An address: <c>[base + index × scale + disp]</c>, or a place <c>disp</c> past a symbol by <c>rip</c>. There is no absolute form,
+/// so code cannot hold an address (spec/image.md §3).
 /// </summary>
 public readonly record struct Mem(Gpr Base, int Disp, Gpr? Index = null, byte Scale = 1, Symbol? Symbol = null) {
     public static Mem Of(Symbol s) => new(Gpr.Rax, 0, null, 1, s);
 }
 
-/// <summary>A 32-bit displacement to patch once the sections are placed: at <see cref="At"/>, counted from <see cref="Next"/>.</summary>
-public readonly record struct Fixup(int At, int Next, Symbol Target);
+/// <summary>A 32-bit displacement to patch once the sections are placed: at <see cref="At"/>, counted from <see cref="Next"/>, to the byte <see cref="Past"/> into the target.</summary>
+public readonly record struct Fixup(int At, int Next, Symbol Target, int Past = 0);
 
 public readonly record struct Label(int Id);
 
@@ -88,7 +88,7 @@ public sealed class Assembler {
         reg = (reg & 7) << 3;
         if (m.Symbol is { } s) {
             Byte(reg | 5);
-            fixups.Add(new Fixup(code.Count, code.Count + 4 + trailing, s));
+            fixups.Add(new Fixup(code.Count, code.Count + 4 + trailing, s, m.Disp));
             Int32(0);
             return;
         }
@@ -486,6 +486,6 @@ public sealed class Assembler {
             }
             return p + starts[n];
         }
-        return ([.. output], [.. fixups.Select(f => new Fixup(PlaceInside(f.At), PlaceInside(f.At) + (f.Next - f.At), f.Target))], Place);
+        return ([.. output], [.. fixups.Select(f => f with { At = PlaceInside(f.At), Next = PlaceInside(f.At) + (f.Next - f.At) })], Place);
     }
 }

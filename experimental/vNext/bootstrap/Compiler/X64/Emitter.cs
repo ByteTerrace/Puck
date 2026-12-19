@@ -94,6 +94,8 @@ public readonly record struct Spot(byte Kind, int Number, Mem Memory, ulong Cons
     public static Spot Const(ulong v) => new(3, 0, default, v);
     /// <summary>Sixteen bytes of memory, which only an xmm register reads or writes.</summary>
     public static Spot AllOf(Mem m) => new(4, 0, m, 0);
+    /// <summary>An address itself, which no move changes: from rbp, or a symbol's. It is only read.</summary>
+    public static Spot Where(Mem m) => new(5, 0, m, 0);
     public Gpr Gpr => (Gpr)Number;
     public Xmm Xmm => (Xmm)Number;
 }
@@ -131,6 +133,7 @@ public static class ParallelMove {
             case (0, 2): a.Load(to.Gpr, from.Memory); break;
             case (0, 3): a.Move(to.Gpr, from.Constant); break;
             case (0, 1): a.Move(to.Gpr, from.Xmm); break;
+            case (0, 5): a.Address(to.Gpr, from.Memory); break;
             case (1, 1): a.Move(to.Xmm, from.Xmm); break;
             case (1, 2): a.Load(to.Xmm, from.Memory); break;
             case (1, 0): a.Move(to.Xmm, from.Gpr); break;
@@ -148,6 +151,10 @@ public static class ParallelMove {
             case (2, 1): a.Store(to.Memory, from.Xmm); break;
             case (2, 2):
                 a.Load(through, from.Memory);
+                a.Store(to.Memory, through, 8);
+                break;
+            case (2, 5):
+                a.Address(through, from.Memory);
                 a.Store(to.Memory, through, 8);
                 break;
             case (2, 3) when (long)from.Constant is >= int.MinValue and <= int.MaxValue:
@@ -181,6 +188,8 @@ public sealed partial class Emitter {
     readonly bool framed;
     readonly Frame prologue;
     readonly List<int> epilogues = [];
+    /// <summary>The operation being made, whose uses hold the registers of its memory operand.</summary>
+    Operation now = null!;
 
     Emitter(MachineFunction f, bool needsFrame) {
         this.f = f;
@@ -241,7 +250,9 @@ public sealed partial class Emitter {
 
     Mem Slot(int n) => new(Gpr.Rbp, -8 * (homes.Saved.Length + 1 + n));
     Home HomeOf(Operand o) => homes.Homes[o.Register];
-    Spot SpotOf(Operand o) => o.IsConstant ? Spot.Const(o.Constant) : SpotOf(o.Register);
+    /// <summary>Where an operand is, but one in memory, which has a size: <see cref="Into"/> loads that.</summary>
+    Spot SpotOf(Operand o) => o.IsRegister ? SpotOf(o.Register) : o.IsConstant ? Spot.Const(o.Constant)
+        : o.IsMemory ? throw new InvalidOperationException($"{now.Code} takes no operand from memory; load it first") : Spot.Where(AddressOf(o));
     Spot SpotOf(int register) {
         var h = homes.Homes[register];
         return !h.InRegister ? f.IsPacked[register] ? Spot.AllOf(Slot(h.Number)) : Spot.At(Slot(h.Number)) : f.IsFloat[register] ? Spot.Of((Xmm)h.Number) : Spot.Of((Gpr)h.Number);
@@ -253,14 +264,42 @@ public sealed partial class Emitter {
         _ => Spot.At(incoming ? new Mem(Gpr.Rbp, 16 + 8 * p.Number) : new Mem(Gpr.Rsp, 8 * p.Number)),
     };
 
-    bool In(Operand o, Gpr r) => !o.IsConstant && HomeOf(o) is { InRegister: true } h && (Gpr)h.Number == r;
+    bool Held(Operand o) => o.IsRegister && HomeOf(o).InRegister;
+    /// <summary>Whether reading an operand reads this register.</summary>
+    bool In(Operand o, Gpr r) => o.IsMemory ? In(now.Uses[o.From], r) || o.Index is { } i && In(now.Uses[i], r) : Held(o) && (Gpr)HomeOf(o).Number == r;
+
+    /// <summary>The address of a buffer or a symbol.</summary>
+    Mem AddressOf(Operand o) => o.IsBuffer ? new(Gpr.Rbp, o.Past - buffers[o.Number]) : Mem.Of(f.Symbols[o.Number].Symbol) with { Disp = o.Past };
+
+    /// <summary>
+    /// The address of an operand in memory. What of it lives in the frame, or is an address that an index needs in a register, comes to
+    /// the two scratch registers, so whoever asks holds nothing there; the flags stand.
+    /// </summary>
+    Mem At(Operand m, Gpr first = R11, Gpr second = R10) {
+        var (from, index) = (now.Uses[m.From], m.Index is { } i ? Read(now.Uses[i], second) : (Gpr?)null);
+        if (from.IsBuffer || from.IsSymbol && index is null) {
+            var at = AddressOf(from);
+            return at with { Disp = at.Disp + m.Past, Index = index, Scale = (byte)m.Scale };
+        }
+        return new(Read(from, first), m.Past, index, (byte)m.Scale);
+    }
+
+    /// <summary>The size and the sign of what an operation's memory operand holds: of its kind, or of what it converts from; a 128-bit one takes it by words.</summary>
+    (int Size, bool Signed) Loaded => (now.Code == Code.Convert ? now.From : now.Kind) is var k && Selector.Wide(k) ? (8, false) : (Selector.Size(k), Selector.Signed(k));
+
     static bool Small(ulong v) => (long)v is >= int.MinValue and <= int.MaxValue;
 
-    void Into(Gpr d, Operand o) => ParallelMove.Emit(a, [(Spot.Of(d), SpotOf(o))]);
+    void Into(Gpr d, Operand o) {
+        if (o.IsMemory) {
+            a.Load(d, At(o), Loaded.Size, Loaded.Signed);
+        } else {
+            ParallelMove.Emit(a, [(Spot.Of(d), SpotOf(o))]);
+        }
+    }
 
     /// <summary>The register an operand is in, or the scratch one it is brought to.</summary>
     Gpr Read(Operand o, Gpr scratch) {
-        if (!o.IsConstant && HomeOf(o).InRegister) {
+        if (Held(o)) {
             return (Gpr)HomeOf(o).Number;
         }
         Into(scratch, o);
@@ -272,22 +311,24 @@ public sealed partial class Emitter {
     void Write(int define, Gpr from) => ParallelMove.Emit(a, [(SpotOf(define), Spot.Of(from))]);
     void Write(int define, Xmm from) => ParallelMove.Emit(a, [(SpotOf(define), Spot.Of(from))]);
 
-    /// <summary>d op= o, through <paramref name="scratch"/> only for a constant too wide to encode.</summary>
+    /// <summary>d op= o, through <paramref name="scratch"/> only for what no instruction takes: a constant too wide to encode, or an address.</summary>
     void With(Alu op, Gpr d, Operand o, Gpr scratch = R11, bool wide = true) {
         if (o.IsConstant && (!wide || Small(o.Constant))) {
             a.Arith(op, d, (int)(long)o.Constant, wide);
         } else if (o.IsConstant) {
             a.Move(scratch, o.Constant);
             a.Arith(op, d, scratch);
-        } else if (HomeOf(o).InRegister) {
-            a.Arith(op, d, (Gpr)HomeOf(o).Number, wide);
+        } else if (o.IsMemory) {
+            a.Arith(op, d, At(o), wide);
+        } else if (!o.IsRegister || Held(o)) {
+            a.Arith(op, d, Read(o, scratch), wide);
         } else {
             a.Arith(op, d, Slot(HomeOf(o).Number), wide);
         }
     }
 
     Xmm Read(Operand o, Xmm scratch) {
-        if (!o.IsConstant && HomeOf(o).InRegister) {
+        if (Held(o)) {
             return (Xmm)HomeOf(o).Number;
         }
         ParallelMove.Emit(a, [(Spot.Of(scratch), SpotOf(o))]);
@@ -304,6 +345,7 @@ public sealed partial class Emitter {
     // ---- operations
 
     void One(Operation o, Operation? next) {
+        now = o;
         switch (o.Code) {
             case Code.Label:
                 a.Bind(labels[o.Number]);
@@ -371,7 +413,7 @@ public sealed partial class Emitter {
                 Convert(o);
                 break;
             case Code.Load: {
-                var at = new Mem(Read(o.Uses[0], R11), o.Number);
+                var at = At(o.Uses[0]);
                 if (o.Kind == Kind.F32) {
                     var x = homes.Homes[o.Defines[0]].InRegister ? (Xmm)homes.Homes[o.Defines[0]].Number : Xmm.X15;
                     a.Load(x, at);
@@ -388,7 +430,7 @@ public sealed partial class Emitter {
                 break;
             }
             case Code.Store: {
-                var at = new Mem(Read(o.Uses[0], R11), o.Number);
+                var at = At(o.Uses[0]);
                 var size = Selector.Size(o.Kind);
                 if (o.Swapped) {
                     a.StoreSwapped(at, Read(o.Uses[1], Rax), size);
@@ -403,7 +445,7 @@ public sealed partial class Emitter {
             }
             case Code.Atomic: {
                 // Each gives the word that was there in rax; a 32-bit form clears rax's upper half, which is how a u32 is held.
-                var at = new Mem(Read(o.Uses[0], R11), o.Number);
+                var at = At(o.Uses[0], R11, Rdx);
                 var size = Selector.Size(o.Kind);
                 if (o.AtomicOp == AtomicOp.SwapIf) {
                     var x = Read(o.Uses[2], R10);
@@ -420,30 +462,19 @@ public sealed partial class Emitter {
                 Write(o.Defines[0], Rax);
                 break;
             }
-            case Code.Advance:
-                Advance(o);
-                break;
-            case Code.Table: {
+            case Code.Address: {
                 var d = Target(o.Defines[0], Rax);
-                var size = Selector.Size(o.Kind);
-                a.Address(R11, Mem.Of(o.Symbol));
-                var at = o.Uses[0].IsConstant ? new Mem(R11, (int)o.Uses[0].Constant * size + o.Number) : new Mem(R11, o.Number, Read(o.Uses[0], Rax), (byte)size);
-                if (o.Kind == Kind.F32) {
-                    a.Load(Rax, at, 4, false);
-                    Write(o.Defines[0], Rax);
+                if (At(o.Uses[0]) is { Index: null, Disp: 0, Symbol: null } same) {
+                    a.Move(d, same.Base);
                 } else {
-                    a.Load(d, at, size, Selector.Signed(o.Kind));
-                    Write(o.Defines[0], d);
+                    a.Address(d, At(o.Uses[0]));
                 }
+                Write(o.Defines[0], d);
                 break;
             }
             case Code.AddressOf: {
                 var d = Target(o.Defines[0], Rax);
-                if (o.Number == 1) {
-                    a.Load(d, Mem.Of(o.Symbol));  // an image's cell: its slot holds the cell's address
-                } else {
-                    a.Address(d, Mem.Of(o.Symbol));
-                }
+                a.Load(d, Mem.Of(o.Symbol));  // an image's cell: its slot holds the cell's address
                 Write(o.Defines[0], d);
                 break;
             }
@@ -477,26 +508,6 @@ public sealed partial class Emitter {
         ParallelMove.Emit(a, o.Defines.Zip(call.Results, (d, p) => (SpotOf(d), SpotOf(p, false))));
     }
 
-    /// <summary>Whether an address's own arithmetic advances it: by a constant that fits, or by a stride it can scale.</summary>
-    internal static bool ByAddress(Operation o) => o.Number is 1 or 2 or 4 or 8
-        || (o.Uses[1].IsConstant && (Int128)(long)o.Uses[1].Constant * o.Number is var bytes && bytes >= int.MinValue && bytes <= int.MaxValue);
-
-    void Advance(Operation o) {
-        var (from, by, d) = (o.Uses[0], o.Uses[1], Target(o.Defines[0], Rax));
-        if (by.IsConstant && (Int128)(long)by.Constant * o.Number is var bytes && bytes >= int.MinValue && bytes <= int.MaxValue) {
-            a.Address(d, new Mem(Read(from, R10), (int)bytes));
-        } else if (o.Number is 1 or 2 or 4 or 8) {
-            a.Address(d, new Mem(Read(from, R10), 0, Read(by, R11), (byte)o.Number));
-        } else {
-            Into(Rax, by);
-            a.Move(R11, (ulong)o.Number);
-            a.Multiply(Rax, R11);
-            With(Alu.Add, Rax, from);
-            a.Move(d, Rax);
-        }
-        Write(o.Defines[0], d);
-    }
-
     /// <summary>A frame buffer, zeroed each time its place in the code runs.</summary>
     void Buffer(Operation o) {
         var at = new Mem(Gpr.Rbp, -buffers[o.Number]);
@@ -516,9 +527,6 @@ public sealed partial class Emitter {
             a.Arith(Alu.Cmp, R10, R11);
             a.Jump(Cc.NotEqual, again);
         }
-        var d = Target(o.Defines[0], Rax);
-        a.Address(d, at);
-        Write(o.Defines[0], d);
     }
 
     // ---- integers
@@ -572,13 +580,14 @@ public sealed partial class Emitter {
         }
         // A wrapping u32 result is already extended by writing the low 32 bits, including with lea.
         var wide = k != Kind.U32 || o.Mode != Mode.Wrap;
-        if (o.Arith == Arith.Add && !x.IsConstant && HomeOf(x).InRegister && !In(x, d) && (y.IsConstant ? Small(y.Constant) : HomeOf(y).InRegister)) {
+        if (o.Arith == Arith.Add && Held(x) && !In(x, d) && (y.IsConstant ? Small(y.Constant) : Held(y))) {
             var from = (Gpr)HomeOf(x).Number;
             a.Address(d, y.IsConstant ? new Mem(from, (int)(long)y.Constant) : new Mem(from, 0, (Gpr)HomeOf(y).Number), wide);
         } else {
             Into(d, x);
             switch (o.Arith) {
-                case Arith.Mul when !y.IsConstant && !HomeOf(y).InRegister: a.Multiply(d, Slot(HomeOf(y).Number), wide); break;
+                case Arith.Mul when y.IsMemory: a.Multiply(d, At(y), wide); break;
+                case Arith.Mul when y.IsRegister && !Held(y): a.Multiply(d, Slot(HomeOf(y).Number), wide); break;
                 case Arith.Mul: a.Multiply(d, Read(y, R10), wide); break;
                 default: With(o.Arith switch { Arith.Add => Alu.Add, Arith.Sub => Alu.Sub, Arith.And => Alu.And, Arith.Or => Alu.Or, _ => Alu.Xor }, d, y, wide: wide); break;
             }

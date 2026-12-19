@@ -35,7 +35,7 @@ public sealed unsafe partial class Native : IDisposable {
                 SymbolKind.Import => slots + 8 * code.Imports.ToList().FindIndex(e => e.Name == x.Target.Name),
                 _ => slots + (8 * code.Imports.Count + 63) / 64 * 64 + 64 * code.Cells.ToList().IndexOf(x.Target.Name),
             };
-            BitConverter.GetBytes(target - x.Next).CopyTo(text, x.At);
+            BitConverter.GetBytes(target + x.Past - x.Next).CopyTo(text, x.At);
         }
         Marshal.Copy(text, 0, Base, text.Length);
         Marshal.Copy(code.Tables, 0, Base + tables, code.Tables.Length);

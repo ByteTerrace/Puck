@@ -130,7 +130,7 @@ public static class Allocator {
                     kill[b][d / 64] |= 1UL << d % 64;
                     gen[b][d / 64] &= ~(1UL << d % 64);
                 }
-                foreach (var u in ops[i].Uses.Where(u => !u.IsConstant)) {
+                foreach (var u in ops[i].Uses.Where(u => u.IsRegister)) {
                     gen[b][u.Register / 64] |= 1UL << u.Register % 64;
                 }
             }
@@ -170,7 +170,7 @@ public static class Allocator {
                 }
             }
             for (var i = starts[b]; i < End(b); i++) {
-                foreach (var u in ops[i].Uses.Where(u => !u.IsConstant)) {
+                foreach (var u in ops[i].Uses.Where(u => u.IsRegister)) {
                     intervals[u.Register].Cover(2 * i);
                     intervals[u.Register].Uses += weight;
                 }
@@ -204,20 +204,20 @@ public static class Allocator {
                 break;
             case Code.Call:
                 for (var i = 0; i < op.Call!.Arguments.Length; i++) {
-                    if (op.Call.Arguments[i] is { Kind: not PlaceKind.Stack } p && !op.Uses[i].IsConstant) {
+                    if (op.Call.Arguments[i] is { Kind: not PlaceKind.Stack } p && op.Uses[i].IsRegister) {
                         intervals[op.Uses[i].Register].Hints.Add(p.Number);
                     }
                 }
                 break;
             case Code.Moves:
                 for (var i = 0; i < op.Defines.Length; i++) {
-                    if (!op.Uses[i].IsConstant) {
+                    if (op.Uses[i].IsRegister) {
                         intervals[op.Defines[i]].Copies.Add(op.Uses[i].Register);
                         intervals[op.Uses[i].Register].Copies.Add(op.Defines[i]);
                     }
                 }
                 break;
-            case Code.Arith or Code.Unary or Code.Convert or Code.Packed when op.Defines.Length > 0 && op.Uses.Length > 0 && !op.Uses[0].IsConstant:
+            case Code.Arith or Code.Unary or Code.Convert or Code.Packed when op.Defines.Length > 0 && op.Uses.Length > 0 && op.Uses[0].IsRegister:
                 intervals[op.Defines[0]].Copies.Add(op.Uses[0].Register);
                 break;
         }
