@@ -45,7 +45,7 @@ public static partial class StubLaws {
             var (store, _, server, _) = await Installed($"promote-held-{name}", ReadyThenAsleep, a.Hex, b.Hex, a, b);
             await using (server) {
                 var install = Path.Combine(store, "install");
-                var before = File.ReadAllText(install).Replace("attempts 0", "attempts 2", StringComparison.Ordinal);
+                var before = InstallRecord.Sealed(File.ReadAllText(install).Replace("attempts 0", "attempts 2", StringComparison.Ordinal));
                 File.WriteAllText(install, before);
                 using var held = Hold(install, share);
                 using var p = Start("run", store, "--trial");
@@ -179,7 +179,7 @@ public static partial class StubLaws {
             var (store, _, server, _) = await Installed("ready-time", run, a.Hex, b.Hex, a, b);
             await using (server) {
                 var install = Path.Combine(store, "install");
-                File.WriteAllText(install, File.ReadAllText(install).Replace("attempts 0", "attempts 2", StringComparison.Ordinal));
+                File.WriteAllText(install, InstallRecord.Sealed(File.ReadAllText(install).Replace("attempts 0", "attempts 2", StringComparison.Ordinal)));
                 using var reader = held ? Hold(install, FileShare.Read) : null;
                 var ran = Run("run", store, "--trial");
                 Assert.Equal(0, ran.Exit, $"the node ends: {ran.Output[..Math.Min(400, ran.Output.Length)]}");
@@ -214,14 +214,15 @@ public static partial class StubLaws {
             var (store, _, server, _) = await Installed("checkpoint-held", run, a.Hex, new string('0', 64), a);
             await using (server) {
                 var install = Path.Combine(store, "install");
-                File.AppendAllText(install, $"world slice {new string('2', 32)} {id}\n");
-                var before = File.ReadAllText(install);
+                var lines = File.ReadAllText(install)[..^72] + $"world slice {new string('2', 32)} {id}\n";
+                var before = InstallRecord.Sealed(lines);
+                File.WriteAllText(install, before);
                 using var held = Hold(install, share);
                 var ran = Run("run", store);
                 var blocked = Windows && !share.HasFlag(FileShare.Delete);
                 Assert.True(ran.Exit == 0 && ran.Output.Split('\n').Contains(blocked ? "not kept" : "kept") && ran.Output.Contains("refused REL23: ", StringComparison.Ordinal) == blocked,
                     $"the checkpoint under {share}: exit {ran.Exit}, {ran.Output}");
-                Assert.Equal(blocked ? before : before + $"checkpoint {id} {id}\n", new StreamReader(Hold(install, FileShare.ReadWrite | FileShare.Delete)).ReadToEnd(), $"the record under {share}");
+                Assert.Equal(blocked ? before : InstallRecord.Sealed(lines + $"checkpoint {id} {id}\n"), new StreamReader(Hold(install, FileShare.ReadWrite | FileShare.Delete)).ReadToEnd(), $"the record under {share}");
             }
         }
     }
@@ -244,7 +245,7 @@ public static partial class StubLaws {
                     }
                     Active(ran, 0, "a trial not yet made, which keeps its one attempt");
                     held.Dispose();
-                    File.WriteAllText(Path.Combine(store, "install"), File.ReadAllText(Path.Combine(store, "install")).Replace("attempts 0", "attempts 2", StringComparison.Ordinal));
+                    File.WriteAllText(Path.Combine(store, "install"), InstallRecord.Sealed(File.ReadAllText(Path.Combine(store, "install")).Replace("attempts 0", "attempts 2", StringComparison.Ordinal)));
                     using var again = Hold(Path.Combine(store, "install"), share);
                     Active(Select(store), 2, "a trial to roll back");
                 } else {
@@ -306,26 +307,53 @@ public static partial class StubLaws {
             entry(start: ptr) -> u32 {
               let record = stack(65536)
               let count = Cas.read_install("{{root.Replace('\\', '/')}}", record)
-              if count != 18446744073709551615 and Cas.replace_install("{{root.Replace('\\', '/')}}", record, count, record, if count == 4 then 60000 else count) == 0 { return 0 }
+              if count != 18446744073709551615 and Cas.replace_install("{{root.Replace('\\', '/')}}", record, count, record, if count < 1000 then 60000 else count) == 0 { return 0 }
               Os.out(Cas.failure(), Bytes.length(Cas.failure(), 4096))
               return 1
             }
             """, Path.Combine(Src, "stub", "cas.puck"));
         var install = Path.Combine(root, "install");
-        var line = new string('x', 270) + "\n";
+        // The largest record there can be: each header line, 120 worlds with the longest family and their checkpoints of three names.
+        static Digest Name(string what, int i) => Digest.Of(Encoding.UTF8.GetBytes($"{what} {i}"));
+        var small = new InstallRecord(new string('c', 32), Name("stub", 1), Name("stub", 0), Name("stub", 2), 1, Name("manifest", 1), 1_000_000_000_000_000_000, Seq<InstalledWorld>.Empty) {
+            Server = "255.255.255.255:65535", Tried = (Name("manifest", 2), 1_000_000_000_000_000_001),
+        };
+        var full = small with {
+            Worlds = Enumerable.Range(0, 120).Select(i => new InstalledWorld($"{i:D64}", new string('0', 32), Name("world", i))).ToArray(),
+            Checkpoints = Enumerable.Range(0, 120).Select(i => new InstalledCheckpoint(Name("world", i), Name("new", i)) { Older = Name("old", i), Aside = Name("aside", i) })
+                .OrderBy(c => c.World.ToString(), StringComparer.Ordinal).ToArray(),
+        };
+        var utf8 = small with {
+            Worlds = new[] {
+                new InstalledWorld("a", $"{1:x32}", Name("world", 191)),
+                new InstalledWorld(new string('b', 64), $"{2:x32}", Name("world", 192)),
+                new InstalledWorld(new string('\u00e9', 32), $"{3:x32}", Name("world", 193)),
+                new InstalledWorld("\uff01", $"{4:x32}", Name("world", 194)),
+                new InstalledWorld("\U0001f30d", $"{5:x32}", Name("world", 195)),
+            },
+        };
+        static string Lines(InstallRecord r) => r.Text[..^72];  // its last line apart
+        Assert.Equal(250, Lines(full).Count(c => c == '\n'), "the lines of the largest record");
+        Assert.Equal(270, Lines(full).Split('\n').Max(l => l.Length), "its longest line");
+        Assert.Equal(full.Text, InstallRecord.Parse(full.Text).Text, "the largest record as Formats reads it");
+        Assert.Equal(utf8.Text, InstallRecord.Parse(utf8.Text).Text, "UTF-8 families as Formats reads them");
         foreach (var (what, text, says) in new[] {
-            ("250 lines", string.Concat(Enumerable.Repeat("x\n", 250)), ""), ("the longest line", line, ""),
-            ("251 lines", string.Concat(Enumerable.Repeat("x\n", 251)), "/install: its lines are not an install record's"),
-            ("a line too long", "x" + line, "/install: its lines are not an install record's"), ("a last line with no end", "x\nx", "/install: its lines are not an install record's"),
-            ("the most bytes", string.Concat(Enumerable.Repeat(line, 196)) + new string('x', 195) + "\n", ""),
-            ("one byte more", string.Concat(Enumerable.Repeat(line, 196)) + new string('x', 196) + "\n", "/install: it is larger than an install record may be"),
-            ("a write too large", "abc\n", "write install: it would be larger than an install record may be"),
+            ("the largest record", Lines(full), ""),
+            ("UTF-8 families", Lines(utf8), ""),
+            ("UTF-8 family too long", Lines(small with { Worlds = new[] { new InstalledWorld("a" + new string('\u00e9', 32), new string('0', 32), Name("world", 200)) } }), "/install: its lines are not an install record's"),
+            ("UTF-8 worlds out of byte order", Lines(small with { Worlds = new[] { new InstalledWorld("\U0001f30d", new string('0', 32), Name("world", 201)), new InstalledWorld("\uff01", new string('0', 32), Name("world", 202)) } }), "/install: its lines are not an install record's"),
+            ("251 lines", Lines(full with { Server = null }) + "server 1.2.3.4:5\nx\n", "/install: its lines are not an install record's"),
+            ("a line too long", Lines(small).Replace("channel ", "channel " + new string('x', 270), StringComparison.Ordinal), "/install: its lines are not an install record's"),
+            ("a last line with no end", "x\nx", "/install: it is damaged: its last line is not 'record' and the SHA-256 of the lines before it"),
+            ("the most bytes", new string('x', 53_311) + "\n", "/install: its lines are not an install record's"),
+            ("one byte more", new string('x', 53_312) + "\n", "/install: it is larger than an install record may be"),
+            ("a write too large", Lines(small), "write install: it would be larger than an install record may be"),
         }) {
-            File.WriteAllText(install, text);
+            File.WriteAllText(install, InstallRecord.Sealed(text));
             var (exit, output) = RunProgram(program);
             Assert.Equal(says.Length == 0 ? 0 : 1, exit, $"{what}: {output}");
             Assert.True(output.EndsWith(says, StringComparison.Ordinal) && (says.Length > 0 || output.Length == 0), $"{what} says why: {output}");
-            Assert.Equal(text, File.ReadAllText(install), $"{what}: the record is as it was");
+            Assert.Equal(InstallRecord.Sealed(text), File.ReadAllText(install), $"{what}: the record is as it was");
         }
     }
 

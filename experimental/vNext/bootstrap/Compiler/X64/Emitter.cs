@@ -367,7 +367,7 @@ public sealed partial class Emitter {
     /// <summary>Whether the code of an operation writes rdx for itself: no operand or result of it lives there, nor anything that lives across it.</summary>
     internal static bool TakesRdx(Operation o) => o.Code switch {
         Code.Label or Code.Jump or Code.JumpUnless or Code.Turn or Code.Moves or Code.Parameters or Code.Return or Code.Call => false,
-        Code.Unary or Code.Select or Code.Load or Code.Store or Code.Update or Code.Address or Code.AddressOf or Code.Buffer or Code.Carry => false,
+        Code.Unary or Code.Select or Code.Load or Code.Store or Code.Update or Code.Address or Code.AddressOf or Code.Buffer or Code.Carry or Code.MultiplyCarryless => false,
         Code.Arith when !Selector.Wide(o.Kind) => o.Arith is Arith.Div or Arith.Rem || o.Arith == Arith.Mul && (o.Mode == Mode.Sat || o.Kind is Kind.Fixed or Kind.Fixed32),
         Code.Compare => o.Kind == Kind.F32,
         Code.Convert => o.ConvertOp is ConvertOp.Convert or ConvertOp.Round,
@@ -526,11 +526,24 @@ public sealed partial class Emitter {
             case Code.Arith when Selector.Wide(o.Kind):
                 WideArith(o);
                 break;
+            case Code.Xcr0:
+                // XGETBV reads ECX and returns EDX:EAX. TakesRdx reserves rdx, but rcx may hold a live value.
+                a.Move(R11, Gpr.Rcx);
+                a.Zero(Gpr.Rcx);
+                a.Xgetbv();
+                a.Move(Gpr.Rcx, R11);
+                a.Shifted(Shift.Left, Rdx, 32);
+                a.Arith(Alu.Or, Rax, Rdx);
+                Write(o.Defines[0], Rax);
+                break;
             case Code.Packed:
                 Packed(o);
                 break;
             case Code.MultiplyWide:
                 MultiplyWide(o);
+                break;
+            case Code.MultiplyCarryless:
+                MultiplyCarryless(o);
                 break;
             case Code.Carry:
                 Carry(o);

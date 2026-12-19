@@ -66,6 +66,7 @@ public static unsafe class X64Forms {
         foreach (var (word, wide) in new[] { (Kind.U64, Kind.U128), (Kind.I64, Kind.I128) }) {
             yield return new($"mul.wide {Word(word)}", "mul.wide %x, %y", PType.Of(wide), [PType.Of(word), PType.Of(word)], Fit.Any);
         }
+        yield return new("clmul u64", "clmul %x, %y", PType.Of(Kind.U128), [PType.Of(Kind.U64), PType.Of(Kind.U64)], Fit.Any);
     }
 
     static bool Stands(Form f) {

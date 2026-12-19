@@ -1,0 +1,4 @@
+meaning: one digit of a world's checkpoint line changed, so that the last line is another record's
+defect: one digit of a world's checkpoint line changed, so that the last line is another record's
+expect: refuse REL17
+in.kind: install

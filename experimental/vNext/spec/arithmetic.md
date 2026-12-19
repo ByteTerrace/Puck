@@ -94,6 +94,7 @@ language spells them `a + b`, `wrap(a + b)` and `sat(a + b)` (`lang.md` §4), PI
 | `lzcnt a`, `tzcnt a` | on `u32` and `u64`: the zero bits above the highest one, and below the lowest; `w` when `a = 0` |
 | `eq ne lt le gt ge` | signed or unsigned comparison by the type |
 | `mul.wide a b` | the exact product of two `u64` as a `u128`, or of two `i64` as an `i128`; neither can overflow |
+| `clmul a b` | the product of two `u64` without carries, as a `u128`: the exclusive or of `a × 2^i` over every bit `i` that is one in `b`. It is below 2^127 |
 | `add.carry a b c` | on `u64`, with a `bool` in and a `bool` out: the low 64 bits of `a + b + c`, and whether the sum is 2^64 or more |
 | `sub.borrow a b c` | the low 64 bits of `a - b - c`, and whether the difference is below 0 |
 | widening `i32 → i64`, `u16 → u32`, ... | exact: sign-extension for signed, zero-extension for unsigned |

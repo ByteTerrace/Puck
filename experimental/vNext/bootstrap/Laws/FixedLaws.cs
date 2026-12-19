@@ -95,6 +95,7 @@ public static class FixedLaws {
             "popcount" => S(Int.Ones(it, I(a[2]))),
             "lzcnt" => S(Int.LeadingZeros(it, I(a[2]))),
             "tzcnt" => S(Int.TrailingZeros(it, I(a[2]))),
+            "clmul" => S(Int.Carryless(I(a[2]), I(a[3]))),
             "shl" => S(Int.Shl(it, I(a[2]), int.Parse(a[3], CultureInfo.InvariantCulture))),
             "shr" => S(Int.Shr(it, I(a[2]), int.Parse(a[3], CultureInfo.InvariantCulture))),
             _ => S(Int.Arith(it, op, I(a[2]), I(a[3]))),

@@ -155,11 +155,12 @@ public static partial class VectorFiles {
         var checkpoints = Releases.Install with { Checkpoints = new[] { new InstalledCheckpoint(kept[0].World, K("newer")), new InstalledCheckpoint(kept[1].World, K("newer")) { Older = K("older") } } };
         yield return Ok("install-checkpoints", checkpoints.Text, "install", "an install record that keeps one world's first checkpoint, and another's with the one it continued");
         yield return Ok("install-aside", (checkpoints with { Checkpoints = new[] { new InstalledCheckpoint(kept[0].World, K("newer")) { Aside = K("aside") }, new InstalledCheckpoint(kept[1].World, K("newer")) { Older = K("older"), Aside = K("aside") } } }).Text, "install", "an install record with a checkpoint of each world set aside, one of them beside none older");
-        yield return Bad("refuse-checkpoint-zero", checkpoints.Text.Replace($" {K("older")}\n", $" {Digest.Zero}\n"), "install", "REL17", "a checkpoint line that ends in zeros");
-        yield return Bad("refuse-checkpoint-world", checkpoints.Text.Replace($"checkpoint {kept[0].World}", $"checkpoint {new string('0', 64)}"), "install", "REL17", "a checkpoint of a world the record does not have");
-        yield return Bad("refuse-install", Releases.Install.Text.Replace("attempts 0", "attempts 3"), "install", "REL17", "attempts 3");
-        yield return Bad("refuse-server", (Releases.Install with { Server = "127.0.0.1:7311" }).Text.Replace("server 127.0.0.1:7311", "server localhost:7311"), "install", "REL17", "a server named by host name, not a.b.c.d:port");
-        yield return Bad("refuse-nonce", Releases.Install.Text.Replace("a0000000000000000000000000000001", "a1"), "install", "REL03", "a nonce of one byte");
+        yield return Bad("refuse-checkpoint-zero", InstallRecord.Sealed(checkpoints.Text.Replace($" {K("older")}\n", $" {Digest.Zero}\n")), "install", "REL17", "a checkpoint line that ends in zeros");
+        yield return Bad("refuse-checkpoint-world", InstallRecord.Sealed(checkpoints.Text.Replace($"checkpoint {kept[0].World}", $"checkpoint {new string('0', 64)}")), "install", "REL17", "a checkpoint of a world the record does not have");
+        yield return Bad("refuse-install", InstallRecord.Sealed(Releases.Install.Text.Replace("attempts 0", "attempts 3")), "install", "REL17", "attempts 3");
+        yield return Bad("refuse-server", InstallRecord.Sealed((Releases.Install with { Server = "127.0.0.1:7311" }).Text.Replace("server 127.0.0.1:7311", "server localhost:7311")), "install", "REL17", "a server named by host name, not a.b.c.d:port");
+        yield return Bad("refuse-install-damaged", checkpoints.Text.Replace($"checkpoint {kept[0].World.ToString()[..8]}", $"checkpoint {(char)(kept[0].World.ToString()[0] ^ 1)}{kept[0].World.ToString()[1..8]}"), "install", "REL17", "one digit of a world's checkpoint line changed, so that the last line is another record's");
+        yield return Bad("refuse-nonce", InstallRecord.Sealed(Releases.Install.Text.Replace("a0000000000000000000000000000001", "a1")), "install", "REL03", "a nonce of one byte");
         yield return Bad("refuse-world-order", Releases.Install with { Worlds = Releases.Install.Worlds.Reverse().ToArray() } is var turned ? turned.Text : "", "install", "REL06", "the worlds out of nonce order");
         yield return Bad("refuse-scheme", m1.Replace($"signature {P384Signature.Scheme} ", "signature ed25519 "), "manifest", "REL18", "a manifest signed with a scheme v1 does not use there");
         yield return Bad("refuse-signature-size", m1[..^3] + "\n", "manifest", "REL03", "a P1363 signature one byte short");
@@ -197,5 +198,28 @@ public static class ReleaseLaws {
         var healthy = next.Healthy();
         Assert.True(healthy.Active == r.Trial && healthy.Previous == r.Active && healthy.Trial.IsZero, "a healthy trial becomes active, the old active previous");
         Assert.Equal(r, InstallRecord.Parse(r.Text), "the record round-trips");
+    }
+
+    [Law("release/install-utf8")]
+    public static void InstallUtf8() {
+        static Digest Id(string s) => Digest.Of(Encoding.UTF8.GetBytes(s));
+        static InstalledWorld W(string family, int i) => new(family, $"{i:x32}", Id($"world {i}"));
+        var ordered = new[] {
+            W("a", 1),
+            W(new string('b', 64), 2),
+            W(new string('\u00e9', 32), 3),
+            W("\uff01", 4),
+            W("\U0001f30d", 5),
+        };
+        var r = Releases.Install with { Worlds = ordered };
+        Assert.Equal(r, InstallRecord.Parse(r.Text), "UTF-8 families round-trip in UTF-8 byte order");
+        var swapped = r with { Worlds = new[] { ordered[0], ordered[1], ordered[2], ordered[4], ordered[3] } };
+        Assert.Refuses("REL06", () => InstallRecord.Parse(swapped.Text), "UTF-8 worlds out of byte order");
+        var tooLong = r with { Worlds = new[] { W("a" + new string('\u00e9', 32), 6) } };
+        Assert.Refuses("REL17", () => InstallRecord.Parse(tooLong.Text), "a 65-byte UTF-8 family");
+        var del = r with { Worlds = new[] { W("a\u007fb", 7) } };
+        Assert.Refuses("REL09", () => InstallRecord.Parse(del.Text), "a DEL byte in a family");
+        var nonAsciiChannel = r with { Channel = "caf\u00e9" };
+        Assert.Refuses("REL05", () => InstallRecord.Parse(nonAsciiChannel.Text), "a non-ASCII channel");
     }
 }

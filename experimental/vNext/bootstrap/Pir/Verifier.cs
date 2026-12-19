@@ -323,7 +323,7 @@ public static class Verifier {
 
         void Effects(Instr instr) {
             var memory = instr is Load or Store or Offset or Indexed or Atomic;
-            Require.That(f.Effect == Effect.Node || instr is not (AddressOf or Stack or CallPointer or Atomic or Sha256Step or CpuId or Conversion { A.Type.Kind: Kind.Ptr } or Conversion { Result.Type.Kind: Kind.Ptr }), "PIR08", $"{Where}: {Name(instr)} is node code (spec/pir.md §3.2); only the node reaches raw memory, other threads and foreign code, so give the function effect node");
+            Require.That(f.Effect == Effect.Node || instr is not (AddressOf or Stack or CallPointer or Atomic or Sha256Step or CpuId or Xcr0 or Conversion { A.Type.Kind: Kind.Ptr } or Conversion { Result.Type.Kind: Kind.Ptr }), "PIR08", $"{Where}: {Name(instr)} is node code (spec/pir.md §3.2); only the node reaches raw memory, other threads and foreign code, so give the function effect node");
             Require.That(f.Effect != Effect.Gpu || instr is not Lookup, "PIR08", $"{Where}: lookup reads CPU memory, which gpu code has none of; pass values through parameters or the push block");
             switch (f.Effect) {
                 case Effect.Gpu:
@@ -389,6 +389,7 @@ public static class Verifier {
                     break;
                 }
                 case MultiplyWide m:
+                    Is(!m.Carryless || m.A.Type == PType.Of(Kind.U64), "takes two u64 to a u128");
                     Is(m.A.Type == m.B.Type && (m.A.Type.Kind, m.Result.Type.Kind) is (Kind.U64, Kind.U128) or (Kind.I64, Kind.I128) && !m.A.Type.IsVector && !m.Result.Type.IsVector, $"takes two u64 to a u128, or two i64 to an i128, not {m.A.Type} and {m.B.Type} to {m.Result.Type}");
                     break;
                 case Carry c:
@@ -404,6 +405,9 @@ public static class Verifier {
                     break;
                 case Sha256Step h:
                     Is(h.Words.Count == Sha256Step.Takes(h.Op) && h.Words.Append(h.Result).All(w => w.Type == PType.Vec(Kind.U32, 4)), $"takes {Sha256Step.Takes(h.Op)} vec4<u32> and gives one");
+                    break;
+                case Xcr0 x:
+                    Is(x.Result.Type == PType.Of(Kind.U64), "gives a u64");
                     break;
                 case CpuId c:
                     Is(c.Leaf.Type == PType.U32 && c.Subleaf.Type == PType.U32 && c.Result.Type == PType.Vec(Kind.U32, 4), "takes a leaf and a subleaf, each a u32, and gives a vec4<u32>");

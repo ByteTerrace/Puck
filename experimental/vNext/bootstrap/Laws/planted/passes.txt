@@ -115,3 +115,17 @@ in: bootstrap/Compiler/X64/Allocator.cs
 - v.CrossesCall |= v.Covers(2 * i, 2 * i + 2);
 + v.CrossesCall = v.Covers(2 * i, 2 * i + 2);
 laws: x86/programs
+
+bug: a product without carries is believed to be one bit shorter than it may be
+in: bootstrap/Compiler/Front/Types.cs
+- BigInteger.Max(0, (2 * Over(a.High, b.High)) - 1)
++ BigInteger.Max(0, Over(a.High, b.High) - 1)
+laws: front/
+
+bug: a product without carries comes back with its words the other way round
+in: bootstrap/Compiler/X64/Wide.cs
+-         a.MoveWord(low, Xmm.X14);
+-         a.HighWord(high, Xmm.X14);
++         a.MoveWord(high, Xmm.X14);
++         a.HighWord(low, Xmm.X14);
+laws: x86/

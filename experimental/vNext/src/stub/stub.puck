@@ -20,6 +20,7 @@
 module Stub
 import Os
 import Bytes
+import Cpu
 import Sha256
 import Cas
 import Http
@@ -106,6 +107,15 @@ fn argument(start: ptr, index: u32, buffer: ptr) -> bool { return Os.argument(st
 fn name(text: ptr, out: ptr) -> bool { return Bytes.length(text, 65) == 64 and Bytes.unhex(out, text, 32) }
 
 entry(start: ptr) -> u32 {
+  let lacking = Cpu.lacks()
+  if u64(lacking) != 0 {
+    let message = stack(128)
+    let prefix = Bytes.append(message, 0, "Puck cannot start. This system lacks ")
+    let n = min(Bytes.length(lacking, 64), 64)
+    Bytes.copy(message + prefix, lacking, n)
+    Os.report(message, Bytes.append(message, u32(min(prefix, 60) + n), ".\n"))
+    return 1
+  }
   let verb = stack(1024)
   let a = stack(1024)
   let b = stack(1024)
@@ -656,9 +666,9 @@ fn resumable(root: ptr, checkpoint: ptr, world: ptr) -> u32 {
   return refused
 }
 
-// The checkpoints the install record keeps for the WorldId at world, the newer and the one it continued, into out: zeros for
-// none. False for a line that is not one (Cas.checkpoint_line): the world has a checkpoint, and which is not known.
-fn kept_checkpoints(record: ptr, count: u64, world: ptr, out: &Boots.Kept) -> bool {
+// The checkpoints the install record keeps for the WorldId at world, the newer and the one it continued, into out: zeros for a world that has
+// none. Each line that begins "checkpoint" is one by now (Cas.read_install).
+fn kept_checkpoints(record: ptr, count: u64, world: ptr, out: &Boots.Kept) {
   let id = stack(65)
   Bytes.hex(id, world, 32)
   Bytes.fill(address(out), 0, size(Boots.Kept))
@@ -668,13 +678,10 @@ fn kept_checkpoints(record: ptr, count: u64, world: ptr, out: &Boots.Kept) -> bo
     while end < count and load(u8, record + end) != 10 bound 4096 { end = wrap(end + 1) }
     if wrap(end - at) > 75 and Bytes.equal(record + at, "checkpoint ", 11) and Bytes.equal(record + at + 11, id, 64) {
       let names = stack(96)
-      let good = Cas.checkpoint_line(record + at, wrap(end - at), names)
-      if good { Bytes.copy(address(out), names, size(Boots.Kept)) }
-      return good
+      if Cas.checkpoint_line(record + at, wrap(end - at), names) { Bytes.copy(address(out), names, size(Boots.Kept)) }
     }
     at = wrap(end + 1)
   }
-  return true
 }
 
 // Walks a recording's TickInputs (spec/input.md §2) from byte 50: 0 when every tick holds commands only, 1 when a tick
@@ -1200,7 +1207,8 @@ fn first_install(root: ptr, server: ptr, channel: ptr, own_text: ptr) -> u32 {
     // A repeated install may finish placing the same stub. Never reset the player's record to its initial state.
     let current = stack(65536)
     let count = Cas.read_install(root, current)
-    if count != 18446744073709551615 and count >= n and Bytes.equal(current, out, n) { return 0 }
+    if count == 18446744073709551615 { return Cas.refuse_install() }
+    if count >= n and Bytes.equal(current, out, n) { return 0 }
     say("refused: this store already has a different install\n")
     return 1
   }
@@ -1277,12 +1285,7 @@ fn launch_installed(root: ptr, server: ptr, trial: bool, recorded: bool, plays: 
   let record = stack(65536)
   var count = Cas.read_install(root, record)
   if count == 18446744073709551615 {
-    say(Cas.install_refusal(root))
-    return 1
-  }
-  if count < 15 or not Bytes.equal(record, "puck-install 1\n", 15) {
-    say("refused REL17: install record line 1 must be 'puck-install 1'\n")
-    return 1
+    return Cas.refuse_install()
   }
   let chosen = Cas.value(record, count, if trial then "trial " else "active ")
   if load(u8, selected) != 0 and (u64(chosen) == 0 or not Bytes.equal(chosen, selected, 64)) { return 2 }
@@ -1397,17 +1400,11 @@ fn launch_installed(root: ptr, server: ptr, trial: bool, recorded: bool, plays: 
   // Their checkpoints are read only now that the worlds are this process's: another copy that ran one until a moment ago has kept its own.
   count = Cas.read_install(root, record)
   if count == 18446744073709551615 {
-    say_store("refused: the install record cannot be read for the worlds' checkpoints")
-    return 1
+    return Cas.refuse_install()
   }
   for i in 0..n bound Release.worlds_most {
     let entry = row(worlds, i)
-    if not kept_checkpoints(record, count, address(Row(entry).entry.world), &Boots.Kept(address(Row(entry).kept))) {
-      say("refused REL17: the install record's checkpoint line of world ")
-      say_hex(address(Row(entry).entry.world), 4)
-      say(" must be 'checkpoint <WorldId> <hash> [<hash> [<hash>]]'; write the record as spec/release.md §4 shows\n")
-      return 1
-    }
+    kept_checkpoints(record, count, address(Row(entry).entry.world), &Boots.Kept(address(Row(entry).kept)))
   }
   for p in 0..played bound plays_most {
     Bytes.copy(row(worlds, min(n, Release.worlds_most - 1)), row(playing, p), size(Row))
