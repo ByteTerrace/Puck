@@ -554,16 +554,54 @@ public static unsafe class GpuLinuxLaws {
         }
     }
 
+    /// <summary>The variables that turn on Steam's implicit layers (each layer's enable_environment).</summary>
+    static readonly string[] SteamLayerSwitches = ["ENABLE_VK_LAYER_VALVE_steam_overlay_1", "ENABLE_VK_LAYER_VALVE_steam_fossilize_1", "ENABLE_LAYER_MESA_ANTI_LAG"];
+
+    /// <summary>
+    /// The laws named, run by this runner in a child process (so a crash fails the caller's law, not the runner), with only
+    /// the layers named in enable turned on, optionally under synchronization validation: its lines, its summary line and
+    /// its exit code.
+    /// </summary>
+    static (string[] Lines, string Summary, int Exit) Child(string[] enable, bool validate, params string[] laws) {
+        var start = new ProcessStartInfo("dotnet", [Path.Combine(AppContext.BaseDirectory, "Puck.Laws.dll"), .. laws]) {
+            RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false,
+        };
+        foreach (var name in SteamLayerSwitches.Append("MANGOHUD")) {
+            start.Environment.Remove(name);
+        }
+        foreach (var name in enable) {
+            start.Environment[name] = "1";
+        }
+        start.Environment["VK_LOADER_DEBUG"] = "layer";
+        Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "puck-fossilize"));
+        start.Environment["STEAM_FOSSILIZE_DUMP_PATH"] = Path.Combine(Path.GetTempPath(), "puck-fossilize", "dump");   // Steam's pipeline cache, not the working tree
+        if (validate) {
+            start.Environment["VK_INSTANCE_LAYERS"] = "VK_LAYER_KHRONOS_validation";
+            start.Environment["VK_KHRONOS_VALIDATION_VALIDATE_SYNC"] = "true";
+        }
+        using var p = Process.Start(start)!;
+        var output = p.StandardOutput.ReadToEndAsync();
+        var errors = p.StandardError.ReadToEndAsync();
+        if (!p.WaitForExit(240_000)) {
+            p.Kill(true);
+            throw new LawFailure("the child run did not end in 240 s");
+        }
+        var lines = (output.Result + "\n" + errors.Result).Split('\n');
+        return (lines, lines.LastOrDefault(l => l.Contains("laws hold", StringComparison.Ordinal)) ?? "(no summary)", p.ExitCode);
+    }
+
+    /// <summary>The instance layers the loader inserted, by its VK_LOADER_DEBUG=layer lines.</summary>
+    static List<string> Inserted(string[] lines) => lines.Select(l => System.Text.RegularExpressions.Regex.Match(l, "Insert instance layer \"([^\"]+)\"")).Where(m => m.Success).Select(m => m.Groups[1].Value).Distinct().ToList();
+
     /// <summary>
     /// The present and validated laws again with Steam's implicit Vulkan layers enabled per process, as Steam enables them
     /// for a game (its overlay and pipeline cache, Mesa's anti-lag), beside a run without them: every layer the loader
     /// inserted is named, present_id2, present_wait2, swapchain maintenance and present timing survive (the same
     /// features), and the laws hold, validation's included. MangoHud (Gaming Mode's performance overlay, on only when a
     /// player turns it on; Gaming Mode's own performance overlay is mangoapp, another process) runs apart, without
-    /// validation, and is reported, not failed. Here it stalls a resize's frames (41 to 43 ms), synchronization validation
-    /// reports only its own render passes (gpu records none), and it crashes the process inside libMangoHud in most runs
-    /// that replace a swapchain: it destroys per-swapchain state the frame thread's present still uses when gpu's worker
-    /// retires an old swapchain beside it, which Vulkan allows; with retirement held back, or with no resize, it never did.
+    /// validation, and is reported, not failed. Here it stalls a resize's frames (41 to 43 ms) and synchronization
+    /// validation reports only its own render passes (gpu records none); gpu-linux/mangohud-replace holds it to no crash
+    /// when swapchains are replaced.
     /// No Steam setting is changed.
     /// </summary>
     [Law("gpu-linux/steam-layers", Slow = true)]
@@ -575,42 +613,13 @@ public static unsafe class GpuLinuxLaws {
         if (!File.Exists(Path.Combine(home, ".local/share/vulkan/implicit_layer.d/steamoverlay_x86_64.json"))) {
             throw new LawFailure("not run: Steam's implicit layers are not installed for this user");
         }
-        string[] steamLayers = ["ENABLE_VK_LAYER_VALVE_steam_overlay_1", "ENABLE_VK_LAYER_VALVE_steam_fossilize_1", "ENABLE_LAYER_MESA_ANTI_LAG"];
-        (string[] Lines, string Summary, int Exit) Run(string[] enable, bool validate, params string[] laws) {
-            var start = new ProcessStartInfo("dotnet", [Path.Combine(AppContext.BaseDirectory, "Puck.Laws.dll"), .. laws]) {
-                RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false,
-            };
-            foreach (var name in steamLayers.Append("MANGOHUD")) {
-                start.Environment.Remove(name);
-            }
-            foreach (var name in enable) {
-                start.Environment[name] = "1";
-            }
-            start.Environment["VK_LOADER_DEBUG"] = "layer";
-            Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "puck-fossilize"));
-            start.Environment["STEAM_FOSSILIZE_DUMP_PATH"] = Path.Combine(Path.GetTempPath(), "puck-fossilize", "dump");   // Steam's pipeline cache, not the working tree
-            if (validate) {
-                start.Environment["VK_INSTANCE_LAYERS"] = "VK_LAYER_KHRONOS_validation";
-                start.Environment["VK_KHRONOS_VALIDATION_VALIDATE_SYNC"] = "true";
-            }
-            using var p = Process.Start(start)!;
-            var output = p.StandardOutput.ReadToEndAsync();
-            var errors = p.StandardError.ReadToEndAsync();
-            if (!p.WaitForExit(240_000)) {
-                p.Kill(true);
-                throw new LawFailure("the child run did not end in 240 s");
-            }
-            var lines = (output.Result + "\n" + errors.Result).Split('\n');
-            return (lines, lines.LastOrDefault(l => l.Contains("laws hold", StringComparison.Ordinal)) ?? "(no summary)", p.ExitCode);
-        }
-        static List<string> Inserted(string[] lines) => lines.Select(l => System.Text.RegularExpressions.Regex.Match(l, "Insert instance layer \"([^\"]+)\"")).Where(m => m.Success).Select(m => m.Groups[1].Value).Distinct().ToList();
         static string Of(string[] lines, string prefix) => lines.FirstOrDefault(l => l.StartsWith(prefix, StringComparison.Ordinal)) ?? "(none)";
         static string Features(string present) => System.Text.RegularExpressions.Regex.Match(present, "features (0x[0-9a-f]+)").Groups[1].Value;
         static string Short(string present) => System.Text.RegularExpressions.Regex.Match(present, "frame call-to-call median [^;]*; frames over one refresh by more than 1 ms: \\d+ \\[[^\\]]*\\], \\d+ of them missed vblanks").Value;
 
-        var plain = Run([], false, "gpu-linux/present");
-        var steam = Run(steamLayers, false, "gpu-linux/present", "gpu-linux/validated");
-        var mango = Run(["MANGOHUD"], false, "gpu-linux/present");
+        var plain = Child([], false, "gpu-linux/present");
+        var steam = Child(SteamLayerSwitches, false, "gpu-linux/present", "gpu-linux/validated");
+        var mango = Child(["MANGOHUD"], false, "gpu-linux/present");
         var (without, with, withMango) = (Inserted(plain.Lines), Inserted(steam.Lines), Inserted(mango.Lines));
         var (presentPlain, presentSteam, presentMango) = (Of(plain.Lines, "present (under"), Of(steam.Lines, "present (under"), Of(mango.Lines, "present (under"));
         Console.WriteLine($"steam-layers: none: layers {string.Join(", ", without)}; {Short(presentPlain)}; features {Features(presentPlain)}");
@@ -627,6 +636,36 @@ public static unsafe class GpuLinuxLaws {
         if (presentMango != "(none)") {
             Assert.Equal(Features(presentPlain), Features(presentMango), "and under MangoHud");
         }
+    }
+    /// <summary>
+    /// MangoHud (the Deck's performance overlay when a player turns it on) over gpu-linux/present, whose two resizes replace
+    /// the swapchain and retire the old ones, in eight child runs: none crashes (each reaches its summary and exits 0 or 1)
+    /// and each retires every swapchain it replaced. Its timing may fail: MangoHud's swapchain creation stalls a resize's
+    /// handover frame by 40 ms or more, which misses vblanks and is reported, not failed here. MangoHud's
+    /// layer frees a swapchain's state in vkDestroySwapchainKHR while its acquire and present hooks on another thread may
+    /// still use it, which Vulkan allows; gpu's worker destroys a retired swapchain only while the frame thread is between
+    /// presents (src/gpu/gpu.puck, the gate word).
+    /// </summary>
+    [Law("gpu-linux/mangohud-replace", Slow = true)]
+    public static void MangoHudReplace() {
+        if (!OperatingSystem.IsLinux() || string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY"))) {
+            throw new LawFailure("not run: the gpu module's Linux laws need an X server");
+        }
+        const int Runs = 8;
+        var runs = new List<(string[] Lines, string Summary, int Exit)>();
+        for (var i = 0; i < Runs; i++) {
+            runs.Add(Child(["MANGOHUD"], false, "gpu-linux/present"));
+            if (i == 0 && !Inserted(runs[0].Lines).Contains("VK_LAYER_MANGOHUD_overlay_x86_64")) {
+                throw new LawFailure("not run: MangoHud's layer is not installed");
+            }
+        }
+        static string Replaced(string[] lines) => lines.Select(l => System.Text.RegularExpressions.Regex.Match(l, "(\\d+) swapchains built, (\\d+) retired")).FirstOrDefault(m => m.Success)?.Value ?? "no report";
+        static bool Retired(string[] lines) => System.Text.RegularExpressions.Regex.Match(string.Join("\n", lines), "(\\d+) swapchains built, (\\d+) retired") is { Success: true } m && int.Parse(m.Groups[1].Value) - 1 == int.Parse(m.Groups[2].Value) && int.Parse(m.Groups[1].Value) > 1;
+        static string Failed(string[] lines) => System.Text.RegularExpressions.Regex.Replace(lines.FirstOrDefault(l => l.StartsWith("FAIL", StringComparison.Ordinal)) ?? "", " \\([0-9.]+ ms\\)", "");
+        var crashed = runs.Where(r => r.Summary == "(no summary)" || r.Exit is not (0 or 1)).ToList();
+        Console.WriteLine($"mangohud-replace: {Runs - crashed.Count} of {Runs} runs without a crash; exits {string.Join(" ", runs.Select(r => r.Exit))}; {string.Join("; ", runs.Select(r => Replaced(r.Lines)))}; present held in {runs.Count(r => r.Exit == 0)} ({string.Join(" | ", runs.Select(r => Failed(r.Lines)).Where(f => f != "").Distinct())})");
+        Assert.Equal(0, crashed.Count, $"runs under MangoHud that crashed (exits {string.Join(" ", crashed.Select(r => r.Exit))})");
+        Assert.True(runs.All(r => Retired(r.Lines)), "each run replaced swapchains and retired every one it replaced");
     }
     /// <summary>
     /// FRM02 (spec/frame.md §2): a pipeline whose driver reports a non-zero spill or scratch statistic is refused, the
