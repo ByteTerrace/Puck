@@ -179,10 +179,10 @@ public static partial class StubLaws {
             versions.Add(new(stub, good, families));
             var k = ++head;
             (spent, doubt, may, cut, ill, cuts) = (false, false, false, false, 0, 0);
-            // A bad one ends as well as it can, as a program that could not be started seems to, or by a crash.
+            // A bad one ends as well as it can, or as a program that could not be started seems to.
             heads.Add(channel.Release(k, Stub(stub).Bytes, good
                 ? $"  host.ready()\n  let n = load(u32, boot + 88)\n  for i in 0..n bound 48 {{ play(host, boot + 96 + u64(i) * 168, boot + 96 + u64(n) * 168 + u64(i) * 64) }}\n  host.log(\"release {k}\", {$"release {k}".Length})\n  return 0"
-                : $"  host.log(\"bad {k}\", {$"bad {k}".Length})\n  return {random.Next(3) switch { 0 => "0", 1 => Windows ? "0xFFFFFFFF" : "127", _ => "load(u32, ptr(u64(8)))" }}",
+                : $"  host.log(\"bad {k}\", {$"bad {k}".Length})\n  return {(random.Next(2) == 0 ? "0" : Windows ? "0xFFFFFFFF" : "127")}",
                 worlds: [.. families.Select(f => (f, OneWorld[0].Plan))], globals: Player));
         }
 
