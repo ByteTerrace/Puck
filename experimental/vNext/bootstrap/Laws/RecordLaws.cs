@@ -19,6 +19,21 @@ public static partial class StubLaws {
         var theirs = mine with { Newer = Named("the newer checkpoint"), Older = mine.Newer };
         await using (var channel = new TestChannel()) {
             var plan = WorldPlan(Encoding.ASCII.GetBytes("a"), Encoding.ASCII.GetBytes("b"));
+            channel.Release(1, a.Bytes, worlds: [("cave000", plan)]);
+            var store = StoreAt("copies-full", channel, a);
+            var full = Enumerable.Range(0, 120).Select(i => new InstallRecord.World(Cave($"cave{i:D3}", '1'))).ToArray();
+            (InstallRecord.Of(store) with { Worlds = full }).Write(store);
+            channel.Release(2, a.Bytes, worlds: [("slice", plan)]);
+            var tape = new Recording(mine.Of, new[] { TickInput.Empty(1) }).Encode();
+            var name = Digest.Of(tape).ToString();
+            File.WriteAllBytes(Path.Combine(Directory.CreateDirectory(Path.Combine(store, "saves")).FullName, name), tape);
+            var replay = Run("run", store, "--play", "slice", name);
+            var next = Select(store);
+            Assert.True(replay.Output.Contains("REL33", StringComparison.Ordinal) && next.Exit == 0 && InstallRecord.Of(store).Sequence == 1,
+                $"a replay cannot install a release with no room for its world: {replay.Output}next launch: {next.Output}");
+        }
+        await using (var channel = new TestChannel()) {
+            var plan = WorldPlan(Encoding.ASCII.GetBytes("a"), Encoding.ASCII.GetBytes("b"));
             channel.Release(1, a.Bytes, worlds: [("slice", plan)]);
             var store = StoreAt("copies-long", channel, a);
             var files = InstallRecord.Files(store);

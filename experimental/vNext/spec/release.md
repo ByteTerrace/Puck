@@ -152,7 +152,8 @@ file's own handle, opened with `FILE_FLAG_WRITE_THROUGH`, and flushes it (`FileR
 
 The stub draws a nonce for each new device family and records its identity before `run`. Its federation is the SHA-256 of the root key in the stub, and its maker is zero, since nobody has a key yet. A same-stub update writes
 new identities with the release so a full disk cannot separate them. No identity is evicted. At 120 worlds a new
-family blocks the update or, for an already installed release, the launch (`REL33`).
+family blocks the update or, for an already installed release, the launch (`REL33`). Updates count every family,
+including those replaced by recordings for this launch.
 
 Hold `worlds/<WorldId>` for the process lifetime. Allow 0.5 s total for all worlds, skip those held elsewhere and
 exit 3 if all are held. Other lock errors log a warning and the world runs. Retry a missing lock before each
