@@ -206,7 +206,12 @@ public sealed partial class Checker {
     }
 
     /// <summary>An expression's type, learned without reporting or recording anything.</summary>
-    Ty Probe(Syntax s) {
+    Ty Probe(Syntax s) => Quietly(s, null).Type;
+
+    /// <summary>Whether two bare whole numbers hold a negative one, so that they need a signed type (spec/lang.md §4).</summary>
+    bool EitherNegative(Syntax a, Syntax b) => new[] { a, b }.Any(s => Quietly(s, Ty.I128) is Literal { Range.High.Sign: < 0 });
+
+    Expr Quietly(Syntax s, Ty? want) {
         var quiet = new Checker(module.Syntax, new Diagnostics(), imports, module.Previous, null, broken) { where = where, flow = flow.Clone(), wrapping = wrapping, reachesOs = reachesOs };
         foreach (var (k, v) in declared) { quiet.declared[k] = v; }
         foreach (var (k, v) in records) { quiet.records[k] = v; }
@@ -218,7 +223,7 @@ public sealed partial class Checker {
         foreach (var (k, v) in locals) { quiet.locals[k] = v; }
         quiet.module.Fields.AddRange(module.Fields);
         quiet.module.Inputs.AddRange(module.Inputs);
-        return quiet.Bind(s, null).Type;
+        return quiet.Bind(s, want);
     }
 
     static Expr Vector(Ty.Plain type, List<Expr> parts) {

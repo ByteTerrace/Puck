@@ -30,17 +30,23 @@ public sealed class ChannelClient(string host, int port) : IAsyncDisposable {
 
     public async Task<Response> SendAsync(HttpMessage request, CancellationToken cancel = default) {
         var c = await Open(cancel);
+        // The answer may come while the body is going out. One that closes the connection wants no more of it: stop, and take
+        // the answer (RFC 9112 §9.5). A send that fails ends the read too, unless the answer came first.
+        var sending = c.WriteAsync(request, cancel);
         try {
-            await c.WriteAsync(request, cancel);
             var head = await c.ReadHeadAsync(cancel) ?? throw new IOException($"{Authority} closed the connection");
             var body = await c.ReadBodyAsync(BodyLength(request, head), cancel);
             if (string.Equals(head.Header("Connection"), "close", StringComparison.OrdinalIgnoreCase)) {
                 await Drop();
+            } else {
+                await sending;
             }
             return new Response(head, body);
         } catch {
             await Drop();
             throw;
+        } finally {
+            await sending.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         }
     }
 
