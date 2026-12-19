@@ -143,7 +143,7 @@ A report and a log line carry the code of the spec the bytes broke (`PLN`, `LAY`
 | `NOD08` | the plan's code has no tick or migrate where it says |
 | `NOD09` | the boot record asks for a takeover |
 | `NOD10` | the boot record has more worlds than the table |
-| `NOD11` | the stub gave no thread for the worker |
+| `NOD11` | the stub gave no thread: for the worker, and the node does not start; or for the window, its swapchain or its frame, and the node ticks without a window |
 | `NOD12` | the OS gave no pages for the plan's code |
 | `NOD13` | the world went dormant before the switch |
 | `NOD14` | the store refused the prepare acknowledgement |
