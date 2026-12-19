@@ -83,7 +83,7 @@ Release build, then exact selections on ebc8822b07 gave 112 passes, 12 failures 
 
 The reported wrong offset was already fixed by 671817cddd. WinLaws.cs:198 reads k_source at 116. Alone with `--law gpu-win/present --require gpu-win/`, present reported IMAGE_FIRST_PIXEL_OUT for 293 frames. Still, any nonempty VK_INSTANCE_LAYERS excuses pacing faults (180). A covered session can turn two bad sessions into “not run” (188). Check coverage separately from validation errors (334).
 
-Controls worked. gpu/completions-off-grid caught FC32 (50 µs error). Replay caught FC37 (zero mean) and FC01 (no shape at tick 60). The missing slot skips pushes at gpu.puck:2247 and suppresses drawing at 2345, while frames.puck:230–238 skips zero world times and 267–280 independently logs positions.
+The control runs distinguish these misses from holes across the suite. gpu/scanout-trust caught FC03 on present 1 (source 0, expected 1). gpu/completions-off-grid caught FC32 (50 µs error). Replay caught FC37 (zero mean) and FC01 (no shape at tick 60). The missing slot skips pushes at gpu.puck:2247 and suppresses drawing at 2345, while frames.puck:230–238 skips zero world times and 267–280 independently logs positions.
 
 On clean Windows, `--first-failure --law gpu-linux/shape --law runner/filter-any --require gpu-linux/` printed one failure, zero pass lines and “1 of 2 laws hold”. Runner.cs:155 breaks early and 242 subtracts failures from all selected laws. Count passes directly and report unreached laws. With just `--law gpu-linux/shape`, zero ran and exit was 0. Planting.cs:337–344 accepts that as no detection. Require evidence that the targeted law ran.
 
