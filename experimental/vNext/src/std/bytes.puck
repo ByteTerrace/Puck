@@ -1,4 +1,4 @@
-// Byte strings the stub builds and reads: copies, comparisons, lengths, hex and decimal. No OS.
+// Byte strings the stub and the node build and read: copies, comparisons, lengths, hex and decimal. No OS.
 module Bytes
 
 const digits: [u8; 16] = (48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 97, 98, 99, 100, 101, 102)
@@ -20,6 +20,24 @@ export fn equal(a: ptr, b: ptr, count: u64) -> bool {
     if load(u8, a + i) != load(u8, b + i) { return false }
   }
   return true
+}
+
+// Whether count bytes are all zero.
+export fn blank(from: ptr, count: u64) -> bool {
+  for i in 0..count bound 4294967295 {
+    if load(u8, from + i) != 0 { return false }
+  }
+  return true
+}
+
+// Bytewise order: -1, 0 or 1 as a comes before b, is b, or comes after it. A prefix comes first.
+export fn order(a: ptr, a_count: u64, b: ptr, b_count: u64) -> i32 {
+  for i in 0..min(a_count, b_count) bound 4294967295 {
+    let x = load(u8, a + i)
+    let y = load(u8, b + i)
+    if x != y { return if x < y then -1 else 1 }
+  }
+  return if a_count == b_count then 0 else if a_count < b_count then -1 else 1
 }
 
 // The length of a zero-terminated string, at most limit.

@@ -45,7 +45,7 @@ public sealed class Session {
         stages ??= new Stages();
         var errors = new Diagnostics();
         var modules = new Dictionary<string, Syntax>(StringComparer.Ordinal);
-        var worlds = new Dictionary<string, Syntax>(StringComparer.Ordinal);
+        var worlds = new Dictionary<string, Syntax>(StringComparer.Ordinal);  // and nodes: each has a plan and a head by its name
         var interfaces = new Dictionary<string, Syntax>(StringComparer.Ordinal);
         var live = sources.Select(s => (s.Path, s.Text)).ToHashSet();
         foreach (var stale in parsed.Keys.Where(k => !live.Contains(k)).ToList()) {
@@ -57,7 +57,7 @@ public sealed class Session {
             }
             var (tree, found) = stages.Run("parse", () => Parse(s));
             errors.AddRange(found);
-            foreach (var n in tree.Root.Nodes.Where(n => n.Kind is SyntaxKind.Module or SyntaxKind.World or SyntaxKind.Interface)) {
+            foreach (var n in tree.Root.Nodes.Where(n => n.Kind is SyntaxKind.Module or SyntaxKind.World or SyntaxKind.Node or SyntaxKind.Interface)) {
                 // Missing names already have S001 and an insertion. They declare no symbol until repaired.
                 if (n.Token(TokenKind.Name, 1) is not { } token) {
                     continue;
@@ -70,7 +70,7 @@ public sealed class Session {
                     continue;
                 }
                 if ((n.Kind == SyntaxKind.Module && interfaces.ContainsKey(name)) || !(n.Kind == SyntaxKind.Module ? modules : worlds).TryAdd(name, n)) {
-                    errors.Add("N002", tree.Source, token.Span, $"another {(n.Kind == SyntaxKind.Module ? "module" : "world")} is named '{name}'; names are distinct", new Edit(token.Span, name + "2"));
+                    errors.Add("N002", tree.Source, token.Span, $"another {(n.Kind == SyntaxKind.Module ? "module" : worlds[name].Kind == SyntaxKind.Node ? "node" : "world")} is named '{name}'; names are distinct", new Edit(token.Span, name + "2"));
                 }
             }
         }
@@ -90,7 +90,7 @@ public sealed class Session {
                 break;
             }
             var d = new Diagnostics();
-            if (Module(modules[name], name, worlds, products, declared, d, stages, broken, rebuilt) is { } p) {
+            if (Module(modules[name], name, worlds, products, declared, d, stages, broken, rebuilt, [.. modules.Keys.Where(m => !products.ContainsKey(m))]) is { } p) {
                 products.Add(name, p);
                 faces[name] = p.Interface;
             } else if (!checking && !broken && !d.Any && modules[name].Child(SyntaxKind.Migrate) is { } migrate) {
@@ -153,7 +153,7 @@ public sealed class Session {
         return order;
     }
 
-    ModuleProduct? Module(Syntax syntax, string name, Dictionary<string, Syntax> worlds, Dictionary<string, ModuleProduct> products, Dictionary<string, DeclaredInterface> declared, Diagnostics d, Stages stages, bool broken, List<string> rebuilt) {
+    ModuleProduct? Module(Syntax syntax, string name, Dictionary<string, Syntax> worlds, Dictionary<string, ModuleProduct> products, Dictionary<string, DeclaredInterface> declared, Diagnostics d, Stages stages, bool broken, List<string> rebuilt, IReadOnlyCollection<string> failed) {
         var source = syntax.Tree.Source;
         // An import names a module, or a declared interface, whose hash any implementation shares.
         var imports = Checker.ImportsOf(syntax).Where(i => products.ContainsKey(i.Name) || declared.ContainsKey(i.Name)).Select(i => i.Name).Distinct()
@@ -181,7 +181,7 @@ public sealed class Session {
         if (built.TryGetValue(full, out var known)) {
             return Placed(known);
         }
-        var symbol = stages.Run("check", () => Checker.Check(syntax, d, imports, previous, platforms));
+        var symbol = stages.Run("check", () => Checker.Check(syntax, d, imports, previous, platforms, failed));
         if (d.Any || broken) {
             return null;
         }
@@ -224,7 +224,7 @@ public sealed class Session {
             if (!running.TryGetValue(name, out var old)) {
                 continue;
             }
-            foreach (var i in world.All(SyntaxKind.Instance)) {
+            foreach (var i in WorldSymbol.Placed(world)) {
                 var aliased = i.Token(TokenKind.Colon) is not null;
                 if (Checker.NameOf(i, aliased ? 1 : 0) != module) {
                     continue;

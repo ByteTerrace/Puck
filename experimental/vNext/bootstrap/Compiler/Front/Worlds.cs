@@ -9,7 +9,7 @@ public sealed record ExportSymbol(string Name, Ty Type, string Seat, Span Span);
 /// <summary>An instance: its key, its module, its earlier keys, and what each of the module's inputs is bound to, in input order.</summary>
 public sealed record InstanceSymbol(string Key, string Module, Seq<string> Was, Seq<string> Inputs, Span Span);
 
-/// <summary>A checked world: what the composer turns into a plan.</summary>
+/// <summary>A checked world or node: what the composer turns into a plan.</summary>
 public sealed class WorldSymbol(string name, Syntax syntax) {
     public string Name { get; } = name;
     public Syntax Syntax { get; } = syntax;
@@ -24,10 +24,14 @@ public sealed class WorldSymbol(string name, Syntax syntax) {
     public ulong Bake { get; set; }
     public List<TimeTarget> Targets { get; } = [];
     public Span BudgetSpan { get; set; }
+    /// <summary>What makes it a node and not a world, when it is one.</summary>
+    public NodeSymbol? Node { get; set; }
+    /// <summary>A world's or a node's instances as written, a node's entry among them.</summary>
+    public static IEnumerable<Syntax> Placed(Syntax s) => s.All(SyntaxKind.NodeEntry).SelectMany(e => e.All(SyntaxKind.Instance)).Concat(s.All(SyntaxKind.Instance));
 }
 
 /// <summary>Checks a world against the modules it instances and the worlds its ports listen to (spec/lang.md, spec/plan.md §7).</summary>
-public sealed class WorldChecker {
+public sealed partial class WorldChecker {
     readonly Diagnostics diagnostics;
     readonly Syntax syntax;
     readonly WorldSymbol world;
@@ -43,7 +47,11 @@ public sealed class WorldChecker {
     /// <summary>A module whose interface is null failed its own check; what rests on it is left unsaid.</summary>
     public static WorldSymbol Check(Syntax syntax, Diagnostics diagnostics, IReadOnlyDictionary<string, ModuleInterface?> modules, IReadOnlyDictionary<string, Syntax> worlds) {
         var c = new WorldChecker(syntax, diagnostics, modules, worlds);
-        c.World();
+        if (syntax.Kind == SyntaxKind.Node) {
+            c.Node();
+        } else {
+            c.World();
+        }
         return c.world;
     }
 
@@ -51,11 +59,13 @@ public sealed class WorldChecker {
     static Edit Replace(Span span, string text) => new(span, text);
     static Edit Stand(Span span, string text) => new(span, text, true);
     static Edit Insert(int at, string text) => new(Span.At(at), text);
+    /// <summary>What a diagnostic calls the thing it checks.</summary>
+    string What => syntax.Kind == SyntaxKind.Node ? "node" : "world";
     int End => syntax.Span.End - (syntax.Text.EndsWith('}') ? 1 : 0);
 
     bool Declare(string name, string what, Span span) {
         if (declared.TryGetValue(name, out var other)) {
-            Error("N002", span, $"'{name}' already names {other} in this world; names are distinct", Replace(span, Enumerable.Range(2, 1000).Select(n => name + n).First(n => !declared.ContainsKey(n))));
+            Error("N002", span, $"'{name}' already names {other} in this {What}; names are distinct", Replace(span, Enumerable.Range(2, 1000).Select(n => name + n).First(n => !declared.ContainsKey(n))));
             return false;
         }
         declared.Add(name, what);
@@ -84,11 +94,11 @@ public sealed class WorldChecker {
     void Rate() {
         var rates = syntax.All(SyntaxKind.Rate).ToList();
         if (rates.Count == 0) {
-            Error("W001", syntax.Token(TokenKind.Name, 1)?.Span ?? syntax.Span, "a world states its ticks per second", Insert(syntax.Token(TokenKind.OpenBrace)?.End ?? End, " rate 60"));
+            Error("W001", syntax.Token(TokenKind.Name, 1)?.Span ?? syntax.Span, $"a {What} states its ticks per second", Insert(syntax.Token(TokenKind.OpenBrace)?.End ?? End, " rate 60"));
             return;
         }
         foreach (var extra in rates.Skip(1)) {
-            Error("N003", extra.Span, "a world has one rate, and this one already has it", Stand(extra.Span, ""));
+            Error("N003", extra.Span, $"a {What} has one rate, and this one already has it", Stand(extra.Span, ""));
         }
         if (rates[0].Token(TokenKind.Number) is not { } n) {
             return;

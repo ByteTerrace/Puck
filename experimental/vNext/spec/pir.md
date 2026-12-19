@@ -160,7 +160,8 @@ order (Intel SDM vol. 3 §9.2; Sewell et al., *x86-TSO*, CACM 2010): loads stay 
 store is seen before an earlier load. So a `store` releases and a `load` acquires. Only a load may be seen before an
 earlier store to another place, and never across an atomic. The front end and back end keep the order of the source,
 and drop a load only when nothing uses it. An image for ISA 2 gives node code the same with `ldar` and `stlr`, or
-their RCpc forms.
+their RCpc forms. Simulation code never pays for that: one thread runs a world's tick, so its loads and stores have no
+order to keep for another, and stay plain on every ISA.
 
 ISA 1 emits `xchg`, `lock xadd` and `lock cmpxchg`, each a full barrier, and a plain `mov` for the rest, which is the
 published mapping of these orders to x86. The laws `atomic/` run each against C#'s `Interlocked`, under contention,

@@ -19,9 +19,15 @@ public static class Budgets {
         return size;
     }
 
+    /// <summary>What a running world has beside its arena and slots: its TickEnvs and its retained inputs.</summary>
+    public static ulong Running(Plan p, Func<Digest, LayoutDescriptor> layouts) => Envs(p) + (p.Rate * MaxTickInput(p, layouts));
+
     public static ulong CpuNeed(Plan next, IEnumerable<Plan> predecessors, Func<Digest, LayoutDescriptor> layouts) {
-        var old = predecessors.Select(a => (ulong)a.ArenaSize + Slots(a)).DefaultIfEmpty(0UL).Max();
-        return old + next.ArenaSize + Slots(next) + Envs(next) + next.Rate * MaxTickInput(next, layouts);
+        var running = Running(next, layouts);
+        // Until the switch the old plan ticks, so what it runs with stands too, less what the next one then takes over.
+        ulong Beside(Plan a) => Running(a, layouts) is var r && r < running ? r : r - running;
+        var old = predecessors.Select(a => a.ArenaSize + Slots(a) + Beside(a)).DefaultIfEmpty(0UL).Max();
+        return old + next.ArenaSize + Slots(next) + running;
     }
 
     /// <summary>The composer's refusal when the need exceeds the declaration (BUD01).</summary>
@@ -30,7 +36,7 @@ public static class Budgets {
         var need = CpuNeed(next, preds, layouts);
         if (need > next.Budget.CpuDeclared) {
             var terms = new (string Name, ulong Bytes)[] {
-                ("the arena", next.ArenaSize), ("the predecessor's arena and slots", need - (next.ArenaSize + Slots(next) + Envs(next) + next.Rate * MaxTickInput(next, layouts))),
+                ("the arena", next.ArenaSize), ("the predecessor", need - (next.ArenaSize + Slots(next) + Envs(next) + next.Rate * MaxTickInput(next, layouts))),
                 ("retained inputs", next.Rate * MaxTickInput(next, layouts)), ("present slots", Slots(next)),
             }.OrderByDescending(t => t.Bytes).Take(2);
             throw new Refusal("BUD01", $"world '{world}' needs {need} of cpu but declares {next.Budget.CpuDeclared}: {string.Join(", ", terms.Select(t => $"{t.Name} {t.Bytes}"))}; lower a capacity or raise 'budget cpu'");

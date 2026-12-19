@@ -133,7 +133,7 @@ tick {
   `difference` and `borrow`. Nothing is lost, so nothing is proved. `u64(p >> 64)` and `wrap(u64(p))` are a `u128`'s two words, and
   cost nothing to take.
 - A comment runs from `//` to the end of the line. A `(` or `[` on a new line begins a new value.
-- A field removed from state leaves its name behind: `retired total`. State holds no arrays, pools, handles or streams yet.
+- A field removed from state leaves its name behind: `retired total`. State holds no pools, handles or streams yet, and a tick's no arrays (§6).
 
 No type is wider than 128 bits. A longer number is words in memory, and each word's sum hands the next its carry:
 
@@ -259,12 +259,72 @@ entry(args: ptr) -> u32 {
 }
 ```
 
-### 6 · Worlds
+### 6 · What node code keeps
+
+Node code keeps its state in its own `state` block, so the composer knows its layout and migrates it as it does a
+world's (`layout.md` §7). It reaches it in place, through a reference.
+
+```puck
+module Desk
+struct Seat { name: [u8; 16] taken: u32 }
+state {
+  rounds: u32 = 0
+  seats: [Seat; 4] = 0
+}
+fn take(seat: &Seat, name: ptr) {
+  for i in 0..16 { seat.name[i] = load(u8, name + i) }
+  seat.taken = 1
+}
+export fn run(host: Host, desk: &State, boot: ptr) -> u32 {
+  for i in 0..4 {
+    if desk.seats[i].taken == 0 {
+      take(&desk.seats[i], boot + 24)
+      break
+    }
+  }
+  desk.rounds = wrap(desk.rounds + 1)
+  host.log(address(desk.seats[0].name), size(Seat))
+  return Seat(boot + 24).taken
+}
+```
+
+- **Arrays** `[T; N]` stand in state and in structs, of numbers, structs or arrays. One is reached by element, with an index proved inside
+  it, and is never a value: a struct that holds one is not passed, kept or assigned whole. Its default is `0`, every byte zero.
+  A module with a tick, migrate or pass holds none yet.
+- **References:** a parameter `w: &World` names a struct in memory; `&State` is this module's own state. `w.count` reads
+  that memory each time, and `w.count = 1` writes it. `&desk.seats[i]` passes one on. Only a parameter holds a reference. An export's
+  reference is a `ptr` to its callers, and a reference or the `Host` passes where a `ptr` is needed.
+- `Seat(p)` is the struct at the address `p`, to read, assign or refer to with `&`. Its members may then be `ptr`s too.
+- `address(w.name)` is where a member lies, and `size(Seat)` the bytes of a type or of a place, by `layout.md` §2.
+
+### 7 · Nodes
+
+```puck
+module Idle
+export fn run(host: Host, arena: ptr, boot: ptr) -> u32 { return 0 }
+
+node Windows {
+  os windows
+  rate 60
+  worlds 4
+  retiring 2
+  entry Idle()
+  budget { code 16 MiB, gpu 256 MiB, scratch 4 MiB, staging 32 MiB, worlds 64 MiB }
+}
+```
+
+A `node` is composed to a node plan (`plan.md` §2), which the stub maps and runs. `os` is `windows` or `linux`. `entry` is the
+instance whose module exports `run(host: Host, arena: ptr, boot: ptr) -> u32` (`abi.md` §1); the second parameter may be `&State`. Other instances follow as
+in a world, without inputs, ticks or passes. `worlds` is the most worlds it runs, and where the entry's state has an array
+`worlds`, its length. `retiring` is the most plans it retires at once. The budget is the node's pools, which it reserves
+whole at start (`budget.md` §5): these five, and any others it names. Nodes and worlds share one set of names.
+
+### 8 · Worlds
 
 Two instances of a module have their own names, `left: Lift(lever = pad)`, and a renamed one keeps its state by
 `Elevator(lever = pad) from Lift`. A budget may also state `tick 20 us @ deck`, `frame 1 ms @ deck` and `bake 0` (`budget.md` §1).
 
-### 7 · Interfaces
+### 9 · Interfaces
 
 An interface is a set of functions declared on its own; modules implement it, and an importer binds to the interface,
 so one importer's image works with every implementation (`plan.md` §1). The services of an OS are a `platform`
@@ -311,16 +371,17 @@ For example, `sat(round(old.pos))` rounds a fixed vector to whole numbers and sa
 | `L001` `L002` `L003` | a character outside the language; a number with a suffix; an unclosed string |
 | `S001` `S002` `S003` `S004` | a missing token; a stray one; a word of the language as a name; no item or world begins here |
 | `S005` `S006` `S007` `S008` `S009` | a `while` without `bound`; nesting past 200; `&&` for `and`; chained comparisons; a file past 1,048,576 characters, which is refused whole and has no fix |
-| `N001` `N002` `N003` `N004` | an unknown name, with the nearest; a name used twice; a second tick, state, pass or stage; an unknown module |
+| `N001` `N002` `N003` `N004` | an unknown name, with the nearest; a name used twice, or a function named `tick` or `migrate` as those blocks are; a second tick, state, pass or stage; an unknown module |
 | `N005` `N006` `N007` `N008` | an unknown convention, stage output or input; a constant defined by itself; `old` outside a migrate; a name of the wrong kind |
 | `N009` `N010` `N011` `N012` `N013` | state or an input out of reach; an unknown member; an assignment to what keeps its value; a pass without a part; imports in a circle |
 | `N014` `N015` | an implementation missing, adding or reordering an interface's functions; `implements` naming no interface |
 | `T001` `T002` `T003` `T004` | one type where another is needed; a number outside its type; a fraction in a whole type; a vector of the wrong length |
 | `T005` `T006` `T007` `T008` | `fixed32` and `fixed` mixed; an operator on the wrong kind; values that do not compare; an address in state |
-| `T009` `T010` `T011` `T012` | an input that is no device record; an empty struct; a table used whole; a type no foreign call takes |
+| `T009` `T010` `T011` `T012` | an input that is no device record; an empty struct; a table or array used whole; a type no foreign call takes |
 | `T013` `T014` `T015` `T016` | a vector of non-numbers; a type not in the language yet; a constant of the wrong kind; a table of the wrong length |
 | `T017` `T018` `T019` `T020` | a type no export passes; the wrong number of arguments; a conversion that changes nothing; an index on no table |
 | `T021` `T022` `T023` `T024` `T025` | a struct's members; a value nothing takes, or a call that gives none; a push block over 128 bytes; an atomic on no `u32` or `u64`; an implementation's signature that differs from its interface's |
+| `T026` | a reference, `&` or `size` where no struct in memory is named |
 | `E001` `E002` `E003` `E004` | a float in simulation; node code in simulation; a type or call no shader has; recursion |
 | `E005` `E006` `E007` `E008` | live state in a pass; `corner` outside a vertex; a push member that is computed; a `c` function entered by foreign code |
 | `E009` `E010` | a fixed convention or `host.sym` outside a program or os module; an effect wider than the interface allows |
@@ -330,4 +391,5 @@ For example, `sat(round(old.pos))` rounds a fixed vector to whole numbers and sa
 | `A005` `A006` `A007` `A008` `A009` | `break` outside a loop; code never reached; a path that gives no result; a value without type or start; an interface without its cost bounds |
 | `F001` `F002` `F003` `F004` `F005` | a name given to two fields; a retired name used; a name over 64 characters; a migrate that never runs; one migrate for two old layouts |
 | `W001` `W002` `W003` `W004` | a world without a rate; a rate that does not divide 50400; no such seat or port; no such input |
-| `W005` `W006` `W007` `W008` | an input bound to nothing; a budget missing; a budget that cannot be read; a world's module that imports from the OS |
+| `W005` `W006` `W007` `W008` | an input bound to nothing; a budget missing; a budget that cannot be read; a world's or node's module that imports from the OS |
+| `W009` `W010` `W011` | a node without its platform; a node's entry or instance that is none; a node's limit missing, out of range or unlike its table |

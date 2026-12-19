@@ -364,7 +364,10 @@ public sealed class Lowering {
                     break;
                 case MemoryWrite w: {
                     var (at, offset) = Address(w.At);
-                    Add(new Pir.Store(One(w.Value), at, offset));
+                    var values = Eval(w.Value);
+                    for (var i = 0; i < values.Length; i++) {
+                        Add(new Pir.Store(values[i], at, offset + OffsetIn(w.Type, i)));
+                    }
                     break;
                 }
             }
@@ -570,8 +573,10 @@ public sealed class Lowering {
                 }
                 case MemoryRead m: {
                     var (at, offset) = Address(m.At);
-                    return [Emit(v => new Load(v, at, offset), "t", m.Type.Pir!)];
+                    return [.. m.Type.Leaves.Select((t, i) => Emit(v => new Load(v, at, offset + OffsetIn(m.Type, i)), "t", t))];
                 }
+                case Retyped r:
+                    return Eval(r.A);
                 case AtomicUpdate x: {
                     var at = One(x.At);
                     var expected = x.Expected is { } e2 ? One(e2) : null;
@@ -580,11 +585,11 @@ public sealed class Lowering {
                 }
                 case Advance a: {
                     var from = One(a.From);
-                    if (a.By is Literal n && n.Range.Low >= 0 && n.Range.Low <= int.MaxValue) {
-                        return [Emit(v => new Offset(v, from, (int)n.Range.Low), "p", PType.Ptr)];
+                    if (a.By is Literal n && n.Range.Low >= 0 && n.Range.Low * a.Stride <= int.MaxValue) {
+                        return n.Range.Low == 0 ? [from] : [Emit(v => new Offset(v, from, (int)(n.Range.Low * a.Stride)), "p", PType.Ptr)];
                     }
                     var by = One(a.By);
-                    return [Emit(v => new Indexed(v, from, by, 1), "p", PType.Ptr)];
+                    return [Emit(v => new Indexed(v, from, by, a.Stride), "p", PType.Ptr)];
                 }
                 case WideProduct p: {
                     var (a, b) = (One(p.A), One(p.B));
@@ -619,7 +624,7 @@ public sealed class Lowering {
 
         /// <summary>An address as a base and the constant bytes past it, which a load or a store takes with it.</summary>
         (Value Base, int Offset) Address(Expr at) =>
-            at is Advance { By: Literal n } a && n.Range.Low >= 0 && n.Range.Low <= int.MaxValue ? (One(a.From), (int)n.Range.Low) : (One(at), 0);
+            at is Advance { By: Literal n } a && n.Range.Low >= 0 && n.Range.Low * a.Stride <= int.MaxValue / 2 ? (One(a.From), (int)(n.Range.Low * a.Stride)) : (One(at), 0);
 
         /// <summary>The value with what the checker proved of it; only where it says something, unless it must.</summary>
         Value Proved(Value v, Expr e, bool always) {
@@ -630,6 +635,8 @@ public sealed class Lowering {
         }
 
         static ulong Bits(float f) => (uint)BitConverter.SingleToInt32Bits(f);
+        /// <summary>Where the n-th scalar or vector of a type lies in memory (spec/layout.md §2).</summary>
+        static int OffsetIn(Ty type, int leaf) => leaf == 0 ? 0 : ModuleSymbol.LeafOffset(type.InMemory(), leaf, LayoutRule.State, out _);
         Value Lane(Value v, int lane) => Emit(x => new Extract(x, v, lane), "t", v.Type.Element);
 
         Value[] Chosen(Value condition, Ty type, Func<Value[]> a, Func<Value[]> b) {

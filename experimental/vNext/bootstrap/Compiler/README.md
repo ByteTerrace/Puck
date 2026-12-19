@@ -24,7 +24,7 @@ Each rebuild logs the stages and elapsed milliseconds from the write.
 | Stage | Where | Method |
 |---|---|---|
 | lex, parse | `Front/Lexer.cs`, `Parser.cs`, `Syntax.cs` | hand-written; precedence climbing; recovery by one token in or out, then to the next item; a lossless tree in flat arrays |
-| check | `Front/Checker*.cs`, `Types.cs`, `Worlds.cs` | one walk for names, types, effects, ranges (Moore's intervals, narrowed by conditions and loops) and definite assignment; fixes are edits |
+| check | `Front/Checker*.cs`, `Types.cs`, `Worlds.cs`, `Nodes.cs` | one walk for names, types, effects, ranges (Moore's intervals, narrowed by conditions and loops) and definite assignment; fixes are edits |
 | lower | `Lower/Lowering.cs` | structured SSA made directly (Braun et al.); an early exit is a flag, since PIR has none; unused values removed |
 | x86-64 | `X64/` | selection to operations on virtual registers; linear scan (Poletto and Sarkar) over dataflow liveness; a typed encoder with branch relaxation (Szymanski); thunks and frames from the ABI's one table; a 128-bit integer is two registers (`Wide.cs`), and its division a routine (`Routines.cs`) |
 | SPIR-V | `../SpirV` | P2's, one module per stage |
@@ -44,11 +44,13 @@ current module count if larger). The managed heap stops at 512 MiB.
 
 ## Laws
 
-`front/` (the language, one planted error per diagnostic, its fix applied until the program checks, damaged files, proofs put to
-the interpreter), `pir/slice-lowers-to-shape`, `x86/` (the arithmetic vectors, random operands and random programs against the
-reference evaluator and interpreter, every call watched for a lost register, buffers of every size to 256 bytes, 128-bit integers against .NET's, a four-word product against the instructions one would write by hand, calls, thunks, probes, walks, the golden trace from mapped images), `atomic/` (the operations
+`front/` (the language, one planted error per diagnostic, its fix applied until the program checks, damaged files, references
+and arrays at their descriptor's offsets, proofs put to the interpreter), `pir/slice-lowers-to-shape`, `x86/` (the arithmetic
+vectors, random operands and random programs against the reference evaluator and interpreter, every call watched for a lost
+register, buffers of every size to 256 bytes, 128-bit integers against .NET's, a four-word product against the instructions one
+would write by hand, calls, thunks, probes, walks, the golden trace from mapped images), `atomic/` (the operations
 against `Interlocked`, under contention, and the store-buffer litmus), `products/` (the
-plan vectors with the model's hashes and counts, migrations, imports, programs), `serve/`, `measure/`.
+plan vectors with the model's hashes and counts, world and node, migrations, imports, programs), `serve/`, `measure/`.
 
 `products/plan-*` first checks the compiler's derived tick operations, frame operations and stack bytes
 (23, 12, 32 for the slice, constant and colour edits, 28, 12, 48 with spin). It then compares every byte
