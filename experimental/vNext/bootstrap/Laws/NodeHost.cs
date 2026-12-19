@@ -221,6 +221,16 @@ public sealed unsafe class MappedModules : IDisposable {
     /// <summary>The node (src/node with src/std) and the slice (worlds/slice), compiled once.</summary>
     public static Lazy<Compiled> Node { get; } = new(() => new Session().Compile(Sources("src/node", "src/std", "src/os", "src/gpu"), true));
 
+    /// <summary>The installed node with the same scheduler and a platform that never opens a display.</summary>
+    public static Lazy<(Compiled Node, WorldProduct Product)> Headless { get; } = new(() => {
+        var node = new Session().Compile([.. Sources("src/node", "src/std", "src/os", "src/gpu").Select(s => s.Path != "src/node/scheduler.puck" ? s
+            : new Source(s.Path, s.Text.Replace("\n  Win()\n", "\n  Headless()\n", StringComparison.Ordinal).Replace("\n  Linux()\n", "\n  Headless()\n", StringComparison.Ordinal)))], true);
+        Assert.True(node.Succeeded, $"the node composes without a display:\n{string.Join("\n", node.Diagnostics)}");
+        var product = node.Worlds.Single(w => w.World == (OperatingSystem.IsWindows() ? "Windows" : "Linux"));
+        Assert.True(product.Plan.Code.Any(c => c.Image == node.Modules["Headless"].Image), "its plan has the headless platform");
+        return (node, product);
+    });
+
     /// <summary>Every source under directories of vNext, named from its root.</summary>
     public static Source[] Sources(params string[] directories) =>
         [.. Files.Find(directories.Select(d => Path.Combine(Paths.Root, d))).Select(f => Files.Read(Paths.Root, f))];
@@ -253,6 +263,7 @@ public sealed unsafe class NodeHost : IDisposable {
     readonly ulong mapping;
     readonly Plan plan;
     readonly LayoutDescriptor layout;
+    readonly ConcurrentDictionary<string, (nint At, LType Type)> places = new(StringComparer.Ordinal);
     readonly List<Thread> threads = [];
 
     /// <summary>The node's log, in order.</summary>
@@ -343,7 +354,10 @@ public sealed unsafe class NodeHost : IDisposable {
     public nint Block => arena + (nint)plan.Blocks[(int)plan.EntryBlock].Offset;
 
     /// <summary>Where a place in the node's state lies: <c>worlds[0]/chain</c>.</summary>
-    public (nint At, LType Type) Place(string path) {
+    public (nint At, LType Type) Place(string path) => places.GetOrAdd(path, static (p, host) => host.Locate(p), this);
+
+    // This host's block and descriptor are fixed. Keep the location and read the live bytes on every tick.
+    (nint At, LType Type) Locate(string path) {
         var at = Block;
         LType t = layout.Root;
         foreach (var part in path.Split('/', '[').Select(p => p.TrimEnd(']'))) {

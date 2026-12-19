@@ -128,8 +128,14 @@ public sealed class Diagnostics {
 
 /// <summary>"Did you mean" by edit distance, two letters swapped counting as one slip (Damerau 1964).</summary>
 public static class Nearest {
-    public static string? To(string name, IEnumerable<string> candidates) =>
-        candidates.Select(c => (Name: c, Distance: Distance(name, c)))
+    /// <summary>What other languages, and this one once, call what has one name here. No slip of a letter leads from one to the other.</summary>
+    static readonly Dictionary<string, string> Habits = new(StringComparer.Ordinal) {
+        ["int"] = "i32", ["uint"] = "u32", ["byte"] = "u8", ["float"] = "fixed64", ["fixed"] = "fixed64", ["f32"] = "float32", ["wide"] = "fixed64", ["narrow"] = "fixed32",
+        ["vec2"] = "fixed64x2", ["vec3"] = "fixed64x3", ["vec4"] = "fixed64x4", ["f32x2"] = "float32x2", ["f32x3"] = "float32x3", ["f32x4"] = "float32x4",
+    };
+
+    public static string? To(string name, IEnumerable<string> candidates) => Habits.TryGetValue(name, out var ours) && candidates.Contains(ours) ? ours
+        : candidates.Select(c => (Name: c, Distance: Distance(name, c)))
             .Where(c => c.Distance <= Math.Max(1, Math.Max(name.Length, c.Name.Length) / 3))
             .OrderBy(c => c.Distance).ThenBy(c => c.Name, StringComparer.Ordinal).Select(c => c.Name).FirstOrDefault();
 

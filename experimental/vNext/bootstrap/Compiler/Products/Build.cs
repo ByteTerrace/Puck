@@ -155,8 +155,8 @@ public static class Builder {
                 case Shown s: {
                     var t = s.Place.Root.Type.Leaves.ElementAt(s.Place.Leaf);
                     var lanes = s.Place.Lane >= 0 ? 1 : t.Lanes;
-                    var size = t.Kind == Kind.Fixed ? 8 : 4;
-                    Join(new PushPart(to, (uint)lanes, null, t.Kind switch { Kind.Fixed => PushSource.PresentFixed, Kind.Fixed32 => PushSource.PresentFixed32, _ => PushSource.PresentRaw },
+                    var size = t.Kind == Kind.Fixed64 ? 8 : 4;
+                    Join(new PushPart(to, (uint)lanes, null, t.Kind switch { Kind.Fixed64 => PushSource.PresentFixed, Kind.Fixed32 => PushSource.PresentFixed32, _ => PushSource.PresentRaw },
                         s.Place.Root.Index, ModuleSymbol.OffsetOf(symbol.State!, s.Place.Root.Index, s.Place.Leaf, s.Place.Lane >= 0 ? s.Place.Lane : -1), size));
                     break;
                 }

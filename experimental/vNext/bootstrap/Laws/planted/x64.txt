@@ -10,7 +10,7 @@ bug: xmm0 is given out beside a SHA round
 in: bootstrap/Compiler/X64/Allocator.cs
 - Enumerable.Range(1, FloatRegisters - 1)
 + Enumerable.Range(0, FloatRegisters)
-laws: x86/ std/sha
+laws: x86/ std/sha256-paths std/sha384 std/sha256-bench std/sha384-bench
 
 bug: a register is used again one step early
 in: bootstrap/Compiler/X64/Allocator.cs
@@ -180,8 +180,8 @@ laws: x86/
 
 bug: a fixed becomes a float of the other sign's scale
 in: bootstrap/Compiler/X64/Emitter.cs
-- Kind.Fixed or Kind.Fixed32 => 1f / 65536
-+ Kind.Fixed => 1f / 65536, Kind.Fixed32 => 1f / 65535
+- Kind.Fixed64 or Kind.Fixed32 => 1f / 65536
++ Kind.Fixed64 => 1f / 65536, Kind.Fixed32 => 1f / 65535
 laws: x86/
 
 bug: a compare with 0 for < tests for equal

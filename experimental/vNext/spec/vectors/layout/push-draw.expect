@@ -1,8 +1,8 @@
-meaning: the draw pass's push block by the gpu rule: at vec2<f32> @0, size f32 @8, color vec4<f32> @16 (std430), 32 bytes
+meaning: the draw pass's push block by the gpu rule: at float32x2 @0, size float32 @8, color float32x4 @16 (std430), 32 bytes
 expect: accept
 sha256: a704c0c63783a1fee3bfa6f2e2e0ffa72f99960af730c866646740c714c9386e
 rule: gpu
 size: 32
 align: 16
-fields: at@0:vec2<f32> size@8:f32 color@16:vec4<f32>
+fields: at@0:float32x2 size@8:float32 color@16:float32x4
 default-runs: 0

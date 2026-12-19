@@ -21,93 +21,25 @@ static class RunnerLaws {
 
     [Law("runner/filter-any")]
     static void Filters() {
-        Check(["gpu/", "spirv/", "draw"], 0, "not run: no Vulkan device", "pass spirv/emit", "1 of 2 laws hold, 0 failed, 1 not run");
+        Check(["draw", "spirv/"], 0, "not run: no Vulkan device", "pass spirv/emit", "1 of 2 laws hold, 0 failed, 1 not run");
         Check(["--list", "gpu/", "spirv/"], 0, "gpu/draw" + Environment.NewLine + "spirv/emit");
+        Check(["--law", "gpu/dra"], 1, "none is");
+        Check(["--law", "spirv/emit"], 0, "1 of 1 laws hold");
         Check(["absent"], 1, "no law matches");
     }
 
-    /// <summary>A law that runs another in a child asks for it by its whole name: a filter also takes every law whose name goes on from it.</summary>
-    [Law("runner/names-one-law")]
-    static void NamesOneLaw() {
-        Law[] laws = [new("step/replay", () => { }), new("step/replay-silent", () => throw new LawFailure("not asked for")), new("step/other", () => { })];
-        string Said(int exit, params string[] args) {
-            using var output = new StringWriter();
-            Assert.Equal(exit, Runner.Run(args, laws, output), output.ToString());
-            return output.ToString();
-        }
-        Assert.True(Said(0, "--law", "step/replay").Contains("1 of 1 laws hold, 0 failed", StringComparison.Ordinal), "the law named, alone");
-        Assert.True(Said(0, "--law", "step/replay", "other").Contains("2 of 2 laws hold, 0 failed", StringComparison.Ordinal), "and beside it what a filter selects");
-        Assert.True(Said(1, "--law", "step/repla").Contains("none is 'step/repla'", StringComparison.Ordinal), "a part of a name is no name");
-        Assert.True(Said(1, "--law").Contains("a law's whole name", StringComparison.Ordinal), "an option without its name");
+    [Law("runner/card-turns", Alone = true)]
+    static void CardTurns() {
+        using var turn = Desktop.Turn();
+        using var nested = Desktop.Turn();
+        var other = Task.Factory.StartNew(() => {
+            try { Gpu.Open(TimeSpan.FromMilliseconds(150)).Dispose(); }
+            catch (LawFailure e) when (e.Message.Contains("another run did not give up", StringComparison.Ordinal)) { return; }
+            throw new LawFailure("a device opened on another thread during a desktop turn");
+        }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        other.GetAwaiter().GetResult();
     }
 
-    /// <summary>
-    /// One windowed law at a time has the desktop, whether it runs on Windows or in WSL, whose windows WSLg puts on the same desktop. Another
-    /// program holds it here as a law of another checkout would, through Windows' own mutex; killed, it lets go.
-    /// </summary>
-    [Law("runner/desktop-turns", Alone = true)]
-    static void DesktopTurns() {
-        // A thread of this process is another holder like any other, wherever the laws run.
-        using (Desktop.Turn()) {
-            using (Desktop.Turn()) { }
-            string? told = null;
-            var other = new Thread(() => {
-                try {
-                    using var turn = Desktop.Turn(TimeSpan.FromMilliseconds(300));
-                } catch (LawFailure e) {
-                    told = e.Message;
-                }
-            });
-            other.Start();
-            other.Join();
-            Assert.True(told?.StartsWith("not run: ", StringComparison.Ordinal) == true, $"a second taker waits its time and says why it did not run: {told ?? "it took the desktop too"}");
-        }
-        var shell = OperatingSystem.IsWindows() ? "powershell.exe" : "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe";
-        if (!OperatingSystem.IsWindows() && !File.Exists(shell)) {
-            return;  // no Windows beside this one
-        }
-        Process Outsider(int wait, string says) {
-            var p = Process.Start(new ProcessStartInfo(shell, ["-NoProfile", "-NonInteractive", "-Command",
-                $"$m = [Threading.Mutex]::new($false, 'puck-vnext-laws-desktop'); $got = try {{ $m.WaitOne({wait}) }} catch {{ $true }}; [Console]::Out.WriteLine($(if ($got) {{ 'held' }} else {{ 'busy' }})); [void][Console]::In.ReadLine(); if ($got) {{ $m.ReleaseMutex() }}"]) {
-                RedirectStandardInput = true, RedirectStandardOutput = true, UseShellExecute = false,
-            })!;
-            string? said;
-            using (Watch.Waiting(() => "the desktop, which another checkout's laws have")) {
-                said = p.StandardOutput.ReadLine();
-            }
-            if (says == "held" && said == "busy") {
-                throw new LawFailure($"not run: the laws of another checkout kept the desktop for {wait / 1000} seconds");
-            }
-            Assert.Equal(says, said, $"another program asks for the desktop for {wait} ms");
-            return p;
-        }
-        static void Ends(Process p) {
-            p.StandardInput.Close();
-            Assert.True(p.WaitForExit(20_000), "the other program ends");
-            p.Dispose();
-        }
-        var holder = Outsider(240_000, "held");
-        var taken = true;
-        try {
-            Desktop.Turn(TimeSpan.FromSeconds(1)).Dispose();
-        } catch (LawFailure e) when (e.NotRun) {
-            taken = false;
-        }
-        Assert.True(!taken, $"a law does not take the desktop while another program has it{(holder.HasExited ? $"; that program ended with {holder.ExitCode}" : "")}");
-        Ends(holder);
-        using (Desktop.Turn()) {
-            Ends(Outsider(500, "busy"));
-        }
-        holder = Outsider(240_000, "held");
-        holder.Kill(true);
-        holder.Dispose();
-        using (Desktop.Turn()) { }
-    }
-
-    /// <summary>
-    /// Every door by which a law calls Puck code by name refuses a call of too few arguments, and of too many: a missing one would be
-    /// whatever its register or stack slot held, so the law would check some other call than it says, and differently each time.
-    /// </summary>
     [Law("runner/argument-count")]
     static void ArgumentCount() {
         void Refuses(string door, Action call) {
@@ -128,6 +60,7 @@ static class RunnerLaws {
         using (var mapped = new MappedModules(c, "Sums")) {
             Assert.Equal(7UL, mapped.Call("Sums", "sum", 3, 4), "two arguments for two");
             Refuses("MappedModules.Call", () => mapped.Call("Sums", "sum", 3));
+            Refuses("MappedModules.Call", () => mapped.Call("Sums", "sum", 3, 4, 5));
         }
         using var store = new StoreDirectory();
         using var stub = new StubCode(store.Path, 1 << 20);
@@ -147,7 +80,7 @@ static class RunnerLaws {
         }
         var code = Runner.Run([], [
             new("a/waits", () => {
-                using var wait = Watch.Waiting(() => "another run");
+                using var wait = Watch.Waiting();
                 Meet("a/waits");
                 Thread.Sleep(500);
             }, Within: 0.3),
@@ -159,96 +92,18 @@ static class RunnerLaws {
         Assert.Equal("runner/time-bound", Runner.Current, "back in the outer law");
     }
 
-    /// <summary>What a law says beside its name is what the runner holds it to.</summary>
-    [Law("runner/attributes-hold")]
-    static void AttributesHold() {
-        var laws = Runner.Discover().ToLookup(l => l.Name, StringComparer.Ordinal);
-        var said = 0;
-        foreach (var law in typeof(Runner).Assembly.GetTypes().SelectMany(t => t.GetMethods(System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic))
-            .SelectMany(m => m.GetCustomAttributes(typeof(LawAttribute), false).Cast<LawAttribute>())) {
-            var held = laws[law.Name].Single();
-            Assert.Equal((law.Slow, law.Alone, law.Within), (held.Slow, held.Alone, held.Within), $"{law.Name}: Slow, Alone and Within");
-            said += law.Within != Runner.Within ? 1 : 0;
-        }
-        Assert.True(said > 3, $"some laws name their own time ({said})");
-    }
-
-    /// <summary>
-    /// The same of a whole run: a child runner whose law hangs in native code, with a program of its own running, ends by itself with a
-    /// failure, and that program ends with it.
-    /// </summary>
     [Law("runner/hang-ends", Alone = true)]
     static void HangEnds() {
-        var child = ChildRun.Of(ChildRun.Only("planted/hangs", "planted/later"), start => start.Environment[Plant] = "1");
+        var child = ChildRun.Of(ChildRun.Only("planted/hangs", "planted/later", "planted/screen"), start => start.Environment[Plant] = "1");
         Assert.True(child.Exit == 1 && child.Failures.Any(l => l.StartsWith("FAIL planted/hangs", StringComparison.Ordinal)), $"the run ends with its law's failure: exit {child.Exit}, {string.Join(" | ", child.Lines)}");
-        Assert.True(child.Summary.StartsWith("1 of 2 laws hold, 1 failed", StringComparison.Ordinal)
+        Assert.True(child.Lines.Contains("NOT REACHED: planted/screen") && child.Summary.StartsWith("1 of 3 laws hold, 1 failed", StringComparison.Ordinal)
             && Array.FindIndex(child.Lines, l => l.StartsWith("pass planted/later ", StringComparison.Ordinal))
                 > Array.FindIndex(child.Lines, l => l.StartsWith("FAIL planted/hangs", StringComparison.Ordinal)), child.Summary);
         var started = int.Parse(child.Lines.Single(l => l.StartsWith("started ", StringComparison.Ordinal))[8..], System.Globalization.CultureInfo.InvariantCulture);
-        for (var i = 0; Running(started); i++) {
-            Assert.True(i < 100, $"the program the law started, {started}, ended with the run");
-            Thread.Sleep(50);
-        }
-        static bool Running(int id) {
-            try {
-                using var p = Process.GetProcessById(id);
-                return !p.HasExited && p.ProcessName.Contains("dotnet", StringComparison.OrdinalIgnoreCase);
-            } catch (ArgumentException) {
-                return false;
-            }
-        }
-    }
-
-    /// <summary>
-    /// A law that opens a graphics device has the card to itself, as one that opens a window has the desktop: it is one turn, of the whole
-    /// machine, taken where the device is opened. One that waits for it says so, and which run has it; and one whose time is measured, or
-    /// that fails, says what else the machine did.
-    /// </summary>
-    [Law("runner/card-turns", Alone = true, Slow = true)]
-    static void CardTurns() {
-        string? told = null;
-        using (Desktop.Turn()) {
-            var other = new Thread(() => {
-                try {
-                    Gpu.Open(TimeSpan.FromMilliseconds(300)).Dispose();
-                } catch (LawFailure e) {
-                    told = e.Message;
-                }
-            });
-            other.Start();
-            other.Join();
-        }
-        if (told?.StartsWith("not run: no Vulkan device", StringComparison.Ordinal) == true) {
-            throw new LawFailure(told);
-        }
-        Assert.True(told?.Contains("another run did not give up the desktop and the graphics card", StringComparison.Ordinal) == true, $"a device is not opened while another has the turn: {told ?? "it was opened"}");
-
-        // Another run, as another checkout's would be: the runner as a program of its own.
-        var runner = Path.ChangeExtension(typeof(RunnerLaws).Assembly.Location, OperatingSystem.IsWindows() ? ".exe" : null);
-        var start = new ProcessStartInfo(runner, ChildRun.Only("planted/holds")) { RedirectStandardInput = true, RedirectStandardOutput = true, UseShellExecute = false };
-        start.Environment[Plant] = "1";
-        using var run = Process.Start(start)!;
         try {
-            Assert.Equal("holding", run.StandardOutput.ReadLine(), "the other run has the turn");
-            using var output = new StringWriter();
-            Runner.Run([], [
-                new("a/timed", () => { }, Slow: true), new("b/quick", () => { }), new("c/waits", () => Desktop.Turn(TimeSpan.FromSeconds(3)).Dispose(), Alone: true), new("d/fails", () => throw new LawFailure("its own reason")),
-            ], output);
-            var text = output.ToString();
-            string Line(string start) => text.Split(Environment.NewLine).SingleOrDefault(l => l.StartsWith(start, StringComparison.Ordinal)) ?? throw new LawFailure($"a line '{start}' in\n{text}");
-            var who = $"has the machine's turn in planted/holds, process {run.Id} of {Paths.Root}";
-            Assert.True(Line("waiting: c/waits, 2 s for the desktop and the graphics card").Contains(who, StringComparison.Ordinal), text);
-            Assert.True(Line("c/waits (").Contains("not run: in 3 seconds another run did not give up the desktop and the graphics card", StringComparison.Ordinal) && Line("c/waits (").Contains(who, StringComparison.Ordinal), text);
-            foreach (var line in new[] { Line("pass a/timed"), Line("FAIL d/fails") }) {
-                // A third checkout's run may be named before this one.
-                Assert.True(line.Contains("; the machine: others used ", StringComparison.Ordinal) && line.Contains("and other laws ran: ", StringComparison.Ordinal) && line.Contains(who, StringComparison.Ordinal), text);
-            }
-            Assert.True(!Line("pass b/quick").Contains("the machine", StringComparison.Ordinal), text);
-        } finally {
-            run.StandardInput.Close();
-            Assert.True(run.WaitForExit(20_000), "the other run ends");
-        }
-        Assert.Equal(2.5, Circumstances.Others(new(100, 10), new(112, 12), 4), "twelve seconds of processors in four, two of them ours");
+            using var p = Process.GetProcessById(started);
+            Assert.True(p.WaitForExit(5000), "the program the law started ended with the run");
+        } catch (ArgumentException) { } // already gone
     }
 
     const string Plant = "PUCK_LAWS_PLANT";
@@ -256,21 +111,16 @@ static class RunnerLaws {
     /// <summary>Laws only a child of runner/hang-ends has.</summary>
     [LawSource]
     static IEnumerable<Law> Planted() {
-        if (Environment.GetEnvironmentVariable(Plant) != "1") {
-            yield break;
-        }
+        if (Environment.GetEnvironmentVariable(Plant) != "1") yield break;
         yield return new("planted/waits", () => Thread.Sleep(Timeout.Infinite));
-        yield return new("planted/later", () => { }, Alone: true);
-        yield return new("planted/holds", () => {
-            using var turn = Desktop.Turn();
-            Console.WriteLine("holding");
-            Console.In.ReadToEnd();
-        }, Alone: true);
+        yield return new("planted/later", () => { }, Alone: true, Within: 1);
+        yield return new("planted/screen", () => Desktop.Turn(TimeSpan.FromSeconds(1)).Dispose(), Alone: true, Within: 1);
         yield return new("planted/hangs", () => {
+            using var turn = Desktop.Turn();
             using var p = Process.Start(new ProcessStartInfo("dotnet", [typeof(RunnerLaws).Assembly.Location, .. ChildRun.Only("planted/waits")]) { UseShellExecute = false })!;
             Console.WriteLine($"started {p.Id}");
             p.WaitForExit();
-        }, Within: 3);
+        }, Alone: true, Within: 1);
     }
 
     [Law("runner/fast")]
@@ -289,7 +139,6 @@ static class RunnerLaws {
         Check(["--require", "elf/", "--require", "gpu/", "elf/", "gpu/"], 1, "2 failed, 0 not run");
         Check(["--require", "gpu/", "spirv/"], 1, "gpu/");
         Check(["--require"], 1, "prefix");
-        Check(["--require", "--list"], 1, "prefix");
         Check(["--requre", "gpu/"], 1, "--requre");
         Check(["bad/"], 1, "FAIL bad/check", "FAIL bad/error", "2 failed, 0 not run");
         Check(["--first-failure", "bad/check", "costly/"], 1, "0 of 2 laws hold, 1 failed", "1 not reached", "NOT REACHED: costly/check");

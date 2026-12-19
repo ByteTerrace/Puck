@@ -53,7 +53,7 @@ public static class CompilerLaws {
     /// comment added, and with a file's line endings changed, though both give libraries of other bytes, by the PDB's checksum, as
     /// another OS does. With one constant changed, or one byte of a table, it is another.
     /// </summary>
-    [Law("compiler/identity-is-code", Slow = true, Within = 120)]   // builds the compiler five times: 23 s
+    [Law("compiler/identity-is-code", Slow = true, Within = 120)]   // a clean build and three source edits
     public static void IdentityIsCode() {
         Console.WriteLine($"compiler: {CompilerIdentity.Own}");
         var copy = Scratch.Fresh("compiler");
@@ -71,10 +71,11 @@ public static class CompilerLaws {
             }
         }
         var output = Path.Combine(copy, "bootstrap", "Compiler", "bin", "Release", "net11.0");
-        Digest Built() {
+        Digest Built(bool restore = false) {
             var start = new ProcessStartInfo("dotnet", ["build", Path.Combine(copy, "bootstrap", "Compiler", "Compiler.csproj"), "-c", "Release", "--disable-build-servers", "-v", "quiet", "-nologo"]) {
                 WorkingDirectory = copy, RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true,
             };
+            if (!restore) start.ArgumentList.Add("--no-restore");
             using var p = Process.Start(start)!;
             var said = p.StandardOutput.ReadToEnd();
             p.WaitForExit();
@@ -91,7 +92,7 @@ public static class CompilerLaws {
             File.WriteAllText(path, text);
             return id;
         }
-        Assert.Equal(CompilerIdentity.Own, Built(), "the same sources built in another directory");
+        Assert.Equal(CompilerIdentity.Own, Built(restore: true), "the same sources built in another directory");
         var (formats, puckc) = (Library("Puck.Formats"), Library("puckc"));
         var words = Path.Combine(copy, "bootstrap", "Formats", "Sha256Words.cs");
         File.WriteAllText(words, File.ReadAllText(words).ReplaceLineEndings("\r\n"));

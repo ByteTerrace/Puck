@@ -380,4 +380,47 @@ public static unsafe partial class GpuCallLaws {
             Assert.Equal(Count("vkGetDeviceQueue"), Count("vkDestroyDevice"), $"device after {call}");
         }
     }
+
+    /// <summary>The window's memory is the node's to release once finish says done, so it says so only when the frame thread and then the swapchain
+    /// worker have ended, however often it is asked, and until then gives nothing up.</summary>
+    [Law("gpu/finish-waits")]
+    public static void FinishWaits() {
+        using var s = new GpuStandIn(new());
+        var area = s.Room((int)s.Call("Frames", "room"));
+        Assert.Equal(1L, s.Call("Frames", "open", s.Table, area, 0) & 1, "open");
+        var (quit, made) = (new Places(area, new Layouts(GpuStandIn.Compiled, "Frames", "Area")), s.Objects);
+        long Finish() => s.Call("Frames", "finish", s.Table, area, 0, 2) & 1;
+        foreach (var ended in new[] { 0, 0, 1, 1 }) {
+            if (ended == 1 && quit["left"] == 0) {
+                s.Call("Frames", "ended", area);
+            }
+            Assert.Equal((0L, (ulong)ended, made), (Finish(), quit["quit"], s.Objects), $"with {ended} of 2 ended: not done, the worker asked to end only after the frame, and all still held");
+        }
+        Assert.Equal(4, s.Lines.Count(l => l.StartsWith("log NOD19", StringComparison.Ordinal)), "each time it says so");
+        s.Call("Frames", "ended", area);
+        Assert.Equal((1L, 0), (Finish(), s.Objects), "both have ended: done, and nothing is left");
+    }
+
+    /// <summary>Which statistics of a pipeline refuse it (spec/frame.md §2, FRM02), each among others that do not: RADV's and NVIDIA's names for what a
+    /// shader spilled, where they are not zero in their own format, and no name that only looks like them.</summary>
+    [Law("gpu/spill-names")]
+    public static void SpillNames() {
+        const uint Bool = 0, Whole = 2, Float = 3;
+        using var s = new GpuStandIn(new());
+        foreach (var (name, format, value, said) in new (string, uint, ulong, string?)[] {
+            ("Spilled SGPRs", Whole, 4UL, "4"), ("Spilled VGPRs", Whole, 12, "12"), ("Scratch size", Whole, 1024, "1024"), ("Stack Size", Whole, 64, "64"), ("Stack Size", Bool, 1UL | (7UL << 32), "1"),
+            ("Scratch size", Float, 1, "1 (float64 bits)"), ("Scratch size", Float, 1UL << 63, null), ("Stack Size", Bool, 7UL << 32, null), ("Spilled SGPRs", Whole, 0, null), ("Local Memory Size", Whole, 68719476736, null),
+            ("SGPRs", Whole, 108, null), ("Spill-free waves", Whole, 9, null), ("Stack frames", Whole, 2, null), ("Stack size", Whole, 2, null),
+        }) {
+            var table = s.Room(3 * 544);                         // VkPipelineExecutableStatisticKHR: name at 16, format at 528, value at 536
+            foreach (var (i, (n, f, v)) in new (string, uint, ulong)[] { ("Scratch size", Whole, 0UL), (name, format, value), ("VGPRs", Whole, 16UL) }.Index()) {
+                var at = table + (544 * i);
+                System.Text.Encoding.ASCII.GetBytes(n).CopyTo(new Span<byte>((void*)(at + 16), 256));
+                (*(int*)at, *(uint*)(at + 528), *(ulong*)(at + 536)) = (1000269004, f, v);
+            }
+            s.Lines.Clear();
+            Assert.Equal(said is null ? 0L : 1, s.Call("Drawing", "refused_statistics", s.Table, table, 3, 5, s.Room("Stand-in GPU\0"u8)), $"{name} = {value}");
+            Assert.Equal(said is null ? "" : $"log FRM02: pipeline 5 on Stand-in GPU reports {name} = {said}: it spills, which ACO has miscompiled; simplify the pass or split it", string.Join(" | ", s.Lines), $"what is said of {name} = {value}");
+        }
+    }
 }

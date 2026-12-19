@@ -1470,7 +1470,7 @@ public static partial class StubLaws {
         var quarter = run.Count / 4;
         var (early, late) = (run.Skip(quarter / 2).Take(quarter).Max(), run.Skip(run.Count - quarter).Max());
         const long Declared = (long)(CodePool + ScratchPool);
-        Console.WriteLine($"stub/committed: fixed overhead {overhead / 1024} KiB; long run peak {peak / 1024} KiB over {run.Count} samples; declared pools {Declared / 1024} KiB (code {CodePool / 1024}, scratch {ScratchPool / 1024}); first quarter {early / 1024} KiB, last {late / 1024} KiB");
+        Console.WriteLine($"stub/committed: fixed64 overhead {overhead / 1024} KiB; long run peak {peak / 1024} KiB over {run.Count} samples; declared pools {Declared / 1024} KiB (code {CodePool / 1024}, scratch {ScratchPool / 1024}); first quarter {early / 1024} KiB, last {late / 1024} KiB");
         Assert.True(peak <= overhead + Declared, $"the peak {peak} is within the overhead {overhead} and the declared pools {Declared}");
         Assert.True(late <= early + (64 << 10), $"nothing grows: the last quarter's {late} against the first's {early}");
     }
@@ -1612,22 +1612,22 @@ public static partial class StubLaws {
     /// hash formulas, which node/golden-trace checks in process; real plan hashes move with every compiler change, so the
     /// real stub is checked against the model, and M2 across machines compares the machines with each other and with it.
     /// </summary>
-    [Law("stub/play-trace", Alone = true, Slow = true, Within = 120)]   // 600 ticks at 60 a second, twice: 20 s
+    [Law("stub/play-trace", Slow = true, Within = 120)]   // 600 ticks at 60 a second, twice: 20 s
     public static void PlayTrace() {
         var (first, constant) = (Slices.First.Worlds.Single(), Slices.Constant.Worlds.Single());
         var root = Path.Combine(Fresh("play-trace"), "store");
-        foreach (var (key, bytes) in MappedModules.Node.Value.Products.Concat(Slices.First.Products).Concat(Slices.Constant.Products)) {
+        var (headless, product) = MappedModules.Headless.Value;
+        foreach (var (key, bytes) in headless.Products.Concat(Slices.First.Products).Concat(Slices.Constant.Products)) {
             Put(root, bytes);
         }
         Put(root, constant.Plan.Encode());
-        Install(root, NodeLaws.Product.Plan, first.Plan);
+        Install(root, product.Plan, first.Plan);
         var recording = NodeLaws.Record(Slice.World, Trace.Ticks);
         var tape = recording.Encode();
         Put(root, tape);
         var id = Hex(Slice.World)[..8];
         var said = "";
         List<string> Ticks(params string[] extra) {
-            using var turn = Desktop.Turn();
             (var ticks, said) = Played(root, id, [Hex(Digest.Of(tape)), .. extra]);
             return ticks;
         }
@@ -1987,5 +1987,17 @@ public static partial class StubLaws {
         var request = "";
         await Serve(head => { request = head; return "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n"; }, Fetch);
         Assert.Equal($"GET /o/{name} HTTP/1.1\r\nHost: 127.0.0.1:", request[..(request.IndexOf("Host: ", StringComparison.Ordinal) + 16)], "the request line and Host the stub sends");
+        RangeIntoLargeBuffer(at, Digest.Of(bytes).Bytes.ToArray(), bytes[1000..1005]);
+    }
+
+    static unsafe void RangeIntoLargeBuffer(string at, byte[] digest, byte[] expected) {
+        var merged = Compiler.X64.Linker.Merge(StubCode.AllModules);
+        using var code = Native.Load(merged, ["Http.range"], merged.Externals.Where(e => e.Library.Length > 0)
+            .ToDictionary(e => e.Name, e => System.Runtime.InteropServices.NativeLibrary.GetExport(System.Runtime.InteropServices.NativeLibrary.Load(e.Library), e.Symbol)));
+        var (server, into, info) = (Encoding.ASCII.GetBytes(at + "\0"), new byte[16], new byte[128]);
+        fixed (byte* s = server, d = digest, b = into, r = info) {
+            Assert.Equal(0L, code.Call("Http.range", (nint)s, (nint)d, 1000L, 1004L, (nint)b, 1L << 32, (nint)r), "a small body fits a capacity of 4 GiB");
+        }
+        Assert.Bytes(expected, into[..expected.Length], "the ranged bytes read into it");
     }
 }

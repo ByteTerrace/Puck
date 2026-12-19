@@ -1,4 +1,4 @@
-# 128-bit integers: a u128 at 16 after a bool, an i128 defaulting to -1, a vec2<i128>, and a pool of two u128, 16-aligned like them
+# 128-bit integers: a u128 at 16 after a bool, an i128 defaulting to -1, an i128x2, and a pool of two u128, 16-aligned like them
 # 234 bytes; the comment after each line is the offset of its first byte
 50 55 43 4b 4c 41 59 01 01 00 00 00 90 00 00 00 # 0000
 10 00 00 00 07 00 00 00 06 00 00 00 01 00 00 00 # 0010

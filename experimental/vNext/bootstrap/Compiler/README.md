@@ -46,8 +46,9 @@ can still report the failure and exit.
 **Bits.** A rotate by a constant is `rorx` with an immediate, and any other `rol` or `ror` by `cl`, whose register is saved around it.
 `bswap` of a word that was just loaded, or that is then stored, is one `movbe` with the memory.
 `clmul` is a `movq` for each operand, `pclmulqdq`, and a `movq` and a `pextrq` back. It leaves the flags alone, so a chain of carries passes it.
+So does `crc32`, one instruction whose word may lie in memory.
 
-**Four words in a register.** A CPU `vec4<u32>` is one `xmm` register (SSE4.1, below x86-64-v3's floor) and two slots when it is spilled
+**Four words in a register.** A CPU `u32x4` is one `xmm` register (SSE4.1, below x86-64-v3's floor) and two slots when it is spilled
 (`X64/Packed.cs`); every other vector is still its lanes. Operators have their packed instruction; what has none, such as a
 division, goes lane by lane. Four lanes just read from one or two vectors are one `pshufd`, `shufps` or `palignr`. A call passes the lanes
 as four integers. The SHA extensions' steps read `xmm0`, so a function that packs keeps no value there.
@@ -180,9 +181,9 @@ operation, the median of 41 trials and its 10th to 90th percentile, the middle o
 
 | Work | puckc | RyuJIT | Ratio (three runs) |
 |---|---|---|---|
-| `fixed` add, the vectors | 0.87 (0.86 to 1.01) | 1.28 (1.27 to 1.32) | 0.52 to 0.70 |
-| `fixed` mul, the vectors | 1.50 (1.48 to 1.53) | 2.53 (2.53 to 3.09) | 0.53 to 0.60 |
-| `fixed` div, the vectors | 1.68 (1.67 to 1.68) | 4.80 (4.63 to 6.45) | 0.34 to 0.43 |
+| `fixed64` add, the vectors | 0.87 (0.86 to 1.01) | 1.28 (1.27 to 1.32) | 0.52 to 0.70 |
+| `fixed64` mul, the vectors | 1.50 (1.48 to 1.53) | 2.53 (2.53 to 3.09) | 0.53 to 0.60 |
+| `fixed64` div, the vectors | 1.68 (1.67 to 1.68) | 4.80 (4.63 to 6.45) | 0.34 to 0.43 |
 | the slice's tick | 7.59 (7.41 to 7.71) | 15.32 (15.28 to 15.73) | 0.49 to 0.51 |
 
 Under WSL on the same PC the tick's ratio is 0.47.

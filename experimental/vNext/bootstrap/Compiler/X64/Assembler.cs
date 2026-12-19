@@ -433,7 +433,7 @@ public sealed class Assembler {
     public void Move(Gpr d, Xmm s) => Op(0x66, false, 1, 0x7E, (int)s, d);
     public void Arith(Sse op, Xmm d, Xmm s) => Op(0xF3, false, 1, (int)op, (int)d, (Gpr)s);
     public void Compare(Xmm a, Xmm b) => Op(0, false, 1, 0x2E, (int)a, (Gpr)b);
-    /// <summary>The f32 nearest a signed 64-bit integer.</summary>
+    /// <summary>The float32 nearest a signed 64-bit integer.</summary>
     public void Convert(Xmm d, Gpr s) => Op(0xF3, true, 1, 0x2A, (int)d, s);
     public void Zero(Xmm d) => Op(0, false, 1, 0x57, (int)d, (Gpr)d);
     // ---- four u32 (SSE4.1 and SSSE3, two operands: the first is changed)
@@ -466,6 +466,9 @@ public sealed class Assembler {
     public void HighWord(Gpr d, Xmm s) => Packed(0x3A, 0x16, (int)s, d, 1, wide: true);
     /// <summary>The low words of both multiplied without carries, into all of d (pclmulqdq).</summary>
     public void MultiplyCarryless(Xmm d, Xmm s) => Packed(0x3A, 0x44, (int)d, (Gpr)s, 0);
+    /// <summary>CRC-32C of the low half of d and the eight bytes of s, into all of d.</summary>
+    public void Crc32(Gpr d, Gpr s) => Op(0xF2, true, 0x38, 0xF1, (int)d, s);
+    public void Crc32(Gpr d, Mem s) => Op(0xF2, true, 0x38, 0xF1, (int)d, s);
     /// <summary>One of the SHA extensions' steps (0F 38 CB to CD); two rounds read xmm0 besides.</summary>
     public void Sha256(int opcode, Xmm d, Xmm s) => Op(0, false, 0x38, opcode, (int)d, (Gpr)s);
     public void CpuId() { Byte(0x0F); Byte(0xA2); }

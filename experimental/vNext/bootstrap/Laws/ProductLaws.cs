@@ -174,10 +174,10 @@ public static unsafe class ProductLaws {
             module Glider
             input steer: Stick
             state {
-              pos: vec2 = (0, 0)
-              velocity: vec2 = (0, 0)
+              pos: fixed64x2 = (0, 0)
+              velocity: fixed64x2 = (0, 0)
             }
-            const thrust: fixed = 0.004
+            const thrust: fixed64 = 0.004
             tick {
               velocity = velocity * 0.9 + steer.dir * thrust - clamp(velocity, (-0.00002, -0.00002), (0.00002, 0.00002))
               pos = pos + velocity
@@ -185,8 +185,8 @@ public static unsafe class ProductLaws {
               pos.y = clamp(pos.y, -1, 1)
             }
             pass show: graphics(screen, clear = (0, 0, 0, 1)) {
-              push { center: f32x2 = (shown(pos.x), shown(pos.y)),
-                     tint: f32x4 = (0.25, 1, 0, 1) }
+              push { center: float32x2 = (shown(pos.x), shown(pos.y)),
+                     tint: float32x4 = (0.25, 1, 0, 1) }
               vertex(index: vertex_index) -> position {
                 (corner(index) + center, 0, 1)
               }
@@ -420,8 +420,8 @@ public static unsafe class ProductLaws {
         var c = session.Compile([new Source("slice.puck", FrontLaws.Fixture("slice-intpos"))], true);
         var d = c.Diagnostics.Single();
         Assert.Equal("LAY08", d.Code, "the refusal's code");
-        Assert.Equal("'shape/pos' changes from vec2<fixed> to vec2<i32>, which cannot be derived; keep the type, or add a migrate that assigns it", d.Problem, "the refusal's text");
-        Assert.Equal("vec2<i32>", d.Source.Slice(d.Span), "it points at the type");
+        Assert.Equal("'shape/pos' changes from fixed64x2 to i32x2, which cannot be derived; keep the type, or add a migrate that assigns it", d.Problem, "the refusal's text");
+        Assert.Equal("i32x2", d.Source.Slice(d.Span), "it points at the type");
         Assert.Equal(0, c.Worlds.Count, "no plan is made");
         Assert.Equal(running.Plan.Hash, session.Running["slice"].Plan.Hash, "what ran runs on");
         var authored = Diagnostics.Apply(d.Source, c.Diagnostics);
@@ -453,7 +453,7 @@ public static unsafe class ProductLaws {
         var text = FrontLaws.Fixture("slice-intpos").Replace("pass draw", "migrate { pos = sat(round(old.pos)) vel = old.vel }\npass draw", StringComparison.Ordinal);
         Compiled TryEdit() => session.Compile([new Source("slice.puck", text)], true);
         var first = TryEdit();
-        var swapped = FrontLaws.Fixture("slice").Replace("pos: vec2 = (0, 0)\n  vel:", "vel: vec2 = (0, 0)\n  pos:", StringComparison.Ordinal);
+        var swapped = FrontLaws.Fixture("slice").Replace("pos: fixed64x2 = (0, 0)\n  vel:", "vel: fixed64x2 = (0, 0)\n  pos:", StringComparison.Ordinal);
         var moved = session.Compile([new Source("slice.puck", swapped)], true);
         session.Accept(moved.Worlds.Single());
         var after = TryEdit();
@@ -521,9 +521,9 @@ public static unsafe class ProductLaws {
         }
         var east = BinaryPrimitives.ReadInt64LittleEndian(arena.AsSpan((int)running!.Plan.Blocks[1].Offset));
         var travel = BinaryPrimitives.ReadInt32LittleEndian(arena.AsSpan((int)running.Plan.Blocks[1].Offset + 16));
-        var (step1, step2) = (Fixed.Literal(FixedType.Fixed, "0.02"), Fixed.Literal(FixedType.Fixed, "0.04"));
+        var (step1, step2) = (Fixed.Literal(Kind.Fixed64, "0.02"), Fixed.Literal(Kind.Fixed64, "0.04"));
         Assert.Equal(step1 + (5 * step2), east, "east holds six ticks of x's motion across every edit");
-        Assert.Equal(Fixed.Literal(FixedType.Fixed, "0.25") + (4 * step2), travel, "travel holds four ticks of its own, narrowed on the way");
+        Assert.Equal(Fixed.Literal(Kind.Fixed64, "0.25") + (4 * step2), travel, "travel holds four ticks of its own, narrowed on the way");
     }
 
     [Law("products/migrate-unused")]
@@ -562,8 +562,8 @@ public static unsafe class ProductLaws {
     [Law("products/lineage")]
     public static void Lineage() {
         foreach (var (what, from, to) in new[] {
-            ("a removed field", "  spin: fixed = 0\n", ""),
-            ("a rename without 'from'", "spin: fixed = 0", "turn: fixed = 0"),
+            ("a removed field", "  spin: fixed64 = 0\n", ""),
+            ("a rename without 'from'", "spin: fixed64 = 0", "turn: fixed64 = 0"),
         }) {
             var session = new Session();
             Compiled(session, "slice-spin");
@@ -575,7 +575,7 @@ public static unsafe class ProductLaws {
         }
         var renamed = new Session();
         Compiled(renamed, "slice");
-        var first = FrontLaws.Fixture("slice").Replace("pos: vec2 = (0, 0)", "place: vec2 = (0, 0) from pos", StringComparison.Ordinal).Replace("pos = clamp(pos", "place = clamp(place", StringComparison.Ordinal).Replace("shown(pos)", "shown(place)", StringComparison.Ordinal);
+        var first = FrontLaws.Fixture("slice").Replace("pos: fixed64x2 = (0, 0)", "place: fixed64x2 = (0, 0) from pos", StringComparison.Ordinal).Replace("pos = clamp(pos", "place = clamp(place", StringComparison.Ordinal).Replace("shown(pos)", "shown(place)", StringComparison.Ordinal);
         var b = renamed.Compile([new Source("slice.puck", first)], true);
         Assert.True(b.Succeeded, $"a rename with its lineage composes:\n{string.Join("\n", b.Diagnostics)}");
         renamed.Accept(b.Worlds[0]);
@@ -597,14 +597,14 @@ public static unsafe class ProductLaws {
 
     const string Two = """
         module Shared
-        export fn scale(x: fixed) -> fixed { return x * 0.5 }
+        export fn scale(x: fixed64) -> fixed64 { return x * 0.5 }
         export fn pick(i: u32) -> u32 { return sizes[i % 4] }
         const sizes: [u32; 4] = (10, 20, 30, 40)
 
         module User
         import Shared
         input stick: Stick
-        state { x: fixed = 1 n: u32 = 3 }
+        state { x: fixed64 = 1 n: u32 = 3 }
         tick {
           x = Shared.scale(x) + stick.x
           n = Shared.pick(n)
@@ -656,7 +656,7 @@ public static unsafe class ProductLaws {
         Assert.Equal("Shared", Rebuilt(shared.Replace("0.5", "0.25", StringComparison.Ordinal), rest), "a body edit rebuilds its module alone");
         Assert.Equal("User", Rebuilt(shared.Replace("0.5", "0.25", StringComparison.Ordinal), rest.Replace("= 3", "= 2", StringComparison.Ordinal)), "and so does the other's");
         Assert.Equal("", Rebuilt(shared.Replace("0.5", "0.25", StringComparison.Ordinal), rest.Replace("= 3", "= 2", StringComparison.Ordinal).Replace("rate 30", "rate 60", StringComparison.Ordinal)), "a world's edit rebuilds no module");
-        Assert.Equal("Shared User", Rebuilt(shared.Replace("fn scale(x: fixed)", "fn twice(x: fixed) -> fixed { return x * 2 }\nexport fn scale(x: fixed)", StringComparison.Ordinal), rest), "a new export changes the interface, so the importer follows");
+        Assert.Equal("Shared User", Rebuilt(shared.Replace("fn scale(x: fixed64)", "fn twice(x: fixed64) -> fixed64 { return x * 2 }\nexport fn scale(x: fixed64)", StringComparison.Ordinal), rest), "a new export changes the interface, so the importer follows");
     }
 
     // ---- the stub's executable image

@@ -260,7 +260,7 @@ public sealed partial class Emitter {
                 if (!Follows(i, o.Number)) {
                     a.Jump(labels[o.Number]);
                 }
-            } else if (o is { Code: Code.JumpUnless } && o.Kind != Kind.F32 && Next(i) is var j && f.Operations[j].Code == Code.Jump && Follows(j, o.Number)) {
+            } else if (o is { Code: Code.JumpUnless } && o.Kind != Kind.Float32 && Next(i) is var j && f.Operations[j].Code == Code.Jump && Follows(j, o.Number)) {
                 // It would jump over a jump: one to there, where the condition holds, does for both.
                 a.Jump(Compared(now = o), labels[f.Operations[j].Number]);
                 i = j;
@@ -367,9 +367,9 @@ public sealed partial class Emitter {
     /// <summary>Whether the code of an operation writes rdx for itself: no operand or result of it lives there, nor anything that lives across it.</summary>
     internal static bool TakesRdx(Operation o) => o.Code switch {
         Code.Label or Code.Jump or Code.JumpUnless or Code.Turn or Code.Moves or Code.Parameters or Code.Return or Code.Call => false,
-        Code.Unary or Code.Select or Code.Load or Code.Store or Code.Update or Code.Address or Code.AddressOf or Code.Buffer or Code.Carry or Code.MultiplyCarryless => false,
-        Code.Arith when !Selector.Wide(o.Kind) => o.Arith is Arith.Div or Arith.Rem || o.Arith == Arith.Mul && (o.Mode == Mode.Sat || o.Kind is Kind.Fixed or Kind.Fixed32),
-        Code.Compare => o.Kind == Kind.F32,
+        Code.Unary or Code.Select or Code.Load or Code.Store or Code.Update or Code.Address or Code.AddressOf or Code.Buffer or Code.Carry or Code.MultiplyCarryless or Code.Checksum => false,
+        Code.Arith when !Selector.Wide(o.Kind) => o.Arith is Arith.Div or Arith.Rem || o.Arith == Arith.Mul && (o.Mode == Mode.Sat || o.Kind is Kind.Fixed64 or Kind.Fixed32),
+        Code.Compare => o.Kind == Kind.Float32,
         Code.Convert => o.ConvertOp is ConvertOp.Convert or ConvertOp.Round,
         Code.Packed => o.PackedOp == PackedOp.CpuId,
         _ => true,
@@ -472,8 +472,8 @@ public sealed partial class Emitter {
 
     /// <summary>Extends a result to 64 bits by its kind: every register holds an extended value.</summary>
     void Normalize(Gpr d, Kind k) {
-        if (Selector.Size(k) < 8) {
-            a.Extend(d, d, Selector.Size(k), Selector.Signed(k));
+        if (k.Size < 8) {
+            a.Extend(d, d, k.Size, Selector.Signed(k));
         }
     }
 
@@ -542,16 +542,19 @@ public sealed partial class Emitter {
             case Code.MultiplyWide:
                 MultiplyWide(o);
                 break;
+            case Code.Checksum:
+                Checksum(o);
+                break;
             case Code.MultiplyCarryless:
                 MultiplyCarryless(o);
                 break;
             case Code.Carry:
                 Carry(o);
                 break;
-            case Code.Arith when o.Kind == Kind.F32:
+            case Code.Arith when o.Kind == Kind.Float32:
                 FloatArith(o);
                 break;
-            case Code.Arith when o.Kind is Kind.Fixed or Kind.Fixed32 && o.Arith is not (Arith.Min or Arith.Max):
+            case Code.Arith when o.Kind is Kind.Fixed64 or Kind.Fixed32 && o.Arith is not (Arith.Min or Arith.Max):
                 FixedArith(o);
                 break;
             case Code.Arith:
@@ -561,7 +564,7 @@ public sealed partial class Emitter {
                 Unary(o);
                 break;
             case Code.Compare: {
-                if (o.Kind == Kind.F32) {
+                if (o.Kind == Kind.Float32) {
                     FloatCompare(o);
                     break;
                 }
@@ -579,16 +582,16 @@ public sealed partial class Emitter {
                 break;
             case Code.Load: {
                 var at = At(o.Uses[0]);
-                if (o.Kind == Kind.F32) {
+                if (o.Kind == Kind.Float32) {
                     var x = homes.Homes[o.Defines[0]].InRegister ? (Xmm)homes.Homes[o.Defines[0]].Number : Xmm.X15;
                     a.Load(x, at);
                     Write(o.Defines[0], x);
                 } else {
                     var d = Target(o.Defines[0], Rax);
                     if (o.Swapped) {
-                        a.LoadSwapped(d, at, Selector.Size(o.Kind));
+                        a.LoadSwapped(d, at, o.Kind.Size);
                     } else {
-                        a.Load(d, at, Selector.Size(o.Kind), Selector.Signed(o.Kind));
+                        a.Load(d, at, o.Kind.Size, Selector.Signed(o.Kind));
                     }
                     Write(o.Defines[0], d);
                 }
@@ -596,12 +599,12 @@ public sealed partial class Emitter {
             }
             case Code.Store: {
                 var at = At(o.Uses[0]);
-                var size = Selector.Size(o.Kind);
+                var size = o.Kind.Size;
                 if (o.Swapped) {
                     a.StoreSwapped(at, Read(o.Uses[1], Rax), size);
                 } else if (o.Uses[1].IsConstant && size >= 4 && (size == 4 || Small(o.Uses[1].Constant))) {
                     a.Store(at, (int)(uint)o.Uses[1].Constant, size);
-                } else if (o.Kind == Kind.F32 && !o.Uses[1].IsConstant) {
+                } else if (o.Kind == Kind.Float32 && !o.Uses[1].IsConstant) {
                     a.Store(at, Read(o.Uses[1], Xmm.X15));
                 } else {
                     a.Store(at, Read(o.Uses[1], Rax), size);
@@ -609,7 +612,7 @@ public sealed partial class Emitter {
                 break;
             }
             case Code.Update: {
-                var (at, by, size) = (At(o.Uses[0]), o.Uses[1], Selector.Size(o.Kind));
+                var (at, by, size) = (At(o.Uses[0]), o.Uses[1], o.Kind.Size);
                 var op = o.Arith switch { Arith.Add => Alu.Add, Arith.Sub => Alu.Sub, Arith.And => Alu.And, Arith.Or => Alu.Or, _ => Alu.Xor };
                 if (by.IsConstant && (size < 8 || Small(by.Constant))) {
                     a.Arith(op, at, (int)(long)by.Constant, size);
@@ -621,7 +624,7 @@ public sealed partial class Emitter {
             case Code.Atomic: {
                 // Each gives the word that was there in rax; a 32-bit form clears rax's upper half, which is how a u32 is held.
                 var at = At(o.Uses[0], R11, Rdx);
-                var size = Selector.Size(o.Kind);
+                var size = o.Kind.Size;
                 if (o.AtomicOp == AtomicOp.SwapIf) {
                     var x = Read(o.Uses[2], R10);
                     Into(Rax, o.Uses[1]);
@@ -818,7 +821,7 @@ public sealed partial class Emitter {
 
     /// <summary>A constant count is an immediate. Any other goes through cl, whose register its owner gets back.</summary>
     void Rotate(Operation o) {
-        var (x, n, size, right) = (o.Uses[0], o.Uses[1], Selector.Size(o.Kind), o.Arith == Arith.Rotr);
+        var (x, n, size, right) = (o.Uses[0], o.Uses[1], o.Kind.Size, o.Arith == Arith.Rotr);
         if (n.IsConstant) {
             var (d, width) = (Target(o.Defines[0], Rax), 8 * size);
             var by = (int)(n.Constant % (ulong)width);
@@ -841,7 +844,7 @@ public sealed partial class Emitter {
 
     /// <summary>The proofs rule out a zero divisor and MIN / -1 (PIR13), so neither form can fault.</summary>
     void Divide(Operation o) {
-        var (signed, wide) = (Selector.Signed(o.Kind), Selector.Size(o.Kind) == 8);
+        var (signed, wide) = (Selector.Signed(o.Kind), o.Kind.Size == 8);
         var by = Read(o.Uses[1], R10);
         Into(Rax, o.Uses[0]);
         if (signed) {
@@ -866,7 +869,7 @@ public sealed partial class Emitter {
         var (x, y, k) = (o.Uses[0], o.Uses[1], o.Kind);
         var (low, high) = Limits(k);
         Into(Rax, x);
-        if (Selector.Size(k) == 8 && Selector.Signed(k)) {
+        if (k.Size == 8 && Selector.Signed(k)) {
             // On overflow the exact result has the sign of x for + and -, and of x × y for ×.
             a.Move(R10, Rax);
             if (o.Arith == Arith.Mul) {
@@ -919,7 +922,7 @@ public sealed partial class Emitter {
     }
 
     void Unary(Operation o) {
-        if (o.Kind == Kind.F32) {
+        if (o.Kind == Kind.Float32) {
             ParallelMove.Emit(a, [(Spot.Of(Rax), SpotOf(o.Uses[0]))]);
             if (o.UnaryOp == UnaryOp.Neg) {
                 a.Move(R10, 0x80000000);
@@ -939,12 +942,12 @@ public sealed partial class Emitter {
             d = Rax;
         } else if (o.UnaryOp == UnaryOp.Bswap) {
             Into(d, o.Uses[0]);
-            a.SwapBytes(d, Math.Max(4, Selector.Size(o.Kind)));
+            a.SwapBytes(d, Math.Max(4, o.Kind.Size));
             if (o.Kind == Kind.U16) {
                 a.Shifted(Shift.Right, d, 16);
             }
         } else if (o.UnaryOp is UnaryOp.Popcount or UnaryOp.Lzcnt or UnaryOp.Tzcnt) {
-            var (from, size) = (Read(o.Uses[0], Rax), Selector.Size(o.Kind));
+            var (from, size) = (Read(o.Uses[0], Rax), o.Kind.Size);
             switch (o.UnaryOp) {
                 case UnaryOp.Popcount: a.CountOnes(d, from, size); break;
                 case UnaryOp.Lzcnt: a.LeadingZeros(d, from, size); break;
@@ -1125,7 +1128,7 @@ public sealed partial class Emitter {
 
     void Convert(Operation o) {
         var (x, from, to) = (o.Uses[0], o.From, o.Kind);
-        if (to == Kind.F32) {
+        if (to == Kind.Float32) {
             ToFloat(o);
             return;
         }
@@ -1145,30 +1148,30 @@ public sealed partial class Emitter {
                 break;
             case ConvertOp.Convert when from == Kind.U64:
                 Into(Rax, x);
-                a.Move(R10, to == Kind.Fixed ? MaxFixed >> 16 : int.MaxValue >> 16);
+                a.Move(R10, to == Kind.Fixed64 ? MaxFixed >> 16 : int.MaxValue >> 16);
                 a.Move(Rdx, Rax);
                 a.Shifted(Shift.Left, Rax, 16);
-                a.Move(R11, to == Kind.Fixed ? MaxFixed : int.MaxValue);
+                a.Move(R11, to == Kind.Fixed64 ? MaxFixed : int.MaxValue);
                 a.Arith(Alu.Cmp, Rdx, R10);
                 a.Select(Cc.Above, Rax, R11);
                 break;
             case ConvertOp.Convert: {
                 // An integer past the range's whole part saturates; every other is exact.
                 Into(Rax, x);
-                if (Selector.Size(from) < 8 && to == Kind.Fixed) {
+                if (from.Size < 8 && to == Kind.Fixed64) {
                     a.Shifted(Shift.Left, Rax, 16);
                     break;
                 }
                 a.Move(Rdx, Rax);
                 a.Shifted(Shift.ArithmeticRight, Rdx, 63);
-                a.Move(R11, to == Kind.Fixed ? MaxFixed : int.MaxValue);
+                a.Move(R11, to == Kind.Fixed64 ? MaxFixed : int.MaxValue);
                 a.Arith(Alu.Xor, R11, Rdx);
                 a.Arith(Alu.Sub, R11, Rdx);                            // ±MAX by x's sign
                 a.Move(R10, Rax);
                 a.Arith(Alu.Xor, R10, Rdx);
                 a.Arith(Alu.Sub, R10, Rdx);                            // |x|; MIN's stays MIN, which is above as unsigned
                 a.Shifted(Shift.Left, Rax, 16);
-                a.Move(Rdx, (to == Kind.Fixed ? MaxFixed : int.MaxValue) >> 16);
+                a.Move(Rdx, (to == Kind.Fixed64 ? MaxFixed : int.MaxValue) >> 16);
                 a.Arith(Alu.Cmp, R10, Rdx);
                 a.Select(Cc.Above, Rax, R11);
                 break;
@@ -1233,7 +1236,7 @@ public sealed partial class Emitter {
         } else {
             a.Zero(x);
             a.Convert(x, Read(o.Uses[0], Rax));
-            var scale = o.From switch { Kind.Fixed or Kind.Fixed32 => 1f / 65536, _ => 1f };
+            var scale = o.From switch { Kind.Fixed64 or Kind.Fixed32 => 1f / 65536, _ => 1f };
             if (o.From == Kind.Snorm16) {
                 a.Move(Rax, (uint)BitConverter.SingleToInt32Bits(32767f));
                 a.Move(Xmm.X14, Rax);
@@ -1269,7 +1272,7 @@ public sealed partial class Emitter {
         if (Selector.Wide(k)) {
             return PairCompared(o);
         }
-        var (x, y, size) = (o.Uses[0], o.Uses[1], Selector.Size(k));
+        var (x, y, size) = (o.Uses[0], o.Uses[1], k.Size);
         if (o.Tests) {
             Shared(x, y, size);
         } else if (x.IsMemory) {
@@ -1337,7 +1340,7 @@ public sealed partial class Emitter {
 
     void JumpUnless(Operation o) {
         var label = labels[o.Number];
-        if (o.Kind != Kind.F32) {
+        if (o.Kind != Kind.Float32) {
             a.Jump(Not(Compared(o)), label);
             return;
         }
@@ -1358,7 +1361,7 @@ public sealed partial class Emitter {
     /// <summary>One of two values, by a move that the condition's flags make: what brings the values there leaves the flags alone.</summary>
     void Select(Operation o) {
         var (then, otherwise, c) = (o.Uses[2], o.Uses[3], Compared(o));
-        if (o.Kind == Kind.F32) {
+        if (o.Kind == Kind.Float32) {
             ParallelMove.Emit(a, [(Spot.Of(Rax), SpotOf(otherwise)), (Spot.Of(R10), SpotOf(then))]);
             a.Select(c, Rax, R10);
             Write(o.Defines[0], Rax);

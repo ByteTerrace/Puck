@@ -83,8 +83,8 @@ public static unsafe class CodeQuality {
         fn @{{op}}_all(%p: ptr, %o: ptr) -> () effect node {
           loop %i bound {{Batch}} {
             %q = index %p, %i, 16
-            %a = load fixed, %q + 0
-            %b = load fixed, %q + 8
+            %a = load fixed64, %q + 0
+            %b = load fixed64, %q + 8
             {{(op == "div" ? "%d = prove %b, -140737488355327.99998, 140737488355327.99998, nonzero" : "%d = max %b, %b")}}
             %r = {{op}} %a, %d
             %t = index %o, %i, 8
@@ -157,7 +157,7 @@ public static unsafe class CodeQuality {
             Console.WriteLine($"  median of {Trials} trials of {8 * Batch}, 10th to 90th percentile; .NET {Environment.Version}");
             foreach (var op in new[] { "add", "mul", "div" }) {
                 var cases = File.ReadAllLines(Path.Combine(Paths.Vectors, "fixed", $"{op}.txt")).Select(l => l.Split('#')[0].Split(' ', StringSplitOptions.RemoveEmptyEntries))
-                    .Where(w => w.Length == 6 && w[0] == op && w[1] == "fixed").Select(w => (A: long.Parse(w[2], CultureInfo.InvariantCulture), B: long.Parse(w[3], CultureInfo.InvariantCulture))).ToList();
+                    .Where(w => w.Length == 6 && w[0] == op && w[1] == "fixed64").Select(w => (A: long.Parse(w[2], CultureInfo.InvariantCulture), B: long.Parse(w[3], CultureInfo.InvariantCulture))).ToList();
                 for (var i = 0; i < Batch; i++) {
                     (pairs[2 * i], pairs[(2 * i) + 1]) = cases[i % cases.Count];
                 }

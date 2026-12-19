@@ -1,36 +1,36 @@
 module hand
 
 push draw size 32 {
-  0 at: vec2<f32>
-  8 size: f32
-  16 color: vec4<f32>
+  0 at: float32x2
+  8 size: float32
+  16 color: float32x4
 }
 
 fn @tick(%shape: ptr, %env: ptr) -> () effect sim {
   %pad = load ptr, %env + 24
-  %axes = load vec2<snorm16>, %pad + 0
-  %direction = convert vec2<fixed>, %axes
-  %scale = const fixed 0.004
+  %axes = load snorm16x2, %pad + 0
+  %direction = convert fixed64x2, %axes
+  %scale = const fixed64 0.004
   %impulse = mul %direction, %scale
-  %old = load vec2<fixed>, %shape + 16
-  %drag = const fixed 0.9
+  %old = load fixed64x2, %shape + 16
+  %drag = const fixed64 0.9
   %damped = mul %old, %drag
   %pushed = add %damped, %impulse
-  %least = const vec2<fixed> (-0.00002, -0.00002)
-  %most = const vec2<fixed> (0.00002, 0.00002)
+  %least = const fixed64x2 (-0.00002, -0.00002)
+  %most = const fixed64x2 (0.00002, 0.00002)
   %rest = clamp %old, %least, %most
   %velocity = sub %pushed, %rest
   store %velocity, %shape + 16
-  %position = load vec2<fixed>, %shape + 0
+  %position = load fixed64x2, %shape + 0
   %moved = add %position, %velocity
-  %lo = const vec2<fixed> (-1, -1)
-  %hi = const vec2<fixed> (1, 1)
+  %lo = const fixed64x2 (-1, -1)
+  %hi = const fixed64x2 (1, 1)
   %bounded = clamp %moved, %lo, %hi
   store %bounded, %shape + 0
   return
 }
 
-fn @paint() -> (vec4<f32> @location(0)) effect gpu stage fragment push draw {
-  %rgba = push draw.color : vec4<f32>
+fn @paint() -> (float32x4 @location(0)) effect gpu stage fragment push draw {
+  %rgba = push draw.color : float32x4
   return %rgba
 }

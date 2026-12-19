@@ -67,7 +67,7 @@ public sealed class Lowering {
             Tables = module.Tables.ToArray(),
             Cells = module.Cells.ToArray(),
             Externals = module.Externals.Select(e => new External(e.Name, e.Convention, e.Library ?? "", e.Symbol, e.Version,
-                e.Parameters.Select(p => p.Held!).ToArray(), e.Result == Ty.None ? Seq<PType>.Empty : new[] { e.Result.Held! }, e.Variadic, e.Effect)).ToArray(),
+                e.Parameters.SelectMany(p => p.Leaves).ToArray(), e.Result.Leaves.ToArray(), e.Variadic, e.Effect)).ToArray(),
         };
     }
 
@@ -214,7 +214,7 @@ public sealed class Lowering {
         public Value[] Zeros(Ty type) => [.. type.Leaves.Where(l => l.Kind != Kind.Ptr || !l.IsVector).Select(Zero)];
 
         /// <summary>PIR has no address literals: a null is the u64 zero, converted.</summary>
-        Value Zero(PType type) => type.Kind == Kind.Ptr ? Emit(v => new Conversion(v, ConvertOp.Convert, Constant(PType.Of(Kind.U64), 0)), "null", PType.Ptr) : Constant(type, 0);
+        Value Zero(PType type) => Constant(type, 0);
 
         /// <summary>Every leaf of a field (or, at -1, of the whole block) from memory.</summary>
         public Value[] LoadAll(LayoutDescriptor layout, int field, Ty type, Value at) => [.. type.Leaves.Select((t, i) =>
@@ -601,7 +601,7 @@ public sealed class Lowering {
                     var x = One(c.A);
                     return [Emit(v => new Conversion(v, c.Op, x), "t", c.Type.Held!)];
                 }
-                case Build b when b.Type is Ty.Record:
+                case Build b when b.Type is Ty.Record or Ty.View or Ty.Maybe:
                     return [.. b.Parts.SelectMany(Eval)];
                 case Build b: {
                     var lanes = b.Parts.Select(One).ToList().SelectMany(v => v.Type.IsVector ? Enumerable.Range(0, v.Type.Lanes).Select(i => Lane(v, i)) : [v]).ToArray();
@@ -615,6 +615,14 @@ public sealed class Lowering {
                     var at = Proved(One(t.At), t.At, true);
                     return [Emit(v => new Lookup(v, t.Table, at), "t", t.Type.Held!)];
                 }
+                case Vouched v:
+                    Doubted(v);
+                    return Eval(v.At);
+                case Sequence q:
+                    foreach (var s in q.First) {
+                        Statement(s);
+                    }
+                    return Eval(q.Then);
                 case MemoryRead m: {
                     var (at, offset) = Address(m.At);
                     return [.. m.Type.Leaves.Select((t, i) => Emit(v => new Load(v, at, offset + OffsetIn(m.Type, i)), "t", t))];
@@ -638,6 +646,10 @@ public sealed class Lowering {
                 case WideProduct p: {
                     var (a, b) = (One(p.A), One(p.B));
                     return [Emit(v => new MultiplyWide(v, a, b, p.Carryless), "t", p.Type.Held!)];
+                }
+                case ChecksumStep c: {
+                    var (state, word) = (One(c.State), One(c.Word));
+                    return [Emit(v => new Checksum(v, state, word), "t", PType.Of(Kind.U32))];
                 }
                 case ShaStep h: {
                     var words = h.Words.Select(One).ToArray();
@@ -663,13 +675,13 @@ public sealed class Lowering {
                     // ((i - 1) / 2, 1/2 at i = 1 and -1/2 elsewhere): shape.pir's corner.
                     var i = One(c.At);
                     var one = Constant(PType.I32, 1);
-                    var half = Constant(PType.F32, Bits(0.5f));
+                    var half = Constant(PType.Float32, Bits(0.5f));
                     var from = Emit(v => new Binary(v, Arith.Sub, Mode.Wrap, i, one), "t", PType.I32);
-                    var x = Emit(v => new Conversion(v, ConvertOp.Convert, from), "t", PType.F32);
-                    var across = Emit(v => new Binary(v, Arith.Mul, Mode.Proved, x, half), "x", PType.F32);
+                    var x = Emit(v => new Conversion(v, ConvertOp.Convert, from), "t", PType.Float32);
+                    var across = Emit(v => new Binary(v, Arith.Mul, Mode.Proved, x, half), "x", PType.Float32);
                     var top = Emit(v => new Compare(v, Cmp.Eq, i, one), "top", PType.Bool);
-                    var up = Emit(v => new Pir.Select(v, top, half, Constant(PType.F32, Bits(-0.5f))), "y", PType.F32);
-                    return [Emit(v => new Construct(v, new[] { across, up }), "corner", PType.Vec(Kind.F32, 2))];
+                    var up = Emit(v => new Pir.Select(v, top, half, Constant(PType.Float32, Bits(-0.5f))), "y", PType.Float32);
+                    return [Emit(v => new Construct(v, new[] { across, up }), "corner", PType.Vec(Kind.Float32, 2))];
                 }
                 case Invoke i: return Call(i);
                 default: throw new InvalidOperationException($"{e.GetType().Name} reached lowering; the checker lets it through only where it has a meaning");
@@ -677,8 +689,28 @@ public sealed class Lowering {
         }
 
         /// <summary>An address as a base and the constant bytes past it, which a load or a store takes with it.</summary>
-        (Value Base, int Offset) Address(Expr at) =>
-            at is Advance { By: Literal n } a && n.Range.Low >= 0 && n.Range.Low * a.Stride <= int.MaxValue / 2 ? (One(a.From), (int)(n.Range.Low * a.Stride)) : (One(at), 0);
+        (Value Base, int Offset) Address(Expr at) {
+            while (at is Vouched v) {
+                Doubted(v);
+                at = v.At;
+            }
+            return at is Advance { By: Literal n } a && n.Range.Low >= 0 && n.Range.Low * a.Stride <= int.MaxValue / 2 ? (One(a.From), (int)(n.Range.Low * a.Stride)) : (One(at), 0);
+        }
+
+        /// <summary>Where beliefs are put to the values, asks of each fact an access rests on that it holds.</summary>
+        void Doubted(Vouched v) {
+            if (owner.beliefs is null) {
+                return;
+            }
+            var wide = PType.Of(Kind.I128);
+            Value Wide(Expr e) => One(e) is var one && one.Type == wide ? one : Emit(x => new Conversion(x, ConvertOp.Convert, one), "wide", wide);
+            foreach (var (a, plus, b) in v.Facts) {
+                var (from, to) = (Wide(a), Wide(b));
+                var room = Emit(x => new Binary(x, Arith.Sub, Mode.Wrap, to, from), "room", wide);
+                var left = Emit(x => new Binary(x, Arith.Sub, Mode.Wrap, room, Constant(wide, Literals.Bits(wide, plus))), "left", wide);
+                Emit(x => new Prove(x, left, 0, BigInteger.One << 66, false), "left", wide);
+            }
+        }
 
         /// <summary>The value with what the checker proved of it; only where it says something, unless it must.</summary>
         Value Proved(Value v, Expr e, bool always) {

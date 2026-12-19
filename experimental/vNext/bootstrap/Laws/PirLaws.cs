@@ -54,16 +54,16 @@ public static class PirLaws {
 
     [Law("pir/literals")]
     public static void Literals() {
-        var m = Parser.Parse("module m\nfn @f() -> () effect present {\n  %a = const fixed 0.004\n  %b = const f32 0.1\n  %c = const i8 -128\n  %d = const u64 18446744073709551615\n  %e = const vec2<fixed> (-1, 0.5)\n  %f = const f32 1e-07\n  %g = const fixed32 -0.25\n  return\n}\n");
+        var m = Parser.Parse("module m\nfn @f() -> () effect present {\n  %a = const fixed64 0.004\n  %b = const float32 0.1\n  %c = const i8 -128\n  %d = const u64 18446744073709551615\n  %e = const fixed64x2 (-1, 0.5)\n  %f = const float32 1e-07\n  %g = const fixed32 -0.25\n  return\n}\n");
         var consts = m.Functions[0].Body.Body.OfType<Const>().ToList();
-        Assert.Equal(262UL, consts[0].Lanes[0], "fixed 0.004's raw bits");
-        Assert.Equal((ulong)(uint)BitConverter.SingleToInt32Bits(0.1f), consts[1].Lanes[0], "f32 0.1's bits");
+        Assert.Equal(262UL, consts[0].Lanes[0], "fixed64 0.004's raw bits");
+        Assert.Equal((ulong)(uint)BitConverter.SingleToInt32Bits(0.1f), consts[1].Lanes[0], "float32 0.1's bits");
         Assert.Equal(0x80UL, consts[2].Lanes[0], "i8 -128's bits");
-        Assert.Equal(unchecked((ulong)-65536L), consts[4].Lanes[0], "vec2<fixed> lane 0 is -1");
+        Assert.Equal(unchecked((ulong)-65536L), consts[4].Lanes[0], "fixed64x2 lane 0 is -1");
         var printed = Printer.Print(m);
-        Assert.True(printed.Contains("const f32 1e-07", StringComparison.Ordinal) && printed.Contains("const fixed 0.004", StringComparison.Ordinal), $"literals print as they were written: {printed}");
+        Assert.True(printed.Contains("const float32 1e-07", StringComparison.Ordinal) && printed.Contains("const fixed64 0.004", StringComparison.Ordinal), $"literals print as they were written: {printed}");
         Assert.Refuses("PIR01", () => Parser.Parse("module m\nfn @f() -> () effect pure {\n  %a = const i8 128\n  return\n}\n"), "i8 128 is out of range");
-        Assert.Refuses("PIR01", () => Parser.Parse("module m\nfn @f() -> () effect pure {\n  %a = const fixed 140737488355328\n  return\n}\n"), "a fixed literal past MAX");
+        Assert.Refuses("PIR01", () => Parser.Parse("module m\nfn @f() -> () effect pure {\n  %a = const fixed64 140737488355328\n  return\n}\n"), "a fixed literal past MAX");
     }
 
     /// <summary>The slice's shaders read the push block of spec/vectors/layout/push-draw, member for member.</summary>

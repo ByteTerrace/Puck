@@ -14,10 +14,10 @@ public static class PlanLaws {
         Assert.True(Plans.Slice.ArenaDigest != Plans.Spin.ArenaDigest, "the field edit changes the arena digest");
         var program = Plans.Spin.Migrations.Single().Program;
         Assert.Equal(3, program.Count, "the field edit's derived program: the world block, pos, vel");
-        var refusal = Assert.Refuses("LAY08", () => Derive.Program(Plans.Slice, Plans.IntPos, Slice.Layout), "pos: vec2<fixed> to vec2<i32>");
-        Assert.Equal("'shape/pos' changes from vec2<fixed> to vec2<i32>, which cannot be derived; keep the type, or add a migrate that assigns it", refusal.Text, "the refused edit's wording");
+        var refusal = Assert.Refuses("LAY08", () => Derive.Program(Plans.Slice, Plans.IntPos, Slice.Layout), "pos: fixed64x2 to i32x2");
+        Assert.Equal("'shape/pos' changes from fixed64x2 to i32x2, which cannot be derived; keep the type, or add a migrate that assigns it", refusal.Text, "the refused edit's wording");
         var rng = new LayoutDescriptor(LayoutRule.State, new StructType(
-            new Field("pos", new VecType(Scalar.Fixed, 2)), new Field("vel", new VecType(Scalar.Fixed, 2)), new Field("rng", new StreamType())));
+            new Field("pos", new VecType(Kind.Fixed64, 2)), new Field("vel", new VecType(Kind.Fixed64, 2)), new Field("rng", new StreamType())));
         var withRng = Plans.Slice with { Blocks = new[] { Plans.Slice.Blocks[0], Plans.Slice.Blocks[1] with { Layout = rng.Hash, Size = (uint)rng.Size } } };
         var seeded = Derive.Program(Plans.Slice, withRng, d => d == rng.Hash ? rng : Slice.Layout(d));
         Assert.True(seeded.Program.Any(op => op is MigrationOp.Seed { Instance: "shape", Path: "rng", To: 96 }), "a stream added by an edit is seeded at its offset from its instance and path");
@@ -47,8 +47,8 @@ public static class PlanLaws {
 
     [Law("plan/shrink-refuses")]
     public static void ShrinkRefuses() {
-        var pool8 = new LayoutDescriptor(LayoutRule.State, new StructType(new Field("p", new PoolType(LType.Of(Scalar.U32), 8)), new Field("h", new HandleType("p"))));
-        var pool4 = new LayoutDescriptor(LayoutRule.State, new StructType(new Field("p", new PoolType(LType.Of(Scalar.U32), 4)), new Field("h", new HandleType("p"))));
+        var pool8 = new LayoutDescriptor(LayoutRule.State, new StructType(new Field("p", new PoolType(LType.Of(Kind.U32), 8)), new Field("h", new HandleType("p"))));
+        var pool4 = new LayoutDescriptor(LayoutRule.State, new StructType(new Field("p", new PoolType(LType.Of(Kind.U32), 4)), new Field("h", new HandleType("p"))));
         LayoutDescriptor Look(Digest d) => d == pool8.Hash ? pool8 : d == pool4.Hash ? pool4 : Slice.Layout(d);
         Plan With(LayoutDescriptor d) => Plans.Slice with { Blocks = new[] { Plans.Slice.Blocks[0], Plans.Slice.Blocks[1] with { Layout = d.Hash, Size = (uint)d.Size } }, PresentFields = Seq<Copy>.Empty };
         var a = With(pool8);
@@ -119,7 +119,7 @@ public static class BindingLaws {
     public static void Bindings() {
         var answer2 = Images.Answer with { Text = [0xB8, 0x2B, 0x00, 0x00, 0x00, 0xC3] };
         var other = Images.Answer with { Interface = Images.Interface("not answer") };
-        var badSig = Images.Answer with { Exports = new[] { Images.Answer.Exports[0] with { Signature = Signature.Puck(AbiType.U64).Hash } } };
+        var badSig = Images.Answer with { Exports = new[] { Images.Answer.Exports[0] with { Signature = Signature.Puck(Kind.U64).Hash } } };
         var all = new[] { Images.Answer, answer2, Images.Caller, other, badSig }.ToDictionary(p => Digest.Of(p.Encode()));
         Pkm Look(Digest d) => all[d];
         var plan = Plans.TwoBindings;

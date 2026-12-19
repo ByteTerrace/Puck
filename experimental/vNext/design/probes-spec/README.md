@@ -19,9 +19,9 @@ The law project compiles these test files. No product depends on them.
 |---|---|
 | `module Mover`, `input stick: Stick`, `Zone`, `seat pad`, `Mover(stick = pad)` | One instance. The command is two snorm16 axes and u16 buttons. The input read points to the seat. See lang §1, plan §3, input §2, layout/stick. |
 | `rate 60`, `cpu 64 KiB`, `gpu 1 MiB` | 60 ticks per second, 65536 and 1048576 bytes declared. See plan §2 and budget §§2–3. |
-| `state`, `fixed`, defaults, `const step` | Four zero i64s at 0, 8, 16, 24. The constant is raw 262. See layout §§2, 4–5 and arithmetic §2. |
+| `state`, `fixed64`, defaults, `const step` | Four zero i64s at 0, 8, 16, 24. The constant is raw 262. See layout §§2, 4–5 and arithmetic §2. |
 | `tick`, `stick.x`, `stick.y`, products, sums, `clamp`, unary minus | SNORM to wide fixed. Multiply velocity by raw 58982 and axis by 262, rounding each product before adding. Store velocities first, then add them to positions and clamp to ±65536. See lang §1 and arithmetic §2. |
-| `pass`, `graphics`, `screen`, `clear`, `push`, `shown`, `f32x2`, `f32x4` | Clear to opaque black. The shown pair is at push offset 0 and linear RGBA at 16. See frame §§3–4 and layout §§2, 10. |
+| `pass`, `graphics`, `screen`, `clear`, `push`, `shown`, `float32x2`, `float32x4` | Clear to opaque black. The shown pair is at push offset 0 and linear RGBA at 16. See frame §§3–4 and layout §§2, 10. |
 | `vertex`, `vertex_index`, `corner`, pair addition, `position`, `fragment`, `color0`, `draw 3` | Add the per-index offset to the centre, append z = 0 and w = 1, return the push colour. See frame §3 and pir §§3, 5. |
 
 The two fixtures exercise different interfaces. The source uses four scalar fields, the vector plan uses two
@@ -33,7 +33,7 @@ uses a different clear colour. Do not compare a compiler's hashes for this sourc
 
 `probe/switch-spin` in [Spin.cs](Spin.cs) starts with [state/slice-tick1](../../spec/vectors/state/slice-tick1.hex)
 and branches from the 600-tick trace. All offsets below are decimal. Ranges are half-open. The epoch is 0.
-The edit adds `spin: fixed = 0` and updates it by `stick.x * 0.01` after the motion rule (`spec/pir.md` §7).
+The edit adds `spin: fixed64 = 0` and updates it by `stick.x * 0.01` after the motion rule (`spec/pir.md` §7).
 
 1. Prepare [plan/slice-spin](../../spec/vectors/plan/slice-spin.hex) against plan/slice. Its 565 bytes are
    32 header, 371 sim, 60 present and 102 budget. The shape descriptor grows from 32 to 40 bytes.

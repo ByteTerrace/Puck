@@ -757,15 +757,19 @@ public sealed class Parser {
         }
         if (Accept(TokenKind.OpenBracket)) {
             Type();
-            Expect(TokenKind.Semicolon, ";");
-            Expression();
-            Expect(TokenKind.CloseBracket, "]");
-            Close(m, SyntaxKind.ArrayType);
+            if (Accept(TokenKind.CloseBracket)) {
+                Close(m, SyntaxKind.ViewType);
+            } else {
+                Expect(TokenKind.Semicolon, ";");
+                Expression();
+                Expect(TokenKind.CloseBracket, "]");
+                Close(m, SyntaxKind.ArrayType);
+            }
         } else if (Accept(TokenKind.Ampersand)) {
             Type();
             Close(m, SyntaxKind.ReferenceType);
         } else if (Kind != TokenKind.Name || Reserved.Contains(Word)) {
-            Missing("a type", "fixed");
+            Missing("a type", "fixed64");
             Close(m, SyntaxKind.Missing);
         } else {
             Take();
@@ -784,6 +788,9 @@ public sealed class Parser {
                 Expect(TokenKind.Greater, ">");
             }
             Close(m, SyntaxKind.NamedType);
+        }
+        if (Accept(TokenKind.Question)) {
+            Close(m, SyntaxKind.MaybeType);
         }
         depth--;
     }
@@ -821,8 +828,10 @@ public sealed class Parser {
                 if (isLet) {
                     Expect(TokenKind.Assign, "=");
                     Expression();
+                    Failing();
                 } else if (Accept(TokenKind.Assign)) {
                     Expression();
+                    Failing();
                 }
                 Close(m, isLet ? SyntaxKind.Let : SyntaxKind.Var);
                 break;
@@ -890,9 +899,18 @@ public sealed class Parser {
     void EndStatement(int m) {
         if (Accept(TokenKind.Assign)) {
             Expression();
+            Failing();
             Close(m, SyntaxKind.Assign);
         } else {
             Close(m, Kind == TokenKind.CloseBrace ? SyntaxKind.Value : SyntaxKind.Call);
+        }
+    }
+
+    /// <summary>What a <c>let</c>, a <c>var</c> or an assignment does where its value is not there: <c>else { return none }</c> (spec/lang.md §11).</summary>
+    void Failing() {
+        if (Is("else")) {
+            Take();
+            Block();
         }
     }
 
@@ -950,7 +968,7 @@ public sealed class Parser {
 
     bool StartsExpression => Kind switch {
         TokenKind.Name => !Reserved.Contains(Word) || Word is "if" or "true" or "false" or "null" or "not" or "old",
-        TokenKind.Number or TokenKind.String or TokenKind.OpenParen or TokenKind.Minus or TokenKind.Tilde or TokenKind.Ampersand => true,
+        TokenKind.Number or TokenKind.String or TokenKind.OpenParen or TokenKind.OpenBracket or TokenKind.Minus or TokenKind.Tilde or TokenKind.Ampersand => true,
         _ => false,
     };
 
@@ -1104,6 +1122,11 @@ public sealed class Parser {
                 Expect(TokenKind.CloseParen, ")");
                 Close(m, SyntaxKind.Group);
                 break;
+            case TokenKind.OpenBracket:
+                // [Pair; n](v), and stack([u8; 64]): a type where a value stands, to make one or to be named.
+                Type();
+                callable = true;
+                break;
             default:
                 Missing("a value", "0");
                 Close(m, SyntaxKind.Missing);
@@ -1126,8 +1149,16 @@ public sealed class Parser {
             } else if (Kind == TokenKind.OpenBracket && !OnNewLine) {
                 Take();
                 Expression();
-                Expect(TokenKind.CloseBracket, "]");
-                Close(m, SyntaxKind.Element);
+                if (Accept(TokenKind.Range)) {
+                    if (Kind != TokenKind.CloseBracket) {
+                        Expression();
+                    }
+                    Expect(TokenKind.CloseBracket, "]");
+                    Close(m, SyntaxKind.Part);
+                } else {
+                    Expect(TokenKind.CloseBracket, "]");
+                    Close(m, SyntaxKind.Element);
+                }
             } else {
                 return;
             }
@@ -1152,12 +1183,7 @@ public sealed class Parser {
                 Close(a, SyntaxKind.Error);
                 continue;
             }
-            // load(vec4<u32>, p): a vector's type is a type here, and never the start of a comparison.
-            if (Word is "vec2" or "vec3" or "vec4" && KindAt(1) == TokenKind.Less && KindAt(2) == TokenKind.Name && KindAt(3) == TokenKind.Greater) {
-                Type();
-            } else {
-                Expression();
-            }
+            Expression();
             Close(a, SyntaxKind.Argument);
             if (Kind is TokenKind.CloseParen or TokenKind.CloseBrace or TokenKind.OpenBrace or TokenKind.End) {
                 break;

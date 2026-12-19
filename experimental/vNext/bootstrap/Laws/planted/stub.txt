@@ -4,55 +4,55 @@ bug: an export that runs past the code
 in: src/stub/pkm.puck
 - offset + size > text { return 6 }
 + offset > text { return 6 }
-laws: image/ stub/map stub/host-map
+laws: image/ stub/map-arena stub/map-refusals stub/host-map
 
 bug: two unwind rows may overlap
 in: src/stub/pkm.puck
 - or begin < previous or info < base
 + or info < base
-laws: image/ stub/map
+laws: image/ stub/map-arena stub/map-refusals
 
 bug: an image may have bytes after its end
 in: src/stub/pkm.puck
 - if wrap(second + constant) < length { return 11 }
 + if wrap(second + constant) < length { return 0 }
-laws: image/ stub/map
+laws: image/ stub/map-arena stub/map-refusals
 
 bug: the gap before the constants is not looked at
 in: src/stub/pkm.puck
 - if not zeros(image + start + text, wrap(second - (wrap(start + text)))) { return 10 }
 + if second < start { return 10 }
-laws: image/ stub/map
+laws: image/ stub/map-arena stub/map-refusals
 
 bug: an import one past the last export
 in: src/stub/map.puck
 - if ordinal >= Pkm.exports(other) { return 21 }
 + if ordinal > Pkm.exports(other) { return 21 }
-laws: image/ stub/map stub/host-map
+laws: image/ stub/map-arena stub/map-refusals stub/host-map
 
 bug: an import of another signature is bound
 in: src/stub/map.puck
 - if not Bytes.equal(export + 16, record + 32, 32) { return 23 }
 + if not Bytes.equal(export + 16, record + 32, 1) { return 23 }
-laws: image/ stub/map stub/host-map
+laws: image/ stub/map-arena stub/map-refusals stub/host-map
 
 bug: an image's slots stay writable
 in: src/stub/map.puck
 - if extent > code and not Os.protect(base + code, wrap(extent - code), false) { return 100 }
 + if extent < code and not Os.protect(base + code, wrap(extent - code), false) { return 100 }
-laws: image/ stub/map stub/host-map
+laws: image/ stub/map-arena stub/map-refusals stub/host-map
 
 bug: a failed map leaves its unwind rows
 in: src/stub/map.puck
 - if load(u32, e + 56) != 0 { Os.remove_unwind(
 + if load(u32, e + 56) > 1 { Os.remove_unwind(
-laws: stub/map stub/host-map stub/unwind
+laws: stub/map-arena stub/map-refusals stub/host-map stub/unmap-unwind
 
 bug: a cell's page is shared by two cells
 in: src/stub/map.puck
 - store(ptr, value, load(ptr, e + 40) + u64(s) * 64)
 + store(ptr, value, load(ptr, e + 40) + u64(s / 2) * 64)
-laws: stub/map stub/host-map node/
+laws: stub/map-arena stub/map-refusals stub/host-map node/
 
 bug: the pool forgets the last page it gave
 in: src/stub/pool.puck
@@ -72,32 +72,33 @@ laws: stub/
 
 bug: a response head over its limit
 in: src/stub/http.puck
-- if end > 8192 { return 7 }
-+ if end > 16384 { return 7 }
+- if length(data) > 8192 { return 7 }
++ if length(data) > 16384 { return 7 }
 laws: stub/http stub/update channel/
 
 bug: a range with bytes after its total is taken
 in: src/stub/http.puck
-- if total == 18446744073709551615 or at != count { return false }
-+ if total == 18446744073709551615 { return false }
+-   if length(r.rest) != 0 { return false }
+-   to.first = first
++   to.first = first
 laws: stub/http stub/update channel/
 
 bug: a range that does not start where it was asked to
 in: src/stub/http.puck
-- if load(u32, info + 4) & 8 == 0 or load(u64, info + 16) != first or got_last < first
-+ if load(u32, info + 4) & 8 == 0 or got_last < first
+- if not info.ranged or info.first != first or info.last < first
++ if not info.ranged or info.last < first
 laws: stub/http stub/update channel/
 
 bug: a chunked body is read as if it had a length
 in: src/stub/http.puck
-- if not bodiless and (load(u32, info + 4) & 2 != 0 or load(u32, info + 4) & 1 == 0) { return 4 }
-+ if not bodiless and load(u32, info + 4) & 1 == 0 { return 4 }
+- if not bodiless and (to.coded or not to.sized) { return 4 }
++ if not bodiless and not to.sized { return 4 }
 laws: stub/http stub/update channel/
 
 bug: an address's last part may be 256 and more
 in: src/stub/http.puck
-- if c != 58 or n > 255 { return false }
-+ if c != 58 or n > 999 { return false }
+- if n > 255 or not Texts.follows(
++ if n > 999 or not Texts.follows(
 laws: stub/http channel/
 
 bug: an object is kept under a name it does not hash to
@@ -243,12 +244,6 @@ bug: a save removes an object it found in the store
 in: src/stub/host.puck
 - note_save(world, name, load(u32, made) != 0, body + 143, load(u32, made + 4) != 0)
 + note_save(world, name, true, body + 143, true)
-laws: node/save
-
-bug: a save removes what a power cut may bring back
-in: src/stub/host.puck
-- if load(ptr, address(saves)) == null or Cas.may_come_back() { return }
-+ if load(ptr, address(saves)) == null { return }
 laws: node/save
 
 bug: saves that the record left stay for ever

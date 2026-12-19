@@ -9,7 +9,7 @@ namespace Puck.Pir;
 /// back end is checked against, alongside the arithmetic vectors. Memory is one byte array; a ptr is an index into it, and
 /// past <see cref="Frames"/> into the functions' own buffers, past <see cref="Statics"/> into the module's tables and cells, and from
 /// <see cref="Entries"/> one of its functions. Values travel as one exact integer per lane: an integer's value, a fixed's raw value, a
-/// bool's 0 or 1, an f32's bits. An f32 operation is IEEE 754's, to the nearest, as .NET's is; min and max give the second operand where
+/// bool's 0 or 1, a float32's bits. A float32 operation is IEEE 754's, to the nearest, as .NET's is; min and max give the second operand where
 /// the two do not order, as minss and maxss do.
 /// </summary>
 public sealed class Interpreter(Module module, byte[] memory) {
@@ -91,9 +91,12 @@ public sealed class Interpreter(Module module, byte[] memory) {
             case MultiplyWide m:
                 Set(m.Result, [m.Carryless ? Int.Carryless(V(m.A)[0], V(m.B)[0]) : V(m.A)[0] * V(m.B)[0]]);
                 break;
+            case Checksum c:
+                Set(c.Result, [Int.Crc32(V(c.State)[0], V(c.Word)[0])]);
+                break;
             case Carry c: {
                 var exact = c.Borrow ? V(c.A)[0] - V(c.B)[0] - V(c.In)[0] : V(c.A)[0] + V(c.B)[0] + V(c.In)[0];
-                Set(c.Result, [Int.Wrap(IntType.U64, exact)]);
+                Set(c.Result, [Int.Wrap(Kind.U64, exact)]);
                 Set(c.Out, [exact < 0 || exact > ulong.MaxValue ? 1 : 0]);
                 break;
             }
@@ -275,13 +278,13 @@ public sealed class Interpreter(Module module, byte[] memory) {
         }
     }
 
-    static FixedType FT(PType t) => t.Kind == Kind.Fixed ? FixedType.Fixed : FixedType.Fixed32;
-    static IntType IT(PType t) => Enum.Parse<IntType>(PType.Name(t.Kind), ignoreCase: true);
+    static Kind FT(PType t) => t.Kind == Kind.Fixed64 ? Kind.Fixed64 : Kind.Fixed32;
+    static Kind IT(PType t) => t.Kind;
 
     static float Real(BigInteger bits) => BitConverter.UInt32BitsToSingle((uint)bits);
     static BigInteger Bits(float x) => BitConverter.SingleToUInt32Bits(x);
 
-    /// <summary>The f32 nearest a whole number, the even one of two as near.</summary>
+    /// <summary>The float32 nearest a whole number, the even one of two as near.</summary>
     static float Nearest(BigInteger n) {
         var m = BigInteger.Abs(n);
         var shift = (int)Math.Max(0, (long)m.GetBitLength() - 24);
@@ -293,7 +296,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
     static BigInteger Arith(PType t, Arith op, Mode mode, BigInteger a, BigInteger b) {
         if (t.IsFloat) {
             var (x, y) = (Real(a), Real(b));
-            return Bits(op switch { Pir.Arith.Add => x + y, Pir.Arith.Sub => x - y, Pir.Arith.Mul => x * y, Pir.Arith.Div => x / y, Pir.Arith.Min => x < y ? x : y, Pir.Arith.Max => x > y ? x : y, _ => throw new NotSupportedException($"{op} on f32") });
+            return Bits(op switch { Pir.Arith.Add => x + y, Pir.Arith.Sub => x - y, Pir.Arith.Mul => x * y, Pir.Arith.Div => x / y, Pir.Arith.Min => x < y ? x : y, Pir.Arith.Max => x > y ? x : y, _ => throw new NotSupportedException($"{op} on float32") });
         }
         if (t.IsFixed) {
             var f = FT(t);
@@ -304,7 +307,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
                 Pir.Arith.Div => Fixed.Div(f, (long)a, (long)b),
                 Pir.Arith.Min => Fixed.Min(f, (long)a, (long)b),
                 Pir.Arith.Max => Fixed.MaxOf(f, (long)a, (long)b),
-                _ => throw new NotSupportedException($"{op} on fixed"),
+                _ => throw new NotSupportedException($"{op} on fixed64"),
             };
         }
         if (t.Kind == Kind.Bool) {
@@ -330,23 +333,23 @@ public sealed class Interpreter(Module module, byte[] memory) {
     }
 
     static BigInteger Convert(ConvertOp op, PType from, PType to, BigInteger a) => (op, from.Kind, to.Kind) switch {
-        (ConvertOp.Convert, Kind.Snorm16, Kind.F32) => Bits(MathF.Max((int)a / 32767f, -1f)),
-        (ConvertOp.Convert, _, Kind.F32) when from.IsInt => Bits(Nearest(a)),
-        (ConvertOp.Convert, _, Kind.F32) when from.IsFixed => Bits(Nearest(a) / Fixed.One),
+        (ConvertOp.Convert, Kind.Snorm16, Kind.Float32) => Bits(MathF.Max((int)a / 32767f, -1f)),
+        (ConvertOp.Convert, _, Kind.Float32) when from.IsInt => Bits(Nearest(a)),
+        (ConvertOp.Convert, _, Kind.Float32) when from.IsFixed => Bits(Nearest(a) / Fixed.One),
         (ConvertOp.Convert, Kind.Snorm16, _) when to.IsFixed => Fixed.FromSnorm16((int)a),
-        (ConvertOp.Convert, Kind.Fixed32, Kind.Fixed) => Fixed.ToFixed((long)a),
+        (ConvertOp.Convert, Kind.Fixed32, Kind.Fixed64) => Fixed.ToFixed((long)a),
         (ConvertOp.Convert, _, _) when from.IsInt && to.IsFixed => Fixed.FromInt(FT(to), a),
         (ConvertOp.Convert, _, _) when from.IsInt && to.IsInt => a,
         (ConvertOp.Convert, Kind.Ptr, _) or (ConvertOp.Convert, _, Kind.Ptr) => a,
         (ConvertOp.Round, _, _) => Int.Proved(IT(to), "round", Fixed.RoundToInt(FT(from), (long)a)),
         (ConvertOp.Floor, _, _) => Int.Proved(IT(to), "floor", Fixed.FloorToInt(FT(from), (long)a)),
-        (ConvertOp.Narrow, Kind.Fixed, Kind.Fixed32) => Fixed.ToFixed32((long)a),
+        (ConvertOp.Narrow, Kind.Fixed64, Kind.Fixed32) => Fixed.ToFixed32((long)a),
         (ConvertOp.Narrow, _, _) => Int.Sat(IT(to), a),
         (ConvertOp.Wrap, _, _) => Int.Wrap(IT(to), a),
         _ => throw new NotSupportedException($"{op} {from} → {to} is outside the reference interpreter"),
     };
 
-    static BigInteger FromBits(PType t, UInt128 bits) => t.Kind == Kind.F16 ? throw new NotSupportedException("the reference interpreter has no f16") : Literals.Value(t, bits);
+    static BigInteger FromBits(PType t, UInt128 bits) => t.Kind == Kind.Float16 ? throw new NotSupportedException("the reference interpreter has no float16") : Literals.Value(t, bits);
 
     static int Size(PType t) => t.Width / 8;
 

@@ -174,7 +174,7 @@ public static class Routines {
         }
 
         # One rounding: the top 39 bits or more as a word, its last bit standing for every bit below, then a power of two.
-        fn @f32_u128(%a: u128) -> (f32) effect floats {
+        fn @float32_u128(%a: u128) -> (float32) effect floats {
           %word = const u128 64
           %zero = const u64 0
           %one = const u64 1
@@ -182,31 +182,31 @@ public static class Routines {
           %low = wrap u64, %a
           %high = wrap u64, %ah
           %small = eq %high, %zero
-          %r = if %small -> (f32) {
-            %f = convert f32, %low
+          %r = if %small -> (float32) {
+            %f = convert float32, %low
             yield %f
           } else {
             %edge = const u64 33554432
             %near = lt %high, %edge
-            %q = if %near -> (f32) {
+            %q = if %near -> (float32) {
               %n = const u128 25
               %mask = const u64 33554431
-              %scale = const f32 33554432
+              %scale = const float32 33554432
               %s = shr %a, %n
               %t = wrap u64, %s
               %lost = and %low, %mask
               %any = ne %lost, %zero
               %bit = select %any, %one, %zero
               %u = or %t, %bit
-              %f1 = convert f32, %u
+              %f1 = convert float32, %u
               %g1 = mul %f1, %scale
               yield %g1
             } else {
-              %power = const f32 18446744073709551616
+              %power = const float32 18446744073709551616
               %rest = ne %low, %zero
               %last = select %rest, %one, %zero
               %v = or %high, %last
-              %f2 = convert f32, %v
+              %f2 = convert float32, %v
               %g2 = mul %f2, %power
               yield %g2
             }
@@ -215,13 +215,13 @@ public static class Routines {
           return %r
         }
 
-        fn @f32_i128(%a: i128) -> (f32) effect floats {
+        fn @float32_i128(%a: i128) -> (float32) effect floats {
           %zero = const i128 0
           %an = lt %a, %zero
           %am = sub.wrap %zero, %a
           %as = select %an, %am, %a
           %au = wrap u128, %as
-          %f = convert f32, %au
+          %f = convert float32, %au
           %m = neg %f
           %r = select %an, %m, %f
           return %r

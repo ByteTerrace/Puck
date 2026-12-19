@@ -161,7 +161,7 @@ public static unsafe class X64PassLaws {
     [Law("x86/last-word-over-the-edge")]
     public static void LastWord() {
         var bytes = Enumerable.Range(1, 64).Select(i => (byte)i).ToArray();
-        foreach (var type in new[] { "u128", "vec4<u32>", "vec4<u64>", "vec4<u128>" }) {
+        foreach (var type in new[] { "u128", "u32x4", "u64x4", "u128x4" }) {
             foreach (var step in new[] { int.MinValue, -1, 0, int.MaxValue }) {
                 foreach (var offset in new[] { 0, int.MaxValue - 8, int.MaxValue - 7, int.MaxValue }) {
                     var before = step == -1 ? int.MinValue : 0;
@@ -199,7 +199,7 @@ public static unsafe class X64PassLaws {
                     fixed (byte* src = bytes, dst = target) {
                         native.Call("copy", (nint)src - distance, (nint)dst - distance);
                     }
-                    var size = type switch { "vec4<u128>" => 64, "vec4<u64>" => 32, _ => 16 };
+                    var size = type switch { "u128x4" => 64, "u64x4" => 32, _ => 16 };
                     Assert.Bytes(bytes[..size], target[..size], $"{type} at {step} + {offset}");
                 }
             }
@@ -238,7 +238,7 @@ public static unsafe class X64PassLaws {
         var types = string.Join(", ", ids.Select(_ => "ptr"));
         var parameters = string.Join(", ", ids.Select(i => $"%a{i}: ptr"));
         var text = new StringBuilder($"module across\nfn @back({parameters}) -> ({types}) effect node {{\n return {List("a")}\n}}\n"
-            + "fn @main(%self: ptr, %n: i64) -> () effect node {\n %v = load vec4<u32>, %self + 0\n");
+            + "fn @main(%self: ptr, %n: i64) -> () effect node {\n %v = load u32x4, %self + 0\n");
         foreach (var i in ids) {
             text.Append($" %p{i} = index %self, %n, {places[i].scale}\n %q{i} = offset %p{i} + {places[i].step}\n");
         }
@@ -346,8 +346,8 @@ public static unsafe class X64PassLaws {
                 var module = Read($$"""
                     module floats
                     fn @main(%self: ptr) -> (u32) effect node {
-                      %x = load f32, %self + 0
-                      %y = load f32, %self + 4
+                      %x = load float32, %self + 0
+                      %y = load float32, %self + 4
                       %z = const u32 0
                       %yes = const bool true
                       %no = const bool false
@@ -384,7 +384,7 @@ public static unsafe class X64PassLaws {
     public static void LoopsAtEnds() {
         var tried = 0;
         foreach (var type in Whole) {
-            var t = Enum.Parse<IntType>(type, true);
+            var t = Kinds.Named(type)!.Value;
             var (least, most) = (Int.MinOf(t), Int.MaxOf(t));
             var text = new StringBuilder("module ends\n");
             var cases = new List<string>();
@@ -402,9 +402,9 @@ public static unsafe class X64PassLaws {
                             cases.Add($"{type} from {from} by {step}, {mode}, bound {bound}{(index ? ", with an index" : "")}{(leaves ? ", leaving by a condition" : "")}");
                             // The value is summed, and is the count of an address wherever all it comes to lies in memory: of 3 bytes for a whole byte, which
                             // wraps from one end to the other, and of 8, which an instruction scales by, and 24, which it does not, near zero.
-                            var (far, small) = (from + (step * (bound + 1)), t is IntType.I8 or IntType.U8);
+                            var (far, small) = (from + (step * (bound + 1)), t is Kind.I8 or Kind.U8);
                             var near = BigInteger.Min(from, far) >= -20 && BigInteger.Max(from, far) <= 20;
-                            string Reach(int by) => small || near ? $"  %at{by} = index %{(t == IntType.U8 ? "self" : "mid")}, %x, {by}\n  %old{by} = load i64, %at{by} + 0\n  %new{by} = add.wrap %old{by}, %t\n  store %new{by}, %at{by} + 0\n" : "";
+                            string Reach(int by) => small || near ? $"  %at{by} = index %{(t == Kind.U8 ? "self" : "mid")}, %x, {by}\n  %old{by} = load i64, %at{by} + 0\n  %new{by} = add.wrap %old{by}, %t\n  store %new{by}, %at{by} + 0\n" : "";
                             text.Append($"fn @{name}(%self: ptr, %go: i64) -> (i64) effect sim {{\n %from = const {type} {from}\n %step = const {type} {step}\n %zero = const i64 0\n %k = const i64 31\n %mid = offset %self + 512\n"
                                 + $" %last, %sum = loop {(index ? "%i " : "")}bound {bound} carry(%x: {type} = %from, %s: i64 = %zero) -> ({type}, i64) {{\n"
                                 + $"  %w = {(type == "i64" ? "add.wrap %x, %zero" : type == "u64" ? "wrap i64, %x" : "convert i64, %x")}\n  %m = mul.wrap %s, %k\n  %t = add.wrap %m, %w\n"

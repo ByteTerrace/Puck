@@ -48,8 +48,8 @@ sealed class WideSelector(MachineFunction made) {
 
     Operand[] Call(string routine, Operand[] args, params Place[] results) {
         made.MakesCalls = true;
-        var d = results.Select(p => New(p.Kind == PlaceKind.Xmm ? Kind.F32 : Kind.U64)).ToArray();
-        var shape = new CallShape(Routines.Symbol(routine), false, null, Places.Arguments(Convention.Puck, [.. args.Select(_ => AbiType.U64)]), results);
+        var d = results.Select(p => New(p.Kind == PlaceKind.Xmm ? Kind.Float32 : Kind.U64)).ToArray();
+        var shape = new CallShape(Routines.Symbol(routine), false, null, Places.Arguments(Convention.Puck, [.. args.Select(_ => Kind.U64)]), results);
         made.Operations.Add(new Operation(Code.Call, [.. d.Select(o => o.Register)], args) { Call = shape });
         return d;
     }
@@ -124,7 +124,7 @@ sealed class WideSelector(MachineFunction made) {
 
     /// <summary>A value held in another type's range, so its low word is that type's value.</summary>
     Operand[] Held(Kind from, Kind to, Operand[] x) {
-        var t = Enum.Parse<IntType>(to.ToString());
+        var t = to;
         if (Selector.Signed(from)) {
             x = Arithmetic(Arith.Max, Mode.Proved, from, x, Literal(Int.MinOf(t)));
         }
@@ -133,7 +133,7 @@ sealed class WideSelector(MachineFunction made) {
 
     public Operand[] Convert(ConvertOp op, Kind from, Kind to, Operand[] x) {
         if (!Selector.Wide(from)) {
-            if (from is Kind.Fixed or Kind.Fixed32) {
+            if (from is Kind.Fixed64 or Kind.Fixed32) {
                 var whole = Converted(op, from, Kind.I64, x[0]);
                 return [whole, Sign(whole)];
             }
@@ -144,15 +144,15 @@ sealed class WideSelector(MachineFunction made) {
         }
         if (Selector.Wide(to)) {
             return op == ConvertOp.Wrap ? x : to == Kind.U128 ? Arithmetic(Arith.Max, Mode.Proved, Kind.I128, x, [Zero, Zero])
-                : Arithmetic(Arith.Min, Mode.Proved, Kind.U128, x, Literal(Int.MaxOf(IntType.I128)));
+                : Arithmetic(Arith.Min, Mode.Proved, Kind.U128, x, Literal(Int.MaxOf(Kind.I128)));
         }
         switch (to) {
-            case Kind.Fixed or Kind.Fixed32:
+            case Kind.Fixed64 or Kind.Fixed32:
                 return [Converted(op, Kind.I64, to, Held(from, Kind.I64, x)[0])];
-            case Kind.F32:
-                return Call(from == Kind.I128 ? "f32_i128" : "f32_u128", x, new Place(PlaceKind.Xmm, 0));
+            case Kind.Float32:
+                return Call(from == Kind.I128 ? "float32_i128" : "float32_u128", x, new Place(PlaceKind.Xmm, 0));
             default:
-                return op == ConvertOp.Narrow ? [Held(from, to, x)[0]] : Selector.Size(to) == 8 ? [x[0]] : [Converted(ConvertOp.Wrap, Kind.U64, to, x[0])];
+                return op == ConvertOp.Narrow ? [Held(from, to, x)[0]] : to.Size == 8 ? [x[0]] : [Converted(ConvertOp.Wrap, Kind.U64, to, x[0])];
         }
     }
 }
@@ -195,7 +195,7 @@ static class Flags {
     static bool Keeps(Operation o) => o.Code switch {
         Code.Load or Code.Store or Code.Moves or Code.AddressOf or Code.Address => true,
         Code.MultiplyWide => o.Kind == Kind.U64,
-        Code.MultiplyCarryless => true,
+        Code.MultiplyCarryless or Code.Checksum => true,
         _ => false,
     };
 }
@@ -269,6 +269,22 @@ public sealed partial class Emitter {
         a.MoveWord(low, Xmm.X14);
         a.HighWord(high, Xmm.X14);
         WritePair(o, low, high);
+    }
+
+    /// <summary>A checksum's step, which changes the register its state is in.</summary>
+    void Checksum(Operation o) {
+        var (state, word) = (o.Uses[0], o.Uses[1]);
+        var d = Target(o.Defines[0], Rax);
+        if (In(word, d) && !Is(state, d)) {
+            d = Rax;
+        }
+        Into(d, state);
+        if (word.IsMemory) {
+            a.Crc32(d, At(word));
+        } else {
+            a.Crc32(d, Read(word, R11));
+        }
+        Write(o.Defines[0], d);
     }
 
     void WritePair(Operation o, Gpr low, Gpr high) => ParallelMove.Emit(a, [(SpotOf(o.Defines[0]), Spot.Of(low)), (SpotOf(o.Defines[1]), Spot.Of(high))]);

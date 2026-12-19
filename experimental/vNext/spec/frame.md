@@ -73,7 +73,7 @@ off  size    field
        u32 kind (1 graphics, 2 compute)
        u32 target (0xFFFFFFFF screen, else resource index)
        u32 load (0 clear, 1 load, 2 don't care)
-       f32 clear[4] (linear RGBA)
+       float32 clear[4] (linear RGBA)
        D vertex, D fragment, D compute (zero when absent)
        D push layout (zero when absent), u32 push size
        u32 vertices, u32 instances
@@ -107,7 +107,7 @@ then to `PRESENT_SRC_KHR` with stage `NONE` and access 0. Signal at `ALL_COMMAND
 
 Zero the push block each pass. `from` and `to` are byte offsets. Destinations strictly increase. Each source writes
 `count > 0` four-byte words within the block. Kind 1 copies from constant bytes, kind 4 from current present bytes.
-Kinds 2 and 3 convert present `fixed` and `fixed32` respectively to `f32`. Only these may set `interpolate` to 1.
+Kinds 2 and 3 convert present `fixed64` and `fixed32` respectively to `float32`. Only these may set `interpolate` to 1.
 With a valid previous half use `previous + (current − previous) × (alpha / 65536)`, otherwise use current.
 `FrameProgram.cs` checks these fields and source bounds (`FRM07`) given the present size.
 The executor (`drawing.puck`) draws graphics passes to the screen or images and refuses compute passes. It records
@@ -150,8 +150,9 @@ for good. `vkWaitForPresent2KHR` can. Present ids count from 1 and never start a
   is drawn for that start. A start that has passed is not made up. A frame waits for its start two cycles at most.
 - **What a present holds** is the refresh it aimed at, until something says otherwise: that it was presented after it, or that its return came
   late. How long a return takes after its refresh is the system's own (10.7 ms of 16.7 under KWin), so a return is
-  judged by the least lag of the last 64 to 128 presents, those left out that were believed elsewhere than they aimed: half a cycle or more beyond
-  it is a refresh later, one and a half two. The presents behind move with it. Nobody waits for `n - 1` to start `n + 1`.
+  judged by the least lag of the last 64 to 128 presents, those left out that were believed elsewhere than they aimed: two thirds of a
+  cycle or more beyond it seems a refresh later, one and two thirds two. One such return may be the compositor's own; three in a
+  row are believed, since what waits behind a late frame is late too. The presents behind move with it. Nobody waits for `n - 1` to start `n + 1`.
 - **The lead** is half a cycle, 1 ms longer after each frame that came late, and a cycle at most. What was added halves in 4,096 x ln 2 frames, 47 s at
   60 Hz. Open: frames that need more than half a cycle of the GPU's time miss one now and then while it shrinks; their own time, by two
   timestamps in the command buffer, belongs there as the least lead.
@@ -164,8 +165,9 @@ for good. `vkWaitForPresent2KHR` can. Present ids count from 1 and never start a
 - **No image:** a driver may give a minimized window no image (NVIDIA on Windows) or go on giving them (Intel). Without one the frame thread
   tries again at its next start or, where nothing is known of the display, every 16 ms after the first (`os-win/minimized-silent`).
 
-**What it cannot see.** Returns that come more than half a cycle before their refresh, or vary by more than two fifths of one, hide a queue until the next
-late frame empties it (law `gpu/pace` says how far it holds, on model displays of 24 to 360 Hz).
+**What it cannot see.** A return that comes before its refresh says that a present was handed over and not that it was seen, so nothing follows from
+it: DWM's were all so on an RTX 2060, and KWin's XWayland's are for some frames on end after a swapchain is replaced. While that lasts a queue stands until a late frame
+empties it. Law `gpu/pace` says how far the rest holds, on model displays of 24 to 360 Hz.
 
 **What a frame shows.** Tick `t` is due at `origin + t / rate`, which the tick thread keeps in one word, and the frame shows the world at its
 start less one tick and 3 ms, by when the slot of every tick due is published unless the machine is too busy to wake the tick thread.
