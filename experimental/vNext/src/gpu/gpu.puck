@@ -6,9 +6,11 @@
 // program, a present snapshot and an output target; the program's screen target, 0xFFFFFFFF, binds to that output, the
 // swapchain image for the slice, an offscreen target for portal views later). Swapchain replacement is the worker's
 // (work), never the frame thread's: it rebuilds only on a changed extent or when the swapchain is out of date, and
-// retires prior swapchains by their present fences (VK_EXT_swapchain_maintenance1), else by the timeline. Pipelines are
+// retires prior swapchains by their present fences (VK_EXT_swapchain_maintenance1), else by the timeline, destroying them
+// only while the frame thread is between frames (the gate word: a layer such as MangoHud frees a swapchain's state in
+// vkDestroySwapchainKHR while its acquire and present hooks still use it, which Vulkan allows). Pipelines are
 // built at prepare, keyed by their layout descriptor, and refused there when the driver reports spills (FRM02). The frame
-// thread creates nothing, destroys nothing and waits only for its own pacing and the bounded handover.
+// thread creates nothing, destroys nothing and waits only for its own pacing, the bounded handover and a destroy under way.
 //
 // The gpu block (zeroed, 64 KiB, the node's) holds all of its state at the offsets below.
 module Gpu
@@ -139,6 +141,7 @@ const observed: u64 = 14336    // 64 present observations, 16 each: present id, 
 const observations: u64 = 216  // count of present observations
 const suboptimal: u64 = 220    // SUBOPTIMAL from acquire, then from present, then OUT_OF_DATE from present: 3 counts
 const scanouts: u64 = 232      // count of scan-out timestamps
+const gate: u64 = 236          // 0 free, 1 the frame thread is in a frame (begin_frame to the end of present), 2 the worker is destroying retired swapchains (atomic)
 const scanned: u64 = 15360     // 64 scan-out timestamps, 16 each: present id, IMAGE_FIRST_PIXEL_OUT in domain ns
 const scan_domains: u64 = 21504 // after the program slots: each one's clock and swapchain serial, u32 each
 const refresh_duration: u64 = 240  // u64: the swapchain's refreshDuration, ns (VK_EXT_present_timing), 0 unknown
@@ -863,16 +866,48 @@ export fn work(host: Host, gpu: ptr) -> u32 {
     counter_value(f(gpu, e_counter), dev(gpu), load(u64, gpu + timeline), v)
     done = load(u64, v)
   }
+  var held = false
   for i in 0..4 {
     let c = chain(gpu, u32(i))
     if load(u32, c + c_state) == 2 and load(u32, c + c_released) == 1 {
       if (maintained and load(u32, c + c_outstanding) == 0) or (not maintained and done >= load(u64, c + c_last)) {
-        destroy_chain(gpu, u32(i))
-        store(u32, gpu + retired_count, wrap(load(u32, gpu + retired_count) + 1))
+        if not held { held = take_gate(host, gpu) }
+        if held {
+          destroy_chain(gpu, u32(i))
+          store(u32, gpu + retired_count, wrap(load(u32, gpu + retired_count) + 1))
+        }
       }
     }
   }
+  if held {
+    exchange(u32, gpu + gate, 0)
+    host.wake(gpu + gate, 1)
+  }
   return made
+}
+
+/// The worker takes the gate to destroy: at once when the frame thread is between frames, else once it leaves this frame
+/// (waiting up to 2 ms). Whether it holds the gate; if not, the retirement waits for a later step.
+fn take_gate(host: Host, gpu: ptr) -> bool {
+  if swap_if(u32, gpu + gate, 0, 2) == 0 { return true }
+  host.wait(gpu + gate, 1, 2000000)
+  return swap_if(u32, gpu + gate, 0, 2) == 0
+}
+
+/// The frame thread enters a frame: it holds the gate from begin_frame to the end of present. A destroy under way is
+/// waited for, bounded by 100 ms; false when it is still under way (the frame is skipped).
+fn enter_frame(host: Host, gpu: ptr) -> bool {
+  for i in 0..50 {
+    if swap_if(u32, gpu + gate, 0, 1) == 0 { return true }
+    host.wait(gpu + gate, 2, 2000000)
+  }
+  return false
+}
+
+/// The frame thread leaves its frame: the worker may destroy retired swapchains until the next begin_frame.
+fn leave_frame(host: Host, gpu: ptr) {
+  exchange(u32, gpu + gate, 0)
+  host.wake(gpu + gate, 1)
 }
 
 /// Asks for a swapchain check at the next frame boundary: the platform thread calls it on a size event. The worker
@@ -935,6 +970,16 @@ fn image_barrier_aspect(gpu: ptr, cmd: ptr, img: u64, src_stage: u64, src_access
 /// waits on them), acquires an image (bounded by 100 ms) and begins its command buffer. The image's target index, or
 /// none when the frame is skipped.
 export fn begin_frame(host: Host, gpu: ptr) -> u32 {
+  if not enter_frame(host, gpu) {
+    store(u32, gpu + skipped, wrap(load(u32, gpu + skipped) + 1))
+    return none
+  }
+  let i = begin(host, gpu)
+  if i == none { leave_frame(host, gpu) }
+  return i
+}
+
+fn begin(host: Host, gpu: ptr) -> u32 {
   let d = dev(gpu)
   let next = exchange(u32, gpu + pending, none)
   if next != none {
@@ -1003,6 +1048,12 @@ export fn begin_frame(host: Host, gpu: ptr) -> u32 {
 /// timeline, presented with its id and a present fence, then paced by waiting for present n - 2 on the swapchain it went
 /// to (bounded by 100 ms); a rebuild asked this frame hands the swapchain to the worker. 0 when presented.
 export fn present(host: Host, gpu: ptr) -> u32 {
+  let r = present_frame(host, gpu)
+  leave_frame(host, gpu)
+  return r
+}
+
+fn present_frame(host: Host, gpu: ptr) -> u32 {
   let d = dev(gpu)
   let k = load(u32, gpu + current)
   let c = chain(gpu, k)
