@@ -1,5 +1,5 @@
-/// Runs a migration program (spec/plan.md §6) from the running arena, which it only reads, into a new one at the new
-/// plan's defaults.
+/// Runs a migration program (spec/plan.md §6) from the running arena into a new one. Raw, since a world's `migrate` is
+/// machine code that takes addresses. The running arena is only read, and the new one is at its plan's defaults.
 raw module Migrations
 import Plans
 import Programs

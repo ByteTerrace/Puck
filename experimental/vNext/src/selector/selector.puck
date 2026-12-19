@@ -15,7 +15,7 @@
 ///     selector setup <dir> <server> <channel> <digest>
 ///
 /// is a player's whole install: this selector put into a folder, then the first install there.
-raw module Selector takes Bytes, Cas, Cpu, Gates, Http, Identities, Os, Records, Sha256, Terminal
+raw module Selector takes Bytes, Cas, Cpu, Gates, Http, Identities, Os, Records, Terminal
 import Os
 import Bytes
 import Cas

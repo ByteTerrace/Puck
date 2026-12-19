@@ -589,7 +589,7 @@ export fn sum(data: [u8], last: &[u8; 4]) -> u32 {
   checked to fit in 2^32 − 1 bytes, and `address(v)` gives the address back. Nobody checks the address, so both require a raw module.
 - `v[i]` is an element, read or assigned, whole or by a member, and `&v[i]` refers to one that is a struct. `v[a..b]` is the part from `a` up to but not
   including `b`, and `v[a..]` the rest; a part from the start writes `0`, `v[0..b]`. Indices and ends are whole numbers of up to 64 bits (a signed one proved
-  or checked `>= 0`). `load(u32, v)` and `store(u32, v, x)` read and write little-endian bytes at the start of `[u8]` (`&[u8]` for `store`), at any address:
+  or checked `>= 0`). `load(u32, v)` and `store(u32, v, x)` read and write little-endian bytes at the start of a view of whole numbers, `[u8]` most often (one that writes, for `store`), at any address:
   a whole number or vector of them, an enum or a set, and nothing that some bytes are not, as a struct, a `bool`, a fraction, an address or a view.
 - **Each access lies inside,** proved, or the `let`, `var` or assignment it stands in ends with `else { ... }`, which leaves by `return`, `break` or `continue`
   where one does not. The `else` answers for every access, `claim` and call to its left, in order, and what it checked holds for the code after the statement

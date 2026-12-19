@@ -13,7 +13,7 @@
 ///     puck first <store> <server> <channel> <own digest>
 ///
 /// is the first install, which the selector runs too.
-raw module Stub takes Boots, Bytes, Cas, Cpu, Gates, Heads, Host, Http, Identities, Map, Os, Pool, Records, Release, Replays, Root, Saves, Sha256, Terminal, Updates
+raw module Stub takes Boots, Bytes, Cas, Cpu, Gates, Heads, Host, Http, Identities, Map, Os, Pool, Records, Release, Replays, Root, Saves, Terminal, Updates
 import Os
 import Bytes
 import Cas

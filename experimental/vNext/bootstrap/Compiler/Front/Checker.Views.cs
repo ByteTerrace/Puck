@@ -547,10 +547,10 @@ public sealed partial class Checker {
 
     // ---- fitting
 
-    /// <summary>Whether a view of bytes holds a number of this type at its start.</summary>
+    /// <summary>Whether a view of bytes, or of whole numbers, which are bytes too, holds a number of this type at its start.</summary>
     bool Start(Ty type, Seen bytes, Syntax s, Syntax named, Edit fix) {
-        if (bytes.Type.Element != Byte) {
-            Error("T001", s.Span, $"a number is read from bytes, and this is {bytes.Type}; name an element", Stand(s.Span, "null"));
+        if (bytes.Type.Element.Scalar is not { IsInt: true }) {
+            Error("T001", s.Span, $"a number is read from bytes or whole numbers, and this is {bytes.Type}; name an element", Stand(s.Span, "null"));
             return false;
         }
         if (!type.IsTotal) {
@@ -558,7 +558,7 @@ public sealed partial class Checker {
             return false;
         }
         var size = Measure.Of(type.InMemory(), LayoutRule.State).Size;
-        return Inside(Number(size), 0, bytes.Length, "R011", s.Span, () => $"{(size == 1 ? "a byte is" : $"{size} bytes are")} not proved to lie here: this view has {Said(bytes.Length)} bytes; ask with an if, or give the let or the assignment an else", fix);
+        return Inside(Number((size + bytes.Type.Stride - 1) / bytes.Type.Stride), 0, bytes.Length, "R011", s.Span, () => $"{(size == 1 ? "a byte is" : $"{size} bytes are")} not proved to lie here: this view has {Said(bytes.Length)} {(bytes.Type.Stride == 1 ? "bytes" : $"elements of {bytes.Type.Stride} bytes")}; ask with an if, or give the let or the assignment an else", fix);
     }
 
     /// <summary>A view, an array in memory or a table, for what asks of the whole; null where the syntax is none of them.</summary>
