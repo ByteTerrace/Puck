@@ -209,6 +209,7 @@ public static partial class Step4LinuxLaws {
         Install(store, node);
         using var turn = Desktop.Turn();
         ulong kept = 0;
+        var newest = Digest.Zero;
         foreach (var killed in new[] { false, true }) {
             var what = killed ? "the X server killed" : "the client cut off";
             using var server = new XServer();
@@ -234,7 +235,9 @@ public static partial class Step4LinuxLaws {
                 Assert.Equal(1, lines.Count(l => l.StartsWith("the X server's connection is gone", StringComparison.Ordinal)), $"{what}: one line says why: {Log()}");
                 var checkpoint = lines.Select(l => Regex.Match(l, "^world slice [0-9a-f]+: checkpoint ([0-9a-f]{64}) after tick ([0-9]+)$")).SingleOrDefault(m => m.Success);
                 Assert.True(checkpoint is not null, $"{what}: the world is saved: {Log()}");
-                Assert.True(File.ReadAllText(Path.Combine(store.Path, "install")).Contains($" {checkpoint!.Groups[1].Value}\n", StringComparison.Ordinal), $"{what}: the install record names the checkpoint");
+                var record = InstallRecord.Parse(File.ReadAllText(Path.Combine(store.Path, "install"))).Checkpoints.Single();
+                Assert.Equal((checkpoint!.Groups[1].Value, newest), (record.Checkpoint.ToString(), record.Older), $"{what}: the install record names the checkpoint, and the one it continued");
+                newest = record.Checkpoint;
                 var tick = ulong.Parse(checkpoint.Groups[2].Value, CultureInfo.InvariantCulture);
                 Assert.True(tick > kept, $"{what}: it ticked on, {kept} then {tick}");
                 kept = tick;
