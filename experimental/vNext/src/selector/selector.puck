@@ -193,7 +193,7 @@ entry(start: ptr) -> u32 {
       say("refused: give an IPv4 address and port and a channel of at most 32 bytes\n")
       return 1
     }
-    if not Cas.create(b) { return 1 }
+    if not Cas.enter(b, true) { return 1 }
     if Bytes.equal(a, "setup", 6) { return setup(b, c, d, e) }
     return install(b, c, d, e)
   }
@@ -328,7 +328,7 @@ fn try_alone(root: ptr, server: ptr, record: ptr, count: u64, staged: ptr, made:
 
 // The launch loop: a trial once, then the active stub; a stub's exit 2 sends it round again.
 fn launch(root: ptr, server: ptr) -> u32 {
-  if not Cas.enter(root) { return 1 }
+  if not Cas.enter(root, false) { return 1 }
   let record = stack(65536)
   let path = stack(1024)
   for round in 0..16 {

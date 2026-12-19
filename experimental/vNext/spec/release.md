@@ -97,10 +97,11 @@ world at genesis. Only an absent record permits a fresh install. Restore a known
 
 ### The disk
 
-As the game starts, and before it writes, the selector and stub try the store's disk. It must keep a second opening of a
-locked file out (Linux refuses with `ENOLCK`, `ENOSYS` or `EOPNOTSUPP` where it cannot lock) and sync a directory (`EINVAL`
-where it cannot). Otherwise the player is told to move the game to a normal disk, and it ends with nothing changed.
-exFAT can do both. Law `stub/odd-disk`.
+Before sweeping temporary files or writing game data, each selector and stub checks the store. Linux first tries to sync
+the root directory even when another copy is running. `EINVAL`, `ENOSYS` or `EOPNOTSUPP` means it cannot. Windows
+flushes renames through the file itself. Both systems check file locking. If either check finds an unsupported operation,
+the program removes only its own new lock file and empty store directory, tells the player why and where to move the
+game, and exits. Law `stub/odd-disk`.
 
 ### Replacing the record
 

@@ -162,8 +162,11 @@ export fn sync_dir(path: ptr) -> bool {
   return synced
 }
 
-// Whether sync_dir just failed because the file system has no fsync for a directory, which it says with EINVAL.
-export fn no_directory_sync() -> bool { return load(i32, sys_errno()) == 22 }
+// EINVAL for a directory without fsync, ENOSYS or EOPNOTSUPP for an unsupported operation.
+export fn no_directory_sync() -> bool {
+  let code = load(i32, sys_errno())
+  return code == 22 or code == 38 or code == 95
+}
 
 export fn remove(path: ptr) -> bool { return sys_unlink(path) == 0 }
 

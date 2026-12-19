@@ -89,19 +89,20 @@ fn temporary_name(name: ptr) -> bool {
   return program and Bytes.unhex(scratch, name + 5, 32)
 }
 
-// Only the verbs that can create a store ask for its directory. Undo only our own creation, and only while it is empty.
-export fn create(root: ptr) -> bool {
-  let made = Os.create_dir(root)
-  if enter(root) { return true }
-  if made { Os.remove_dir(root) }
+// Even when another launch holds open, this one must be able to sync the directory. Try it before creating a lock file.
+export fn enter(root: ptr, create: bool) -> bool {
+  let fresh = create and Os.create_dir(root)
+  let unsynced = not Os.sync_dir(root) and Os.no_directory_sync()
+  if not unsynced and join(root) { return true }
+  if fresh { Os.remove_dir(root) }
+  let message = if unsynced then "This disk cannot hold the game: a power loss could undo your saves here.\nMove the whole game folder to your device's internal storage and start the game there.\n"
+    else "This disk cannot hold the game: Puck cannot lock files here to protect your saves.\nMove the whole game folder to your device's internal storage and start the game there.\n"
+  Os.report(message, Bytes.length(message, 1024))
   return false
 }
 
-// Enters the store at root, for as long as this process runs: what a writer that was killed left under tmp is removed, when nobody else is
-// in the store to be writing there. <root>/open is held for that by one process alone, and then by every one that uses the store together.
-// False, with the player told, on a disk that cannot keep a store (spec/release.md §4): one that does not lock, or cannot sync a directory. Both
-// are tried here, before anything else is written.
-export fn enter(root: ptr) -> bool {
+// Sweep a killed writer's files only while alone. Then hold <root>/open shared for life.
+fn join(root: ptr) -> bool {
   let path = stack(1024)
   let n = Bytes.append(path, 0, root)
   Bytes.append(path, u32(min(n, 512)), "/open")
@@ -110,13 +111,10 @@ export fn enter(root: ptr) -> bool {
   let lockless = alone == 0 and Os.no_locks()
   if alone != 0 or lockless {
     let twice = if lockless then 0 else Os.lock_file(path)
-    let unsynced = not Os.sync_dir(root) and Os.no_directory_sync()
-    if lockless or twice != 0 or unsynced {
+    if lockless or twice != 0 {
       if twice != 0 { Os.close(twice) }
       if alone != 0 { Os.close(alone) }
       if load(u32, made) != 0 { Os.remove(path) }
-      let message = "This disk cannot hold the game: it does not keep two programs from writing one file at once, or may lose what was saved when the power fails. Nothing was changed. Move the game's folder to a normal disk of this machine and start it there.\n"
-      Os.report(message, Bytes.length(message, 1024))
       return false
     }
     let tmp = stack(1024)
