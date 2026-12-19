@@ -36,6 +36,12 @@ public static class ViewPrograms {
         string Compared() => Some(8) ? $"x {Pick("<", "<=", ">=")} {Pick("0", "4", $"i64(length({View()}))")}" : $"{Number(1)} {Pick("<", "<=", "<", "<=", ">", ">=", "==", "!=")} {Number(1)}";
         string Condition() => rng.Next(4) switch { 0 => $"{Compared()} and {Compared()}", 1 => $"{Compared()} or {Compared()}", 2 when Some(2) => $"not ({Compared()})", _ => Compared() };
 
+        /// <summary>What a loop walks: as often as not a view that can be given anew, since a turn may shorten it.</summary>
+        string Turned() => Some(2) && views.FindLast(v => v.Mutable) is { Name: { } v } ? v : View();
+
+        /// <summary>The view is shorter from here on, which what was asked before the loop, or at its head, does not know.</summary>
+        string Shorter(string v) => Some(2) && views.Exists(x => x.Name == v && x.Mutable) ? $" if length({v}) > 0 {{ {v} = {v}[1..] }}" : "";
+
         /// <summary>An index, or one beside it.</summary>
         string Near(string i) => rng.Next(6) switch { 0 => $"{i} + 1", 1 => $"{i} - 1", _ => i };
 
@@ -104,6 +110,13 @@ public static class ViewPrograms {
                     return Use(View(), Number(1));
                 case 7: {
                     // What the condition asks is what the arm reaches.
+                    if (Some(4)) {
+                        // By a signed number, which may lie under nothing as well as past the end.
+                        var (w, s) = (View(), Pick("x", "x", "i64(a)", "x + 1"));
+                        var low = Pick($"{s} >= 0", $"{s} > -1", $"{s} > 0", $"{s} >= -1", $"0 <= {s}");
+                        var signed = Some(6) ? $"{s} < i64(length({w}))" : $"{low} and {s} < i64(length({w}))";
+                        return Closed(() => $"if {signed} {{ {(Some(3) ? Use(w, s) : $"sum = wrap(sum * 31 + u64({w}[{Near(s)}]))")} }}");
+                    }
                     var (v, i) = (View(), Number(1));
                     var asked = rng.Next(4) switch { 0 => $"{i} + 1 <= length({v})", 1 => $"length({v}) > {i}", 2 => $"{i} <= length({v})", _ => $"{i} < length({v})" };
                     return Closed(() => $"if {(Some(4) ? $"{asked} and {Compared()}" : asked)} {{ {Inner(() => Use(v, i))} }}{(Some(3) ? $" else {{ {Inner(() => Use(View(), Number(1)))} }}" : "")}");
@@ -113,20 +126,20 @@ public static class ViewPrograms {
                     return $"if {i} {Pick(">=", ">")} length({v}){(Some(4) ? $" or {Compared()}" : "")} {{ return sum }} {Use(v, i)}";
                 }
                 case 9 or 10: {
-                    var (v, i) = (View(), $"i{next++}");
+                    var (v, i) = (Turned(), $"i{next++}");
                     var over = Some(3) ? Number(1) : $"length({v})";
                     var text = $"for {i}: u64 in {(Some(3) ? Number(1) : "0")}..{over} bound {rng.Next(1, 12)} {{ ";
                     return Closed(() => {
                         numbers.Add((i, false));
-                        return $"{text}{Inner(() => Use(v, i))}{(Some(4) ? $" if {Compared()} {{ {Pick("break", "continue")} }}" : "")} }}";
+                        return $"{text}{Inner(() => Use(v, i))}{Shorter(v)}{(Some(4) ? $" if {Compared()} {{ {Pick("break", "continue")} }}" : "")} }}";
                     });
                 }
                 default: {
-                    var (v, i) = (View(), $"w{next++}");
+                    var (v, i) = (Turned(), $"w{next++}");
                     return Closed(() => {
                         var text = $"var {i}: u64 = {Pick("0", Number(1))} while {i} < {(Some(3) ? Number(1) : $"length({v})")}{(Some(3) ? $" and {v}[{i}] != 7" : "")} bound {rng.Next(1, 12)} {{ ";
                         numbers.Add((i, true));
-                        return $"{text}{Inner(() => Use(v, i))} {i} = {Pick($"{i} + 1", $"{i} + 1", $"wrap({i} + 2)")} }}";
+                        return $"{text}{Inner(() => Use(v, i))}{Shorter(v)} {i} = {Pick($"{i} + 1", $"{i} + 1", $"wrap({i} + 2)")} }}";
                     });
                 }
             }

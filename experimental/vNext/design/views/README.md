@@ -1,7 +1,7 @@
 # Views: addresses that carry their length
 
 Built: `spec/lang.md` §11 has the rules, `bootstrap/Compiler/Front/Checker.Views.cs`, `Facts.cs` and `Escapes.cs` the checker, and this says why. It answers the [review](https://github.com/ByteTerrace/Puck/blob/views-review/experimental/vNext/design/views/review.md), whose
-12 changes are listed at the end. The programs that must not pass came first: [`wrong/`](wrong) has 44, each with the answer it must get on its first line (laws `front/wrong-views/`). The six pieces of §4
+12 changes are listed at the end. The programs that must not pass came first: [`wrong/`](wrong) has 45, each with the answer it must get on its first line (laws `front/wrong-views/`). The six pieces of §4
 stand whole in `bootstrap/Laws/Views` and run (laws `views/`).
 
 2,487 raw `load`s and `store`s stand in `src/` and nothing checks one. 1,095 are in the stub, the selector, std and the node, which read what
@@ -263,9 +263,9 @@ The new compiler is `vnext-codegen` at `e001ba9c99`, which has not landed. Both 
 (3) `else` and `T?`, which become `if`s before the statement, in the order it is written: the lowering has nothing new but an expression that keeps a value first. (4) Exports with two results, which
 `spec/abi.md` §1 had and the compiler did not. (5) Where a view of a buffer goes, after the code is checked. (6) PIR writes one address, `null`, and simulation may name a table.
 
-**Who doubts the proofs.** The 44 are the holes that somebody thought of. `front/views-hold` grows random functions a statement at a time: what the checker refuses is left out, and every
+**Who doubts the proofs.** The 45 are the holes that somebody thought of. `front/views-hold` grows random functions a statement at a time: what the checker refuses is left out, and every
 access it proved is put to its values in the interpreter, at the last element as often as chance and the writer make it. It then compares the code with the interpreter. A wrong proof is a hole and not a wrong number, so this
-one counts: 80 programs ask some 12,000 proved accesses, some 1,500 with nothing to spare.
+one counts: 80 programs ask some 12,000 proved accesses, some 2,000 with nothing to spare.
 
 **To come, with the first module that is converted:** a law that counts each module's `claim`s and `address`es of views and lets the counts only fall.
 
