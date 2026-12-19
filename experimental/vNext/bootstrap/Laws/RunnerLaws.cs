@@ -438,7 +438,8 @@ static class RunnerLaws {
             Assert.True(Line("waiting: c/waits, 2 s for the desktop and the graphics card").Contains(who, StringComparison.Ordinal), text);
             Assert.True(Line("c/waits (").Contains("not run: in 3 seconds another run did not give up the desktop and the graphics card", StringComparison.Ordinal) && Line("c/waits (").Contains(who, StringComparison.Ordinal), text);
             foreach (var line in new[] { Line("pass a/timed"), Line("FAIL d/fails") }) {
-                Assert.True(line.Contains("; the machine: others used ", StringComparison.Ordinal) && line.Contains($"and other laws ran: {who}", StringComparison.Ordinal), text);
+                // A third checkout's run may be named before this one.
+                Assert.True(line.Contains("; the machine: others used ", StringComparison.Ordinal) && line.Contains("and other laws ran: ", StringComparison.Ordinal) && line.Contains(who, StringComparison.Ordinal), text);
             }
             Assert.True(!Line("pass b/quick").Contains("the machine", StringComparison.Ordinal), text);
         } finally {
