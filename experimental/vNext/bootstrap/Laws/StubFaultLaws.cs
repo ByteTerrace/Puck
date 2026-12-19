@@ -30,6 +30,7 @@ public static partial class StubLaws {
             var half = name == "write" ? "\n  if fate == 3 {\n    halved(file, bytes, count / 2)\n    end_now()\n  }" : "";
             text = Once(head, $"{head}\n  let fate = step(\"{name}\", {(name is "create" or "write" or "mkdir" ? "true" : "false")}){half}\n  if fate == 1 {{ return {refused} }}\n ");
         }
+        text = Once("export fn unix_seconds() -> u64 {", "export fn unix_seconds() -> u64 {\n  let told = told_clock()\n  if told != 0 { return told }\n ");
         var (foreign, body) = Windows
             ? ("foreign win64 \"kernel32.dll\" {\n  fn GetEnvironmentVariableA(name: ptr, buffer: ptr, size: u32) -> u32\n  fn TerminateProcess(process: ptr, code: u32) -> i32\n",
                 "fn asked(buffer: ptr) -> u32 { return GetEnvironmentVariableA(\"PUCK_FAULT\", buffer, 64) }\nfn end_now() { TerminateProcess(GetCurrentProcess(), 77) }\nfn refuse() { SetLastError(112) }\nfn halved(file: u64, bytes: ptr, count: u64) { WriteFile(ptr(file), bytes, u32(min(count, 1048576)), stack(8), null) }\n")
@@ -42,10 +43,20 @@ public static partial class StubLaws {
 
             cell steps
             {{body}}
+            // c: the wall clock says this many seconds, and nothing fails.
+            fn told_clock() -> u64 {
+              let text = stack(64)
+              let n = asked(text)
+              if n < 3 or n > 20 or load(u8, text + 1) != 99 { return 0 }
+              var seconds: u64 = 0
+              for i in 2..n bound 20 { seconds = wrap(seconds * 10 + u64(load(u8, text + i)) - 48) }
+              return seconds
+            }
             fn step(what: ptr, grows: bool) -> u32 {
               let text = stack(64)
               let n = asked(text)
               if n < 3 or n > 20 or (load(u8, text) != {{(int)who}} and load(u8, text) != 42) { return 0 }
+              if load(u8, text + 1) == 99 { return 0 }
               var at: u32 = 0
               for i in 2..n bound 20 { at = wrap(at * 10 + u32(load(u8, text + i)) - 48) }
               let now = wrap(add(u32, address(steps), 1) + 1)
@@ -221,6 +232,26 @@ public static partial class StubLaws {
             // A fault before the trial costs nothing: the next launch makes the update. One in the trial may cost the release (it is not tried twice).
             await LaunchAfter(store, channel.At, Path.GetFileName(store)[0] == 'a' ? "release 2" : "release 1|release 2");
         });
+    }
+
+    /// <summary>
+    /// The wall clock wrong by years, as a dead battery or a user leaves it: back to 1970 an update goes on, for nothing but a certificate's end
+    /// is asked of it; past that end the head is refused (REL13) and the installed release runs, and once the clock is right the update is made.
+    /// </summary>
+    [Law("stub/wrong-clock", Slow = true, Most = 160)]
+    public static void WrongClock() => WrongClockAsync().GetAwaiter().GetResult();
+
+    static async Task WrongClockAsync() {
+        var (_, a, _) = Faulty.Value;
+        foreach (var (what, clock, updates) in new[] { ("the first second of 1970", "1", true), ("2100", "4102444800", false) }) {
+            await using var channel = new HostileChannel();
+            channel.Release(1, a.Bytes, ReadyThen(1));
+            var store = StoreAt("clock", channel, a);
+            var second = channel.Release(2, a.Bytes, ReadyThen(2));
+            var accepted = $"accepted head 2 {second.Name}\nrelease 2\n";
+            Says(await RunFaulty("*c" + clock, store), 0, updates ? accepted : "refused REL13; running the installed release\nrelease 1\n", what);
+            Says(await RunFaulty("none", store), 0, updates ? "release 2\n" : accepted, $"{what}, then the right time");
+        }
     }
 
     /// <summary>

@@ -143,4 +143,63 @@ public static partial class StubLaws {
         Says(ran, 1, "refused: the 206's Content-Range is not the range asked for\n", "a range that stands still");
         Assert.Equal(2, asked, "the requests made");
     }
+
+    [System.Runtime.InteropServices.LibraryImport("ntdll.dll")]
+    private static partial int NtSuspendProcess(nint process);
+
+    [System.Runtime.InteropServices.LibraryImport("ntdll.dll")]
+    private static partial int NtResumeProcess(nint process);
+
+    static void Suspend(Process p, bool suspend) {
+        if (OperatingSystem.IsWindows()) {
+            Assert.Equal(0, suspend ? NtSuspendProcess(p.Handle) : NtResumeProcess(p.Handle), "Windows suspends and resumes the process");
+            return;
+        }
+        using var kill = Process.Start("kill", [suspend ? "-STOP" : "-CONT", p.Id.ToString(System.Globalization.CultureInfo.InvariantCulture)]);
+        kill.WaitForExit();
+    }
+
+    /// <summary>
+    /// A stub suspended in the middle of a download for longer than its patience, as a machine that sleeps suspends it, goes on when it is
+    /// resumed and makes the update: the time it did not run is not time it waited.
+    /// </summary>
+    [Law("stub/suspended-download", Slow = true)]
+    public static void SuspendedDownload() => SuspendedDownloadAsync().GetAwaiter().GetResult();
+
+    static async Task SuspendedDownloadAsync() {
+        var a = StubA;
+        await using var channel = new HostileChannel();
+        channel.Release(1, a.Bytes);
+        var store = StoreAt("suspended", channel, a);
+        var second = channel.Release(2, a.Bytes);
+        var (half, rest) = (new TaskCompletionSource(), new TaskCompletionSource());
+        var node = second.Nodes[0].Hash.ToString();
+        var bytes = channel.Objects.Single(b => Digest.Of(b).ToString() == node);
+        channel.Answer = async (path, stream, end) => {
+            if (path != "/o/" + node) {
+                return false;
+            }
+            await stream.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 200 OK\r\nContent-Length: {bytes.Length}\r\n\r\n"), end);
+            await stream.WriteAsync(bytes.AsMemory(0, bytes.Length / 2), end);
+            half.SetResult();
+            await rest.Task;
+            await stream.WriteAsync(bytes.AsMemory(bytes.Length / 2), end);
+            return true;
+        };
+        using var p = Start("run", store);
+        try {
+            await half.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            await Task.Delay(100);
+            Suspend(p, true);
+            await Task.Delay(12_000);
+            Suspend(p, false);
+            await Task.Delay(500);
+            rest.SetResult();
+            var output = await p.StandardOutput.ReadToEndAsync();
+            p.WaitForExit();
+            Says(new Ran(p.ExitCode, output), 0, $"accepted head 2 {second.Name}\nrelease 2\n", "the update after 12 s suspended");
+        } finally {
+            Killed(p);
+        }
+    }
 }
