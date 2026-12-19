@@ -267,15 +267,15 @@ public static class Composer {
             string[] names = [path[i], .. item?.Child(SyntaxKind.Lineage)?.All(SyntaxKind.Name).Select(n => n.Text) ?? []];
             var held = was;
             was = was is StructType st ? st.Fields.FirstOrDefault(f => names.Contains(f.Key))?.Type : null;
-            while (was is ArrayType a) {
-                was = a.Element;
-            }
             if (i == path.Length - 1) {
                 return (module, holder, item, held, was);
             }
+            while (was is ArrayType a) {
+                was = a.Element;
+            }
             type = type is null ? module.Fields.FirstOrDefault(f => f.Variable.Name == path[i])?.Variable.Type : ((Ty.Record)type).Members.FirstOrDefault(m => m.Name == path[i])?.Type;
-            while (type is Ty.Array a) {
-                type = a.Element;
+            while (type is Ty.Array b) {
+                type = b.Element;
             }
             var (name, home) = type switch { Ty.Record r => (r.Name, r.Home), Ty.Enum e => (e.Name, e.Home), _ => ("", null) };
             if (home is null || (home.Length == 0 ? module : modules.GetValueOrDefault(home)?.Symbol) is not { } next || !next.Declarations.TryGetValue(name, out holder)) {
@@ -318,7 +318,7 @@ public static class Composer {
             // a module whose state holds an array has none yet (lang.md §6), and what its structs hold keeps its type.
             var field = symbol.Fields.First(f => f.Variable.Name == path[1]);
             if (symbol.Fields.Any(f => f.Variable.Type.HoldsArray) && at.Item is { } item && at.Was is { } before) {
-                diagnostics.Add(r.Code, at.Module.Source, item.Nodes[0].Span, r.Text, new Edit(item.Nodes[0].Span, Ty.FromLayout(before) is { IsUnknown: false } type && type is not (Ty.Record or Ty.Enum) ? $"{type}" : "u32", StandIn: true));
+                diagnostics.Add(r.Code, at.Module.Source, item.Nodes[0].Span, r.Text, new Edit(item.Nodes[0].Span, Spelled(before) ?? "u32", StandIn: true));
             } else {
                 diagnostics.Add(r.Code, symbol.Source, field.Type, r.Text, Checker.SuggestMigration(symbol, running));
             }
@@ -335,6 +335,13 @@ public static class Composer {
         diagnostics.Add(r.Code, at.Module.Source, at.Holder.Kind == SyntaxKind.State ? at.Holder.Token(TokenKind.Name)!.Value.Span : at.Holder.Declared!.Value.Span, r.Text,
             new Edit(Span.At(at.Holder.Span.End - 1), $"  retired {name}{numbered}\n"));
     }
+
+    /// <summary>A layout's type as the source writes it, or null where only its declaration has a name for it.</summary>
+    static string? Spelled(LType t) => t switch {
+        ArrayType a => Spelled(a.Element) is { } element ? $"[{element}; {a.Count}]" : null,
+        ScalarType or VecType => Ty.FromLayout(t).ToString(),
+        _ => null,
+    };
 
     /// <summary>A migrate the derived program never calls would be code that looks as if it ran (spec/plan.md §6).</summary>
     static void UnusedMigrates(WorldSymbol world, IReadOnlyDictionary<string, ModuleProduct> modules, List<Block> blocks, WorldProduct old, Seq<MigrationOp> program, Diagnostics diagnostics) {

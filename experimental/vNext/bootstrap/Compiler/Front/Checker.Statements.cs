@@ -374,7 +374,7 @@ public sealed partial class Checker {
 
     /// <summary>
     /// <c>match x { a, b { ... } else { ... } }</c>: each name of x's enum has one arm, and else is what a number without a
-    /// name does. It never stands for a name, so a name added later is missed here, and said. It becomes ifs on a value read once.
+    /// name does. It never stands for a name, so a name added later is missed here, and said. The value is read once.
     /// </summary>
     Seq<Statement> Match(Syntax s, Ty result) {
         if (s.Nodes.Count == 0) {
@@ -399,9 +399,9 @@ public sealed partial class Checker {
             after = after is null ? flow : Flow.Join(after, flow);
             return body;
         }
-        var (arms, seen) = (new List<(Expr Condition, Seq<Statement> Body)>(), new HashSet<string>(StringComparer.Ordinal));
+        var (arms, seen) = (new List<(List<BigInteger> Numbers, Seq<Statement> Body)>(), new HashSet<string>(StringComparer.Ordinal));
         foreach (var arm in s.All(SyntaxKind.Arm)) {
-            Expr? condition = null;
+            var numbers = new List<BigInteger>();
             foreach (var n in arm.All(SyntaxKind.Name).Where(n => n.Text.Length > 0 && of is not null)) {
                 if (of!.Find(n.Text) is not { } value) {
                     var near = Nearest.To(n.Text, of.Values.Select(v => v.Name).Where(v => !seen.Contains(v)));
@@ -409,13 +409,12 @@ public sealed partial class Checker {
                 } else if (!seen.Add(n.Text)) {
                     Error("N002", n.Span, $"'{n.Text}' has an arm already; each name has one", Stand(arm.Span, ""));
                 } else {
-                    var here = new Comparison(Cmp.Eq, subject, new Literal(of, new[] { Literals.Bits(of.Whole, value.Number) }));
-                    condition = condition is null ? here : new Logic(false, condition, here);
+                    numbers.Add(value.Number);
                 }
             }
             var body = Arm(arm);
-            if (condition is not null) {
-                arms.Add((condition, body));
+            if (numbers.Count > 0) {
+                arms.Add((numbers, body));
             }
         }
         var others = s.All(SyntaxKind.Otherwise).ToList();
@@ -434,10 +433,37 @@ public sealed partial class Checker {
             after = after is null ? before : Flow.Join(after, before);
         }
         flow = after!;
-        for (var i = arms.Count - 1; i >= 0; i--) {
-            rest = new Statement[] { new Branch(arms[i].Condition, arms[i].Body, rest) };
+        return made.Concat(of is null ? Seq<Statement>.Empty : Arms(subject, of, arms, rest)).ToArray();
+    }
+
+    /// <summary>The names a match tries one after another. Past them it searches, which takes a step for each doubling and nests no deeper.</summary>
+    const int Tried = 16;
+
+    /// <summary>A match's arms as ifs: in their order where they are few, or else the arm's place found among the numbers, sorted, and then the arm by its place.</summary>
+    static Seq<Statement> Arms(Expr subject, Ty.Enum of, List<(List<BigInteger> Numbers, Seq<Statement> Body)> arms, Seq<Statement> rest) {
+        Comparison Is(BigInteger n) => new(Cmp.Eq, subject, new Literal(of, new[] { Literals.Bits(of.Whole, n) }));
+        var all = arms.SelectMany((a, i) => a.Numbers.Select(n => (Number: n, Arm: i))).OrderBy(x => x.Number).ToList();
+        if (all.Count <= Tried) {
+            for (var i = arms.Count - 1; i >= 0; i--) {
+                rest = new Statement[] { new Branch(arms[i].Numbers.Select(n => (Expr)Is(n)).Aggregate((a, b) => new Logic(false, a, b)), arms[i].Body, rest) };
+            }
+            return rest;
         }
-        return made.Concat(rest).ToArray();
+        var place = Whole(new Variable("arm", Ty.U32, VariableKind.Local, default));
+        var number = new Retyped(of.Number, subject);
+        Store At(int arm) => new(place, Constant(Ty.U32, arm));
+        // Halves a range until one is left; below says whether x lies under a place in it.
+        static Seq<Statement> Halved(int from, int to, Func<int, Expr> below, Func<int, Seq<Statement>> one) {
+            if (from + 1 == to) {
+                return one(from);
+            }
+            var half = (from + to) / 2;
+            return new Statement[] { new Branch(below(half), Halved(from, half, below, one), Halved(half, to, below, one)) };
+        }
+        var find = Halved(0, all.Count, i => new Comparison(Cmp.Lt, number, Constant(of.Number, all[i].Number)),
+            i => new Statement[] { new Branch(Is(all[i].Number), new Statement[] { At(all[i].Arm) }, Seq<Statement>.Empty) });
+        var take = Halved(0, arms.Count + 1, i => new Comparison(Cmp.Lt, new Read(place), Constant(Ty.U32, i)), i => i == arms.Count ? rest : arms[i].Body);
+        return find.Prepend(At(arms.Count)).Concat(take).ToArray();
     }
 
     /// <summary>The variables a loop's body assigns: what was proved of them before it no longer holds inside or after.</summary>

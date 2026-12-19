@@ -91,6 +91,27 @@ public static unsafe class TypeLaws {
         Assert.Equal("fn(ptr,u64)->u64", c.Modules["Queue"].Interface.Exports[0].Signature.Text, "a reference is one address");
     }
 
+    [System.Runtime.InteropServices.UnmanagedCallersOnly]
+    static int Take(int count, byte* waits) => count == 2 && *(ulong*)(waits + 24) == 10 && *(ulong*)(waits + 48 + 24) == 11 ? -4 : 0;
+
+    /// <summary>A C function takes a reference to an exported struct and gives an exported enum: what a Vulkan module is for.</summary>
+    [Law("types/foreign")]
+    public static void Foreign() {
+        var c = Good(Vk.Replace("export const most", "export enum Result: i32 { success = 0 lost = -4 }\nexport const most", StringComparison.Ordinal), """
+            module Queue
+            import Vk
+            foreign c { fn wait(count: u32, waits: &Vk.Semaphore) -> Vk.Result }
+            export fn go(f: ptr, waits: ptr) -> bool {
+              Vk.Semaphore(waits).value = 10
+              Vk.Semaphore(waits + size(Vk.Semaphore)).value = 11
+              return wait(f, 2, &Vk.Semaphore(waits)) == Vk.Result.lost
+            }
+            """);
+        using var native = Native.Load(c.Modules["Queue"].Pir!, ["go"]);
+        using var waits = new Room(new byte[96]);
+        Assert.Equal(1L, native.Call("go", (nint)(delegate* unmanaged<int, byte*, int>)&Take, (long)waits) & 1, "the C function read the waits and its answer has the enum's name");
+    }
+
     /// <summary>The wrong struct is refused where it is passed, and a reference to a struct that is not exported is an address to callers.</summary>
     [Law("types/wrong-struct")]
     public static void WrongStruct() {

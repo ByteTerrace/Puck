@@ -113,6 +113,20 @@ public static unsafe class EnumLaws {
         Assert.Equal(1, pir.Split("load u32").Length - 1, $"one load:\n{pir}");
     }
 
+    /// <summary>A match with an arm for each of many names finds one by halving, so its depth, which the compiler's stack follows, stays small.</summary>
+    [Law("enums/many-names")]
+    public static void Many() {
+        const int most = 1000;
+        var names = Enumerable.Range(0, most).ToList();
+        var c = Good($"module M\nenum E: u32 {{ {string.Join(' ', names.Select(i => $"n{i} = {i * 7}"))} }}\nexport fn f(p: ptr) -> u32 {{\n  match load(E, p) {{\n{string.Concat(names.Select(i => $"n{i} {{ return {i} }}\n"))}else {{ return 99999 }}\n}}\n}}\n");
+        using var native = Native.Load(c.Modules["M"].Pir!, ["f"]);
+        using var word = new Room(new byte[8]);
+        foreach (var (n, want) in new[] { (0u, 0L), (7u, 1L), (8u, 99999L), (7u * (most - 1), most - 1L), (uint.MaxValue, 99999L) }) {
+            BinaryPrimitives.WriteUInt32LittleEndian(word.Span, n);
+            Assert.Equal(want, native.Call("f", (long)word), $"the arm of {n}");
+        }
+    }
+
     /// <summary>An enum is the checker's: the code is what the same numbers written bare give.</summary>
     [Law("enums/cost-nothing")]
     public static void CostNothing() {

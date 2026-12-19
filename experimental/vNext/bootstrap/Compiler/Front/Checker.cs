@@ -764,7 +764,7 @@ public sealed partial class Checker {
         Ty.Plain { Type.Kind: Kind.Bool } => "false",
         Ty.Plain { Type.Kind: Kind.Ptr } => "null",
         _ when type.HoldsArray => "0",
-        Ty.Enum e => $"{e}.{e.Values[0].Name}",
+        Ty.Enum e => $"{e}.{(e.Values.FirstOrDefault(v => v.Number.IsZero) ?? e.Values[0]).Name}",
         Ty.Ref r => $"&{r.Target}(null)",
         Ty.Record r => $"{r}({string.Join(", ", r.Members.Select(m => $"{m.Name} = {Zero(m.Type)}"))})",
         _ => "0",
@@ -930,7 +930,7 @@ public sealed partial class Checker {
 
     void Exportable(FunctionSymbol f) {
         foreach (var p in f.Parameters.Where(p => !p.Type.IsUnknown && AbiOf(p.Type) is null)) {
-            Error("T017", p.Span, $"'{f.Name}' is exported, and {p.Type} does not cross a module boundary; pass its parts", Stand(f.Syntax.Token(TokenKind.Name)!.Value.Span, ""));
+            Error("T017", p.Span, $"'{f.Name}' is exported, and {p.Type} does not cross a module boundary; {(p.Type is Ty.Record ? "take a reference to it, or its parts" : "pass its parts")}", Stand(f.Syntax.Token(TokenKind.Name)!.Value.Span, ""));
         }
         if (f.Result != Ty.None && !f.Result.IsUnknown && AbiOf(f.Result) is null) {
             Error("T017", ResultNode(f.Syntax)!.Value.Span, $"'{f.Name}' is exported, and {f.Result} does not cross a module boundary; return one number, or keep the function inside the module", Stand(f.Syntax.Token(TokenKind.Name)!.Value.Span, ""));
