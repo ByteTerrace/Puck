@@ -1,7 +1,7 @@
 meaning: the trace's arena before the switch, named by checkpoint/slice
 expect: accept
-sha256: 98e667c90406b5a97c58a00c75df48fe1f63028261a798a172f69c154af2fdb6
+sha256: 209db61f7611d53796dbf126ccab198788d0737df883a6e54b54ea8448f3a64c
 in.plan: slice
 in.world: 6adffdc80fda66420446411d653ccfdde10a06598641fe536064766446873f61
 in.tick: 300
-state-hash: b4da9c9dce1206f189dba9bfe1db5c5d4e1a59897e1434323f294b4dd8431c2f
+state-hash: 6f67b80ffcaf66ed7535c30d28d79b377af458af69bd230e01dc4ee0a0cb575f
