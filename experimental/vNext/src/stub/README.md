@@ -33,11 +33,6 @@ The selector and stub read the same install record through `Cas.read_install`. I
 the header and all 120 retained identities, each with a 64-byte family and a checkpoint, including families absent from
 the current release. Law `stub/quit-many-worlds` crosses the first 4 KiB with a checkpoint and relaunches.
 
-On Windows a replacement of `install` (or of a corrupt object) that the OS refuses because another process has the file
-open, even shared for delete, is tried again every 5 ms for up to 200 ms: an indexer's or antivirus scan's read, or a
-law's poll, would otherwise cost a healthy trial its promotion. Law `stub/install-held-win` holds `install` open across
-the trial's `ready`.
-
 On a duplicate write the store verifies the existing bytes. If they no longer match the name it replaces them atomically
 with the verified temporary file. Law `stub/quit-refusals` checks the genesis launch after each refusal and the relaunch
 after writing a fresh checkpoint over a corrupt snapshot.

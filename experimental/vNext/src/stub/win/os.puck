@@ -131,18 +131,10 @@ export fn sync(file: u64) -> bool { return FlushFileBuffers(ptr(file)) != 0 }
 export fn close(file: u64) { CloseHandle(ptr(file)) }
 
 // Renames from to to: replacing an existing to, or refusing to, and written through, so the rename itself is
-// durable when this returns (MOVEFILE_WRITE_THROUGH). Windows refuses to replace a file that another process has open, even
-// one it shares for delete (ERROR_ACCESS_DENIED or ERROR_SHARING_VIOLATION); an indexer's or an antivirus scan's read ends in
-// moments, so a replacement is tried again every 5 ms for up to 200 ms.
+// durable when this returns (MOVEFILE_WRITE_THROUGH).
 export fn rename(from: ptr, to: ptr, replace: bool) -> bool {
   let flags: u32 = if replace then 9 else 8
-  for attempt in 0..40 {
-    if MoveFileExA(from, to, flags) != 0 { return true }
-    let error = GetLastError()
-    if not replace or error != 5 and error != 32 { return false }
-    Sleep(5)
-  }
-  return false
+  return MoveFileExA(from, to, flags) != 0
 }
 
 // After a rename the directory is durable already on Windows (see rename); Linux syncs it.
