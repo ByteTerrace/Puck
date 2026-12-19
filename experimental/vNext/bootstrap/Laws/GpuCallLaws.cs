@@ -217,6 +217,36 @@ public static unsafe class GpuCallLaws {
     }
 
     /// <summary>
+    /// A pipeline that the driver says spills is refused each time it is asked for (FRM02, spec/frame.md §2): the same frame program asked for again,
+    /// as an edit undone and made again does, is refused as it was the first time, and nothing of it is ever drawn.
+    /// </summary>
+    [Law("gpu/spills-twice")]
+    public static void SpillsTwice() {
+        using var s = new GpuStandIn(new GpuStandIn.Machine { Spills = 12 });
+        var (slice, _, shaders) = Programs();
+        foreach (var shader in shaders) {
+            s.Serve(shader);
+        }
+        var (program, schema, region, area) = (s.Serve(slice), s.Room(Plans.Slice.PresentSchema.Bytes), Region(s), s.Room((int)s.Call("Frames", "room")));
+        *(ulong*)(area + new Layouts(s.Compiled, "Frames", "Area")["os"]) = (1280UL << 32) | 720;
+        Publish(region, 1);
+        Assert.Equal(1L, s.Call("Frames", "open", s.Table, area) & 1, "the window opens");
+        int Refusals() => s.Lines.Count(l => l.StartsWith("log FRM02: pipeline 0 on Stand-in GPU reports Spilled VGPRs = 12: ", StringComparison.Ordinal));
+        var before = 0;
+        for (var scene = 1; scene <= 3; scene++) {
+            for (var f = 0; f < 6; f++) {
+                Assert.Equal(0L, s.Call("Frames", "frame", s.Table, area, scene, region, schema, program, 16, 60, 0), $"scene {scene} is not drawn");
+                s.Apart(() => s.Call("Frames", "swapchain", s.Table, area));
+            }
+            Assert.True(Refusals() > before, $"scene {scene}'s frame program is refused, and the log says why");
+            before = Refusals();
+        }
+        Assert.True(!s.Lines.Any(l => l.StartsWith("vkCmdDraw", StringComparison.Ordinal)), "nothing is drawn with a pipeline that spills");
+        var (made, gone) = (s.Lines.Count(l => l.StartsWith("vkCreateGraphicsPipelines", StringComparison.Ordinal)), s.Lines.Count(l => l.StartsWith("vkDestroyPipeline(", StringComparison.Ordinal)));
+        Assert.Equal(made, gone, "each refused pipeline is destroyed");
+    }
+
+    /// <summary>
     /// What a frame costs the engine's own code (pace to the end of present, through src/node/frames.puck), with a driver and a host that do
     /// nothing: the rest of a frame's time is theirs. A record and not a bar.
     /// </summary>
