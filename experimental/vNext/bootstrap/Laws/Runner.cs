@@ -30,6 +30,7 @@ public static class Runner {
             new("stub/copies-record", StubLaws.CopiesRecord),
             new("stub/record-every-byte", StubLaws.RecordEveryByte),
             new("gpu/edits", GpuEdits.Edits),
+            new("played/run", PlayedLaws.Played, Alone: true),
             new("gpu/values", GpuValueLaws.DeviceValues, seed => GpuValueLaws.OnDevice(seed, 4), Alone: true),
             new("xxh3/reference", Xxh3Laws.Reference),
             new("std/xxh3", Xxh3Laws.Language),

@@ -47,6 +47,7 @@ Use `--list` to see the names. After `--` give one or more names or groups, such
 | Checker diagnostics and fixes | `front/refused` |
 | Copying saves and recovering a damaged record | `stub/copies-record` and `stub/record-every-byte` |
 | GPU executor and shader results | `gpu/edits` and `gpu/values` |
+| The game as a player runs it: window, stick, refreshes, save, quit, resume | `played/run` (opens a window, 18 s) |
 | Hashes, signatures or fixed-point arithmetic | `xxh3/`, `std/` and `fixed/` against [reference answers](spec/vectors/README.md) |
 | Random inputs | Each `-new` law prints a fresh seed and the command to repeat it, for example `--again x86/programs 7` |
 

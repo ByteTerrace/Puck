@@ -40,6 +40,8 @@ public static partial class StubLaws {
     static Ran Run(params string[] args) => RunProgram(Linked.Value, args);
     static Ran Select(params string[] args) => RunProgram(Selector.Value, args);
 
+    internal static Process Start(params string[] args) => Start(Linked.Value, args);
+
     static Process Start(string path, string[] args) =>
         Process.Start(new ProcessStartInfo(path, args) { RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true })!;
 
