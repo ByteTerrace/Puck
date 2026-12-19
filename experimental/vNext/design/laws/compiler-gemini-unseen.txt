@@ -1,0 +1,99 @@
+# Compiler-area audit (gemini): 15 bugs UNSEEN by targeted laws AND all 960 quick laws in Everywhere.
+# Verified via confined `--plant --jobs 1` in an isolated scratch copy at HEAD f5698697ef.
+
+bug: audit atomic 32-bit xadd drops LOCK prefix
+in: bootstrap/Compiler/X64/Assembler.cs
+- public void LockedAdd(Mem m, Gpr r, int size) => Op(0xF0, size == 8, 1, 0xC1, (int)r, m);
++ public void LockedAdd(Mem m, Gpr r, int size) => Op(size == 8 ? 0xF0 : 0, size == 8, 1, 0xC1, (int)r, m);
+laws: atomic/
+
+bug: audit atomic 32-bit cmpxchg drops LOCK prefix
+in: bootstrap/Compiler/X64/Assembler.cs
+- public void LockedSwapIfRax(Mem m, Gpr r, int size) => Op(0xF0, size == 8, 1, 0xB1, (int)r, m);
++ public void LockedSwapIfRax(Mem m, Gpr r, int size) => Op(size == 8 ? 0xF0 : 0, size == 8, 1, 0xB1, (int)r, m);
+laws: atomic/
+
+bug: audit compiler identity drops Pir SpirV Executables code
+in: bootstrap/Compiler/Products/Identity.cs
+- libraries.Add(name, Code(image, pe, metadata));
++ libraries.Add(name, name is "puckc" or "Puck.Formats" ? Code(image, pe, metadata) : []);
+laws: compiler/
+
+bug: audit foreign-c outbound thunk skips i32 sign extension
+in: bootstrap/Compiler/X64/Thunks.cs
+- if (s.Result is { } r && r != AbiType.F32) {
++ if (s.Result is { } r && r is not (AbiType.F32 or AbiType.I32)) {
+laws: foreign-c/
+
+bug: audit interface checker ignores stack cost ceiling
+in: bootstrap/Compiler/Front/Interfaces.cs
+- Require.That(h.Operations <= w.Operations && h.Stack <= w.Stack, "R010",
++ Require.That(h.Operations <= w.Operations, "R010",
+laws: interfaces/
+
+bug: audit os-only convention check skips win64
+in: bootstrap/Compiler/Front/Checker.cs
+- if (!reachesOs && convention is Convention.SysV or Convention.Win64 && conventionToken is { } ct2) {
++ if (!reachesOs && convention is Convention.SysV && conventionToken is { } ct2) {
+laws: interfaces/os-only-convention
+
+bug: audit inliner ignores Always threshold
+in: bootstrap/Compiler/Lower/Inliner.cs
+- return size <= Always || (size <= Largest && size * added <= Growth && caller + size <= Whole);
++ return size <= Largest && size * added <= Growth && caller + size <= Whole;
+laws: inline/
+
+bug: audit inliner ignores Whole caller budget
+in: bootstrap/Compiler/Lower/Inliner.cs
+- return size <= Always || (size <= Largest && size * added <= Growth && caller + size <= Whole);
++ return size <= Always || (size <= Largest && size * added <= Growth);
+laws: inline/
+
+bug: audit inliner drops dead-arm pruning
+in: bootstrap/Compiler/Lower/Inliner.cs
+- case If x when Known(Of(x.Cond)) is { } truth:
++ case If x when false && Known(Of(x.Cond)) is { } truth:
+laws: inline/dead-arms-stay-legal
+
+bug: audit module interface drops types from Names
+in: bootstrap/Compiler/Products/Interface.cs
+- public IEnumerable<string> Names => exports.Select(e => e.Name).Concat(types.Select(t => t is Ty.Enum e ? e.Name : ((Ty.Record)t).Name)).Concat(constants.Select(c => c.Name));
++ public IEnumerable<string> Names => exports.Select(e => e.Name).Concat(constants.Select(c => c.Name));
+laws: types/implementation-exports-functions interfaces/refuse-extra
+
+bug: audit front sha256_msg2 skips node effect check
+in: bootstrap/Compiler/Front/Checker.Calls.cs
+- Node(s.Span, "it runs an instruction not every processor has");
++ if (name != "sha256_msg2") { Node(s.Span, "it runs an instruction not every processor has"); }
+laws: front/processor-is-node-code
+
+bug: audit front ranges-fixed always returns full range
+in: bootstrap/Compiler/Front/Types.cs
+- public static Range Fixed(Arith op, FixedType t, Range a, Range b) => op switch {
+-         Pir.Arith.Add => Corners(a, b, (x, y) => Formats.Fixed.Add(t, (long)x, (long)y)),
+-         Pir.Arith.Sub => Corners(a, b, (x, y) => Formats.Fixed.Sub(t, (long)x, (long)y)),
+-         Pir.Arith.Mul => Corners(a, b, (x, y) => Formats.Fixed.Mul(t, (long)x, (long)y)),
+-         Pir.Arith.Div when b.Low > 0 || b.High < 0 => Corners(a, b, (x, y) => Formats.Fixed.Div(t, (long)x, (long)y)),
+-         Pir.Arith.Min or Pir.Arith.Max => Arith(op, a, b),
+-         _ => new(-Formats.Fixed.Max(t), Formats.Fixed.Max(t)),
+-     };
++ public static Range Fixed(Arith op, FixedType t, Range a, Range b) => new(-Formats.Fixed.Max(t), Formats.Fixed.Max(t));
+laws: front/ranges-fixed
+
+bug: audit pir verifier skips duplicate name check
+in: bootstrap/Pir/Verifier.cs
+- Require.That(names.TryAdd(v.Name, v.Type), "PIR02",
++ Require.That(names.TryAdd(v.Name, v.Type) || true, "PIR02",
+laws: pir/refuse-twice
+
+bug: audit spirv gpu rules ignores OpSMod
+in: bootstrap/SpirV/GpuRules.cs
+- case Ops.SRem or Ops.SMod:
++ case Ops.SRem:
+laws: spirv/rule-no-signed-remainder
+
+bug: audit spirv Lower skips ProvedDivisor
+in: bootstrap/SpirV/Lower.cs
+- ProvedDivisor(y, e, b.Op, where, b.Result);
++ _ = (y, e, where, b.Result);
+laws: spirv/refuse-divisor spirv/refuse-divisor-minus-one spirv/refuse-remainder-divisor

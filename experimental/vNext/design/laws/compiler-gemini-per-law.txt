@@ -1,0 +1,110 @@
+# Compiler-area audit (gemini): 15 bugs PASSED by their targeted law(s), caught only later by a different law in Everywhere.
+# Verified via confined `--plant --jobs 1` in an isolated scratch copy at HEAD f5698697ef.
+
+# Target laws passed; caught by node/migrations.
+bug: audit migration sign-extends unsigned enum widenings
+in: bootstrap/Formats/Migration.cs
+- dst[e.FromSize..].Fill(e.Signed && src[^1] >= 0x80 ? (byte)0xFF : (byte)0);
++ dst[e.FromSize..].Fill(src[^1] >= 0x80 ? (byte)0xFF : (byte)0);
+laws: enums/hot-update/a-wider-type enums/hot-update/numbers-given-names
+
+# Target law passed; caught by x86/fixed-random.
+bug: audit fixed abs always negates
+in: bootstrap/Formats/Fixed.cs
+- public static long Abs(FixedType t, long a) => Math.Abs(Check(t, a));
++ public static long Abs(FixedType t, long a) => -Check(t, a);
+laws: fixed/add
+
+# Target law passed; caught by x86/fixed-random.
+bug: audit fixed min always returns first operand
+in: bootstrap/Formats/Fixed.cs
+- public static long Min(FixedType t, long a, long b) => Math.Min(Check(t, a), Check(t, b));
++ public static long Min(FixedType t, long a, long b) => Check(t, a);
+laws: fixed/add
+
+# Target law passed; caught by front/bounds (OverflowException).
+bug: audit front ranges-join returns Range.Any
+in: bootstrap/Compiler/Front/Types.cs
+- public Range Join(Range o) => new(BigInteger.Min(Low, o.Low), BigInteger.Max(High, o.High), ExcludesZero && o.ExcludesZero);
++ public Range Join(Range o) => Any;
+laws: front/ranges-join
+
+# Target law passed; caught by x86/forms (PIR13).
+bug: audit pir literals zeroes fixed32
+in: bootstrap/Pir/Text.cs
+- return t.Kind == Kind.Fixed ? (ulong)raw : (uint)(int)raw;
++ return t.Kind == Kind.Fixed ? (ulong)raw : 0;
+laws: pir/literals
+
+# Target law passed; caught by front/conditions-narrow (PIR13).
+bug: audit pir interpreter zeroes int-to-int convert
+in: bootstrap/Pir/Interpreter.cs
+- (ConvertOp.Convert, _, _) when from.IsInt && to.IsInt => a,
++ (ConvertOp.Convert, _, _) when from.IsInt && to.IsInt => 0,
+laws: pir/control-runs
+
+# Target law passed; caught by gpu/forms (NVIDIA GeForce RTX 4070).
+bug: audit spirv Lower swaps clamp Lo and Hi
+in: bootstrap/SpirV/Lower.cs
+- env[c.Result.Name] = Min(Max(Get(c.X), Get(c.Lo)), Get(c.Hi));
++ env[c.Result.Name] = Min(Max(Get(c.X), Get(c.Hi)), Get(c.Lo));
+laws: spirv/clamp-crossed-lanes
+
+# Target law passed; caught by x86/forms.
+bug: audit x86 ToFloat drops u64 >= 2^63 branch
+in: bootstrap/Compiler/X64/Emitter.cs
+- a.Jump(Cc.Sign, high);
++ _ = high;
+laws: x86/floats
+
+# Target law passed; caught by x86/forms.
+bug: audit x86 JumpUnless drops f32 Eq NaN check
+in: bootstrap/Compiler/X64/Emitter.cs
+- if (o.Cmp == Cmp.Eq) {
+-             a.Jump(Cc.Parity, label);
+-             a.Jump(Cc.NotEqual, label);
++ if (o.Cmp == Cmp.Eq) {
++             a.Jump(Cc.NotEqual, label);
+laws: x86/floats
+
+# Target law passed; caught by pir/literals (ArgumentException).
+bug: audit fixed Shortest rejects Fixed32
+in: bootstrap/Formats/Fixed.cs
+- public static string Shortest(FixedType t, long raw) {
++ public static string Shortest(FixedType t, long raw) { if (t == FixedType.Fixed32) { throw new ArgumentException("no fixed32"); }
+laws: fixed/shortest-round-trips
+
+# Target law passed; caught by gpu/bits-readback (NVIDIA GeForce RTX 4070).
+bug: audit spirv Lower swaps rotl and rotr
+in: bootstrap/SpirV/Lower.cs
+- Arith.Rotl or Arith.Rotr => Rotate(x, y, b.Op == Arith.Rotr),
++ Arith.Rotl or Arith.Rotr => Rotate(x, y, b.Op == Arith.Rotl),
+laws: spirv/bits
+
+# Target law passed; caught by front/bounds.
+bug: audit spirv Lower disables IMul via PIR11
+in: bootstrap/SpirV/Lower.cs
+- Arith.Mul => Emit(t, e.IsFloat ? Ops.FMul : Ops.IMul, x, y),
++ Arith.Mul => throw new Refusal("PIR11", "mul disabled"),
+laws: spirv/forms
+
+# Target law passed; caught by gpu/bits-readback (NVIDIA GeForce RTX 4070).
+bug: audit spirv Lower swaps Select arms
+in: bootstrap/SpirV/Lower.cs
+- env[s.Result.Name] = Emit(s.Result.Type, Ops.Select, Get(s.Cond), Get(s.A), Get(s.B));
++ env[s.Result.Name] = Emit(s.Result.Type, Ops.Select, Get(s.Cond), Get(s.B), Get(s.A));
+laws: spirv/cover
+
+# Target law passed; caught by x86/bits.
+bug: audit x86 rorx forces 32-bit width
+in: bootstrap/Compiler/X64/Assembler.cs
+- public void RotateRight(Gpr d, Gpr s, int count, int size) {
++ public void RotateRight(Gpr d, Gpr s, int count, int size) { size = 4;
+laws: x86/sigma-is-rorx
+
+# Target law passed; caught by products/form-a-edits.
+bug: audit enums migrate skips CopyTo arena
+in: bootstrap/Formats/Migration.cs
+- newBlock.CopyTo(arena, (int)b.Offset);
++ _ = newBlock;
+laws: enums/migrate
