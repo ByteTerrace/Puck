@@ -110,6 +110,22 @@ export fn open_object(root: ptr, name: ptr, view: ptr, count: ptr) -> u32 {
   return 0
 }
 
+// Whether the program in the store under name may follow the running one (Os.unfit_to_follow); if not, failure says why.
+export fn may_follow(root: ptr, name: ptr) -> bool {
+  let path = stack(1024)
+  object_path(root, name, path)
+  let status = Os.unfit_to_follow(path)
+  if status == 0 { return true }
+  let why = stack(64)
+  Bytes.append(why, 0, ": Windows says 0x")
+  let big = stack(4)
+  for i in 0..4 { store(u8, big + u64(i), u8((status >> (24 - i * 8)) & 0xFF)) }
+  Bytes.hex(why + 17, big, 4)
+  Bytes.append(why, 25, " of its signature")
+  note_why("verify", path, why)
+  return false
+}
+
 // Ends a view open_object gave.
 export fn drop(view: ptr) { Os.release(view) }
 

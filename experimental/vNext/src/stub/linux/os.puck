@@ -181,6 +181,9 @@ export fn own_path(buffer: ptr, capacity: u32) -> u64 {
   return u64(n)
 }
 
+// Linux programs carry no Authenticode signature: the manifest alone says what may follow (spec/release.md §5).
+export fn unfit_to_follow(path: ptr) -> u32 { return 0 }
+
 // The OS's error for the call that just failed (errno).
 export fn last_error() -> u32 { return u32(load(i32, sys_errno()) & 0x7FFFFFFF) }
 

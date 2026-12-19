@@ -49,14 +49,14 @@ public static class LinkLaws {
             var gui = Linked("gui.exe", Subsystem.WindowsGui, "--subsystem", "gui");
             Assert.Equal((plain.Length, 1), (gui.Length, plain.Zip(gui).Count(b => b.First != b.Second)), "only the subsystem differs");
 
-            string[] named = ["--product", "Puck", "--company", "Puck", "--version", "1.2.3.4"];
+            string[] named = ["--product", "Puck", "--company", "ByteTerrace", "--version", "1.2.3.4"];
             var whole = Linked("named.exe", Subsystem.WindowsGui, ["--subsystem", "gui", .. named, "--description", "Ends at once"]);
             using (var reader = new PEReader(new MemoryStream(whole))) {
                 Assert.True(reader.PEHeaders.PEHeader!.ResourceTableDirectory.Size > 0, "a named program has resources");
             }
             if (OperatingSystem.IsWindows()) {
                 var v = FileVersionInfo.GetVersionInfo(Path.Combine(folder.FullName, "named.exe"));
-                Assert.Equal(("Puck", "Puck", "1.2.3.4", "Ends at once", "named.exe"), (v.ProductName, v.CompanyName, v.FileVersion, v.FileDescription, v.OriginalFilename), "what it says it is");
+                Assert.Equal(("Puck", "ByteTerrace", "1.2.3.4", "Ends at once", "named.exe"), (v.ProductName, v.CompanyName, v.FileVersion, v.FileDescription, v.OriginalFilename), "what it says it is");
             }
 
             var elf = Path.Combine(folder.FullName, "quit");

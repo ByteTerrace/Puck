@@ -57,18 +57,18 @@ public static class ReleaseToolLaws {
             File.WriteAllBytes(testStub, StubLaws.StubBytes(ExecutablePlatform.Windows, StubLaws.RootModule(Convert.FromHexString(Releases.Root))));
             Assert.Refuses("REL22", () => Puck.Channel.Program.CheckStub("win", File.ReadAllBytes(testStub)), "the tool's check refuses a stub with the test root");
             Assert.Equal(1, Channel("release", at, "test", secret, cert, products, $"stub:win={testStub}", $"stub:linux={stubLinux}",
-                $"node:win={Digest.Of(nodeWin)}", $"node:linux={Digest.Of(nodeLinux)}", $"world:probe={Digest.Of(world)}"), "a release whose stub carries the test root is refused");
+                $"node:win={Digest.Of(nodeWin)}", $"node:linux={Digest.Of(nodeLinux)}", $"world:probe={Digest.Of(world)}", "unsigned"), "a release whose stub carries the test root is refused");
             Assert.True(serverStore.ReadRecord("heads/test") is null, "and nothing was published");
             var anonymous = Path.Combine(dir, "anonymous.exe");
             File.WriteAllBytes(anonymous, StubLaws.StubBytes(ExecutablePlatform.Windows, owner, named: false));
             Assert.Refuses("REL24", () => Puck.Channel.Program.CheckStub("win", File.ReadAllBytes(anonymous)), "the tool's check refuses a Windows stub that does not say what it is");
             Assert.Equal(1, Channel("release", at, "test", secret, cert, products, $"stub:win={anonymous}", $"stub:linux={stubLinux}",
-                $"node:win={Digest.Of(nodeWin)}", $"node:linux={Digest.Of(nodeLinux)}", $"world:probe={Digest.Of(world)}"), "a release with an anonymous stub is refused");
+                $"node:win={Digest.Of(nodeWin)}", $"node:linux={Digest.Of(nodeLinux)}", $"world:probe={Digest.Of(world)}", "unsigned"), "a release with an anonymous stub is refused");
             Assert.True(serverStore.ReadRecord("heads/test") is null, "before it is signed: nothing was published");
             var nodeFile = Path.Combine(dir, "node-win.plan");
             File.WriteAllBytes(nodeFile, nodeWin);
             Assert.Equal(0, Channel("release", at, "test", secret, cert, products, $"stub:win={stubWin}", $"stub:linux={stubLinux}",
-                $"node:win={nodeFile}", $"node:linux={Digest.Of(nodeLinux)}", $"world:probe={Digest.Of(world)}"), "puck-channel release");
+                $"node:win={nodeFile}", $"node:linux={Digest.Of(nodeLinux)}", $"world:probe={Digest.Of(world)}", "unsigned"), "puck-channel release");
             Manifest Head() => Manifest.Parse(Encoding.ASCII.GetString(serverStore.Read(Digest.Parse(Encoding.ASCII.GetString(serverStore.ReadRecord("heads/test")!).Trim(), "REL03", "head"))!));
             var head = Head();
             Assert.Equal(1ul, head.Sequence, "the channel's first head");
@@ -83,11 +83,12 @@ public static class ReleaseToolLaws {
             byte[] Stub(Manifest m) => serverStore.Read(m.Stubs.Single(s => s.Platform == "win").Hash)!;
             Manifest Next(string win, string what) {
                 Assert.Equal(0, Channel("release", at, "test", secret, cert, products, $"stub:win={win}", $"stub:linux={stubLinux}",
-                    $"node:win={nodeFile}", $"node:linux={Digest.Of(nodeLinux)}", $"world:probe={Digest.Of(world)}"), what);
+                    $"node:win={nodeFile}", $"node:linux={Digest.Of(nodeLinux)}", $"world:probe={Digest.Of(world)}", "unsigned"), what);
                 return Head();
             }
             var linked = File.ReadAllBytes(stubWin);
             Assert.Equal(("0.0.0.1", "sequence 1, parent 0000000000000000"), (PeIdentity.Read(Stub(head))!.Version, PeIdentity.Read(Stub(head))!.VersionText!), "the first release's version");
+            Assert.Equal(("Puck", "ByteTerrace"), (PeIdentity.Read(Stub(head))!.Product, PeIdentity.Read(Stub(head))!.Company), "whose it is");
             Assert.Bytes(linked, PeIdentity.Stamp(Stub(head), PeIdentity.Read(linked)!), "nothing else of the stub changed");
             var second = Next(stubWin, "a second release");
             Assert.Equal((2ul, head.Stubs.Single(s => s.Platform == "win").Hash), (second.Sequence, second.Stubs.Single(s => s.Platform == "win").Hash), "an unchanged stub is the last release's, version and all");
@@ -104,7 +105,7 @@ public static class ReleaseToolLaws {
             var kept = Directory.GetFiles(Path.Combine(dir, "server"), third.Stubs.Single(s => s.Platform == "win").Hash.ToString(), SearchOption.AllDirectories).Single();
             File.Move(kept, kept + ".lost");
             Assert.Equal(1, Channel("release", at, "test", secret, cert, products, $"stub:win={changed}", $"stub:linux={stubLinux}",
-                $"node:win={nodeFile}", $"node:linux={Digest.Of(nodeLinux)}", $"world:probe={Digest.Of(world)}"), "a release after one whose stub the channel lost is refused (REL26)");
+                $"node:win={nodeFile}", $"node:linux={Digest.Of(nodeLinux)}", $"world:probe={Digest.Of(world)}", "unsigned"), "a release after one whose stub the channel lost is refused (REL26)");
             File.Move(kept + ".lost", kept);
             Assert.Equal(third.Name, Head().Name, "and the head stays");
             var of = PeIdentity.Read(linked)!;

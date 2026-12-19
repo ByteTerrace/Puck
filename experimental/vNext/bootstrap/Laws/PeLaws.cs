@@ -322,6 +322,37 @@ public static partial class PeLaws {
         }) {
             Assert.True(PeIdentity.Read(bytes) is null, $"{what}: no identity of ours");
         }
+        // A signature is looked past: a table of whole certificates at the file's end, its entry, and the CheckSum a signer writes.
+        byte[] Signed(byte[] program, int at, int entry, params int[] certificates) {
+            var b = new byte[program.Length + certificates.Sum(c => (c + 7) / 8 * 8)];
+            program.CopyTo(b, 0);
+            var p = program.Length;
+            foreach (var c in certificates) {
+                BinaryPrimitives.WriteInt32LittleEndian(b.AsSpan(p), c);
+                BinaryPrimitives.WriteInt32LittleEndian(b.AsSpan(p + 4), 0x0002_0200);
+                p += (c + 7) / 8 * 8;
+            }
+            BinaryPrimitives.WriteInt32LittleEndian(b.AsSpan(0x58 + 64), 0x12345);
+            BinaryPrimitives.WriteInt32LittleEndian(b.AsSpan(0x58 + 144), at);
+            BinaryPrimitives.WriteInt32LittleEndian(b.AsSpan(0x58 + 148), entry);
+            return b;
+        }
+        foreach (var from in programs) {
+            var length = from.Bytes.Length;
+            var signed = Signed(from.Bytes, length, 1512, 1001, 500);
+            Assert.Bytes(from.Bytes, PeSignature.Remove(signed)!, "the program that was signed");
+            Assert.Equal(from.Identity, PeIdentity.Read(signed)!, "a signed program's identity");
+            Assert.Bytes(programs[1].Bytes, PeIdentity.Stamp(signed, programs[1].Identity), "a signed program stamped is the linked one, unsigned");
+            var version = signed.ToArray();
+            version[0x58 + 48] ^= 1;
+            foreach (var (bytes, what) in new (byte[], string)[] {
+                ([.. signed, 0], "bytes after the signature"), (signed[..^8], "a signature cut short"), (Signed(from.Bytes, length + 8, 1504, 1001, 500), "a table that begins elsewhere"),
+                (Signed(from.Bytes, length, 0, 1001, 500), "a table of no size"), (Signed(from.Bytes, length, 1512, 1001, 400), "a size that is not the certificates'"), (Signed(from.Bytes, length, 8, 8), "an empty certificate"),
+                (Signed([.. from.Bytes, .. new byte[8]], length + 8, 1008, 1001), "bytes between the program and its signature"), (version, "another header field changed"),
+            }) {
+                Assert.True(PeIdentity.Read(bytes) is null, $"{what}: no identity of ours");
+            }
+        }
         Assert.Refuses("EXE50", () => PeIdentity.Stamp(programs[0].Bytes, Named with { Version = "1" }), "a stamp is checked as a link is");
     }
 

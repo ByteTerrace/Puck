@@ -40,13 +40,13 @@ public static partial class StubLaws {
         Assert.True(c.Succeeded, string.Join("\n", c.Diagnostics));
         var image = Builder.Executable(c.Modules["Stub"], c.Modules, platform);
         return platform == ExecutablePlatform.Windows
-            ? PeWriter.Write(image with { Subsystem = PeSubsystem.WindowsGui, Identity = named ? new("Puck", "Puck", "0.0.0.0", "Puck", "puck.exe") : null })
+            ? PeWriter.Write(image with { Subsystem = PeSubsystem.WindowsGui, Identity = named ? new("Puck", "ByteTerrace", "0.0.0.0", "Puck", "puck.exe") : null })
             : ElfWriter.Write(image);
     }
 
     /// <summary>How a release links a program for this machine: on Windows a GUI one with the release's product and version.</summary>
     static string[] Released(string version, string description) =>
-        ["--platform", .. Windows ? new[] { "windows", "--subsystem", "gui", "--product", "Puck", "--company", "Puck", "--version", version, "--description", description } : ["linux"]];
+        ["--platform", .. Windows ? new[] { "windows", "--subsystem", "gui", "--product", "Puck", "--company", "ByteTerrace", "--version", version, "--description", description } : ["linux"]];
 
     /// <summary>A root module holding the 97-byte point given, as src/stub/root.puck does.</summary>
     internal static string RootModule(byte[] point) => $"module Root\nconst key: [u8; {point.Length}] = ({string.Join(", ", point)})\nexport fn point() -> ptr {{ return address(key) }}\n";

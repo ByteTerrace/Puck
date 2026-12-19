@@ -6,13 +6,16 @@ namespace Puck.Executables;
 /// <summary>
 /// The identity of a program <see cref="PeWriter"/> wrote: read back, and replaced, as a release stamps its version
 /// (spec/release.md §5). A stamp takes the file back to its sections and gives them to the writer's own
-/// <see cref="PeWriter.File"/> with the new resources last, so a stamped program is, byte for byte, the one linked with that identity.
+/// <see cref="PeWriter.File"/> with the new resources last, so a stamped program is, byte for byte, the one linked with that identity,
+/// and has no signature: the one it had was of other bytes.
 /// </summary>
 public static class PeIdentity {
     sealed record Program(PeSubsystem Subsystem, uint Entry, (uint, uint)[] Directories, List<PeWriter.Section> Sections, ProgramIdentity Identity);
 
     /// <summary>The program in a file, or null unless the writer makes that very file of what was read.</summary>
-    static Program? Open(ReadOnlySpan<byte> file) {
+    static Program? Open(ReadOnlySpan<byte> given) {
+        // A signed program is the one that was signed: its signature is looked past, and nothing else.
+        var file = PeSignature.Remove(given).AsSpan();
         const int coff = 0x44, optional = coff + 20;
         if (file.Length < PeWriter.FileAlignment || U32(file, 0x3C) != 0x40) {
             return null;
