@@ -54,7 +54,7 @@ public static unsafe class CodeQuality {
             var state = (long*)self;
             var stick = *(short**)(env + 24);
             for (var i = 0; i < 2; i++) {
-                var vel = Add(Mul(state[2 + i], 58982), Mul(Snorm(stick[i]), 262));
+                var vel = Add(Add(Mul(state[2 + i], 58982), Mul(Snorm(stick[i]), 262)), -Math.Clamp(state[2 + i], -1, 1));
                 state[2 + i] = vel;
                 state[i] = Math.Min(Math.Max(Add(state[i], vel), -65536), 65536);
             }

@@ -179,7 +179,7 @@ public static unsafe class ProductLaws {
             }
             const thrust: fixed = 0.004
             tick {
-              velocity = velocity * 0.9 + steer.dir * thrust
+              velocity = velocity * 0.9 + steer.dir * thrust - clamp(velocity, (-0.00002, -0.00002), (0.00002, 0.00002))
               pos = pos + velocity
               pos.x = clamp(pos.x, -1, 1)
               pos.y = clamp(pos.y, -1, 1)
@@ -266,7 +266,7 @@ public static unsafe class ProductLaws {
         }
         // Check the real costs independently before comparing bytes with the format model.
         var cost = made.Plan.Budget;
-        Assert.Equal(fixture == "slice-spin" ? (28UL, 12UL, 48UL) : (23UL, 12UL, 32UL),
+        Assert.Equal(fixture == "slice-spin" ? (32UL, 12UL, 64UL) : (27UL, 12UL, 48UL),
             (cost.TickOps, cost.FrameOps, cost.StackBytes), $"{fixture} tick, frame and stack");
         var model = Slice.SliceBudget;
         return (made.Plan with { Budget = made.Plan.Budget with { TickOps = model.TickOps, FrameOps = model.FrameOps, StackBytes = model.StackBytes } }, made.Frame!.Encode());
