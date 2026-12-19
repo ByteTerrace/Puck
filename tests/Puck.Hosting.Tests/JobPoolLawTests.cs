@@ -30,55 +30,54 @@ public sealed class JobPoolLawTests {
 
     [Fact]
     public void SlicedJoinRetainsItsPartitionsUntilTheWorkerCompletes() {
-        using var pool = new JobPool(new JobWorkers(requested: 2));
+        using var pool = new JobPool(workers: new JobWorkers(requested: 2));
         using var workerEntered = new ManualResetEventSlim();
         using var releaseWorker = new ManualResetEventSlim();
         var owner = Environment.CurrentManagedThreadId;
         var runs = new int[2];
-        var partitions = new Partitions(partition => {
-            Interlocked.Increment(ref runs[partition]);
+        var partitions = new Partitions(run: partition => {
+            Interlocked.Increment(location: ref runs[partition]);
             if (Environment.CurrentManagedThreadId == owner) {
-                Assert.True(workerEntered.Wait(TimeSpan.FromSeconds(10)));
+                Assert.True(condition: workerEntered.Wait(timeout: TimeSpan.FromSeconds(seconds: 10)));
             } else {
                 workerEntered.Set();
-                Assert.True(releaseWorker.Wait(TimeSpan.FromSeconds(10)));
+                Assert.True(condition: releaseWorker.Wait(timeout: TimeSpan.FromSeconds(seconds: 10)));
             }
         });
         var fork = default(JobPool.ForkOperation);
 
         try {
-            Assert.Equal(WaitOutcome.DeadlinePassed, pool.Fork(JobClass.Tick, 2, partitions, ref fork, default));
-            Assert.Equal(WaitOutcome.DeadlinePassed, pool.Fork(JobClass.Tick, 2, partitions, ref fork, default));
-            Assert.Equal([1, 1], runs);
-            Assert.Matches("^[01]$", pool.DescribeHeldPartitions(JobClass.Tick));
+            Assert.Equal(expected: WaitOutcome.DeadlinePassed, actual: pool.Fork(body: partitions, deadline: default, fork: ref fork, jobClass: JobClass.Tick, partitions: 2));
+            Assert.Equal(expected: WaitOutcome.DeadlinePassed, actual: pool.Fork(body: partitions, deadline: default, fork: ref fork, jobClass: JobClass.Tick, partitions: 2));
+            Assert.Equal(actualArray: runs, expectedSpan: [1, 1]);
+            Assert.Matches(expectedRegexPattern: "^[01]$", actualString: pool.DescribeHeldPartitions(jobClass: JobClass.Tick));
         } finally {
             releaseWorker.Set();
         }
-        Assert.Equal(WaitOutcome.Completed, pool.Fork(JobClass.Tick, 2, partitions, ref fork, WaitDeadline.In(TimeSpan.FromSeconds(10))));
-        Assert.Equal([1, 1], runs);
+        Assert.Equal(expected: WaitOutcome.Completed, actual: pool.Fork(jobClass: JobClass.Tick, partitions: 2, body: partitions, fork: ref fork, deadline: WaitDeadline.In(budget: TimeSpan.FromSeconds(seconds: 10))));
+        Assert.Equal(actualArray: runs, expectedSpan: [1, 1]);
     }
-
-    [Theory]
     [InlineData(1)]
     [InlineData(3)]
+    [Theory]
     public void AFailingPartitionStopsNoOtherAtAnyWorkerCount(int threads) {
         using var pool = new JobPool(workers: new JobWorkers(requested: threads));
         var cells = new Cells(failing: 0);
 
-        var thrown = Assert.Throws<InvalidOperationException>(testCode: () => pool.Fork(jobClass: JobClass.Tick, body: cells, partitions: 3));
+        var thrown = Assert.Throws<InvalidOperationException>(testCode: () => pool.Fork(body: cells, jobClass: JobClass.Tick, partitions: 3));
 
         Assert.Equal(actual: thrown.Message, expected: "partition 0");
         Assert.Equal(actual: cells.Written, expected: [0, 2, 3]);
     }
-    [Theory]
     [InlineData(1)]
     [InlineData(3)]
+    [Theory]
     public void TheLowestFailingPartitionIsRethrownAtAnyWorkerCount(int threads) {
         using var pool = new JobPool(workers: new JobWorkers(requested: threads));
 
         for (var round = 0; (round < 200); round++) {
             var cells = new Cells(failing: [2, 0]);
-            var thrown = Assert.Throws<InvalidOperationException>(testCode: () => pool.Fork(jobClass: JobClass.Tick, body: cells, partitions: 3));
+            var thrown = Assert.Throws<InvalidOperationException>(testCode: () => pool.Fork(body: cells, jobClass: JobClass.Tick, partitions: 3));
 
             Assert.Equal(actual: thrown.Message, expected: "partition 0");
             Assert.Equal(actual: cells.Written, expected: [0, 2, 0]);
@@ -105,23 +104,23 @@ public sealed class JobPoolLawTests {
             }
         });
 
-        var thrown = Assert.Throws<InvalidOperationException>(testCode: () => pool.Fork(jobClass: JobClass.Tick, body: outer, partitions: 3));
+        var thrown = Assert.Throws<InvalidOperationException>(testCode: () => pool.Fork(body: outer, jobClass: JobClass.Tick, partitions: 3));
 
         Assert.Equal(actual: thrown.Message, expected: "outer 0");
         Assert.Equal(actual: nested?.Message, expected: "nested 1");
         Assert.Equal(actual: nestedRan, expected: [1, 1]);
     }
-    [Theory]
     [InlineData(1)]
     [InlineData(2)]
     [InlineData(4)]
+    [Theory]
     public void AnOpenedForkRunsEveryPartitionOnceAndItsJoinRethrowsTheLowestFailure(int threads) {
         using var pool = new JobPool(workers: new JobWorkers(requested: threads));
 
         for (var round = 0; (round < 100); round++) {
             var runs = new int[6];
             var body = new Partitions(run: partition => {
-                Interlocked.Increment(ref runs[partition]);
+                Interlocked.Increment(location: ref runs[partition]);
                 if (partition is 4 or 2) {
                     throw new InvalidOperationException(message: $"partition {partition}");
                 }
@@ -131,15 +130,15 @@ public sealed class JobPoolLawTests {
 
             // A serial pool runs the fork as it opens; otherwise the join takes whatever the workers have not.
             try {
-                pool.Open(jobClass: JobClass.Frame, partitions: 6, body: body, fork: ref fork);
-                pool.Join(fork: ref fork, deadline: WaitDeadline.In(TimeSpan.FromSeconds(10)));
+                pool.Open(body: body, fork: ref fork, jobClass: JobClass.Frame, partitions: 6);
+                pool.Join(fork: ref fork, deadline: WaitDeadline.In(budget: TimeSpan.FromSeconds(seconds: 10)));
             } catch (InvalidOperationException error) {
                 thrown = error;
             }
 
             Assert.Equal(actual: thrown?.Message, expected: "partition 2");
             Assert.Equal(actual: runs, expected: [1, 1, 1, 1, 1, 1]);
-            Assert.Equal(actual: pool.Join(fork: ref fork, deadline: default), expected: WaitOutcome.Completed);
+            Assert.Equal(actual: pool.Join(deadline: default, fork: ref fork), expected: WaitOutcome.Completed);
         }
     }
     [Fact]
@@ -152,16 +151,16 @@ public sealed class JobPoolLawTests {
             // Each nested partition waits for the other to start, so the nested fork completes only if two threads run it
             // at once while the outer fork holds its class.
             var nested = new Partitions(run: partition => {
-                (partition == 0 ? firstEntered : secondEntered).Set();
-                Assert.True((partition == 0 ? secondEntered : firstEntered).Wait(TimeSpan.FromSeconds(10)), "the nested fork never had two threads at once");
+                ((partition == 0) ? firstEntered : secondEntered).Set();
+                Assert.True(condition: ((partition == 0) ? secondEntered : firstEntered).Wait(timeout: TimeSpan.FromSeconds(seconds: 10)), userMessage: "the nested fork never had two threads at once");
             });
             var outer = new Partitions(run: partition => {
                 if (partition == 1) {
-                    pool.Fork(jobClass: JobClass.Tick, partitions: 2, body: nested);
+                    pool.Fork(body: nested, jobClass: JobClass.Tick, partitions: 2);
                 }
             });
 
-            pool.Fork(jobClass: JobClass.Tick, partitions: 2, body: outer);
+            pool.Fork(body: outer, jobClass: JobClass.Tick, partitions: 2);
         }
     }
     [Fact]
@@ -177,30 +176,30 @@ public sealed class JobPoolLawTests {
         // however its partitions fall: an owner slow to take its own leaves both to the workers, which a wake still
         // pending from an earlier fork can have woken together.
         var tick = new Partitions(run: _ => {
-            if ((Environment.CurrentManagedThreadId != owner) && (Interlocked.Increment(ref workerTicks) == 1)) {
+            if ((Environment.CurrentManagedThreadId != owner) && (Interlocked.Increment(location: ref workerTicks) == 1)) {
                 tickHeld.Set();
-                Assert.True(releaseTick.Wait(TimeSpan.FromSeconds(10)));
+                Assert.True(condition: releaseTick.Wait(timeout: TimeSpan.FromSeconds(seconds: 10)));
             }
         });
         // Each frame partition waits for the other to start, so the fork completes only if two threads run it at once.
         var frame = new Partitions(run: partition => {
-            (partition == 0 ? firstEntered : secondEntered).Set();
-            Assert.True((partition == 0 ? secondEntered : firstEntered).Wait(TimeSpan.FromSeconds(10)));
+            ((partition == 0) ? firstEntered : secondEntered).Set();
+            Assert.True(condition: ((partition == 0) ? secondEntered : firstEntered).Wait(timeout: TimeSpan.FromSeconds(seconds: 10)));
         });
         var fork = default(JobPool.ForkOperation);
 
         try {
-            while (pool.Fork(JobClass.Tick, 2, tick, ref fork, default) == WaitOutcome.Completed) { }
-            Assert.True(tickHeld.Wait(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken));
-            pool.Fork(jobClass: JobClass.Frame, partitions: 2, body: frame);
+            while (pool.Fork(body: tick, deadline: default, fork: ref fork, jobClass: JobClass.Tick, partitions: 2) == WaitOutcome.Completed) { }
+            Assert.True(condition: tickHeld.Wait(timeout: TimeSpan.FromSeconds(seconds: 10), cancellationToken: TestContext.Current.CancellationToken));
+            pool.Fork(body: frame, jobClass: JobClass.Frame, partitions: 2);
         } finally {
             releaseTick.Set();
         }
-        Assert.Equal(WaitOutcome.Completed, pool.Fork(JobClass.Tick, 2, tick, ref fork, WaitDeadline.In(TimeSpan.FromSeconds(10))));
+        Assert.Equal(expected: WaitOutcome.Completed, actual: pool.Fork(jobClass: JobClass.Tick, partitions: 2, body: tick, fork: ref fork, deadline: WaitDeadline.In(budget: TimeSpan.FromSeconds(seconds: 10))));
     }
-    [Theory]
     [InlineData(JobClass.Frame)]
     [InlineData(JobClass.Tick)]
+    [Theory]
     public void TwoForksStartedTogetherFromTwoThreadsBothGetWorkers(JobClass needy) {
         // Four workers. The holding fork keeps one worker until the needy fork completes, and the needy fork completes
         // only once four threads run its partitions at once, so it needs the other three workers woken whatever the
@@ -220,32 +219,53 @@ public sealed class JobPoolLawTests {
             // Only the first worker to take a holding partition is held, so the holding fork keeps exactly one worker
             // however its partitions fall between its owner and the workers.
             var held = new Partitions(run: _ => {
-                if ((Environment.CurrentManagedThreadId != Volatile.Read(ref holdingOwner)) && (Interlocked.Increment(ref holdingWorkers) == 1)) {
-                    Assert.True(needyDone.Wait(TimeSpan.FromSeconds(10)));
+                if ((Environment.CurrentManagedThreadId != Volatile.Read(location: ref holdingOwner)) && (Interlocked.Increment(location: ref holdingWorkers) == 1)) {
+                    Assert.True(condition: needyDone.Wait(timeout: TimeSpan.FromSeconds(seconds: 10)));
                 }
             });
             var gathered = new Partitions(run: _ => {
-                if (Interlocked.Increment(ref entered) == 4) {
+                if (Interlocked.Increment(location: ref entered) == 4) {
                     allEntered.Set();
                 }
-                Assert.True(allEntered.Wait(TimeSpan.FromSeconds(5)), "the needy fork never had four threads at once");
+                Assert.True(condition: allEntered.Wait(timeout: TimeSpan.FromSeconds(seconds: 5)), userMessage: "the needy fork never had four threads at once");
             });
             var holdingThread = new Thread(start: () => holdingFailure = Record.Exception(testCode: () => {
-                Volatile.Write(ref holdingOwner, Environment.CurrentManagedThreadId);
-                start.SignalAndWait(TestContext.Current.CancellationToken);
-                pool.Fork(jobClass: holding, partitions: 2, body: held);
+                Volatile.Write(location: ref holdingOwner, value: Environment.CurrentManagedThreadId);
+                start.SignalAndWait(cancellationToken: TestContext.Current.CancellationToken);
+                pool.Fork(body: held, jobClass: holding, partitions: 2);
             }));
 
             holdingThread.Start();
             try {
-                start.SignalAndWait(TestContext.Current.CancellationToken);
-                pool.Fork(jobClass: needy, partitions: 4, body: gathered);
+                start.SignalAndWait(cancellationToken: TestContext.Current.CancellationToken);
+                pool.Fork(body: gathered, jobClass: needy, partitions: 4);
             } finally {
                 needyDone.Set();
                 holdingThread.Join();
             }
-            Assert.Null(holdingFailure);
+            Assert.Null(@object: holdingFailure);
         }
+    }
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "Wake")]
+    private static extern void Wake(JobPool pool, int wanted);
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "m_idleWorkers")]
+    private static extern ref int IdleWorkers(JobPool pool);
+
+    // A wake can arrive after the pool is disposed: a fork or a submission that passed its own disposal check, or a
+    // channel's reader making room. It signals nothing, and the disposal's own release of the waiting workers counts as
+    // their wakes, so no idle worker reads as owed one it never had. The first suite of memory-causes' merge stopped on
+    // a wake that released the disposed semaphore.
+    [Fact]
+    public void AWakeAfterTheDisposalSignalsNothing() {
+        var pool = new JobPool(workers: new JobWorkers(requested: 3));
+
+        // Both workers wait idle, so the disposal's release is what wakes them.
+        TestLiveness.Until(reason: static () => "the workers never went idle", step: () => (Volatile.Read(location: ref IdleWorkers(pool: pool)) == pool.WorkerThreads));
+        Thread.Sleep(millisecondsTimeout: 50);
+        pool.Dispose();
+        Assert.InRange(actual: pool.PendingWakes, high: pool.WorkerThreads, low: 0);
+        Assert.Null(@object: Record.Exception(testCode: () => Wake(pool: pool, wanted: 1)));
     }
     [Fact]
     public void PendingWakesNeverExceedTheWorkerCount() {
@@ -253,7 +273,7 @@ public sealed class JobPoolLawTests {
         var body = new Partitions(run: static _ => { });
 
         for (var fork = 0; (fork < 20_000); fork++) {
-            pool.Fork(jobClass: JobClass.Tick, body: body, partitions: 2);
+            pool.Fork(body: body, jobClass: JobClass.Tick, partitions: 2);
             Assert.InRange(actual: pool.PendingWakes, high: 2, low: 0);
         }
     }
@@ -266,7 +286,7 @@ public sealed class JobPoolLawTests {
 
         protected override JobStep RunUnit(JobUnit unit) {
             while (!unit.Spent) { Thread.SpinWait(iterations: 64); }
-            return ((Interlocked.Increment(location: ref m_units) >= units) || CancellationRequested) ? JobStep.Done : JobStep.Continue;
+            return (((Interlocked.Increment(location: ref m_units) >= units) || CancellationRequested) ? JobStep.Done : JobStep.Continue);
         }
     }
     // A one-unit job that notes how many units the spinning job had run when it ran.
@@ -285,6 +305,7 @@ public sealed class JobPoolLawTests {
             return JobStep.Done;
         }
     }
+
     // A channel no one reads holds its capacity and the results of the jobs that were running as it filled, never every
     // result submitted to it: the pool starts none of its jobs that have not run while it is full. Each read that makes
     // room lets one more start, so reading drains every job.
@@ -316,6 +337,7 @@ public sealed class JobPoolLawTests {
             return (read == Jobs);
         }, reason: () => $"read {read} of {Jobs}, ran {Volatile.Read(location: ref runs.Value)}, parked {channel.Parked}");
     }
+
     // A one-unit job whose settlement hook holds until the law releases it, as a result's publication can be slow.
     private sealed class SlowHandoff(ManualResetEventSlim entered, ManualResetEventSlim released) : BackgroundJob {
         protected override JobStep RunUnit(JobUnit unit) => JobStep.Done;
@@ -324,6 +346,7 @@ public sealed class JobPoolLawTests {
             _ = released.Wait(timeout: TestLiveness.Bound);
         }
     }
+
     // A settlement is the host's word that nothing a job hands over is still in motion: it waits out the handoff a worker
     // makes outside the pool's gate (the settlement hook, the channel's publication, the memory's release), not only the
     // count of unsettled jobs, which falls before the handoff begins.
@@ -360,7 +383,7 @@ public sealed class JobPoolLawTests {
         }
         awaited.SetResult();
 
-        var finished = await Task.WhenAny(job.Outcome, Task.Delay(delay: TestLiveness.Bound, cancellationToken: TestContext.Current.CancellationToken));
+        var finished = await Task.WhenAny(task1: job.Outcome, task2: Task.Delay(delay: TestLiveness.Bound, cancellationToken: TestContext.Current.CancellationToken));
 
         Assert.Same(expected: job.Outcome, actual: finished);
         Assert.True(condition: job.Outcome.IsCompleted);
