@@ -7,19 +7,17 @@ namespace Puck.Laws;
 /// pixels on an X server, gamescope's own picture under gamescope. The slice's shape in it is an orange triangle on a dark ground (worlds/slice).
 /// </summary>
 public sealed unsafe partial record Picture(int Width, int Height, uint[] Rgb) {
-    /// <summary>The middle of the shape's pixels, or null when there are none.</summary>
-    public (double X, double Y)? Shape {
-        get {
-            double x = 0, y = 0;
-            var n = 0;
-            for (var i = 0; i < Rgb.Length; i++) {
-                var (r, g, b) = (Rgb[i] >> 16 & 255, Rgb[i] >> 8 & 255, Rgb[i] & 255);
-                if (r > 180 && g is > 120 and < 230 && b < 150 && r > b + 60) {
-                    (x, y, n) = (x + (i % Width) + 0.5, y + (i / Width) + 0.5, n + 1);
-                }
+    /// <summary>The middle of the shape's pixels, or null when there are none; of its other colour with red and blue changed over.</summary>
+    public (double X, double Y)? Shape(bool other = false) {
+        double x = 0, y = 0;
+        var n = 0;
+        for (var i = 0; i < Rgb.Length; i++) {
+            var (r, g, b) = (Rgb[i] >> (other ? 0 : 16) & 255, Rgb[i] >> 8 & 255, Rgb[i] >> (other ? 16 : 0) & 255);
+            if (r > 180 && g is > 120 and < 230 && b < 150 && r > b + 60) {
+                (x, y, n) = (x + (i % Width) + 0.5, y + (i / Width) + 0.5, n + 1);
             }
-            return n == 0 ? null : (x / n, y / n);
         }
+        return n == 0 ? null : (x / n, y / n);
     }
 
     /// <summary>The middle of the pixels the slice draws with its shape at a position: size 0.1, corners (-0.5, -0.5), (0, 0.5), (0.5, -0.5) of it.</summary>

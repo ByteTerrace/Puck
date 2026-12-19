@@ -57,4 +57,4 @@ stand-in also refuses a wait for what nothing will signal, a fence reset while i
 outlives its device. The failure laws in [GpuFailureLaws](../../bootstrap/Laws/GpuFailureLaws.cs) exercise refused calls, a late
 worker, a lost surface and the full fence pool.
 `gpu/pace*` run the pacer alone beside a model of a display that knows nothing of it, and judge what the model showed.
-`measure/gpu-frame` times a frame of the engine's own code. `gpu-win/` and `gpu-linux/` run on the device.
+`measure/gpu-frame` times a frame of the engine's own code. `gpu-win/` and `played/` run on the device.

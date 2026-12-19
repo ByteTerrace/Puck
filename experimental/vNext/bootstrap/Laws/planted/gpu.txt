@@ -129,19 +129,19 @@ bug: the frame thread asks for the display once
 in: src/gpu/gpu.puck
 - if not Os.last_refresh(
 + if g.pacer.display.cycle == 0 and not Os.last_refresh(
-laws: gpu/ gpu-linux/present
+laws: gpu/ played/run
 
 bug: the last refresh is a millisecond early
 in: src/os/linux/linux.puck
 - load(u64, ask + 16) * 1000))
 + load(u64, ask + 16) * 1000 - 1000000))
-laws: os-linux/display
+laws: os-linux/ played/run
 
 bug: the cycle leaves out the blanking
 in: src/os/linux/linux.puck
 - u64(load(u16, ask + 46)) *
 + u64(load(u16, ask + 40)) *
-laws: os-linux/display
+laws: os-linux/ played/run
 
 bug: the shape is drawn before its image is ready
 in: src/gpu/

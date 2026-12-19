@@ -173,7 +173,7 @@ start less one tick and 3 ms, by when the slot of every tick due is published un
 that slot's tick.
 
 **The figure** is the refreshes the system counted less the frames presented: each is one that showed an image again. It rests on no cycle the pacer
-keeps. `gpu-linux/present` counts them by the kernel's own number and `gpu-win/present` by the kernel's blank event, and once settled there may be none.
+keeps. `played/run` counts them by the kernel's own number and `gpu-win/present` by the kernel's blank event, and once settled there may be none.
 
 ## Refusals
 
