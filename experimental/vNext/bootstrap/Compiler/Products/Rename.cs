@@ -52,7 +52,9 @@ public sealed partial class ReferencePages {
         if (of.Path.Length == 2) {
             foreach (var n in made.Names().Where(n => also.Contains(n.Page) && n.Path.Length == 2 && n.Path[1] == of.Path[1]).ToList()) made.Renamed(n, now);
         }
-        return made.Written(root, $"{of.Text} -> {now}", of, say) ? 0 : 1;
+        if (!made.Written(root, $"{of.Text} -> {now}", of, say)) return 1;
+        say($"Run: puckc rename {(made.Placed(asked) is null ? of.Text : asked)} {now}");
+        return 0;
     }
 
     /// <summary>What stands at File.puck:line:column: a local or a parameter, or the item a name there is of.</summary>

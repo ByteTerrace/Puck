@@ -16,7 +16,7 @@ public sealed partial class ReferencePages {
     /// <summary>The one item a path names, or a word on why there is none.</summary>
     Named? Only(string asked, Action<string> say) {
         var found = Names().Where(n => n.Path.Length == 2 && n.Ends(asked.Split('.'))).ToList();
-        if (found.Count == 1) return found[0];
+        if (found.Count > 0 && found.All(n => n.Page == found[0].Page && n.Text == found[0].Text)) return found[0];  // a float form is the same name
         say(found.Count == 0 ? $"nothing that a module declares is named '{asked}'" : $"'{asked}' is {found.Count} names; say which: {string.Join(", ", found.Select(n => n.Text))}");
         return null;
     }
@@ -48,7 +48,10 @@ public sealed partial class ReferencePages {
         var look = new List<string>();
         foreach (var n in made.Names().Where(n => pages.Contains(n.Page) && n.Path.Length == 2 && n.Path[1] == f.Path[1]).ToList()) {
             var old = n.Item.Child(SyntaxKind.Parameters)!.Value;
-            made.Edit(old.Tree.Source, old.Span, $"({string.Join(", ", now.Select(p => p.Head))})");
+            // A float form and what implements an interface keep their own types.
+            string Of((string Name, string Head, string? Value) p) => n.Item == f.Item ? p.Head : old.All(SyntaxKind.Parameter).FirstOrDefault(x => Checker.NameOf(x, 0) == p.Name) is { Tree: not null } there ? there.Text
+                : f.Page == n.Page ? p.Head.Replace("fixed64", "float32", StringComparison.Ordinal).Replace("fixed32", "float32", StringComparison.Ordinal) : p.Head;
+            made.Edit(old.Tree.Source, old.Span, $"({string.Join(", ", now.Select(Of))})");
         }
         var uses = pages.SelectMany(p => p.In).Where(u => u.Name.Name == f.Path[1] && u.Name.Member is null).Distinct().ToList();
         foreach (var (from, r) in uses.OrderByDescending(u => u.Name.At.Start)) {
@@ -63,7 +66,7 @@ public sealed partial class ReferencePages {
             if (was.Except(now.Select(p => p.Name)).Any(w => all.FirstOrDefault(a => Checker.NameOf(a, 0) == w) is { Tree: not null } gone && Calls(gone))) look.Add($"{made.Line(from, r.At)} loses an argument that calls something");
             made.Edit(args.Tree.Source, args.Span, $"({string.Join(", ", kept)})");
         }
-        return made.Kept(root, $"{f.Text}{list}", look, partly: true, say) ? 0 : 1;
+        return made.Kept(root, $"{f.Text}{list}", $"change {f.Text} \"{list}\"", f.Page, look, partly: true, say) ? 0 : 1;
     }
 
     static bool Calls(Syntax s) => s.Kind == SyntaxKind.Invoke || s.Nodes.Any(Calls);
@@ -107,18 +110,18 @@ public sealed partial class ReferencePages {
         }
         if (made.Only(asked, say) is not { } first) return 1;
         var from = first.Page;
-        var own = made.Names().Where(n => n.Page == from && n.Path.Length == 2).ToDictionary(n => n.Path[1], n => n.Item);
+        var own = made.Names().Where(n => n.Page == from && n.Path.Length == 2).ToLookup(n => n.Path[1], n => n.Item);
         var moved = new HashSet<string> { first.Path[1] };
         // What it uses and nobody else does goes along: so once more as long as there is such a thing.
-        while (from.Out.Where(o => o.To == from && moved.Contains(o.Name.Owner)).Select(o => o.Name.Name).FirstOrDefault(n => !moved.Contains(n) && own.TryGetValue(n, out var item) && !item.Exported
+        while (from.Out.Where(o => o.To == from && moved.Contains(o.Name.Owner)).Select(o => o.Name.Name).FirstOrDefault(n => !moved.Contains(n) && own[n].Any() && !own[n].First().Exported
             && from.In.Where(u => u.Name.Name == n).All(u => u.Name.Owner == n || moved.Contains(u.Name.Owner))) is { } next) {
             moved.Add(next);
         }
-        bool Inside(Page p, Reference r) => p == from && moved.Any(m => Whole(own[m]) is var w && w.Start <= r.At.Start && r.At.End <= w.End);
+        bool Inside(Page p, Reference r) => p == from && moved.SelectMany(m => own[m]).Any(i => Whole(i) is var w && w.Start <= r.At.Start && r.At.End <= w.End);
         var (needs, look) = (new HashSet<(Page, string)>(), new List<string>());
         foreach (var r in from.Notes.Concat(from.Out.Select(o => o.Name)).Distinct().Where(r => Inside(from, r) && r.Module is not ("local" or "host") && (r.Member is null || r.Use == Uses.Mentions)).ToList()) {
-            if (r.Module.Length == 0 && !moved.Contains(r.Name) && own.TryGetValue(r.Name, out var item)) {
-                if (!item.Exported) look.Add($"{made.Line(from, r.At)} uses {from.Name}.{r.Name}, which others here use too: export it, or move it first");
+            if (r.Module.Length == 0 && !moved.Contains(r.Name) && own[r.Name].Any()) {
+                if (!own[r.Name].First().Exported) look.Add($"{made.Line(from, r.At)} uses {from.Name}.{r.Name}, which others here use too: export it, or move it first");
                 made.Edit(from.Syntax.Tree.Source, Span.At(r.At.Start), $"{from.Name}.");
                 needs.Add((to, from.Name));
             } else if (r.Module == to.Name) {
@@ -138,7 +141,7 @@ public sealed partial class ReferencePages {
             }
             if (p == from) made.Edit(p.Syntax.Tree.Source, Span.At(r.At.Start), $"{to.Name}."); else made.Prefixed(p, r, $"{to.Name}.");
             needs.Add((p, to.Name));
-            if (!own[r.Name].Exported && p == from) made.Edit(p.Syntax.Tree.Source, Span.At(own[r.Name].Span.Start), "export ");
+            foreach (var item in own[r.Name].Where(i => !i.Exported)) made.Edit(p.Syntax.Tree.Source, Span.At(item.Span.Start), "export ");
         }
         foreach (var (p, name) in needs.Distinct().Where(n => n.Item1.Name != n.Item2 && !Checker.ImportsOf(n.Item1.Syntax).Any(i => i.Name == n.Item2))) {
             var imports = p.Syntax.All(SyntaxKind.Import).ToList();
@@ -146,14 +149,21 @@ public sealed partial class ReferencePages {
             if (before.Tree is not null) made.Edit(p.Syntax.Tree.Source, Span.At(before.Span.Start), $"import {name}\n");
             else made.Edit(p.Syntax.Tree.Source, Span.At(imports.Count > 0 ? imports[^1].Span.End : p.Syntax.All(SyntaxKind.Takes).Concat(p.Syntax.All(SyntaxKind.Raw)).Select(s => s.Span.End).Append(p.Syntax.Token(TokenKind.Name, 1)!.Value.End).Max()), $"\nimport {name}");
         }
-        var text = string.Concat(own.Where(o => moved.Contains(o.Key)).OrderBy(o => o.Value.Span.Start).Select(o => {
-            var whole = Whole(o.Value);
+        // An import that only what went had a use for goes too.
+        foreach (var p in made.pages.Values.Where(p => made.changed.ContainsKey(p.File))) {
+            foreach (var i in p.Syntax.All(SyntaxKind.Import)) {
+                var uses = p.Notes.Concat(p.Out.Select(o => o.Name)).Where(r => r.Module == Checker.NameOf(i, 1)).ToList();
+                if (uses.Count > 0 && uses.All(r => Inside(p, r) || r.Module == from.Name && moved.Contains(r.Name)) && !needs.Contains((p, Checker.NameOf(i, 1)!))) made.Edit(p.Syntax.Tree.Source, new(i.Span.Start, i.Span.End + 1), "");
+            }
+        }
+        var text = string.Concat(moved.SelectMany(m => own[m]).OrderBy(i => i.Span.Start).Select(i => {
+            var whole = Whole(i);
             var words = made.Slice(from.Syntax.Tree.Source, whole);
             made.Edit(from.Syntax.Tree.Source, whole, "");
             return $"\n\n{words}";
         }));
         made.Edit(to.Syntax.Tree.Source, Span.At(to.Syntax.Span.End), text);
-        return made.Kept(root, $"{string.Join(", ", moved.Select(m => $"{from.Name}.{m}"))} to {to.Name}", look, partly: false, say) ? 0 : 1;
+        return made.Kept(root, $"{string.Join(", ", moved.Select(m => $"{from.Name}.{m}"))} to {to.Name}", $"move {first.Text} {to.Name}", to, look, partly: false, say) ? 0 : 1;
     }
 
     /// <summary>What stands before a name of another module, in code just before it and in words at the start of it, is written anew.</summary>
@@ -175,9 +185,9 @@ public sealed partial class ReferencePages {
     }
 
     /// <summary>Writes what the edits make where it checks; with <paramref name="partly"/> in any case, and says what is left.</summary>
-    bool Kept(string root, string what, List<string> look, bool partly, Action<string> say) {
+    bool Kept(string root, string what, string run, Page near, List<string> look, bool partly, Action<string> say) {
         var next = Edited();
-        var wrong = loaded.Where(p => p.Any(s => next.ContainsKey(s.Path))).AsParallel().SelectMany(p => new Session().Check([.. p.Select(s => next.GetValueOrDefault(s.Path, s))]).All.Select(d => $"{d}")).Distinct().ToList();
+        var wrong = loaded.Where(p => p.Any(s => next.ContainsKey(s.Path))).AsParallel().SelectMany(p => new Session().Check([.. p.Select(s => next.GetValueOrDefault(s.Path, s))]).All).Distinct().OrderBy(d => d.Source.Path != near.File).Select(d => $"{d}").Distinct().ToList();
         if (wrong.Count > 0 && !partly) {
             say($"refused, and nothing is written: {what}\n{string.Join('\n', wrong.Take(6))}");
             return false;
@@ -185,6 +195,7 @@ public sealed partial class ReferencePages {
         Save(root, next);
         say($"{what}: {next.Count} files{(wrong.Count == 0 ? ", and they check" : $"; {wrong.Count} errors are left to you")}");
         foreach (var l in look.Concat(wrong.Take(20))) say($"  {l}");
+        say($"Run: puckc {run}");
         return wrong.Count == 0;
     }
 }
