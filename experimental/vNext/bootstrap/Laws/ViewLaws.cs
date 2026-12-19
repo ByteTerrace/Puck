@@ -49,8 +49,10 @@ public static class ViewLaws {
         // Count the evaluations too. A part uses its start twice, and another part may need only its address or only its length.
         const string parts = """
             module Parts
+            struct First { pad: [u8; 4] }
             struct Boxed { rest: [u8] }
             struct Cursor { calls: u64 rest: [u8] pad: [u8; 4] }
+            fn addr(f: &First) -> ptr { return address(f.pad) }
             fn next(c: &Cursor) -> u64 { c.calls = wrap(c.calls + 1) return c.calls }
             fn some(c: &Cursor) -> [u8]? { return c.rest }
             fn left(r: &Cursor, c: Boxed, b: u64, d: u64, i: i64) -> u64 {
