@@ -93,7 +93,6 @@ public static unsafe class GpuLinuxLaws {
             if (!NativeLibrary.TryLoad("libvulkan.so.1", out _)) {
                 throw new LawFailure("not run: no Vulkan device (the Vulkan loader is not installed)");
             }
-            _ = Laws.Gpu.Driver.Value;
             Os = new(gpu: true);  // after what may say the law does not run, since it takes the desktop
             try {
                 Open(width, height);
@@ -693,7 +692,6 @@ public static unsafe class GpuLinuxLaws {
         if (InChild("gpu-linux/switch")) {
             return;
         }
-        _ = Laws.Gpu.Driver.Value;
         using var os = new OsLinuxLaws.Loaded(frames: true);
         var area = (nint)NativeMemory.AlignedAlloc((nuint)os.Frames("room"), 64);
         new Span<byte>((void*)area, (int)os.Frames("room")).Clear();
@@ -778,7 +776,6 @@ public static unsafe class GpuLinuxLaws {
         if (InChild("gpu-linux/finish-slow-worker")) {
             return;
         }
-        _ = Laws.Gpu.Driver.Value;
         using var os = new OsLinuxLaws.Loaded(frames: true);
         var room = (nuint)os.Frames("room");
         var area = mmap(0, room, 3, 0x22, -1, 0);       // PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS: zeroed

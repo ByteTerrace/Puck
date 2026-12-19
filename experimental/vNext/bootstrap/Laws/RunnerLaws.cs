@@ -8,7 +8,7 @@ static class RunnerLaws {
             new("elf/host", () => throw new LawFailure("not run: Linux only")),
             new("gpu/draw", () => throw new LawFailure("not run: no Vulkan device")),
             new("spirv/emit", () => { }),
-            new("costly/check", () => throw new LawFailure("expensive failure"), Slow: true),
+            new("costly/check", () => throw new LawFailure("expensive failure"), Slow: true, Alone: true),
             new("bad/check", () => throw new LawFailure("wrong result")),
             new("bad/error", () => throw new InvalidOperationException("not run: unexpected error"))
         ];
@@ -292,5 +292,6 @@ static class RunnerLaws {
         Check(["--require", "--list"], 1, "prefix");
         Check(["--requre", "gpu/"], 1, "--requre");
         Check(["bad/"], 1, "FAIL bad/check", "FAIL bad/error", "2 failed, 0 not run");
+        Check(["--first-failure", "bad/check", "costly/"], 1, "0 of 2 laws hold, 1 failed", "1 not reached", "NOT REACHED: costly/check");
     }
 }

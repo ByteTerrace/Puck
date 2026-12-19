@@ -47,11 +47,6 @@ public static unsafe partial class GpuLaws {
 
     /// <summary>The shape's triangle drawn with a fragment and the push block given (the shape's own when not), read back.</summary>
     internal static (byte[] Pixels, string Device) Draw(byte[] fragment, float[]? push = null) {
-        _ = Gpu.Driver.Value;
-        return Drawn(fragment, push);
-    }
-
-    internal static (byte[] Pixels, string Device) Drawn(byte[] fragment, float[]? push = null) {
         var vertex = SpirVLaws.Shader("shape", "draw_vertex");
         using var gpu = Gpu.Open();
         var dev = gpu.Device;
@@ -212,7 +207,6 @@ public static unsafe partial class GpuLaws {
 
     [Law("gpu/compute-dispatch", Alone = true)]
     public static void ComputeDispatch() {
-        _ = Gpu.Driver.Value;
         var fill = SpirVLaws.Shader("control", "fill");
         using var gpu = Gpu.Open();
         var dev = gpu.Device;

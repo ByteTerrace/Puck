@@ -145,7 +145,7 @@ public static partial class StubLaws {
     /// What the promotion costs the thread that called ready, with the record free and held: ready itself, and 200 waits of
     /// 1 ms beside the promoter's tries. A record; the bar is that ready returns long before the half second a held record costs.
     /// </summary>
-    [Law("stub/ready-time", Slow = true)]
+    [Law("stub/ready-time", Alone = true, Slow = true)]
     public static void ReadyTime() => ReadyTimeAsync().GetAwaiter().GetResult();
 
     static async Task ReadyTimeAsync() {

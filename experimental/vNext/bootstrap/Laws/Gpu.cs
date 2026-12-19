@@ -10,12 +10,6 @@ namespace Puck.Laws;
 /// and vkGetDeviceProcAddr. When there is no loader or no such device, a GPU law says "not run", never passes.
 /// </summary>
 public sealed unsafe class Gpu : IDisposable {
-    /// <summary>
-    /// The graphics driver, which stays loaded once this process has opened a device, and its shader compiler once it has made a pipeline: a
-    /// device is opened and the shape drawn. Each law that uses a device in this process asks for it before its own work.
-    /// </summary>
-    public static Lazy<string> Driver { get; } = new(() => GpuLaws.Drawn(SpirVLaws.Shader("shape", "draw_fragment")).Device);
-
     readonly IDisposable turn;
     readonly nint instance;
     readonly nint device;

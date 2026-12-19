@@ -655,7 +655,6 @@ public static unsafe partial class NodeLaws {
             var busy = (p.TotalProcessorTime - before).TotalMilliseconds / 2000;
             if (busy >= 0.25) {
                 // Where the device is the processor itself, drawing is processor time too, and how long the node sleeps cannot be told apart.
-                _ = Gpu.Driver.Value;
                 using var gpu = Gpu.Open();
                 if (gpu.Software) {
                     throw new LawFailure($"not run: the Vulkan device {gpu.DeviceName} is a CPU implementation, so its frames take the processor time this would measure ({busy:0.0%}); the rest held");

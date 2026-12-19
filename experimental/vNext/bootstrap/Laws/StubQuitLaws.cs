@@ -97,7 +97,7 @@ public static partial class StubLaws {
     /// saying its checkpoint and writing nothing in the install record; '--from &lt;checkpoint&gt;' resumes it, and every tick
     /// line from the next on is the uninterrupted run's (NodeLaws.Model over the real plans).
     /// </summary>
-    [Law("stub/quit-resume", Slow = true)]
+    [Law("stub/quit-resume", Alone = true, Slow = true)]
     public static void QuitResume() {
         var first = Slices.First.Worlds.Single();
         var (root, tape, recording) = NodeStore("quit-resume");
@@ -200,7 +200,7 @@ public static partial class StubLaws {
     /// install record's line; the next launch resumes it from there, its plan accepted at that tick; a kill keeps no new
     /// checkpoint, so the launch after it resumes from the same one; and its next quit replaces the line.
     /// </summary>
-    [Law("stub/quit-installed", Slow = true)]
+    [Law("stub/quit-installed", Alone = true, Slow = true)]
     public static void QuitInstalled() {
         var (root, _, _) = NodeStore("quit-installed");
         var install = Path.Combine(root, "install");
@@ -325,7 +325,7 @@ public static partial class StubLaws {
     /// A kill with no checkpoint (SIGKILL, TerminateProcess): the next launch starts the world at tick 0 again, with the
     /// identity the install record gave it.
     /// </summary>
-    [Law("stub/kill-restart", Slow = true)]
+    [Law("stub/kill-restart", Alone = true, Slow = true)]
     public static void KillRestart() {
         var (root, _, _) = NodeStore("kill-restart");
         var install = Path.Combine(root, "install");
