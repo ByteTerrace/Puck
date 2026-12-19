@@ -10,7 +10,6 @@ const late_step: u64 = 1000000                // how much longer the lead is aft
 const behind_panel: u64 = 300000              // how far over the shortest cycle a variable display's frames start
 const epoch: u64 = 64                         // the presents whose least lag counts as lately
 const doubts: u32 = 3                         // how many returns in a row must come late before one is believed
-const second: u64 = 1000000000                // what a lag is kept plus, so that one before its refresh is a number too; one of more than that is none
 
 /// What Os.last_refresh says of the display, 24 bytes.
 export struct Refresh {
@@ -55,7 +54,7 @@ export struct Block {
   moved: u32             // 1 where that is not the one it aims at
   lead: u64              // how long before a refresh a frame starts
   least: u64             // the least lag from a refresh to the return that says a present was seen there, of the last epoch,
-  lately: u64            // and of this one; both plus a second, 0 with none
+  lately: u64            // and of this one; both plus 1, 0 with none
   doubted: u32           // how many of the last returns in a row came late,
   doubt: u64             // and the least number of refreshes any of them did
   left: u64              // when the last frame or try ended, 0 before the first
@@ -152,14 +151,14 @@ export fn waited(p: &Block, id: u64, from: u64, now: u64, done: bool) {
   p.asked = 0
 }
 
-/// Present id took effect. How long a return comes after its refresh is the system's own (KWin: 10.7 ms of 16.7), so it is judged by the least
-/// lag seen lately: one later by cycles, from two thirds of one, seems seen that many refreshes after the one it was believed to hold, and those behind it after it.
+/// Present id took effect. One that did before the refresh it is for was handed over and not seen: KWin's XWayland says that for some frames on end,
+/// DWM did for all of them on an RTX 2060, and nothing follows from it. How long after its refresh another comes is the system's own (KWin: 10.7 ms of 16.7), so it is judged by
+/// the least lag seen lately: one later by cycles, from two thirds of one, seems seen that many refreshes after the one it was believed to hold.
 fn took_effect(p: &Block, id: u64, since: u64, at: u64) {
   let cycle = p.display.cycle
   let r = id & 63
-  if cycle == 0 or p.display.varies != 0 or p.records[r].id != id or p.records[r].holds == 0 { return }
-  let lag = wrap(at + second - p.records[r].holds)
-  if lag > 2 * second { return }
+  if cycle == 0 or p.display.varies != 0 or p.records[r].id != id or p.records[r].holds == 0 or at < p.records[r].holds { return }
+  let lag = wrap(at - p.records[r].holds + 1)
   // one whose belief was moved already says nothing of the lag
   if p.records[r].moved == 0 {
     p.lately = if p.lately == 0 then lag else min(p.lately, lag)
@@ -213,7 +212,7 @@ export fn presented(p: &Block, id: u64, now: u64) {
 /// the queue is empty and a lag seen that is no late frame's; then the one two before it, and as many more as the lag has cycles, or the one before it where that
 /// wait is all that paces.
 export fn waits_for(p: &Block) -> u64 {
-  let back: u64 = if p.presented < wrap(p.first + 4) then 0 else if p.display.cycle == 0 then 1 else 2 + min(sat(p.least - second) / max(p.display.cycle, 1), 4)
+  let back: u64 = if p.presented < wrap(p.first + 4) then 0 else if p.display.cycle == 0 then 1 else 2 + min(p.least / max(p.display.cycle, 1), 4)
   let id = sat(p.presented - back)
   return if p.waits and id >= p.first then id else 0
 }
