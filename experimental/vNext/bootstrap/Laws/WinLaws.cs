@@ -120,7 +120,7 @@ public static partial class StubLaws {
         Assert.Equal((512u << 16) | 288, r.Word(208), "second window resized before first pump");
     }
 
-    [Law("gpu-win/shape", Slow = true, Keeps = Gpu.Driver)]
+    [Law("gpu-win/shape", Slow = true)]
     public static void Shape() {
         var r = Run(2);
         for (var i = 0; i < 3; i++) {
@@ -165,7 +165,7 @@ public static partial class StubLaws {
     /// Under the validation layer (gpu-win/validated) one session is enough and its pace is printed, not judged: the layer is on
     /// the frame thread's time.
     /// </remarks>
-    [Law("gpu-win/present", Slow = true, Keeps = Gpu.Driver)]
+    [Law("gpu-win/present", Slow = true)]
     public static void Present() {
         var faults = new List<string>();
         LawFailure? covered = null;
@@ -301,7 +301,7 @@ public static partial class StubLaws {
         };
     }
 
-    [Law("gpu-win/resource-barriers", Slow = true, Keeps = Gpu.Driver)]
+    [Law("gpu-win/resource-barriers", Slow = true)]
     public static void ResourceBarriers() {
         var r = Run(5);
         Assert.Equal(0xff0000ffu, r.Word(192), "red clear");
@@ -309,7 +309,7 @@ public static partial class StubLaws {
         Assert.Equal(0xffff0000u, r.Word(200), "blue second draw");
     }
 
-    [Law("gpu-win/validated", Slow = true, Keeps = Gpu.Driver)]
+    [Law("gpu-win/validated", Slow = true)]
     public static void Validated() {
         if (!OperatingSystem.IsWindows()) {
             throw new LawFailure("not run: Win32 desktop required");

@@ -70,6 +70,7 @@ struct World {
   watched: u32     // whether a frame reads this world
   shown: u64       // number << 2 | generation: what the frame may draw
   seen: u64        // the number the frame draws, and so holds nothing older than
+  resumed: u64     // the tick this run began it at: 0, or its checkpoint's
 }
 
 state {
@@ -89,7 +90,7 @@ cell pools
 foreign puck { fn wake(address_word: ptr, count: u32) }
 fn bind_wake(table: ptr) { store(ptr, address(pools) + 48, load(ptr, table + 56 + 16 * 8)) }
 
-struct Kit { plan: ptr program: ptr sealed: ptr }
+struct Kit { plan: ptr program: ptr sealed: ptr space: ptr }
 struct Live { tape: ptr length: u64 }
 
 const worlds_most: u32 = 4
@@ -181,7 +182,7 @@ fn said(code: u32) -> ptr {
   if code == 1010 { return " no migration from the running arena; recompose against the running plan" }
   if code == 1011 { return " a migration op has bytes outside an arena; recompose the plan against the running plan" }
   if code == 4004 { return " a node pool has not the room this update needs; retire a plan or raise the pool at the next start" }
-  if code == 5020 { return " the plan's bytes were not verified against its name; fetch them again" }
+  if code == 5020 { return " the product's bytes were not verified against its name; fetch them again" }
   if code == 6001 { return " the plan has ports or exports, which this node does not deliver yet" }
   if code == 6002 { return " a layout holds a pool, handle or stream, which this node does not keep yet" }
   if code == 6003 { return " a seat's layout is none a device reaches; declare the seat a Stick" }
@@ -194,6 +195,10 @@ fn said(code: u32) -> ptr {
   if code == 6013 { return " the world went dormant before the switch; offer the plan to a ticking world" }
   if code == 6014 { return " the prepare acknowledgement could not be stored; check the store before retrying" }
   if code == 6015 { return " the scheduled tick passed before the plan was ready; replay with the plan available earlier" }
+  if code == 6016 { return " the checkpoint is not whole or is another world's; resume from one of this world" }
+  if code == 6017 { return " the snapshot does not give the checkpoint's state hash; fetch the snapshot again by hash" }
+  if code == 6018 { return " the checkpoint could not be stored; check the store, since the next run resumes from the last one kept" }
+  if code == 2010 { return " restored bytes break the layout; the snapshot is corrupt or from another layout, so fetch it again by hash" }
   if code / 1000 == 5 { return " the stub refused the plan's code (spec/image.md)" }
   if code / 1000 == 3 { return " the recording cannot play in this plan's seats (spec/input.md)" }
   return " the plan or a layout is not what its composer writes; recompose it"
@@ -322,6 +327,7 @@ fn assemble(host: Host, node: &State, w: &World, g: &Generation, bytes: ptr, len
     at = at + (wrap(room + 7) & ~7)
   }
   let space = at
+  Kit(kit(&g)).space = space
   Kit(kit(&g)).sealed = kit(&g) + wrap(plain + more - ((Plans.input_of(index(&g)) + 7) & ~7))
 
   // Its arena at the defaults, with the present region behind it.
@@ -680,14 +686,16 @@ fn paced(w: &World, g: &Generation, at: u64, t: u64) {
 
 // Runs the ticks a world has due, and gives when its next is. Eight in one turn at most, so a world that fell behind holds
 // back no other; a quarter second behind, it goes on from now.
-fn turn(host: Host, node: &State, w: &World, now: u64) -> u64 {
+fn turn(host: Host, node: &State, w: &World, now: u64, quit: ptr) -> u64 {
   if w.state == 1 and w.candidate.state == 1 { activate(host, &node, &w, now) }
   // An offer for the very first tick is part of startup. Give the worker its turn before advancing.
-  if w.tick == 0 and w.scheduled != 0 and w.offer.at == 1 { return never }
+  if w.tick == w.resumed and w.scheduled != 0 and w.offer.at == wrap(w.resumed + 1) { return never }
   for i in 0..8 {
     if w.state != 2 { return never }
     let next = due(&w, &w.generations[min(w.current, 2)])
     if next > now { return next }
+    // A stop or quit during the previous tick ends this batch, even if more ticks or worlds are due.
+    if node.control != 0 or load(u32, quit) != 0 { return never }
     advance(host, &node, &w)
   }
   if w.state != 2 { return never }
@@ -747,7 +755,7 @@ fn admit(host: Host, node: &State, w: &World, i: u32) {
   if w.state == 1 {
     first_plan(host, &node, &w, i)
   } else if w.scheduled != 0 {
-    let first = w.offer.at == 1
+    let first = w.offer.at == wrap(w.resumed + 1)
     if not consider(host, &node, &w) { return }
     queue_boot(&w, i, wrap(w.scheduled - 1))
     if first { ring_ticks(host, &node) }
@@ -783,7 +791,7 @@ fn consider(host: Host, node: &State, w: &World) -> bool {
   }
   Bytes.copy(address(w.release), address(w.offer.release), 32)
   let busy = w.reserved != 0 or crowded(&node)
-  if w.scheduled != 0 and (w.tick >= w.offer.at or busy and w.offer.at == 1) {
+  if w.scheduled != 0 and (w.tick >= w.offer.at or busy and w.offer.at == wrap(w.resumed + 1)) {
     refuse_prepare(host, &w, plan, 6015)
     return true
   }
@@ -811,41 +819,158 @@ fn crowded(node: &State) -> bool {
   return retiring >= load(u32, address(pools) + 32)
 }
 
-// A world from the boot record: its first plan, then its recording, then genesis (tick 0).
+// A world from the boot record: its first plan, then its recording, then its checkpoint's tick or genesis (tick 0). A
+// checkpoint that does not restore is said in the log, and the world starts at its plan's genesis instead.
 fn first_plan(host: Host, node: &State, w: &World, i: u32) {
+  let boot = load(ptr, address(pools) + 56)
+  let checkpoint = Boots.checkpoint(boot, i)
+  if not Bytes.blank(checkpoint, 32) {
+    let refused = started(host, &node, &w, i, checkpoint)
+    if refused == 0 { return }
+    let line = stack(512)
+    var at = add_hex(line, add_text(line, 0, "checkpoint "), checkpoint)
+    at = add_text(line, at, " does not restore: ")
+    at = wrap(at + explain(line + at, refused))
+    at = add_text(line, at, "; it starts at its plan's genesis")
+    store(u8, line + min(at, 511), 0)
+    log_world(host, &w, line)
+  }
+  let code = started(host, &node, &w, i, null)
+  if code != 0 {
+    let reason = stack(256)
+    write_report(host, &w, address(w.offer.plan), false, false, 0, reason, explain(reason, code))
+    w.state = 0
+  }
+}
+
+// Makes a boot world's first generation, from the boot record's plan at genesis or from a checkpoint's plan, snapshot,
+// chain and tick (spec/input.md §4), and hands it to the tick thread; or gives the refusal with nothing left behind.
+fn started(host: Host, node: &State, w: &World, i: u32, checkpoint: ptr) -> u32 {
+  let boot = load(ptr, address(pools) + 56)
+  let held = stack(192)
   let name = stack(32)
   Bytes.copy(name, address(w.offer.plan), 32)
-  var code = prepare(host, &node, &w, &w.generations[0], name, null)
+  if checkpoint != null {
+    let opened = opened_checkpoint(host, &w, checkpoint, held)
+    if opened != 0 { return opened }
+    Bytes.copy(name, held + 95, 32)
+  }
+  let g = address(w.generations[0])
+  var code = prepare(host, &node, &w, &Generation(g), name, null)
   let slot = live(&w, &node)
   if code == 0 and not Bytes.blank(address(w.recording), 32) {
     code = fetched(host, address(w.recording))
     if code == 0 {
       let tape = host.object(address(w.recording), address(Live(slot).length))
       if tape == null { code = 5020 } else {
-        code = Inputs.recorded(tape, Live(slot).length, address(w.id), index(&w.generations[0]))
+        code = Inputs.recorded(tape, Live(slot).length, address(w.id), index(&Generation(g)))
         if code == 0 { Live(slot).tape = tape } else { host.release(tape) }
       }
     }
-    if code != 0 { release(host, &node, &w.generations[0], Plans.bytes_of(index(&w.generations[0]))) }
   }
+  if code == 0 and checkpoint != null { code = restored(host, &w, &Generation(g), held) }
   if code != 0 {
+    if Generation(g).state != 0 { release(host, &node, &Generation(g), Plans.bytes_of(index(&Generation(g)))) }
+    if Live(slot).tape != null {
+      host.release(Live(slot).tape)
+      Live(slot).tape = null
+    }
     drop_ring(host, &node, &w.rings[0])
-    let reason = stack(256)
-    write_report(host, &w, name, false, false, 0, reason, explain(reason, code))
-    w.state = 0
-    return
+    return code
   }
+  let t = if checkpoint == null then 0 else load(u64, held + 55)
+  w.resumed = t
   w.played = Inputs.first()
-  w.tick = 0
-  settle(&w, &w.rings[0], &w.generations[0], true)
-  chain_first(&w, &w.generations[0])
-  hash_state(&w, &w.generations[0], 0, address(w.hash))
-  mark(&w.marks[0], &w, 0)
-  queue_boot(&w, i, Boots.switches(Boots.world(load(ptr, address(pools) + 56), i)))
+  if checkpoint == null {
+    w.tick = 0
+    chain_first(&w, &Generation(g))
+    hash_state(&w, &Generation(g), 0, address(w.hash))
+  } else {
+    w.epoch = load(u32, held + 51)
+    w.tick = t
+    Bytes.copy(address(w.chain), held + 63, 32)
+    Bytes.copy(address(w.hash), held + 127, 32)
+    // A replay goes on with the recording's tick after the checkpoint's.
+    let tape = Live(slot).tape
+    if tape != null {
+      for k in 0..t bound 4294967295 {
+        if w.played >= Live(slot).length { break }
+        w.played = wrap(u64(Inputs.listed(Inputs.commands(tape + w.played))) + 6 - u64(tape))
+      }
+    }
+  }
+  settle(&w, &w.rings[0], &Generation(g), true)
+  mark(&w.marks[t & 63], &w, t)
+  // The scheduled switches still ahead of it.
+  let total = Boots.switches(Boots.world(boot, i))
+  var past: u32 = 0
+  for k in 0..total bound 4294967295 { if load(u64, Boots.scheduled(boot, i, k)) <= t { past = wrap(past + 1) } }
+  queue_boot(&w, i, wrap(total - past))
+  // A world of devices whose release now names another plan than its checkpoint's switches to it as the channel's offer would.
+  if checkpoint != null and Bytes.blank(address(w.recording), 32) and not Bytes.equal(address(w.offer.plan), name, 32) {
+    Bytes.copy(address(w.offer.release), Boots.manifest(boot), 32)
+    w.offer.at = wrap(t + 1)
+    w.offer.asked = wrap(w.offer.taken + 1)
+  }
+  if checkpoint != null {
+    let line = stack(256)
+    var at = add_number(line, add_text(line, 0, "resumes after tick "), t)
+    at = add_hex(line, add_text(line, at, " from checkpoint "), checkpoint)
+    store(u8, line + at, 0)
+    log_world(host, &w, line)
+  }
   w.candidate.generation = 0
   w.candidate.reason_length = 0
   w.candidate.state = 1
   ring_ticks(host, &node)
+  return 0
+}
+
+// A checkpoint (spec/input.md §4) of this world, whole, into held: 191 bytes from its tag. 0, or the refusal.
+fn opened_checkpoint(host: Host, w: &World, checkpoint: ptr, held: ptr) -> u32 {
+  let code = fetched(host, checkpoint)
+  if code != 0 { return code }
+  let length = stack(8)
+  let bytes = host.object(checkpoint, length)
+  if bytes == null { return 5020 }
+  let whole = load(u64, length) == 191 and Bytes.equal(bytes, "puck.checkpoint.v1", 19) and Bytes.equal(bytes + 19, address(w.id), 32)
+  if whole { Bytes.copy(held, bytes, 191) }
+  host.release(bytes)
+  return if whole then 0 else 6016
+}
+
+// The checkpoint's snapshot in the generation's arena, checked against its layouts (spec/layout.md §8, LAY10) and giving
+// the checkpoint's state hash. 0, or the refusal.
+fn restored(host: Host, w: &World, g: &Generation, held: ptr) -> u32 {
+  let code = fetched(host, held + 159)
+  if code != 0 { return code }
+  let length = stack(8)
+  let bytes = host.object(held + 159, length)
+  if bytes == null { return 5020 }
+  let fits = load(u64, length) == u64(g.arena)
+  if fits { Bytes.copy(arena(&g), bytes, u64(g.arena)) }
+  host.release(bytes)
+  if not fits { return 2010 }
+  let p = index(&g)
+  let space = Kit(kit(&g)).space
+  var covered: u64 = 0
+  for i in 0..Plans.blocks(p) bound 1048576 {
+    let size_of = stack(8)
+    let descriptor = host.object(Plans.layout_of(p, i), size_of)
+    if descriptor == null { return 5020 }
+    Bytes.fill(space, 0, Layouts.room(load(u64, size_of)))
+    var opened = Layouts.open(space, Layouts.room(load(u64, size_of)), descriptor, load(u64, size_of))
+    let at = u64(Plans.offset_of(p, i))
+    if opened == 0 and not Layouts.holds(space, arena(&g) + at) { opened = 2010 }
+    if opened == 0 and at >= covered and not Bytes.blank(arena(&g) + covered, wrap(at - covered)) { opened = 2010 }
+    host.release(descriptor)
+    if opened != 0 { return opened }
+    covered = max(covered, wrap(at + u64(Plans.extent_of(p, i))))
+  }
+  if covered < u64(g.arena) and not Bytes.blank(arena(&g) + covered, wrap(u64(g.arena) - covered)) { return 2010 }
+  let state = stack(32)
+  hash_state(&w, &g, load(u64, held + 55), state)
+  return if Bytes.equal(state, held + 127, 32) then 0 else 6017
 }
 
 // A plan from the channel or boot record, made ready beside the running one.
@@ -964,7 +1089,7 @@ fn offered(host: Host, node: &State, w: &World, plan: ptr, from_release: ptr, at
 // Where the os module's platform thread puts raw device events (spec/input.md §7), or null before the node has begun.
 export fn events() -> ptr { return load(ptr, address(pools) + 40) }
 
-// Ends the node: run returns 0 once the tick in hand and the worker are done.
+// Ends the node: run returns 0 once the tick in hand and the worker are done, each world checkpointed.
 export fn stop(host: Host, node: &State) {
   node.control = 1
   ring_ticks(host, &node)
@@ -1069,7 +1194,7 @@ fn begin(host: Host, node: &State, boot: ptr) -> bool {
   let window = host.thread(wrap(Boots.ordinal(boot) + 3), u64(Boots.ordinal(boot)), 1048576)
   if window == 0 {
     let absent = add(u32, address(node.ended), 1)
-    log(host, "NOD11 the stub gave no thread for the node's window")
+    log(host, "NOD11 the stub gave no thread for the node's window; the node ticks without one")
   }
   host.seal()
   for i in 0..min(Boots.worlds(boot), worlds_most) { enter(&node.worlds[i], Boots.world(boot, i), Boots.manifest(boot)) }
@@ -1093,20 +1218,28 @@ export fn run(host: Host, node: &State, boot: ptr) -> u32 {
   if not Bytes.equal(host, address(host_interface_hash), 32) { return 0 }  // ABI01: not even its log can be called
   store(ptr, address(pools) + 56, boot)
   if not begin(host, &node, boot) { return 0 }
+  // The stub's quit (spec/abi.md §5, entry 28): its word is read here, after the bell, and the stub rings the bell after it
+  // sets the word, so a wait never sleeps through a quit.
+  let quit = host.quit()
+  store(ptr, quit + 8, address(node.bell))
   // A trial becomes active only after every world requested at boot has completed a tick (spec/release.md §5).
   var starting = min(Boots.worlds(boot), worlds_most)
   while node.control == 0 bound 4294967295 {
     let rung = node.bell
+    if add(u32, quit, 0) != 0 {
+      stop(host, &node)
+      break
+    }
     let now = host.now_ns()
     if Devices.take(devices(), address(node.pads)) {
       stop(host, &node)
       break
     }
     var next = never
-    for i in 0..worlds_most { next = min(next, turn(host, &node, &node.worlds[i], now)) }
+    for i in 0..worlds_most { next = min(next, turn(host, &node, &node.worlds[i], now, quit)) }
     if starting != 0 {
       var healthy = true
-      for i in 0..worlds_most { if i < starting and node.worlds[i].tick == 0 { healthy = false } }
+      for i in 0..worlds_most { if i < starting and (node.worlds[i].state < 2 or node.worlds[i].tick <= node.worlds[i].resumed) { healthy = false } }
       if healthy {
         host.ready()
         starting = 0
@@ -1119,7 +1252,41 @@ export fn run(host: Host, node: &State, boot: ptr) -> u32 {
     let rung = node.bell
     if node.ended < 2 { let woken = host.wait(address(node.bell), rung, never) }
   }
+  for i in 0..worlds_most { keep_world(host, &node.worlds[i]) }
+  store(ptr, quit + 8, null)
   return 0
+}
+
+// A node that ends keeps each world that ticked in this run (spec/input.md §4): its arena's raw bytes and the checkpoint
+// naming them after the tick in hand, both in the store. A world of devices gets the install record's line, so the next
+// run resumes it; a replay's world only says its checkpoint, which 'puck run --play ... --from' resumes.
+fn keep_world(host: Host, w: &World) {
+  if w.state != 2 and w.state != 3 or w.tick <= w.resumed { return }
+  checkpointed(host, &w, &w.generations[min(w.current, 2)])
+}
+
+fn checkpointed(host: Host, w: &World, g: &Generation) {
+  let body = stack(192)
+  Bytes.copy(body, "puck.checkpoint.v1", 19)
+  Bytes.copy(body + 19, address(w.id), 32)
+  store(u32, body + 51, w.epoch)
+  store(u64, body + 55, w.tick)
+  Bytes.copy(body + 63, address(w.chain), 32)
+  Bytes.copy(body + 95, address(g.plan), 32)
+  Bytes.copy(body + 127, address(w.hash), 32)
+  let name = stack(32)
+  if host.store(arena(&g), u64(g.arena), body + 159) != 0 or host.store(body, 191, name) != 0 {
+    let reason = stack(256)
+    store(u8, reason + explain(reason, 6018), 0)
+    log_world(host, &w, reason)
+    return
+  }
+  let line = stack(256)
+  var at = add_hex(line, add_text(line, 0, "checkpoint "), name)
+  at = add_number(line, add_text(line, at, " after tick "), w.tick)
+  if Bytes.blank(address(w.recording), 32) and host.checkpoint(address(w.id), name) != 0 { at = add_text(line, at, ", which the install record could not keep") }
+  store(u8, line + at, 0)
+  log_world(host, &w, line)
 }
 
 // The worker's thread, until stop. It stays the export after run: run asks for it by that ordinal.
@@ -1160,9 +1327,10 @@ export fn platform_thread(host: Host, node: &State, argument: u64) -> u32 {
         if Frames.platform(host, window_area(), events()) { ring_ticks(host, &node) }
       }
     } else {
-      log(host, "NOD11 the stub gave no thread for the node's window")
+      log(host, "NOD11 the stub gave no thread for the window's swapchain or frame; the node ticks without a window")
     }
-    Frames.finish(host, window_area(), events(), helpers)
+    // never past a helper still running: the window's area is the node's, and its code the helpers run
+    while not Frames.finish(host, window_area(), events(), helpers) bound 4294967295 { }
   }
   let done = add(u32, address(node.ended), 1)
   ring_ticks(host, &node)

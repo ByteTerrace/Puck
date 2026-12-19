@@ -94,6 +94,7 @@ public static unsafe class GpuLinuxLaws {
             if (!NativeLibrary.TryLoad("libvulkan.so.1", out _)) {
                 throw new LawFailure("not run: no Vulkan device (the Vulkan loader is not installed)");
             }
+            _ = Laws.Gpu.Driver.Value;
             var t = Encoding.UTF8.GetBytes("puck gpu\0");
             title = (nint)NativeMemory.Alloc((nuint)t.Length);
             t.CopyTo(new Span<byte>((void*)title, t.Length));
@@ -133,7 +134,7 @@ public static unsafe class GpuLinuxLaws {
     /// colour, sampled at least 2 pixels inside the triangle (whose corners are at + 0.1 x (-0.5, -0.5), (0, 0.5),
     /// (0.5, -0.5)) and 10 pixels outside it.
     /// </summary>
-    [Law("gpu-linux/shape", Slow = true, Keeps = Gpu.Driver)]
+    [Law("gpu-linux/shape", Slow = true)]
     public static void Shape() {
         using var s = new Session(320, 180);
         var (program, bytes) = SliceProgram();
@@ -198,7 +199,7 @@ public static unsafe class GpuLinuxLaws {
     /// frame thread never stalls past the 100 ms bound, and present_wait2's observations pace it at the display's rate.
     /// Under gamescope (GAMESCOPE_WAYLAND_DISPLAY set) the window keeps the output's size, so no rebuild is expected.
     /// </summary>
-    [Law("gpu-linux/present", Slow = true, Keeps = Gpu.Driver)]
+    [Law("gpu-linux/present", Slow = true)]
     public static void Present() {
         using var s = new Session(640, 360);
         var (_, bytes) = SliceProgram();
@@ -364,7 +365,7 @@ public static unsafe class GpuLinuxLaws {
     /// Wayland backend, so the xcb surface goes through VK_LAYER_FROG_gamescope_wsi: there the frame session must also get
     /// scan-out timestamps (VK_EXT_present_timing's IMAGE_FIRST_PIXEL_OUT) and one rebuild per resize.
     /// </summary>
-    [Law("gpu-linux/gamescope", Slow = true, Keeps = Gpu.Driver)]
+    [Law("gpu-linux/gamescope", Slow = true)]
     public static void Gamescope() {
         if (!OperatingSystem.IsLinux() || !File.Exists("/usr/bin/gamescope")) {
             throw new LawFailure("not run: gamescope is not installed");
@@ -401,7 +402,7 @@ public static unsafe class GpuLinuxLaws {
     /// (spec/frame.md §4.1, frame/color-write-after-write), then the screen pass as the slice's. Read back after the
     /// view: the red, the first pass's green (kept by the load) and the second's blue, each within 1 per channel.
     /// </summary>
-    [Law("gpu-linux/resource-barriers", Slow = true, Keeps = Gpu.Driver)]
+    [Law("gpu-linux/resource-barriers", Slow = true)]
     public static void ResourceBarriers() {
         using var s = new Session(320, 180);
         var program = ResourceProgram();
@@ -467,7 +468,7 @@ public static unsafe class GpuLinuxLaws {
     /// The shape, resource-barriers, present and switch laws again under the Khronos validation layer with synchronization
     /// validation, in a child process: they hold and the layer reports nothing (no hazard, no missing feature).
     /// </summary>
-    [Law("gpu-linux/validated", Slow = true, Keeps = Gpu.Driver)]
+    [Law("gpu-linux/validated", Slow = true)]
     public static void Validated() {
         if (!OperatingSystem.IsLinux()) {
             throw new LawFailure("not run: the gpu module's Linux laws run on Linux");
@@ -506,7 +507,7 @@ public static unsafe class GpuLinuxLaws {
     /// draws the new one; nothing is rewritten under execute (gpu-linux/validated runs this under synchronization
     /// validation).
     /// </summary>
-    [Law("gpu-linux/switch", Slow = true, Keeps = Gpu.Driver)]
+    [Law("gpu-linux/switch", Slow = true)]
     public static void Switch() {
         if (!OperatingSystem.IsLinux() || string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY"))) {
             throw new LawFailure("not run: the gpu module's Linux laws need an X server");
@@ -563,7 +564,10 @@ public static unsafe class GpuLinuxLaws {
             Volatile.Write(ref pumping, false);
             Assert.True(helpers[1].Join(5000), "the platform pump ends");
             os.Frames("ended", area);                     // the frame thread is done
-            os.Frames("finish", os.Table, area, 0, 2);    // the swapchain worker and the frame thread
+            var finished = Stopwatch.StartNew();          // the swapchain worker and the frame thread: asked until done
+            while ((os.Frames("finish", os.Table, area, 0, 2) & 0xFF) == 0) {
+                Assert.True(finished.Elapsed < TimeSpan.FromSeconds(30), "finish says done within 30 s");
+            }
             Assert.True(helpers[0].Join(5000), "the swapchain worker ends at finish");
             Console.WriteLine($"switch: {frames} frames presented of {Frames}; drawn {string.Join(", ", held.Select(h => $"{h.Number} at frame {h.Frame}"))}; longest frame {longest:F1} ms");
             Assert.Equal(string.Join(" ", Enumerable.Range(1, Frames / Every)), string.Join(" ", held.Select(h => h.Number)), "every scene is drawn, in order, each once its frames in flight all draw it");
@@ -574,6 +578,96 @@ public static unsafe class GpuLinuxLaws {
             NativeMemory.Free((void*)digests);
             NativeMemory.Free((void*)region);
             NativeMemory.AlignedFree((void*)area);
+        }
+    }
+
+    [DllImport("libc", EntryPoint = "mmap", SetLastError = true)] static extern nint mmap(nint address, nuint length, int protection, int flags, int fd, nint offset);
+    [DllImport("libc", EntryPoint = "munmap", SetLastError = true)] static extern int munmap(nint address, nuint length);
+
+    /// <summary>
+    /// The window's helpers end before their area goes: the node's platform thread calls Frames.finish, then releases the
+    /// area (the node's scratch pool, or a law's memory). With the swapchain worker held past finish's bound once quit is
+    /// asked (a test hook in this law: a slow device's step), finish must not return done while the worker still runs,
+    /// and the caller asks again until it does; the area is released only after both helpers have ended. The area is
+    /// mapped pages, released by munmap, so a helper that touches it after that crashes this law's child run.
+    /// </summary>
+    [Law("gpu-linux/finish-slow-worker", Slow = true)]
+    public static void FinishSlowWorker() {
+        if (!OperatingSystem.IsLinux() || string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY"))) {
+            throw new LawFailure("not run: the gpu module's Linux laws need an X server");
+        }
+        if (InChild("gpu-linux/finish-slow-worker")) {
+            return;
+        }
+        _ = Laws.Gpu.Driver.Value;
+        using var os = new OsLinuxLaws.Loaded(frames: true);
+        var room = (nuint)os.Frames("room");
+        var area = mmap(0, room, 3, 0x22, -1, 0);       // PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS: zeroed
+        Assert.True(area != -1, "mmap of the Frames area");
+        var (_, sliceBytes) = SliceProgram();
+        OsLinuxLaws.Loaded.Serve(sliceBytes);
+        var digests = (nint)NativeMemory.Alloc(96);
+        Digest.Of(sliceBytes).Bytes.CopyTo(new Span<byte>((void*)digests, 32));
+        Plans.Slice.PresentSchema.Bytes.CopyTo(new Span<byte>((void*)(digests + 64), 32));
+        var region = Region((-0.5, -0.2), (0.5, 0.2), true);
+        var released = false;
+        try {
+            if (os.Frames("open", os.Table, area) == 0) {
+                throw new LawFailure("not run: no window or no Vulkan device for the node's Frames");
+            }
+            const int Hold = 3000;                       // ms the worker is held once quit is asked: past finish's bound
+            var pumping = true;
+            var held = Stopwatch.StartNew();
+            var helpers = new[] {
+                new Thread(() => {
+                    var quitAsked = false;
+                    while (true) {
+                        if (!quitAsked && *(uint*)(area + 69632 + 4) != 0) {
+                            quitAsked = true;
+                            held.Restart();
+                            Thread.Sleep(Hold);          // the hook: a step that outlasts finish's bound
+                        }
+                        if (os.Frames("swapchain", os.Table, area) == 0) {
+                            break;
+                        }
+                    }
+                    os.Frames("ended", area);
+                }) { IsBackground = true },
+                new Thread(() => { while (Volatile.Read(ref pumping)) { os.Frames("platform", os.Table, area, 0); } }) { IsBackground = true },
+            };
+            foreach (var t in helpers) {
+                t.Start();
+            }
+            for (var f = 0; f < 120; f++) {
+                os.Frames("frame", os.Table, area, 1, region, digests + 64, digests, 16, 60);
+            }
+            Volatile.Write(ref pumping, false);
+            Assert.True(helpers[1].Join(5000), "the platform pump ends");
+            os.Frames("ended", area);                     // the frame thread is done
+            // The platform thread's finish, asked again until it says the helpers have ended and the window is closed.
+            var calls = new List<double>();
+            var watch = Stopwatch.StartNew();
+            while (true) {
+                var call = Stopwatch.StartNew();
+                var done = os.Frames("finish", os.Table, area, 0, 2) & 0xFF;
+                calls.Add(call.Elapsed.TotalMilliseconds);
+                if (done != 0 || watch.Elapsed > TimeSpan.FromSeconds(30)) {
+                    break;
+                }
+            }
+            var alive = helpers[0].IsAlive;
+            Console.WriteLine($"finish-slow-worker: finish called {calls.Count} times ({string.Join(", ", calls.Select(c => $"{c:F0} ms"))}); the worker held {Hold} ms; alive when finish said done: {alive}");
+            Assert.True(!alive, $"finish says done only once the swapchain worker has ended (it returned after {watch.Elapsed.TotalMilliseconds:F0} ms, the worker held {Hold} ms)");
+            Assert.True(helpers[0].Join(5000), "the swapchain worker ends");
+            Assert.True(calls.Count > 1, "the first finish said the worker had not stopped");
+            munmap(area, room);
+            released = true;
+        } finally {
+            NativeMemory.Free((void*)digests);
+            NativeMemory.Free((void*)region);
+            if (!released) {
+                munmap(area, room);                      // a helper still running crashes here: this law's child fails
+            }
         }
     }
 
@@ -638,7 +732,7 @@ public static unsafe class GpuLinuxLaws {
             throw new LawFailure($"{law} in a child did not end in 240 s");
         }
         var lines = (output.Result + "\n" + errors.Result).Split('\n');
-        foreach (var line in lines.Where(l => l.Length > 0 && !l.StartsWith("peak ", StringComparison.Ordinal) && !l.StartsWith("memory: ", StringComparison.Ordinal) && !l.Contains("laws hold", StringComparison.Ordinal) && !l.StartsWith("pass ", StringComparison.Ordinal))) {
+        foreach (var line in lines.Where(l => l.Length > 0 && !l.StartsWith("peak ", StringComparison.Ordinal) && !l.StartsWith("memory: ", StringComparison.Ordinal) && !l.Contains("laws hold", StringComparison.Ordinal) && !l.StartsWith("pass ", StringComparison.Ordinal) && !l.StartsWith("FAIL ", StringComparison.Ordinal))) {
             Console.WriteLine(line);
         }
         var summary = lines.LastOrDefault(l => l.Contains("laws hold", StringComparison.Ordinal));

@@ -120,7 +120,7 @@ public static partial class ChannelRoute {
                 return new Route(name, m.Groups[1].Value);
             }
         }
-        throw new Refusal("CHN05", $"{t} is not a channel path (/c/<channel>/head, /o/<hash>, /d/<build_key>, /r/<channel>); fix the path");
+        throw new Refusal("CHN05", $"{t} is not a channel path (/c/<channel>/head, /o/<hash>, /d/<build_key>, /r/<channel>, /r/<channel>/<n>); fix the path");
     }
 }
 

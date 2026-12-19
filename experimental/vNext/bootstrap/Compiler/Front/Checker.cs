@@ -207,6 +207,7 @@ public sealed partial class Checker {
             Error("T010", n.Span, $"struct '{s.TextOf(n)}' has no members", Insert(s.Token(TokenKind.OpenBrace)?.End ?? n.End, " value: i32 "));
         }
         records[s.TextOf(n)] = new Ty.Record(s.TextOf(n), members.ToArray());
+        module.Structs[s.TextOf(n)] = records[s.TextOf(n)];
     }
 
     /// <summary>Reads a function's parameters and result, and adds it to the module.</summary>

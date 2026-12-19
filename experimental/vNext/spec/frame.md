@@ -217,8 +217,10 @@ objects are destroyed after the timeline passes the last frame that used them.
 44  i32 the wait's VkResult                                     recording, submitting, in vkQueuePresentKHR, in the wait for
 48  u64 drawn (the GPU's end) 56  u64 first pixel               present n - 2, in the swapchain's handover
 64  u64 due to start          72  u32 starts skipped        76  u32 the lead, ns
-80  u32 the clock that gave its first pixel: 1 IMAGE_FIRST_PIXEL_OUT, 2 present_wait2's return (§6)
-88  u64 the world's time shown, (tick × 2^16) + alpha
+80  u32 ns at the gate (§1)   84  u32 ns polling reports    88  u64 the world's time shown, (tick × 2^16) + alpha
+96  u64 ns outside gpu since the last present: the wait for its start, and the caller's own
+104 u64 ns in tries since then that had no image to draw    112 u32 how many
+116 u32 the clock that gave its first pixel: 1 IMAGE_FIRST_PIXEL_OUT, 2 present_wait2's return (§6)
 ```
 
 `drawn` and `first pixel` are 0 until the surface reports them, a frame or more later, or for good where it reports none;
@@ -226,7 +228,8 @@ objects are destroyed after the timeline passes the last frame that used them.
 `Frames` counts every present from its record, and each 300 it writes one `frames:` line to the node's log: the interval
 between starts (mean, longest and how many are late), the display, the target and the clock (and, with none, what bounds the
 queue), the newest first pixel's latency, how many
-frames were too late, how unevenly the world moved, and the longest interval's parts (`src/node/frames.puck`, `counted_frame`).
+frames were too late, how unevenly the world moved, and the longest interval's parts, which add up to it: a wait nobody
+times shows as `elsewhere` (`src/node/frames.puck`, `counted_frame`; `os-win/minimized`).
 
 ## 6. Present timing and pacing
 
@@ -268,7 +271,7 @@ covers the spread of clocks that are right, with room: the RTX 4070's first pixe
 gamescope's are 16.67 to 16.69 ms apart, and a wait's wake-up adds tenths of a millisecond. 0.1 % of the interval covers a
 refresh duration that is off the panel's own by as much as 60 Hz is off 59.94 Hz, an error that grows with k. A quarter cycle
 off is never a refresh at any rate. The RTX 2060's first pixels under DWM fail it on every swapchain within six presents: they
-repeat for 2 to 11 presents, then jump 3.6 to 187 ms, 2 to 4 ms off the grid (`spec/vectors/scanout/turing-dwm.txt`). A clock
+repeat for 2 to 11 presents, then jump 3.6 to 187 ms, 2 to 4 ms off the grid ([`scanout/`](vectors/README.md#scanout), `turing-dwm.txt`). A clock
 of a swapchain that fails is not read again until the swapchain is rebuilt, and gpu says so once, with the reason. Nothing
 reads a time that has not passed: the record's first pixel, the anchor and the judging below take only the clock in use, and
 the record names it.
@@ -292,6 +295,8 @@ swapchain's, so they carry over a replacement until the new swapchain's own time
   setting); where each is read is not decided.
 - **No cycle known:** there is no target, and frames start at once: the wait for `n - 2`, where there is present_wait2, or else
   acquire under FIFO holds them back. On Intel's Windows driver, with no cycle from Os yet, they bunch: 1 to 2.5 ms apart at p5.
+- **Bounds:** a frame waits for its start two targets at most, and the starts it skips (eight at most), whatever a report or a clock
+  said. A cycle under 1 ms or over 100 ms, from any source, is no display's and counts as not known (`gpu/pace-bounds`).
 - A start that has passed is not made up: the frame takes the next one. The tick rate plays no part: frames show the world
   between ticks.
 - **The queue.** A frame paced to refreshes that its clock sees a refresh or more after its lead waited behind others, from before the
@@ -367,9 +372,7 @@ clock is preferred where one is offered.
 
 ## Vectors
 
-`spec/vectors/frame/`: the slice's frame program (one graphics pass to the swapchain, clear `(0.05, 0.05, 0.08, 1)`,
-three vertices, the push block of `spec/vectors/layout/push-draw`, `at` interpolated from the present block, `size` and
-`color` constants), the same after the colour edit, and refusals for `FRM03`–`FRM07` and `FRM99`. The slice's two
-shaders as PIR text are in `bootstrap/Pir/fixtures/shape.pir` (`spec/pir.md` §7); the frame program vectors name them by stand-in
-digests on purpose: the vectors pin the frame program's format, independent of the SPIR-V back end's output.
-P2 checks `FRM01` with modules that violate a named GPU rule and `FRM08` with an invalid module sent to the validator.
+[`frame/`](vectors/README.md#frame): the slice's frame program, the same after the colour edit, and the refusals. The slice's two shaders as PIR text are in
+`bootstrap/Pir/fixtures/shape.pir` (`spec/pir.md` §7); the vectors name their SPIR-V by stand-in digests on purpose: they pin the frame
+program's format, whatever the SPIR-V back end gives. `FRM01` is checked with modules that each
+break a named GPU rule, and `FRM08` with an invalid module sent to the validator.

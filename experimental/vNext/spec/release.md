@@ -97,7 +97,7 @@ runs: each world switches only when its authority commits the switch (`spec/inpu
 ## 4. The install record and the selector
 
 The OS launches a minimal **selector**, written in the language like the stub and installed by the trusted install. It
-reads one record, replaced atomically (written to a temporary file, flushed, then `MoveFileExW(MOVEFILE_REPLACE_EXISTING
+reads one record, replaced atomically (written to a temporary file, flushed, then `MoveFileExA(MOVEFILE_REPLACE_EXISTING
 | MOVEFILE_WRITE_THROUGH)` on Windows or `rename(2)` and an `fsync` of the directory on Linux):
 
 ```
@@ -112,21 +112,32 @@ manifest <hash>                   the last verified manifest's name
 sequence <n>                      its sequence
 world <family> <nonce> <hash>     zero or more: a world this machine created, with the 32 hex digits of the nonce it
                                   drew at genesis and its WorldId (spec/input.md §1); sorted by family, then nonce
+checkpoint <WorldId> <hash>       zero or more: the checkpoint a world line's world resumes after (spec/input.md §4); sorted
+                                  by WorldId, each once
 ```
 
-The `world` lines are why a world keeps its identity. To start a world of a family for the first time, the stub draws
+The `world` lines are why a world keeps its identity, and the `checkpoint` lines why it keeps its state. A node that ends
+(`run` returns 0: a quit, `host.quit`, or its window closed) checkpoints each world it ticked after the tick in hand and
+gives a world of devices' checkpoint to `host.checkpoint`, which replaces that world's line; the next launch puts it in the
+boot world (`spec/abi.md` §1) and the world resumes after its tick. A kill leaves the last whole record in place. If it
+interrupts a quit before the atomic replacement, the previous line stands. After replacement the new line stands. The
+next launch resumes from the last checkpoint kept or, with none, at genesis with the same WorldId.
+To start a world of a family for the first time, the stub draws
 its nonce, computes the WorldId, and writes the line before it calls `run`. From then on a restart, a switch or a stub's
 update finds the line and puts the same WorldId in the boot record (`spec/abi.md` §1). A world started from a
 recording or a checkpoint has no line: that record carries its WorldId. The selector keeps the lines as it finds them.
 
 A replay is a way of running, not installed state, so it is an argument and never a line: `puck run <store> [<server>]
---play <family> <recording> [--switch <tick> <plan>]...`, once per family. The stub checks the recording in the store
+--play <family> <recording> [--switch <tick> <plan>]... [--from <checkpoint>]`, once per family. The stub checks the recording in the store
 (its name, its tag, commands only, `spec/input.md` §2), takes the WorldId it carries, and puts the recording, that
 WorldId and the scheduled switches in that family's boot world (`spec/abi.md` §1) in place of the record's; it writes no
 world line, so the next plain run is the installed world again. A switch is the authority's decision and not a
 command, so a replay that includes a hot update names it with `--switch`, ticks ascending; every plan it names must be in
 the store, or the run is refused before it starts. Every machine that replays the same arguments switches at the same tick,
-so their hashes agree across the update.
+so their hashes agree across the update. A replay that ends says its checkpoint in the log and keeps no line; `--from`
+names it, and the replay resumes after its tick with the recording's next tick, the switches it names at or before that
+tick behind it. The checkpoint must be in the store, whole, of the recording's world, with its plan and snapshot in the
+store, or the run is refused before it starts.
 
 With no arguments the selector uses its own directory as the store, and the stub the record's server, so a
 shortcut that carries no launch options starts the game; `selector setup <dir> <server> <channel> <digest>` is a
@@ -136,7 +147,7 @@ Stubs live in immutable directories `stubs/<hash>/puck.exe` (Windows) or `stubs/
 checks the SHA-256 of the stub it launches against the record. With a trial and `attempts 0`, it writes `attempts 1`,
 then launches the trial with `--trial`; a trial that reaches a healthy running node acknowledges by rewriting the record
 (`active` = trial, `previous` = the old active, `trial` zero, `attempts 0`): healthy is the node's judgment, given by
-`host.ready` (`spec/abi.md` §5, entry 27) once its worlds have started and completed their first tick, and a crash after
+`host.ready` (`spec/abi.md` §5, entry 27) once its worlds have started and each has completed a tick, and a crash after
 it is the node's or a plan's, not the stub's, so it is not rolled back. Otherwise (the trial exits, crashes or never
 acknowledges, or `attempts` was already 1) the selector clears the trial and launches `active`. No step leaves the
 machine without a launchable stub (the attack on C 11's two renames).
@@ -175,7 +186,7 @@ it: a selector update staged as a trial selector that the old selector launches 
 | `REL07` | `the manifest's {line} lines name an unknown platform '{platform}'; v1 has win and linux` |
 | `REL08` | `sequence 1 must have parent 64 zeros, and a later sequence a non-zero parent; fix the parent` |
 | `REL09` | `the text has a CR, a tab, trailing space or non-ASCII byte at line {n}; write LF-terminated ASCII` |
-| `REL11` | `certificate {hash} is signed by root {root}, not this stub's root; sign it with the owner's root` |
+| `REL11` | `certificate {hash} is signed by root {root}..., not this stub's root; sign it with the owner's root` |
 | `REL12` | `certificate {hash} may sign {channels}, not '{channel}'; issue a certificate for the channel` |
 | `REL13` | `certificate {hash} expired at {not-after}; issue a new certificate` |
 | `REL14` | `the {kind}'s signature does not verify under the {scheme} key {key}; it was altered or signed by another key, so fetch it again` |
@@ -190,15 +201,10 @@ it: a selector update staged as a trial selector that the old selector launches 
 
 ## Vectors
 
-`spec/vectors/release/`: the slice's manifest at sequence 1 and 2 (stubs and node plans for win and linux, the slice's
-world plan and its closure), a certificate, an install record with a trial and two worlds, and refusals for `REL01`–`REL09` and `REL17`.
-Each signed text's `.expect` gives its signing input's SHA-256. The **public test scalars** are
+[`release/`](vectors/README.md#release): manifests, a certificate, install records and the refusals. Each signed text's `.expect` gives its signing input's SHA-256. The **public test scalars** are
 `SHA-384(tag("puck.test.root.ecdsa"))`, `SHA-384(tag("puck.test.signer.ecdsa"))` and
 `SHA-384(tag("puck.test.node.ecdsa"))`. Anyone can sign with these keys. Use them only in tests.
 Regeneration keeps a valid signature when its input is unchanged so names stay stable.
 
-`release/accept` checks sequence and parent rules. `release/canonical-parent` checks the alternate name and
-`release/signatures` verifies the signed files. The `p384/` laws run the [refusal table](vectors/ecdsa-p384-sha384/refusals.txt)
-against the signed files, checking the original before each mutation. The table includes malformed points, scalar
-boundaries, size, key and role mistakes and byte changes. The CLI and [independent verifier](../design/probes-p3/README.md)
-use the same wire format.
+The `p384/` laws run the [refusal table](vectors/README.md#ecdsa-p384-sha384) against the signed files, checking the original before each change, and the `std/`
+[laws](vectors/README.md#std) check the language's own SHA-384 and verifier. The CLI and the [independent verifier](../design/probes-p3/README.md) use the same wire format.

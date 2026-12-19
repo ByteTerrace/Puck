@@ -130,10 +130,11 @@ public static class Abi {
 
     /// <summary>A gate class (spec/abi.md §6): bits 0-3 the argument count, bit 8 a result.</summary>
     public static uint GateClass(int args, bool result) {
+        var gate = (uint)args | (result ? 0x100u : 0);
         if (args is < 0 or > 6) {
-            throw new Refusal("ABI04", $"gate class has {args} arguments but gates take at most 6 integers or pointers; pack the arguments behind a pointer");
+            throw new Refusal("ABI04", $"gate class 0x{gate:x} has {args} arguments but gates take at most 6 integers or pointers; pack the arguments behind a pointer");
         }
-        return (uint)args | (result ? 0x100u : 0);
+        return gate;
     }
 }
 
@@ -174,6 +175,8 @@ public static class HostTable {
         ("install", "fn(ptr,u64)->u32"),
         ("cpu", "fn()->u64"),
         ("ready", "fn()->()"),
+        ("quit", "fn()->ptr"),
+        ("checkpoint", "fn(ptr,ptr)->u32"),
     ];
 
     public static string Text => string.Concat(Entries.Select((e, i) => $"{i} {e.Name} {e.Signature}\n"));

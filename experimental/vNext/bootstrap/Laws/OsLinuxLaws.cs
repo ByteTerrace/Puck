@@ -49,7 +49,7 @@ public static unsafe class OsLinuxLaws {
             var entries = order.Select(m => new CodeEntry(Compiled.Modules[m].Image, Compiled.Modules[m].Code!.Imports.Select(Slot).ToArray())).ToList();
             var plan = Plans.Slice with { Code = entries.ToArray() };
             code = new ProductLaws.Mapping(plan, ProductLaws.Objects(Compiled));
-            host = Native.Load(HostPir, ["log", "now_ns", "sym", "object", "wait", "wake", "quiescent", "call0", "call1", "call2", "call3", "call4", "call5", "call6", "call7", "call8"], new Dictionary<string, nint> {
+            host = Native.Load(HostPir, ["log", "now_ns", "sym", "object", "wait", "wake", "quiescent", "call0", "call1", "call2", "call3", "call4", "call5", "call6", "call7", "call8", "call9"], new Dictionary<string, nint> {
                 ["host_log"] = (nint)(delegate* unmanaged<nint, ulong, void>)&Log,
                 ["host_now"] = (nint)(delegate* unmanaged<ulong>)&Now,
                 ["host_sym"] = (nint)(delegate* unmanaged<nint, nint, nint>)&Sym,
@@ -86,6 +86,9 @@ public static unsafe class OsLinuxLaws {
 
         /// <summary>The export of the Os interface by its name, called with the Puck ABI.</summary>
         public long Call(string export, params long[] args) => CallIn("Linux", 0, export, args);
+
+        /// <summary>A member's offset in os.linux's block, as the compiler places struct OsBlock.</summary>
+        public int Field(string member) => Compiled.Modules["Linux"].Symbol!.Placement("OsBlock").Offsets[member];
 
         /// <summary>The gpu module's export by its name.</summary>
         public long Gpu(string export, params long[] args) => CallIn("Gpu", (uint)Array.IndexOf(order, "Gpu"), export, args);
@@ -223,6 +226,11 @@ public static unsafe class OsLinuxLaws {
           %r = callptr puck %f(%a, %b, %c, %d, %e, %g, %h, %i) -> (u64)
           return %r
         }
+
+        fn @call9(%f: ptr, %a: u64, %b: u64, %c: u64, %d: u64, %e: u64, %g: u64, %h: u64, %i: u64, %j: u64) -> (u64) effect node {
+          %r = callptr puck %f(%a, %b, %c, %d, %e, %g, %h, %i, %j) -> (u64)
+          return %r
+        }
         """;
 
     public static readonly List<string> Lines = [];
@@ -337,7 +345,7 @@ public static unsafe class OsLinuxLaws {
             var after = (ulong)os.Call("size", os.Os);
             Assert.Equal(((ulong)last.Value >> 16 & 0x7FFF, (ulong)last.Value & 0xFFFF), (after >> 32, after & 0xFFFFFFFF), "the event's size and size()");
             Console.WriteLine($"window: opened 640 x 360 as {size >> 32} x {size & 0xFFFFFFFF}, asked 800 x 450, got {after >> 32} x {after & 0xFFFFFFFF}");
-            Assert.True(*(uint*)(os.Os + 12) != 0, "WM_DELETE_WINDOW interned, so the close button closes");
+            Assert.True(*(uint*)(os.Os + os.Field("delete_atom")) != 0, "WM_DELETE_WINDOW interned, so the close button closes");
         } finally {
             os.Call("close", os.Table, os.Os);
             Native.Memory.Free(title, 4096);
@@ -452,8 +460,8 @@ public static unsafe class OsLinuxLaws {
         var n = Text("puck os.linux input", out var title);
         try {
             Assert.Equal(0L, os.Call("open", os.Table, os.Os, 320, 180, title, n), "open");
-            Assert.True(*(int*)(os.Os + 28) >= 0, "a pad was opened");
-            Assert.Equal((uint)si, *(uint*)(os.Os + 96), $"the pad read is Steam's virtual pad (event{si}), not the generic one (event{gi})");
+            Assert.True(*(int*)(os.Os + os.Field("pad_fd")) >= 0, "a pad was opened");
+            Assert.Equal((uint)si, *(uint*)(os.Os + os.Field("pad_device")), $"the pad read is Steam's virtual pad (event{si}), not the generic one (event{gi})");
             os.Call("pump", os.Table, os.Os, os.Ring);
             os.Drain();
             generic.Emit(3, 0, 32767);
@@ -551,7 +559,7 @@ public static unsafe class OsLinuxLaws {
             var n = Text("puck steam game", out var title);
             try {
                 Assert.Equal(0L, os.Call("open", os.Table, os.Os, 320, 180, title, n), "open");
-                var window = *(uint*)(os.Os + 8);
+                var window = *(uint*)(os.Os + os.Field("window"));
                 return (Cardinal(window, "STEAM_GAME"), Cardinal(window, "_NET_WM_PID"), read, value);
             } finally {
                 os.Call("close", os.Table, os.Os);
@@ -588,6 +596,29 @@ public static unsafe class OsLinuxLaws {
             Assert.Equal((uint?)want, with.Game, $"SteamGameId {id}: STEAM_GAME");
             Assert.Equal((uint?)pid, with.Pid, "_NET_WM_PID");
             Console.WriteLine($"steam-game: SteamGameId {id} gives STEAM_GAME {with.Game}, _NET_WM_PID {with.Pid}");
+        }
+    }
+    /// <summary>
+    /// os.linux's block is declared, not hand-placed: struct OsBlock, which the compiler lays out by the state rule
+    /// (spec/layout.md §2). It fits the 4096 bytes the node gives (Frames' os block), every member has its own aligned
+    /// place, and the laws read members by name through that placement.
+    /// </summary>
+    [Law("os-linux/block")]
+    public static void Block() {
+        var root = Path.Combine(Paths.Root, "src");
+        var compiled = new Session().Compile([new("os.puck", File.ReadAllText(Path.Combine(root, "os", "os.puck"))), new("linux.puck", File.ReadAllText(Path.Combine(root, "os", "linux", "linux.puck")))], false);
+        Assert.True(compiled.Succeeded, string.Join("\n", compiled.Diagnostics));
+        var symbol = compiled.Modules["Linux"].Symbol!;
+        Assert.True(symbol.Structs.ContainsKey("OsBlock"), "os.linux declares struct OsBlock");
+        var (size, offsets) = symbol.Placement("OsBlock");
+        var members = symbol.Structs["OsBlock"].Members;
+        Console.WriteLine($"block: OsBlock is {size} bytes of 4096; {string.Join(", ", members.Select(m => $"{m.Name} {offsets[m.Name]}"))}");
+        Assert.True(size <= 4096, $"OsBlock fits the node's 4096-byte os block ({size} bytes)");
+        Assert.Equal(members.Count, offsets.Count, "every member is placed");
+        var spans = members.Select(m => (m.Name, At: offsets[m.Name], Size: Measure.Of(m.Type.InMemory(), LayoutRule.State).Size)).OrderBy(x => x.At).ToList();
+        Assert.True(spans.Zip(spans.Skip(1)).All(x => x.First.At + x.First.Size <= x.Second.At), $"no two members overlap: {string.Join(", ", spans.Select(s => $"{s.Name} {s.At}+{s.Size}"))}");
+        foreach (var name in new[] { "conn", "fn_poll", "fn_destroy", "started" }) {
+            Assert.Equal(0, offsets[name] % 8, $"{name} is 8-aligned");
         }
     }
 }

@@ -202,13 +202,21 @@ public sealed record InstalledWorld(string Family, string Nonce, Digest World) {
     public string Line => $"world {Family} {Nonce} {World}\n";
 }
 
+/// <summary>The checkpoint an installed world resumes from (spec/release.md §4, spec/input.md §4).</summary>
+public sealed record InstalledCheckpoint(Digest World, Digest Checkpoint) {
+    public string Line => $"checkpoint {World} {Checkpoint}\n";
+}
+
 /// <summary>The install record (spec/release.md §4).</summary>
 public sealed partial record InstallRecord(string Channel, Digest Active, Digest Previous, Digest Trial, int Attempts, Digest Manifest, ulong Sequence, Seq<InstalledWorld> Worlds) {
     /// <summary>The channel server the stub asks for heads, a.b.c.d:port, or null: a record without one runs offline.</summary>
     public string? Server { get; init; }
 
+    /// <summary>The installed worlds' checkpoints, sorted by WorldId, each naming a world line's.</summary>
+    public Seq<InstalledCheckpoint> Checkpoints { get; init; } = Seq<InstalledCheckpoint>.Empty;
+
     public string Text => $"puck-install 1\nchannel {Channel}\n{(Server is null ? "" : $"server {Server}\n")}active {Active}\nprevious {Previous}\ntrial {Trial}\nattempts {Attempts}\nmanifest {Manifest}\nsequence {Sequence}\n"
-        + string.Concat(Worlds.Select(w => w.Line));
+        + string.Concat(Worlds.Select(w => w.Line)) + string.Concat(Checkpoints.Select(c => c.Line));
 
     [System.Text.RegularExpressions.GeneratedRegex("^(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])(\\.(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])){3}:([1-9][0-9]{0,4})$")]
     private static partial System.Text.RegularExpressions.Regex Address();
@@ -234,7 +242,15 @@ public sealed partial record InstallRecord(string Channel, Digest Active, Digest
                 worlds.Add(new InstalledWorld(f[0], f[1], Lines.Hash(f[2])));
             }
             Lines.Sorted(worlds.Select(w => $"{w.Family} {w.Nonce}"), "world");
-            r = r with { Worlds = worlds.ToArray(), Server = server };
+            var checkpoints = new List<InstalledCheckpoint>();
+            while (c.PeekKey == "checkpoint") {
+                var f = c.Take("checkpoint", 2);
+                var world = Lines.Hash(f[0]);
+                Require.That(worlds.Any(w => w.World == world), "REL17", $"checkpoint line names world {f[0]}, which no world line has; a checkpoint is an installed world's");
+                checkpoints.Add(new InstalledCheckpoint(world, Lines.Hash(f[1])));
+            }
+            Lines.Sorted(checkpoints.Select(k => k.World.ToString()), "checkpoint");
+            r = r with { Worlds = worlds.ToArray(), Server = server, Checkpoints = checkpoints.ToArray() };
             c.End();
             Require.That(r.Attempts is 0 or 1 && (r.Attempts == 0 || !r.Trial.IsZero) && !r.Active.IsZero, "REL17", "install record line 6 is the attempts, 0 or 1 (1 only with a trial), and the active stub is not zero; write the record as spec/release.md §4 shows");
             return r;

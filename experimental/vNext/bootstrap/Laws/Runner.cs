@@ -111,9 +111,7 @@ public static class Runner {
         var skipped = 0;
         var total = Stopwatch.StartNew();
         var start = meter.Settled();
-        // The process's own bound follows from the laws': what it began with, what they may keep between them, and the largest of them.
-        var whole = start + ((long)Kept + laws.Max(l => l.Most) << 20);
-        var (floor, highest, largest) = (start, start, (Name: "none", Took: 0L, Most));
+        var (floor, largest) = (start, (Name: "none", Took: 0L, Most));
         static long MiB(long bytes) => bytes + (1 << 19) >> 20;
         foreach (var law in laws) {
             var mustRun = required.Any(p => law.Name.StartsWith(p, StringComparison.Ordinal));
@@ -123,12 +121,15 @@ public static class Runner {
                 continue;
             }
             var clock = Stopwatch.StartNew();
-            var (most, thrown) = meter.Watch(law.Check);
-            var (took, left) = (most - floor, 0L);
-            highest = Math.Max(highest, most);
+            var known = meter.Fixtures.Count;
+            var (took, aside, thrown) = meter.Watch(floor, law.Check);
+            var left = 0L;
             if (took > largest.Took) {
                 largest = (law.Name, took, law.Most);
             }
+            // The floor a law is measured from already holds what the fixtures it asked for keep, and they answer for that themselves.
+            var began = floor + aside;
+            floor = began;
             if (meter.Held - floor > Slack) {
                 var settled = meter.Settled();
                 (left, floor) = (settled - floor, settled);
@@ -138,13 +139,21 @@ public static class Runner {
                     System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(thrown);
                 }
                 if (took > (long)law.Most << 20) {
-                    throw new LawFailure($"it took {MiB(took)} MiB above the {MiB(most - took)} it began with, and its bound is {law.Most}; bound what it makes, or give it a larger Most and say why");
+                    throw new LawFailure($"it took {MiB(took)} MiB above the {MiB(began)} it began with, and its bound is {law.Most}; bound what it makes, or give it a larger Most and say why");
                 }
                 if (left > (long)law.Keeps << 20) {
                     throw new LawFailure($"it leaks: {MiB(left)} MiB stay held after it, and its bound is {law.Keeps}; free what it makes, or give it a larger Keeps and say why");
                 }
-                if (left > 0 && floor - start > (long)Kept << 20) {
-                    throw new LawFailure($"the laws so far keep {MiB(floor - start)} MiB between them, {MiB(left)} of it since this one, and the bound is {Kept}; find what holds it");
+                foreach (var f in meter.Fixtures.Skip(known)) {
+                    if (f.Took > (long)f.Most << 20) {
+                        throw new LawFailure($"the fixture '{f.Name}', which it was the first to ask for, took {MiB(f.Took)} MiB to make, and its bound is {f.Most}; bound what it makes, or give it a larger most and say why");
+                    }
+                    if (f.Kept > (long)f.Keeps << 20) {
+                        throw new LawFailure($"the fixture '{f.Name}', which it was the first to ask for, keeps {MiB(f.Kept)} MiB, and its bound is {f.Keeps}; free what making it uses, or give it a larger keeps and say why");
+                    }
+                }
+                if (left + aside > 0 && floor - start > (long)Kept << 20) {
+                    throw new LawFailure($"the laws so far keep {MiB(floor - start)} MiB between them, {MiB(left + aside)} of it since this one, and the bound is {Kept}; find what holds it");
                 }
                 output.WriteLine($"pass {law.Name} ({clock.Elapsed.TotalMilliseconds:0.0} ms)");
             } catch (LawFailure e) when (e.NotRun && !mustRun) {
@@ -156,7 +165,12 @@ public static class Runner {
                 output.WriteLine($"FAIL {law.Name} ({clock.Elapsed.TotalMilliseconds:0.0} ms): {failure.ReplaceLineEndings(" | ")}");
             }
         }
-        output.WriteLine($"memory: {MiB(highest)} MiB at most of {MiB(whole)}; began with {MiB(start)}, keeps {MiB(floor - start)} of {Kept}; the largest law took {MiB(largest.Took)} of {largest.Most} ({largest.Name})");
+        // The process's own bound follows from the others: what it began with, what all may keep, the largest law, and a fixture made while it holds that.
+        var whole = start + ((long)Kept + laws.Max(l => l.Most) + meter.Fixtures.Select(f => f.Most).DefaultIfEmpty(0).Max() << 20);
+        output.WriteLine($"memory: {MiB(Math.Max(start, meter.Highest))} MiB at most of {MiB(whole)}; began with {MiB(start)}, keeps {MiB(floor - start)} of {Kept}; the largest law took {MiB(largest.Took)} of {largest.Most} ({largest.Name})");
+        if (meter.Fixtures.Count > 0) {
+            output.WriteLine($"fixtures, as MiB taken and kept: {string.Join(", ", meter.Fixtures.OrderByDescending(f => f.Took).Select(f => $"{f.Name} {MiB(f.Took)} and {MiB(f.Kept)}"))}");
+        }
         var passed = laws.Count - failed - notRun - skipped;
         output.WriteLine($"{passed} of {laws.Count} laws hold, {failed} failed, {notRun} not run, {skipped} skipped ({total.Elapsed.TotalMilliseconds:0} ms)");
         if (skipped == laws.Count) {
@@ -166,7 +180,7 @@ public static class Runner {
         return failed == 0 ? 0 : 1;
     }
 
-    static IEnumerable<Law> Discover() {
+    internal static IEnumerable<Law> Discover() {
         foreach (var type in typeof(Runner).Assembly.GetTypes()) {
             foreach (var method in type.GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)) {
                 if (method.GetCustomAttribute<LawAttribute>() is { } law) {
