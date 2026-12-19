@@ -215,7 +215,13 @@ static inline size_t filter(uint32_t *out, size_t room, const uint32_t *list, si
         if (scratch) store(out + n, pack(v, low));
         else {
             if ((size_t)k > room - n) break;
+#ifdef V4
+            // Compress to a register, then write just its prefix. GCC 13 keeps vpmaskmovd
+            // for the AVX2 intrinsic below even on v4.
+            _mm256_mask_storeu_epi32(out + n, (__mmask8)((1u << k) - 1), pack(v, low));
+#else
             OP(maskstore_epi32)((int *)(out + n), OP(cmpgt_epi32)(OP(set1_epi32)(k), INDEX), pack(v, low));
+#endif
         }
         n += (size_t)k;
     }

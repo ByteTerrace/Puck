@@ -74,6 +74,10 @@ static void check(void) {
     uint32_t rejected[8] = {9,8,7,6,5,4,3,2};
     int errors = 0;
     for (int f = 0; f < count; f++) {
+        size_t too_many = (size_t)UINT32_MAX + 1;
+        if (forms[f]->line_end(end, too_many, 0) != SIZE_MAX ||
+            forms[f]->below((uint32_t *)end, 0, (uint32_t *)end, too_many, 0) != SIZE_MAX)
+            wrong("loop bound", forms[f]->name);
         uint8_t *result = f ? next : first;
         memset(result, 42, 32);
         if (forms[f]->unhex(result, malformed) || memcmp(result, first, 32)) {
@@ -88,7 +92,7 @@ static void check(void) {
     }
     if (errors) exit(1);
     for (size_t n = 0; n <= 130; n++) for (size_t at = 0; at <= n; at++) {      // ends at a page nobody may read, so a byte past it stops the program
-        memset(end - n, 'a', n); if (at < n) end[(ptrdiff_t)(at - n)] = 10;
+        memset(end - n, 'a', n); if (at < n) (end - n)[at] = 10;
         if (at + 3 < n) end[-1] = 10;
         for (int f = 0; f < count; f++) if (forms[f]->line_end(end - n, n, 10) != at || forms[f]->padded(end - n, n, 10) != at) wrong("line_end", forms[f]->name);
         memset(end - n, 'a', n);
@@ -96,7 +100,7 @@ static void check(void) {
     }
     for (int r = 0; r < 20000; r++) {
         uint8_t t[64], a[32], b[32]; for (int i = 0; i < 64; i++) t[i] = (uint8_t)"0123456789abcdef"[rnd() & 15];
-        if (r & 1) t[rnd() % 64] = (uint8_t)rnd();
+        if (r & 1) { size_t at = rnd() % 64; t[at] = (uint8_t)rnd(); }
         int good = forms[0]->unhex(a, t);
         for (int f = 1; f < count; f++) if (forms[f]->unhex(b, t) != good || memcmp(a, b, 32)) wrong("unhex", forms[f]->name);
     }
@@ -170,7 +174,7 @@ int main(void) {
     if (has_v4()) forms[count++] = &form_v4;
     check();
     for (int i = 0; i < 8192; i++) text[i] = (uint8_t)('a' + rnd() % 26);
-    text[8 + 200 + 64] = 10;                                     // 200 to 264 bytes on
+    text[8 + 200 + 64] = 10;                                     // 201 to 264 bytes on
     for (int i = 0; i < TEXTS; i++) lengths[i] = 1 + rnd() % 60; // a whole text, with no line's end in it
     for (int i = 0; i < HASHES; i++) for (int k = 0; k < 64; k++) hex[i][k] = (uint8_t)"0123456789abcdef"[rnd() & 15];
     for (int i = 0; i < LIST; i++) list[i] = (uint32_t)rnd();
