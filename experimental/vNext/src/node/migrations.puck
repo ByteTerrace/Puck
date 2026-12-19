@@ -89,7 +89,14 @@ export fn run(program: ptr, length: u64, before: ptr, after: ptr, plan: ptr, env
       let offset = Reader.word(r = r)
       let count = Reader.word(r = r)
       env.length = 0
-      if carry(at = Plans.carrier_of(p = plan, i = one), before = before + offset, after = after + Plans.offset_of(p = plan, i = one), env = address(env)) != 0 { return 1020 }
+      if carry(
+        at = Plans.carrier_of(p = plan, i = one),
+        before = before + offset,
+        after = after + Plans.offset_of(p = plan, i = one),
+        env = address(env),
+      ) != 0 {
+        return 1020
+      }
     }
   }
   return 0
@@ -99,14 +106,21 @@ fn widen(to: ptr, from: ptr, count: u32, narrow: u32, wide: u32, signed: bool) {
   for i in 0..count bound 268435456 {
     let at = from + wrap(u64(i) * u64(narrow))
     var value: u64 = 0
-    if narrow == 1 { value = if signed then wrap(u64(load(i8, at))) else u64(load(u8, at)) }
-    else if narrow == 2 { value = if signed then wrap(u64(load(i16, at))) else u64(load(u16, at)) }
-    else if narrow == 4 { value = if signed then wrap(u64(load(i32, at))) else u64(load(u32, at)) }
-    else { value = load(u64, at) }
+    if narrow == 1 {
+      value = if signed then wrap(u64(load(i8, at))) else u64(load(u8, at))
+    } else if narrow == 2 {
+      value = if signed then wrap(u64(load(i16, at))) else u64(load(u16, at))
+    } else if narrow == 4 {
+      value = if signed then wrap(u64(load(i32, at))) else u64(load(u32, at))
+    } else {
+      value = load(u64, at)
+    }
     let out = to + wrap(u64(i) * u64(wide))
-    if wide == 2 { store(u16, out, wrap(u16(value))) }
-    else if wide == 4 { store(u32, out, wrap(u32(value))) }
-    else {
+    if wide == 2 {
+      store(u16, out, wrap(u16(value)))
+    } else if wide == 4 {
+      store(u32, out, wrap(u32(value)))
+    } else {
       store(u64, out, value)
       if wide == 16 { store(u64, out + 8, if signed and value >> 63 != 0 then 0xffffffffffffffff else 0) }
     }

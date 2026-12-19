@@ -98,7 +98,9 @@ export fn open(p: &Plan, space: u64, from: ptr, length: u64) -> u32 {
   if Reader.place(r = r) != from + 32 + p.sections[0] + p.sections[1] { return 1099 }
   budgeted(p = &p, r = r)
   if Reader.stopped(r = r) { return 1001 }
-  if Reader.left(r = r) != 0 or Reader.place(r = r) != from + 32 + p.sections[0] + p.sections[1] + p.sections[2] { return 1099 }
+  if Reader.left(r = r) != 0 or Reader.place(r = r) != from + 32 + p.sections[0] + p.sections[1] + p.sections[2] {
+    return 1099
+  }
   return sound(p = &p)
 }
 
@@ -225,8 +227,11 @@ fn program(p: &Plan, r: ptr) -> u32 {
       let narrow = Reader.byte(r = r)
       let wide = Reader.byte(r = r)
       let reserved = Reader.half(r = r)
-      good = reserved == 0 and (narrow == 1 or narrow == 2 or narrow == 4 or narrow == 8) and (wide == 2 or wide == 4 or wide == 8 or wide == 16) and narrow < wide
-        and wrap(u64(to) + u64(count) * u64(wide)) <= arena
+      good = reserved == 0
+          and (narrow == 1 or narrow == 2 or narrow == 4 or narrow == 8)
+          and (wide == 2 or wide == 4 or wide == 8 or wide == 16)
+          and narrow < wide
+          and wrap(u64(to) + u64(count) * u64(wide)) <= arena
     } else if op == 4 {
       let pool = Reader.word(r = r)
       let before = Reader.word(r = r)
@@ -293,7 +298,13 @@ fn sound(p: &Plan) -> u32 {
   let arena = u64(p.arena)
   if p.arena == 0 or p.arena & 4095 != 0 or p.blocks == 0 { return 1005 }
   let world = block_at(p = &p, i = 0)
-  if not named(a = Block(world).key, name = "_world", count = 6) or Block(world).code != none or Block(world).offset != 0 or Block(world).tick != none or Block(world).migrate != none { return 1005 }
+  if not named(a = Block(world).key, name = "_world", count = 6)
+      or Block(world).code != none
+      or Block(world).offset != 0
+      or Block(world).tick != none
+      or Block(world).migrate != none {
+    return 1005
+  }
   if p.kind == 1 {
     if p.entry != none or p.run != none { return 1003 }
   } else {
@@ -309,8 +320,12 @@ fn sound(p: &Plan) -> u32 {
     if offset & 63 != 0 or offset < end or stop > arena { return 1005 }
     end = stop
     if Block(block).code != none and Block(block).code >= p.codes { return 1006 }
-    for k in 0..Block(block).reads bound 1048576 { if load(u32, Block(block).read + u64(k) * 4) >= p.arena { return 1008 } }
-    for k in 0..Block(block).writes bound 1048576 { if load(u32, Block(block).write + u64(k) * 4) >= p.arena { return 1008 } }
+    for k in 0..Block(block).reads bound 1048576 {
+      if load(u32, Block(block).read + u64(k) * 4) >= p.arena { return 1008 }
+    }
+    for k in 0..Block(block).writes bound 1048576 {
+      if load(u32, Block(block).write + u64(k) * 4) >= p.arena { return 1008 }
+    }
   }
   if not sealable(p = &p) { return 1006 }
   let order = ordered(p = &p)
@@ -406,7 +421,9 @@ fn placed(p: &Plan) -> u32 {
   }
   for i in 0..p.seats bound 1048576 {
     if u64(Seat(seat_at(p = &p, i = i)).offset) >= world { return 1008 }
-    if i > 0 { if compared(a = Seat(seat_at(p = &p, i = i - 1)).key, b = Seat(seat_at(p = &p, i = i)).key) >= 0 { return 1009 } }
+    if i > 0 {
+      if compared(a = Seat(seat_at(p = &p, i = i - 1)).key, b = Seat(seat_at(p = &p, i = i)).key) >= 0 { return 1009 }
+    }
   }
   for i in 0..p.fields bound 1048576 {
     let field = p.field + u64(i) * 12
@@ -427,7 +444,9 @@ fn placed(p: &Plan) -> u32 {
     }
   }
   for i in 1..p.ports bound 1048576 {
-    if compared(a = Port(p.port + u64(i - 1) * size(Port)).key, b = Port(p.port + u64(i) * size(Port)).key) >= 0 { return 1009 }
+    if compared(a = Port(p.port + u64(i - 1) * size(Port)).key, b = Port(p.port + u64(i) * size(Port)).key) >= 0 {
+      return 1009
+    }
   }
   // One frame program for each GPU code target, sorted; v1 has SPIR-V (1) alone.
   if p.frames > 1 { return 1009 }
@@ -493,7 +512,8 @@ export fn dress(p: &Plan, i: u32, view: ptr, count: u32) -> u32 {
   let one = seat_at(p = &p, i = i)
   Seat(one).view = view
   Seat(one).bytes = count
-  return if count > 65535 or u64(Seat(one).offset) + u64(count) > u64(Block(block_at(p = &p, i = 0)).bytes) then 1008 else 0
+  return if count > 65535 or u64(Seat(one).offset) + u64(count) > u64(Block(block_at(p = &p, i = 0)).bytes) then 1008
+      else 0
 }
 
 // The largest TickInput it accepts (spec/budget.md §3), for a plan without ports.
@@ -557,7 +577,11 @@ export fn bind(p: &Plan, i: u32, call: ptr, carry: ptr) {
 // What the TickEnvs of its instances take (spec/budget.md §3).
 export fn surroundings(p: &Plan) -> u64 {
   var total: u64 = 0
-  for i in 1..p.blocks bound 1048576 { total = wrap(total + size(Env) + (u64(Block(block_at(p = &p, i = i)).reads) + u64(Block(block_at(p = &p, i = i)).writes)) * 8) }
+  for i in 1..p.blocks bound 1048576 {
+    total = wrap(total
+        + size(Env)
+        + (u64(Block(block_at(p = &p, i = i)).reads) + u64(Block(block_at(p = &p, i = i)).writes)) * 8)
+  }
   return total
 }
 

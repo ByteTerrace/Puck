@@ -111,9 +111,10 @@ export fn end_record(p: &Block, now: u64) {
 
 // ---- the next start
 
-/// The next frame's start, given the time now: a lead before the first refresh it can still make that the present before it does not hold. On a
-/// variable display, a little over the shortest cycle after the last. At once where the system says nothing of the display: the present waited
-/// for then paces (waits_for). However wrong what it was told, a frame waits two cycles and no longer.
+/// The next frame's start, given the time now: a lead before the first refresh it can still make that the present
+/// before it does not hold. On a variable display, a little over the shortest cycle after the last. At once where the
+/// system says nothing of the display: the present waited for then paces (waits_for). However wrong what it was told, a
+/// frame waits two cycles and no longer.
 export fn next_start(p: &Block, now: u64) -> u64 {
   let cycle = p.display.cycle
   // what it follows: the last present, or a try since that got no image, whose start is not given again
@@ -138,8 +139,9 @@ export fn next_start(p: &Block, now: u64) -> u64 {
   return p.start
 }
 
-/// What a wait for present id, the one after the newest seen, said: from when, to when, and whether the present had taken effect by then. One that
-/// had already when it was asked did so since it was last found not to have, or was presented; the middle is taken where that is under half a cycle.
+/// What a wait for present id, the one after the newest seen, said: from when, to when, and whether the present had
+/// taken effect by then. One that had already when it was asked did so since it was last found not to have, or was
+/// presented; the middle is taken where that is under half a cycle.
 export fn waited(p: &Block, id: u64, from: u64, now: u64, done: bool) {
   if not done {
     p.asked = now
@@ -151,13 +153,20 @@ export fn waited(p: &Block, id: u64, from: u64, now: u64, done: bool) {
   p.asked = 0
 }
 
-/// Present id took effect. One that did before the refresh it is for was handed over and not seen: KWin's XWayland says that for some frames on end,
-/// DWM did for all of them on an RTX 2060, and nothing follows from it. How long after its refresh another comes is the system's own (KWin: 10.7 ms of 16.7), so it is judged by
-/// the least lag seen lately: one later by cycles, from two thirds of one, seems seen that many refreshes after the one it was believed to hold.
+/// Present id took effect. One that did before the refresh it is for was handed over and not seen: KWin's XWayland says
+/// that for some frames on end, DWM did for all of them on an RTX 2060, and nothing follows from it. How long after its
+/// refresh another comes is the system's own (KWin: 10.7 ms of 16.7), so it is judged by the least lag seen lately: one
+/// later by cycles, from two thirds of one, seems seen that many refreshes after the one it was believed to hold.
 fn took_effect(p: &Block, id: u64, since: u64, at: u64) {
   let cycle = p.display.cycle
   let r = id & 63
-  if cycle == 0 or p.display.varies != 0 or p.records[r].id != id or p.records[r].holds == 0 or at < p.records[r].holds { return }
+  if cycle == 0
+      or p.display.varies != 0
+      or p.records[r].id != id
+      or p.records[r].holds == 0
+      or at < p.records[r].holds {
+    return
+  }
   let lag = wrap(at - p.records[r].holds + 1)
   // one whose belief was moved already says nothing of the lag
   if p.records[r].moved == 0 {
@@ -177,7 +186,9 @@ fn took_effect(p: &Block, id: u64, since: u64, at: u64) {
     for i in 1..8 {
       let after = wrap(id + u64(i))
       let held = wrap(p.records[wrap(after - 1) & 63].holds + cycle)
-      if after <= p.presented and wrap(p.records[after & 63].holds + cycle / 2) < held { move(r = &p.records[after & 63], holds = held) }
+      if after <= p.presented and wrap(p.records[after & 63].holds + cycle / 2) < held {
+        move(r = &p.records[after & 63], holds = held)
+      }
     }
     // and the one that waits for its start is seen a refresh later than it aims at
     if wrap(p.records[p.presented & 63].holds + cycle / 2) > p.holds {
@@ -199,7 +210,10 @@ export fn presented(p: &Block, id: u64, now: u64) {
   let holds = p.records[id & 63].holds
   if holds != 0 and now > holds {
     p.lead = wrap(p.lead + late_step)
-    move(r = &p.records[id & 63], holds = wrap(holds + (wrap(now - holds) / max(p.display.cycle, 1) + 1) * p.display.cycle))
+    move(
+      r = &p.records[id & 63],
+      holds = wrap(holds + (wrap(now - holds) / max(p.display.cycle, 1) + 1) * p.display.cycle),
+    )
   }
   p.lead = wrap(p.lead - sat(p.lead - p.display.cycle / 2) / 4096)
   if id % epoch == 0 and p.lately != 0 {
@@ -208,11 +222,13 @@ export fn presented(p: &Block, id: u64, now: u64) {
   }
 }
 
-/// The present to wait for after the last one, which bounds the queue, 0 for none. A swapchain's first four are waited for themselves, so that
-/// the queue is empty and a lag seen that is no late frame's; then the one two before it, and as many more as the lag has cycles, or the one before it where that
-/// wait is all that paces.
+/// The present to wait for after the last one, which bounds the queue, 0 for none. A swapchain's first four are waited
+/// for themselves, so that the queue is empty and a lag seen that is no late frame's; then the one two before it, and
+/// as many more as the lag has cycles, or the one before it where that wait is all that paces.
 export fn waits_for(p: &Block) -> u64 {
-  let back: u64 = if p.presented < wrap(p.first + 4) then 0 else if p.display.cycle == 0 then 1 else 2 + min(p.least / max(p.display.cycle, 1), 4)
+  let back: u64 = if p.presented < wrap(p.first + 4) then 0
+      else if p.display.cycle == 0 then 1
+      else 2 + min(p.least / max(p.display.cycle, 1), 4)
   let id = sat(p.presented - back)
   return if p.waits and id >= p.first then id else 0
 }

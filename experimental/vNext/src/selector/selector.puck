@@ -17,7 +17,11 @@ import Sha256
 import Cas
 import Http
 
-const zeros: [u8; 64] = [48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48]
+const zeros: [u8; 64] = [
+  48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48,
+  48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48,
+  48, 48, 48, 48, 48, 48
+]
 
 // The most bytes a program the selector places or fetches may have.
 const program_most: u64 = 268435456
@@ -113,7 +117,9 @@ fn ready_stub(root: ptr, server: ptr, record: ptr, count: u64, hex: ptr, path: p
   }
   let view = stack(8)
   let length = stack(8)
-  if Http.open(server = from, root = root, name = digest, most = program_most, view = view, count = length) != 0 { return false }
+  if Http.open(server = from, root = root, name = digest, most = program_most, view = view, count = length) != 0 {
+    return false
+  }
   let placed = Cas.place(root = root, hex = hex, bytes = load(ptr, view), count = load(u64, length))
   Cas.drop(view = load(ptr, view))
   if not placed or not is_named(path = path, hex = hex) { return false }
@@ -151,7 +157,9 @@ fn run_stub(path: ptr, root: ptr, server: ptr, trial: bool, selected: ptr) -> u6
   return code
 }
 
-fn argument(start: ptr, index: u32, buffer: ptr) -> bool { return Os.argument(start = start, index = index, buffer = buffer, capacity = 1024) != 18446744073709551615 }
+fn argument(start: ptr, index: u32, buffer: ptr) -> bool {
+  return Os.argument(start = start, index = index, buffer = buffer, capacity = 1024) != 18446744073709551615
+}
 
 // Whether a store's root is one its paths hold (Cas.root_fits); says so when it is not.
 fn fits(root: ptr) -> bool {
@@ -184,7 +192,10 @@ entry(start: ptr) -> u32 {
     return if fits(root = a) then launch(root = a, server = null) else 1
   }
   if Bytes.equal(a = a, b = "setup", count = 6) or Bytes.equal(a = a, b = "install", count = 8) {
-    if not (argument(start = start, index = 2, buffer = b) and argument(start = start, index = 3, buffer = c) and argument(start = start, index = 4, buffer = d) and argument(start = start, index = 5, buffer = e)) {
+    if not (argument(start = start, index = 2, buffer = b)
+        and argument(start = start, index = 3, buffer = c)
+        and argument(start = start, index = 4, buffer = d)
+        and argument(start = start, index = 5, buffer = e)) {
       say(text = "selector setup|install <store> <server> <channel> <digest>\n")
       return 2
     }
@@ -207,7 +218,9 @@ fn own_directory(buffer: ptr) -> bool {
   let n = Os.own_path(buffer = buffer, capacity = 1024)
   if n == 0 { return false }
   var cut = n
-  while cut > 0 and load(u8, buffer + wrap(cut - 1)) != 47 and load(u8, buffer + wrap(cut - 1)) != 92 bound 1024 { cut = wrap(cut - 1) }
+  while cut > 0 and load(u8, buffer + wrap(cut - 1)) != 47 and load(u8, buffer + wrap(cut - 1)) != 92 bound 1024 {
+    cut = wrap(cut - 1)
+  }
   if cut <= 1 { return false }
   store(u8, buffer + wrap(cut - 1), 0)
   return true
@@ -241,7 +254,9 @@ fn setup(dir: ptr, server: ptr, channel: ptr, digest_text: ptr) -> u32 {
   }
   Os.close(file = file)
   let placed = if Os.platform() == 2 then "selector" else "selector.exe"
-  if at != size or not Cas.write_program(root = dir, record = placed, bytes = bytes, count = size) { return refused(text = "refused: the selector could not be placed") }
+  if at != size or not Cas.write_program(root = dir, record = placed, bytes = bytes, count = size) {
+    return refused(text = "refused: the selector could not be placed")
+  }
   Os.release(at = bytes)
   let installed = install(root = dir, server = server, channel = channel, digest_text = digest_text)
   if installed != 0 { return installed }
@@ -287,7 +302,13 @@ fn try_stub(root: ptr, server: ptr, record: ptr, count: u64, staged: ptr, made: 
     }
     // Marked before it starts, so nothing can hold every launch: 1, and the stub makes it 2 as it begins. A 1 found here is a start that was
     // cut short before that, so it starts once more, marked 2. A refusal to start gives the attempt back.
-    let marked = rewrite(root = root, record = record, count = count, made = if made == 48 then 49 else 50, clear = false)
+    let marked = rewrite(
+      root = root,
+      record = record,
+      count = count,
+      made = if made == 48 then 49 else 50,
+      clear = false,
+    )
     if marked == 1 { return kept_record() }
     if marked == 2 { return again }
     let result = run_stub(path = path, root = root, server = server, trial = true, selected = staged)
@@ -298,7 +319,9 @@ fn try_stub(root: ptr, server: ptr, record: ptr, count: u64, staged: ptr, made: 
       return ended
     }
     let active = Cas.value(text = record, count = left, key = "active ")
-    if u64(active) != 0 and Bytes.equal(a = active, b = staged, count = 64) { return if result == 2 then again else ended }
+    if u64(active) != 0 and Bytes.equal(a = active, b = staged, count = 64) {
+      return if result == 2 then again else ended
+    }
     let trial = Cas.value(text = record, count = left, key = "trial ")
     if u64(trial) == 0 or not Bytes.equal(a = trial, b = staged, count = 64) { return again }
     // A trial that never started, or found another copy of the game running every world, has run nothing: it keeps its one attempt.
@@ -319,10 +342,21 @@ fn try_stub(root: ptr, server: ptr, record: ptr, count: u64, staged: ptr, made: 
 fn try_alone(root: ptr, server: ptr, record: ptr, count: u64, staged: ptr, made: u8, code: ptr) -> u32 {
   let lock = Cas.take_trial(root = root)
   if lock == 0 {
-    say(text = if Os.in_use() then "another copy of the game is trying the new stub; running the active one\n" else "cannot lock the trial; running the active stub\n")
+    say(
+      text = if Os.in_use() then "another copy of the game is trying the new stub; running the active one\n"
+          else "cannot lock the trial; running the active stub\n",
+    )
     return run_active
   }
-  let next = try_stub(root = root, server = server, record = record, count = count, staged = staged, made = made, code = code)
+  let next = try_stub(
+    root = root,
+    server = server,
+    record = record,
+    count = count,
+    staged = staged,
+    made = made,
+    code = code,
+  )
   Os.close(file = lock)
   return next
 }
@@ -351,7 +385,15 @@ fn launch(root: ptr, server: ptr) -> u32 {
       Bytes.copy(to = staged, from = trial, count = 64)
       let code = stack(8)
       store(u32, code, 1)
-      let next = try_alone(root = root, server = server, record = record, count = count, staged = staged, made = load(u8, attempts), code = code)
+      let next = try_alone(
+        root = root,
+        server = server,
+        record = record,
+        count = count,
+        staged = staged,
+        made = load(u8, attempts),
+        code = code,
+      )
       if next == ended { return load(u32, code) }
       if next == again { continue }
     }
@@ -359,7 +401,9 @@ fn launch(root: ptr, server: ptr) -> u32 {
       let before = Cas.value(text = record, count = count, key = "previous ")
       let older = stack(80)
       if u64(before) != 0 { Bytes.copy(to = older, from = before, count = 64) }
-      let other = u64(before) != 0 and not Bytes.equal(a = before, b = address(zeros), count = 64) and ready_stub(root = root, server = server, record = record, count = count, hex = older, path = path)
+      let other = u64(before) != 0
+          and not Bytes.equal(a = before, b = address(zeros), count = 64)
+          and ready_stub(root = root, server = server, record = record, count = count, hex = older, path = path)
       say(text = if other then "the active stub " else "refused: the active stub ")
       Os.out(bytes = named, count = 64)
       say(text = " is missing or damaged, and the channel does not give it")
@@ -377,7 +421,8 @@ fn launch(root: ptr, server: ptr) -> u32 {
 // head and write the record, and kept under stubs/<digest>/ only then. A refusal writes no record and no stub.
 fn install(root: ptr, server: ptr, channel: ptr, digest_text: ptr) -> u32 {
   let digest = stack(32)
-  if Bytes.length(text = digest_text, limit = 65) != 64 or not Bytes.unhex(to = digest, from = digest_text, count = 32) {
+  if Bytes.length(text = digest_text, limit = 65) != 64
+      or not Bytes.unhex(to = digest, from = digest_text, count = 32) {
     say(text = "refused REL03: the digest is not 64 lowercase hex digits\n")
     return 1
   }
@@ -394,14 +439,18 @@ fn install(root: ptr, server: ptr, channel: ptr, digest_text: ptr) -> u32 {
   let view = stack(8)
   let length = stack(8)
   if Cas.open_object(root = root, name = digest, view = view, count = length) != 0 { return 1 }
-  if not Cas.may_follow(root = root, name = digest) { return refused(text = "refused REL27: the stub's signature is not as good as the selector's") }
+  if not Cas.may_follow(root = root, name = digest) {
+    return refused(text = "refused REL27: the stub's signature is not as good as the selector's")
+  }
   // Run it from tmp first; only an accepted install keeps it under stubs/.
   let trying = stack(256)
   let t = Bytes.append(to = trying, at = 0, text = "tmp/puck-")
   Bytes.copy(to = trying + min(t, 9), from = digest_text, count = 64)
   store(u8, trying + min(t, 9) + 64, 0)
   Bytes.append(to = trying, at = u32(min(t, 9) + 64), text = if Os.platform() == 2 then "" else ".exe")
-  if not Cas.write_program(root = root, record = trying, bytes = load(ptr, view), count = load(u64, length)) { return refused(text = "refused: the stub could not be written") }
+  if not Cas.write_program(root = root, record = trying, bytes = load(ptr, view), count = load(u64, length)) {
+    return refused(text = "refused: the stub could not be written")
+  }
   let full = stack(1024)
   let f = Bytes.append(to = full, at = 0, text = root)
   Bytes.append(to = full, at = u32(min(f, 512)), text = "/")
@@ -418,7 +467,9 @@ fn install(root: ptr, server: ptr, channel: ptr, digest_text: ptr) -> u32 {
     say(text = "refused: the first install's head was not accepted\n")
     return 1
   }
-  if not Cas.place(root = root, hex = digest_text, bytes = load(ptr, view), count = load(u64, length)) { return refused(text = "refused: the stub could not be kept") }
+  if not Cas.place(root = root, hex = digest_text, bytes = load(ptr, view), count = load(u64, length)) {
+    return refused(text = "refused: the stub could not be kept")
+  }
   Os.remove(path = full)
   say(text = "installed stub ")
   Os.out(bytes = digest_text, count = 64)

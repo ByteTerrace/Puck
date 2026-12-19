@@ -51,7 +51,8 @@ export fn failure() -> ptr {
 // directory. The stub and the selector ask this of a root before anything else (law stub/store-path-bounds).
 export fn root_fits(root: ptr) -> bool { return load(u8, root) != 0 and Bytes.length(text = root, limit = 513) <= 512 }
 export fn root_refused(root: ptr) -> ptr {
-  return if load(u8, root) == 0 then "refused: the store's path is empty\n" else "refused: the store's path is over 512 bytes; keep the game in a directory nearer the top of its disk\n"
+  return if load(u8, root) == 0 then "refused: the store's path is empty\n"
+      else "refused: the store's path is over 512 bytes; keep the game in a directory nearer the top of its disk\n"
 }
 
 fn object_path(root: ptr, name: ptr, out: ptr) {
@@ -100,7 +101,8 @@ fn temporary_name(name: ptr) -> bool {
   let length = Bytes.length(text = name, limit = 74)
   let scratch = stack(32)
   if length == 37 { return Bytes.unhex(to = scratch, from = name + 5, count = 16) }
-  let program = if Os.platform() == 2 then length == 69 else length == 73 and Bytes.equal(a = name + 69, b = ".exe", count = 4)
+  let program = if Os.platform() == 2 then length == 69
+      else length == 73 and Bytes.equal(a = name + 69, b = ".exe", count = 4)
   return program and Bytes.unhex(to = scratch, from = name + 5, count = 32)
 }
 
@@ -127,7 +129,11 @@ export fn enter(root: ptr) {
     let tmp = stack(1024)
     Bytes.append(to = tmp, at = 0, text = root)
     Bytes.append(to = tmp, at = u32(min(n, 512)), text = "/tmp")
-    if Os.cannot_lock() { sweep_old(root = root, tmp = tmp) } else { Os.remove_files(path = tmp, owned = address(temporary_name), beside = null) }
+    if Os.cannot_lock() {
+      sweep_old(root = root, tmp = tmp)
+    } else {
+      Os.remove_files(path = tmp, owned = address(temporary_name), beside = null)
+    }
     Os.close(file = alone)
   }
   let from = Os.now_ns()
@@ -183,7 +189,9 @@ export fn waits_until() -> u64 { return sat(Os.now_ns() + patience) }
 // its newline: its world's 64 digits, then the three names, none of them left out or zero but the older of three. Whether it is one; the names go to out, 32 bytes each, zeros for one it lacks.
 export fn checkpoint_line(line: ptr, size: u64, out: ptr) -> bool {
   Bytes.fill(to = out, value = 0, count = 96)
-  if (size != 140 and size != 205 and size != 270) or not Bytes.equal(a = line, b = "checkpoint ", count = 11) { return false }
+  if (size != 140 and size != 205 and size != 270) or not Bytes.equal(a = line, b = "checkpoint ", count = 11) {
+    return false
+  }
   var last = out
   for k in 0..3 {
     let at = 75 + 65 * u64(k)
@@ -320,7 +328,9 @@ export fn begin(root: ptr, writer: ptr) -> bool {
 export fn part(writer: ptr, bytes: ptr, count: u64) -> bool {
   Sha256.update(context = writer + 16, data = bytes, count = count)
   store(u64, writer + 8, wrap(load(u64, writer + 8) + count))
-  if not Os.write(file = load(u64, writer), bytes = bytes, count = count) { return note(what = "write", path = writer + 128) }
+  if not Os.write(file = load(u64, writer), bytes = bytes, count = count) {
+    return note(what = "write", path = writer + 128)
+  }
   return true
 }
 
@@ -387,7 +397,11 @@ fn install(writer: ptr, root: ptr, digest: ptr, name: ptr) -> u32 {
       Os.remove(path = temporary)
     } else if (existing != 1 and existing != 2) or not Os.rename(from = temporary, to = path, replace = true) {
       // A replacing rename also works where the file system lacks RENAME_NOREPLACE.
-      if existing == 1 or existing == 2 { note(what = if existing == 2 then "replace" else "rename to", path = path) } else { let said = noted(what = "rename to", path = path, code = refused) }
+      if existing == 1 or existing == 2 {
+        note(what = if existing == 2 then "replace" else "rename to", path = path)
+      } else {
+        let said = noted(what = "rename to", path = path, code = refused)
+      }
       Os.remove(path = temporary)
       return 3
     }
@@ -431,13 +445,18 @@ fn wrote(root: ptr, writer: ptr, bytes: ptr, count: u64) -> bool {
 // Stores count bytes under the supplied name if they hash to it (finish's codes).
 export fn put(root: ptr, name: ptr, bytes: ptr, count: u64) -> u32 {
   let writer = stack(1024)
-  return if wrote(root = root, writer = writer, bytes = bytes, count = count) then finish(writer = writer, root = root, name = name) else 3
+  return if wrote(root = root, writer = writer, bytes = bytes, count = count)
+      then finish(writer = writer, root = root, name = name)
+      else 3
 }
 
 // Stores count bytes under their own name. On success made says whether the object was new.
 export fn put_own(root: ptr, bytes: ptr, count: u64, name: ptr, made: ptr) -> bool {
   let writer = stack(1024)
-  if not wrote(root = root, writer = writer, bytes = bytes, count = count) or keep(writer = writer, root = root, name = name) != 0 { return false }
+  if not wrote(root = root, writer = writer, bytes = bytes, count = count)
+      or keep(writer = writer, root = root, name = name) != 0 {
+    return false
+  }
   store(u32, made, load(u32, writer + 1020))
   return true
 }
@@ -465,7 +484,9 @@ fn write_named(root: ptr, record: ptr, bytes: ptr, count: u64, program: bool) ->
   if not begin(root = root, writer = writer) { return false }
   let file = load(u64, writer)
   let temporary = writer + 128
-  let written = Os.write(file = file, bytes = bytes, count = count) and (not program or Os.make_executable(path = temporary)) and Os.sync(file = file)
+  let written = Os.write(file = file, bytes = bytes, count = count)
+      and (not program or Os.make_executable(path = temporary))
+      and Os.sync(file = file)
   if not written { note(what = "write and fsync", path = temporary) }
   Os.close(file = file)
   if not written {
@@ -555,7 +576,12 @@ fn sealed(bytes: ptr, size: u64) -> bool {
   let line = bytes + count
   let said = stack(32)
   let digest = stack(32)
-  if load(u8, bytes + wrap(count - 1)) != 10 or not Bytes.equal(a = line, b = "record ", count = 7) or not Bytes.unhex(to = said, from = line + 7, count = 32) or load(u8, line + 71) != 10 { return false }
+  if load(u8, bytes + wrap(count - 1)) != 10
+      or not Bytes.equal(a = line, b = "record ", count = 7)
+      or not Bytes.unhex(to = said, from = line + 7, count = 32)
+      or load(u8, line + 71) != 10 {
+    return false
+  }
   Sha256.hash(data = bytes, count = count, out = digest)
   return Bytes.equal(a = said, b = digest, count = 32)
 }
@@ -601,7 +627,9 @@ export fn replace_install(root: ptr, before: ptr, before_count: u64, after: ptr,
       if existing != 0 {
         Os.close(file = existing)
         code = 2
-      } else { note(what = "open", path = path) }
+      } else {
+        note(what = "open", path = path)
+      }
     }
     Os.close(file = lock)
     return code
@@ -661,15 +689,51 @@ fn kind(line: ptr, n: u64) -> u32 {
   if n == 14 and Bytes.equal(a = line, b = "puck-install 1", count = 14) { return 1 }
   if n > 8 and n <= 40 and Bytes.equal(a = line, b = "channel ", count = 8) { return 2 }
   if n > 7 and n <= 28 and Bytes.equal(a = line, b = "server ", count = 7) { return 3 }
-  if n == 71 and Bytes.equal(a = line, b = "active ", count = 7) and Bytes.unhex(to = hash, from = line + 7, count = 32) and not Bytes.blank(from = hash, count = 32) { return 4 }
-  if n == 73 and Bytes.equal(a = line, b = "previous ", count = 9) and Bytes.unhex(to = hash, from = line + 9, count = 32) { return 5 }
-  if n == 70 and Bytes.equal(a = line, b = "trial ", count = 6) and Bytes.unhex(to = hash, from = line + 6, count = 32) { return 6 }
-  if n == 10 and Bytes.equal(a = line, b = "attempts ", count = 9) and load(u8, line + 9) >= 48 and load(u8, line + 9) <= 50 { return 7 }
-  if n == 73 and Bytes.equal(a = line, b = "manifest ", count = 9) and Bytes.unhex(to = hash, from = line + 9, count = 32) { return 8 }
-  if n > 9 and Bytes.equal(a = line, b = "sequence ", count = 9) and Bytes.number(text = line + 9, count = wrap(n - 9)) != 18446744073709551615 { return 9 }
-  if n > 71 and Bytes.equal(a = line, b = "tried ", count = 6) and Bytes.unhex(to = hash, from = line + 6, count = 32) and load(u8, line + 70) == 32 and
-    Bytes.number(text = line + 71, count = wrap(n - 71)) != 18446744073709551615 { return 10 }
-  if n > 104 and n < world_line_most and Bytes.equal(a = line, b = "world ", count = 6) and world_line(line = line, n = n) { return 11 }
+  if n == 71
+      and Bytes.equal(a = line, b = "active ", count = 7)
+      and Bytes.unhex(to = hash, from = line + 7, count = 32)
+      and not Bytes.blank(from = hash, count = 32) {
+    return 4
+  }
+  if n == 73
+      and Bytes.equal(a = line, b = "previous ", count = 9)
+      and Bytes.unhex(to = hash, from = line + 9, count = 32) {
+    return 5
+  }
+  if n == 70
+      and Bytes.equal(a = line, b = "trial ", count = 6)
+      and Bytes.unhex(to = hash, from = line + 6, count = 32) {
+    return 6
+  }
+  if n == 10
+      and Bytes.equal(a = line, b = "attempts ", count = 9)
+      and load(u8, line + 9) >= 48
+      and load(u8, line + 9) <= 50 {
+    return 7
+  }
+  if n == 73
+      and Bytes.equal(a = line, b = "manifest ", count = 9)
+      and Bytes.unhex(to = hash, from = line + 9, count = 32) {
+    return 8
+  }
+  if n > 9
+      and Bytes.equal(a = line, b = "sequence ", count = 9)
+      and Bytes.number(text = line + 9, count = wrap(n - 9)) != 18446744073709551615 {
+    return 9
+  }
+  if n > 71
+      and Bytes.equal(a = line, b = "tried ", count = 6)
+      and Bytes.unhex(to = hash, from = line + 6, count = 32)
+      and load(u8, line + 70) == 32
+      and Bytes.number(text = line + 71, count = wrap(n - 71)) != 18446744073709551615 {
+    return 10
+  }
+  if n > 104
+      and n < world_line_most
+      and Bytes.equal(a = line, b = "world ", count = 6)
+      and world_line(line = line, n = n) {
+    return 11
+  }
   if n == 140 or n == 205 or n == 270 {
     let names = stack(96)
     if checkpoint_line(line = line, size = n, out = names) { return 12 }
@@ -688,21 +752,28 @@ fn world_line(line: ptr, n: u64) -> bool {
   let family = wrap(n - 104)
   for i in 0..min(family, 64) { if load(u8, line + 6 + i) <= 32 { return false } }
   let nonce = line + wrap(n - 97)
-  return load(u8, line + wrap(n - 98)) == 32 and Bytes.unhex(to = hash, from = nonce, count = 16) and load(u8, nonce + 32) == 32 and Bytes.unhex(to = hash, from = nonce + 33, count = 32)
+  return load(u8, line + wrap(n - 98)) == 32
+      and Bytes.unhex(to = hash, from = nonce, count = 16)
+      and load(u8, nonce + 32) == 32
+      and Bytes.unhex(to = hash, from = nonce + 33, count = 32)
 }
 
 // Whether a line may stand where it does: after a line of an earlier kind, or among worlds sorted by family and nonce, or checkpoints sorted by
 // their world. Equal ones are no order, so none stands twice.
 fn stands(k: u32, line: ptr, n: u64, last: u32, before: ptr, before_n: u64) -> bool {
   if k != last { return k > last }
-  if k == 11 { return Bytes.order(a = before + 6, a_count = wrap(before_n - 71), b = line + 6, b_count = wrap(n - 71)) < 0 }
+  if k == 11 {
+    return Bytes.order(a = before + 6, a_count = wrap(before_n - 71), b = line + 6, b_count = wrap(n - 71)) < 0
+  }
   return k == 12 and Bytes.order(a = before + 11, a_count = 64, b = line + 11, b_count = 64) < 0
 }
 
 // Adds a world line's 64 digits to the known ones; false where another line has them already, or there are as many as may be.
 fn new_world(world: ptr, worlds: ptr, count: u32) -> bool {
   if count >= worlds_most { return false }
-  for i in 0..count bound worlds_most { if Bytes.equal(a = load(ptr, worlds + u64(i) * 8), b = world, count = 64) { return false } }
+  for i in 0..count bound worlds_most {
+    if Bytes.equal(a = load(ptr, worlds + u64(i) * 8), b = world, count = 64) { return false }
+  }
   store(ptr, worlds + u64(count) * 8, world)
   return true
 }
@@ -758,7 +829,8 @@ export fn version(record: ptr, count: u64, manifest: ptr, sequence: u64, staged:
       store(u8, current + 64, 10)
     }
   }
-  let n = if promote then wrap(tail - wrap(u64(tried + 65) - u64(record))) else Bytes.decimal(to = out + at, value = sequence)
+  let n = if promote then wrap(tail - wrap(u64(tried + 65) - u64(record)))
+      else Bytes.decimal(to = out + at, value = sequence)
   if n > 19 { return 0 }
   if promote { Bytes.copy(to = out + at, from = tried + 65, count = n) }
   at = wrap(at + n)
@@ -807,7 +879,11 @@ export fn read_install(root: ptr, buffer: ptr) -> u64 {
   if at != whole { return 18446744073709551615 }
   if not sealed(bytes = buffer, size = whole) {
     store(u32, address(read_failure), damaged)
-    note_why(what = "read", path = path, why = ": it is damaged: its last line is not 'record' and the SHA-256 of the lines before it")
+    note_why(
+      what = "read",
+      path = path,
+      why = ": it is damaged: its last line is not 'record' and the SHA-256 of the lines before it",
+    )
     return 18446744073709551615
   }
   let size = wrap(whole - seal_bytes)
@@ -823,7 +899,9 @@ export fn read_install(root: ptr, buffer: ptr) -> u64 {
     if at == size { break }
     let line = buffer + at
     let start = at
-    while at < size and wrap(at - start) < line_most and load(u8, buffer + at) != 10 bound line_most { at = wrap(at + 1) }
+    while at < size and wrap(at - start) < line_most and load(u8, buffer + at) != 10 bound line_most {
+      at = wrap(at + 1)
+    }
     let n = wrap(at - start)
     at = start                 // until the line is found good
     if wrap(start + n) >= size or n >= line_most { break }

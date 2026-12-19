@@ -38,7 +38,9 @@ export fn map(root: ptr, plan: ptr, out: ptr) -> u32 {
     let image = load(ptr, e)
     let refusal = Pkm.check(image = image, length = load(u64, e + 8))
     if refusal != 0 { return failed(mapping = mapping, opened = i + 1, refusal = refusal) }
-    if Plan.slot_count(plan = plan, entry = at) != Pkm.imports(image = image) { return failed(mapping = mapping, opened = i + 1, refusal = 21) }
+    if Plan.slot_count(plan = plan, entry = at) != Pkm.imports(image = image) {
+      return failed(mapping = mapping, opened = i + 1, refusal = 21)
+    }
     for s in 0..Pkm.imports(image = image) bound 65536 {
       let kind = load(u32, Pkm.import_at(image = image, i = s) + 64)
       let target = Plan.slot_target(plan = plan, entry = at, s = s)
@@ -62,7 +64,11 @@ export fn map(root: ptr, plan: ptr, out: ptr) -> u32 {
     store(ptr, e + 16, base)
     store(u64, e + 24, extent)
     Bytes.copy(to = base, from = Pkm.text_at(image = image), count = u64(Pkm.text_size(image = image)))
-    Bytes.copy(to = base + u64(Pkm.const_rva(image = image)), from = Pkm.const_at(image = image), count = u64(Pkm.const_size(image = image)))
+    Bytes.copy(
+      to = base + u64(Pkm.const_rva(image = image)),
+      from = Pkm.const_at(image = image),
+      count = u64(Pkm.const_size(image = image)),
+    )
   }
   // 3. Seal bindings: each slot by its kind, then text RX, const and slots R, and the unwind rows registered.
   for i in 0..n bound 4096 {

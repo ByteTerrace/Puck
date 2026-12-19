@@ -76,7 +76,9 @@ fn measured(v: &View, r: ptr, i: u32) -> u32 {
     if Reader.stopped(r = r) { return 2001 }
     if element >= i { return 2003 }
     let of = type_at(v = &v, i = element)
-    if (kind == 16 and (count < 2 or count > 4 or not scalar(kind = load(u32, Type(of).record)))) or count == 0 { return 2005 }
+    if (kind == 16 and (count < 2 or count > 4 or not scalar(kind = load(u32, Type(of).record)))) or count == 0 {
+      return 2005
+    }
     let total = wrap(u64(count) * rounded(n = u64(Type(of).bytes), align = Type(of).align))
     if total > 0x7fffffff { return 2005 }
     Type(one).bytes = u32(total & 0x7fffffff)
@@ -184,7 +186,8 @@ export fn holds(v: &View, block: ptr) -> bool {
     if not Bytes.blank(from = block + covered, count = sat(u64(at) - covered)) { return false }
     covered = u64(at) + u64(Type(one).bytes)
     let vector = kind == 16
-    let of = if vector or named then load(u32, Type(type_at(v = &v, i = load(u32, Type(one).record + 4))).record) else kind
+    let of = if vector or named then load(u32, Type(type_at(v = &v, i = load(u32, Type(one).record + 4))).record)
+        else kind
     for lane in 0..(if vector then load(u32, Type(one).record + 8) else 1) bound 4 {
       if not allowed(kind = of, at = block + at + u64(lane) * u64(width(kind = of))) { return false }
     }

@@ -13,7 +13,20 @@ foreign win64 {
   fn register_class(info: ptr) -> u16
   fn unregister_class(name: ptr, instance: ptr) -> i32
   fn load_cursor(instance: ptr, name: ptr) -> ptr
-  fn create_window(ex: u32, class: ptr, title: ptr, style: u32, x: i32, y: i32, w: i32, h: i32, parent: ptr, menu: ptr, instance: ptr, data: ptr) -> ptr
+  fn create_window(
+    ex: u32,
+    class: ptr,
+    title: ptr,
+    style: u32,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    parent: ptr,
+    menu: ptr,
+    instance: ptr,
+    data: ptr,
+  ) -> ptr
   fn show_window(window: ptr, how: i32) -> i32
   fn destroy_window(window: ptr) -> i32
   fn adjust(rect: ptr, style: u32, menu: i32, ex: u32, dpi: u32) -> i32
@@ -85,7 +98,9 @@ const scan_fn: u64 = 344
 export fn vulkan(host: Host) -> ptr { return host.sym(library = "vulkan-1.dll", symbol = "vkGetInstanceProcAddr") }
 export fn surface_extension() -> ptr { return "VK_KHR_win32_surface" }
 
-fn instance(host: Host) -> ptr { return module_handle(at = host.sym(library = "kernel32.dll", symbol = "GetModuleHandleW"), name = null) }
+fn instance(host: Host) -> ptr {
+  return module_handle(at = host.sym(library = "kernel32.dll", symbol = "GetModuleHandleW"), name = null)
+}
 
 fn acquire_class(host: Host, app: ptr) -> bool {
   let c = address(callbacks)
@@ -93,9 +108,18 @@ fn acquire_class(host: Host, app: ptr) -> bool {
     // Set the process default before any UI. Vulkan queries the HWND on the frame and swapchain
     // threads too. On reopening the class the default is already set and cannot be set twice.
     let per_monitor = ptr(u64(0xFFFFFFFFFFFFFFFC))
-    if process_dpi(at = host.sym(library = "user32.dll", symbol = "SetProcessDpiAwarenessContext"), context = per_monitor) == 0 {
+    if process_dpi(
+      at = host.sym(library = "user32.dll", symbol = "SetProcessDpiAwarenessContext"),
+      context = per_monitor,
+    ) == 0 {
       let current = thread_dpi(at = host.sym(library = "user32.dll", symbol = "GetThreadDpiAwarenessContext"))
-      if equal_dpi(at = host.sym(library = "user32.dll", symbol = "AreDpiAwarenessContextsEqual"), a = current, b = per_monitor) == 0 { return false }
+      if equal_dpi(
+        at = host.sym(library = "user32.dll", symbol = "AreDpiAwarenessContextsEqual"),
+        a = current,
+        b = per_monitor,
+      ) == 0 {
+        return false
+      }
     }
     store(ptr, c, host.sym(library = "user32.dll", symbol = "DefWindowProcW"))
     store(ptr, c + 8, host.sym(library = "user32.dll", symbol = "GetWindowLongPtrW"))
@@ -105,7 +129,15 @@ fn acquire_class(host: Host, app: ptr) -> bool {
     let wc = stack(72)
     store(ptr, wc + 8, gate)
     store(ptr, wc + 24, app)
-    store(ptr, wc + 40, load_cursor(at = host.sym(library = "user32.dll", symbol = "LoadCursorW"), instance = null, name = ptr(u64(32512))))
+    store(
+      ptr,
+      wc + 40,
+      load_cursor(
+        at = host.sym(library = "user32.dll", symbol = "LoadCursorW"),
+        instance = null,
+        name = ptr(u64(32512)),
+      ),
+    )
     store(ptr, wc + 64, address(name))
     let atom = register_class(at = host.sym(library = "user32.dll", symbol = "RegisterClassW"), info = wc)
     if atom == 0 { return false }
@@ -119,7 +151,11 @@ fn release_class(host: Host) {
   let count = address(callbacks) + 24
   store(u32, count, wrap(load(u32, count) - 1))
   if load(u32, count) == 0 {
-    unregister_class(at = host.sym(library = "user32.dll", symbol = "UnregisterClassW"), name = address(name), instance = instance(host = host))
+    unregister_class(
+      at = host.sym(library = "user32.dll", symbol = "UnregisterClassW"),
+      name = address(name),
+      instance = instance(host = host),
+    )
     host.gate(index = 0, class = 0x104, target = null, closed = 0)
   }
 }
@@ -130,7 +166,15 @@ export fn open(host: Host, os: ptr, width: u32, height: u32, title: ptr, length:
   if create == null { return 2 }
   let text = stack(65536)
   if length != 0 {
-    let n = to_wide(at = host.sym(library = "kernel32.dll", symbol = "MultiByteToWideChar"), page = 65001, flags = 8, text = title, n = i32(length), out = text, capacity = 32767)
+    let n = to_wide(
+      at = host.sym(library = "kernel32.dll", symbol = "MultiByteToWideChar"),
+      page = 65001,
+      flags = 8,
+      text = title,
+      n = i32(length),
+      out = text,
+      capacity = 32767,
+    )
     if n <= 0 { return 1 }
     store(u16, text + u64(n) * 2, 0)
   }
@@ -159,7 +203,21 @@ export fn open(host: Host, os: ptr, width: u32, height: u32, title: ptr, length:
   store(u32, os + buttons_down, 0)
   for i in 0..4 { store(u32, os + pads + i * 24, 0) }
   for i in 0..4 { store(u64, os + keys_down + i * 8, 0) }
-  let hwnd = create_window(at = create, ex = 0, class = address(name), title = text, style = style, x = -2147483648, y = 0, w = 0, h = 0, parent = null, menu = null, instance = app, data = os)
+  let hwnd = create_window(
+    at = create,
+    ex = 0,
+    class = address(name),
+    title = text,
+    style = style,
+    x = -2147483648,
+    y = 0,
+    w = 0,
+    h = 0,
+    parent = null,
+    menu = null,
+    instance = app,
+    data = os,
+  )
   if hwnd != null {
     let id = host.handle_put(kind = 1, native = u64(hwnd))
     if id != 0 {
@@ -221,7 +279,17 @@ fn character(os: ptr, unit: u16) {
     store(u16, pair, first)
     if unit >= 0xDC00 and unit < 0xE000 {
       store(u16, pair + 2, unit)
-      if to_bytes(at = load(ptr, os + utf8), page = 65001, flags = 0, text = pair, n = 2, out = bytes, capacity = 4, replacement = null, used = null) == 4 {
+      if to_bytes(
+        at = load(ptr, os + utf8),
+        page = 65001,
+        flags = 0,
+        text = pair,
+        n = 2,
+        out = bytes,
+        capacity = 4,
+        replacement = null,
+        used = null,
+      ) == 4 {
         put(os = os, kind = 4, code = 4, device = 0, value = load(i32, bytes))
       }
       return
@@ -234,7 +302,17 @@ fn character(os: ptr, unit: u16) {
   }
   store(u16, pair, unit)
   store(u32, bytes, 0)
-  let k = to_bytes(at = load(ptr, os + utf8), page = 65001, flags = 0, text = pair, n = 1, out = bytes, capacity = 4, replacement = null, used = null)
+  let k = to_bytes(
+    at = load(ptr, os + utf8),
+    page = 65001,
+    flags = 0,
+    text = pair,
+    n = 1,
+    out = bytes,
+    capacity = 4,
+    replacement = null,
+    used = null,
+  )
   if k > 0 { put(os = os, kind = 4, code = u16(min(k, 4)), device = 0, value = load(i32, bytes)) }
 }
 
@@ -291,14 +369,18 @@ fn window_proc(hwnd: ptr, message: u32, w: u64, l: u64) -> u64 {
       if put(os = os, kind = 7, code = 2, device = 0, value = 0) { store(u32, os + closing, 0) }
       return 0
     }
-    if message == 0x100 or message == 0x101 or message == 0x104 or message == 0x105 { key(os = os, code = w & 0xFF, down = message & 1 == 0) }
+    if message == 0x100 or message == 0x101 or message == 0x104 or message == 0x105 {
+      key(os = os, code = w & 0xFF, down = message & 1 == 0)
+    }
     if message == 8 { release_keys(os = os) }
     if message == 0x7E { store(ptr, os + monitor, null) }      // WM_DISPLAYCHANGE: a mode changed
     // Alt or F10 alone would open the window menu, whose loop keeps this thread until the next key or click.
     if message == 0x112 and w & 0xFFF0 == 0xF100 { return 0 }
     // Dragging the frame and the menu run loops of their own inside DefWindowProc, until the button is let go. They dispatch a
     // timer's messages, so the pads are still read.
-    if message == 0x231 or message == 0x211 { set_timer(at = load(ptr, os + timer_fn), window = hwnd, id = 1, ms = 10, callback = null) }
+    if message == 0x231 or message == 0x211 {
+      set_timer(at = load(ptr, os + timer_fn), window = hwnd, id = 1, ms = 10, callback = null)
+    }
     if message == 0x232 or message == 0x212 { kill_timer(at = load(ptr, os + untimer_fn), window = hwnd, id = 1) }
     if message == 0x113 and w == 1 {
       poll_pads(os = os)
@@ -335,12 +417,24 @@ fn changes(os: ptr, device: u32, last: ptr, now: ptr) {
     let v = i32(load(i16, now + offset))
     if v != i32(load(i16, last + offset)) {
       let axis = max(v, -32767)
-      put(os = os, kind = 1, code = u16(if a >= 2 then a + 1 else a), device = device, value = if a & 1 == 0 then axis else -axis)
+      put(
+        os = os,
+        kind = 1,
+        code = u16(if a >= 2 then a + 1 else a),
+        device = device,
+        value = if a & 1 == 0 then axis else -axis,
+      )
     }
   }
   for t in 0..2 {
     if load(u8, now + 6 + t) != load(u8, last + 6 + t) {
-      put(os = os, kind = 1, code = if t == 0 then 2 else 5, device = device, value = i32(load(u8, now + 6 + t)) * 32767 / 255)
+      put(
+        os = os,
+        kind = 1,
+        code = if t == 0 then 2 else 5,
+        device = device,
+        value = i32(load(u8, now + 6 + t)) * 32767 / 255,
+      )
     }
   }
   let prior = u32(load(u16, last + 4))
@@ -370,8 +464,11 @@ fn poll_pads(os: ptr) {
     if load(u32, record) == 0 and scan {
       // XINPUT_CAPABILITIES.Gamepad reports supported buttons and axis resolutions.
       // Match os.linux's BTN_SOUTH and ABS_X/Y requirement, including unknown subtypes.
-      if capabilities(at = caps, index = i, flags = 0, out = info) == 0 and load(u8, info) == 1 and
-         (load(u16, info + 4) & 0x1000) != 0 and load(u16, info + 8) != 0 and load(u16, info + 10) != 0 {
+      if capabilities(at = caps, index = i, flags = 0, out = info) == 0
+          and load(u8, info) == 1
+          and (load(u16, info + 4) & 0x1000) != 0
+          and load(u16, info + 8) != 0
+          and load(u16, info + 10) != 0 {
         store(u64, last, 0)
         store(u64, last + 8, 0)
         store(u32, record, 1)
@@ -392,7 +489,9 @@ export fn pump(host: Host, os: ptr, ring: ptr) -> u32 {
   let before = load(u64, ring + 8)
   store(ptr, os + events, ring)
   if load(u32, os + size_pending) != 0 { publish_size(os = os, extent = load(u64, os + dimensions)) }
-  if load(u32, os + closing) != 0 and put(os = os, kind = 7, code = 2, device = 0, value = 0) { store(u32, os + closing, 0) }
+  if load(u32, os + closing) != 0 and put(os = os, kind = 7, code = 2, device = 0, value = 0) {
+    store(u32, os + closing, 0)
+  }
   let msg = stack(48)
   let hwnd = ptr(host.handle_get(id = load(u32, os + handle)))
   for i in 0..4096 {
@@ -405,8 +504,23 @@ export fn pump(host: Host, os: ptr, ring: ptr) -> u32 {
   for i in 0..4096 {
     if peek(at = load(ptr, os + peek_fn), msg = msg, window = null, first = 0, last = 0, remove = 0) == 0 { break }
     let to = load(ptr, msg)
-    if to != null and class_word(at = load(ptr, os + class_word_fn), window = to, index = -32) == load(u16, address(callbacks) + 28) { break }
-    if peek(at = load(ptr, os + peek_fn), msg = msg, window = if to == null then ptr(u64(0xFFFFFFFFFFFFFFFF)) else to, first = 0, last = 0, remove = 1) == 0 { break }
+    if to != null
+        and class_word(at = load(ptr, os + class_word_fn), window = to, index = -32) == load(
+              u16,
+              address(callbacks) + 28,
+            ) {
+      break
+    }
+    if peek(
+      at = load(ptr, os + peek_fn),
+      msg = msg,
+      window = if to == null then ptr(u64(0xFFFFFFFFFFFFFFFF)) else to,
+      first = 0,
+      last = 0,
+      remove = 1,
+    ) == 0 {
+      break
+    }
     translate(at = load(ptr, os + translate_fn), msg = msg)
     dispatch(at = load(ptr, os + dispatch_fn), msg = msg)
   }
@@ -426,10 +540,30 @@ export fn request_size(host: Host, os: ptr, width: u32, height: u32) -> u32 {
   let rect = stack(16)
   store(u32, rect + 8, width)
   store(u32, rect + 12, height)
-  if adjust(at = host.sym(library = "user32.dll", symbol = "AdjustWindowRectExForDpi"), rect = rect, style = style, menu = 0, ex = 0, dpi = dpi) == 0 { return 1 }
+  if adjust(
+    at = host.sym(library = "user32.dll", symbol = "AdjustWindowRectExForDpi"),
+    rect = rect,
+    style = style,
+    menu = 0,
+    ex = 0,
+    dpi = dpi,
+  ) == 0 {
+    return 1
+  }
   let w = wrap(load(i32, rect + 8) - load(i32, rect))
   let h = wrap(load(i32, rect + 12) - load(i32, rect + 4))
-  if set_pos(at = host.sym(library = "user32.dll", symbol = "SetWindowPos"), window = hwnd, after = null, x = 0, y = 0, width = w, height = h, flags = 0x16) == 0 { return 1 }
+  if set_pos(
+    at = host.sym(library = "user32.dll", symbol = "SetWindowPos"),
+    window = hwnd,
+    after = null,
+    x = 0,
+    y = 0,
+    width = w,
+    height = h,
+    flags = 0x16,
+  ) == 0 {
+    return 1
+  }
   return 0
 }
 
@@ -437,7 +571,12 @@ export fn close(host: Host, os: ptr) -> u32 {
   let id = load(u32, os + handle)
   if id == 0 { return 0 }
   store(ptr, os + events, null)
-  if destroy_window(at = host.sym(library = "user32.dll", symbol = "DestroyWindow"), window = ptr(host.handle_get(id = id))) == 0 { return 1 }
+  if destroy_window(
+    at = host.sym(library = "user32.dll", symbol = "DestroyWindow"),
+    window = ptr(host.handle_get(id = id)),
+  ) == 0 {
+    return 1
+  }
   host.handle_drop(id = id)
   store(u32, os + handle, 0)
   forget_display(host = host, os = os)
@@ -450,21 +589,50 @@ export fn close(host: Host, os: ptr) -> u32 {
 export fn environment(host: Host, variable: ptr, out: ptr, capacity: u32) -> u32 {
   if capacity == 0 { return 0xFFFFFFFF }
   let wide_name = stack(1024)
-  if to_wide(at = host.sym(library = "kernel32.dll", symbol = "MultiByteToWideChar"), page = 65001, flags = 0, text = variable, n = -1, out = wide_name, capacity = 512) == 0 { return 0xFFFFFFFF }
+  if to_wide(
+    at = host.sym(library = "kernel32.dll", symbol = "MultiByteToWideChar"),
+    page = 65001,
+    flags = 0,
+    text = variable,
+    n = -1,
+    out = wide_name,
+    capacity = 512,
+  ) == 0 {
+    return 0xFFFFFFFF
+  }
   let wide = stack(8192)
-  let n = get_environment(at = host.sym(library = "kernel32.dll", symbol = "GetEnvironmentVariableW"), name = wide_name, buffer = wide, size = 4096)
-  if n == 0 and last_error(at = host.sym(library = "kernel32.dll", symbol = "GetLastError")) == 203 { return 0xFFFFFFFF }
+  let n = get_environment(
+    at = host.sym(library = "kernel32.dll", symbol = "GetEnvironmentVariableW"),
+    name = wide_name,
+    buffer = wide,
+    size = 4096,
+  )
+  if n == 0 and last_error(at = host.sym(library = "kernel32.dll", symbol = "GetLastError")) == 203 {
+    return 0xFFFFFFFF
+  }
   if n >= 4096 { return 0xFFFFFFFF }
-  let bytes = if n == 0 then 0 else to_bytes(at = host.sym(library = "kernel32.dll", symbol = "WideCharToMultiByte"), page = 65001, flags = 0, text = wide, n = i32(n), out = out, capacity = i32(min(wrap(capacity - 1), 0x7FFFFFFF)), replacement = null, used = null)
+  let bytes = if n == 0 then 0
+      else to_bytes(
+        at = host.sym(library = "kernel32.dll", symbol = "WideCharToMultiByte"),
+        page = 65001,
+        flags = 0,
+        text = wide,
+        n = i32(n),
+        out = out,
+        capacity = i32(min(wrap(capacity - 1), 0x7FFFFFFF)),
+        replacement = null,
+        used = null,
+      )
   let length = u32(max(bytes, 0))
   store(u8, out + u64(min(length, wrap(capacity - 1))), 0)
   return length
 }
 
-/// The platform thread: what last_refresh needs of the display that the window is mostly on, read again when that is another or its mode
-/// changes. The active path (QueryDisplayConfig) whose source is that monitor's device says how long a refresh takes and of how many lines it
-/// is. Under Windows 11's dynamic refresh rate the rate is the virtual one, which Windows keeps applications to (DISPLAYCONFIG_PATH_INFO). A
-/// display that mirrors another has a path too, and the slower of them counts.
+/// The platform thread: what last_refresh needs of the display that the window is mostly on, read again when that is
+/// another or its mode changes. The active path (QueryDisplayConfig) whose source is that monitor's device says how
+/// long a refresh takes and of how many lines it is. Under Windows 11's dynamic refresh rate the rate is the virtual
+/// one, which Windows keeps applications to (DISPLAYCONFIG_PATH_INFO). A display that mirrors another has a path too,
+/// and the slower of them counts.
 fn follow_display(host: Host, os: ptr) {
   let hwnd = ptr(host.handle_get(id = load(u32, os + handle)))
   if hwnd == null { return }
@@ -475,14 +643,26 @@ fn follow_display(host: Host, os: ptr) {
   if on == null { return }
   let info = stack(104)                            // MONITORINFOEXW: its device's name at 40
   store(u32, info, 104)
-  if monitor_info(at = host.sym(library = "user32.dll", symbol = "GetMonitorInfoW"), monitor = on, out = info) == 0 { return }
+  if monitor_info(at = host.sym(library = "user32.dll", symbol = "GetMonitorInfoW"), monitor = on, out = info) == 0 {
+    return
+  }
   let counts = stack(16)
   store(u32, counts, 64)
   store(u32, counts + 8, 128)
   let paths = stack(64 * 72)                       // DISPLAYCONFIG_PATH_INFO: source adapter 0 and id 8, target mode 34, refreshRate 48
   let modes = stack(128 * 64)                      // DISPLAYCONFIG_MODE_INFO: a target's activeSize 40, totalSize 48
   // QDC_ONLY_ACTIVE_PATHS | QDC_VIRTUAL_MODE_AWARE. More than 64 paths are none this reads.
-  if query_displays(at = host.sym(library = "user32.dll", symbol = "QueryDisplayConfig"), flags = 0x12, path_count = counts, paths = paths, mode_count = counts + 8, modes = modes, topology = null) != 0 { return }
+  if query_displays(
+    at = host.sym(library = "user32.dll", symbol = "QueryDisplayConfig"),
+    flags = 0x12,
+    path_count = counts,
+    paths = paths,
+    mode_count = counts + 8,
+    modes = modes,
+    topology = null,
+  ) != 0 {
+    return
+  }
   let ask = host.sym(library = "user32.dll", symbol = "DisplayConfigGetDeviceInfo")
   let source = stack(84)                             // DISPLAYCONFIG_SOURCE_DEVICE_NAME: a header of 20, then the device's name
   var longest: u64 = 0
@@ -516,7 +696,13 @@ fn follow_display(host: Host, os: ptr) {
   }
   let opened = stack(80)                             // D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME: the name, the handle 64, its LUID, the source 76
   for k in 0..8 { store(u64, opened + k * 8, load(u64, info + 40 + k * 8)) }
-  if longest == 0 or adapter(at = host.sym(library = "gdi32.dll", symbol = "D3DKMTOpenAdapterFromGdiDisplayName"), packet = opened) != 0 { return }
+  if longest == 0
+      or adapter(
+        at = host.sym(library = "gdi32.dll", symbol = "D3DKMTOpenAdapterFromGdiDisplayName"),
+        packet = opened,
+      ) != 0 {
+    return
+  }
   store(u32, os + display, load(u32, opened + 64))
   store(u32, os + display + 4, load(u32, opened + 76))
   store(u64, os + cycle, longest)
@@ -529,9 +715,10 @@ fn forget_display(host: Host, os: ptr) {
   store(u32, os + display, 0)
 }
 
-/// From the line the display is at (D3DKMTGetScanLine): a refresh begins with its blank, where images change, and its lines take equal times.
-/// Within the blank no line says how far it is, which is half a millisecond at most. DWM's timing would not do: on a 60 Hz display its count
-/// ran at 63.75 a second and its times lay 9 ms off (2026-12-19). Open: whether the refresh varies is not asked yet.
+/// From the line the display is at (D3DKMTGetScanLine): a refresh begins with its blank, where images change, and its
+/// lines take equal times. Within the blank no line says how far it is, which is half a millisecond at most. DWM's
+/// timing would not do: on a 60 Hz display its count ran at 63.75 a second and its times lay 9 ms off (2026-12-19).
+/// Open: whether the refresh varies is not asked yet.
 export fn last_refresh(host: Host, os: ptr, out: ptr) -> bool {
   let takes = load(u64, os + cycle)
   let whole = u64(load(u32, os + lines))

@@ -42,7 +42,8 @@ export fn publish(region: ptr, slot: ptr, count: u32, t: u64, schema: ptr, flags
   for i in 0..4 { store(u64, address(Slot(slot).schema) + i * 8, load(u64, schema + i * 8)) }
   Slot(slot).flags = flags
   store(u64, address(Slot(slot).publication), next)
-  Region(region).latest = (next << 2) | ((wrap(u64(slot) - u64(region) - size(Region)) / max(stride(count = count), 1)) & 3)
+  Region(region).latest = (next << 2)
+      | ((wrap(u64(slot) - u64(region) - size(Region)) / max(stride(count = count), 1)) & 3)
 }
 
 // ---- the frame thread

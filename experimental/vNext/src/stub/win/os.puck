@@ -42,7 +42,18 @@ foreign win64 "kernel32.dll" {
   fn GetCurrentThreadId() -> u32
   fn GetSystemTimeAsFileTime(time: ptr)
   fn SetProcessInformation(process: ptr, class: i32, information: ptr, size: u32) -> i32
-  fn CreateProcessA(application: ptr, command: ptr, process_security: ptr, thread_security: ptr, inherit: i32, flags: u32, environment: ptr, directory: ptr, startup: ptr, information: ptr) -> i32
+  fn CreateProcessA(
+    application: ptr,
+    command: ptr,
+    process_security: ptr,
+    thread_security: ptr,
+    inherit: i32,
+    flags: u32,
+    environment: ptr,
+    directory: ptr,
+    startup: ptr,
+    information: ptr,
+  ) -> i32
   fn WaitForSingleObject(handle: ptr, milliseconds: u32) -> u32
   fn GetExitCodeProcess(process: ptr, code: ptr) -> i32
   fn SetErrorMode(mode: u32) -> u32
@@ -87,7 +98,9 @@ export fn out(bytes: ptr, count: u64) -> bool {
   var at: u64 = 0
   while at < count bound 4294967295 {
     let part = min(wrap(count - at), 1048576)
-    if WriteFile(file = console, bytes = bytes + at, count = u32(part), written = written, overlapped = null) == 0 { return false }
+    if WriteFile(file = console, bytes = bytes + at, count = u32(part), written = written, overlapped = null) == 0 {
+      return false
+    }
     let done = u64(load(u32, written))
     if done == 0 { return false }
     at = wrap(at + done)
@@ -112,23 +125,63 @@ fn handle(h: ptr) -> u64 {
 
 // Opens an existing file for reading (shared with readers and with a rename or delete of it).
 export fn open_read(path: ptr) -> u64 {
-  return handle(h = CreateFileA(path = path, access = 0x80000000, share = 7, security = null, disposition = 3, flags = 0x80, template = null))
+  return handle(
+    h = CreateFileA(
+      path = path,
+      access = 0x80000000,
+      share = 7,
+      security = null,
+      disposition = 3,
+      flags = 0x80,
+      template = null,
+    ),
+  )
 }
 
 // Creates a file that must not exist yet, for writing.
 export fn open_new(path: ptr) -> u64 {
-  return handle(h = CreateFileA(path = path, access = 0x40000000, share = 0, security = null, disposition = 1, flags = 0x80, template = null))
+  return handle(
+    h = CreateFileA(
+      path = path,
+      access = 0x40000000,
+      share = 0,
+      security = null,
+      disposition = 1,
+      flags = 0x80,
+      template = null,
+    ),
+  )
 }
 
 // Opens path, made if it is not there, for this process alone until it closes it or ends, however it ends; 0 when it cannot, and
 // in_use then says whether another has it.
 export fn lock_file(path: ptr) -> u64 {
-  return handle(h = CreateFileA(path = path, access = 0xC0000000, share = 0, security = null, disposition = 4, flags = 0x80, template = null))
+  return handle(
+    h = CreateFileA(
+      path = path,
+      access = 0xC0000000,
+      share = 0,
+      security = null,
+      disposition = 4,
+      flags = 0x80,
+      template = null,
+    ),
+  )
 }
 
 // The same, but beside others that open it so: lock_file and share_file refuse each other, and no two share_file do.
 export fn share_file(path: ptr) -> u64 {
-  return handle(h = CreateFileA(path = path, access = 0x80000000, share = 1, security = null, disposition = 4, flags = 0x80, template = null))
+  return handle(
+    h = CreateFileA(
+      path = path,
+      access = 0x80000000,
+      share = 1,
+      security = null,
+      disposition = 4,
+      flags = 0x80,
+      template = null,
+    ),
+  )
 }
 
 export fn file_size(file: u64) -> u64 {
@@ -141,7 +194,9 @@ export fn file_size(file: u64) -> u64 {
 export fn read(file: u64, buffer: ptr, count: u64) -> u64 {
   let got = stack(8)
   let part = min(count, 1048576)
-  if ReadFile(file = ptr(file), bytes = buffer, count = u32(part), read = got, overlapped = null) == 0 { return 18446744073709551615 }
+  if ReadFile(file = ptr(file), bytes = buffer, count = u32(part), read = got, overlapped = null) == 0 {
+    return 18446744073709551615
+  }
   return u64(load(u32, got))
 }
 
@@ -150,7 +205,9 @@ export fn write(file: u64, bytes: ptr, count: u64) -> bool {
   var at: u64 = 0
   while at < count bound 4294967295 {
     let part = min(wrap(count - at), 1048576)
-    if WriteFile(file = ptr(file), bytes = bytes + at, count = u32(part), written = written, overlapped = null) == 0 { return false }
+    if WriteFile(file = ptr(file), bytes = bytes + at, count = u32(part), written = written, overlapped = null) == 0 {
+      return false
+    }
     let done = u64(load(u32, written))
     if done == 0 { return false }
     at = wrap(at + done)
@@ -174,7 +231,17 @@ export fn rename(from: ptr, to: ptr, replace: bool) -> bool {
 // reader that does not share deletion refuses every way there is (in_use). The flush after it makes the rename durable. A
 // file system without these semantics (FAT) gets MoveFileEx.
 fn replace_file(from: ptr, to: ptr) -> bool {
-  let file = handle(h = CreateFileA(path = from, access = 0x40010000, share = 7, security = null, disposition = 3, flags = 0x80, template = null))    // GENERIC_WRITE and DELETE
+  let file = handle(
+    h = CreateFileA(
+      path = from,
+      access = 0x40010000,
+      share = 7,
+      security = null,
+      disposition = 3,
+      flags = 0x80,
+      template = null,
+    ),
+  )    // GENERIC_WRITE and DELETE
   if file == 0 { return false }
   // FILE_RENAME_INFO: the flags (replace if exists, POSIX semantics), no root, the name's bytes, the name in UTF-16.
   let info = stack(2112)
@@ -191,7 +258,9 @@ fn replace_file(from: ptr, to: ptr) -> bool {
   let durable = renamed and FlushFileBuffers(handle = ptr(file)) != 0
   let after = GetLastError()
   CloseHandle(handle = ptr(file))
-  if not renamed and (code == 1 or code == 50 or code == 87) { return MoveFileExA(from = from, to = to, flags = 9) != 0 }
+  if not renamed and (code == 1 or code == 50 or code == 87) {
+    return MoveFileExA(from = from, to = to, flags = 9) != 0
+  }
   SetLastError(code = if renamed then after else code)
   return durable
 }
@@ -263,7 +332,9 @@ export fn protect(at: ptr, bytes: u64, executable: bool) -> bool {
   let previous = stack(8)
   let protection: u32 = if executable then 0x20 else 2
   if VirtualProtect(address = at, size = bytes, protect = protection, previous = previous) == 0 { return false }
-  if executable and FlushInstructionCache(process = GetCurrentProcess(), address = at, size = bytes) == 0 { return false }
+  if executable and FlushInstructionCache(process = GetCurrentProcess(), address = at, size = bytes) == 0 {
+    return false
+  }
   return true
 }
 
@@ -285,10 +356,14 @@ export fn unwind_found(pc: ptr) -> bool {
 }
 
 // Address space only (MEM_RESERVE, no access): a pool the node commits pages inside (spec/budget.md §5).
-export fn reserve_space(bytes: u64) -> ptr { return VirtualAlloc(address = null, size = bytes, kind = 0x2000, protect = 1) }
+export fn reserve_space(bytes: u64) -> ptr {
+  return VirtualAlloc(address = null, size = bytes, kind = 0x2000, protect = 1)
+}
 
 // Commits pages inside a reservation, read-write and zeroed (the commit charge is taken now); false if refused.
-export fn commit_pages(at: ptr, bytes: u64) -> bool { return u64(VirtualAlloc(address = at, size = bytes, kind = 0x1000, protect = 4)) != 0 }
+export fn commit_pages(at: ptr, bytes: u64) -> bool {
+  return u64(VirtualAlloc(address = at, size = bytes, kind = 0x1000, protect = 4)) != 0
+}
 
 // Returns committed pages to their reservation (MEM_DECOMMIT): their contents are gone.
 export fn decommit_pages(at: ptr, bytes: u64) { VirtualFree(address = at, size = bytes, kind = 0x4000) }
@@ -326,7 +401,10 @@ export fn connect_tcp(ipv4: u32, port: u32, patience: ptr) -> u64 {
     store(i32, failed, 0)
     store(i32, length, 4)
     // WSAEWOULDBLOCK: done once the socket is writable, then SO_ERROR says how
-    if WSAGetLastError() != 10035 or not ready(s = s, events = 0x10, patience = patience) or getsockopt(s = s, level = 0xFFFF, name = 0x1007, value = failed, length = length) != 0 or load(i32, failed) != 0 {
+    if WSAGetLastError() != 10035
+        or not ready(s = s, events = 0x10, patience = patience)
+        or getsockopt(s = s, level = 0xFFFF, name = 0x1007, value = failed, length = length) != 0
+        or load(i32, failed) != 0 {
       closesocket(s = s)
       return 0
     }
@@ -393,7 +471,9 @@ export fn now_ns() -> u64 {
   return wrap((c / f) * 1000000000 + ((c % f) * 1000000000) / f)
 }
 
-export fn random(buffer: ptr, count: u32) -> bool { return BCryptGenRandom(algorithm = null, bytes = buffer, count = count, flags = 2) == 0 }
+export fn random(buffer: ptr, count: u32) -> bool {
+  return BCryptGenRandom(algorithm = null, bytes = buffer, count = count, flags = 2) == 0
+}
 
 export fn sleep_ms(milliseconds: u32) { Sleep(milliseconds = milliseconds) }
 
@@ -450,7 +530,14 @@ export fn thread(start: ptr, given: ptr, stack: u64) -> bool {
   if u64(block) == 0 { return false }
   store(ptr, block, start)
   store(ptr, block + 8, given)
-  let created = CreateThread(security = null, stack = stack, start = address(thread_start), parameter = block, flags = 0, id = null)
+  let created = CreateThread(
+    security = null,
+    stack = stack,
+    start = address(thread_start),
+    parameter = block,
+    flags = 0,
+    id = null,
+  )
   if u64(created) == 0 { return false }
   CloseHandle(handle = created)
   return true
@@ -474,7 +561,8 @@ export fn wait_u32(at: ptr, expected: u32, timeout: u64) -> u32 {
   if load(u32, at) != expected { return 1 }
   let compare = stack(8)
   store(u32, compare, expected)
-  let milliseconds: u32 = if timeout == 18446744073709551615 then 0xFFFFFFFF else u32(min(sat(timeout + 999999) / 1000000, 0xFFFFFFFE))
+  let milliseconds: u32 = if timeout == 18446744073709551615 then 0xFFFFFFFF
+      else u32(min(sat(timeout + 999999) / 1000000, 0xFFFFFFFE))
   if WaitOnAddress(at = at, compare = compare, size = 4, milliseconds = milliseconds) != 0 { return 0 }
   if GetLastError() == 1460 { return 2 }
   return 0
@@ -505,7 +593,18 @@ export fn run_program(path: ptr, arguments: ptr, n: u32) -> u64 {
   let information = stack(24)
   // A crash ends the child quietly (no error dialog), for the selector to roll it back.
   SetErrorMode(mode = 3)
-  if CreateProcessA(application = path, command = line, process_security = null, thread_security = null, inherit = 1, flags = 0, environment = null, directory = null, startup = startup, information = information) == 0 {
+  if CreateProcessA(
+    application = path,
+    command = line,
+    process_security = null,
+    thread_security = null,
+    inherit = 1,
+    flags = 0,
+    environment = null,
+    directory = null,
+    startup = startup,
+    information = information,
+  ) == 0 {
     release(at = line)
     return 0x100000000
   }
@@ -554,7 +653,9 @@ fn signature_of(path: ptr) -> u32 {
   let verify = symbol(library = "wintrust.dll", name = "WinVerifyTrust")
   if u64(verify) == 0 { return 0x800B0001 }                       // TRUST_E_PROVIDER_UNKNOWN
   let wide = stack(2048)
-  if MultiByteToWideChar(page = 0, flags = 0, text = path, count = -1, wide = wide, room = 1024) <= 0 { return 0x800B0003 }
+  if MultiByteToWideChar(page = 0, flags = 0, text = path, count = -1, wide = wide, room = 1024) <= 0 {
+    return 0x800B0003
+  }
   let file = stack(32)                                            // WINTRUST_FILE_INFO: its size, the path, no handle, no subject
   store(u64, file, 32)
   store(ptr, file + 8, wide)
@@ -628,7 +729,9 @@ foreign win64 {
     raise_quit()
     let compare = stack(8)
     store(u32, compare, 0)
-    if load(u32, address(quitting) + 20) == 0 { WaitOnAddress(at = address(quitting) + 20, compare = compare, size = 4, milliseconds = 10000) }
+    if load(u32, address(quitting) + 20) == 0 {
+      WaitOnAddress(at = address(quitting) + 20, compare = compare, size = 4, milliseconds = 10000)
+    }
     return 1
   }
 }
@@ -686,70 +789,198 @@ export fn wake(at: ptr, count: u32) {
 // The 64 gates' bodies (spec/abi.md §6), entered by the OS in the Win64 convention with up to six integer or pointer
 // arguments; a class of fewer reads registers and stack slots its caller left, and the target ignores them.
 foreign win64 {
-  fn gate0(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(index = 0, a = a, b = b, c = c, d = d, e = e, f = f) }
-  fn gate1(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(index = 1, a = a, b = b, c = c, d = d, e = e, f = f) }
-  fn gate2(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(index = 2, a = a, b = b, c = c, d = d, e = e, f = f) }
-  fn gate3(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(index = 3, a = a, b = b, c = c, d = d, e = e, f = f) }
-  fn gate4(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(index = 4, a = a, b = b, c = c, d = d, e = e, f = f) }
-  fn gate5(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(index = 5, a = a, b = b, c = c, d = d, e = e, f = f) }
-  fn gate6(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(index = 6, a = a, b = b, c = c, d = d, e = e, f = f) }
-  fn gate7(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(index = 7, a = a, b = b, c = c, d = d, e = e, f = f) }
-  fn gate8(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(index = 8, a = a, b = b, c = c, d = d, e = e, f = f) }
-  fn gate9(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(index = 9, a = a, b = b, c = c, d = d, e = e, f = f) }
-  fn gate10(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(index = 10, a = a, b = b, c = c, d = d, e = e, f = f) }
-  fn gate11(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(index = 11, a = a, b = b, c = c, d = d, e = e, f = f) }
-  fn gate12(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(index = 12, a = a, b = b, c = c, d = d, e = e, f = f) }
-  fn gate13(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(index = 13, a = a, b = b, c = c, d = d, e = e, f = f) }
-  fn gate14(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(index = 14, a = a, b = b, c = c, d = d, e = e, f = f) }
-  fn gate15(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(index = 15, a = a, b = b, c = c, d = d, e = e, f = f) }
-  fn gate16(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(index = 16, a = a, b = b, c = c, d = d, e = e, f = f) }
-  fn gate17(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(index = 17, a = a, b = b, c = c, d = d, e = e, f = f) }
-  fn gate18(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(index = 18, a = a, b = b, c = c, d = d, e = e, f = f) }
-  fn gate19(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(index = 19, a = a, b = b, c = c, d = d, e = e, f = f) }
-  fn gate20(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(index = 20, a = a, b = b, c = c, d = d, e = e, f = f) }
-  fn gate21(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(index = 21, a = a, b = b, c = c, d = d, e = e, f = f) }
-  fn gate22(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(index = 22, a = a, b = b, c = c, d = d, e = e, f = f) }
-  fn gate23(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(index = 23, a = a, b = b, c = c, d = d, e = e, f = f) }
-  fn gate24(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(index = 24, a = a, b = b, c = c, d = d, e = e, f = f) }
-  fn gate25(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(index = 25, a = a, b = b, c = c, d = d, e = e, f = f) }
-  fn gate26(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(index = 26, a = a, b = b, c = c, d = d, e = e, f = f) }
-  fn gate27(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(index = 27, a = a, b = b, c = c, d = d, e = e, f = f) }
-  fn gate28(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(index = 28, a = a, b = b, c = c, d = d, e = e, f = f) }
-  fn gate29(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(index = 29, a = a, b = b, c = c, d = d, e = e, f = f) }
-  fn gate30(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(index = 30, a = a, b = b, c = c, d = d, e = e, f = f) }
-  fn gate31(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(index = 31, a = a, b = b, c = c, d = d, e = e, f = f) }
-  fn gate32(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(index = 32, a = a, b = b, c = c, d = d, e = e, f = f) }
-  fn gate33(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(index = 33, a = a, b = b, c = c, d = d, e = e, f = f) }
-  fn gate34(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(index = 34, a = a, b = b, c = c, d = d, e = e, f = f) }
-  fn gate35(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(index = 35, a = a, b = b, c = c, d = d, e = e, f = f) }
-  fn gate36(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(index = 36, a = a, b = b, c = c, d = d, e = e, f = f) }
-  fn gate37(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(index = 37, a = a, b = b, c = c, d = d, e = e, f = f) }
-  fn gate38(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(index = 38, a = a, b = b, c = c, d = d, e = e, f = f) }
-  fn gate39(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(index = 39, a = a, b = b, c = c, d = d, e = e, f = f) }
-  fn gate40(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(index = 40, a = a, b = b, c = c, d = d, e = e, f = f) }
-  fn gate41(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(index = 41, a = a, b = b, c = c, d = d, e = e, f = f) }
-  fn gate42(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(index = 42, a = a, b = b, c = c, d = d, e = e, f = f) }
-  fn gate43(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(index = 43, a = a, b = b, c = c, d = d, e = e, f = f) }
-  fn gate44(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(index = 44, a = a, b = b, c = c, d = d, e = e, f = f) }
-  fn gate45(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(index = 45, a = a, b = b, c = c, d = d, e = e, f = f) }
-  fn gate46(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(index = 46, a = a, b = b, c = c, d = d, e = e, f = f) }
-  fn gate47(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(index = 47, a = a, b = b, c = c, d = d, e = e, f = f) }
-  fn gate48(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(index = 48, a = a, b = b, c = c, d = d, e = e, f = f) }
-  fn gate49(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(index = 49, a = a, b = b, c = c, d = d, e = e, f = f) }
-  fn gate50(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(index = 50, a = a, b = b, c = c, d = d, e = e, f = f) }
-  fn gate51(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(index = 51, a = a, b = b, c = c, d = d, e = e, f = f) }
-  fn gate52(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(index = 52, a = a, b = b, c = c, d = d, e = e, f = f) }
-  fn gate53(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(index = 53, a = a, b = b, c = c, d = d, e = e, f = f) }
-  fn gate54(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(index = 54, a = a, b = b, c = c, d = d, e = e, f = f) }
-  fn gate55(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(index = 55, a = a, b = b, c = c, d = d, e = e, f = f) }
-  fn gate56(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(index = 56, a = a, b = b, c = c, d = d, e = e, f = f) }
-  fn gate57(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(index = 57, a = a, b = b, c = c, d = d, e = e, f = f) }
-  fn gate58(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(index = 58, a = a, b = b, c = c, d = d, e = e, f = f) }
-  fn gate59(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(index = 59, a = a, b = b, c = c, d = d, e = e, f = f) }
-  fn gate60(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(index = 60, a = a, b = b, c = c, d = d, e = e, f = f) }
-  fn gate61(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(index = 61, a = a, b = b, c = c, d = d, e = e, f = f) }
-  fn gate62(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(index = 62, a = a, b = b, c = c, d = d, e = e, f = f) }
-  fn gate63(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(index = 63, a = a, b = b, c = c, d = d, e = e, f = f) }
+  fn gate0(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
+    return Gates.enter(index = 0, a = a, b = b, c = c, d = d, e = e, f = f)
+  }
+  fn gate1(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
+    return Gates.enter(index = 1, a = a, b = b, c = c, d = d, e = e, f = f)
+  }
+  fn gate2(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
+    return Gates.enter(index = 2, a = a, b = b, c = c, d = d, e = e, f = f)
+  }
+  fn gate3(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
+    return Gates.enter(index = 3, a = a, b = b, c = c, d = d, e = e, f = f)
+  }
+  fn gate4(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
+    return Gates.enter(index = 4, a = a, b = b, c = c, d = d, e = e, f = f)
+  }
+  fn gate5(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
+    return Gates.enter(index = 5, a = a, b = b, c = c, d = d, e = e, f = f)
+  }
+  fn gate6(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
+    return Gates.enter(index = 6, a = a, b = b, c = c, d = d, e = e, f = f)
+  }
+  fn gate7(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
+    return Gates.enter(index = 7, a = a, b = b, c = c, d = d, e = e, f = f)
+  }
+  fn gate8(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
+    return Gates.enter(index = 8, a = a, b = b, c = c, d = d, e = e, f = f)
+  }
+  fn gate9(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
+    return Gates.enter(index = 9, a = a, b = b, c = c, d = d, e = e, f = f)
+  }
+  fn gate10(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
+    return Gates.enter(index = 10, a = a, b = b, c = c, d = d, e = e, f = f)
+  }
+  fn gate11(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
+    return Gates.enter(index = 11, a = a, b = b, c = c, d = d, e = e, f = f)
+  }
+  fn gate12(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
+    return Gates.enter(index = 12, a = a, b = b, c = c, d = d, e = e, f = f)
+  }
+  fn gate13(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
+    return Gates.enter(index = 13, a = a, b = b, c = c, d = d, e = e, f = f)
+  }
+  fn gate14(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
+    return Gates.enter(index = 14, a = a, b = b, c = c, d = d, e = e, f = f)
+  }
+  fn gate15(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
+    return Gates.enter(index = 15, a = a, b = b, c = c, d = d, e = e, f = f)
+  }
+  fn gate16(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
+    return Gates.enter(index = 16, a = a, b = b, c = c, d = d, e = e, f = f)
+  }
+  fn gate17(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
+    return Gates.enter(index = 17, a = a, b = b, c = c, d = d, e = e, f = f)
+  }
+  fn gate18(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
+    return Gates.enter(index = 18, a = a, b = b, c = c, d = d, e = e, f = f)
+  }
+  fn gate19(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
+    return Gates.enter(index = 19, a = a, b = b, c = c, d = d, e = e, f = f)
+  }
+  fn gate20(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
+    return Gates.enter(index = 20, a = a, b = b, c = c, d = d, e = e, f = f)
+  }
+  fn gate21(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
+    return Gates.enter(index = 21, a = a, b = b, c = c, d = d, e = e, f = f)
+  }
+  fn gate22(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
+    return Gates.enter(index = 22, a = a, b = b, c = c, d = d, e = e, f = f)
+  }
+  fn gate23(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
+    return Gates.enter(index = 23, a = a, b = b, c = c, d = d, e = e, f = f)
+  }
+  fn gate24(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
+    return Gates.enter(index = 24, a = a, b = b, c = c, d = d, e = e, f = f)
+  }
+  fn gate25(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
+    return Gates.enter(index = 25, a = a, b = b, c = c, d = d, e = e, f = f)
+  }
+  fn gate26(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
+    return Gates.enter(index = 26, a = a, b = b, c = c, d = d, e = e, f = f)
+  }
+  fn gate27(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
+    return Gates.enter(index = 27, a = a, b = b, c = c, d = d, e = e, f = f)
+  }
+  fn gate28(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
+    return Gates.enter(index = 28, a = a, b = b, c = c, d = d, e = e, f = f)
+  }
+  fn gate29(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
+    return Gates.enter(index = 29, a = a, b = b, c = c, d = d, e = e, f = f)
+  }
+  fn gate30(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
+    return Gates.enter(index = 30, a = a, b = b, c = c, d = d, e = e, f = f)
+  }
+  fn gate31(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
+    return Gates.enter(index = 31, a = a, b = b, c = c, d = d, e = e, f = f)
+  }
+  fn gate32(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
+    return Gates.enter(index = 32, a = a, b = b, c = c, d = d, e = e, f = f)
+  }
+  fn gate33(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
+    return Gates.enter(index = 33, a = a, b = b, c = c, d = d, e = e, f = f)
+  }
+  fn gate34(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
+    return Gates.enter(index = 34, a = a, b = b, c = c, d = d, e = e, f = f)
+  }
+  fn gate35(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
+    return Gates.enter(index = 35, a = a, b = b, c = c, d = d, e = e, f = f)
+  }
+  fn gate36(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
+    return Gates.enter(index = 36, a = a, b = b, c = c, d = d, e = e, f = f)
+  }
+  fn gate37(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
+    return Gates.enter(index = 37, a = a, b = b, c = c, d = d, e = e, f = f)
+  }
+  fn gate38(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
+    return Gates.enter(index = 38, a = a, b = b, c = c, d = d, e = e, f = f)
+  }
+  fn gate39(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
+    return Gates.enter(index = 39, a = a, b = b, c = c, d = d, e = e, f = f)
+  }
+  fn gate40(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
+    return Gates.enter(index = 40, a = a, b = b, c = c, d = d, e = e, f = f)
+  }
+  fn gate41(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
+    return Gates.enter(index = 41, a = a, b = b, c = c, d = d, e = e, f = f)
+  }
+  fn gate42(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
+    return Gates.enter(index = 42, a = a, b = b, c = c, d = d, e = e, f = f)
+  }
+  fn gate43(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
+    return Gates.enter(index = 43, a = a, b = b, c = c, d = d, e = e, f = f)
+  }
+  fn gate44(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
+    return Gates.enter(index = 44, a = a, b = b, c = c, d = d, e = e, f = f)
+  }
+  fn gate45(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
+    return Gates.enter(index = 45, a = a, b = b, c = c, d = d, e = e, f = f)
+  }
+  fn gate46(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
+    return Gates.enter(index = 46, a = a, b = b, c = c, d = d, e = e, f = f)
+  }
+  fn gate47(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
+    return Gates.enter(index = 47, a = a, b = b, c = c, d = d, e = e, f = f)
+  }
+  fn gate48(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
+    return Gates.enter(index = 48, a = a, b = b, c = c, d = d, e = e, f = f)
+  }
+  fn gate49(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
+    return Gates.enter(index = 49, a = a, b = b, c = c, d = d, e = e, f = f)
+  }
+  fn gate50(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
+    return Gates.enter(index = 50, a = a, b = b, c = c, d = d, e = e, f = f)
+  }
+  fn gate51(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
+    return Gates.enter(index = 51, a = a, b = b, c = c, d = d, e = e, f = f)
+  }
+  fn gate52(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
+    return Gates.enter(index = 52, a = a, b = b, c = c, d = d, e = e, f = f)
+  }
+  fn gate53(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
+    return Gates.enter(index = 53, a = a, b = b, c = c, d = d, e = e, f = f)
+  }
+  fn gate54(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
+    return Gates.enter(index = 54, a = a, b = b, c = c, d = d, e = e, f = f)
+  }
+  fn gate55(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
+    return Gates.enter(index = 55, a = a, b = b, c = c, d = d, e = e, f = f)
+  }
+  fn gate56(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
+    return Gates.enter(index = 56, a = a, b = b, c = c, d = d, e = e, f = f)
+  }
+  fn gate57(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
+    return Gates.enter(index = 57, a = a, b = b, c = c, d = d, e = e, f = f)
+  }
+  fn gate58(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
+    return Gates.enter(index = 58, a = a, b = b, c = c, d = d, e = e, f = f)
+  }
+  fn gate59(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
+    return Gates.enter(index = 59, a = a, b = b, c = c, d = d, e = e, f = f)
+  }
+  fn gate60(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
+    return Gates.enter(index = 60, a = a, b = b, c = c, d = d, e = e, f = f)
+  }
+  fn gate61(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
+    return Gates.enter(index = 61, a = a, b = b, c = c, d = d, e = e, f = f)
+  }
+  fn gate62(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
+    return Gates.enter(index = 62, a = a, b = b, c = c, d = d, e = e, f = f)
+  }
+  fn gate63(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
+    return Gates.enter(index = 63, a = a, b = b, c = c, d = d, e = e, f = f)
+  }
 }
 
 // The address the OS is given for gate index, or null outside 0..63.

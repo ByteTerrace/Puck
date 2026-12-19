@@ -64,9 +64,13 @@ fn read(r: ptr, t: u64, plan: ptr, seats_only: bool) -> u32 {
     let command = Reader.skip(r = r, count = u64(count))
     if Reader.stopped(r = r) { return 3001 }
     if refused != 0 { continue }
-    if not grows(last = &Last(last), key = u64(seat)) { refused = 3003 }
-    else if Bytes.blank(from = command, count = u64(count)) { refused = 3005 }
-    else if plan != null { refused = commanded(plan = plan, seat = seat, command = command, count = count) }
+    if not grows(last = &Last(last), key = u64(seat)) {
+      refused = 3003
+    } else if Bytes.blank(from = command, count = u64(count)) {
+      refused = 3005
+    } else if plan != null {
+      refused = commanded(plan = plan, seat = seat, command = command, count = count)
+    }
   }
   Last(last).some = 0
   for i in 0..Reader.half(r = r) bound 65535 {
@@ -123,7 +127,13 @@ export fn check(from: ptr, length: u64, t: u64, plan: ptr) -> u32 {
 // ---- applying (spec/input.md §5), to the world block of the plan the tick runs under
 
 export fn neutral(plan: ptr, base: ptr) {
-  for i in 0..Plans.seats(p = plan) bound 65535 { Bytes.fill(to = base + Plans.seat_offset(p = plan, i = i), value = 0, count = u64(Plans.seat_bytes(p = plan, i = i))) }
+  for i in 0..Plans.seats(p = plan) bound 65535 {
+    Bytes.fill(
+      to = base + Plans.seat_offset(p = plan, i = i),
+      value = 0,
+      count = u64(Plans.seat_bytes(p = plan, i = i)),
+    )
+  }
 }
 
 // from is a TickInput that check passed for this plan.
@@ -133,7 +143,9 @@ export fn apply(from: ptr, plan: ptr, base: ptr) {
   for i in 0..load(u16, at) {
     let seat = u32(load(u16, at + 2))
     let count = u64(load(u16, at + 4))
-    if seat < Plans.seats(p = plan) { Bytes.copy(to = base + Plans.seat_offset(p = plan, i = seat), from = at + 6, count = count) }
+    if seat < Plans.seats(p = plan) {
+      Bytes.copy(to = base + Plans.seat_offset(p = plan, i = seat), from = at + 6, count = count)
+    }
     at = at + 4 + count
   }
 }

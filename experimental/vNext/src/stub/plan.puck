@@ -36,10 +36,16 @@ export fn image_of(plan: ptr, entry: u64) -> ptr {
   return null
 }
 
-export fn slot_count(plan: ptr, entry: u64) -> u32 { return load(u32, plan + entry + 4 + u64(load(u32, plan + entry)) * 36) }
+export fn slot_count(plan: ptr, entry: u64) -> u32 {
+  return load(u32, plan + entry + 4 + u64(load(u32, plan + entry)) * 36)
+}
 // Slot s's target (a code index, or 0xFFFFFFFF for a data cell) and ordinal.
-export fn slot_target(plan: ptr, entry: u64, s: u32) -> u32 { return load(u32, plan + entry + 8 + u64(load(u32, plan + entry)) * 36 + 8 * u64(s)) }
-export fn slot_ordinal(plan: ptr, entry: u64, s: u32) -> u32 { return load(u32, plan + entry + 12 + u64(load(u32, plan + entry)) * 36 + 8 * u64(s)) }
+export fn slot_target(plan: ptr, entry: u64, s: u32) -> u32 {
+  return load(u32, plan + entry + 8 + u64(load(u32, plan + entry)) * 36 + 8 * u64(s))
+}
+export fn slot_ordinal(plan: ptr, entry: u64, s: u32) -> u32 {
+  return load(u32, plan + entry + 12 + u64(load(u32, plan + entry)) * 36 + 8 * u64(s))
+}
 
 // The offset of block index's layout field (its D, then offset, size, code, tick and migrate), walking the blocks after
 // the code table; 0 if there is no such block.

@@ -21,7 +21,9 @@ export fn init(bytes: u64) -> bool {
 }
 
 fn lock() {
-  while swap_if(u32, at = address(state) + 16, expected = 0, value = 1) != 0 bound 4294967295 { Os.sleep_ms(milliseconds = 0) }
+  while swap_if(u32, at = address(state) + 16, expected = 0, value = 1) != 0 bound 4294967295 {
+    Os.sleep_ms(milliseconds = 0)
+  }
 }
 
 fn unlock() { exchange(u32, address(state) + 16, 0) }

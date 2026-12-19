@@ -20,7 +20,8 @@ export fn lacks() -> ptr {
   let basic = cpuid(leaf = 0, subleaf = 0).x
   let one = if basic >= 1 then cpuid(leaf = 1, subleaf = 0).z else 0
   let seven = if basic >= 7 then cpuid(leaf = 7, subleaf = 0).y else 0
-  let extended = if cpuid(leaf = 0x80000000, subleaf = 0).x >= 0x80000001 then cpuid(leaf = 0x80000001, subleaf = 0).z else 0
+  let extended = if cpuid(leaf = 0x80000000, subleaf = 0).x >= 0x80000001 then cpuid(leaf = 0x80000001, subleaf = 0).z
+      else 0
   let absent = missing(one = one, seven = seven, extended = extended)
   if u64(absent) != 0 { return absent }
   // Only OSXSAVE makes XGETBV legal. AVX needs both XMM and YMM state (Intel SDM vol. 1, Detecting AVX).
