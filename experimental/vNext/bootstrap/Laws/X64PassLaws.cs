@@ -1,0 +1,240 @@
+using System.Numerics;
+using System.Text;
+using Puck.Compiler.X64;
+using Puck.Formats;
+using Puck.Pir;
+
+namespace Puck.Laws;
+
+/// <summary>
+/// What each pass between PIR and x86-64 rests on (bootstrap/Compiler/README.md, "What each pass assumes"), put to it by programs made for it.
+/// <see cref="X64Programs"/> finds what nobody thought of; these hold what somebody did.
+/// </summary>
+public static unsafe class X64PassLaws {
+    /// <summary>Runs a function over memory as code, as code with its calls inlined, and by the reference interpreter, which must agree.</summary>
+    static void Alike(Module module, string function, byte[] memory, string what, params long[] args) {
+        using var native = Native.Load(module, [function]);
+        Alike(module, native, function, memory, what, args);
+    }
+
+    static void Alike(Module module, Native native, string function, byte[] memory, string what, params long[] args) {
+        var (want, got) = ((byte[])memory.Clone(), (byte[])memory.Clone());
+        var gives = new Interpreter(module, want).Call(function, [[0], .. args.Select(a => new BigInteger[] { a })]);
+        long gave;
+        fixed (byte* m = got) {
+            gave = native.Call(function, [(nint)m, .. args]);
+        }
+        if (gives.Length > 0) {
+            Assert.Equal((long)(ulong)(gives[0][0] & ulong.MaxValue), gave, $"{what}: what it gives");
+        }
+        Assert.Bytes(want, got, $"{what}: the memory it leaves");
+    }
+
+    static Module Read(string pir) {
+        var module = Parser.Parse(pir);
+        Verifier.Verify(module);
+        return module;
+    }
+
+    /// <summary>
+    /// Two arms with the same text are two arms. PIR's records compare by what they hold, so a pass that asks <c>arm == first.Then</c> takes
+    /// the one for the other: the second <c>if</c> here then runs where its condition does not hold.
+    /// </summary>
+    [Law("x86/arms-that-read-alike")]
+    public static void ArmsAlike() {
+        foreach (var (arm, what) in new[] { ("", "empty"), ("store %one, %self + 0\n", "with one store"), ("%n = load u32, %self + 8\n store %n, %self + 12\n", "with a load and a store") }) {
+            string Arm(int k) => arm.Replace("%n", $"%n{k}", StringComparison.Ordinal);
+            foreach (var between in new[] { "", "%b = load u32, %self + 16\n store %b, %self + 20\n" }) {
+                foreach (var (second, other) in new[] { ("store %x, %self + 4\n", ""), ("", "store %x, %self + 4\n"), ("store %x, %self + 4\n", "store %y, %self + 4\n") }) {
+                    var module = Read($"module twins\nfn @main(%self: ptr, %v: u32) -> () effect sim {{\n %one = const u32 1\n %x = const u32 112\n %y = const u32 7\n %c = lt %v, %one\n" +
+                        $" if %c {{\n {Arm(1)} yield\n }} else {{\n {Arm(2)} yield\n }}\n {between} if %c {{\n {second} yield\n }} else {{\n {other} yield\n }}\n return\n}}\n");
+                    foreach (var v in new[] { 0, 1 }) {
+                        Alike(module, "main", [.. Enumerable.Range(1, 24).Select(i => (byte)i)], $"arms {what}, {(between == "" ? "nothing" : "a read and a write")} between, asked of {v}", v);
+                    }
+                }
+            }
+        }
+    }
+
+    /// <summary>The source of functions that reach <c>p</c> only where n is not 0, or only then need to.</summary>
+    static readonly (string Name, string Body)[] Asked = [
+        ("an if", "if n > 0 { return u64(load(u32, p)) }\n  return 7"),
+        ("an else", "if n == 0 { return 7 } else { return load(u64, p + 8) }"),
+        ("a choice", "return if n > 0 then u64(load(u8, p)) else 7"),
+        ("an and", "if n > 0 and load(u8, p) == 1 { return 1 }\n  return 0"),
+        ("an or", "if n == 0 or load(u32, p) == 1 { return 1 }\n  return 0"),
+        ("an and kept", "let both = n > 0 and load(u64, p) == 1\n  return if both then 1 else 0"),
+        ("an index", "if n > 0 { return load(u64, p + wrap(n * 8)) }\n  return 0"),
+        ("a sum", "var sum: u64 = n\n  if n > 0 { sum = wrap(sum + load(u64, p)) }\n  return sum"),
+        ("a sum each way", "return if n > 0 then wrap(n + load(u64, p)) else wrap(n * 3)"),
+        ("the same asked twice", "var sum: u64 = 0\n  if n > 0 { sum = load(u64, p) }\n  store(u64, q, sum)\n  if n > 0 { sum = wrap(sum + load(u64, p + 16)) }\n  return sum"),
+        ("a for", "var sum: u64 = 0\n  for i in 0..n bound 9 { sum = wrap(sum + load(u64, p + i * 8)) }\n  return sum"),
+        ("a for of records", "var sum: u64 = 0\n  for i in 0..n bound 9 { sum = wrap(sum + load(u64, p + i * 24)) }\n  return sum"),
+        ("a while", "var at: u64 = 0\n  while at < n and load(u8, p + at) != 10 bound 64 { at = wrap(at + 1) }\n  return at"),
+        ("a break", "for i in 0..8 {\n    if u64(i) >= n { break }\n    if load(u8, p + i) == 10 { return u64(i) }\n  }\n  return 0"),
+        ("after a break", "var sum: u64 = 0\n  for i in 0..4 {\n    if n == 0 { break }\n    sum = wrap(sum + load(u64, p + i * 8))\n  }\n  return sum"),
+        ("after a return", "if n == 0 { return 0 }\n  var sum: u64 = 0\n  for i in 0..8 { sum = wrap(sum + u64(load(u32, p + i * 4))) }\n  return sum"),
+        ("a store", "if n > 0 { store(u64, p, n) }\n  return 0"),
+        ("an update", "if n > 0 { store(u64, p, wrap(load(u64, p) + n)) }\n  return 0"),
+        ("an atomic", "return if n > 0 then add(u64, p, n) else 0"),
+        ("one of two", "let from = if n > 0 then p else q\n  return load(u64, from)"),
+        ("a call", "return if n > 0 then first(p) else 0"),
+    ];
+
+    /// <summary>
+    /// Nothing is read or written before the condition that allows it: no pass moves what reaches memory up, out of an arm, a loop or the right
+    /// side of an <c>and</c>. The address may be no memory at all where the condition does not hold.
+    /// </summary>
+    [Law("x86/reach-waits-for-its-condition")]
+    public static void ReachWaits() {
+        using var page = new Untouched();
+        var spare = new ulong[16];
+        foreach (var (name, body) in Asked) {
+            var c = FrontLaws.Compile($"module Asked\nfn first(p: ptr) -> u64 {{ return load(u64, p) }}\nexport fn ask(p: ptr, q: ptr, n: u64) -> u64 {{\n  {body}\n}}\n");
+            Assert.True(c.Succeeded, $"{name}: {string.Join("\n", c.Diagnostics)}");
+            var pir = c.Modules["Asked"].Pir!;
+            foreach (var (module, how) in new[] { (pir, "as it is"), (Compiler.Inliner.Run(pir, ["ask"]), "inlined") }) {
+                using var native = Native.Load(module, ["ask"]);
+                fixed (ulong* q = spare) {
+                    native.Call("ask", page.At, (nint)q, 0);
+                    Assert.True(!page.IsReached, $"{name}, {how}: it reaches p where n is 0");
+                    native.Call("ask", page.At, (nint)q, 1);
+                    Assert.True(page.IsReached, $"{name}, {how}: it does not reach p where n is 1, so the law sees nothing");
+                }
+                page.Renew();
+            }
+        }
+    }
+
+    static readonly string[] Whole = ["u8", "i8", "u16", "i16", "u32", "i32", "u64", "i64"];
+
+    /// <summary>
+    /// A loop that is written out, taken two turns at once, counted by a value it carries or walked by an address gives what its turns give one by
+    /// one, where the value it carries comes to the end of its type, goes past it, or passes zero.
+    /// </summary>
+    [Law("x86/loops-at-the-types-ends", Slow = true, Most = 160)]
+    public static void LoopsAtEnds() {
+        var tried = 0;
+        foreach (var type in Whole) {
+            var t = Enum.Parse<IntType>(type, true);
+            var (least, most) = (Int.MinOf(t), Int.MaxOf(t));
+            var text = new StringBuilder("module ends\n");
+            var cases = new List<string>();
+            foreach (var bound in new[] { 1, 2, 3, 7, 8, 9, 16, 17, 32 }) {
+                foreach (var step in new[] { 1, 2, 3, -1, -5 }) {
+                    // What it begins with, so that its last next value is an end of the type, one turn's step past it, or around zero.
+                    var end = step > 0 ? most : least;
+                    (BigInteger From, string Mode)[] starts = [(end - (step * bound), "add"), (end - (step * bound) + step, "add.wrap"), (end - step, "add.wrap"), (Int.Signed(t) ? -(step * (bound / 2)) : 0, "add.wrap")];
+                    foreach (var (from, mode) in starts.Where(s => s.From >= least && s.From <= most).Distinct()) {
+                        foreach (var (index, leaves) in new[] { (false, false), (true, false), (false, true), (true, true) }) {
+                            if (step < 0 && !Int.Signed(t)) {
+                                continue;
+                            }
+                            var name = $"f{cases.Count}";
+                            cases.Add($"{type} from {from} by {step}, {mode}, bound {bound}{(index ? ", with an index" : "")}{(leaves ? ", leaving by a condition" : "")}");
+                            // The value is summed, and is the count of an address: from the middle of the memory, so that -32 to 31 of 8 bytes lie inside.
+                            text.Append($"fn @{name}(%self: ptr, %go: i64) -> (i64) effect sim {{\n %from = const {type} {from}\n %step = const {type} {step}\n %zero = const i64 0\n %k = const i64 31\n %mid = offset %self + 256\n"
+                                + $" %last, %sum = loop {(index ? "%i " : "")}bound {bound} carry(%x: {type} = %from, %s: i64 = %zero) -> ({type}, i64) {{\n"
+                                + $"  %w = {(type == "i64" ? "add.wrap %x, %zero" : type == "u64" ? "wrap i64, %x" : "convert i64, %x")}\n  %m = mul.wrap %s, %k\n  %t = add.wrap %m, %w\n"
+                                + (from + (step * (bound + 1)) is var far && from >= -32 && from <= 31 && far >= -32 && far <= 31 ? "  %at = index %mid, %x, 8\n  %old = load i64, %at + 0\n  %new = add.wrap %old, %t\n  store %new, %at + 0\n" : "")
+                                + (index ? "  %j = convert i64, %i\n  %u = xor %t, %j\n" : "  %u = add.wrap %t, %zero\n")
+                                + $"  %n = {mode} %x, %step\n"
+                                + (leaves ? "  %goes = lt %u, %go\n" : "") + $"  next %n, %u{(leaves ? " while %goes" : "")}\n }}\n"
+                                + $" %l = {(type == "i64" ? "add.wrap %last, %zero" : type == "u64" ? "wrap i64, %last" : "convert i64, %last")}\n %r = xor %sum, %l\n return %r\n}}\n");
+                        }
+                    }
+                }
+            }
+            var module = Read(text.ToString());
+            using var native = Native.Load(module, [.. Enumerable.Range(0, cases.Count).Select(i => $"f{i}")]);
+            var memory = new byte[512];
+            new Random(1).NextBytes(memory);
+            for (var i = 0; i < cases.Count; i++) {
+                foreach (var go in new[] { long.MaxValue, 0, 1000 }) {
+                    Alike(module, native, $"f{i}", memory, $"{cases[i]}, while below {go}", go);
+                    tried++;
+                }
+            }
+        }
+        Console.WriteLine($"x86/loops-at-the-types-ends: {tried} runs");
+    }
+
+    /// <summary>
+    /// The greatest bound a loop may have, and the one below, which is taken two turns at once: a count of 2^32 - 1 turns is not 2^32 - 1 of
+    /// something narrower, nor one more.
+    /// </summary>
+    [Law("x86/loops-of-the-greatest-bound", Slow = true)]
+    public static void GreatestBound() {
+        foreach (var bound in new[] { uint.MaxValue, uint.MaxValue - 1 }) {
+            var module = Read($"module most\nfn @index() -> (u64) effect sim {{\n %z = const u64 0\n %s = loop %i bound {bound} carry(%x: u64 = %z) -> (u64) {{\n  %w = convert u64, %i\n  %n = add.wrap %x, %w\n  next %n\n }}\n return %s\n}}\n"
+                + $"fn @turns() -> (u64) effect sim {{\n %z = const u64 0\n %three = const u64 3\n %s = loop bound {bound} carry(%x: u64 = %z) -> (u64) {{\n  %n = add.wrap %x, %three\n  next %n\n }}\n return %s\n}}\n");
+            using var native = Native.Load(module, ["index", "turns"]);
+            Assert.Equal((ulong)bound * (bound - 1UL) / 2, (ulong)native.Call("index"), $"the sum of the indexes of {bound} turns");
+            Assert.Equal(3UL * bound, (ulong)native.Call("turns"), $"3 for each of {bound} turns");
+        }
+    }
+
+    /// <summary>
+    /// Node code reaches memory in the order it is written, whatever is folded into what, since another thread may see it (spec/pir.md §3.4): random
+    /// straight code, whose reads and writes each have a place of their own, against the operations it becomes.
+    /// </summary>
+    [Law("x86/memory-in-order")]
+    public static void MemoryInOrder() {
+        var folded = 0;
+        for (var p = 0; p < 2000; p++) {
+            var rng = new Random(900_000 + p);
+            var (text, wanted, values) = (new StringBuilder("module order\nfn @main(%self: ptr, %v0: u64, %v1: u64) -> (u64) effect node {\n"), new List<(int Place, bool Writes)>(), new List<string> { "v0", "v1" });
+            string Some() => "%" + values[^(1 + rng.Next(Math.Min(4, values.Count)))];
+            var unread = new List<string>();
+            for (var n = 2; n < 22; n++) {
+                var place = 8 * n;
+                switch (rng.Next(6)) {
+                    case 0 or 1:
+                        text.Append($" %v{n} = load u64, %self + {place}\n");
+                        wanted.Add((place, false));
+                        break;
+                    case 2:
+                        text.Append($" store {Some()}, %self + {place}\n");
+                        wanted.Add((place, true));
+                        continue;
+                    case 3:
+                        // Read, changed and put back where it was: one instruction may do it.
+                        text.Append($" %o{n} = load u64, %self + {place}\n %c{n} = {(rng.Next(2) == 0 ? "add.wrap" : "xor")} %o{n}, {Some()}\n store %c{n}, %self + {place}\n");
+                        wanted.AddRange([(place, false), (place, true)]);
+                        continue;
+                    case 4 when rng.Next(2) == 0:
+                        text.Append($" %v{n} = atomic.add u64, %self + {place}, {Some()}\n");
+                        wanted.AddRange([(place, false), (place, true)]);
+                        break;
+                    default: {
+                        // Two reads side by side, or the last two values: the operation may take one from memory.
+                        text.Append($" %v{n} = {new[] { "add.wrap", "xor", "mul.wrap", "sub.wrap", "or" }[rng.Next(5)]} {Some()}, {Some()}\n");
+                        break;
+                    }
+                }
+                values.Add($"v{n}");
+                unread.Add($"v{n}");
+            }
+            // Every value is read in the end, so that no read is left out.
+            text.Append(" %s0 = const u64 0\n");
+            for (var k = 0; k < unread.Count; k++) {
+                text.Append($" %s{k + 1} = add.wrap %s{k}, %{unread[k]}\n");
+            }
+            var module = Read(text.Append($" return %s{unread.Count}\n}}\n").ToString());
+            var got = new List<(int, bool)>();
+            foreach (var o in Selector.Select(module, module.Functions[0], true, Native.Platform).Operations) {
+                foreach (var u in o.Uses.Where(u => u.IsMemory)) {
+                    if (o.Code != Code.Store) {
+                        got.Add((u.Past, false));
+                    }
+                    if (o.Code is Code.Store or Code.Update or Code.Atomic) {
+                        got.Add((u.Past, true));
+                    }
+                    folded += o.Code is Code.Load or Code.Store or Code.Atomic ? 0 : 1;
+                }
+            }
+            Assert.Equal(string.Join(", ", wanted), string.Join(", ", got), $"program {p}: the places it reaches, and whether it writes there, as written and as code\n{text}");
+        }
+        Assert.True(folded > 2000, $"{folded} reads went into what takes them");
+    }
+}
