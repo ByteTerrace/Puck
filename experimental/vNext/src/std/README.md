@@ -12,7 +12,7 @@ The standard modules written in the language: no OS, no host, so a stub, a tool 
 | `Cpu` | `lacks` names the first missing ISA 1 feature, including OS support for AVX, or returns null. `missing` checks the CPUID words alone. `features` reports the optional SHA extensions via CPUID leaf 7, EBX bit 29 |
 | `Sha256` | SHA-256 (FIPS 180-4), streaming: `begin`, `update`, `finish`, `hash` |
 | `Sha384` | SHA-384 (FIPS 180-4 §6.5), the same shape |
-| `Xxh3` | XXH3's 128-bit form (xxHash v0.8.3's `doc/xxhash_spec.md`), seed 0, the same shape over a 408-byte context: a fingerprint for comparing what our own machines computed (`spec/layout.md` §9), never a name or a signature's digest |
+| `Xxh3` | XXH3's 128-bit form (xxHash v0.8.3's `doc/xxhash_spec.md`), seed 0, the same shape: a fingerprint for comparing what our own machines computed (`spec/layout.md` §9), never a name or a signature's digest |
 | `P384` | ECDSA P-384 with SHA-384 verification (FIPS 186-5 §6.4.2): `check_signature`, `check_point`, `on_curve`, `verify` |
 
 `P384` handles public data only (keys, signatures, signed texts), so none of it runs in constant time. Numbers are six

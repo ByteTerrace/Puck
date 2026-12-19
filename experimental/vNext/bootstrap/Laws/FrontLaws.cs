@@ -257,6 +257,12 @@ public static partial class FrontLaws {
             var (after, last, rounds) = Fixed(text);
             Assert.True(last.All.Count == 0, $"the fixes lead to a program that checks after {rounds} rounds:\n{string.Join('\n', last.All)}\n{after}");
         }
+        // A call that a u64x4 would be taken apart for goes in, through as many as there are, or is refused by name.
+        const string Through = "module Four\nfn mixed(v: u64x4) -> u64x4 { WORK return v ^ (v >> 7) }\nfn twice(v: u64x4) -> u64x4 { return mixed(v = mixed(v = v)) }\nexport fn f(p: [u8; 32]) -> u64 { return twice(v = load(u64x4, p)).x }\n";
+        foreach (var (work, says) in new[] { ("", null), ("let room = stack(16) store(u64, room, v.x)", "'f' calls 'mixed', which takes or gives a u64x4 and so has its body put there; it has a stack"), (string.Concat(Enumerable.Range(0, 1200).Select(i => $"store(u64, address(far), {i}) ")), "that would pass 2048 operations") }) {
+            var late = new Session().Compile([new Source("four.puck", Through.Replace("WORK", work) + "cell far\n")], true).Diagnostics.ToList();
+            Assert.True(says is null ? late.Count == 0 : late is [{ Code: "R013" } only] && only.Problem.Contains(says), $"{work.Length} characters more in mixed: {string.Join('\n', late)}");
+        }
         Console.WriteLine($"front/refused: {Cases.Length} programs");
     }
 }

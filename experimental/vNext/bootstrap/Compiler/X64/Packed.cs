@@ -120,11 +120,12 @@ public sealed partial class Selector {
     bool SelectPacked(Instr instr) {
         void Give(Value v, Operand packed) => values[v.Name] = [packed];
         // The way of what has no packed form: a scalar operation for each lane, then all four together.
-        void ByLane(Value v, Func<int, Operation> one) => Give(v, Pack(v.Type.Kind, PackedOp.Build, 0, [.. Enumerable.Range(0, 4).Select(k => {
+        Operand[] Each(Func<int, Operation> one) => [.. Enumerable.Range(0, 4).Select(k => {
             var o = one(k);
             Add(o);
             return Operand.Reg(o.Defines[0]);
-        })]));
+        })];
+        void ByLane(Value v, Func<int, Operation> one) => Give(v, Pack(v.Type.Kind, PackedOp.Build, 0, Each(one)));
         switch (instr) {
             case Binary b when unmade.Contains(b.Result.Name):
                 return true;
@@ -161,11 +162,8 @@ public sealed partial class Selector {
                 return true;
             case Clamp { Result.Type.Kind: Kind.U64 } c when Packed(c.Result.Type): {
                 var (x, lo, hi) = (Scalars(c.X), Scalars(c.Lo), Scalars(c.Hi));
-                var raised = Enumerable.Range(0, 4).Select(_ => made.New(Kind.U64)).ToArray();
-                for (var k = 0; k < 4; k++) {
-                    Add(new Operation(Code.Arith, [raised[k]], [x[k], Lane(lo, k)]) { Arith = Arith.Max, Kind = Kind.U64 });
-                }
-                ByLane(c.Result, k => new(Code.Arith, [made.New(Kind.U64)], [Operand.Reg(raised[k]), Lane(hi, k)]) { Arith = Arith.Min, Kind = Kind.U64 });
+                var raised = Each(k => new(Code.Arith, [made.New(Kind.U64)], [x[k], Lane(lo, k)]) { Arith = Arith.Max, Kind = Kind.U64 });
+                ByLane(c.Result, k => new(Code.Arith, [made.New(Kind.U64)], [raised[k], Lane(hi, k)]) { Arith = Arith.Min, Kind = Kind.U64 });
                 return true;
             }
             case Clamp c when Packed(c.Result.Type):

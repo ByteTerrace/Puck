@@ -42,6 +42,9 @@ const prime64_5: u64 = 0x27d4eb2f165667c5
 const prime_mx1: u64 = 0x165667919e3779f9
 const prime_mx2: u64 = 0x9fb21c651e98df25
 
+// Two of the secret's words, one over the other.
+fn key(words: [u8; 16]) -> u64 { return load(u64, words) ^ load(u64, words[8..]) }
+
 // A whole product's two halves, one over the other.
 fn fold(a: u64, b: u64) -> u64 {
   let product = mul_wide(a, b)
@@ -70,9 +73,8 @@ fn short(data: [u8], out: &[u8; 16]) {
     middle(data = data, out = out)
   } else if count > 8 {
     let last = load(u64, data[count - 8..count])
-    let keys = load(u64x4, secret[32..])
-    let one = keys.x ^ keys.y ^ load(u64, data) ^ last
-    let two = keys.z ^ keys.w ^ last
+    let one = key(words = secret[32..48]) ^ load(u64, data) ^ last
+    let two = key(words = secret[48..64]) ^ last
     let product = mul_wide(one, prime64_1)
     let high = wrap(u64(product >> 64) + (two & 0xffffffff00000000) + (two & 0xffffffff) * prime32_2)
     let low = wrap(u64(product) + ((count - 1) << 54)) ^ bswap(high)
@@ -83,8 +85,7 @@ fn short(data: [u8], out: &[u8; 16]) {
       high = avalanche(value = wrap(u64(again >> 64) + high * prime64_2)),
     )
   } else if count > 3 {
-    let keys = load(u64x2, secret[16..])
-    let value = keys.x ^ keys.y ^ (u64(load(u32, data)) | (u64(load(u32, data[count - 4..count])) << 32))
+    let value = key(words = secret[16..32]) ^ (u64(load(u32, data)) | (u64(load(u32, data[count - 4..count])) << 32))
     let product = mul_wide(value, wrap(prime64_1 + count * 4))
     let first = wrap(u64(product))
     let high = wrap(u64(product >> 64) + first * 2)
@@ -103,8 +104,11 @@ fn short(data: [u8], out: &[u8; 16]) {
       high = avalanche_64(value = u64(keys.z ^ keys.w ^ rotl(bswap(all), 13))),
     )
   } else {
-    let keys = load(u64x4, secret[64..])
-    put(out = out, low = avalanche_64(value = keys.x ^ keys.y), high = avalanche_64(value = keys.z ^ keys.w))
+    put(
+      out = out,
+      low = avalanche_64(value = key(words = secret[64..80])),
+      high = avalanche_64(value = key(words = secret[80..96])),
+    )
   }
 }
 
@@ -135,14 +139,17 @@ fn middle(data: [u8], out: &[u8; 16]) {
     }
     sums = mix(sums = sums, a = data[0..16], b = data[count - 16..count], under = secret[0..32])
   } else {
-    var rest = data
-    for i in 0..7 {
-      if i == 4 { sums = (avalanche(value = sums.x), avalanche(value = sums.y)) }
-      if length(rest) >= 32 {
-        let at = if i < 4 then u64(i) * 32 else u64(i) * 32 - 125
-        sums = mix(sums = sums, a = rest[0..16], b = rest[16..32], under = secret[at..at + 32])
-        rest = rest[32..]
-      }
+    for i in 0..4 {
+      let at = u64(i) * 32
+      sums = mix(sums = sums, a = data[at..at + 16], b = data[at + 16..at + 32], under = secret[at..at + 32])
+    }
+    sums = (avalanche(value = sums.x), avalanche(value = sums.y))
+    var rest = data[128..]
+    for i in 0..3 {
+      if length(rest) < 32 { break }
+      let at = u64(i) * 32 + 3
+      sums = mix(sums = sums, a = rest[0..16], b = rest[16..32], under = secret[at..at + 32])
+      rest = rest[32..]
     }
     sums = mix(sums = sums, a = data[count - 16..count], b = data[count - 32..count - 16], under = secret[103..135])
   }
@@ -219,11 +226,12 @@ fn clear(sums: &Sums) {
 
 /// Hashes `data` into `out`.
 export fn hash(data: [u8], out: &[u8; 16]) {
+  if length(data) <= 240 { short(data = data, out = out) } else { long(data = data, out = out) }
+}
+
+fn long(data: [u8], out: &[u8; 16]) {
   let count = length(data)
-  if count <= 240 {
-    short(data = data, out = out)
-    return
-  }
+  if count < 64 { return }
   let sums = stack(Sums)
   clear(sums = &sums)
   let over = consume(sums = &sums, data = data, least = 65)

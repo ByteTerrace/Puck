@@ -241,6 +241,10 @@ fn line(host: Host) { host.log(text = "ready", length = length("ready")) }
   `sha256_msg1(words =, next =)` and `sha256_msg2(words =, last =)` are the processor's SHA-256 steps (`pir.md` §3.6). Not every processor has them: ask
   `cpuid(leaf =, subleaf =)`, which gives `(eax, ebx, ecx, edx)`, or the host's `cpu()`, and keep a portable path beside them. A tick runs
   none of these, so its answer never rests on the processor.
+- **Four `u64` at once:** a `u64x4` in processor code is one register, and has what one or two instructions do to it: `load` and `store`,
+  `+` (in `wrap` where it may pass), `^`, `&`, `<<` and `>>` by one constant, `*` where both sides are proved below 2^32 in every lane, its own lanes
+  in another order, and a number beside it in every lane. Anything else is refused, and the fix writes the lanes (`T034`). A function that takes or
+  gives one has its body put where it is called; a call where that cannot be is refused by name (`R013`).
 - In node code, `xcr0()` returns the OS-enabled processor state mask as a `u64`. Call it only after checking OSXSAVE
   (bit 27 of `cpuid(leaf = 1, subleaf = 0).z`). See `abi.md` §1 for the AVX test.
 - `export fn` is what another module's `import` calls as `Words.output()`. An exported function passes numbers, bools, addresses, enums
@@ -591,13 +595,14 @@ For example, `sat(round(old.pos))` rounds a fixed vector to whole numbers and sa
 | `D001` `D002` `D003` | a `///` on what no other module sees; a name in backticks that is not there; a name without them |
 | `X001` `X002` | an example that stands after no function, or a line of one that is none of the three; what an example cannot reach |
 | `T033` | an argument without its name, with another's or out of its order; a name where arguments go by place |
+| `T034` | an operation on a `u64x4` that no instruction does to all four |
 | `E001` `E002` `E003` `E004` | a float in simulation; node code in simulation; a type or call no shader has; recursion |
 | `E005` `E006` `E007` `E008` | live state in a pass; `corner` outside a vertex; a push member that is computed; a `c` function entered by foreign code |
 | `E009` `E010` | a fixed convention or `host.sym` outside a program or os module; an effect wider than the interface allows |
 | `E011` | a view of a buffer that outlives its function |
 | `R001` `R002` `R003` `R004` | a result that may not fit; a divisor that may be zero; the least value over -1; a shift past the width |
 | `R005` `R006` `R007` `R008` `R009` `R010` | an index past the table; `clamp`'s bounds crossed; a rounding that may not fit; a count that is no whole constant; a loop without a small bound; a cost over its interface's bound |
-| `R011` `R012` | an access not proved to lie in a view; a part that may end before it begins |
+| `R011` `R012` `R013` | an access not proved to lie in a view; a part that may end before it begins; a call that would take a `u64x4` apart |
 | `A001` `A002` `A003` `A004` | a value read before it has one; a migrate that misses or repeats a field; a field without a default, or a name of an enum without its number; a constant that is not one |
 | `A005` `A006` `A007` `A008` `A009` | `break` outside a loop; code never reached; a path that gives no result; a value without type or start; an interface without its cost bounds |
 | `A010` `A011` | a `match` that says nothing for a name of its enum; an `else` after a value that goes on |

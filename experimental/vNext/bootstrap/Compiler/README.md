@@ -66,6 +66,12 @@ So does `crc32`, one instruction whose word may lie in memory.
 division, goes lane by lane. Four lanes just read from one or two vectors are one `pshufd`, `shufps` or `palignr`. A call passes the lanes
 as four integers. The SHA extensions' steps read `xmm0`, so a function that packs keeps no value there.
 
+A CPU `u64x4` is one `ymm` register (AVX2) and four slots. Four lanes of one are `vpshufd` or `vpermq`, and a product is `vpmuludq` where a mask,
+a shift or a constant says that both sides are below 2^32; the checker proves that, and `Lower` writes the mask for it, which is then not made. The
+language asks for nothing that has no instruction (`T034`); PIR may, and it goes lane by lane. A function that holds one writes every SSE
+instruction in its VEX form, for the old form keeps what the upper half holds, at 80 ns for each on the Deck (Zen 2), and has `vzeroupper` before
+each call and at its end. A call with one among its operands or results goes in whatever its size, up to the 2,048 operations below.
+
 **Inlining.** A call is replaced by its callee's body in the CPU code of an image or a program, after checking, so every range
 the checker proved stands. Sizes are in operations as the budget counts them (`spec/budget.md` §2), each once, however often it runs:
 
