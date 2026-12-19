@@ -79,3 +79,25 @@ example {
   dot3(a = (1, 2, 3), b = (4, 5, 6)) == 32
   dot3(a = (1, 0, 0), b = (0, 1, 0)) == 0
 }
+
+/// The signed area of the parallelogram spanned by two planar vectors.
+export fn cross2(a: fixed64x2, b: fixed64x2) -> fixed64 { return dot(a = a, b = (b.y, -b.x)) }
+
+example {
+  cross2(a = (1, 0), b = (0, 1)) == 1
+  cross2(a = (1, 1), b = (2, 2)) == 0
+}
+
+/// The right-handed cross product of two spatial vectors.
+export fn cross(a: fixed64x3, b: fixed64x3) -> fixed64x3 {
+  return (
+    cross2(a = (a.y, a.z), b = (b.y, b.z)),
+    cross2(a = (a.z, a.x), b = (b.z, b.x)),
+    cross2(a = (a.x, a.y), b = (b.x, b.y))
+  )
+}
+
+example {
+  let normal = cross(a = (1, 0, 0), b = (0, 1, 0))
+  normal.z == 1
+}
