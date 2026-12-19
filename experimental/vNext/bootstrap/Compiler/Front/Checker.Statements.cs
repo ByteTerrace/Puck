@@ -129,10 +129,10 @@ public sealed partial class Checker {
         said.Clear();
         if (!flow.Dead && f.Result != Ty.None) {
             // A last call that gives what the function does is most plainly its result.
-            var fix = f.Body.Count == block.Nodes.Count && f.Body.LastOrDefault() is Do { Call.Type: var given } && given == f.Result
+            var fix = block.Nodes.LastOrDefault().Kind is SyntaxKind.Call or SyntaxKind.Value && f.Body.LastOrDefault() is Do { Call.Type: var given } && given == f.Result
                 ? Insert(block.Nodes[^1].Span.Start, "return ")
-                : Insert(block.Span.End - (block.Text.EndsWith('}') ? 1 : 0), $" return {Zero(f.Result)} ");
-            Error("A007", Span.At(Math.Max(block.Span.Start, block.Span.End - 1)), $"'{f.Name}' gives {f.Result}, and this end of it gives nothing", fix);
+                : Stand(Span.At(block.Span.End - 1), $" return {Zero(f.Result)} ");
+            Error("A007", Span.At(Math.Max(block.Span.Start, block.Span.End - 1)), $"'{f.Name}' must return {f.Result} on every path", fix);
         }
         foreach (var p in f.Parameters) {
             Retire(p);
