@@ -2,31 +2,21 @@ using System.Buffers.Binary;
 
 namespace Puck.Formats;
 
-/// <summary>The state hash over 4 KiB blocks (spec/layout.md §9).</summary>
+/// <summary>The state hash over 4 KiB blocks (spec/layout.md §9): a fingerprint of what a world computed, never a name for it.</summary>
 public static class StateHash {
     public const int BlockSize = 4096;
 
-    public static Digest BlockHash(ReadOnlySpan<byte> block) => Digest.Of(block);
-
     /// <summary>state_t over the whole arena; its size must be a multiple of 4096.</summary>
-    public static Digest Compute(Digest world, ulong tick, Digest simPlan, ReadOnlySpan<byte> arena) {
+    public static Fingerprint Compute(Digest world, ulong tick, Digest simPlan, ReadOnlySpan<byte> arena) {
         if (arena.Length % BlockSize != 0 || arena.Length == 0) {
             throw new ArgumentException($"an arena of {arena.Length} bytes is not a positive multiple of {BlockSize}");
         }
         var n = arena.Length / BlockSize;
-        var blocks = new Digest[n];
+        var w = new ByteWriter().Bytes(Hash.Tag("puck.state.v2")).D(world).U64(tick).D(simPlan).U32(n);
         for (var i = 0; i < n; i++) {
-            blocks[i] = BlockHash(arena.Slice(i * BlockSize, BlockSize));
+            w.F(Xxh3.Of(arena.Slice(i * BlockSize, BlockSize)));
         }
-        return FromBlocks(world, tick, simPlan, blocks);
-    }
-
-    public static Digest FromBlocks(Digest world, ulong tick, Digest simPlan, IReadOnlyList<Digest> blocks) {
-        var w = new ByteWriter().D(world).U64(tick).D(simPlan).U32(blocks.Count);
-        foreach (var b in blocks) {
-            w.D(b);
-        }
-        return Hash.Tagged("puck.state.v1", w.ToArray());
+        return Xxh3.Of(w.ToArray());
     }
 }
 

@@ -42,7 +42,7 @@ public static class Releases {
     }
 
     public static BuildAssociation Build { get; } = Signed("build", new BuildAssociation("test",
-        BuildKey.Of(BuildKey.Source([("shape.pk", Encoding.ASCII.GetBytes("module shape\n"))]), Digest.Of(Encoding.ASCII.GetBytes("a compiler")), BuildKey.Target, "", []),
+        BuildKey.Of(BuildKey.Source("shape", "module shape\n"u8), Digest.Of(Encoding.ASCII.GetBytes("a compiler")), BuildKey.Target, "", []),
         new Product(Digest.Of(Images.Hello.Encode()), (ulong)Images.Hello.Encode().Length), new Product(Images.Interface("hello"), 0),
         Seq<Product>.Empty, Cert.Name, P384Signature.PlaceholderHex),
         b => b.SigningInput, BuildAssociation.Parse, b => Signatures.Verify(b, Cert, Root, 1_800_000_000), b => Signatures.Sign(b, Cert, SignerSecret).Text);

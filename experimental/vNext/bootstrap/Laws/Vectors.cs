@@ -89,8 +89,10 @@ public static partial class VectorFiles {
         }
         Directory.CreateDirectory(Path.GetDirectoryName(Trace.Path)!);
         File.WriteAllText(Trace.Path, Trace.Text(), new UTF8Encoding(false));
+        Directory.CreateDirectory(Path.GetDirectoryName(ProductLaws.NamesPath)!);
+        File.WriteAllText(ProductLaws.NamesPath, ProductLaws.NamesText(), new UTF8Encoding(false));
         VectorIndex.Write();
-        return n + 2;
+        return n + 3;
     }
 
     static string HexText(Vector v) {

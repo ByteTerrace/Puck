@@ -7,7 +7,7 @@ namespace Puck.Laws;
 
 /// <summary>The node's own libraries (src/node), compiled, mapped by the stub and called, against the C# formats that define the spec's bytes.</summary>
 public static unsafe class NodeLibraryLaws {
-    static readonly Shared<MappedModules> Code = new("the node's libraries, mapped", () => new MappedModules(MappedModules.Node.Value, "Migrations", "Devices", "Presents", "Inputs"));
+    static readonly Shared<MappedModules> Code = new("the node's libraries, mapped", () => new MappedModules(MappedModules.Node.Value, "Migrations", "Devices", "Presents", "Inputs", "States"));
 
     static ulong Call(string module, string export, params long[] args) => Code.Value.Call(module, export, args);
 
@@ -24,6 +24,34 @@ public static unsafe class NodeLibraryLaws {
     }
 
     static string Expected(Vector v) => v.Expect == "accept" ? "accept" : v.Expect["refuse ".Length..];
+
+    /// <summary>The node's state hash is the reference's over arenas of one block to seventy, and each of its parts moves it (spec/layout.md §9).</summary>
+    [Law("node/state-hash")]
+    public static void States() {
+        var rng = new Random(9);
+        using var names = new Room(64);
+        using var at = new Room(Fingerprint.Size);
+        rng.NextBytes(names.Span);
+        for (var blocks = 1; blocks <= 70; blocks++) {
+            using var arena = new Room(blocks * StateHash.BlockSize);
+            rng.NextBytes(arena.Span);
+            var tick = (ulong)rng.NextInt64();
+            Fingerprint Both(string what) {
+                Call("States", "hash", names, (long)tick, names + 32, arena, blocks, at);
+                var got = Fingerprint.Read(at.Span);
+                Assert.Equal(StateHash.Compute(new Digest(names.Span[..32]), tick, new Digest(names.Span[32..]), arena.Span), got, $"{blocks} blocks, {what}");
+                return got;
+            }
+            var seen = new HashSet<Fingerprint> { Both("as they are") };
+            arena.Span[rng.Next(arena.Span.Length)] ^= 1;
+            seen.Add(Both("with a bit of the arena turned"));
+            names.Span[rng.Next(64)] ^= 1;
+            seen.Add(Both("with a bit of the world or the plan turned"));
+            tick++;
+            seen.Add(Both("at the next tick"));
+            Assert.Equal(4, seen.Count, $"{blocks} blocks: four states, four hashes");
+        }
+    }
 
     // ---- plans
 

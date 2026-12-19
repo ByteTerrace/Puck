@@ -23,8 +23,7 @@ internal static class Decode {
         static long Pages(long n) => (n + 4095) & ~4095L;
 
         Require(Take(8).SequenceEqual("PUCKPKM\u0001"u8), "PKM02");
-        Require(Word() == 128 && Word() == 0 && Word() == 1 && Word() == 4096, "PKM03");
-        yield return Hex(Take(32));
+        Require(Word() == 96 && Word() == 0 && Word() == 1 && Word() == 4096, "PKM03");
         yield return Hex(Take(32));
         var text = Word();
         var dataAt = Word();

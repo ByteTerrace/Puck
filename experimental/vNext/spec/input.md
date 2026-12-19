@@ -89,7 +89,7 @@ machine and a stream that crossed an authority transfer give the same state hash
 lease body  = tag("puck.lease.v1") ‖ world[32] ‖ u32 epoch ‖ holder[32] ‖ u64 from tick ‖ checkpoint[32] ‖ previous lease[32]
 lease       = lease body ‖ signer[32] ‖ signature
 signature   = str scheme ‖ u32 n ‖ n bytes        scheme = ecdsa-p384-sha384, n = 96
-checkpoint  = tag("puck.checkpoint.v1") ‖ world[32] ‖ u32 epoch ‖ u64 tick ‖ chain[32] ‖ plan[32] ‖ state[32] ‖ snapshot[32]
+checkpoint  = tag("puck.checkpoint.v2") ‖ world[32] ‖ u32 epoch ‖ u64 tick ‖ chain[32] ‖ plan[32] ‖ state[16] ‖ snapshot[32]
 ```
 
 Leases, prepares and reports use the [release signature rules](release.md). Require the exact 96-byte
@@ -100,9 +100,9 @@ Changing the encoding would change the previous lease's hash or a record's bytes
   `e + 1` is signed by the holder of epoch `e`. `signer` names the signing key as a NodeId does (the owner's: the
   SHA-256 of the root's public key, `spec/release.md` §2), and the signature covers the lease body's exact bytes. A lease's
   name is the SHA-256 of all its bytes, which the next lease's `previous lease` names.
-- A **checkpoint** is a product: the chain, plan and state hash after `tick`, and `snapshot`, the hash of the arena's raw
-  bytes (a product too). Pending events, acknowledgement floors and routes are in the arena, so the checkpoint carries
-  them.
+- A **checkpoint** is a product: the chain, plan and state hash (`spec/layout.md` §9) after `tick`, and `snapshot`, the SHA-256 of
+  the arena's raw bytes (a product too). Pending events, acknowledgement floors and routes are in the arena, so the
+  checkpoint carries them. Version 1 held a 32-byte state; its records are refused (`INP01`, `NOD16`) and none is converted.
 - **Authority transfer** (choice 3): the holder seals tick `t`, persists the checkpoint at `t` and its input log, then
   signs the lease for `epoch + 1`, `holder = B`, `from tick = t + 1`, naming the checkpoint. B checks the lease chain,
   then either finds its own `(chain_t, state_t)` equal to the checkpoint's or fetches the snapshot and the inputs since;

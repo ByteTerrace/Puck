@@ -17,12 +17,14 @@ public static partial class VectorIndex {
     static readonly Part[] Parts = [
         new("fixed", "arithmetic.md", "tables"), new("abi", "abi.md", "tables"), new("boot", "abi.md", "bytes"),
         new("layout", "layout.md", "bytes"), new("restore", "layout.md", "bytes"), new("present", "layout.md", "bytes"), new("state", "layout.md", "bytes"),
-        new("image", "image.md", "bytes"), new("plan", "plan.md", "bytes"), new("source", "plan.md", "a table"), new("frame", "frame.md", "bytes"),
+        new("image", "image.md", "bytes"), new("plan", "plan.md", "bytes"), new("source", "plan.md", "a table"), new("products", "plan.md", "a table, and the laws of what the compiler makes"),
+        new("frame", "frame.md", "bytes"),
         new("scanout", "frame.md", "a recorded table: one device's present timing reports, and the first each swapchain's check must refuse", "gpu/scanout"),
         new("budget", "budget.md", "laws alone: the budget section's bytes are in every plan vector"),
         new("input", "input.md", "bytes"), new("recording", "input.md", "bytes"), new("chain", "input.md", "bytes, and the golden trace"), new("lease", "input.md", "bytes"),
         new("checkpoint", "input.md", "bytes"), new("prepare", "input.md", "bytes"), new("report", "input.md", "text"),
         new("release", "release.md", "text"), new("ecdsa-p384-sha384", "release.md", "a table of changes to signed vectors, and outside references", "p384"),
+        new("xxh3-128", "layout.md", "outside references: the values xxHash publishes", "xxh3"),
         new("channel", "channel.md", "bytes, since HTTP's lines end in CRLF"), new("pir", "pir.md", "PIR text, in `bootstrap/Pir/fixtures`", null, Paths.PirFixtures),
         new("std", "release.md", "laws alone: std's hashes and signatures against .NET's and the outside references above"),
     ];

@@ -1,6 +1,6 @@
 meaning: answer with one data-cell import: slot 0 will hold a stub-owned 64-byte cell
 expect: accept
-sha256: b04f67599e4c9295c5e4a3a60409acb0576aa91eb59438e164615d40efe89592
+sha256: 544454db2ea09740efe2fa666f306933f31fe0cb479eab5bc74215730a4b65a9
 interface: 22b452baefab57bcc126c44cc062a10cc10728bdbaf0c47409ed73b07cb73d89
 text-size: 6
 const-rva: 4096

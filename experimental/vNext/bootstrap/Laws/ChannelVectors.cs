@@ -53,8 +53,8 @@ public static partial class VectorFiles {
         yield return Ok("head-put-201", HttpMessage.Response(201, "Created", [("ETag", etag1), ("Content-Length", "0")]), "the first release created the channel's head (RFC 9110 §9.3.4)");
         yield return Ok("object-get", HttpMessage.Request("GET", $"/o/{imageHash}", [("Host", Host)]), "fetching image/hello by its hash");
         yield return Ok("object-200", HttpMessage.Response(200, "OK", [octet, ("ETag", $"\"{imageHash}\""), ("Cache-Control", "public, max-age=31536000, immutable")], image), "the object's bytes, immutable (RFC 8246)");
-        yield return Ok("object-range", HttpMessage.Request("GET", $"/o/{imageHash}", [("Host", Host), ("Range", "bytes=0-127")]), "the first 128 bytes: the image's header");
-        yield return Ok("object-206", HttpMessage.Response(206, "Partial Content", [octet, ("Content-Range", $"bytes 0-127/{image.Length}")], image[..128]), "the range (RFC 9110 §14)");
+        yield return Ok("object-range", HttpMessage.Request("GET", $"/o/{imageHash}", [("Host", Host), ("Range", "bytes=0-95")]), "the first 96 bytes: the image's header");
+        yield return Ok("object-206", HttpMessage.Response(206, "Partial Content", [octet, ("Content-Range", $"bytes 0-95/{image.Length}")], image[..Pkm.HeaderSize]), "the range (RFC 9110 §14)");
         yield return Ok("object-head", HttpMessage.Request("HEAD", $"/o/{imageHash}", [("Host", Host)]), "is the object present, and how big");
         yield return Ok("object-head-200", HttpMessage.Response(200, "OK", [octet, ("Content-Length", image.Length.ToString())]), "present: the length, no body", headResponse: true);
         yield return Ok("object-put", HttpMessage.Request("PUT", $"/o/{imageHash}", [("Host", Host), octet], image), "pushing an object; the server re-hashes it");
