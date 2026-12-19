@@ -219,3 +219,76 @@ in: src/std/sha256.puck
 - let zeros = if used < 56 then 55 - used else 119 - used
 + let zeros = if used < 55 then 55 - used else 119 - used
 laws: std/
+
+bug: a snapshot goes before its checkpoint
+in: src/stub/host.puck
+- if not Cas.remove_object(store_root(), name) { continue }
+-       store(u32, record, 3)
+-     }
+-     if load(u8, record + 5) == 0 or Cas.remove_object(store_root(), record + 72) { store(u32, record, 0) }
++ if load(u8, record + 5) != 0 and not Cas.remove_object(store_root(), record + 72) { continue }
++       store(u32, record, 3)
++     }
++     if Cas.remove_object(store_root(), name) { store(u32, record, 0) }
+laws: node/save-life
+
+bug: a save removes what the record still names
+in: src/stub/host.puck
+- if stage == 1 and not Bytes.equal(name, older, 32) { continue }
+-     if Bytes.equal(name, names, 32) or Bytes.equal(name, names + 32, 32) or Bytes.equal(name, names + 64, 32) { continue }
++ if stage == 0 { continue }
+laws: node/save
+
+bug: a save removes an object it found in the store
+in: src/stub/host.puck
+- note_save(world, name, load(u32, made) != 0, body + 143, load(u32, made + 4) != 0)
++ note_save(world, name, true, body + 143, true)
+laws: node/save
+
+bug: a save removes what a power cut may bring back
+in: src/stub/host.puck
+- if load(ptr, address(saves)) == null or Cas.may_come_back() { return }
++ if load(ptr, address(saves)) == null { return }
+laws: node/save
+
+bug: saves that the record left stay for ever
+in: src/stub/host.puck
+- if replaced == 0 { forget(world, had + 32, names) }
++ if replaced == 4 { forget(world, had + 32, names) }
+laws: node/save
+
+bug: a save nobody wants any more is kept
+in: src/stub/host.puck
+- if swap_if(u32, wanted, 1, 2) != 1 {
++ if swap_if(u32, wanted, 1, 2) == 7 {
+laws: node/save
+
+bug: the one set aside leaves the line with the next save
+in: src/stub/host.puck
+- Bytes.copy(names + 64, had + 64, 32)
++ Bytes.copy(names + 64, had + 64, 0)
+laws: node/save stub/world-hundred
+
+bug: a run takes the line of a world it did not go on from
+in: src/stub/host.puck
+- continues = Bytes.equal(had + 32, from, 32) and (how == Keeping.asked or boot_head(world, had))
++ continues = true
+laws: node/save stub/checkpoint
+
+bug: an object counts as kept before its name is on the disk
+in: src/stub/cas.puck
+- return if sync_move(root, path) then 0 else 3
++ return 0
+laws: node/save stub/directory-sync
+
+bug: bytes are renamed into place before they are on the disk
+in: src/stub/cas.puck
+- let durable = Os.sync(file)
++ let durable = true
+laws: node/save
+
+bug: a save refused by the disk is said each minute
+in: src/stub/host.puck
+- store(u32, address(saves) + 8, 1)
++ store(u32, address(saves) + 8, 0)
+laws: node/save

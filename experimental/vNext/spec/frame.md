@@ -182,6 +182,7 @@ keeps. `gpu-linux/present` counts them by the kernel's own number and `gpu-win/p
 | `FRM03` | `push block of {size} bytes is over 128; move data to a uniform or storage buffer` |
 | `FRM05` | `magic is not PUCKFRM version 1; this is not a frame program, or it is from a newer composer` |
 | `FRM07` | `pass {i}'s push source {k} reads {from}..{end} of a {size}-byte {place} or writes past the push block; recompose the plan` |
+| `FRM10` | `this frame program is not drawn: {why}; the one before it is drawn on`, in the log |
 
 ## Vectors
 

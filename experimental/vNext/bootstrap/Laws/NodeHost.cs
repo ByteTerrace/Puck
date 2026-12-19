@@ -68,22 +68,32 @@ public static unsafe class DeviceRing {
 /// HostTable, which the laws run the node through.
 /// </summary>
 public sealed unsafe class StubCode : IDisposable {
-    static readonly Lazy<IReadOnlyList<Pir.Module>> Modules = new(() => {
-        var c = new Session().Compile([.. StubLaws.Sources.Select(f => Files.Read(Path.Combine(Paths.Root, "src"), f))], false);
+    static readonly Lazy<IReadOnlyList<Pir.Module>> Modules = new(() => Compiled(f => Files.Read(Path.Combine(Paths.Root, "src"), f)));
+    static readonly Lazy<Func<Native>> Plain = new(() => Linked(Modules.Value));
+    /// <summary>The same with each step that changes the disk given to a law first (<see cref="StubLaws.WatchedOs"/>).</summary>
+    static readonly Lazy<Func<Native>> Watched = new(() => Linked(Compiled(f => Path.GetFileName(f) == "os.puck" ? new Source("stub/os.puck", StubLaws.WatchedOs()) : Files.Read(Path.Combine(Paths.Root, "src"), f))));
+
+    static IReadOnlyList<Pir.Module> Compiled(Func<string, Source> read) {
+        var c = new Session().Compile([.. StubLaws.Sources.Select(read)], false);
         Assert.True(c.Succeeded, $"the stub compiles:\n{string.Join("\n", c.Diagnostics)}");
         return [c.Modules["Host"].Pir!, .. c.Modules.Values.Where(m => m.Name != "Host" && m.Name != "Stub" && m.Pir is not null).Select(m => m.Pir!)];
-    });
+    }
 
     /// <summary>The stub's modules but its entry, for a law that enters one of them alone.</summary>
     internal static IReadOnlyList<Pir.Module> AllModules => Modules.Value;
 
-    readonly Native code = Native.Link(Modules.Value, ["table", "begin", "Cas.open_object", "Cas.drop", "Cas.keep", "Cas.put", "Cas.failure", "Pool.init", "Map.map", "Map.unmap", "Map.export_address", "Os.release"]);
+    static Func<Native> Linked(IReadOnlyList<Pir.Module> modules) => Native.Linked(modules, ["table", "begin", "set_boot", "Cas.open_object", "Cas.drop", "Cas.keep", "Cas.put", "Cas.failure", "Pool.init", "Map.map", "Map.unmap", "Map.export_address", "Os.release"]);
+    readonly Native code;
     readonly nint directory;
 
     /// <summary>The HostTable as the stub makes it, read-only, over a store directory.</summary>
     public nint Table { get; }
 
-    public StubCode(string store, ulong codePool) {
+    public StubCode(string store, ulong codePool, nint watcher = 0) {
+        code = (watcher == 0 ? Plain : Watched).Value();
+        if (watcher != 0) {
+            *(nint*)code.Cell("Os.watcher") = watcher;
+        }
         directory = Marshal.StringToHGlobalAnsi(store.Replace('\\', '/'));
         Table = (nint)Call("table", directory);
         Assert.True(Table != 0, "the stub makes its HostTable");
@@ -229,7 +239,9 @@ public sealed unsafe class NodeHost : IDisposable {
     [ThreadStatic] static NodeHost? current;
     static readonly Lazy<Native> Doors = new(MakeDoors);
 
-    public StoreDirectory Store { get; } = new();
+    public StoreDirectory Store { get; }
+    readonly bool lent;
+    readonly Func<string, string, string, uint>? disk;
     readonly StubCode stub;
     readonly Dictionary<Digest, byte[]> aliases = [];
     readonly Dictionary<nint, int> views = [];
@@ -262,11 +274,22 @@ public sealed unsafe class NodeHost : IDisposable {
         clock += nanoseconds;
     }
 
-    public NodeHost(WorldProduct product, IEnumerable<KeyValuePair<Digest, byte[]>> products, bool realTime = false) {
+    /// <summary>What the thread that calls it does takes this long in virtual time: for <see cref="Logged"/>, which runs on the node's threads.</summary>
+    public void Work(ulong nanoseconds) {
+        lock (gate) {
+            Assert.True(!real, "real work takes its own time");
+            clock += nanoseconds;
+        }
+    }
+
+    /// <param name="store">The store another node had, which stays when this one ends; a new one unless given.</param>
+    /// <param name="disk">Asked before each step of the stub's that changes the disk (<see cref="StubLaws.WatchedOs"/>): what it is, and its paths.</param>
+    public NodeHost(WorldProduct product, IEnumerable<KeyValuePair<Digest, byte[]>> products, bool realTime = false, StoreDirectory? store = null, Func<string, string, string, uint>? disk = null) {
         real = realTime;
+        (Store, lent, this.disk) = (store ?? new(), store is not null, disk);
         plan = product.Plan;
         Store.Put(products);
-        stub = new StubCode(Store.Path, plan.Budget.Pools.Single(p => p.Name == "code").Bytes);
+        stub = new StubCode(Store.Path, plan.Budget.Pools.Single(p => p.Name == "code").Bytes, disk is null ? 0 : Doors.Value.Body("step"));
         var name = Store.Put(plan.Encode()).Bytes.ToArray();
         fixed (byte* n = name) {
             ulong handle = 0, length = 0;
@@ -401,6 +424,7 @@ public sealed unsafe class NodeHost : IDisposable {
         var record = boot.Encode();
         var at = Marshal.AllocHGlobal(record.Length + 8);
         Marshal.Copy(record, 0, at, record.Length);
+        stub.Call("set_boot", at);
         live = 1;
         main = new Thread(() => {
             Guard(() => result = (uint)Enter.Puck(Export(plan.RunOrdinal), table, Block, at));
@@ -421,6 +445,15 @@ public sealed unsafe class NodeHost : IDisposable {
             Assert.True(t.Join(TimeSpan.FromSeconds(seconds)), $"the node ends within {seconds} s; its log:\n{string.Join('\n', Log)}");
         }
         Check();
+        // Map.seal reserves a page-rounded 64 bytes per import. Only data imports have writable cells (abi §7).
+        int entry = (int)plan.Blocks[(int)plan.EntryBlock].Code;
+        var slots = plan.Code[entry].Slots;
+        var cells = *(byte**)(mapping + 64UL * (ulong)(1 + entry) + 40);
+        for (var i = 0; i < Measure.Round(slots.Count, 64); i++) {
+            if (i >= slots.Count || slots[i] != CodeSlot.DataCell) {
+                Assert.True(!new ReadOnlySpan<byte>(cells + 64 * i, 64).ContainsAnyExcept((byte)0), $"the node wrote outside its data cells at slot {i} of {slots.Count}");
+            }
+        }
         return result;
     }
 
@@ -461,6 +494,13 @@ public sealed unsafe class NodeHost : IDisposable {
     }
 
     public ulong Now => real ? 1_000_000_000 + (ulong)watch.Elapsed.TotalNanoseconds : clock;
+
+    internal bool OnTickThread => Thread.CurrentThread == main;
+
+    internal void Sleep(ulong duration) {
+        uint word = 0;
+        Wait((nint)(&word), 0, duration);
+    }
 
     uint Wait(nint address, uint expected, ulong timeout) {
         lock (gate) {
@@ -544,13 +584,21 @@ public sealed unsafe class NodeHost : IDisposable {
         ["thread"] = (nint)(delegate* unmanaged<uint, ulong, ulong, uint>)&OnThread, ["wait"] = (nint)(delegate* unmanaged<nint, uint, ulong, uint>)&OnWait,
         ["wake"] = (nint)(delegate* unmanaged<nint, uint, void>)&OnWake,
         ["sym"] = (nint)(delegate* unmanaged<nint, nint, nint>)&OnSym,
+        ["step"] = (nint)(delegate* unmanaged<nint, nint, nint, ulong, uint>)&OnStep,
     });
 
-    /// <summary>For each given entry, a Puck function of its signature that calls C# through the platform's convention.</summary>
+    /// <summary>A step of the stub's watched os module.</summary>
+    [UnmanagedCallersOnly]
+    static uint OnStep(nint what, nint path, nint to, ulong count) => current is null ? 0 : Try(h => {
+        static string Text(nint p) => p == 0 ? "" : Marshal.PtrToStringUTF8(p)!;
+        return h.disk!(Text(what), count == 0 ? Text(path) : Encoding.UTF8.GetString((byte*)path, (int)count), Text(to));
+    }, 1u);
+
+    /// <summary>For each given entry, a Puck function of its signature that calls C# through the platform's convention; and for the watcher's step.</summary>
     static Native MakeDoors() {
         var conv = Native.Platform == Convention.Win64 ? "win64" : "sysv";
         var (externs, functions) = (new StringBuilder(), new StringBuilder());
-        foreach (var (name, text) in HostTable.Entries.Where(e => Given.Value.ContainsKey(e.Name))) {
+        foreach (var (name, text) in HostTable.Entries.Where(e => Given.Value.ContainsKey(e.Name)).Append(("step", "fn(ptr,ptr,ptr,u64)->u32"))) {
             var s = Signature.Parse(text);
             var types = s.Args.Select(a => a.ToString().ToLowerInvariant()).ToList();
             var result = s.Result is { } r ? r.ToString().ToLowerInvariant() : "";
@@ -725,6 +773,8 @@ public sealed unsafe class NodeHost : IDisposable {
         stub.Dispose();
         Native.Memory.Free(arena, plan.ArenaSize);
         Native.Memory.Free(table, 4096);
-        Store.Dispose();
+        if (!lent) {
+            Store.Dispose();
+        }
     }
 }
