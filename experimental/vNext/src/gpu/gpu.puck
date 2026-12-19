@@ -70,6 +70,7 @@ foreign c {
   fn time_domains(device: ptr, swapchain: u64, props: ptr, counter: ptr) -> i32
   fn past_timing(device: ptr, info: ptr, props: ptr) -> i32
   fn timing_properties(device: ptr, swapchain: u64, props: ptr, counter: ptr) -> i32
+  fn calibrated_timestamps(device: ptr, count: u32, infos: ptr, out: ptr, deviation: ptr) -> i32
 }
 
 // ---- the gpu block
@@ -142,10 +143,56 @@ const observations: u64 = 216  // count of present observations
 const suboptimal: u64 = 220    // SUBOPTIMAL from acquire, then from present, then OUT_OF_DATE from present: 3 counts
 const scanouts: u64 = 232      // count of scan-out timestamps
 const gate: u64 = 236          // 0 free, 1 the frame thread is in a frame (begin_frame to the end of present), 2 the worker is destroying retired swapchains (atomic)
-const scanned: u64 = 15360     // 64 scan-out timestamps, 16 each: present id, IMAGE_FIRST_PIXEL_OUT in domain ns
-const scan_domains: u64 = 21504 // after the program slots: each one's clock and swapchain serial, u32 each
-const refresh_duration: u64 = 240  // u64: the swapchain's refreshDuration, ns (VK_EXT_present_timing), 0 unknown
-const refresh_interval: u64 = 248  // u64: its refreshInterval, ns (VK_EXT_present_timing)
+const scanned: u64 = 15360     // 64 scan-out timestamps, 16 each: present id, IMAGE_FIRST_PIXEL_OUT in ns of the clock below
+const scan_domains: u64 = 21504 // after the program slots: each one's clock, 0 for now_ns's or else VkTimeDomainKHR, and swapchain serial, u32 each
+
+// What each of the last 64 presented frames cost the frame thread (spec/frame.md §5) and when it was seen, 128 bytes each,
+// present n at n mod 64.
+const costs: u64 = 22016
+const k_id: u64 = 0            // u64: its present id
+const k_began: u64 = 8         // u64: now_ns when begin_frame was called
+const k_slot: u64 = 16         // u32 each, ns: waiting for the frame slot's fence,
+const k_acquire: u64 = 20      // in acquire,
+const k_record: u64 = 24       // from there to present (execute and the caller's),
+const k_submit: u64 = 28       // ending the commands and submitting,
+const k_present: u64 = 32      // in vkQueuePresentKHR,
+const k_wait: u64 = 36         // in the wait for present n - 2,
+const k_handover: u64 = 40     // and in the handover.
+const k_waited: u64 = 44       // i32: that wait's VkResult
+const k_done: u64 = 48         // u64: now_ns when the GPU had drawn it (QUEUE_OPERATIONS_END), 0 until it is reported
+const k_seen: u64 = 56         // u64: now_ns of its first pixel (IMAGE_FIRST_PIXEL_OUT), 0 until it is reported
+const k_start: u64 = 64        // u64: when it was to start, the moment it was drawn for (pace)
+const k_skipped: u64 = 72      // u32: starts the pacer skipped before it, to empty the queue
+const k_lead: u64 = 76         // u32: how long before its refresh it was to start, ns
+const k_world: u64 = 88        // u64: the world's time it showed, in ticks, 1/65536ths, 0 with no slot
+const now_at: u64 = 248        // u64: scratch, when the part being timed began
+
+// What each chain's surface says of its display, and where its clocks stand against now_ns, 64 bytes each.
+const displays: u64 = 30208
+const d_cycle: u64 = 0         // u64: refreshDuration, ns (variable refresh: the shortest), 0 not known
+const d_interval: u64 = 8      // u64: refreshInterval: refreshDuration on a fixed display, 2^64 - 1 on a variable one, 0 not known
+const d_counter: u64 = 16      // u64: the timing properties' counter when they were read, plus 1
+const d_known: u64 = 24        // u32: 1 when the offsets are measured (or the clock is now_ns's own)
+const d_drawn: u64 = 32        // u64: now_ns less the clock of QUEUE_OPERATIONS_END
+const d_shown: u64 = 40        // u64: now_ns less the clock of IMAGE_FIRST_PIXEL_OUT
+
+// The pacer (spec/frame.md §6).
+const pacer: u64 = 30464
+const p_start: u64 = 0         // u64: when the last frame was to start, which is the moment it was drawn for
+const p_target: u64 = 8        // u64: the interval it keeps, ns; 0 when the display says nothing, and the wait for n - 2 paces
+const p_anchor: u64 = 16       // u64: the newest first pixel, which fixes where the refreshes fall
+const p_lead: u64 = 24         // u64: how long before a refresh a frame starts (fixed displays)
+const p_quiet: u64 = 32        // u32: always 0, what the pacer sleeps on
+const p_behind: u64 = 36       // u32: refreshes the newest judged frame waited behind others; the next starts are skipped for them
+const p_drained: u64 = 40      // u32: how many the last skip was for, until a frame after it is seen
+const p_failed: u64 = 44       // u32: skips that changed nothing, so the compositor holds frames that long itself
+const p_judge: u64 = 48        // u64: the first present whose wait is judged
+const p_extra: u64 = 56        // u64: ns added to the lead, for frames that came too late for their refresh
+const p_clear: u64 = 64        // u32: 1 once a frame of this swapchain waited behind none, so one that does came too late
+const p_late: u64 = 68         // u32: how many did
+const p_goal: u64 = 72         // u64: the lead the costs ask for, which p_lead moves to
+
+fn display_of(gpu: ptr, c: ptr) -> ptr { return gpu + displays + (wrap(u64(c) - u64(gpu) - chains) / 256 & 3) * 64 }
 
 // a chain
 const c_handle: u64 = 0
@@ -227,7 +274,8 @@ const e_timing_queue: u64 = 53
 const e_time_domains: u64 = 54
 const e_past_timing: u64 = 55
 const e_timing_properties: u64 = 56
-const e_count: u32 = 57
+const e_calibrated: u64 = 57
+const e_count: u32 = 58
 
 fn f(gpu: ptr, e: u64) -> ptr { return load(ptr, gpu + vk + (e & 63) * 8) }
 
@@ -353,6 +401,7 @@ export fn open(host: Host, gpu: ptr, os: ptr) -> u32 {
   let k = build(host, gpu, none, true)
   if k == none { return 6 }
   store(u32, gpu + current, k)
+  settle(gpu)
   return 0
 }
 
@@ -589,6 +638,7 @@ fn make_device(host: Host, gpu: ptr, inst: ptr, loader: ptr, s: u64, props: ptr)
     entry(gpu, gdpa_, d, e_time_domains, "vkGetSwapchainTimeDomainPropertiesEXT")
     entry(gpu, gdpa_, d, e_past_timing, "vkGetPastPresentationTimingEXT")
     entry(gpu, gdpa_, d, e_timing_properties, "vkGetSwapchainTimingPropertiesEXT")
+    entry(gpu, gdpa_, d, e_calibrated, "vkGetCalibratedTimestampsKHR")
   }
   get_queue(f(gpu, e_queue), d, load(u32, gpu + family), 0, out)
   store(ptr, gpu + queue, load(ptr, out))
@@ -747,7 +797,16 @@ fn build(host: Host, gpu: ptr, prior: u32, forced: bool) -> u32 {
   store(u32, c + c_serial, wrap(load(u32, gpu + builds) + 1))
   store(u32, c + c_queries, 0)
   store(u64, c + c_domain, 0)
+  // The same window is most likely on the same display: until this swapchain's surface says, it is what the last one's was.
+  let shows = display_of(gpu, c)
+  zero(shows, 64)
+  if prior != none {
+    let before = display_of(gpu, chain(gpu, prior))
+    store(u64, shows + d_cycle, load(u64, before + d_cycle))
+    store(u64, shows + d_interval, load(u64, before + d_interval))
+  }
   if (load(u32, gpu + features) & 16) != 0 { timing_domain(gpu, c) }
+  if (load(u32, gpu + features) & 16) != 0 { read_display(gpu, c, 0) }
   store(u32, c + c_state, 1)
   store(u32, gpu + builds, wrap(load(u32, gpu + builds) + 1))
   return k
@@ -779,21 +838,93 @@ fn timing_domain(gpu: ptr, c: ptr) {
   }
 }
 
-/// Polls (never waits for) the presents whose scan-out the surface has reported: each one's IMAGE_FIRST_PIXEL_OUT.
-fn poll_scanout(gpu: ptr, c: ptr) {
+/// Reads the display's timing (VkSwapchainTimingPropertiesEXT) when the surface says it changed. VK_NOT_READY, which it may
+/// answer before a first present, leaves what is there.
+fn read_display(gpu: ptr, c: ptr, counter: u64) {
+  let o = display_of(gpu, c)
+  if load(u64, o + d_counter) == wrap(counter + 1) { return }
+  let props = stack(32)
+  zero(props, 32)
+  store(u32, props, 1000208001)
+  let at = stack(8)
+  if timing_properties(f(gpu, e_timing_properties), dev(gpu), load(u64, c + c_handle), props, at) != 0 { return }
+  store(u64, o + d_cycle, load(u64, props + 16))
+  store(u64, o + d_interval, load(u64, props + 24))
+  store(u64, o + d_counter, wrap(load(u64, at) + 1))
+}
+
+/// Where a stage's clock stands against now_ns (VkSwapchainCalibratedTimestampInfoEXT), read between two now_ns. False when
+/// the driver does not say.
+fn calibrated(host: Host, gpu: ptr, c: ptr, stage: u32, out: ptr) -> bool {
+  if load(u32, c + c_clock) == 1 {                 // CLOCK_MONOTONIC is now_ns's own
+    store(u64, out, 0)
+    return true
+  }
+  if f(gpu, e_calibrated) == null { return false }
+  let which = stack(40)
+  zero(which, 40)
+  store(u32, which, 1000208009)
+  store(u64, which + 16, load(u64, c + c_handle))
+  store(u32, which + 24, stage)
+  store(u64, which + 32, load(u64, c + c_domain))
+  let info = stack(24)
+  zero(info, 24)
+  store(u32, info, 1000184000)
+  store(ptr, info + 8, which)
+  store(u32, info + 16, load(u32, c + c_clock))
+  let time = stack(8)
+  let deviation = stack(8)
+  let before = host.now_ns()
+  if calibrated_timestamps(f(gpu, e_calibrated), dev(gpu), 1, info, time, deviation) != 0 { return false }
+  store(u64, out, wrap(before + wrap(host.now_ns() - before) / 2 - load(u64, time)))
+  return true
+}
+
+/// A frame on a fixed display should be seen at the first refresh after its lead. One seen whole refreshes later waited behind
+/// others: presents that began a swapchain before it was paced, or one that missed its refresh. The queue does not empty by
+/// itself while a frame comes every refresh, so the pacer skips as many starts, once, and sees what that changed. Where it
+/// changed nothing twice the compositor holds frames that long itself, and the pacer asks again only after twice as many frames.
+/// Each late frame adds to the lead, which then sheds half of that in about 45 seconds at 60 Hz.
+fn judge(gpu: ptr, id: u64, latency: u64) {
+  let p = gpu + pacer
+  let cycle = display_cycle(gpu)
+  if display_mode(gpu) != 1 or cycle == 0 { return }
+  let behind = u32(min(sat(wrap(latency + cycle / 2) - load(u64, p + p_lead)) / max(cycle, 1), 8))
+  let drained = load(u32, p + p_drained)
+  store(u32, p + p_drained, 0)
+  if drained != 0 and behind >= drained {
+    let failed = min(wrap(load(u32, p + p_failed) + 1), 16)
+    store(u32, p + p_failed, failed)
+    if failed > 1 {
+      store(u64, p + p_judge, wrap(id + (u64(30) << u64(failed))))
+      return
+    }
+  }
+  if behind == 0 { store(u32, p + p_clear, 1) }
+  if behind != 0 and load(u32, p + p_clear) == 1 {
+    store(u32, p + p_late, wrap(load(u32, p + p_late) + 1))
+    store(u64, p + p_extra, min(wrap(load(u64, p + p_extra) + late_step), cycle))
+    store(u32, p + p_clear, 0)
+  }
+  store(u32, p + p_behind, behind)
+}
+
+/// Polls (never waits for) what the surface has reported of a swapchain's presents: when the GPU had drawn each, and its first
+/// pixel.
+fn poll_scanout(host: Host, gpu: ptr, c: ptr) {
   let info = stack(32)
   zero(info, 32)
   store(u32, info, 1000208005)
   store(u32, info + 16, 3)                         // ALLOW_PARTIAL_RESULTS | ALLOW_OUT_OF_ORDER_RESULTS
   store(u64, info + 24, load(u64, c + c_handle))
   let timings = stack(8 * 72)                      // VkPastPresentationTimingEXT is 72 bytes
-  let stages = stack(8 * 16)
+  let stages = stack(8 * 32)
   for i in 0..8 {
     let t = timings + u64(i) * 72
     zero(t, 72)
     store(u32, t, 1000208007)
-    store(u32, t + 32, 1)
-    store(ptr, t + 40, stages + u64(i) * 16)
+    store(u32, t + 32, 2)
+    store(ptr, t + 40, stages + u64(i) * 32)
   }
   let props = stack(48)
   zero(props, 48)
@@ -801,15 +932,13 @@ fn poll_scanout(gpu: ptr, c: ptr) {
   store(u32, props + 32, 8)
   store(ptr, props + 40, timings)
   if past_timing(f(gpu, e_past_timing), dev(gpu), info, props) < 0 { return }
-  // the display's refresh as the surface reports it (a variable-refresh display's interval differs from its duration)
-  let tp = stack(32)
-  zero(tp, 32)
-  store(u32, tp, 1000208001)
-  if timing_properties(f(gpu, e_timing_properties), dev(gpu), load(u64, c + c_handle), tp, null) >= 0 {
-    store(u64, gpu + refresh_duration, load(u64, tp + 16))
-    store(u64, gpu + refresh_interval, load(u64, tp + 24))
-  }
+  read_display(gpu, c, load(u64, props + 16))
+  let shows = display_of(gpu, c)
   let n = min(load(u32, props + 32), 8)
+  if n != 0 and load(u32, shows + d_known) == 0 {
+    if calibrated(host, gpu, c, 1, shows + d_drawn) and calibrated(host, gpu, c, 4, shows + d_shown) { store(u32, shows + d_known, 1) }
+  }
+  let host_time = load(u32, shows + d_known) != 0
   for i in 0..n bound 8 {
     let t = timings + u64(i) * 72
     // vkGetPastPresentationTimingEXT frees a slot only for a complete report. An occluded
@@ -817,16 +946,29 @@ fn poll_scanout(gpu: ptr, c: ptr) {
     if load(u32, t + 64) != 0 {
       store(u32, c + c_queries, sat(load(u32, c + c_queries) - 1))
     }
-    let st = load(ptr, t + 40)
-    if load(u32, t + 32) > 0 and load(u32, st) == 4 and load(u64, st + 8) != 0 {
-      let o = load(u32, gpu + scanouts)
-      let at = gpu + scanned + u64(o & 63) * 16
-      store(u64, at, load(u64, t + 16))
-      store(u64, at + 8, load(u64, st + 8))
-      let source = gpu + scan_domains + u64(o & 63) * 8
-      store(u32, source, load(u32, c + c_clock))
-      store(u32, source + 4, load(u32, c + c_serial))
-      store(u32, gpu + scanouts, wrap(o + 1))
+    let id = load(u64, t + 16)
+    let row = cost_of(gpu, id)
+    for k in 0..min(load(u32, t + 32), 2) bound 2 {
+      let st = load(ptr, t + 40) + u64(k) * 16
+      let time = load(u64, st + 8)
+      if time == 0 { continue }
+      if load(u32, st) == 1 and host_time and load(u64, row + k_id) == id { store(u64, row + k_done, wrap(time + load(u64, shows + d_drawn))) }
+      if load(u32, st) == 4 {
+        let o = load(u32, gpu + scanouts)
+        let at = gpu + scanned + u64(o & 63) * 16
+        let seen = if host_time then wrap(time + load(u64, shows + d_shown)) else time
+        store(u64, at, id)
+        store(u64, at + 8, seen)
+        let source = gpu + scan_domains + u64(o & 63) * 8
+        store(u32, source, if host_time then 0 else load(u32, c + c_clock))
+        store(u32, source + 4, load(u32, c + c_serial))
+        store(u32, gpu + scanouts, wrap(o + 1))
+        if host_time {
+          if load(u64, row + k_id) == id { store(u64, row + k_seen, seen) }
+          store(u64, gpu + pacer + p_anchor, max(load(u64, gpu + pacer + p_anchor), seen))
+          if load(u64, row + k_id) == id and id >= load(u64, gpu + pacer + p_judge) { judge(gpu, id, sat(seen - load(u64, row + k_start))) }
+        }
+      }
     }
   }
 }
@@ -966,6 +1108,103 @@ fn image_barrier_aspect(gpu: ptr, cmd: ptr, img: u64, src_stage: u64, src_access
   barrier2(f(gpu, e_barrier2), cmd, dep)
 }
 
+fn cost_of(gpu: ptr, id: u64) -> ptr { return gpu + costs + (id & 63) * 128 }
+fn cost(gpu: ptr) -> ptr { return cost_of(gpu, wrap(load(u64, gpu + present_id) + 1)) }
+
+/// Charges the time since the last part ended to a part of this frame.
+fn spent(host: Host, gpu: ptr, part: ptr) {
+  let now = host.now_ns()
+  store(u32, part, u32(min(wrap(now - load(u64, gpu + now_at)), 0xFFFFFFFF)))
+  store(u64, gpu + now_at, now)
+}
+
+const wait_slack: u64 = 1000000       // host.wait ends at most this late (spec/abi.md §5)
+const margin: u64 = 4000000           // the lead over the median cost: a late wake-up (1 ms), a dearer frame, and the flip's own 0.3 ms
+const late_step: u64 = 1000000        // and how much more after a frame came too late for its refresh
+const lead_step: u64 = 50000          // how fast the lead follows, ns a frame: the world is drawn for the start, so this is motion too
+const settle_frames: u64 = 8
+const behind_panel: u64 = 300000      // how far over the shortest cycle a variable display's target is
+
+/// The median of the last frames' costs, from the moment each was to start until the GPU had drawn it: of the samples, the one
+/// with nearest half of them below it. A frame may start a little early, so a cost may be 0.
+fn median_cost(gpu: ptr) -> u64 {
+  let costs_ = stack(512)
+  var n: u32 = 0
+  for i in 0..64 {
+    let row = gpu + costs + u64(i) * 128
+    if load(u64, row + k_done) != 0 {
+      store(u64, costs_ + u64(min(n, 63)) * 8, sat(load(u64, row + k_done) - load(u64, row + k_start)))
+      n = wrap(n + 1)
+    }
+  }
+  var best: u64 = 0
+  var least: u32 = 0xFFFFFFFF
+  for i in 0..min(n, 64) bound 64 {
+    let mine = load(u64, costs_ + u64(i) * 8)
+    var below: u32 = 0
+    for j in 0..min(n, 64) bound 64 { if load(u64, costs_ + u64(j) * 8) < mine { below = wrap(below + 1) } }
+    let off = max(sat(below - n / 2), sat(n / 2 - below))
+    if off < least {
+      least = off
+      best = mine
+    }
+  }
+  return best
+}
+
+/// A new swapchain: Windows composes its first frames and then gives them to the display itself, so they are not judged.
+fn settle(gpu: ptr) {
+  let p = gpu + pacer
+  store(u32, p + p_behind, 0)
+  store(u32, p + p_drained, 0)
+  store(u32, p + p_failed, 0)
+  store(u32, p + p_clear, 0)
+  store(u64, p + p_judge, wrap(load(u64, gpu + present_id) + settle_frames))
+}
+
+/// Waits for the next frame's start and gives it: the moment to draw the frame for (spec/frame.md §6). Frames start a target apart: the
+/// display's cycle where that is fixed, each as late before a refresh as its cost allows; a little over the shortest cycle
+/// where it is variable. A start that has passed is not made up: the frame takes the next one. A display that says nothing has no
+/// target, and the wait for present n - 2 paces.
+export fn pace(host: Host, gpu: ptr) -> u64 {
+  let p = gpu + pacer
+  let now = host.now_ns()
+  let last = load(u64, p + p_start)
+  let cycle = display_cycle(gpu)
+  let mode = display_mode(gpu)
+  var at = now
+  store(u64, p + p_target, if mode == 0 then 0 else if mode == 1 then cycle else wrap(cycle + behind_panel))
+  if mode == 2 { at = max(now, wrap(last + load(u64, p + p_target))) }
+  if mode == 1 and cycle != 0 {
+    if load(u64, gpu + present_id) & 15 == 0 or load(u64, p + p_goal) == 0 {
+      let extra = load(u64, p + p_extra)
+      store(u64, p + p_extra, sat(extra - extra / 256))
+      store(u64, p + p_goal, min(wrap(median_cost(gpu) + margin + extra), cycle))
+    }
+    let goal = load(u64, p + p_goal)
+    let lead = load(u64, p + p_lead)
+    store(u64, p + p_lead, if lead == 0 then goal else if goal > lead then min(goal, wrap(lead + lead_step)) else max(goal, sat(lead - lead_step)))
+    let anchor = load(u64, p + p_anchor)
+    at = max(now, if anchor == 0 then wrap(last + cycle) else wrap(last + cycle / 4 * 3))
+    let start = wrap(anchor - load(u64, p + p_lead))     // one start; the others are whole cycles from it
+    if anchor != 0 and start <= at { at = wrap(at + (cycle - 1 - wrap(at - start + cycle - 1) % max(cycle, 1))) }
+    let behind = load(u32, p + p_behind)
+    if behind != 0 {
+      at = wrap(at + u64(min(behind, 8)) * cycle)
+      store(u32, p + p_behind, 0)
+      store(u32, p + p_drained, behind)
+      store(u64, p + p_judge, wrap(load(u64, gpu + present_id) + 1))
+    }
+  }
+  store(u64, p + p_start, at)
+  for i in 0..4 {
+    let left = sat(at - host.now_ns())
+    if left < wait_slack { break }
+    host.wait(p + p_quiet, 0, min(wrap(left - wait_slack + 1), timeout))
+  }
+  return at
+}
+
 /// Begins a frame: takes the worker's new swapchain at this boundary, polls present fences and the timeline (never
 /// waits on them), acquires an image (bounded by 100 ms) and begins its command buffer. The image's target index, or
 /// none when the frame is skipped.
@@ -981,11 +1220,18 @@ export fn begin_frame(host: Host, gpu: ptr) -> u32 {
 
 fn begin(host: Host, gpu: ptr) -> u32 {
   let d = dev(gpu)
+  store(u64, gpu + now_at, host.now_ns())
+  zero(cost(gpu), 128)
+  store(u64, cost(gpu) + k_began, load(u64, gpu + now_at))
+  store(u64, cost(gpu) + k_start, load(u64, gpu + pacer + p_start))
+  store(u32, cost(gpu) + k_lead, u32(min(load(u64, gpu + pacer + p_lead), 0xFFFFFFFF)))
+  if load(u64, gpu + pacer + p_judge) == wrap(load(u64, gpu + present_id) + 1) { store(u32, cost(gpu) + k_skipped, load(u32, gpu + pacer + p_drained)) }
   let next = exchange(u32, gpu + pending, none)
   if next != none {
     let prior = load(u32, gpu + current)
     if prior != none { store(u32, chain(gpu, prior) + c_state, 2) }
     store(u32, gpu + current, next)
+    settle(gpu)
   }
   let held = min(load(u32, gpu + in_use), 32)
   var kept: u32 = 0
@@ -1011,9 +1257,11 @@ fn begin(host: Host, gpu: ptr) -> u32 {
   store(u64, gpu + completed, load(u64, v))
   let s = gpu + slots + u64(load(u32, gpu + slot) & 1) * 64
   wait_fences(f(gpu, e_wait_fences), d, 1, s + 16, 1, timeout)
+  spent(host, gpu, cost(gpu) + k_slot)
   let c = chain(gpu, load(u32, gpu + current))
   let index = stack(16)
   let r = acquire(f(gpu, e_acquire), d, load(u64, c + c_handle), timeout, load(u64, s + 8), 0, index)
+  spent(host, gpu, cost(gpu) + k_acquire)
   if r == 1 or r == 2 {
     store(u32, gpu + skipped, wrap(load(u32, gpu + skipped) + 1))
     return none
@@ -1045,8 +1293,8 @@ fn begin(host: Host, gpu: ptr) -> u32 {
 }
 
 /// Ends the frame: the image to PRESENT_SRC, submitted after its acquire and signalling its present semaphore and the
-/// timeline, presented with its id and a present fence, then paced by waiting for present n - 2 on the swapchain it went
-/// to (bounded by 100 ms); a rebuild asked this frame hands the swapchain to the worker. 0 when presented.
+/// timeline, presented with its id and a present fence, then a wait for present n - 2 if that went to this swapchain, which
+/// bounds the queue (100 ms at most); a rebuild asked this frame hands the swapchain to the worker. 0 when presented.
 export fn present(host: Host, gpu: ptr) -> u32 {
   let r = present_frame(host, gpu)
   leave_frame(host, gpu)
@@ -1059,6 +1307,7 @@ fn present_frame(host: Host, gpu: ptr) -> u32 {
   let c = chain(gpu, k)
   let i = u64(load(u32, gpu + image) & 7)
   let cmd = load(ptr, gpu + recording)
+  spent(host, gpu, cost(gpu) + k_record)
   image_barrier(gpu, cmd, load(u64, c + c_images + i * 8), 0x400, 0x100, 0, 0, 2, 1000001002)
   end_commands(f(gpu, e_end), cmd)
   let s = gpu + slots + u64(load(u32, gpu + slot) & 1) * 64
@@ -1092,6 +1341,7 @@ fn present_frame(host: Host, gpu: ptr) -> u32 {
   store(u32, submit + 48, 2)
   store(ptr, submit + 56, signals)
   if submit2(f(gpu, e_submit2), load(ptr, gpu + queue), 1, submit, load(u64, s + 16)) != 0 { return 1 }
+  spent(host, gpu, cost(gpu) + k_submit)
   let feats = load(u32, gpu + features)
   let ids = stack(16)
   store(u64, ids, id)
@@ -1121,7 +1371,7 @@ fn present_frame(host: Host, gpu: ptr) -> u32 {
   if timed {
     store(u32, timing_info, 1000208004)
     store(u64, timing_info + 32, load(u64, c + c_domain))
-    store(u32, timing_info + 40, 4)                // IMAGE_FIRST_PIXEL_OUT
+    store(u32, timing_info + 40, 1 | 4)            // QUEUE_OPERATIONS_END, which every surface with timing has, | IMAGE_FIRST_PIXEL_OUT
     store(u32, timings, 1000208003)
     store(ptr, timings + 8, next)
     store(u32, timings + 16, 1)
@@ -1152,6 +1402,9 @@ fn present_frame(host: Host, gpu: ptr) -> u32 {
   store(ptr, pi + 48, idx)
   add(u32, c + c_outstanding, 1)
   let r = queue_present(f(gpu, e_present), load(ptr, gpu + queue), pi)
+  spent(host, gpu, cost(gpu) + k_present)
+  let mine = cost(gpu)
+  store(u64, mine + k_id, id)
   if timed and (r == 0 or r == 1000001003) {
     store(u32, c + c_queries, wrap(load(u32, c + c_queries) + 1))
   }
@@ -1173,16 +1426,20 @@ fn present_frame(host: Host, gpu: ptr) -> u32 {
   if r == -1000001004 { store(u32, gpu + suboptimal + 8, wrap(load(u32, gpu + suboptimal + 8) + 1)) }
   if r == -1000001004 { exchange(u32, gpu + rebuild, 2) }
   if r == 1000001003 { suboptimal_(gpu, c) }
-  // pacing: present n - 2 on the swapchain it went to, retired or not (vkWaitForPresent2KHR allows a retired one)
+  // Present n - 2 bounds the queue where pace has not emptied it. A retired swapchain may not be waited on (vkWaitForPresent2KHR:
+  // "the non-retired swapchain on which an image was queued"): its presents are bounded by their fences, for the worker.
   if (feats & 1) != 0 and id > 2 {
     let back = gpu + pacing + (wrap(id - 2) & 15) * 16
-    if load(u64, back) == wrap(id - 2) {
+    if load(u64, back) == wrap(id - 2) and load(u32, back + 8) == k {
       let info = stack(32)
       zero(info, 32)
       store(u32, info, 1000480002)
       store(u64, info + 16, wrap(id - 2))
       store(u64, info + 24, timeout)
-      if wait_present2(f(gpu, e_wait_present2), d, load(u64, chain(gpu, load(u32, back + 8)) + c_handle), info) == 0 {
+      let waited = wait_present2(f(gpu, e_wait_present2), d, load(u64, c + c_handle), info)
+      spent(host, gpu, mine + k_wait)
+      store(i32, mine + k_waited, waited)
+      if waited == 0 {
         let o = load(u32, gpu + observations)
         let at = gpu + observed + u64(o & 63) * 16
         store(u64, at, wrap(id - 2))
@@ -1191,7 +1448,11 @@ fn present_frame(host: Host, gpu: ptr) -> u32 {
       }
     }
   }
-  if load(u32, c + c_clock) != 0 { poll_scanout(gpu, c) }
+  // A replaced swapchain still reports its last presents, until it is released below.
+  for j in 0..4 {
+    let o = chain(gpu, u32(j))
+    if load(u32, o + c_state) != 0 and load(u32, o + c_released) == 0 and load(u32, o + c_queries) != 0 { poll_scanout(host, gpu, o) }
+  }
   // a retiring swapchain whose last present has been waited on is the worker's to destroy
   for j in 0..4 {
     let o = chain(gpu, u32(j))
@@ -1201,7 +1462,9 @@ fn present_frame(host: Host, gpu: ptr) -> u32 {
   }
   let asked = exchange(u32, gpu + rebuild, 0)
   if asked != 0 {
+    store(u64, gpu + now_at, host.now_ns())
     handover(host, gpu, asked)
+    spent(host, gpu, mine + k_handover)
     store(u32, gpu + handovers, wrap(load(u32, gpu + handovers) + 1))
   }
   store(u32, gpu + slot, wrap(load(u32, gpu + slot) + 1) & 1)
@@ -1613,10 +1876,11 @@ fn target_of(gpu: ptr, t: u32, out: ptr) -> bool {
   return false
 }
 
-/// Reads the newest present slot (spec/layout.md §10) into a copy: both halves and the flags, pinned while read. The
-/// copy's flags (bit 0 previous valid, bit 1 read at all, bit 2 refused: the slot's schema is not the plan's) at copy,
-/// the previous half at copy + 8, the current after it.
-fn snapshot(ps: ptr, region: ptr, copy: ptr) {
+/// Reads the present slot (spec/layout.md §10) that at, a time of the world's in 1/65536ths of a tick, falls in: tick t's slot holds
+/// the world from t - 1 to t and serves t to t + 1. That is the newest, or the one before it when a tick was published just now.
+/// The copy's flags (bit 0 previous valid, bit 1 read at all, bit 2 refused: the slot's schema is not the plan's) are at copy,
+/// the previous half at copy + 8, the current after it, the tick at copy + 2056.
+fn snapshot(ps: ptr, region: ptr, at: u64, copy: ptr) {
   store(u32, copy, 0)
   if region == null { return }
   let p = u64(min(load(u32, ps + p_present), 1024))
@@ -1626,26 +1890,36 @@ fn snapshot(ps: ptr, region: ptr, copy: ptr) {
     let latest = load(u64, region)
     let n = latest >> 2
     if n == 0 { return }
-    let s = region + 64 + (latest & 3) * stride
-    add(u32, s + 48, 1)
-    if load(u64, s) == n and not digest_equal(s + 16, ps + p_schema) {
-      add(u32, s + 48, 0xFFFFFFFF)
-      store(u32, copy, 4)
-      return
+    let got = read_slot(ps, region + 64 + (latest & 3) * stride, n, copy)
+    if got == 4 { store(u32, copy, 4) }
+    if got == 2 and at >> 16 < load(u64, copy + 2056) {
+      // Of the other two slots one holds the publication before, unless the next tick is being written over it.
+      for k in 1..3 { if read_slot(ps, region + 64 + ((latest & 3) + u64(k)) % 3 * stride, wrap(n - 1), copy) == 2 { break } }
     }
-    if load(u64, s) == n {
-      for i in 0..half / 8 bound 128 {
-        store(u64, copy + 8 + u64(i) * 8, load(u64, s + 64 + u64(i) * 8))
-      }
-      for i in 0..p bound 1024 {
-        store(u8, copy + 8 + half + u64(i), load(u8, s + 64 + half + u64(i)))
-      }
-      store(u32, copy, (load(u32, s + 52) & 1) | 2)
-      add(u32, s + 48, 0xFFFFFFFF)
-      return
-    }
-    add(u32, s + 48, 0xFFFFFFFF)
+    if got != 0 { return }
   }
+}
+
+/// Copies a slot, pinned while read, if it holds publication n: 2 when it did, 4 when its schema is not the plan's, 0 when it
+/// holds another by now. Nothing is copied but for 2.
+fn read_slot(ps: ptr, s: ptr, n: u64, copy: ptr) -> u32 {
+  let p = u64(min(load(u32, ps + p_present), 1024))
+  let half = (p + 7) & 0xFFFFFFFFFFFFFFF8
+  add(u32, s + 48, 1)
+  var got: u32 = 0
+  if n != 0 and load(u64, s) == n { got = if digest_equal(s + 16, ps + p_schema) then 2 else 4 }
+  if got == 2 {
+    for i in 0..half / 8 bound 128 {
+      store(u64, copy + 8 + u64(i) * 8, load(u64, s + 64 + u64(i) * 8))
+    }
+    for i in 0..p bound 1024 {
+      store(u8, copy + 8 + half + u64(i), load(u8, s + 64 + half + u64(i)))
+    }
+    store(u32, copy, (load(u32, s + 52) & 1) | 2)
+    store(u64, copy + 2056, load(u64, s + 8))
+  }
+  add(u32, s + 48, 0xFFFFFFFF)
+  return got
 }
 
 /// The push bytes of a pass from its sources: constants, and present fields converted (fixed, fixed32) or copied raw,
@@ -1698,7 +1972,7 @@ fn push_bytes(ps: ptr, program: ptr, pass: ptr, copy: ptr, alpha: u32, out: ptr)
 /// (0xFFFFFFFF) draws into that target, cleared or loaded as the pass says, with its pipeline and the push bytes from
 /// its sources and the present snapshot; a pass that reads present fields draws nothing until a slot is published.
 /// Barriers between frame resources follow the program's list. 0 when recorded.
-export fn execute(host: Host, gpu: ptr, which: u32, region: ptr, alpha: u32, target: u32) -> u32 {
+export fn execute(host: Host, gpu: ptr, which: u32, region: ptr, at_: u64, target: u32) -> u32 {
   let cmd = load(ptr, gpu + recording)
   if cmd == null { return 1 }
   let ps = program_slot(gpu, which)
@@ -1707,7 +1981,11 @@ export fn execute(host: Host, gpu: ptr, which: u32, region: ptr, alpha: u32, tar
   let screen = stack(32)
   if not target_of(gpu, target, screen) { return 2 }
   let copy = stack(2064)
-  snapshot(ps, region, copy)
+  snapshot(ps, region, at_, copy)
+  // Of the slot this frame read, whatever has been published since.
+  let slot_tick = load(u64, copy + 2056)
+  let alpha = u32(min(sat(at_ - wrap(slot_tick << 16)), 65536))
+  if (load(u32, copy) & 2) != 0 { store(u64, cost(gpu) + k_world, wrap((slot_tick << 16) + u64(alpha))) }
   var result: u32 = 0
   if (load(u32, copy) & 4) != 0 {
     let k = load(u32, gpu + refused)
@@ -2018,6 +2296,29 @@ export fn extent(gpu: ptr) -> u64 {
   if k == none { return 0 }
   return (u64(load(u32, chain(gpu, k) + c_width)) << 32) | u64(load(u32, chain(gpu, k) + c_height))
 }
+
+/// What the current swapchain's surface says of its display (VkSwapchainTimingPropertiesEXT): its refresh cycle in ns, the
+/// shortest one where the refresh is variable, or 0 where it does not say.
+export fn display_cycle(gpu: ptr) -> u64 {
+  let k = load(u32, gpu + current)
+  return if k == none then 0 else load(u64, display_of(gpu, chain(gpu, k)) + d_cycle)
+}
+
+/// 0 not known, 1 fixed, 2 variable (VRR): a refreshInterval of 2^64 - 1.
+export fn display_mode(gpu: ptr) -> u32 {
+  let k = load(u32, gpu + current)
+  if k == none { return 0 }
+  let interval = load(u64, display_of(gpu, chain(gpu, k)) + d_interval)
+  return if interval == 0 then 0 else if interval == 0xFFFFFFFFFFFFFFFF then 2 else 1
+}
+
+/// The record (spec/frame.md §5) of the last frame presented, or of one so many presents before it, at most 63.
+export fn record(gpu: ptr, back: u64) -> ptr { return cost_of(gpu, wrap(load(u64, gpu + present_id) - back)) }
+
+/// The interval the pacer keeps, ns; 0 where the display says nothing.
+export fn pace_target(gpu: ptr) -> u64 { return load(u64, gpu + pacer + p_target) }
+/// How many frames came too late for the refresh they were started for.
+export fn too_late(gpu: ptr) -> u32 { return load(u32, gpu + pacer + p_late) }
 
 /// How many swapchains have been built, for reports.
 export fn swapchains_built(gpu: ptr) -> u32 { return load(u32, gpu + builds) }

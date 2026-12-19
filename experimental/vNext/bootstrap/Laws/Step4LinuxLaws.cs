@@ -13,7 +13,7 @@ namespace Puck.Laws;
 /// sees is the node's log on the stub's output: its frame reports (frames.puck) every 300 frames.
 /// </summary>
 public static partial class Step4LinuxLaws {
-    [GeneratedRegex(@"^frames: (\d+) in (\d+) ms, call-to-call mean (\d+) us, longest (\d+) us, (\d+) over one refresh by 1 ms; shown tick (\d+) pos (-?\d+) (-?\d+); extent (\d+)x(\d+) builds (\d+)$")]
+    [GeneratedRegex(@"^frames: (\d+) in (\d+) ms, call-to-call mean (\d+) us, longest (\d+) us, (\d+) over (?:one refresh by 1 ms|1\.5 targets); shown tick (\d+) pos (-?\d+) (-?\d+); extent (\d+)x(\d+) builds (\d+);")]
     private static partial Regex FrameReport();
 
     sealed record Report(int Frames, int Ms, int MeanUs, int LongestUs, int Late, ulong Tick, long X, long Y, int Width, int Height, int Builds);
@@ -79,7 +79,7 @@ public static partial class Step4LinuxLaws {
         }
     }
 
-    [Law("step4/linux", Slow = true)]
+    [Law("step4/linux", Slow = true, Keeps = Gpu.Driver)]   // the node opens RADV in this process; under gamescope its WSI layer stays loaded too (25 MiB)
     public static void Linux() {
         if (!OperatingSystem.IsLinux() || string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY"))) {
             throw new LawFailure("not run: slice step 4 on Linux needs Linux and an X server");

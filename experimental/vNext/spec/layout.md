@@ -225,7 +225,8 @@ interpolates across schemas.
 - **Read** (the frame thread): load `latest` with acquire to get `s` and `n` (stop if `n = 0`); increment `pins[s]`; then load
   `publication[s]` (both sequentially consistent); if it is not `n`, decrement and retry (at most three times, then keep
   the previous frame's values). Read the halves, check `schema` against the frame program's, then decrement `pins[s]`
-  with release.
+  with release. A frame that shows the world before `tick - 1` (`spec/frame.md` §6: a tick was published just now) then reads
+  publication `n - 1` the same way from the other slot that still holds it, and else shows the newest's previous half.
 
 ## Refusals
 
