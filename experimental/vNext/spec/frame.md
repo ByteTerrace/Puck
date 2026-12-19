@@ -154,8 +154,9 @@ for good. `vkWaitForPresent2KHR` can. Present ids count from 1 and never start a
   cycle that returns lag. A swapchain's first four presents are waited for themselves, so that a lag is seen with no queue in it. Where a
   return comes more than half a cycle after its refresh each of the four costs one, at the start and after a resize; with the last swapchain's lag
   kept instead, one whose own lag differs could queue a frame until the next resize.
-- **No image:** a driver may give a minimized window no image (NVIDIA on Windows) or go on giving them (Intel). Without one the frame thread
-  tries again at its next start or, where nothing is known of the display, every 16 ms after the first.
+- **No image:** a driver may give a minimized window no image (NVIDIA on Windows) or go on giving them (Intel). At zero
+  extent the first swapchain can wait until restore. A timed-out acquire also serves a pending resize. Without an image
+  the frame thread tries again at its next start or, where nothing is known of the display, every 16 ms after the first.
 
 **What it cannot see.** A return that comes before its refresh says that a present was handed over and not that it was seen, so nothing follows from
 it: DWM's were all so on an RTX 2060, and KWin's XWayland's are for some frames on end after a swapchain is replaced. While that lasts a queue stands until a late frame

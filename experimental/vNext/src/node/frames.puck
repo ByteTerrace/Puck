@@ -85,13 +85,14 @@ export fn open(host: Host, a: &Area, ring: ptr) -> bool {
     exchange(Window, address(a.opened), Window.failed)
     return false
   }
+  // A synchronous size change during GPU open must reach the worker on the first pump.
+  a.size_seen = Os.size(os = address(a.os))
   if Gpu.open(host = host, g = &a.gpu, os = address(a.os)) != Device.Opened.ready {
     if ring != null { let moved = Os.pump(host = host, os = address(a.os), ring = ring) }
     let closed = Os.close(host = host, os = address(a.os))
     exchange(Window, address(a.opened), Window.failed)
     return false
   }
-  a.size_seen = Os.size(os = address(a.os))
   a.drawing = none
   exchange(u32, address(a.spare_free), 1)
   exchange(Window, address(a.opened), Window.open)

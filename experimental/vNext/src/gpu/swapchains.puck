@@ -52,7 +52,7 @@ export struct Block {
   pending: u32                       // worker publishes the next index before built, frame consumes it before another go
   go: Ask                            // frame hands current to the worker, which takes and clears the request atomically
   built: u32                         // frame clears before go, worker sets to return ownership (even after a timeout)
-  replacing: bool                    // worker, between retiring oldSwapchain and completing its replacement
+  replacing: bool                    // no usable predecessor, at first open without an extent or after retirement
   detached: bool                     // worker drained the queue: retire even current before attempting another build
   rebuild: Ask                       // platform sets check only if empty, frame takes it, worker restores a deferred request
   gate: Gate                         // frame and worker exclude one another by compare-exchange, the holder opens it

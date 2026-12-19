@@ -56,7 +56,7 @@ export struct Block {
 
 // ---- open and close: on the thread that opens the window, before the others start and after they end
 
-/// Opens Vulkan on the os module's window, with a first swapchain.
+/// Opens Vulkan on the os module's window. If it opens minimized the worker makes the first chain on restore.
 export fn open(host: Host, g: &Block, os: ptr) -> Device.Opened {
   let opened = Device.open(host = host, d = &g.device, os = os)
   if opened != Device.Opened.ready {
@@ -71,10 +71,11 @@ export fn open(host: Host, g: &Block, os: ptr) -> Device.Opened {
   g.swapchains.current = none
   g.swapchains.pending = none
   let k = Swapchains.build(d = &g.device, s = &g.swapchains, before = none, forced = true)
-  if k == none {
+  if k == none and g.swapchains.rebuild == Swapchains.Ask.nothing and g.device.surface != 0 {
     close(g = &g)
     return Device.Opened.no_swapchain
   }
+  g.swapchains.replacing = k == none
   g.swapchains.current = k
   g.swapchains.built = 1
   Pacer.switch_to(p = &g.pacer)
@@ -316,7 +317,13 @@ fn acquire(host: Host, g: &Block, r: &Pacer.Record, s: &Slot) -> bool {
       Swapchains.rebuild(s = &g.swapchains)
       g.suboptimal_acquires = wrap(g.suboptimal_acquires + 1)
     }
-    not_ready, timeout, error_device_lost {
+    not_ready, timeout {
+      // A restored window can have a new extent and no image to present at the old one.
+      if g.swapchains.rebuild != Swapchains.Ask.nothing { hand_over(host = host, g = &g, required = false) }
+      g.skipped = wrap(g.skipped + 1)
+      return false
+    }
+    error_device_lost {
       g.skipped = wrap(g.skipped + 1)
       return false
     }
