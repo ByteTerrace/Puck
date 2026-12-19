@@ -20,6 +20,60 @@ public static class VulkanLaws {
 
     static string Sdk() => Locations.Find(Bindings.VersionOf(List)) ?? throw new LawFailure($"not run: no Vulkan SDK of version {Bindings.VersionOf(List)} is installed");
 
+    [Law("vulkan/refusals", Most = 160)]
+    public static void Refusals() {
+        var registry = new Registry(Sdk());
+        var version = Bindings.VersionOf(List);
+        void Refused(string request, string name) {
+            try {
+                Bindings.Write(registry, request);
+            } catch (BindingFailure e) {
+                Assert.True(e.Message.Contains(name, StringComparison.Ordinal), $"expected {name} in '{e.Message}'");
+                return;
+            }
+            throw new LawFailure($"wrote bindings for {name}");
+        }
+        Refused("registry 1.3.1", version);
+        var first = $"registry {version}\n";
+        Refused(first + "device vkNoSuchCommand", "vkNoSuchCommand");
+        Refused(first + "structures VkMissing", "VkMissing");
+        Refused(first + "structures VkAccelerationStructureInstanceKHR", "VkAccelerationStructureInstanceKHR.instanceCustomIndex");
+        Refused(first + "unions VkClearValue.depthStencil", "VkClearValue");
+        Refused(first + "unions VkClearValue.missing", "missing");
+        Refused(first + "unions VkClearValue", "VkClearValue");
+        Refused(first + "unions VkClearValue.color VkClearValue.color", "VkClearValue");
+        Refused(first + "device:VK_missing vkCmdDraw", "VK_missing");
+        Refused(first + "values:bad VK_SUCCESS", "values:bad");
+        Refused(first + "constants VK_LOD_CLAMP_NONE", "VK_LOD_CLAMP_NONE");
+        Refused(first + "constants VK_HEADER_VERSION_COMPLETE", "VK_HEADER_VERSION_COMPLETE");
+        Refused("structures VkExtent2D", "registry");
+    }
+
+    [Law("vulkan/sdk-version")]
+    public static void SdkVersion() {
+        // The patch alone cannot identify a registry. A new release may put the defines later, or space them differently.
+        var root = Scratch.Fresh("sdk");
+        var dir = Directory.CreateDirectory(Path.Combine(root, "share", "vulkan", "registry"));
+        var xml = Path.Combine(dir.FullName, "vk.xml");
+        var prior = Environment.GetEnvironmentVariable("VULKAN_SDK");
+        try {
+            Environment.SetEnvironmentVariable("VULKAN_SDK", root);
+            Assert.True(Locations.Find("9.8.7654") is null, "absent SDK");
+            const string header = """
+                <registry><types>
+                <type api="vulkan" category="define">#define <name>VK_HEADER_VERSION</name> 7654</type>
+                <type api="vulkan" category="define">#define <name>VK_HEADER_VERSION_COMPLETE</name> <type>VK_MAKE_API_VERSION</type>(0, 9, 8, VK_HEADER_VERSION)</type>
+                </types></registry>
+                """;
+            File.WriteAllText(xml, header);
+            Assert.True(Locations.Find("9.7.7654") is null, "a newer registry sharing the patch number is not the SDK");
+            File.WriteAllText(xml, new string('\n', 410) + header);
+            Assert.Equal(xml, Locations.Find("9.8.7654") ?? "", "find the complete version");
+        } finally {
+            Environment.SetEnvironmentVariable("VULKAN_SDK", prior);
+        }
+    }
+
     /// <summary>The file is what the tool writes from that version's registry and the list, wherever that SDK is.</summary>
     [Law("vulkan/written", Most = 160)]  // the registry is three megabytes of XML, held as a tree
     public static void Written() {
