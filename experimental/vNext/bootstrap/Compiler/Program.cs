@@ -4,7 +4,7 @@ using Puck.Executables;
 
 namespace Puck.Compiler;
 
-/// <summary>The command line: <c>puckc check | convert | format | ask | rename | reference | build | compose | serve | link</c>.</summary>
+/// <summary>The command line: <c>puckc check | convert | format | ask | rename | change | move | reference | build | compose | serve | link</c>.</summary>
 public static class Program {
     const string Usage = """
         puckc check <path>... [--fix] [--json]    read and check the sources; --fix applies each fix that keeps your code
@@ -16,6 +16,11 @@ public static class Program {
         puckc rename <name> <new> [<path>... [--and <path>...]...]
                                                   give a module, a function, a type, a field, a constant or a parameter (Bytes.copy.count) another name, or a
                                                   local (File.puck:12:7), wherever it stands; nothing is written where the machine code would change
+        puckc change <function> <parameters> [<path>... [--and <path>...]...]
+                                                  give a function these parameters, "(to: &[u8], count: u64 = 4)", and its calls with it: a new one its value, one
+                                                  that is not there goes
+        puckc move <Module.name> <Module> [<path>... [--and <path>...]...]
+                                                  take an item to another module with its words, its examples and what only it uses, and follow its uses
         puckc reference <path>... [--and <path>...]... [--out <dir>] [--all]
                                                   write a page for each module of these programs: what it exports, what is said of it and what uses it;
                                                   with --all the file and line of each use
@@ -42,7 +47,7 @@ public static class Program {
                 case "--subsystem" when args[0] == "link" && i + 1 < args.Length: subsystem = args[++i]; break;
                 case "--product" or "--company" or "--version" or "--version-text" or "--description" when args[0] == "link" && i + 1 < args.Length: identity[args[i]] = args[++i]; break;
                 case "--fix" when args[0] == "check": fix = true; break;
-                case "--and" when args[0] is "reference" or "ask" or "rename": programs.Add(paths = []); break;
+                case "--and" when args[0] is "reference" or "ask" or "rename" or "change" or "move": programs.Add(paths = []); break;
                 case "--all" when args[0] == "reference": fix = true; break;
                 case "--check" when args[0] == "format": fix = false; break;
                 case "--json" when args[0] == "check": json = true; break;
@@ -52,7 +57,7 @@ public static class Program {
                 default: paths.Add(args[i]); break;
             }
         }
-        var asked = args is ["ask", ..] && programs[0].Count > 0 || args is ["rename", ..] && programs[0].Count > 1 ? programs[0][..(args[0] == "ask" ? 1 : 2)] : [];
+        var asked = args is ["ask", ..] && programs[0].Count > 0 || args is ["rename" or "change" or "move", ..] && programs[0].Count > 1 ? programs[0][..(args[0] == "ask" ? 1 : 2)] : [];
         if (asked.Count > 0) {
             programs[0].RemoveRange(0, asked.Count);
             if (programs[0].Count == 0 && Programs.Home() is { } home) {
@@ -60,7 +65,7 @@ public static class Program {
                 paths = [.. programs[0]];
             }
         }
-        if (args.Length == 0 || args[0] is not ("ask" or "rename" or "check" or "convert" or "format" or "reference" or "build" or "compose" or "serve" or "link") || paths.Count == 0 || (args[0] == "link" && platform is not ("windows" or "linux"))) {
+        if (args.Length == 0 || args[0] is not ("ask" or "rename" or "change" or "move" or "check" or "convert" or "format" or "reference" or "build" or "compose" or "serve" or "link") || paths.Count == 0 || (args[0] == "link" && platform is not ("windows" or "linux"))) {
             Console.Error.WriteLine(Usage);
             return 2;
         }
@@ -80,8 +85,8 @@ public static class Program {
             if (args[0] == "ask") {
                 return Report(ReferencePages.Ask(programs, asked[0], Console.WriteLine), false);
             }
-            if (args[0] == "rename") {
-                return ReferencePages.Rename(programs, asked[0], asked[1], Console.WriteLine);
+            if (args[0] is "rename" or "change" or "move") {
+                return (args[0] == "rename" ? ReferencePages.Rename : args[0] == "change" ? ReferencePages.Change : (Func<IReadOnlyList<IReadOnlyList<string>>, string, string, Action<string>, int>)ReferencePages.Move)(programs, asked[0], asked[1], Console.WriteLine);
             }
             if (args[0] == "reference") {
                 return Report(ReferencePages.Write(programs, output, fix, p => Console.WriteLine($"wrote {p}")), false);
