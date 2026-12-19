@@ -5,10 +5,10 @@ in: bootstrap/Formats/Pkm.cs
 + var extent = bindRva;
 laws: probe/image-import-extent
 
-bug: FC14 lose the only typed export
+bug: FC14 change a sampled export into an event of the same size
 in: bootstrap/Laws/PlanVectors.cs
 - Exports = new PlanExport[] { new("pos", ExportKind.Sampled, Position.Hash, 576, (uint)Position.Size) },
-+ Exports = new PlanExport[] { },
++ Exports = new PlanExport[] { new("pos", ExportKind.Event, Position.Hash, 576, (uint)Position.Size) },
 laws: probe/ports-typed-export
 
 bug: FC15 emit one invocation per compute workgroup
