@@ -263,6 +263,8 @@ public static class PeLaws {
             "realtime $($s.RealTimeProtectionEnabled) log $($log.IsEnabled) detections $($d.Count) events $($e.Count)"
             """;
         var info = new ProcessStartInfo("powershell.exe", ["-NoProfile", "-NonInteractive", "-EncodedCommand", Convert.ToBase64String(Encoding.Unicode.GetBytes(script))]) { RedirectStandardOutput = true, RedirectStandardError = true };
+        // From a PowerShell 7 shell this names 7's modules first, and Windows PowerShell cannot load them; without it, it finds its own.
+        info.Environment.Remove("PSModulePath");
         using var p = Process.Start(info)!;
         var output = p.StandardOutput.ReadToEnd().Trim();
         var errors = p.StandardError.ReadToEnd().Trim();
