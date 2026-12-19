@@ -69,7 +69,7 @@ public static unsafe class ProductLaws {
     /// spec/image.md §5: every entry of a plan's code table gets a base, then every slot is checked and sealed. The
     /// images are read back from their bytes, so what runs is what a channel would carry.
     /// </summary>
-    sealed class Mapping : IDisposable {
+    internal sealed class Mapping : IDisposable {
         readonly List<(nint Base, nuint Size)> entries = [];
         readonly List<Pkm> images = [];
         readonly List<(nint Base, nuint Size)> cells = [];
@@ -90,6 +90,9 @@ public static unsafe class ProductLaws {
                     if (slot.Target == CodeSlot.Cell) {
                         cells.Add((Native.Memory.Allocate(4096), 4096));
                         value = cells[^1].Base;
+                    } else if (slot.Target == CodeSlot.Platform) {
+                        // own base + the thunk offset for the stub's platform convention (spec/image.md §5)
+                        value = entries[e].Base + (nint)images[e].Imports[s].ThunkFor(Native.Platform);
                     } else {
                         value = Export(slot.Target, slot.Ordinal);
                     }
@@ -130,7 +133,7 @@ public static unsafe class ProductLaws {
         }
     }
 
-    static Func<Digest, byte[]> Objects(params Compiled[] all) {
+    internal static Func<Digest, byte[]> Objects(params Compiled[] all) {
         var map = all.SelectMany(c => c.Products).DistinctBy(p => p.Key).ToDictionary(p => p.Key, p => p.Value);
         return d => map.TryGetValue(d, out var b) && Digest.Of(b) == d ? b : throw new LawFailure($"no product {d}");
     }
