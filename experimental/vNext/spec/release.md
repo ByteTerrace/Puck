@@ -1,6 +1,6 @@
 # Release
 
-`bootstrap/Formats/Release.cs` defines the texts. The selector and stub read the same install record in `src/stub/cas.puck`.
+`bootstrap/Formats/Release.cs` defines the texts. The selector and stub read and change the same install record in `src/stub/records.puck`.
 
 ## 0. Signatures and names
 
@@ -73,28 +73,45 @@ Open: in-run installation via `host.install` still returns failure.
 
 ## 4. The install record and the selector
 
-The store path fits in 512 bytes. Before its final seal, `<store>/install` holds at most 53,312 bytes and 250 lines
-(10 header, 120 world and 120 checkpoint lines). Each line fits in 270 bytes plus LF. A family occupies 1–64 UTF-8
-bytes without spaces. Every header appears once except the two optional lines.
+The store path fits in 512 bytes. The install record is one struct of 29,144 bytes (`src/stub/records.puck`), kept twice, in
+`<store>/install-a` and `<store>/install-b`:
 
 ```
-puck-install 1
-channel <name>
-server <a.b.c.d:port>            optional
-active <hash>                     nonzero digest of the selected stub
-previous <hash>                   64 zeros if none
-trial <hash>                      64 zeros if none
-attempts <0, 1 or 2>              0 without a trial
-manifest <hash>                   verified release paired with active
-sequence <n>
-tried <hash> <n>                  optional: release paired with trial or rolled-back trial
-world <family> <nonce> <WorldId>  sorted by family then 32-hex nonce, unique WorldIds
-checkpoint <WorldId> <newer> [<older> [<aside>]]   sorted by WorldId, unique, matching a world line
-record <hash>                     SHA-256 of every byte before this line (REL17)
+off    field
+0      bytes[16] tag             "puck.install.v2", zero-padded; a later version changes the number after the v
+16     u64 number                1 more with each change
+24     u64 sequence              of manifest
+32     u64 tried sequence        of tried, or 0
+40     u32 attempts              0, 1 or 2; 0 without a trial
+44     u32 n                     world count, at most 120
+48     bytes[40] channel         1 to 32 of a-z, 0-9 and -, zero-padded
+88     bytes[64] server          a.b.c.d:port, zero-padded; empty if the record names none
+152    D active                  the selected stub
+184    D previous                zero if none
+216    D trial                   zero if none
+248    D manifest                verified release paired with active
+280    D tried                   release paired with trial or with a rolled-back trial; zero if none
+312    120 world entries, 240 bytes each, the first n of them used, sorted by family then nonce:
+  0      bytes[144] identity     what the WorldId is made of (spec/input.md §1)
+  144    D newer                 checkpoint it goes on from, or zero for genesis
+  176    D older                 checkpoint that newer continued, or zero
+  208    D aside                 one that was newer and was refused, or zero
+29112  D digest                  SHA-256 of every byte before it
 ```
 
-Check the seal and exact line order before using any field (`REL17`). Skipping even one line could restart a saved
-world at genesis. Only an absent record permits a fresh install. Restore a known good copy to retain identities.
+The last 32 bytes of every version of the record are that digest, and nothing is believed before it holds. The record is the copy with
+the higher number. A copy that is missing or damaged leaves the other, and the next change writes both again. Where one cannot be read
+now, or has a whole digest and another version, nothing is read from the other: it says what was true before, and a world that went on
+from there would lose what was played since. With neither copy whole nothing starts (`REL17`), and the message says that the saves are
+still there, and where. Only a store with no record and an empty `saves\/` is installed into.
+
+A trial can go back to the stub before it, and a release does not replace the selector. Both then read what the newer stub wrote, so a
+stub writes the version of the record that it found, and one that meets a later version says so and touches nothing.
+
+`saves\/` holds what belongs to this machine alone: checkpoints, snapshots and recordings, by their SHA-256. `objects\/` holds what any
+channel may serve. A name that is missing in `saves\/` is never asked for over the network.
+
+Open: to build a lost record again from `saves\/`, whose checkpoints each name their world by themselves.
 
 ### The disk
 
@@ -112,21 +129,27 @@ Contention and a full or read-only store do not by themselves mean the disk lack
 ### Replacing the record
 
 1. Take locks in order. Hold `open` shared ([channel §4](channel.md)), then `trial` if needed (nonblocking), then
-   `lock` for a single change. Under `lock`, compare the entire record byte for byte with the copy used to prepare
-   the replacement. On mismatch retry from the new record. Even first install checks absence under this lock.
-2. Flush a temporary file and rename it over the old one. Linux syncs the directories. Windows opens
-   the temporary file for rename with `FILE_FLAG_WRITE_THROUGH`, uses
-   `FileRenameInfoEx` with POSIX semantics so readers sharing deletion can finish on the old bytes, then flushes
-   the file. If Windows rejects the rename with `ERROR_INVALID_FUNCTION`, `ERROR_NOT_SUPPORTED` or
-   `ERROR_INVALID_PARAMETER`, use `MoveFileExA(MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)`.
-   A disk can support locking without supporting POSIX replacement. A flush failure never takes that fallback.
-3. Retry held reads and renames every 10 ms, writer lock contention every 1 ms, each up to 0.5 s.
-   A writer timeout costs the write (`REL23`). Never bypass the lock on timeout, since its holder may still publish.
-   Release `lock` before waiting for a child.
+   `lock` for a single change. Under `lock`, compare the record's number with that of the copy used to prepare the
+   change. On mismatch retry from the new record. Even first install checks absence under this lock.
+2. Sync the copy relied on, since a writer killed before its flush can have left it in memory alone. Write the other
+   in place and sync it and the root directory: now the change is made. Then write the copy relied on in the same way.
+   Whatever cuts this short costs one of the two copies, and the one left is the old record or the new.
+3. If the sync of the first copy fails, its bytes can be read back and still not be on the disk. Write zeros over its tag and
+   sync those, and the change is refused (`REL23`). If that fails too, nobody can say which record the next launch
+   finds: both checkpoints then stay in the store.
+4. A reader takes no lock. If it finds neither copy whole, it looks once more under `lock`.
+5. Retry held reads every 10 ms and writer lock contention every 1 ms, each up to 0.5 s. A writer timeout costs the
+   write (`REL23`). Never bypass the lock on timeout. Release `lock` before waiting for a child.
+
+A record written in place needs no new space where the disk writes over old bytes (ext4, NTFS), so there a full disk can still
+record a trial's end. btrfs and ReFS write changed blocks elsewhere and can refuse. exFAT has not been tried.
+
+Other files are renamed into place from a flushed temporary one. Linux syncs the directories. Windows sets the name through the
+file's own handle, opened with `FILE_FLAG_WRITE_THROUGH`, and flushes it (`FileRenameInfo`, which every Windows file system takes).
 
 ### Installed worlds and replays
 
-The stub draws a nonce for each new device family and records its WorldId before `run`. A same-stub update writes
+The stub draws a nonce for each new device family and records its identity before `run`. Its federation is the SHA-256 of the root key in the stub, and its maker is zero, since nobody has a key yet. A same-stub update writes
 new identities with the release so a full disk cannot separate them. No identity is evicted. At 120 worlds a new
 family blocks the update or, for an already installed release, the launch (`REL33`).
 
@@ -150,23 +173,22 @@ names them. Remove the checkpoint before its snapshot. A kill between steps leav
 something missing. A held file waits for the next save.
 
 On clean exit the node stores a snapshot and checkpoint for each ticked device world (`NOD18` on store failure).
-`host.checkpoint` replaces the three names together (`REL23` on write failure). Missing names are zero hashes.
-Omit trailing zeros and require a nonzero newer name. Boot offers the newer and older names.
+`host.checkpoint` replaces the three names together (`REL23` on write failure). Boot offers the newer and older names.
 
-| Resumed from | New line after WorldId |
+| Resumed from | newer, older, aside |
 |---|---|
 | newer | new, newer, aside |
 | older, the newer being refused at this boot | new, older, newer |
 | older, arriving again at the damaged newer | unchanged: storing it mended it |
-| genesis with no line | new |
+| genesis, all three zero | new |
 | anything else | unchanged (`REL34`), with the new checkpoint only in the store |
 
 A child of the same parent that another copy wrote was not refused at this boot and keeps its place (`REL34`).
 Recheck and log a displaced aside, leaving its objects in the store.
 
 Use `puck run <store> [<server>] --play <family> <recording> [--switch <tick> <plan>]... [--from <checkpoint>]`
-once per played family (up to 16). The stub substitutes the recording's WorldId and commands, takes no lock for
-that world and saves no line for it. Check the recording and named plans in the store before launch. List up to 16
+once per played family (up to 16). The stub substitutes the recording's identity and commands, takes no lock for
+that world and records nothing of it. The recording and checkpoint lie in `saves/`. Check them and the named plans before launch. List up to 16
 switches per family at strictly increasing positive ticks. A checkpoint must match the world and have its plan and
 snapshot in the store. Resume after its tick, skipping switches up to that tick. `--record` captures device worlds.
 
@@ -236,6 +258,7 @@ revocation. Failure (`REL27`) leaves the install unchanged. Unsigned programs an
 | `REL13` | `certificate {hash} expired at {not-after}; issue a new certificate` |
 | `REL15` | `head {sequence} does not reach the last verified manifest {last} through its parents; the channel forked, so refuse it and report` |
 | `REL16` | `head {sequence} is not after the last verified {last}; a channel never goes back, so refuse it` |
+| `REL17` | `Puck cannot tell which world each of your saves belongs to, because the files install-a and install-b are missing or damaged. Your saves are still there, in {store}/saves, and nothing was changed. Keep that folder. If you have a copy of the game folder, put install-a or install-b back from it. To play a new game meanwhile, install it in another folder.` With no saves yet: `the install record is damaged, and there are no saves yet; install the game again`. Of a later version: `a newer Puck wrote this game's install record. Nothing was changed. Start the game with the newer Puck.` |
 | `REL18` | `{line} names the scheme '{got}', but v1 uses '{expected}' there; write the scheme spec/release.md names` |
 | `REL21` | `the key must be an uncompressed point on P-384` |
 | `REL31` | `head {hash} is of channel '{got}', not '{asked}'; the server answers for another channel, so refuse it and report` |
