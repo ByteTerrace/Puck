@@ -271,7 +271,7 @@ laws: node/save stub/world-hundred
 
 bug: a run takes the line of a world it did not go on from
 in: src/stub/host.puck
-- continues = Bytes.equal(had + 32, from, 32) and (how == Keeping.asked or given(world, had))
+- continues = Bytes.equal(had + 32, from, 32) and (how == Keeping.asked or boot_head(world, had))
 + continues = true
 laws: node/save stub/checkpoint
 

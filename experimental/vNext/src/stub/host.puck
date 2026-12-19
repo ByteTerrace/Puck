@@ -588,7 +588,7 @@ fn quit() -> ptr { return Os.quit_cell() }
 export fn set_boot(boot: ptr) { store(ptr, address(state) + 40, boot) }
 
 // A run can set aside only the head it was given. A new child of the same parent belongs to another copy.
-fn given(world: ptr, head: ptr) -> bool {
+fn boot_head(world: ptr, head: ptr) -> bool {
   let boot = load(ptr, address(state) + 40)
   if boot == null { return true }
   for i in 0..Boots.worlds(&Boots.Boot(boot)) bound 4294967295 {
@@ -748,7 +748,7 @@ fn keep_checkpoint(world: ptr, from: ptr, digest: ptr, how: Keeping) -> u32 {
         Bytes.copy(names + 32, from, 32)
         Bytes.copy(names + 64, had + 64, 32)
         if not Bytes.equal(had, from, 32) {
-          continues = Bytes.equal(had + 32, from, 32) and (how == Keeping.asked or given(world, had))
+          continues = Bytes.equal(had + 32, from, 32) and (how == Keeping.asked or boot_head(world, had))
           // Coming to the very same checkpoint mends it in place.
           if not Bytes.equal(had, digest, 32) {
             Bytes.copy(dropped, had + 64, 32)
