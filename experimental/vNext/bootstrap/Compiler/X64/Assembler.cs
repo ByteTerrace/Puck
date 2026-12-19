@@ -221,21 +221,21 @@ public sealed class Assembler {
     /// <summary>The memory takes r if it held rax's word; rax then holds the word it held (lock cmpxchg).</summary>
     public void LockedSwapIfRax(Mem m, Gpr r, int size) => Op(0xF0, size == 8, 1, 0xB1, (int)r, m);
 
-    public void Address(Gpr d, Mem m) => Op(0, true, 0, 0x8D, (int)d, m);
+    public void Address(Gpr d, Mem m, bool wide = true) => Op(0, wide, 0, 0x8D, (int)d, m);
     public void Push(Gpr r) { Rex(false, 0, 0, (int)r); Byte(0x50 | ((int)r & 7)); }
     public void Pop(Gpr r) { Rex(false, 0, 0, (int)r); Byte(0x58 | ((int)r & 7)); }
 
-    // ---- integer operations, 64-bit unless the name says 32
+    // ---- integer operations, 64-bit by default
 
-    public void Arith(Alu op, Gpr d, Gpr s) => Op(0, true, 0, (int)op << 3 | 3, (int)d, s);
-    public void Arith(Alu op, Gpr d, Mem s) => Op(0, true, 0, (int)op << 3 | 3, (int)d, s);
+    public void Arith(Alu op, Gpr d, Gpr s, bool wide = true) => Op(0, wide, 0, (int)op << 3 | 3, (int)d, s);
+    public void Arith(Alu op, Gpr d, Mem s, bool wide = true) => Op(0, wide, 0, (int)op << 3 | 3, (int)d, s);
 
-    public void Arith(Alu op, Gpr d, int v) {
+    public void Arith(Alu op, Gpr d, int v, bool wide = true) {
         if (v is >= -128 and <= 127) {
-            Op(0, true, 0, 0x83, (int)op, d);
+            Op(0, wide, 0, 0x83, (int)op, d);
             Byte(v);
         } else {
-            Op(0, true, 0, 0x81, (int)op, d);
+            Op(0, wide, 0, 0x81, (int)op, d);
             Int32(v);
         }
     }
@@ -250,29 +250,21 @@ public sealed class Assembler {
         }
     }
 
-    public void And32(Gpr d, int v) {
-        if (v is >= -128 and <= 127) {
-            Op(0, false, 0, 0x83, 4, d);
-            Byte(v);
-        } else {
-            Op(0, false, 0, 0x81, 4, d);
-            Int32(v);
-        }
-    }
+    public void And32(Gpr d, int v) => Arith(Alu.And, d, v, wide: false);
 
     public void Test(Gpr a, Gpr b) => Op(0, true, 0, 0x85, (int)b, a);
     /// <summary>Reads four bytes and sets flags: a stack probe's touch.</summary>
     public void Touch(Mem m) => Op(0, false, 0, 0x85, 0, m);
     public void Zero(Gpr d) => Op(0, false, 0, 0x33, (int)d, d);
-    public void Multiply(Gpr d, Gpr s) => Op(0, true, 1, 0xAF, (int)d, s);
-    public void Multiply(Gpr d, Mem s) => Op(0, true, 1, 0xAF, (int)d, s);
+    public void Multiply(Gpr d, Gpr s, bool wide = true) => Op(0, wide, 1, 0xAF, (int)d, s);
+    public void Multiply(Gpr d, Mem s, bool wide = true) => Op(0, wide, 1, 0xAF, (int)d, s);
     /// <summary>rdx:rax = rax × s.</summary>
     public void MultiplyWide(Gpr s, bool signed) => Op(0, true, 0, 0xF7, signed ? 5 : 4, s);
     public void MultiplyWide(Mem s, bool signed) => Op(0, true, 0, 0xF7, signed ? 5 : 4, s);
     /// <summary>rax, rdx = rdx:rax ÷ s, its remainder.</summary>
     public void Divide(Gpr s, bool signed, bool wide = true) => Op(0, wide, 0, 0xF7, signed ? 7 : 6, s);
     public void Negate(Gpr d) => Op(0, true, 0, 0xF7, 3, d);
-    public void Not(Gpr d) => Op(0, true, 0, 0xF7, 2, d);
+    public void Not(Gpr d, bool wide = true) => Op(0, wide, 0, 0xF7, 2, d);
     /// <summary>rdx = the sign of rax (cqo, or cdq for the low halves).</summary>
     public void SignIntoRdx(bool wide) {
         if (wide) {
