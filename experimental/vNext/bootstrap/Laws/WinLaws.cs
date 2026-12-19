@@ -189,7 +189,7 @@ public static partial class StubLaws {
         var (cycle, mode) = (r.Long(51200) / 1e6, r.Word(51208));
         // present n's row (gpu.puck, costs), in ms; a report that never came leaves 0
         var frames = Enumerable.Range(1, 300).Select(n => (Id: n, At: 12288 + (n - 1) * 128)).Where(f => r.Long(f.At) == (ulong)f.Id)
-            .Select(f => (f.Id, f.At, Start: r.Long(f.At + 64) / 1e6, Began: r.Long(f.At + 8) / 1e6, Drawn: r.Long(f.At + 48) / 1e6, Seen: r.Long(f.At + 56) / 1e6, Source: r.Word(f.At + 80))).ToArray();
+            .Select(f => (f.Id, f.At, Start: r.Long(f.At + 64) / 1e6, Began: r.Long(f.At + 8) / 1e6, Drawn: r.Long(f.At + 48) / 1e6, Seen: r.Long(f.At + 56) / 1e6, Source: r.Word(f.At + 116))).ToArray();
         Assert.True(frames.Length >= 290, $"frames presented: {frames.Length} of 300");
         var gaps = frames.Zip(frames.Skip(1)).Select(p => (p.Second.Id, p.First.At, Ms: p.Second.Began - p.First.Began)).ToArray();
         var sorted = gaps.Select(g => g.Ms).Order().ToArray();
@@ -211,6 +211,9 @@ public static partial class StubLaws {
             $"{gaps.Count(g => g.Ms > target * 1.5 && Settling(g.Id))} within {Settled} frames of the first or a handover, {gaps.Count(g => g.Ms > target * 1.5 && !Settling(g.Id))} elsewhere" +
             (mode == 1 ? $"; {gaps.Count(g => g.Ms > target + 1)} over one refresh by 1 ms" : ""));
         string[] parts = ["slot fence", "acquire", "record", "submit", "present", "wait for n - 2", "handover"];
+        // what the frame thread spends that is not waiting: the engine's own code, and the driver's under it
+        string Spent(int at) => At([.. frames.Where(f => !Settling(f.Id)).Select(f => r.Word(f.At + at) / 1e3).Order()], 0.5).ToString("F1");
+        Console.WriteLine($"the processor's part of a frame, median us: gate {Spent(80)}, record {Spent(24)}, submit {Spent(28)}, present {Spent(32)}, reports {Spent(84)}");
         foreach (var (id, at, ms) in gaps.Where(g => g.Ms > target * 1.5)) {
             Console.WriteLine($"stall before present {id}, {ms:F1} ms: " + string.Join(", ", parts.Select((name, i) => (name, Ms: r.Word(at + 16 + i * 4) / 1e6)).Where(p => p.Ms > 0.5).Select(p => $"{p.name} {p.Ms:F1}")) +
                 (r.Word(at + 44) == 0 ? "" : $" (VkResult {(int)r.Word(at + 44)})") + (r.Word(12288 + (id - 1) * 128 + 72) is var skips && skips > 0 ? $", the pacer skipped {skips}" : ""));
