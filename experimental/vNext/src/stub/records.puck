@@ -26,7 +26,7 @@ export struct Record {
 
 // What a copy is: whole, not there, bytes that are not one, a file that the OS does not give now, or one that a newer Puck wrote. found is the worst
 // of the two where no record was read.
-enum Found: u32 { whole = 0 missing = 1 damaged = 2 unreadable = 3 newer = 4 }
+enum Found: u32 { whole = 0 missing = 1 damaged = 2 unreadable = 3 newer = 4 conflict = 5 }
 cell found
 
 // What became of a change. unsure: the disk did not say that it was kept, nor let it be taken back.
@@ -48,6 +48,11 @@ fn read_copy(root: ptr, copy: u32, to: &Record) -> Found {
     return Found.unreadable
   }
   let size = Os.file_size(file = file)
+  if size == 18446744073709551615 {
+    Cas.note(what = "size", path = path)
+    Os.close(file = file)
+    return Found.unreadable
+  }
   if size < 48 or size > 1048576 {
     Os.close(file = file)
     return Found.damaged
@@ -59,18 +64,26 @@ fn read_copy(root: ptr, copy: u32, to: &Record) -> Found {
     return Found.unreadable
   }
   var at: u64 = 0
+  let until = Cas.waits_until()
   while at < size bound 1048576 {
     let got = Os.read(file = file, buffer = bytes + at, count = wrap(size - at))
+    if got == 18446744073709551615 and Os.in_use() and Os.now_ns() < until {
+      Os.sleep_ms(milliseconds = 10)
+      continue
+    }
     if got == 0 or got == 18446744073709551615 { break }
     at = wrap(at + got)
   }
   if at != size { Cas.note(what = "read", path = path) }
   Os.close(file = file)
+  if at != size {
+    Os.release(at = bytes)
+    return Found.unreadable
+  }
   let digest = stack(32)
   Sha256.hash(data = claim([u8], bytes, min(wrap(size - 32), 4294967295)), out = claim(&[u8], digest, 32))
   var result = Found.damaged
-  if at == size
-      and Bytes.equal(a = digest, b = bytes + wrap(size - 32), count = 32)
+  if Bytes.equal(a = digest, b = bytes + wrap(size - 32), count = 32)
       and Bytes.equal(a = bytes, b = "puck.install.v", count = 14) {
     if not Bytes.equal(a = bytes, b = "puck.install.v2", count = 16) {
       result = Found.newer
@@ -92,6 +105,13 @@ fn newest(root: ptr, to: &Record) -> u32? {
   let worst = max(u32(first), u32(second))
   if worst >= u32(Found.unreadable) or (first != Found.whole and second != Found.whole) {
     store(u32, address(found), worst)
+    return none
+  }
+  if first == Found.whole
+      and second == Found.whole
+      and to.number == other.number
+      and not Bytes.equal(a = address(to.digest), b = address(other.digest), count = 32) {
+    store(u32, address(found), u32(Found.conflict))
     return none
   }
   if second != Found.whole or (first == Found.whole and to.number >= other.number) { return 0 }
@@ -149,7 +169,21 @@ export fn may_begin(root: ptr) -> bool {
 fn write_copy(root: ptr, copy: u32, bytes: ptr, count: u64) -> Replaced {
   let path = stack(1024)
   path_of(root = root, copy = copy, out = path)
-  let file = Cas.open_over(path = path)
+  var file = Cas.open_over(path = path)
+  // Writing over a longer, damaged copy would leave its tail after the digest. Only that copy needs new space.
+  if file != 0 and count == size(Record) {
+    let length = Os.file_size(file = file)
+    if length > count {
+      if length == 18446744073709551615 { Cas.note(what = "size", path = path) }
+      Os.close(file = file)
+      if length == 18446744073709551615 { return Replaced.refused }
+      if not Os.remove(path = path) {
+        Cas.note(what = "remove", path = path)
+        return Replaced.refused
+      }
+      file = Cas.open_over(path = path)
+    }
+  }
   if file == 0 {
     Cas.note(what = "open", path = path)
     return Replaced.refused
@@ -170,7 +204,7 @@ fn spoil(root: ptr, copy: u32) -> bool {
   return write_copy(root = root, copy = copy, bytes = nothing, count = 16) == Replaced.kept
 }
 
-// Puts r in the place of the record that has its number, as read gave it, or where there is none for number 0.
+// Puts r in the place of the record with its original number and digest, or where there is none for number 0.
 export fn replace(root: ptr, r: &Record) -> Replaced {
   let lock = take_lock(root = root)
   if lock == 0 { return Replaced.refused }
@@ -185,7 +219,10 @@ fn replace_locked(root: ptr, r: &Record) -> Replaced {
     return if r.number == 0 and may_begin(root = root) then write_both(root = root, r = &r, first = 0)
         else Replaced.refused
   }
-  if now.number != r.number { return Replaced.changed }
+  // A backup or a change seen before a failed flush can have the same number.
+  if now.number != r.number or not Bytes.equal(a = address(now.digest), b = address(r.digest), count = 32) {
+    return Replaced.changed
+  }
   // A writer killed before its flush can have left this copy in memory alone, and the other is about to be written over.
   let path = stack(1024)
   path_of(root = root, copy = relied, out = path)
@@ -254,6 +291,12 @@ export fn refuse(root: ptr) -> u32 {
     n = Bytes.append(to = message, at = 0, text = "refused: cannot read the install record (")
     n = Bytes.append(to = message, at = u32(min(n, 64)), text = Cas.failure())
     n = Bytes.append(to = message, at = u32(min(n, 2400)), text = "). Close any program holding it and try again.\n")
+  } else if why == Found.conflict {
+    n = Bytes.append(
+      to = message,
+      at = 0,
+      text = "refused REL17: install-a and install-b have the same number but disagree. Nothing was changed. Keep a copy of the whole game folder, then restore both files from the same backup.\n",
+    )
   } else if why == Found.newer {
     n = Bytes.append(
       to = message,
