@@ -664,7 +664,17 @@ public static class X64Programs {
                     break;
                 case 14: {
                     if (rng.Next(3) == 0) {
-                        Def("u32", $"crc32 %{Value("u32")}, %{(memory && rng.Next(2) == 0 ? Def("u64", $"load u64, %self + {8 * rng.Next(32)}") : Value("u64"))}");
+                        // The state is read once more as often as not, and a word made for the step is read by nothing else: the result may then take the word's register.
+                        var state = Value("u32");
+                        string Once() {
+                            var word = Fresh();
+                            Line($"%{word} = {Pick("xor", "add.wrap")} %{Value("u64")}, %{Value("u64")}");
+                            return word;
+                        }
+                        var sum = Def("u32", $"crc32 %{state}, %{rng.Next(3) switch { 0 when memory => Def("u64", $"load u64, %self + {8 * rng.Next(32)}"), 1 => Value("u64"), _ => Once() }}");
+                        if (rng.Next(2) == 0) {
+                            Def("u32", $"{Pick("xor", "mul.wrap", "add.wrap")} %{sum}, %{state}");
+                        }
                         break;
                     }
                     var word = Pick("u64", "i64");

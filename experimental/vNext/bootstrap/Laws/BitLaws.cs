@@ -197,6 +197,15 @@ public static unsafe class BitLaws {
               return %s
             }
 
+            fn @kept(%h: u32, %x: u64) -> (u32) effect pure {
+              %r = crc32 %h, %x
+              %q = mul.wrap %r, %h
+              %y = convert u64, %q
+              %s = crc32 %h, %y
+              %t = xor %s, %h
+              return %t
+            }
+
             fn @read(%p: ptr, %h: u32) -> (u32) effect node {
               %x = load u64, %p + 3
               %r = crc32 %h, %x
@@ -216,6 +225,8 @@ public static unsafe class BitLaws {
             Assert.Equal((long)BitOperations.Crc32C(0, x), native.Call("zero", (long)x), $"crc32(0, {x})");
             Assert.Equal((long)BitOperations.Crc32C((uint)x, 13564551349226283307), native.Call("fixed", (uint)x), $"crc32({(uint)x}, a constant)");
             Assert.Equal((long)(BitOperations.Crc32C((uint)x, (uint)x) ^ (uint)x), native.Call("itself", (uint)x), $"crc32({(uint)x}, itself)");
+            // The state is read again after each step, so the result may take the register its word leaves and not the state's.
+            Assert.Equal((long)(BitOperations.Crc32C(h, (ulong)unchecked(BitOperations.Crc32C(h, x) * h)) ^ h), native.Call("kept", h, (long)x), $"crc32({h}, {x}), its state kept");
             rng.NextBytes(bytes);
             fixed (byte* p = bytes) {
                 Assert.Equal((long)BitOperations.Crc32C(BitOperations.Crc32C(h, BitConverter.ToUInt64(bytes, 3)), BitConverter.ToUInt64(bytes, 11)), native.Call("read", (nint)p, h), "two words read");
