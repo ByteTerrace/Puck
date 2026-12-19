@@ -1,0 +1,12 @@
+machine: 4070
+law: stub/play-trace
+os: Microsoft Windows 10.0.26300
+processor: AMD64 Family 25 Model 97 Stepping 2, AuthenticAMD
+commit: b1ed7a6f327a3eb3a509b4af0386348fe113e9bb
+compiler: 61cd5b71961fecfe1b7bc6c148033102380d3cfade30896619cd975c5c56ebfb
+lines: 600
+sha256: 348c141784a8d6bbb29d235e032e634508860381baeba7316ec3630f01612707
+world plan: 79da737c701b23210d1179d5a4bd347436adac2b94677641aca50d56ea347429
+node plan: a27cfc30aa6d3b08b35df12255c1960b4828e2ba93761402ef90b8cfc5be846a
+stub: d5e26d90c84c0bf41d9ef3cc4ff83566f780c1f3b91eed59c858f4894926f8cd
+recording: ed4dee68104cb593ec088a826bee5a22c451e90afea39811502160b2e0fe4b36
