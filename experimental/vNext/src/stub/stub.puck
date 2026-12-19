@@ -3,7 +3,7 @@
 // name first), gives the node the HostTable and a read-only boot record, and calls the node's run(host, arena, boot);
 // on 1 it swaps to the plan named by host.next, on 2 it exits for the selector to start the staged stub.
 //
-//   puck run <store> [<server a.b.c.d:port>] [--trial] [--record] [--play <family> <recording> [--switch <tick> <plan>]... [--from <checkpoint>]]...
+//   puck run <store> [<server a.b.c.d:port>] [--record] [--play <family> <recording> [--switch <tick> <plan>]... [--from <checkpoint>]]...
 //                                                         the launch, from <store>/install; each --play starts that family's
 //                                                         world from a recording instead, with its hot updates and the
 //                                                         checkpoint it resumes after (spec/release.md §4)
@@ -120,7 +120,7 @@ entry(start: ptr) -> u32 {
     if not Cas.enter(root = a, create = true) { return 1 }
     return first_install(root = a, server = b, channel = c, own_text = d)
   }
-  // run <store> [<server>] [--trial] [--record] [--play <family> <recording> [--switch <tick> <plan>]... [--from <checkpoint>]]...
+  // run <store> [<server>] [--record] [--play <family> <recording> [--switch <tick> <plan>]... [--from <checkpoint>]]...
   Os.listen_quit()
   let selected = stack(1024)
   var trial = false
@@ -133,8 +133,10 @@ entry(start: ptr) -> u32 {
   while i < 64 bound 64 {
     if not argument(start = start, index = i, buffer = word) { break }
     if Bytes.equal(a = word, b = "--selected", count = 11) {
-      if not argument(start = start, index = i + 1, buffer = selected)
-          or Bytes.length(text = selected, limit = 65) != 64 {
+      if load(u8, selected) != 0
+          or not argument(start = start, index = i + 1, buffer = selected)
+          or not name(text = selected, out = stack(32))
+          or not is_set(value = selected) {
         return usage()
       }
       i = i + 2
@@ -204,6 +206,7 @@ entry(start: ptr) -> u32 {
       }
     }
   }
+  if trial and load(u8, selected) == 0 { return usage() }
   if not Cas.enter(root = a, create = false) { return 1 }
   // No server given: the record's, if it names one (spec/release.md §4).
   if u64(server) == 0 { server = record_server(root = a, out = b) }
@@ -213,7 +216,6 @@ entry(start: ptr) -> u32 {
         else update(root = a, server = server, selected = selected, plays = plays, played = played)
     if updated == 2 { return 2 }
   }
-  if trial { began(root = a) }
   return launch_installed(
     root = a,
     server = server,
@@ -227,11 +229,13 @@ entry(start: ptr) -> u32 {
 
 // This stub runs as the trial: its attempt, which the selector marked 1 before it started it, becomes 2, so a trial that never got this far is
 // told from one that did (spec/release.md §4). Where the record cannot be written it stays 1, and may be tried once more.
-fn began(root: ptr) {
+fn began(root: ptr, selected: ptr) {
   let record = stack(65536)
   for attempt in 0..8 {
     let count = Cas.read_install(root = root, buffer = record)
     if count == 18446744073709551615 { return }
+    let staged = Cas.value(text = record, count = count, key = "trial ")
+    if staged == null or not Bytes.equal(a = staged, b = selected, count = 64) { return }
     let made = Cas.value(text = record, count = count, key = "attempts ")
     if u64(made) == 0 or load(u8, made) != 49 { return }
     let out = stack(65536)
@@ -245,7 +249,7 @@ fn began(root: ptr) {
 
 fn usage() -> u32 {
   say(
-    text = "puck run <store> [<server>] [--trial] [--record] [--play <family> <recording> [--switch <tick> <plan>]... [--from <checkpoint>]]...\n",
+    text = "puck run <store> [<server>] [--record] [--play <family> <recording> [--switch <tick> <plan>]... [--from <checkpoint>]]...\n",
   )
   return 2
 }
@@ -1212,7 +1216,12 @@ fn launch_installed(
   if load(u8, selected) != 0 and (u64(chosen) == 0 or not Bytes.equal(a = chosen, b = selected, count = 64)) {
     return 2
   }
-  if trial { Host.mark_trial(record = record, count = count) }
+  if trial {
+    let made = Cas.value(text = record, count = count, key = "attempts ")
+    if made == null or load(u8, made) == 48 { return 2 }
+    began(root = root, selected = selected)
+    Host.mark_trial(record = record, count = count)
+  }
   var manifest_text = Cas.value(text = record, count = count, key = "manifest ")
   var sequence_text = Cas.value(text = record, count = count, key = "sequence ")
   var after_name: u8 = 10

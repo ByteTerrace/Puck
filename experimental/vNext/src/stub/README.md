@@ -66,6 +66,10 @@ The player can still run an existing release from a read-only store. See
 [release §4](../../spec/release.md#4-the-install-record-and-the-selector) and `stub/copies-record`. On Windows
 the os module requests POSIX semantics so a reader sharing deletion can finish on the old file. Where they are
 unavailable it uses `MoveFileExA`. `Cas` waits up to half a second for a blocking reader, then refuses (`REL23`).
+The selector passes the chosen digest with `--selected`. A `--trial` launch requires that digest to match
+the marked trial before it records the start or runs the paired release. The `tried` line alone can also
+describe a rolled-back release.
+
 `ready` touches no file. It starts
 the promoter, a thread of the stub's that makes the trial the active stub and tries again until the node ends, and `settle`
 tries a last time. On the Surface
