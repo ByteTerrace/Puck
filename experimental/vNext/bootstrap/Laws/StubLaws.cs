@@ -66,12 +66,12 @@ public static partial class StubLaws {
     });
 
     /// <summary>Links a program from the source with std, the gates and this OS's os module, as 'puckc link' does.</summary>
-    internal static string LinkProgram(string name, string source) {
+    internal static string LinkProgram(string name, string source, params string[] modules) {
         var dir = Fresh(name);
         var file = Path.Combine(dir, "program.puck");
         File.WriteAllText(file, source);
         var path = Path.Combine(dir, Windows ? "program.exe" : "program");
-        string[] args = ["link", Path.Combine(Src, "std"), Path.Combine(Src, "stub", "gates.puck"), Path.Combine(Src, "stub", Windows ? "win" : "linux"), file,
+        string[] args = ["link", Path.Combine(Src, "std"), Path.Combine(Src, "stub", "gates.puck"), Path.Combine(Src, "stub", Windows ? "win" : "linux"), .. modules, file,
             "--platform", Windows ? "windows" : "linux", "--out", path];
         Assert.Equal(0, Compiler.Program.Main(args), $"puckc link of {name}");
         if (!OperatingSystem.IsWindows()) {

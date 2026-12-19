@@ -1,0 +1,194 @@
+using System.Diagnostics;
+using System.Text;
+using Puck.Formats;
+
+namespace Puck.Laws;
+
+/// <summary>
+/// Named records replaced while another program reads them (spec/release.md §4). Windows replaces a file under a reader that
+/// shares its deletion and refuses under one that does not; each law holds the record open itself, so neither case is a
+/// matter of timing. Linux replaces it under any reader.
+/// </summary>
+public static partial class StubLaws {
+    static FileStream Hold(string path, FileShare share) => new(path, FileMode.Open, FileAccess.Read, share);
+
+    /// <summary>The record as the stub's own readers open it: shared with writers and with its replacement.</summary>
+    static InstallRecord Peek(string store) {
+        using var reader = new StreamReader(Hold(Path.Combine(store, "install"), FileShare.ReadWrite | FileShare.Delete));
+        return InstallRecord.Parse(reader.ReadToEnd());
+    }
+
+    // Ready, then asleep until the quit rings: no tick ever comes to try again in.
+    const string ReadyThenAsleep = """
+          host.ready()
+          host.log("ready", 5)
+          let quit = host.quit()
+          let bell = stack(8)
+          store(u32, bell, 0)
+          store(ptr, quit + 8, bell)
+          while load(u32, quit) == 0 bound 4294967295 {
+            let rung = load(u32, bell)
+            if load(u32, quit) == 0 { let woken = host.wait(bell, rung, 18446744073709551615) }
+          }
+          store(ptr, quit + 8, null)
+          return 0
+        """;
+
+    /// <summary>
+    /// A trial's promotion under a reader of the install record: at once under one that shares deletion; under one that does
+    /// not, refused in the log by REL23 and made once the reader lets go, though the node sleeps; and with a reader that
+    /// never lets go the stub still ends when asked, says REL23 again and leaves the record whole.
+    /// </summary>
+    [Law("stub/promote-held", Slow = true)]
+    public static void PromoteHeld() => PromoteHeldAsync().GetAwaiter().GetResult();
+
+    static async Task PromoteHeldAsync() {
+        var (a, b) = (StubA, StubB);
+        foreach (var (name, share, release) in new[] {
+            ("shared", FileShare.Read | FileShare.Delete, false), ("let-go", FileShare.Read, true), ("kept", FileShare.Read, false),
+        }) {
+            var (store, _, server, _) = await Installed($"promote-held-{name}", ReadyThenAsleep, a.Hex, b.Hex, a, b);
+            await using (server) {
+                var install = Path.Combine(store, "install");
+                var before = File.ReadAllText(install).Replace("attempts 0", "attempts 1", StringComparison.Ordinal);
+                File.WriteAllText(install, before);
+                using var held = Hold(install, share);
+                using var p = Start("run", store, "--trial");
+                try {
+                    var said = Said(p, l => l == "ready");
+                    Assert.True(said.Contains("ready"), $"{name}: the node runs; it said:\n{string.Join('\n', said)}");
+                    var blocked = Windows && !share.HasFlag(FileShare.Delete);
+                    Assert.Equal(blocked ? a.Hex : b.Hex, Peek(store).Active.ToString(), $"{name}: the active stub while the record is read");
+                    Assert.Equal(blocked ? 1 : 0, said.Count(l => l.StartsWith("refused REL23: ", StringComparison.Ordinal)), $"{name}: refusals logged:\n{string.Join('\n', said)}");
+                    Assert.Equal(before, new StreamReader(held).ReadToEnd(), $"{name}: the reader reads the record it opened");
+                    if (release) {
+                        held.Dispose();
+                        var watch = Stopwatch.StartNew();
+                        while (Peek(store).Active.ToString() != b.Hex) {
+                            Assert.True(watch.Elapsed < TimeSpan.FromSeconds(5), $"{name}: promoted within 5 s of the reader's end");
+                            Thread.Sleep(20);
+                        }
+                    }
+                    var ending = Stopwatch.StartNew();
+                    var rest = Quit(p);
+                    Assert.True(ending.Elapsed < TimeSpan.FromSeconds(5), $"{name}: the stub ends in {ending.Elapsed.TotalSeconds:0.0} s, within Windows' 5 s for a closing program");
+                    var lost = blocked && !release;
+                    Assert.Equal(lost ? 1 : 0, rest.Count(l => l.StartsWith("refused REL23: ", StringComparison.Ordinal)), $"{name}: refusals at the end:\n{string.Join('\n', rest)}");
+                    if (lost) {
+                        Assert.Equal(before, new StreamReader(Hold(install, FileShare.ReadWrite | FileShare.Delete)).ReadToEnd(), $"{name}: the record is as it was");
+                    } else {
+                        var r = Peek(store);
+                        Assert.Equal((b.Hex, a.Hex, Digest.Zero, 0), (r.Active.ToString(), r.Previous.ToString(), r.Trial, r.Attempts), $"{name}: the trial is active, the old stub previous");
+                    }
+                } finally {
+                    Killed(p);
+                }
+                Assert.Equal(0, Directory.GetFiles(Path.Combine(store, "tmp")).Length, $"{name}: nothing left in tmp");
+            }
+        }
+    }
+
+    /// <summary>A world's checkpoint line under a reader: kept under one that shares deletion, else refused by REL23 and code 1.</summary>
+    [Law("stub/checkpoint-held", Slow = true)]
+    public static void CheckpointHeld() => CheckpointHeldAsync().GetAwaiter().GetResult();
+
+    static async Task CheckpointHeldAsync() {
+        var a = StubA;
+        const string run = """
+              let name = stack(32)
+              for i in 0..32 { store(u8, name + i, 0x11) }
+              if host.checkpoint(name, name) == 0 { host.log("kept", 4) } else { host.log("not kept", 8) }
+              return 0
+            """;
+        var id = string.Concat(Enumerable.Repeat("11", 32));
+        foreach (var share in new[] { FileShare.Read | FileShare.Delete, FileShare.Read }) {
+            var (store, _, server, _) = await Installed("checkpoint-held", run, a.Hex, new string('0', 64), a);
+            await using (server) {
+                var install = Path.Combine(store, "install");
+                File.AppendAllText(install, $"world slice {new string('2', 32)} {id}\n");
+                var before = File.ReadAllText(install);
+                using var held = Hold(install, share);
+                var ran = Run("run", store);
+                var blocked = Windows && !share.HasFlag(FileShare.Delete);
+                Assert.True(ran.Exit == 0 && ran.Output.Split('\n').Contains(blocked ? "not kept" : "kept") && ran.Output.Contains("refused REL23: ", StringComparison.Ordinal) == blocked,
+                    $"the checkpoint under {share}: exit {ran.Exit}, {ran.Output}");
+                Assert.Equal(blocked ? before : before + $"checkpoint {id} {id}\n", new StreamReader(Hold(install, FileShare.ReadWrite | FileShare.Delete)).ReadToEnd(), $"the record under {share}");
+            }
+        }
+    }
+
+    /// <summary>The selector's own rewrite (attempts 1) under a reader: made, and the trial promoted, or refused by REL23 with no stub run.</summary>
+    [Law("stub/selector-held", Slow = true)]
+    public static void SelectorHeld() => SelectorHeldAsync().GetAwaiter().GetResult();
+
+    static async Task SelectorHeldAsync() {
+        var (a, b) = (StubA, StubB);
+        foreach (var share in new[] { FileShare.Read | FileShare.Delete, FileShare.Read }) {
+            var (store, _, server, _) = await Installed("selector-held", "  host.ready()\n  host.log(\"ran\", 3)\n  return 0", a.Hex, b.Hex, a, b);
+            await using (server) {
+                using var held = Hold(Path.Combine(store, "install"), share);
+                var ran = Select(store);
+                if (Windows && !share.HasFlag(FileShare.Delete)) {
+                    Assert.True(ran.Exit == 1 && ran.Output.StartsWith("refused REL23: ", StringComparison.Ordinal) && !ran.Output.Contains("ran", StringComparison.Ordinal), $"the selector under {share}: exit {ran.Exit}, {ran.Output}");
+                    Assert.Equal((b.Hex, 0), (Peek(store).Trial.ToString(), Peek(store).Attempts), "the trial keeps its one attempt");
+                } else {
+                    Says(ran, 0, "ran\n", $"the selector under {share}");
+                    Assert.Equal((b.Hex, 0), (Peek(store).Active.ToString(), Peek(store).Attempts), "the trial is promoted");
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Cas.write_record alone, the one way every record is written: with no file yet, over one nobody reads, under a reader that
+    /// shares deletion, under one that lets go while the writer waits (it has written its temporary file), and under one that
+    /// never does: refused with the OS's error after its half second, the old record whole and no temporary file left.
+    /// </summary>
+    [Law("stub/record-held", Slow = true)]
+    public static void RecordHeld() {
+        var root = Path.Combine(Fresh("record-held-store"), "store");
+        Directory.CreateDirectory(root);
+        var program = LinkProgram("record-held", $$"""
+            module RecordHeld
+            import Os
+            import Bytes
+            import Cas
+            entry(start: ptr) -> u32 {
+              if Cas.write_record("{{root.Replace('\\', '/')}}", "record", "new", 3) { return 0 }
+              Os.out(Cas.failure(), Bytes.length(Cas.failure(), 4096))
+              return 1
+            }
+            """, Path.Combine(Src, "stub", "cas.puck"));
+        var (record, tmp) = (Path.Combine(root, "record"), Path.Combine(root, "tmp"));
+        foreach (var (what, share, wait) in new (string, FileShare?, bool)[] {
+            ("no record yet", null, false), ("nobody reads it", null, false), ("a reader that shares deletion", FileShare.Read | FileShare.Delete, false),
+            ("a reader that lets go", FileShare.Read, true), ("a reader that does not", FileShare.Read, false),
+        }) {
+            if (what != "no record yet") {
+                File.WriteAllText(record, "old");
+            }
+            using var held = share is { } s ? Hold(record, s) : null;
+            var release = Task.Run(() => {
+                if (wait) {
+                    Assert.True(SpinWait.SpinUntil(() => Directory.Exists(tmp) && Directory.GetFiles(tmp).Length > 0 || !Windows, 20_000), "the writer reaches its rename");
+                    Thread.Sleep(50);
+                    held!.Dispose();
+                }
+            });
+            var watch = Stopwatch.StartNew();
+            var (exit, output) = RunProgram(program);
+            watch.Stop();
+            release.GetAwaiter().GetResult();
+            var blocked = Windows && share == FileShare.Read && !wait;
+            Assert.Equal(blocked ? 1 : 0, exit, $"{what}: {output}");
+            using (var now = new StreamReader(Hold(record, FileShare.ReadWrite | FileShare.Delete))) {
+                Assert.Equal(blocked ? "old" : "new", now.ReadToEnd(), $"{what}: the record");
+            }
+            Assert.Equal(0, Directory.GetFiles(tmp).Length, $"{what}: nothing left in tmp");
+            if (blocked) {
+                Assert.True(output.StartsWith("rename to ", StringComparison.Ordinal) && output.EndsWith("/record: OS error 32", StringComparison.Ordinal), $"it names the OS's error: {output}");
+                Assert.True(watch.ElapsedMilliseconds is >= 500 and < 5000, $"it waits its half second, {watch.ElapsedMilliseconds} ms");
+            }
+        }
+    }
+}

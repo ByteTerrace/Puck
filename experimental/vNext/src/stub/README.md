@@ -25,6 +25,14 @@ word rings the bell the node gave, so the node ends at once, checkpointing its w
 (SIGKILL, `TerminateProcess`) checkpoints nothing. Laws `stub/quit-resume`, `stub/quit-installed` and
 `stub/kill-restart`.
 
+## Records under a reader
+
+`Cas.write_record` is the one way a record (the install record, a staged stub, the selector's copy) is replaced. On Windows
+the os module renames with POSIX semantics, so a reader that shares deletion is no obstacle, and `Cas` waits up to half a
+second for one that does not, then refuses (`REL23`, `spec/release.md` §4). A trial's promotion never waits on the tick
+thread: `ready` tries once, the thread's later waits try every 100 ms, and `settle` a last time once the node has returned.
+Laws `stub/record-held`, `stub/promote-held`, `stub/checkpoint-held` and `stub/selector-held`.
+
 ## Measurement (M3)
 
 A long run's whole-process committed bytes stay inside the plan's declared pools plus the stub's fixed overhead (law

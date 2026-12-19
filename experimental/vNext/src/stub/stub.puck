@@ -996,7 +996,7 @@ fn update(root: ptr, server: ptr, trial: bool) -> u32 {
   }
   let length = record_with(record, count, accepted_name, load(u64, m + 16), if staged then m + 240 else null, out)
   if not Cas.write_record(root, "install", out, length) {
-    say_store("refused: the install record could not be written; running the installed release")
+    say_store("refused REL23: the install record could not be replaced; running the installed release")
     return 0
   }
   say("accepted head ")
@@ -1060,7 +1060,7 @@ fn first_install(root: ptr, server: ptr, channel: ptr, own_text: ptr) -> u32 {
   n = wrap(min(n, 980) + Bytes.decimal(out + min(n, 980), load(u64, m + 16)))
   n = Bytes.append(out, u32(min(n, 1010)), "\n")
   if not Cas.write_record(root, "install", out, n) {
-    say_store("refused: the install record could not be written")
+    say_store("refused REL23: the install record could not be replaced")
     return 1
   }
   say("installed head ")
@@ -1207,7 +1207,7 @@ fn launch_installed(root: ptr, server: ptr, trial: bool, plays: ptr, played: u32
   if kept > had {
     sort_lines(lines, kept)
     if not rewrite(root, record, count, lines, kept) {
-      say_store("refused: the install record could not be written")
+      say_store("refused REL23: the install record could not be replaced")
       return 1
     }
   }
@@ -1407,6 +1407,7 @@ fn launch(root: ptr, given: ptr, manifest: ptr, named: ptr, sequence: u64, first
     let result = run(target, host, block, record)
     Os.release(record)
     if result != 1 {
+      Host.settle()
       Os.quit_ended()
       return result
     }

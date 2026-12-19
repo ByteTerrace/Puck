@@ -137,6 +137,28 @@ names it, and the replay resumes after its tick with the recording's next tick, 
 tick behind it. The checkpoint must be in the store, whole, of the recording's world, with its plan and snapshot in the
 store, or the run is refused before it starts.
 
+**A record another program reads.** The record is replaced while scanners, backups and tools may have it open. Linux
+replaces a file under any reader. On Windows it depends on how the reader opened it (measured on build 26300, NTFS, 20
+times each, the same every time):
+
+| The replacement | Nobody reads | A reader that shares deletion | A reader that does not |
+|---|---|---|---|
+| `MoveFileExW`, `MOVEFILE_REPLACE_EXISTING` | replaced | error 5 | error 5 |
+| `FileRenameInfoEx`, replace | replaced | error 5 | error 5 |
+| `FileRenameInfoEx`, replace and POSIX semantics | replaced | replaced | error 32 |
+| `ReplaceFileW` | replaced | replaced | error 32 |
+
+So the store renames with POSIX semantics and then flushes the file: the reader goes on reading the old bytes, and the
+next one to open the name gets the new. `ReplaceFileW` does no more and needs the old file to exist. (`MoveFileEx`
+remains for a file system without those semantics.) Under a reader that does not share deletion nothing works until it
+lets go, so a writer tries again every 10 ms for up to half a second and then refuses with `REL23`, the old record whole:
+Windows gives a closing program 5 s, and a quit may replace the record five times (a promotion and four worlds'
+checkpoint lines), so this spends at most half of it waiting. Every record and every staged stub is written this way.
+A promotion (§5's acknowledgement) runs on the node's tick thread, which must not wait: `host.ready` tries once, says
+`REL23` if it could not, and then tries every 100 ms for as long as the node runs and once more, with the half second,
+after it returns. Only a program that holds the record through all of that leaves the stub a trial, which the next
+launch rolls back; the log says so.
+
 With no arguments the selector uses its own directory as the store, and the stub the record's server, so a
 shortcut that carries no launch options starts the game; `selector setup <dir> <server> <channel> <digest>` is a
 player's whole install: it places the selector in `<dir>` and runs the first install there, the record naming the server.
@@ -196,6 +218,7 @@ it: a selector update staged as a trial selector that the old selector launches 
 | `REL20` | `the P-384 signature needs r and s in [1, n - 1]` |
 | `REL21` | `the key must be an uncompressed point on P-384` |
 | `REL22` | `stub {platform} carries the public test root, which trusts anyone who reads spec/release.md; link it with the owner's root, src/stub/root.puck` |
+| `REL23` | `the install record could not be replaced ({operation} {path}: OS error {n}); {what follows}`, where error 32 or 5 on Windows means another program holds it open: close that program |
 
 ## Vectors
 
