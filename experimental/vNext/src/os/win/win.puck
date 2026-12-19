@@ -166,6 +166,8 @@ fn release_class(host: Host) {
   }
 }
 
+export fn windows() -> bool { return true }
+
 export fn open(host: Host, os: ptr, width: u32, height: u32, title: ptr, length: u32) -> u32 {
   if length > 32767 or load(u32, os + handle) != 0 { return 1 }
   let create = host.sym(library = "user32.dll", symbol = "CreateWindowExW")

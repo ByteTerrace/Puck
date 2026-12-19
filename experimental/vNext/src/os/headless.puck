@@ -6,6 +6,8 @@ export fn vulkan(host: Host) -> ptr { return null }
 
 export fn surface_extension() -> ptr { return "" }
 
+export fn windows() -> bool { return false }
+
 export fn open(host: Host, os: ptr, width: u32, height: u32, title: ptr, length: u32) -> u32 { return 1 }
 
 export fn surface(host: Host, os: ptr, instance: ptr, gipa: ptr) -> u64 { return 0 }
