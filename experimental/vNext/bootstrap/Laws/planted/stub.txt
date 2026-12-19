@@ -146,13 +146,13 @@ laws: stub/ release/
 
 bug: a world goes on from the checkpoint before its newest
 in: src/stub/stub.puck
-- if good { Bytes.copy(out, names, 64) }
-+ if good { Bytes.copy(out, names + 32, 64) }
+- if good { Bytes.copy(address(out), names, size(Boots.Kept)) }
++ if good { Bytes.copy(address(out), names + 32, size(Boots.Kept)) }
 laws: stub/ node/
 
 bug: worlds of one family are sorted by nothing
 in: src/stub/stub.puck
-- return order < 0 or order == 0 and Bytes.order(a + 32, 32, b + 32, 32) < 0
+- return order < 0 or order == 0 and Bytes.order(address(a.entry.world), 32, address(b.entry.world), 32) < 0
 + return order < 0
 laws: stub/ node/
 
