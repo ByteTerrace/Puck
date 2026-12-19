@@ -15,7 +15,7 @@ public static partial class StubLaws {
     /// <summary>The os module's calls that change the disk, what each gives when the disk refuses it, and the paths it is given.</summary>
     static readonly (string Head, string Name, string Refused, string Paths)[] Writes = [
         ("export fn open_new(path: ptr) -> u64 {", "create", "0", "path, null"), ("export fn write(file: u64, bytes: ptr, count: u64) -> bool {", "write", "false", "null, null"),
-        ("export fn sync(file: u64) -> bool {", "sync", "false", "null, null"), ("export fn rename(from: ptr, to: ptr, replace: bool) -> bool {", "rename", "false", "from, to"),
+        ("export fn sync(file: u64) -> bool {", "sync", "false", "null, null"), ("export fn rename(from: ptr, to: ptr) -> bool {", "rename", "false", "from, to"),
         ("export fn remove(path: ptr) -> bool {", "remove", "false", "path, null"), ("export fn make_dir(path: ptr) -> bool {", "mkdir", "false", "path, null"),
         ("export fn sync_dir(path: ptr) -> bool {", "syncdir", "false", "path, null"), ("export fn make_executable(path: ptr) -> bool {", "chmod", "false", "path, null"),
     ];
@@ -37,14 +37,13 @@ public static partial class StubLaws {
 
     /// <summary>
     /// This machine's os module for a stub in the laws' own process: whoever's address is in the cell 'watcher' is asked before each of those calls, and answers
-    /// 0 to go on, 1 for the disk to refuse it, 3 for half of a write. It hears what the stub says, and decides whether this file system can sync a directory.
+    /// 0 to go on, 1 for the disk to refuse it, 3 for half of a write. It hears what the stub says.
     /// </summary>
     internal static string WatchedOs() {
         var text = OsText;
         foreach (var (head, name, refused, paths) in Writes) {
             text = Once(text, head, $"{head}\n  let fate = step(\"{name}\", {paths}, 0){(name == "write" ? "\n  if fate == 3 { halved(file, bytes, count / 2) }" : "")}\n  if fate != 0 {{\n    refuse()\n    return {refused}\n  }}\n ");
         }
-        text = Once(text, "export fn cannot_sync_dir() -> bool {", "export fn cannot_sync_dir() -> bool {\n  if step(\"unsynced\", null, null, 0) != 0 { return true }\n ");
         text = Once(text, "export fn out(bytes: ptr, count: u64) -> bool {", "export fn out(bytes: ptr, count: u64) -> bool {\n  if step(\"said\", bytes, null, count) != 0 { return true }\n ");
         var (foreign, body) = Failing;
         return Once(text, foreign[..(foreign.IndexOf('\n') + 1)], foreign) + $$"""
@@ -70,8 +69,8 @@ public static partial class StubLaws {
         text = Once(text, "export fn unix_seconds() -> u64 {", "export fn unix_seconds() -> u64 {\n  let told = told_clock()\n  if told != 0 { return told }\n ");
         // Independent of the write sweep, pause a replacement or refuse a particular reservation or child start.
         foreach (var (head, condition, action) in new[] {
-            (Writes[3].Head, "replace and special(119)", "refuse() return false"),
-            (Writes[3].Head, "replace and special(112)", "out(\"paused\\n\", 7) sleep_ms(3000)"),
+            (Writes[3].Head, "special(119)", "refuse() return false"),
+            (Writes[3].Head, "special(112)", "out(\"paused\\n\", 7) sleep_ms(3000)"),
             ("export fn reserve(bytes: u64) -> ptr {", "bytes == 1048576 and special(109)", "return null"),
             ("export fn run_program(path: ptr, arguments: ptr, n: u32) -> u64 {", "special(120)", "return 0x100000000 }\n  if special(113) { end_now()"),
             ("export fn sync_dir(path: ptr) -> bool {", "special(121)", "var i: u64 = 0 while i < 1024 and load(u8, path + i) != 0 bound 1024 { i = i + 1 } out(path, i) out(\"\\n\", 1)"),

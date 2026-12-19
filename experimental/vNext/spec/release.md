@@ -95,6 +95,13 @@ record <hash>                     SHA-256 of every byte before this line (REL17)
 Check the seal and exact line order before using any field (`REL17`). Skipping even one line could restart a saved
 world at genesis. Only an absent record permits a fresh install. Restore a known good copy to retain identities.
 
+### The disk
+
+As the game starts, and before it writes, the selector and stub try the store's disk. It must keep a second opening of a
+locked file out (Linux refuses with `ENOLCK`, `ENOSYS` or `EOPNOTSUPP` where it cannot lock) and sync a directory (`EINVAL`
+where it cannot). Otherwise the player is told to move the game to a normal disk, and it ends with nothing changed.
+exFAT can do both. Law `stub/odd-disk`.
+
 ### Replacing the record
 
 1. Take locks in order. Hold `open` shared ([channel §4](channel.md)), then `trial` if needed (nonblocking), then
@@ -102,11 +109,10 @@ world at genesis. Only an absent record permits a fresh install. Restore a known
    the replacement. On mismatch retry from the new record. Even first install checks absence under this lock.
 2. Flush a temporary file and rename it over the old one. Linux syncs the directories. Windows uses
    `FileRenameInfoEx` with POSIX semantics so readers sharing deletion can finish on the old bytes, then flushes
-   the file. The fallback is `MoveFileExA(MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)`.
+   the file. exFAT lacks these semantics and gets `MoveFileExA(MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)`.
 3. Retry held reads and renames every 10 ms, writer lock contention every 1 ms, each up to 0.5 s.
    A writer timeout costs the write (`REL23`). A delayed lock holder could still resume and overwrite a save.
-   Release `lock` before waiting for a child. Linux `ENOLCK`, `ENOSYS` or `EOPNOTSUPP` counts as a granted lock
-   with one warning per process. Concurrent launches there can lose changes or try a stub twice.
+   Release `lock` before waiting for a child.
 
 ### Installed worlds and replays
 
@@ -127,7 +133,7 @@ Recordings hash the same with saves or without, and a replay is not saved.
 - An arena with no room in the saves pool is saved only at a clean exit (`BUD04`). Other worlds are saved as usual.
 
 Remove only saves of this process, and only once two newer checkpoints continue them and the synced record no longer
-names them: first the checkpoint, then its snapshot. Where a directory cannot be synced (`EINVAL`) remove nothing. A
+names them: first the checkpoint, then its snapshot. A
 kill between two steps leaves something unused, never something missing. A held file waits for the next save.
 
 On clean exit the node stores a snapshot and checkpoint for each ticked device world (`NOD18` on store failure).

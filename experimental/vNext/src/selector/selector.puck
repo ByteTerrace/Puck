@@ -194,7 +194,7 @@ entry(start: ptr) -> u32 {
       return 1
     }
     Os.make_dir(b)
-    Cas.enter(b)
+    if not Cas.enter(b) { return 1 }
     if Bytes.equal(a, "setup", 6) { return setup(b, c, d, e) }
     return install(b, c, d, e)
   }
@@ -329,7 +329,7 @@ fn try_alone(root: ptr, server: ptr, record: ptr, count: u64, staged: ptr, made:
 
 // The launch loop: a trial once, then the active stub; a stub's exit 2 sends it round again.
 fn launch(root: ptr, server: ptr) -> u32 {
-  Cas.enter(root)
+  if not Cas.enter(root) { return 1 }
   let record = stack(65536)
   let path = stack(1024)
   for round in 0..16 {

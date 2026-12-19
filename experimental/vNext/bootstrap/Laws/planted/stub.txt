@@ -245,12 +245,6 @@ in: src/stub/host.puck
 + note_save(world, name, true, body + 143, true)
 laws: node/save
 
-bug: a save removes what a power cut may bring back
-in: src/stub/host.puck
-- if load(ptr, address(saves)) == null or Cas.may_come_back() { return }
-+ if load(ptr, address(saves)) == null { return }
-laws: node/save
-
 bug: saves that the record left stay for ever
 in: src/stub/host.puck
 - if replaced == 0 { forget(world, had + 32, names) }

@@ -132,9 +132,11 @@ entry(start: ptr) -> u32 {
   }
   if has_a and (Bytes.equal(verb, "first", 6) or Bytes.equal(verb, "put", 4) or Bytes.equal(verb, "fetch", 6)) {
     Os.make_dir(a)
-    Cas.enter(a)
+    if not Cas.enter(a) { return 1 }
   }
-  if has_a and (Bytes.equal(verb, "plan", 5) or Bytes.equal(verb, "image", 6)) { Cas.enter(a) }
+  if has_a and (Bytes.equal(verb, "plan", 5) or Bytes.equal(verb, "image", 6)) {
+    if not Cas.enter(a) { return 1 }
+  }
   if Bytes.equal(verb, "run", 4) and has_a {
     // run <store> [<server>] [--trial] [--record] [--play <family> <recording> [--switch <tick> <plan>]... [--from <checkpoint>]]...
     Os.listen_quit()
@@ -204,7 +206,7 @@ entry(start: ptr) -> u32 {
         }
       }
     }
-    Cas.enter(a)
+    if not Cas.enter(a) { return 1 }
     // No server given: the record's, if it names one (spec/release.md §4).
     if u64(server) == 0 { server = record_server(a, b) }
     if u64(server) != 0 {

@@ -677,7 +677,7 @@ fn note_save(world: ptr, name: ptr, own: bool, snapshot: ptr, snapshot_own: bool
 
 // A synced replacement displaces the old second name. Retry a held file from the step that failed.
 fn forget(world: ptr, older: ptr, names: ptr) {
-  if load(ptr, address(saves)) == null or Cas.may_come_back() { return }
+  if load(ptr, address(saves)) == null { return }
   for i in 0..saves_most {
     let record = saved_at(i)
     let stage = load(u32, record)

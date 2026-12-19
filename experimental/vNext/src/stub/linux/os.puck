@@ -11,7 +11,6 @@ foreign sysv "libc.so.6" {
   fn sys_close(fd: i32) -> i32 as "close" version "GLIBC_2.2.5"
   fn sys_fsync(fd: i32) -> i32 as "fsync" version "GLIBC_2.2.5"
   fn sys_lseek(fd: i32, offset: i64, whence: i32) -> i64 as "lseek" version "GLIBC_2.2.5"
-  fn sys_renameat2(from_dir: i32, from: ptr, to_dir: i32, to: ptr, flags: u32) -> i32 as "renameat2" version "GLIBC_2.28"
   fn sys_rename(from: ptr, to: ptr) -> i32 as "rename" version "GLIBC_2.2.5"
   fn sys_unlink(path: ptr) -> i32 as "unlink" version "GLIBC_2.2.5"
   fn sys_opendir(path: ptr) -> ptr as "opendir" version "GLIBC_2.2.5"
@@ -24,7 +23,6 @@ foreign sysv "libc.so.6" {
   fn sys_munmap(address: ptr, length: u64) -> i32 as "munmap" version "GLIBC_2.2.5"
   fn sys_madvise(address: ptr, length: u64, advice: i32) -> i32 as "madvise" version "GLIBC_2.2.5"
   fn sys_chmod(path: ptr, mode: u32) -> i32 as "chmod" version "GLIBC_2.2.5"
-  fn sys_lstat(path: ptr, status: ptr) -> i32 as "lstat" version "GLIBC_2.33"
   fn sys_readlink(path: ptr, buffer: ptr, size: u64) -> i64 as "readlink" version "GLIBC_2.2.5"
   fn sys_pipe(fds: ptr) -> i32 as "pipe" version "GLIBC_2.2.5"
   fn sys_fork() -> i32 as "fork" version "GLIBC_2.2.5"
@@ -107,12 +105,8 @@ export fn sync(file: u64) -> bool { return sys_fsync(fd(file)) == 0 }
 
 export fn close(file: u64) { sys_close(fd(file)) }
 
-// Renames from to to: replacing an existing to (rename), or refusing to (renameat2 with RENAME_NOREPLACE). Linux makes
-// the rename durable only with the directory's fsync, sync_dir.
-export fn rename(from: ptr, to: ptr, replace: bool) -> bool {
-  if replace { return sys_rename(from, to) == 0 }
-  return sys_renameat2(-100, from, -100, to, 1) == 0
-}
+// Renames from to to, over what is there. Linux makes the rename durable only with the directory's fsync, sync_dir.
+export fn rename(from: ptr, to: ptr) -> bool { return sys_rename(from, to) == 0 }
 
 // Whether the call that just failed did because another program has the file: lock_file's EWOULDBLOCK. Nothing else fails so here,
 // since a rename replaces a file whoever has it open.
@@ -125,21 +119,17 @@ export fn lock_file(path: ptr) -> u64 { return locked(path, 6) }
 // The same, but beside others that open it so: lock_file and share_file refuse each other, and no two share_file do (LOCK_SH).
 export fn share_file(path: ptr) -> u64 { return locked(path, 5) }
 
-// 1 once flock has said that the file system has no locks.
-cell lockless
-
-// Whether the store's file system has no locks: lock_file and share_file then give every file they can open, and nothing is kept out by it.
-export fn cannot_lock() -> bool { return load(u32, address(lockless)) != 0 }
+// Whether the lock that was just refused was refused because the file system has none: ENOLCK, ENOSYS or EOPNOTSUPP.
+export fn no_locks() -> bool {
+  let code = load(i32, sys_errno())
+  return code == 37 or code == 38 or code == 95
+}
 
 fn locked(path: ptr, operation: i32) -> u64 {
   let file = sys_open(path, 0x80042, 420)
   if file < 0 { return 0 }
   if sys_flock(file, operation) == 0 { return handle(file) }
   let code = load(i32, sys_errno())
-  if code == 37 or code == 38 or code == 95 {        // ENOLCK, ENOSYS, EOPNOTSUPP
-    store(u32, address(lockless), 1)
-    return handle(file)
-  }
   sys_close(file)
   store(i32, sys_errno(), code)
   return 0
@@ -151,45 +141,26 @@ export fn absent() -> bool {
   return code == 2 or code == 20
 }
 
-// 1 when the last directory sync_dir was asked for is of a file system that has no such operation.
-cell unsyncable
-
 // fsync of the directory itself, after a rename into it (spec/channel.md §4).
 export fn sync_dir(path: ptr) -> bool {
-  store(u32, address(unsyncable), 0)
   let directory = sys_open(path, 0x90000)
   if directory < 0 { return false }
   let synced = sys_fsync(directory) == 0
   let code = load(i32, sys_errno())
   sys_close(directory)
-  if synced { return true }
-  if code == 22 { store(u32, address(unsyncable), 1) }
   store(i32, sys_errno(), code)
-  return false
+  return synced
 }
 
 // Whether sync_dir just failed because the file system has no fsync for a directory, which it says with EINVAL.
-export fn cannot_sync_dir() -> bool { return load(u32, address(unsyncable)) != 0 }
+export fn no_directory_sync() -> bool { return load(i32, sys_errno()) == 22 }
 
 export fn remove(path: ptr) -> bool { return sys_unlink(path) == 0 }
 
 foreign puck { fn owned_file(name: ptr) -> bool }
 
-// When the file at path was last written, by its file system's clock, in seconds since 1970; 0 when that cannot be had.
-fn written(path: ptr) -> u64 {
-  let status = stack(144)      // struct stat: st_mtim at 88
-  if sys_lstat(path, status) != 0 { return 0 }
-  return load(u64, status + 88)
-}
-
-// Remove only the store's temporary files, never directories. The directory path is at most 700 bytes. With a path at beside, only those
-// last written more than a day before the file there.
-export fn remove_files(path: ptr, owned: ptr, beside: ptr) {
-  var now: u64 = 0
-  if u64(beside) != 0 {
-    now = written(beside)
-    if now == 0 { return }
-  }
+// Remove only the store's temporary files, never directories. The directory path is at most 700 bytes.
+export fn remove_files(path: ptr, owned: ptr) {
   let directory = sys_opendir(path)
   if u64(directory) == 0 { return }
   let name = stack(1024)
@@ -206,10 +177,6 @@ export fn remove_files(path: ptr, owned: ptr, beside: ptr) {
     for k in 0..256 {
       store(u8, name + n + 1 + u64(k), load(u8, found + 19 + u64(k)))
       if load(u8, found + 19 + u64(k)) == 0 { break }
-    }
-    if now != 0 {
-      let last = written(name)
-      if last == 0 or sat(last + 86400) >= now { continue }
     }
     remove(name)
   }

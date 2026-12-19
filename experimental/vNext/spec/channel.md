@@ -52,14 +52,12 @@ The stub uses these rules when fetching into its local store.
   Hash each download before publishing it. Even with an unchanged head, recheck stored bytes against their names
   and replace missing or damaged objects (`PKM20` if unavailable).
 - After creating the store, a launch holding `<store>/open` exclusively sweeps only `tmp/puck-<32 lowercase hex>`
-  and `tmp/puck-<64 lowercase hex>` (the latter with `.exe` on Windows). Without locks it takes only files over a day
-  older than a fresh probe by filesystem time. Writers hold a shared lock for life. After 0.5 s of contention the
+  and `tmp/puck-<64 lowercase hex>` (the latter with `.exe` on Windows). Writers hold a shared lock for life. After 0.5 s of contention the
   process stays read-only and retries the lock on each write.
-- Flush the temporary file before renaming. Try a non-replacing rename for objects, keep a verified duplicate
-  and allow replacement only for missing or corrupt objects. Set execute permission before publishing Linux programs
+- Flush the temporary file before renaming. Keep a verified duplicate of an object and
+  rename over a missing or corrupt one. Set execute permission before publishing Linux programs
   and again on launching a stored stub, since copying can lose the mode.
-- On Linux the stub syncs `tmp` then the destination directory up through the store root. Only directory `EINVAL`
-  counts as success with a warning once per process. A power cut may then undo the rename. The bootstrap store
+- On Linux the stub syncs `tmp` then the destination directory up through the store root. The bootstrap store
   syncs each newly created directory's parent and, after a move, the destination directory then `tmp`.
 
 ## 5. Build associations: `/d/<build_key>`

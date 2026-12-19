@@ -163,17 +163,11 @@ export fn sync(file: u64) -> bool { return FlushFileBuffers(ptr(file)) != 0 }
 
 export fn close(file: u64) { CloseHandle(ptr(file)) }
 
-// Renames from to to: replacing an existing to, or refusing to; durable when this returns.
-export fn rename(from: ptr, to: ptr, replace: bool) -> bool {
-  if replace { return replace_file(from, to) }
-  return MoveFileExA(from, to, 8) != 0    // MOVEFILE_WRITE_THROUGH
-}
-
 // MoveFileEx refuses to replace a file that any program has open, even one that shares its deletion. A rename with POSIX
 // semantics (FileRenameInfoEx) takes the name from a file open that way, whose reader goes on reading the old bytes; a
 // reader that does not share deletion refuses every way there is (in_use). The flush after it makes the rename durable. A
-// file system without these semantics (FAT) gets MoveFileEx.
-fn replace_file(from: ptr, to: ptr) -> bool {
+// file system without these semantics (exFAT, on many an external disk) gets MoveFileEx.
+export fn rename(from: ptr, to: ptr) -> bool {
   let file = handle(CreateFileA(from, 0x40010000, 7, null, 3, 0x80, null))    // GENERIC_WRITE and DELETE
   if file == 0 { return false }
   // FILE_RENAME_INFO: the flags (replace if exists, POSIX semantics), no root, the name's bytes, the name in UTF-16.
@@ -211,19 +205,17 @@ export fn absent() -> bool {
 
 // After a rename the directory is durable already on Windows (see rename); Linux syncs it.
 export fn sync_dir(path: ptr) -> bool { return true }
-export fn cannot_sync_dir() -> bool { return false }
+export fn no_directory_sync() -> bool { return false }
 
 // Windows opens a file for one program alone on every file system it has.
-export fn cannot_lock() -> bool { return false }
+export fn no_locks() -> bool { return false }
 
 export fn remove(path: ptr) -> bool { return DeleteFileA(path) != 0 }
 
 foreign puck { fn owned_file(name: ptr) -> bool }
 
-// Remove only the store's temporary files, never directories. The directory path is at most 700 bytes. beside is
-// for a file system without locks, which Windows has none of (cannot_lock): with it nothing is removed.
-export fn remove_files(path: ptr, owned: ptr, beside: ptr) {
-  if u64(beside) != 0 { return }
+// Remove only the store's temporary files, never directories. The directory path is at most 700 bytes.
+export fn remove_files(path: ptr, owned: ptr) {
   let name = stack(1024)
   var n: u64 = 0
   while n < 700 and load(u8, path + n) != 0 bound 700 {
