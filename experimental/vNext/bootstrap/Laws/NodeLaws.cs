@@ -250,7 +250,7 @@ public static unsafe partial class NodeLaws {
             ("no migration from the running arena", Put(spin.Plan with { Migrations = Seq<MigrationEntry>.Empty }), "PLN10"),
             ("a migration that reads past the running arena", Put(spin.Plan with { Migrations = new[] { new MigrationEntry(from, new MigrationOp[] { new MigrationOp.CopyBytes(4090, 64, 16) }) } }), "PLN11"),
             ("an image the channel lacks", Put(constant.Plan with { Code = new[] { new CodeEntry(absent, Seq<CodeSlot>.Empty) } }), "NOD05"),
-            ("an image that is none", Put(constant.Plan with { Code = new[] { new CodeEntry(constant.Plan.Blocks[1].Layout, Seq<CodeSlot>.Empty) } }), "PKM01"),
+            ("an image that is none", Put(constant.Plan with { Code = new[] { new CodeEntry(constant.Plan.Blocks[1].Layout, Seq<CodeSlot>.Empty) } }), "PKM02"),
             ("an export the image has not", Put(constant.Plan with { Blocks = constant.Plan.Blocks.Select((b, i) => i == 1 ? b with { Tick = 9 } : b).ToArray() }), "NOD08"),
             ("more code than the pool holds", Put(constant.Plan with { Code = Enumerable.Repeat(constant.Plan.Code[0], 4000).ToArray() }), "BUD04"),
             ("an arena larger than the pool", Put(constant.Plan with { ArenaSize = 1 << 30 }), "BUD04"),

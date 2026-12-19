@@ -1464,6 +1464,28 @@ public static partial class StubLaws {
     }
 
     /// <summary>
+    /// The stub's checks of an image before it maps one (src/stub/pkm.puck) refuse each image vector with the code
+    /// Formats' reader gives, in the reader's order: bad magic in fewer than the header's 128 bytes is PKM02, not PKM01.
+    /// </summary>
+    [Law("stub/pkm-check")]
+    public static void PkmCheck() {
+        var c = new Session().Compile([Files.Read(Src, Path.Combine(Src, "stub", "pkm.puck"))], false);
+        using var m = new MappedModules(c, "Pkm");
+        var dir = Path.Combine(Paths.Vectors, "image");
+        foreach (var file in Directory.GetFiles(dir, "*.hex").Order(StringComparer.Ordinal)) {
+            var bytes = Formats.Hex.ReadVector(File.ReadAllText(file));
+            uint want = 0;
+            try {
+                Pkm.Decode(bytes);
+            } catch (Refusal r) {
+                want = uint.Parse(r.Code[3..], System.Globalization.CultureInfo.InvariantCulture);
+            }
+            using var image = new Room(bytes);
+            Assert.Equal(want, (uint)m.Call("Pkm", "check", image, bytes.Length), $"image/{Path.GetFileNameWithoutExtension(file)}: the stub's refusal is the reader's");
+        }
+    }
+
+    /// <summary>
     /// The store (spec/channel.md §4): a put streams a file in while it hashes it and renames it into place; a read verifies;
     /// bytes changed on disk are refused; a put killed mid-write leaves no visible object.
     /// </summary>
