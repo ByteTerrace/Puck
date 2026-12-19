@@ -158,6 +158,9 @@ public sealed class Values {
                 Number(a, 0);
                 return;
         }
+        if (Exits.Folded(next, v => constants.TryGetValue(v.Name, out var c) ? [c] : null) is [[var whole]] && next.Defines.First() is { Type.IsVector: false } folded) {
+            next = new Const(folded, new[] { Literals.Bits(folded.Type, whole) });
+        }
         if ((next is Binary plain ? Simpler(plain, blocks.Count - 1) : next is Compare test ? Chosen(test) : null) is var (instead, value)) {
             if (value is not null) {
                 now[next.Defines.First().Name] = value;

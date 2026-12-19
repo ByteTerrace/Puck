@@ -9,7 +9,8 @@ namespace Puck.Compiler;
 /// guards what is left of it (<see cref="Lowering"/>); the arm that sets the number knows the guard's answer, and needs neither the
 /// number nor the test. This is jump threading (Mueller and Whalley, <i>Avoiding Conditional Branches by Code Replication</i>, PLDI
 /// 1995) on structured code: <c>r = if c { .. yield 1 } else { .. yield 0 }; if r == 0 { rest }</c> is <c>if c { .. } else { ..; rest }</c>.
-/// What both arms would need is copied only where it is next to nothing.
+/// Two that ask the very same condition are one in the same way, and what stands between them, which may read and write, goes into both
+/// arms where it was. What both arms would need is copied only where it is next to nothing.
 /// </summary>
 public sealed class Exits {
     /// <summary>The operations a thread may add to the function, and how many may stand between the two.</summary>
@@ -58,29 +59,33 @@ public sealed class Exits {
 
     /// <summary>Makes the <c>if</c> at a place and the one it decides into one, and says whether there was such a one.</summary>
     bool Thread(List<Instr> all, int at, If first) {
-        if (first.Results.Count == 0 || first.Else is not { } other) {
-            return false;
-        }
-        // What lies between and does not come from the first's results goes before it; the rest goes with the second.
+        // An expression between them that does not come from the first's results goes before both; the rest goes with the second.
         var (before, between) = (new List<Instr>(), new List<Instr>());
         var from = first.Results.Select(v => v.Name).ToHashSet(StringComparer.Ordinal);
-        var next = at + 1;
-        for (; all[next] is not If; next++) {
-            if (next - at > Between || !Values.IsExpression(all[next])) {
-                return false;
+        for (var next = at + 1; next - at <= Between; next++) {
+            switch (all[next]) {
+                case If second:
+                    // A read or a write between them is copied only for a second that asks the same.
+                    var same = second.Cond == first.Cond;
+                    return (same ? between.Sum(i => (int)Cost.Own(i)) <= Copied : from.Contains(second.Cond.Name) && between.All(Values.IsExpression))
+                        && Join(all, at, next, first with { Else = first.Else ?? new Region(Seq<Value>.Empty, new Instr[] { new Yield(Seq<Value>.Empty) }) }, second, before, between);
+                case Pir.Store or Load:
+                    break;
+                case var i when !Values.IsExpression(i):
+                    return false;
+                case var i when !i.Uses.Any(u => from.Contains(u.Name)):
+                    before.Add(i);
+                    continue;
             }
-            if (all[next].Uses.Any(u => from.Contains(u.Name))) {
-                from.UnionWith(all[next].Defines.Select(d => d.Name));
-                between.Add(all[next]);
-            } else {
-                before.Add(all[next]);
-            }
+            from.UnionWith(all[next].Defines.Select(d => d.Name));
+            between.Add(all[next]);
         }
-        var second = (If)all[next];
-        if (!from.Contains(second.Cond.Name)) {
-            return false;
-        }
-        var (then, otherwise) = (Decided(first.Then), Decided(other));
+        return false;
+    }
+
+    bool Join(List<Instr> all, int at, int next, If first, If second, List<Instr> before, List<Instr> between) {
+        var other = first.Else!;
+        var (then, otherwise) = (Decided(first.Then, true), Decided(other, false));
         if (then is null && otherwise is null) {
             return false;
         }
@@ -98,8 +103,11 @@ public sealed class Exits {
         all.InsertRange(at, [.. before, joined]);
         return true;
 
-        // The second's answer when the first ends in this arm.
-        bool? Decided(Region arm) {
+        // The second's answer when the first ends in this arm. Two arms may read the same, so the arm says which it is.
+        bool? Decided(Region arm, bool held) {
+            if (second.Cond == first.Cond) {
+                return held;
+            }
             var known = new Dictionary<string, BigInteger[]>(StringComparer.Ordinal);
             foreach (var (r, v) in first.Results.Zip(arm.Body[^1].Uses)) {
                 if (constants.TryGetValue(v.Name, out var c)) {

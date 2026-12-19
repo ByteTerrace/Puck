@@ -194,7 +194,7 @@ public sealed partial class Selector {
     /// <c>c</c> call; an image serves both, and calls a <c>c</c> signature's platform thunk through its slot.
     /// </summary>
     public static MachineFunction Select(Module module, Function f, bool executable, Convention platform) {
-        f = Values.Run(module, Exits.Run(f));
+        f = Values.Run(module, Exits.Run(Unroll.Run(f)));
         var s = new Selector(module, f, executable, platform);
         s.Parameters();
         s.Region(f.Body);
@@ -722,7 +722,10 @@ public sealed partial class Selector {
         }
         var once = l.Bound == 1;
         var inits = l.Inits.SelectMany(Of).ToList();
-        Moves([.. once && !counted ? Array.Empty<Operand>() : [counter], .. carried], [.. once && !counted ? Array.Empty<Operand>() : [Operand.Const(counted ? 0 : (ulong)l.Bound)], .. inits]);
+        // A value the loop steps by a constant from a constant counts the turns itself, and the count is it.
+        var (stepped, last) = counted || once ? default : Counted(l);
+        var own = counted || !once && stepped is null;
+        Moves([.. own ? [counter] : Array.Empty<Operand>(), .. carried], [.. own ? [Operand.Const(counted ? 0 : (ulong)l.Bound)] : Array.Empty<Operand>(), .. inits]);
         var (head, turn, end) = (Label(), Label(), Label());
         var results = l.Results.SelectMany(Define).ToList();
         var leaving = new Queue<Action>();
@@ -763,7 +766,11 @@ public sealed partial class Selector {
         }
         if (!once) {
             Mark(turn);
-            Add(new Operation(Code.Turn, [counter.Register], counted ? [counter, Operand.Const((ulong)l.Bound)] : [counter]) { Number = head });
+            if (stepped is not null) {
+                Add(new Operation(Code.JumpUnless, [], [One(stepped), Operand.Const(last)]) { Cmp = Cmp.Eq, Kind = stepped.Type.Kind, Number = head });
+            } else {
+                Add(new Operation(Code.Turn, [counter.Register], counted ? [counter, Operand.Const((ulong)l.Bound)] : [counter]) { Number = head });
+            }
             // What the last turn gave is in the registers it was carried in; what left before that brings its own.
             Moves(results, carried.Select((c, k) => moving.Contains(k) ? c : inits[k]));
             if (leaving.Count > 0) {
@@ -774,6 +781,24 @@ public sealed partial class Selector {
             leave();
         }
         Mark(end);
+    }
+
+    /// <summary>
+    /// A value the loop carries whose next is its own sum with a constant, from a constant, and what it is after the last turn: it is that
+    /// after no other, since the sum was proved not to wrap (linear function test replacement, Cocke and Kennedy 1977).
+    /// </summary>
+    (Value? Stepped, ulong Last) Counted(Loop l) {
+        var next = (Next)l.Body.Body[^1];
+        var first = l.Index ? 1 : 0;
+        for (var k = 0; k < l.Inits.Count; k++) {
+            var p = l.Body.Params[first + k];
+            if (p.Type is { IsInt: true, IsVector: false, Width: 32 or 64 } && Constant(l.Inits[k]) is { } from
+                && l.Body.Body.FirstOrDefault(i => i.Defines.Any(d => d.Name == next.Values[k].Name)) is Binary { Op: Arith.Add, Mode: Mode.Proved } b && b.A == p && Constant(b.B) is { IsZero: false } step
+                && from + step * l.Bound is var last && BigInteger.Abs(last) <= int.MaxValue) {
+                return (p, (ulong)(long)last);
+            }
+        }
+        return default;
     }
 
     /// <summary>What the numbers known on one way through a region decide: whether the loop goes on, or null where they do not.</summary>
