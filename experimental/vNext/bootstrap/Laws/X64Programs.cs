@@ -346,7 +346,7 @@ public static class X64Programs {
     }
 
     /// <summary>Cuts lines while the failure stays (Zeller and Hildebrandt's delta debugging, 2002).</summary>
-    static string Reduce(string text, Func<string, bool> fails) {
+    internal static string Reduce(string text, Func<string, bool> fails) {
         var lines = text.Split('\n').ToList();
         for (var shrunk = true; shrunk;) {
             shrunk = false;
