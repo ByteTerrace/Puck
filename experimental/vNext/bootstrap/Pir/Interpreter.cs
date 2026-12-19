@@ -67,6 +67,10 @@ public sealed class Interpreter(Module module, byte[] memory) {
 
     Instr Run(Seq<Instr> body, Dictionary<string, BigInteger[]> env, out BigInteger[][] values) {
         foreach (var i in body) {
+            // Count terminators as well, so even a loop containing only next consumes its budget.
+            if (--Steps < 0) {
+                throw new InvalidOperationException("it takes more steps than it was given");
+            }
             switch (i) {
                 case Yield y: values = [.. y.Values.Select(v => env[v.Name])]; return y;
                 case Next n: values = [.. n.Values.Select(v => env[v.Name]), .. (n.While is { } w ? [env[w.Name]] : Array.Empty<BigInteger[]>())]; return n;
@@ -78,9 +82,6 @@ public sealed class Interpreter(Module module, byte[] memory) {
     }
 
     void Step(Instr instr, Dictionary<string, BigInteger[]> env) {
-        if (--Steps < 0) {
-            throw new InvalidOperationException("it takes more steps than it was given");
-        }
         BigInteger[] V(Value v) => env[v.Name];
         void Set(Value v, BigInteger[] x) => env[v.Name] = x;
         // An address is 64 bits and wraps as the processor's do (spec/pir.md §3.2).
