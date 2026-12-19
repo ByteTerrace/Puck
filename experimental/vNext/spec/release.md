@@ -110,7 +110,7 @@ server <a.b.c.d:port>            optional: the channel server the stub asks for 
 active <hash>                     the stub the selector launches
 previous <hash>                   the stub before it (64 zeros if none)
 trial <hash>                      a stub under trial (64 zeros if none)
-attempts <0 or 1>                 trial launches made
+attempts <0, 1 or 2>              how far the trial came: 0 not started, 1 marked to start, 2 begun, or marked twice
 manifest <hash>                   the verified manifest of the active release
 sequence <n>                      its sequence
 tried <hash> <n>                  optional: the manifest and sequence of the release whose stub is the trial, or was rolled back
@@ -240,16 +240,17 @@ Stubs live in immutable directories `stubs/<hash>/puck.exe` (Windows) or `stubs/
 checks the SHA-256 of the stub it launches against the record. One that is missing or damaged it places again from the store's object
 of that name, fetched from the channel when the object is missing or damaged too; where neither gives the active stub it says so and
 launches `previous`, and with no stub whole it refuses (law `stub/damaged-stub`). With a trial and `attempts 0`, it verifies or repairs the program and writes `attempts 1`,
-then launches the trial with `--trial`; a trial that reaches a healthy running node acknowledges by rewriting the record
+then launches the trial with `--trial`, which writes `attempts 2` before anything else; a trial that reaches a healthy running node acknowledges by rewriting the record
 (`active` = trial, `previous` = the old active, `trial` zero, `attempts 0`, `manifest` and `sequence` from the `tried` line, which
 goes): healthy is the node's judgment, given by
 `host.ready` (`spec/abi.md` §5, entry 27) once its worlds have started and each has completed a tick, and a crash after
 it is the node's or a plan's, not the stub's, so it is not rolled back. Otherwise (the trial exits, crashes or never
-acknowledges, or `attempts` was already 1) the selector clears the trial and launches `active`. Where it cannot write the record (a full
+acknowledges, or `attempts` was already 2) the selector clears the trial and launches `active`. Where it cannot write the record (a full
 disk, a program that holds it) it says `REL23` and launches `active` as the record stands: a trial not yet made waits for a launch that can write (law `stub/selector-held`).
 When the OS reports that the child could not start, the selector names its path, restores attempts 0 if it can and runs the active stub
-(law `stub/trial-not-started`). A close-on-exec pipe on Linux separates exec failure from a real exit 127 (`stub/trial-exit`). A kill between marking and starting, or a failure
-to restore the mark, is indistinguishable on disk from an attempted trial. The selector holds `<store>/trial`, a file the system releases when its
+(law `stub/trial-not-started`). A close-on-exec pipe on Linux separates exec failure from a real exit 127 (`stub/trial-exit`). An `attempts 1` that a launch finds is a start
+cut short before the stub began, as by a power cut: the trial is started once more, marked `attempts 2`, so one that stops every launch before it
+begins stops two (law `stub/trial-interrupted`). The selector holds `<store>/trial`, a file the system releases when its
 holder ends, for as long as a trial runs: a second copy of the game that meets it launches `active` and leaves the record alone
 (law `stub/copies-trial`). No step leaves the
 machine without a launchable stub (the attack on C 11's two renames).
@@ -259,7 +260,7 @@ release the active stub runs while another is tried, and `tried` names the one o
 rollback clears the trial and leaves the line: the active stub goes on with its own release, and a head of that name is not tried again
 (one attempt, for a release that hangs would hold every launch). The verified head on `tried` becomes the starting point for §3's parent walk and sequence check.
 This keeps two old failed releases from alternating forever. A delayed downloader checks the line again before staging
-(laws `stub/tried-sequence` and `stub/trial-during-download`). After an interrupted attempt, even a good release can be
+(laws `stub/tried-sequence` and `stub/trial-during-download`). After an attempt interrupted once it began, even a good release can be
 skipped until the publisher issues a successor, which may reuse that stub. Its record has no such line unless it stages a trial. A trial asks the channel for nothing, so a head that moves while it starts waits
 for the next launch, and no stub updates while another copy's trial runs (laws `stub/trial-rollback-release` and
 `stub/trial-head-moves`). A trial that stands because its program could not be placed or started holds back its own release only: an update

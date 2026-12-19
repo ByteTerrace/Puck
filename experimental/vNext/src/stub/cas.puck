@@ -526,7 +526,7 @@ fn fits_line(line: ptr, n: u64) -> bool {
   if n >= 7 and Bytes.equal(line, "active ", 7) { return n == 71 and Bytes.unhex(hash, line + 7, 32) }
   if n >= 6 and Bytes.equal(line, "trial ", 6) { return n == 70 and Bytes.unhex(hash, line + 6, 32) }
   if n >= 9 and (Bytes.equal(line, "previous ", 9) or Bytes.equal(line, "manifest ", 9)) { return n == 73 and Bytes.unhex(hash, line + 9, 32) }
-  if n >= 9 and Bytes.equal(line, "attempts ", 9) { return n == 10 and (load(u8, line + 9) == 48 or load(u8, line + 9) == 49) }
+  if n >= 9 and Bytes.equal(line, "attempts ", 9) { return n == 10 and load(u8, line + 9) >= 48 and load(u8, line + 9) <= 50 }
   if n >= 9 and Bytes.equal(line, "sequence ", 9) { return Bytes.number(line + 9, wrap(n - 9)) != 18446744073709551615 }
   if n >= 6 and Bytes.equal(line, "tried ", 6) {
     return n > 71 and Bytes.unhex(hash, line + 6, 32) and load(u8, line + 70) == 32 and Bytes.number(line + 71, wrap(n - 71)) != 18446744073709551615

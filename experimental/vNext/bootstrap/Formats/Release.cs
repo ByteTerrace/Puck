@@ -279,7 +279,7 @@ public sealed partial record InstallRecord(string Channel, Digest Active, Digest
             Lines.Sorted(checkpoints.Select(k => k.World.ToString()), "checkpoint");
             r = r with { Worlds = worlds.ToArray(), Server = server, Checkpoints = checkpoints.ToArray() };
             c.End();
-            Require.That(r.Attempts is 0 or 1 && (r.Attempts == 0 || !r.Trial.IsZero) && !r.Active.IsZero, "REL17", "install record line 6 is the attempts, 0 or 1 (1 only with a trial), and the active stub is not zero; write the record as spec/release.md §4 shows");
+            Require.That(r.Attempts is 0 or 1 or 2 && (r.Attempts == 0 || !r.Trial.IsZero) && !r.Active.IsZero, "REL17", "install record line 6 is the attempts, 0, 1 or 2 (0 without a trial), and the active stub is not zero; write the record as spec/release.md §4 shows");
             return r;
         } catch (Refusal x) when (x.Code == "REL01") {
             throw new Refusal("REL17", x.Text.Replace("install record line", "install record line", StringComparison.Ordinal).Replace("spec/release.md shows", "spec/release.md §4 shows", StringComparison.Ordinal));
@@ -287,8 +287,8 @@ public sealed partial record InstallRecord(string Channel, Digest Active, Digest
     }
 
     /// <summary>What the selector launches, and the record it writes first (spec/release.md §4).</summary>
-    public (Digest Launch, bool Trial, InstallRecord Next) Select() => !Trial.IsZero && Attempts == 0
-        ? (Trial, true, this with { Attempts = 1 })
+    public (Digest Launch, bool Trial, InstallRecord Next) Select() => !Trial.IsZero && Attempts < 2
+        ? (Trial, true, this with { Attempts = Attempts + 1 })
         : (Active, false, this with { Trial = Digest.Zero, Attempts = 0 });
 
     /// <summary>The record a healthy trial writes.</summary>

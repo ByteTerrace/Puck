@@ -141,6 +141,54 @@ public static partial class StubLaws {
         }
     }
 
+    /// <summary>
+    /// A selector that dies between marking the trial and starting it gives the next launch the trial all the same, once: a good release is not
+    /// held back for a power cut. Cut short twice, or begun and not healthy, it is rolled back, so no release can hold every launch.
+    /// </summary>
+    [Law("stub/trial-interrupted", Slow = true, Most = 160)]
+    public static void TrialInterrupted() => TrialInterruptedAsync().GetAwaiter().GetResult();
+
+    static async Task TrialInterruptedAsync() {
+        var (_, a, b) = Faulty.Value;
+        async Task<string> Staged(string name, HostileChannel channel, string run) {
+            channel.Release(1, a.Bytes);
+            var store = StoreAt(name, channel, a);
+            channel.Release(2, b.Bytes, run);
+            Assert.Equal(2, Run("run", store).Exit, "a trial is staged");
+            Assert.Equal(77, (await RunFaulty("sq1", store)).Exit, "the selector dies as it starts the trial");
+            Assert.Equal(b.Hex, RecordOf(store).Trial.ToString(), "the trial still stands");
+            return store;
+        }
+        await using (var channel = new HostileChannel()) {
+            var store = await Staged("interrupted-once", channel, ReadyThen(2));
+            var ran = await RunFaulty("none", store);
+            Assert.True(ran.Exit == 0 && ran.Output.Contains(Promotion(b.Hex), StringComparison.Ordinal) && RecordOf(store).Sequence == 2, $"a trial that never began is made: {ran}");
+        }
+        await using (var channel = new HostileChannel()) {
+            var store = await Staged("interrupted-twice", channel, ReadyThen(2));
+            Assert.Equal(77, (await RunFaulty("sq1", store)).Exit, "and dies there again");
+            var ran = await RunFaulty("none", store);
+            Assert.True(ran.Exit == 0 && ran.Output.Contains($"rolled back the trial stub {b.Hex}", StringComparison.Ordinal) && ran.Output.EndsWith("release 1\n", StringComparison.Ordinal), $"the second is the last: {ran}");
+        }
+        await using (var channel = new HostileChannel()) {
+            // Begun, and killed with its selector, as by a machine that went down with it.
+            var store = await Staged("interrupted-begun", channel, """
+                  host.log("began", 5)
+                  let bell = stack(8)
+                  store(u32, bell, 0)
+                  while load(u32, bell) == 0 bound 4294967295 { let woken = host.wait(bell, 0, 1000000000) }
+                  return 0
+                """);
+            using (var trial = Process.Start(new ProcessStartInfo(StubFile(store, b.Hex)) { ArgumentList = { "run", store, "--trial", "--selected", b.Hex }, RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true })!) {
+                var said = Said(trial, l => l == "began");
+                Killed(trial);
+                Assert.True(said.Contains("began"), string.Join(" | ", said));
+            }
+            var ran = await RunFaulty("none", store);
+            Assert.True(ran.Exit == 0 && ran.Output.StartsWith($"rolled back the trial stub {b.Hex}", StringComparison.Ordinal) && ran.Output.EndsWith("release 1\n", StringComparison.Ordinal), $"a trial that began is not made again: {ran}");
+        }
+    }
+
     [Law("stub/trial-exit", Slow = true)]
     public static void TrialExit() => TrialExitAsync().GetAwaiter().GetResult();
 

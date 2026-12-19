@@ -45,7 +45,7 @@ public static partial class StubLaws {
             var (store, _, server, _) = await Installed($"promote-held-{name}", ReadyThenAsleep, a.Hex, b.Hex, a, b);
             await using (server) {
                 var install = Path.Combine(store, "install");
-                var before = File.ReadAllText(install).Replace("attempts 0", "attempts 1", StringComparison.Ordinal);
+                var before = File.ReadAllText(install).Replace("attempts 0", "attempts 2", StringComparison.Ordinal);
                 File.WriteAllText(install, before);
                 using var held = Hold(install, share);
                 using var p = Start("run", store, "--trial");
@@ -179,7 +179,7 @@ public static partial class StubLaws {
             var (store, _, server, _) = await Installed("ready-time", run, a.Hex, b.Hex, a, b);
             await using (server) {
                 var install = Path.Combine(store, "install");
-                File.WriteAllText(install, File.ReadAllText(install).Replace("attempts 0", "attempts 1", StringComparison.Ordinal));
+                File.WriteAllText(install, File.ReadAllText(install).Replace("attempts 0", "attempts 2", StringComparison.Ordinal));
                 using var reader = held ? Hold(install, FileShare.Read) : null;
                 var ran = Run("run", store, "--trial");
                 Assert.Equal(0, ran.Exit, $"the node ends: {ran.Output[..Math.Min(400, ran.Output.Length)]}");
@@ -244,9 +244,9 @@ public static partial class StubLaws {
                     }
                     Active(ran, 0, "a trial not yet made, which keeps its one attempt");
                     held.Dispose();
-                    File.WriteAllText(Path.Combine(store, "install"), File.ReadAllText(Path.Combine(store, "install")).Replace("attempts 0", "attempts 1", StringComparison.Ordinal));
+                    File.WriteAllText(Path.Combine(store, "install"), File.ReadAllText(Path.Combine(store, "install")).Replace("attempts 0", "attempts 2", StringComparison.Ordinal));
                     using var again = Hold(Path.Combine(store, "install"), share);
-                    Active(Select(store), 1, "a trial to roll back");
+                    Active(Select(store), 2, "a trial to roll back");
                 } else {
                     Says(Promoted(ran, b.Hex), 0, "ran\n", $"the selector under {share}");
                     Assert.Equal((b.Hex, 0), (RecordOf(store).Active.ToString(), RecordOf(store).Attempts), "the trial is promoted");
@@ -278,7 +278,7 @@ public static partial class StubLaws {
         var (a, b) = (StubA, StubB);
         var (store, _, server, _) = await Installed("promote-full", ReadyThenAsleep, a.Hex, b.Hex, a, b);
         await using (server) {
-            var trial = Full(RecordOf(store)) with { Attempts = 1 };
+            var trial = Full(RecordOf(store)) with { Attempts = 2 };
             Assert.True(trial.Text.Length > 52_000, $"a full record, {trial.Text.Length} bytes");
             File.WriteAllText(Path.Combine(store, "install"), trial.Text);
             using var p = Start("run", store, "--trial");

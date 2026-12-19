@@ -35,13 +35,13 @@ fn refused(text: ptr) -> u32 {
 fn stub_name() -> ptr { return if Os.platform() == 2 then "puck" else "puck.exe" }
 
 // Hashes and attempts have fixed widths, checked by Cas.read_install. Leave every other byte as read.
-fn rewrite(root: ptr, record: ptr, count: u64, attempted: bool, clear: bool) -> u32 {
+fn rewrite(root: ptr, record: ptr, count: u64, made: u8, clear: bool) -> u32 {
   let out = stack(65536)
   Bytes.copy(out, record, count)
   let attempts = Cas.value(out, count, "attempts ")
   let trial = Cas.value(out, count, "trial ")
   if u64(attempts) == 0 or u64(trial) == 0 { return 1 }
-  store(u8, attempts, if attempted then 49 else 48)
+  store(u8, attempts, made)
   if clear { Bytes.fill(trial, 48, 64) }
   return Cas.replace_install(root, record, count, out, count)
 }
@@ -261,18 +261,19 @@ const ended: u32 = 2
 // A stub's exit code when another copy of the game runs every world it would have run (spec/release.md §4).
 const no_world_free: u64 = 3
 
-// The record's trial, the 64 digits at staged: its one launch when it has had none, else the end of it.
-fn try_stub(root: ptr, server: ptr, record: ptr, count: u64, staged: ptr, attempted: bool, code: ptr) -> u32 {
+// The record's trial, the 64 digits at staged: its launch when none of it has begun, else the end of it.
+fn try_stub(root: ptr, server: ptr, record: ptr, count: u64, staged: ptr, made: u8, code: ptr) -> u32 {
   var left = count
   var clear = true
-  if not attempted {
+  if made != 50 {
     let path = stack(1024)
     if not ready_stub(root, server, record, count, staged, path) {
       say("could not place the trial stub; running the active stub\n")
       return run_active
     }
-    // Mark immediately before starting. A crash consumes the attempt, a refusal to start does not.
-    let marked = rewrite(root, record, count, true, false)
+    // Marked before it starts, so nothing can hold every launch: 1, and the stub makes it 2 as it begins. A 1 found here is a start that was
+    // cut short before that, so it starts once more, marked 2. A refusal to start gives the attempt back.
+    let marked = rewrite(root, record, count, if made == 48 then 49 else 50, false)
     if marked == 1 { return kept_record() }
     if marked == 2 { return again }
     let result = run_stub(path, root, server, true, staged)
@@ -286,11 +287,11 @@ fn try_stub(root: ptr, server: ptr, record: ptr, count: u64, staged: ptr, attemp
     // A trial that never started, or found another copy of the game running every world, has run nothing: it keeps its one attempt.
     clear = result != 0x100000000 and result != no_world_free
     if result == no_world_free {
-      rewrite(root, record, left, false, false)
+      rewrite(root, record, left, 48, false)
       return ended
     }
   }
-  let cleared = rewrite(root, record, left, false, clear)
+  let cleared = rewrite(root, record, left, 48, clear)
   if cleared == 1 { return kept_record() }
   if cleared == 2 { return again }
   return if clear then rolled_back(staged) else run_active
@@ -298,13 +299,13 @@ fn try_stub(root: ptr, server: ptr, record: ptr, count: u64, staged: ptr, attemp
 
 // try_stub, by one copy of the game at a time: <store>/trial, which the system lets go of when its holder ends, is held for as long as the
 // trial runs. The trial of another copy is neither made twice nor rolled back under it.
-fn try_alone(root: ptr, server: ptr, record: ptr, count: u64, staged: ptr, attempted: bool, code: ptr) -> u32 {
+fn try_alone(root: ptr, server: ptr, record: ptr, count: u64, staged: ptr, made: u8, code: ptr) -> u32 {
   let lock = Cas.take_trial(root)
   if lock == 0 {
     say(if Os.in_use() then "another copy of the game is trying the new stub; running the active one\n" else "cannot lock the trial; running the active stub\n")
     return run_active
   }
-  let next = try_stub(root, server, record, count, staged, attempted, code)
+  let next = try_stub(root, server, record, count, staged, made, code)
   Os.close(lock)
   return next
 }
@@ -334,7 +335,7 @@ fn launch(root: ptr, server: ptr) -> u32 {
       Bytes.copy(staged, trial, 64)
       let code = stack(8)
       store(u32, code, 1)
-      let next = try_alone(root, server, record, count, staged, load(u8, attempts) != 48, code)
+      let next = try_alone(root, server, record, count, staged, load(u8, attempts), code)
       if next == ended { return load(u32, code) }
       if next == again { continue }
     }

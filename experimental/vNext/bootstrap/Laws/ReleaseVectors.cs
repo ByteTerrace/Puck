@@ -157,7 +157,7 @@ public static partial class VectorFiles {
         yield return Ok("install-aside", (checkpoints with { Checkpoints = new[] { new InstalledCheckpoint(kept[0].World, K("newer")) { Aside = K("aside") }, new InstalledCheckpoint(kept[1].World, K("newer")) { Older = K("older"), Aside = K("aside") } } }).Text, "install", "an install record with a checkpoint of each world set aside, one of them beside none older");
         yield return Bad("refuse-checkpoint-zero", checkpoints.Text.Replace($" {K("older")}\n", $" {Digest.Zero}\n"), "install", "REL17", "a checkpoint line that ends in zeros");
         yield return Bad("refuse-checkpoint-world", checkpoints.Text.Replace($"checkpoint {kept[0].World}", $"checkpoint {new string('0', 64)}"), "install", "REL17", "a checkpoint of a world the record does not have");
-        yield return Bad("refuse-install", Releases.Install.Text.Replace("attempts 0", "attempts 2"), "install", "REL17", "attempts 2");
+        yield return Bad("refuse-install", Releases.Install.Text.Replace("attempts 0", "attempts 3"), "install", "REL17", "attempts 3");
         yield return Bad("refuse-server", (Releases.Install with { Server = "127.0.0.1:7311" }).Text.Replace("server 127.0.0.1:7311", "server localhost:7311"), "install", "REL17", "a server named by host name, not a.b.c.d:port");
         yield return Bad("refuse-nonce", Releases.Install.Text.Replace("a0000000000000000000000000000001", "a1"), "install", "REL03", "a nonce of one byte");
         yield return Bad("refuse-world-order", Releases.Install with { Worlds = Releases.Install.Worlds.Reverse().ToArray() } is var turned ? turned.Text : "", "install", "REL06", "the worlds out of nonce order");
@@ -189,7 +189,9 @@ public static class ReleaseLaws {
     public static void Selector() {
         var r = Releases.Install;
         var (launch, trial, next) = r.Select();
-        Assert.True(trial && launch == r.Trial && next.Attempts == 1, "a fresh trial is launched once, after writing attempts 1");
+        Assert.True(trial && launch == r.Trial && next.Attempts == 1, "a fresh trial is launched after writing attempts 1");
+        (launch, trial, next) = next.Select();
+        Assert.True(trial && launch == r.Trial && next.Attempts == 2, "one that was marked and never began is launched once more, after writing attempts 2");
         var (again, trial2, cleared) = next.Select();
         Assert.True(!trial2 && again == r.Active && cleared.Trial.IsZero, "a trial that never acknowledged falls back to the active stub, and the trial is cleared");
         var healthy = next.Healthy();

@@ -405,7 +405,7 @@ Of [release.md](../release.md): text.
 | `refuse-family` | refuse REL01 | a world whose family is 65 bytes |
 | `refuse-header` | refuse REL01 | the first line names version 2 |
 | `refuse-hex` | refuse REL03 | the signer hash in upper case |
-| `refuse-install` | refuse REL17 | attempts 2 |
+| `refuse-install` | refuse REL17 | attempts 3 |
 | `refuse-missing` | refuse REL02 | the signature line is missing |
 | `refuse-nonce` | refuse REL03 | a nonce of one byte |
 | `refuse-number` | refuse REL04 | the sequence written 01 |

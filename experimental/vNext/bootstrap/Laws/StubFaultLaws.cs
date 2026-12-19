@@ -437,7 +437,7 @@ public static partial class StubLaws {
         }
         PutStub(template, b);
         var tried = one with { Trial = Digest.Of(b.Bytes), Tried = (second.Name, 2) };
-        foreach (var (state, record) in new[] { ("an update to make", one), ("a trial to make", tried), ("a trial to roll back", tried with { Attempts = 1 }), ("release 2 installed", tried.Healthy()) }) {
+        foreach (var (state, record) in new[] { ("an update to make", one), ("a trial to make", tried), ("a trial to roll back", tried with { Attempts = 2 }), ("release 2 installed", tried.Healthy()) }) {
             foreach (var from in new[] { 1, 3 }) {
                 var store = Path.Combine(Fresh("full-disk"), "store");
                 CopyStore(template, store);

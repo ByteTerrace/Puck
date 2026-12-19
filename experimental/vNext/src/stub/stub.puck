@@ -190,6 +190,7 @@ entry(start: ptr) -> u32 {
       let updated = if trial then 0 else update(a, server, selected, plays, played)
       if updated == 2 { return 2 }
     }
+    if trial { began(a) }
     return launch_installed(a, server, trial, record, plays, played, selected)
   }
   if Bytes.equal(verb, "first", 6) and has_d { return first_install(a, b, c, d) }
@@ -207,6 +208,22 @@ entry(start: ptr) -> u32 {
 }
 
 // Whether the verb's first argument is a store.
+// This stub runs as the trial: its attempt, which the selector marked 1 before it started it, becomes 2, so a trial that never got this far is
+// told from one that did (spec/release.md §4). Where the record cannot be written it stays 1, and may be tried once more.
+fn began(root: ptr) {
+  let record = stack(65536)
+  for attempt in 0..8 {
+    let count = Cas.read_install(root, record)
+    if count == 18446744073709551615 { return }
+    let made = Cas.value(record, count, "attempts ")
+    if u64(made) == 0 or load(u8, made) != 49 { return }
+    let out = stack(65536)
+    Bytes.copy(out, record, count)
+    store(u8, out + min(wrap(u64(made) - u64(record)), 65535), 50)
+    if Cas.replace_install(root, record, count, out, count) != 2 { return }
+  }
+}
+
 fn in_store(verb: ptr) -> bool {
   return Bytes.equal(verb, "run", 4) or Bytes.equal(verb, "first", 6) or Bytes.equal(verb, "plan", 5) or Bytes.equal(verb, "image", 6)
     or Bytes.equal(verb, "map", 4) or Bytes.equal(verb, "put", 4) or Bytes.equal(verb, "get", 4) or Bytes.equal(verb, "fetch", 6)
