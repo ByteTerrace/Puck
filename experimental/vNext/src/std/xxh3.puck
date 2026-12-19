@@ -67,11 +67,21 @@ fn put(out: &[u8; 16], low: u64, high: u64) { store(u64x2, out, (bswap(high), bs
 
 // ---- 0 to 240 bytes, which lie together
 
+// A function for each, so that the shortest save no registers but their own.
 fn short(data: [u8], out: &[u8; 16]) {
-  let count = length(data)
-  if count > 16 {
+  if length(data) <= 16 {
+    tiny(data = data, out = out)
+  } else if length(data) <= 128 {
+    pairs(data = data, out = out)
+  } else {
     middle(data = data, out = out)
-  } else if count > 8 {
+  }
+}
+
+fn tiny(data: [u8], out: &[u8; 16]) {
+  let count = length(data)
+  if count > 16 { return }
+  if count > 8 {
     let last = load(u64, data[count - 8..count])
     let one = key(words = secret[32..48]) ^ load(u64, data) ^ last
     let two = key(words = secret[48..64]) ^ last
@@ -97,11 +107,10 @@ fn short(data: [u8], out: &[u8; 16]) {
         | (u32(count) << 8)
         | (u32(data[0]) << 16)
         | (u32(data[min(count >> 1, count - 1)]) << 24)
-    let keys = load(u32x4, secret)
     put(
       out = out,
-      low = avalanche_64(value = u64(keys.x ^ keys.y ^ all)),
-      high = avalanche_64(value = u64(keys.z ^ keys.w ^ rotl(bswap(all), 13))),
+      low = avalanche_64(value = u64(load(u32, secret) ^ load(u32, secret[4..]) ^ all)),
+      high = avalanche_64(value = u64(load(u32, secret[8..]) ^ load(u32, secret[12..]) ^ rotl(bswap(all), 13))),
     )
   } else {
     put(
@@ -121,40 +130,48 @@ fn mix(sums: u64x2, a: [u8; 16], b: [u8; 16], under: [u8; 32]) -> u64x2 {
   return wrap(sums + (fold(a = p.x, b = p.y), fold(a = q.x, b = q.y))) ^ wrap((y.x + y.y, x.x + x.y))
 }
 
-// 17 to 240.
-fn middle(data: [u8], out: &[u8; 16]) {
-  let count = length(data)
-  if count < 17 { return }
-  var sums: u64x2 = (wrap(count * prime64_1), 0)
-  if count <= 128 {
-    // Pairs from both ends, the innermost first.
-    if count > 96 {
-      sums = mix(sums = sums, a = data[48..64], b = data[count - 64..count - 48], under = secret[96..128])
-    }
-    if count > 64 {
-      sums = mix(sums = sums, a = data[32..48], b = data[count - 48..count - 32], under = secret[64..96])
-    }
-    if count > 32 {
-      sums = mix(sums = sums, a = data[16..32], b = data[count - 32..count - 16], under = secret[32..64])
-    }
-    sums = mix(sums = sums, a = data[0..16], b = data[count - 16..count], under = secret[0..32])
-  } else {
-    for i in 0..4 {
-      let at = u64(i) * 32
-      sums = mix(sums = sums, a = data[at..at + 16], b = data[at + 16..at + 32], under = secret[at..at + 32])
-    }
-    sums = (avalanche(value = sums.x), avalanche(value = sums.y))
-    var rest = data[128..]
-    for i in 0..3 {
-      if length(rest) < 32 { break }
-      let at = u64(i) * 32 + 3
-      sums = mix(sums = sums, a = rest[0..16], b = rest[16..32], under = secret[at..at + 32])
-      rest = rest[32..]
-    }
-    sums = mix(sums = sums, a = data[count - 16..count], b = data[count - 32..count - 16], under = secret[103..135])
-  }
+fn ended(sums: u64x2, count: u64, out: &[u8; 16]) {
   let high = wrap(sums.x * prime64_1 + sums.y * prime64_4 + count * prime64_2)
   put(out = out, low = avalanche(value = wrap(sums.x + sums.y)), high = wrap(0 - avalanche(value = high)))
+}
+
+// 17 to 128: pairs from both ends, the innermost first.
+fn pairs(data: [u8], out: &[u8; 16]) {
+  let count = length(data)
+  if count < 17 or count > 128 { return }
+  var sums: u64x2 = (wrap(count * prime64_1), 0)
+  if count > 96 {
+    sums = mix(sums = sums, a = data[48..64], b = data[count - 64..count - 48], under = secret[96..128])
+  }
+  if count > 64 {
+    sums = mix(sums = sums, a = data[32..48], b = data[count - 48..count - 32], under = secret[64..96])
+  }
+  if count > 32 {
+    sums = mix(sums = sums, a = data[16..32], b = data[count - 32..count - 16], under = secret[32..64])
+  }
+  sums = mix(sums = sums, a = data[0..16], b = data[count - 16..count], under = secret[0..32])
+  ended(sums = sums, count = count, out = out)
+}
+
+// 129 to 240.
+fn middle(data: [u8], out: &[u8; 16]) {
+  let count = length(data)
+  if count < 129 { return }
+  var sums: u64x2 = (wrap(count * prime64_1), 0)
+  for i in 0..4 {
+    let at = u64(i) * 32
+    sums = mix(sums = sums, a = data[at..at + 16], b = data[at + 16..at + 32], under = secret[at..at + 32])
+  }
+  sums = (avalanche(value = sums.x), avalanche(value = sums.y))
+  var rest = data[128..]
+  for i in 0..3 {
+    if length(rest) < 32 { break }
+    let at = u64(i) * 32 + 3
+    sums = mix(sums = sums, a = rest[0..16], b = rest[16..32], under = secret[at..at + 32])
+    rest = rest[32..]
+  }
+  sums = mix(sums = sums, a = data[count - 16..count], b = data[count - 32..count - 16], under = secret[103..135])
+  ended(sums = sums, count = count, out = out)
 }
 
 // ---- more than 240 bytes: eight lanes over stripes of 64 bytes, scrambled after each block of sixteen that more input follows

@@ -18,6 +18,8 @@ public sealed class Inliner {
     public const int InLoop = 48;
     /// <summary>The operations a larger function's calls may add to the image: its size, for each call but the one that takes its place.</summary>
     public const int Growth = 16;
+    /// <summary>The same for a leaf of <see cref="InLoop"/> or fewer: its caller then keeps its registers through it.</summary>
+    public const int Leaves = 192;
     /// <summary>The largest body that goes in at all.</summary>
     public const int Largest = 256;
     /// <summary>The operations past which a function takes no more but the smallest, which bounds the allocator's work.</summary>
@@ -95,18 +97,18 @@ public sealed class Inliner {
     static int Size(Region r) => Rewrite.All(r).Sum(i => i is If or Loop or Call or CallPointer ? 1 : (int)Cost.Own(i));
 
     /// <summary>Whether a call of a function in a caller of this size goes in, by the model the README states.</summary>
-    bool Goes(string callee, int caller, bool innermost) {
+    bool Goes(string callee, int caller, bool innermost, bool thin) {
         if (!functions.TryGetValue(callee, out var f) || Rewrite.All(f.Body).Any(i => i is Pir.Stack)) {
             return false;  // An import, or a frame's buffer: that one keeps a frame of its own, so no caller holds it longer.
         }
-        var size = Make(callee).Size;
+        var (body, size) = Make(callee);
         if (InParts(f)) {
             return caller + size <= Whole;
         }
         // A function the image is entered by stays whatever its calls do, so each of them adds a copy.
         var added = sites.GetValueOrDefault(callee) - (kept.Contains(callee) ? 0 : 1);
-        return size <= Always || caller + size <= Whole && (size <= Largest && size * added <= Growth
-            || innermost && size <= InLoop && !Rewrite.All(f.Body).Any(i => i is Loop or Call or CallPointer));
+        var leaf = size <= InLoop && !Rewrite.All(body.Body).Any(i => i is Loop or Call or CallPointer);
+        return size <= Always || caller + size <= Whole && (innermost && leaf || !thin && size <= Largest && size * added <= (leaf ? Leaves : Growth));
     }
 
     /// <summary>One function rewritten: what stands for each value that is gone, and what each constant is.</summary>
@@ -116,6 +118,8 @@ public sealed class Inliner {
         readonly Dictionary<string, BigInteger[]> known = new(StringComparer.Ordinal);
         List<Instr> made = [];
         int size = Size(f.Body);
+        /// <summary>It goes into every caller itself, and would take there what it is given here: so it is given no more than the smallest.</summary>
+        readonly bool thin = Size(f.Body) <= Always && !owner.kept.Contains(f.Name);
         int copies;
         bool innermost;
 
@@ -137,7 +141,7 @@ public sealed class Inliner {
 
         void Add(Instr i) {
             switch (i) {
-                case Call c when owner.Goes(c.Callee, size, innermost):
+                case Call c when owner.Goes(c.Callee, size, innermost, thin):
                     Inline(c);
                     return;
                 case If x when Known(Of(x.Cond)) is { } truth:
@@ -192,6 +196,13 @@ public sealed class Inliner {
         void Inline(Call c) {
             var callee = owner.Make(c.Callee);
             size += callee.Size;
+            // One call fewer, and one more of each that its body makes, unless this was the last and the body moves.
+            owner.sites[c.Callee]--;
+            if (owner.sites[c.Callee] > 0 || owner.kept.Contains(c.Callee)) {
+                foreach (var inner in Rewrite.All(callee.Function.Body).OfType<Call>()) {
+                    owner.sites[inner.Callee]++;
+                }
+            }
             string suffix;
             do {
                 suffix = $".i{++copies}";
