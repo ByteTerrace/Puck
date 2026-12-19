@@ -22,8 +22,8 @@ export enum Refusal: u32 {
   full = 101           /// the region for code has no room (BUD04)
 }
 
-// A plan where it is mapped. An entry for each of its codes lies after it.
-struct Mapping { plan: Plan.Plan file: [u8] }
+/// A mapped plan and its file, followed in memory by one entry per code.
+export struct Mapping { plan: Plan.Plan file: [u8] }
 
 // One code of the plan: its image, and where it lies.
 struct Entry {
