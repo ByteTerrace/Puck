@@ -41,7 +41,37 @@ public static class StubLaws {
         return path;
     });
 
-    static string Fresh(string name) {
+    /// <summary>Links a program from the source with std, the gates and this OS's os module, as 'puckc link' does.</summary>
+    internal static string LinkProgram(string name, string source) {
+        var dir = Fresh(name);
+        var file = Path.Combine(dir, "program.puck");
+        File.WriteAllText(file, source);
+        var path = Path.Combine(dir, Windows ? "program.exe" : "program");
+        string[] args = ["link", Path.Combine(Src, "std"), Path.Combine(Src, "stub", "gates.puck"), Path.Combine(Src, "stub", Windows ? "win" : "linux"), file,
+            "--platform", Windows ? "windows" : "linux", "--out", path];
+        Assert.Equal(0, Compiler.Program.Main(args), $"puckc link of {name}");
+        if (!OperatingSystem.IsWindows()) {
+            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+        return path;
+    }
+
+    /// <summary>Runs a linked program and gives its exit code and output.</summary>
+    internal static (int Exit, string Output) RunProgram(string path, params string[] args) {
+        var start = new ProcessStartInfo(path) { RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true };
+        foreach (var a in args) {
+            start.ArgumentList.Add(a);
+        }
+        using var p = Process.Start(start)!;
+        var output = p.StandardOutput.ReadToEndAsync();
+        if (!p.WaitForExit(120_000)) {
+            p.Kill(true);
+            throw new LawFailure($"{Path.GetFileName(path)} {string.Join(' ', args)} did not exit within two minutes");
+        }
+        return (p.ExitCode, output.GetAwaiter().GetResult());
+    }
+
+    internal static string Fresh(string name) {
         var dir = Path.Combine(AppContext.BaseDirectory, "stub", name);
         if (Directory.Exists(dir)) {
             Directory.Delete(dir, recursive: true);
