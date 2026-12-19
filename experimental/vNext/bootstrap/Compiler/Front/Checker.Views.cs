@@ -420,7 +420,10 @@ public sealed partial class Checker {
             }
             (element, count) = (made, n);
         }
-        if (element!.IsBroken) {
+        if (element!.HoldsStream) {
+            return Bad("LAY14", first.Span, $"only state can seed the stream in {element}; declare a state field of that type", Stand(s.Span, "0"));
+        }
+        if (element.IsBroken) {
             return UnknownValue;
         }
         // As in state, check every member, even inside nested arrays.
