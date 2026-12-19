@@ -7,6 +7,7 @@
 // for capacity lines.
 module Release
 import Bytes
+import Cas
 import P384
 
 // REL09 for a byte that is not printable ASCII or LF, a CR or tab, an empty line or trailing space; REL02 when the text
@@ -97,16 +98,6 @@ fn number(text: ptr, f: ptr, k: u32) -> u64 {
   return Bytes.number(text = text + field_at(f = f, k = k), count = n)
 }
 
-// 1 to 32 of a-z, 0-9 and - (REL05).
-export fn channel_ok(p: ptr, n: u64) -> bool {
-  if n == 0 or n > 32 { return false }
-  for i in 0..n bound 32 {
-    let c = load(u8, p + i)
-    if not ((c >= 97 and c <= 122) or (c >= 48 and c <= 57) or c == 45) { return false }
-  }
-  return true
-}
-
 // The scheme and hex of a key or signature line's two fields: REL18 for another scheme, REL03 for hex of another length.
 fn scheme_hex(text: ptr, f: ptr, bytes: u64, out: ptr) -> u32 {
   if not is(text = text, f = f, k = 1, word = "ecdsa-p384-sha384") { return 18 }
@@ -162,7 +153,7 @@ export fn manifest(text: ptr, size: u64, lines: ptr, capacity: u32, platform: pt
   var at: u32 = 1
   var r = take(text = text, lines = lines, count = count, i = at, key = "channel", wanted = 1, f = f)
   if r != 0 { return r }
-  if not channel_ok(p = text + field_at(f = f, k = 1), n = field_length(f = f, k = 1)) { return 5 }
+  if not Cas.channel_ok(p = text + field_at(f = f, k = 1), n = field_length(f = f, k = 1)) { return 5 }
   store(u64, m, field_at(f = f, k = 1))
   store(u64, m + 8, field_length(f = f, k = 1))
   at = at + 1
@@ -295,7 +286,7 @@ export fn certificate(text: ptr, size: u64, lines: ptr, capacity: u32, c: ptr) -
     let at = wrap(list + k)
     if k == list_length or load(u8, text + at) == 44 {
       let n = wrap(at - from)
-      if not channel_ok(p = text + from, n = n) { return 5 }
+      if not Cas.channel_ok(p = text + from, n = n) { return 5 }
       if not first and Bytes.order(a = text + previous, a_count = previous_length, b = text + from, b_count = n) >= 0 {
         return 6
       }

@@ -6,7 +6,7 @@ The stub, launched by the [selector](../selector/selector.puck) (the two OS-star
 
 | Module | What |
 |---|---|
-| `Stub` | the entry and its verbs: the launch from the install record, the update from the channel, the first install's acceptance, and verbs a person runs (`put`, `get`, `fetch`, `range`, `head`, `plan`, `image`, `map`, `manifest`, `certificate`) |
+| `Stub` | `run` launches the installed release, checks the channel for updates and takes `--record` and `--play`. The selector invokes `first` to accept the first release. |
 | `Host` | the HostTable v1 (`spec/abi.md` §5), each entry a Puck function: threads, park, retirement epochs, pools, `ready`, `quit` and `checkpoint`. Entries 23 to 25 (`stage_stub`, `spawn`, `install`) are still stand-ins that return failure |
 | `Map`, `Pkm`, `Plan`, `Pool` | the two-phase map (`spec/image.md` §5) into the image pool, the image and plan readers |
 | `Gates` | the 64 gates' table (`spec/abi.md` §6); their bodies are in each os module |
@@ -65,7 +65,11 @@ The selector and stub use `Cas.replace_install` for every install record write, 
 The player can still run an existing release from a read-only store. See
 [release §4](../../spec/release.md#4-the-install-record-and-the-selector) and `stub/copies-record`. On Windows
 the os module requests POSIX semantics so a reader sharing deletion can finish on the old file. Where they are
-unavailable it uses `MoveFileExA`. `Cas` waits up to half a second for a blocking reader, then refuses (`REL23`).
+unavailable it uses `MoveFileExW`. `Cas` waits up to half a second for a blocking reader, then refuses (`REL23`).
+The selector passes the chosen digest with `--selected`. A `--trial` launch requires that digest to match
+the marked trial before it records the start or runs the paired release. The `tried` line alone can also
+describe a rolled-back release.
+
 `ready` touches no file. It starts
 the promoter, a thread of the stub's that makes the trial the active stub and tries again until the node ends, and `settle`
 tries a last time. On the Surface
@@ -78,36 +82,32 @@ the bound; a row without one rests on the code named.
 
 | From | What | Into | Bound |
 |---|---|---|---|
-| the command line | each argument | 1,024 bytes | `Os.argument` copies 1,023 and a zero, and leaves the rest out without a word (`stub/arguments-fit`) |
+| the command line | each argument | 1,024 bytes | `Os.argument` refuses more than 1,023 bytes plus a zero. Windows also refuses unpaired surrogates and uses the Microsoft C quoting rules |
 | | the store's root | the first 512 of each path's 1,024 | `Cas.root_fits`, before anything else (`stub/store-path-bounds`) |
 | | a hash | 32 bytes | `name`: 64 digits, no more and no fewer |
-| | a played family, its switches, the plays | 64 bytes, 16, 16 | `entry` refuses more as usage |
-| | a server | a request's `Host`, 4,096 bytes with the rest | `Http.endpoint` takes `a.b.c.d:port` alone, 34 bytes at most, before the text is made |
-| | a channel (`first`, `head`) | a path of 128 bytes | `Release.channel_ok`: 32 characters at most, or `REL05` (`stub/channel-bounds`) |
-| | a known name (`head`) | headers of 256 bytes | `name`: refused as usage (`stub/head-arguments`) |
-| the selector | the stub's arguments | 2,048 bytes | a root of 512, then arguments of 1,023: each place lies past the last (`stub/selector-long-server`) |
+| | a played family, its switches, the plays | 64 bytes, 16, 16 | `entry` takes each family once and reads the entire schedule, up to 16 switches for each of 16 plays |
+| | a server | a request's `Host`, 4,096 bytes with the rest | `Cas.endpoint` takes `a.b.c.d:port`, 21 bytes at most, without leading zeros, on the command line and in the record |
+| | a channel | the request path | `Cas.channel_ok` checks 1 to 32 of a-z, 0-9 and - on install and on every read |
+| the selector | the stub's arguments | 2,048 bytes | a root of 512, an optional server of 21, the trial flag, selection flag and digest all fit |
 | the install record | the file | 65,536 bytes | `Cas.read_install`: the record's bounds, `spec/release.md` §4 (`stub/record-bounds`) |
 | | its names, sequence, channel, server | 80, 20 digits, 32, 64 | each copy's own count; a name is read as hex before it is used |
 | | its worlds | 128 bytes each, 120 | `launch_installed` refuses a family over 64 bytes, and reads no line past the record's end |
 | | a new record | 65,536 bytes | each loop stops a longest line, 271 bytes with its newline, short of the end; `Cas.replace_install` refuses one past the record's bounds |
 | the network | a response's head | 16,384 bytes | `Http.more` asks for what is left; a head over 8,192 is `CHN07` |
-| | an ETag | 64 bytes of 128 | `Http.head` takes 2 to 66 with its quotes |
 | | a body | a file, or the caller's buffer | to a file, its `Content-Length`; to a buffer, code 12 when that is larger |
 | | a manifest, a certificate | 65,536 and 4,096 lines of 16 bytes, 8 fields, 512 bytes of results | `Release.split` and `fields` refuse more; keys and signatures have their length checked before `unhex` |
 | | a manifest's worlds | a launch's 48, the record's 120 | `Release.manifest` refuses a 49th and a family over 64 bytes; `worlds_fit` a family the record has no place for (`stub/record-worlds-full`) |
 | the store | an object | pages of its size | `Cas.open_object`: at most 4 GiB, its hash its name |
-| | a plan | the object's bytes | `Plan.check` walks the code, the blocks, the targets and the pools, each inside the plan (`stub/plan-bounds`), and each block inside the arena (`stub/map-arena`) |
+| | a plan | the object's bytes | `Plan.check` walks the code, the blocks, the targets and the pools, each inside the plan, and each block inside the arena |
 | | a plan's arena and entry block | the arena's pages | `Plan.check` refuses a block outside it, and a swapped plan's arena is no larger than the first's (`stub/arena-bounds`) |
 | | an image | its extent in the code pool | `Pkm.check` before any field is used; `Map` gives each a slot count that matches its plan's |
 | | a recording, a checkpoint | the object's bytes | `commands_only` asks before each field; a checkpoint is 175 bytes |
-| | unwind rows to look up (`map`) | 4,096 of 8 bytes | `Map.unwind_pcs` stops there |
 | the OS | its own path | 1,024 bytes | Windows: a longer one is refused. Linux: `readlink` cuts it at 1,023, and `root_fits` refuses what is left |
-| | a signature's path (Windows) | 1,024 UTF-16 units | `MultiByteToWideChar` is told so, and fails |
+| | a Windows file path | 1,024 UTF-16 units | `path_units` rejects invalid or oversized text and converts separators for extended paths |
 | the node | a log line | 4,096 bytes | `Host.log` copies a shorter one and writes a longer one where it lies |
 
 Cut or unasked, and no memory is at risk:
 
-- An argument over 1,023 bytes names another file or none.
 - A `bound` ends a loop without a word. The ones that a long input reaches: `commands_only` passes ticks past 1,048,576 unread, and the node reads them all again.
 - Most `Os.reserve` results are used without asking for null, so a machine with no memory left ends the stub by a fault at address 0.
 

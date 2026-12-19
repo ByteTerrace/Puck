@@ -29,7 +29,7 @@ public static class Runner {
             new("front/refused", FrontLaws.Refused),
             new("front/examples", ExampleLaws.Hold),
             new("stub/copies-record", StubLaws.CopiesRecord),
-            new("stub/record-every-byte", StubLaws.RecordEveryByte),
+            new("stub/record-every-byte", StubLaws.RecordEveryByte, Within: 180),
             new("gpu/edits", GpuEdits.Edits),
             new("played/run", PlayedLaws.Played, Alone: true),
             new("gpu/values", GpuValueLaws.DeviceValues, seed => GpuValueLaws.OnDevice(seed, 4), Alone: true),

@@ -139,26 +139,6 @@ fn binding(mapping: ptr, e: ptr, s: u32, value: ptr) -> u32 {
   return 0
 }
 
-// The code addresses of every unwind row of the mapping (each row's first byte), at most capacity of them into out;
-// gives how many.
-export fn unwind_pcs(mapping: ptr, out: ptr, capacity: u32) -> u32 {
-  var n: u32 = 0
-  let entries = load(u32, mapping)
-  for i in 0..entries bound 4096 {
-    let e = entry(mapping = mapping, i = i)
-    let image = load(ptr, e)
-    let base = load(ptr, e + 16)
-    let rows = base + u64(Pkm.unwind_rva(image = image))
-    for r in 0..Pkm.unwind_count(image = image) bound 65536 {
-      if n < capacity {
-        store(ptr, out + u64(n) * 8, base + u64(load(u32, rows + u64(r) * 12)))
-        n = n + 1
-      }
-    }
-  }
-  return n
-}
-
 // Gives the mapping the view of its plan's bytes, which unmap then ends.
 export fn own(mapping: ptr, view: ptr) { store(ptr, mapping + 8, view) }
 

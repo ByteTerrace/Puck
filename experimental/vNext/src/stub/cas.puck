@@ -2,11 +2,12 @@
 // objects under <root>/objects/<hex name>, nothing else ever there. A writer streams into <root>/tmp/puck-<random> while it hashes,
 // keeps the bytes only if they hash to the name, makes them durable, then renames them into place, so a reader never sees
 // a partial or wrong object and an interrupted write leaves none. Named records (the install record) are written the same
-// way and renamed over their old file. Paths are ASCII with '/', which both platforms take. A refusal names the
+// way and renamed over their old file. Paths are UTF-8 with '/', which both platforms take; what is added to the root is ASCII. A refusal names the
 // operation, the path and the OS's error (failure), so a machine on an odd filesystem says why.
 module Cas
 import Os
 import Bytes
+import Texts
 import Sha256
 
 // The last failure, for a refusal to name: "<operation> <path>: OS error <n>", or what is wrong with the path's file, in a page of its own.
@@ -697,13 +698,53 @@ export fn value(text: ptr, count: u64, key: ptr) -> ptr {
   return null
 }
 
+// 1 to 32 of a-z, 0-9 and - (REL05).
+export fn channel_ok(p: ptr, n: u64) -> bool {
+  if n == 0 or n > 32 { return false }
+  for i in 0..n bound 32 {
+    let c = load(u8, p + i)
+    if not ((c >= 97 and c <= 122) or (c >= 48 and c <= 57) or c == 45) { return false }
+  }
+  return true
+}
+
+// Use the same canonical address for a request, first install and a record read back from disk.
+export struct Endpoint { ipv4: u32 port: u32 }
+
+export fn endpoint(server: [u8], to: &Endpoint) -> bool {
+  if length(server) > 21 { return false }
+  let r = stack(Texts.Cursor)
+  r.rest = server
+  var ip: u32 = 0
+  for i in 0..4 {
+    let octet = Texts.until(r = &r, stop = if i < 3 then 46 else 58) else { return false }
+    let n = Texts.number(text = octet) else { return false }
+    if n > 255 { return false }
+    ip = (ip << 8) | u32(n)
+  }
+  let port = Texts.number(text = r.rest) else { return false }
+  if port == 0 or port > 65535 { return false }
+  to.ipv4 = ip
+  to.port = u32(port)
+  return true
+}
+
+export fn server_ok(text: ptr) -> bool {
+  let to = stack(Endpoint)
+  return endpoint(server = claim([u8], text, min(Bytes.length(text = text, limit = 22), 22)), to = &to)
+}
+
 // The kind of an install record's line, 1 to 12 in the order spec/release.md §4 lists them, or 0 where it is none of them. A record
 // with a line of no kind is refused: one passed over may be the one that says where a world's saves are.
 fn kind(line: ptr, n: u64) -> u32 {
   let hash = stack(32)
   if n == 14 and Bytes.equal(a = line, b = "puck-install 1", count = 14) { return 1 }
-  if n > 8 and n <= 40 and Bytes.equal(a = line, b = "channel ", count = 8) { return 2 }
-  if n > 7 and n <= 28 and Bytes.equal(a = line, b = "server ", count = 7) { return 3 }
+  if n > 8 and Bytes.equal(a = line, b = "channel ", count = 8) and channel_ok(p = line + 8, n = n - 8) { return 2 }
+  if n > 7 and n <= 28 and Bytes.equal(a = line, b = "server ", count = 7) {
+    let to = stack(Endpoint)
+    if endpoint(server = claim([u8], line + 7, n - 7), to = &to) { return 3 }
+    return 0
+  }
   if n == 71
       and Bytes.equal(a = line, b = "active ", count = 7)
       and Bytes.unhex(to = hash, from = line + 7, count = 32)

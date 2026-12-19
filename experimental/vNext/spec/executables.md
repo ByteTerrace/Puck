@@ -43,7 +43,7 @@ Open: verify that UEFI loads a PE without `.reloc` away from its preferred base.
 | Headers and base | DOS header (`e_lfanew = 0x40`), COFF header (AMD64, `EXECUTABLE_IMAGE`, `LARGE_ADDRESS_AWARE`) and PE32+ optional header with zero timestamp and checksum; preferred base `0x140000000`, no `.reloc`, `DYNAMIC_BASE`, `HIGH_ENTROPY_VA`, `NX_COMPAT`, and `TERMINAL_SERVER_AWARE` on Windows |
 | Sections | `.text` RX, `.rdata` R (read-only data then imports), `.data` RW, `.pdata`/`.xdata` R, `.rsrc` R; 4 KiB pages, 512-byte file alignment, empty sections omitted |
 | Imports and unwind | per library in first-use order: 8-aligned IAT after read-only data in `.rdata` (directory 12), lookup table, descriptors (directory 1), hint/name entries and library names; `.pdata` (directory 3) and version-1 `.xdata` without handlers or chaining; subsystem 10 forbids imports (`EXE49`) and identity (`EXE51`) |
-| Resources (`.rsrc`) | present when `Identity` is given (directory 2, ascending IDs, 8-aligned, US English 1033): `RT_VERSION` 1 (`VS_VERSION_INFO`, `040904B0` strings) and `RT_MANIFEST` 1 (`PerMonitorV2`, `longPathAware`, `asInvoker`, Windows 10/11, `windowsSettings` in `asm.v3` with per-element settings namespace) |
+| Resources (`.rsrc`) | present when `Identity` is given (directory 2, ascending IDs, 8-aligned, US English 1033): `RT_VERSION` 1 (`VS_VERSION_INFO`, `040904B0` strings) and `RT_MANIFEST` 1 (`PerMonitorV2`, `longPathAware`, `asInvoker`, Windows 11, `windowsSettings` in `asm.v3` with per-element settings namespace) |
 
 The UTF-8 manifest names `{company}.{product}.{file stem}` (replace non-ASCII-alphanumerics in each part with
 `-`), type `win32`, architecture `amd64`, version as supplied and `uiAccess=false`. Windows ignores settings
