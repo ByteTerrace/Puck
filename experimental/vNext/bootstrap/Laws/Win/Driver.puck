@@ -23,14 +23,17 @@ foreign puck {
   fn resolve(library: ptr, name: ptr) -> ptr
 }
 fn capabilities(index: u32, flags: u32, out: ptr) -> u32 {
-  if flags != 1 or index != 2 { return 1167 }
-  store(u16, out, 0x101)
+  // A standard subtype missing Y, and a capable controller with an unfamiliar subtype.
+  // XINPUT_FLAG_GAMEPAD hides other subtypes from the caller.
+  if index != 1 and (index != 2 or flags != 0) { return 1167 }
+  store(u16, out, if index == 1 then 0x101 else 0xFE01)
   store(u16, out + 4, 0xF3FF)
   store(u64, out + 8, 0xFFFFFFFFFFFFFFFF)
+  if index == 1 { store(u16, out + 10, 0) }
   return 0
 }
 fn state(index: u32, out: ptr) -> u32 {
-  if index != 2 { return 1167 }
+  if index != 1 and index != 2 { return 1167 }
   let step = load(u32, address(pad) + 24)
   if step == 3 { return 1167 }
   store(u32, out, step)
