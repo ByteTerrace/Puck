@@ -20,7 +20,7 @@ public static partial class StubLaws {
     /// both damaged, or the newer held for a moment. The world is never at genesis and never behind the tick the record names, but where the
     /// log said that a checkpoint is refused; a quit takes it on.
     /// </summary>
-    [Law("stub/resume-hundred", Slow = true, Within = 400)]
+    [Law("stub/resume-hundred", Alone = true, Slow = true, Within = 400)]
     public static void ResumeHundred() {
         using var turn = Desktop.Turn();
         var (root, first, _, _) = PlayedTwice("resume-hundred");
@@ -97,7 +97,7 @@ public static partial class StubLaws {
     /// A trial of the real stub and node over a world whose two checkpoints are both damaged: it is promoted once the node has run for five seconds
     /// after its verdict, and a trial that ends before that is not. One whose checkpoint another program holds is not either: that world could start.
     /// </summary>
-    [Law("stub/trial-lost-saves", Slow = true, Within = 120)]
+    [Law("stub/trial-lost-saves", Alone = true, Slow = true, Within = 120)]
     public static void TrialLostSaves() {
         using var turn = Desktop.Turn();
         var (root, line, _, _) = PlayedTwice("trial-lost-saves");
@@ -158,7 +158,7 @@ public static partial class StubLaws {
     /// The newer checkpoint, or its snapshot, damaged, missing or refused: the log says why, the world goes on from the older one's tick, and the
     /// newer stays in the record, set aside. With the older damaged too the world does not start, and the record is as it was.
     /// </summary>
-    [Law("stub/resume-older", Slow = true)]
+    [Law("stub/resume-older", Alone = true, Slow = true)]
     public static void ResumeOlder() {
         using var turn = Desktop.Turn();
         var (root, line, newer, older) = PlayedTwice("resume-older");
@@ -223,7 +223,7 @@ public static partial class StubLaws {
     /// The newer checkpoint, or its snapshot, held by another program as the game starts: the log says it waits, and the world resumes after it
     /// once the program lets go. Held for longer than the patience, the world does not start, the record is as it was, and the next launch resumes after it.
     /// </summary>
-    [Law("stub/resume-held", Slow = true, Within = 120)]   // two waits of the whole patience, 15 s
+    [Law("stub/resume-held", Alone = true, Slow = true, Within = 120)]   // two waits of the whole patience, 15 s
     public static void ResumeHeld() {
         if (!OperatingSystem.IsWindows()) {
             throw new LawFailure("not run: a Linux program cannot keep another from reading a file");

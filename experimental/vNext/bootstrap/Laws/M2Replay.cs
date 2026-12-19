@@ -9,11 +9,15 @@ namespace Puck.Laws;
 /// </summary>
 public static class M2Replay {
     public const int Ticks = 10_000;
-    /// <summary>A recorded line stands for this many ticks: it holds the hash of every line up to it.</summary>
-    const int Every = 100;
+    /// <summary>
+    /// The SHA-256 of pos, vel and spin (five raw i64, the spin 0 before the slice has one) after each of the ticks. It was worked out apart
+    /// from the engine, in Python's whole numbers from spec/arithmetic.md and the slice's text (2026-12-19), so every machine is held to the
+    /// same right answer, and to no other machine's. Only another stick, another edit or another rule of the slice changes it.
+    /// </summary>
+    const string Right = "dfce0e9ddb6fd251997ab6b3de2c0cfac5d9e0cf31dbccfb6421a00e7014ef39";
 
     /// <summary>The slice and its three updates, each composed after the one before, and the tick each begins at.</summary>
-    static readonly Shared<(Compiled Compiled, NodeLaws.Leg Leg)[]> Worlds = new("the worlds of m2/replay", () => {
+    static readonly Lazy<(Compiled Compiled, NodeLaws.Leg Leg)[]> Worlds = new(() => {
         var session = new Session();
         (Compiled, NodeLaws.Leg) Made(ulong from, string text, string accel, string? spin) {
             var c = session.Compile([new Source("slice.puck", text)], true);
@@ -54,14 +58,11 @@ public static class M2Replay {
         return new Recording(Slice.World, inputs.ToArray());
     }
 
-    /// <summary>The run's name under evidence/m2: of its plans, its switches and its recording.</summary>
-    internal static string Run => $"replay-{Digest.Of(System.Text.Encoding.ASCII.GetBytes(string.Join('\n', Worlds.Value.Select(w => $"{w.Leg.From} {w.Leg.World.Plan.Hash}")) + "\n" + Digest.Of(Stick().Encode()))).ToString()[..16]}";
-
     /// <summary>
     /// The recording played through the real stub and node, with no display, and the three updates scheduled: every tick's chain and state
-    /// are the model's, and the evidence of it is the machine's to compare (m2/agree).
+    /// are the model's, and the model's state after every tick is the right one.
     /// </summary>
-    [Law("m2/replay", Most = 96)]  // the model of 10,000 ticks
+    [Law("m2/replay")]
     public static void Replay() {
         var worlds = Worlds.Value;
         var legs = worlds.Select(w => w.Leg).ToArray();
@@ -82,7 +83,20 @@ public static class M2Replay {
         var tape = store.Put(recording.Encode());
         var id = Slice.World.ToString()[..8];
         var (lines, said) = StubLaws.Played(store.Path, id, [tape.ToString(), .. legs[1..].SelectMany(l => new[] { "--switch", $"{l.From}", l.World.Plan.Hash.ToString() })]);
-        List<string> model = [.. NodeLaws.Model(Slice.World, recording, legs).Skip(1).Select(s => $"world slice {id}: tick {s.Tick} chain {s.Chain} state {s.State}")];
-        M2.Held(Run, "m2/replay", model, lines, said, Every, [("world plan", legs[0].World.Plan.Hash.ToString()), .. legs[1..].Select(l => ("switch", $"{l.From} {l.World.Plan.Hash}")), ("node plan", product.Plan.Hash.ToString()), ("recording", tape.ToString())]);
+        var model = NodeLaws.Model(Slice.World, recording, legs).Skip(1).ToList();
+        var values = new ByteWriter();
+        foreach (var v in model.SelectMany(t => t.Values)) {
+            values.U64((ulong)v);
+        }
+        Assert.Equal(Right, Digest.Of(values.ToArray()).ToString(), "the state after every tick, worked out apart from the engine");
+        Same([.. model.Select(t => $"world slice {id}: tick {t.Tick} chain {t.Chain} state {t.State}")], lines, said);
+    }
+
+    /// <summary>A replay's tick lines are the model's, every one in order and none missing; <paramref name="said"/> is what the program gave beside them.</summary>
+    internal static void Same(IReadOnlyList<string> model, IReadOnlyList<string> lines, string said) {
+        for (var i = 0; i < Math.Min(model.Count, lines.Count); i++) {
+            Assert.True(lines[i] == model[i], $"tick line {i + 1} is the model's: got '{lines[i]}', the model has '{model[i]}'");
+        }
+        Assert.True(lines.Count == model.Count, $"every tick of the replay, none missing: {lines.Count} lines of {model.Count}; it said: {said}");
     }
 }

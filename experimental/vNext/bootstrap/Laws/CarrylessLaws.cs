@@ -51,7 +51,6 @@ public static unsafe class CarrylessLaws {
         foreach (var word in new[] { "%a", "%b" }) {
             Assert.Refuses("PIR04", () => Verifier.Verify(Pir.Parser.Parse(text.Replace($"{word}: u64", $"{word}: i64", StringComparison.Ordinal))), $"signed {word}");
         }
-        Assert.Refuses("PIR11", () => Verifier.Verify(Pir.Parser.Parse(text.Replace("effect pure", "effect gpu", StringComparison.Ordinal))), "gpu clmul");
     }
 
     [Law("x86/clmul-spills")]

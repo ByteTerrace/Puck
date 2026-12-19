@@ -11,16 +11,16 @@ namespace Puck.Laws;
 public static class Seeds {
     /// <param name="Name">The law it belongs to.</param>
     /// <param name="Round">Some programs of a seed, about a second of them.</param>
-    sealed record Seeded(string Name, Action<int> Round, int Most = Runner.Most, int Keeps = Runner.Keeps);
+    sealed record Seeded(string Name, Action<int> Round, bool Alone = false);
 
     static readonly Seeded[] All = [
         new("x86/programs", seed => X64Programs.Differ(40, seed)),
-        new("x86/forms", seed => X64Forms.Run(seed, 2), GpuValueLaws.Judging),
+        new("x86/forms", seed => X64Forms.Run(seed, 2)),
         new("front/proofs-hold", seed => SourcePrograms.Check(20, seed)),
         new("front/flow", seed => FlowLaws.Run(30, seed)),
-        new("spirv/values", seed => GpuValueLaws.Emitted(seed, 0, 3), GpuValueLaws.Judging),
-        new("gpu/values", seed => GpuValueLaws.OnDevice(seed, 0, 4), GpuValueLaws.Judging + 48, 48),
-        new("node/save-life", seed => NodeLaws.SaveLife(seed, 16), 160, 48),
+        new("spirv/values", seed => GpuValueLaws.Emitted(seed, 0, 3)),
+        new("gpu/values", seed => GpuValueLaws.OnDevice(seed, 0, 4), Alone: true),
+        new("node/save-life", seed => NodeLaws.SaveLife(seed, 16)),
     ];
 
     /// <summary>Under a million, so that a person can copy it.</summary>
@@ -43,7 +43,7 @@ public static class Seeds {
         var seed = New();
         Console.WriteLine($"{s.Name}-new: seed {seed}");
         Try(s, seed);
-    }, false, s.Most, s.Keeps));
+    }, Alone: s.Alone));
 
     /// <summary>One round of one law with the seed given.</summary>
     internal static int RunAgain(string name, string seed) {
@@ -70,12 +70,11 @@ public static class Seeds {
         }
         var (clock, told, failed) = (Stopwatch.StartNew(), 0.0, 0);
         var rounds = some.ToDictionary(s => s.Name, _ => 0);
-        var quiet = new StringWriter();
         var console = Console.Out;
         while (clock.Elapsed.TotalMinutes < most && failed < 5 && some.Count > 0) {
             foreach (var s in some.ToList()) {
                 var seed = New();
-                Console.SetOut(quiet);  // each round says what it did, and a soak does thousands
+                Console.SetOut(TextWriter.Null);  // --soak runs on its own and can print thousands of rounds
                 try {
                     Try(s, seed);
                     rounds[s.Name]++;
@@ -87,7 +86,6 @@ public static class Seeds {
                     console.WriteLine($"FAIL {s.Name}: {f.Message}");
                 } finally {
                     Console.SetOut(console);
-                    quiet.GetStringBuilder().Clear();
                 }
             }
             if (clock.Elapsed.TotalMinutes >= told + 1 || clock.Elapsed.TotalMinutes >= most) {

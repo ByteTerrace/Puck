@@ -53,7 +53,8 @@ public static class InterfaceChecker {
             if (!ok) {
                 continue;
             }
-            var effect = f.Has("pure") ? Effect.Pure : Effect.Node;
+            // A pure one may read what it is given and is no node code; it uses floats when its signature has one.
+            var effect = !f.Has("pure") ? Effect.Node : parameters.Append(result).Contains(Ty.Float) ? Effect.Present : Effect.Sim;
             var signature = new Signature(Convention.Puck, parameters.Select(p => Checker.AbiOf(p!)!.Value).ToArray(), result is null ? null : Checker.AbiOf(result));
             exports.Add(new InterfaceExport(fname, signature, parameters.Select(p => p!).ToArray(), result ?? Ty.None, effect, 0, 0));
         }
@@ -100,8 +101,8 @@ public static class InterfaceChecker {
             var (w, h) = (want[i], have[i]);
             Require.That(w.Signature.Text == h.Signature.Text && w.Parameters.SequenceEqual(h.Parameters) && w.Result == h.Result, "T025",
                 $"'{own.Module}.{h.Name}' is {Spelled(h)} but '{declared.Name}' declares {Spelled(w)}; give it the interface's signature");
-            Require.That(h.Effect == w.Effect || (w.Effect == Effect.Node && h.Effect == Effect.Pure), "E010",
-                $"'{own.Module}.{h.Name}' has effect {h.Effect.ToString().ToLowerInvariant()}, which '{declared.Name}' declaring {w.Effect.ToString().ToLowerInvariant()} does not allow; keep it within the interface's effect");
+            Require.That(w.Effect.HasFlag(h.Effect), "E010",
+                $"'{own.Module}.{h.Name}' {(h.Effect == Effect.Node ? "is node code" : "uses floats, and no float in its signature says so")}, and '{declared.Name}' declares it pure; keep it within the interface's effect");
             Require.That(h.Operations <= w.Operations && h.Stack <= w.Stack, "R010",
                 $"'{own.Module}.{h.Name}' is proved to 2^{h.Operations} operations and 2^{h.Stack} bytes of stack, and '{declared.Name}' bounds them at 2^{w.Operations} and 2^{w.Stack}; shorten it, or raise the interface's cost");
         }

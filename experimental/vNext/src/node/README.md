@@ -5,8 +5,10 @@ The node runs worlds: it is the plan the stub starts (`spec/abi.md` §1), writte
 while it runs, and publishes what a frame reads.
 
 Before calling any host entry the node compares the HostTable header with `puckc`'s `host_interface_hash`.
-It calls `host.ready()` once after every world requested at boot has completed a tick. An empty boot, a refused
-world or an empty recording leaves a trial unpromoted. The device ring has capacity 1024 before `events()` exposes it.
+It calls `host.ready()` once every world requested at boot has completed a tick, skipping worlds whose saves are both
+missing or damaged by hash (`spec/release.md` §4); when every boot world has lost saves, it waits five seconds after
+the last verdict. An empty boot, any other refused world or an empty recording leaves a trial unpromoted. The device
+ring has capacity 1024 before `events()` exposes it.
 
 | Module | What it does |
 |---|---|

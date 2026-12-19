@@ -189,8 +189,8 @@ product of two words has room for one word more, which the range proof knows.
 
 ### 5 · The node and the stub
 
-Code that reaches memory, the host or the OS. The effect is inferred, as everywhere: a tick or a shader that calls it is
-refused.
+Code that reaches memory, the host or the OS. The effect is inferred, as everywhere, through every function and module on the way:
+a tick or a shader that reaches it is refused (law `front/effects`).
 
 ```puck
 module Hello
@@ -374,7 +374,8 @@ export fn loader(host: Host) -> ptr { return Os.vulkan(host) }
 ```
 
 - Its functions pass numbers, bools, `ptr` and `Host`, and neither it nor what implements it exports a type or a constant.
-- A function's effect is `node` unless it says `pure`; `cost` bounds every function's proved operations and stack.
+- A function is node code unless it says `pure`. A pure one may read what it is given, and uses floats only where its signature has one.
+- `cost` bounds every function's proved operations and stack.
 - An implementation exports exactly the interface's functions, in its order, with its signatures, an effect it allows and
   costs within its bounds; its interface is then the declared one, hash for hash.
 - Only a program (a module with `entry`), an os module (one that implements a `platform` interface) or a module that

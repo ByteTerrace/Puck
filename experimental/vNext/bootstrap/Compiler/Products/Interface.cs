@@ -7,7 +7,7 @@ namespace Puck.Compiler;
 /// <summary>
 /// An exported function: its signature as the ABI sees it, which an image's records hash, and its types as the language
 /// does, which tell a <c>fixed</c> from the <c>i64</c> that carries it and a struct from another at the same kind of
-/// address; its effect; and its cost classes (the power of two each cost stays under).
+/// address; its effect, by which each caller asks what matters to it; and its cost classes (the power of two each cost stays under).
 /// </summary>
 public sealed record InterfaceExport(string Name, Signature Signature, Seq<Ty> Parameters, Ty Result, Effect Effect, byte Operations, byte Stack);
 
@@ -16,14 +16,14 @@ public sealed record InterfaceConstant(string Name, Ty Type, Seq<UInt128> Values
 
 /// <summary>
 /// A module's interface product (spec/plan.md §1): what importers and the composer see. Its bytes are the compiler's
-/// own: <c>PUCKIFC 02</c>, the module's name, every type its exports rest on, each once and after the types it holds, with
+/// own: <c>PUCKIFC 03</c>, the module's name, every type its exports rest on, each once and after the types it holds, with
 /// the module that declares it; its inputs in order with their layout hashes; its exports in ordinal order; then the types and
 /// the constants it exports, by name. So a struct's layout is in the interface of every module whose exports name it,
 /// whichever declares it, and in no other's. Costs are held as the power of two above them, a sound bound that a small body
 /// edit leaves alone, so such an edit changes no interface hash and rebuilds no importer.
 /// </summary>
 public sealed class ModuleInterface(string module, Seq<(string Name, Digest Layout)> inputs, Seq<InterfaceExport> exports, Seq<Ty> types, Seq<InterfaceConstant> constants) {
-    static readonly byte[] Magic = [0x50, 0x55, 0x43, 0x4B, 0x49, 0x46, 0x43, 0x02];
+    static readonly byte[] Magic = [0x50, 0x55, 0x43, 0x4B, 0x49, 0x46, 0x43, 0x03];
 
     Dictionary<string, Ty>? typesByName;
     Dictionary<string, InterfaceConstant>? constantsByName;
@@ -124,7 +124,7 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Digest Layo
 
     public static ModuleInterface Decode(ReadOnlySpan<byte> bytes) {
         var r = new ByteReader(bytes, "PLN01", "interface");
-        Require.That(bytes.Length >= 8 && bytes[..8].SequenceEqual(Magic), "PLN02", "magic is not PUCKIFC version 2; this is not an interface, or it is from a newer compiler");
+        Require.That(bytes.Length >= 8 && bytes[..8].SequenceEqual(Magic), "PLN02", "magic is not PUCKIFC version 3; this is not an interface, or it is from a newer compiler");
         r.Position = 8;
         var module = r.Str("module", "PLN99");
         var table = new List<Ty>();

@@ -24,6 +24,9 @@ public static class Desktop {
 
     /// <summary>Waits for the desktop and holds it until disposed, on one thread.</summary>
     public static IDisposable Turn(TimeSpan? wait = null) {
+        if (Watch.Current is { Alone: false } law) {
+            throw new LawFailure($"{law.Name} takes the desktop and must declare Alone");
+        }
         if (held > 0 || given) {
             held++;
             return new Held(null);
