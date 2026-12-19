@@ -4,6 +4,7 @@ The standard modules written in the language: no OS, no host, so a stub, a tool 
 
 | Module | What |
 |---|---|
+| [Rates](rates.puck) | `step`, `step2`, `step3` and `turn` advance fixed rates and turns without losing fractional steps. The [Moon](../../worlds/moon/moon.puck) drops a body 81 metres in ten seconds. |
 | [Angles](angles.puck) | `sin`, `cos`, `sincos` and `of` (a vector's angle) in `unit64` turns. `sincos_half` keeps the extra half step for rotations. |
 | [Vectors](vectors.puck) | `dot`, `cross`, `magnitude`, `distance`, `within`, `unit` and `mix` in the plane. Append `3` for space. `within` compares squared distances. `unit` returns `unit64` components. |
 | [Rotations](rotations.puck) | `about`, `join`, `inverse`, `between` and `turn` use `unit64x4` quaternions. `turn` rounds each `fixed64` coordinate once. [Arithmetic](../../spec/arithmetic.md) gives the rounding rules and the built-in roots `isqrt` and `sqrt`. |

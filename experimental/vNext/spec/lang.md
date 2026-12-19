@@ -166,6 +166,9 @@ tick {
   `unit64x2`, `unit64x3` and `unit64x4` work lane by lane. In a pass `shown` presents these values as floats.
 - `raw(x)` gives a `fixed64` in `i64` units of 1/65536. `from_raw(n)` reverses it, saturating `i64` minimum to the least fixed value.
   For `unit64` the scale is 2^62 and `unit_raw(n)` is the exact inverse.
+- **Rates.** For `rest: [i64; 1]` in state, `Rates.step(per_second = speed, hz = 60, rest = rest[..])` adds up to
+  exactly `speed` in 60 ticks from zero. Keep one signed remainder per axis (`step2`, `step3`) or per turn rate (`turn`).
+  Give the same positive tick count each time (zero acts as one). Clear the remainder when resetting the quantity or changing the time base.
 - `sqrt(x)` takes `fixed64`, `fixed32`, `unit64` or `float32` lane by lane. Prove every fixed lane nonnegative, for example with `sqrt(max(x, 0))`. The endpoints follow through the root, so `1 / sqrt(max(x, 1))` needs no further guard.
 - `isqrt(n)` gives the floor square root of a `u64` as a `u64`.
 - **A word's bits.** On `u32` and `u64`: `rotl(x, n)` and `rotr(x, n)` move `x`'s bits `n` places up or down, those that leave one end

@@ -12,6 +12,8 @@ For `experimental/vNext` use [its language spec](../../../experimental/vNext/spe
 [bootstrap compiler](../../../experimental/vNext/bootstrap/Compiler/README.md). For roots use `isqrt` on `u64` or `sqrt(max(x, 0))` on fixed values. See [Angles](../../../experimental/vNext/src/std/angles.puck) for `unit64` turns,
 [Vectors](../../../experimental/vNext/src/std/vectors.puck) for the plane (append `3` for space) and
 [Rotations](../../../experimental/vNext/src/std/rotations.puck) for `unit64x4` quaternions.
+Use `let (s, c) = Angles.sincos(turns = angle)` for both lanes, `_` to skip one.
+For exact per-second motion use [Rates](../../../experimental/vNext/src/std/rates.puck) with a state array of one `i64` remainder per axis and pass `rest[..]`.
 Use `wrap(turns + step)` to accumulate a phase. Multiply a `unit64` direction by a `fixed64` length to get a displacement. Use `Vectors.within` for a radius check without a root.
 `Vectors.unit`, `Angles.of`, `Rotations.about` and `Rotations.between` give optional results. Use `let … else { return }` to handle zero directions.
 
