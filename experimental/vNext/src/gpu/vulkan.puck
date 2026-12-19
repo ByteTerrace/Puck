@@ -88,8 +88,7 @@ export enum StructureType: i32 {
   pipeline_rendering_create_info = 1000044002 physical_device_surface_info_2_khr = 1000119000
   surface_capabilities_2_khr = 1000119001 physical_device_pipeline_executable_properties_features_khr = 1000269000
   pipeline_info_khr = 1000269001 pipeline_executable_info_khr = 1000269003
-  pipeline_executable_statistic_khr = 1000269004
-  image_memory_barrier_2 = 1000314002 dependency_info = 1000314003
+  pipeline_executable_statistic_khr = 1000269004 image_memory_barrier_2 = 1000314002 dependency_info = 1000314003
   submit_info_2 = 1000314004 semaphore_submit_info = 1000314005 command_buffer_submit_info = 1000314006
   surface_capabilities_present_id_2_khr = 1000479000 present_id_2_khr = 1000479001
   physical_device_present_id_2_features_khr = 1000479002 surface_capabilities_present_wait_2_khr = 1000480000
@@ -580,6 +579,7 @@ export fn startPresentWait2InfoKHR(s: &PresentWait2InfoKHR) {
   clear(p = &s, bytes = size(PresentWait2InfoKHR))
   s.sType = StructureType.present_wait_2_info_khr
 }
+
 /// Puts a structure after another in a chain (pNext, which every structure that begins with its type has second), and
 /// gives it: the next goes after it.
 export fn append(after: ptr, next: ptr) -> ptr {

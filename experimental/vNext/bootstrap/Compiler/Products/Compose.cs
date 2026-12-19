@@ -26,14 +26,16 @@ public static class Composer {
                 made.Plan.CheckLayouts(made.Layout);
                 if (world.Node is null) {
                     Budgets.CheckCpu(world.Name, made.Plan, predecessors.Select(p => p.Plan), made.Layout);
+                    Budgets.CheckGpu(world.Name, made.Plan);
                 }
                 Binding.Check(made.Plan, d => modules.Values.First(m => m.Image == d).Code!);
             }
             return made;
-        } catch (Refusal r) when (r.Code == "BUD01") {
-            var need = Budgets.CpuNeed(Make(world, modules, predecessors, new Diagnostics())!.Plan, predecessors.Select(p => p.Plan), d => Known(d, modules, predecessors, world));
-            var item = world.Syntax.Child(SyntaxKind.Budget)!.Value.All(SyntaxKind.BudgetItem).First(b => Checker.NameOf(b, 0) == "cpu");
-            diagnostics.Add(r.Code, world.Source, item.Span, r.Text, new Edit(item.Span, $"cpu {(need + 1023) / 1024} KiB"));
+        } catch (Refusal r) when (r.Code is "BUD01" or "BUD02") {
+            var (what, plan) = (r.Code == "BUD01" ? "cpu" : "gpu", Make(world, modules, predecessors, new Diagnostics())!.Plan);
+            var need = what == "gpu" ? Budgets.GpuNeed(plan) : Budgets.CpuNeed(plan, predecessors.Select(p => p.Plan), d => Known(d, modules, predecessors, world));
+            var item = world.Syntax.Child(SyntaxKind.Budget)!.Value.All(SyntaxKind.BudgetItem).First(b => Checker.NameOf(b, 0) == what);
+            diagnostics.Add(r.Code, world.Source, item.Span, r.Text, new Edit(item.Span, $"{what} {(need + 1023) / 1024} KiB"));
             return null;
         }
     }
@@ -181,7 +183,7 @@ public static class Composer {
         }
         plan = plan with { Migrations = migrations.OrderBy(m => m.From.ToString(), StringComparer.Ordinal).ToArray() };
         // A node's memory is its arena and its pools, which it declares whole (spec/budget.md §5): it has no need to derive.
-        plan = node is not null ? plan : plan with { Budget = plan.Budget with { CpuNeed = Budgets.CpuNeed(plan, predecessors.Select(p => p.Plan), d => all[d]) } };
+        plan = node is not null ? plan : plan with { Budget = plan.Budget with { CpuNeed = Budgets.CpuNeed(plan, predecessors.Select(p => p.Plan), d => all[d]), GpuNeed = Budgets.GpuNeed(plan) } };
         bytes[plan.Hash] = plan.Encode();
         return new WorldProduct(world.Name, plan, frame, bytes, layouts) { Dropped = dropped };
     }

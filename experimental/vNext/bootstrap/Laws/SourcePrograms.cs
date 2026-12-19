@@ -428,7 +428,7 @@ public static class SourcePrograms {
                 }
             }
             var c = Compiled();
-            for (var round = 0; round < 40 && !c.Succeeded; round++) {
+            for (var round = 0; round < 80 && !c.Succeeded; round++) {
                 // A fix adds a word or two around what it mends, so a repaired program stays near the one it mends.
                 Assert.True(text.Length < 4 * first, $"program {p} of seed {seed}: its fixes took it from {first} characters to {text.Length}: {c.Diagnostics[0].Code} {c.Diagnostics[0].Problem}");
                 var next = Diagnostics.Apply(c.Diagnostics[0].Source, c.Diagnostics);

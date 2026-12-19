@@ -17,23 +17,41 @@ Open: other executors, code targets and native Wayland surfaces.
   `R8G8B8A8_SRGB`, else `B8G8R8A8_UNORM`, requesting `minImageCount + 1` images capped at 8 and any nonzero `maxImageCount`. Each
   swapchain image owns one present-wait semaphore, reused only after that
   same image is re-acquired and waited on. Acquiring any other image says nothing about its completion.
-- **Swapchain replacement:** always runs on a worker thread, never on the frame thread, and calls
-  `vkDeviceWaitIdle` only to free the oldest retired chain, when all four places are taken and the current chain presents nothing more. A platform size event rebuilds only when the surface's current extent differs from the
-  swapchain's. Rebuild once per suboptimal chain even if the extent matches (xcb can keep reporting it), and always
-  on `VK_ERROR_OUT_OF_DATE_KHR`. Hand over `oldSwapchain` at frame end and suspend acquisition until the worker answers,
-  even if the ten 100 ms waits expire. Creation retires the old chain even on failure, so retry without a predecessor.
+- **Swapchain replacement:** the worker checks the current surface extent on a size event and rebuilds if it differs
+  from the swapchain's. Rebuild once per suboptimal chain even if the extent matches (xcb can keep reporting it), and always
+  on `VK_ERROR_OUT_OF_DATE_KHR`. Act on these results and surface loss from acquire, present or
+  [the pacing wait](https://docs.vulkan.org/refpages/latest/refpages/source/vkWaitForPresent2KHR.html).
+  Hand over after a submitted frame or with no image held. Suspend acquisition until the worker answers,
+  even if the ten 100 ms waits expire. [Creation retires the old chain even on failure](https://docs.vulkan.org/refpages/latest/refpages/source/VkSwapchainCreateInfoKHR.html),
+  so retry without a predecessor.
   On surface loss check the new surface against queue, format and present features. Keep the old surface until its
-  last chain is destroyed. A never-submitted chain is released at handover. Otherwise retire it
-  without any extension, as [Khronos's swapchain recreation example](https://docs.vulkan.org/samples/latest/samples/api/swapchain_recreation/README.html) does.
-  Wait until a submission has reacquired a previously presented image on a later chain on the same queue,
-  waited for its acquire semaphore and signalled its slot fence. Only then destroy the old chains, views and semaphores.
-  Hold the frame gate from `begin_frame` through present and exclusively for destruction
-  (100 ms frame wait limit). Layers can otherwise free state inside an acquire or present. Serialize each queue.
+  last chain is destroyed.
 
-If the native window is still in use after a surface loss, the worker drains the queue during handover and the frame
-releases all chains. The worker destroys them under the gate before retrying. On shutdown wait for any unconsumed acquire
-and device idle. In all three cases
-[Vulkan gives no final presentation guarantee for queue or device idle](https://docs.vulkan.org/guide/latest/swapchain_semaphore_reuse.html).
+**Retirement.** Follow [Khronos's swapchain recreation example](https://docs.vulkan.org/samples/latest/samples/api/swapchain_recreation/README.html).
+A submission waits for the acquired image's semaphore. Its slot records that image's previous successful present id,
+or zero on first use. Once the slot fence signals, that earlier present has finished using its semaphore.
+[Present requests on the same queue run in order](https://docs.vulkan.org/refpages/latest/refpages/source/vkQueuePresentKHR.html),
+so this also covers the last presents of earlier chains. A chain records its last attempt even on failure.
+Out-of-date and surface-loss errors still enqueue the wait. Allocation failure can leave the image acquired.
+In either case block further acquisition and present waits on that chain.
+
+Release covered chains as soon as the slot fence wait succeeds, even when the next acquire fails. Release an
+unused chain at handover. The worker destroys released chains, views and semaphores before building during handover.
+Outside handover, destruction requires the frame gate, which the frame holds from `begin_frame` through present
+(100 ms frame wait limit). Layers can otherwise free state inside an acquire or present. Serialize each queue.
+
+**Progress.** Retry after a failed extent query, zero extent or four occupied places. A resize cannot downgrade
+a forced rebuild. A fourth chain which never supplied an image can give back its own place. Otherwise keep presenting
+while possible. Reaching the last size assumes a compatible surface with a stable nonzero extent and a driver that
+eventually allows acquisition and submission or reports the chain unusable. A timeout alone says neither.
+
+**Drains.** With four occupied places and no further presentation possible, the worker waits for device idle to
+free the oldest retired chain. If the native window is still in use, it waits for queue idle during handover and
+the frame releases all chains. On shutdown consume any outstanding acquire and wait for device idle. If a drain
+fails, keep the resources and retry, except on device loss (§5).
+In these three cases there may never be a later acquire. We trust the driver to have taken its own references
+and finished using the wait semaphores by queue or device idle.
+[Vulkan does not guarantee this](https://docs.vulkan.org/guide/latest/swapchain_semaphore_reuse.html).
 An image may still be on screen after the implementation takes its own reference to it.
 
 ## 2. The GPU subset
@@ -44,68 +62,74 @@ An image may still be on screen after the implementation takes its own reference
 - Inline all calls. `OpFunctionCall` has caused device loss. Require in-range constant indices for `Function` arrays,
   including nested access chains, to avoid spills. Negative operands make signed remainder unreliable, so forbid
   `OpSRem` and `OpSMod`.
-- Integer divisors must be nonzero constants in every lane and signed divisors must also exclude −1. A shift
-  count must be a constant in `[0, 31]` or ANDed with such a constant. PIR lowering is stricter (`pir.md` §6).
+- An integer divisor must be a nonzero constant in every lane, and no −1 when signed, or be kept from zero by one: the greater of a value and a
+  positive constant, or the lesser of it and one below −1. A shift count must be a constant in `[0, 31]` or ANDed with such a constant. The lowering
+  says in this way what was proved (`pir.md` §6).
 - The emitter generates no storage writes, atomics or subgroup operations.
 
 Open: before allowing compute writes, prove each invocation's writes disjoint from every other invocation's reads and writes.
-Open: lower masked shifts, rewrite proved nonnegative signed `%` as unsigned and diagnose other signed `%` and saturating arithmetic in shader source.
 Open: run `spirv-val --target-env vulkan1.3` at publication.
 
 At prepare, where statistics are available, refuse and destroy a pipeline reporting nonzero `Spilled SGPRs`,
 `Spilled VGPRs`, `Scratch size` or `Stack Size` (`FRM02`). ACO has miscompiled spills. Match names exactly because
 NVIDIA's `Local Memory Size` can be 68719476736 on spill-free code.
 
-## 3. Push and uniform layouts
+## 3. What a shader reads
 
 In `lang.md` §1, `draw 3` draws one unculled triangle-list instance (`firstVertex = 0`, `firstInstance = 0`, full
 positive-height viewport, linear RGBA tuples), with `corner(0..2)` giving `(-0.5, -0.5)`, `(0, 0.5)` and `(0.5, -0.5)`.
-Bind `i` to the vertex index, `position` to clip position and `color0` to location 0. Only authored members occupy
-the push block. One std430 descriptor (`layout.md` §2) gives CPU offsets and shader `Offset` decorations. Use one
-range at 0 for both graphics stages, size rounded up to 4 and at most 128 bytes (`FRM03`).
+Bind `i` to the vertex index, `position` to clip position and `color0` to location 0.
+
+State reaches both graphics stages as the bytes it has in memory, in one storage buffer of `u32` words at set 0,
+binding 0. A prepared program owns the buffer, in memory of the machine's that the processor writes and that needs no
+flush, with room for each frame in flight. Under the pin the frame thread copies a present slot's two halves into this
+frame's room (`layout.md` §10), and the shaders take the words apart: a `u8`, `i8`, `u16` or `i16` from its word, a
+`fixed64` from two as `i32(high) × 65536 + low / 65536`. Fixed fields lie between the halves, arrays are the newest half's.
+
+Every pipeline has one layout: that set, and 12 pushed bytes {u32 now, u32 before, float32 between}. `now` and `before`
+are the words where the pass's fields begin in the two halves, the same word where the previous half is not valid.
+A fixed field is `before + (now − before) × between`.
 
 ## 4. The frame program
 
 ```
 off  size    field
-0    8       magic 50 55 43 4B 46 52 4D 02 ("PUCKFRM", version 2; FRM05)
+0    8       magic 50 55 43 4B 46 52 4D 03 ("PUCKFRM", version 3; FRM05)
 8    4       GPU code target: 1 (SPIR-V 1.6 for Vulkan 1.3)
 12   4       pass count N, 1 to 16
-16   4       constant bytes length C
-20   16      float32 clear[4] (linear RGBA)
+16   16      float32 clear[4] (linear RGBA)
      N passes, each:
        D vertex, D fragment
-       D push layout (zero when absent), u32 push size
        u32 vertices
-       u32 n, push sources[n] {u32 kind, u32 to, u32 count, u32 from, u32 interpolate}, sorted by 'to' (FRM07)
-     C constant bytes
+       u32 shown: where in the present block its fields begin, a multiple of 16, or 0xFFFFFFFF when it shows nothing
 ```
 
 The screen is cleared, then each pass drawn over it in order, all in one rendering, so nothing lies between passes to wait for. `puckc` takes the
-passes in instance order and the clear of the first. Push size is zero exactly when its layout digest is zero. Invalid fields give `FRM06`,
+passes in instance order and the clear of the first. Invalid fields give `FRM06`,
 truncation `FRM04` and trailing bytes `FRM99`. There is no depth, no blending, no target but the screen and no compute until a world needs one.
 
 Wait for acquire at `COLOR_ATTACHMENT_OUTPUT`, transition from `UNDEFINED` for color writes, then to `PRESENT_SRC_KHR` with stage `NONE` and access 0
 (`Drawing.transition`). Signal at `ALL_COMMANDS` to include the final transition.
 
-Zero the push block each pass. `from` and `to` are byte offsets. Destinations strictly increase. Each source writes
-`count > 0` four-byte words within the block. Kind 1 copies from constant bytes, kind 4 from current present bytes.
-Kinds 2 and 3 convert present `fixed64` and `fixed32` respectively to `float32`. Only these may set `interpolate` to 1.
-With a valid previous half use `previous + (current − previous) × (alpha / 65536)`, otherwise use current.
-`FrameProgram.cs` checks these fields and source bounds (`FRM07`) given the present size. The executor (`drawing.puck`)
-has room for 64 sources a pass and 1024 present bytes.
-At prepare it checks only that it never reads outside the program: its bytes come by their hash, from a signed release.
+`FrameProgram.cs` checks these fields given the present size. At prepare the executor checks the header, that every pass
+lies in the bytes and that what each shows begins inside the present block. It trusts the composer for the rest: the bytes come
+by hash from a signed release. The program stays pinned as long as the slot uses it.
 
 ## 5. The frame thread
 
 The platform thread owns the window. The frame thread waits for its start, then for a frame slot and acquisition
 (100 ms each). Skip on timeout. Record passes using the prepared program and
 the slot selected in §6. Without a matching slot, skip draws needing present fields (`FRM09` on schema mismatch).
-On recording or submission failure keep the acquired image and signalled semaphore for retry. Only a successful
+On recording or submission allocation failure keep the acquired image and signalled semaphore for retry. Only a successful
 submission arms the fence and advances program retirement. A failed present requires a replacement before acquiring
 again. Never wait for a rejected present id. Present, bound the queue on this chain via `present_wait2`
 (§6, 100 ms) and hand over on resize. Background work,
 swapchain and pipeline creation stay off this thread.
+
+On [device loss](https://docs.vulkan.org/spec/latest/chapters/devsandqueues.html#devsandqueues-lost-device)
+the node stops and checkpoints. A submit returning device loss counts as submitted for resource lifetime. Never
+reset that command buffer or wait on its acquire again. This applies to the wait-only submission at close too.
+Drain before destruction even then. Device loss from the idle wait itself counts as completion.
 
 **The frame's record** (`Record` in `src/gpu/pacer.puck`, which says what each word is) is kept for the last 64 presents, present `n` at `n mod 64`.
 Every 300 presents `src/node/frames.puck` writes one `frames:` line to the node's log: the interval between starts, how many refreshes there
@@ -145,8 +169,9 @@ for good. `vkWaitForPresent2KHR` can. Present ids count from 1 and never start a
   cycle that returns lag. A swapchain's first four presents are waited for themselves, so that a lag is seen with no queue in it. Where a
   return comes more than half a cycle after its refresh each of the four costs one, at the start and after a resize; with the last swapchain's lag
   kept instead, one whose own lag differs could queue a frame until the next resize.
-- **No image:** a driver may give a minimized window no image (NVIDIA on Windows) or go on giving them (Intel). Without one the frame thread
-  tries again at its next start or, where nothing is known of the display, every 16 ms after the first.
+- **No image:** a driver may give a minimized window no image (NVIDIA on Windows) or go on giving them (Intel). At zero
+  extent the first swapchain can wait until restore. A timed-out acquire also serves a pending resize. Without an image
+  the frame thread tries again at its next start or, where nothing is known of the display, every 16 ms after the first.
 
 **What it cannot see.** A return that comes before its refresh says that a present was handed over and not that it was seen, so nothing follows from
 it: DWM's were all so on an RTX 2060, and KWin's XWayland's are for some frames on end after a swapchain is replaced. While that lasts a queue stands until a late frame
@@ -157,25 +182,19 @@ start less one tick and 3 ms, by when the slot of every tick due is published un
 `execute` takes that time in ticks × 2¹⁶, reads the slot it falls in, the newest or the one before (`spec/layout.md` §10), and forms alpha from
 that slot's tick.
 
-**The figure** is the refreshes the system counted less the frames presented: each is one that showed an image again. It rests on no cycle the pacer
-keeps. `played/run` counts them by the kernel's own number and `gpu-win/present` by the kernel's blank event, and once settled there may be none.
+**The figure** is the refreshes the system counted less the frames presented. Each extra refresh showed an image
+again. `played/run` uses the kernel's count or, on Windows, its vertical blank event, independently of the pacer.
 
 ## Refusals
 
 | Code | Text |
 |---|---|
-| `FRM03` | `push block of {size} bytes is over 128; move data to a uniform or storage buffer` |
-| `FRM05` | `magic is not PUCKFRM version 2; this is not a frame program, or it is from another composer` |
-| `FRM07` | `pass {i}'s push source {k} reads {from}..{end} of a {size}-byte {place} or writes past the push block; recompose the plan` |
+| `FRM03` | `push block of {size} bytes is over 128; move data to a uniform or storage buffer`, for PIR that is not `puckc`'s |
+| `FRM05` | `magic is not PUCKFRM version 3; this is not a frame program, or it is from another composer` |
 | `FRM10` | `this frame program is not drawn: {why}; the one before it is drawn on`, in the log |
 
 ## Example of a draw pass
 
-The slice clears the swapchain to `(0.05, 0.05, 0.08, 1)` and draws three vertices. Its constant bytes are
-`cdcccc3d0000803f9a99193fcdcccc3d0000803f`. The pass fills its 32-byte push block as follows.
-
-| Push offset | Lanes | Source |
-|---|---|---|
-| 0 | 2 | Interpolate `pos` from offset 0 of the two present halves |
-| 8 | 1 | Size `0.1` from constant offset 0 |
-| 16 | 4 | Color `(1, 0.6, 0.1, 1)` from constant offset 4 |
+The slice clears the swapchain to `(0.05, 0.05, 0.08, 1)` and draws three vertices. Its present block is the 16 bytes of `pos`, so
+`shown` is 0 and a frame's room is 64 bytes: the half before, then the newest. In the second frame in flight `before` is word 16
+and `now` is word 20. The vertex stage takes `pos` from words 0 to 3 past each. Size and color are constants in the shaders.

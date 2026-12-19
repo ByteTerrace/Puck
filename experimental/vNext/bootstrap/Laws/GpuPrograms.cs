@@ -103,18 +103,34 @@ public static class GpuPrograms {
                     break;
                 }
                 case 4 or 5 when Whole(t): {
-                    // Divisors are constants until target 1 reads what the front end proved (spec/pir.md §6).
                     var by = rng.Next(2) == 0 ? t : e;
+                    if (rng.Next(2) == 0) {
+                        // A divisor that only a proof says is none of 0 and -1, and a signed remainder of what only a proof says is not below zero.
+                        var below = e == "i32" && rng.Next(3) == 0;
+                        var proved = below ? Def(by, $"prove %{Def(by, $"min %{Value(by)}, %{Constant(e, "-2")}")}, -2147483648, -2")
+                            : Def(by, $"prove %{Def(by, $"max %{Value(by)}, %{Constant(e, "1")}")}, 1, {(e == "u32" ? uint.MaxValue : int.MaxValue)}");
+                        if (e == "i32" && !below && rng.Next(2) == 0) Def(t, $"rem %{Def(t, $"prove %{Small(t)}, 0, 32767")}, %{proved}");
+                        else Def(t, $"{(e == "u32" ? Pick("div", "rem") : "div")} %{Value(t)}, %{proved}");
+                        break;
+                    }
                     // The verifier knows a vector constant by its least and greatest lanes, so one of both signs may hold a -1 to it.
-                    var below = rng.Next(3) == 0;
-                    string Divisor() => e == "u32" ? Pick("1", "2", "3", "7", "10", "255", "65536", "2147483648", "4294967295") : below ? Pick("-2", "-3", "-10", "-65536", "-2147483648") : Pick("1", "2", "3", "7", "65536", "2147483647");
+                    var negative = rng.Next(3) == 0;
+                    string Divisor() => e == "u32" ? Pick("1", "2", "3", "7", "10", "255", "65536", "2147483648", "4294967295") : negative ? Pick("-2", "-3", "-10", "-65536", "-2147483648") : Pick("1", "2", "3", "7", "65536", "2147483647");
                     var c = Constant(by, Lanes(by) == 1 ? Divisor() : $"({string.Join(", ", Enumerable.Range(0, n).Select(_ => Divisor()))})");
                     var over = by == t && rng.Next(4) == 0 ? Value(e) : Value(t);  // a scalar over a vector, at times
+                    if (e == "i32" && !negative && rng.Next(3) == 0) {
+                        Def(t, $"rem %{Def(t, $"prove %{Small(t)}, 0, 32767")}, %{c}");
+                        break;
+                    }
                     Def(t, $"{(e == "u32" ? Pick("div", "rem") : "div")} %{over}, %{c}");
                     break;
                 }
                 case 6 when Whole(t): {
                     var by = rng.Next(2) == 0 ? t : e;
+                    if (rng.Next(2) == 0) {
+                        Def(t, $"{Pick("shl", "shr", "shr")} %{Value(t)}, %{Def(by, $"prove %{Def(by, $"and %{Value(by)}, %{Constant(e, "31")}")}, 0, 31")}");
+                        break;
+                    }
                     string Places() => Pick("0", "1", "5", "8", "16", "30", "31");
                     var c = Constant(by, Lanes(by) == 1 ? Places() : $"({string.Join(", ", Enumerable.Range(0, n).Select(_ => Places()))})");
                     Def(t, $"{Pick("shl", "shr", "shr")} %{Value(t)}, %{c}");

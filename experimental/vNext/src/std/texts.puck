@@ -47,6 +47,11 @@ export fn number(text: [u8]) -> u64? {
   return v
 }
 
+example {
+  let some = number(text = "1204") else { return }
+  some == 1204
+}
+
 // Adds a text whole or not at all. What did not fit is remembered, and written then has no answer.
 export fn put(w: &Writer, text: [u8]) {
   let to = w.to
@@ -69,20 +74,6 @@ fn add(w: &Writer, c: u8) {
     return
   }
   w.used = used + 1
-}
-
-// Adds a number's decimal.
-export fn put_number(w: &Writer, value: u64) {
-  let digits = stack([u8; 20])
-  var first: u64 = 20
-  var left = value
-  for i in 0..20 {
-    first = u64(19 - i)
-    digits[first] = u8(48 + left % 10)
-    left = left / 10
-    if left == 0 { break }
-  }
-  for i in first..20 { add(w = &w, c = digits[i]) }
 }
 
 // Adds bytes as lowercase hex.

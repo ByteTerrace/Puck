@@ -80,7 +80,7 @@ fn digest_equal(a: ptr, b: ptr) -> bool {
   return true
 }
 
-/// Appends a zero-terminated text to the 512-byte line at n; the new length (511 at most).
+// Appends a zero-terminated text to the 512-byte line at n; the new length (511 at most).
 fn put(line: ptr, n: u64, text: ptr) -> u64 {
   let at = min(n, 511)
   let count = min(Bytes.length(text = text, limit = 256), 511 - at)
@@ -88,7 +88,7 @@ fn put(line: ptr, n: u64, text: ptr) -> u64 {
   return at + count
 }
 
-/// Appends v in decimal to the 512-byte line at n; the new length (511 at most).
+// Appends v in decimal to the 512-byte line at n; the new length (511 at most).
 fn put_decimal(line: ptr, n: u64, v: u64) -> u64 {
   let digits = stack(24)
   Bytes.decimal(to = digits, value = v)
@@ -97,8 +97,8 @@ fn put_decimal(line: ptr, n: u64, v: u64) -> u64 {
 
 // ---- transitions
 
-/// An access as synchronization2 has it: the stages it is made in, what it does there, and the layout an image is in
-/// for it.
+// An access as synchronization2 has it: the stages it is made in, what it does there, and the layout an image is in
+// for it.
 struct Scope { stage: Vk.PipelineStageFlags2 access: Vk.AccessFlags2 layout: Vk.ImageLayout }
 
 fn scope_of(a: Access) -> Scope {
@@ -168,11 +168,11 @@ export enum Outcome: u32 {
   refused = 7                        // a shader is missing, or the driver made no pipeline or buffer
 }
 
-/// What is pushed to each pass (spec/frame.md §3): the words of the buffer where what it shows begins, and how far the
-/// frame lies between the two.
+// What is pushed to each pass (spec/frame.md §3): the words of the buffer where what it shows begins, and how far the
+// frame lies between the two.
 struct Pushed { now: u32 before: u32 between: float32 }
 
-/// The set layout, the pipeline layout and the two sets, made once.
+// The set layout, the pipeline layout and the two sets, made once.
 fn make_layout(d: &Device.Block, w: &Block) -> bool {
   if w.layout != 0 { return true }
   let binding = stack(size(Vk.DescriptorSetLayoutBinding))
@@ -250,12 +250,12 @@ fn make_layout(d: &Device.Block, w: &Block) -> bool {
   )
 }
 
-/// The bytes of a present slot's two halves, and the room that one frame has for them.
+// The bytes of a present slot's two halves, and the room that one frame has for them.
 fn shown_bytes(fields: u32) -> u64 { return wrap(Presents.half(count = fields) + u64(fields)) }
 fn shown_room(fields: u32) -> u64 { return wrap(shown_bytes(fields = fields) + 63) & ~63 }
 
-/// The slot's buffer, for each frame in flight the bytes that a present slot holds, in memory that the processor writes
-/// and the card reads where it lies: what a card of its own loses by that is less than the copy saves.
+// The slot's buffer, for each frame in flight the bytes that a present slot holds, in memory that the processor writes
+// and the card reads where it lies: what a card of its own loses by that is less than the copy saves.
 fn make_buffer(d: &Device.Block, w: &Block, which: u32, s: &Prepared) -> bool {
   let info = stack(size(Vk.BufferCreateInfo))
   Vk.startBufferCreateInfo(s = &Vk.BufferCreateInfo(info))
@@ -311,8 +311,8 @@ fn make_buffer(d: &Device.Block, w: &Block, which: u32, s: &Prepared) -> bool {
   return true
 }
 
-/// The machine's memory where there is such, else the first that the processor writes and that needs no flush: Vulkan
-/// promises one.
+// The machine's memory where there is such, else the first that the processor writes and that needs no flush: Vulkan
+// promises one.
 fn memory_type(d: &Device.Block, among: u32, m: &Vk.PhysicalDeviceMemoryProperties) -> u32 {
   Vk.getPhysicalDeviceMemoryProperties(i = &d.instance, physicalDevice = d.physical, pMemoryProperties = &m)
   let written = Vk.MemoryPropertyFlags.host_visible | Vk.MemoryPropertyFlags.host_coherent
@@ -349,7 +349,7 @@ fn shader(host: Host, d: &Device.Block, digest: ptr, out: ptr) -> bool {
   return made == Vk.Result.success
 }
 
-/// What one vkCreateGraphicsPipelines is given.
+// What one vkCreateGraphicsPipelines is given.
 struct PipelineCall {
   info: Vk.GraphicsPipelineCreateInfo
   rendering: Vk.PipelineRenderingCreateInfo
@@ -367,8 +367,8 @@ struct PipelineCall {
   modules: [u64; 2]
 }
 
-/// The pipeline for a pass's shaders into out: one that either slot or this program has already, else a new one. One
-/// that the driver says spills (FRM02) is destroyed and not kept, so it is refused each time it is asked for.
+// The pipeline for a pass's shaders into out: one that either slot or this program has already, else a new one. One
+// that the driver says spills (FRM02) is destroyed and not kept, so it is refused each time it is asked for.
 fn pipeline_for(host: Host, d: &Device.Block, w: &Block, pass: &Pass, number: u32, out: &Pipeline) -> Outcome {
   if find(among = &w.made, pass = &pass, out = &out)
       or find(among = &w.programs[0].uses, pass = &pass, out = &out)
@@ -420,7 +420,7 @@ fn holds(among: &Pipelines, handle: u64) -> bool {
   return false
 }
 
-/// The pipelines just made become the slot's, and what it had that neither they nor the other slot have is destroyed.
+// The pipelines just made become the slot's, and what it had that neither they nor the other slot have is destroyed.
 fn take_pipelines(d: &Device.Block, w: &Block, which: u32) {
   for i in 0..most_passes {
     let handle = w.programs[which & 1].uses.of[i].handle
@@ -484,8 +484,8 @@ fn use_module(s: &Vk.PipelineShaderStageCreateInfo, stage: Vk.ShaderStageFlags, 
   s.pName = "main"
 }
 
-/// The state every pipeline has: no vertex buffer, triangles, the viewport and scissor given when it draws, no culling,
-/// one sample, no blending.
+// The state every pipeline has: no vertex buffer, triangles, the viewport and scissor given when it draws, no culling,
+// one sample, no blending.
 fn fixed_state(a: &PipelineCall) {
   Vk.startPipelineVertexInputStateCreateInfo(s = &a.vertex_input)
   Vk.startPipelineInputAssemblyStateCreateInfo(s = &a.assembly)
@@ -522,7 +522,7 @@ struct StatisticsCall {
   of: [Vk.PipelineExecutableStatisticKHR; most_statistics]
 }
 
-/// The driver's statistics for each executable of a pipeline: any named for spills and not zero is FRM02.
+// The driver's statistics for each executable of a pipeline: any named for spills and not zero is FRM02.
 fn spilled(host: Host, d: &Device.Block, pipeline: u64, pass: u32, a: &StatisticsCall) -> bool {
   Vk.startPipelineInfoKHR(s = &a.pipeline)
   a.pipeline.pipeline = pipeline
@@ -562,8 +562,8 @@ fn spilled(host: Host, d: &Device.Block, pipeline: u64, pass: u32, a: &Statistic
   return bad
 }
 
-/// FRM02 over n VkPipelineExecutableStatisticKHR of pass on the device named: each spill or scratch statistic that is
-/// not zero is refused and logged with its name and value. The count refused.
+// FRM02 over n VkPipelineExecutableStatisticKHR of pass on the device named: each spill or scratch statistic that is
+// not zero is refused and logged with its name and value. The count refused.
 fn refused_statistics(host: Host, statistics: ptr, n: u32, pass: u32, named: ptr) -> u32 {
   var refused: u32 = 0
   for i in 0..min(n, most_statistics) bound 48 {
@@ -595,8 +595,8 @@ fn refused_statistic(host: Host, s: &Vk.PipelineExecutableStatisticKHR, pass: u3
   return true
 }
 
-/// Whether a pipeline statistic's name is one spec/frame.md §2 refuses when non-zero: RADV's Spilled SGPRs, Spilled
-/// VGPRs and Scratch size, NVIDIA's Stack Size. Matched whole: NVIDIA's Local Memory Size is not a spill.
+// Whether a pipeline statistic's name is one spec/frame.md §2 refuses when non-zero: RADV's Spilled SGPRs, Spilled
+// VGPRs and Scratch size, NVIDIA's Stack Size. Matched whole: NVIDIA's Local Memory Size is not a spill.
 fn spill_statistic(name: ptr) -> bool {
   return Device.same(a = name, b = "Spilled SGPRs")
       or Device.same(a = name, b = "Spilled VGPRs")
@@ -709,9 +709,9 @@ export enum Read: u32 {
   mismatched = 2                     // its schema is not the plan's
 }
 
-/// Reads the present slot that at, a time of the world's in 1/65536ths of a tick, falls in: tick t's slot holds the
-/// world from t - 1 to t and serves t to t + 1. That is the newest, or the one before it when a tick was published just
-/// now.
+// Reads the present slot that at, a time of the world's in 1/65536ths of a tick, falls in: tick t's slot holds the
+// world from t - 1 to t and serves t to t + 1. That is the newest, or the one before it when a tick was published just
+// now.
 fn snapshot(s: &Prepared, region: ptr, at: u64, into: ptr, copy: &Slot) {
   copy.read = Read.nothing
   copy.tick = 0
@@ -740,7 +740,7 @@ fn snapshot(s: &Prepared, region: ptr, at: u64, into: ptr, copy: &Slot) {
   }
 }
 
-/// Copies slot i, pinned while read, if it holds publication n; nothing is copied unless it is read whole.
+// Copies slot i, pinned while read, if it holds publication n; nothing is copied unless it is read whole.
 fn read_slot(s: &Prepared, region: ptr, i: u64, n: u64, into: ptr, copy: &Slot) -> Read {
   let slot = Presents.hold(region = region, i = i, n = n, count = s.fields)
   if slot == null { return Read.nothing }
@@ -764,7 +764,7 @@ export enum Drawn: u32 {
   no_program = 4
 }
 
-/// What a program's calls are given.
+// What a program's calls are given.
 struct FrameCall {
   rendering: Vk.RenderingInfo
   color: Vk.RenderingAttachmentInfo
@@ -849,7 +849,7 @@ fn record(
   return if a.copy.read == Read.mismatched then Drawn.mismatched else Drawn.whole
 }
 
-/// Begins rendering to all of a view's image, cleared as the program says.
+// Begins rendering to all of a view's image, cleared as the program says.
 fn begin_rendering(d: &Device.Block, v: &View, program: ptr, a: &FrameCall) {
   Vk.startRenderingAttachmentInfo(s = &a.color)
   a.color.imageView = v.view

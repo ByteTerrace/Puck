@@ -25,9 +25,7 @@ internal sealed unsafe partial class GpuStandIn {
         export fn surface(host: Host, os: ptr, instance: ptr, gipa: ptr) -> u64 { return u64(host.sym(library = "stage", symbol = "surface")) }
         export fn pump(host: Host, os: ptr, ring: ptr) -> u32 { return 0 }
         export fn size(os: ptr) -> u64 { return load(u64, os) }
-        export fn request_size(host: Host, os: ptr, width: u32, height: u32) -> u32 { return 0 }
         export fn close(host: Host, os: ptr) -> u32 { return 0 }
-        export fn environment(host: Host, name: ptr, out: ptr, capacity: u32) -> u32 { return 0xFFFFFFFF }
         export fn last_refresh(host: Host, os: ptr, out: ptr) -> bool {
           let now = host.now_ns()
           store(u64, out, wrap(now - now % 16666667))
@@ -75,8 +73,8 @@ internal sealed unsafe partial class GpuStandIn {
         ("vkGetDeviceQueue", 4), ("vkDeviceWaitIdle", 1), ("vkQueueWaitIdle", 1),
         ("vkCreateSwapchainKHR", 4), ("vkDestroySwapchainKHR", 3), ("vkGetSwapchainImagesKHR", 4),
         ("vkCreateImageView", 4), ("vkDestroyImageView", 3), ("vkCreateSemaphore", 4), ("vkDestroySemaphore", 3),
-        ("vkCreateFence", 4), ("vkDestroyFence", 3), ("vkGetFenceStatus", 2), ("vkWaitForFences", 5), ("vkResetFences", 3),
-        ("vkGetSemaphoreCounterValue", 3), ("vkAcquireNextImageKHR", 6), ("vkQueuePresentKHR", 2), ("vkWaitForPresent2KHR", 3),
+        ("vkCreateFence", 4), ("vkDestroyFence", 3), ("vkWaitForFences", 5), ("vkResetFences", 3),
+        ("vkAcquireNextImageKHR", 6), ("vkQueuePresentKHR", 2), ("vkWaitForPresent2KHR", 3),
         ("vkQueueSubmit2", 4), ("vkCmdPipelineBarrier2", 2), ("vkCmdBeginRendering", 2), ("vkCmdEndRendering", 1),
         ("vkBeginCommandBuffer", 2), ("vkEndCommandBuffer", 1), ("vkResetCommandBuffer", 2),
         ("vkCreateCommandPool", 4), ("vkDestroyCommandPool", 3), ("vkAllocateCommandBuffers", 3),
@@ -126,7 +124,6 @@ internal sealed unsafe partial class GpuStandIn {
 
     readonly List<Chain> chains = [];
     readonly Dictionary<ulong, ulong> fences = [];            // when each is signalled, or never
-    readonly List<(ulong Value, ulong At)> timeline = [];
     ulong drawn, lastFlip;
     int presents, answered;
 
@@ -148,10 +145,9 @@ internal sealed unsafe partial class GpuStandIn {
         }
         switch (name) {
             case "vkEnumerateInstanceExtensionProperties":
-                return Extensions(P(1), P(2), ["VK_KHR_surface", "VK_KHR_stage_surface", "VK_KHR_get_surface_capabilities2", "VK_EXT_surface_maintenance1"]);
+                return Extensions(P(1), P(2), ["VK_KHR_surface", "VK_KHR_stage_surface", "VK_KHR_get_surface_capabilities2"]);
             case "vkEnumerateDeviceExtensionProperties":
-                return Extensions(P(2), P(3), ["VK_KHR_swapchain", "VK_KHR_present_id2", "VK_KHR_present_wait2", "VK_EXT_swapchain_maintenance1",
-                    "VK_KHR_pipeline_executable_properties"]);
+                return Extensions(P(2), P(3), ["VK_KHR_swapchain", "VK_KHR_present_id2", "VK_KHR_present_wait2", "VK_KHR_pipeline_executable_properties"]);
             case "vkCreateInstance": return Make(0x10, 2);
             case "vkEnumeratePhysicalDevices":
                 (*(uint*)P(1), *(ulong*)P(2), *(ulong*)(P(2) + 8)) = (2, 0x1100000001, 0x1100000002);
@@ -248,7 +244,6 @@ internal sealed unsafe partial class GpuStandIn {
                 *(uint*)P(2) = (uint)said.Length;
                 return 0;
             }
-            case "vkGetFenceStatus": return fences[H(1)] <= Clock ? 0 : 1;
             case "vkWaitForFences": {
                 var until = fences[*(ulong*)P(2)];
                 if (until == ulong.MaxValue) throw new LawFailure("a fence is waited for that nothing will signal");
@@ -262,9 +257,6 @@ internal sealed unsafe partial class GpuStandIn {
             case "vkResetFences":
                 if (fences[*(ulong*)P(2)] > Clock) throw new LawFailure("a fence is reset that is not signalled");
                 fences[*(ulong*)P(2)] = ulong.MaxValue;
-                return 0;
-            case "vkGetSemaphoreCounterValue":
-                *(ulong*)P(2) = timeline.Where(t => t.At <= Clock).Select(t => t.Value).DefaultIfEmpty(0UL).Max();
                 return 0;
             case "vkAcquireNextImageKHR": {
                 var chain = Swapchain(H(1));
@@ -280,9 +272,6 @@ internal sealed unsafe partial class GpuStandIn {
                 Clock += 120_000;
                 var at = Math.Max(Clock, drawn) + 2_000_000 + Some(700_000);
                 drawn = at;
-                for (var (i, signals) = (0, *(nint*)(P(2) + 56)); i < *(uint*)(P(2) + 48); i++) {
-                    if (*(ulong*)(signals + (48 * i) + 24) is var value && value != 0) timeline.Add((value, at));
-                }
                 if (H(3) != 0) fences[H(3)] = at;
                 return 0;
             }
@@ -340,9 +329,6 @@ internal sealed unsafe partial class GpuStandIn {
         }
         var ready = Math.Max(Math.Max(Clock, drawn), lastFlip + 1);
         p.Flip = lastFlip = (ready + Refresh - 1) / Refresh * Refresh;
-        for (var n = *(nint*)(info + 8); n != 0; n = *(nint*)(n + 8)) {
-            if (*(int*)n == 1000275001) fences[*(ulong*)*(nint*)(n + 24)] = p.Flip;
-        }
         chain.Presents.Add(p);
         return 0;
     }

@@ -31,6 +31,9 @@ public sealed class Lowering {
         return (made, l.beliefs);
     }
 
+    /// <summary>Whether to stop at an expression that would be evaluated twice: the laws' to turn on.</summary>
+    public static bool Watched { get; set; }
+
     /// <summary>The module's PIR, verified: the CPU code, and the pass's two entries.</summary>
     public static Module Lower(ModuleSymbol module) {
         var made = Optimizer.Run(new Lowering(module).Module());
@@ -369,11 +372,11 @@ public sealed class Lowering {
                         var more = new Variable("more", Ty.Bool, VariableKind.Local, default);
                         now[more] = [Constant(PType.Bool, 0)];
                         var some = Emit(v => new Compare(v, Cmp.Lt, round!, Constant(PType.U32, (UInt128)(r.Bound - 1))), "some", PType.Bool);
-                        Either(some, [more], () => now[more] = [One(r.Condition)], () => { });
+                        Either(some, [more], () => now[more] = [Again(r.Condition)], () => { });
                         return now[more][0];
                     }
                     Either(One(r.Condition), merged, () => Loop(merged, r.Bound, Early(r.Condition) ? null : k => round = k, () => Run(r.Body), r.Body.Any(MayLeaveLoop),
-                        Early(r.Condition) ? () => One(r.Condition) : Asked), () => { });
+                        Early(r.Condition) ? () => Again(r.Condition) : Asked), () => { });
                     AfterLoop(r.Body);
                     break;
                 }
@@ -532,7 +535,22 @@ public sealed class Lowering {
         /// <summary>Whether an expression may be evaluated before its turn, where the beliefs about it are not being checked.</summary>
         bool Early(Expr e) => e.Eager && owner.beliefs is null;
 
+        /// <summary>What has been evaluated, while the laws watch for a call, an atomic or a read that the checker uses twice and did not keep.</summary>
+        HashSet<Expr>? met = Watched ? new(ReferenceEqualityComparer.Instance) : null;
+
+        /// <summary>A condition asked again before another round, which may meet what it met before.</summary>
+        Value Again(Expr condition) {
+            var kept = met;
+            met = null;
+            var more = One(condition);
+            met = kept;
+            return more;
+        }
+
         Value[] Eval(Expr e) {
+            if (met is not null && e is Invoke or AtomicUpdate or MemoryRead && !met!.Add(e)) {
+                throw new InvalidOperationException($"a {e.GetType().Name} that gives {e.Type} would be evaluated twice in '{function.Name}'; keep its value");
+            }
             var made = Made(e);
             if (owner.beliefs is { } beliefs && e is not Literal && e.Type.Held is { } t && (t.IsInt || t.IsFixed)) {
                 made = [Proved(made[0], e, true)];
@@ -560,7 +578,7 @@ public sealed class Lowering {
                         if (o.Op is Arith.Div or Arith.Rem or Arith.Shl or Arith.Shr) {
                             b = Proved(b, o.B, true);
                         }
-                        if (o.Op is Arith.Div or Arith.Rem && t.IsSigned && o.B.Range.Low <= -1 && o.B.Range.High >= -1) {
+                        if (o.Op is Arith.Div or Arith.Rem && t.IsSigned && (o.B.Range.Low <= -1 && o.B.Range.High >= -1 || o.Op == Arith.Rem && o.A.Range.Low >= 0)) {
                             a = Proved(a, o.A, true);
                         }
                         if (o.Mode == Mode.Sat) {

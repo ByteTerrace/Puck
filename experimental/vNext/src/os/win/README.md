@@ -10,6 +10,12 @@ All windows share one class and stub gate 0 (Win64, four arguments, [ABI §6](..
 [WM_NCCREATE and GWLP_USERDATA](https://learn.microsoft.com/en-us/windows/win32/learnwin32/managing-application-state-)
 associate a window with its block. The node drains the surface before calling `close`. Only the last
 close unregisters the class and clears the gate. `host.sym` resolves the OS calls and the Vulkan loader.
+On Windows the stub accepts bare library names and uses
+[`LOAD_LIBRARY_SEARCH_SYSTEM32`](https://learn.microsoft.com/en-us/windows/win32/api/libloaderapi/nf-libloaderapi-loadlibraryexw).
+[XInput 1.4](https://learn.microsoft.com/en-us/windows/desktop/xinput/xinput-versions) ships with Windows.
+The Vulkan runtime supplies `vulkan-1.dll`. Without it the GPU reports `no_loader`.
+The [Vulkan loader](https://github.com/KhronosGroup/Vulkan-Loader/blob/main/docs/LoaderDriverInterface.md)
+finds the driver through its manifests, which can name files in the driver package.
 The GPU module asks for [VK_KHR_win32_surface](https://docs.vulkan.org/refpages/latest/refpages/source/VK_KHR_win32_surface.html)
 through Os and receives a surface from the HWND in the stub's handle table.
 
@@ -53,31 +59,14 @@ DWM's own timing does not do: it is [of the desktop as a whole](https://learn.mi
 and its refreshes ran fast and off the display's.
 Open: whether the refresh varies, which the drivers' own libraries say. Not seen: a second monitor, AMD or Intel.
 
-## Windows laws
+## Window check
 
-Run on an unlocked desktop from the repository root.
+On an unlocked desktop, run `played/run` from the repository root after the [Release build](../../../README.md#build-and-laws).
 
 ```powershell
-dotnet build experimental/vNext/vNext.slnx -c Release -warnaserror
-dotnet run --project experimental/vNext/bootstrap/Laws -c Release --no-build -- os-win/ gpu-win/ --require os-win/ --require gpu-win/
-dotnet run --project experimental/vNext/bootstrap/Laws -c Release --no-build -- gpu-win/present --require gpu-win/
+dotnet run --project experimental/vNext/bootstrap/Laws -c Release --no-build -- --law played/run
 ```
 
-The [laws](../../../bootstrap/Laws/WinLaws.cs) link the GUI stub and run a mapped node. The input law
-posts to its own window and supplies fixed XInput packets through the node's private copy of the symbol
-resolver. The window law also checks that a host with no libraries gets a refusal before opening a real window.
-Pixel checks read the composed client with
-[PrintWindow](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-printwindow) after
-DwmFlush. `gpu-win/validated` requires the Khronos validation layer and checks for synchronization
-validation startup in both child workloads.
-
-The [Scheduler law](../../../bootstrap/Laws/WinSchedulerLaws.cs) starts the installed slice via `puck run`,
-asks its HWND for the title length, resizes it, waits for the 300-frame report and closes it with WM_CLOSE.
-
-`gpu-win/present` is the pacing law ([frame §6](../../../spec/frame.md)). It presents 300 frames, requests 800×450 and
-960×540 at frames 90 and 180, and reads each frame's record: when it was due, when it started and what each part of it cost. From 24 frames after the start and each resize, no start may be over 1.5 targets after the last, in one session of three. Windows draws a window that another covers, even in part, along
-another path, so the law raises its own, watches its middle and corners, and says `not run: window covered by <title>`.
-
-The [desk laws](../../../bootstrap/Laws/WinDeskLaws.cs) use a window as a person does, through `SendInput` and, where
-[ViGEmBus](https://github.com/nefarius/ViGEmBus) is installed, a virtual Xbox 360 controller plugged in and out. `os-win/motion`
-runs the slice at 40 ticks a second and reads from the `frames:` reports how evenly the world moves on the screen.
+[ScreenWin](../../../bootstrap/Laws/ScreenWin.cs) posts keys only to the slice's window and counts the kernel's
+vertical blanks. [Played](../../../bootstrap/Laws/PlayedLaws.cs) checks the stick, the pixels of the composed
+client, [pacing](../../../spec/frame.md#6-present-timing-and-pacing), close and resume.

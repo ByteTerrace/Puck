@@ -94,6 +94,7 @@ public sealed partial class Checker {
             case SyntaxKind.Number: return Number(s, want, false);
             case SyntaxKind.Text: return String(s, want);
             case SyntaxKind.Name: return Named(s, want);
+            case SyntaxKind.ArrayType or SyntaxKind.ViewType: return Bad("T011", s.Span, "this is a type where a value is needed", Stand(s.Span, "0"));
             case SyntaxKind.List: return want is null ? Bad("T011", s.Span, "an array is a constant's value, const table: [u32; 2] = [1, 2]; read its elements", Stand(s.Span, "0"))
                 : Bad("T011", s.Span, $"an array is a constant's value, and this is a {want}{(want.Pir is { IsVector: true } ? "; parentheses make a vector" : "")}", Stand(s.Span, want.Pir is { IsVector: true } ? $"({s.Text[1..^1]})" : Zero(want)));
             case SyntaxKind.Group: return s.Nodes.Count == 1 ? Bind(s.Nodes[0], want) : Tuple(s, want);
@@ -178,13 +179,14 @@ public sealed partial class Checker {
     }
 
     /// <summary>Node code: raw memory, the host, foreign calls. A tick or shader may hold none of it.</summary>
-    void Node(Span span, string what) {
+    void Node(Span span, string what, bool beyond = false) {
         if (where is Where.Tick or Where.Migrate) {
             Error("E002", span, $"{what}, and simulation reaches neither memory, the host nor foreign code", Stand(span, "0"));
         } else if (where is Where.Shader or Where.Reads) {
             Error("E003", span, $"{what}, and shaders reach no memory; read it as shown instead", Stand(span, "0"));
         }
         current.Node ??= what;
+        current.Beyond ??= beyond ? (span, what) : null;
     }
 
     /// <summary>
@@ -311,6 +313,7 @@ public sealed partial class Checker {
         }
         if (name == HostHash || constants.ContainsKey(name)) {
             var value = name == HostHash ? UnknownValue : Constant(name, s.Span);
+            Noted(s.Span, name == HostHash ? null : "", name, null, Uses.Reads);
             return name == HostHash || tables.ContainsKey(name)
                 ? Bad("T011", s.Span, $"'{name}' is a table; read one element", Insert(s.Span.End, "[0]"))
                 : value;
@@ -336,6 +339,9 @@ public sealed partial class Checker {
         }
         if (v.Kind is VariableKind.State or VariableKind.Input && where != Where.Tick) {
             return OutOfReach(v, span);
+        }
+        if (v.Kind is VariableKind.State or VariableKind.Read or VariableKind.Input) {
+            Noted(span, "", v.Kind == VariableKind.State ? "state" : v.Kind == VariableKind.Read ? module.Pass!.Name : v.Name, v.Kind == VariableKind.Input ? null : v.Name, Uses.Reads);
         }
         if (v.Kind == VariableKind.Local && !flow.Assigned(v)) {
             return Bad("A001", span, $"'{v.Name}' is read before it has a value on every path", Insert(v.Span.End + DeclaredTypeLength(v), $" = {Zero(v.Type)}"));
@@ -431,10 +437,23 @@ public sealed partial class Checker {
 
     /// <summary>The type an expression names, such as <c>Seat</c> or <c>Vk.SubmitInfo2</c>; null where it names none.</summary>
     Ty? TypeNamed(Syntax s) => s.Kind switch {
-        SyntaxKind.Name => Own(s.Text, s.Span),
-        SyntaxKind.Select when s.Nodes is [{ Kind: SyntaxKind.Name } module] && s.Token(TokenKind.Name) is { } n && imports.TryGetValue(module.Text, out var face) => face.Type(s.TextOf(n)),
+        SyntaxKind.Name => TypeNoted(s.Span, Own(s.Text, s.Span)),
+        SyntaxKind.Select when s.Nodes is [{ Kind: SyntaxKind.Name } module] && s.Token(TokenKind.Name) is { } n && imports.TryGetValue(module.Text, out var face) => TypeNoted(n.Span, face.Type(s.TextOf(n))),
         _ => null,
     };
+
+    Ty? TypeNoted(Span at, Ty? type) {
+        if (type is not null) {
+            Noted(at, type, null, Uses.Types);
+        }
+        return type;
+    }
+
+    /// <summary>A table's name, its own or an import's.</summary>
+    void Tabled(Syntax s) {
+        var own = s.Kind == SyntaxKind.Name;
+        Noted(own ? s.Span : s.Token(TokenKind.Name)!.Value.Span, own ? s.Text == HostHash ? null : "" : s.Nodes[0].Text, own ? s.Text : s.TextOf(s.Token(TokenKind.Name)!.Value), null, Uses.Reads);
+    }
 
     /// <summary>Whether an expression is a module's name and nothing this one has.</summary>
     bool ModuleNamed(Syntax s) => s.Kind == SyntaxKind.Name && s.Text is var name && (imports.ContainsKey(name) || (known.Contains(name) && name != module.Name && (!declared.TryGetValue(name, out var what) || what.What == "an import")));
@@ -445,6 +464,7 @@ public sealed partial class Checker {
             return type.IsUnknown ? UnknownValue : Bad("N008", all, $"{type} is a struct, and its members belong to a value of it; {type}(p) is the one at an address", Stand(all, "0"));
         }
         if (e.Find(name) is { } value) {
+            Noted(span, e, name, Uses.Reads);
             return new Literal(e, new[] { Literals.Bits(e.Whole, value.Number) }) { Range = Range.Exactly(value.Number) };
         }
         var near = Nearest.To(name, e.Values.Select(v => v.Name));
@@ -454,6 +474,7 @@ public sealed partial class Checker {
     /// <summary>A constant another module exports: its value, as if it stood here.</summary>
     Expr Exported(ModuleInterface face, string name, Span span, Span all) {
         if (face.Constant(name) is { } c) {
+            Noted(span, face.Module, name, null, Uses.Reads);
             return c.Type is Ty.Table ? Bad("T011", all, $"'{face.Module}.{name}' is a table; read one element", Insert(all.End, "[0]"))
                 : new Literal(c.Type, c.Values) is var value && c.Type.Held is { IsFloat: false } t ? value with { Range = c.Values.Select(v => Range.Exactly(Literals.Value(t.Element, v))).Aggregate((a, b) => a.Join(b)) } : value;
         }
@@ -474,6 +495,7 @@ public sealed partial class Checker {
             var near = renamed ?? Nearest.To(name, fields.Select(f => f.Key));
             return Bad("N001", span, $"the previous state has no field '{name}'" + (near is null ? "" : $"; did you mean '{near}'?"), near is null ? Stand(new Span(span.Start - 4, span.End), "0") : Replace(span, near));
         }
+        Noted(span, "", "state", name, Uses.Reads);
         var v = new Variable(name, Ty.FromLayout(fields[i].Type), VariableKind.Old, span, i);
         return v.Type.IsUnknown ? UnknownValue : ReadPlace(Whole(v));
     }
@@ -486,8 +508,12 @@ public sealed partial class Checker {
             return from;
         }
         if (from.Type is Ty.Record r) {
+            if (r.Find(name) >= 0) {
+                Noted(span, r, name, Uses.Reads);
+            }
             if (r == Ty.Stick && name == "dir") {
-                return new Build(Ty.Vec2, new[] { Member(from, "x", span, all), Member(from, "y", span, all) });
+                Expr Both(Expr stick) => new Build(Ty.Vec2, new[] { Member(stick, "x", span, all), Member(stick, "y", span, all) });
+                return from is MemoryRead m ? Once(m.At, at => Both(m with { At = at })) : Once(from, Both);
             }
             if (from is MemoryRead place) {
                 if (!placements.TryGetValue(r, out var members)) {
@@ -573,6 +599,7 @@ public sealed partial class Checker {
         if (where is Where.Shader or Where.Reads) {
             return Bad("E003", s.Span, "a shader cannot read a table yet; compute the value, or read it as shown", Stand(s.Span, "0"));
         }
+        Tabled(s.Nodes[0]);
         if (name == HostHash) {
             Node(s.Span, "it reads the HostTable interface hash");
         }
@@ -643,12 +670,14 @@ public sealed partial class Checker {
         }
         if (op.Kind == TokenKind.Ampersand) {
             if (inner.Kind is SyntaxKind.Name or SyntaxKind.Part or SyntaxKind.Select or SyntaxKind.Element && !(inner.Kind == SyntaxKind.Name && !locals.ContainsKey(inner.Text)) && BindPlace(inner, null) is var passed && See(passed) is { } seen) {
+                Turned(inner, Uses.Addresses);
                 return seen.Type.Writes ? passed.Type is Ty.View ? passed : View(seen.Type, After(seen.First, seen.At), seen.Length) : Bad("N011", s.Span, $"{seen.Type} only reads; leave out the '&'", Replace(s.Span, inner.Text));
             }
             if (PlaceOf(inner) is { Type: Ty.Record target } place) {
                 if (place.Only) {
                     return Bad("N011", s.Span, $"'{inner.Text}' was reached through a view that only reads, and a reference writes", Stand(s.Span, inner.Text));
                 }
+                Turned(inner, Uses.Addresses);
                 return new Retyped(new Ty.Ref(target), place.At);
             }
             return Unsaid(inner) || diagnostics.Any ? UnknownValue : Bad("T026", s.Span, "'&' refers to a struct in memory: a reference, one of its struct members, or a struct over an address", Stand(s.Span, inner.Text));
@@ -754,7 +783,7 @@ public sealed partial class Checker {
             if (cmp is not (Cmp.Eq or Cmp.Ne)) {
                 return Bad("T007", s.Operator!.Value.Span, $"{e} has no order; compare with == or !=, or compare the numbers, {e.Whole}(...)", Replace(s.Operator!.Value.Span, "=="));
             }
-            return a is Literal x1 && b is Literal y1 ? Constant(Ty.Bool, x1.Lanes[0] == y1.Lanes[0] == (cmp == Cmp.Eq) ? 1 : 0) : new Comparison(cmp, a, b);
+            return !showing && a is Literal x1 && b is Literal y1 ? Constant(Ty.Bool, x1.Lanes[0] == y1.Lanes[0] == (cmp == Cmp.Eq) ? 1 : 0) : new Comparison(cmp, a, b);
         }
         if (a.Type.Pir is not { IsVector: false } t) {
             return Bad("T007", s.Span, $"only single values compare, and these are {a.Type}; compare their members", a.Type.Pir is null ? Stand(s.Span, "false") : Replace(s.Span, $"{Wrap(l)}.x {s.TextOf(s.Operator!.Value)} {Wrap(r)}.x"));
@@ -765,7 +794,7 @@ public sealed partial class Checker {
         if (t.Kind == Kind.Ptr) {
             (a, b) = (new Cast(Ty.U64, ConvertOp.Convert, a), new Cast(Ty.U64, ConvertOp.Convert, b));
         }
-        if (a is Literal x && b is Literal y && !t.IsFloat) {
+        if (!showing && a is Literal x && b is Literal y && !t.IsFloat) {
             var (p, q) = (Literals.Value(t, x.Lanes[0]), Literals.Value(t, y.Lanes[0]));
             return Constant(Ty.Bool, cmp switch { Cmp.Eq => p == q, Cmp.Ne => p != q, Cmp.Lt => p < q, Cmp.Le => p <= q, Cmp.Gt => p > q, _ => p >= q } ? 1 : 0);
         }
@@ -938,6 +967,14 @@ public sealed partial class Checker {
             }).ToList();
             var one = new Ty.Plain(t);
             return values.Count == 1 ? Constant(type, values[0]) : Vector(type, [.. values.Select(v => (Expr)Constant(one, v))]);
+        }
+        if (op == Arith.Div && t.IsSigned && b.Range.Low <= 0 && b.Range.High >= -1) {
+            Outside(all, "quotient by what may lie on either side of zero", Stand(right, $"max({Text(right)}, 1)"));
+        }
+        if (op == Arith.Rem && t.IsSigned && !(a.Range.Low >= 0 && b.Range.Low > 0)) {
+            // GPUs differ on a remainder below zero, and agree on the quotient it is what is left of.
+            var same = $"wrap({Text(left)} - {Text(left)} / {Text(right)} * {Text(right)})";
+            Outside(all, "remainder of numbers that may lie below zero", a is Read or Literal && b is Read or Literal ? Replace(all, same) : Stand(all, same));
         }
         return new Operate(type, op, checkedOp ? mode : Mode.Proved, a, b) { Range = range };
     }

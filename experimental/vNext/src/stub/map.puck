@@ -32,7 +32,7 @@ export fn map(root: ptr, plan: ptr, out: ptr) -> u32 {
     store(ptr, e + 48, plan)
     let name = Plan.image_of(plan = plan, entry = at)
     if u64(name) == 0 { return failed(mapping = mapping, opened = i, refusal = 3) }
-    let code = Cas.open_object(root = root, name = name, view = e, count = e + 8)
+    let code = Cas.open_object(root = root, folder = Cas.Folder.objects, name = name, view = e, count = e + 8)
     if code == 1 or code == 2 { return failed(mapping = mapping, opened = i, refusal = 20) }
     if code != 0 { return failed(mapping = mapping, opened = i, refusal = 100) }
     let image = load(ptr, e)
@@ -137,26 +137,6 @@ fn binding(mapping: ptr, e: ptr, s: u32, value: ptr) -> u32 {
   let thunk = if Os.convention() == 1 then load(u32, record + 68) else load(u32, record + 72)
   store(ptr, value, load(ptr, e + 16) + u64(thunk))
   return 0
-}
-
-// The code addresses of every unwind row of the mapping (each row's first byte), at most capacity of them into out;
-// gives how many.
-export fn unwind_pcs(mapping: ptr, out: ptr, capacity: u32) -> u32 {
-  var n: u32 = 0
-  let entries = load(u32, mapping)
-  for i in 0..entries bound 4096 {
-    let e = entry(mapping = mapping, i = i)
-    let image = load(ptr, e)
-    let base = load(ptr, e + 16)
-    let rows = base + u64(Pkm.unwind_rva(image = image))
-    for r in 0..Pkm.unwind_count(image = image) bound 65536 {
-      if n < capacity {
-        store(ptr, out + u64(n) * 8, base + u64(load(u32, rows + u64(r) * 12)))
-        n = n + 1
-      }
-    }
-  }
-  return n
 }
 
 // Gives the mapping the view of its plan's bytes, which unmap then ends.

@@ -23,7 +23,7 @@ tick {
   height = clamp(height + lever.y * stride, -1, 1)
 }
 pass paint: graphics(screen, clear = (0, 0, 0, 1)) {
-  push { at: float32x2 = (shown(offset), shown(height)),
+  read { at: float32x2 = (shown(offset), shown(height)),
          ink: float32x4 = (0, 1, 1, 1) }
   vertex(i: vertex_index) -> position {
     (corner(i) + at, 0, 1)
@@ -44,7 +44,7 @@ The block sets the effect. In a tick, read state, input and constants by name. A
 
 Write whole or decimal numbers without suffixes. Context supplies the type. Simulation uses saturating fixed point in metres, wide `fixed64` (Q48.16) or narrow `fixed32` (Q16.16). Round to nearest, ties to even. Use `fixed64(value)` before arithmetic on a narrow field and `fixed32(value)` to saturate back. Every state field needs a numeric default. A new field starts there. Changing a constant leaves live state alone.
 
-Only the pass uses floats. In the push block, `shown` converts a state snapshot to screen units (one per metre). Push a pair in horizontal, vertical order and an RGBA tuple. The vertex result joins a pair with depth and w. For indices 0 to 2, `corner` supplies a triangle's three offsets. The fragment result colours it. Use the screen and draw settings shown.
+Only the pass uses floats. What it reads it names: `shown` gives state as the frame has it, a fixed number as a `float32` in screen units (one per metre), between the last two ticks. A whole number of at most 32 bits is an `i32` or a `u32`, and `bed: [u32; 4096] = shown(grass)` an array of these or of vectors, as the last tick left it, whose elements a stage reads by a proved index, `bed[i]`. Give a pair in horizontal, vertical order and an RGBA tuple. The vertex result joins a pair with depth and w. For indices 0 to 2, `corner` supplies a triangle's three offsets. The fragment result colours it. Use the screen and draw settings shown.
 
 ### 2 · Narrowing and renaming
 
@@ -122,7 +122,9 @@ tick {
   module's own stand throughout it, whatever their order.
 - **Operators,** loosest first: `or`, `and`, `not`; `== != < <= > >=`, which do not chain; `|`, `^`, `&`, `<< >>`, `+ -`, `* / %`;
   unary `-` and `~`. Parentheses are asked for where an `and` stands in an `or`, and where `| ^ & << >>` meet arithmetic or each other:
-  `(a + b) & c`. They group, and make vectors, `(x, y)`; an array is `[1, 2, 3]`. `if c then a else b` is a value. `and` and `or` run their right side only when it matters.
+  `(a + b) & c`. They group, and make vectors, `(x, y)`. An array is `[1, 2, 3]` or `[x]` for one element. Where a value may also stand,
+  the semicolon distinguishes an array type `[T; n]`. The first argument of `claim` names a view type `[T]` or `&[T]`.
+  `if c then a else b` is a value. `and` and `or` run their right side only when it matters.
 - **Functions:** `clamp min max abs round floor`, and a type's name converts: `fixed64(n)`, `fixed32(x)`, which saturates, `u8(n)`. `fn` sees its parameters
   only and ends in `return`; its blocks hold statements, and the last may be a call. A pass's blocks end in their value. No recursion.
 - **Calls** name every argument, in the order the function declares them: `Bytes.copy(to = p, from = q, count = 8)`. A function whose
@@ -319,7 +321,7 @@ export fn run(host: Host, desk: &State, boot: ptr) -> u32 {
 
 - **Arrays** `[T; N]` stand in state and in structs, of numbers, structs or arrays. One is reached by element, with an index proved inside
   it, and is never a value: a struct that holds one is not passed, kept or assigned whole. Its default is `0`, every byte zero.
-  A module with a tick, migrate or pass holds none yet.
+  A module with a tick or migrate holds none yet.
 - **References:** a parameter `w: &World` names a struct in memory; `&State` is this module's own state. `w.count` reads
   that memory each time, and `w.count = 1` writes it. `&desk.seats[i]` passes one on. Only a parameter holds a reference. Callers of
   an export pass its reference as `&Seat` when the struct is exported (§10) and as a `ptr` when it is not, as `&State` never is. A
@@ -526,6 +528,38 @@ line, and where one empty line stands; the rest follows from the tokens, so a se
 - A `///` is filled to the width; an empty one parts two paragraphs, and one set in by four spaces stays as it is. At the end of an item's
   line it stays if it fits, or else goes above. A `//` stays as it is.
 
+## Documentation
+
+A `///` tells another module what something is. It stands on a module, on an export or a world's, on an interface's function, and on a member of
+an exported type; anywhere else a `//` says it to who reads the code. `puckc reference` writes a page for each module from these.
+
+Every name in backticks has to be there: a parameter, a member beside it, a name of this module or of one it imports, `Bytes.copy`, or a word of
+the language. A word like `this_one` is a name, so it stands in backticks. CAPITALS are the system's, and free. So a renamed function is missed
+where it is told of.
+
+An `example` stands directly after its function. Each statement starts on its own line. An expression may continue
+inside brackets or before `and` or `or`.
+
+```puck
+module Pairs
+/// The larger of `a` and `b`.
+export fn most(a: u32, b: u32) -> u32 { return if a > b then a else b }
+
+example {
+  most(a = 2, b = 7) == 7
+  let same = most(a = 4, b = 4)
+  same == 4
+}
+```
+
+A line is a bool that has to be true, a `let`, or a call without a result; a `let` may end in `else { return }`, and then its value has to be there. An
+example runs alone: what it calls is its own module's, and reaches no host, foreign code, cell, other module or instruction that not every processor has.
+`puckc` checks it, and the laws run it, interpreted and as machine code. A trap names the line being tried.
+When a line tests equality and fails, the report includes the two values as they were compared.
+
+Words and examples change no product and no build key. A world that runs takes a save in which they are wrong, and says what is wrong; every other use
+of `puckc` refuses it.
+
 ## Diagnostics
 
 `path:line:column: error CODE: problem`, then the fix as edits; `puckc check --json` gives both as data. Some fixes only
@@ -550,13 +584,15 @@ For example, `sat(round(old.pos))` rounds a fixed vector to whole numbers and sa
 | `T009` `T010` `T011` `T012` | an input that is no device record; an empty struct or enum; a table or array used whole; a type no foreign call takes |
 | `T014` `T015` `T016` | a type not in the language yet; a constant of the wrong kind; a table of the wrong length, or not in brackets |
 | `T017` `T018` `T019` `T020` | a type no export passes; the wrong number of arguments; a conversion that changes nothing; an index or a part of what has none |
-| `T021` `T022` `T023` `T024` `T025` | a struct's members; a value nothing takes, or a call that gives none; a push block over 128 bytes; an atomic on no `u32` or `u64`; an implementation's signature that differs from its interface's |
+| `T021` `T022` `T024` `T025` | a struct's members; a value nothing takes, or a call that gives none; an atomic on no `u32` or `u64`; an implementation's signature that differs from its interface's |
 | `T026` | a reference, `&` or `size` where no struct in memory is named; a place where it could be another (§11) |
 | `T027` `T028` `T029` `T030` | an enum over no whole type of 8 to 64 bits; a number two names of an enum have; an export that rests on a type not exported; a `match` on what is no enum |
 | `T031` `T032` | bytes as what some bytes are not, or an address that is no view's; a result that may not be there, where nothing says what happens then |
+| `D001` `D002` `D003` | a `///` on what no other module sees; a name in backticks that is not there; a name without them |
+| `X001` `X002` | an example that stands after no function, or a line of one that is none of the three; what an example cannot reach |
 | `T033` | an argument without its name, with another's or out of its order; a name where arguments go by place |
 | `E001` `E002` `E003` `E004` | a float in simulation; node code in simulation; a type or call no shader has; recursion |
-| `E005` `E006` `E007` `E008` | live state in a pass; `corner` outside a vertex; a push member that is computed; a `c` function entered by foreign code |
+| `E005` `E006` `E007` `E008` | live state in a pass; `corner` outside a vertex; what a pass reads, computed; a `c` function entered by foreign code |
 | `E009` `E010` | a fixed convention or `host.sym` outside a program or os module; an effect wider than the interface allows |
 | `E011` | a view of a buffer that outlives its function |
 | `R001` `R002` `R003` `R004` | a result that may not fit; a divisor that may be zero; the least value over -1; a shift past the width |

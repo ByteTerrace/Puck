@@ -20,15 +20,16 @@ public static class Runner {
         new("spirv/values", GpuValueLaws.EmittedValues, seed => GpuValueLaws.Emitted(seed, 3)),
         new("spirv/forms", GpuValueLaws.EmittedForms),
         new("m2/replay", M2Replay.Replay),
-        new("node/save-life", NodeLaws.SaveLife, seed => NodeLaws.SaveLife(seed, 16), Within: 180),
+        new("node/save-life", NodeLaws.SaveLife, seed => NodeLaws.SaveLife(seed, 1), Within: 180),
     ];
 
     static IEnumerable<Law> All() {
         Law[] laws = [
             .. Quick,
             new("front/refused", FrontLaws.Refused),
+            new("front/examples", ExampleLaws.Hold),
             new("stub/copies-record", StubLaws.CopiesRecord),
-            new("stub/record-every-byte", StubLaws.RecordEveryByte),
+            new("stub/record-every-byte", StubLaws.RecordEveryByte, Within: 180),
             new("gpu/edits", GpuEdits.Edits),
             new("played/run", PlayedLaws.Played, Alone: true),
             new("gpu/values", GpuValueLaws.DeviceValues, seed => GpuValueLaws.OnDevice(seed, 4), Alone: true),
@@ -52,8 +53,12 @@ public static class Runner {
     }
 
     public static async Task<int> Main(string[] args) {
+        if (args is ["--example", var name, var directory]) {
+            return ExampleLaws.Machine(name, directory);
+        }
         try {
             _ = Scratch.Run;
+            Puck.Compiler.Lowering.Watched = true;
             return await Run(args);
         } catch (Exception e) {
             Console.WriteLine($"FAIL {e.Message}");

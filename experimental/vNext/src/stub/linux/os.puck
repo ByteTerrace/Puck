@@ -101,6 +101,9 @@ export fn open_read(path: ptr) -> u64 { return handle(descriptor = sys_open(path
 // Creates a file that must not exist yet, for writing (O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, mode 0644).
 export fn open_new(path: ptr) -> u64 { return handle(descriptor = sys_open(path, 0x800C1, 420)) }
 
+// Opens a file to read and to write over it where it lies, made if it is not there (O_RDWR | O_CREAT | O_CLOEXEC, mode 0644).
+export fn open_over(path: ptr) -> u64 { return handle(descriptor = sys_open(path, 0x80042, 420)) }
+
 export fn file_size(file: u64) -> u64 {
   let end = sys_lseek(fd = fd(of = file), offset = 0, whence = 2)
   if end < 0 or sys_lseek(fd = fd(of = file), offset = 0, whence = 0) != 0 { return 18446744073709551615 }
@@ -118,7 +121,7 @@ export fn write(file: u64, bytes: ptr, count: u64) -> bool {
   return write_all(descriptor = fd(of = file), bytes = bytes, count = count)
 }
 
-// Makes what was written durable before it is renamed into place.
+// Makes what was written durable.
 export fn sync(file: u64) -> bool { return sys_fsync(fd = fd(of = file)) == 0 }
 
 export fn close(file: u64) { sys_close(fd = fd(of = file)) }
@@ -301,9 +304,8 @@ export fn last_error() -> u32 { return u32(load(i32, sys_errno()) & 0x7FFFFFFF) 
 // Makes a staged stub executable (mode 0755).
 export fn make_executable(path: ptr) -> bool { return sys_chmod(path = path, mode = 493) == 0 }
 
-// Linux registers no rows, so there are none to remove, and none an unwinder finds.
+// Linux registers no rows, so there are none to remove.
 export fn remove_unwind(rows: ptr) -> bool { return true }
-export fn unwind_found(pc: ptr) -> bool { return false }
 
 // Address space only (PROT_NONE, MAP_NORESERVE): a pool the node commits pages inside (spec/budget.md §5). Its first
 // page keeps the length, as reserve's do.
@@ -439,16 +441,18 @@ export fn symbol(library: ptr, name: ptr) -> ptr {
 }
 
 // The index-th argument (0 is the program), copied with a zero into buffer of capacity bytes; gives its length, or
-// 0xFFFFFFFFFFFFFFFF if there is none. start is the address of argc, argv follows it.
+// capacity if it does not fit, 0xFFFFFFFFFFFFFFFF if there is none. start is the address of argc, argv follows it.
 export fn argument(start: ptr, index: u32, buffer: ptr, capacity: u64) -> u64 {
   let count = load(u64, start)
-  if u64(index) >= count or capacity == 0 { return 18446744073709551615 }
+  if u64(index) >= count { return 18446744073709551615 }
+  if capacity == 0 { return capacity }
   let text = load(ptr, start + 8 + u64(index) * 8)
   var n: u64 = 0
   while load(u8, text + n) != 0 and wrap(n + 1) < capacity bound 65536 {
     store(u8, buffer + n, load(u8, text + n))
     n = wrap(n + 1)
   }
+  if load(u8, text + n) != 0 { return capacity }
   store(u8, buffer + n, 0)
   return n
 }

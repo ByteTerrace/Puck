@@ -4,12 +4,15 @@ using Puck.Executables;
 
 namespace Puck.Compiler;
 
-/// <summary>The command line: <c>puckc check | convert | format | build | compose | serve | link</c>.</summary>
+/// <summary>The command line: <c>puckc check | convert | format | reference | build | compose | serve | link</c>.</summary>
 public static class Program {
     const string Usage = """
         puckc check <path>... [--fix] [--json]    read and check the sources; --fix applies each fix that keeps your code
         puckc convert <path>...                   write each old form of the language in the sources as it is now
         puckc format <path>... [--check]          write the sources in their one form, or name those that are not in it
+        puckc reference <path>... [--and <path>...]... [--out <dir>] [--all]
+                                                  write a page for each module of these programs: what it exports, what is said of it and what uses it;
+                                                  with --all the file and line of each use
         puckc build <path>... [--out <dir>]       compile the modules to images, interfaces and shaders, by hash
         puckc compose <path>... [--out <dir>]     build, then plan each world; a plan already in <dir> is migrated from
         puckc serve <path>... [--out <dir>]       stay, watch the sources, and compose on every save
@@ -23,6 +26,7 @@ public static class Program {
 
     public static int Main(string[] args) {
         var paths = new List<string>();
+        var programs = new List<IReadOnlyList<string>> { paths };
         var (output, platform, subsystem, fix, json) = ("out", "", "", args is ["format", ..], false);
         var identity = new Dictionary<string, string>(StringComparer.Ordinal);
         for (var i = 1; i < args.Length; i++) {
@@ -32,6 +36,8 @@ public static class Program {
                 case "--subsystem" when args[0] == "link" && i + 1 < args.Length: subsystem = args[++i]; break;
                 case "--product" or "--company" or "--version" or "--version-text" or "--description" when args[0] == "link" && i + 1 < args.Length: identity[args[i]] = args[++i]; break;
                 case "--fix" when args[0] == "check": fix = true; break;
+                case "--and" when args[0] == "reference": programs.Add(paths = []); break;
+                case "--all" when args[0] == "reference": fix = true; break;
                 case "--check" when args[0] == "format": fix = false; break;
                 case "--json" when args[0] == "check": json = true; break;
                 case var option when option.StartsWith("--", StringComparison.Ordinal):
@@ -40,7 +46,7 @@ public static class Program {
                 default: paths.Add(args[i]); break;
             }
         }
-        if (args.Length == 0 || args[0] is not ("check" or "convert" or "format" or "build" or "compose" or "serve" or "link") || paths.Count == 0 || (args[0] == "link" && platform is not ("windows" or "linux"))) {
+        if (args.Length == 0 || args[0] is not ("check" or "convert" or "format" or "reference" or "build" or "compose" or "serve" or "link") || paths.Count == 0 || (args[0] == "link" && platform is not ("windows" or "linux"))) {
             Console.Error.WriteLine(Usage);
             return 2;
         }
@@ -52,11 +58,14 @@ public static class Program {
             Console.Error.WriteLine(platform != "windows" ? $"puckc: {identity.Keys.First()} is for --platform windows; a {platform} program carries no version, so leave it out" : "puckc: a program's identity is --product, --company and --version together; give all three");
             return 2;
         }
-        if (paths.FirstOrDefault(p => !File.Exists(p) && !Directory.Exists(p)) is { } missing) {
+        if (programs.SelectMany(p => p).FirstOrDefault(p => !File.Exists(p) && !Directory.Exists(p)) is { } missing) {
             Console.Error.WriteLine($"puckc: there is no '{missing}'");
             return 2;
         }
         try {
+            if (args[0] == "reference") {
+                return Report(ReferencePages.Write(programs, output, fix, p => Console.WriteLine($"wrote {p}")), false);
+            }
             if (args[0] == "serve") {
                 using var stop = new CancellationTokenSource();
                 Console.CancelKeyPress += (_, e) => {
@@ -109,8 +118,8 @@ public static class Program {
         }
         var session = Files.Resume(output);
         var result = session.Compile(sources, verb == "compose");
-        if (!result.Succeeded) {
-            return Report(result.Diagnostics, json);
+        if (result.All.Count > 0) {
+            return Report(result.All, json);
         }
         Files.Write(output, result);
         foreach (var m in result.Modules.Values) {
@@ -129,8 +138,8 @@ public static class Program {
 
     static int Link(List<Source> sources, ExecutablePlatform platform, PeSubsystem subsystem, Dictionary<string, string> identity, string? output) {
         var result = new Session().Compile(sources, false);
-        if (!result.Succeeded) {
-            return Report(result.Diagnostics, false);
+        if (result.All.Count > 0) {
+            return Report(result.All, false);
         }
         var programs = result.Modules.Values.Where(m => m.Symbol!.Entry is not null).ToList();
         if (programs.Count != 1) {
@@ -160,11 +169,11 @@ public static class Program {
     static int Check(List<Source> sources, string root, bool fix, bool json) {
         var result = new Session().Check(sources);
         if (!fix) {
-            return Report(result.Diagnostics, json);
+            return Report(result.All, json);
         }
         // One fix can uncover the next, so check again until nothing is left or nothing changes.
-        for (var round = 0; round < 20 && !result.Succeeded; round++) {
-            var next = sources.Select(s => new Source(s.Path, Diagnostics.Apply(s, result.Diagnostics, false))).ToList();
+        for (var round = 0; round < 20 && result.All.Count > 0; round++) {
+            var next = sources.Select(s => new Source(s.Path, Diagnostics.Apply(s, result.All, false))).ToList();
             if (next.Zip(sources).All(p => p.First.Text == p.Second.Text)) {
                 break;
             }
@@ -177,7 +186,7 @@ public static class Program {
             sources = next;
             result = new Session().Check(sources);
         }
-        return Report(result.Diagnostics, json);
+        return Report(result.All, json);
     }
 
     /// <summary>Prints diagnostics for a person, or with --json one object per line for a tool; 1 when there are any.</summary>

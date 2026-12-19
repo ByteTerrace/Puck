@@ -22,10 +22,10 @@ const frames_in_flight: u64 = 3
 const report_every: u64 = 300
 const publish_slack: u64 = 3000000   // a tick's slot is there this long after the tick was due: a wait's millisecond, its rounding and the tick
 
-/// How far the window is.
+// How far the window is.
 enum Window: u32 { unopened = 0 open = 1 failed = 2 closed = 3 }
 
-/// Frames presented since the last report; the frame thread's.
+// Frames presented since the last report; the frame thread's.
 struct Tally {
   counted: u64
   longest: u64                       // ns, from one frame's start to the next
@@ -85,13 +85,14 @@ export fn open(host: Host, a: &Area, ring: ptr) -> bool {
     exchange(Window, address(a.opened), Window.failed)
     return false
   }
+  // A synchronous size change during GPU open must reach the worker on the first pump.
+  a.size_seen = Os.size(os = address(a.os))
   if Gpu.open(host = host, g = &a.gpu, os = address(a.os)) != Device.Opened.ready {
     if ring != null { let moved = Os.pump(host = host, os = address(a.os), ring = ring) }
     let closed = Os.close(host = host, os = address(a.os))
     exchange(Window, address(a.opened), Window.failed)
     return false
   }
-  a.size_seen = Os.size(os = address(a.os))
   a.drawing = none
   exchange(u32, address(a.spare_free), 1)
   exchange(Window, address(a.opened), Window.open)
@@ -105,13 +106,13 @@ export fn swapchain(host: Host, a: &Area) -> bool {
   if a.quit != 0 { return false }
   let began = host.now_ns()
   Swapchains.work(host = host, d = &a.gpu.device, s = &a.gpu.swapchains)
-  prepare(host = host, a = &a)
+  if a.gpu.device.lost == 0 { prepare(host = host, a = &a) }
   let took = wrap(host.now_ns() - began)
   if took > a.slowest_step { exchange(u64, address(a.slowest_step), took) }
   return true
 }
 
-/// Into the slot the frame does not draw, once no frame in flight uses it: never under execute.
+// Into the slot the frame does not draw, once no frame in flight uses it: never under execute.
 fn prepare(host: Host, a: &Area) {
   let want = a.asked
   if want == 0 or want == a.ready or want == a.refused or a.spare_free != 1 { return }
@@ -156,7 +157,7 @@ export fn platform(host: Host, a: &Area, ring: ptr) -> bool {
 /// One frame of the scene numbered number (0: nothing to draw yet). The frame program is asked of the swapchain thread
 /// when the number is new, and drawn once it is prepared. The pacer gives the frame's start, the moment to draw it for;
 /// tick t of the world is due at origin + t / rate, so the moment is a time of the world's too, and the frame shows the
-/// world a tick and publish_slack before it, between the newest slot's halves. When a slot happened to be seen first
+/// world a tick and `publish_slack` before it, between the newest slot's halves. When a slot happened to be seen first
 /// plays no part. Gives the number the frame holds nothing older than: a new one once it has been presented in every
 /// frame in flight.
 export fn frame(
@@ -227,7 +228,10 @@ export fn frame(
 /// null region. It keeps its pipeline slot until a later program takes over.
 export fn refused(a: &Area) -> u64 { return a.refused }
 
-/// Once every frame in flight draws the new program, the old slot and the old scene are the GPU's no longer.
+/// Only the session can end now. A new one opens a new device.
+export fn device_lost(a: &Area) -> bool { return a.gpu.device.lost != 0 }
+
+// Once every frame in flight draws the new program, the old slot and the old scene are the GPU's no longer.
 fn hold(a: &Area) {
   if a.held == a.drawing_number { return }
   a.shown = wrap(a.shown + 1)
@@ -237,7 +241,7 @@ fn hold(a: &Area) {
   exchange(u32, address(a.spare_free), 1)
 }
 
-/// Counts a presented frame from its record, and every 300 says so in the log.
+// Counts a presented frame from its record, and every 300 says so in the log.
 fn count_frame(host: Host, a: &Area, region: ptr, present: u32, rate: u32) {
   let presented = a.gpu.pacer.presented
   let tick_time = 1000000000 / u64(max(min(rate, 1000), 1))
@@ -261,7 +265,7 @@ fn count_frame(host: Host, a: &Area, region: ptr, present: u32, rate: u32) {
   a.tally.uneven_count = 0
 }
 
-/// Adds a frame to the tally, given the one before it and its own record. False when they do not follow each other.
+// Adds a frame to the tally, given the one before it and its own record. False when they do not follow each other.
 fn count(t: &Tally, last: &Pacer.Record, mine: &Pacer.Record, cycle: u64, tick_time: u64) -> bool {
   if last.id == 0 or wrap(last.id + 1) != mine.id { return false }
   let gap = sat(mine.began - last.began)
@@ -285,13 +289,13 @@ fn count(t: &Tally, last: &Pacer.Record, mine: &Pacer.Record, cycle: u64, tick_t
   return true
 }
 
-/// The report of so many frames: frames: <n> in <ms> ms, call-to-call mean <us> us, longest <us> us, <k> refreshes;
-/// shown tick <t> pos <x> <y> (the newest slot's first two fixed, raw); extent <w>x<h> builds <n> (the swapchain's);
-/// display <fixed, variable or unknown> <us> us, started <us> us before a refresh; world uneven by <us> us, <n> by over
-/// 1 ms; longest after present <n>: gate <us> slot <us> acquire <us> record <us> submit <us> present <us> wait <us>
-/// release <us> handover <us> us, then <us> waiting for <n> starts, <us> in <n - 1> tries with no image, <us>
-/// elsewhere. These add up to the longest, so a wait nobody timed shows as elsewhere. The refreshes are by the system's
-/// word, 0 where it does not say: each more than there were frames showed an image again.
+// The report of so many frames: frames: <n> in <ms> ms, call-to-call mean <us> us, longest <us> us, <k> refreshes;
+// shown tick <t> pos <x> <y> (the newest slot's first two fixed, raw); extent <w>x<h> builds <n> (the swapchain's);
+// display <fixed, variable or unknown> <us> us, started <us> us before a refresh; world uneven by <us> us, <n> by over
+// 1 ms; longest after present <n>: gate <us> slot <us> acquire <us> record <us> submit <us> present <us> wait <us>
+// release <us> handover <us> us, then <us> waiting for <n> starts, <us> in <n - 1> tries with no image, <us>
+// elsewhere. These add up to the longest, so a wait nobody timed shows as elsewhere. The refreshes are by the system's
+// word, 0 where it does not say: each more than there were frames showed an image again.
 fn report(l: &Line, g: &Gpu.Block, t: &Tally, region: ptr, present: u32) {
   l.length = 0
   text(l = &l, words = "frames: ")
@@ -315,7 +319,7 @@ fn report(l: &Line, g: &Gpu.Block, t: &Tally, region: ptr, present: u32) {
   report_longest(l = &l, longest = t.longest, r = &t.before, next = &t.after)
 }
 
-/// The newest slot, pinned while read (spec/layout.md §10).
+// The newest slot, pinned while read (spec/layout.md §10).
 fn report_slot(l: &Line, region: ptr, present: u32) {
   let slot = Presents.pin(region = region, count = present)
   let there = slot != null and present >= 16
@@ -349,7 +353,7 @@ fn report_display(l: &Line, g: &Gpu.Block) {
   digits(l = &l, n = g.pacer.lead / 1000)
 }
 
-/// Where the longest interval went, from the records of the two frames it lies between.
+// Where the longest interval went, from the records of the two frames it lies between.
 fn report_longest(l: &Line, longest: u64, r: &Pacer.Record, next: &Pacer.Record) {
   digits(l = &l, n = r.id)
   part(l = &l, name = ": gate ", ns = r.gate)
@@ -408,10 +412,10 @@ export fn ended(a: &Area) {
 /// Ends the window's helpers, then closes the GPU and the window (Win32 PeekMessage and DestroyWindow require the
 /// creating thread, so it keeps dispatching for WSI while the last present drains): the frame thread first, then the
 /// swapchain worker, which serves the frame's handovers until then. True once both have ended and it has closed them.
-/// Each waits within the bound of what it waits on: the frame thread one frame's waits (Gpu.frame_bound_ns), the worker
-/// those and twice its slowest step so far (a slow device's pipeline build). False when a helper is still running past
-/// its bound (NOD19): the area, the os block and the gpu block are still in use, so the caller must not release them;
-/// it asks again.
+/// Each waits within the bound of what it waits on: the frame thread one frame's waits (`Gpu.frame_bound_ns`), the
+/// worker those and twice its slowest step so far (a slow device's pipeline build). False when a helper is still
+/// running past its bound (NOD19): the area, the os block and the gpu block are still in use, so the caller must not
+/// release them; it asks again.
 export fn finish(host: Host, a: &Area, ring: ptr, helpers: u32) -> bool {
   if a.opened == Window.closed { return true }
   let frame_bound = Gpu.frame_bound_ns()

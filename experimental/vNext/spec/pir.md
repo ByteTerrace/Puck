@@ -77,6 +77,7 @@ value or bits; vectors write `(a, b)`.
 | `%x = extract %v, k` / `%w = insert %v, k, %x` | `Extract` / `Insert` | read or replace lane `k` |
 | `%x = load T, %p + off` / `store %x, %p + off` / `%q = offset %p + off` | `Load` / `Store` / `Offset` | CPU memory at constant byte offset |
 | `%x = push block.member : T` | `PushLoad` | load member of the entry's push block |
+| `%x = shown %i` | `ShownLoad` | the `%i`-th `u32` of what the frame shows (`spec/frame.md` §3), in a stage entry |
 | `%r = call @f(%a) -> (T)` | `Call` | function call (always inlined on GPU, `spec/frame.md` §2) |
 | `%r = if %c -> (T) { … yield %a } else { … yield %b }` | `If` | The chosen arm yields the results. Only a resultless `if` can omit `else`. |
 | `%r = loop %i bound N carry(%s: T = %init) -> (T) { … next %s2 while %more }` | `Loop` | bounded loop (§3.1) |
@@ -177,7 +178,7 @@ holds**. An export's effect is in its module's interface, so what stands behind 
 | `floats` | floats | all | none but `lookup` |
 | `present` | memory and floats | all | as `sim` |
 | `node` | all that a CPU does | all | all |
-| `gpu` | floats, and what only a GPU does | `bool i32 u32 float32 float16` and their vectors | none; push blocks in stage entries |
+| `gpu` | floats, and what only a GPU does | `bool i32 u32 float32 float16` and their vectors | none; push blocks and what the frame shows in stage entries |
 
 A foreign external's effect is `node`. A `gpu` function's calls are inlined, so it calls nothing outside its module, and what it
 reaches keeps to its row at every depth.
@@ -210,27 +211,27 @@ reaches keeps to its row at every depth.
 
 Every parameter and result has a binding. Builtins and nonnegative location numbers are unique per direction (`PIR10`).
 Inputs and outputs may reuse a location. Compute workgroup dimensions must each be at least one.
-Push blocks follow the `gpu` (std430) rule (`spec/layout.md` §2) and match the frame program's descriptor
-(`spec/frame.md` §3).
+Push blocks follow the `gpu` (std430) rule (`spec/layout.md` §2). What `puckc` makes has the one of `spec/frame.md` §3.
 
 ## 6. Lowering to SPIR-V
 
 Target 1 lowers the GPU subset directly to SPIR-V 1.6 (`spec/frame.md` §2), supporting `bool`, `i32`, `u32`, `float32` and
 their vectors (numeric types only across entry interfaces and push blocks). Target 1 refuses `float16`, saturating integer
-arithmetic, `bool` ordering and `prove` (`PIR11`), and requires constant integer divisors (non-zero, signed ≠ −1) and
-constant shift counts (`0…31`) in every lane.
+arithmetic and `bool` ordering (`PIR11`). What was proved of a divisor or a shift count it says in
+the code, by a `max`, a `min` or a mask, for the rules of a finished module see no proofs (`frame.md` §2). A signed divisor lies on one side of zero.
 
 | PIR | SPIR-V |
 |---|---|
 | `if` | `OpSelectionMerge` and `OpBranchConditional` select an arm. `OpPhi` joins results at the merge. |
 | `loop` | The header carries index and values through `OpPhi` with `OpLoopMerge`. Continue tests `i + 1 < N && c` before returning to the header. |
-| `add sub mul div min max` / `rem` (`u32` only) | `OpFAdd`/`OpIAdd`, `OpFDiv`/`OpSDiv`/`OpUDiv`, `GLSL.std.450` `*Min`/`*Max`; `OpUMod` (`PIR11` on signed `rem`) |
+| `add sub mul div min max` / `rem` | `OpFAdd`/`OpIAdd`, `OpFDiv`/`OpSDiv`/`OpUDiv`, `GLSL.std.450` `*Min`/`*Max`; `OpUMod` (`PIR11` on a `rem` that may lie below zero) |
 | `rotl`, `rotr`, `bswap` | Mask counts by 31 and OR two shifts. For byte swap, mask and combine left rotations by 8 and 24. |
 | `popcount`, `lzcnt`, `tzcnt` | Use `OpBitCount`, `31 − FindUMsb`, `UMin(FindILsb, 32)` respectively. Both finds return −1 for zero. |
 | `eq lt …` / `select` / `clamp` | `OpFOrd*`, `OpSLessThan`, `OpULessThan`, …; `OpSelect`; `GLSL.std.450` max then min (avoiding `Clamp` poison when `lo > hi`) |
 | `convert`, `vec`, `extract`, `insert` / `call` | `OpConvert*`, `OpComposite*`; calls inlined (`OpFunctionCall` never emitted) |
 | `wrap`, `narrow` between `i32` and `u32` | Bitcast for `wrap`. Before bitcasting for `narrow`, clamp signed inputs below zero or unsigned inputs above `i32.MAX`. |
 | entry bindings / `push block.member` | `Input`/`Output` variables on `OpEntryPoint`; `OpAccessChain` into `Block`-decorated `PushConstant` |
+| `shown` | `OpAccessChain` into a `NonWritable` runtime array of `u32` in a `StorageBuffer` at set 0, binding 0 |
 
 **Floats.** GPU `float32` follows Vulkan's SPIR-V precision rules: `+ - ×` and integer-to-float conversions are correctly
 rounded (device rounding mode), `/` is within 2.5 ulp for divisor magnitudes in `[2^-126, 2^126]`, `neg`/`abs`/`min`/`max` and

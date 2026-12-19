@@ -1,5 +1,5 @@
-// The stub's channel client (spec/channel.md): HTTP/1.1 GETs over plain sockets, one request per connection, with
-// byte ranges and the head's long-poll. Integrity comes from hashes: an object is streamed into the store while it is
+// The stub's channel client (spec/channel.md): HTTP/1.1 GETs over plain sockets, one request per connection.
+// Integrity comes from hashes: an object is streamed into the store while it is
 // hashed and kept only if it hashes to its name (Cas).
 //
 // Each function gives 0 when it did what it says, an HTTP status (100 to 599) when the response is well formed but is
@@ -7,7 +7,6 @@
 //   1 to 7   CHN01 to CHN07, the message reader's refusals
 //   8        no request went out (the address is not a.b.c.d:port, what was asked for is too long, or connect or send failed)
 //   9        the object's bytes do not hash to its name, so nothing was kept
-//   10       a 206's Content-Range is not the range asked for
 //   11       the store refused (the OS)
 //   12       the body is larger than the buffer given, or the object than the most the caller takes
 module Http
@@ -16,11 +15,7 @@ import Bytes
 import Cas
 import Texts
 
-// What a response says: its status; its Content-Length, where it is sized; its Content-Range, where it is ranged; whether it has a
-// Transfer-Encoding; and the first tagged characters of tag, its ETag without the quotes.
-export struct Response {
-  status: u32 tagged: u32 length: u64 first: u64 last: u64 total: u64 tag: [u8; 64] sized: bool ranged: bool coded: bool
-}
+export struct Response { status: u32 length: u64 sized: bool coded: bool }
 
 // The server's word is nothing, its silence included: a launch asks the channel before it runs, so no server may hold it. A
 // request waits for silence in all, and each byte that comes gives back the time a byte takes at 4 KiB/s, up to silence again. So
@@ -30,41 +25,9 @@ const silence: u64 = 10000000000
 // A connection: filled bytes of its buffer have come, and at of those were taken; patience is the nanoseconds left to wait.
 struct Connection { socket: u64 filled: u64 at: u64 patience: u64 buffer: [u8; 16384] }
 
-struct Endpoint { ipv4: u32 port: u32 }
-
 // The callers' texts end with a zero, and one that is not there is null: both become views here.
 fn given(p: ptr) -> [u8] {
   return if u64(p) == 0 then "" else claim([u8], p, min(Bytes.length(text = p, limit = 4096), 4096))
-}
-
-// A number of at most six digits, which the cursor passes.
-fn decimal(r: &Texts.Cursor) -> u32? {
-  let text = r.rest
-  var n: u32 = 0
-  var width: u64 = 0
-  for i in 0..min(length(text), 6) {
-    let c = text[i]
-    if c < 48 or c > 57 { break }
-    n = min(n, 100000) * 10 + u32(c - 48)
-    width = i + 1
-  }
-  if width == 0 { return none }
-  r.rest = text[width..] else { return none }
-  return n
-}
-
-// a.b.c.d:port, as IPv4 (most significant byte first) and port; false for anything else.
-fn endpoint(server: [u8], to: &Endpoint) -> bool {
-  let r = stack(Texts.Cursor)
-  r.rest = server
-  for i in 0..4 {
-    let n = decimal(r = &r) else { return false }
-    if n > 255 or not Texts.follows(r = &r, start = if i < 3 then "." else ":") { return false }
-    to.ipv4 = (to.ipv4 << 8) | n
-  }
-  let port = decimal(r = &r) else { return false }
-  to.port = port
-  return port != 0 and port <= 65535 and length(r.rest) == 0
 }
 
 // Ends a request's first line and names the host.
@@ -74,11 +37,9 @@ fn host(w: &Texts.Writer, server: [u8]) {
   Texts.put(w = &w, text = "\r\n")
 }
 
-// Connects and sends the request, which the blank line then ends; the server may hold its answer for held nanoseconds beyond the
-// connection's patience (the long-poll).
-fn request(c: &Connection, server: [u8], w: &Texts.Writer, held: u64) -> bool {
-  let to = stack(Endpoint)
-  if not endpoint(server = server, to = &to) { return false }
+fn request(c: &Connection, server: [u8], w: &Texts.Writer) -> bool {
+  let to = stack(Cas.Endpoint)
+  if not Cas.endpoint(server = server, to = &to) { return false }
   Texts.put(w = &w, text = "\r\n")
   let all = Texts.written(w = &w) else { return false }
   c.patience = silence
@@ -91,25 +52,16 @@ fn request(c: &Connection, server: [u8], w: &Texts.Writer, held: u64) -> bool {
   c.socket = s
   c.filled = 0
   c.at = 0
-  c.patience = sat(c.patience + held)
   return true
 }
 
-// Asks for the object of a name, whole or only its bytes first to last.
-fn ask(c: &Connection, server: [u8], name: ptr, ranged: bool, first: u64, last: u64) -> bool {
+fn ask(c: &Connection, server: [u8], name: ptr) -> bool {
   let w = stack(Texts.Writer)
   w.to = stack([u8; 4096])
   Texts.put(w = &w, text = "GET /o/")
   Texts.put_hex(w = &w, bytes = claim([u8], name, 32))
   host(w = &w, server = server)
-  if ranged {
-    Texts.put(w = &w, text = "Range: bytes=")
-    Texts.put_number(w = &w, value = first)
-    Texts.put(w = &w, text = "-")
-    Texts.put_number(w = &w, value = last)
-    Texts.put(w = &w, text = "\r\n")
-  }
-  return request(c = &c, server = server, w = &w, held = 0)
+  return request(c = &c, server = server, w = &w)
 }
 
 fn more(c: &Connection) -> bool {
@@ -118,7 +70,6 @@ fn more(c: &Connection) -> bool {
   if length(room) == 0 { return false }
   let got = Os.receive(s = c.socket, buffer = address(room), count = length(room), patience = address(c.patience))
   if got == 0 { return false }
-  // The server stopped holding the poll. No unused part of Prefer: wait carries into the response.
   c.patience = min(sat(c.patience + min(got, 16384) * 1000000000 / 4096), silence)
   c.filled = filled + min(got, length(room))
   return true
@@ -151,23 +102,6 @@ fn digits(r: &Texts.Cursor) -> u64? {
   let value = Texts.number(text = text[0..n]) else { return none }
   r.rest = text[n..]
   return value
-}
-
-// "bytes first-last/total" into the response's range; false if it is not that.
-fn content_range(value: [u8], to: &Response) -> bool {
-  let r = stack(Texts.Cursor)
-  r.rest = value
-  if not Texts.follows(r = &r, start = "bytes ") { return false }
-  let first = digits(r = &r) else { return false }
-  if not Texts.follows(r = &r, start = "-") { return false }
-  let last = digits(r = &r) else { return false }
-  if not Texts.follows(r = &r, start = "/") { return false }
-  let total = digits(r = &r) else { return false }
-  if length(r.rest) != 0 { return false }
-  to.first = first
-  to.last = last
-  to.total = total
-  return true
 }
 
 fn trimmed(text: [u8]) -> [u8] {
@@ -207,16 +141,6 @@ fn parse(data: [u8], to: &Response) -> u32 {
       to.sized = true
     }
     if named(text = name, name = "transfer-encoding") { to.coded = true }
-    if named(text = name, name = "etag")
-        and length(value) >= 2
-        and length(value) <= 66
-        and value[0] == 34
-        and value[length(value) - 1] == 34 {
-      let tag = value[1..length(value) - 1]
-      for i in 0..length(tag) { to.tag[i] = tag[i] }
-      to.tagged = u32(length(tag))
-    }
-    if named(text = name, name = "content-range") and content_range(value = value, to = &to) { to.ranged = true }
     let rest = r.rest
     r.rest = rest[1..] else { return 3 }
   }
@@ -287,43 +211,20 @@ export fn object_most() -> u64 { return 0x100000000 }
 export fn text_most() -> u64 { return 1048576 }
 
 // GET /o/<name> into the store under root, kept only if it hashes to name. The server's word for its length counts for nothing:
-// one of more than most bytes is refused before any is written. With chunk 0 it is one request; otherwise ranged requests of chunk
-// bytes each (206 and Content-Range checked), resumable by design.
-export fn object(server: ptr, root: ptr, name: ptr, most: u64, chunk: u64) -> u32 {
+// one of more than most bytes is refused before any is written.
+export fn object(server: ptr, root: ptr, name: ptr, most: u64) -> u32 {
   if most > object_most() { return 12 }
   let c = stack(Connection)
   let writer = stack(1024)
   if not Cas.begin(root = root, writer = writer) { return 11 }
-  var first: u64 = 0
-  var total: u64 = 1
-  while first < total bound 4294967295 {
-    let last = wrap(sat(first + chunk) - 1)
-    if not ask(c = &c, server = given(p = server), name = name, ranged = chunk != 0, first = first, last = last) {
-      return abandon(writer = writer, code = 8)
-    }
-    let info = stack(Response)
-    let refusal = head(c = &c, to = &info)
-    if refusal != 0 { return done(c = &c, writer = writer, code = refusal) }
-    if info.status != (if chunk == 0 then 200 else 206) { return done(c = &c, writer = writer, code = info.status) }
-    if chunk != 0 {
-      if not info.ranged
-          or info.first != first
-          or info.last < first
-          or info.last > last
-          or info.last >= info.total
-          or info.length != wrap(wrap(info.last - first) + 1) {
-        return done(c = &c, writer = writer, code = 10)
-      }
-      if info.total > most { return done(c = &c, writer = writer, code = 12) }
-      first = wrap(info.last + 1)
-      total = info.total
-    } else {
-      first = total
-    }
-    let read = store_body(c = &c, count = info.length, most = most, writer = writer)
-    Os.close_socket(s = c.socket)
-    if read != 0 { return abandon(writer = writer, code = read) }
-  }
+  if not ask(c = &c, server = given(p = server), name = name) { return abandon(writer = writer, code = 8) }
+  let info = stack(Response)
+  let refusal = head(c = &c, to = &info)
+  if refusal != 0 { return done(c = &c, writer = writer, code = refusal) }
+  if info.status != 200 { return done(c = &c, writer = writer, code = info.status) }
+  let read = store_body(c = &c, count = info.length, most = most, writer = writer)
+  Os.close_socket(s = c.socket)
+  if read != 0 { return abandon(writer = writer, code = read) }
   let kept = Cas.finish(writer = writer, root = root, name = name)
   if kept == 2 { return 9 }
   if kept != 0 { return 11 }
@@ -340,24 +241,9 @@ fn abandon(writer: ptr, code: u32) -> u32 {
   return code
 }
 
-// One GET /o/<name> of bytes first to last into the buffer; info, which says nothing yet, then holds the response. 0 for a 206
-// whose Content-Range is the range asked for, else as above.
-export fn range(server: ptr, name: ptr, first: u64, last: u64, into: ptr, capacity: u64, info: &Response) -> u32 {
-  let c = stack(Connection)
-  if not ask(c = &c, server = given(p = server), name = name, ranged = true, first = first, last = last) { return 8 }
-  let refusal = head(c = &c, to = &info)
-  let read = if refusal == 0 then read_body(c = &c, count = info.length, into = into, capacity = capacity) else refusal
-  Os.close_socket(s = c.socket)
-  if read != 0 { return read }
-  if info.status != 206 { return info.status }
-  if not info.ranged or info.first != first or info.last > last { return 10 }
-  return 0
-}
-
-// GET /c/<channel>/head into the buffer. With known (a manifest name's 64 hex characters, or null) it is conditional, and
-// with wait > 0 the long-poll (Prefer: wait). Gives 0 for a 200 (info, which says nothing yet, then has the manifest's length
-// and its name as the tag), 304 when the head is still known, else as above.
-export fn head_of(server: ptr, channel: ptr, known: ptr, wait: u32, into: ptr, capacity: u64, info: &Response) -> u32 {
+// GET /c/<channel>/head, conditional on the known manifest's name when given.
+// 0 for a 200 with the body in the buffer, 304 when the head is still known, else as above.
+export fn head_of(server: ptr, channel: ptr, known: ptr, into: ptr, capacity: u64, info: &Response) -> u32 {
   let place = given(p = channel)
   if length(place) > 32 { return 5 }
   let w = stack(Texts.Writer)
@@ -373,13 +259,8 @@ export fn head_of(server: ptr, channel: ptr, known: ptr, wait: u32, into: ptr, c
     Texts.put(w = &w, text = name)
     Texts.put(w = &w, text = "\"\r\n")
   }
-  if wait > 0 {
-    Texts.put(w = &w, text = "Prefer: wait=")
-    Texts.put_number(w = &w, value = u64(wait))
-    Texts.put(w = &w, text = "\r\n")
-  }
   let c = stack(Connection)
-  if not request(c = &c, server = given(p = server), w = &w, held = u64(wait) * 1000000000) { return 8 }
+  if not request(c = &c, server = given(p = server), w = &w) { return 8 }
   let refusal = head(c = &c, to = &info)
   let read = if refusal == 0 and info.status == 200
       then read_body(c = &c, count = info.length, into = into, capacity = capacity)
@@ -393,7 +274,7 @@ export fn head_of(server: ptr, channel: ptr, known: ptr, wait: u32, into: ptr, c
 // another program), is fetched from server first, when there is one, and replaces what was there. 0, or object's code: 404 when neither has
 // it, 9 when the store's is damaged and there is no other, 11 when the store has it and cannot read it now.
 export fn open(server: ptr, root: ptr, name: ptr, most: u64, view: ptr, count: ptr) -> u32 {
-  let held = Cas.open_object(root = root, name = name, view = view, count = count)
+  let held = Cas.open_object(root = root, folder = Cas.Folder.objects, name = name, view = view, count = count)
   if held == 0 {
     if load(u64, count) <= most { return 0 }
     Cas.drop(view = load(ptr, view))
@@ -401,8 +282,10 @@ export fn open(server: ptr, root: ptr, name: ptr, most: u64, view: ptr, count: p
   }
   if held == 3 { return 11 }
   if u64(server) == 0 { return if held == 1 then 404 else 9 }
-  let code = object(server = server, root = root, name = name, most = most, chunk = 0)
+  let code = object(server = server, root = root, name = name, most = most)
   if code == 404 and held == 2 { return 9 }
   if code != 0 { return code }
-  return if Cas.open_object(root = root, name = name, view = view, count = count) == 0 then 0 else 11
+  return if Cas.open_object(root = root, folder = Cas.Folder.objects, name = name, view = view, count = count) == 0
+      then 0
+      else 11
 }
