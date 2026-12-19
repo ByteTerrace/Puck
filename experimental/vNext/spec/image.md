@@ -15,12 +15,12 @@ Little-endian fixed records with no strings:
 
 ```
 off  size  field
-0    8     magic 50 55 43 4B 50 4B 4D 01 ("PUCKPKM", version 1)
+0    8     magic 50 55 43 4B 50 4B 4D 02 ("PUCKPKM", version 2)
 8    4     header size = 96
-12   4     flags = 0
+12   4     flags = 1 for a raw module, 0 otherwise
 16   4     isa = 1 (spec/abi.md §1)
 20   4     page = 4096
-24   32    interface hash of the module's interface product
+24   32    binding interface hash (plan.md §1)
 56   4     text size, bytes (text is at RVA 0)
 60   4     const RVA = round(text size, 4096)
 64   4     const size, bytes
@@ -68,7 +68,7 @@ slots and cells even when another names the same image. The same code can thus c
 ## 5. The two-phase map (`host.map`)
 
 `host.map` opens and verifies the plan by digest. If mapping lacks a verified image, the stub tries to fetch the images and retries mapping once.
-1. **Check:** read the plan and each entry's ISA-matching image, verifying one slot per import in order (`0xFFFFFFFF`/0
+1. **Check:** read the plan and each entry's ISA-matching image. Refuse a raw image in a world (`PKM24`). Verify one slot per import in order (`0xFFFFFFFF`/0
    for kind 2, `0xFFFFFFFE`/0 for kind 3, valid code entry and matching ordinal for kind 1; else `PKM21`).
 2. **Assign bases:** allocate page-aligned `extent` bytes per entry from the image pool, commit RW, and copy text and
    const.
@@ -98,7 +98,7 @@ Open: without `maps code`, switch only among bindings linked into the executable
 
 | Code | Text |
 |---|---|
-| `PKM02` | `magic is not PUCKPKM version 1; this is not a PKM image, or it is from a newer compiler` |
+| `PKM02` | `magic is not PUCKPKM version 2; rebuild the image with the current compiler` |
 | `PKM04` | `{rva} is {value} but the layout gives {expected}: const starts at the page after text and binding at the page after const; rebuild the image` |
 | `PKM05` | `export {i} has ordinal {ordinal}; ordinals are dense from 0 in the interface's order, so renumber them` |
 | `PKM06` | `export {i} at offset {offset} (size {size}) is not a 16-aligned function inside text; rebuild the image` |
@@ -110,6 +110,7 @@ Open: without `maps code`, switch only among bindings linked into the executable
 | `PKM13` | `platform import {i} names its System V thunk at {sysv} and its Win64 thunk at {win64}, which are not two 16-aligned functions inside text, or it names an interface or no signature; rebuild the image` |
 | `PKM22` | `slot {slot} of code entry {entry} imports interface {want} but its target has interface {got}; recompose against the locked interface` |
 | `PKM23` | `slot {slot} of code entry {entry} expects signature {want} but export {ordinal} has {got}; recompile the importer against the interface` |
+| `PKM24` | `world code entry {entry} is raw; use views and recompose` |
 
 ## Example of a leaf
 

@@ -10,7 +10,7 @@ namespace Puck.Compiler;
 /// </summary>
 public sealed partial class Checker {
     /// <summary>Where code stands: it decides which names are visible and what a float may reach.</summary>
-    enum Where { Constant, Tick, Migrate, Function, Push, Shader }
+    enum Where { Constant, Tick, Migrate, Function, Shader }
 
     readonly Diagnostics diagnostics;
     readonly Source source;
@@ -61,6 +61,9 @@ public sealed partial class Checker {
             if (interfaces is not null && interfaces.TryGetValue(name, out var p)) {
                 module.Implements = name;
                 platform = p;
+                if (platform) {
+                    NeedsRaw(i.Span, "implementing a platform interface", "import the interface instead");
+                }
             } else if (interfaces is not null) {
                 var near = Nearest.To(name, interfaces.Keys);
                 Error("N015", i.Span, $"no interface is named '{name}'", near is null ? Stand(new Span(syntax.Token(TokenKind.Name, 2)!.Value.Start, i.End), "") : Replace(i.Span, near));
@@ -126,6 +129,12 @@ public sealed partial class Checker {
     string Fresh(string name) => Enumerable.Range(2, 1000).Select(n => name + n).First(n => !declared.ContainsKey(n));
 
     // ---- the module's items
+
+    void NeedsRaw(Span span, string what = "a bare address", string instead = "pass a view [T] or &[T] instead") {
+        if (!module.Raw) {
+            Error("E012", span, $"{what} requires a raw module; {instead}", Stand(Span.At(module.Syntax.Span.Start), "raw "));
+        }
+    }
 
     void Module() {
         var items = module.Syntax.Nodes;
@@ -199,6 +208,7 @@ public sealed partial class Checker {
                 break;
             }
             case SyntaxKind.Cell when Name(1) is { } n:
+                NeedsRaw(s.Span, "a cell", "keep data in state or a stack buffer instead");
                 if (Declare(s.TextOf(n), "a cell", n.Span)) {
                     module.Cells.Add(s.TextOf(n));
                 }
@@ -210,6 +220,7 @@ public sealed partial class Checker {
                 break;
             }
             case SyntaxKind.Foreign:
+                NeedsRaw(s.Span, "foreign code", "import a module with a view-based API instead");
                 Foreign(s);
                 break;
         }

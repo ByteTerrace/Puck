@@ -14,6 +14,9 @@ For `experimental/vNext` use [its language spec](../../../experimental/vNext/spe
 `next(sea)` from `state { sea: stream }`. Streams need individual fields and no defaults. See
 [shoal](../../../experimental/vNext/worlds/shoal/shoal.puck) and run `front/proofs-hold`,
 `front/refused` and `node/save-life` for indexing, proofs, edits and replay.
+Worlds have no bare addresses. Use views. When a system module no longer needs `raw`,
+remove it from the entry module's `takes` list too. Check `front/refused` and compose or link
+the entry to check the whole import graph.
 
 | Task | Owner |
 |---|---|

@@ -14,7 +14,7 @@ public static class ExampleLaws {
 
     // An argument with an effect, where the compiler has a use for its value more than once: p counts how often it ran.
     const string Once = """
-        module Once
+        raw module Once
         fn clamped(p: ptr) -> i64 {
           let zero: fixed64x4 = (0, 0, 0, 0)
           let v = clamp(zero, fixed64(add(u32, p, 1)), 140737488355327.99998) + clamp((9, 9, 9, 9), 0, max(0, fixed64(add(u32, p, 1))))

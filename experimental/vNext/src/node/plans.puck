@@ -2,7 +2,7 @@
 // gives, its kit, and points into the plan's own bytes, which stay as long as it does.
 //
 // A refusal is a number: 1005 is PLN05, 4006 is BUD06, and 6001 to 6003 are this node's own (README.md).
-module Plans
+raw module Plans
 import Bytes
 import Reader
 import Sha256

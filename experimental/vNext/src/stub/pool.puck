@@ -1,7 +1,7 @@
 // The image pool (spec/image.md §5 and §7, spec/budget.md §5): one region the stub reserves at node start, the node
 // plan's declared code pool, from which every mapped binding takes its pages and to which unmapping returns them,
 // decommitted. Pages are tracked one bit each, first fit, under a lock, since threads reclaim while another maps.
-module Pool
+raw module Pool
 import Os
 
 // state: 0 the region (ptr), 8 its pages (u64), 16 the lock (u32), 24 the page bitmap (ptr).

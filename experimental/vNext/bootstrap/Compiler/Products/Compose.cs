@@ -26,14 +26,16 @@ public static class Composer {
                 made.Plan.CheckLayouts(made.Layout);
                 if (world.Node is null) {
                     Budgets.CheckCpu(world.Name, made.Plan, predecessors.Select(p => p.Plan), made.Layout);
+                    Budgets.CheckGpu(world.Name, made.Plan);
                 }
                 Binding.Check(made.Plan, d => modules.Values.First(m => m.Image == d).Code!);
             }
             return made;
-        } catch (Refusal r) when (r.Code == "BUD01") {
-            var need = Budgets.CpuNeed(Make(world, modules, predecessors, new Diagnostics())!.Plan, predecessors.Select(p => p.Plan), d => Known(d, modules, predecessors, world));
-            var item = world.Syntax.Child(SyntaxKind.Budget)!.Value.All(SyntaxKind.BudgetItem).First(b => Checker.NameOf(b, 0) == "cpu");
-            diagnostics.Add(r.Code, world.Source, item.Span, r.Text, new Edit(item.Span, $"cpu {(need + 1023) / 1024} KiB"));
+        } catch (Refusal r) when (r.Code is "BUD01" or "BUD02") {
+            var (what, plan) = (r.Code == "BUD01" ? "cpu" : "gpu", Make(world, modules, predecessors, new Diagnostics())!.Plan);
+            var need = what == "gpu" ? Budgets.GpuNeed(plan) : Budgets.CpuNeed(plan, predecessors.Select(p => p.Plan), d => Known(d, modules, predecessors, world));
+            var item = world.Syntax.Child(SyntaxKind.Budget)!.Value.All(SyntaxKind.BudgetItem).First(b => Checker.NameOf(b, 0) == what);
+            diagnostics.Add(r.Code, world.Source, item.Span, r.Text, new Edit(item.Span, $"{what} {(need + 1023) / 1024} KiB"));
             return null;
         }
     }
@@ -77,8 +79,21 @@ public static class Composer {
             diagnostics.Add("W011", world.Source, limit.Span, $"'worlds' is {owner.Worlds}, and the world table in {entry.Module}'s state holds {table.Count}; make them one number", new Edit(limit.Span, $"{table.Count}"));
             return null;
         }
+        var root = world.Node is null ? null : modules[world.Instances.Single(i => i.Key == world.Node.Entry).Module];
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        string? Denied(ModuleProduct m) {
+            if (!seen.Add(m.Name)) return null;
+            if (m.Interface.Raw && (root is null || !root.Allows(m))) return m.Name;
+            return m.Imports.Where(modules.ContainsKey).Select(name => Denied(modules[name])).FirstOrDefault(name => name is not null);
+        }
         var code = new List<CodeEntry>();
         foreach (var i in world.Instances) {
+            if (Denied(modules[i.Module]) is { } raw) {
+                diagnostics.Add("W013", world.Source, i.Span, root is null
+                    ? $"'{raw}' is raw; worlds have no bare addresses, use views instead"
+                    : $"'{raw}' is raw; name it in the takes list of '{root.Name}' or use views");
+                return null;
+            }
             if (Native(modules[i.Module], modules) is { } native) {
                 var placed = WorldSymbol.Placed(world.Syntax).First(n => Checker.NameOf(n, 0) == i.Key);
                 diagnostics.Add("W008", world.Source, i.Span, $"'{native}' imports from the OS, which only a program does; {(world.Node is null ? "a world's modules reach it through the node" : "a node finds each function with host.sym")}", new Edit(placed.Span, ""));
@@ -92,12 +107,12 @@ public static class Composer {
         }
         // An import of a declared interface binds to the one implementation the plan instances (spec/plan.md §1), never to
         // whichever implementer the session compiled first; a plain module import binds to that module.
-        var declared = modules.Values.Where(m => m.Implements is not null).GroupBy(m => m.Interface.Hash).ToDictionary(g => g.Key, g => g.ToList());
-        var instanced = world.Instances.Select(i => modules[i.Module]).Where(m => m.Implements is not null).DistinctBy(m => m.Name).GroupBy(m => m.Interface.Hash).ToDictionary(g => g.Key, g => g.ToList());
+        var declared = modules.Values.Where(m => m.Implements is not null).GroupBy(m => m.Interface.BindingHash).ToDictionary(g => g.Key, g => g.ToList());
+        var instanced = world.Instances.Select(i => modules[i.Module]).Where(m => m.Implements is not null).DistinctBy(m => m.Name).GroupBy(m => m.Interface.BindingHash).ToDictionary(g => g.Key, g => g.ToList());
         var unbound = false;
         ModuleProduct Target(ModuleProduct importer, Digest face) {
             if (!declared.TryGetValue(face, out var implementers)) {
-                return modules.Values.First(x => x.Interface.Hash == face);
+                return modules.Values.First(x => x.Interface.BindingHash == face);
             }
             var here = instanced.GetValueOrDefault(face) ?? [];
             if (here.Count == 1) {
@@ -181,7 +196,7 @@ public static class Composer {
         }
         plan = plan with { Migrations = migrations.OrderBy(m => m.From.ToString(), StringComparer.Ordinal).ToArray() };
         // A node's memory is its arena and its pools, which it declares whole (spec/budget.md §5): it has no need to derive.
-        plan = node is not null ? plan : plan with { Budget = plan.Budget with { CpuNeed = Budgets.CpuNeed(plan, predecessors.Select(p => p.Plan), d => all[d]) } };
+        plan = node is not null ? plan : plan with { Budget = plan.Budget with { CpuNeed = Budgets.CpuNeed(plan, predecessors.Select(p => p.Plan), d => all[d]), GpuNeed = Budgets.GpuNeed(plan) } };
         bytes[plan.Hash] = plan.Encode();
         return new WorldProduct(world.Name, plan, frame, bytes, layouts) { Dropped = dropped };
     }
@@ -191,10 +206,9 @@ public static class Composer {
         m.Code is null ? m.Name : m.Pir!.Externals.Select(e => e.Library).Distinct().Where(modules.ContainsKey).Select(i => Native(modules[i], modules)).FirstOrDefault(n => n is not null);
 
     /// <summary>
-    /// The frame's CPU recording operations (spec/budget.md §2): per pass, begin, bind, push, draw and end, one per
-    /// pushed value, and one per barrier.
+    /// The frame's CPU recording operations (spec/budget.md §2): per pass, begin, bind, push, draw and end.
     /// </summary>
-    static ulong FrameOperations(FrameProgram? f) => f is null ? 0 : f.Passes.Aggregate(0UL, (sum, p) => sum + 5 + (ulong)p.Push.Sum(s => s.Count));
+    static ulong FrameOperations(FrameProgram? f) => f is null ? 0 : 5 * (ulong)f.Passes.Count;
 
     // ---- the frame
 
@@ -206,45 +220,20 @@ public static class Composer {
         var present = new List<Copy>();
         var passes = new List<FramePass>();
         Seq<float>? clear = null;
-        var constants = new ByteWriter();
         var end = 0u;
         for (var b = 1; b < blocks.Count; b++) {
             var m = modules[world.Instances[b - 1].Module];
             if (m.Pass is not { } pass) {
                 continue;
             }
-            var at = new Dictionary<int, uint>();  // where in the present block each shown field lies
-            var sources = new List<PushSource>();
-            foreach (var part in pass.Parts) {
-                if (part.Constant is { } bytes) {
-                    sources.Add(new PushSource(part.Kind, part.To, part.Count, (uint)constants.Length, 0));
-                    constants.Bytes(bytes);
-                    continue;
-                }
-                var (_, _, offsets) = Measure.Struct(m.State.Root, LayoutRule.State);
-                for (var k = 0u; k < part.Count; k++) {
-                    // A part may run over neighbouring fields; each is presented whole, once.
-                    var field = Enumerable.Range(0, offsets.Length).Last(i => offsets[i] <= part.Offset + (k * part.Size));
-                    if (!at.ContainsKey(field)) {
-                        var (size, align) = Measure.Of(m.State.Root.Fields[field].Type, LayoutRule.State);
-                        end = Align(end, (uint)align);
-                        at.Add(field, end);
-                        present.Add(new Copy(blocks[b].Offset + (uint)offsets[field], end, (uint)size));
-                        end += (uint)size;
-                    }
-                    var from = at[field] + (uint)(part.Offset + (k * part.Size) - offsets[field]);
-                    var interpolate = part.Kind == PushSource.PresentRaw ? 0u : 1u;
-                    if (k > 0 && sources[^1].From + (sources[^1].Count * (uint)part.Size) == from) {
-                        sources[^1] = sources[^1] with { Count = sources[^1].Count + 1 };
-                    } else {
-                        sources.Add(new PushSource(part.Kind, part.To + (4 * k), 1, from, interpolate));
-                    }
-                }
-            }
+            var (_, _, offsets) = Measure.Struct(m.State.Root, LayoutRule.State);
+            var from = Align(end, 16);
+            present.AddRange(pass.Fields.Select(f => new Copy(blocks[b].Offset + (uint)offsets[f.Field], from + (uint)f.Offset, (uint)f.Size)));
+            end = pass.Size > 0 ? from + (uint)pass.Size : end;
             clear ??= pass.Clear;                  // the first pass's; the others draw over what is there
-            passes.Add(new FramePass(pass.Vertex, pass.Fragment, pass.Push?.Hash ?? Digest.Zero, (uint)(pass.Push?.Size ?? 0), pass.Vertices, sources.ToArray()));
+            passes.Add(new FramePass(pass.Vertex, pass.Fragment, pass.Vertices, pass.Instances, pass.Size > 0 ? from : FramePass.Nothing));
         }
-        var frame = clear is null ? null : new FrameProgram(clear, passes.ToArray(), constants.ToArray());
+        var frame = clear is null ? null : new FrameProgram(clear, passes.ToArray());
         frame?.Validate(end);
         return (frame, present.ToArray(), end);
     }

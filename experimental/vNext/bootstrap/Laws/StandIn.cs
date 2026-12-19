@@ -70,7 +70,7 @@ internal sealed unsafe partial class GpuStandIn : IDisposable {
             ImportKind.Platform => CodeSlot.PlatformThunk,
             _ => new CodeSlot((uint)Array.FindIndex(order, m => Module(m).Interface.Hash == i.Interface), i.Ordinal),
         };
-        code = new(Slices.First.Worlds.Single().Plan with { Code = order.Select(m => new CodeEntry(Module(m).Image, Module(m).Code!.Imports.Select(Slot).ToArray())).ToArray() }, Products(Compiled, Stage.Value));
+        code = new(Compiled.Worlds.First().Plan with { Code = order.Select(m => new CodeEntry(Module(m).Image, Module(m).Code!.Imports.Select(Slot).ToArray())).ToArray() }, Products(Compiled, Stage.Value));
         Table = Room(4096);
         HostTable.InterfaceHash.Bytes.CopyTo(new Span<byte>((void*)Table, 32));
         (*(uint*)(Table + 32), *(uint*)(Table + 36), *(uint*)(Table + 40), *(uint*)(Table + 44), *(uint*)(Table + 52)) = (1, 2, 1, 4096, (uint)HostTable.Entries.Count);

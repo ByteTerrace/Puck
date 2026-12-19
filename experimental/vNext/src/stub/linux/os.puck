@@ -1,7 +1,7 @@
 // The stub's operating system on Linux: the console, files, memory, sockets, time, randomness and symbols, through libc
 // (System V). Its exports are the same as stub/win/os.puck's, so one stub links for either platform with one of the two.
 // Handles and sockets are the descriptor plus one, so 0 is "none" as on Windows.
-module Os
+raw module Os
 import Gates
 
 foreign sysv "libc.so.6" {

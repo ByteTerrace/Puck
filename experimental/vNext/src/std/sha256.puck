@@ -1,6 +1,6 @@
 /// SHA-256 (FIPS 180-4): `hash` for bytes that lie together, or `begin`, `update` and `finish` for those that come in
 /// pieces.
-module Sha256
+raw module Sha256
 import Cpu
 import Views
 

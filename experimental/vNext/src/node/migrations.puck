@@ -1,5 +1,5 @@
 // Runs a migration program (spec/plan.md §6): the running arena, read only, into a new one that holds the new plan's defaults.
-module Migrations
+raw module Migrations
 import Bytes
 import Plans
 import Reader

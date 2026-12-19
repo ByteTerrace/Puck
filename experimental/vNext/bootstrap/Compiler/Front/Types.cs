@@ -145,7 +145,7 @@ public abstract record Ty {
         _ => Leaves,
     };
 
-    /// <summary>The layout of a type that state, a command or a push block holds (spec/layout.md §2).</summary>
+    /// <summary>The layout of a type that state or a command holds (spec/layout.md §2).</summary>
     public LType ToLayout() => this switch {
         _ when this == Stream => new StreamType(),
         Plain p => Verifier.ToLayout(p.Type),

@@ -142,7 +142,7 @@ public sealed partial class Checker {
     }
 
     void Introduce(Variable v) {
-        if (Declare(v.Name, v.Kind == VariableKind.Push ? "a push member" : v.Kind == VariableKind.Parameter ? "a parameter" : "a local value", v.Span)) {
+        if (Declare(v.Name, v.Kind == VariableKind.Parameter ? "a parameter" : "a local value", v.Span)) {
             locals.Add(v.Name, v);
         }
         Held(v.Type, v.Span, declaredTypes.TryGetValue(v, out var end) ? new Span(v.Span.End, end) : Span.At(v.Span.End),
@@ -845,32 +845,23 @@ public sealed partial class Checker {
         }
         passBodyAt = s.Token(TokenKind.OpenBrace)?.End ?? s.Span.End;
         Settings(s, pass);
-        (where, current) = (Where.Push, new FunctionSymbol(pass.Name, s));
-        var pushes = s.All(SyntaxKind.Push).ToList();
-        pushAt = pushes.Count > 0 ? pushes[0].Token(TokenKind.OpenBrace)?.End : null;
-        pushEmpty = pushes.Count == 0 || !pushes[0].All(SyntaxKind.PushMember).Any();
-        foreach (var m in pushes.SelectMany(p => p.All(SyntaxKind.PushMember))) {
-            PushMember(m, pass);
-        }
-        CheckPushSize(pass, s);
-        where = Where.Shader;
+        (where, current) = (Where.Shader, new FunctionSymbol(pass.Name, s));
         foreach (var d in s.All(SyntaxKind.Draw)) {
-            if (d.Token(TokenKind.Number) is { } count && (!int.TryParse(d.TextOf(count), out var vertices) || vertices < 1)) {
-                Error("R008", count.Span, "draw takes a whole number of vertices, at least 1", Replace(count.Span, "3"));
-            } else if (d.Token(TokenKind.Number) is { } number) {
-                pass.Draw = int.Parse(d.TextOf(number), System.Globalization.CultureInfo.InvariantCulture);
+            int Count(int nth, string what) {
+                if (d.Token(TokenKind.Number, nth) is not { } n || int.TryParse(d.TextOf(n), out var count) && count > 0) {
+                    return d.Token(TokenKind.Number, nth) is { } given ? int.Parse(d.TextOf(given), System.Globalization.CultureInfo.InvariantCulture) : 1;
+                }
+                Error("R008", n.Span, $"draw takes a whole number of {what}, at least 1", Replace(n.Span, "3"));
+                return 1;
+            }
+            (pass.Draw, pass.Instances) = (Count(0, "vertices"), Count(1, "instances"));
+            if (d.Token(TokenKind.Name, 1) is { } name && d.TextOf(name) != "instances") {
+                Error("N005", name.Span, $"draw takes instances, not '{d.TextOf(name)}'", Replace(name.Span, "instances"));
             }
         }
         Required(s, SyntaxKind.Draw, "draw", " draw 3 ");
-        foreach (var m in pass.Push) {
-            Introduce(m.Variable);
-            flow.Assign(m.Variable);
-        }
         Stage(s, SyntaxKind.Vertex, "position", "(0, 0, 0, 1)", f => pass.Vertex = f, pass);
         Stage(s, SyntaxKind.Fragment, "color0", "(1, 1, 1, 1)", f => pass.Fragment = f, pass);
-        foreach (var m in pass.Push) {
-            Retire(m.Variable);
-        }
         where = Where.Constant;
     }
 
@@ -896,38 +887,6 @@ public sealed partial class Checker {
         }
     }
 
-    void PushMember(Syntax m, PassSymbol pass) {
-        if (m.Token(TokenKind.Name) is not { } n || m.Nodes.Count < 2) {
-            return;
-        }
-        var (type, valueNode) = (Type(m.Nodes[0]), m.Nodes[^1]);
-        if (type.Held is { } p && p.Kind is not (Kind.Float32 or Kind.I32 or Kind.U32) || type is Ty.Record or Ty.Table) {
-            Error("E003", m.Nodes[0].Span, $"push member '{m.TextOf(n)}' is {type}, and a push block holds i32, u32, float32 and their vectors", Replace(m.Nodes[0].Span, type.Pir is { IsVector: true } v ? $"float32x{v.Lanes}" : "float32"));
-            type = Ty.Unknown;
-        }
-        var value = Coerce(Bind(valueNode, type), type, valueNode.Span);
-        if (!value.Type.IsUnknown && Computed(value)) {
-            Error("E007", valueNode.Span, "a push member is shown state, a constant, or a tuple of them; compute with it in the vertex", Stand(valueNode.Span, Zero(type)));
-        }
-        var variable = new Variable(m.TextOf(n), type, VariableKind.Push, n.Span, pass.Push.Count);
-        pass.Push.Add(new PushMemberSymbol(variable, value, m.Span));
-    }
-
-    static bool Computed(Expr e) => e is not (Shown or Literal) && !(e is Build b && b.Parts.All(p => !Computed(p)));
-
-    void CheckPushSize(PassSymbol pass, Syntax s) {
-        var known = pass.Push.Where(p => !p.Variable.Type.IsUnknown).ToList();
-        if (known.Count == 0) {
-            return;
-        }
-        var (size, _, _) = Measure.Struct(PassSymbol.PushLayout(known), LayoutRule.Gpu);
-        if (size > FrameProgram.MaxPush) {
-            var over = known[^1];
-            var before = known.Count > 1 ? known[^2].Span.End : over.Span.Start;
-            Error("T023", over.Span, $"the push block is {size} bytes, and every device takes 128; push less", Stand(new Span(before, over.Span.End), ""));
-        }
-    }
-
     void Stage(Syntax pass, SyntaxKind kind, string output, string fallback, Action<FunctionSymbol> set, PassSymbol symbol) {
         var word = kind == SyntaxKind.Vertex ? "vertex" : "fragment";
         Required(pass, kind, word, kind == SyntaxKind.Vertex ? " vertex(i: vertex_index) -> position { (corner(i), 0, 1) } " : $" fragment -> color0 {{ {fallback} }} ");
@@ -944,25 +903,25 @@ public sealed partial class Checker {
                 continue;
             }
             if (kind == SyntaxKind.Fragment || p.Nodes[0].Text is not ("vertex_index" or "instance_index")) {
-                Error("N005", p.Nodes[0].Span, kind == SyntaxKind.Fragment ? "a fragment takes nothing yet; read the push block" : $"a vertex takes vertex_index or instance_index, not '{p.Nodes[0].Text}'",
+                Error("N005", p.Nodes[0].Span, kind == SyntaxKind.Fragment ? "a fragment takes nothing yet; it can show state" : $"a vertex takes vertex_index or instance_index, not '{p.Nodes[0].Text}'",
                     kind == SyntaxKind.Fragment ? Stand(s.Child(SyntaxKind.Parameters)!.Value.Span, "") : Replace(p.Nodes[0].Span, "vertex_index"));
                 continue;
             }
             f.Parameters.Add(new Variable(p.TextOf(n), Ty.I32, VariableKind.Parameter, n.Span, p.Nodes[0].Text == "vertex_index" ? 0 : 1));
         }
         var saved = flow;
-        StageCode(f, body, symbol.Draw);
+        StageCode(f, body, symbol);
         flow = saved;
     }
 
-    /// <summary>A stage's code: its push members are in scope, and its vertex index lies below the draw's count.</summary>
-    void StageCode(FunctionSymbol f, Syntax block, int vertices) {
+    /// <summary>A stage's code: its vertex and instance index lie below what the draw counts.</summary>
+    void StageCode(FunctionSymbol f, Syntax block, PassSymbol pass) {
         var (savedCurrent, savedFlow) = (current, flow);
         current = f;
         flow = savedFlow.Clone();
         foreach (var p in f.Parameters) {
             Introduce(p);
-            flow.Know(Whole(p), new Range(0, p.Index == 0 ? vertices - 1 : 0));
+            flow.Know(Whole(p), new Range(0, (p.Index == 0 ? pass.Draw : pass.Instances) - 1));
         }
         f.Body = Statements(block, f.Result);
         if (!flow.Dead) {

@@ -1,6 +1,6 @@
 // A platform with no display: the Os interface where nothing opens (a server, a node a law runs, or Windows until its os
 // module lands). Its open says no, so the node runs its worlds with no window and no frame.
-module Headless implements Os
+raw module Headless implements Os
 
 export fn vulkan(host: Host) -> ptr { return null }
 
