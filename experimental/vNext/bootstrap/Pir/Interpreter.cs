@@ -29,6 +29,19 @@ public sealed class Interpreter(Module module, byte[] memory) {
         return results;
     }
 
+    /// <summary>
+    /// What one instruction gives from known operands, by this interpreter's own arithmetic: how the compiler folds constants.
+    /// The instruction reads no memory, calls nothing and holds no region.
+    /// </summary>
+    public static BigInteger[][] Evaluate(Instr i, Func<Value, BigInteger[]> operand) {
+        var env = new Dictionary<string, BigInteger[]>(StringComparer.Ordinal);
+        foreach (var u in i.Uses) {
+            env[u.Name] = operand(u);
+        }
+        new Interpreter(new Module("", Seq<PushBlock>.Empty, Seq<Function>.Empty), []).Step(i, env);
+        return [.. i.Defines.Select(d => env[d.Name])];
+    }
+
     BigInteger[][] Enter(Function f, BigInteger[][] args) {
         var env = new Dictionary<string, BigInteger[]>(StringComparer.Ordinal);
         for (var i = 0; i < f.Params.Count; i++) {

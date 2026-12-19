@@ -94,8 +94,9 @@ public static class Builder {
         var state = symbol.State ?? new LayoutDescriptor(LayoutRule.State, new StructType());
         var exported = ExportsOf(symbol);
         ulong ImportCost(External e, Func<InterfaceExport, byte> cost) => 1UL << Math.Min(62, (int)cost(imports[e.Library].Exports.First(x => x.Name == e.Symbol)));
-        var cpu = CpuPart(pir, exported.Append(symbol.Migrate is null ? null : "migrate").OfType<string>());
-        var code = stages.Run("x86-64", () => Linker.Compile([cpu], exported.Append(symbol.Migrate is null ? null : "migrate").OfType<string>(), false, e => ImportCost(e, x => x.Stack)));
+        string[] roots = [.. exported, .. symbol.Migrate is null ? Array.Empty<string>() : ["migrate"]];
+        var cpu = stages.Run("inline", () => Inliner.Run(pir, roots));
+        var code = stages.Run("x86-64", () => Linker.Compile(cpu, roots, false, e => ImportCost(e, x => x.Stack)));
         var signatures = cpu.Functions.ToDictionary(f => f.Name, StringComparer.Ordinal);
         ulong Operations(string f) => Cost.Operations(cpu, f, e => ImportCost(e, x => x.Operations));
         var face = new ModuleInterface(symbol.Name, symbol.Inputs.Select(i => (i.Name, new LayoutDescriptor(LayoutRule.State, (StructType)i.Type.ToLayout()).Hash)).ToArray(),
@@ -154,40 +155,6 @@ public static class Builder {
         }
         var text = Encoding.UTF8.GetBytes(Printer.Print(cpu));
         return Hash.Tagged("puck.code.v1", w.U64((ulong)text.Length).Bytes(text).ToArray());
-    }
-
-    /// <summary>The functions the exports reach, with the tables, cells and externals those use.</summary>
-    static Module CpuPart(Module m, IEnumerable<string> roots) {
-        var functions = m.Functions.ToDictionary(f => f.Name, StringComparer.Ordinal);
-        var reached = new HashSet<string>(StringComparer.Ordinal);
-        void Visit(string name) {
-            if (reached.Add(name) && functions.TryGetValue(name, out var f)) {
-                Names(f.Body, Visit);
-            }
-        }
-        foreach (var r in roots) {
-            Visit(r);
-        }
-        return m with {
-            PushBlocks = Seq<PushBlock>.Empty,
-            Functions = m.Functions.Where(f => reached.Contains(f.Name)).ToArray(),
-            Tables = m.Tables.Where(t => reached.Contains(t.Name)).ToArray(),
-            Cells = m.Cells.Where(reached.Contains).ToArray(),
-            Externals = m.Externals.Where(e => reached.Contains(e.Name)).ToArray(),
-        };
-    }
-
-    static void Names(Region r, Action<string> use) {
-        foreach (var i in r.Body) {
-            switch (i) {
-                case Call c: use(c.Callee); break;
-                case Lookup l: use(l.Table); break;
-                case AddressOf a: use(a.Symbol); break;
-            }
-            foreach (var n in i.Regions) {
-                Names(n, use);
-            }
-        }
     }
 
     // ---- the pass
@@ -269,6 +236,9 @@ public static class Builder {
         foreach (var e in modules.SelectMany(m => m.Externals).Where(e => e.Convention is not (Convention.Puck or Convention.C) && e.Convention != convention)) {
             throw new Refusal("ABI03", $"'{e.Name}' is {e.Convention.ToString().ToLowerInvariant()}, and {platform} calls {convention.ToString().ToLowerInvariant()}; link the module written for this platform");
         }
-        return Linker.Executable(Linker.Compile([main, .. modules.Skip(1)], [Thunks.ProcessStart], true, platform: convention), platform);
+        // Every binding in a program is final, so a call between its modules inlines as one within a module does.
+        var whole = Linker.Merge([main, .. modules.Skip(1)]);
+        whole = Inliner.Run(whole, ["entry", .. whole.Externals.Where(e => e.Symbol == symbol).Select(e => e.Name)]);
+        return Linker.Executable(Linker.Compile(whole, [Thunks.ProcessStart], true, platform: convention), platform);
     }
 }
