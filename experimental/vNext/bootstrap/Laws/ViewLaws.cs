@@ -45,6 +45,23 @@ public static unsafe partial class ViewLaws {
         Assert.Equal(0L, native.Call("wrong", given), $"what it gives:\n{text}");
     }
 
+    // ---- what is proved though nobody names it
+
+    /// <summary>A least or a greatest number proves by what it is made of where it stands, as it does once it has a name.</summary>
+    [Law("front/min-proves-in-place")]
+    public static void MinInPlace() {
+        static string Codes(string body) => string.Join(' ', new Session().Check([new Source("least.puck", $"module Least\nexport fn f(v: [u8], n: u64, m: u64) -> u64 {{\n{body}\n}}\n")]).Diagnostics.Select(d => d.Code));
+        foreach (var good in new[] {
+            "let w = v[0..min(length(v), n)]\nreturn length(w)", "let w = v[0..min(n, length(v))]\nreturn length(w)", "if length(v) == 0 { return 0 }\nreturn u64(v[min(n, length(v) - 1)])",
+            "if n > length(v) or m > length(v) { return 0 }\nlet w = v[max(n, m)..]\nreturn length(w)",
+        }) {
+            Assert.Equal("", Codes(good), good);
+        }
+        foreach (var bad in new[] { "let w = v[0..max(length(v), n)]\nreturn length(w)", "if n > length(v) { return 0 }\nlet w = v[max(n, m)..]\nreturn length(w)", "if length(v) == 0 { return 0 }\nreturn u64(v[min(n, length(v))])", "let w = v[0..min(n, m)]\nreturn length(w)" }) {
+            Assert.Equal("R011", Codes(bad), bad);
+        }
+    }
+
     // ---- what must pass: the pieces of design/views, whole, as programs
 
     static readonly Shared<Native> Pieces = new("the pieces of design/views, linked", () => {

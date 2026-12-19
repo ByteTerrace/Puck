@@ -158,6 +158,13 @@ public sealed partial class Checker {
         if (a.Range.High + k <= b.Range.Low) {
             return true;
         }
+        // The least of two is at most either, and the greatest at least either; what is past one of two is past both ways it may come out.
+        switch (a, b) {
+            case (Operate { Op: Arith.Min } m, _): return Proves(m.A, k, b) || Proves(m.B, k, b);
+            case (Operate { Op: Arith.Max } m, _): return Proves(m.A, k, b) && Proves(m.B, k, b);
+            case (_, Operate { Op: Arith.Max } m): return Proves(a, k, m.A) || Proves(a, k, m.B);
+            case (_, Operate { Op: Arith.Min } m): return Proves(a, k, m.A) && Proves(a, k, m.B);
+        }
         // What has no name is at most the end of its range, and at least the other.
         var (x, p) = Linear(a) ?? (null, a.Range.High);
         var (y, q) = Linear(b) ?? (null, b.Range.Low);
