@@ -26,7 +26,7 @@ public sealed partial class Checker {
         ["sha256_rnds2"] = [Ty.Words, Ty.Words, Ty.Words], ["sha256_msg1"] = [Ty.Words, Ty.Words], ["sha256_msg2"] = [Ty.Words, Ty.Words],
     };
     static readonly Dictionary<string, int> BuiltIns = new(StringComparer.Ordinal) {
-        ["clamp"] = 3, ["min"] = 2, ["max"] = 2, ["abs"] = 1, ["isqrt"] = 1, ["round"] = 1, ["floor"] = 1, ["wrap"] = 1, ["sat"] = 1,
+        ["clamp"] = 3, ["min"] = 2, ["max"] = 2, ["abs"] = 1, ["sqrt"] = 1, ["isqrt"] = 1, ["round"] = 1, ["floor"] = 1, ["wrap"] = 1, ["sat"] = 1,
         ["shown"] = 1, ["corner"] = 1, ["load"] = 2, ["store"] = 3, ["stack"] = 1, ["address"] = 1, ["length"] = 1, ["size"] = 1,
         ["exchange"] = 3, ["add"] = 3, ["swap_if"] = 4, ["mul_wide"] = 2, ["clmul"] = 2, ["crc32"] = 2, ["add_carry"] = 3, ["sub_borrow"] = 3,
         ["rotl"] = 2, ["rotr"] = 2, ["bswap"] = 1, ["popcount"] = 1, ["lzcnt"] = 1, ["tzcnt"] = 1,
@@ -324,11 +324,23 @@ public sealed partial class Checker {
                 var (a, b) = Unwrapped(() => Pair(first, args[1].Value, want));
                 return Least(s, name == "min" ? Arith.Min : Arith.Max, a, b, first, args[1].Value);
             }
-            case "isqrt": {
-                if (Arguments(s, [Ty.U64]) is not [var a]) return UnknownValue;
-                BigInteger Root(BigInteger n) => Int.Isqrt((ulong)n);
-                if (a is Literal) return Constant(Ty.U64, Root(a.Range.Low));
-                return new Apply(Ty.U64, UnaryOp.Isqrt, a) { Range = new Range(Root(a.Range.Low), Root(a.Range.High)) };
+            case "sqrt" or "isqrt": {
+                var whole = name == "isqrt";
+                var hint = whole ? Ty.U64 : want?.Pir is { IsFixed: true } or { IsFloat: true } ? want : where is Where.Shader or Where.Push ? Ty.Float32 : Ty.Fixed64;
+                var a = Unwrapped(() => Bind(first, hint));
+                if (a.Type.IsUnknown) return a;
+                if (!whole && a.Type.Pir is { IsFloat: true }) return new Apply(a.Type, UnaryOp.Sqrt, a);
+                if (whole ? a.Type != Ty.U64 : a.Type.Pir is not { IsFixed: true }) {
+                    return Bad("T001", first.Span, $"{name} takes {(whole ? "a u64" : "a fixed or floating number")}, and this is {a.Type}", Replace(s.Span, first.Text));
+                }
+                if (a.Range.Low < 0) {
+                    return Bad("R013", first.Span, "sqrt needs a value proved at least zero in every lane", Replace(first.Span, $"max({first.Text}, 0)"));
+                }
+                BigInteger Root(BigInteger n) => whole ? Int.Isqrt((ulong)n) : Formats.Fixed.Sqrt(a.Type.Pir!.Kind, (long)n);
+                if (a is Literal && a.Type.Scalar is not null) return Constant(a.Type, Root(a.Range.Low));
+                return new Apply(a.Type, whole ? UnaryOp.Isqrt : UnaryOp.Sqrt, a) {
+                    Range = new Range(Root(a.Range.Low), Root(a.Range.High), a.Range.ExcludesZero),
+                };
             }
             case "abs": {
                 var a = Unwrapped(() => Bind(first, want));

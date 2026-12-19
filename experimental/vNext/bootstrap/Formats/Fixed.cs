@@ -46,6 +46,13 @@ public static class Fixed {
     public static long Sub(Kind t, long a, long b) => Saturate(t, (Int128)Check(t, a) - Check(t, b));
     public static long Neg(Kind t, long a) => -Check(t, a);
     public static long Abs(Kind t, long a) => Math.Abs(Check(t, a));
+    public static long Sqrt(Kind t, long raw) {
+        if (Check(t, raw) < 0) throw new Refusal("FIX05", "sqrt needs a nonnegative argument; use max(x, 0)");
+        var n = (UInt128)raw << FractionBits;
+        var r = Int.Isqrt(n);
+        return (long)(n > (UInt128)r * (r + 1) ? r + 1 : r);
+    }
+
     public static long Min(Kind t, long a, long b) => Math.Min(Check(t, a), Check(t, b));
     public static long MaxOf(Kind t, long a, long b) => Math.Max(Check(t, a), Check(t, b));
 

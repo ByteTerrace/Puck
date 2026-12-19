@@ -112,6 +112,8 @@ public sealed class Interpreter(Module module, byte[] memory) {
             case Unary u: {
                 var t = u.A.Type.Element;
                 Set(u.Result, [.. V(u.A).Select(a => u.Op switch {
+                    UnaryOp.Sqrt when t.IsFloat => Bits(MathF.Sqrt(Real(a))),
+                    UnaryOp.Sqrt => Fixed.Sqrt(FT(t), (long)a),
                     UnaryOp.Isqrt => Int.Isqrt((ulong)a),
                     UnaryOp.Neg when t.IsFloat => a ^ 0x80000000,
                     UnaryOp.Abs when t.IsFloat => a & 0x7FFFFFFF,

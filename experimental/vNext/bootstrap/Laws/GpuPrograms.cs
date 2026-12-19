@@ -138,7 +138,7 @@ public static class GpuPrograms {
                 }
                 case 7:
                     if (e == "float32") {
-                        Def(t, $"{Pick("neg", "abs")} %{Value(t)}");
+                        Def(t, $"{Pick("neg", "abs", "sqrt")} %{Value(t)}");
                     } else if (e == "i32" && rng.Next(2) == 0) {
                         // Neither is the least value's: halve it first.
                         var half = Def(t, $"shr %{Value(t)}, %{Constant("i32", "1")}");

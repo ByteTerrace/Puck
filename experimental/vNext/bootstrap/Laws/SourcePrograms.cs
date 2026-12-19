@@ -121,7 +121,7 @@ public static class SourcePrograms {
             return type switch {
                 "fixed64x2" => rng.Next(9) switch {
                     0 or 1 => $"({V("fixed64")}, {V("fixed64")})", 2 => $"({V("fixed64x2")} * {V("fixed64")})", 3 => $"{Pick("min", "max")}({V("fixed64x2")}, {V("fixed64x2")})", 4 => $"clamp({V("fixed64x2")}, (-4, -1), (4, 1))",
-                    5 => $"(if {V("bool")} then {V("fixed64x2")} else {V("fixed64x2")})", 6 => Pick($"(-{V("fixed64x2")})", $"abs({V("fixed64x2")})"), 7 => $"({V("fixed64x2")} / {V("fixed64")})", _ => $"({V("fixed64x2")} {Pick("+", "-")} {V("fixed64x2")})",
+                    5 => $"(if {V("bool")} then {V("fixed64x2")} else {V("fixed64x2")})", 6 => Pick($"(-{V("fixed64x2")})", $"abs({V("fixed64x2")})", $"sqrt({V("fixed64x2")})"), 7 => $"({V("fixed64x2")} / {V("fixed64")})", _ => $"({V("fixed64x2")} {Pick("+", "-")} {V("fixed64x2")})",
                 },
                 "Hue" or "Phase" => rng.Next(kit ? 5 : 7) switch {
                     0 or 1 => $"(if {V("bool")} then {V(type)} else {V(type)})", 2 => $"{Said(type)}({V(Named[type].Whole)})", 3 => $"{(type == "Hue" ? Said("hues") : "phases")}[{V("u32")}]",
@@ -139,13 +139,13 @@ public static class SourcePrograms {
                     _ => Pick([.. Whole, "i32", "u32", "fixed64", "fixed64", "fixed32"]) is var t ? $"({V(t)} {Pick("<", "<=", ">", ">=", "==", "!=")} {V(t)})" : "",
                 },
                 "fixed64" => rng.Next(10) switch {
-                    0 => $"clamp({V("fixed64")}, -4, 4)", 1 => $"({V("fixed64")} / {V("fixed64")})", 2 => $"fixed64({V(Pick(Whole))})", 3 => $"abs({V("fixed64")})",
+                    0 => $"clamp({V("fixed64")}, -4, 4)", 1 => $"({V("fixed64")} / {V("fixed64")})", 2 => $"fixed64({V(Pick(Whole))})", 3 => Pick($"abs({V("fixed64")})", $"sqrt({V("fixed64")})"),
                     4 => $"(if {V("bool")} then {V("fixed64")} else {V("fixed64")})", 5 => $"{Pick("min", "max")}({V("fixed64")}, {V("fixed64")})", 6 => $"(-{V("fixed64")})", 7 => $"fixed64({V("fixed32")})",
                     _ => $"({V("fixed64")} {Pick("+", "-", "*")} {V("fixed64")})",
                 },
                 // Nothing is computed in a fixed32: it is widened first (T005).
                 "fixed32" => rng.Next(6) switch {
-                    0 => $"clamp({V("fixed32")}, -4, 4)", 1 => $"{Pick("min", "max")}({V("fixed32")}, {V("fixed32")})", 2 => $"(if {V("bool")} then {V("fixed32")} else {V("fixed32")})", 3 => $"abs({V("fixed32")})",
+                    0 => $"clamp({V("fixed32")}, -4, 4)", 1 => $"{Pick("min", "max")}({V("fixed32")}, {V("fixed32")})", 2 => $"(if {V("bool")} then {V("fixed32")} else {V("fixed32")})", 3 => Pick($"abs({V("fixed32")})", $"sqrt({V("fixed32")})"),
                     _ => $"fixed32({V("fixed64")})",
                 },
                 _ => rng.Next(18) switch {

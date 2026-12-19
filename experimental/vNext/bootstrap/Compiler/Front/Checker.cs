@@ -95,7 +95,7 @@ public sealed partial class Checker {
 
     /// <summary>What does not check. Where a module this one imports did not, nothing is said of a range past the first thing that could not be told.</summary>
     void Error(string code, Span span, string problem, params Edit[] fix) {
-        if (!flow.Unsure || broken.Count == 0 || code is not ("R001" or "R002" or "R003" or "R004" or "R005" or "R006" or "R007" or "R009" or "R011" or "R012")) {
+        if (!flow.Unsure || broken.Count == 0 || code is not ("R001" or "R002" or "R003" or "R004" or "R005" or "R006" or "R007" or "R009" or "R011" or "R012" or "R013")) {
             diagnostics.Add(code, source, span, problem, fix);
         }
     }

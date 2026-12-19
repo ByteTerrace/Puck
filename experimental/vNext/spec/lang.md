@@ -146,6 +146,7 @@ tick {
   over fields of two.
 - **A checksum.** `crc32(h, x)` is CRC-32C's state, a `u32`, after the eight bytes of a `u64`; a checksum begins with `0xFFFFFFFF` and ends with `~h`. It is linear, so words that
   differ alike give states that differ alike, whatever the words: multiply what it gives before it serves a table.
+- `sqrt(x)` takes `fixed64`, `fixed32` or `float32` lane by lane. Prove every fixed lane nonnegative, for example with `sqrt(max(x, 0))`. The endpoints follow through the root, so `1 / sqrt(max(x, 1))` needs no further guard.
 - `isqrt(n)` gives the floor square root of a `u64` as a `u64`.
 - **A word's bits.** On `u32` and `u64`: `rotl(x, n)` and `rotr(x, n)` move `x`'s bits `n` places up or down, those that leave one end
   entering at the other; `n` has `x`'s type and counts modulo the width, so nothing is proved. `popcount(x)` is how many bits are one;
@@ -639,6 +640,7 @@ For example, `sat(round(old.pos))` rounds a fixed vector to whole numbers and sa
 | `E011` | a view of a buffer that outlives its function |
 | `R001` `R002` `R003` `R004` | a result that may not fit; a divisor that may be zero; the least value over -1; a shift past the width |
 | `R005` `R006` `R007` `R008` `R009` `R010` | an index past the table; `clamp`'s bounds crossed; a rounding that may not fit; a count that is no whole constant; a loop without a small bound; a cost over its interface's bound |
+| `R013` | a fixed square root whose argument may be negative |
 | `R011` `R012` | an access not proved to lie in a view; a part that may end before it begins |
 | `A001` `A002` `A003` `A004` | a value read before it has one; a migrate that misses or repeats a field; a field without a default, or a name of an enum without its number; a constant that is not one |
 | `A005` `A006` `A007` `A008` `A009` | `break` outside a loop; code never reached; a path that gives no result; a value without type or start; an interface without its cost bounds |

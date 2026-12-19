@@ -280,6 +280,9 @@ public static class Verifier {
                     Require.That(p.High >= low0 && p.Low <= high0 && !(p.NotZero && low0 == 0 && high0 == 0), "PIR13", $"{Where}: prove says {p.A} lies from {p.Low} to {p.High}{(p.NotZero ? " and is not zero" : "")}, and it is known to lie from {low0} to {high0}");
                     facts[p.Result.Name] = (p.Low, p.High, p.NotZero || p.Low > 0 || p.High < 0);
                     break;
+                case Unary { Op: UnaryOp.Sqrt } u when u.A.Type.IsFixed:
+                    Require.That(Known(u.A).Low >= 0, "PIR13", $"{Where}: prove {u.A} nonnegative before sqrt");
+                    break;
                 case Binary { Op: Arith.Div or Arith.Rem } b when !b.A.Type.IsFloat: {
                     var (low, high, notZero) = Known(b.B);
                     Require.That(f.Effect != Effect.Gpu || b.Op != Arith.Rem || !b.A.Type.IsSigned || low > 0 && Known(b.A).Low >= 0, "PIR11",
@@ -384,8 +387,8 @@ public static class Verifier {
                     break;
                 case Unary u:
                     Is(u.Result.Type == u.A.Type, $"must return the operand type {u.A.Type}");
-                    if (u.Op == UnaryOp.Isqrt) {
-                        Is(u.A.Type == PType.Of(Kind.U64), $"is not defined on {u.A.Type}");
+                    if (u.Op is UnaryOp.Sqrt or UnaryOp.Isqrt) {
+                        Is(u.Op == UnaryOp.Sqrt ? u.A.Type.IsFixed || u.A.Type.Kind == Kind.Float32 : u.A.Type == PType.Of(Kind.U64), $"is not defined on {u.A.Type}");
                         break;
                     }
                     if (u.Op is UnaryOp.Bswap or UnaryOp.Popcount or UnaryOp.Lzcnt or UnaryOp.Tzcnt) {

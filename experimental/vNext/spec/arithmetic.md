@@ -27,6 +27,7 @@ rounds once with `RNE` when not a multiple of 2^-16, then saturates (`k = 63` fo
 | Operation | Exact result, as a raw value |
 |---|---|
 | `add a b`, `sub a b` | `S_k(raw a + raw b)`, `S_k(raw a - raw b)` |
+| `sqrt a` | For `raw(a) ≥ 0`, let `n = raw(a) × 65536`, `r = isqrt(n)` in unbounded integers. Return `r + 1` iff `n > r × (r + 1)`, else `r`. The half-step square ends in ¼ so ties are impossible. |
 | `neg a`, `abs a` | `-raw a`, `abs(raw a)` |
 | `mul a b` | `S_k(RNE(raw a × raw b / 2^16))` |
 | `div a b` | `S_k(RNE(raw a × 2^16 / raw b))`; `b = 0` is refused (`FIX02`) |
@@ -107,6 +108,7 @@ state = ((0 × M + inc) + initstate) × M + inc
 | `FIX02` | `division by zero: the divisor of {op} must be proved non-zero; guard it with 'if b != 0' or divide by a constant` |
 | `FIX03` | `literal {text} is outside {type}'s range ±{max}; write a smaller literal or use 'fixed64'` |
 | `FIX04` | `clamp's lower bound {lo} is above its upper bound {hi}; swap the bounds` |
+| `FIX05` | `sqrt needs a nonnegative argument` |
 | `FIX06` | `{op} on {type} overflows: the exact result {n} is outside [{min}, {max}]; prove the range, or write {op}.wrap or {op}.sat` |
 | `FIX07` | `{type} MIN / -1 overflows; prove the divisor is not -1 or the dividend is not MIN` |
 | `FIX08` | `shift count {n} is outside [0, {w - 1}] for {type}; mask the count or prove its range` |

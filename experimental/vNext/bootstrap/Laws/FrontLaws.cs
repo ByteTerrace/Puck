@@ -199,6 +199,7 @@ public static partial class FrontLaws {
         ("R008", View, "BODY", "export fn f(v: [u32; 1073741824]) -> u64 { return size(v) }"),
         ("R008", View, "BODY", "struct Huge { a: [u32; 1073741824] }\nexport fn f(h: &Huge) -> u64 { return size(h.a) }"),
         ("R008", View, "BODY", "struct Giant { a: [[u8; 65536]; 65536] }\nexport fn f(g: &Giant) -> u64 { return size(g.a) }"),
+        ("R013", Lift, "height + step", "sqrt(height) + step"),
         ("R012", View, "BODY", "export fn f(v: [u8], a: u64, b: u64) -> u64 { if a <= length(v) and b <= length(v) { return length(v[a..b]) } return 0 }"),
         // what has no answer, and what leaves
         ("T032", View, "BODY", "fn first(v: [u8]) -> u8? { if length(v) == 0 { return none } return v[0] }\nexport fn f(v: [u8]) -> u8 { let c = first(v = v) return c }"), ("T032", View, "BODY", "fn f(n: u64?) -> u64 { return 0 }"),

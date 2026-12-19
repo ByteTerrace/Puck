@@ -42,7 +42,7 @@ public sealed record Operate(Ty Type, Arith Op, Mode Mode, Expr A, Expr B) : Exp
     public override bool Eager => A.Eager && B.Eager && Op is not (Arith.Div or Arith.Rem)
         && !(Type.Pir is { IsInt: true } && Mode != Mode.Wrap && Op is Arith.Add or Arith.Sub or Arith.Mul or Arith.Shl or Arith.Shr);
 }
-public sealed record Apply(Ty Type, UnaryOp Op, Expr A) : Expr(Type) { public override bool Eager => A.Eager && !(Op == UnaryOp.Abs && Type.Pir is { IsInt: true }); }
+public sealed record Apply(Ty Type, UnaryOp Op, Expr A) : Expr(Type) { public override bool Eager => A.Eager && Op != UnaryOp.Sqrt && !(Op == UnaryOp.Abs && Type.Pir is { IsInt: true }); }
 public sealed record Comparison(Cmp Op, Expr A, Expr B) : Expr(Ty.Bool) { public override bool Eager => A.Eager && B.Eager; }
 /// <summary><c>a and b</c>, <c>a or b</c>: b runs only when a leaves the answer open.</summary>
 public sealed record Logic(bool And, Expr A, Expr B) : Expr(Ty.Bool) { public override bool Eager => A.Eager && B.Eager; }

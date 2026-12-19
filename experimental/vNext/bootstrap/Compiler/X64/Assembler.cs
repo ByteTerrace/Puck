@@ -435,6 +435,8 @@ public sealed class Assembler {
     public void Compare(Xmm a, Xmm b) => Op(0, false, 1, 0x2E, (int)a, (Gpr)b);
     /// <summary>The float32 nearest a signed 64-bit integer.</summary>
     public void Convert(Xmm d, Gpr s) => Op(0xF3, true, 1, 0x2A, (int)d, s);
+    public void Sqrt(Xmm d, Xmm s) => Op(0xF3, false, 1, 0x51, (int)d, (Gpr)s);
+
     // cvtsi2sd, mulsd, sqrtsd, cvttsd2si. The result is only an estimate.
     public void EstimateRoot(Gpr d, Gpr input, Xmm scale) {
         const int x = (int)Xmm.X15;

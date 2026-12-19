@@ -290,7 +290,7 @@ public sealed partial class Checker {
             var range = parts.Select(p => p.Range).Aggregate((a, b) => a.Join(b));
             return new Literal(type, parts.SelectMany(p => ((Literal)p).Lanes).ToArray()) { Range = range };
         }
-        return new Build(type, parts.ToArray());
+        return new Build(type, parts.ToArray()) { Range = parts.Select(p => p.Range).Aggregate((a, b) => a.Join(b)) };
     }
 
     // ---- names and members

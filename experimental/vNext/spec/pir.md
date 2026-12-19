@@ -66,6 +66,7 @@ value or bits; vectors write `(a, b)`.
 | `%s, %o = add.carry %a, %b, %c` / `sub.borrow` | `Carry` | `u64` word step with `bool` carry or borrow in and out (§3.5) |
 | `%x = rotl %a, %n`, `rotr %a, %n` | `Binary` | scalar `u32` or `u64` rotated by count of the same type modulo width |
 | `%x = neg %a`, `abs`, `not` | `Unary` | negation, absolute value, bitwise or logical complement |
+| `%x = sqrt %a` | `Unary` | nearest fixed square root with every lane proved nonnegative (`PIR13`), or `float32` square root (GLSL.std.450 Sqrt on the GPU) |
 | `%x = isqrt %a` | `Unary` | floor square root on scalar `u64` |
 | `%x = bswap %a`, `popcount`, `lzcnt`, `tzcnt` | `Unary` | byte swap (`u16`, `u32`, `u64`, and CPU `u32x4` by lane) and bit counts (`u32`, `u64`) (`spec/arithmetic.md` §3) |
 | `%c = eq %a, %b` (`ne lt le gt ge`) | `Compare` | scalar comparison returning `bool` (excluding `ptr`; SPIR-V target 1 refuses ordering on `bool`, `PIR11`) |
@@ -205,7 +206,7 @@ reaches keeps to its row at every depth.
 | `PIR10` | stage entries have effect `gpu`, valid §5 bindings, and std430 push-block offsets and size |
 | `PIR11` | GPU functions and all they reach stay within the GPU subset (no signed `rem`) |
 | `PIR12` | push names are unique, functions and externals share one namespace, and tables, cells and CPU functions share another |
-| `PIR13` | every divisor, shift count and table index is constant or proved in range (§3.3) |
+| `PIR13` | every fixed radicand, divisor, shift count and table index is constant or proved in range (§3.3) |
 
 ## 5. GPU entries, bindings and push blocks
 

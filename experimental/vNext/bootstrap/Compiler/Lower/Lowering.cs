@@ -604,6 +604,7 @@ public sealed class Lowering {
                 }
                 case Apply a: {
                     var x = One(a.A);
+                    if (a.Op == UnaryOp.Sqrt && x.Type.IsFixed) x = Proved(x, a.A, true);
                     return [Emit(v => new Pir.Unary(v, a.Op, x), "t", a.Type.Held!)];
                 }
                 case Comparison c: {

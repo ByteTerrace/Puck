@@ -965,28 +965,46 @@ public sealed partial class Emitter {
         }
     }
 
-    // Halve before signed conversion. Even dropping the low bit, the truncated binary64
-    // estimate misses floor sqrt by at most one. Thus the residual fits in a signed word.
-    void Unary(Operation o) {
-        if (o.UnaryOp == UnaryOp.Isqrt) {
-            Into(Rax, o.Uses[0]);
-            a.Move(R10, BitConverter.DoubleToUInt64Bits(2));
-            a.MoveWord(Xmm.X14, R10);
+    // Truncating sqrt in binary64 misses the desired integer by at most one. The argument
+    // rounds by < 2^-52 relative, as does its root (< 2^40), even with directed rounding.
+    // For u64 we additionally drop the last bit before conversion, losing at most one
+    // in the root (exactly one at n=1). Thus n-r² fits easily in signed 64 bits even
+    // for a 79-bit n: the low word alone gives the exact difference.
+    void Root(Operation o) {
+        var whole = o.UnaryOp == UnaryOp.Isqrt;
+        Into(Rax, o.Uses[0]);
+        a.Move(R10, BitConverter.DoubleToUInt64Bits(whole ? 2 : Fixed.One));
+        a.MoveWord(Xmm.X14, R10);
+        if (whole) {
             a.Move(R10, Rax);
             a.Shifted(Shift.Right, R10, 1);
-            a.EstimateRoot(R11, R10, Xmm.X14);
-            a.Move(R10, R11);
-            a.Multiply(R10, R11);
-            a.Arith(Alu.Sub, Rax, R10);
-            a.Address(R10, new Mem(R11, -1));
-            a.Arith(Alu.Cmp, Rax, 0);
-            a.Select(Cc.GreaterEqual, R10, R11);
-            a.Address(R11, new Mem(R11, 0, R11));
-            a.Arith(Alu.Cmp, Rax, R11);
-            a.SetByte(Cc.Greater, Rax);
-            a.Extend(Rax, Rax, 1, false);
-            a.Arith(Alu.Add, Rax, R10);
-            Write(o.Defines[0], Rax);
+        }
+        a.EstimateRoot(R11, whole ? R10 : Rax, Xmm.X14);
+        if (!whole) a.Shifted(Shift.Left, Rax, Fixed.FractionBits);
+        a.Move(R10, R11);
+        a.Multiply(R10, R11);
+        a.Arith(Alu.Sub, Rax, R10);
+        // Accept 0..2r for floor, -r..r for nearest. Keep the original r for both tests.
+        if (!whole) a.Arith(Alu.Add, Rax, R11);
+        a.Address(R10, new Mem(R11, -1));
+        a.Arith(Alu.Cmp, Rax, 0);
+        a.Select(Cc.GreaterEqual, R10, R11);
+        a.Address(R11, new Mem(R11, 0, R11));
+        a.Arith(Alu.Cmp, Rax, R11);
+        a.SetByte(Cc.Greater, Rax);
+        a.Extend(Rax, Rax, 1, false);
+        a.Arith(Alu.Add, Rax, R10);
+        Write(o.Defines[0], Rax);
+    }
+
+    void Unary(Operation o) {
+        if (o.UnaryOp == UnaryOp.Sqrt && o.Kind == Kind.Float32) {
+            a.Sqrt(Xmm.X15, Read(o.Uses[0], Xmm.X15));
+            Write(o.Defines[0], Xmm.X15);
+            return;
+        }
+        if (o.UnaryOp is UnaryOp.Sqrt or UnaryOp.Isqrt) {
+            Root(o);
             return;
         }
         if (o.Kind == Kind.Float32) {

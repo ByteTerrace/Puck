@@ -20,7 +20,7 @@ public static unsafe class X64Forms {
     }
 
     // What the operands must be for the instruction to have a meaning: anything, or what the front end would prove.
-    enum Fit { Any, Exact, Divisor, Count, Twin, Whole }
+    enum Fit { Any, Exact, Divisor, Count, Twin, Whole, Root }
 
     static readonly PType[] Kinds = [.. Enum.GetValues<Kind>().Where(k => k is not (Kind.Ptr or Kind.Float16)).Select(PType.Of)];
     static string Word(Enum e) => e.ToString().ToLowerInvariant();
@@ -38,7 +38,7 @@ public static unsafe class X64Forms {
                     }
                 }
                 foreach (var op in Enum.GetValues<UnaryOp>()) {
-                    yield return new($"{Word(op)} {t}", $"{Word(op)} %x", t, [t], e.IsInt && op is UnaryOp.Neg or UnaryOp.Abs ? Fit.Twin : Fit.Any);
+                    yield return new($"{Word(op)} {t}", $"{Word(op)} %x", t, [t], op == UnaryOp.Sqrt && e.IsFixed ? Fit.Root : e.IsInt && op is UnaryOp.Neg or UnaryOp.Abs ? Fit.Twin : Fit.Any);
                 }
                 foreach (var op in Enum.GetValues<Cmp>()) {
                     yield return new($"{Word(op)} {t}", $"{Word(op)} %x, %y", PType.Bool, [t, t], Fit.Any);
@@ -89,6 +89,7 @@ public static unsafe class X64Forms {
     // The line that proves an operand, read as %x0, what its instruction asks for; null where it asks for nothing.
     static string? Proof(Form f, int operand) {
         var (name, e) = ("xyz"[operand], f.Operands[operand].Element);
+        if (f.Fit == Fit.Root) return $"  %{name} = prove %{name}0, 0, {Spelled(e, Limits(e).High)}\n";
         if (f.Fit == Fit.Divisor) {
             var (low, high) = Limits(e);
             return operand == 1 ? $"  %{name} = prove %{name}0, {Spelled(e, low)}, {Spelled(e, high)}, nonzero\n" : $"  %{name} = prove %{name}0, {Spelled(e, e is { IsInt: true, IsSigned: true } ? low + 1 : low)}, {Spelled(e, high)}\n";
@@ -133,6 +134,7 @@ public static unsafe class X64Forms {
             return [.. f.Operands.Select(o => Lanes(o, _ => o.IsFloat ? BitConverter.SingleToUInt32Bits(Real(rng)) : Any(rng, o.Element)))];
         }
         var first = Lanes(f.Operands[0], _ => f.Fit switch {
+            Fit.Root => BigInteger.Abs(Any(rng, f.Operands[0].Element)),
             Fit.Twin => BigInteger.Max(Any(rng, f.Operands[0].Element), Limits(f.Operands[0].Element).Low + 1),
             Fit.Divisor when f.Operands[0].IsInt && f.Operands[0].IsSigned => BigInteger.Max(Any(rng, f.Operands[0].Element), Limits(f.Operands[0].Element).Low + 1),
             // A whole number the result's type holds, and the fractions around it.

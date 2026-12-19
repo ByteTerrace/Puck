@@ -7,3 +7,13 @@ fn whole_root(n: u64) -> u64 { return isqrt(n) }
 example {
   whole_root(n = 26) == 5
 }
+
+/// The nearest square root after clamping a negative input to zero.
+fn root(x: fixed64) -> fixed64 { return sqrt(max(x, 0)) }
+
+example {
+  root(x = 2) == 1.41421
+  sqrt(fixed32(4)) == 2
+  let lanes = sqrt((0, 9))
+  lanes.y == 3
+}

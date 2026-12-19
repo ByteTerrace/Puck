@@ -645,7 +645,11 @@ public static class X64Programs {
                     break;
                 }
                 default:
-                    if (t == "u64" && rng.Next(3) == 0) {
+                    if (IsFixed(t) && rng.Next(3) == 0) {
+                        var positive = Def(t, $"abs %{Value(t)}");
+                        var most = Element(t) == "fixed64" ? "140737488355327.99998" : "32767.99998";
+                        Def(t, $"sqrt %{Def(t, $"prove %{positive}, 0, {most}")}");
+                    } else if (t == "u64" && rng.Next(3) == 0) {
                         Def(t, $"isqrt %{Value(t)}");
                     } else if (IsFixed(t) || IsFloat(t)) {
                         Def(t, $"{Pick("neg", "abs")} %{Value(t)}");

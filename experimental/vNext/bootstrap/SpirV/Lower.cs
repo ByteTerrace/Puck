@@ -164,6 +164,7 @@ sealed class Lowering {
                 var e = u.A.Type.Element;
                 env[u.Result.Name] = u.Op switch {
                     UnaryOp.Neg => Emit(u.Result.Type, e.IsFloat ? Ops.FNegate : Ops.SNegate, a),
+                    UnaryOp.Sqrt => Ext(u.Result.Type, Glsl450.Sqrt, a),
                     UnaryOp.Abs => Ext(u.Result.Type, e.IsFloat ? Glsl450.FAbs : Glsl450.SAbs, a),
                     UnaryOp.Not => Emit(u.Result.Type, e.Kind == Kind.Bool ? Ops.LogicalNot : Ops.Not, a),
                     UnaryOp.Bswap => SwapBytes(a),
@@ -359,5 +360,5 @@ sealed class Lowering {
 
 /// <summary>GLSL.std.450's instruction numbers (Khronos, GLSL.std.450 rev. 9, table 1).</summary>
 public static class Glsl450 {
-    public const uint FAbs = 4, SAbs = 5, FMin = 37, UMin = 38, SMin = 39, FMax = 40, UMax = 41, SMax = 42, FindILsb = 73, FindUMsb = 75;
+    public const uint Sqrt = 31, FAbs = 4, SAbs = 5, FMin = 37, UMin = 38, SMin = 39, FMax = 40, UMax = 41, SMax = 42, FindILsb = 73, FindUMsb = 75;
 }
