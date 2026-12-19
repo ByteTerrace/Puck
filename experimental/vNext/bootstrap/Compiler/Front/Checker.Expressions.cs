@@ -188,12 +188,13 @@ public sealed partial class Checker {
         }
         var ty = new Ty.Plain(type);
         if (type.IsFixed) {
-            var ft = type.Kind == Kind.Fixed64 ? Kind.Fixed64 : Kind.Fixed32;
+            var ft = type.Kind;
             try {
                 return Constant(ty, Formats.Fixed.Literal(ft, text));
             } catch (Refusal) {
-                var limit = (negative ? "-" : "") + (Formats.Fixed.Max(ft) >> 16).ToString(CultureInfo.InvariantCulture);
-                return Bad("T002", s.Span, $"{text} is outside {ty}'s range, ±{Formats.Fixed.Max(ft) >> 16}", Stand(s.Span, limit.TrimStart('-')));
+                if (ft == Kind.Unit64) return Bad("T002", s.Span, $"{text} is outside unit64's range, -2 to just below 2", Stand(s.Span, negative ? "2" : "1.9999999999999999998"));
+                var limit = (negative ? "-" : "") + (Formats.Fixed.Max(ft) >> Formats.Fixed.Bits(ft)).ToString(CultureInfo.InvariantCulture);
+                return Bad("T002", s.Span, $"{text} is outside {ty}'s range, ±{Formats.Fixed.Max(ft) >> Formats.Fixed.Bits(ft)}", Stand(s.Span, limit.TrimStart('-')));
             }
         }
         if (type.IsFloat) {
@@ -274,6 +275,13 @@ public sealed partial class Checker {
 
     /// <summary>A tuple: a vector from numbers and shorter vectors, joined in order.</summary>
     Expr Tuple(Syntax s, Ty? want) {
+        if (want is Ty.Record { Name: Given } given) {
+            if (s.Nodes.Count != given.Members.Count) {
+                return Bad("T018", s.Span, $"this vertex gives {string.Join(", ", given.Members.Select(m => $"{m.Name}: {m.Type}"))}, and here are {s.Nodes.Count} values", Stand(s.Span, $"({string.Join(", ", given.Members.Select(m => Zero(m.Type)))})"));
+            }
+            var each = s.Nodes.Zip(given.Members, (n, m) => Unwrapped(() => Coerce(Bind(n, m.Type), m.Type, n.Span))).ToArray();
+            return each.Any(e => e.Type.IsUnknown) ? UnknownValue : new Build(given, each);
+        }
         var target = want?.Pir is { IsVector: true } v ? v : null;
         var element = target is { } t ? new Ty.Plain(t.Element) : null;
         if (element is null) {
@@ -346,7 +354,7 @@ public sealed partial class Checker {
             var range = parts.Select(p => p.Range).Aggregate((a, b) => a.Join(b));
             return new Literal(type, parts.SelectMany(p => ((Literal)p).Lanes).ToArray()) { Range = range };
         }
-        return new Build(type, parts.ToArray());
+        return new Build(type, parts.ToArray()) { Range = parts.Select(p => p.Range).Aggregate((a, b) => a.Join(b)) };
     }
 
     // ---- names and members
@@ -367,6 +375,13 @@ public sealed partial class Checker {
         if (Find(name) is { } v) {
             return ReadOf(v, s.Span);
         }
+        if (name == PictureSize) {
+            if (where != Where.Shader) {
+                return Bad("E001", s.Span, $"{PictureSize} is how large the picture is, which only a pass's vertex and fragment know; give a function what it needs of it", Stand(s.Span, "0"));
+            }
+            module.Pass!.Sized = true;
+            return new ScreenSize();
+        }
         if (name == HostHash || constants.ContainsKey(name)) {
             var value = name == HostHash ? UnknownValue : Constant(name, s.Span);
             Noted(s.Span, name == HostHash ? null : "", name, null, Uses.Reads);
@@ -381,7 +396,9 @@ public sealed partial class Checker {
         return Bad("N001", s.Span, $"nothing is named '{name}' here" + (near is null ? "" : $"; did you mean '{near}'?"), near is null ? Stand(s.Span, "0") : Replace(s.Span, near));
     }
 
-    IEnumerable<string> Visible() => locals.Keys.Concat(constants.Keys)
+    const string PictureSize = "screen_size";
+
+    IEnumerable<string> Visible() => locals.Keys.Concat(constants.Keys).Concat(where is Where.Shader ? [PictureSize] : [])
         .Concat(where is Where.Tick ? module.Fields.Select(f => f.Variable.Name).Concat(module.Inputs.Select(i => i.Name)) : []);
 
     Variable? Find(string name) => locals.TryGetValue(name, out var v) ? v
@@ -748,9 +765,9 @@ public sealed partial class Checker {
             return Arithmetic(Arith.Sub, Constant(new Ty.Plain(t.Element), 0), a, inner.Span, inner.Span, s.Span, Mode.Proved);
         }
         if (a is Literal c && t.IsFixed) {
-            return Fixeds(a.Type, c.Lanes.Select(x => -(long)Literals.Value(t.Element, x)));
+            return Fixeds(a.Type, c.Lanes.Select(x => Formats.Fixed.Neg(t.Kind, (long)Literals.Value(t.Element, x))));
         }
-        return new Apply(a.Type, UnaryOp.Neg, a) { Range = t.IsFixed ? new Range(-a.Range.High, -a.Range.Low, a.Range.NotZero) : default };
+        return new Apply(a.Type, UnaryOp.Neg, a) { Range = t.IsFixed ? new Range(-a.Range.High, -a.Range.Low, a.Range.NotZero).Saturate(Range.Of(t.Element)) : default };
     }
 
     static Kind Unsigned(Kind k) => k switch { Kind.I8 => Kind.U8, Kind.I16 => Kind.U16, Kind.I32 => Kind.U32, Kind.I64 => Kind.U64, _ => k };
@@ -778,8 +795,9 @@ public sealed partial class Checker {
     };
 
     /// <summary>Binds two operands, each number taking its type from the other side.</summary>
-    (Expr A, Expr B) Pair(Syntax l, Syntax r, Ty? want) {
-        static Ty Hint(Ty t, Syntax literal) => literal.Kind != SyntaxKind.Group || literal.Nodes.Count == 1 ? t.Pir is { IsVector: true } v ? new Ty.Plain(v.Element) : t : t;
+    (Expr A, Expr B) Pair(Syntax l, Syntax r, Ty? want, bool product = false) {
+        Ty Hint(Ty t, Syntax literal) => product && t.Pir?.Kind == Kind.Unit64 && want?.Pir?.Kind == Kind.Fixed64 ? Ty.Fixed64
+            : literal.Kind != SyntaxKind.Group || literal.Nodes.Count == 1 ? t.Pir is { IsVector: true } v ? new Ty.Plain(v.Element) : t : t;
         if (Flexible(l) && !Flexible(r)) {
             var b = Bind(r, want);
             return (b.Type.IsUnknown ? UnknownValue : Bind(l, Hint(b.Type, l)), b);
@@ -797,7 +815,7 @@ public sealed partial class Checker {
         }
         var (l, r) = (s.Nodes[0], s.Nodes[^1]);
         if (ArithOf(op.Kind) is { } arith && !(s.Has("and") || s.Has("or")) && !Doubled(s)) {
-            var (a, b) = Pair(l, r, want);
+            var (a, b) = Pair(l, r, want, arith == Arith.Mul);
             return Arithmetic(arith, a, b, l.Span, r.Span, s.Span, mode);
         }
         if (CompareOf(op.Kind) is { } cmp) {
@@ -900,7 +918,8 @@ public sealed partial class Checker {
             return Zero(to);
         }
         return (a.Kind, b.Kind) switch {
-            (Kind.Fixed32, Kind.Fixed64) => $"fixed64({text})",
+            (Kind.Fixed32 or Kind.Unit64, Kind.Fixed64) => $"fixed64({text})",
+            (Kind.Fixed64, Kind.Unit64) => $"unit64(clamp({text}, -2, 1.99998))",
             (Kind.Fixed64, Kind.Fixed32) => $"fixed32({text})",
             (Kind.Bool, _) when !b.IsVector && b.IsNumeric => $"(if {text} then 1 else 0)",
             (_, Kind.Bool) when !a.IsVector && (a.IsNumeric || a.Kind == Kind.Ptr) => a.Kind == Kind.Ptr ? $"({text}) != null" : $"({text}) != 0",
@@ -943,7 +962,7 @@ public sealed partial class Checker {
             }
         }
         var (ta, tb) = (a.Type.Pir!, b.Type.Pir!);
-        if (ta.Element != tb.Element || (ta.IsVector && tb.IsVector && ta.Lanes != tb.Lanes)) {
+        if ((ta.Element != tb.Element && !(op == Arith.Mul && Types.Mixed(ta, tb))) || (ta.IsVector && tb.IsVector && ta.Lanes != tb.Lanes)) {
             var other = ta.Element != tb.Element ? (A: new Ty.Plain(tb.Element with { Lanes = ta.Lanes }), B: new Ty.Plain(ta.Element with { Lanes = tb.Lanes })) : (A: b.Type, B: a.Type);
             return Narrower(a.Type, b.Type)
                 ? Bad("T001", left, $"this is {a.Type} and the other side is {b.Type}", Convert(left, a.Type, other.A, Text(left)))
@@ -962,21 +981,29 @@ public sealed partial class Checker {
             return Bad("R002", right, "this divisor is not proved non-zero; guard the division, or give zero a meaning", // A condition proves a name non-zero, but nothing about evaluating an expression a second time.
                 tb.IsVector ? Stand(right, Nonzero(tb)) : b is Read ? Replace(right, $"(if {Text(right)} == 0 then 1 else {Text(right)})") : Stand(right, $"max({Text(right)}, 1)"));
         }
+        if (t.Kind == Kind.Unit64 && wrapping && op is Arith.Add or Arith.Sub) {
+            if (a is Literal x && b is Literal y) {
+                long At(Literal c, int i) => (long)c.Lanes[c.Lanes.Count == 1 ? 0 : i];
+                return Fixeds(type, Enumerable.Range(0, type.Type.Lanes).Select(i => unchecked(At(x, i) + (op == Arith.Add ? At(y, i) : -At(y, i)))));
+            }
+            return new Operate(type, op, Mode.Wrap, a, b);
+        }
         return t.IsFixed ? FixedArithmetic(op, type, a, b) : IntegerArithmetic(op, type, a, b, left, right, all, mode);
     }
 
     static string Nonzero(PType t) => "(" + string.Join(", ", Enumerable.Repeat("1", t.Lanes)) + ")";
 
     static Expr FixedArithmetic(Arith op, Ty.Plain type, Expr a, Expr b) {
-        var ft = type.Type.Kind == Kind.Fixed64 ? Kind.Fixed64 : Kind.Fixed32;
+        var ft = type.Type.Kind;
+        var mixed = Types.Mixed(a.Type.Pir!, b.Type.Pir!);
         if (a is Literal x && b is Literal y) {
             var t = type.Type.Element;
             return Fixeds(type, Enumerable.Range(0, type.Type.Lanes).Select(i => {
                 var (p, q) = ((long)Literals.Value(t, x.Lanes[x.Lanes.Count == 1 ? 0 : i]), (long)Literals.Value(t, y.Lanes[y.Lanes.Count == 1 ? 0 : i]));
-                return op switch { Arith.Add => Formats.Fixed.Add(ft, p, q), Arith.Sub => Formats.Fixed.Sub(ft, p, q), Arith.Mul => Formats.Fixed.Mul(ft, p, q), _ => Formats.Fixed.Div(ft, p, q) };
+                return op switch { Arith.Add => Formats.Fixed.Add(ft, p, q), Arith.Sub => Formats.Fixed.Sub(ft, p, q), Arith.Mul => mixed ? Formats.Fixed.Mixed(p, q) : Formats.Fixed.Mul(ft, p, q), _ => Formats.Fixed.Div(ft, p, q) };
             }));
         }
-        return new Operate(type, op, Mode.Proved, a, b) { Range = Range.Fixed(op, ft, a.Range, b.Range) };
+        return new Operate(type, op, Mode.Proved, a, b) { Range = Range.Fixed(op, ft, a.Range, b.Range, mixed) };
     }
 
     Expr IntegerArithmetic(Arith op, Ty.Plain type, Expr a, Expr b, Span left, Span right, Span all, Mode mode) {

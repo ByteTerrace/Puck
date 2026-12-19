@@ -169,8 +169,8 @@ export enum Outcome: u32 {
 }
 
 // What is pushed to each pass (spec/frame.md §3): the words of the buffer where what it shows begins, and how far the
-// frame lies between the two.
-struct Pushed { now: u32 before: u32 between: float32 }
+// frame lies between the two; and how many pixels wide and high the picture is.
+struct Pushed { now: u32 before: u32 between: float32 width: float32 height: float32 }
 
 // The set layout, the pipeline layout and the two sets, made once.
 fn make_layout(d: &Device.Block, w: &Block) -> bool {
@@ -829,17 +829,17 @@ fn record(
       pDynamicOffsets = null,
     )
   }
+  a.push.width = float32(v.width)
+  a.push.height = float32(v.height)
   let half = if a.copy.previous then Presents.half(count = s.fields) else 0
   for i in 0..min(s.passes, most_passes) bound 16 {
     let pass = pass_at(program = s.program, i = i)
     if Pass(pass).shown != nothing {
       if a.copy.read != Read.whole { continue }
       let now = wrap(room + Presents.half(count = s.fields) + u64(Pass(pass).shown))
-      a.push = Pushed(
-        now = wrap(u32(now / 4)),
-        before = wrap(u32(wrap(now - half) / 4)),
-        between = float32(alpha) / 65536.0,
-      )
+      a.push.now = wrap(u32(now / 4))
+      a.push.before = wrap(u32(wrap(now - half) / 4))
+      a.push.between = float32(alpha) / 65536.0
     }
     draw(d = &d, w = &w, commands = v.commands, pass = &Pass(pass), through = &s.uses.of[i], a = &a)
   }
@@ -889,17 +889,15 @@ fn draw(d: &Device.Block, w: &Block, commands: ptr, pass: &Pass, through: &Pipel
     pipelineBindPoint = Vk.PipelineBindPoint.graphics,
     pipeline = through.handle,
   )
-  if pass.shown != nothing {
-    Vk.cmdPushConstants(
-      d = &d.vk,
-      commandBuffer = commands,
-      layout = w.layout,
-      stageFlags = Vk.ShaderStageFlags.vertex | Vk.ShaderStageFlags.fragment,
-      offset = 0,
-      size = u32(size(Pushed)),
-      pValues = address(a.push),
-    )
-  }
+  Vk.cmdPushConstants(
+    d = &d.vk,
+    commandBuffer = commands,
+    layout = w.layout,
+    stageFlags = Vk.ShaderStageFlags.vertex | Vk.ShaderStageFlags.fragment,
+    offset = 0,
+    size = u32(size(Pushed)),
+    pValues = address(a.push),
+  )
   Vk.cmdDraw(
     d = &d.vk,
     commandBuffer = commands,

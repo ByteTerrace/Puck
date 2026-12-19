@@ -21,7 +21,7 @@ their semantics. Regions have explicit merges so the same control flow maps to S
 |---|---|
 | `bool` | true or false |
 | `i8 i16 i32 i64 i128 u8 u16 u32 u64 u128` | two's-complement integers (`spec/arithmetic.md` §3) |
-| `fixed fixed32` | Q48.16 and Q16.16 (`spec/arithmetic.md` §2) |
+| `fixed64 fixed32 unit64` | Q48.16, Q16.16 and Q2.62 (`spec/arithmetic.md` §2) |
 | `snorm16` | stick axis, Vulkan SNORM (`spec/arithmetic.md` §2) |
 | `float16 float32` | IEEE floats are forbidden in `sim` and any `pure` function it reaches (`PIR08`). PIR accepts `float16`, but the interpreter lacks it, the x86-64 ABI rejects it (`PIR04`) and target 1 refuses it (`PIR11`). |
 | `ptr` | CPU address. Only `sim`, `present` and `node` may access memory through it. State never stores addresses. |
@@ -54,23 +54,26 @@ fn @paint() -> (float32x4 @location(0)) effect gpu stage fragment push draw {
 
 One instruction per line; values are `%name`, functions `@name`, comments `#` to end of line. The printer indents two
 spaces per region depth with one blank line between top-level items; the parser accepts arbitrary whitespace. Integer
-literals are decimal; `fixed64`, `fixed32` and float literals print as the shortest text that round-trips to the exact raw
+literals are decimal; fixed and float literals print as the shortest text that round-trips to the exact raw
 value or bits; vectors write `(a, b)`.
 
 | Text | Record | Meaning |
 |---|---|---|
 | `%x = const T lit` | `Const` | literal value (per lane); `const ptr null` is the only address |
-| `%x = add %a, %b` (`sub mul div rem min max and or xor shl shr`) | `Binary` | `spec/arithmetic.md` for fixed and integers, IEEE for floats; scalar operand broadcasts to vector; integer `add sub mul` take `.wrap` or `.sat`, plain meaning proved in range |
+| `%x = add %a, %b` (`sub mul div rem min max and or xor shl shr`) | `Binary` | `spec/arithmetic.md` for fixed and integers, IEEE for floats; scalar operand broadcasts to vector; integer `add sub mul` take `.wrap` or `.sat`, plain meaning proved in range. `unit64` takes `.wrap` on `add sub`, and `mul` with `fixed64` gives `fixed64` |
 | `%x = mul.wide %a, %b` / `clmul %a, %b` | `MultiplyWide` | exact `u64×u64→u128` or `i64×i64→i128`; carryless `u64×u64→u128` (§3.5) |
 | `%x = crc32 %h, %a` | `Checksum` | CRC-32C of a `u32` state and eight bytes more, a `u64` (§3.5) |
 | `%s, %o = add.carry %a, %b, %c` / `sub.borrow` | `Carry` | `u64` word step with `bool` carry or borrow in and out (§3.5) |
 | `%x = rotl %a, %n`, `rotr %a, %n` | `Binary` | scalar `u32` or `u64` rotated by count of the same type modulo width |
 | `%x = neg %a`, `abs`, `not` | `Unary` | negation, absolute value, bitwise or logical complement |
+| `%x = sqrt %a` | `Unary` | nearest fixed square root with every lane proved nonnegative (`PIR13`), or `float32` square root (GLSL.std.450 Sqrt on the GPU) |
+| `%x = isqrt %a` | `Unary` | floor square root on scalar `u64` |
 | `%x = bswap %a`, `popcount`, `lzcnt`, `tzcnt` | `Unary` | byte swap (`u16`, `u32`, `u64`, and CPU `u32x4` by lane) and bit counts (`u32`, `u64`) (`spec/arithmetic.md` §3) |
 | `%c = eq %a, %b` (`ne lt le gt ge`) | `Compare` | scalar comparison returning `bool` (excluding `ptr`; SPIR-V target 1 refuses ordering on `bool`, `PIR11`) |
 | `%x = select %c, %a, %b` | `Select` | `%a` if scalar `bool` `%c`, else `%b` |
 | `%x = clamp %v, %lo, %hi` | `Clamp` | `min(max(v, lo), hi)` per lane |
-| `%x = convert T, %a` | `Conversion` | integer widening, `fixed32 → fixed64`, `snorm16 → fixed64`, saturating integer → fixed, numeric or `snorm16` → float, float → float |
+| `%x = convert T, %a` | `Conversion` | integer widening, `fixed32 → fixed64`, `fixed64 ↔ unit64` (saturate on overflow), `snorm16 → fixed64`, saturating integer → fixed, numeric or `snorm16` → float, float → float |
+| `%x = raw T, %a` | `Conversion` | `fixed64` or `unit64` to `i64` or the reverse, clipping MIN only on entry to `fixed64`, by lane |
 | `%x = round T, %a`, `floor T, %a` | `Conversion` | fixed → integer `T` (`spec/arithmetic.md` §2) |
 | `%x = narrow T, %a`, `wrap T, %a` | `Conversion` | `narrow` saturates `fixed64` to `fixed32` or integers to smaller or differently signed types. `wrap` reduces an integer modulo the target width. |
 | `%x = shade op : T %a, …` | `Shade` | in `gpu` functions, of `float32` and its vectors: `sqrt sin cos atan2 pow exp fract smoothstep` by `GLSL.std.450`, in radians; `floor` and `nearest` to `i32` or `u32`, held to the last that fits, NaN to the least |
@@ -82,6 +85,7 @@ value or bits; vectors write `(a, b)`.
 | `%r = call @f(%a) -> (T)` | `Call` | function call (always inlined on GPU, `spec/frame.md` §2) |
 | `%r = if %c -> (T) { … yield %a } else { … yield %b }` | `If` | The chosen arm yields the results. Only a resultless `if` can omit `else`. |
 | `%r = loop %i bound N carry(%s: T = %init) -> (T) { … next %s2 while %more }` | `Loop` | bounded loop (§3.1) |
+| `discard` | `Discard` | ends a fragment without a colour: alone before the `yield` of an `if` in a fragment entry that has no results and no `else` (`PIR05`) |
 | `yield`, `next`, `return` | terminators | end a region |
 
 ### 3.1 Loops
@@ -206,7 +210,7 @@ reaches keeps to its row at every depth.
 | `PIR10` | stage entries have effect `gpu`, valid §5 bindings, and std430 push-block offsets and size |
 | `PIR11` | GPU functions and all they reach stay within the GPU subset (no signed `rem`) |
 | `PIR12` | push names are unique, functions and externals share one namespace, and tables, cells and CPU functions share another |
-| `PIR13` | every divisor, shift count and table index is constant or proved in range (§3.3) |
+| `PIR13` | every fixed radicand, divisor, shift count and table index is constant or proved in range (§3.3) |
 
 ## 5. GPU entries, bindings and push blocks
 

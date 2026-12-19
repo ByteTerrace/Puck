@@ -426,7 +426,7 @@ static class LayoutCodec {
             var kind = r.U8("type kind");
             r.Zeros(3, "type record's reserved bytes", "LAY99");
             LType t = kind switch {
-                >= 1 and <= 14 or 22 or 23 => LType.Of((Kind)kind),
+                >= 1 and <= 14 or 22 or 23 or 25 => LType.Of((Kind)kind),
                 16 => Vector(Ref(r.U32("vector element"), "vector element"), (int)r.U32("vector width")),
                 17 => new ArrayType(Ref(r.U32("array element"), "array element"), (int)r.U32("array length")),
                 18 => ReadStruct(ref r, rule, Ref),

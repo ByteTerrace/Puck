@@ -63,6 +63,8 @@ public abstract record Exit;
 public sealed record Jump(Block To) : Exit;
 public sealed record Branch(Val Condition, Block True, Block False) : Exit;
 public sealed record Ret : Exit;
+/// <summary>A fragment ends without a colour.</summary>
+public sealed record Dropped : Exit;
 
 /// <summary>A structured header's merge declaration (OpSelectionMerge or OpLoopMerge, SPIR-V §2.11).</summary>
 public abstract record Merge(Block Block);

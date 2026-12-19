@@ -93,8 +93,8 @@ public sealed class Interpreter(Module module, byte[] memory) {
             case Binary b: {
                 var (a, x) = (V(b.A), V(b.B));
                 var n = Math.Max(a.Length, x.Length);
-                var t = Types.Broadcast(b.A.Type, b.B.Type).Element;
-                Set(b.Result, [.. Enumerable.Range(0, n).Select(k => Arith(t, b.Op, b.Mode, a[a.Length == 1 ? 0 : k], x[x.Length == 1 ? 0 : k]))]);
+                var t = b.Result.Type.Element;
+                Set(b.Result, [.. Enumerable.Range(0, n).Select(k => Types.Mixed(b.A.Type, b.B.Type) ? Fixed.Mixed((long)a[a.Length == 1 ? 0 : k], (long)x[x.Length == 1 ? 0 : k]) : Arith(t, b.Op, b.Mode, a[a.Length == 1 ? 0 : k], x[x.Length == 1 ? 0 : k]))]);
                 break;
             }
             case MultiplyWide m:
@@ -112,6 +112,9 @@ public sealed class Interpreter(Module module, byte[] memory) {
             case Unary u: {
                 var t = u.A.Type.Element;
                 Set(u.Result, [.. V(u.A).Select(a => u.Op switch {
+                    UnaryOp.Sqrt when t.IsFloat => Bits(MathF.Sqrt(Real(a))),
+                    UnaryOp.Sqrt => Fixed.Sqrt(FT(t), (long)a),
+                    UnaryOp.Isqrt => Int.Isqrt((ulong)a),
                     UnaryOp.Neg when t.IsFloat => a ^ 0x80000000,
                     UnaryOp.Abs when t.IsFloat => a & 0x7FFFFFFF,
                     UnaryOp.Neg => t.IsFixed ? Fixed.Neg(FT(t), (long)a) : Int.Arith(IT(t), "sub", 0, a),
@@ -290,7 +293,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
         }
     }
 
-    static Kind FT(PType t) => t.Kind == Kind.Fixed64 ? Kind.Fixed64 : Kind.Fixed32;
+    static Kind FT(PType t) => t.Kind;
     static Kind IT(PType t) => t.Kind;
 
     static float Real(BigInteger bits) => BitConverter.UInt32BitsToSingle((uint)bits);
@@ -311,6 +314,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
             return Bits(op switch { Pir.Arith.Add => x + y, Pir.Arith.Sub => x - y, Pir.Arith.Mul => x * y, Pir.Arith.Div => x / y, Pir.Arith.Min => x < y ? x : y, Pir.Arith.Max => x > y ? x : y, _ => throw new NotSupportedException($"{op} on float32") });
         }
         if (t.IsFixed) {
+            if (mode == Mode.Wrap) return Int.Wrap(Kind.I64, op == Pir.Arith.Add ? a + b : a - b);
             var f = FT(t);
             return op switch {
                 Pir.Arith.Add => Fixed.Add(f, (long)a, (long)b),
@@ -347,13 +351,14 @@ public sealed class Interpreter(Module module, byte[] memory) {
     static BigInteger Convert(ConvertOp op, PType from, PType to, BigInteger a) => (op, from.Kind, to.Kind) switch {
         (ConvertOp.Convert, Kind.Snorm16, Kind.Float32) => Bits(MathF.Max((int)a / 32767f, -1f)),
         (ConvertOp.Convert, _, Kind.Float32) when from.IsInt => Bits(Nearest(a)),
-        (ConvertOp.Convert, _, Kind.Float32) when from.IsFixed => Bits(Nearest(a) / Fixed.One),
+        (ConvertOp.Convert, _, Kind.Float32) when from.IsFixed => Bits(Nearest(a) / Fixed.Scale(from.Kind)),
         (ConvertOp.Convert, Kind.Snorm16, _) when to.IsFixed => Fixed.FromSnorm16((int)a),
-        (ConvertOp.Convert, Kind.Fixed32, Kind.Fixed64) => Fixed.ToFixed((long)a),
+        (ConvertOp.Convert, _, _) when from.IsFixed && to.IsFixed => Fixed.Rescale(from.Kind, to.Kind, (long)a),
         (ConvertOp.Convert, _, _) when from.IsInt && to.IsFixed => Fixed.FromInt(FT(to), a),
         (ConvertOp.Convert, _, _) when from.IsInt && to.IsInt => a,
         (ConvertOp.Convert, Kind.Ptr, _) or (ConvertOp.Convert, _, Kind.Ptr) => a,
         (ConvertOp.Round, _, _) => Int.Proved(IT(to), "round", Fixed.RoundToInt(FT(from), (long)a)),
+        (ConvertOp.Raw, _, _) => to.Kind == Kind.Fixed64 ? BigInteger.Max(-long.MaxValue, a) : a,
         (ConvertOp.Floor, _, _) => Int.Proved(IT(to), "floor", Fixed.FloorToInt(FT(from), (long)a)),
         (ConvertOp.Narrow, Kind.Fixed64, Kind.Fixed32) => Fixed.ToFixed32((long)a),
         (ConvertOp.Narrow, _, _) => Int.Sat(IT(to), a),

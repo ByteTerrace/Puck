@@ -215,6 +215,8 @@ public static class Verifier {
             return end;
         }
 
+        bool discards;
+
         static string Name(Instr i) => i.GetType().Name.ToLowerInvariant();
 
         void Instruction(Instr instr) {
@@ -225,7 +227,11 @@ public static class Verifier {
             Typecheck(instr);
             Facts(instr);
             switch (instr) {
+                case Discard:
+                    Require.That(discards, "PIR05", $"{Where}: discard ends a fragment, so it stands alone in the arm of an if that gives nothing");
+                    break;
                 case If i: {
+                    discards = f.Stage == Stage.Fragment && i.Results.Count == 0 && i.Else is null && i.Then.Body is [Discard, Yield];
                     Require.That(i.Cond.Type == PType.Bool, "PIR04", $"{Where}: if needs a bool condition; compare {i.Cond} with a value first");
                     Require.That(i.Else is not null || i.Results.Count == 0, "PIR05", $"{Where}: an if with results needs an else region that yields them; add 'else {{ yield ... }}'");
                     foreach (var r in i.Regions) {
@@ -279,6 +285,9 @@ public static class Verifier {
                     Require.That(p.Low >= least0 && p.High <= most0, "PIR04", $"{Where}: prove gives {p.A} a range from {p.Low} to {p.High}, and {p.A.Type.Element} holds {least0} to {most0}");
                     Require.That(p.High >= low0 && p.Low <= high0 && !(p.NotZero && low0 == 0 && high0 == 0), "PIR13", $"{Where}: prove says {p.A} lies from {p.Low} to {p.High}{(p.NotZero ? " and is not zero" : "")}, and it is known to lie from {low0} to {high0}");
                     facts[p.Result.Name] = (p.Low, p.High, p.NotZero || p.Low > 0 || p.High < 0);
+                    break;
+                case Unary { Op: UnaryOp.Sqrt } u when u.A.Type.IsFixed:
+                    Require.That(Known(u.A).Low >= 0, "PIR13", $"{Where}: prove {u.A} nonnegative before sqrt");
                     break;
                 case Binary { Op: Arith.Div or Arith.Rem } b when !b.A.Type.IsFloat: {
                     var (low, high, notZero) = Known(b.B);
@@ -364,14 +373,14 @@ public static class Verifier {
                 case Binary b: {
                     var a = b.A.Type;
                     var t = b.B.Type;
-                    var shapes = a == t || (a.IsVector && t == a.Element) || (t.IsVector && a == t.Element);
+                    var shapes = (a.Kind == t.Kind || b.Op == Arith.Mul && Types.Mixed(a, t)) && (a.Lanes == t.Lanes || !a.IsVector || !t.IsVector);
                     Is(shapes, $"takes {a} and {t}; both operands have one type, or one is a vector and the other its scalar");
                     Is(b.Result.Type == Types.Broadcast(a, t), $"gives {b.Result.Type} but its operands give {Types.Broadcast(a, t)}");
                     var e = a.Element;
                     var bits = b.Op is Arith.And or Arith.Or or Arith.Xor or Arith.Shl or Arith.Shr;
                     Is(bits ? e.IsInt || (e.Kind == Kind.Bool && b.Op is not (Arith.Shl or Arith.Shr)) : e.IsNumeric && e.Kind != Kind.Snorm16, $"is not defined on {e}");
                     Is(b.Op is not (Arith.Rotl or Arith.Rotr) || (a == t && a is { Kind: Kind.U32 or Kind.U64, IsVector: false }), $"turns a u32 or a u64 by a count of its own type, not {a} by {t}");
-                    Is(b.Mode == Mode.Proved || (e.IsInt && b.Op is Arith.Add or Arith.Sub or Arith.Mul), $"has mode .{b.Mode.ToString().ToLowerInvariant()}, which only integer add, sub and mul take (fixed64 always saturates, spec/arithmetic.md)");
+                    Is(b.Mode == Mode.Proved || (e.IsInt && b.Op is Arith.Add or Arith.Sub or Arith.Mul) || (e.Kind == Kind.Unit64 && b.Mode == Mode.Wrap && b.Op is Arith.Add or Arith.Sub), $"has mode .{b.Mode.ToString().ToLowerInvariant()}, which takes integer add, sub and mul or wrapping unit64 add and sub");
                     Is(b.Op != Arith.Rem || e.IsInt, "takes integers only (spec/arithmetic.md §3)");
                     break;
                 }
@@ -387,6 +396,10 @@ public static class Verifier {
                     break;
                 case Unary u:
                     Is(u.Result.Type == u.A.Type, $"must return the operand type {u.A.Type}");
+                    if (u.Op is UnaryOp.Sqrt or UnaryOp.Isqrt) {
+                        Is(u.Op == UnaryOp.Sqrt ? u.A.Type.IsFixed || u.A.Type.Kind == Kind.Float32 : u.A.Type == PType.Of(Kind.U64), $"is not defined on {u.A.Type}");
+                        break;
+                    }
                     if (u.Op is UnaryOp.Bswap or UnaryOp.Popcount or UnaryOp.Lzcnt or UnaryOp.Tzcnt) {
                         Is((u.Op == UnaryOp.Bswap && f.Effect != Effect.Gpu && u.A.Type == PType.Vec(Kind.U32, 4)) || !u.A.Type.IsVector && (u.A.Type.Kind is Kind.U32 or Kind.U64 || (u.A.Type.Kind == Kind.U16 && u.Op == UnaryOp.Bswap)), $"reads the bits of a u32 or a u64{(u.Op == UnaryOp.Bswap ? ", or a u16, or a CPU u32x4" : "")}, not {u.A.Type}");
                         break;
@@ -485,10 +498,11 @@ public static class Verifier {
                 ConvertOp.Convert => a.Kind != b.Kind && (
                     (a.IsInt && b.IsInt && a.Width <= b.Width && (a.IsSigned == b.IsSigned || (!a.IsSigned && a.Width < b.Width)))
                     || (a.Kind == Kind.Fixed32 && b.Kind == Kind.Fixed64)
-                    || (a.Kind == Kind.Snorm16 && b.IsFixed)
+                    || Types.Mixed(a, b) || (a.Kind == Kind.Snorm16 && b.IsFixed && b.Kind != Kind.Unit64)
                     || (a.IsInt && b.IsFixed)
                     || (a.Kind, b.Kind) is (Kind.Ptr, Kind.U64) or (Kind.U64, Kind.Ptr)
                     || ((a.IsInt || a.IsFixed || a.IsFloat || a.Kind == Kind.Snorm16) && b.IsFloat)),
+                ConvertOp.Raw => (a.Kind, b.Kind) is (Kind.Fixed64 or Kind.Unit64, Kind.I64) or (Kind.I64, Kind.Fixed64 or Kind.Unit64),
                 ConvertOp.Round or ConvertOp.Floor => a.IsFixed && b.IsInt,
                 ConvertOp.Narrow => (a.Kind == Kind.Fixed64 && b.Kind == Kind.Fixed32) || (a.IsInt && b.IsInt && a.Width > b.Width) || (a.IsInt && b.IsInt && a.IsSigned != b.IsSigned),
                 ConvertOp.Wrap => a.IsInt && b.IsInt && a.Kind != b.Kind,

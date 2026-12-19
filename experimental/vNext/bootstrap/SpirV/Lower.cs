@@ -164,6 +164,7 @@ sealed class Lowering {
                 var e = u.A.Type.Element;
                 env[u.Result.Name] = u.Op switch {
                     UnaryOp.Neg => Emit(u.Result.Type, e.IsFloat ? Ops.FNegate : Ops.SNegate, a),
+                    UnaryOp.Sqrt => Ext(u.Result.Type, Glsl450.Sqrt, a),
                     UnaryOp.Abs => Ext(u.Result.Type, e.IsFloat ? Glsl450.FAbs : Glsl450.SAbs, a),
                     UnaryOp.Not => Emit(u.Result.Type, e.Kind == Kind.Bool ? Ops.LogicalNot : Ops.Not, a),
                     UnaryOp.Bswap => SwapBytes(a),
@@ -308,6 +309,11 @@ sealed class Lowering {
         var merge = cfg.NewBlock();
         header.Merge = new SelectionMerge(merge);
         header.Exit = new Branch(env[i.Cond.Name], then, otherwise ?? merge);
+        if (i.Then.Body[0] is Discard) {
+            then.Exit = new Dropped();
+            current = merge;
+            return;
+        }
         current = then;
         var a = Body(i.Then.Body, env, f);
         var thenEnd = current;
