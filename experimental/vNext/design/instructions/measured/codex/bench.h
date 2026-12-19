@@ -29,3 +29,4 @@ void pair(const char *name, unsigned reps, unsigned units, kernel plain, kernel 
 void pages(void);
 void arithmetic(void);
 void motion(void);
+void frame(void);

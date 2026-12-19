@@ -96,6 +96,7 @@ int main(void) {
     pages();
     arithmetic();
     motion();
+    frame();
     load(&j,&b);
     printf("checks passed; %.3f s; system busy %.1f%%\n", (now()-start)*tick_ns/1e9,
            b == a ? 0.0 : 100.0 * (1.0 - (double)(j-i)/(b-a)));

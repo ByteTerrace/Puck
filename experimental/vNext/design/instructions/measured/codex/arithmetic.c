@@ -69,12 +69,14 @@ static inline V scale(V x, V k) {
     return _mm256_add_epi64(_mm256_slli_epi64(hi,16),_mm256_srli_epi64(rounded,16));
 }
 
-enum { N = 2048 };
-static fixed a[N], b[N], out[N];
+enum { N = 2048, L = 65536 };
+static fixed a[L], b[L], out[L];
 static void mul_old(void) { for(int i=0;i<N;i++) out[i] = product(a[i],b[i],0); }
 static void mul_bt(void)  { for(int i=0;i<N;i++) out[i] = product(a[i],b[i],1); }
 static void div_old(void) { for(int i=0;i<N;i++) out[i] = divide(a[i],b[i],0); }
 static void div_bias(void){ for(int i=0;i<N;i++) out[i] = divide(a[i],b[i],1); }
+static void long_old(void) { for(int i=0;i<L;i++) out[i] = divide(a[i],b[i],0); }
+static void long_bias(void){ for(int i=0;i<L;i++) out[i] = divide(a[i],b[i],1); }
 static void drag(void)    { for(int i=0;i<N;i++) out[i] = times(a[i],58982); }
 static void drag4(void) {
     for (int i=0;i<N;i+=4) store32(out+i,scale(load32(a+i),_mm256_set1_epi64x(58982)));
@@ -105,13 +107,14 @@ void arithmetic(void) {
     drag4();
     for (int i=0;i<N;i++) CHECK(out[i] == reference(a[i],58982,0));
     pair("wide drag/lane",64,N,drag,drag4);
-    for (int i=0;i<N;i++) {
+    for (int i=0;i<L;i++) {
         a[i] = (int32_t)draw();
         b[i] = (int32_t)draw() | 1;
         check(a[i],b[i]);
     }
     pair("product/lane",64,N,mul_old,mul_bt);
     pair("division/lane",32,N,div_old,div_bias);
+    pair("division long/lane",2,L,long_old,long_bias);
     for (int i=0;i<N;i++) b[i] = 65536;
     pair("division exact/lane",32,N,div_old,div_bias);
 }
