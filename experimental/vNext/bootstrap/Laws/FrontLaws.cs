@@ -170,7 +170,7 @@ public static partial class FrontLaws {
         ("N011", Desk, "export fn run", "tick { let rows = seats[..] rows[0].score = 1 }\nexport fn run"),
         ("E002", Desk, "export fn run", "tick { let p = address(seats[..]) }\nexport fn run"),
         ("T026", Desk, "raise(seat = &desk.seats[min(at, 2)]", "raise(seat = &both"), ("T026", Desk, "let both = desk.pair", "let both: &Pair = desk.pair"), ("T026", Desk, "rounds: u32 = 0", "rounds: u32 = 0 one: &Pair = 0"), ("T026", Desk, "&desk.seats[min(at, 2)]", "&desk.rounds"),
-        ("T001", Desk, "raise(seat = &desk.seats[min(at, 2)]", "raise(seat = desk.seats[min(at, 2)]"), ("T008", Desk, "name: [u8; 4]", "name: [ptr; 4]"), ("N011", Desk, "desk.rounds = 1", "desk = 1"), ("N001", Desk, "&State", "&Stat"),
+        ("T001", Desk, "raise(seat = &desk.seats[min(at, 2)]", "raise(seat = desk.seats[min(at, 2)]"), ("T008", Desk, "name: [u8; 4]", "name: [ptr; 4]"), ("T001", Desk, "desk.rounds = 1", "desk = 1"), ("N001", Desk, "&State", "&Stat"),
         ("E001", Lift, "offset: fixed64", "offset: float32"), ("E001", Lift, "let step =", "let step: float32 ="), ("E001", Lift, "height + step", "shown(height) + step"),
         ("A009", View, "BODY", "interface Face {\n  fn f(a: u32) -> u32\n  cost { operations 3, stack 256 KiB }\n}"),
         ("T033", Kinds, "uses = Kinds.Use.read, size2 = 0", "size2 = 0, uses = Kinds.Use.read"), ("T033", Lift, "height = clamp", "let p = Pair(b = 1, a = i32(round(twice(x = step)))) height = clamp"),
