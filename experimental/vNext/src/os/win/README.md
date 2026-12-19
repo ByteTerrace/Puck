@@ -20,15 +20,7 @@ publishing its count. The timestamp counts milliseconds since open. A full ring 
 A pending close and the latest size can be delivered in a later pump. `size` also reports the initial
 extent and any synchronous change before the first pump.
 
-| Kind | Code | Value |
-| --- | --- | --- |
-| 1, pad axis | left X/Y 0/1, right X/Y 3/4, triggers 2/5 | sticks −32767 to 32767, positive Y down, triggers 0 to 32767 |
-| 2, pad button | evdev BTN codes for physical controls | 1 down, 0 up |
-| 3, key | Windows virtual key | 1 down, 0 up |
-| 4, text | UTF-8 byte count, 1 to 4 | one scalar, bytes in memory order |
-| 5, pointer | 0 position, 1 vertical wheel, 2 horizontal wheel | signed client X low and Y high, 16 bits each, or signed wheel delta |
-| 6, pointer button | left 1, right 2, middle 3, X1 4, X2 5 | 1 down, 0 up |
-| 7, window | 1 size, 2 close | width high and height low, 16 bits each, or 0 for close |
+[Input §7](../../../spec/input.md#7-device-events) defines the event kinds, codes and packed values.
 
 [WM_CHAR](https://learn.microsoft.com/en-us/windows/win32/inputdev/wm-char) supplies UTF-16 code units.
 A surrogate pair may straddle pump calls. After dispatch the pump reads connected XInput gamepads in slot
