@@ -127,6 +127,20 @@ public static unsafe partial class GpuCallLaws {
         Assert.Equal(1UL, w.Gpu["swapchains.current"], "drawing on its chain");
     }
 
+    [Law("gpu/lost-before-first-image")]
+    public static void LostBeforeFirstImage() {
+        var losses = Enumerable.Range(1, 5).ToDictionary(i => i, _ => -1000000000);
+        using var w = new Window(new GpuStandIn.Machine { Acquires = losses });
+        Assert.Equal(0L, w.Prepare(), "prepare");
+        w.Driver.Rung = w.Work;
+        for (var i = 0; i < losses.Count; i++) {
+            Assert.True(!w.Begin(), "a fresh surface is needed");
+            w.Work();
+        }
+        Assert.Equal(6UL, w.Gpu["swapchains.builds"], "a chain with no presents does not need a later present to retire");
+        w.Frame();
+    }
+
     [Law("gpu/lost-with-full-ring")]
     public static void LostWithFullRing() {
         using var w = new Window(new GpuStandIn.Machine { Acquires = new Dictionary<int, int> { [4] = -1000000000 } });
