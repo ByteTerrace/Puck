@@ -107,8 +107,7 @@ public static class Places {
     };
 
     /// <summary>
-    /// Results: two integers in rax and rdx, two floats in xmm0 and xmm1 (spec/abi.md §1). A function inside its
-    /// module may give more: the rest lie above its stack arguments, in slots its caller made.
+    /// Results: two integers in rax and rdx, two floats in xmm0 and xmm1 (spec/abi.md §1). Puck functions may give more: the rest lie above its stack arguments, in slots its caller made.
     /// </summary>
     public static Place[] Results(IReadOnlyList<Kind> results, int stackArguments) {
         var places = new Place[results.Count];

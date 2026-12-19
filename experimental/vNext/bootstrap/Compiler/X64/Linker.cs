@@ -99,6 +99,8 @@ public static class Linker {
             }
             if (name.StartsWith("in ", StringComparison.Ordinal)) {
                 var g = functions[name[3..]];
+                if (g.Params.Any(p => p.Type.IsVector) || g.Results.Any(r => r.IsVector))
+                    throw new Refusal("ABI03", "foreign callers must pass vectors by address");
                 return Thunks.MakeInbound(name[3..], g.Inbound, SignatureOf(g).Args, SignatureOf(g).Result);
             }
             if (Routines.Make(name, target) is { } routine) {
@@ -164,9 +166,12 @@ public static class Linker {
     }
 
     /// <summary>A function's signature, for an export or an inbound thunk.</summary>
-    public static Signature SignatureOf(Function f) {
-        Kind Of(PType t) => !t.IsVector && Checker.AbiOf(t) is { } x ? x : throw new Refusal("ABI03", $"{t} cannot cross a foreign boundary in v1; pass a pointer to it instead");
-        return Signature.Of([.. f.Params.Select(p => Of(p.Type))], [.. f.Results.Select(Of)]);
+    public static Signature SignatureOf(Function f) => SignatureOf(f.Params.Select(p => p.Type), f.Results);
+
+    static Signature SignatureOf(IEnumerable<PType> args, IEnumerable<PType> results) {
+        static IEnumerable<Kind> Lanes(PType t) => Checker.AbiOf(t) is { } k ? Enumerable.Repeat(k, t.Lanes)
+            : throw new Refusal("ABI03", $"{t} cannot cross a module boundary; pass a pointer to it instead");
+        return Signature.Of([.. args.SelectMany(Lanes)], [.. results.SelectMany(Lanes)]);
     }
 
     /// <summary>
@@ -188,7 +193,7 @@ public static class Linker {
         }
         var imports = code.Imports.Select(e => {
             var (target, ordinal) = resolve(e);
-            return PkmImport.Function(target, Signature.Of([.. e.Params.Select(p => Checker.AbiOf(p)!.Value)], [.. e.Results.Select(r => Checker.AbiOf(r)!.Value)]).Hash, ordinal);
+            return PkmImport.Function(target, SignatureOf(e.Params, e.Results).Hash, ordinal);
         }).Concat((code.Platforms ?? []).Select(c => PkmImport.Platform(c.Hash, (uint)code.Function(Thunks.Outbound(c.On(Convention.SysV)).Name).Offset, (uint)code.Function(Thunks.Outbound(c.On(Convention.Win64)).Name).Offset)))
           .Concat(code.Cells.Select(_ => PkmImport.Cell())).ToArray();
         var platformSlots = (code.Platforms ?? []).Select(c => c.Text).ToList();

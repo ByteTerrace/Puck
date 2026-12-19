@@ -244,7 +244,7 @@ fn line(host: Host) { host.log(text = "ready", length = length("ready")) }
   none of these, so its answer never rests on the processor.
 - In node code, `xcr0()` returns the OS-enabled processor state mask as a `u64`. Call it only after checking OSXSAVE
   (bit 27 of `cpuid(leaf = 1, subleaf = 0).z`). See `abi.md` §1 for the AVX test.
-- `export fn` is what another module's `import` calls as `Words.output()`. An exported function passes numbers, bools, addresses, enums
+- `export fn` is what another module's `import` calls as `Words.output()`. An exported function passes numbers, vectors, bools, addresses, enums
   and references to structs. Types and constants are exported too (§10).
 - `host: Host` is the HostTable (`abi.md` §5): its entries are called by name.
 - `host_interface_hash` is a built-in constant table of type `[u8; 32]`, available to node code. The compiler supplies
@@ -538,7 +538,7 @@ export fn sum(data: [u8], last: &[u8; 4]) -> u32 {
   where one does not. The `else` answers for every access, `claim` and call to its left, in order, and what it checked holds for the code after the statement
   (not inside the `else`). A call statement such as `store(u32, v, x)`, a `return`, a condition, and what stands behind `and`, `or` or `then` take no `else`;
   there an access is proved.
-- **`T?`** is the result of a function that may have no answer, by `return none`, over a scalar, view, enum or struct without an array; `return x` gives `x`.
+- **`T?`** is the result of a function that may have no answer, by `return none`, over a scalar, vector, view, enum or struct without an array; `return x` gives `x`.
   Such a call stands in a `let`, `var` or assignment with `else` — even to pass `none` on, write `let x = until(&r, 10) else { return none }`. Nothing else has that type.
 - **What is proved** comes from ranges (§4) and from one kind of fact, `a + k <= b` of two `u64`s that have names, where the length of a view with a name is one
   (`var at = 0` is `i32`, so write `var at: u64 = 0`, and bind a conversion as `let n = u64(count)` before comparing). A comparison teaches both ways;
@@ -551,7 +551,7 @@ export fn sum(data: [u8], last: &[u8; 4]) -> u32 {
   without `: ...`, as `: [u8; 4]` and `: &Cursor` are written only on parameters) and nowhere else, so it has one origin.
 - **A buffer ends with its function.** No view of one, or of an array in one, is returned, stored in a place that is not the function's own, or given to a call beside such a place that could keep it.
 - Two views may lie over one another: each load sees every store before it, and no pass takes anything else for granted.
-- Views stand in no state, input, constant, cell or foreign call. An export takes them, and gives one view or one number, either with a `?` (`abi.md` §1). A tick may call
+- Views stand in no state, input, constant, cell or foreign call. An export takes them, and gives one view, vector or number, either with a `?` (`abi.md` §1). A tick may call
   what only reads through views. Writing through one is node code.
 
 The facts are ABCD's inequality graph (Bodík, Gupta and Sarkar, PLDI 2000), asked on demand and without a solver, so every compiler answers alike; that an access is proved or refused and never
