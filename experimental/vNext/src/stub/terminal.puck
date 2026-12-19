@@ -1,5 +1,4 @@
-/// What the launcher and the selector have in common as programs: the arguments they are given, and what they say, each
-/// line in one write, for the node logs beside it. Bare addresses, for arguments and paths go to the system.
+/// Launcher and selector arguments and output. Bare addresses, for arguments and paths go to the system.
 raw module Terminal
 import Bytes
 import Cas
@@ -48,7 +47,21 @@ export fn fits(root: [u8]) -> bool {
   return false
 }
 
-export fn say(text: [u8]) { Os.out(bytes = address(text), count = length(text)) }
+cell writing
+/// Serializes each message with the node's log, including a line whose newline needs a second write.
+export fn write(bytes: ptr, count: u64, newline: bool) {
+  // Drepper's second mutex (Futexes Are Tricky, 2011, section 5): 0 free, 1 held, 2 held and waited for.
+  let held = address(writing)
+  if swap_if(u32, at = held, expected = 0, value = 1) != 0 {
+    while exchange(u32, held, 2) != 0 unbounded { Os.wait_u32(at = held, expected = 2, timeout = 1000000000) }
+  }
+  Os.out(bytes = bytes, count = count)
+  if newline { Os.out(bytes = "\n", count = 1) }
+  if exchange(u32, held, 0) == 2 { Os.wake(at = held, count = 1) }
+}
+
+export fn say(text: [u8]) { write(bytes = address(text), count = length(text), newline = false) }
+export fn written(w: &Texts.Writer) { write(bytes = address(w.to), count = w.used, newline = false) }
 
 /// Says a name in hex, or the start of one, between two texts.
 export fn say_name(before: [u8], name: [u8], after: [u8]) {
@@ -57,7 +70,7 @@ export fn say_name(before: [u8], name: [u8], after: [u8]) {
   Texts.put(w = &w, text = before)
   Texts.put_hex(w = &w, bytes = name)
   Texts.put(w = &w, text = after)
-  Os.out(bytes = address(w.to), count = w.used)
+  written(w = &w)
 }
 
 /// Says a number between two texts.
@@ -69,7 +82,7 @@ export fn say_number(before: [u8], number: u64, after: [u8]) {
   Bytes.decimal(to = digits, value = number)
   Texts.put(w = &w, text = Bytes.given(p = digits))
   Texts.put(w = &w, text = after)
-  Os.out(bytes = address(w.to), count = w.used)
+  written(w = &w)
 }
 
 /// Says what the store refused, and in brackets why: the operation, the path and the system's error.
@@ -84,5 +97,5 @@ export fn say_failure(text: [u8], after: [u8]) {
     Texts.put(w = &w, text = ")")
   }
   Texts.put(w = &w, text = after)
-  Os.out(bytes = address(w.to), count = w.used)
+  written(w = &w)
 }

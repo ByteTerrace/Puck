@@ -8,6 +8,7 @@ import Bytes
 import Cas
 import Identities
 import Sha256
+import Terminal
 import Texts
 import Views
 
@@ -249,7 +250,7 @@ export fn refuse_change(consequence: [u8]) {
   Texts.put(w = &w, text = "); ")
   Texts.put(w = &w, text = consequence)
   Texts.put(w = &w, text = "\n")
-  Os.out(bytes = address(w.to), count = w.used)
+  Terminal.written(w = &w)
 }
 
 /// Says why `read` gave no record, in a message box where there is no console, and gives the program's exit code.
