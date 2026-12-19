@@ -283,3 +283,19 @@ in: src/node/scheduler.puck
 - let t = if checkpoint == null then 0 else load(u64, held + 55)
 + let t = if checkpoint == null then 0 else sat(load(u64, held + 55) - 1)
 laws: stub/quit-installed
+
+bug: W41 lose the layout vector group
+in: bootstrap/Laws/Vectors.cs
+- [.. Sources.SelectMany(s => s())]
++ [.. Sources.SelectMany(s => s()).Where(v => v.Dir != "layout")]
+laws: node/layouts
+
+bug: W42 reject every store at the legal limit as a share failure
+in: src/stub/stub.puck
+- fn put(root: ptr, path: ptr) -> u32 {
++ fn put(root: ptr, path: ptr) -> u32 {
++   if Bytes.length(root, 513) == 512 {
++     say("refused: the store's write failed (share unavailable)\n")
++     return 1
++   }
+laws: stub/store-path-bounds
