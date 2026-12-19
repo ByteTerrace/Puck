@@ -98,6 +98,8 @@ public static class ViewLaws {
         ("R011", "export fn f(v: &[u8]) { if length(v) >= 3 { store(u32, v, 1) } }"),
         ("R011", "export fn f(p: ptr, n: u64) -> u64 { return length(claim([u8], p, n)) }"), ("R011", "export fn f(p: ptr) -> u64 { return length(claim([u32], p, 1073741824)) }"),  // a view has 2^32 - 1 bytes at most
         ("R008", "export fn f(v: [u32; 1073741824]) -> u64 { return size(v) }"),
+        ("R008", "struct Huge { a: [u32; 1073741824] }\nexport fn f(h: &Huge) -> u64 { return size(h.a) }"),
+        ("R008", "struct Giant { a: [[u8; 65536]; 65536] }\nexport fn f(g: &Giant) -> u64 { return size(g.a) }"),
         ("R012", "export fn f(v: [u8], a: u64, b: u64) -> u64 { if a <= length(v) and b <= length(v) { return length(v[a..b]) } return 0 }"),
         // what has no answer, and what leaves
         ("T032", "fn first(v: [u8]) -> u8? { if length(v) == 0 { return none } return v[0] }\nexport fn f(v: [u8]) -> u8 { let c = first(v) return c }"), ("T032", "fn f(n: u64?) -> u64 { return 0 }"),
@@ -115,6 +117,8 @@ public static class ViewLaws {
         ("T026", "fn f(r: &Box) -> u64 { var w = &r return length(w.view) }"),
         ("T008", "state { seen: [u8] = \"\" }\nexport fn f(desk: &State, text: [u8]) { desk.seen = text }"), ("T012", "foreign puck { fn run(text: [u8]) -> u32 }\nexport fn f(entry: ptr, text: [u8]) -> u32 { return run(entry, text) }"),
         ("T017", "export struct Two { a: [u8] b: [u8] }\nexport fn f(v: [u8]) -> Two { return Two(a = v, b = v) }"), ("T020", "export fn f(n: u32) -> u64 { return length(n[1..3]) }"),
+        ("T011", "fn f() -> [u8; 4]? { return none }"), ("T011", "struct Arr { a: [u8; 4] }\nfn f() -> Arr? { return none }"),
+        ("T029", "struct Hidden { x: u32 }\nexport fn f(v: [Hidden]) -> u64 { return length(v) }"), ("T029", "enum Hidden: u32 { a = 0 }\nexport fn f() -> Hidden? { return none }"),
         // what outlives the function that its buffer ends with
         ("E011", "export fn f() -> [u8] { let buffer = stack([u8; 64]) return buffer[0..8] }"), ("E011", "fn f(box: &Box) { box.view = stack([u8; 64]) }"),
         ("E011", "export fn f(all: &[[u8]]) { if length(all) > 0 { all[0] = stack([u8; 64]) } }"), ("E011", "fn put(box: &Box, text: [u8]) { box.view = text }\nfn f(box: &Box) { put(&box, stack([u8; 64])) }"),
