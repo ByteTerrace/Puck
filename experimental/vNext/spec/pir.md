@@ -74,7 +74,9 @@ in the shortest form that reads back to the same bits (`0.1`, `1e-07`, `inf`); v
 | `%x = add %a, %b` (also `sub mul div rem min max and or xor shl shr`) | `Binary` | by type: fixed and integer rules of spec/arithmetic.md, IEEE for floats; a vector and its scalar broadcast; integer `add sub mul` take `.wrap` or `.sat`, plain meaning proved in range |
 | `%x = mul.wide %a, %b` | `MultiplyWide` | the whole product of two `u64`, a `u128`, or of two `i64`, an `i128` (§3.5) |
 | `%s, %o = add.carry %a, %b, %c` / `%d, %o = sub.borrow %a, %b, %c` | `Carry` | one word of a longer sum or difference: `u64` operands, a `bool` in and a `bool` out (§3.5) |
+| `%x = rotl %a, %n`, `rotr %a, %n` | `Binary` | a `u32` or `u64` turned by a count of its type, modulo the width: no proof is asked |
 | `%x = neg %a`, `abs`, `not` | `Unary` | negation, absolute value, bitwise or logical not |
+| `%x = bswap %a`, `popcount %a`, `lzcnt %a`, `tzcnt %a` | `Unary` | a word's bytes in the other order (`u16` too), and its counts, in the word's type (spec/arithmetic.md §3) |
 | `%c = eq %a, %b` (also `ne lt le gt ge`) | `Compare` | a `bool`, of two scalars of one type |
 | `%x = select %c, %a, %b` | `Select` | `%a` if `%c`, else `%b` |
 | `%x = clamp %v, %lo, %hi` | `Clamp` | `min(max(v, lo), hi)`, per lane |
@@ -258,6 +260,8 @@ target 1 does not read it yet.
 | `loop … bound N … next v while c` | `OpLoopMerge` and `OpPhi` for the index and carries in the header. The continue block tests `i + 1 < N && c` and branches to the header or the merge. |
 | `add sub mul div min max` on `f32` / `i32` / `u32` | `OpFAdd`/`OpIAdd`, `OpFDiv`/`OpSDiv`/`OpUDiv`, `GLSL.std.450` `FMin`/`SMin`/`UMin`, … |
 | `rem` on `u32` and its vectors | `OpUMod`. Signed remainder is refused even inside an inlined pure helper (`PIR11`). |
+| `rotl`, `rotr` | two shifts and `OpBitwiseOr`, a count that is no constant masked by 31 first: SPIR-V has no rotate |
+| `bswap`, `popcount`, `lzcnt`, `tzcnt` | two rotates masked and joined; `OpBitCount`; 31 − `FindUMsb`; `UMin(FindILsb, 32)`: both finds give −1 for zero |
 | `eq lt …` | `OpFOrdEqual`, `OpSLessThan`, `OpULessThan`, … |
 | `select`, `clamp` | `OpSelect`, typed `GLSL.std.450` max then min, as in §3 |
 | `convert`, `vec`, `extract`, `insert` | `OpConvert*`, `OpCompositeConstruct`, `OpCompositeExtract`, `OpCompositeInsert` |

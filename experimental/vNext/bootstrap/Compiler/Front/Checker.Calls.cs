@@ -20,6 +20,7 @@ public sealed partial class Checker {
         ["clamp"] = 3, ["min"] = 2, ["max"] = 2, ["abs"] = 1, ["wide"] = 1, ["narrow"] = 1, ["round"] = 1, ["floor"] = 1, ["wrap"] = 1, ["sat"] = 1,
         ["shown"] = 1, ["corner"] = 1, ["load"] = 2, ["store"] = 3, ["stack"] = 1, ["address"] = 1, ["length"] = 1, ["size"] = 1,
         ["exchange"] = 3, ["add"] = 3, ["swap_if"] = 4, ["mul_wide"] = 2, ["add_carry"] = 3, ["sub_borrow"] = 3,
+        ["rotl"] = 2, ["rotr"] = 2, ["bswap"] = 1, ["popcount"] = 1, ["lzcnt"] = 1, ["tzcnt"] = 1,
     };
 
     Expr Call(Syntax s, Ty? want) {
@@ -250,6 +251,21 @@ public sealed partial class Checker {
                 var operands = args.Select((a, i) => (Ty: i < 2 ? Ty.U64 : Ty.Bool, a.Value)).Select(a => Unwrapped(() => Coerce(Bind(a.Value, a.Ty), a.Ty, a.Value.Span))).ToList();
                 return operands.Any(o => o.Type.IsUnknown) ? UnknownValue : new CarryStep(name == "sub_borrow", operands[0], operands[1], operands[2]);
             }
+            case "rotl" or "rotr": {
+                var count = args[1].Value;
+                var (a, n) = Unwrapped(() => Pair(first, count, Word(want, Flexible(first) && Flexible(count))));
+                if (a.Type.IsUnknown || n.Type.IsUnknown) {
+                    return UnknownValue;
+                }
+                if (a.Type != Ty.U32 && a.Type != Ty.U64) {
+                    return NoWord(s, name, a, first);
+                }
+                var op = name == "rotl" ? Arith.Rotl : Arith.Rotr;
+                n = Coerce(n, a.Type, count.Span);  // The count gives way, never the word.
+                return n.Type.IsUnknown ? n
+                    : a is Literal && n is Literal ? Constant(a.Type, Int.Rotate(Range.IntOf(a.Type.Scalar!), a.Range.Low, n.Range.Low, op == Arith.Rotr)) : new Operate(a.Type, op, Mode.Proved, a, n);
+            }
+            case "bswap" or "popcount" or "lzcnt" or "tzcnt": return Counted(s, name, Unwrapped(() => Bind(first, Word(want, Flexible(first)))), first);
             case "round" or "floor": return Rounded(s, name, first, want, Mode.Proved);
             case "shown": return ShownValue(s, first);
             case "corner": {
@@ -315,6 +331,38 @@ public sealed partial class Checker {
                 : Constant(Ty.U64, System.Text.Encoding.UTF8.GetByteCount(Unquote(first.Text)));
             default: return Conversion(s, name, first, wrapping ? Mode.Wrap : Mode.Proved);
         }
+    }
+
+    /// <summary>The word whose bits are asked for: the one the place wants, or a u32 when only bare numbers say.</summary>
+    static Ty? Word(Ty? want, bool bare) => want is not null && (want == Ty.U32 || want == Ty.U64) ? want : bare ? Ty.U32 : null;
+
+    Expr NoWord(Syntax s, string name, Expr a, Syntax first) => Bad("T001", first.Span, $"{name} reads the bits of a u32 or a u64{(name == "bswap" ? ", or a u16" : "")}, and this is {a.Type}",
+        a.Type.Scalar is { IsInt: true } t ? Convert(first.Span, a.Type, t.Width <= 32 ? Ty.U32 : Ty.U64, first.Text) : Stand(s.Span, "0"));
+
+    /// <summary>An operation on one word's bits, with what it proves: a count is from 0 to the width, and less where a one is known to be there.</summary>
+    Expr Counted(Syntax s, string name, Expr a, Syntax first) {
+        if (a.Type.IsUnknown) {
+            return a;
+        }
+        if (a.Type != Ty.U32 && a.Type != Ty.U64 && !(name == "bswap" && a.Type.Scalar is { Kind: Kind.U16 })) {
+            return NoWord(s, name, a, first);
+        }
+        var t = Range.IntOf(a.Type.Scalar!);
+        var op = name switch { "bswap" => UnaryOp.Bswap, "popcount" => UnaryOp.Popcount, "lzcnt" => UnaryOp.Lzcnt, _ => UnaryOp.Tzcnt };
+        if (a is Literal) {
+            var value = a.Range.Low;
+            return Constant(a.Type, op switch { UnaryOp.Bswap => Int.SwapBytes(t, value), UnaryOp.Popcount => Int.Ones(t, value), UnaryOp.Lzcnt => Int.LeadingZeros(t, value), _ => Int.TrailingZeros(t, value) });
+        }
+        var (width, some) = (Int.Width(t), a.Range.ExcludesZero);
+        var (least, most) = ((int)BigInteger.Max(a.Range.Low, some ? 1 : 0).GetBitLength(), (int)a.Range.High.GetBitLength());
+        return new Apply(a.Type, op, a) {
+            Range = op switch {
+                UnaryOp.Bswap => Range.Of(a.Type.Scalar!) with { NotZero = some },
+                UnaryOp.Popcount => new(some ? 1 : 0, most),
+                UnaryOp.Lzcnt => new(width - most, width - least),
+                _ => new(0, some ? most - 1 : width),
+            },
+        };
     }
 
     Ty? MemoryType(Syntax s) {

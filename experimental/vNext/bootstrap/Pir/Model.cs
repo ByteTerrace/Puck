@@ -63,7 +63,7 @@ public sealed record Const(Value Result, Seq<UInt128> Lanes) : Instr {
     public override IEnumerable<Value> Defines => [Result];
 }
 
-public enum Arith { Add, Sub, Mul, Div, Rem, Min, Max, And, Or, Xor, Shl, Shr }
+public enum Arith { Add, Sub, Mul, Div, Rem, Min, Max, And, Or, Xor, Shl, Shr, Rotl, Rotr }
 public enum Mode { Proved, Wrap, Sat }
 
 /// <summary><c>add sub mul</c> carry a mode for integers (spec/arithmetic.md §3); a vector op a scalar broadcasts.</summary>
@@ -87,7 +87,8 @@ public sealed record Carry(Value Result, Value Out, bool Borrow, Value A, Value 
     public override IEnumerable<Value> Uses => [A, B, In];
 }
 
-public enum UnaryOp { Neg, Abs, Not }
+/// <summary>The last four read a word as bits: its bytes in the other order, its ones, and the zeros above and below them (spec/arithmetic.md §3).</summary>
+public enum UnaryOp { Neg, Abs, Not, Bswap, Popcount, Lzcnt, Tzcnt }
 
 public sealed record Unary(Value Result, UnaryOp Op, Value A) : Instr {
     public override IEnumerable<Value> Defines => [Result];
