@@ -90,6 +90,9 @@ public static unsafe class ProductLaws {
                     if (slot.Target == CodeSlot.Cell) {
                         cells.Add((Native.Memory.Allocate(4096), 4096));
                         value = cells[^1].Base;
+                    } else if (slot.Target == CodeSlot.Platform) {
+                        // own base + the thunk offset for the stub's platform convention (spec/image.md §5)
+                        value = entries[e].Base + (nint)images[e].Imports[s].ThunkFor(Native.Platform);
                     } else {
                         value = Export(slot.Target, slot.Ordinal);
                     }

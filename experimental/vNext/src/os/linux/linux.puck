@@ -112,10 +112,14 @@ export fn open(host: Host, os: ptr, width_: u32, height_: u32, title: ptr, lengt
 export fn surface(host: Host, os: ptr, instance: ptr, gipa: ptr) -> u64 {
   let create = vk_get_instance_proc_addr(gipa, instance, "vkCreateXcbSurfaceKHR")
   if create == null { return 0 }
-  let info = stack(32)
-  store(u32, info, 1000005000)                      // VkXcbSurfaceCreateInfoKHR
-  store(ptr, info + 16, load(ptr, os + conn))
-  store(u32, info + 24, load(u32, os + window))
+  let info = stack(48)
+  store(u64, info, 0)
+  store(u64, info + 8, 0)
+  store(u64, info + 16, 0)
+  store(u64, info + 32, 0)
+  store(u32, info, 1000005000)                      // VkXcbSurfaceCreateInfoKHR: sType, pNext, flags, connection, window
+  store(ptr, info + 24, load(ptr, os + conn))
+  store(u32, info + 32, load(u32, os + window))
   let out = stack(16)
   if vk_create_xcb_surface(create, instance, info, null, out) != 0 { return 0 }
   return load(u64, out)

@@ -23,19 +23,33 @@ public static unsafe class OsLinuxLaws {
         public nint Ring { get; }
         public const int RingCapacity = 256;
 
-        public Loaded() {
-            var root = Path.Combine(Paths.Root, "src", "os");
-            Compiled = new Session().Compile([new Source("os.puck", File.ReadAllText(Path.Combine(root, "os.puck"))), new Source("linux.puck", File.ReadAllText(Path.Combine(root, "linux", "linux.puck")))], false);
-            Assert.True(Compiled.Succeeded, $"os.linux compiles:\n{string.Join("\n", Compiled.Diagnostics)}");
+        /// <summary>The os module, and with <paramref name="gpu"/> the gpu module bound to it through the Os interface.</summary>
+        public Loaded(bool gpu = false) {
+            var root = Path.Combine(Paths.Root, "src");
+            var sources = new List<Source> { new("os.puck", File.ReadAllText(Path.Combine(root, "os", "os.puck"))), new("linux.puck", File.ReadAllText(Path.Combine(root, "os", "linux", "linux.puck"))) };
+            if (gpu) {
+                sources.Add(new("gpu.puck", File.ReadAllText(Path.Combine(root, "gpu", "gpu.puck"))));
+            }
+            Compiled = new Session().Compile([.. sources], false);
+            Assert.True(Compiled.Succeeded, $"os.linux and gpu compile:\n{string.Join("\n", Compiled.Diagnostics)}");
             var linux = Compiled.Modules["Linux"];
             Assert.Equal("Os", linux.Implements, "os.linux implements the Os interface");
             Image = linux.Code!;
-            var plan = Plans.Slice with { Code = new CodeEntry[] { new(linux.Image, Image.Imports.Select(i => i.Kind == ImportKind.DataCell ? CodeSlot.DataCell : throw new LawFailure($"os.linux imports {i.Kind}")).ToArray()) } };
+            var entries = new List<CodeEntry> { new(linux.Image, Image.Imports.Select(Slot).ToArray()) };
+            if (gpu) {
+                var g = Compiled.Modules["Gpu"].Code!;
+                Assert.True(g.Imports.Where(i => i.Kind == ImportKind.Function).All(i => i.Interface == linux.Interface.Hash), "gpu's imports name the Os interface's hash, which os.linux carries");
+                entries.Add(new(Compiled.Modules["Gpu"].Image, g.Imports.Select(Slot).ToArray()));
+            }
+            var plan = Plans.Slice with { Code = entries.ToArray() };
             code = new ProductLaws.Mapping(plan, ProductLaws.Objects(Compiled));
-            host = Native.Load(HostPir, ["log", "now_ns", "sym", "call0", "call1", "call2", "call3", "call4", "call5", "call6"], new Dictionary<string, nint> {
+            host = Native.Load(HostPir, ["log", "now_ns", "sym", "object", "wait", "wake", "quiescent", "call0", "call1", "call2", "call3", "call4", "call5", "call6"], new Dictionary<string, nint> {
                 ["host_log"] = (nint)(delegate* unmanaged<nint, ulong, void>)&Log,
                 ["host_now"] = (nint)(delegate* unmanaged<ulong>)&Now,
                 ["host_sym"] = (nint)(delegate* unmanaged<nint, nint, nint>)&Sym,
+                ["host_object"] = (nint)(delegate* unmanaged<nint, nint, nint>)&Object,
+                ["host_wait"] = (nint)(delegate* unmanaged<nint, uint, ulong, uint>)&Wait,
+                ["host_wake"] = (nint)(delegate* unmanaged<nint, uint, void>)&Wake,
             });
             Table = Native.Memory.Allocate(4096);
             Os = Native.Memory.Allocate(4096);
@@ -49,14 +63,41 @@ public static unsafe class OsLinuxLaws {
             *(nint*)(Table + HostTable.Offset(0)) = host.Body("log");
             *(nint*)(Table + HostTable.Offset(1)) = host.Body("now_ns");
             *(nint*)(Table + HostTable.Offset(2)) = host.Body("sym");
+            foreach (var (name, i) in new[] { ("object", 3), ("wait", 15), ("wake", 16), ("quiescent", 17) }) {
+                Assert.Equal(name, HostTable.Entries[i].Name, $"HostTable entry {i}");
+                *(nint*)(Table + HostTable.Offset(i)) = host.Body(name);
+            }
             *(uint*)Ring = RingCapacity;
         }
 
+        static CodeSlot Slot(PkmImport i) => i.Kind switch {
+            ImportKind.DataCell => CodeSlot.DataCell,
+            ImportKind.Platform => CodeSlot.PlatformThunk,
+            _ => new CodeSlot(0, i.Ordinal),     // a function import: the Os interface, which entry 0 implements
+        };
+
         /// <summary>The export of the Os interface by its name, called with the Puck ABI.</summary>
-        public long Call(string export, params long[] args) {
-            var ordinal = Compiled.Modules["Linux"].Interface.Exports.Select((e, i) => (e, i)).Single(x => x.e.Name == export).i;
-            var at = code.Export(0, (uint)ordinal);
+        public long Call(string export, params long[] args) => CallIn("Linux", 0, export, args);
+
+        /// <summary>The gpu module's export by its name.</summary>
+        public long Gpu(string export, params long[] args) => CallIn("Gpu", 1, export, args);
+
+        long CallIn(string module, uint entry, string export, long[] args) {
+            var ordinal = Compiled.Modules[module].Interface.Exports.Select((e, i) => (e, i)).Single(x => x.e.Name == export).i;
+            var at = code.Export(entry, (uint)ordinal);
             return host.Call($"call{args.Length}", [(long)at, .. args]);
+        }
+
+        /// <summary>The products host.object serves, by digest: views that live as long as the process (never released).</summary>
+        public static void Serve(byte[] bytes) {
+            var d = Digest.Of(bytes);
+            lock (Objects) {
+                if (!Objects.ContainsKey(d)) {
+                    var p = (nint)NativeMemory.Alloc((nuint)bytes.Length);
+                    bytes.CopyTo(new Span<byte>((void*)p, bytes.Length));
+                    Objects[d] = (p, bytes.Length);
+                }
+            }
         }
 
         /// <summary>The events in the ring since the last read, consumed as the node would consume them.</summary>
@@ -89,6 +130,9 @@ public static unsafe class OsLinuxLaws {
         extern @host_log {{Conv}} "test" "host_log" (ptr, u64) -> () effect node
         extern @host_now {{Conv}} "test" "host_now" () -> (u64) effect node
         extern @host_sym {{Conv}} "test" "host_sym" (ptr, ptr) -> (ptr) effect node
+        extern @host_object {{Conv}} "test" "host_object" (ptr, ptr) -> (ptr) effect node
+        extern @host_wait {{Conv}} "test" "host_wait" (ptr, u32, u64) -> (u32) effect node
+        extern @host_wake {{Conv}} "test" "host_wake" (ptr, u32) -> () effect node
 
         fn @log(%p: ptr, %n: u64) -> () effect node {
           call @host_log(%p, %n) -> ()
@@ -103,6 +147,25 @@ public static unsafe class OsLinuxLaws {
         fn @sym(%l: ptr, %s: ptr) -> (ptr) effect node {
           %a = call @host_sym(%l, %s) -> (ptr)
           return %a
+        }
+
+        fn @object(%d: ptr, %n: ptr) -> (ptr) effect node {
+          %a = call @host_object(%d, %n) -> (ptr)
+          return %a
+        }
+
+        fn @wait(%a: ptr, %e: u32, %t: u64) -> (u32) effect node {
+          %r = call @host_wait(%a, %e, %t) -> (u32)
+          return %r
+        }
+
+        fn @wake(%a: ptr, %n: u32) -> () effect node {
+          call @host_wake(%a, %n) -> ()
+          return
+        }
+
+        fn @quiescent() -> () effect node {
+          return
         }
 
         fn @call0(%f: ptr) -> (u64) effect node {
@@ -152,6 +215,35 @@ public static unsafe class OsLinuxLaws {
     [UnmanagedCallersOnly] static ulong Now() => (ulong)(System.Diagnostics.Stopwatch.GetTimestamp() * (1_000_000_000.0 / System.Diagnostics.Stopwatch.Frequency));
 
     static readonly Dictionary<string, nint> Libraries = [];
+    static readonly Dictionary<Digest, (nint At, long Length)> Objects = [];
+
+    [UnmanagedCallersOnly] static nint Object(nint digest, nint length) {
+        var d = new Digest(new ReadOnlySpan<byte>((void*)digest, 32).ToArray());
+        lock (Objects) {
+            if (!Objects.TryGetValue(d, out var o)) {
+                return 0;
+            }
+            *(long*)length = o.Length;
+            return o.At;
+        }
+    }
+
+    [DllImport("libc", EntryPoint = "syscall", SetLastError = true)] static extern long futex(long number, nint address, int op, uint value, nint timeout);
+
+    /// <summary>host.wait (spec/abi.md §5): 0 woken, 1 the value differed, 2 timed out; a futex on Linux.</summary>
+    [UnmanagedCallersOnly] static uint Wait(nint address, uint expected, ulong ns) {
+        var ts = stackalloc long[2];
+        ts[0] = (long)(ns / 1_000_000_000);
+        ts[1] = (long)(ns % 1_000_000_000);
+        var r = futex(202, address, 128, expected, (nint)ts);     // FUTEX_WAIT_PRIVATE
+        if (r == 0) {
+            return 0;
+        }
+        var e = Marshal.GetLastPInvokeError();
+        return e == 11 ? 1u : e == 110 ? 2u : 0u;                 // EAGAIN, ETIMEDOUT; EINTR counts as woken
+    }
+
+    [UnmanagedCallersOnly] static void Wake(nint address, uint count) => futex(202, address, 129, count, 0);   // FUTEX_WAKE_PRIVATE
 
     [UnmanagedCallersOnly] static nint Sym(nint library, nint symbol) {
         var l = Marshal.PtrToStringUTF8(library)!;
