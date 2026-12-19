@@ -242,16 +242,42 @@ fn same(a: ptr, b: ptr) -> bool {
   return true
 }
 
-/// Whether a name contains "Spill".
-fn spills(name: ptr) -> bool {
-  for i in 0..250 {
-    let at = name + u64(i)
-    if load(u8, at) == 0 { return false }
-    if load(u8, at) == 83 and load(u8, at + 1) == 112 and load(u8, at + 2) == 105 and load(u8, at + 3) == 108 and load(u8, at + 4) == 108 {
-      return true
-    }
+/// Whether a pipeline statistic's name is one spec/frame.md §2 refuses when non-zero: RADV's Spilled SGPRs, Spilled VGPRs
+/// and Scratch size, NVIDIA's Stack Size. Matched whole: NVIDIA's Local Memory Size is not a spill.
+fn spill_statistic(name: ptr) -> bool {
+  return same(name, "Spilled SGPRs") or same(name, "Spilled VGPRs") or same(name, "Scratch size") or same(name, "Stack Size")
+}
+
+/// Appends the NUL-terminated text to the 512-byte line at n; the new length (511 at most).
+fn put(line: ptr, n: u64, text: ptr) -> u64 {
+  var k = min(n, 511)
+  for i in 0..256 {
+    let ch = load(u8, text + u64(i))
+    if ch == 0 or k >= 511 { break }
+    store(u8, line + k, ch)
+    k = k + 1
   }
-  return false
+  return k
+}
+
+/// Appends v in decimal to the 512-byte line at n; the new length (511 at most).
+fn put_decimal(line: ptr, n: u64, v: u64) -> u64 {
+  let digits = stack(32)
+  var x = v
+  var d: u64 = 0
+  for i in 0..20 {
+    store(u8, digits + u64(i), u8(48 + x % 10))
+    d = u64(i) + 1
+    x = x / 10
+    if x == 0 { break }
+  }
+  var k = min(n, 511)
+  for i in 0..20 {
+    if u64(i) >= d or k >= 511 { break }
+    store(u8, line + k, load(u8, digits + wrap(d - 1 - u64(i))))
+    k = k + 1
+  }
+  return k
 }
 
 /// Whether a list of n extension properties (260 bytes each) names one.
@@ -351,6 +377,9 @@ fn choose(host: Host, gpu: ptr, inst: ptr, loader: ptr, s: u64, scratch: ptr) ->
         if (load(u32, scratch + 1024 + u64(q) * 24) & 1) != 0 and load(u32, ok) != 0 {
           store(ptr, gpu + physical, pd)
           store(u32, gpu + family, q)
+          for b in 0..32 {
+            store(u64, gpu + device_name + u64(b) * 8, load(u64, scratch + 20 + u64(b) * 8))
+          }
           host.log(scratch + 20, length_of(scratch + 20))
           return true
         }
@@ -1312,15 +1341,31 @@ fn spilled(host: Host, gpu: ptr, pipeline: u64, pass: u32) -> bool {
   return bad
 }
 
-/// FRM02 over n VkPipelineExecutableStatisticKHR (544 bytes each) of pass on the device named: the count refused, each logged.
+/// FRM02 over n VkPipelineExecutableStatisticKHR (544 bytes each) of pass on the device named: each spill or scratch
+/// statistic that is not zero is refused and logged with its name and value (spec/frame.md §2). The count refused.
 export fn refused_statistics(host: Host, stats: ptr, n: u32, pass: u32, named: ptr) -> u32 {
   var refused_: u32 = 0
+  let line = stack(512)
   for i in 0..min(n, 48) bound 48 {
     let st = stats + u64(i) * 544
     let kind = load(u32, st + 528)
-    if spills(st + 16) and kind != 3 and load(u64, st + 536) != 0 {
-      say(host, "FRM02: a pipeline on this device reports a spill: it spills, which ACO has miscompiled; simplify the pass or split it")
-      host.log(st + 16, length_of(st + 16))
+    // The value by its format: BOOL32 (0) a u32, INT64 (1) and UINT64 (2) a u64, FLOAT64 (3) non-zero when any bit but
+    // the sign's is set, logged as its bits.
+    var value = load(u64, st + 536)
+    if kind == 0 { value = u64(load(u32, st + 536)) }
+    if kind == 3 { value = value & 0x7FFFFFFFFFFFFFFF }
+    if spill_statistic(st + 16) and value != 0 {
+      var k = put(line, 0, "FRM02: pipeline ")
+      k = put_decimal(line, k, u64(pass))
+      k = put(line, k, " on ")
+      k = put(line, k, named)
+      k = put(line, k, " reports ")
+      k = put(line, k, st + 16)
+      k = put(line, k, " = ")
+      k = put_decimal(line, k, value)
+      if kind == 3 { k = put(line, k, " (float64 bits)") }
+      k = put(line, k, ": it spills, which ACO has miscompiled; simplify the pass or split it")
+      host.log(line, k)
       refused_ = wrap(refused_ + 1)
     }
   }
