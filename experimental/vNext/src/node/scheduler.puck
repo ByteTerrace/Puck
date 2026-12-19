@@ -122,7 +122,6 @@ struct Saver {
   answer: u32
   count: u64       // the bytes to store
   room: u64        // the bytes of the pool the worker has committed
-  short: u32       // 1 once the log has said that there is not enough of it
   tick: u64
   from: [u8; 32] name: [u8; 32]
   body: [u8; 176]
@@ -352,6 +351,7 @@ fn prepare(host: Host, node: &State, w: &World, g: &Generation, name: ptr, befor
   Bytes.copy(address(g.plan), name, 32)
   code = assemble(host, &node, &w, &g, bytes, load(u64, length), before)
   if code == Refusal.none {
+    if Bytes.blank(address(w.recording), 32) { saves_room(host, &node, &w, u64(g.arena)) }
     g.state = GenerationState.made
     return Refusal.none
   }
@@ -1383,7 +1383,7 @@ fn begin(host: Host, node: &State, boot: ptr) -> bool {
   }
   if host.thread(wrap(Boots.ordinal(&Boots.Boot(boot)) + 5), 0, 524288) == 0 {
     log(host, "NOD11 the stub gave no thread for the node's saves; a world is saved only as the game ends")
-    node.saver.short = 2
+    store(ptr, address(pools) + 64, null)
   }
   host.seal()
   for i in 0..min(Boots.worlds(&Boots.Boot(boot)), worlds_most) { enter(&node.worlds[i], &Boots.Entry(Boots.world(boot, i)), Boots.manifest(&Boots.Boot(boot))) }
@@ -1521,13 +1521,15 @@ fn ring_saver(host: Host, node: &State) {
 // if the save thread is free. Gives the host time the next is due.
 fn save_play(host: Host, node: &State, now: u64, next: u64) -> u64 {
   if add(u32, address(node.saver.word), 0) == 3 { answered(&node) }
-  if node.saver.short != 0 { return never }
+  let room = add(u64, address(node.saver.room), 0)
+  if room == 0 { return never }
   var at = never
   var pick: u32 = 0
   for i in 0..worlds_most {
     if (node.worlds[i].state != WorldState.active and node.worlds[i].state != WorldState.dormant) or node.worlds[i].unsaved != 0 { continue }
     if node.worlds[i].tick <= max(node.worlds[i].resumed, node.worlds[i].saved) or not Bytes.blank(address(node.worlds[i].recording), 32) { continue }
     if node.worlds[i].save_at < at {
+      if u64(node.worlds[i].generations[min(node.worlds[i].current, 2)].arena) + saved_first > room { continue }
       at = node.worlds[i].save_at
       pick = i
     }
@@ -1543,7 +1545,6 @@ fn save_play(host: Host, node: &State, now: u64, next: u64) -> u64 {
 fn copied(host: Host, node: &State, w: &World, i: u32, now: u64) { copy_arena(host, &node, &w, &w.generations[min(w.current, 2)], i, now) }
 
 fn copy_arena(host: Host, node: &State, w: &World, g: &Generation, i: u32, now: u64) {
-  if u64(g.arena) + saved_first > add(u64, address(node.saver.room), 0) { return }
   let head = saves() + 11
   Bytes.copy(head, "puck.save.v1", 13)
   Bytes.copy(head + 13, address(w.id), 32)
@@ -1591,19 +1592,13 @@ fn end_saves(host: Host, node: &State) {
   if add(u32, address(node.saver.word), 0) == 3 { answered(&node) }
 }
 
-// The worker's part: room in the saves pool for the largest arena that plays.
-fn saves_room(host: Host, node: &State) {
-  var largest: u64 = 0
-  for i in 0..worlds_most {
-    if not Bytes.blank(address(node.worlds[i].recording), 32) { continue }
-    for k in 0..3 { if node.worlds[i].generations[k].state != GenerationState.free { largest = max(largest, u64(node.worlds[i].generations[k].arena)) } }
-  }
+// Grow and touch the copy space before publishing a plan. A large arena cannot cost a smaller one its saves.
+fn saves_room(host: Host, node: &State, w: &World, arena_bytes: u64) {
   let room = node.saver.room
-  if largest == 0 or wrap(largest + saved_first) <= room or node.saver.short != 0 { return }
-  let need = wrap(largest + saved_first + 4095) & ~4095
+  let need = wrap(arena_bytes + saved_first + 4095) & ~4095
+  if need <= room { return }
   if saves() == null or need > load(u64, address(pools) + 72) or not commit(host, saves() + room, wrap(need - room)) {
-    node.saver.short = 1
-    log(host, "BUD04 the node's saves pool has no room for a world's arena; it is saved only as the game ends")
+    log_world(host, &w, "BUD04 the saves pool has no room for this arena; it is saved only as the game ends")
     return
   }
   let was = exchange(u64, address(node.saver.room), need)
@@ -1616,7 +1611,6 @@ export fn worker(host: Host, node: &State, argument: u64) -> u32 {
     // A frame leaving the last world can unblock an offer for the first.
     for i in 0..worlds_most { collect(host, &node, &node.worlds[i]) }
     for i in 0..worlds_most { admit(host, &node, &node.worlds[i], i) }
-    saves_room(host, &node)
     if node.control != Control.run { break }
     var pause = never
     for i in 0..worlds_most { if node.worlds[i].state == WorldState.preparing and node.worlds[i].until != 0 { pause = start_pause } }
