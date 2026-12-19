@@ -46,6 +46,7 @@ public static class Runner {
     /// <c>--require prefix</c> demands that selected laws under that prefix exist and run.
     /// <c>--list</c> prints the names only.
     /// <c>--again name seed</c> runs a random law's programs of one seed, and <c>--soak minutes [name ...]</c> new ones until the time is up (Seeds.cs).
+    /// <c>--plant [word ...]</c> says which small bugs the laws notice (Planting.cs).
     /// <c>--write-vectors</c> rewrites the generated positive vectors under spec/vectors (see Vectors.cs).
     /// </summary>
     public static int Main(string[] args) {
@@ -58,6 +59,7 @@ public static class Runner {
         switch (args) {
             case ["--again", var law, var seed]: return Seeds.RunAgain(law, seed);
             case ["--soak", var minutes, .. var names]: return Seeds.Soak(minutes, names);
+            case ["--plant", .. var what]: return Planting.Run(what);
         }
         return Run(args, Discover(), Console.Out);
     }

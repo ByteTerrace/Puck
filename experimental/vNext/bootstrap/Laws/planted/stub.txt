@@ -1,0 +1,225 @@
+# The stub, the selector and std (src/stub, src/selector, src/std).
+
+bug: an export that runs past the code
+in: src/stub/pkm.puck
+- offset + size > text { return 6 }
++ offset > text { return 6 }
+laws: image/ stub/map stub/host-map
+
+bug: two unwind rows may overlap
+in: src/stub/pkm.puck
+- or begin < previous or info < base
++ or info < base
+laws: image/ stub/map
+
+bug: an image may have bytes after its end
+in: src/stub/pkm.puck
+- if wrap(second + constant) < length { return 11 }
++ if wrap(second + constant) < length { return 0 }
+laws: image/ stub/map
+
+bug: the gap before the constants is not looked at
+in: src/stub/pkm.puck
+- if not zeros(image + start + text, wrap(second - (wrap(start + text)))) { return 10 }
++ if second < start { return 10 }
+laws: image/ stub/map
+
+bug: an import one past the last export
+in: src/stub/map.puck
+- if ordinal >= Pkm.exports(other) { return 21 }
++ if ordinal > Pkm.exports(other) { return 21 }
+laws: image/ stub/map stub/host-map
+
+bug: an import of another signature is bound
+in: src/stub/map.puck
+- if not Bytes.equal(export + 16, record + 32, 32) { return 23 }
++ if not Bytes.equal(export + 16, record + 32, 1) { return 23 }
+laws: image/ stub/map stub/host-map
+
+bug: an image's slots stay writable
+in: src/stub/map.puck
+- if extent > code and not Os.protect(base + code, wrap(extent - code), false) { return 100 }
++ if extent < code and not Os.protect(base + code, wrap(extent - code), false) { return 100 }
+laws: image/ stub/map stub/host-map
+
+bug: a failed map leaves its unwind rows
+in: src/stub/map.puck
+- if load(u32, e + 56) != 0 { Os.remove_unwind(
++ if load(u32, e + 56) > 1 { Os.remove_unwind(
+laws: stub/map stub/host-map stub/unwind
+
+bug: a cell's page is shared by two cells
+in: src/stub/map.puck
+- store(ptr, value, load(ptr, e + 40) + u64(s) * 64)
++ store(ptr, value, load(ptr, e + 40) + u64(s / 2) * 64)
+laws: stub/map stub/host-map node/
+
+bug: the pool forgets the last page it gave
+in: src/stub/pool.puck
+-     for p in 0..want bound 1048576 {
+-       mark(wrap(start + p), true)
++     for p in 0..want - 1 bound 1048576 {
++       mark(wrap(start + p), true)
+laws: stub/
+
+bug: a run of free pages is counted across a used one
+in: src/stub/pool.puck
+-     if used(page) {
+-       run = 0
++     if used(page) {
++       run = run / 2
+laws: stub/
+
+bug: a response head over its limit
+in: src/stub/http.puck
+- if end > 8192 { return 7 }
++ if end > 16384 { return 7 }
+laws: stub/http stub/update channel/
+
+bug: a range with bytes after its total is taken
+in: src/stub/http.puck
+- if total == 18446744073709551615 or at != count { return false }
++ if total == 18446744073709551615 { return false }
+laws: stub/http stub/update channel/
+
+bug: a range that does not start where it was asked to
+in: src/stub/http.puck
+- if load(u32, info + 4) & 8 == 0 or load(u64, info + 16) != first or got_last > last
++ if load(u32, info + 4) & 8 == 0 or got_last > last
+laws: stub/http stub/update channel/
+
+bug: a chunked body is read as if it had a length
+in: src/stub/http.puck
+- if not bodiless and (load(u32, info + 4) & 2 != 0 or load(u32, info + 4) & 1 == 0) { return 4 }
++ if not bodiless and load(u32, info + 4) & 1 == 0 { return 4 }
+laws: stub/http stub/update channel/
+
+bug: an address's last part may be 256 and more
+in: src/stub/http.puck
+- if c != 58 or n > 255 { return false }
++ if c != 58 or n > 999 { return false }
+laws: stub/http channel/
+
+bug: an object is kept under a name it does not hash to
+in: src/stub/cas.puck
+-   if not Bytes.equal(digest, name, 32) {
+-     Os.remove(temporary)
++   if not Bytes.equal(digest, name, 31) {
++     Os.remove(temporary)
+laws: stub/
+
+bug: an object read back is not hashed
+in: src/stub/cas.puck
+- if at != size or not Bytes.equal(digest, name, 32) {
++ if at != size {
+laws: stub/
+
+bug: a broken copy in the store is not repaired
+in: src/stub/cas.puck
+- if existing != 2 or not Os.rename(temporary, path, true) {
++ if existing == 2 or not Os.rename(temporary, path, true) {
+laws: stub/
+
+bug: a manifest's sequence may stand still
+in: src/stub/stub.puck
+- if sequence <= last_sequence { return 16 }
++ if sequence < last_sequence { return 16 }
+laws: stub/ release/
+
+bug: a manifest one on need not name its parent
+in: src/stub/stub.puck
+- if not Bytes.equal(m + 24, last, 32) { return 15 }
++ if Bytes.equal(m + 24, m, 32) { return 15 }
+laws: stub/ release/
+
+bug: an object of another size than its line's is taken
+in: src/stub/stub.puck
+- if load(u64, got) != bytes { return 120 }
++ if load(u64, got) > bytes { return 120 }
+laws: stub/ release/
+
+bug: the first install takes a stub it was not told of
+in: src/stub/stub.puck
+- if u64(pinned) != 0 and (load(u32, m + 280) == 0 or not Bytes.equal(m + 240, pinned, 32)) { return 230 }
++ if u64(pinned) != 0 and load(u32, m + 280) == 0 { return 230 }
+laws: stub/ release/
+
+bug: the record's checkpoint is the line before's
+in: src/stub/stub.puck
+- return Bytes.unhex(out, record + at + 76, 32)
++ return Bytes.unhex(out, record + at + 11, 32)
+laws: stub/ node/
+
+bug: worlds of one family are sorted by nothing
+in: src/stub/stub.puck
+-     let x = load(u8, a + 32 + u64(i))
+-     let y = load(u8, b + 32 + u64(i))
+-     if x != y { return x < y }
++     let x = load(u8, a + 32 + u64(i))
++     let y = load(u8, b + 32 + u64(i))
++     if x != y { return false }
+laws: stub/ node/
+
+bug: a manifest's lines may repeat
+in: src/stub/release.puck
+- if not first and order(text + previous, previous_length, name, length) >= 0 { return 6 }
++ if not first and order(text + previous, previous_length, name, length) > 0 { return 6 }
+laws: stub/ release/
+
+bug: a manifest may go on after its signature
+in: src/stub/release.puck
+-   at = wrap(at + 1)
+-   if at != count { return 1 }
++   at = wrap(at + 1)
++   if at > count { return 1 }
+laws: stub/ release/
+
+bug: a key off the curve is taken
+in: src/stub/release.puck
+- if not P384.on_curve(c + 128, 97) { return 21 }
++ if load(u8, c + 128) != 4 { return 21 }
+laws: stub/ release/
+
+bug: a certificate lists a channel that begins like it
+in: src/stub/release.puck
+- if wrap(at - from) == n and Bytes.equal(text + from, name, n) { return true }
++ if wrap(at - from) >= n and Bytes.equal(text + from, name, n) { return true }
+laws: stub/ release/
+
+bug: a gate is entered while it closes
+in: src/stub/gates.puck
+- if load(u32, address(state) + 16) != 0 or load(u32, at + 20) == 0 or u64(target) == 0 {
++ if load(u32, at + 20) == 0 or u64(target) == 0 {
+laws: stub/
+
+bug: a gate's pin is not given back when it is closed
+in: src/stub/gates.puck
+-     add(u64, pins, 0xFFFFFFFFFFFFFFFF)
+-     return closed
++     return closed
+laws: stub/
+
+bug: a trial that failed is tried again
+in: src/selector/selector.puck
+- Bytes.copy(to, if attempted then "attempts 1\n" else "attempts 0\n", 11)
++ Bytes.copy(to, "attempts 0\n", 11)
+laws: stub/ release/
+
+bug: a decimal of twenty digits wraps
+in: src/std/bytes.puck
+- v = sat(sat(v * 10) + u64(c - 48))
++ v = wrap(wrap(v * 10) + u64(c - 48))
+laws: std/ stub/
+harmless: nineteen digits are the most it reads, and they fit a u64
+
+bug: an upper-case hex digit is read
+in: src/std/bytes.puck
+- if c >= 97 and c <= 102 { return u32(c) - 87 }
++ if c >= 65 and c <= 102 { return (u32(c) + 9) & 15 }
+laws: std/ stub/
+
+bug: a message of 55 bytes mod 64 is padded by a block too many
+in: src/std/sha256.puck
+- let zeros = if used < 56 then 55 - used else 119 - used
++ let zeros = if used < 55 then 55 - used else 119 - used
+laws: std/

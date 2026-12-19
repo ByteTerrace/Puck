@@ -1,0 +1,122 @@
+# From a checked module to PIR, and calls inlined (bootstrap/Compiler/Lower).
+
+bug: a break goes on as a continue does
+in: bootstrap/Compiler/Lower/Lowering.cs
+- new Compare(v, Cmp.Lt, now[left][0], Constant(PType.U32, Breaks)), "stays"
++ new Compare(v, Cmp.Le, now[left][0], Constant(PType.U32, Breaks)), "stays"
+laws: front/ x86/
+
+bug: a return inside a loop ends only the loop
+in: bootstrap/Compiler/Lower/Lowering.cs
+- new Select(v, returned, Constant(PType.U32, Returns), Constant(PType.U32, 0))
++ new Select(v, returned, Constant(PType.U32, 0), Constant(PType.U32, 0))
+laws: front/ x86/
+
+bug: what follows a loop that may return runs all the same
+in: bootstrap/Compiler/Lower/Lowering.cs
+-             Count c => c.Body.Any(MayReturn),
+-             Repeat r => r.Body.Any(MayReturn),
+-             _ => false,
+-         };
+- 
+-         static bool MayReturn
++             Count c => false,
++             Repeat r => r.Body.Any(MayReturn),
++             _ => false,
++         };
++ 
++         static bool MayReturn
+laws: front/ x86/
+
+bug: an arm is taken before its turn although it could trap
+in: bootstrap/Compiler/Lower/Lowering.cs
+- if (Early(c.A) && Early(c.B)) {
++ if (Early(c.A) || Early(c.B)) {
+laws: front/
+
+bug: the right side of "and" runs whatever the left says
+in: bootstrap/Compiler/Lower/Lowering.cs
+- if (Early(l.B)) {
++ if (Early(l.B) || l.And) {
+laws: front/
+
+bug: a counted loop runs once too often
+in: bootstrap/Compiler/Lower/Lowering.cs
+- var trips = (long)BigInteger.Min(l - f, c.Bound);
++ var trips = (long)BigInteger.Min(l - f + 1, c.Bound);
+laws: front/ x86/
+
+bug: a loop from a number starts at zero
+in: bootstrap/Compiler/Lower/Lowering.cs
+- now[c.Counter] = [f == 0 ? step :
++ now[c.Counter] = [f <= 1 ? step :
+laws: front/ x86/
+
+bug: a loop whose end is not known runs when its range is empty
+in: bootstrap/Compiler/Lower/Lowering.cs
+- new Compare(v, Cmp.Lt, start, end), "any"
++ new Compare(v, Cmp.Le, start, end), "any"
+laws: front/
+
+bug: the divisor's proof is left out
+in: bootstrap/Compiler/Lower/Lowering.cs
+- if (o.Op is Arith.Div or Arith.Rem or Arith.Shl or Arith.Shr) {
++ if (o.Op is Arith.Rem or Arith.Shl or Arith.Shr) {
+laws: front/
+
+bug: "not zero" is left out of a proof
+in: bootstrap/Compiler/Lower/Lowering.cs
+- e.Range.ExcludesZero && e.Range.Low <= 0 && e.Range.High >= 0)
++ e.Range.ExcludesZero && e.Range.Low < 0 && e.Range.High >= 0)
+laws: front/
+
+bug: a write to one lane goes to the first
+in: bootstrap/Compiler/Lower/Lowering.cs
+- new Insert(v, all[p.Leaf], p.Lane, values[0])
++ new Insert(v, all[p.Leaf], p.Lane & 2, values[0])
+laws: front/ products/
+
+bug: a tick forgets to store a field it writes in a loop
+in: bootstrap/Compiler/Lower/Lowering.cs
+-                     case Repeat r:
+-                         foreach (var x in r.Body) { Visit(x); }
+-                         break;
++                     case Repeat r:
++                         break;
+laws: front/
+
+bug: a store with no use of its own is dropped
+in: bootstrap/Compiler/Lower/Lowering.cs
+- i is not (Pir.Store or Atomic or Pir.Call or CallPointer)
++ i is not (Pir.Store or Pir.Call or CallPointer)
+laws: front/ atomic/ x86/
+
+bug: an inlined loop takes the last argument for the first
+in: bootstrap/Compiler/Lower/Inliner.cs
+- foreach (var (p, a) in copy.Params.Zip(c.Args)) {
++ foreach (var (p, a) in copy.Params.Zip(c.Args.Reverse())) {
+laws: inline/ x86/
+
+bug: a constant condition takes the other arm
+in: bootstrap/Compiler/Lower/Inliner.cs
+- (truth[0] != 0 ? x.Then : x.Else)
++ (truth[0] == 0 ? x.Then : x.Else)
+laws: inline/ x86/
+
+bug: two copies of one callee share their names
+in: bootstrap/Compiler/Lower/Inliner.cs
+- suffix = $".i{++copies}";
++ suffix = $".i{copies = Math.Max(copies, 1)}";
+laws: inline/ x86/
+
+bug: a function with a buffer is inlined
+in: bootstrap/Compiler/Lower/Inliner.cs
+- if (!functions.TryGetValue(callee, out var f) || Rewrite.All(f.Body).Any(i => i is Pir.Stack)) {
++ if (!functions.TryGetValue(callee, out var f)) {
+laws: inline/ x86/
+
+bug: a constant that breaks a proof is kept
+in: bootstrap/Compiler/Lower/Inliner.cs
+- holds ? value : [.. value.Select(
++ holds || true ? value : [.. value.Select(
+laws: inline/ x86/ front/

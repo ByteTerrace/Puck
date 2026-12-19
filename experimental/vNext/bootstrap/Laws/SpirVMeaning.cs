@@ -169,8 +169,8 @@ public sealed class SpirVMeaning {
             case 137: return Lanes(k => Both(k, (x, y) => x % By(y)));                    // OpUMod
             case 164: return Lanes(k => Test(k, (x, y) => x == y));                       // OpLogicalEqual
             case 165: return Lanes(k => Test(k, (x, y) => x != y));                       // OpLogicalNotEqual
-            case 166: return Lanes(k => Test(k, (x, y) => (x | y) != 0));                 // OpLogicalOr
-            case 167: return Lanes(k => Test(k, (x, y) => (x & y) != 0));                 // OpLogicalAnd
+            case 166: return Lanes(k => May.Any(a[k], b[k]));                             // OpLogicalOr
+            case 167: return Lanes(k => May.Both(a[k], b[k]));                            // OpLogicalAnd
             case 168: return Lanes(k => Bits(k, x => x ^ 1));                             // OpLogicalNot
             case 169: {                                                                   // OpSelect: one bool for all lanes, or one each
                 var c = v(i.W[4]);

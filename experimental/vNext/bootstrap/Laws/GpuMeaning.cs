@@ -69,6 +69,9 @@ public sealed class GpuMeaning(Module module) {
             case Conversion { Result.Type.IsFloat: true } c:
                 env[c.Result.Name] = Lanes(c.Result, k => At(c.A, k) is { Known: true } a ? May.Real32(a.Whole) : May.Nothing);
                 break;
+            case Binary { Op: Arith.And or Arith.Or, A.Type.Kind: Kind.Bool } b:
+                env[b.Result.Name] = Lanes(b.Result, k => b.Op == Arith.And ? May.Both(At(b.A, k), At(b.B, k)) : May.Any(At(b.A, k), At(b.B, k)));
+                break;
             case Binary or Unary or Clamp or Conversion: {
                 var result = instr.Defines.Single();
                 env[result.Name] = instr.Uses.All(u => V(u).All(l => l.Known)) ? Whole(instr, v => [.. V(v).Select(l => l.Whole)])

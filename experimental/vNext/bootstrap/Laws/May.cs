@@ -135,6 +135,10 @@ public readonly record struct May(bool Known, bool Real, BigInteger Whole, float
         return Between(down, up);
     }
 
+    /// <summary>"And" and "or" of two bools: one side can settle the answer whatever the other is.</summary>
+    public static May Both(May a, May b) => a is { Known: true, Whole.IsZero: true } ? a : b is { Known: true, Whole.IsZero: true } ? b : a.Known ? b : Nothing;
+    public static May Any(May a, May b) => a is { Known: true, Whole.IsZero: false } ? a : b is { Known: true, Whole.IsZero: false } ? b : a.Known ? b : Nothing;
+
     /// <summary>A comparison's answer, where every value the two may be gives the same one.</summary>
     public static May Compare(Cmp op, May a, May b) {
         if (!a.Known || !b.Known) {
