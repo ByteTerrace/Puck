@@ -574,7 +574,7 @@ public sealed class Lowering {
                 throw new InvalidOperationException($"a {e.GetType().Name} that gives {e.Type} would be evaluated twice in '{function.Name}'; keep its value");
             }
             var made = Made(e);
-            if (owner.beliefs is { } beliefs && e is not Literal && e.Type.Held is { } t && (t.IsInt || t.IsFixed)) {
+            if (owner.beliefs is { } beliefs && e is not Literal && e.Type.Held is { } t && (t.IsInt || t.IsFixed) && !Unmet(made[0], e)) {
                 // Observe the value without replacing it. A later guard can contradict this range on an unreachable arm.
                 Proved(made[0], e, true);
                 beliefs.Add((Prove)regions.Peek().Instrs[^1], e);
@@ -838,10 +838,17 @@ public sealed class Lowering {
             }
         }
 
+        /// <summary>A constant that is not what was proved of it: no run comes here, as in the first question of <c>while x == 0 or 9 / x > 1</c>. Any number that fits will do.</summary>
+        bool Unmet(Value v, Expr e) => regions.SelectMany(r => r.Constants).FirstOrDefault(c => c.Value == v).Key.Item2 is { Count: > 0 } lanes
+            && lanes.Select(l => Literals.Value(v.Type.Element, l)).Any(l => l < e.Range.Low || l > e.Range.High || e.Range.ExcludesZero && l == 0);
+
         /// <summary>The value with what the checker proved of it; only where it says something, unless it must.</summary>
         Value Proved(Value v, Expr e, bool always) {
             if (e is Literal || (!always && (sooner || e.Range.Low <= Range.Of(v.Type.Element).Low && e.Range.High >= Range.Of(v.Type.Element).High))) {
                 return v;
+            }
+            if (Unmet(v, e)) {
+                return Constant(v.Type, Literals.Bits(v.Type.Element, e.Range.High != 0 ? e.Range.High : e.Range.Low));
             }
             return Emit(x => new Prove(x, v, e.Range.Low, e.Range.High, e.Range.ExcludesZero && e.Range.Low <= 0 && e.Range.High >= 0), v.Name.Split('.')[0], v.Type);
         }
