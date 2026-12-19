@@ -13,14 +13,21 @@ world or an empty recording leaves a trial unpromoted. The device ring has capac
 | `scheduler` | the world table, the ticks, prepare and switch, reports, `run` and its worker |
 | `plans` `layouts` `migrations` `inputs` `boots` | read the spec's formats and run what they describe |
 | `presents` | the present region's slots (`spec/layout.md` §10) |
+| `frames` | opening the window, preparing swapchains and frame programs, pumping events and drawing world 0 |
 | `devices` | the platform's event ring, and seats' commands from it (`spec/input.md` §7) |
 | `reader` | bounds-checked fields in order |
 
-## Two threads, and who writes what
+## The scheduler and the window
 
 `run`'s thread ticks. The **worker** does what may take long: it fetches, checks and maps plans, frees them, and writes
 reports. They share the world table in the node's declared state. Each word has one writer at a time, and the word that
 hands the rest over is written last (`spec/pir.md` §3.4). A thread rings the other's bell (`work`, `bell`) after it.
+
+The swapchain thread opens the window and GPU, then starts the platform and frame threads. The platform pumps
+device events. The frame thread asks the swapchain thread to prepare a scene and draws its newest present slot.
+If the window cannot open the scheduler continues headless. The Windows plan uses `Headless` and the Linux plan
+uses `Linux`. For a recorded world the tick thread logs the chain and state hash after each completed tick,
+including switches and migration refusals.
 
 | `world.state` | Set by | Then |
 |---|---|---|
