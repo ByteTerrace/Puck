@@ -72,9 +72,9 @@ off       field
 92        u32 flags               bit 0 'record' (spec/input.md §2); all other bits zero
 96        n world entries, 280 bytes each, sorted by family then nonce, each once:
   0       D   plan                starting world plan hash
-  32      D   recording           recording hash (spec\/input.md §2), or zero for live devices
-  64      bytes[144] identity     what the WorldId is made of (spec\/input.md §1)
-  208     D   newer               checkpoint to resume after (spec\/input.md §4), or zero for genesis
+  32      D   recording           recording hash (spec/input.md §2), or zero for live devices
+  64      bytes[144] identity     what the WorldId is made of (spec/input.md §1)
+  208     D   newer               checkpoint to resume after (spec/input.md §4), or zero for genesis
   240     D   older               fallback checkpoint that newer continued, or zero
   272     u32 k                   scheduled switch count for this world
   276     u32 first               the number of switches of the worlds before it

@@ -103,15 +103,15 @@ The last 32 bytes of every version of the record are that digest, and nothing is
 the higher number. A copy that is missing or damaged leaves the other, and the next change writes both again. Where one cannot be read
 now, or has a whole digest and another version, nothing is read from the other: it says what was true before, and a world that went on
 from there would lose what was played since. With neither copy whole nothing starts (`REL17`), and the message says that the saves are
-still there, and where. Only a store with no record and an empty `saves\/` is installed into.
+still there, and where. Only a store with no record and an empty `saves/` is installed into.
 
 A trial can go back to the stub before it, and a release does not replace the selector. Both then read what the newer stub wrote, so a
 stub writes the version of the record that it found, and one that meets a later version says so and touches nothing.
 
-`saves\/` holds what belongs to this machine alone: checkpoints, snapshots and recordings, by their SHA-256. `objects\/` holds what any
-channel may serve. A name that is missing in `saves\/` is never asked for over the network.
+`saves/` holds what belongs to this machine alone: checkpoints, snapshots and recordings, by their SHA-256. `objects/` holds what any
+channel may serve. A name that is missing in `saves/` is never asked for over the network.
 
-Open: to build a lost record again from `saves\/`, whose checkpoints each name their world by themselves.
+Open: to build a lost record again from `saves/`, whose checkpoints each name their world by themselves.
 
 ### The disk
 

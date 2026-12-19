@@ -39,10 +39,12 @@ word rings the bell the node gave, so the node finishes the tick in hand, checkp
 `stub/quit-switch` replays across the cut and quits again with nothing due. `stub/quit-trial-win` checks that only a
 trial that reached `ready` stays active.
 
-A kill (SIGKILL, `TerminateProcess`) starts no checkpoint. If it interrupts a quit, the newest whole copy of the install record decides which checkpoint the next launch sees. Laws `stub/quit-resume`, `stub/quit-installed`, `stub/kill-restart` and `stub/kill-write-win` cover these launches.
+A kill (SIGKILL, `TerminateProcess`) starts no checkpoint. If it interrupts a quit, the newest whole copy of the
+install record decides which checkpoint the next launch sees. Laws `stub/quit-resume`, `stub/quit-installed`, `stub/kill-restart`
+and `stub/kill-write-win` cover these launches.
 
-`stub\/record-every-byte` damages one copy of the record in every field and at every length, then both: a launch goes on from the one that is
-whole, and starts nothing and changes nothing where none is.
+`stub/record-every-byte` changes, takes out and doubles the bytes of every field of the record: in one copy, and a launch goes on from the
+other; in both, and nothing starts and nothing is written.
 
 On a duplicate write the store verifies the existing bytes. Linux syncs the directories even on a match, since the
 previous writer may have died just after the rename. Windows requests write-through on the rename and flushes
@@ -57,7 +59,7 @@ save. A failed write may leave an unused object because it could also have repai
 
 A failed lock acquisition refuses a change of the install record, and the player can still run an existing release from a read-only
 store. Programs and objects are renamed into place. `Cas` waits up to half a second for a program that holds one without sharing, then
-refuses. See [release §4](..\/..\/spec\/release.md#4-the-install-record-and-the-selector) and `stub\/copies-record`.
+refuses. See [release §4](../../spec/release.md#4-the-install-record-and-the-selector) and `stub/copies-record`.
 The selector passes the chosen digest with `--selected`. A `--trial` launch requires that digest to match
 the marked trial before it records the start or runs the paired release. `tried` alone can also
 describe a rolled-back release.
@@ -81,7 +83,7 @@ the bound; a row without one rests on the code named.
 | | a server | a request's `Host`, 4,096 bytes with the rest | `Cas.endpoint` takes `a.b.c.d:port`, 21 bytes at most, without leading zeros, on the command line and in the record |
 | | a channel | the request path | `Cas.channel_ok` checks 1 to 32 of a-z, 0-9 and - on install and on every read |
 | the selector | the stub's arguments | 2,048 bytes | a root of 512, an optional server of 21, the trial flag, selection flag and digest all fit |
-| the install record | a copy's file | pages of its size | `Records.read_copy`: 48 bytes to 1 MiB, its digest, its version, the struct's exact size and at most 120 worlds (`stub\/record-every-byte`) |
+| the install record | a copy's file | pages of its size | `Records.read_copy`: 48 bytes to 1 MiB, its digest, its version, the struct's exact size and at most 120 worlds (`stub/record-every-byte`) |
 | the network | a response's head | 16,384 bytes | `Http.more` asks for what is left; a head over 8,192 is `CHN07` |
 | | a body | a file, or the caller's buffer | to a file, its `Content-Length`; to a buffer, code 12 when that is larger |
 | | a manifest, a certificate | 65,536 and 4,096 lines of 16 bytes, 8 fields, 512 bytes of results | `Release.split` and `fields` refuse more; keys and signatures have their length checked before `unhex` |
