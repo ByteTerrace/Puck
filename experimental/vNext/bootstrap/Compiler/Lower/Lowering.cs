@@ -67,7 +67,7 @@ public sealed class Lowering {
             Tables = module.Tables.ToArray(),
             Cells = module.Cells.ToArray(),
             Externals = module.Externals.Select(e => new External(e.Name, e.Convention, e.Library ?? "", e.Symbol, e.Version,
-                e.Parameters.Select(p => p.Held!).ToArray(), e.Result == Ty.None ? Seq<PType>.Empty : new[] { e.Result.Held! }, e.Variadic, e.Effect)).ToArray(),
+                e.Parameters.SelectMany(p => p.Leaves).ToArray(), e.Result.Leaves.ToArray(), e.Variadic, e.Effect)).ToArray(),
         };
     }
 
@@ -214,7 +214,7 @@ public sealed class Lowering {
         public Value[] Zeros(Ty type) => [.. type.Leaves.Where(l => l.Kind != Kind.Ptr || !l.IsVector).Select(Zero)];
 
         /// <summary>PIR has no address literals: a null is the u64 zero, converted.</summary>
-        Value Zero(PType type) => type.Kind == Kind.Ptr ? Emit(v => new Conversion(v, ConvertOp.Convert, Constant(PType.Of(Kind.U64), 0)), "null", PType.Ptr) : Constant(type, 0);
+        Value Zero(PType type) => Constant(type, 0);
 
         /// <summary>Every leaf of a field (or, at -1, of the whole block) from memory.</summary>
         public Value[] LoadAll(LayoutDescriptor layout, int field, Ty type, Value at) => [.. type.Leaves.Select((t, i) =>

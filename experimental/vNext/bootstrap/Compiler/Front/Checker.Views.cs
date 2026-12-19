@@ -41,7 +41,7 @@ public sealed partial class Checker {
     }
 
     Ty OutOfPlace(Ty type, Span span) {
-        Error("T026", span, type is Ty.View { Count: not null } ? $"{type} says its length in its type, so a parameter holds it and nothing else; memory holds a view with its length, {type with { }}"
+        Error("T026", span, type is Ty.View { Count: not null } ? $"{type} says its length in its type, so a parameter holds it and nothing else; memory holds a view with its length, {((Ty.View)type) with { Count = null }}"
             : $"{type} names one place for good, so it stands in a parameter or a let and nowhere else", Replace(span, type is Ty.View v && !v.Element.HoldsView ? $"{v with { Count = null }}" : "ptr"));
         return Ty.Unknown;
     }

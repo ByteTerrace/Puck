@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.RegularExpressions;
 using Puck.Compiler;
 
@@ -41,5 +43,151 @@ public static unsafe partial class ViewLaws {
             _ => [(long)ulong.Parse(a, CultureInfo.InvariantCulture)],
         }).ToArray();
         Assert.Equal(0L, native.Call("wrong", given), $"what it gives:\n{text}");
+    }
+
+    // ---- what must pass: the pieces of design/views, whole, as programs
+
+    static readonly Shared<Native> Pieces = new("the pieces of design/views, linked", () => {
+        var dir = Path.Combine(Paths.Root, "bootstrap", "Laws", "Views");
+        var c = new Session().Compile([.. Directory.GetFiles(dir, "*.puck").Order(StringComparer.Ordinal).Select(f => new Source(Path.GetFileName(f), File.ReadAllText(f)))], false);
+        Assert.True(c.Succeeded, string.Join("\n", c.Diagnostics));
+        return Native.Enter([c.Modules["Pieces"].Pir!, c.Modules["Texts"].Pir!], ["head", "known", "measured", "judged", "events"]);
+    });
+
+    static long Ask(Native n, string function, byte[] given, params long[] more) {
+        fixed (byte* p = (byte[])[.. given, 0xCC]) {
+            return n.Call(function, [(nint)p, given.Length, .. more]);
+        }
+    }
+
+    /// <summary>A response's head, by views and by the parser of src/stub/http.puck as design/views/measured has it: over the good head and damaged ones.</summary>
+    [Law("views/head")]
+    public static void Heads() {
+        var c = new Session().Compile([new Source("heads.puck", File.ReadAllText(Path.Combine(Paths.Root, "design", "views", "measured", "heads.puck")))], false);
+        using var today = Native.Load(c.Modules["Heads"].Pir!, ["today_head"]);
+        var good = Encoding.ASCII.GetBytes($"HTTP/1.1 206 Partial Content\r\nContent-Length: 65536\r\nContent-Range: bytes 131072-196607/184832000\r\nETag: \"{new string('a', 64)}\"\r\nConnection: close\r\n\r\n");
+        var (rng, agreed, read) = (new Random(5), new Dictionary<long, int>(), 0);
+        for (var k = 0; k < 20_000; k++) {
+            var head = (byte[])good.Clone();
+            for (var n = k == 0 ? 0 : rng.Next(1, 4); n > 0; n--) {
+                head[rng.Next(head.Length - 4)] = (byte)" \r\n:-/\"09zA"[rng.Next(11)];
+            }
+            var (x, y) = (new byte[128], new byte[128]);
+            long a, b;
+            fixed (byte* p = x, q = y) {
+                (a, b) = (Ask(today, "today_head", head, (nint)p), Ask(Pieces.Value, "head", head, (nint)q));
+            }
+            Assert.Equal(a, b, $"head {k}: what today's parser says of it, and views\n{Encoding.Latin1.GetString(head)}");
+            agreed[a] = agreed.GetValueOrDefault(a) + 1;
+            if (a == 0) {
+                Assert.Bytes(x[..108], y[..108], $"head {k}: what each found in it\n{Encoding.Latin1.GetString(head)}");
+                read++;
+            }
+        }
+        Assert.True(read > 1000 && agreed.Keys.Count >= 4, $"{read} heads were read, and {agreed.Keys.Count} answers given");
+    }
+
+    /// <summary>264 characters of a known name do not fit the 256 bytes they go to, and nothing is written: what <c>puck head</c> overran (stub/head-arguments).</summary>
+    [Law("views/writer-says-it-is-full")]
+    public static void Writer() {
+        foreach (var count in new[] { 0, 64, 237, 238, 239, 264, 5000 }) {
+            var tag = Enumerable.Repeat((byte)'f', count).ToArray();
+            var out_ = new byte[512];
+            long wrote;
+            fixed (byte* to = out_) {
+                wrote = Ask(Pieces.Value, "known", tag, (nint)to, 256);
+            }
+            var want = Encoding.ASCII.GetBytes($"If-None-Match: \"{new string('f', count)}\"\r\n");
+            Assert.Equal(want.Length <= 256 ? want.Length : 0L, wrote, $"what is written of {count} characters");
+            Assert.Bytes([.. want.Length <= 256 ? want : [], .. new byte[512 - wrote]], out_, $"the buffer after {count} characters");
+        }
+    }
+
+    [Law("views/lines")]
+    public static void Lines() {
+        foreach (var (text, want) in new (string, long)[] { ("", 0), ("a\n", 1001), ("ab\nc\n", 2002001), ("a", -1), ("a\nb", -1), ("a \n", -1), ("\n", -1), ("a\na\na\na\na\na\n", 6001001001001001001), ("a\na\na\na\na\na\na\n", -1) }) {
+            Assert.Equal(want, Ask(Pieces.Value, "measured", Encoding.ASCII.GetBytes(text)), $"the lines of '{text}'");
+        }
+    }
+
+    /// <summary>An image's tables are had only where they lie in it whole, and begin where their records may.</summary>
+    [Law("views/tables")]
+    public static void Tables() {
+        byte[] Image(uint imports, uint exports, int given) {
+            var b = new List<byte>(new byte[8]);
+            b.AddRange(BitConverter.GetBytes(imports));
+            b.AddRange(BitConverter.GetBytes(exports));
+            for (var i = 0; i < given; i++) {
+                b.AddRange(BitConverter.GetBytes((ulong)(i + 1)));
+                b.AddRange(BitConverter.GetBytes(i < 2 ? 0u : 7u));
+                b.AddRange(new byte[4]);
+            }
+            return [.. b];
+        }
+        long Of(byte[] image, int past) {
+            var room = stackalloc byte[256];
+            var at = (byte*)(((nint)room + 15) / 16 * 16) + past;
+            image.CopyTo(new Span<byte>(at, image.Length));
+            return Pieces.Value.Call("judged", (nint)at, image.Length);
+        }
+        Assert.Equal(1000L, Of(Image(0, 0, 0), 0), "no tables");
+        Assert.Equal(1003L, Of(Image(2, 0, 2), 0), "two imports");
+        Assert.Equal(1003L + (3 * 7), Of(Image(2, 1, 3), 0), "two imports and an export");
+        Assert.Equal(2L, Of(Image(3, 0, 2), 0), "an import past the end");
+        Assert.Equal(3L, Of(Image(2, 1, 2), 0), "an export past the end");
+        Assert.Equal(2L, Of(Image(uint.MaxValue, 0, 3), 0), "more imports than memory has");
+        Assert.Equal(1L, Of(Image(0, 0, 0)[..15], 0), "no whole header");
+        Assert.Equal(2L, Of(Image(2, 1, 3), 4), "an image whose imports begin between two places of theirs");
+        Assert.Equal(1L, Of(Image(2, 1, 3), 2), "an image whose header does");
+    }
+
+    /// <summary>Records of a length each says itself, from an address of any kind: each is inside, or the reading says that one is not.</summary>
+    [Law("views/events")]
+    public static void Events() {
+        var rng = new Random(8);
+        for (var k = 0; k < 2000; k++) {
+            var bytes = new List<byte>();
+            ulong sum = 0;
+            var count = rng.Next(0, 5);
+            for (var i = 0; i < count; i++) {
+                var (port, sequence, body) = ((ushort)rng.Next(65536), (ulong)rng.NextInt64(), new byte[rng.Next(0, 9)]);
+                rng.NextBytes(body);
+                bytes.AddRange([.. BitConverter.GetBytes(port), .. new byte[32], .. BitConverter.GetBytes(sequence), .. BitConverter.GetBytes(body.Length), .. body]);
+                sum = body.Aggregate(sum + (sequence * port), (s, b) => (s * 31) + b);
+            }
+            var cut = k % 3 == 0 && bytes.Count > 0 ? rng.Next(1, 47) : 0;
+            var given = bytes.Take(Math.Max(0, bytes.Count - cut)).ToArray();
+            Assert.Equal(cut > 0 ? -1L : (long)((sum * 31) + 0), Ask(Pieces.Value, "events", given, count), $"{count} events, {cut} bytes short");
+        }
+    }
+
+    /// <summary>std.Xxh3's lanes after some stripes, by views and by the reference's own step (XXH3_accumulate_512).</summary>
+    [Law("views/lanes")]
+    public static void Lanes() {
+        var c = new Session().Compile([new Source("Lanes.puck", File.ReadAllText(Path.Combine(Paths.Root, "bootstrap", "Laws", "Views", "Lanes.puck")))], false);
+        Assert.True(c.Succeeded, string.Join("\n", c.Diagnostics));
+        using var native = Native.Enter([c.Modules["Lanes"].Pir!], ["add"]);
+        var rng = new Random(9);
+        for (var k = 0; k < 400; k++) {
+            var (lanes, secret, data) = (new ulong[8], new byte[192], new byte[rng.Next(0, 20 * 64)]);
+            rng.NextBytes(MemoryMarshal.AsBytes(lanes.AsSpan()));
+            rng.NextBytes(secret);
+            rng.NextBytes(data);
+            var (from, odd) = (rng.Next(0, 17), rng.Next(0, 2));
+            var want = (ulong[])lanes.Clone();
+            var (n, at) = (from, 0);
+            for (; n < 16 && data.Length - at >= 64; n++, at += 64) {
+                for (var i = 0; i < 8; i++) {
+                    var (value, key) = (BitConverter.ToUInt64(data, at + (8 * i)), BitConverter.ToUInt64(secret, (8 * n) + odd + (8 * i)));
+                    want[i ^ 1] += value;
+                    want[i] += (uint)(value ^ key) * ((value ^ key) >> 32);
+                }
+            }
+            fixed (ulong* l = lanes)
+            fixed (byte* s = secret, d = (byte[])[.. data, 0]) {
+                Assert.Equal((long)(data.Length - at), native.Call("add", (nint)l, (nint)s, (nint)d, data.Length, from, odd), $"case {k}: the bytes left");
+            }
+            Assert.Equal(string.Join(' ', want), string.Join(' ', lanes), $"case {k}: the lanes after {at / 64} stripes from {from}");
+        }
     }
 }

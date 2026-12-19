@@ -11,6 +11,12 @@ public enum Convention { Puck, Win64, SysV, C }
 
 /// <summary>A function signature in spec/abi.md §4's text form, with its hash.</summary>
 public sealed record Signature(Convention Convention, Seq<AbiType> Args, AbiType? Result, bool Variadic = false) {
+    /// <summary>What a Puck function gives beside its result, in the second register: a view's length, or whether there is a number at all (spec/abi.md §1).</summary>
+    public AbiType? Second { get; init; }
+
+    /// <summary>A Puck function by all it gives: nothing, one value or two.</summary>
+    public static Signature Of(IReadOnlyList<AbiType> args, IReadOnlyList<AbiType> results) => new(Convention.Puck, args.ToArray(), results.Count > 0 ? results[0] : null) { Second = results.Count > 1 ? results[1] : null };
+
     public static Signature Puck(AbiType? result, params AbiType[] args) => new(Convention.Puck, args, result);
 
     public static string Name(AbiType t) => t.ToString().ToLowerInvariant();
@@ -26,6 +32,9 @@ public sealed record Signature(Convention Convention, Seq<AbiType> Args, AbiType
                 sb.Append(Args.Count > 0 ? ",..." : "...");
             }
             sb.Append(")->").Append(Result is { } r ? Name(r) : "()");
+            if (Second is { } more) {
+                sb.Append(',').Append(Name(more));
+            }
             return sb.ToString();
         }
     }
@@ -73,8 +82,12 @@ public sealed record Signature(Convention Convention, Seq<AbiType> Args, AbiType
                 args.Add(Type(parts[i]) ?? throw Bad());
             }
         }
-        AbiType? r = result == "()" ? null : Type(result) ?? throw Bad();
-        var sig = new Signature(conv, args.ToArray(), r, variadic);
+        var gives = result.Split(',');
+        AbiType? r = result == "()" ? null : Type(gives[0]) ?? throw Bad();
+        if (gives.Length > 2 || gives.Length == 2 && conv != Convention.Puck) {
+            throw Bad();
+        }
+        var sig = new Signature(conv, args.ToArray(), r, variadic) { Second = gives.Length == 2 ? Type(gives[1]) ?? throw Bad() : null };
         if (sig.Text != text) {
             throw Bad();
         }

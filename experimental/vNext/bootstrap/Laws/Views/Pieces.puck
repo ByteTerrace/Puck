@@ -1,0 +1,155 @@
+// The six pieces of design/views, whole: each as the stub, std and the node would have it.
+module Pieces
+import Texts
+
+struct Info { status: u32 flags: u32 length: u64 first: u64 last: u64 total: u64 tag: [u8; 64] tagged: u32 }
+
+fn lower(c: u8) -> u8 { return if c >= 65 and c <= 90 then c + 32 else c }
+fn named(text: [u8], name: [u8]) -> bool {
+  if length(text) != length(name) { return false }
+  for i in 0..length(text) bound 4294967295 {
+    if lower(text[i]) != name[i] { return false }
+  }
+  return true
+}
+fn digits(r: &Texts.Cursor) -> u64? {
+  let text = r.rest
+  var n: u64 = 0
+  while n < min(length(text), 19) and text[n] >= 48 and text[n] <= 57 bound 19 { n = n + 1 }
+  let value = Texts.number(text[0..n]) else { return none }
+  r.rest = text[n..]
+  return value
+}
+fn content_range(value: [u8], to: &Info) -> bool {
+  let r = stack(Texts.Cursor)
+  r.rest = value
+  if not Texts.follows(&r, "bytes ") { return false }
+  let first = digits(&r) else { return false }
+  if not Texts.follows(&r, "-") { return false }
+  let last = digits(&r) else { return false }
+  if not Texts.follows(&r, "/") { return false }
+  let total = digits(&r) else { return false }
+  if length(r.rest) != 0 { return false }
+  to.first = first
+  to.last = last
+  to.total = total
+  return true
+}
+fn trimmed(text: [u8]) -> [u8] {
+  var rest = text
+  while length(rest) > 0 and rest[0] == 32 bound 8192 { rest = rest[1..] }
+  while length(rest) > 0 and rest[length(rest) - 1] == 32 bound 8192 { rest = rest[0..length(rest) - 1] }
+  return rest
+}
+
+// A response's head, as src/stub/http.puck reads it: 0, 2 for no status, 3 for a line that is no field, 4 for a length that is no number.
+export fn head(data: [u8], at: ptr) -> u32 { return fields(data, &Info(at)) }
+fn fields(data: [u8], to: &Info) -> u32 {
+  to.status = 0
+  to.flags = 0
+  let r = stack(Texts.Cursor)
+  r.rest = data
+  if not Texts.follows(&r, "HTTP/1.1 ") { return 2 }
+  let s = r.rest
+  if length(s) < 5 { return 2 }
+  let a = wrap(u32(s[0]) - 48)
+  let b = wrap(u32(s[1]) - 48)
+  let d = wrap(u32(s[2]) - 48)
+  if a < 1 or a > 5 or b > 9 or d > 9 or (s[3] != 32 and s[3] != 13) { return 2 }
+  to.status = a * 100 + b * 10 + d
+  let reason = Texts.until(&r, 10) else { return 2 }
+  while length(r.rest) > 2 bound 8192 {
+    let field = stack(Texts.Cursor)
+    field.rest = Texts.until(&r, 13) else { return 3 }
+    let name = Texts.until(&field, 58) else { return 3 }
+    if length(name) == 0 { return 3 }
+    let value = trimmed(field.rest)
+    if named(name, "content-length") {
+      let n = stack(Texts.Cursor)
+      n.rest = value
+      let count = digits(&n) else { return 4 }
+      if length(n.rest) != 0 { return 4 }
+      to.length = count
+      to.flags = to.flags | 1
+    }
+    if named(name, "transfer-encoding") { to.flags = to.flags | 2 }
+    if named(name, "etag") and length(value) >= 2 and length(value) <= 66 and value[0] == 34 and value[length(value) - 1] == 34 {
+      let tag = value[1..length(value) - 1]
+      for i in 0..length(tag) { to.tag[i] = tag[i] }
+      to.tagged = u32(length(tag))
+      to.flags = to.flags | 4
+    }
+    if named(name, "content-range") and content_range(value, &to) { to.flags = to.flags | 8 }
+    let rest = r.rest
+    r.rest = rest[1..] else { return 3 }
+  }
+  return 0
+}
+
+// The extra lines of a request for a head that is known: whole, or none of it.
+export fn known(tag: [u8], out: &[u8]) -> u64 {
+  let extra = stack(Texts.Writer)
+  extra.to = stack([u8; 256])
+  Texts.put(&extra, "If-None-Match: \"")
+  Texts.put(&extra, tag)
+  Texts.put(&extra, "\"\r\n")
+  let lines = Texts.written(&extra) else { return 0 }
+  if length(lines) > length(out) { return 0 }
+  for i in 0..length(lines) bound 256 { out[i] = lines[i] }
+  return length(lines)
+}
+
+// A text's lines, without their newlines; how many, or none where one is empty or ends with a space, or there are too many.
+fn split(text: [u8], lines: &[[u8]]) -> u64? {
+  let r = stack(Texts.Cursor)
+  r.rest = text
+  var n: u64 = 0
+  while length(r.rest) > 0 bound 1048576 {
+    let line = Texts.until(&r, 10) else { return none }
+    if length(line) == 0 or line[length(line) - 1] == 32 or n >= length(lines) { return none }
+    lines[n] = line
+    n = n + 1
+  }
+  return n
+}
+// The lines' lengths, one after another, as digits of 1,000; or all ones.
+export fn measured(text: [u8]) -> u64 {
+  let found = stack([[u8]; 6])
+  let n = split(text, found) else { return 18446744073709551615 }
+  let got = found[0..n] else { return 18446744073709551615 }
+  var sum: u64 = n
+  for i in 0..length(got) { sum = wrap(sum * 1000 + length(got[i])) }
+  return sum
+}
+
+struct Header { magic: [u8; 8] imports: u32 exports: u32 }
+struct Import { name: u64 kind: u32 zero: u32 }
+struct Export { name: u64 at: u32 }
+// An image's tables: what their names come to together, or 1 to 10 for what is wrong.
+export fn judged(image: [u8]) -> u64 {
+  let header = [Header; 1](image) else { return 1 }
+  let tables = image[size(Header)..]
+  let imports = [Import; header[0].imports](tables) else { return 2 }
+  let exports = [Export; header[0].exports](tables[size(imports)..]) else { return 3 }
+  var sum: u64 = 1000
+  for i in 0..length(imports) bound 268435456 {
+    if imports[i].zero != 0 { return 10 }
+    sum = wrap(sum + imports[i].name)
+  }
+  for i in 0..length(exports) bound 268435456 { sum = wrap(sum + exports[i].name * u64(exports[i].at)) }
+  return sum
+}
+
+// One event: port, sender, sequence, length, then as many bytes. What the sequences and the bytes come to, or all ones past the end.
+export fn events(from: [u8], count: u32) -> u64 {
+  var rest = from
+  var sum: u64 = 0
+  for i in 0..count bound 65535 {
+    let first = rest[0..46] else { return 18446744073709551615 }
+    let event = rest[46..46 + u64(load(u32, first[42..]))] else { return 18446744073709551615 }
+    rest = rest[46 + length(event)..]
+    sum = wrap(sum + load(u64, first[34..]) * u64(load(u16, first)))
+    for k in 0..length(event) bound 4294967295 { sum = wrap(sum * 31 + u64(event[k])) }
+  }
+  return wrap(sum * 31 + length(rest))
+}

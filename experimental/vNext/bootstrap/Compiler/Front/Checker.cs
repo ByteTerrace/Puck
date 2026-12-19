@@ -544,6 +544,14 @@ public sealed partial class Checker {
     /// <summary>The type a value has in a signature (spec/abi.md §4), or null when it has none.</summary>
     public static AbiType? AbiOf(Ty type) => type.Held is { IsVector: false } t ? AbiOf(t) : null;
 
+    /// <summary>The values a type crosses a module boundary as: one, or two for a view and for a number that may not be there. Null where it does not cross.</summary>
+    public static AbiType[]? Crossing(Ty type) => type switch {
+        Ty.View => [.. type.Leaves.Select(l => AbiOf(l)!.Value)],
+        Ty.Maybe { Of: Ty.View { Count: null } } => [AbiType.Ptr, AbiType.U64],
+        Ty.Maybe m => AbiOf(m.Of) is { } one and not AbiType.F32 ? [one, AbiType.Bool] : null,
+        _ => AbiOf(type) is { } single ? [single] : null,
+    };
+
     public static AbiType? AbiOf(PType t) => t.Kind switch {
         Kind.Bool => AbiType.Bool, Kind.I8 => AbiType.I8, Kind.I16 => AbiType.I16, Kind.I32 => AbiType.I32, Kind.I64 => AbiType.I64,
         Kind.U8 => AbiType.U8, Kind.U16 => AbiType.U16, Kind.U32 => AbiType.U32, Kind.U64 => AbiType.U64,
@@ -875,6 +883,9 @@ public sealed partial class Checker {
 
     void Effects() {
         // A function is node code when its body is, or when it calls node code; the reason travels with it.
+        foreach (var f in module.Functions.Where(f => f.OutsideCalls.Exists(c => c.Callee.Effect == Effect.Sim))) {
+            f.Reads = true;
+        }
         for (var changed = true; changed;) {
             changed = false;
             foreach (var f in module.Functions) {
@@ -947,11 +958,11 @@ public sealed partial class Checker {
     }
 
     void Exportable(FunctionSymbol f) {
-        foreach (var p in f.Parameters.Where(p => !p.Type.IsUnknown && AbiOf(p.Type) is null)) {
+        foreach (var p in f.Parameters.Where(p => !p.Type.IsUnknown && Crossing(p.Type) is null)) {
             Error("T017", p.Span, $"'{f.Name}' is exported, and {p.Type} does not cross a module boundary; {(p.Type is Ty.Record ? "take a reference to it, or its parts" : "pass its parts")}", Stand(f.Syntax.Token(TokenKind.Name)!.Value.Span, ""));
         }
-        if (f.Result != Ty.None && !f.Result.IsUnknown && AbiOf(f.Result) is null) {
-            Error("T017", ResultNode(f.Syntax)!.Value.Span, $"'{f.Name}' is exported, and {f.Result} does not cross a module boundary; return one number, or keep the function inside the module", Stand(f.Syntax.Token(TokenKind.Name)!.Value.Span, ""));
+        if (f.Result != Ty.None && !f.Result.IsUnknown && Crossing(f.Result) is null) {
+            Error("T017", ResultNode(f.Syntax)!.Value.Span, $"'{f.Name}' is exported, and {f.Result} does not cross a module boundary; return one number or one view, or keep the function inside the module", Stand(f.Syntax.Token(TokenKind.Name)!.Value.Span, ""));
         }
     }
 }

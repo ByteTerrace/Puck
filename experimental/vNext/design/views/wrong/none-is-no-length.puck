@@ -1,6 +1,6 @@
 // gives 0: wrong(18446744073709551615): S1. That length is how a result says none, and no view has it.
 module Wrong
 export fn wrong(count: u64) -> u64 {
-  let some = claim([u8], ptr(4096), count) else { return 0 }
+  let some = claim([u8], ptr(u64(4096)), count) else { return 0 }
   return length(some) + 1
 }

@@ -2,6 +2,6 @@
 module Wrong
 struct Big { bytes: [u8; 262144] }
 export fn wrong(count: u64) -> u64 {
-  let some = claim([Big], ptr(4096), count) else { return 0 }
+  let some = claim([Big], ptr(u64(4096)), count) else { return 0 }
   return size(some) + 1
 }

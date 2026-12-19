@@ -1,0 +1,63 @@
+// What the pieces of design/views are made of: a cursor that moves over bytes, and a writer that says whether all of it fitted.
+module Texts
+export struct Cursor { rest: [u8] }
+export struct Writer { to: &[u8] used: u64 full: bool }
+
+// The text up to the next stop, which the cursor then passes; none without one.
+export fn until(r: &Cursor, stop: u8) -> [u8]? {
+  let text = r.rest
+  for i in 0..length(text) bound 4294967295 {
+    if text[i] == stop {
+      r.rest = text[i + 1..]
+      return text[0..i]
+    }
+  }
+  return none
+}
+
+export fn equal(a: [u8], b: [u8]) -> bool {
+  if length(a) != length(b) { return false }
+  for i in 0..length(a) bound 4294967295 {
+    if a[i] != b[i] { return false }
+  }
+  return true
+}
+
+// Passes start where the cursor is at it.
+export fn follows(r: &Cursor, start: [u8]) -> bool {
+  let rest = r.rest
+  if length(start) > length(rest) or not equal(rest[0..length(start)], start) { return false }
+  r.rest = rest[length(start)..]
+  return true
+}
+
+// A decimal of 1 to 19 digits without a zero before others.
+export fn number(text: [u8]) -> u64? {
+  if length(text) == 0 or length(text) > 19 { return none }
+  if length(text) > 1 and text[0] == 48 { return none }
+  var v: u64 = 0
+  for i in 0..length(text) {
+    let c = text[i]
+    if c < 48 or c > 57 { return none }
+    v = sat(sat(v * 10) + u64(c - 48))
+  }
+  return v
+}
+
+// Adds a text whole or not at all. What did not fit is remembered, and written then has no answer.
+export fn put(w: &Writer, text: [u8]) {
+  let to = w.to
+  let used = w.used
+  let room = to[used..] else { return }
+  if length(text) > length(room) {
+    w.full = true
+    return
+  }
+  for i in 0..length(text) bound 4294967295 { room[i] = text[i] }
+  w.used = used + length(text)
+}
+export fn written(w: &Writer) -> [u8]? {
+  if w.full { return none }
+  let text = w.to[0..w.used] else { return none }
+  return text
+}

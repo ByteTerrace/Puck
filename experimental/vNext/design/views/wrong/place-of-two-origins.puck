@@ -3,7 +3,7 @@ module Wrong
 struct Cursor { rest: [u8] }
 fn wrong(r: &Cursor, own: bool) {
   let mine = stack(Cursor)
-  var w = r
-  if own { w = mine }
+  var w = &r
+  if own { w = &mine }
   w.rest = stack([u8; 64])
 }
