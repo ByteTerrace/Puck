@@ -59,6 +59,7 @@ export fn run(table: ptr, arena: ptr, boot: ptr) -> u32 {
 // The scratch pool holds a gpu block followed by the os block, a 256-event ring, a present region and a
 // result block. Keep the measured values as one object after the workers stop, never log on the frame thread.
 const report: u64 = 81920
+const report_bytes: u64 = 12288
 const region: u64 = 77824
 const ring: u64 = 69632
 const os: u64 = 65536
@@ -83,12 +84,26 @@ fn frames(host: Host, gpu: ptr, arena: ptr) -> u32 {
   store(u64, out + 256, host.now_ns())
   for f in 0..count bound 300 {
     store(u32, arena + 32, f)
+    let scans = load(u32, gpu + 232)
     let t = Gpu.begin_frame(host, gpu)
     if t != 0xFFFFFFFF {
       let alpha: u32 = if test == 3 then (f * 655) % 65536 else 32768
       if Gpu.execute(host, gpu, p, gpu + region, alpha, t) != 0 { return 1 }
       let r = Gpu.present(host, gpu)
       if r != 0 and r != 2 { return 2 }
+      if r == 2 { store(u32, out + 212, wrap(load(u32, out + 212) + 1)) }
+      // Save each new timestamp by present id before the executor's 64-entry ring wraps.
+      // Local clocks cannot be compared across a swapchain handover.
+      let fresh = min(wrap(load(u32, gpu + 232) - scans), 64)
+      for j in 0..fresh bound 64 {
+        let index = u64(wrap(scans + j) & 63)
+        let id = load(u64, gpu + 15360 + index * 16)
+        if id > 0 and id <= 300 {
+          let sample = out + 7168 + wrap(id - 1) * 16
+          store(u64, sample, load(u64, gpu + 16384 + index * 8))
+          store(u64, sample + 8, load(u64, gpu + 15368 + index * 16))
+        }
+      }
     }
     store(u64, out + 264 + u64(f) * 8, host.now_ns())
     store(u32, out + 2688 + u64(f) * 4, load(u32, gpu + 212))
@@ -246,8 +261,7 @@ fn session(host: Host, arena: ptr, gpu: ptr, window: ptr) -> bool {
     store(u32, out + 184, load(u32, props + 16))
   }
   for i in 0..6 { store(u64, out + 120 + i * 8, load(u64, gpu + 192 + i * 8)) }
-  for i in 0..256 { store(u64, out + 4096 + i * 8, load(u64, gpu + 14336 + i * 8)) }
-  for i in 0..64 { store(u64, out + 6400 + i * 8, load(u64, gpu + 16384 + i * 8)) }
+  for i in 0..128 { store(u64, out + 4096 + i * 8, load(u64, gpu + 14336 + i * 8)) }
   if test != 3 { store(u32, out + 100, Desktop.pixel(host, window, 400, 222)) }
   Gpu.close(host, gpu)
   host.release(p)
@@ -259,8 +273,8 @@ fn drive(host: Host, arena: ptr) -> u32 {
     store(ptr, address(pad) + 8, host.gate(60, 0x103, address(capabilities), 1167))
     store(ptr, address(pad) + 16, host.gate(61, 0x102, address(state), 1167))
   }
-  let gpu = host.reserve(1, 90112)
-  if gpu == null or host.commit(gpu, 90112) != 0 { return 0 }
+  let gpu = host.reserve(1, report + report_bytes)
+  if gpu == null or host.commit(gpu, report + report_bytes) != 0 { return 0 }
   host.seal()
   let out = gpu + report
   let w = gpu + os
@@ -269,7 +283,7 @@ fn drive(host: Host, arena: ptr) -> u32 {
   if Os.open(host, w, 640, 360, "Puck Windows", 12) != 0 { host.log("open failed", 11) return 0 }
   let window = ptr(host.handle_get(load(u32, w)))
   if not Desktop.exists(host, window) { return 0 }
-  if test == 3 and Desktop.expose(host, window) != 2 { host.log("occluded before session", 23) }
+  if test == 3 and not Desktop.visible(host, window, true) { host.log("occluded before session", 23) return 0 }
   store(u64, out + 32, Os.size(w))
   Os.pump(host, w, q)
   store(u64, q + 16, load(u64, q + 8))
@@ -278,7 +292,7 @@ fn drive(host: Host, arena: ptr) -> u32 {
   } else {
     if not session(host, arena, gpu, window) { return 0 }
   }
-  if test == 3 and Desktop.expose(host, window) != 2 { host.log("occluded after session", 22) }
+  if test == 3 and not Desktop.visible(host, window, false) { host.log("occluded after session", 22) return 0 }
   if test == 1 {
     if Os.request_size(host, w, 800, 450) != 0 { return 0 }
     drain(host, gpu)
@@ -302,7 +316,7 @@ fn drive(host: Host, arena: ptr) -> u32 {
   if not Desktop.exists(host, window) or Os.close(host, w) != 0 or Desktop.exists(host, window) { return 0 }
   store(u32, out, 0x57554B50)
   let digest = stack(32)
-  if host.store(out, 8192, digest) == 0 { host.log("finished", 8) }
+  if host.store(out, report_bytes, digest) == 0 { host.log("finished", 8) }
   return 0
 }
 foreign c {

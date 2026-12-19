@@ -74,7 +74,7 @@ public static partial class StubLaws {
         Assert.Equal(0, exit, "GUI stub exit");
         Assert.True(!output.Contains("Validation Error", StringComparison.Ordinal), "Vulkan validation rejected a call");
         Assert.True(output.Contains("finished", StringComparison.Ordinal), "the mapped driver finished");
-        var report = new Report(Directory.EnumerateFiles(objects).Where(f => new FileInfo(f).Length == 8192)
+        var report = new Report(Directory.EnumerateFiles(objects).Where(f => new FileInfo(f).Length == 12288)
             .Select(File.ReadAllBytes).Single(b => BitConverter.ToUInt32(b) == 0x57554B50));
         Assert.Equal((640UL << 32) | 360, report.Long(32), "initial client size");
         Assert.Equal(1u, report.Word(20), "WM_CLOSE delivered before destruction");
@@ -158,21 +158,26 @@ public static partial class StubLaws {
         var changes = Enumerable.Range(0, 300).Where(i => r.Word(2688 + i * 4) != (i == 0 ? 0 : r.Word(2684 + i * 4))).ToArray();
         var builds = r.Word(128);
         var extent = r.Long(24);
-        Console.WriteLine($"DWM refresh {refresh:F3} ms, {r.Long(120)}/300 presented, {r.Word(136)} skipped, " +
+        var afterHandover = late.Count(g => changes.Any(h => g.Frame >= h && g.Frame <= h + 2));
+        Console.WriteLine($"DWM refresh {refresh:F3} ms, {r.Long(120) - r.Word(212)}/300 presented, {r.Word(136)} skipped, " +
             $"call-to-call median {gaps.OrderBy(g => g.Ms).ElementAt(149).Ms:F3} ms, max {gaps.Max(g => g.Ms):F3} ms, " +
-            $"{late.Length} over refresh + 1 ms [{string.Join(" ", late.Take(25).Select(g => $"{g.Frame}:{g.Ms:F1}"))}], {missed} over 1.5 refreshes, " +
+            $"{late.Length} over refresh + 1 ms [{string.Join(" ", late.Select(g => $"{g.Frame}:{g.Ms:F1}"))}], {missed} over 1.5 refreshes, " +
+            $"{afterHandover} late within two frames of handover, SUBOPTIMAL acquire {r.Word(148)} present {r.Word(152)}, OUT_OF_DATE {r.Word(156)}, " +
             $"handovers [{string.Join(" ", changes)}], builds {builds} ({r.Word(112) - r.Word(108)}, {builds - r.Word(112)} per resize), " +
             $"retired {r.Word(132)}, extent {extent >> 32}x{(uint)extent}, features 0x{r.Features:x}");
-        foreach (var (offset, count, mask, label) in new[] { (4096, 144, 1u, "present_wait2"), (5120, 160, 16u, "IMAGE_FIRST_PIXEL_OUT") }) {
-            var observations = Enumerable.Range(0, (int)Math.Min(r.Word(count), 64))
-                .Select(i => (Id: r.Long(offset + i * 16), Ns: r.Long(offset + i * 16 + 8),
-                    Domain: mask == 16 ? r.Long(6400 + i * 8) : 0UL)).OrderBy(o => o.Id).ToArray();
+        foreach (var (count, mask, label) in new[] { (144, 1u, "present_wait2"), (160, 16u, "IMAGE_FIRST_PIXEL_OUT") }) {
+            var observations = Enumerable.Range(0, mask == 16 ? 300 : (int)Math.Min(r.Word(count), 64))
+                .Select(i => (Id: mask == 16 ? (ulong)i + 1 : r.Long(4096 + i * 16),
+                    Ns: r.Long((mask == 16 ? 7176 : 4104) + i * 16), Domain: mask == 16 ? r.Long(7168 + i * 16) : 0UL))
+                .Where(o => o.Ns != 0).OrderBy(o => o.Id).ToArray();
             var intervals = observations.Zip(observations.Skip(1)).Where(p => p.First.Id + 1 == p.Second.Id && p.First.Domain == p.Second.Domain)
                 .Select(p => ((double)p.Second.Ns - p.First.Ns) / 1e6).Order().ToArray();
             Console.WriteLine($"{label}: {r.Word(count)} observations, {intervals.Length} consecutive intervals, " +
-                $"median {(intervals.Length > 0 ? intervals[intervals.Length / 2] : 0):F3} ms, {intervals.Count(ms => ms > refresh * 1.5)} over 1.5 refreshes");
+                $"median {(intervals.Length > 0 ? intervals[intervals.Length / 2] : 0):F3} ms, max {intervals.LastOrDefault():F3} ms, " +
+                $"{intervals.Count(ms => ms > refresh + 1)} over refresh + 1 ms, {intervals.Count(ms => ms > refresh * 1.5)} over 1.5 refreshes");
             if ((r.Features & mask) != 0) {
                 if (mask == 16) {
+                    Assert.Equal(0u, r.Word(180), "query timing domains");
                     Console.WriteLine($"scan-out domain {r.Word(176)}, id {r.Long(168)}, offered {r.Word(184)}");
                     Assert.True(Enumerable.Range(0, (int)r.Word(184)).Any(i => r.Word(6208 + 4 * i) == r.Word(176) &&
                         r.Long(6272 + 8 * i) == r.Long(168)), "the swapchain advertised the chosen timing domain");
@@ -183,7 +188,8 @@ public static partial class StubLaws {
                 }
             }
         }
-        Assert.True(r.Long(120) >= 290 && gaps.Max(g => g.Ms) < 150, "frame session within bounds");
+        Assert.Equal(r.Word(156), r.Word(212), "no failed present except OUT_OF_DATE on resize");
+        Assert.True(r.Long(120) - r.Word(212) >= 290 && gaps.Max(g => g.Ms) < 150, "frame session within bounds");
         Assert.Equal(2u, r.Word(8), "two size events");
         Assert.Equal((800u << 16) | 450, r.Word(12), "first resize");
         Assert.Equal((960u << 16) | 540, r.Word(16), "second resize");

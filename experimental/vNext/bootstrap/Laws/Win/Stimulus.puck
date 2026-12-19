@@ -14,7 +14,6 @@ foreign win64 {
   fn move(window: ptr, after: i64, x: i32, y: i32, width: i32, height: i32, flags: u32) -> i32
   fn find_at(point: u64) -> ptr
   fn to_screen(window: ptr, point: ptr) -> i32
-  fn mode(window: ptr, index: i32) -> u32
 }
 export fn post(host: Host, window: ptr, message: u32, w: u64, l: u64) -> bool {
   return post_message(host.sym("user32.dll", "PostMessageW"), window, message, w, l) != 0
@@ -41,15 +40,12 @@ export fn pixel(host: Host, window: ptr, x: i32, y: i32) -> u32 {
 export fn exists(host: Host, window: ptr) -> bool {
   return is_window(host.sym("user32.dll", "IsWindow"), window) != 0
 }
-export fn expose(host: Host, window: ptr) -> u32 {
-  let set = host.sym("user32.dll", "SetWindowPos")
-  if move(set, window, -1, 100, 100, 0, 0, 0x41) == 0 { return 0 }
+// Only for the pacing measurement. An occluded swapchain may never get a scan-out timestamp.
+export fn visible(host: Host, window: ptr, raise: bool) -> bool {
+  if raise and move(host.sym("user32.dll", "SetWindowPos"), window, -1, 100, 100, 0, 0, 0x41) == 0 { return false }
   let pt = stack(8)
   store(i32, pt, 320)
   store(i32, pt + 4, 180)
-  to_screen(host.sym("user32.dll", "ClientToScreen"), window, pt)
-  let flags = mode(host.sym("user32.dll", "GetWindowLongW"), window, -20)
-  if (flags & 8) == 0 { host.log("not topmost", 11) }
-  if find_at(host.sym("user32.dll", "WindowFromPoint"), load(u64, pt)) != window { return 1 }
-  return 2
+  if to_screen(host.sym("user32.dll", "ClientToScreen"), window, pt) == 0 { return false }
+  return find_at(host.sym("user32.dll", "WindowFromPoint"), load(u64, pt)) == window
 }
