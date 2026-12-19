@@ -31,12 +31,12 @@ public static partial class StubLaws {
             .Concat(Directory.GetFiles(Path.Combine(Src, "stub", platform == ExecutablePlatform.Windows ? "win" : "linux"), "*.puck"))
             .Order(StringComparer.Ordinal);
 
-    /// <summary>A stub's executable for a platform, linked in-process from its sources with the root module given.</summary>
-    internal static byte[] StubBytes(ExecutablePlatform platform, string rootSource, bool named = true) {
+    /// <summary>A stub's executable for a platform, linked in-process from its sources with the root module given. A session builds but that module again.</summary>
+    internal static byte[] StubBytes(ExecutablePlatform platform, string rootSource, bool named = true, Session? session = null) {
         var root = Src;
         var sources = ReleaseFiles(platform).Where(f => Path.GetFileName(f) != "root.puck")
             .Select(f => new Source(Path.GetRelativePath(root, f).Replace('\\', '/'), File.ReadAllText(f))).Append(new Source("stub/root.puck", rootSource)).ToList();
-        var c = new Session().Compile(sources, false);
+        var c = (session ?? new Session()).Compile(sources, false);
         Assert.True(c.Succeeded, string.Join("\n", c.Diagnostics));
         var image = Builder.Executable(c.Modules["Stub"], c.Modules, platform);
         return platform == ExecutablePlatform.Windows
