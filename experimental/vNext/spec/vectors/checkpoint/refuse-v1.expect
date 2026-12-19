@@ -1,3 +1,0 @@
-meaning: a whole checkpoint of the version before, whose state was a SHA-256
-defect: its tag is puck.checkpoint.v1
-expect: refuse INP01

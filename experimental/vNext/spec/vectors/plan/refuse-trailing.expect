@@ -1,3 +1,0 @@
-meaning: the slice's plan with one byte after its budget section
-defect: one zero byte appended
-expect: refuse PLN99

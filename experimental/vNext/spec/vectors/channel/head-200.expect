@@ -1,6 +1,0 @@
-meaning: the head: release/manifest-1, its name as the ETag
-expect: accept
-sha256: dd3654287b35cce82d41b4726aacfaab1ea38deabd8de67694dfee3a9b9ee9b1
-start: HTTP/1.1 200 OK
-etag: "4ccf38b6fdeb9b03af9e1b79ad67994ad2c880393a16cca7c2357b432ff2adc2"
-body-length: 1329

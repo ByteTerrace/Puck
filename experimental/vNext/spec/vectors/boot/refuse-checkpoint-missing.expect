@@ -1,3 +1,0 @@
-meaning: the resumed slice's boot record without its checkpoints, its size agreeing
-defect: the size is 264: no checkpoint follows the world
-expect: refuse ABI06

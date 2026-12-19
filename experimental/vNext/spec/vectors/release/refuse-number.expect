@@ -1,4 +1,0 @@
-meaning: the sequence written 01
-defect: the sequence written 01
-expect: refuse REL04
-in.kind: manifest

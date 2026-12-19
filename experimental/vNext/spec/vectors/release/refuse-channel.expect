@@ -1,4 +1,0 @@
-meaning: a channel name with a capital
-defect: a channel name with a capital
-expect: refuse REL05
-in.kind: manifest

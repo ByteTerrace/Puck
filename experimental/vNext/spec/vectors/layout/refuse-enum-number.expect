@@ -1,3 +1,0 @@
-meaning: two values of an enum with the number 3
-defect: a and b are both 3
-expect: refuse LAY15

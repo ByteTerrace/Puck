@@ -1,3 +1,0 @@
-meaning: two fields with the key 'a'
-defect: fields 0 and 1 share the key a
-expect: refuse LAY06

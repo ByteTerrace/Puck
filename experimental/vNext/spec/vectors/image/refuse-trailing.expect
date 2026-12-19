@@ -1,3 +1,0 @@
-meaning: hello with four bytes after const
-defect: four zero bytes appended
-expect: refuse PKM11

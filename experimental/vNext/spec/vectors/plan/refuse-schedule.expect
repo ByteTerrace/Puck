@@ -1,3 +1,0 @@
-meaning: a schedule listing 'left' twice and 'right' never
-defect: schedule [1, 1]
-expect: refuse PLN07

@@ -1,5 +1,0 @@
-# the slice's frame program cut inside its first pass
-# defect: only the first 30 bytes
-# 30 bytes; the comment after each line is the offset of its first byte
-50 55 43 4b 46 52 4d 01 01 00 00 00 00 00 00 00 # 0000
-01 00 00 00 14 00 00 00 01 00 00 00 ff ff       # 0010

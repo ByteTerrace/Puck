@@ -53,14 +53,11 @@ public sealed record SigningSettings(string Tool, string? Library, string? Metad
 
 /// <summary>Signs programs with SignTool, and asks Windows what it thinks of a signature.</summary>
 public static class Authenticode {
-    /// <summary>TRUST_E_NOSIGNATURE: no signature.</summary>
-    public const uint NoSignature = 0x800B0100;
-
     /// <summary>
-    /// The program signed, its signature asked about (<paramref name="trust"/>, 0 for trusted) before anyone is given it. SignTool ends with 2 when
+    /// Windows checks the signature before anyone is given the signed program. SignTool ends with 2 when
     /// the time stamp failed, which is a failure here; and the signed file must be the given one and a signature, nothing else.
     /// </summary>
-    public static byte[] Sign(string name, byte[] program, SigningSettings settings, Func<string, uint> trust) {
+    public static byte[] Sign(string name, byte[] program, SigningSettings settings) {
         var dir = Directory.CreateTempSubdirectory("puck-sign-").FullName;
         try {
             var path = Path.Combine(dir, "puck.exe");
@@ -77,7 +74,7 @@ public static class Authenticode {
             Require.That(p.ExitCode == 0, "REL28", $"{name} was not signed: signtool ended with {p.ExitCode}{(p.ExitCode == 2 ? ", a warning, which a failed time stamp is" : "")}; it said: {said.Trim()}");
             var signed = File.ReadAllBytes(path);
             Require.That(PeSignature.Has(signed) && PeSignature.Remove(signed) is { } body && body.AsSpan().SequenceEqual(program), "REL28", $"{name} was not signed: signtool ended with 0, but its file is not the given program and a signature");
-            var status = trust(path);
+            var status = Trust(path);
             Require.That(status == 0, "REL27", $"{name}'s signature is not trusted by this Windows (0x{status:x8}: {Marshal.GetPInvokeErrorMessage(unchecked((int)status))}); sign it with a certificate players' Windows trusts");
             return signed;
         } finally {
@@ -86,12 +83,12 @@ public static class Authenticode {
     }
 
     /// <summary>What Windows says of bytes' signature, written where it can read them.</summary>
-    public static uint Trust(byte[] program, Func<string, uint> trust) {
+    public static uint Trust(byte[] program) {
         var dir = Directory.CreateTempSubdirectory("puck-trust-").FullName;
         try {
             var path = Path.Combine(dir, "puck.exe");
             File.WriteAllBytes(path, program);
-            return trust(path);
+            return Trust(path);
         } finally {
             Directory.Delete(dir, recursive: true);
         }

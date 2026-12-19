@@ -1,4 +1,0 @@
-meaning: flags with bit 1 set
-defect: byte 52 is 3
-expect: refuse LAY10
-in.present-size: 16

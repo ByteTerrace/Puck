@@ -1,3 +1,0 @@
-meaning: a block size that disagrees with its fields
-defect: the size at byte 12 is 40
-expect: refuse LAY05

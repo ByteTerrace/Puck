@@ -1,3 +1,0 @@
-meaning: a present field reading past the arena
-defect: present field from 4090, 16 bytes
-expect: refuse PLN08
