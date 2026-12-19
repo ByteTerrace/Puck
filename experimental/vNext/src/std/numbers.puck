@@ -141,3 +141,17 @@ example {
   magnitude(v = (3, 4)) == 5
   magnitude(v = (30000000000000, 40000000000000)) == 50000000000000
 }
+
+/// The distance from point `a` to point `b` in the plane.
+export fn distance(a: fixed64x2, b: fixed64x2) -> fixed64 { return magnitude(v = b - a) }
+
+example {
+  distance(a = (1, 2), b = (4, 6)) == 5
+}
+
+/// The distance from point `a` to point `b` in space.
+export fn distance3(a: fixed64x3, b: fixed64x3) -> fixed64 { return magnitude3(v = b - a) }
+
+example {
+  distance3(a = (1, 2, 3), b = (3, 5, 9)) == 7
+}
