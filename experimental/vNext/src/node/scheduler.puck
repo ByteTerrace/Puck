@@ -1520,7 +1520,7 @@ fn ring_saver(host: Host, node: &State) {
 // The tick thread's part, between two ticks: takes the last save's answer, and copies the arena of the world whose save has been due the longest
 // if the save thread is free. Gives the host time the next is due.
 fn save_play(host: Host, node: &State, now: u64, next: u64) -> u64 {
-  if add(u32, address(node.saver.word), 0) == 3 { answered(host, &node) }
+  if add(u32, address(node.saver.word), 0) == 3 { answered(&node) }
   if node.saver.short != 0 { return never }
   var at = never
   var pick: u32 = 0
@@ -1559,34 +1559,36 @@ fn copy_arena(host: Host, node: &State, w: &World, g: &Generation, i: u32, now: 
   ring_saver(host, &node)
 }
 
-// What the stub answered to the last save, on the tick thread: the world goes on from it, or the log says once that it failed.
-fn answered(host: Host, node: &State) { answer_to(host, &node, &node.worlds[min(node.saver.world, worlds_most - 1)]) }
-
-fn answer_to(host: Host, node: &State, w: &World) {
-  let answer = node.saver.answer
-  if answer == 0 {
-    Bytes.copy(address(w.from), address(node.saver.name), 32)
-    w.saved = node.saver.tick
-    w.save_failed = 0
+// What the stub answered to the last save, on the tick thread: the world goes on from it or stops asking.
+fn answered(node: &State) {
+  let i = min(node.saver.world, worlds_most - 1)
+  if node.saver.answer == 0 {
+    Bytes.copy(address(node.worlds[i].from), address(node.saver.name), 32)
+    node.worlds[i].saved = node.saver.tick
   }
+  if node.saver.answer == 2 or node.saver.answer == 3 { node.worlds[i].unsaved = 1 }
+  let was = exchange(u32, address(node.saver.word), 0)
+}
+
+// Only the save thread writes save_failed. Output may wait on another writer.
+fn report_save(host: Host, w: &World, answer: u32) {
+  if answer == 0 { w.save_failed = 0 }
   if answer == 1 and w.save_failed == 0 {
     w.save_failed = 1
     log_world(host, &w, "its play could not be saved now; it goes on, and is saved again in a minute")
   }
-  if answer == 2 or answer == 3 { w.unsaved = 1 }
   if answer == 3 {
     let line = stack(256)
     store(u8, line + explain(line, Refusal.unfollowed), 0)
     log_world(host, &w, line)
   }
-  let was = exchange(u32, address(node.saver.word), 0)
 }
 
 // As run ends, before it keeps the worlds itself: a save whose record is not being written yet is dropped, and one that is has its answer first.
 fn end_saves(host: Host, node: &State) {
   if swap_if(u32, address(node.saver.word), 1, 0) == 1 { return }
   while add(u32, address(node.saver.word), 0) == 2 bound 4294967295 { let woken = host.wait(address(node.saver.word), 2, never) }
-  if add(u32, address(node.saver.word), 0) == 3 { answered(host, &node) }
+  if add(u32, address(node.saver.word), 0) == 3 { answered(&node) }
 }
 
 // The worker's part: room in the saves pool for the largest arena that plays.
@@ -1683,11 +1685,13 @@ export fn save_thread(host: Host, node: &State, argument: u64) -> u32 {
     let word = address(node.saver.word)
     if add(u32, word, 0) == 1 {
       node.saver.answer = host.save(address(node.saver.body), address(node.saver.from), saves() + 11, node.saver.count, word, address(node.saver.name))
+      report_save(host, &node.worlds[min(node.saver.world, worlds_most - 1)], node.saver.answer)
       // The tick thread took the word back if the save was dropped.
       if swap_if(u32, word, 2, 3) != 2 { let was = swap_if(u32, word, 1, 3) }
       host.wake(word, 1)
       ring_ticks(host, &node)
     }
+    if node.control != Control.run { break }
     let woken = host.wait(address(node.saver.bell), rung, never)
   }
   return 0
