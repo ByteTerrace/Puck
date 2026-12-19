@@ -9,6 +9,7 @@ export const wait_slack: u64 = 1000000        // host.wait ends at most this lat
 const late_step: u64 = 1000000                // how much longer the lead is after a frame that came too late for its refresh
 const behind_panel: u64 = 300000              // how far over the shortest cycle a variable display's frames start
 const epoch: u64 = 64                         // the presents whose least lag counts as lately
+const doubts: u32 = 3                         // how many returns in a row must come late before one is believed
 const second: u64 = 1000000000                // what a lag is kept plus, so that one before its refresh is a number too; one of more than that is none
 
 /// What Os.last_refresh says of the display, 24 bytes.
@@ -55,6 +56,8 @@ export struct Block {
   lead: u64              // how long before a refresh a frame starts
   least: u64             // the least lag from a refresh to the return that says a present was seen there, of the last epoch,
   lately: u64            // and of this one; both plus a second, 0 with none
+  doubted: u32           // how many of the last returns in a row came late,
+  doubt: u64             // and the least number of refreshes any of them did
   left: u64              // when the last frame or try ended, 0 before the first
   between: u64           // since the last present, what its record's between, lost and tries will say
   lost: u64
@@ -69,6 +72,7 @@ export fn switch_to(p: &Block) {
   p.first = wrap(p.presented + 1)
   p.seen = p.presented
   p.asked = 0
+  p.doubted = 0
   p.least = 0
   p.lately = 0
 }
@@ -149,7 +153,7 @@ export fn waited(p: &Block, id: u64, from: u64, now: u64, done: bool) {
 }
 
 /// Present id took effect. How long a return comes after its refresh is the system's own (KWin: 10.7 ms of 16.7), so it is judged by the least
-/// lag seen lately: one later by cycles, rounded, was seen that many refreshes after the one it was believed to hold, and those behind it after it.
+/// lag seen lately: one later by cycles, from two thirds of one, seems seen that many refreshes after the one it was believed to hold, and those behind it after it.
 fn took_effect(p: &Block, id: u64, since: u64, at: u64) {
   let cycle = p.display.cycle
   let r = id & 63
@@ -161,7 +165,13 @@ fn took_effect(p: &Block, id: u64, since: u64, at: u64) {
     p.lately = if p.lately == 0 then lag else min(p.lately, lag)
     p.least = if p.least == 0 then lag else min(p.least, lag)
   }
-  let late = if p.least == 0 then 0 else wrap(sat(lag - wrap(p.least + wrap(at - since))) + cycle / 2) / max(cycle, 1)
+  // One late return may be the compositor's own. A frame that was late leaves those behind it late too, until it is made up for.
+  let seems = if p.least == 0 then 0 else wrap(sat(lag - wrap(p.least + wrap(at - since))) + cycle / 3) / max(cycle, 1)
+  p.doubted = if seems == 0 then 0 else wrap(p.doubted + 1)
+  p.doubt = if p.doubted <= 1 then seems else min(p.doubt, seems)
+  if p.doubted < doubts { return }
+  p.doubted = 0
+  let late = p.doubt
   if late != 0 {
     p.lead = wrap(p.lead + late_step)
     move(&p.records[r], wrap(p.records[r].holds + late * cycle))

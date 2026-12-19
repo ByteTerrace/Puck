@@ -8,13 +8,19 @@ laws: gpu/pace
 
 bug: no return is ever late
 in: src/gpu/pacer.puck
-- let late = if p.least == 0 then 0 else
-+ let late = if p.least != 0 then 0 else
+- let seems = if p.least == 0 then 0 else
++ let seems = if p.least != 0 then 0 else
+laws: gpu/pace
+
+bug: one late return is believed
+in: src/gpu/pacer.puck
+- const doubts: u32 = 3
++ const doubts: u32 = 1
 laws: gpu/pace
 
 bug: any return later than the least is a refresh late
 in: src/gpu/pacer.puck
-- wrap(at - since))) + cycle / 2) / max(cycle, 1)
+- wrap(at - since))) + cycle / 3) / max(cycle, 1)
 + wrap(at - since))) + cycle - 1) / max(cycle, 1)
 laws: gpu/pace
 
