@@ -225,11 +225,24 @@ public sealed partial class Checker {
 
     Ty.Record Struct(Syntax s, string name) {
         var members = new List<Ty.Member>();
+        long end = 0;
+        var align = 1;
         foreach (var m in s.All(SyntaxKind.Member)) {
             if (m.Token(TokenKind.Name) is not { } mn || m.Nodes.Count == 0) {
                 continue;
             }
             var type = Stored(m.Nodes[0]);
+            if (!type.IsBroken) {
+                var (size, a) = Measure.Of(type.InMemory(), LayoutRule.State);
+                align = Math.Max(align, a);
+                var next = ((end + a - 1) / a * a) + size;
+                if ((next + align - 1) / align * align > int.MaxValue) {
+                    Error("R008", m.Nodes[0].Span, $"struct '{name}' exceeds {int.MaxValue} bytes", Replace(m.Nodes[0].Span, "u8"));
+                    type = Ty.Unknown;
+                } else {
+                    end = next;
+                }
+            }
             if (members.Any(x => x.Name == m.TextOf(mn))) {
                 Error("N002", mn.Span, $"'{m.TextOf(mn)}' already names a member of '{name}'; names are distinct", Replace(mn.Span, m.TextOf(mn) + "2"));
             } else {
@@ -370,8 +383,8 @@ public sealed partial class Checker {
 
     /// <summary>Refuses an export that rests on a type of this module's that is not exported.</summary>
     void Rests(Ty type, Span span, string what) {
-        while (type is Ty.Array or Ty.Table) {
-            type = type is Ty.Array a ? a.Element : ((Ty.Table)type).Element;
+        while (type is Ty.Array or Ty.Table or Ty.View or Ty.Maybe) {
+            type = type switch { Ty.Array a => a.Element, Ty.Table t => t.Element, Ty.View v => v.Element, _ => ((Ty.Maybe)type).Of };
         }
         var name = type switch { Ty.Record { Home: "" } r => r.Name, Ty.Enum { Home: "" } e => e.Name, _ => null };
         if (name is not null && module.Declarations.TryGetValue(name, out var s) && !s.Exported) {
@@ -422,14 +435,16 @@ public sealed partial class Checker {
             }
         }
         if (ResultNode(f.Syntax) is { } r) {
-            f.Result = r.Kind == SyntaxKind.MaybeType ? Type(r.Nodes[0]) is { IsUnknown: false } given ? new Ty.Maybe(given) : Ty.Unknown : Type(r);
-            if (f.Result.HoldsArray) {
-                Error("T011", r.Span, $"{f.Result} holds an array, so it is reached in place and not returned; take a reference to where it goes", Replace(r.Span, "u32"));
-                f.Result = Ty.Unknown;
+            var maybe = r.Kind == SyntaxKind.MaybeType;
+            f.Result = maybe ? Type(r.Nodes[0]) is { IsUnknown: false } given ? new Ty.Maybe(given) : new Ty.Maybe(Ty.Unknown) : Type(r);
+            var (returned, span) = maybe ? (((Ty.Maybe)f.Result).Of, r.Nodes[0].Span) : (f.Result, r.Span);
+            if (returned.HoldsArray) {
+                Error("T011", span, $"{returned} holds an array, so it is reached in place and not returned; take a reference to where it goes", Replace(span, "u32"));
+                f.Result = maybe ? new Ty.Maybe(Ty.Unknown) : Ty.Unknown;
             }
-            if (f.Result is Ty.Table) {
-                Error("T011", r.Span, "a table is a constant and cannot be returned", Replace(r.Span, "u32"));
-                f.Result = Ty.Unknown;
+            if (returned is Ty.Table) {
+                Error("T011", span, "a table is a constant and cannot be returned", Replace(span, "u32"));
+                f.Result = maybe ? new Ty.Maybe(Ty.Unknown) : Ty.Unknown;
             }
         }
         foreach (var (type, span) in f.Parameters.Select(p => (p.Type, p.Span)).Append((f.Result, f.Syntax.Span))) {
@@ -584,7 +599,16 @@ public sealed partial class Checker {
         }
         var element = Stored(s.Nodes[0]);
         var count = Whole(s.Nodes[1], "an array's length");
-        return element.IsUnknown || count is null ? Ty.Unknown : new Ty.Array(element, (int)Math.Min(count.Value, 1 << 24));
+        if (element.IsUnknown || element.IsBroken || count is null) {
+            return Ty.Unknown;
+        }
+        var stride = new Ty.View(element, true).Stride;
+        var most = int.MaxValue / stride;
+        if (count.Value > most) {
+            Error("R008", s.Nodes[1].Span, $"an array of {element} holds at most {most} elements of {stride} bytes", Replace(s.Nodes[1].Span, $"{most}"));
+            return Ty.Unknown;
+        }
+        return new Ty.Array(element, (int)count.Value);
     }
 
     /// <summary><c>&amp;World</c>: a parameter that names a struct in memory; <c>&amp;State</c> is this module's own state.</summary>

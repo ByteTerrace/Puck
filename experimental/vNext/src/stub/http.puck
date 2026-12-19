@@ -261,7 +261,8 @@ fn store_body(c: &Connection, count: u64, most: u64, writer: ptr) -> u32 {
 
 // Reads the body's count bytes into a buffer; 0, 1 when the connection ends inside it, or 12 when it does not fit.
 fn read_body(c: &Connection, count: u64, into: ptr, capacity: u64) -> u32 {
-  var rest = claim(&[u8], into, capacity)[0..count] else { return 12 }
+  if count > capacity { return 12 }
+  var rest = claim(&[u8], into, count) else { return 12 }
   while length(rest) > 0 bound 4294967295 {
     let part = next(&c, length(rest)) else { return 1 }
     if length(part) > length(rest) { return 12 }

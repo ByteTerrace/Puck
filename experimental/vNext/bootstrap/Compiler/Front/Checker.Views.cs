@@ -39,7 +39,14 @@ public sealed partial class Checker {
             Error("T026", inner.Nodes[0].Span, $"memory holds no {element}; a view is of numbers, structs or views", Replace(inner.Nodes[0].Span, "ptr"));
             return Ty.Unknown;
         }
-        var view = new Ty.View(element, s.Kind == SyntaxKind.ReferenceType, count is { } n ? (int)Math.Min(n, 1 << 24) : null);
+        var view = new Ty.View(element, s.Kind == SyntaxKind.ReferenceType);
+        if (count is { } n) {
+            if (n > view.Lengths.High) {
+                Error("R008", inner.Nodes[1].Span, $"a view of {element} holds at most {view.Lengths.High} elements of {view.Stride} bytes", Replace(inner.Nodes[1].Span, $"{view.Lengths.High}"));
+                return Ty.Unknown;
+            }
+            view = view with { Count = (uint)n };
+        }
         return place || !view.IsPlace ? view : OutOfPlace(view, s.Span);
     }
 
@@ -65,12 +72,14 @@ public sealed partial class Checker {
     /// <summary>What an expression is as a view: a view, or an array in memory, which is one of itself. Null where it is neither.</summary>
     Seen? See(Expr e) {
         if (e is MemoryRead { Type: Ty.Array array } place) {
-            return new(new Ty.View(array.Element, !place.Only, array.Count), place.At, Number(array.Count), null);
+            var at = place.At.Type == Ty.Ptr ? place.At : new Retyped(Ty.Ptr, place.At);
+            e = View(new Ty.View(array.Element, !place.Only, (uint)array.Count), at, Number(array.Count));
         }
         if (e.Type is not Ty.View type) {
             return null;
         }
-        if (e is Build { Parts: var parts }) {
+        // A projection may discard either part. Only split them if neither needs to run first.
+        if (e is Build { Eager: true, Parts: var parts }) {
             return new(type, parts[0], parts.Count > 1 ? parts[1] : Number(type.Count!.Value), null);
         }
         Statement? first = null;
@@ -195,7 +204,7 @@ public sealed partial class Checker {
         if (t.IsSigned && e.Range.Low < 0 && !Inside(Constant(e.Type, 0), 0, e, "R011", s.Span, () => $"this is proved only to lie from {e.Range.Low}, and a view has nothing before its start", Replace(s.Span, $"max({s.Text}, 0)"))) {
             return null;
         }
-        var (low, high) = (BigInteger.Max(0, e.Range.Low), e.Range.High);
+        var (low, high) = (BigInteger.Max(0, e.Range.Low), BigInteger.Max(0, e.Range.High));
         return e.Type == Ty.U64 ? e : e is Literal ? Number(low) : new Cast(Ty.U64, t.IsSigned ? ConvertOp.Wrap : ConvertOp.Convert, e) { Range = new Range(low, high) };
     }
 
@@ -251,6 +260,21 @@ public sealed partial class Checker {
         return Through(v.Type.Element, After(v.First, Vouch(new Advance(v.At, i, v.Type.Stride))), !v.Type.Writes);
     }
 
+    /// <summary>The same type without permission to write through any view it holds.</summary>
+    static Ty ReadOnly(Ty type) => type switch {
+        Ty.View v => new Ty.View(ReadOnly(v.Element), false, v.Count),
+        Ty.Array a => new Ty.Array(ReadOnly(a.Element), a.Count),
+        Ty.Record r when Writable(r) => r with { Members = r.Members.Select(m => m with { Type = ReadOnly(m.Type) }).ToArray() },
+        _ => type,
+    };
+
+    static bool Writable(Ty type) => type switch {
+        Ty.View v => v.Writes || Writable(v.Element),
+        Ty.Array a => Writable(a.Element),
+        Ty.Record r => r.Members.Any(m => Writable(m.Type)),
+        _ => false,
+    };
+
     /// <summary>What lies at a place reached by a view: reading it is no node's work, for the view answers for the memory.</summary>
     Expr Through(Ty type, Expr at, bool only) {
         if (where is Where.Shader or Where.Push) {
@@ -258,6 +282,9 @@ public sealed partial class Checker {
             return UnknownValue;
         }
         current.Effect |= Effect.Sim;
+        if (only) {
+            type = ReadOnly(type);
+        }
         var read = new MemoryRead(type, at) { Only = only, Viewed = true };
         return type.Scalar?.Kind == Kind.Snorm16 ? new Cast(Ty.Fixed64, ConvertOp.Convert, read) { Range = new Range(-Formats.Fixed.One, Formats.Fixed.One) } : read;
     }
@@ -289,10 +316,18 @@ public sealed partial class Checker {
             : $"this start is not proved to lie in '{s.Nodes[0].Text}': it may be {Said(a)}, and the view has {Said(v.Length)} elements; ask with an if, or give the let or the assignment an else", empty)) {
             return UnknownValue;
         }
+        // The start gives both the address and the length. Read it once, after the source and before the end.
+        Statement? start = null;
+        if (!a.Eager) {
+            (start, a) = Keep(a);
+        }
+        var (low, high) = (BigInteger.Max(0, b.Range.Low - a.Range.High), BigInteger.Min(b.Range.High, v.Length.Range.High));
         var none = a is Literal { Range.High.IsZero: true };
-        var length = none ? b : a is Literal x && b is Literal y ? Number(y.Range.Low - x.Range.Low)
-            : new Operate(Ty.U64, Arith.Sub, Mode.Proved, b, a) { Range = new(BigInteger.Max(0, b.Range.Low - a.Range.High), BigInteger.Max(0, b.Range.High - a.Range.Low)) };
-        return View(v.Type with { Count = null }, After(before, Vouch(none ? v.At : new Advance(v.At, a, v.Type.Stride))), length);
+        var length = none ? (b.Range.High <= high ? b : b with { Range = new(b.Range.Low, BigInteger.Max(b.Range.Low, high), b.Range.NotZero) })
+            : a is Literal x && b is Literal y ? Number(y.Range.Low - x.Range.Low)
+            : new Operate(Ty.U64, Arith.Sub, Mode.Proved, b, a) { Range = new(low, BigInteger.Max(low, high - a.Range.Low)) };
+        var part = View(v.Type with { Count = null }, Vouch(none ? v.At : new Advance(v.At, a, v.Type.Stride)), length);
+        return After(before, After(start, part));
     }
 
     /// <summary>What <c>[...]</c> stands after: a view, an array in memory, or a table, which is a view that only reads.</summary>
@@ -342,7 +377,7 @@ public sealed partial class Checker {
         }
         var view = new Ty.View(element, writes);
         return Inside(n, 0, Number(view.Lengths.High), "R011", args[2].Value.Span, () => $"a view has at most {view.Lengths.High} elements of {view.Stride} bytes, 2^32 - 1 bytes together, and this may be {Said(n)}", Replace(args[2].Value.Span, $"min({args[2].Value.Text}, {view.Lengths.High})"))
-            ? View(view, Vouch(at), n) : UnknownValue;
+            ? View(view, Vouch(at), n.Range.High <= view.Lengths.High ? n : n with { Range = new(n.Range.Low, BigInteger.Max(n.Range.Low, view.Lengths.High), n.Range.NotZero) }) : UnknownValue;
     }
 
     /// <summary><c>stack([T; N])</c> and <c>stack(Cursor)</c>: zeroed memory of the function's own, as what it is for. Null for <c>stack(64)</c>.</summary>
@@ -371,7 +406,7 @@ public sealed partial class Checker {
             return Bad("R008", first.Span, $"a buffer of {bytes} bytes is over 1048576, the most one function's frame holds; reserve it from a pool", Stand(s.Span, "0"));
         }
         var buffer = new Buffer((int)bytes);
-        return named is not null ? new Retyped(new Ty.Ref(named), buffer) : new Build(new Ty.View(element, true, (int)count), new Expr[] { buffer });
+        return named is not null ? new Retyped(new Ty.Ref(named), buffer) : new Build(new Ty.View(element, true, (uint)count), new Expr[] { buffer });
     }
 
     // ---- fitting
@@ -398,12 +433,14 @@ public sealed partial class Checker {
         if (s.Kind is SyntaxKind.Name && !locals.ContainsKey(s.Text) || s.Kind is SyntaxKind.ViewType or SyntaxKind.ArrayType || TypeNamed(s) is not null) {
             return null;
         }
-        var quiet = Quietly(s, null);
-        return quiet.Type is Ty.View || Quiet().BindPlace(s, null) is MemoryRead { Type: Ty.Array, Viewed: true } ? See(BindPlace(s, null)) : null;
+        return Quiet().BindPlace(s, null).Type is Ty.View or Ty.Array or Ty.Maybe { Of: Ty.View } ? See(Bind(s, null)) : null;
     }
 
     /// <summary>A view, an array in memory or a table where a view is wanted; null where this is not how it fits.</summary>
     Expr? Fitted(Expr e, Ty want, Span span) {
+        if (e.Type is Ty.Record rx && want is Ty.Record ry && (rx.Home, rx.Name) == (ry.Home, ry.Name) && rx != ry) {
+            return Writable(ry) ? Bad("N011", span, $"this was reached through a view that only reads, and {ry} writes", Stand(span, Zero(ry))) : new Retyped(ry, e);
+        }
         if (want is not Ty.View to || See(e) is not { } v || v.Type.Element != to.Element) {
             return null;
         }

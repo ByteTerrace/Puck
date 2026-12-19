@@ -1583,6 +1583,7 @@ fn launch(root: ptr, given: ptr, manifest: ptr, named: ptr, sequence: u64, first
       say("refused: the boot record's pages\n")
       return 1
     }
+    Host.set_boot(record)
     let result = run(target, host, block, record)
     Os.release(record)
     if result != 1 {

@@ -118,6 +118,18 @@ Hold `worlds/<WorldId>` for the process lifetime. Allow 0.5 s total for all worl
 exit 3 if all are held. Other lock errors log a warning and the world runs. Reread checkpoints after acquiring the
 worlds so a previous process's final save reaches the boot record.
 
+**A device world is saved once a minute as it plays**, so a crash or power cut costs a minute and the time of a save.
+Between two ticks the tick thread copies the arena, and the save thread gives it to `host.save` ([abi §5](abi.md)).
+Recordings hash the same with saves or without, and a replay is not saved.
+
+- One copy at a time and no queue. A failed save is lost, play goes on, and it is said once until one succeeds (`REL35`, `REL23`).
+- A quit drops a save whose record is not yet being written, waits for one whose is, and then makes its own checkpoint.
+- An arena with no room in the saves pool is saved only at a clean exit (`BUD04`). Other worlds are saved as usual.
+
+Remove only saves of this process, and only once two newer checkpoints continue them and the synced record no longer
+names them: first the checkpoint, then its snapshot. Where a directory cannot be synced (`EINVAL`) remove nothing. A
+kill between two steps leaves something unused, never something missing. A held file waits for the next save.
+
 On clean exit the node stores a snapshot and checkpoint for each ticked device world (`NOD18` on store failure).
 `host.checkpoint` replaces the three names together (`REL23` on write failure). Missing names are zero hashes.
 Omit trailing zeros and require a nonzero newer name. Boot offers the newer and older names.
@@ -125,10 +137,12 @@ Omit trailing zeros and require a nonzero newer name. Boot offers the newer and 
 | Resumed from | New line after WorldId |
 |---|---|
 | newer | new, newer, aside |
-| older after a damaged or refused newer | new, older, newer |
+| older, the newer being refused at this boot | new, older, newer |
+| older, arriving again at the damaged newer | unchanged: storing it mended it |
 | genesis with no line | new |
 | anything else | unchanged (`REL34`), with the new checkpoint only in the store |
 
+A child of the same parent that another copy wrote was not refused at this boot and keeps its place (`REL34`).
 Recheck and log a displaced aside, leaving its objects in the store.
 
 Use `puck run <store> [<server>] --play <family> <recording> [--switch <tick> <plan>]... [--from <checkpoint>]`
@@ -207,6 +221,7 @@ revocation. Failure (`REL27`) leaves the install unchanged. Unsigned programs an
 | `REL21` | `the key must be an uncompressed point on P-384` |
 | `REL31` | `head {hash} is of channel '{got}', not '{asked}'; the server answers for another channel, so refuse it and report` |
 | `REL32` | `the manifest lists {n} worlds, and one launch takes {most}; release fewer` |
+| `REL35` | `the play could not be saved now ({operation} {path}: OS error {n}); it goes on, and is saved again in a minute` |
 
 ## Vectors
 

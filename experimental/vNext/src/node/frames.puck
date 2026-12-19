@@ -15,7 +15,7 @@ import Swapchains
 import Device
 
 const none: u32 = 0xFFFFFFFF
-const os_bytes: u32 = 4096           // what an os module's block may take (law os-linux/block; Win's words end at 352)
+const os_bytes: u32 = 4096           // what an os module's block may take (law os-linux/asked; Win's words end at 352)
 const line_bytes: u32 = 1536         // a report's
 const frames_in_flight: u64 = 3
 const report_every: u64 = 300
@@ -117,7 +117,7 @@ fn prepare(host: Host, a: &Area) {
   exchange(u32, address(a.spare_free), 0)
   let length = stack(16)
   let bytes = host.object(address(a.digest), length)
-  if bytes != null and Drawing.prepare(host, &a.gpu.device, &a.gpu.drawing, into, bytes, load(u64, length), a.present, address(a.schema)) == Drawing.Outcome.ready {
+  if Drawing.prepare(host, &a.gpu.device, &a.gpu.drawing, into, bytes, load(u64, length), a.present, address(a.schema)) == Drawing.Outcome.ready {
     exchange(u32, address(a.ready_slot), into)
     exchange(u64, address(a.ready), want)
   } else {

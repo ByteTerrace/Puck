@@ -310,6 +310,17 @@ public sealed record Checkpoint(Digest World, uint Epoch, ulong Tick, Digest Cha
     }
 }
 
+/// <summary>The snapshot of a checkpoint made as its world plays: a header of the world and the tick, then the arena, so that no other save has its name (spec/input.md §4).</summary>
+public static class PlaySnapshot {
+    static byte[] Tag => Hash.Tag("puck.save.v1");
+    public static int HeaderSize => Tag.Length + 32 + 8;
+    public static byte[] Encode(Digest world, ulong tick, ReadOnlySpan<byte> arena) => new ByteWriter().Bytes(Tag).D(world).U64(tick).Bytes(arena).ToArray();
+
+    /// <summary>The arena in a checkpoint's snapshot, whether it was made in play or at a quit.</summary>
+    public static ReadOnlySpan<byte> Arena(Checkpoint c, ReadOnlySpan<byte> snapshot) =>
+        snapshot.Length > HeaderSize && snapshot[..HeaderSize].SequenceEqual(Encode(c.World, c.Tick, [])) ? snapshot[HeaderSize..] : snapshot;
+}
+
 /// <summary>A prepare acknowledgement's signing input (spec/input.md §6).</summary>
 public sealed record Prepare(Digest World, uint Epoch, Digest Node, Digest Predecessor, Digest Candidate, uint Status, string Reason) {
     public const uint Ready = 1, Refused = 2;

@@ -279,8 +279,8 @@ export struct PipelineRasterizationStateCreateInfo {
 }
 
 export struct PipelineMultisampleStateCreateInfo {
-  sType: StructureType pNext: ptr flags: u32 rasterizationSamples: SampleCountFlags sampleShadingEnable: u32 minSampleShading: float32 pSampleMask: ptr
-  alphaToCoverageEnable: u32 alphaToOneEnable: u32
+  sType: StructureType pNext: ptr flags: u32 rasterizationSamples: SampleCountFlags sampleShadingEnable: u32 minSampleShading: float32
+  pSampleMask: ptr alphaToCoverageEnable: u32 alphaToOneEnable: u32
 }
 
 export struct PipelineColorBlendAttachmentState {

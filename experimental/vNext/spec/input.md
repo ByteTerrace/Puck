@@ -74,6 +74,9 @@ The owner signs epoch 0 from tick 1 with zero checkpoint and previous lease. The
 chain, state fingerprint and SHA-256 of the raw arena after its tick. Version 1 is refused (`INP01`, `NOD16`).
 Open: verify lease succession at transfer. Only the previous holder signs epoch `e + 1`, naming its last checkpoint, the previous lease and the next tick.
 
+A checkpoint made as the world plays has the snapshot `tag("puck.save.v1") ‖ world[32] ‖ u64 tick ‖ arena`, so that no other world, tick or quit
+has its name and it can be removed. Its length, 53 bytes over the arena's, tells the two apart. `state` covers the arena alone.
+
 **Resume:** on clean exit a node persists each ticked world's checkpoint and arena snapshot (`spec/release.md` §4).
 Booted with a checkpoint (`spec/abi.md` §1), it maps `plan`, restores `snapshot` (`LAY10` and `state` match, `NOD17`),
 adopts `chain` and `epoch`, and sequences `tick + 1` next, never falling back to genesis:

@@ -108,6 +108,20 @@ struct World {
   lost: u32        // 1 once it does not start, for none of its saves is there whole: that says nothing of this release
   until: u64       // while its start waits for what cannot be had now: the host time it gives up at
   kept: Kept
+  save_at: u64     // the host time its play is saved next
+  saved: u64       // the tick of its last save in this run, or 0
+  unsaved: u32     // 1 once the install record takes no save of it
+  save_failed: u32 // 1 while its last save failed, which the log has then said
+}
+
+// A world's play saved as it goes (spec/release.md §4): the tick thread copies an arena into the saves pool, and the save thread stores it.
+struct Saver {
+  word: u32        // 0 free, 1 a copy to store, 2 publishing the checkpoint (quit waits)
+  bell: u32        // rung for the save thread
+  world: u32
+  count: u64       // the bytes to store
+  room: u64        // the bytes of the pool the worker has committed
+  body: [u8; 176]
 }
 
 state {
@@ -117,11 +131,13 @@ state {
   work: u32 = 0    // rung for the worker
   control: Control = Control.run
   ended: u32 = 0   // worker and platform have each returned, or did not start
+  saver: Saver = 0
 }
 
 // Derived, so not state: 0 the worlds pool and 8 its bytes, 16 the scratch pool and 24 its bytes, 32 the retiring limit,
 // 40 the event ring once initialized, 48 the frame callback's wake function, 56 the read-only boot record.
 cell pools
+cell save_pool  // 0 the saves pool, 8 its bytes
 
 // watch has no Host argument. Keep the wake callback (HostTable v1 entry 16, spec/abi.md §5) in the binding.
 foreign puck { fn wake(address_word: ptr, count: u32) }
@@ -136,6 +152,9 @@ const kept_most: u64 = 16777216      // a recording's bytes: 19 a tick at rest a
 // cloud check holds a file (learn.microsoft.com: configure-cloud-block-timeout-period-microsoft-defender-antivirus).
 const start_patience: u64 = 15000000000
 const start_pause: u64 = 250000000
+// How often a world that plays is saved: what a crash may cost a player.
+const save_every: u64 = 60000000000
+const saved_first: u64 = 64          // where an arena lies in the saves pool; its header ends there
 // How long a node in which no world can start runs before it calls itself healthy (spec/release.md §4).
 const proof: u64 = 5000000000
 const never: u64 = 0xffffffffffffffff
@@ -329,6 +348,7 @@ fn prepare(host: Host, node: &State, w: &World, g: &Generation, name: ptr, befor
   Bytes.copy(address(g.plan), name, 32)
   code = assemble(host, &node, &w, &g, bytes, load(u64, length), before)
   if code == Refusal.none {
+    if Bytes.blank(address(w.recording), 32) { saves_room(host, &node, &w, u64(g.arena)) }
     g.state = GenerationState.made
     return Refusal.none
   }
@@ -835,6 +855,7 @@ fn activate(host: Host, node: &State, w: &World, now: u64) {
   w.generations[first].state = GenerationState.running
   paced(&w, &w.generations[first], now, w.tick)
   let was = exchange(u64, address(w.shown), w.generations[first].number << 2 | u64(first))
+  w.save_at = sat(now + save_every)
   w.state = WorldState.active
   w.candidate.at = w.tick
   w.candidate.state = CandidateState.switched
@@ -1102,8 +1123,10 @@ fn restored(host: Host, w: &World, g: &Generation, held: ptr) -> Refusal {
   let length = stack(8)
   let bytes = host.object(held + 143, length)
   if bytes == null { return lost_save(host, &w, held + 143) }
-  let fits = load(u64, length) == u64(g.arena)
-  if fits { Bytes.copy(arena(&g), bytes, u64(g.arena)) }
+  // One saved as the world played has a header before the arena: a tag, the WorldId and the tick.
+  let head = if load(u64, length) == u64(g.arena) + 53 and Bytes.equal(bytes, "puck.save.v1", 13) and Bytes.equal(bytes + 13, held + 19, 32) and Bytes.equal(bytes + 45, held + 55, 8) then u64(53) else 0
+  let fits = load(u64, length) == u64(g.arena) + head
+  if fits { Bytes.copy(arena(&g), bytes + head, u64(g.arena)) }
   host.release(bytes)
   if not fits { return Refusal.restored }
   let p = index(&g)
@@ -1247,6 +1270,7 @@ export fn events() -> ptr { return load(ptr, address(pools) + 40) }
 // Ends the node: run returns 0 once the tick in hand and the worker are done, each world checkpointed.
 export fn stop(host: Host, node: &State) {
   node.control = Control.stop
+  ring_saver(host, &node)
   ring_ticks(host, &node)
   ring_worker(host, &node)
 }
@@ -1322,6 +1346,9 @@ fn begin(host: Host, node: &State, boot: ptr) -> bool {
   let scratch_bytes = Plans.pool_of(room, "scratch", 7, number)
   if scratch_bytes != 0 { store(ptr, address(pools) + 16, host.reserve(load(u32, number), scratch_bytes)) }
   store(u64, address(pools) + 24, scratch_bytes)
+  let saves_bytes = Plans.pool_of(room, "saves", 5, number)
+  if saves_bytes != 0 { store(ptr, address(save_pool), host.reserve(load(u32, number), saves_bytes)) }
+  store(u64, address(save_pool) + 8, saves_bytes)
   store(u32, address(pools) + 32, Plans.retiring_of(room))
   let deepest = Plans.deepest(room)
   let table = Plans.worlds_of(room)
@@ -1350,6 +1377,10 @@ fn begin(host: Host, node: &State, boot: ptr) -> bool {
   if window == 0 {
     let absent = add(u32, address(node.ended), 1)
     log(host, "NOD11 the stub gave no thread for the node's window; the node ticks without one")
+  }
+  if host.thread(wrap(Boots.ordinal(&Boots.Boot(boot)) + 5), 0, 524288) == 0 {
+    log(host, "NOD11 the stub gave no thread for the node's saves; a world is saved only as the game ends")
+    store(ptr, address(save_pool), null)
   }
   host.seal()
   for i in 0..min(Boots.worlds(&Boots.Boot(boot)), worlds_most) { enter(&node.worlds[i], &Boots.Entry(Boots.world(boot, i)), Boots.manifest(&Boots.Boot(boot))) }
@@ -1413,13 +1444,17 @@ export fn run(host: Host, node: &State, boot: ptr) -> u32 {
         starting = 0
       } else { next = min(next, proven) }
     }
+    next = min(next, save_play(host, &node, now))
     host.quiescent()
-    if next > now { let woken = host.wait(address(node.bell), rung, if next == never then never else wrap(next - now)) }
+    // The turn's ticks took time, so the clock is read again: from the turn's own start, the wait would end late by all of it.
+    let done = host.now_ns()
+    if next > done { let woken = host.wait(address(node.bell), rung, if next == never then never else wrap(next - done)) }
   }
   while node.ended < 2 bound 4294967295 {
     let rung = node.bell
     if node.ended < 2 { let woken = host.wait(address(node.bell), rung, never) }
   }
+  end_saves(host, &node)
   for i in 0..worlds_most {
     keep_recording(host, &node.worlds[i])
     keep_world(host, &node.worlds[i])
@@ -1436,8 +1471,8 @@ fn keep_world(host: Host, w: &World) {
   checkpointed(host, &w, &w.generations[min(w.current, 2)])
 }
 
-fn checkpointed(host: Host, w: &World, g: &Generation) {
-  let body = stack(176)
+// A checkpoint's 175 bytes after the world's tick, but for its snapshot's name, the last 32.
+fn compose(w: &World, g: &Generation, body: ptr) {
   Bytes.copy(body, "puck.checkpoint.v2", 19)
   Bytes.copy(body + 19, address(w.id), 32)
   store(u32, body + 51, w.epoch)
@@ -1445,6 +1480,11 @@ fn checkpointed(host: Host, w: &World, g: &Generation) {
   Bytes.copy(body + 63, address(w.chain), 32)
   Bytes.copy(body + 95, address(g.plan), 32)
   Bytes.copy(body + 127, address(w.hash), 16)
+}
+
+fn checkpointed(host: Host, w: &World, g: &Generation) {
+  let body = stack(176)
+  compose(&w, &g, body)
   let name = stack(32)
   if host.store(arena(&g), u64(g.arena), body + 143) != 0 or host.store(body, 175, name) != 0 {
     let reason = stack(256)
@@ -1463,6 +1503,91 @@ fn checkpointed(host: Host, w: &World, g: &Generation) {
     store(u8, line + explain(line, Refusal.unfollowed), 0)
     log_world(host, &w, line)
   }
+}
+
+// ---- a world's play saved as it goes (spec/release.md §4)
+
+fn saves() -> ptr { return load(ptr, address(save_pool)) }
+
+fn ring_saver(host: Host, node: &State) {
+  let was = add(u32, address(node.saver.bell), 1)
+  host.wake(address(node.saver.bell), 1)
+}
+
+// Between ticks copy the world due longest. While the saver owns the copy it also owns saved, unsaved and from.
+fn save_play(host: Host, node: &State, now: u64) -> u64 {
+  if add(u32, address(node.saver.word), 0) != 0 { return never }  // the saver rings when done
+  let room = add(u64, address(node.saver.room), 0)
+  if room == 0 { return never }
+  var at = never
+  var pick: u32 = 0
+  for i in 0..worlds_most {
+    if (node.worlds[i].state != WorldState.active and node.worlds[i].state != WorldState.dormant) or node.worlds[i].unsaved != 0 { continue }
+    if node.worlds[i].tick <= max(node.worlds[i].resumed, node.worlds[i].saved) or not Bytes.blank(address(node.worlds[i].recording), 32) { continue }
+    if node.worlds[i].save_at < at {
+      if u64(node.worlds[i].generations[min(node.worlds[i].current, 2)].arena) + saved_first > room { continue }
+      at = node.worlds[i].save_at
+      pick = i
+    }
+  }
+  if at > now { return at }
+  copied(host, &node, &node.worlds[min(pick, worlds_most - 1)], min(pick, worlds_most - 1), now)
+  return never
+}
+
+fn copied(host: Host, node: &State, w: &World, i: u32, now: u64) { copy_arena(host, &node, &w, &w.generations[min(w.current, 2)], i, now) }
+
+fn copy_arena(host: Host, node: &State, w: &World, g: &Generation, i: u32, now: u64) {
+  let head = saves() + 11
+  Bytes.copy(head, "puck.save.v1", 13)
+  Bytes.copy(head + 13, address(w.id), 32)
+  store(u64, head + 45, w.tick)
+  Bytes.copy_wide(saves() + saved_first, arena(&g), u64(g.arena))
+  compose(&w, &g, address(node.saver.body))
+  node.saver.count = u64(g.arena) + 53
+  node.saver.world = i
+  w.save_at = sat(now + save_every)
+  let was = exchange(u32, address(node.saver.word), 1)
+  ring_saver(host, &node)
+}
+
+// The saver changes from only after the stub claims word 2, so quit either sees the answer or cancels before it can change.
+fn store_copy(host: Host, copy: &Saver, w: &World) {
+  let name = stack(32)
+  let answer = host.save(address(copy.body), address(w.from), saves() + 11, copy.count, address(copy.word), name)
+  if answer == 0 {
+    Bytes.copy(address(w.from), name, 32)
+    w.saved = load(u64, address(copy.body) + 55)
+    w.save_failed = 0
+  }
+  if answer == 2 or answer == 3 { w.unsaved = 1 }
+  if answer == 1 and w.save_failed == 0 {
+    w.save_failed = 1
+    log_world(host, &w, "its play could not be saved now; it goes on, and is saved again in a minute")
+  }
+  if answer == 3 {
+    let line = stack(256)
+    store(u8, line + explain(line, Refusal.unfollowed), 0)
+    log_world(host, &w, line)
+  }
+}
+
+// As run ends, before it keeps the worlds itself: a save whose record is not being written yet is dropped, and one that is has its answer first.
+fn end_saves(host: Host, node: &State) {
+  if swap_if(u32, address(node.saver.word), 1, 0) == 1 { return }
+  while add(u32, address(node.saver.word), 0) == 2 bound 4294967295 { let woken = host.wait(address(node.saver.word), 2, never) }
+}
+
+// Grow and touch the copy space before publishing a plan. A large arena cannot cost a smaller one its saves.
+fn saves_room(host: Host, node: &State, w: &World, arena_bytes: u64) {
+  let room = node.saver.room
+  let need = wrap(arena_bytes + saved_first + 4095) & ~4095
+  if need <= room { return }
+  if saves() == null or need > load(u64, address(save_pool) + 8) or not commit(host, saves() + room, wrap(need - room)) {
+    log_world(host, &w, "BUD04 the saves pool has no room for this arena; it is saved only as the game ends")
+    return
+  }
+  let was = exchange(u64, address(node.saver.room), need)
 }
 
 // The worker's thread, until stop. It stays the export after run: run asks for it by that ordinal.
@@ -1533,6 +1658,23 @@ export fn frame_thread(host: Host, node: &State, argument: u64) -> u32 {
   return 0
 }
 
+// The save thread stores what the tick thread copied. It may be in a write as run ends, and run does not wait for it (end_saves).
+export fn save_thread(host: Host, node: &State, argument: u64) -> u32 {
+  while node.control == Control.run bound 4294967295 {
+    let rung = add(u32, address(node.saver.bell), 0)
+    let word = address(node.saver.word)
+    if add(u32, word, 0) == 1 {
+      store_copy(host, &node.saver, &node.worlds[min(node.saver.world, worlds_most - 1)])
+      let was = exchange(u32, word, 0)
+      host.wake(word, 1)
+      ring_ticks(host, &node)
+    }
+    if node.control != Control.run { break }
+    let woken = host.wait(address(node.saver.bell), rung, never)
+  }
+  return 0
+}
+
 node Windows {
   os windows
   rate 60
@@ -1540,7 +1682,7 @@ node Windows {
   retiring 2
   Win()
   entry Scheduler()
-  budget { code 16 MiB, gpu 256 MiB, scratch 4 MiB, staging 32 MiB, worlds 64 MiB }
+  budget { code 16 MiB, gpu 256 MiB, scratch 4 MiB, saves 64 MiB, staging 32 MiB, worlds 64 MiB }
 }
 
 node Linux {
@@ -1550,5 +1692,5 @@ node Linux {
   retiring 2
   Linux()
   entry Scheduler()
-  budget { code 16 MiB, gpu 256 MiB, scratch 4 MiB, staging 32 MiB, worlds 64 MiB }
+  budget { code 16 MiB, gpu 256 MiB, scratch 4 MiB, saves 64 MiB, staging 32 MiB, worlds 64 MiB }
 }

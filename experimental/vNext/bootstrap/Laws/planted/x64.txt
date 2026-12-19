@@ -10,7 +10,7 @@ bug: xmm0 is given out beside a SHA round
 in: bootstrap/Compiler/X64/Allocator.cs
 - Enumerable.Range(1, FloatRegisters - 1)
 + Enumerable.Range(0, FloatRegisters)
-laws: x86/ std/sha
+laws: x86/ std/sha256-paths std/sha384 std/sha256-bench std/sha384-bench
 
 bug: a register is used again one step early
 in: bootstrap/Compiler/X64/Allocator.cs

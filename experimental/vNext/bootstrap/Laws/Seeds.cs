@@ -21,6 +21,7 @@ public static class Seeds {
         new("front/flow", seed => FlowLaws.Run(30, seed)),
         new("spirv/values", seed => GpuValueLaws.Emitted(seed, 0, 3)),
         new("gpu/values", seed => GpuValueLaws.OnDevice(seed, 0, 4), Alone: true),
+        new("node/save-life", seed => NodeLaws.SaveLife(seed, 16)),
     ];
 
     /// <summary>Under a million, so that a person can copy it.</summary>
