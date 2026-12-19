@@ -769,7 +769,7 @@ public sealed class Lowering {
                 }
                 case Sampled s: {
                     var from = Placed(s);
-                    return [ShownAs(s.Stored, from.At, from.Past, s.Less is { } less ? Placed(less) : null)];
+                    return [ShownAs(s.Stored, s.At, from.At, from.Past, s.Less is { } less ? Placed(less) : null)];
                 }
                 case Shading s: return [Shaded(s)];
                 case Invoke i: return Call(i);
@@ -791,10 +791,10 @@ public sealed class Lowering {
 
         /// <summary>
         /// A value of state as a shader has it, taken from the words that hold it: a byte or a u16 from its word, a fixed64 from two, and a fixed
-        /// number as a float32. One that no index chose lies between the tick before and now; an array's element, <paramref name="past"/> the place, is the newest.
+        /// number as a float32. It lies between the tick before and now where <paramref name="moment"/> asks neither, and <paramref name="past"/> is the place that indices chose.
         /// One less another is taken in whole numbers, held to the ends as a fixed64 is, so that two places far out and near each other differ exactly.
         /// </summary>
-        Value ShownAs(PType t, int at, Value? past, (int At, Value? Past)? less) {
+        Value ShownAs(PType t, Moment moment, int at, Value? past, (int At, Value? Past)? less) {
             var (kind, size) = (t.Kind, t.Element.Width / 8);
             Value Of(Arith op, Value a, Value b, PType type) => Emit(v => new Binary(v, op, !type.IsFloat && op is (Arith.Add or Arith.Mul) ? Mode.Wrap : Mode.Proved, a, b), "t", type);
             Value Whole(Arith op, Value a, uint b) => b == 0 && op != Arith.And ? a : Of(op, a, Constant(PType.U32, b), PType.U32);
@@ -802,8 +802,8 @@ public sealed class Lowering {
             Value Signed(Value a) => Emit(v => new Conversion(v, ConvertOp.Wrap, a), "t", PType.I32);
             Value Scaled(Value a, float by) => Of(Arith.Mul, a, Constant(PType.Float32, Bits(by)), PType.Float32);
             Value Pushed(string name, PType type) => Emit(v => new PushLoad(v, Frame.Name, name), name, type);
-            Value Apart(bool newest, int lane) {
-                var ((low, high), (l, h)) = (Words(newest || past is not null ? "now" : "before", lane, at, past), Words(newest || less!.Value.Past is not null ? "now" : "before", lane, less!.Value.At, less.Value.Past));
+            Value Apart(string when, int lane) {
+                var ((low, high), (l, h)) = (Words(when, lane, at, past), Words(when, lane, less!.Value.At, less.Value.Past));
                 var (bottom, top) = Less(low, high, l, h);
                 // Past an end where the two have different signs and the difference has not the first one's.
                 var past64 = Emit(v => new Compare(v, Cmp.Lt, Signed(Of(Arith.And, Of(Arith.Xor, high, h, PType.U32), Of(Arith.Xor, high, top, PType.U32), PType.U32)), Constant(PType.I32, 0)), "past", PType.Bool);
@@ -866,12 +866,12 @@ public sealed class Lowering {
                 };
             }
             Value One(int lane) {
-                Value Now() => less is null ? From("now", lane) : Apart(true, lane);
-                if (past is not null && less is not { Past: null } || !t.IsFixed) {
-                    return Now();
+                Value At(string when) => less is null ? From(when, lane) : Apart(when, lane);
+                if (moment != Moment.Between || !t.IsFixed) {
+                    return At(moment == Moment.Before ? "before" : "now");
                 }
-                var now = kind == Kind.Unit64 ? null : Now();
-                var before = less is null ? From("before", lane) : Apart(false, lane);
+                var now = kind == Kind.Unit64 ? null : At("now");
+                var before = At("before");
                 var way = now is null ? Way(lane, before) : Of(Arith.Sub, now, before, PType.Float32);
                 return Of(Arith.Add, before, Of(Arith.Mul, way, Pushed("between", PType.Float32), PType.Float32), PType.Float32);
             }
