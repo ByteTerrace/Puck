@@ -150,3 +150,92 @@ in: src/node/scheduler.puck
 -     log_world(host, &w, "its recording is played, and it is dormant")
 + stop(host, &node)
 laws: m2/replay stub/play-trace
+
+bug: W25 drop both vector components when deriving a migration
+in: bootstrap/Formats/Migration.cs
+- ops.Add(new MigrationOp.CopyBytes((uint)oAt, (uint)nAt, (uint)Measure.Of(n, rule).Size));
++ if (n is not VecType) ops.Add(new MigrationOp.CopyBytes((uint)oAt, (uint)nAt, (uint)Measure.Of(n, rule).Size));
+laws: node/shared-struct-switch node/serve-switch m2/replay
+
+bug: W26 expose and start using the ring before initializing it
+in: src/node/scheduler.puck
+-   Devices.open(devices())
+-   bind_wake(host)
+-   store(ptr, address(pools) + 40, devices())
+-   if table != worlds_most or Boots.worlds(&Boots.Boot(boot)) > worlds_most {
+-     log(host, "NOD10 the boot record has more worlds than this node's table; raise 'worlds' in the node and its table")
+-     return false
+-   }
+-   if host.thread(wrap(Boots.ordinal(&Boots.Boot(boot)) + 1), 0, deepest) == 0 {
+-     log(host, "NOD11 the stub gave no thread for the node's worker")
+-     return false
+-   }
+-   // The platform thread owns the HWND for its entire life, including creation and destruction.
+-   let window = host.thread(wrap(Boots.ordinal(&Boots.Boot(boot)) + 3), u64(Boots.ordinal(&Boots.Boot(boot))), 1048576)
+-   if window == 0 {
+-     let absent = add(u32, address(node.ended), 1)
+-     log(host, "NOD11 the stub gave no thread for the node's window; the node ticks without one")
+-   }
++   bind_wake(host)
++   store(ptr, address(pools) + 40, devices())
++   if table != worlds_most or Boots.worlds(&Boots.Boot(boot)) > worlds_most {
++     log(host, "NOD10 the boot record has more worlds than this node's table; raise 'worlds' in the node and its table")
++     return false
++   }
++   if host.thread(wrap(Boots.ordinal(&Boots.Boot(boot)) + 1), 0, deepest) == 0 {
++     log(host, "NOD11 the stub gave no thread for the node's worker")
++     return false
++   }
++   // The platform thread owns the HWND for its entire life, including creation and destruction.
++   let window = host.thread(wrap(Boots.ordinal(&Boots.Boot(boot)) + 3), u64(Boots.ordinal(&Boots.Boot(boot))), 1048576)
++   if window == 0 {
++     let absent = add(u32, address(node.ended), 1)
++     log(host, "NOD11 the stub gave no thread for the node's window; the node ticks without one")
++   }
++   Devices.open(devices())
+laws: node/ready
+
+bug: W27 return 12 on a busy object
+in: src/stub/host.puck
+- return if code == 11 then 4 else 3
++ return if code == 11 then 12 else 3
+laws: stub/fetch-answers
+
+bug: W28 no more live ticks after startup
+in: src/node/scheduler.puck
+- return wrap(w.began + (w.tick - w.since) * 1000000000
++ if w.tick > 0 { return never }
++   return wrap(w.began + (w.tick - w.since) * 1000000000
+laws: node/stub-program
+
+bug: W29 miss the quit on the switch by delaying the previous one
+in: bootstrap/Laws/StubQuitLaws.cs
+- Thread.Sleep(late.Next(0, 40));
++ Thread.Sleep(cut == 24 ? 100 : late.Next(0, 40));
++                     Console.WriteLine($"asked at cut {cut}");
+laws: stub/quit-switch
+
+bug: W30 silence the entire half-write series
+in: bootstrap/Laws/StubFaultLaws.cs
+- if now < at or (now > at and mode != 100) { return 0 }
++ if mode == 104 or now < at or (now > at and mode != 100) { return 0 }
+laws: stub/fault-install
+
+bug: W31 fail before every channel request
+in: src/stub/http.puck
+- if not endpoint(server, ipv4, port) { return false }
++ if not endpoint(server, ipv4, port) or c != null { return false }
+laws: stub/silent-channel
+
+bug: W32 report only the first eight process samples
+in: bootstrap/Laws/StubLaws.cs
+- samples.Add(held());
++ samples.Add(held());
++                 if (samples.Count == 8) throw new IOException("memory became unreadable");
+laws: stub/committed
+
+bug: W33 drop the recording vector group
+in: bootstrap/Laws/Vectors.cs
+- [.. Sources.SelectMany(s => s())]
++ [.. Sources.SelectMany(s => s()).Where(v => v.Dir != "recording")]
+laws: node/recordings
