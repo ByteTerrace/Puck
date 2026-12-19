@@ -209,6 +209,18 @@ in: src/std/xxh3.puck
 + if count < 128 {
 laws: xxh3/ std/ node/
 
+bug: a switched world saves the first plan
+in: src/node/scheduler.puck
+- Bytes.copy(body + 95, address(g.plan), 32)
++ Bytes.copy(body + 95, address(w.generations[0].plan), 32)
+laws: node/save-life
+
+bug: a resumed world skips its quit checkpoint
+in: src/node/scheduler.puck
+- checkpointed(host, &w, &w.generations[min(w.current, 2)])
++ if w.resumed == 0 { checkpointed(host, &w, &w.generations[min(w.current, 2)]) }
+laws: node/save-life
+
 bug: a world is saved every two minutes
 in: src/node/scheduler.puck
 - const save_every: u64 = 60000000000
@@ -217,8 +229,8 @@ laws: node/save
 
 bug: a world goes on from the save before its last
 in: src/node/scheduler.puck
-- Bytes.copy(address(w.from), address(node.saver.name), 32)
-+ Bytes.copy(address(w.from), address(node.saver.from), 32)
+- Bytes.copy(address(node.worlds[i].from), address(node.saver.name), 32)
++ Bytes.copy(address(node.worlds[i].from), address(node.saver.from), 32)
 laws: node/save
 
 bug: a save has the last block of the one before
