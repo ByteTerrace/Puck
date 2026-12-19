@@ -1,0 +1,193 @@
+using System.Numerics;
+using Puck.Formats;
+using Puck.Pir;
+
+namespace Puck.Compiler;
+
+/// <summary>
+/// Puts the bodies of small functions where they are called, on PIR after checking, so every proof stands as the checker
+/// made it. A PIR function leaves only at its end (an early exit is a flag, <see cref="Lowering"/>), so a call becomes the
+/// body with its parameters replaced by the arguments: no jump, no merge. Callees come first (Scheifler, CACM 1977), and
+/// what an argument then makes constant is folded by the reference interpreter's own arithmetic. An import stays a call:
+/// the plan binds it, and may bind it anew. The functions the image is entered by keep their places and signatures.
+/// </summary>
+public sealed class Inliner {
+    /// <summary>What a call costs in operations: its frame, its moves, and the registers it makes its caller save. A body no larger always goes in.</summary>
+    public const int Always = 8;
+    /// <summary>The operations a larger function's calls may add to the image: its size, for each call but the one that takes its place.</summary>
+    public const int Growth = 16;
+    /// <summary>The largest body that goes in at all.</summary>
+    public const int Largest = 256;
+    /// <summary>The operations past which a function takes no more but the smallest, which bounds the allocator's work.</summary>
+    public const int Whole = 2048;
+
+    readonly Dictionary<string, Function> functions;
+    readonly Dictionary<string, int> sites = new(StringComparer.Ordinal);
+    readonly HashSet<string> kept;
+    readonly Dictionary<string, (Function Function, int Size)> made = new(StringComparer.Ordinal);
+
+    Inliner(Module m, IEnumerable<string> roots) {
+        functions = m.Functions.ToDictionary(f => f.Name, StringComparer.Ordinal);
+        kept = [.. roots];
+        foreach (var i in m.Functions.SelectMany(f => Rewrite.All(f.Body))) {
+            if (i is Call c) {
+                sites[c.Callee] = sites.GetValueOrDefault(c.Callee) + 1;
+            } else if (i is AddressOf a) {
+                kept.Add(a.Symbol);
+            }
+        }
+    }
+
+    /// <summary>The module that <paramref name="roots"/> reach, its calls inlined by the model above.</summary>
+    public static Module Run(Module m, IReadOnlyList<string> roots) {
+        m = Reached(m, roots);
+        var inliner = new Inliner(m, roots);
+        var done = Reached(m with { Functions = m.Functions.Select(f => inliner.Make(f.Name).Function).ToArray() }, roots);
+        Verifier.Verify(done);
+        return done;
+    }
+
+    /// <summary>The functions <paramref name="roots"/> reach, with the tables, cells and externals those use.</summary>
+    public static Module Reached(Module m, IEnumerable<string> roots) {
+        var all = m.Functions.ToDictionary(f => f.Name, StringComparer.Ordinal);
+        var reached = new HashSet<string>(StringComparer.Ordinal);
+        var waiting = new Stack<string>(roots);
+        while (waiting.TryPop(out var name)) {
+            if (reached.Add(name) && all.TryGetValue(name, out var f)) {
+                foreach (var symbol in Rewrite.All(f.Body).Select(i => i switch { Call c => c.Callee, Lookup l => l.Table, AddressOf a => a.Symbol, _ => null }).OfType<string>()) {
+                    waiting.Push(symbol);
+                }
+            }
+        }
+        return m with {
+            PushBlocks = Seq<PushBlock>.Empty,
+            Functions = m.Functions.Where(f => reached.Contains(f.Name)).ToArray(),
+            Tables = m.Tables.Where(t => reached.Contains(t.Name)).ToArray(),
+            Cells = m.Cells.Where(reached.Contains).ToArray(),
+            Externals = m.Externals.Where(e => reached.Contains(e.Name)).ToArray(),
+        };
+    }
+
+    (Function Function, int Size) Make(string name) {
+        if (!made.TryGetValue(name, out var f)) {
+            var body = new Body(this, functions[name]).Run();
+            made.Add(name, f = (body, Size(body.Body)));
+        }
+        return f;
+    }
+
+    /// <summary>The operations a region holds, counted as the budget counts them but each once, however often it runs.</summary>
+    static int Size(Region r) => Rewrite.All(r).Sum(i => i is If or Loop or Call or CallPointer ? 1 : (int)Cost.Own(i));
+
+    /// <summary>Whether a call of a function in a caller of this size goes in, by the model the README states.</summary>
+    bool Goes(string callee, int caller) {
+        if (!functions.TryGetValue(callee, out var f) || Rewrite.All(f.Body).Any(i => i is Pir.Stack)) {
+            return false;  // An import, or a frame's buffer: that one keeps a frame of its own, so no caller holds it longer.
+        }
+        var size = Make(callee).Size;
+        // A function the image is entered by stays whatever its calls do, so each of them adds a copy.
+        var added = sites.GetValueOrDefault(callee) - (kept.Contains(callee) ? 0 : 1);
+        return size <= Always || (size <= Largest && size * added <= Growth && caller + size <= Whole);
+    }
+
+    /// <summary>One function rewritten: what stands for each value that is gone, and what each constant is.</summary>
+    sealed class Body(Inliner owner, Function f) {
+        readonly HashSet<string> names = [.. f.Params.Select(p => p.Name), .. Rewrite.All(f.Body).SelectMany(i => i.Defines.Concat(i.Regions.SelectMany(r => r.Params))).Select(v => v.Name)];
+        readonly Dictionary<string, Value> now = new(StringComparer.Ordinal);
+        readonly Dictionary<string, BigInteger[]> known = new(StringComparer.Ordinal);
+        List<Instr> made = [];
+        int size = Size(f.Body);
+        int copies;
+
+        public Function Run() => Optimizer.Clean(f with { Body = Region(f.Body) });
+
+        Value Of(Value v) => now.GetValueOrDefault(v.Name, v);
+        BigInteger[]? Known(Value v) => known.GetValueOrDefault(v.Name);
+
+        Region Region(Region r) {
+            var outer = made;
+            made = [];
+            foreach (var i in r.Body) {
+                Add(i);
+            }
+            var body = new Region(r.Params, made.ToArray());
+            made = outer;
+            return body;
+        }
+
+        void Add(Instr i) {
+            switch (i) {
+                case Call c when owner.Goes(c.Callee, size):
+                    Inline(c);
+                    return;
+                case If x when Known(Of(x.Cond)) is { } truth:
+                    // The arm that never runs goes, and with it what was proved only there.
+                    if ((truth[0] != 0 ? x.Then : x.Else) is { } arm) {
+                        Splice(arm.Body, x.Results);
+                    }
+                    return;
+                case Prove p when Known(Of(p.A)) is { } value: {
+                    var holds = value.All(v => v >= p.Low && v <= p.High && !(p.NotZero && v.IsZero));
+                    // Where a constant breaks the proof, no run comes here: any value the proof allows keeps the code legal.
+                    Constant(p.Result, holds ? value : [.. value.Select(_ => p.NotZero && p.Low.IsZero ? BigInteger.One : p.Low)]);
+                    return;
+                }
+                case Const c when !c.Result.Type.IsFloat:
+                    known[c.Result.Name] = [.. c.Lanes.Select(l => Literals.Value(c.Result.Type.Element, l))];
+                    break;
+            }
+            var next = Rewrite.Map(i, Of, v => v, Region);
+            if (Folded(next) is { } values) {
+                foreach (var (result, value) in next.Defines.Zip(values)) {
+                    Constant(result, value);
+                }
+                return;
+            }
+            made.Add(next);
+        }
+
+        void Constant(Value result, BigInteger[] value) {
+            known[result.Name] = value;
+            made.Add(new Const(result, value.Select(v => Literals.Bits(result.Type.Element, v)).ToArray()));
+        }
+
+        /// <summary>What an instruction gives when every operand is a constant, or null.</summary>
+        BigInteger[][]? Folded(Instr i) {
+            if (i is not (Binary or MultiplyWide or Carry or Unary or Compare or Select or Clamp or Conversion or Construct or Extract or Insert)
+                || i.Uses.Any(u => Known(u) is null) || i.Defines.Any(d => d.Type.IsFloat || d.Type.Kind is Kind.Ptr or Kind.Snorm16)) {
+                return null;
+            }
+            try {
+                return Interpreter.Evaluate(i, v => Known(v)!);
+            } catch (Refusal) {
+                return null;  // A proof these constants break: no run comes here.
+            }
+        }
+
+        void Inline(Call c) {
+            var callee = owner.Make(c.Callee);
+            size += callee.Size;
+            string suffix;
+            do {
+                suffix = $".i{++copies}";
+            } while (names.Any(n => n.EndsWith(suffix, StringComparison.Ordinal)));
+            Value Named(Value v) => v with { Name = v.Name + suffix };
+            Region Renamed(Region r) => new(r.Params.Select(Named).ToArray(), r.Body.Select(i => Rewrite.Map(i, Named, Named, Renamed)).ToArray());
+            var copy = Renamed(callee.Function.Body);
+            foreach (var (p, a) in copy.Params.Zip(c.Args)) {
+                now[p.Name] = Of(a);
+            }
+            Splice(copy.Body, c.Results);
+        }
+
+        /// <summary>A region's instructions here, where its terminator's values stand for the results.</summary>
+        void Splice(Seq<Instr> body, Seq<Value> results) {
+            foreach (var i in body.Take(body.Count - 1)) {
+                Add(i);
+            }
+            foreach (var (result, value) in results.Zip(body[^1].Uses)) {
+                now[result.Name] = Of(value);
+            }
+        }
+    }
+}

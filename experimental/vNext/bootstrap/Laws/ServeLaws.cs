@@ -64,7 +64,7 @@ public static partial class ServeLaws {
         }
     }
 
-    [GeneratedRegex(@"^slice\.puck: rebuilt shape in [0-9.]+ ms, [0-9.]+ ms from the save \(wake [0-9.]+, read [0-9.]+, parse [0-9.]+, check [0-9.]+, lower [0-9.]+, x86-64 [0-9.]+, spir-v [0-9.]+, image [0-9.]+, compose [0-9.]+, write [0-9.]+\)$")]
+    [GeneratedRegex(@"^slice\.puck: rebuilt shape in [0-9.]+ ms, [0-9.]+ ms from the save \(wake [0-9.]+, read [0-9.]+, parse [0-9.]+, check [0-9.]+, lower [0-9.]+, inline [0-9.]+, x86-64 [0-9.]+, spir-v [0-9.]+, image [0-9.]+, compose [0-9.]+, write [0-9.]+\)$")]
     private static partial Regex Rebuilt();
 
     /// <summary>A save lands while the compiler reads: the read must not hold the file against its editor.</summary>

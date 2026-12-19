@@ -42,7 +42,7 @@ and its pools. Where the entry's state holds the world table (`worlds: [T; N]`),
 
 **An operation** (`tick ops`) is one lane of one PIR instruction's result on the longest path, or of what a store
 writes; a sum with its carry is one. Constants, proved facts, moves between lanes and a region's end are free. An `if` costs 1 and its dearer arm, a
-loop its bound times its body and 2, a call 1 and its callee. **A frame operation** is one of a pass's five commands
+loop its bound times its body and 2, a call 1 and its callee. Counts are of the image's code, where a call the compiler inlined is its body alone. **A frame operation** is one of a pass's five commands
 (begin, bind, push, draw, end), one pushed value or one barrier. **The stack** of a function is its frame, with the
 return address and `rbp`, and its deepest callee's; a foreign function or host entry is charged 64 KiB. Another module's
 export is charged the class its interface states, a power of two at or above its own count. The plan vectors' 40, 60

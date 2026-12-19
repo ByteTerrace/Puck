@@ -26,12 +26,27 @@ Each rebuild logs the stages and elapsed milliseconds from the write.
 | lex, parse | `Front/Lexer.cs`, `Parser.cs`, `Syntax.cs` | hand-written; precedence climbing; recovery by one token in or out, then to the next item; a lossless tree in flat arrays |
 | check | `Front/Checker*.cs`, `Types.cs`, `Worlds.cs`, `Nodes.cs` | one walk for names, types, effects, ranges (Moore's intervals, narrowed by conditions and loops) and definite assignment; fixes are edits |
 | lower | `Lower/Lowering.cs` | structured SSA made directly (Braun et al.); an early exit is a flag, since PIR has none; unused values removed |
+| inline | `Lower/Inliner.cs` | callees first (Scheifler); the model below; constants then folded by the reference interpreter's arithmetic |
 | x86-64 | `X64/` | selection to operations on virtual registers; linear scan (Poletto and Sarkar) over dataflow liveness; a typed encoder with branch relaxation (Szymanski); thunks and frames from the ABI's one table; a 128-bit integer is two registers (`Wide.cs`), and its division a routine (`Routines.cs`) |
 | SPIR-V | `../SpirV` | P2's, one module per stage |
 | image, compose | `Products/Build.cs`, `X64/Linker.cs`, `Products/Compose.cs` | PKM or the executable writers' seam; plans with derived migrations |
 
 Every frame begins `push rbp; mov rbp, rsp` and carries Windows unwind data made by the code that makes the prologue
 (`X64/Emitter.cs`, `Frame`); law `x86/walk` walks emitted frames by `RtlVirtualUnwind` and by the `rbp` chain.
+
+**Inlining.** A call is replaced by its callee's body in the CPU code of an image or a program, after checking, so every range
+the checker proved stands. Sizes are in operations as the budget counts them (`spec/budget.md` §2), each once, however often it runs:
+
+| The body | Goes in |
+|---|---|
+| 8 operations or fewer | always: the call costs as much |
+| up to 256 | where all its calls together add 16 or fewer, a call of a function used nowhere else adding none |
+| over 256, or with a `stack` buffer | never: a buffer stays in a frame that ends with its call |
+
+A caller past 2,048 operations takes only the first kind, which bounds the allocator's work. A call of an import stays in an image, since
+the plan binds it and may bind it anew; in a program every binding is final, so there it inlines like any other. The functions an image
+is entered by keep their names, signatures, frames and unwind rows. The plan's tick operations and stack count the code that runs.
+The limits are from a sweep on std's SHA-256 and P-384 and the stub: higher ones made the stub up to twice as large and nothing faster.
 
 **Range proofs** (`spec/lang.md` §4). A counted loop stops at the earlier of its exclusive end and its first value
 plus the bound. In `for i: i8 in -128..127 bound 200` the counter reaches 71, even though the last step from the start is 199.
@@ -49,7 +64,8 @@ vectors, random operands and random programs against the reference evaluator and
 register, buffers of every size to 256 bytes, 128-bit integers against .NET's, a four-word product against the instructions one
 would write by hand, calls, thunks, probes, walks, the golden trace from mapped images), `atomic/` (the operations
 against `Interlocked`, under contention, and the store-buffer litmus), `products/` (the
-plan vectors with the model's hashes and counts, world and node, migrations, imports, programs), `serve/`, `measure/`.
+plan vectors with the model's hashes and counts, world and node, migrations, imports, programs), `inline/` (the model, imports, arms
+that constants make dead, the budget's count), `serve/`, `measure/`. Each random program also runs inlined.
 
 `products/plan-*` first checks the compiler's derived tick operations, frame operations and stack bytes
 (23, 12, 32 for the slice, constant and colour edits, 28, 12, 48 with spin). It then compares every byte
