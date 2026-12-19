@@ -50,7 +50,8 @@ internal static class M2 {
                 return output;
             }
             var head = Git("rev-parse HEAD");
-            return Git("status --porcelain -- .").Length == 0 ? head : head + " with local changes";
+            // The evidence being written is no change to what made it.
+            return Git("status --porcelain -- . :!evidence").Length == 0 ? head : head + " with local changes";
         } catch (System.ComponentModel.Win32Exception) {
             return "unknown (no git)";
         }
