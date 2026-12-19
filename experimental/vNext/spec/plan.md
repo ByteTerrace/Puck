@@ -9,9 +9,8 @@ the reference migration interpreter are `bootstrap/Formats/Plan.cs` and `Migrati
 ## 1. Products and their keys
 
 ```
-source_hash = SHA-256(tag("puck.source.v1") ‖ u32 n ‖ (str path ‖ u64 length ‖ bytes)*n)
-                 the module's files sorted by path (bytewise on UTF-8), paths unique, relative, '/'-separated,
-                 no empty, '.' or '..' segments (PLN99)
+source_hash = SHA-256(tag("puck.source.v1") ‖ str module name ‖ u64 length ‖ bytes)
+                 the module's own text in UTF-8
 compiler_id = SHA-256 of the compiler's product: in the bootstrap, the bytes of its deterministic Release build
               (these differ between Windows and Linux, so build keys do too: open, README.md)
 build_key   = SHA-256(tag("puck.build.v1") ‖ source_hash ‖ compiler_id ‖ str target ‖ str options ‖
@@ -26,9 +25,10 @@ key (the attack on C 4 found the sorted multiset of hashes did not). A `build_ke
 the interface and the shaders. The channel's `GET /d/<build_key>` (`spec/channel.md`) returns a signed association, so
 a machine that finds the key there fetches the outputs and never rebuilds.
 
-A `.puck` file may hold several modules and worlds, so a module's source is its own text in each: the path is
-`<file>/<module>` and the bytes run from the word `module` to the end of its last item. Two modules of one file have two
-keys, and an edit to a world rebuilds no module.
+A `.puck` file may hold several modules and worlds, so a module's source is its own text: the bytes run from the word
+`module` to the end of its last item. Two modules of one file have two keys, and an edit to a world rebuilds no module. No
+product depends on where a file lies, so no key does: moving a file, or giving the compiler other paths beside it, changes
+nothing (law `products/key-ignores-path`).
 
 A module that migrates (`lang.md` §2) reads its predecessor's state, so its image depends on that layout: its
 `build_key` has one more import, last, named `old`, whose hash is the predecessor's layout hash. `old` is a word of the
@@ -251,5 +251,5 @@ At the switch tick, a migration's data-dependent refusal uses `PLN20`: `the swit
 ## Vectors
 
 [`plan/`](vectors/README.md#plan): world plans of the slice and its edits, node plans, and the refusals (`PLN10` and `PLN20` are checked in `PlanLaws`; `PLN12`–`PLN15` are not yet emitted); each accepted one gives its plan hash, `sim_plan`, present schema and arena
-digest. [`source/`](vectors/README.md#source) gives `source_hash` and `build_key` for small file sets, including the swapped-imports case.
+digest. [`source/`](vectors/README.md#source) gives `source_hash` and `build_key` for small modules, including the swapped-imports case.
 [`products/`](vectors/README.md#products) pins the names of every product of the compiler's fixtures.

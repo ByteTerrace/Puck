@@ -80,10 +80,10 @@ public static class SourceLaws {
     static byte[] Unescape(string s) => Encoding.ASCII.GetBytes(s.Replace("\\s", " ").Replace("\\n", "\n"));
     static Digest Text(string s) => Digest.Of(Encoding.ASCII.GetBytes(s));
 
-    static Digest Files(string spec) => BuildKey.Source(spec.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(f => {
-        var eq = f.IndexOf('=');
-        return (f[..eq], Unescape(f[(eq + 1)..]));
-    }));
+    static Digest Module(string spec) {
+        var eq = spec.IndexOf('=');
+        return BuildKey.Source(spec[..eq], Unescape(spec[(eq + 1)..]));
+    }
 
     [Law("source/keys")]
     public static void Keys() {
@@ -97,23 +97,19 @@ public static class SourceLaws {
             var eq = line.LastIndexOf(" = ", StringComparison.Ordinal);
             var lhs = line[..eq];
             var want = line[(eq + 3)..].Trim();
-            if (want.StartsWith("refuse ", StringComparison.Ordinal)) {
-                Assert.Refuses(want[7..], () => Files(lhs[7..]), lhs);
-                continue;
-            }
             string got;
             if (lhs.StartsWith("source ", StringComparison.Ordinal)) {
-                got = Files(lhs[7..]).ToString();
+                got = Module(lhs[7..]).ToString();
             } else {
                 var parts = lhs[6..].Split(" | ");
                 var imports = parts[4].Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(p => (p[..p.IndexOf(':')], Text(p[(p.IndexOf(':') + 1)..])));
-                got = BuildKey.Of(Files(parts[0]), Text(parts[1]), parts[2], parts[3] == "-" ? "" : parts[3], imports).ToString();
+                got = BuildKey.Of(Module(parts[0]), Text(parts[1]), parts[2], parts[3] == "-" ? "" : parts[3], imports).ToString();
             }
             Assert.Equal(want, got, $"source/keys.txt: {lhs}");
             seen.Add(got);
             n++;
         }
-        Assert.True(n == 6 && seen[1] == seen[2] && seen[3] != seen[4] && seen[3] != seen[5], "file order does not matter; swapped imports and another compiler change the key");
+        Assert.True(n == 7 && seen.Distinct().Count() == n, "another name, text, order of imports or compiler is another hash");
     }
 }
 

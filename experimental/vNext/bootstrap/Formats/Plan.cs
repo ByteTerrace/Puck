@@ -503,18 +503,9 @@ public sealed record Plan(
 public static class BuildKey {
     public const string Target = "x86-64-v3+spirv-1.6";
 
-    public static Digest Source(IEnumerable<(string Path, byte[] Bytes)> files) {
-        var sorted = files.OrderBy(f => Encoding.UTF8.GetBytes(f.Path), ByteOrder.Instance).ToList();
-        var w = new ByteWriter().U32(sorted.Count);
-        string? previous = null;
-        foreach (var (path, bytes) in sorted) {
-            Require.That(path != previous, "PLN99", $"source path '{path}' occurs twice; give each file a unique module-relative path");
-            previous = path;
-            Require.That(path.Length > 0 && !path.StartsWith('/') && !path.Contains('\\') && path.Split('/').All(s => s is not ("" or "." or "..")), "PLN99", $"source path '{path}' is not relative and '/'-separated without '.' or '..'; name module files that way");
-            w.Str(path).U64((ulong)bytes.Length).Bytes(bytes);
-        }
-        return Hash.Tagged("puck.source.v1", w.ToArray());
-    }
+    /// <summary>A module's source: its name and its own text, wherever its file lies.</summary>
+    public static Digest Source(string module, ReadOnlySpan<byte> text) =>
+        Hash.Tagged("puck.source.v1", new ByteWriter().Str(module).U64((ulong)text.Length).Bytes(text).ToArray());
 
     public static Digest Of(Digest source, Digest compiler, string target, string options, IEnumerable<(string Name, Digest Interface)> imports) {
         var list = imports.ToList();
@@ -523,10 +514,5 @@ public static class BuildKey {
             w.Str(name).D(iface);
         }
         return Hash.Tagged("puck.build.v1", w.ToArray());
-    }
-
-    sealed class ByteOrder : IComparer<byte[]> {
-        public static ByteOrder Instance { get; } = new();
-        public int Compare(byte[]? a, byte[]? b) => a.AsSpan().SequenceCompareTo(b);
     }
 }
