@@ -1,0 +1,26 @@
+/// Deterministic choices from lattice coordinates or a word drawn by the caller.
+module Chance
+
+// Jarzynski and Olano, PCG3D. Only the first lane of the last round contributes to X.
+fn pcg3d(a: u32, b: u32, c: u32) -> u32 {
+  var x = wrap(a * 1664525 + 1013904223)
+  var y = wrap(b * 1664525 + 1013904223)
+  var z = wrap(c * 1664525 + 1013904223)
+  x = wrap(x + y * z)
+  y = wrap(y + z * x)
+  z = wrap(z + x * y)
+  x = x ^ (x >> 16)
+  y = y ^ (y >> 16)
+  z = z ^ (z >> 16)
+  return wrap(x + y * z)
+}
+
+/// Gives the same unsigned word at a two-dimensional lattice point for each visit with this seed.
+export fn hash2(seed: u32, x: i32, y: i32) -> u32 {
+  return pcg3d(a = wrap(u32(x)), b = wrap(u32(y)), c = seed)
+}
+
+example {
+  hash2(seed = 0, x = 0, y = 0) == 2611992518
+  hash2(seed = 3, x = -1, y = 2) == 1398477850
+}
