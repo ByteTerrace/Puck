@@ -648,23 +648,12 @@ public sealed partial class Checker {
             if (See(from) is { } view) {
                 return ElementOf(s, view);
             }
-            return from.Type.IsUnknown ? from : Bad("T020", s.Span, $"only a table is read by index, and this is {from.Type}", Replace(s.Span, s.Nodes[0].Text));
+            return from.Type.IsUnknown ? from : Bad("T020", s.Span, $"an index needs a table, array or view, but this is {from.Type}", Stand(s.Span, s.Nodes[0].Text));
         }
-        var at = Unwrapped(() => Bind(s.Nodes[1], Ty.U32));
-        if (at.Type.IsUnknown) {
-            return at;
-        }
-        if (at.Type.Scalar is not { IsInt: true } t) {
-            return Bad("T001", s.Nodes[1].Span, $"a table is read by a whole number, and this is {at.Type}", at.Type is Ty.Enum e ? Convert(s.Nodes[1].Span, e, e.Number, s.Nodes[1].Text) : Stand(s.Nodes[1].Span, "0"));
-        }
-        var last = table.Values.Count - 1;
-        if (!at.Range.Within(new Range(0, last))) {
-            var text = s.Nodes[1].Text;
-            return Bad("R005", s.Nodes[1].Span, $"this index is proved only to lie from {at.Range.Low} to {at.Range.High}, and '{table.Name}' has elements 0 to {last}",
-                Replace(s.Nodes[1].Span, t.IsSigned ? $"clamp({text}, 0, {last})" : $"min({text}, {last})"));
-        }
+        var at = Index(s, table.Values.Count);
+        if (at.Type.IsUnknown) return at;
         if (where == Where.Shader) {
-            return Bad("E003", s.Span, "a shader cannot read a table yet; compute the value, or show it from state", Stand(s.Span, "0"));
+            return Bad("E003", s.Span, "a shader cannot read a table; compute the value, or show it from state", Stand(s.Span, "0"));
         }
         Tabled(s.Nodes[0]);
         if (name == HostHash) {
@@ -678,19 +667,19 @@ public sealed partial class Checker {
 
     /// <summary>An element of an array in memory, by an index proved inside it.</summary>
     Expr Indexed(Syntax s, MemoryRead place, Ty.Array array) {
-        var at = ArrayIndex(s, array);
+        var at = Index(s, array.Count);
         return at.Type.IsUnknown ? at : Remembered(array.Element, new Advance(place.At, at, new Ty.View(array.Element, false).Stride), s.Span);
     }
 
-    Expr ArrayIndex(Syntax s, Ty.Array array) {
+    Expr Index(Syntax s, int count) {
         var at = Unwrapped(() => Bind(s.Nodes[1], Ty.U32));
         if (at.Type.IsUnknown) {
             return at;
         }
         if (at.Type.Scalar is not { IsInt: true } t) {
-            return Bad("T001", s.Nodes[1].Span, $"an array is read by a whole number, and this is {at.Type}", at.Type is Ty.Enum e ? Convert(s.Nodes[1].Span, e, e.Number, s.Nodes[1].Text) : Stand(s.Nodes[1].Span, "0"));
+            return Bad("T001", s.Nodes[1].Span, $"an index must be a whole number, but this is {at.Type}", at.Type is Ty.Enum e ? Convert(s.Nodes[1].Span, e, e.Number, s.Nodes[1].Text) : Stand(s.Nodes[1].Span, "0"));
         }
-        var last = array.Count - 1;
+        var last = count - 1;
         if (!at.Range.Within(new Range(0, last))) {
             var text = s.Nodes[1].Text;
             return Bad("R005", s.Nodes[1].Span, $"this index is proved only to lie from {at.Range.Low} to {at.Range.High}, and '{s.Nodes[0].Text}' has elements 0 to {last}",
