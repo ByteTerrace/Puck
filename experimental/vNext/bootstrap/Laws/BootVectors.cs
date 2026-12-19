@@ -14,6 +14,9 @@ public static partial class VectorFiles {
         if (b.Worlds.Any(w => w.Switches.Count > 0)) {
             yield return V("switches", string.Join(' ', b.Worlds.Select(w => $"{w.Family}:{string.Join(',', w.Switches.Select(s => $"{s.Tick}@{s.Plan.ToString()[..8]}"))}")));
         }
+        if (b.Worlds.Any(w => !w.Checkpoint.IsZero)) {
+            yield return V("checkpoints", string.Join(' ', b.Worlds.Select(w => $"{w.Family}:{(w.Checkpoint.IsZero ? "genesis" : w.Checkpoint.ToString()[..8])}")));
+        }
     }
 
     static partial void RegisterBoot() {
@@ -40,6 +43,12 @@ public static partial class VectorFiles {
         yield return Refused(D, "refuse-switch-order", scheduledBytes, b => PutU32(b, 96 + 168 + 40, 300), "ABI06", "switches out of order", "the second switch's tick is 300, before 301");
         yield return Refused(D, "refuse-switch-zero", scheduledBytes, b => { PutU32(b, 96 + 168, 0); PutU32(b, 96 + 168 + 4, 0); }, "ABI06", "a switch at tick 0", "the first switch's tick is 0");
         yield return Refused(D, "refuse-switch-size", scheduledBytes, b => PutU32(b, 96 + 164, 3), "ABI06", "a switch count the record does not hold", "the world's switch count is 3");
+        var checkpoint = Digest.Of(Hex.ReadVector(File.ReadAllText(Path.Combine(Paths.Vectors, "checkpoint", "slice.hex"))));
+        var resumed = first with { Reason = BootReason.Restart, Worlds = new[] { slice with { Checkpoint = checkpoint } } };
+        yield return Accepted(D, "resumed", resumed.Encode(), "a restarted node told to resume the slice after tick 300 from checkpoint/slice", ReadBoot);
+        var cut = resumed.Encode()[..^32];
+        PutU32(cut, 4, (uint)cut.Length);
+        yield return RefusedBytes(D, "refuse-checkpoint-missing", cut, "ABI06", "the resumed slice's boot record without its checkpoint, its size agreeing", "the size is 264: no checkpoint follows the world");
         yield return Accepted(D, "no-worlds", (first with { Worlds = Seq<BootWorld>.Empty }).Encode(), "a node with no world to run", ReadBoot);
         yield return Refused(D, "refuse-version", bytes, b => PutU32(b, 0, 2), "ABI06", "a boot record of version 2", "the version is 2");
         yield return Refused(D, "refuse-size", bytes, b => PutU32(b, 4, 256), "ABI06", "a size that its one world does not fill", "the size is 256");
