@@ -94,7 +94,7 @@ export fn path_of(root: ptr, after: [u8], name: [u8], out: &[u8; 1024]) -> ptr {
 }
 
 fn object_path(root: ptr, folder: Folder, name: [u8; 32], out: &[u8; 1024]) -> ptr {
-  let after = if folder == Folder.saves then "/saves/" else "/objects/"
+  let after: ptr = if folder == Folder.saves then "/saves/" else "/objects/"
   return path_of(root = root, after = Bytes.given(p = after), name = name, out = &out)
 }
 
@@ -151,9 +151,17 @@ export fn enter(root: ptr, create: bool) -> bool {
   let unsynced = not Os.sync_dir(path = root) and Os.no_directory_sync()
   if not unsynced and join(root = root) { return true }
   if fresh { Os.remove_dir(path = root) }
-  let message = if unsynced
-      then "Puck cannot save safely in this folder. A power loss could undo your saves.\nMove the whole game folder to your device's internal storage and start the game there.\n"
-      else "Puck could not lock files to protect your saves. Try again.\nIf this keeps happening, move the whole game folder to your device's internal storage and start the game there.\n"
+  let message: ptr = if unsynced
+      then """
+      Puck cannot save safely in this folder. A power loss could undo your saves.
+      Move the whole game folder to your device's internal storage and start the game there.
+
+      """
+      else """
+      Puck could not lock files to protect your saves. Try again.
+      If this keeps happening, move the whole game folder to your device's internal storage and start the game there.
+
+      """
   Os.report(text = message, count = Bytes.length(text = message, limit = 1024))
   return false
 }
@@ -492,7 +500,7 @@ export fn write_program(root: ptr, path: ptr, program: [u8]) -> bool {
 /// Writes the path that the launcher of this name starts from to `out`.
 export fn stub_path(root: ptr, name: [u8; 32], out: &[u8; 1024]) -> ptr {
   let path = path_of(root = root, after = "/stubs/", name = name, out = &out)
-  let program = if Os.platform() == 2 then "/puck" else "/puck.exe"
+  let program: ptr = if Os.platform() == 2 then "/puck" else "/puck.exe"
   Bytes.append(to = path, at = u32(min(Bytes.length(text = path, limit = 1000), 1000)), text = program)
   return path
 }

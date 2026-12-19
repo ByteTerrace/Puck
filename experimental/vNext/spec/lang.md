@@ -1,13 +1,15 @@
 # The language: one page
 
-The surface of vNext's language for the slice, normative for the compiler's parser (P1). Chosen by a syntax test
-(form A); its semantics are `../design/choice.md` decision 20, field identity is
-`layout.md` §5 (names, with `from` lineage), and every number's exact meaning is `arithmetic.md`. It grows with the
-language, one construct at a time, each with its diagnostic. A diagnostic has a code (one letter, three digits), the
-problem in one sentence and a fix the tools can apply.
+The examples give the grammar. See `../design/choice.md` decision 20 for semantics, `layout.md` §5 for field identity
+and `arithmetic.md` for numbers.
 
+Whitespace is flexible. Names are distinct and case sensitive (ASCII letters, digits and underscore, no leading digit). Built-ins need no imports.
 
-The order and punctuation shown are the grammar; whitespace is flexible. Names are case sensitive (ASCII letters, digits and underscore, no leading digit). Use distinct names. Built-ins need no imports. The slice uses one input, state block, constant, tick and pass per module.
+Source and text are UTF-8. Write direction marks only by escape. In `let s = "鯉"`, `s` is a view `[u8]` of three bytes.
+Only a raw module asking for `ptr` gets an address with a zero after the bytes. Write bytes as `[2, 0, 97]`.
+On one line use `\n`, `\r`, `\t`, `\0`, `\"`, `\\` or a Unicode scalar in hex, `\u{1F41F}`.
+End a line with `"""` to take the following lines literally, joined by LF. The closing `"""` begins a line after
+zero or more spaces. Omit that many leading spaces from each line. Empty lines may stand bare.
 
 ### 1 · Local lift
 
@@ -265,8 +267,7 @@ fn line(host: Host) { host.log(text = "ready", length = length("ready")) }
 
 - `ptr` is an address: `load(u32, p + 4)`, `store(u32, p, x)`, `null`, `u64(p)` and `ptr(n)` for a `u64`. `stack(64)` is a zeroed buffer of the
   function's own, at most 1 MiB per buffer. On x86-64 the entire frame including saved registers, return address and outgoing slots
-  must fit a signed 32-bit byte count (`R008`). `"text"` is the address of UTF-8 bytes and a zero, `length("text")` their count without it; `cell context`
-  64 bytes the stub owns (`abi.md` §7), `address(context)` where they are.
+  must fit a signed 32-bit byte count (`R008`). `cell context` gives the stub 64 bytes (`abi.md` §7) at `address(context)`.
 - **Words that threads share:** `exchange(u64, p, x)` writes `x`, `add(u32, p, x)` adds it with wrapping, and
   `swap_if(u64, at = p, expected = e, value = x)` writes it only over `e`. Each reads and writes a `u32` or `u64` at a multiple of its size as one step, gives the word that was
   there, and is seen by every thread in one order, which no `load` or `store` around it crosses. Plain loads stay in order, and so
@@ -316,7 +317,6 @@ export fn launch(target: ptr, host: ptr, arena: ptr, boot: ptr) -> u32 {
 ```
 
 Use `0x` for hexadecimal integers. Pointer offsets count bytes. `address` also accepts a constant table.
-Inside quoted text, `\n`, `\r`, `\t`, `\0`, `\"` and `\\` give newline, carriage return, tab, zero, quote and backslash.
 Extra arguments to a variadic foreign call are integers, bools or pointers. A Linux example uses a versioned import.
 
 ```puck
@@ -325,7 +325,8 @@ foreign sysv "libc.so.6" {
   fn print(format: ptr, ...) -> i32 as "printf" version "GLIBC_2.2.5"
 }
 entry(args: ptr) -> u32 {
-  let n = print("%s %d\n", "ready", 7)
+  let ready: ptr = "ready"
+  let n = print("%s %d\n", ready, 7)
   return u32(n & 255)
 }
 ```
@@ -570,8 +571,7 @@ export fn sum(data: [u8], last: &[u8; 4]) -> u32 {
   passes on as `v` or `&v` (unlike `&Cursor`, which needs `&line`). What is reached through a view that only reads only reads, including views
   inside it. `[T; 4]` and `&[T; 4]` have their length in their type: one passes as `[T]` or `&[T]`, and any view proved or checked by `else` to have 4 passes as one.
 - `length(v)` is its elements as a `u64` and `size(v)` its bytes, 2^32 − 1 at most: as many as a loop's `bound` may be.
-- **Where they come from.** Where `[u8]` is asked for (a parameter, a member, or `let s: [u8] = "..."`), text gives one without the zero that ends it
-  (`let s = "..."` alone is a `ptr`); a constant table passes where `[T]` is asked for or is sliced by `table[a..b]`; and an array in state or in a struct in
+- **Where they come from.** A constant table passes where `[T]` is asked for or is sliced by `table[a..b]`. An array in state or in a struct in
   memory gives `[T; N]` or, where writable (§6), `&[T; N]`. `v[..]` gives the whole view.
   `stack([T; N])` gives `&[T; N]`, zeroed each time, up to 1 MiB charged to the stack (in simulation use state element types),
   and `stack(Cursor)` a struct there, as `&Cursor`. `claim([T], p, n)` or `claim(&[T], p, n)` is the author's word that `n` `T` lie at `p`, with `n` proved or
@@ -658,7 +658,7 @@ For example, `sat(round(old.pos))` rounds a fixed vector to whole numbers and sa
 
 | Codes | About |
 |---|---|
-| `L001` `L002` `L003` `L004` | a character outside the language; a number with a suffix; an unclosed string; a backslash before what it gives no meaning |
+| `L001`–`L007` | unknown character, number suffix, unclosed text, bad escape, direction mark, short or tabbed margin, invalid UTF-8 |
 | `S001` `S002` `S003` `S004` | a missing token; a stray one; a word of the language as a name; no item or world begins here |
 | `S005` `S006` `S007` `S008` `S009` `S010` | a `while` without `bound` or `unbounded`; nesting past 200; `&&` for `and`; chained comparisons; a file past 1,048,576 characters, which is refused whole and has no fix; two operators whose order only parentheses say |
 | `N001` `N002` `N003` `N004` | an unknown name, with the nearest; a name used twice, or a function named `tick` or `migrate` as those blocks are; a second tick, state or stage; an unknown module |
