@@ -350,4 +350,27 @@ public static partial class StubLaws {
             }
         }
     }
+    /// <summary>
+    /// An install record that is there but not one the stub and selector read (Cas.read_install: over its bound, a line over
+    /// 168 bytes, more than 249 lines, or no newline at its end) is refused as REL17 (spec/release.md §4), not called missing.
+    /// </summary>
+    [Law("stub/install-unreadable", Slow = true)]
+    public static void InstallUnreadable() {
+        var (root, _, _) = NodeStore("install-unreadable");
+        var install = Path.Combine(root, "install");
+        var good = File.ReadAllText(install);
+        foreach (var (what, text) in new[] {
+            ("a line over 168 bytes", good + "world " + new string('a', 200) + "\n"),
+            ("no newline at its end", good.TrimEnd('\n')),
+            ("over 37712 bytes", good + string.Concat(Enumerable.Repeat(new string('x', 100) + "\n", 400))),
+        }) {
+            File.WriteAllText(install, text);
+            var ran = Run("run", root);
+            Assert.True(ran.Exit == 1 && ran.Output.StartsWith("refused REL17: ", StringComparison.Ordinal), $"{what}: the stub refuses it as REL17; it said {ran.Output.Trim()} and exited {ran.Exit}");
+            var selected = Select(root);
+            Assert.True(selected.Exit == 1 && selected.Output.Contains("refused REL17: ", StringComparison.Ordinal), $"{what}: the selector refuses it as REL17; it said {selected.Output.Trim()} and exited {selected.Exit}");
+        }
+        File.Delete(install);
+        Assert.Equal("refused: there is no install record in the store\n", Run("run", root).Output, "a missing record is said missing");
+    }
 }
