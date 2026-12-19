@@ -45,6 +45,9 @@ public static class Runner {
     /// <c>--fast</c> reports and skips slow laws unless a required prefix covers them.
     /// <c>--require prefix</c> demands that selected laws under that prefix exist and run.
     /// <c>--list</c> prints the names only.
+    /// <c>--first-failure</c> ends the run with the first law that fails, which is all that planting asks.
+    /// <c>--again name seed</c> runs a random law's programs of one seed, and <c>--soak minutes [name ...]</c> new ones until the time is up (Seeds.cs).
+    /// <c>--plant [word ...]</c> says which small bugs the laws notice (Planting.cs).
     /// <c>--write-vectors</c> rewrites the generated positive vectors under spec/vectors (see Vectors.cs).
     /// </summary>
     public static int Main(string[] args) {
@@ -54,6 +57,11 @@ public static class Runner {
             return 0;
         }
         _ = Scratch.Run;  // before any law, and before the lists of laws, so nothing finds the machine's temporary directory
+        switch (args) {
+            case ["--again", var law, var seed]: return Seeds.RunAgain(law, seed);
+            case ["--soak", var minutes, .. var names]: return Seeds.Soak(minutes, names);
+            case ["--plant", .. var what]: return Planting.Run(what);
+        }
         return Run(args, Discover(), Console.Out);
     }
 
@@ -61,6 +69,7 @@ public static class Runner {
         meter ??= Meter.Own;
         var fast = false;
         var list = false;
+        var first = false;
         var filters = new List<string>();
         var required = new List<string>();
         for (var i = 0; i < args.Length; i++) {
@@ -69,6 +78,8 @@ public static class Runner {
                 fast = true;
             } else if (arg == "--list") {
                 list = true;
+            } else if (arg == "--first-failure") {
+                first = true;
             } else if (arg == "--require") {
                 if (++i == args.Length || string.IsNullOrWhiteSpace(args[i]) || args[i].StartsWith("--", StringComparison.Ordinal)) {
                     output.WriteLine("FAIL --require needs a law name prefix, for example --require gpu/");
@@ -76,7 +87,7 @@ public static class Runner {
                 }
                 required.Add(args[i]);
             } else if (arg.StartsWith("--", StringComparison.Ordinal)) {
-                output.WriteLine($"FAIL unexpected option {arg}; use --fast, --list, --require prefix or --write-vectors alone");
+                output.WriteLine($"FAIL unexpected option {arg}; use --fast, --list, --first-failure, --require prefix or --write-vectors alone");
                 return 1;
             } else {
                 filters.Add(arg);
@@ -115,6 +126,9 @@ public static class Runner {
         var (floor, largest) = (start, (Name: "none", Took: 0L, Most));
         static long MiB(long bytes) => bytes + (1 << 19) >> 20;
         foreach (var law in laws) {
+            if (first && failed > 0) {
+                break;
+            }
             var mustRun = required.Any(p => law.Name.StartsWith(p, StringComparison.Ordinal));
             if (fast && law.Slow && !mustRun) {
                 skipped++;
@@ -144,6 +158,11 @@ public static class Runner {
                 }
                 if (thrown is not null) {
                     System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(thrown);
+                }
+                // Planting runs several of these at once, and what it asks is what the laws make of a bug, not of the collector.
+                if (Planting.Asks) {
+                    (took, left, aside) = (0, 0, 0);
+                    known = meter.Fixtures.Count;
                 }
                 if (took > (long)law.Most << 20) {
                     throw new LawFailure($"it took {MiB(took)} MiB above the {MiB(began)} it began with, and its bound is {law.Most}; bound what it makes, or give it a larger Most and say why");

@@ -77,6 +77,21 @@ against `Interlocked`, under contention, and the store-buffer litmus), `products
 plan vectors with the model's hashes and counts, world and node, migrations, imports, programs), `inline/` (the model, imports, arms
 that constants make dead, the budget's count), `serve/`, `measure/`. Each random program also runs inlined.
 
+**What the generators reach**, measured on 2026-12-19 and not guessed. `dotnet-coverage` (Microsoft's, a tool outside the build) counts the lines
+a law runs: `dotnet-coverage collect -f cobertura -o out.xml "dotnet Puck.Laws.dll x86/programs"`.
+
+| Law | Tries | Reaches |
+|---|---|---|
+| `x86/forms` | every form an instruction has in CPU code (operation, mode, kind, lanes, broadcast, conversion), found by asking the verifier, with and without a constant, at the ends of its types | all 3,768 forms, 10,099 with their constants |
+| `x86/programs` | how instructions lie together: nested control, calls, more values than registers, four words in a register, floats, tables, atomics, deep frames, calls by address | 98.5% of `Emitter.cs`'s lines, all of `Allocator.cs`, 98% of `Machine.cs` and `Wide.cs`, 88% of `Packed.cs`; the rest are foreign calls, `cpuid` and the SHA steps, which have laws of their own |
+| `front/ranges-*` | the checker's range arithmetic over every pair of small intervals and every value in them | every operation; most bounds are the least possible |
+| `front/proofs-hold` | ticks over state, and node code over arrays in memory, written in the language | all 50 ways the checker narrows a range, each with a value at both of its ends |
+| `spirv/forms`, `spirv/values` | the GPU subset (`spec/pir.md` §6) | all 740 forms, every line of `SpirV/Lower.cs` but its refusals |
+
+In `front/proofs-hold` a wrong range is caught at the value that leaves it and not only where it spoils a result: `Lowering.Believed` makes PIR with a `prove` on every value an
+expression gives, by the range the checker believed, and the interpreter refuses the first that is false. The law prints how often a value came to
+each end, since a bound that none comes to could move unseen.
+
 `products/plan-*` first checks the compiler's derived tick operations, frame operations and stack bytes
 (27, 12, 32 for the slice, constant and colour edits, 32, 12, 48 with spin). It then compares every byte
 using the format model's image and shader names and its counts of 40, 60 and 256 (`spec/budget.md` §2).
@@ -85,7 +100,7 @@ a second spelling of the motion rule directly against the fixed evaluator. `x86/
 PCG32 as integer code with the field digest from Formats. The language has no stream field type yet.
 
 The full run includes the generated source and PIR programs and the measurements. `--fast` skips every law marked `Slow` unless
-`--require` names it: those programs (`front/proofs-hold`, `x86/programs`), all of `measure/`, `std/`'s SHA-384, P-384 and bench laws, `release/`'s tool and signing laws, `runner/writes-in-one-place`, and each law that runs a whole stub, node or device.
+`--require` names it: the fixed seeds of those programs (`front/proofs-hold`, `x86/programs`), all of `measure/`, `std/`'s SHA-384, P-384 and bench laws, `release/`'s tool and signing laws, `runner/writes-in-one-place`, and each law that runs a whole stub, node or device.
 The parser's nesting limit and typed branch fixups follow lessons from the old Puck
 (`src/Puck.Transpiler/Parsing/PuckParser.Expressions.cs:15` and
 `src/Puck.AdvancedGamingBrick.Forge/ThumbEmitter.cs:59`).

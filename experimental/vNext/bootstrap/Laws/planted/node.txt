@@ -1,0 +1,192 @@
+# The node (src/node).
+
+bug: a checkpoint keeps the tick before
+in: src/node/scheduler.puck
+- store(u64, body + 55, w.tick)
++ store(u64, body + 55, wrap(w.tick - 1))
+laws: node/ checkpoint/ restore/ chain/
+
+bug: the chain leaves out the epoch
+in: src/node/scheduler.puck
+- Sha256.update(context, words, 12)
++ Sha256.update(context, words + 4, 8)
+laws: node/
+
+bug: the state hash leaves out the last page
+in: src/node/scheduler.puck
+- for i in 0..blocks bound 1048576 {
++ for i in 0..sat(blocks - 1) bound 1048576 {
+laws: node/
+
+bug: a tick's neutral input is applied on a refused switch
+in: src/node/scheduler.puck
+- if applied { Inputs.apply(input, p, base) } else { Inputs.neutral(p, base) }
++ Inputs.apply(input, p, base)
+laws: node/
+
+bug: a switch that was refused still changes the schema flag
+in: src/node/scheduler.puck
+- compute(&w, &b, t, out, length, true, if same then 1 else 0)
++ compute(&w, &b, t, out, length, true, 1)
+laws: node/
+
+bug: an exact switch commits a tick late
+in: src/node/scheduler.puck
+- if w.candidate.exact == 0 or t == w.candidate.at {
++ if w.candidate.exact == 0 or t >= w.candidate.at {
+laws: node/
+harmless: the tick thread takes every tick in order and reaches this at the first t not below the switch's, so t is it unless the plan was published late; that race needs a fetch to pass the deadline between two looks
+
+bug: a tick's pair is kept one mark off
+in: src/node/scheduler.puck
+- mark(&w.marks[t & 63], &w, t)
+-   w.tick = t
++ mark(&w.marks[(t + 1) & 63], &w, t)
++   w.tick = t
+laws: node/
+
+bug: a restored arena is not compared with its hash
+in: src/node/scheduler.puck
+- return if Bytes.equal(state, held + 127, 32) then 0 else 6017
++ return 0
+laws: node/ checkpoint/ restore/
+
+bug: a restored arena may hold bytes past its last block
+in: src/node/scheduler.puck
+- if covered < u64(g.arena) and not Bytes.blank(
++ if covered < u64(g.arena) and false and not Bytes.blank(
+laws: node/ checkpoint/ restore/
+
+bug: a tick is due by a rate rounded to itself
+in: src/node/scheduler.puck
+- return wrap(w.began + (w.tick - w.since) * 1000000000 / max(
++ return wrap(w.began + (w.tick - w.since) * (1000000000 / 1000 * 1000) / max(
+laws: node/
+harmless: 1000000000 / 1000 * 1000 is 1000000000
+
+bug: a frame is drawn for a tick early
+in: src/node/scheduler.puck
+- w.origin = wrap(at - (t + 1) * 1000000000 / max(u64(Plans.rate_of(index(&g))), 1))
++ w.origin = wrap(at - t * 1000000000 / max(u64(Plans.rate_of(index(&g))), 1))
+laws: node/
+
+bug: a block may end where the arena does not reach
+in: src/node/plans.puck
+- if offset & 63 != 0 or offset < end or stop > arena { return 1005 }
++ if offset & 63 != 0 or offset < end or offset > arena { return 1005 }
+laws: node/
+
+bug: a plan's blocks may overlap
+in: src/node/plans.puck
+- if offset & 63 != 0 or offset < end or stop > arena { return 1005 }
++ if offset & 63 != 0 or stop > arena { return 1005 }
+laws: node/
+
+bug: an instance may run before what it reads
+in: src/node/plans.puck
+- if Block(source).pending != 0 { return 1007 }
++ if Block(source).pending > 1 { return 1007 }
+laws: node/
+
+bug: a prev copy may start past the arena's end
+in: src/node/plans.puck
+- if u64(load(u32, copy)) + count > arena or u64(load(u32, copy + 4)) + count > world { return 1008 }
++ if u64(load(u32, copy + 4)) + count > world { return 1008 }
+laws: node/
+
+bug: a migration may write one byte past the arena
+in: src/node/plans.puck
+- good = u64(to) + u64(Reader.word(r)) <= arena
++ good = u64(to) + u64(Reader.word(r)) <= arena + 1
+laws: node/
+
+bug: a ring's entries may reach past the world block
+in: src/node/plans.puck
+- if u64(Port(port).capacity) > wrap(world - offset - 48) / max(entry, 1) { return 1008 }
++ if u64(Port(port).capacity) > wrap(world - offset) / max(entry, 1) { return 1008 }
+laws: node/
+
+bug: modules that import each other are sealed
+in: src/node/plans.puck
+- if Code(code_at(&p, target)).sealed == 0 { ready = false }
++ if Code(code_at(&p, target)).sealed == 0 and target != 0 { ready = false }
+laws: node/
+
+bug: a prev read is this tick's value
+in: src/node/plans.puck
+- Bytes.copy(base + load(u32, copy + 4), base + load(u32, copy), u64(load(u32, copy + 8)))
++ Bytes.copy(base + load(u32, copy + 4), base + load(u32, copy), u64(load(u32, copy + 8)) / 2)
+laws: node/
+
+bug: a signed field widens without its sign
+in: src/node/migrations.puck
+- else if narrow == 2 { value = if signed then wrap(u64(load(i16, at))) else u64(load(u16, at)) }
++ else if narrow == 2 { value = u64(load(u16, at)) }
+laws: node/
+
+bug: a pool shrinks over a live slot
+in: src/node/migrations.puck
+- for slot in kept..held bound 16777216 {
++ for slot in kept + 1..held bound 16777216 {
+laws: node/
+
+bug: a handle to a slot that is gone stays
+in: src/node/migrations.puck
+- if load(u32, handle) >= limit { store(u64, handle, 0) }
++ if load(u32, handle) > limit { store(u64, handle, 0) }
+laws: node/
+
+bug: a new stream is seeded with an even increment
+in: src/node/migrations.puck
+- let odd = load(u64, digest + 8) << 1 | 1
++ let odd = load(u64, digest + 8) << 1
+laws: node/
+
+bug: a bool of 2 is a value
+in: src/node/layouts.puck
+- if kind == 1 { return load(u8, at) <= 1 }
++ if kind == 1 { return load(u8, at) <= 2 }
+laws: node/
+
+bug: a block's last bytes of padding are not looked at
+in: src/node/layouts.puck
+- return Bytes.blank(block + covered, sat(u64(v.bytes) - covered))
++ return true
+laws: node/
+
+bug: a field may lie off its own alignment
+in: src/node/layouts.puck
+- if u64(offset) != end { return 2005 }
++ if u64(offset) < end { return 2005 }
+laws: node/
+
+bug: a seat's commands may come in any order
+in: src/node/inputs.puck
+- let good = last.some == 0 or key > last.key
++ let good = last.some == 0 or key >= last.key
+laws: node/ input/
+
+bug: a command of another length is applied
+in: src/node/inputs.puck
+- if count != Plans.seat_bytes(plan, seat) { return 3004 }
++ if count > Plans.seat_bytes(plan, seat) { return 3004 }
+laws: node/
+
+bug: a seat that says nothing keeps its last command
+in: src/node/inputs.puck
+-   neutral(plan, base)
+-   var at = from
++   var at = from
+laws: node/
+
+bug: a boot record's worlds may repeat
+in: src/node/boots.puck
+- Bytes.order(last + 32, 32, entry + 32, 32) >= 0 { return false }
++ Bytes.order(last + 32, 32, entry + 32, 32) > 0 { return false }
+laws: node/
+
+bug: a world's scheduled switches are the next world's
+in: src/node/boots.puck
+- for j in 0..i bound 4294967295 { index = wrap(index
++ for j in 0..sat(i - 1) bound 4294967295 { index = wrap(index
+laws: node/

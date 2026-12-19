@@ -1,0 +1,318 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text.RegularExpressions;
+
+namespace Puck.Laws;
+
+/// <summary>
+/// Do the laws notice? <c>--plant [word ...]</c> takes each small bug that <c>planted/*.txt</c> lists (those whose name, file or list holds a
+/// word given), puts it into a copy of the tree, builds that, runs the laws there and says which law saw it: mutation analysis (DeMillo,
+/// Lipton and Sayward, "Hints on Test Data Selection", 1978), with a list a person chose instead of every possible change, so that each
+/// survivor means something. It takes two builds and some laws for each bug, so it is for now and then, not for every landing.
+/// </summary>
+/// <remarks>
+/// A harness of this kind lies when a bug outlives its turn, so:
+/// <list type="bullet">
+/// <item>it starts only from a tree git calls clean, whose laws are built;</item>
+/// <item>it plants in a copy under <c>out/plant</c> and never writes in the checkout, so a run that is killed leaves nothing there, and the next
+/// run brings the copy back to the checkout;</item>
+/// <item>the copy's build has to give each library that the checkout's has, byte for byte (a build here is the same in every directory),
+/// before the first bug and again after each one is taken out; where one differs the run ends;</item>
+/// <item>a bug in C# has to change some library, or nothing was planted.</item>
+/// </list>
+/// A list is blocks of lines, with blank ones between and <c>#</c> before a remark:
+/// <code>
+/// bug: signed &lt; becomes &lt;=
+/// in: bootstrap/SpirV/Lower.cs
+/// - Cmp.Lt => Ops.SLessThan,
+/// + Cmp.Lt => Ops.SLessThanEqual,
+/// laws: spirv/
+/// </code>
+/// The text after <c>-</c> stands once in the file, or in one file of a directory named with its <c>/</c> (more lines, more <c>-</c>), and
+/// <c>+</c> takes its place. <c>laws:</c> names the laws that
+/// run first, slow ones too. A bug those miss is put to every quick law (<see cref="Everywhere"/>). <c>harmless: why</c> is for a change that
+/// alters nothing that matters: it is expected to go unseen, and reported when it does not. A bug whose text is gone is stale, and fails the run.
+/// </remarks>
+public static class Planting {
+    internal sealed record Bug(string List, string Name, string File, string Before, string After, string[] Laws, string? Harmless);
+
+    /// <summary>What is said of one bug: whether it needs somebody's attention, and the line.</summary>
+    internal sealed record Verdict(Bug Bug, bool Wrong, string Word, string Why, double Seconds);
+
+    /// <summary>Nothing more can be learned in this run.</summary>
+    internal sealed class Unsound(string why) : Exception(why);
+
+    /// <summary>Every quick law but those about the runner itself, the desktop, tools outside the tree and the machine.</summary>
+    static readonly string[] Everywhere = ["front/", "pir/", "spirv/", "x86/", "inline/", "products/", "interfaces/", "fixed/", "atomic/", "foreign-c/", "image/", "layout/", "plan/", "vectors/", "elf/", "pe/", "std/", "node/", "stub/", "gpu/", "serve/", "abi/", "frame/", "input/", "boot/", "channel/", "release/", "checkpoint/", "restore/", "chain/"];
+
+    const string Project = "bootstrap/Laws";
+    static string Output(string root) => Path.Combine(root, "bootstrap", "Laws", "bin", "Release", "net11.0");
+    static string Lists(string root) => Path.Combine(root, "bootstrap", "Laws", "planted");
+
+    internal static List<Bug> Read(string root) {
+        var bugs = new List<Bug>();
+        foreach (var file in Directory.GetFiles(Lists(root), "*.txt").Order(StringComparer.Ordinal)) {
+            foreach (var block in Regex.Split(File.ReadAllText(file).ReplaceLineEndings("\n"), "\n[ \t]*\n")) {
+                var lines = block.Split('\n').Where(l => l.Length > 0 && l[0] != '#').ToList();
+                if (lines.Count == 0) {
+                    continue;
+                }
+                string? Field(string name) => lines.FirstOrDefault(l => l.StartsWith(name + ": ", StringComparison.Ordinal))?[(name.Length + 2)..];
+                string Side(char sign) => string.Join('\n', lines.Where(l => l[0] == sign).Select(l => l.Length > 2 ? l[2..] : ""));
+                var name = Field("bug") ?? throw new LawFailure($"{Path.GetFileName(file)}: a block has no 'bug:' line: {lines[0]}");
+                bugs.Add(new(Path.GetFileNameWithoutExtension(file), name, Field("in") ?? throw new LawFailure($"'{name}' names no file: add an 'in:' line"), Side('-'), Side('+'),
+                    Field("laws")?.Split(' ', StringSplitOptions.RemoveEmptyEntries) ?? [], Field("harmless")));
+            }
+        }
+        if (bugs.GroupBy(b => b.Name).FirstOrDefault(g => g.Count() > 1) is { } twice) {
+            throw new LawFailure($"two planted bugs are named '{twice.Key}'");
+        }
+        return bugs;
+    }
+
+    const string Asked = "PUCK_LAWS_PLANTED";
+    /// <summary>Whether planting asks these laws: their answer has to be the same twice, so no law takes a new seed, and nobody reads more than its first line.</summary>
+    public static bool Asks { get; } = Environment.GetEnvironmentVariable(Asked) is not null;
+
+    internal static int Count(string text, string part) {
+        var n = 0;
+        for (var at = text.IndexOf(part, StringComparison.Ordinal); part.Length > 0 && at >= 0; at = text.IndexOf(part, at + 1, StringComparison.Ordinal)) {
+            n++;
+        }
+        return n;
+    }
+
+    /// <summary>The file of a tree that holds a bug's text once, from the tree's root; null with why where there is none.</summary>
+    internal static (string? File, string Why) Place(string root, Bug b) {
+        var at = Path.Combine(root, b.File);
+        var files = b.File.EndsWith('/') && Directory.Exists(at) ? Directory.GetFiles(at) : File.Exists(at) ? [at] : [];
+        var counts = files.Select(f => (File: f, Times: Count(File.ReadAllText(f), b.Before))).Where(f => f.Times > 0).ToList();
+        return files.Length == 0 ? (null, $"{b.File} is gone") : counts is [{ Times: 1 } one] ? (Path.GetRelativePath(root, one.File), "") : (null, $"its text stands {counts.Sum(c => c.Times)} times in {b.File}");
+    }
+
+    internal static (int Exit, string Output, bool Late) Start(string directory, int seconds, string program, params string[] args) {
+        var start = new ProcessStartInfo(program, args) { WorkingDirectory = directory, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+        start.Environment[Asked] = "1";
+        using var p = Process.Start(start)!;
+        var (output, errors) = (p.StandardOutput.ReadToEndAsync(), p.StandardError.ReadToEndAsync());
+        var late = !p.WaitForExit(seconds * 1000);
+        if (late) {
+            p.Kill(true);
+            p.WaitForExit();
+        }
+        return (p.ExitCode, output.Result + errors.Result, late);
+    }
+
+    internal static string? Build(string root) => Start(root, 600, "dotnet", "build", Project, "-c", "Release", "--nologo", "-v", "q") is { Exit: not 0 } b
+        ? b.Output.Split('\n').FirstOrDefault(l => l.Contains("error", StringComparison.Ordinal))?.Trim() ?? "the build failed" : null;
+
+    internal static int Run(string[] args) {
+        var (jobs, root) = (1, Paths.Root);
+        var words = new List<string>();
+        for (var i = 0; i < args.Length; i++) {
+            if (args[i] == "--jobs") {
+                if (++i == args.Length || !int.TryParse(args[i], NumberStyles.None, CultureInfo.InvariantCulture, out jobs) || jobs is < 1 or > 8) {
+                    Console.WriteLine("FAIL --jobs takes how many bugs to try at once, 1 to 8; each needs about 1.5 GB");
+                    return 1;
+                }
+            } else if (args[i] == "--in" && ++i < args.Length) {
+                root = Path.GetFullPath(args[i]);  // another tree of this shape: the tool's own law has a small one
+            } else {
+                words.Add(args[i]);
+            }
+        }
+        var bugs = Read(root).Where(b => words.Count == 0 || words.Any(w => $"{b.List} {b.Name} {b.File}".Contains(w, StringComparison.OrdinalIgnoreCase))).ToList();
+        if (bugs.Count == 0) {
+            Console.WriteLine($"FAIL no planted bug matches; the lists are in {Lists(root)}");
+            return 1;
+        }
+        if (Start(root, 60, "git", "status", "--porcelain", "--", ".") is var status && (status.Exit != 0 || status.Output.Trim().Length > 0)) {
+            Console.WriteLine($"FAIL planting starts from a clean tree, so that what it learns is about a commit; commit this first, or put it aside:\n{status.Output.TrimEnd()}");
+            return 1;
+        }
+        var verdicts = new List<Verdict>();
+        var queue = new Queue<Bug>(bugs);
+        string? unsound = null;
+        var clock = Stopwatch.StartNew();
+        var threads = Enumerable.Range(0, Math.Min(jobs, bugs.Count)).Select(n => new Thread(() => {
+            try {
+                var tree = new Tree(root, n);
+                tree.Ready();
+                if (n == 0) {
+                    tree.Holds([.. bugs.SelectMany(b => b.Laws).Distinct()]);  // once: every copy has the same bytes
+                }
+                while (true) {
+                    Bug b;
+                    lock (verdicts) {
+                        if (unsound is not null || !queue.TryDequeue(out b!)) {
+                            return;
+                        }
+                    }
+                    var v = tree.Try(b);
+                    lock (verdicts) {
+                        verdicts.Add(v);
+                        Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"{v.Word,-9} {b.List}: {b.Name} | {v.Why} ({v.Seconds:0} s)"));
+                    }
+                    tree.TakeOut();
+                }
+            } catch (Unsound u) {
+                lock (verdicts) {
+                    unsound ??= u.Message;
+                }
+            }
+        })).ToList();
+        threads.ForEach(t => t.Start());
+        threads.ForEach(t => t.Join());
+        var wrong = verdicts.Where(v => v.Wrong).ToList();
+        Console.WriteLine($"{verdicts.Count} of {bugs.Count} planted: {verdicts.Count(v => v.Word == "noticed")} noticed, {verdicts.Count(v => v.Word == "harmless")} harmless, {wrong.Count} to look at ({clock.Elapsed.TotalMinutes:0.0} min)");
+        foreach (var v in wrong) {
+            Console.WriteLine($"  {v.Word}: {v.Bug.List}: {v.Bug.Name} ({v.Bug.File})");
+        }
+        if (unsound is not null) {
+            Console.WriteLine($"FAIL the run ended early, for nothing more could be learned: {unsound}");
+        }
+        return unsound is null && wrong.Count == 0 ? 0 : 1;
+    }
+
+    /// <summary>A copy of a tree to plant in, one for each job.</summary>
+    internal sealed class Tree {
+        readonly string from;
+        (string Path, byte[] Was)? planted;
+
+        public string Root { get; }
+
+        public Tree(string from, int number) {
+            this.from = from;
+            Root = Path.Combine(from, "out", "plant", number.ToString(CultureInfo.InvariantCulture));
+        }
+
+        static bool Made(string name) => name is "out" or "bin" or "obj";
+
+        /// <summary>Brings the copy to the checkout's files, whatever a run before left in it.</summary>
+        void Copy() {
+            var kept = new HashSet<string>(StringComparer.Ordinal);
+            void Over(string source, string to) {
+                Directory.CreateDirectory(to);
+                foreach (var f in Directory.GetFiles(source)) {
+                    var target = Path.Combine(to, Path.GetFileName(f));
+                    kept.Add(target);
+                    var bytes = File.ReadAllBytes(f);
+                    if (!File.Exists(target) || !bytes.AsSpan().SequenceEqual(File.ReadAllBytes(target))) {
+                        File.WriteAllBytes(target, bytes);  // written now, so the build sees it is newer than what it made of the last one
+                    }
+                }
+                foreach (var d in Directory.GetDirectories(source).Where(d => !Made(Path.GetFileName(d)))) {
+                    Over(d, Path.Combine(to, Path.GetFileName(d)));
+                }
+            }
+            Over(from, Root);
+            foreach (var old in Directory.EnumerateFiles(Root, "*", SearchOption.AllDirectories).Where(f => !kept.Contains(f) && !Path.GetRelativePath(Root, f).Split(Path.DirectorySeparatorChar).Any(Made)).ToList()) {
+                File.Delete(old);
+            }
+        }
+
+        /// <summary>Each library a tree's laws run on, by its name and the digest of its bytes: all are its own, since vNext takes no package.</summary>
+        static SortedDictionary<string, string> Libraries(string root) {
+            var found = new SortedDictionary<string, string>(StringComparer.Ordinal);
+            if (Directory.Exists(Output(root))) {
+                foreach (var f in Directory.GetFiles(Output(root), "*.dll")) {
+                    found[Path.GetFileName(f)] = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(f)));
+                }
+            }
+            return found;
+        }
+
+        /// <summary>The libraries in which the copy's build is not the checkout's.</summary>
+        public List<string> Different() {
+            var (mine, theirs) = (Libraries(Root), Libraries(from));
+            return [.. mine.Keys.Union(theirs.Keys).Where(n => mine.GetValueOrDefault(n) != theirs.GetValueOrDefault(n)).Order(StringComparer.Ordinal)];
+        }
+
+        /// <summary>The copy as the checkout is, and built to the same bytes.</summary>
+        public void Ready() {
+            Copy();
+            Same("the copy is not yet changed");
+        }
+
+        /// <summary>Every law that will be asked about a bug passes without one.</summary>
+        public void Holds(string[] laws) {
+            var failing = Noticed(laws, 1800);
+            if (failing is not null) {
+                throw new Unsound($"the tree as it is does not pass: {failing}");
+            }
+        }
+
+        void Same(string when) {
+            if (Build(Root) is { } why) {
+                throw new Unsound($"{when}, and it does not build: {why}");
+            }
+            if (Libraries(from).Count == 0) {
+                throw new Unsound($"the checkout's laws are not built: dotnet build {Project} -c Release");
+            }
+            if (Different() is { Count: > 0 } which) {
+                throw new Unsound($"{when}, and its build is not the checkout's in {string.Join(", ", which)}: either the checkout's is older than its sources (build it), or a bug is still in this one");
+            }
+        }
+
+        /// <summary>The quick ones of the laws named, then all of them, then every quick law there is, until one fails.</summary>
+        string? Noticed(string[] named, int seconds) => (named.Length == 0 ? null : Laws(seconds, ["--first-failure", "--fast", .. named]) ?? Laws(seconds, ["--first-failure", .. named]))
+            ?? Laws(seconds, ["--first-failure", "--fast", .. Everywhere]);
+
+        /// <summary>The first law that fails, with what it says; null when every one that could run held.</summary>
+        string? Laws(int seconds, params string[] args) {
+            var (exit, output, late) = Start(Root, seconds, "dotnet", [Path.Combine(Output(Root), "Puck.Laws.dll"), .. args]);
+            if (late) {
+                return $"the laws did not end in {seconds} s";
+            }
+            if (exit == 0) {
+                return null;
+            }
+            var failed = output.Split('\n').Where(l => l.StartsWith("FAIL ", StringComparison.Ordinal)).ToList();
+            if (failed is [var none] && none.StartsWith("FAIL no law left", StringComparison.Ordinal)) {
+                return null;  // the laws asked for are all slow, and --fast passed over them
+            }
+            return failed.Count == 0 ? $"the laws ended with {exit}: {output.Trim().Split('\n')[^1].Trim()}"
+                : failed[0].Length > 260 ? failed[0][5..260] + "..." : failed[0][5..].Trim();
+        }
+
+        /// <summary>Puts a bug in and, where it is C#, builds it; gives why that is no bug at all, or null.</summary>
+        public (string Word, string Why)? Plant(Bug b) {
+            var (place, gone) = Place(Root, b);
+            if (place is null) {
+                return ("STALE", gone);
+            }
+            var path = Path.Combine(Root, place);
+            var bytes = File.ReadAllBytes(path);
+            var text = System.Text.Encoding.UTF8.GetString(bytes);
+            planted = (path, bytes);
+            File.WriteAllBytes(path, System.Text.Encoding.UTF8.GetBytes(text.Replace(b.Before, b.After, StringComparison.Ordinal)));
+            // The language's sources are compiled by the laws themselves.
+            return !path.EndsWith(".cs", StringComparison.Ordinal) ? null : Build(Root) is { } why ? ("NO BUILD", why)
+                : Different().Count == 0 ? ("NO CHANGE", "the build is the checkout's, byte for byte, so nothing was planted") : null;
+        }
+
+        public Verdict Try(Bug b) {
+            var clock = Stopwatch.StartNew();
+            Verdict Say(bool wrong, string word, string why) => new(b, wrong, word, why, clock.Elapsed.TotalSeconds);
+            if (Plant(b) is { } none) {
+                return Say(true, none.Word, none.Why);
+            }
+            var seen = Noticed(b.Laws, 600);
+            return b.Harmless is { } reason ? seen is null ? Say(false, "harmless", reason) : Say(true, "NOT SO", $"it is said to change nothing ({reason}), and {seen}")
+                : seen is null ? Say(true, "UNSEEN", "no law noticed") : Say(false, "noticed", seen);
+        }
+
+        /// <summary>Takes the bug out, builds again, and goes on only when every library is the checkout's once more.</summary>
+        public void TakeOut() {
+            if (planted is { } p) {
+                File.WriteAllBytes(p.Path, p.Was);
+                planted = null;
+                if (!File.ReadAllBytes(p.Path).AsSpan().SequenceEqual(File.ReadAllBytes(Path.Combine(from, Path.GetRelativePath(Root, p.Path))))) {
+                    throw new Unsound($"{p.Path} is not the checkout's after its bug was taken out");
+                }
+            }
+            Same("its bug was taken out");
+        }
+    }
+}

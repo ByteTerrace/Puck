@@ -1,5 +1,6 @@
 // A node for the Windows laws. The law appends 'test' (1 window, 2 shape, 3 present, 4 input, 5 barriers) and
-// 'program' (the digest from the composed plan). The stub supplies every address including the gates.
+// 'program' (the digest from the composed plan), and where gpu's block holds what is read here: g_x is gpu.puck's own x.
+// The stub supplies every address including the gates.
 module Driver
 import Os
 import Gpu
@@ -118,18 +119,18 @@ fn frames(host: Host, gpu: ptr, arena: ptr) -> u32 {
       keep_costs(gpu, 32)
     }
     store(u64, out + 264 + u64(f) * 8, host.now_ns())
-    store(u32, out + 2688 + u64(f) * 4, load(u32, gpu + 212))
+    store(u32, out + 2688 + u64(f) * 4, load(u32, gpu + g_handovers))
   }
   return 0
 }
 
 // The rows of the last presents but the newest so many, whose reports are in by then, before the executor's ring wraps.
 fn keep_costs(gpu: ptr, newest: u64) {
-  let id = load(u64, gpu + 136)
+  let id = load(u64, gpu + g_present_id)
   for i in 0..48 {
     let n = wrap(id - newest - u64(i))
-    let row = gpu + 22016 + (n & 63) * 128
-    if n == 0 or n > 300 or load(u64, row) != n { continue }
+    let row = gpu + g_costs + (n & 63) * 128
+    if n == 0 or n > 300 or load(u64, row + g_k_id) != n { continue }
     for j in 0..16 { store(u64, gpu + report + 12288 + wrap(n - 1) * 128 + j * 8, load(u64, row + j * 8)) }
   }
 }
@@ -227,7 +228,7 @@ fn session(host: Host, arena: ptr, gpu: ptr, window: ptr) -> bool {
   if p == null { return false }
   let opened = Gpu.open(host, gpu, gpu + os)
   if opened != 0 { host.log("gpu.open failed", 15) return false }
-  store(u32, out + 4, load(u32, gpu + 64))
+  store(u32, out + 4, load(u32, gpu + g_features))
   if Gpu.prepare(host, gpu, 0, p, load(u64, length), 16, address(schema)) != 0 { host.log("prepare failed", 14) return false }
   for i in 0..32 { store(u8, gpu + region + 80 + i, schema[i]) }
   if test != 3 and not views(host, gpu) { host.log("views failed", 12) return false }
@@ -255,7 +256,7 @@ fn session(host: Host, arena: ptr, gpu: ptr, window: ptr) -> bool {
     if test == 3 and not covered and not Desktop.visible(host, window, false) { covered = true }
     let f = load(u32, arena + 24)
     if test == 3 and step < 2 and f >= (step + 1) * 90 {
-      store(u32, out + 108 + u64(step) * 4, load(u32, gpu + 200))
+      store(u32, out + 108 + u64(step) * 4, load(u32, gpu + g_builds))
       if Os.request_size(host, gpu + os, 800 + step * 160, 450 + step * 90) != 0 { return false }
       step = step + 1
     }
@@ -273,26 +274,26 @@ fn session(host: Host, arena: ptr, gpu: ptr, window: ptr) -> bool {
   }
   if load(u32, arena + 12) == 0 { return false }
   store(u64, out + 24, Gpu.extent(gpu))
-  if load(u32, gpu + 64) & 16 != 0 {
-    let c = gpu + 4096 + u64(load(u32, gpu + 72) & 3) * 256
-    store(u64, out + 168, load(u64, c + 240))
-    store(u32, out + 176, load(u32, c + 236))
+  if load(u32, gpu + g_features) & 16 != 0 {
+    let c = gpu + g_chains + u64(load(u32, gpu + g_current) & 3) * 256
+    store(u64, out + 168, load(u64, c + g_c_domain))
+    store(u32, out + 176, load(u32, c + g_c_clock))
     let props = stack(40)
     store(u32, props, 1000208002)
     store(u32, props + 16, 16)
     store(ptr, props + 24, out + 6208)
     store(ptr, props + 32, out + 6272)
-    store(i32, out + 180, domains(load(ptr, gpu + 1024 + 54 * 8), load(ptr, gpu + 24), load(u64, c), props, null))
+    store(i32, out + 180, domains(load(ptr, gpu + g_vk + 54 * 8), load(ptr, gpu + g_device), load(u64, c), props, null))
     store(u32, out + 184, load(u32, props + 16))
   }
-  for i in 0..6 { store(u64, out + 120 + i * 8, load(u64, gpu + 192 + i * 8)) }
-  for i in 0..128 { store(u64, out + 4096 + i * 8, load(u64, gpu + 14336 + i * 8)) }
+  for i in 0..6 { store(u64, out + 120 + i * 8, load(u64, gpu + g_frames + i * 8)) }
+  for i in 0..128 { store(u64, out + 4096 + i * 8, load(u64, gpu + g_observed + i * 8)) }
   if test == 3 { keep_costs(gpu, 0) }
   store(u64, out + 51200, Gpu.display_cycle(gpu))
   store(u32, out + 51208, Gpu.display_mode(gpu))
-  store(u64, out + 51216, load(u64, gpu + 30464 + 24))
-  store(u32, out + 51224, load(u32, gpu + 30464 + 44))
-  store(u32, out + 51228, load(u32, gpu + 30464 + 68))
+  store(u64, out + 51216, load(u64, gpu + g_pacer + g_p_lead))
+  store(u32, out + 51224, load(u32, gpu + g_pacer + g_p_failed))
+  store(u32, out + 51228, load(u32, gpu + g_pacer + g_p_late))
   if test != 3 { store(u32, out + 100, Desktop.pixel(host, window, 400, 222)) }
   Gpu.close(host, gpu)
   host.release(p)

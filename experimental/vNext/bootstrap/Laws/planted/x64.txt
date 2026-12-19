@@ -1,0 +1,264 @@
+# PIR to x86-64 (bootstrap/Compiler/X64).
+
+bug: a value needed just after a call is not kept across it
+in: bootstrap/Compiler/X64/Allocator.cs
+- v.End > 2 * i + 1
++ v.End > 2 * i + 2
+laws: x86/
+
+bug: xmm0 is given out beside a SHA round
+in: bootstrap/Compiler/X64/Allocator.cs
+- Enumerable.Range(1, FloatRegisters - 1)
++ Enumerable.Range(0, FloatRegisters)
+laws: x86/ std/sha
+
+bug: a register is used again one step early
+in: bootstrap/Compiler/X64/Allocator.cs
+- active.Where(a => a.End < i.Start)
++ active.Where(a => a.End <= i.Start + 1)
+laws: x86/
+
+bug: four words spill into one slot
+in: bootstrap/Compiler/X64/Allocator.cs
+- slots += f.IsPacked[register] ? 2 : 1
++ slots += 1
+laws: x86/
+
+bug: a value live out of a loop is thought dead at its end
+in: bootstrap/Compiler/X64/Allocator.cs
+- intervals[r].Cover(2 * End(b) - 1);
++ intervals[r].Cover(2 * End(b) - 3);
+laws: x86/
+
+bug: a preserved register is not saved
+in: bootstrap/Compiler/X64/Allocator.cs
+- if (!isFloat && Preserved.Contains((Gpr)r)) {
++ if (!isFloat && Preserved.Contains((Gpr)r) && (Gpr)r != Gpr.R15) {
+laws: x86/
+
+bug: a fixed quotient's tie rounds up and not to even
+in: bootstrap/Compiler/X64/Emitter.cs
+- a.Jump(Cc.Above, up);
++ a.Jump(Cc.AboveEqual, up);
+laws: x86/
+
+bug: a fixed quotient of exactly 2^64 faults
+in: bootstrap/Compiler/X64/Emitter.cs
+- a.Jump(Cc.AboveEqual, over);               // a quotient
++ a.Jump(Cc.Above, over);               // a quotient
+laws: x86/
+
+bug: a fixed product's tie rounds up
+in: bootstrap/Compiler/X64/Emitter.cs
+- a.Arith(Alu.Add, R10, 0x7FFF);
++ a.Arith(Alu.Add, R10, 0x8000);
+laws: x86/
+
+bug: a fixed sum may be the pattern that is no value
+in: bootstrap/Compiler/X64/Emitter.cs
+-                     a.Arith(Alu.Cmp, Rax, 1);
+-                     a.Jump(Cc.Overflow, least);
++                     a.Arith(Alu.Cmp, Rax, 2);
++                     a.Jump(Cc.Overflow, least);
+laws: x86/
+
+bug: round takes the fraction without the odd bit
+in: bootstrap/Compiler/X64/Emitter.cs
+- a.Address(Rdx, new Mem(Rdx, 0x7FFF, R10));
++ a.Address(Rdx, new Mem(Rdx, 0x8000));
+laws: x86/
+
+bug: an axis of -32768 is past -1
+in: bootstrap/Compiler/X64/Emitter.cs
+- a.Select(Cc.Above, Rax, R10);                          // -32768 reads as -32767
++ a.Select(Cc.Above, R10, Rax);                          // -32768 reads as -32767
+laws: x86/
+
+bug: the last page of a frame is not probed
+in: bootstrap/Compiler/X64/Emitter.cs
+- for (var p = 1; p <= pages; p++)
++ for (var p = 1; p < pages; p++)
+laws: x86/
+
+bug: the unwind rows say a frame one slot too large
+in: bootstrap/Compiler/X64/Emitter.cs
+- Record(2, bytes / 8 - 1);
++ Record(2, bytes / 8);
+laws: x86/
+
+bug: a parallel move goes through the register it moves
+in: bootstrap/Compiler/X64/Emitter.cs
+- ? Gpr.R11 : Gpr.Rax;
++ ? Gpr.Rax : Gpr.R11;
+laws: x86/
+
+bug: a cycle of moves loses one value
+in: bootstrap/Compiler/X64/Emitter.cs
+- pending[i] = (pending[i].To, spare);
++ pending[i] = (pending[i].To, i == 0 ? spare : held);
+laws: x86/
+
+bug: an unsigned minimum compares signed
+in: bootstrap/Compiler/X64/Emitter.cs
+- signed ? Cc.Greater : Cc.Above : signed ?
++ Cc.Greater : signed ?
+laws: x86/
+
+bug: a shift left keeps the bits past its type
+in: bootstrap/Compiler/X64/Emitter.cs
+-             if (o.Arith == Arith.Shl) {
+-                 Normalize(d, k);
+-             }
++             if (o.Arith == Arith.Shl && k != Kind.U8) {
++                 Normalize(d, k);
++             }
+laws: x86/
+
+bug: a wrapped 16-bit sum keeps its carry
+in: bootstrap/Compiler/X64/Emitter.cs
+-         if (o.Mode == Mode.Wrap) {
+-             Normalize(d, k);
+-         }
++         if (o.Mode == Mode.Wrap && k != Kind.U16) {
++             Normalize(d, k);
++         }
+laws: x86/
+
+bug: a difference reads its second operand after writing it
+in: bootstrap/Compiler/X64/Emitter.cs
+-             if (Commutes(o.Arith)) {
+-                 (x, y) = (y, x);
+-             } else {
+-                 d = Rax;
+-             }
+-         }
+-         if (o.Arith is Arith.Min or Arith.Max) {
++             if (Commutes(o.Arith) || o.Arith == Arith.Sub) {
++                 (x, y) = (y, x);
++             } else {
++                 d = Rax;
++             }
++         }
++         if (o.Arith is Arith.Min or Arith.Max) {
+laws: x86/
+
+bug: a saturating product takes one factor's sign
+in: bootstrap/Compiler/X64/Emitter.cs
+-             if (o.Arith == Arith.Mul) {
+-                 With(Alu.Xor, R10, y);
+-             }
++             if (false) {
++                 With(Alu.Xor, R10, y);
++             }
+laws: x86/
+
+bug: a remainder is the quotient
+in: bootstrap/Compiler/X64/Emitter.cs
+- var from = o.Arith == Arith.Div ? Rax : Rdx;
++ var from = o.Arith == Arith.Div || o.Kind == Kind.U8 ? Rax : Rdx;
+laws: x86/
+
+bug: a float compare calls an unordered pair equal
+in: bootstrap/Compiler/X64/Emitter.cs
+- a.SetByte(o.Cmp == Cmp.Eq ? Cc.NoParity : Cc.Parity, Rdx);
++ a.SetByte(o.Cmp == Cmp.Eq ? Cc.Parity : Cc.Parity, Rdx);
+laws: x86/
+
+bug: a branch on a float's < is taken for a NaN
+in: bootstrap/Compiler/X64/Emitter.cs
+- if (o.Cmp is Cmp.Lt or Cmp.Le) {
+-             a.Compare(y, x);
++ if (o.Cmp is Cmp.Le) {
++             a.Compare(y, x);
+laws: x86/
+
+bug: a u64 past 2^63 loses the bit that rounds it
+in: bootstrap/Compiler/X64/Emitter.cs
+- a.Arith(Alu.Or, Rax, R10);
++ a.Arith(Alu.Or, Rax, Rax);
+laws: x86/
+
+bug: a fixed becomes a float of the other sign's scale
+in: bootstrap/Compiler/X64/Emitter.cs
+- Kind.Fixed or Kind.Fixed32 => 1f / 65536
++ Kind.Fixed => 1f / 65536, Kind.Fixed32 => 1f / 65535
+laws: x86/
+
+bug: a compare with 0 for < tests for equal
+in: bootstrap/Compiler/X64/Emitter.cs
+- Constant: 0 } && o.Cmp is Cmp.Eq or Cmp.Ne) {
++ Constant: 0 } && o.Cmp is Cmp.Eq or Cmp.Ne or Cmp.Le) {
+laws: x86/
+
+bug: a buffer's last sixteen bytes are not cleared
+in: bootstrap/Compiler/X64/Emitter.cs
+- for (var i = 0; i < bytes; i += 16) {
++ for (var i = 0; i + 16 < bytes; i += 16) {
+laws: x86/
+
+bug: an index is scaled by its neighbour's stride
+in: bootstrap/Compiler/X64/Emitter.cs
+- a.Move(R11, (ulong)o.Number);
++ a.Move(R11, (ulong)o.Number & ~4UL);
+laws: x86/
+
+bug: a 128-bit sum drops the carry between its words
+in: bootstrap/Compiler/X64/Wide.cs
+- With(add ? Alu.Adc : Alu.Sbb, high, yh);
++ With(add ? Alu.Add : Alu.Sbb, high, yh);
+laws: x86/
+
+bug: a 128-bit shift by exactly a word shifts by none
+in: bootstrap/Compiler/X64/Wide.cs
+- a.BitTest(R11, 6);
++ a.BitTest(R11, 5);
+laws: x86/
+
+bug: a carry is passed in the flag over an instruction that sets it
+in: bootstrap/Compiler/X64/Wide.cs
+- Code.Load or Code.Store or Code.Moves or Code.AddressOf or Code.Table => true,
++ Code.Load or Code.Store or Code.Moves or Code.AddressOf or Code.Table or Code.Unary => true,
+laws: x86/
+
+bug: a 128-bit <= is <
+in: bootstrap/Compiler/X64/Wide.cs
+- return o.Cmp is Cmp.Lt or Cmp.Gt ? less : Not(less);
++ return o.Cmp is Cmp.Lt or Cmp.Gt or Cmp.Le ? less : Not(less);
+laws: x86/
+
+bug: the 128-bit division's estimate is not put right
+in: bootstrap/Compiler/X64/Routines.cs
+- a.Arith(Alu.Sbb, R10, -1);
++ a.Arith(Alu.Sbb, R10, 0);
+laws: x86/
+
+bug: a shuffle of two vectors takes its lanes from one
+in: bootstrap/Compiler/X64/Packed.cs
+- Enumerable.Range(0, 4).All(k => from[k] == (first + k < 4 ? (a, first + k) : (b, first + k - 4)))
++ Enumerable.Range(0, 3).All(k => from[k] == (first + k < 4 ? (a, first + k) : (b, first + k - 4)))
+laws: x86/
+
+bug: four equal words are four of the first two
+in: bootstrap/Compiler/X64/Packed.cs
+- if (u[0].Constant == u[1].Constant) {
++ if ((uint)u[0].Constant == (uint)u[1].Constant) {
+laws: x86/
+
+bug: a movbe takes the load before the last
+in: bootstrap/Compiler/X64/Machine.cs
+- last == (u.A.Name, made.Operations.Count) && made.Operations[^1] is { Code: Code.Load } l:
++ last.Name == u.A.Name && made.Operations[^1] is { Code: Code.Load } l:
+laws: x86/
+
+bug: a compare used twice is held back for the branch
+in: bootstrap/Compiler/X64/Machine.cs
+- if (useCounts.GetValueOrDefault(c.Result.Name) == 1 && UsedByBranch(c.Result.Name)) {
++ if (UsedByBranch(c.Result.Name)) {
+laws: x86/
+
+bug: a loop of one turn looks at its condition
+in: bootstrap/Compiler/X64/Machine.cs
+- var once = l.Bound == 1;
++ var once = false;
+laws: x86/
+harmless: the bound still ends the loop after its one turn; it only costs a compare

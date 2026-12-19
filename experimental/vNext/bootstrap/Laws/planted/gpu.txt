@@ -1,0 +1,97 @@
+# The gpu module (src/gpu). Its windowed laws (gpu-win/) need the desktop, and the gpu lease round the whole run.
+
+bug: the pacer locks at a quarter of a cycle
+in: src/gpu/
+- if anchor == 0 then wrap(last + cycle) else wrap(last + cycle / 2)
++ if anchor == 0 then wrap(last + cycle) else wrap(last + cycle / 4)
+laws: gpu/
+
+bug: a first pixel off the grid is trusted
+in: src/gpu/
+- return off > min(wrap(grid_spread + interval / 1000), cycle / 4)
++ return off > cycle / 4
+laws: gpu/
+
+bug: a first pixel before its frame's start is trusted
+in: src/gpu/
+- if load(u64, row + k_id) == id and at <= load(u64, row + k_start) { return 1 }
++ if load(u64, row + k_id) == id and at == load(u64, row + k_start) { return 1 }
+laws: gpu/
+
+bug: a late report moves the anchor back
+in: src/gpu/
+- store(u64, gpu + pacer + p_anchor, max(load(u64, gpu + pacer + p_anchor), seen))
++ store(u64, gpu + pacer + p_anchor, seen)
+laws: gpu/
+
+bug: a clock that failed is read again
+in: src/gpu/
+- if load(u32, o + d_trust) & 0xFF != 0 { return 255 }
++ if load(u32, o + d_trust) & 0xFE != 0 { return 255 }
+laws: gpu/
+
+bug: a cycle no display can have is kept
+in: src/gpu/
+- return if cycle < cycle_least or cycle > cycle_most then 0 else cycle }
++ return if cycle > cycle_most then 0 else cycle }
+laws: gpu/
+
+bug: the lead jumps to its goal
+in: src/gpu/
+- if goal > lead then min(goal, wrap(lead + lead_step)) else max(goal, sat(lead - lead_step))
++ goal
+laws: gpu/
+
+bug: a frame waits three targets
+in: src/gpu/
+- var most = wrap(now + 2 * target)
++ var most = wrap(now + 3 * target)
+laws: gpu/
+
+bug: the measured cycle is the shortest of the gaps
+in: src/gpu/
+- let off = max(sat(below - n / 2), sat(n / 2 - below))
+-     if off < least {
+-       least = off
+-       best = mine
+-     }
+-   }
+-   return best
+- }
+- 
+- /// Says once
++ let off = below
++     if off < least {
++       least = off
++       best = mine
++     }
++   }
++   return best
++ }
++ 
++ /// Says once
+laws: gpu/
+
+bug: a frame's record does not say which clock timed it
+in: src/gpu/
+- store(u32, row + k_source, source)
++ store(u32, row + k_gate, source)
+laws: gpu/ gpu-win/present
+
+bug: the shape is drawn before its image is ready
+in: src/gpu/
+- store(u64, waits + 32, 0x400)
++ store(u64, waits + 32, 0x1000)
+laws: gpu/ gpu-win/
+
+bug: a pushed value is the tick before's
+in: src/gpu/
+- if lerp then prev + (cur - prev) * a else cur)
++ if lerp then cur + (prev - cur) * a else cur)
+laws: gpu/ gpu-win/shape
+
+bug: a pass's barrier waits for nothing
+in: src/gpu/
+- store(u64, b + 16, src_stage)
++ store(u64, b + 16, 0)
+laws: gpu/ gpu-win/

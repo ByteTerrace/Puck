@@ -1,0 +1,210 @@
+# The checker: what it proves of a value, and what it lets pass (bootstrap/Compiler/Front).
+
+bug: a join forgets that one side may be zero
+in: bootstrap/Compiler/Front/Types.cs
+- ExcludesZero && o.ExcludesZero
++ ExcludesZero || o.ExcludesZero
+laws: front/
+
+bug: a | b is at most the larger of the two
+in: bootstrap/Compiler/Front/Types.cs
+- new(0, Ones(BigInteger.Max(a.High, b.High)))
++ new(0, BigInteger.Max(a.High, b.High))
+laws: front/
+
+bug: a & b of one negative is at most the negative's
+in: bootstrap/Compiler/Front/Types.cs
+- a.Low >= 0 ? a.High : b.High),
++ BigInteger.Min(a.High, b.High)),
+laws: front/
+
+bug: a remainder reaches the divisor less two
+in: bootstrap/Compiler/Front/Types.cs
+- BigInteger.Abs(b.High)) - 1;
++ BigInteger.Abs(b.High)) - 2;
+laws: front/
+
+bug: a remainder is never negative
+in: bootstrap/Compiler/Front/Types.cs
+- new(a.Low < 0 ? -m : 0, a.High > 0 ? m : 0)
++ new(0, a.High > 0 ? m : 0)
+laws: front/
+
+bug: a quotient by a divisor of either sign keeps the dividend's
+in: bootstrap/Compiler/Front/Types.cs
+- return a.Low >= 0 && b.Low >= 0 ? new(0, m) : new(-m, m);
++ return a.Low >= 0 ? new(0, m) : new(-m, m);
+laws: front/
+
+bug: a difference takes the wrong end of its second operand
+in: bootstrap/Compiler/Front/Types.cs
+- new(a.Low - b.High, a.High - b.Low),
++ new(a.Low - b.Low, a.High - b.High),
+laws: front/
+
+bug: a shift left takes the least count for its greatest result
+in: bootstrap/Compiler/Front/Types.cs
+- a.High << (int)b.High)
++ a.High << (int)b.Low)
+laws: front/
+
+bug: a product of two that are not zero is said of any two
+in: bootstrap/Compiler/Front/Types.cs
+- with { NotZero = a.ExcludesZero && b.ExcludesZero }
++ with { NotZero = a.ExcludesZero || b.ExcludesZero }
+laws: front/
+
+bug: saturation keeps "not zero" at an unsigned floor
+in: bootstrap/Compiler/Front/Types.cs
+- NotZero && (Low >= 0 || limits.Low < 0)
++ NotZero
+laws: front/
+
+bug: a fixed divisor that spans zero is judged by its ends
+in: bootstrap/Compiler/Front/Types.cs
+- Pir.Arith.Div when b.Low > 0 || b.High < 0 => Corners(
++ Pir.Arith.Div when b.ExcludesZero => Corners(
+laws: front/
+
+bug: an index one past a table
+in: bootstrap/Compiler/Front/Checker.Expressions.cs
+- if (!at.Range.Within(new Range(0, last))) {
+-             var text = s.Nodes[1].Text;
+-             return Bad("R005", s.Nodes[1].Span, $"this index is proved only to lie from {at.Range.Low} to {at.Range.High}, and '{name}'
++ if (!at.Range.Within(new Range(0, last + 1))) {
++             var text = s.Nodes[1].Text;
++             return Bad("R005", s.Nodes[1].Span, $"this index is proved only to lie from {at.Range.Low} to {at.Range.High}, and '{name}'
+laws: front/
+
+bug: an index one past an array in memory
+in: bootstrap/Compiler/Front/Checker.Expressions.cs
+- if (!at.Range.Within(new Range(0, last))) {
+-             var text = s.Nodes[1].Text;
+-             return Bad("R005", s.Nodes[1].Span, $"this index is proved only to lie from {at.Range.Low} to {at.Range.High}, and '{s.Nodes[0].Text}'
++ if (!at.Range.Within(new Range(0, last + 1))) {
++             var text = s.Nodes[1].Text;
++             return Bad("R005", s.Nodes[1].Span, $"this index is proved only to lie from {at.Range.Low} to {at.Range.High}, and '{s.Nodes[0].Text}'
+laws: front/
+
+bug: the least value over -1 passes when -1 is the top of the range
+in: bootstrap/Compiler/Front/Checker.Expressions.cs
+- b.Range.Low <= -1 && b.Range.High >= -1
++ b.Range.Low <= -1 && b.Range.High > -1
+laws: front/
+
+bug: a shift by the width
+in: bootstrap/Compiler/Front/Checker.Expressions.cs
+- !b.Range.Within(new Range(0, Int.Width(Range.IntOf(t)) - 1))
++ !b.Range.Within(new Range(0, Int.Width(Range.IntOf(t))))
+laws: front/
+
+bug: after x < y, x may be y
+in: bootstrap/Compiler/Front/Checker.Expressions.cs
+- case Cmp.Lt: Refine(c.A, new(low, b.High - 1));
++ case Cmp.Lt: Refine(c.A, new(low, b.High - 2));
+laws: front/
+
+bug: after x > y, y keeps one value too few
+in: bootstrap/Compiler/Front/Checker.Expressions.cs
+- Refine(c.B, new(low, a.High - 1)); break;
++ Refine(c.B, new(low, a.High - 2)); break;
+laws: front/
+
+bug: not (x < y) is x > y
+in: bootstrap/Compiler/Front/Checker.Expressions.cs
+- Cmp.Lt => Cmp.Ge, Cmp.Le => Cmp.Gt, Cmp.Gt => Cmp.Le, _ => Cmp.Lt };
++ Cmp.Lt => Cmp.Gt, Cmp.Le => Cmp.Gt, Cmp.Gt => Cmp.Le, _ => Cmp.Lt };
+laws: front/
+
+bug: a false "and" refutes both its sides
+in: bootstrap/Compiler/Front/Checker.Expressions.cs
+- case Logic l when l.And == truth:
++ case Logic l:
+laws: front/
+
+bug: x != c cuts c off the wrong end
+in: bootstrap/Compiler/Front/Checker.Expressions.cs
+- known.High == r.Low ? known with { High = known.High - 1 } : known);
++ known with { High = known.High - 1 });
+laws: front/
+
+bug: a wrapped sum is believed exact
+in: bootstrap/Compiler/Front/Checker.Expressions.cs
+- mode == Mode.Sat ? exact.Saturate(full) : full;
++ mode == Mode.Sat ? exact.Saturate(full) : exact.Saturate(full);
+laws: front/
+
+bug: what an if proved of a variable stays after it
+in: bootstrap/Compiler/Front/Checker.Statements.cs
+- flow = Flow.Join(afterThen, flow);
++ flow = afterThen.Dead ? flow : afterThen;
+laws: front/
+
+bug: a loop keeps what was proved of what it changes
+in: bootstrap/Compiler/Front/Checker.Statements.cs
+-                 if (Find(root.Text) is { } v) {
+-                     flow.Forget(v);
+-                 }
++                 if (Find(root.Text) is { } v && v.Kind == VariableKind.State) {
++                     flow.Forget(v);
++                 }
+laws: front/
+
+bug: a counter reaches its end
+in: bootstrap/Compiler/Front/Checker.Statements.cs
+- BigInteger.Min(end.Range.High, first.Range.High + bound) - 1);
++ BigInteger.Min(end.Range.High, first.Range.High + bound - 1) - 1);
+laws: front/
+
+bug: after a while its condition is taken for false
+in: bootstrap/Compiler/Front/Checker.Statements.cs
+-         var statements = Loop(body, result);
+-         flow = before;
+-         return condition.Type.IsUnknown ? null : new Repeat(condition, bound, statements);
++         var statements = Loop(body, result);
++         flow = before;
++         Narrow(condition, false);
++         return condition.Type.IsUnknown ? null : new Repeat(condition, bound, statements);
+laws: front/
+
+bug: the count of ones is never the width
+in: bootstrap/Compiler/Front/Checker.Calls.cs
+- UnaryOp.Popcount => new(some ? 1 : 0, most),
++ UnaryOp.Popcount => new(some ? 1 : 0, BigInteger.Max(most - 1, 1)),
+laws: front/
+
+bug: the zeros below a one are counted from zero
+in: bootstrap/Compiler/Front/Checker.Calls.cs
+- _ => new(0, some ? most - 1 : width),
++ _ => new(0, most),
+laws: front/
+
+bug: the size of a value that may be negative is its upper end's
+in: bootstrap/Compiler/Front/Checker.Calls.cs
+- BigInteger.Max(low, high), a.Range.ExcludesZero) };
++ high, a.Range.ExcludesZero) };
+laws: front/
+
+bug: abs takes the least value
+in: bootstrap/Compiler/Front/Checker.Calls.cs
+- if (t.IsInt && a.Range.Low == full.Low) {
++ if (t.IsInt && a.Range.High == full.Low) {
+laws: front/
+
+bug: a conversion that does not fit is taken for one that does
+in: bootstrap/Compiler/Front/Checker.Calls.cs
+- from.IsSigned == t.IsSigned && Int.Width(Range.IntOf(from.Element)) <= Int.Width(Range.IntOf(t.Element))
++ Int.Width(Range.IntOf(from.Element)) <= Int.Width(Range.IntOf(t.Element))
+laws: front/
+
+bug: clamp's bounds may be crossed
+in: bootstrap/Compiler/Front/Checker.Calls.cs
+- if (!t.IsFloat && low.Range.High > high.Range.Low) {
++ if (!t.IsFloat && low.Range.Low > high.Range.High) {
+laws: front/
+
+bug: a variable is read before every path has given it a value
+in: bootstrap/Compiler/Front/Checker.Expressions.cs
+- f.assigned.UnionWith(a.assigned.Intersect(b.assigned));
++ f.assigned.UnionWith(a.assigned.Union(b.assigned));
+laws: front/

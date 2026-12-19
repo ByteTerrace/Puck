@@ -16,6 +16,21 @@ public sealed class Lowering {
 
     Lowering(ModuleSymbol module) => this.module = module;
 
+    /// <summary>The expression each fact says the checker's belief of; null in an ordinary lowering.</summary>
+    Dictionary<Prove, Expr>? beliefs;
+
+    /// <summary>
+    /// For the laws: the module's PIR with a fact (spec/pir.md §3.3) on every whole or fixed value an expression gives, so that a run by the
+    /// interpreter puts each range the checker believed to the value itself. Nothing is evaluated before its turn, since a belief is only
+    /// about the paths that reach it, and what nothing uses stays.
+    /// </summary>
+    public static (Module Module, IReadOnlyDictionary<Prove, Expr> Beliefs) Believed(ModuleSymbol module) {
+        var l = new Lowering(module) { beliefs = new(ReferenceEqualityComparer.Instance) };
+        var made = l.Module();
+        Verifier.Verify(made);
+        return (made, l.beliefs);
+    }
+
     /// <summary>The module's PIR, verified: the CPU code, and the pass's two entries with their push block.</summary>
     public static Module Lower(ModuleSymbol module) {
         var made = Optimizer.Run(new Lowering(module).Module());
@@ -499,7 +514,19 @@ public sealed class Lowering {
 
         Value One(Expr e) => Eval(e)[0];
 
+        /// <summary>Whether an expression may be evaluated before its turn, where the beliefs about it are not being checked.</summary>
+        bool Early(Expr e) => e.Eager && owner.beliefs is null;
+
         Value[] Eval(Expr e) {
+            var made = Made(e);
+            if (owner.beliefs is { } beliefs && e is not Literal && e.Type.Pir is { } t && (t.IsInt || t.IsFixed)) {
+                made = [Proved(made[0], e, true)];
+                beliefs.Add((Prove)regions.Peek().Instrs[^1], e);
+            }
+            return made;
+        }
+
+        Value[] Made(Expr e) {
             switch (e) {
                 case Literal l when l.Type == Ty.Ptr:
                     return [Zero(PType.Ptr)];
@@ -535,7 +562,7 @@ public sealed class Lowering {
                 }
                 case Logic l: {
                     var a = One(l.A);
-                    if (l.B.Eager) {
+                    if (Early(l.B)) {
                         var b = One(l.B);
                         return [Emit(v => new Binary(v, l.And ? Arith.And : Arith.Or, Mode.Proved, a, b), "t", PType.Bool)];
                     }
@@ -543,7 +570,7 @@ public sealed class Lowering {
                 }
                 case Choose c: {
                     var condition = One(c.Condition);
-                    if (c.A.Eager && c.B.Eager) {
+                    if (Early(c.A) && Early(c.B)) {
                         var (a, b) = (Eval(c.A), Eval(c.B));
                         return [.. a.Zip(b, (x, y) => Emit(v => new Pir.Select(v, condition, x, y), "t", x.Type))];
                     }

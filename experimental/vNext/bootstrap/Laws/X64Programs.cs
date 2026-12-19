@@ -7,14 +7,18 @@ namespace Puck.Laws;
 
 /// <summary>
 /// Random programs, run by the reference interpreter and as emitted code over the same memory (differential testing,
-/// McKeeman 1998): structured control, calls, vectors, more values alive than there are registers; and, in the half that is
-/// node code, buffers of 1 to 256 bytes, read and written in place and by the functions they are given to. A quarter is the shapes a
-/// back end makes something of (<see cref="Generator.Shape"/>). Each program runs once as it is and once with every call watched for a
-/// register it loses.
+/// McKeeman 1998): structured control, calls, tables, vectors in lanes and in one register, more values alive than there are
+/// registers; and, in the half that is node code, floats beside the rest, buffers of a byte to several pages, read and written in
+/// place and by the functions they are given to, addresses by index, words that threads share, memory in the other byte order and calls
+/// through an address. A quarter is the shapes a back end makes something of (<see cref="Generator.Shape"/>). Each program runs once as it is
+/// and once with every call watched for a register it loses.
 /// </summary>
 public static class X64Programs {
     sealed class Generator(Random rng) {
-        static readonly string[] Scalars = ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "i128", "u128", "fixed", "fixed32", "bool", "vec2<fixed>", "vec3<i32>", "vec2<i128>"];
+        static readonly string[] Scalars = ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "i128", "u128", "fixed", "fixed32", "bool", "vec2<fixed>", "vec3<i32>", "vec2<i128>", "vec4<u32>", "vec4<u32>"];
+        /// <summary>Simulation has no floats.</summary>
+        static readonly string[] Floats = ["f32", "f32", "vec2<f32>"];
+        static readonly string[] Tables = ["i8", "u16", "i32", "u64", "i128", "fixed", "fixed32", "bool", "u32"];
         readonly StringBuilder sb = new();
         readonly List<(string Name, string Type)> scope = [];
         readonly List<(string Name, string[] Params, string[] Results)> helpers = [];
@@ -25,10 +29,11 @@ public static class X64Programs {
         /// <summary>Whether the program is node code, and whether the function being written has <c>%self</c>.</summary>
         readonly bool node = rng.Next(2) == 0;
         bool memory;
+        readonly HashSet<string> used = [];
 
         string Fresh() => $"v{next++}";
         void Line(string s) => sb.Append(' ', 2 * (depth + 1)).Append(s).Append('\n');
-        string Scalar() => Scalars[rng.Next(Scalars.Length)];
+        string Scalar() => node && rng.Next(6) == 0 ? Floats[rng.Next(Floats.Length)] : Scalars[rng.Next(Scalars.Length)];
 
         string Def(string type, string rhs) {
             var n = Fresh();
@@ -47,6 +52,7 @@ public static class X64Programs {
             }
             return type switch {
                 "bool" => rng.Next(2) == 0 ? "true" : "false",
+                "f32" => Literals.Print(PType.F32, BitConverter.SingleToUInt32Bits(rng.Next(3) == 0 ? rng.Next(-3, 4) : MathF.ScaleB((float)rng.NextDouble() - 0.5f, rng.Next(-20, 40)))),
                 "fixed" => Fixed.Shortest(FixedType.Fixed, rng.Next(4) == 0 ? Fixed.Max(FixedType.Fixed) - rng.Next(3) : rng.NextInt64(-(1L << rng.Next(1, 62)), 1L << rng.Next(1, 62))),
                 "fixed32" => Fixed.Shortest(FixedType.Fixed32, rng.NextInt64(-(1L << rng.Next(1, 31)) + 1, 1L << rng.Next(1, 31))),
                 _ => Enum.Parse<IntType>(type, true) is var t && rng.Next(3) == 0 ? (rng.Next(2) == 0 ? Int.MinOf(t) : Int.MaxOf(t)).ToString() : BigInteger.Clamp(rng.Next(-300, 300), Int.MinOf(Enum.Parse<IntType>(type, true)), Int.MaxOf(Enum.Parse<IntType>(type, true))).ToString(),
@@ -57,20 +63,59 @@ public static class X64Programs {
         static int Buffer(string type) => type.StartsWith("stack", StringComparison.Ordinal) ? int.Parse(type[5..]) : 0;
         static string Spelled(string type) => Buffer(type) > 0 ? "ptr" : type;
 
-        static int Bytes(string type) => Element(type) switch { "bool" or "i8" or "u8" => 1, "i16" or "u16" => 2, "i32" or "u32" or "fixed32" => 4, "i128" or "u128" => 16, _ => 8 } * (type == Element(type) ? 1 : type[3] - '0');
+        static int Bytes(string type) => Element(type) switch { "bool" or "i8" or "u8" => 1, "i16" or "u16" => 2, "i32" or "u32" or "fixed32" or "f32" => 4, "i128" or "u128" => 16, _ => 8 } * (type == Element(type) ? 1 : type[3] - '0');
 
         string Value(string type) {
             if (Buffer(type) is > 0 and var least) {
                 var large = scope.Where(v => Buffer(v.Type) >= least).ToList();
                 return large.Count > 0 ? large[rng.Next(large.Count)].Name : Def(type, $"stack {least}");
             }
+            // What nothing reads yet comes first, for a wrong value that nothing reads is never seen; and a constant serves one use, for an
+            // operation on two of them, or an if on one, tests little.
             var have = scope.Where(v => v.Type == type).ToList();
-            return have.Count > 0 && rng.Next(8) != 0 ? have[rng.Next(have.Count)].Name : Def(type, $"const {type} {Literal(type)}");
+            if (have.Count > 0 && rng.Next(12) != 0) {
+                var idle = have.Where(v => !used.Contains(v.Name)).ToList();
+                var one = idle.Count > 0 && rng.Next(2) == 0 ? idle[^1] : have[rng.Next(have.Count)];
+                used.Add(one.Name);
+                return one.Name;
+            }
+            var whole = scope.Where(v => v.Type != type && IsInt(v.Type) && IsScalar(v.Type)).ToList();
+            if (whole.Count > 0 && rng.Next(8) != 0) {
+                var (from, of) = whole[rng.Next(whole.Count)];
+                if (type == "bool") {
+                    return Def(type, $"{Pick("lt", "gt", "eq", "ne")} %{from}, %{Value(of)}");
+                }
+                if (IsScalar(type)) {
+                    return Def(type, $"{(IsInt(type) ? "wrap" : "convert")} {type}, %{from}");
+                }
+                return Def(type, $"vec {type}, {string.Join(", ", Enumerable.Range(0, type[3] - '0').Select(_ => "%" + Value(Element(type))).ToArray())}");
+            }
+            var n = Fresh();
+            Line($"%{n} = const {type} {Literal(type)}");
+            return n;
         }
 
         static string Element(string type) => type.StartsWith("vec", StringComparison.Ordinal) ? type[5..^1] : type;
         static bool IsInt(string t) => Element(t)[0] is 'i' or 'u';
         static bool IsFixed(string t) => Element(t).StartsWith("fixed", StringComparison.Ordinal);
+        static bool IsFloat(string t) => Element(t) == "f32";
+        static bool IsScalar(string t) => t == Element(t) && Buffer(t) == 0;
+
+        /// <summary>A value that memory may keep: a NaN's bits are the processor's own, so a float is first made sure to have none.</summary>
+        string Kept(string t) {
+            var v = Value(t);
+            if (t != "f32") {
+                return v;
+            }
+            var ordered = Def("bool", $"eq %{v}, %{v}");
+            return Def(t, $"select %{ordered}, %{v}, %{Def(t, "const f32 1")}");
+        }
+
+        /// <summary>A u32 proved to be from 0 to <paramref name="most"/>, one less than a power of two.</summary>
+        string Index(int most) {
+            var low = Def("u32", $"and %{Value("u32")}, %{Def("u32", $"const u32 {most}")}");
+            return Def("u32", $"prove %{low}, 0, {most}");
+        }
 
         /// <summary>
         /// What code is mostly made of, and random operations seldom make: an address of a base, a scaled count and a constant; the same
@@ -283,7 +328,10 @@ public static class X64Programs {
                 return;
             }
             var t = Scalar();
-            switch (rng.Next(node ? 19 : 16)) {
+            switch (rng.Next(node ? 26 : 20)) {
+                case < 5 when IsFloat(t):
+                    Def(t, $"{Pick("add", "sub", "mul", "div", "min", "max")} %{Value(t)}, %{Value(rng.Next(4) == 0 ? "f32" : t)}");
+                    break;
                 case < 5 when IsFixed(t):
                     Def(t, $"{Pick("add", "sub", "mul", "min", "max")} %{Value(t)}, %{Value(rng.Next(4) == 0 ? Element(t) : t)}");
                     break;
@@ -322,6 +370,85 @@ public static class X64Programs {
                 case 8:
                     Def(t, $"select %{Value("bool")}, %{Value(t)}, %{Value(t)}");
                     break;
+                case 16 when !IsFloat(t) || rng.Next(2) == 0: {
+                    if (Element(t) == "bool") {
+                        break;
+                    }
+                    // A fixed clamp's bounds are in order; any other's may be crossed.
+                    var (lo, hi) = (Value(t), Value(t));
+                    if (IsFixed(t)) {
+                        (lo, hi) = (Def(t, $"min %{lo}, %{hi}"), Def(t, $"max %{lo}, %{hi}"));
+                    }
+                    Def(t, $"clamp %{Value(t)}, %{lo}, %{hi}");
+                    break;
+                }
+                case 17: {
+                    var of = Tables[rng.Next(Tables.Length)];
+                    var at = rng.Next(4) == 0 ? Def("u32", $"const u32 {rng.Next(8)}") : Index(7);
+                    Def(of, $"lookup {of}, @{of}s, %{at}");
+                    break;
+                }
+                case 18: {
+                    // Four lanes of one or two vectors, which is a shuffle where the processor has one.
+                    var (x, y) = (Value("vec4<u32>"), Value("vec4<u32>"));
+                    var lanes = Enumerable.Range(0, 4).Select(_ => Def("u32", $"extract %{(rng.Next(3) == 0 ? y : x)}, {rng.Next(4)}")).ToArray();
+                    if (rng.Next(4) == 0) {
+                        lanes[rng.Next(4)] = Value("u32");
+                    }
+                    Def("vec4<u32>", $"vec vec4<u32>, {string.Join(", ", lanes.Select(l => "%" + l))}");
+                    break;
+                }
+                case 19: {
+                    const string v = "vec4<u32>";
+                    switch (rng.Next(5)) {
+                        case 4: {
+                            var other = $"vec4<{Pick("u8", "i32", "u64", "i128")}>";
+                            Def(v, $"wrap {v}, %{Def(other, $"{(Element(other) is "u8" or "i32" ? "wrap" : Element(other) == "u64" ? "convert" : "wrap")} {other}, %{Value(v)}")}");
+                            break;
+                        }
+                        case 0: Def(v, $"{Pick("shl", "shr")} %{Value(v)}, %{Def("u32", $"const u32 {rng.Next(32)}")}"); break;
+                        case 1: Def(v, $"{Pick("bswap", "not")} %{Value(v)}"); break;
+                        case 2: Def(v, $"insert %{Value(v)}, {rng.Next(4)}, %{Value("u32")}"); break;
+                        default: Def(v, $"{Pick("add.wrap", "sub.wrap", "mul.wrap", "and", "xor", "min")} %{Value(rng.Next(2) == 0 ? v : "u32")}, %{Value(v)}"); break;
+                    }
+                    break;
+                }
+                case 23: {
+                    var from = Pick("i8", "u16", "i32", "u32", "i64", "u64", "i128", "u128", "fixed", "fixed32");
+                    Def("f32", $"convert f32, %{Value(from)}");
+                    if (memory) {
+                        Def(Pick("f32", "fixed") is var to ? to : "", $"convert {to}, %{Def("snorm16", $"load snorm16, %self + {2 * rng.Next(128)}")}");
+                    }
+                    break;
+                }
+                case 24 when memory: {
+                    var word = Pick("u32", "u64");
+                    switch (rng.Next(4)) {
+                        case 0:
+                            Def(word, rng.Next(2) == 0 ? $"atomic.swap_if {word}, %self + {8 * rng.Next(32)}, %{Value(word)}, %{Value(word)}" : $"atomic.{Pick("add", "exchange")} {word}, %self + {8 * rng.Next(32)}, %{Value(word)}");
+                            break;
+                        case 1:
+                            Def(word, $"bswap %{Def(word, $"load {word}, %self + {8 * rng.Next(32)}")}");  // one movbe, where nothing else reads the word
+                            break;
+                        case 2:
+                            Line($"store %{Def(word, $"bswap %{Value(word)}")}, %self + {8 * rng.Next(32)}");
+                            break;
+                        default: {
+                            var stride = Pick("1", "2", "4", "8", "3", "12", "24");
+                            var p = Def("address", rng.Next(3) == 0 ? $"offset %self + {rng.Next(168)}" : $"index %self, %{(rng.Next(4) == 0 ? Def("u32", $"const u32 {rng.Next(8)}") : Index(7))}, {stride}");
+                            Line($"store %{Kept(t)}, %{p} + {8 * rng.Next(16)}");
+                            Def(word, $"load {word}, %{p} + {rng.Next(128)}");
+                            break;
+                        }
+                    }
+                    break;
+                }
+                case 25 when helpers.Count > 0: {
+                    var h = helpers[0];  // node code's first takes and gives single values, as a function called by its address does
+                    var at = Def("address", $"address @{h.Name}");
+                    Def(h.Results[0], $"callptr puck %{at}({string.Join(", ", h.Params.Select(p => "%" + Value(p)).ToArray())}) -> ({h.Results[0]})");
+                    break;
+                }
                 case 9 when t == Element(t):
                     Def("bool", $"{(t == "bool" ? Pick("eq", "ne") : Pick("eq", "ne", "lt", "le", "gt", "ge"))} %{Value(t)}, %{Value(t)}");
                     break;
@@ -343,10 +470,10 @@ public static class X64Programs {
                 }
                 // Only integers are read back: other bytes need not be a bool or a fixed value.
                 case 12 when memory:
-                    if (rng.Next(2) == 0 && IsInt(t)) {
+                    if (rng.Next(2) == 0 && (IsInt(t) || IsFloat(t))) {
                         Def(t, $"load {t}, %self + {8 * rng.Next(32)}");
                     } else {
-                        Line($"store %{Value(t)}, %self + {8 * rng.Next(32)}");
+                        Line($"store %{Kept(t)}, %self + {8 * rng.Next(32)}");
                     }
                     break;
                 case 14: {
@@ -370,10 +497,10 @@ public static class X64Programs {
                     }
                     break;
                 }
-                case 16 or 17 or 18: {
+                case 20 or 21 or 22: {
                     var have = scope.Where(v => Buffer(v.Type) >= Bytes(t)).ToList();
                     if (have.Count == 0 || rng.Next(4) == 0) {
-                        var size = rng.Next(1, 257);
+                        var size = rng.Next(24) == 0 ? rng.Next(4000, 40_000) : rng.Next(1, 257);  // at times past a page, or past eight
                         Def($"stack{size}", $"stack {size}");
                         break;
                     }
@@ -382,7 +509,7 @@ public static class X64Programs {
                     if (rng.Next(2) == 0 && IsInt(t)) {
                         Def(t, $"load {t}, %{name} + {at}");
                     } else {
-                        Line($"store %{Value(t)}, %{name} + {at}");
+                        Line($"store %{Kept(t)}, %{name} + {at}");
                     }
                     break;
                 }
@@ -395,10 +522,16 @@ public static class X64Programs {
                     break;
                 }
                 default:
-                    if (IsFixed(t)) {
+                    if (IsFixed(t) || IsFloat(t)) {
                         Def(t, $"{Pick("neg", "abs")} %{Value(t)}");
-                    } else if (t != "bool" && IsInt(t)) {
-                        Def(t, t is not ("u32" or "u64") || rng.Next(3) == 0 ? $"not %{Value(t)}" : rng.Next(2) == 0 ? $"{Pick("rotl", "rotr")} %{Value(t)}, %{Value(t)}" : $"{Pick("bswap", "popcount", "lzcnt", "tzcnt")} %{Value(t)}");
+                    } else if (t == "bool") {
+                        Def(t, $"not %{Value(t)}");
+                    } else if (IsInt(t) && IsScalar(t) && t[0] == 'i' && rng.Next(2) == 0) {
+                        // The least value has no twin, so it is proved out as the front end does it.
+                        var least = Def(t, $"const {t} {Int.MinOf(Enum.Parse<IntType>(t, true)) + 1}");
+                        Def(t, $"{Pick("neg", "abs")} %{Def(t, $"max %{Value(t)}, %{least}")}");
+                    } else if (IsInt(t)) {
+                        Def(t, t == "u16" ? $"bswap %{Value(t)}" : t is not ("u32" or "u64") || rng.Next(3) == 0 ? $"not %{Value(t)}" : rng.Next(2) == 0 ? $"{Pick("rotl", "rotr")} %{Value(t)}, %{Value(t)}" : $"{Pick("bswap", "popcount", "lzcnt", "tzcnt")} %{Value(t)}");
                     }
                     break;
             }
@@ -469,6 +602,15 @@ public static class X64Programs {
 
         public string Program() {
             sb.Append("module fuzz\n");
+            foreach (var of in Tables) {
+                sb.Append($"\ntable @{of}s {of} [{string.Join(", ", Enumerable.Range(0, 8).Select(_ => Literal(of)).ToArray())}]\n");
+            }
+            if (node) {
+                string One() => Scalar() is var t && IsScalar(t) && t is not ("i128" or "u128") ? t : "u32";
+                var (ps, r) = (Enumerable.Range(0, rng.Next(1, 7)).Select(_ => One()).ToArray(), One());
+                Function("by", ps, [r], "node", false);
+                helpers.Add(("by", ps, [r]));
+            }
             for (var h = 0; h < 3; h++) {
                 string[] given = node ? [$"stack{rng.Next(1, 65)}"] : [];
                 var (ps, rs) = (Types(9).Concat(given).Append("i64").ToArray(), Types(4).Append("fixed").ToArray());
@@ -487,6 +629,7 @@ public static class X64Programs {
             if (self) {
                 scope.Add(("self", "stack512"));
             }
+            used.Clear();
             var names = ps.Select(_ => Fresh()).ToArray();
             sb.Append($"\nfn @{name}({(memory ? "%self: ptr, " : "")}{string.Join(", ", names.Select((n, i) => $"%{n}: {Spelled(ps[i])}"))}) -> ({string.Join(", ", rs)}) effect {effect} {{\n");
             scope.AddRange(names.Zip(ps));
@@ -569,7 +712,10 @@ public static class X64Programs {
     }
 
     /// <summary>Cuts lines while the failure stays (Zeller and Hildebrandt's delta debugging, 2002).</summary>
-    static string Reduce(string text, Func<string, bool> fails) {
+    internal static string Reduce(string text, Func<string, bool> fails) {
+        if (Planting.Asks) {  // nobody will read the program, and cutting it takes longer than finding it
+            return text;
+        }
         var lines = text.Split('\n').ToList();
         for (var shrunk = true; shrunk;) {
             shrunk = false;
