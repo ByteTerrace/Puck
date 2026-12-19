@@ -517,9 +517,11 @@ public sealed partial class Checker {
     }
 
     /// <summary>A table's name, its own or an import's.</summary>
-    void Tabled(Syntax s) {
+    Ty Tabled(Syntax s, Table table, Span access) {
         var own = s.Kind == SyntaxKind.Name;
+        if (own && s.Text == HostHash) Node(access, "it reads host_interface_hash");
         Noted(own ? s.Span : s.Token(TokenKind.Name)!.Value.Span, own ? s.Text == HostHash ? null : "" : s.Nodes[0].Text, own ? s.Text : s.TextOf(s.Token(TokenKind.Name)!.Value), null, Uses.Reads);
+        return tableTypes.GetValueOrDefault(table.Name) ?? new Ty.Plain(table.Element);
     }
 
     /// <summary>Whether an expression is a module's name and nothing this one has.</summary>
@@ -655,12 +657,8 @@ public sealed partial class Checker {
         if (where == Where.Shader) {
             return Bad("E003", s.Span, "a shader cannot read a table; compute the value, or show it from state", Stand(s.Span, "0"));
         }
-        Tabled(s.Nodes[0]);
-        if (name == HostHash) {
-            Node(s.Span, "it reads the HostTable interface hash");
-        }
+        var ty = Tabled(s.Nodes[0], table, s.Span);
         current.OutsideGpu ??= (s.Span, "a table");
-        Ty ty = tableTypes.TryGetValue(table.Name, out var named) ? named : new Ty.Plain(table.Element);
         var read = new TableRead(ty, table.Name, at);
         return table.Element.IsFloat ? read : read with { Range = table.Values.Select(v => Range.Exactly(Literals.Value(table.Element, v))).Aggregate((a, b) => a.Join(b)) };
     }
