@@ -364,6 +364,7 @@ public sealed partial class Checker {
         }
         var (left, right) = (s.Nodes[0], s.Nodes[1]);
         if (left.Kind != SyntaxKind.Name && Storing(s.Span, () => PlaceOf(left)) is { } memory) {
+            Turned(left, Uses.Writes);
             return Remember(memory, left, right);
         }
         if (left.Kind != SyntaxKind.Name && InMemory(left) && Unsaid(left)) {
@@ -458,10 +459,14 @@ public sealed partial class Checker {
             }, fix);
             return null;
         }
+        if (v.Kind == VariableKind.State) {
+            Noted(root.Span, "", "state", name, Uses.Reads);
+        }
         var place = Whole(v);
         foreach (var m in chain) {
             var part = s.TextOf(m);
             if (place.Type is Ty.Record r && r.Find(part) is >= 0 and var i) {
+                Noted(m.Span, r, part, Uses.Reads);
                 place = new Place(v, place.Leaf + r.Members.Take(i).Sum(x => x.Type.Leaves.Count()), r.Members[i].Type.Leaves.Count(), -1, r.Members[i].Type);
             } else if (place.Type.Pir is { IsVector: true } vec && part.Length == 1 && "xyzw".IndexOf(part[0]) is >= 0 and var lane && lane < vec.Lanes) {
                 place = new Place(v, place.Leaf, 1, lane, new Ty.Plain(vec.Element));
@@ -471,6 +476,7 @@ public sealed partial class Checker {
                 return null;
             }
         }
+        Turned(s, Uses.Writes);
         return place;
     }
 
@@ -534,6 +540,7 @@ public sealed partial class Checker {
                 } else if (!seen.Add(n.Text)) {
                     Error("N002", n.Span, $"'{n.Text}' has an arm already; each name has one", Stand(arm.Span, ""));
                 } else {
+                    Noted(n.Span, of, n.Text, Uses.Reads);
                     numbers.Add(value.Number);
                 }
             }

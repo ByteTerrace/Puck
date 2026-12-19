@@ -45,7 +45,7 @@ public sealed partial class Checker {
         if (externals.TryGetValue(name, out var e)) {
             return ForeignCall(s, e);
         }
-        if (Own(name, callee.Span) is { } type) {
+        if (TypeNoted(callee.Span, Own(name, callee.Span)) is { } type) {
             return TypeCall(s, type);
         }
         if (Conversions.Contains(name) || BuiltIns.ContainsKey(name)) {
@@ -149,6 +149,7 @@ public sealed partial class Checker {
         }
         var args = Arguments(s, f.Parameters.Select(p => p.Type).ToList());
         current.Calls.Add((f, s.Span));
+        Noted(s.Nodes[0].Span, "", f.Name, null, Uses.Calls);
         return args is null || f.Result.IsUnknown ? UnknownValue : Told(new Invoke(new Callee.Local(f), args), s);
     }
 
@@ -172,6 +173,7 @@ public sealed partial class Checker {
             return UnknownValue;
         }
         Node(s.Span, $"'{e.Name}' is a foreign call", true);
+        Noted(s.Nodes[0].Span, "", e.Name, null, Uses.Calls);
         var args = Arguments(s, types);
         foreach (var (a, i) in (args ?? Seq<Expr>.Empty).Select((a, i) => (a, i)).Skip(types.Count)) {
             if (AbiOf(a.Type) is null or Kind.Float32) {
@@ -221,6 +223,7 @@ public sealed partial class Checker {
             var args = Arguments(s, types);
             var symbol = new ExternalSymbol($"{left.Text}.{name}", Convention.Puck, left.Text, name, null, export.Parameters, export.Result, false, export.Effect, default);
             Use(symbol);
+            Noted(member.Span, left.Text, name, null, Uses.Calls);
             current.OutsideCalls.Add((symbol, s.Span));
             current.Effect |= export.Effect;
             current.Node ??= export.Effect == Effect.Node ? $"it calls '{symbol.Name}', which is node code" : null;
@@ -248,6 +251,7 @@ public sealed partial class Checker {
             return Bad("E009", member.Span, "only a program or an os module (one that implements a platform interface) loads libraries with host.sym; ask the os module for what it loads", Stand(s.Span, "null"));
         }
         Node(s.Span, "it calls the host", true);
+        Noted(member.Span, "host", name, null, Uses.Calls);
         var given = Arguments(s, want);
         return given is null ? UnknownValue : new Invoke(new Callee.HostEntry(i, signature.Result is { } result ? TypeOf(result) : Ty.None), given.Prepend(host).ToArray());
     }
@@ -267,6 +271,7 @@ public sealed partial class Checker {
                 return Bad("T021", a.Node.Span, a.Name is null ? $"a {r} names its members: {string.Join(", ", r.Members.Select(m => $"{m.Name} = ..."))}"
                     : i < 0 ? $"{r} has no member '{a.Name}'" : $"'{a.Name}' is given twice", Stand(s.Span, Zero(r)));
             }
+            Noted(a.Node.Token(TokenKind.Name)!.Value.Span, r, a.Name, Uses.Writes);
             parts[i] = Unwrapped(() => Coerce(Bind(a.Value, r.Members[i].Type), r.Members[i].Type, a.Value.Span));
             bad |= parts[i]!.Type.IsUnknown;
         }
@@ -424,14 +429,17 @@ public sealed partial class Checker {
             }
             case "address" when Lengths(first) is { } whole: {
                 Node(s.Span, "it takes an address");
+                Turned(first, Uses.Addresses);
                 return After(whole.First, whole.At);
             }
             case "address": {
                 if (PlaceOf(first) is { } place) {
+                    Turned(first, Uses.Addresses);
                     return new Retyped(Ty.Ptr, place.At);
                 }
                 if (ImportedTable(first) is { } imported) {
                     Node(s.Span, "it takes an address");
+                    Turned(first, Uses.Addresses);
                     return new SymbolAddress(imported.Name);
                 }
                 if (first.Kind != SyntaxKind.Name && (diagnostics.Any || Unsaid(first))) {
@@ -447,6 +455,7 @@ public sealed partial class Checker {
                     return Bad("N008", first.Span, "only a table, a cell or a local function has an address", near is null ? Stand(s.Span, "null") : Replace(first.Span, near));
                 }
                 Node(s.Span, module.Cells.Contains(symbol) ? $"it reaches the cell '{symbol}'" : "it takes an address", module.Cells.Contains(symbol));
+                Noted(first.Span, symbol == HostHash ? null : "", symbol, null, Uses.Addresses);
                 return new SymbolAddress(symbol);
             }
             case "length" when first.Kind != SyntaxKind.Text && Lengths(first) is { } counted: return After(counted.First, counted.Length);

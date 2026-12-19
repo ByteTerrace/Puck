@@ -178,6 +178,8 @@ public sealed class ModuleSymbol(string name, Syntax syntax) {
     public FunctionSymbol? Tick { get; set; }
     public FunctionSymbol? Migrate { get; set; }
     public FunctionSymbol? Entry { get; set; }
+    /// <summary>Each name in its code that an item, an import or the host declares.</summary>
+    public IReadOnlyList<Reference> References { get; set; } = [];
     /// <summary>The declared interface the module implements, or null.</summary>
     public string? Implements { get; set; }
     /// <summary>The structs the module declares, by name: what <c>Name(p)</c> and <c>size(Name)</c> lay out.</summary>
