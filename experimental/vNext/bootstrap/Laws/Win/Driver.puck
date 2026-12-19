@@ -83,7 +83,7 @@ export fn run(table: ptr, arena: ptr, boot: ptr) -> u32 {
 // The scratch pool holds a gpu block followed by the os block, a 256-event ring, a present region and a
 // result block. Keep the measured values as one object after the workers stop, never log on the frame thread.
 const report: u64 = 81920
-const report_bytes: u64 = 12288
+const report_bytes: u64 = 32768  // from 12288 what each frame cost, 64 bytes each (gpu.puck, costs); at 31488 the display
 const region: u64 = 77824
 const ring: u64 = 69632
 const os: u64 = 65536
@@ -115,6 +115,8 @@ fn frames(host: Host, gpu: ptr, arena: ptr) -> u32 {
       let r = Gpu.present(host, gpu)
       if r != 0 and r != 2 { return 2 }
       if r == 2 { store(u32, out + 212, wrap(load(u32, out + 212) + 1)) }
+      let costs = gpu + 22016 + u64(wrap(load(u32, gpu + 240) - 1) & 63) * 64
+      for j in 0..8 { store(u64, out + 12288 + u64(f) * 64 + j * 8, load(u64, costs + j * 8)) }
       // Save each new timestamp by present id before the executor's 64-entry ring wraps.
       // Local clocks cannot be compared across a swapchain handover.
       let fresh = min(wrap(load(u32, gpu + 232) - scans), 64)
@@ -285,6 +287,8 @@ fn session(host: Host, arena: ptr, gpu: ptr, window: ptr) -> bool {
   }
   for i in 0..6 { store(u64, out + 120 + i * 8, load(u64, gpu + 192 + i * 8)) }
   for i in 0..128 { store(u64, out + 4096 + i * 8, load(u64, gpu + 14336 + i * 8)) }
+  store(u64, out + 31488, Gpu.display_cycle(gpu))
+  store(u32, out + 31496, Gpu.display_mode(gpu))
   if test != 3 { store(u32, out + 100, Desktop.pixel(host, window, 400, 222)) }
   Gpu.close(host, gpu)
   host.release(p)

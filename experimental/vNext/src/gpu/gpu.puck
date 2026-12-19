@@ -67,6 +67,8 @@ foreign c {
   fn timing_queue_size(device: ptr, swapchain: u64, size: u32) -> i32
   fn time_domains(device: ptr, swapchain: u64, props: ptr, counter: ptr) -> i32
   fn past_timing(device: ptr, info: ptr, props: ptr) -> i32
+  fn timing_properties(device: ptr, swapchain: u64, props: ptr, counter: ptr) -> i32
+  fn calibrated_timestamps(device: ptr, count: u32, infos: ptr, out: ptr, deviation: ptr) -> i32
 }
 
 // ---- the gpu block
@@ -137,8 +139,33 @@ const observed: u64 = 14336    // 64 present observations, 16 each: present id, 
 const observations: u64 = 216  // count of present observations
 const suboptimal: u64 = 220    // SUBOPTIMAL from acquire, then from present, then OUT_OF_DATE from present: 3 counts
 const scanouts: u64 = 232      // count of scan-out timestamps
-const scanned: u64 = 15360     // 64 scan-out timestamps, 16 each: present id, IMAGE_FIRST_PIXEL_OUT in domain ns
-const scan_domains: u64 = 21504 // after the program slots: each one's clock and swapchain serial, u32 each
+const scanned: u64 = 15360     // 64 scan-out timestamps, 16 each: present id, IMAGE_FIRST_PIXEL_OUT in ns of the clock below
+const scan_domains: u64 = 21504 // after the program slots: each one's clock, 0 for now_ns's or else VkTimeDomainKHR, and swapchain serial, u32 each
+
+// What each of the last 64 frames cost the frame thread (spec/frame.md §5), by present id, 64 bytes each.
+const costs: u64 = 22016
+const cost_count: u64 = 240    // count of frames recorded
+const k_id: u64 = 0            // u64: its present id
+const k_began: u64 = 8         // u64: now_ns when begin_frame was called
+const k_slot: u64 = 16         // u32 each, ns: waiting for the frame slot's fence,
+const k_acquire: u64 = 20      // in acquire,
+const k_record: u64 = 24       // from there to present (execute and the caller's),
+const k_submit: u64 = 28       // ending the commands and submitting,
+const k_present: u64 = 32      // in vkQueuePresentKHR,
+const k_wait: u64 = 36         // in the wait for present n - 2,
+const k_handover: u64 = 40     // and in the handover.
+const k_waited: u64 = 44       // i32: that wait's VkResult
+const now_at: u64 = 248        // u64: scratch, when the part being timed began
+
+// What each chain's surface says of its display, and where its scan-out clock stands against now_ns, 64 bytes each.
+const displays: u64 = 26112
+const d_cycle: u64 = 0         // u64: refreshDuration, ns (variable refresh: the shortest), 0 not known
+const d_interval: u64 = 8      // u64: refreshInterval: refreshDuration on a fixed display, 2^64 - 1 on a variable one, 0 not known
+const d_counter: u64 = 16      // u64: the timing properties' counter when they were read
+const d_offset: u64 = 24       // u64: now_ns less the scan-out clock
+const d_known: u64 = 32        // u32: 1 when d_offset is measured (or the clock is now_ns's own)
+
+fn display_of(gpu: ptr, c: ptr) -> ptr { return gpu + displays + (wrap(u64(c) - u64(gpu) - chains) / 256 & 3) * 64 }
 
 // a chain
 const c_handle: u64 = 0
@@ -219,7 +246,9 @@ const e_queue: u64 = 52
 const e_timing_queue: u64 = 53
 const e_time_domains: u64 = 54
 const e_past_timing: u64 = 55
-const e_count: u32 = 56
+const e_timing_properties: u64 = 56
+const e_calibrated: u64 = 57
+const e_count: u32 = 58
 
 fn f(gpu: ptr, e: u64) -> ptr { return load(ptr, gpu + vk + (e & 63) * 8) }
 
@@ -551,6 +580,8 @@ fn make_device(host: Host, gpu: ptr, inst: ptr, loader: ptr, s: u64, props: ptr)
     entry(gpu, gdpa_, d, e_timing_queue, "vkSetSwapchainPresentTimingQueueSizeEXT")
     entry(gpu, gdpa_, d, e_time_domains, "vkGetSwapchainTimeDomainPropertiesEXT")
     entry(gpu, gdpa_, d, e_past_timing, "vkGetPastPresentationTimingEXT")
+    entry(gpu, gdpa_, d, e_timing_properties, "vkGetSwapchainTimingPropertiesEXT")
+    entry(gpu, gdpa_, d, e_calibrated, "vkGetCalibratedTimestampsKHR")
   }
   get_queue(f(gpu, e_queue), d, load(u32, gpu + family), 0, out)
   store(ptr, gpu + queue, load(ptr, out))
@@ -709,6 +740,7 @@ fn build(host: Host, gpu: ptr, prior: u32, forced: bool) -> u32 {
   store(u32, c + c_serial, wrap(load(u32, gpu + builds) + 1))
   store(u32, c + c_queries, 0)
   store(u64, c + c_domain, 0)
+  zero(display_of(gpu, c), 64)
   if (load(u32, gpu + features) & 16) != 0 { timing_domain(gpu, c) }
   store(u32, c + c_state, 1)
   store(u32, gpu + builds, wrap(load(u32, gpu + builds) + 1))
@@ -741,8 +773,48 @@ fn timing_domain(gpu: ptr, c: ptr) {
   }
 }
 
+/// Reads the display's timing (VkSwapchainTimingPropertiesEXT) when the surface says it changed. VK_NOT_READY before a first
+/// present leaves it unknown.
+fn read_display(gpu: ptr, c: ptr, counter: u64) {
+  let o = display_of(gpu, c)
+  if load(u64, o + d_cycle) != 0 and load(u64, o + d_counter) == counter { return }
+  let props = stack(32)
+  zero(props, 32)
+  store(u32, props, 1000208001)
+  let at = stack(8)
+  if timing_properties(f(gpu, e_timing_properties), dev(gpu), load(u64, c + c_handle), props, at) != 0 { return }
+  store(u64, o + d_interval, load(u64, props + 24))
+  store(u64, o + d_counter, load(u64, at))
+  store(u64, o + d_cycle, load(u64, props + 16))
+}
+
+/// Where a swapchain's own clock stands against now_ns (VkSwapchainCalibratedTimestampInfoEXT), read between two now_ns.
+fn calibrate(host: Host, gpu: ptr, c: ptr) {
+  let o = display_of(gpu, c)
+  if load(u32, c + c_clock) == 1 { store(u32, o + d_known, 1) }       // CLOCK_MONOTONIC is now_ns's own
+  if load(u32, o + d_known) != 0 or f(gpu, e_calibrated) == null { return }
+  let which = stack(40)
+  zero(which, 40)
+  store(u32, which, 1000208009)
+  store(u64, which + 16, load(u64, c + c_handle))
+  store(u32, which + 24, 4)                        // IMAGE_FIRST_PIXEL_OUT
+  store(u64, which + 32, load(u64, c + c_domain))
+  let info = stack(24)
+  zero(info, 24)
+  store(u32, info, 1000184000)
+  store(ptr, info + 8, which)
+  store(u32, info + 16, load(u32, c + c_clock))
+  let out = stack(8)
+  let deviation = stack(8)
+  let before = host.now_ns()
+  if calibrated_timestamps(f(gpu, e_calibrated), dev(gpu), 1, info, out, deviation) != 0 { return }
+  let after = host.now_ns()
+  store(u64, o + d_offset, wrap(before + wrap(after - before) / 2 - load(u64, out)))
+  store(u32, o + d_known, 1)
+}
+
 /// Polls (never waits for) the presents whose scan-out the surface has reported: each one's IMAGE_FIRST_PIXEL_OUT.
-fn poll_scanout(gpu: ptr, c: ptr) {
+fn poll_scanout(host: Host, gpu: ptr, c: ptr) {
   let info = stack(32)
   zero(info, 32)
   store(u32, info, 1000208005)
@@ -763,7 +835,9 @@ fn poll_scanout(gpu: ptr, c: ptr) {
   store(u32, props + 32, 8)
   store(ptr, props + 40, timings)
   if past_timing(f(gpu, e_past_timing), dev(gpu), info, props) < 0 { return }
+  read_display(gpu, c, load(u64, props + 16))
   let n = min(load(u32, props + 32), 8)
+  if n != 0 { calibrate(host, gpu, c) }
   for i in 0..n bound 8 {
     let t = timings + u64(i) * 72
     // vkGetPastPresentationTimingEXT frees a slot only for a complete report. An occluded
@@ -775,10 +849,12 @@ fn poll_scanout(gpu: ptr, c: ptr) {
     if load(u32, t + 32) > 0 and load(u32, st) == 4 and load(u64, st + 8) != 0 {
       let o = load(u32, gpu + scanouts)
       let at = gpu + scanned + u64(o & 63) * 16
+      let shows = display_of(gpu, c)
+      let host_time = load(u32, shows + d_known) != 0
       store(u64, at, load(u64, t + 16))
-      store(u64, at + 8, load(u64, st + 8))
+      store(u64, at + 8, if host_time then wrap(load(u64, st + 8) + load(u64, shows + d_offset)) else load(u64, st + 8))
       let source = gpu + scan_domains + u64(o & 63) * 8
-      store(u32, source, load(u32, c + c_clock))
+      store(u32, source, if host_time then 0 else load(u32, c + c_clock))
       store(u32, source + 4, load(u32, c + c_serial))
       store(u32, gpu + scanouts, wrap(o + 1))
     }
@@ -888,11 +964,23 @@ fn image_barrier_aspect(gpu: ptr, cmd: ptr, img: u64, src_stage: u64, src_access
   barrier2(f(gpu, e_barrier2), cmd, dep)
 }
 
+fn cost(gpu: ptr) -> ptr { return gpu + costs + u64(load(u32, gpu + cost_count) & 63) * 64 }
+
+/// Charges the time since the last part ended to a part of this frame.
+fn spent(host: Host, gpu: ptr, part: u64) {
+  let now = host.now_ns()
+  store(u32, cost(gpu) + part, u32(min(wrap(now - load(u64, gpu + now_at)), 0xFFFFFFFF)))
+  store(u64, gpu + now_at, now)
+}
+
 /// Begins a frame: takes the worker's new swapchain at this boundary, polls present fences and the timeline (never
 /// waits on them), acquires an image (bounded by 100 ms) and begins its command buffer. The image's target index, or
 /// none when the frame is skipped.
 export fn begin_frame(host: Host, gpu: ptr) -> u32 {
   let d = dev(gpu)
+  store(u64, gpu + now_at, host.now_ns())
+  zero(cost(gpu), 64)
+  store(u64, cost(gpu) + k_began, load(u64, gpu + now_at))
   let next = exchange(u32, gpu + pending, none)
   if next != none {
     let prior = load(u32, gpu + current)
@@ -923,9 +1011,11 @@ export fn begin_frame(host: Host, gpu: ptr) -> u32 {
   store(u64, gpu + completed, load(u64, v))
   let s = gpu + slots + u64(load(u32, gpu + slot) & 1) * 64
   wait_fences(f(gpu, e_wait_fences), d, 1, s + 16, 1, timeout)
+  spent(host, gpu, k_slot)
   let c = chain(gpu, load(u32, gpu + current))
   let index = stack(16)
   let r = acquire(f(gpu, e_acquire), d, load(u64, c + c_handle), timeout, load(u64, s + 8), 0, index)
+  spent(host, gpu, k_acquire)
   if r == 1 or r == 2 {
     store(u32, gpu + skipped, wrap(load(u32, gpu + skipped) + 1))
     return none
@@ -965,6 +1055,7 @@ export fn present(host: Host, gpu: ptr) -> u32 {
   let c = chain(gpu, k)
   let i = u64(load(u32, gpu + image) & 7)
   let cmd = load(ptr, gpu + recording)
+  spent(host, gpu, k_record)
   image_barrier(gpu, cmd, load(u64, c + c_images + i * 8), 0x400, 0x100, 0, 0, 2, 1000001002)
   end_commands(f(gpu, e_end), cmd)
   let s = gpu + slots + u64(load(u32, gpu + slot) & 1) * 64
@@ -998,6 +1089,7 @@ export fn present(host: Host, gpu: ptr) -> u32 {
   store(u32, submit + 48, 2)
   store(ptr, submit + 56, signals)
   if submit2(f(gpu, e_submit2), load(ptr, gpu + queue), 1, submit, load(u64, s + 16)) != 0 { return 1 }
+  spent(host, gpu, k_submit)
   let feats = load(u32, gpu + features)
   let ids = stack(16)
   store(u64, ids, id)
@@ -1058,6 +1150,8 @@ export fn present(host: Host, gpu: ptr) -> u32 {
   store(ptr, pi + 48, idx)
   add(u32, c + c_outstanding, 1)
   let r = queue_present(f(gpu, e_present), load(ptr, gpu + queue), pi)
+  spent(host, gpu, k_present)
+  store(u64, cost(gpu) + k_id, id)
   if timed and (r == 0 or r == 1000001003) {
     store(u32, c + c_queries, wrap(load(u32, c + c_queries) + 1))
   }
@@ -1088,7 +1182,10 @@ export fn present(host: Host, gpu: ptr) -> u32 {
       store(u32, info, 1000480002)
       store(u64, info + 16, wrap(id - 2))
       store(u64, info + 24, timeout)
-      if wait_present2(f(gpu, e_wait_present2), d, load(u64, chain(gpu, load(u32, back + 8)) + c_handle), info) == 0 {
+      let waited = wait_present2(f(gpu, e_wait_present2), d, load(u64, chain(gpu, load(u32, back + 8)) + c_handle), info)
+      spent(host, gpu, k_wait)
+      store(i32, cost(gpu) + k_waited, waited)
+      if waited == 0 {
         let o = load(u32, gpu + observations)
         let at = gpu + observed + u64(o & 63) * 16
         store(u64, at, wrap(id - 2))
@@ -1097,7 +1194,11 @@ export fn present(host: Host, gpu: ptr) -> u32 {
       }
     }
   }
-  if load(u32, c + c_clock) != 0 { poll_scanout(gpu, c) }
+  // A replaced swapchain still reports its last presents, until it is released below.
+  for j in 0..4 {
+    let o = chain(gpu, u32(j))
+    if load(u32, o + c_state) != 0 and load(u32, o + c_released) == 0 and load(u32, o + c_queries) != 0 { poll_scanout(host, gpu, o) }
+  }
   // a retiring swapchain whose last present has been waited on is the worker's to destroy
   for j in 0..4 {
     let o = chain(gpu, u32(j))
@@ -1107,9 +1208,12 @@ export fn present(host: Host, gpu: ptr) -> u32 {
   }
   let asked = exchange(u32, gpu + rebuild, 0)
   if asked != 0 {
+    store(u64, gpu + now_at, host.now_ns())
     handover(host, gpu, asked)
+    spent(host, gpu, k_handover)
     store(u32, gpu + handovers, wrap(load(u32, gpu + handovers) + 1))
   }
+  store(u32, gpu + cost_count, wrap(load(u32, gpu + cost_count) + 1))
   store(u32, gpu + slot, wrap(load(u32, gpu + slot) + 1) & 1)
   return if r == 0 or r == 1000001003 then 0 else 2
 }
@@ -1900,6 +2004,21 @@ export fn extent(gpu: ptr) -> u64 {
   let k = load(u32, gpu + current)
   if k == none { return 0 }
   return (u64(load(u32, chain(gpu, k) + c_width)) << 32) | u64(load(u32, chain(gpu, k) + c_height))
+}
+
+/// What the current swapchain's surface says of its display (VkSwapchainTimingPropertiesEXT): its refresh cycle in ns, the
+/// shortest one where the refresh is variable, or 0 where it does not say.
+export fn display_cycle(gpu: ptr) -> u64 {
+  let k = load(u32, gpu + current)
+  return if k == none then 0 else load(u64, display_of(gpu, chain(gpu, k)) + d_cycle)
+}
+
+/// 0 not known, 1 fixed, 2 variable (VRR): a refreshInterval of 2^64 - 1.
+export fn display_mode(gpu: ptr) -> u32 {
+  let k = load(u32, gpu + current)
+  if k == none { return 0 }
+  let interval = load(u64, display_of(gpu, chain(gpu, k)) + d_interval)
+  return if interval == 0 then 0 else if interval == 0xFFFFFFFFFFFFFFFF then 2 else 1
 }
 
 /// How many swapchains have been built, for reports.
