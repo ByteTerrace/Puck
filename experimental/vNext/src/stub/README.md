@@ -35,8 +35,7 @@ the current release; `Cas.replace_install` writes none larger, and both say whic
 `stub/quit-many-worlds` crosses the first 4 KiB with a checkpoint and relaunches, and `stub/promote-full` promotes a trial with the fullest record.
 
 On a duplicate write the store verifies the existing bytes. If they no longer match the name it replaces them atomically
-with the verified temporary file. Law `stub/quit-refusals` checks the genesis launch after each refusal and the relaunch
-after writing a fresh checkpoint over a corrupt snapshot.
+with the verified temporary file.
 
 ## Records under a reader
 

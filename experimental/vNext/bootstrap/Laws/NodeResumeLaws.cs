@@ -100,7 +100,7 @@ public static unsafe partial class NodeLaws {
     internal static byte[] Before(Checkpoint c) => new ByteWriter().Bytes(Hash.Tag("puck.checkpoint.v1")).D(c.World).U32(c.Epoch).U64(c.Tick).D(c.Chain).D(c.Plan).D(Digest.Of("a state of 32 bytes"u8)).D(c.Snapshot).ToArray();
 
     /// <summary>
-    /// A checkpoint that does not restore is said, and the world starts at its plan's genesis instead: one of another world
+    /// A checkpoint that does not restore is said, and the world resumes after the one before it; with none before it, it does not start: one of another world
     /// or of version 1 (NOD16), a snapshot whose bytes do not hash to its name (PKM20), one whose state hash is not the checkpoint's (NOD17),
     /// and one with a byte where no field is, its state hash agreeing (LAY10).
     /// </summary>
@@ -125,13 +125,30 @@ public static unsafe partial class NodeLaws {
             ("LAY10", Slice.World, s => s.Put((c with { Snapshot = s.Put(stray), State = StateHash.Compute(Slice.World, c.Tick, first.Plan.SimPlan, stray) }).Encode())),
         };
         foreach (var (code, world, make) in cases) {
-            using var h = Host(Slices.First);
-            var name = make(h.Store);
-            QuitAfter(h, Boot(new BootWorld("slice", first.Plan.Hash, world, Digest.Zero) { Checkpoint = name }), 3);
             var id = world.ToString()[..8];
-            Assert.True(h.Log.Any(l => l.StartsWith($"world slice {id}: checkpoint {name} does not restore: {code} ", StringComparison.Ordinal) && l.EndsWith("; it starts at its plan's genesis", StringComparison.Ordinal)),
-                $"{code}: the refusal is said; the log:\n{string.Join('\n', h.Log)}");
-            Assert.True(h.Log.Contains($"world slice {id}: accepted 0"), $"{code}: the world begins at genesis; the log:\n{string.Join('\n', h.Log)}");
+            using (var h = Host(Slices.First)) {
+                var name = make(h.Store);
+                h.Start(Boot(new BootWorld("slice", first.Plan.Hash, world, Digest.Zero) { Checkpoint = name }));
+                h.Settle();
+                var said = $"{code}; the log:\n{string.Join('\n', h.Log)}";
+                Assert.True(h.Log.Any(l => l.StartsWith($"world slice {id}: checkpoint {name} does not restore: {code} ", StringComparison.Ordinal) && l.EndsWith("; it has no other, so it does not start", StringComparison.Ordinal)), $"the refusal is said: {said}");
+                Assert.True(h.Number("worlds[0]/state") == 0 && !h.Log.Any(l => l.Contains(": accepted ", StringComparison.Ordinal)), $"the world does not start: {said}");
+                Stop(h);
+                Assert.True(!h.Log.Any(l => l.Contains(" after tick ", StringComparison.Ordinal)), $"and nothing of it is kept: {said}");
+            }
+            if (world == Slice.World) {
+                using var h = Host(Slices.First);
+                var name = make(h.Store);
+                var before = StateHash.Compute(Slice.World, c.Tick, first.Plan.SimPlan, snapshot);
+                var older = h.Store.Put((c with { Epoch = 1, Snapshot = h.Store.Put([.. snapshot]), State = before }).Encode());
+                if (code == "PKM20") {
+                    continue;       // both name the one damaged snapshot here; stub/resume-older has two
+                }
+                QuitAfter(h, Boot(new BootWorld("slice", first.Plan.Hash, world, Digest.Zero) { Checkpoint = name, Older = older }), c.Tick + 3);
+                var said = $"{code}; the log:\n{string.Join('\n', h.Log)}";
+                Assert.True(h.Log.Any(l => l.StartsWith($"world slice {id}: checkpoint {name} does not restore: {code} ", StringComparison.Ordinal) && l.EndsWith("; it goes on from the one before, and what was played after that is lost", StringComparison.Ordinal)), $"the refusal is said: {said}");
+                Assert.True(h.Log.Contains($"world slice {id}: resumes after tick {c.Tick} from checkpoint {older}") && h.Log.Contains($"world slice {id}: accepted {c.Tick}"), $"the world goes on from the older: {said}");
+            }
         }
     }
 

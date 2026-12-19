@@ -240,8 +240,8 @@ public static partial class StubLaws {
         Run(two.Name, kill: true);
     }
 
-    /// <summary>Damage an installed checkpoint from outside the process. The node must say why it starts at genesis,
-    /// and the checkpoint it writes on the next quit must itself restore, even when the snapshot has the same name.</summary>
+    /// <summary>An installed world's only checkpoint, damaged from outside the process: the node says why, the world does not start, and the
+    /// record is as it was. Once its file is whole again, the world goes on from it.</summary>
     [Law("stub/quit-refusals", Slow = true, Most = 112, Keeps = 32)] // cold link of the stub and composition of node and slice
     public static void QuitRefusals() {
         using var turn = Desktop.Turn();
@@ -252,14 +252,7 @@ public static partial class StubLaws {
             return Digest.Of(bytes);
         }
         List<string> Launch() {
-            using var p = Start("run", root);
-            try {
-                var lines = Said(p, l => l.Contains(": accepted ", StringComparison.Ordinal));
-                lines.AddRange(Quit(p));
-                return lines;
-            } finally {
-                Killed(p);
-            }
+            return PlayedOnce(root);
         }
         Launch();
         var good = RecordOf(root);
@@ -276,19 +269,22 @@ public static partial class StubLaws {
             File.WriteAllText(Path.Combine(root, "install"), record.Text);
             var lines = Launch();
             Assert.True(lines.Any(l => l.StartsWith($"{prefix}checkpoint {name} does not restore: {code} ", StringComparison.Ordinal)
-                && l.EndsWith("; it starts at its plan's genesis", StringComparison.Ordinal)) && lines.Contains(prefix + "accepted 0"),
-                $"{code} and genesis for {name}; it said:\n{string.Join('\n', lines)}");
+                && l.EndsWith("; it has no other, so it does not start", StringComparison.Ordinal)) && !lines.Any(l => l.Contains(": accepted ", StringComparison.Ordinal)),
+                $"{code} and no start for {name}; it said:\n{string.Join('\n', lines)}");
+            Assert.Equal(record.Text, File.ReadAllText(Path.Combine(root, "install")), $"{code}: the record");
         }
         Refused("NOD16", Stored(c.Encode()[..^1]));
         Refused("NOD16", Stored((c with { World = Digest.Of("another world"u8) }).Encode()));
         Refused("NOD17", Stored((c with { Snapshot = Stored(other) }).Encode()));
         Refused("LAY10", Stored((c with { Snapshot = Stored(stray), State = StateHash.Compute(c.World, c.Tick, plan.SimPlan, stray) }).Encode()));
+        var whole = File.ReadAllBytes(Object(c.Snapshot));
         File.WriteAllBytes(Object(c.Snapshot), other); // same path, wrong bytes
         Refused("PKM20", kept.Checkpoint);
+        File.WriteAllBytes(Object(c.Snapshot), whole);
         var now = RecordOf(root).Checkpoints.Single();
         var resumed = Launch();
         Assert.True(resumed.Any(l => l.StartsWith(prefix + "resumes after tick ", StringComparison.Ordinal)
-            && l.EndsWith($" from checkpoint {now.Checkpoint}", StringComparison.Ordinal)), $"the next quit kept a restorable checkpoint; it said:\n{string.Join('\n', resumed)}");
+            && l.EndsWith($" from checkpoint {now.Checkpoint}", StringComparison.Ordinal)), $"once its file is whole the world goes on; it said:\n{string.Join('\n', resumed)}");
     }
 
     /// <summary>World identities outlive their release. A new checkpoint crossing 4 KiB must leave the install launchable.</summary>

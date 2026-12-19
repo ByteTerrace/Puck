@@ -60,7 +60,7 @@ export fn scheduled(boot: ptr, i: u32, k: u32) -> ptr {
   return world(boot, Boot(boot).worlds) + wrap(index * size(Scheduled))
 }
 
-// The checkpoint world i resumes from (spec/input.md §4), after every world's switches; zero: it starts at its plan's genesis.
+// The checkpoint world i resumes from (spec/input.md §4), after every world's switches; zero: it has none, and starts at its plan's genesis.
 export fn checkpoint(boot: ptr, i: u32) -> ptr { return scheduled(boot, Boot(boot).worlds, 0) + u64(i) * 64 }
 
 // The one that checkpoint continued, which it resumes from when the first is damaged or refused; zero: none.
