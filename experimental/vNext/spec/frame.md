@@ -263,6 +263,8 @@ within 0.2 µs of it), so `QUEUE_OPERATIONS_END` and `IMAGE_FIRST_PIXEL_OUT` are
   144 Hz, 2.7 % at 90. **Gap:** a platform's or a player's limit would raise the target (the Deck's frame limiter in Gaming Mode, a
   setting); where each is read is not decided.
 - **Not known:** there is no target. Frames start at once and the wait for `n - 2` holds them back, as it does under KWin's XWayland.
+- **Bounds:** a frame waits for its start two targets at most, and the starts it skips (eight at most), whatever a report or a clock
+  said. A cycle under 1 ms or over 100 ms is no display's and counts as not known (`gpu/pace-bounds`).
 - A start that has passed is not made up: the frame takes the next one. The tick rate plays no part: frames show the world
   between ticks.
 - **The queue.** A frame on a fixed display that is seen a refresh or more after its lead waited behind others, from before the

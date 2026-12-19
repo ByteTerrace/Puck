@@ -183,8 +183,8 @@ export fn frame(host: Host, area: ptr, number: u64, region: ptr, scene_schema: p
 ///   shown tick <t> pos <x> <y> (the newest slot's first two fixed, raw); extent <w>x<h> builds <n> (the swapchain's);
 ///   display <fixed, variable or unknown> <us> us, target <us> us, first pixel <us> us after its start, <n> too late;
 ///   world uneven by <us> us, <n> by over 1 ms; longest after present <n>: gate <us> slot <us> acquire <us> record <us>
-///   submit <us> present <us> wait <us> reports <us> handover <us> us, then <us> to the next start, <us> in <n> tries with no
-///   image, <us> elsewhere; skipped <n>. These add up to the longest, so a wait nobody timed shows as elsewhere.
+///   submit <us> present <us> wait <us> reports <us> handover <us> us, then <us> waiting for <n> starts, <us> in <n - 1>
+///   tries with no image, <us> elsewhere; skipped <n>. These add up to the longest, so a wait nobody timed shows as elsewhere.
 /// A variable display has no refresh to be late by, so there the third count is of frames over 1.5 targets, and says so.
 fn counted_frame(host: Host, area: ptr, region: ptr, present: u32, rate: u32) {
   let mine = Gpu.record(gpu(area), 0)
@@ -287,7 +287,9 @@ fn counted_frame(host: Host, area: ptr, region: ptr, present: u32, rate: u32) {
   for i in 0..8 { known = wrap(known + u64(load(u32, word(area, slowest + 8 + u64(i) * 4)))) }
   at = text(out, at, " us, then ")
   at = digits(out, at, between / 1000)
-  at = text(out, at, " to the next start, ")
+  at = text(out, at, " waiting for ")
+  at = digits(out, at, u64(load(u32, word(area, slowest + 56))) + 1)
+  at = text(out, at, " starts, ")
   at = digits(out, at, lost / 1000)
   at = text(out, at, " in ")
   at = digits(out, at, u64(load(u32, word(area, slowest + 56))))

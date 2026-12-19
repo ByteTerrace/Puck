@@ -1132,6 +1132,8 @@ const margin: u64 = 4000000           // the lead over the median cost: a late w
 const late_step: u64 = 1000000        // and how much more after a frame came too late for its refresh
 const lead_step: u64 = 50000          // how fast the lead follows, ns a frame: the world is drawn for the start, so this is motion too
 const settle_frames: u64 = 8
+const cycle_least: u64 = 1000000      // the cycles a display can have, 1000 Hz to 10 Hz; another is no cycle, and says nothing
+const cycle_most: u64 = 100000000
 const behind_panel: u64 = 300000      // how far over the shortest cycle a variable display's target is
 
 /// The median of the last frames' costs, from the moment each was to start until the GPU had drawn it: of the samples, the one
@@ -1178,13 +1180,16 @@ fn settle(gpu: ptr) {
 export fn pace(host: Host, gpu: ptr) -> u64 {
   let p = gpu + pacer
   let now = host.now_ns()
-  let last = load(u64, p + p_start)
   let cycle = display_cycle(gpu)
-  let mode = display_mode(gpu)
+  let mode = if cycle < cycle_least or cycle > cycle_most then 0 else display_mode(gpu)
+  let target = if mode == 0 then 0 else if mode == 1 then cycle else wrap(cycle + behind_panel)
+  store(u64, p + p_target, target)
+  // The last start is not ahead of now, but for the moment a wait may end early. Whatever else is here counts from now.
+  let last = min(load(u64, p + p_start), wrap(now + target))
   var at = now
-  store(u64, p + p_target, if mode == 0 then 0 else if mode == 1 then cycle else wrap(cycle + behind_panel))
-  if mode == 2 { at = max(now, wrap(last + load(u64, p + p_target))) }
-  if mode == 1 and cycle != 0 {
+  if mode == 2 { at = max(now, wrap(last + target)) }
+  var most = wrap(now + 2 * target)
+  if mode == 1 {
     if load(u64, gpu + present_id) & 15 == 0 or load(u64, p + p_goal) == 0 {
       let extra = load(u64, p + p_extra)
       store(u64, p + p_extra, sat(extra - extra / 256))
@@ -1200,11 +1205,14 @@ export fn pace(host: Host, gpu: ptr) -> u64 {
     let behind = load(u32, p + p_behind)
     if behind != 0 {
       at = wrap(at + u64(min(behind, 8)) * cycle)
+      most = wrap(most + u64(min(behind, 8)) * cycle)
       store(u32, p + p_behind, 0)
       store(u32, p + p_drained, behind)
       store(u64, p + p_judge, wrap(load(u64, gpu + present_id) + 1))
     }
   }
+  // However wrong what it was told, a frame waits two targets and the starts it skips, and no longer.
+  at = min(at, most)
   store(u64, p + p_start, at)
   for i in 0..4 {
     let left = sat(at - host.now_ns())

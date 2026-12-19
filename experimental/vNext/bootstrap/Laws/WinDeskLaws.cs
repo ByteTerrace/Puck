@@ -267,7 +267,11 @@ public static class WinDeskLaws {
             Thread.Sleep(16);
         }
         var answers = desk.Answers;
+        var kept = desk.Foreground;
         WinDesk.Mouse(4);
+        if (!kept) {
+            throw new LawFailure($"not run: the foreground went to {WinDesk.Foremost}, which ends a drag");
+        }
         Assert.True(desk.Wait(() => Reports().Length >= from + 2, 20_000), $"frames keep coming; the log: {Last(desk)}");
         var now = desk.Client;
         foreach (var l in Reports()) {
@@ -286,7 +290,7 @@ public static class WinDeskLaws {
             var end = report.IndexOf(after, report.IndexOf(before, StringComparison.Ordinal) + before.Length, StringComparison.Ordinal);
             return long.Parse(report[(report.LastIndexOf(' ', end - 1) + 1)..end], System.Globalization.CultureInfo.InvariantCulture);
         }
-        return (Number(" us, longest ", " us, "), (int)Number(" to the next start, ", " tries with no image"), Number(" tries with no image, ", " elsewhere"));
+        return (Number(" us, longest ", " us, "), (int)Number(" waiting for ", " starts, ") - 1, Number(" tries with no image, ", " elsewhere"));
     }
 
     [Law("os-win/minimized", Slow = true, Most = 128)]  // the node, the stub and the slice compiled

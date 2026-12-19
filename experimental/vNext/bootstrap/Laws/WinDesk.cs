@@ -169,6 +169,9 @@ public sealed unsafe partial class WinDesk : IDisposable {
 
     public bool Foreground => GetForegroundWindow() == Window;
 
+    /// <summary>The title of the window that has the foreground.</summary>
+    public static string Foremost => Title(GetForegroundWindow());
+
     /// <summary>Clicks the window, which gives it the keyboard, and lets its events pass.</summary>
     public void Activate() {
         Click(Middle);
