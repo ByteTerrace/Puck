@@ -20,7 +20,7 @@ public static partial class Step4LinuxLaws {
     [GeneratedRegex(@"; display \w+ \d+ us, target (\d+) us, ")]
     private static partial Regex PaceTarget();
 
-    sealed record Report(int Frames, int Ms, int MeanUs, int LongestUs, int Late, ulong Tick, long X, long Y, int Width, int Height, int Builds);
+    sealed record Report(int Frames, int Ms, int MeanUs, int LongestUs, int Late, ulong Tick, long X, long Y, int Width, int Height, int Builds, int TargetUs);
 
     /// <summary>Another client of the X server, as a person dragging the window's frame is: it finds the node's window by its
     /// name and asks for a size.</summary>
@@ -41,6 +41,17 @@ public static partial class Step4LinuxLaws {
         [DllImport("libxcb.so.1")] static extern int xcb_flush(nint c);
         [DllImport("libc", EntryPoint = "free")] static extern void free(nint p);
         [StructLayout(LayoutKind.Sequential)] struct Iterator { public nint Data; public int Rem; public int Index; }
+
+        [DllImport("libxcb.so.1")] static extern uint xcb_send_event(nint c, byte propagate, uint destination, uint mask, uint* e);
+        [DllImport("libxcb.so.1")] static extern uint xcb_intern_atom(nint c, byte onlyIfExists, ushort length, string name);
+        [DllImport("libxcb.so.1")] static extern nint xcb_intern_atom_reply(nint c, uint cookie, nint e);
+
+        static uint Atom(nint c, string name) {
+            var reply = xcb_intern_atom_reply(c, xcb_intern_atom(c, 0, (ushort)name.Length, name), 0);
+            var atom = reply == 0 ? 0 : *(uint*)(reply + 8);
+            free(reply);
+            return atom;
+        }
 
         static string? Name(nint c, uint w) {
             var reply = xcb_get_property_reply(c, xcb_get_property(c, 0, w, 39, 31, 0, 16), 0);    // WM_NAME, STRING
@@ -73,6 +84,12 @@ public static partial class Step4LinuxLaws {
                 if (found == 0) {
                     return false;
                 }
+                // A window manager may have maximized a window as large as the desktop's free part (KWin does on the Deck's 1280 x 800),
+                // and a maximized one keeps its size: it is restored first (_NET_WM_STATE, remove), as dragging its frame does.
+                var restore = stackalloc uint[8];
+                new Span<uint>(restore, 8).Clear();
+                (restore[0], restore[1], restore[2], restore[4], restore[5], restore[6]) = (33 | 32 << 8, found, Atom(c, "_NET_WM_STATE"), Atom(c, "_NET_WM_STATE_MAXIMIZED_VERT"), Atom(c, "_NET_WM_STATE_MAXIMIZED_HORZ"), 1);
+                xcb_send_event(c, 0, root, 0x180000, restore);
                 var values = stackalloc uint[] { width, height };
                 xcb_configure_window(c, found, 0x4 | 0x8, values);
                 xcb_flush(c);
@@ -83,7 +100,7 @@ public static partial class Step4LinuxLaws {
         }
     }
 
-    [Law("step4/linux", Slow = true)]
+    [Law("step4/linux", Slow = true, Within = 120)]   // five frame reports of 300 frames each at 60 Hz: 26 s
     public static void Linux() {
         if (!OperatingSystem.IsLinux() || string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY"))) {
             throw new LawFailure("not run: slice step 4 on Linux needs Linux and an X server");
@@ -99,8 +116,7 @@ public static partial class Step4LinuxLaws {
         var zero = new string('0', 64);
         var manifest = store.Put(System.Text.Encoding.ASCII.GetBytes($"puck-release 1\nchannel test\nsequence 1\nparent {zero}\nstub linux {zero} 0\nstub win {zero} 0\nnode linux {product.Plan.Hash} {product.Plan.Encode().Length}\nworld slice {slice.Hash} {slice.Encode().Length}\nsigner {zero}\nsignature ecdsa-p384-sha384 {new string('0', 192)}\n"));
         File.WriteAllText(Path.Combine(store.Path, "install"), $"puck-install 1\nchannel test\nactive {Digest.Of("the active stub"u8)}\nprevious {zero}\ntrial {zero}\nattempts 0\nmanifest {manifest}\nsequence 1\n");
-        using var pad = new OsLinuxLaws.Pad("puck step4 Steam Virtual Gamepad", 0x28DE, 0x11FF, 0, 255);
-        OsLinuxLaws.Await(pad.Name);
+        using var pad = OsLinuxLaws.Pad.Steam("puck step4 Steam Virtual Gamepad");
         var lines = new System.Collections.Concurrent.ConcurrentQueue<string>();
         using var turn = Desktop.Turn();
         using var p = StubLaws.Start("run", store.Path);
@@ -114,7 +130,7 @@ public static partial class Step4LinuxLaws {
                     var m = FrameReport().Match(l);
                     if (m.Success && !reports.Any(r => r.Tick == ulong.Parse(m.Groups[6].Value, CultureInfo.InvariantCulture))) {
                         int I(int g) => int.Parse(m.Groups[g].Value, CultureInfo.InvariantCulture);
-                        reports.Add(new Report(I(1), I(2), I(3), I(4), I(5), ulong.Parse(m.Groups[6].Value, CultureInfo.InvariantCulture), long.Parse(m.Groups[7].Value, CultureInfo.InvariantCulture), long.Parse(m.Groups[8].Value, CultureInfo.InvariantCulture), I(9), I(10), I(11)));
+                        reports.Add(new Report(I(1), I(2), I(3), I(4), I(5), ulong.Parse(m.Groups[6].Value, CultureInfo.InvariantCulture), long.Parse(m.Groups[7].Value, CultureInfo.InvariantCulture), long.Parse(m.Groups[8].Value, CultureInfo.InvariantCulture), I(9), I(10), I(11), PaceTarget().Match(l) is { Success: true } t ? int.Parse(t.Groups[1].Value, CultureInfo.InvariantCulture) : 0));
                     }
                 }
                 if (done()) {
@@ -128,7 +144,7 @@ public static partial class Step4LinuxLaws {
             Assert.True(Wait(() => lines.Any(l => l.EndsWith(": accepted 0", StringComparison.Ordinal)), 20_000), $"the node accepts the slice; its log: {string.Join(" | ", lines)}");
             Assert.True(Wait(() => reports.Count >= 1, 20_000), $"the frame thread reports 300 frames presented; the log: {string.Join(" | ", lines)}");
             var still = reports[^1];
-            pad.Emit(3, 0, 255);          // the stick full right, held
+            pad.Emit(3, 0, pad.Full);     // the stick full right, held
             pad.Emit(0, 0, 0);
             Assert.True(Wait(() => reports.Count >= 3, 20_000), $"two more reports; the log: {string.Join(" | ", lines)}");
             var moved = reports[^1];
@@ -145,7 +161,8 @@ public static partial class Step4LinuxLaws {
             Assert.True(resized.Tick > moved.Tick, "the world ticks on through the resize");
             Assert.True(moved.Tick > still.Tick, $"the world ticks on while frames present (tick {still.Tick}, then {moved.Tick})");
             Assert.True(moved.X > still.X, $"the shape moves right with the stick: pos x {still.X / 65536.0:F3}, then {moved.X / 65536.0:F3}");
-            Assert.True(reports.All(r => r.MeanUs is > 15_000 and < 18_500), $"frames come at the display's rate: means {string.Join(" ", reports.Select(r => r.MeanUs))} us");
+            OfTheDisplay([.. reports.Select(r => r.TargetUs)]);
+            Assert.True(reports.All(r => r.MeanUs > r.TargetUs * 0.9 && r.MeanUs < r.TargetUs * 1.11), $"frames come at the display's rate, {reports[0].TargetUs} us: means {string.Join(" ", reports.Select(r => r.MeanUs))} us");
             Assert.True(reports.All(r => r.LongestUs < 50_000), $"no frame stalls past three refreshes: longest {string.Join(" ", reports.Select(r => r.LongestUs))} us");
             Assert.True(!p.HasExited, "the node runs on");
         } finally {
@@ -156,11 +173,17 @@ public static partial class Step4LinuxLaws {
         }
     }
 
+    /// <summary>The pacer's targets are RandR's current mode, where it gives one.</summary>
+    static void OfTheDisplay(List<int> targets) {
+        var mode = OsLinuxLaws.Mode();
+        Assert.True(mode is null || (targets.Count > 0 && targets.All(t => Math.Abs((t * mode.Value / 1e6) - 1) < 0.01)), $"the pacer's target is RandR's mode, {mode:F3} Hz, {1e6 / mode:F0} us: {string.Join(" ", targets)} us");
+    }
+
     /// <summary>step4/linux nested in gamescope, through its WSI layer, as SteamOS's Gaming Mode runs a game.</summary>
-    [Law("step4/gamescope", Slow = true)]
+    [Law("step4/gamescope", Slow = true, Within = 120)]   // step4/linux in a child: 28 s
     public static void Gamescope() => Nested("step4/linux", "step4:");
 
-    /// <summary>A step4 law run nested in gamescope (1280 x 720 at 60 Hz); its lines that start with prefix are echoed.</summary>
+    /// <summary>A step4 law run nested in gamescope (1280 x 720 at OsLinuxLaws.NestedRate); its lines that start with prefix are echoed.</summary>
     static void Nested(string law, string prefix) {
         if (!OperatingSystem.IsLinux() || !File.Exists("/usr/bin/gamescope")) {
             throw new LawFailure("not run: gamescope is not installed");
@@ -168,22 +191,11 @@ public static partial class Step4LinuxLaws {
         if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("GAMESCOPE_WAYLAND_DISPLAY"))) {
             throw new LawFailure($"not run: already under gamescope ({law} is its check here)");
         }
-        var start = new ProcessStartInfo("/usr/bin/gamescope", ["-w", "1280", "-h", "720", "-W", "1280", "-H", "720", "-r", "60", "--", "dotnet", Path.Combine(AppContext.BaseDirectory, "Puck.Laws.dll"), law]) {
-            RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false,
-        };
-        using var p = Process.Start(start)!;
-        var output = p.StandardOutput.ReadToEndAsync();
-        var errors = p.StandardError.ReadToEndAsync();
-        if (!p.WaitForExit(240_000)) {
-            p.Kill(true);
-            throw new LawFailure("the nested run did not end in 240 s");
-        }
-        var lines = (output.Result + errors.Result).Split('\n');
-        var mine = lines.Where(l => l.StartsWith(prefix, StringComparison.Ordinal) || l.StartsWith("FAIL ", StringComparison.Ordinal) || l.Contains("laws hold", StringComparison.Ordinal)).ToList();
-        foreach (var l in mine) {
+        var child = ChildRun.Of(ChildRun.Only(law), under: ["/usr/bin/gamescope", "-w", "1280", "-h", "720", "-W", "1280", "-H", "720", "-r", OsLinuxLaws.NestedRate(), "--"]);
+        foreach (var l in child.Lines.Where(l => l.StartsWith(prefix, StringComparison.Ordinal) || l.StartsWith("FAIL ", StringComparison.Ordinal) || l.Contains("laws hold", StringComparison.Ordinal))) {
             Console.WriteLine("gamescope: " + l);
         }
-        Assert.True(mine.Any(l => l.StartsWith("1 of 1 laws hold", StringComparison.Ordinal)), $"under gamescope, {law} holds: {string.Join(" | ", mine.Where(l => l.StartsWith("FAIL", StringComparison.Ordinal)))}");
+        Assert.True(child.Summary.StartsWith("1 of 1 laws hold", StringComparison.Ordinal), $"under gamescope, {law} holds: {child.Summary} {string.Join(" | ", child.Failures)}");
     }
     /// <summary>
     /// The review point's replay, on Linux and Windows: the golden trace's recording played through the real stub with the window up,
@@ -229,6 +241,8 @@ public static partial class Step4LinuxLaws {
         var shots = new Dictionary<int, Picture?> { [pair.a] = null, [pair.b] = null, [after] = null, [Trace.Ticks] = null };
         var looks = $"world slice {id}: tick ";
         var lines = new List<string>();
+        string? cover = null;
+        var raised = false;
         var clock = Stopwatch.StartNew();
         using (var p = StubLaws.Start("run", store.Path, "--play", "slice", Digest.Of(tape).ToString(), "--switch", Trace.SwitchAt.ToString(CultureInfo.InvariantCulture), constant.Plan.Hash.ToString())) {
             Picture? Look() {
@@ -242,6 +256,15 @@ public static partial class Step4LinuxLaws {
                         break;
                     }
                     lines.Add(line.Result);
+                    // A window that another covers is shown to nobody: Windows then holds each present back, and few frames come.
+                    if (windows && cover is null && lines.Count % 20 == 0) {
+                        p.Refresh();
+                        if (!raised && p.MainWindowHandle != 0) {
+                            WinDesk.Raise(p.MainWindowHandle);
+                            raised = true;
+                        }
+                        cover = WinDesk.Cover(p.MainWindowHandle);
+                    }
                     if (line.Result.StartsWith(looks, StringComparison.Ordinal) && int.Parse(line.Result.AsSpan(looks.Length, line.Result.IndexOf(' ', looks.Length) - looks.Length), CultureInfo.InvariantCulture) is var t && t < Trace.Ticks && shots.ContainsKey(t)) {
                         shots[t] = Look();
                     }
@@ -259,14 +282,16 @@ public static partial class Step4LinuxLaws {
             }
         }
         var ticks = lines.Where(l => l.StartsWith($"world slice {id}: tick ", StringComparison.Ordinal)).ToList();
-        M2.Record($"slice-{first.Plan.Hash}-switch{Trace.SwitchAt}-{constant.Plan.Hash}", law, ticks, ("world plan", first.Plan.Hash.ToString()), ("switch", $"{Trace.SwitchAt} {constant.Plan.Hash}"), ("node plan", product.Plan.Hash.ToString()), ("recording", Digest.Of(tape).ToString()));
+        var others = string.Join(" | ", lines.Where(l => !l.StartsWith($"world slice {id}: tick ", StringComparison.Ordinal)).Take(8));
         var reports = lines.Select(l => FrameReport().Match(l)).Where(m => m.Success).Select(m => (Frames: int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture), MeanUs: int.Parse(m.Groups[3].Value, CultureInfo.InvariantCulture), LongestUs: int.Parse(m.Groups[4].Value, CultureInfo.InvariantCulture), Tick: ulong.Parse(m.Groups[6].Value, CultureInfo.InvariantCulture))).ToList();
         var device = lines.FirstOrDefault(l => l.Contains("RADV", StringComparison.Ordinal) || l.Contains("NVIDIA", StringComparison.Ordinal) || l.Contains("llvmpipe", StringComparison.Ordinal)) ?? "(no device line)";
         Console.WriteLine($"replay: {ticks.Count} tick lines of {model.Count} in {clock.Elapsed.TotalMilliseconds:F0} ms on {device}; frame reports {string.Join("; ", reports.Select(r => $"{r.Frames} frames to tick {r.Tick}, mean {r.MeanUs} us, longest {r.LongestUs} us"))}");
-        var firstDiff = ticks.Zip(model).Select((x, i) => (x, i)).FirstOrDefault(t => t.x.First != t.x.Second);
-        Assert.True(firstDiff.x.First is null, $"tick line {firstDiff.i + 1} is the model's: got '{firstDiff.x.First}', the model has '{firstDiff.x.Second}'");
-        Assert.Equal(model.Count, ticks.Count, $"every tick of the replay, none missing; it said: {string.Join(" | ", lines.Where(l => !l.StartsWith($"world slice {id}: tick ", StringComparison.Ordinal)).Take(8))}");
-        Assert.True(reports.Count >= 1, $"the window is up and presenting through the replay (a frame report every 300 frames); it said: {string.Join(" | ", lines.Where(l => !l.StartsWith($"world slice {id}: tick ", StringComparison.Ordinal)).Take(8))}");
+        M2.Held($"slice-{first.Plan.Hash}-switch{Trace.SwitchAt}-{constant.Plan.Hash}", law, model, ticks, others,
+            ("world plan", first.Plan.Hash.ToString()), ("switch", $"{Trace.SwitchAt} {constant.Plan.Hash}"), ("node plan", product.Plan.Hash.ToString()), ("recording", Digest.Of(tape).ToString()));
+        if (cover is not null) {
+            throw new LawFailure($"not run: window covered by {cover}, so its frames are not the display's ({reports.Count} reports of 300); the {ticks.Count} ticks are the model's");
+        }
+        Assert.True(reports.Count >= 1, $"the window is up and presenting through the replay (a frame report every 300 frames); it said: {others}");
         // Each picture is the slice drawn at a moment of the model's: from ten ticks before it was asked for, since a frame shows the
         // world a tick behind and waits in the driver's queue where nothing paces it, to four after; and at the end exactly the last
         // tick. The shape moves some ten pixels a tick there, and a pixel and a half is the drawing's.
@@ -288,15 +313,19 @@ public static partial class Step4LinuxLaws {
         if (device.Contains("llvmpipe", StringComparison.Ordinal)) {
             throw new LawFailure($"not run: {device} is a CPU implementation and nothing paces its frames; the {ticks.Count} ticks are the model's");
         }
-        // Windows' desktop may be any: the pacer's target is its rate. With none the driver paces, and no frame may stall.
+        // The desktop may be any: the pacer's target is its rate, and on Linux that must be RandR's mode, so a pacer that believes
+        // another rate does not judge itself. With neither the driver paces, and no frame may stall.
         var said = lines.Where(l => FrameReport().IsMatch(l)).ToList();
         Assert.True(said.All(l => PaceTarget().IsMatch(l)), $"each frame report says the pacer's target where this law reads it: {said.FirstOrDefault(l => !PaceTarget().IsMatch(l))}");
         var targets = said.Select(l => int.Parse(PaceTarget().Match(l).Groups[1].Value, CultureInfo.InvariantCulture)).Where(t => t > 0).ToList();
-        if (windows && targets.Count == 0) {
+        if (!windows) {
+            OfTheDisplay(targets);
+        }
+        if (targets.Count == 0) {
             Console.WriteLine("replay: the display says nothing, so the pacer had no target; the frames are judged by their own rate");
             Assert.True(reports.All(r => r.MeanUs is > 1_000 and < 50_000 && r.LongestUs < 150_000), $"frames keep coming while it replays: means {string.Join(" ", reports.Select(r => r.MeanUs))} us, longest {string.Join(" ", reports.Select(r => r.LongestUs))} us");
         } else {
-            var rate = windows ? targets[0] : 16_667;
+            var rate = targets[0];
             Assert.True(reports.All(r => r.MeanUs > rate * 0.9 && r.MeanUs < rate * 1.11), $"frames come at the display's rate, {rate} us, while it replays: means {string.Join(" ", reports.Select(r => r.MeanUs))} us");
         }
         Assert.Equal(install, File.ReadAllText(Path.Combine(store.Path, "install")), "a replay writes nothing in the install record");
