@@ -74,6 +74,7 @@ public sealed class Session {
     Compiled Compile(IReadOnlyList<Source> sources, bool compose, Stages? stages, bool checking) {
         stages ??= new Stages();
         var errors = new Diagnostics();
+        var words = new Diagnostics { Rewritten = rewritten };
         var modules = new Dictionary<string, Syntax>(StringComparer.Ordinal);
         var worlds = new Dictionary<string, Syntax>(StringComparer.Ordinal);  // and nodes: each has a plan and a head by its name
         var interfaces = new Dictionary<string, Syntax>(StringComparer.Ordinal);
@@ -89,10 +90,20 @@ public sealed class Session {
                 break;
             }
             var (tree, found) = stages.Run("parse", () => Parse(s));
+            // A complete example has no part in the program. A missing boundary still makes the draft unsafe to publish.
             if (found.Count > 0) {
-                unparsed.Add(s);
+                var blocks = tree.Root.All(SyntaxKind.Module).SelectMany(m => m.All(SyntaxKind.Example))
+                    .Select(e => e.Child(SyntaxKind.Block)).OfType<Syntax>()
+                    .Where(b => b.Token(TokenKind.OpenBrace) != null && b.Token(TokenKind.CloseBrace) != null).ToList();
+                foreach (var error in found) {
+                    if (blocks.Any(b => b.Span.Start < error.Span.Start && error.Span.End <= b.Span.End)) {
+                        words.AddRange([error]);
+                    } else {
+                        unparsed.Add(s);
+                        errors.AddRange([error]);
+                    }
+                }
             }
-            errors.AddRange(found);
             trees.Add(tree);
             foreach (var n in tree.Root.Nodes.Where(n => n.Kind is SyntaxKind.Module or SyntaxKind.World or SyntaxKind.Node or SyntaxKind.Interface)) {
                 // Missing names already have S001 and an insertion. They declare no symbol until repaired.
@@ -135,7 +146,7 @@ public sealed class Session {
             var brokenHere = unparsed.Contains(modules[name].Tree.Source) || flawed.Contains(name);
             // What such a module exports is unknown here, so one that imports it is checked, for mistakes of its own, and not built.
             var unbuilt = rewritten is not null || brokenHere || Checker.ImportsOf(modules[name]).Any(i => !products.ContainsKey(i.Name) && !declared.ContainsKey(i.Name));
-            if (Module(modules[name], name, worlds, products, faces, declared, d, stages, checking, brokenHere, unbuilt, rebuilt, failed, names) is { } p) {
+            if (Module(modules[name], name, worlds, products, faces, declared, d, words, stages, checking, brokenHere, unbuilt, rebuilt, failed, names) is { } p) {
                 products.Add(name, p);
                 faces[name] = p.Interface;
             } else if (!checking && !unbuilt && !d.Any && modules[name].Child(SyntaxKind.Migrate) is { } migrate) {
@@ -146,7 +157,6 @@ public sealed class Session {
         foreach (var (name, i) in declared) {
             faces.TryAdd(name, i.Face);
         }
-        var words = new Diagnostics { Rewritten = rewritten };
         stages.Run("words", () => {
             trees.ForEach(t => Words.Check(t, faces, words));
             foreach (var p in products.Values) {
@@ -212,7 +222,7 @@ public sealed class Session {
         return order;
     }
 
-    ModuleProduct? Module(Syntax syntax, string name, Dictionary<string, Syntax> worlds, Dictionary<string, ModuleProduct> products, Dictionary<string, ModuleInterface?> faces, Dictionary<string, DeclaredInterface> declared, Diagnostics d, Stages stages, bool checking, bool brokenHere, bool unbuilt, List<string> rebuilt, IReadOnlyCollection<string> failed, IReadOnlyCollection<string> names) {
+    ModuleProduct? Module(Syntax syntax, string name, Dictionary<string, Syntax> worlds, Dictionary<string, ModuleProduct> products, Dictionary<string, ModuleInterface?> faces, Dictionary<string, DeclaredInterface> declared, Diagnostics d, Diagnostics words, Stages stages, bool checking, bool brokenHere, bool unbuilt, List<string> rebuilt, IReadOnlyCollection<string> failed, IReadOnlyCollection<string> names) {
         var source = syntax.Tree.Source;
         // An import names a module, or a declared interface, whose hash any implementation shares.
         var imports = Checker.ImportsOf(syntax).Where(i => faces.GetValueOrDefault(i.Name) is not null || declared.ContainsKey(i.Name)).Select(i => i.Name).Distinct()
@@ -220,7 +230,8 @@ public sealed class Session {
         var ordered = Checker.ImportsOf(syntax).Where(i => imports.ContainsKey(i.Name)).Select(i => (i.Name, imports[i.Name].Hash)).ToList();
         var implemented = syntax.Has("implements") && syntax.Token(TokenKind.Name, 3) is { } it && declared.TryGetValue(syntax.TextOf(it), out var di) ? di : null;
         if (implemented is not null) {
-            ordered.Add(("implements " + implemented.Name, implemented.Face.Hash));
+            // Only a platform implementation may reach the OS. The callable interface alone cannot tell us that.
+            ordered.Add(((implemented.Platform ? "implements platform " : "implements ") + implemented.Name, implemented.Face.Hash));
         }
         var platforms = declared.ToDictionary(x => x.Key, x => x.Value.Platform, StringComparer.Ordinal);
         var migrates = syntax.Child(SyntaxKind.Migrate) is not null;
@@ -241,6 +252,10 @@ public sealed class Session {
             return Placed(known);
         }
         var symbol = stages.Run("check", () => Checker.Check(syntax, d, imports, previous, platforms, failed, names));
+        // A draft with no predecessor and its importers have no product to carry their examples. Neither does convert.
+        if (rewritten is not null || checking && !brokenHere && !d.Any && (unbuilt || migrates && previous is null)) {
+            Examples(words, previous);
+        }
         if (rewritten is not null) {
             faces[name] = Builder.FaceOf(symbol, implemented);
             return null;
@@ -285,9 +300,12 @@ public sealed class Session {
             : built[p.BuildKey] = Shown(p with { Symbol = stages.Run("check", () => Checker.Check(syntax, new Diagnostics(), imports, p.Symbol.Previous, platforms, failed, names)) });
 
         // The examples are checked beside the module, which is whole without them, so nothing of theirs is in a product.
+        ModuleSymbol? Examples(Diagnostics aside, LayoutDescriptor? layout) => syntax.Child(SyntaxKind.Example) is null ? null
+            : stages.Run("examples", () => Checker.Check(syntax, aside, imports, layout, platforms, failed, names, true));
+
         ModuleProduct Shown(ModuleProduct p) {
             var aside = new Diagnostics();
-            return p with { Examples = syntax.Child(SyntaxKind.Example) is null ? null : stages.Run("examples", () => Checker.Check(syntax, aside, imports, p.Symbol!.Previous, platforms, failed, names, true)), Aside = aside.All };
+            return p with { Examples = Examples(aside, p.Symbol!.Previous), Aside = aside.All };
         }
     }
 

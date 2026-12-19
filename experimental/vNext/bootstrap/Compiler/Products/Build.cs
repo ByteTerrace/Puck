@@ -75,15 +75,18 @@ public static class Builder {
     static string Told(Syntax module) {
         var (tree, told) = (module.Tree, new StringBuilder(module.Span.Length));
         var examples = new Queue<Syntax>(module.All(SyntaxKind.Example));
+        var newline = false;
         for (var i = module.First; i < module.End; i++) {
+            var t = tree.TokenAt(i);
+            newline |= tree.Source.Text.AsSpan(t.Start - t.Trivia, t.Trivia).Contains('\n');
             if (examples.TryPeek(out var e) && i == e.First) {
                 i = examples.Dequeue().End - 1;
                 continue;
             }
-            var t = tree.TokenAt(i);
             if (i > module.First) {
-                told.Append(tree.Source.Text.AsSpan(t.Start - t.Trivia, t.Trivia).Contains('\n') ? '\n' : ' ');
+                told.Append(newline ? '\n' : ' ');
             }
+            newline = false;
             told.Append(tree.Source.Text, t.Start, t.Length);
         }
         return told.Append('\n').ToString();
