@@ -93,12 +93,15 @@ public sealed record CarryStep(bool Borrow, Expr A, Expr B, Expr In) : Expr(Borr
 public sealed record Corner(Expr At) : Expr(new Ty.Plain(PType.Vec(Kind.Float32, 2))) { public override bool Eager => At.Eager; }
 /// <summary>How many pixels wide and high the picture is that a shader draws.</summary>
 public sealed record ScreenSize() : Expr(new Ty.Plain(PType.Vec(Kind.Float32, 2))) { public override bool Eager => false; }
+/// <summary>Which of the last two ticks a shader sees: the way from one to the other as far as the frame lies, the last, or the one before it.</summary>
+public enum Moment { Between, Now, Before }
 /// <summary>A state field, or a part of one, as a shader sees it: the read at Field + Offset + sum(Index * Stride), all offsets in state bytes.
-/// Stored is the original scalar or vector. Type is the value after extraction. With an index it is what the last tick left; without, a fixed
-/// number lies between the last two.</summary>
+/// Stored is the original scalar or vector. Type is the value after extraction. A fixed number lies between the last two ticks
+/// unless one of them is asked for; another value is what the last one left.</summary>
 public sealed record Sampled(Variable Field, int Offset, Seq<(Expr Index, int Stride)> Indices, PType Stored, Ty Type, Span Span) : Expr(Type) {
     /// <summary>The place taken from this one, in whole numbers before either is a float; null where there is none.</summary>
     public Sampled? Less { get; init; }
+    public Moment At { get; init; }
     public override bool Eager => false;
 }
 /// <summary>What a shader computes over floats by the name that the source has for it.</summary>
