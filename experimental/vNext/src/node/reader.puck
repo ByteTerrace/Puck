@@ -13,7 +13,6 @@ export fn open(r: &Cursor, from: ptr, count: u64) {
 export fn left(r: &Cursor) -> u64 { return r.left }
 export fn place(r: &Cursor) -> ptr { return r.at }
 export fn stopped(r: &Cursor) -> bool { return r.stopped != 0 }
-export fn stop(r: &Cursor) { r.stopped = 1 }
 
 // The next bytes, stepped over: where they are, or null when there are fewer.
 export fn skip(r: &Cursor, count: u64) -> ptr {

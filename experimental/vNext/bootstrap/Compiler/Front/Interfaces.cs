@@ -47,7 +47,22 @@ public static class InterfaceChecker {
                 return null;
             }
             var parameterNodes = (f.Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter) ?? []).ToList();
-            var parameters = parameterNodes.Select(p => TypeOf(p.Nodes[^1])).ToList();
+            var parameters = new List<Ty?>();
+            var parameterNames = new List<string>();
+            foreach (var p in parameterNodes) {
+                if (p.Nodes.Count == 0 || p.Token(TokenKind.Name) is not { } pn) {
+                    ok = false;
+                    continue;
+                }
+                var pname = p.TextOf(pn);
+                if (parameterNames.Contains(pname)) {
+                    var fresh = Enumerable.Range(2, 1000).Select(k => pname + k).First(k => !parameterNames.Contains(k));
+                    d.Add("N002", source, pn.Span, $"'{pname}' already names a parameter of '{fname}'; names are distinct", new Edit(pn.Span, fresh));
+                    ok = false;
+                }
+                parameterNames.Add(pname);
+                parameters.Add(TypeOf(p.Nodes[^1]));
+            }
             var resultNode = f.Nodes.LastOrDefault(x => x.Kind is SyntaxKind.NamedType or SyntaxKind.ArrayType);
             var result = resultNode is { } r && r.Span.Start > (f.Child(SyntaxKind.Parameters)?.Span.End ?? 0) ? TypeOf(r) : null;
             if (!ok) {
@@ -56,7 +71,7 @@ public static class InterfaceChecker {
             // A pure one may read what it is given and is no node code; it uses floats when its signature has one.
             var effect = !f.Has("pure") ? Effect.Node : parameters.Append(result).Contains(Ty.Float32) ? Effect.Present : Effect.Sim;
             var signature = new Signature(Convention.Puck, parameters.Select(p => Checker.AbiOf(p!)!.Value).ToArray(), result is null ? null : Checker.AbiOf(result));
-            exports.Add(new InterfaceExport(fname, signature, parameters.Select(p => p!).ToArray(), result ?? Ty.None, effect, 0, 0) { Names = f.Positional ? (Seq<string>?)null : parameterNodes.Select(p => Checker.NameOf(p, 0) ?? "").ToArray() });
+            exports.Add(new InterfaceExport(fname, signature, parameters.Select(p => p!).ToArray(), result ?? Ty.None, effect, 0, 0) { Names = f.Positional ? (Seq<string>?)null : parameterNames.ToArray() });
         }
         var cost = s.Child(SyntaxKind.Cost);
         if (cost is null) {
@@ -67,6 +82,10 @@ public static class InterfaceChecker {
         foreach (var item in cost.Value.All(SyntaxKind.BudgetItem)) {
             var word = item.Token(TokenKind.Name) is { } w ? item.TextOf(w) : "";
             var number = item.Token(TokenKind.Number) is { } num && ulong.TryParse(item.TextOf(num), System.Globalization.CultureInfo.InvariantCulture, out var v) ? v : 0;
+            if (System.Numerics.BitOperations.RoundUpToPowerOf2(number) is var whole && whole != number && item.Token(TokenKind.Number) is { } odd) {
+                d.Add("A009", source, odd.Span, $"a bound is a power of two, for each cost is proved to one: {number} would let more through", new Edit(odd.Span, $"{whole}"));
+                number = whole;
+            }
             var unit = item.Has("MiB") ? 1UL << 20 : item.Has("KiB") ? 1UL << 10 : 1;
             switch (word) {
                 case "operations": operations = number; break;

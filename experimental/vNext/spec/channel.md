@@ -43,7 +43,7 @@ On `409` push the missing objects and retry. On `412` recompose against the new 
 | `HEAD` | `200` with `Content-Length` and no body, or `404` |
 | `PUT` | hashes the body: `201` stored, `200` already present, `422` hash mismatch, `413` over limit |
 
-The stub uses these rules when fetching into its local store.
+The stub uses these rules when fetching into its local store. What it keeps of its own goes to `saves/` and is never fetched or served ([release §4](release.md)).
 
 - Connect, send and receive waits share 10 s per request. Each poll costs at most 100 ms even across suspension.
   A long poll adds its wait until the first byte arrives. Receiving earns back time at 4 KiB/s up to 10 s.

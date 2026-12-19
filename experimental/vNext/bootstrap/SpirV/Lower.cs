@@ -11,9 +11,8 @@ public sealed record EntryInterface(Stage Stage, IReadOnlyList<(Binding Binding,
 /// Lowers one verified PIR stage entry to a structured <see cref="Cfg"/> (spec/pir.md §6): regions become blocks,
 /// region parameters φs, <c>if</c> a selection construct, <c>loop</c> a loop construct whose continue target tests
 /// whether the next index is below the bound and the <c>while</c> holds, and every call is inlined (choice 17; spec/frame.md §2). It refuses what the GPU
-/// subset forbids and the verifier cannot see (<c>PIR11</c>): an integer division or remainder whose divisor is not
-/// a constant it can prove non-zero (and, signed, not -1), a shift by a count not a constant in [0, 31], saturating
-/// integer arithmetic and <c>float16</c>, which v1 does not lower.
+/// subset forbids and the verifier does not ask (<c>PIR11</c>): saturating integer arithmetic and <c>float16</c>, which v1 does not lower.
+/// That a divisor is not zero and a count of places below 32, without which SPIR-V gives no answer, the verifier has seen proved.
 /// </summary>
 sealed class Lowering {
     readonly Cfg cfg = new();
@@ -131,23 +130,23 @@ sealed class Lowering {
                 env[c.Result.Name] = cfg.Constant(c.Result.Type, [.. c.Lanes.Select(b => c.Result.Type.Kind == Kind.Bool ? (b != 0 ? 1UL : 0UL) : Lane32((ulong)b))]);
                 break;
             case Binary b: {
-                var (x, y) = Broadcast(Get(b.A), Get(b.B));
                 var t = b.Result.Type;
                 var e = t.Element;
+                var by = Get(b.B);
+                if (!by.IsConstant && b.Op is Arith.Shl or Arith.Shr) {
+                    by = Emit(by.Type, Ops.BitwiseAnd, by, Every(by.Type, 31));
+                } else if (!by.IsConstant && e.IsInt && b.Op is Arith.Div or Arith.Rem) {
+                    by = Divisor(by, proved[(f, b.B.Name)], $"{where}: {b.Result}");
+                }
+                var (x, y) = Broadcast(Get(b.A), by);
                 Require.That(b.Mode != Mode.Sat, "PIR11", $"{where}: {b.Result} = {b.Op.ToString().ToLowerInvariant()}.sat has no GPU lowering in v1; prove the result in range and write it plain, or .wrap");
-                if (b.Op is Arith.Div or Arith.Rem && e.IsInt) {
-                    ProvedDivisor(y, e, b.Op, where, b.Result);
-                }
-                if (b.Op is Arith.Shl or Arith.Shr) {
-                    var ok = y.IsConstant && y.Lanes!.All(l => l < 32);
-                    Require.That(ok, "PIR11", $"{where}: {b.Result} shifts by {b.B}, which is not a constant count in [0, 31]; a shift by 32 or more is undefined in SPIR-V, so shift by a constant or mask the count first");
-                }
                 env[b.Result.Name] = b.Op switch {
                     Arith.Add => Emit(t, e.IsFloat ? Ops.FAdd : Ops.IAdd, x, y),
                     Arith.Sub => Emit(t, e.IsFloat ? Ops.FSub : Ops.ISub, x, y),
                     Arith.Mul => Emit(t, e.IsFloat ? Ops.FMul : Ops.IMul, x, y),
                     Arith.Div => Emit(t, e.IsFloat ? Ops.FDiv : e.IsSigned ? Ops.SDiv : Ops.UDiv, x, y),
                     Arith.Rem when e.Kind == Kind.U32 => Emit(t, Ops.UMod, x, y),
+                    Arith.Rem => Emit(t, Ops.Bitcast, Emit(Unsigned(x).Type, Ops.UMod, Unsigned(x), Unsigned(y))),  // neither is below zero (PIR11)
                     Arith.Min => Min(x, y),
                     Arith.Max => Max(x, y),
                     Arith.And => Emit(t, e.Kind == Kind.Bool ? Ops.LogicalAnd : Ops.BitwiseAnd, x, y),
@@ -234,6 +233,10 @@ sealed class Lowering {
                 }
                 break;
             }
+            case Prove p:
+                env[p.Result.Name] = Get(p.A);
+                proved[(f, p.Result.Name)] = p;
+                break;
             case If i:
                 LowerIf(i, env, f);
                 break;
@@ -245,10 +248,15 @@ sealed class Lowering {
         }
     }
 
-    void ProvedDivisor(Val y, PType e, Arith op, string where, Value result) {
-        var proved = y.IsConstant && y.Lanes!.All(l => (uint)l != 0 && !(e.IsSigned && (uint)l == uint.MaxValue));
-        Require.That(proved, "PIR11", $"{where}: {result} = {op.ToString().ToLowerInvariant()} by a divisor the GPU back end cannot prove {(e.IsSigned ? "non-zero and not -1" : "non-zero")}; PIR carries that proof only as a constant divisor yet, so divide by a constant or select a safe divisor first");
-    }
+    /// <summary>What was proved of each value, by its function and name: the same wherever the function is inlined.</summary>
+    readonly Dictionary<(Function, string), Prove> proved = [];
+
+    Val Every(PType type, int lane) => cfg.Constant(type, [.. Enumerable.Repeat((ulong)(uint)lane, type.Lanes)]);
+    Val Unsigned(Val v) => v.Type with { Kind = Kind.U32 } is var t && v.IsConstant ? cfg.Constant(t, v.Lanes!) : Emit(t, Ops.Bitcast, v);
+
+    /// <summary>A divisor with what is proved of it said in the code, where <see cref="GpuRules"/> sees it: on the one side of zero that it lies.</summary>
+    Val Divisor(Val y, Prove p, string where) => p.Low > 0 ? Max(y, Every(y.Type, 1)) : p.High < -1 ? Min(y, Every(y.Type, -2))
+        : throw new Refusal("PIR11", $"{where} divides by {p.A}, which may lie on either side of zero, and a GPU rule has to see in the code that it is not zero; prove it above 0 or below -1");
 
     Val Convert(Conversion c, Val a, string where) {
         var from = c.A.Type.Element;

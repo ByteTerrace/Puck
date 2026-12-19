@@ -25,9 +25,7 @@ internal sealed unsafe partial class GpuStandIn {
         export fn surface(host: Host, os: ptr, instance: ptr, gipa: ptr) -> u64 { return u64(host.sym(library = "stage", symbol = "surface")) }
         export fn pump(host: Host, os: ptr, ring: ptr) -> u32 { return 0 }
         export fn size(os: ptr) -> u64 { return load(u64, os) }
-        export fn request_size(host: Host, os: ptr, width: u32, height: u32) -> u32 { return 0 }
         export fn close(host: Host, os: ptr) -> u32 { return 0 }
-        export fn environment(host: Host, name: ptr, out: ptr, capacity: u32) -> u32 { return 0xFFFFFFFF }
         export fn last_refresh(host: Host, os: ptr, out: ptr) -> bool {
           let now = host.now_ns()
           store(u64, out, wrap(now - now % 16666667))

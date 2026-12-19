@@ -3,13 +3,23 @@ using System.Text;
 
 namespace Puck.Formats;
 
-public static class WorldId {
-    public static Digest Make(Digest owner, string family, ReadOnlySpan<byte> nonce) {
-        if (nonce.Length != 16) {
-            throw new ArgumentException("a world nonce is 16 bytes");
-        }
-        return Hash.Tagged("puck.world.v1", new ByteWriter().D(owner).Str(family).Bytes(nonce).ToArray());
+/// <summary>Which world a thing is of (spec/input.md §1): the federation it is played in, who made it (zero: nobody has a key yet), its family, and the 32 digits its maker drew.</summary>
+public sealed record Identity(Digest Federation, Digest Maker, string Family, string Nonce) {
+    public const int MostFamily = 64, Size = 32 + 32 + MostFamily + 16;
+
+    public byte[] Encode() {
+        var family = Encoding.UTF8.GetBytes(Family);
+        Require.That(family.Length is >= 1 and <= MostFamily, "INP01", $"the family '{Family}' is not 1 to {MostFamily} bytes; name the world shorter");
+        return new ByteWriter().D(Federation).D(Maker).Bytes(family).Zeros(MostFamily - family.Length).Bytes(Convert.FromHexString(Nonce)).ToArray();
     }
+
+    public static Identity Read(ref ByteReader r) {
+        var (federation, maker) = (r.D("federation"), r.D("maker"));
+        return new(federation, maker, Encoding.UTF8.GetString(r.Bytes(MostFamily, "family")).TrimEnd('\0'), Convert.ToHexStringLower(r.Bytes(16, "nonce")));
+    }
+
+    /// <summary>The WorldId.</summary>
+    public Digest World => Hash.Tagged("puck.world.v2", Encode());
 }
 
 public sealed record Route(ushort Port, Digest World);
@@ -207,14 +217,14 @@ public sealed record TickInput(ulong Tick, Digest? Switch, Seq<Route> Routes, Se
 }
 
 /// <summary>
-/// A recording (spec/input.md §2): the world it was made in, then each tick's commands as a canonical TickInput, from
+/// A recording (spec/input.md §2): the identity of the world it was made in, then each tick's commands as a canonical TickInput, from
 /// tick 1 without a gap.
 /// </summary>
-public sealed record Recording(Digest World, Seq<TickInput> Inputs) {
-    public static byte[] Tag => Hash.Tag("puck.recording.v1");
+public sealed record Recording(Identity Of, Seq<TickInput> Inputs) {
+    public static byte[] Tag => Hash.Tag("puck.recording.v2");
 
     public byte[] Encode() {
-        var w = new ByteWriter().Bytes(Tag).D(World);
+        var w = new ByteWriter().Bytes(Tag).Bytes(Of.Encode());
         foreach (var i in Inputs) {
             w.Bytes(i.Encode());
         }
@@ -223,8 +233,8 @@ public sealed record Recording(Digest World, Seq<TickInput> Inputs) {
 
     public static Recording Decode(ReadOnlySpan<byte> bytes) {
         var r = new ByteReader(bytes, "INP01", "recording");
-        Require.That(r.Bytes(Tag.Length, "tag").SequenceEqual(Tag), "INP01", "a recording starts with its tag, puck.recording.v1; fetch it again by hash");
-        var world = r.D("world");
+        Require.That(r.Bytes(Tag.Length, "tag").SequenceEqual(Tag), "INP01", "a recording starts with its tag, puck.recording.v2; fetch it again by hash");
+        var of = Identity.Read(ref r);
         var inputs = new List<TickInput>();
         while (r.Remaining > 0) {
             var i = TickInput.Read(ref r).Canonical();
@@ -233,7 +243,7 @@ public sealed record Recording(Digest World, Seq<TickInput> Inputs) {
             Require.That(other is null, "INP21", $"the recording's tick {i.Tick} holds {other}; a recording holds commands only, so record the seats and let the authority seal the rest");
             inputs.Add(i);
         }
-        return new Recording(world, inputs.ToArray());
+        return new Recording(of, inputs.ToArray());
     }
 }
 
@@ -297,16 +307,17 @@ public sealed record Lease(Digest World, uint Epoch, Digest Holder, ulong FromTi
 }
 
 /// <summary>A checkpoint (spec/input.md §4): a product.</summary>
-public sealed record Checkpoint(Digest World, uint Epoch, ulong Tick, Digest Chain, Digest Plan, Fingerprint State, Digest Snapshot) {
-    static byte[] Tag => Hash.Tag("puck.checkpoint.v2");
-    public static int Size => Tag.Length + 32 + 4 + 8 + 32 + 32 + Fingerprint.Size + 32;
-    public byte[] Encode() => new ByteWriter().Bytes(Tag).D(World).U32(Epoch).U64(Tick).D(Chain).D(Plan).F(State).D(Snapshot).ToArray();
+public sealed record Checkpoint(Identity Of, uint Epoch, ulong Tick, Digest Chain, Digest Plan, Fingerprint State, Digest Snapshot) {
+    static byte[] Tag => [.. Hash.Tag("puck.checkpoint.v3"), 0];
+    public static int Size => Tag.Length + 4 + 8 + Identity.Size + 32 + 32 + Fingerprint.Size + 32;
+    public byte[] Encode() => new ByteWriter().Bytes(Tag).U32(Epoch).U64(Tick).Bytes(Of.Encode()).D(Chain).D(Plan).F(State).D(Snapshot).ToArray();
 
     public static Checkpoint Decode(ReadOnlySpan<byte> bytes) {
         Require.That(bytes.Length == Size && bytes[..Tag.Length].SequenceEqual(Tag), "INP01",
-            $"a checkpoint is {Size} bytes starting with its tag, puck.checkpoint.v2, not {bytes.Length}; the record is truncated or another version's: fetch it again");
+            $"a checkpoint is {Size} bytes starting with its tag, puck.checkpoint.v3, not {bytes.Length}; the record is truncated or another version's: fetch it again");
         var r = new ByteReader(bytes, "INP01", "checkpoint") { Position = Tag.Length };
-        return new Checkpoint(r.D("world"), r.U32("epoch"), r.U64("tick"), r.D("chain"), r.D("plan"), r.F("state"), r.D("snapshot"));
+        var (epoch, tick) = (r.U32("epoch"), r.U64("tick"));
+        return new Checkpoint(Identity.Read(ref r), epoch, tick, r.D("chain"), r.D("plan"), r.F("state"), r.D("snapshot"));
     }
 }
 
@@ -318,7 +329,7 @@ public static class PlaySnapshot {
 
     /// <summary>The arena in a checkpoint's snapshot, whether it was made in play or at a quit.</summary>
     public static ReadOnlySpan<byte> Arena(Checkpoint c, ReadOnlySpan<byte> snapshot) =>
-        snapshot.Length > HeaderSize && snapshot[..HeaderSize].SequenceEqual(Encode(c.World, c.Tick, [])) ? snapshot[HeaderSize..] : snapshot;
+        snapshot.Length > HeaderSize && snapshot[..HeaderSize].SequenceEqual(Encode(c.Of.World, c.Tick, [])) ? snapshot[HeaderSize..] : snapshot;
 }
 
 /// <summary>A prepare acknowledgement's signing input (spec/input.md §6).</summary>

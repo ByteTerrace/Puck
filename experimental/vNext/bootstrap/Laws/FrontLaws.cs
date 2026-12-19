@@ -161,7 +161,13 @@ public static partial class FrontLaws {
         ("T026", Desk, "raise(seat = &desk.seats[min(at, 2)]", "raise(seat = &both"), ("T026", Desk, "let both = desk.pair", "let both: &Pair = desk.pair"), ("T026", Desk, "rounds: u32 = 0", "rounds: u32 = 0 one: &Pair = 0"), ("T026", Desk, "&desk.seats[min(at, 2)]", "&desk.rounds"),
         ("T001", Desk, "raise(seat = &desk.seats[min(at, 2)]", "raise(seat = desk.seats[min(at, 2)]"), ("T008", Desk, "name: [u8; 4]", "name: [ptr; 4]"), ("N011", Desk, "desk.rounds = 1", "desk = 1"), ("N001", Desk, "&State", "&Stat"),
         ("E001", Lift, "offset: fixed64", "offset: float32"), ("E001", Lift, "let step =", "let step: float32 ="), ("E001", Lift, "height + step", "shown(height) + step"),
+        ("A009", View, "BODY", "interface Face {\n  fn f(a: u32) -> u32\n  cost { operations 3, stack 256 KiB }\n}"),
+        ("X001", Kinds, "export const most", "example { true }\nexport const most"), ("X001", Kinds, "{ return s.side }", "{ return s.side }\nexample { let a = most return }"),
+        ("X002", Kinds, "{ return s.side }", "{ return s.side }\ncell box\nfn far() -> ptr { return address(box) }\nexample { far() == null }"),
+        ("D001", Kinds, "enum Phase: u32", "/// What a row does.\nenum Phase: u32"), ("D002", Kinds, "export fn grow(s:", "/// The side of `t`.\nexport fn grow(s:"),
+        ("D002", Kinds, "export fn grow(s:", "/// What `Shape.sid` has, or `s.side`.\nexport fn grow(s:"), ("D003", Kinds, "export const most", "/// As old_size had it.\nexport const most"),
         ("E002", Lift, "height = clamp", "add(u32, null, 1) height = clamp"), ("E004", Lift, "return x * 2", "return twice(x)"),
+        ("E003", Lift, "(corner(i) + at2, 0, 1)", "(corner(i) + at2, float32((i - 5) % 3), 1)"), ("E003", Lift, "(corner(i) + at2, 0, 1)", "(corner(i) + at2, float32(sat(i * 2147483647)), 1)"),
         ("E005", Lift, "(corner(i) + at2, 0, 1)", "(corner(i) * height + at2, 0, 1)"), ("E006", Lift, "height = clamp", "let c = corner(0) height = clamp"), ("E007", Lift, "shown(height)", "shown(height) * 2"),
         ("R001", Lift, "height = clamp", "count = count + 1 height = clamp"), ("R002", Lift, "height + step", "height / offset"), ("R003", Lift, "height = clamp", "count = count / (if count == 0 then 1 else count) height = clamp"),
         ("R004", Lift, "height = clamp", "count = count >> count height = clamp"), ("R005", Stub, "table[i & 3]", "table[i]"), ("R006", Lift, "step, -1, 1)", "step, 1, -1)"), ("R007", Lift, "height = clamp", "count = round(offset) height = clamp"),
@@ -222,8 +228,8 @@ public static partial class FrontLaws {
     internal static (string Text, Compiled Last, int Rounds) Fixed(string text) {
         var c = Compile(text);
         var rounds = 0;
-        for (; rounds < 12 && !c.Succeeded; rounds++) {
-            var next = Diagnostics.Apply(c.Diagnostics[0].Source, c.Diagnostics);
+        for (; rounds < 12 && c.All.Count > 0; rounds++) {
+            var next = Diagnostics.Apply(c.All[0].Source, c.All);
             if (next == text) break;
             text = next;
             c = Compile(text);
@@ -234,20 +240,20 @@ public static partial class FrontLaws {
     public static void Refused() {
         foreach (var program in Cases.Select(c => c.Base).Distinct().Where(p => p != View)) {
             var check = Compile(program);
-            Assert.True(check.Succeeded, $"the base program checks:\n{string.Join('\n', check.Diagnostics)}");
+            Assert.True(check.All.Count == 0, $"the base program checks:\n{string.Join('\n', check.All)}");
         }
         foreach (var (code, program, from, to) in Cases) {
             var at = program.IndexOf(from, StringComparison.Ordinal);
             Assert.True(at >= 0, $"the base program holds '{from}'");
             var text = program[..at] + to + program[(at + from.Length)..];
             var c = Compile(text);
-            var codes = c.Diagnostics.Select(d => d.Code).Distinct();
+            var codes = c.All.Select(d => d.Code).Distinct();
             Assert.True(program == View ? codes.SequenceEqual([code]) : codes.Contains(code),
-                $"{text}\nexpected {code}, got:\n{string.Join('\n', c.Diagnostics)}");
-            Assert.True(c.Diagnostics.All(d => d.Fix.Count > 0), $"every diagnostic carries a fix:\n{string.Join('\n', c.Diagnostics)}");
-            Assert.True(c.Diagnostics.All(d => !d.Problem.Contains('\n') && !d.Problem.EndsWith('.')), "each problem is one sentence");
+                $"{text}\nexpected {code}, got:\n{string.Join('\n', c.All)}");
+            Assert.True(c.All.All(d => d.Fix.Count > 0), $"every diagnostic carries a fix:\n{string.Join('\n', c.All)}");
+            Assert.True(c.All.All(d => !d.Problem.Contains('\n') && !d.Problem.EndsWith('.')), "each problem is one sentence");
             var (after, last, rounds) = Fixed(text);
-            Assert.True(last.Succeeded, $"the fixes lead to a program that checks after {rounds} rounds:\n{string.Join('\n', last.Diagnostics)}\n{after}");
+            Assert.True(last.All.Count == 0, $"the fixes lead to a program that checks after {rounds} rounds:\n{string.Join('\n', last.All)}\n{after}");
         }
         Console.WriteLine($"front/refused: {Cases.Length} programs");
     }

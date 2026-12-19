@@ -5,8 +5,6 @@
 // The event ring (spec/input.md §7) is where the platform thread puts raw device events for the node to read: a 64-byte
 // header (u32 capacity, a power of two; u32 0; u64 written, the count the platform has written; u64 read, the count the
 // node has read; the rest zero) and capacity events of 16 bytes: u16 kind, u16 code, u32 device, i32 value, u32 milliseconds.
-// environment: the process environment's value of the NUL-terminated name, copied NUL-terminated into out (at most
-// capacity - 1 bytes): its length, or 0xFFFFFFFF when the name is not set.
 // last_refresh: when the display the window is on last refreshed, its cycle and whether it varies, as Pacer.Refresh has them (u64 ns of
 // now_ns's clock; u64 ns, the shortest cycle where it varies; u64 0 or 1). False, and nothing written, when the OS does not say. The frame
 // thread asks before every frame and it waits for nothing; what it needs to know of the window the platform thread keeps as it pumps.
@@ -17,9 +15,7 @@ interface Os platform {
   fn surface(host: Host, os: ptr, instance: ptr, gipa: ptr) -> u64
   fn pump(host: Host, os: ptr, ring: ptr) -> u32
   fn size(os: ptr) -> u64
-  fn request_size(host: Host, os: ptr, width: u32, height: u32) -> u32
   fn close(host: Host, os: ptr) -> u32
-  fn environment(host: Host, name: ptr, out: ptr, capacity: u32) -> u32
   fn last_refresh(host: Host, os: ptr, out: ptr) -> bool
   cost { operations 4194304, stack 512 KiB }
 }

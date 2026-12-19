@@ -459,7 +459,6 @@ fn placed(p: &Plan) -> u32 {
 // ---- what it says
 
 export fn kind_of(p: &Plan) -> u32 { return p.kind }
-export fn platform_of(p: &Plan) -> u32 { return p.os }
 export fn family_of(p: &Plan) -> ptr { return p.family }
 export fn rate_of(p: &Plan) -> u32 { return p.rate }
 export fn arena_of(p: &Plan) -> u32 { return p.arena }
@@ -496,7 +495,6 @@ export fn blocks(p: &Plan) -> u32 { return p.blocks }
 export fn layout_of(p: &Plan, i: u32) -> ptr { return Block(block_at(p = &p, i = i)).layout }
 export fn offset_of(p: &Plan, i: u32) -> u32 { return Block(block_at(p = &p, i = i)).offset }
 export fn extent_of(p: &Plan, i: u32) -> u32 { return Block(block_at(p = &p, i = i)).bytes }
-export fn binding_of(p: &Plan, i: u32) -> u32 { return Block(block_at(p = &p, i = i)).code }
 export fn ticker_of(p: &Plan, i: u32) -> u32 { return Block(block_at(p = &p, i = i)).tick }
 export fn migrator_of(p: &Plan, i: u32) -> u32 { return Block(block_at(p = &p, i = i)).migrate }
 export fn carrier_of(p: &Plan, i: u32) -> ptr { return Block(block_at(p = &p, i = i)).carry }

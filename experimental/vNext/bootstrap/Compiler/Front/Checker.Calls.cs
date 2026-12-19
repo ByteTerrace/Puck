@@ -21,6 +21,10 @@ public sealed partial class Checker {
         ["swap_if"] = ["at", "expected", "value"], ["add_carry"] = ["a", "b", "carry"], ["sub_borrow"] = ["a", "b", "borrow"], ["cpuid"] = ["leaf", "subleaf"],
         ["sha256_rnds2"] = ["hgdc", "feba", "words"], ["sha256_msg1"] = ["words", "next"], ["sha256_msg2"] = ["words", "last"],
     };
+    static readonly Dictionary<string, Ty[]> ArgumentTypes = new(StringComparer.Ordinal) {
+        ["swap_if"] = [Ty.U32, Ty.Ptr, Ty.U32, Ty.U32], ["add_carry"] = [Ty.U64, Ty.U64, Ty.Bool], ["sub_borrow"] = [Ty.U64, Ty.U64, Ty.Bool],
+        ["sha256_rnds2"] = [Ty.Words, Ty.Words, Ty.Words], ["sha256_msg1"] = [Ty.Words, Ty.Words], ["sha256_msg2"] = [Ty.Words, Ty.Words],
+    };
     static readonly Dictionary<string, int> BuiltIns = new(StringComparer.Ordinal) {
         ["clamp"] = 3, ["min"] = 2, ["max"] = 2, ["abs"] = 1, ["round"] = 1, ["floor"] = 1, ["wrap"] = 1, ["sat"] = 1,
         ["shown"] = 1, ["corner"] = 1, ["load"] = 2, ["store"] = 3, ["stack"] = 1, ["address"] = 1, ["length"] = 1, ["size"] = 1,
@@ -41,7 +45,7 @@ public sealed partial class Checker {
         if (externals.TryGetValue(name, out var e)) {
             return ForeignCall(s, e);
         }
-        if (Own(name, callee.Span) is { } type) {
+        if (TypeNoted(callee.Span, Own(name, callee.Span)) is { } type) {
             return TypeCall(s, type);
         }
         if (Conversions.Contains(name) || BuiltIns.ContainsKey(name)) {
@@ -68,19 +72,30 @@ public sealed partial class Checker {
             number = number.Type is Ty.Enum other ? Bad("T001", given.Span, $"this is {other}, and {e} takes a {e.Whole}", Replace(given.Span, $"{e.Whole}({given.Text})")) : Coerce(number, e.Number, given.Span);
             return number.Type.IsUnknown ? number : number is Literal l ? new Literal(e, l.Lanes) { Range = l.Range } : new Retyped(e, number) { Range = number.Range };
         }
-        return type is not Ty.Record r ? UnknownValue
-            : ArgumentsOf(s) is [{ Name: null } only] && Unwrapped(() => Bind(only.Value, Ty.Ptr)) is var at && (at.Type == Ty.Ptr || at.Type.IsUnknown)
-            ? at.Type.IsUnknown || r.IsBroken ? UnknownValue : r.HoldsView ? Bad("T031", s.Span, $"{r} holds a view, and nobody made one at this address; claim([{r}], ...) says that somebody did", Stand(s.Span, Zero(r))) : Remembered(r, at, s.Span) : RecordValue(s, r);
+        if (type is not Ty.Record r) {
+            return UnknownValue;
+        }
+        if (ArgumentsOf(s) is [var only] && (only.Name is null || r.HoldsArray || r.Find(only.Name) < 0)
+            && (only.Name is null ? Unwrapped(() => Bind(only.Value, Ty.Ptr)) : Quietly(only.Value, Ty.Ptr)) is var at
+            && (at.Type == Ty.Ptr || only.Name is null && at.Type.IsUnknown)) {
+            if (only.Name is not null) {
+                Error("T033", only.Node.Span, $"'{r}' at an address takes no name", Replace(only.Node.Span, only.Value.Text));
+                at = Unwrapped(() => Bind(only.Value, Ty.Ptr));
+            }
+            return at.Type.IsUnknown || r.IsBroken ? UnknownValue
+                : r.HoldsView ? Bad("T031", s.Span, $"{r} holds a view, and nobody made one at this address; claim([{r}], ...) says that somebody did", Stand(s.Span, Zero(r))) : Remembered(r, at, s.Span);
+        }
+        return RecordValue(s, r);
     }
 
     /// <summary>Checks a count of arguments; a fix adds zeros or cuts what is extra.</summary>
-    bool Counted(Syntax s, string name, int need, IReadOnlyList<Ty>? types = null, bool more = false, IReadOnlyList<string>? names = null) {
+    bool Counted(Syntax s, string name, int need, IReadOnlyList<Ty>? types = null, bool more = false, IReadOnlyList<string?>? names = null) {
         var args = ArgumentsOf(s);
         if (args.Count == need || (more && args.Count > need)) {
             return true;
         }
         var list = s.Child(SyntaxKind.Arguments)!.Value;
-        var kept = args.Take(need).Select(a => a.Node.Text).Concat(Enumerable.Range(args.Count, Math.Max(0, need - args.Count)).Select(i => (names is null ? "" : $"{names[i]} = ") + (types is null ? "0" : Zero(types[i]))));
+        var kept = args.Take(need).Select(a => a.Node.Text).Concat(Enumerable.Range(args.Count, Math.Max(0, need - args.Count)).Select(i => (names?[i] is { Length: > 0 } label ? $"{label} = " : "") + (names is not null && names[i] is null ? "u32" : types is null ? "0" : Zero(types[i]))));
         Error("T018", s.Span, $"'{name}' takes {need} argument{(need == 1 ? "" : "s")}, and this gives {args.Count}", Replace(list.Span, $"({string.Join(", ", kept)})"));
         return false;
     }
@@ -92,18 +107,29 @@ public sealed partial class Checker {
     bool ByName(Syntax s, string callee, IReadOnlyList<string>? names, int skip = 0) {
         var args = ArgumentsOf(s);
         var right = true;
+        var each = args.Skip(skip).ToLookup(x => x.Name);
         foreach (var (a, i) in args.Select((a, i) => (a, i - skip))) {
             if (names is null || i < 0) {
                 if (a.Name is not null) {
                     Error("T033", a.Node.Span, names is null ? $"'{callee}' takes its arguments by their places, without names" : "a type stands first, without a name", Replace(a.Node.Span, a.Value.Text));
                 }
             } else if (a.Name is null) {
+                if (each[names[i]].Any()) {
+                    Error("T033", a.Node.Span, $"'{callee}' takes '{names[i]}' here and has it elsewhere; its arguments stand in the order it declares: {string.Join(", ", names)}", new Edit(Span.At(a.Node.Span.Start), $"{names[i]} = ", true));
+                    right = false;
+                    break;
+                }
                 diagnostics.Rewrite("T033", source, a.Node.Span, $"this argument of '{callee}' is its '{names[i]}'; a call says so", Insert(a.Node.Span.Start, $"{names[i]} = "));
             } else if (a.Name != names[i]) {
-                var list = s.Child(SyntaxKind.Arguments)!.Value.Span;
-                var each = args.Skip(skip).ToLookup(x => x.Name);
-                Error("T033", a.Node.Span, names.Contains(a.Name) ? $"'{callee}' takes '{names[i]}' here and '{a.Name}' elsewhere; its arguments stand in the order it declares: {string.Join(", ", names)}" : $"'{callee}' has no '{a.Name}'; this argument is its '{names[i]}'",
-                    names.All(n => each[n].Count() == 1) ? Stand(list, $"({string.Join(", ", args.Take(skip).Select(x => x.Node.Text).Concat(names.Select(n => each[n].Single().Node.Text)))})") : Replace(a.Node.Token(TokenKind.Name)!.Value.Span, names[i]));
+                var twice = each[a.Name].Count() > 1;
+                var problem = !names.Contains(a.Name) ? $"'{callee}' has no '{a.Name}'; this argument is its '{names[i]}'"
+                    : twice ? $"'{a.Name}' is given twice; this argument of '{callee}' is its '{names[i]}'"
+                    : $"'{callee}' takes '{names[i]}' here and '{a.Name}' elsewhere; its arguments stand in the order it declares: {string.Join(", ", names)}";
+                var reordered = names.Distinct(StringComparer.Ordinal).Count() == names.Count && names.All(n => each[n].Count() == 1);
+                Edit[] fix = reordered
+                    ? [.. args.Skip(skip).Select((x, k) => (x.Node.Span, Want: each[names[k]].Single().Node.Text)).Where(p => Text(p.Span) != p.Want).Select(p => Replace(p.Span, p.Want))]
+                    : [names.Contains(a.Name) ? Stand(a.Node.Token(TokenKind.Name)!.Value.Span, names[i]) : Replace(a.Node.Token(TokenKind.Name)!.Value.Span, names[i])];
+                Error("T033", a.Node.Span, problem, fix);
                 right = false;
                 break;
             }
@@ -123,6 +149,7 @@ public sealed partial class Checker {
         }
         var args = Arguments(s, f.Parameters.Select(p => p.Type).ToList());
         current.Calls.Add((f, s.Span));
+        Noted(s.Nodes[0].Span, "", f.Name, null, Uses.Calls);
         return args is null || f.Result.IsUnknown ? UnknownValue : Told(new Invoke(new Callee.Local(f), args), s);
     }
 
@@ -145,7 +172,8 @@ public sealed partial class Checker {
         if (!Counted(s, e.Name, types.Count, types, e.Variadic, e.Names) || !ByName(s, e.Name, e.Names)) {
             return UnknownValue;
         }
-        Node(s.Span, $"'{e.Name}' is a foreign call");
+        Node(s.Span, $"'{e.Name}' is a foreign call", true);
+        Noted(s.Nodes[0].Span, "", e.Name, null, Uses.Calls);
         var args = Arguments(s, types);
         foreach (var (a, i) in (args ?? Seq<Expr>.Empty).Select((a, i) => (a, i)).Skip(types.Count)) {
             if (AbiOf(a.Type) is null or Kind.Float32) {
@@ -195,10 +223,12 @@ public sealed partial class Checker {
             var args = Arguments(s, types);
             var symbol = new ExternalSymbol($"{left.Text}.{name}", Convention.Puck, left.Text, name, null, export.Parameters, export.Result, false, export.Effect, default);
             Use(symbol);
+            Noted(member.Span, left.Text, name, null, Uses.Calls);
             current.OutsideCalls.Add((symbol, s.Span));
             current.Effect |= export.Effect;
             current.Node ??= export.Effect == Effect.Node ? $"it calls '{symbol.Name}', which is node code" : null;
             current.OutsideGpu ??= (s.Span, $"'{symbol.Name}' of another module");
+            current.Beyond ??= (s.Span, $"it calls '{symbol.Name}' of another module");
             return args is null ? UnknownValue : Told(new Invoke(new Callee.Outside(symbol), args), s);
         }
         var host = Bind(left, null);
@@ -220,7 +250,8 @@ public sealed partial class Checker {
         if (name == "sym" && !reachesOs) {
             return Bad("E009", member.Span, "only a program or an os module (one that implements a platform interface) loads libraries with host.sym; ask the os module for what it loads", Stand(s.Span, "null"));
         }
-        Node(s.Span, "it calls the host");
+        Node(s.Span, "it calls the host", true);
+        Noted(member.Span, "host", name, null, Uses.Calls);
         var given = Arguments(s, want);
         return given is null ? UnknownValue : new Invoke(new Callee.HostEntry(i, signature.Result is { } result ? TypeOf(result) : Ty.None), given.Prepend(host).ToArray());
     }
@@ -240,6 +271,7 @@ public sealed partial class Checker {
                 return Bad("T021", a.Node.Span, a.Name is null ? $"a {r} names its members: {string.Join(", ", r.Members.Select(m => $"{m.Name} = ..."))}"
                     : i < 0 ? $"{r} has no member '{a.Name}'" : $"'{a.Name}' is given twice", Stand(s.Span, Zero(r)));
             }
+            Noted(a.Node.Token(TokenKind.Name)!.Value.Span, r, a.Name, Uses.Writes);
             parts[i] = Unwrapped(() => Coerce(Bind(a.Value, r.Members[i].Type), r.Members[i].Type, a.Value.Span));
             bad |= parts[i]!.Type.IsUnknown;
         }
@@ -254,11 +286,12 @@ public sealed partial class Checker {
 
     Expr BuiltIn(Syntax s, string name, Ty? want) {
         var need = BuiltIns.GetValueOrDefault(name, 1);
-        if (!Counted(s, name, need) || !ByName(s, name, ArgumentNames.GetValueOrDefault(name), name == "swap_if" ? 1 : 0)) {
+        var argumentNames = ArgumentNames.GetValueOrDefault(name);
+        if (!Counted(s, name, need, ArgumentTypes.GetValueOrDefault(name), names: name == "swap_if" ? (string?[])[null, .. argumentNames!] : argumentNames) || !ByName(s, name, argumentNames, name == "swap_if" ? 1 : 0)) {
             return UnknownValue;
         }
         if (name == "xcr0") {
-            Node(s.Span, "it asks which processor state the OS enables");
+            Node(s.Span, "it asks which processor state the OS enables", true);
             return new ReadXcr0();
         }
         var args = ArgumentsOf(s);
@@ -329,12 +362,12 @@ public sealed partial class Checker {
             }
             case "sha256_rnds2" or "sha256_msg1" or "sha256_msg2": {
                 var words = args.Select(w => Unwrapped(() => Coerce(Bind(w.Value, Ty.Words), Ty.Words, w.Value.Span))).ToArray();
-                Node(s.Span, "it runs an instruction not every processor has");
+                Node(s.Span, "it runs an instruction not every processor has", true);
                 return words.Any(w => w.Type.IsUnknown) ? UnknownValue : new ShaStep(name switch { "sha256_rnds2" => Sha256Op.Rnds2, "sha256_msg1" => Sha256Op.Msg1, _ => Sha256Op.Msg2 }, words);
             }
             case "cpuid": {
                 var asked = args.Select(x => Unwrapped(() => Coerce(Bind(x.Value, Ty.U32), Ty.U32, x.Value.Span))).ToArray();
-                Node(s.Span, "it asks which processor this is");
+                Node(s.Span, "it asks which processor this is", true);
                 return asked.Any(x => x.Type.IsUnknown) ? UnknownValue : new ProcessorQuery(asked[0], asked[1]);
             }
             case "bswap" or "popcount" or "lzcnt" or "tzcnt": return Counted(s, name, Unwrapped(() => Bind(first, Word(want, Flexible(first)))), first);
@@ -389,21 +422,24 @@ public sealed partial class Checker {
                 goto case "size";
             }
             case "size": {
-                var type = TypeNamed(first) is { } named ? named
+                var type = first.Kind == SyntaxKind.ArrayType ? Stored(first) : TypeNamed(first) is { } named ? named
                     : first.Kind == SyntaxKind.Name && Plains.TryGetValue(first.Text, out var plain) && plain != Ty.Host ? plain : PlaceOf(first)?.Type;
                 return type is null || type.IsBroken ? diagnostics.Any || type is not null || Unsaid(first) ? UnknownValue : Bad("T026", first.Span, "size counts the bytes of a type, or of a place in memory", Stand(first.Span, "u32"))
                     : Constant(Ty.U64, Measure.Of(type.InMemory(), LayoutRule.State).Size);
             }
             case "address" when Lengths(first) is { } whole: {
                 Node(s.Span, "it takes an address");
+                Turned(first, Uses.Addresses);
                 return After(whole.First, whole.At);
             }
             case "address": {
                 if (PlaceOf(first) is { } place) {
+                    Turned(first, Uses.Addresses);
                     return new Retyped(Ty.Ptr, place.At);
                 }
                 if (ImportedTable(first) is { } imported) {
                     Node(s.Span, "it takes an address");
+                    Turned(first, Uses.Addresses);
                     return new SymbolAddress(imported.Name);
                 }
                 if (first.Kind != SyntaxKind.Name && (diagnostics.Any || Unsaid(first))) {
@@ -418,7 +454,8 @@ public sealed partial class Checker {
                     var near = Nearest.To(symbol, tables.Keys.Append(HostHash).Concat(module.Cells).Concat(functions.Keys));
                     return Bad("N008", first.Span, "only a table, a cell or a local function has an address", near is null ? Stand(s.Span, "null") : Replace(first.Span, near));
                 }
-                Node(s.Span, "it takes an address");
+                Node(s.Span, module.Cells.Contains(symbol) ? $"it reaches the cell '{symbol}'" : "it takes an address", module.Cells.Contains(symbol));
+                Noted(first.Span, symbol == HostHash ? null : "", symbol, null, Uses.Addresses);
                 return new SymbolAddress(symbol);
             }
             case "length" when first.Kind != SyntaxKind.Text && Lengths(first) is { } counted: return After(counted.First, counted.Length);
@@ -491,14 +528,20 @@ public sealed partial class Checker {
         }
         return Unwrapped(() => {
             if (inner.Kind == SyntaxKind.Binary && inner.Operator is { Kind: TokenKind.Plus or TokenKind.Minus or TokenKind.Star }) {
-                return Binary(inner, want, Mode.Sat);
+                var made = Binary(inner, want, Mode.Sat);
+                if (made is Operate { Mode: Mode.Sat }) {
+                    Outside(s.Span, "sum or product that saturates", Stand(s.Span, $"wrap({inner.Text})"));
+                }
+                return made;
             }
             if (inner.Kind == SyntaxKind.Invoke && inner.Nodes[0].Kind == SyntaxKind.Name && ArgumentsOf(inner) is [var only]) {
                 var name = inner.Nodes[0].Text;
                 if (name is "round" or "floor") {
+                    ByName(inner, name, null);
                     return Rounded(inner, name, only.Value, want, Mode.Sat);
                 }
                 if (Conversions.Contains(name)) {
+                    ByName(inner, name, null);
                     return Conversion(inner, name, only.Value, Mode.Sat);
                 }
             }
@@ -518,7 +561,7 @@ public sealed partial class Checker {
         Expr Edge(Syntax e) {
             var single = e.Kind != SyntaxKind.Group || e.Nodes.Count == 1;
             var edge = Bind(e, single ? new Ty.Plain(t.Element) : value.Type);
-            return edge.Type.Pir == t.Element && t.IsVector ? Vector(new Ty.Plain(t), [.. Enumerable.Repeat(edge, t.Lanes)]) : Coerce(edge, value.Type, e.Span);
+            return edge.Type.Pir == t.Element && t.IsVector ? Once(edge, one => Vector(new Ty.Plain(t), [.. Enumerable.Repeat(one, t.Lanes)]) with { Range = edge.Range }) : Coerce(edge, value.Type, e.Span);
         }
         var (low, high) = (Edge(lo), Edge(hi));
         if (low.Type.IsUnknown || high.Type.IsUnknown) {

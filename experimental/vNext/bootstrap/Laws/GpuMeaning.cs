@@ -61,6 +61,7 @@ public sealed class GpuMeaning(Module module) {
             }
             case Compare c: env[c.Result.Name] = [May.Compare(c.Op, V(c.A)[0], V(c.B)[0])]; break;
             case Select s: env[s.Result.Name] = V(s.Cond)[0] is { Known: true } way ? V(way.Whole.IsZero ? s.B : s.A) : Either(V(s.A), V(s.B)); break;
+            case Prove p: env[p.Result.Name] = V(p.A); break;
             case Construct c: env[c.Result.Name] = [.. c.Parts.Select(p => V(p)[0])]; break;
             case Extract e: env[e.Result.Name] = [V(e.Vector)[e.Lane]]; break;
             case Insert x: {

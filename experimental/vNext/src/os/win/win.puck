@@ -50,8 +50,6 @@ foreign win64 {
   fn adapter(packet: ptr) -> i32
   fn capabilities(index: u32, flags: u32, out: ptr) -> u32
   fn get_state(index: u32, out: ptr) -> u32
-  fn get_environment(name: ptr, buffer: ptr, size: u32) -> u32
-  fn last_error() -> u32
 }
 foreign c {
   fn proc(instance: ptr, name: ptr) -> ptr
@@ -532,7 +530,7 @@ export fn pump(host: Host, os: ptr, ring: ptr) -> u32 {
 
 export fn size(os: ptr) -> u64 { return load(u64, os + dimensions) }
 
-export fn request_size(host: Host, os: ptr, width: u32, height: u32) -> u32 {
+fn request_size(host: Host, os: ptr, width: u32, height: u32) -> u32 {
   if width == 0 or height == 0 or width > 65535 or height > 65535 { return 1 }
   let hwnd = ptr(host.handle_get(id = load(u32, os + handle)))
   if hwnd == null { return 1 }
@@ -584,55 +582,11 @@ export fn close(host: Host, os: ptr) -> u32 {
   return 0
 }
 
-// The process environment's value of variable (GetEnvironmentVariableW), copied as UTF-8 into out: its length, or 0xFFFFFFFF
-// when the name is not set (ERROR_ENVVAR_NOT_FOUND).
-export fn environment(host: Host, variable: ptr, out: ptr, capacity: u32) -> u32 {
-  if capacity == 0 { return 0xFFFFFFFF }
-  let wide_name = stack(1024)
-  if to_wide(
-    at = host.sym(library = "kernel32.dll", symbol = "MultiByteToWideChar"),
-    page = 65001,
-    flags = 0,
-    text = variable,
-    n = -1,
-    out = wide_name,
-    capacity = 512,
-  ) == 0 {
-    return 0xFFFFFFFF
-  }
-  let wide = stack(8192)
-  let n = get_environment(
-    at = host.sym(library = "kernel32.dll", symbol = "GetEnvironmentVariableW"),
-    name = wide_name,
-    buffer = wide,
-    size = 4096,
-  )
-  if n == 0 and last_error(at = host.sym(library = "kernel32.dll", symbol = "GetLastError")) == 203 {
-    return 0xFFFFFFFF
-  }
-  if n >= 4096 { return 0xFFFFFFFF }
-  let bytes = if n == 0 then 0
-      else to_bytes(
-        at = host.sym(library = "kernel32.dll", symbol = "WideCharToMultiByte"),
-        page = 65001,
-        flags = 0,
-        text = wide,
-        n = i32(n),
-        out = out,
-        capacity = i32(min(wrap(capacity - 1), 0x7FFFFFFF)),
-        replacement = null,
-        used = null,
-      )
-  let length = u32(max(bytes, 0))
-  store(u8, out + u64(min(length, wrap(capacity - 1))), 0)
-  return length
-}
-
-/// The platform thread: what last_refresh needs of the display that the window is mostly on, read again when that is
-/// another or its mode changes. The active path (QueryDisplayConfig) whose source is that monitor's device says how
-/// long a refresh takes and of how many lines it is. Under Windows 11's dynamic refresh rate the rate is the virtual
-/// one, which Windows keeps applications to (DISPLAYCONFIG_PATH_INFO). A display that mirrors another has a path too,
-/// and the slower of them counts.
+// The platform thread: what last_refresh needs of the display that the window is mostly on, read again when that is
+// another or its mode changes. The active path (QueryDisplayConfig) whose source is that monitor's device says how
+// long a refresh takes and of how many lines it is. Under Windows 11's dynamic refresh rate the rate is the virtual
+// one, which Windows keeps applications to (DISPLAYCONFIG_PATH_INFO). A display that mirrors another has a path too,
+// and the slower of them counts.
 fn follow_display(host: Host, os: ptr) {
   let hwnd = ptr(host.handle_get(id = load(u32, os + handle)))
   if hwnd == null { return }

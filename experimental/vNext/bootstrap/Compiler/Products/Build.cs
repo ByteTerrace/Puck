@@ -53,6 +53,10 @@ public sealed record ModuleProduct(string Name, Digest BuildKey, ModuleInterface
     public Pkm? Code { get; init; }
     /// <summary>The checked module, when it was compiled here: where a composer's refusal points.</summary>
     public ModuleSymbol? Symbol { get; init; }
+    /// <summary>The module with its examples as functions, when it has any: what a test runs, and no product is made of.</summary>
+    public ModuleSymbol? Examples { get; init; }
+    /// <summary>What is wrong with the examples.</summary>
+    public IReadOnlyList<Diagnostic> Aside { get; init; } = [];
     public bool Migrates => Migrate != Block.None;
     /// <summary>The declared interface this module implements, or null: its interface product is that one's.</summary>
     public string? Implements { get; init; }
@@ -62,11 +66,31 @@ public sealed record ModuleProduct(string Name, Digest BuildKey, ModuleInterface
 public static class Builder {
     /// <summary>
     /// A module's build key. A module that migrates also imports its predecessor's state layout, named <c>old</c>: its
-    /// image depends on it, so its key does (spec/plan.md §1).
+    /// image depends on it, so its key does (spec/plan.md §1). Of its source it has what can change a product: the tokens but for examples, and where lines begin.
     /// </summary>
     public static Digest Key(Digest compiler, Syntax module, string name, IEnumerable<(string Name, Digest Interface)> imports, LayoutDescriptor? previous) =>
-        BuildKey.Of(BuildKey.Source(name, Encoding.UTF8.GetBytes(module.Text)), compiler, BuildKey.Target, "",
+        BuildKey.Of(BuildKey.Source(name, Encoding.UTF8.GetBytes(Told(module))), compiler, BuildKey.Target, "",
             previous is null ? imports : imports.Append(("old", previous.Hash)));
+
+    static string Told(Syntax module) {
+        var (tree, told) = (module.Tree, new StringBuilder(module.Span.Length));
+        var examples = new Queue<Syntax>(module.All(SyntaxKind.Example));
+        var newline = false;
+        for (var i = module.First; i < module.End; i++) {
+            var t = tree.TokenAt(i);
+            newline |= tree.Source.Text.AsSpan(t.Start - t.Trivia, t.Trivia).Contains('\n');
+            if (examples.TryPeek(out var e) && i == e.First) {
+                i = examples.Dequeue().End - 1;
+                continue;
+            }
+            if (i > module.First) {
+                told.Append(newline ? '\n' : ' ');
+            }
+            newline = false;
+            told.Append(tree.Source.Text, t.Start, t.Length);
+        }
+        return told.Append('\n').ToString();
+    }
 
     public static ModuleProduct Build(ModuleSymbol symbol, Digest key, IReadOnlyDictionary<string, ModuleInterface> imports, Stages stages, DeclaredInterface? implemented = null) {
         var pir = stages.Run("lower", () => Lowering.Lower(symbol));
@@ -114,6 +138,17 @@ public static class Builder {
             };
         });
     }
+
+    /// <summary>A checked module's interface before code is built: what importers and worlds check against when no build runs.</summary>
+    public static ModuleInterface FaceOf(ModuleSymbol symbol, DeclaredInterface? implemented = null) =>
+        implemented?.Face ?? new ModuleInterface(symbol.Name,
+            symbol.Inputs.Select(i => (i.Name, new LayoutDescriptor(LayoutRule.State, (StructType)i.Type.ToLayout()).Hash)).ToArray(),
+            ExportsOf(symbol).Select(e => symbol.Functions.FirstOrDefault(f => f.Name == e) is { } f
+                ? new InterfaceExport(e, Signature.Of([.. f.Parameters.SelectMany(p => Checker.Crossing(symbol.Outward(p.Type)) ?? [Kind.I32])], f.Result == Ty.None ? [] : Checker.Crossing(symbol.Outward(f.Result)) ?? [Kind.I32]),
+                    f.Parameters.Select(p => symbol.Outward(p.Type)).ToArray(), symbol.Outward(f.Result), f.Effect, 0, 0) { Names = f.Names }
+                : new InterfaceExport(e, Signature.Of([.. Enumerable.Repeat(Kind.Ptr, 1 + symbol.Inputs.Count)], []),
+                    Enumerable.Repeat((Ty)Ty.Ptr, 1 + symbol.Inputs.Count).ToArray(), Ty.None, Effect.Sim, 0, 0)).ToArray(),
+            symbol.Types.Values.ToArray(), symbol.Constants.Values.ToArray());
 
     /// <summary>An export's types as importers check them: what it declares, or for a tick the addresses it takes.</summary>
     static (Seq<Ty> Parameters, Ty Result) TypesOf(ModuleSymbol symbol, string export, Function f) =>

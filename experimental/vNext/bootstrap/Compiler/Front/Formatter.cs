@@ -22,13 +22,13 @@ public sealed class Formatter {
     sealed record Run(IReadOnlyList<Doc> Parts) : Doc;
     sealed record Inner(int By, Doc Of) : Doc;
     /// <summary>On one line if it fits, or else broken at each <see cref="Break"/> that is in no group of its own. An open one is broken in any case.</summary>
-    sealed record Group(Doc Of, bool Open) : Doc;
+    sealed record Group(Doc Of, bool Open, bool Shared = false) : Doc;
     sealed record Break(string Flat) : Doc;
     sealed record Line(bool Blank) : Doc;
     /// <summary>A comment at the end of a line, with the spaces that stood before it, and whether an item ends there.</summary>
-    sealed record Note(string Text, int Gap, bool Ends) : Doc;
+    sealed record Note(string Text, int Gap, int? First) : Doc;
     /// <summary>An item begins here: a member, a statement, a function.</summary>
-    sealed record Item : Doc;
+    sealed record Item(int First) : Doc;
     /// <summary>Comments on lines of their own, above what comes next.</summary>
     sealed record Above(IReadOnlyList<(string Text, bool Blank)> Lines, bool Blank) : Doc;
 
@@ -41,7 +41,7 @@ public sealed class Formatter {
     /// <summary>The open blocks built so far: what holds one is open too.</summary>
     int opened;
     /// <summary>The last tokens of the items being built.</summary>
-    readonly HashSet<int> ends = [];
+    readonly Dictionary<int, int> ends = [];
 
     Formatter(Tree tree) => this.tree = tree;
 
@@ -100,17 +100,25 @@ public sealed class Formatter {
         }
         var line = Trivia(token + 1);
         line = line.IndexOf('\n') is >= 0 and var end ? line[..end] : line;
-        return line.IndexOf("//", StringComparison.Ordinal) is >= 0 and var at ? new Note(line[at..].TrimEnd().ToString(), Math.Max(2, at), ends.Contains(token)) : null;
+        return line.IndexOf("//", StringComparison.Ordinal) is >= 0 and var at ? new Note(line[at..].TrimEnd().ToString(), Math.Max(2, at), ends.TryGetValue(token, out var first) ? first : null) : null;
     }
 
-    Doc Of(int token, bool above = true, bool said = true) {
+    /// <summary>The comment at the end of a last comma's line, which stays where the comma goes; after others it is one of them, above what closes.</summary>
+    Doc[] Dropped(int comma) => After(comma) is { } note && Over(comma) is null ? [note] : [];
+
+    /// <summary>The comments above what closes, with those around a last comma that goes.</summary>
+    Above? Over(int? comma, int close) {
+        var before = comma is { } c && Over(c) is { } own ? After(c) is { } note ? own.Lines.Append((note.Text, false)) : own.Lines : [];
+        var lines = before.Concat(Over(close)?.Lines ?? []).ToList();
+        return lines.Count == 0 ? null : new Above(lines, false);
+    }
+
+    Doc Of(int token, bool above = true) {
         var parts = new List<Doc>();
         if (above && Over(token) is { } over) {
             parts.Add(over);
         }
-        if (said) {
-            parts.Add(new Word(tree.Source.Slice(tree.TokenAt(token).Span)));
-        }
+        parts.Add(new Word(tree.Source.Slice(tree.TokenAt(token).Span)));
         if (After(token) is { } note) {
             parts.Add(note);
         }
@@ -121,6 +129,7 @@ public sealed class Formatter {
 
     /// <summary>The space between two parts of a node: one, unless a mark stands close.</summary>
     Doc? Gap(SyntaxKind within, Part a, Part b) =>
+        Kind(a.Last) == TokenKind.Greater && Kind(b.First) == TokenKind.Greater ? Space :  // keep two type ends distinct from a shift
         Kind(b.First) is TokenKind.Comma or TokenKind.Colon or TokenKind.Semicolon or TokenKind.Question or TokenKind.Dot or TokenKind.CloseParen or TokenKind.CloseBracket or TokenKind.Range
         || a.Node is null && Kind(a.First) is TokenKind.OpenParen or TokenKind.OpenBracket or TokenKind.Dot or TokenKind.Range
         || b.Node?.Kind is SyntaxKind.Arguments or SyntaxKind.Parameters
@@ -146,6 +155,7 @@ public sealed class Formatter {
                 return Lines(parts);
             case SyntaxKind.Module:
                 var items = parts.FindIndex(p => p.Node is not null) is >= 0 and var first ? first : parts.Count;
+                ends[parts[items - 1].Last] = s.First;
                 return items == parts.Count ? Words(s.Kind, parts) : Join(Words(s.Kind, parts[..items]), Next(parts[items].First), Lines(parts[items..]));
             case SyntaxKind.If: {
                 var before = opened;
@@ -157,6 +167,9 @@ public sealed class Formatter {
             case SyntaxKind.Arguments when parts.Count == 3 && parts[1].Node is { Nodes.Count: 1 } only && only.Token(TokenKind.Assign) is null:
                 return Join(Of(parts[0]), Of(parts[1]), Of(parts[2]));  // wrap(x) and Slot(p) are no calls
             case SyntaxKind.Arguments or SyntaxKind.Parameters: return Several(parts, true, false);
+            // A singleton with a comma cannot turn into a view type in claim.
+            case SyntaxKind.List when parts.Count == 4 && Kind(parts[2].First) == TokenKind.Comma:
+                return new Group(Join(Of(parts[0]), new Inner(2, Join(End, Of(parts[1]), Of(parts[2]))), End, Of(parts[3])), Commented(parts[0].First, parts[3].First));
             case SyntaxKind.List: return Several(parts, false, true);
             case SyntaxKind.Group: return parts.Count == 3 ? Join(Of(parts[0]), Of(parts[1]), Of(parts[2])) : Several(parts, false, false);
         }
@@ -178,8 +191,8 @@ public sealed class Formatter {
     Doc Lines(List<Part> parts) => new Run([.. parts.SelectMany((p, i) => i == 0 ? (Doc[])[ItemOf(p)] : [Next(p.First), ItemOf(p)])]);
 
     Doc ItemOf(Part p) {
-        ends.Add(p.Last);
-        return Join(new Item(), Of(p));
+        ends[p.Last] = p.First;
+        return Join(new Item(p.First), Of(p));
     }
 
     /// <summary><c>if a { } else if b { } else { }</c>: its blocks open together.</summary>
@@ -198,18 +211,18 @@ public sealed class Formatter {
         var final = items.FindLastIndex(p => p.Node is not null);
         for (var i = 0; i < items.Count; i++) {
             if (items[i].Node is null) {
-                docs.Add(Of(items[i].First, true, i < final));
+                docs.AddRange(i < final ? [Of(items[i].First)] : Dropped(items[i].First));
                 continue;
             }
             Doc gap = i > 0 && OnNewLine(items[i].First) ? Next(items[i].First) : Between;
             var item = Join(gap, ItemOf(items[i]));
-            docs.Add(shared && i > 0 && gap is Break ? new Group(item, false) : item);
+            docs.Add(shared && i > 0 && gap is Break ? new Group(item, false, Shared: true) : item);
             if (comma && i == final) {
                 docs.Add(new LastComma());
             }
         }
-        if (Over(close.First) is { } over) {
-            docs.Add(Join(Next(close.First), over with { Blank = false }));
+        if (Over(final + 1 < items.Count ? items[^1].First : null, close.First) is { } over) {
+            docs.Add(Join(new Line(over.Lines[0].Blank), over));
         }
         if (open || opened > before) {
             opened++;
@@ -224,7 +237,7 @@ public sealed class Formatter {
         var final = items.FindLastIndex(p => !Separates(p));
         for (var i = 0; i < items.Count; i++) {
             if (Separates(items[i])) {
-                docs.Add(Of(items[i].First, true, i < final));
+                docs.AddRange(i < final ? [Of(items[i].First)] : Dropped(items[i].First));
                 continue;
             }
             var item = Join(i == 0 ? End : Between, Of(items[i]));
@@ -234,8 +247,8 @@ public sealed class Formatter {
             }
         }
         var close = parts[^1].First;
-        if (Over(close) is { } over) {
-            docs.Add(Join(new Line(false), over with { Blank = false }));
+        if (Over(final + 1 < items.Count ? items[^1].First : null, close) is { } over) {
+            docs.Add(Join(new Line(false), over));
         }
         return new Group(docs.Count == 0 ? Join(Of(parts[0]), Of(close, false)) : Join(Of(parts[0]), new Inner(2, new Run(docs)), End, Of(close, false)), Commented(parts[0].First, close));
     }
@@ -268,10 +281,11 @@ public sealed class Formatter {
         readonly List<(int Indent, bool Flat, Doc Of)> rest = [];
         /// <summary>What ends this line.</summary>
         Note? note;
-        int line, indent, column;
-        /// <summary>Where the line of the item being written begins, or -1 where it shares one.</summary>
-        int item;
-        bool written, begins;
+        int line, column;
+        // A function's last statement has its own start, distinct from the function a trailing /// belongs to.
+        readonly Dictionary<int, (int Line, int Indent)> starts = [];
+        int? begins;
+        bool written;
 
         public string Text { get; }
 
@@ -287,7 +301,7 @@ public sealed class Formatter {
                         for (var i = r.Parts.Count - 1; i >= 0; i--) { rest.Add((by, flat, r.Parts[i])); }
                         break;
                     case Inner i: rest.Add((by + i.By, flat, i.Of)); break;
-                    case Group g: rest.Add((by, flat || (!g.Open && Fits(g.Of, by)), g.Of)); break;
+                    case Group g: rest.Add((by, flat || (!g.Open && Fits(g.Of, by, g.Shared)), g.Of)); break;
                     case Break b when flat: Write(b.Flat, by); break;
                     case Break: NewLine(); break;
                     case Line l:
@@ -295,8 +309,9 @@ public sealed class Formatter {
                         if (l.Blank) { made.Append('\n'); line = made.Length; }
                         break;
                     case Note n when note is null: note = n; break;
-                    case Note n: Comments(new([(n.Text, false)], false), by); break;
-                    case Item: begins = true; break;
+                    // When a comma moves before a comment, its own comment follows on a line of its own.
+                    case Note n: Comments(new Above([(n.Text, false)], false), by); break;
+                    case Item i: begins = i.First; break;
                     case Above a: Comments(a, by); break;
                 }
             }
@@ -309,11 +324,12 @@ public sealed class Formatter {
                 NewLine();  // nothing follows a comment on its line
             }
             if (!written && text.Trim().Length == 0) { return; }
-            if (begins) {
-                (item, begins) = (written ? -1 : line, false);
+            if (begins is { } first) {
+                if (!written) { starts[first] = (line, by); }
+                begins = null;
             }
             if (!written) {
-                (indent, column, written) = (by, by, true);
+                (column, written) = (by, true);
                 made.Append(' ', by);
             }
             made.Append(text);
@@ -324,13 +340,14 @@ public sealed class Formatter {
             if (!written && note is null) { return; }
             while (made.Length > line && made[^1] == ' ') { made.Length--; column--; }
             if (note is { } n) {
-                if (!n.Ends || item != line || !n.Text.StartsWith("///", StringComparison.Ordinal) || column + n.Gap + n.Text.Length <= Width) {
+                if (n.First is not { } first || !starts.TryGetValue(first, out var start) || !n.Text.StartsWith("///", StringComparison.Ordinal) || column + n.Gap + n.Text.Length <= Width) {
                     made.Append(' ', n.Gap).Append(n.Text);
                     column += n.Gap + n.Text.Length;
                 } else {
                     // It does not fit, so it goes above; a comment that is there already stays a paragraph of its own.
-                    var own = made.ToString(0, line).TrimEnd('\n').Split('\n')[^1].TrimStart().StartsWith("///", StringComparison.Ordinal) ? new string(' ', indent) + "///\n" : "";
-                    made.Insert(line, own + string.Concat(Filled([n.Text], indent).Select(l => new string(' ', indent) + l + "\n")));
+                    var margin = new string(' ', start.Indent);
+                    var own = made.ToString(0, start.Line).TrimEnd('\n').Split('\n')[^1].TrimStart().StartsWith("///", StringComparison.Ordinal) ? margin + "///\n" : "";
+                    made.Insert(start.Line, own + string.Concat(Filled([n.Text], start.Indent).Select(l => margin + l + "\n")));
                 }
             }
             note = null;
@@ -376,7 +393,7 @@ public sealed class Formatter {
         }
 
         /// <summary>Whether something fits on this line, with what follows it up to the first place that can be broken.</summary>
-        bool Fits(Doc of, int by) {
+        bool Fits(Doc of, int by, bool shared) {
             var (left, ended) = (Width - (written ? column : by), false);
             var next = new Stack<(bool Flat, Doc Of)>([(true, of)]);
             for (var i = rest.Count - 1; left >= 0; ) {
@@ -388,6 +405,7 @@ public sealed class Formatter {
                 switch (doc) {
                     case Word w when ended && w.Text != ",": return true;
                     case Word w: left -= w.Text.Length; break;
+                    case Note n when shared && n.Text.StartsWith("///", StringComparison.Ordinal): return left >= n.Gap + n.Text.Length;
                     case Note: ended = true; break;  // only a comma still goes before it
                     case LastComma when !flat: left--; break;
                     case Run r:

@@ -12,7 +12,7 @@ public sealed class Parser {
         "true", "false", "null", "not", "and", "or", "old", "match",
     };
 
-    static readonly string[] Items = ["import", "input", "state", "const", "struct", "enum", "set", "tick", "migrate", "fn", "positional", "export", "foreign", "cell", "entry", "pass"];
+    internal static readonly string[] Items = ["import", "input", "state", "const", "struct", "enum", "set", "tick", "migrate", "fn", "positional", "export", "foreign", "cell", "entry", "pass", "example"];
     static readonly string[] Tops = ["module", "interface", "world", "node"];
     static readonly string[] WorldItems = ["rate", "seat", "port", "export", "budget"];
     static readonly string[] NodeItems = ["os", "rate", "worlds", "retiring", "entry", "budget"];
@@ -293,6 +293,11 @@ public sealed class Parser {
                     Block();
                     Close(m, SyntaxKind.Migrate);
                     break;
+                case "example":
+                    Take();
+                    Block();
+                    Close(m, SyntaxKind.Example);
+                    break;
                 case "foreign":
                     Foreign();
                     break;
@@ -428,7 +433,7 @@ public sealed class Parser {
 
     /// <summary>An item's word where a block continues: the block's closing brace is missing.</summary>
     bool StartsItem() => Kind == TokenKind.Name && (Items.Contains(Word) || StartsTop)
-        && (KindAt(1) == TokenKind.Name || (KindAt(1) == TokenKind.OpenBrace && Word is "state" or "tick" or "migrate"));
+        && (KindAt(1) == TokenKind.Name && Word != "example" || (KindAt(1) == TokenKind.OpenBrace && Word is "state" or "tick" or "migrate" or "example"));
 
     void Struct(int m) {
         Take();
@@ -1118,12 +1123,13 @@ public sealed class Parser {
     }
 
     /// <summary>Whether the token stands on a later line than the one before it.</summary>
-    bool OnNewLine => source.Text.AsSpan(tokens[at].Start - tokens[at].Trivia, tokens[at].Trivia).Contains('\n');
+    bool OnNewLine => BeginsLine(at);
+    bool BeginsLine(int token) => source.Text.AsSpan(tokens[token].Start - tokens[token].Trivia, tokens[token].Trivia).Contains('\n');
 
-    /// <summary>The token the call being read has its first argument at.</summary>
-    int firstArgument = -1;
+    /// <summary>Only claim takes a view type as its first argument. Other calls can begin with a singleton list.</summary>
+    int viewArgument = -1;
 
-    /// <summary>Whether a '[' where a value may stand begins a type: it has a ';' of its own, or no ',' and is a call's first argument or called itself.</summary>
+    /// <summary>A ';' at this level makes an array type. Only a view type or a type application can omit it.</summary>
     bool StartsType {
         get {
             var (i, level) = (at, 0);
@@ -1133,7 +1139,7 @@ public sealed class Parser {
                     return tokens[i].Kind == TokenKind.Semicolon;
                 }
             } while (level > 0 && tokens[++i].Kind is not (TokenKind.End or TokenKind.OpenBrace or TokenKind.CloseBrace));
-            return level == 0 && (at == firstArgument || (at == firstArgument + 1 && tokens[at - 1].Kind == TokenKind.Ampersand) || tokens[i + 1] is { Kind: TokenKind.OpenParen, Trivia: 0 });
+            return level == 0 && (at == viewArgument || (tokens[i + 1].Kind == TokenKind.OpenParen && !BeginsLine(i + 1)));
         }
     }
 
@@ -1144,6 +1150,7 @@ public sealed class Parser {
     void Postfix() {
         var m = Mark();
         var callable = Kind == TokenKind.Name;
+        var claim = Is("claim");
         switch (Kind) {
             case TokenKind.Number:
                 Take();
@@ -1190,6 +1197,7 @@ public sealed class Parser {
         }
         while (true) {
             if (Kind == TokenKind.Dot) {
+                claim = false;
                 Take();
                 if (Kind == TokenKind.Name) {
                     Take();
@@ -1199,7 +1207,7 @@ public sealed class Parser {
                 callable = true;
                 Close(m, SyntaxKind.Select);
             } else if (Kind == TokenKind.OpenParen && callable && !OnNewLine) {
-                Arguments();
+                Arguments(claim);
                 Close(m, SyntaxKind.Invoke);
                 callable = false;
             } else if (Kind == TokenKind.OpenBracket && !OnNewLine) {
@@ -1222,13 +1230,15 @@ public sealed class Parser {
     }
 
     /// <summary><c>(a, name = b)</c>, for calls, struct values, instances and a pass's settings.</summary>
-    void Arguments() {
+    void Arguments(bool claim = false) {
         var m = Mark();
         if (!Expect(TokenKind.OpenParen, "(")) {
             Close(m, SyntaxKind.Arguments);
             return;
         }
-        firstArgument = at;
+        if (claim) {
+            viewArgument = Kind == TokenKind.Ampersand ? at + 1 : at;
+        }
         while (Kind is not (TokenKind.End or TokenKind.CloseParen or TokenKind.CloseBrace or TokenKind.OpenBrace)) {
             var a = Mark();
             if (Kind == TokenKind.Name && KindAt(1) == TokenKind.Assign) {

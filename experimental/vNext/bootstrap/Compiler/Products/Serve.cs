@@ -191,6 +191,9 @@ public sealed class Serve(IReadOnlyList<string> paths, string output, Action<str
             });
         }
         var result = session.Compile(inputs, true, stages);
+        foreach (var d in result.Words) {
+            log(d.ToString());
+        }
         if (!result.Succeeded) {
             foreach (var d in result.Diagnostics) {
                 log(d.ToString());
