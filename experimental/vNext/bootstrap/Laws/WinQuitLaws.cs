@@ -187,4 +187,63 @@ public static partial class StubLaws {
             }
         }
     }
+    /// <summary>
+    /// The install record held open by another reader while the trial promotes itself (spec/release.md §4): an indexer, an
+    /// antivirus scan, the selector's own read. Windows refuses to rename over an open file, even one shared for delete, so
+    /// host.ready's one replacement of install fails while it is held. The healthy trial must still be promoted once the
+    /// reader lets go, not rolled back at the next launch.
+    /// </summary>
+    [Law("stub/install-held-win", Slow = true, Most = 128, Keeps = 32)] // cold links of the selector and stub plus node and slice
+    public static void InstallHeld() {
+        if (!OperatingSystem.IsWindows()) {
+            throw new LawFailure("not run: Windows refuses a rename over an open file, and Linux does not");
+        }
+        using var turn = WinDesk.Turn();
+        var (a, b) = (StubA, StubB);
+        var (root, _, _) = NodeStore("install-held");
+        string Exe(string stub) => Path.Combine(root, "stubs", stub, "puck.exe");
+        foreach (var (hex, bytes) in new[] { a, b }) {
+            Directory.CreateDirectory(Path.GetDirectoryName(Exe(hex))!);
+            File.WriteAllBytes(Exe(hex), bytes);
+        }
+        // The world's line is there already, so the trial's first write of install is ready's.
+        var owner = Digest.Of(Convert.FromHexString(Releases.Root));
+        var world = new InstalledWorld("slice", new string('0', 32), WorldId.Make(owner, "slice", new byte[16]));
+        var trial = RecordOf(root) with { Active = Digest.Of(a.Bytes), Trial = Digest.Of(b.Bytes), Worlds = new[] { world } };
+        File.WriteAllText(Path.Combine(root, "install"), trial.Text);
+        using var selector = Process.Start(new ProcessStartInfo(Selector) {
+            ArgumentList = { root }, UseShellExecute = false, RedirectStandardOutput = true, CreateNoWindow = true
+        })!;
+        try {
+            Assert.True(SpinWait.SpinUntil(() => Running(Exe(b.Hex)), 20_000), "the selector starts the trial");
+            var held = File.Open(Path.Combine(root, "install"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            try {
+                var lines = Said(selector, l => l.Contains(": accepted ", StringComparison.Ordinal));
+                Assert.True(lines.Contains($"world slice {Hex(world.World)[..8]}: accepted 0"), $"the trial ticks its world; it said:\n{string.Join('\n', lines)}");
+                Thread.Sleep(50);
+            } finally {
+                held.Dispose();
+            }
+            var promoted = false;
+            for (var i = 0; i < 50 && !promoted; i++) {
+                Thread.Sleep(100);
+                promoted = RecordOf(root).Active == trial.Trial;
+            }
+            Assert.True(promoted, "the healthy trial is promoted once the reader lets go of install");
+            QuitSelected(Exe(b.Hex));
+            Exited(selector);
+        } finally {
+            Killed(selector);
+        }
+    }
+
+    static bool Running(string exe) => Process.GetProcessesByName("puck").Any(p => {
+        using (p) {
+            try {
+                return string.Equals(p.MainModule?.FileName, exe, StringComparison.OrdinalIgnoreCase);
+            } catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) {
+                return false;
+            }
+        }
+    });
 }

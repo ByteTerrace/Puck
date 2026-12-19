@@ -13,8 +13,10 @@ import Sha256
 cell failed
 
 // Records why the OS refused, its error read before anything else can change it; gives false, for the caller to return.
-fn note(what: ptr, path: ptr) -> bool {
-  let code = Os.last_error()
+fn note(what: ptr, path: ptr) -> bool { return noted(what, path, Os.last_error()) }
+
+// Records a refusal whose OS error was read earlier, when what came after it could change the OS's last error.
+fn noted(what: ptr, path: ptr, code: u32) -> bool {
   let n = note_why(what, path, ": OS error ")
   if n != 0 { Bytes.decimal(load(ptr, address(failed)) + min(n, 2100), u64(code)) }
   return false
@@ -167,7 +169,8 @@ fn install(writer: ptr, root: ptr, digest: ptr, name: ptr) -> u32 {
   let path = stack(1024)
   object_path(root, name, path)
   if not Os.rename(temporary, path, false) {
-    note("rename to", path)
+    // Its error is kept for a note, which only a write that fails makes: a duplicate that verifies is no failure.
+    let refused = Os.last_error()
     // A name alone cannot satisfy the write. After PKM20 a fresh arena can have the very digest whose bytes
     // were lost. Keep a verified duplicate, or atomically repair a bad copy with the already synced bytes.
     let view = stack(8)
@@ -179,7 +182,7 @@ fn install(writer: ptr, root: ptr, digest: ptr, name: ptr) -> u32 {
       return 0
     }
     if existing != 2 or not Os.rename(temporary, path, true) {
-      if existing == 2 { note("replace", path) }
+      if existing == 2 { note("replace", path) } else { let said = noted("rename to", path, refused) }
       Os.remove(temporary)
       return 3
     }
@@ -265,6 +268,17 @@ export fn write_install(root: ptr, bytes: ptr, count: u64) -> bool {
     return false
   }
   return write_record(root, "install", bytes, count)
+}
+
+// Whether <root>/install is there, for a caller of read_install to tell a record it refused from none (REL17).
+export fn install_present(root: ptr) -> bool {
+  let path = stack(1024)
+  let p = Bytes.append(path, 0, root)
+  Bytes.append(path, u32(min(p, 512)), "/install")
+  let file = Os.open_read(path)
+  if file == 0 { return false }
+  Os.close(file)
+  return true
 }
 
 // Reads install into a 40 KiB buffer. A record outside its line or byte bounds must never be rewritten in part.

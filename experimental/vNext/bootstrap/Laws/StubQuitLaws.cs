@@ -152,7 +152,12 @@ public static partial class StubLaws {
         string[] play = ["run", root, "--play", "slice", Hex(Digest.Of(tape)), "--switch", "25", Hex(edit.Plan.Hash)];
         string[] from = [];
         var start = 0;
+        var late = new Random(25);    // a quit is asked up to 40 ms after the line that prompts it, as a person's comes
         foreach (var cut in new[] { 1, 24, 25, 40, 40 }) {
+            // A late quit's tick in hand may have carried the last leg past this cut.
+            if (cut != 40 && cut <= start) {
+                continue;
+            }
             var until = cut == 40 ? prefix + "its recording is played, and it is dormant" : Line(model[cut]);
             using var p = Start([.. play, .. from]);
             try {
@@ -160,24 +165,30 @@ public static partial class StubLaws {
                 Assert.True(lines.Contains(until), $"the replay reaches {until}; it said:\n{string.Join('\n', lines.TakeLast(5))}");
                 if (cut == 40) {
                     Thread.Sleep(50); // let the tick thread enter the indefinite wait
+                } else {
+                    Thread.Sleep(late.Next(0, 40));
                 }
                 lines.AddRange(Quit(p));
                 if (start > 0) {
                     Assert.True(lines.Contains($"{prefix}resumes after tick {start} from checkpoint {from[1]}"), $"the replay resumes at {start}");
                 }
                 var ticks = lines.Where(l => l.StartsWith(prefix + "tick ", StringComparison.Ordinal));
-                Assert.Equal(string.Join('\n', model.Skip(start + 1).Take(cut - start).Select(Line)), string.Join('\n', ticks), $"every tick from {start + 1} through {cut}");
                 Assert.Equal(head, RecordOf(root).Text, "replays leave the install record alone");
                 if (start == cut) {
+                    Assert.Equal("", string.Join('\n', ticks), "nothing is due after the recording's end");
                     Assert.True(!lines.Any(l => l.StartsWith(prefix + "checkpoint ", StringComparison.Ordinal)), "no new tick, no new checkpoint");
                     continue;
                 }
+                // The quit ends the node after the tick in hand: the checkpoint names it, at the cut or a little after
+                // (spec/input.md §4); at the recording's end nothing more is due.
                 var kept = KeptBy(lines, id);
-                Assert.Equal((ulong)cut, kept.Tick, "the checkpoint is at the cut");
+                var end = (int)kept.Tick;
+                Assert.True(end >= cut && (cut != 40 || end == 40), $"the checkpoint is at the cut or a tick in hand after it: {end} for {cut}");
+                Assert.Equal(string.Join('\n', model.Skip(start + 1).Take(end - start).Select(Line)), string.Join('\n', ticks), $"every tick from {start + 1} through {end}, the checkpoint's");
                 var c = Checkpoint.Decode(File.ReadAllBytes(Path.Combine(root, "objects", Hex(kept.Name))));
-                Assert.Equal((model[cut].Plan, model[cut].Chain, model[cut].State), (c.Plan, c.Chain, c.State), $"checkpoint after {cut}");
+                Assert.Equal((model[end].Plan, model[end].Chain, model[end].State), (c.Plan, c.Chain, c.State), $"checkpoint after {end}");
                 from = ["--from", Hex(kept.Name)];
-                start = cut;
+                start = end;
             } finally {
                 Killed(p);
             }
@@ -337,6 +348,56 @@ public static partial class StubLaws {
             } finally {
                 Killed(p);
             }
+        }
+    }
+    /// <summary>
+    /// An install record that is there but not one the stub and selector read (Cas.read_install: over its bound, a line over
+    /// 168 bytes, more than 249 lines, or no newline at its end) is refused as REL17 (spec/release.md §4), not called missing.
+    /// </summary>
+    [Law("stub/install-unreadable", Slow = true)]
+    public static void InstallUnreadable() {
+        var (root, _, _) = NodeStore("install-unreadable");
+        var install = Path.Combine(root, "install");
+        var good = File.ReadAllText(install);
+        foreach (var (what, text) in new[] {
+            ("a line over 168 bytes", good + "world " + new string('a', 200) + "\n"),
+            ("no newline at its end", good.TrimEnd('\n')),
+            ("over 37712 bytes", good + string.Concat(Enumerable.Repeat(new string('x', 100) + "\n", 400))),
+        }) {
+            File.WriteAllText(install, text);
+            var ran = Run("run", root);
+            Assert.True(ran.Exit == 1 && ran.Output.StartsWith("refused REL17: ", StringComparison.Ordinal), $"{what}: the stub refuses it as REL17; it said {ran.Output.Trim()} and exited {ran.Exit}");
+            var selected = Select(root);
+            Assert.True(selected.Exit == 1 && selected.Output.Contains("refused REL17: ", StringComparison.Ordinal), $"{what}: the selector refuses it as REL17; it said {selected.Output.Trim()} and exited {selected.Exit}");
+        }
+        File.Delete(install);
+        Assert.Equal("refused: there is no install record in the store\n", Run("run", root).Output, "a missing record is said missing");
+    }
+    /// <summary>
+    /// A put of bytes the store has already (Cas.put, spec/channel.md §4) verifies the copy there and leaves no failure noted, so
+    /// a later refusal names its own cause; a copy that no longer hashes to its name is replaced, and notes nothing either.
+    /// </summary>
+    [Law("stub/duplicate-put")]
+    public static unsafe void DuplicatePut() {
+        using var store = new StoreDirectory();
+        using var stub = new StubCode(store.Path, 1 << 20);
+        var root = System.Runtime.InteropServices.Marshal.StringToHGlobalAnsi(store.Path.Replace('\\', '/'));
+        try {
+            var bytes = "an object put twice"u8.ToArray();
+            var name = Digest.Of(bytes);
+            using var at = new Room(bytes);
+            using var named = new Room(name.Bytes);
+            string Failure() => System.Runtime.InteropServices.Marshal.PtrToStringAnsi((nint)stub.Call("Cas.failure")) ?? "";
+            Assert.Equal(0UL, stub.Call("Cas.put", root, named, at, bytes.Length), "the first put");
+            Assert.Equal("", Failure(), "no failure after the first put");
+            Assert.Equal(0UL, stub.Call("Cas.put", root, named, at, bytes.Length), "the second put, the copy there verified");
+            Assert.Equal("", Failure(), "a duplicate that verifies notes no failure");
+            store.Corrupt(name, bytes);
+            Assert.Equal(0UL, stub.Call("Cas.put", root, named, at, bytes.Length), "a put over a corrupt copy");
+            Assert.Bytes(bytes, store.Get(name), "the corrupt copy is replaced by the verified bytes");
+            Assert.Equal("", Failure(), "a repair notes no failure");
+        } finally {
+            System.Runtime.InteropServices.Marshal.FreeHGlobal(root);
         }
     }
 }
