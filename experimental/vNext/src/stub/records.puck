@@ -81,7 +81,7 @@ fn read_copy(root: ptr, copy: u32, to: &Record) -> Found {
     return Found.unreadable
   }
   let digest = stack(32)
-  Sha256.hash(data = bytes, count = wrap(size - 32), out = digest)
+  Sha256.hash(data = claim([u8], bytes, min(wrap(size - 32), 4294967295)), out = claim(&[u8], digest, 32))
   var result = Found.damaged
   if Bytes.equal(a = digest, b = bytes + wrap(size - 32), count = 32)
       and Bytes.equal(a = bytes, b = "puck.install.v", count = 14) {
@@ -241,7 +241,10 @@ fn replace_locked(root: ptr, r: &Record) -> Replaced {
 fn write_both(root: ptr, r: &Record, first: u32) -> Replaced {
   Bytes.copy(to = address(r.tag), from = "puck.install.v2", count = 16)
   r.number = sat(r.number + 1)
-  Sha256.hash(data = address(r), count = wrap(size(Record) - 32), out = address(r.digest))
+  Sha256.hash(
+    data = claim([u8], address(r), min(wrap(size(Record) - 32), 4294967295)),
+    out = claim(&[u8], address(r.digest), 32),
+  )
   let made = write_copy(root = root, copy = first, bytes = address(r), count = size(Record))
   if made != Replaced.kept {
     return if made == Replaced.refused or spoil(root = root, copy = first) then Replaced.refused else Replaced.unsure
