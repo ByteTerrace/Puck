@@ -128,19 +128,15 @@ public sealed class Session {
                     continue;
                 }
                 var name = n.TextOf(token);
-                if (n.Kind == SyntaxKind.Interface) {
-                    if (modules.ContainsKey(name) || !interfaces.TryAdd(name, n)) {
-                        flawed.Add(name);
-                        errors.Add("N002", tree.Source, token.Span, $"another module or interface is named '{name}'; names are distinct", new Edit(token.Span, name + "2"));
-                    }
+                var moduleName = n.Kind is SyntaxKind.Module or SyntaxKind.Interface;
+                var group = n.Kind == SyntaxKind.Module ? modules : n.Kind == SyntaxKind.Interface ? interfaces : worlds;
+                if (moduleName && (modules.ContainsKey(name) || interfaces.ContainsKey(name))) {
+                    flawed.Add(name);
+                } else if (group.TryAdd(name, n)) {
                     continue;
                 }
-                if ((n.Kind == SyntaxKind.Module && interfaces.ContainsKey(name)) || !(n.Kind == SyntaxKind.Module ? modules : worlds).TryAdd(name, n)) {
-                    if (n.Kind == SyntaxKind.Module) {
-                        flawed.Add(name);
-                    }
-                    errors.Add("N002", tree.Source, token.Span, $"another {(n.Kind == SyntaxKind.Module ? "module" : worlds[name].Kind == SyntaxKind.Node ? "node" : "world")} is named '{name}'; names are distinct", new Edit(token.Span, name + "2"));
-                }
+                var kind = moduleName ? "module or interface" : worlds[name].Kind == SyntaxKind.Node ? "node" : "world";
+                errors.Add("N002", tree.Source, token.Span, $"another {kind} is named '{name}'; choose a distinct name", new Edit(token.Span, name + "2", StandIn: true));
             }
         }
         var declared = new Dictionary<string, DeclaredInterface>(StringComparer.Ordinal);
