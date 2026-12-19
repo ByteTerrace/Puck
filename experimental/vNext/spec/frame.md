@@ -110,8 +110,8 @@ shaders, which is not a spill and must not be read as one.
 For the form-A triangle in lang.md §1, `draw 3` draws one triangle list instance, first vertex and first instance
 zero, with culling disabled. Use the full target and a positive-height viewport. Bind `i` to `vertex_index`,
 `position` to clip position and `color0` to location 0. `corner(i)` for 0, 1, 2 gives respectively
-`(-0.05, -0.05)`, `(0, 0.05)`, `(0.05, -0.05)` as f32 pairs. These are the offsets of the vector fixture
-in pir.md §7 at its default size of 0.1. A source push block contains only the members the author wrote.
+`(-0.5, -0.5)`, `(0, 0.5)`, `(0.5, -0.5)` as f32 pairs (`Lower/Lowering.cs`); the slice scales them by its `size` (0.1 by
+default, `worlds/slice/slice.puck`), so the vector fixture in pir.md §7 draws at `±0.05`. A source push block contains only the members the author wrote.
 `shown` uses the interpolated fixed or fixed32 source below. Clear and colour tuples are linear RGBA.
 
 A pass's push block is a struct laid out by the `gpu` rule (`spec/layout.md` §2), which is std430's rule for its types,
@@ -256,5 +256,6 @@ and swapchain only. A local timestamp cannot give a latency relative to `now_ns`
 ## Vectors
 
 [`frame/`](vectors/README.md#frame): the slice's frame program, the same after the colour edit, and the refusals. The slice's two shaders as PIR text are in
-`bootstrap/Pir/fixtures/shape.pir` (`spec/pir.md` §7); the vectors name their SPIR-V by stand-in digests. `FRM01` is checked with modules that each
+`bootstrap/Pir/fixtures/shape.pir` (`spec/pir.md` §7); the vectors name their SPIR-V by stand-in digests on purpose: they pin the frame
+program's format, whatever the SPIR-V back end gives. `FRM01` is checked with modules that each
 break a named GPU rule, and `FRM08` with an invalid module sent to the validator.

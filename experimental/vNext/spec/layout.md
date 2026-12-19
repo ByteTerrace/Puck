@@ -1,9 +1,9 @@
-#uuuuundefineddefundefinednedundundundundefinedfinedfinedfinedefineddundundundefinedfinedundefinedinedfinedundundundundundefundefinednedfinedfinedfinedfinedundundefinedfinedfinedndundefinedundefinedinedndundefundefinednedfinedLundefinedyundefineduundundefinedfined
+# Layout
 
-Hundefinedwundefinedeundefinedeundefinedyundefinedundefinedundefinedundefinedueundefinediundefinedundefinedundefinedundefinedidundefinedouundefinedundefinedinundefinedbyundefinedeundefinedundefined(undefinedundefinedoiundefinedeundefined6undefined:undefinedundefinedizeundefinedundefinedundefinedndundefinedundefinedliundefinednundefinedenundefinedundefinedundefinedundefinedundefinedeundefinedlundefinedyouundefined deundefinedundefinedundefinediundefinedtoundefined tundefinedundefinedt undefinedeundefinedoundefineddundefined undefined blocundefinedundefinedundefined
-lundefinedyoutundefined field identity and undefinedenaundefinede lineaundefinede, undefinedoolundefined, undefinedandleundefined and generations, zeroing, tundefinede state undefinedasundefined oundefineder 4 KiB blocks,
-and the undefinedresent blocks the fraundefinede readsundefined The coundefinedpiler decides layouts by the rules below (not by Cundefineds rules); the
-reader and writer are undefinedbootstrap/Forundefinedats/Layout.csundefined and undefinedStateHash.csundefined.
+How every value is laid out in bytes (choice 6): sizes and alignment, the layout descriptor that records a block's
+layout, field identity and rename lineage, pools, handles and generations, zeroing, the state hash over 4 KiB blocks,
+and the present blocks the frame reads. The compiler decides layouts by the rules below (not by C's rules); the
+reader and writer are `bootstrap/Formats/Layout.cs` and `StateHash.cs`.
 
 ## 1. Blocks and rules
 
@@ -11,7 +11,7 @@ A **block** is a run of bytes with one layout: an instance's state, the world bl
 record, a push block. Each block's layout is a **descriptor** (§4), and its **layout hash** is the SHA-256 of the
 descriptor's bytes, which is also the descriptor's product name. A block is laid out by one of two **rules**:
 
-| undefinedule | Used for | Allows |
+| Rule | Used for | Allows |
 |---|---|---|
 | `state` (1) | everything the CPU keeps: state, the world block, commands, exports, present blocks | every type except `f16` and `f32` |
 | `gpu` (2) | push constants and uniform blocks (`spec/frame.md`) | `i32 u32 f32 f16`, their vectors, arrays and structs |
@@ -37,7 +37,7 @@ Composites, where `s` and `a` are the element's size and alignment and `round(x,
 | `vec2<T>`, rule `gpu` | `2s` | `2a` |
 | `vec3<T>`, rule `gpu` | `3s` | `4a` (a following scalar packs into the fourth slot, as in std430) |
 | `vec4<T>`, rule `gpu` | `4s` | `4a` |
-| `undefinedT; Nundefined`, N ≥ 1 | `N × round(s, a)` (the stride) | `a` |
+| `[T; N]`, N ≥ 1 | `N × round(s, a)` (the stride) | `a` |
 | struct | fields in declaration order, each at `round(end of previous, its alignment)`; size `round(end, alignment)` | the largest field alignment (1 if empty) |
 | `pool<T, N>` (state only) | §3 | `max(8, a)` |
 | `handle<pool>` (state only) | 8: `u32 index`, `u32 generation` | 4 |

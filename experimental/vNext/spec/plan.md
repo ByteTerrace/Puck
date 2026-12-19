@@ -250,5 +250,5 @@ At the switch tick, a migration's data-dependent refusal uses `PLN20`: `the swit
 
 ## Vectors
 
-[`plan/`](vectors/README.md#plan): world plans of the slice and its edits, node plans, and the refusals; each accepted one gives its plan hash, `sim_plan`, present schema and arena
+[`plan/`](vectors/README.md#plan): world plans of the slice and its edits, node plans, and the refusals but `PLN10`, which `PlanLaws` checks in code; each accepted one gives its plan hash, `sim_plan`, present schema and arena
 digest. [`source/`](vectors/README.md#source) gives `source_hash` and `build_key` for small file sets, including the swapped-imports case.
