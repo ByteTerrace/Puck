@@ -706,7 +706,7 @@ public static unsafe class GpuLinuxLaws {
         Plans.Slice.PresentSchema.Bytes.CopyTo(new Span<byte>((void*)(digests + 64), 32));
         var region = Region((-0.5, -0.2), (0.5, 0.2), true);
         try {
-            if (os.Frames("open", os.Table, area) == 0) {
+            if (os.Frames("open", os.Table, area, 0) == 0) {
                 throw new LawFailure("the node's Frames open a window and a device, where there are an X server and a Vulkan device");
             }
             // As the node runs them: the swapchain worker until finish asks it to end, and the platform thread's pump until
@@ -791,7 +791,7 @@ public static unsafe class GpuLinuxLaws {
         var region = Region((-0.5, -0.2), (0.5, 0.2), true);
         var released = false;
         try {
-            if (os.Frames("open", os.Table, area) == 0) {
+            if (os.Frames("open", os.Table, area, 0) == 0) {
                 throw new LawFailure("the node's Frames open a window and a device, where there are an X server and a Vulkan device");
             }
             const int Hold = 3000;                       // ms the worker is held once quit is asked: past finish's bound

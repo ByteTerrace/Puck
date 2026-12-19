@@ -78,14 +78,16 @@ fn copy32(to: ptr, from: ptr) {
   }
 }
 
-/// Opens the window and Vulkan on it, on the platform thread before the others start. False with no display.
-export fn open(host: Host, a: &Area) -> bool {
+/// Opens the window and Vulkan on it, on the platform thread before the others start. False with no display, or no GPU for it: if that is
+/// because the window is gone again, the ring says so, as it does later.
+export fn open(host: Host, a: &Area, ring: ptr) -> bool {
   store(u64, address(a.title), 0x6B637570)         // "puck"
   if Os.open(host, address(a.os), 1280, 720, address(a.title), 4) != 0 {
     exchange(Window, address(a.opened), Window.failed)
     return false
   }
   if Gpu.open(host, &a.gpu, address(a.os)) != Device.Opened.ready {
+    if ring != null { let moved = Os.pump(host, address(a.os), ring) }
     let closed = Os.close(host, address(a.os))
     exchange(Window, address(a.opened), Window.failed)
     return false
