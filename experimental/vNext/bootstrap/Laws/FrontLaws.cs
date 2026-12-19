@@ -283,6 +283,14 @@ public static partial class FrontLaws {
         Assert.Equal("R002", string.Join(' ', c.Diagnostics.Select(d => d.Code)), "a negative x saturates to zero");
         Clean(Diagnostics.Apply(c.Diagnostics[0].Source, c.Diagnostics, false), "guard the divisor after saturation");
         Clean(source.Replace("x == 0", "x <= 0", StringComparison.Ordinal), "a positive x stays positive");
+        Clean("""
+            module Magnitude
+            export fn f(x: i32) -> u8 {
+              if x == 0 or x == -2147483648 { return 0 }
+              let step = sat(u8(abs(x)))
+              return 255 / step
+            }
+            """, "a nonzero magnitude cannot saturate down to zero");
         Clean(source.Replace("u8", "i8", StringComparison.Ordinal).Replace("255", "127", StringComparison.Ordinal),
             "signed saturation preserves a nonzero value of either sign");
     }
