@@ -4,7 +4,7 @@ namespace Puck.Laws;
 
 /// <summary>
 /// What a program's window shows on the screen, read from outside it: composed by DWM on Windows (PrintWindow), the window's
-/// pixels on an X server. The slice's shape in it is an orange triangle on a dark ground (worlds/slice).
+/// pixels on an X server, gamescope's own picture under gamescope. The slice's shape in it is an orange triangle on a dark ground (worlds/slice).
 /// </summary>
 public sealed unsafe partial record Picture(int Width, int Height, uint[] Rgb) {
     /// <summary>The middle of the shape's pixels, or null when there are none.</summary>
@@ -86,8 +86,59 @@ public sealed unsafe partial record Picture(int Width, int Height, uint[] Rgb) {
     [DllImport("gdi32.dll")] static extern int DeleteObject(nint what);
     [DllImport("gdi32.dll")] static extern int DeleteDC(nint dc);
 
+    /// <summary>
+    /// What gamescope shows, its screenshot of the window it composes: its WSI layer presents past the X server, whose window never
+    /// holds a frame. Each goes to a file of its own name, whole once its last chunk is there, so it cannot be an old one.
+    /// </summary>
+    static Picture? OfGamescope() {
+        var file = Path.Combine(Scratch.Fresh("gamescope-picture"), $"{Guid.NewGuid():N}.png");
+        using var ask = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("gamescopectl", ["screenshot", file]) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false })!;
+        var until = Environment.TickCount64 + 5000;
+        while (Environment.TickCount64 < until) {
+            if (File.Exists(file) && File.ReadAllBytes(file) is var png && png.Length > 12 && png.AsSpan(png.Length - 8, 4).SequenceEqual("IEND"u8)) {
+                return OfPng(png);
+            }
+            Thread.Sleep(5);
+        }
+        return null;
+    }
+
+    /// <summary>A PNG of 8-bit RGB or RGBA, not interlaced, as gamescope writes.</summary>
+    static Picture OfPng(ReadOnlySpan<byte> png) {
+        static int Big(ReadOnlySpan<byte> b) => System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(b);
+        var (width, height) = (Big(png[16..]), Big(png[20..]));
+        var bytes = png[25] switch { 2 => 3, 6 => 4, var kind => throw new LawFailure($"gamescope's PNG is RGB or RGBA: colour type {kind}") };
+        Assert.True(png[24] == 8 && png[28] == 0, "gamescope's PNG has 8 bits a channel and is not interlaced");
+        using var packed = new MemoryStream();
+        for (var at = 8; at + 12 <= png.Length; at += 12 + Big(png[at..])) {
+            if (png.Slice(at + 4, 4).SequenceEqual("IDAT"u8)) {
+                packed.Write(png.Slice(at + 8, Big(png[at..])));
+            }
+        }
+        packed.Position = 0;
+        using var plain = new System.IO.Compression.ZLibStream(packed, System.IO.Compression.CompressionMode.Decompress);
+        var (row, above, pixels) = (new byte[width * bytes], new byte[width * bytes], new uint[width * height]);
+        for (var y = 0; y < height; y++) {
+            var filter = plain.ReadByte();
+            plain.ReadExactly(row);
+            for (var i = 0; i < row.Length; i++) {
+                var (a, b, c) = (i < bytes ? 0 : row[i - bytes], (int)above[i], i < bytes ? 0 : above[i - bytes]);
+                var (pa, pb, pc) = (Math.Abs(b - c), Math.Abs(a - c), Math.Abs(a + b - (2 * c)));
+                row[i] += (byte)(filter switch { 0 => 0, 1 => a, 2 => b, 3 => (a + b) / 2, 4 => pa <= pb && pa <= pc ? a : pb <= pc ? b : c, _ => throw new LawFailure($"a PNG row's filter is 0 to 4: {filter}") });
+            }
+            for (var x = 0; x < width; x++) {
+                pixels[(y * width) + x] = (uint)(row[x * bytes] << 16 | row[(x * bytes) + 1] << 8 | row[(x * bytes) + 2]);
+            }
+            (row, above) = (above, row);
+        }
+        return new(width, height, pixels);
+    }
+
     /// <summary>The window on the X server whose _NET_WM_PID is the process (os.linux sets it), in 24-bit true colour.</summary>
     public static Picture? OfProcess(int pid) {
+        if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("GAMESCOPE_WAYLAND_DISPLAY"))) {
+            return OfGamescope();
+        }
         var c = xcb_connect(0, 0);
         try {
             var root = *(uint*)xcb_setup_roots_iterator(xcb_get_setup(c)).Data;

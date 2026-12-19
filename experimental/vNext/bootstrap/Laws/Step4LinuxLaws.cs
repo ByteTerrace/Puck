@@ -206,7 +206,8 @@ public static partial class Step4LinuxLaws {
         foreach (var l in mine) {
             Console.WriteLine("gamescope: " + l);
         }
-        Assert.True(mine.Any(l => l.StartsWith("1 of 1 laws hold", StringComparison.Ordinal)), $"under gamescope, {law} holds: {string.Join(" | ", mine.Where(l => l.StartsWith("FAIL", StringComparison.Ordinal)))}");
+        // the name may select others that begin with it (step4/replay-silent): each must hold
+        Assert.True(lines.Any(l => l.StartsWith($"pass {law} (", StringComparison.Ordinal)) && mine.Any(l => l.Contains("laws hold, 0 failed, 0 not run", StringComparison.Ordinal)), $"under gamescope, {law} holds: {string.Join(" | ", mine.Where(l => l.StartsWith("FAIL", StringComparison.Ordinal)))}");
     }
     /// <summary>
     /// The review point's replay, on Linux and Windows: the golden trace's recording played through the real stub with the window up,
