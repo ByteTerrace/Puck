@@ -1,4 +1,4 @@
-# the slice's shape block: pos and vel, vec2<fixed> each, 32 bytes; its SHA-256 is shape's layout hash
+# the slice's shape block: pos and vel, fixed64x2 each, 32 bytes; its SHA-256 is shape's layout hash
 # 98 bytes; the comment after each line is the offset of its first byte
 50 55 43 4b 4c 41 59 01 01 00 00 00 20 00 00 00 # 0000
 08 00 00 00 03 00 00 00 02 00 00 00 00 00 00 00 # 0010

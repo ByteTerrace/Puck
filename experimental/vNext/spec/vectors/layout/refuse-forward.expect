@@ -1,3 +1,3 @@
-meaning: vec2's element points at type 5, which is not earlier in the table
-defect: the u32 at 40 (vec2's element) is 5
+meaning: fixed64x2's element points at type 5, which is not earlier in the table
+defect: the u32 at 40 (fixed64x2's element) is 5
 expect: refuse LAY03
