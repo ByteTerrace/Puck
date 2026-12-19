@@ -370,7 +370,7 @@ public sealed partial class Checker {
         Ty? type = typed is { } t ? Type(t) : null;
         Expr first, end;
         if (type is null && Flexible(parts[0]) && Flexible(parts[1])) {
-            type = Ty.U32;
+            type = EitherNegative(parts[0], parts[1]) ? Ty.I32 : Ty.U32;
         }
         if (type is null) {
             (first, end) = Pair(parts[0], parts[1], null);
