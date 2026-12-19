@@ -48,7 +48,7 @@ public static class M2Replay {
                 inputs.Add(new TickInput((ulong)inputs.Count + 1, null, Seq<Route>.Empty, x == 0 && y == 0 ? Seq<Command>.Empty : new[] { new Command(0, bytes) }, Seq<Sample>.Empty, Seq<Event>.Empty, Seq<Ack>.Empty));
             }
         }
-        return new Recording(Slice.World, inputs.ToArray());
+        return new Recording(Slice.Of, inputs.ToArray());
     }
 
     // The recording played through the real stub and node, with no display, and the three updates scheduled: every tick's chain and state
@@ -63,7 +63,7 @@ public static class M2Replay {
         foreach (var leg in legs) store.Put(leg.World.Plan.Encode());
         StubLaws.Install(store.Path, product.Plan, legs[0].World.Plan);
         var recording = Stick();
-        var tape = store.Put(recording.Encode());
+        var tape = store.Save(recording.Encode());
         var id = Slice.World.ToString()[..8];
         var (lines, said) = StubLaws.Played(store.Path, id, [tape.ToString(), .. legs[1..].SelectMany(l => new[] { "--switch", $"{l.From}", l.World.Plan.Hash.ToString() })]);
         var model = NodeLaws.Model(Slice.World, recording, legs);

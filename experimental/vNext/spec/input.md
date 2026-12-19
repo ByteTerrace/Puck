@@ -5,13 +5,15 @@ Each world advances from one canonical `TickInput` per tick (`bootstrap/Formats/
 ## 1. Identities
 
 ```
-WorldId = SHA-256(tag("puck.world.v1") ‖ owner[32] ‖ str family ‖ nonce[16])
-NodeId  = SHA-256(97-byte SEC1 P-384 public key)
+identity = federation[32] ‖ maker[32] ‖ family[64] ‖ nonce[16]           (144 bytes, src/std/identities.puck)
+WorldId  = SHA-256(tag("puck.world.v2") ‖ identity)
+NodeId   = SHA-256(97-byte SEC1 P-384 public key)
 ```
 
-`owner` is the SHA-256 of the owner's 97-byte root public key (`spec/release.md` §0), and `nonce` is 16 random bytes
-drawn once at genesis. An installed machine persists `(family, nonce, WorldId)` in its install record (`spec/release.md`
-§4); worlds started from a recording (§2) or checkpoint (§4) take the `WorldId` carried there. Each world counts ticks
+`federation` is the SHA-256 of its 97-byte root public key (`spec/release.md` §0), and says where the world is played. `maker` is who
+made it, and zero while nobody has a key. `family` is 1 to 64 UTF-8 bytes without spaces and zeros after them. `nonce` is 16 random
+bytes drawn once at genesis. The install record (`spec/release.md` §4), the boot record, a recording (§2) and a checkpoint (§4) carry the
+identity and never the `WorldId` beside it, so none can contradict itself and each names its world alone. Each world counts ticks
 independently from 1.
 
 ## 2. `TickInput`
@@ -41,7 +43,7 @@ checker cannot test pending events, sender identity, sequence continuity or ackn
 A **recording** captures seat commands from tick 1 without gaps (`INP11`, `INP21`):
 
 ```
-recording = tag("puck.recording.v1") ‖ world[32] ‖ TickInput_1 ‖ TickInput_2 ‖ …
+recording = tag("puck.recording.v2") ‖ identity[144] ‖ TickInput_1 ‖ TickInput_2 ‖ …
 ```
 
 With `puck run --record`, a device world starting at genesis records commands only, through the last whole tick
@@ -65,13 +67,13 @@ computed tick `t`: the proposed plan when a switch succeeded, or the old plan wh
 ```
 lease body  = tag("puck.lease.v1") ‖ world[32] ‖ u32 epoch ‖ holder[32] ‖ u64 from tick ‖ checkpoint[32] ‖ previous lease[32]
 lease       = lease body ‖ signer[32] ‖ str scheme ‖ u32 n ‖ sig[n]        (ecdsa-p384-sha384, n = 96; INP17–INP20)
-checkpoint  = tag("puck.checkpoint.v2") ‖ world[32] ‖ u32 epoch ‖ u64 tick ‖ chain[32] ‖ plan[32] ‖ state[16] ‖ snapshot[32]
+checkpoint  = "puck.checkpoint.v3" zero-padded to 20 ‖ u32 epoch ‖ u64 tick ‖ identity[144] ‖ chain[32] ‖ plan[32] ‖ state[16] ‖ snapshot[32]        (288 bytes)
 ```
 
 Sign the body alone and hash the entire signed record. Follow `release.md` §0. Wrong scheme or length gives
 `INP17`, wrong signer or failed verification `INP18`, high S `INP19` and out-of-range scalars `INP20`.
 The owner signs epoch 0 from tick 1 with zero checkpoint and previous lease. The checkpoint names the plan,
-chain, state fingerprint and SHA-256 of the raw arena after its tick. Version 1 is refused (`INP01`, `NOD16`).
+chain, state fingerprint and SHA-256 of the raw arena after its tick. Another version is refused (`INP01`, `NOD16`).
 Open: verify lease succession at transfer. Only the previous holder signs epoch `e + 1`, naming its last checkpoint, the previous lease and the next tick.
 
 A checkpoint made as the world plays has the snapshot `tag("puck.save.v1") ‖ world[32] ‖ u64 tick ‖ arena`, so that no other world, tick or quit
@@ -197,8 +199,8 @@ and buttons `0x130..0x13f` (bit `code − 0x130`) as a `Stick`. Other events hav
 
 ## Example of the first tick
 
-Take an owner digest of 32 bytes of `0x01`, family `slice` and a nonce of 16 zero bytes.
-`WorldId` is `6adffdc80fda66420446411d653ccfdde10a06598641fe536064766446873f61`.
+Take a federation of 32 bytes of `0x01`, no maker, family `slice` and a nonce of 16 zero bytes.
+`WorldId` is `394082cb82369eadc429c5c0e1edd8c80bd83ed6f2529b503934a522d6e58b8a`.
 At tick 1 seat 0 pushes right. With no ports or switch, the 29 bytes of `TickInput` are
 
 ```text
@@ -207,7 +209,7 @@ At tick 1 seat 0 pushes right. With no ports or switch, the 29 bytes of `TickInp
 ```
 
 With epoch 0 and genesis plan `67fc35c1e2d4bdf56532467c27ac78d6318d02deb71764d1bed0744cfdfa5eb7`,
-§3 gives `chain_1 = 6cc6d115a05c4328421bed1f39f633608e5376f977c489f69d0ea2207de375b8`.
+§3 gives `chain_1 = 3ff203287c8bbb187cb667f7983df5e147c54993c8304c9fef40f12b5060d55d`.
 
 For a route change, suppose port 0 has accepted sequence 3. Switching its source at tick 9 resets
 the floor to zero before delivery, so sequence 1 from the new source can arrive on tick 9.

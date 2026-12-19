@@ -17,7 +17,7 @@ public static partial class StubLaws {
         var zero = new string('0', 64);
         var manifest = Encoding.ASCII.GetBytes($"puck-release 1\nchannel test\nsequence 1\nparent {zero}\nstub linux {zero} 0\nstub win {zero} 0\nnode {(Windows ? "win" : "linux")} {node.Hash} {node.Encode().Length}\nworld slice {world.Hash} {world.Encode().Length}\nsigner {zero}\nsignature ecdsa-p384-sha384 {new string('0', 192)}\n");
         Put(root, manifest);
-        File.WriteAllText(Path.Combine(root, "install"), InstallRecord.Sealed($"puck-install 1\nchannel test\nactive {Hex(Digest.Of("the active stub"u8.ToArray()))}\nprevious {zero}\ntrial {zero}\nattempts 0\nmanifest {Hex(Digest.Of(manifest))}\nsequence 1\n"));
+        new InstallRecord { Active = Digest.Of("the active stub"u8), Manifest = Digest.Of(manifest), Sequence = 1 }.Write(root);
     }
 
     // 'puck run <store> --play slice' with these options, until the node says the recording is played: its tick lines of the world, and the first of what else it said.
@@ -40,12 +40,11 @@ public static partial class StubLaws {
     }
 
     // A store installed at the channel's head as it is now, with the server in its record and this machine's stub under stubs/.
-    static string StoreAt(string name, TestChannel channel, (string Hex, byte[] Bytes) stub, string more = "") {
+    static string StoreAt(string name, TestChannel channel, (string Hex, byte[] Bytes) stub) {
         var store = Path.Combine(Fresh(name), "store");
         foreach (var b in channel.Objects) Put(store, b);
         PutStub(store, stub);
-        var zero = new string('0', 64);
-        File.WriteAllText(Path.Combine(store, "install"), InstallRecord.Sealed($"puck-install 1\nchannel test\nserver {channel.At}\nactive {stub.Hex}\nprevious {zero}\ntrial {zero}\nattempts 0\nmanifest {channel.Head!.Name}\nsequence {channel.Head.Sequence}\n{more}"));
+        new InstallRecord { Server = channel.At, Active = Digest.Of(stub.Bytes), Manifest = channel.Head!.Name, Sequence = channel.Head.Sequence }.Write(store);
         return store;
     }
 
@@ -56,11 +55,10 @@ public static partial class StubLaws {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllBytes(path, stub.Bytes);
         if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-    }
-
-    // The os module's calls that change the disk, what each gives when the disk refuses it, and the paths it is given.
+    }    // Each step of the os module's that changes the disk, what it gives when the disk refuses it, and the paths it is given.
     static readonly (string Head, string Name, string Refused, string Paths)[] Writes = [
-        ("export fn open_new(path: ptr) -> u64 {", "create", "0", "path = path, to = null"), ("export fn write(file: u64, bytes: ptr, count: u64) -> bool {", "write", "false", "path = null, to = null"),
+        ("export fn open_new(path: ptr) -> u64 {", "create", "0", "path = path, to = null"), ("export fn open_over(path: ptr) -> u64 {", "over", "0", "path = path, to = null"),
+        ("export fn write(file: u64, bytes: ptr, count: u64) -> bool {", "write", "false", "path = null, to = null"),
         ("export fn sync(file: u64) -> bool {", "sync", "false", "path = null, to = null"), ("export fn rename(from: ptr, to: ptr) -> bool {", "rename", "false", "path = from, to = to"),
         ("export fn remove(path: ptr) -> bool {", "remove", "false", "path = path, to = null"), ("export fn create_dir(path: ptr) -> bool {", "mkdir", "false", "path = path, to = null"),
         ("export fn sync_dir(path: ptr) -> bool {", "syncdir", "false", "path = path, to = null"), ("export fn make_executable(path: ptr) -> bool {", "chmod", "false", "path = path, to = null"),
@@ -219,8 +217,9 @@ public static class MappedModules {
 }
 
 public static class Slice {
-    // The replay world id: owner key 32 × 0x01, family 'slice', nonce zero (spec/input.md §1).
-    public static Digest World { get; } = WorldId.Make(new Digest(Enumerable.Repeat((byte)1, 32).ToArray()), "slice", new byte[16]);
+    // The world that a replay is of (spec/input.md §1): a federation of 32 × 0x01, no maker, the family 'slice', its nonce zero.
+    public static Identity Of { get; } = new(new Digest(Enumerable.Repeat((byte)1, 32).ToArray()), default, "slice", new string('0', 32));
+    public static Digest World { get; } = Of.World;
 
     // shape.tick on the reference evaluator: vel = vel × drag + dir × accel - clamp(vel, -unit, unit), unit one raw step, so
     // every speed comes to exactly 0 once the stick is still; pos = clamp(pos + vel, -1, 1).

@@ -95,6 +95,7 @@ The platform wakes the tick thread after publishing device events. A window clos
 the same ring. The platform keeps pumping while the frame finishes its last presentation and the swapchain
 worker stops. It closes the GPU before destroying the window. The tick thread waits for both the platform
 and the worker to finish before returning to the stub.
+If Vulkan reports device loss during play, the frame thread logs it and requests the same checkpointed stop.
 
 On Linux a window that another client destroys, or whose X connection is lost (the server ended it, or died), even while it opens,
 is a window close too: the log says so in one line, the worlds keep their checkpoints and `run` returns 0.
@@ -124,7 +125,7 @@ due tick, even within a batch on a late wake (`node/quit-during-catch-up`). A qu
 same way: once the worker and the platform have returned, each world that ticked in this run is kept as a checkpoint
 (`spec/input.md` §4) after the tick in hand: its arena's raw bytes, then the checkpoint naming them, both through
 `host.store`, and a log line `world <family> <id>: checkpoint <hash> after tick <t>`. A world of devices also gets the
-install record's line through `host.checkpoint` (entry 29); a replay's only the log line, which `--from` takes.
+install record's names through `host.checkpoint` (entry 29); a replay's only the log line, which `--from` takes.
 
 A boot world with a checkpoint is prepared under the checkpoint's plan, its snapshot restored as the arena and checked (its
 layouts, `LAY10`, and its state hash), its chain, epoch and tick taken, and a replay's recording played on from the next

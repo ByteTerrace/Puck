@@ -3,6 +3,7 @@
 // A plan here has no ports yet (plans.links), so a route, sample, event or acknowledgement names a port that is not there.
 module Inputs
 import Bytes
+import Identities
 import Layouts
 import Plans
 import Reader
@@ -154,11 +155,10 @@ export fn apply(from: ptr, plan: ptr, base: ptr) {
 
 // Checks a recording against the world and the plan its seats play in. 6004: it was made in another world.
 export fn recorded(from: ptr, length: u64, world: ptr, plan: ptr) -> u32 {
-  if length < 50 { return 3001 }
-  if not Bytes.equal(a = from, b = "puck.recording.v1", count = 18) { return 3001 }
-  if not Bytes.equal(a = from + 18, b = world, count = 32) { return 6004 }
+  if not Identities.is_recording(bytes = from, count = length) { return 3001 }
+  if not Identities.is_world(of = &Identities.Recorded(from).identity, id = world) { return 6004 }
   let r = stack(24)
-  Reader.open(r = r, from = from + 50, count = length - 50)
+  Reader.open(r = r, from = from + first(), count = sat(length - first()))
   var t: u64 = 0
   while Reader.left(r = r) > 0 bound 4294967295 {
     t = wrap(t + 1)
@@ -169,7 +169,7 @@ export fn recorded(from: ptr, length: u64, world: ptr, plan: ptr) -> u32 {
 }
 
 // Where the first record lies, and after a record the next: its header, its commands, then four empty counts.
-export fn first() -> u64 { return 50 }
+export fn first() -> u64 { return size(Identities.Recorded) }
 export fn commands(record: ptr) -> ptr { return record + 11 }
 
 // The address after a list of commands.

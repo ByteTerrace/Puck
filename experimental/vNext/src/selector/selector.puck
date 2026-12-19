@@ -16,13 +16,7 @@ import Cpu
 import Sha256
 import Cas
 import Http
-
-const zeros: [u8; 64] = [
-  48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48,
-  48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48,
-  48, 48, 48, 48, 48, 48
-]
-
+import Records
 // The most bytes a program the selector places or fetches may have.
 const program_most: u64 = 268435456
 
@@ -39,18 +33,6 @@ fn refused(text: ptr) -> u32 {
 
 fn stub_name() -> ptr { return if Os.platform() == 2 then "puck" else "puck.exe" }
 
-// Hashes and attempts have fixed widths, checked by Cas.read_install. Leave every other byte as read.
-fn rewrite(root: ptr, record: ptr, count: u64, made: u8, clear: bool) -> u32 {
-  let out = stack(65536)
-  Bytes.copy(to = out, from = record, count = count)
-  let attempts = Cas.value(text = out, count = count, key = "attempts ")
-  let trial = Cas.value(text = out, count = count, key = "trial ")
-  if u64(attempts) == 0 or u64(trial) == 0 { return 1 }
-  store(u8, attempts, made)
-  if clear { Bytes.fill(to = trial, value = 48, count = 64) }
-  return Cas.replace_install(root = root, before = record, before_count = count, after = out, after_count = count)
-}
-
 // <store>/stubs/<hex>/puck(.exe) into path.
 fn stub_path(root: ptr, hex: ptr, path: ptr) {
   let n = Bytes.append(to = path, at = 0, text = root)
@@ -61,8 +43,8 @@ fn stub_path(root: ptr, hex: ptr, path: ptr) {
   Bytes.append(to = path, at = u32(min(k, 700)), text = stub_name())
 }
 
-// Whether the file at path hashes to the 64 hex digits at hex.
-fn is_named(path: ptr, hex: ptr) -> bool {
+// Whether the file at path hashes to the 32 bytes at name.
+fn is_named(path: ptr, name: ptr) -> bool {
   let file = Cas.open_file(path = path)
   if file == 0 { return false }
   let context = stack(112)
@@ -90,42 +72,30 @@ fn is_named(path: ptr, hex: ptr) -> bool {
   if total != size { return false }
   let digest = stack(32)
   Sha256.finish(context = context, out = digest)
-  let named = stack(32)
-  return Bytes.unhex(to = named, from = hex, count = 32) and Bytes.equal(a = digest, b = named, count = 32)
+  return Bytes.equal(a = digest, b = name, count = 32)
 }
 
-// Whether the stub hex names is at path, its bytes its name. One that is missing or damaged (a disk, or a first install killed before it
-// placed it) is placed again from the store's object, which comes from the channel when it is missing or damaged itself.
-fn ready_stub(root: ptr, server: ptr, record: ptr, count: u64, hex: ptr, path: ptr) -> bool {
+// Whether the stub of that name is at path, which is made here, its bytes its name. One that is missing or damaged (a disk, or a first install killed
+// before it placed it) is placed again from the store's object, which comes from the channel when it is missing or damaged itself.
+fn ready_stub(root: ptr, server: ptr, r: &Records.Record, name: ptr, path: ptr) -> bool {
+  let hex = stack(80)
+  Bytes.hex(to = hex, from = name, count = 32)
   stub_path(root = root, hex = hex, path = path)
-  if is_named(path = path, hex = hex) {
+  if is_named(path = path, name = name) {
     // Its bytes do not say that it may be executed: a copy of the store may have lost that, or a selector from before write_program left it so.
     Os.make_executable(path = path)
     return true
   }
-  let digest = stack(32)
-  if not Bytes.unhex(to = digest, from = hex, count = 32) { return false }
-  var from = server
-  let own = stack(80)
-  let named = Cas.value(text = record, count = count, key = "server ")
-  if u64(from) == 0 and u64(named) != 0 {
-    var n: u64 = 0
-    while n < 64 and load(u8, named + n) != 10 bound 64 { n = n + 1 }
-    Bytes.copy(to = own, from = named, count = n)
-    store(u8, own + min(n, 64), 0)
-    from = own
-  }
+  let from = if server == null and load(u8, address(r.server)) != 0 then address(r.server) else server
   let view = stack(8)
   let length = stack(8)
-  if Http.open(server = from, root = root, name = digest, most = program_most, view = view, count = length) != 0 {
+  if Http.open(server = from, root = root, name = name, most = program_most, view = view, count = length) != 0 {
     return false
   }
   let placed = Cas.place(root = root, hex = hex, bytes = load(ptr, view), count = load(u64, length))
   Cas.drop(view = load(ptr, view))
-  if not placed or not is_named(path = path, hex = hex) { return false }
-  say(text = "placed the stub ")
-  Os.out(bytes = hex, count = 64)
-  say(text = " again\n")
+  if not placed or not is_named(path = path, name = name) { return false }
+  say_stub(before = "placed the stub ", name = name, after = " again\n")
   return true
 }
 
@@ -146,7 +116,7 @@ fn run_stub(path: ptr, root: ptr, server: ptr, trial: bool, selected: ptr) -> u6
   }
   // A different selector may promote between this read and the child's own read.
   n = Bytes.append(to = arguments, at = u32(min(n, 1700)) + 1, text = "--selected")
-  Bytes.copy(to = arguments + min(n, 1800) + 1, from = selected, count = 64)
+  Bytes.hex(to = arguments + min(n, 1800) + 1, from = selected, count = 32)
   store(u8, arguments + min(n, 1800) + 65, 0)
   let code = Os.run_program(path = path, arguments = arguments, n = count + 2)
   if code == 0x100000000 {
@@ -284,11 +254,12 @@ fn kept_record() -> u32 {
   return run_active
 }
 
-fn rolled_back(staged: ptr) -> u32 {
-  say(text = "rolled back the trial stub ")
-  Os.out(bytes = staged, count = 64)
-  say(text = "\n")
-  return again
+fn say_stub(before: ptr, name: ptr, after: ptr) {
+  let hex = stack(80)
+  Bytes.hex(to = hex, from = name, count = 32)
+  say(text = before)
+  Os.out(bytes = hex, count = 64)
+  say(text = after)
 }
 
 // What a trial leads to: read the record again and go on from it, run the active stub as the record stands, or end with the trial's code.
@@ -299,56 +270,52 @@ const ended: u32 = 2
 // A stub's exit code when another copy of the game runs every world it would have run (spec/release.md §4).
 const no_world_free: u64 = 3
 
-// The record's trial, the 64 digits at staged: its launch when none of it has begun, else the end of it.
-fn try_stub(root: ptr, server: ptr, record: ptr, count: u64, staged: ptr, made: u8, code: ptr) -> u32 {
-  var left = count
+// The record's trial: its launch when none of it has begun, else the end of it.
+fn try_stub(root: ptr, server: ptr, r: &Records.Record, code: ptr) -> u32 {
+  let staged = stack(32)
+  Bytes.copy(to = staged, from = address(r.trial), count = 32)
   var clear = true
-  if made != 50 {
+  if r.attempts < 2 {
     let path = stack(1024)
-    if not ready_stub(root = root, server = server, record = record, count = count, hex = staged, path = path) {
+    if not ready_stub(root = root, server = server, r = &r, name = staged, path = path) {
       say(text = "could not place the trial stub; running the active stub\n")
       return run_active
     }
     // Marked before it starts, so nothing can hold every launch: 1, and the stub makes it 2 as it begins. A 1 found here is a start that was
     // cut short before that, so it starts once more, marked 2. A refusal to start gives the attempt back.
-    let marked = rewrite(
-      root = root,
-      record = record,
-      count = count,
-      made = if made == 48 then 49 else 50,
-      clear = false,
-    )
-    if marked == 1 { return kept_record() }
-    if marked == 2 { return again }
+    r.attempts = if r.attempts == 0 then 1 else 2
+    let marked = Records.replace(root = root, r = &r)
+    if marked == Records.Replaced.changed { return again }
+    if marked != Records.Replaced.kept { return kept_record() }
     let result = run_stub(path = path, root = root, server = server, trial = true, selected = staged)
     store(u32, code, u32(min(result, 0xFFFFFFFF)))
-    left = Cas.read_install(root = root, buffer = record)
-    if left == 18446744073709551615 {
-      store(u32, code, Cas.refuse_install())
+    if not Records.read(root = root, to = &r) {
+      store(u32, code, Records.refuse(root = root))
       return ended
     }
-    let active = Cas.value(text = record, count = left, key = "active ")
-    if u64(active) != 0 and Bytes.equal(a = active, b = staged, count = 64) {
-      return if result == 2 then again else ended
-    }
-    let trial = Cas.value(text = record, count = left, key = "trial ")
-    if u64(trial) == 0 or not Bytes.equal(a = trial, b = staged, count = 64) { return again }
+    if Bytes.equal(a = address(r.active), b = staged, count = 32) { return if result == 2 then again else ended }
+    if not Bytes.equal(a = address(r.trial), b = staged, count = 32) { return again }
     // A trial that never started, or found another copy of the game running every world, has run nothing: it keeps its one attempt.
     clear = result != 0x100000000 and result != no_world_free
     if result == no_world_free {
-      rewrite(root = root, record = record, count = left, made = 48, clear = false)
+      r.attempts = 0
+      Records.replace(root = root, r = &r)
       return ended
     }
   }
-  let cleared = rewrite(root = root, record = record, count = left, made = 48, clear = clear)
-  if cleared == 1 { return kept_record() }
-  if cleared == 2 { return again }
-  return if clear then rolled_back(staged = staged) else run_active
+  r.attempts = 0
+  if clear { Bytes.fill(to = address(r.trial), value = 0, count = 32) }
+  let cleared = Records.replace(root = root, r = &r)
+  if cleared == Records.Replaced.changed { return again }
+  if cleared != Records.Replaced.kept { return kept_record() }
+  if not clear { return run_active }
+  say_stub(before = "rolled back the trial stub ", name = staged, after = "\n")
+  return again
 }
 
 // try_stub, by one copy of the game at a time: <store>/trial, which the system lets go of when its holder ends, is held for as long as the
 // trial runs. The trial of another copy is neither made twice nor rolled back under it.
-fn try_alone(root: ptr, server: ptr, record: ptr, count: u64, staged: ptr, made: u8, code: ptr) -> u32 {
+fn try_alone(root: ptr, server: ptr, r: &Records.Record, code: ptr) -> u32 {
   let lock = Cas.take_trial(root = root)
   if lock == 0 {
     say(
@@ -357,15 +324,7 @@ fn try_alone(root: ptr, server: ptr, record: ptr, count: u64, staged: ptr, made:
     )
     return run_active
   }
-  let next = try_stub(
-    root = root,
-    server = server,
-    record = record,
-    count = count,
-    staged = staged,
-    made = made,
-    code = code,
-  )
+  let next = try_stub(root = root, server = server, r = &r, code = code)
   Os.close(file = lock)
   return next
 }
@@ -373,53 +332,29 @@ fn try_alone(root: ptr, server: ptr, record: ptr, count: u64, staged: ptr, made:
 // The launch loop: a trial once, then the active stub; a stub's exit 2 sends it round again.
 fn launch(root: ptr, server: ptr) -> u32 {
   if not Cas.enter(root = root, create = false) { return 1 }
-  let record = stack(65536)
+  let r = stack(Records.Record)
   let path = stack(1024)
   for round in 0..16 {
-    let count = Cas.read_install(root = root, buffer = record)
-    if count == 18446744073709551615 {
-      return Cas.refuse_install()
-    }
-    let active = Cas.value(text = record, count = count, key = "active ")
-    let trial = Cas.value(text = record, count = count, key = "trial ")
-    let attempts = Cas.value(text = record, count = count, key = "attempts ")
-    if u64(active) == 0 or u64(trial) == 0 or u64(attempts) == 0 {
-      say(text = "refused REL17: the install record lacks its active, trial or attempts line\n")
-      return 1
-    }
-    let named = stack(80)
-    Bytes.copy(to = named, from = active, count = 64)
-    if not Bytes.equal(a = trial, b = address(zeros), count = 64) {
-      let staged = stack(80)
-      Bytes.copy(to = staged, from = trial, count = 64)
+    if not Records.read(root = root, to = &r) { return Records.refuse(root = root) }
+    if not Bytes.blank(from = address(r.trial), count = 32) {
       let code = stack(8)
       store(u32, code, 1)
-      let next = try_alone(
-        root = root,
-        server = server,
-        record = record,
-        count = count,
-        staged = staged,
-        made = load(u8, attempts),
-        code = code,
-      )
+      let next = try_alone(root = root, server = server, r = &r, code = code)
       if next == ended { return load(u32, code) }
       if next == again { continue }
     }
-    if not ready_stub(root = root, server = server, record = record, count = count, hex = named, path = path) {
-      let before = Cas.value(text = record, count = count, key = "previous ")
-      let older = stack(80)
-      if u64(before) != 0 { Bytes.copy(to = older, from = before, count = 64) }
-      let other = u64(before) != 0
-          and not Bytes.equal(a = before, b = address(zeros), count = 64)
-          and ready_stub(root = root, server = server, record = record, count = count, hex = older, path = path)
-      say(text = if other then "the active stub " else "refused: the active stub ")
-      Os.out(bytes = named, count = 64)
-      say(text = " is missing or damaged, and the channel does not give it")
-      say(text = if other then "; running the previous one\n" else "\n")
+    if not ready_stub(root = root, server = server, r = &r, name = address(r.active), path = path) {
+      let other = not Bytes.blank(from = address(r.previous), count = 32)
+          and ready_stub(root = root, server = server, r = &r, name = address(r.previous), path = path)
+      say_stub(
+        before = if other then "the active stub " else "refused: the active stub ",
+        name = address(r.active),
+        after = if other then " is missing or damaged, and the channel does not give it; running the previous one\n"
+            else " is missing or damaged, and the channel does not give it\n",
+      )
       if not other { return 1 }
     }
-    let code = run_stub(path = path, root = root, server = server, trial = false, selected = named)
+    let code = run_stub(path = path, root = root, server = server, trial = false, selected = address(r.active))
     if code != 2 { return u32(min(code, 0xFFFFFFFF)) }
   }
   say(text = "refused: sixteen stubs in a row asked for a restart\n")
@@ -447,7 +382,9 @@ fn install(root: ptr, server: ptr, channel: ptr, digest_text: ptr) -> u32 {
   }
   let view = stack(8)
   let length = stack(8)
-  if Cas.open_object(root = root, name = digest, view = view, count = length) != 0 { return 1 }
+  if Cas.open_object(root = root, folder = Cas.Folder.objects, name = digest, view = view, count = length) != 0 {
+    return 1
+  }
   if not Cas.may_follow(root = root, name = digest) {
     return refused(text = "refused REL27: the stub's signature is not as good as the selector's")
   }

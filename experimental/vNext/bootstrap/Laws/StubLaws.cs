@@ -20,7 +20,7 @@ public static partial class StubLaws {
     static readonly Lazy<string> Linked = new(() => Link("program", "puck", [.. Sources, .. Released("Puck")]));
     static readonly Lazy<string> Selector = new(() => Link("selector-program", "selector", [
         Path.Combine(Src, "std"), Path.Combine(Src, "stub", "gates.puck"), Path.Combine(Src, "stub", "cas.puck"),
-        Path.Combine(Src, "stub", "http.puck"), SystemSources, Path.Combine(Src, "selector"), .. Released("Puck launcher")]));
+        Path.Combine(Src, "stub", "http.puck"), Path.Combine(Src, "stub", "records.puck"), SystemSources, Path.Combine(Src, "selector"), .. Released("Puck launcher")]));
 
     internal static string LinkProgram(string name, string source) {
         var file = Path.Combine(Fresh(name), "program.puck");
@@ -106,9 +106,5 @@ public static partial class StubLaws {
             Seq<Copy>.Empty, Seq<Seat>.Empty, Seq<Port>.Empty, Seq<PlanExport>.Empty, Seq<MigrationEntry>.Empty, 0, Seq<Copy>.Empty, Seq<TargetProgram>.Empty, budget).Encode();
     }
 
-    static InstallRecord RecordOf(string store) {
-        using var reader = new StreamReader(new FileStream(Path.Combine(store, "install"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete));
-        return InstallRecord.Parse(reader.ReadToEnd());
-    }
     static (string Hex, byte[] Bytes) StubA => (Hex(Digest.Of(File.ReadAllBytes(Linked.Value))), File.ReadAllBytes(Linked.Value));
 }

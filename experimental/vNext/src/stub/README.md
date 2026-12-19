@@ -11,6 +11,7 @@ The stub, launched by the [selector](../selector/selector.puck) (the two OS-star
 | `Map`, `Pkm`, `Plan`, `Pool` | the two-phase map (`spec/image.md` §5) into the image pool, the image and plan readers |
 | `Gates` | the 64 gates' table (`spec/abi.md` §6); their bodies are in each os module |
 | `Cas`, `Http` | the store and the channel client (`spec/channel.md`) |
+| `Records` | the install record (`spec/release.md` §4): read, replaced and refused here for the stub and the selector |
 | `Release` | the manifest and certificate readers (`spec/release.md` §1 and §2) |
 | `Root` | the compiled-in root: for a release `root.puck`, the owner's public key as `puck-channel root` prints it, which the owner generates and the repository does not hold; for the laws `test-root/root.puck` |
 
@@ -38,16 +39,12 @@ word rings the bell the node gave, so the node finishes the tick in hand, checkp
 `stub/quit-switch` replays across the cut and quits again with nothing due. `stub/quit-trial-win` checks that only a
 trial that reached `ready` stays active.
 
-A kill (SIGKILL, `TerminateProcess`) starts no checkpoint. If it interrupts a quit, the last atomic replacement of
-`install` decides which checkpoint the next launch sees. Laws `stub/quit-resume`, `stub/quit-installed`,
-`stub/kill-restart` and `stub/kill-write-win` cover these launches.
+A kill (SIGKILL, `TerminateProcess`) starts no checkpoint. If it interrupts a quit, the newest whole copy of the
+install record decides which checkpoint the next launch sees. Laws `stub/quit-resume`, `stub/quit-installed`, `stub/kill-restart`
+and `stub/kill-write-win` cover these launches.
 
-The selector and stub read the same install record through `Cas.read_install`, which checks the record's last line, the SHA-256 of
-all before it, and gives the lines without it; `write_install` adds it. A record that does not match is refused (`REL17`), starts nothing and is left as it lies
-(`stub/record-every-byte`). Its bound covers
-the header and all 120 retained identities, each with a 64-byte family and a checkpoint, including families absent from
-the current release; `Cas.replace_install` writes none larger, and both say which bound was passed (`stub/record-bounds`).
-`stub/quit-many-worlds` crosses the first 4 KiB with a checkpoint and relaunches, and `stub/promote-full` promotes a trial with the fullest record.
+`stub/record-every-byte` changes, takes out and doubles the bytes of every field of the record: in one copy, and a launch goes on from the
+other; in both, and nothing starts and nothing is written.
 
 On a duplicate write the store verifies the existing bytes. Linux syncs the directories even on a match, since the
 previous writer may have died just after the rename. Windows requests write-through on the rename and flushes
@@ -60,14 +57,12 @@ save. A failed write may leave an unused object because it could also have repai
 
 ## Records under a reader
 
-The selector and stub use `Cas.replace_install` for every install record write, including the first.
-`Cas.write_named` publishes the record and programs by the same rename. A failed lock acquisition refuses a write.
-The player can still run an existing release from a read-only store. See
-[release §4](../../spec/release.md#4-the-install-record-and-the-selector) and `stub/copies-record`. On Windows
-the os module requests POSIX semantics so a reader sharing deletion can finish on the old file. Where they are
-unavailable it uses `MoveFileExW`. `Cas` waits up to half a second for a blocking reader, then refuses (`REL23`).
+A failed lock acquisition refuses a change of the install record, and the player can still run an existing release from a read-only
+store. Programs and objects are renamed into place. `Cas` waits up to half a second for a program that holds one without sharing, then
+refuses. A failed size query or incomplete record read also stops launch, even if the other copy is whole.
+See [release §4](../../spec/release.md#4-the-install-record-and-the-selector) and `stub/copies-record`.
 The selector passes the chosen digest with `--selected`. A `--trial` launch requires that digest to match
-the marked trial before it records the start or runs the paired release. The `tried` line alone can also
+the marked trial before it records the start or runs the paired release. `tried` alone can also
 describe a rolled-back release.
 
 `ready` touches no file. It starts
@@ -89,19 +84,16 @@ the bound; a row without one rests on the code named.
 | | a server | a request's `Host`, 4,096 bytes with the rest | `Cas.endpoint` takes `a.b.c.d:port`, 21 bytes at most, without leading zeros, on the command line and in the record |
 | | a channel | the request path | `Cas.channel_ok` checks 1 to 32 of a-z, 0-9 and - on install and on every read |
 | the selector | the stub's arguments | 2,048 bytes | a root of 512, an optional server of 21, the trial flag, selection flag and digest all fit |
-| the install record | the file | 65,536 bytes | `Cas.read_install`: the record's bounds, `spec/release.md` §4 (`stub/record-bounds`) |
-| | its names, sequence, channel, server | 80, 20 digits, 32, 64 | each copy's own count; a name is read as hex before it is used |
-| | its worlds | 128 bytes each, 120 | `launch_installed` refuses a family over 64 bytes, and reads no line past the record's end |
-| | a new record | 65,536 bytes | each loop stops a longest line, 271 bytes with its newline, short of the end; `Cas.replace_install` refuses one past the record's bounds |
+| the install record | a copy's file | pages of its size | `Records.read_copy`: 48 bytes to 1 MiB, its digest, its version, the struct's exact size and at most 120 worlds (`stub/record-every-byte`) |
 | the network | a response's head | 16,384 bytes | `Http.more` asks for what is left; a head over 8,192 is `CHN07` |
 | | a body | a file, or the caller's buffer | to a file, its `Content-Length`; to a buffer, code 12 when that is larger |
 | | a manifest, a certificate | 65,536 and 4,096 lines of 16 bytes, 8 fields, 512 bytes of results | `Release.split` and `fields` refuse more; keys and signatures have their length checked before `unhex` |
-| | a manifest's worlds | a launch's 48, the record's 120 | `Release.manifest` refuses a 49th and a family over 64 bytes; `worlds_fit` a family the record has no place for (`stub/record-worlds-full`) |
+| | a manifest's worlds | a launch's 48, the record's 120 | `Release.manifest` refuses a 49th and a family over 64 bytes. On update `give_worlds` checks room even for replayed families (`stub/copies-record`). |
 | the store | an object | pages of its size | `Cas.open_object`: at most 4 GiB, its hash its name |
 | | a plan | the object's bytes | `Plan.check` walks the code, the blocks, the targets and the pools, each inside the plan, and each block inside the arena |
 | | a plan's arena and entry block | the arena's pages | `Plan.check` refuses a block outside it, and a swapped plan's arena is no larger than the first's (`stub/arena-bounds`) |
 | | an image | its extent in the code pool | `Pkm.check` before any field is used; `Map` gives each a slot count that matches its plan's |
-| | a recording, a checkpoint | the object's bytes | `commands_only` asks before each field; a checkpoint is 175 bytes |
+| | a recording, a checkpoint | the object's bytes | `commands_only` asks before each field; `Identities.is_checkpoint` takes 288 bytes exactly |
 | the OS | its own path | 1,024 bytes | Windows: a longer one is refused. Linux: `readlink` cuts it at 1,023, and `root_fits` refuses what is left |
 | | a Windows file path | 1,024 UTF-16 units | `path_units` rejects invalid or oversized text and converts separators for extended paths |
 | the node | a log line | 4,096 bytes | `Host.log` copies a shorter one and writes a longer one where it lies |

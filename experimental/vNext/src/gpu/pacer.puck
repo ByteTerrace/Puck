@@ -1,5 +1,5 @@
 // The pacer (spec/frame.md §6): when each frame starts. It is given times, in host.now_ns's clock, and gives times: when the display last
-// refreshed (Os) and when a wait for a present came back. It knows nothing of where they come from, so a law runs it alone.
+// refreshed (Os) and when a wait for a present came back. It knows nothing of where they come from.
 //
 // The frame thread runs all of it and writes every field.
 module Pacer

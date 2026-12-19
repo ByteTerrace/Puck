@@ -33,7 +33,7 @@ and [architectural decisions](../design/choice.md).
 - **Canonical form.** Wire formats have one encoding per value. A reader can check this by decoding, re-encoding and
   comparing the bytes. PIR text is a working notation.
 - **Magic.** Images, plans, layouts and frame programs start with eight bytes. The first seven are ASCII
-  (`PUCKPKM`, `PUCKPLN`, `PUCKLAY` or `PUCKFRM`), followed by the binary version byte `01`.
+  (`PUCKPKM`, `PUCKPLN`, `PUCKLAY` or `PUCKFRM`), followed by the version, one byte.
 - **Refusals** pair a code (three file letters and two digits: `ABI`, `PKM`, `PIR`, `LAY`, `PLN`, `INP`, `FIX`, `FRM`,
   `BUD`, `REL`, `CHN`, `EXE`, and `NOD` in `../src/node/README.md`) with a description of the problem and its fix. Language
   diagnostics (one letter, three digits) live in `lang.md`.
