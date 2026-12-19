@@ -140,7 +140,7 @@ This is the PCG reference's `pcg32_srandom_r` with those two numbers, so a strea
 
 | Code | Text (the evaluator's, filled in) |
 |---|---|
-| `FIX01` | `{raw} is not a {type} value: the range is symmetric and MIN is excluded; whatever produced it saturated wrongly, so saturate to ±(2^k - 1)` |
+| `FIX01` | `{raw} is not a {type} value: the range is symmetric and MIN is excluded; whatever produced it saturated wrongly, so saturate to ±(2^{k} - 1)` |
 | `FIX02` | `division by zero: the divisor of {op} must be proved non-zero; guard it with 'if b != 0' or divide by a constant` |
 | `FIX03` | `literal {text} is outside {type}'s range ±{max}; write a smaller literal or use 'fixed'` |
 | `FIX04` | `clamp's lower bound {lo} is above its upper bound {hi}; swap the bounds` |
@@ -150,10 +150,6 @@ This is the PCG reference's `pcg32_srandom_r` with those two numbers, so a strea
 
 ## Vectors
 
-`spec/vectors/fixed/*.txt`, one law per file (`fixed/<case>`), every line a case (`spec/vectors/README.md` gives the
-line grammar). They cover: ties in both directions and both signs for `mul` and `div`; saturation of `add`, `sub`,
-`mul` and `div` at both ends; division by `±1 ulp` and of the extremes; `fixed32` saturation; every conversion,
-`snorm16`'s Vulkan rule at its extremes and midpoints; literals (`0.004`, `0.9`, `0.006` and ties); integer plain, wrap and sat forms at every
-width's edges, truncating `div` and `rem` of negative operands, shifts; the PCG32 reference sequence and the seed rule;
-and every refusal code (`refuse.txt`). A second law (`fixed/rational-agrees`) checks the evaluator against an independent
-exact-rational implementation over 200,000 seeded random operand pairs.
+[`fixed/`](vectors/README.md#fixed): one law per file, every line a case; [`vectors/README.md`](vectors/README.md) gives the line grammar. Each operation has its
+ties in both directions and signs, its saturation at both ends, its extremes and its widths' edges, and each refusal code a line.
+Law `fixed/rational-agrees` checks the evaluator against an independent exact-rational implementation over 200,000 seeded random operand pairs.

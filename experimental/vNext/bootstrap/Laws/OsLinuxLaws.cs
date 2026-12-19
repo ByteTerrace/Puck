@@ -49,7 +49,7 @@ public static unsafe class OsLinuxLaws {
             var entries = order.Select(m => new CodeEntry(Compiled.Modules[m].Image, Compiled.Modules[m].Code!.Imports.Select(Slot).ToArray())).ToList();
             var plan = Plans.Slice with { Code = entries.ToArray() };
             code = new ProductLaws.Mapping(plan, ProductLaws.Objects(Compiled));
-            host = Native.Load(HostPir, ["log", "now_ns", "sym", "object", "wait", "wake", "quiescent", "call0", "call1", "call2", "call3", "call4", "call5", "call6", "call7", "call8"], new Dictionary<string, nint> {
+            host = Native.Load(HostPir, ["log", "now_ns", "sym", "object", "wait", "wake", "quiescent", "call0", "call1", "call2", "call3", "call4", "call5", "call6", "call7", "call8", "call9"], new Dictionary<string, nint> {
                 ["host_log"] = (nint)(delegate* unmanaged<nint, ulong, void>)&Log,
                 ["host_now"] = (nint)(delegate* unmanaged<ulong>)&Now,
                 ["host_sym"] = (nint)(delegate* unmanaged<nint, nint, nint>)&Sym,
@@ -224,6 +224,11 @@ public static unsafe class OsLinuxLaws {
 
         fn @call8(%f: ptr, %a: u64, %b: u64, %c: u64, %d: u64, %e: u64, %g: u64, %h: u64, %i: u64) -> (u64) effect node {
           %r = callptr puck %f(%a, %b, %c, %d, %e, %g, %h, %i) -> (u64)
+          return %r
+        }
+
+        fn @call9(%f: ptr, %a: u64, %b: u64, %c: u64, %d: u64, %e: u64, %g: u64, %h: u64, %i: u64, %j: u64) -> (u64) effect node {
+          %r = callptr puck %f(%a, %b, %c, %d, %e, %g, %h, %i, %j) -> (u64)
           return %r
         }
         """;
