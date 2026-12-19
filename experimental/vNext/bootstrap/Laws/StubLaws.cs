@@ -52,7 +52,7 @@ public static partial class StubLaws {
     internal static string RootModule(byte[] point) => $"module Root\nconst key: [u8; {point.Length}] = ({string.Join(", ", point)})\nexport fn point() -> ptr {{ return address(key) }}\n";
 
     /// <summary>The laws' stub: a release stub's sources with the public test root.</summary>
-    static IEnumerable<string> StubFiles(ExecutablePlatform platform) =>
+    internal static IEnumerable<string> StubFiles(ExecutablePlatform platform) =>
         ReleaseFiles(platform).Where(f => Path.GetFileName(f) != "root.puck").Append(Path.Combine(Src, "stub", "test-root", "root.puck"));
 
     /// <summary>The laws' stub's sources for this machine, for a law that enters its modules in process.</summary>

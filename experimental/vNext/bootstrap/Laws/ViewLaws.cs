@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using Puck.Compiler;
+using Puck.Executables;
 
 namespace Puck.Laws;
 
@@ -60,6 +61,27 @@ public static unsafe partial class ViewLaws {
         foreach (var bad in new[] { "let w = v[0..max(length(v), n)]\nreturn length(w)", "if n > length(v) { return 0 }\nlet w = v[max(n, m)..]\nreturn length(w)", "if length(v) == 0 { return 0 }\nreturn u64(v[min(n, length(v))])", "let w = v[0..min(n, m)]\nreturn length(w)" }) {
             Assert.Equal("R011", Codes(bad), bad);
         }
+    }
+
+    // ---- what nobody checks
+
+    /// <summary>Each module of the stub that gives its word for a view, or gives a view or a table up for its address, and how often: the numbers only fall.</summary>
+    static readonly (string Module, int Claims, int Addresses)[] Unchecked = [("Http", 3, 3), ("Os", 0, 2), /* Windows's */ ("P384", 0, 28), ("Root", 0, 1), ("Sha256", 0, 1), ("Stub", 0, 1), ("Xxh3", 0, 10)];
+
+    /// <summary>A <c>claim</c> is what the checker cannot ask, so each stands where code that has no views yet gives an address, and goes when that code has them.</summary>
+    [Law("front/claims-only-fall")]
+    public static void Claims() {
+        var read = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var platform in new[] { ExecutablePlatform.Windows, ExecutablePlatform.Linux }) {
+            var sources = StubLaws.StubFiles(platform).SelectMany(p => Directory.Exists(p) ? Directory.GetFiles(p, "*.puck", SearchOption.AllDirectories) : [p]).Select(Path.GetFullPath).Distinct().ToArray();
+            read.UnionWith(sources);
+            var c = new Session().Compile([.. sources.Select(f => new Source(f, File.ReadAllText(f).ReplaceLineEndings("\n")))], false);
+            Assert.True(c.Succeeded, string.Join("\n", c.Diagnostics));
+            Assert.Equal(string.Join("\n", Unchecked.Where(u => u.Module != "Os" || platform == ExecutablePlatform.Windows)), string.Join("\n", c.Modules.Values.Select(m => (Module: m.Name, Claims: m.Symbol!.Claims.Count, Addresses: m.Symbol.Bared.Count)).Where(m => m.Claims + m.Addresses > 0).OrderBy(m => m.Module, StringComparer.Ordinal)),
+                $"what each module claims and gives up on {platform}; write a number that fell into the table, and say at the claim why one had to rise");
+        }
+        var elsewhere = Directory.GetFiles(Path.Combine(Paths.Root, "src"), "*.puck", SearchOption.AllDirectories).Select(Path.GetFullPath).Except(read).Where(f => File.ReadAllText(f).Contains("claim(", StringComparison.Ordinal));
+        Assert.Equal("", string.Join(' ', elsewhere), "modules with claims that this law does not read; give it their sources");
     }
 
     // ---- what must pass: the pieces of design/views, whole, as programs

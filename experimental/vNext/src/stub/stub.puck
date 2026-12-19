@@ -293,38 +293,43 @@ fn range(server: ptr, text: ptr, first_text: ptr, last_text: ptr) -> u32 {
   let last = decimal_argument(last_text)
   if first == 18446744073709551615 or last == 18446744073709551615 { return usage() }
   let part = Os.reserve(16777216)
-  let info = stack(128)
-  let code = Http.range(server, digest, first, last, part, 16777216, info)
+  let info = stack(Http.Response)
+  let code = Http.range(server, digest, first, last, part, 16777216, &info)
   if code != 0 {
     say_http(code)
     return 1
   }
   let hash = stack(32)
-  Sha256.hash(part, load(u64, info + 8), hash)
+  Sha256.hash(part, info.length, hash)
   say("206 bytes ")
-  say_number(load(u64, info + 16))
+  say_number(info.first)
   say("-")
-  say_number(load(u64, info + 24))
+  say_number(info.last)
   say("/")
-  say_number(load(u64, info + 32))
+  say_number(info.total)
   say(" ")
   say_hex(hash, 32)
   say("\n")
   return 0
 }
 
+fn say_tag(info: &Http.Response) {
+  let tag = info.tag[0..min(u64(info.tagged), 64)]
+  Os.out(address(tag), length(tag))
+}
+
 fn head(server: ptr, channel: ptr, known: ptr, wait_text: ptr) -> u32 {
-  // Http builds its path and headers in buffers made for a channel's name and a manifest's (spec/release.md §1), so nothing longer goes there.
+  // A channel's name is at most 32 characters and a manifest's 64 (spec/release.md §1).
   if Bytes.length(channel, 33) > 32 { return usage() }
   if u64(known) != 0 and not name(known, stack(32)) { return usage() }
   let wait = if u64(wait_text) == 0 then 0 else decimal_argument(wait_text)
   if wait > 3600 { return usage() }
   let text = Os.reserve(1048576)
-  let info = stack(128)
-  let code = Http.head_of(server, channel, known, u32(wait), text, 1048576, info)
+  let info = stack(Http.Response)
+  let code = Http.head_of(server, channel, known, u32(wait), text, 1048576, &info)
   if code == 304 {
     say("304 ")
-    Os.out(info + 40, u64(min(load(u32, info + 104), 64)))
+    say_tag(&info)
     say("\n")
     return 0
   }
@@ -333,11 +338,11 @@ fn head(server: ptr, channel: ptr, known: ptr, wait_text: ptr) -> u32 {
     return 1
   }
   let hash = stack(32)
-  Sha256.hash(text, load(u64, info + 8), hash)
+  Sha256.hash(text, info.length, hash)
   say("200 ")
-  Os.out(info + 40, u64(min(load(u32, info + 104), 64)))
+  say_tag(&info)
   say(" ")
-  say_number(load(u64, info + 8))
+  say_number(info.length)
   say(" ")
   say_hex(hash, 32)
   say("\n")
@@ -943,8 +948,8 @@ fn update(root: ptr, server: ptr, trial: bool) -> u32 {
   while digits < 20 and load(u8, sequence_text + digits) != 10 bound 20 { digits = digits + 1 }
   let last_sequence = Bytes.number(sequence_text, digits)
   let latest = Os.reserve(1048576)
-  let info = stack(128)
-  let code = Http.head_of(server, channel, known, 0, latest, 1048576, info)
+  let info = stack(Http.Response)
+  let code = Http.head_of(server, channel, known, 0, latest, 1048576, &info)
   if code == 304 { return 0 }
   if code != 0 {
     say("the channel gave no head (")
@@ -952,7 +957,7 @@ fn update(root: ptr, server: ptr, trial: bool) -> u32 {
     say("); running the installed release\n")
     return 0
   }
-  let size = load(u64, info + 8)
+  let size = info.length
   let m = stack(512)
   let verdict = accept(root, server, latest, size, last, last_sequence, m, null)
   if verdict == 255 { return 0 }
@@ -1033,15 +1038,15 @@ fn first_install(root: ptr, server: ptr, channel: ptr, own_text: ptr) -> u32 {
   let own = stack(32)
   if not name(own_text, own) { return usage() }
   let latest = Os.reserve(1048576)
-  let info = stack(128)
-  let code = Http.head_of(server, channel, null, 0, latest, 1048576, info)
+  let info = stack(Http.Response)
+  let code = Http.head_of(server, channel, null, 0, latest, 1048576, &info)
   if code != 0 {
     say("refused: the channel gave no head (")
     say_number(u64(code))
     say(")\n")
     return 1
   }
-  let size = load(u64, info + 8)
+  let size = info.length
   let m = stack(512)
   let zero = stack(32)
   let verdict = accept(root, server, latest, size, zero, 0, m, own)

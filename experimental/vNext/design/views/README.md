@@ -267,8 +267,6 @@ The new compiler is `vnext-codegen` at `e001ba9c99`, which has not landed. Both 
 access it proved is put to its values in the interpreter, at the last element as often as chance and the writer make it. It then compares the code with the interpreter. A wrong proof is a hole and not a wrong number, so this
 one counts: 80 programs ask some 9,500 proved accesses, some 1,600 with nothing to spare.
 
-**To come, with the first module that is converted:** a law that counts each module's `claim`s and `address`es of views and lets the counts only fall.
-
 ## 6. What it would not catch
 
 - **A wrong `claim`**, and each `load` and `store` through a `ptr` that is left.
@@ -279,6 +277,49 @@ one counts: 80 programs ask some 9,500 proved accesses, some 1,600 with nothing 
 - **Overlap.** `choice.md` 20 forbids writing through one argument what another reads, and `puckc` does not check it yet.
 - **Right programs it refuses:** one that passes a buffer of its own as scratch beside the caller's cursor (`E011`), and one that steps a `var` through a table of texts
   (`T026`), which an index does. None of the six pieces does either.
+
+## The first module: `src/stub/http.puck`
+
+The stub's channel client reads what a network sends, so it came first. It answers as it did: behind a scripted network and store the old file and the new one gave the same
+answers, sent the same bytes and stored the same bytes in 600,000 cases of random addresses, names, damaged heads, ranges and receive sizes.
+
+| | before | as views |
+|---|---|---|
+| lines, and lines of code | 366, 312 | 345, 280, and what `std.Texts` has for every module |
+| `load` and `store` | 74 | 0 |
+| `wrap` | 39 | 4 |
+| "no number" as 18446744073709551615 | 4 | 0 |
+| `claim` | none to count | 3 |
+| a head of 286 bytes read | 1,006 to 1,024 ns | 701 to 703 ns |
+| the same, functions on 32-byte lines | 1,068 to 1,080 ns | 776 to 780 ns |
+| a head's request written, up to the send | 993 to 998 ns | 877 to 889 ns |
+| the same, functions on 32-byte lines | 1,058 to 1,082 ns | 604 to 610 ns |
+
+Intel i5-8400, medians of 61 trials, the lowest and highest of three runs; each request also zeroes its 16 KiB connection. Copying a body costs the same. It seemed a third slower
+until functions began on 32-byte lines: the loop has the same bytes in both, and where its jump meets such a line it is slow, as Intel's JCC erratum says of this processor. The
+emitter puts functions on 16-byte lines today.
+
+**What is better.** The 128 bytes of a response had their offsets in a comment, and are a struct now. Every buffer had a size to be trusted (80, 128, 256, and 3,800 of 4,096) and is one
+writer now: what does not fit is refused, where `puck head` once overran. A read past a text's end is not a thing the file can say.
+
+**What is left to trust.** Three `claim`s, each where a caller still has a bare address: its texts (`given`), an object's 32-byte name (`ask`), and the memory a body goes to
+(`read_body`). They go when `stub.puck` and `Os.reserve` have views. `front/claims-only-fall` counts them, and every view or table given up for its address, by module.
+
+**What is clumsy,** worst first:
+
+1. *A function's promise about its result is lost.* `next` gives at most `most` bytes, and its callers must ask again: a branch in `read_body` and a `sat` in `store_body` that
+   never matter. `min(Bytes.length(p, 4096), 4096)` is the same.
+2. *An `else` that cannot happen still has to say something.* In `next`, `return none` reads as "the connection ended" and stands for "the buffer's marks are in order". A struct
+   cannot say that its `filled` is at most its buffer's length, so `min(c.filled, 16384)` stands twice too.
+3. *A loop's end teaches nothing,* so `decimal` counts digits that it proved to be there and then needs an `else` to cut them off.
+4. *A buffer may not go beside a writer,* even where the writer could not keep it: `put_number(&w, n)` makes its digits in a buffer and must add them one at a time. A `[u8]` never
+   becomes a `&[u8]`, so a place whose views all write cannot keep a view that only reads. The rule could say so.
+5. *A cursor or a writer begins in two statements,* `let r = stack(Texts.Cursor)` and then `r.rest = value`: seven times here.
+6. *There is no copy from a view to a view:* three loops, one of them in `Texts`.
+7. *Numbers in memory have no name,* so `let filled = c.filled` comes before each use that has to be proved.
+8. *Nothing empties a struct through its reference,* so a response must say nothing when it is handed in, which is said in words.
+
+A view of `next`'s is overwritten by the call after it, and only a comment says that.
 
 ## 7. Where it comes from
 

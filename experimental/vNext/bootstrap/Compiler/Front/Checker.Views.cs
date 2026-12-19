@@ -458,6 +458,7 @@ public sealed partial class Checker {
             return diagnostics.Any ? UnknownValue : Bad("T001", type.Span, "claim names what lies at an address as a view, [T] or &[T], and then says how many", Replace(type.Span, "[u8]"));
         }
         Node(s.Span, "it says what lies at an address");
+        module.Claims.Add(s.Span.Start);
         var at = Unwrapped(() => Coerce(Bind(args[1].Value, Ty.Ptr), Ty.Ptr, args[1].Value.Span));
         if (at.Type.IsUnknown || AsCount(args[2].Value) is not { } n) {
             return UnknownValue;

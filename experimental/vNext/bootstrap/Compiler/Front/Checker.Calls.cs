@@ -363,6 +363,7 @@ public sealed partial class Checker {
             }
             case "address" when Lengths(first) is { } whole: {
                 Node(s.Span, "it takes an address");
+                module.Bared.Add(s.Span.Start);
                 return After(whole.First, whole.At);
             }
             case "address": {
