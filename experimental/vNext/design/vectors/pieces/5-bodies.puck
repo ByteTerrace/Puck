@@ -17,7 +17,7 @@ export fn move(x: &[fixed; 256], y: &[fixed; 256], vx: &[fixed; 256], vy: &[fixe
   let vxs = &[fixedx4; 64](vx)
   let vys = &[fixedx4; 64](vy)
   for i in 0..64 {
-    let across = bounce4(xs[i], vxs[i] * drag)                 // a factor proved from 0 to 1: ten instructions, whatever the speed
+    let across = bounce4(xs[i], vxs[i] * drag)                 // drag is in [0, 1] even when speed spans the full range
     let down = bounce4(ys[i], vys[i] * drag - pull)
     xs[i] = across.at
     ys[i] = down.at

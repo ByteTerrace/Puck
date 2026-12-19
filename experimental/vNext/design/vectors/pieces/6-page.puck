@@ -26,13 +26,13 @@ export fn hash(page: [u8; 4096], secret: [u8; 192], lanes: &[u64; 8]) {
   to[1] = sum.high
 }
 
-// As a loop. lanes[i ^ 1] is written by one turn and read by another; that the order does not matter holds for wrapping sums alone.
+// As a loop. Read the neighbour's data so that each turn updates only its own accumulator.
 fn add_loop(lanes: &[u64; 8], data: [u8; 64], key: [u8; 64]) {
   for i in 0..8 together {
     let d = load(u64, data[i * 8..])
     let m = d ^ load(u64, key[i * 8..])
-    lanes[i ^ 1] = wrap(lanes[i ^ 1] + d)
-    lanes[i] = wrap(lanes[i] + (m & 0xffffffff) * (m >> 32))
+    let neighbour = load(u64, data[(i ^ 1) * 8..])
+    lanes[i] = wrap(lanes[i] + neighbour + (m & 0xffffffff) * (m >> 32))
   }
 }
 export fn hash_loop(page: [u8; 4096], secret: [u8; 192], lanes: &[u64; 8]) {

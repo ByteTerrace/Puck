@@ -1,21 +1,18 @@
-// A 32-byte hash read from 64 lowercase hex digits; false at anything else.
+// Read all 32 bytes. A bad digit contributes 255 before the shift or OR and makes the result false.
 module Hex
 
-struct Digits { value: u8x32 good: boolx32 }
-
-fn digits(c: u8x32) -> Digits {
+fn digits(c: u8x32) -> u8x32 {
   let number = wrap(c - 48)
   let letter = wrap(c - 97)
-  return Digits(value = if number <= 9 then number else wrap(letter + 10), good = number <= 9 or letter <= 5)
+  return if number <= 9 then number else if letter <= 5 then wrap(letter + 10) else 255
 }
 export fn read(text: [u8; 64], to: &[u8; 32]) -> bool {
   let half = [u8x32; 2](text)
   let high = digits(even(half[0], half[1]))                    // characters 0, 2, 4 and on
   let low = digits(odd(half[0], half[1]))                      // 1, 3, 5 and on
-  if bits(high.good and low.good) != 0xffffffff { return false }
   let out = &[u8x32; 1](to)
-  out[0] = high.value << 4 | low.value
-  return true
+  out[0] = high << 4 | low
+  return bits((high | low) >= 16) == 0
 }
 
 // As a loop. It reads two bytes a turn and writes one, so the compiler needs even and odd inside itself.
