@@ -49,8 +49,18 @@ public static class ViewLaws {
         // Count the evaluations too. A part uses its start twice, and another part may need only its address or only its length.
         const string parts = """
             module Parts
-            struct Cursor { calls: u64 rest: [u8] }
+            struct Boxed { rest: [u8] }
+            struct Cursor { calls: u64 rest: [u8] pad: [u8; 4] }
             fn next(c: &Cursor) -> u64 { c.calls = wrap(c.calls + 1) return c.calls }
+            fn some(c: &Cursor) -> [u8]? { return c.rest }
+            fn left(r: &Cursor, c: Boxed, b: u64, d: u64, i: i64) -> u64 {
+              if i < 0 {
+                let gone = sat(length(c.rest[0..i]) - 1) + length(some(&r)) else { return u64(u32(length(c.rest))) + length(r.pad) }
+                return gone
+              }
+              if b <= d and d <= length(c.rest) { return u64(u32(size(c.rest[0..b]))) + length(c.rest) }
+              return 0
+            }
             export fn run() -> u64 {
               let c = stack(Cursor)
               let data = stack([u8; 4])
@@ -59,11 +69,13 @@ public static class ViewLaws {
               if c.calls != 1 or length(first) != 3 { return 0 }
               let empty = first[0..min(next(&c), length(first))][0..0]
               if length(c.rest[0..]) != 3 { return 0 }
+              if left(&c, Boxed(rest = first), 2, 3, -1) != 7 or left(&c, Boxed(rest = first), 2, 3, 0) != 5 { return 0 }
               return c.calls
             }
             """;
         var made = new Session().Compile([new Source("parts.puck", parts)], false);
         Assert.True(made.Succeeded, string.Join("\n", made.Diagnostics));
+        _ = Lowering.Believed(made.Modules["Parts"].Symbol!);
         var pir = made.Modules["Parts"].Pir!;
         Assert.Equal(2L, (long)new Pir.Interpreter(pir, []).Call("run")[0][0], "each end runs once");
     }
