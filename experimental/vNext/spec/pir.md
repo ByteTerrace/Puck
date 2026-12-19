@@ -70,7 +70,7 @@ in the shortest form that reads back to the same bits (`0.1`, `1e-07`, `inf`); v
 
 | Text | Record | Meaning |
 |---|---|---|
-| `%x = const T lit` | `Const` | a literal (its bits per lane) |
+| `%x = const T lit` | `Const` | a literal (its bits per lane). The one address it writes is `const ptr null` |
 | `%x = add %a, %b` (also `sub mul div rem min max and or xor shl shr`) | `Binary` | by type: fixed and integer rules of spec/arithmetic.md, IEEE for floats; a vector and its scalar broadcast; integer `add sub mul` take `.wrap` or `.sat`, plain meaning proved in range |
 | `%x = mul.wide %a, %b` | `MultiplyWide` | the whole product of two `u64`, a `u128`, or of two `i64`, an `i128` (§3.5) |
 | `%s, %o = add.carry %a, %b, %c` / `%d, %o = sub.borrow %a, %b, %c` | `Carry` | one word of a longer sum or difference: `u64` operands, a `bool` in and a `bool` out (§3.5) |
@@ -119,7 +119,7 @@ after the push blocks, before the functions, in this order:
 |---|---|---|---|
 | `%x = lookup u32, @k, %i` | `Lookup` | all but `gpu` | element `%i` of a table; the front end proves the index |
 | `%q = index %p, %i, 8` | `Indexed` | those with memory | `%p + %i × 8`, modulo 2^64 |
-| `%p = address @k` | `AddressOf` | `node` | the address of a table, a cell or a CPU function in its declared convention (the body for Puck, the inbound thunk for a foreign callback) |
+| `%p = address @k` | `AddressOf` | `node` | the address of a table, a cell or a CPU function in its declared convention (the body for Puck, the inbound thunk for a foreign callback). A table's may stand in `sim` code too, whose bytes are the same on every machine |
 | `%p = stack 64` | `Stack` | `node` | that many zeroed bytes in the function's frame, 16-aligned; zeroed each time it runs |
 | `%n = convert u64, %p` / `%p = convert ptr, %n` | `Conversion` | `node` | an address as the number it is, and back |
 | `%w = atomic.exchange u64, %p + 0, %x` (also `add`), `atomic.swap_if u64, %p + 0, %e, %x` | `Atomic` | `node` | a word read and written as one step (§3.4) |

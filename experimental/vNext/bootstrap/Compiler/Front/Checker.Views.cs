@@ -286,7 +286,7 @@ public sealed partial class Checker {
     /// <summary>What lies at a place reached by a view: reading it is no node's work, for the view answers for the memory.</summary>
     Expr Through(Ty type, Expr at, bool only) {
         if (where is Where.Shader or Where.Push) {
-            Error("E003", current.Syntax.Span, "a shader has no views; its buffers are indexed, and a value is pushed");
+            Error("E003", current.Syntax.Span, "a shader has no views; its buffers are indexed, and a value is pushed", Stand(current.Syntax.Span, ""));
             return UnknownValue;
         }
         current.Reads = true;
@@ -296,7 +296,7 @@ public sealed partial class Checker {
 
     /// <summary><c>v[a..b]</c> and <c>v[a..]</c>.</summary>
     Expr PartOf(Syntax s) {
-        if (s.Nodes.Count < 2 || Source(s.Nodes[0]) is not { } v) {
+        if (s.Nodes.Count < 2 || Source(s.Nodes[0], s) is not { } v) {
             return UnknownValue;
         }
         var before = v.First;
@@ -328,7 +328,7 @@ public sealed partial class Checker {
     }
 
     /// <summary>What <c>[...]</c> stands after: a view, an array in memory, or a table, which is a view that only reads.</summary>
-    Seen? Source(Syntax s) {
+    Seen? Source(Syntax s, Syntax all) {
         if (TableView(s) is { } table) {
             return table;
         }
@@ -339,7 +339,7 @@ public sealed partial class Checker {
         if (See(from) is { } seen) {
             return seen;
         }
-        Error("T020", s.Span, $"only a view, an array or a table has parts, and this is {from.Type}", Stand(s.Span, "0"));
+        Error("T020", s.Span, $"only a view, an array or a table has parts, and this is {from.Type}", Stand(all.Span, "0"));
         return null;
     }
 
@@ -359,7 +359,7 @@ public sealed partial class Checker {
         if (Made(s.Nodes[0]) is not var (element, written)) {
             return UnknownValue;
         }
-        if (!Counted(s, s.Nodes[0].Text, 1) || Source(ArgumentsOf(s)[0].Value) is not { } v) {
+        if (!Counted(s, s.Nodes[0].Text, 1) || Source(ArgumentsOf(s)[0].Value, s) is not { } v) {
             return UnknownValue;
         }
         if (v.First is not null) {

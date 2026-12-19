@@ -257,7 +257,7 @@ public sealed partial class Checker {
             Error("T011", valueNode!.Value.Span, $"{whole} holds an array, so it is reached in place and not kept; name its members where they are used", Stand(valueNode!.Value.Span, "0"));
             value = UnknownValue;
         } else if (value is { Type: { IsPlace: true } place } && s.Kind == SyntaxKind.Var && !(type is Ty.View { IsPlace: false })) {
-            Error("T026", valueNode!.Value.Span, $"a var may name another place on another way through the code, and {place} names one for good; keep it by let", Stand(valueNode!.Value.Span, "0"));
+            Error("T026", valueNode!.Value.Span, $"a var may name another place on another way through the code, and {place} names one for good; keep it by let", Replace(new Span(s.Span.Start, s.Span.Start + 3), "let"));
             value = UnknownValue;
         }
         if (value is { Type: var none } && none == Ty.None) {

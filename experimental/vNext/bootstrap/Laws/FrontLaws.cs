@@ -172,7 +172,57 @@ public static partial class FrontLaws {
         """;
 
     /// <summary>Each planted error: its code, the base program, what is replaced by what.</summary>
+    /// <summary>Every form a view has, in one module (spec/lang.md §11).</summary>
+    const string Views = """
+        module Views
+        export struct Cursor { rest: [u8] }
+        struct Pair { key: u32 value: u32 }
+        struct Pace { speed: fixed }
+        struct Box { view: [u8] }
+        const primes: [u8; 5] = (2, 3, 5, 7, 11)
+
+        export fn until(r: &Cursor, stop: u8) -> [u8]? {
+          let text = r.rest
+          for i in 0..length(text) bound 4294967295 {
+            if text[i] == stop {
+              r.rest = text[i + 1..]
+              return text[0..i]
+            }
+          }
+          return none
+        }
+        fn first(v: [u8]) -> u32? {
+          if length(v) < 4 { return none }
+          return load(u32, v)
+        }
+        fn keep(box: &Box, text: [u8]) { box.view = text }
+        export fn sum(data: [u8], last: &[u8; 4], i: u64) -> u32 {
+          let count = first(data) else { return 0 }
+          let pairs = [Pair; count](data[4..]) else { return 0 }
+          var total: u32 = 0
+          for i2 in 0..length(pairs) bound 65536 { total = wrap(total + pairs[i2].value) }
+          last[0] = u8(total & 255)
+          if i < length(data) { total = wrap(total + u32(data[i])) }
+          let one = data[i] else { return total }
+          let tail = primes[1..3]
+          let buffer = stack([u8; 64])
+          let box = stack(Box)
+          keep(&box, buffer)
+          store(u32, &buffer, total)
+          let mine = stack(Cursor)
+          mine.rest = buffer[0..8]
+          let word = until(&mine, 7) else { return 1 }
+          let there = claim([Pair], address(data), 0)
+          return wrap(total + u32(one) + u32(tail[0]) + u32(length(word) & 7) + u32(size(there) & 1))
+        }
+        """;
+
     static readonly (string Code, string Base, string From, string To)[] Planted = [
+        ("A011", Views, "let one = data[i] else { return total }", "let one = data[i] else { }"), ("R011", Views, "if i < length(data) {", "if i <= length(data) {"), ("R011", Views, "else { return total }", ""), ("R011", Views, "buffer[0..8]", "buffer[0..80]"),
+        ("R011", Views, "if length(v) < 4 {", "if length(v) < 3 {"), ("R012", Views, "primes[1..3]", "primes[i & 7..3]"), ("T031", Views, "[Pair; count](data[4..])", "[Pace; count](data[4..])"), ("T031", Views, "store(u32, &buffer, total)", "let p = Box(address(data))"),
+        ("T032", Views, "until(&mine, 7) else { return 1 }", "until(&mine, 7)"), ("T032", Views, "i: u64) -> u32 {", "i: u64?) -> u32 {"), ("E011", Views, "box.view = text }", "box.view = text box.view = stack([u8; 8]) }"),
+        ("T026", Views, "struct Box { view: [u8] }", "struct Box { view: [u8; 4] to: &[u8; 4] }"), ("T026", Views, "let box = stack(Box)", "var box = stack(Box)"), ("N011", Views, "last[0] = u8", "data[0] = u8"), ("N011", Views, "store(u32, &buffer, total)", "store(u32, data, total)"),
+        ("T020", Views, "primes[1..3]", "total[1..3]"), ("T001", Views, "keep(&box, buffer)", "keep(&box, pairs)"), ("T017", Views, "fn keep(box", "export struct Two { a: [u8] b: [u8] }\nexport fn two(v: [u8]) -> Two { return Two(a = v, b = v) }\nfn keep(box"),
         ("N005", Stub, "foreign win64 {", "foreign puck \"os\" {"),
         ("E008", Stub, "foreign win64 {\n  fn window", "foreign c {\n  fn window"),
         ("T012", Stub, "fn pointer(x: u32)", "} foreign puck { fn pointer(x: u32, ...)"),
