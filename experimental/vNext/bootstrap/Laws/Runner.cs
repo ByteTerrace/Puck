@@ -4,13 +4,17 @@ using System.Reflection;
 namespace Puck.Laws;
 
 /// <summary>A law: a named statement about vNext's behaviour that holds, or fails by throwing.</summary>
-public sealed record Law(string Name, Action Check, bool Slow = false);
+public sealed record Law(string Name, Action Check, bool Slow = false, int Most = Runner.Most, int Keeps = Runner.Keeps);
 
 /// <summary>Marks a static, parameterless method as a law.</summary>
 [AttributeUsage(AttributeTargets.Method)]
 public sealed class LawAttribute(string name) : Attribute {
     public string Name { get; } = name;
     public bool Slow { get; init; }
+    /// <summary>The memory it may take above what was held when it began, in MiB.</summary>
+    public int Most { get; init; } = Runner.Most;
+    /// <summary>The memory it may leave behind, in MiB: a graphics driver stays loaded once a device was opened.</summary>
+    public int Keeps { get; init; } = Runner.Keeps;
 }
 
 /// <summary>Marks a static method returning <c>IEnumerable&lt;Law&gt;</c>: laws made from data, one per vector.</summary>
@@ -24,22 +28,17 @@ public sealed class LawFailure(string message) : Exception(message) {
 }
 
 public static class Runner {
-    /// <summary>
-    /// The most private memory the runner may ever hold, in bytes: it shares its machine with other agents and a game. The
-    /// law that takes it past this fails by name, and the managed heap alone can never pass 512 MiB (Laws.csproj), so a
-    /// runaway law stops itself rather than the machine.
-    /// </summary>
-    public const long PeakBound = 384L << 20;
+    // The runner shares its machine with other agents and a game, so each law's memory is bounded, and a law that takes or keeps too
+    // much fails by its own name, whatever ran before it. Measured on 2026-12-18 on Windows and in WSL: all but six laws take under 74 MiB.
 
-    /// <summary>The process's peak so far: private commit on Windows, resident memory on Linux, which keeps no peak of the first.</summary>
-    internal static long Peak() {
-        if (OperatingSystem.IsWindows()) {
-            using var p = Process.GetCurrentProcess();
-            return p.PeakPagedMemorySize64;
-        }
-        var line = File.ReadLines("/proc/self/status").First(l => l.StartsWith("VmHWM:", StringComparison.Ordinal));
-        return long.Parse(line.Split(' ', StringSplitOptions.RemoveEmptyEntries)[^2], System.Globalization.CultureInfo.InvariantCulture) << 10;
-    }
+    /// <summary>What one law may hold above what the process held when it began, unless it names more (<see cref="LawAttribute.Most"/>), in MiB.</summary>
+    public const int Most = 80;
+    /// <summary>What one law may leave behind that no collection frees, unless it names more (<see cref="LawAttribute.Keeps"/>), in MiB.</summary>
+    public const int Keeps = 24;
+    /// <summary>What all the laws may leave behind between them, in MiB: compiled fixtures that several share, and code.</summary>
+    public const int Kept = 128;
+    /// <summary>What a law may leave uncollected before the runner collects for the next one, in bytes.</summary>
+    const long Slack = 2L << 20;
 
     /// <summary>
     /// Runs every law whose name contains any filter argument (all laws without one).
@@ -57,8 +56,8 @@ public static class Runner {
         return Run(args, Discover(), Console.Out);
     }
 
-    internal static int Run(string[] args, IEnumerable<Law> discovered, TextWriter output, Func<long>? peak = null) {
-        peak ??= Peak;
+    internal static int Run(string[] args, IEnumerable<Law> discovered, TextWriter output, Meter? meter = null) {
+        meter ??= Meter.Own;
         var fast = false;
         var list = false;
         var filters = new List<string>();
@@ -111,7 +110,11 @@ public static class Runner {
         var notRun = 0;
         var skipped = 0;
         var total = Stopwatch.StartNew();
-        var highest = peak();
+        var start = meter.Settled();
+        // The process's own bound follows from the laws': what it began with, what they may keep between them, and the largest of them.
+        var whole = start + ((long)Kept + laws.Max(l => l.Most) << 20);
+        var (floor, highest, largest) = (start, start, (Name: "none", Took: 0L, Most));
+        static long MiB(long bytes) => bytes + (1 << 19) >> 20;
         foreach (var law in laws) {
             var mustRun = required.Any(p => law.Name.StartsWith(p, StringComparison.Ordinal));
             if (fast && law.Slow && !mustRun) {
@@ -120,12 +123,28 @@ public static class Runner {
                 continue;
             }
             var clock = Stopwatch.StartNew();
+            var (most, thrown) = meter.Watch(law.Check);
+            var (took, left) = (most - floor, 0L);
+            highest = Math.Max(highest, most);
+            if (took > largest.Took) {
+                largest = (law.Name, took, law.Most);
+            }
+            if (meter.Held - floor > Slack) {
+                var settled = meter.Settled();
+                (left, floor) = (settled - floor, settled);
+            }
             try {
-                law.Check();
-                var (before, now) = (highest, peak());
-                highest = Math.Max(highest, now);
-                if (now > PeakBound && before <= PeakBound) {
-                    throw new LawFailure($"it took the runner's peak memory from {before >> 20} to {now >> 20} MiB, and the bound is {PeakBound >> 20}; bound what it makes");
+                if (thrown is not null) {
+                    System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(thrown);
+                }
+                if (took > (long)law.Most << 20) {
+                    throw new LawFailure($"it took {MiB(took)} MiB above the {MiB(most - took)} it began with, and its bound is {law.Most}; bound what it makes, or give it a larger Most and say why");
+                }
+                if (left > (long)law.Keeps << 20) {
+                    throw new LawFailure($"it leaks: {MiB(left)} MiB stay held after it, and its bound is {law.Keeps}; free what it makes, or give it a larger Keeps and say why");
+                }
+                if (left > 0 && floor - start > (long)Kept << 20) {
+                    throw new LawFailure($"the laws so far keep {MiB(floor - start)} MiB between them, {MiB(left)} of it since this one, and the bound is {Kept}; find what holds it");
                 }
                 output.WriteLine($"pass {law.Name} ({clock.Elapsed.TotalMilliseconds:0.0} ms)");
             } catch (LawFailure e) when (e.NotRun && !mustRun) {
@@ -137,7 +156,7 @@ public static class Runner {
                 output.WriteLine($"FAIL {law.Name} ({clock.Elapsed.TotalMilliseconds:0.0} ms): {failure.ReplaceLineEndings(" | ")}");
             }
         }
-        output.WriteLine($"peak {peak() >> 20} MiB of {PeakBound >> 20}");
+        output.WriteLine($"memory: {MiB(highest)} MiB at most of {MiB(whole)}; began with {MiB(start)}, keeps {MiB(floor - start)} of {Kept}; the largest law took {MiB(largest.Took)} of {largest.Most} ({largest.Name})");
         var passed = laws.Count - failed - notRun - skipped;
         output.WriteLine($"{passed} of {laws.Count} laws hold, {failed} failed, {notRun} not run, {skipped} skipped ({total.Elapsed.TotalMilliseconds:0} ms)");
         if (skipped == laws.Count) {
@@ -152,7 +171,7 @@ public static class Runner {
             foreach (var method in type.GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)) {
                 if (method.GetCustomAttribute<LawAttribute>() is { } law) {
                     var m = method;
-                    yield return new Law(law.Name, () => Invoke(m), law.Slow);
+                    yield return new Law(law.Name, () => Invoke(m), law.Slow, law.Most, law.Keeps);
                 } else if (method.GetCustomAttribute<LawSourceAttribute>() is not null) {
                     foreach (var made in (IEnumerable<Law>)method.Invoke(null, null)!) {
                         yield return made;

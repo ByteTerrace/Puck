@@ -48,6 +48,10 @@ Mark a costly check with `[Law("group/check", Slow = true)]` or return
 `--fast` names each slow law it skips and counts skips separately from missing prerequisites.
 A required prefix overrides the skip. A selection left empty by skipping slow laws exits 1.
 
+Each law's private memory is bounded and fails by its own name: 80 MiB above what was held when it began, and 24 left behind that no
+collection frees. A law that needs more says so beside its name (`Most`, `Keeps`) with the reason. All laws may keep 128 MiB between
+them, and the last lines say what the run held, what it keeps and which law took most. The process's own bound follows from these.
+
 From a repository checkout, any change under `experimental/vNext/` selects this solution in both
 `puck gate --merge-base <base>` and its `--fast` form. Each builds vNext separately in Release with
 `-warnaserror`, then runs `dotnet run --project experimental/vNext/bootstrap/Laws -c Release --no-build`.

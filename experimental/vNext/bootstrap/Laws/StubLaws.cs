@@ -199,7 +199,7 @@ public static partial class StubLaws {
     /// The stub links for both platforms from the same modules but its os, and imports only from what the OS ships: kernel32,
     /// ws2_32, bcrypt and the synchronization API set (WaitOnAddress) on Windows, libc on Linux. No .NET and no other C runtime.
     /// </summary>
-    [Law("stub/links")]
+    [Law("stub/links", Most = 112)]  // both stubs linked and compared
     public static void Links() {
         foreach (var (platform, libraries) in new[] { (ExecutablePlatform.Windows, "api-ms-win-core-synch-l1-2-0.dll bcrypt.dll kernel32.dll ws2_32.dll"), (ExecutablePlatform.Linux, "libc.so.6") }) {
             var root = Src;
