@@ -60,6 +60,41 @@ public static partial class StubLaws {
         }
     }
 
+    /// <summary>
+    /// A file system that has no fsync for a directory says so with EINVAL, and that counts as done (spec/channel.md §4): an update is made, and
+    /// each program that meets it says one line. Any other answer fails the write, and so does EINVAL for a file's own fsync.
+    /// </summary>
+    [Law("stub/directory-sync", Slow = true, Most = 160)]
+    public static void DirectorySync() => DirectorySyncAsync().GetAwaiter().GetResult();
+
+    static async Task DirectorySyncAsync() {
+        if (!OperatingSystem.IsLinux()) {
+            throw new LawFailure("not run: Windows makes a rename durable without its directory");
+        }
+        var os = File.ReadAllText(Path.Combine(Src, "stub", "linux", "os.puck"));
+        const string directory = "sys_fsync(directory) == 0", file = "sys_fsync(fd(file)) == 0";
+        foreach (var (what, call, code, made) in new[] { ("EINVAL for a directory", directory, 22, true), ("EIO for a directory", directory, 5, false), ("ENOSPC for a directory", directory, 28, false), ("EINVAL for a file", file, 22, false) }) {
+            Assert.Equal(2, os.Split(call).Length, $"'{call}' is in the os module once");
+            var system = os.Replace(call, "failing() == 0", StringComparison.Ordinal) + $"\n\nfn failing() -> i32 {{\n  store(i32, sys_errno(), {code})\n  return -1\n}}\n";
+            (string Hex, byte[] Bytes) Stub(string name) {
+                var bytes = File.ReadAllBytes(FaultyProgram(name, "Stub", '-', StubFiles(ExecutablePlatform.Linux), system: system));
+                return (Hex(Digest.Of(bytes)), bytes);
+            }
+            var a = Stub("unsynced");
+            await using var channel = new HostileChannel();
+            channel.Release(1, a.Bytes);
+            var store = StoreAt("directory-sync", channel, a);
+            var second = channel.Release(2, a.Bytes);
+            var ran = await Task.Run(() => RunExe(StubFile(store, a.Hex), "run", store));
+            const string said = "the store's file system cannot sync a directory (EINVAL), so a power cut may undo its last writes\n";
+            if (made) {
+                Says(ran, 0, $"{said}accepted head 2 {second.Name}\nrelease 2\n", what);
+            } else {
+                Assert.True(ran.Exit == 0 && ran.Output.StartsWith("refused: the store could not keep an object", StringComparison.Ordinal) && ran.Output.Contains($"OS error {code})", StringComparison.Ordinal) && ran.Output.EndsWith("release 1\n", StringComparison.Ordinal), $"{what} fails the write; exit {ran.Exit}: {ran.Output}");
+            }
+        }
+    }
+
     [LawSource]
     static IEnumerable<Law> PlantedDisk() {
         if (Environment.GetEnvironmentVariable(DiskVariable) == "1") {

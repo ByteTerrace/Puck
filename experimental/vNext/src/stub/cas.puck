@@ -209,6 +209,21 @@ export fn finish(writer: ptr, root: ptr, name: ptr) -> u32 {
   return install(writer, root, digest, name)
 }
 
+// Set once this process has said that the store's file system syncs no directory.
+cell said_unsynced
+
+// Makes a rename into the directory at path durable. A file system that has no such operation says so, and the rename counts as done:
+// failing would make nothing safer, and no store could be kept there (spec/channel.md §4).
+fn sync_dir(path: ptr) -> bool {
+  if Os.sync_dir(path) { return true }
+  if not Os.cannot_sync_dir() { return note("fsync directory", path) }
+  if exchange(u32, address(said_unsynced), 1) == 0 {
+    let line = "the store's file system cannot sync a directory (EINVAL), so a power cut may undo its last writes\n"
+    Os.out(line, Bytes.length(line, 256))
+  }
+  return true
+}
+
 fn install(writer: ptr, root: ptr, digest: ptr, name: ptr) -> u32 {
   let file = load(u64, writer)
   let durable = Os.sync(file)
@@ -249,11 +264,7 @@ fn install(writer: ptr, root: ptr, digest: ptr, name: ptr) -> u32 {
   let objects = stack(1024)
   let n = Bytes.append(objects, 0, root)
   Bytes.append(objects, u32(min(n, 512)), "/objects")
-  if not Os.sync_dir(objects) {
-    note("fsync directory", objects)
-    return 3
-  }
-  return 0
+  return if sync_dir(objects) then 0 else 3
 }
 
 // Abandons a writer: its temporary file is removed.
@@ -313,8 +324,7 @@ fn write_named(root: ptr, record: ptr, bytes: ptr, count: u64, program: bool) ->
     Os.remove(temporary)
     return false
   }
-  if not Os.sync_dir(root) { return note("fsync directory", root) }
-  return true
+  return sync_dir(root)
 }
 
 // The selector and stub keep 120 identities, including families absent from the current release. Allow one checkpoint

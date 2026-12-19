@@ -82,7 +82,11 @@ starts, wherever its writer was stopped. A launch still sets the mode of the stu
 
 The store flushes each temporary file before installing an object or named record. On Linux it also calls
 [fsync(2)](https://man7.org/linux/man-pages/man2/fsync.2.html) on the destination directory and `tmp` after
-the move, and on the parent of each new directory. A failed directory flush fails the write. The Linux law
+the move, and on the parent of each new directory. A failed directory flush fails the write, but for one answer to the stub's:
+`EINVAL`, with which a file system says that it has no such operation. That counts as done, and the log says so once in each program that
+meets it. Failing would make nothing safer and leave no store possible there; what a power cut can then undo is a rename, which
+leaves the older record, whole, or an object missing or short, which its hash shows. Every other answer fails the write, and so does
+`EINVAL` for a file's own flush (law `stub/directory-sync`). The Linux law
 `channel/linux-directory-sync` uses `strace -y` on a child writer to check file and directory descriptors in order.
 
 ## 5. Build associations: `/d/<build_key>`
