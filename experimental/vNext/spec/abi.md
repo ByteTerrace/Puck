@@ -206,6 +206,12 @@ mapped binding is unmapped.
 | `ABI02` | `signature '{text}' is not in the signature grammar (fn(types)->type, types i8..u64, bool, float32, ptr); write it as spec/abi.md §4 does` |
 | `ABI04` | `gate class 0x{class} has {n} arguments but gates take at most 6 integers or pointers; pack the arguments behind a pointer` |
 
-## Vectors
+## Example of a fresh start
 
-[`abi/`](vectors/README.md#abi) covers argument locations, signatures and the HostTable; [`boot/`](vectors/README.md#boot) covers boot records.
+For `run`, the signature `fn(ptr,ptr,ptr)->u32` puts the pointers in `rdi`, `rsi` and `rdx`, and the result
+in `rax`. The signature hash is `4f78d4b7905f9961a98662c39514c88c6418f1e09fe60e8236607e812ef7126f`.
+The HostTable ends with `save` at offset `56 + 8 × 30 = 296`. Its size is 304 bytes and its interface hash is
+`23b2a051d3180fe1c292bcd16b35a5f59c57e5d5bc80651b441a375869332055`.
+
+With no worlds or switches and `run` at ordinal zero, the first 16 bytes of the fresh boot record are
+`02 00 00 00 60 00 00 00 01 00 00 00 00 00 00 00` (version 2, 96 bytes, reason 1, ordinal 0).

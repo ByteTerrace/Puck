@@ -229,7 +229,7 @@ public static class FlowLaws {
             var (part, main) = (new Writer(rng).Some(3, false, false), new Writer(rng).Some(4, false, true));
             var fault = Fault(part, main, p);
             if (fault is null) continue;
-            // The least that still goes wrong says most; a planted compiler's mistake needs no telling.
+            // Shrink the failing program before reporting it.
             for (var less = true; less;) {
                 less = false;
                 foreach (var (a, b) in Smaller(main).Select(x => (part, x)).Concat(Smaller(part).Select(x => (x, main)))) {

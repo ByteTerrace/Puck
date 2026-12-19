@@ -1,8 +1,8 @@
-# The slice in PIR as spec/pir.md §7 gives it, with the rest step of 32a7ec74d2. The scalar form-A program is design/probes-spec/T1/slice.puck.
-# Canonical text: the printer gives these instructions without the comments (law pir/shape).
+# The slice in PIR as spec/pir.md §7 gives it, with the rest step of 32a7ec74d2.
+# Canonical text: the printer gives these instructions without the comments.
 module shape
 
-# The draw pass's push block, laid out by the gpu rule (std430): spec/vectors/layout/push-draw.
+# The draw pass's push block, laid out by the gpu rule (std430).
 push draw size 32 {
   0 at: float32x2
   8 size: float32

@@ -99,7 +99,7 @@ sealed class TestChannel : IAsyncDisposable {
 }
 
 public static class Releases {
-    // Public test scalars (spec/release.md, Vectors).
+    // Public test scalars (spec/release.md, example of a signing input).
     public static byte[] RootSecret { get; } = TestKey("puck.test.root");
     public static byte[] SignerSecret { get; } = TestKey("puck.test.signer");
     public static string Root { get; } = Signatures.PublicKey(RootSecret);
