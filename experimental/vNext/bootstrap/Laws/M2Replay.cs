@@ -67,12 +67,7 @@ public static class M2Replay {
         var worlds = Worlds.Value;
         var legs = worlds.Select(w => w.Leg).ToArray();
         Assert.True(legs[2].World.Plan.ArenaDigest != legs[1].World.Plan.ArenaDigest, "the middle update changes the layout, so the state migrates");
-        // The node as it is but for its platform module, which here opens nothing on any OS.
-        var node = new Session().Compile([.. MappedModules.Sources("src/node", "src/std", "src/os", "src/gpu").Select(s => s.Path != "src/node/scheduler.puck" ? s
-            : new Source(s.Path, s.Text.Replace("\n  Win()\n", "\n  Headless()\n", StringComparison.Ordinal).Replace("\n  Linux()\n", "\n  Headless()\n", StringComparison.Ordinal)))], true);
-        Assert.True(node.Succeeded, $"the node composes without a display:\n{string.Join("\n", node.Diagnostics)}");
-        var product = node.Worlds.Single(w => w.World == (OperatingSystem.IsWindows() ? "Windows" : "Linux"));
-        Assert.True(product.Plan.Code.Any(c => c.Image == node.Modules["Headless"].Image), "its plan has the headless platform");
+        var (node, product) = MappedModules.Headless.Value;
         using var store = new StoreDirectory();
         store.Put(node.Products.Concat(worlds.SelectMany(w => w.Compiled.Products)));
         foreach (var leg in legs) {

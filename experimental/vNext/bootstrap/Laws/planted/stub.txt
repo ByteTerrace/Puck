@@ -4,55 +4,55 @@ bug: an export that runs past the code
 in: src/stub/pkm.puck
 - offset + size > text { return 6 }
 + offset > text { return 6 }
-laws: image/ stub/map stub/host-map
+laws: image/ stub/map-arena stub/map-refusals stub/host-map
 
 bug: two unwind rows may overlap
 in: src/stub/pkm.puck
 - or begin < previous or info < base
 + or info < base
-laws: image/ stub/map
+laws: image/ stub/map-arena stub/map-refusals
 
 bug: an image may have bytes after its end
 in: src/stub/pkm.puck
 - if wrap(second + constant) < length { return 11 }
 + if wrap(second + constant) < length { return 0 }
-laws: image/ stub/map
+laws: image/ stub/map-arena stub/map-refusals
 
 bug: the gap before the constants is not looked at
 in: src/stub/pkm.puck
 - if not zeros(image + start + text, wrap(second - (wrap(start + text)))) { return 10 }
 + if second < start { return 10 }
-laws: image/ stub/map
+laws: image/ stub/map-arena stub/map-refusals
 
 bug: an import one past the last export
 in: src/stub/map.puck
 - if ordinal >= Pkm.exports(other) { return 21 }
 + if ordinal > Pkm.exports(other) { return 21 }
-laws: image/ stub/map stub/host-map
+laws: image/ stub/map-arena stub/map-refusals stub/host-map
 
 bug: an import of another signature is bound
 in: src/stub/map.puck
 - if not Bytes.equal(export + 16, record + 32, 32) { return 23 }
 + if not Bytes.equal(export + 16, record + 32, 1) { return 23 }
-laws: image/ stub/map stub/host-map
+laws: image/ stub/map-arena stub/map-refusals stub/host-map
 
 bug: an image's slots stay writable
 in: src/stub/map.puck
 - if extent > code and not Os.protect(base + code, wrap(extent - code), false) { return 100 }
 + if extent < code and not Os.protect(base + code, wrap(extent - code), false) { return 100 }
-laws: image/ stub/map stub/host-map
+laws: image/ stub/map-arena stub/map-refusals stub/host-map
 
 bug: a failed map leaves its unwind rows
 in: src/stub/map.puck
 - if load(u32, e + 56) != 0 { Os.remove_unwind(
 + if load(u32, e + 56) > 1 { Os.remove_unwind(
-laws: stub/map stub/host-map stub/unwind
+laws: stub/map-arena stub/map-refusals stub/host-map stub/unmap-unwind
 
 bug: a cell's page is shared by two cells
 in: src/stub/map.puck
 - store(ptr, value, load(ptr, e + 40) + u64(s) * 64)
 + store(ptr, value, load(ptr, e + 40) + u64(s / 2) * 64)
-laws: stub/map stub/host-map node/
+laws: stub/map-arena stub/map-refusals stub/host-map node/
 
 bug: the pool forgets the last page it gave
 in: src/stub/pool.puck
