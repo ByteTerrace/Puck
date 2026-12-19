@@ -115,8 +115,8 @@ export fn build(d: &Device.Block, s: &Block, before: u32, forced: bool) -> u32 {
   return k
 }
 
-/// No further acquire is possible, even on a new surface if the window is still associated with an old swapchain. Only
-/// under go, so even after a handover timeout no frame can use the queue.
+// No further acquire is possible, even on a new surface if the window is still associated with an old swapchain. Only
+// under go, so even after a handover timeout no frame can use the queue.
 fn detach(d: &Device.Block, s: &Block) {
   if Vk.queueWaitIdle(d = &d.vk, queue = d.queue) != Vk.Result.success { return }
   s.replacing = true
@@ -128,7 +128,7 @@ fn free_place(s: &Block) -> u32 {
   return none
 }
 
-/// The swapchain itself, its images, their views and present semaphores.
+// The swapchain itself, its images, their views and present semaphores.
 fn make(
   d: &Device.Block,
   c: &Chain,
@@ -196,7 +196,7 @@ fn make(
   return Vk.Result.success
 }
 
-/// FIFO, one image more than the least, the surface's own transform, opaque where it can be.
+// FIFO, one image more than the least, the surface's own transform, opaque where it can be.
 fn describe(
   d: &Device.Block,
   info: &Vk.SwapchainCreateInfoKHR,
@@ -226,7 +226,7 @@ fn describe(
   info.oldSwapchain = replaced
 }
 
-/// The lowest bit of a set: any one of what the surface can do.
+// The lowest bit of a set: any one of what the surface can do.
 fn lowest(of: Vk.CompositeAlphaFlagsKHR) -> Vk.CompositeAlphaFlagsKHR {
   return Vk.CompositeAlphaFlagsKHR(u32(of) & wrap(0 - u32(of)))
 }
@@ -246,7 +246,7 @@ fn clear(d: &Device.Block, c: &Chain) {
   c.state = State.free
 }
 
-/// A lost surface outlives all its swapchains (vkDestroySurfaceKHR), including any already retiring.
+// A lost surface outlives all its swapchains (vkDestroySurfaceKHR), including any already retiring.
 fn release_surface(d: &Device.Block, s: &Block, surface: u64) {
   for i in 0..4 {
     if s.chains[i].state != State.free and s.chains[i].surface == surface { return }
@@ -298,8 +298,8 @@ fn retire(host: Host, d: &Device.Block, s: &Block) {
   if held { open_gate(host = host, s = &s) }
 }
 
-/// The worker takes the gate to destroy: at once when the frame thread is between frames, else once it leaves this
-/// frame (waiting up to 2 ms). Whether it holds the gate; if not, the retirement waits for a later step.
+// The worker takes the gate to destroy: at once when the frame thread is between frames, else once it leaves this
+// frame (waiting up to 2 ms). Whether it holds the gate; if not, the retirement waits for a later step.
 fn take_gate(host: Host, s: &Block) -> bool {
   if swap_if(Gate, at = address(s.gate), expected = Gate.open, value = Gate.destroying) == Gate.open { return true }
   host.wait(word = address(s.gate), expected = u32(Gate.framing), timeout = 2000000)
@@ -315,8 +315,8 @@ export fn open_gate(host: Host, s: &Block) {
 
 // ---- the frame thread's side of it
 
-/// The frame thread enters a frame: it holds the gate from begin_frame to the end of present. A destroy under way is
-/// waited for, bounded by 100 ms; false when it is still under way (the frame is skipped).
+/// The frame thread enters a frame: it holds the gate from here to the end of present. A destroy under way is waited
+/// for, bounded by 100 ms; false when it is still under way (the frame is skipped).
 export fn enter_frame(host: Host, s: &Block) -> bool {
   for i in 0..50 {
     if swap_if(Gate, at = address(s.gate), expected = Gate.open, value = Gate.framing) == Gate.open { return true }

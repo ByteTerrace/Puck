@@ -6,8 +6,8 @@ laws are its callers.
 
 ```
 puckc check <path>... [--fix] [--json]    puckc build <path>... [--out dir]     puckc compose <path>... [--out dir]
-puckc convert <path>...                   puckc format <path>... [--check]          puckc serve <path>... [--out dir]
-puckc link <path>... --platform linux|windows [--subsystem gui|console] [--out file]
+puckc convert <path>...                   puckc format <path>... [--check]          puckc reference <path>... [--out dir]
+puckc serve <path>... [--out dir]         puckc link <path>... --platform linux|windows [--subsystem gui|console] [--out file]
 ```
 
 `convert` writes what the language has changed in the sources as it is now, all of it at once: only what the checker knows, so it

@@ -193,7 +193,9 @@ public sealed partial class Checker {
         }
         var (saved, savedAhead, savedFailing) = (flow, ahead, failing);
         (ahead, failing, flow) = (null, null, flow.Clone());
+        otherwises++;
         var otherwise = Statements(block, result);
+        otherwises--;
         if (!flow.Dead) {
             Error("A011", block.Span, "this else goes on, and what stands before it has no value then; leave by return, break or continue", Insert(block.Span.End - 1, loops > 0 ? " break " : result == Ty.None ? " return " : $" return {Zero(result)} "));
         }
@@ -203,7 +205,64 @@ public sealed partial class Checker {
         return made;
     }
 
+    /// <summary>The examples being checked: each is a function that gives 0, or the line of what is not true.</summary>
+    bool showing;
+    /// <summary>How many else blocks of a let or an assignment are around what is checked.</summary>
+    int otherwises;
+
+    /// <summary>
+    /// <c>example { ... }</c> directly after its function: each line is a bool that has to be true, a let, or a call without a result. What it calls is this
+    /// module's, and does nothing that a machine, a host or another module has to answer; the calls are walked for it, since no effect says so.
+    /// </summary>
+    void Examples(List<Syntax> items) {
+        foreach (var (s, i) in items.Select((s, i) => (s, i)).Where(x => x.s.Kind == SyntaxKind.Example)) {
+            if (i == 0 || items[i - 1].Kind != SyntaxKind.Function || items[i - 1].Declared is not { } n || s.Child(SyntaxKind.Block) is not { } block) {
+                Error("X001", s.Operator!.Value.Span, "an example stands directly after the function it is of", Stand(s.Span, ""));
+                continue;
+            }
+            var f = new FunctionSymbol($"{s.TextOf(n)}.example", s);
+            showing = true;
+            Code(f, block, Where.Function);
+            showing = false;
+            f.Result = Ty.U32;
+            f.Body = f.Body.Append(new Leave(Constant(Ty.U32, 0))).ToArray();
+            module.Functions.Add(f);
+            if (Beyond(f, []) is { } far) {
+                Error("X002", far.At, $"an example runs alone, and {(far.In == f ? "" : $"'{far.In.Name}' does not: ")}{far.In.Beyond}", Stand(block.Nodes.First(l => l.Span.Start <= far.At.Start && far.At.End <= l.Span.End).Span, ""));
+            }
+        }
+    }
+
+    /// <summary>The first function an example reaches that goes beyond its module, and where the example calls on the way to it.</summary>
+    static (FunctionSymbol In, Span At)? Beyond(FunctionSymbol f, HashSet<FunctionSymbol> seen) =>
+        f.Beyond is not null ? (f, f.OutsideCalls.Select(c => c.Span).FirstOrDefault(f.Syntax.Child(SyntaxKind.Block)!.Value.Nodes[0].Span))
+            : f.Calls.Where(c => seen.Add(c.Callee)).Select(c => Beyond(c.Callee, seen) is { } far ? (far.In, c.Span) : ((FunctionSymbol, Span)?)null).FirstOrDefault(x => x is not null);
+
+    /// <summary>A line of an example that is no let.</summary>
+    Statement? Claim(Syntax s) {
+        var said = s.Nodes[^1];
+        if (said.Kind == SyntaxKind.Invoke && (said.Nodes[0].Text == "store" || Quietly(said, null).Type == Ty.None)) {
+            return CallStatement(s);
+        }
+        var holds = Coerce(Bind(said, Ty.Bool), Ty.Bool, said.Span);
+        Narrow(holds, true);
+        return holds.Type.IsUnknown ? null : new Branch(holds, Seq<Statement>.Empty, new Statement[] { new Leave(Line(s)) });
+    }
+
+    Expr Line(Syntax s) => Constant(Ty.U32, source.Position(s.Span.Start).Line);
+
     Statement? Statement(Syntax s, Ty result, List<Variable> mine) {
+        if (showing && s.Kind != SyntaxKind.Let) {
+            if (otherwises > 0 && s.Kind == SyntaxKind.Return && s.Nodes.Count == 0) {
+                flow.Dead = true;
+                return new Leave(Line(s));  // a let without its value: the example does not hold
+            }
+            if (s.Kind is SyntaxKind.Call or SyntaxKind.Value) {
+                return Claim(s);
+            }
+            Error("X001", s.Span, "a line of an example is a bool that has to be true, a let, or a call without a result", Stand(s.Span, ""));
+            return null;
+        }
         switch (s.Kind) {
             case SyntaxKind.Let or SyntaxKind.Var: return Asking(s, result, () => Local(s, mine));
             case SyntaxKind.Assign: return Asking(s, result, () => Assign(s));

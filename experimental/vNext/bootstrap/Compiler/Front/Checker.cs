@@ -14,6 +14,7 @@ public sealed partial class Checker {
 
     readonly Diagnostics diagnostics;
     readonly Source source;
+    bool examples;
     readonly ModuleSymbol module;
     readonly IReadOnlyDictionary<string, ModuleInterface> imports;
     /// <summary>The modules these sources have that did not check: an import of one is left unsaid, since its own errors are told.</summary>
@@ -78,8 +79,9 @@ public sealed partial class Checker {
     /// implementation is checked against them (a module placed again whose products stand).</param>
     /// <param name="broken">The modules these sources have that did not check.</param>
     /// <param name="known">The names of every module and interface these sources have.</param>
-    public static ModuleSymbol Check(Syntax syntax, Diagnostics diagnostics, IReadOnlyDictionary<string, ModuleInterface> imports, LayoutDescriptor? previous = null, IReadOnlyDictionary<string, bool>? interfaces = null, IReadOnlyCollection<string>? broken = null, IReadOnlyCollection<string>? known = null) {
-        var c = new Checker(syntax, diagnostics, imports, previous, interfaces, broken, known);
+    /// <param name="examples">Whether its examples are functions of it too: never in what a product is made of.</param>
+    public static ModuleSymbol Check(Syntax syntax, Diagnostics diagnostics, IReadOnlyDictionary<string, ModuleInterface> imports, LayoutDescriptor? previous = null, IReadOnlyDictionary<string, bool>? interfaces = null, IReadOnlyCollection<string>? broken = null, IReadOnlyCollection<string>? known = null, bool examples = false) {
+        var c = new Checker(syntax, diagnostics, imports, previous, interfaces, broken, known) { examples = examples };
         c.Module();
         return c.module;
     }
@@ -90,9 +92,9 @@ public sealed partial class Checker {
 
     public static string? NameOf(Syntax s, int nth) => s.Token(TokenKind.Name, nth) is { } t ? s.TextOf(t) : null;
 
-    /// <summary>What does not check. Nothing is said of a range past the first thing that could not be told, here or in a module this one imports: that is refused already.</summary>
+    /// <summary>What does not check. Where a module this one imports did not, nothing is said of a range past the first thing that could not be told.</summary>
     void Error(string code, Span span, string problem, params Edit[] fix) {
-        if (!flow.Unsure || !(diagnostics.Any || broken.Count > 0) || code is not ("R001" or "R002" or "R003" or "R004" or "R005" or "R006" or "R007" or "R009" or "R011" or "R012")) {
+        if (!flow.Unsure || broken.Count == 0 || code is not ("R001" or "R002" or "R003" or "R004" or "R005" or "R006" or "R007" or "R009" or "R011" or "R012")) {
             diagnostics.Add(code, source, span, problem, fix);
         }
     }
@@ -151,6 +153,9 @@ public sealed partial class Checker {
         State(items);
         foreach (var f in module.Functions.ToList()) {
             Function(f);
+        }
+        if (examples) {
+            Examples(items);
         }
         Once(items, SyntaxKind.Tick, "tick", Tick);
         Once(items, SyntaxKind.Migrate, "migrate", Migrate);
@@ -436,7 +441,13 @@ public sealed partial class Checker {
                     Error("T011", p.Nodes[^1].Span, $"{type} holds an array, so it is reached in place; take a reference to it", Replace(p.Nodes[^1].Span, $"&{type}"));
                     type = Ty.Unknown;
                 }
-                f.Parameters.Add(new Variable(p.TextOf(n), type, VariableKind.Parameter, n.Span, f.Parameters.Count));
+                var pname = p.TextOf(n);
+                if (f.Parameters.Any(x => x.Name == pname)) {
+                    var fresh = Enumerable.Range(2, 1000).Select(k => pname + k).First(k => !declared.ContainsKey(k) && f.Parameters.All(x => x.Name != k));
+                    Error("N002", n.Span, $"'{pname}' already names a parameter of '{f.Name}'; names are distinct", Replace(n.Span, fresh));
+                    pname = fresh;
+                }
+                f.Parameters.Add(new Variable(pname, type, VariableKind.Parameter, n.Span, f.Parameters.Count));
             }
         }
         if (ResultNode(f.Syntax) is { } r) {
@@ -582,6 +593,9 @@ public sealed partial class Checker {
     // ---- types
 
     static readonly Dictionary<string, Ty> Plains = MakePlains();
+    /// <summary>The words that the language has itself, which any text may name.</summary>
+    internal static HashSet<string> Language => language ??= new([.. Parser.Reserved, .. Parser.Items, .. Plains.Keys, .. BuiltIns.Keys, "Host", "State", "Stick", "none"], StringComparer.Ordinal);
+    static HashSet<string>? language;
 
     static Dictionary<string, Ty> MakePlains() {
         var map = new Dictionary<string, Ty>(StringComparer.Ordinal) { ["Host"] = Ty.Host };

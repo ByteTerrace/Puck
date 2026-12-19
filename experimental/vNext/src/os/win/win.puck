@@ -628,11 +628,11 @@ export fn environment(host: Host, variable: ptr, out: ptr, capacity: u32) -> u32
   return length
 }
 
-/// The platform thread: what last_refresh needs of the display that the window is mostly on, read again when that is
-/// another or its mode changes. The active path (QueryDisplayConfig) whose source is that monitor's device says how
-/// long a refresh takes and of how many lines it is. Under Windows 11's dynamic refresh rate the rate is the virtual
-/// one, which Windows keeps applications to (DISPLAYCONFIG_PATH_INFO). A display that mirrors another has a path too,
-/// and the slower of them counts.
+// The platform thread: what last_refresh needs of the display that the window is mostly on, read again when that is
+// another or its mode changes. The active path (QueryDisplayConfig) whose source is that monitor's device says how
+// long a refresh takes and of how many lines it is. Under Windows 11's dynamic refresh rate the rate is the virtual
+// one, which Windows keeps applications to (DISPLAYCONFIG_PATH_INFO). A display that mirrors another has a path too,
+// and the slower of them counts.
 fn follow_display(host: Host, os: ptr) {
   let hwnd = ptr(host.handle_get(id = load(u32, os + handle)))
   if hwnd == null { return }

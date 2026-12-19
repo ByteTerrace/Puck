@@ -6,7 +6,7 @@ The plan is the composer's immutable runtime description of a world or a node (`
 ## 1. Products and their keys
 
 ```
-source_hash = SHA-256(tag("puck.source.v1") ‖ str module name ‖ u64 length ‖ UTF-8 bytes)
+source_hash = SHA-256(tag("puck.source.v1") ‖ str module name ‖ u64 length ‖ UTF-8 text)
 compiler_id = SHA-256(tag("puck.compiler.v1") ‖ u32 n ‖ (str library ‖ u64 length ‖ code)*n)
 build_key   = SHA-256(tag("puck.build.v1") ‖ source_hash ‖ compiler_id ‖ str target ‖ str options ‖
                       u32 n ‖ (str import name ‖ interface hash)*n)
@@ -14,8 +14,8 @@ target      = "x86-64-v3+spirv-1.6"
 options     = ""   (v1)
 ```
 
-- **Module text** runs from `module` through the end of the module's last item, independent of file path or sibling
-  modules and worlds in the same `.puck` file.
+- **Module text** is the module's tokens from `module` through its last item, with an LF between two where a line begins and one space elsewhere, and
+  an LF after the last. Comments, examples, empty lines, the file's path and its other modules are not in it, so they rebuild nothing.
 - **Compiler identity** includes `puckc` and every transitively referenced `Puck.*` assembly, sorted by ordinal name
   without `.dll`. Take all file bytes, zeroing the COFF timestamp, the 16-byte module ID, the debug directory and
   each range it points to. PDB changes then leave the key alone. A missing assembly prevents identification.
@@ -162,7 +162,7 @@ Open: reserved codes `PLN12` (unbound import), `PLN13` (wrong interface), `PLN14
 
 ## Example of a build key
 
-For module `shape`, hashing the bytes of `module shape` with one trailing LF gives
+For module `shape`, hashing the text `module shape` with one trailing LF gives
 `source_hash = 24c6b1e7df1643390664247059f494f0921b6c4baab524f5f2b4c8cb415fef42`.
 Omitting that LF gives `f25d659084634b76967f0001ebec680081ab827bb59e51525e979719421219f8`.
 
