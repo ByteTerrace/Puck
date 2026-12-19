@@ -202,10 +202,14 @@ public sealed partial class ReferencePages {
             say($"refused, and nothing is written: {what}\n{no}");
             return false;
         }
-        var file = of.Page.File;
+        var (file, named) = (of.Page.File, $"{of.Page.Name.ToLowerInvariant()}.puck");
         var moved = Path.Combine(Path.GetDirectoryName(file)!, $"{now.ToLowerInvariant()}.puck").Replace('\\', '/');
-        if (of.Path.Length == 1 && file != moved && Path.GetFileName(file) == $"{of.Page.Name.ToLowerInvariant()}.puck"
+        if (of.Path.Length == 1 && file != moved && Path.GetFileName(file) == named
             && tops.Where(t => t.Tree.Source.Path == file).Select(t => t.Span).Distinct().Count() == 1) {
+            if (Path.Exists(Path.Combine(root, moved))) {
+                say($"'{moved}' already exists. Choose a different module name or move that file first");
+                return false;
+            }
             File.Move(Path.Combine(root, file), Path.Combine(root, moved));
             next.Add(moved, next[file]);
             next.Remove(file);
