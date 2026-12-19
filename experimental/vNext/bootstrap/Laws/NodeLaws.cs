@@ -11,27 +11,7 @@ namespace Puck.Laws;
 /// threads, pages and time from <see cref="NodeHost"/>.
 /// </summary>
 public static unsafe partial class NodeLaws {
-    internal static WorldProduct Product => ProductOf(MappedModules.Node.Value);
-
-    internal static WorldProduct ProductOf(Compiled c) => c.Succeeded
-        ? c.Worlds.Single(w => w.World == (OperatingSystem.IsWindows() ? "Windows" : "Linux"))
-        : throw new LawFailure($"the node composes:\n{string.Join("\n", c.Diagnostics)}");
-
-    static ModuleProduct Entry => MappedModules.Node.Value.Modules["Scheduler"];
-    static readonly Digest Release = Digest.Of("a release"u8);
-
     static NodeHost Host(params Compiled[] worlds) => new(Product, MappedModules.Node.Value.Products.Concat(worlds.SelectMany(w => w.Products)));
-
-    static Boot Boot(params BootWorld[] worlds) {
-        var ordinal = (uint)Entry.Interface.Exports.ToList().FindIndex(e => e.Name == "run");
-        return new Boot(BootReason.Fresh, ordinal, 1, Release, Product.Plan.Hash, worlds);
-    }
-
-    /// <summary>Offers a world a plan, as the channel's poller does.</summary>
-    static bool Offer(NodeHost h, int world, Digest plan, ulong at) {
-        using var names = new Room([.. plan.Bytes, .. Release.Bytes]);
-        return h.Call(Entry, "offer", h.Table, h.Block, world, names, names + 32, (long)at) != 0;
-    }
 
     static void Stop(NodeHost h) {
         h.Call(Entry, "stop", h.Table, h.Block);
@@ -45,15 +25,6 @@ public static unsafe partial class NodeLaws {
 
     // ---- watching a world
 
-    /// <summary>One tick of a world as the node leaves it; from the model, also the present fields before and after it.</summary>
-    internal sealed record Seen(ulong Tick, Digest Plan, byte[] Input, Digest Chain, Fingerprint State) {
-        public byte[] Before { get; init; } = [];
-        public byte[] After { get; init; } = [];
-        /// <summary>The state itself after it, raw: pos, vel, and the spin of a slice that has one.</summary>
-        public long[] Values { get; init; } = [];
-    }
-
-    static Digest Running(NodeHost h, int world) => h.Digest($"worlds[{world}]/generations[{h.Number($"worlds[{world}]/current")}]/plan");
 
     /// <summary>
     /// Every tick of a world from now on, read while the node waits; tick 0 from the pairs it keeps. Then
@@ -91,63 +62,6 @@ public static unsafe partial class NodeLaws {
     }
 
     // ---- what a world should do, from the C# formats
-
-    /// <summary>A plan the world runs from a tick on, with its shape's constant; or one whose switch at that tick its data refuses.</summary>
-    internal sealed record Leg(ulong From, WorldProduct World, string Accel, bool IsRefused = false) {
-        /// <summary>What the shape's spin gains a tick at full stick to the right, where its tick turns it.</summary>
-        public string? Spin { get; init; }
-    }
-
-    /// <summary>spec/plan.md §4 and §6 and spec/input.md §3 over the slice, with the reference evaluator for its tick.</summary>
-    /// <remarks>Shared with stub/play-trace, which runs it over the real composed plans to check the real stub's replay.</remarks>
-    internal static List<Seen> Model(Digest world, Recording recording, params Leg[] legs) {
-        var layouts = legs.SelectMany(l => l.World.Layouts).DistinctBy(l => l.Key).ToDictionary(l => l.Key, l => l.Value);
-        var leg = legs[0];
-        var arena = Arena.Genesis(leg.World.Plan, d => layouts[d], world);
-        var chain = Chain.Genesis(world, leg.World.Plan.Hash);
-        var seen = new List<Seen> { new(0, leg.World.Plan.Hash, [], chain, StateHash.Compute(world, 0, leg.World.Plan.SimPlan, arena)) };
-        foreach (var played in recording.Inputs) {
-            var t = played.Tick;
-            var (input, neutral) = (played, false);
-            if (legs.Skip(1).FirstOrDefault(l => l.From == t) is { } next) {
-                input = played with { Switch = next.World.Plan.Hash };
-                neutral = next.IsRefused;
-                if (!next.IsRefused) {
-                    if (next.World.Plan.ArenaDigest != leg.World.Plan.ArenaDigest) {
-                        arena = Arena.Migrate(next.World.Plan.MigrationFrom(leg.World.Plan.ArenaDigest)!, arena, next.World.Plan, d => layouts[d], world, t);
-                    }
-                    leg = next;
-                }
-            }
-            var plan = leg.World.Plan;
-            byte[] Shown() => [.. plan.PresentFields.OrderBy(f => f.To).SelectMany(f => arena[(int)f.From..(int)(f.From + f.Length)])];
-            var was = Shown();
-            var seat = arena.AsSpan((int)plan.Seats[0].Offset, 6);
-            seat.Clear();
-            foreach (var c in input.Commands.Where(_ => !neutral)) {
-                c.Bytes.CopyTo(seat);
-            }
-            var shape = arena.AsSpan((int)plan.Blocks[1].Offset);
-            long[] pos = [BinaryPrimitives.ReadInt64LittleEndian(shape), BinaryPrimitives.ReadInt64LittleEndian(shape[8..])];
-            long[] vel = [BinaryPrimitives.ReadInt64LittleEndian(shape[16..]), BinaryPrimitives.ReadInt64LittleEndian(shape[24..])];
-            Slice.Tick(pos, vel, BinaryPrimitives.ReadInt16LittleEndian(seat), BinaryPrimitives.ReadInt16LittleEndian(seat[2..]), leg.Accel);
-            for (var k = 0; k < 2; k++) {
-                BinaryPrimitives.WriteInt64LittleEndian(shape[(8 * k)..], pos[k]);
-                BinaryPrimitives.WriteInt64LittleEndian(shape[(16 + (8 * k))..], vel[k]);
-            }
-            var held = 0L;
-            if (leg.Spin is { } turns) {
-                var spin = shape[layouts[plan.Blocks[1].Layout].Locate("spin").Offset..];
-                BinaryPrimitives.WriteInt64LittleEndian(spin, held = Fixed.Add(Kind.Fixed64, BinaryPrimitives.ReadInt64LittleEndian(spin),
-                    Fixed.Mul(Kind.Fixed64, Fixed.FromSnorm16(BinaryPrimitives.ReadInt16LittleEndian(seat)), Fixed.Literal(Kind.Fixed64, turns))));
-            }
-            var bytes = input.Encode();
-            chain = Chain.Next(chain, world, 0, t, plan.Hash, bytes);
-            seen.Add(new Seen(t, plan.Hash, bytes, chain, StateHash.Compute(world, t, plan.SimPlan, arena)) { Before = was, After = Shown(), Values = [.. pos, .. vel, held] });
-        }
-        return seen;
-    }
-
     // ---- node: the golden trace
 
     /// <summary>
@@ -868,35 +782,5 @@ public sealed class Served : IDisposable {
         stop.Cancel();
         serve.Join(10_000);
         Directory.Delete(directory, true);
-    }
-}
-
-/// <summary>The slice (worlds/slice) and its edits, each composed after the first as a session does it.</summary>
-public static class Slices {
-    public static string Text { get; } = File.ReadAllText(Path.Combine(Paths.Root, "worlds", "slice", "slice.puck")).ReplaceLineEndings("\n");
-
-    static readonly Session Session = new();
-    static readonly Lazy<Compiled> Made = new(() => {
-        var c = Compile(Text);
-        Session.Accept(c.Worlds.Single());
-        return c;
-    });
-
-    static Compiled Compile(string text) {
-        lock (Session) {
-            var c = Session.Compile([new Source("slice.puck", text)], true);
-            Assert.True(c.Succeeded, $"the slice composes:\n{string.Join("\n", c.Diagnostics)}");
-            return c;
-        }
-    }
-
-    public static Compiled First => Made.Value;
-    static readonly Lazy<Compiled> Edited = new(() => Edit("0.004", "0.006"));
-    public static Compiled Constant => Edited.Value;
-
-    /// <summary>The slice with one text in place of another, composed as the next plan after <see cref="First"/>.</summary>
-    public static Compiled Edit(string from, string to) {
-        Assert.True(First.Succeeded && Text.Contains(from, StringComparison.Ordinal), $"the slice has '{from}'");
-        return Compile(Text.Replace(from, to, StringComparison.Ordinal));
     }
 }

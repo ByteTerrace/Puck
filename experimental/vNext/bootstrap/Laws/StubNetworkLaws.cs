@@ -10,29 +10,6 @@ namespace Puck.Laws;
 /// whole, verified release, in a bounded time.
 /// </summary>
 public static partial class StubLaws {
-    /// <summary>A store installed at the channel's head as it is now, with the server in its record and this machine's stub under stubs/.</summary>
-    static string StoreAt(string name, HostileChannel channel, (string Hex, byte[] Bytes) stub, string more = "") {
-        var store = Path.Combine(Fresh(name), "store");
-        foreach (var b in channel.Objects) {
-            Put(store, b);
-        }
-        PutStub(store, stub);
-        var zero = new string('0', 64);
-        File.WriteAllText(Path.Combine(store, "install"), InstallRecord.Sealed($"puck-install 1\nchannel test\nserver {channel.At}\nactive {stub.Hex}\nprevious {zero}\ntrial {zero}\nattempts 0\nmanifest {channel.Head!.Name}\nsequence {channel.Head.Sequence}\n{more}"));
-        return store;
-    }
-
-    static string StubFile(string store, string hex) => Path.Combine(store, "stubs", hex, Windows ? "puck.exe" : "puck");
-
-    static void PutStub(string store, (string Hex, byte[] Bytes) stub) {
-        var path = StubFile(store, stub.Hex);
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        File.WriteAllBytes(path, stub.Bytes);
-        if (!OperatingSystem.IsWindows()) {
-            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-        }
-    }
-
     static (Ran Ran, TimeSpan Took) Timed(params string[] args) {
         var watch = Stopwatch.StartNew();
         var ran = Run(args);

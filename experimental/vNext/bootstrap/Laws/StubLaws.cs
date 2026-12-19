@@ -1675,43 +1675,6 @@ public static partial class StubLaws {
         M2Replay.Same(Model(new NodeLaws.Leg(0, first, "0.004"), new NodeLaws.Leg(Trace.SwitchAt, constant, "0.006")), switched, said);
     }
 
-    /// <summary>Puts a release of a node and the slice's world in a store, and the install record that has it.</summary>
-    internal static void Install(string root, Plan node, Plan world) {
-        Put(root, node.Encode());
-        Put(root, world.Encode());
-        var zero = new string('0', 64);
-        var manifest = Encoding.ASCII.GetBytes($"puck-release 1\nchannel test\nsequence 1\nparent {zero}\nstub linux {zero} 0\nstub win {zero} 0\nnode {(Windows ? "win" : "linux")} {node.Hash} {node.Encode().Length}\nworld slice {world.Hash} {world.Encode().Length}\nsigner {zero}\nsignature ecdsa-p384-sha384 {new string('0', 192)}\n");
-        Put(root, manifest);
-        File.WriteAllText(Path.Combine(root, "install"), InstallRecord.Sealed($"puck-install 1\nchannel test\nactive {Hex(Digest.Of("the active stub"u8.ToArray()))}\nprevious {zero}\ntrial {zero}\nattempts 0\nmanifest {Hex(Digest.Of(manifest))}\nsequence 1\n"));
-    }
-
-    /// <summary>
-    /// 'puck run &lt;store&gt; --play slice' with these options, until the node says the recording is played: its tick lines of the world, and the first of what else it said.
-    /// </summary>
-    internal static (List<string> Ticks, string Said) Played(string root, string id, string[] options) {
-        using var p = Start(["run", root, "--play", "slice", .. options]);
-        List<string> ticks = [], others = [];
-        try {
-            while (true) {
-                var line = p.StandardOutput.ReadLineAsync();
-                if (!line.Wait(TimeSpan.FromSeconds(20)) || line.Result is not { } text) {
-                    break;
-                }
-                (text.StartsWith($"world slice {id}: tick ", StringComparison.Ordinal) ? ticks : others).Add(text);
-                if (text.Contains("its recording is played", StringComparison.Ordinal)) {
-                    break;
-                }
-            }
-        } finally {
-            if (p.HasExited) {
-                others.Add($"(the stub exited {p.ExitCode})");
-            }
-            p.Kill(true);
-            p.WaitForExit(10_000);
-        }
-        return (ticks, string.Join(" | ", others.Take(8)));
-    }
-
     static Ran RunExe(string path, params string[] args) {
         var start = new ProcessStartInfo(path) { RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Path.GetTempPath() };
         foreach (var a in args) {

@@ -6,7 +6,7 @@ namespace Puck.Laws;
 /// The slice as models: the layouts, plan and inputs a compiler would produce for worlds/slice
 /// (one shape steered by a stick). The vectors are made from these, so every piece checks against the same slice.
 /// </summary>
-public static class Slice {
+public static partial class Slice {
     static LType S(Kind s) => LType.Of(s);
 
     /// <summary>Enums and a set (spec/layout.md §4): one in a struct in an array, a signed one that defaults to -4, a retired value, and a number in state that no name has.</summary>
@@ -144,24 +144,4 @@ public static class Slice {
             migrations ?? Seq<MigrationEntry>.Empty, 16, new[] { new Copy(64, 0, 16) }, new[] { new TargetProgram(TargetProgram.SpirV, (frame ?? Frame()).Hash) }, SliceBudget);
     }
 
-    /// <summary>A world id for the vectors: owner key 32 × 0x01, family 'slice', nonce zero (spec/input.md §1).</summary>
-    public static Digest World { get; } = WorldId.Make(new Digest(Enumerable.Repeat((byte)1, 32).ToArray()), "slice", new byte[16]);
-
-    public const string Accel = "0.004";
-    public const string Drag = "0.9";
-
-    /// <summary>
-    /// shape.tick on the reference evaluator: vel = vel × drag + dir × accel - clamp(vel, -unit, unit), unit one raw step, so
-    /// every speed comes to exactly 0 once the stick is still; pos = clamp(pos + vel, -1, 1).
-    /// </summary>
-    public static void Tick(Span<long> pos, Span<long> vel, short stickX, short stickY, string accel = Accel) {
-        var f = Kind.Fixed64;
-        var a = Fixed.Literal(f, accel);
-        var d = Fixed.Literal(f, Drag);
-        long[] dir = [Fixed.FromSnorm16(stickX), Fixed.FromSnorm16(stickY)];
-        for (var i = 0; i < 2; i++) {
-            vel[i] = Fixed.Sub(f, Fixed.Add(f, Fixed.Mul(f, vel[i], d), Fixed.Mul(f, dir[i], a)), Fixed.Clamp(f, vel[i], -1, 1));
-            pos[i] = Fixed.Clamp(f, Fixed.Add(f, pos[i], vel[i]), -Fixed.One, Fixed.One);
-        }
-    }
 }
