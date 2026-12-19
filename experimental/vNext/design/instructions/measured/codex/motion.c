@@ -29,19 +29,22 @@ static inline int inside(body *s) {
     return ((u64)s->pos[0]+65536 <= 131072) & ((u64)s->pos[1]+65536 <= 131072)
          & ((u64)s->vel[0]+4096 <= 8192) & ((u64)s->vel[1]+4096 <= 8192);
 }
-static inline void small(body *s, const env *e) {
+static inline void small(body *s, const env *e, int fold_axis) {
     for (int i=0;i<2;i++) {
         int v = (int)s->vel[i];
-        int u = rne(v*58982) + rne(small_axis(e->pad->axis[i])*262) - (int)clamp(v,1);
+        int16_t raw = e->pad->axis[i];
+        int force = fold_axis ? small_axis(raw) : (int)axis(raw);
+        int u = rne(v*58982) + rne(force*262) - (int)clamp(v,1);
         s->vel[i] = u;
         s->pos[i] = clamp((int)s->pos[i]+u,65536);
     }
 }
 static NOINLINE void guarded(body *s, const env *e) {
-    if (inside(s)) small(s,e);
+    if (inside(s)) small(s,e,1);
     else wide(s,e);
 }
-static NOINLINE void proven(body *s, const env *e) { small(s,e); }
+static NOINLINE void proven(body *s, const env *e) { small(s,e,1); }
+static NOINLINE void original_axis(body *s, const env *e) { small(s,e,0); }
 
 enum { ticks = 2048 };
 static stick pads[ticks];
@@ -57,6 +60,7 @@ static body result;
 TRACE(ordinary,wide)
 TRACE(test_each,guarded)
 TRACE(test_once,proven)
+TRACE(original,original_axis)
 
 void motion(void) {
     body s = {0};
@@ -93,6 +97,9 @@ void motion(void) {
     CHECK(!memcmp(&s,&result,sizeof s));
     test_once();
     CHECK(!memcmp(&s,&result,sizeof s));
+    original();
+    CHECK(!memcmp(&s,&result,sizeof s));
     pair("slice guard/tick",12,ticks,ordinary,test_each);
     pair("slice proved/tick",12,ticks,ordinary,test_once);
+    pair("slice axis/tick",12,ticks,original,test_once);
 }

@@ -31,3 +31,5 @@ void arithmetic(void);
 void motion(void);
 void frame(void);
 void pool(void);
+void delta(void);
+void stream(void);

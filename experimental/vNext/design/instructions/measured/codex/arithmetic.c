@@ -115,6 +115,12 @@ void arithmetic(void) {
     pair("product/lane",64,N,mul_old,mul_bt);
     pair("division/lane",32,N,div_old,div_bias);
     pair("division long/lane",2,L,long_old,long_bias);
+    // Keep the same working set and divisors' distribution, shorten the pattern.
+    for (int i=N;i<L;i++) {
+        a[i] = a[i%N];
+        b[i] = b[i%N];
+    }
+    pair("division tiled/lane",2,L,long_old,long_bias);
     for (int i=0;i<N;i++) b[i] = 65536;
     pair("division exact/lane",32,N,div_old,div_bias);
 }

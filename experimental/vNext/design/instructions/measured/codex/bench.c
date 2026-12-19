@@ -98,6 +98,8 @@ int main(void) {
     motion();
     frame();
     pool();
+    delta();
+    stream();
     load(&j,&b);
     printf("checks passed; %.3f s; system busy %.1f%%\n", (now()-start)*tick_ns/1e9,
            b == a ? 0.0 : 100.0 * (1.0 - (double)(j-i)/(b-a)));
