@@ -599,7 +599,7 @@ public sealed class Lowering {
                     var x = One(c.A);
                     return [Emit(v => new Conversion(v, c.Op, x), "t", c.Type.Held!)];
                 }
-                case Build b when b.Type is Ty.Record:
+                case Build b when b.Type is Ty.Record or Ty.View or Ty.Maybe:
                     return [.. b.Parts.SelectMany(Eval)];
                 case Build b: {
                     var lanes = b.Parts.Select(One).ToList().SelectMany(v => v.Type.IsVector ? Enumerable.Range(0, v.Type.Lanes).Select(i => Lane(v, i)) : [v]).ToArray();
@@ -613,6 +613,11 @@ public sealed class Lowering {
                     var at = Proved(One(t.At), t.At, true);
                     return [Emit(v => new Lookup(v, t.Table, at), "t", t.Type.Held!)];
                 }
+                case Sequence q:
+                    foreach (var s in q.First) {
+                        Statement(s);
+                    }
+                    return Eval(q.Then);
                 case MemoryRead m: {
                     var (at, offset) = Address(m.At);
                     return [.. m.Type.Leaves.Select((t, i) => Emit(v => new Load(v, at, offset + OffsetIn(m.Type, i)), "t", t))];

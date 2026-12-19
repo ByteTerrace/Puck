@@ -410,7 +410,7 @@ public sealed partial class Checker {
     void Header(FunctionSymbol f) {
         foreach (var p in f.Syntax.Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter) ?? []) {
             if (p.Token(TokenKind.Name) is { } n && p.Nodes.Count > 0) {
-                var type = p.Nodes[^1].Kind == SyntaxKind.ReferenceType ? Reference(p.Nodes[^1]) : Type(p.Nodes[^1]);
+                var type = Viewed(p.Nodes[^1], true) ?? (p.Nodes[^1].Kind == SyntaxKind.ReferenceType ? Reference(p.Nodes[^1]) : Type(p.Nodes[^1]));
                 if (type is Ty.Table) {
                     Error("T011", p.Nodes[^1].Span, "a table is a constant and cannot be passed; pass an element, or name the table in the function", Replace(p.Nodes[^1].Span, "u32"));
                     type = Ty.Unknown;
@@ -422,7 +422,7 @@ public sealed partial class Checker {
             }
         }
         if (ResultNode(f.Syntax) is { } r) {
-            f.Result = Type(r);
+            f.Result = r.Kind == SyntaxKind.MaybeType ? Type(r.Nodes[0]) is { IsUnknown: false } given ? new Ty.Maybe(given) : Ty.Unknown : Type(r);
             if (f.Result.HoldsArray) {
                 Error("T011", r.Span, $"{f.Result} holds an array, so it is reached in place and not returned; take a reference to where it goes", Replace(r.Span, "u32"));
                 f.Result = Ty.Unknown;
@@ -442,7 +442,7 @@ public sealed partial class Checker {
 
     static Syntax? ResultNode(Syntax s) {
         foreach (var n in s.Nodes) {
-            if (n.Kind is SyntaxKind.NamedType or SyntaxKind.ArrayType or SyntaxKind.ReferenceType) {
+            if (IsType(n.Kind)) {
                 return n;
             }
         }
@@ -451,11 +451,15 @@ public sealed partial class Checker {
 
     /// <summary>Records what a type says of the function that holds it: a float, an address, or a type no shader has.</summary>
     static void Touch(Ty type, Span span, FunctionSymbol f) {
+        // A view answers for the address in it, so that holding one is no node's work.
+        f.Reads |= type.HoldsView || type is Ty.Maybe { Of.HoldsView: true };
+        var viewed = (type as Ty.Maybe)?.Of ?? type;
+        viewed = viewed is Ty.View || viewed is Ty.Record { HoldsView: true } r && !r.Members.Any(m => !m.Type.HoldsView && m.Type.Parts.Any(p => p.Kind == Kind.Ptr)) ? viewed : null;
         foreach (var leaf in type.Leaves) {
             if (leaf.IsFloat) {
                 f.Float ??= span;
             }
-            if (leaf.Kind == Kind.Ptr) {
+            if (leaf.Kind == Kind.Ptr && viewed is null) {
                 f.Node ??= (span, "it holds an address");
             }
             if (leaf.Kind is not (Kind.Bool or Kind.I32 or Kind.U32 or Kind.F32 or Kind.F16)) {
@@ -564,6 +568,9 @@ public sealed partial class Checker {
 
     /// <summary>A type that a state field or a struct's member may have: any other, or an array of one.</summary>
     Ty Stored(Syntax s) {
+        if (Viewed(s, false) is { } view) {
+            return view;
+        }
         if (s.Kind != SyntaxKind.ArrayType || s.Nodes.Count != 2) {
             return Type(s);
         }
@@ -603,6 +610,13 @@ public sealed partial class Checker {
     }
 
     Ty Type(Syntax s) {
+        if (Viewed(s, false) is { } view) {
+            return view;
+        }
+        if (s.Kind == SyntaxKind.MaybeType) {
+            Error("T032", s.Span, "only a function's result may have no answer; give the value, and a bool beside it where there may be none", Replace(s.Span, s.Nodes[0].Text));
+            return Ty.Unknown;
+        }
         if (s.Kind == SyntaxKind.ReferenceType) {
             var named = s.Nodes.Count > 0 ? s.Nodes[0].Text : "ptr";
             Error("T026", s.Span, "a reference is a function's parameter, and nothing else keeps one: what it names stays where it is", Stand(s.Span, named == "State" ? "ptr" : named));
@@ -764,6 +778,8 @@ public sealed partial class Checker {
         Ty.Plain { Type.Kind: Kind.Ptr } => "null",
         _ when type.HoldsArray => "0",
         Ty.Enum e => $"{e}.{(e.Values.FirstOrDefault(v => v.Number.IsZero) ?? e.Values[0]).Name}",
+        Ty.Maybe => "none",
+        Ty.View { Count: null, Writes: false } => "\"\"",
         Ty.Ref r => $"&{r.Target}(null)",
         Ty.Record r => $"{r}({string.Join(", ", r.Members.Select(m => $"{m.Name} = {Zero(m.Type)}"))})",
         _ => "0",
@@ -863,6 +879,9 @@ public sealed partial class Checker {
             changed = false;
             foreach (var f in module.Functions) {
                 foreach (var (callee, span) in f.Calls) {
+                    if (callee.Reads && !f.Reads) {
+                        f.Reads = changed = true;
+                    }
                     if (callee.Node is not null && f.Node is null) {
                         f.Node = (span, $"it calls '{callee.Name}', which is node code");
                         changed = true;
@@ -879,7 +898,7 @@ public sealed partial class Checker {
             }
         }
         foreach (var f in module.Functions) {
-            f.Effect = f.Node is null ? Effect.Pure : Effect.Node;
+            f.Effect = f.Node is not null ? Effect.Node : f.Reads ? Effect.Sim : Effect.Pure;
         }
         foreach (var f in new[] { module.Tick, module.Migrate }.OfType<FunctionSymbol>()) {
             foreach (var (callee, span) in f.Calls) {
