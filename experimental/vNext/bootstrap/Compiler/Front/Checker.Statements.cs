@@ -188,8 +188,11 @@ public sealed partial class Checker {
         if (type is Ty.Table) {
             Error("T011", typed!.Value.Span, "a table is a constant; declare it with const", Replace(typed!.Value.Span, "u32"));
             type = Ty.Unknown;
+        } else if (type is { HoldsArray: true }) {
+            Error("T011", typed!.Value.Span, $"{type} holds an array, so it is reached in place and not kept; name its members where they are used", Stand(typed!.Value.Span, "u32"));
+            type = Ty.Unknown;
         }
-        Syntax? valueNode = s.Nodes.Where(x => x.Kind is not (SyntaxKind.NamedType or SyntaxKind.ArrayType)).Select(x => (Syntax?)x).LastOrDefault();
+        Syntax? valueNode = s.Nodes.Where(x => x.Kind is not (SyntaxKind.NamedType or SyntaxKind.ArrayType or SyntaxKind.ReferenceType)).Select(x => (Syntax?)x).LastOrDefault();
         Expr? value = null;
         if (valueNode is { } v && s.Token(TokenKind.Assign) is not null) {
             value = Bind(v, type);
@@ -199,6 +202,13 @@ public sealed partial class Checker {
         }
         if (type is null && value is null) {
             Error("A008", n.Span, $"'{s.TextOf(n)}' needs a type or a first value", Insert(n.End, " = 0"));
+        }
+        if (value is { Type: { HoldsArray: true } whole }) {
+            Error("T011", valueNode!.Value.Span, $"{whole} holds an array, so it is reached in place and not kept; name its members where they are used", Stand(valueNode!.Value.Span, "0"));
+            value = UnknownValue;
+        } else if (value is { Type: Ty.Ref }) {
+            Error("T026", valueNode!.Value.Span, "a reference is a function's parameter, and nothing else keeps one: what it names stays where it is", Stand(valueNode!.Value.Span, "0"));
+            value = UnknownValue;
         }
         if (value is { Type: var none } && none == Ty.None) {
             Error("T022", valueNode!.Value.Span, "this call gives no value", Stand(valueNode!.Value.Span, "0"));
@@ -231,6 +241,9 @@ public sealed partial class Checker {
             return null;
         }
         var (left, right) = (s.Nodes[0], s.Nodes[1]);
+        if (left.Kind != SyntaxKind.Name && PlaceOf(left) is { } memory) {
+            return Remember(memory, left, right);
+        }
         var target = Target(left, s);
         var value = Bind(right, target?.Type);
         if (target is not { } p) {
@@ -254,6 +267,17 @@ public sealed partial class Checker {
             return null;
         }
         return value.Type.IsUnknown ? null : Written(p, value);
+    }
+
+    /// <summary>An assignment to a place in memory, through a reference or a struct over an address.</summary>
+    Statement? Remember(MemoryRead place, Syntax left, Syntax right) {
+        if (place.Type.HoldsArray) {
+            Error("T011", left.Span, $"{place.Type} holds an array, so it is not assigned whole; assign its members", Stand(new Span(left.Span.Start, right.Span.End), ""));
+            return null;
+        }
+        Node(left.Span, "it writes memory");
+        var value = Coerce(Bind(right, place.Type), place.Type, right.Span);
+        return value.Type.IsUnknown ? null : new MemoryWrite(place.Type, place.At, value);
     }
 
     /// <summary>What an assignment writes: a state field in a tick or migrate, or a var, or a part of one.</summary>
@@ -289,6 +313,7 @@ public sealed partial class Checker {
                 VariableKind.State => $"'{name}' is state, which only the tick and migrate assign",
                 VariableKind.Local => $"'{name}' is a let, which keeps its value; declare it with var",
                 VariableKind.Input => $"'{name}' is an input, which the tick reads and never assigns",
+                _ when v.Type is Ty.Ref => $"'{name}' is a reference, which names one struct for good; assign that struct's members",
                 _ => $"'{name}' is {declared[name].What}, which keeps its value",
             }, fix);
             return null;
@@ -479,7 +504,7 @@ public sealed partial class Checker {
                 return null;
             }
             current.Node ??= (call.Span, "it writes memory");
-            return at.Type.IsUnknown || value.Type.IsUnknown ? null : new MemoryWrite(type!.Pir!, at, value);
+            return at.Type.IsUnknown || value.Type.IsUnknown ? null : new MemoryWrite(type!, at, value);
         }
         var bound = Bind(call, null);
         if (bound is Invoke or AtomicUpdate) {

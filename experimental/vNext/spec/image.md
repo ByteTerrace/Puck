@@ -115,7 +115,8 @@ local store, verified against the hashes a verified manifest lists (`spec/releas
 
 Every `PKM` code below, plus: bytes whose SHA-256 is not the name the plan gives (`PKM20`); a slot whose target is
 missing or out of range (`PKM21`), of another interface (`PKM22`), or of another signature (`PKM23`). A plan whose code
-does not fit the image pool is refused at prepare by admission (`BUD04`, `spec/budget.md` §5), before `map` is called.
+does not fit the image pool is refused at prepare: `map` gives 101 with nothing mapped, which the node reports as
+`BUD04` (`spec/budget.md` §5).
 
 ## 7. Retirement
 

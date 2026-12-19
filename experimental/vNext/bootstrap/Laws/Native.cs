@@ -66,6 +66,16 @@ public sealed unsafe partial class Native : IDisposable {
         return Load(module, called, imports);
     }
 
+    /// <summary>
+    /// Links modules into one text, as a program is linked, and maps it with each foreign function bound to this machine's: the
+    /// stub's own code, called without its process. The first module's functions keep their names, another's are
+    /// <c>Module.function</c>.
+    /// </summary>
+    public static Native Link(IReadOnlyList<Module> modules, string[] roots) {
+        var code = Linker.Compile(modules, roots, true);
+        return new Native(code, code.Imports.ToDictionary(i => i.Name, i => NativeLibrary.GetExport(NativeLibrary.Load(i.Library), i.Symbol)));
+    }
+
     public nint Entry(string function) => Base + Code.Function(Thunks.Inbound(function).Name).Offset;
     public nint Body(string function) => Base + Code.Function(function).Offset;
 
