@@ -197,6 +197,7 @@ public sealed class SpirVMeaning {
             case 12: {                                                                    // OpExtInst, GLSL.std.450
                 b = i.W.Length > 5 ? v(i.W[5]) : [];
                 return i.W[3] switch {
+                    31 => Lanes(k => May.Root(a[k])),                                     // Sqrt
                     4 => Lanes(k => May.Magnitude(a[k])),                                 // FAbs
                     5 => Lanes(k => Bits(k, x => (uint)((int)x < 0 ? 0 - x : x))),        // SAbs
                     37 => Lanes(k => May.Least(a[k], b[k])),                              // FMin

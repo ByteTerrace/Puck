@@ -87,9 +87,10 @@ frame's room (`layout.md` §10), and the shaders take the words apart: a `u8`, `
 `fixed64` from two as `(i32(high) × 65536 + low >> 16) + (low & 65535) / 65536`, whose first sum is exact below 2²⁴. Fixed fields lie between the halves. What an index chose is the newest half's: an
 array may be a ring, whose slot held something else a tick ago.
 
-Every pipeline has one layout: that set, and 12 pushed bytes {u32 now, u32 before, float32 between}. `now` and `before`
+Every pipeline has one layout: that set, and 20 pushed bytes {u32 now, u32 before, float32 between, float32 width, float32 height}, the last two the picture's pixels. `now` and `before`
 are the words where the pass's fields begin in the two halves, the same word where the previous half is not valid.
-A fixed field is `before + (now − before) × between`.
+A fixed field is `before + (now − before) × between`. One place less another is taken from the words with a borrow, held to the ends of `fixed64`, and only then
+made a float; that is done at `before` and at `now`, with an array's element the same at both.
 
 ## 4. The frame program
 
@@ -106,7 +107,7 @@ off  size    field
 ```
 
 The screen is cleared, then each pass drawn over it in order, all in one rendering, so nothing lies between passes to wait for. `puckc` takes the
-passes in instance order and the clear of the first. Invalid fields give `FRM06`,
+passes in instance order, each module's in theirs, and the first clear that one has, or black. Invalid fields give `FRM06`,
 truncation `FRM04` and trailing bytes `FRM99`. There is no depth, no blending, no target but the screen and no compute until a world needs one.
 
 Wait for acquire at `COLOR_ATTACHMENT_OUTPUT`, transition from `UNDEFINED` for color writes, then to `PRESENT_SRC_KHR` with stage `NONE` and access 0

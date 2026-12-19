@@ -34,14 +34,14 @@ public sealed class Stages {
 }
 
 /// <summary>A pass: its shaders, and the state fields it shows with where each lies in the bytes that are copied for it.</summary>
-public sealed record PassProduct(string Name, float[] Clear, Seq<(int Field, int Offset, int Size)> Fields, int Size, uint Vertices, uint Instances, Digest Vertex, Digest Fragment);
+public sealed record PassProduct(string Name, float[]? Clear, Seq<(int Field, int Offset, int Size)> Fields, int Size, uint Vertices, uint Instances, Digest Vertex, Digest Fragment);
 
 /// <summary>
 /// What one module compiles to. The composer reads names and layouts only, never source, so anything that has these
 /// products (a channel, a vector) composes the same plan.
 /// </summary>
 public sealed record ModuleProduct(string Name, Digest BuildKey, ModuleInterface Interface, Digest Image, LayoutDescriptor State,
-    uint Tick, uint Migrate, PassProduct? Pass, Seq<string> Imports, ulong Operations, ulong Stack) {
+    uint Tick, uint Migrate, Seq<PassProduct> Passes, Seq<string> Imports, ulong Operations, ulong Stack) {
     /// <summary>Every product's bytes by their hash: the image, the interface, the layouts, the shaders.</summary>
     public IReadOnlyDictionary<Digest, byte[]> Bytes { get; init; } = new Dictionary<Digest, byte[]>();
     public Module? Pir { get; init; }
@@ -116,8 +116,8 @@ public static class Builder {
             face = InterfaceChecker.Conform(face, implemented);
         }
         // One SPIR-V module per stage (P2's back end): each entry on its own, its calls inlined, an import's too: no plan binds a shader.
-        var whole = symbol.Pass is null || reached is null or [] ? pir : Inliner.Reached(Linker.Merge([pir, .. reached], true), [symbol.Pass.Vertex!.Name, symbol.Pass.Fragment!.Name]) with { PushBlocks = pir.PushBlocks };
-        var shaders = symbol.Pass is null ? (Vertex: [], Fragment: []) : stages.Run("spir-v", () => (Vertex: SpirV.Backend.Compile(whole, symbol.Pass.Vertex!.Name), Fragment: SpirV.Backend.Compile(whole, symbol.Pass.Fragment!.Name)));
+        var whole = symbol.Passes.Count == 0 || reached is null or [] ? pir : Inliner.Reached(Linker.Merge([pir, .. reached], true), [.. symbol.Passes.SelectMany(p => new[] { p.Vertex!.Name, p.Fragment!.Name })]) with { PushBlocks = pir.PushBlocks };
+        var shaders = symbol.Passes.Count == 0 ? [] : stages.Run("spir-v", () => symbol.Passes.Select(p => (Vertex: SpirV.Backend.Compile(whole, p.Vertex!.Name), Fragment: SpirV.Backend.Compile(whole, p.Fragment!.Name))).ToArray());
         return stages.Run("image", () => {
             var bytes = new Dictionary<Digest, byte[]>();
             Digest Add(byte[] b) {
@@ -137,9 +137,9 @@ public static class Builder {
             }) with { Raw = face.Raw };
             var name = image is null ? Digest.Zero : Add(image.Encode());
             Add(state.Encode());
-            var pass = symbol.Pass is null ? null : Pass(symbol, shaders.Vertex, shaders.Fragment, Add);
+            var passes = symbol.Passes.Zip(shaders, (p, s) => Pass(symbol, p, s.Vertex, s.Fragment, Add)).ToArray();
             var last = (uint)(exports.Count - 1);
-            return new ModuleProduct(symbol.Name, key, face, name, state, symbol.Tick is null ? Block.None : 0, symbol.Migrate is null ? Block.None : last, pass,
+            return new ModuleProduct(symbol.Name, key, face, name, state, symbol.Tick is null ? Block.None : 0, symbol.Migrate is null ? Block.None : last, passes,
                 symbol.Imports.ToArray(), symbol.Tick is null ? 0 : Operations("tick"), code.Functions.Select(f => f.Stack).DefaultIfEmpty(0UL).Max()) {
                 Bytes = bytes, Pir = pir, Code = image, Symbol = symbol, Implements = implemented?.Name,
                 Takes = symbol.Syntax.Child(SyntaxKind.Takes)?.All(SyntaxKind.Name).Select(n => n.Text).ToHashSet(StringComparer.Ordinal) ?? [],
@@ -167,9 +167,9 @@ public static class Builder {
 
     // ---- the pass
 
-    static PassProduct Pass(ModuleSymbol symbol, byte[] vertex, byte[] fragment, Func<byte[], Digest> add) {
-        var (fields, size) = symbol.Pass!.Shown(symbol.State);
-        return new PassProduct(symbol.Pass.Name, symbol.Pass.Clear, fields, size, (uint)symbol.Pass.Draw, (uint)symbol.Pass.Instances, add(vertex), add(fragment));
+    static PassProduct Pass(ModuleSymbol symbol, PassSymbol pass, byte[] vertex, byte[] fragment, Func<byte[], Digest> add) {
+        var (fields, size) = pass.Shown(symbol.State);
+        return new PassProduct(pass.Name, pass.Clear, fields, size, (uint)pass.Draw, (uint)pass.Instances, add(vertex), add(fragment));
     }
 
     // ---- the stub

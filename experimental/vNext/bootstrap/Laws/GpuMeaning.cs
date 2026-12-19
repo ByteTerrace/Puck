@@ -42,7 +42,7 @@ public sealed class GpuMeaning(Module module) {
             case Const c: env[c.Result.Name] = [.. c.Lanes.Select(l => May.FromBits(c.Result.Type, (uint)l))]; break;
             case Binary b when b.A.Type.IsFloat: env[b.Result.Name] = Lanes(b.Result, k => Real(b.Op, At(b.A, k), At(b.B, k))); break;
             case Unary u when u.A.Type.IsFloat:
-                env[u.Result.Name] = Lanes(u.Result, k => u.Op == UnaryOp.Neg ? -At(u.A, k) : May.Magnitude(At(u.A, k)));
+                env[u.Result.Name] = Lanes(u.Result, k => u.Op switch { UnaryOp.Sqrt => May.Root(At(u.A, k)), UnaryOp.Neg => -At(u.A, k), _ => May.Magnitude(At(u.A, k)) });
                 break;
             case Clamp c when c.X.Type.IsFloat:
                 env[c.Result.Name] = Lanes(c.Result, k => May.Least(May.Greatest(At(c.X, k), At(c.Lo, k)), At(c.Hi, k)));

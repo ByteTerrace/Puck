@@ -8,11 +8,10 @@ public enum Convention { Puck, Win64, SysV, C }
 
 /// <summary>A function signature in spec/abi.md §4's text form, with its hash.</summary>
 public sealed record Signature(Convention Convention, Seq<Kind> Args, Kind? Result, bool Variadic = false) {
-    /// <summary>What a Puck function gives beside its result, in the second register: a view's length, or whether there is a number at all (spec/abi.md §1).</summary>
-    public Kind? Second { get; init; }
+    /// <summary>Remaining lanes, a view's length or an optional's presence flag, in ABI order.</summary>
+    public Seq<Kind> More { get; init; } = Seq<Kind>.Empty;
 
-    /// <summary>A Puck function by all it gives: nothing, one value or two.</summary>
-    public static Signature Of(IReadOnlyList<Kind> args, IReadOnlyList<Kind> results) => new(Convention.Puck, args.ToArray(), results.Count > 0 ? results[0] : null) { Second = results.Count > 1 ? results[1] : null };
+    public static Signature Of(IReadOnlyList<Kind> args, IReadOnlyList<Kind> results) => new(Convention.Puck, args.ToArray(), results.Count > 0 ? results[0] : null) { More = results.Skip(1).ToArray() };
 
     public static Signature Puck(Kind? result, params Kind[] args) => new(Convention.Puck, args, result);
 
@@ -27,7 +26,7 @@ public sealed record Signature(Convention Convention, Seq<Kind> Args, Kind? Resu
                 sb.Append(Args.Count > 0 ? ",..." : "...");
             }
             sb.Append(")->").Append(Result is { } r ? r.Name : "()");
-            if (Second is { } more) {
+            foreach (var more in More) {
                 sb.Append(',').Append(more.Name);
             }
             return sb.ToString();
@@ -79,10 +78,10 @@ public sealed record Signature(Convention Convention, Seq<Kind> Args, Kind? Resu
         }
         var gives = result.Split(',');
         Kind? r = result == "()" ? null : Type(gives[0]) ?? throw Bad();
-        if (gives.Length > 2 || gives.Length == 2 && conv != Convention.Puck) {
+        if (gives.Length > 5 || gives.Length > 1 && (conv != Convention.Puck || r is null)) {
             throw Bad();
         }
-        var sig = new Signature(conv, args.ToArray(), r, variadic) { Second = gives.Length == 2 ? Type(gives[1]) ?? throw Bad() : null };
+        var sig = new Signature(conv, args.ToArray(), r, variadic) { More = gives.Skip(1).Select(t => Type(t) ?? throw Bad()).ToArray() };
         if (sig.Text != text) {
             throw Bad();
         }

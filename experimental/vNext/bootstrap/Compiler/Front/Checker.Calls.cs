@@ -26,7 +26,7 @@ public sealed partial class Checker {
         ["sha256_rnds2"] = [Ty.Words, Ty.Words, Ty.Words], ["sha256_msg1"] = [Ty.Words, Ty.Words], ["sha256_msg2"] = [Ty.Words, Ty.Words],
     };
     static readonly Dictionary<string, int> BuiltIns = new(StringComparer.Ordinal) {
-        ["clamp"] = 3, ["min"] = 2, ["max"] = 2, ["abs"] = 1, ["round"] = 1, ["floor"] = 1, ["wrap"] = 1, ["sat"] = 1,
+        ["clamp"] = 3, ["min"] = 2, ["max"] = 2, ["abs"] = 1, ["sqrt"] = 1, ["isqrt"] = 1, ["raw"] = 1, ["from_raw"] = 1, ["unit_raw"] = 1, ["round"] = 1, ["floor"] = 1, ["wrap"] = 1, ["sat"] = 1,
         ["shown"] = 1, ["corner"] = 1, ["load"] = 2, ["store"] = 3, ["stack"] = 1, ["address"] = 1, ["length"] = 1, ["size"] = 1,
         ["exchange"] = 3, ["add"] = 3, ["swap_if"] = 4, ["mul_wide"] = 2, ["clmul"] = 2, ["crc32"] = 2, ["add_carry"] = 3, ["sub_borrow"] = 3,
         ["sqrt"] = 1, ["shade_sin"] = 1, ["shade_cos"] = 1, ["shade_angle"] = 1, ["fract"] = 1, ["smoothstep"] = 3, ["pow"] = 2, ["exp"] = 1,
@@ -336,6 +336,34 @@ public sealed partial class Checker {
                 var (a, b) = Unwrapped(() => Pair(first, args[1].Value, want));
                 return Least(s, name == "min" ? Arith.Min : Arith.Max, a, b, first, args[1].Value);
             }
+            case "raw" or "from_raw" or "unit_raw": {
+                var to = name == "raw" ? Ty.I64 : name == "unit_raw" ? Ty.Unit64 : Ty.Fixed64;
+                var a = Unwrapped(() => Bind(first, name == "raw" ? Ty.Fixed64 : Ty.I64));
+                if (a.Type.IsUnknown) return a;
+                if (name == "raw" ? a.Type != Ty.Fixed64 && a.Type != Ty.Unit64 : a.Type != Ty.I64)
+                    return Bad("T001", first.Span, $"{name} takes {(name == "raw" ? "fixed64 or unit64" : "i64")}, and this is {a.Type}", Stand(first.Span, "0"));
+                BigInteger Clip(BigInteger x) => to == Ty.Fixed64 ? BigInteger.Max(-long.MaxValue, x) : x;
+                return a is Literal ? Constant(to, Clip(a.Range.Low)) :
+                    new Cast(to, ConvertOp.Raw, a) { Range = new Range(Clip(a.Range.Low), Clip(a.Range.High), a.Range.ExcludesZero) };
+            }
+            case "sqrt" or "isqrt": {
+                var whole = name == "isqrt";
+                var hint = whole ? Ty.U64 : want?.Pir is { IsFixed: true } or { IsFloat: true } ? want : Default(whole: false);
+                var a = Unwrapped(() => Bind(first, hint));
+                if (a.Type.IsUnknown) return a;
+                if (!whole && a.Type.Pir is { IsFloat: true }) return new Apply(a.Type, UnaryOp.Sqrt, a);
+                if (whole ? a.Type != Ty.U64 : a.Type.Pir is not { IsFixed: true }) {
+                    return Bad("T001", first.Span, $"{name} takes {(whole ? "a u64" : "a fixed or floating number")}, and this is {a.Type}", Replace(s.Span, first.Text));
+                }
+                if (a.Range.Low < 0) {
+                    return Bad("R014", first.Span, "sqrt needs a value proved at least zero in every lane", Replace(first.Span, $"max({first.Text}, 0)"));
+                }
+                BigInteger Root(BigInteger n) => whole ? Int.Isqrt((ulong)n) : Formats.Fixed.Sqrt(a.Type.Pir!.Kind, (long)n);
+                if (a is Literal && a.Type.Scalar is not null) return Constant(a.Type, Root(a.Range.Low));
+                return new Apply(a.Type, whole ? UnaryOp.Isqrt : UnaryOp.Sqrt, a) {
+                    Range = new Range(Root(a.Range.Low), Root(a.Range.High), a.Range.ExcludesZero),
+                };
+            }
             case "abs": {
                 var a = Unwrapped(() => Bind(first, want));
                 return Absolute(a, s, first);
@@ -642,7 +670,7 @@ public sealed partial class Checker {
             return value;
         }
         var (low, high) = (BigInteger.Abs(a.Range.Low), BigInteger.Abs(a.Range.High));
-        return value with { Range = new Range(a.Range.Low <= 0 && a.Range.High >= 0 ? 0 : BigInteger.Min(low, high), BigInteger.Max(low, high), a.Range.ExcludesZero) };
+        return value with { Range = new Range(a.Range.Low <= 0 && a.Range.High >= 0 ? 0 : BigInteger.Min(low, high), BigInteger.Max(low, high), a.Range.ExcludesZero).Saturate(full) };
     }
 
     /// <summary><c>round</c> and <c>floor</c>: a fixed value to a whole number, i64 unless the place wants another.</summary>
@@ -658,9 +686,9 @@ public sealed partial class Checker {
                 : Bad("R007", s.Span, $"a float may lie past every {whole}; write sat(...)", Replace(s.Span, $"sat({s.Text})"));
         }
         if (a.Type.Pir is not { IsFixed: true } t) {
-            return Bad("T001", inner.Span, $"'{name}' takes a fixed64, and this is {a.Type}", Replace(s.Span, inner.Text));
+            return Bad("T001", inner.Span, $"'{name}' takes a fixed number, and this is {a.Type}", Replace(s.Span, inner.Text));
         }
-        var ft = t.Kind == Kind.Fixed64 ? Kind.Fixed64 : Kind.Fixed32;
+        var ft = t.Kind;
         BigInteger To(BigInteger raw) => name == "round" ? Formats.Fixed.RoundToInt(ft, (long)raw) : Formats.Fixed.FloorToInt(ft, (long)raw);
         var range = new Range(To(a.Range.Low), To(a.Range.High));
         var wide = new Ty.Plain(t with { Kind = Kind.I64 });
@@ -739,12 +767,24 @@ public sealed partial class Checker {
             return new Cast(to, ConvertOp.Convert, a);
         }
         if (from.IsFixed) {
+            if (Types.Mixed(from, t)) {
+                if (t.Kind == Kind.Unit64 && !a.Range.Within(new Range(-131072, 131071))) {
+                    string Bound(string value) => from.IsVector ? "(" + string.Join(", ", Enumerable.Repeat(value, from.Lanes)) + ")" : value;
+                    return Bad("R001", inner.Span, "unit64 holds -2 to just below 2; prove the range or clamp it",
+                        Replace(inner.Span, $"clamp({inner.Text}, {Bound("-2")}, {Bound("1.99998")})"));
+                }
+                long Scale(BigInteger x) => Formats.Fixed.Rescale(from.Kind, t.Kind, (long)x);
+                return a is Literal l0 ? Fixeds(to, l0.Lanes.Select(x => Scale(Literals.Value(from.Element, x))))
+                    : new Cast(to, ConvertOp.Convert, a) { Range = new Range(Scale(a.Range.Low), Scale(a.Range.High)) };
+            }
+            if (from.Kind == Kind.Unit64 || t.Kind == Kind.Unit64)
+                return Bad("T005", inner.Span, "go through fixed64 to convert between fixed32 and unit64", Replace(inner.Span, $"fixed64({inner.Text})"));
             return t.Kind == Kind.Fixed64 ? new Cast(to, ConvertOp.Convert, a) { Range = a.Range }
                 : a is Literal c ? Fixeds(to, c.Lanes.Select(x => Formats.Fixed.ToFixed32((long)Literals.Value(from.Element, x))))
                 : new Cast(to, ConvertOp.Narrow, a) { Range = new Range(Formats.Fixed.ToFixed32((long)a.Range.Low), Formats.Fixed.ToFixed32((long)a.Range.High)) };
         }
         if (t.IsFixed) {
-            var ft = t.Kind == Kind.Fixed64 ? Kind.Fixed64 : Kind.Fixed32;
+            var ft = t.Kind;
             return new Cast(to, ConvertOp.Convert, a) { Range = new Range(Formats.Fixed.FromInt(ft, a.Range.Low), Formats.Fixed.FromInt(ft, a.Range.High), a.Range.ExcludesZero) };
         }
         var full = Range.Of(t.Element);
@@ -813,7 +853,7 @@ public sealed partial class Checker {
         var read = new Sampled(field, offset, indices.ToArray(), stored, new Ty.Plain(stored with { Kind = kind }), call.Span) {
             Range = stored.IsFixed ? Range.Any : Range.Of(stored),
         };
-        module.Pass?.Samples.Add(read);
+        drawn?.Samples.Add(read);
         return read;
     }
 
@@ -821,7 +861,17 @@ public sealed partial class Checker {
         if (where != Where.Shader) {
             return Bad("E001", s.Span, $"shown gives a shader a float, and nothing else shows state; {Floating}", Replace(s.Span, inner.Text));
         }
-        return RootOf(inner) is { Kind: SyntaxKind.Name } root && Find(root.Text) is { Kind: VariableKind.State } field ? Sample(s, inner, field)
-            : Bad("E007", inner.Span, "shown takes a state field or a part of one; compute with what it gives", Stand(s.Span, "0"));
+        Expr One(Syntax place) => RootOf(place) is { Kind: SyntaxKind.Name } root && Find(root.Text) is { Kind: VariableKind.State } field ? Sample(s, place, field)
+            : Bad("E007", place.Span, "shown takes a state field or a part of one, or one less another; compute with what it gives", Stand(s.Span, "0"));
+        if (inner.Kind != SyntaxKind.Binary || inner.Operator is not { Kind: TokenKind.Minus } || inner.Nodes.Count != 2) {
+            return One(inner);
+        }
+        var (from, less) = (One(inner.Nodes[0]), One(inner.Nodes[1]));
+        if (from is not Sampled a || less is not Sampled b) {
+            return UnknownValue;
+        }
+        return a.Stored == b.Stored && a.Stored.Kind == Kind.Fixed64 ? a with { Less = b }
+            : Bad("E007", inner.Span, $"shown takes one fixed64 from another, or a vector of them from its like, and these are {new Ty.Plain(a.Stored)} and {new Ty.Plain(b.Stored)}",
+                Replace(s.Span, $"shown({inner.Nodes[0].Text}) - shown({inner.Nodes[1].Text})"));
     }
 }

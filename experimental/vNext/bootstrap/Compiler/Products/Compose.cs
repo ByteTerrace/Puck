@@ -99,7 +99,7 @@ public static class Composer {
                 diagnostics.Add("W008", world.Source, i.Span, $"'{native}' imports from the OS, which only a program does; {(world.Node is null ? "a world's modules reach it through the node" : "a node finds each function with host.sym")}", new Edit(placed.Span, ""));
                 return null;
             }
-            if (world.Node is not null && modules[i.Module].Pass is not null) {
+            if (world.Node is not null && modules[i.Module].Passes.Count > 0) {
                 var placed = WorldSymbol.Placed(world.Syntax).First(n => Checker.NameOf(n, 0) == i.Key);
                 diagnostics.Add("W010", world.Source, i.Span, $"'{i.Module}' has a pass, which only a world's frame draws; instance it in a world", new Edit(placed.Span, "", StandIn: true));
                 return null;
@@ -223,17 +223,19 @@ public static class Composer {
         var end = 0u;
         for (var b = 1; b < blocks.Count; b++) {
             var m = modules[world.Instances[b - 1].Module];
-            if (m.Pass is not { } pass) {
-                continue;
+            foreach (var pass in m.Passes) {
+                var (_, _, offsets) = Measure.Struct(m.State.Root, LayoutRule.State);
+                var from = Align(end, 16);
+                present.AddRange(pass.Fields.Select(f => new Copy(blocks[b].Offset + (uint)offsets[f.Field], from + (uint)f.Offset, (uint)f.Size)));
+                end = pass.Size > 0 ? from + (uint)pass.Size : end;
+                if (clear is null && pass.Clear is { } colour) {
+                    clear = colour;                // the first that there is; the others draw over what is there
+                }
+                passes.Add(new FramePass(pass.Vertex, pass.Fragment, pass.Vertices, pass.Instances, pass.Size > 0 ? from : FramePass.Nothing));
             }
-            var (_, _, offsets) = Measure.Struct(m.State.Root, LayoutRule.State);
-            var from = Align(end, 16);
-            present.AddRange(pass.Fields.Select(f => new Copy(blocks[b].Offset + (uint)offsets[f.Field], from + (uint)f.Offset, (uint)f.Size)));
-            end = pass.Size > 0 ? from + (uint)pass.Size : end;
-            clear ??= pass.Clear;                  // the first pass's; the others draw over what is there
-            passes.Add(new FramePass(pass.Vertex, pass.Fragment, pass.Vertices, pass.Instances, pass.Size > 0 ? from : FramePass.Nothing));
         }
-        var frame = clear is null ? null : new FrameProgram(clear, passes.ToArray());
+        // Where no pass clears, the screen begins black.
+        var frame = passes.Count == 0 ? null : new FrameProgram(clear ?? new float[] { 0, 0, 0, 1 }, passes.ToArray());
         frame?.Validate(end);
         return (frame, present.ToArray(), end);
     }

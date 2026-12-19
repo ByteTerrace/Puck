@@ -7,13 +7,14 @@ namespace Puck.Compiler;
 /// The reference: a page for each module of some programs, with what it exports, what is said of it, and which code of them all uses it. The names are
 /// the checker's own (<see cref="ModuleSymbol.References"/>); here they are joined over the programs and turned around.
 /// </summary>
-public sealed class ReferencePages {
+public sealed partial class ReferencePages {
     /// <summary>A module or an interface, in whichever programs have it.</summary>
     sealed class Page(string file, Syntax syntax) {
         public string File { get; } = file;
         public Syntax Syntax { get; } = syntax;
         public string Name { get; } = Checker.NameOf(syntax, 1) ?? "";
         public ModuleInterface? Face { get; set; }
+        public ModuleSymbol? Symbol { get; set; }
         /// <summary>What its code uses of other items, and what uses its own: the module at the other end, and the name as it stands.</summary>
         public HashSet<(Page To, Reference Name)> Out { get; } = [];
         public HashSet<(Page From, Reference Name)> In { get; } = [];
@@ -26,20 +27,9 @@ public sealed class ReferencePages {
 
     /// <summary>Writes the pages of programs that check, or gives what is wrong. With <paramref name="places"/> each use has its file and line.</summary>
     public static IReadOnlyList<Diagnostic> Write(IReadOnlyList<IReadOnlyList<string>> programs, string directory, bool places, Action<string> wrote) {
-        var all = programs.Select(Files.Find).ToList();
-        var root = Files.Root([.. all.SelectMany(f => f)]);
         var made = new ReferencePages(places);
-        var told = new List<(Page, Reference, Dictionary<string, List<Page>>)>();
-        foreach (var files in all) {
-            var sources = files.Select(f => Files.Read(root, f)).ToList();
-            var c = new Session().Check(sources);
-            if (c.All.Count > 0) {
-                return c.All;
-            }
-            told.AddRange(made.Read(sources, c));
-        }
-        foreach (var (from, name, names) in told) {
-            made.Join(from, name, names);
+        if (made.Load(programs, out _) is { Count: > 0 } wrong) {
+            return wrong;
         }
         foreach (var p in made.pages.Values) {
             var path = Path.Combine(directory, Path.GetDirectoryName(p.File)!, $"{p.Name}.md");
@@ -51,6 +41,24 @@ public sealed class ReferencePages {
     }
 
     ReferencePages(bool places) => this.places = places;
+
+    /// <summary>Reads programs that check and joins their names, or gives what is wrong. Files are named from <paramref name="root"/>.</summary>
+    IReadOnlyList<Diagnostic> Load(IReadOnlyList<IReadOnlyList<string>> programs, out string root) {
+        var all = programs.Select(Files.Find).ToList();
+        var from = root = Files.Root([.. all.SelectMany(f => f)]);
+        var read = new (List<Source> Sources, Compiled Made)[all.Count];
+        Parallel.For(0, all.Count, i => {
+            var sources = all[i].Select(f => Files.Read(from, f)).ToList();
+            read[i] = (sources, new Session().Check(sources));
+        });
+        if (read.FirstOrDefault(r => r.Made.All.Count > 0) is { Made: { } wrong }) {
+            return wrong.All;
+        }
+        foreach (var (page, name, names) in read.SelectMany(r => Read(r.Sources, r.Made)).ToList()) {
+            Join(page, name, names);
+        }
+        return [];
+    }
 
     /// <summary>One program's modules, and each name in them with the modules that a name means there: an interface's are those that implement it.</summary>
     List<(Page, Reference, Dictionary<string, List<Page>>)> Read(List<Source> sources, Compiled c) {
@@ -66,6 +74,7 @@ public sealed class ReferencePages {
                 names.TryAdd(page.Name, []);
                 names[page.Name].Add(page);
                 if (c.Modules.GetValueOrDefault(page.Name)?.Symbol is { } symbol) {
+                    page.Symbol ??= symbol;
                     told.AddRange(symbol.References.Select(r => (page, r, names)));
                     if (symbol.Implements is { } face) {
                         names.TryAdd(face, []);
