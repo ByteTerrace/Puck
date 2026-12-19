@@ -223,7 +223,7 @@ public static class WinDeskLaws {
     /// stick comes as raw events in the node's ring, after the arrow keys the law holds (Win/Driven.puck, added to Win), so it needs
     /// no pad; step4/windows-pad is the same with one that XInput reads, through Win as it is.
     /// </summary>
-    [Law("step4/windows", Slow = true)]
+    [Law("step4/windows", Slow = true, Most = 120)]  // it compiles the node anew: 59 to 80 MiB alone
     public static void Step4() {
         using var desk = WinDesk.Slice(through: Driven());
         Moves(desk, () => desk.Key(0x27, true), () => desk.Key(0x27, false));
@@ -235,7 +235,7 @@ public static class WinDeskLaws {
     /// of the last tick, and its recording what the seat did in each. The model plays the recording to that very chain and state,
     /// and so does the stub: 'puck run --play' logs every tick, and each is the model's.
     /// </summary>
-    [Law("step4/windows-live", Slow = true)]
+    [Law("step4/windows-live", Slow = true, Most = 120)]  // it compiles the node anew: 59 to 80 MiB alone
     public static void Live() {
         var node = Driven();
         using var desk = WinDesk.Slice(through: node, more: "--record");
@@ -391,7 +391,7 @@ public static class WinDeskLaws {
     public static void Minimized() => Minimized(null);
 
     /// <summary>os-win/minimized where neither Vulkan nor Os says anything of the display, so no target spaces the tries.</summary>
-    [Law("os-win/minimized-silent", Slow = true)]
+    [Law("os-win/minimized-silent", Slow = true, Most = 120)]  // it compiles the node anew: 59 to 80 MiB alone
     public static void MinimizedSilent() => Minimized(Silent(mute: true));
 
     static void Minimized(Compiler.Compiled? node) {
