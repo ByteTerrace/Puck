@@ -299,3 +299,19 @@ in: src/stub/stub.puck
 +     return 1
 +   }
 laws: stub/store-path-bounds
+
+bug: W43 close after sending a head request without reading the reply
+in: src/stub/http.puck
+- if not request(c, server, path, extra, u64(wait) * 1000000000) { return 8 }
++ if not request(c, server, path, extra, u64(wait) * 1000000000) { return 8 }
++   if wait == 0 {
++     close(c)
++     return 8
++   }
+laws: stub/quit-in-receive
+
+bug: W44 forget to force any certificate download
+in: bootstrap/Laws/StubNetworkLaws.cs
+- File.Delete(Path.Combine(store, "objects", certificate[3..]));
++ Console.WriteLine($"certificate still cached: {File.Exists(Path.Combine(store, "objects", certificate[3..]))}");
+laws: stub/lying-length
