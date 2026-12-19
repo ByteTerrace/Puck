@@ -33,6 +33,7 @@ public static partial class StubLaws {
         text = Once("export fn unix_seconds() -> u64 {", "export fn unix_seconds() -> u64 {\n  let told = told_clock()\n  if told != 0 { return told }\n ");
         // Independent of the write sweep, pause a replacement or refuse a particular reservation or child start.
         foreach (var (head, condition, action) in new[] {
+            (Writes[3].Head, "replace and special(119)", "refuse() return false"),
             (Writes[3].Head, "replace and special(112)", "out(\"paused\\n\", 7) sleep_ms(3000)"),
             ("export fn reserve(bytes: u64) -> ptr {", "bytes == 1048576 and special(109)", "return null"),
             ("export fn run_program(path: ptr, arguments: ptr, n: u32) -> u32 {", "special(120)", "return 0xFFFFFFFF"),

@@ -177,6 +177,46 @@ public static partial class StubLaws {
             && !late.Output.Contains("staged", StringComparison.Ordinal), $"the delayed copy respects that failed trial: {late.Output}");
     }
 
+    [Law("stub/new-world-full", Slow = true, Most = 160)]
+    public static void NewWorldFull() => NewWorldFullAsync().GetAwaiter().GetResult();
+
+    static async Task NewWorldFullAsync() {
+        var (_, a, _) = Faulty.Value;
+        await using var channel = new HostileChannel();
+        channel.Release(1, a.Bytes);
+        var store = StoreAt("new-world", channel, a);
+        var plan = WorldPlan("a"u8.ToArray(), "b"u8.ToArray());
+        channel.Release(2, a.Bytes, worlds: [("slice", plan)]);
+        // One record rename succeeds. There is no room for a second, even on the next launch.
+        var ran = await RunFaulty("aw2", store);
+        var next = await RunFaulty("*d1", store);
+        Assert.True(ran.Exit == 0 && next.Exit == 0 && next.Output.EndsWith("release 2\n", StringComparison.Ordinal)
+            && RecordOf(store).Worlds.Count == 1, $"the new version includes its new world's identity: {ran.Output}then {next.Output}");
+    }
+
+    [Law("stub/promoted-during-download", Slow = true)]
+    public static void PromotedDuringDownload() => PromotedDuringDownloadAsync().GetAwaiter().GetResult();
+
+    static async Task PromotedDuringDownloadAsync() {
+        var (a, b) = (StubA, StubB);
+        await using var channel = new HostileChannel();
+        channel.Release(1, a.Bytes);
+        var store = StoreAt("promoted-during-download", channel, a);
+        var second = channel.Release(2, b.Bytes, ReadyThen(2));
+        Ran? other = null;
+        channel.Answer = async (path, _, _) => {
+            if (path == $"/o/{second.Nodes[0].Hash}") {
+                channel.Answer = null;
+                other = await Task.Run(() => Select(store));
+            }
+            return false;
+        };
+        var late = await Task.Run(() => Run("run", store));
+        Assert.True(other?.Output.Contains(Promotion(b.Hex), StringComparison.Ordinal) == true, "another selector promoted release 2");
+        Assert.True(late.Exit == 2 && !late.Output.Contains("release 2\n", StringComparison.Ordinal), $"reselect after promotion, never run the other stub's node: {late}");
+        Says(Select(store), 0, "release 2\n", "the selected stub runs its release");
+    }
+
     [Law("stub/map-arena", Slow = true)]
     public static void MapArena() {
         var store = Fresh("arena");
