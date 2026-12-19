@@ -26,7 +26,8 @@ public static unsafe partial class NodeLaws {
 
         /// <summary>What befalls a run, and how many objects nobody names it may leave behind: a checkpoint with its snapshot for each thing cut short.</summary>
         static readonly (string What, int Left)[] Fates = [
-            ("nothing", 0), ("an older record put back", 0), ("killed", 2), ("killed in a write", 2), ("a power cut", 2), ("a step refused", 2), ("the disk full for a while", 2),
+            ("nothing", 0), ("an older record put back", 0), ("killed after rename", 2), ("quit during replacement", 0),
+            ("killed", 2), ("killed in a write", 2), ("a power cut", 2), ("a step refused", 2), ("the disk full for a while", 2),
             ("a quit in a save", 0), ("another copy takes a world", 6), ("the record gone for a while", 4),
         ];
 
@@ -85,14 +86,16 @@ public static unsafe partial class NodeLaws {
             (fate, left) = Fates[run % Fates.Length];
             (step, at, dead, fullUntil) = (0, random.Next(1, steps), false, 0);
             // The player has put back the record of the run before: it is played once more, and each of its saves is in the store already.
-            var twice = fate == "an older record put back";
+            var twice = fate is "an older record put back" or "quit during replacement";
             times = new(seed + (7919 * (twice ? run - 1 : run)));
-            if (twice) {
+            if (fate == "an older record put back") {
                 File.WriteAllText(Install, started);
                 Happened();
             }
-            unsynced = run > 0 && random.Next(4) == 0;
-            unsettled.Clear();
+            unsynced = run > 0 && random.Next(4) == 0 && fate is not ("killed after rename" or "quit during replacement");
+            if (fate != "quit during replacement") {
+                unsettled.Clear();
+            }
             made.Clear();
             said.Clear();
             if (run == 0) {
@@ -220,11 +223,22 @@ public static unsafe partial class NodeLaws {
                 if (dead) {
                     return 1;
                 }
+                // Die with the checkpoint visible but its name still at risk. Play the very same ticks again, then quit while publishing it.
                 var now = ++step == at;
+                if (fate == "killed after rename" && what == "syncdir" && unsettled.Any(IsCheckpoint)) {
+                    Happened();
+                    dead = true;
+                    h.Quit();
+                    return 1;
+                }
+                if (fate == "quit during replacement" && what == "rename" && to == Root + "/install" && h.Number("saver/word") == 2) {
+                    Happened();
+                    h.Quit();
+                }
                 if (now && ((fate == "killed in a write" && what != "write") || (fate == "a quit in a save" && h.Number("saver/word") != 1))) {
                     (now, at) = (false, at + 1);                            // not a step it can befall: the next
                 }
-                if (now && fate is not ("nothing" or "an older record put back" or "another copy takes a world" or "the record gone for a while")) {
+                if (now && fate is "killed" or "killed in a write" or "a power cut" or "a quit in a save" or "the disk full for a while" or "a step refused") {
                     Happened();
                     if (fate is "killed" or "killed in a write" or "a power cut") {
                         dead = true;
@@ -346,6 +360,10 @@ public static unsafe partial class NodeLaws {
                 var prefix = $"world slice {worlds[w].ToString()[..8]}: ";
                 Assert.Equal(began[w].IsZero ? "" : $"resumes after tick {Checkpoint.Decode(store.Get(began[w])).Tick} from checkpoint {began[w]}",
                     string.Join(" | ", h.Log.Where(l => l.StartsWith(prefix + "resumes after tick ", StringComparison.Ordinal)).Select(l => l[prefix.Length..])), $"{told}where world {w} goes on from");
+                if (!dead && !MayLose && (w != 0 || fate != "another copy takes a world")) {
+                    var last = Checkpoint.Decode(store.Get(from[w]));
+                    Assert.Equal((h.Number($"worlds[{w}]/tick"), (long)slice.Plan.ArenaSize), (last.Tick, new FileInfo(ObjectAt(last.Snapshot)).Length), $"{told}world {w} keeps its own quit checkpoint after the last tick");
+                }
                 Spent(w, h.Now - kept[w]);
                 var says = h.Log.Count(l => l == prefix + "its play could not be saved now; it goes on, and is saved again in a minute");
                 Assert.True(dead || (w == 0 && fate == "another copy takes a world") || (says <= (MayLose ? 1 : 0) && (says == 1 || !lost[w])), $"{told}world {w} says once, and only then, that its saves fail");
