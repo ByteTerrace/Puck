@@ -11,7 +11,7 @@ world or an empty recording leaves a trial unpromoted. The device ring has capac
 | Module | What it does |
 |---|---|
 | `scheduler` | the world table, the ticks, prepare and switch, reports, `run` and its worker |
-| `plans` `layouts` `migrations` `inputs` `boots` | read the spec's formats and run what they describe |
+| `plans` `layouts` `migrations` `inputs`, and `std`'s `boots` | read the spec's formats and run what they describe |
 | `presents` | the present region's slots (`spec/layout.md` §10) |
 | `states` | the state hash (`spec/layout.md` §9) |
 | `devices` | the platform's event ring, and seats' commands from it (`spec/input.md` §7) |

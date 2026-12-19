@@ -103,6 +103,9 @@ struct World {
   resumed: u64     // the tick this run began it at: 0, or its checkpoint's
   from: [u8; 32]   // that checkpoint, or zeros
   older: u32       // 1 once its newer checkpoint did not restore: it goes on from the one before
+  unwhole: u32     // 1 once the save its start tried is not there whole, by its hash
+  refused: u32     // 1 once a save of its was refused for another reason
+  lost: u32        // 1 once it does not start, for none of its saves is there whole: that says nothing of this release
   until: u64       // while its start waits for what cannot be had now: the host time it gives up at
   kept: Kept
 }
@@ -133,6 +136,8 @@ const kept_most: u64 = 16777216      // a recording's bytes: 19 a tick at rest a
 // cloud check holds a file (learn.microsoft.com: configure-cloud-block-timeout-period-microsoft-defender-antivirus).
 const start_patience: u64 = 15000000000
 const start_pause: u64 = 250000000
+// How long a node in which no world can start runs before it calls itself healthy (spec/release.md §4).
+const proof: u64 = 5000000000
 const never: u64 = 0xffffffffffffffff
 const nowhere: u64 = 0xffffffffffffffff
 
@@ -294,9 +299,17 @@ fn fetched(host: Host, name: ptr) -> Refusal {
 }
 
 // A checkpoint or its snapshot: no channel has one, so where the network failed the store has none either.
-fn saved(host: Host, name: ptr) -> Refusal {
-  let code = fetched(host, name)
-  return if code == Refusal.network then Refusal.unpublished else code
+fn saved(host: Host, w: &World, name: ptr) -> Refusal {
+  let answer = fetched(host, name)
+  let code = if answer == Refusal.network then Refusal.unpublished else answer
+  if code == Refusal.unpublished or code == Refusal.unverified { w.unwhole = 1 }
+  return code
+}
+
+// lost, for a save.
+fn lost_save(host: Host, w: &World, name: ptr) -> Refusal {
+  let code = saved(host, &w, name)
+  return if code == Refusal.none then Refusal.busy else code
 }
 
 // Why a product that was fetched could not be read a moment later: what is wrong with it now, or another program held it meanwhile.
@@ -881,7 +894,7 @@ fn queue_boot(w: &World, i: u32, remaining: u32) {
     let boot = load(ptr, address(pools) + 56)
     let item = Boots.scheduled(boot, i, wrap(Boots.switches(&Boots.Entry(Boots.world(boot, i))) - remaining))
     Bytes.copy(address(w.offer.plan), address(Boots.Scheduled(item).plan), 32)
-    Bytes.copy(address(w.offer.release), Boots.manifest(boot), 32)
+    Bytes.copy(address(w.offer.release), Boots.manifest(&Boots.Boot(boot)), 32)
     w.offer.at = Boots.Scheduled(item).at
   }
   w.scheduled = remaining
@@ -936,6 +949,7 @@ fn first_plan(host: Host, node: &State, w: &World, i: u32) {
   let boot = load(ptr, address(pools) + 56)
   let resumes = not Bytes.blank(Boots.checkpoint(boot, i), 32)
   let checkpoint = if w.older == 0 then Boots.checkpoint(boot, i) else Boots.older(boot, i)
+  w.unwhole = 0
   let code = started(host, &node, &w, i, if resumes then checkpoint else null)
   if code == Refusal.none {
     w.until = 0
@@ -952,6 +966,7 @@ fn first_plan(host: Host, node: &State, w: &World, i: u32) {
     return
   }
   w.until = 0
+  if w.unwhole == 0 { w.refused = 1 }
   if not resumes {
     let reason = stack(256)
     write_report(host, &w, address(w.offer.plan), false, false, 0, reason, explain(reason, code))
@@ -965,8 +980,10 @@ fn first_plan(host: Host, node: &State, w: &World, i: u32) {
   } else {
     say_start(host, &w, "checkpoint ", checkpoint, " does not restore: ", code, "; it has no other, so it does not start")
     log_world(host, &w, "its checkpoints stay in the store's file install: put the folder objects back from a copy, or take the world's checkpoint line out to begin it again")
+    w.lost = if w.refused == 0 then 1 else 0
   }
   w.state = WorldState.none
+  ring_ticks(host, &node)      // a world without a start has its verdict too (judged)
 }
 
 // <before><name><between><the refusal><after>, in a world's log.
@@ -1037,7 +1054,7 @@ fn started(host: Host, node: &State, w: &World, i: u32, checkpoint: ptr) -> Refu
     }
   }
   settle(&w, &w.rings[0], &Generation(g), true)
-  if Bytes.blank(address(w.recording), 32) and Boots.record(boot) { start_keeping(host, &node, &w, checkpoint != null) }
+  if Bytes.blank(address(w.recording), 32) and Boots.record(&Boots.Boot(boot)) { start_keeping(host, &node, &w, checkpoint != null) }
   mark(&w.marks[t & 63], &w, t)
   // The scheduled switches still ahead of it.
   let total = Boots.switches(&Boots.Entry(Boots.world(boot, i)))
@@ -1046,7 +1063,7 @@ fn started(host: Host, node: &State, w: &World, i: u32, checkpoint: ptr) -> Refu
   queue_boot(&w, i, wrap(total - past))
   // A world of devices whose release now names another plan than its checkpoint's switches to it as the channel's offer would.
   if checkpoint != null and Bytes.blank(address(w.recording), 32) and not Bytes.equal(address(w.offer.plan), name, 32) {
-    Bytes.copy(address(w.offer.release), Boots.manifest(boot), 32)
+    Bytes.copy(address(w.offer.release), Boots.manifest(&Boots.Boot(boot)), 32)
     w.offer.at = wrap(t + 1)
     w.offer.asked = wrap(w.offer.taken + 1)
   }
@@ -1066,11 +1083,11 @@ fn started(host: Host, node: &State, w: &World, i: u32, checkpoint: ptr) -> Refu
 
 // A checkpoint (spec/input.md §4) of this world, whole, into held: 175 bytes from its tag. 0, or the refusal.
 fn opened_checkpoint(host: Host, w: &World, checkpoint: ptr, held: ptr) -> Refusal {
-  let code = saved(host, checkpoint)
+  let code = saved(host, &w, checkpoint)
   if code != Refusal.none { return code }
   let length = stack(8)
   let bytes = host.object(checkpoint, length)
-  if bytes == null { return lost(host, checkpoint) }
+  if bytes == null { return lost_save(host, &w, checkpoint) }
   let whole = load(u64, length) == 175 and Bytes.equal(bytes, "puck.checkpoint.v2", 19) and Bytes.equal(bytes + 19, address(w.id), 32)
   if whole { Bytes.copy(held, bytes, 175) }
   host.release(bytes)
@@ -1080,11 +1097,11 @@ fn opened_checkpoint(host: Host, w: &World, checkpoint: ptr, held: ptr) -> Refus
 // The checkpoint's snapshot in the generation's arena, checked against its layouts (spec/layout.md §8, LAY10) and giving
 // the checkpoint's state hash. 0, or the refusal.
 fn restored(host: Host, w: &World, g: &Generation, held: ptr) -> Refusal {
-  let code = saved(host, held + 143)
+  let code = saved(host, &w, held + 143)
   if code != Refusal.none { return code }
   let length = stack(8)
   let bytes = host.object(held + 143, length)
-  if bytes == null { return lost(host, held + 143) }
+  if bytes == null { return lost_save(host, &w, held + 143) }
   let fits = load(u64, length) == u64(g.arena)
   if fits { Bytes.copy(arena(&g), bytes, u64(g.arena)) }
   host.release(bytes)
@@ -1278,16 +1295,16 @@ export fn drawn(host: Host, node: &State, i: u32, number: u64) {
 // What the node is told and given: its boot record, its own plan's limits, its pools and its worker. False, with a line in
 // the log, when it cannot run.
 fn begin(host: Host, node: &State, boot: ptr) -> bool {
-  if not Boots.good(boot) {
+  if not Boots.good(&Boots.Boot(boot)) {
     log(host, "ABI06 the boot record is not one this node reads; restart into a stub of the same release")
     return false
   }
-  if Boots.reason(boot) == 3 {
+  if Boots.reason(&Boots.Boot(boot)) == 3 {
     log(host, "NOD09 this node does not take over from a running one yet; restart it")
     return false
   }
   let length = stack(8)
-  let bytes = if host.fetch(Boots.plan(boot)) == 0 then host.object(Boots.plan(boot), length) else null
+  let bytes = if host.fetch(Boots.plan(&Boots.Boot(boot))) == 0 then host.object(Boots.plan(&Boots.Boot(boot)), length) else null
   if bytes == null {
     log(host, "PKM20 the node's own plan is not in the store, verified; fetch it again")
     return false
@@ -1320,22 +1337,22 @@ fn begin(host: Host, node: &State, boot: ptr) -> bool {
   Devices.open(devices())
   bind_wake(host)
   store(ptr, address(pools) + 40, devices())
-  if table != worlds_most or Boots.worlds(boot) > worlds_most {
+  if table != worlds_most or Boots.worlds(&Boots.Boot(boot)) > worlds_most {
     log(host, "NOD10 the boot record has more worlds than this node's table; raise 'worlds' in the node and its table")
     return false
   }
-  if host.thread(wrap(Boots.ordinal(boot) + 1), 0, deepest) == 0 {
+  if host.thread(wrap(Boots.ordinal(&Boots.Boot(boot)) + 1), 0, deepest) == 0 {
     log(host, "NOD11 the stub gave no thread for the node's worker")
     return false
   }
   // The platform thread owns the HWND for its entire life, including creation and destruction.
-  let window = host.thread(wrap(Boots.ordinal(boot) + 3), u64(Boots.ordinal(boot)), 1048576)
+  let window = host.thread(wrap(Boots.ordinal(&Boots.Boot(boot)) + 3), u64(Boots.ordinal(&Boots.Boot(boot))), 1048576)
   if window == 0 {
     let absent = add(u32, address(node.ended), 1)
     log(host, "NOD11 the stub gave no thread for the node's window; the node ticks without one")
   }
   host.seal()
-  for i in 0..min(Boots.worlds(boot), worlds_most) { enter(&node.worlds[i], &Boots.Entry(Boots.world(boot, i)), Boots.manifest(boot)) }
+  for i in 0..min(Boots.worlds(&Boots.Boot(boot)), worlds_most) { enter(&node.worlds[i], &Boots.Entry(Boots.world(boot, i)), Boots.manifest(&Boots.Boot(boot))) }
   ring_worker(host, &node)
   return true
 }
@@ -1351,6 +1368,20 @@ fn enter(w: &World, entry: &Boots.Entry, from_release: ptr) {
   w.state = WorldState.preparing
 }
 
+// Whether this node may call itself healthy, which promotes a trial (spec/release.md §4): each of its count worlds has completed a tick in this run,
+// but for those whose saves no release could read. Where those are all, it is healthy at the host time given here, once it has run for a
+// while after the last verdict; else 0, healthy now, or never.
+fn judged(node: &State, count: u32, now: u64) -> u64 {
+  var ticked = false
+  for i in 0..min(count, worlds_most) {
+    let none = node.worlds[i].state == WorldState.none
+    if none and node.worlds[i].lost != 0 { continue }
+    if u32(node.worlds[i].state) < u32(WorldState.active) or node.worlds[i].tick <= node.worlds[i].resumed { return never }
+    ticked = true
+  }
+  return if ticked then 0 else wrap(now + proof)
+}
+
 // spec/abi.md §1.
 export fn run(host: Host, node: &State, boot: ptr) -> u32 {
   if not Bytes.equal(host, address(host_interface_hash), 32) { return 0 }  // ABI01: not even its log can be called
@@ -1360,8 +1391,8 @@ export fn run(host: Host, node: &State, boot: ptr) -> u32 {
   // sets the word, so a wait never sleeps through a quit.
   let quit = host.quit()
   store(ptr, quit + 8, address(node.bell))
-  // A trial becomes active only after every world requested at boot has completed a tick (spec/release.md §5).
-  var starting = min(Boots.worlds(boot), worlds_most)
+  var proven = never
+  var starting = min(Boots.worlds(&Boots.Boot(boot)), worlds_most)
   while node.control == Control.run bound 4294967295 {
     let rung = node.bell
     if add(u32, quit, 0) != 0 {
@@ -1376,12 +1407,11 @@ export fn run(host: Host, node: &State, boot: ptr) -> u32 {
     var next = never
     for i in 0..worlds_most { next = min(next, turn(host, &node, &node.worlds[i], now, quit)) }
     if starting != 0 {
-      var healthy = true
-      for i in 0..worlds_most { if i < starting and (u32(node.worlds[i].state) < u32(WorldState.active) or node.worlds[i].tick <= node.worlds[i].resumed) { healthy = false } }
-      if healthy {
+      proven = min(proven, judged(&node, starting, now))
+      if proven <= now {
         host.ready()
         starting = 0
-      }
+      } else { next = min(next, proven) }
     }
     host.quiescent()
     if next > now { let woken = host.wait(address(node.bell), rung, if next == never then never else wrap(next - now)) }

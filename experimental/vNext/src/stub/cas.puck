@@ -452,9 +452,14 @@ export fn place(root: ptr, hex: ptr, bytes: ptr, count: u64) -> bool {
   return write_program(root, relative, bytes, count)
 }
 
-// The selector and stub keep 120 identities, including families absent from the current release. Allow one checkpoint line
-// per identity (spec/release.md §4), of three names, even during a trial. The header including server fits in 512 bytes.
-const install_limit: u64 = 512 + 120 * (169 + 271)
+// The install record's bounds (spec/release.md §4). The selector and stub keep this many identities, including families absent from the current
+// release, each with one checkpoint line of three names, even during a trial. Lines are counted with their newline; the header is ten at most,
+// and with the server fits in 512 bytes.
+export const worlds_most: u32 = 120
+export const line_most: u64 = 271
+const world_line_most: u64 = 169
+export const lines_most: u32 = 10 + 2 * worlds_most
+const install_limit: u64 = 512 + u64(worlds_most) * (world_line_most + line_most)
 
 fn install_fits(count: u64) -> bool { return count <= install_limit }
 
@@ -647,12 +652,11 @@ export fn read_install(root: ptr, buffer: ptr) -> u64 {
   Os.close(file)
   if at != size { return 18446744073709551615 }
   at = 0
-  // Ten header lines at most, then up to 120 world lines and 120 checkpoint lines.
-  for i in 0..250 {
+  for i in 0..lines_most {
     if at == size { break }
     let start = at
-    while at < size and wrap(at - start) < 271 and load(u8, buffer + at) != 10 bound 271 { at = wrap(at + 1) }
-    if at >= size or wrap(at - start) >= 271 or not fits_line(buffer + start, wrap(at - start)) { break }
+    while at < size and wrap(at - start) < line_most and load(u8, buffer + at) != 10 bound line_most { at = wrap(at + 1) }
+    if at >= size or wrap(at - start) >= line_most or not fits_line(buffer + start, wrap(at - start)) { break }
     at = wrap(at + 1)
   }
   if at != size or size != 0 and load(u8, buffer + wrap(size - 1)) != 10 {

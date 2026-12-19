@@ -56,27 +56,21 @@ public static class AbiLaws {
         }
     }
 
+    internal static string HostPath => Path.Combine(Paths.Vectors, "abi", "host.txt");
+
+    /// <summary>The table of spec/vectors/abi/host.txt, from the HostTable as it is.</summary>
+    internal static string HostText() => """
+        # The HostTable v1 (spec/abi.md §5). `entry <i> <name> <signature> @<byte offset of its pointer>`, then the table's
+        # size in bytes and its interface hash, SHA-256(tag("puck.host.v1") ‖ the text "<i> <name> <signature>\n"...). --write-vectors writes it.
+
+        """.ReplaceLineEndings("\n") + string.Concat(HostTable.Entries.Select((e, i) => $"entry {i} = {e.Name} {e.Signature} @{HostTable.Offset(i)}\n")) + $"size = {HostTable.Size}\nhash = {HostTable.InterfaceHash}\n";
+
     [Law("abi/host")]
     public static void Host() {
-        var lines = Table("host.txt").ToList();
-        var entries = lines.Where(l => l.Lhs.StartsWith("entry ", StringComparison.Ordinal)).ToList();
-        Assert.Equal(HostTable.Entries.Count, entries.Count, "HostTable entries in abi/host.txt");
-        foreach (var (line, lhs, rhs) in lines) {
-            var parts = lhs.Split(' ');
-            switch (parts[0]) {
-                case "entry":
-                    var i = int.Parse(parts[1]);
-                    Assert.Equal($"{HostTable.Entries[i].Name} {HostTable.Entries[i].Signature} @{HostTable.Offset(i)}", rhs, $"abi/host.txt:{line}");
-                    Signature.Parse(HostTable.Entries[i].Signature);
-                    break;
-                case "size":
-                    Assert.Equal(rhs, HostTable.Size.ToString(), $"abi/host.txt:{line} size");
-                    break;
-                case "hash":
-                    Assert.Equal(rhs, HostTable.InterfaceHash.ToString(), $"abi/host.txt:{line} interface hash");
-                    break;
-            }
+        foreach (var entry in HostTable.Entries) {
+            Signature.Parse(entry.Signature);
         }
+        Assert.Equal(File.ReadAllText(HostPath).ReplaceLineEndings("\n"), HostText(), "spec/vectors/abi/host.txt (if the HostTable was meant to change, rerun --write-vectors)");
         Assert.Refuses("ABI01", () => HostTable.Check(Digest.Zero), "a node given a HostTable with another hash");
         Assert.Refuses("ABI04", () => Abi.GateClass(7, true), "a gate class of 7 arguments");
         Assert.Equal(0x104u, Abi.GateClass(4, true), "the window procedure's gate class");
