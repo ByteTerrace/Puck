@@ -128,4 +128,146 @@ public static unsafe class GpuPaceLaws {
         }
         Console.WriteLine($"scanout-trust: trusted presents {string.Join(" ", used)}; untrusted from {string.Join(", ", expected.Select(e => $"{e.Key} ({e.Value})"))}; the anchor then follows present_wait2");
     }
+
+    /// <summary>
+    /// The check passes what a good surface reports: a fixed 60 Hz display whose reports are its refreshes, each within
+    /// 0.25 ms (the RTX 4070's spread, spec/frame.md §6), with a refresh missed every 50th present; and a variable display,
+    /// where reports are never on a grid. Neither is ever given to present_wait2: its returns do not move the anchor.
+    /// </summary>
+    [Law("gpu/scanout-good")]
+    public static void ScanoutGood() {
+        const ulong Cycle = 16_666_667;
+        var random = new Random(7);
+        using (var b = new Block(Cycle, Cycle, timing: true)) {
+            ulong refresh = Base;
+            for (var id = 1UL; id <= 300; id++) {
+                refresh += id % 50 == 0 ? 2 * Cycle : Cycle;
+                b.Present(id, refresh - 4_000_000 + (ulong)random.Next(0, 300_000));
+                var seen = refresh + (ulong)random.Next(-250_000, 250_000);
+                Assert.Equal(0u, b.Scanned(0, id, seen), $"fixed display: present {id}'s report is trusted");
+                Assert.Equal(seen, b.Anchor, $"fixed display: present {id}'s report is the anchor");
+            }
+            var anchor = b.Anchor;
+            b.Present(301, refresh + Cycle - 4_000_000);
+            Assert.Equal(254u, b.Completed(0, 301, refresh + Cycle), "a return is not used while the first pixels are trusted");
+            Assert.Equal((anchor, 1u), (b.Anchor, b.Clock), "nor does it move the anchor: the clock is the first pixels'");
+        }
+        using (var b = new Block(6_944_444, ulong.MaxValue, timing: true)) {
+            ulong at = Base;
+            for (var id = 1UL; id <= 300; id++) {
+                b.Present(id, at);
+                at += 6_944_444 + 300_000 + (ulong)random.Next(0, 9_000_000);
+                Assert.Equal(0u, b.Scanned(0, id, at - 2_000_000), $"variable display: present {id}'s report is trusted, though off any grid");
+            }
+        }
+    }
+
+    /// <summary>
+    /// present_wait2's returns that are not the display's refreshes (an RTX 2060's under DWM came 1 to 10 ms after their frames'
+    /// starts, as each was handed over): they fail the same check, and frames then start a cycle apart with no clock, the phase
+    /// free, whatever the anchor last was.
+    /// </summary>
+    [Law("gpu/completions-off-grid")]
+    public static void CompletionsOffGrid() {
+        const ulong Cycle = 16_666_667;
+        var random = new Random(17);
+        using var b = new Block(Cycle, Cycle, timing: false);
+        Assert.Equal(2u, b.Clock, "with no first pixels the clock is present_wait2's");
+        ulong failed = 0;
+        for (var id = 1UL; id <= 40 && failed == 0; id++) {
+            var start = Base + id * Cycle;
+            b.Present(id, start);
+            var why = b.Completed(0, id, start + (ulong)random.Next(1_000_000, 10_000_000));
+            if (why != 0) {
+                Assert.Equal(3u, why, $"present {id}'s return is off the refresh grid");
+                failed = id;
+            }
+        }
+        Assert.True(failed > 1, "the returns fail the check");
+        Assert.Equal(0u, b.Clock, "and the pacer has no clock");
+        Assert.Equal(255u, b.Completed(0, failed + 1, Base + (failed + 1) * Cycle + 4_000_000), "later returns are not used");
+        var at = b.Start(Base + (failed + 2) * Cycle);
+        var next = b.Start(at + 1_000_000);
+        Assert.Equal(at + Cycle, next, "frames start a cycle apart, the phase free");
+    }
+
+    /// <summary>
+    /// No clock (Intel's Windows driver: no present_wait2 and no present timing): frames start the display mode's cycle apart by
+    /// the processor's clock, phase free, never closer even after a late one, and acquire under FIFO is the only bound on the
+    /// queue: with a panel slower than the mode says, the queue fills to the swapchain's images and acquire then holds the frames.
+    /// With no cycle known at all, frames start at once.
+    /// </summary>
+    [Law("gpu/no-clock-pace")]
+    public static void NoClockPace() {
+        const ulong Mode = 16_949_152;        // the Surface's Dell at 59 Hz
+        const ulong Panel = 17_100_000;       // a panel a little slower than its mode, so the queue fills
+        const int Images = 3;
+        var random = new Random(13);
+        using var b = new Block(0, 0, timing: false, wait2: false);
+        Assert.Equal((0u, 0UL), (b.Clock, b.Cycle), "no clock and no cycle");
+        Assert.Equal(Base + 5, b.Start(Base + 5), "with no cycle known a frame starts at once");
+        b.ModeCycle(Mode);
+        Assert.Equal(Mode, b.Cycle, "the display mode's cycle");
+        ulong now = Base + 10_000_000, flipped = Base;
+        int queued = 0, most = 0, held = 0;
+        ulong last = 0;
+        var gaps = new List<ulong>();
+        for (var id = 1UL; id <= 600; id++) {
+            var at = b.Start(now);
+            Assert.True(at >= now, $"frame {id} starts no earlier than now");
+            if (last != 0) {
+                gaps.Add(at - last);
+            }
+            last = at;
+            now = at;
+            // acquire: an image is free while fewer than Images - 1 wait behind the one on screen
+            void Flip(ulong until) {
+                while (flipped + Panel <= until) {
+                    flipped += Panel;
+                    queued = Math.Max(queued - 1, 0);
+                }
+            }
+            Flip(now);
+            if (queued >= Images - 1) {
+                held++;
+                now = flipped + Panel;
+                Flip(now);
+            }
+            b.Present(id, at);
+            now += (ulong)(id % 97 == 0 ? 30_000_000 : random.Next(1_000_000, 6_000_000));
+            Flip(now);
+            queued++;
+            most = Math.Max(most, queued);
+        }
+        Assert.True(gaps.All(g => g >= Mode), $"no two starts closer than the mode's cycle: the least {gaps.Min()} ns");
+        Assert.True(gaps.Count(g => g == Mode) > 500, $"starts a cycle apart but after a late frame or a held acquire: {gaps.Count(g => g == Mode)} of {gaps.Count}");
+        Assert.True(most <= Images - 1, $"the queue stays within the swapchain's images: at most {most} waiting");
+        Assert.True(held > 0, "acquire held frames, the queue's only bound");
+        Console.WriteLine($"no-clock-pace: starts {gaps.Min() / 1e6:F3} to {gaps.Max() / 1e6:F3} ms apart, {gaps.Count(g => g == Mode)} of {gaps.Count} exactly the mode's cycle; at most {most} waiting, acquire held {held} frames");
+    }
+
+    /// <summary>
+    /// A display that says nothing (KWin's XWayland: no present timing): present_wait2's returns of consecutive presents
+    /// measure its cycle and place its refreshes, and both carry over a swapchain's replacement until the new one's returns come.
+    /// </summary>
+    [Law("gpu/completions-pace")]
+    public static void CompletionsPace() {
+        const ulong Cycle = 16_666_667;
+        var random = new Random(11);
+        using var b = new Block(0, 0, timing: false);
+        Assert.Equal((0UL, 2u), (b.Cycle, b.Clock), "before any return no cycle is known, and the clock is present_wait2's");
+        ulong refresh = Base;
+        for (var id = 1UL; id <= 40; id++) {
+            refresh += Cycle;
+            b.Present(id, refresh - 3 * Cycle);
+            Assert.Equal(0u, b.Completed(0, id, refresh + (ulong)random.Next(0, 200_000)), $"present {id}'s return is used");
+        }
+        Assert.True(Math.Abs((double)b.Cycle - Cycle) < 100_000, $"the returns measure the cycle: {b.Cycle} ns");
+        var (cycle, anchor) = (b.Cycle, b.Anchor);
+        b.Swap(1);
+        b.Present(41, refresh + Cycle - 4_000_000);
+        Assert.Equal((cycle, anchor), (b.Cycle, b.Anchor), "a new swapchain keeps the cycle and the anchor until its own returns come");
+        Assert.Equal(0u, b.Completed(1, 41, refresh + Cycle + 50_000), "the new swapchain's first return is used");
+        Assert.Equal(refresh + Cycle + 50_000, b.Anchor, "and places the refreshes");
+    }
 }

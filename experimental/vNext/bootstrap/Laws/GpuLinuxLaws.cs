@@ -245,6 +245,8 @@ public static unsafe class GpuLinuxLaws {
             var handed = 0u;
             for (var f = 0; f < Frames; f++) {
                 Volatile.Write(ref frame, f);
+                // the frame thread waits for its start, as the node's does (frames.puck): the pacer, not the wait for n - 2, paces
+                s.Os.Gpu("pace", s.Os.Table, s.Gpu);
                 var t = (uint)s.Os.Gpu("begin_frame", s.Os.Table, s.Gpu);
                 if (t != 0xFFFFFFFF) {
                     Assert.Equal(0L, s.Os.Gpu("execute", s.Os.Table, s.Gpu, 0, region, (7 << 16) + ((f * 655) % 65536), t), $"frame {f}: execute");

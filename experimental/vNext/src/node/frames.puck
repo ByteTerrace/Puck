@@ -175,7 +175,8 @@ export fn frame(host: Host, area: ptr, number: u64, region: ptr, scene_schema: p
 /// Counts a presented frame from its record, and every 300 says so in the log:
 ///   frames: <n> in <ms> ms, call-to-call mean <us> us, longest <us> us, <k> over one refresh by 1 ms;
 ///   shown tick <t> pos <x> <y> (the newest slot's first two fixed, raw); extent <w>x<h> builds <n> (the swapchain's);
-///   display <fixed, variable or unknown> <us> us, target <us> us, first pixel <us> us after its start, <n> too late;
+///   display <fixed, variable or unknown> <us> us, target <us> us, clock <first pixels, present_wait2 or none: acquire alone bounds
+///   the queue>, first pixel <us> us after its start (by that clock), <n> too late;
 ///   world uneven by <us> us, <n> by over 1 ms; longest after present <n>: slot <us> acquire <us> record <us> submit <us>
 ///   present <us> wait <us> handover <us> us, skipped <n>
 /// A variable display has no refresh to be late by, so there the third count is of frames over 1.5 targets, and says so.
@@ -187,8 +188,8 @@ fn counted_frame(host: Host, area: ptr, region: ptr, present: u32, rate: u32) {
   let tick_time = 1000000000 / u64(max(min(rate, 1000), 1))
   let mode = Gpu.display_mode(gpu(area))
   let target = Gpu.pace_target(gpu(area))
-  // A display that says nothing is taken to refresh at the world's rate.
-  let limit = if mode == 2 then wrap(target + target / 2) else if mode == 1 then wrap(target + 1000000) else wrap(tick_time + 1000000)
+  // A display that says nothing refreshes at the cycle the pacer keeps to, where it knows one, else at the world's rate.
+  let limit = if mode == 2 then wrap(target + target / 2) else if target != 0 then wrap(target + 1000000) else wrap(tick_time + 1000000)
   let world = load(u64, mine + r_world)
   let before = load(u64, last + r_world)
   if world != 0 and before != 0 {
@@ -248,7 +249,8 @@ fn counted_frame(host: Host, area: ptr, region: ptr, present: u32, rate: u32) {
   at = digits(out, at, Gpu.display_cycle(gpu(area)) / 1000)
   at = text(out, at, " us, target ")
   at = digits(out, at, target / 1000)
-  at = text(out, at, " us, first pixel ")
+  let clock = Gpu.clock_source(gpu(area))
+  at = text(out, at, if clock == 1 then " us, clock first pixels, first pixel " else if clock == 2 then " us, clock present_wait2, first pixel " else if Gpu.present_waits(gpu(area)) != 0 then " us, clock none: the wait for present n - 2 bounds the queue, first pixel " else " us, clock none: acquire alone bounds the queue, first pixel ")
   // Its report takes some frames to come.
   let seen = Gpu.record(gpu(area), 8)
   at = digits(out, at, sat(load(u64, seen + r_seen) - load(u64, seen + r_start)) / 1000)
