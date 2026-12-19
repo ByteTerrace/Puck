@@ -24,8 +24,7 @@ foreign puck {
 }
 fn capabilities(index: u32, flags: u32, out: ptr) -> u32 {
   // A standard subtype missing Y, and a capable controller with an unfamiliar subtype.
-  // XINPUT_FLAG_GAMEPAD hides other subtypes from the caller.
-  if index != 1 and (index != 2 or flags != 0) { return 1167 }
+  if flags > 1 or (index != 1 and index != 2) { return 1167 }
   store(u16, out, if index == 1 then 0x101 else 0xFE01)
   store(u16, out + 4, 0xF3FF)
   store(u64, out + 8, 0xFFFFFFFFFFFFFFFF)
