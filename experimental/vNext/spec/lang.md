@@ -115,10 +115,11 @@ tick {
 }
 ```
 
-- **Types:** `bool`, `i8`…`i128`, `u8`…`u128` (each twice the one before), `fixed`, `fixed32`, `vec2` `vec3` `vec4` (of `fixed`, or `vec2<i32>`), a `struct`,
+- **Types:** `bool`, `i8`…`i128`, `u8`…`u128` (each twice the one before), `fixed`, `fixed32`, `vec2` `vec3` `vec4` (of `fixed`, or `vec2<i32>`), a `struct`, an `enum` (§10),
   and in a pass `f32`, `f32x2` `f32x3` `f32x4`. A number nothing else types is `i32` when whole, else `fixed` (`f32` in a pass).
 - **Values:** `let` keeps its value, `var` changes. Each needs a type or a first value, and is read only where every path gave
-  it one. A struct names its members. Names are distinct, inside a module too.
+  it one. A struct names its members. Names are distinct, inside a module too, and a
+  module's own stand throughout it, whatever their order.
 - **Operators,** loosest first: `or`, `and`, `not`; `== != < <= > >=`, which do not chain; `|`, `^`, `&`, `<< >>`, `+ -`, `* / %`;
   unary `-` and `~`. `if c then a else b` is a value. `and` and `or` run their right side only when it matters.
 - **Functions:** `clamp min max abs wide narrow round floor`, and a type's name converts: `fixed(n)`, `u8(x)`. `fn` sees its parameters
@@ -138,7 +139,8 @@ tick {
   `lzcnt(x)` and `tzcnt(x)` are the zeros above the highest one and below the lowest, the width when `x` is 0. `bswap(x)`, on `u16` too, has
   the bytes in the other order: `bswap(load(u32, p))` reads a big-endian word and `store(u32, p, bswap(x))` writes one.
 - A comment runs from `//` to the end of the line. A `(` or `[` on a new line begins a new value.
-- A field removed from state leaves its name behind: `retired total`. State holds no pools, handles or streams yet, and a tick's no arrays (§6).
+- A field removed from state leaves its name behind: `retired total`. A struct's members take `from` and `retired` too, since state
+  holds them. State holds no pools, handles or streams yet, and a tick's no arrays (§6).
 
 No type is wider than 128 bits. A longer number is words in memory, and each word's sum hands the next its carry:
 
@@ -213,7 +215,7 @@ export fn output() -> u32 { return 4294967285 }
 fn line(host: Host) { host.log("ready", length("ready")) }
 ```
 
-- `ptr` is an address: `load(u32, p + 4)`, `store(u32, p, x)`, `null`, `u64(p)` and `ptr(n)`. `stack(64)` is a zeroed buffer of the
+- `ptr` is an address: `load(u32, p + 4)`, `store(u32, p, x)`, `null`, `u64(p)` and `ptr(n)` for a `u64`. `stack(64)` is a zeroed buffer of the
   function's own; `"text"` the address of UTF-8 bytes and a zero, `length("text")` their count without it; `cell context`
   64 bytes the stub owns (`abi.md` §7), `address(context)` where they are.
 - **Words that threads share:** `exchange(u64, p, x)` writes `x`, `add(u32, p, x)` adds it with wrapping, and `swap_if(u64, p, expected, x)`
@@ -226,7 +228,8 @@ fn line(host: Host) { host.log("ready", length("ready")) }
   `sha256_msg1(a, b)` and `sha256_msg2(a, b)` are the processor's SHA-256 steps (`pir.md` §3.6). Not every processor has them: ask
   `cpuid(leaf, subleaf)`, which gives `(eax, ebx, ecx, edx)`, or the host's `cpu()`, and keep a portable path beside them. A tick runs
   none of these, so its answer never rests on the processor.
-- `export fn` is what another module's `import` calls as `Words.output()`. An exported function passes numbers, bools and addresses.
+- `export fn` is what another module's `import` calls as `Words.output()`. An exported function passes numbers, bools, addresses, enums
+  and references to structs. Types and constants are exported too (§10).
 - `host: Host` is the HostTable (`abi.md` §5): its entries are called by name.
 - `host_interface_hash` is a built-in constant table of type `[u8; 32]`, available to node code. The compiler supplies
   the hash of the same HostTable it uses to check calls. Compare `address(host_interface_hash)` with the first 32 bytes
@@ -305,8 +308,9 @@ export fn run(host: Host, desk: &State, boot: ptr) -> u32 {
   it, and is never a value: a struct that holds one is not passed, kept or assigned whole. Its default is `0`, every byte zero.
   A module with a tick, migrate or pass holds none yet.
 - **References:** a parameter `w: &World` names a struct in memory; `&State` is this module's own state. `w.count` reads
-  that memory each time, and `w.count = 1` writes it. `&desk.seats[i]` passes one on. Only a parameter holds a reference. An export's
-  reference is a `ptr` to its callers, and a reference or the `Host` passes where a `ptr` is needed.
+  that memory each time, and `w.count = 1` writes it. `&desk.seats[i]` passes one on. Only a parameter holds a reference. Callers of
+  an export pass its reference as `&Seat` when the struct is exported (§10) and as a `ptr` when it is not, as `&State` never is. A
+  reference or the `Host` passes where a `ptr` is needed.
 - `Seat(p)` is the struct at the address `p`, to read, assign or refer to with `&`. Its members may then be `ptr`s too.
 - `address(w.name)` is where a member lies, and `size(Seat)` the bytes of a type or of a place, by `layout.md` §2.
 
@@ -362,12 +366,71 @@ import Os
 export fn loader(host: Host) -> ptr { return Os.vulkan(host) }
 ```
 
+- Its functions pass numbers, bools, `ptr` and `Host`, and neither it nor what implements it exports a type or a constant.
 - A function's effect is `node` unless it says `pure`; `cost` bounds every function's proved operations and stack.
 - An implementation exports exactly the interface's functions, in its order, with its signatures, an effect it allows and
   costs within its bounds; its interface is then the declared one, hash for hash.
 - Only a program (a module with `entry`), an os module (one that implements a `platform` interface) or a module that
   imports from a library declares the fixed conventions `sysv` and `win64` or calls `host.sym`; others call C APIs
   through pointers with `foreign c` (`abi.md` §2).
+
+### 10 · Names that modules share, and enums
+
+```puck
+module Vk
+export const most: u32 = 3
+export const sizes: [u16; 3] = (4, 8, 300)
+export enum Result: i32 { success = 0 not_ready = 1 device_lost = -4 }
+export set Access: u64 { none = 0 color_read = 0x80 color_write = 0x100 }
+export struct Wait { semaphore: u64 access: Access }
+export struct Submit { count: u32 waits: [Wait; most] }
+
+module Queue
+import Vk
+enum Phase: u32 { idle = 0 busy = 1 from working retired lost = 2 from missing }
+struct Frame { phase: Phase submit: Vk.Submit }
+state { frame: Frame = 0 }
+foreign c { fn submit(queue: ptr, work: &Vk.Submit) -> Vk.Result }
+
+export fn wait(work: &Vk.Submit, semaphore: u64) {
+  work.waits[0].semaphore = semaphore
+  work.waits[0].access = Vk.Access.color_read | Vk.Access.color_write
+  work.count = min(1, Vk.most)
+}
+export fn run(desk: &State, queue: ptr, entry: ptr) -> bool {
+  wait(&desk.frame.submit, 7)
+  match submit(entry, queue, &desk.frame.submit) {
+    success { desk.frame.phase = Phase.busy }
+    not_ready { return false }
+    device_lost { desk.frame.phase = Phase.idle }
+    else { return false }
+  }
+  return desk.frame.phase == Phase.busy
+}
+```
+
+- **Exports.** `export` before a `const`, `struct`, `enum` or `set` lets a module that imports this one name it as `Vk.Submit`, wherever it
+  would name its own: `&Vk.Submit`, `Vk.Submit(p)`, `size(Vk.Submit)`, a member, `Vk.sizes[i]`. A constant or a table comes by value. A
+  type keeps its module: two modules' `Submit` are two types, and a reference to one never passes for the other. What an export
+  rests on is exported as well.
+- **Enums.** `enum Phase: u32 { ... }` is a type of its own over `i8`…`i64` or `u8`…`u64`. Each name states its number, which memory and other
+  modules hold. Values compare with `==` and `!=` and have no order; `u32(phase)` is the number, and `Phase(n)` the value a number is.
+- **A number without a name** is a value too: memory, foreign code and `Phase(n)` can give one. It equals no name, keeps its number, and
+  nothing is proved from the names, so an enum indexes a table only through a range proved of its number.
+- **`match`** has one arm for every name, written bare, and several may share it. `else` is what a number without a name does; without it such a
+  number does nothing. `else` never stands for a name, so a name added later is an error at each `match` until it has an arm.
+- **Sets.** The names of a `set` are bits, joined by `|`, and `&`, `^` and `~` take them apart: `used & Access.color_read != Access.none`. Two sets
+  never mix, and a set has no `match`.
+- **In what runs,** a name is its value's identity, as a field's is (`layout.md` §5). Names may be added, and the type widened. A new name
+  says `from` its old one; one that goes is `retired` with its number and earlier names. None may be used again. A name whose number changes is
+  refused (`LAY08`) unless a `migrate` says what each becomes: there `match old.phase` goes by the old names. A number kept bare may become an
+  enum, and back.
+
+Exports and their qualified names are Modula-2's, and so is the unexported struct its callers hold as an address: an opaque type. That an enum holds
+any number of its type is C++'s rule for a fixed underlying type and Zig's for an enum that ends in `_`; an `else` that names nothing is
+Swift's `@unknown default`. Sets are Swift's option sets. Retiring a number with its name is Protocol Buffers' `reserved`. Exported
+constants would serve for sets as well, and Vulkan's C header does that; but then a stage passes where an access is needed, and
+synchronization takes both, as bare `u64`s, side by side.
 
 ## Diagnostics
 
@@ -385,24 +448,26 @@ For example, `sat(round(old.pos))` rounds a fixed vector to whole numbers and sa
 | `S001` `S002` `S003` `S004` | a missing token; a stray one; a word of the language as a name; no item or world begins here |
 | `S005` `S006` `S007` `S008` `S009` | a `while` without `bound`; nesting past 200; `&&` for `and`; chained comparisons; a file past 1,048,576 characters, which is refused whole and has no fix |
 | `N001` `N002` `N003` `N004` | an unknown name, with the nearest; a name used twice, or a function named `tick` or `migrate` as those blocks are; a second tick, state, pass or stage; an unknown module |
-| `N005` `N006` `N007` `N008` | an unknown convention, stage output or input; a constant defined by itself; `old` outside a migrate; a name of the wrong kind |
-| `N009` `N010` `N011` `N012` `N013` | state or an input out of reach; an unknown member; an assignment to what keeps its value; a pass without a part; imports in a circle |
+| `N005` `N006` `N007` `N008` | an unknown convention, stage output or input; a constant or struct defined by itself; `old` outside a migrate; a name of the wrong kind |
+| `N009` `N010` `N011` `N012` `N013` | state or an input out of reach; an unknown member, name of an enum or export of a module; an assignment to what keeps its value; a pass without a part; imports in a circle |
 | `N014` `N015` | an implementation missing, adding or reordering an interface's functions; `implements` naming no interface |
 | `T001` `T002` `T003` `T004` | one type where another is needed; a number outside its type; a fraction in a whole type; a vector of the wrong length |
 | `T005` `T006` `T007` `T008` | `fixed32` and `fixed` mixed; an operator on the wrong kind; values that do not compare; an address in state |
-| `T009` `T010` `T011` `T012` | an input that is no device record; an empty struct; a table or array used whole; a type no foreign call takes |
+| `T009` `T010` `T011` `T012` | an input that is no device record; an empty struct or enum; a table or array used whole; a type no foreign call takes |
 | `T013` `T014` `T015` `T016` | a vector of non-numbers; a type not in the language yet; a constant of the wrong kind; a table of the wrong length |
 | `T017` `T018` `T019` `T020` | a type no export passes; the wrong number of arguments; a conversion that changes nothing; an index on no table |
 | `T021` `T022` `T023` `T024` `T025` | a struct's members; a value nothing takes, or a call that gives none; a push block over 128 bytes; an atomic on no `u32` or `u64`; an implementation's signature that differs from its interface's |
 | `T026` | a reference, `&` or `size` where no struct in memory is named |
+| `T027` `T028` `T029` `T030` | an enum over no whole type of 8 to 64 bits; a number two names of an enum have; an export that rests on a type not exported; a `match` on what is no enum |
 | `E001` `E002` `E003` `E004` | a float in simulation; node code in simulation; a type or call no shader has; recursion |
 | `E005` `E006` `E007` `E008` | live state in a pass; `corner` outside a vertex; a push member that is computed; a `c` function entered by foreign code |
 | `E009` `E010` | a fixed convention or `host.sym` outside a program or os module; an effect wider than the interface allows |
 | `R001` `R002` `R003` `R004` | a result that may not fit; a divisor that may be zero; the least value over -1; a shift past the width |
 | `R005` `R006` `R007` `R008` `R009` `R010` | an index past the table; `clamp`'s bounds crossed; a rounding that may not fit; a count that is no whole constant; a loop without a small bound; a cost over its interface's bound |
-| `A001` `A002` `A003` `A004` | a value read before it has one; a migrate that misses or repeats a field; a field without a default; a constant that is not one |
+| `A001` `A002` `A003` `A004` | a value read before it has one; a migrate that misses or repeats a field; a field without a default, or a name of an enum without its number; a constant that is not one |
 | `A005` `A006` `A007` `A008` `A009` | `break` outside a loop; code never reached; a path that gives no result; a value without type or start; an interface without its cost bounds |
-| `F001` `F002` `F003` `F004` `F005` | a name given to two fields; a retired name used; a name over 64 characters; a migrate that never runs; one migrate for two old layouts |
+| `A010` | a `match` that says nothing for a name of its enum |
+| `F001` `F002` `F003` `F004` `F005` | a name given to two fields, members or values; a retired name used; a name over 64 characters; a migrate that never runs; one migrate for two old layouts |
 | `W001` `W002` `W003` `W004` | a world without a rate; a rate that does not divide 50400; no such seat or port; no such input |
 | `W005` `W006` `W007` `W008` | an input bound to nothing; a budget missing; a budget that cannot be read; a world's or node's module that imports from the OS |
 | `W009` `W010` `W011` | a node without its platform; a node's entry or instance that is none; a node's limit missing, out of range or unlike its table |

@@ -25,11 +25,13 @@ public static class Linker {
 
     /// <summary>
     /// The modules an executable links, as one: the first module's names stand as they are, another's are
-    /// <c>Module.name</c>, and a call of another module's export is a call like any other.
+    /// <c>Module.name</c>, and a call of another module's export is a call like any other. A table an importer took by value has
+    /// that name already, so the program holds one copy of it.
     /// </summary>
     public static Module Merge(IReadOnlyList<Module> modules) {
         Module Own(Module m, int index) {
             string Named(string name) => index == 0 ? name : $"{m.Name}.{name}";
+            string Shared(string table) => table.Contains('.', StringComparison.Ordinal) ? table : Named(table);
             var exports = new Dictionary<string, string>(StringComparer.Ordinal);
             foreach (var e in m.Externals.Where(e => e.Convention == Convention.Puck)) {
                 if (Enumerable.Range(0, modules.Count).FirstOrDefault(i => modules[i].Name == e.Library, -1) is >= 0 and var i) {
@@ -39,12 +41,12 @@ public static class Linker {
             string Symbol(string name) => exports.GetValueOrDefault(name) ?? Named(name);
             Region Over(Region r) => r with {
                 Body = r.Body.Select(i => Rewrite.Map(i, v => v, v => v, Over) switch {
-                    Call c => c with { Callee = Symbol(c.Callee) }, Lookup l => l with { Table = Named(l.Table) }, AddressOf a => a with { Symbol = Named(a.Symbol) }, var same => same,
+                    Call c => c with { Callee = Symbol(c.Callee) }, Lookup l => l with { Table = Shared(l.Table) }, AddressOf a => a with { Symbol = Shared(a.Symbol) }, var same => same,
                 }).ToArray(),
             };
             return m with {
                 Functions = m.Functions.Where(f => f.Stage == Stage.None && f.Effect != Effect.Gpu).Select(f => f with { Name = Named(f.Name), Body = Over(f.Body) }).ToArray(),
-                Tables = m.Tables.Select(t => t with { Name = Named(t.Name) }).ToArray(),
+                Tables = m.Tables.Select(t => t with { Name = Shared(t.Name) }).ToArray(),
                 Cells = m.Cells.Select(Named).ToArray(),
                 // One that is left names a module nothing gave: Compile says so where the program reaches it.
                 Externals = m.Externals.Where(e => !exports.ContainsKey(e.Name)).Select(e => e with { Name = Named(e.Name) }).ToArray(),
@@ -52,7 +54,7 @@ public static class Linker {
         }
         var own = modules.Select(Own).ToList();
         return new Module(modules[0].Name, Seq<PushBlock>.Empty, own.SelectMany(m => m.Functions).ToArray()) {
-            Tables = own.SelectMany(m => m.Tables).ToArray(), Cells = own.SelectMany(m => m.Cells).ToArray(), Externals = own.SelectMany(m => m.Externals).ToArray(),
+            Tables = own.SelectMany(m => m.Tables).DistinctBy(t => t.Name).ToArray(), Cells = own.SelectMany(m => m.Cells).ToArray(), Externals = own.SelectMany(m => m.Externals).ToArray(),
         };
     }
 
