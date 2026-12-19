@@ -2,6 +2,8 @@ using System.Numerics;
 using Puck.Formats;
 using Puck.Pir;
 
+        } else if (s.Nodes[^2].Kind == SyntaxKind.Block) {
+            Otherwise(s.Nodes[^2], result);
 namespace Puck.Compiler;
 
 public sealed partial class Checker {
