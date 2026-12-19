@@ -65,7 +65,7 @@ export fn table(directory: ptr) -> ptr {
   if t == null { return null }
   for i in 0..32 { store(u8, t + i, interface[i]) }
   store(u32, t + 32, 1)
-  store(u32, t + 36, Os.platform())
+  store(u32, t + 36, u32(Os.platform()))
   store(u32, t + 40, 1)
   store(u32, t + 44, 4096)
   store(u32, t + 48, 1)
@@ -153,9 +153,9 @@ fn log(bytes: ptr, count: u64) {
   if count < 4096 {
     Bytes.copy(to = short, from = bytes, count = count)
     store(u8, short + count, 10)
-    Terminal.write(bytes = short, count = count + 1, newline = false)
+    Terminal.write(text = claim([u8], short, count + 1))
   } else {
-    Terminal.write(bytes = bytes, count = count, newline = true)
+    Terminal.write(text = claim([u8], bytes, min(count, 0xFFFFFFFF)), newline = true)
   }
 }
 
@@ -210,7 +210,7 @@ fn map(plan: ptr, handle: ptr) -> u32 {
   }
   let read = stack(Plan.Plan)
   var refused = Map.Refusal.slot
-  if Plan.read(file = opened.rest, platform = Os.platform(), plan = &read) == Plan.Read.good {
+  if Plan.read(file = opened.rest, platform = u32(Os.platform()), plan = &read) == Plan.Read.good {
     refused = map_code(root = store_root(), file = opened.rest, plan = &read, out = handle)
   }
   if refused != Map.Refusal.none { Cas.drop(view = address(opened.rest)) }
@@ -408,7 +408,7 @@ fn wait(at: ptr, expected: u32, timeout: u64) -> u32 {
   reclaim()
   let result = Os.wait_u32(at = at, expected = expected, timeout = timeout)
   enter_phase(record = record, phase = Phase.running)
-  return result
+  return u32(result)
 }
 
 // 16 wake: wakes count waiters on the address.
