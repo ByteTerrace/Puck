@@ -355,3 +355,29 @@ example {
   let v = rotate(q = q, v = (2, 0, 0))
   v.x == 0 and v.y == 2
 }
+
+// At a half turn any perpendicular axis works. Use the coordinate least aligned with u.
+fn opposite(u: fixed64x3) -> fixed64x4 {
+  let a = abs(u)
+  let basis: fixed64x3 = if a.x <= min(a.y, a.z) then (1, 0, 0) else if a.y <= a.z then (0, 1, 0) else (0, 0, 1)
+  return normalized(q = (cross(a = u, b = basis), 0))
+}
+
+/// The shortest rotation from `a` toward `b`, or none if either vector is zero.
+export fn between(a: fixed64x3, b: fixed64x3) -> fixed64x4? {
+  let u = unit3(v = a) else { return none }
+  let v = unit3(v = b) else { return none }
+  let cosine = dot3(a = u, b = v)
+  if cosine >= 0 { return normalized(q = (cross(a = u, b = v), 1 + cosine)) }
+  // Near opposition normalize the bisector before crossing. A tiny cross rounded
+  // to whole raw units first would lose the axis of a near half turn.
+  let mid = unit3(v = u + v) else { return opposite(u = u) }
+  let axis = unit3(v = cross(a = u, b = mid)) else { return opposite(u = u) }
+  return normalized(q = (axis * magnitude3(v = u - v), magnitude3(v = u + v)))
+}
+
+example {
+  let q = between(a = (1, 0, 0), b = (-1, 0, 0)) else { return }
+  let v = rotate(q = q, v = (1, 0, 0))
+  v.x == -1
+}
