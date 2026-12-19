@@ -252,13 +252,6 @@ public sealed class Session {
             return Placed(known);
         }
         var symbol = stages.Run("check", () => Checker.Check(syntax, d, imports, previous, platforms, failed, names));
-        // The executor's storage-buffer reader is not yet in the shader backend.
-        if (symbol.Pass?.Samples.FirstOrDefault() is { } sample) {
-            if (!checking) {
-                d.Add("E007", source, sample.Span, "sampled array reads check but cannot yet be emitted; push a field instead", new Edit(sample.Span, "0", StandIn: true));
-            }
-            unbuilt = true;
-        }
         // A draft with no predecessor and its importers have no product to carry their examples. Neither does convert.
         if (rewritten is not null || checking && !brokenHere && !d.Any && (unbuilt || migrates && previous is null)) {
             Examples(words, previous);
