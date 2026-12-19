@@ -564,7 +564,8 @@ public sealed class Lowering {
             }
             var made = Made(e);
             if (owner.beliefs is { } beliefs && e is not Literal && e.Type.Held is { } t && (t.IsInt || t.IsFixed)) {
-                made = [Proved(made[0], e, true)];
+                // Observe the value without replacing it. A later guard can contradict this range on an unreachable arm.
+                Proved(made[0], e, true);
                 beliefs.Add((Prove)regions.Peek().Instrs[^1], e);
             }
             return made;
