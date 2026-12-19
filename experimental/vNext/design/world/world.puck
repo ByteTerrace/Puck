@@ -1,0 +1,329 @@
+module Strait
+export struct Current { flow: vec2<fixed32> }
+export struct Lights { lit: u32 }
+
+module Ocean
+import Strait
+input shore: Strait.Lights
+state { phase: u32 = 0  pulse: Strait.Current = 0 }
+fn swell(turn: u32) -> fixed { return fixed(abs(i32(turn & 255) - 128) - 64) * 0.00048828125 }
+tick {
+  let strength = 1 + fixed(shore.lit & 15) * 0.0625
+  pulse.flow = narrow((swell(phase), swell(wrap(phase + 64))) * strength)
+  phase = wrap(phase + 1)
+}
+
+module Seine
+import Strait
+input helm: Stick
+input tide: Strait.Current
+enum Mood: u8 { swim = 0 graze = 1 }
+struct Fish { drift: vec2<fixed32> leader: handle<shoal> mood: Mood }
+state {
+  sea: stream = 0
+  shoal: pool<Fish, 32> = 0
+  day: u32 = 0     lights: Strait.Lights = 0
+  heads: u32 = 0   spines: u32 = 0
+  inside: u32 = 0  grazing: u32 = 0
+  boat: vec2 = (0, 0)
+  rope: [vec2; 128] = 0
+  knot: u32 = 0    knots: u32 = 0
+  danger: u32 = 4
+  landed: u32 = 0  flash: i32 = 0
+  launch: [vec2; 32] = 0
+  ripple: [u8; 2560] = 0
+  trail: [vec2<fixed32>; 1024] = 0    // One row per tick, one column per fish.
+  grass: [u8; 40960] = 0
+}
+
+fn disk(d: vec2) -> vec2 { return d / sqrt(max(1, d.x * d.x + d.y * d.y)) }
+
+// Two 1/256 steps multiply to one raw unit. Even the closing chord is exact.
+fn snap(p: vec2) -> vec2 { return fixed(round(p * 256)) * 0.00390625 }
+fn crosses(a: vec2, b: vec2, q: vec2) -> bool {
+  if (a.y > q.y) == (b.y > q.y) { return false }
+  let edge = b - a
+  let rel = q - a
+  let side = edge.x * rel.y - edge.y * rel.x
+  return if edge.y > 0 then side > 0 else side < 0
+}
+
+fn surface(p: vec2) -> u32 {
+  let col: u32 = floor(clamp(p.x + 32, 1, 62))
+  let row: u32 = floor(clamp(p.y + 20, 1, 38))
+  return row * 64 + col
+}
+
+tick {
+  let pulling = max(abs(helm.x), abs(helm.y)) > 0.22
+  let flow = wide(tide.flow)
+  flash = sat(flash - clamp(flash, -1, 1))
+
+  // A dark rim. Even a sheet of ones loses its last light.
+  for y in 1..39 {
+    for x in 1..63 {
+      let i = y * 64 + x
+      let across = u32(prev ripple[i - 1]) + u32(prev ripple[i + 1])
+      let along = u32(prev ripple[i - 64]) + u32(prev ripple[i + 64])
+      let mean = (across + along + 4 * u32(prev ripple[i])) / 8
+      ripple[i] = u8(sat(mean - 1))
+    }
+  }
+
+  // Haul exactly the preview, even if the current turns on release.
+  if not pulling and knots != 0 {
+    ripple[min(2559, surface(boat))] = 255
+    if (inside & spines) != 0 {
+      lights.lit = 0
+      flash = -36
+    } else if inside != 0 {
+      landed = inside
+      let haul = (lights.lit & 15) + popcount(landed)
+      lights.lit = haul & 15
+      danger = min(12, sat(danger + haul / 16))
+      flash = 24
+      for caught in shoal {
+        let k = slot(caught)
+        if (landed & (1 << k)) == 0 { continue }
+        launch[k] = wide(trail[(day & 31) * 32 + k])
+        ripple[min(2559, surface(launch[k]))] = 255
+        remove(shoal, caught)
+      }
+    }
+    knots = 0
+  }
+
+  if pulling {
+    if knots == 0 {
+      knot = 0
+      rope[0] = snap(boat)
+      knots = 1
+    }
+    boat = boat + disk(helm.dir) * 0.625
+    knot = wrap(knot + 1) & 127
+    knots = min(128, sat(knots + 1))
+  }
+  boat = clamp(boat + flow, (-31, -17), (31, 18))
+  rope[knot & 127] = snap(boat)
+  if pulling { ripple[min(2559, surface(boat))] = 128 }
+
+  // Sunlight sweeps one row per tick. Deep channels never grow ripe.
+  day = wrap(day + 1) % 320
+  let row = day % 160
+  let bend = u32(abs(i32(row & 63) - 32))
+  for col in 0..256 {
+    let blade = row * 256 + col
+    let depth = abs(i32((col + bend) & 63) - 32)
+    grass[blade] = min(u8(255 - depth * 7), sat(grass[blade] + 96))
+  }
+
+  // A failed birth never draws. Thorns swim alone.
+  var guide: handle<shoal> = 0
+  for birth in 0..32 {
+    let thorn = popcount(spines) < danger
+    if thorn or birth % 4 == 0 { guide = 0 }
+    let fry = Fish(drift = (0, 0), leader = guide, mood = Mood.swim)
+    if let baby = insert(shoal, fry) {
+      let seed = next(sea)
+      let start: vec2 = (fixed(seed & 255) * 0.21875 - 28, fixed((seed >> 8) & 255) * 0.125 - 16)
+      let vx = if (seed & 65536) == 0 then -0.078125 else 0.078125
+      let vy = fixed(seed >> 24) * 0.00048828125 - 0.0625
+      if let newborn = shoal[baby] { newborn.drift = narrow((vx, vy)) } else { break }
+      for j in 0..32 { trail[j * 32 + slot(baby)] = narrow(start) }
+      if thorn { spines = spines | (1 << slot(baby)) }
+      else { guide = baby }
+    } else { break }
+  }
+
+  // Write age zero. Read ages one and twenty-four, even across the seam.
+  let beat = day & 31
+  heads = 0
+  inside = 0
+  grazing = 0
+  for h in shoal {
+    let k = slot(h)
+    let bit: u32 = 1 << k
+    heads = heads | bit
+    let here = wide(trail[(wrap(beat - 1) & 31) * 32 + k])
+    var v: vec2 = (0, 0)
+    if let f = shoal[h] {
+      let link = f.leader
+      if let leader = shoal[link] {
+        let behind = wide(trail[(wrap(beat - 24) & 31) * 32 + slot(link)])
+        v = disk(behind - here) * 0.171875
+      } else {
+        v = wide(f.drift)
+        if abs(here.x + v.x) > 30 { v.x = -v.x }
+        if abs(here.y + v.y) > 16 { v.y = -v.y }
+        f.drift = narrow(v)
+      }
+      // One mouth every other tick. Let the current carry a feeding fish.
+      let turn = wrap(day - k * 2) & 63
+      if turn == 33 { f.mood = Mood.swim }
+      if turn == 1 and (spines & bit) == 0 {
+        let x: u32 = floor(clamp(here.x * 4 + 128, 0, 255))
+        let y: u32 = floor(clamp(here.y * 4 + 80, 0, 159))
+        if grass[y * 256 + x] >= 160 {
+          for n in 0..8 { grass[y * 256 + (x & 248) + n] = 0 }
+          f.mood = Mood.graze
+        }
+      }
+      match f.mood {
+        swim { }
+        graze {
+          v = v * 0.125
+          grazing = grazing | bit
+        }
+        else { f.mood = Mood.swim }
+      }
+    } else { continue }
+    let nose = clamp(here + v + flow, (-30, -16), (30, 16))
+    trail[beat * 32 + k] = narrow(nose)
+    if knots < 3 { continue }
+
+    let test = snap(nose)
+    var previous = rope[knot & 127]
+    var odd = false
+    for age in 1..knots bound 127 {
+      let point = rope[wrap(knot - age) & 127]
+      if crosses(previous, point, test) { odd = not odd }
+      previous = point
+    }
+    if crosses(previous, rope[knot & 127], test) { odd = not odd }
+    if odd { inside = inside | bit }
+  }
+}
+
+fn lamp(n: u32) -> f32x2 { return (f32(n) * 2 - 15, -18.6) }
+
+pass water: graphics(screen, clear = (0, 0, 0, 1)) {
+  read { wave: [u32; 2560] = shown(ripple), bed: [u32; 40960] = shown(grass) }
+  vertex(i: vertex_index) -> (position, site: f32x2) {
+    let x = if i == 1 then 512.0 else 0.0
+    let y = if i == 2 then 320.0 else 0.0
+    ((x * 0.0078125 - 1, y * 0.0125 - 1, 0, 1), (x, y))
+  }
+  fragment(site: f32x2) -> color0 {
+    let x = u32(clamp(site.x, 0, 255))
+    let y = u32(clamp(site.y, 0, 159))
+    let leaf = bed[y * 256 + x]
+    let g = f32(leaf) * 0.00045
+    let glint = if leaf >= 160 then 0.055 else 0.0
+    let w = f32(wave[(y >> 2) * 64 + (x >> 2)]) * 0.0039
+    (0.003 + w * 0.26, 0.014 + g + glint + w * 0.56, 0.045 + g * 0.45 + w * 0.8, 1)
+  }
+  draw 3
+}
+
+pass lagoon: graphics(screen, load) {
+  read {
+    line: [f32x2; 128] = shown(rope),
+    trails: [f32x2; 1024] = shown(trail),
+    origins: [f32x2; 32] = shown(launch)
+  }
+  push {
+    tip: u32 = shown(knot), span: u32 = shown(knots),
+    time: u32 = shown(day), fish: u32 = shown(heads),
+    red: u32 = shown(spines), lit: u32 = shown(inside),
+    score: u32 = shown(lights.lit), pulse: i32 = shown(flash),
+    prizes: u32 = shown(landed), feeding: u32 = shown(grazing)
+  }
+  vertex(i: vertex_index) -> (position, uv: f32x2, ink: f32x4) {
+    let id = u32(i) / 6
+    let c = u32(i) % 6
+    let s: f32 = if c == 1 or c == 2 or c == 4 then 1 else -1
+    let t: f32 = if c == 2 or c >= 4 then 1 else -1
+    let gold: f32x3 = (1, 0.48, 0.045)
+    let coral: f32x3 = (1, 0.035, 0.11)
+    let foam: f32x3 = (0.08, 0.86, 0.94)
+    let alarm = (lit & red) != 0
+    var at: f32x2 = (0, 0)
+    var rgb = foam
+    var radius: f32 = 0
+    var shape: f32 = 1
+
+    if id < 128 {
+      // A ribbon for the wake and a thinner, coloured drawstring.
+      let a = line[wrap(tip - id) & 127]
+      let close = id + 1 == span
+      let b = line[if close then tip & 127 else wrap(tip - id - 1) & 127]
+      let delta = b - a
+      let width: f32 = if close then 0.055 else 0.11
+      let scale = width / max(0.001, max(abs(delta.x), abs(delta.y)))
+      let normal: f32x2 = (-delta.y, delta.x)
+      if id < span { at = (if s < 0 then a else b) + normal * (scale * t) }
+      rgb = if alarm then coral else if close then gold else foam
+      shape = 0
+    } else if id < 1152 {
+      // Oldest first. Heads inside the net swell. Thorns have four points.
+      let lane = id & 31
+      let mask: u32 = 1 << lane
+      let past = (1151 - id) / 32
+      at = trails[(wrap(time - past) & 31) * 32 + lane]
+      let heat = 1.0 - f32(past) * 0.03125
+      let bad = (red & mask) != 0
+      rgb = if bad then coral else gold
+      if past == 0 {
+        radius = if (lit & mask) != 0 then 0.87 else 0.53
+        if (feeding & mask) != 0 { rgb = (0.46, 1, 0.57) }
+        if bad {
+          shape = 2
+          radius = radius * 1.45
+        }
+      } else {
+        radius = heat * 0.29
+        rgb = rgb * (heat * heat * 0.62)
+      }
+      if (fish & mask) == 0 { radius = 0 }
+    } else if id < 1168 {
+      at = lamp(id - 1152)
+      let full = pulse > 0 and score < popcount(prizes)
+      rgb = if id - 1152 < score or full then gold else foam * 0.1
+      radius = 0.43
+    } else if id < 1200 {
+      // Count back around the string from the next empty lamp.
+      let prize = (id - 1168) & 31
+      if pulse > 0 and (prizes & (1 << prize)) != 0 {
+        let to = lamp(wrap(score - popcount(prizes >> prize)) & 15)
+        let left = f32(pulse) * 0.041666667
+        at = to + (origins[prize] - to) * (left * left)
+        radius = 0.36 + left * 0.36
+        rgb = gold
+      }
+    } else {
+      at = line[tip & 127]
+      rgb = if pulse < 0 then coral else if pulse > 0 then gold else foam
+      radius = 0.7 + abs(f32(pulse)) * 0.025
+      shape = 3
+    }
+    let local: f32x2 = (s, t)
+    let clip = (at + local * radius) * (0.03125, 0.05)
+    ((clip, 0, 1), local, (rgb, shape))
+  }
+  fragment(uv: f32x2, ink: f32x4) -> color0 {
+    let x = abs(uv.x)
+    let y = abs(uv.y)
+    let r = if ink.w > 2.5 then x + y else if ink.w > 1.5 then x + y + 3 * x * y else x * x + y * y
+    if ink.w > 0.5 and r > 1 { discard }
+    let shine = if ink.w > 0.5 then max(0, 1 - 4 * r) else 0
+    (ink.x + shine, ink.y + shine, ink.z + shine, 1)
+  }
+  draw 7206
+}
+
+world Drawstring {
+  rate 60
+  seat pad: Stick
+  port sea: Strait.Current from Tide.current
+  Seine(helm = pad, tide = sea)
+  export lamps: Strait.Lights = Seine.lights
+  budget { cpu 1 MiB, gpu 2 MiB, tick 200 us @ deck, frame 1 ms @ deck, bake 0 }
+}
+
+world Tide {
+  rate 30
+  port shore: Strait.Lights from Drawstring.lamps
+  Ocean(shore = shore)
+  export current: Strait.Current = Ocean.pulse
+  budget { cpu 16 KiB, gpu 0, tick 20 us @ deck, bake 0 }
+}
