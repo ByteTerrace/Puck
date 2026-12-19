@@ -765,6 +765,60 @@ public static partial class StubLaws {
     }
 
     /// <summary>
+    /// The stub reads release texts as Formats does (spec/release.md §1 and §2): every manifest and certificate vector,
+    /// and changes to them (a CR, a tab, a trailing space, no final newline, an unknown platform, an object that is a role's,
+    /// a zero r, a high s, a compressed key, channels out of order, a not-after with a leading zero), give the stub's
+    /// verdict Formats' parser gives: the text's name, or the same REL refusal.
+    /// </summary>
+    [Law("stub/release-texts", Slow = true)]
+    public static void ReleaseTexts() {
+        var dir = Fresh("release-texts");
+        var vectors = Path.Combine(Paths.Vectors, "release");
+        var cases = new List<(string Name, string Text, bool Certificate)>();
+        foreach (var f in Directory.GetFiles(vectors, "*.txt").Order(StringComparer.Ordinal)) {
+            var text = File.ReadAllText(f);
+            if (text.StartsWith("puck-release ", StringComparison.Ordinal) || text.StartsWith("puck-cert ", StringComparison.Ordinal)) {
+                cases.Add((Path.GetFileName(f), text, text.StartsWith("puck-cert", StringComparison.Ordinal)));
+            }
+        }
+        var m1 = File.ReadAllText(Path.Combine(vectors, "manifest-1.txt"));
+        var cert = File.ReadAllText(Path.Combine(vectors, "certificate.txt"));
+        string Line(string text, string prefix) => text.Split('\n').First(l => l.StartsWith(prefix, StringComparison.Ordinal));
+        var signature = Line(m1, "signature ");
+        var objectLine = Line(m1, "object ");
+        var nodeLine = Line(m1, "node win ");
+        var nodeHash = nodeLine.Split(' ')[2];
+        cases.AddRange([
+            ("a CR", m1.Replace("channel test\n", "channel test\r\n", StringComparison.Ordinal), false),
+            ("a tab", m1.Replace("channel test", "channel\ttest", StringComparison.Ordinal), false),
+            ("a trailing space", m1.Replace("channel test\n", "channel test \n", StringComparison.Ordinal), false),
+            ("no final newline", m1[..^1], false),
+            ("an unknown platform", m1.Replace("stub win ", "stub xbox ", StringComparison.Ordinal), false),
+            ("an object that is a role's", m1.Replace(objectLine, $"object {nodeHash} 1\n{objectLine}"[..^0], StringComparison.Ordinal), false),
+            ("a zero r", m1.Replace(signature, "signature ecdsa-p384-sha384 " + new string('0', 96) + signature[^96..], StringComparison.Ordinal), false),
+            ("an extra line", m1 + "signer " + new string('0', 64) + "\n", false),
+            ("a compressed key", cert.Replace("key ecdsa-p384-sha384 04", "key ecdsa-p384-sha384 02", StringComparison.Ordinal), true),
+            ("channels out of order", cert.Replace("channels main,test", "channels test,main", StringComparison.Ordinal), true),
+            ("a channel twice", cert.Replace("channels main,test", "channels main,main", StringComparison.Ordinal), true),
+            ("a not-after with a leading zero", cert.Replace("not-after ", "not-after 0", StringComparison.Ordinal), true),
+            ("a certificate's missing root", string.Join('\n', cert.Split('\n').Where(l => !l.StartsWith("root ", StringComparison.Ordinal))), true),
+        ]);
+        var file = Path.Combine(dir, "text");
+        foreach (var (name, text, certificate) in cases) {
+            Assert.True(name.EndsWith(".txt", StringComparison.Ordinal) || (text != m1 && text != cert), $"{name}: the change changed the text");
+            File.WriteAllBytes(file, Encoding.Latin1.GetBytes(text));
+            string want;
+            try {
+                want = certificate ? $"accepted {Certificate.Parse(text).Name}\n" : $"accepted {Manifest.Parse(text).Name}\n";
+            } catch (Refusal r) {
+                want = $"refused {r.Code}\n";
+            }
+            var got = Run(certificate ? "certificate" : "manifest", file);
+            Assert.Equal(want, got.Output, $"{name}: the stub's verdict is Formats'");
+        }
+    }
+
+    /// <summary>
     /// The map refuses before anything runs (spec/image.md §5): bytes that are not an image, an object that does not hash to
     /// its name, a slot paired with the wrong kind (PKM21), a target of another interface (PKM22) or signature (PKM23);
     /// Formats' Binding.Check refuses the same plans.

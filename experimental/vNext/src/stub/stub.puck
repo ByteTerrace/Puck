@@ -7,6 +7,7 @@
 //   puck plan <store> <hash>                              maps a node plan from the store and runs it
 //   puck image <store> <hash> [<ordinal>]                 maps one image with no imports and calls export ordinal as run
 //   puck map <store> <hash>                               maps a plan, counts the unwind rows found, unmaps it, counts again
+//   puck manifest <file> | certificate <file>             parses a release text as the update path does: its name, or the REL refusal
 //   puck put <store> <file>                               stores a file under its SHA-256
 //   puck get <store> <hash>                               reads an object back, verified
 //   puck fetch <store> <server> <hash> [<chunk>]          fetches an object into the store, by ranges of chunk bytes
@@ -23,6 +24,7 @@ import Map
 import Host
 import Root
 import Pool
+import Release
 
 foreign puck { fn run(host: ptr, arena: ptr, boot: ptr) -> u32 }
 
@@ -90,6 +92,8 @@ entry(start: ptr) -> u32 {
   if Bytes.equal(verb, "plan", 5) and has_b { return plan(a, b) }
   if Bytes.equal(verb, "image", 6) and has_b { return image(a, b, if has_c then c else null) }
   if Bytes.equal(verb, "map", 4) and has_b { return map_check(a, b) }
+  if Bytes.equal(verb, "manifest", 9) and has_a { return text_check(a, false) }
+  if Bytes.equal(verb, "certificate", 12) and has_a { return text_check(a, true) }
   if Bytes.equal(verb, "put", 4) and has_b { return put(a, b) }
   if Bytes.equal(verb, "get", 4) and has_b { return get(a, b) }
   if Bytes.equal(verb, "fetch", 6) and has_c { return fetch(a, b, c, if has_d then d else null) }
@@ -100,7 +104,7 @@ entry(start: ptr) -> u32 {
 
 fn usage() -> u32 {
   say("puck run <store> [<server>] [--trial] | plan <store> <hash> | image <store> <hash> [<ordinal>] | map <store> <hash>\n")
-  say("     | put <store> <file>\n")
+  say("     | manifest <file> | certificate <file> | put <store> <file>\n")
   say("     | get <store> <hash> | fetch <store> <server> <hash> [<chunk>] | range <server> <hash> <first> <last>\n")
   say("     | head <server> <channel> [<known> <wait>]\n")
   return 2
@@ -276,6 +280,53 @@ fn image(root: ptr, text: ptr, ordinal_text: ptr) -> u32 {
   Bytes.copy(sim + 35, digest, 32)
   store(u32, sim + 67, 0)
   return launch(root, one, null, null, 0, 1, null, 0)
+}
+
+// The whole file at path in fresh pages (at most capacity bytes), its length at count; null if it cannot be read.
+fn read_file(path: ptr, capacity: u64, count: ptr) -> ptr {
+  let file = Os.open_read(path)
+  if file == 0 { return null }
+  let size = Os.file_size(file)
+  if size > capacity {
+    Os.close(file)
+    return null
+  }
+  let bytes = Os.reserve(max(size, 1))
+  var at: u64 = 0
+  while at < size bound 4294967295 {
+    let got = Os.read(file, bytes + at, wrap(size - at))
+    if got == 0 or got == 18446744073709551615 { break }
+    at = wrap(at + got)
+  }
+  Os.close(file)
+  store(u64, count, at)
+  return bytes
+}
+
+fn platform_name() -> ptr { return if Os.platform() == 2 then "linux" else "win" }
+
+// Parses a manifest or certificate file as the update path does (spec/release.md §1 and §2).
+fn text_check(path: ptr, certificate: bool) -> u32 {
+  let count = stack(8)
+  let text = read_file(path, 16777216, count)
+  if u64(text) == 0 {
+    say("refused: cannot read the file\n")
+    return 1
+  }
+  let lines = Os.reserve(1048576)
+  let fields = stack(512)
+  let size = load(u64, count)
+  let code = if certificate then Release.certificate(text, size, lines, 65536, fields) else Release.manifest(text, size, lines, 65536, platform_name(), fields)
+  if code != 0 {
+    say_refusal("REL", code)
+    return 1
+  }
+  let digest = stack(32)
+  Sha256.hash(text, size, digest)
+  say("accepted ")
+  say_hex(digest, 32)
+  say("\n")
+  return 0
 }
 
 fn rows_found(pcs: ptr, n: u32) -> u64 {
