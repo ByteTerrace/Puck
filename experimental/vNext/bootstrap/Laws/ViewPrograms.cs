@@ -116,7 +116,7 @@ public static class ViewPrograms {
                         var low = Pick($"{s} >= 0", $"{s} > -1", $"{s} > 0", $"{s} >= -1", $"0 <= {s}");
                         var high = Some(2) ? $"{s} < i64(length({w}))" : $"{s} < 4 and length({w}) >= 4";
                         var signed = Some(6) ? high : $"{low} and {high}";
-                        return Closed(() => $"if {signed} {{ {(Some(3) ? Use(w, s) : $"sum = wrap(sum * 31 + u64({w}[{Near(s)}]))")} }}");
+                        return Closed(() => $"if {signed} {{ {(Some(3) ? Use(w, s) : $"sum = wrap(sum * 31 + u64({w}[{(Some(3) ? $"wrap(u64({s}))" : Near(s))}]))")} }}");
                     }
                     var (v, i) = (View(), Number(1));
                     var asked = rng.Next(4) switch { 0 => $"{i} + 1 <= length({v})", 1 => $"length({v}) > {i}", 2 => $"{i} <= length({v})", _ => $"{i} < length({v})" };

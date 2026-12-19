@@ -265,7 +265,7 @@ The new compiler is `vnext-codegen` at `e001ba9c99`, which has not landed. Both 
 
 **Who doubts the proofs.** The 45 are the holes that somebody thought of. `front/views-hold` grows random functions a statement at a time: what the checker refuses is left out, and every
 access it proved is put to its values in the interpreter, at the last element as often as chance and the writer make it. It then compares the code with the interpreter. A wrong proof is a hole and not a wrong number, so this
-one counts: 80 programs ask some 12,000 proved accesses, some 2,000 with nothing to spare.
+one counts: 80 programs ask some 9,500 proved accesses, some 1,600 with nothing to spare.
 
 **To come, with the first module that is converted:** a law that counts each module's `claim`s and `address`es of views and lets the counts only fall.
 
