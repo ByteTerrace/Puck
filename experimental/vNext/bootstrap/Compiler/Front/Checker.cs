@@ -431,7 +431,13 @@ public sealed partial class Checker {
                     Error("T011", p.Nodes[^1].Span, $"{type} holds an array, so it is reached in place; take a reference to it", Replace(p.Nodes[^1].Span, $"&{type}"));
                     type = Ty.Unknown;
                 }
-                f.Parameters.Add(new Variable(p.TextOf(n), type, VariableKind.Parameter, n.Span, f.Parameters.Count));
+                var pname = p.TextOf(n);
+                if (f.Parameters.Any(x => x.Name == pname)) {
+                    var fresh = Enumerable.Range(2, 1000).Select(k => pname + k).First(k => !declared.ContainsKey(k) && f.Parameters.All(x => x.Name != k));
+                    Error("N002", n.Span, $"'{pname}' already names a parameter of '{f.Name}'; names are distinct", Replace(n.Span, fresh));
+                    pname = fresh;
+                }
+                f.Parameters.Add(new Variable(pname, type, VariableKind.Parameter, n.Span, f.Parameters.Count));
             }
         }
         if (ResultNode(f.Syntax) is { } r) {
