@@ -48,3 +48,34 @@ example {
   pair.x == 1
   pair.y == 0
 }
+
+// Round only after summing the products. Saturation at 128 bits on the last add
+// can change only answers already well beyond fixed64.
+fn rounded(product: i128) -> fixed64 {
+  let high = product >> 16
+  let carry = ((product & 65535) + 32767 + (high & 1)) >> 16
+  return from_raw(sat(i64(high + carry)))
+}
+
+fn pair(a: fixed64x2, b: fixed64x2) -> i128 {
+  return mul_wide(raw(a.x), raw(b.x)) + mul_wide(raw(a.y), raw(b.y))
+}
+
+/// The planar dot product, rounded once.
+export fn dot(a: fixed64x2, b: fixed64x2) -> fixed64 { return rounded(product = pair(a = a, b = b)) }
+
+example {
+  dot(a = (1, 2), b = (3, 4)) == 11
+  dot(a = (1, 1), b = (-1, 1)) == 0
+}
+
+/// The spatial dot product, rounded once.
+export fn dot3(a: fixed64x3, b: fixed64x3) -> fixed64 {
+  let xy = pair(a = (a.x, a.y), b = (b.x, b.y))
+  return rounded(product = sat(xy + mul_wide(raw(a.z), raw(b.z))))
+}
+
+example {
+  dot3(a = (1, 2, 3), b = (4, 5, 6)) == 32
+  dot3(a = (1, 0, 0), b = (0, 1, 0)) == 0
+}
