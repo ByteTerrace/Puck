@@ -1,0 +1,134 @@
+/// Whether a channel's head is taken (spec/release.md §3): whose it is, that it comes after what this install has, and
+/// that all it needs is here.
+raw module Heads
+import Os
+import Cas
+import Http
+import P384
+import Release
+import Root
+import Sha256
+import Texts
+import Views
+
+/// What became of a head. A number without a name is that of the REL code it is refused with.
+export enum Verdict: u32 {
+  accepted = 0
+  /// The bytes of something it needs do not hash to their name, or are not as many as it says (PKM20).
+  damaged = 120
+  /// The channel did not give something that it needs.
+  missing = 200
+  /// The store could not keep or read it, and `Cas.failure` says why.
+  store = 211
+  /// Its stub is not the one a first install asks for.
+  other_stub = 230
+  /// It is the manifest that this install has.
+  known = 255
+}
+
+/// "linux" or "win", as a manifest writes it.
+export fn platform() -> [u8] {
+  if Os.platform() == 2 { return "linux" }
+  return "win"
+}
+
+// Opens an object, fetched unless the store has it whole. Cas.drop ends it.
+fn present(root: ptr, server: [u8], name: [u8; 32], most: u64, to: &Texts.Cursor) -> Verdict {
+  let code = Http.open(server = server, root = root, name = name, most = most, to = &to)
+  if code == Http.Code.got { return Verdict.accepted }
+  if code == Http.Code.wrong or code == Http.Code.large { return Verdict.damaged }
+  return if code == Http.Code.store then Verdict.store else Verdict.missing
+}
+
+// The signer: a certificate of this stub's root (REL11) for the channel (REL12) that has not expired (REL13), and both signatures hold (REL14).
+fn check_signer(root: ptr, server: [u8], m: &Release.Manifest) -> Verdict {
+  let text = stack(Texts.Cursor)
+  let fetched = present(root = root, server = server, name = m.signer, most = Http.text_most, to = &text)
+  if fetched != Verdict.accepted { return fetched }
+  let c = stack(Release.Certificate)
+  var refused = u32(Release.certificate(text = text.rest, c = &c))
+  if refused == 0 {
+    if not Views.equal(a = c.root, b = claim([u8], Root.point(), 97)) {
+      refused = 11
+    } else if not Release.may_sign(c = &c, channel = m.channel) {
+      refused = 12
+    } else if Os.unix_seconds() > c.not_after {
+      refused = 13
+    } else if not P384.verify(message = c.signed, signature = c.signature, key = c.root)
+        or not P384.verify(message = m.signed, signature = m.signature, key = c.key) {
+      refused = 14
+    }
+  }
+  Cas.drop(view = address(text.rest))
+  return Verdict(refused)
+}
+
+/// Reads `head`, the channel's answer, into `m`, and gets what it needs into the store at `root`. `last` is the
+/// manifest this install has and `sequence` its number. On a first install there is none, and `pinned` is the stub that
+/// the player asked for: zeros at any other time.
+export fn accept(
+  root: ptr,
+  server: [u8],
+  channel: [u8],
+  head: [u8],
+  last: [u8; 32],
+  sequence: u64,
+  pinned: [u8; 32],
+  m: &Release.Manifest,
+) -> Verdict {
+  let refused = Release.manifest(text = head, platform = platform(), m = &m)
+  if refused != Release.Refusal.none { return Verdict(u32(refused)) }
+  // A server may answer with another channel's head, rightly signed (REL31).
+  if not Views.equal(a = m.channel, b = channel) { return Verdict(31) }
+  let first = not Views.blank(of = pinned)
+  // Before anything is fetched.
+  if first and not (m.has_stub and Views.equal(a = m.stub, b = pinned)) { return Verdict.other_stub }
+  let signer = check_signer(root = root, server = server, m = &m)
+  if signer != Verdict.accepted { return signer }
+  let name = stack([u8; 32])
+  Sha256.hash(data = head, out = name)
+  if Views.equal(a = name, b = last) { return Verdict.known }
+  if not first {
+    if m.sequence <= sequence { return Verdict(16) }
+    if not follows(root = root, server = server, m = &m, last = last, sequence = sequence) { return Verdict(15) }
+  }
+  return closure(root = root, server = server, m = &m)
+}
+
+// Whether the head comes after the last manifest (REL15): its parents, each named by the hash in the one after it, lead back there. The head's
+// signature vouches for them all. Their own signers are not asked, for a certificate that was good when it signed may have expired since.
+fn follows(root: ptr, server: [u8], m: &Release.Manifest, last: [u8; 32], sequence: u64) -> bool {
+  let parent = stack([u8; 32])
+  for i in 0..32 { parent[i] = m.parent[i] }
+  if m.sequence == sat(sequence + 1) { return Views.equal(a = parent, b = last) }
+  let text = stack(Texts.Cursor)
+  let older = stack(Release.Manifest)
+  for step in 0..65536 {
+    if Views.equal(a = parent, b = last) { return true }
+    if present(root = root, server = server, name = parent, most = Http.text_most, to = &text) != Verdict.accepted {
+      return false
+    }
+    let refused = Release.manifest(text = text.rest, platform = platform(), m = &older)
+    Cas.drop(view = address(text.rest))
+    if refused != Release.Refusal.none or older.sequence <= sequence { return false }
+    for i in 0..32 { parent[i] = older.parent[i] }
+  }
+  return false
+}
+
+// Gets every object that this machine needs of it, each of the size its line says.
+fn closure(root: ptr, server: [u8], m: &Release.Manifest) -> Verdict {
+  let r = stack(Texts.Cursor)
+  r.rest = m.listed
+  let name = stack([u8; 32])
+  let got = stack(Texts.Cursor)
+  while true bound 1048576 {
+    let size = Release.next_needed(r = &r, platform = platform(), hash = name) else { break }
+    let fetched = present(root = root, server = server, name = name, most = size, to = &got)
+    if fetched != Verdict.accepted { return fetched }
+    let whole = length(got.rest) == size
+    Cas.drop(view = address(got.rest))
+    if not whole { return Verdict.damaged }
+  }
+  return Verdict.accepted
+}

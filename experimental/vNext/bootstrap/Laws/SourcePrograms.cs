@@ -242,7 +242,7 @@ public static class SourcePrograms {
                     var n = $"i{next++}";
                     // Two bare numbers count in u32, or in i32 when either is negative (spec/lang.md §4).
                     var signed = rng.Next(4) == 0;
-                    var (from, to) = signed ? (Pick("-4", "-1", "1 - 3"), Pick("-1", "2", "5")) : (Pick("0", "1", "2", own + "b"), Pick("3", "5", own + "b", own + "c"));
+                    var (from, to) = signed ? (Pick("-4", "-1", "1 - 3"), Pick("-1", "2", "5")) : (Pick("0", "1", "2", own + "b"), Pick("3", "5", own + "b", own + "c", "(" + own + "b | 15)"));
                     // The fix for a missing bound writes 1024, and two nested loops of that keep the interpreter for minutes.
                     Line($"for {n} in {from}..{to}{(signed || (char.IsDigit(from[0]) && char.IsDigit(to[0])) ? Pick("", " bound 4", " bound 7") : Pick(" bound 4", " bound 7"))} {{");
                     loops++;

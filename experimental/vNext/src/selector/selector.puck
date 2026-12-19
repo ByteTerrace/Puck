@@ -17,6 +17,7 @@ import Sha256
 import Cas
 import Http
 import Records
+import Texts
 // The most bytes a program the selector places or fetches may have.
 const program_most: u64 = 268435456
 
@@ -87,13 +88,18 @@ fn ready_stub(root: ptr, server: ptr, r: &Records.Record, name: ptr, path: ptr) 
     return true
   }
   let from = if server == null and load(u8, address(r.server)) != 0 then address(r.server) else server
-  let view = stack(8)
-  let length = stack(8)
-  if Http.open(server = from, root = root, name = name, most = program_most, view = view, count = length) != 0 {
+  let program = stack(Texts.Cursor)
+  if Http.open(
+    server = Texts.given(p = from),
+    root = root,
+    name = claim([u8], name, 32),
+    most = program_most,
+    to = &program,
+  ) != Http.Code.got {
     return false
   }
-  let placed = Cas.place(root = root, hex = hex, bytes = load(ptr, view), count = load(u64, length))
-  Cas.drop(view = load(ptr, view))
+  let placed = Cas.place(root = root, hex = hex, bytes = address(program.rest), count = length(program.rest))
+  Cas.drop(view = address(program.rest))
   if not placed or not is_named(path = path, name = name) { return false }
   say_stub(before = "placed the stub ", name = name, after = " again\n")
   return true
@@ -175,7 +181,7 @@ entry(start: ptr) -> u32 {
       return 2
     }
     if not fits(root = b) { return 1 }
-    if not Cas.server_ok(text = c) or not Cas.channel_ok(p = d, n = Bytes.length(text = d, limit = 33)) {
+    if not Http.is_server(text = Texts.given(p = c)) or not Http.is_channel(text = Texts.given(p = d)) {
       say(text = "refused: give an IPv4 address and port and a channel of 1 to 32 of a-z, 0-9 and -\n")
       return 1
     }
@@ -185,7 +191,7 @@ entry(start: ptr) -> u32 {
   }
   let second = Os.argument(start = start, index = 2, buffer = b, capacity = 1024)
   let server = if second == 18446744073709551615 then null else b
-  if second == 1024 or (server != null and not Cas.server_ok(text = server)) {
+  if second == 1024 or (server != null and not Http.is_server(text = Texts.given(p = server))) {
     say(text = "refused: give an IPv4 address and port\n")
     return 1
   }
@@ -370,13 +376,20 @@ fn install(root: ptr, server: ptr, channel: ptr, digest_text: ptr) -> u32 {
     say(text = "refused REL03: the digest is not 64 lowercase hex digits\n")
     return 1
   }
-  let code = Http.object(server = server, root = root, name = digest, most = program_most)
-  if code == 9 {
+  let code = Http.object(
+    server = Texts.given(p = server),
+    root = root,
+    name = claim([u8], digest, 32),
+    most = program_most,
+  )
+  if code == Http.Code.wrong {
     say(text = "refused: the channel's bytes for the pinned digest do not hash to it\n")
     return 1
   }
-  if code == 11 { return refused(text = "refused: the store could not keep the stub of the pinned digest") }
-  if code != 0 {
+  if code == Http.Code.store {
+    return refused(text = "refused: the store could not keep the stub of the pinned digest")
+  }
+  if code != Http.Code.got {
     say(text = "refused: the channel gave no stub for the pinned digest\n")
     return 1
   }
