@@ -127,6 +127,36 @@ public static unsafe class X64PassLaws {
         }
     }
 
+    /// <summary>
+    /// An address far from a buffer of the frame, or from a table, is as far as it says. Either is a place and a displacement of 32 bits to the
+    /// processor, and the buffer's own place in the frame is part of that: a step of nearly 2^31 and the two together pass its end.
+    /// </summary>
+    [Law("x86/far-from-a-buffer")]
+    public static void FarFromBuffer() {
+        long[] steps = [int.MinValue, int.MinValue + 1, int.MinValue + 33, -(1L << 30) - 8, -(1L << 20) - 8, -8, 8, 64, (1L << 20) + 8, (1L << 30) + 8, int.MaxValue - 33, int.MaxValue];
+        var memory = stackalloc long[8];
+        foreach (var (from, what) in new[] { ("stack 64", "a buffer"), ("address @primes", "a table"), ("offset %self + 0", "an address in a register") }) {
+            foreach (var count in new[] { "", "3", "unknown" }) {
+                var text = new StringBuilder("module far\ntable @primes u32 [2, 3, 5, 7]\n");
+                var wanted = new List<long>();
+                foreach (var first in steps) {
+                    foreach (var second in steps) {
+                        // Two steps, with or without a count between; more buffers than one, so that this one lies lower in the frame.
+                        var index = count switch { "" => "%b = offset %a + 0", "3" => "%n = const u64 3\n %b = index %a, %n, 8", _ => "%n = wrap u64, %v\n %b = index %a, %n, 8" };
+                        text.Append($"fn @f{wanted.Count}(%self: ptr, %v: i64) -> (i64) effect node {{\n %low = stack 200\n %from = {from}\n %one = const i64 1\n store %one, %low + 0\n"
+                            + $" %a = offset %from + {first}\n {index}\n %c = offset %b + {second}\n %x = convert u64, %c\n %y = convert u64, %from\n %d = sub.wrap %x, %y\n %r = wrap i64, %d\n return %r\n}}\n");
+                        wanted.Add(first + second + (count == "" ? 0 : 24));
+                    }
+                }
+                var module = Read(text.ToString());
+                using var native = Native.Load(module, [.. Enumerable.Range(0, wanted.Count).Select(i => $"f{i}")]);
+                for (var i = 0; i < wanted.Count; i++) {
+                    Assert.Equal(wanted[i], native.Call($"f{i}", (nint)memory, 3), $"{what}, {steps[i / steps.Length]} and then {steps[i % steps.Length]} bytes on{(count == "" ? "" : $", with a count {(count == "3" ? "of 3" : "from outside")} between")}");
+                }
+            }
+        }
+    }
+
     static readonly string[] Whole = ["u8", "i8", "u16", "i16", "u32", "i32", "u64", "i64"];
 
     /// <summary>

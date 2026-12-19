@@ -208,3 +208,65 @@ in: bootstrap/Compiler/Front/Checker.Expressions.cs
 - f.assigned.UnionWith(a.assigned.Intersect(b.assigned));
 + f.assigned.UnionWith(a.assigned.Union(b.assigned));
 laws: front/
+
+bug: a match with many names takes the arm of the number below
+in: bootstrap/Compiler/Front/Checker.Statements.cs
+- i => new Comparison(Cmp.Lt, number, Constant(of.Number, all[i].Number)),
++ i => new Comparison(Cmp.Le, number, Constant(of.Number, all[i].Number)),
+laws: enums/ front/
+
+bug: a match with many names has no else for a number without one
+in: bootstrap/Compiler/Front/Checker.Statements.cs
+- i => i == arms.Count ? rest : arms[i].Body);
++ i => i == arms.Count ? Seq<Statement>.Empty : arms[i].Body);
+laws: enums/ front/
+
+bug: the facts of one arm of a match hold in the next
+in: bootstrap/Compiler/Front/Checker.Statements.cs
+- Arm(Syntax arm) {
+-             flow = before.Clone();
++ Arm(Syntax arm) {
++             flow = before;
+laws: enums/ front/
+
+bug: a match is said to cover the names it misses
+in: bootstrap/Compiler/Front/Checker.Statements.cs
+- of.Values.Where(v => !seen.Contains(v.Name)).Select(v => v.Name).ToList() is { Count: > 0 } missed
++ of.Values.Where(v => !seen.Contains(v.Name)).Select(v => v.Name).ToList() is { Count: > 1 } missed
+laws: enums/ front/
+
+bug: after a match without an else, a variable each arm gave a value has one
+in: bootstrap/Compiler/Front/Checker.Statements.cs
+- after = after is null ? before : Flow.Join(after, before);
++ after ??= before;
+laws: enums/ front/
+
+bug: an enum read from memory is taken for one of its names
+in: bootstrap/Compiler/Front/Checker.Calls.cs
+- new Retyped(e, number) { Range = number.Range };
++ new Retyped(e, number) { Range = number.Range.Meet(new Range(e.Values.Min(v => v.Number), e.Values.Max(v => v.Number))) };
+laws: enums/ front/
+
+bug: the rest of a set takes in bits its type has not
+in: bootstrap/Compiler/Front/Checker.Expressions.cs
+- Range.Of(bits.Whole with { Kind = Unsigned(bits.Whole.Kind) }).High ^ known.Lanes[0]
++ Range.Of(bits.Whole).High ^ known.Lanes[0]
+laws: enums/ front/
+
+bug: two structs of one name and shape are one type whatever their modules
+in: bootstrap/Compiler/Front/Types.cs
+- Record { Home: "" } r => r with { Home = module,
++ Record { Home: "" } r => r with { Home = "",
+laws: types/ enums/ front/
+
+bug: a module is built although its import did not check
+in: bootstrap/Compiler/Products/Session.cs
+- var unbuilt = broken || Checker.ImportsOf(modules[name]).Any(i => failed.Contains(i.Name));
++ var unbuilt = broken;
+laws: front/ types/
+
+bug: a name of an enum takes another number and no one is told
+in: bootstrap/Formats/Migration.cs
+- if (retired || !authored) {
++ if (retired) {
+laws: enums/ layout/ migration/

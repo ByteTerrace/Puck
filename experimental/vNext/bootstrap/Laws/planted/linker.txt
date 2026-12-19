@@ -59,3 +59,15 @@ in: bootstrap/Compiler/X64/Linker.cs
 - new PkmExport((uint)i, (uint)f.Offset, (uint)f.Size, e.Signature.Hash)
 + new PkmExport((uint)i, (uint)f.Offset + 16, (uint)f.Size, e.Signature.Hash)
 laws: x86/ products/ image/ stub/
+
+bug: a table an importer took by value is named for the importer
+in: bootstrap/Compiler/X64/Linker.cs
+- string Shared(string table) => table.Contains('.', StringComparison.Ordinal) ? table : Named(table);
++ string Shared(string table) => Named(table);
+laws: types/ products/ x86/
+
+bug: modules linked into one program each keep a copy of a shared table
+in: bootstrap/Compiler/X64/Linker.cs
+- own.SelectMany(m => m.Tables).DistinctBy(t => t.Name).ToArray()
++ own.SelectMany(m => m.Tables).ToArray()
+laws: types/ products/ x86/

@@ -362,7 +362,18 @@ public sealed class Lowering {
                     break;
                 case Repeat r: {
                     var merged = Merged(r.Body);
-                    Either(One(r.Condition), merged, () => Loop(merged, r.Bound, null, () => Run(r.Body), r.Body.Any(MayLeaveLoop), () => One(r.Condition)), () => { });
+                    // The condition is asked before each round, so not once the bound is used up: it may take what no round would then get,
+                    // or read past what the bound is for. One that neither has an effect nor reads memory may be asked all the same.
+                    Value? round = null;
+                    Value Asked() {
+                        var more = new Variable("more", Ty.Bool, VariableKind.Local, default);
+                        now[more] = [Constant(PType.Bool, 0)];
+                        var some = Emit(v => new Compare(v, Cmp.Lt, round!, Constant(PType.U32, (UInt128)(r.Bound - 1))), "some", PType.Bool);
+                        Either(some, [more], () => now[more] = [One(r.Condition)], () => { });
+                        return now[more][0];
+                    }
+                    Either(One(r.Condition), merged, () => Loop(merged, r.Bound, Early(r.Condition) ? null : k => round = k, () => Run(r.Body), r.Body.Any(MayLeaveLoop),
+                        Early(r.Condition) ? () => One(r.Condition) : Asked), () => { });
                     AfterLoop(r.Body);
                     break;
                 }
@@ -523,7 +534,7 @@ public sealed class Lowering {
 
         Value[] Eval(Expr e) {
             var made = Made(e);
-            if (owner.beliefs is { } beliefs && e is not Literal && e.Type.Pir is { } t && (t.IsInt || t.IsFixed)) {
+            if (owner.beliefs is { } beliefs && e is not Literal && e.Type.Held is { } t && (t.IsInt || t.IsFixed)) {
                 made = [Proved(made[0], e, true)];
                 beliefs.Add((Prove)regions.Peek().Instrs[^1], e);
             }

@@ -124,13 +124,14 @@ public static class X64Programs {
         /// again; and an arm that must never run, with memory that nothing may reach.
         /// </summary>
         void Shape() {
-            switch (rng.Next(14)) {
+            switch (rng.Next(15)) {
                 case 0 or 1: Address(); break;
                 case 9: Twins(); break;
                 case 10 when memory && depth < 4: Guarded(); break;
                 case 11 when depth < 3: Walk(); break;
                 case 12 when node: Distance(); break;
                 case 13: Widened(); break;
+                case 14 when depth < 3: Ways(); break;
                 case 2 when written.Count > 0: {
                     var (type, text) = written[rng.Next(written.Count)];
                     var w = text.Split(' ');
@@ -235,6 +236,83 @@ public static class X64Programs {
             var apart = Fresh();
             Line($"%{apart} = sub.wrap %{x}, %{y}");
             scope.Add((apart, "u64"));
+        }
+
+        /// <summary>How many times <see cref="Ways"/> was written.</summary>
+        public int Crossings { get; private set; }
+
+        /// <summary>
+        /// An address that is one thing on one way and another on the other, a buffer of the frame or one in a register, and steps on from it: near, past
+        /// 2^30, where <see cref="Compiler.Values"/> no longer makes one of two, and to the ends of what a displacement holds. Often the <c>if</c> ends a
+        /// loop's turn and says whether it goes on, so that what follows is selected once for each arm.
+        /// </summary>
+        void Ways() {
+            if (!node) {
+                return;
+            }
+            Crossings++;
+            var buffer = Def("stack64", "stack 64");
+            var have = scope.Where(v => Buffer(v.Type) >= 64 && v.Name != buffer).Select(v => v.Name).ToList();
+            var other = have.Count > 0 && rng.Next(4) != 0 ? have[rng.Next(have.Count)] : Def("stack64", "stack 64");
+            if (rng.Next(3) != 0) {
+                // In a register for certain: a count that is zero, though the compiler cannot know.
+                other = Def("stack64", $"index %{other}, %{Def("u64", $"and %{Value("u64")}, %{Def("u64", "const u64 0")}")}, 8");
+            }
+            var (one, two) = rng.Next(2) == 0 ? (buffer, other) : (other, buffer);
+            var (from, apart, ends) = (Fresh(), Fresh(), rng.Next(3) != 0);
+            var c = Value("bool");
+            (string Name, long Past) Steps() {
+                var steps = rng.Next(2, 5);
+                var (at, past) = (from, 0L);
+                for (var n = 0; n < steps; n++) {
+                    long by = (n == 0 && rng.Next(2) == 0 ? 4 : rng.Next(5)) switch { 0 => (1L << 30) + rng.Next(1 << 20), 1 => -(1L << 30) - rng.Next(1 << 20), 2 => int.MaxValue - rng.Next(64), 3 => int.MinValue + rng.Next(64), _ => rng.Next(-64, 64) };
+                    var next = Fresh();
+                    Line($"%{next} = offset %{at} + {by}");
+                    (at, past) = (next, past + by);
+                }
+                return (at, past);
+            }
+            // Only how far apart two addresses are is any other code's.
+            void Apart(string far, string near) {
+                var (x, y) = (Fresh(), Fresh());
+                Line($"%{x} = convert u64, %{far}");
+                Line($"%{y} = convert u64, %{near}");
+                Line($"%{apart} = sub.wrap %{x}, %{y}");
+                scope.Add((apart, "u64"));
+                // Put where the law looks, or a wrong one is seldom seen.
+                if (memory) {
+                    Line($"store %{apart}, %self + {8 * rng.Next(64)}");
+                } else if (Place("u64") is { } to) {
+                    Line($"store %{apart}, %{to.Name} + {to.At}");
+                }
+            }
+            if (!ends) {
+                Line($"%{from} = if %{c} -> (ptr) {{\n yield %{one}\n }} else {{\n yield %{two}\n }}");
+                var (far, past) = Steps();
+                Apart(far, from);
+                if (rng.Next(2) == 0) {
+                    // All the way back, to where there is memory.
+                    for (var left = (8 * rng.Next(8)) - past; left != 0;) {
+                        var by = Math.Clamp(left, int.MinValue, int.MaxValue);
+                        var next = Fresh();
+                        Line($"%{next} = offset %{far} + {by}");
+                        (far, left) = (next, left - by);
+                    }
+                    Def("u64", $"load u64, %{far} + 0");
+                }
+                return;
+            }
+            // What follows the if is little, or the selector leaves it one: both addresses go out of the loop and are measured there.
+            var (last, begun, index) = (Fresh(), Fresh(), Fresh());
+            Line($"%{last}, %{begun} = loop %{index} bound {rng.Next(1, 5)} carry(%{Fresh()}: ptr = %{one}, %{Fresh()}: ptr = %{one}) -> (ptr, ptr) {{");
+            Nested(() => {
+                var (go, yes, no) = (Fresh(), Fresh(), Fresh());
+                var turn = Def("bool", $"lt %{index}, %{Def("u32", $"const u32 {rng.Next(4)}")}");
+                Line($"%{from}, %{go} = if %{(rng.Next(3) == 0 ? c : turn)} -> (ptr, bool) {{\n %{yes} = const bool {(rng.Next(4) != 0 ? "true" : "false")}\n yield %{one}, %{yes}\n }} else {{\n %{no} = const bool {(rng.Next(4) == 0 ? "true" : "false")}\n yield %{two}, %{no}\n }}");
+                Line($"next %{Steps().Name}, %{from} while %{go}");
+            });
+            Line("}");
+            Apart(last, begun);
         }
 
         /// <summary>A word of memory made wider, or taken as the bits of another, before one operation uses it: memory holds less than the operation reads.</summary>
@@ -687,6 +765,22 @@ public static class X64Programs {
             scope.AddRange(names.Zip(types));
         }
 
+        /// <summary>Whether a loop goes on, as an <c>if</c> that ends its turn says it: either arm may do something first, know the answer, or ask again.</summary>
+        string Asked() {
+            var (c, goes) = (Value("bool"), Fresh());
+            void Arm() => Nested(() => {
+                Block(rng.Next(0, 3));
+                var answer = rng.Next(3) switch { 0 => Def("bool", $"const bool {(rng.Next(2) == 0 ? "true" : "false")}"), 1 when depth < 4 => Asked(), _ => Value("bool") };
+                Line($"yield %{answer}");
+            });
+            Line($"%{goes} = if %{c} -> (bool) {{");
+            Arm();
+            Line("} else {");
+            Arm();
+            Line("}");
+            return goes;
+        }
+
         void Loop() {
             var types = Types(5);
             var inits = types.Select(Value).ToArray();
@@ -702,7 +796,8 @@ public static class X64Programs {
                     counters.Add((index, "u32", bound - 1));
                 }
                 Block(rng.Next(1, 8));
-                Line(End("next", types) + (rng.Next(2) == 0 ? $" while %{Value("bool")}" : ""));
+                var next = End("next", types);
+                Line(next + (rng.Next(2) == 0 ? $" while %{(rng.Next(3) == 0 ? Asked() : Value("bool"))}" : ""));
             });
             Line("}");
             scope.AddRange(names.Zip(types));
@@ -748,17 +843,21 @@ public static class X64Programs {
     }
 
     [Law("x86/programs", Slow = true)]
-    public static unsafe void Programs() => Differ(200, 7);
+    public static unsafe void Programs() => Console.WriteLine($"x86/programs: {Differ(200, 7)} addresses of two ways, with steps past 2^30");
 
-    /// <summary>The law's body with a count and a seed, so a longer run is one argument away.</summary>
-    public static void Differ(int programs, int seed) {
+    /// <summary>The law's body with a count and a seed, so a longer run is one argument away. It says how many addresses were one of two, the shape that showed a miscompile and that few programs would have.</summary>
+    public static int Differ(int programs, int seed) {
+        var crossings = 0;
         for (var p = 0; p < programs; p++) {
-            var text = new Generator(new Random(seed * 100_003 + p)).Program();
+            var made = new Generator(new Random(seed * 100_003 + p));
+            var text = made.Program();
+            crossings += made.Crossings;
             if (Differs(text, p, true) is { } how) {
                 var least = Reduce(text, t => Differs(t, p, false) is not null);
                 throw new LawFailure($"program {p} of seed {seed}: {how}\n{least}\n{Differs(least, p, false)}");
             }
         }
+        return crossings;
     }
 
     /// <summary>
