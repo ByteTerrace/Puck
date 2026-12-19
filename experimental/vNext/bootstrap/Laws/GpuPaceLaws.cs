@@ -399,26 +399,27 @@ public static unsafe class GpuPaceLaws {
     /// </summary>
     [Law("gpu/pace-decisions")]
     public static void Decisions() {
-        ulong[][] displays = [[16_666_667, 16_666_667], [6_944_444, ulong.MaxValue], [0, 0], [10_000_000_000, 10_000_000_000]];
+        ulong[][] displays = [[16_666_667, 16_666_667], [6_944_444, ulong.MaxValue], [0, 0], [10_000_000_000, 10_000_000_000], [500_000, 500_000]];
         var all = new StringBuilder();
-        for (var run = 0; run < 8; run++) {
-            var (random, display) = (new Random(100 + run), displays[run % 4]);
-            using var b = new Block(display[0], display[1], timing: run is 0 or 1 or 3 or 7, wait2: run != 6);
-            var (period, now, id, k) = (run % 4 == 1 ? 6_944_444UL : 16_666_667UL, Base, 0UL, 0u);
+        for (var run = 0; run < 10; run++) {
+            var (random, display) = (new Random(100 + run), displays[run % 5]);
+            using var b = new Block(display[0], display[1], timing: run is 0 or 1 or 3 or 4 or 5, wait2: run != 7);
+            var (period, now, id, k) = (run % 5 == 1 ? 6_944_444UL : 16_666_667UL, Base, 0UL, 0u);
             for (var step = 0; step < 1500; step++) {
                 ulong Seen(ulong of) => (Base + (of * period) + (ulong)random.Next(-4, 60) / 50 * period + (ulong)random.Next(0, 400_000)) + (random.Next(40) == 0 ? period / 3 : 0);
-                switch (random.Next(step < 40 ? 6 : 12)) {
+                switch (random.Next(step < 40 ? 6 : 13)) {
                     case 0 or 1 or 6 or 7 or 8: now = Math.Max(b.Start(now), now); b.Present(++id, now); now += (ulong)random.Next(500_000, random.Next(30) == 0 ? 40_000_000 : 9_000_000); break;
                     case 2 or 9 when id > 0: b.Scanned(k, id - (ulong)random.Next(0, (int)Math.Min(id, 3)), Seen(id)); break;
                     case 3 or 10 when id > 0: b.Completed(k, id - (ulong)random.Next(0, (int)Math.Min(id, 3)), Seen(id)); break;
                     case 4 when random.Next(12) == 0: b.Swap(k = (k + 1) & 3); break;
                     case 5 when random.Next(8) == 0: b.ModeCycle((ulong)random.Next(0, 4) * 8_341_675); break;
+                    case 12 when random.Next(4) == 0: b.Start(now - (ulong)random.Next(0, 40_000_000)); break;      // asked early, before the last start
                     case 11 when random.Next(8) == 0: now += (ulong)random.Next(0, 300_000_000); break;
                 }
             }
             all.Append(b.Decisions);
         }
-        Recorded("793aeac68e9ef7cf", all.ToString());
+        Recorded("6bb7690e9e0b2dc4", all.ToString());
     }
 
     // The pacer's start arithmetic, and its sleep until then, on a block a probe node fills, in virtual time (os.win's).
