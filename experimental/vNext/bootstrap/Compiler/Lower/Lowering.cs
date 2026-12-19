@@ -613,6 +613,9 @@ public sealed class Lowering {
                     var at = Proved(One(t.At), t.At, true);
                     return [Emit(v => new Lookup(v, t.Table, at), "t", t.Type.Held!)];
                 }
+                case Vouched v:
+                    Doubted(v);
+                    return Eval(v.At);
                 case Sequence q:
                     foreach (var s in q.First) {
                         Statement(s);
@@ -678,8 +681,28 @@ public sealed class Lowering {
         }
 
         /// <summary>An address as a base and the constant bytes past it, which a load or a store takes with it.</summary>
-        (Value Base, int Offset) Address(Expr at) =>
-            at is Advance { By: Literal n } a && n.Range.Low >= 0 && n.Range.Low * a.Stride <= int.MaxValue / 2 ? (One(a.From), (int)(n.Range.Low * a.Stride)) : (One(at), 0);
+        (Value Base, int Offset) Address(Expr at) {
+            while (at is Vouched v) {
+                Doubted(v);
+                at = v.At;
+            }
+            return at is Advance { By: Literal n } a && n.Range.Low >= 0 && n.Range.Low * a.Stride <= int.MaxValue / 2 ? (One(a.From), (int)(n.Range.Low * a.Stride)) : (One(at), 0);
+        }
+
+        /// <summary>Where beliefs are put to the values, asks of each fact an access rests on that it holds.</summary>
+        void Doubted(Vouched v) {
+            if (owner.beliefs is null) {
+                return;
+            }
+            var wide = PType.Of(Kind.I128);
+            Value Wide(Expr e) => One(e) is var one && one.Type == wide ? one : Emit(x => new Conversion(x, ConvertOp.Convert, one), "wide", wide);
+            foreach (var (a, plus, b) in v.Facts) {
+                var (from, to) = (Wide(a), Wide(b));
+                var room = Emit(x => new Binary(x, Arith.Sub, Mode.Wrap, to, from), "room", wide);
+                var left = Emit(x => new Binary(x, Arith.Sub, Mode.Wrap, room, Constant(wide, Literals.Bits(wide, plus))), "left", wide);
+                Emit(x => new Prove(x, left, 0, BigInteger.One << 66, false), "left", wide);
+            }
+        }
 
         /// <summary>The value with what the checker proved of it; only where it says something, unless it must.</summary>
         Value Proved(Value v, Expr e, bool always) {

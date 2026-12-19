@@ -705,7 +705,7 @@ public sealed partial class Checker {
                 }
                 var stored = Coerce(Bind(args[2].Value, type), type, args[2].Value.Span);
                 current.Node ??= (call.Span, "it writes memory");
-                return Start(type, bytes, args[1].Value, args[0].Value) && !stored.Type.IsUnknown ? new MemoryWrite(type, After(bytes.First, bytes.At), stored) : null;
+                return Start(type, bytes, args[1].Value, args[0].Value) && !stored.Type.IsUnknown ? new MemoryWrite(type, After(bytes.First, Vouch(bytes.At)), stored) : null;
             }
             at = Coerce(at, Ty.Ptr, args[1].Value.Span);
             var value = type is null ? UnknownValue : Coerce(Bind(args[2].Value, type), type, args[2].Value.Span);

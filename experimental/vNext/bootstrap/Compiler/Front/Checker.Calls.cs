@@ -317,7 +317,7 @@ public sealed partial class Checker {
                 var type = MemoryType(first);
                 var from = Unwrapped(() => TableView(args[1].Value) is { } table ? View(table.Type, table.At, table.Length) : Bind(args[1].Value, Ty.Ptr));
                 if (type is not null && See(from) is { } bytes) {
-                    return Start(type, bytes, args[1].Value, first) ? Through(type, After(bytes.First, bytes.At), true) : UnknownValue;
+                    return Start(type, bytes, args[1].Value, first) ? Through(type, After(bytes.First, Vouch(bytes.At)), true) : UnknownValue;
                 }
                 var at = Coerce(from, Ty.Ptr, args[1].Value.Span);
                 Node(s.Span, "it reads memory");

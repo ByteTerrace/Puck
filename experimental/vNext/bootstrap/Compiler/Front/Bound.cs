@@ -62,6 +62,8 @@ public sealed record MemoryRead(Ty Type, Expr At) : Expr(Type) { public override
     /// <summary>Whether a view answers for the memory: reading it is no node's work then.</summary>
     public bool Viewed { get; init; }
 }
+/// <summary>An address with what was proved so that it is reached: <c>A + Plus &lt;= B</c> for each. It makes no code; the law that doubts proofs asks each (<see cref="Lowering.Believed"/>).</summary>
+public sealed record Vouched(Expr At, Seq<(Expr A, System.Numerics.BigInteger Plus, Expr B)> Facts) : Expr(At.Type) { public override bool Eager => At.Eager; }
 /// <summary>A value that some statements come before: what it reads twice is kept once, at its place in the order.</summary>
 public sealed record Sequence(Seq<Statement> First, Expr Then) : Expr(Then.Type) { public override bool Eager => false; }
 /// <summary>The same bits under another type: a reference or the host as the address it is, an enum as its number, and back.</summary>

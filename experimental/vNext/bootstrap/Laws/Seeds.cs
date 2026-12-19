@@ -17,6 +17,7 @@ public static class Seeds {
         new("x86/programs", seed => X64Programs.Differ(40, seed)),
         new("x86/forms", seed => X64Forms.Run(seed, 2), GpuValueLaws.Judging),
         new("front/proofs-hold", seed => SourcePrograms.Check(20, seed)),
+        new("front/views-hold", seed => ViewPrograms.Run(12, seed)),
         new("front/flow", seed => FlowLaws.Run(30, seed)),
         new("spirv/values", seed => GpuValueLaws.Emitted(seed, 0, 3), GpuValueLaws.Judging),
         new("gpu/values", seed => GpuValueLaws.OnDevice(seed, 0, 4), GpuValueLaws.Judging + 48, 48),

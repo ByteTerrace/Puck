@@ -14,6 +14,9 @@ public sealed partial class Checker {
     /// <summary>What its <c>else</c> does, which leaves. Null where it has none, or stands behind a condition: there an access is proved.</summary>
     Seq<Statement>? failing;
 
+    /// <summary>What was proved of the access being made, for the address it makes to carry.</summary>
+    readonly List<(Expr A, BigInteger Plus, Expr B)> proved = [];
+
     /// <summary>A view as its two numbers. What gives both is kept in <see cref="First"/>, which runs before either.</summary>
     readonly record struct Seen(Ty.View Type, Expr At, Expr Length, Statement? First);
 
@@ -255,6 +258,7 @@ public sealed partial class Checker {
     /// <summary>Asks that <c>a + k &lt;= b</c>: proved, or checked by the <c>else</c> that stands after it, or refused.</summary>
     bool Inside(Expr a, BigInteger k, Expr b, string code, Span span, Func<string> problem, string? fix = null) {
         if (Proves(a, k, b)) {
+            proved.Add((a, k, b));
             return true;
         }
         if (failing is not null) {
@@ -268,6 +272,19 @@ public sealed partial class Checker {
         return false;
     }
 
+    /// <summary>The address an access makes, with what was proved for it. A number that a call gives is not asked twice.</summary>
+    Expr Vouch(Expr at) {
+        var facts = proved.Where(f => Again(f.A) && Again(f.B) && !(f.A is Literal && f.B is Literal)).ToArray();
+        proved.Clear();
+        return facts.Length == 0 ? at : new Vouched(at, facts);
+    }
+
+    /// <summary>Whether a number may be worked out a second time: it is made of names and of memory, and of no call.</summary>
+    static bool Again(Expr e) => e switch {
+        Literal or Read => true, Operate o => Again(o.A) && Again(o.B), Cast c => Again(c.A), Pick p => Again(p.From), MemoryRead m => Again(m.At), Advance a => Again(a.From) && Again(a.By), Retyped r => Again(r.A),
+        Vouched v => Again(v.At), _ => false,
+    };
+
     string Said(Expr e) => e.Range.Low == e.Range.High ? $"{e.Range.Low}" : $"from {e.Range.Low} to {e.Range.High}";
 
     /// <summary><c>v[i]</c>, by an index proved inside or checked.</summary>
@@ -280,7 +297,7 @@ public sealed partial class Checker {
             || !Inside(i, 1, v.Length, "R011", s.Nodes[1].Span, () => $"this index is not proved to lie in '{s.Nodes[0].Text}': it may be {Said(i)}, and the view has {Said(v.Length)} elements; ask with an if, or give the let or the assignment an else")) {
             return UnknownValue;
         }
-        return Through(v.Type.Element, After(v.First, new Advance(v.At, i, v.Type.Stride)), !v.Type.Writes);
+        return Through(v.Type.Element, After(v.First, Vouch(new Advance(v.At, i, v.Type.Stride))), !v.Type.Writes);
     }
 
     /// <summary>What lies at a place reached by a view: reading it is no node's work, for the view answers for the memory.</summary>
@@ -324,7 +341,7 @@ public sealed partial class Checker {
         var none = a is Literal { Range.High.IsZero: true };
         var length = none ? b : a is Literal x && b is Literal y ? Number(y.Range.Low - x.Range.Low)
             : new Operate(Ty.U64, Arith.Sub, Mode.Proved, b, a) { Range = new(BigInteger.Max(0, b.Range.Low - a.Range.High), BigInteger.Max(0, b.Range.High - a.Range.Low)) };
-        return View(v.Type with { Count = null }, After(before, none ? v.At : new Advance(v.At, a, v.Type.Stride)), length);
+        return View(v.Type with { Count = null }, After(before, Vouch(none ? v.At : new Advance(v.At, a, v.Type.Stride))), length);
     }
 
     /// <summary>What <c>[...]</c> stands after: a view, an array in memory, or a table, which is a view that only reads.</summary>
@@ -407,7 +424,7 @@ public sealed partial class Checker {
             current.Node ??= (s.Span, $"it asks whether bytes lie where a {element} may, which differs from machine to machine");
             Fail(new Comparison(Cmp.Eq, new Operate(Ty.U64, Arith.And, Mode.Proved, new Cast(Ty.U64, ConvertOp.Convert, v.At), Number(align - 1)), Number(0)));
         }
-        return View(type, v.At, length);
+        return View(type, Vouch(v.At), length);
     }
 
     static readonly Ty Byte = new Ty.Plain(PType.Of(Kind.U8));
@@ -440,7 +457,7 @@ public sealed partial class Checker {
         }
         var view = new Ty.View(element, writes);
         return Inside(n, 0, Number(view.Lengths.High), "R011", args[2].Value.Span, () => $"a view has at most {view.Lengths.High} elements of {view.Stride} bytes, 2^47 bytes together, and this may be {Said(n)}", $"min({args[2].Value.Text}, {view.Lengths.High})")
-            ? View(view, at, n) : UnknownValue;
+            ? View(view, Vouch(at), n) : UnknownValue;
     }
 
     /// <summary><c>stack([T; N])</c> and <c>stack(Cursor)</c>: zeroed memory of the function's own, as what it is for. Null for <c>stack(64)</c>.</summary>
@@ -513,6 +530,6 @@ public sealed partial class Checker {
                 return UnknownValue;
             }
         }
-        return View(to, After(v.First, v.At), v.Length);
+        return View(to, After(v.First, Vouch(v.At)), v.Length);
     }
 }
