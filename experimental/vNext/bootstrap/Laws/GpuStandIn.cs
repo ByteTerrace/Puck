@@ -97,6 +97,7 @@ internal sealed unsafe class GpuStandIn : IDisposable {
     static ModuleProduct Module(string name) => (name == "Stage" ? Stage : MappedModules.Node).Value.Modules[name];
 
     public GpuStandIn(Machine machine) {
+        Assert.True(Compiled.Succeeded, string.Join("\n", Compiled.Diagnostics));
         this.machine = machine;
         commands = Commands.Value;
         order = Order(Module, "Stage", "Frames");

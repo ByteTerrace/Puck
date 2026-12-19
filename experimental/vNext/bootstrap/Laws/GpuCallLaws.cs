@@ -12,6 +12,9 @@ namespace Puck.Laws;
 /// change nothing changes no line, and one that should shows a reviewer which calls it changed.
 /// </summary>
 public static unsafe partial class GpuCallLaws {
+    internal static IEnumerable<Source> Sources() => MappedModules.Sources("src/gpu")
+        .Concat(new[] { "src/std/bytes.puck", "src/std/presents.puck" }.Select(f => Files.Read(Paths.Root, Path.Combine(Paths.Root, f))));
+
     /// <param name="Frames">How many frames the session has.</param>
     /// <param name="Written">Whether the recording has its calls, or only their count and digest.</param>
     sealed record Session(string Name, string Shows, GpuStandIn.Machine Machine, int Frames, bool Written) {
@@ -224,7 +227,7 @@ public static unsafe partial class GpuCallLaws {
     [Law("gpu/block")]
     public static void Blocks() {
         var now = GpuStandIn.Compiled;
-        var grown = new Compiler.Session().Compile([.. MappedModules.Sources("src/gpu").Concat(new[] { "src/os/os.puck", "src/os/headless.puck", "src/std/bytes.puck", "src/node/frames.puck" }
+        var grown = new Compiler.Session().Compile([.. Sources().Concat(new[] { "src/os/os.puck", "src/os/headless.puck", "src/node/frames.puck" }
             .Select(f => Files.Read(Paths.Root, Path.Combine(Paths.Root, f))))
             .Select(s => s.Path.EndsWith("timing.puck", StringComparison.Ordinal) ? new Source(s.Path, s.Text.Replace("pixels: [Pixel; 64]", "pixels: [Pixel; 6400]", StringComparison.Ordinal)) : s)], false);
         Assert.True(grown.Succeeded, string.Join("\n", grown.Diagnostics));

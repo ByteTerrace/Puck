@@ -57,7 +57,7 @@ public static partial class StubLaws {
         var source = File.ReadAllText(Path.Combine(dir, "Driver.puck")) +
             $"\nconst test: u32 = {test}\nconst program: [u8; 32] = ({Table(Digest.Of(frame))})\nconst schema: [u8; 32] = ({Table(world.PresentSchema)})\n";
         var os = SourceFile(Path.Combine(Src, "os", "os.puck"));
-        Source[] gpu = [SourceFile(Path.Combine(Src, "std", "bytes.puck")), .. MappedModules.Sources("src/gpu")];
+        var gpu = GpuCallLaws.Sources().ToArray();
         var win = Path.Combine(Src, "os", "win", "win.puck");
         Assert.True(File.Exists(win), "missing Os implementation src/os/win/win.puck");
         var xcb = SourceFile(Path.Combine(Src, "os", "linux", "linux.puck"));
