@@ -174,7 +174,7 @@ export fn close(file: u64) { CloseHandle(ptr(file)) }
 // MoveFileEx refuses to replace a file that any program has open, even one that shares its deletion. A rename with POSIX
 // semantics (FileRenameInfoEx) takes the name from a file open that way, whose reader goes on reading the old bytes; a
 // reader that does not share deletion refuses every way there is (in_use). The flush after it makes the rename durable. A
-// file system without these semantics (exFAT, on many an external disk) gets MoveFileEx.
+// file system that rejects this rename class or its flags gets MoveFileEx with replacement and write-through.
 export fn rename(from: ptr, to: ptr) -> bool {
   // Ask for write-through on the rename itself too: a writer can die before the explicit flush and leave a duplicate.
   let file = handle(CreateFileA(from, 0x40010000, 7, null, 3, 0x80000080, null))    // GENERIC_WRITE and DELETE, FILE_FLAG_WRITE_THROUGH

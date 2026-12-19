@@ -117,9 +117,11 @@ Contention and a full or read-only store do not by themselves mean the disk lack
 2. Flush a temporary file and rename it over the old one. Linux syncs the directories. Windows opens
    the temporary file for rename with `FILE_FLAG_WRITE_THROUGH`, uses
    `FileRenameInfoEx` with POSIX semantics so readers sharing deletion can finish on the old bytes, then flushes
-   the file. exFAT lacks these semantics and gets `MoveFileExA(MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)`.
+   the file. If Windows rejects the rename with `ERROR_INVALID_FUNCTION`, `ERROR_NOT_SUPPORTED` or
+   `ERROR_INVALID_PARAMETER`, use `MoveFileExA(MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)`.
+   A disk can support locking without supporting POSIX replacement. A flush failure never takes that fallback.
 3. Retry held reads and renames every 10 ms, writer lock contention every 1 ms, each up to 0.5 s.
-   A writer timeout costs the write (`REL23`). A delayed lock holder could still resume and overwrite a save.
+   A writer timeout costs the write (`REL23`). Never bypass the lock on timeout, since its holder may still publish.
    Release `lock` before waiting for a child.
 
 ### Installed worlds and replays
@@ -144,8 +146,8 @@ Recordings hash the same with saves or without, and a replay is not saved.
 - An arena with no room in the saves pool is saved only at a clean exit (`BUD04`). Other worlds are saved as usual.
 
 Remove only saves of this process, and only once two newer checkpoints continue them and the synced record no longer
-names them: first the checkpoint, then its snapshot. A
-kill between two steps leaves something unused, never something missing. A held file waits for the next save.
+names them. Remove the checkpoint before its snapshot. A kill between steps leaves something unused, never
+something missing. A held file waits for the next save.
 
 On clean exit the node stores a snapshot and checkpoint for each ticked device world (`NOD18` on store failure).
 `host.checkpoint` replaces the three names together (`REL23` on write failure). Missing names are zero hashes.
