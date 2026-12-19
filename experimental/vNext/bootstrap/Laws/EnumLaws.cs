@@ -328,6 +328,8 @@ public static unsafe class EnumLaws {
         session.Accept(plan);
         var reuse = lost.Replace("retired", "b = 3 retired", StringComparison.Ordinal);
         Assert.Equal("LAY07", string.Join(' ', session.Compile([new Source("e.puck", reuse)], true).Diagnostics.Select(d => d.Code)), "b stays retired");
+        var taken = World("enum Phase: u16 { a = 0 new_value = 1 retired bee = 2 from b }", more: "migrate { phase = old.phase row = old.row }\n");
+        Assert.Equal("LAY08", string.Join(' ', session.Compile([new Source("e.puck", taken)], true).Diagnostics.Select(d => d.Code)), "even a migrate cannot give a retired number to a new name");
     }
 
     /// <summary>Where the numbers do change, a migrate says by name what each becomes: match reads the old names.</summary>
