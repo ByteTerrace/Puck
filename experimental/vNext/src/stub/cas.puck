@@ -423,7 +423,7 @@ fn fits_line(line: ptr, n: u64) -> bool {
 // Only sequence and tried vary in width. Move their suffix once, including the newline after the last number.
 export fn version(record: ptr, count: u64, manifest: ptr, sequence: u64, staged: ptr, promote: bool, out: ptr) -> u64 {
   let number = value(record, count, "sequence ")
-  let old = value(record, count, "tried ")
+  let tried = value(record, count, "tried ")
   if u64(number) == 0 or count > install_limit { return 0 }
   Bytes.copy(out, record, count)
   let trial = value(out, count, "trial ")
@@ -438,14 +438,14 @@ export fn version(record: ptr, count: u64, manifest: ptr, sequence: u64, staged:
     Bytes.copy(active, trial, 64)
     Bytes.fill(trial, 48, 64)
     store(u8, attempts, 48)
-    if u64(old) == 0 { return count }
+    if u64(tried) == 0 { return count }
   }
   var at = wrap(u64(number) - u64(record))
   if at >= count { return 0 }
   var tail = at
   while tail < count and load(u8, record + tail) != 10 bound 20 { tail = wrap(tail + 1) }
-  if u64(old) != 0 {
-    if u64(old) != u64(record + tail + 7) { return 0 }
+  if u64(tried) != 0 {
+    if u64(tried) != u64(record + tail + 7) { return 0 }
     tail = wrap(tail + 72)
     while tail < count and load(u8, record + tail) != 10 bound 20 { tail = wrap(tail + 1) }
   }
@@ -461,15 +461,15 @@ export fn version(record: ptr, count: u64, manifest: ptr, sequence: u64, staged:
     at = wrap(at + 72)
   } else {
     if promote {
-      Bytes.copy(current, old, 64)
+      Bytes.copy(current, tried, 64)
     } else {
       Bytes.hex(current, manifest, 32)
       store(u8, current + 64, 10)
     }
   }
-  let n = if promote then wrap(tail - wrap(u64(old + 65) - u64(record))) else Bytes.decimal(out + at, sequence)
+  let n = if promote then wrap(tail - wrap(u64(tried + 65) - u64(record))) else Bytes.decimal(out + at, sequence)
   if n > 19 { return 0 }
-  if promote { Bytes.copy(out + at, old + 65, n) }
+  if promote { Bytes.copy(out + at, tried + 65, n) }
   at = wrap(at + n)
   let rest = wrap(count - tail)
   if wrap(at + rest) > install_limit { return 0 }
