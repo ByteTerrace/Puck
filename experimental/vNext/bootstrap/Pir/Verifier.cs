@@ -273,6 +273,10 @@ public static class Verifier {
                 }
                 case Prove p:
                     Require.That(p.Low <= p.High, "PIR04", $"{Where}: prove gives {p.A} a range from {p.Low} to {p.High}, which is empty; give the lower bound first");
+                    var (low0, high0, _) = Known(p.A);
+                    var (least0, most0) = p.A.Type.IsFixed ? (-(BigInteger)Fixed.Max(p.A.Type.Kind) - 1, (BigInteger)Fixed.Max(p.A.Type.Kind)) : (Int.MinOf(p.A.Type.Kind), Int.MaxOf(p.A.Type.Kind));
+                    Require.That(p.Low >= least0 && p.High <= most0, "PIR04", $"{Where}: prove gives {p.A} a range from {p.Low} to {p.High}, and {p.A.Type.Element} holds {least0} to {most0}");
+                    Require.That(p.High >= low0 && p.Low <= high0 && !(p.NotZero && low0 == 0 && high0 == 0), "PIR13", $"{Where}: prove says {p.A} lies from {p.Low} to {p.High}{(p.NotZero ? " and is not zero" : "")}, and it is known to lie from {low0} to {high0}");
                     facts[p.Result.Name] = (p.Low, p.High, p.NotZero || p.Low > 0 || p.High < 0);
                     break;
                 case Binary { Op: Arith.Div or Arith.Rem } b when !b.A.Type.IsFloat: {
