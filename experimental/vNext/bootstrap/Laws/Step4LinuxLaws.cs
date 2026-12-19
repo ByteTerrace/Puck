@@ -259,14 +259,13 @@ public static partial class Step4LinuxLaws {
             }
         }
         var ticks = lines.Where(l => l.StartsWith($"world slice {id}: tick ", StringComparison.Ordinal)).ToList();
-        M2.Record($"slice-{first.Plan.Hash}-switch{Trace.SwitchAt}-{constant.Plan.Hash}", law, ticks, ("world plan", first.Plan.Hash.ToString()), ("switch", $"{Trace.SwitchAt} {constant.Plan.Hash}"), ("node plan", product.Plan.Hash.ToString()), ("recording", Digest.Of(tape).ToString()));
+        var others = string.Join(" | ", lines.Where(l => !l.StartsWith($"world slice {id}: tick ", StringComparison.Ordinal)).Take(8));
         var reports = lines.Select(l => FrameReport().Match(l)).Where(m => m.Success).Select(m => (Frames: int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture), MeanUs: int.Parse(m.Groups[3].Value, CultureInfo.InvariantCulture), LongestUs: int.Parse(m.Groups[4].Value, CultureInfo.InvariantCulture), Tick: ulong.Parse(m.Groups[6].Value, CultureInfo.InvariantCulture))).ToList();
         var device = lines.FirstOrDefault(l => l.Contains("RADV", StringComparison.Ordinal) || l.Contains("NVIDIA", StringComparison.Ordinal) || l.Contains("llvmpipe", StringComparison.Ordinal)) ?? "(no device line)";
         Console.WriteLine($"replay: {ticks.Count} tick lines of {model.Count} in {clock.Elapsed.TotalMilliseconds:F0} ms on {device}; frame reports {string.Join("; ", reports.Select(r => $"{r.Frames} frames to tick {r.Tick}, mean {r.MeanUs} us, longest {r.LongestUs} us"))}");
-        var firstDiff = ticks.Zip(model).Select((x, i) => (x, i)).FirstOrDefault(t => t.x.First != t.x.Second);
-        Assert.True(firstDiff.x.First is null, $"tick line {firstDiff.i + 1} is the model's: got '{firstDiff.x.First}', the model has '{firstDiff.x.Second}'");
-        Assert.Equal(model.Count, ticks.Count, $"every tick of the replay, none missing; it said: {string.Join(" | ", lines.Where(l => !l.StartsWith($"world slice {id}: tick ", StringComparison.Ordinal)).Take(8))}");
-        Assert.True(reports.Count >= 1, $"the window is up and presenting through the replay (a frame report every 300 frames); it said: {string.Join(" | ", lines.Where(l => !l.StartsWith($"world slice {id}: tick ", StringComparison.Ordinal)).Take(8))}");
+        M2.Held($"slice-{first.Plan.Hash}-switch{Trace.SwitchAt}-{constant.Plan.Hash}", law, model, ticks, others,
+            ("world plan", first.Plan.Hash.ToString()), ("switch", $"{Trace.SwitchAt} {constant.Plan.Hash}"), ("node plan", product.Plan.Hash.ToString()), ("recording", Digest.Of(tape).ToString()));
+        Assert.True(reports.Count >= 1, $"the window is up and presenting through the replay (a frame report every 300 frames); it said: {others}");
         // Each picture is the slice drawn at a moment of the model's: from ten ticks before it was asked for, since a frame shows the
         // world a tick behind and waits in the driver's queue where nothing paces it, to four after; and at the end exactly the last
         // tick. The shape moves some ten pixels a tick there, and a pixel and a half is the drawing's.

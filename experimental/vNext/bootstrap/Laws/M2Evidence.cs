@@ -7,13 +7,30 @@ namespace Puck.Laws;
 
 /// <summary>
 /// M2 evidence (the charter's M2: the same plans and inputs give the same hashes on every machine). With PUCK_M2_DIR set, a
-/// replay law writes the (tick, chain, state) lines its node logged, exactly, to &lt;dir&gt;/&lt;run&gt;/&lt;machine&gt;.&lt;law&gt;.lines, and what
+/// replay law whose ticks are the model's writes the (tick, chain, state) lines its node logged, exactly, to &lt;dir&gt;/&lt;run&gt;/&lt;machine&gt;.&lt;law&gt;.lines, and what
 /// made them to the .about beside it. &lt;run&gt; is named by the run's plan hashes, so two machines' files of one run must be byte
 /// for byte the same, and git stores them as one blob. PUCK_M2_MACHINE names the machine (else its host name).
 /// </summary>
 internal static class M2 {
-    public static void Record(string run, string law, IReadOnlyList<string> lines, params (string Key, string Value)[] about) {
-        var dir = Environment.GetEnvironmentVariable("PUCK_M2_DIR");
+    /// <summary>
+    /// A replay's tick lines against the model's, every one in order and none missing, and only once they hold the evidence of it. No lines,
+    /// or a switch the node did not take, is a failure: <paramref name="said"/> is what the program gave beside them.
+    /// </summary>
+    public static void Held(string run, string law, IReadOnlyList<string> model, IReadOnlyList<string> lines, string said, params (string Key, string Value)[] about) =>
+        Held(Environment.GetEnvironmentVariable("PUCK_M2_DIR"), run, law, model, lines, said, about);
+
+    internal static void Held(string? dir, string run, string law, IReadOnlyList<string> model, IReadOnlyList<string> lines, string said, params (string Key, string Value)[] about) {
+        if (lines.Count == 0) {
+            throw new LawFailure($"the node gave no tick lines; it said: {said}");
+        }
+        for (var i = 0; i < Math.Min(model.Count, lines.Count); i++) {
+            Assert.True(lines[i] == model[i], $"tick line {i + 1} is the model's: got '{lines[i]}', the model has '{model[i]}'");
+        }
+        Assert.True(lines.Count == model.Count, $"every tick of the replay, none missing: {lines.Count} lines of {model.Count}; it said: {said}");
+        Record(dir, run, law, lines, about);
+    }
+
+    static void Record(string? dir, string run, string law, IReadOnlyList<string> lines, (string Key, string Value)[] about) {
         if (string.IsNullOrEmpty(dir)) {
             return;
         }
@@ -60,6 +77,29 @@ internal static class M2 {
 
 /// <summary>The machines' M2 evidence compared with each other (experimental/vNext/evidence/m2, written by M2.Record).</summary>
 public static class M2Laws {
+    /// <summary>
+    /// Evidence is of ticks that were the model's: a replay with a wrong line, a missing one, no lines at all, or the unswitched world's
+    /// after a switch fails, never "not run", and leaves no file. One that holds leaves its two.
+    /// </summary>
+    [Law("m2/held-then-recorded")]
+    public static void HeldThenRecorded() {
+        var dir = Scratch.Fresh("m2-held");
+        string[] model = [.. Enumerable.Range(1, 8).Select(t => $"tick {t} of the model")];
+        string[] unswitched = [.. model[..4], .. Enumerable.Range(5, 4).Select(t => $"tick {t} of the plan before")];
+        foreach (var (what, lines) in new (string, string[])[] { ("no lines", []), ("the last line missing", model[..^1]), ("a line missing inside", [.. model[..3], .. model[4..]]), ("a line too many", [.. model, "tick 9"]), ("a switch not taken", unswitched) }) {
+            try {
+                M2.Held(dir, "run", "m2/planted", model, lines, "nothing");
+            } catch (LawFailure e) {
+                Assert.True(!e.NotRun, $"{what} is a failure, and it said: {e.Message}");
+                Assert.True(!Directory.EnumerateFileSystemEntries(dir).Any(), $"{what} leaves no evidence");
+                continue;
+            }
+            throw new LawFailure($"{what} held");
+        }
+        M2.Held(dir, "run", "m2/planted", model, model, "nothing");
+        Assert.Equal(2, Directory.GetFiles(Path.Combine(dir, "run")).Length, "a replay that holds leaves its lines and what made them");
+    }
+
     /// <summary>
     /// M2 across machines: in each run directory of evidence/m2 every machine's .lines are byte for byte the same, each one
     /// what its .about's sha256 names. A run is named by the plans it ran, so two that differ computed another history from
