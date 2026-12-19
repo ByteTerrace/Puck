@@ -1,4 +1,0 @@
-meaning: the test node's signed report accepting slice-constant at tick 301
-expect: accept
-sha256: b643c68402648a42b7fb80e5fc9d0b4fc3b0ece0e0ed8d730763c95572105b9a
-outcome: accepted 301

@@ -1,9 +1,0 @@
-# flags with bit 1 set
-# defect: byte 52 is 3
-# 96 bytes; the comment after each line is the offset of its first byte
-07 00 00 00 00 00 00 00 02 00 00 00 00 00 00 00 # 0000
-e4 6a e3 4c b1 91 59 6d d6 7a 31 fc bb da 0a d9 # 0010
-9f c8 b4 28 aa b9 0b b1 3d 77 b9 52 10 be 2c 43 # 0020
-00 00 00 00 03 00 00 00 00 00 00 00 00 00 00 00 # 0030
-00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 0040
-06 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 0050

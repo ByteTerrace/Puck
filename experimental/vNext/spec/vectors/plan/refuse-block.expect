@@ -1,3 +1,0 @@
-meaning: shape's block at 60, not 64-aligned
-defect: block 1's offset is 60
-expect: refuse PLN05

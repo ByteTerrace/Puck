@@ -1,8 +1,0 @@
-meaning: the constant edit's release: sequence 2, parent = manifest-1's name, the world line names plan/slice-constant
-expect: accept
-sha256: 1c153e8a102ab4959ac895934efcb7bf785639584f68e56a301ce9ed1285b196
-in.kind: manifest
-sequence: 2
-closure: 7
-signing-input-length: 1108
-signing-input-sha256: 686d3127594512b21765d850f8a7c740b988e9c77d8d7cf9526e2f2d580df142

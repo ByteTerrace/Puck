@@ -5,23 +5,21 @@ using Puck.Pir;
 
 namespace Puck.Laws;
 
-/// <summary>
-/// Every form an instruction has in CPU code: each operation, mode, scalar kind, number of lanes, broadcast and conversion that the verifier
-/// takes, found by asking it, with its operands in registers and with either a constant; a compare as a value and as the branch it is held back
-/// for. Each is a function over memory, run as emitted code and by the reference interpreter on operands at and around the edges of its types.
-/// The random programs (<see cref="X64Programs"/>) test how instructions lie together; this says that none was left out.
-/// </summary>
+// Every form an instruction has in CPU code: each operation, mode, scalar kind, number of lanes, broadcast and conversion that the verifier
+// takes, found by asking it, with its operands in registers and with either a constant; a compare as a value and as the branch it is held back
+// for. Each is a function over memory, run as emitted code and by the reference interpreter on operands at and around the edges of its types.
+// The random programs (X64Programs) test how instructions lie together; this says that none was left out.
 public static unsafe class X64Forms {
     const int Place = 64, Result = 3 * Place, Bytes = 4 * Place;
 
-    /// <summary>An instruction <c>%r = ...</c> over operands x, y, z. <see cref="Fit"/> is what a proof would have to say of them.</summary>
+    // An instruction %r = ... over operands x, y, z. Fit is what a proof would have to say of them.
     sealed record Form(string Name, string Line, PType Type, PType[] Operands, Fit Fit) {
-        /// <summary>The operand written as a constant, or -1.</summary>
+        // The operand written as a constant, or -1.
         public int Fixed { get; init; } = -1;
         public bool Branches { get; init; }
     }
 
-    /// <summary>What the operands must be for the instruction to have a meaning: anything, or what the front end would prove.</summary>
+    // What the operands must be for the instruction to have a meaning: anything, or what the front end would prove.
     enum Fit { Any, Exact, Divisor, Count, Twin, Whole }
 
     static readonly PType[] Kinds = [.. Enum.GetValues<Kind>().Where(k => k is not (Kind.Ptr or Kind.Float16)).Select(PType.Of)];
@@ -36,9 +34,7 @@ public static unsafe class X64Forms {
                     foreach (var mode in Enum.GetValues<Mode>()) {
                         var word = Word(op) + (mode == Mode.Proved ? "" : "." + Word(mode));
                         var fit = op is Arith.Div or Arith.Rem && !e.IsFloat ? Fit.Divisor : op is Arith.Shl or Arith.Shr ? Fit.Count : mode == Mode.Proved && e.IsInt && op is Arith.Add or Arith.Sub or Arith.Mul ? Fit.Exact : Fit.Any;
-                        foreach (var (a, b) in shapes) {
-                            yield return new($"{word} {a}, {b}", $"{word} %x, %y", t, [a, b], fit);
-                        }
+                        foreach (var (a, b) in shapes) yield return new($"{word} {a}, {b}", $"{word} %x, %y", t, [a, b], fit);
                     }
                 }
                 foreach (var op in Enum.GetValues<UnaryOp>()) {
@@ -90,7 +86,7 @@ public static unsafe class X64Forms {
 
     static string Spelled(PType e, BigInteger v) => Literals.Print(e, Literals.Bits(e, v));
 
-    /// <summary>The line that proves an operand, read as <c>%x0</c>, what its instruction asks for; null where it asks for nothing.</summary>
+    // The line that proves an operand, read as %x0, what its instruction asks for; null where it asks for nothing.
     static string? Proof(Form f, int operand) {
         var (name, e) = ("xyz"[operand], f.Operands[operand].Element);
         if (f.Fit == Fit.Divisor) {
@@ -102,7 +98,7 @@ public static unsafe class X64Forms {
 
     static readonly BigInteger[] Near = [0, 1, 2, 3, 7, 10, 255, 256, 32767, 65535, 65536];
 
-    /// <summary>A value of a scalar type: an end, one a little inside it, a small one, a power of two or beside it, or any.</summary>
+    // A value of a scalar type: an end, one a little inside it, a small one, a power of two or beside it, or any.
     static BigInteger Any(Random rng, PType e) {
         var (low, high) = Limits(e);
         var v = rng.Next(6) switch {
@@ -114,14 +110,12 @@ public static unsafe class X64Forms {
     }
 
     static BigInteger From(Random rng, BigInteger low, BigInteger high) {
-        if (low >= high) {
-            return low;
-        }
+        if (low >= high) return low;
         var width = high - low + 1;
         return rng.Next(3) switch { 0 => low, 1 => high, _ => low + (((new BigInteger(rng.NextInt64()) << 64) + rng.NextInt64()) % width) };
     }
 
-    /// <summary>The last operand that gives the instruction an exact result in its type, at the ends of what does as often as not.</summary>
+    // The last operand that gives the instruction an exact result in its type, at the ends of what does as often as not.
     static BigInteger Exactly(Random rng, Arith op, PType e, BigInteger a) {
         var (low, high) = Limits(e);
         static BigInteger Down(BigInteger n, BigInteger d) => BigInteger.DivRem(n, d, out var r) is var q && r.Sign * d.Sign < 0 ? q - 1 : q;
@@ -179,17 +173,14 @@ public static unsafe class X64Forms {
         1 => rng.Next(-1000, 1000) / 8f,
         _ => MathF.ScaleB((float)(rng.NextDouble() - 0.5), rng.Next(-60, 60)),
     };
-
-    /// <summary>The forms that stand, each with no constant and with each operand as one.</summary>
+    // The forms that stand, each with no constant and with each operand as one.
     static readonly Lazy<List<Form>> Standing = new(() => {
         // What no scalar of a kind has, no vector of it has either, which spares the verifier most of its refusals.
         var none = new HashSet<string>(StringComparer.Ordinal);
         var stands = new List<Form>();
         foreach (var f in All()) {
             var scalar = System.Text.RegularExpressions.Regex.Replace(f.Name, "(\\w+)x[2-4]\\b", "$1");
-            if (none.Contains(scalar)) {
-                continue;
-            }
+            if (none.Contains(scalar)) continue;
             if (Stands(f)) {
                 stands.Add(f);
             } else if (f.Name == scalar) {
@@ -223,9 +214,7 @@ public static unsafe class X64Forms {
         var size = t.Width / 8;
         for (var k = 0; k < v.Length; k++) {
             var bits = t.IsFloat ? (UInt128)v[k] : Literals.Bits(t.Element, v[k]);
-            for (var b = 0; b < size; b++) {
-                memory[at + (k * size) + b] = (byte)(bits >> (8 * b));
-            }
+            for (var b = 0; b < size; b++) memory[at + (k * size) + b] = (byte)(bits >> (8 * b));
         }
     }
 
@@ -233,17 +222,14 @@ public static unsafe class X64Forms {
         var size = t.Width / 8;
         return [.. Enumerable.Range(0, t.Lanes).Select(k => {
             UInt128 bits = 0;
-            for (var b = size - 1; b >= 0; b--) {
-                bits = (bits << 8) | memory[Result + (k * size) + b];
-            }
+            for (var b = size - 1; b >= 0; b--) bits = (bits << 8) | memory[Result + (k * size) + b];
             return t.IsFloat ? (BigInteger)bits : Literals.Value(t.Element, bits);
         })];
     }
 
-    [Law("x86/forms")]
     public static void Forms() => Run(11, 12);
 
-    /// <summary>Every form, with fresh operands from the seed.</summary>
+    // Every form, with fresh operands from the seed.
     public static void Run(int seed, int cases) {
         var rng = new Random(seed);
         var forms = Standing.Value.SelectMany(f => Enumerable.Range(-1, 1 + f.Operands.Length).Select(i => f with { Fixed = i })).ToList();
@@ -252,9 +238,7 @@ public static unsafe class X64Forms {
             // There is no literal for a NaN (spec/pir.md §3).
             var constants = some.Select(f => Values(rng, f).Select((v, i) => f.Operands[i].IsFloat ? [.. v.Select(b => float.IsNaN(BitConverter.UInt32BitsToSingle((uint)b)) ? 0 : b)] : v).ToArray()).ToArray();
             var text = new StringBuilder("module forms\n");
-            for (var i = 0; i < some.Length; i++) {
-                text.Append(Function(some[i], i, constants[i]));
-            }
+            for (var i = 0; i < some.Length; i++) text.Append(Function(some[i], i, constants[i]));
             var module = Parser.Parse(text.ToString());
             Verifier.Verify(module);
             using var native = Native.Load(module, [.. module.Functions.Select(f => f.Name)]);
@@ -269,9 +253,7 @@ public static unsafe class X64Forms {
                         v[f.Fixed] = constants[i][f.Fixed];
                     }
                     var memory = new byte[Bytes];
-                    for (var o = 0; o < v.Length; o++) {
-                        Write(memory, o * Place, f.Operands[o], v[o]);
-                    }
+                    for (var o = 0; o < v.Length; o++) Write(memory, o * Place, f.Operands[o], v[o]);
                     var machine = (byte[])memory.Clone();
                     string Case() => $"{f.Name}{(f.Fixed < 0 ? "" : $", {"xyz"[f.Fixed]} a constant")} of {string.Join(" and ", v.Select((x, o) => f.Operands[o].IsFloat ? string.Join(", ", x.Select(b => BitConverter.UInt32BitsToSingle((uint)b).ToString("R"))) : string.Join(", ", x)))}, seed {seed}";
                     try {

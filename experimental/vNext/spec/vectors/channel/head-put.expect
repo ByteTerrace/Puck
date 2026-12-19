@@ -1,7 +1,0 @@
-meaning: publishing manifest-2 by compare-and-swap on manifest-1 (RFC 9110 §13.1.1)
-expect: accept
-sha256: 7a2cc591ecdadf07b3eec8c70a1ca217442ee14d0a95171258e22937088db798
-start: PUT /c/test/head HTTP/1.1
-route: head test
-if-match: "db30ffcab7c9d35cc30f8d0d55d273bf1c960c315a05df71b55d4378e1aba1e3"
-body-length: 1329

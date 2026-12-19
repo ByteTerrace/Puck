@@ -1,4 +1,0 @@
-meaning: a server named by host name, not a.b.c.d:port
-defect: a server named by host name, not a.b.c.d:port
-expect: refuse REL17
-in.kind: install

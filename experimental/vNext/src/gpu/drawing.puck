@@ -343,7 +343,7 @@ fn spilled(host: Host, d: &Device.Block, pipeline: u64, pass: u32, a: &Statistic
 
 /// FRM02 over n VkPipelineExecutableStatisticKHR of pass on the device named: each spill or scratch statistic that is not zero is refused and
 /// logged with its name and value. The count refused.
-export fn refused_statistics(host: Host, statistics: ptr, n: u32, pass: u32, named: ptr) -> u32 {
+fn refused_statistics(host: Host, statistics: ptr, n: u32, pass: u32, named: ptr) -> u32 {
   var refused: u32 = 0
   for i in 0..min(n, most_statistics) bound 48 {
     let at = statistics + u64(i) * size(Vk.PipelineExecutableStatisticKHR)

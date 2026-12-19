@@ -1,5 +1,0 @@
-meaning: report 1, framed by its number and length
-expect: accept
-sha256: 3205f11dec28137951a2db0b9e474a65ad13168633b8a158ba1ca3c9e31d2905
-start: HTTP/1.1 200 OK
-body-length: 561

@@ -55,7 +55,7 @@ version, internal name (stem), original filename, product and product version.
 defaults the description to the product and uses the numeric version for both strings unless `--description` or
 `--version-text` overrides them. `PeIdentity.cs` restamps only the writer's own form, allowing for Authenticode.
 
-## Refusals and laws
+## Refusals
 
 | Check | ELF | PE |
 |---|---|---|
@@ -64,5 +64,3 @@ defaults the description to the product and uses the numeric version for both st
 | Fixups | Four bytes in code followed by 0–4 immediate bytes (`EXE06`), disjoint (`EXE07`), target within section or at import slot (`EXE08`) | Disjoint four-byte fields ending at or before the next instruction within text (`EXE44`), same target rules (`EXE45`) |
 | Ranges | Loaded and RELRO ends below `2^31 − 1 − 4096` (`EXE09`). Symbol names unique and printable (`EXE10`), ranges nonempty inside text (`EXE11`) and disjoint (`EXE12`). | Sorted disjoint nonempty unwind ranges within text (`EXE47`). Each unwind record has four header bytes and the declared two-byte codes padded to an even count (`EXE48`). |
 | Metadata | Only `rbp` frames list epilogues, strictly increasing in `[4, size)`, with room for the four-byte prologue (`EXE13`). | Identity strings of 1–128 characters without controls, surrogates or outer whitespace. Four version numbers in 0–65535 (`EXE50`). |
-
-The `elf/` and `pe/` laws check the writers on both hosts and exercise loading and unwinding on the matching OS.

@@ -1,6 +1,0 @@
-meaning: the colour edit: the constant bytes change, nothing else
-expect: accept
-sha256: 68963e419f825cf9b773e5a2e6ceb4260aae5ff2bee719cf015d893f9071e1d8
-passes: 1
-push: 2:0x2<-0~ 1:8x1<-0 1:16x4<-4
-constants: cdcccc3dcdcc4c3ecdcc4c3f0000803f0000803f

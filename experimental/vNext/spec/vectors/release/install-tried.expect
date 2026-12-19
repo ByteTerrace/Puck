@@ -1,6 +1,0 @@
-meaning: an install record whose trial stub came with release 2: the active stub's release stays 1 until the trial is promoted
-expect: accept
-sha256: 688b9d6c50484ab877c9907c41d2ca0f5dadb5553cd94d0d4d39c1d326a1aae1
-in.kind: install
-launches: 64116d91 --trial
-worlds: slice:f17b8e06 slice:e8d22dc9

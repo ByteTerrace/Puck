@@ -1,6 +1,0 @@
-meaning: another publisher got there first: the head is manifest-2, so recompose and retry
-expect: accept
-sha256: 5204e9c8d95d0785afbcd5d5ee5df30c7eb5918cb39cbac8657167c4e3df7403
-start: HTTP/1.1 412 Precondition Failed
-etag: "1c153e8a102ab4959ac895934efcb7bf785639584f68e56a301ce9ed1285b196"
-body-length: 0

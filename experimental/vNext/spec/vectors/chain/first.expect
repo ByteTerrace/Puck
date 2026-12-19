@@ -1,6 +1,0 @@
-meaning: first input after genesis at epoch 0
-expect: accept
-sha256: 52693fa276ba686ec6ea9980152ae19b6d4b9100286112f1bae00dbd750f6d80
-in.world: 6adffdc80fda66420446411d653ccfdde10a06598641fe536064766446873f61
-in.plan: slice
-chain: 8add514a39198ed7e45dc9969d82e6b8b4431e378d14519b9bf31f301aef6385

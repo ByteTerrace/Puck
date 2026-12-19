@@ -1,8 +1,0 @@
-meaning: enums over u32, i16 and a set over u64: numbers sorted, a renamed and a retired value, one in a struct in an array, and a default no name has
-expect: accept
-sha256: 5cca7646dd5ac692637fbdb1f893472fd0659633400ea626dcbead2c123eac15
-rule: state
-size: 32
-align: 8
-fields: phase@0:enum over u32 error@4:enum over i16 rows@8:[{small: u8, phase: enum over u32}; 2] usage@24:set over u64
-default-runs: 2

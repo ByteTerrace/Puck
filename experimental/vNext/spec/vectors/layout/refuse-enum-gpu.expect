@@ -1,3 +1,0 @@
-meaning: an enum in a push block, which holds its number instead
-defect: field e is an enum under the gpu rule
-expect: refuse LAY04

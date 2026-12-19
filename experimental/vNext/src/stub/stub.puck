@@ -906,7 +906,8 @@ fn check_head(root: ptr, server: ptr, channel: ptr, latest: ptr, size: u64, last
   if sequence == last_sequence + 1 {
     if not Bytes.equal(m + 24, last, 32) { return 15 }
   } else {
-    // Walk parents back, each manifest verified the same way, until the last verified one.
+    // Walk parents back, each by the hash that the one after it gives, until the last verified one. The head's signature vouches for them all that
+    // way: their own signers are not asked, for a certificate that was good when they were published may have expired since.
     let parent = stack(32)
     Bytes.copy(parent, m + 24, 32)
     let older = stack(512)
@@ -925,8 +926,7 @@ fn check_head(root: ptr, server: ptr, channel: ptr, latest: ptr, size: u64, last
         Cas.drop(text)
         return 200
       }
-      var refusal = Release.manifest(text, load(u64, length), walked, 65536, platform_name(), older)
-      if refusal == 0 { refusal = check_signer(root, server, text, older) }
+      let refusal = Release.manifest(text, load(u64, length), walked, 65536, platform_name(), older)
       let back = load(u64, older + 16)
       Bytes.copy(parent, older + 24, 32)
       Os.release(walked)

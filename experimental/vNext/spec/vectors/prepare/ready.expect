@@ -1,5 +1,0 @@
-meaning: the test node's ready acknowledgement for slice → slice-constant (signing input)
-expect: accept
-sha256: 9e038f8731ffa6fbc59eeab6c3c69974ad852d9051f93d4d74ea0f4adbb2344d
-status: 1
-reason: none

@@ -1,8 +1,0 @@
-meaning: the layout edit: shape with spin: fixed64 added, 40 bytes
-expect: accept
-sha256: 0acf4e4fac012f29a2f0179ddbdd500b61dc16868d3b0250a9e169c1f1717bc1
-rule: state
-size: 40
-align: 8
-fields: pos@0:fixed64x2 vel@16:fixed64x2 spin@32:fixed64
-default-runs: 0

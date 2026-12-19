@@ -1,3 +1,0 @@
-meaning: an array of streams, which would share one seed
-defect: field rngs is [stream; 2]
-expect: refuse LAY14

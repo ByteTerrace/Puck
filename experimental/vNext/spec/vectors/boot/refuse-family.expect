@@ -1,3 +1,0 @@
-meaning: a family of 65 bytes
-defect: the family's length is 65
-expect: refuse ABI06

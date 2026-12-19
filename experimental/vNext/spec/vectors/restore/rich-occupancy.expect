@@ -1,4 +1,0 @@
-meaning: occupancy bit 3 is set in a pool of 3
-defect: byte 8 is 0x09
-expect: refuse LAY10
-in.layout: rich

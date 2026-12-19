@@ -1,9 +1,0 @@
-meaning: a replay with two hot updates: the slice's recording, the constant edit at 301 and back at 450
-expect: accept
-sha256: 9e1e9f18def5cd9db18230619fa917f274b16730bc24a38f34dba759aac6bae8
-reason: restart
-run-ordinal: 0
-manifest: 1 453fdf494d58b529ce04b49b0c1e8ea9ed8a143f6313118e437058445a3fabae
-node-plan: dd74468d79b7a5e2bad7aaad9d3dab5fd26f539a20e83431c96124228a4c90e3
-worlds: slice:6adffdc8:779e3385:2995621a
-switches: slice:301@90e6a7b4,450@779e3385

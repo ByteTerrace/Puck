@@ -101,7 +101,10 @@ Open: log `memory <stage> private <bytes> ours <bytes> outside <bytes>` after st
 | `BUD01` | `world '{world}' needs {need} of cpu but declares {declared}: {largest terms}; lower a capacity or raise 'budget cpu'` |
 | `BUD06` | `the budget section is a world plan's with node pools; recompose the plan` |
 
-## Vectors
+## Example of a switch
 
-[Laws](vectors/README.md#budget) check CPU needs, `max TickInput`, swap overlap and `BUD01`; budget bytes appear in
-every [plan vector](vectors/README.md#plan).
+The slice has one seat with a six-byte command and no ports. Its largest `TickInput` takes 61 bytes,
+including the switch hash. At 60 ticks per second, inputs and one 32-byte environment take
+`60 × 61 + 32 = 3,692` bytes. With a 4,096-byte arena and 448 bytes of slots, CPU need at start is
+8,236 bytes. Switching from another plan of the same sizes reuses the running storage and needs
+`2 × (4,096 + 448) + 3,692 = 12,780` bytes.
