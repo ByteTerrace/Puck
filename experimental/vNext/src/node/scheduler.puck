@@ -147,11 +147,21 @@ fn commit(host: Host, at: ptr, count: u64) -> bool {
   return true
 }
 
-// Gives back the pages that lie wholly inside an extent, so never one that a neighbour uses.
-fn decommit(host: Host, at: ptr, count: u64) {
-  let first = wrap(u64(at) + 4095) & ~4095
-  let end = wrap(u64(at) + count) & ~4095
-  if end > first { host.decommit(ptr(first), wrap(end - first)) }
+// Gives back an extent's pages, but for the first and last when another extent has bytes there. Its own record no longer
+// holds it, so whichever of two neighbours goes last takes the page they shared.
+fn vacate(host: Host, node: &State, scratched: bool, at: u64, count: u64) {
+  if count == 0 { return }
+  var first = at & ~4095
+  var end = wrap(at + count + 4095) & ~4095
+  if scratched and first < fixed_scratch() { first = wrap(fixed_scratch() + 4095) & ~4095 }
+  for i in 0..20 {
+    let low = extent(&node, scratched, i, false)
+    let high = extent(&node, scratched, i, true)
+    if low == high { continue }
+    if low < wrap((at & ~4095) + 4096) and high > at & ~4095 { first = max(first, wrap((at & ~4095) + 4096)) }
+    if low < end and high > wrap(end - 4096) { end = wrap(end - 4096) }
+  }
+  if end > first { host.decommit(if scratched then scratch(first) else world_memory(first), wrap(end - first)) }
 }
 
 // ---- text: what a refusal says in a log and a report, in printable ASCII
@@ -231,12 +241,12 @@ fn prepare(host: Host, node: &State, w: &World, g: &Generation, name: ptr, befor
     g.state = 1
     return 0
   }
-  release(host, &g, bytes)
+  release(host, &node, &g, bytes)
   return code
 }
 
 // Gives up what a generation holds. Its plan's bytes are given apart, since an index may not hold them yet.
-fn release(host: Host, g: &Generation, bytes: ptr) {
+fn release(host: Host, node: &State, g: &Generation, bytes: ptr) {
   if g.mapped != 0 { host.unmap(g.mapped) }
   if g.kit_bytes != 0 {
     if Kit(kit(&g)).plan != null {
@@ -245,11 +255,16 @@ fn release(host: Host, g: &Generation, bytes: ptr) {
         if view != null { host.release(Layouts.bytes_of(view)) }
       }
     }
-    decommit(host, kit(&g), g.kit_bytes)
   }
-  if g.memory_bytes != 0 { decommit(host, arena(&g), g.memory_bytes) }
   host.release(bytes)
+  let held = stack(32)
+  store(u64, held, g.kit)
+  store(u64, held + 8, g.kit_bytes)
+  store(u64, held + 16, g.memory)
+  store(u64, held + 24, g.memory_bytes)
   Bytes.fill(address(g), 0, size(Generation))
+  vacate(host, &node, true, load(u64, held), load(u64, held + 8))
+  vacate(host, &node, false, load(u64, held + 16), load(u64, held + 24))
 }
 
 fn assemble(host: Host, node: &State, w: &World, g: &Generation, bytes: ptr, length: u64, before: ptr) -> u32 {
@@ -269,8 +284,9 @@ fn assemble(host: Host, node: &State, w: &World, g: &Generation, bytes: ptr, len
   if code != 0 { return code }
   let more = load(u64, needs)
   let taken = load(u64, needs + 8)
-  Kit(kit(&g)).plan = null
-  decommit(host, kit(&g), g.kit_bytes)
+  let first_kit = g.kit
+  g.kit_bytes = 0
+  vacate(host, &node, true, first_kit, plain)
   if not kitted(host, &node, &g, wrap(plain + more)) { return 4004 }
   code = Plans.open(kit(&g) + size(Kit), Plans.room(length), bytes, length)
   if code != 0 { return code }
@@ -687,8 +703,8 @@ fn tend(host: Host, node: &State, w: &World, i: u32) {
     write_report(host, &w, address(w.generations[j].plan), good, true, w.candidate.at, address(w.candidate.reason), u64(w.candidate.reason_length))
     if not good {
       let ring = w.generations[j].ring & 1
-      release(host, &w.generations[j], Plans.bytes_of(index(&w.generations[j])))
-      if ring != w.generations[min(w.current, 2)].ring & 1 { drop_ring(host, &w.rings[ring]) }
+      release(host, &node, &w.generations[j], Plans.bytes_of(index(&w.generations[j])))
+      if ring != w.generations[min(w.current, 2)].ring & 1 { drop_ring(host, &node, &w.rings[ring]) }
     }
     w.candidate.state = 0
   }
@@ -733,7 +749,7 @@ fn first_plan(host: Host, node: &State, w: &World, i: u32) {
         if code == 0 { Live(slot).tape = tape } else { host.release(tape) }
       }
     }
-    if code != 0 { release(host, &w.generations[0], Plans.bytes_of(index(&w.generations[0]))) }
+    if code != 0 { release(host, &node, &w.generations[0], Plans.bytes_of(index(&w.generations[0]))) }
   }
   if code != 0 {
     let reason = stack(256)
@@ -763,7 +779,7 @@ fn next_plan(host: Host, node: &State, w: &World, g: &Generation, k: u32, before
     let reason = stack(256)
     write_report(host, &w, name, false, false, 0, reason, explain(reason, code))
     let spare = (Generation(before).ring ^ 1) & 1
-    drop_ring(host, &w.rings[spare])
+    drop_ring(host, &node, &w.rings[spare])
     return
   }
   acknowledge(host, &w, &g, address(Generation(before).plan))
@@ -774,17 +790,19 @@ fn next_plan(host: Host, node: &State, w: &World, g: &Generation, k: u32, before
   ring_ticks(host, &node)
 }
 
-fn drop_ring(host: Host, r: &Ring) {
-  if r.bytes != 0 { decommit(host, envs(&r), r.bytes) }
+fn drop_ring(host: Host, node: &State, r: &Ring) {
+  let at = r.memory
+  let count = r.bytes
   Bytes.fill(address(r), 0, size(Ring))
+  vacate(host, &node, false, at, count)
 }
 
 // Frees a plan that ran, once no frame can read it: none watches, or the one that does has turned to a newer plan.
 fn retire(host: Host, node: &State, w: &World, g: &Generation) {
   if w.watched != 0 and w.seen < w.shown >> 2 { return }
   let spare = g.ring & 1
-  release(host, &g, Plans.bytes_of(index(&g)))
-  if spare != w.generations[min(w.current, 2)].ring & 1 { drop_ring(host, &w.rings[spare]) }
+  release(host, &node, &g, Plans.bytes_of(index(&g)))
+  if spare != w.generations[min(w.current, 2)].ring & 1 { drop_ring(host, &node, &w.rings[spare]) }
 }
 
 // The acknowledgement (spec/input.md §6): this node is its world's whole set, so it answers itself. The body is kept in the

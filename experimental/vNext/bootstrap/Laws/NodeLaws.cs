@@ -43,8 +43,11 @@ public static unsafe class NodeLaws {
 
     // ---- watching a world
 
-    /// <summary>One tick of a world as the node leaves it.</summary>
-    sealed record Seen(ulong Tick, Digest Plan, byte[] Input, Digest Chain, Digest State);
+    /// <summary>One tick of a world as the node leaves it; from the model, also the present fields before and after it.</summary>
+    sealed record Seen(ulong Tick, Digest Plan, byte[] Input, Digest Chain, Digest State) {
+        public byte[] Before { get; init; } = [];
+        public byte[] After { get; init; } = [];
+    }
 
     static Digest Running(NodeHost h, int world) => h.Digest($"worlds[{world}]/generations[{h.Number($"worlds[{world}]/current")}]/plan");
 
@@ -105,6 +108,8 @@ public static unsafe class NodeLaws {
                 }
             }
             var plan = leg.World.Plan;
+            byte[] Shown() => [.. plan.PresentFields.OrderBy(f => f.To).SelectMany(f => arena[(int)f.From..(int)(f.From + f.Length)])];
+            var was = Shown();
             var seat = arena.AsSpan((int)plan.Seats[0].Offset, 6);
             seat.Clear();
             foreach (var c in input.Commands.Where(_ => !neutral)) {
@@ -120,7 +125,7 @@ public static unsafe class NodeLaws {
             }
             var bytes = input.Encode();
             chain = Chain.Next(chain, world, 0, t, plan.Hash, bytes);
-            seen.Add(new Seen(t, plan.Hash, bytes, chain, StateHash.Compute(world, t, plan.SimPlan, arena)));
+            seen.Add(new Seen(t, plan.Hash, bytes, chain, StateHash.Compute(world, t, plan.SimPlan, arena)) { Before = was, After = Shown() });
         }
         return seen;
     }
@@ -210,6 +215,235 @@ public static unsafe class NodeLaws {
         Assert.Equal((3, 1), (h.Views, h.Mapped), "one plan stays, with its seat's type and the recording");
         Assert.Equal(3, h.Log.Count(l => l.Contains(": accepted ", StringComparison.Ordinal)), $"a line for each plan that ran:\n{string.Join('\n', h.Log)}");
     }
+
+    /// <summary>
+    /// Every way an update is refused before its tick: the node reports why, in the words of the code it names, holds nothing
+    /// of the plan, and runs on as if it had never been offered. Then one that only the world's data refuses, at its tick
+    /// (PLN20): the tick runs under the old plan with neutral input, and the world goes on.
+    /// </summary>
+    [Law("node/refusals")]
+    public static void Refusals() {
+        var first = Slices.First.Worlds.Single();
+        var spin = Slices.Edit("  vel: vec2 = (0, 0)\n", "  vel: vec2 = (0, 0)\n  spin: fixed = 0.25\n").Worlds.Single();
+        var constant = Slices.Constant.Worlds.Single();
+        using var h = Host(Slices.First, Slices.Constant);
+        h.Store.Put(spin.Bytes);
+        Digest Put(Plan p) => h.Store.Put(p.Encode());
+        // A name whose bytes are another's, and one that nothing has.
+        var absent = Digest.Of("no such plan"u8);
+        var torn = (constant.Plan with { Family = "torn" }).Encode();
+        h.Store.Corrupt(Digest.Of(torn), torn);
+        var wide = constant.Plan with { Blocks = constant.Plan.Blocks.Select((b, i) => i == 1 ? b with { Offset = 128 } : b).ToArray() };
+        var (from, program) = (spin.Plan.Migrations[0].From, spin.Plan.Migrations[0].Program);
+        var cases = new (string What, Digest Plan, string Code)[] {
+            ("a plan the channel lacks", absent, "NOD05"),
+            ("a plan whose bytes were altered", Digest.Of(torn), "PKM20"),
+            ("bytes that are no plan", h.Store.Put([1, 2, 3]), "PLN02"),
+            ("the node's own plan", Product.Plan.Hash, "NOD07"),
+            ("another family's plan", Put(constant.Plan with { Family = "other" }), "NOD07"),
+            ("a plan with ports", Plan("ports"), "NOD07"),
+            ("no migration from the running arena", Put(spin.Plan with { Migrations = Seq<MigrationEntry>.Empty }), "PLN10"),
+            ("a migration that reads past the running arena", Put(spin.Plan with { Migrations = new[] { new MigrationEntry(from, new MigrationOp[] { new MigrationOp.CopyBytes(4090, 64, 16) }) } }), "PLN11"),
+            ("an image the channel lacks", Put(constant.Plan with { Code = new[] { new CodeEntry(absent, Seq<CodeSlot>.Empty) } }), "NOD05"),
+            ("an image that is none", Put(constant.Plan with { Code = new[] { new CodeEntry(constant.Plan.Blocks[1].Layout, Seq<CodeSlot>.Empty) } }), "PKM01"),
+            ("an export the image has not", Put(constant.Plan with { Blocks = constant.Plan.Blocks.Select((b, i) => i == 1 ? b with { Tick = 9 } : b).ToArray() }), "NOD08"),
+            ("an arena larger than the pool", Put(constant.Plan with { ArenaSize = 1 << 30 }), "BUD04"),
+        };
+        Digest Plan(string named) => Put(Plans.Named(named));
+        var steady = (Views: 0, Mapped: 0, Worlds: 0L, Scratch: 0L);
+        (int, int, long, long) Held() => (h.Views, h.Mapped, h.Committed("worlds"), h.Committed("scratch"));
+        var recording = Record(Slice.World, Trace.Ticks);
+        var refuses = spin with { Plan = spin.Plan with { Migrations = new[] { new MigrationEntry(from, new Seq<MigrationOp>([.. program, new MigrationOp.Shrink(64, 64, 3)])) } } };
+        Put(refuses.Plan);
+        ulong before = 0;
+        var seen = Follow(h, 0, t => {
+            var (k, step) = ((int)(t / 10) - 1, t % 10);
+            if (t == 5) {
+                steady = Held();
+            } else if (step == 0 && k >= 0 && k < cases.Length) {
+                before = h.Number("worlds[0]/reports");
+                Assert.True(Offer(h, 0, cases[k].Plan, 0), $"{cases[k].What}: the offer is taken");
+            } else if (step == 5 && k >= 0 && k < cases.Length) {
+                Assert.Equal(before + 1, h.Number("worlds[0]/reports"), $"{cases[k].What}: one report");
+                var report = Reported(h, 0);
+                var want = new Report(Slice.World, default, 0, Release, cases[k].Plan, false, null, "?").SigningInput().Split(" ?")[0];
+                Assert.True(report.StartsWith(want + " " + cases[k].Code + " ", StringComparison.Ordinal) && report.EndsWith('\n') && report.Count(c => c == '\n') == 7, $"{cases[k].What}: expected {cases[k].Code}, got\n{report}");
+                Assert.Equal(steady, Held(), $"{cases[k].What}: views, plans mapped, and bytes of the worlds and scratch pools held after it");
+                Assert.Equal(0UL, h.Number("worlds[0]/candidate/state"), $"{cases[k].What}: no candidate stands");
+            } else if (t == 200) {
+                Assert.True(Offer(h, 0, refuses.Plan.Hash, 210), "the plan its data will refuse");
+            } else if (t == 220) {
+                var reason = Reported(h, 0).Split("refused 210 ")[1].TrimEnd('\n');
+                Assert.Equal(new Report(Slice.World, default, 0, Release, refuses.Plan.Hash, false, 210, reason).SigningInput(), Reported(h, 0), "the report of a switch refused at its tick");
+                Assert.True(reason.StartsWith("the pool at 64 would shrink to 3 but slot ", StringComparison.Ordinal) && reason.EndsWith(" is live", StringComparison.Ordinal), $"the migration's reason: '{reason}'");
+                Assert.Equal(steady, Held(), "nothing of it stays");
+                Assert.True(Offer(h, 0, spin.Plan.Hash, 0), "the same edit, recomposed without what refused it");
+            }
+        });
+        h.Start(Boot(new BootWorld("slice", first.Plan.Hash, Slice.World, h.Store.Put(recording.Encode()))));
+        h.Settle();
+        var switched = seen.FirstOrDefault(s => s.Plan == spin.Plan.Hash)?.Tick ?? 0;
+        Assert.True(switched is > 220 and < 230, $"the next offer runs at the first tick after it is ready ({switched})");
+        Same(Model(Slice.World, recording, new Leg(0, first, "0.004"), new Leg(210, refuses, "0.004", true), new Leg(switched, spin, "0.004")), seen, h);
+        Stop(h);
+    }
+
+    /// <summary>
+    /// Forty switches, back and forth between two arenas: each plan that is left gives back its views, its code and its pages, so
+    /// the node holds after the last what it held after the first two. What it takes of the worlds pool while two plans stand is,
+    /// to the byte, the cpu need that the composer gave the next one (spec/budget.md §3).
+    /// </summary>
+    [Law("node/memory")]
+    public static void Memory() {
+        var plain = Slices.First.Worlds.Single();
+        var spun = Slices.Edit("  vel: vec2 = (0, 0)\n", "  vel: vec2 = (0, 0)\n  spin: fixed = 0.25\n").Worlds.Single();
+        var back = plain with { Plan = plain.Plan with { Migrations = new[] { new MigrationEntry(spun.Plan.ArenaDigest, new MigrationOp[] { new MigrationOp.CopyBytes(64, 64, 32) }) } } };
+        using var h = Host(Slices.First);
+        h.Store.Put(spun.Bytes);
+        h.Store.Put(back.Plan.Encode());
+        var legs = new List<Leg> { new(0, plain, "0.004") };
+        var held = new List<(int, int, long, long)>();
+        var (most, taken) = (0L, 0UL);
+        var seen = Follow(h, 0, t => {
+            most = Math.Max(most, h.Committed("worlds"));
+            taken = Math.Max(taken, Taken(h, 0));
+            if (t % 5 == 0 && legs.Count <= 40) {
+                held.Add((h.Views, h.Mapped, h.Committed("worlds"), h.Committed("scratch")));
+                var next = legs.Count % 2 == 1 ? spun : back;
+                Assert.True(Offer(h, 0, next.Plan.Hash, t + 4), $"switch {legs.Count} is offered");
+                legs.Add(new Leg(t + 4, next, "0.004"));
+            }
+        });
+        var recording = Record(Slice.World, 220);
+        h.Start(Boot(new BootWorld("slice", plain.Plan.Hash, Slice.World, h.Store.Put(recording.Encode()))));
+        h.Settle();
+        Same(Model(Slice.World, recording, [.. legs]), seen, h);
+        held.Add((h.Views, h.Mapped, h.Committed("worlds"), h.Committed("scratch")));
+        Assert.Equal(41, legs.Count, "plans run");
+        Assert.True(held.Skip(2).Zip(held.Skip(4)).All(p => p.First == p.Second), $"each plan left gives back its views, code and pages: {string.Join(", ", held)}");
+        // At a prepare both arenas and slots stand beside the running plan's TickEnvs and inputs, which the next takes over.
+        Assert.Equal(new[] { plain, spun }.Max(l => l.Plan.Budget.CpuNeed), taken, "the most it took of the worlds pool is the cpu need its composer gave");
+        Assert.True((ulong)most <= taken + 4095 && held[^1].Item3 < most, $"{most} bytes of pages committed at most for it, and {held[^1].Item3} at rest");
+        Stop(h);
+    }
+
+    // ---- snapshot: what a frame reads, from a thread of its own
+
+    /// <summary>The frame's read of a present region (spec/layout.md §10), and its slot left pinned when asked.</summary>
+    static PresentSlot? ReadSlot(nint region, int bytes, bool keep = false) {
+        for (var attempt = 0; attempt < 3; attempt++) {
+            var latest = Volatile.Read(ref *(ulong*)region);
+            if (latest >> 2 == 0) {
+                return null;
+            }
+            var slot = region + 64 + ((nint)(latest & 3) * PresentSlot.Stride(bytes));
+            Interlocked.Increment(ref *(int*)(slot + 48));
+            if ((ulong)Interlocked.Read(ref *(long*)slot) == latest >> 2) {
+                var read = PresentSlot.Decode(new ReadOnlySpan<byte>((void*)slot, PresentSlot.Size(bytes)), bytes);
+                if (!keep) {
+                    Interlocked.Decrement(ref *(int*)(slot + 48));
+                }
+                return read;
+            }
+            Interlocked.Decrement(ref *(int*)(slot + 48));
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// A frame on its own thread reads the present snapshot while 12,000 ticks run as fast as they can, across three switches,
+    /// the last two to other present fields. Every snapshot it reads is one whole tick's, both halves, of the plan that ran
+    /// it, and they never go back. The frame holds a slot for a while now and then, and at last for good, and still every tick runs
+    /// and is the model's: publication never waits. A plan the frame may still draw keeps its memory until it says otherwise.
+    /// </summary>
+    [Law("node/snapshot")]
+    public static void Snapshot() {
+        const int Ticks = 12_000;
+        var first = Slices.First.Worlds.Single();
+        var spin = Slices.Edit("  vel: vec2 = (0, 0)\n", "  vel: vec2 = (0, 0)\n  spin: fixed = 0.25\n").Worlds.Single();
+        var constant = Slices.Constant.Worlds.Single();
+        var other = Slices.Edit("shown(pos)", "shown(vel)").Worlds.Single();
+        Assert.True(other.Plan.PresentSchema != first.Plan.PresentSchema, "the third plan shows other fields");
+        var recording = Record(Slice.World, Ticks);
+        var legs = new Leg[] { new(0, first, "0.004"), new(3000, constant, "0.006"), new(6000, other, "0.004"), new(9000, spin, "0.004") };
+        var model = Model(Slice.World, recording, legs);
+        using var h = Host(Slices.First, Slices.Constant);
+        h.Store.Put(other.Bytes);
+        h.Store.Put(spin.Bytes);
+        var done = false;
+        var reads = new List<(PresentSlot Slot, ulong Number)>();
+        Exception? wrong = null;
+        var started = new ManualResetEventSlim();
+        var frame = new Thread(() => {
+            try {
+                using var scene = new Room(32);
+                started.Wait();
+                h.Call(Entry, "watch", h.Block, 0, 1);
+                ulong drawn = 0;
+                var holds = 0;
+                while (!Volatile.Read(ref done)) {
+                    var number = h.Call(Entry, "scene", h.Block, 0, scene);
+                    if (number == 0) {
+                        continue;
+                    }
+                    var (region, bytes) = (*(nint*)scene.At, (int)*(uint*)(scene.At + 24));
+                    if (ReadSlot(region, bytes) is not { } slot) {
+                        continue;
+                    }
+                    if (reads.Count == 0 || reads[^1].Slot.Tick != slot.Tick) {
+                        reads.Add((slot, number));
+                    }
+                    // Now and then a slow frame, and in the last plan one that never ends.
+                    if (number == 4 && holds == 0) {
+                        holds++;
+                        ReadSlot(region, bytes, true);
+                    } else if (reads.Count % 64 == 0) {
+                        Thread.Sleep(1);
+                    }
+                    if (number != drawn) {
+                        h.Call(Entry, "drawn", h.Table, h.Block, 0, (long)number);
+                        drawn = number;
+                    }
+                }
+            } catch (Exception e) {
+                wrong = e;
+            }
+        }) { IsBackground = true };
+        frame.Start();
+        var next = 1;
+        var seen = Follow(h, 0, t => {
+            if (t == 1) {
+                started.Set();
+            }
+            // A plan may not be free yet: the frame says when. The offer then waits its turn, so each is made early.
+            if (next < legs.Length && t >= legs[next].From - 2000 && t < legs[next].From && Offer(h, 0, legs[next].World.Plan.Hash, legs[next].From)) {
+                next++;
+            }
+        });
+        h.Start(Boot(new BootWorld("slice", first.Plan.Hash, Slice.World, h.Store.Put(recording.Encode()))));
+        h.Settle();
+        Volatile.Write(ref done, true);
+        Assert.True(frame.Join(10_000), "the frame ends");
+        Assert.True(wrong is null, $"the frame read without a fault: {wrong}");
+        Same(model, seen, h);
+        var last = 0UL;
+        foreach (var (slot, number) in reads) {
+            var want = model[(int)slot.Tick];
+            Assert.True(slot.Tick >= last, $"tick {slot.Tick} read after {last}");
+            last = slot.Tick;
+            Assert.Equal(legs.Last(l => l.From <= slot.Tick).World.Plan.PresentSchema, slot.Schema, $"tick {slot.Tick}: its plan's present schema");
+            Assert.Equal((ulong)legs.Count(l => l.From <= slot.Tick), number, $"tick {slot.Tick}: the scene it was read from");
+            Assert.Bytes(want.After, slot.Current, $"tick {slot.Tick}: the fields after it");
+            Assert.Bytes(want.Before, slot.Previous, $"tick {slot.Tick}: the fields before it");
+            Assert.Equal(slot.Tick is 6000 or 9000 ? 0u : 1u, slot.Flags, $"tick {slot.Tick}: whether the previous half may be drawn");
+        }
+        Assert.True(reads.Count >= 200 && reads.Select(r => r.Number).Distinct().Count() == 4, $"{reads.Count} ticks read, of scenes {string.Join(", ", reads.Select(r => r.Number).Distinct())}");
+        Stop(h);
+    }
+
+    /// <summary>Bytes of the worlds pool that a world's generations and rings have now.</summary>
+    static ulong Taken(NodeHost h, int world) =>
+        Enumerable.Range(0, 3).Aggregate(0UL, (n, k) => n + h.Number($"worlds[{world}]/generations[{k}]/memory_bytes")) + Enumerable.Range(0, 2).Aggregate(0UL, (n, k) => n + h.Number($"worlds[{world}]/rings[{k}]/bytes"));
 
     /// <summary>The last report a world made, as it lies in the store.</summary>
     static string Reported(NodeHost h, int world) => System.Text.Encoding.ASCII.GetString(h.Store.Get(h.Digest($"worlds[{world}]/report")));

@@ -103,6 +103,9 @@ public sealed class StoreDirectory : IDisposable {
         }
     }
 
+    /// <summary>Puts bytes with their first one changed under their own name, as a failing disk would.</summary>
+    public void Corrupt(Digest name, byte[] bytes) => File.WriteAllBytes(System.IO.Path.Combine(Objects, name.ToString()), [(byte)(bytes[0] ^ 1), .. bytes[1..]]);
+
     public bool Has(Digest name) => File.Exists(System.IO.Path.Combine(Objects, name.ToString()));
     public byte[] Get(Digest name) => File.ReadAllBytes(System.IO.Path.Combine(Objects, name.ToString()));
     public void Dispose() => Directory.Delete(Path, true);
