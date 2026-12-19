@@ -32,8 +32,10 @@ Open: other executors, code targets and native Wayland surfaces.
 
 If the native window is still in use after a surface loss, the worker drains the queue during handover and the frame
 releases all chains. The worker destroys them under the gate before retrying. On shutdown wait for any unconsumed acquire
-and device idle. In all three cases
-[Vulkan gives no final presentation guarantee for queue or device idle](https://docs.vulkan.org/guide/latest/swapchain_semaphore_reuse.html).
+and device idle. If a drain fails, keep the resources and retry. Device loss ends the session.
+In these three cases there may never be a later acquire. We trust the driver to have taken its own references
+and finished using the wait semaphores by queue or device idle.
+[Vulkan does not guarantee this](https://docs.vulkan.org/guide/latest/swapchain_semaphore_reuse.html).
 An image may still be on screen after the implementation takes its own reference to it.
 
 ## 2. The GPU subset

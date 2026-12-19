@@ -137,7 +137,8 @@ fn take_oldest(d: &Device.Block, s: &Block) -> u32 {
     }
   }
   if oldest == none { return none }
-  Vk.deviceWaitIdle(d = &d.vk)
+  // No later acquire can settle this one. A failed drain leaves even its rendering in doubt.
+  if s.chains[oldest & 3].released == 0 and Vk.deviceWaitIdle(d = &d.vk) != Vk.Result.success { return none }
   destroy(d = &d, s = &s, c = &s.chains[oldest & 3])
   s.retired = wrap(s.retired + 1)
   return oldest
