@@ -1,7 +1,7 @@
 # The language: one page
 
-The surface of vNext's language for the slice, normative for the compiler's parser (P1). Chosen by the syntax test
-(`../design/syntax/results.md`, form A); its semantics are `../design/choice.md` decision 20, field identity is
+The surface of vNext's language for the slice, normative for the compiler's parser (P1). Chosen by a syntax test
+(form A); its semantics are `../design/choice.md` decision 20, field identity is
 `layout.md` §5 (names, with `from` lineage), and every number's exact meaning is `arithmetic.md`. It grows with the
 language, one construct at a time, each with its diagnostic. A diagnostic has a code (one letter, three digits), the
 problem in one sentence and a fix the tools can apply.

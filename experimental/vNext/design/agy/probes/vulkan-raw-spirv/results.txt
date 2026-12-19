@@ -1,8 +1,0 @@
-probe=vulkan-raw-spirv status=PASS os=Microsoft Windows 10.0.26300
-gpu="NVIDIA GeForce RTX 4070" vulkan_api=1.4.357 vendor=0x10DE device=0x2786
-spirv_words=162 spirv_bytes=648 compute_verify=PASS (64/64 elements: id*3+7)
-init_instance_plus_device_ms=169.79
-create_shader_plus_pipeline_cold_us_5 median=25.20 min=21.80 max=9965.20
-create_shader_plus_pipeline_cached_us_5 median=17.20 min=17.20 max=19.60
-dispatch_plus_timeline_wait_us=236.20
-loaded_gfx_modules=amdenc64.dll,amdihk64.dll,amdvlk64.dll,dxgi.dll,nvgpucomp64.dll,nvoglv64.dll,nvrtum64.dll,nvspcap64.dll,vulkan-1.dll,vulkan-raw-spirv.dll,vulkan-raw-spirv.exe

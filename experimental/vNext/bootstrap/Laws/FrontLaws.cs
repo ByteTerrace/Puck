@@ -18,7 +18,7 @@ public static partial class FrontLaws {
         Assert.True(c.Succeeded, $"{what} checks:\n{Told(c)}");
     }
 
-    static string FormA(string task) => File.ReadAllText(Path.Combine(Paths.Root, "design", "syntax", "reference", "a", task, "slice.puck"));
+    static string FormA(string task) => File.ReadAllText(Path.Combine(Paths.Root, "bootstrap", "Compiler", "fixtures", "form-a", task, "slice.puck"));
 
     /// <summary>The slice, its edits, the language page's own programs and the syntax test's, all without a diagnostic.</summary>
     [LawSource]
@@ -29,13 +29,6 @@ public static partial class FrontLaws {
         foreach (var t in Enumerable.Range(1, 6).Select(i => $"T{i}")) {
             yield return new Law($"front/form-a-{t}", () => Clean(FormA(t), $"the form A reference {t}"));
         }
-        yield return new Law("front/form-a-trials", () => {
-            var files = Directory.GetDirectories(Path.Combine(Paths.Root, "design", "syntax", "trials"), "vnext-syntax-2-a-*").SelectMany(d => Directory.GetFiles(d, "slice.puck", SearchOption.AllDirectories)).ToList();
-            Assert.Equal(24, files.Count, "form A's trial snapshots");
-            foreach (var f in files) {
-                Clean(File.ReadAllText(f), Path.GetRelativePath(Paths.Root, f));
-            }
-        });
         // The page is the language's definition, so every program on it must pass: §1 whole, §2 as its edit says, §3 in place of the world.
         yield return new Law("front/language-page", () => {
             var blocks = LanguageExamples();

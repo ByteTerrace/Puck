@@ -62,7 +62,7 @@ public static class Plans {
         return new LayoutDescriptor(d.Rule, d.Root, image);
     }
 
-    /// <summary>A plan with every port kind and an export: the zone of design/claude/core.md §1.</summary>
+    /// <summary>A plan with every port kind and an export.</summary>
     public static LayoutDescriptor Position { get; } = new(LayoutRule.State,
         new StructType(new Field("pos", Puck.Laws.Slice.Shape.Locate("pos").Type)));
     public static Plan Ports { get; } = MakePorts();

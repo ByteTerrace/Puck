@@ -35,7 +35,6 @@ The refusal table names a fixture, field, replacement and code per law. `n` is t
 `max` is 48 bytes of FF, and `short` and `long` change length by one byte. The `signed-by` rows sign the same
 input with a different test key. The `byte` rows change one byte of the signed input, keeping the signature.
 The `release/signatures` and `input/signed-files` laws verify the original files.
-Run `node design/probes-p3/verify.mjs` from vNext to check these records independently with Node 26 and OpenSSL 3.5.
 
 The [independent probes](../../design/probes-spec/README.md) compare decoded PKM and TickInput fields and
 refusals and follow `input/slice-spin` through migration, tick, chain, state and present bytes.
@@ -537,7 +536,7 @@ Of [pir.md](../pir.md): PIR text, in `bootstrap/Pir/fixtures`.
 | `refuse/types` | refuse PIR04 | add of an i32 and a u32. |
 | `refuse/undefined` | refuse PIR03 | %y is defined inside the if region and used after it: no definition reaches the use. |
 | `refuse/yield` | refuse PIR06 | The then region yields an f32 where the if declares i32. |
-| `shape` | accept | The slice in PIR as spec/pir.md §7 gives it, with the rest step of 32a7ec74d2 (design/claude/core.md §9 is its dated first form). |
+| `shape` | accept | The slice in PIR as spec/pir.md §7 gives it, with the rest step of 32a7ec74d2. |
 | `stripes` | accept | A loop that ends early in one half of the picture and at its bound in the other, its carried values drawn as colours. |
 
 Laws beside one for each file: `pir/clmul`, `pir/control-runs`, `pir/literals`, `pir/push-matches-layout`, `pir/slice-lowers-to-shape`, `pir/ssa-use-type`, `pir/tick-runs`, `pir/xcr0`.

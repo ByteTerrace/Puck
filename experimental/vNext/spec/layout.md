@@ -116,7 +116,7 @@ every type used (`LAY04`).
 
 ## 5. Field identity and lineage
 
-**Names carry identity** (the syntax test chose form A, `design/syntax/form-a.md` at `67d9bfa523`). A field's **key**
+**Names carry identity** (form A). A field's **key**
 is its name in the source: 1 to 64 characters of `[A-Za-z0-9_]`, unique among its siblings. The descriptor also keeps a
 display **name**, which for source fields equals the key; the composer's own fields (the world block's `seat_pad`,
 `port_link`) carry the source's name there (`pad`, `link`).

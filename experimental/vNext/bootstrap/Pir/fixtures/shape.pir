@@ -1,4 +1,4 @@
-# The slice in PIR as spec/pir.md §7 gives it, with the rest step of 32a7ec74d2 (design/claude/core.md §9 is its dated first form). The scalar form-A program is design/probes-spec/T1/slice.puck.
+# The slice in PIR as spec/pir.md §7 gives it, with the rest step of 32a7ec74d2. The scalar form-A program is design/probes-spec/T1/slice.puck.
 # Canonical text: the printer gives these instructions without the comments (law pir/shape).
 module shape
 

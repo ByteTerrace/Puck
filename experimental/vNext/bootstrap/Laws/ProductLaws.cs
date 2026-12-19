@@ -492,7 +492,7 @@ public static unsafe class ProductLaws {
         WorldProduct? running = null;
         byte[]? arena = null;
         foreach (var t in Enumerable.Range(1, 6).Select(i => $"T{i}")) {
-            var c = session.Compile([new Source("slice.puck", File.ReadAllText(Path.Combine(Paths.Root, "design", "syntax", "reference", "a", t, "slice.puck")))], true);
+            var c = session.Compile([new Source("slice.puck", File.ReadAllText(Path.Combine(Paths.Root, "bootstrap", "Compiler", "fixtures", "form-a", t, "slice.puck")))], true);
             Assert.True(c.Succeeded, $"{t} composes from what runs:\n{string.Join("\n", c.Diagnostics)}");
             var world = c.Worlds.Single(w => w.World == "Zone");
             using var code = new Mapping(world.Plan, Objects(c));

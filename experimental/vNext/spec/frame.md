@@ -62,13 +62,13 @@ names one frame program per code target (`spec/plan.md` §2), so it stays one pl
   present to another, but MangoHud's layer frees per-swapchain state in `vkDestroySwapchainKHR` that its acquire and
   present hooks still use: without the gate it crashed 3 of 8 runs of `gpu-linux/present` (`gpu-linux/mangohud-replace`).
   Never `vkDeviceWaitIdle`. Measured on RADV under KWin's XWayland
-  (`design/probes-p2/wsi`): the handover takes 2.6 ms median, 3.2 ms at most; a frame boundary never misses a
+  (measured 2026-12-18): the handover takes 2.6 ms median, 3.2 ms at most; a frame boundary never misses a
   refresh across four resizes (call-to-call 21.5 ms at most, against 31.9 ms when the frame thread rebuilt behind a
   device wait); old swapchains retire 14 to 50 ms after the switch. Mesa's xcb WSI reports `SUBOPTIMAL` twice per
   resize, the second time on the swapchain built for the new size, so a resize costs two builds.
 - **Minimize** under KWin's XWayland unmaps the window but keeps its surface extent, and FIFO presents keep completing
   at the refresh rate (17.3 ms median): nothing blocks and the 100 ms timeout does not fire; minimize and restore each
-  report `SUBOPTIMAL` once. Under gamescope (nested, `design/probes-p2/wsi` "Gaming Mode") there is no window manager:
+  report `SUBOPTIMAL` once. Under gamescope (nested) there is no window manager:
   minimize does nothing and presents continue; through `VK_LAYER_FROG_gamescope_wsi` each resize returns
   `OUT_OF_DATE` once (one build, 0.65 to 0.90 ms), the frame thread is paced at acquire, and no frame is shown twice.
   Gaming Mode itself (gamescope as the session's DRM master, Steam's overlay, refresh and frame-limit settings) and native
@@ -93,7 +93,7 @@ Every SPIR-V module the compiler emits is:
   `docs/upstream/nvidia-vulkan-spirv-defects.md`).
 - Free of `OpSRem` and `OpSMod`: in Vulkan's SPIR-V environment their result is undefined for negative operands unless
   `VK_KHR_maintenance8` is enabled ([SPIR-V environment](https://docs.vulkan.org/spec/latest/appendices/spirvenv.html);
-  `design/shokado/report.md`). NVIDIA answering them wrongly for negative operands is how we found it. An unsigned
+  Shokado's evaluation). NVIDIA answering them wrongly for negative operands is how we found it. An unsigned
   remainder is used where the operands are proved non-negative, and the language refuses the rest.
 - Free of dynamically indexed `Function`-storage arrays (they spill to local memory). Each array index must be an
   in-range constant, including for an array inside a struct or reached through successive access chains.
@@ -113,8 +113,8 @@ At prepare, on each device, the `gpu` module creates each pipeline on a worker a
 statistic is refused on that device with the statistic's name and value (`FRM02`), destroyed and not kept, so it is refused each time it is asked for
 (`gpu/spills-twice`). There is no register-count limit per
 device profile: wave 0 measured the slice's shaders far below any limit (RADV NAVI33: vertex 16 VGPRs, fragment and
-compute 8, 108 SGPRs allocated, no spill or scratch, `bootstrap/Laws/GpuLaws.cs` and `design/shokado`; the 4070:
-16 registers, stack 0, `design/shokado/results/4070.txt`), so occupancy stays the driver's and a limit comes only with
+compute 8, 108 SGPRs allocated, no spill or scratch, `bootstrap/Laws/GpuLaws.cs`; the 4070:
+16 registers, stack 0), so occupancy stays the driver's and a limit comes only with
 a measured pass that needs one. The statistics are named per driver: RADV reports `Spilled SGPRs`, `Spilled VGPRs`
 and `Scratch size`; NVIDIA reports `Stack Size` and a `Local Memory Size` of 68719476736 for these spill-free
 shaders, which is not a spill and must not be read as one.
@@ -352,13 +352,13 @@ has no clock and the motion on the screen is not measured.
 On an xcb surface the observation is present_wait's completion as XWayland reports it, not scan-out: under KWin's
 XWayland on RADV, `VK_EXT_present_timing` is advertised by the device but the xcb surface reports
 `presentTimingSupported = false`, and the wait returns about three refreshes after the present call with four images
-(49.8 ms median at 60 Hz, `design/probes-p2/wsi`). The slice stays on xcb. **Door, after the slice:**
+(49.8 ms median at 60 Hz). The slice stays on xcb. **Door, after the slice:**
 `VK_KHR_wayland_surface` with `VK_EXT_present_timing`'s `IMAGE_FIRST_PIXEL_OUT` stage, which the same GPU's Wayland
 surface reports, gives Linux scan-out timestamps. **Under gamescope** (the compositor of SteamOS's Gaming Mode, where the
 Deck and the Steam Machine are played), `VK_LAYER_FROG_gamescope_wsi` wraps the xcb surface into a gamescope Wayland
 surface, which reports `presentTimingSupported = true` with `QUEUE_OPERATIONS_END | IMAGE_FIRST_PIXEL_OUT`, and
 present_id2 and present_wait2: there the slice's xcb path gets scan-out timestamps (nested gamescope 3.16.30.2 on RADV,
-`design/probes-p2/wsi` "Gaming Mode"; gamescope as the session compositor is still to measure). The executor uses
+nested, 2026-12-18; gamescope as the session compositor is still to measure). The executor uses
 them where the surface reports `IMAGE_FIRST_PIXEL_OUT`: `VK_EXT_present_timing` enabled, the swapchain created with
 `PRESENT_TIMING` and a timing queue of 16. On gamescope the swapchain offers `CLOCK_MONOTONIC`
 (the clock `now_ns` reads). The frame thread polls

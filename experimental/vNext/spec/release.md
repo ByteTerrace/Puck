@@ -10,7 +10,7 @@ The reader and writer are `bootstrap/Formats/Release.cs`.
 The root, publishers and nodes have separate keys and one scheme, `ecdsa-p384-sha384`.
 [.NET ECDsa](https://learn.microsoft.com/en-us/dotnet/api/system.security.cryptography.dsasignatureformat)
 signs the entire signing input with P-384 and SHA-384 ([FIPS 186-5](https://csrc.nist.gov/pubs/fips/186-5/final)).
-The provider supplies key generation, randomness and curve operations. See [local timings](../design/probes-p3/pq-sign/RESULTS.md).
+The provider supplies key generation, randomness and curve operations.
 
 - A public key is the 97-byte [SEC1 uncompressed point](https://www.rfc-editor.org/rfc/rfc5480#section-2.2)
   `04 ‖ X ‖ Y` on P-384. The private file holds the 48-byte scalar. Keep it local.
@@ -416,4 +416,4 @@ it: a selector update staged as a trial selector that the old selector launches 
 Regeneration keeps a valid signature when its input is unchanged so names stay stable.
 
 The `p384/` laws run the [refusal table](vectors/README.md#ecdsa-p384-sha384) against the signed files, checking the original before each change, and the `std/`
-[laws](vectors/README.md#std) check the language's own SHA-384 and verifier. The CLI and the [independent verifier](../design/probes-p3/README.md) use the same wire format.
+[laws](vectors/README.md#std) check the language's own SHA-384 and verifier. The CLI uses the same wire format.

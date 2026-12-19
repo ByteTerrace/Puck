@@ -6,14 +6,14 @@ and P3 (SHA-256, P-384 signatures, manifest, publisher, channel, store, PE write
 themselves against `vectors/`. The code that reads and writes every format is `../bootstrap/Formats` and PIR is
 `../bootstrap/Pir`; their laws run with `dotnet run --project experimental/vNext/bootstrap/Laws`. Where a file and that
 code disagree, the code's laws decide, and the disagreement is a defect to fix in the same change. `lang.md` (the
-language's one page) is the lead's, from `../design/syntax/form-a.md`.
+language's one page) is the lead's, form A of the syntax test.
 
 | File | Defines |
 |---|---|
 | [abi.md](abi.md) | the Puck ABI per ISA, the node's entry points and boot record, the calling-convention table and generated thunks, the HostTable v1, gates, safe points, data-import cells |
 | [image.md](image.md) | PKM, mapped bindings, the two-phase map, refusals, unwind, retirement, ahead-of-time linking (a door) |
 | [executables.md](executables.md) | the stub's `ExecutableImage`, what the ELF64 and PE32+ writers make of it (symbols and call frames included), their `EXE` refusals |
-| [pir.md](pir.md) | PIR's meaning; the records and text form in `bootstrap/Pir` are the definition; its lowering to SPIR-V: Shokado was evaluated and our own emitter kept ([report](../design/shokado/report.md)) |
+| [pir.md](pir.md) | PIR's meaning; the records and text form in `bootstrap/Pir` are the definition; its lowering to SPIR-V: Shokado was evaluated and our own emitter kept |
 | [layout.md](layout.md) | sizes and alignment, the layout descriptor, field identity by name with `from` lineage, pools and handles, the state hash, present slots |
 | [plan.md](plan.md) | `build_key`, the interface hash, the plan's bytes, a tick's steps, migration programs, what compose refuses |
 | [input.md](input.md) | `TickInput`, the chain, lease, checkpoint, port states and deliveries, prepare, switch, the report |

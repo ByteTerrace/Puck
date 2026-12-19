@@ -265,8 +265,7 @@ descriptor is the one the frame program names (spec/frame.md §3), so the CPU wr
 
 ## 6. Lowering to SPIR-V
 
-P2 lowers the GPU subset directly to SPIR-V 1.6, checked by `spirv-val` and the GPU rules (frame.md §2). Why our own
-emitter and not Shokado's IR is in the [evaluation](../design/shokado/report.md).
+P2 lowers the GPU subset directly to SPIR-V 1.6, checked by `spirv-val` and the GPU rules (frame.md §2).
 
 Target 1 emits `bool`, `i32`, `u32`, `f32` and their vectors. Only the numeric types cross an entry interface
 or occupy a push block. Lowering refuses `f16` and saturating integer arithmetic (`PIR11`). For integer division,

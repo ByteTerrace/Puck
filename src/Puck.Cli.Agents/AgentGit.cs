@@ -107,6 +107,17 @@ internal static class AgentGit {
 
         return ((changes.ExitCode == 0) ? changes.Stdout.Split(options: StringSplitOptions.RemoveEmptyEntries, separator: '\n').Length : null);
     }
+    /// <summary>Whether a range changes anything outside <paramref name="folder"/>, or <see langword="null"/> when Git cannot
+    /// say.</summary>
+    public static async Task<bool?> ChangesOutsideAsync(string worktree, string from, string to, string folder, CancellationToken cancellationToken) {
+        var changes = await CliGit.ReadOnlyAsync(
+            arguments: ["diff", "--name-only", "--no-relative", "--no-renames", from, to, "--", ":/", $":(top,exclude){folder}"],
+            cancellationToken: cancellationToken,
+            repository: worktree
+        ).ConfigureAwait(continueOnCapturedContext: false);
+
+        return ((changes.ExitCode == 0) ? (changes.Stdout.Trim().Length != 0) : null);
+    }
     /// <summary>Whether <paramref name="revision"/> is a full commit hash rather than a name whose commit can move.</summary>
     public static bool IsCommit(string revision) => ((revision.Length is 40 or 64) && revision.All(predicate: char.IsAsciiHexDigit));
     /// <summary>The commits in a range and the lines its diff inserts and deletes, or <see langword="null"/> when Git cannot

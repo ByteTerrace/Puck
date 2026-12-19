@@ -11,11 +11,7 @@ The law project compiles these test files. No product depends on them.
 - `hand.pir` uses a two-lane SNORM load and conversion and an independently written fragment entry.
   `probe/pir-hand` parses, verifies, prints, parses and verifies again, checks stable printing, and runs the
   tick against the reference for 600 ticks. It uses the vector layouts in [pir.md](../../spec/pir.md) §7.
-- [The complete world](T1/slice.puck) uses the surface in [lang.md](../../spec/lang.md) §1. To check it,
-  build `design/syntax/checker/Syntax.csproj` in Release and run
-  `dotnet design/syntax/checker/bin/Release/net11.0/Syntax.dll a design/probes-spec/T1`.
-  The checker uses T1 for the local topology and requires the names Mover, stick, step and Zone.
-  It checks syntax and types. The motion here is the velocity-based slice, independent of T1's exercise values.
+- [The complete world](T1/slice.puck) uses the surface in [lang.md](../../spec/lang.md) §1. The motion here is the velocity-based slice, independent of T1's exercise values.
 
 ## What the source means
 
