@@ -474,7 +474,6 @@ public sealed partial class Checker {
             return null;  // what is wrong with the place is told, and it is not that it cannot be assigned
         }
         if (left.Kind == SyntaxKind.Name && locals.TryGetValue(left.Text, out var buffer) && buffer.Type is Ty.View { Count: not null } or Ty.Ref { Target.InPlace: true }) {
-            Node(left.Span, "it writes memory");
             return Copied(Bind(left, null), left, right);
         }
         var target = Target(left, s);
