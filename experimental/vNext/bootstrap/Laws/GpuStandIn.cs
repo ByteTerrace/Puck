@@ -504,12 +504,15 @@ internal sealed unsafe class GpuStandIn : IDisposable {
             Assert.True(!old.Retired, "oldSwapchain must be non-retired");
             old.Retired = true;     // VkSwapchainCreateInfoKHR: even on failure
         }
-        if (name == Fail && After-- == 0) {
+        if (name == Fail && After == 0) {
             Fail = null;
             if (name.StartsWith("vkCreate", StringComparison.Ordinal) || name == "vkAllocateMemory") {
                 *(ulong*)P(Called.Single(c => c.Name == name).Arguments.Length - 1) = 0xBAD;
             }
             return name == "vkWaitForFences" ? 2 : -1;
+        }
+        if (name == Fail) {
+            After--;
         }
         switch (name) {
             case "vkEnumerateInstanceExtensionProperties":
