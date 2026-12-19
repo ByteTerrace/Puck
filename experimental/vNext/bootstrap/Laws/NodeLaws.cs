@@ -565,24 +565,28 @@ public static unsafe partial class NodeLaws {
     [Law("node/frame-time")]
     public static void FrameTime() {
         using var h = Host(Slices.First);
-        var (seen, starts) = (0, new HashSet<ulong>());
+        var (seen, starts, wrong) = (0, new HashSet<ulong>(), (string?)null);
         h.Between += () => {
             if (h.Number("worlds[0]/state") != 2) {
                 return;
             }
             ulong Of(string name) => h.Number($"worlds[0]/{name}");
             var (began, since, tick) = (Of("began"), Of("since"), Of("tick"));
-            Assert.Equal(began, Of("origin") + ((since + 1) * 1_000_000_000 / 60), $"when tick {since + 1} is due, by the frame's origin, at tick {tick}");
+            var due = Of("origin") + ((since + 1) * 1_000_000_000 / 60);
+            if (due != began) {
+                wrong ??= $"at tick {tick} the scheduler has tick {since + 1} due at {began}, and the frame's origin at {due}";
+            }
             starts.Add(since);
             seen++;
             if (tick == 20) {
                 h.Delay(1_000_000_000);
-            } else if (tick > 60) {
+            } else if (tick > 60 || wrong is not null) {
                 h.Call(Entry, "stop", h.Table, h.Block);
             }
         };
         h.Start(Boot(new BootWorld("slice", Slices.First.Worlds.Single().Plan.Hash, Slice.World, Digest.Zero)));
         Assert.Equal(0u, h.Finish(), $"run returns 0; its log:\n{string.Join('\n', h.Log)}");
+        Assert.True(wrong is null, wrong ?? "");
         Assert.True(seen > 30 && starts.Count > 1 && starts.Contains(0), $"{seen} looks, with the ticks counted from {string.Join(", ", starts.Order())}");
     }
 
