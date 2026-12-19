@@ -15,11 +15,11 @@ export struct Slot {
 
 // Where the halves and the slots lie, for a present block of count bytes.
 export fn half(count: u32) -> u64 { return (u64(count) + 7) & ~7 }
-export fn stride(count: u32) -> u64 { return wrap(size(Slot) + half(count) + u64(count) + 63) & ~63 }
-export fn room(count: u32) -> u64 { return wrap(size(Region) + stride(count) * 3) }
-fn at(region: ptr, i: u64, count: u32) -> ptr { return region + size(Region) + wrap(i * stride(count)) }
+export fn stride(count: u32) -> u64 { return wrap(size(Slot) + half(count = count) + u64(count) + 63) & ~63 }
+export fn room(count: u32) -> u64 { return wrap(size(Region) + stride(count = count) * 3) }
+fn at(region: ptr, i: u64, count: u32) -> ptr { return region + size(Region) + wrap(i * stride(count = count)) }
 export fn before(slot: ptr) -> ptr { return slot + size(Slot) }
-export fn after(slot: ptr, count: u32) -> ptr { return slot + size(Slot) + half(count) }
+export fn after(slot: ptr, count: u32) -> ptr { return slot + size(Slot) + half(count = count) }
 
 // ---- the tick thread
 
@@ -27,7 +27,7 @@ export fn after(slot: ptr, count: u32) -> ptr { return slot + size(Slot) + half(
 export fn open(region: ptr, count: u32) -> ptr {
   let newest = Region(region).latest & 3
   for k in 1..3 {
-    let slot = at(region, (newest + u64(k)) % 3, count)
+    let slot = at(region = region, i = (newest + u64(k)) % 3, count = count)
     // One order for both threads: whoever pins after this sees that the slot is closed, and whoever pinned before is seen.
     let was = exchange(u64, address(Slot(slot).publication), 0)
     if load(u32, address(Slot(slot).pins)) == 0 { return slot }
@@ -42,7 +42,8 @@ export fn publish(region: ptr, slot: ptr, count: u32, t: u64, schema: ptr, flags
   for i in 0..4 { store(u64, address(Slot(slot).schema) + i * 8, load(u64, schema + i * 8)) }
   Slot(slot).flags = flags
   store(u64, address(Slot(slot).publication), next)
-  Region(region).latest = next << 2 | wrap(u64(slot) - u64(region) - size(Region)) / max(stride(count), 1) & 3
+  Region(region).latest = (next << 2)
+      | ((wrap(u64(slot) - u64(region) - size(Region)) / max(stride(count = count), 1)) & 3)
 }
 
 // ---- the frame thread
@@ -53,10 +54,10 @@ export fn pin(region: ptr, count: u32) -> ptr {
   for attempt in 0..3 {
     let newest = Region(region).latest
     if newest >> 2 == 0 { return null }
-    let slot = at(region, newest & 3, count)
+    let slot = at(region = region, i = newest & 3, count = count)
     let others = add(u32, address(Slot(slot).pins), 1)
     if load(u64, address(Slot(slot).publication)) == newest >> 2 { return slot }
-    unpin(slot)
+    unpin(slot = slot)
   }
   return null
 }

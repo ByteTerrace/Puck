@@ -4,21 +4,21 @@
 module Plan
 import Bytes
 
-const magic: [u8; 8] = (80, 85, 67, 75, 80, 76, 78, 1)
+const magic: [u8; 8] = [80, 85, 67, 75, 80, 76, 78, 1]
 
 fn text(plan: ptr, at: u64) -> u64 { return wrap(wrap(at + 2) + u64(load(u16, plan + at))) }
 
 // The offset of the code table's count in the sim section's fixed fields.
-fn table(plan: ptr) -> u64 { return wrap(text(plan, 32) + 16) }
+fn table(plan: ptr) -> u64 { return wrap(text(plan = plan, at = 32) + 16) }
 
-export fn arena_size(plan: ptr) -> u32 { return load(u32, plan + text(plan, 32) + 4) }
-export fn entry_block(plan: ptr) -> u32 { return load(u32, plan + text(plan, 32) + 8) }
-export fn run_ordinal(plan: ptr) -> u32 { return load(u32, plan + text(plan, 32) + 12) }
-export fn code_count(plan: ptr) -> u32 { return load(u32, plan + table(plan)) }
+export fn arena_size(plan: ptr) -> u32 { return load(u32, plan + text(plan = plan, at = 32) + 4) }
+export fn entry_block(plan: ptr) -> u32 { return load(u32, plan + text(plan = plan, at = 32) + 8) }
+export fn run_ordinal(plan: ptr) -> u32 { return load(u32, plan + text(plan = plan, at = 32) + 12) }
+export fn code_count(plan: ptr) -> u32 { return load(u32, plan + table(plan = plan)) }
 
 // The offset of code entry i's record (its image count), entries being walked from the table.
 export fn entry_at(plan: ptr, index: u32) -> u64 {
-  var at = wrap(table(plan) + 4)
+  var at = wrap(table(plan = plan) + 4)
   for i in 0..index bound 65536 {
     let k = u64(load(u32, plan + at))
     let slots = wrap(wrap(at + 4) + k * 36)
@@ -36,23 +36,29 @@ export fn image_of(plan: ptr, entry: u64) -> ptr {
   return null
 }
 
-export fn slot_count(plan: ptr, entry: u64) -> u32 { return load(u32, plan + entry + 4 + u64(load(u32, plan + entry)) * 36) }
+export fn slot_count(plan: ptr, entry: u64) -> u32 {
+  return load(u32, plan + entry + 4 + u64(load(u32, plan + entry)) * 36)
+}
 // Slot s's target (a code index, or 0xFFFFFFFF for a data cell) and ordinal.
-export fn slot_target(plan: ptr, entry: u64, s: u32) -> u32 { return load(u32, plan + entry + 8 + u64(load(u32, plan + entry)) * 36 + 8 * u64(s)) }
-export fn slot_ordinal(plan: ptr, entry: u64, s: u32) -> u32 { return load(u32, plan + entry + 12 + u64(load(u32, plan + entry)) * 36 + 8 * u64(s)) }
+export fn slot_target(plan: ptr, entry: u64, s: u32) -> u32 {
+  return load(u32, plan + entry + 8 + u64(load(u32, plan + entry)) * 36 + 8 * u64(s))
+}
+export fn slot_ordinal(plan: ptr, entry: u64, s: u32) -> u32 {
+  return load(u32, plan + entry + 12 + u64(load(u32, plan + entry)) * 36 + 8 * u64(s))
+}
 
 // The offset of block index's layout field (its D, then offset, size, code, tick and migrate), walking the blocks after
 // the code table; 0 if there is no such block.
 fn block_fields(plan: ptr, wanted: u32) -> u64 {
-  var at = entry_at(plan, code_count(plan))
+  var at = entry_at(plan = plan, index = code_count(plan = plan))
   let blocks = load(u32, plan + at)
   at = wrap(at + 4)
   for b in 0..blocks bound 65536 {
-    at = text(plan, at)
+    at = text(plan = plan, at = at)
     let was = load(u16, plan + at)
     at = wrap(at + 2)
     for w in 0..was {
-      at = text(plan, at)
+      at = text(plan = plan, at = at)
     }
     if b == wanted { return at }
     at = wrap(wrap(at + 32) + 20)
@@ -62,25 +68,25 @@ fn block_fields(plan: ptr, wanted: u32) -> u64 {
   return 0
 }
 
-fn entry_fields(plan: ptr) -> u64 { return block_fields(plan, entry_block(plan)) }
+fn entry_fields(plan: ptr) -> u64 { return block_fields(plan = plan, wanted = entry_block(plan = plan)) }
 
 // The code-table index of instance index's block (spec/plan.md §2), or 0xFFFFFFFF for the world block or no block.
 export fn block_code(plan: ptr, index: u32) -> u32 {
-  let at = block_fields(plan, index)
+  let at = block_fields(plan = plan, wanted = index)
   if at == 0 { return 0xFFFFFFFF }
   return load(u32, plan + at + 40)
 }
 
 // The code index of the entry block (the block whose image exports run), or 0xFFFFFFFF.
 export fn entry_code(plan: ptr) -> u32 {
-  let at = entry_fields(plan)
+  let at = entry_fields(plan = plan)
   if at == 0 { return 0xFFFFFFFF }
   return load(u32, plan + at + 40)
 }
 
 // The entry block's offset in the arena: run's arena is the arena's base plus it (spec/abi.md §1).
 export fn entry_offset(plan: ptr) -> u32 {
-  let at = entry_fields(plan)
+  let at = entry_fields(plan = plan)
   if at == 0 { return 0 }
   return load(u32, plan + at + 32)
 }
@@ -92,32 +98,32 @@ fn pools_at(plan: ptr) -> u64 {
   let targets = load(u32, plan + at)
   at = wrap(at + 4)
   for t in 0..targets bound 256 {
-    at = wrap(text(plan, at) + 16)
+    at = wrap(text(plan = plan, at = at) + 16)
   }
   return wrap(at + 8)
 }
 
 // How many pools a node plan declares (spec/budget.md §2), sorted by name.
-export fn pool_count(plan: ptr) -> u32 { return load(u32, plan + pools_at(plan)) }
+export fn pool_count(plan: ptr) -> u32 { return load(u32, plan + pools_at(plan = plan)) }
 
 // The declared bytes of pool index, or 0 if there is none.
 export fn pool_bytes(plan: ptr, index: u32) -> u64 {
-  if index >= pool_count(plan) { return 0 }
-  var at = wrap(pools_at(plan) + 4)
+  if index >= pool_count(plan = plan) { return 0 }
+  var at = wrap(pools_at(plan = plan) + 4)
   for i in 0..index bound 64 {
-    at = wrap(text(plan, at) + 8)
+    at = wrap(text(plan = plan, at = at) + 8)
   }
-  return load(u64, plan + text(plan, at))
+  return load(u64, plan + text(plan = plan, at = at))
 }
 
 // The index of the pool named by the count bytes at name, or 0xFFFFFFFF.
 export fn pool_named(plan: ptr, name: ptr, count: u64) -> u32 {
-  var at = wrap(pools_at(plan) + 4)
-  let n = pool_count(plan)
+  var at = wrap(pools_at(plan = plan) + 4)
+  let n = pool_count(plan = plan)
   for i in 0..n bound 64 {
     let length = u64(load(u16, plan + at))
-    if length == count and Bytes.equal(plan + at + 2, name, min(count, 64)) { return i }
-    at = wrap(text(plan, at) + 8)
+    if length == count and Bytes.equal(a = plan + at + 2, b = name, count = min(count, 64)) { return i }
+    at = wrap(text(plan = plan, at = at) + 8)
   }
   return 0xFFFFFFFF
 }
@@ -128,19 +134,19 @@ fn blocks_inside(plan: ptr, from: u64, end: u64) -> bool {
   var at = from
   if wrap(at + 4) > end { return false }
   let blocks = load(u32, plan + at)
-  let arena = u64(arena_size(plan))
+  let arena = u64(arena_size(plan = plan))
   if blocks > 65536 or arena == 0 or arena % 4096 != 0 { return false }
   var previous: u64 = 0
   at = wrap(at + 4)
   for b in 0..blocks bound 65536 {
     if wrap(at + 2) > end { return false }
-    at = text(plan, at)
+    at = text(plan = plan, at = at)
     if wrap(at + 2) > end { return false }
     let was = load(u16, plan + at)
     at = wrap(at + 2)
     for w in 0..was {
       if wrap(at + 2) > end { return false }
-      at = text(plan, at)
+      at = text(plan = plan, at = at)
     }
     if wrap(at + 52) > end { return false }
     let offset = u64(load(u32, plan + at + 32))
@@ -169,9 +175,9 @@ export fn check(plan: ptr, length: u64, platform: u32) -> u32 {
   let os = load(u32, plan + 12)
   if not ((kind == 1 and os == 0) or (kind == 2 and os == platform)) { return 2 }
   let sim = 32 + u64(load(u32, plan + 16))
-  if sim > length or wrap(text(plan, 32) + 20) > sim { return 3 }
-  var at = wrap(table(plan) + 4)
-  let n = code_count(plan)
+  if sim > length or wrap(text(plan = plan, at = 32) + 20) > sim { return 3 }
+  var at = wrap(table(plan = plan) + 4)
+  let n = code_count(plan = plan)
   if n > 4096 { return 3 }
   for i in 0..n bound 4096 {
     if wrap(at + 4) > sim { return 3 }
@@ -182,8 +188,8 @@ export fn check(plan: ptr, length: u64, platform: u32) -> u32 {
     if m > 65536 or wrap(wrap(slots + 4) + 8 * m) > sim { return 3 }
     at = wrap(wrap(slots + 4) + 8 * m)
   }
-  if not blocks_inside(plan, at, sim) { return 3 }
-  if kind == 2 and entry_code(plan) >= n { return 3 }
+  if not blocks_inside(plan = plan, from = at, end = sim) { return 3 }
+  if kind == 2 and entry_code(plan = plan) >= n { return 3 }
   if kind == 2 {
     // The budget's lists, inside the bytes: its time targets, then its pools.
     let budget = wrap(wrap(sim + u64(load(u32, plan + 20))) + u64(load(u32, plan + 24)))
@@ -195,7 +201,7 @@ export fn check(plan: ptr, length: u64, platform: u32) -> u32 {
     b = wrap(b + 4)
     for t in 0..targets bound 256 {
       if wrap(b + 2) > budget { return 3 }
-      b = wrap(text(plan, b) + 16)
+      b = wrap(text(plan = plan, at = b) + 16)
     }
     b = wrap(b + 8)
     if wrap(b + 4) > budget { return 3 }
@@ -204,7 +210,7 @@ export fn check(plan: ptr, length: u64, platform: u32) -> u32 {
     b = wrap(b + 4)
     for p in 0..pools bound 64 {
       if wrap(b + 2) > budget { return 3 }
-      b = wrap(text(plan, b) + 8)
+      b = wrap(text(plan = plan, at = b) + 8)
     }
     if b > budget { return 3 }
   }
