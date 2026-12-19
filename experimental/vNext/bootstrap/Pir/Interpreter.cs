@@ -5,10 +5,12 @@ using Puck.Formats;
 namespace Puck.Pir;
 
 /// <summary>
-/// A reference interpreter for PIR's CPU subset (sim, pure and node code without floats): the oracle P1's x86-64
+/// A reference interpreter for PIR's CPU subset (sim, pure and node code): the oracle P1's x86-64
 /// back end is checked against, alongside the arithmetic vectors. Memory is one byte array; a ptr is an index into it, and
-/// past <see cref="Frames"/> into the functions' own buffers, and past <see cref="Statics"/> into the module's tables and cells.
-/// Values travel as one exact integer per lane: an integer's value, a fixed's raw value, a bool's 0 or 1.
+/// past <see cref="Frames"/> into the functions' own buffers, past <see cref="Statics"/> into the module's tables and cells, and from
+/// <see cref="Entries"/> one of its functions. Values travel as one exact integer per lane: an integer's value, a fixed's raw value, a
+/// bool's 0 or 1, an f32's bits. An f32 operation is IEEE 754's, to the nearest, as .NET's is; min and max give the second operand where
+/// the two do not order, as minss and maxss do.
 /// </summary>
 public sealed class Interpreter(Module module, byte[] memory) {
     readonly Dictionary<string, Function> functions = module.Functions.ToDictionary(f => f.Name, StringComparer.Ordinal);
@@ -20,6 +22,8 @@ public sealed class Interpreter(Module module, byte[] memory) {
     const int Frames = 1 << 30;
     /// <summary>The address of the first table or cell.</summary>
     const int Statics = 3 << 29;
+    /// <summary>The address of the module's first function; each is one past the last.</summary>
+    const int Entries = 7 << 28;
     byte[] statics = [];
     readonly Dictionary<string, int> symbols = new(StringComparer.Ordinal);
     byte[] frames = [];
@@ -94,6 +98,8 @@ public sealed class Interpreter(Module module, byte[] memory) {
             case Unary u: {
                 var t = u.A.Type.Element;
                 Set(u.Result, [.. V(u.A).Select(a => u.Op switch {
+                    UnaryOp.Neg when t.IsFloat => a ^ 0x80000000,
+                    UnaryOp.Abs when t.IsFloat => a & 0x7FFFFFFF,
                     UnaryOp.Neg => t.IsFixed ? Fixed.Neg(FT(t), (long)a) : Int.Arith(IT(t), "sub", 0, a),
                     UnaryOp.Abs => t.IsFixed ? Fixed.Abs(FT(t), (long)a) : Int.Proved(IT(t), "abs", BigInteger.Abs(a)),
                     UnaryOp.Bswap => Int.SwapBytes(IT(t), a),
@@ -106,6 +112,11 @@ public sealed class Interpreter(Module module, byte[] memory) {
             }
             case Compare c: {
                 var (a, b) = (V(c.A)[0], V(c.B)[0]);
+                if (c.A.Type.IsFloat) {
+                    var (x, y) = (Real(a), Real(b));
+                    Set(c.Result, [c.Op switch { Cmp.Eq => x == y, Cmp.Ne => x != y, Cmp.Lt => x < y, Cmp.Le => x <= y, Cmp.Gt => x > y, _ => x >= y } ? 1 : 0]);
+                    break;
+                }
                 Set(c.Result, [c.Op switch {
                     Cmp.Eq => a == b, Cmp.Ne => a != b, Cmp.Lt => a < b, Cmp.Le => a <= b, Cmp.Gt => a > b, _ => a >= b,
                 } ? 1 : 0]);
@@ -117,7 +128,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
             case Clamp c: {
                 var t = c.X.Type.Element;
                 var (x, lo, hi) = (V(c.X), V(c.Lo), V(c.Hi));
-                Set(c.Result, [.. x.Select((v, k) => t.IsFixed ? Fixed.Clamp(FT(t), (long)v, (long)lo[k], (long)hi[k]) : BigInteger.Min(BigInteger.Max(v, lo[k]), hi[k]))]);
+                Set(c.Result, [.. x.Select((v, k) => t.IsFloat ? Arith(t, Pir.Arith.Min, Mode.Proved, Arith(t, Pir.Arith.Max, Mode.Proved, v, lo[k]), hi[k]) : t.IsFixed ? Fixed.Clamp(FT(t), (long)v, (long)lo[k], (long)hi[k]) : BigInteger.Min(BigInteger.Max(v, lo[k]), hi[k]))]);
                 break;
             }
             case Conversion c:
@@ -173,7 +184,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
                 break;
             }
             case AddressOf a:
-                Set(a.Result, [Statics + Placed(a.Symbol)]);
+                Set(a.Result, [functions.ContainsKey(a.Symbol) ? Entries + module.Functions.TakeWhile(f => f.Name != a.Symbol).Count() : Statics + Placed(a.Symbol)]);
                 break;
             case Sha256Step h: {
                 var w = h.Words.Select(x => V(x).Select(lane => (uint)lane).ToArray()).ToArray();
@@ -205,6 +216,13 @@ public sealed class Interpreter(Module module, byte[] memory) {
             case Indexed x:
                 Set(x.Result, [V(x.Address)[0] + V(x.Count)[0] * x.Stride]);
                 break;
+            case CallPointer { Convention: Convention.Puck } c: {
+                var results = Call(module.Functions[(int)V(c.Target)[0] - Entries].Name, [.. c.Args.Select(V)]);
+                for (var k = 0; k < c.Results.Count; k++) {
+                    Set(c.Results[k], results[k]);
+                }
+                break;
+            }
             case Puck.Pir.Call c: {
                 var results = Call(c.Callee, [.. c.Args.Select(V)]);
                 for (var k = 0; k < c.Results.Count; k++) {
@@ -248,16 +266,29 @@ public sealed class Interpreter(Module module, byte[] memory) {
                 break;
             }
             default:
-                throw new NotSupportedException($"the reference interpreter runs CPU code without floats; {instr.GetType().Name} is outside it");
+                throw new NotSupportedException($"the reference interpreter runs CPU code; {instr.GetType().Name} is outside it");
         }
     }
 
     static FixedType FT(PType t) => t.Kind == Kind.Fixed ? FixedType.Fixed : FixedType.Fixed32;
     static IntType IT(PType t) => Enum.Parse<IntType>(PType.Name(t.Kind), ignoreCase: true);
 
+    static float Real(BigInteger bits) => BitConverter.UInt32BitsToSingle((uint)bits);
+    static BigInteger Bits(float x) => BitConverter.SingleToUInt32Bits(x);
+
+    /// <summary>The f32 nearest a whole number, the even one of two as near.</summary>
+    static float Nearest(BigInteger n) {
+        var m = BigInteger.Abs(n);
+        var shift = (int)Math.Max(0, (long)m.GetBitLength() - 24);
+        var (q, r, half) = (m >> shift, m & ((BigInteger.One << shift) - 1), shift == 0 ? BigInteger.One : BigInteger.One << (shift - 1));
+        q += r > half || (r == half && !q.IsEven) ? 1 : 0;
+        return n.Sign * (float)(int)q * MathF.ScaleB(1, shift);
+    }
+
     static BigInteger Arith(PType t, Arith op, Mode mode, BigInteger a, BigInteger b) {
         if (t.IsFloat) {
-            throw new NotSupportedException("the reference interpreter has no floats");
+            var (x, y) = (Real(a), Real(b));
+            return Bits(op switch { Pir.Arith.Add => x + y, Pir.Arith.Sub => x - y, Pir.Arith.Mul => x * y, Pir.Arith.Div => x / y, Pir.Arith.Min => x < y ? x : y, Pir.Arith.Max => x > y ? x : y, _ => throw new NotSupportedException($"{op} on f32") });
         }
         if (t.IsFixed) {
             var f = FT(t);
@@ -294,6 +325,9 @@ public sealed class Interpreter(Module module, byte[] memory) {
     }
 
     static BigInteger Convert(ConvertOp op, PType from, PType to, BigInteger a) => (op, from.Kind, to.Kind) switch {
+        (ConvertOp.Convert, Kind.Snorm16, Kind.F32) => Bits(MathF.Max((int)a / 32767f, -1f)),
+        (ConvertOp.Convert, _, Kind.F32) when from.IsInt => Bits(Nearest(a)),
+        (ConvertOp.Convert, _, Kind.F32) when from.IsFixed => Bits(Nearest(a) / Fixed.One),
         (ConvertOp.Convert, Kind.Snorm16, _) when to.IsFixed => Fixed.FromSnorm16((int)a),
         (ConvertOp.Convert, Kind.Fixed32, Kind.Fixed) => Fixed.ToFixed((long)a),
         (ConvertOp.Convert, _, _) when from.IsInt && to.IsFixed => Fixed.FromInt(FT(to), a),
@@ -307,7 +341,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
         _ => throw new NotSupportedException($"{op} {from} → {to} is outside the reference interpreter"),
     };
 
-    static BigInteger FromBits(PType t, UInt128 bits) => t.IsFloat ? throw new NotSupportedException("the reference interpreter has no floats") : Literals.Value(t, bits);
+    static BigInteger FromBits(PType t, UInt128 bits) => t.Kind == Kind.F16 ? throw new NotSupportedException("the reference interpreter has no f16") : Literals.Value(t, bits);
 
     static int Size(PType t) => t.Width / 8;
 
