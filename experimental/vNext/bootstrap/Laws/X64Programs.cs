@@ -124,11 +124,13 @@ public static class X64Programs {
         /// again; and an arm that must never run, with memory that nothing may reach.
         /// </summary>
         void Shape() {
-            switch (rng.Next(12)) {
+            switch (rng.Next(14)) {
                 case 0 or 1: Address(); break;
                 case 9: Twins(); break;
                 case 10 when memory && depth < 4: Guarded(); break;
                 case 11 when depth < 3: Walk(); break;
+                case 12 when node: Distance(); break;
+                case 13: Widened(); break;
                 case 2 when written.Count > 0: {
                     var (type, text) = written[rng.Next(written.Count)];
                     var w = text.Split(' ');
@@ -161,7 +163,13 @@ public static class X64Programs {
                 type = Pick("u8", "i32", "u32", "u64", "i64", "i16");
                 count = Def(type, $"and %{Value(type)}, %{Def(type, $"const {type} {most}")}");
             }
-            switch (rng.Next(6)) {
+            switch (rng.Next(8)) {
+                case 6 when type is "u64" or "i64": {
+                    // Nothing, as the compiler can see and as it cannot: a count less itself, and one with no bits times any scale.
+                    var none = rng.Next(2) == 0 ? Def(type, $"sub.wrap %{count}, %{count}") : Def(type, $"shl %{Def(type, $"and %{count}, %{Def(type, $"const {type} 0")}")}, %{Def(type, $"const {type} {rng.Next(20, 63)}")}");
+                    count = rng.Next(2) == 0 ? Def(type, $"add.wrap %{count}, %{none}") : none;
+                    break;
+                }
                 case 0: {
                     // Wraps past its type and back: only what is the width of an address may be carried past the wrap.
                     var t = Pick("u8", "u64", "i64");
@@ -206,6 +214,40 @@ public static class X64Programs {
                 at = Def($"stack{rest - past}", $"offset %{at} + {past}");
             }
             return at;
+        }
+
+        /// <summary>How far apart two addresses are, as numbers: the one far from any memory, or made from a count and a scale of any size.</summary>
+        void Distance() {
+            var have = scope.Where(v => Buffer(v.Type) >= 16).ToList();
+            if (have.Count == 0) {
+                return;
+            }
+            var from = have[rng.Next(have.Count)].Name;
+            var to = from;
+            for (var n = rng.Next(1, 4); n > 0; n--) {
+                to = rng.Next(3) == 0 ? Def("address", $"offset %{to} + {rng.Next(int.MinValue, int.MaxValue)}")
+                    : rng.Next(2) == 0 ? Def("address", $"offset %{to} + {rng.Next(-64, 64)}") : Def("address", $"index %{to}, %{Value(Pick("u8", "i32", "u32", "u64", "i64"))}, {Pick("1", "2", "3", "8", "24", "64", "4096")}");
+            }
+            // Only the difference is any other code's: an address is not the same in two runs.
+            var (x, y) = (Fresh(), Fresh());
+            Line($"%{x} = convert u64, %{to}");
+            Line($"%{y} = convert u64, %{from}");
+            var apart = Fresh();
+            Line($"%{apart} = sub.wrap %{x}, %{y}");
+            scope.Add((apart, "u64"));
+        }
+
+        /// <summary>A word of memory made wider, or taken as the bits of another, before one operation uses it: memory holds less than the operation reads.</summary>
+        void Widened() {
+            var (narrow, wide) = rng.Next(5) switch { 0 => ("u8", "u32"), 1 => ("i8", "i64"), 2 => ("u32", "u64"), 3 => ("i32", "i64"), _ => ("u16", "u64") };
+            if (Place(narrow) is not { } at) {
+                return;
+            }
+            var v = Def(wide, $"convert {wide}, %{Def(narrow, $"load {narrow}, %{at.Name} + {at.At}")}");
+            var r = Def(wide, $"{Pick("add.wrap", "sub.wrap", "mul.wrap", "and", "xor")} {(rng.Next(2) == 0 ? $"%{v}, %{Value(wide)}" : $"%{Value(wide)}, %{v}")}");
+            if (rng.Next(2) == 0 && Place(wide) is { } to) {
+                Line($"store %{r}, %{to.Name} + {to.At}");
+            }
         }
 
         /// <summary>A place in memory for a value of this type, in few enough spots that two often overlap.</summary>
@@ -275,7 +317,12 @@ public static class X64Programs {
                 Instruction();
             }
             var mask = Def(t, $"const {t} {(rng.Next(2) == 0 ? 1 << rng.Next(7) : rng.Next(128))}");
-            var c = rng.Next(3) switch {
+            string Float() => Def("bool", $"{Pick("eq", "ne", "lt", "le", "gt", "ge")} %{Value("f32")}, %{Value("f32")}");
+            var c = rng.Next(node ? 7 : 5) switch {
+                3 when Place(t) is { } other => Def("bool", $"{Pick("eq", "ne")} %{Def(t, $"and %{v}, %{Def(t, $"load {t}, %{other.Name} + {other.At}")}")}, %{Def(t, $"const {t} 0")}"),
+                4 => Def("bool", $"{Pick("eq", "ne")} %{Def(t, $"select %{Value("bool")}, %{mask}, %{Def(t, $"const {t} {rng.Next(3)}")}")}, %{(rng.Next(2) == 0 ? mask : Def(t, $"const {t} {rng.Next(3)}"))}"),
+                5 => Def("bool", $"{Pick("or", "and")} %{Float()}, %{Float()}"),
+                6 => Def("bool", $"not %{Float()}"),
                 0 => Def("bool", $"{Pick("eq", "ne", "lt", "ge", "gt")} %{v}, %{mask}"),
                 1 => Def("bool", $"{Pick("eq", "ne", "gt")} %{Def(t, $"and %{v}, %{mask}")}, %{Def(t, $"const {t} 0")}"),
                 _ => Def("bool", $"{Pick("or", "and")} %{Def("bool", $"lt %{v}, %{mask}")}, %{Def("bool", $"{Pick("eq", "gt")} %{Value(t)}, %{v}")}"),
