@@ -359,6 +359,8 @@ fn begin_view(g: &Block, c: &Swapchains.Chain, s: &Slot) -> bool {
   g.view.frame = g.slot & 1
   g.view.image = c.images[g.image & 7]
   g.view.view = c.views[g.image & 7]
+  g.view.depth = c.depth.image
+  g.view.depth_view = c.depth.view
   g.view.width = c.width
   g.view.height = c.height
   g.view.shown = 0

@@ -12,6 +12,7 @@ import Bytes
 import Http
 import Gates
 import Saves
+import Terminal
 import Texts
 
 // SHA-256(tag("puck.host.v1") ‖ the table's text), spec/abi.md §5.
@@ -27,7 +28,6 @@ struct State {
   handles: ptr         // 256 times Handle
   pools: u64           // a bit for each pool that the node has reserved
   sealed: bool         // the node has started
-  writing: u32         // the lock a thread holds while it writes a line of the log
 }
 cell state
 
@@ -147,26 +147,16 @@ export fn map_code(root: ptr, file: [u8], plan: &Plan.Plan, out: ptr) -> Map.Ref
   return Map.map(root = root, file = file, plan = &plan, out = out)
 }
 
-// 0 log: one line to the node's log, here standard output, and its newline. One thread writes at a time, so a line is whole beside every
-// other, whatever its length and whatever standard output is; a short one is also one write, since a driver may write there too.
+// 0 log: give the OS a short line with its newline in one write, since a driver may write there too.
 fn log(bytes: ptr, count: u64) {
   let short = stack(4096)
   if count < 4096 {
     Bytes.copy(to = short, from = bytes, count = count)
     store(u8, short + count, 10)
-  }
-  // Drepper's second mutex (Futexes Are Tricky, 2011, section 5): 0 free, 1 held, 2 held and waited for.
-  let held = address(State(address(state)).writing)
-  if swap_if(u32, at = held, expected = 0, value = 1) != 0 {
-    while exchange(u32, held, 2) != 0 unbounded { Os.wait_u32(at = held, expected = 2, timeout = 1000000000) }
-  }
-  if count < 4096 {
-    Os.out(text = claim([u8], short, count + 1))
+    Terminal.write(text = claim([u8], short, count + 1), newline = false)
   } else {
-    Os.out(text = claim([u8], bytes, min(count, 0xFFFFFFFF)))
-    Os.out(text = "\n")
+    Terminal.write(text = claim([u8], bytes, min(count, 0xFFFFFFFF)), newline = true)
   }
-  if exchange(u32, held, 0) == 2 { Os.wake(at = held, count = 1) }
 }
 
 // 1 now_ns: monotonic nanoseconds.

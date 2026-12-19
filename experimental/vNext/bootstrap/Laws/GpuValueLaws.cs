@@ -204,18 +204,32 @@ public static class GpuValueLaws {
         return $"{how.How}\n{alone.Case(how.Instance)}\n{least}";
     }
 
-    public static void EmittedValues() => Emitted(5, 4);
+    public static void EmittedValues() {
+        var trials = Judged(5, 4);
+        if (SpirvVal.Tool is null) {
+            Console.WriteLine("spirv/values: spirv-val is not here, so no shader was put to it");
+            return;
+        }
+        // Khronos's own validator on those programs, and on what the worlds draw with.
+        var worlds = new Puck.Compiler.Session().Compile([.. MappedModules.Sources("worlds/slice"), .. MappedModules.Sources("worlds/shoal")], true).Products.Select(p => p.Value);
+        byte[][] shaders = [.. trials.SelectMany(t => new[] { t.Vertex, t.Fragment }), .. worlds.Where(b => b.AsSpan().StartsWith("\x03\x02\x23\x07"u8))];
+        Parallel.ForEach(shaders, b => SpirvVal.Check(b));
+        Console.WriteLine($"spirv/values: {shaders.Length} shaders pass spirv-val");
+    }
 
     // The emitted words of these batches of a seed mean what their PIR does.
-    public static void Emitted(int seed, int batches) {
-        var reach = new Reach();
+    internal static int Emitted(int seed, int batches) => Judged(seed, batches).Count;
+    static List<Trial> Judged(int seed, int batches) {
+        var (reach, trials) = (new Reach(), new List<Trial>());
         for (var b = 0; b < batches; b++) {
             var t = Make(seed, b);
+            trials.Add(t);
             if (FirstWrong(t, reach) is { } wrong) {
                 throw new LawFailure($"program {t.Number(wrong.Instance)} of seed {seed}: {Least(t, wrong, x => FirstWrong(x))}");
             }
         }
         Console.WriteLine($"spirv/values: {batches * Programs} programs of seed {seed}, {Cases} cases each; {reach}");
+        return trials;
     }
 
     public static void DeviceValues() => OnDevice(5, 8);

@@ -72,15 +72,15 @@ public static class Restore {
                 Cover(covered, at + gens, 4 * p.Capacity);
                 for (var i = 0; i < p.Capacity; i++) {
                     var word = BinaryPrimitives.ReadUInt64LittleEndian(b[(at + 8 * (i / 64))..]);
-                    var live = (word >> (i % 64) & 1) != 0;
                     var slot = at + slots + i * stride;
-                    if (live) {
+                    if ((word >> (i % 64) & 1) != 0) {
+                        var generation = at + gens + 4 * i;
+                        if (BinaryPrimitives.ReadUInt32LittleEndian(b[generation..]) == 0) Fail(generation, $"occupied pool slot {i} has generation zero");
                         Walk(rule, p.Element, b, slot, covered, defaults);
                     } else if (b.Slice(slot, stride).IndexOfAnyExcept((byte)0) >= 0) {
                         Fail(slot, $"free pool slot {i} is not zeroed");
                     }
-                    // A live value marks only its fields. Leave its internal and trailing
-                    // padding uncovered for the final zero check. Free slots are all zero.
+                    // Leave live slot padding uncovered for the final zero check.
                 }
                 for (var bit = p.Capacity; bit < 64 * words; bit++) {
                     var word = BinaryPrimitives.ReadUInt64LittleEndian(b[(at + 8 * (bit / 64))..]);

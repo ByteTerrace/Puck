@@ -50,7 +50,14 @@ A vertex may give more than its place: `vertex(i: vertex_index) -> (position, in
 
 `screen_size` in a stage's own block is how many pixels wide and high the picture is, a `float32x2`.
 
-A module may have several passes. They draw in their order, the later ones over what is there: `pass school: graphics(screen, load)`. Only its first may have a `clear`.
+A module may have several passes. They draw in their order, each over what is there: `pass school: graphics(screen)`. Only its first may have a `clear`.
+
+`pass hull: graphics(screen, depth)` is drawn only where nothing nearer is, and then is the nearest there itself. All passes with `depth` share one, which is empty when a
+frame begins. Near is what the vertex gives: of `(x, y, z, w)` the greater `z / w`, from 0, endlessly far, to 1. For an eye that looks along −z, `(x * k, -y * k, near, -z)` has that:
+the screen's y goes down, and `near` is the least distance seen, so that far places keep as many bits as near ones. A pass without `depth` is drawn over all, whatever is nearer.
+
+`blend = over` lays a colour over what is there: the fragment gives it already times its alpha, so `(colour * a, a)`. `blend = add` adds it. With `depth` such a pass is hidden by what is
+nearer and hides nothing itself, so it comes after the passes that do, and among its own the farther first.
 
 ### 2 · Narrowing and renaming
 
@@ -148,7 +155,9 @@ tick {
   numbers make it `u32`, or `i32` when either is negative: `for i in -8..8`. `for i: i8 in -8..8` names another.
 - **Whole numbers are proved.** `+ - *` must fit their type, a divisor must not be zero, a shift must be below the width, an index
   inside its table. Ranges come from loops, comparisons, `clamp`, `min`, `max`, `&` and `%`. Where a range is not enough, `wrap(a + b)` keeps the
-  low bits (of everything inside it) and `sat(a + b)` saturates the one operation. `fixed64` always saturates and needs neither.
+  low bits (of everything inside it) and `sat(a + b)` saturates the one operation. For the least signed integer, `sat(-x)` and `sat(abs(x))`
+  both give the greatest, lane by lane. Both forms require a whole-number result, except that `wrap` also takes `unit64`.
+  Fixed arithmetic already saturates. Neither form applies to a float result.
 - **What a shader computes.** Over a `float32` or a vector of them, lane by lane: `sqrt(x)` (0 below 0), `fract(x)`, `smoothstep(from, to, x)`, `pow(x, y)`
   of an `x` not below 0, and `exp(x)`. `sat(floor(x))` and `sat(round(x))` give the whole number, an `i32` or a `u32`, and the last one that there is
   for a float past it. `shade_sin(turns)`, `shade_cos(turns)` and `shade_angle(v)`, in turns, are what a library's float forms stand on. Each device rounds
@@ -173,6 +182,7 @@ tick {
   Let an angle run on with `wrap(turns + step)`: the picture follows it over the end. Cut it to 0 to 1 only for a text, since a picture goes back through all that the cut takes off.
 - `raw(x)` gives a `fixed64` in `i64` units of 1/65536. `from_raw(n)` reverses it, saturating `i64` minimum to the least fixed value.
   For `unit64` the scale is 2^62 and `unit_raw(n)` is the exact inverse.
+- At `|x| ≥ 11,863,283.203033447265625`, `fixed64` holds `x * x` at its maximum, while `Vectors.within` compares and `Vectors.distance` takes the root using full-width squares.
 - **Rates.** For `rest: [i64; 1]` in state, `Rates.step(per_second = speed, hz = 60, rest = rest[..])` adds up to
   exactly `speed` in 60 ticks from zero. Keep one signed remainder per axis (`step2`, `step3`) or per turn rate (`turn`).
   Give the same positive tick count each time (zero acts as one). Clear the remainder when resetting the quantity or changing the time base.
@@ -342,9 +352,10 @@ entry(args: ptr) -> u32 {
 
 `[T; N]` holds N elements in state layout. T may be a number, vector, bool, enum, set, struct or another array.
 An array, or a struct containing one, stays in place. Its only default is all bytes zero, written `= 0` or omitted.
-Arrays of one type copy by `a = b` and compare by `==` and `!=` wherever they lie, views whose types say that length among them
-(§11): `plan.name = stick`, `own = data[0..32] else { return }`. Their elements are whole or fixed numbers, bools or enums, or arrays of
-those. No array is a value otherwise: none is kept in a `let`, passed or returned.
+Arrays of one type, and structs that hold some, copy by `a = b` and compare by `==` and `!=` wherever they lie, views whose types say that
+length among them (§11): `plan.name = stick`, `own = data[0..32] else { return }`, `row.identity = identity`. What has a view or a stream
+in it is not copied so, and what has a float, a vector, an address or a gap in it is not compared. No array is a value otherwise: none is
+kept in a `let`, passed or returned.
 Read and assign elements and members in order. Each read sees earlier writes, including through a view.
 
 ```puck
@@ -588,7 +599,7 @@ export fn sum(data: [u8], last: &[u8; 4]) -> u32 {
   checked to fit in 2^32 − 1 bytes, and `address(v)` gives the address back. Nobody checks the address, so both require a raw module.
 - `v[i]` is an element, read or assigned, whole or by a member, and `&v[i]` refers to one that is a struct. `v[a..b]` is the part from `a` up to but not
   including `b`, and `v[a..]` the rest; a part from the start writes `0`, `v[0..b]`. Indices and ends are whole numbers of up to 64 bits (a signed one proved
-  or checked `>= 0`). `load(u32, v)` and `store(u32, v, x)` read and write little-endian bytes at the start of `[u8]` (`&[u8]` for `store`), at any address:
+  or checked `>= 0`). `load(u32, v)` and `store(u32, v, x)` read and write little-endian bytes at the start of a view of whole numbers, `[u8]` most often (one that writes, for `store`), at any address:
   a whole number or vector of them, an enum or a set, and nothing that some bytes are not, as a struct, a `bool`, a fraction, an address or a view.
 - **Each access lies inside,** proved, or the `let`, `var` or assignment it stands in ends with `else { ... }`, which leaves by `return`, `break` or `continue`
   where one does not. The `else` answers for every access, `claim` and call to its left, in order, and what it checked holds for the code after the statement

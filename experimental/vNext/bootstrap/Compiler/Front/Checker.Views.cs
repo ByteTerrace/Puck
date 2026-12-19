@@ -445,24 +445,47 @@ public sealed partial class Checker {
     };
 
     /// <summary>Whether two values of a type are the same where their bytes are, and every byte is one of theirs.</summary>
-    static bool Bitwise(Ty type) => type is Ty.Array a ? Bitwise(a.Element) : type.Held is { IsFloat: false, IsVector: false, Kind: not Kind.Ptr };
+    static bool Bitwise(Ty type) => type switch {
+        Ty.Array a => Bitwise(a.Element), Ty.Record r => r.Members.All(m => Bitwise(m.Type)) && r.Members.Sum(m => Bytes(m.Type)) == Bytes(r), _ => type.Held is { IsFloat: false, IsVector: false, Kind: not Kind.Ptr },
+    };
+
+    static long Bytes(Ty type) => Measure.Of(type.InMemory(), LayoutRule.State).Size;
+
+    /// <summary>Whether a copy of its bytes is as good as it: not a stream, which two would draw from, and no view, whose buffer may end.</summary>
+    static bool Copies(Ty type) => type switch { Ty.Array a => Copies(a.Element), Ty.Record r => r.Members.All(m => Copies(m.Type)), _ => type != Ty.Stream && type.Held is not null };
+
+    /// <summary>What is copied or compared as a whole where it lies: an array, or a struct that holds one.</summary>
+    static bool Lies(Expr e) => Entire(e) is not null || e is MemoryRead { Type: Ty.Record { InPlace: true } };
+
+    /// <summary>The other side of a copy or comparison. No literal stands for a struct that holds arrays, so <paramref name="stand"/> does.</summary>
+    Expr Like(Expr b, Ty type, Span at, Edit stand) =>
+        type is Ty.Record && b.Type.Held is not null ? Bad("T001", at, $"this is {b.Type}, and {type} is needed here", stand) : Coerce(b, type, at);
 
     /// <summary>Over how many bytes a loop takes an array, and not one load after another.</summary>
     const int Unrolled = 128;
 
-    /// <summary>Two arrays as where they begin, each made once and in the order written; null where the second is none such.</summary>
-    (List<Statement> First, Expr A, Expr B, long Bytes)? Arrays(Expr a, Func<Ty, Expr> other, Span span, string stand) {
-        var type = Entire(a)! with { Writes = false };
-        if (!Bitwise(type.Element)) {
-            Error("T011", span, $"only arrays of whole numbers, fixed numbers, bools and enums are copied or compared whole, and this holds {type.Element}; go through its elements", Stand(span, stand));
+    /// <summary>Two arrays, or two structs that hold some, as where they begin, each made once and in the order written; null where the second is none such.</summary>
+    (List<Statement> First, Expr A, Expr B, long Bytes)? Arrays(Expr a, Func<Ty, Expr> other, Span span, bool compared) {
+        var record = a.Type as Ty.Record;
+        var type = record ?? (Ty)(Entire(a)! with { Writes = false });
+        var held = record ?? ((Ty.View)type).Element;
+        if (compared ? !Bitwise(held) : !Copies(held)) {
+            Error("T011", span, compared ? $"{held} is not compared whole, for it has a float, an address, a vector or a gap in it; compare its parts" : $"{held} is not copied whole, for it has a view or a stream in it; assign its parts", Stand(span, compared ? "false" : ""));
             return null;
+        }
+        if (record is not null) {
+            if (other(record) is not MemoryRead source) {
+                return null;
+            }
+            var ((one, p), (two, q)) = (Keep(new Retyped(Ty.Ptr, ((MemoryRead)a).At)), Keep(new Retyped(Ty.Ptr, source.At)));
+            return ([one, two], p, q, Bytes(record));
         }
         var b = other(type);
         if (b.Type.IsUnknown || See(a) is not { } x || See(b) is not { } y) {
             return null;
         }
         var ((first, from), (second, to)) = (Keep(After(x.First, x.At)), Keep(After(y.First, y.At)));
-        return ([first, second], from, to, (long)type.Stride * type.Count!.Value);
+        return ([first, second], from, to, (long)((Ty.View)type).Stride * ((Ty.View)type).Count!.Value);
     }
 
     /// <summary>The bytes from one place to another by the largest word that fits, and where each lies.</summary>
@@ -482,11 +505,11 @@ public sealed partial class Checker {
 
     /// <summary><c>a = b</c> for arrays, from the start by 16 bytes.</summary>
     Statement? Copied(Expr target, Syntax left, Syntax right) {
-        if (!Entire(target)!.Writes) {
+        if (Entire(target) is { Writes: false } || target is MemoryRead { Only: true }) {
             Error("N011", left.Span, $"'{left.Text}' only reads; take &[...] to write", Stand(new Span(left.Span.Start, right.Span.End), ""));
             return null;
         }
-        if (Arrays(target, type => Coerce(Bind(right, type), type, right.Span), new(left.Span.Start, right.Span.End), "") is not var (code, to, from, bytes)) {
+        if (Arrays(target, type => Like(Bind(right, type), type, right.Span, Stand(new Span(left.Span.Start, right.Span.End), "")), new(left.Span.Start, right.Span.End), false) is not var (code, to, from, bytes)) {
             return null;
         }
         var looped = bytes > Unrolled ? bytes & ~15L : 0;
@@ -500,7 +523,7 @@ public sealed partial class Checker {
 
     /// <summary><c>a == b</c> and <c>a != b</c> for arrays, by eight bytes.</summary>
     Expr Alike(bool same, Expr a, Expr b, Syntax s) {
-        if (Arrays(a, type => Coerce(b, type, s.Nodes[^1].Span), s.Span, "false") is not var (code, x, y, bytes)) {
+        if (Arrays(a, type => Like(b, type, s.Nodes[^1].Span, Stand(s.Span, "false")), s.Span, true) is not var (code, x, y, bytes)) {
             return UnknownValue;
         }
         Expr? one = null;
@@ -528,10 +551,10 @@ public sealed partial class Checker {
 
     // ---- fitting
 
-    /// <summary>Whether a view of bytes holds a number of this type at its start.</summary>
+    /// <summary>Whether a view of bytes, or of whole numbers, which are bytes too, holds a number of this type at its start.</summary>
     bool Start(Ty type, Seen bytes, Syntax s, Syntax named, Edit fix) {
-        if (bytes.Type.Element != Byte) {
-            Error("T001", s.Span, $"a number is read from bytes, and this is {bytes.Type}; name an element", Stand(s.Span, "null"));
+        if (bytes.Type.Element.Scalar is not { IsInt: true }) {
+            Error("T001", s.Span, $"a number is read from bytes or whole numbers, and this is {bytes.Type}; name an element", Stand(s.Span, "null"));
             return false;
         }
         if (!type.IsTotal) {
@@ -539,7 +562,7 @@ public sealed partial class Checker {
             return false;
         }
         var size = Measure.Of(type.InMemory(), LayoutRule.State).Size;
-        return Inside(Number(size), 0, bytes.Length, "R011", s.Span, () => $"{(size == 1 ? "a byte is" : $"{size} bytes are")} not proved to lie here: this view has {Said(bytes.Length)} bytes; ask with an if, or give the let or the assignment an else", fix);
+        return Inside(Number((size + bytes.Type.Stride - 1) / bytes.Type.Stride), 0, bytes.Length, "R011", s.Span, () => $"{(size == 1 ? "a byte is" : $"{size} bytes are")} not proved to lie here: this view has {Said(bytes.Length)} {(bytes.Type.Stride == 1 ? "bytes" : $"elements of {bytes.Type.Stride} bytes")}; ask with an if, or give the let or the assignment an else", fix);
     }
 
     /// <summary>A view, an array in memory or a table, for what asks of the whole; null where the syntax is none of them.</summary>

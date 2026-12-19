@@ -1,5 +1,4 @@
-/// What the launcher and the selector have in common as programs: the arguments they are given, and what they say, each
-/// line in one write, for the node logs beside it. Bare addresses, for arguments and paths go to the system.
+/// Launcher and selector arguments and output. Bare addresses, for arguments and paths go to the system.
 raw module Terminal
 import Bytes
 import Cas
@@ -50,12 +49,26 @@ export fn fits(root: [u8]) -> bool {
   return false
 }
 
-export fn say(text: [u8]) { Os.out(text = text) }
+cell writing
+/// Says one line whole, beside every other thread's and the node's log; a newline that does not lie behind it is a
+/// second write.
+export fn write(text: [u8], newline: bool) {
+  // Drepper's second mutex (Futexes Are Tricky, 2011, section 5): 0 free, 1 held, 2 held and waited for.
+  let held = address(writing)
+  if swap_if(u32, at = held, expected = 0, value = 1) != 0 {
+    while exchange(u32, held, 2) != 0 unbounded { Os.wait_u32(at = held, expected = 2, timeout = 1000000000) }
+  }
+  Os.out(text = text)
+  if newline { Os.out(text = "\n") }
+  if exchange(u32, held, 0) == 2 { Os.wake(at = held, count = 1) }
+}
+
+export fn say(text: [u8]) { write(text = text, newline = false) }
 
 /// Says what a writer holds, in one write.
 export fn say_written(w: &Texts.Writer) {
   let text = w.to[0..w.used] else { return }
-  Os.out(text = text)
+  write(text = text, newline = false)
 }
 
 /// Says a name in hex, or the start of one, between two texts.

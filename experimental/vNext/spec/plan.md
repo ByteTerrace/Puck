@@ -109,7 +109,7 @@ arena digest = SHA-256(tag("puck.arena.v1") ‖ u32 arena size ‖ u32 n ‖ (st
 Hash the blocks in plan order. Equal arena digests allow an identity copy. Each block's size must match its layout.
 Read and write tables hold arena offsets in interface order. Each read must land inside `_world` or a block already
 scheduled (`PLN07`, `PLN08`). Seats and complete port states including padding must fit `_world`. Exports must fit
-the arena. `Plan.CheckLayouts` checks that seat lengths fit `u16` and sampled sizes match their descriptors.
+the arena. `Plan.CheckLayouts` checks that seat lengths fit `u16` and sampled records fit at their aligned offsets and match their descriptors.
 A sampled port has capacity one. Read its record at `offset + round(40, record alignment)` ([input §5](input.md)).
 The composer emits sampled `Stick` records and exports seat commands. Event ports need positive capacity (`PLN16`).
 Their reads and writes point to the inbound and outbound headers respectively.

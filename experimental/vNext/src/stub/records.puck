@@ -227,7 +227,7 @@ fn write_both(root: ptr, r: &Record, first: u32) -> Replaced {
 }
 
 /// Where the record has the world of this id.
-export fn find(r: &Record, id: ptr) -> u32? {
+export fn find(r: &Record, id: [u8; 32]) -> u32? {
   for i in 0..min(r.count, worlds_most) {
     if Identities.is_world(of = &r.worlds[i].identity, id = id) { return i }
   }
