@@ -56,13 +56,13 @@ MigrateEnv, 8-aligned
 ```
 
 **The boot record** (`bootstrap/Formats/Boot.cs`) is written by the stub and stays read-only until `run` returns; a node
-that cannot decode it logs `ABI06` and returns 0. World IDs and all starting and scheduled world plan hashes must be nonzero.
+that cannot decode it logs `ABI06` and returns 0. Families and all starting and scheduled world plan hashes must be nonzero.
 
 ```
 Boot, 8-aligned
 off       field
-0         u32 version = 2
-4         u32 size                96 + 232 n + 40 s, s the scheduled switches across all worlds
+0         u32 version = 3
+4         u32 size                96 + 280 n + 40 s, s the scheduled switches across all worlds
 8         u32 reason              1 fresh, 2 restart, 3 switch ('run' returned 1; arena reused in place)
 12        u32 run ordinal         export ordinal 'run' was entered by (spec/plan.md §2)
 16        u64 sequence            accepted manifest sequence (spec/release.md §3)
@@ -70,19 +70,17 @@ off       field
 56        D   node plan           running node plan hash
 88        u32 n                   world count
 92        u32 flags               bit 0 'record' (spec/input.md §2); all other bits zero
-96        n world entries, 168 bytes each, sorted by family (bytewise) then WorldId, each once:
+96        n world entries, 280 bytes each, sorted by family then nonce, each once:
   0       D   plan                starting world plan hash
-  32      D   world               WorldId (spec/input.md §1)
-  64      D   recording           recording hash (spec/input.md §2), or zero for live devices
-  96      u32 family length       1 to 64
-  100     bytes[64] family        UTF-8, zero-padded
-  164     u32 k                   scheduled switch count for this world
+  32      D   recording           recording hash (spec/input.md §2), or zero for live devices
+  64      bytes[144] identity     what the WorldId is made of (spec/input.md §1)
+  208     D   newer               checkpoint to resume after (spec/input.md §4), or zero for genesis
+  240     D   older               fallback checkpoint that newer continued, or zero
+  272     u32 k                   scheduled switch count for this world
+  276     u32 first               the number of switches of the worlds before it
 then each world's k switches in world order, 40 bytes each, ticks > 0 ascending and unique:
   0       u64 tick
   8       D   plan
-then each world's checkpoints in world order, 64 bytes each:
-  0       D   checkpoint          checkpoint to resume after (spec/input.md §4), or zero for genesis
-  32      D   older               fallback checkpoint that the first continued, or zero
 ```
 
 ## 2. Foreign thunks
@@ -128,11 +126,11 @@ off        field
 40         u32  isa = 1
 44         u32  page size = 4096
 48         u32  capabilities: bit 0 'maps code'
-52         u32  n = 31
+52         u32  n = 32
 56 + 8i    ptr  entry i
 ```
 
-Hash all 31 ASCII lines in index order as `<i> <name> <signature>\n`, including the final LF. Before calling even
+Hash all 32 ASCII lines in index order as `<i> <name> <signature>\n`, including the final LF. Before calling even
 `log`, compare the digest to the compiler's `host_interface_hash`. On mismatch return 0 (`ABI01`).
 
 | i | Entry | Signature | Contract |
@@ -166,8 +164,9 @@ Hash all 31 ASCII lines in index order as `<i> <name> <signature>\n`, including 
 | 26 | `cpu()` | `fn()->u64` | Bit 0 reports SHA extensions. Bit 1 (AVX-512F) stays clear until OS support is checked. |
 | 27 | `ready()` | `fn()->()` | Report health once under `release.md` §4's lost-save rule. Only a trial starts promotion on a separate thread. |
 | 28 | `quit()` | `fn()->ptr` | stub quit cell: `u32` at 0 becomes 1 on termination (`SIGTERM`/`SIGINT`/`SIGHUP` on Linux; console `Ctrl+C`/close/logoff/shutdown or `Local\puck-quit-<pid>` on Windows); optional `u32*` at 8 is incremented and woken |
-| 29 | `checkpoint(world, from, to)` | `fn(ptr,ptr,ptr)->u32` | WorldId, resumed-from checkpoint (zero = genesis), new checkpoint → atomically updates the install record's `checkpoint` line (`spec/release.md` §4): 0 ok, 1 write failed, 2 no matching world line, 3 non-continuing (`REL34`) |
-| 30 | `save(checkpoint, from, snapshot, length, wanted, out)` | `fn(ptr,ptr,ptr,u64,ptr,ptr)->u32` | checkpoint body (175 bytes, the stub fills in the last 32), resumed-from checkpoint, snapshot, its length, `u32*` (1 wanted, 2 set by the stub as it writes the record), `out` checkpoint name → stores both and updates the line as `checkpoint` does (`spec/release.md` §4): 0 ok, 1 not kept (`REL35`, `REL23`), 2 and 3 as `checkpoint`, 5 no longer wanted |
+| 29 | `checkpoint(world, from, to)` | `fn(ptr,ptr,ptr)->u32` | WorldId, resumed-from checkpoint (zero = genesis), new checkpoint → updates the world's three names in the install record (`spec/release.md` §4): 0 ok, 1 write failed, 2 no such world, 3 non-continuing (`REL34`). Both checkpoint and snapshot must be in the store by `store` |
+| 30 | `save(checkpoint, from, snapshot, length, wanted, out)` | `fn(ptr,ptr,ptr,u64,ptr,ptr)->u32` | checkpoint body (288 bytes, the stub fills in the last 32), resumed-from checkpoint, snapshot, its length, `u32*` (1 wanted, 2 set by the stub as it writes the record), `out` checkpoint name → stores both and updates the names as `checkpoint` does (`spec/release.md` §4): 0 ok, 1 not kept (`REL35`, `REL23`), 2 and 3 as `checkpoint`, 5 no longer wanted |
+| 31 | `saved(digest, view, length)` | `fn(ptr,ptr,ptr)->u32` | digest, `ptr*` out view, `u64*` out length → a verified read-only view of a save or recording of this machine's own, until `release`. Never asks the network: 0 whole, 1 absent, 2 damaged, 4 not readable now |
 
 Store the snapshot and checkpoint before calling entry 29. For quit, read the bell before the quit word each turn
 so that a simultaneous wake cannot be missed. Try each world's checkpoint before returning 0.
@@ -210,8 +209,8 @@ mapped binding is unmapped.
 
 For `run`, the signature `fn(ptr,ptr,ptr)->u32` puts the pointers in `rdi`, `rsi` and `rdx`, and the result
 in `rax`. The signature hash is `4f78d4b7905f9961a98662c39514c88c6418f1e09fe60e8236607e812ef7126f`.
-The HostTable ends with `save` at offset `56 + 8 × 30 = 296`. Its size is 304 bytes and its interface hash is
-`23b2a051d3180fe1c292bcd16b35a5f59c57e5d5bc80651b441a375869332055`.
+The HostTable ends with `saved` at offset `56 + 8 × 31 = 304`. Its size is 312 bytes and its interface hash is
+`0570950848af1aed334a0931b8119d1c8aab885ce25b8b696caa8eb9411d3095`.
 
 With no worlds or switches and `run` at ordinal zero, the first 16 bytes of the fresh boot record are
-`02 00 00 00 60 00 00 00 01 00 00 00 00 00 00 00` (version 2, 96 bytes, reason 1, ordinal 0).
+`03 00 00 00 60 00 00 00 01 00 00 00 00 00 00 00` (version 3, 96 bytes, reason 1, ordinal 0).
