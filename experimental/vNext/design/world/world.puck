@@ -114,7 +114,7 @@ tick {
   for col in 0..256 {
     let blade = row * 256 + col
     let depth = abs(i32((col + bend) & 63) - 32)
-    grass[blade] = min(u8(255 - depth * 7), sat(grass[blade] + 96))
+    grass[blade] = min(u8(255 - depth * 7), sat(grass[blade] + 160))
   }
 
   // A failed birth never draws. Thorns swim alone.
@@ -128,7 +128,7 @@ tick {
       let start: vec2 = (fixed(seed & 255) * 0.21875 - 28, fixed((seed >> 8) & 255) * 0.125 - 16)
       let vx = if (seed & 65536) == 0 then -0.078125 else 0.078125
       let vy = fixed(seed >> 24) * 0.00048828125 - 0.0625
-      if let newborn = shoal[baby] { newborn.drift = narrow((vx, vy)) } else { break }
+      if let newborn = shoal[baby] { newborn.drift = narrow((vx, vy)) } else { }
       for j in 0..32 { trail[j * 32 + slot(baby)] = narrow(start) }
       if thorn { spines = spines | (1 << slot(baby)) }
       else { guide = baby }
@@ -157,15 +157,15 @@ tick {
         if abs(here.y + v.y) > 16 { v.y = -v.y }
         f.drift = narrow(v)
       }
-      // One mouth every other tick. Let the current carry a feeding fish.
-      let turn = wrap(day - k * 2) & 63
-      if turn == 33 { f.mood = Mood.swim }
-      if turn == 1 and (spines & bit) == 0 {
-        let x: u32 = floor(clamp(here.x * 4 + 128, 0, 255))
-        let y: u32 = floor(clamp(here.y * 4 + 80, 0, 159))
-        if grass[y * 256 + x] >= 160 {
-          for n in 0..8 { grass[y * 256 + (x & 248) + n] = 0 }
-          f.mood = Mood.graze
+      // One mouth every other tick. A bite holds a full second so its school bunches up.
+      if (wrap(day - k * 2) & 63) == 1 and (spines & bit) == 0 {
+        if f.mood == Mood.graze { f.mood = Mood.swim } else {
+          let x: u32 = floor(clamp(here.x * 4 + 128, 0, 255))
+          let y: u32 = floor(clamp(here.y * 4 + 80, 0, 159))
+          if grass[y * 256 + x] >= 160 {
+            for n in 0..8 { grass[y * 256 + (x & 248) + n] = 0 }
+            f.mood = Mood.graze
+          }
         }
       }
       match f.mood {
@@ -204,8 +204,8 @@ pass water: graphics(screen, clear = (0, 0, 0, 1)) {
     ((x * 0.0078125 - 1, y * 0.0125 - 1, 0, 1), (x, y))
   }
   fragment(site: f32x2) -> color0 {
-    let x = u32(clamp(site.x, 0, 255))
-    let y = u32(clamp(site.y, 0, 159))
+    let x = min(sat(u32(site.x)), 255)
+    let y = min(sat(u32(site.y)), 159)
     let leaf = bed[y * 256 + x]
     let g = f32(leaf) * 0.00045
     let glint = if leaf >= 160 then 0.055 else 0.0
