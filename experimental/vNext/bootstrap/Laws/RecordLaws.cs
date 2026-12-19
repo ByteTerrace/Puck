@@ -17,6 +17,21 @@ public static partial class StubLaws {
         var a = StubA;
         var mine = new InstallRecord.World(Cave("slice", '1'), Named("an old checkpoint"));
         var theirs = mine with { Newer = Named("the newer checkpoint"), Older = mine.Newer };
+        if (OperatingSystem.IsWindows()) {
+            await using var channel = new TestChannel();
+            var plan = WorldPlan(Encoding.ASCII.GetBytes("a"), Encoding.ASCII.GetBytes("b"));
+            channel.Release(1, a.Bytes, Teller, worlds: [("slice", plan)]);
+            var store = StoreAt("copies-held", channel, a);
+            var old = InstallRecord.Of(store) with { Server = "", Worlds = new[] { mine } };
+            old.Write(store);
+            var file = InstallRecord.Files(store)[1];
+            File.WriteAllBytes(file, (old with { Number = old.Number + 1, Worlds = new[] { theirs } }).Encode());
+            using var held = new FileStream(file, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite);
+            held.Lock(16, 1);
+            var ran = Run("run", store);
+            Assert.True(ran.Exit == 1 && ran.Output.Contains("cannot read the install record", StringComparison.Ordinal),
+                $"a lock inside the newer copy must not start the older checkpoint, got {ran.Exit}: {ran.Output}");
+        }
         await using (var channel = new TestChannel()) {
             channel.Release(1, a.Bytes);
             var store = StoreAt("copies-update", channel, a);

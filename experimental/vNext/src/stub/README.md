@@ -59,7 +59,8 @@ save. A failed write may leave an unused object because it could also have repai
 
 A failed lock acquisition refuses a change of the install record, and the player can still run an existing release from a read-only
 store. Programs and objects are renamed into place. `Cas` waits up to half a second for a program that holds one without sharing, then
-refuses. See [release §4](../../spec/release.md#4-the-install-record-and-the-selector) and `stub/copies-record`.
+refuses. A failed size query or incomplete record read also stops launch, even if the other copy is whole.
+See [release §4](../../spec/release.md#4-the-install-record-and-the-selector) and `stub/copies-record`.
 The selector passes the chosen digest with `--selected`. A `--trial` launch requires that digest to match
 the marked trial before it records the start or runs the paired release. `tried` alone can also
 describe a rolled-back release.
