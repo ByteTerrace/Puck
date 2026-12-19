@@ -77,7 +77,9 @@ fn peek(text: ptr, lines: ptr, count: u32, i: u32, key: ptr) -> bool {
   if i >= count { return false }
   let n = Bytes.length(key, 64)
   let length = line_length(lines, i)
-  return length > n and Bytes.equal(text + line_start(lines, i), key, n) and load(u8, text + line_start(lines, i) + n) == 32
+  return length > n
+      and Bytes.equal(text + line_start(lines, i), key, n)
+      and load(u8, text + line_start(lines, i) + n) == 32
 }
 
 // 64 lowercase hex digits into 32 bytes (REL03).
@@ -106,7 +108,9 @@ export fn channel_ok(p: ptr, n: u64) -> bool {
 // The scheme and hex of a key or signature line's two fields: REL18 for another scheme, REL03 for hex of another length.
 fn scheme_hex(text: ptr, f: ptr, bytes: u64, out: ptr) -> u32 {
   if not is(text, f, 1, "ecdsa-p384-sha384") { return 18 }
-  if field_length(f, 2) != wrap(2 * bytes) or not Bytes.unhex(out, text + field_at(f, 2), u32(min(bytes, 97))) { return 3 }
+  if field_length(f, 2) != wrap(2 * bytes) or not Bytes.unhex(out, text + field_at(f, 2), u32(min(bytes, 97))) {
+    return 3
+  }
   return 0
 }
 
@@ -180,7 +184,10 @@ export fn manifest(text: ptr, size: u64, lines: ptr, capacity: u32, platform: pt
       if r != 0 { return r }
       let name = text + field_at(f, 1)
       let length = field_length(f, 1)
-      if kind < 2 and not ((length == 3 and Bytes.equal(name, "win", 3)) or (length == 5 and Bytes.equal(name, "linux", 5))) { return 7 }
+      if kind < 2
+          and not ((length == 3 and Bytes.equal(name, "win", 3)) or (length == 5 and Bytes.equal(name, "linux", 5))) {
+        return 7
+      }
       if kind == 2 and (length == 0 or length > 64) { return 1 }
       if hash(text, f, 2, scratch) != 0 { return 3 }
       let bytes = number(text, f, 3)

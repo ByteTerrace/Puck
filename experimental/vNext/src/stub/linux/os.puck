@@ -11,7 +11,13 @@ foreign sysv "libc.so.6" {
   fn sys_close(fd: i32) -> i32 as "close" version "GLIBC_2.2.5"
   fn sys_fsync(fd: i32) -> i32 as "fsync" version "GLIBC_2.2.5"
   fn sys_lseek(fd: i32, offset: i64, whence: i32) -> i64 as "lseek" version "GLIBC_2.2.5"
-  fn sys_renameat2(from_dir: i32, from: ptr, to_dir: i32, to: ptr, flags: u32) -> i32 as "renameat2" version "GLIBC_2.28"
+  fn sys_renameat2(
+    from_dir: i32,
+    from: ptr,
+    to_dir: i32,
+    to: ptr,
+    flags: u32,
+  ) -> i32 as "renameat2" version "GLIBC_2.28"
   fn sys_rename(from: ptr, to: ptr) -> i32 as "rename" version "GLIBC_2.2.5"
   fn sys_unlink(path: ptr) -> i32 as "unlink" version "GLIBC_2.2.5"
   fn sys_opendir(path: ptr) -> ptr as "opendir" version "GLIBC_2.2.5"
@@ -19,7 +25,14 @@ foreign sysv "libc.so.6" {
   fn sys_closedir(directory: ptr) -> i32 as "closedir" version "GLIBC_2.2.5"
   fn sys_mkdir(path: ptr, mode: u32) -> i32 as "mkdir" version "GLIBC_2.2.5"
   fn sys_errno() -> ptr as "__errno_location" version "GLIBC_2.2.5"
-  fn sys_mmap(address: ptr, length: u64, protection: i32, flags: i32, fd: i32, offset: i64) -> ptr as "mmap" version "GLIBC_2.2.5"
+  fn sys_mmap(
+    address: ptr,
+    length: u64,
+    protection: i32,
+    flags: i32,
+    fd: i32,
+    offset: i64,
+  ) -> ptr as "mmap" version "GLIBC_2.2.5"
   fn sys_mprotect(address: ptr, length: u64, protection: i32) -> i32 as "mprotect" version "GLIBC_2.2.5"
   fn sys_munmap(address: ptr, length: u64) -> i32 as "munmap" version "GLIBC_2.2.5"
   fn sys_madvise(address: ptr, length: u64, advice: i32) -> i32 as "madvise" version "GLIBC_2.2.5"
@@ -45,8 +58,16 @@ foreign sysv "libc.so.6" {
   fn sys_dlopen(name: ptr, flags: i32) -> ptr as "dlopen" version "GLIBC_2.34"
   fn sys_dlsym(library: ptr, name: ptr) -> ptr as "dlsym" version "GLIBC_2.34"
   fn sys_pthread_attr_init(attributes: ptr) -> i32 as "pthread_attr_init" version "GLIBC_2.2.5"
-  fn sys_pthread_attr_setstacksize(attributes: ptr, size: u64) -> i32 as "pthread_attr_setstacksize" version "GLIBC_2.34"
-  fn sys_pthread_create(thread: ptr, attributes: ptr, start: ptr, argument: ptr) -> i32 as "pthread_create" version "GLIBC_2.34"
+  fn sys_pthread_attr_setstacksize(
+    attributes: ptr,
+    size: u64,
+  ) -> i32 as "pthread_attr_setstacksize" version "GLIBC_2.34"
+  fn sys_pthread_create(
+    thread: ptr,
+    attributes: ptr,
+    start: ptr,
+    argument: ptr,
+  ) -> i32 as "pthread_create" version "GLIBC_2.34"
   fn sys_pthread_detach(thread: u64) -> i32 as "pthread_detach" version "GLIBC_2.34"
   fn sys_syscall(number: i64, ...) -> i64 as "syscall" version "GLIBC_2.2.5"
   fn sys_sigaction(signal: i32, action: ptr, before: ptr) -> i32 as "sigaction" version "GLIBC_2.2.5"
@@ -348,7 +369,10 @@ export fn connect_tcp(ipv4: u32, port: u32, patience: ptr) -> u64 {
     store(i32, failed, 0)
     store(u32, length, 4)
     // EINPROGRESS: done once the socket is writable, then SO_ERROR says how
-    if load(i32, sys_errno()) != 115 or not ready(s, 4, patience) or sys_getsockopt(s, 1, 4, failed, length) != 0 or load(i32, failed) != 0 {
+    if load(i32, sys_errno()) != 115
+        or not ready(s, 4, patience)
+        or sys_getsockopt(s, 1, 4, failed, length) != 0
+        or load(i32, failed) != 0 {
       sys_close(s)
       return 0
     }
@@ -465,14 +489,16 @@ export fn thread(start: ptr, given: ptr, stack: u64) -> bool {
   store(ptr, block + 8, given)
   let attributes = stack(64)
   let id = stack(8)
-  if sys_pthread_attr_init(attributes) != 0 or sys_pthread_attr_setstacksize(attributes, max(stack, 65536)) != 0 { return false }
+  if sys_pthread_attr_init(attributes) != 0 or sys_pthread_attr_setstacksize(attributes, max(stack, 65536)) != 0 {
+    return false
+  }
   if sys_pthread_create(id, attributes, address(thread_start), block) != 0 { return false }
   sys_pthread_detach(load(u64, id))
   return true
 }
 
 // A futex ends within about 50 microseconds of its time (prctl(2), PR_SET_TIMERSLACK), so there is nothing to ask for.
-export fn steady_waits() {}
+export fn steady_waits() { }
 
 // Waits while the u32 at at holds expected, up to timeout nanoseconds (0xFFFFFFFFFFFFFFFF: no limit): 0 woken, 1 the
 // value differed, 2 timed out (spec/abi.md §5 wait), by futex(2) FUTEX_WAIT_PRIVATE.

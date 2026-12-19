@@ -18,7 +18,9 @@ import Texts
 
 // What a response says: its status; its Content-Length, where it is sized; its Content-Range, where it is ranged; whether it has a
 // Transfer-Encoding; and the first tagged characters of tag, its ETag without the quotes.
-export struct Response { status: u32 tagged: u32 length: u64 first: u64 last: u64 total: u64 tag: [u8; 64] sized: bool ranged: bool coded: bool }
+export struct Response {
+  status: u32 tagged: u32 length: u64 first: u64 last: u64 total: u64 tag: [u8; 64] sized: bool ranged: bool coded: bool
+}
 
 // The server's word is nothing, its silence included: a launch asks the channel before it runs, so no server may hold it. A
 // request waits for silence in all, and each byte that comes gives back the time a byte takes at 4 KiB/s, up to silence again. So
@@ -203,7 +205,11 @@ fn parse(data: [u8], to: &Response) -> u32 {
       to.sized = true
     }
     if named(name, "transfer-encoding") { to.coded = true }
-    if named(name, "etag") and length(value) >= 2 and length(value) <= 66 and value[0] == 34 and value[length(value) - 1] == 34 {
+    if named(name, "etag")
+        and length(value) >= 2
+        and length(value) <= 66
+        and value[0] == 34
+        and value[length(value) - 1] == 34 {
       let tag = value[1..length(value) - 1]
       for i in 0..length(tag) { to.tag[i] = tag[i] }
       to.tagged = u32(length(tag))
@@ -296,7 +302,14 @@ export fn object(server: ptr, root: ptr, name: ptr, most: u64, chunk: u64) -> u3
     if refusal != 0 { return done(&c, writer, refusal) }
     if info.status != (if chunk == 0 then 200 else 206) { return done(&c, writer, info.status) }
     if chunk != 0 {
-      if not info.ranged or info.first != first or info.last < first or info.last > last or info.last >= info.total or info.length != wrap(wrap(info.last - first) + 1) { return done(&c, writer, 10) }
+      if not info.ranged
+          or info.first != first
+          or info.last < first
+          or info.last > last
+          or info.last >= info.total
+          or info.length != wrap(wrap(info.last - first) + 1) {
+        return done(&c, writer, 10)
+      }
       if info.total > most { return done(&c, writer, 12) }
       first = wrap(info.last + 1)
       total = info.total

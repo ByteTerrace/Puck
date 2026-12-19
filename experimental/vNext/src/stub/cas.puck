@@ -51,7 +51,8 @@ export fn failure() -> ptr {
 // directory. The stub and the selector ask this of a root before anything else (law stub/store-path-bounds).
 export fn root_fits(root: ptr) -> bool { return load(u8, root) != 0 and Bytes.length(root, 513) <= 512 }
 export fn root_refused(root: ptr) -> ptr {
-  return if load(u8, root) == 0 then "refused: the store's path is empty\n" else "refused: the store's path is over 512 bytes; keep the game in a directory nearer the top of its disk\n"
+  return if load(u8, root) == 0 then "refused: the store's path is empty\n"
+      else "refused: the store's path is over 512 bytes; keep the game in a directory nearer the top of its disk\n"
 }
 
 fn object_path(root: ptr, name: ptr, out: ptr) {
@@ -387,7 +388,11 @@ fn install(writer: ptr, root: ptr, digest: ptr, name: ptr) -> u32 {
       Os.remove(temporary)
     } else if (existing != 1 and existing != 2) or not Os.rename(temporary, path, true) {
       // A replacing rename also works where the file system lacks RENAME_NOREPLACE.
-      if existing == 1 or existing == 2 { note(if existing == 2 then "replace" else "rename to", path) } else { let said = noted("rename to", path, refused) }
+      if existing == 1 or existing == 2 {
+        note(if existing == 2 then "replace" else "rename to", path)
+      } else {
+        let said = noted("rename to", path, refused)
+      }
       Os.remove(temporary)
       return 3
     }
@@ -555,7 +560,12 @@ fn sealed(bytes: ptr, size: u64) -> bool {
   let line = bytes + count
   let said = stack(32)
   let digest = stack(32)
-  if load(u8, bytes + wrap(count - 1)) != 10 or not Bytes.equal(line, "record ", 7) or not Bytes.unhex(said, line + 7, 32) or load(u8, line + 71) != 10 { return false }
+  if load(u8, bytes + wrap(count - 1)) != 10
+      or not Bytes.equal(line, "record ", 7)
+      or not Bytes.unhex(said, line + 7, 32)
+      or load(u8, line + 71) != 10 {
+    return false
+  }
   Sha256.hash(bytes, count, digest)
   return Bytes.equal(said, digest, 32)
 }
@@ -601,7 +611,9 @@ export fn replace_install(root: ptr, before: ptr, before_count: u64, after: ptr,
       if existing != 0 {
         Os.close(existing)
         code = 2
-      } else { note("open", path) }
+      } else {
+        note("open", path)
+      }
     }
     Os.close(lock)
     return code
@@ -661,14 +673,25 @@ fn kind(line: ptr, n: u64) -> u32 {
   if n == 14 and Bytes.equal(line, "puck-install 1", 14) { return 1 }
   if n > 8 and n <= 40 and Bytes.equal(line, "channel ", 8) { return 2 }
   if n > 7 and n <= 28 and Bytes.equal(line, "server ", 7) { return 3 }
-  if n == 71 and Bytes.equal(line, "active ", 7) and Bytes.unhex(hash, line + 7, 32) and not Bytes.blank(hash, 32) { return 4 }
+  if n == 71 and Bytes.equal(line, "active ", 7) and Bytes.unhex(hash, line + 7, 32) and not Bytes.blank(hash, 32) {
+    return 4
+  }
   if n == 73 and Bytes.equal(line, "previous ", 9) and Bytes.unhex(hash, line + 9, 32) { return 5 }
   if n == 70 and Bytes.equal(line, "trial ", 6) and Bytes.unhex(hash, line + 6, 32) { return 6 }
-  if n == 10 and Bytes.equal(line, "attempts ", 9) and load(u8, line + 9) >= 48 and load(u8, line + 9) <= 50 { return 7 }
+  if n == 10 and Bytes.equal(line, "attempts ", 9) and load(u8, line + 9) >= 48 and load(u8, line + 9) <= 50 {
+    return 7
+  }
   if n == 73 and Bytes.equal(line, "manifest ", 9) and Bytes.unhex(hash, line + 9, 32) { return 8 }
-  if n > 9 and Bytes.equal(line, "sequence ", 9) and Bytes.number(line + 9, wrap(n - 9)) != 18446744073709551615 { return 9 }
-  if n > 71 and Bytes.equal(line, "tried ", 6) and Bytes.unhex(hash, line + 6, 32) and load(u8, line + 70) == 32 and
-    Bytes.number(line + 71, wrap(n - 71)) != 18446744073709551615 { return 10 }
+  if n > 9 and Bytes.equal(line, "sequence ", 9) and Bytes.number(line + 9, wrap(n - 9)) != 18446744073709551615 {
+    return 9
+  }
+  if n > 71
+      and Bytes.equal(line, "tried ", 6)
+      and Bytes.unhex(hash, line + 6, 32)
+      and load(u8, line + 70) == 32
+      and Bytes.number(line + 71, wrap(n - 71)) != 18446744073709551615 {
+    return 10
+  }
   if n > 104 and n < world_line_most and Bytes.equal(line, "world ", 6) and world_line(line, n) { return 11 }
   if n == 140 or n == 205 or n == 270 {
     let names = stack(96)
@@ -688,7 +711,10 @@ fn world_line(line: ptr, n: u64) -> bool {
   let family = wrap(n - 104)
   for i in 0..min(family, 64) { if load(u8, line + 6 + i) <= 32 { return false } }
   let nonce = line + wrap(n - 97)
-  return load(u8, line + wrap(n - 98)) == 32 and Bytes.unhex(hash, nonce, 16) and load(u8, nonce + 32) == 32 and Bytes.unhex(hash, nonce + 33, 32)
+  return load(u8, line + wrap(n - 98)) == 32
+      and Bytes.unhex(hash, nonce, 16)
+      and load(u8, nonce + 32) == 32
+      and Bytes.unhex(hash, nonce + 33, 32)
 }
 
 // Whether a line may stand where it does: after a line of an earlier kind, or among worlds sorted by family and nonce, or checkpoints sorted by
@@ -823,7 +849,9 @@ export fn read_install(root: ptr, buffer: ptr) -> u64 {
     if at == size { break }
     let line = buffer + at
     let start = at
-    while at < size and wrap(at - start) < line_most and load(u8, buffer + at) != 10 bound line_most { at = wrap(at + 1) }
+    while at < size and wrap(at - start) < line_most and load(u8, buffer + at) != 10 bound line_most {
+      at = wrap(at + 1)
+    }
     let n = wrap(at - start)
     at = start                 // until the line is found good
     if wrap(start + n) >= size or n >= line_most { break }

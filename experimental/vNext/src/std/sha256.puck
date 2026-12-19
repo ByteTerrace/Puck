@@ -3,21 +3,27 @@
 module Sha256
 import Cpu
 
-const k: [u32; 64] = (
-  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
-  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
-  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
-  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
-  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
-  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
-  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
-  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2)
-const initial: [u32; 8] = (0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19)
+const k: [u32; 64] = [
+  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98,
+  0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786,
+  0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8,
+  0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13,
+  0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819,
+  0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a,
+  0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+]
+const initial: [u32; 8] = [
+  0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19
+]
 
 // FIPS 180-4 §6.2.2 over count 64-byte blocks at data, into the eight words at state: by the SHA extensions where the
 // processor has them (Cpu), and in plain words where it has not. Both give the same words.
 export fn compress(state: ptr, data: ptr, count: u64) {
-  if Cpu.features() & 1 == 1 { by_instruction(state, data, count) } else { by_word(state, data, count) }
+  if Cpu.features() & 1 == 1 {
+    by_instruction(state = state, data = data, count = count)
+  } else {
+    by_word(state = state, data = data, count = count)
+  }
 }
 
 export fn by_word(state: ptr, data: ptr, count: u64) {
@@ -43,7 +49,11 @@ export fn by_word(state: ptr, data: ptr, count: u64) {
     var g = load(u32, state + 24)
     var h = load(u32, state + 28)
     for i in 0..64 {
-      let t1 = wrap(h + (rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)) + ((e & f) ^ (~e & g)) + k[i] + load(u32, w + u64(i) * 4))
+      let t1 = wrap(h
+          + (rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25))
+          + ((e & f) ^ (~e & g))
+          + k[i]
+          + load(u32, w + u64(i) * 4))
       let t2 = wrap((rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)) + ((a & b) ^ (a & c) ^ (b & c)))
       h = g
       g = f
@@ -82,10 +92,10 @@ export fn by_instruction(state: ptr, data: ptr, count: u64) {
     let second = hgdc
     for i in 0..16 {
       let words = wrap(w0 + load(u32x4, address(k) + u64(i) * 16))
-      let middle = sha256_rnds2(hgdc, feba, words)
-      feba = sha256_rnds2(feba, middle, (words.z, words.w, words.z, words.w))
+      let middle = sha256_rnds2(hgdc = hgdc, feba = feba, words = words)
+      feba = sha256_rnds2(hgdc = feba, feba = middle, words = (words.z, words.w, words.z, words.w))
       hgdc = middle
-      let next = sha256_msg2(wrap(sha256_msg1(w0, w1) + (w2.y, w2.z, w2.w, w3.x)), w3)
+      let next = sha256_msg2(words = wrap(sha256_msg1(words = w0, next = w1) + (w2.y, w2.z, w2.w, w3.x)), last = w3)
       w0 = w1
       w1 = w2
       w2 = w3
@@ -122,11 +132,11 @@ export fn update(context: ptr, data: ptr, count: u64) {
       store(u32, context + 40, u32(used + take))
       return
     }
-    compress(context, context + 48, 1)
+    compress(state = context, data = context + 48, count = 1)
   }
   let rest = wrap(count - take)
   let blocks = rest / 64
-  if blocks > 0 { compress(context, data + take, blocks) }
+  if blocks > 0 { compress(state = context, data = data + take, count = blocks) }
   let tail = rest % 64
   let from = data + take + blocks * 64
   for i in 0..64 {
@@ -143,12 +153,12 @@ export fn finish(context: ptr, out: ptr) {
   store(u8, pad, 0x80)
   let used = u64(load(u32, context + 40) & 63)
   let zeros = if used < 56 then 55 - used else 119 - used
-  update(context, pad, zeros + 1)
+  update(context = context, data = pad, count = zeros + 1)
   let length = stack(8)
   for i in 0..8 {
     store(u8, length + u64(i), u8((bits >> (56 - u64(i) * 8)) & 255))
   }
-  update(context, length, 8)
+  update(context = context, data = length, count = 8)
   for i in 0..8 {
     let word = load(u32, context + u64(i) * 4)
     store(u8, out + u64(i) * 4, u8(word >> 24))
@@ -160,7 +170,7 @@ export fn finish(context: ptr, out: ptr) {
 
 export fn hash(data: ptr, count: u64, out: ptr) {
   let context = stack(112)
-  begin(context)
-  update(context, data, count)
-  finish(context, out)
+  begin(context = context)
+  update(context = context, data = data, count = count)
+  finish(context = context, out = out)
 }

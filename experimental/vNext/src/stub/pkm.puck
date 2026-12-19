@@ -38,7 +38,12 @@ export fn check(image: ptr, length: u64) -> u32 {
     if load(u8, image + i) != magic[i] { return 2 }
   }
   if length < 96 { return 1 }
-  if load(u32, image + 8) != 96 or load(u32, image + 12) != 0 or load(u32, image + 16) != 1 or load(u32, image + 20) != 4096 { return 3 }
+  if load(u32, image + 8) != 96
+      or load(u32, image + 12) != 0
+      or load(u32, image + 16) != 1
+      or load(u32, image + 20) != 4096 {
+    return 3
+  }
   let text = u64(text_size(image))
   let constant = u64(const_size(image))
   if load(u64, image + 88) != 0 { return 10 }
@@ -58,7 +63,15 @@ export fn check(image: ptr, length: u64) -> u32 {
     if kind == 2 and (not interface_zero or not signature_zero or ordinal != 0) { return 8 }
     if kind == 3 {
       // ordinal is the System V thunk's offset, win64 the Win64 thunk's (PkmImport.SysVThunk, Win64Thunk).
-      if not interface_zero or signature_zero or ordinal % 16 != 0 or win64 % 16 != 0 or ordinal >= text or win64 >= text or ordinal == win64 { return 13 }
+      if not interface_zero
+          or signature_zero
+          or ordinal % 16 != 0
+          or win64 % 16 != 0
+          or ordinal >= text
+          or win64 >= text
+          or ordinal == win64 {
+        return 13
+      }
     } else {
       if win64 != 0 { return 10 }
     }
@@ -99,7 +112,9 @@ fn unwind(image: ptr) -> u32 {
     let begin = u64(load(u32, row))
     let end = u64(load(u32, row + 4))
     let info = u64(load(u32, row + 8))
-    if begin >= end or end > text or begin < previous or info < base or info % 4 != 0 or info + 4 > base + constant { return 9 }
+    if begin >= end or end > text or begin < previous or info < base or info % 4 != 0 or info + 4 > base + constant {
+      return 9
+    }
     previous = end
   }
   return 0
