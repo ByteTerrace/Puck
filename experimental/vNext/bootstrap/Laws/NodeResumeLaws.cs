@@ -30,7 +30,7 @@ public static unsafe partial class NodeLaws {
     }
 
     /// <summary>Several ticks can be due on a late wake. A quit during publication of one must not seal the rest.</summary>
-    [Law("node/quit-during-catch-up")]
+    [Law("node/quit-during-catch-up", Most = 96, Keeps = 32)] // first composition of the node, slice and mapped stub
     public static void QuitDuringCatchUp() {
         using var h = Host(Slices.First);
         var recording = h.Store.Put(Record(Slice.World, 20).Encode());

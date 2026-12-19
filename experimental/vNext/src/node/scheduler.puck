@@ -679,7 +679,7 @@ fn due(w: &World, g: &Generation) -> u64 {
 
 // Runs the ticks a world has due, and gives when its next is. Eight in one turn at most, so a world that fell behind holds
 // back no other; a quarter second behind, it goes on from now.
-fn turn(host: Host, node: &State, w: &World, now: u64) -> u64 {
+fn turn(host: Host, node: &State, w: &World, now: u64, quit: ptr) -> u64 {
   if w.state == 1 and w.candidate.state == 1 { activate(host, &node, &w, now) }
   // An offer for the very first tick is part of startup. Give the worker its turn before advancing.
   if w.tick == w.resumed and w.scheduled != 0 and w.offer.at == wrap(w.resumed + 1) { return never }
@@ -687,6 +687,8 @@ fn turn(host: Host, node: &State, w: &World, now: u64) -> u64 {
     if w.state != 2 { return never }
     let next = due(&w, &w.generations[min(w.current, 2)])
     if next > now { return next }
+    // A stop or quit during the previous tick ends this batch, even if more ticks or worlds are due.
+    if node.control != 0 or load(u32, quit) != 0 { return never }
     advance(host, &node, &w)
   }
   if w.state != 2 { return never }
@@ -1228,7 +1230,7 @@ export fn run(host: Host, node: &State, boot: ptr) -> u32 {
       break
     }
     var next = never
-    for i in 0..worlds_most { next = min(next, turn(host, &node, &node.worlds[i], now)) }
+    for i in 0..worlds_most { next = min(next, turn(host, &node, &node.worlds[i], now, quit)) }
     if starting != 0 {
       var healthy = true
       for i in 0..worlds_most { if i < starting and (node.worlds[i].state < 2 or node.worlds[i].tick <= node.worlds[i].resumed) { healthy = false } }
