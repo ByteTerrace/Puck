@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Puck.Formats;
 using Puck.Pir;
 using Puck.SpirV;
 
@@ -82,7 +83,7 @@ public static class GpuValueLaws {
             return lanes;
         }
 
-        static readonly PType Words = PType.Vec(Kind.U32, 4), Integers = PType.Vec(Kind.I32, 4), Reals = PType.Vec(Kind.F32, 4);
+        static readonly PType Words = PType.Vec(Kind.U32, 4), Integers = PType.Vec(Kind.I32, 4), Reals = PType.Vec(Kind.Float32, 4);
         public static readonly PType[] Results = [Words, Integers, Reals];
 
         public int Number(int instance) => programs[instance % programs.Count].Number;
@@ -96,7 +97,7 @@ public static class GpuValueLaws {
             var (scale, turn) = (Pushed(32, Reals), Pushed(48, Reals));
             May[] d = [.. c.Select((x, i) => May.Real32((int)x.Whole >> 8) * scale[i] * turn[i])];
             var results = (meaning ?? new GpuMeaning(Module)).Call($"p{Number(instance)}", [Lanes(Words, w.AsSpan(4)), Lanes(Words, w.AsSpan(8)), c, d,
-                Pushed(0, PType.F32), Pushed(8, PType.Vec(Kind.F32, 2)), Pushed(16, PType.Vec(Kind.U32, 3)), Pushed(28, PType.I32)]);
+                Pushed(0, PType.Float32), Pushed(8, PType.Vec(Kind.Float32, 2)), Pushed(16, PType.Vec(Kind.U32, 3)), Pushed(28, PType.I32)]);
             return InVertex ? [results[0], results[1], [.. Enumerable.Repeat(May.Exactly(0), 4)]] : results;
         }
 

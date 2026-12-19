@@ -194,6 +194,9 @@ public static partial class StubLaws {
         volatile bool stop;
 
         public Blanks() {
+            if (!OperatingSystem.IsWindows()) {
+                throw new LawFailure("not run: Win32 desktop required");
+            }
             var opened = stackalloc byte[80];
             for (var n = 1; ; n++) {
                 new Span<byte>(opened, 80).Clear();

@@ -1,8 +1,8 @@
 meaning: a fresh node told to run the slice with its seat on a device
 expect: accept
-sha256: acc3dcba9b055e5b4c41d15c3ecdba2d3804f47b6422c4ef1a931effc30b82d7
+sha256: be7770c03b44452ff52544c97c7650f3421755ab093f2afde538ff7140364021
 reason: fresh
 run-ordinal: 0
 manifest: 1 453fdf494d58b529ce04b49b0c1e8ea9ed8a143f6313118e437058445a3fabae
 node-plan: dd74468d79b7a5e2bad7aaad9d3dab5fd26f539a20e83431c96124228a4c90e3
-worlds: slice:6adffdc8:67fc35c1:live
+worlds: slice:6adffdc8:779e3385:live

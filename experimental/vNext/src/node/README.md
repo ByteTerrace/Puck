@@ -97,7 +97,7 @@ worker stops. It closes the GPU before destroying the window. The tick thread wa
 and the worker to finish before returning to the stub.
 
 On Linux a window that another client destroys, or whose X connection is lost (the server ended it, or died), even while it opens,
-is a window close too: the log says so in one line, the worlds keep their checkpoints and `run` returns 0 (`step4/x-gone`).
+is a window close too: the log says so in one line, the worlds keep their checkpoints and `run` returns 0 (`step4/x-ends`).
 
 ## What other threads call
 
@@ -132,6 +132,15 @@ tick, its scheduled switches at or before the checkpoint's tick behind it. It sa
 came while it was away), the world switches to it as from a channel offer, from `t + 1`. A checkpoint that does not restore
 is said with its refusal, and the world resumes after the one it continued, or does not start: never at genesis
 (`spec/input.md` §4, Resume). One another program holds is asked for again for 15 s.
+
+## Saved as it plays
+
+A world of devices is saved once a minute (`spec/release.md` §4). The tick thread copies its arena into the saves pool between two ticks (`save_play`; 4 MiB in 0.2 ms
+on a Surface Laptop 5), the worker having committed room for the largest arena that plays, and the save thread hands the copy to
+`host.save`. `saver.word` is 0 when the copy is free, 1 while it is stored and 2 once the stub claims the record write.
+The save thread alone reports failures. It updates the world's parent and saved tick on success before returning the word to 0.
+On quit, `end_saves` cancels at 1 or waits at 2. The node then writes its own checkpoint even if the minute save was at that same tick.
+An arena too large for the pool leaves smaller worlds saving as usual.
 
 ## What this node does not do yet
 

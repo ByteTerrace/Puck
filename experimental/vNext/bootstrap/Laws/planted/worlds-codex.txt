@@ -1,0 +1,317 @@
+bug: W01 drop the second component of every migrated vector
+in: bootstrap/Formats/Migration.cs
+- ops.Add(new MigrationOp.CopyBytes((uint)oAt, (uint)nAt, (uint)Measure.Of(n, rule).Size));
++ ops.Add(new MigrationOp.CopyBytes((uint)oAt, (uint)nAt, (uint)Measure.Of(n, rule).Size / (n is VecType ? 2u : 1u)));
+laws: m2/replay node/serve-switch node/shared-struct-switch node/memory node/snapshot
+
+bug: W02 swap device axes (FC07)
+in: src/node/devices.puck
+- if code == 0 { pad.x = axis } else { pad.y = axis }
++ if code == 0 { pad.y = axis } else { pad.x = axis }
+laws: node/records step4/windows-live
+
+bug: W03 discard restored epoch
+in: src/node/scheduler.puck
+- w.epoch = load(u32, held + 51)
++ w.epoch = 0
+laws: node/resume-refusals node/resume node/resume-installed
+
+bug: W04 store a truncated recording
+in: src/node/scheduler.puck
+- host.store(world_memory(w.kept.memory), w.kept.length, name)
++ host.store(world_memory(w.kept.memory), sat(w.kept.length - 1), name)
+laws: node/records-bounds
+
+bug: W05 report the wrong live slot
+in: src/node/migrations.puck
+- Bytes.decimal(line + at, u64(slot))
++ Bytes.decimal(line + at, u64(slot) + 1)
+laws: node/refusals
+
+bug: W06 lose all evidence lines when writing
+in: bootstrap/Laws/M2Evidence.cs
+- var text = string.Concat(lines.Select(l => l + "\n"));
++ var text = string.Empty;
+laws: m2/held-then-recorded
+
+bug: W07 forget install metadata after decoding
+in: bootstrap/Formats/Release.cs
+- r = r with { Worlds = worlds.ToArray(), Server = server, Checkpoints = checkpoints.ToArray() };
++ r = r with { Worlds = worlds.ToArray(), Server = null, Tried = null, Checkpoints = Seq<InstalledCheckpoint>.Empty };
+laws: release/install-server release/install-tried release/install-checkpoints release/install-aside
+
+bug: W08 every read fails while editing
+in: bootstrap/Compiler/Products/Serve.cs
+- using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
++ if (File.Exists(file)) throw new IOException("read failed");
++         using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+laws: serve/shares
+
+bug: W09 lose every delete share on source files
+in: bootstrap/Compiler/Products/Serve.cs
+- FileAccess.Read, FileShare.ReadWrite | FileShare.Delete
++ FileAccess.Read, FileShare.ReadWrite
+laws: serve/shares
+
+bug: W10 log success but never publish watcher products
+in: bootstrap/Compiler/Products/Serve.cs
+- Files.Write(output, result);
++ _ = result.Worlds.Count;
+laws: serve/bad-first-save serve/truncate-then-write
+
+bug: W11 log invented save and stage times
+in: bootstrap/Compiler/Products/Serve.cs
+- in {Ms(total)} ms{sinceSave} ({stages})
++ in 0 ms, 0 ms from the save (wake 0, read 0, parse 0, check 0, lower 0, inline 0, x86-64 0, spir-v 0, image 0, compose 0, write 0)
+laws: serve/edits
+
+bug: W12 misreport the failed acknowledgement as a network failure
+in: src/node/scheduler.puck
+- failure = Refusal.unacknowledged
++ failure = Refusal.network
+laws: node/acknowledgement-write
+
+bug: W13 double the live tick period
+in: src/node/scheduler.puck
+- (w.tick - w.since) * 1000000000
++ (w.tick - w.since) * 2000000000
+laws: node/devices
+
+bug: W14 host clock stands still
+in: src/stub/host.puck
+- fn now_ns() -> u64 { return Os.now_ns() }
++ fn now_ns() -> u64 { return 0 }
+laws: stub/ready-time
+
+bug: W15 release text refuses with success exit
+in: src/stub/stub.puck
+- say_refusal("REL", code)
+-     return 1
+-   }
+-   let digest = stack(32)
++ say_refusal("REL", code)
++     return 0
++   }
++   let digest = stack(32)
+laws: stub/release-texts
+
+bug: W16 worker arguments lost at launch and resume
+in: src/stub/host.puck
+- store(u64, record + 8, argument)
++ store(u64, record + 8, 0)
+laws: stub/park
+
+bug: W17 omit every simulated full disk fault
+in: bootstrap/Laws/StubFaultLaws.cs
+- if mode == 100 and not grows { return 0 }
++ if mode == 100 { return 0 }
+laws: stub/fault-full-disk stub/world-hundred
+
+bug: W18 lose all faults beyond the first step
+in: bootstrap/Laws/StubFaultLaws.cs
+- if now < at or (now > at and mode != 100) { return 0 }
++ if at > 1 or now < at or (now > at and mode != 100) { return 0 }
+laws: stub/fault-update
+
+bug: W19 ignore all writes of M2 provenance
+in: bootstrap/Laws/M2Evidence.cs
+- ("commit", Commit()),
++ ("commit", "unknown (no git)"),
+laws: m2/one-compiler
+
+bug: W20 forget the maximum long poll
+in: bootstrap/Channel/ChannelServer.cs
+- return Math.Min(seconds, MaxWait);
++ return seconds;
+laws: channel/head-long-poll
+
+bug: W21 send no server argument to the trial
+in: src/selector/selector.puck
+- run_stub(path, root, server, true, staged)
++ run_stub(path, root, null, true, staged)
+laws: stub/selector-long-server
+
+bug: W22 never retry a failed promotion while running
+in: src/stub/host.puck
+- Os.wait_u32(address(pools) + 24, 1, rest)
++ Os.wait_u32(address(pools) + 24, 1, 18446744073709551615)
+laws: stub/install-held-win
+
+bug: W23 wrong reason for a missing product
+in: src/node/scheduler.puck
+- unpublished { return " a product is neither in the store nor on the channel; publish the plan's whole closure" }
++ unpublished { return " a device is missing" }
+laws: node/refusals node/worlds
+
+bug: W24 stop replay without going dormant
+in: src/node/scheduler.puck
+- w.state = WorldState.dormant
+-     ring_worker(host, &node)
+-     log_world(host, &w, "its recording is played, and it is dormant")
++ stop(host, &node)
+laws: m2/replay stub/play-trace
+
+bug: W25 drop both vector components when deriving a migration
+in: bootstrap/Formats/Migration.cs
+- ops.Add(new MigrationOp.CopyBytes((uint)oAt, (uint)nAt, (uint)Measure.Of(n, rule).Size));
++ if (n is not VecType) ops.Add(new MigrationOp.CopyBytes((uint)oAt, (uint)nAt, (uint)Measure.Of(n, rule).Size));
+laws: node/shared-struct-switch node/serve-switch m2/replay
+
+bug: W26 expose and start using the ring before initializing it
+in: src/node/scheduler.puck
+-   Devices.open(devices())
+-   bind_wake(host)
+-   store(ptr, address(pools) + 40, devices())
+-   if table != worlds_most or Boots.worlds(&Boots.Boot(boot)) > worlds_most {
+-     log(host, "NOD10 the boot record has more worlds than this node's table; raise 'worlds' in the node and its table")
+-     return false
+-   }
+-   if host.thread(wrap(Boots.ordinal(&Boots.Boot(boot)) + 1), 0, deepest) == 0 {
+-     log(host, "NOD11 the stub gave no thread for the node's worker")
+-     return false
+-   }
+-   // The platform thread owns the HWND for its entire life, including creation and destruction.
+-   let window = host.thread(wrap(Boots.ordinal(&Boots.Boot(boot)) + 3), u64(Boots.ordinal(&Boots.Boot(boot))), 1048576)
+-   if window == 0 {
+-     let absent = add(u32, address(node.ended), 1)
+-     log(host, "NOD11 the stub gave no thread for the node's window; the node ticks without one")
+-   }
++   bind_wake(host)
++   store(ptr, address(pools) + 40, devices())
++   if table != worlds_most or Boots.worlds(&Boots.Boot(boot)) > worlds_most {
++     log(host, "NOD10 the boot record has more worlds than this node's table; raise 'worlds' in the node and its table")
++     return false
++   }
++   if host.thread(wrap(Boots.ordinal(&Boots.Boot(boot)) + 1), 0, deepest) == 0 {
++     log(host, "NOD11 the stub gave no thread for the node's worker")
++     return false
++   }
++   // The platform thread owns the HWND for its entire life, including creation and destruction.
++   let window = host.thread(wrap(Boots.ordinal(&Boots.Boot(boot)) + 3), u64(Boots.ordinal(&Boots.Boot(boot))), 1048576)
++   if window == 0 {
++     let absent = add(u32, address(node.ended), 1)
++     log(host, "NOD11 the stub gave no thread for the node's window; the node ticks without one")
++   }
++   Devices.open(devices())
+laws: node/ready
+
+bug: W27 return 12 on a busy object
+in: src/stub/host.puck
+- return if code == 11 then 4 else 3
++ return if code == 11 then 12 else 3
+laws: stub/fetch-answers
+
+bug: W28 no more live ticks after startup
+in: src/node/scheduler.puck
+- return wrap(w.began + (w.tick - w.since) * 1000000000
++ if w.tick > 0 { return never }
++   return wrap(w.began + (w.tick - w.since) * 1000000000
+laws: node/stub-program
+
+bug: W29 miss the quit on the switch by delaying the previous one
+in: bootstrap/Laws/StubQuitLaws.cs
+- Thread.Sleep(late.Next(0, 40));
++ Thread.Sleep(cut == 24 ? 100 : late.Next(0, 40));
++                     Console.WriteLine($"asked at cut {cut}");
+laws: stub/quit-switch
+
+bug: W30 silence the entire half-write series
+in: bootstrap/Laws/StubFaultLaws.cs
+- if now < at or (now > at and mode != 100) { return 0 }
++ if mode == 104 or now < at or (now > at and mode != 100) { return 0 }
+laws: stub/fault-install
+
+bug: W31 fail before every channel request
+in: src/stub/http.puck
+- if not endpoint(server, ipv4, port) { return false }
++ if not endpoint(server, ipv4, port) or c != null { return false }
+laws: stub/silent-channel
+
+bug: W32 report only the first eight process samples
+in: bootstrap/Laws/StubLaws.cs
+- samples.Add(held());
++ samples.Add(held());
++                 if (samples.Count == 8) throw new IOException("memory became unreadable");
+laws: stub/committed
+
+bug: W33 drop the recording vector group
+in: bootstrap/Laws/Vectors.cs
+- [.. Sources.SelectMany(s => s())]
++ [.. Sources.SelectMany(s => s()).Where(v => v.Dir != "recording")]
+laws: node/recordings
+
+bug: W34 double the size of the code pool
+in: src/stub/pool.puck
+- let pages = min(wrap(min(bytes, 0xFFFFFFFFFF) + 4095) / 4096, 1048576)
++ let pages = min(wrap(min(bytes, 0xFFFFFFFFFF) + 4095) / 2048, 1048576)
+laws: stub/pools-bounded
+
+bug: W35 give the wrong reason for bad rates
+in: src/node/plans.puck
+- if 50400 % max(p.rate, 1) != 0 or p.rate == 0 { return 1004 }
++ if 50400 % max(p.rate, 1) != 0 or p.rate == 0 { return 1003 }
+laws: node/plans-damaged
+
+bug: W36 allow only a tenth of the requested extra wait
+in: src/stub/http.puck
+- u64(wait) * 1000000000
++ u64(wait) * 100000000
+laws: stub/poll-patience
+
+bug: W37 forget every widened member
+in: bootstrap/Formats/Migration.cs
+- ops.Add(widens is { } w ? new MigrationOp.Extend(w.Signed, (uint)oAt, (uint)nAt, (uint)count, w.From, w.To) : new MigrationOp.CopyBytes((uint)oAt, (uint)nAt, (uint)(count * Measure.ScalarSize(to))));
++ if (widens is not null) return true;
++             ops.Add(widens is { } w ? new MigrationOp.Extend(w.Signed, (uint)oAt, (uint)nAt, (uint)count, w.From, w.To) : new MigrationOp.CopyBytes((uint)oAt, (uint)nAt, (uint)(count * Measure.ScalarSize(to))));
+laws: node/shared-struct-switch
+
+bug: W38 the three racing threads start too late
+in: bootstrap/Laws/StubLaws.cs
+- var (stop, least, most, calls) = (false, uint.MaxValue, 0u, 0L);
++ var (stop, least, most, calls) = (true, uint.MaxValue, 0u, 0L);
+laws: stub/retired-count
+
+bug: W39 the last frame never manages to take a slot
+in: bootstrap/Laws/NodeLaws.cs
+- static PresentSlot? ReadSlot(nint region, int bytes, bool keep = false) {
++ static PresentSlot? ReadSlot(nint region, int bytes, bool keep = false) {
++         if (keep) { Console.WriteLine("failed to take slot"); return null; }
+laws: node/snapshot
+
+bug: W40 resume every checkpoint a tick too early
+in: src/node/scheduler.puck
+- let t = if checkpoint == null then 0 else load(u64, held + 55)
++ let t = if checkpoint == null then 0 else sat(load(u64, held + 55) - 1)
+laws: stub/quit-installed
+
+bug: W41 lose the layout vector group
+in: bootstrap/Laws/Vectors.cs
+- [.. Sources.SelectMany(s => s())]
++ [.. Sources.SelectMany(s => s()).Where(v => v.Dir != "layout")]
+laws: node/layouts
+
+bug: W42 reject every store at the legal limit as a share failure
+in: src/stub/stub.puck
+- fn put(root: ptr, path: ptr) -> u32 {
++ fn put(root: ptr, path: ptr) -> u32 {
++   if Bytes.length(root, 513) == 512 {
++     say("refused: the store's write failed (share unavailable)\n")
++     return 1
++   }
+laws: stub/store-path-bounds
+
+bug: W43 close after sending a head request without reading the reply
+in: src/stub/http.puck
+- if not request(c, server, path, extra, u64(wait) * 1000000000) { return 8 }
++ if not request(c, server, path, extra, u64(wait) * 1000000000) { return 8 }
++   if wait == 0 {
++     close(c)
++     return 8
++   }
+laws: stub/quit-in-receive
+
+bug: W44 forget to force any certificate download
+in: bootstrap/Laws/StubNetworkLaws.cs
+- File.Delete(Path.Combine(store, "objects", certificate[3..]));
++ Console.WriteLine($"certificate still cached: {File.Exists(Path.Combine(store, "objects", certificate[3..]))}");
+laws: stub/lying-length

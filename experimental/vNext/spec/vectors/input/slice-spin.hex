@@ -1,6 +1,6 @@
 # branch after slice-right: switch at tick 2 to the added spin field, then apply slice-buttons
 # 61 bytes; the comment after each line is the offset of its first byte
-02 00 00 00 00 00 00 00 01 87 f8 21 cb 49 2d a8 # 0000
-9c 52 b2 ae 88 14 06 88 31 6f af bc 25 67 00 44 # 0010
-c7 ee 90 62 d3 6b 64 11 fc 00 00 01 00 00 00 06 # 0020
+02 00 00 00 00 00 00 00 01 3f 87 0c e7 a9 4d 60 # 0000
+49 3b 30 72 d4 c0 6f 42 e5 b8 bb c8 ac 1e 8a 73 # 0010
+e0 a5 06 43 7c 9d ab f3 ff 00 00 01 00 00 00 06 # 0020
 00 01 80 00 40 01 00 00 00 00 00 00 00          # 0030

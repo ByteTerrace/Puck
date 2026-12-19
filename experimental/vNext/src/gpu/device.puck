@@ -208,7 +208,7 @@ fn surface_waits(d: &Block, a: &SurfaceCall) -> bool {
 struct DeviceCall {
   info: Vk.DeviceCreateInfo
   queue: Vk.DeviceQueueCreateInfo
-  priority: f32
+  priority: float32
   core12: Vk.PhysicalDeviceVulkan12Features
   core13: Vk.PhysicalDeviceVulkan13Features
   id: Vk.PhysicalDevicePresentId2FeaturesKHR

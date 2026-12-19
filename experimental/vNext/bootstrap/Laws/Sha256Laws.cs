@@ -22,9 +22,9 @@ public static unsafe class Sha256Laws {
         module steps
 
         fn @all(%p: ptr) -> () effect node {
-          %a = load vec4<u32>, %p + 0
-          %b = load vec4<u32>, %p + 16
-          %c = load vec4<u32>, %p + 32
+          %a = load u32x4, %p + 0
+          %b = load u32x4, %p + 16
+          %c = load u32x4, %p + 32
           %r = sha256.rnds2 %a, %b, %c
           %s = sha256.rnds2 %b, %b, %a
           %t = sha256.rnds2 %r, %s, %r
@@ -89,8 +89,8 @@ public static unsafe class Sha256Laws {
               let x = a ^ b
               let y = wrap(b + c)
               let z = wrap(x * 3)
-              store(vec4<u32>, to, cpuid(leaf, sub))
-              store(vec4<u32>, to + 16, cpuid(sub, leaf))
+              store(u32x4, to, cpuid(leaf, sub))
+              store(u32x4, to + 16, cpuid(sub, leaf))
               return wrap(x + y * 5 + z * 7 + a * 11 + b * 13 + c * 17 + u64(leaf) * 19 + u64(sub) * 23)
             }
             """);

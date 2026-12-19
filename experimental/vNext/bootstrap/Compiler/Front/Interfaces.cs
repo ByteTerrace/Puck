@@ -15,7 +15,7 @@ public static class InterfaceChecker {
     static readonly Dictionary<string, Ty> Types = new(StringComparer.Ordinal) {
         ["bool"] = Ty.Bool, ["i8"] = new Ty.Plain(PType.Of(Kind.I8)), ["i16"] = new Ty.Plain(PType.Of(Kind.I16)), ["i32"] = Ty.I32, ["i64"] = Ty.I64,
         ["u8"] = new Ty.Plain(PType.Of(Kind.U8)), ["u16"] = new Ty.Plain(PType.Of(Kind.U16)), ["u32"] = Ty.U32, ["u64"] = Ty.U64,
-        ["f32"] = Ty.Float, ["ptr"] = Ty.Ptr, ["Host"] = Ty.Host,
+        ["float32"] = Ty.Float32, ["ptr"] = Ty.Ptr, ["Host"] = Ty.Host,
     };
 
     public static DeclaredInterface? Check(Syntax s, Diagnostics d) {
@@ -42,7 +42,7 @@ public static class InterfaceChecker {
                 if (Types.TryGetValue(text, out var t)) {
                     return t;
                 }
-                d.Add("T017", source, node.Span, $"{text} is no type an export passes; an interface's functions pass numbers, bools, f32, ptr and Host", new Edit(node.Span, "ptr"));
+                d.Add("T017", source, node.Span, $"{text} is no type an export passes; an interface's functions pass numbers, bools, float32, ptr and Host", new Edit(node.Span, "ptr"));
                 ok = false;
                 return null;
             }
@@ -54,7 +54,7 @@ public static class InterfaceChecker {
                 continue;
             }
             // A pure one may read what it is given and is no node code; it uses floats when its signature has one.
-            var effect = !f.Has("pure") ? Effect.Node : parameters.Append(result).Contains(Ty.Float) ? Effect.Present : Effect.Sim;
+            var effect = !f.Has("pure") ? Effect.Node : parameters.Append(result).Contains(Ty.Float32) ? Effect.Present : Effect.Sim;
             var signature = new Signature(Convention.Puck, parameters.Select(p => Checker.AbiOf(p!)!.Value).ToArray(), result is null ? null : Checker.AbiOf(result));
             exports.Add(new InterfaceExport(fname, signature, parameters.Select(p => p!).ToArray(), result ?? Ty.None, effect, 0, 0));
         }

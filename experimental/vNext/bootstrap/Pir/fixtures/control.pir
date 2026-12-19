@@ -43,7 +43,7 @@ fn @count(%self: ptr, %env: ptr) -> () effect sim {
 }
 
 # A compute entry with a bounded loop; reads its invocation id.
-fn @fill(%id: vec3<u32> @global_id) -> () effect gpu stage compute local(64, 1, 1) {
+fn @fill(%id: u32x3 @global_id) -> () effect gpu stage compute local(64, 1, 1) {
   %x = extract %id, 0
   %acc0 = const u32 0
   %acc = loop %k bound 4 carry(%a: u32 = %acc0) -> (u32) {
@@ -56,7 +56,7 @@ fn @fill(%id: vec3<u32> @global_id) -> () effect gpu stage compute local(64, 1, 
 }
 
 # What the front end proved, carried to its uses: a divisor a condition guards, a shift count, a vector's divisors.
-fn @facts(%a: i32, %b: i32, %v: vec2<u32>) -> (i32, vec2<u32>) effect pure {
+fn @facts(%a: i32, %b: i32, %v: u32x2) -> (i32, u32x2) effect pure {
   %zero = const i32 0
   %some = ne %b, %zero
   %q = if %some -> (i32) {

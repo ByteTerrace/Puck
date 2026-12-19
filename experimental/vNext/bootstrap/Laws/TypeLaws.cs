@@ -227,13 +227,25 @@ public static unsafe class TypeLaws {
     /// <summary>The interface product reads back whole, so whoever has it checks an importer as one who has the source does.</summary>
     [Law("types/interface")]
     public static void Interface() {
-        var c = Good(Vk, Queue, "module Kinds\nimport Vk\nexport enum Kind: i16 { none = 0 lost = -4 from gone retired former = 9 }\nexport set Bits: u64 { a = 1 b = 2 }\nexport struct Row { kind: Kind bits: [Bits; 2] at: vec2 stick: Stick wait: Vk.Semaphore retired left }\nexport const first: Kind = Kind.lost\nexport fn f(r: &Row, k: Kind) -> Bits { return r.bits[0] }\n");
+        var c = Good(Vk, Queue, "module Kinds\nimport Vk\nexport enum Kind: i16 { none = 0 lost = -4 from gone retired former = 9 }\nexport set Bits: u64 { a = 1 b = 2 }\nexport struct Row { kind: Kind bits: [Bits; 2] at: fixed64x2 stick: Stick wait: Vk.Semaphore retired left }\nexport const first: Kind = Kind.lost\nexport fn f(r: &Row, k: Kind) -> Bits { return r.bits[0] }\n");
         foreach (var m in c.Modules.Values) {
             var read = ModuleInterface.Decode(m.Bytes[m.Interface.Hash]);
             Assert.Equal(m.Interface.Hash, read.Hash, $"{m.Name}'s interface reads back");
             Assert.True(read.Exports.Equals(m.Interface.Exports) && read.Types.Equals(m.Interface.Types) && read.Constants.Equals(m.Interface.Constants), $"{m.Name}'s exports, types and constants read back equal");
         }
         Assert.Equal("Semaphore Submit", string.Join(' ', c.Modules["Vk"].Interface.Types.Select(t => ((Ty.Record)t).Name)), "what is not exported is not in it");
+    }
+
+    /// <summary>Views and results that may not be there read back as they were: what they hold, whether they write, and the length a type says.</summary>
+    [Law("types/interface-of-views")]
+    public static void InterfaceOfViews() {
+        var c = Good("module Seen\nexport struct Cursor { rest: [u8] to: &[u16] }\nexport fn a(v: [u8]) -> u64 { return length(v) }\nexport fn b(v: &[u8]) -> u64 { return length(v) }\nexport fn c(v: [u8; 8]) -> u64 { return length(v) }\nexport fn d(v: [u8; 4294967295]) -> u64 { return length(v) }\nexport fn e(v: [u16]) -> [u16]? { return none }\nexport fn f(v: [u16]) -> [u16] { return v }\nexport fn g(v: [u16]) -> u16? { return none }\nexport fn h(v: [u16]) -> u16 { return 0 }\nexport fn i(r: &Cursor) -> u64 { return length(r.rest) }\n");
+        var m = c.Modules["Seen"];
+        var read = ModuleInterface.Decode(m.Bytes[m.Interface.Hash]);
+        Assert.Equal(m.Interface.Hash, read.Hash, "the interface reads back");
+        Assert.True(read.Exports.Equals(m.Interface.Exports) && read.Types.Equals(m.Interface.Types), "its exports and types read back equal");
+        Assert.Equal("a:[u8]->u64 b:&[u8]->u64 c:[u8; 8]->u64 d:[u8; 4294967295]->u64 e:[u16]->[u16]? f:[u16]->[u16] g:[u16]->u16? h:[u16]->u16 i:&Seen.Cursor->u64", string.Join(' ', read.Exports.Select(e => $"{e.Name}:{string.Join(',', e.Parameters)}->{e.Result}")), "each type says itself");
+        Assert.Equal("fn(ptr,u64)->u64 fn(ptr)->u64 fn(ptr,u64)->ptr,u64 fn(ptr,u64)->u16,bool", string.Join(' ', new[] { "b", "c", "e", "g" }.Select(n => read.Exports.First(e => e.Name == n).Signature.Text)), "what an image's records hash (spec/abi.md §1, §4)");
     }
 
     // ---- images that disagree (spec/image.md §5)
@@ -279,7 +291,7 @@ public static unsafe class TypeLaws {
         Assert.Equal(22u, Binds(old, "Drawing", next, "Queue"), "an importer built before the struct grew");
         Assert.Equal(22u, Binds(next, "Drawing", old, "Queue"), "an importer built after it");
         var queue = old.Modules["Queue"].Code!;
-        var wrong = queue with { Exports = new[] { queue.Exports[0] with { Signature = Signature.Puck(AbiType.U64).Hash } } };
+        var wrong = queue with { Exports = new[] { queue.Exports[0] with { Signature = Signature.Puck(Kind.U64).Hash } } };
         Assert.Equal(23u, Bound(stub, store, old, "Drawing", wrong), "same interface but the wrong ABI signature");
         var privateEdit = Good(Vk.Replace("secret: u32 = 7", "secret: u32 = 9", StringComparison.Ordinal), Queue, Drawing);
         Assert.Equal(0u, Binds(old, "Drawing", privateEdit, "Queue"), "a private edit leaves the binding intact");

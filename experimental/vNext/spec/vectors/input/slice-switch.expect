@@ -1,7 +1,7 @@
 meaning: the trace's tick 301: the switch to plan/slice-constant by its full hash, then the stick
 expect: accept
-sha256: 81ffe61d323fbbddbc9e3cb0827f82ba74d6c0251c6193cc6c0378c8c4adc56c
+sha256: ee065c728b10c117a7d32b32b89c7dac3a93e1b4eef1056f3aec26e40467d56d
 in.plan: slice-constant
 tick: 301
-switch: a5984b58dda2e9586a88266a84f4ed3dca3a138f4a31a18d9ec2d47fab1c8545
+switch: 90e6a7b45a790436b769589c127bbb3a64a6b4df5dd87e7008dfe98e22e9f263
 records: routes 0 commands 1 samples 0 events 0 acks 0

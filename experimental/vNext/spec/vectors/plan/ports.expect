@@ -1,11 +1,11 @@
 meaning: a zone with a sampled inbound port, an inbound and an outbound event port, and a sampled export
 expect: accept
-sha256: cbb2c6611d429f1e72f7a6271e559fecdf296263e86fc221fae7dc64e039483f
+sha256: b48e24cb99c3eb4a9792e1fdc3978b61bc3e4e1b2509d8ee5a35808c8095d7f0
 kind: world
 os: any
 family: zone
 sim-plan: 805f8d4b9e122479479ebb27b146afa2ed08cc3695a0f87d20bbd64c04fa86f4
-present-schema: 0ccfd127101f751ae1f1a53e4856975f44936bb441d63233d6d71e4ce28d4f65
+present-schema: 82b1f627750b043aafac15453b6b5a9e80da92c94d871b7fd4fb94119b96c0ed
 arena-digest: 1dad5aa85526e2ba901ece2b685d0f794094a124e99e856d3743451acc85ab33
 code: 1:4a7e331f[]
 blocks: _world@0+536 shape@576+32

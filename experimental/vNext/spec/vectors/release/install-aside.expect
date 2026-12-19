@@ -1,6 +1,6 @@
 meaning: an install record with a checkpoint of each world set aside, one of them beside none older
 expect: accept
-sha256: 4226bcdb693c0786e7ed89d9f40eaadd50a2b804a6720301b69ba0a928d9ade0
+sha256: 75dff5585877cc5b002613886b80c346b075b7bba989d9031a8ac10035702ee0
 in.kind: install
 launches: 64116d91 --trial
 worlds: slice:f17b8e06 slice:e8d22dc9

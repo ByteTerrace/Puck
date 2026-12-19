@@ -74,27 +74,32 @@ A required prefix overrides the skip. A selection left empty by skipping slow la
 prints it and, when it fails, gives the `--again` command that repeats it. `--soak` goes on with new seeds for the minutes it is given and
 ends with 1 when any round failed: something for a machine with nothing else to do.
 
-**Planting.** `--plant` takes the small bugs listed in `bootstrap/Laws/planted/`, one at a time, builds a copy of the tree with it, and says which law
-noticed. A bug that none noticed needs a law, or a line in the list that says why it changes nothing that matters (`harmless:`). It needs a clean
-tree whose laws are built, writes only under `out/plant`, and ends where the copy's libraries are not the checkout's byte for byte once
-a bug is out. A law that fails is asked again, and has noticed only when it fails again (`bootstrap/Laws/Planting.cs`; laws `runner/plant*`).
-`--without a,b` asks again about each bug that a law whose name begins so noticed, without those laws: what they add. A bug takes from 10 s
-to 4 minutes, longest where no law notices, so the lists are run now and then and not on every landing. Law `runner/planted-stand` keeps them true to the sources.
+**Planting.** Build Release and run `--plant [word ...]`. Words match any part of a bug, list or file name in
+`bootstrap/Laws/planted/*.txt`. Each block has a `bug:` name, an `in:` file or directory ending in `/`, one
+`- ` per old line and `+ ` per replacement line, then `laws:` followed by whole law names or groups ending
+in `/`. Separate blocks with a blank line. The old text must occur once. Law `runner/planted-stand` checks
+the lists and their selections.
 
-Machine code a planted compiler made can do anything, so each run of the laws under a bug is a process of its own, with all it starts, and has bounds on its
-time, its processes and what it may commit (3 GiB) and write (4 GiB); one that reaches a bound is ended, and the bug counts as noticed
-(`bootstrap/Laws/Confined.cs`). No bug goes in while the machine has less than 12 GB left to commit: the tool waits and says so once. Each bug is
-written to `out/plant/journal-<commit>.txt`, on the disk, before it goes in, and its verdict after, so the file says what was in when a machine
-stopped, and how much memory each took. The next run at that commit goes on from there, and tries a bug that was never judged again only with `--retry`.
-`--jobs 2` tries two at once; with a display and other work on the machine, leave it at one. A bug marked `withheld:` is never planted: three were in
-when a PC hung, and each names the law that is about it.
+Each bug gets one line. The named laws run in lanes until a failure. A witness must fail again alone and
+hold in a clean copy. Only `--plant --quick` also searches the quick engine laws after a miss. A missed bug
+fails the exam unless `harmless:` explains it. A missing witness, bad build, unavailable selection or crash
+cannot count as detection. A `withheld:` entry is never tried.
 
-Laws share one process. The runner uses the logical processor count (two to eight lanes), starting laws with longer
+The tool uses fresh private copies under `out/laws`. Puck edits use the built runner directly. For C# it
+checks the clean library against the checkout once per project and rebuilds just that project per edit.
+It waits for 12 GiB of commit room before planting. `Confined` bounds each build and run to ten minutes.
+A Windows job limits the tree to 3 GiB and 64 processes and watches for 4 GiB written. On Linux, `setsid`
+and `prlimit` give each run its own process group with per-process data and file limits. The tool checks
+the group size while it runs and ends remaining members on exit.
+
+Laws share one process. The runner uses the logical processor count (two to twelve lanes), starting laws with longer
 deadlines and slow laws first. Hold shared fixtures in a `Lazy<T>` and keep them safe for concurrent readers.
 `System.GC.HeapHardLimit` in `Laws.csproj` bounds the managed heap at 768 MiB for the fixtures and concurrent work.
 
 Mark a law that takes `Desktop.Turn` or measures performance with `Alone = true` (`Alone: true` in a law source).
 These run one at a time after all lanes finish. `Slow` controls `--fast` independently.
+Use `MappedModules.Headless` for a store whose node needs no display. `node/stub-program` launches the
+installed game with the real platform on each system.
 
 Law `m2/replay` plays 10,000 ticks of a recorded stick through the real stub and node, with three hot updates, one of which migrates
 the state. It holds every tick's chain and state to the model, and the model's state after every tick to one digest that was worked out
@@ -104,12 +109,12 @@ Each law has 60 seconds by default; one that takes over a third of that on an id
 (`Within`) with the reason. A law is named while it runs, every 20 seconds, so a hang is seen while it happens. A timeout fails the law by name and frees
 its lane. Native code may still be running on the background thread. After the other laws finish, the runner ends
 any remaining children and exits 1. Missing prerequisites are grouped at the end. With `--first-failure`, no new
-law starts after a failure and the runner names the laws it did not reach.
+law starts after a failure and the runner names the laws it did not reach. If a timed-out law still holds
+the desktop, later laws that ask for it go straight on that list. Other laws continue.
 
 A law that opens a window or a graphics device has the desktop and the card to itself on the whole machine: it waits for its turn
-(`Desktop.Turn`, which `Gpu.Open` takes), says which run has it, and the wait is not counted as its time. A law that starts a
-program which opens one takes the turn itself. A slow law's line, and every failure's, ends with what else the machine did meanwhile:
-the processors others kept busy, and the other runs of laws there were.
+(`Desktop.Turn`, which `Gpu.Open` takes), reports the wait and stops its own clock until it gets the turn.
+A law that starts a program which opens one takes the turn itself.
 
 From a repository checkout, any change under `experimental/vNext/` selects this solution in both
 `puck gate --merge-base <base>` and its `--fast` form. Each builds vNext separately in Release with

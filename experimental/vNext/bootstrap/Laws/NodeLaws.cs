@@ -11,9 +11,11 @@ namespace Puck.Laws;
 /// threads, pages and time from <see cref="NodeHost"/>.
 /// </summary>
 public static unsafe partial class NodeLaws {
-    internal static WorldProduct Product => MappedModules.Node.Value is { } c && c.Succeeded
+    internal static WorldProduct Product => ProductOf(MappedModules.Node.Value);
+
+    internal static WorldProduct ProductOf(Compiled c) => c.Succeeded
         ? c.Worlds.Single(w => w.World == (OperatingSystem.IsWindows() ? "Windows" : "Linux"))
-        : throw new LawFailure($"the node composes:\n{string.Join("\n", MappedModules.Node.Value.Diagnostics)}");
+        : throw new LawFailure($"the node composes:\n{string.Join("\n", c.Diagnostics)}");
 
     static ModuleProduct Entry => MappedModules.Node.Value.Modules["Scheduler"];
     static readonly Digest Release = Digest.Of("a release"u8);
@@ -136,8 +138,8 @@ public static unsafe partial class NodeLaws {
             var held = 0L;
             if (leg.Spin is { } turns) {
                 var spin = shape[layouts[plan.Blocks[1].Layout].Locate("spin").Offset..];
-                BinaryPrimitives.WriteInt64LittleEndian(spin, held = Fixed.Add(FixedType.Fixed, BinaryPrimitives.ReadInt64LittleEndian(spin),
-                    Fixed.Mul(FixedType.Fixed, Fixed.FromSnorm16(BinaryPrimitives.ReadInt16LittleEndian(seat)), Fixed.Literal(FixedType.Fixed, turns))));
+                BinaryPrimitives.WriteInt64LittleEndian(spin, held = Fixed.Add(Kind.Fixed64, BinaryPrimitives.ReadInt64LittleEndian(spin),
+                    Fixed.Mul(Kind.Fixed64, Fixed.FromSnorm16(BinaryPrimitives.ReadInt16LittleEndian(seat)), Fixed.Literal(Kind.Fixed64, turns))));
             }
             var bytes = input.Encode();
             chain = Chain.Next(chain, world, 0, t, plan.Hash, bytes);
@@ -179,6 +181,32 @@ public static unsafe partial class NodeLaws {
         Assert.Equal((3, 1), (h.Views, h.Mapped), "at the end it holds the plan that runs with its code and its seat's type, and the recording: nothing of the plan it left");
     }
 
+    // ---- the tick thread's clock
+
+    /// <summary>
+    /// A tick begins when it is due however long the one before it took: the thread waits from when its work ended, not from when its turn began. Each tick of
+    /// a recording takes 3 ms here, and one takes 40, after which those that came due run at once and the next ones are on time again.
+    /// </summary>
+    [Law("node/tick-on-time")]
+    public static void TickOnTime() {
+        using var h = Host(Slices.First);
+        var recording = h.Store.Put(Record(Slice.World, 300).Encode());
+        var begins = new List<ulong>();
+        h.Logged = line => {
+            if (line.Contains(": tick ", StringComparison.Ordinal)) {
+                begins.Add(h.Now);
+                h.Work(begins.Count == 100 ? 40_000_000UL : 3_000_000);
+            }
+        };
+        h.Start(Boot(new BootWorld("slice", Slices.First.Worlds.Single().Plan.Hash, Slice.World, recording)));
+        h.Settle();
+        Stop(h);
+        Assert.Equal(300, begins.Count, "the ticks of the recording");
+        var late = begins.Select((at, i) => (Tick: i + 1, By: (long)(at - begins[0]) - (i * 1_000_000_000L / 60))).Where(x => x.Tick is <= 100 or > 110).ToList();
+        var wrong = late.Where(x => Math.Abs(x.By) > 1).ToList();   // a due time is a whole nanosecond
+        Assert.True(wrong.Count == 0, $"{wrong.Count} of {late.Count} ticks do not begin when due; the first, tick {wrong.FirstOrDefault().Tick}, is off by {wrong.FirstOrDefault().By} ns");
+    }
+
     // ---- switch: slice step 6 without its frame
 
     /// <summary>
@@ -195,9 +223,9 @@ public static unsafe partial class NodeLaws {
         served.CopyTo(h.Store);
         var recording = Record(Slice.World, Trace.Ticks);
         var constant = Slices.Text.Replace("0.004", "0.006", StringComparison.Ordinal);
-        var field = constant.Replace("  vel: vec2 = (0, 0)\n", "  vel: vec2 = (0, 0)\n  spin: fixed = 0.25\n", StringComparison.Ordinal);
-        var typed = constant.Replace("pos: vec2 =", "pos: vec2<i32> =", StringComparison.Ordinal).Replace("clamp(pos + vel,", "clamp(sat(pos + sat(round(vel))),", StringComparison.Ordinal)
-            .Replace("at: f32x2 = shown(pos)", "at: vec2<i32> = shown(pos)", StringComparison.Ordinal).Replace("size + at", "size + f32(at)", StringComparison.Ordinal);
+        var field = constant.Replace("  vel: fixed64x2 = (0, 0)\n", "  vel: fixed64x2 = (0, 0)\n  spin: fixed64 = 0.25\n", StringComparison.Ordinal);
+        var typed = constant.Replace("pos: fixed64x2 =", "pos: i32x2 =", StringComparison.Ordinal).Replace("clamp(pos + vel,", "clamp(sat(pos + sat(round(vel))),", StringComparison.Ordinal)
+            .Replace("at: float32x2 = shown(pos)", "at: i32x2 = shown(pos)", StringComparison.Ordinal).Replace("size + at", "size + float32(at)", StringComparison.Ordinal);
         WorldProduct? second = null, third = null;
         var seen = Follow(h, 0, t => {
             if (t == 100) {
@@ -242,7 +270,7 @@ public static unsafe partial class NodeLaws {
     public static void SharedStructSwitch() {
         const string moods = "module Moods\nexport enum Mood: u8 { calm = 0 angry = 7 retired tired = 2 from sleepy }\nexport struct Face { mood: Mood age: i16 seen: u8 low: i64 high: u64 }\n";
         var edited = moods.Replace("u8 { calm = 0 angry = 7", "u32 { calm = 0 furious = 7 from angry glad = 9", StringComparison.Ordinal).Replace("age: i16", "years: i64 from age", StringComparison.Ordinal).Replace("seen: u8 low: i64 high: u64", "low: i128 high: u128 retired seen", StringComparison.Ordinal);
-        string Shape(string face) => Slices.Text.Replace("input steer", "import Moods\ninput steer", StringComparison.Ordinal).Replace("  vel: vec2 = (0, 0)\n", $"  vel: vec2 = (0, 0)\n  face: Moods.Face = {face}\n", StringComparison.Ordinal);
+        string Shape(string face) => Slices.Text.Replace("input steer", "import Moods\ninput steer", StringComparison.Ordinal).Replace("  vel: fixed64x2 = (0, 0)\n", $"  vel: fixed64x2 = (0, 0)\n  face: Moods.Face = {face}\n", StringComparison.Ordinal);
         var session = new Session();
         Compiled Made(string module, string face) {
             var c = session.Compile([new Source("moods.puck", module), new Source("slice.puck", Shape(face))], true);
@@ -275,7 +303,7 @@ public static unsafe partial class NodeLaws {
     [Law("node/refusals")]
     public static void Refusals() {
         var first = Slices.First.Worlds.Single();
-        var spin = Slices.Edit("  vel: vec2 = (0, 0)\n", "  vel: vec2 = (0, 0)\n  spin: fixed = 0.25\n").Worlds.Single();
+        var spin = Slices.Edit("  vel: fixed64x2 = (0, 0)\n", "  vel: fixed64x2 = (0, 0)\n  spin: fixed64 = 0.25\n").Worlds.Single();
         var constant = Slices.Constant.Worlds.Single();
         using var h = Host(Slices.First, Slices.Constant);
         h.Store.Put(spin.Bytes);
@@ -348,7 +376,7 @@ public static unsafe partial class NodeLaws {
     [Law("node/memory")]
     public static void Memory() {
         var plain = Slices.First.Worlds.Single();
-        var spun = Slices.Edit("  vel: vec2 = (0, 0)\n", "  vel: vec2 = (0, 0)\n  spin: fixed = 0.25\n").Worlds.Single();
+        var spun = Slices.Edit("  vel: fixed64x2 = (0, 0)\n", "  vel: fixed64x2 = (0, 0)\n  spin: fixed64 = 0.25\n").Worlds.Single();
         var back = plain with { Plan = plain.Plan with { Migrations = new[] { new MigrationEntry(spun.Plan.ArenaDigest, new MigrationOp[] { new MigrationOp.CopyBytes(64, 64, 32) }) } } };
         using var h = Host(Slices.First);
         h.Store.Put(spun.Bytes);
@@ -703,7 +731,7 @@ public static unsafe partial class NodeLaws {
     public static void Snapshot() {
         const int Ticks = 12_000;
         var first = Slices.First.Worlds.Single();
-        var spin = Slices.Edit("  vel: vec2 = (0, 0)\n", "  vel: vec2 = (0, 0)\n  spin: fixed = 0.25\n").Worlds.Single();
+        var spin = Slices.Edit("  vel: fixed64x2 = (0, 0)\n", "  vel: fixed64x2 = (0, 0)\n  spin: fixed64 = 0.25\n").Worlds.Single();
         var constant = Slices.Constant.Worlds.Single();
         var other = Slices.Edit("shown(pos)", "shown(vel)").Worlds.Single();
         Assert.True(other.Plan.PresentSchema != first.Plan.PresentSchema, "the third plan shows other fields");

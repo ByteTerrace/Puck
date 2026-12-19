@@ -1,6 +1,6 @@
 meaning: an install record with a trial stub not yet attempted: the selector launches the trial with --trial; two worlds of one family were created on this machine
 expect: accept
-sha256: 73459b44b83251482b6880f91c605f30bed40b74aa3c52e6f2ce575a0cdea6d2
+sha256: 100cdb78899b6b49e06ccf5da30c6865866539a2d5477373b3fe6be8224d4243
 in.kind: install
 launches: 64116d91 --trial
 worlds: slice:f17b8e06 slice:e8d22dc9

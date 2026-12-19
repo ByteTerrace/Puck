@@ -1,8 +1,8 @@
 meaning: a node swapped in, whose run is export 3: two worlds of one family, then a zone
 expect: accept
-sha256: 7e2515c02324445d94d26148150314593f5344a6bcbbf9ade1882485f1ab1f4d
+sha256: 43cbb2b48afe557c0fd5819ca909e647e6d6ba37b7d9829dc208ffa5bcfaa4b3
 reason: switch
 run-ordinal: 3
 manifest: 1 453fdf494d58b529ce04b49b0c1e8ea9ed8a143f6313118e437058445a3fabae
 node-plan: dd74468d79b7a5e2bad7aaad9d3dab5fd26f539a20e83431c96124228a4c90e3
-worlds: slice:6adffdc8:67fc35c1:live slice:b7ff58e9:67fc35c1:live zone:6fd433e1:cbb2c661:live
+worlds: slice:6adffdc8:779e3385:live slice:b7ff58e9:779e3385:live zone:6fd433e1:b48e24cb:live

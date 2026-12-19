@@ -3,29 +3,23 @@ using Puck.Formats;
 
 namespace Puck.Pir;
 
-/// <summary>PIR's scalar kinds (spec/pir.md §2). <c>ptr</c> is a CPU address, only in sim, present and node code.</summary>
-public enum Kind { Bool, I8, I16, I32, I64, I128, U8, U16, U32, U64, U128, Fixed, Fixed32, Snorm16, F16, F32, Ptr }
-
-/// <summary>A PIR type: a scalar kind, or a vector of 2 to 4 of one.</summary>
+/// <summary>A PIR type: a kind (spec/pir.md §2), or a vector of 2 to 4 of one. <c>ptr</c> is a CPU address, only in sim, present and node code.</summary>
 public sealed record PType(Kind Kind, int Lanes = 1) {
     public bool IsVector => Lanes > 1;
     public PType Element => this with { Lanes = 1 };
     public static PType Of(Kind k) => new(k);
     public static PType Vec(Kind k, int n) => new(k, n);
-    public static readonly PType Bool = new(Kind.Bool), I32 = new(Kind.I32), U32 = new(Kind.U32), F32 = new(Kind.F32), Ptr = new(Kind.Ptr), Fixed = new(Kind.Fixed);
+    public static readonly PType Bool = new(Kind.Bool), I32 = new(Kind.I32), U32 = new(Kind.U32), Float32 = new(Kind.Float32), Ptr = new(Kind.Ptr), Fixed64 = new(Kind.Fixed64);
 
-    public bool IsFloat => Kind is Kind.F16 or Kind.F32;
-    public bool IsFixed => Kind is Kind.Fixed or Kind.Fixed32;
-    public bool IsInt => Kind is >= Kind.I8 and <= Kind.U128;
-    public bool IsSigned => Kind is >= Kind.I8 and <= Kind.I128;
+    public bool IsFloat => Kind.IsFloat;
+    public bool IsFixed => Kind.IsFixed;
+    public bool IsInt => Kind.IsInt;
+    public bool IsSigned => Kind.IsSigned;
     public bool IsNumeric => IsFloat || IsFixed || IsInt || Kind == Kind.Snorm16;
     /// <summary>The bits one lane's value takes.</summary>
-    public int Width => Kind switch {
-        Kind.Bool or Kind.I8 or Kind.U8 => 8, Kind.I16 or Kind.U16 or Kind.Snorm16 or Kind.F16 => 16, Kind.I32 or Kind.U32 or Kind.Fixed32 or Kind.F32 => 32, Kind.I128 or Kind.U128 => 128, _ => 64,
-    };
+    public int Width => Kind.Size * 8;
 
-    public static string Name(Kind k) => k.ToString().ToLowerInvariant();
-    public override string ToString() => Lanes == 1 ? Name(Kind) : $"vec{Lanes}<{Name(Kind)}>";
+    public override string ToString() => Lanes == 1 ? Kind.Name : $"{Kind.Name}x{Lanes}";
 }
 
 /// <summary>An SSA value: its name (without the %) and its type.</summary>
@@ -81,6 +75,12 @@ public sealed record Binary(Value Result, Arith Op, Mode Mode, Value A, Value B)
 public sealed record MultiplyWide(Value Result, Value A, Value B, bool Carryless = false) : Instr {
     public override IEnumerable<Value> Defines => [Result];
     public override IEnumerable<Value> Uses => [A, B];
+}
+
+/// <summary>CRC-32C of a state, a u32, and the eight bytes of a u64 after it (spec/arithmetic.md §3).</summary>
+public sealed record Checksum(Value Result, Value State, Value Word) : Instr {
+    public override IEnumerable<Value> Defines => [Result];
+    public override IEnumerable<Value> Uses => [State, Word];
 }
 
 /// <summary>
@@ -181,7 +181,7 @@ public sealed record Atomic(Value Result, AtomicOp Op, Value Address, int Offset
 public enum Sha256Op { Rnds2, Msg1, Msg2 }
 
 /// <summary>
-/// Node code only (spec/pir.md §3.6): one of the processor's SHA-256 steps on <c>vec4&lt;u32&gt;</c>. Not every processor has them, so the
+/// Node code only (spec/pir.md §3.6): one of the processor's SHA-256 steps on <c>u32x4</c>. Not every processor has them, so the
 /// code around one asks <see cref="CpuId"/> first.
 /// </summary>
 public sealed record Sha256Step(Value Result, Sha256Op Op, Seq<Value> Words) : Instr {

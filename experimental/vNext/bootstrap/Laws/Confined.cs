@@ -25,7 +25,7 @@ public static unsafe partial class Confined {
 
     public static Ran Run(Bounds most, string directory, IReadOnlyDictionary<string, string>? environment, string program, params string[] args) {
         if (OperatingSystem.IsLinux()) {
-            (program, args) = ("prlimit", [$"--data={(long)most.Memory << 20}", program, .. args]);
+            (program, args) = ("setsid", ["prlimit", $"--data={(long)most.Memory << 20}", $"--fsize={(long)most.Written << 20}", program, .. args]);
         }
         var start = new ProcessStartInfo(program, args) { WorkingDirectory = directory, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
         foreach (var (name, value) in environment ?? new Dictionary<string, string>()) {
@@ -40,6 +40,7 @@ public static unsafe partial class Confined {
         while (!p.WaitForExit(50)) {
             var (peak, written) = job?.Used ?? default;
             stopped = clock.Elapsed.TotalSeconds > most.Seconds ? $"it did not end in {most.Seconds} s"
+                : OperatingSystem.IsLinux() && Descendants.Parents(p.Id).Count > most.Processes ? $"over {most.Processes} processes"
                 : peak >= ((long)most.Memory << 20) * 31 / 32 ? $"its processes reached {peak >> 20} MiB of the {most.Memory} they may hold together"
                 : written > (long)most.Written << 20 ? $"it wrote over {most.Written} MiB" : null;
             if (stopped is not null) {
@@ -54,9 +55,13 @@ public static unsafe partial class Confined {
         }
         var used = job?.Used ?? default;
         var left = job?.Running ?? 0;
-        job?.End();  // what it left would hold its output open, and this wait with it
+        // A descendant may outlive the runner and hold its output open. End only our private group.
+        if (OperatingSystem.IsLinux()) Kill(-p.Id, 9);
+        else job?.End();
         return new(p.ExitCode, output.Result + errors.Result, stopped, used.Peak >> 20, used.Written >> 20, left);
     }
+
+    [LibraryImport("libc", EntryPoint = "kill")] private static partial int Kill(int group, int signal);
 
     sealed class Job : IDisposable {
         nint handle;

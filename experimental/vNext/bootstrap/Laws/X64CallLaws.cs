@@ -14,16 +14,16 @@ public static unsafe partial class X64CallLaws {
     public static void Floats() {
         var sb = new System.Text.StringBuilder("module m\n");
         foreach (var op in new[] { "add", "sub", "mul", "div", "min", "max" }) {
-            sb.Append($"fn @{op}(%a: f32, %b: f32) -> (f32) effect floats {{\n  %r = {op} %a, %b\n  return %r\n}}\n");
+            sb.Append($"fn @{op}(%a: float32, %b: float32) -> (float32) effect floats {{\n  %r = {op} %a, %b\n  return %r\n}}\n");
         }
         foreach (var op in new[] { "eq", "ne", "lt", "le", "gt", "ge" }) {
-            sb.Append($"fn @{op}(%a: f32, %b: f32) -> (u32) effect floats {{\n  %c = {op} %a, %b\n  %one = const u32 1\n  %zero = const u32 0\n  %s = select %c, %one, %zero\n  %r = if %c -> (u32) {{\n    %t = add %s, %one\n    yield %t\n  }} else {{\n    yield %s\n  }}\n  return %r\n}}\n");
+            sb.Append($"fn @{op}(%a: float32, %b: float32) -> (u32) effect floats {{\n  %c = {op} %a, %b\n  %one = const u32 1\n  %zero = const u32 0\n  %s = select %c, %one, %zero\n  %r = if %c -> (u32) {{\n    %t = add %s, %one\n    yield %t\n  }} else {{\n    yield %s\n  }}\n  return %r\n}}\n");
         }
-        sb.Append("fn @neg(%a: f32, %b: f32) -> (f32) effect floats {\n  %r = neg %a\n  return %r\n}\n");
-        sb.Append("fn @abs(%a: f32, %b: f32) -> (f32) effect floats {\n  %r = abs %a\n  return %r\n}\n");
-        sb.Append("fn @pick(%a: f32, %b: f32) -> (f32) effect floats {\n  %c = lt %a, %b\n  %k = const f32 0.1\n  %r = select %c, %a, %k\n  return %r\n}\n");
-        foreach (var t in new[] { "i32", "u32", "i64", "u64", "fixed", "fixed32", "snorm16" }) {
-            sb.Append($"fn @from_{t}(%a: {t}) -> (f32) effect floats {{\n  %r = convert f32, %a\n  return %r\n}}\n");
+        sb.Append("fn @neg(%a: float32, %b: float32) -> (float32) effect floats {\n  %r = neg %a\n  return %r\n}\n");
+        sb.Append("fn @abs(%a: float32, %b: float32) -> (float32) effect floats {\n  %r = abs %a\n  return %r\n}\n");
+        sb.Append("fn @pick(%a: float32, %b: float32) -> (float32) effect floats {\n  %c = lt %a, %b\n  %k = const float32 0.1\n  %r = select %c, %a, %k\n  return %r\n}\n");
+        foreach (var t in new[] { "i32", "u32", "i64", "u64", "fixed64", "fixed32", "snorm16" }) {
+            sb.Append($"fn @from_{t}(%a: {t}) -> (float32) effect floats {{\n  %r = convert float32, %a\n  return %r\n}}\n");
         }
         var m = Parser.Parse(sb.ToString());
         Verifier.Verify(m);
@@ -56,7 +56,7 @@ public static unsafe partial class X64CallLaws {
             Same((uint)n, From("u32"), $"u32 {(uint)n}");
             Same(n, From("i64"), $"i64 {n}");
             Same((ulong)n, From("u64"), $"u64 {(ulong)n}");
-            Same((float)((decimal)n / 65536), From("fixed"), $"fixed {n}");
+            Same((float)((decimal)n / 65536), From("fixed64"), $"fixed {n}");
             Same((int)n / 65536f, From("fixed32"), $"fixed32 {(int)n}");
             Same(MathF.Max((short)n / 32767f, -1f), From("snorm16"), $"snorm16 {(short)n}");
         }
@@ -80,23 +80,23 @@ public static unsafe partial class X64CallLaws {
         var pir = $$"""
             module m
 
-            extern @weigh {{Conv}} "test" "weigh" (i32, f32, i64, f32, u8, f32, i16, f32, u64, f32) -> (i64) effect node
+            extern @weigh {{Conv}} "test" "weigh" (i32, float32, i64, float32, u8, float32, i16, float32, u64, float32) -> (i64) effect node
 
             extern @short {{Conv}} "test" "short" (i64) -> (i16) effect node
 
-            extern @half {{Conv}} "test" "half" (f32) -> (f32) effect node
+            extern @half {{Conv}} "test" "half" (float32) -> (float32) effect node
 
             fn @all(%n: i32) -> (i64) effect node {
-              %b = const f32 2
+              %b = const float32 2
               %c = const i64 3
-              %d = const f32 4
+              %d = const float32 4
               %e = const u8 250
-              %f = const f32 6
+              %f = const float32 6
               %g = const i16 -7
-              %h = const f32 8
+              %h = const float32 8
               %i = const u64 9
-              %j = const f32 10
-              %h2 = call @half(%h) -> (f32)
+              %j = const float32 10
+              %h2 = call @half(%h) -> (float32)
               %r = call @weigh(%n, %b, %c, %d, %e, %f, %g, %h2, %i, %j) -> (i64)
               return %r
             }
@@ -156,7 +156,7 @@ public static unsafe partial class X64CallLaws {
         // Float work in the Puck function uses the registers Win64 preserves; C# keeps its own floats in them.
         var body = string.Concat(Enumerable.Range(1, 15).Select(i => $"  %f{i} = add %f{i - 1}, %x\n"));
         var sum = string.Concat(Enumerable.Range(1, 15).Select(i => $"  %s{i} = add %s{i - 1}, %f{i}\n"));
-        var pir = $"module m\n\nfn @churn(%x: f32) -> (f32) effect floats {{\n  %f0 = mul %x, %x\n{body}  %s0 = mul %f0, %x\n{sum}  return %s15\n}}\n\nfn @narrow(%a: u8, %b: i16, %c: bool, %d: u32) -> (i64) effect pure {{\n  %a2 = convert i64, %a\n  %b2 = convert i64, %b\n  %one = const i64 100\n  %two = const i64 200\n  %c2 = select %c, %one, %two\n  %d2 = convert i64, %d\n  %s = add.wrap %a2, %b2\n  %t = add.wrap %s, %c2\n  %r = add.wrap %t, %d2\n  return %r\n}}\n";
+        var pir = $"module m\n\nfn @churn(%x: float32) -> (float32) effect floats {{\n  %f0 = mul %x, %x\n{body}  %s0 = mul %f0, %x\n{sum}  return %s15\n}}\n\nfn @narrow(%a: u8, %b: i16, %c: bool, %d: u32) -> (i64) effect pure {{\n  %a2 = convert i64, %a\n  %b2 = convert i64, %b\n  %one = const i64 100\n  %two = const i64 200\n  %c2 = select %c, %one, %two\n  %d2 = convert i64, %d\n  %s = add.wrap %a2, %b2\n  %t = add.wrap %s, %c2\n  %r = add.wrap %t, %d2\n  return %r\n}}\n";
         using var native = Native.Load(pir, ["churn", "narrow"]);
         var churn = (delegate* unmanaged<float, float>)native.Entry("churn");
         double a = 1.5, b = 2.5, c = 3.5, d = 4.5, e = 5.5, g = 6.5, total = 0;
@@ -184,12 +184,12 @@ public static unsafe partial class X64CallLaws {
             ("bool", ["true", "false", "true"], [1, 0, 1]), ("i8", ["-128", "0", "127"], [-128, 0, 127]), ("u8", ["0", "200", "255"], [0, 200, 255]),
             ("i16", ["-32768", "1", "32767"], [-32768, 1, 32767]), ("u16", ["0", "1", "65535"], [0, 1, 65535]), ("i32", ["-2147483648", "5", "2147483647"], [int.MinValue, 5, int.MaxValue]),
             ("u32", ["0", "5", "4294967295"], [0, 5, uint.MaxValue]), ("i64", ["-9223372036854775808", "5", "9223372036854775807"], [long.MinValue, 5, long.MaxValue]),
-            ("u64", ["0", "5", "18446744073709551615"], [0, 5, -1]), ("fixed", ["-1", "0.5", "2"], [-65536, 32768, 131072]), ("fixed32", ["-1", "0.5", "2"], [-65536, 32768, 131072]),
+            ("u64", ["0", "5", "18446744073709551615"], [0, 5, -1]), ("fixed64", ["-1", "0.5", "2"], [-65536, 32768, 131072]), ("fixed32", ["-1", "0.5", "2"], [-65536, 32768, 131072]),
         };
         var strides = new[] { 1, 2, 3, 4, 8, 12, 24 };
         var pir = "module m\n\n" + string.Concat(kinds.Select(k => $"table @t_{k.Type} {k.Type} [{string.Join(", ", k.Values)}]\n\n"))
             + string.Concat(kinds.Select(k => $"fn @at_{k.Type}(%i: u32) -> ({k.Type}) effect pure {{\n  %p = prove %i, 0, 2\n  %x = lookup {k.Type}, @t_{k.Type}, %p\n  return %x\n}}\n\nfn @last_{k.Type}() -> ({k.Type}) effect pure {{\n  %i = const u32 2\n  %x = lookup {k.Type}, @t_{k.Type}, %i\n  return %x\n}}\n\n"))
-            + "table @f f32 [0.5, -2]\n\nfn @at_f32(%i: u32) -> (f32) effect floats {\n  %p = prove %i, 0, 1\n  %x = lookup f32, @f, %p\n  return %x\n}\n\n"
+            + "table @f float32 [0.5, -2]\n\nfn @at_f32(%i: u32) -> (float32) effect floats {\n  %p = prove %i, 0, 1\n  %x = lookup float32, @f, %p\n  return %x\n}\n\n"
             + string.Concat(strides.Select(s => $"fn @step_{s}(%p: ptr, %i: i32) -> (i64) effect node {{\n  %q = index %p, %i, {s}\n  %b = offset %q + -8\n  %x = load i64, %b + 8\n  return %x\n}}\n\n"))
             + "fn @many(%p: ptr, %i: u32) -> (i64) effect node {\n  %k = const i64 3\n" + string.Concat(Enumerable.Range(0, 20).Select(n => $"  %a{n} = offset %p + {8 * n}\n"))
             + string.Concat(Enumerable.Range(0, 20).Select(n => $"  %q{n} = index %a{n}, %i, 8\n  %x{n} = load i64, %q{n} + 0\n  %y{n} = mul.wrap %x{n}, %k\n  store %y{n}, %q{n} + 0\n"))
@@ -203,7 +203,7 @@ public static unsafe partial class X64CallLaws {
             }
             Assert.Equal(raw[2], native.Call($"last_{type}"), $"a table of {type} at a constant");
         }
-        Assert.Equal(-2f, ((delegate* unmanaged<uint, float>)native.Entry("at_f32"))(1), "a table of f32");
+        Assert.Equal(-2f, ((delegate* unmanaged<uint, float>)native.Entry("at_f32"))(1), "a table of float32");
         var bytes = Enumerable.Range(0, 512).Select(i => (byte)(i * 7)).ToArray();
         var words = Enumerable.Range(1, 64).Select(i => (long)i).ToArray();
         fixed (byte* b = bytes) {

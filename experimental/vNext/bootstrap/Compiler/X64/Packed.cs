@@ -16,7 +16,7 @@ public enum PackedOp : byte {
 }
 
 /// <summary>
-/// A CPU <c>vec4&lt;u32&gt;</c> is one xmm register (SSE4.1, below x86-64-v3's floor), since the operations made for it take it
+/// A CPU <c>u32x4</c> is one xmm register (SSE4.1, below x86-64-v3's floor), since the operations made for it take it
 /// whole; every other vector stays its lanes. An operation the processor has no form of goes lane by lane and comes back.
 /// A vector of four lanes just read from one or two others is a shuffle, and those reads are never made.
 /// </summary>

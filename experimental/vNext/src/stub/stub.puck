@@ -360,24 +360,29 @@ fn range(server: ptr, text: ptr, first_text: ptr, last_text: ptr) -> u32 {
   if first == 18446744073709551615 or last == 18446744073709551615 { return usage() }
   let part = Os.reserve(16777216)
   if u64(part) == 0 { return 1 }
-  let info = stack(128)
-  let code = Http.range(server, digest, first, last, part, 16777216, info)
+  let info = stack(Http.Response)
+  let code = Http.range(server, digest, first, last, part, 16777216, &info)
   if code != 0 {
     say_http(code)
     return 1
   }
   let hash = stack(32)
-  Sha256.hash(part, load(u64, info + 8), hash)
+  Sha256.hash(part, info.length, hash)
   say("206 bytes ")
-  say_number(load(u64, info + 16))
+  say_number(info.first)
   say("-")
-  say_number(load(u64, info + 24))
+  say_number(info.last)
   say("/")
-  say_number(load(u64, info + 32))
+  say_number(info.total)
   say(" ")
   say_hex(hash, 32)
   say("\n")
   return 0
+}
+
+fn say_tag(info: &Http.Response) {
+  let tag = info.tag[0..min(u64(info.tagged), 64)]
+  Os.out(address(tag), length(tag))
 }
 
 fn head(server: ptr, channel: ptr, known: ptr, wait_text: ptr) -> u32 {
@@ -387,15 +392,14 @@ fn head(server: ptr, channel: ptr, known: ptr, wait_text: ptr) -> u32 {
     say_refusal("REL", 5)
     return 1
   }
-  // Http builds the ETag of the known name in a buffer made for a manifest's name.
   if u64(known) != 0 and not name(known, stack(32)) { return usage() }
   let text = Os.reserve(1048576)
   if u64(text) == 0 { return 1 }
-  let info = stack(128)
-  let code = Http.head_of(server, channel, known, u32(wait), text, 1048576, info)
+  let info = stack(Http.Response)
+  let code = Http.head_of(server, channel, known, u32(wait), text, 1048576, &info)
   if code == 304 {
     say("304 ")
-    Os.out(info + 40, u64(min(load(u32, info + 104), 64)))
+    say_tag(&info)
     say("\n")
     return 0
   }
@@ -404,11 +408,11 @@ fn head(server: ptr, channel: ptr, known: ptr, wait_text: ptr) -> u32 {
     return 1
   }
   let hash = stack(32)
-  Sha256.hash(text, load(u64, info + 8), hash)
+  Sha256.hash(text, info.length, hash)
   say("200 ")
-  Os.out(info + 40, u64(min(load(u32, info + 104), 64)))
+  say_tag(&info)
   say(" ")
-  say_number(load(u64, info + 8))
+  say_number(info.length)
   say(" ")
   say_hex(hash, 32)
   say("\n")
@@ -1027,8 +1031,8 @@ fn update_from(root: ptr, server: ptr, selected: ptr, plays: ptr, played: u32, w
     say("refused: no memory for a channel head; running the installed release\n")
     return 0
   }
-  let info = stack(128)
-  let code = Http.head_of(server, channel, known, 0, latest, 1048576, info)
+  let info = stack(Http.Response)
+  let code = Http.head_of(server, channel, known, 0, latest, 1048576, &info)
   if code == 304 { return 0 }
   if code != 0 {
     say("the channel gave no head (")
@@ -1036,7 +1040,7 @@ fn update_from(root: ptr, server: ptr, selected: ptr, plays: ptr, played: u32, w
     say("); running the installed release\n")
     return 0
   }
-  let size = load(u64, info + 8)
+  let size = info.length
   let m = stack(512)
   let accepted_name = stack(32)
   Sha256.hash(latest, size, accepted_name)
@@ -1162,15 +1166,15 @@ fn first_install(root: ptr, server: ptr, channel: ptr, own_text: ptr) -> u32 {
   }
   let latest = Os.reserve(1048576)
   if u64(latest) == 0 { return 1 }
-  let info = stack(128)
-  let code = Http.head_of(server, channel, null, 0, latest, 1048576, info)
+  let info = stack(Http.Response)
+  let code = Http.head_of(server, channel, null, 0, latest, 1048576, &info)
   if code != 0 {
     say("refused: the channel gave no head (")
     say_number(u64(code))
     say(")\n")
     return 1
   }
-  let size = load(u64, info + 8)
+  let size = info.length
   let m = stack(512)
   let zero = stack(32)
   let verdict = accept(root, server, channel, latest, size, zero, 0, m, own)
@@ -1579,6 +1583,7 @@ fn launch(root: ptr, given: ptr, manifest: ptr, named: ptr, sequence: u64, first
       say("refused: the boot record's pages\n")
       return 1
     }
+    Host.set_boot(record)
     let result = run(target, host, block, record)
     Os.release(record)
     if result != 1 {

@@ -66,7 +66,7 @@ off  size    field
 8    4       GPU code target: 1 (SPIR-V 1.6 for Vulkan 1.3)
 12   4       pass count N, 1 to 16
 16   4       constant bytes length C
-20   16      f32 clear[4] (linear RGBA)
+20   16      float32 clear[4] (linear RGBA)
      N passes, each:
        D vertex, D fragment
        D push layout (zero when absent), u32 push size
@@ -84,7 +84,7 @@ Wait for acquire at `COLOR_ATTACHMENT_OUTPUT`, transition from `UNDEFINED` for c
 
 Zero the push block each pass. `from` and `to` are byte offsets. Destinations strictly increase. Each source writes
 `count > 0` four-byte words within the block. Kind 1 copies from constant bytes, kind 4 from current present bytes.
-Kinds 2 and 3 convert present `fixed` and `fixed32` respectively to `f32`. Only these may set `interpolate` to 1.
+Kinds 2 and 3 convert present `fixed64` and `fixed32` respectively to `float32`. Only these may set `interpolate` to 1.
 With a valid previous half use `previous + (current − previous) × (alpha / 65536)`, otherwise use current.
 `FrameProgram.cs` checks these fields and source bounds (`FRM07`) given the present size. The executor (`drawing.puck`)
 has room for 64 sources a pass and 1024 present bytes.

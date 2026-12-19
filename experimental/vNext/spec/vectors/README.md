@@ -110,16 +110,16 @@ Of [layout.md](../layout.md): bytes.
 | `enum` | accept | enums over u32, i16 and a set over u64: numbers sorted, a renamed and a retired value, one in a struct in an array, and a default no name has |
 | `ports-world` | accept | plan/ports: seat, arrivals, departures and visitor, with next_seq initially 1 |
 | `position` | accept | plan/ports: pos exports only the position pair, 16 bytes |
-| `push-draw` | accept | the draw pass's push block by the gpu rule: at vec2&lt;f32> @0, size f32 @8, color vec4&lt;f32> @16 (std430), 32 bytes |
+| `push-draw` | accept | the draw pass's push block by the gpu rule: at float32x2 @0, size float32 @8, color float32x4 @16 (std430), 32 bytes |
 | `refuse-default-run` | refuse LAY12 | rich with its last default run moved to offset 0, out of order |
 | `refuse-duplicate-key` | refuse LAY06 | two fields with the key 'a' |
 | `refuse-enum-gpu` | refuse LAY04 | an enum in a push block, which holds its number instead |
 | `refuse-enum-number` | refuse LAY15 | two values of an enum with the number 3 |
 | `refuse-enum-order` | refuse LAY99 | an enum's values out of the order of their numbers |
 | `refuse-enum-range` | refuse LAY15 | a number outside the enum's u8 |
-| `refuse-fixed-gpu` | refuse LAY04 | a push block holding a fixed: GPU blocks hold i32, u32, f32 and f16 only |
-| `refuse-float-state` | refuse LAY04 | a state block holding an f32: state holds no floats |
-| `refuse-forward` | refuse LAY03 | vec2's element points at type 5, which is not earlier in the table |
+| `refuse-fixed-gpu` | refuse LAY04 | a push block holding a fixed64: GPU blocks hold i32, u32, float32 and float16 only |
+| `refuse-float-state` | refuse LAY04 | a state block holding a float32: state holds no floats |
+| `refuse-forward` | refuse LAY03 | fixed64x2's element points at type 5, which is not earlier in the table |
 | `refuse-handle` | refuse LAY13 | a handle naming a u32 field, not a pool |
 | `refuse-key-chars` | refuse LAY11 | a key with a '-' in it |
 | `refuse-kind` | refuse LAY99 | a type record of kind 15, which no type has |
@@ -131,12 +131,12 @@ Of [layout.md](../layout.md): bytes.
 | `refuse-trailing` | refuse LAY99 | slice-shape with one byte after its end |
 | `refuse-truncated` | refuse LAY01 | slice-shape cut short |
 | `rich` | accept | a pool of 3 structs, a handle into it, a stream, an i16 array, a bool defaulting to true, a fixed defaulting to 0.5 renamed from 'velocity', and a retired key |
-| `slice-shape-renamed` | accept | the shape block after 'position: vec2 = (0, 0) from pos': key position, was [pos] (form A's lineage) |
-| `slice-shape-spin` | accept | the layout edit: shape with spin: fixed added, 40 bytes |
-| `slice-shape` | accept | the slice's shape block: pos and vel, vec2&lt;fixed> each, 32 bytes; its SHA-256 is shape's layout hash |
+| `slice-shape-renamed` | accept | the shape block after 'position: fixed64x2 = (0, 0) from pos': key position, was [pos] (form A's lineage) |
+| `slice-shape-spin` | accept | the layout edit: shape with spin: fixed64 added, 40 bytes |
+| `slice-shape` | accept | the slice's shape block: pos and vel, fixed64x2 each, 32 bytes; its SHA-256 is shape's layout hash |
 | `slice-world` | accept | the slice's world block: the seat pad's Stick command at offset 0 (spec/layout.md §6) |
 | `stick` | accept | std.input's Stick seat type: x, y snorm16 and buttons u16, 6 bytes |
-| `wide` | accept | 128-bit integers: a u128 at 16 after a bool, an i128 defaulting to -1, a vec2&lt;i128>, and a pool of two u128, 16-aligned like them |
+| `wide` | accept | 128-bit integers: a u128 at 16 after a bool, an i128 defaulting to -1, an i128x2, and a pool of two u128, 16-aligned like them |
 
 Laws beside one for each file: `layout/no-invalid-default`, `layout/stream-starts-zero`.
 
@@ -152,7 +152,7 @@ Of [layout.md](../layout.md): bytes.
 | `rich-padding` | refuse LAY10 | a padding byte after alive is not zero |
 | `rich-stream` | refuse LAY10 | the stream's inc is even |
 | `rich` | accept | the rich block with one live person (slot 0, generation 1, hp 100) and a seeded stream |
-| `shape-min` | refuse LAY10 | pos.y holds fixed MIN, which is not a value |
+| `shape-min` | refuse LAY10 | pos.y holds fixed64 MIN, which is not a value |
 | `shape` | accept | a shape block with pos.x = 0.25 and vel.x = -0.004, accepted |
 
 Laws beside one for each file: `restore/live-pool-padding`.
@@ -231,7 +231,7 @@ Of [plan.md](../plan.md): bytes.
 | `refuse-unsorted` | refuse PLN09 | ports out of key order |
 | `slice-color` | accept | after the colour edit: only the frame program differs, so sim-plan equals the slice's and state hashes run on unchanged |
 | `slice-constant` | accept | after the constant edit (accel 0.006): only shape's image differs; the arena digest is the slice's, so the switch carries state by identity |
-| `slice-spin` | accept | after the field edit (spin: fixed added): a derived migration from the slice's arena digest copies the world block, pos and vel |
+| `slice-spin` | accept | after the field edit (spin: fixed64 added): a derived migration from the slice's arena digest copies the world block, pos and vel |
 | `slice` | accept | the slice's world plan: one seat (pad: Stick), one instance (shape at 64, tick ordinal 0, reading the seat), one present field (pos), the frame program of frame/slice |
 | `two-bindings` | accept | two instances of the caller image, bound to two different answer images: two code entries, two mapped bindings |
 
@@ -263,14 +263,14 @@ Of [frame.md](../frame.md): bytes.
 |---|---|---|
 | `refuse-kind` | refuse FRM06 | a pass of kind 3 |
 | `refuse-magic` | refuse FRM05 | a frame program of version 9 |
+| `refuse-passes` | refuse FRM06 | a frame of 17 passes |
 | `refuse-push-size` | refuse FRM03 | a push block of 136 bytes |
 | `refuse-source` | refuse FRM07 | the colour source writing 5 floats from offset 16 of a 32-byte block |
 | `refuse-trailing` | refuse FRM99 | the slice's frame program with one byte after its constants |
 | `refuse-truncated` | refuse FRM04 | the slice's frame program cut inside its first pass |
+| `refuse-vertices` | refuse FRM06 | a pass that draws nothing |
 | `slice-color` | accept | the colour edit: the constant bytes change, nothing else |
 | `slice` | accept | the slice's draw pass: clear (0.05, 0.05, 0.08, 1) to the swapchain, 3 vertices, push at &lt;- shown(pos) interpolated, size 0.1 and color (1, 0.6, 0.1, 1) from the constant bytes |
-
-Laws beside one for each file: `frame/color-write-after-write`.
 
 ### calls
 
@@ -508,7 +508,7 @@ Of [pir.md](../pir.md): PIR text, in `bootstrap/Pir/fixtures`.
 | `refuse/lookup` | refuse PIR13 |  |
 | `refuse/nonbool-if` | refuse PIR04 |  |
 | `refuse/parse` | refuse PIR01 | A missing comma between operands. |
-| `refuse/push-layout` | refuse PIR10 | A push block that puts a vec4&lt;f32> at 8, where std430 puts it at 16. |
+| `refuse/push-layout` | refuse PIR10 | A push block that puts a float32x4 at 8, where std430 puts it at 16. |
 | `refuse/recursion` | refuse PIR09 | @f calls itself. |
 | `refuse/shift` | refuse PIR13 |  |
 | `refuse/stage` | refuse PIR10 | A vertex entry without its @position result. |
@@ -517,7 +517,7 @@ Of [pir.md](../pir.md): PIR text, in `bootstrap/Pir/fixtures`.
 | `refuse/twice` | refuse PIR02 | %b is defined twice. |
 | `refuse/types` | refuse PIR04 | add of an i32 and a u32. |
 | `refuse/undefined` | refuse PIR03 | %y is defined inside the if region and used after it: no definition reaches the use. |
-| `refuse/yield` | refuse PIR06 | The then region yields an f32 where the if declares i32. |
+| `refuse/yield` | refuse PIR06 | The then region yields a float32 where the if declares i32. |
 | `shape` | accept | The slice in PIR as spec/pir.md §7 gives it, with the rest step of 32a7ec74d2. |
 | `stripes` | accept | A loop that ends early in one half of the picture and at its bound in the other, its carried values drawn as colours. |
 

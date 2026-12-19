@@ -15,16 +15,16 @@ The order and punctuation shown are the grammar; whitespace is flexible. Names a
 module Lift
 input lever: Stick
 state {
-  height: fixed = 0
-  offset: fixed = 0.1
+  height: fixed64 = 0
+  offset: fixed64 = 0.1
 }
-const stride: fixed = 0.01
+const stride: fixed64 = 0.01
 tick {
   height = clamp(height + lever.y * stride, -1, 1)
 }
 pass paint: graphics(screen, clear = (0, 0, 0, 1)) {
-  push { at: f32x2 = (shown(offset), shown(height)),
-         ink: f32x4 = (0, 1, 1, 1) }
+  push { at: float32x2 = (shown(offset), shown(height)),
+         ink: float32x4 = (0, 1, 1, 1) }
   vertex(i: vertex_index) -> position {
     (corner(i) + at, 0, 1)
   }
@@ -42,7 +42,7 @@ world Hall {
 
 The block sets the effect. In a tick, read state, input and constants by name. Assign only state. Assignments take effect immediately. An unassigned field keeps its value. Stick components like `lever.x` and `lever.y` are normalized to −1 through 1. Use parentheses, unary minus, multiplication before addition and subtraction, and `clamp(value, low, high)`.
 
-Write whole or decimal numbers without suffixes. Context supplies the type. Simulation uses saturating fixed point in metres, wide `fixed` (Q48.16) or narrow `fixed32` (Q16.16). Round to nearest, ties to even. Use `wide(value)` before arithmetic on a narrow field and `narrow(value)` to saturate back. Every state field needs a numeric default. A new field starts there. Changing a constant leaves live state alone.
+Write whole or decimal numbers without suffixes. Context supplies the type. Simulation uses saturating fixed point in metres, wide `fixed64` (Q48.16) or narrow `fixed32` (Q16.16). Round to nearest, ties to even. Use `fixed64(value)` before arithmetic on a narrow field and `fixed32(value)` to saturate back. Every state field needs a numeric default. A new field starts there. Changing a constant leaves live state alone.
 
 Only the pass uses floats. In the push block, `shown` converts a state snapshot to screen units (one per metre). Push a pair in horizontal, vertical order and an RGBA tuple. The vertex result joins a pair with depth and w. For indices 0 to 2, `corner` supplies a triangle's three offsets. The fragment result colours it. Use the screen and draw settings shown.
 
@@ -54,13 +54,13 @@ Change the offset declaration and insert the migration between the tick and pass
 offset: fixed32 = 0.1
 migrate {
   height = old.height
-  offset = narrow(old.offset)
+  offset = fixed32(old.offset)
 }
 ```
 
 Use the same output directory for both versions. `check` accepts a draft with no old layout and leaves the types of
 `old` reads open. Building it requires the previous plan and layout (`F004` if missing).
-At the next edit remove that migration. Names carry identity. To rename height, write `level: fixed = 0 from height` and use level for its state references. Keep that lineage on later edits.
+At the next edit remove that migration. Names carry identity. To rename height, write `level: fixed64 = 0 from height` and use level for its state references. Keep that lineage on later edits.
 
 ### 3 · Remote lift
 
@@ -83,7 +83,7 @@ world Hall {
 
 ## Beyond the page
 
-What the slice's `vec2` state and the stub need, in the same style: one way to write each thing, and context gives the
+What the slice's `fixed64x2` state and the stub need, in the same style: one way to write each thing, and context gives the
 type. The page above stays the whole of what a world's author meets first.
 
 ### 4 · Values and control
@@ -91,14 +91,14 @@ type. The page above stays the whole of what a world's author meets first.
 ```puck
 module Meter
 input lever: Stick
-struct Reach { low: fixed high: fixed }
+struct Reach { low: fixed64 high: fixed64 }
 state {
-  pos: vec2 = (0, 0)
+  pos: fixed64x2 = (0, 0)
   count: u32 = 0
   retired total
 }
-const limits: [fixed; 3] = (0.25, 0.5, 1)  // a table: read by index
-fn within(x: fixed, reach: Reach) -> fixed {
+const limits: [fixed64; 3] = (0.25, 0.5, 1)  // a table: read by index
+fn within(x: fixed64, reach: Reach) -> fixed64 {
   if x < reach.low { return reach.low }
   return min(x, reach.high)
 }
@@ -115,21 +115,21 @@ tick {
 }
 ```
 
-- **Types:** `bool`, `i8`…`i128`, `u8`…`u128` (each twice the one before), `fixed`, `fixed32`, `vec2` `vec3` `vec4` (of `fixed`, or `vec2<i32>`), a `struct`, an `enum` (§10),
-  and in a pass `f32`, `f32x2` `f32x3` `f32x4`. A number nothing else types is `i32` when whole, else `fixed` (`f32` in a pass).
+- **Types:** `bool`, `i8`…`i128`, `u8`…`u128` (each twice the one before), `fixed64`, `fixed32`, a `struct`, an `enum` (§10), and in a pass `float32`. A name says
+  what a value is, then its bits, then its lanes: `fixed64x2`, `i32x4` and `float32x3` are vectors, of 2 to 4. A number nothing else types is `i32` when whole, else `fixed64` (`float32` in a pass).
 - **Values:** `let` keeps its value, `var` changes. Each needs a type or a first value, and is read only where every path gave
   it one. A struct names its members. Names are distinct, inside a module too, and a
   module's own stand throughout it, whatever their order.
 - **Operators,** loosest first: `or`, `and`, `not`; `== != < <= > >=`, which do not chain; `|`, `^`, `&`, `<< >>`, `+ -`, `* / %`;
   unary `-` and `~`. `if c then a else b` is a value. `and` and `or` run their right side only when it matters.
-- **Functions:** `clamp min max abs wide narrow round floor`, and a type's name converts: `fixed(n)`, `u8(x)`. `fn` sees its parameters
+- **Functions:** `clamp min max abs round floor`, and a type's name converts: `fixed64(n)`, `fixed32(x)`, which saturates, `u8(n)`. `fn` sees its parameters
   only and ends in `return`; its blocks hold statements, and the last may be a call. A pass's blocks end in their value. No recursion.
 - **Loops** stop: `for i in a..b` counts up to but not including `b`, `while c bound N` asks `c` before each round and runs at
   most `N`, so it never asks more than `N` times, and a `for` whose length is not known to be small states its `bound` too. With `bound N`, `i` stays below `a + N`. `i` has its ends' type; two bare whole
   numbers make it `u32`, or `i32` when either is negative: `for i in -8..8`. `for i: i8 in -8..8` names another.
 - **Whole numbers are proved.** `+ - *` must fit their type, a divisor must not be zero, a shift must be below the width, an index
   inside its table. Ranges come from loops, comparisons, `clamp`, `min`, `max`, `&` and `%`. Where a range is not enough, `wrap(a + b)` keeps the
-  low bits (of everything inside it) and `sat(a + b)` saturates the one operation. `fixed` always saturates and needs neither.
+  low bits (of everything inside it) and `sat(a + b)` saturates the one operation. `fixed64` always saturates and needs neither.
 - **Whole products, and longer numbers.** `mul_wide(a, b)` is all of a product: a `u128` of two `u64`, an `i128` of two `i64`.
   `add_carry(a, b, carry)` adds two `u64` and a `bool` and gives a struct, `sum` and `carry`; `sub_borrow(a, b, borrow)` gives
   `difference` and `borrow`. Nothing is lost, so nothing is proved. `u64(p >> 64)` and `wrap(u64(p))` are a `u128`'s two words, and
@@ -138,6 +138,8 @@ tick {
   the type `u64`. For every set bit in `b`, the result includes `a` shifted left by that bit's index, combined by `^`. `clmul(x, 0xFFFFFFFFFFFFFFFF)`
   has at each bit whether the ones of `x` up to there are odd: what lies between two quotes, sixty-four characters at a time. It is the product of checksums and of hashes
   over fields of two.
+- **A checksum.** `crc32(h, x)` is CRC-32C's state, a `u32`, after the eight bytes of a `u64`; a checksum begins with `0xFFFFFFFF` and ends with `~h`. It is linear, so words that
+  differ alike give states that differ alike, whatever the words: multiply what it gives before it serves a table.
 - **A word's bits.** On `u32` and `u64`: `rotl(x, n)` and `rotr(x, n)` move `x`'s bits `n` places up or down, those that leave one end
   entering at the other; `n` has `x`'s type and counts modulo the width, so nothing is proved. `popcount(x)` is how many bits are one;
   `lzcnt(x)` and `tzcnt(x)` are the zeros above the highest one and below the lowest, the width when `x` is 0. `bswap(x)`, on `u16` too, has
@@ -228,7 +230,7 @@ fn line(host: Host) { host.log("ready", length("ready")) }
   there, and is seen by every thread in one order, which no `load` or `store` around it crosses. Plain loads stay in order, and so
   do plain stores: write a block, then `store` the word that says it is ready, and whoever `load`s that word sees the block. Only a
   `load` may be seen before an earlier `store`; where that matters, make the store an `exchange` (`pir.md` §3.4).
-- **Four words at once:** `load(vec4<u32>, p)` and `store(vec4<u32>, p, v)` read and write 16 bytes, lowest lane first, at any address.
+- **Four words at once:** `load(u32x4, p)` and `store(u32x4, p, v)` read and write 16 bytes, lowest lane first, at any address.
   The operators and `bswap` work by lane, and `(a.y, a.z, a.w, b.x)` puts lanes together. `sha256_rnds2(hgdc, feba, words)`,
   `sha256_msg1(a, b)` and `sha256_msg2(a, b)` are the processor's SHA-256 steps (`pir.md` §3.6). Not every processor has them: ask
   `cpuid(leaf, subleaf)`, which gives `(eax, ebx, ecx, edx)`, or the host's `cpu()`, and keep a portable path beside them. A tick runs
@@ -440,6 +442,73 @@ Swift's `@unknown default`. Sets are Swift's option sets. Retiring a number with
 constants would serve for sets as well, and Vulkan's C header does that; but then a stage passes where an access is needed, and
 synchronization takes both, as bare `u64`s, side by side.
 
+### 11 · Views
+
+```puck
+module Fields
+export struct Cursor { rest: [u8] }
+
+// The text up to the next stop, which the cursor then passes; none without one.
+export fn until(r: &Cursor, stop: u8) -> [u8]? {
+  let text = r.rest
+  for i in 0..length(text) bound 4294967295 {
+    if text[i] == stop {
+      r.rest = text[i + 1..]
+      return text[0..i]
+    }
+  }
+  return none
+}
+export fn sum(data: [u8], last: &[u8; 4]) -> u32 {
+  let count = load(u32, data) else { return 0 }
+  let line = stack(Cursor)
+  line.rest = data[4..] else { return 0 }
+  var total = count
+  while length(line.rest) > 0 bound 4294967295 {
+    let word = until(&line, 32) else { break }
+    total = wrap(total + u32(length(word)))
+  }
+  last[0] = u8(total & 255)
+  return total
+}
+```
+
+- **A view** `[T]` is an address and how many `T` lie there, and only reads them. `&[T]` writes them too, passes as a `[T]` of the same `T`, and
+  passes on as `v` or `&v` (unlike `&Cursor`, which needs `&line`). What is reached through a view that only reads only reads, including views
+  inside it. `[T; 4]` and `&[T; 4]` have their length in their type: one passes as `[T]` or `&[T]`, and any view proved or checked by `else` to have 4 passes as one.
+- `length(v)` is its elements as a `u64` and `size(v)` its bytes, 2^32 − 1 at most: as many as a loop's `bound` may be.
+- **Where they come from.** Where `[u8]` is asked for (a parameter, a member, or `let s: [u8] = "..."`), text gives one without the zero that ends it
+  (`let s = "..."` alone is a `ptr`); a constant table passes where `[T]` is asked for or is sliced by `table[a..b]`; and an array in state or in a struct in
+  memory is `&[T; N]`, or `[T; N]` through a view that only reads. `stack([u8; 64])` is up to 1 MiB of zeroed memory of the function's own, as `&[u8; 64]`,
+  and `stack(Cursor)` a struct there, as `&Cursor`. `claim([T], p, n)` or `claim(&[T], p, n)` is the author's word that `n` `T` lie at `p`, with `n` proved or
+  checked to fit in 2^32 − 1 bytes, and `address(v)` gives the address back. Nobody checks the address, so both are node code.
+- `v[i]` is an element, read or assigned, whole or by a member, and `&v[i]` refers to one that is a struct. `v[a..b]` is the part from `a` up to but not
+  including `b`, and `v[a..]` the rest; a part from the start writes `0`, `v[0..b]`. Indices and ends are whole numbers of up to 64 bits (a signed one proved
+  or checked `>= 0`). `load(u32, v)` and `store(u32, v, x)` read and write little-endian bytes at the start of `[u8]` (`&[u8]` for `store`), at any address:
+  a whole number or vector of them, an enum or a set, and nothing that some bytes are not, as a struct, a `bool`, a fraction, an address or a view.
+- **Each access lies inside,** proved, or the `let`, `var` or assignment it stands in ends with `else { ... }`, which leaves by `return`, `break` or `continue`
+  where one does not. The `else` answers for every access, `claim` and call to its left, in order, and what it checked holds for the code after the statement
+  (not inside the `else`). A call statement such as `store(u32, v, x)`, a `return`, a condition, and what stands behind `and`, `or` or `then` take no `else`;
+  there an access is proved.
+- **`T?`** is the result of a function that may have no answer, by `return none`, over a scalar, view, enum or struct without an array; `return x` gives `x`.
+  Such a call stands in a `let`, `var` or assignment with `else` — even to pass `none` on, write `let x = until(&r, 10) else { return none }`. Nothing else has that type.
+- **What is proved** comes from ranges (§4) and from one kind of fact, `a + k <= b` of two `u64`s that have names, where the length of a view with a name is one
+  (`var at = 0` is `i32`, so write `var at: u64 = 0`, and bind a conversion as `let n = u64(count)` before comparing). A comparison teaches both ways;
+  `let x = y + k` teaches only `x <= y + k` (so `x <= length(v)` does not prove `y + k <= length(v)`), `let s = v[0..n]` teaches `length(s) <= n` (reach `s` by
+  `length(s)`), and `v[a..b]` keeps a fact for its length only when `a` is a constant. A `for` teaches that its counter is below the end it began with, and what
+  is at most `min(y, z)` is at most either. Numbers and views in memory (`r.rest`) have no name; take one out by `let`. What stands in `wrap` or `sat` teaches
+  nothing. An assignment forgets what was known of its name, a loop what was known of all that its body assigns, and a loop's end teaches nothing, since its
+  `bound` may have ended it.
+- **A place** is a reference, a view whose type says its length, or one whose elements hold views, `&[[u8]]`. It stands in a parameter or a `let` (inferred
+  without `: ...`, as `: [u8; 4]` and `: &Cursor` are written only on parameters) and nowhere else, so it has one origin.
+- **A buffer ends with its function.** No view of one, or of an array in one, is returned, stored in a place that is not the function's own, or given to a call beside such a place that could keep it.
+- Two views may lie over one another: each load sees every store before it, and no pass takes anything else for granted.
+- Views stand in no state, input, constant, cell or foreign call. An export takes them, and gives one view or one number, either with a `?` (`abi.md` §1). A tick may call
+  what only reads through views. Writing through one is node code.
+
+The facts are ABCD's inequality graph (Bodík, Gupta and Sarkar, PLDI 2000), asked on demand and without a solver, so every compiler answers alike; that an access is proved or refused and never
+checked in silence is Wuffs'. `let ... else` is Rust's, and `T?` Zig's. Why, and what it costs: `design/views.md`.
+
 ## Diagnostics
 
 `path:line:column: error CODE: problem`, then the fix as edits; `puckc check --json` gives both as data. Some fixes only
@@ -457,24 +526,27 @@ For example, `sat(round(old.pos))` rounds a fixed vector to whole numbers and sa
 | `S005` `S006` `S007` `S008` `S009` | a `while` without `bound`; nesting past 200; `&&` for `and`; chained comparisons; a file past 1,048,576 characters, which is refused whole and has no fix |
 | `N001` `N002` `N003` `N004` | an unknown name, with the nearest; a name used twice, or a function named `tick` or `migrate` as those blocks are; a second tick, state, pass or stage; an unknown module |
 | `N005` `N006` `N007` `N008` | an unknown convention, stage output or input; a constant or struct defined by itself; `old` outside a migrate; a name of the wrong kind |
-| `N009` `N010` `N011` `N012` `N013` | state or an input out of reach; an unknown member, name of an enum or export of a module; an assignment to what keeps its value; a pass without a part; imports in a circle |
+| `N009` `N010` `N011` `N012` `N013` | state or an input out of reach; an unknown member, name of an enum or export of a module; an assignment to what keeps its value, or through a view that only reads; a pass without a part; imports in a circle |
 | `N014` `N015` | an implementation missing, adding or reordering an interface's functions; `implements` naming no interface |
 | `T001` `T002` `T003` `T004` | one type where another is needed; a number outside its type; a fraction in a whole type; a vector of the wrong length |
-| `T005` `T006` `T007` `T008` | `fixed32` and `fixed` mixed; an operator on the wrong kind; values that do not compare; an address in state |
+| `T005` `T006` `T007` `T008` | `fixed32` and `fixed64` mixed; an operator on the wrong kind; values that do not compare; an address in state |
 | `T009` `T010` `T011` `T012` | an input that is no device record; an empty struct or enum; a table or array used whole; a type no foreign call takes |
-| `T013` `T014` `T015` `T016` | a vector of non-numbers; a type not in the language yet; a constant of the wrong kind; a table of the wrong length |
-| `T017` `T018` `T019` `T020` | a type no export passes; the wrong number of arguments; a conversion that changes nothing; an index on no table |
+| `T014` `T015` `T016` | a type not in the language yet; a constant of the wrong kind; a table of the wrong length |
+| `T017` `T018` `T019` `T020` | a type no export passes; the wrong number of arguments; a conversion that changes nothing; an index or a part of what has none |
 | `T021` `T022` `T023` `T024` `T025` | a struct's members; a value nothing takes, or a call that gives none; a push block over 128 bytes; an atomic on no `u32` or `u64`; an implementation's signature that differs from its interface's |
-| `T026` | a reference, `&` or `size` where no struct in memory is named |
+| `T026` | a reference, `&` or `size` where no struct in memory is named; a place where it could be another (§11) |
 | `T027` `T028` `T029` `T030` | an enum over no whole type of 8 to 64 bits; a number two names of an enum have; an export that rests on a type not exported; a `match` on what is no enum |
+| `T031` `T032` | bytes as what some bytes are not, or an address that is no view's; a result that may not be there, where nothing says what happens then |
 | `E001` `E002` `E003` `E004` | a float in simulation; node code in simulation; a type or call no shader has; recursion |
 | `E005` `E006` `E007` `E008` | live state in a pass; `corner` outside a vertex; a push member that is computed; a `c` function entered by foreign code |
 | `E009` `E010` | a fixed convention or `host.sym` outside a program or os module; an effect wider than the interface allows |
+| `E011` | a view of a buffer that outlives its function |
 | `R001` `R002` `R003` `R004` | a result that may not fit; a divisor that may be zero; the least value over -1; a shift past the width |
 | `R005` `R006` `R007` `R008` `R009` `R010` | an index past the table; `clamp`'s bounds crossed; a rounding that may not fit; a count that is no whole constant; a loop without a small bound; a cost over its interface's bound |
+| `R011` `R012` | an access not proved to lie in a view; a part that may end before it begins |
 | `A001` `A002` `A003` `A004` | a value read before it has one; a migrate that misses or repeats a field; a field without a default, or a name of an enum without its number; a constant that is not one |
 | `A005` `A006` `A007` `A008` `A009` | `break` outside a loop; code never reached; a path that gives no result; a value without type or start; an interface without its cost bounds |
-| `A010` | a `match` that says nothing for a name of its enum |
+| `A010` `A011` | a `match` that says nothing for a name of its enum; an `else` after a value that goes on |
 | `F001` `F002` `F003` `F004` `F005` | a name given to two fields, members or values; a retired name used; a name over 64 characters; a migrate that never runs; one migrate for two old layouts |
 | `W001` `W002` `W003` `W004` | a world without a rate; a rate that does not divide 50400; no such seat or port; no such input |
 | `W005` `W006` `W007` `W008` | an input bound to nothing; a budget missing; a budget that cannot be read; a world's or node's module that imports from the OS |

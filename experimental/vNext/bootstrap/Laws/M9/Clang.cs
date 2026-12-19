@@ -95,8 +95,8 @@ public sealed unsafe partial class Native {
                 "update" => 1, "by_word" or "by_instruction" or "hash" or "fmul" or "xxh3" => 3, "verify" => 4, _ => 2,
             };
             takes.Add(function, count);
-            var thunk = Thunks.MakeInbound(function, Platform, Enumerable.Repeat(AbiType.U64, count).ToArray(),
-                function is "parse" or "verify" ? AbiType.U64 : null);
+            var thunk = Thunks.MakeInbound(function, Platform, Enumerable.Repeat(Kind.U64, count).ToArray(),
+                function is "parse" or "verify" ? Kind.U64 : null);
             var call = thunk.Fixups.Single();
             BinaryPrimitives.WriteInt32LittleEndian(thunk.Code.AsSpan(call.At), start - text.Count - call.Next);
             functions.Add(new(Thunks.Inbound(function).Name, text.Count, thunk.Code.Length, thunk.Unwind, 0, thunk.Epilogues));

@@ -24,7 +24,7 @@ public static unsafe class X64Forms {
     /// <summary>What the operands must be for the instruction to have a meaning: anything, or what the front end would prove.</summary>
     enum Fit { Any, Exact, Divisor, Count, Twin, Whole }
 
-    static readonly PType[] Kinds = [.. Enum.GetValues<Kind>().Where(k => k is not (Kind.Ptr or Kind.F16)).Select(PType.Of)];
+    static readonly PType[] Kinds = [.. Enum.GetValues<Kind>().Where(k => k is not (Kind.Ptr or Kind.Float16)).Select(PType.Of)];
     static string Word(Enum e) => e.ToString().ToLowerInvariant();
 
     static IEnumerable<Form> All() {
@@ -67,6 +67,7 @@ public static unsafe class X64Forms {
             yield return new($"mul.wide {Word(word)}", "mul.wide %x, %y", PType.Of(wide), [PType.Of(word), PType.Of(word)], Fit.Any);
         }
         yield return new("clmul u64", "clmul %x, %y", PType.Of(Kind.U128), [PType.Of(Kind.U64), PType.Of(Kind.U64)], Fit.Any);
+        yield return new("crc32", "crc32 %x, %y", PType.Of(Kind.U32), [PType.Of(Kind.U32), PType.Of(Kind.U64)], Fit.Any);
     }
 
     static bool Stands(Form f) {
@@ -82,9 +83,9 @@ public static unsafe class X64Forms {
 
     static (BigInteger Low, BigInteger High) Limits(PType e) => e.Kind switch {
         Kind.Bool => (0, 1),
-        Kind.Fixed or Kind.Fixed32 => Formats.Fixed.Max(e.Kind == Kind.Fixed ? FixedType.Fixed : FixedType.Fixed32) is var most ? (-most, most) : default,
+        Kind.Fixed64 or Kind.Fixed32 => Formats.Fixed.Max(e.Kind == Kind.Fixed64 ? Kind.Fixed64 : Kind.Fixed32) is var most ? (-most, most) : default,
         Kind.Snorm16 => (short.MinValue, short.MaxValue),
-        _ => (Int.MinOf(Enum.Parse<IntType>(e.Kind.ToString())), Int.MaxOf(Enum.Parse<IntType>(e.Kind.ToString()))),
+        _ => (Int.MinOf(e.Kind), Int.MaxOf(e.Kind)),
     };
 
     static string Spelled(PType e, BigInteger v) => Literals.Print(e, Literals.Bits(e, v));
@@ -185,7 +186,7 @@ public static unsafe class X64Forms {
         var none = new HashSet<string>(StringComparer.Ordinal);
         var stands = new List<Form>();
         foreach (var f in All()) {
-            var scalar = System.Text.RegularExpressions.Regex.Replace(f.Name, "vec[2-4]<(\\w+)>", "$1");
+            var scalar = System.Text.RegularExpressions.Regex.Replace(f.Name, "(\\w+)x[2-4]\\b", "$1");
             if (none.Contains(scalar)) {
                 continue;
             }

@@ -1,0 +1,3 @@
+meaning: a frame of 17 passes
+defect: the pass seventeen times
+expect: refuse FRM06

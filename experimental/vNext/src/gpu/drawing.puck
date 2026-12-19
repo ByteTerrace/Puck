@@ -18,9 +18,10 @@ const most_push: u32 = 128           // Vulkan's least
 
 // ---- a frame program's bytes (spec/frame.md §4)
 
-const program_magic: u64 = 0x024D52464B435550    // PUCKFRM 02
+const magic_puck: u32 = 0x4B435550      // PUCK
+const magic_frame: u32 = 0x024D5246     // FRM 02
 
-struct Program { magic: u64 target: u32 passes: u32 constants: u32 clear: [f32; 4] }
+struct Program { puck: u32 frame: u32 target: u32 passes: u32 constants: u32 clear: [float32; 4] }
 struct Pass { vertex: [u8; 32] fragment: [u8; 32] push_layout: [u8; 32] push_size: u32 vertices: u32 sources: u32 }
 struct Source { kind: Origin to: u32 count: u32 at: u32 interpolate: u32 }
 
@@ -429,7 +430,7 @@ fn say_refused(host: Host, why: Outcome) {
 
 fn prepare_into(host: Host, d: &Device.Block, w: &Block, s: &Prepared, program: ptr, length: u64, present: u32, schema: ptr) -> Outcome {
   if length < size(Program) { return Outcome.truncated }
-  if Program(program).magic != program_magic or Program(program).target != 1 { return Outcome.not_a_program }
+  if Program(program).puck != magic_puck or Program(program).frame != magic_frame or Program(program).target != 1 { return Outcome.not_a_program }
   if Program(program).passes > most_passes { return Outcome.unsupported }
   let fields = min(present, u32(most_present))
   s.stride = Presents.stride(fields)
@@ -549,12 +550,12 @@ fn push_source(s: &Prepared, from: &Source, copy: &Slot, alpha: u32, out: ptr) -
       let whole = from.kind == Origin.present_fixed
       let width: u64 = if whole then 8 else 4
       let lerp = from.interpolate == 1 and copy.previous
-      let a = f32(min(alpha, 65536)) / 65536.0
+      let a = float32(min(alpha, 65536)) / 65536.0
       for j in 0..count bound 32 {
         let place = min(at + u64(j) * width, wrap(most_present - width))
         let now = shown_number(current + place, whole)
         let before = shown_number(address(copy.halves) + place, whole)
-        store(f32, within(to, last, j), if lerp then before + (now - before) * a else now)
+        store(float32, within(to, last, j), if lerp then before + (now - before) * a else now)
       }
     }
   }
@@ -565,7 +566,7 @@ fn push_source(s: &Prepared, from: &Source, copy: &Slot, alpha: u32, out: ptr) -
 fn within(to: ptr, last: ptr, j: u32) -> ptr { return ptr(min(u64(to + u64(j) * 4), u64(last))) }
 
 /// A fixed, or a fixed32, as a screen number.
-fn shown_number(at: ptr, whole: bool) -> f32 { return if whole then f32(load(i64, at)) / 65536.0 else f32(load(i32, at)) / 65536.0 }
+fn shown_number(at: ptr, whole: bool) -> float32 { return if whole then float32(load(i64, at)) / 65536.0 else float32(load(i32, at)) / 65536.0 }
 
 // ---- execute: recording
 
@@ -634,7 +635,7 @@ fn begin_rendering(d: &Device.Block, v: &View, program: ptr, a: &FrameCall) {
   a.rendering.colorAttachmentCount = 1
   a.rendering.pColorAttachments = address(a.color)
   Vk.cmdBeginRendering(&d.vk, v.commands, &a.rendering)
-  a.viewport = Vk.Viewport(x = 0, y = 0, width = f32(v.width), height = f32(v.height), minDepth = 0, maxDepth = 1)
+  a.viewport = Vk.Viewport(x = 0, y = 0, width = float32(v.width), height = float32(v.height), minDepth = 0, maxDepth = 1)
   Vk.cmdSetViewport(&d.vk, v.commands, 0, 1, &a.viewport)
   a.scissor.extent.width = v.width
   a.scissor.extent.height = v.height

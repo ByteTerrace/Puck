@@ -14,7 +14,7 @@ public static partial class StubLaws {
     /// record, and the launch runs the installed release; with space made, the next makes the update. And a disk mounted noexec is named as
     /// the reason why no stub starts.
     /// </summary>
-    [Law("stub/real-disk", Alone = true, Slow = true)]
+    [Law("stub/real-disk", Slow = true)]
     public static void RealDisk() {
         if (!OperatingSystem.IsLinux()) {
             throw new LawFailure("not run: a mount namespace is Linux's");

@@ -69,7 +69,7 @@ fn short(data: ptr, count: u64, out: ptr) {
 
 fn to_3(data: ptr, count: u64, out: ptr) {
   let all = u32(load(u8, data + wrap(count - 1))) | u32(count & 3) << 8 | u32(load(u8, data)) << 16 | u32(load(u8, data + (count >> 1))) << 24
-  let words = load(vec4<u32>, address(secret))
+  let words = load(u32x4, address(secret))
   put(out, avalanche_64(u64(words.x ^ words.y ^ all)), avalanche_64(u64(words.z ^ words.w ^ rotl(bswap(all), 13))))
 }
 

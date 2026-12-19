@@ -37,7 +37,7 @@ public sealed class SpirVMeaning {
             switch (i.Op) {
                 case 20: types[i.W[0]] = new(PType.Bool, []); break;                                        // OpTypeBool
                 case 21: types[i.W[0]] = new(i.W[2] == 1 ? PType.I32 : PType.U32, []); break;               // OpTypeInt
-                case 22: types[i.W[0]] = new(PType.F32, []); break;                                         // OpTypeFloat
+                case 22: types[i.W[0]] = new(PType.Float32, []); break;                                         // OpTypeFloat
                 case 23: types[i.W[0]] = new(types[i.W[1]].Lanes! with { Lanes = (int)i.W[2] }, []); break; // OpTypeVector
                 case 30: types[i.W[0]] = new(null, i.W[1..]); break;                                        // OpTypeStruct
                 case 32: pointers[i.W[0]] = (i.W[1], i.W[2]); break;                                        // OpTypePointer
@@ -225,7 +225,7 @@ public sealed class SpirVMeaning {
     }
 
     /// <summary>
-    /// The module with every f32 +, -, ×, / and negation decorated NoContraction (42), so each keeps the precision Vulkan promises of it alone.
+    /// The module with every float32 +, -, ×, / and negation decorated NoContraction (42), so each keeps the precision Vulkan promises of it alone.
     /// Undecorated, as target 1 writes them, a device "may rearrange floating-point operations using any of the mathematical properties
     /// governing the expressions in precise arithmetic", and then no reference bounds an expression of several.
     /// </summary>
