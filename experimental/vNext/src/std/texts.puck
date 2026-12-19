@@ -36,6 +36,22 @@ export fn follows(r: &Cursor, start: [u8]) -> bool {
   return true
 }
 
+/// Passes the next `count` bytes and gives them; none, and the cursor stays, where there are fewer.
+export fn take(r: &Cursor, count: u64) -> [u8]? {
+  let rest = r.rest
+  let part = rest[0..count] else { return none }
+  r.rest = rest[count..]
+  return part
+}
+
+/// Passes the next 4 bytes, a number with its lowest byte first; none, and the cursor stays, where there are fewer.
+export fn word(r: &Cursor) -> u32? {
+  let rest = r.rest
+  let next = load(u32, rest) else { return none }
+  r.rest = rest[4..]
+  return next
+}
+
 /// The number that 1 to 19 digits write; none for anything else, and for one with a zero before others.
 export fn number(text: [u8]) -> u64? {
   if length(text) == 0 or length(text) > 19 { return none }
