@@ -9,11 +9,11 @@ Open: other executors, code targets and native Wayland surfaces.
 - **Core and extensions:** Vulkan 1.3 with `dynamicRendering` and `synchronization2` enabled, using no render passes or
   framebuffers; instance extensions `VK_KHR_surface` with `VK_KHR_win32_surface` or `VK_KHR_xcb_surface`, and device
   extension `VK_KHR_swapchain`. Use the first presenting graphics device meeting the version requirement.
-  `VK_EXT_surface_maintenance1` and `VK_KHR_get_surface_capabilities2` enable checks for optional features.
+  Use `VK_EXT_surface_maintenance1` with `VK_KHR_get_surface_capabilities2` to query optional surface features.
   Enable `VK_KHR_present_id2` and `VK_KHR_present_wait2` together when device and surface support both. Only then
-  probe `VK_EXT_present_timing` for `IMAGE_FIRST_PIXEL_OUT`. Use `VK_EXT_swapchain_maintenance1` for present fences
-  and `VK_KHR_pipeline_executable_properties` for statistics when available. Load calls via `vkGetInstanceProcAddr`
-  and `vkGetDeviceProcAddr`. Only `bootstrap/Vulkan` generates Vulkan declarations (`src/gpu/vulkan.puck`).
+  probe `VK_EXT_present_timing` for `IMAGE_FIRST_PIXEL_OUT` and enable `VK_KHR_calibrated_timestamps` if available.
+  Use `VK_EXT_swapchain_maintenance1` for fences and `VK_KHR_pipeline_executable_properties` for statistics.
+  Load calls via `vkGetInstanceProcAddr` and `vkGetDeviceProcAddr`. `bootstrap/Vulkan` generates `src/gpu/vulkan.puck`.
 - **Swapchain and semaphores:** `FIFO`, `SRGB_NONLINEAR`, usage `COLOR_ATTACHMENT`, format `B8G8R8A8_SRGB`, else
   `R8G8B8A8_SRGB`, else `B8G8R8A8_UNORM`, requesting `minImageCount + 1` images capped at 8 and any nonzero `maxImageCount`. Each
   swapchain image owns one present-wait semaphore, reused only after that image's present fence signals or after that
@@ -28,6 +28,7 @@ Open: other executors, code targets and native Wayland surfaces.
   Destroy the released chain, views and semaphores once all present fences signal or, without fences, the timeline
   reaches its last frame. Hold the frame gate from `begin_frame` through present and exclusively for destruction
   (100 ms frame wait limit). Layers can otherwise free state inside an acquire or present. Serialize each queue.
+
 Open: prevent `observe` waiting on a retired chain and ensure completion without fences. The fallback timeline signals at `COLOR_ATTACHMENT_OUTPUT`, before the final transition is guaranteed complete.
 
 ## 2. The GPU subset
@@ -41,6 +42,7 @@ Open: prevent `observe` waiting on a retired chain and ensure completion without
 - Integer divisors must be nonzero constants in every lane and signed divisors must also exclude −1. A shift
   count must be a constant in `[0, 31]` or ANDed with such a constant. PIR lowering is stricter (`pir.md` §6).
 - The emitter generates no storage writes, atomics or subgroup operations.
+
 Open: before allowing compute writes, prove each invocation's writes disjoint from every other invocation's reads and writes.
 Open: lower masked shifts, rewrite proved nonnegative signed `%` as unsigned and diagnose other signed `%` and saturating arithmetic in shader source.
 Open: run `spirv-val --target-env vulkan1.3` at publication. The laws run it and report validator errors as `FRM08`.
@@ -76,7 +78,7 @@ off  size    field
        D vertex, D fragment, D compute (zero when absent)
        D push layout (zero when absent), u32 push size
        u32 vertices, u32 instances
-       u32 groups[3]
+       u32 groups[3]                      dispatch counts x, y, z for compute
        u32 n, push sources[n] {u32 kind, u32 to, u32 count, u32 from, u32 interpolate}, sorted by 'to' (FRM07)
        u32 b, barriers[b]     {u32 resource, u32 access before, u32 access after}
      C constant bytes
@@ -84,8 +86,9 @@ off  size    field
 
 ### 4.1 Our terms
 
-| Formats | `1 rgba8_unorm`, `2 rgba8_srgb`, `3 bgra8_srgb`, `4 rgba16_float`, `5 r32_float`, `6 depth32_float` |
+| Field | Values |
 |---|---|
+| Formats | `1 rgba8_unorm`, `2 rgba8_srgb`, `3 bgra8_srgb`, `4 rgba16_float`, `5 r32_float`, `6 depth32_float` |
 | Usage bits | `1 color target`, `2 sampled`, `4 storage`, `8 copy source`, `16 copy target`, `32 depth target` |
 | Accesses | `0 none`, `1 color write`, `2 sampled read`, `3 storage read`, `4 storage write`, `5 copy read`, `6 copy write`, `7 depth write`, `8 present` |
 
@@ -97,18 +100,21 @@ layout digest is zero. Invalid fields or barriers give `FRM06`, truncation `FRM0
 `puckc` emits screen passes in instance order, clearing first and loading thereafter, with no resource barriers.
 For resource programs, list barriers before the next overlapping access if either it or the last access writes.
 Only consecutive writes may repeat the same access number, e.g. `{0, 1, 1}` on a second clear of resource 0.
-`Drawing.scope_of` maps accesses to synchronization2 stages, masks and layouts. The executor transitions each
-image target from `UNDEFINED` on first use per frame. Screen transitions stay out of the list. Wait for acquire
-at `COLOR_ATTACHMENT_OUTPUT`, transition to `COLOR_ATTACHMENT_OPTIMAL` for color writes, then to `PRESENT_SRC_KHR`
-and signal the present semaphore at `ALL_COMMANDS` to include the transition.
+Use `Drawing.scope_of` for each synchronization2 barrier. A color write uses `COLOR_ATTACHMENT_OUTPUT`,
+`COLOR_ATTACHMENT_WRITE` and `COLOR_ATTACHMENT_OPTIMAL`. A sampled read uses `FRAGMENT_SHADER`,
+`SHADER_SAMPLED_READ` and `SHADER_READ_ONLY_OPTIMAL`. Transition an image target from `UNDEFINED` on first use per frame.
+Keep screen transitions out of the list. Wait for acquire at `COLOR_ATTACHMENT_OUTPUT`, transition for color writes,
+then to `PRESENT_SRC_KHR` with stage `NONE` and access 0. Signal at `ALL_COMMANDS` to include the final transition.
 
 Zero the push block each pass. `from` and `to` are byte offsets. Destinations strictly increase. Each source writes
 `count > 0` four-byte words within the block. Kind 1 copies from constant bytes, kind 4 from current present bytes.
 Kinds 2 and 3 convert present `fixed` and `fixed32` respectively to `f32`. Only these may set `interpolate` to 1.
 With a valid previous half use `previous + (current − previous) × (alpha / 65536)`, otherwise use current.
 `FrameProgram.cs` checks these fields and source bounds (`FRM07`) given the present size.
-`drawing.puck` runs graphics on screen or image targets, with limits of 16 passes, 64 resources, 64 sources and
-64 barriers per pass and 1024 present bytes. It also records buffer barriers.
+The executor (`drawing.puck`) draws graphics passes to the screen or images and refuses compute passes. It records
+buffer barriers but allocates only images. Images in one alias group must have disjoint lifetimes. Bind each at
+offset zero in one device-local allocation sized for the largest requirement, using a memory type common to all.
+The limits are 32 groups, 64 resources, 16 passes, 64 sources and 64 barriers per pass, and 1024 present bytes.
 Open: check `FRM03`, `FRM07` and `FRM99` at runtime prepare.
 
 ## 5. The frame thread
