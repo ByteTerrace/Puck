@@ -47,7 +47,7 @@ struct OsBlock {
   delete_atom: u32       // WM_DELETE_WINDOW
   width: u32
   height: u32
-  closed: u32            // 1 once the window manager asked the window to close, 2 once the X connection is gone
+  gone: u32              // 1 once another client destroyed the window, 2 once the node was told that it or the connection is gone
   pad_fd: i32            // the gamepad's evdev file, -1 for none
   fn_poll: ptr           // the library functions the platform thread calls, resolved once at open
   fn_error: ptr
@@ -189,19 +189,21 @@ fn put(host: Host, os: ptr, ring: ptr, kind: u32, code: u32, device: u32, value:
 
 /// The platform thread's work: every queued window event and pad event into the ring. Returns how many it moved.
 /// Kinds: 1 pad axis (code: 0 left x, 1 left y, 3 right x, 4 right y; value -32767..32767), 2 pad button (code: the
-/// evdev key, value 1 down, 0 up), 7 window (code 1 size: value width << 16 | height; code 2 close). A connection that is gone
-/// (the server ended it, or died) gives no event for ever and no error unless asked, so a poll that finds nothing asks: the
-/// window is then gone too, which the node is told as a close, once, with a line that says why. Nothing else here has to ask:
-/// a reply waited for on such a connection is null at once, and a request is dropped.
+/// evdev key, value 1 down, 0 up), 7 window (code 1 size: value width << 16 | height; code 2 close). A window that is gone is
+/// told to the node as a close, once, with a line that says why, by the first poll that finds nothing and a ring with room.
+/// Another client may destroy it (DestroyNotify), or the connection be gone (the server ended it, or died), which gives no
+/// event for ever and no error unless asked. Nothing else here has to ask: a reply waited for on such a connection is null
+/// at once, and a request is dropped.
 export fn pump(host: Host, os: ptr, ring: ptr) -> u32 {
   var moved: u32 = 0
   let c = OsBlock(os).conn
   while moved < 4096 bound 4096 {
     let e = xcb_poll_for_event(OsBlock(os).fn_poll, c)
     if e == null {
-      if OsBlock(os).closed != 2 and xcb_connection_has_error(OsBlock(os).fn_error, c) != 0 and put(host, os, ring, 7, 2, 0, 0) {
-        OsBlock(os).closed = 2
-        host.log("the X server's connection is gone, and the window with it; the node ends as if the window was closed", 100)
+      let destroyed = OsBlock(os).gone == 1
+      if OsBlock(os).gone != 2 and (destroyed or xcb_connection_has_error(OsBlock(os).fn_error, c) != 0) and put(host, os, ring, 7, 2, 0, 0) {
+        OsBlock(os).gone = 2
+        if destroyed { host.log("another client destroyed the window; the node ends as if it was closed", 70) } else { host.log("the X server's connection is gone, and the window with it; the node ends as if the window was closed", 100) }
         moved = moved + 1
       }
       break
@@ -220,10 +222,8 @@ export fn pump(host: Host, os: ptr, ring: ptr) -> u32 {
         put(host, os, ring, 7, 1, 0, i32((w & 0x7FFF) << 16 | (h & 0xFFFF)))
       }
     }
-    if kind == 33 and load(u32, e + 12) == OsBlock(os).delete_atom {
-      OsBlock(os).closed = 1
-      put(host, os, ring, 7, 2, 0, 0)
-    }
+    if kind == 33 and load(u32, e + 12) == OsBlock(os).delete_atom { put(host, os, ring, 7, 2, 0, 0) }
+    if kind == 17 { OsBlock(os).gone = 1 }
     libc_free(OsBlock(os).fn_free, e)
     moved = moved + 1
   }

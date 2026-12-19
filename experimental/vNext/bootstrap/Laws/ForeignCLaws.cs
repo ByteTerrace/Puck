@@ -77,7 +77,7 @@ public static unsafe class ForeignCLaws {
     }
 
     /// <summary>Trampolines from this platform's convention into the Puck ABI, made by the compiler's own inbound thunks.</summary>
-    static readonly Shared<Native> Enter = new("the door into Puck code of ForeignCLaws", () => Native.Load("""
+    static readonly Lazy<Native> Enter = new(() => Native.Load("""
         module t
 
         fn @i64(%e: ptr, %f: ptr, %x: i64) -> (i64) effect node {

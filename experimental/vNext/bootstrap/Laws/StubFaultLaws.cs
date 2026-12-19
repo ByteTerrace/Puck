@@ -117,12 +117,12 @@ public static partial class StubLaws {
     static IEnumerable<string> SelectorFiles => Directory.GetFiles(Path.Combine(Src, "std"), "*.puck").Concat(Directory.GetFiles(Path.Combine(Src, "selector"), "*.puck"))
         .Concat(new[] { "gates.puck", "cas.puck", "http.puck" }.Select(f => Path.Combine(Src, "stub", f)));
 
-    static readonly Shared<(string Selector, (string Hex, byte[] Bytes) A, (string Hex, byte[] Bytes) B)> Faulty = new("the programs whose disk fails", () => {
+    static readonly Lazy<(string Selector, (string Hex, byte[] Bytes) A, (string Hex, byte[] Bytes) B)> Faulty = new(() => {
         var platform = Windows ? ExecutablePlatform.Windows : ExecutablePlatform.Linux;
         (string, byte[]) Named(string path) => (Hex(Digest.Of(File.ReadAllBytes(path))), File.ReadAllBytes(path));
         return (FaultyProgram("selector", "Selector", 's', SelectorFiles), Named(FaultyProgram("stub-a", "Stub", 'a', StubFiles(platform))),
             Named(FaultyProgram("stub-b", "Stub", 'b', ReleaseFiles(platform), RootModule([.. Convert.FromHexString(Releases.Root), 2]))));
-    }, 112);  // three programs compiled: 46 MiB on Windows, up to 68 on Linux
+    });
 
     static async Task<Ran> RunFaulty(string fault, params string[] args) {
         var start = new ProcessStartInfo(Faulty.Value.Selector) { RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true };

@@ -90,7 +90,7 @@ internal sealed unsafe class GpuStandIn : IDisposable {
         }
         """;
 
-    static readonly Shared<Compiled> Stage = new("the stand-in Os", () => {
+    static readonly Lazy<Compiled> Stage = new(() => {
         var c = new Session().Compile([Files.Read(Paths.Root, Path.Combine(Paths.Root, "src", "os", "os.puck")), new Source("stage.puck", Os)], false);
         Assert.True(c.Succeeded, $"the stand-in Os compiles:\n{string.Join("\n", c.Diagnostics)}");
         return c;
@@ -308,7 +308,7 @@ internal sealed unsafe class GpuStandIn : IDisposable {
     ];
 
     /// <summary>What a frame calls, as code that answers 0 and does nothing, and a host whose time is a word, for a frame's own cost to be measured.</summary>
-    static readonly Shared<Native> Silent = new("the stand-in Vulkan's commands that do nothing", () => {
+    static readonly Lazy<Native> Silent = new(() => {
         var s = new StringBuilder("""
             module silent
 
@@ -353,7 +353,7 @@ internal sealed unsafe class GpuStandIn : IDisposable {
     static bool InFrame(string name) => name.StartsWith("vkCmd", StringComparison.Ordinal) || name.EndsWith("CommandBuffer", StringComparison.Ordinal) || name is "vkGetFenceStatus" or "vkWaitForFences" or "vkResetFences"
         or "vkGetSemaphoreCounterValue" or "vkAcquireNextImageKHR" or "vkQueuePresentKHR" or "vkWaitForPresent2KHR" or "vkQueueSubmit2";
 
-    static readonly Shared<Native> Commands = new("the stand-in Vulkan's commands", () => {
+    static readonly Lazy<Native> Commands = new(() => {
         var conv = Native.Platform == Convention.Win64 ? "win64" : "sysv";
         var s = new StringBuilder($"module commands\n\nextern @driver {conv} \"laws\" \"driver\" (u32{string.Concat(Enumerable.Repeat(", u64", 8))}) -> (u64) effect node\n");
         for (var i = 0; i < Called.Length; i++) {

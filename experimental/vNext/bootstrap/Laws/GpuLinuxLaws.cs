@@ -102,7 +102,6 @@ public static unsafe class GpuLinuxLaws {
             if (!NativeLibrary.TryLoad("libvulkan.so.1", out _)) {
                 throw new LawFailure("not run: no Vulkan device (the Vulkan loader is not installed)");
             }
-            _ = Laws.Gpu.Driver.Value;
             Os = new(gpu: true);  // after what may say the law does not run, since it takes the desktop
             try {
                 Open(width, height);
@@ -174,7 +173,7 @@ public static unsafe class GpuLinuxLaws {
     /// colour, sampled at least 2 pixels inside the triangle (whose corners are at + 0.1 x (-0.5, -0.5), (0, 0.5),
     /// (0.5, -0.5)) and 10 pixels outside it.
     /// </summary>
-    [Law("gpu-linux/shape", Slow = true)]
+    [Law("gpu-linux/shape", Alone = true, Slow = true)]
     public static void Shape() {
         using var s = new Session(320, 180);
         var (program, bytes) = SliceProgram();
@@ -243,7 +242,7 @@ public static unsafe class GpuLinuxLaws {
     /// a busy machine held a frame for up to 20 ms, mostly at frames 16 to 22. So the law runs in a child that compiles each method once, fully
     /// (<see cref="ChildRun"/>), and a short session, which judges nothing, has it all compiled before the one that is measured.
     /// </remarks>
-    [Law("gpu-linux/present", Slow = true)]
+    [Law("gpu-linux/present", Alone = true, Slow = true)]
     public static void Present() {
         if (!OperatingSystem.IsLinux() || string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY"))) {
             throw new LawFailure("not run: the gpu module's Linux laws need an X server");
@@ -392,7 +391,7 @@ public static unsafe class GpuLinuxLaws {
     /// Wayland backend, so the xcb surface goes through VK_LAYER_FROG_gamescope_wsi: there the frame session must also show a new frame at
     /// every refresh and rebuild once per resize.
     /// </summary>
-    [Law("gpu-linux/gamescope", Slow = true)]
+    [Law("gpu-linux/gamescope", Alone = true, Slow = true)]
     public static void Gamescope() {
         if (!OperatingSystem.IsLinux() || !File.Exists("/usr/bin/gamescope")) {
             throw new LawFailure("not run: gamescope is not installed");
@@ -418,7 +417,7 @@ public static unsafe class GpuLinuxLaws {
     /// (spec/frame.md §4.1, frame/color-write-after-write), then the screen pass as the slice's. Read back after the
     /// view: the red, the first pass's green (kept by the load) and the second's blue, each within 1 per channel.
     /// </summary>
-    [Law("gpu-linux/resource-barriers", Slow = true)]
+    [Law("gpu-linux/resource-barriers", Alone = true, Slow = true)]
     public static void ResourceBarriers() {
         using var s = new Session(320, 180);
         var program = ResourceProgram();
@@ -484,7 +483,7 @@ public static unsafe class GpuLinuxLaws {
     /// validation, in a child process: they hold and the layer reports nothing (no hazard, no missing feature). That it would is shown
     /// first, by two planted faults.
     /// </summary>
-    [Law("gpu-linux/validated", Slow = true)]
+    [Law("gpu-linux/validated", Alone = true, Slow = true)]
     public static void Validated() {
         if (!OperatingSystem.IsLinux()) {
             throw new LawFailure("not run: the gpu module's Linux laws run on Linux");
@@ -538,7 +537,7 @@ public static unsafe class GpuLinuxLaws {
     /// draws the new one; nothing is rewritten under execute (gpu-linux/validated runs this under synchronization
     /// validation).
     /// </summary>
-    [Law("gpu-linux/switch", Slow = true)]
+    [Law("gpu-linux/switch", Alone = true, Slow = true)]
     public static void Switch() {
         if (!OperatingSystem.IsLinux() || string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY"))) {
             throw new LawFailure("not run: the gpu module's Linux laws need an X server");
@@ -546,7 +545,6 @@ public static unsafe class GpuLinuxLaws {
         if (InChild("gpu-linux/switch")) {
             return;
         }
-        _ = Laws.Gpu.Driver.Value;
         using var os = new OsLinuxLaws.Loaded(frames: true);
         var area = (nint)NativeMemory.AlignedAlloc((nuint)os.Frames("room"), 64);
         new Span<byte>((void*)area, (int)os.Frames("room")).Clear();
@@ -559,7 +557,7 @@ public static unsafe class GpuLinuxLaws {
         Plans.Slice.PresentSchema.Bytes.CopyTo(new Span<byte>((void*)(digests + 64), 32));
         var region = Region((-0.5, -0.2), (0.5, 0.2), true);
         try {
-            if (os.Frames("open", os.Table, area) == 0) {
+            if (os.Frames("open", os.Table, area, 0) == 0) {
                 throw new LawFailure("the node's Frames open a window and a device, where there are an X server and a Vulkan device");
             }
             // As the node runs them: the swapchain worker until finish asks it to end, and the platform thread's pump until
@@ -623,7 +621,7 @@ public static unsafe class GpuLinuxLaws {
     /// and the caller asks again until it does; the area is released only after both helpers have ended. The area is
     /// mapped pages, released by munmap, so a helper that touches it after that crashes this law's child run.
     /// </summary>
-    [Law("gpu-linux/finish-slow-worker", Slow = true)]
+    [Law("gpu-linux/finish-slow-worker", Alone = true, Slow = true)]
     public static void FinishSlowWorker() {
         if (!OperatingSystem.IsLinux() || string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY"))) {
             throw new LawFailure("not run: the gpu module's Linux laws need an X server");
@@ -631,7 +629,6 @@ public static unsafe class GpuLinuxLaws {
         if (InChild("gpu-linux/finish-slow-worker")) {
             return;
         }
-        _ = Laws.Gpu.Driver.Value;
         using var os = new OsLinuxLaws.Loaded(frames: true);
         var room = (nuint)os.Frames("room");
         var area = mmap(0, room, 3, 0x22, -1, 0);       // PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS: zeroed
@@ -644,7 +641,7 @@ public static unsafe class GpuLinuxLaws {
         var region = Region((-0.5, -0.2), (0.5, 0.2), true);
         var released = false;
         try {
-            if (os.Frames("open", os.Table, area) == 0) {
+            if (os.Frames("open", os.Table, area, 0) == 0) {
                 throw new LawFailure("the node's Frames open a window and a device, where there are an X server and a Vulkan device");
             }
             const int Hold = 3000;                       // ms the worker is held once quit is asked: past finish's bound
@@ -771,7 +768,7 @@ public static unsafe class GpuLinuxLaws {
     /// when swapchains are replaced.
     /// No Steam setting is changed.
     /// </summary>
-    [Law("gpu-linux/steam-layers", Slow = true, Within = 120)]   // three child runs, one of them of four laws under validation: 33 s
+    [Law("gpu-linux/steam-layers", Alone = true, Slow = true, Within = 120)]   // three child runs, one of them of four laws under validation: 33 s
     public static void SteamLayers() {
         if (!OperatingSystem.IsLinux() || string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY"))) {
             throw new LawFailure("not run: the gpu module's Linux laws need an X server");
@@ -813,7 +810,7 @@ public static unsafe class GpuLinuxLaws {
     /// still use it, which Vulkan allows; gpu's worker destroys a retired swapchain only while the frame thread is between
     /// presents (src/gpu/swapchains.puck, Gate).
     /// </summary>
-    [Law("gpu-linux/mangohud-replace", Slow = true, Within = 180)]   // eight child runs of six seconds each
+    [Law("gpu-linux/mangohud-replace", Alone = true, Slow = true, Within = 180)]   // eight child runs of six seconds each
     public static void MangoHudReplace() {
         if (!OperatingSystem.IsLinux() || string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY"))) {
             throw new LawFailure("not run: the gpu module's Linux laws need an X server");
@@ -872,26 +869,26 @@ public static unsafe class GpuLinuxLaws {
     }
 
     /// <summary>RADV's spilled scalar registers (FRM02).</summary>
-    [Law("gpu-linux/frm02-spilled-sgprs")]
+    [Law("gpu-linux/frm02-spilled-sgprs", Alone = true)]
     public static void Frm02SpilledSgprs() => Refuses("Spilled SGPRs", 2, 4);
 
     /// <summary>RADV's spilled vector registers (FRM02).</summary>
-    [Law("gpu-linux/frm02-spilled-vgprs")]
+    [Law("gpu-linux/frm02-spilled-vgprs", Alone = true)]
     public static void Frm02SpilledVgprs() => Refuses("Spilled VGPRs", 2, 12);
 
     /// <summary>RADV's scratch, in bytes (FRM02).</summary>
-    [Law("gpu-linux/frm02-scratch-size")]
+    [Law("gpu-linux/frm02-scratch-size", Alone = true)]
     public static void Frm02ScratchSize() => Refuses("Scratch size", 2, 1024);
 
     /// <summary>NVIDIA's stack, in bytes (FRM02).</summary>
-    [Law("gpu-linux/frm02-stack-size")]
+    [Law("gpu-linux/frm02-stack-size", Alone = true)]
     public static void Frm02StackSize() => Refuses("Stack Size", 2, 64);
 
     /// <summary>
     /// No refusal for a spill-free table: every spill and scratch statistic zero, NVIDIA's Local Memory Size of
     /// 68719476736 (spec/frame.md §2: not a spill), and statistics whose names merely mention spills or stacks.
     /// </summary>
-    [Law("gpu-linux/frm02-spill-free")]
+    [Law("gpu-linux/frm02-spill-free", Alone = true)]
     public static void Frm02SpillFree() {
         if (!OperatingSystem.IsLinux()) {
             throw new LawFailure("not run: the gpu module's Linux laws run on Linux");

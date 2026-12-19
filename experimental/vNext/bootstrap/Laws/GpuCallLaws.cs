@@ -89,7 +89,7 @@ public static unsafe partial class GpuCallLaws {
             Size((1280, 720));
             (*(ulong*)(area + layout["os"] + 8), *(ulong*)(area + layout["os"] + 16)) = (session.Machine.Cycle, session.Machine.Varies ? 1UL : 0);
             s.Lines.Add("open");
-            Assert.Equal(1L, s.Call("Frames", "open", s.Table, area) & 1, "the window opens");
+            Assert.Equal(1L, s.Call("Frames", "open", s.Table, area, 0) & 1, "the window opens");
             var number = 1;
             for (var f = 1; f <= session.Frames; f++) {
                 if (session.Written) {
@@ -254,7 +254,7 @@ public static unsafe partial class GpuCallLaws {
         var (program, schema, region, area) = (s.Serve(slice), s.Room(Plans.Slice.PresentSchema.Bytes), Region(s), s.Room((int)s.Call("Frames", "room")));
         *(ulong*)(area + new Layouts(GpuStandIn.Compiled, "Frames", "Area")["os"]) = (1280UL << 32) | 720;
         Publish(region, 1);
-        Assert.Equal(1L, s.Call("Frames", "open", s.Table, area) & 1, "the window opens");
+        Assert.Equal(1L, s.Call("Frames", "open", s.Table, area, 0) & 1, "the window opens");
         int Refusals() => s.Lines.Count(l => l.StartsWith("log FRM02: pipeline 0 on Stand-in GPU reports Spilled VGPRs = 12: ", StringComparison.Ordinal));
         var before = 0;
         for (var scene = 1; scene <= 3; scene++) {
@@ -274,7 +274,7 @@ public static unsafe partial class GpuCallLaws {
     /// What a frame costs the engine's own code (pace to the end of present, through src/node/frames.puck), with a driver and a host that do
     /// nothing: the rest of a frame's time is theirs. A record and not a bar.
     /// </summary>
-    [Law("measure/gpu-frame", Slow = true)]
+    [Law("measure/gpu-frame", Alone = true, Slow = true)]
     public static void FrameCost() {
         const int Batches = 201, Batch = 500;
         using var s = new GpuStandIn(new GpuStandIn.Machine { Quiet = true }) { Records = false };
@@ -285,7 +285,7 @@ public static unsafe partial class GpuCallLaws {
         var (program, schema, region, area) = (s.Serve(slice), s.Room(Plans.Slice.PresentSchema.Bytes), Region(s), s.Room((int)s.Call("Frames", "room")));
         *(ulong*)(area + new Layouts(GpuStandIn.Compiled, "Frames", "Area")["os"]) = (1280UL << 32) | 720;
         Publish(region, 1);
-        Assert.Equal(1L, s.Call("Frames", "open", s.Table, area) & 1, "the window opens");
+        Assert.Equal(1L, s.Call("Frames", "open", s.Table, area, 0) & 1, "the window opens");
         s.Hush();
         var (door, export) = s.Entered("Frames", "frame", 9);
         long Frame() => ((delegate* unmanaged<long, long, long, long, long, long, long, long, long, long, long>)door)(export, s.Table, area, 1, region, schema, program, 16, 60, 0);

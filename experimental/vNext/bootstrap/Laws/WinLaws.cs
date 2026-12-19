@@ -118,7 +118,7 @@ public static partial class StubLaws {
         Console.WriteLine($"client COLORREF 0x{bgr:x8}, features 0x{r.Features:x}");
     }
 
-    [Law("os-win/window", Slow = true)]
+    [Law("os-win/window", Alone = true, Slow = true)]
     public static void Window() {
         var r = Run(1);
         Client(r, false);
@@ -128,7 +128,7 @@ public static partial class StubLaws {
         Assert.Equal((512u << 16) | 288, r.Word("second"), "second window resized before first pump");
     }
 
-    [Law("gpu-win/shape", Slow = true)]
+    [Law("gpu-win/shape", Alone = true, Slow = true)]
     public static void Shape() {
         var r = Run(2);
         for (var i = 0; i < 3; i++) {
@@ -140,7 +140,7 @@ public static partial class StubLaws {
         Client(r, true);
     }
 
-    [Law("os-win/input", Slow = true)]
+    [Law("os-win/input", Alone = true, Slow = true)]
     public static void Input() {
         var r = Run(4);
         var events = new List<string>();
@@ -170,7 +170,7 @@ public static partial class StubLaws {
     /// Under the validation layer (gpu-win/validated) one session is enough and its pace is printed, not judged: the layer is on
     /// the frame thread's time.
     /// </remarks>
-    [Law("gpu-win/present", Slow = true)]
+    [Law("gpu-win/present", Alone = true, Slow = true)]
     public static void Present() {
         var faults = new List<string>();
         LawFailure? covered = null;
@@ -257,7 +257,7 @@ public static partial class StubLaws {
         };
     }
 
-    [Law("gpu-win/resource-barriers", Slow = true)]
+    [Law("gpu-win/resource-barriers", Alone = true, Slow = true)]
     public static void ResourceBarriers() {
         var r = Run(5);
         Assert.Equal(0xff0000ffu, r.Word("resource[0]"), "red clear");
@@ -265,7 +265,7 @@ public static partial class StubLaws {
         Assert.Equal(0xffff0000u, r.Word("resource[2]"), "blue second draw");
     }
 
-    [Law("gpu-win/validated", Slow = true, Within = 180)]   // three laws of frames under validation, in a child
+    [Law("gpu-win/validated", Alone = true, Slow = true, Within = 180)]   // three laws of frames under validation, in a child
     public static void Validated() {
         if (!OperatingSystem.IsWindows()) {
             throw new LawFailure("not run: Win32 desktop required");

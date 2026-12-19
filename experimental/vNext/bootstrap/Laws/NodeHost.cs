@@ -9,7 +9,7 @@ namespace Puck.Laws;
 
 /// <summary>Entering Puck code from C#, through the compiler's own inbound thunk.</summary>
 public static class Enter {
-    static readonly Shared<Native> Trampoline = new("the door into Puck code", () => Native.Load(
+    static readonly Lazy<Native> Trampoline = new(() => Native.Load(
         "module t\n\nfn @call(%f: ptr, %a: u64, %b: u64, %c: u64, %d: u64, %e: u64, %g: u64) -> (u64) effect node {\n  %r = callptr puck %f(%a, %b, %c, %d, %e, %g) -> (u64)\n  return %r\n}\n", ["call"]));
 
     /// <summary>
@@ -68,7 +68,7 @@ public static unsafe class DeviceRing {
 /// HostTable, which the laws run the node through.
 /// </summary>
 public sealed unsafe class StubCode : IDisposable {
-    static readonly Shared<IReadOnlyList<Pir.Module>> Modules = new("the stub's modules", () => {
+    static readonly Lazy<IReadOnlyList<Pir.Module>> Modules = new(() => {
         var c = new Session().Compile([.. StubLaws.Sources.Select(f => Files.Read(Path.Combine(Paths.Root, "src"), f))], false);
         Assert.True(c.Succeeded, $"the stub compiles:\n{string.Join("\n", c.Diagnostics)}");
         return [c.Modules["Host"].Pir!, .. c.Modules.Values.Where(m => m.Name != "Host" && m.Name != "Stub" && m.Pir is not null).Select(m => m.Pir!)];
@@ -209,8 +209,7 @@ public sealed unsafe class MappedModules : IDisposable {
     }
 
     /// <summary>The node (src/node with src/std) and the slice (worlds/slice), compiled once.</summary>
-    // The node includes the generated Vulkan module and every platform. Alone it took 58 MiB before that module, and its compiled trees keep 25 on Windows.
-    public static Shared<Compiled> Node { get; } = new("the node", () => new Session().Compile(Sources("src/node", "src/std", "src/os", "src/gpu"), true), 96, 32);
+    public static Lazy<Compiled> Node { get; } = new(() => new Session().Compile(Sources("src/node", "src/std", "src/os", "src/gpu"), true));
 
     /// <summary>Every source under directories of vNext, named from its root.</summary>
     public static Source[] Sources(params string[] directories) =>
@@ -225,8 +224,10 @@ public sealed unsafe class MappedModules : IDisposable {
 /// as its work.
 /// </summary>
 public sealed unsafe class NodeHost : IDisposable {
-    static NodeHost? current;
-    static readonly Shared<Native> Doors = new("the laws' HostTable entries", MakeDoors);
+    // The native callbacks have no host argument. Bind it where each thread enters this node,
+    // including the frame reader, which can start before the node itself.
+    [ThreadStatic] static NodeHost? current;
+    static readonly Lazy<Native> Doors = new(MakeDoors);
 
     public StoreDirectory Store { get; } = new();
     readonly StubCode stub;
@@ -379,7 +380,13 @@ public sealed unsafe class NodeHost : IDisposable {
         var ordinal = entry.Interface.Exports.ToList().FindIndex(e => e.Name == export);
         Assert.True(ordinal >= 0, $"{entry.Name} exports {export}");
         Enter.Fits($"{entry.Name}.{export}", entry.Interface.Exports[ordinal].Signature.Args.Count, args.Length);
-        return Enter.Puck(Export((uint)ordinal), args);
+        var outer = current;
+        current = this;
+        try {
+            return Enter.Puck(Export((uint)ordinal), args);
+        } finally {
+            current = outer;
+        }
     }
 
     public nint Table => table;
@@ -391,8 +398,6 @@ public sealed unsafe class NodeHost : IDisposable {
 
     /// <summary>Starts <c>run</c> with a boot record, on a thread of its own.</summary>
     public void Start(Boot boot) {
-        Assert.True(current is null, "one node runs at a time in the laws");
-        current = this;
         var record = boot.Encode();
         var at = Marshal.AllocHGlobal(record.Length + 8);
         Marshal.Copy(record, 0, at, record.Length);
@@ -415,7 +420,6 @@ public sealed unsafe class NodeHost : IDisposable {
         foreach (var t in new[] { main! }.Concat(threads)) {
             Assert.True(t.Join(TimeSpan.FromSeconds(seconds)), $"the node ends within {seconds} s; its log:\n{string.Join('\n', Log)}");
         }
-        current = null;
         Check();
         return result;
     }
@@ -427,10 +431,14 @@ public sealed unsafe class NodeHost : IDisposable {
     }
 
     void Guard(Action body) {
+        var outer = current;
+        current = this;
         try {
             body();
         } catch (Exception e) {
             faults.Enqueue(e);
+        } finally {
+            current = outer;
         }
     }
 
@@ -707,9 +715,6 @@ public sealed unsafe class NodeHost : IDisposable {
     static void OnWake(nint address, uint count) => Try(h => { h.Wake(address, count); return 0; }, 0);
 
     public void Dispose() {
-        if (current == this) {
-            current = null;
-        }
         foreach (var p in plans.Append(mapping)) {
             stub.Host("unmap", (long)p);
         }

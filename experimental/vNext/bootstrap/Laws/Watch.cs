@@ -3,105 +3,72 @@ using System.Runtime.InteropServices;
 
 namespace Puck.Laws;
 
-/// <summary>
-/// The time a law takes. It is named while it runs past <see cref="Notice"/>, so a hang is seen while it happens, and when it runs past its
-/// own bound it fails and the run ends: nothing can stop a law inside this process, which may wait in a driver or a lock it still holds.
-/// Waiting for another run to give the machine's turn up is not the law's time (<see cref="Waiting"/>), and is said with what it waits for.
-/// </summary>
-internal sealed class Watch : IDisposable {
-    /// <summary>How long a law runs before it is named, and how often after.</summary>
-    public static readonly TimeSpan Notice = TimeSpan.FromSeconds(20);
+/// <summary>One law on a background thread. Only its own wait for the desktop stops its clock.</summary>
+internal sealed class Watch {
+    static readonly AsyncLocal<Watch?> active = new();
+    public static Law? Current => active.Value?.Law;
 
-    static readonly Lock gate = new();
-    static TimeSpan waited;
-    static Stopwatch? waiting;
-    static Func<string>? awaited;
-    static int waiters;
+    public Law Law { get; }
+    public Task Work { get; }
+    public Circumstances Around { get; }
+    readonly Stopwatch clock = new();
+    readonly TimeSpan notice;
+    TimeSpan next, waited;
+    TimeSpan reportWait = TimeSpan.FromSeconds(2);
+    Stopwatch? waiting;
+    Func<string>? reason;
 
-    readonly ManualResetEventSlim over = new();
-    readonly Thread thread;
-    /// <summary>Whether the bound passed before the law ended.</summary>
-    public bool Passed { get; private set; }
-
-    /// <param name="passed">What to do once the bound has passed: it is called at most once, and not once this is disposed.</param>
-    public Watch(string law, double bound, TimeSpan notice, TextWriter output, Action<TimeSpan> passed) {
-        var clock = Stopwatch.StartNew();
-        var before = Waited();
-        thread = new Thread(() => {
-            var said = notice;
-            var told = Patient;
-            while (!over.Wait(Math.Clamp((int)(Math.Min(said.TotalSeconds, bound) * 100), 1, 250))) {
-                var took = clock.Elapsed - (Waited() - before);
-                if (took.TotalSeconds >= bound) {
-                    lock (over) {
-                        if (over.IsSet) {
-                            return;
-                        }
-                        Passed = true;
-                    }
-                    passed(took);
-                    return;
-                }
-                if (Awaited() is var (what, long_) && what is not null) {
-                    if (long_ >= told) {
-                        output.WriteLine($"waiting: {law}, {long_.TotalSeconds:0} s for {what()}");
-                        told = long_ + notice;
-                    }
-                } else {
-                    told = Patient;
-                }
-                if (took >= said) {
-                    output.WriteLine($"running: {law}, {took.TotalSeconds:0} s of the {bound:0.#} it may take");
-                    said += notice;
-                }
-            }
-        }) { IsBackground = true, Priority = ThreadPriority.AboveNormal };
-        thread.Start();
+    public Watch(Law law, TimeSpan notice) {
+        Law = law;
+        this.notice = next = notice;
+        Around = new(law.Slow);
+        Work = Task.Factory.StartNew(Check, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
     }
 
-    public void Dispose() {
-        lock (over) {
-            over.Set();
-        }
-        thread.Join();
-    }
-
-    static TimeSpan Waited() {
-        lock (gate) {
-            return waited + (waiting?.Elapsed ?? TimeSpan.Zero);
+    void Check() {
+        active.Value = this;
+        lock (this) clock.Start();
+        try {
+            Law.Check();
+            if (Desktop.Mine) throw new LawFailure("it still has the desktop; dispose its turn on the thread that took it");
+        } finally {
+            if (Desktop.Mine) Desktop.LetGo();
+            lock (this) clock.Stop();
         }
     }
 
-    /// <summary>How long a wait is before it is said.</summary>
-    static readonly TimeSpan Patient = TimeSpan.FromSeconds(2);
-
-    static (Func<string>? What, TimeSpan Long) Awaited() {
-        lock (gate) {
-            return (waiting is null ? null : awaited, waiting?.Elapsed ?? TimeSpan.Zero);
+    public static IDisposable? Waiting(Func<string> what) {
+        if (active.Value is not { } watch) return null;
+        lock (watch) {
+            watch.reason = what;
+            watch.waiting = Stopwatch.StartNew();
         }
+        return new Wait(watch);
     }
 
-    /// <summary>Time that is nobody's, until it is disposed: a wait for something another run has, which <paramref name="what"/> names when it is said.</summary>
-    public static IDisposable Waiting(Func<string> what) {
-        lock (gate) {
-            waiters++;
-            awaited = what;
-            waiting ??= Stopwatch.StartNew();
-        }
-        return new Wait();
-    }
-
-    sealed class Wait : IDisposable {
-        bool ended;
-
+    sealed class Wait(Watch watch) : IDisposable {
         public void Dispose() {
-            lock (gate) {
-                if (!ended && --waiters == 0) {
-                    waited += waiting!.Elapsed;
-                    waiting = null;
-                }
-                ended = true;
+            lock (watch) {
+                watch.waited += watch.waiting!.Elapsed;
+                watch.waiting = null;
+                watch.reportWait = TimeSpan.FromSeconds(2);
             }
+        }
+    }
+
+    public TimeSpan Elapsed(TextWriter output) {
+        lock (this) {
+            var pause = waiting?.Elapsed ?? TimeSpan.Zero;
+            var took = clock.Elapsed - waited - pause;
+            if (pause >= reportWait) {
+                output.WriteLine($"waiting: {Law.Name}, {pause.TotalSeconds:0} s for {reason!()}");
+                reportWait = pause + notice;
+            }
+            if (took >= next && !Work.IsCompleted) {
+                output.WriteLine($"running: {Law.Name}, {took.TotalSeconds:0} s of the {Law.Within:0.#} it may take");
+                next = took + notice;
+            }
+            return took;
         }
     }
 }

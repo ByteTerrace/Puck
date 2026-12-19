@@ -8,12 +8,12 @@ namespace Puck.Laws;
 /// The laws judge what the model showed, never what the pacer believes.
 /// </summary>
 public static unsafe class GpuPaceLaws {
-    static readonly Shared<Compiled> Alone = new("the pacer", () => {
+    static readonly Lazy<Compiled> Alone = new(() => {
         var c = new Session().Compile([Files.Read(Paths.Root, Path.Combine(Paths.Root, "src", "gpu", "pacer.puck"))], false);
         Assert.True(c.Succeeded, $"the pacer compiles with no other module:\n{string.Join("\n", c.Diagnostics)}");
         return c;
     });
-    static readonly Shared<MappedModules> Code = new("the pacer's code", () => new(Alone.Value, "Pacer"));
+    static readonly Lazy<MappedModules> Code = new(() => new(Alone.Value, "Pacer"));
 
     /// <param name="Cycle">ns between refreshes.</param>
     /// <param name="Deadline">How long before a refresh a present must be ready to be shown there.</param>
