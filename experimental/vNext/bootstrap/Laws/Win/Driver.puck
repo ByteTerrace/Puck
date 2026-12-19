@@ -10,7 +10,7 @@ state {
   frame_program: u64 = 0
   stopping: u32 = 0
   stopped: u32 = 0
-  result: u32 = 0
+  frame_result: u32 = 0
   finished: u32 = 0
   frame: u32 = 0
 }
