@@ -156,4 +156,40 @@ public static partial class StubLaws {
             Says(Select("install", fresh, at, "test", a.Hex), 0, $"installed head 1 {Hex(m1.Name)}\ninstalled stub {a.Hex}\n", "test's own head");
         }
     }
+
+    /// <summary>
+    /// The install record keeps 120 worlds (spec/release.md §4) and gives none up, so a release with a new world for a full record is refused
+    /// (REL33): as an update, and the installed release runs on; and as the installed one, and it does not run without its world in silence.
+    /// </summary>
+    [Law("stub/record-worlds-full", Slow = true)]
+    public static void RecordWorldsFull() => RecordWorldsFullAsync().GetAwaiter().GetResult();
+
+    static async Task RecordWorldsFullAsync() {
+        var a = StubA;
+        var (store, m1, server, at) = await Installed("worlds-full", "  host.log(\"release 1\", 9)\n  return 0", a.Hex, new string('0', 64), a);
+        await using (server) {
+            var serverStore = new Channel.Store(Path.Combine(Path.GetDirectoryName(store)!, "server"));
+            var install = Path.Combine(store, "install");
+            var (head, owner) = (File.ReadAllText(install), Digest.Of(Convert.FromHexString(Releases.Root)));
+            string Kept(int count) => head + string.Concat(Enumerable.Range(0, count).Select(i => new InstalledWorld($"old{i:d3}", new string('0', 32), WorldId.Make(owner, $"old{i:d3}", new byte[16])).Line));
+            var world = "a world plan the stub only names"u8.ToArray();
+            var m2 = Signatures.Sign(m1 with { Sequence = 2, Parent = m1.Name, Worlds = new[] { new Role("slice", Digest.Of(world), (ulong)world.Length) } }, Releases.Cert, Releases.SignerSecret);
+            foreach (var bytes in new[] { world, Encoding.ASCII.GetBytes(m2.Text) }) {
+                await serverStore.PutAsync(bytes);
+                Put(store, bytes);
+            }
+            serverStore.WriteRecord("heads/test", Encoding.ASCII.GetBytes($"{m2.Name}\n"), replace: true);
+
+            File.WriteAllText(install, Kept(120));
+            Says(Run("run", store, at), 0, "refused REL33; running the installed release\nrelease 1\n", "an update with a new world, and no place for it");
+            Assert.Equal(Kept(120), File.ReadAllText(install), "the record is as it was");
+            var installed = Kept(120).Replace($"manifest {m1.Name}\nsequence 1", $"manifest {m2.Name}\nsequence 2", StringComparison.Ordinal);
+            File.WriteAllText(install, installed);
+            Says(Run("run", store), 1, "refused REL33\n", "that release already installed");
+            Assert.Equal(installed, File.ReadAllText(install), "and the record is as it was");
+            File.WriteAllText(install, Kept(119));
+            Says(Run("run", store, at), 0, $"accepted head 2 {Hex(m2.Name)}\nrelease 1\n", "with a place for it");
+            Assert.Equal(120, RecordOf(store).Worlds.Count, "which it takes");
+        }
+    }
 }

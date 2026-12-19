@@ -106,6 +106,15 @@ public static partial class VectorFiles {
         Source(ReleaseVectors);
     }
 
+    /// <summary>A manifest text with that many worlds in place of its own.</summary>
+    internal static string WithWorlds(string manifest, int count) {
+        var lines = manifest.Split('\n').ToList();
+        var at = lines.FindIndex(l => l.StartsWith("world ", StringComparison.Ordinal));
+        lines.RemoveAll(l => l.StartsWith("world ", StringComparison.Ordinal));
+        lines.InsertRange(at, Enumerable.Range(0, count).Select(i => $"world w{i:d3} {Digest.Of(BitConverter.GetBytes(i))} 1"));
+        return string.Join('\n', lines);
+    }
+
     static IEnumerable<Vector> ReleaseVectors() {
         const string D = "release";
         Vector Ok(string name, string text, string kind, string meaning) {
@@ -134,6 +143,8 @@ public static partial class VectorFiles {
         (lines[stubLinux], lines[stubLinux + 1]) = (lines[stubLinux + 1], lines[stubLinux]);
         yield return Bad("refuse-order", string.Join('\n', lines), "manifest", "REL06", "stub win listed before stub linux");
         yield return Bad("refuse-platform", m1.Replace("stub win ", "stub xbox "), "manifest", "REL07", "a stub for platform xbox, which v1 does not have (and which sorts after linux)");
+        yield return Bad("refuse-family", m1.Replace("world slice ", $"world {new string('a', 65)} "), "manifest", "REL01", "a world whose family is 65 bytes");
+        yield return Bad("refuse-worlds", WithWorlds(m1, 49), "manifest", "REL32", "49 worlds, and a launch takes 48");
         yield return Bad("refuse-parent", Releases.Second.Text.Replace($"parent {Releases.First.Name}", $"parent {new string('0', 64)}"), "manifest", "REL08", "sequence 2 with a zero parent");
         // CRLF bytes go in a .hex file: git normalizes line endings in .txt files (.gitattributes), which would erase the defect.
         yield return Bad("refuse-crlf", m1.Replace("\n", "\r\n"), "manifest", "REL09", "CRLF line endings") with { Text = false };

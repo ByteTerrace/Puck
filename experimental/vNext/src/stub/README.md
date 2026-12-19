@@ -70,6 +70,7 @@ the bound; a row without one rests on the code named.
 | | an ETag | 64 bytes of 128 | `Http.head` takes 2 to 66 with its quotes |
 | | a body | a file, or the caller's buffer | to a file, its `Content-Length`; to a buffer, code 12 when that is larger |
 | | a manifest, a certificate | 65,536 and 4,096 lines of 16 bytes, 8 fields, 512 bytes of results | `Release.split` and `fields` refuse more; keys and signatures have their length checked before `unhex` |
+| | a manifest's worlds | a launch's 48, the record's 120 | `Release.manifest` refuses a 49th and a family over 64 bytes; `worlds_fit` a family the record has no place for (`stub/record-worlds-full`) |
 | the store | an object | pages of its size | `Cas.open_object`: at most 4 GiB, its hash its name |
 | | a plan | the object's bytes | `Plan.check` walks the code, the targets and the pools, not the block table: see below |
 | | a plan's arena and entry block | the arena's pages | the block lies in it whole, and a swapped plan's arena is no larger than the first's (`stub/arena-bounds`) |
@@ -87,8 +88,6 @@ that leaves its plan's bytes is read there, which `stub/plan-bounds` (`surface-u
 Cut or unasked, and no memory is at risk:
 
 - An argument over 1,023 bytes names another file or none.
-- A manifest's worlds past the 48th are not run, and the log does not say so. Nothing in `release.md` limits a manifest's family to 64 bytes: a longer one gets a
-  record line with its first 64 and never runs.
 - A `bound` ends a loop without a word. The ones that a long input reaches: `commands_only` passes ticks past 1,048,576 unread, and the node reads them all again.
 - Most `Os.reserve` results are used without asking for null, so a machine with no memory left ends the stub by a fault at address 0.
 

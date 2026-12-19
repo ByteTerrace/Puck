@@ -977,6 +977,10 @@ fn update(root: ptr, server: ptr, trial: bool) -> u32 {
     say("; running the installed release\n")
     return 0
   }
+  if not worlds_fit(record, count, latest, size, null, 0) {
+    say("refused REL33; running the installed release\n")
+    return 0
+  }
   let accepted_name = stack(32)
   Sha256.hash(latest, size, accepted_name)
   if Cas.put(root, accepted_name, latest, size) != 0 {
@@ -1126,6 +1130,29 @@ fn family_plan(text: ptr, size: u64, family: ptr, length: u64) -> ptr {
   return null
 }
 
+// Whether the install record, its count bytes at record, has a place for a line of each family the manifest, its size bytes at text, lists and it
+// does not have: it keeps 120 worlds and gives none up (spec/release.md §4, REL33). A played family gets no line.
+fn worlds_fit(record: ptr, count: u64, text: ptr, size: u64, plays: ptr, played: u32) -> bool {
+  var kept: u32 = 0
+  var at: u64 = 0
+  while at < count bound 4096 {
+    if wrap(count - at) > 6 and Bytes.equal(record + at, "world ", 6) { kept = wrap(kept + 1) }
+    while at < count and load(u8, record + at) != 10 bound 4096 { at = wrap(at + 1) }
+    at = wrap(at + 1)
+  }
+  at = 0
+  while at < size bound 1048576 {
+    if wrap(size - at) > 6 and Bytes.equal(text + at, "world ", 6) {
+      var f: u64 = 0
+      while f < 64 and wrap(wrap(at + 6) + f) < size and load(u8, text + at + 6 + f) != 32 bound 64 { f = wrap(f + 1) }
+      if u64(family_plan(record, count, text + at + 6, f)) == 0 and not has_family_in(plays, played, 800, text + at + 6, f) { kept = wrap(kept + 1) }
+    }
+    while at < size and load(u8, text + at) != 10 bound 1048576 { at = wrap(at + 1) }
+    at = wrap(at + 1)
+  }
+  return kept <= 120
+}
+
 // The launch: the install record's manifest (the last one the node verified), its node plan for this platform, and
 // its world plans for the boot record.
 fn launch_installed(root: ptr, server: ptr, trial: bool, recorded: bool, plays: ptr, played: u32) -> u32 {
@@ -1174,6 +1201,10 @@ fn launch_installed(root: ptr, server: ptr, trial: bool, recorded: bool, plays: 
   for p in 0..played bound 16 {
     let refused = played_world(root, text, size, plays + u64(p) * 800, playing + u64(p) * 200)
     if refused != 0 { return refused }
+  }
+  if not worlds_fit(record, count, text, size, plays, played) {
+    say_refusal("REL", 33)
+    return 1
   }
   // The worlds to run: each 'world <family> <nonce> <WorldId>' line of the install record keeps a world this machine
   // created (spec/release.md §4); a family the manifest lists with no line is born here: the stub draws its nonce,

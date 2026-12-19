@@ -395,6 +395,7 @@ Of [release.md](../release.md): text.
 | `manifest-2` | accept | the constant edit's release: sequence 2, parent = manifest-1's name, the world line names plan/slice-constant |
 | `refuse-channel` | refuse REL05 | a channel name with a capital |
 | `refuse-crlf` | refuse REL09 | CRLF line endings |
+| `refuse-family` | refuse REL01 | a world whose family is 65 bytes |
 | `refuse-header` | refuse REL01 | the first line names version 2 |
 | `refuse-hex` | refuse REL03 | the signer hash in upper case |
 | `refuse-install` | refuse REL17 | attempts 2 |
@@ -408,6 +409,7 @@ Of [release.md](../release.md): text.
 | `refuse-server` | refuse REL17 | a server named by host name, not a.b.c.d:port |
 | `refuse-signature-size` | refuse REL03 | a P1363 signature one byte short |
 | `refuse-world-order` | refuse REL06 | the worlds out of nonce order |
+| `refuse-worlds` | refuse REL32 | 49 worlds, and a launch takes 48 |
 
 Laws beside one for each file: `release/accept`, `release/build-high-s`, `release/canonical-parent`, `release/certificate-high-s`, `release/manifest-high-s`, `release/one-byte`, `release/refuse-signatures`, `release/selector`, `release/signature`, `release/signatures`, `release/signed`, `release/signing-settings`, `release/tool`.
 

@@ -57,6 +57,8 @@ static partial class Lines {
     public sealed class Cursor(List<string> lines, string kind) {
         int at;
         public bool More => at < lines.Count;
+        /// <summary>The number of the line taken last.</summary>
+        public int Line => at;
         public string? PeekKey => at < lines.Count ? lines[at].Split(' ')[0] : null;
 
         public string[] Take(string key, int fields) {
@@ -87,6 +89,8 @@ static partial class Lines {
 /// <summary>A release manifest (spec/release.md §1). The signature is carried, not checked: bootstrap/Crypto checks it.</summary>
 public sealed record Manifest(string Channel, ulong Sequence, Digest Parent, Seq<Role> Stubs, Seq<Role> Nodes, Seq<Role> Worlds, Seq<Product> Objects, Digest Signer, string Signature) {
     public static readonly string[] Platforms = ["linux", "win"];
+    /// <summary>The worlds one launch takes, and so the most a manifest lists.</summary>
+    public const int MostWorlds = 48;
 
     public string SigningInput {
         get {
@@ -119,6 +123,8 @@ public sealed record Manifest(string Channel, ulong Sequence, Digest Parent, Seq
                 var f = c.Take(key, 3);
                 if (platform) {
                     Require.That(Platforms.Contains(f[0]), "REL07", $"the manifest's {key} lines name an unknown platform '{f[0]}'; v1 has win and linux");
+                } else {
+                    Require.That(f[0].Length is >= 1 and <= 64, "REL01", $"manifest line {c.Line} is '{key} {f[0]} {f[1]} {f[2]}' but must be '{key}' with a family of 1 to 64 bytes, a hash and a size; write the manifest as spec/release.md shows");
                 }
                 list.Add(new Role(f[0], Lines.Hash(f[1]), Lines.Number(f[2])));
             }
@@ -128,6 +134,7 @@ public sealed record Manifest(string Channel, ulong Sequence, Digest Parent, Seq
         var stubs = RoleLines("stub", true);
         var nodes = RoleLines("node", true);
         var worlds = RoleLines("world", false);
+        Require.That(worlds.Count <= MostWorlds, "REL32", $"the manifest lists {worlds.Count} worlds, and one launch takes {MostWorlds}; release fewer");
         var objects = new List<Product>();
         while (c.PeekKey == "object") {
             var f = c.Take("object", 2);
