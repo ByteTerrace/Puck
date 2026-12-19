@@ -15,7 +15,12 @@ static sample inputs[frames];
 static push results[frames];
 
 static void fixture(const char *name) {
+#ifdef _WIN32
+    FILE *f;
+    CHECK(!fopen_s(&f,name,"r"));
+#else
     FILE *f = fopen(name,"r");
+#endif
     CHECK(f);
     char line[256];
     unsigned n=0;

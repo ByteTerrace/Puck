@@ -30,3 +30,4 @@ void pages(void);
 void arithmetic(void);
 void motion(void);
 void frame(void);
+void pool(void);
