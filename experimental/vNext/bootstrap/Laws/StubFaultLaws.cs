@@ -16,7 +16,7 @@ public static partial class StubLaws {
     static readonly (string Head, string Name, string Refused, string Paths)[] Writes = [
         ("export fn open_new(path: ptr) -> u64 {", "create", "0", "path, null"), ("export fn write(file: u64, bytes: ptr, count: u64) -> bool {", "write", "false", "null, null"),
         ("export fn sync(file: u64) -> bool {", "sync", "false", "null, null"), ("export fn rename(from: ptr, to: ptr) -> bool {", "rename", "false", "from, to"),
-        ("export fn remove(path: ptr) -> bool {", "remove", "false", "path, null"), ("export fn make_dir(path: ptr) -> bool {", "mkdir", "false", "path, null"),
+        ("export fn remove(path: ptr) -> bool {", "remove", "false", "path, null"), ("export fn create_dir(path: ptr) -> bool {", "mkdir", "false", "path, null"),
         ("export fn sync_dir(path: ptr) -> bool {", "syncdir", "false", "path, null"), ("export fn make_executable(path: ptr) -> bool {", "chmod", "false", "path, null"),
     ];
 
@@ -61,16 +61,16 @@ public static partial class StubLaws {
 
     /// <summary>This machine's os module with a step before each of those calls. The process called <paramref name="who"/> obeys PUCK_FAULT=&lt;who&gt;&lt;mode&gt;&lt;step&gt;, and every one who *.</summary>
     static string FaultyOs(char who) {
-        var text = OsText;
+        var text = Once(OsText, "import Gates", "import Gates\nimport Bytes");
         foreach (var (head, name, refused, _) in Writes) {
             var half = name == "write" ? "\n  if fate == 3 {\n    halved(file, bytes, count / 2)\n    end_now()\n  }" : "";
             text = Once(text, head, $"{head}\n  let fate = step(\"{name}\", {(name is "create" or "write" or "mkdir" ? "true" : "false")}){half}\n  if fate == 1 {{ return {refused} }}\n ");
         }
         text = Once(text, "export fn unix_seconds() -> u64 {", "export fn unix_seconds() -> u64 {\n  let told = told_clock()\n  if told != 0 { return told }\n ");
-        // Independent of the write sweep, pause a replacement or refuse a particular reservation or child start.
+        // The two record faults count only install renames. The sweep above still counts every rename.
         foreach (var (head, condition, action) in new[] {
-            (Writes[3].Head, "special(119)", "refuse() return false"),
-            (Writes[3].Head, "special(112)", "out(\"paused\\n\", 7) sleep_ms(3000)"),
+            (Writes[3].Head, "install_record(to) and special(119)", "refuse() return false"),
+            (Writes[3].Head, "install_record(to) and special(112)", "out(\"paused\\n\", 7) sleep_ms(3000)"),
             ("export fn reserve(bytes: u64) -> ptr {", "bytes == 1048576 and special(109)", "return null"),
             ("export fn run_program(path: ptr, arguments: ptr, n: u32) -> u64 {", "special(120)", "return 0x100000000 }\n  if special(113) { end_now()"),
             ("export fn sync_dir(path: ptr) -> bool {", "special(121)", "var i: u64 = 0 while i < 1024 and load(u8, path + i) != 0 bound 1024 { i = i + 1 } out(path, i) out(\"\\n\", 1)"),
@@ -86,6 +86,10 @@ public static partial class StubLaws {
             cell steps
             {{body}}
             cell calls
+            fn install_record(path: ptr) -> bool {
+              let n = Bytes.length(path, 1024)
+              return n >= 8 and Bytes.equal(path + wrap(n - 8), "/install", 8)
+            }
             fn special(mode: u8) -> bool {
               let text = stack(64)
               if asked(text) != 3 or load(u8, text) != {{(int)who}} or load(u8, text + 1) != mode { return false }
