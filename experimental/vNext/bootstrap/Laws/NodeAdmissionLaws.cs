@@ -187,6 +187,41 @@ public static class NodeAdmissionLaws {
         Assert.Equal((0UL, 0, 0, 0L), (h.Number("worlds[0]/state"), h.Views, h.Mapped, h.Committed("worlds")), "a refused world leaves its place, views, code and all the world's pages free");
     }
 
+    // Refuse just the ready body's write, leaving the stub's store available for the refusal report.
+    [Law("node/acknowledgement-write")]
+    public static unsafe void AcknowledgementWrite() {
+        const string source = """
+            module Probe
+            cell original
+            foreign puck { fn keep(bytes: ptr, length: u64, digest: ptr) -> u32 }
+            export fn install(entry: ptr) { store(ptr, address(original), entry) }
+            export fn write(bytes: ptr, count: u64, digest: ptr) -> u32 {
+              if count == 154 and load(u8, bytes + 4) == 46 { return 1 }
+              return keep(load(ptr, address(original)), bytes, count, digest)
+            }
+            """;
+        using var probe = new MappedModules(new Session().Compile([new Source("store.puck", source)], false), "Probe");
+        using var h = Host();
+        var entry = HostTable.Entries.ToList().FindIndex(e => e.Name == "store");
+        var at = (nint*)(h.Table + HostTable.Offset(entry));
+        probe.Call("Probe", "install", *at);
+        *at = probe.Address("Probe", "write");
+        var offered = false;
+        h.Between = () => {
+            if (!offered && h.Number("worlds[0]/tick") == 2) {
+                offered = true;
+                Offer(h, 0, Next, 4);
+            }
+        };
+        h.Start(Boot(Recorded(h, Slice.World, 6)));
+        h.Settle();
+        Stop(h);
+        Assert.True(Enumerable.Range(1, 6).All(t => TickInput.Decode(h.Sealed(0, (ulong)t)).Switch is null), "no switch without a stored acknowledgement");
+        Assert.Equal((1, 3, 0UL), (h.Mapped, h.Views, h.Number("worlds[0]/reserved")), "the unacknowledged candidate gives back its resources");
+        var report = System.Text.Encoding.ASCII.GetString(h.Store.Get(h.Digest("worlds[0]/report")));
+        Assert.True(report.Contains($"plan {Next}\noutcome refused prepare ", StringComparison.Ordinal), $"the candidate has a refusal report, got {report}");
+    }
+
     [Law("node/pad-identity")]
     public static void PadIdentity() {
         using var h = Host();
