@@ -261,6 +261,14 @@ public sealed unsafe class NodeHost : IDisposable {
         clock += nanoseconds;
     }
 
+    /// <summary>What the thread that calls it does takes this long in virtual time: for <see cref="Logged"/>, which runs on the node's threads.</summary>
+    public void Work(ulong nanoseconds) {
+        lock (gate) {
+            Assert.True(!real, "real work takes its own time");
+            clock += nanoseconds;
+        }
+    }
+
     public NodeHost(WorldProduct product, IEnumerable<KeyValuePair<Digest, byte[]>> products, bool realTime = false) {
         real = realTime;
         plan = product.Plan;
@@ -536,7 +544,17 @@ public sealed unsafe class NodeHost : IDisposable {
         ["thread"] = (nint)(delegate* unmanaged<uint, ulong, ulong, uint>)&OnThread, ["wait"] = (nint)(delegate* unmanaged<nint, uint, ulong, uint>)&OnWait,
         ["wake"] = (nint)(delegate* unmanaged<nint, uint, void>)&OnWake,
         ["sym"] = (nint)(delegate* unmanaged<nint, nint, nint>)&OnSym,
+        ["save"] = (nint)(delegate* unmanaged<nint, nint, nint, ulong, nint, nint, uint>)&OnSave,
     });
+
+    /// <summary>Runs on the node's save thread, with a copy to store, before the stub has it.</summary>
+    public Action? Saving { get; set; }
+
+    [UnmanagedCallersOnly]
+    static uint OnSave(nint body, nint from, nint snapshot, ulong count, nint wanted, nint name) => Try(h => {
+        h.Saving?.Invoke();
+        return (uint)h.stub.Host("save", body, from, snapshot, (long)count, wanted, name);
+    }, 1u);
 
     /// <summary>For each given entry, a Puck function of its signature that calls C# through the platform's convention.</summary>
     static Native MakeDoors() {

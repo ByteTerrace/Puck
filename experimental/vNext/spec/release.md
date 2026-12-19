@@ -148,6 +148,22 @@ the record fails the stub logs `REL23`, the node notes it without `NOD18`, and t
 the last whole record in place (the previous line before replacement, or the new one after). The
 next launch resumes from the last checkpoint kept or, with none, at genesis with the same WorldId.
 
+**A world is saved as it plays**, so that a crash, a kill or a power cut costs at most a minute of it and the time a save takes. Once a minute of the
+node's clock, if the world has ticked since its last save, the tick thread copies its arena between two ticks, and a thread that does nothing else gives the
+copy to `host.save` (`spec/abi.md` §5, entry 30), which stores it and puts it in the world's line by the rule below: the next save continues it.
+Nothing of it reaches the simulation: a recording gives the same hashes whether its world was saved or not. A replay is not saved.
+
+- There is one copy at a time. While it is being stored, the next save waits; there is no queue.
+- A save that fails (a full disk, a held record) is lost, and the world goes on. Stub (`REL35`, `REL23`) and node say so once, until one succeeds.
+- A quit makes its own checkpoint. A save whose record is not being written yet is then dropped; one that is, is waited for, as the quit waits for the record anyway.
+
+**What stays in the store and what goes.** The stub holds this rule too. Everything stays but a save made in play, and that goes only when all of this is so: this very process
+made its object, and did not find one of that name there, whole or damaged; two newer checkpoints of the world continue it; and the record
+no longer names it and is synced (where a directory cannot be synced, `EINVAL`, a power cut may bring back a record that does, so there nothing goes). Then the checkpoint is removed, and after it its snapshot. So a process never removes a save it found, a quit's, one set aside or
+another world's, and a kill between any two steps leaves something unused and never something missing. What a run that crashes leaves behind is the
+two saves its line named. A file that another program holds is tried again after the next save. Laws `node/save-minute`, `node/save-same-name`,
+`node/save-refused`, `stub/save-hundred`, `stub/save-found`, `stub/save-dropped`, `stub/save-unsynced`, `stub/fault-save`, and `stub/save-killed`: the real node killed a hundred times.
+
 **A world's checkpoints.** A world's three names are on one line because they change together, so no reader sees one without the others. A name
 it does not have is 64 zeros, left out at the line's end; a line of one name is a whole one, as records had before there were more. A
 line of any other form, one of a world that no world line has, or a second one of a world is refused (`REL17`), and so is the launch, since a world whose checkpoint is not known must not begin at genesis.
@@ -159,11 +175,12 @@ the rule, whatever the node does:
 |---|---|
 | the newer | the new one, the newer, and what was aside |
 | the older, the newer being damaged or refused | the new one, the older, and the newer set aside |
+| the older, and it came to the very checkpoint that was damaged | as it was: storing it mended it |
 | genesis, and the world has no line | the new one |
 | anything else | as it was: `REL34`, with the new one in the store alone |
 
 The place aside holds one, so a later one takes it. The one that leaves is looked at once more, and the log names it and says whether it was still
-damaged or missing, or whole after all. Objects are never collected, so the store still has it. Laws `stub/checkpoint-continues`,
+damaged or missing, or whole after all; the store still has it. Laws `stub/checkpoint-continues`,
 `stub/checkpoint-unreadable`, and `stub/world-hundred`: a world resumed a hundred times with failures thrown in.
 To start a world of a family for the first time, the stub draws
 its nonce, computes the WorldId, and writes the line before it calls `run`. From then on a restart, a switch or a stub's
@@ -407,6 +424,7 @@ it: a selector update staged as a trial selector that the old selector launches 
 | `REL32` | `the manifest lists {n} worlds, and one launch takes {most}; release fewer` |
 | `REL33` | the stub: the install record has 120 worlds and the release a new family; nothing is changed |
 | `REL34` | `the install record keeps a checkpoint that this run did not resume from, so its line stays; checkpoint {hash} of world {id} is in the store alone` |
+| `REL35` | `the play could not be saved now ({operation} {path}: OS error {n}); it goes on, and is saved again in a minute` |
 
 ## Vectors
 

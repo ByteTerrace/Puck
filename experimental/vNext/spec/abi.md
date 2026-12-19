@@ -195,7 +195,7 @@ off        field
 40         u32  isa: 1 (§1)
 44         u32  page size = 4096
 48         u32  capabilities: bit 0 'maps code', set when map can make bytes executable at run time
-52         u32  n, the number of entries = 30
+52         u32  n, the number of entries = 31
 56 + 8i    ptr  entry i
 ```
 
@@ -235,6 +235,7 @@ with `PKM25`.
 | 27 | `ready` | `fn()->()` | the node is healthy: it calls this once, after it has started its worlds and each has completed a tick. A trial stub then promotes itself in the install record (`spec/release.md` §4) on a thread of its own, which tries again while another program holds the record (`REL23`, §4); this call touches no file, and otherwise does nothing |
 | 28 | `quit` | `fn()->ptr` | the stub's quit cell: `u32` at 0 becomes 1 once the process is asked to end (SIGTERM, SIGINT or SIGHUP on Linux; on Windows a console's Ctrl+C, close, logoff or shutdown, or the named event `Local\puck-quit-<pid>` a launcher sets), and the node may put a `u32`'s address at 8, which the stub adds 1 to and wakes after it sets the word. The node reads the word after that `u32` at each turn of its tick thread, so no wait sleeps through it, and ends as after `stop`: `run` returns 0 once each world's checkpoint has been tried (`spec/input.md` §4); a store failure logs `NOD18`, while an install-record failure logs `REL23` (noted by the node without `NOD18`), leaving the previous line intact |
 | 29 | `checkpoint` | `fn(ptr,ptr,ptr)->u32` | WorldId, the checkpoint this run resumed from (zero: genesis), the new checkpoint (32 bytes each; the new one and its snapshot already stored) → the install record's `checkpoint` line for that world, replaced atomically (`spec/release.md` §4); 0 ok, 1 no record or it could not be written, 2 the record has no world line with that WorldId, 3 the line has a checkpoint this run did not continue, and stays (`REL34`) |
+| 30 | `save` | `fn(ptr,ptr,ptr,u64,ptr,ptr)->u32` | a checkpoint of a world as it plays (`spec/release.md` §4): the checkpoint's 175 bytes, whose last 32 the stub fills in; the checkpoint this run goes on from; the snapshot and its length; a `u32` of the node's, 1 while it wants this save and 2 from when the stub writes the record; where the checkpoint's name goes → stores both, replaces the world's line as `checkpoint` does, and removes what left it and may go. 0 ok, 1 not kept (`REL35` or `REL23`, said once until one is), 2 and 3 as `checkpoint` (nothing is stored), 5 no longer wanted |
 
 The **interface hash** is `SHA-256(tag("puck.host.v1") ‖ T)`, where `T` is the table above as text: one line per entry,
 `<i> <name> <signature>\n`, in index order (`0 log fn(ptr,u64)->()\n1 now_ns fn()->u64\n…`). The compiler derives

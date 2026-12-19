@@ -9,6 +9,20 @@ export fn copy(to: ptr, from: ptr, count: u64) {
   }
 }
 
+// copy, for what is large: 32 bytes a turn.
+export fn copy_wide(to: ptr, from: ptr, count: u64) {
+  let whole = count & ~31
+  var at: u64 = 0
+  while at < whole bound 4294967295 {
+    store(u64, to + at, load(u64, from + at))
+    store(u64, to + at + 8, load(u64, from + at + 8))
+    store(u64, to + at + 16, load(u64, from + at + 16))
+    store(u64, to + at + 24, load(u64, from + at + 24))
+    at = wrap(at + 32)
+  }
+  copy(to + whole, from + whole, count & 31)
+}
+
 export fn fill(to: ptr, value: u8, count: u64) {
   for i in 0..count bound 4294967295 {
     store(u8, to + i, value)

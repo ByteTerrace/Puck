@@ -1,4 +1,4 @@
-// The HostTable v1 (spec/abi.md §5): the one table the stub gives the node, its header and its 30 entries, each a Puck
+// The HostTable v1 (spec/abi.md §5): the one table the stub gives the node, its header and its 31 entries, each a Puck
 // function of the stub. Entries v1's slice does not use yet answer as their contracts say for "none" (0, null, a failure
 // code), so a node that calls them sees a refusal, never a crash.
 module Host
@@ -13,7 +13,7 @@ import Http
 import Gates
 
 // SHA-256(tag("puck.host.v1") ‖ the table's text), spec/abi.md §5; law stub/host-interface checks it against Formats.
-const interface: [u8; 32] = (225, 175, 114, 91, 192, 89, 3, 147, 11, 11, 18, 228, 105, 205, 85, 15, 92, 213, 184, 22, 148, 202, 207, 53, 195, 63, 76, 144, 223, 149, 17, 43)
+const interface: [u8; 32] = (35, 178, 160, 81, 211, 24, 15, 225, 194, 146, 188, 209, 107, 53, 165, 245, 156, 87, 229, 213, 188, 128, 101, 27, 68, 26, 55, 88, 105, 51, 32, 85)
 
 // state: 0 the store's root (ptr), 8 sealed (u32), 16 the handle table (ptr, 256 entries of 16 bytes), 24 the next
 // node plan (ptr, 32 bytes), 32 the channel server's a.b.c.d:port (ptr, null if none).
@@ -38,6 +38,11 @@ cell pools
 cell trying
 cell trying_head
 
+// saves: 0 what this process has saved as it played and may remove (ptr, saves_most records of 104 bytes: 0 whether it is one (u32), 4 whether this
+// process made the checkpoint's object and 5 the snapshot's (u8 each), 8 the WorldId, 40 the checkpoint, 72 the snapshot), 8 whether the log
+// has said that a save failed, and none has succeeded since (u32).
+cell saves
+
 foreign puck { fn worker(host: ptr, arena: ptr, argument: u64) -> u32 }
 
 export fn table(directory: ptr) -> ptr {
@@ -51,7 +56,7 @@ export fn table(directory: ptr) -> ptr {
   store(u32, t + 40, 1)
   store(u32, t + 44, 4096)
   store(u32, t + 48, 1)
-  store(u32, t + 52, 30)
+  store(u32, t + 52, 31)
   store(ptr, t + 56, address(log))
   store(ptr, t + 64, address(now_ns))
   store(ptr, t + 72, address(sym))
@@ -82,6 +87,7 @@ export fn table(directory: ptr) -> ptr {
   store(ptr, t + 272, address(ready))
   store(ptr, t + 280, address(quit))
   store(ptr, t + 288, address(checkpoint))
+  store(ptr, t + 296, address(save))
   store(ptr, address(state), directory)
   store(u32, address(state) + 8, 0)
   store(ptr, address(state) + 16, Os.reserve(4096))
@@ -585,16 +591,154 @@ fn checkpoint(world: ptr, from: ptr, digest: ptr) -> u32 {
   lock_record()
   var code: u32 = 4
   for attempt in 0..tries {
-    code = keep_checkpoint(world, from, digest)
+    code = keep_checkpoint(world, from, digest, Keeping.said)
     if code != 4 { break }
   }
   if code == 4 { refused_record("the world's last checkpoint line stays") }
+  if code == 0 { forget(world) }
   unlock_record()
   return if code == 4 then 1 else code
 }
 
+// Three for each world the node plays, at the least: a save being written and the two its line names (law stub/save-room).
+const saves_most: u32 = 32
+fn saved_at(i: u32) -> ptr { return load(ptr, address(saves)) + u64(min(i, saves_most - 1)) * 104 }
+
+// 30 save: a checkpoint of a world as it plays (spec/release.md §4). snapshot is its count bytes and body the checkpoint's 175, whose last 32 get the
+// snapshot's name; the checkpoint's goes to name. Both are stored, the world's line goes on from from as checkpoint has it, and what this process
+// saved so before and the line no longer names is removed. wanted is a word (u32) of the node's: 1 while it wants this save, and 2 from when the
+// record is written, which the node then waits for. 0 ok, 1 it could not be kept (said once, until one is), 2 and 3 as checkpoint, 5 no longer wanted.
+fn save(body: ptr, from: ptr, snapshot: ptr, count: u64, wanted: ptr, name: ptr) -> u32 {
+  let world = body + 19
+  if load(ptr, address(saves)) == null { store(ptr, address(saves), Os.reserve(4096)) }
+  if load(ptr, address(saves)) == null { return 1 }
+  let told = load(u32, address(saves) + 8) != 0
+  // A record that will not take it costs no write of the snapshot.
+  var code = keep_checkpoint(world, from, world, Keeping.asked)
+  if code != 0 {
+    if code == 1 and not told { refused_save() }
+    store(u32, address(saves) + 8, 1)
+    return code
+  }
+  let made = stack(8)
+  store(u64, made, 0)
+  if not Cas.put_own(store_root(), snapshot, count, body + 143, made + 4) or not Cas.put_own(store_root(), body, 175, name, made) {
+    if not told { refused_save() }
+    store(u32, address(saves) + 8, 1)
+    if load(u32, made) == 0 or Cas.remove_object(store_root(), name) {
+      if load(u32, made + 4) != 0 { let gone = Cas.remove_object(store_root(), body + 143) }
+    }
+    return 1
+  }
+  if swap_if(u32, wanted, 1, 2) != 1 {
+    unmake(name, load(u32, made) != 0, body + 143, load(u32, made + 4) != 0)
+    return 5
+  }
+  lock_record()
+  code = 4
+  for attempt in 0..tries {
+    code = keep_checkpoint(world, from, name, if told then Keeping.quiet else Keeping.said)
+    if code != 4 { break }
+  }
+  if code == 4 {
+    if not told { refused_record("the world's last checkpoint line stays") }
+    code = 1
+  }
+  // A record whose directory could not be synced may have its line already.
+  let there = if code == 0 then Named.yes else named(world, name)
+  if there == Named.no {
+    unmake(name, load(u32, made) != 0, body + 143, load(u32, made + 4) != 0)
+  } else {
+    note_save(world, name, load(u32, made) != 0, body + 143, load(u32, made + 4) != 0)
+  }
+  if code == 0 { forget(world) }
+  unlock_record()
+  store(u32, address(saves) + 8, if code == 0 then 0 else 1)
+  return if there == Named.yes then 0 else code
+}
+
+// Removes a checkpoint this process made, then its snapshot if it made that too, so that no checkpoint is ever there without one; false where
+// one is still there. A checkpoint that was there before may be someone else's, and so then is what it names.
+fn unmake(name: ptr, own: bool, snapshot: ptr, snapshot_own: bool) -> bool {
+  if not own { return true }
+  if not Cas.remove_object(store_root(), name) { return false }
+  return not snapshot_own or Cas.remove_object(store_root(), snapshot)
+}
+
+// With no place left it is not noted, and so stays in the store.
+fn note_save(world: ptr, name: ptr, own: bool, snapshot: ptr, snapshot_own: bool) {
+  if not own { return }
+  for i in 0..saves_most {
+    let record = saved_at(i)
+    if load(u32, record) == 0 {
+      store(u8, record + 5, if snapshot_own then 1 else 0)
+      Bytes.copy(record + 8, world, 32)
+      Bytes.copy(record + 40, name, 32)
+      Bytes.copy(record + 72, snapshot, 32)
+      store(u32, record, 1)
+      return
+    }
+  }
+}
+
+enum Named: u32 { no = 0 yes = 1 unknown = 2 }
+
+// Whether the world's line of the record names the checkpoint.
+fn named(world: ptr, name: ptr) -> Named {
+  let names = stack(96)
+  if not line_names(world, names) { return Named.unknown }
+  for k in 0..3 { if Bytes.equal(names + u64(k) * 32, name, 32) { return Named.yes } }
+  return Named.no
+}
+
+// The three names of the world's line, zeros where it has none; false when the record cannot be read.
+fn line_names(world: ptr, names: ptr) -> bool {
+  Bytes.fill(names, 0, 96)
+  let record = stack(65536)
+  let count = Cas.read_install(store_root(), record)
+  if count == 18446744073709551615 { return false }
+  let id = stack(65)
+  Bytes.hex(id, world, 32)
+  var at: u64 = 0
+  while at < count bound Cas.lines_most {
+    var end = at
+    while end < count and load(u8, record + end) != 10 bound 4096 { end = wrap(end + 1) }
+    let line = record + at
+    let size = min(wrap(end - at), Cas.line_most - 1)
+    if size >= 140 and Bytes.equal(line, "checkpoint ", 11) and Bytes.equal(line + 11, id, 64) { return Cas.checkpoint_line(line, size, names) }
+    at = wrap(end + 1)
+  }
+  return true
+}
+
+// Removes what this process saved of the world as it played and its line, which is on the disk, no longer names. One that another program
+// holds is tried again at the next.
+fn forget(world: ptr) {
+  if load(ptr, address(saves)) == null or Cas.may_come_back() { return }
+  let names = stack(96)
+  if not line_names(world, names) { return }
+  for i in 0..saves_most {
+    let record = saved_at(i)
+    if load(u32, record) == 0 or not Bytes.equal(record + 8, world, 32) { continue }
+    var on = false
+    for k in 0..3 { if Bytes.equal(names + u64(k) * 32, record + 40, 32) { on = true } }
+    if not on and unmake(record + 40, true, record + 72, load(u8, record + 5) != 0) { store(u32, record, 0) }
+  }
+}
+
+fn refused_save() {
+  let line = stack(4096)
+  var n = Bytes.append(line, 0, "refused REL35: the play could not be saved now (")
+  n = Bytes.append(line, u32(min(n, 64)), Cas.failure())
+  n = Bytes.append(line, u32(min(n, 2400)), "); it goes on, and is saved again in a minute\n")
+  Os.out(line, min(n, 4095))
+}
+
+// What keep_checkpoint does: replaces the record and says what went wrong, replaces it quietly, or only tells whether it would.
+enum Keeping: u32 { said = 0 quiet = 1 asked = 2 }
+
 // One try: checkpoint's codes, or 4 when another copy of the game replaced the record meanwhile.
-fn keep_checkpoint(world: ptr, from: ptr, digest: ptr) -> u32 {
+fn keep_checkpoint(world: ptr, from: ptr, digest: ptr, how: Keeping) -> u32 {
   let record = stack(65536)
   let count = Cas.read_install(store_root(), record)
   if count == 18446744073709551615 { return 1 }
@@ -627,7 +771,10 @@ fn keep_checkpoint(world: ptr, from: ptr, digest: ptr) -> u32 {
       if continues {
         Bytes.copy(names + 32, from, 32)
         Bytes.copy(names + 64, had + 64, 32)
-        if not Bytes.equal(had, from, 32) {
+        if Bytes.equal(had, digest, 32) and not Bytes.equal(had, from, 32) {
+          // The run went on from the older one and came to the very checkpoint that was refused, which the store has mended.
+          continues = Bytes.equal(had + 32, from, 32)
+        } else if not Bytes.equal(had, from, 32) {
           // The run went on from the older one, for the newer one was refused: that one is set aside.
           continues = Bytes.equal(had + 32, from, 32)
           Bytes.copy(dropped, had + 64, 32)
@@ -648,13 +795,14 @@ fn keep_checkpoint(world: ptr, from: ptr, digest: ptr) -> u32 {
   }
   if not installed { return 2 }
   if not continues {
-    say_checkpoint("refused REL34: the install record keeps a checkpoint that this run did not resume from, so its line stays; checkpoint ", digest, world, " is in the store alone\n")
+    if how == Keeping.said { say_checkpoint("refused REL34: the install record keeps a checkpoint that this run did not resume from, so its line stays; checkpoint ", digest, world, " is in the store alone\n") }
     return 3
   }
+  if how == Keeping.asked { return 0 }
   if not placed { length = put_checkpoint(out, length, id, names) }
   let whole = not Bytes.blank(dropped, 32) and whole_checkpoint(dropped, world)
   let replaced = Cas.replace_install(store_root(), record, count, out, length)
-  if replaced == 1 { refused_record("the world's last checkpoint line stays") }
+  if replaced == 1 and how == Keeping.said { refused_record("the world's last checkpoint line stays") }
   if replaced == 0 and not Bytes.blank(dropped, 32) {
     say_checkpoint("checkpoint ", dropped, world, if whole then ", set aside earlier, leaves the install record for a newer one, and it is whole after all: the store still has it\n" else ", set aside earlier, leaves the install record for a newer one; it is still damaged or missing\n")
   }

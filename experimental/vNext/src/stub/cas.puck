@@ -44,7 +44,8 @@ export fn failure() -> ptr {
 }
 
 // A writer is 1,024 bytes the caller owns: at 0 the file (u64), at 8 the count written (u64), at 16 the SHA-256 context
-// (112 bytes), at 128 the temporary file's path.
+// (112 bytes), at 128 the temporary file's path, at 1020 whether its end made the object (u32): 0 where one of that name was there, whole or
+// damaged, for then it may be someone else's.
 
 // Every path of a store is made in 1,024 bytes, its root the first 512 of them: a longer root would be cut there, and name another
 // directory. The stub and the selector ask this of a root before anything else (law stub/store-path-bounds).
@@ -310,6 +311,7 @@ export fn begin(root: ptr, writer: ptr) -> bool {
   if file == 0 { return note("create", path) }
   store(u64, writer, file)
   store(u64, writer + 8, 0)
+  store(u32, writer + 1020, 0)
   Sha256.begin(writer + 16)
   return true
 }
@@ -339,6 +341,9 @@ export fn finish(writer: ptr, root: ptr, name: ptr) -> u32 {
 // Set once this process has said that the store's file system syncs no directory.
 cell said_unsynced
 
+// Whether a power cut may bring back a record this process replaced, for then nothing that only the older one names may go.
+export fn may_come_back() -> bool { return load(u32, address(said_unsynced)) != 0 }
+
 // Makes a rename into the directory at path durable. A file system that has no such operation says so, and the rename counts as done:
 // failing would make nothing safer, and no store could be kept there (spec/channel.md §4).
 fn sync_dir(path: ptr) -> bool {
@@ -367,7 +372,9 @@ fn install(writer: ptr, root: ptr, digest: ptr, name: ptr) -> u32 {
   }
   let path = stack(1024)
   object_path(root, name, path)
-  if not Os.rename(temporary, path, false) {
+  if Os.rename(temporary, path, false) {
+    store(u32, writer + 1020, 1)
+  } else {
     // Its error is kept for a note, which only a write that fails makes: a duplicate that verifies is no failure.
     let refused = Os.last_error()
     // A name alone cannot satisfy the write. After PKM20 a fresh arena can have the very digest whose bytes
@@ -425,6 +432,27 @@ export fn put(root: ptr, name: ptr, bytes: ptr, count: u64) -> u32 {
     return 3
   }
   return finish(writer, root, name)
+}
+
+// Stores count bytes at bytes under their own SHA-256, which goes to name; true when they are kept, and made says whether this call made the object.
+export fn put_own(root: ptr, bytes: ptr, count: u64, name: ptr, made: ptr) -> bool {
+  let writer = stack(1024)
+  store(u32, made, 0)
+  if not begin(root, writer) { return false }
+  if not part(writer, bytes, count) {
+    abandon(writer)
+    return false
+  }
+  let code = keep(writer, root, name)
+  store(u32, made, load(u32, writer + 1020))
+  return code == 0
+}
+
+// Removes the object of that name; true when there is none of it after.
+export fn remove_object(root: ptr, name: ptr) -> bool {
+  let path = stack(1024)
+  object_path(root, name, path)
+  return Os.remove(path) or Os.absent()
 }
 
 // Replaces the named record <root>/<record> with count bytes: a temporary file, synced, renamed over it, the directory
