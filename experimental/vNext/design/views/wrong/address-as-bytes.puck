@@ -1,0 +1,7 @@
+// refused T031: the bytes of a view are an address, which differs from run to run.
+module Wrong
+struct Line { text: [u8] }
+export fn wrong(lines: [Line]) -> u64 {
+  if length(lines) == 0 { return 0 }
+  return load(u64, [u8](lines))
+}

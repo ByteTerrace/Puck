@@ -1,0 +1,7 @@
+// refused T026, at to: its type says 8 elements, and zeroed it would have them at address 0. Memory holds &[u64], whose zero is empty.
+module Wrong
+struct Box { to: &[u64; 8] }
+export fn wrong() {
+  let box = stack(Box)
+  box.to[0] = 1
+}

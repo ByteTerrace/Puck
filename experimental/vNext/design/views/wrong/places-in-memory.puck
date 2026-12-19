@@ -1,0 +1,5 @@
+// refused T026, at cursors: memory holds no view of what holds views, or a call could reach a buffer that it was not given.
+module Wrong
+struct Cursor { rest: [u8] }
+struct Box { cursors: &[Cursor] }
+fn wrong(box: &Box) -> u64 { return length(box.cursors) }

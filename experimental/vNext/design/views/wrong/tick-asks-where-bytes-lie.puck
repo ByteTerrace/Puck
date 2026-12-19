@@ -1,0 +1,10 @@
+// refused E002, in the tick: the else answers by the address, which two machines need not share. load(u32, data) asks nothing.
+module Wrong
+struct Pair { key: u32 value: u32 }
+const pairs: [u8; 8] = (1, 0, 0, 0, 2, 0, 0, 0)
+state { seen: u32 = 0 }
+fn first(data: [u8]) -> u32 {
+  let some = [Pair; 1](data) else { return 0 }
+  return some[0].key
+}
+tick { seen = first(pairs) }

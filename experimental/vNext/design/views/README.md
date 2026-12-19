@@ -1,7 +1,7 @@
 # Views: addresses that carry their length
 
 A design, second version, not built. It answers the [review](https://github.com/ByteTerrace/Puck/blob/views-review/experimental/vNext/design/views/review.md), whose
-12 changes are listed at the end. The programs that must not pass came first: [`wrong/`](wrong) has 34, each with the answer it must get on its first line.
+12 changes are listed at the end. The programs that must not pass came first: [`wrong/`](wrong) has 44, each with the answer it must get on its first line.
 
 2,487 raw `load`s and `store`s stand in `src/` and nothing checks one. 1,095 are in the stub, the selector, std and the node, which read what
 others made: views are for them. The rest are the GPU and OS modules', which mostly fill C structs, and §10 of `spec/lang.md` (branch
@@ -40,7 +40,8 @@ export fn sum(data: [u8], last: &[u8; 4]) -> u32 {
 ```
 
 - **A view** `[T]` is an address and how many `T` lie there: numbers, bools, enums, sets, structs, arrays, addresses or views. It only reads them.
-  `&[T]` writes them too, passes as `[T]`, and is passed on as `&last`. What is reached through a view that only reads only reads (`N011`).
+  `&[T]` writes them too, and is passed on as `&last`. It passes as `[T]` of the same `T`, so never as `&[[u8]]` where it is `&[&[u8]]` (`T001`).
+  What is reached through a view that only reads only reads (`N011`).
 - `length(v)` is its elements and `size(v)` its bytes. **A view is never over 2^47 bytes**, whoever makes it, so neither wraps, and `length(v) + 1` needs no proof.
 - `[T; N]` as a parameter is a view of exactly `N`, a constant, and passes as its address alone. Any view proved to have `N` elements passes as one.
 - **Where they come from.** Text (without its final zero), a constant table, and an array in a struct or in state give a view of themselves.
@@ -50,7 +51,8 @@ export fn sum(data: [u8], last: &[u8; 4]) -> u32 {
   `v[a..]` the rest, and a part of `&[T]` still writes.
 - **Bytes.** `load(u32, v)` and `store(u32, v, x)` take the number at the start of a view of bytes, little-endian, at any address. `[T; n](v)` is a view of
   the first `n` `T` in it and `[T](v)` of as many whole ones as it has; `v` must begin at a multiple of `T`'s alignment, and `n` is compared with `size(v) / size(T)`, which
-  cannot wrap. `&[T; n](v)` writes. Atomics take an element of a `[T]`, never bytes. `[u8](v)` is the bytes of a `v` whose `T` has no padding.
+  cannot wrap. `&[T; n](v)` writes. Atomics take an element of a `[T]`, never bytes. `[u8](v)` is the bytes of a `v` whose `T` has no padding, `ptr` or view,
+  since an address differs from run to run. `&[u8](v)` writes them, and only where `T` is what bytes may become.
 - **What bytes may become** (`T031`): whole numbers, enums, sets, and arrays and structs of them, since every pattern of bits is one. A `bool`, `fixed`,
   `fixed32`, `snorm16`, `ptr` or view is not, and `Struct(p)` is refused for a struct that holds a view.
 - **`claim([T], p, n)`** makes a view of an address: the author's word, in node code alone, that `n` of them lie there. A count that could pass
@@ -89,16 +91,25 @@ own whole numbers, a `for`'s counter and its end, and `length` and `size` of its
 
 ## 3. Where a view may go
 
-- **A buffer ends with its function** (`E011`). A view is *the stack's* if it is a `stack(...)`, a part of one, read from a place where one was
-  stored, or given by a call that took one. It is not returned and not stored through a parameter. A call that takes one takes beside it no writable place that
-  can hold a view, unless that place is this function's stack too. So `put(&box, stack([u8; 64]))` is refused where it is called, whatever `put` does, and
-  `box.view = text` inside `put` is right. This is one bit for each name, whatever the order of statements, and nothing about it stands in an interface.
+- **A place** is a view whose elements hold views (`&Cursor`, `&[[u8]]`) or whose type says its length (`&T`, `[T; N]`). It stands in a parameter, or in a `let`
+  that names a `stack`, a `claim`, another place or a part of one, and nowhere else (`T026`, which now allows the parameter alone): not in a `var`, in
+  memory, in a result or behind an `if`. So a place has one origin whichever way the code ran, a buffer of this function or its caller's. And memory holds
+  only views that carry their length, whose zero is empty.
+- **A buffer ends with its function** (`E011`). A view is *the stack's* if it may be a `stack(...)`, a part of one or an array in one, what was ever stored in a
+  buffer that such a view was stored in, or the result of a call that was given one. It is not returned, and not stored in a place that is not this
+  function's buffer. A call may store whatever it is given, with the arrays in a place it is given, in every writable place it is given. So if any of
+  that is the stack's, each such place that can hold a view must be a buffer of this function, and holds the stack's from then on. `put(&box, stack([u8; 64]))` is therefore
+  refused where it is called, whatever `put` does, and `box.view = text` inside `put` is right. This is one bit for each name of a view and for each
+  buffer, whatever the order of statements, and nothing about it stands in an interface.
 - **Not in state, inputs, constants or cells** (`T008`), so what threads and releases share holds no view. Nor does a `foreign` signature, the stub's `foreign puck`
   included (`T012`): those calls pass an address and a count, and who receives them claims.
 - **An export** takes a view as two integer arguments, address then length, and a `[T; N]` as one. Its result is at most two registers: a number, a view,
   a number with `?`, or a `[T]?`, where `none` is the length −1, which no view has. A wider result, such as a struct of two views, stays inside its module,
   and a cursor does its work across one. The interface records the element and whether it writes, so two sides that disagree have different hashes.
+  `spec/abi.md` §1 will say: a view's length at an export is the caller's promise, and its checker kept it.
 - **Effects.** Reading through a view is `pure`, so a tick may call what only reads. Writing through one, `stack`, `claim` and `address` are node's, as `store` is now.
+  So are `[T; n](v)` and `[T](v)` for a `T` aligned to more than 1: their answer depends on where the bytes lie, and two machines need not
+  agree on that (`E002` in a tick). `load` asks nothing.
   A compiler that moves or joins calls must treat one with a view as a read of memory; ours moves none.
 - A shader has no views: its buffers are indexed as now.
 
@@ -234,22 +245,25 @@ why it is no part of this version. Until then `Plan` keeps its addresses.
 An `else` that leaves is one compare and one branch not taken. Both forms stand in today's language in [`measured/`](measured), each `else` as its compare, and `Program.cs` there times
 them (i5-8400, 4 to 5% load, the median of 61 trials, lowest and highest of three runs):
 
-| Nanoseconds | Today | As views |
-|---|---|---|
-| A 286-byte response head, every search ended by its loop's condition | 1,540 to 1,547 | 1,045 to 1,047 |
-| The same, `until` leaving its loop by `return`, as §1 has it | 1,552 to 1,555 | 1,846 to 1,873 |
-| `Xxh3.hash` of 4 KiB, no `break` in either | 590 to 597 | 662 |
+| Nanoseconds | Today | As views | Today, new compiler | As views, new compiler |
+|---|---|---|---|---|
+| A 286-byte response head, every search ended by its loop's condition | 1,540 to 1,547 | 1,045 to 1,047 | 610 to 628 | 495 to 501 |
+| The same, `until` leaving its loop by `return`, as §1 has it | 1,552 to 1,555 | 1,846 to 1,873 | 605 to 609 | 481 to 485 |
+| `Xxh3.hash` of 4 KiB, no `break` in either | 590 to 597 | 662 | 387 to 421 | 465 to 469 |
 
-Both parsers answered alike on 200,001 heads, all but one damaged. The first version had only the second row. The first is the fair one, and the views
-are a third faster there because text carries its length: today's `named` measures "content-length" again at every header, and the view parser made to do so takes 1,702. The 800 ns between the rows are today's lowering of a loop that is left early, a number tested
-up to three times a turn. The compiler job on loops removes it, and until it has, `until` costs the second row. In the hash the loop carries one value more than there are registers, so its `bound` lies on the stack,
-and `n * 8` is a multiplication each turn: the same job's. I have not shown which of the two takes the 70 ns.
+The new compiler is `vnext-codegen` at `e001ba9c99`, which has not landed. Both parsers answered alike on 200,001 heads, all but one damaged, under both.
+
+- **The head.** Under the old compiler the second row paid 800 ns for leaving a loop early, a number tested up to three times a turn. The new one jumps, and the
+  views are a fifth faster either way. Text carries its length, which today's `named` measures again at every header: the view parser made to do so took 1,702 in the first row and not 1,045.
+- **The hash** is behind for a reason of the compiler's. `secret[n * 8 + (odd & 1)..]` is a table's address with an index, and the loop makes that address again for each of
+  the eight lanes, and `odd & 1` again each turn. With `k` carried round the loop by hand it takes 401 to 402, against 387 to 388.
 
 **What the compiler learns.** (1) A type that is two values, or one when its length is in the type. (2) Facts beside the ranges in `Flow`, joined and dropped
 where those are. (3) `else` and `T?`, which become PIR's `if` and one more result. (4) Exports with two results, which `spec/abi.md` §1 has and the compiler does not.
-(5) The stack's bit (§3). (6) An access proved by a condition is never run before it: `and` and `or` run some right sides early today, and one with an access must not be among them.
+(5) Places, and the stack's bit (§3). (6) An access proved by a condition is never run before it: `and` and `or` run some right sides early today, and one with an access must not be among them.
 (7) A PIR fact `within %i, %n` that makes no code and stops the interpreter when it is false, so `front/proofs-hold`, which puts random programs to today's proofs, puts these
-to it too. A wrong proof would be a hole, not a wrong number. A law `front/wrong-views` reads `wrong/` and comes with the first checker.
+to it too. A wrong proof would be a hole, not a wrong number. The law `front/wrong-views` comes with the first checker. It reads `wrong/`,
+and the six pieces of §4, whole, as what must pass.
 
 ## 6. What it would not catch
 
@@ -259,7 +273,8 @@ to it too. A wrong proof would be a hole, not a wrong number. A law `front/wrong
 - **A `bound` that is too small.** The loop stops there and says nothing: `Bytes.equal` finds two texts equal that differ after 4 GiB. Once lengths are known, a
   `bound` below one could be refused. I would do that second.
 - **Overlap.** `choice.md` 20 forbids writing through one argument what another reads, and `puckc` does not check it yet.
-- **A right program it refuses:** one that passes a buffer of its own as scratch beside the caller's cursor (`E011`). None of the six does.
+- **Right programs it refuses:** one that passes a buffer of its own as scratch beside the caller's cursor (`E011`), and one that steps a `var` through a table of texts
+  (`T026`), which an index does. None of the six pieces does either.
 
 ## 7. Where it comes from
 
