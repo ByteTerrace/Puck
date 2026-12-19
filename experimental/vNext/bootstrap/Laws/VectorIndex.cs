@@ -24,6 +24,7 @@ public static partial class VectorIndex {
         new("input", "input.md", "bytes"), new("recording", "input.md", "bytes"), new("chain", "input.md", "bytes, and the golden trace"), new("lease", "input.md", "bytes"),
         new("checkpoint", "input.md", "bytes"), new("prepare", "input.md", "bytes"), new("report", "input.md", "text"),
         new("release", "release.md", "text"), new("ecdsa-p384-sha384", "release.md", "a table of changes to signed vectors, and outside references", "p384"),
+        new("xxh3-128", "layout.md", "outside references: the values xxHash publishes", "xxh3"),
         new("channel", "channel.md", "bytes, since HTTP's lines end in CRLF"), new("pir", "pir.md", "PIR text, in `bootstrap/Pir/fixtures`", null, Paths.PirFixtures),
         new("std", "release.md", "laws alone: std's hashes and signatures against .NET's and the outside references above"),
     ];
