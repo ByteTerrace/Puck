@@ -154,6 +154,10 @@ public static partial class StubLaws {
         var start = 0;
         var late = new Random(25);    // a quit is asked up to 40 ms after the line that prompts it, as a person's comes
         foreach (var cut in new[] { 1, 24, 25, 40, 40 }) {
+            // A late quit's tick in hand may have carried the last leg past this cut.
+            if (cut != 40 && cut <= start) {
+                continue;
+            }
             var until = cut == 40 ? prefix + "its recording is played, and it is dormant" : Line(model[cut]);
             using var p = Start([.. play, .. from]);
             try {
@@ -169,18 +173,22 @@ public static partial class StubLaws {
                     Assert.True(lines.Contains($"{prefix}resumes after tick {start} from checkpoint {from[1]}"), $"the replay resumes at {start}");
                 }
                 var ticks = lines.Where(l => l.StartsWith(prefix + "tick ", StringComparison.Ordinal));
-                Assert.Equal(string.Join('\n', model.Skip(start + 1).Take(cut - start).Select(Line)), string.Join('\n', ticks), $"every tick from {start + 1} through {cut}");
                 Assert.Equal(head, RecordOf(root).Text, "replays leave the install record alone");
                 if (start == cut) {
+                    Assert.Equal("", string.Join('\n', ticks), "nothing is due after the recording's end");
                     Assert.True(!lines.Any(l => l.StartsWith(prefix + "checkpoint ", StringComparison.Ordinal)), "no new tick, no new checkpoint");
                     continue;
                 }
+                // The quit ends the node after the tick in hand: the checkpoint names it, at the cut or a little after
+                // (spec/input.md §4); at the recording's end nothing more is due.
                 var kept = KeptBy(lines, id);
-                Assert.Equal((ulong)cut, kept.Tick, "the checkpoint is at the cut");
+                var end = (int)kept.Tick;
+                Assert.True(end >= cut && (cut != 40 || end == 40), $"the checkpoint is at the cut or a tick in hand after it: {end} for {cut}");
+                Assert.Equal(string.Join('\n', model.Skip(start + 1).Take(end - start).Select(Line)), string.Join('\n', ticks), $"every tick from {start + 1} through {end}, the checkpoint's");
                 var c = Checkpoint.Decode(File.ReadAllBytes(Path.Combine(root, "objects", Hex(kept.Name))));
-                Assert.Equal((model[cut].Plan, model[cut].Chain, model[cut].State), (c.Plan, c.Chain, c.State), $"checkpoint after {cut}");
+                Assert.Equal((model[end].Plan, model[end].Chain, model[end].State), (c.Plan, c.Chain, c.State), $"checkpoint after {end}");
                 from = ["--from", Hex(kept.Name)];
-                start = cut;
+                start = end;
             } finally {
                 Killed(p);
             }
