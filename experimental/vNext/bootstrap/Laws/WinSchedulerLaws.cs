@@ -13,7 +13,7 @@ public static partial class StubLaws {
 
     // The installed, offline launch of node/stub-program. Keep its real HWND alive for a frame report,
     // and close it as a user does. A pump on another thread cannot answer even WM_GETTEXTLENGTH.
-    [Law("os-win/scheduler", Slow = true)]
+    [Law("os-win/scheduler", Slow = true, Most = 128)]  // the node, the stub and the slice compiled
     public static void SchedulerWindow() {
         if (!OperatingSystem.IsWindows()) {
             throw new LawFailure("not run: Win32 desktop required");

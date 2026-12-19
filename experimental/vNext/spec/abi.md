@@ -212,7 +212,7 @@ with `PKM25`.
 | 12 | `commit` | `fn(ptr,u64)->u32` | commits pages inside a reservation (address, bytes), at prepare: Windows commit charge, Linux touched pages; 0 ok, 1 refused |
 | 13 | `decommit` | `fn(ptr,u64)->()` | returns committed pages to their reservation |
 | 14 | `thread` | `fn(u32,u64,u64)->u32` | worker export ordinal of the node plan, argument, stack bytes (committed whole) → thread id, 0 on failure |
-| 15 | `wait` | `fn(ptr,u32,u64)->u32` | address of a `u32`, expected value, timeout ns → 0 woken, 1 value differed, 2 timed out. A waiting thread is quiescent |
+| 15 | `wait` | `fn(ptr,u32,u64)->u32` | address of a `u32`, expected value, timeout ns → 0 woken, 1 value differed, 2 timed out, at most about a millisecond after the timeout on a machine that is not busy, with the window minimized or not (`os-win/waits`). A waiting thread is quiescent |
 | 16 | `wake` | `fn(ptr,u32)->()` | address, number of waiters to wake |
 | 17 | `quiescent` | `fn()->()` | the calling thread holds no reference into retired code or arenas (a tick boundary) |
 | 18 | `gate` | `fn(u32,u32,ptr,u64)->ptr` | gate index (0–63), class, target (a Puck function), closed value → the foreign-callable address to give the OS, or 0 |
@@ -275,15 +275,10 @@ and reads it in the callback. The image itself stays read-only; the cell dies wi
 | `ABI01` | `the HostTable's hash is {got} but this node was compiled against {want}; the stub and node disagree on the ABI, so restart into a stub of the same release` |
 | `ABI02` | `signature '{text}' is not in the signature grammar (fn(types)->type, types i8..u64, bool, f32, ptr); write it as spec/abi.md §4 does` |
 | `ABI03` | `{type} cannot cross a foreign boundary in v1; pass a pointer to it instead` |
-| `ABI04` | `gate class {class} has {n} arguments but gates take at most 6 integers or pointers; pack the arguments behind a pointer` |
+| `ABI04` | `gate class 0x{class} has {n} arguments but gates take at most 6 integers or pointers; pack the arguments behind a pointer` |
 | `ABI05` | `gate index {i} is outside 0..63; there are 64 gates` |
 | `ABI06` | `the boot record's {field} is {value}, but {why}; the stub and node disagree on it, so restart into a stub of the same release` |
 
 ## Vectors
 
-`spec/vectors/abi/locate.txt` (argument and result locations for Puck, Win64 and System V, for signatures with 0 to 9
-arguments, mixed integers and floats, `CreateWindowExW`'s twelve arguments and a variadic call), `abi/signatures.txt`
-(signature texts and their hashes, and refusals), `abi/host.txt` (the HostTable text, its entries' offsets and its
-interface hash). Laws `abi/locate`, `abi/signatures`, `abi/host`. `spec/vectors/boot/`: boot records for a fresh node, one that
-plays a recording, one swapped in with three worlds, one with none, one that resumes the slice from `checkpoint/slice`, and
-refusals for `ABI06`.
+The [index](vectors/README.md#abi) lists them: `abi/` for locations, signatures and the HostTable, and [`boot/`](vectors/README.md#boot) for boot records.

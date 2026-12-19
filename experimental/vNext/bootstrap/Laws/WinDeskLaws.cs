@@ -1,3 +1,5 @@
+using System.Diagnostics;
+
 namespace Puck.Laws;
 
 /// <summary>src/os/win used as a person uses it: real mouse, keys and text, a pad plugged in and out, and the window dragged.</summary>
@@ -44,6 +46,202 @@ public static class WinDeskLaws {
         var seen = string.Join(" ", Seen(desk, from).Split(' ').Where(e => !e.StartsWith("3:231@", StringComparison.Ordinal)));
         Assert.Equal("3:87@0=1 4:1@0=119 3:87@0=0 4:2@0=43459 4:4@0=-2103861264 5:1@0=-120", seen.Replace("4:1@0=87 ", "4:1@0=119 ", StringComparison.Ordinal),
             "a key with its text (Caps Lock or not), two scalars beyond ASCII, then the wheel");
+        desk.Close();
+    }
+
+    // spec/input.md §7 times events in milliseconds. GetTickCount64 moves in steps of 10 to 16.
+    [Law("os-win/times", Slow = true)]
+    public static void Times() {
+        using var desk = WinDesk.Watch();
+        desk.Activate();
+        var from = desk.Events.Length;
+        for (var i = 0; i < 20; i++) {
+            desk.Key('W', i % 2 == 0);
+            for (var until = Stopwatch.GetTimestamp() + (Stopwatch.Frequency * 6 / 1000); Stopwatch.GetTimestamp() < until;) {
+            }
+        }
+        Assert.True(desk.Wait(() => desk.Events.Skip(from).Count(e => e.Kind == 3) == 20, 2000), $"twenty key events; the log: {Last(desk)}");
+        var times = desk.Events.Skip(from).Where(e => e.Kind == 3).Select(e => e.Ms).ToArray();
+        Console.WriteLine($"twenty events at {string.Join(" ", times.Select(t => t - times[0]))} ms");
+        Assert.True(times.Distinct().Count() >= 15, $"events some 6 ms apart have times of their own: {times.Distinct().Count()} of 20");
+        desk.Close();
+    }
+
+    // Windows gives a thread with a window others of its own, for input methods, and posts to them. A pump that asks for its own
+    // window's messages alone leaves theirs in the queue, which holds 10,000: then nothing more can be posted to the thread.
+    [Law("os-win/companions", Slow = true)]
+    public static void Companions() {
+        using var desk = WinDesk.Watch();
+        var others = desk.Companions;
+        if (others.Length == 0) {
+            throw new LawFailure("not run: Windows made this thread no other window");
+        }
+        var posted = 0;
+        for (; posted < 12_000 && WinDesk.Post(others[0].Window, 0); posted++) {
+            if (posted % 200 == 0) {
+                Thread.Sleep(10);
+            }
+        }
+        Assert.Equal(12_000, posted, $"messages posted to {others[0].Class} are dispatched; the companions: {string.Join(" ", others.Select(o => o.Class))}");
+        desk.Close();
+    }
+
+    // A wait of 4 ms between pumps, as frames.puck's platform thread makes it. Windows' timer runs at 64 Hz until a program asks
+    // for more, and from Windows 11 on it is slowed again for a program whose window is minimized.
+    [Law("os-win/waits", Slow = true)]
+    public static void Waits() {
+        using var desk = WinDesk.Watch();
+        int[] Pumps() => [.. desk.Log.Where(l => l.StartsWith("pumps ", StringComparison.Ordinal)).Select(l => int.Parse(l.Split(' ')[1], System.Globalization.CultureInfo.InvariantCulture))];
+        Assert.True(desk.Wait(() => Pumps().Length >= 3, 8000), "three seconds pass");
+        var shown = Pumps()[1..].Min();
+        desk.Show(6);
+        var from = Pumps().Length;
+        Assert.True(desk.Wait(() => Pumps().Length >= from + 3, 8000), "three more pass");
+        var minimized = Pumps()[(from + 1)..].Min();
+        Console.WriteLine($"pumps a second with 4 ms waits: {shown} shown, {minimized} minimized");
+        Assert.True(shown > 150 && minimized > 150, $"a wait of 4 ms ends within about a millisecond of it: {shown} a second shown, {minimized} minimized");
+        desk.Show(9);
+        desk.Close();
+    }
+
+    [Law("os-win/focus", Slow = true)]
+    public static void Focus() {
+        using var desk = WinDesk.Watch();
+        using var other = WinDesk.Watch();
+        other.Place(900, 120);
+        desk.Activate();
+        desk.Key('W', true);
+        Assert.True(desk.Wait(() => Seen(desk).Contains("3:87@0=1", StringComparison.Ordinal), 2000), "W goes down");
+        other.Activate();
+        other.Key('W', false);
+        Assert.True(desk.Wait(() => Seen(desk).Contains("3:87@0=0", StringComparison.Ordinal), 1000), $"a window that loses the keyboard lets go of its keys; events: {Seen(desk)}");
+        other.Close();
+        desk.Close();
+    }
+
+    [Law("os-win/buttons", Slow = true)]
+    public static void Buttons() {
+        using var desk = WinDesk.Watch();
+        desk.Activate();
+        var from = desk.Events.Length;
+        desk.Move(desk.Middle);
+        WinDesk.Mouse(2);
+        desk.Move(desk.Caption);
+        WinDesk.Mouse(4);
+        Assert.True(desk.Wait(() => Seen(desk, from).Contains("6:1@0=0", StringComparison.Ordinal), 1000), $"a button released outside the client is released; events: {Seen(desk, from)}");
+        desk.Close();
+    }
+
+    // DefWindowProc answers Alt and F10 with the window menu's own message loop, which returns only at the next key or click.
+    [Law("os-win/alt", Slow = true)]
+    public static void Alt() {
+        foreach (var key in new ushort[] { 0x12, 0x79 }) {
+            using var desk = WinDesk.Watch();
+            desk.Activate();
+            desk.Key(key, true);
+            desk.Key(key, false);
+            int Seconds() => desk.Log.Count(l => l.StartsWith("pumps ", StringComparison.Ordinal));
+            var from = Seconds();
+            Assert.True(desk.Wait(() => Seconds() >= from + 2, 4000), $"the window is pumped on after key 0x{key:x}; the log: {Last(desk)}");
+            var longest = desk.Log.Last(l => l.StartsWith("pumps ", StringComparison.Ordinal)).Split(' ')[^1];
+            Assert.True(int.Parse(longest, System.Globalization.CultureInfo.InvariantCulture) < 200_000, $"and without a stop: the longest was {longest} us");
+            desk.Close();
+        }
+    }
+
+    // And a drag of the frame with the mover's loop, until the button is released.
+    [Law("os-win/drag", Slow = true)]
+    public static void Drag() {
+        using var desk = WinDesk.Watch();
+        using var pad = new WinDesk.Pad();
+        pad.Set(0x1000);
+        Assert.True(desk.Wait(() => desk.Events.Any(e => e is { Kind: 2, Code: 0x130 }), 5000), "the pad is heard from");
+        desk.Activate();
+        desk.Move(desk.Caption);
+        WinDesk.Mouse(2);
+        for (var i = 0; i < 20; i++) {
+            WinDesk.Mouse(1, 4, 2);
+            Thread.Sleep(16);
+        }
+        pad.Set(0x2000);
+        var heard = desk.Wait(() => desk.Events.Any(e => e is { Kind: 2, Code: 0x131 }), 1000);
+        WinDesk.Mouse(4);
+        Assert.True(heard, $"the pad is read while the window is dragged; the log: {string.Join(" | ", desk.Log.TakeLast(8))}");
+        desk.Close();
+    }
+
+    /// <summary>
+    /// A world of 40 ticks a second on this display, so that no frame falls where a tick does. Between two frames the world must
+    /// move as far as the time between them, within a millisecond in each of a report's 300 frames (frames.puck). One report of five is
+    /// enough, since a busy machine may wake the tick thread late. Before ticks had due times the worst was 8.4 ms in every report
+    /// and 200 frames in each were over a millisecond out, and while a frame could read the newest slot only, 2.5 ms and 108.
+    /// </summary>
+    [Law("os-win/motion", Slow = true, Most = 128)]  // the node, the stub and two slices compiled
+    public static void Motion() {
+        using var desk = WinDesk.Slice(Slices.Edit("  rate 60\n", "  rate 40\n"));
+        string[] Reports() => [.. desk.Log.Where(l => l.StartsWith("frames: 300 ", StringComparison.Ordinal))];
+        bool Even(string report) {
+            const string Before = "world uneven by ";
+            var at = report.IndexOf(Before, StringComparison.Ordinal) + Before.Length;
+            return int.Parse(report[at..report.IndexOf(' ', at)], System.Globalization.CultureInfo.InvariantCulture) < 1000;
+        }
+        desk.Wait(() => Reports().Any(Even) || Reports().Length >= 5, 60_000);
+        foreach (var l in Reports()) {
+            Console.WriteLine(l);
+        }
+        Assert.True(Reports().Any(Even), $"the world moves evenly on the screen; the log: {Last(desk)}");
+        desk.Close();
+    }
+
+    /// <summary>The slice's frame dragged by its corner for two seconds: the window follows and frames keep coming.</summary>
+    [Law("os-win/resizing", Slow = true, Most = 128)]  // the node, the stub and the slice compiled
+    public static void Resizing() {
+        using var desk = WinDesk.Slice();
+        string[] Reports() => [.. desk.Log.Where(l => l.StartsWith("frames: 300 ", StringComparison.Ordinal))];
+        Assert.True(desk.Wait(() => Reports().Length > 0, 20_000), "the slice presents");
+        desk.Activate();
+        var (width, height) = desk.Client;
+        var from = Reports().Length;
+        desk.Move(desk.Corner);
+        WinDesk.Mouse(2);
+        for (var i = 0; i < 120; i++) {
+            WinDesk.Mouse(1, i < 60 ? -4 : 2, i < 60 ? -2 : 1);
+            Thread.Sleep(16);
+        }
+        var answers = desk.Answers;
+        WinDesk.Mouse(4);
+        Assert.True(desk.Wait(() => Reports().Length >= from + 2, 20_000), $"frames keep coming; the log: {Last(desk)}");
+        var now = desk.Client;
+        foreach (var l in Reports()) {
+            Console.WriteLine(l);
+        }
+        Console.WriteLine($"client {width}x{height}, then {now.Width}x{now.Height}");
+        Assert.True(answers, "the window answers while it is dragged");
+        Assert.True(now.Width < width - 50 && now.Height < height - 20, $"the window followed the drag: {width}x{height}, then {now.Width}x{now.Height}");
+        Assert.True(Reports()[^1].Contains($"extent {now.Width}x{now.Height} ", StringComparison.Ordinal), $"the swapchain has the window's size: {Reports()[^1]}");
+        desk.Close();
+    }
+
+    [Law("os-win/minimized", Slow = true, Most = 128)]  // the node, the stub and the slice compiled
+    public static void Minimized() {
+        using var desk = WinDesk.Slice();
+        int Reports() => desk.Log.Count(l => l.StartsWith("frames: 300 ", StringComparison.Ordinal));
+        double Cores(int ms) {
+            var before = desk.Cpu;
+            Thread.Sleep(ms);
+            return (desk.Cpu - before).TotalMilliseconds / ms;
+        }
+        Assert.True(desk.Wait(() => Reports() > 0, 20_000), "the slice presents");
+        var shown = Cores(3000);
+        desk.Show(6);
+        Thread.Sleep(500);
+        var hidden = Cores(3000);
+        desk.Show(9);
+        var from = Reports();
+        var back = desk.Wait(() => Reports() >= from + 2, 15_000);
+        Console.WriteLine($"cores: shown {shown:F3}, minimized {hidden:F3}; {string.Join(" | ", desk.Log.Where(l => l.StartsWith("frames", StringComparison.Ordinal)))}");
+        Assert.True(back, "a restored window presents again");
+        Assert.True(hidden < 0.1, $"a minimized window costs {hidden:F2} of a core, and {shown:F2} when shown");
         desk.Close();
     }
 }

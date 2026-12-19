@@ -19,14 +19,15 @@ names one frame program per code target (`spec/plan.md` §2), so it stays one pl
   `VK_KHR_swapchain`.
 - Optional, used when present: `VK_KHR_present_id2` and `VK_KHR_present_wait2` where the surface reports them
   (`VkSurfaceCapabilitiesPresentId2KHR`, `VkSurfaceCapabilitiesPresentWait2KHR`; the swapchain is created with
-  `PRESENT_ID_2 | PRESENT_WAIT_2`), else `VK_KHR_present_id` and `VK_KHR_present_wait` (present timing, §6). Only
-  `vkWaitForPresent2KHR` (present_wait2) may wait on a retired swapchain; `vkWaitForPresentKHR` (present_wait) may not
-  (`VUID-vkWaitForPresentKHR-swapchain-04997`), so with present_wait the frames still queued on a replaced swapchain
-  go unpaced;
+  `PRESENT_ID_2 | PRESENT_WAIT_2`; §6); there is no fallback to `VK_KHR_present_id` and `VK_KHR_present_wait`, and without
+  the two nothing waits for a present. Neither wait may name a retired swapchain
+  ([vkWaitForPresent2KHR](https://docs.vulkan.org/refpages/latest/refpages/source/vkWaitForPresent2KHR.html): "the
+  non-retired swapchain on which an image was queued for presentation"), so what is still queued on a replaced one is
+  bounded by its present fences alone; `VK_EXT_present_timing` where the surface reports `IMAGE_FIRST_PIXEL_OUT`, with
+  `VK_KHR_calibrated_timestamps` (§6);
   `VK_EXT_swapchain_maintenance1` with the instance extensions it requires (`VK_EXT_surface_maintenance1`,
   `VK_KHR_get_surface_capabilities2`; the attack on X 7 measured the validation error without them), for present
-  fences and `VK_KHR_pipeline_executable_properties` (register statistics, §2). Without present timing report
-  `present_ns = 0`. `VK_GOOGLE_display_timing` is absent on NVIDIA Windows.
+  fences and `VK_KHR_pipeline_executable_properties` (register statistics, §2). `VK_GOOGLE_display_timing` is absent on NVIDIA Windows.
 - Use one present wait semaphore per swapchain image. Reuse it only after the image's present fence signals or
   after acquiring **that same image** and waiting on the acquire semaphore or fence. The rendering submission
   can perform that wait. Acquiring images 1 and 2 after presenting image 0 gives no such evidence about image 0.
@@ -47,10 +48,10 @@ names one frame program per code target (`spec/plan.md` §2), so it stays one pl
   NAVI33, two resizes); with the rule, two builds a resize and 4 handovers. gamescope's WSI layer reports
   `OUT_OF_DATE` once per resize: one build each (`gpu-linux/present`, `gpu-linux/gamescope`). The worker builds the
   new swapchain with `oldSwapchain`, its views and its present wait semaphores. `vkCreateSwapchainKHR` needs `oldSwapchain` externally synchronized, so the frame thread hands the
-  current swapchain over after that frame's pacing wait and does not touch it until the build is done; it switches to
+  current swapchain over at the end of that frame and does not touch it until the build is done; it switches to
   the new swapchain at its next frame boundary. The old swapchain, its views and semaphores retire by
   `VK_EXT_swapchain_maintenance1`'s present fences where available (each present carries one; the worker destroys
-  the old swapchain once every fence of its presents has signalled and the frame thread has waited its last present),
+  the old swapchain once every fence of its presents has signalled and two frames have been presented to the new one),
   else after the timeline passes their last frame. The worker destroys only while the frame thread is between frames:
   the frame thread holds a gate word from `begin_frame` to the end of `present`, the worker takes it to destroy and the
   frame thread waits, bounded by 100 ms, for a destroy under way. Vulkan allows destroying a retired swapchain beside a
@@ -194,28 +195,94 @@ layout; the program's barriers cover every use after (`gpu-linux/resource-barrie
 
 A platform thread owns the window and input; the frame thread only presents (choice 18). Per frame it may:
 
-- read the newest present slot (`spec/layout.md` §10) and the clock;
+- wait for its start (§6) and read the clock;
+- read the newest present slot (`spec/layout.md` §10);
 - acquire a swapchain image (it blocks there in FIFO, bounded by a 100 ms timeout: a timeout skips the frame);
 - write the frame's push bytes;
 - record the frame program's passes into a command buffer it owns and submit to the graphics queue;
-- present, and with `present_wait`, wait for frame `n - 2`'s presentation on the swapchain it was presented to (pacing,
-  bounded by the same timeout);
+- present, and where the surface has present_wait2, wait for frame `n - 2`'s presentation if it went to the current swapchain
+  (a bound on the queue, never the pacer, §6; the same timeout);
 - hand the swapchain to the worker that replaces it, and take the new one at the next frame boundary (§1);
 - **poll** (never wait on) timeline semaphores, to learn which background work and which retired objects are done.
 
 It never waits on background work except that bounded handover, never creates or destroys swapchains or pipelines, allocates memory, compiles, reads files, or touches
 the network. It uses the newest plan whose pipelines are ready and whose present slot has a matching schema; a plan's GPU
-objects are destroyed after the timeline passes the last frame that used them. The frame records, per frame, what M7
-needs: `frame`, `present id`, the slot's `tick`, `alpha`, nanoseconds spent recording, submitting, blocked in acquire,
-blocked in present or its wait.
+objects are destroyed after the timeline passes the last frame that used them.
 
-## 6. Present timing
+**The frame's record.** gpu keeps what M7 needs of each of the last 64 presents, present `n` at `n mod 64`, 128 bytes; times are
+`now_ns`'s, and the rest is zero:
 
-With `VK_KHR_present_id` and `VK_KHR_present_wait`, number submitted presents from 1 per swapchain. Attribute
-a successful wait for `n - 2` to that earlier present. Record `present_ns` as `now_ns` at that observation,
-zero on timeout or error. This is a host observation. [vkWaitForPresentKHR](https://docs.vulkan.org/refpages/latest/refpages/source/vkWaitForPresentKHR.html)
-gives no precise pixel timestamp. For M1 report the observation for the first changed frame (accepted plan and
-slot tick at or after the switch) and mark the measurement unavailable if completion was unobserved.
+```
+0   u64 present id            8   u64 begun                 16  7 × u32 ns: waiting for the frame slot's fence, in acquire,
+44  i32 the wait's VkResult                                     recording, submitting, in vkQueuePresentKHR, in the wait for
+48  u64 drawn (the GPU's end) 56  u64 first pixel               present n - 2, in the swapchain's handover
+64  u64 due to start          72  u32 starts skipped        76  u32 the lead, ns
+88  u64 the world's time shown, (tick × 2^16) + alpha
+```
+
+`drawn` and `first pixel` are 0 until the surface reports them, a frame or more later, or for good where it reports none.
+`Frames` counts every present from its record, and each 300 it writes one `frames:` line to the node's log: the interval
+between starts (mean, longest and how many are late), the display and the target, the newest first pixel's latency, how many
+frames were too late, how unevenly the world moved, and the longest interval's parts (`src/node/frames.puck`, `counted_frame`).
+
+## 6. Present timing and pacing
+
+**Present ids** count from 1 and never start again: one counter serves every swapchain of a surface, which the extension allows
+([VkPresentId2KHR](https://docs.vulkan.org/refpages/latest/refpages/source/VkPresentId2KHR.html): each greater than the
+last of its swapchain). A successful wait for `n - 2` says that present took effect in the presentation engine, at
+`now_ns` when it returned. It is a host observation: under DWM it comes about a refresh before the first pixel while Windows
+composes the window and just after it once the display takes its images directly, so nothing is paced by it.
+
+**The display.** Per swapchain, from
+[VkSwapchainTimingPropertiesEXT](https://docs.vulkan.org/refpages/latest/refpages/source/VkSwapchainTimingPropertiesEXT.html), read
+when it is made and again whenever `timingPropertiesCounter` moves:
+
+| `refreshInterval` | The display is | `refreshDuration` |
+|---|---|---|
+| equal to `refreshDuration` | fixed | its cycle |
+| 2⁶⁴ − 1 | variable (VRR) | its shortest cycle |
+| 0, or no present timing | not known | not known |
+
+**Times.** A surface may stamp presents by a clock of its own. `VkSwapchainCalibratedTimestampInfoEXT`, read between two
+`now_ns`, gives each stage's clock against `now_ns` once per swapchain (the RTX 4070's `PRESENT_STAGE_LOCAL_EXT` clock stands
+within 0.2 µs of it), so `QUEUE_OPERATIONS_END` and `IMAGE_FIRST_PIXEL_OUT` are host times and latency is measured.
+
+**Pacing.** Each frame has a start, and waits for it (`Gpu.pace`). Starts are a **target** apart:
+
+- **Fixed:** the target is the display's cycle, and the start is phase-locked to its refreshes, which the newest first pixel
+  places: a refresh less the **lead**. The lead is the median of the last 64 frames' cost, from the due start to the
+  GPU's end, plus a margin of 4 ms: 1 ms for a late wake-up (`spec/abi.md` §5, `wait`), 0.3 ms for the flip itself, the rest for a
+  dearer frame. A frame that came too late for its refresh adds 1 ms more, and half of what was added is gone after about
+  45 s at 60 Hz. The lead moves by 50 µs a frame at most, so that it does not show as motion, and is never over a cycle.
+- **Variable:** the target is the shortest cycle plus 0.3 ms, so a frame never queues behind the panel and variable refresh stays
+  engaged; the panel refreshes when the frame comes. 0.3 ms is what frame limiters made for G-SYNC are measured to keep
+  (138 at 144 Hz, 224 at 240, 351 at 390: each within 0.02 ms of it; community measurements, no vendor text found). It is 4 % at
+  144 Hz, 2.7 % at 90. **Gap:** a platform's or a player's limit would raise the target (the Deck's frame limiter in Gaming Mode, a
+  setting); where each is read is not decided.
+- **Not known:** there is no target. Frames start at once and the wait for `n - 2` holds them back, as it does under KWin's XWayland.
+- A start that has passed is not made up: the frame takes the next one. The tick rate plays no part: frames show the world
+  between ticks.
+- **The queue.** A frame on a fixed display that is seen a refresh or more after its lead waited behind others, from before the
+  swapchain was paced or because one came too late, and a queue does not empty while a frame comes every refresh. The pacer
+  then skips that many starts, once. Where that changed nothing twice, the compositor holds frames that long itself, and it asks
+  again after 120 frames, then 240 and so on. A new swapchain's first 8 frames are not judged: Windows composes them, then
+  gives the window to the display.
+
+**What a frame shows.** A frame is drawn for the moment it was due to start. Tick `t` is due at `origin + t / rate`, which the tick thread keeps in one word, and the frame shows the world at
+that moment less one tick and 3 ms, by when the slot of every tick due is published unless the machine is too busy to wake
+the tick thread. `execute` takes that time in ticks × 2¹⁶, reads
+the slot it falls in, the newest or the one before (`spec/layout.md` §10), and forms alpha from that slot's tick. **Motion is uneven** by the difference between a frame's step of start and
+its step of first pixel.
+
+Measured on the RTX 4070 (driver 621.47, 4K at a fixed 59.99 Hz, DWM, sessions of 300 frames with two resizes to 960 × 540;
+`gpu-win/present`):
+
+| | Paced by the wait for `n - 2`, 4 sessions | Paced by starts, 11 sessions |
+|---|---|---|
+| Starts over 1.5 targets apart | 5 in each, up to 82 ms | 3 or 4 in each, up to 83 ms: while the window opens, and one after each resize |
+| Due start to first pixel, median | 49 ms | 4.0 to 5.1 ms |
+| Motion uneven, worst | 65 ms | 17 to 67 ms, in those same frames |
+| The same two, from 24 frames after the start and each resize | not measured | none, and under 0.3 ms, in 9 sessions; other programs disturbed 2 |
 
 On an xcb surface the observation is present_wait's completion as XWayland reports it, not scan-out: under KWin's
 XWayland on RADV, `VK_EXT_present_timing` is advertised by the device but the xcb surface reports
@@ -235,13 +302,10 @@ with partial and out-of-order results after each present, never waiting on it. O
 queue slot. While all 16 are occupied, presentation continues without requesting a timestamp. Nested in gamescope on
 RADV NAVI33 at 60 Hz, consecutive scan-outs are 16.67 to 16.69 ms apart (`gpu-linux/gamescope`).
 
-On [Win32 under DWM](../src/os/win/README.md), `gpu-win/present` records the desktop refresh and call
-intervals, plus `present_id2` and `present_wait2` host observations when supported. For `IMAGE_FIRST_PIXEL_OUT`,
-use an [advertised time domain ID](https://docs.vulkan.org/refpages/latest/refpages/source/VkPresentTimingInfoEXT.html)
-for the individual swapchain. Prefer the host clock when offered. The RTX 4070 Win32 surface offers only
-[`PRESENT_STAGE_LOCAL_EXT`](https://docs.vulkan.org/refpages/latest/refpages/source/VkTimeDomainKHR.html).
-Keep the domain and swapchain serial with each timestamp. Compare consecutive presents on the same stage
-and swapchain only. A local timestamp cannot give a latency relative to `now_ns`.
+On [Win32 under DWM](../src/os/win/README.md) the RTX 4070's surface offers only
+[`PRESENT_STAGE_LOCAL_EXT`](https://docs.vulkan.org/refpages/latest/refpages/source/VkTimeDomainKHR.html), by an
+[id the swapchain advertises](https://docs.vulkan.org/refpages/latest/refpages/source/VkPresentTimingInfoEXT.html). A host
+clock is preferred where one is offered.
 
 ## Refusals
 
@@ -260,9 +324,7 @@ and swapchain only. A local timestamp cannot give a latency relative to `now_ns`
 
 ## Vectors
 
-`spec/vectors/frame/`: the slice's frame program (one graphics pass to the swapchain, clear `(0.05, 0.05, 0.08, 1)`,
-three vertices, the push block of `spec/vectors/layout/push-draw`, `at` interpolated from the present block, `size` and
-`color` constants), the same after the colour edit, and refusals for `FRM03`–`FRM07` and `FRM99`. The slice's two
-shaders as PIR text are in `bootstrap/Pir/fixtures/shape.pir` (`spec/pir.md` §7); the frame program vectors name them by stand-in
-digests on purpose: the vectors pin the frame program's format, independent of the SPIR-V back end's output.
-P2 checks `FRM01` with modules that violate a named GPU rule and `FRM08` with an invalid module sent to the validator.
+[`frame/`](vectors/README.md#frame): the slice's frame program, the same after the colour edit, and the refusals. The slice's two shaders as PIR text are in
+`bootstrap/Pir/fixtures/shape.pir` (`spec/pir.md` §7); the vectors name their SPIR-V by stand-in digests on purpose: they pin the frame
+program's format, whatever the SPIR-V back end gives. `FRM01` is checked with modules that each
+break a named GPU rule, and `FRM08` with an invalid module sent to the validator.

@@ -48,6 +48,12 @@ public static class X64Laws {
             foreach (var op in new[] { "shl", "shr" }) {
                 sb.Append(Pure($"{op}_{t}", $"%a: {t}, %b: {t}", t, $"  %n = prove %b, 0, {Int.Width(it) - 1}\n  %r = {op} %a, %n\n"));
             }
+            foreach (var op in t is "u32" or "u64" ? ["rotl", "rotr"] : Array.Empty<string>()) {
+                sb.Append(Pure($"{op}_{t}", $"%a: {t}, %b: {t}", t, $"  %r = {op} %a, %b\n"));
+            }
+            foreach (var op in t is "u32" or "u64" ? ["bswap", "popcount", "lzcnt", "tzcnt"] : t == "u16" ? ["bswap"] : Array.Empty<string>()) {
+                sb.Append(Pure($"{op}_{t}", $"%a: {t}", t, $"  %r = {op} %a\n"));
+            }
             sb.Append(Pure($"not_{t}", $"%a: {t}", t, "  %r = not %a\n"));
             foreach (var u in Ints.Where(u => u != t)) {
                 sb.Append(Pure($"wrap_{t}_{u}", $"%a: {t}", u, $"  %r = wrap {u}, %a\n"));

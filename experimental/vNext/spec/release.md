@@ -186,7 +186,7 @@ it: a selector update staged as a trial selector that the old selector launches 
 | `REL07` | `the manifest's {line} lines name an unknown platform '{platform}'; v1 has win and linux` |
 | `REL08` | `sequence 1 must have parent 64 zeros, and a later sequence a non-zero parent; fix the parent` |
 | `REL09` | `the text has a CR, a tab, trailing space or non-ASCII byte at line {n}; write LF-terminated ASCII` |
-| `REL11` | `certificate {hash} is signed by root {root}, not this stub's root; sign it with the owner's root` |
+| `REL11` | `certificate {hash} is signed by root {root}..., not this stub's root; sign it with the owner's root` |
 | `REL12` | `certificate {hash} may sign {channels}, not '{channel}'; issue a certificate for the channel` |
 | `REL13` | `certificate {hash} expired at {not-after}; issue a new certificate` |
 | `REL14` | `the {kind}'s signature does not verify under the {scheme} key {key}; it was altered or signed by another key, so fetch it again` |
@@ -201,15 +201,10 @@ it: a selector update staged as a trial selector that the old selector launches 
 
 ## Vectors
 
-`spec/vectors/release/`: the slice's manifest at sequence 1 and 2 (stubs and node plans for win and linux, the slice's
-world plan and its closure), a certificate, an install record with a trial and two worlds, and refusals for `REL01`–`REL09` and `REL17`.
-Each signed text's `.expect` gives its signing input's SHA-256. The **public test scalars** are
+[`release/`](vectors/README.md#release): manifests, a certificate, install records and the refusals. Each signed text's `.expect` gives its signing input's SHA-256. The **public test scalars** are
 `SHA-384(tag("puck.test.root.ecdsa"))`, `SHA-384(tag("puck.test.signer.ecdsa"))` and
 `SHA-384(tag("puck.test.node.ecdsa"))`. Anyone can sign with these keys. Use them only in tests.
 Regeneration keeps a valid signature when its input is unchanged so names stay stable.
 
-`release/accept` checks sequence and parent rules. `release/canonical-parent` checks the alternate name and
-`release/signatures` verifies the signed files. The `p384/` laws run the [refusal table](vectors/ecdsa-p384-sha384/refusals.txt)
-against the signed files, checking the original before each mutation. The table includes malformed points, scalar
-boundaries, size, key and role mistakes and byte changes. The CLI and [independent verifier](../design/probes-p3/README.md)
-use the same wire format.
+The `p384/` laws run the [refusal table](vectors/README.md#ecdsa-p384-sha384) against the signed files, checking the original before each change, and the `std/`
+[laws](vectors/README.md#std) check the language's own SHA-384 and verifier. The CLI and the [independent verifier](../design/probes-p3/README.md) use the same wire format.

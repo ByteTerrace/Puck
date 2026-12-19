@@ -90,6 +90,11 @@ public static class FixedLaws {
         return op switch {
             "div" => S(Int.Div(it, I(a[2]), I(a[3]))),
             "rem" => S(Int.Rem(it, I(a[2]), I(a[3]))),
+            "rotl" or "rotr" => S(Int.Rotate(it, I(a[2]), I(a[3]), op == "rotr")),
+            "bswap" => S(Int.SwapBytes(it, I(a[2]))),
+            "popcount" => S(Int.Ones(it, I(a[2]))),
+            "lzcnt" => S(Int.LeadingZeros(it, I(a[2]))),
+            "tzcnt" => S(Int.TrailingZeros(it, I(a[2]))),
             "shl" => S(Int.Shl(it, I(a[2]), int.Parse(a[3], CultureInfo.InvariantCulture))),
             "shr" => S(Int.Shr(it, I(a[2]), int.Parse(a[3], CultureInfo.InvariantCulture))),
             _ => S(Int.Arith(it, op, I(a[2]), I(a[3]))),

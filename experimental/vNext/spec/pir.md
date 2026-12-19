@@ -316,5 +316,4 @@ tick over a stick trace).
 
 ## Vectors
 
-The fixtures of §7: `fixtures/shape.pir`, `fixtures/control.pir`, `fixtures/node.pir`, `fixtures/stripes.pir` and
-`fixtures/refuse/*.pir`, one law each.
+The fixtures of §7, one law each: the [index](vectors/README.md#pir) lists them and what each refusal shows.

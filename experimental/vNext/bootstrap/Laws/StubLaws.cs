@@ -197,11 +197,12 @@ public static partial class StubLaws {
 
     /// <summary>
     /// The stub links for both platforms from the same modules but its os, and imports only from what the OS ships: kernel32,
-    /// ws2_32, bcrypt and the synchronization API set (WaitOnAddress) on Windows, libc on Linux. No .NET and no other C runtime.
+    /// ws2_32, bcrypt, the synchronization API set (WaitOnAddress) and winmm (timeBeginPeriod, without which a wait of 4 ms
+    /// takes 16: os-win/waits) on Windows, libc on Linux. No .NET and no other C runtime.
     /// </summary>
     [Law("stub/links", Most = 112)]  // both stubs linked and compared
     public static void Links() {
-        foreach (var (platform, libraries) in new[] { (ExecutablePlatform.Windows, "api-ms-win-core-synch-l1-2-0.dll bcrypt.dll kernel32.dll ws2_32.dll"), (ExecutablePlatform.Linux, "libc.so.6") }) {
+        foreach (var (platform, libraries) in new[] { (ExecutablePlatform.Windows, "api-ms-win-core-synch-l1-2-0.dll bcrypt.dll kernel32.dll winmm.dll ws2_32.dll"), (ExecutablePlatform.Linux, "libc.so.6") }) {
             var root = Src;
             var c = new Session().Compile([.. StubFiles(platform).Select(f => new Source(Path.GetRelativePath(root, f).Replace('\\', '/'), File.ReadAllText(f)))], false);
             Assert.True(c.Succeeded, string.Join("\n", c.Diagnostics));
@@ -1134,18 +1135,43 @@ public static partial class StubLaws {
     /// <summary>The stub's committed bytes from outside, sampled until it exits: private commit on Windows, private resident on Linux.</summary>
     static List<long> Sampled(params string[] args) {
         using var p = Start(args);
+        return Sampled(p, () => OperatingSystem.IsWindows() ? p.PrivateMemorySize64 : PrivateResident(p.Id));
+    }
+
+    /// <summary>What a process holds, read every few milliseconds until it ends or can no longer be read. It must end with 0.</summary>
+    static List<long> Sampled(Process p, Func<long> held) {
         var output = p.StandardOutput.ReadToEndAsync();
         var samples = new List<long>();
         while (!p.WaitForExit(5)) {
             try {
                 p.Refresh();
-                samples.Add(OperatingSystem.IsWindows() ? p.PrivateMemorySize64 : PrivateResident(p.Id));
+                samples.Add(held());
             } catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) {
                 break;
             }
         }
+        // It may be past reading and not yet ended.
+        Assert.True(p.WaitForExit(120_000), "the measured run ends within two minutes");
         Assert.Equal(0, p.ExitCode, $"the measured run's exit code: {output.GetAwaiter().GetResult()}");
         return samples;
+    }
+
+    /// <summary>
+    /// A process that is ending has no memory to read some time before it has an exit code. Here it is unreadable 200 ms before: both
+    /// systems' <c>sort</c> reads until its input closes.
+    /// </summary>
+    [Law("stub/sampled-to-the-end")]
+    public static void SampledToTheEnd() {
+        using var p = Process.Start(new ProcessStartInfo("sort") { RedirectStandardInput = true, RedirectStandardOutput = true, UseShellExecute = false })!;
+        var reads = 0;
+        var samples = Sampled(p, () => {
+            if (++reads < 3) {
+                return reads;
+            }
+            _ = Task.Delay(200).ContinueWith(_ => p.StandardInput.Close(), TaskScheduler.Default);
+            throw new IOException("its memory is gone");
+        });
+        Assert.Equal((3, "1 2", 0), (reads, string.Join(' ', samples), p.ExitCode), "two samples, then the end is waited for");
     }
 
     static long PrivateResident(int pid) {
