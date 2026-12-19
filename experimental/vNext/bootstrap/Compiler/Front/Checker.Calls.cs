@@ -300,15 +300,12 @@ public sealed partial class Checker {
                     return UnknownValue;  // the place rests on something already refused
                 }
                 var symbol = first.Kind == SyntaxKind.Name ? first.Text : "";
-                if (constants.ContainsKey(symbol)) {
-                    Constant(symbol, first.Span);
-                }
                 if (functions.TryGetValue(symbol, out var g)) {
                     if (g.Parameters.Any(p => AbiOf(p.Type) is null) || g.Result != Ty.None && AbiOf(g.Result) is null) {
                         return Bad("T012", first.Span, "a function called by address passes scalars only; pass a pointer for an aggregate", Stand(s.Span, "null"));
                     }
-                } else if (!tables.ContainsKey(symbol) && !module.Cells.Contains(symbol)) {
-                    var near = Nearest.To(symbol, tables.Keys.Concat(module.Cells).Concat(functions.Keys));
+                } else if (ResolveTable(symbol, first.Span) is null && !module.Cells.Contains(symbol)) {
+                    var near = Nearest.To(symbol, tables.Keys.Append(HostHash).Concat(module.Cells).Concat(functions.Keys));
                     return Bad("N008", first.Span, "only a table, a cell or a local function has an address", near is null ? Stand(s.Span, "null") : Replace(first.Span, near));
                 }
                 Node(s.Span, "it takes an address");

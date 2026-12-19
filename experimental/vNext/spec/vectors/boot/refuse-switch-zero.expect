@@ -1,0 +1,3 @@
+meaning: a switch at tick 0
+defect: the first switch's tick is 0
+expect: refuse ABI06

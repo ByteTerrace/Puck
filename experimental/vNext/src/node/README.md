@@ -4,6 +4,10 @@ The node runs worlds: it is the plan the stub starts (`spec/abi.md` §1), writte
 (`node Windows` and `node Linux` in `scheduler.puck`). It ticks each world as its authority, switches a world to a new plan
 while it runs, and publishes what a frame reads.
 
+Before calling any host entry the node compares the HostTable header with `puckc`'s `host_interface_hash`.
+It calls `host.ready()` once after every world requested at boot has completed a tick. An empty boot, a refused
+world or an empty recording leaves a trial unpromoted. The device ring has capacity 1024 before `events()` exposes it.
+
 | Module | What it does |
 |---|---|
 | `scheduler` | the world table, the ticks, prepare and switch, reports, `run` and its worker |
@@ -19,6 +23,26 @@ while it runs, and publishes what a frame reads.
 reports. They share the world table in the node's declared state. Each word has one writer at a time, and the word that
 hands the rest over is written last (`spec/pir.md` §3.4). A thread rings the other's bell (`work`, `bell`) after it.
 
+For a recorded world the tick thread logs the chain and state hash after each completed tick,
+including switches and migration refusals.
+
+## Replay and hot update
+
+`puck run <store> --play slice <recording> --switch 301 <plan>` supplies a boot schedule alongside the recorded
+commands. Each world has its own list in tick order. The worker puts the next item through the same prepare,
+retirement reservation and acknowledgement as a channel offer. It holds the offer slot until the last scheduled
+request is admitted or refused. A request for tick one gets its first preparation attempt during startup.
+
+The tick thread seals a scheduled switch only at its named tick. If preparation runs late or a retiring plan still
+holds the space at that tick, the old plan keeps running, the worker reports the refusal and the next request can
+proceed. A live channel offer instead names the earliest tick at which it can switch.
+
+`node/replay-schedule` compares all 600 published lines with the offer path. `stub/play-trace` runs the same replay
+through the stub against the shared model over real plan hashes. `node/golden-trace` uses the stand-in plan hashes
+of `spec/vectors/chain/slice-trace.txt`.
+
+## World and candidate states
+
 | `world.state` | Set by | Then |
 |---|---|---|
 | 1 preparing | `run`, from the boot record | the worker makes the first plan and sets tick 0, or empties the place |
@@ -27,10 +51,19 @@ hands the rest over is written last (`spec/pir.md` §3.4). A thread rings the ot
 
 State 4, retiring, is kept for a world that leaves; nothing sets it yet.
 
+When a world goes dormant the worker refuses pending switches and releases their memory. The last running plan and
+its last published scene stay in place. A release naming the current plan gets an acceptance at that plan's original
+activation tick without a switch in the input stream.
+
 | `candidate.state` | Set by | Meaning |
 |---|---|---|
-| 1 ready | the worker | a generation is whole, and may switch at tick `at` or the first after it |
+| 1 ready | the worker | a generation is whole and may switch at `at`, or later for a channel offer |
 | 2 switched, 3 refused at its tick | the tick thread | the worker reports it, then sets 0 |
+| 4 missed deadline | the tick thread | the worker reports a late publication and discards the generation |
+
+Before acknowledging an update the worker reserves a retirement place for the running generation. A refusal gives
+the place back. After a switch the old generation keeps it until reclaimed. Each time the worker wakes it reclaims
+across the whole table before admitting offers, so a later world can free a place for an earlier one.
 
 A **generation** is a plan in memory: its index and seats' types in the scratch pool, its arena and present region in the
 worlds pool, its code in the stub's code pool. A world has three places for one. Its sealed inputs and `TickEnv`s lie beside
@@ -59,7 +92,7 @@ and the worker to finish before returning to the stub.
 
 | Export | Caller | |
 |---|---|---|
-| `offer(host, node, world, plan, release, at)` | the channel's poller | a plan to switch to at tick `at` or the first after it is ready; false while the last offer is in hand |
+| `offer(host, node, world, plan, release, at)` | the channel's poller | a plan to switch to at tick `at` or the first after it is ready. Returns false while an offer is pending or the boot schedule owns the slot |
 | `events()` | the os module's platform thread | the ring it puts device events in; null before `run` has begun |
 | `watch` `scene` `drawn` | the frame | below |
 | `stop(host, node)` | anyone | `run` returns 0 after the tick in hand |
@@ -68,8 +101,8 @@ A frame calls `watch(node, world, true)` once. Each frame, `scene(node, world, o
 (0: none yet) with its present region, schema, frame program and rate. The frame pins a slot of that region
 (`presents.puck`), draws, and unpins it. When the GPU is done with every older scene it calls `drawn(host, node, world, number)`,
 and only then may an older plan's memory go. A tick never waits for a frame: with every other slot pinned the tick goes
-unpublished, and an undrawn plan only makes the next offer wait. After `watch(node, world, false)` no frame holds a plan, and
-what was held goes when the worker next wakes.
+unpublished, and an undrawn plan only makes the next offer wait. `watch(node, world, false)` releases the frame's
+hold and wakes the worker even when no more frames will be drawn.
 
 ## What this node does not do yet
 
@@ -97,3 +130,6 @@ A report and a log line carry the code of the spec the bytes broke (`PLN`, `LAY`
 | `NOD10` | the boot record has more worlds than the table |
 | `NOD11` | the stub gave no thread for the worker |
 | `NOD12` | the OS gave no pages for the plan's code |
+| `NOD13` | the world went dormant before the switch |
+| `NOD14` | the store refused the prepare acknowledgement |
+| `NOD15` | a scheduled switch missed its prepare deadline |

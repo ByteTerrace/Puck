@@ -7,16 +7,18 @@ struct Boot {
   sequence: u64 manifest: [u8; 32] plan: [u8; 32]
   worlds: u32 zero: u32
 }
-struct Entry { plan: [u8; 32] world: [u8; 32] recording: [u8; 32] length: u32 family: [u8; 64] zero: u32 }
+struct Entry { plan: [u8; 32] world: [u8; 32] recording: [u8; 32] length: u32 family: [u8; 64] switches: u32 }
+struct Scheduled { at: u64 plan: [u8; 32] }
 
 // Whether the record is one this node reads, whole and in order (ABI06).
 export fn good(boot: &Boot) -> bool {
   if boot.version != 1 or boot.reason < 1 or boot.reason > 3 or boot.zero != 0 { return false }
-  if u64(boot.bytes) != size(Boot) + u64(boot.worlds) * size(Entry) { return false }
-  for i in 0..boot.worlds bound 65536 {
+  var offset = size(Boot) + u64(boot.worlds) * size(Entry)
+  if offset > u64(boot.bytes) { return false }
+  for i in 0..boot.worlds bound 4294967295 {
     let entry = world(address(boot), i)
     let length = Entry(entry).length
-    if length < 1 or length > 64 or Entry(entry).zero != 0 { return false }
+    if length < 1 or length > 64 { return false }
     if not Bytes.blank(address(Entry(entry).family) + length, 64 - u64(length)) { return false }
     if Bytes.blank(entry, 32) or Bytes.blank(entry + 32, 32) { return false }
     if i > 0 {
@@ -24,8 +26,18 @@ export fn good(boot: &Boot) -> bool {
       let order = Bytes.order(address(Entry(last).family), u64(Entry(last).length), address(Entry(entry).family), u64(length))
       if order > 0 or order == 0 and Bytes.order(last + 32, 32, entry + 32, 32) >= 0 { return false }
     }
+    let count = Entry(entry).switches
+    let end = wrap(offset + u64(count) * size(Scheduled))
+    if end > u64(boot.bytes) { return false }
+    var last_tick: u64 = 0
+    for k in 0..count bound 4294967295 {
+      let item = address(boot) + offset + u64(k) * size(Scheduled)
+      if Scheduled(item).at <= last_tick or Bytes.blank(address(Scheduled(item).plan), 32) { return false }
+      last_tick = Scheduled(item).at
+    }
+    offset = end
   }
-  return true
+  return offset == u64(boot.bytes)
 }
 
 export fn reason(boot: &Boot) -> u32 { return boot.reason }
@@ -36,3 +48,11 @@ export fn worlds(boot: &Boot) -> u32 { return boot.worlds }
 
 // A world to run: its plan at 0, its WorldId at 32, its recording at 64 (zero: devices), its family's length at 96 and bytes at 100.
 export fn world(boot: ptr, i: u32) -> ptr { return boot + size(Boot) + u64(i) * size(Entry) }
+
+// The schedule stays in the read-only boot record for the duration of run, after all the world entries.
+export fn switches(entry: &Entry) -> u32 { return entry.switches }
+export fn scheduled(boot: ptr, i: u32, k: u32) -> ptr {
+  var index = u64(k)
+  for j in 0..i bound 4294967295 { index = wrap(index + u64(Entry(world(boot, j)).switches)) }
+  return world(boot, Boot(boot).worlds) + wrap(index * size(Scheduled))
+}

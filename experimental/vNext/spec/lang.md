@@ -219,6 +219,9 @@ fn line(host: Host) { host.log("ready", length("ready")) }
   `load` may be seen before an earlier `store`; where that matters, make the store an `exchange` (`pir.md` §3.4).
 - `export fn` is what another module's `import` calls as `Words.output()`. An exported function passes numbers, bools and addresses.
 - `host: Host` is the HostTable (`abi.md` §5): its entries are called by name.
+- `host_interface_hash` is a built-in constant table of type `[u8; 32]`, available to node code. The compiler supplies
+  the hash of the same HostTable it uses to check calls. Compare `address(host_interface_hash)` with the first 32 bytes
+  at `host` before calling any entry. The name is reserved, and indexing follows the usual table bounds.
 - `foreign win64`, `foreign sysv` or `foreign c` declares foreign functions (`abi.md` §2); `c` is the platform's C convention,
   for C APIs reached through pointers, and one image calls it on either platform. With a library, an executable imports them
   (`as "symbol"` and `version "GLIBC_2.34"` may follow one); without one, the call's first argument is the function's
