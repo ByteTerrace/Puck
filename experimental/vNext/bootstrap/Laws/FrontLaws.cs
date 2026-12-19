@@ -238,6 +238,11 @@ public static partial class FrontLaws {
     }
 
     public static void Refused() {
+        var sampled = Lift.Replace("state {", "struct Dot { pos: fixed64x2 mark: u8 }\nstate { dots: [Dot; 3]", StringComparison.Ordinal)
+            .Replace("corner(i) + at2", "corner(i) + shown(dots[i].pos)", StringComparison.Ordinal);
+        var read = Compile(sampled);
+        Assert.True(read.Succeeded, $"the vertex index lies in the sampled array: {string.Join('\n', read.Diagnostics)}");
+        Assert.True(Compile(sampled.Replace("draw 3", "draw 4", StringComparison.Ordinal)).Diagnostics.Any(d => d.Code == "R005"), "the fourth vertex would read past the sampled array");
         foreach (var program in Cases.Select(c => c.Base).Distinct().Where(p => p != View)) {
             var check = Compile(program);
             Assert.True(check.All.Count == 0, $"the base program checks:\n{string.Join('\n', check.All)}");

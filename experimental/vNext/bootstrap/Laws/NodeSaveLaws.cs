@@ -38,7 +38,7 @@ public static unsafe partial class NodeLaws {
             pass draw
             """, StringComparison.Ordinal));
         var of = new Identity(Release, default, first.World, new string('2', 32));
-        new InstallRecord { Active = Digest.Of("the active stub"u8), Manifest = Release, Sequence = 1, Worlds = [new InstallRecord.World(of)] }.Write(store.Path);
+        new InstallRecord { Active = Digest.Of("the active stub"u8), Manifest = Release, Sequence = 1, Worlds = new[] { new InstallRecord.World(of) } }.Write(store.Path);
         var block = first.Plan.Blocks[1];
         var model = new byte[block.Size];
         var tick = new Pir.Interpreter(new Session().Compile([source], false).Modules["Pond"].Pir!, model);
