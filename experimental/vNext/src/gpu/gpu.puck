@@ -2,7 +2,7 @@
 // Vulkan on the window and closing it. One image for every OS: what it needs of the platform comes through the Os interface.
 //
 // The rest of the GPU's work has a module each, and each keeps its memory in a block that it exports:
-//   Device      Vulkan's instance, the device, its commands and what it can do; nobody writes it after open
+//   Device      Vulkan's instance, the device, its commands and what it can do; only a lost surface changes after open
 //   Swapchains  built and retired by the swapchain worker, handed over at a frame boundary
 //   Timing      what Vulkan says of when frames are seen, told to the pacer
 //   Pacer       when each frame starts; it knows no Vulkan
@@ -88,6 +88,7 @@ export fn open(host: Host, g: &Block, os: ptr) -> Device.Opened {
     return Device.Opened.no_swapchain
   }
   g.swapchains.current = k
+  g.swapchains.built = 1
   Pacer.switch_to(&g.pacer, k)
   return Device.Opened.ready
 }
@@ -151,7 +152,7 @@ export fn close(g: &Block) {
   if g.device.vk.handle == null { return }
   Vk.deviceWaitIdle(&g.device.vk)
   for i in 0..4 {
-    if g.swapchains.chains[i].state != Swapchains.State.free { Swapchains.destroy(&g.device, &g.swapchains.chains[i]) }
+    if g.swapchains.chains[i].state != Swapchains.State.free { Swapchains.destroy(&g.device, &g.swapchains, &g.swapchains.chains[i]) }
   }
   Drawing.close_pipelines(&g.device, &g.drawing)
   for i in 0..2 {
@@ -183,7 +184,9 @@ fn spent(host: Host, g: &Block) -> u32 {
 export fn pace(host: Host, g: &Block) -> u64 {
   let at = Pacer.next_start(&g.pacer, host.now_ns())
   let k = g.swapchains.current
-  if k != none { Timing.observe(host, &g.device, &g.timing, g.swapchains.chains[k & 3].handle, &g.pacer, k, at) }
+  if g.swapchains.built == 1 and g.swapchains.pending == none and not g.swapchains.replacing and k != none {
+    Timing.observe(host, &g.device, &g.timing, g.swapchains.chains[k & 3].handle, &g.pacer, k, at)
+  }
   Pacer.sleep(host, &g.pacer, at)
   return at
 }
@@ -203,10 +206,17 @@ export fn begin_frame(host: Host, g: &Block) -> bool {
 }
 
 fn acquire(host: Host, g: &Block, r: &Pacer.Record, s: &Slot) -> bool {
+  // A resize only sets rebuild. The two handovers follow a failed acquire or a successful submit, never a held image.
+  // A timed-out handover still owns current until built, so no late answer can overtake a retry.
+  if g.state != SlotState.submitted { return begin_view(&g, &g.swapchains.chains[g.swapchains.current & 3], &s) }
+  if g.swapchains.built == 0 { return false }
+  if g.swapchains.replacing {
+    hand_over(host, &g, Swapchains.Ask.rebuild)
+    return false
+  }
   if Swapchains.take_built(&g.swapchains) { Pacer.switch_to(&g.pacer, g.swapchains.current) }
   collect_fences(&g, &g.device)
   if g.fenced_count == most_fences { return false }    // leave the image with the surface until its present can carry a fence
-  if g.state != SlotState.submitted { return begin_view(&g, &g.swapchains.chains[g.swapchains.current & 3], &s) }
   Vk.getSemaphoreCounterValue(&g.device.vk, g.timeline, address(g.completed))
   if Vk.waitForFences(&g.device.vk, 1, address(s.done), 1, Pacer.timeout) != Vk.Result.success { return false }
   r.slot = spent(host, &g)
@@ -223,9 +233,9 @@ fn acquire(host: Host, g: &Block, r: &Pacer.Record, s: &Slot) -> bool {
       g.skipped = wrap(g.skipped + 1)
       return false
     }
-    error_out_of_date_khr {
+    error_out_of_date_khr, error_surface_lost_khr {
       g.skipped = wrap(g.skipped + 1)
-      hand_over(host, &g, Swapchains.Ask.rebuild)
+      hand_over(host, &g, if got == Vk.Result.error_surface_lost_khr then Swapchains.Ask.lost else Swapchains.Ask.rebuild)
       return false
     }
     else { return false }
@@ -400,6 +410,7 @@ fn presented(g: &Block, c: &Swapchains.Chain, said: Vk.Result, timed: bool) -> b
     g.suboptimal_presents = wrap(g.suboptimal_presents + 1)
     Swapchains.suboptimal(&g.swapchains, &c)
   }
+  if said == Vk.Result.error_surface_lost_khr { exchange(Swapchains.Ask, address(g.swapchains.rebuild), Swapchains.Ask.lost) }
   if said == Vk.Result.error_out_of_date_khr {
     g.lost_presents = wrap(g.lost_presents + 1)
     Swapchains.out_of_date(&g.swapchains)

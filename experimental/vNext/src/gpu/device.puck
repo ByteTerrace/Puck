@@ -1,7 +1,7 @@
 // The device (spec/frame.md §1): Vulkan's instance on the os module's window, the first device of Vulkan 1.3 that presents to it, its queue and
 // its commands, what of the optional extensions it and the surface have, the surface's format and the memory there is.
 //
-// All of it is made once, on the thread that opens the window and before any other starts; from then on every thread reads it and none writes it.
+// All of it is made once, on the thread that opens the window and before any other starts; afterwards only the worker replaces a lost surface.
 module Device
 import Os
 import Vk
@@ -28,7 +28,8 @@ export struct Block {
   queue: ptr                         // used from the frame thread alone
   family: u32                        // its family
   features: Features
-  surface: u64
+  os: ptr                            // window of the platform thread, valid until the worker ends
+  surface: u64                       // worker after open, read only during swapchain builds and teardown
   format: Vk.Format                  // the swapchains'
   name: [u8; 256]                    // the device's
   memory: Vk.PhysicalDeviceMemoryProperties
@@ -49,8 +50,8 @@ export fn open(host: Host, d: &Block, os: ptr) -> Opened {
     d.instance.handle = null
     return Opened.no_instance
   }
-  d.surface = Os.surface(host, os, d.instance.handle, d.instance.getInstanceProcAddr)
-  if d.surface == 0 { return Opened.no_surface }
+  d.os = os
+  if not new_surface(host, &d) { return Opened.no_surface }
   if not choose(host, &d, &Candidates(stack(size(Candidates)))) { return Opened.no_device }
   Extensions(found).count = most_extensions
   if i32(Vk.enumerateDeviceExtensionProperties(&d.instance, d.physical, null, address(Extensions(found).count), address(Extensions(found).of))) < 0 { return Opened.no_objects }
@@ -59,6 +60,12 @@ export fn open(host: Host, d: &Block, os: ptr) -> Opened {
   if not choose_format(&d, &Formats(stack(size(Formats)))) { return Opened.no_objects }
   Vk.getPhysicalDeviceMemoryProperties(&d.instance, d.physical, &d.memory)
   return Opened.ready
+}
+
+/// The same window on a fresh Vulkan surface, at open or after VK_ERROR_SURFACE_LOST_KHR.
+export fn new_surface(host: Host, d: &Block) -> bool {
+  d.surface = Os.surface(host, d.os, d.instance.handle, d.instance.getInstanceProcAddr)
+  return d.surface != 0
 }
 
 /// The end of it: everything made from the device is gone by now.
