@@ -20,6 +20,4 @@ export fn close(host: Host, os: ptr) -> u32 { return 0 }
 
 export fn environment(host: Host, name: ptr, out: ptr, capacity: u32) -> u32 { return 0xFFFFFFFF }
 
-export fn display_refresh(host: Host, os: ptr) -> u64 { return 0 }
-
-export fn display_variable(host: Host, os: ptr) -> u32 { return 0 }
+export fn last_refresh(host: Host, os: ptr, out: ptr) -> bool { return false }

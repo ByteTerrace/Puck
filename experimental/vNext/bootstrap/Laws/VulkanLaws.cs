@@ -12,7 +12,7 @@ namespace Puck.Laws;
 public static class VulkanLaws {
     static string List => File.ReadAllText(Locations.List(Paths.Root));
 
-    static readonly Shared<Compiled> Vk = new("Vulkan's names", () => {
+    static readonly Lazy<Compiled> Vk = new(() => {
         var c = new Session().Compile([Files.Read(Paths.Root, Locations.Written(Paths.Root))], false);
         Assert.True(c.Succeeded, $"src/gpu/vulkan.puck compiles alone:\n{string.Join("\n", c.Diagnostics)}");
         return c;
@@ -20,7 +20,7 @@ public static class VulkanLaws {
 
     static string Sdk() => Locations.Find(Bindings.VersionOf(List)) ?? throw new LawFailure($"not run: no Vulkan SDK of version {Bindings.VersionOf(List)} is installed");
 
-    [Law("vulkan/refusals", Most = 160)]
+    [Law("vulkan/refusals")]
     public static void Refusals() {
         var registry = new Registry(Sdk());
         var version = Bindings.VersionOf(List);
@@ -55,27 +55,21 @@ public static class VulkanLaws {
         var root = Scratch.Fresh("sdk");
         var dir = Directory.CreateDirectory(Path.Combine(root, "share", "vulkan", "registry"));
         var xml = Path.Combine(dir.FullName, "vk.xml");
-        var prior = Environment.GetEnvironmentVariable("VULKAN_SDK");
-        try {
-            Environment.SetEnvironmentVariable("VULKAN_SDK", root);
-            Assert.True(Locations.Find("9.8.7654") is null, "absent SDK");
-            const string header = """
-                <registry><types>
-                <type api="vulkan" category="define">#define <name>VK_HEADER_VERSION</name> 7654</type>
-                <type api="vulkan" category="define">#define <name>VK_HEADER_VERSION_COMPLETE</name> <type>VK_MAKE_API_VERSION</type>(0, 9, 8, VK_HEADER_VERSION)</type>
-                </types></registry>
-                """;
-            File.WriteAllText(xml, header);
-            Assert.True(Locations.Find("9.7.7654") is null, "a newer registry sharing the patch number is not the SDK");
-            File.WriteAllText(xml, new string('\n', 410) + header);
-            Assert.Equal(xml, Locations.Find("9.8.7654") ?? "", "find the complete version");
-        } finally {
-            Environment.SetEnvironmentVariable("VULKAN_SDK", prior);
-        }
+        Assert.True(Locations.Find("9.8.7654", root) is null, "absent SDK");
+        const string header = """
+            <registry><types>
+            <type api="vulkan" category="define">#define <name>VK_HEADER_VERSION</name> 7654</type>
+            <type api="vulkan" category="define">#define <name>VK_HEADER_VERSION_COMPLETE</name> <type>VK_MAKE_API_VERSION</type>(0, 9, 8, VK_HEADER_VERSION)</type>
+            </types></registry>
+            """;
+        File.WriteAllText(xml, header);
+        Assert.True(Locations.Find("9.7.7654", root) is null, "a newer registry sharing the patch number is not the SDK");
+        File.WriteAllText(xml, new string('\n', 410) + header);
+        Assert.Equal(xml, Locations.Find("9.8.7654", root) ?? "", "find the complete version");
     }
 
     /// <summary>The file is what the tool writes from that version's registry and the list, wherever that SDK is.</summary>
-    [Law("vulkan/written", Most = 160)]  // the registry is three megabytes of XML, held as a tree
+    [Law("vulkan/written")]
     public static void Written() {
         var (want, got) = (Bindings.Write(new Registry(Sdk()), List).Split('\n'), File.ReadAllText(Locations.Written(Paths.Root)).ReplaceLineEndings("\n").Split('\n'));
         for (var i = 0; i < Math.Max(want.Length, got.Length); i++) {
@@ -87,7 +81,7 @@ public static class VulkanLaws {
     /// Every structure's size, every member's offset and size, every value and every constant, as our compiler has them, put to clang beside
     /// vulkan_core.h: both compilers read one list, and neither reads the other's.
     /// </summary>
-    [Law("vulkan/as-in-c", Most = 160)]
+    [Law("vulkan/as-in-c")]
     public static void AsInC() {
         var (registry, clang) = (Sdk(), Clang.Compiler());
         var module = Vk.Value.Modules["Vk"];

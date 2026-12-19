@@ -74,7 +74,7 @@ public static unsafe class TypeLaws {
         Assert.Equal(99L, Enter(code.Export(1, 1), (nint)(frame + 8 + 168)), "a struct of another module over an address");
     }
 
-    static readonly Shared<Native> Door = new("the door into Puck code of TypeLaws", () => Native.Load(
+    static readonly Lazy<Native> Door = new(() => Native.Load(
         "module t\n\nfn @call(%f: ptr, %a: ptr, %b: u32) -> (u64) effect node {\n  %r = callptr puck %f(%a, %b) -> (u64)\n  return %r\n}\n", ["call"]));
     static long Enter(nint f, nint a, long b = 0) => Door.Value.Call("call", f, a, b);
 
