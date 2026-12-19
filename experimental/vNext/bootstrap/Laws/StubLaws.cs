@@ -58,8 +58,7 @@ public static partial class StubLaws {
     /// <summary>The laws' stub's sources for this machine, for a law that enters its modules in process.</summary>
     internal static IEnumerable<string> Sources => StubFiles(Windows ? ExecutablePlatform.Windows : ExecutablePlatform.Linux);
 
-    // A cold link compiles std, both store readers and this OS's bindings together. On Windows this took
-    // 80–81 MiB in stub/copies-record, keeping 7–8 MiB. release/signature reached 83 MiB with its own link.
+    // A cold link compiles std, both store readers and this OS's bindings together: up to 60 MiB, of which it keeps 8.
     const int LinkMost = 96;
 
     /// <summary>The same unsigned program goes to SignTool, the release tool and Defender.</summary>

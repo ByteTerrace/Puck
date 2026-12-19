@@ -456,7 +456,7 @@ public static partial class Step4LinuxLaws {
     }
 
     /// <summary>step4/replay on a gpu that says nothing of the display, as Intel's Windows driver: Os's cycle is the target, and no clock.</summary>
-    [Law("step4/replay-silent", Slow = true, Most = 144)]   // two nodes, the stub and the slice compiled, and the model of every tick
+    [Law("step4/replay-silent", Slow = true, Most = 96)]   // two nodes, the stub and the slice compiled, and the model of every tick
     public static void ReplaySilent() => Replayed(WinDeskLaws.Silent(), "step4/replay-silent");
 
     /// <summary>step4/replay nested in gamescope, through its WSI layer, as SteamOS's Gaming Mode runs a game.</summary>

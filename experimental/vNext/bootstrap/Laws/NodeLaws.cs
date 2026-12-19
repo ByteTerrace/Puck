@@ -665,7 +665,7 @@ public static unsafe partial class NodeLaws {
     /// it, and they never go back. The frame holds a slot for a while now and then, and at last for good, and still every tick runs
     /// and is the model's: publication never waits. A plan the frame may still draw keeps its memory until it says otherwise.
     /// </summary>
-    [Law("node/snapshot", Most = 144)]  // two worlds' worth of snapshots, in the store and beside it
+    [Law("node/snapshot", Most = 208, Keeps = 32)]  // two worlds' worth of snapshots, in the store and beside it
     public static void Snapshot() {
         const int Ticks = 12_000;
         var first = Slices.First.Worlds.Single();

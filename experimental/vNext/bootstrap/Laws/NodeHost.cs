@@ -209,7 +209,8 @@ public sealed unsafe class MappedModules : IDisposable {
     }
 
     /// <summary>The node (src/node with src/std) and the slice (worlds/slice), compiled once.</summary>
-    public static Shared<Compiled> Node { get; } = new("the node", () => new Session().Compile(Sources("src/node", "src/std", "src/os", "src/gpu"), true));
+    public static Shared<Compiled> Node { get; } = new("the node", () => new Session().Compile(Sources("src/node", "src/std", "src/os", "src/gpu"), true),
+        96, 32);  // up to 58 MiB, of which it keeps 22
 
     /// <summary>Every source under directories of vNext, named from its root.</summary>
     public static Source[] Sources(params string[] directories) =>

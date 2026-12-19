@@ -31,7 +31,9 @@ public sealed class LawFailure(string message) : Exception(message) {
 
 public static class Runner {
     // The runner shares its machine with other agents and a game, so each law's memory is bounded, and a law that takes or keeps too
-    // much fails by its own name, whatever ran before it. Measured on 2026-12-18 on Windows and in WSL: all but six laws take under 74 MiB.
+    // much fails by its own name, whatever ran before it. Measured by --memory on 2026-12-19 on Windows and
+    // Linux: half the laws take 2 MiB or less, and all but sixteen under 53. One that names a bound has half again the most it took, alone or not,
+    // but for the laws of the runner itself, which take what they mean to.
 
     /// <summary>What one law may hold above what the process held when it began, unless it names more (<see cref="LawAttribute.Most"/>), in MiB.</summary>
     public const int Most = 80;
