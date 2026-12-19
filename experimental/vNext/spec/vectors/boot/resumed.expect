@@ -1,6 +1,6 @@
 meaning: a restarted node told to resume the slice after tick 300 from checkpoint/slice
 expect: accept
-sha256: af09b9efe6b193b1f0d54a97b7472ee0ec68c18881bf2690282150dae75ed768
+sha256: fe670978b490683f512ecb2c8297018cdf6abdbfae776cd3dbf7bd21522d6699
 reason: restart
 run-ordinal: 0
 manifest: 1 453fdf494d58b529ce04b49b0c1e8ea9ed8a143f6313118e437058445a3fabae

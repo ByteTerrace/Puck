@@ -1,0 +1,4 @@
+meaning: 49 worlds, and a launch takes 48
+defect: 49 worlds, and a launch takes 48
+expect: refuse REL32
+in.kind: manifest

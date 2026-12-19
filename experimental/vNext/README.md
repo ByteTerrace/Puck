@@ -58,6 +58,10 @@ groups. It leaves selection unchanged and makes a missing group or a selected la
 prefix a failure. The example selects GPU and SPIR-V laws and requires GPU laws. Any failure or empty selection
 exits 1. Use `--write-vectors` alone.
 
+The two laws that show Windows Defender our executables (`pe/defender`, `stub/defender`) fail on any detection, and pass only where Defender is known to
+look: name such a folder in `PUCK_DEFENDER_DIR`, and they put the files there for as long as they run. Without it they say not run, unless an
+administrator runs them, since Defender tells no one else whether it passes over a folder.
+
 Mark a costly check with `[Law("group/check", Slow = true)]` or return
 `new Law("group/check", Check, Slow: true)` from a law source. The runner executes these by default.
 `--fast` names each slow law it skips and counts skips separately from missing prerequisites.

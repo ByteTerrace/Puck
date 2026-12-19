@@ -226,7 +226,7 @@ public static partial class StubLaws {
                 var kept = KeptBy(Quit(p), id);
                 Assert.True(kept.Tick > 30, $"a second of ticks before the quit, not {kept.Tick}");
                 var record = InstallRecord.Parse(File.ReadAllText(install));
-                Assert.Equal(new InstalledCheckpoint(world, kept.Name).Line, string.Concat(record.Checkpoints.Select(c => c.Line)), "the install record keeps the world's checkpoint");
+                Assert.Equal(new InstalledCheckpoint(world, kept.Name) { Older = from ?? Digest.Zero }.Line, string.Concat(record.Checkpoints.Select(c => c.Line)), "the install record keeps the world's checkpoint, beside the one it continued");
                 return kept;
             } finally {
                 Killed(p);
@@ -240,8 +240,8 @@ public static partial class StubLaws {
         Run(two.Name, kill: true);
     }
 
-    /// <summary>Damage an installed checkpoint from outside the process. The node must say why it starts at genesis,
-    /// and the checkpoint it writes on the next quit must itself restore, even when the snapshot has the same name.</summary>
+    /// <summary>An installed world's only checkpoint, damaged from outside the process: the node says why, the world does not start, and the
+    /// record is as it was. Once its file is whole again, the world goes on from it.</summary>
     [Law("stub/quit-refusals", Slow = true, Most = 112, Keeps = 32)] // cold link of the stub and composition of node and slice
     public static void QuitRefusals() {
         using var turn = Desktop.Turn();
@@ -252,14 +252,7 @@ public static partial class StubLaws {
             return Digest.Of(bytes);
         }
         List<string> Launch() {
-            using var p = Start("run", root);
-            try {
-                var lines = Said(p, l => l.Contains(": accepted ", StringComparison.Ordinal));
-                lines.AddRange(Quit(p));
-                return lines;
-            } finally {
-                Killed(p);
-            }
+            return PlayedOnce(root);
         }
         Launch();
         var good = RecordOf(root);
@@ -276,19 +269,22 @@ public static partial class StubLaws {
             File.WriteAllText(Path.Combine(root, "install"), record.Text);
             var lines = Launch();
             Assert.True(lines.Any(l => l.StartsWith($"{prefix}checkpoint {name} does not restore: {code} ", StringComparison.Ordinal)
-                && l.EndsWith("; it starts at its plan's genesis", StringComparison.Ordinal)) && lines.Contains(prefix + "accepted 0"),
-                $"{code} and genesis for {name}; it said:\n{string.Join('\n', lines)}");
+                && l.EndsWith("; it has no other, so it does not start", StringComparison.Ordinal)) && !lines.Any(l => l.Contains(": accepted ", StringComparison.Ordinal)),
+                $"{code} and no start for {name}; it said:\n{string.Join('\n', lines)}");
+            Assert.Equal(record.Text, File.ReadAllText(Path.Combine(root, "install")), $"{code}: the record");
         }
         Refused("NOD16", Stored(c.Encode()[..^1]));
         Refused("NOD16", Stored((c with { World = Digest.Of("another world"u8) }).Encode()));
         Refused("NOD17", Stored((c with { Snapshot = Stored(other) }).Encode()));
         Refused("LAY10", Stored((c with { Snapshot = Stored(stray), State = StateHash.Compute(c.World, c.Tick, plan.SimPlan, stray) }).Encode()));
+        var whole = File.ReadAllBytes(Object(c.Snapshot));
         File.WriteAllBytes(Object(c.Snapshot), other); // same path, wrong bytes
         Refused("PKM20", kept.Checkpoint);
+        File.WriteAllBytes(Object(c.Snapshot), whole);
         var now = RecordOf(root).Checkpoints.Single();
         var resumed = Launch();
         Assert.True(resumed.Any(l => l.StartsWith(prefix + "resumes after tick ", StringComparison.Ordinal)
-            && l.EndsWith($" from checkpoint {now.Checkpoint}", StringComparison.Ordinal)), $"the next quit kept a restorable checkpoint; it said:\n{string.Join('\n', resumed)}");
+            && l.EndsWith($" from checkpoint {now.Checkpoint}", StringComparison.Ordinal)), $"once its file is whole the world goes on; it said:\n{string.Join('\n', resumed)}");
     }
 
     /// <summary>World identities outlive their release. A new checkpoint crossing 4 KiB must leave the install launchable.</summary>
@@ -352,7 +348,7 @@ public static partial class StubLaws {
     }
     /// <summary>
     /// An install record that is there but not one the stub and selector read (Cas.read_install: over its bound, a line over
-    /// 168 bytes, more than 249 lines, or no newline at its end) is refused as REL17 (spec/release.md §4), not called missing.
+    /// 270 bytes, more than 250 lines, or no newline at its end) is refused as REL17 (spec/release.md §4), not called missing.
     /// </summary>
     [Law("stub/install-unreadable", Slow = true)]
     public static void InstallUnreadable() {
@@ -360,9 +356,9 @@ public static partial class StubLaws {
         var install = Path.Combine(root, "install");
         var good = File.ReadAllText(install);
         foreach (var (what, text) in new[] {
-            ("a line over 168 bytes", good + "world " + new string('a', 200) + "\n"),
+            ("a line over 270 bytes", good + "world " + new string('a', 270) + "\n"),
             ("no newline at its end", good.TrimEnd('\n')),
-            ("over 37712 bytes", good + string.Concat(Enumerable.Repeat(new string('x', 100) + "\n", 400))),
+            ("over 53312 bytes", good + string.Concat(Enumerable.Repeat(new string('x', 250) + "\n", 230))),
         }) {
             File.WriteAllText(install, text);
             var ran = Run("run", root);
@@ -402,15 +398,12 @@ public static partial class StubLaws {
     }
     /// <summary>
     /// A quit while the stub waits on the channel: 'puck run <store> <server>' asks the channel for its head before it
-    /// launches, and a channel that takes the connection and never answers leaves it in its receive. SIGTERM then ends it
-    /// within two seconds, with 0, whichever thread the kernel gives the signal to: the quit ends the receive, not only the
-    /// node (spec/abi.md §5 entry 28).
+    /// launches, and a channel that takes the connection and never answers leaves it in its receive. SIGTERM, or Windows' quit
+    /// event, then ends it within two seconds, with 0, whichever thread the kernel gives the signal to: the quit ends the receive,
+    /// not only the node (spec/abi.md §5 entry 28).
     /// </summary>
     [Law("stub/quit-in-receive", Slow = true)]
     public static void QuitInReceive() {
-        if (OperatingSystem.IsWindows()) {
-            throw new LawFailure("not run: the receive's quit is Linux's (a signal); Windows' is the quit event");
-        }
         var (root, _, _) = NodeStore("quit-in-receive");
         var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
         listener.Start();
@@ -429,13 +422,11 @@ public static partial class StubLaws {
             }
             Assert.True(!held.IsEmpty, "the stub connects to the channel");
             Thread.Sleep(1000);                          // in its receive, for a head that never comes
-            using (var kill = Process.Start(new ProcessStartInfo("kill") { ArgumentList = { "-TERM", p.Id.ToString(CultureInfo.InvariantCulture) }, UseShellExecute = false })!) {
-                kill.WaitForExit();
-            }
+            RequestQuit(p.Id);
             var quit = Stopwatch.StartNew();
             var ended = p.WaitForExit(2_000);
-            Console.WriteLine($"quit-in-receive: SIGTERM 1 s into the channel's receive: {(ended ? $"exited {p.ExitCode} after {quit.ElapsedMilliseconds} ms" : "still running 2 s after")}");
-            Assert.True(ended, "the stub ends within 2 s of SIGTERM while it waits on the channel");
+            Console.WriteLine($"quit-in-receive: the quit 1 s into the channel's receive: {(ended ? $"exited {p.ExitCode} after {quit.ElapsedMilliseconds} ms" : "still running 2 s after")}");
+            Assert.True(ended, "the stub ends within 2 s of the quit while it waits on the channel");
             Assert.Equal(0, p.ExitCode, "and exits 0");
         } finally {
             Killed(p);
@@ -455,17 +446,19 @@ public static partial class StubLaws {
           if Os.argument(start, 1, mode, 32) == 18446744073709551615 or Os.argument(start, 2, port_text, 32) == 18446744073709551615 { return 9 }
           let port = u32(min(Bytes.number(port_text, Bytes.length(port_text, 20)), 65535))
           Os.listen_quit()
+          let patience = stack(8)
+          store(u64, patience, 18446744073709551615)
           if Bytes.equal(mode, "connect", 8) {
             Os.out("ready\n", 6)
-            let s = Os.connect_tcp(0x7F000001, port)
+            let s = Os.connect_tcp(0x7F000001, port, patience)
             Os.out(if s == 0 then "no connection\n" else "connected\n", if s == 0 then 14 else 10)
             return 0
           }
-          let s = Os.connect_tcp(0x7F000001, port)
+          let s = Os.connect_tcp(0x7F000001, port, patience)
           if s == 0 { return 8 }
           let bytes = Os.reserve(67108864)
           Os.out("ready\n", 6)
-          let sent = Os.send_all(s, bytes, 67108864)
+          let sent = Os.send_all(s, bytes, 67108864, patience)
           Os.out(if sent then "sent\n" else "not sent\n", if sent then 5 else 9)
           return 0
         }

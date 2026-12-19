@@ -9,7 +9,7 @@
 //   9        the object's bytes do not hash to its name, so nothing was kept
 //   10       a 206's Content-Range is not the range asked for
 //   11       the store refused (the OS)
-//   12       the body is larger than the buffer given
+//   12       the body is larger than the buffer given, or the object than the most the caller takes
 //
 // A response's facts go to info, 128 bytes the caller owns: 0 status (u32), 4 flags (u32: 1 Content-Length, 2
 // Transfer-Encoding, 4 ETag, 8 Content-Range), 8 Content-Length (u64), 16 first, 24 last, 32 total (Content-Range),
@@ -19,7 +19,15 @@ import Os
 import Bytes
 import Cas
 
-// A connection is 16,448 bytes: 0 the socket (u64), 8 bytes buffered (u64), 16 bytes consumed (u64), 64 the buffer.
+// A connection is 16,448 bytes: 0 the socket (u64), 8 bytes buffered (u64), 16 bytes consumed (u64), 24 the patience left (u64,
+// nanoseconds), 64 the buffer.
+//
+// The server's word is nothing, its silence included: a launch asks the channel before it runs, so no server may hold it. A
+// request waits for silence in all, and each byte that comes gives back the time a byte takes at 4 KiB/s, up to silence again. So
+// a server that stops ends the request after 10 s, one slower than 4 KiB/s a little later, and one that keeps its pace never.
+const silence: u64 = 10000000000
+
+
 fn buffer(c: ptr) -> ptr { return c + 64 }
 
 fn put(to: ptr, at: u64, text: ptr) -> u64 { return Bytes.append(to, u32(min(at, 3800)), text) }
@@ -59,12 +67,14 @@ fn endpoint(server: ptr, ipv4: ptr, port: ptr) -> bool {
   return false
 }
 
-// Connects and sends a GET of path with Host and the extra header lines (each ending CRLF, or an empty string).
-fn request(c: ptr, server: ptr, path: ptr, extra: ptr) -> bool {
+// Connects and sends a GET of path with Host and the extra header lines (each ending CRLF, or an empty string); the server may
+// hold its answer for held nanoseconds beyond the connection's patience (the long-poll).
+fn request(c: ptr, server: ptr, path: ptr, extra: ptr, held: u64) -> bool {
   let ipv4 = stack(8)
   let port = stack(8)
   if not endpoint(server, ipv4, port) { return false }
-  let s = Os.connect_tcp(load(u32, ipv4), load(u32, port))
+  store(u64, c + 24, silence)
+  let s = Os.connect_tcp(load(u32, ipv4), load(u32, port), c + 24)
   if s == 0 { return false }
   store(u64, c, s)
   store(u64, c + 8, 0)
@@ -77,18 +87,22 @@ fn request(c: ptr, server: ptr, path: ptr, extra: ptr) -> bool {
   n = put(text, n, "\r\n")
   n = put(text, n, extra)
   n = put(text, n, "\r\n")
-  if not Os.send_all(s, text, n) {
+  if not Os.send_all(s, text, n, c + 24) {
     Os.close_socket(s)
     return false
   }
+  store(u64, c + 24, sat(load(u64, c + 24) + held))
   return true
 }
 
 fn more(c: ptr) -> bool {
   let filled = min(load(u64, c + 8), 16384)
   if filled == 16384 { return false }
-  let got = Os.receive(load(u64, c), buffer(c) + filled, 16384 - filled)
+  let got = Os.receive(load(u64, c), buffer(c) + filled, 16384 - filled, c + 24)
   if got == 0 { return false }
+  // The server stopped holding the poll. No unused part of Prefer: wait carries into the response.
+  let credit = min(got, 16384) * 1000000000 / 4096
+  store(u64, c + 24, min(sat(load(u64, c + 24) + credit), silence))
   store(u64, c + 8, filled + min(got, 16384 - filled))
   return true
 }
@@ -212,11 +226,11 @@ fn head(c: ptr, info: ptr) -> u32 {
   return 0
 }
 
-// Reads the body's Content-Length bytes into a store writer (when writer is not null) or into buffer; 0, or 1 when the
-// connection ends inside it, 11 when the store refused, 12 when it does not fit.
+// Reads the body's Content-Length bytes, at most capacity, into a store writer (when writer is not null) or into buffer; 0, or 1
+// when the connection ends inside it, 11 when the store refused, 12 when it is more.
 fn body(c: ptr, info: ptr, writer: ptr, into: ptr, capacity: u64) -> u32 {
   let want = load(u64, info + 8)
-  if u64(writer) == 0 and want > capacity { return 12 }
+  if want > capacity { return 12 }
   var have: u64 = 0
   var consumed = min(load(u64, c + 16), 16384)
   while have < want bound 4294967295 {
@@ -246,9 +260,17 @@ fn object_path(path: ptr, name: ptr) {
   Bytes.hex(path + 3, name, 32)
 }
 
-// GET /o/<name> into the store under root, kept only if it hashes to name. With chunk 0 it is one request; otherwise
-// ranged requests of chunk bytes each (206 and Content-Range checked), resumable by design.
-export fn object(server: ptr, root: ptr, name: ptr, chunk: u64) -> u32 {
+// The most bytes an object no text sizes may have: what Cas.open_object reads.
+export fn object_most() -> u64 { return 0x100000000 }
+
+// And a manifest or a certificate.
+export fn text_most() -> u64 { return 1048576 }
+
+// GET /o/<name> into the store under root, kept only if it hashes to name. The server's word for its length counts for nothing:
+// one of more than most bytes is refused before any is written. With chunk 0 it is one request; otherwise ranged requests of chunk
+// bytes each (206 and Content-Range checked), resumable by design.
+export fn object(server: ptr, root: ptr, name: ptr, most: u64, chunk: u64) -> u32 {
+  if most > object_most() { return 12 }
   let c = stack(16448)
   let info = stack(128)
   let path = stack(80)
@@ -256,11 +278,11 @@ export fn object(server: ptr, root: ptr, name: ptr, chunk: u64) -> u32 {
   object_path(path, name)
   if not Cas.begin(root, writer) { return 11 }
   if chunk == 0 {
-    if not request(c, server, path, "") { return abandon(writer, 8) }
+    if not request(c, server, path, "", 0) { return abandon(writer, 8) }
     let refusal = head(c, info)
     if refusal != 0 { return done(c, writer, refusal) }
     if load(u32, info) != 200 { return done(c, writer, load(u32, info)) }
-    let read = body(c, info, writer, null, 0)
+    let read = body(c, info, writer, null, most)
     close(c)
     if read != 0 { return abandon(writer, read) }
   } else {
@@ -274,14 +296,15 @@ export fn object(server: ptr, root: ptr, name: ptr, chunk: u64) -> u32 {
       n = put(extra, n, "-")
       n = wrap(n + Bytes.decimal(extra + min(n, 96), last))
       put(extra, n, "\r\n")
-      if not request(c, server, path, extra) { return abandon(writer, 8) }
+      if not request(c, server, path, extra, 0) { return abandon(writer, 8) }
       let refusal = head(c, info)
       if refusal != 0 { return done(c, writer, refusal) }
       if load(u32, info) != 206 { return done(c, writer, load(u32, info)) }
       let got_last = load(u64, info + 24)
       total = load(u64, info + 32)
-      if load(u32, info + 4) & 8 == 0 or load(u64, info + 16) != first or got_last > last or got_last >= total or load(u64, info + 8) != wrap(wrap(got_last - first) + 1) { return done(c, writer, 10) }
-      let read = body(c, info, writer, null, 0)
+      if load(u32, info + 4) & 8 == 0 or load(u64, info + 16) != first or got_last < first or got_last > last or got_last >= total or load(u64, info + 8) != wrap(wrap(got_last - first) + 1) { return done(c, writer, 10) }
+      if total > most { return done(c, writer, 12) }
+      let read = body(c, info, writer, null, most)
       close(c)
       if read != 0 { return abandon(writer, read) }
       first = wrap(got_last + 1)
@@ -315,7 +338,7 @@ export fn range(server: ptr, name: ptr, first: u64, last: u64, into: ptr, capaci
   n = put(extra, n, "-")
   n = wrap(n + Bytes.decimal(extra + min(n, 96), last))
   put(extra, n, "\r\n")
-  if not request(c, server, path, extra) { return 8 }
+  if not request(c, server, path, extra, 0) { return 8 }
   let refusal = head(c, info)
   if refusal != 0 {
     close(c)
@@ -334,6 +357,7 @@ export fn range(server: ptr, name: ptr, first: u64, last: u64, into: ptr, capaci
 // with wait > 0 the long-poll (Prefer: wait). Gives 0 for a 200 (the manifest in buffer, its length at info + 8 and its
 // name at info + 40), 304 when the head is still known, else as above.
 export fn head_of(server: ptr, channel: ptr, known: ptr, wait: u32, into: ptr, capacity: u64, info: ptr) -> u32 {
+  if Bytes.length(channel, 33) > 32 { return 5 }
   let c = stack(16448)
   let path = stack(128)
   var p = put(path, 0, "/c/")
@@ -342,6 +366,7 @@ export fn head_of(server: ptr, channel: ptr, known: ptr, wait: u32, into: ptr, c
   let extra = stack(256)
   var n: u64 = 0
   if u64(known) != 0 {
+    if Bytes.length(known, 65) != 64 or not Bytes.unhex(stack(32), known, 32) { return 3 }
     n = put(extra, n, "If-None-Match: \"")
     n = put(extra, n, known)
     n = put(extra, n, "\"\r\n")
@@ -351,7 +376,7 @@ export fn head_of(server: ptr, channel: ptr, known: ptr, wait: u32, into: ptr, c
     n = wrap(n + Bytes.decimal(extra + min(n, 200), u64(wait)))
     put(extra, n, "\r\n")
   }
-  if not request(c, server, path, extra) { return 8 }
+  if not request(c, server, path, extra, u64(wait) * 1000000000) { return 8 }
   let refusal = head(c, info)
   if refusal != 0 {
     close(c)
@@ -363,4 +388,22 @@ export fn head_of(server: ptr, channel: ptr, known: ptr, wait: u32, into: ptr, c
   if read != 0 { return read }
   if status != 200 { return status }
   return 0
+}
+
+// The object named name, opened as Cas.open_object does. One the store lacks, or whose bytes are no longer its name (a failing disk,
+// another program), is fetched from server first, when there is one, and replaces what was there. 0, or object's code: 404 when neither has
+// it, 9 when the store's is damaged and there is no other, 11 when the store has it and cannot read it now.
+export fn open(server: ptr, root: ptr, name: ptr, most: u64, view: ptr, count: ptr) -> u32 {
+  let held = Cas.open_object(root, name, view, count)
+  if held == 0 {
+    if load(u64, count) <= most { return 0 }
+    Cas.drop(load(ptr, view))
+    return 12
+  }
+  if held == 3 { return 11 }
+  if u64(server) == 0 { return if held == 1 then 404 else 9 }
+  let code = object(server, root, name, most, 0)
+  if code == 404 and held == 2 { return 9 }
+  if code != 0 { return code }
+  return if Cas.open_object(root, name, view, count) == 0 then 0 else 11
 }

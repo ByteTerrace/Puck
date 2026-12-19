@@ -57,12 +57,17 @@ static partial class Lines {
     public sealed class Cursor(List<string> lines, string kind) {
         int at;
         public bool More => at < lines.Count;
+        /// <summary>The number of the line taken last.</summary>
+        public int Line => at;
         public string? PeekKey => at < lines.Count ? lines[at].Split(' ')[0] : null;
 
-        public string[] Take(string key, int fields) {
+        public string[] Take(string key, int fields) => Take(key, fields, fields);
+
+        /// <summary>The fields of a line that may leave its last ones out.</summary>
+        public string[] Take(string key, int least, int most) {
             Require.That(at < lines.Count, "REL02", $"{kind} ends without its {key} line; add it");
             var parts = lines[at].Split(' ');
-            Require.That(parts[0] == key && parts.Length == fields + 1, "REL01", $"{kind} line {at + 1} is '{lines[at]}' but must be '{key}' with {fields} field{(fields == 1 ? "" : "s")}; write the {kind} as spec/release.md shows");
+            Require.That(parts[0] == key && parts.Length > least && parts.Length <= most + 1, "REL01", $"{kind} line {at + 1} is '{lines[at]}' but must be '{key}' with {(least == most ? "" : $"{least} to ")}{most} field{(most == 1 ? "" : "s")}; write the {kind} as spec/release.md shows");
             at++;
             return parts[1..];
         }
@@ -87,6 +92,8 @@ static partial class Lines {
 /// <summary>A release manifest (spec/release.md §1). The signature is carried, not checked: bootstrap/Crypto checks it.</summary>
 public sealed record Manifest(string Channel, ulong Sequence, Digest Parent, Seq<Role> Stubs, Seq<Role> Nodes, Seq<Role> Worlds, Seq<Product> Objects, Digest Signer, string Signature) {
     public static readonly string[] Platforms = ["linux", "win"];
+    /// <summary>The worlds one launch takes, and so the most a manifest lists.</summary>
+    public const int MostWorlds = 48;
 
     public string SigningInput {
         get {
@@ -119,6 +126,8 @@ public sealed record Manifest(string Channel, ulong Sequence, Digest Parent, Seq
                 var f = c.Take(key, 3);
                 if (platform) {
                     Require.That(Platforms.Contains(f[0]), "REL07", $"the manifest's {key} lines name an unknown platform '{f[0]}'; v1 has win and linux");
+                } else {
+                    Require.That(f[0].Length is >= 1 and <= 64, "REL01", $"manifest line {c.Line} is '{key} {f[0]} {f[1]} {f[2]}' but must be '{key}' with a family of 1 to 64 bytes, a hash and a size; write the manifest as spec/release.md shows");
                 }
                 list.Add(new Role(f[0], Lines.Hash(f[1]), Lines.Number(f[2])));
             }
@@ -128,6 +137,7 @@ public sealed record Manifest(string Channel, ulong Sequence, Digest Parent, Seq
         var stubs = RoleLines("stub", true);
         var nodes = RoleLines("node", true);
         var worlds = RoleLines("world", false);
+        Require.That(worlds.Count <= MostWorlds, "REL32", $"the manifest lists {worlds.Count} worlds, and one launch takes {MostWorlds}; release fewer");
         var objects = new List<Product>();
         while (c.PeekKey == "object") {
             var f = c.Take("object", 2);
@@ -145,6 +155,9 @@ public sealed record Manifest(string Channel, ulong Sequence, Digest Parent, Seq
         Require.That(m.Text == text, "REL01", "manifest line 1 is not canonical; write the manifest as spec/release.md shows");
         return m;
     }
+
+    /// <summary>spec/release.md §3 step 1: a head is of the channel it was asked for.</summary>
+    public void IsOf(string channel) => Require.That(Channel == channel, "REL31", $"head {Name} is of channel '{Channel}', not '{channel}'; the server answers for another channel, so refuse it and report");
 
     public enum Outcome { Accept, Resume, Walk }
 
@@ -204,7 +217,13 @@ public sealed record InstalledWorld(string Family, string Nonce, Digest World) {
 
 /// <summary>The checkpoint an installed world resumes from (spec/release.md §4, spec/input.md §4).</summary>
 public sealed record InstalledCheckpoint(Digest World, Digest Checkpoint) {
-    public string Line => $"checkpoint {World} {Checkpoint}\n";
+    /// <summary>The checkpoint <see cref="Checkpoint"/> continued, or zero.</summary>
+    public Digest Older { get; init; } = Digest.Zero;
+
+    /// <summary>A newer one that was refused when the world went on from the older, or zero.</summary>
+    public Digest Aside { get; init; } = Digest.Zero;
+
+    public string Line => $"checkpoint {World} {Checkpoint}{(Older.IsZero && Aside.IsZero ? "" : $" {Older}")}{(Aside.IsZero ? "" : $" {Aside}")}\n";
 }
 
 /// <summary>The install record (spec/release.md §4).</summary>
@@ -212,10 +231,13 @@ public sealed partial record InstallRecord(string Channel, Digest Active, Digest
     /// <summary>The channel server the stub asks for heads, a.b.c.d:port, or null: a record without one runs offline.</summary>
     public string? Server { get; init; }
 
+    /// <summary>The release whose stub is the trial, or was rolled back: the manifest's name and its sequence. <see cref="Manifest"/> stays the active stub's until the trial is promoted.</summary>
+    public (Digest Manifest, ulong Sequence)? Tried { get; init; }
+
     /// <summary>The installed worlds' checkpoints, sorted by WorldId, each naming a world line's.</summary>
     public Seq<InstalledCheckpoint> Checkpoints { get; init; } = Seq<InstalledCheckpoint>.Empty;
 
-    public string Text => $"puck-install 1\nchannel {Channel}\n{(Server is null ? "" : $"server {Server}\n")}active {Active}\nprevious {Previous}\ntrial {Trial}\nattempts {Attempts}\nmanifest {Manifest}\nsequence {Sequence}\n"
+    public string Text => $"puck-install 1\nchannel {Channel}\n{(Server is null ? "" : $"server {Server}\n")}active {Active}\nprevious {Previous}\ntrial {Trial}\nattempts {Attempts}\nmanifest {Manifest}\nsequence {Sequence}\n{(Tried is { } t ? $"tried {t.Manifest} {t.Sequence}\n" : "")}"
         + string.Concat(Worlds.Select(w => w.Line)) + string.Concat(Checkpoints.Select(c => c.Line));
 
     [System.Text.RegularExpressions.GeneratedRegex("^(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])(\\.(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])){3}:([1-9][0-9]{0,4})$")]
@@ -235,6 +257,10 @@ public sealed partial record InstallRecord(string Channel, Digest Active, Digest
             }
             var r = new InstallRecord(channel, Lines.Hash(c.Take("active", 1)[0]), Lines.Hash(c.Take("previous", 1)[0]), Lines.Hash(c.Take("trial", 1)[0]),
                 (int)Lines.Number(c.Take("attempts", 1)[0]), Lines.Hash(c.Take("manifest", 1)[0]), Lines.Number(c.Take("sequence", 1)[0]), Seq<InstalledWorld>.Empty);
+            if (c.PeekKey == "tried") {
+                var f = c.Take("tried", 2);
+                r = r with { Tried = (Lines.Hash(f[0]), Lines.Number(f[1])) };
+            }
             var worlds = new List<InstalledWorld>();
             while (c.PeekKey == "world") {
                 var f = c.Take("world", 3);
@@ -244,15 +270,16 @@ public sealed partial record InstallRecord(string Channel, Digest Active, Digest
             Lines.Sorted(worlds.Select(w => $"{w.Family} {w.Nonce}"), "world");
             var checkpoints = new List<InstalledCheckpoint>();
             while (c.PeekKey == "checkpoint") {
-                var f = c.Take("checkpoint", 2);
+                var f = c.Take("checkpoint", 2, 4);
                 var world = Lines.Hash(f[0]);
+                Require.That(f.Skip(1).Select(Lines.Hash).ToArray() is var k && !k[0].IsZero && (k.Length == 1 || !k[^1].IsZero), "REL17", $"checkpoint line of world {f[0]} must name its checkpoint, and leave out zeros at its end; write 'checkpoint <WorldId> <hash> [<hash> [<hash>]]'");
                 Require.That(worlds.Any(w => w.World == world), "REL17", $"checkpoint line names world {f[0]}, which no world line has; a checkpoint is an installed world's");
-                checkpoints.Add(new InstalledCheckpoint(world, Lines.Hash(f[1])));
+                checkpoints.Add(new InstalledCheckpoint(world, k[0]) { Older = k.ElementAtOrDefault(1), Aside = k.ElementAtOrDefault(2) });
             }
             Lines.Sorted(checkpoints.Select(k => k.World.ToString()), "checkpoint");
             r = r with { Worlds = worlds.ToArray(), Server = server, Checkpoints = checkpoints.ToArray() };
             c.End();
-            Require.That(r.Attempts is 0 or 1 && (r.Attempts == 0 || !r.Trial.IsZero) && !r.Active.IsZero, "REL17", "install record line 6 is the attempts, 0 or 1 (1 only with a trial), and the active stub is not zero; write the record as spec/release.md §4 shows");
+            Require.That(r.Attempts is 0 or 1 or 2 && (r.Attempts == 0 || !r.Trial.IsZero) && !r.Active.IsZero, "REL17", "install record line 6 is the attempts, 0, 1 or 2 (0 without a trial), and the active stub is not zero; write the record as spec/release.md §4 shows");
             return r;
         } catch (Refusal x) when (x.Code == "REL01") {
             throw new Refusal("REL17", x.Text.Replace("install record line", "install record line", StringComparison.Ordinal).Replace("spec/release.md shows", "spec/release.md §4 shows", StringComparison.Ordinal));
@@ -260,10 +287,10 @@ public sealed partial record InstallRecord(string Channel, Digest Active, Digest
     }
 
     /// <summary>What the selector launches, and the record it writes first (spec/release.md §4).</summary>
-    public (Digest Launch, bool Trial, InstallRecord Next) Select() => !Trial.IsZero && Attempts == 0
-        ? (Trial, true, this with { Attempts = 1 })
+    public (Digest Launch, bool Trial, InstallRecord Next) Select() => !Trial.IsZero && Attempts < 2
+        ? (Trial, true, this with { Attempts = Attempts + 1 })
         : (Active, false, this with { Trial = Digest.Zero, Attempts = 0 });
 
     /// <summary>The record a healthy trial writes.</summary>
-    public InstallRecord Healthy() => this with { Previous = Active, Active = Trial, Trial = Digest.Zero, Attempts = 0 };
+    public InstallRecord Healthy() => this with { Previous = Active, Active = Trial, Trial = Digest.Zero, Attempts = 0, Manifest = Tried?.Manifest ?? Manifest, Sequence = Tried?.Sequence ?? Sequence, Tried = null };
 }

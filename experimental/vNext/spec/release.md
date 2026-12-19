@@ -45,7 +45,7 @@ sequence <n>                      decimal, no leading zeros, ≥ 1
 parent <hash>                     the previous manifest's hash; 64 zeros at sequence 1
 stub <platform> <hash> <size>     one per platform, sorted bytewise: linux, win (efi and the consoles are doors)
 node <platform> <hash> <size>     the node plan per platform (spec/plan.md §2), sorted bytewise
-world <family> <hash> <size>      each world plan, sorted by family
+world <family> <hash> <size>      each world plan, sorted by family: 1 to 64 bytes, and 48 worlds at most, what one launch takes
 object <hash> <size>              every other product the stubs and plans name, sorted by hash, each once
 signer <hash>                     the signer certificate's hash (§2)
 signature ecdsa-p384-sha384 <192 hex>   by the certificate's key over every byte above this line
@@ -83,7 +83,8 @@ written. Only an accepted install keeps the stub under `stubs/<hash>/`.
 A node holds the last verified manifest's name and sequence in its install record (§4). It accepts a fetched head `H`
 only if, in order:
 
-1. `H` parses canonically (`REL01`–`REL09`, `REL18`–`REL20`).
+1. `H` parses canonically (`REL01`–`REL09`, `REL18`–`REL20`, `REL32`), and `H.channel` is the channel asked for (`REL31`): a key may sign for
+   several, so a signature does not say which one a server answered with. The first install asks this too.
 2. The certificate `H.signer` names verifies under the stub's root, lists `H.channel`, and has not expired
    (`REL11`–`REL13`, `REL21` for an invalid point), and `H.signature` verifies under its key (`REL14`).
 3. `H.sequence > last`, and either `H.sequence = last + 1` with `H.parent = last's name`, or the node walks `parent`
@@ -99,7 +100,8 @@ runs: each world switches only when its authority commits the switch (`spec/inpu
 The OS launches a minimal **selector**, written in the language like the stub and installed by the trusted install. It
 reads one record, replaced atomically (written to a temporary file, flushed, then renamed with `FileRenameInfoEx`
 and POSIX semantics followed by a flush, falling back to `MoveFileExA(MOVEFILE_REPLACE_EXISTING |
-MOVEFILE_WRITE_THROUGH)` on Windows, or `rename(2)` and an `fsync` of the directory on Linux):
+MOVEFILE_WRITE_THROUGH)` on Windows, or `rename(2)` and an `fsync` of the directory on Linux). The store's
+path is at most 512 bytes; the stub and the selector refuse a longer one before they read or write in it. The record:
 
 ```
 puck-install 1
@@ -108,29 +110,51 @@ server <a.b.c.d:port>            optional: the channel server the stub asks for 
 active <hash>                     the stub the selector launches
 previous <hash>                   the stub before it (64 zeros if none)
 trial <hash>                      a stub under trial (64 zeros if none)
-attempts <0 or 1>                 trial launches made
-manifest <hash>                   the last verified manifest's name
+attempts <0, 1 or 2>              how far the trial came: 0 not started, 1 marked to start, 2 begun, or marked twice
+manifest <hash>                   the verified manifest of the active release
 sequence <n>                      its sequence
+tried <hash> <n>                  optional: the manifest and sequence of the release whose stub is the trial, or was rolled back
 world <family> <nonce> <hash>     zero or more: a world this machine created, with the 32 hex digits of the nonce it
                                   drew at genesis and its WorldId (spec/input.md §1); sorted by family, then nonce
-checkpoint <WorldId> <hash>       zero or more: the checkpoint a world line's world resumes after (spec/input.md §4); sorted
-                                  by WorldId, each once
+checkpoint <WorldId> <newer> [<older> [<aside>]]
+                                  zero or more: the checkpoint a world line's world resumes after (spec/input.md §4), the one
+                                  it continued, and one set aside (below); sorted by WorldId, each once
 ```
 
-A record is at most 37,712 bytes: up to nine header lines, 120 world lines and 120 checkpoint lines, each line at most 168
+A record is at most 53,312 bytes: up to ten header lines, 120 world lines and 120 checkpoint lines, each line at most 270
 bytes and ending in a newline. The stub and the selector refuse a larger or ill-formed one (`REL17`) and never rewrite it in part.
+It gives no world up, so a release with a new family for a record that has 120 is refused (`REL33`): as an update, and the installed one runs on;
+and as the installed one, which then does not run.
 
 The `world` lines are why a world keeps its identity, and the `checkpoint` lines why it keeps its state. A node that ends
 (`run` returns 0: a quit, `host.quit`, or its window closed) checkpoints each world it ticked after the tick in hand and
-gives a world of devices' checkpoint to `host.checkpoint`, which replaces that world's line; the next launch puts it in the
-boot world (`spec/abi.md` §1) and the world resumes after its tick. If storing fails the node logs `NOD18`; if replacing
+gives a world of devices' checkpoint to `host.checkpoint`, which puts it in that world's line; the next launch puts the line's first two in the
+boot world (`spec/abi.md` §1) and the world resumes after the newer's tick. If storing fails the node logs `NOD18`; if replacing
 the record fails the stub logs `REL23`, the node notes it without `NOD18`, and the previous line stands. A kill leaves
 the last whole record in place (the previous line before replacement, or the new one after). The
 next launch resumes from the last checkpoint kept or, with none, at genesis with the same WorldId.
+
+**A world's checkpoints.** A world's three names are on one line because they change together, so no reader sees one without the others. A name
+it does not have is 64 zeros, left out at the line's end; a line of one name is a whole one, as records had before there were more. A
+line of any other form is refused (`REL17`), and so is the launch, since a world whose checkpoint is not known must not begin at genesis.
+
+A checkpoint leaves the line only for one that continues it. `host.checkpoint` is given the checkpoint its run resumed from, and the stub holds
+the rule, whatever the node does:
+
+| The run resumed from | The line becomes |
+|---|---|
+| the newer | the new one, the newer, and what was aside |
+| the older, the newer being damaged or refused | the new one, the older, and the newer set aside |
+| genesis, and the world has no line | the new one |
+| anything else | as it was: `REL34`, with the new one in the store alone |
+
+The place aside holds one, so a later one takes it. The one that leaves is looked at once more, and the log names it and says whether it was still
+damaged or missing, or whole after all. Objects are never collected, so the store still has it. Laws `stub/checkpoint-continues`,
+`stub/checkpoint-unreadable`, and `stub/world-hundred`: a world resumed a hundred times with failures thrown in.
 To start a world of a family for the first time, the stub draws
 its nonce, computes the WorldId, and writes the line before it calls `run`. From then on a restart, a switch or a stub's
 update finds the line and puts the same WorldId in the boot record (`spec/abi.md` §1). A world started from a
-recording, or resumed from a replay's checkpoint by `--from`, has no world line: that record carries its WorldId. A `checkpoint` line always names a world line. The selector keeps the lines as it finds them.
+recording, or resumed from a replay's checkpoint by `--from`, has no world line: that record carries its WorldId. A `checkpoint` line is always a world line's. The selector keeps the lines as it finds them.
 
 A replay is a way of running, not installed state, so it is an argument and never a line: `puck run <store> [<server>]
 --play <family> <recording> [--switch <tick> <plan>]... [--from <checkpoint>]`, once per family. The stub checks the recording in the store
@@ -161,7 +185,8 @@ So the store renames with POSIX semantics and then flushes the file: the reader 
 next one to open the name gets the new. `ReplaceFileW` does no more and needs the old file to exist. (`MoveFileEx`
 remains for a file system without those semantics.) Under a reader that does not share deletion nothing works until it
 lets go, so a writer tries again every 10 ms for up to half a second and then refuses with `REL23`, the old record whole.
-Every record and every staged stub is written this way.
+Every record and every staged stub is written this way. A reader waits as long for a file another program has open to itself: the
+record, a stub or an object it holds is neither missing nor damaged (law `stub/held-reads`).
 
 The half second comes from the time a closing program has. Windows ends it 5 s after a console's close, logoff or shutdown
 event (`SPI_GETHUNGAPPTIMEOUT` and `SPI_GETWAITTOKILLTIMEOUT`, 5,000 ms by default:
@@ -169,7 +194,36 @@ event (`SPI_GETHUNGAPPTIMEOUT` and `SPI_GETWAITTOKILLTIMEOUT`, 5,000 ms by defau
 `WM_ENDSESSION` as long
 ([Shutdown changes for Windows Vista](https://learn.microsoft.com/en-us/windows/win32/shutdown/shutdown-changes-for-windows-vista)).
 In that time a quit may wait for a promotion's try under way, write four worlds' checkpoint lines and try the promotion
-once more: six waits, 3 s at most, with 2 s left for the work. A user may set the system's times shorter.
+once more: six waits on the destination alone may take 3 s. Contention on the writer lock can cost another half second per write,
+so shutdown can still cut these tries short. A user may set the system's times shorter.
+
+**Two copies on one store.** Whoever changes the record reads it, makes the new one and replaces it only while it is still the one it
+read, byte for byte; else another copy of the game has replaced it, and it begins again from that one (`Cas.replace_install`, laws
+`stub/copies-record` and `stub/copies-checkpoint`). `<store>/lock`, a file the system releases when its holder ends, keeps two copies from doing
+that at once. A writer waits at most half a second to acquire it. A timeout or a filesystem that refuses locking costs this write
+(REL23), including any progress since the last saved checkpoint. The earlier record stands. The next write tries for the lock again.
+A slow holder can resume after any delay. An unlocked comparison and rename would let it erase a successful intervening checkpoint
+(law `stub/slow-writer`). Even the first install checks for an existing record under this lock. Repeating that install may finish
+placing the program but never resets a world or checkpoint (law `stub/reinstall-keeps-lines`).
+
+The acquisition order is `open` (shared after cleanup), then `trial` (selector only, nonblocking), then `lock` for one record change.
+The selector releases `lock` before waiting for a child. The child needs no `trial` lock. A second selector can run the active release
+while the first waits, even if the trial hangs. Without a shared `open` the process only reads the store, and tries for it again at each write. Without `trial` the
+selector leaves a pending trial alone (law `stub/unavailable-locks`). This requires a filesystem that enforces the locks it grants.
+
+An update compares the active stub, manifest, trial and tried head again after downloading. A change to the selected stub sends the
+child back to the selector (exit 2). The selector passes the expected stub hash with `--selected` so the child checks it against
+the record it launches. For a release on the same stub, the update writes new world identities with the release, so a full disk just
+after that rename cannot strand it (laws `stub/promoted-during-download` and `stub/new-world-full`).
+
+**One world, one process.** A world runs in one process of a machine at a time, as the lease (`spec/input.md` §4) lets one holder sequence
+it among machines. The stub holds `<store>/worlds/<WorldId>` for each installed world it gives the node, for as long as the process lives, and
+the system releases it however that ends. Of a world another process holds, after half a second's wait for them all, it says `another copy
+of the game is running it, so it does not start here`, and the node is not given it. The checkpoint line is read only once the world is held,
+so a copy that takes over from one that has just ended resumes after what that one kept (law `stub/copies-ended`). When every world the launch
+would run is held elsewhere the stub ends with exit code 3; a trial that ends so has run nothing, and the selector gives it its one attempt
+back (law `stub/copies-one-world`). A replay keeps no checkpoint and holds nothing (law `stub/copies-replay`). Where the file cannot be made the
+world runs and the log says so.
 
 The acknowledgement of a trial touches no file on the node's thread: `host.ready` only starts a thread of the stub's, the
 promoter, which makes it. Each try that fails says `REL23`; the promoter rests 0.5 s after the first and
@@ -183,18 +237,39 @@ shortcut that carries no launch options starts the game; `selector setup <dir> <
 player's whole install: it places the selector in `<dir>` and runs the first install there, the record naming the server.
 
 Stubs live in immutable directories `stubs/<hash>/puck.exe` (Windows) or `stubs/<hash>/puck` (Linux). The selector
-checks the SHA-256 of the stub it launches against the record. With a trial and `attempts 0`, it writes `attempts 1`,
-then launches the trial with `--trial`; a trial that reaches a healthy running node acknowledges by rewriting the record
-(`active` = trial, `previous` = the old active, `trial` zero, `attempts 0`): healthy is the node's judgment, given by
+checks the SHA-256 of the stub it launches against the record. One that is missing or damaged it places again from the store's object
+of that name, fetched from the channel when the object is missing or damaged too; where neither gives the active stub it says so and
+launches `previous`, and with no stub whole it refuses (law `stub/damaged-stub`). With a trial and `attempts 0`, it verifies or repairs the program and writes `attempts 1`,
+then launches the trial with `--trial`, which writes `attempts 2` before anything else; a trial that reaches a healthy running node acknowledges by rewriting the record
+(`active` = trial, `previous` = the old active, `trial` zero, `attempts 0`, `manifest` and `sequence` from the `tried` line, which
+goes): healthy is the node's judgment, given by
 `host.ready` (`spec/abi.md` §5, entry 27) once its worlds have started and each has completed a tick, and a crash after
 it is the node's or a plan's, not the stub's, so it is not rolled back. Otherwise (the trial exits, crashes or never
-acknowledges, or `attempts` was already 1) the selector clears the trial and launches `active`. No step leaves the
+acknowledges, or `attempts` was already 2) the selector clears the trial and launches `active`. Where it cannot write the record (a full
+disk, a program that holds it) it says `REL23` and launches `active` as the record stands: a trial not yet made waits for a launch that can write (law `stub/selector-held`).
+When the OS reports that the child could not start, the selector names its path, restores attempts 0 if it can and runs the active stub
+(law `stub/trial-not-started`). A close-on-exec pipe on Linux separates exec failure from a real exit 127 (`stub/trial-exit`). An `attempts 1` that a launch finds is a start
+cut short before the stub began, as by a power cut: the trial is started once more, marked `attempts 2`, so one that stops every launch before it
+begins stops two (law `stub/trial-interrupted`). The selector holds `<store>/trial`, a file the system releases when its
+holder ends, for as long as a trial runs: a second copy of the game that meets it launches `active` and leaves the record alone
+(law `stub/copies-trial`). No step leaves the
 machine without a launchable stub (the attack on C 11's two renames).
+
+**A stub and its release go together.** A node plan may need what only its release's stub has, so `manifest` and `sequence` stay the
+release the active stub runs while another is tried, and `tried` names the one on trial, which the stub run with `--trial` launches. A
+rollback clears the trial and leaves the line: the active stub goes on with its own release, and a head of that name is not tried again
+(one attempt, for a release that hangs would hold every launch). The verified head on `tried` becomes the starting point for §3's parent walk and sequence check.
+This keeps two old failed releases from alternating forever. A delayed downloader checks the line again before staging
+(laws `stub/tried-sequence` and `stub/trial-during-download`). After an attempt interrupted once it began, even a good release can be
+skipped until the publisher issues a successor, which may reuse that stub. Its record has no such line unless it stages a trial. A trial asks the channel for nothing, so a head that moves while it starts waits
+for the next launch, and no stub updates while another copy's trial runs (laws `stub/trial-rollback-release` and
+`stub/trial-head-moves`). A trial that stands because its program could not be placed or started holds back its own release only: an update
+that can hold `<store>/trial` looks past it, and the next head takes its place in the record (law `stub/trial-never-starts`).
 
 ## 5. The stub's own update
 
 A node that accepts a head whose `stub <platform>` differs from its own: fetches and verifies the new stub; calls
-`host.stage_stub`, which writes `stubs/<hash>/` and the record's trial (open: `host.stage_stub` answers failure today;
+`host.stage_stub`, which writes `stubs/<hash>/` and the record's `trial` and `tried` lines (open: `host.stage_stub` answers failure today;
 the stub stages and exits before launching the node); persists its worlds' checkpoints; and returns 2
 from `run`. The stub exits, the selector starts the trial, and the trial joins through the join path (checkpoint and the
 inputs since, `spec/input.md` §4): a stub update is a restart, the one update that is not hot, and the old stub stays
@@ -285,7 +360,7 @@ it: a selector update staged as a trial selector that the old selector launches 
 | `REL14` | `the {kind}'s signature does not verify under the {scheme} key {key}; it was altered or signed by another key, so fetch it again` |
 | `REL15` | `head {sequence} does not reach the last verified manifest {last} through its parents; the channel forked, so refuse it and report` |
 | `REL16` | `head {sequence} is not after the last verified {last}; a channel never goes back, so refuse it` |
-| `REL17` | `install record line {n} is '{line}' but must be '{expected}'; write the record as spec/release.md §4 shows`, and for a record past its bounds `the install record is over 37712 bytes, has a line over 168 bytes or more than 249 lines, or does not end in a newline; write the record as spec/release.md §4 shows` |
+| `REL17` | `install record line {n} is '{line}' but must be '{expected}'; write the record as spec/release.md §4 shows`, and for a record past its bounds `the install record is over 37712 bytes, has a line over 168 bytes or more than 250 lines, or does not end in a newline; write the record as spec/release.md §4 shows` |
 | `REL18` | `{line} names the scheme '{got}', but v1 uses '{expected}' there; write the scheme spec/release.md names` |
 | `REL19` | `the P-384 signature has high S. Fetch the canonical signed bytes` |
 | `REL20` | `the P-384 signature needs r and s in [1, n - 1]` |
@@ -299,6 +374,10 @@ it: a selector update staged as a trial selector that the old selector launches 
 | `REL28` | `{program} was not signed: {why}`, with what SignTool said |
 | `REL29` | `the signing settings {path}: {why}` |
 | `REL30` | `stub win is not signed and the last release's is, so every player's stub would refuse it; give signing=<signing settings>` |
+| `REL31` | `head {hash} is of channel '{got}', not '{asked}'; the server answers for another channel, so refuse it and report` |
+| `REL32` | `the manifest lists {n} worlds, and one launch takes {most}; release fewer` |
+| `REL33` | the stub: the install record has 120 worlds and the release a new family; nothing is changed |
+| `REL34` | `the install record keeps a checkpoint that this run did not resume from, so its line stays; checkpoint {hash} of world {id} is in the store alone` |
 
 ## Vectors
 

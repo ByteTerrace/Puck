@@ -42,8 +42,8 @@ public static partial class StubLaws {
                 Thread.Sleep(random.Next(1, 120));
                 if (write < 0) {
                     var kept = KeptBy(Quit(p), Hex(world.Value)[..8]);
-                    last = new InstalledCheckpoint(world.Value, kept.Name);
-                    Assert.Equal(last, RecordOf(root).Checkpoints.Single(), "clean quit advances the checkpoint");
+                    last = new InstalledCheckpoint(world.Value, kept.Name) { Older = last?.Checkpoint ?? Digest.Zero };
+                    Assert.Equal(last, RecordOf(root).Checkpoints.Single(), "clean quit advances the checkpoint, beside the one it continued");
                     return true;
                 }
                 if (write == 0) {
@@ -75,7 +75,7 @@ public static partial class StubLaws {
                 Assert.Equal(record.Text, after.Text, "before rename, the old record stands");
                 var bytes = File.ReadAllBytes(left);
                 return write == 2 ? bytes.Length == Checkpoint.Size && Checkpoint.Decode(bytes).World == world
-                    : bytes.Length == record.Text.Length && InstallRecord.Parse(System.Text.Encoding.ASCII.GetString(bytes)).Checkpoints.Single().World == world;
+                    : bytes.Length == (record with { Checkpoints = new[] { last with { Older = last.Checkpoint } } }).Text.Length && InstallRecord.Parse(System.Text.Encoding.ASCII.GetString(bytes)).Checkpoints.Single().World == world;
             } finally {
                 Killed(p);
             }
@@ -147,7 +147,9 @@ public static partial class StubLaws {
             var trial = RecordOf(root) with { Active = Digest.Of(a.Bytes), Trial = Digest.Of(b.Bytes), Worlds = old };
             File.WriteAllText(Path.Combine(root, "install"), trial.Text);
             var path = Path.Combine(root, "objects", Hex(Slices.First.Worlds.Single().Plan.Hash));
-            using var withheld = healthy ? null : File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None);
+            if (!healthy) {
+                File.Move(path, path + ".withheld");
+            }
             using var selector = Process.Start(new ProcessStartInfo(Selector) {
                 ArgumentList = { root }, UseShellExecute = false, RedirectStandardOutput = true, CreateNoWindow = true
             })!;
@@ -155,7 +157,9 @@ public static partial class StubLaws {
                 var mark = healthy ? ": accepted 0" : ": refused prepare NOD05 ";
                 var lines = Said(selector, l => l.Contains(mark, StringComparison.Ordinal));
                 Assert.True(lines.Any(l => l.Contains(mark, StringComparison.Ordinal)), $"the trial reaches {mark}; it said:\n{string.Join('\n', lines)}");
-                withheld?.Dispose();
+                if (!healthy) {
+                    File.Move(path + ".withheld", path);
+                }
                 if (healthy) {
                     // The worker can report activation before the tick thread calls ready. Observe promotion before quit.
                     Assert.True(SpinWait.SpinUntil(() => RecordOf(root).Active == trial.Trial, 10_000), "host.ready promotes the ticking trial");
@@ -163,7 +167,7 @@ public static partial class StubLaws {
                 var running = RecordOf(root);
                 var world = running.Worlds.Last();
                 Assert.True(world.Family == "slice" && running.Worlds.Take(old.Length).SequenceEqual(old), "every identity survived staging");
-                var expected = (healthy ? trial.Healthy() : trial.Select().Next) with { Worlds = running.Worlds };
+                var expected = (healthy ? trial.Healthy() : trial with { Attempts = 2 }) with { Worlds = running.Worlds };
                 Assert.Equal(expected.Text, running.Text, "record at quit");
                 QuitSelected(Exe(b.Hex));
                 if (!healthy) {
