@@ -214,7 +214,7 @@ public sealed class Values {
     }
 
     /// <summary>Whether an instruction only computes: it has no effect and reads nothing that may change, so it may be done elsewhere or again.</summary>
-    public static bool IsExpression(Instr i) => i is Const or Binary or Unary or MultiplyWide or Carry or Compare or Select or Clamp or Conversion or Prove or Construct or Extract or Insert or Lookup or AddressOf or Offset or Indexed;
+    public static bool IsExpression(Instr i) => i is Const or Binary or Unary or MultiplyWide or Checksum or Carry or Compare or Select or Clamp or Conversion or Prove or Construct or Extract or Insert or Lookup or AddressOf or Offset or Indexed;
 
     /// <summary>What makes an expression equal to another, or null for what is no expression: it has an effect, or reads what may change.</summary>
     Key? KeyOf(Instr i) {
@@ -234,6 +234,7 @@ public sealed class Values {
                 var (x, y) = string.CompareOrdinal(Class(m.A), Class(m.B)) > 0 ? (m.B, m.A) : (m.A, m.B);
                 return new(m.Carryless ? "clear" : "wide", m.Result.Type, Class(x), Class(y));
             }
+            case Checksum c: return new("crc32", c.Result.Type, Class(c.State), Class(c.Word));
             case Carry c: return new("carry", c.Result.Type, Class(c.A), Class(c.B), Class(c.In), c.Borrow ? 1 : 0);
             case Compare c: return new("compare", c.A.Type, Class(c.A), Class(c.B), Detail: (int)c.Op);
             case Select s: return new("select", s.Result.Type, Class(s.Cond), Class(s.A), Class(s.B));

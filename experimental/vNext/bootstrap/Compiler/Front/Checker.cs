@@ -225,11 +225,24 @@ public sealed partial class Checker {
 
     Ty.Record Struct(Syntax s, string name) {
         var members = new List<Ty.Member>();
+        long end = 0;
+        var align = 1;
         foreach (var m in s.All(SyntaxKind.Member)) {
             if (m.Token(TokenKind.Name) is not { } mn || m.Nodes.Count == 0) {
                 continue;
             }
             var type = Stored(m.Nodes[0]);
+            if (!type.IsBroken) {
+                var (size, a) = Measure.Of(type.InMemory(), LayoutRule.State);
+                align = Math.Max(align, a);
+                var next = ((end + a - 1) / a * a) + size;
+                if ((next + align - 1) / align * align > int.MaxValue) {
+                    Error("R008", m.Nodes[0].Span, $"struct '{name}' exceeds {int.MaxValue} bytes", Replace(m.Nodes[0].Span, "u8"));
+                    type = Ty.Unknown;
+                } else {
+                    end = next;
+                }
+            }
             if (members.Any(x => x.Name == m.TextOf(mn))) {
                 Error("N002", mn.Span, $"'{m.TextOf(mn)}' already names a member of '{name}'; names are distinct", Replace(mn.Span, m.TextOf(mn) + "2"));
             } else {
@@ -370,8 +383,8 @@ public sealed partial class Checker {
 
     /// <summary>Refuses an export that rests on a type of this module's that is not exported.</summary>
     void Rests(Ty type, Span span, string what) {
-        while (type is Ty.Array or Ty.Table) {
-            type = type is Ty.Array a ? a.Element : ((Ty.Table)type).Element;
+        while (type is Ty.Array or Ty.Table or Ty.View or Ty.Maybe) {
+            type = type switch { Ty.Array a => a.Element, Ty.Table t => t.Element, Ty.View v => v.Element, _ => ((Ty.Maybe)type).Of };
         }
         var name = type switch { Ty.Record { Home: "" } r => r.Name, Ty.Enum { Home: "" } e => e.Name, _ => null };
         if (name is not null && module.Declarations.TryGetValue(name, out var s) && !s.Exported) {
@@ -410,7 +423,7 @@ public sealed partial class Checker {
     void Header(FunctionSymbol f) {
         foreach (var p in f.Syntax.Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter) ?? []) {
             if (p.Token(TokenKind.Name) is { } n && p.Nodes.Count > 0) {
-                var type = p.Nodes[^1].Kind == SyntaxKind.ReferenceType ? Reference(p.Nodes[^1]) : Type(p.Nodes[^1]);
+                var type = Viewed(p.Nodes[^1], true) ?? (p.Nodes[^1].Kind == SyntaxKind.ReferenceType ? Reference(p.Nodes[^1]) : Type(p.Nodes[^1]));
                 if (type is Ty.Table) {
                     Error("T011", p.Nodes[^1].Span, "a table is a constant and cannot be passed; pass an element, or name the table in the function", Replace(p.Nodes[^1].Span, "u32"));
                     type = Ty.Unknown;
@@ -422,14 +435,16 @@ public sealed partial class Checker {
             }
         }
         if (ResultNode(f.Syntax) is { } r) {
-            f.Result = Type(r);
-            if (f.Result.HoldsArray) {
-                Error("T011", r.Span, $"{f.Result} holds an array, so it is reached in place and not returned; take a reference to where it goes", Replace(r.Span, "u32"));
-                f.Result = Ty.Unknown;
+            var maybe = r.Kind == SyntaxKind.MaybeType;
+            f.Result = maybe ? Type(r.Nodes[0]) is { IsUnknown: false } given ? new Ty.Maybe(given) : new Ty.Maybe(Ty.Unknown) : Type(r);
+            var (returned, span) = maybe ? (((Ty.Maybe)f.Result).Of, r.Nodes[0].Span) : (f.Result, r.Span);
+            if (returned.HoldsArray) {
+                Error("T011", span, $"{returned} holds an array, so it is reached in place and not returned; take a reference to where it goes", Replace(span, "u32"));
+                f.Result = maybe ? new Ty.Maybe(Ty.Unknown) : Ty.Unknown;
             }
-            if (f.Result is Ty.Table) {
-                Error("T011", r.Span, "a table is a constant and cannot be returned", Replace(r.Span, "u32"));
-                f.Result = Ty.Unknown;
+            if (returned is Ty.Table) {
+                Error("T011", span, "a table is a constant and cannot be returned", Replace(span, "u32"));
+                f.Result = maybe ? new Ty.Maybe(Ty.Unknown) : Ty.Unknown;
             }
         }
         foreach (var (type, span) in f.Parameters.Select(p => (p.Type, p.Span)).Append((f.Result, f.Syntax.Span))) {
@@ -442,7 +457,7 @@ public sealed partial class Checker {
 
     static Syntax? ResultNode(Syntax s) {
         foreach (var n in s.Nodes) {
-            if (n.Kind is SyntaxKind.NamedType or SyntaxKind.ArrayType or SyntaxKind.ReferenceType) {
+            if (IsType(n.Kind)) {
                 return n;
             }
         }
@@ -451,15 +466,21 @@ public sealed partial class Checker {
 
     /// <summary>Records what a type says of the function that holds it: a float, an address, or a type no shader has.</summary>
     static void Touch(Ty type, Span span, FunctionSymbol f) {
+        // A view answers for the address in it, so that holding one is no node's work.
+        if (type.HoldsView || type is Ty.Maybe { Of.HoldsView: true }) {
+            f.Effect |= Effect.Sim;
+        }
+        var viewed = (type as Ty.Maybe)?.Of ?? type;
+        viewed = viewed is Ty.View || viewed is Ty.Record { HoldsView: true } r && !r.Members.Any(m => !m.Type.HoldsView && m.Type.Parts.Any(p => p.Kind == Kind.Ptr)) ? viewed : null;
         foreach (var leaf in type.Leaves) {
             if (leaf.IsFloat) {
                 f.Effect |= Effect.Floats;
             }
-            if (leaf.Kind == Kind.Ptr) {
+            if (leaf.Kind == Kind.Ptr && viewed is null) {
                 f.Node ??= "it holds an address";
             }
-            if (leaf.Kind is not (Kind.Bool or Kind.I32 or Kind.U32 or Kind.F32 or Kind.F16)) {
-                f.OutsideGpu ??= (span, Ty.Spell(leaf));
+            if (leaf.Kind is not (Kind.Bool or Kind.I32 or Kind.U32 or Kind.Float32 or Kind.Float16)) {
+                f.OutsideGpu ??= (span, leaf.ToString());
             }
         }
     }
@@ -491,7 +512,7 @@ public sealed partial class Checker {
             }
             foreach (var (type, span) in symbol.Parameters.Select(p => (p.Type, p.Span)).Append((symbol.Result, n.Span))) {
                 if (!type.IsUnknown && type != Ty.None && AbiOf(type) is null) {
-                    Error("T012", span, $"{type} cannot cross a foreign boundary; pass an integer, bool, f32 or ptr", TypeEdit(f, span, "ptr"));
+                    Error("T012", span, $"{type} cannot cross a foreign boundary; pass an integer, bool, float32 or ptr", TypeEdit(f, span, "ptr"));
                 }
             }
             if (f.Child(SyntaxKind.Block) is not null) {
@@ -538,13 +559,17 @@ public sealed partial class Checker {
     }
 
     /// <summary>The type a value has in a signature (spec/abi.md §4), or null when it has none.</summary>
-    public static AbiType? AbiOf(Ty type) => type.Held is { IsVector: false } t ? AbiOf(t) : null;
+    public static Kind? AbiOf(Ty type) => type.Held is { IsVector: false } t ? AbiOf(t) : null;
 
-    public static AbiType? AbiOf(PType t) => t.Kind switch {
-        Kind.Bool => AbiType.Bool, Kind.I8 => AbiType.I8, Kind.I16 => AbiType.I16, Kind.I32 => AbiType.I32, Kind.I64 => AbiType.I64,
-        Kind.U8 => AbiType.U8, Kind.U16 => AbiType.U16, Kind.U32 => AbiType.U32, Kind.U64 => AbiType.U64,
-        Kind.Fixed => AbiType.I64, Kind.Fixed32 => AbiType.I32, Kind.Snorm16 => AbiType.I16, Kind.F32 => AbiType.F32, Kind.Ptr => AbiType.Ptr, _ => null,
+    /// <summary>The values a type crosses a module boundary as: one, or two for a view and for a number that may not be there. Null where it does not cross.</summary>
+    public static Kind[]? Crossing(Ty type) => type switch {
+        Ty.View => [.. type.Leaves.Select(l => AbiOf(l)!.Value)],
+        Ty.Maybe { Of: Ty.View { Count: null } } => [Kind.Ptr, Kind.U64],
+        Ty.Maybe m => AbiOf(m.Of) is { } one and not Kind.Float32 ? [one, Kind.Bool] : null,
+        _ => AbiOf(type) is { } single ? [single] : null,
     };
+
+    public static Kind? AbiOf(PType t) => t.Kind switch { Kind.Fixed64 => Kind.I64, Kind.Fixed32 => Kind.I32, Kind.Snorm16 => Kind.I16, Kind.I128 or Kind.U128 or Kind.Float16 => null, var same => same };
 
     // ---- types
 
@@ -552,24 +577,35 @@ public sealed partial class Checker {
 
     static Dictionary<string, Ty> MakePlains() {
         var map = new Dictionary<string, Ty>(StringComparer.Ordinal) { ["Host"] = Ty.Host };
-        foreach (var k in Enum.GetValues<Kind>().Where(k => k is not (Kind.Snorm16 or Kind.F16))) {
-            map.Add(PType.Name(k), new Ty.Plain(PType.Of(k)));
-        }
-        for (var n = 2; n <= 4; n++) {
-            map.Add($"vec{n}", new Ty.Plain(PType.Vec(Kind.Fixed, n)));
-            map.Add($"f32x{n}", new Ty.Plain(PType.Vec(Kind.F32, n)));
+        foreach (var k in Enum.GetValues<Kind>().Where(k => k is not (Kind.Snorm16 or Kind.Float16))) {
+            map.Add(k.Name, new Ty.Plain(PType.Of(k)));
+            for (var n = 2; n <= 4 && k != Kind.Ptr; n++) {
+                map.Add($"{k.Name}x{n}", new Ty.Plain(PType.Vec(k, n)));
+            }
         }
         return map;
     }
 
     /// <summary>A type that a state field or a struct's member may have: any other, or an array of one.</summary>
     Ty Stored(Syntax s) {
+        if (Viewed(s, false) is { } view) {
+            return view;
+        }
         if (s.Kind != SyntaxKind.ArrayType || s.Nodes.Count != 2) {
             return Type(s);
         }
         var element = Stored(s.Nodes[0]);
         var count = Whole(s.Nodes[1], "an array's length");
-        return element.IsUnknown || count is null ? Ty.Unknown : new Ty.Array(element, (int)Math.Min(count.Value, 1 << 24));
+        if (element.IsUnknown || element.IsBroken || count is null) {
+            return Ty.Unknown;
+        }
+        var stride = new Ty.View(element, true).Stride;
+        var most = int.MaxValue / stride;
+        if (count.Value > most) {
+            Error("R008", s.Nodes[1].Span, $"an array of {element} holds at most {most} elements of {stride} bytes", Replace(s.Nodes[1].Span, $"{most}"));
+            return Ty.Unknown;
+        }
+        return new Ty.Array(element, (int)count.Value);
     }
 
     /// <summary><c>&amp;World</c>: a parameter that names a struct in memory; <c>&amp;State</c> is this module's own state.</summary>
@@ -603,6 +639,13 @@ public sealed partial class Checker {
     }
 
     Ty Type(Syntax s) {
+        if (Viewed(s, false) is { } view) {
+            return view;
+        }
+        if (s.Kind == SyntaxKind.MaybeType) {
+            Error("T032", s.Span, "only a function's result may have no answer; give the value, and a bool beside it where there may be none", Replace(s.Span, s.Nodes[0].Text));
+            return Ty.Unknown;
+        }
         if (s.Kind == SyntaxKind.ReferenceType) {
             var named = s.Nodes.Count > 0 ? s.Nodes[0].Text : "ptr";
             Error("T026", s.Span, "a reference is a function's parameter, and nothing else keeps one: what it names stays where it is", Stand(s.Span, named == "State" ? "ptr" : named));
@@ -630,17 +673,6 @@ public sealed partial class Checker {
             }
             return face.Type(s.TextOf(member)) ?? NotExported(face, s.TextOf(member), member.Span, "type", Stand(s.Span, "ptr")).Type;
         }
-        if (name is "vec2" or "vec3" or "vec4" && s.Token(TokenKind.Less) is not null) {
-            var element = s.Nodes.Count > 0 ? Type(s.Nodes[0]) : Ty.Unknown;
-            if (element.IsUnknown) {
-                return Ty.Unknown;
-            }
-            if (element.Scalar is not { } scalar || scalar.Kind == Kind.Ptr) {
-                Error("T013", s.Nodes[0].Span, $"a vector holds numbers or bools, not {element}", Replace(s.Nodes[0].Span, "fixed"));
-                return Ty.Unknown;
-            }
-            return new Ty.Plain(PType.Vec(scalar.Kind, name[3] - '0'));
-        }
         if (Plains.TryGetValue(name, out var plain)) {
             return plain;
         }
@@ -648,11 +680,11 @@ public sealed partial class Checker {
             return own;
         }
         if (name is "pool" or "handle" or "stream" or "array") {
-            Error("T014", s.Span, $"'{name}' is not in the language yet; the slice's state holds numbers, bools, vectors and structs", Replace(s.Span, "fixed"));
+            Error("T014", s.Span, $"'{name}' is not in the language yet; the slice's state holds numbers, bools, vectors and structs", Replace(s.Span, "fixed64"));
             return Ty.Unknown;
         }
-        var near = name switch { "int" => "i32", "uint" => "u32", "float" => "fixed", "byte" => "u8", "vector" => "vec2", _ => Nearest.To(name, Plains.Keys.Concat(types.Keys).Concat(module.Declarations.Keys).Where(k => k != "Host")) };
-        Error("N001", n.Span, $"no type is named '{name}'" + (near is null ? "" : $"; did you mean '{near}'?"), Replace(s.Span, near ?? "fixed"));
+        var near = Nearest.To(s.Nodes is [var of] && name is ['v', 'e', 'c', >= '2' and <= '4' and var lanes] ? $"{of.Text}x{lanes}" : name, Plains.Keys.Concat(types.Keys).Concat(module.Declarations.Keys).Where(k => k != "Host"));
+        Error("N001", n.Span, $"no type is named '{name}'" + (near is null ? "" : $"; did you mean '{near}'?"), Replace(s.Span, near ?? "fixed64"));
         return Ty.Unknown;
     }
 
@@ -699,7 +731,7 @@ public sealed partial class Checker {
             return (constantValues[name] = UnknownValue)!;
         }
         if (type is Ty.Record || type == Ty.Ptr || type == Ty.Host) {
-            Error("T015", s.Nodes[0].Span, $"a constant is a number, bool, vector or table, not {type}", Replace(s.Nodes[0].Span, "fixed"));
+            Error("T015", s.Nodes[0].Span, $"a constant is a number, bool, vector or table, not {type}", Replace(s.Nodes[0].Span, "fixed64"));
             type = Ty.Unknown;
         }
         return (constantValues[name] = ConstantExpression(s.Nodes[1], type, $"constant '{name}'"))!;
@@ -764,6 +796,9 @@ public sealed partial class Checker {
         Ty.Plain { Type.Kind: Kind.Ptr } => "null",
         _ when type.HoldsArray => "0",
         Ty.Enum e => $"{e}.{(e.Values.FirstOrDefault(v => v.Number.IsZero) ?? e.Values[0]).Name}",
+        Ty.Maybe => "none",
+        Ty.View { Writes: false, Count: null, Element: Ty.Plain { Type.Kind: Kind.U8 } } => "\"\"",
+        Ty.View v => $"stack([{v.Element}; {v.Count ?? 1}])",
         Ty.Ref r => $"&{r.Target}(null)",
         Ty.Record r => $"{r}({string.Join(", ", r.Members.Select(m => $"{m.Name} = {Zero(m.Type)}"))})",
         _ => "0",
@@ -803,7 +838,7 @@ public sealed partial class Checker {
             Error("T008", typeNode.Span, $"state field '{name}' holds an address, and state holds values only; store a number that names the thing", Replace(typeNode.Span, type is Ty.Array a ? $"[u64; {a.Count}]" : "u64"));
             type = Ty.Unknown;
         } else if (type.HoldsArray && simulated) {
-            Error("T014", typeNode.Span, "a tick reaches no array yet; the slice's state holds numbers, bools, vectors and structs without one", Stand(typeNode.Span, "fixed"));
+            Error("T014", typeNode.Span, "a tick reaches no array yet; the slice's state holds numbers, bools, vectors and structs without one", Stand(typeNode.Span, "fixed64"));
             type = Ty.Unknown;
         }
         if (name.Length > 64) {
@@ -829,7 +864,7 @@ public sealed partial class Checker {
         }
     }
 
-    static string FixedFor(Ty type) => type is Ty.Plain { Type: { IsVector: true } v } ? $"vec{v.Lanes}" : "fixed";
+    static string FixedFor(Ty type) => type is Ty.Plain { Type: { IsVector: true } v } ? $"fixed64x{v.Lanes}" : "fixed64";
 
     /// <summary>A constant value's lanes, leaf by leaf.</summary>
     static Seq<UInt128>[] Constants(Expr value, Ty type) => value switch {
@@ -886,9 +921,9 @@ public sealed partial class Checker {
             }
         }
         foreach (var f in new[] { module.Pass?.Vertex, module.Pass?.Fragment }.OfType<FunctionSymbol>()) {
-            foreach (var (callee, span) in f.Calls.Where(c => c.Callee.Node is not null || c.Callee.OutsideGpu is not null)) {
-                var why = callee.Node ?? $"it uses {callee.OutsideGpu!.Value.Type}";
-                Error("E003", span, $"a shader cannot call '{callee.Name}': {why}, and shaders have bool, i32, u32 and f32 only", Stand(span, Zero(callee.Result)));
+            foreach (var (callee, span) in f.Calls.Where(c => !Effect.Gpu.HasFlag(c.Callee.Effect) || c.Callee.OutsideGpu is not null)) {
+                var why = callee.Node ?? (callee.Effect.HasFlag(Effect.Sim) ? "it reads memory" : $"it uses {callee.OutsideGpu!.Value.Type}");
+                Error("E003", span, $"a shader cannot call '{callee.Name}': {why}, and shaders have bool, i32, u32 and float32 only", Stand(span, Zero(callee.Result)));
             }
             foreach (var (callee, span) in f.OutsideCalls) {
                 Error("E003", span, $"a shader cannot call '{callee.Name}' of another module; its code is inlined, so write the function here", Stand(span, Zero(callee.Result)));
@@ -920,11 +955,11 @@ public sealed partial class Checker {
     }
 
     void Exportable(FunctionSymbol f) {
-        foreach (var p in f.Parameters.Where(p => !p.Type.IsUnknown && AbiOf(p.Type) is null)) {
+        foreach (var p in f.Parameters.Where(p => !p.Type.IsUnknown && Crossing(p.Type) is null)) {
             Error("T017", p.Span, $"'{f.Name}' is exported, and {p.Type} does not cross a module boundary; {(p.Type is Ty.Record ? "take a reference to it, or its parts" : "pass its parts")}", Stand(f.Syntax.Token(TokenKind.Name)!.Value.Span, ""));
         }
-        if (f.Result != Ty.None && !f.Result.IsUnknown && AbiOf(f.Result) is null) {
-            Error("T017", ResultNode(f.Syntax)!.Value.Span, $"'{f.Name}' is exported, and {f.Result} does not cross a module boundary; return one number, or keep the function inside the module", Stand(f.Syntax.Token(TokenKind.Name)!.Value.Span, ""));
+        if (f.Result != Ty.None && !f.Result.IsUnknown && Crossing(f.Result) is null) {
+            Error("T017", ResultNode(f.Syntax)!.Value.Span, $"'{f.Name}' is exported, and {f.Result} does not cross a module boundary; return one number or one view, or keep the function inside the module", Stand(f.Syntax.Token(TokenKind.Name)!.Value.Span, ""));
         }
     }
 }

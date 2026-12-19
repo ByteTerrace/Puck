@@ -16,7 +16,7 @@ public static class Plans {
             migrations: new[] { new MigrationEntry(Slice.ArenaDigest, derived.Program) }, predecessors: [Slice]);
     }
 
-    /// <summary>The refused edit's plan (pos: vec2&lt;i32&gt;), which Derive refuses with LAY08.</summary>
+    /// <summary>The refused edit's plan (pos: i32x2), which Derive refuses with LAY08.</summary>
     public static Plan IntPos { get; } = Puck.Laws.Slice.WorldPlan("image shape intpos", Puck.Laws.Slice.ShapeIntPos, predecessors: [Slice]);
 
     /// <summary>Two instances of the caller image bound to two different answer images: two code entries.</summary>
@@ -40,20 +40,20 @@ public static class Plans {
         return plan with { Budget = plan.Budget with { CpuNeed = Budgets.CpuNeed(plan, [], Puck.Laws.Slice.Layout) } };
     }
 
-    static LType U(Scalar k) => LType.Of(k);
-    static LType Digest32 => new ArrayType(U(Scalar.U8), 32);
+    static LType U(Kind k) => LType.Of(k);
+    static LType Digest32 => new ArrayType(U(Kind.U8), 32);
 
     /// <summary>A port entry (spec/input.md §5): seq, length, a zero word, then max bytes (32 here).</summary>
-    static StructType Entry => new(new Field("seq", U(Scalar.U64)), new Field("length", U(Scalar.U32)), new Field("zero", U(Scalar.U32)), new Field("bytes", new ArrayType(U(Scalar.U8), 32)));
+    static StructType Entry => new(new Field("seq", U(Kind.U64)), new Field("length", U(Kind.U32)), new Field("zero", U(Kind.U32)), new Field("bytes", new ArrayType(U(Kind.U8), 32)));
 
     /// <summary>The zone's world block: the seat, then each port's state laid out as spec/input.md §5 gives it.</summary>
     public static LayoutDescriptor PortsWorldBlock { get; } = WithNextSeq(new(LayoutRule.State, new StructType(
         new Field("seat_pad", "pad", Puck.Laws.Slice.Stick, Seq<string>.Empty),
-        new Field("port_arrivals", "arrivals", new StructType(new Field("source", Digest32), new Field("floor", U(Scalar.U64)), new Field("count", U(Scalar.U32)),
-            new Field("zero", U(Scalar.U32)), new Field("entries", new ArrayType(Entry, 4))), Seq<string>.Empty),
-        new Field("port_departures", "departures", new StructType(new Field("next_seq", U(Scalar.U64)), new Field("acked", U(Scalar.U64)), new Field("destination", Digest32),
+        new Field("port_arrivals", "arrivals", new StructType(new Field("source", Digest32), new Field("floor", U(Kind.U64)), new Field("count", U(Kind.U32)),
+            new Field("zero", U(Kind.U32)), new Field("entries", new ArrayType(Entry, 4))), Seq<string>.Empty),
+        new Field("port_departures", "departures", new StructType(new Field("next_seq", U(Kind.U64)), new Field("acked", U(Kind.U64)), new Field("destination", Digest32),
             new Field("entries", new ArrayType(Entry, 4))), Seq<string>.Empty),
-        new Field("port_visitor", "visitor", new StructType(new Field("sender", Digest32), new Field("sender_tick", U(Scalar.U64)), new Field("record", Puck.Laws.Slice.Stick)), Seq<string>.Empty))));
+        new Field("port_visitor", "visitor", new StructType(new Field("sender", Digest32), new Field("sender_tick", U(Kind.U64)), new Field("record", Puck.Laws.Slice.Stick)), Seq<string>.Empty))));
 
     /// <summary>The composer's default image for port states: an outbound port's next seq starts at 1 (spec/input.md §5).</summary>
     static LayoutDescriptor WithNextSeq(LayoutDescriptor d) {
@@ -90,7 +90,7 @@ public static class Plans {
     }
 
     public static LayoutDescriptor NodeBlock { get; } = new(LayoutRule.State, new StructType(
-        new Field("worlds", LType.Of(Scalar.U32)), new Field("generation", LType.Of(Scalar.U64))));
+        new Field("worlds", LType.Of(Kind.U32)), new Field("generation", LType.Of(Kind.U64))));
 
     /// <summary>A node plan per OS: they differ in 'os' and in the os module's image only.</summary>
     public static Plan Node(PlanOs os) {
@@ -161,7 +161,7 @@ public static partial class VectorFiles {
         yield return Accepted(D, "slice", Plans.Slice.Encode(), "the slice's world plan: one seat (pad: Stick), one instance (shape at 64, tick ordinal 0, reading the seat), one present field (pos), the frame program of frame/slice", ReadPlan);
         yield return Accepted(D, "slice-constant", Plans.Constant.Encode(), "after the constant edit (accel 0.006): only shape's image differs; the arena digest is the slice's, so the switch carries state by identity", ReadPlan);
         yield return Accepted(D, "slice-color", Plans.Color.Encode(), "after the colour edit: only the frame program differs, so sim-plan equals the slice's and state hashes run on unchanged", ReadPlan);
-        yield return Accepted(D, "slice-spin", Plans.Spin.Encode(), "after the field edit (spin: fixed added): a derived migration from the slice's arena digest copies the world block, pos and vel", ReadPlan);
+        yield return Accepted(D, "slice-spin", Plans.Spin.Encode(), "after the field edit (spin: fixed64 added): a derived migration from the slice's arena digest copies the world block, pos and vel", ReadPlan);
         yield return Accepted(D, "two-bindings", Plans.TwoBindings.Encode(), "two instances of the caller image, bound to two different answer images: two code entries, two mapped bindings", ReadPlan);
         yield return Accepted(D, "ports", Plans.Ports.Encode(), "a zone with a sampled inbound port, an inbound and an outbound event port, and a sampled export", ReadPlan);
         yield return Accepted(D, "node-win", Plans.Node(PlanOs.Windows).Encode(), "a node plan for Windows: entry block sched, run ordinal 0, a data-cell slot, node pools", ReadPlan);

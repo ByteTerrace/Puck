@@ -15,9 +15,7 @@ public static class Scratch {
     public static string Run { get; } = Begin();
 
     /// <summary>An empty directory of this run, by its name.</summary>
-    public static string Fresh(string name) {
-        return Directory.CreateDirectory(Path.Combine(Run, $"{Interlocked.Increment(ref next):x}", name)).FullName;
-    }
+    public static string Fresh(string name) => Directory.CreateDirectory(Path.Combine(Run, $"{Interlocked.Increment(ref next):x}", name)).FullName;
 
     static string Begin() {
         var system = OperatingSystem.IsWindows() ? 'w' : 'l';
@@ -30,9 +28,7 @@ public static class Scratch {
         }
         var mine = Path.Combine(Runs, $"{system}{Environment.ProcessId:x}");
         Directory.CreateDirectory(mine);
-        foreach (var name in new[] { "TMP", "TEMP", "TMPDIR" }) {
-            Environment.SetEnvironmentVariable(name, mine);
-        }
+        foreach (var name in new[] { "TMP", "TEMP", "TMPDIR" }) Environment.SetEnvironmentVariable(name, mine);
         AppDomain.CurrentDomain.ProcessExit += (_, _) => Remove(mine, 20);
         return mine;
     }

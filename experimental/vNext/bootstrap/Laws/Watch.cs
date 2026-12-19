@@ -6,22 +6,21 @@ namespace Puck.Laws;
 /// <summary>One law on a background thread. Only its own wait for the desktop stops its clock.</summary>
 internal sealed class Watch {
     static readonly AsyncLocal<Watch?> active = new();
-    public static Law? Current => active.Value?.Law;
+    internal static Watch? Active => active.Value;
+    internal static Law? Current => Active?.Law;
+    internal volatile bool TimedOut;
 
     public Law Law { get; }
     public Task Work { get; }
-    public Circumstances Around { get; }
     readonly Stopwatch clock = new();
     readonly TimeSpan notice;
     TimeSpan next, waited;
     TimeSpan reportWait = TimeSpan.FromSeconds(2);
     Stopwatch? waiting;
-    Func<string>? reason;
 
     public Watch(Law law, TimeSpan notice) {
         Law = law;
         this.notice = next = notice;
-        Around = new(law.Slow);
         Work = Task.Factory.StartNew(Check, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
     }
 
@@ -37,12 +36,9 @@ internal sealed class Watch {
         }
     }
 
-    public static IDisposable? Waiting(Func<string> what) {
+    public static IDisposable? Waiting() {
         if (active.Value is not { } watch) return null;
-        lock (watch) {
-            watch.reason = what;
-            watch.waiting = Stopwatch.StartNew();
-        }
+        lock (watch) watch.waiting = Stopwatch.StartNew();
         return new Wait(watch);
     }
 
@@ -61,7 +57,7 @@ internal sealed class Watch {
             var pause = waiting?.Elapsed ?? TimeSpan.Zero;
             var took = clock.Elapsed - waited - pause;
             if (pause >= reportWait) {
-                output.WriteLine($"waiting: {Law.Name}, {pause.TotalSeconds:0} s for {reason!()}");
+                output.WriteLine($"waiting: {Law.Name}, {pause.TotalSeconds:0} s for the desktop and graphics card");
                 reportWait = pause + notice;
             }
             if (took >= next && !Work.IsCompleted) {
@@ -77,7 +73,8 @@ internal sealed class Watch {
 internal static unsafe partial class Descendants {
     public static void End() {
         var self = Process.GetCurrentProcess().StartTime;
-        foreach (var id in Children()) {
+        foreach (var (id, parent) in Parents()) {
+            if (parent != Environment.ProcessId) continue;
             try {
                 using var p = Process.GetProcessById(id);
                 if (p.StartTime >= self) {  // Windows names a parent that ended by a number another process may have since
@@ -89,20 +86,8 @@ internal static unsafe partial class Descendants {
         }
     }
 
-    static IEnumerable<int> Children() => Parents().Where(p => p.Parent == Environment.ProcessId).Select(p => p.Id);
-
-    /// <summary>Every program this process started that still runs, and theirs, and so on.</summary>
-    public static List<int> All() {
-        var children = Parents().ToLookup(p => p.Parent, p => p.Id);
-        List<int> all = [.. children[Environment.ProcessId]];
-        for (var i = 0; i < all.Count; i++) {
-            all.AddRange(children[all[i]].Where(c => !all.Contains(c)));
-        }
-        return all;
-    }
-
     /// <summary>Each process of the machine and the one that started it.</summary>
-    static List<(int Id, int Parent)> Parents() {
+    internal static List<(int Id, int Parent)> Parents(int group = 0) {
         var all = new List<(int, int)>();
         if (!OperatingSystem.IsWindows()) {
             foreach (var directory in Directory.GetDirectories("/proc")) {
@@ -110,8 +95,10 @@ internal static unsafe partial class Descendants {
                     try {
                         // proc_pid_stat(5): the name, in brackets, may hold anything; after it the state, then the parent.
                         var stat = File.ReadAllText(Path.Combine(directory, "stat"));
-                        all.Add((id, int.Parse(stat[(stat.LastIndexOf(')') + 2)..].Split(' ')[1], System.Globalization.CultureInfo.InvariantCulture)));
-                    } catch (IOException) {
+                        var fields = stat[(stat.LastIndexOf(')') + 2)..].Split(' ');
+                        if (group == 0 || int.Parse(fields[2], System.Globalization.CultureInfo.InvariantCulture) == group)
+                            all.Add((id, int.Parse(fields[1], System.Globalization.CultureInfo.InvariantCulture)));
+                    } catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
                         // It has ended.
                     }
                 }

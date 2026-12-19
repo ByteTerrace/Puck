@@ -39,7 +39,7 @@ public readonly record struct Operand(int Register, ulong Constant) {
 
 public enum Code : byte {
     Label, Jump, JumpUnless, Turn, Moves, Parameters, Return, Call,
-    Arith, Unary, Compare, Select, Convert, Load, Store, Update, Atomic, Address, AddressOf, Buffer, MultiplyWide, MultiplyCarryless, Carry, Packed, Xcr0,
+    Arith, Unary, Compare, Select, Convert, Load, Store, Update, Atomic, Address, AddressOf, Buffer, MultiplyWide, MultiplyCarryless, Checksum, Carry, Packed, Xcr0,
 }
 
 /// <summary>
@@ -58,7 +58,7 @@ public sealed class Operation(Code code, int[] defines, Operand[] uses) {
     /// <summary>Whether the condition is of the bits the two uses share, against none, and not of the one against the other.</summary>
     public bool Tests { get; init; }
     /// <summary>The size and the sign of a word this operation takes from memory where it might take a register; a 128-bit one takes it by words.</summary>
-    public (int Size, bool Signed) Takes => (Code is Code.Convert or Code.Select ? From : Kind) is var k && Selector.Wide(k) ? (8, false) : (Selector.Size(k), Selector.Signed(k));
+    public (int Size, bool Signed) Takes => (Code is Code.Convert or Code.Select ? From : Kind) is var k && Selector.Wide(k) ? (8, false) : (k.Size, Selector.Signed(k));
     public Arith Arith { get; init; }
     public Mode Mode { get; init; }
     public UnaryOp UnaryOp { get; init; }
@@ -95,7 +95,7 @@ public readonly record struct Place(PlaceKind Kind, int Number);
 public static class Places {
     static readonly string[] Names = ["rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"];
 
-    public static Place[] Arguments(Convention c, IReadOnlyList<AbiType> args) => [.. Abi.Locate(c, args, null).Args.Select(Parse)];
+    public static Place[] Arguments(Convention c, IReadOnlyList<Kind> args) => [.. Abi.Locate(c, args, null).Args.Select(Parse)];
 
     static Place Parse(string s) => s[0] switch {
         'x' => new(PlaceKind.Xmm, int.Parse(s[3..])),
@@ -107,11 +107,11 @@ public static class Places {
     /// Results: two integers in rax and rdx, two floats in xmm0 and xmm1 (spec/abi.md §1). A function inside its
     /// module may give more: the rest lie above its stack arguments, in slots its caller made.
     /// </summary>
-    public static Place[] Results(IReadOnlyList<AbiType> results, int stackArguments) {
+    public static Place[] Results(IReadOnlyList<Kind> results, int stackArguments) {
         var places = new Place[results.Count];
         var (ints, floats, stack) = (0, 0, stackArguments);
         for (var i = 0; i < places.Length; i++) {
-            places[i] = results[i] == AbiType.F32
+            places[i] = results[i] == Kind.Float32
                 ? floats < 2 ? new(PlaceKind.Xmm, floats++) : new(PlaceKind.Stack, stack++)
                 : ints < 2 ? new(PlaceKind.Gpr, ints++ == 0 ? (int)Gpr.Rax : (int)Gpr.Rdx) : new(PlaceKind.Stack, stack++);
         }
@@ -125,7 +125,7 @@ public static class Places {
 public sealed class MachineFunction(string name) {
     public string Name { get; } = name;
     public List<Operation> Operations { get; } = [];
-    /// <summary>Whether each virtual register holds an f32 or four u32 (an xmm) or anything else (a general register).</summary>
+    /// <summary>Whether each virtual register holds a float32 or four u32 (an xmm) or anything else (a general register).</summary>
     public List<bool> IsFloat { get; } = [];
     /// <summary>Whether it holds four u32, which a frame keeps in two slots.</summary>
     public List<bool> IsPacked { get; } = [];
@@ -139,7 +139,7 @@ public sealed class MachineFunction(string name) {
     public int Labels { get; set; }
 
     public int New(Kind k) {
-        IsFloat.Add(k == Kind.F32);
+        IsFloat.Add(k == Kind.Float32);
         IsPacked.Add(false);
         return IsFloat.Count - 1;
     }
@@ -264,7 +264,7 @@ public sealed partial class Selector {
     /// <summary>A compare's operands and what holds of them, a constant on the right where there is one.</summary>
     (Operand[] Uses, Cmp Cmp) Compared(Compare c) {
         var (x, y) = (Of(c.A), Of(c.B));
-        return x[0].IsConstant && x.Length == 1 && c.A.Type.Kind != Kind.F32 ? ([.. y, .. x], Mirrored(c.Op)) : ([.. x, .. y], c.Op);
+        return x[0].IsConstant && x.Length == 1 && c.A.Type.Kind != Kind.Float32 ? ([.. y, .. x], Mirrored(c.Op)) : ([.. x, .. y], c.Op);
     }
 
     /// <summary>
@@ -273,7 +273,7 @@ public sealed partial class Selector {
     /// </summary>
     void Branch(Value condition, bool when, int label) {
         switch (deferred.GetValueOrDefault(condition.Name)) {
-            case Compare c when when && c.A.Type.Kind == Kind.F32: {
+            case Compare c when when && c.A.Type.Kind == Kind.Float32: {
                 // Its inverse is another compare where one of them is no number.
                 var past = Label();
                 Branch(condition, false, past);
@@ -323,7 +323,7 @@ public sealed partial class Selector {
                 case Binary { Result.Type: { Kind: Kind.Bool, IsVector: false }, Op: Arith.And or Arith.Or } b: made[b.Result.Name] = b; break;
                 case Unary { Result.Type: { Kind: Kind.Bool, IsVector: false }, Op: UnaryOp.Not } n: made[n.Result.Name] = n; break;
                 case If x: jumps.Push(x.Cond.Name); break;
-                case Select s when IsMove(s) && !IsBit(s) && made.GetValueOrDefault(s.Cond.Name) is Compare { A.Type.Kind: not (Kind.F32 or Kind.I128 or Kind.U128) } && useCounts[s.Cond.Name] == 1:
+                case Select s when IsMove(s) && !IsBit(s) && made.GetValueOrDefault(s.Cond.Name) is Compare { A.Type.Kind: not (Kind.Float32 or Kind.I128 or Kind.U128) } && useCounts[s.Cond.Name] == 1:
                     conditions.Add(s.Cond.Name);
                     break;
                 case Loop l when ((Next)l.Body.Body[^1]).While is { } w:
@@ -341,8 +341,8 @@ public sealed partial class Selector {
         }
     }
 
-    static AbiType Abi(PType t) => Checker.AbiOf(PType.Of(Part(t.Kind))) ?? throw new Refusal("PIR04", $"the x86-64 back end has no {t.Kind.ToString().ToLowerInvariant()} yet; use f32, or convert on the GPU");
-    static AbiType[] Flat(IEnumerable<PType> types) => [.. types.SelectMany(t => Enumerable.Repeat(Abi(t), t.Lanes * Parts(t.Kind)))];
+    static Kind Abi(PType t) => Checker.AbiOf(PType.Of(Part(t.Kind))) ?? throw new Refusal("PIR04", $"the x86-64 back end has no {t.Kind.ToString().ToLowerInvariant()} yet; use float32, or convert on the GPU");
+    static Kind[] Flat(IEnumerable<PType> types) => [.. types.SelectMany(t => Enumerable.Repeat(Abi(t), t.Lanes * Parts(t.Kind)))];
 
     void Parameters() {
         var types = Flat(function.Params.Select(p => p.Type));
@@ -483,6 +483,9 @@ public sealed partial class Selector {
                 Add(new Operation(m.Carryless ? Code.MultiplyCarryless : Code.MultiplyWide, [d[0].Register, d[1].Register], [One(m.A), One(m.B)]) { Kind = m.A.Type.Kind });
                 break;
             }
+            case Checksum c:
+                Add(new Operation(Code.Checksum, [Define(c.Result)[0].Register], [One(c.State), One(c.Word)]) { Kind = Kind.U64 });
+                break;
             case Carry c: {
                 var uses = new[] { One(c.A), One(c.B), One(c.In) };
                 Add(new Operation(Code.Carry, [Define(c.Result)[0].Register, Define(c.Out)[0].Register], uses) { Arith = c.Borrow ? Arith.Sub : Arith.Add, Kind = Kind.U64 });
@@ -548,7 +551,7 @@ public sealed partial class Selector {
             case Load l: {
                 var (at, d, kind) = (At(l.Address), Define(l.Result), Part(l.Result.Type.Kind));
                 for (var k = 0; k < d.Length; k++) {
-                    Add(new Operation(Code.Load, [d[k].Register], Memory(at, l.Offset + (long)k * Size(kind))) { Kind = kind });
+                    Add(new Operation(Code.Load, [d[k].Register], Memory(at, l.Offset + (long)k * kind.Size)) { Kind = kind });
                 }
                 last = (l.Result.Name, d.Length == 1 ? made.Operations.Count : -1);
                 break;
@@ -561,7 +564,7 @@ public sealed partial class Selector {
                     break;
                 }
                 for (var k = 0; k < v.Length; k++) {
-                    Add(new Operation(Code.Store, [], Memory(at, s.Offset + (long)k * Size(kind), v[k])) { Kind = kind });
+                    Add(new Operation(Code.Store, [], Memory(at, s.Offset + (long)k * kind.Size, v[k])) { Kind = kind });
                 }
                 break;
             }
@@ -595,7 +598,7 @@ public sealed partial class Selector {
                     at = wide.Word(Arith.Shl, Kind.U64, at, Operand.Const(1));  // an address scales by 8 at most
                 }
                 for (var k = 0; k < d.Length; k++) {
-                    Add(new Operation(Code.Load, [d[k].Register], Memory(new(Named(new(SymbolKind.Table, l.Table)), at, Size(kind), 0, Lookup: true), 8 * k)) { Kind = kind });
+                    Add(new Operation(Code.Load, [d[k].Register], Memory(new(Named(new(SymbolKind.Table, l.Table)), at, kind.Size, 0, Lookup: true), 8 * k)) { Kind = kind });
                 }
                 break;
             }
@@ -644,22 +647,17 @@ public sealed partial class Selector {
         var at = made.Symbols.FindIndex(s => s.Symbol == symbol);
         if (at < 0) {
             at = made.Symbols.Count;
-            made.Symbols.Add((symbol, symbol.Kind switch { SymbolKind.Cell => 64, SymbolKind.Table => module.Tables.First(t => t.Name == symbol.Name) is var t ? t.Values.Count * Size(t.Element.Kind) : 0, _ => 1 }));
+            made.Symbols.Add((symbol, symbol.Kind switch { SymbolKind.Cell => 64, SymbolKind.Table => module.Tables.First(t => t.Name == symbol.Name) is var t ? t.Values.Count * t.Element.Kind.Size : 0, _ => 1 }));
         }
         return Operand.Of(at);
     }
 
-    internal static int Size(Kind k) => k switch {
-        Kind.Bool or Kind.I8 or Kind.U8 => 1, Kind.I16 or Kind.U16 or Kind.Snorm16 or Kind.F16 => 2,
-        Kind.I32 or Kind.U32 or Kind.Fixed32 or Kind.F32 => 4, Kind.I128 or Kind.U128 => 16, _ => 8,
-    };
-
-    internal static bool Signed(Kind k) => k is >= Kind.I8 and <= Kind.I128 or Kind.Fixed or Kind.Fixed32 or Kind.Snorm16;
+    internal static bool Signed(Kind k) => k.IsSigned || k.IsFixed || k == Kind.Snorm16;
 
     /// <summary>A widening keeps its register: every value is already extended to 64 bits.</summary>
     void Conversion(Conversion c) {
         var (from, to, x) = (c.A.Type.Kind, c.Result.Type.Kind, Of(c.A));
-        var same = c.Op == ConvertOp.Convert && ((c.A.Type.IsInt && c.Result.Type.IsInt) || (from, to) is (Kind.Fixed32, Kind.Fixed) or (Kind.Ptr, Kind.U64) or (Kind.U64, Kind.Ptr));
+        var same = c.Op == ConvertOp.Convert && ((c.A.Type.IsInt && c.Result.Type.IsInt) || (from, to) is (Kind.Fixed32, Kind.Fixed64) or (Kind.Ptr, Kind.U64) or (Kind.U64, Kind.Ptr));
         if (same) {
             values[c.Result.Name] = x;
             return;
@@ -682,7 +680,7 @@ public sealed partial class Selector {
         }
     }
 
-    void CallThrough(Seq<Value> results, Seq<Value> args, AbiType[] types, Symbol? target, bool throughSlot, Symbol? thunk, Operand? address) {
+    void CallThrough(Seq<Value> results, Seq<Value> args, Kind[] types, Symbol? target, bool throughSlot, Symbol? thunk, Operand? address) {
         var at = Places.Arguments(Convention.Puck, types);
         var stack = Places.Stacked(at);
         var to = Places.Results(Flat(results.Select(r => r.Type)), stack);
@@ -877,7 +875,7 @@ public sealed partial class Selector {
     /// <summary>What a condition is, where the operands it is made of are constants, or null.</summary>
     bool? Known(Value condition) {
         switch (deferred.GetValueOrDefault(condition.Name)) {
-            case Compare c when c.A.Type.Kind != Kind.F32 && Of(c.A) is [{ IsConstant: true } x] && Of(c.B) is [{ IsConstant: true } y]: {
+            case Compare c when c.A.Type.Kind != Kind.Float32 && Of(c.A) is [{ IsConstant: true } x] && Of(c.B) is [{ IsConstant: true } y]: {
                 var order = Signed(c.A.Type.Kind) ? ((long)x.Constant).CompareTo((long)y.Constant) : x.Constant.CompareTo(y.Constant);
                 return c.Op switch { Cmp.Eq => order == 0, Cmp.Ne => order != 0, Cmp.Lt => order < 0, Cmp.Le => order <= 0, Cmp.Gt => order > 0, _ => order >= 0 };
             }

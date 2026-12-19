@@ -62,7 +62,7 @@ public static class SpirVLaws {
     public static void EmptyArms() {
         var m = Parser.Parse("""
             module arms
-            fn @arms(%id: vec3<u32> @global_id) -> () effect gpu stage compute local(1, 1, 1) {
+            fn @arms(%id: u32x3 @global_id) -> () effect gpu stage compute local(1, 1, 1) {
               %x = extract %id, 0
               %z = const u32 0
               %c = eq %x, %z
@@ -93,18 +93,18 @@ public static class SpirVLaws {
             push p size 12 {
               0 k: u32
               4 s: i32
-              8 f: f32
+              8 f: float32
             }
             fn @pick(%a: u32, %b: u32) -> (u32) effect pure {
               %m = max %a, %b
               return %m
             }
-            fn @k(%id: vec3<u32> @global_id) -> () effect gpu stage compute local(8, 8, 1) push p {
+            fn @k(%id: u32x3 @global_id) -> () effect gpu stage compute local(8, 8, 1) push p {
               %x = extract %id, 0
               %y = extract %id, 1
               %k = push p.k : u32
               %s = push p.s : i32
-              %f = push p.f : f32
+              %f = push p.f : float32
               %two = const u32 2
               %h = div %x, %two
               %r = rem %x, %two
@@ -113,14 +113,14 @@ public static class SpirVLaws {
               %sh = shl %x, %two
               %one = const i32 1
               %sr = shr %s, %one
-              %v = vec vec2<u32>, %x, %y
+              %v = vec u32x2, %x, %y
               %v2 = add %v, %two
               %v3 = min %v2, %k
               %lo = const u32 1
               %hi = const u32 100
               %cl = clamp %x, %lo, %hi
-              %fx = convert f32, %x
-              %fs = convert f32, %s
+              %fx = convert float32, %x
+              %fs = convert float32, %s
               %ff = mul %fx, %f
               %neg = neg %ff
               %ab = abs %neg
@@ -163,21 +163,21 @@ public static class SpirVLaws {
         ("shift", "PIR13", "%d = shl %x, %y"),
         ("shift-32", "PIR13", "%n = const u32 32\n  %d = shr %x, %n"),
         ("saturating", "PIR11", "%d = add.sat %x, %y"),
-        ("f16", "PIR11", "%h = const f16 1"),
+        ("float16", "PIR11", "%h = const float16 1"),
     ];
 
     [LawSource]
     public static IEnumerable<Law> Refused() {
         foreach (var (name, code, body) in Refusals) {
             yield return new Law($"spirv/refuse-{name}", () => {
-                var text = $"module r\nfn @k(%id: vec3<u32> @global_id) -> () effect gpu stage compute local(1, 1, 1) {{\n  %x = extract %id, 0\n  %y = extract %id, 1\n  {body}\n  return\n}}\n";
+                var text = $"module r\nfn @k(%id: u32x3 @global_id) -> () effect gpu stage compute local(1, 1, 1) {{\n  %x = extract %id, 0\n  %y = extract %id, 1\n  {body}\n  return\n}}\n";
                 Assert.Refuses(code, () => Backend.Compile(Parser.Parse(text), "k"), $"refuse-{name}");
             });
         }
         yield return new Law("spirv/refuse-not-entry", () => Assert.Refuses("PIR11", () => Backend.Compile(Fixture("control"), "lerp"), "compiling a function that is not a stage entry"));
         yield return new Law("spirv/refuse-push-size", () => {
-            var members = string.Join("\n", Enumerable.Range(0, 9).Select(i => $"  {16 * i} m{i}: vec4<f32>"));
-            var text = $"module r\npush big size 144 {{\n{members}\n}}\nfn @f() -> (vec4<f32> @location(0)) effect gpu stage fragment push big {{\n  %c = push big.m0 : vec4<f32>\n  return %c\n}}\n";
+            var members = string.Join("\n", Enumerable.Range(0, 9).Select(i => $"  {16 * i} m{i}: float32x4"));
+            var text = $"module r\npush big size 144 {{\n{members}\n}}\nfn @f() -> (float32x4 @location(0)) effect gpu stage fragment push big {{\n  %c = push big.m0 : float32x4\n  return %c\n}}\n";
             Assert.Refuses("FRM03", () => Backend.Compile(Parser.Parse(text), "f"), "a 144-byte push block");
         });
     }
@@ -186,10 +186,10 @@ public static class SpirVLaws {
     public static void ClampCrossedLanes() {
         var module = Parser.Parse("""
             module bounds
-            fn @pixel() -> (vec2<i32> @location(0)) effect gpu stage fragment {
-              %x = const vec2<i32> (1, 2)
-              %lo = const vec2<i32> (3, 1)
-              %hi = const vec2<i32> (1, 3)
+            fn @pixel() -> (i32x2 @location(0)) effect gpu stage fragment {
+              %x = const i32x2 (1, 2)
+              %lo = const i32x2 (3, 1)
+              %hi = const i32x2 (1, 3)
               %out = clamp %x, %lo, %hi
               return %out
             }

@@ -15,13 +15,13 @@ public sealed partial class Checker {
         return list;
     }
 
-    static readonly string[] Conversions = ["i8", "i16", "i32", "i64", "i128", "u8", "u16", "u32", "u64", "u128", "fixed", "fixed32", "f32", "ptr"];
+    static readonly string[] Conversions = [.. Enum.GetValues<Kind>().Where(k => k is not (Kind.Bool or Kind.Snorm16 or Kind.Float16)).Select(k => k.Name)];
     static readonly Dictionary<string, int> BuiltIns = new(StringComparer.Ordinal) {
-        ["clamp"] = 3, ["min"] = 2, ["max"] = 2, ["abs"] = 1, ["wide"] = 1, ["narrow"] = 1, ["round"] = 1, ["floor"] = 1, ["wrap"] = 1, ["sat"] = 1,
+        ["clamp"] = 3, ["min"] = 2, ["max"] = 2, ["abs"] = 1, ["round"] = 1, ["floor"] = 1, ["wrap"] = 1, ["sat"] = 1,
         ["shown"] = 1, ["corner"] = 1, ["load"] = 2, ["store"] = 3, ["stack"] = 1, ["address"] = 1, ["length"] = 1, ["size"] = 1,
-        ["exchange"] = 3, ["add"] = 3, ["swap_if"] = 4, ["mul_wide"] = 2, ["clmul"] = 2, ["add_carry"] = 3, ["sub_borrow"] = 3,
+        ["exchange"] = 3, ["add"] = 3, ["swap_if"] = 4, ["mul_wide"] = 2, ["clmul"] = 2, ["crc32"] = 2, ["add_carry"] = 3, ["sub_borrow"] = 3,
         ["rotl"] = 2, ["rotr"] = 2, ["bswap"] = 1, ["popcount"] = 1, ["lzcnt"] = 1, ["tzcnt"] = 1,
-        ["sha256_rnds2"] = 3, ["sha256_msg1"] = 2, ["sha256_msg2"] = 2, ["cpuid"] = 2, ["xcr0"] = 0,
+        ["sha256_rnds2"] = 3, ["sha256_msg1"] = 2, ["sha256_msg2"] = 2, ["cpuid"] = 2, ["xcr0"] = 0, ["claim"] = 3,
     };
 
     Expr Call(Syntax s, Ty? want) {
@@ -65,7 +65,7 @@ public sealed partial class Checker {
         }
         return type is not Ty.Record r ? UnknownValue
             : ArgumentsOf(s) is [{ Name: null } only] && Unwrapped(() => Bind(only.Value, Ty.Ptr)) is var at && (at.Type == Ty.Ptr || at.Type.IsUnknown)
-            ? at.Type.IsUnknown || r.IsBroken ? UnknownValue : Remembered(r, at, s.Span) : RecordValue(s, r);
+            ? at.Type.IsUnknown || r.IsBroken ? UnknownValue : r.HoldsView ? Bad("T031", s.Span, $"{r} holds a view, and nobody made one at this address; claim([{r}], ...) says that somebody did", Stand(s.Span, Zero(r))) : Remembered(r, at, s.Span) : RecordValue(s, r);
     }
 
     /// <summary>Checks a count of arguments; a fix adds zeros or cuts what is extra.</summary>
@@ -92,7 +92,12 @@ public sealed partial class Checker {
         }
         var args = Arguments(s, f.Parameters.Select(p => p.Type).ToList());
         current.Calls.Add((f, s.Span));
-        return args is null || f.Result.IsUnknown ? UnknownValue : new Invoke(new Callee.Local(f), args);
+        return args is null || f.Result.IsUnknown ? UnknownValue : Told(new Invoke(new Callee.Local(f), args), s);
+    }
+
+    Expr Told(Invoke call, Syntax s) {
+        said[call] = s.Span;
+        return call;
     }
 
     Seq<Expr>? Arguments(Syntax s, IReadOnlyList<Ty> types) => Unwrapped(() => {
@@ -112,7 +117,7 @@ public sealed partial class Checker {
         Node(s.Span, $"'{e.Name}' is a foreign call");
         var args = Arguments(s, types);
         foreach (var (a, i) in (args ?? Seq<Expr>.Empty).Select((a, i) => (a, i)).Skip(types.Count)) {
-            if (AbiOf(a.Type) is null or AbiType.F32) {
+            if (AbiOf(a.Type) is null or Kind.Float32) {
                 var node = ArgumentsOf(s)[i].Value;
                 return Bad("T012", node.Span, $"an argument past '...' is an integer, bool or ptr, not {a.Type}", Stand(node.Span, "0"));
             }
@@ -163,7 +168,7 @@ public sealed partial class Checker {
             current.Effect |= export.Effect;
             current.Node ??= export.Effect == Effect.Node ? $"it calls '{symbol.Name}', which is node code" : null;
             current.OutsideGpu ??= (s.Span, $"'{symbol.Name}' of another module");
-            return args is null ? UnknownValue : new Invoke(new Callee.Outside(symbol), args);
+            return args is null ? UnknownValue : Told(new Invoke(new Callee.Outside(symbol), args), s);
         }
         var host = Bind(left, null);
         if (host.Type != Ty.Host) {
@@ -188,7 +193,7 @@ public sealed partial class Checker {
         return given is null ? UnknownValue : new Invoke(new Callee.HostEntry(i, signature.Result is { } result ? TypeOf(result) : Ty.None), given.Prepend(host).ToArray());
     }
 
-    static Ty TypeOf(AbiType t) => new Ty.Plain(PType.Of(Enum.Parse<Kind>(t.ToString())));
+    static Ty TypeOf(Kind t) => new Ty.Plain(PType.Of(t));
 
     Expr RecordValue(Syntax s, Ty.Record r) {
         var args = ArgumentsOf(s);
@@ -244,17 +249,6 @@ public sealed partial class Checker {
                 var a = Unwrapped(() => Bind(first, want));
                 return Absolute(a, s, first);
             }
-            case "wide" or "narrow": {
-                var target = name == "wide" ? Kind.Fixed : Kind.Fixed32;
-                var a = Unwrapped(() => Bind(first, want?.Pir is { } w ? new Ty.Plain(w with { Kind = name == "wide" ? Kind.Fixed32 : Kind.Fixed }) : name == "wide" ? Ty.Fixed32 : Ty.Fixed));
-                if (a.Type.IsUnknown) {
-                    return a;
-                }
-                if (a.Type.Pir is not { IsFixed: true } t) {
-                    return Bad("T001", first.Span, $"'{name}' takes a {(name == "wide" ? "fixed32" : "fixed")}, and this is {a.Type}", Convert(s.Span, a.Type, new Ty.Plain((a.Type.Pir ?? PType.Fixed) with { Kind = target }), first.Text));
-                }
-                return t.Kind == target ? Bad("T019", s.Span, $"this is {a.Type} already", Replace(s.Span, first.Text)) : Converted(new Ty.Plain(t with { Kind = target }), a, Mode.Sat, s.Span, first);
-            }
             case "mul_wide": {
                 var (a, b) = Unwrapped(() => Pair(first, args[1].Value, Flexible(first) && Flexible(args[1].Value) ? Ty.U64 : null));
                 if (a.Type.IsUnknown || b.Type.IsUnknown) {
@@ -273,13 +267,15 @@ public sealed partial class Checker {
                 return a is Literal && b is Literal ? Constant(type, a.Range.Low * b.Range.Low) : new WideProduct(type, a, b) { Range = Range.Arith(Arith.Mul, a.Range, b.Range) };
             }
             case "clmul": {
-                if (where == Where.Shader) {
-                    return Bad("E003", s.Span, "clmul multiplies two u64, and shaders have bool, i32, u32 and f32 only; push what it gives", Stand(s.Span, "0"));
-                }
                 if (Arguments(s, [Ty.U64, Ty.U64]) is not [var a, var b]) {
                     return UnknownValue;
                 }
                 return a is Literal && b is Literal ? Constant(Ty.U128, Int.Carryless(a.Range.Low, b.Range.Low)) : new WideProduct(Ty.U128, a, b, true) { Range = Range.Carryless(a.Range, b.Range) };
+            }
+            case "crc32": {
+                Held(Ty.U64, s.Span, s.Span, _ => "0");  // its word, which may be a bare number
+                return Arguments(s, [Ty.U32, Ty.U64]) is not [var state, var word] ? UnknownValue
+                    : state is Literal && word is Literal ? Constant(Ty.U32, Int.Crc32(state.Range.Low, word.Range.Low)) : new ChecksumStep(state, word);
             }
             case "add_carry" or "sub_borrow": {
                 var operands = args.Select((a, i) => (Ty: i < 2 ? Ty.U64 : Ty.Bool, a.Value)).Select(a => Unwrapped(() => Coerce(Bind(a.Value, a.Ty), a.Ty, a.Value.Span))).ToList();
@@ -317,9 +313,14 @@ public sealed partial class Checker {
                 return where != Where.Shader ? Bad("E006", s.Span, "corner gives a vertex its place, so only a vertex block uses it", Stand(s.Span, "(0, 0)"))
                     : a.Type.IsUnknown ? a : new Corner(a);
             }
+            case "claim": return Claimed(s);
             case "load": {
                 var type = MemoryType(first);
-                var at = Unwrapped(() => Coerce(Bind(args[1].Value, Ty.Ptr), Ty.Ptr, args[1].Value.Span));
+                var from = Unwrapped(() => TableView(args[1].Value) is { } table ? View(table.Type, table.At, table.Length) : Bind(args[1].Value, Ty.Ptr));
+                if (type is not null && See(from) is { } bytes) {
+                    return Start(type, bytes, args[1].Value, first, Stand(s.Span, Zero(type))) ? Through(type, After(bytes.First, Vouch(bytes.At)), true) : UnknownValue;
+                }
+                var at = Coerce(from, Ty.Ptr, args[1].Value.Span);
                 Node(s.Span, "it reads memory");
                 return type is null || at.Type.IsUnknown ? UnknownValue : new MemoryRead(type, at);
             }
@@ -340,6 +341,7 @@ public sealed partial class Checker {
                 var op = name switch { "exchange" => AtomicOp.Exchange, "add" => AtomicOp.Add, _ => AtomicOp.SwapIf };
                 return new AtomicUpdate(type, op, operands[0], op == AtomicOp.SwapIf ? operands[1] : null, operands[^1]);
             }
+            case "stack" when Buffered(s, first) is { } buffer: return buffer;
             case "stack": {
                 var bytes = Whole(first, "a buffer's size");
                 Node(s.Span, "it takes the address of a buffer");
@@ -348,11 +350,21 @@ public sealed partial class Checker {
                 }
                 return bytes is null ? UnknownValue : new Buffer((int)bytes.Value);
             }
+            case "size" when first.Kind is not SyntaxKind.Name || locals.ContainsKey(first.Text): {
+                if (Lengths(first) is { } of) {
+                    return After(of.First, Scaled(of.Length, of.Type.Stride));
+                }
+                goto case "size";
+            }
             case "size": {
                 var type = TypeNamed(first) is { } named ? named
                     : first.Kind == SyntaxKind.Name && Plains.TryGetValue(first.Text, out var plain) && plain != Ty.Host ? plain : PlaceOf(first)?.Type;
                 return type is null || type.IsBroken ? diagnostics.Any || type is not null || Unsaid(first) ? UnknownValue : Bad("T026", first.Span, "size counts the bytes of a type, or of a place in memory", Stand(first.Span, "u32"))
                     : Constant(Ty.U64, Measure.Of(type.InMemory(), LayoutRule.State).Size);
+            }
+            case "address" when Lengths(first) is { } whole: {
+                Node(s.Span, "it takes an address");
+                return After(whole.First, whole.At);
             }
             case "address": {
                 if (PlaceOf(first) is { } place) {
@@ -377,7 +389,8 @@ public sealed partial class Checker {
                 Node(s.Span, "it takes an address");
                 return new SymbolAddress(symbol);
             }
-            case "length": return first.Kind != SyntaxKind.Text ? Bad("T001", first.Span, "length counts a text's bytes, and this is not a text in quotes", Stand(s.Span, "0"))
+            case "length" when first.Kind != SyntaxKind.Text && Lengths(first) is { } counted: return After(counted.First, counted.Length);
+            case "length": return first.Kind != SyntaxKind.Text ? Unsaid(first) ? UnknownValue : Bad("T001", first.Span, "length counts a text's bytes, and this is not a text in quotes", Stand(s.Span, "0"))
                 : Constant(Ty.U64, System.Text.Encoding.UTF8.GetByteCount(Unquote(first.Text)));
             default: return Conversion(s, name, first, wrapping ? Mode.Wrap : Mode.Proved);
         }
@@ -534,9 +547,9 @@ public sealed partial class Checker {
             return a;
         }
         if (a.Type.Pir is not { IsFixed: true } t) {
-            return Bad("T001", inner.Span, $"'{name}' takes a fixed, and this is {a.Type}", Replace(s.Span, inner.Text));
+            return Bad("T001", inner.Span, $"'{name}' takes a fixed64, and this is {a.Type}", Replace(s.Span, inner.Text));
         }
-        var ft = t.Kind == Kind.Fixed ? FixedType.Fixed : FixedType.Fixed32;
+        var ft = t.Kind == Kind.Fixed64 ? Kind.Fixed64 : Kind.Fixed32;
         BigInteger To(BigInteger raw) => name == "round" ? Formats.Fixed.RoundToInt(ft, (long)raw) : Formats.Fixed.FloorToInt(ft, (long)raw);
         var range = new Range(To(a.Range.Low), To(a.Range.High));
         var wide = new Ty.Plain(t with { Kind = Kind.I64 });
@@ -552,7 +565,7 @@ public sealed partial class Checker {
         return new Cast(new Ty.Plain(target with { Lanes = t.Lanes }), mode == Mode.Sat ? ConvertOp.Narrow : ConvertOp.Wrap, new Cast(wide, op, a) { Range = range });
     }
 
-    /// <summary>A conversion by its type's name: <c>u8(x)</c>, <c>fixed(n)</c>, <c>f32(i)</c>.</summary>
+    /// <summary>A conversion by its type's name: <c>u8(x)</c>, <c>fixed64(n)</c>, <c>float32(i)</c>.</summary>
     Expr Conversion(Syntax s, string name, Syntax inner, Mode mode) {
         var scalar = Plains[name].Pir!;
         if (Flexible(inner)) {
@@ -590,12 +603,12 @@ public sealed partial class Checker {
             return new Cast(to, ConvertOp.Convert, a);
         }
         if (from.IsFixed) {
-            return t.Kind == Kind.Fixed ? new Cast(to, ConvertOp.Convert, a) { Range = a.Range }
+            return t.Kind == Kind.Fixed64 ? new Cast(to, ConvertOp.Convert, a) { Range = a.Range }
                 : a is Literal c ? Fixeds(to, c.Lanes.Select(x => Formats.Fixed.ToFixed32((long)Literals.Value(from.Element, x))))
                 : new Cast(to, ConvertOp.Narrow, a) { Range = new Range(Formats.Fixed.ToFixed32((long)a.Range.Low), Formats.Fixed.ToFixed32((long)a.Range.High)) };
         }
         if (t.IsFixed) {
-            var ft = t.Kind == Kind.Fixed ? FixedType.Fixed : FixedType.Fixed32;
+            var ft = t.Kind == Kind.Fixed64 ? Kind.Fixed64 : Kind.Fixed32;
             return new Cast(to, ConvertOp.Convert, a) { Range = new Range(Formats.Fixed.FromInt(ft, a.Range.Low), Formats.Fixed.FromInt(ft, a.Range.High), a.Range.ExcludesZero) };
         }
         var full = Range.Of(t.Element);
@@ -612,7 +625,7 @@ public sealed partial class Checker {
         return mode switch {
             Mode.Wrap => new Cast(to, ConvertOp.Wrap, a),
             Mode.Sat => new Cast(to, ConvertOp.Narrow, a) { Range = a.Range.Saturate(full) },
-            _ => Bad("R001", span, $"this lies from {a.Range.Low} to {a.Range.High}, and {to} holds {full.Low} to {full.High}; prove it smaller, or write wrap(...) or sat(...)", Replace(span, $"wrap({Ty.Spell(t.Element)}({inner.Text}))")),
+            _ => Bad("R001", span, $"this lies from {a.Range.Low} to {a.Range.High}, and {to} holds {full.Low} to {full.High}; prove it smaller, or write wrap(...) or sat(...)", Replace(span, $"wrap({t.Element}({inner.Text}))")),
         };
     }
 
@@ -639,7 +652,7 @@ public sealed partial class Checker {
             return Bad("E007", inner.Span, "shown takes a state field or a part of one; compute with it in the tick or the vertex", Stand(s.Span, "0"));
         }
         if (Presented(value.Type) is not { } type) {
-            return Bad("E007", inner.Span, $"a {value.Type} cannot be shown; show a fixed, i32 or u32", Stand(s.Span, "0"));
+            return Bad("E007", inner.Span, $"a {value.Type} cannot be shown; show a fixed64, i32 or u32", Stand(s.Span, "0"));
         }
         return new Shown(p, type);
     }

@@ -1,3 +1,3 @@
-meaning: a push block holding a fixed: GPU blocks hold i32, u32, f32 and f16 only
-defect: field x is fixed under the gpu rule
+meaning: a push block holding a fixed64: GPU blocks hold i32, u32, float32 and float16 only
+defect: field x is fixed64 under the gpu rule
 expect: refuse LAY04

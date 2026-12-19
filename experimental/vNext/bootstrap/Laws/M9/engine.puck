@@ -31,9 +31,9 @@ export fn matrix(data: ptr, out: ptr) {
     let a = data + u64(i) * 64
     let b = a + 32
     let c = out + u64(i) * 32
-    store(fixed, c, load(fixed, a) * load(fixed, b) + load(fixed, a + 8) * load(fixed, b + 16))
-    store(fixed, c + 8, load(fixed, a) * load(fixed, b + 8) + load(fixed, a + 8) * load(fixed, b + 24))
-    store(fixed, c + 16, load(fixed, a + 16) * load(fixed, b) + load(fixed, a + 24) * load(fixed, b + 16))
-    store(fixed, c + 24, load(fixed, a + 16) * load(fixed, b + 8) + load(fixed, a + 24) * load(fixed, b + 24))
+    store(fixed64, c, load(fixed64, a) * load(fixed64, b) + load(fixed64, a + 8) * load(fixed64, b + 16))
+    store(fixed64, c + 8, load(fixed64, a) * load(fixed64, b + 8) + load(fixed64, a + 8) * load(fixed64, b + 24))
+    store(fixed64, c + 16, load(fixed64, a + 16) * load(fixed64, b) + load(fixed64, a + 24) * load(fixed64, b + 16))
+    store(fixed64, c + 24, load(fixed64, a + 16) * load(fixed64, b + 8) + load(fixed64, a + 24) * load(fixed64, b + 24))
   }
 }
