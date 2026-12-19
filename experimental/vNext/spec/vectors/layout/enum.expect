@@ -1,6 +1,6 @@
 meaning: enums over u32, i16 and a set over u64: numbers sorted, a renamed and a retired value, one in a struct in an array, and a default no name has
 expect: accept
-sha256: 580ce54c9d9b8270a138fe339214f0da59f197241cf3290a233d8ab813edcf87
+sha256: 5cca7646dd5ac692637fbdb1f893472fd0659633400ea626dcbead2c123eac15
 rule: state
 size: 32
 align: 8
