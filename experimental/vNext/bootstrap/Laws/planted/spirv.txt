@@ -175,3 +175,15 @@ in: bootstrap/SpirV/GpuRules.cs
 - lanes.Length > 0 && lanes.All(l => l < 32);
 + lanes.Length > 0 && lanes.All(l => l <= 32);
 laws: spirv/
+
+bug: a compute entry's group is its invocation
+in: bootstrap/SpirV/Emitter.cs
+- "group_id" => 26,
++ "group_id" => 27,
+laws: spirv/
+
+bug: a workgroup is one row
+in: bootstrap/SpirV/Emitter.cs
+- iface.LocalSize.Select(n => (uint)n)
++ iface.LocalSize.Select((n, i) => i == 0 ? (uint)n : 1)
+laws: spirv/

@@ -37,7 +37,7 @@ public static class Seeds {
     }
 
     [LawSource]
-    public static IEnumerable<Law> Laws() => All.Select(s => new Law($"{s.Name}-new", () => {
+    public static IEnumerable<Law> Laws() => Planting.Asks ? [] : All.Select(s => new Law($"{s.Name}-new", () => {
         var seed = New();
         Console.WriteLine($"{s.Name}-new: seed {seed}");
         Try(s, seed);

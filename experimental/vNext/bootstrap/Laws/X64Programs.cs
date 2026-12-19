@@ -488,12 +488,9 @@ public static class X64Programs {
         return null;
     }
 
-    /// <summary>Set where nobody will read the program, which planting says: a failing one is then told whole, for cutting it takes longer than finding it.</summary>
-    internal const string Whole = "PUCK_LAWS_WHOLE";
-
     /// <summary>Cuts lines while the failure stays (Zeller and Hildebrandt's delta debugging, 2002).</summary>
     internal static string Reduce(string text, Func<string, bool> fails) {
-        if (Environment.GetEnvironmentVariable(Whole) is not null) {
+        if (Planting.Asks) {  // nobody will read the program, and cutting it takes longer than finding it
             return text;
         }
         var lines = text.Split('\n').ToList();

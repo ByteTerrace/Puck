@@ -32,4 +32,35 @@ public static class PlantedLaws {
         var refusal = Assert.Refuses("FRM01", () => GpuRules.Check(MemoryMarshal.AsBytes<uint>(words)), "a shift by 32");
         Assert.True(refusal.Text.Contains("proved-shift", StringComparison.Ordinal), refusal.Text);
     }
+
+    /// <summary>
+    /// Every built-in an entry may be bound to, by the number the SPIR-V specification gives it (§3.21, BuiltIn), on a variable of the right
+    /// storage class. What a compute entry is given shows in no result yet, so nothing that runs would tell two of them apart.
+    /// </summary>
+    [Law("spirv/built-ins")]
+    public static void BuiltIns() {
+        const string Compute = "module b\nfn @e(%x: vec3<u32> @NAME) -> () effect gpu stage compute local(2, 3, 5) {\n  return\n}\n";
+        const string Vertex = "module b\nfn @e(%x: i32 @NAME) -> (vec4<f32> @position) effect gpu stage vertex {\n  %r = const vec4<f32> (0, 0, 0, 1)\n  return %r\n}\n";
+        const string Fragment = "module b\nfn @e(%x: vec4<f32> @NAME) -> (vec4<f32> @location(0)) effect gpu stage fragment {\n  return %x\n}\n";
+        foreach (var (name, number, text, model, also) in new (string, uint, string, uint, uint[])[] {
+            ("global_id", 28, Compute, 5, []), ("local_id", 27, Compute, 5, []), ("group_id", 26, Compute, 5, []), ("vertex_index", 42, Vertex, 0, [0]), ("instance_index", 43, Vertex, 0, [0]), ("frag_coord", 15, Fragment, 4, []),
+        }) {
+            var blob = Backend.Compile(Parser.Parse(text.Replace("NAME", name, StringComparison.Ordinal)), "e");
+            SpirVLaws.Validate(blob);
+            var all = Instructions(blob).ToList();
+            var decorated = all.Where(i => i.Op == 71 && i.W[1] == 11).Select(i => i.W[2]).Order();
+            Assert.Equal(string.Join(' ', also.Append(number).Order()), string.Join(' ', decorated), $"the BuiltIn numbers of an entry bound to @{name}");
+            Assert.Equal(model, all.Single(i => i.Op == 15).W[0], $"the execution model of @{name}'s entry");
+            if (model == 5) {
+                Assert.Equal("17 2 3 5", string.Join(' ', all.Single(i => i.Op == 16).W[1..]), "LocalSize and the three numbers local(...) gives");
+            }
+        }
+    }
+
+    static IEnumerable<(int Op, uint[] W)> Instructions(byte[] blob) {
+        var w = MemoryMarshal.Cast<byte, uint>(blob).ToArray();
+        for (var at = 5; at < w.Length; at += (int)(w[at] >> 16)) {
+            yield return ((int)(w[at] & 0xFFFF), w[(at + 1)..(at + (int)(w[at] >> 16))]);
+        }
+    }
 }

@@ -71,6 +71,10 @@ public static class Planting {
         return bugs;
     }
 
+    const string Asked = "PUCK_LAWS_PLANTED";
+    /// <summary>Whether planting asks these laws: their answer has to be the same twice, so no law takes a new seed, and nobody reads more than its first line.</summary>
+    public static bool Asks { get; } = Environment.GetEnvironmentVariable(Asked) is not null;
+
     internal static int Count(string text, string part) {
         var n = 0;
         for (var at = text.IndexOf(part, StringComparison.Ordinal); part.Length > 0 && at >= 0; at = text.IndexOf(part, at + 1, StringComparison.Ordinal)) {
@@ -89,7 +93,7 @@ public static class Planting {
 
     internal static (int Exit, string Output, bool Late) Start(string directory, int seconds, string program, params string[] args) {
         var start = new ProcessStartInfo(program, args) { WorkingDirectory = directory, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
-        start.Environment[X64Programs.Whole] = "1";
+        start.Environment[Asked] = "1";
         using var p = Process.Start(start)!;
         var (output, errors) = (p.StandardOutput.ReadToEndAsync(), p.StandardError.ReadToEndAsync());
         var late = !p.WaitForExit(seconds * 1000);
