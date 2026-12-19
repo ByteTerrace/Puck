@@ -45,7 +45,7 @@ Generations start at zero. A handle `(i, g)` is live only in its named pool when
 `g ≠ 0`. The null handle is `(0, 0)`. The pool path must resolve within the block (`LAY13`).
 Growing a pool zero-extends it. Shrinking to `M` refuses at the switch if any slot from `M` on is live. Clear handles
 into the discarded range so stale handles cannot revive on regrowth.
-Open: the node refuses pools, handles and streams (`NOD02`). Keep handles out of ports and exports (`LAY09`).
+Open: the node refuses pools and handles (`NOD02`). Keep handles out of ports and exports (`LAY09`).
 
 ## 4. The layout descriptor
 
@@ -109,7 +109,7 @@ by matching each new instance and field to its old key, directly or through `was
 Check restored bytes before use (`LAY10`). A `bool` is 0 or 1, fixed values exclude `MIN` and `snorm16` excludes
 −32768. Enum fields accept every underlying number. Unused occupancy bits, free slots and padding (including
 inside live slots) must be zero. Live streams require odd `inc` and occupied slots require nonzero generation.
-Open: the bootstrap restore check also accepts the zero stream default and misses generation zero on occupied slots.
+Open: the bootstrap restore check misses generation zero on occupied slots.
 
 ## 9. The state hash
 
