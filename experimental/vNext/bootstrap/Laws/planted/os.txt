@@ -78,6 +78,12 @@ in: src/os/linux/linux.puck
 + let want = first
 laws: os-linux/
 
+bug: a window left of the root's corner is far to its right
+in: src/os/linux/linux.puck
+- cx = cx + i64(load(i16, where_ + 12))
++ cx = cx + i64(load(u16, where_ + 12))
+laws: os-linux/
+
 bug: a display that changed is not read again
 in: src/os/linux/linux.puck
 - kind == wrap(OsBlock(os).randr_event + 1)) or

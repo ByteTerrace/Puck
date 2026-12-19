@@ -415,7 +415,7 @@ public static unsafe class OsLinuxLaws {
 
         void Displays() {
             x.Modes = [.. Enumerable.Range(0, r.Next(1, 5)).Select(i => new XStandIn.Mode(70u + (uint)i, One(6) ? Edge(uint.MaxValue) : (uint)r.Next(20_000_000, 600_000_000), (ushort)(One(12) ? 0 : r.Next(700, 5000)), (ushort)r.Next(500, 3000), (One(4) ? 0x10u : 0) | (One(4) ? 0x20u : 0) | 5))];
-            x.Crtcs = [.. Enumerable.Range(0, r.Next(0, 4)).Select(i => new XStandIn.Crtc((short)(i * 1000), (short)r.Next(-300, 300), (ushort)r.Next(500, 1500), (ushort)r.Next(400, 1500), One(4) ? 0 : 70u + (uint)r.Next(x.Modes.Count)))];
+            x.Crtcs = [.. Enumerable.Range(0, r.Next(0, 4)).OrderBy(_ => r.Next()).Select(i => new XStandIn.Crtc((short)(i * 1000), (short)r.Next(-300, 300), (ushort)r.Next(500, 1500), (ushort)r.Next(400, 1500), One(4) ? 0 : 70u + (uint)r.Next(x.Modes.Count)))];
         }
         Displays();
         x.Vrr = One(2) ? null : Edge(1);
@@ -543,7 +543,7 @@ public static unsafe class OsLinuxLaws {
             var standing = x.Windows.ContainsKey(window) && !x.Broken;
             switch (r.Next(16)) {
                 case 0 or 1 when standing: {
-                    var (wide, high) = One(3) ? (x.Windows[window].Width, x.Windows[window].Height) : (r.Next(1, 16385), r.Next(1, 16385));
+                    var (wide, high) = One(3) ? (x.Windows[window].Width, x.Windows[window].Height) : One(3) ? (r.Next(1, 16385), r.Next(1, 16385)) : (r.Next(1, 1500), r.Next(1, 1500));      // mostly small, so that its centre is on any of the displays
                     steps.Add($"size {wide}x{high}");
                     if (One(2)) {
                         Os("request_size", x.Table, os, wide, high);
