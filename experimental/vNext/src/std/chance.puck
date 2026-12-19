@@ -15,6 +15,18 @@ fn pcg3d(a: u32, b: u32, c: u32) -> u32 {
   return wrap(x + y * z)
 }
 
+// Inverse transform for a Bernoulli draw. The high 16 bits cover every Q48.16 fraction equally often.
+/// Succeeds with probability p for a uniform draw, never below zero and always above one.
+export fn chance(draw: u32, p: fixed64) -> bool {
+  return fixed64(draw >> 16) / 65536 < p
+}
+
+example {
+  chance(draw = 0x7FFFFFFF, p = 0.5)
+  not chance(draw = 0x80000000, p = 0.5)
+  chance(draw = 0xFFFFFFFF, p = 1)
+}
+
 /// Hashes a three-dimensional lattice point using the axis salts of Puck's terrain noise.
 export fn hash3(seed: u32, x: i32, y: i32, z: i32) -> u32 {
   return pcg3d(a = wrap(u32(x)) ^ seed, b = wrap(u32(y)) ^ seed ^ 0x9E3779B9, c = wrap(u32(z)) ^ seed ^ 0x85EBCA77)
