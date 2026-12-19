@@ -262,6 +262,38 @@ static class RunnerLaws {
         using (Desktop.Turn()) { }
     }
 
+    /// <summary>
+    /// Every door by which a law calls Puck code by name refuses a call of too few arguments, and of too many: a missing one would be
+    /// whatever its register or stack slot held, so the law would check some other call than it says, and differently each time.
+    /// </summary>
+    [Law("runner/argument-count")]
+    static void ArgumentCount() {
+        void Refuses(string door, Action call) {
+            try {
+                call();
+            } catch (LawFailure e) when (e.Message.Contains("arguments", StringComparison.Ordinal)) {
+                return;
+            }
+            throw new LawFailure($"{door} took a call of the wrong count");
+        }
+        using (var two = Native.Load("module t\n\nfn @two(%a: u64, %b: u64) -> (u64) effect node {\n  %r = add.wrap %a, %b\n  return %r\n}\n", ["two"])) {
+            Assert.Equal(7L, two.Call("two", 3, 4), "two arguments for two");
+            Refuses("Native.Call", () => two.Call("two", 3));
+            Refuses("Native.Call", () => two.Call("two", 3, 4, 5));
+            Refuses("Enter.Puck", () => Enter.Puck(two.Body("two"), 1, 2, 3, 4, 5, 6, 7));
+        }
+        var c = new Compiler.Session().Compile([new Compiler.Source("t.puck", "module Sums\nexport fn sum(a: u64, b: u64) -> u64 { return wrap(a + b) }\n")], false);
+        using (var mapped = new MappedModules(c, "Sums")) {
+            Assert.Equal(7UL, mapped.Call("Sums", "sum", 3, 4), "two arguments for two");
+            Refuses("MappedModules.Call", () => mapped.Call("Sums", "sum", 3));
+        }
+        using var store = new StoreDirectory();
+        using var stub = new StubCode(store.Path, 1 << 20);
+        Assert.True(stub.Host("now_ns") != 0, "none for none");
+        Refuses("StubCode.Host", () => stub.Host("now_ns", 1));
+        Refuses("StubCode.Call", () => stub.Call("Map.export_address", 0));
+    }
+
     [Law("runner/fast")]
     static void Fast() {
         Check(["--fast", "costly/", "spirv/", "elf/"], 0, "skip costly/check (slow)", "pass spirv/emit",

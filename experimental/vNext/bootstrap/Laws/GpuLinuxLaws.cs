@@ -665,7 +665,7 @@ public static unsafe class GpuLinuxLaws {
                 t.Start();
             }
             for (var f = 0; f < 120; f++) {
-                os.Frames("frame", os.Table, area, 1, region, digests + 64, digests, 16, 60);
+                os.Frames("frame", os.Table, area, 1, region, digests + 64, digests, 16, 60, 0);
             }
             Volatile.Write(ref pumping, false);
             Assert.True(helpers[1].Join(5000), "the platform pump ends");

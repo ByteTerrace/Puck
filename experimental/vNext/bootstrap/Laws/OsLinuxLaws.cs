@@ -102,6 +102,7 @@ public static unsafe class OsLinuxLaws {
         long CallIn(string module, uint entry, string export, long[] args) {
             var ordinal = Compiled.Modules[module].Interface.Exports.Select((e, i) => (e, i)).Single(x => x.e.Name == export).i;
             var at = code.Export(entry, (uint)ordinal);
+            Enter.Fits($"{module}.{export}", Compiled.Modules[module].Interface.Exports[ordinal].Signature.Args.Count, args.Length);
             return host.Call($"call{args.Length}", [(long)at, .. args]);
         }
 

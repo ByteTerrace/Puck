@@ -16,9 +16,12 @@ public sealed unsafe partial class Native : IDisposable {
     public nint Base { get; }
     public MachineCode Code { get; }
     readonly int tables, rows, slots;
+    /// <summary>How many arguments each function takes.</summary>
+    readonly Dictionary<string, int> takes;
 
-    Native(MachineCode code, IReadOnlyDictionary<string, nint> imports) {
+    Native(Module module, MachineCode code, IReadOnlyDictionary<string, nint> imports) {
         Code = code;
+        takes = module.Functions.ToDictionary(f => f.Name, f => f.Params.Count, StringComparer.Ordinal);
         static int Page(int n) => (n + 4095) / 4096 * 4096;
         tables = Page(code.Text.Length);
         // As in an image's const (spec/image.md §2): the tables, the RUNTIME_FUNCTION rows, then what they name.
@@ -57,7 +60,7 @@ public sealed unsafe partial class Native : IDisposable {
     /// <summary>Compiles and maps a module whose named functions this platform's C# will call.</summary>
     public static Native Load(Module module, string[] called, IReadOnlyDictionary<string, nint>? imports = null) {
         var entered = module with { Functions = module.Functions.Select(f => called.Contains(f.Name) ? f with { Inbound = Platform } : f).ToArray() };
-        return new Native(Linker.Compile(entered, called.Select(c => Thunks.Inbound(c).Name), true), imports ?? new Dictionary<string, nint>());
+        return new Native(module, Linker.Compile(entered, called.Select(c => Thunks.Inbound(c).Name), true), imports ?? new Dictionary<string, nint>());
     }
 
     public static Native Load(string pir, string[] called, IReadOnlyDictionary<string, nint>? imports = null) {
@@ -72,8 +75,9 @@ public sealed unsafe partial class Native : IDisposable {
     /// <c>Module.function</c>.
     /// </summary>
     public static Native Link(IReadOnlyList<Module> modules, string[] roots) {
-        var code = Linker.Compile(Linker.Merge(modules), roots, true);
-        return new Native(code, code.Imports.ToDictionary(i => i.Name, i => NativeLibrary.GetExport(NativeLibrary.Load(i.Library), i.Symbol)));
+        var whole = Linker.Merge(modules);
+        var code = Linker.Compile(whole, roots, true);
+        return new Native(whole, code, code.Imports.ToDictionary(i => i.Name, i => NativeLibrary.GetExport(NativeLibrary.Load(i.Library), i.Symbol)));
     }
 
     /// <summary>Links modules as <c>puckc link</c> does, calls inlined, and maps them so that this platform's C# can call the first module's named functions.</summary>
@@ -85,7 +89,16 @@ public sealed unsafe partial class Native : IDisposable {
     public nint Entry(string function) => Base + Code.Function(Thunks.Inbound(function).Name).Offset;
     public nint Body(string function) => Base + Code.Function(function).Offset;
 
-    public long Call(string function, params long[] a) => Call(Entry(function), a);
+    public long Call(string function, params long[] a) {
+        Laws.Enter.Fits(function, takes[function], a.Length);
+        return Call(Entry(function), a);
+    }
+
+    /// <summary>Calls a function that has no thunk for this platform's convention, by Puck's own.</summary>
+    public ulong Puck(string function, params long[] a) {
+        Laws.Enter.Fits(function, takes[function], a.Length);
+        return Laws.Enter.Puck(Body(function), a);
+    }
 
     /// <summary>Calls through the platform's convention; every argument is passed as 64 bits.</summary>
     public static long Call(nint f, long[] a) => a.Length switch {

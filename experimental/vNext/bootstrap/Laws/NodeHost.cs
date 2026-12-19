@@ -12,7 +12,20 @@ public static class Enter {
     static readonly Shared<Native> Trampoline = new("the door into Puck code", () => Native.Load(
         "module t\n\nfn @call(%f: ptr, %a: u64, %b: u64, %c: u64, %d: u64, %e: u64, %g: u64) -> (u64) effect node {\n  %r = callptr puck %f(%a, %b, %c, %d, %e, %g) -> (u64)\n  return %r\n}\n", ["call"]));
 
+    /// <summary>
+    /// A call must give what the function takes: the callee reads a missing argument from its register or stack slot all the same, and so
+    /// computes something, differently each time. What calls by name checks the count here, since an address says nothing of it.
+    /// </summary>
+    public static void Fits(string function, int takes, int given) {
+        if (takes != given) {
+            throw new LawFailure($"{function} takes {takes} arguments, and this call gives {given}; give each one");
+        }
+    }
+
     public static ulong Puck(nint f, params long[] a) {
+        if (a.Length > 6) {
+            throw new LawFailure($"this door passes six arguments, and this call gives {a.Length}");
+        }
         long A(int i) => i < a.Length ? a[i] : 0;
         return (ulong)Trampoline.Value.Call("call", f, A(0), A(1), A(2), A(3), A(4), A(5));
     }
@@ -78,13 +91,16 @@ public sealed unsafe class StubCode : IDisposable {
         Assert.True((Call("Pool.init", (long)codePool) & 1) == 1, "the stub reserves its image pool");
     }
 
-    public ulong Call(string function, params long[] args) => Enter.Puck(code.Body(function), args);
+    public ulong Call(string function, params long[] args) => code.Puck(function, args);
 
     /// <summary>An entry of its table, by name.</summary>
     public nint Entry(string name) => *(nint*)(Table + HostTable.Offset(HostTable.Entries.ToList().FindIndex(e => e.Name == name)));
 
     /// <summary>An entry of its table, called.</summary>
-    public ulong Host(string name, params long[] args) => Enter.Puck(Entry(name), args);
+    public ulong Host(string name, params long[] args) {
+        Enter.Fits($"host.{name}", Signature.Parse(HostTable.Entries.First(e => e.Name == name).Signature).Args.Count, args.Length);
+        return Enter.Puck(Entry(name), args);
+    }
 
     /// <summary>Maps the code of a plan that is in no store, through the map below host.map.</summary>
     public (uint Refusal, nint Mapping) Map(nint plan) {
@@ -176,7 +192,11 @@ public sealed unsafe class MappedModules : IDisposable {
         return stub.Export(mapping, entry, (uint)ordinal);
     }
 
-    public ulong Call(string module, string export, params long[] args) => Enter.Puck(Address(module, export), args);
+    public ulong Call(string module, string export, params long[] args) {
+        var at = Address(module, export);
+        Enter.Fits($"{module}.{export}", entries[module].Module.Interface.Exports.First(e => e.Name == export).Signature.Args.Count, args.Length);
+        return Enter.Puck(at, args);
+    }
 
     public void Dispose() {
         stub.Unmap(mapping);
@@ -353,6 +373,7 @@ public sealed unsafe class NodeHost : IDisposable {
     public ulong Call(ModuleProduct entry, string export, params long[] args) {
         var ordinal = entry.Interface.Exports.ToList().FindIndex(e => e.Name == export);
         Assert.True(ordinal >= 0, $"{entry.Name} exports {export}");
+        Enter.Fits($"{entry.Name}.{export}", entry.Interface.Exports[ordinal].Signature.Args.Count, args.Length);
         return Enter.Puck(Export((uint)ordinal), args);
     }
 
