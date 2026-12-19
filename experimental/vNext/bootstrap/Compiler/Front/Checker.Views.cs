@@ -39,7 +39,14 @@ public sealed partial class Checker {
             Error("T026", inner.Nodes[0].Span, $"memory holds no {element}; a view is of numbers, structs or views", Replace(inner.Nodes[0].Span, "ptr"));
             return Ty.Unknown;
         }
-        var view = new Ty.View(element, s.Kind == SyntaxKind.ReferenceType, count is { } n ? (int)Math.Min(n, 1 << 24) : null);
+        var view = new Ty.View(element, s.Kind == SyntaxKind.ReferenceType);
+        if (count is { } n) {
+            if (n > view.Lengths.High) {
+                Error("R008", inner.Nodes[1].Span, $"a view of {element} holds at most {view.Lengths.High} elements of {view.Stride} bytes", Replace(inner.Nodes[1].Span, $"{view.Lengths.High}"));
+                return Ty.Unknown;
+            }
+            view = view with { Count = (uint)n };
+        }
         return place || !view.IsPlace ? view : OutOfPlace(view, s.Span);
     }
 
@@ -65,7 +72,7 @@ public sealed partial class Checker {
     /// <summary>What an expression is as a view: a view, or an array in memory, which is one of itself. Null where it is neither.</summary>
     Seen? See(Expr e) {
         if (e is MemoryRead { Type: Ty.Array array } place) {
-            return new(new Ty.View(array.Element, !place.Only, array.Count), place.At, Number(array.Count), null);
+            return new(new Ty.View(array.Element, !place.Only, (uint)array.Count), place.At, Number(array.Count), null);
         }
         if (e.Type is not Ty.View type) {
             return null;
@@ -371,7 +378,7 @@ public sealed partial class Checker {
             return Bad("R008", first.Span, $"a buffer of {bytes} bytes is over 1048576, the most one function's frame holds; reserve it from a pool", Stand(s.Span, "0"));
         }
         var buffer = new Buffer((int)bytes);
-        return named is not null ? new Retyped(new Ty.Ref(named), buffer) : new Build(new Ty.View(element, true, (int)count), new Expr[] { buffer });
+        return named is not null ? new Retyped(new Ty.Ref(named), buffer) : new Build(new Ty.View(element, true, (uint)count), new Expr[] { buffer });
     }
 
     // ---- fitting
