@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using Puck.Channel;
+using Puck.Compiler;
 using Puck.Crypto;
 using Puck.Executables;
 using Puck.Formats;
@@ -105,9 +106,10 @@ public static class SigningLaws {
             File.WriteAllBytes(Path.Combine(objects, Digest.Of(x).ToString()), x);
         }
         var root = Convert.FromHexString(ReleaseToolLaws.OwnerRoot);
+        var session = new Session();  // the two stubs differ in their root module alone
         string Stub(string name, byte[] key) {
             var path = Path.Combine(dir, name);
-            File.WriteAllBytes(path, StubLaws.StubBytes(ExecutablePlatform.Windows, StubLaws.RootModule(key)));
+            File.WriteAllBytes(path, StubLaws.StubBytes(ExecutablePlatform.Windows, StubLaws.RootModule(key), session: session));
             return path;
         }
         var (first, changed) = (Stub("first.exe", root), Stub("changed.exe", [.. root, 2]));

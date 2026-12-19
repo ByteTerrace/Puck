@@ -59,9 +59,13 @@ static class Spin {
         Assert.Bytes(expected, arena, "every byte after the switch tick");
         Arena.CheckRestore(after, Lookup, arena);
         Assert.Bytes(Bytes("state/slice-tick1"), old, "migration did not mutate A");
-        Assert.Equal("a48f557e47c1a2cd5c96691df5499f6a95abcaa8a54721d69d8a091fd27f4e5a", Digest.Of(arena).ToString(), "block hash");
-        Assert.Equal("b007860b8c3dbe4a8596e66c679812d3a8ae33fea241d8998d3832afafdeb3d4",
-            StateHash.Compute(Slice.World, 2, after.SimPlan, arena).ToString(), "state at 2");
+        var block = Xxh3.Of(arena).ToString();
+        Assert.Equal("2a51f234824e1b3432feee0e85b5efbb", block, "block hash");
+        // Layout §9 written out: "puck.state.v2" and its zero, the world, tick 2, the sim plan, one block and its hash.
+        var hashed = Convert.FromHexString("7075636b2e73746174652e763200" + Slice.World + "0200000000000000" + after.SimPlan + "01000000" + block);
+        Assert.Equal(106, hashed.Length, "bytes under the state hash");
+        Assert.Equal("e0d1ce95a77f72f3b3ba137b333cd24c", Xxh3.Of(hashed).ToString(), "state at 2, from its bytes");
+        Assert.Equal("e0d1ce95a77f72f3b3ba137b333cd24c", StateHash.Compute(Slice.World, 2, after.SimPlan, arena).ToString(), "state at 2");
         var first = Chain.Next(Chain.Genesis(Slice.World, before.Hash), Slice.World, 0, 1, before.Hash, Bytes("input/slice-right"));
         Assert.Equal("1c9199b164c40693f833a09ab4d8255c185398e61030a6d7eb2cd3a4f1267364",
             Chain.Next(first, Slice.World, 0, 2, after.Hash, wire).ToString(), "chain at 2");

@@ -15,9 +15,9 @@ public sealed record Compiled(IReadOnlyList<Diagnostic> Diagnostics, IReadOnlyDi
 /// by build key, so a compile rebuilds the modules whose source or whose imports' interfaces changed and no other, and
 /// the plans that run, which the next ones migrate from.
 /// </summary>
-/// <param name="compiler">The compiler's identity in its build keys: <see cref="Builder.CompilerId"/>, unless a law stands another in.</param>
+/// <param name="compiler">The compiler's identity in its build keys: <see cref="CompilerIdentity.Own"/>, unless a law stands another in.</param>
 public sealed class Session(Digest? compiler = null) {
-    readonly Digest compiler = compiler ?? Builder.CompilerId;
+    readonly Digest compiler = compiler ?? CompilerIdentity.Own;
 
     /// <summary>
     /// How many modules' products a session holds, or twice what its sources have when that is more: a resident one meets a
@@ -88,12 +88,13 @@ public sealed class Session(Digest? compiler = null) {
         var products = new Dictionary<string, ModuleProduct>(StringComparer.Ordinal);
         var faces = modules.Keys.ToDictionary(n => n, _ => (ModuleInterface?)null, StringComparer.Ordinal);
         var rebuilt = new List<string>();
+        string[] names = [.. modules.Keys, .. declared.Keys];
         foreach (var name in Order(modules, errors)) {
             if (errors.Full) {
                 break;
             }
             var d = new Diagnostics();
-            if (Module(modules[name], name, worlds, products, declared, d, stages, broken, rebuilt, [.. modules.Keys.Where(m => !products.ContainsKey(m))]) is { } p) {
+            if (Module(modules[name], name, worlds, products, declared, d, stages, broken, rebuilt, [.. modules.Keys.Where(m => !products.ContainsKey(m))], names) is { } p) {
                 products.Add(name, p);
                 faces[name] = p.Interface;
             } else if (!checking && !broken && !d.Any && modules[name].Child(SyntaxKind.Migrate) is { } migrate) {
@@ -156,7 +157,7 @@ public sealed class Session(Digest? compiler = null) {
         return order;
     }
 
-    ModuleProduct? Module(Syntax syntax, string name, Dictionary<string, Syntax> worlds, Dictionary<string, ModuleProduct> products, Dictionary<string, DeclaredInterface> declared, Diagnostics d, Stages stages, bool broken, List<string> rebuilt, IReadOnlyCollection<string> failed) {
+    ModuleProduct? Module(Syntax syntax, string name, Dictionary<string, Syntax> worlds, Dictionary<string, ModuleProduct> products, Dictionary<string, DeclaredInterface> declared, Diagnostics d, Stages stages, bool broken, List<string> rebuilt, IReadOnlyCollection<string> failed, IReadOnlyCollection<string> names) {
         var source = syntax.Tree.Source;
         // An import names a module, or a declared interface, whose hash any implementation shares.
         var imports = Checker.ImportsOf(syntax).Where(i => products.ContainsKey(i.Name) || declared.ContainsKey(i.Name)).Select(i => i.Name).Distinct()
@@ -184,7 +185,7 @@ public sealed class Session(Digest? compiler = null) {
         if (built.TryGetValue(full, out var known)) {
             return Placed(known);
         }
-        var symbol = stages.Run("check", () => Checker.Check(syntax, d, imports, previous, platforms, failed));
+        var symbol = stages.Run("check", () => Checker.Check(syntax, d, imports, previous, platforms, failed, names));
         if (d.Any || broken) {
             return null;
         }

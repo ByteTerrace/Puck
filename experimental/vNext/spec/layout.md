@@ -41,6 +41,7 @@ Composites, where `s` and `a` are the element's size and alignment and `round(x,
 | struct | fields in declaration order, each at `round(end of previous, its alignment)`; size `round(end, alignment)` | the largest field alignment (1 if empty) |
 | `pool<T, N>` (state only) | §3 | `max(8, a)` |
 | `handle<pool>` (state only) | 8: `u32 index`, `u32 generation` | 4 |
+| an enum or a set (state only) | its whole type's: memory holds the number | its whole type's |
 | `stream` (state only; never inside an array or pool, whose elements would share one seed: `LAY14`) | 16: `u64 state`, `u64 inc` (`spec/arithmetic.md` §4) | 8 |
 
 The `gpu` rule is Vulkan's std430 rule restricted to these types, so a push block's CPU bytes and its SPIR-V `Offset`
@@ -101,6 +102,7 @@ A type record is `u8 kind`, three zero bytes, then by kind:
 | 20 | `handle` | `str pool`: the field path of its pool in this block |
 | 21 | `stream` | none |
 | 22, 23 | `u128`, `i128` | none |
+| 24 | an enum or a set (`lang.md` §10) | `u32 element` (its whole type's index, `u8` to `i64`), `u32 form` (0 an enum, 1 a set of bits), two lists (live, then retired), each `u32 count, {str key, u64 number, u16 was count, str was[]}[]`; a signed type's number is sign-extended |
 
 A default run is `u32 offset, u32 length, bytes[length]`. The runs are the block's **default image**: the bytes a new
 block holds before anything runs. Bytes outside every run are zero; each run is a maximal stretch of non-zero bytes, and
@@ -108,7 +110,7 @@ the runs are sorted by offset. A state default image must itself pass §8's rest
 Streams must default to zero and are seeded (`spec/arithmetic.md` §4) when they first exist.
 
 **Canonical form**, which the reader enforces (decode, re-encode, compare: `LAY99`): types are listed children first in
-post-order from the root, fields in declaration order, each structurally distinct type once, at its first visit; every
+post-order from the root, fields in declaration order, an enum's values and its retired ones each in the order of their numbers, each structurally distinct type once, at its first visit; every
 type index points at an earlier record; offsets, sizes and alignments equal what §2 computes (`LAY05`); `rule` allows
 every type used (`LAY04`).
 
@@ -124,6 +126,10 @@ The lineage stays on later edits (form A: "keep that lineage on later edits"), s
 that still says `height` finds it. A struct's **`retired`** list holds keys removed in its lineage, which may never be
 used again. Within one struct the keys, every `was` entry and every retired key are pairwise distinct (`LAY06`), so a
 key is never reused for a different field, even across versions a migration skips.
+
+**An enum's values** are identified the same way, each by its key with its own `was`, and its number is what memory
+holds for it. A value that goes is `retired` with its number and all earlier keys. Live state may hold it, so neither the number nor any key is used again. Keys are
+distinct as a struct's are, and so are numbers, the retired ones among them (`LAY15`).
 
 A **field path** is the keys from the block's root joined by `/` (`body/vel`); array elements share their array's path.
 An instance is identified the same way by its key in the plan (`spec/plan.md` §2), with its own `was`.
@@ -169,6 +175,8 @@ A migration (`spec/plan.md` §6) is derived from the old and new descriptors, bl
 | `vecN<T> → vecN<U>`, `[T; N] → [U; M ≥ N]` with `T → U` derivable | element by element; new elements default |
 | `pool<T, N> → pool<U, M>`, `T → U` derivable | occupancy, generations and slots copied; `M < N` checked at the switch tick |
 | struct → struct | recursively, field by field |
+| enum → enum, or set → set | the numbers, copied or widened as their whole types are, when each old value is there by its key or a `was` with the number it had, or retired with it. A value gone without a word is `LAY07`; one with another number is `LAY08`, since what live state holds would change its name |
+| a whole number ↔ an enum or a set | the number, copied or widened |
 | anything else (narrowing, `fixed → int`, a scalar into a struct, ...) | refused (`LAY08`) unless an authored `migrate` covers the field |
 
 ## 8. Restore
@@ -176,22 +184,38 @@ A migration (`spec/plan.md` §6) is derived from the old and new descriptors, bl
 A block restored from a snapshot or a peer is checked against its descriptor before use (`LAY10`): every `bool` byte is
 `0` or `1`; no `fixed` or `fixed32` holds MIN; every `snorm16` is in `[-32767, 32767]` (the recorded range, `spec/input.md` `INP14`); every `stream` `inc` is odd (or the field is
 all zero). Every pool bit `≥ N` is zero, every free slot's bytes are zero, and every byte no field covers is zero,
-including padding inside live slots (`restore/live-pool-padding`).
+including padding inside live slots (`restore/live-pool-padding`). An enum's bytes may hold any number of its whole type: one
+without a name is a value too (`lang.md` §10), so a restore never rests on which names a build has.
 
 ## 9. The state hash
 
-After tick `t` (and at genesis, `t = 0`), with `n = arena size / 4096` and `block_hash[i]` the SHA-256 of arena bytes
-`[4096 i, 4096 (i + 1))`:
+After tick `t` (and at genesis, `t = 0`), with `n = arena size / 4096` and `block_hash[i]` the XXH3-128 of arena bytes
+`[4096 i, 4096 (i + 1))`, 16 bytes each:
 
 ```
-state_t = SHA-256(tag("puck.state.v1") ‖ world[32] ‖ u64 t ‖ sim_plan[32] ‖ u32 n ‖ block_hash[0] ‖ … ‖ block_hash[n-1])
+state_t = XXH3-128(tag("puck.state.v2") ‖ world[32] ‖ u64 t ‖ sim_plan[32] ‖ u32 n ‖ block_hash[0] ‖ … ‖ block_hash[n-1])
 ```
+
+**What it is for.** Every tick answers one question with it: did two of our machines, or one machine twice, compute the same state from
+the same inputs? It finds a wrong instruction, a compiler's error or bytes a tick left behind. It keeps no one honest and need not: a
+machine that would lie about its state can send the right hash of a state it does not have, whatever the function, so nothing is gained
+by one that resists forgery, and a tick would pay for it over the whole arena. On a processor without SHA extensions (i5-8400) SHA-256
+took 32.4 ms over a 4 MiB arena, almost two ticks at 60 Hz; this takes 0.58 ms (`src/std/README.md`). Two states that differ by accident
+share a hash with odds of 2^-128. Anything that names, fetches, orders or signs takes SHA-256 or SHA-384 as before: the chain, `sim_plan`,
+a snapshot's name and the checkpoint's own (`spec/input.md` §3, §4). A state that came from elsewhere is accepted by its snapshot's name,
+never by this hash.
+
+**XXH3-128** is the 128-bit form of XXH3 with seed 0 and the default secret ([specification](https://github.com/Cyan4973/xxHash/blob/v0.8.3/doc/xxhash_spec.md),
+version 0.2.0), and its 16 bytes are the canonical ones, the high half first and each half big-endian, as `xxh128sum` prints them.
+The C# reference is `bootstrap/Formats/Xxh3.cs`, the language's `src/std/xxh3.puck`, and both are held to the values xxHash publishes
+([`xxh3-128/`](vectors/README.md#xxh3-128)). In the formats it is a `Fingerprint`, a type of its own, so it never stands where a digest should.
+
+The two levels say which block differs, and let a node recompute only the blocks a tick can write (known from effects). The value is
+always the hash of every block's current bytes; genesis and every migration hash all blocks.
 
 `sim_plan` is the hash of the plan's simulation section (`spec/plan.md` §2), so a presentation-only edit leaves the state
 hash unchanged. Authority metadata (epoch, lease holder, replica set) is not in the arena and not in the hash: it lives
-in the chain and the lease (`spec/input.md`). A node may recompute only the blocks a tick can write (known from
-effects), but the value is always the hash of every block's current bytes; genesis and every migration hash all
-blocks.
+in the chain and the lease (`spec/input.md`).
 
 ## 10. Present blocks and snapshot tags
 
@@ -237,18 +261,19 @@ interpolates across schemas.
 | `LAY03` | `type {i} points at type {j}, which is not earlier in the table; list types children first` |
 | `LAY04` | `{type} is not allowed by rule {rule}: state holds no floats, and push and uniform blocks hold only i32, u32, f32, f16 and their vectors, arrays and structs` |
 | `LAY05` | `{what} is {actual} but the layout rules give {expected}; recompute offsets with spec/layout.md §2` |
-| `LAY06` | `key '{key}' is used twice in a struct (as a field, a was entry or a retired key); keys are never reused, so pick a new key` |
-| `LAY07` | `field '{path}' disappeared but its key is not retired; add '{key}' to the struct's retired keys, or keep the field` or `{field or instance} '{path}' lost the earlier key '{key}'; keep its rename lineage` |
-| `LAY08` | `'{path}' changes from {old} to {new}, which cannot be derived; keep the type, or add a migrate that assigns it` |
+| `LAY06` | `key '{key}' is used twice in a struct or an enum (as a field or value, a was entry or a retired key); keys are never reused, so pick a new key` |
+| `LAY07` | `field '{path}' disappeared but its key is not retired; add '{key}' to the struct's retired keys, or keep the field` or `{field, value or instance} '{path}' lost the earlier key '{key}'; keep its rename lineage`; for an enum's value `value '{path}' disappeared and is not retired; add 'retired {key} = {number}' to the enum, or keep the value`, or `value '{path}' disappeared and '{other}' has its number {number}; write '{other} = {number} from {key}' if it is the same value renamed, or give it another number`, or `value '{path}' is no longer retired; keep 'retired {key} = {number}', since live state may hold it` |
+| `LAY08` | `'{path}' changes from {old} to {new}, which cannot be derived; keep the type, or add a migrate that assigns it` or `'{path}' has the number {new}, and the state that runs holds it as {old}; keep the number, or add a migrate that says by name what each becomes` or `'{path}' retires with {new}, but its number {old} stays reserved; retire it with {old}` |
 | `LAY09` | `a handle cannot leave its block: {where} holds a handle; send the value it names instead` |
 | `LAY10` | `restored bytes break the layout at offset {offset}: {reason}; the snapshot is corrupt or from another layout, so fetch it again by hash` |
 | `LAY11` | `key '{key}' is not 1 to 64 characters of A-Z, a-z, 0-9 and _; rename it` |
 | `LAY12` | `default run at {offset} is not canonical (runs are maximal stretches of non-zero bytes, sorted, inside the block); rewrite it with the descriptor writer` |
 | `LAY13` | `a handle names '{pool}', which is not a pool in this block; name the field path of the pool it indexes` |
 | `LAY14` | `a stream inside {where} would share one seed with its neighbours; give each stream its own field` |
+| `LAY15` | `number {number} of '{key}' is another value's (or a retired one's), or is outside {type}; give each value a number of its own` |
 | `LAY99` | `layout descriptor is not in canonical form at byte {offset}; rewrite it with the descriptor writer` |
 
 ## Vectors
 
-The index has [`layout/`](vectors/README.md#layout) for descriptors, [`state/`](vectors/README.md#state) for arenas with their state hashes, [`restore/`](vectors/README.md#restore) for §8's checks and
-[`present/`](vectors/README.md#present) for slots.
+The index has [`layout/`](vectors/README.md#layout) for descriptors, [`state/`](vectors/README.md#state) for arenas with their state hashes, [`restore/`](vectors/README.md#restore) for §8's checks,
+[`present/`](vectors/README.md#present) for slots and [`xxh3-128/`](vectors/README.md#xxh3-128) for the values xxHash publishes for XXH3.

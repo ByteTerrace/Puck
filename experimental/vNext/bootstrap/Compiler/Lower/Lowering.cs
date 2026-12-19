@@ -67,14 +67,14 @@ public sealed class Lowering {
             Tables = module.Tables.ToArray(),
             Cells = module.Cells.ToArray(),
             Externals = module.Externals.Select(e => new External(e.Name, e.Convention, e.Library ?? "", e.Symbol, e.Version,
-                e.Parameters.Select(p => p.Pir!).ToArray(), e.Result == Ty.None ? Seq<PType>.Empty : new[] { e.Result.Pir! }, e.Variadic, e.Effect)).ToArray(),
+                e.Parameters.Select(p => p.Held!).ToArray(), e.Result == Ty.None ? Seq<PType>.Empty : new[] { e.Result.Held! }, e.Variadic, e.Effect)).ToArray(),
         };
     }
 
     /// <summary>The pass's push block, at the offsets the gpu rule gives (spec/layout.md §2).</summary>
     public static PushBlock Block(PassSymbol pass) {
-        var (size, _, offsets) = Measure.Struct(new StructType(pass.Push.Select(p => new Field(p.Variable.Name, p.Variable.Type.ToLayout())).ToArray()), LayoutRule.Gpu);
-        return new PushBlock(pass.Name, size, pass.Push.Select((p, i) => new PushMember(offsets[i], p.Variable.Name, p.Variable.Type.Pir!)).ToArray());
+        var (size, _, offsets) = Measure.Struct(PassSymbol.PushLayout(pass.Push), LayoutRule.Gpu);
+        return new PushBlock(pass.Name, size, pass.Push.Select((p, i) => new PushMember(offsets[i], p.Variable.Name, p.Variable.Type.Held!)).ToArray());
     }
 
     static Seq<Binding?> Unbound(int n) => new Binding?[n];
@@ -104,6 +104,10 @@ public sealed class Lowering {
         var (old, made) = (b.Parameter("old", PType.Ptr), b.Parameter("new", PType.Ptr));
         b.Parameter("env", PType.Ptr);
         b.Old = old;
+        // A field that only the arms of an if or a match assign has a value after them, so it has one before.
+        foreach (var field in module.Fields.Where(x => !f.Body.Any(s => s is Store { Place.Root: var root } && root == x.Variable))) {
+            b.Set(field.Variable, b.Zeros(field.Variable.Type));
+        }
         b.Run(f.Body);
         foreach (var field in module.Fields) {
             b.StoreAll(module.State!, field.Variable.Index, b.Get(field.Variable), made);
@@ -130,7 +134,7 @@ public sealed class Lowering {
             bindings.Add(new Binding(p.Index == 0 ? "vertex_index" : "instance_index"));
         }
         foreach (var m in pass.Push) {
-            b.Set(m.Variable, [b.Emit(v => new PushLoad(v, pass.Name, m.Variable.Name), m.Variable.Name, m.Variable.Type.Pir!)]);
+            b.Set(m.Variable, [b.Emit(v => new PushLoad(v, pass.Name, m.Variable.Name), m.Variable.Name, m.Variable.Type.Held!)]);
         }
         b.Run(f.Body);
         return b.Finish(f.Name, f.Result.Leaves.ToArray(), Effect.Gpu, b.Returned()) with {
@@ -207,7 +211,7 @@ public sealed class Lowering {
             return v;
         }
 
-        Value[] Zeros(Ty type) => [.. type.Leaves.Where(l => l.Kind != Kind.Ptr || !l.IsVector).Select(Zero)];
+        public Value[] Zeros(Ty type) => [.. type.Leaves.Where(l => l.Kind != Kind.Ptr || !l.IsVector).Select(Zero)];
 
         /// <summary>PIR has no address literals: a null is the u64 zero, converted.</summary>
         Value Zero(PType type) => type.Kind == Kind.Ptr ? Emit(v => new Conversion(v, ConvertOp.Convert, Constant(PType.Of(Kind.U64), 0)), "null", PType.Ptr) : Constant(type, 0);
@@ -414,7 +418,7 @@ public sealed class Lowering {
 
         /// <summary>for i in a..b: a constant count is the loop's own bound; otherwise the end is tested each time.</summary>
         void Counted(Count c) {
-            var type = c.First.Type.Pir!;
+            var type = c.First.Type.Held!;
             var (first, last) = (c.First is Literal a ? a.Range.Low : (BigInteger?)null, c.Last is Literal b ? b.Range.Low : (BigInteger?)null);
             var merged = Merged(c.Body);
             var leaves = c.Body.Any(MayLeaveLoop);
@@ -531,7 +535,7 @@ public sealed class Lowering {
                 case Literal l when l.Type == Ty.Ptr:
                     return [Zero(PType.Ptr)];
                 case Literal l:
-                    return [Constant(l.Type.Pir!, [.. l.Lanes])];
+                    return [Constant(l.Type.Held!, [.. l.Lanes])];
                 case Read r: {
                     var values = r.Place.Root.Kind == VariableKind.Old ? Previous(r.Place.Root) : now[r.Place.Root];
                     return r.Place.Lane >= 0 ? [Lane(values[r.Place.Leaf], r.Place.Lane)] : values[r.Place.Leaf..(r.Place.Leaf + r.Place.Count)];
@@ -550,11 +554,11 @@ public sealed class Lowering {
                             (a, b) = (Proved(a, o.A, false), Proved(b, o.B, false));
                         }
                     }
-                    return [Emit(v => new Binary(v, o.Op, o.Mode, a, b), "t", o.Type.Pir!)];
+                    return [Emit(v => new Binary(v, o.Op, o.Mode, a, b), "t", o.Type.Held!)];
                 }
                 case Apply a: {
                     var x = One(a.A);
-                    return [Emit(v => new Pir.Unary(v, a.Op, x), "t", a.Type.Pir!)];
+                    return [Emit(v => new Pir.Unary(v, a.Op, x), "t", a.Type.Held!)];
                 }
                 case Comparison c: {
                     var (a, b) = (One(c.A), One(c.B));
@@ -578,17 +582,17 @@ public sealed class Lowering {
                 }
                 case Limit l: {
                     var (x, lo, hi) = (One(l.X), One(l.Low), One(l.High));
-                    return [Emit(v => new Clamp(v, x, lo, hi), "t", l.Type.Pir!)];
+                    return [Emit(v => new Clamp(v, x, lo, hi), "t", l.Type.Held!)];
                 }
                 case Cast c: {
                     var x = One(c.A);
-                    return [Emit(v => new Conversion(v, c.Op, x), "t", c.Type.Pir!)];
+                    return [Emit(v => new Conversion(v, c.Op, x), "t", c.Type.Held!)];
                 }
                 case Build b when b.Type is Ty.Record:
                     return [.. b.Parts.SelectMany(Eval)];
                 case Build b: {
                     var lanes = b.Parts.Select(One).ToList().SelectMany(v => v.Type.IsVector ? Enumerable.Range(0, v.Type.Lanes).Select(i => Lane(v, i)) : [v]).ToArray();
-                    return [Emit(v => new Construct(v, lanes), "t", b.Type.Pir!)];
+                    return [Emit(v => new Construct(v, lanes), "t", b.Type.Held!)];
                 }
                 case Pick p: {
                     var values = Eval(p.From);
@@ -596,7 +600,7 @@ public sealed class Lowering {
                 }
                 case TableRead t: {
                     var at = Proved(One(t.At), t.At, true);
-                    return [Emit(v => new Lookup(v, t.Table, at), "t", t.Type.Pir!)];
+                    return [Emit(v => new Lookup(v, t.Table, at), "t", t.Type.Held!)];
                 }
                 case MemoryRead m: {
                     var (at, offset) = Address(m.At);
@@ -608,7 +612,7 @@ public sealed class Lowering {
                     var at = One(x.At);
                     var expected = x.Expected is { } e2 ? One(e2) : null;
                     var operand = One(x.Operand);
-                    return [Emit(v => new Atomic(v, x.Op, at, 0, expected, operand), "was", x.Type.Pir!)];
+                    return [Emit(v => new Atomic(v, x.Op, at, 0, expected, operand), "was", x.Type.Held!)];
                 }
                 case Advance a: {
                     var from = One(a.From);
@@ -620,15 +624,15 @@ public sealed class Lowering {
                 }
                 case WideProduct p: {
                     var (a, b) = (One(p.A), One(p.B));
-                    return [Emit(v => new MultiplyWide(v, a, b), "t", p.Type.Pir!)];
+                    return [Emit(v => new MultiplyWide(v, a, b), "t", p.Type.Held!)];
                 }
                 case ShaStep h: {
                     var words = h.Words.Select(One).ToArray();
-                    return [Emit(v => new Sha256Step(v, h.Op, words), "t", h.Type.Pir!)];
+                    return [Emit(v => new Sha256Step(v, h.Op, words), "t", h.Type.Held!)];
                 }
                 case ProcessorQuery q: {
                     var (leaf, subleaf) = (One(q.Leaf), One(q.Subleaf));
-                    return [Emit(v => new CpuId(v, leaf, subleaf), "cpu", q.Type.Pir!)];
+                    return [Emit(v => new CpuId(v, leaf, subleaf), "cpu", q.Type.Held!)];
                 }
                 case CarryStep c: {
                     var (a, b, into) = (One(c.A), One(c.B), One(c.In));

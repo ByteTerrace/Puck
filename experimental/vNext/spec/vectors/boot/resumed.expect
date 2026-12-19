@@ -1,9 +1,9 @@
 meaning: a restarted node told to resume the slice after tick 300 from checkpoint/slice
 expect: accept
-sha256: 16e0bb143a544bf08fb4bf3cec2b2102c58ced76c27e4717c29dd01b23f33c35
+sha256: af09b9efe6b193b1f0d54a97b7472ee0ec68c18881bf2690282150dae75ed768
 reason: restart
 run-ordinal: 0
 manifest: 1 453fdf494d58b529ce04b49b0c1e8ea9ed8a143f6313118e437058445a3fabae
 node-plan: dd74468d79b7a5e2bad7aaad9d3dab5fd26f539a20e83431c96124228a4c90e3
 worlds: slice:6adffdc8:67fc35c1:live
-checkpoints: slice:f36067b2
+checkpoints: slice:53b5d33c

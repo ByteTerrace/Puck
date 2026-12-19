@@ -417,9 +417,9 @@ public static class NodeAdmissionLaws {
             }
             export fn delayed(name: ptr) -> u32 {
               let plan = load(ptr, address(original) + 16)
-              var match = true
-              for i in 0..32 { if load(u8, name + i) != load(u8, plan + i) { match = false } }
-              if match {
+              var asked = true
+              for i in 0..32 { if load(u8, name + i) != load(u8, plan + i) { asked = false } }
+              if asked {
                 let result = pause(load(ptr, address(original) + 8), address(original) + 24, 0, 120000000)
               }
               return fetch(load(ptr, address(original)), name)

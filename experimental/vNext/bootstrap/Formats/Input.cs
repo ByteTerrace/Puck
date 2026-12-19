@@ -297,15 +297,16 @@ public sealed record Lease(Digest World, uint Epoch, Digest Holder, ulong FromTi
 }
 
 /// <summary>A checkpoint (spec/input.md §4): a product.</summary>
-public sealed record Checkpoint(Digest World, uint Epoch, ulong Tick, Digest Chain, Digest Plan, Digest State, Digest Snapshot) {
-    public byte[] Encode() => new ByteWriter().Bytes(Hash.Tag("puck.checkpoint.v1")).D(World).U32(Epoch).U64(Tick).D(Chain).D(Plan).D(State).D(Snapshot).ToArray();
+public sealed record Checkpoint(Digest World, uint Epoch, ulong Tick, Digest Chain, Digest Plan, Fingerprint State, Digest Snapshot) {
+    static byte[] Tag => Hash.Tag("puck.checkpoint.v2");
+    public static int Size => Tag.Length + 32 + 4 + 8 + 32 + 32 + Fingerprint.Size + 32;
+    public byte[] Encode() => new ByteWriter().Bytes(Tag).D(World).U32(Epoch).U64(Tick).D(Chain).D(Plan).F(State).D(Snapshot).ToArray();
 
     public static Checkpoint Decode(ReadOnlySpan<byte> bytes) {
-        var tag = Hash.Tag("puck.checkpoint.v1");
-        Require.That(bytes.Length == tag.Length + 32 + 4 + 8 + 32 * 4 && bytes[..tag.Length].SequenceEqual(tag), "INP01",
-            $"a checkpoint is {tag.Length + 172} bytes starting with its tag, not {bytes.Length}; the record is truncated: fetch it again");
-        var r = new ByteReader(bytes, "INP01", "checkpoint") { Position = tag.Length };
-        return new Checkpoint(r.D("world"), r.U32("epoch"), r.U64("tick"), r.D("chain"), r.D("plan"), r.D("state"), r.D("snapshot"));
+        Require.That(bytes.Length == Size && bytes[..Tag.Length].SequenceEqual(Tag), "INP01",
+            $"a checkpoint is {Size} bytes starting with its tag, puck.checkpoint.v2, not {bytes.Length}; the record is truncated or another version's: fetch it again");
+        var r = new ByteReader(bytes, "INP01", "checkpoint") { Position = Tag.Length };
+        return new Checkpoint(r.D("world"), r.U32("epoch"), r.U64("tick"), r.D("chain"), r.D("plan"), r.F("state"), r.D("snapshot"));
     }
 }
 

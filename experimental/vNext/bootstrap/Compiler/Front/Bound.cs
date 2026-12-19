@@ -24,7 +24,7 @@ public readonly record struct Place(Variable Root, int Leaf, int Count, int Lane
 // ---- expressions, typed, with what is proved of their value
 
 public abstract record Expr(Ty Type) {
-    public Range Range { get; init; } = Type.Pir is { } t ? Range.Of(t) : default;
+    public Range Range { get; init; } = Type.Held is { } t ? Range.Of(t) : default;
     /// <summary>
     /// Whether it may be evaluated before its turn comes: it reads no memory, has no effect, and rests on no range that
     /// only a condition around it proves: a plain + past its range has no meaning (spec/arithmetic.md §3), and a fact about an
@@ -57,7 +57,7 @@ public sealed record TableRead(Ty Type, string Table, Expr At) : Expr(Type) { pu
 /// <c>w.seats[i].score</c>. As a value it is read; an assignment, <c>&amp;</c> and <c>address</c> take the place itself.
 /// </summary>
 public sealed record MemoryRead(Ty Type, Expr At) : Expr(Type) { public override bool Eager => false; }
-/// <summary>The same bits under another type: a reference or the host as the address it is, and back.</summary>
+/// <summary>The same bits under another type: a reference or the host as the address it is, an enum as its number, and back.</summary>
 public sealed record Retyped(Ty Type, Expr A) : Expr(Type) { public override bool Eager => A.Eager; }
 /// <summary><c>exchange</c>, <c>add</c> and <c>swap_if</c>: a word read and written as one step.</summary>
 public sealed record AtomicUpdate(Ty Type, AtomicOp Op, Expr At, Expr? Expected, Expr Operand) : Expr(Type) { public override bool Eager => false; }
@@ -138,6 +138,9 @@ public sealed class PassSymbol(string name) {
     public FunctionSymbol? Vertex { get; set; }
     public FunctionSymbol? Fragment { get; set; }
     public int Draw { get; set; } = 3;
+
+    /// <summary>Some push members as the gpu rule lays them out: a shader has an enum as its number.</summary>
+    public static StructType PushLayout(IEnumerable<PushMemberSymbol> members) => new([.. members.Select(p => new Field(p.Variable.Name, Verifier.ToLayout(p.Variable.Type.Held!)))]);
 }
 
 /// <summary>A checked module: everything lowering, the interface and the composer read.</summary>
@@ -160,6 +163,17 @@ public sealed class ModuleSymbol(string name, Syntax syntax) {
     public string? Implements { get; set; }
     /// <summary>The structs the module declares, by name: what <c>Name(p)</c> and <c>size(Name)</c> lay out.</summary>
     public Dictionary<string, Ty.Record> Structs { get; } = new(StringComparer.Ordinal);
+    /// <summary>Each struct, enum and set it declares, as written: where a refusal about one points.</summary>
+    public Dictionary<string, Syntax> Declarations { get; } = new(StringComparer.Ordinal);
+    /// <summary>The types and constants it exports, as other modules see them, by name.</summary>
+    public SortedDictionary<string, Ty> Types { get; } = new(StringComparer.Ordinal);
+    public SortedDictionary<string, InterfaceConstant> Constants { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// A type as an export passes it. A reference to a struct that is not exported is an address to callers: what lies there
+    /// is this module's own business, and an edit of it rebuilds none of them.
+    /// </summary>
+    public Ty Outward(Ty type) => type is Ty.Ref { Target: { Home: "" } own } && !Types.ContainsKey(own.Name) ? Ty.Ptr : type.Homed(Name);
 
     /// <summary>
     /// A declared struct as memory lays it out (spec/layout.md §2, the state rule, an address as its u64), the placement

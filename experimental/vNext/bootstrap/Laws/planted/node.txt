@@ -13,7 +13,7 @@ in: src/node/scheduler.puck
 laws: node/
 
 bug: the state hash leaves out the last page
-in: src/node/scheduler.puck
+in: src/node/states.puck
 - for i in 0..blocks bound 1048576 {
 + for i in 0..sat(blocks - 1) bound 1048576 {
 laws: node/
@@ -47,8 +47,8 @@ laws: node/
 
 bug: a restored arena is not compared with its hash
 in: src/node/scheduler.puck
-- return if Bytes.equal(state, held + 127, 32) then 0 else 6017
-+ return 0
+- return if Bytes.equal(state, held + 127, 16) then Refusal.none else Refusal.snapshot
++ return Refusal.none
 laws: node/ checkpoint/ restore/
 
 bug: a restored arena may hold bytes past its last block

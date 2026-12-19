@@ -5,7 +5,8 @@ import Plans
 import Reader
 import Sha256
 
-struct Env { tick: u64 world: ptr reason: ptr length: u32 zero: u32 }
+// MigrateEnv (spec/abi.md §1): what a migrate is given, and where its refusal's reason goes.
+export struct Env { tick: u64 world: ptr reason: ptr length: u32 zero: u32 }
 
 foreign puck { fn carry(before: ptr, after: ptr, env: ptr) -> u32 }
 
@@ -100,11 +101,15 @@ fn widen(to: ptr, from: ptr, count: u32, narrow: u32, wide: u32, signed: bool) {
     var value: u64 = 0
     if narrow == 1 { value = if signed then wrap(u64(load(i8, at))) else u64(load(u8, at)) }
     else if narrow == 2 { value = if signed then wrap(u64(load(i16, at))) else u64(load(u16, at)) }
-    else { value = if signed then wrap(u64(load(i32, at))) else u64(load(u32, at)) }
+    else if narrow == 4 { value = if signed then wrap(u64(load(i32, at))) else u64(load(u32, at)) }
+    else { value = load(u64, at) }
     let out = to + wrap(u64(i) * u64(wide))
     if wide == 2 { store(u16, out, wrap(u16(value))) }
     else if wide == 4 { store(u32, out, wrap(u32(value))) }
-    else { store(u64, out, value) }
+    else {
+      store(u64, out, value)
+      if wide == 16 { store(u64, out + 8, if signed and value >> 63 != 0 then 0xffffffffffffffff else 0) }
+    }
   }
 }
 

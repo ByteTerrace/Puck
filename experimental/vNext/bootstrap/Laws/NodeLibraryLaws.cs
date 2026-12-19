@@ -7,7 +7,7 @@ namespace Puck.Laws;
 
 /// <summary>The node's own libraries (src/node), compiled, mapped by the stub and called, against the C# formats that define the spec's bytes.</summary>
 public static unsafe class NodeLibraryLaws {
-    static readonly Shared<MappedModules> Code = new("the node's libraries, mapped", () => new MappedModules(MappedModules.Node.Value, "Migrations", "Devices", "Presents", "Inputs"));
+    static readonly Shared<MappedModules> Code = new("the node's libraries, mapped", () => new MappedModules(MappedModules.Node.Value, "Migrations", "Devices", "Presents", "Inputs", "States"));
 
     static ulong Call(string module, string export, params long[] args) => Code.Value.Call(module, export, args);
 
@@ -24,6 +24,34 @@ public static unsafe class NodeLibraryLaws {
     }
 
     static string Expected(Vector v) => v.Expect == "accept" ? "accept" : v.Expect["refuse ".Length..];
+
+    /// <summary>The node's state hash is the reference's over arenas of one block to seventy, and each of its parts moves it (spec/layout.md §9).</summary>
+    [Law("node/state-hash")]
+    public static void States() {
+        var rng = new Random(9);
+        using var names = new Room(64);
+        using var at = new Room(Fingerprint.Size);
+        rng.NextBytes(names.Span);
+        for (var blocks = 1; blocks <= 70; blocks++) {
+            using var arena = new Room(blocks * StateHash.BlockSize);
+            rng.NextBytes(arena.Span);
+            var tick = (ulong)rng.NextInt64();
+            Fingerprint Both(string what) {
+                Call("States", "hash", names, (long)tick, names + 32, arena, blocks, at);
+                var got = Fingerprint.Read(at.Span);
+                Assert.Equal(StateHash.Compute(new Digest(names.Span[..32]), tick, new Digest(names.Span[32..]), arena.Span), got, $"{blocks} blocks, {what}");
+                return got;
+            }
+            var seen = new HashSet<Fingerprint> { Both("as they are") };
+            arena.Span[rng.Next(arena.Span.Length)] ^= 1;
+            seen.Add(Both("with a bit of the arena turned"));
+            names.Span[rng.Next(64)] ^= 1;
+            seen.Add(Both("with a bit of the world or the plan turned"));
+            tick++;
+            seen.Add(Both("at the next tick"));
+            Assert.Equal(4, seen.Count, $"{blocks} blocks: four states, four hashes");
+        }
+    }
 
     // ---- plans
 
@@ -108,7 +136,7 @@ public static unsafe class NodeLibraryLaws {
         (image[0], image[1], image[bare.Locate("tail").Offset], image[^1]) = (9, 8, 7, 6);
         var made = new LayoutDescriptor(LayoutRule.State, root, image);
         var rng = new Random(3);
-        foreach (var d in new[] { Slice.StickLayout, Slice.Shape, Slice.WorldBlock, Slice.ShapeWithSpin, Slice.ShapeIntPos, made }) {
+        foreach (var d in new[] { Slice.StickLayout, Slice.Shape, Slice.WorldBlock, Slice.ShapeWithSpin, Slice.ShapeIntPos, Slice.Named, made }) {
             Assert.Equal("accept", Name(OpenLayout(d.Encode(), out var from, out var view)), $"{d.Root} opens");
             Assert.Equal((ulong)d.Size, Call("Layouts", "extent", view), $"{d.Root}'s size");
             using var block = new Room(d.Size);
@@ -127,12 +155,12 @@ public static unsafe class NodeLibraryLaws {
         }
         foreach (var v in VectorFiles.All.Where(v => v.Dir == "layout")) {
             var code = Name(OpenLayout(v.Bytes, out var from, out var view));
-            // The node takes state layouts of what the language has, and reads no names: LAY06, LAY11 and LAY13 are the composer's.
+            // The node takes state layouts of what the language has, and reads no names or an enum's numbers: LAY06, LAY11, LAY13 and LAY15 are the composer's.
             if (v.Expect == "accept") {
                 var d = LayoutDescriptor.Decode(v.Bytes);
                 Assert.Equal(d.Rule == LayoutRule.Gpu ? "LAY04" : d.Root.Fields.Any(f => f.Type is PoolType) ? "NOD02" : "accept", code, $"layout/{v.Name}");
             } else {
-                Assert.True(code != "accept" || Expected(v) is "LAY06" or "LAY11" or "LAY10" or "LAY99", $"layout/{v.Name}: {v.Expect}, and the node's reader says {code}");
+                Assert.True(code != "accept" || Expected(v) is "LAY06" or "LAY11" or "LAY10" or "LAY15" or "LAY99", $"layout/{v.Name}: {v.Expect}, and the node's reader says {code}");
             }
             from.Dispose();
             view.Dispose();

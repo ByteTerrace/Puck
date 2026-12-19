@@ -13,6 +13,7 @@ world or an empty recording leaves a trial unpromoted. The device ring has capac
 | `scheduler` | the world table, the ticks, prepare and switch, reports, `run` and its worker |
 | `plans` `layouts` `migrations` `inputs` `boots` | read the spec's formats and run what they describe |
 | `presents` | the present region's slots (`spec/layout.md` §10) |
+| `states` | the state hash (`spec/layout.md` §9) |
 | `devices` | the platform's event ring, and seats' commands from it (`spec/input.md` §7) |
 | `frames` | the platform, swapchain and frame threads, through Os and the shared GPU executor |
 | `reader` | bounds-checked fields in order |
@@ -45,6 +46,8 @@ through the stub against the shared model over real plan hashes. `node/golden-tr
 of `spec/vectors/chain/slice-trace.txt`.
 
 ## World and candidate states
+
+Each is an enum in `scheduler.puck` (`WorldState`, `CandidateState`), and memory holds the numbers below.
 
 | `world.state` | Set by | Then |
 |---|---|---|
@@ -135,6 +138,8 @@ is said with its refusal, and the world starts at its plan's genesis.
 ## Refusals
 
 A report and a log line carry the code of the spec the bytes broke (`PLN`, `LAY`, `INP`, `BUD`, `PKM`), or one of these.
+`Refusal` in `scheduler.puck` names every code this module gives or has words for, and `said` is a `match` over it, so a new one
+without words does not compile. The readers give their spec's other codes as numbers.
 
 | Code | Meaning |
 |---|---|

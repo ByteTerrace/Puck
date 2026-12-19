@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Security.Cryptography;
 using System.Text;
 using Puck.Compiler.X64;
 using Puck.Executables;
@@ -62,31 +61,11 @@ public sealed record ModuleProduct(string Name, Digest BuildKey, ModuleInterface
 /// <summary>Compiles one checked module to its products.</summary>
 public static class Builder {
     /// <summary>
-    /// The compiler's identity (spec/plan.md §1): the SHA-256 of its deterministic Release build, which is puckc and the
-    /// vNext libraries it runs on, each as its file name and bytes, in name order.
-    /// </summary>
-    public static Digest CompilerId { get; } = Identify();
-
-    static Digest Identify() {
-        var own = typeof(Builder).Assembly;
-        var names = own.GetReferencedAssemblies().Select(a => a.Name!).Where(n => n.StartsWith("Puck.", StringComparison.Ordinal)).Append(own.GetName().Name!).Order(StringComparer.Ordinal);
-        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        foreach (var name in names) {
-            var path = Path.Combine(AppContext.BaseDirectory, name + ".dll");
-            if (File.Exists(path)) {
-                hash.AppendData(Encoding.ASCII.GetBytes(name + "\n"));
-                hash.AppendData(File.ReadAllBytes(path));
-            }
-        }
-        return new Digest(hash.GetHashAndReset());
-    }
-
-    /// <summary>
     /// A module's build key. A module that migrates also imports its predecessor's state layout, named <c>old</c>: its
     /// image depends on it, so its key does (spec/plan.md §1).
     /// </summary>
     public static Digest Key(Digest compiler, Syntax module, string name, IEnumerable<(string Name, Digest Interface)> imports, LayoutDescriptor? previous) =>
-        BuildKey.Of(BuildKey.Source([($"{module.Tree.Source.Path}/{name}", Encoding.UTF8.GetBytes(module.Text))]), compiler, BuildKey.Target, "",
+        BuildKey.Of(BuildKey.Source(name, Encoding.UTF8.GetBytes(module.Text)), compiler, BuildKey.Target, "",
             previous is null ? imports : imports.Append(("old", previous.Hash)));
 
     public static ModuleProduct Build(ModuleSymbol symbol, Digest key, IReadOnlyDictionary<string, ModuleInterface> imports, Stages stages, DeclaredInterface? implemented = null) {
@@ -100,7 +79,8 @@ public static class Builder {
         var signatures = cpu.Functions.ToDictionary(f => f.Name, StringComparer.Ordinal);
         ulong Operations(string f) => Cost.Operations(cpu, f, e => ImportCost(e, x => x.Operations));
         var face = new ModuleInterface(symbol.Name, symbol.Inputs.Select(i => (i.Name, new LayoutDescriptor(LayoutRule.State, (StructType)i.Type.ToLayout()).Hash)).ToArray(),
-            exported.Select(e => new InterfaceExport(e, Linker.SignatureOf(signatures[e]), ParameterTypes(symbol, e, signatures[e]), signatures[e].Results.Count == 0 ? "" : signatures[e].Results[0].ToString(), signatures[e].Effect, ModuleInterface.Class(Operations(e)), ModuleInterface.Class(code.Function(e).Stack))).ToArray());
+            exported.Select(e => TypesOf(symbol, e, signatures[e]) is var (parameters, result) ? new InterfaceExport(e, Linker.SignatureOf(signatures[e]), parameters, result, signatures[e].Effect, ModuleInterface.Class(Operations(e)), ModuleInterface.Class(code.Function(e).Stack)) : null!).ToArray(),
+            symbol.Types.Values.ToArray(), symbol.Constants.Values.ToArray());
         // An implementation's interface is the declared one, once it conforms: so every implementation has one hash.
         if (implemented is not null) {
             face = InterfaceChecker.Conform(face, implemented);
@@ -135,11 +115,10 @@ public static class Builder {
         });
     }
 
-    /// <summary>An export's parameter types as importers check them: the HostTable stays Host, so an importer passes it on.</summary>
-    static Seq<string> ParameterTypes(ModuleSymbol symbol, string export, Function f) {
-        var declared = symbol.Functions.FirstOrDefault(x => x.Name == export);
-        return f.Params.Select((p, i) => declared is not null && i < declared.Parameters.Count && declared.Parameters[i].Type == Ty.Host ? "Host" : p.Type.ToString()).ToArray();
-    }
+    /// <summary>An export's types as importers check them: what it declares, or for a tick the addresses it takes.</summary>
+    static (Seq<Ty> Parameters, Ty Result) TypesOf(ModuleSymbol symbol, string export, Function f) =>
+        symbol.Functions.FirstOrDefault(x => x.Name == export) is { } declared ? (declared.Parameters.Select(p => symbol.Outward(p.Type)).ToArray(), symbol.Outward(declared.Result))
+            : (f.Params.Select(p => (Ty)new Ty.Plain(p.Type)).ToArray(), Ty.None);
 
     static List<string> ExportsOf(ModuleSymbol symbol) => [.. symbol.Tick is null ? Array.Empty<string>() : ["tick"], .. symbol.Functions.Where(f => f.Exported).Select(f => f.Name)];
 
@@ -150,7 +129,7 @@ public static class Builder {
         LayoutDescriptor? push = null;
         var parts = new List<PushPart>();
         if (pass.Push.Count > 0) {
-            push = new LayoutDescriptor(LayoutRule.Gpu, new StructType(pass.Push.Select(p => new Field(p.Variable.Name, p.Variable.Type.ToLayout())).ToArray()));
+            push = new LayoutDescriptor(LayoutRule.Gpu, PassSymbol.PushLayout(pass.Push));
             add(push.Encode());
             var (_, _, offsets) = Measure.Struct(push.Root, LayoutRule.Gpu);
             for (var i = 0; i < pass.Push.Count; i++) {

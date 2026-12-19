@@ -273,6 +273,27 @@ public static unsafe class ProductLaws {
         Assert.Equal(string.Join('\n', Names(a)), string.Join('\n', Names(b)), $"{what}: the names from a compiler with another identity");
     }
 
+    /// <summary>
+    /// A module's build key is of the module, not of where its file lies: the same modules given with two sets of paths, whose common
+    /// roots differ, have the same keys, so one machine's build association answers another's question (spec/plan.md §1).
+    /// </summary>
+    [Law("products/key-ignores-path")]
+    public static void KeyIgnoresPath() {
+        static Compiled Given(params string[] directories) {
+            var files = Files.Find(directories.Select(d => Path.Combine(Paths.Root, d)));
+            var root = Files.Root(files);
+            return new Session().Compile([.. files.Select(f => Files.Read(root, f))], false);
+        }
+        var (alone, among) = (Given("worlds/slice"), Given("worlds/slice", "src/std"));
+        var std = Given("src/std");
+        Assert.True(alone.Succeeded && among.Succeeded && std.Succeeded, string.Join("\n", alone.Diagnostics.Concat(among.Diagnostics).Concat(std.Diagnostics)));
+        Assert.True(alone.Modules["shape"].Symbol!.Source.Path != among.Modules["shape"].Symbol!.Source.Path, "the two name the slice's file differently");
+        foreach (var m in alone.Modules.Values.Concat(std.Modules.Values)) {
+            Assert.Equal(m.BuildKey, among.Modules[m.Name].BuildKey, $"{m.Name}'s build key from two sets of paths");
+            Assert.Equal(m.Image, among.Modules[m.Name].Image, $"{m.Name}'s image from two sets of paths");
+        }
+    }
+
     internal static string NamesPath => Path.Combine(Paths.Vectors, "products", "names.txt");
 
     /// <summary>The table of spec/vectors/products/names.txt, from the compiler as it is.</summary>

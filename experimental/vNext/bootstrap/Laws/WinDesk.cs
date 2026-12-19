@@ -145,6 +145,20 @@ public sealed unsafe partial class WinDesk : IDisposable {
     /// <summary>The title of the window that has the foreground.</summary>
     public static string Foremost => Title(GetForegroundWindow());
 
+    /// <summary>Keeps another program's window over the others, where it is and without giving it the keyboard.</summary>
+    public static void Raise(nint window) => _ = SetWindowPos(window, -1, 0, 0, 0, 0, 0x13);
+
+    /// <summary>The title of what lies over the middle of a program's window, or null when nothing does.</summary>
+    public static string? Cover(nint window) {
+        if (window == 0 || GetClientRect(window, out var r) == 0) {
+            return null;
+        }
+        var middle = new Point { X = r.Right / 2, Y = r.Bottom / 2 };
+        _ = ClientToScreen(window, ref middle);
+        var there = GetAncestor(WindowFromPoint(middle), 2);
+        return there == window ? null : Title(there);
+    }
+
     /// <summary>Clicks the window, which gives it the keyboard, and lets its events pass.</summary>
     public void Activate() {
         Click(Middle);

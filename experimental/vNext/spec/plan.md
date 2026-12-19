@@ -9,11 +9,10 @@ the reference migration interpreter are `bootstrap/Formats/Plan.cs` and `Migrati
 ## 1. Products and their keys
 
 ```
-source_hash = SHA-256(tag("puck.source.v1") ‖ u32 n ‖ (str path ‖ u64 length ‖ bytes)*n)
-                 the module's files sorted by path (bytewise on UTF-8), paths unique, relative, '/'-separated,
-                 no empty, '.' or '..' segments (PLN99)
-compiler_id = SHA-256 of the compiler's product: in the bootstrap, the bytes of its deterministic Release build
-              (these differ between Windows and Linux, so build keys do too: open, README.md)
+source_hash = SHA-256(tag("puck.source.v1") ‖ str module name ‖ u64 length ‖ bytes)
+                 the module's own text in UTF-8
+compiler_id = SHA-256(tag("puck.compiler.v1") ‖ u32 n ‖ (str library ‖ u64 length ‖ code)*n)
+                 the bootstrap compiler and every Puck library it reaches, sorted by name; code is below
 build_key   = SHA-256(tag("puck.build.v1") ‖ source_hash ‖ compiler_id ‖ str target ‖ str options ‖
                       u32 n ‖ (str import name ‖ interface hash)*n)
                  the imports in source order, as the module names them, each with the interface hash its lock resolves
@@ -26,9 +25,19 @@ key (the attack on C 4 found the sorted multiset of hashes did not). A `build_ke
 the interface and the shaders. The channel's `GET /d/<build_key>` (`spec/channel.md`) returns a signed association, so
 a machine that finds the key there fetches the outputs and never rebuilds.
 
-A `.puck` file may hold several modules and worlds, so a module's source is its own text in each: the path is
-`<file>/<module>` and the bytes run from the word `module` to the end of its last item. Two modules of one file have two
-keys, and an edit to a world rebuilds no module.
+A `.puck` file may hold several modules and worlds, so a module's source is its own text: the bytes run from the word
+`module` to the end of its last item. Two modules of one file have two keys, and an edit to a world rebuilds no module. No
+product depends on where a file lies, so no key does: moving a file, or giving the compiler other paths beside it, changes
+nothing (law `products/key-ignores-path`).
+
+**Which compiler.** A library's code is every byte of its deterministic Release build, with zeros in the fields that say how it
+was built and not what it does: the debug directory and its data, the PE header's time stamp and the module id, which all follow
+the PDB. So the `compiler_id` is the same on every OS and in every checkout, and moves with any instruction, constant or table,
+not with a comment or a line ending (law `compiler/identity-is-code`). An identity that moves too often costs a build; one that
+failed to move would let a machine take another compiler's products for its own, so it also moves with changes that leave every
+product alone: a refactoring, or code no product depends on. One SDK compiles it everywhere (law `compiler/one-sdk`). What
+it does not see is the .NET runtime the compiler runs on: a runtime that computed differently would give other products under the
+same key. A compiler with a library missing has no identity and refuses (law `compiler/whole`).
 
 A module that migrates (`lang.md` §2) reads its predecessor's state, so its image depends on that layout: its
 `build_key` has one more import, last, named `old`, whose hash is the predecessor's layout hash. `old` is a word of the
@@ -41,12 +50,16 @@ source nor its compiler. So a colour edit leaves the image, its `sim_plan` (§2)
 an edit to the compiler that changes none of its output (laws `products/names-are-content`, `products/node-names-are-content`).
 The same sources give the same names on every OS: law `products/names` holds each machine to one table.
 
-**The interface** is the compiler's product (types, signatures, effects, costs, layouts of exported types, the order of
-export ordinals). Its bytes are the compiler's to define (P1); every other piece treats it as a digest. The
-**interface hash** is the SHA-256 of those bytes. What others rely on: an image's export ordinals and signature hashes
-are the interface's (`spec/image.md` §2); a module whose interface hash is unchanged by an edit needs no importer
-rebuilt. A **declared interface** (`lang.md` §9) is made from its declaration alone: its own name, its functions'
-signatures, types and effects, and its declared cost ceilings, never an implementer's name or measured costs. Each
+**The interface** is the compiler's product (types, signatures, effects, costs, layouts of exported types, the values of
+exported constants, the order of export ordinals). Its bytes are the compiler's to define (P1); every other piece treats it as
+a digest. The **interface hash** is the SHA-256 of those bytes. It holds every type its exports rest on, each with the
+module that declares it: a function that takes `&Vk.Submit` has that struct in its own module's interface, members and
+all. So an importer depends on one hash for each module it imports, whichever module a type comes from. Changing an
+exported struct, enum or constant rebuilds the importers of each module whose interface holds it, and an edit of what is
+not exported, or of the order types and constants stand in, rebuilds none. What others rely on: an image's export
+ordinals and signature hashes are the interface's (`spec/image.md` §2); a module whose interface hash is unchanged by an
+edit needs no importer rebuilt. A **declared interface** (`lang.md` §9) is made from its declaration alone: its own name,
+its functions' signatures, types and effects, and its declared cost ceilings, never an implementer's name or measured costs. Each
 module that implements it is checked against it (the same functions in order, equal signatures, an effect it allows,
 proved costs within the ceilings), records that it implements it, and has it as its interface; so an importer's image
 names one hash and binds, by the seal phase's interface check (`PKM22`), to whichever implementation a plan names. The
@@ -251,5 +264,5 @@ At the switch tick, a migration's data-dependent refusal uses `PLN20`: `the swit
 ## Vectors
 
 [`plan/`](vectors/README.md#plan): world plans of the slice and its edits, node plans, and the refusals (`PLN10` and `PLN20` are checked in `PlanLaws`; `PLN12`–`PLN15` are not yet emitted); each accepted one gives its plan hash, `sim_plan`, present schema and arena
-digest. [`source/`](vectors/README.md#source) gives `source_hash` and `build_key` for small file sets, including the swapped-imports case.
+digest. [`source/`](vectors/README.md#source) gives `source_hash` and `build_key` for small modules, including the swapped-imports case.
 [`products/`](vectors/README.md#products) pins the names of every product of the compiler's fixtures.

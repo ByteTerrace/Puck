@@ -29,11 +29,10 @@ vNext has its own build: `Directory.Build.props` and `.targets` here import noth
 `net11.0`, treat warnings as errors, build deterministically on each OS, and take **no NuGet packages at all**: the targets refuse
 any package reference, any project reference and any source file outside `experimental/vNext`.
 
-The same sources give products of the same names on every OS (`spec/plan.md` §1, law `products/names`). Open: the compiler's
-own DLLs differ between Windows and Linux, and with them its identity (`Builder.CompilerId`) and every `build_key`, so one
-OS cannot fetch what the other built. Their code and metadata are equal. Their PDBs are not, and a DLL holds its PDB's checksum:
-the .NET SDK's reference assemblies for the two OSes have other module ids, and MSBuild, the regex generator and the C#
-compiler's default manifest (which an executable embeds) write the OS's line ending.
+The same sources give products of the same names on every OS, and the compiler the same identity (`spec/plan.md` §1, laws
+`products/names` and `compiler/identity-is-code`). The libraries' own bytes do differ between Windows and Linux, by their PDBs
+alone: a DLL holds its PDB's checksum, the .NET SDK's reference assemblies for the two OSes have other module ids, and MSBuild
+and the regex generator write the OS's line ending. `CompilerIdentity` leaves out what follows the PDB.
 
 ```
 dotnet build experimental/vNext/vNext.slnx -c Release
@@ -48,6 +47,7 @@ dotnet run --project experimental/vNext/bootstrap/Laws -c Release -- --plant spi
 ```
 
 Filters are case-sensitive substrings. A match on any one selects a law, once. With no filters all laws run.
+`--law <name>` selects the law of exactly that name. A law that runs others in a child process asks so (`ChildRun`).
 The runner prints one line per law. Everything a run writes (programs, stores, files) lives in `out/laws/<run>` of the
 checkout running it, ignored by git and removed when the run ends. It is the run's temporary directory too, including
 for programs it starts, so an exclusion of Puck's source from Windows Defender covers it and nothing goes to the
@@ -80,6 +80,16 @@ Each law's private memory is bounded and fails by its own name: 80 MiB above wha
 collection frees. A law that needs more says so beside its name (`Most`, `Keeps`) with the reason. All laws may keep 128 MiB between
 them, and the last lines say what the run held, what it keeps and which law took most. The process's own bound follows from these.
 
+Law `m2/replay` plays 10,000 ticks of a recorded stick through the real stub and node, with three hot updates, one of which migrates
+the state, and holds every tick's chain and state to the model. With `PUCK_M2_DIR` set, it and the other replays (`stub/play-trace`,
+`step4/replay`) write what they saw there, named by `PUCK_M2_MACHINE`; a machine's files go in `evidence/m2`, where `m2/agree`
+compares them with the other machines'.
+
+Each law's time is bounded too, to 60 seconds; one that takes over a third of that on an idle machine names more beside its name
+(`Within`) with the reason. A law is named while it runs, every 20 seconds, so a hang is seen while it happens. One that passes its
+bound fails, the programs it started are ended, and the run ends there and says how many laws it did not reach. Waiting for the
+desktop another checkout's laws have is not counted.
+
 Hold what several laws share, such as a compiled module or a loaded graphics driver, in a `Shared<T>` and not a `Lazy<T>`. Its memory is
 charged to it, against bounds of its own, and never to the law that asks first, so a law's bound is the same alone and in any group.
 
@@ -92,6 +102,8 @@ empty selection fails the gate. Missing prerequisites are allowed unless require
 
 `global.json` here applies when the current
 directory is inside `experimental/vNext`; from the repository root the root's `global.json` picks the same SDK.
+Neither rolls forward: another SDK patch may compile the same source to other code, and so to another compiler
+(`spec/plan.md` §1, law `compiler/one-sdk`).
 
 When exporting the standalone tree, include its `.gitattributes`. This keeps C# and language sources and all text
 vectors LF even on Windows. A changed line ending changes a signed message or a compiler input.

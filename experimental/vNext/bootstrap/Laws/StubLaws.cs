@@ -31,12 +31,12 @@ public static partial class StubLaws {
             .Concat(Directory.GetFiles(Path.Combine(Src, "stub", platform == ExecutablePlatform.Windows ? "win" : "linux"), "*.puck"))
             .Order(StringComparer.Ordinal);
 
-    /// <summary>A stub's executable for a platform, linked in-process from its sources with the root module given.</summary>
-    internal static byte[] StubBytes(ExecutablePlatform platform, string rootSource, bool named = true) {
+    /// <summary>A stub's executable for a platform, linked in-process from its sources with the root module given. A session builds but that module again.</summary>
+    internal static byte[] StubBytes(ExecutablePlatform platform, string rootSource, bool named = true, Session? session = null) {
         var root = Src;
         var sources = ReleaseFiles(platform).Where(f => Path.GetFileName(f) != "root.puck")
             .Select(f => new Source(Path.GetRelativePath(root, f).Replace('\\', '/'), File.ReadAllText(f))).Append(new Source("stub/root.puck", rootSource)).ToList();
-        var c = new Session().Compile(sources, false);
+        var c = (session ?? new Session()).Compile(sources, false);
         Assert.True(c.Succeeded, string.Join("\n", c.Diagnostics));
         var image = Builder.Executable(c.Modules["Stub"], c.Modules, platform);
         return platform == ExecutablePlatform.Windows
@@ -1033,7 +1033,14 @@ public static partial class StubLaws {
         return (store, m1, server, $"127.0.0.1:{port}");
     }
 
-    static InstallRecord RecordOf(string store) => InstallRecord.Parse(File.ReadAllText(Path.Combine(store, "install")));
+    /// <summary>
+    /// The record as the stub's own readers open it: shared with writers and with its replacement. The stub has a record it put in place open for
+    /// writing until the rename is flushed, so a reader that shares less is refused for that moment.
+    /// </summary>
+    static InstallRecord RecordOf(string store) {
+        using var reader = new StreamReader(Hold(Path.Combine(store, "install"), FileShare.ReadWrite | FileShare.Delete));
+        return InstallRecord.Parse(reader.ReadToEnd());
+    }
 
     /// <summary>The stub the laws run, and a second one, the release after it.</summary>
     static (string Hex, byte[] Bytes) StubA => (Hex(Digest.Of(File.ReadAllBytes(Linked.Value))), File.ReadAllBytes(Linked.Value));
@@ -1497,7 +1504,8 @@ public static partial class StubLaws {
             Says(Run("run", store, "--play", "slice", absent, "--from", Hex(Digest.Of(bytes))), 1, message + "\n", "refused before run");
         }
         Says(Run("run", store, "--play", "slice", absent, "--from", plan), 1, $"refused: the checkpoint {plan} is not in the store, verified\n", "missing checkpoint");
-        RefuseFrom(checkpoint.Encode()[..^1], "refused INP01: the checkpoint is not 191 bytes from its tag, puck.checkpoint.v1");
+        RefuseFrom(checkpoint.Encode()[..^1], "refused INP01: the checkpoint is not 175 bytes from its tag, puck.checkpoint.v2");
+        RefuseFrom(NodeLaws.Before(checkpoint), "refused INP01: the checkpoint is not 175 bytes from its tag, puck.checkpoint.v2");
         RefuseFrom((checkpoint with { World = Slice.World }).Encode(), "refused: the checkpoint is another world's than the recording's; resume a replay from a checkpoint of its world");
         RefuseFrom((checkpoint with { Plan = Plans.Constant.Hash }).Encode(), $"refused: the checkpoint's plan {plan} is not in the store");
         RefuseFrom(checkpoint.Encode(), $"refused: the checkpoint's snapshot {checkpoint.Snapshot} is not in the store");
@@ -1512,21 +1520,15 @@ public static partial class StubLaws {
     /// hash formulas, which node/golden-trace checks in process; real plan hashes move with every compiler change, so the
     /// real stub is checked against the model, and M2 across machines compares the machines with each other and with it.
     /// </summary>
-    [Law("stub/play-trace", Slow = true)]
+    [Law("stub/play-trace", Slow = true, Within = 120)]   // 600 ticks at 60 a second, twice: 20 s
     public static void PlayTrace() {
         var (first, constant) = (Slices.First.Worlds.Single(), Slices.Constant.Worlds.Single());
         var root = Path.Combine(Fresh("play-trace"), "store");
         foreach (var (key, bytes) in MappedModules.Node.Value.Products.Concat(Slices.First.Products).Concat(Slices.Constant.Products)) {
             Put(root, bytes);
         }
-        Put(root, NodeLaws.Product.Plan.Encode());
-        Put(root, first.Plan.Encode());
         Put(root, constant.Plan.Encode());
-        var zero = new string('0', 64);
-        var platform = Windows ? "win" : "linux";
-        var manifest = Encoding.ASCII.GetBytes($"puck-release 1\nchannel test\nsequence 1\nparent {zero}\nstub linux {zero} 0\nstub win {zero} 0\nnode {platform} {NodeLaws.Product.Plan.Hash} {NodeLaws.Product.Plan.Encode().Length}\nworld slice {first.Plan.Hash} {first.Plan.Encode().Length}\nsigner {zero}\nsignature ecdsa-p384-sha384 {new string('0', 192)}\n");
-        Put(root, manifest);
-        File.WriteAllText(Path.Combine(root, "install"), $"puck-install 1\nchannel test\nactive {Hex(Digest.Of("the active stub"u8.ToArray()))}\nprevious {zero}\ntrial {zero}\nattempts 0\nmanifest {Hex(Digest.Of(manifest))}\nsequence 1\n");
+        Install(root, NodeLaws.Product.Plan, first.Plan);
         var recording = NodeLaws.Record(Slice.World, Trace.Ticks);
         var tape = recording.Encode();
         Put(root, tape);
@@ -1534,45 +1536,54 @@ public static partial class StubLaws {
         var said = "";
         List<string> Ticks(params string[] extra) {
             using var turn = Desktop.Turn();
-            using var p = Start(["run", root, "--play", "slice", Hex(Digest.Of(tape)), .. extra]);
-            var lines = new List<string>();
-            var watch = Stopwatch.StartNew();
-            try {
-                while (watch.Elapsed < TimeSpan.FromSeconds(60)) {
-                    var line = p.StandardOutput.ReadLineAsync();
-                    if (!line.Wait(TimeSpan.FromSeconds(20)) || line.Result is null) {
-                        break;
-                    }
-                    lines.Add(line.Result);
-                    if (line.Result.Contains("its recording is played", StringComparison.Ordinal)) {
-                        break;
-                    }
-                }
-            } finally {
-                var ended = p.HasExited ? $" (the stub exited {p.ExitCode})" : "";
-                p.Kill(true);
-                p.WaitForExit(10_000);
-                said = string.Join(" | ", lines.Take(4)) + ended;
-            }
-            return [.. lines.Where(l => l.StartsWith($"world slice {id}: tick ", StringComparison.Ordinal))];
+            (var ticks, said) = Played(root, id, [Hex(Digest.Of(tape)), .. extra]);
+            return ticks;
         }
         string Line(NodeLaws.Seen s) => $"world slice {id}: tick {s.Tick} chain {s.Chain} state {s.State}";
         var plain = Ticks();
-        if (plain.Count == 0) {
-            throw new LawFailure($"not run: the node gave no per-tick lines for the recorded world (the node job's side: its per-tick log, and its HostTable hash since entry 27); it said: {(said.Trim().Length == 0 ? "nothing" : said)}");
-        }
         (string, string)[] made = [("node plan", NodeLaws.Product.Plan.Hash.ToString()), ("stub", Hex(Digest.Of(File.ReadAllBytes(Linked.Value)))), ("recording", Hex(Digest.Of(tape)))];
-        M2.Record($"slice-{first.Plan.Hash}", "stub/play-trace", plain, [("world plan", first.Plan.Hash.ToString()), .. made]);
-        var model = NodeLaws.Model(Slice.World, recording, new NodeLaws.Leg(0, first, "0.004")).Skip(1).Select(Line).ToList();
-        Assert.Equal(string.Join('\n', model), string.Join('\n', plain), "every tick of the replay is the model's, over the real plans");
+        List<string> Model(params NodeLaws.Leg[] legs) => [.. NodeLaws.Model(Slice.World, recording, legs).Skip(1).Select(Line)];
+        M2.Held($"slice-{first.Plan.Hash}", "stub/play-trace", Model(new NodeLaws.Leg(0, first, "0.004")), plain, said, [("world plan", first.Plan.Hash.ToString()), .. made]);
         var switched = Ticks("--switch", Trace.SwitchAt.ToString(System.Globalization.CultureInfo.InvariantCulture), Hex(constant.Plan.Hash));
-        M2.Record($"slice-{first.Plan.Hash}-switch{Trace.SwitchAt}-{constant.Plan.Hash}", "stub/play-trace", switched,
+        M2.Held($"slice-{first.Plan.Hash}-switch{Trace.SwitchAt}-{constant.Plan.Hash}", "stub/play-trace", Model(new NodeLaws.Leg(0, first, "0.004"), new NodeLaws.Leg(Trace.SwitchAt, constant, "0.006")), switched, said,
             [("world plan", first.Plan.Hash.ToString()), ("switch", $"{Trace.SwitchAt} {constant.Plan.Hash}"), .. made]);
-        var withSwitch = NodeLaws.Model(Slice.World, recording, new NodeLaws.Leg(0, first, "0.004"), new NodeLaws.Leg(Trace.SwitchAt, constant, "0.006")).Skip(1).Select(Line).ToList();
-        if (switched.Count > (int)Trace.SwitchAt && switched[(int)Trace.SwitchAt - 1] == model[(int)Trace.SwitchAt - 1]) {
-            throw new LawFailure("not run: the node does not yet take a boot world's scheduled switches (the node job's side)");
+    }
+
+    /// <summary>Puts a release of a node and the slice's world in a store, and the install record that has it.</summary>
+    internal static void Install(string root, Plan node, Plan world) {
+        Put(root, node.Encode());
+        Put(root, world.Encode());
+        var zero = new string('0', 64);
+        var manifest = Encoding.ASCII.GetBytes($"puck-release 1\nchannel test\nsequence 1\nparent {zero}\nstub linux {zero} 0\nstub win {zero} 0\nnode {(Windows ? "win" : "linux")} {node.Hash} {node.Encode().Length}\nworld slice {world.Hash} {world.Encode().Length}\nsigner {zero}\nsignature ecdsa-p384-sha384 {new string('0', 192)}\n");
+        Put(root, manifest);
+        File.WriteAllText(Path.Combine(root, "install"), $"puck-install 1\nchannel test\nactive {Hex(Digest.Of("the active stub"u8.ToArray()))}\nprevious {zero}\ntrial {zero}\nattempts 0\nmanifest {Hex(Digest.Of(manifest))}\nsequence 1\n");
+    }
+
+    /// <summary>
+    /// 'puck run &lt;store&gt; --play slice' with these options, until the node says the recording is played: its tick lines of the world, and the first of what else it said.
+    /// </summary>
+    internal static (List<string> Ticks, string Said) Played(string root, string id, string[] options) {
+        using var p = Start(["run", root, "--play", "slice", .. options]);
+        List<string> ticks = [], others = [];
+        try {
+            while (true) {
+                var line = p.StandardOutput.ReadLineAsync();
+                if (!line.Wait(TimeSpan.FromSeconds(20)) || line.Result is not { } text) {
+                    break;
+                }
+                (text.StartsWith($"world slice {id}: tick ", StringComparison.Ordinal) ? ticks : others).Add(text);
+                if (text.Contains("its recording is played", StringComparison.Ordinal)) {
+                    break;
+                }
+            }
+        } finally {
+            if (p.HasExited) {
+                others.Add($"(the stub exited {p.ExitCode})");
+            }
+            p.Kill(true);
+            p.WaitForExit(10_000);
         }
-        Assert.Equal(string.Join('\n', withSwitch), string.Join('\n', switched), "with --switch at 301, every tick is the model's with its switch");
+        return (ticks, string.Join(" | ", others.Take(8)));
     }
 
     static Ran RunExe(string path, params string[] args) {

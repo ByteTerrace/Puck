@@ -116,10 +116,10 @@ laws: x86/
 
 bug: a wrapped 16-bit sum keeps its carry
 in: bootstrap/Compiler/X64/Emitter.cs
--         if (o.Mode == Mode.Wrap) {
+-         if (wide && o.Mode == Mode.Wrap) {
 -             Normalize(d, k);
 -         }
-+         if (o.Mode == Mode.Wrap && k != Kind.U16) {
++         if (wide && o.Mode == Mode.Wrap && k != Kind.U16) {
 +             Normalize(d, k);
 +         }
 laws: x86/

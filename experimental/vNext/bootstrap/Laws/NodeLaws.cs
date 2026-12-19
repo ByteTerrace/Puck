@@ -44,7 +44,7 @@ public static unsafe partial class NodeLaws {
     // ---- watching a world
 
     /// <summary>One tick of a world as the node leaves it; from the model, also the present fields before and after it.</summary>
-    internal sealed record Seen(ulong Tick, Digest Plan, byte[] Input, Digest Chain, Digest State) {
+    internal sealed record Seen(ulong Tick, Digest Plan, byte[] Input, Digest Chain, Fingerprint State) {
         public byte[] Before { get; init; } = [];
         public byte[] After { get; init; } = [];
     }
@@ -64,11 +64,11 @@ public static unsafe partial class NodeLaws {
             if (seen.Count == 0) {
                 // The tick it began at: genesis, or its checkpoint's.
                 var from = h.Number($"worlds[{world}]/resumed") & 63;
-                seen.Add(new Seen(h.Number($"worlds[{world}]/marks[{from}]/tick"), Running(h, world), [], h.Digest($"worlds[{world}]/marks[{from}]/chain"), h.Digest($"worlds[{world}]/marks[{from}]/state")));
+                seen.Add(new Seen(h.Number($"worlds[{world}]/marks[{from}]/tick"), Running(h, world), [], h.Digest($"worlds[{world}]/marks[{from}]/chain"), h.Fingerprint($"worlds[{world}]/marks[{from}]/state")));
             }
             var tick = h.Number($"worlds[{world}]/tick");
             if (seen[^1].Tick != tick) {
-                seen.Add(new Seen(tick, Running(h, world), h.Sealed(world, tick), h.Digest($"worlds[{world}]/chain"), h.Digest($"worlds[{world}]/hash")));
+                seen.Add(new Seen(tick, Running(h, world), h.Sealed(world, tick), h.Digest($"worlds[{world}]/chain"), h.Fingerprint($"worlds[{world}]/hash")));
                 then?.Invoke(tick);
             }
         };
@@ -89,7 +89,10 @@ public static unsafe partial class NodeLaws {
     // ---- what a world should do, from the C# formats
 
     /// <summary>A plan the world runs from a tick on, with its shape's constant; or one whose switch at that tick its data refuses.</summary>
-    internal sealed record Leg(ulong From, WorldProduct World, string Accel, bool IsRefused = false);
+    internal sealed record Leg(ulong From, WorldProduct World, string Accel, bool IsRefused = false) {
+        /// <summary>What the shape's spin gains a tick at full stick to the right, where its tick turns it.</summary>
+        public string? Spin { get; init; }
+    }
 
     /// <summary>spec/plan.md §4 and §6 and spec/input.md §3 over the slice, with the reference evaluator for its tick.</summary>
     /// <remarks>Shared with stub/play-trace, which runs it over the real composed plans to check the real stub's replay.</remarks>
@@ -128,6 +131,11 @@ public static unsafe partial class NodeLaws {
                 BinaryPrimitives.WriteInt64LittleEndian(shape[(8 * k)..], pos[k]);
                 BinaryPrimitives.WriteInt64LittleEndian(shape[(16 + (8 * k))..], vel[k]);
             }
+            if (leg.Spin is { } turns) {
+                var spin = shape[layouts[plan.Blocks[1].Layout].Locate("spin").Offset..];
+                BinaryPrimitives.WriteInt64LittleEndian(spin, Fixed.Add(FixedType.Fixed, BinaryPrimitives.ReadInt64LittleEndian(spin),
+                    Fixed.Mul(FixedType.Fixed, Fixed.FromSnorm16(BinaryPrimitives.ReadInt16LittleEndian(seat)), Fixed.Literal(FixedType.Fixed, turns))));
+            }
             var bytes = input.Encode();
             chain = Chain.Next(chain, world, 0, t, plan.Hash, bytes);
             seen.Add(new Seen(t, plan.Hash, bytes, chain, StateHash.Compute(world, t, plan.SimPlan, arena)) { Before = was, After = Shown() });
@@ -152,8 +160,9 @@ public static unsafe partial class NodeLaws {
         h.Store.Put(Plans.Constant.Encode());
         var recording = h.Store.Put(Record(Slice.World, Trace.Ticks).Encode());
         Digest D(string s) => Digest.Parse(s, "LAW", "digest");
+        Fingerprint F(string s) => Fingerprint.Read(Convert.FromHexString(s));
         var golden = File.ReadAllLines(Trace.Path).Select(l => l.Split(' ')).Where(w => w[0] is "genesis" or "tick")
-            .Select(w => w[0] == "genesis" ? new Seen(0, D(w[2]), [], D(w[4]), D(w[6])) : new Seen(ulong.Parse(w[1], CultureInfo.InvariantCulture), D(w[5]), Convert.FromHexString(w[7]), D(w[9]), D(w[11]))).ToList();
+            .Select(w => w[0] == "genesis" ? new Seen(0, D(w[2]), [], D(w[4]), F(w[6])) : new Seen(ulong.Parse(w[1], CultureInfo.InvariantCulture), D(w[5]), Convert.FromHexString(w[7]), D(w[9]), F(w[11]))).ToList();
         Assert.Equal(Trace.Ticks + 1, golden.Count, "the golden trace's lines");
         var seen = Follow(h, 0, t => {
             if (t == 1) {
@@ -219,6 +228,40 @@ public static unsafe partial class NodeLaws {
         Stop(h);
         Assert.Equal((3, 1), (h.Views, h.Mapped), "one plan stays, with its seat's type and the recording");
         Assert.Equal(3, h.Log.Count(l => l.Contains(": accepted ", StringComparison.Ordinal)), $"a line for each plan that ran:\n{string.Join('\n', h.Log)}");
+    }
+
+    /// <summary>
+    /// A world whose state holds a struct and an enum of another module, through an edit of both while the node runs it: the
+    /// members widened (including i64 and u64 to 128 bits), a name changed with its lineage and one added. The node's own reader takes the layouts, its migration
+    /// carries the numbers, and every tick's hash is the model's.
+    /// </summary>
+    [Law("node/shared-struct-switch")]
+    public static void SharedStructSwitch() {
+        const string moods = "module Moods\nexport enum Mood: u8 { calm = 0 angry = 7 retired tired = 2 from sleepy }\nexport struct Face { mood: Mood age: i16 seen: u8 low: i64 high: u64 }\n";
+        var edited = moods.Replace("u8 { calm = 0 angry = 7", "u32 { calm = 0 furious = 7 from angry glad = 9", StringComparison.Ordinal).Replace("age: i16", "years: i64 from age", StringComparison.Ordinal).Replace("seen: u8 low: i64 high: u64", "low: i128 high: u128 retired seen", StringComparison.Ordinal);
+        string Shape(string face) => Slices.Text.Replace("input steer", "import Moods\ninput steer", StringComparison.Ordinal).Replace("  vel: vec2 = (0, 0)\n", $"  vel: vec2 = (0, 0)\n  face: Moods.Face = {face}\n", StringComparison.Ordinal);
+        var session = new Session();
+        Compiled Made(string module, string face) {
+            var c = session.Compile([new Source("moods.puck", module), new Source("slice.puck", Shape(face))], true);
+            Assert.True(c.Succeeded, $"it composes:\n{string.Join("\n", c.Diagnostics)}");
+            session.Accept(c.Worlds.Single());
+            return c;
+        }
+        var first = Made(moods, "Moods.Face(mood = Moods.Mood.angry, age = -3, seen = 1, low = -5, high = 18446744073709551615)");
+        var second = Made(edited, "Moods.Face(mood = Moods.Mood.calm, years = 0, low = 0, high = 0)");
+        var (a, b) = (first.Worlds.Single(), second.Worlds.Single());
+        using var h = Host(first, second);
+        var recording = Record(Slice.World, 60);
+        var seen = Follow(h, 0, t => {
+            if (t == 5) {
+                Assert.True(Offer(h, 0, b.Plan.Hash, 20), "the world takes the edit");
+            }
+        });
+        h.Start(Boot(new BootWorld("slice", a.Plan.Hash, Slice.World, h.Store.Put(recording.Encode()))));
+        h.Settle();
+        Same(Model(Slice.World, recording, new Leg(0, a, "0.004"), new Leg(20, b, "0.004")), seen, h);
+        Assert.Equal(b.Plan.Hash, seen[^1].Plan, "it ends on the edit");
+        Stop(h);
     }
 
     /// <summary>
@@ -478,6 +521,41 @@ public static unsafe partial class NodeLaws {
         Assert.Equal(0u, h.Finish(), "stop ends the node");
         Same(Model(Slice.World, new Recording(Slice.World, inputs.ToArray()), new Leg(0, first, "0.004")), seen, h);
         Assert.True(inputs.Count(i => i.Commands.Count == 0) is > 5 and < 300, $"{inputs.Count(i => i.Commands.Count == 0)} of {inputs.Count} ticks at rest");
+    }
+
+    /// <summary>
+    /// What a tick of the slice costs the node: its input sealed, the tick, the state hash, the chain and the present slot. Time is
+    /// virtual, so each wake has one tick due or eight; the difference of the two over seven is a tick without the wake. A record, not a bar.
+    /// </summary>
+    [Law("measure/node-tick", Slow = true)]
+    public static void TickCost() {
+        using var h = Host(Slices.First);
+        List<double>[] took = [[], []];
+        var (left, was, many) = (0L, 0UL, false);
+        h.Between += () => {
+            var now = System.Diagnostics.Stopwatch.GetTimestamp();
+            if (h.Number("worlds[0]/state") != 2) {
+                return;
+            }
+            var tick = h.Number("worlds[0]/tick");
+            if (was >= 2000) {
+                Assert.Equal(many ? 8UL : 1UL, tick - was, "the ticks of one wake");
+                took[many ? 1 : 0].Add(System.Diagnostics.Stopwatch.GetElapsedTime(left, now).TotalMicroseconds);
+            }
+            if (tick >= 40_000) {
+                h.Call(Entry, "stop", h.Table, h.Block);
+                return;
+            }
+            (was, many) = (tick, !many);
+            if (many) {
+                h.Delay(8 * 1_000_000_000UL / 60);
+            }
+            left = System.Diagnostics.Stopwatch.GetTimestamp();
+        };
+        h.Start(Boot(new BootWorld("slice", Slices.First.Worlds.Single().Plan.Hash, Slice.World, Digest.Zero)));
+        Assert.Equal(0u, h.Finish(), $"run returns 0; its log:\n{string.Join('\n', h.Log)}");
+        var ticks = took[1].Order().Zip(took[0].Order(), (eight, one) => (eight - one) / 7).ToArray();
+        Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"  a tick of the slice in the node: {ticks[ticks.Length / 2]:0.00} us ({ticks[ticks.Length / 10]:0.00} to {ticks[ticks.Length * 9 / 10]:0.00}), from {ticks.Length} wakes of eight ticks and as many of one"));
     }
 
     [Law("node/real-time", Slow = true)]

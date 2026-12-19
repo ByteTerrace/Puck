@@ -70,10 +70,10 @@ bug: an index one past a table
 in: bootstrap/Compiler/Front/Checker.Expressions.cs
 - if (!at.Range.Within(new Range(0, last))) {
 -             var text = s.Nodes[1].Text;
--             return Bad("R005", s.Nodes[1].Span, $"this index is proved only to lie from {at.Range.Low} to {at.Range.High}, and '{name}'
+-             return Bad("R005", s.Nodes[1].Span, $"this index is proved only to lie from {at.Range.Low} to {at.Range.High}, and '{table.Name}'
 + if (!at.Range.Within(new Range(0, last + 1))) {
 +             var text = s.Nodes[1].Text;
-+             return Bad("R005", s.Nodes[1].Span, $"this index is proved only to lie from {at.Range.Low} to {at.Range.High}, and '{name}'
++             return Bad("R005", s.Nodes[1].Span, $"this index is proved only to lie from {at.Range.Low} to {at.Range.High}, and '{table.Name}'
 laws: front/
 
 bug: an index one past an array in memory

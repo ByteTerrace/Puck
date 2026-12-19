@@ -106,11 +106,16 @@ Of [layout.md](../layout.md): bytes.
 
 | Vector | Expect | Shows |
 |---|---|---|
+| `enum` | accept | enums over u32, i16 and a set over u64: numbers sorted, a renamed and a retired value, one in a struct in an array, and a default no name has |
 | `ports-world` | accept | plan/ports: seat, arrivals, departures and visitor, with next_seq initially 1 |
 | `position` | accept | plan/ports: pos exports only the position pair, 16 bytes |
 | `push-draw` | accept | the draw pass's push block by the gpu rule: at vec2&lt;f32> @0, size f32 @8, color vec4&lt;f32> @16 (std430), 32 bytes |
 | `refuse-default-run` | refuse LAY12 | rich with its last default run moved to offset 0, out of order |
 | `refuse-duplicate-key` | refuse LAY06 | two fields with the key 'a' |
+| `refuse-enum-gpu` | refuse LAY04 | an enum in a push block, which holds its number instead |
+| `refuse-enum-number` | refuse LAY15 | two values of an enum with the number 3 |
+| `refuse-enum-order` | refuse LAY99 | an enum's values out of the order of their numbers |
+| `refuse-enum-range` | refuse LAY15 | a number outside the enum's u8 |
 | `refuse-fixed-gpu` | refuse LAY04 | a push block holding a fixed: GPU blocks hold i32, u32, f32 and f16 only |
 | `refuse-float-state` | refuse LAY04 | a state block holding an f32: state holds no floats |
 | `refuse-forward` | refuse LAY03 | vec2's element points at type 5, which is not earlier in the table |
@@ -239,8 +244,6 @@ Of [plan.md](../plan.md): a table.
 |---|---|---|
 | `keys.txt` | every line | source_hash and build_key (spec/plan.md §1). |
 
-Laws beside one for each file: `source/duplicate-path`.
-
 ### products
 
 Of [plan.md](../plan.md): a table, and the laws of what the compiler makes.
@@ -249,7 +252,7 @@ Of [plan.md](../plan.md): a table, and the laws of what the compiler makes.
 |---|---|---|
 | `names.txt` | every line | The names puckc gives its fixtures' products (spec/plan.md §1), the same on every OS and in every checkout. |
 
-Laws beside one for each file: `products/added-field`, `products/budget`, `products/colour-edit`, `products/dispatch`, `products/elf-runs`, `products/executable`, `products/form-a-edits`, `products/host`, `products/image`, `products/import-aliases`, `products/imports`, `products/lineage`, `products/link-subsystem`, `products/link-windows`, `products/migrate-cache-layout`, `products/migrate-needs-predecessor`, `products/migrate-two-layouts`, `products/migrate-unused`, `products/migrate-widens`, `products/names-are-content`, `products/native-module`, `products/node-migrates`, `products/node-names-are-content`, `products/node-resumes`, `products/node-table`, `products/plan-node-linux`, `products/plan-node-win`, `products/plan-slice`, `products/plan-slice-color`, `products/plan-slice-constant`, `products/plan-slice-spin`, `products/rebuilds-one-module`, `products/shaders`, `products/shared-import`, `products/start-name`, `products/type-change`.
+Laws beside one for each file: `products/added-field`, `products/budget`, `products/colour-edit`, `products/dispatch`, `products/elf-runs`, `products/executable`, `products/form-a-edits`, `products/host`, `products/image`, `products/import-aliases`, `products/imports`, `products/key-ignores-path`, `products/lineage`, `products/link-subsystem`, `products/link-windows`, `products/migrate-cache-layout`, `products/migrate-needs-predecessor`, `products/migrate-two-layouts`, `products/migrate-unused`, `products/migrate-widens`, `products/names-are-content`, `products/native-module`, `products/node-migrates`, `products/node-names-are-content`, `products/node-resumes`, `products/node-table`, `products/plan-node-linux`, `products/plan-node-win`, `products/plan-slice`, `products/plan-slice-color`, `products/plan-slice-constant`, `products/plan-slice-spin`, `products/rebuilds-one-module`, `products/shaders`, `products/shared-import`, `products/start-name`, `products/type-change`.
 
 ### frame
 
@@ -353,6 +356,7 @@ Of [input.md](../input.md): bytes.
 | Vector | Expect | Shows |
 |---|---|---|
 | `refuse-short` | refuse INP01 | truncated checkpoint |
+| `refuse-v1` | refuse INP01 | a whole checkpoint of the version before, whose state was a SHA-256 |
 | `slice` | accept | the trace at tick 300, naming state/slice-tick300 |
 
 ### prepare
@@ -424,6 +428,17 @@ Of [release.md](../release.md): a table of changes to signed vectors, and outsid
 | `wycheproof-ecdsa_secp384r1_sha384_p1363_test.json` |  | an outside reference, as published |
 
 Laws beside one for each file: `p384/another-key`, `p384/build-byte`, `p384/certificate-byte`, `p384/full-signing-input`, `p384/high-s`, `p384/lease-byte`, `p384/long-point`, `p384/long-signature`, `p384/manifest-byte`, `p384/normalization`, `p384/off-curve`, `p384/off-curve-root`, `p384/prepare-byte`, `p384/prepare-high-s`, `p384/prepare-s-zero`, `p384/prepare-short`, `p384/r-order`, `p384/r-over`, `p384/r-zero`, `p384/report-byte`, `p384/report-long`, `p384/report-r-order`, `p384/s-order`, `p384/s-over`, `p384/s-zero`, `p384/short-point`, `p384/short-signature`, `p384/wire`, `p384/wrong-root-role`, `p384/wrong-signer-role`, `p384/wrong-tag`.
+
+### xxh3-128
+
+Of [layout.md](../layout.md): outside references: the values xxHash publishes.
+
+| Vector | Expect | Shows |
+|---|---|---|
+| `provenance.txt` |  | Outside references for XXH3's 128-bit form (laws xxh3/reference and std/xxh3), retrieved 2026-12-19. |
+| `values.txt` | every line | XXH3's 128-bit values that xxHash publishes for its own tests, for seed 0 and the default secret, at the lengths where the function changes and around them. |
+
+Laws beside one for each file: `xxh3/reference`.
 
 ### channel
 
@@ -513,4 +528,4 @@ Laws beside one for each file: `pir/control-runs`, `pir/literals`, `pir/push-mat
 
 Of [release.md](../release.md): laws alone: std's hashes and signatures against .NET's and the outside references above.
 
-Laws: `std/p384-bench`, `std/p384-encodings`, `std/p384-references`, `std/p384-verify`, `std/sha256-bench`, `std/sha256-paths`, `std/sha384`, `std/sha384-bench`.
+Laws: `std/p384-bench`, `std/p384-encodings`, `std/p384-references`, `std/p384-verify`, `std/sha256-bench`, `std/sha256-paths`, `std/sha384`, `std/sha384-bench`, `std/xxh3`.
