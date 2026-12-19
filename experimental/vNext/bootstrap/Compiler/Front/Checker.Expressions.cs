@@ -211,19 +211,24 @@ public sealed partial class Checker {
     /// <summary>A scalar constant from its value (an integer, a fixed's raw value, a bool's 0 or 1).</summary>
     static Literal Constant(Ty type, BigInteger value) => new(type, new[] { Literals.Bits(type.Scalar!, value) }) { Range = Range.Exactly(value) };
 
-    Expr String(Syntax s, Ty? want) {
-        var text = Unquote(s.Text);
+    SymbolAddress Text(string text) {
         if (!strings.TryGetValue(text, out var name)) {
             name = $"text_{strings.Count}";
             strings.Add(text, name);
             module.Tables.Add(new Table(name, PType.Of(Kind.U8), System.Text.Encoding.UTF8.GetBytes(text + "\0").Select(b => (UInt128)b).ToArray()));
         }
+        return new(name);
+    }
+
+    Expr String(Syntax s, Ty? want) {
+        var text = Unquote(s.Text);
+        var at = Text(text);
         if (want is Ty.View { Element: var element } && element == Byte) {
             current.Effect |= Effect.Sim;
-            return View(new Ty.View(Byte, false), new SymbolAddress(name), Number(System.Text.Encoding.UTF8.GetByteCount(text)));  // without the zero that ends it
+            return View(new Ty.View(Byte, false), at, Number(System.Text.Encoding.UTF8.GetByteCount(text)));  // without the zero that ends it
         }
         Node(s.Span, "it takes the address of text");
-        return new SymbolAddress(name);
+        return at;
     }
 
     /// <summary>Node code: raw memory, the host, foreign calls. A tick or shader may hold none of it.</summary>

@@ -55,7 +55,7 @@ static class Joins {
                 if (ops[i].Defines.Contains(o.Register)) {
                     return i;
                 }
-                if (ops[i].Code is Code.Label or Code.Jump or Code.Return) {
+                if (ops[i].Code is Code.Label or Code.Jump or Code.Return or Code.Fault) {
                     return null;
                 }
             }

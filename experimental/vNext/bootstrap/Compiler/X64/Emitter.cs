@@ -330,7 +330,7 @@ public sealed partial class Emitter {
                 if (ops[i].Code is Code.Jump or Code.JumpUnless or Code.Turn) {
                     waiting.Push(at[ops[i].Number]);
                 }
-                if (ops[i].Code is Code.Jump or Code.Return) {
+                if (ops[i].Code is Code.Jump or Code.Return or Code.Fault) {
                     break;
                 }
             }
@@ -380,7 +380,7 @@ public sealed partial class Emitter {
     /// <summary>Whether the code of an operation writes rdx for itself: no operand or result of it lives there, nor anything that lives across it.</summary>
     internal static bool TakesRdx(Operation o) => o.Code switch {
         Code.Label or Code.Jump or Code.JumpUnless or Code.Turn or Code.Moves or Code.Parameters or Code.Return or Code.Call => false,
-        Code.Unary or Code.Select or Code.Load or Code.Store or Code.Update or Code.Address or Code.AddressOf or Code.Buffer or Code.Carry or Code.MultiplyCarryless or Code.Checksum => false,
+        Code.Unary or Code.Select or Code.Load or Code.Store or Code.Update or Code.Address or Code.AddressOf or Code.Buffer or Code.Carry or Code.MultiplyCarryless or Code.Checksum or Code.Fault => false,
         Code.Arith when !Selector.Wide(o.Kind) => o.Arith is Arith.Div or Arith.Rem || o.Arith == Arith.Mul && (o.Mode == Mode.Sat || o.Kind is Kind.Fixed64 or Kind.Fixed32),
         Code.Compare => o.Kind == Kind.Float32,
         Code.Convert => o.ConvertOp is ConvertOp.Convert or ConvertOp.Round,
@@ -669,6 +669,9 @@ public sealed partial class Emitter {
                 Write(o.Defines[0], d);
                 break;
             }
+            case Code.Fault:
+                a.Fault(At(o.Uses[0]));
+                break;
             case Code.Buffer:
                 Buffer(o);
                 break;

@@ -976,7 +976,7 @@ public sealed partial class Checker {
         }
         foreach (var f in new[] { module.Pass?.Vertex, module.Pass?.Fragment }.OfType<FunctionSymbol>()) {
             foreach (var (callee, span) in f.Calls.Where(c => !Effect.Gpu.HasFlag(c.Callee.Effect) || c.Callee.OutsideGpu is not null)) {
-                var why = callee.Node ?? (callee.Effect.HasFlag(Effect.Sim) ? "it reads memory" : $"it uses {callee.OutsideGpu!.Value.Type}, which no shader has");
+                var why = callee.Node ?? (callee.OutsideGpu is { } o ? $"it uses {o.Type}, which no shader has" : "it reads memory");
                 Error("E003", span, $"a shader cannot call '{callee.Name}': {why}", Stand(span, Zero(callee.Result)));
             }
             foreach (var (callee, span) in f.OutsideCalls) {

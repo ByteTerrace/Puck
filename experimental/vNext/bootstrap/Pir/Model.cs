@@ -230,8 +230,13 @@ public sealed record If(Seq<Value> Results, Value Cond, Region Then, Region? Els
     public override IEnumerable<Region> Regions => Else is null ? [Then] : [Then, Else];
 }
 
+/// <summary>Ends the program: nothing after it runs. The address is that of a text that says where, ended by a zero.</summary>
+public sealed record Fault(Value At) : Instr {
+    public override IEnumerable<Value> Uses => [At];
+}
+
 /// <summary>
-/// A bounded loop: the body runs at least once and at most <see cref="Bound"/> times. Its parameters are the
+/// A bounded loop: the body runs at least once and at most <see cref="Bound"/> times, or with 0 as long as it goes on. Its parameters are the
 /// iteration index (when <see cref="Index"/> is set) then the carried values; <see cref="Next"/> ends it, and the
 /// loop's results are the values the last <c>next</c> gave.
 /// </summary>

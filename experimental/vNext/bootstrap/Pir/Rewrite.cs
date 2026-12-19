@@ -39,6 +39,7 @@ public static class Rewrite {
             CallPointer x => x with { Target = use(x.Target), Args = Uses(x.Args), Results = Defines(x.Results) },
             If x => x with { Cond = use(x.Cond), Then = region(x.Then), Else = x.Else is null ? null : region(x.Else), Results = Defines(x.Results) },
             Loop x => x with { Inits = Uses(x.Inits), Body = region(x.Body), Results = Defines(x.Results) },
+            Fault x => x with { At = use(x.At) },
             Yield x => x with { Values = Uses(x.Values) },
             Next x => x with { Values = Uses(x.Values), While = x.While is null ? null : use(x.While) },
             Return x => x with { Values = Uses(x.Values) },
