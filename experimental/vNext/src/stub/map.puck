@@ -17,8 +17,8 @@ import Pool
 fn entry(mapping: ptr, i: u32) -> ptr { return mapping + 64 + u64(i) * 64 }
 
 // Maps the plan's code; 0 with the mapping's address at out, else the refusal's PKM number (20 for bytes that do not
-// hash to their name, 21 to 23 for a slot, 1 to 13 from an image), 100 when the OS refused, or 101 when the image pool
-// has no room for an extent (spec/budget.md §5: the node admits no more than its code pool holds).
+// hash to their name, 21 to 23 for a slot, 1 to 13 from an image), 100 when the OS refused, or 1007 (BUD07) when the
+// code pool has no room for an extent (spec/budget.md §5: the node admits no more than its code pool holds).
 export fn map(root: ptr, plan: ptr, out: ptr) -> u32 {
   let n = Plan.code_count(plan)
   let mapping = Os.reserve(64 + u64(n) * 64)
@@ -58,7 +58,7 @@ export fn map(root: ptr, plan: ptr, out: ptr) -> u32 {
     let image = load(ptr, e)
     let extent = Pkm.extent(image)
     let base = Pool.take(extent)
-    if u64(base) == 0 { return unmapped(mapping, 101) }
+    if u64(base) == 0 { return unmapped(mapping, 1007) }
     store(ptr, e + 16, base)
     store(u64, e + 24, extent)
     Bytes.copy(base, Pkm.text_at(image), u64(Pkm.text_size(image)))

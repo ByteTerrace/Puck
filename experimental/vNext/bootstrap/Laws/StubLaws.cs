@@ -712,11 +712,13 @@ public static partial class StubLaws {
               if u64(host.reserve(0, 4096)) == 0 { host.log("node: the code pool is the stub's", length("node: the code pool is the stub's")) }
               if u64(host.reserve(5, 4096)) == 0 { host.log("node: there is no sixth pool", length("node: there is no sixth pool")) }
               var held: u32 = 0
+              var refusal: u32 = 0
               for i in 0..400 {
-                if host.map(address(world), arena + 64 + u64(i) * 8) != 0 { break }
+                refusal = host.map(address(world), arena + 64 + u64(i) * 8)
+                if refusal != 0 { break }
                 held = wrap(held + 1)
               }
-              if held > 0 and held < 400 { host.log("node: mapped bindings fill the code pool and no further", length("node: mapped bindings fill the code pool and no further")) }
+              if held > 0 and held < 400 and refusal == 1007 { host.log("node: mapped bindings fill the code pool and no further (BUD07)", length("node: mapped bindings fill the code pool and no further (BUD07)")) }
               for i in 0..held bound 400 {
                 host.unmap(load(u64, arena + 64 + u64(i) * 8))
               }
@@ -743,7 +745,7 @@ public static partial class StubLaws {
         foreach (var x in new[] { imageA, imageB, world, nodeImage, plan }) {
             Put(store, x);
         }
-        Says(Run("plan", store, Hex(Digest.Of(plan))), 0, "node: no pool is larger than declared\nnode: the scratch pool is reserved whole\nnode: a pool is reserved once\nnode: the code pool is the stub's\nnode: there is no sixth pool\nnode: mapped bindings fill the code pool and no further\nnode: 500 maps and unmaps reuse the code pool\n", "puck plan");
+        Says(Run("plan", store, Hex(Digest.Of(plan))), 0, "node: no pool is larger than declared\nnode: the scratch pool is reserved whole\nnode: a pool is reserved once\nnode: the code pool is the stub's\nnode: there is no sixth pool\nnode: mapped bindings fill the code pool and no further (BUD07)\nnode: 500 maps and unmaps reuse the code pool\n", "puck plan");
     }
 
     /// <summary>
