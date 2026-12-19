@@ -747,7 +747,6 @@ fn first_plan(host: Host, node: &State, w: &World, i: u32) {
   chain_first(&w, &w.generations[0])
   hash_state(&w, &w.generations[0], 0, address(w.hash))
   mark(&w.marks[0], &w, 0)
-  acknowledge(host, &w, &w.generations[0], null)
   w.candidate.generation = 0
   w.candidate.reason_length = 0
   w.candidate.state = 1
@@ -795,7 +794,7 @@ fn acknowledge(host: Host, w: &World, g: &Generation, before: ptr) {
   Bytes.copy(body, "puck.prepare.v1", 16)
   Bytes.copy(body + 16, address(w.id), 32)
   store(u32, body + 48, w.epoch)
-  if before != null { Bytes.copy(body + 84, before, 32) }
+  Bytes.copy(body + 84, before, 32)
   Bytes.copy(body + 116, address(g.plan), 32)
   store(u32, body + 148, 1)
   let kept_at = host.store(body, 154, address(w.prepared))
@@ -817,8 +816,12 @@ fn write_report(host: Host, w: &World, plan: ptr, good: bool, ticked: bool, t: u
   if ticked { at = add_number(text, at, t) } else { at = add_text(text, at, "prepare") }
   if not good {
     at = add_text(text, at, " ")
-    Bytes.copy(text + at, reason, min(count, 256))
-    at = wrap(at + min(count, 256))
+    // One line of printable ASCII, at least a byte (INP12).
+    for i in 0..max(min(count, 256), 1) bound 256 {
+      let c = if i < count then load(u8, reason + i) else 63
+      store(u8, text + at + i, if c >= 32 and c <= 126 then c else 63)
+    }
+    at = wrap(at + max(min(count, 256), 1))
   }
   let end = add_text(text, at, "\n")
   let failed = host.store(text, end, address(w.report))

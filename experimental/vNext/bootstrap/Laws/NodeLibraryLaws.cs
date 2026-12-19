@@ -297,7 +297,7 @@ public static unsafe class NodeLibraryLaws {
                 refused++;
                 var said = Encoding.ASCII.GetString(reason.At, (int)*(uint*)(env.At + 24));
                 Assert.Equal("PLN20", code, told);
-                Assert.True(said.StartsWith("the pool at ", StringComparison.Ordinal) && told.Contains($"slot {said.Split("slot ")[1]}", StringComparison.Ordinal), $"'{said}' names the slot of '{told}'");
+                Assert.True(told.Contains($": {said}; the running plan continues", StringComparison.Ordinal), $"'{said}' is the reason in '{told}'");
             } else {
                 Assert.Equal("accept", code, "the program runs");
                 Assert.Bytes(want, made.Span.ToArray(), $"program {i}: {string.Join(", ", ops.Select(o => o.ToString()))}");

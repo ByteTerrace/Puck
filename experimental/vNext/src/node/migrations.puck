@@ -5,7 +5,6 @@ import Plans
 import Reader
 import Sha256
 
-
 struct Env { tick: u64 world: ptr reason: ptr length: u32 zero: u32 }
 
 foreign puck { fn carry(before: ptr, after: ptr, env: ptr) -> u32 }
@@ -66,9 +65,10 @@ export fn run(program: ptr, length: u64, before: ptr, after: ptr, plan: ptr, env
       widen(after + to, before + one, count, narrow, wide, op == 2)
     } else if op == 4 {
       let held = Reader.word(r)
-      for slot in Reader.word(r)..held bound 16777216 {
+      let kept = Reader.word(r)
+      for slot in kept..held bound 16777216 {
         if load(u64, before + one + u64(slot / 64) * 8) >> u64(slot & 63) & 1 != 0 {
-          shrunk(&env, one, slot)
+          shrunk(&env, one, kept, slot)
           return 1020
         }
       }
@@ -108,11 +108,13 @@ fn widen(to: ptr, from: ptr, count: u32, narrow: u32, wide: u32, signed: bool) {
   }
 }
 
-fn shrunk(env: &Env, pool: u32, slot: u32) {
+fn shrunk(env: &Env, pool: u32, kept: u32, slot: u32) {
   let line = env.reason
   var at = Bytes.append(line, 0, "the pool at ")
   at = wrap(at + Bytes.decimal(line + at, u64(pool)))
-  at = Bytes.append(line, wrap(u32(at)), " would shrink but slot ")
+  at = Bytes.append(line, wrap(u32(at)), " would shrink to ")
+  at = wrap(at + Bytes.decimal(line + at, u64(kept)))
+  at = Bytes.append(line, wrap(u32(at)), " but slot ")
   at = wrap(at + Bytes.decimal(line + at, u64(slot)))
   env.length = wrap(u32(Bytes.append(line, wrap(u32(at)), " is live")))
 }
