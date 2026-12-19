@@ -255,6 +255,41 @@ public static partial class StubLaws {
         await Task.WhenAll(Poll(true), Poll(false));
     }
 
+    [Law("stub/sweep-owns-files", Slow = true)]
+    public static void SweepOwnsFiles() {
+        var store = Fresh("other-files");
+        var dir = Directory.CreateDirectory(Path.Combine(store, "tmp")).FullName;
+        var file = Path.Combine(dir, "player.txt");
+        File.WriteAllText(file, "keep me");
+        Assert.Equal(1, Select(store).Exit, "no install here");
+        Assert.True(File.Exists(file) && File.ReadAllText(file) == "keep me", "even a mistaken store argument leaves the player's files alone");
+    }
+
+    [Law("stub/large-slow-object", Slow = true)]
+    public static void LargeSlowObject() => LargeSlowObjectAsync().GetAwaiter().GetResult();
+
+    static async Task LargeSlowObjectAsync() {
+        await using var channel = new HostileChannel();
+        var store = Fresh("slow-object");
+        var name = Named("an unfinished object").ToString();
+        var sent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        channel.Answer = async (_, stream, end) => {
+            await stream.WriteAsync("HTTP/1.1 200 OK\r\nContent-Length: 4294967296\r\n\r\n"u8.ToArray(), end);
+            var chunk = new byte[4096];
+            for (var i = 0; i < 24; i++) {
+                await Task.Delay(500, end);
+                await stream.WriteAsync(chunk, end);
+            }
+            sent.SetResult();
+            return true;
+        };
+        var (ran, took) = await Task.Run(() => Timed("fetch", store, channel.At, name));
+        Console.WriteLine($"4 GiB declared, 96 KiB at 8 KiB/s then disconnected: {took.TotalSeconds:F1} s");
+        Says(ran, 1, "refused CHN01\n", "the peer stopped inside a large object");
+        Assert.True(sent.Task.IsCompleted && took.TotalSeconds >= 12, "a transfer making progress survives more than ten seconds");
+        Assert.True(!File.Exists(Path.Combine(store, "objects", name)) && Directory.GetFiles(Path.Combine(store, "tmp")).Length == 0, "nothing partial remains");
+    }
+
     [Law("stub/argument-bounds", Slow = true)]
     public static void ArgumentBounds() {
         var longRoot = new string('a', 513);
