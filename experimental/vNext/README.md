@@ -78,8 +78,12 @@ compares them with the other machines'.
 
 Each law's time is bounded too, to 60 seconds; one that takes over a third of that on an idle machine names more beside its name
 (`Within`) with the reason. A law is named while it runs, every 20 seconds, so a hang is seen while it happens. One that passes its
-bound fails, the programs it started are ended, and the run ends there and says how many laws it did not reach. Waiting for the
-desktop another checkout's laws have is not counted.
+bound fails, the programs it started are ended, and the run ends there and says how many laws it did not reach.
+
+A law that opens a window or a graphics device has the desktop and the card to itself on the whole machine: it waits for its turn
+(`Desktop.Turn`, which `Gpu.Open` takes), says which run has it, and the wait is not counted as its time. A law that starts a
+program which opens one takes the turn itself. A slow law's line, and every failure's, ends with what else the machine did meanwhile:
+the processors others kept busy, and the other runs of laws there were.
 
 Hold what several laws share, such as a compiled module or a loaded graphics driver, in a `Shared<T>` and not a `Lazy<T>`. Its memory is
 charged to it, against bounds of its own, and never to the law that asks first, so a law's bound is the same alone and in any group.
