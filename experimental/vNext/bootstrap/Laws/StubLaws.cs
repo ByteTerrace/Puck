@@ -33,7 +33,7 @@ public static class StubLaws {
         var dir = Fresh("program");
         var path = Path.Combine(dir, Windows ? "puck.exe" : "puck");
         var platform = Windows ? ExecutablePlatform.Windows : ExecutablePlatform.Linux;
-        string[] args = ["link", .. StubFiles(platform), "--platform", Windows ? "windows" : "linux", "--out", path];
+        string[] args = ["link", .. StubFiles(platform), "--platform", Windows ? "windows" : "linux", .. (Windows ? new[] { "--subsystem", "gui" } : []), "--out", path];
         Assert.Equal(0, Compiler.Program.Main(args), "puckc link of the stub");
         if (!OperatingSystem.IsWindows()) {
             File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
@@ -41,7 +41,37 @@ public static class StubLaws {
         return path;
     });
 
-    static string Fresh(string name) {
+    /// <summary>Links a program from the source with std, the gates and this OS's os module, as 'puckc link' does.</summary>
+    internal static string LinkProgram(string name, string source) {
+        var dir = Fresh(name);
+        var file = Path.Combine(dir, "program.puck");
+        File.WriteAllText(file, source);
+        var path = Path.Combine(dir, Windows ? "program.exe" : "program");
+        string[] args = ["link", Path.Combine(Src, "std"), Path.Combine(Src, "stub", "gates.puck"), Path.Combine(Src, "stub", Windows ? "win" : "linux"), file,
+            "--platform", Windows ? "windows" : "linux", "--out", path];
+        Assert.Equal(0, Compiler.Program.Main(args), $"puckc link of {name}");
+        if (!OperatingSystem.IsWindows()) {
+            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+        return path;
+    }
+
+    /// <summary>Runs a linked program and gives its exit code and output.</summary>
+    internal static (int Exit, string Output) RunProgram(string path, params string[] args) {
+        var start = new ProcessStartInfo(path) { RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true };
+        foreach (var a in args) {
+            start.ArgumentList.Add(a);
+        }
+        using var p = Process.Start(start)!;
+        var output = p.StandardOutput.ReadToEndAsync();
+        if (!p.WaitForExit(120_000)) {
+            p.Kill(true);
+            throw new LawFailure($"{Path.GetFileName(path)} {string.Join(' ', args)} did not exit within two minutes");
+        }
+        return (p.ExitCode, output.GetAwaiter().GetResult());
+    }
+
+    internal static string Fresh(string name) {
         var dir = Path.Combine(AppContext.BaseDirectory, "stub", name);
         if (Directory.Exists(dir)) {
             Directory.Delete(dir, recursive: true);
@@ -103,11 +133,11 @@ public static class StubLaws {
 
     /// <summary>
     /// The stub links for both platforms from the same modules but its os, and imports only from what the OS ships: kernel32,
-    /// ws2_32 and bcrypt on Windows, libc on Linux. No .NET and no other C runtime.
+    /// ws2_32, bcrypt and the synchronization API set (WaitOnAddress) on Windows, libc on Linux. No .NET and no other C runtime.
     /// </summary>
     [Law("stub/links")]
     public static void Links() {
-        foreach (var (platform, libraries) in new[] { (ExecutablePlatform.Windows, "bcrypt.dll kernel32.dll ws2_32.dll"), (ExecutablePlatform.Linux, "libc.so.6") }) {
+        foreach (var (platform, libraries) in new[] { (ExecutablePlatform.Windows, "api-ms-win-core-synch-l1-2-0.dll bcrypt.dll kernel32.dll ws2_32.dll"), (ExecutablePlatform.Linux, "libc.so.6") }) {
             var root = Src;
             var c = new Session().Compile([.. StubFiles(platform).Select(f => new Source(Path.GetRelativePath(root, f).Replace('\\', '/'), File.ReadAllText(f)))], false);
             Assert.True(c.Succeeded, string.Join("\n", c.Diagnostics));
@@ -281,15 +311,249 @@ public static class StubLaws {
         Says(Run("run", store), 1, "refused: there is no install record in the store\n", "no install record");
         File.WriteAllText(Path.Combine(store, "install"), "puck-install 2\n");
         Says(Run("run", store), 1, "refused REL17: install record line 1 must be 'puck-install 1'\n", "a record of another version");
-        File.WriteAllText(Path.Combine(store, "install"), $"puck-install 1\nchannel test\nactive {zero}\nprevious {zero}\ntrial {zero}\nattempts 0\nmanifest {Hex(name)}\nsequence 7\nworld slice {Hex(worldId)}\n");
-        Says(Run("run", store), 0, Ran2, "puck run");
-        var boots = Kept(store, [n.First, n.Second, n.FirstImage, n.SecondImage, n.LibImage, manifest]);
+        var head = $"puck-install 1\nchannel test\nactive {zero}\nprevious {zero}\ntrial {zero}\nattempts 0\nmanifest {Hex(name)}\nsequence 7\n";
+        var put = new List<byte[]> { n.First, n.Second, n.FirstImage, n.SecondImage, n.LibImage, manifest };
+
+        // A world the record keeps: its WorldId goes into the boot record as it is, and nothing is drawn.
+        var nonce = "00112233445566778899aabbccddeeff";
+        File.WriteAllText(Path.Combine(store, "install"), head + $"world slice {nonce} {Hex(worldId)}\n");
+        Says(Run("run", store), 0, Ran2, "puck run, with the world in the record");
+        var boots = Kept(store, put);
         var first = boots.Single(b => b.NodePlan == n.FirstName);
         Assert.Equal(7ul, first.Sequence, "the accepted manifest's sequence");
         Assert.Equal(name, first.Manifest, "the accepted manifest's name");
+        Assert.Equal(BootReason.Restart, first.Reason, "a record that keeps its worlds: the stub started again");
         Assert.Equal(1, first.Worlds.Count, "the record's one world");
         Assert.Equal(("slice", worldPlan, worldId, Digest.Zero), (first.Worlds[0].Family, first.Worlds[0].Plan, first.Worlds[0].World, first.Worlds[0].Recording), "its family, plan, WorldId and no recording");
         Assert.Equal(BootReason.Switch, boots.Single(b => b.NodePlan == n.SecondName).Reason, "the swap");
+        Assert.Equal(head + $"world slice {nonce} {Hex(worldId)}\n", File.ReadAllText(Path.Combine(store, "install")), "the record as it was");
+
+        // Genesis: the manifest's family has no line, so the stub draws a nonce, computes the WorldId under its compiled-in
+        // root (spec/input.md §1) and writes the line before it calls run (spec/release.md §4).
+        foreach (var f in Directory.GetFiles(Path.Combine(store, "objects")).Where(f => !put.Select(b => Hex(Digest.Of(b))).Contains(Path.GetFileName(f)))) {
+            File.Delete(f);
+        }
+        File.WriteAllText(Path.Combine(store, "install"), head);
+        Says(Run("run", store), 0, Ran2, "puck run, at genesis");
+        var record = File.ReadAllText(Path.Combine(store, "install"));
+        var line = Regex.Match(record, @"^world slice ([0-9a-f]{32}) ([0-9a-f]{64})\n\z", RegexOptions.Multiline);
+        Assert.True(record.StartsWith(head, StringComparison.Ordinal) && line.Success, $"the record gains the world's line: {record}");
+        var owner = Digest.Of(Convert.FromHexString(Releases.Root));
+        var genesis = Formats.Hash.Tagged("puck.world.v1", new ByteWriter().D(owner).Str("slice").Bytes(Convert.FromHexString(line.Groups[1].Value)).ToArray());
+        Assert.Equal(Hex(genesis), line.Groups[2].Value, "WorldId = SHA-256(tag(puck.world.v1) ‖ owner ‖ family ‖ nonce), owner the stub's root");
+        var born = Kept(store, put).Single(b => b.NodePlan == n.FirstName);
+        Assert.Equal(BootReason.Fresh, born.Reason, "the first node of this install");
+        Assert.Equal(genesis, born.Worlds.Single().World, "the boot record carries the new WorldId");
+        File.WriteAllText(Path.Combine(store, "install"), head + "world slice 00112233 " + Hex(worldId) + "\n");
+        Says(Run("run", store), 1, "refused REL03: a world line's nonce is not 32 lowercase hex digits\n", "a nonce of the wrong length");
+    }
+
+    /// <summary>Two plans, the second named by the first's host.next: compiled, planned, put in a fresh store.</summary>
+    static (string Store, Digest First) Pair(string name, Func<Digest, string> first, string firstModule, Seq<CodeSlot> firstSlots, string second, string secondModule, Seq<CodeSlot> secondSlots, uint run, uint worker) {
+        var s = Compile(second);
+        var secondImage = ImageOf(s, secondModule);
+        var secondPlan = NodePlan(new[] { new CodeEntry(Digest.Of(secondImage), secondSlots) }, run).Encode();
+        var f = Compile(first(Digest.Of(secondPlan)));
+        var firstImage = ImageOf(f, firstModule);
+        var firstPlan = NodePlan(new[] { new CodeEntry(Digest.Of(firstImage), firstSlots) }, run);
+        foreach (var (c, m) in new[] { (f, firstModule), (s, secondModule) }) {
+            var exports = c.Modules[m].Code!.Exports;
+            Assert.Equal(Signature.Parse("fn(ptr,ptr,ptr)->u32").Hash, exports[(int)run].Signature, $"{m}'s run is export {run}");
+            if (worker != uint.MaxValue) {
+                Assert.Equal(Signature.Parse("fn(ptr,ptr,u64)->u32").Hash, exports[(int)worker].Signature, $"{m}'s worker is export {worker}");
+            }
+        }
+        var images = new Dictionary<Digest, Pkm> { [Digest.Of(firstImage)] = Pkm.Decode(firstImage) };
+        Binding.Check(firstPlan, d => images[d]);
+        var store = Path.Combine(Fresh(name), "store");
+        foreach (var b in new[] { firstPlan.Encode(), secondPlan, firstImage, secondImage }) {
+            Put(store, b);
+        }
+        return (store, Digest.Of(firstPlan.Encode()));
+    }
+
+    /// <summary>
+    /// Gates (spec/abi.md §6): a node registers gate 3 on its own function and calls the address it is given in the
+    /// platform's C convention, as the OS would; a gate with no target gives its closed value; index 64 and seven
+    /// arguments are refused. Across the swap the old node's gate is closed, and the new node reopens it at the same
+    /// address with its own target.
+    /// </summary>
+    [Law("stub/gates", Slow = true)]
+    public static void Gates() {
+        var (store, first) = Pair("gates", second => $$"""
+            module GateFirst
+            foreign c { fn two(a: u64, b: u64) -> u64 }
+            const second: [u8; 32] = ({{Table(second)}})
+            fn sum(a: u64, b: u64) -> u64 { return wrap(a + b) }
+            export fn run(host: Host, arena: ptr, boot: ptr) -> u32 {
+              let g = host.gate(3, 0x102, address(sum), 7)
+              if u64(g) != 0 and two(g, 40, 2) == 42 { host.log("first: gate 3 called its target", length("first: gate 3 called its target")) }
+              let closed = host.gate(4, 0x102, null, 9)
+              if u64(closed) != 0 and two(closed, 40, 2) == 9 { host.log("first: a gate with no target gives its closed value", length("first: a gate with no target gives its closed value")) }
+              if u64(host.gate(64, 0x100, address(sum), 0)) == 0 and u64(host.gate(5, 0x107, address(sum), 0)) == 0 { host.log("first: gate 64 and seven arguments are refused", length("first: gate 64 and seven arguments are refused")) }
+              store(u64, arena, u64(g))
+              host.next(address(second))
+              return 1
+            }
+            """, "GateFirst", new[] { CodeSlot.PlatformThunk }, """
+            module GateSecond
+            foreign c { fn two(a: u64, b: u64) -> u64 }
+            fn product(a: u64, b: u64) -> u64 { return wrap(a * b) }
+            export fn run(host: Host, arena: ptr, boot: ptr) -> u32 {
+              let kept = ptr(load(u64, arena))
+              if two(kept, 40, 2) == 7 { host.log("second: the old node's gate is closed after the swap", length("second: the old node's gate is closed after the swap")) }
+              let g = host.gate(3, 0x102, address(product), 7)
+              if u64(g) == u64(kept) and two(g, 40, 2) == 80 { host.log("second: gate 3 reopened at its address with the new target", length("second: gate 3 reopened at its address with the new target")) }
+              return 0
+            }
+            """, "GateSecond", new[] { CodeSlot.PlatformThunk }, 0, uint.MaxValue);
+        Says(Run("plan", store, Hex(first)), 0, "first: gate 3 called its target\nfirst: a gate with no target gives its closed value\nfirst: gate 64 and seven arguments are refused\nsecond: the old node's gate is closed after the swap\nsecond: gate 3 reopened at its address with the new target\n", "puck plan");
+    }
+
+    /// <summary>
+    /// Park (spec/abi.md §6): two core threads run the node's worker export and park; run returns 1 once both have; the
+    /// stub swaps with them parked in its own loop and calls the same ordinal in the new node, whose run sees both resume.
+    /// </summary>
+    [Law("stub/park", Slow = true)]
+    public static void Park() {
+        var (store, first) = Pair("park", second => $$"""
+            module ParkFirst
+            const second: [u8; 32] = ({{Table(second)}})
+            export fn run(host: Host, arena: ptr, boot: ptr) -> u32 {
+              if host.thread(1, 1, 65536) == 0 or host.thread(1, 2, 65536) == 0 { return 9 }
+              for i in 0..1000 {
+                let n = add(u32, arena + 16, 0)
+                if n >= 2 { break }
+                host.wait(arena + 16, n, 10000000)
+              }
+              if add(u32, arena + 16, 0) == 2 { host.log("first: two workers ran and parked", length("first: two workers ran and parked")) }
+              host.next(address(second))
+              return 1
+            }
+            export fn worker(host: Host, arena: ptr, argument: u64) -> u32 {
+              add(u32, arena + 16, 1)
+              host.wake(arena + 16, 0xFFFFFFFF)
+              return 1
+            }
+            """, "ParkFirst", Seq<CodeSlot>.Empty, """
+            module ParkSecond
+            export fn run(host: Host, arena: ptr, boot: ptr) -> u32 {
+              for i in 0..1000 {
+                let n = add(u32, arena + 20, 0)
+                if n >= 2 { break }
+                host.wait(arena + 20, n, 10000000)
+              }
+              if add(u32, arena + 20, 0) == 2 { host.log("second: both workers resumed by the same ordinal", length("second: both workers resumed by the same ordinal")) }
+              return 0
+            }
+            export fn worker(host: Host, arena: ptr, argument: u64) -> u32 {
+              add(u32, arena + 20, 1)
+              host.wake(arena + 20, 0xFFFFFFFF)
+              return 0
+            }
+            """, "ParkSecond", Seq<CodeSlot>.Empty, 0, 1);
+        Says(Run("plan", store, Hex(first)), 0, "first: two workers ran and parked\nsecond: both workers resumed by the same ordinal\n", "puck plan");
+    }
+
+    /// <summary>
+    /// host.map and host.export from the node (spec/abi.md §5, entries 7 to 9): a world plan (kind 1, os 0) maps; an
+    /// instance's export is found through its block's code entry, not by its index as an entry; unmap retires it.
+    /// </summary>
+    [Law("stub/host-map", Slow = true)]
+    public static void HostMap() {
+        var a = Compile("module WorldA\nexport fn seven() -> u32 {\n  let s = stack(64)\n  store(u32, s, 7)\n  return load(u32, s)\n}\n");
+        var b = Compile("module WorldB\nexport fn eight() -> u32 { return 8 }\n");
+        var (imageA, imageB) = (ImageOf(a, "WorldA"), ImageOf(b, "WorldB"));
+        var world = WorldPlan(imageA, imageB);
+        var node = Compile($$"""
+            module MapNode
+            foreign puck { fn probe() -> u32 }
+            const world: [u8; 32] = ({{Table(Digest.Of(world))}})
+            export fn run(host: Host, arena: ptr, boot: ptr) -> u32 {
+              let handle = stack(8)
+              if host.map(address(world), handle) != 0 {
+                host.log("node: map refused", length("node: map refused"))
+                return 0
+              }
+              host.log("node: mapped the world plan", length("node: mapped the world plan"))
+              let seven = host.export(load(u64, handle), 2, 0)
+              let eight = host.export(load(u64, handle), 1, 0)
+              if u64(seven) != 0 and probe(seven) == 7 { host.log("node: instance 2 is code entry 0", length("node: instance 2 is code entry 0")) }
+              if u64(eight) != 0 and probe(eight) == 8 { host.log("node: instance 1 is code entry 1", length("node: instance 1 is code entry 1")) }
+              if u64(host.export(load(u64, handle), 0, 0)) == 0 and u64(host.export(load(u64, handle), 3, 0)) == 0 { host.log("node: the world block and instance 3 have no export", length("node: the world block and instance 3 have no export")) }
+              host.unmap(load(u64, handle))
+              host.log("node: unmapped", length("node: unmapped"))
+              return 0
+            }
+            """);
+        var nodeImage = ImageOf(node, "MapNode");
+        var plan = NodePlan(new[] { new CodeEntry(Digest.Of(nodeImage), Seq<CodeSlot>.Empty) }, 0).Encode();
+        var store = Path.Combine(Fresh("host-map"), "store");
+        foreach (var x in new[] { imageA, imageB, world, nodeImage, plan }) {
+            Put(store, x);
+        }
+        Says(Run("plan", store, Hex(Digest.Of(plan))), 0, "node: mapped the world plan\nnode: instance 2 is code entry 0\nnode: instance 1 is code entry 1\nnode: the world block and instance 3 have no export\nnode: unmapped\n", "puck plan");
+    }
+
+    /// <summary>A world plan of two code entries whose instances name them crosswise: instance 1 is entry 1, instance 2 entry 0.</summary>
+    static byte[] WorldPlan(byte[] imageA, byte[] imageB) {
+        var blocks = new Block[] {
+            new("_world", Seq<string>.Empty, Empty.Hash, 0, 0, Block.None, Block.None, Block.None, Seq<uint>.Empty, Seq<uint>.Empty),
+            new("b", Seq<string>.Empty, Empty.Hash, 64, 64, 1, Block.None, Block.None, Seq<uint>.Empty, Seq<uint>.Empty),
+            new("a", Seq<string>.Empty, Empty.Hash, 128, 64, 0, Block.None, Block.None, Seq<uint>.Empty, Seq<uint>.Empty),
+        };
+        var budget = new Budget(0, 0, 0, 0, 0, 0, 64 * 1024, 0, Seq<TimeTarget>.Empty);
+        return new Plan(PlanKind.World, PlanOs.Any, "probe", 60, 4096, 0, 0,
+            new[] { new CodeEntry(Digest.Of(imageA), Seq<CodeSlot>.Empty), new CodeEntry(Digest.Of(imageB), Seq<CodeSlot>.Empty) }, blocks, new uint[] { 1, 2 },
+            Seq<Copy>.Empty, Seq<Seat>.Empty, Seq<Port>.Empty, Seq<PlanExport>.Empty, Seq<MigrationEntry>.Empty, 0, Seq<Copy>.Empty, Seq<TargetProgram>.Empty, budget).Encode();
+    }
+
+    /// <summary>
+    /// Unmapping deletes a binding's unwind rows before its pages go (spec/image.md §7): 'puck map' maps a plan, counts the
+    /// rows Windows finds for its functions, unmaps it and counts again. Linux registers none (frame pointers serve).
+    /// </summary>
+    [Law("stub/unmap-unwind", Slow = true)]
+    public static void UnmapUnwind() {
+        var a = Compile("module WorldA\nexport fn seven() -> u32 {\n  let s = stack(64)\n  store(u32, s, 7)\n  return load(u32, s)\n}\n");
+        var b = Compile("module WorldB\nexport fn eight() -> u32 { return 8 }\n");
+        var (imageA, imageB) = (ImageOf(a, "WorldA"), ImageOf(b, "WorldB"));
+        var world = WorldPlan(imageA, imageB);
+        var store = Path.Combine(Fresh("unmap-unwind"), "store");
+        foreach (var x in new[] { imageA, imageB, world }) {
+            Put(store, x);
+        }
+        var rows = Pkm.Decode(imageA).UnwindCount + Pkm.Decode(imageB).UnwindCount;
+        Assert.True(rows > 0, "WorldA's seven has a frame, so its image has an unwind row");
+        Says(Run("map", store, Hex(Digest.Of(world))), 0, $"mapped 2 entries, {(Windows ? rows : 0)} unwind rows found\nunmapped, 0 unwind rows found\n", "puck map");
+    }
+
+    /// <summary>
+    /// The node's pools (spec/budget.md §5, abi.md §5 entries 10 to 13): reserve gives address space, commit makes pages
+    /// usable, decommit returns them so they come back zeroed, and after seal reserve gives 0.
+    /// </summary>
+    [Law("stub/pools", Slow = true)]
+    public static void Pools() {
+        var node = Compile("""
+            module PoolNode
+            export fn run(host: Host, arena: ptr, boot: ptr) -> u32 {
+              let pool = host.reserve(1, 16777216)
+              if u64(pool) == 0 { return 9 }
+              if host.commit(pool, 65536) != 0 { return 8 }
+              store(u64, pool + 4096, 0x1234)
+              if load(u64, pool + 4096) == 0x1234 { host.log("node: committed pages hold what is stored", length("node: committed pages hold what is stored")) }
+              host.decommit(pool, 65536)
+              if host.commit(pool, 65536) == 0 and load(u64, pool + 4096) == 0 { host.log("node: decommitted pages come back zeroed", length("node: decommitted pages come back zeroed")) }
+              host.seal()
+              if u64(host.reserve(1, 4096)) == 0 { host.log("node: reserve after seal gives 0", length("node: reserve after seal gives 0")) }
+              return 0
+            }
+            """);
+        var image = ImageOf(node, "PoolNode");
+        var plan = NodePlan(new[] { new CodeEntry(Digest.Of(image), Seq<CodeSlot>.Empty) }, 0).Encode();
+        var store = Path.Combine(Fresh("pools"), "store");
+        Put(store, image);
+        Put(store, plan);
+        Says(Run("plan", store, Hex(Digest.Of(plan))), 0, "node: committed pages hold what is stored\nnode: decommitted pages come back zeroed\nnode: reserve after seal gives 0\n", "puck plan");
     }
 
     /// <summary>

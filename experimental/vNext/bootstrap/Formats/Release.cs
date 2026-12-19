@@ -197,9 +197,15 @@ public sealed record Certificate(string Key, Seq<string> Channels, ulong NotAfte
     }
 }
 
+/// <summary>A world this machine created: the nonce drawn at its genesis, and the identity it then has for good (spec/input.md §1).</summary>
+public sealed record InstalledWorld(string Family, string Nonce, Digest World) {
+    public string Line => $"world {Family} {Nonce} {World}\n";
+}
+
 /// <summary>The install record (spec/release.md §4).</summary>
-public sealed record InstallRecord(string Channel, Digest Active, Digest Previous, Digest Trial, int Attempts, Digest Manifest, ulong Sequence) {
-    public string Text => $"puck-install 1\nchannel {Channel}\nactive {Active}\nprevious {Previous}\ntrial {Trial}\nattempts {Attempts}\nmanifest {Manifest}\nsequence {Sequence}\n";
+public sealed record InstallRecord(string Channel, Digest Active, Digest Previous, Digest Trial, int Attempts, Digest Manifest, ulong Sequence, Seq<InstalledWorld> Worlds) {
+    public string Text => $"puck-install 1\nchannel {Channel}\nactive {Active}\nprevious {Previous}\ntrial {Trial}\nattempts {Attempts}\nmanifest {Manifest}\nsequence {Sequence}\n"
+        + string.Concat(Worlds.Select(w => w.Line));
 
     public static InstallRecord Parse(string text) {
         try {
@@ -208,7 +214,15 @@ public sealed record InstallRecord(string Channel, Digest Active, Digest Previou
             var channel = c.Take("channel", 1)[0];
             Require.That(Lines.Channel().IsMatch(channel), "REL05", $"channel name '{channel}' is not 1 to 32 of a-z, 0-9 and -; rename the channel");
             var r = new InstallRecord(channel, Lines.Hash(c.Take("active", 1)[0]), Lines.Hash(c.Take("previous", 1)[0]), Lines.Hash(c.Take("trial", 1)[0]),
-                (int)Lines.Number(c.Take("attempts", 1)[0]), Lines.Hash(c.Take("manifest", 1)[0]), Lines.Number(c.Take("sequence", 1)[0]));
+                (int)Lines.Number(c.Take("attempts", 1)[0]), Lines.Hash(c.Take("manifest", 1)[0]), Lines.Number(c.Take("sequence", 1)[0]), Seq<InstalledWorld>.Empty);
+            var worlds = new List<InstalledWorld>();
+            while (c.PeekKey == "world") {
+                var f = c.Take("world", 3);
+                Require.That(f[1].Length == 32 && Hex.IsLower(f[1]), "REL03", $"'{f[1]}' is not 32 lowercase hex digits; write the world's 16-byte nonce as 32 characters 0-9a-f");
+                worlds.Add(new InstalledWorld(f[0], f[1], Lines.Hash(f[2])));
+            }
+            Lines.Sorted(worlds.Select(w => $"{w.Family} {w.Nonce}"), "world");
+            r = r with { Worlds = worlds.ToArray() };
             c.End();
             Require.That(r.Attempts is 0 or 1 && (r.Attempts == 0 || !r.Trial.IsZero) && !r.Active.IsZero, "REL17", "install record line 6 is the attempts, 0 or 1 (1 only with a trial), and the active stub is not zero; write the record as spec/release.md §4 shows");
             return r;
