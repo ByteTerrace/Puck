@@ -5,6 +5,7 @@ The standard modules written in the language: no OS, no host, so a stub, a tool 
 | Module | What |
 |---|---|
 | `Bytes` | copies, fills, comparisons, lengths, hex and decimal |
+| `Presents` | present slots (spec/layout.md §10), written by the tick thread and read by the frame thread |
 | `Boots` | the boot record's shapes (`spec/abi.md` §1): the stub writes it and the node reads it, whole and in order or not at all |
 | `Cpu` | CPU feature check: `features` (SHA extensions via CPUID leaf 7, EBX bit 29) |
 | `Sha256` | SHA-256 (FIPS 180-4), streaming: `begin`, `update`, `finish`, `hash` |

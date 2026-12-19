@@ -14,12 +14,14 @@ build or port it from here.
   tick and shaders as fixtures; [`Compiler`](bootstrap/Compiler/README.md) is `puckc`, the bootstrap compiler; `Laws` is the
   law runner.
 - [Independent probes](design/probes-spec/README.md) exercise the wire formats, PIR, form A and an added-field switch.
+- `Vulkan` writes the engine's [names for Vulkan](src/gpu/vulkan.puck) from Khronos's registry and a list of what the engine uses
+  (`bootstrap/Vulkan/engine.txt`): `dotnet run --project experimental/vNext/bootstrap/Vulkan -c Release`.
 - `SpirV` lowers verified PIR to SPIR-V. `Executables` writes the stub's ELF64 and PE32+ programs.
   `Crypto` and `Channel` provide signatures, publishing and the store.
 - `src/` contains the code in the language. The OS starts the [selector](src/selector/selector.puck), which runs the
   [stub](src/stub/README.md), and the [node](src/node/README.md) runs the worlds. [Windows](src/os/win/README.md),
   [Linux](src/os/linux/linux.puck) and [headless](src/os/headless.puck) implement [Os](src/os/os.puck) for the
-  [GPU executor](src/gpu/gpu.puck) and the node. The modules share [`std`](src/std/README.md). `worlds/slice` is the
+  [GPU executor](src/gpu/README.md) and the node. The modules share [`std`](src/std/README.md). `worlds/slice` is the
   first world.
 
 ## Build and laws
