@@ -9,7 +9,7 @@ state {
 export fn run(host: Host, node: &State, boot: ptr) -> u32 {
   node.worlds = load(u32, boot + 88)
   node.generation = wrap(node.generation + 1)
-  store(u64, address(context), os.clock(host))
+  store(u64, address(context), os.clock(host = host))
   return 0
 }
 

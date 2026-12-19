@@ -204,8 +204,7 @@ entry(start: ptr) -> u32 {
       say(text = "refused: give an IPv4 address and port and a channel of at most 32 bytes\n")
       return 1
     }
-    Os.make_dir(path = b)
-    Cas.enter(root = b)
+    if not Cas.enter(root = b, create = true) { return 1 }
     if Bytes.equal(a = a, b = "setup", count = 6) { return setup(dir = b, server = c, channel = d, digest_text = e) }
     return install(root = b, server = c, channel = d, digest_text = e)
   }
@@ -363,7 +362,7 @@ fn try_alone(root: ptr, server: ptr, record: ptr, count: u64, staged: ptr, made:
 
 // The launch loop: a trial once, then the active stub; a stub's exit 2 sends it round again.
 fn launch(root: ptr, server: ptr) -> u32 {
-  Cas.enter(root = root)
+  if not Cas.enter(root = root, create = false) { return 1 }
   let record = stack(65536)
   let path = stack(1024)
   for round in 0..16 {

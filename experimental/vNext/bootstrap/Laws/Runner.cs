@@ -12,10 +12,10 @@ public static class Runner {
     static readonly string[] Away = ["names of types", "calls", "views", "vectors", "executor", "launcher"];
 
     static readonly Law[] Quick = [
-        new("front/proofs-hold", SourcePrograms.ProofsHold, seed => SourcePrograms.Check(20, seed)),
+        new("front/proofs-hold", SourcePrograms.ProofsHold, seed => SourcePrograms.Check(20, seed), Within: 180),
         new("front/flow", FlowLaws.Flow, seed => FlowLaws.Run(30, seed)),
-        new("x86/programs", X64Programs.Programs, seed => X64Programs.Differ(40, seed)),
-        new("x86/forms", X64Forms.Forms, seed => X64Forms.Run(seed, 2)),
+        new("x86/programs", X64Programs.Programs, seed => X64Programs.Differ(40, seed), Within: 180),
+        new("x86/forms", X64Forms.Forms, seed => X64Forms.Run(seed, 2), Within: 180),
         new("front/effects", EffectLaws.Inferred),
         new("spirv/values", GpuValueLaws.EmittedValues, seed => GpuValueLaws.Emitted(seed, 3)),
         new("spirv/forms", GpuValueLaws.EmittedForms),

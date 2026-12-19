@@ -104,7 +104,13 @@ public sealed class StoreDirectory : IDisposable {
     public void Corrupt(Digest name, byte[] bytes) => File.WriteAllBytes(System.IO.Path.Combine(Objects, name.ToString()), [(byte)(bytes[0] ^ 1), .. bytes[1..]]);
 
     public bool Has(Digest name) => File.Exists(System.IO.Path.Combine(Objects, name.ToString()));
-    public byte[] Get(Digest name) => File.ReadAllBytes(System.IO.Path.Combine(Objects, name.ToString()));
+    public byte[] Get(Digest name) {
+        // Like Os.open_read, allow a writer that has renamed the object and still has it open for the final flush.
+        using var file = File.Open(System.IO.Path.Combine(Objects, name.ToString()), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        var bytes = new byte[file.Length];
+        file.ReadExactly(bytes);
+        return bytes;
+    }
     public void Dispose() => Directory.Delete(Path, true);
 }
 
@@ -386,7 +392,7 @@ public sealed unsafe class NodeHost : IDisposable {
     static Native MakeDoors() {
         var conv = Native.Platform == Convention.Win64 ? "win64" : "sysv";
         var (externs, functions) = (new StringBuilder(), new StringBuilder());
-        foreach (var (name, text) in HostTable.Entries.Where(e => Given.Value.ContainsKey(e.Name)).Append(("step", "fn(ptr,ptr,ptr,u64)->u32"))) {
+        foreach (var (name, text, _) in HostTable.Entries.Where(e => Given.Value.ContainsKey(e.Name)).Append(("step", "fn(ptr,ptr,ptr,u64)->u32", ""))) {
             var s = Signature.Parse(text);
             var types = s.Args.Select(a => a.ToString().ToLowerInvariant()).ToList();
             var result = s.Result is { } r ? r.ToString().ToLowerInvariant() : "";

@@ -22,7 +22,7 @@ public static class FlowLaws {
     sealed record Match(int[][] Arms, Node[][] Bodies, Node[]? Other) : Node;
     sealed record Go(string How) : Node;
     sealed record Part : Node;
-    // n = if c then wrap(n + note(p, a)) else wrap(n ^ note(p, b)): only the arm taken is evaluated.
+    // n = if c then wrap(n + note(p = p, k = a)) else wrap(n ^ note(p = p, k = b)): only the arm taken is evaluated.
     sealed record Either(Ask When, int A, int B) : Node;
 
     abstract record Ask;
@@ -71,14 +71,14 @@ public static class FlowLaws {
         }
 
         static string Say(Ask a) => a switch {
-            Note n => $"note(p, {n.K})", Below b => $"(n & 7 < {b.K})", Both b => $"({Say(b.A)} {(b.And ? "and" : "or")} {Say(b.B)})", Not n => $"(not {Say(n.A)})", _ => "",
+            Note n => $"note(p = p, k = {n.K})", Below b => $"(n & 7 < {b.K})", Both b => $"({Say(b.A)} {(b.And ? "and" : "or")} {Say(b.B)})", Not n => $"(not {Say(n.A)})", _ => "",
         };
 
         public void Write(StringBuilder sb, Node[] list, string? counter = null) {
             foreach (var node in list) {
                 switch (node) {
                     case Step s: sb.Append($"n = wrap(n * 31 + {(s.Counter && counter is not null ? $"wrap(u64({counter}))" : s.K)})\n"); break;
-                    case Either e: sb.Append($"n = if {Say(e.When)} then wrap(n + count(p, {e.A})) else wrap(n ^ count(p, {e.B}))\n"); break;
+                    case Either e: sb.Append($"n = if {Say(e.When)} then wrap(n + count(p = p, k = {e.A})) else wrap(n ^ count(p = p, k = {e.B}))\n"); break;
                     case If i:
                         sb.Append($"if {Say(i.When)} {{\n");
                         Write(sb, i.Then, counter);
@@ -100,7 +100,7 @@ public static class FlowLaws {
                         sb.Append("}\n");
                         break;
                     case Match m:
-                        sb.Append("match Six(u8(n >> 3 & 7)) {\n");
+                        sb.Append("match Six(u8((n >> 3) & 7)) {\n");
                         for (var a = 0; a < m.Arms.Length; a++) {
                             sb.Append($"{string.Join(", ", m.Arms[a].Select(x => $"k{x}"))} {{\n");
                             Write(sb, m.Bodies[a], counter);
@@ -114,7 +114,7 @@ public static class FlowLaws {
                         sb.Append("}\n");
                         break;
                     case Go g: sb.Append(g.How == "return" ? "return n\n" : $"{g.How}\n"); break;
-                    case Part: sb.Append("n = part(p, n)\n"); break;
+                    case Part: sb.Append("n = part(p = p, start = n)\n"); break;
                 }
             }
         }
@@ -191,7 +191,7 @@ public static class FlowLaws {
     // What is wrong with a program: null when it does as the page reads, and "" when taking something out made it none: a break without its loop, or code never reached.
     static unsafe string? Fault(Node[] part, Node[] main, int seed) {
         var sb = new StringBuilder("module Flow\nenum Six: u8 { k0 = 0 k1 = 1 k2 = 2 k3 = 3 k4 = 4 k5 = 5 }\n");
-        sb.Append("fn count(p: ptr, k: u64) -> u64 {\nlet now = wrap(load(u64, p) * 33 + k)\nstore(u64, p, now)\nreturn now\n}\nfn note(p: ptr, k: u64) -> bool { return count(p, k) & 1 == 1 }\n");
+        sb.Append("fn count(p: ptr, k: u64) -> u64 {\nlet now = wrap(load(u64, p) * 33 + k)\nstore(u64, p, now)\nreturn now\n}\nfn note(p: ptr, k: u64) -> bool { return count(p = p, k = k) & 1 == 1 }\n");
         sb.Append("fn part(p: ptr, start: u64) -> u64 {\nvar n = start\n");
         new Writer(new Random(0)).Write(sb, part);
         sb.Append("return n\n}\nexport fn run(p: ptr, start: u64) -> u64 {\nvar n = start\n");
