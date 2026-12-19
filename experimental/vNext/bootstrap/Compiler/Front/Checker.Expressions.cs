@@ -377,6 +377,10 @@ public sealed partial class Checker {
         if (v.Type.IsUnknown) {
             return UnknownValue;
         }
+        if (v.Kind == VariableKind.State && v.Type.HoldsArray && (where == Where.Tick || writing == span)) {
+            Noted(span, "", "state", v.Name, Uses.Reads);
+            return Through(v.Type, new StateAddress(v), writing != span);
+        }
         if (v.Kind is VariableKind.State or VariableKind.Input && where != Where.Tick) {
             return OutOfReach(v, span);
         }
@@ -532,6 +536,9 @@ public sealed partial class Checker {
         }
         Noted(span, "", "state", name, Uses.Reads);
         var v = new Variable(name, Ty.FromLayout(fields[i].Type), VariableKind.Old, span, i);
+        if (v.Type.HoldsArray) {
+            return Through(v.Type, new StateAddress(v), true);
+        }
         return v.Type.IsUnknown ? UnknownValue : ReadPlace(Whole(v));
     }
 
@@ -643,6 +650,11 @@ public sealed partial class Checker {
 
     /// <summary>An element of an array in memory, by an index proved inside it.</summary>
     Expr Indexed(Syntax s, MemoryRead place, Ty.Array array) {
+        var at = ArrayIndex(s, array);
+        return at.Type.IsUnknown ? at : Remembered(array.Element, new Advance(place.At, at, new Ty.View(array.Element, false).Stride), s.Span);
+    }
+
+    Expr ArrayIndex(Syntax s, Ty.Array array) {
         var at = Unwrapped(() => Bind(s.Nodes[1], Ty.U32));
         if (at.Type.IsUnknown) {
             return at;
@@ -656,19 +668,23 @@ public sealed partial class Checker {
             return Bad("R005", s.Nodes[1].Span, $"this index is proved only to lie from {at.Range.Low} to {at.Range.High}, and '{s.Nodes[0].Text}' has elements 0 to {last}",
                 Replace(s.Nodes[1].Span, t.IsSigned ? $"clamp({text}, 0, {last})" : $"min({text}, {last})"));
         }
-        var (size, align) = Measure.Of(array.Element.InMemory(), LayoutRule.State);
-        return Remembered(array.Element, new Advance(place.At, at, Measure.Round(size, align)), s.Span);
+        return at;
     }
 
     /// <summary>A place in memory that a name or a struct over an address begins, for what takes the place and not its value.</summary>
     MemoryRead? PlaceOf(Syntax s) => InMemory(s) && Unwrapped(() => BindPlace(s, null)) is MemoryRead m ? m : null;
 
-    /// <summary>Whether an expression begins at a reference, a view or a struct over an address, so what it names lies in memory, or would.</summary>
-    bool InMemory(Syntax s) {
+    /// <summary>The name or expression before all the indices and members.</summary>
+    static Syntax RootOf(Syntax s) {
         var root = s;
         while (root.Kind is SyntaxKind.Select or SyntaxKind.Element && root.Nodes.Count > 0) {
             root = root.Nodes[0];
         }
+        return root;
+    }
+
+    bool InMemory(Syntax s) {
+        var root = RootOf(s);
         return root.Kind == SyntaxKind.Name ? locals.TryGetValue(root.Text, out var v) && v.Type is Ty.Ref or Ty.View : root.Kind == SyntaxKind.Invoke && TypeNamed(root.Nodes[0]) is Ty.Record;
     }
 
@@ -1086,7 +1102,8 @@ public sealed partial class Checker {
     // ---- fitting a value to its place
 
     /// <summary>Whether two types are one, a predecessor's being the shape it has: its members, or the numbers its names had.</summary>
-    static bool Same(Ty a, Ty b) => a == b || (a is Ty.Record x && b is Ty.Record y && (Old(x.Name, x.Home) || Old(y.Name, y.Home))
+    static bool Same(Ty a, Ty b) => a == b || (a is Ty.Array left && b is Ty.Array right && left.Count == right.Count && Same(left.Element, right.Element))
+        || (a is Ty.Record x && b is Ty.Record y && (Old(x.Name, x.Home) || Old(y.Name, y.Home))
         && x.Members.Count == y.Members.Count && x.Members.Zip(y.Members).All(p => p.First.Name == p.Second.Name && Same(p.First.Type, p.Second.Type)))
         || (a is Ty.Enum e && b is Ty.Enum f && Old(e.Name, e.Home) && e.Whole == f.Whole && e.Set == f.Set
             && e.Values.All(v => f.Successor(v.Name) is not { } w || w.Number == v.Number));

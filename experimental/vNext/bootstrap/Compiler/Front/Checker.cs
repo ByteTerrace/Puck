@@ -713,7 +713,7 @@ public sealed partial class Checker {
             return own;
         }
         if (name is "pool" or "handle" or "stream" or "array") {
-            Error("T014", s.Span, $"'{name}' is not in the language yet; the slice's state holds numbers, bools, vectors and structs", Replace(s.Span, "fixed64"));
+            Error("T014", s.Span, $"'{name}' is not a type; state holds numbers, bools, enums, vectors, structs and arrays written [T; N]", Replace(s.Span, "fixed64"));
             return Ty.Unknown;
         }
         var near = Nearest.To(s.Nodes is [var of] && name is ['v', 'e', 'c', >= '2' and <= '4' and var lanes] ? $"{of.Text}x{lanes}" : name, Plains.Keys.Concat(types.Keys).Concat(module.Declarations.Keys).Where(k => k != "Host"));
@@ -866,16 +866,11 @@ public sealed partial class Checker {
         }
         var (name, typeNode) = (s.TextOf(n), s.Nodes[0]);
         var type = Stored(typeNode);
-        // A tick's state is values it holds while it runs, and an array is none; node code reaches its state in place.
-        var simulated = module.Syntax.Nodes.Any(n => n.Kind is SyntaxKind.Tick or SyntaxKind.Migrate or SyntaxKind.Pass);
         if (type.Parts.Any(l => l.IsFloat)) {
             Error("E001", typeNode.Span, $"state field '{name}' is {type}, and state holds no floats: simulation gives the same bits on every machine", Replace(typeNode.Span, FixedFor(type)));
             type = Ty.Unknown;
         } else if (type.Parts.Any(l => l.Kind == Kind.Ptr)) {
             Error("T008", typeNode.Span, $"state field '{name}' holds an address, and state holds values only; store a number that names the thing", Replace(typeNode.Span, type is Ty.Array a ? $"[u64; {a.Count}]" : "u64"));
-            type = Ty.Unknown;
-        } else if (type.HoldsArray && simulated) {
-            Error("T014", typeNode.Span, "a tick reaches no array yet; the slice's state holds numbers, bools, vectors and structs without one", Stand(typeNode.Span, "fixed64"));
             type = Ty.Unknown;
         }
         if (name.Length > 64) {
@@ -884,7 +879,7 @@ public sealed partial class Checker {
         Syntax? value = s.Nodes.Skip(1).Where(x => x.Kind != SyntaxKind.Lineage).Select(x => (Syntax?)x).FirstOrDefault();
         Seq<UInt128>[] defaults;
         if (value is not { } v) {
-            if (!type.IsUnknown) {
+            if (!type.IsUnknown && !type.HoldsArray) {
                 Error("A003", n.Span, $"state field '{name}' needs a default, which a new world and an added field start at", Insert(typeNode.Span.End, $" = {Zero(type)}"));
             }
             defaults = Constants(UnknownValue, type);

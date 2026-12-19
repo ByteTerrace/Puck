@@ -7,7 +7,7 @@ export fn hash(world: ptr, t: u64, simulation: ptr, arena: ptr, blocks: u32, out
   let h = stack(Xxh3.Hash)
   let part = stack([u8; 16])
   Xxh3.begin(h = &h)
-  Xxh3.update(h = &h, data = "puck.state.v2")
+  Xxh3.update(h = &h, data = claim([u8], "puck.state.v2", 14))
   Xxh3.update(h = &h, data = claim([u8], world, 32))
   store(u64, part, t)
   Xxh3.update(h = &h, data = part[0..8])

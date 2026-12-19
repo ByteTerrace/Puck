@@ -300,8 +300,11 @@ public sealed partial class Checker {
 
     /// <summary><c>v[a..b]</c> and <c>v[a..]</c>.</summary>
     Expr PartOf(Syntax s) {
-        if (s.Nodes.Count < 2 || Source(s.Nodes[0], s) is not { } v) {
+        if (s.Nodes.Count == 0 || Source(s.Nodes[0], s) is not { } v) {
             return UnknownValue;
+        }
+        if (s.Nodes.Count == 1) {
+            return After(v.First, View(v.Type, v.At, v.Length));
         }
         var before = v.First;
         if (before is not null && failing is not null) {
@@ -442,7 +445,7 @@ public sealed partial class Checker {
         if (TableView(s) is { } table) {
             return table;
         }
-        if (s.Kind is SyntaxKind.Name && !locals.ContainsKey(s.Text) || s.Kind is SyntaxKind.ViewType or SyntaxKind.ArrayType || TypeNamed(s) is not null) {
+        if (s.Kind is SyntaxKind.Name && Find(s.Text) is null || s.Kind is SyntaxKind.ViewType or SyntaxKind.ArrayType || TypeNamed(s) is not null) {
             return null;
         }
         return Quiet().BindPlace(s, null).Type is Ty.View or Ty.Array or Ty.Maybe { Of: Ty.View } ? See(Bind(s, null)) : null;
@@ -453,7 +456,7 @@ public sealed partial class Checker {
         if (e.Type is Ty.Record rx && want is Ty.Record ry && (rx.Home, rx.Name) == (ry.Home, ry.Name) && rx != ry) {
             return Writable(ry) ? Bad("N011", span, $"this was reached through a view that only reads, and {ry} writes", Stand(span, Zero(ry))) : new Retyped(ry, e);
         }
-        if (want is not Ty.View to || See(e) is not { } v || v.Type.Element != to.Element) {
+        if (want is not Ty.View to || See(e) is not { } v || !Same(v.Type.Element, to.Element)) {
             return null;
         }
         if (to.Writes && !v.Type.Writes) {

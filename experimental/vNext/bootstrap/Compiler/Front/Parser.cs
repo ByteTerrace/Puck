@@ -1212,7 +1212,9 @@ public sealed class Parser {
                 callable = false;
             } else if (Kind == TokenKind.OpenBracket && !OnNewLine) {
                 Take();
-                Expression();
+                if (Kind != TokenKind.Range || KindAt(1) != TokenKind.CloseBracket) {
+                    Expression();
+                }
                 if (Accept(TokenKind.Range)) {
                     if (Kind != TokenKind.CloseBracket) {
                         Expression();

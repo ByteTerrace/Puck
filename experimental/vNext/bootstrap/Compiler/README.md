@@ -143,6 +143,12 @@ the reference results. `spirv/values` and `spirv/forms` check the emitted SPIR-V
 For diagnostics, run `front/refused`. Each row in [the table](../Laws/FrontLaws.cs) gives a program edit
 and the expected diagnostic code. The law checks the refusal and applies the suggested fixes until the program checks.
 
+For array state, `front/proofs-hold` compares generated indexed ticks with native code. `node/save-life` plays
+[shoal](../../worlds/shoal/shoal.puck), replays its first recording, resumes and edits the school twice.
+In a checked shader, `PassSymbol.Samples` lists the `Sampled` expressions. Copy each distinct `Field` once
+in state layout. From its base in the snapshot add `Offset` and each `Index * Stride` in bytes, read
+`Stored` and convert to `Type` in the shader. `Session` withholds emission until the backend handles those reads.
+
 `front/examples` runs each example in the interpreter and in a separate native process. Each has ten million PIR
 instructions, including terminators. The native run charges each region when it enters it. The report gives the current
 line even on a trap, and records both values of a failed equality without evaluating the expressions again.
