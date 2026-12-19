@@ -31,6 +31,51 @@ public static class NodeAdmissionLaws {
         Assert.Equal(1UL, h.Call(Scheduler, "offer", h.Table, h.Block, i, names, names + 32, at), $"world {i} takes the offer");
     }
 
+    // Unlike the golden vector these are the plans as composed, with real image names all the way into the chain.
+    [Law("node/replay-offer")]
+    public static void ReplayOffer() {
+        var recording = NodeLaws.Record(Slice.World, Trace.Ticks);
+        var model = NodeLaws.Model(Slice.World, recording, new NodeLaws.Leg(0, Slices.First.Worlds.Single(), "0.004"),
+            new NodeLaws.Leg(301, Slices.Constant.Worlds.Single(), "0.006"));
+        var expected = model.Skip(1).Select(t => $"world slice {Slice.World.ToString()[..8]}: tick {t.Tick} chain {t.Chain} state {t.State}").ToArray();
+        var lines = Replay(recording, world => world, offer: true);
+        Assert.Equal(expected.Length, lines.Length, "one line per tick");
+        for (var i = 0; i < expected.Length; i++) {
+            Assert.Equal(expected[i], lines[i], $"tick {i + 1} against the model");
+        }
+    }
+
+    static string[] Replay(Recording recording, Func<BootWorld, BootWorld> schedule, bool offer) {
+        using var h = Host();
+        var last = 0UL;
+        var ready = false;
+        var switches = new List<(ulong Tick, Digest Plan)>();
+        h.Between = () => {
+            var tick = h.Number("worlds[0]/tick");
+            if (tick == last) {
+                return;
+            }
+            last = tick;
+            if (offer && tick == 1) {
+                Offer(h, 0, Next, 301);
+            }
+            if (tick == 300 && h.Number("worlds[0]/candidate/state") == 1) {
+                var body = new Prepare(Slice.World, 0, default, First, Next, Prepare.Ready, "").Body();
+                ready = body.AsSpan().SequenceEqual(h.Store.Get(h.Digest("worlds[0]/prepared")));
+            }
+            if (TickInput.Decode(h.Sealed(0, tick)).Switch is { } plan) {
+                switches.Add((tick, plan));
+            }
+        };
+        var world = new BootWorld("slice", First, Slice.World, h.Store.Put(recording.Encode()));
+        h.Start(Boot(schedule(world)));
+        h.Settle();
+        Stop(h);
+        Assert.True(ready, $"the edit is prepared and acknowledged before tick 301, last tick {last}");
+        Assert.True(switches.SequenceEqual([(301UL, Next)]), $"one switch sealed at 301, got {string.Join(", ", switches)}");
+        return h.Log.Where(l => l.Contains(": tick ", StringComparison.Ordinal)).ToArray();
+    }
+
     [Law("front/host-interface")]
     public static unsafe void HostInterface() {
         const string source = """
