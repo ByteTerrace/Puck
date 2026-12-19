@@ -303,7 +303,8 @@ public sealed class Formatter {
                         if (l.Blank) { made.Append('\n'); line = made.Length; }
                         break;
                     case Note n when note is null: note = n; break;
-                    case Note n: note = note! with { Text = $"{note.Text}  {n.Text}", Ends = note.Ends || n.Ends }; break;  // two meet at a comma
+                    // When a comma moves before a comment, its own comment follows on a line of its own.
+                    case Note n: Comments(new Above([(n.Text, false)], false), by); break;
                     case Item: begins = true; break;
                     case Above a: Comments(a, by); break;
                 }
