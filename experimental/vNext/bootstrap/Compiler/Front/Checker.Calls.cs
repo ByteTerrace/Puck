@@ -267,9 +267,9 @@ public sealed partial class Checker {
         return [.. args.Zip(order).Where(p => p.First.Node.Span != p.Second.Node.Span).Select(p => new Edit(p.First.Node.Span, p.Second.Node.Text, acts))];
     }
 
-    /// <summary>Whether an expression calls a function or changes a word that threads share.</summary>
+    /// <summary>Whether an expression calls a function, advances a stream or updates shared memory.</summary>
     bool Acts(Syntax s) => s.Kind == SyntaxKind.Invoke && (s.Nodes[0].Kind == SyntaxKind.Select ? TypeNamed(s.Nodes[0]) is null : s.Nodes[0].Text is var f
-        && (functions.ContainsKey(f) || externals.ContainsKey(f) || f is "add" or "exchange" or "swap_if")) || s.Nodes.Any(Acts);
+        && (functions.ContainsKey(f) || externals.ContainsKey(f) || f is "next" or "add" or "exchange" or "swap_if")) || s.Nodes.Any(Acts);
 
     Expr RecordValue(Syntax s, Ty.Record r) {
         var args = ArgumentsOf(s);
