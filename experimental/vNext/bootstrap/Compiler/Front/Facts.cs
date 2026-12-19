@@ -12,8 +12,14 @@ readonly record struct Term(Variable? Root, int Leaf);
 sealed partial class Flow {
     readonly Dictionary<(Term A, Term B), BigInteger> facts = [];
 
+    static IEnumerable<Range> LeafRanges(Ty t) => t switch {
+        Ty.View { Count: null } v => [Range.Of(Pir.PType.Ptr), v.Lengths],
+        Ty.Record r => r.Members.SelectMany(m => LeafRanges(m.Type)),
+        _ => t.Leaves.Select(Range.Of),
+    };
+
     /// <summary>What a name may be where nothing is proved of it.</summary>
-    static Range Unproved(Variable v, int leaf) => v.Type is Ty.View { Count: null } view && leaf == 1 ? view.Lengths : Range.Of(v.Type.Leaves.ElementAt(leaf));
+    static Range Unproved(Variable v, int leaf) => LeafRanges(v.Type).ElementAt(leaf);
 
     /// <summary>Learns that <c>a + k &lt;= b</c>. Of a name and itself it would say nothing, or be of the name's last value.</summary>
     public void Learn(Term a, BigInteger k, Term b) {

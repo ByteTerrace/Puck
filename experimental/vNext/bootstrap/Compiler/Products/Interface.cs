@@ -211,7 +211,7 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Digest Layo
             }
             case 5: return new Ty.Array(At(ref r, table), (int)r.U32("array length"));
             case 6: return new Ty.Table(At(ref r, table), (int)r.U32("table length"));
-            case 8: return new Ty.View(At(ref r, table), r.U8("whether a view writes") != 0, r.U32("view length") is var many and > 0 ? (int)many : null);
+            case 8: return new Ty.View(At(ref r, table), r.U8("whether a view writes") != 0, r.U32("view length") is var many and > 0 ? many : null);
             case 9: return new Ty.Maybe(At(ref r, table));
             case 7: return At(ref r, table) is Ty.Record target ? new Ty.Ref(target) : throw new Refusal("PLN99", $"the reference before byte {r.Position} is to no struct; compile the module again");
             case var form: throw new Refusal("PLN99", $"type form {form} at byte {r.Position - 1} is none an interface has; compile the module again");

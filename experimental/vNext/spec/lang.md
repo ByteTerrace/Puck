@@ -473,23 +473,34 @@ export fn sum(data: [u8], last: &[u8; 4]) -> u32 {
 }
 ```
 
-- **A view** `[T]` is an address and how many `T` lie there, and only reads them. `&[T]` writes them too, passes as a `[T]` of the same `T`, and is
-  passed on as `&last`. What is reached through a view that only reads only reads. `[T; 4]` has its length in its type, and any view proved to have 4 passes as one.
-- `length(v)` is its elements and `size(v)` its bytes, 2^32 − 1 at most: as many as a loop's `bound` may be.
-- **Where they come from.** Text, without the zero that ends it, a constant table, and an array in state or in a struct in memory. `stack([u8; 64])` is zeroed
-  memory of the function's own, and `stack(Cursor)` a struct there, as a reference to it. `claim([T], p, n)` is the author's word that `n` `T` lie at the address `p`, and
-  `address(v)` gives the address back. Nobody checks either, so both are node code.
+- **A view** `[T]` is an address and how many `T` lie there, and only reads them. `&[T]` writes them too, passes as a `[T]` of the same `T`, and
+  passes on as `v` or `&v` (unlike `&Cursor`, which needs `&line`). What is reached through a view that only reads only reads, including views
+  inside it. `[T; 4]` and `&[T; 4]` have their length in their type: one passes as `[T]` or `&[T]`, and any view proved or checked by `else` to have 4 passes as one.
+- `length(v)` is its elements as a `u64` and `size(v)` its bytes, 2^32 − 1 at most: as many as a loop's `bound` may be.
+- **Where they come from.** Where `[u8]` is asked for (a parameter, a member, or `let s: [u8] = "..."`), text gives one without the zero that ends it
+  (`let s = "..."` alone is a `ptr`); a constant table passes where `[T]` is asked for or is sliced by `table[a..b]`; and an array in state or in a struct in
+  memory is `&[T; N]`, or `[T; N]` through a view that only reads. `stack([u8; 64])` is up to 1 MiB of zeroed memory of the function's own, as `&[u8; 64]`,
+  and `stack(Cursor)` a struct there, as `&Cursor`. `claim([T], p, n)` or `claim(&[T], p, n)` is the author's word that `n` `T` lie at `p`, with `n` proved or
+  checked to fit in 2^32 − 1 bytes, and `address(v)` gives the address back. Nobody checks the address, so both are node code.
 - `v[i]` is an element, read or assigned, whole or by a member, and `&v[i]` refers to one that is a struct. `v[a..b]` is the part from `a` up to but not
-  including `b`, and `v[a..]` the rest. `load(u32, v)` and `store(u32, v, x)` take the number that begins a view of bytes, at any address: a whole number, an enum or a set,
-  and nothing that some bytes are not, as a `bool`, a fraction, an address or a view.
-- **Each access lies inside,** proved, or the `let`, `var` or assignment it stands in ends with `else { ... }`, which leaves by `return`, `break` or `continue` where one does not. The
-  `else` answers for every access and call to its left, in order. Elsewhere, in a condition, an argument or behind an `and`, an access is proved.
-- **`T?`** is the result of a function that may have no answer, by `return none`. Such a call stands where an `else` does. Nothing else has that type.
-- **What is proved** comes from ranges (§4) and from one kind of fact, `a + k <= b` of two `u64`s that have names, where the length of a view with a name is one.
-  A comparison teaches it, `let x = y + k` that `x` is at most that, and a `for` that its counter is below the end it began with. What is at most `min(y, z)` is at most either. Numbers in memory
-  have no name; take one out by `let`. What stands in `wrap` or `sat` teaches nothing. An assignment forgets what was known of its name, a loop what was known of all that its body
-  assigns, and a loop's end teaches nothing, since its `bound` may have ended it.
-- **A place** is a reference, a view whose type says its length, or one whose elements hold views, `&[[u8]]`. It stands in a parameter or a `let` and nowhere else, so it has one origin.
+  including `b`, and `v[a..]` the rest; a part from the start writes `0`, `v[0..b]`. Indices and ends are whole numbers of up to 64 bits (a signed one proved
+  or checked `>= 0`). `load(u32, v)` and `store(u32, v, x)` read and write little-endian bytes at the start of `[u8]` (`&[u8]` for `store`), at any address:
+  a whole number or vector of them, an enum or a set, and nothing that some bytes are not, as a struct, a `bool`, a fraction, an address or a view.
+- **Each access lies inside,** proved, or the `let`, `var` or assignment it stands in ends with `else { ... }`, which leaves by `return`, `break` or `continue`
+  where one does not. The `else` answers for every access, `claim` and call to its left, in order, and what it checked holds for the code after the statement
+  (not inside the `else`). A call statement such as `store(u32, v, x)`, a `return`, a condition, and what stands behind `and`, `or` or `then` take no `else`;
+  there an access is proved.
+- **`T?`** is the result of a function that may have no answer, by `return none`, over a scalar, view, enum or struct without an array; `return x` gives `x`.
+  Such a call stands in a `let`, `var` or assignment with `else` — even to pass `none` on, write `let x = until(&r, 10) else { return none }`. Nothing else has that type.
+- **What is proved** comes from ranges (§4) and from one kind of fact, `a + k <= b` of two `u64`s that have names, where the length of a view with a name is one
+  (`var at = 0` is `i32`, so write `var at: u64 = 0`, and bind a conversion as `let n = u64(count)` before comparing). A comparison teaches both ways;
+  `let x = y + k` teaches only `x <= y + k` (so `x <= length(v)` does not prove `y + k <= length(v)`), `let s = v[0..n]` teaches `length(s) <= n` (reach `s` by
+  `length(s)`), and `v[a..b]` keeps a fact for its length only when `a` is a constant. A `for` teaches that its counter is below the end it began with, and what
+  is at most `min(y, z)` is at most either. Numbers and views in memory (`r.rest`) have no name; take one out by `let`. What stands in `wrap` or `sat` teaches
+  nothing. An assignment forgets what was known of its name, a loop what was known of all that its body assigns, and a loop's end teaches nothing, since its
+  `bound` may have ended it.
+- **A place** is a reference, a view whose type says its length, or one whose elements hold views, `&[[u8]]`. It stands in a parameter or a `let` (inferred
+  without `: ...`, as `: [u8; 4]` and `: &Cursor` are written only on parameters) and nowhere else, so it has one origin.
 - **A buffer ends with its function.** No view of one, or of an array in one, is returned, stored in a place that is not the function's own, or given to a call beside such a place that could keep it.
 - Two views may lie over one another: each load sees every store before it, and no pass takes anything else for granted.
 - Views stand in no state, input, constant, cell or foreign call. An export takes them, and gives one view or one number, either with a `?` (`abi.md` §1). A tick may call

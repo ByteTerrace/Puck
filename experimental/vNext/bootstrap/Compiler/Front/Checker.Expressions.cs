@@ -258,7 +258,10 @@ public sealed partial class Checker {
 
     /// <summary>A checker that knows what this one does and reports to no one.</summary>
     Checker Quiet() {
-        var quiet = new Checker(module.Syntax, new Diagnostics(), imports, module.Previous, null, broken, known) { where = where, flow = flow.Clone(), wrapping = wrapping, reachesOs = reachesOs };
+        var quiet = new Checker(module.Syntax, new Diagnostics(), imports, module.Previous, null, broken, known) {
+            where = where, flow = flow.Clone(), wrapping = wrapping, reachesOs = reachesOs,
+            ahead = failing is null ? null : [], failing = failing,
+        };
         foreach (var (k, v) in declared) { quiet.declared[k] = v; }
         foreach (var (k, v) in types) { quiet.types[k] = v; }
         foreach (var (k, v) in module.Declarations) { quiet.module.Declarations[k] = v; }
@@ -482,8 +485,7 @@ public sealed partial class Checker {
                     placements[r] = members = r.Members.Zip(offsets).ToDictionary(p => p.First.Name, p => (p.First.Type, p.Second), StringComparer.Ordinal);
                 }
                 if (members.TryGetValue(name, out var member)) {
-                    var held = place.Only && member.Type is Ty.View { Writes: true } of ? of with { Writes = false } : member.Type;
-                    return place.Viewed ? Through(held, Past(place.At, member.Offset), place.Only) : Remembered(held, Past(place.At, member.Offset), span);
+                    return place.Viewed ? Through(member.Type, Past(place.At, member.Offset), place.Only) : Remembered(member.Type, Past(place.At, member.Offset), span);
                 }
             }
             var i = r.Find(name);
