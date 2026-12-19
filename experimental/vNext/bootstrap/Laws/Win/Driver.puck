@@ -249,8 +249,10 @@ fn session(host: Host, arena: ptr, gpu: ptr, window: ptr) -> bool {
   store(ptr, arena, gpu)
   if host.thread(1, 1, 1048576) == 0 or host.thread(1, 2, 1048576) == 0 { return false }
   var step: u32 = 0
+  var covered = false
   while load(u32, arena + 20) == 0 bound 60000 {
     drain(host, gpu)
+    if test == 3 and not covered and not Desktop.visible(host, window, false) { covered = true }
     let f = load(u32, arena + 24)
     if test == 3 and step < 2 and f >= (step + 1) * 90 {
       store(u32, out + 108 + u64(step) * 4, load(u32, gpu + 200))
@@ -288,7 +290,7 @@ fn session(host: Host, arena: ptr, gpu: ptr, window: ptr) -> bool {
   if test != 3 { store(u32, out + 100, Desktop.pixel(host, window, 400, 222)) }
   Gpu.close(host, gpu)
   host.release(p)
-  return true
+  return not covered
 }
 
 fn drive(host: Host, arena: ptr) -> u32 {
@@ -306,7 +308,7 @@ fn drive(host: Host, arena: ptr) -> u32 {
   if Os.open(host, w, 640, 360, "Puck Windows", 12) != 0 { host.log("open failed", 11) return 0 }
   let window = ptr(host.handle_get(load(u32, w)))
   if not Desktop.exists(host, window) { return 0 }
-  if test == 3 and not Desktop.visible(host, window, true) { host.log("occluded before session", 23) return 0 }
+  if test == 3 and not Desktop.visible(host, window, true) { return 0 }
   store(u64, out + 32, Os.size(w))
   Os.pump(host, w, q)
   store(u64, q + 16, load(u64, q + 8))
@@ -315,7 +317,6 @@ fn drive(host: Host, arena: ptr) -> u32 {
   } else {
     if not session(host, arena, gpu, window) { return 0 }
   }
-  if test == 3 and not Desktop.visible(host, window, false) { host.log("occluded after session", 22) return 0 }
   if test == 1 {
     if Os.request_size(host, w, 800, 450) != 0 { return 0 }
     drain(host, gpu)

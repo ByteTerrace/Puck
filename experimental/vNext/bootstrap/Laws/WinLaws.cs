@@ -74,8 +74,10 @@ public static partial class StubLaws {
             File.WriteAllBytes(Path.Combine(objects, id.ToString()), bytes);
         }
         if (test == 5) { Put(store, frame); }
+        using var turn = WinDesk.Turn();
         var (exit, output) = RunProgram(Linked.Value, "plan", store, plan.Hash.ToString());
         Console.Write(output);
+        NotCovered(output.Split('\n'));
         Assert.Equal(0, exit, "GUI stub exit");
         Assert.True(!output.Contains("Validation Error", StringComparison.Ordinal), "Vulkan validation rejected a call");
         Assert.True(output.Contains("finished", StringComparison.Ordinal), "the mapped driver finished");
@@ -84,6 +86,13 @@ public static partial class StubLaws {
         Assert.Equal((640UL << 32) | 360, report.Long(32), "initial client size");
         Assert.Equal(1u, report.Word(20), "WM_CLOSE delivered before destruction");
         return report;
+    }
+
+    // Another program's window over the law's is the desktop's business, not a defect: the GPU lease does not reserve the screen.
+    static void NotCovered(IEnumerable<string> lines) {
+        if (lines.Select(l => l[(l.IndexOf("covered by ", StringComparison.Ordinal) is var at && at >= 0 ? at : l.Length)..].Trim()).FirstOrDefault(l => l.Length > 0) is { } by) {
+            throw new LawFailure($"not run: window {(by == "covered by" ? "covered by one with no title" : by)}");
+        }
     }
 
     static void Near(uint pixel, bool shape, string what) {
@@ -255,6 +264,7 @@ public static partial class StubLaws {
         var reports = lines.Where(l => l.Contains("Validation Error", StringComparison.Ordinal) ||
             l.Contains("Validation Warning", StringComparison.Ordinal) || l.Contains("Performance Warning", StringComparison.Ordinal) ||
             l.Contains("SYNC-HAZARD-", StringComparison.Ordinal)).ToList();
+        NotCovered(lines);
         Assert.True(reports.Count == 0, $"Khronos reports {reports.Count}: {string.Join(" | ", reports.Distinct().Take(5))}");
         Assert.True(process.ExitCode == 0 && lines.Any(l => l.StartsWith("3 of 3 laws hold", StringComparison.Ordinal)),
             string.Join(" | ", lines.Where(l => l.StartsWith("FAIL", StringComparison.Ordinal))));
