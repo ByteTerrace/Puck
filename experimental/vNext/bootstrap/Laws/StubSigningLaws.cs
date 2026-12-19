@@ -19,7 +19,7 @@ public static partial class StubLaws {
         uint Says(string path) {
             var text = Marshal.StringToHGlobalAnsi(path);
             try {
-                return (uint)Enter.Puck(code.Body("Os.signature_of"), text);
+                return (uint)code.Puck("Os.signature_of", text);
             } finally {
                 Marshal.FreeHGlobal(text);
             }

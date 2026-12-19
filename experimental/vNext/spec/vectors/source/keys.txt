@@ -1,12 +1,11 @@
 # source_hash and build_key (spec/plan.md §1).
-#   source <path>=<text> [<path>=<text>...] = <source_hash>      text in C-style escapes (\n); files in any order
-#   build <files> | <compiler text> | <target> | <options or -> | <name>:<interface text> ... = <build_key>
+#   source <module>=<text> = <source_hash>      the module's name and its own text, in C-style escapes (\s, \n); no path
+#   build <module>=<text> | <compiler text> | <target> | <options or -> | <name>:<interface text> ... = <build_key>
 # where '<x> text' means SHA-256 of that ASCII text stands in for the digest.
-source a.pk=a a.pk=b = refuse PLN99   # one relative name cannot denote two files
-source ../a.pk=a = refuse PLN99      # a path cannot escape the module
-source shape.pk=module\sshape\n = df1b44955b854cf5aaeb6ee2189e71ed1647808253c7171d45a5876796005bec
-source b.pk=b a.pk=a = bd9f9e625bac0107ef07a3c9f8ad0a9e1755f2afc36480ad2db05f6a0c96b4c7                                 # sorted by path: a.pk first, whatever the order given
-source a.pk=a b.pk=b = bd9f9e625bac0107ef07a3c9f8ad0a9e1755f2afc36480ad2db05f6a0c96b4c7                                 # the same set: the same hash
-build shape.pk=module\sshape\n | a compiler | x86-64-v3+spirv-1.6 | - | std.fixed:fixed-iface std.input:input-iface = 56ae2e6253a1fb78c3a9d43bda2dc3808c9a11a17a2eff650a30526d1ab7bac7
-build shape.pk=module\sshape\n | a compiler | x86-64-v3+spirv-1.6 | - | std.fixed:input-iface std.input:fixed-iface = e8b2287753f023467a38ec13a01ec33d407a80395dd40d2e62c2630ff39c92a1   # swapped imports: another key (the attack on C 4)
-build shape.pk=module\sshape\n | another compiler | x86-64-v3+spirv-1.6 | - | std.fixed:fixed-iface std.input:input-iface = e201cef6fd960c2d7fd608e6602e5f3dbe699a9af7347fafe6ac824a7a716aaa
+source shape=module\sshape\n = 24c6b1e7df1643390664247059f494f0921b6c4baab524f5f2b4c8cb415fef42
+source shape=module\sshape = f25d659084634b76967f0001ebec680081ab827bb59e51525e979719421219f8   # another text: the final newline
+source shap=emodule\sshape\n = a3dbf516a1c331e6289d08cad1c4a67eb24aac3d9b8d8862620cee62d4c4ccb0   # the name's length is hashed, so a letter cannot pass from the text to the name
+build shape=module\sshape\n | a compiler | x86-64-v3+spirv-1.6 | - | std.fixed:fixed-iface std.input:input-iface = b5ee0cc3c03d3659acf4e335a6ca63650fffd05dc87d12c7805082392afd108e
+build shape=module\sshape\n | a compiler | x86-64-v3+spirv-1.6 | - | std.fixed:input-iface std.input:fixed-iface = 1d0453325295b994c1b7c5e6bff72b11eede18ebe2a75f4ffb72d6d7a48354ed   # swapped imports: another key (the attack on C 4)
+build shape=module\sshape\n | another compiler | x86-64-v3+spirv-1.6 | - | std.fixed:fixed-iface std.input:input-iface = 26b07161c306fa8990afef671d6f2b83f98a875e0e667bfab654c1ed83de7463
+build shape=module\sshape\n | a compiler | x86-64-v3+spirv-1.6 | - |  = 5938c1d554dd2bf2c4d81722c96402d1ece4cb5f8e80515ff1eb6f741f32d4c4

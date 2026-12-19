@@ -13,6 +13,7 @@ world or an empty recording leaves a trial unpromoted. The device ring has capac
 | `scheduler` | the world table, the ticks, prepare and switch, reports, `run` and its worker |
 | `plans` `layouts` `migrations` `inputs` `boots` | read the spec's formats and run what they describe |
 | `presents` | the present region's slots (`spec/layout.md` §10) |
+| `states` | the state hash (`spec/layout.md` §9) |
 | `devices` | the platform's event ring, and seats' commands from it (`spec/input.md` §7) |
 | `frames` | the platform, swapchain and frame threads, through Os and the shared GPU executor |
 | `reader` | bounds-checked fields in order |

@@ -1,6 +1,6 @@
 meaning: a leaf export returning 42 (mov eax, 42; ret)
 expect: accept
-sha256: 26d2a2ce61094fb0abcc1ae0b50a03a13452db850af7749a924d8458e0edaf73
+sha256: 59498e5b38e1268047f469f082cc893b240774f39a2cc1c3226ab53a4df10258
 interface: 22b452baefab57bcc126c44cc062a10cc10728bdbaf0c47409ed73b07cb73d89
 text-size: 6
 const-rva: 4096

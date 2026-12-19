@@ -1,6 +1,6 @@
 meaning: fetching image/hello by its hash
 expect: accept
-sha256: 35648bb16d00d0f82e6a4e0c627b2287bdeaa2e12e8fb4054b6baf82ab8572ff
-start: GET /o/17e62939d59a887929a846bb00341294ac5e18e64d22411e00ec225cd37e6010 HTTP/1.1
-route: object 17e62939d59a887929a846bb00341294ac5e18e64d22411e00ec225cd37e6010
+sha256: 6c08008800bc415ed5e34df6dccdc9d6828ca11b573191a2c8cdade82ef60437
+start: GET /o/53e25eeb8031c6fac2a0655667c8fdeca7aff153e24f170eb592595622b9cee2 HTTP/1.1
+route: object 53e25eeb8031c6fac2a0655667c8fdeca7aff153e24f170eb592595622b9cee2
 body-length: 0

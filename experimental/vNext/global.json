@@ -1,6 +1,6 @@
 {
     "sdk": {
-        "rollForward": "latestPatch",
+        "rollForward": "disable",
         "version": "11.0.101"
     }
 }

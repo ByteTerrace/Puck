@@ -96,9 +96,12 @@ public static unsafe partial class NodeLaws {
         }
     }
 
+    /// <summary>A checkpoint as version 1 had it, whole: its state was a SHA-256, and nothing reads it now (spec/input.md §4).</summary>
+    internal static byte[] Before(Checkpoint c) => new ByteWriter().Bytes(Hash.Tag("puck.checkpoint.v1")).D(c.World).U32(c.Epoch).U64(c.Tick).D(c.Chain).D(c.Plan).D(Digest.Of("a state of 32 bytes"u8)).D(c.Snapshot).ToArray();
+
     /// <summary>
     /// A checkpoint that does not restore is said, and the world starts at its plan's genesis instead: one of another world
-    /// (NOD16), a snapshot whose bytes do not hash to its name (PKM20), one whose state hash is not the checkpoint's (NOD17),
+    /// or of version 1 (NOD16), a snapshot whose bytes do not hash to its name (PKM20), one whose state hash is not the checkpoint's (NOD17),
     /// and one with a byte where no field is, its state hash agreeing (LAY10).
     /// </summary>
     [Law("node/resume-refusals")]
@@ -116,8 +119,9 @@ public static unsafe partial class NodeLaws {
         stray[^1] = 1;
         var cases = new (string Code, Digest World, Func<StoreDirectory, Digest> Make)[] {
             ("NOD16", Digest.Of("another world"u8), s => s.Put(kept)),
+            ("NOD16", Slice.World, s => s.Put(Before(c))),
             ("PKM20", Slice.World, s => { s.Corrupt(c.Snapshot, snapshot); return s.Put(kept); }),
-            ("NOD17", Slice.World, s => { s.Put(snapshot); return s.Put((c with { State = Digest.Of("another state"u8) }).Encode()); }),
+            ("NOD17", Slice.World, s => { s.Put(snapshot); return s.Put((c with { State = Xxh3.Of("another state"u8) }).Encode()); }),
             ("LAY10", Slice.World, s => s.Put((c with { Snapshot = s.Put(stray), State = StateHash.Compute(Slice.World, c.Tick, first.Plan.SimPlan, stray) }).Encode())),
         };
         foreach (var (code, world, make) in cases) {

@@ -53,6 +53,29 @@ public readonly struct Digest : IEquatable<Digest>, IComparable<Digest> {
     public override string ToString() => Convert.ToHexStringLower(Bytes);
 }
 
+/// <summary>
+/// What XXH3 gives for some bytes: 16 bytes in canonical order, compared by value, printed as 32 lowercase hex digits. It says whether two
+/// machines of ours hold the same bytes, and it is no <see cref="Digest"/>: whoever chooses the bytes can make two with one fingerprint, so
+/// nothing is named, fetched or signed by one.
+/// </summary>
+public readonly record struct Fingerprint(ulong High, ulong Low) {
+    public const int Size = 16;
+
+    public static Fingerprint Read(ReadOnlySpan<byte> value) => value.Length == Size ? new(BinaryPrimitives.ReadUInt64BigEndian(value), BinaryPrimitives.ReadUInt64BigEndian(value[8..]))
+        : throw new ArgumentException($"a fingerprint is {Size} bytes, not {value.Length}");
+
+    public byte[] Bytes {
+        get {
+            var bytes = new byte[Size];
+            BinaryPrimitives.WriteUInt64BigEndian(bytes, High);
+            BinaryPrimitives.WriteUInt64BigEndian(bytes.AsSpan(8), Low);
+            return bytes;
+        }
+    }
+
+    public override string ToString() => $"{High:x16}{Low:x16}";
+}
+
 public static class Hex {
     public static bool IsLower(string s) {
         foreach (var c in s) {
@@ -119,6 +142,7 @@ public sealed class ByteWriter {
     public ByteWriter I64(long v) { Span<byte> b = stackalloc byte[8]; BinaryPrimitives.WriteInt64LittleEndian(b, v); return Bytes(b); }
     public ByteWriter F32(float v) { Span<byte> b = stackalloc byte[4]; BinaryPrimitives.WriteSingleLittleEndian(b, v); return Bytes(b); }
     public ByteWriter D(Digest d) => Bytes(d.Bytes);
+    public ByteWriter F(Fingerprint f) => Bytes(f.Bytes);
     public ByteWriter Zeros(int n) { for (var i = 0; i < n; i++) { buffer.Add(0); } return this; }
     public ByteWriter Bytes(ReadOnlySpan<byte> b) { foreach (var x in b) { buffer.Add(x); } return this; }
     public ByteWriter Ascii(string s) => Bytes(Encoding.ASCII.GetBytes(s));
@@ -173,6 +197,7 @@ public ref struct ByteReader(ReadOnlySpan<byte> data, string truncatedCode, stri
     public long I64(string what) => BinaryPrimitives.ReadInt64LittleEndian(Take(8, what));
     public float F32(string what) => BinaryPrimitives.ReadSingleLittleEndian(Take(4, what));
     public Digest D(string what) => new(Take(32, what));
+    public Fingerprint F(string what) => Fingerprint.Read(Take(Fingerprint.Size, what));
     public ReadOnlySpan<byte> Bytes(int n, string what) => Take(n, what);
 
     /// <summary>Reads a u16-length UTF-8 string; invalid UTF-8 is refused with <paramref name="code"/>.</summary>

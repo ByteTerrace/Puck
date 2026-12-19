@@ -1,0 +1,31 @@
+# The names puckc gives its fixtures' products (spec/plan.md §1), the same on every OS and in every checkout. A name that moves is
+# content that moved: the code the compiler emits, a format or a fixture. --write-vectors rewrites the table.
+#   <fixture>: <product> <whose> = <SHA-256 of its bytes>      sim-plan is a plan's second hash (spec/plan.md §2)
+slice: image shape = 2c6853a0a11348a62141ad68cfc5a2b95ad27e640145c9d8c740fb97807c039e
+slice: interface shape = 7b0533d2f39b7a4786c783f566674546f09ec3e5b36d448ac36c208947e8fe45
+slice: state shape = 450630a02313ec9f68578a683173725b787c1b28b2ce1f0167c3ed36ee231669
+slice: vertex shape.draw = ea28538474ecd19728117422f7e623c648f8ce5e5d1308d68903269716609a5e
+slice: fragment shape.draw = baaca093541340b0c45b504476d97a79a5a66f94f350e7ca27974b500aedbd3c
+slice: push shape.draw = a704c0c63783a1fee3bfa6f2e2e0ffa72f99960af730c866646740c714c9386e
+slice: frame slice = 2381870a125408dae0b524d323d37e9ea3c2f001b9ca1be1307c04ba477b7c00
+slice: plan slice = 5dc3b0df786a87bdff694f58d407d34ece693fd08c3a1566d67d683241641e95
+slice: sim-plan slice = e123c592ed88b30a81d86b784131b684e7c344f1d78230e5c5ddf43464a752af
+slice-spin: image shape = bd1d3dbc70c415239059e9482d9d1cee763e031659f08860383128105440d3a4
+slice-spin: interface shape = 7b0533d2f39b7a4786c783f566674546f09ec3e5b36d448ac36c208947e8fe45
+slice-spin: state shape = 0acf4e4fac012f29a2f0179ddbdd500b61dc16868d3b0250a9e169c1f1717bc1
+slice-spin: vertex shape.draw = ea28538474ecd19728117422f7e623c648f8ce5e5d1308d68903269716609a5e
+slice-spin: fragment shape.draw = baaca093541340b0c45b504476d97a79a5a66f94f350e7ca27974b500aedbd3c
+slice-spin: push shape.draw = a704c0c63783a1fee3bfa6f2e2e0ffa72f99960af730c866646740c714c9386e
+slice-spin: frame slice = 2381870a125408dae0b524d323d37e9ea3c2f001b9ca1be1307c04ba477b7c00
+slice-spin: plan slice = c8e8025b784b9eaddf8b0839e6bdd9f53b8cf965456bb710aa9ec35745f2a9e1
+slice-spin: sim-plan slice = 7b04d5864bd8220106f8416b9aec4688fd6bef2a377a9b70882070af3c7f4a9f
+node: image os = f4d90f3842b9ed36954c589a626a515dceed7838c91a3be0f344c1e3cff69449
+node: interface os = f31490d717b4b044e9ca159bacb162e1950c0a740044993d8a9066a82890e172
+node: state os = 1960e33178a7c33acc215059bb466f09c9e7a3a533bbdbf9e55a8e0253271aa6
+node: image sched = 009c4271784187ed0932464920cc146dc1a026a85f7c465a2447c9186c49669e
+node: interface sched = cf13c917a523d7f3af457aafb8627ed925562aa0bc031c0d460c1be6abb50554
+node: state sched = bb55646edfcf384b9c353f7cd20f1257ba4ec2b10542b0f2e9685bd5f1384839
+node: plan Linux = 86c04c1a26dfd261a4364affdc0449b9c748330c8202df86657ac2126bcc701b
+node: sim-plan Linux = e216e37a3ce5f99b422fe7237d16ff3c94c9ffa74e507d3b8a360e4dfcc816bb
+node: plan Windows = 3926db5971b5e670a5f6e0f0a9a8ddc10d577521611c99cd2bb06eea3db94353
+node: sim-plan Windows = aa84c6cffd56d95bd89bf0035bf058b396e29fe5b127e8ea8a12f1a08b30c3d9

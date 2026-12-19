@@ -142,9 +142,4 @@ static class BoundaryLaws {
         Assert.Refuses("INP11", () => Chain.Next(Chain.Genesis(Slice.World, plan), Slice.World, 0, 1, plan,
             TickInput.Empty(2).Encode()), "chain prefix tick 1 but TickInput tick 2");
     }
-
-    [Law("source/duplicate-path")]
-    static void DuplicatePath() {
-        Assert.Refuses("PLN99", () => BuildKey.Source([("a.pk", "a"u8.ToArray()), ("a.pk", "b"u8.ToArray())]), "duplicate path changes hash with input order");
-    }
 }
