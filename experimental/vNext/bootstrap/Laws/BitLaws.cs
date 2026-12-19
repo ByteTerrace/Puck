@@ -179,8 +179,14 @@ public static unsafe class BitLaws {
               return ~h
             }
             export fn told() -> u32 { return first }
+            export fn kept(h: u32, x: u64) -> u32 { return crc32(h, u64(wrap(crc32(h, x) * h))) ^ h }
             """);
-        using var native = Native.Load(m, ["rising", "told"]);
+        using var native = Native.Load(m, ["rising", "told", "kept"]);
+        foreach (var x in Words(64, 50)) {
+            // The state is read again after each step, so the result may take the register that its word leaves, and not the state's.
+            var h = (uint)(x >> 7) | 1;
+            Assert.Equal((long)(BitOperations.Crc32C(h, (ulong)unchecked(BitOperations.Crc32C(h, x) * h)) ^ h), native.Call("kept", h, (long)x), $"crc32({h}, {x}), its state kept");
+        }
         fixed (byte* p = Enumerable.Range(0, 32).Select(i => (byte)i).ToArray()) {
             Assert.Equal(0x46dd794eL, native.Call("rising", (nint)p), "the 32 bytes 0 to 31 (RFC 3720, appendix B.4)");
         }
