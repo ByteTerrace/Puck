@@ -1032,15 +1032,10 @@ fn update(root: ptr, server: ptr) -> u32 {
     Bytes.append(relative, u32(min(h, 70)), if Os.platform() == 2 then "/puck" else "/puck.exe")
     let view = stack(8)
     let length = stack(8)
-    if Cas.open_object(root, m + 240, view, length) != 0 or not Cas.write_record(root, relative, load(ptr, view), load(u64, length)) {
+    if Cas.open_object(root, m + 240, view, length) != 0 or not Cas.write_program(root, relative, load(ptr, view), load(u64, length)) {
       say_store("refused: the stub could not be staged; running the installed release")
       return 0
     }
-    let full = stack(1024)
-    let f = Bytes.append(full, 0, root)
-    Bytes.append(full, u32(min(f, 512)), "/")
-    Bytes.append(full, u32(min(f, 512) + 1), relative)
-    Os.make_executable(full)
   }
   // The head goes into the record as it is now, not as it was before the download: another copy of the game may have kept a checkpoint
   // or made a world since. One that has installed a release or staged a stub since has the say, and this copy runs what it installed.

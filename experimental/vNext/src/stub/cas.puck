@@ -273,7 +273,13 @@ export fn put(root: ptr, name: ptr, bytes: ptr, count: u64) -> u32 {
 
 // Replaces the named record <root>/<record> with count bytes: a temporary file, synced, renamed over it, the directory
 // synced (spec/release.md §4). While another program holds the old file against it, it tries again until its patience ends.
-export fn write_record(root: ptr, record: ptr, bytes: ptr, count: u64) -> bool {
+export fn write_record(root: ptr, record: ptr, bytes: ptr, count: u64) -> bool { return write_named(root, record, bytes, count, false) }
+
+// The same for a program: it can be executed before it has its name, so one that is there by its name and bytes is one that starts,
+// whatever stopped its writer.
+export fn write_program(root: ptr, record: ptr, bytes: ptr, count: u64) -> bool { return write_named(root, record, bytes, count, true) }
+
+fn write_named(root: ptr, record: ptr, bytes: ptr, count: u64, program: bool) -> bool {
   if not ensure(root) { return false }
   let random = stack(16)
   if not Os.random(random, 16) { return note("random for", root) }
@@ -283,7 +289,7 @@ export fn write_record(root: ptr, record: ptr, bytes: ptr, count: u64) -> bool {
   Bytes.hex(temporary + min(m, 700), random, 16)
   let file = Os.open_new(temporary)
   if file == 0 { return note("create", temporary) }
-  let written = Os.write(file, bytes, count) and Os.sync(file)
+  let written = Os.write(file, bytes, count) and (not program or Os.make_executable(temporary)) and Os.sync(file)
   if not written { note("write and fsync", temporary) }
   Os.close(file)
   if not written {

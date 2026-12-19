@@ -69,7 +69,12 @@ fetches it again and replaces it, whether or not the channel has a new head; wit
 
 A writer that is killed leaves its temporary file, which the next launch removes. `<store>/open` says when it may: each program in the store
 holds it with the others, as a lock the system releases when the holder ends, and one that can hold it alone first empties `tmp` (laws
-`stub/fault-update` and `stub/fault-install`, which kill, or refuse by a seam in the os module, every write in turn).
+`stub/fault-update` and `stub/fault-install`, which kill, or refuse by a seam in the os module, every write in turn). A first
+install makes the store's directory before it enters, so it too is in the store from its first write (law `stub/install-beside`).
+
+A program is made executable before it is renamed to its name, so on Linux one that is there by its name and bytes is one that
+starts, wherever its writer was stopped. A launch still sets the mode of the stub it runs, which a copy of the store may have lost
+(law `stub/not-executable`).
 
 The store flushes each temporary file before installing an object or named record. On Linux it also calls
 [fsync(2)](https://man7.org/linux/man-pages/man2/fsync.2.html) on the destination directory and `tmp` after

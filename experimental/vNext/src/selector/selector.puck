@@ -123,17 +123,18 @@ fn place(root: ptr, hex: ptr, bytes: ptr, count: u64) -> bool {
   Os.make_dir(path)
   Bytes.append(kept, 70, "/")
   Bytes.append(kept, 71, stub_name())
-  if not Cas.write_record(root, kept, bytes, count) { return false }
-  stub_path(root, hex, path)
-  Os.make_executable(path)
-  return true
+  return Cas.write_program(root, kept, bytes, count)
 }
 
 // Whether the stub hex names is at path, its bytes its name. One that is missing or damaged (a disk, or a first install killed before it
 // placed it) is placed again from the store's object, which comes from the channel when it is missing or damaged itself.
 fn ready_stub(root: ptr, server: ptr, record: ptr, count: u64, hex: ptr, path: ptr) -> bool {
   stub_path(root, hex, path)
-  if is_named(path, hex) { return true }
+  if is_named(path, hex) {
+    // Its bytes do not say that it may be executed: a copy of the store may have lost that, or a selector from before write_program left it so.
+    Os.make_executable(path)
+    return true
+  }
   let digest = stack(32)
   if not Bytes.unhex(digest, hex, 32) { return false }
   var from = server
@@ -224,6 +225,7 @@ fn own_directory(buffer: ptr) -> bool {
 // install into <dir>, so the selector there needs no argument from then on.
 fn setup(dir: ptr, server: ptr, channel: ptr, digest_text: ptr) -> u32 {
   Os.make_dir(dir)
+  Cas.enter(dir)
   let own = stack(1024)
   if Os.own_path(own, 1024) == 0 {
     say("refused: the selector cannot find its own program\n")
@@ -244,12 +246,7 @@ fn setup(dir: ptr, server: ptr, channel: ptr, digest_text: ptr) -> u32 {
   }
   Os.close(file)
   let placed = if Os.platform() == 2 then "selector" else "selector.exe"
-  if at != size or not Cas.write_record(dir, placed, bytes, size) { return refused("refused: the selector could not be placed") }
-  let path = stack(1024)
-  let p = Bytes.append(path, 0, dir)
-  Bytes.append(path, u32(min(p, 900)), "/")
-  Bytes.append(path, u32(min(p, 900) + 1), placed)
-  Os.make_executable(path)
+  if at != size or not Cas.write_program(dir, placed, bytes, size) { return refused("refused: the selector could not be placed") }
   let installed = install(dir, server, channel, digest_text)
   if installed != 0 { return installed }
   say("set up ")
@@ -361,6 +358,7 @@ fn launch(root: ptr, server: ptr) -> u32 {
       if not other { return 1 }
     }
     let code = run_stub(path, root, server, false)
+    if code == 127 and Os.platform() == 2 { say("refused: Linux did not start the stub; its disk may be mounted noexec, or keep no program's mode\n") }
     if code != 2 { return code }
   }
   say("refused: sixteen stubs in a row asked for a restart\n")
@@ -375,6 +373,9 @@ fn install(root: ptr, server: ptr, channel: ptr, digest_text: ptr) -> u32 {
     say("refused REL03: the digest is not 64 lowercase hex digits\n")
     return 1
   }
+  // The store is entered through a file in it, so its directory comes first: one that is not there yet cannot be entered, and another copy
+  // would take what this one writes for a killed writer's.
+  Os.make_dir(root)
   Cas.enter(root)
   let code = Http.object(server, root, digest, program_most, 0)
   if code == 9 {
@@ -395,12 +396,11 @@ fn install(root: ptr, server: ptr, channel: ptr, digest_text: ptr) -> u32 {
   Bytes.copy(trying + min(t, 8), digest_text, 64)
   store(u8, trying + min(t, 8) + 64, 0)
   Bytes.append(trying, u32(min(t, 8) + 64), if Os.platform() == 2 then "" else ".exe")
-  if not Cas.write_record(root, trying, load(ptr, view), load(u64, length)) { return refused("refused: the stub could not be written") }
+  if not Cas.write_program(root, trying, load(ptr, view), load(u64, length)) { return refused("refused: the stub could not be written") }
   let full = stack(1024)
   let f = Bytes.append(full, 0, root)
   Bytes.append(full, u32(min(f, 512)), "/")
   Bytes.append(full, u32(min(f, 512) + 1), trying)
-  Os.make_executable(full)
   let arguments = stack(2048)
   var n = Bytes.append(arguments, 0, "first")
   n = Bytes.append(arguments, u32(min(n, 8)) + 1, root)

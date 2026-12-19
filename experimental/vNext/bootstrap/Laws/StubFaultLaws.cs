@@ -17,6 +17,7 @@ public static partial class StubLaws {
         ("export fn open_new(path: ptr) -> u64 {", "create", "0"), ("export fn write(file: u64, bytes: ptr, count: u64) -> bool {", "write", "false"),
         ("export fn sync(file: u64) -> bool {", "sync", "false"), ("export fn rename(from: ptr, to: ptr, replace: bool) -> bool {", "rename", "false"),
         ("export fn remove(path: ptr) -> bool {", "remove", "false"), ("export fn make_dir(path: ptr) -> bool {", "mkdir", "false"),
+        ("export fn sync_dir(path: ptr) -> bool {", "syncdir", "false"), ("export fn make_executable(path: ptr) -> bool {", "chmod", "false"),
     ];
 
     /// <summary>This machine's os module with a step before each of those calls. The process called <paramref name="who"/> obeys PUCK_FAULT=&lt;who&gt;&lt;mode&gt;&lt;step&gt;, and every one who *.</summary>
