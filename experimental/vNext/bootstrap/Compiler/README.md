@@ -175,26 +175,31 @@ outputs afterwards. Samples include identical managed call loops and inbound thu
 paired times. Brackets give p10 and p90. The bar is the first ratio column, puckc / default `-O2`.
 
 2026-12-19, USUL-CUBE, Ryzen 7 7800X3D, Windows 11 build 26300, .NET 11.0.1, logical CPU 15, revision
-`4006a3e060c3ac2c10eec77ec8b7d73d9057c4f8`. The quiet lease reported 0.00 background cores out of 16 over
-30.1 seconds. Times in ns per unit. **Six of fourteen meet 1.2×**, including the tick. The largest misses
+`4f38ff8fa5e5d0cb8fc996384c74e5227ebfb5b6`. The quiet lease reported 0.89 background cores (5.6% of 16) over
+30.2 seconds. Times in ns per unit. **Six of fourteen meet 1.2×**, including the tick. The largest misses
 are verification, field multiplication and snorm conversion.
 
 | Work | puckc | clang | Ratio | clang without auto-vectorization | Ratio |
 |---|---|---|---|---|---|
-| fixed add | 0.813 [0.792, 0.824] | 0.875 [0.867, 0.901] | 0.916 [0.886, 0.935] | 0.754 [0.747, 0.779] | 1.072 [1.043, 1.085] |
-| fixed mul | 1.414 [1.407, 1.440] | 1.625 [1.616, 1.643] | 0.870 [0.861, 0.886] | 1.475 [1.468, 1.488] | 0.960 [0.948, 0.975] |
-| fixed div | 1.707 [1.698, 1.733] | 1.447 [1.443, 1.460] | 1.176 [1.173, 1.193] | 1.446 [1.444, 1.470] | 1.176 [1.161, 1.196] |
-| fixed clamp | 0.641 [0.640, 0.693] | 0.398 [0.396, 0.415] | 1.617 [1.607, 1.675] | 0.420 [0.419, 0.422] | 1.528 [1.521, 1.649] |
-| snorm16 → fixed | 0.917 [0.912, 0.925] | 0.430 [0.428, 0.433] | 2.132 [2.116, 2.160] | 0.977 [0.972, 0.980] | 0.938 [0.937, 0.951] |
-| Slice tick | 8.634 [8.594, 8.744] | 10.046 [10.006, 10.144] | 0.859 [0.852, 0.870] | 10.059 [10.006, 10.156] | 0.859 [0.850, 0.870] |
-| Update / item | 0.812 [0.810, 0.832] | 0.421 [0.420, 0.423] | 1.928 [1.917, 1.973] | 0.455 [0.453, 0.457] | 1.787 [1.778, 1.824] |
-| Parse / record | 1.884 [1.882, 1.902] | 1.084 [1.084, 1.093] | 1.737 [1.732, 1.751] | 1.086 [1.084, 1.090] | 1.737 [1.732, 1.751] |
-| 2×2 product | 9.692 [9.538, 9.782] | 12.329 [12.297, 12.573] | 0.782 [0.765, 0.794] | 12.337 [12.313, 12.581] | 0.778 [0.765, 0.790] |
-| SHA-256 words / 4 KiB | 16541.667 [16341.667, 16733.333] | 10800.000 [10750.000, 10966.667] | 1.529 [1.508, 1.543] | 10716.667 [10700.000, 10766.667] | 1.542 [1.521, 1.563] |
-| SHA-256 instructions / 4 KiB | 1721.875 [1712.500, 1761.458] | 1719.792 [1710.417, 1798.958] | 1.001 [0.981, 1.013] | 1720.833 [1712.500, 2114.583] | 1.001 [0.987, 1.015] |
-| SHA-384 / 4 KiB | 11012.500 [10968.750, 11137.500] | 7050.000 [7037.500, 7125.000] | 1.561 [1.539, 1.576] | 7018.750 [7000.000, 7081.250] | 1.570 [1.553, 1.587] |
-| P-384 field mul | 112.109 [111.865, 113.330] | 51.025 [50.049, 52.783] | 2.214 [2.123, 2.252] | 51.367 [50.049, 56.055] | 2.191 [1.999, 2.250] |
-| P-384 verify | 1171000.000 [1166400.000, 1182100.000] | 447450.000 [443400.000, 455550.000] | 2.619 [2.590, 2.648] | 446950.000 [442800.000, 457550.000] | 2.622 [2.587, 2.646] |
+| fixed add | 0.816 [0.788, 0.819] | 0.870 [0.868, 0.874] | 0.938 [0.904, 0.940] | 0.752 [0.749, 0.768] | 1.083 [1.051, 1.086] |
+| fixed mul | 1.413 [1.408, 1.427] | 1.624 [1.617, 1.641] | 0.870 [0.860, 0.883] | 1.469 [1.465, 1.487] | 0.961 [0.958, 0.968] |
+| fixed div | 1.701 [1.698, 1.727] | 1.446 [1.444, 1.466] | 1.176 [1.165, 1.188] | 1.446 [1.443, 1.464] | 1.176 [1.173, 1.185] |
+| fixed clamp | 0.658 [0.639, 0.694] | 0.387 [0.385, 0.405] | 1.700 [1.652, 1.719] | 0.430 [0.428, 0.432] | 1.527 [1.481, 1.622] |
+| snorm16 → fixed | 0.917 [0.912, 0.929] | 0.432 [0.430, 0.433] | 2.124 [2.119, 2.148] | 0.977 [0.973, 0.984] | 0.938 [0.927, 0.940] |
+| Slice tick | 9.570 [9.517, 9.676] | 10.217 [10.156, 10.327] | 0.937 [0.924, 0.945] | 10.217 [10.156, 10.323] | 0.937 [0.927, 0.944] |
+| Update / item | 0.823 [0.822, 0.862] | 0.420 [0.418, 0.420] | 1.965 [1.958, 2.054] | 0.453 [0.452, 0.455] | 1.820 [1.813, 1.901] |
+| Parse / record | 1.894 [1.884, 1.904] | 1.090 [1.086, 1.099] | 1.735 [1.731, 1.740] | 1.090 [1.086, 1.101] | 1.735 [1.729, 1.741] |
+| 2×2 product | 9.749 [9.554, 9.896] | 12.410 [12.345, 12.646] | 0.783 [0.761, 0.796] | 12.410 [12.337, 12.687] | 0.781 [0.764, 0.794] |
+| SHA-256 words / 4 KiB | 16516.667 [16341.667, 16658.333] | 10825.000 [10708.333, 11041.667] | 1.525 [1.495, 1.541] | 10758.333 [10683.333, 10866.667] | 1.532 [1.518, 1.546] |
+| SHA-256 instructions / 4 KiB | 1739.583 [1730.208, 1766.667] | 1735.417 [1726.042, 1771.875] | 1.002 [0.989, 1.018] | 1736.458 [1727.083, 1769.792] | 1.002 [0.983, 1.015] |
+| SHA-384 / 4 KiB | 11087.500 [11018.750, 11206.250] | 7106.250 [7068.750, 7268.750] | 1.557 [1.525, 1.577] | 7068.750 [7031.250, 7100.000] | 1.569 [1.556, 1.581] |
+| P-384 field mul | 112.695 [112.354, 113.721] | 51.367 [50.195, 52.441] | 2.195 [2.160, 2.243] | 51.172 [50.928, 51.758] | 2.205 [2.182, 2.218] |
+| P-384 verify | 1169850.000 [1165350.000, 1182750.000] | 447600.000 [443400.000, 454200.000] | 2.614 [2.581, 2.660] | 445700.000 [441800.000, 450250.000] | 2.625 [2.600, 2.652] |
+
+A second observation of run-to-run variation comes from the earlier quiet run on `4006a3e060`. Its 33 emitted
+function bodies were identical. The tick ratio was 0.859 [0.852, 0.870], field multiplication 2.214 [2.123, 2.252]
+and verification 2.619 [2.590, 2.648]. The same eight exceeded 1.2×. That run's sandbox could see only part
+of the host's background load. The table uses the run with host-wide accounting.
 
 ### Where the eight misses spend time
 
@@ -236,7 +241,7 @@ arithmetic and cannot predict total verification time. The Zen 2 column is a mod
 
 * **Clamp and snorm.** Clamp spends five instructions forming `p + i*24`, then three loads and two serial
   compare/move pairs. Clang advances a pointer and blends packed comparisons. Even with vectorization off,
-  its unrolled loop wins by 0.221 ns/element. Snorm is different. Our magnitude, clamp, bias, shift and
+  its unrolled loop wins by 0.228 ns/element. Snorm is different. Our magnitude, clamp, bias, shift and
   sign restoration beat scalar C, but clang uses parallel `vpmaxsw`, `vpmuludq`, shifts and blends.
 * **Update and parse.** The active update computes `i*12` four times. Clang tests memory directly and
   adds to the field in place, advancing 48 bytes per four records. The parser's next address depends on
@@ -257,35 +262,35 @@ arithmetic and cannot predict total verification time. The Zen 2 column is a mod
 
 ### Ranking for the next change
 
-**Measured gaps.** One verification costs 723.55 µs more and one field product 61.08 ns more. SHA-256 by
-word costs 5.74 µs more per 4 KiB and SHA-384 3.96 µs more. Over one input batch snorm loses 1.00 µs,
-update 0.80 µs, parse 0.61 µs and clamp 0.50 µs. These are differences of time medians. The SHA instruction
+**Measured gaps.** One verification costs 722.25 µs more and one field product 61.33 ns more. SHA-256 by
+word costs 5.69 µs more per 4 KiB and SHA-384 3.98 µs more. Over one input batch snorm loses 0.99 µs,
+update 0.83 µs, parse 0.62 µs and clamp 0.56 µs. These are differences of time medians. The SHA instruction
 path, tick, matrix and fixed add, mul and div all meet the bar. The workload mix in a game is unknown.
 
 **Attribution estimate.** Count a verification once, without adding the field benchmark to it. For this
 signature `popcount(u1 | u2) = 294` using the public verification scalars of FIPS 186-5 §6.4.2. The usual path
 takes about 9,163 Montgomery products. Count 384 doubles × 8, 294 adds × 16 (the initial G + Q balances the
 first addition to infinity), two powers with 768 squares and 288 + 318 multiplies, and 13 more for checks,
-conversions and output. Scaling the isolated field gap gives about **560 µs**. The remaining **164 µs** includes
+conversions and output. Scaling the isolated field gap gives about **562 µs**. The remaining **160 µs** includes
 point temporaries, calls, reductions, bit extraction and differences between isolated and in-context products.
 This estimate assumes similar product costs for the two moduli and no exceptional point additions.
 
-To separate the largest causes, weight that 560 µs by excess instructions in the Montgomery step. Of the
+To separate the largest causes, weight that 562 µs by excess instructions in the Montgomery step. Of the
 240 extra instructions, about 124 form addresses (puckc hex 4a–5c, 70–8e, fa, 117–12d, 13d–14a and 15f–16d,
 including base reloads), about 62 are extra counter and back-edge work, and the balance includes temporary
 loads, stores, copies and carry handling. Instructions cost different amounts and overlap. Use these weights to rank experiments. Their savings would overlap. The middle ranks can swap. No pass below was implemented or timed.
 
 | Rank and cause | Estimated cost exposed in this mix | Published method and incremental compile work |
 |---|---|---|
-| 1. Repeated address calculation and missed memory operands | ~290 µs in verify alone. Also the SHA schedules, update and clamp | [LLVM loop strength reduction](https://llvm.org/doxygen/LoopStrengthReduce_8cpp_source.html) and local value numbering of pure expressions. One map per block, fold base + scale + displacement before allocation. Budget up to one selection walk (~44 µs) on a tick-sized candidate. |
-| 2. Small counted loops | ~145 µs in verify, plus loop overhead in both schedules | [LLVM loop unrolling and scalar replacement](https://llvm.org/docs/Passes.html). Expand only small constant trips whose temporaries become scalar. Selection and allocation grow with the copies. A second tick's worth of operations costs roughly 183 µs through emission. The slice tick has no such loop. |
-| 3. Limb traffic, carry chains and register pressure | ~125 µs in the product estimate, also part of the 164 µs residual and the combined 9.70 µs SHA gap | Promote nonescaping constant-index buffers, then [Wimmer and Mössenböck's interval splitting](https://ssw.jku.at/Research/Papers/Wimmer05/) at loop boundaries. One more allocation's work (~73 µs) for a tick-sized function with spills. Watch for longer live ranges after unrolling. |
-| 4. Point helpers, constant division and control flow | Within the 164 µs residual. Four divides × 384 bits × 13 modeled Zen 4 cycles/divide is only ~20,000 modeled cycles of resource demand. Parser control and loads together expose 0.61 µs. | [LLVM SROA, jump threading and CFG simplification](https://llvm.org/docs/Passes.html) before allocation. Fold unsigned powers of two during selection ([Granlund and Montgomery](https://gmplib.org/~tege/divcnst-pldi94.pdf)). One use/branch walk (~44 µs), constant work per divisor. Check every unchecked memory operation stays dominated by its guard. |
-| 5. Missing automatic vectors | Snorm loses 1.00 µs per batch, clamp's two clang modes differ by only 0.045 µs. Disabling vectors hurts neither portable hash materially. | [LLVM loop vectorization](https://llvm.org/docs/Vectorizers.html) with dependence checks and disjointness guards. At least a dependence walk and a second body for versioning (~44 + 183 µs at tick size), zero body copies for the loop-free tick. |
+| 1. Repeated address calculation and missed memory operands | ~290 µs in verify alone. Also the SHA schedules, update and clamp | [LLVM loop strength reduction](https://llvm.org/doxygen/LoopStrengthReduce_8cpp_source.html) and local value numbering of pure expressions. One map per block, fold base + scale + displacement before allocation. Budget up to one selection walk (~43 µs) on a tick-sized candidate. |
+| 2. Small counted loops | ~145 µs in verify, plus loop overhead in both schedules | [LLVM loop unrolling and scalar replacement](https://llvm.org/docs/Passes.html). Expand only small constant trips whose temporaries become scalar. Selection and allocation grow with the copies. A second tick's worth of operations costs roughly 182 µs through emission. The slice tick has no such loop. |
+| 3. Limb traffic, carry chains and register pressure | ~126 µs in the product estimate, also part of the 160 µs residual and the combined 9.67 µs SHA gap | Promote nonescaping constant-index buffers, then [Wimmer and Mössenböck's interval splitting](https://ssw.jku.at/Research/Papers/Wimmer05/) at loop boundaries. One more allocation's work (~73 µs) for a tick-sized function with spills. Watch for longer live ranges after unrolling. |
+| 4. Point helpers, constant division and control flow | Within the 160 µs residual. Four divides × 384 bits × 13 modeled Zen 4 cycles/divide is only ~20,000 modeled cycles of resource demand. Parser control and loads together expose 0.62 µs. | [LLVM SROA, jump threading and CFG simplification](https://llvm.org/docs/Passes.html) before allocation. Fold unsigned powers of two during selection ([Granlund and Montgomery](https://gmplib.org/~tege/divcnst-pldi94.pdf)). One use/branch walk (~43 µs), constant work per divisor. Check every unchecked memory operation stays dominated by its guard. |
+| 5. Missing automatic vectors | Snorm loses 0.99 µs per batch, clamp's two clang modes differ by only 0.088 µs. Disabling vectors hurts neither portable hash materially. | [LLVM loop vectorization](https://llvm.org/docs/Vectorizers.html) with dependence checks and disjointness guards. At least a dependence walk and a second body for versioning (~43 + 182 µs at tick size), zero body copies for the loop-free tick. |
 
 **Compile-time scale.** `measure/x86-compile-cost` on the same quiet run used the actual slice tick's 33 machine
-operations and 29 virtual registers, 32 warm batches then 61 batches of four. Selection took 43.9 µs [43.0, 45.8],
-allocation 73.1 [71.2, 74.8], emission including allocation 139.3 [138.3, 162.8]. These are standalone warm
+operations and 29 virtual registers, 32 warm batches then 61 batches of four. Selection took 42.5 µs [41.7, 48.2],
+allocation 73.2 [71.1, 78.1], emission including allocation 139.9 [137.8, 163.8]. These are standalone warm
 stage costs. The estimates above use them as units of work, without assuming an extra pass is free. Even one
 extra full selection and allocation would take the historical 0.2 ms x86 median to about 0.32 ms. Screen out
 non-candidates before building analysis data and repeat the ten real saves below before accepting a pass.
