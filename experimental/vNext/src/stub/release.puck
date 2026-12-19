@@ -118,7 +118,7 @@ fn signature_code(signature: ptr) -> u32 {
 }
 
 // The worlds one launch takes (launch_installed, the boot record), and so the most a manifest lists (REL32).
-const worlds_most: u32 = 48
+export const worlds_most: u32 = 48
 
 // Whether one of the object lines from first up to end, sorted by hash, has the 64 digits at name (a binary search).
 fn among(text: ptr, lines: ptr, first: u32, end: u32, name: ptr) -> bool {

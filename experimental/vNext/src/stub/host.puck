@@ -604,11 +604,11 @@ fn keep_checkpoint(world: ptr, from: ptr, digest: ptr) -> u32 {
   var continues = Bytes.blank(from, 32)
   var placed = false
   var at: u64 = 0
-  while at < count and length <= 65536 - 542 bound 250 {
+  while at < count and length <= 65536 - 2 * Cas.line_most bound Cas.lines_most {
     var end = at
     while end < count and load(u8, record + end) != 10 bound 4096 { end = wrap(end + 1) }
     let line = record + at
-    let size = min(wrap(end - at), 270)
+    let size = min(wrap(end - at), Cas.line_most - 1)
     if size > 70 and Bytes.equal(line, "world ", 6) and Bytes.equal(line + wrap(size - 64), id, 64) { installed = true }
     let kept = size >= 140 and Bytes.equal(line, "checkpoint ", 11)
     let order = if kept then Bytes.order(line + 11, 64, id, 64) else 0
