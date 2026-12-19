@@ -248,10 +248,13 @@ public static class GpuValueLaws {
         return (shown, all);
     }
 
-    /// <summary>The generator's programs show what goes wrong in them: a wrong value that no output sees is one that no law judges.</summary>
+    /// <summary>
+    /// The generator's programs show what goes wrong in them: a wrong value that no output sees is one that no law judges. One batch of programs,
+    /// since each is run again for every instruction in it.
+    /// </summary>
     [Law("spirv/values-shown", Slow = true, Most = Judging)]
     public static void Shown() {
-        var (shown, all) = Enumerable.Range(0, 4).Select(b => Shows(5, b)).Aggregate((a, b) => (a.Shown + b.Shown, a.All + b.All));
+        var (shown, all) = Shows(5, 0);
         Console.WriteLine($"spirv/values-shown: a wrong result of {shown} of {all} instructions shows ({100.0 * shown / all:0.0}%)");
         Assert.True(2 * shown > all, $"more than half of the instructions would show a wrong result: {shown} of {all}");
     }
