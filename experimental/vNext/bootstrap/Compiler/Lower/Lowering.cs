@@ -523,7 +523,7 @@ public sealed class Lowering {
 
         Value[] Eval(Expr e) {
             var made = Made(e);
-            if (owner.beliefs is { } beliefs && e is not Literal && e.Type.Pir is { } t && (t.IsInt || t.IsFixed)) {
+            if (owner.beliefs is { } beliefs && e is not Literal && e.Type.Held is { } t && (t.IsInt || t.IsFixed)) {
                 made = [Proved(made[0], e, true)];
                 beliefs.Add((Prove)regions.Peek().Instrs[^1], e);
             }

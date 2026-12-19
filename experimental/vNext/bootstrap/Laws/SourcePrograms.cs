@@ -10,11 +10,22 @@ namespace Puck.Laws;
 /// Random ticks in the language itself, each calling a fn made the same way. Most do not check as written; the compiler's
 /// own fixes make them check, and then every proof it carried into PIR is put to the interpreter, which refuses a false one
 /// (a divisor that is zero, a plain sum past its type, an index past its table), and the emitted code must leave the same state.
+/// A second module exports an enum, a set, a struct, constants and two functions, which the first names and calls (spec/lang.md §10).
+/// What each match does is asked again with ==, and an answer that differs is left in the state as <c>odd</c>.
 /// </summary>
 public static class SourcePrograms {
+    /// <summary>An enum or a set a program declares: the whole type it counts in, and its names' numbers.</summary>
+    sealed record Names(string Whole, (string Name, BigInteger Number)[] Values);
+
     sealed class Generator(Random rng) {
         static readonly string[] Whole = ["i8", "i16", "i32", "i64", "i128", "u8", "u16", "u32", "u64", "u128"];
-        static readonly string[] Types = [.. Whole, "i32", "u32", "i64", "u64", "fixed", "fixed", "fixed32", "bool", "vec2", "Pair"];
+        static readonly string[] Types = [.. Whole, "i32", "u32", "i64", "u64", "fixed", "fixed", "fixed32", "bool", "vec2", "Pair", "Hue", "Hue", "Phase", "Mask", "Duo"];
+        /// <summary>The enums and the set by name: Phase is the module's own, and the others its neighbour's.</summary>
+        public Dictionary<string, Names> Named { get; } = [];
+        /// <summary>Whether the code being written is the neighbour's, which names its own types bare and knows no others.</summary>
+        bool kit;
+        /// <summary>Whether the code being written keeps what is odd about its matches.</summary>
+        bool asks;
         /// <summary>Whether it is node code, over a struct in memory with arrays in it, and not a tick over state.</summary>
         readonly bool node = rng.Next(3) == 0;
         /// <summary>Whether the code being written has the struct's address.</summary>
@@ -28,6 +39,39 @@ public static class SourcePrograms {
         string Pick(params string[] a) => a[rng.Next(a.Length)];
         void Line(string s) => sb.Append(' ', 2 * (depth + 1)).Append(s).Append('\n');
 
+        /// <summary>A type or a constant as the code being written names it.</summary>
+        string Said(string name) => !kit && name is "Hue" or "Mask" or "Duo" or "hues" or "weights" or "most" or "pick" or "turn" ? "Kit." + name : name;
+
+        static BigInteger Low(string whole) => Int.MinOf(Enum.Parse<IntType>(whole, true));
+        static BigInteger High(string whole) => Int.MaxOf(Enum.Parse<IntType>(whole, true));
+
+        /// <summary>Names with distinct numbers: some in a row, some the ends of the type, and some anywhere.</summary>
+        Names Numbered(int count) {
+            var whole = Pick("i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64");
+            var numbers = new List<BigInteger>();
+            var at = rng.Next(3) == 0 ? Low(whole) : 0;
+            while (numbers.Count < count) {
+                at = rng.Next(6) switch {
+                    0 => Low(whole), 1 => High(whole), 2 => ((new BigInteger(rng.NextInt64()) << 1) >> rng.Next(64 - 7, 64)) * (whole[0] == 'i' && rng.Next(2) == 0 ? -1 : 1), _ => at + 1,
+                };
+                if (at >= Low(whole) && at <= High(whole) && !numbers.Contains(at)) {
+                    numbers.Add(at);
+                }
+            }
+            return new Names(whole, [.. numbers.Select((n, i) => ($"k{i}", n))]);
+        }
+
+        /// <summary>A set's bits, none of them first, and a name that is two of them.</summary>
+        Names Bits() {
+            var whole = Pick("i8", "i32", "i64", "u8", "u16", "u32", "u64");
+            var width = int.Parse(whole[1..], System.Globalization.CultureInfo.InvariantCulture);
+            BigInteger Bit(int at) => at == width - 1 && whole[0] == 'i' ? Low(whole) : BigInteger.One << at;
+            return new Names(whole, [("none", 0), ("k0", Bit(0)), ("k1", Bit(width - 1)), ("k2", Bit(width / 2)), ("k3", Bit(1) + Bit(2))]);
+        }
+
+        string Any(string named) => Named[named] is var of && rng.Next(4) != 0 ? $"{Said(named)}.{of.Values[rng.Next(of.Values.Length)].Name}"
+            : $"{Said(named)}({Pick("0", "1", "5", $"{High(of.Whole)}", $"{Low(of.Whole)}")})";
+
         string Value(string type, int deep) {
             var have = scope.Where(v => v.Type == type).Select(v => v.Name).ToList();
             if (deep <= 0 || rng.Next(5) == 0) {
@@ -35,6 +79,7 @@ public static class SourcePrograms {
                     "bool" => Pick("true", "false"), "fixed" or "fixed32" => Pick("0.5", "-2", "0", "3.25", "1000"), "u8" => Pick("0", "1", "7", "255"),
                     "i8" => Pick("0", "1", "-1", "5", "-128", "127"), "i16" => Pick("0", "1", "-1", "300", "-32768", "32767"), "u16" => Pick("0", "1", "255", "65535"),
                     "u32" => Pick("0", "1", "3", "31", "4000000000"), "u64" => Pick("0", "1", "63", "18446744073709551615"),
+                    "Hue" or "Phase" or "Mask" => Any(type), "Duo" => $"{Said("Duo")}(hue = {Any("Hue")}, n = {Pick("0", "-1", "7")}, mask = {Any("Mask")})",
                     "vec2" => Pick("(0.5, -2)", "(0, 0)", "(3.25, 1000)"), "Pair" => Pick("Pair(n = 1, f = 0.5, w = 3)", "Pair(n = -1, f = 0, w = 0)"),
                     "u128" => Pick("0", "1", "64", "18446744073709551616", "340282366920938463463374607431768211455"), "i128" => Pick("0", "-1", "64", "-18446744073709551616", "170141183460469231731687303715884105727"), _ => Pick("0", "1", "-1", "5", "-2147483647", "2147483647"),
                 };
@@ -48,16 +93,33 @@ public static class SourcePrograms {
                     "i64" => $"Room(p).seats[{V("u32")}]", "i32" => $"Room(p).pairs[{V("u32")}].n", "fixed" => $"Room(p).pairs[{V("u32")}].f", "u64" => $"Room(p).pairs[{V("u32")}].w", "u8" => $"load(u8, p + {rng.Next(64)})", _ => $"Room(p).pairs[{V("u32")}]",
                 };
             }
+            if (memory && rng.Next(5) == 0 && type is "Hue" or "Phase" or "Duo") {
+                return type switch {
+                    "Hue" => Pick($"Room(p).duos[{V("u32")}].hue", $"load({Said("Hue")}, address(Room(p).duos[{V("u32")}].hue))"), "Phase" => $"Room(p).phases[{V("u32")}]", _ => $"Room(p).duos[{V("u32")}]",
+                };
+            }
+            if (rng.Next(12) == 0 && type is "u32" or "i16") {
+                return type == "u32" ? Said("most") : $"{Said("weights")}[{V("u32")}]";
+            }
             if (rng.Next(9) == 0 && type is "i32" or "fixed" or "u64") {
-                return type == "i32" ? $"({V("Pair")}).n" : type == "u64" ? $"({V("Pair")}).w" : rng.Next(3) == 0 ? $"({V("Pair")}).f" : $"({V("vec2")}).{Pick("x", "y")}";
+                return type == "i32" ? $"({V(kit || rng.Next(2) == 0 ? "Duo" : "Pair")}).n" : kit ? Value(type, 0) : type == "u64" ? $"({V("Pair")}).w" : rng.Next(3) == 0 ? $"({V("Pair")}).f" : $"({V("vec2")}).{Pick("x", "y")}";
             }
             return type switch {
                 "vec2" => rng.Next(9) switch {
                     0 or 1 => $"({V("fixed")}, {V("fixed")})", 2 => $"({V("vec2")} * {V("fixed")})", 3 => $"{Pick("min", "max")}({V("vec2")}, {V("vec2")})", 4 => $"clamp({V("vec2")}, (-4, -1), (4, 1))",
                     5 => $"(if {V("bool")} then {V("vec2")} else {V("vec2")})", 6 => Pick($"(-{V("vec2")})", $"abs({V("vec2")})"), 7 => $"({V("vec2")} / {V("fixed")})", _ => $"({V("vec2")} {Pick("+", "-")} {V("vec2")})",
                 },
+                "Hue" or "Phase" => rng.Next(kit ? 5 : 7) switch {
+                    0 or 1 => $"(if {V("bool")} then {V(type)} else {V(type)})", 2 => $"{Said(type)}({V(Named[type].Whole)})", 3 => $"{(type == "Hue" ? Said("hues") : "phases")}[{V("u32")}]",
+                    4 when type == "Hue" => $"({V("Duo")}).hue", 5 when type == "Hue" => $"{Said("pick")}({V("Hue")}, {V("Mask")}, {V("i32")})", _ => Value(type, 0),
+                },
+                "Mask" => rng.Next(8) switch {
+                    0 => $"(if {V("bool")} then {V("Mask")} else {V("Mask")})", 1 => $"{Said("Mask")}({V(Named["Mask"].Whole)})", 2 => $"(~{V("Mask")})", 3 => $"({V("Duo")}).mask", _ => $"({V("Mask")} {Pick("&", "|", "^")} {V("Mask")})",
+                },
+                "Duo" => rng.Next(4) == 0 ? $"(if {V("bool")} then {V("Duo")} else {V("Duo")})" : $"{Said("Duo")}(hue = {V("Hue")}, n = {V("i32")}, mask = {V("Mask")})",
                 "Pair" => rng.Next(4) == 0 ? $"(if {V("bool")} then {V("Pair")} else {V("Pair")})" : $"Pair(n = {V("i32")}, f = {V("fixed")}, w = {V("u64")})",
-                "bool" => rng.Next(5) switch {
+                "bool" => rng.Next(7) switch {
+                    5 => Pick(kit ? ["Hue", "Mask"] : ["Hue", "Phase", "Mask"]) is var e ? $"({V(e)} {Pick("==", "!=")} {V(e)})" : "", 6 => $"({V("Mask")} & {V("Mask")} {Pick("==", "!=")} {Said("Mask")}.none)",
                     4 => $"add_carry({V("u64")}, {V("u64")}, {V("bool")}).carry",
                     0 => $"({V("bool")} and {V("bool")})", 1 => $"({V("bool")} or {V("bool")})", 2 => $"(not {V("bool")})",
                     _ => Pick([.. Whole, "i32", "u32", "fixed", "fixed", "fixed32"]) is var t ? $"({V(t)} {Pick("<", "<=", ">", ">=", "==", "!=")} {V(t)})" : "",
@@ -72,7 +134,11 @@ public static class SourcePrograms {
                     0 => $"clamp({V("fixed32")}, -4, 4)", 1 => $"{Pick("min", "max")}({V("fixed32")}, {V("fixed32")})", 2 => $"(if {V("bool")} then {V("fixed32")} else {V("fixed32")})", 3 => $"abs({V("fixed32")})",
                     _ => $"narrow({V("fixed")})",
                 },
-                _ => rng.Next(16) switch {
+                _ => rng.Next(18) switch {
+                    16 => Pick(kit ? ["Hue", "Mask"] : ["Hue", "Phase", "Mask"]) is var of ? Pick($"{type}({V(of)})", $"wrap({type}({V(of)}))", $"sat({type}({V(of)}))") : "",
+                    // An enum's number is an index only where it is proved to be one, and the proof is of the number and not of the names.
+                    17 when type == "u32" && scope.Where(v => v.Type is "Hue" or "Phase").Select(v => (v.Name, Named[v.Type].Whole)).ToList() is { Count: > 0 } all && all[rng.Next(all.Count)] is var (n, whole) =>
+                        $"(if {whole}({n}) {Pick("<", "<=")} {rng.Next(1, 6)}{(whole[0] == 'i' ? $" and {whole}({n}) >= {rng.Next(-1, 2)}" : "")} then primes[{whole}({n})] else {V(type)})",
                     0 => $"({V(type)} / {V(type)})", 1 => $"({V(type)} % {V(type)})", 2 => $"({V(type)} {Pick("<<", ">>")} {V(type)})", 3 => $"({V(type)} {Pick("&", "|", "^")} {V(type)})",
                     4 => $"wrap({V(type)} {Pick("+", "-", "*")} {V(type)})", 5 => $"sat({V(type)} {Pick("+", "-", "*")} {V(type)})", 6 => $"{Pick("min", "max")}({V(type)}, {V(type)})",
                     7 => $"(if {V("bool")} then {V(type)} else {V(type)})", 8 when type == "i64" => $"{Pick("round", "floor")}({V("fixed")})", 8 when type == "u32" => $"primes[{V("u32")}]",
@@ -85,7 +151,60 @@ public static class SourcePrograms {
             };
         }
 
+        /// <summary>
+        /// A match on an enum, which may miss a name until its fix writes the arm. Each arm notes that it ran, and where the code
+        /// comes to the end of it, == says which arm should have.
+        /// </summary>
+        void Match() {
+            var type = kit || rng.Next(2) == 0 ? "Hue" : "Phase";
+            var held = scope.Where(v => v.Type == type).Select(v => v.Name).ToList();
+            var subject = held.Count > 0 && rng.Next(2) == 0 ? held[rng.Next(held.Count)] : Value(type, 2);
+            var (was, arm) = ($"s{next}", $"arm{next++}");
+            Line($"let {was} = {subject}");
+            Line($"var {arm}: u32 = 0");
+            Line($"match {Pick(was, subject)} {{");
+            var left = Named[type].Values.Select(v => v.Name).OrderBy(_ => rng.Next()).ToList();
+            if (rng.Next(6) == 0) {
+                left.RemoveAt(0);
+            }
+            var arms = new List<string[]>();
+            while (left.Count > 0) {
+                var take = Math.Min(left.Count, rng.Next(1, 4));
+                arms.Add([.. left.Take(take)]);
+                left.RemoveRange(0, take);
+            }
+            for (var i = 0; i < arms.Count; i++) {
+                Line($"{string.Join(", ", arms[i])} {{ {arm} = {i + 1}");
+                Block(i < 4 ? rng.Next(0, 3) : 0);
+                Line("}");
+            }
+            var other = rng.Next(2) == 0;
+            if (other) {
+                Line($"else {{ {arm} = 99");
+                Block(rng.Next(0, 3));
+                Line("}");
+            }
+            Line("}");
+            if (asks) {
+                string Is(IEnumerable<string> names) => string.Join(" or ", names.Select(n => $"{was} == {Said(type)}.{n}"));
+                for (var i = 0; i < arms.Count; i++) {
+                    Line($"if ({Is(arms[i])}) != ({arm} == {i + 1}) {{ {own}odd = true }}");
+                }
+                if (other) {
+                    Line($"if ({Is(Named[type].Values.Select(v => v.Name))}) == ({arm} == 99) {{ {own}odd = true }}");
+                }
+            }
+        }
+
         void Statement() {
+            if (memory && rng.Next(8) == 0) {
+                Line(rng.Next(6) switch {
+                    0 => $"Room(p).duos[{Value("u32", 2)}].{Pick($"hue = {Value("Hue", 2)}", $"mask = {Value("Mask", 2)}", $"n = {Value("i32", 2)}")}", 1 => $"Room(p).duos[{Value("u32", 1)}] = {Value("Duo", 2)}", 2 => $"Room(p).phases[{Value("u32", 2)}] = {Value("Phase", 2)}",
+                    3 when Named["Phase"].Whole is "u32" or "u64" => $"{Pick("", "let x" + next++ + " = ")}exchange(Phase, address(Room(p).phases[{Value("u32", 1)}]), {Value("Phase", 2)})",
+                    4 => $"store({Said("Hue")}, address(Room(p).duos[{Value("u32", 1)}].hue), {Value("Hue", 2)})", _ => $"if {Said("turn")}(&Room(p).duos[{Value("u32", 1)}], {Value("i32", 1)}) {{ {own}odd = true }}",
+                });
+                return;
+            }
             if (memory && rng.Next(5) == 0) {
                 Line(rng.Next(6) switch {
                     0 => $"Room(p).seats[{Value("u32", 2)}] = {Value("i64", 2)}", 1 => $"Room(p).pairs[{Value("u32", 2)}].n = {Value("i32", 2)}", 2 => $"Room(p).pairs[{Value("u32", 1)}] = {Value("Pair", 2)}",
@@ -93,7 +212,10 @@ public static class SourcePrograms {
                 });
                 return;
             }
-            switch (rng.Next(depth < 4 ? 11 : 5)) {
+            switch (rng.Next(depth < 4 ? 12 : 5)) {
+                case 11:
+                    Match();
+                    break;
                 case 5 or 6: {
                     Line($"if {Value("bool", 2)} {{");
                     Block(rng.Next(1, 4));
@@ -126,23 +248,23 @@ public static class SourcePrograms {
                     Line("}");
                     break;
                 case 9 when loops > 0:
-                    Line($"if {Value("bool", 1)} {{ {Pick("break", "continue", own == "" ? "return" : $"return {(memory ? "0" : Value("i64", 1))}")} }}");
+                    Line($"if {Value("bool", 1)} {{ {Pick("break", "continue", own switch { "" => "return", "m" => "return 0", "f" => $"return {Gives()}", "h" => $"return {Value("Hue", 1)}", _ => "return todd" })} }}");
                     break;
                 case 10:
                     Line($"none({Value("i32", 1)})");
                     break;
                 case 0: {
-                    var (n, t) = ($"n{next++}", Types[rng.Next(Types.Length)]);
+                    var (n, t) = ($"n{next++}", Pick(kit ? [.. Types.Where(t => t is not ("Pair" or "Phase"))] : Types));
                     var var = rng.Next(2) == 0;
-                    Line($"{(var ? "var" : "let")} {n}: {t} = {Value(t, 3)}");
+                    Line($"{(var ? "var" : "let")} {n}: {Said(t)} = {Value(t, 3)}");
                     scope.Add((n, t, var));
                     break;
                 }
                 default: {
                     var targets = scope.Where(v => v.Mutable).ToList();
                     var (name, type, _) = targets[rng.Next(targets.Count)];
-                    if (type is "vec2" or "Pair" && rng.Next(2) == 0) {
-                        var (part, of) = type == "vec2" ? (Pick("x", "y"), "fixed") : Pick("n", "f", "w") is var m ? (m, m switch { "n" => "i32", "f" => "fixed", _ => "u64" }) : default;
+                    if (type is "vec2" or "Pair" or "Duo" && rng.Next(2) == 0) {
+                        var (part, of) = type switch { "vec2" => (Pick("x", "y"), "fixed"), "Duo" => Pick("hue", "n", "mask") is var d ? (d, d switch { "hue" => "Hue", "n" => "i32", _ => "Mask" }) : default, _ => Pick("n", "f", "w") is var m ? (m, m switch { "n" => "i32", "f" => "fixed", _ => "u64" }) : default };
                         Line($"{name}.{part} = {Value(of, 3)}");
                         break;
                     }
@@ -165,23 +287,67 @@ public static class SourcePrograms {
             }
         }
 
+        /// <summary>What step gives: a number, and whether a match of its own was odd.</summary>
+        string Gives() => $"Given(value = {Value("i64", 2)}, odd = fodd)";
+
+        string Declared(string kind, string name) {
+            var of = Named[name];
+            var values = of.Values.Select((v, i) => $"{v.Name} = {v.Number}{(kind == "enum" && i == 0 && rng.Next(3) == 0 ? " from first" : "")}");
+            // A number that went is none of the names', and comes as any other without one.
+            var gone = kind == "enum" && rng.Next(3) == 0 && Enumerable.Range(0, 100).First(n => of.Values.All(v => v.Number != n)) is var n ? $" retired gone = {n}" : "";
+            return $"{kind} {name}: {of.Whole} {{ {string.Join(' ', values)}{gone} }}\n";
+        }
+
+        /// <summary>The module beside it, whose types, constants and functions it names.</summary>
+        void Neighbour() {
+            kit = true;
+            sb.Append("module Kit\nexport ").Append(Declared("enum", "Hue")).Append("export ").Append(Declared("set", "Mask"));
+            sb.Append("export struct Duo { hue: Hue n: i32 mask: Mask }\nexport const most: u32 = 3\nexport const weights: [i16; 4] = (-5, 0, 300, 32767)\n");
+            sb.Append($"export const hues: [Hue; 3] = ({Any("Hue")}, {Any("Hue")}, {Any("Hue")})\nconst primes: [u32; 5] = (2, 3, 5, 7, 11)\nfn none(v: i32) {{ let same = v }}\n");
+            void Code(string name, params (string Name, string Type)[] holds) {
+                own = name;
+                scope.Clear();
+                scope.AddRange(holds.Select(h => (name + h.Name, h.Type, true)));
+                for (var i = 0; i < 3; i++) {
+                    Statement();
+                }
+            }
+            sb.Append("export fn pick(hue: Hue, mask: Mask, n: i32) -> Hue {\n  var hhue = hue\n  var hmask = mask\n  var hb = wrap(u32(n))\n  var hc: u8 = 3\n");
+            Code("h", ("hue", "Hue"), ("mask", "Mask"), ("b", "u32"), ("c", "u8"));
+            Line($"return {Value("Hue", 2)}");
+            sb.Append("}\nexport fn turn(duo: &Duo, n: i32) -> bool {\n  var todd = false\n  var tduo: Duo = duo\n  var tb = wrap(u32(n))\n  var tc: u8 = 4\n");
+            asks = true;
+            Code("t", ("duo", "Duo"), ("b", "u32"), ("c", "u8"));
+            Line($"duo.hue = {Value("Hue", 2)}");
+            Line("duo.mask = tduo.mask");
+            Line("duo.n = tduo.n");
+            Line("return todd");
+            sb.Append("}\n\n");
+            kit = false;
+        }
+
         public string Program() {
             var fields = Fields;
             void Code(string name) {
                 own = name;
                 scope.Clear();
-                scope.AddRange(fields.Select(f => (own + f.Name, f.Type, true)));
+                scope.AddRange(fields.Where(f => f.Name != "odd").Select(f => (own + f.Name, f.Type, true)));
                 for (var i = 0; i < 8; i++) {
                     Statement();
                 }
             }
-            sb.Append("module Fuzz\nstruct Pair { n: i32 f: fixed w: u64 }\n");
-            sb.Append(node ? $"struct Room {{ {string.Concat(fields.Select(f => $"{f.Name}: {f.Type} "))}seats: [i64; 5] pairs: [Pair; 3] }}\n"
-                : $"state {{\n{string.Concat(fields.Select(f => $"  {f.Name}: {f.Type} = {f.Type switch { "bool" => "false", "vec2" => "(0, 0)", "Pair" => "Pair(n = 0, f = 0, w = 0)", _ => "0" }}\n"))}}}\n");
-            sb.Append("const primes: [u32; 5] = (2, 3, 5, 7, 11)\nfn none(v: i32) { let same = v }\n");
-            sb.Append($"fn step({string.Join(", ", fields.Select(f => $"p{f.Name}: {f.Type}"))}) -> i64 {{\n{string.Concat(fields.Select(f => $"  var f{f.Name} = p{f.Name}\n"))}");
+            Named["Hue"] = Numbered(rng.Next(1, 6));
+            Named["Mask"] = Bits();
+            // Past 16 names a match looks for its arm by halving.
+            Named["Phase"] = Numbered(rng.Next(4) == 0 ? rng.Next(17, 41) : rng.Next(1, 8));
+            Neighbour();
+            sb.Append("module Fuzz\nimport Kit\n").Append(Declared("enum", "Phase")).Append("struct Pair { n: i32 f: fixed w: u64 }\nstruct Given { value: i64 odd: bool }\n");
+            sb.Append(node ? $"struct Room {{ {string.Concat(fields.Select(f => $"{f.Name}: {Said(f.Type)} "))}seats: [i64; 5] pairs: [Pair; 3] duos: [Kit.Duo; 2] phases: [Phase; 3] }}\n"
+                : $"state {{\n{string.Concat(fields.Select(f => $"  {f.Name}: {Said(f.Type)} = {f.Type switch { "bool" => "false", "vec2" => "(0, 0)", "Pair" => "Pair(n = 0, f = 0, w = 0)", "Hue" or "Phase" => $"{Said(f.Type)}.k0", "Mask" => "Kit.Mask.none", "Duo" => "Kit.Duo(hue = Kit.Hue.k0, n = 0, mask = Kit.Mask.none)", _ => "0" }}\n"))}}}\n");
+            sb.Append($"const primes: [u32; 5] = (2, 3, 5, 7, 11)\nconst phases: [Phase; 3] = ({Any("Phase")}, {Any("Phase")}, {Any("Phase")})\nfn none(v: i32) {{ let same = v }}\n");
+            sb.Append($"fn step({string.Join(", ", fields.Select(f => $"p{f.Name}: {Said(f.Type)}"))}) -> Given {{\n{string.Concat(fields.Select(f => $"  var f{f.Name} = p{f.Name}\n"))}");
             Code("f");
-            Line($"return {Value("i64", 2)}");
+            Line($"return {Gives()}");
             if (node) {
                 // The struct's members become variables, and go back at the end; its arrays are used where they lie.
                 sb.Append($"}}\nexport fn work(p: ptr) -> i64 {{\n{string.Concat(fields.Select(f => $"  var m{f.Name} = Room(p).{f.Name}\n"))}");
@@ -190,31 +356,40 @@ public static class SourcePrograms {
                 foreach (var f in fields) {
                     Line($"Room(p).{f.Name} = m{f.Name}");
                 }
-                Line($"return step({string.Join(", ", fields.Select(f => "m" + f.Name))})");
+                Line($"let gave = step({string.Join(", ", fields.Select(f => "m" + f.Name))})");
+                Line("if gave.odd { Room(p).odd = true }");
+                Line("return gave.value");
             } else {
                 sb.Append("}\ntick {\n");
                 Code("");
-                Line($"d = step({string.Join(", ", fields.Select(f => f.Name))})");
+                Line($"let gave = step({string.Join(", ", fields.Select(f => f.Name))})");
+                Line("if gave.odd { odd = true }");
+                Line("d = gave.value");
             }
             return sb.Append("}\n").ToString();
         }
     }
 
-    static readonly (string Name, string Type)[] Fields = [("a", "i32"), ("b", "u32"), ("c", "u8"), ("d", "i64"), ("x", "fixed"), ("y", "fixed"), ("w", "u128"), ("v", "i128"), ("on", "bool"), ("h", "i16"), ("g", "fixed32"), ("s", "vec2"), ("q", "Pair")];
+    static readonly (string Name, string Type)[] Fields = [("a", "i32"), ("b", "u32"), ("c", "u8"), ("d", "i64"), ("x", "fixed"), ("y", "fixed"), ("w", "u128"), ("v", "i128"), ("on", "bool"), ("h", "i16"), ("g", "fixed32"), ("s", "vec2"), ("q", "Pair"),
+        ("hue", "Hue"), ("phase", "Phase"), ("mask", "Mask"), ("duo", "Duo"), ("odd", "bool")];
 
     /// <summary>Every scalar of a program's state, or of the struct its node code is given, and where it lies.</summary>
-    static IEnumerable<(int At, PType Type)> Leaves(ModuleProduct product) {
+    static IEnumerable<(int At, PType Type)> Leaves(ModuleProduct product, ModuleProduct kit, Dictionary<string, Names> named) {
         var ticks = product.Symbol!.Tick is not null;
-        var pair = product.Symbol.Placement("Pair");
-        IEnumerable<(int, PType)> Of(int at, string type) => type switch {
+        var (pair, duo) = (product.Symbol.Placement("Pair"), kit.Symbol!.Placement("Duo"));
+        IEnumerable<(int, PType)> Of(int at, string type) => named.TryGetValue(type, out var of) ? Of(at, of.Whole) : type switch {
+            "Duo" => Of(at + duo.Offsets["hue"], "Hue").Concat(Of(at + duo.Offsets["n"], "i32")).Concat(Of(at + duo.Offsets["mask"], "Mask")),
             "bool" => [(at, PType.Bool)],
             "vec2" => [(at, PType.Fixed), (at + 8, PType.Fixed)],
             "Pair" => [(at + pair.Offsets["n"], PType.I32), (at + pair.Offsets["f"], PType.Fixed), (at + pair.Offsets["w"], PType.Of(Kind.U64))],
             _ => [(at, PType.Of(Enum.Parse<Kind>(type, true)))],
         };
         var leaves = Fields.SelectMany(f => Of(ticks ? product.State.Locate(f.Name).Offset : product.Symbol.Placement("Room").Offsets[f.Name], f.Type));
-        return ticks ? leaves : leaves.Concat(Enumerable.Range(0, 5).SelectMany(i => Of(product.Symbol.Placement("Room").Offsets["seats"] + (8 * i), "i64")))
-            .Concat(Enumerable.Range(0, 3).SelectMany(i => Of(product.Symbol.Placement("Room").Offsets["pairs"] + (pair.Size * i), "Pair")));
+        if (ticks) {
+            return leaves;
+        }
+        IEnumerable<(int, PType)> Array(string name, string type, int size, int count) => Enumerable.Range(0, count).SelectMany(i => Of(product.Symbol.Placement("Room").Offsets[name] + (size * i), type));
+        return leaves.Concat(Array("seats", "i64", 8, 5)).Concat(Array("pairs", "Pair", pair.Size, 3)).Concat(Array("duos", "Duo", duo.Size, 2)).Concat(Array("phases", "Phase", Of(0, "Phase").Single().Item2.Width / 8, 3));
     }
 
     /// <summary>
@@ -242,16 +417,25 @@ public static class SourcePrograms {
         Assert.Equal(0L, BitConverter.ToInt64(memory), "d ^ d");
     }
 
-    [Law("front/proofs-hold", Slow = true)]
+    // A hundred programs of two modules, each compiled for every round of its fixes.
+    [Law("front/proofs-hold", Slow = true, Most = 128)]
     public static void ProofsHold() => Console.WriteLine($"front/proofs-hold: {Check(100, 3)}");
 
     /// <summary>The law's body with a count and a seed, so a longer run is one argument away.</summary>
     public static unsafe Beliefs Check(int programs, int seed) {
         var tried = new Beliefs();
         for (var p = 0; p < programs; p++) {
-            var text = new Generator(new Random((seed * 100_003) + p)).Program();
+            var generator = new Generator(new Random((seed * 100_003) + p));
+            var text = generator.Program();
             var first = text.Length;
-            var c = FrontLaws.Compile(text);
+            Compiled Compiled() {
+                try {
+                    return FrontLaws.Compile(text);
+                } catch (Exception e) when (e is not LawFailure) {
+                    throw new LawFailure($"program {p} of seed {seed}: the compiler says what is wrong or compiles, and here it threw: {e}\n{text}");
+                }
+            }
+            var c = Compiled();
             for (var round = 0; round < 40 && !c.Succeeded; round++) {
                 // A fix adds a word or two around what it mends, so a repaired program stays near the one it mends.
                 Assert.True(text.Length < 4 * first, $"program {p} of seed {seed}: its fixes took it from {first} characters to {text.Length}: {c.Diagnostics[0].Code} {c.Diagnostics[0].Problem}");
@@ -260,24 +444,32 @@ public static class SourcePrograms {
                     break;
                 }
                 text = next;
-                c = FrontLaws.Compile(text);
+                c = Compiled();
             }
             Assert.True(c.Succeeded, $"program {p} of seed {seed} is brought to check by its fixes:\n{string.Join("\n", c.Diagnostics)}\n{text}");
-            var product = c.Modules["Fuzz"];
+            var (product, kit) = (c.Modules["Fuzz"], c.Modules["Kit"]);
             var entry = product.Symbol!.Tick is null ? "work" : "tick";
-            using var native = Native.Load(product.Pir!, [entry]);
-            var inlined = Compiler.Inliner.Run(product.Pir!, [entry]);
+            var linked = Compiler.X64.Linker.Merge([product.Pir!, kit.Pir!]);
+            using var native = Native.Load(linked, [entry]);
+            var inlined = Compiler.Inliner.Run(linked, [entry]);
             using var whole = Native.Load(inlined, [entry]);
             // The same module with every range the checker believed put to the value itself (Lowering.Believed).
-            var (believed, beliefs) = Lowering.Believed(product.Symbol!);
-            var leaves = Leaves(product).ToList();
+            var (own, others) = (Lowering.Believed(product.Symbol!), Lowering.Believed(kit.Symbol!));
+            var believed = Compiler.X64.Linker.Merge([own.Module, others.Module]);
+            static IEnumerable<Prove> Facts(Module m) => m.Functions.SelectMany(f => Rewrite.All(f.Body)).OfType<Prove>();
+            // Linking writes each instruction again and keeps their order, which says whose belief each fact is.
+            var beliefs = Facts(own.Module).Concat(Facts(others.Module)).Zip(Facts(believed), (was, now) => (now, Of: own.Beliefs.GetValueOrDefault(was) ?? others.Beliefs.GetValueOrDefault(was)))
+                .Where(x => x.Of is not null).ToDictionary(x => x.now, x => x.Of!, (IEqualityComparer<Prove>)ReferenceEqualityComparer.Instance);
+            Assert.Equal(own.Beliefs.Count + others.Beliefs.Count, beliefs.Count, "every belief is put to its values");
+            var leaves = Leaves(product, kit, generator.Named).ToList();
             var bytes = entry == "tick" ? (product.State.Size + 15) / 16 * 16 : product.Symbol.Placement("Room").Size;
+            var odd = entry == "tick" ? product.State.Locate("odd").Offset : product.Symbol.Placement("Room").Offsets["odd"];
             var rng = new Random(p);
             List<BigInteger> said = [.. System.Text.RegularExpressions.Regex.Matches(text, "(?<![\\w.])-?\\d+(?![\\w.])").Select(m => BigInteger.Parse(m.Value))];
             for (var run = 0; run < 6; run++) {
                 var memory = new byte[bytes];
                 foreach (var (at, t) in leaves) {
-                    var bits = run == 0 ? 0 : Literals.Bits(t, Start(rng, t, said));
+                    var bits = run == 0 || at == odd ? 0 : Literals.Bits(t, Start(rng, t, said));
                     for (var i = 0; i < t.Width / 8; i++) {
                         memory[at + i] = (byte)(bits >> (8 * i));
                     }
@@ -297,7 +489,7 @@ Meaning(believed, again, (f, v) => {
                     throw new LawFailure($"program {p} of seed {seed}, run {run}: the checker believed a range that the value leaves: {r.Message}\n{text}");
                 }
                 BigInteger gives = 0;
-                foreach (var (pir, state) in new[] { (inlined, other), (product.Pir!, memory) }) {
+                foreach (var (pir, state) in new[] { (inlined, other), (linked, memory) }) {
                     try {
                         gives = Meaning(pir, state);
                     } catch (Refusal r) {
@@ -308,6 +500,7 @@ Meaning(believed, again, (f, v) => {
                 fixed (byte* m = machine, w = third) {
                     (first_, second) = (Code(native, m), Code(whole, w));
                 }
+                Assert.Equal((byte)0, memory[odd], $"program {p} of seed {seed}, run {run}: each match takes the arm that == says\n{text}");
                 Assert.Equal(((long)gives, (long)gives), (first_, second), $"program {p} of seed {seed}, run {run}: what it gives, as code and inlined\n{text}");
                 Assert.Bytes(memory, again, $"program {p} of seed {seed}, run {run}: the state with every belief checked against without, in the interpreter\n{text}");
                 Assert.Bytes(memory, machine, $"program {p} of seed {seed}, run {run}: the code's state against the interpreter's\n{text}");
