@@ -17,8 +17,9 @@ struct Event {
 }
 // events follow at 64
 struct Ring { capacity: u32 zero: u32 written: u64 read: u64 rest: [u64; 5] }
-// sticks: a Stick's six bytes, low first. owners: the device that each pad number is, plus one.
-struct Pads { sticks: [u64; 4] owners: [u32; 4] }
+// A Stick's six bytes followed by ownership. Every u32, including zero, is a device name.
+struct Pad { x: i16 y: i16 buttons: u16 assigned: u16 device: u32 }
+struct Pads { entries: [Pad; 4] }
 
 const pads: u32 = 4
 const most: u32 = 1024
@@ -33,7 +34,7 @@ export fn take(ring: &Ring, state: &Pads) {
     let kind = Event(event).kind
     if kind == 1 or kind == 2 {
       let pad = number(&state, Event(event).device)
-      if pad < pads { turn(&state, pad, event) }
+      if pad < pads { turn(&state.entries[pad], event) }
     }
     ring.read = wrap(ring.read + 1)
   }
@@ -42,24 +43,26 @@ export fn take(ring: &Ring, state: &Pads) {
 // A device's pad number: the one it has, or the first that no device has had. 4 when there is none.
 fn number(state: &Pads, device: u32) -> u32 {
   for i in 0..pads {
-    if state.owners[i] == 0 { state.owners[i] = wrap(device + 1) }
-    if state.owners[i] == wrap(device + 1) { return i }
+    if state.entries[i].assigned == 0 {
+      state.entries[i].device = device
+      state.entries[i].assigned = 1
+    }
+    if state.entries[i].device == device { return i }
   }
   return pads
 }
 
-fn turn(state: &Pads, pad: u32, event: ptr) {
+fn turn(pad: &Pad, event: ptr) {
   let code = u32(Event(event).code)
   let value = Event(event).value
-  let held = state.sticks[pad & 3]
   if Event(event).kind == 1 {
     if code > 1 { return }
     // One deflection has one encoding, and none is -32768 (spec/arithmetic.md §2).
-    let axis = u64(wrap(u32(clamp(value, -32767, 32767))) & 0xffff)
-    state.sticks[pad & 3] = if code == 0 then held & ~0xffff | axis else held & ~0xffff0000 | axis << 16
+    let axis = i16(clamp(value, -32767, 32767))
+    if code == 0 { pad.x = axis } else { pad.y = axis }
   } else if code >= 0x130 and code < 0x140 and value <= 1 {
-    let bit = u64(1) << u64(32 + (code & 15))
-    state.sticks[pad & 3] = if value == 1 then held | bit else held & ~bit
+    let bit = u16(1) << u16(code & 15)
+    pad.buttons = if value == 1 then pad.buttons | bit else pad.buttons & ~bit
   }
 }
 
@@ -84,12 +87,11 @@ export fn commands(state: &Pads, plan: ptr, list: ptr) -> ptr {
   store(u16, list, 0)
   var at = list + 2
   for i in 0..min(Plans.seats(plan), pads) bound 4 {
-    let held = state.sticks[i & 3]
-    if held == 0 { continue }
+    let held = address(state.entries[i & 3])
+    if Bytes.blank(held, 6) { continue }
     store(u16, at, u16(i & 3))
     store(u16, at + 2, 6)
-    store(u32, at + 4, wrap(u32(held)))
-    store(u16, at + 8, wrap(u16(held >> 32)))
+    Bytes.copy(at + 4, held, 6)
     at = at + 10
     store(u16, list, wrap(load(u16, list) + 1))
   }
