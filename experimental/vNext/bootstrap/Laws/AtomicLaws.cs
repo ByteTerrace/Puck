@@ -172,8 +172,10 @@ public static unsafe class AtomicLaws {
     }
 
     /// <summary>
-    /// The store-buffer litmus (Intel SDM vol. 3 §9.2.3.4; Sewell et al., <i>x86-TSO</i>, CACM 2010): with plain stores both
-    /// threads can read before either's write is seen, and this machine is shown doing it; with exchange neither ever does.
+    /// The store-buffer litmus (Intel SDM vol. 3 §9.2.3.4; Sewell et al., <i>x86-TSO</i>, CACM 2010): with exchange, never do
+    /// both threads read before either's write is seen. That is the law, and it runs first. With plain stores both may, and
+    /// seeing it is what shows that the litmus can catch an exchange that does not order. But whether two threads meet closely
+    /// enough for it is the scheduler's to say, not the code's: a busy machine may show none, and then this law was not run.
     /// </summary>
     [Law("atomic/store-buffer")]
     public static void StoreBuffer() {
@@ -192,14 +194,15 @@ public static unsafe class AtomicLaws {
             }
             return missed[0].Zip(missed[1]).Count(p => p.First + p.Second == 2);
         }
-        var seen = 0;
-        var runs = 0;
-        for (; runs < 50 && seen == 0; runs++) {
-            seen += Both("plain");
-        }
-        Assert.True(seen > 0, $"plain stores and loads pass each other on this machine (none did in {runs * Rounds} rounds, so the litmus shows nothing)");
         for (var run = 0; run < 10; run++) {
-            Assert.Equal(0, Both("exchanged"), $"rounds of {Rounds} where both threads read before either's exchange (plain gave {seen} in {runs} runs)");
+            Assert.Equal(0, Both("exchanged"), $"rounds of {Rounds} where both threads read before either's exchange");
         }
+        const int Runs = 50;
+        for (var run = 0; run < Runs; run++) {
+            if (Both("plain") > 0) {
+                return;
+            }
+        }
+        throw new LawFailure($"not run: no reordering observed in {Runs * Rounds} rounds of plain stores, so exchange's none shows nothing");
     }
 }
