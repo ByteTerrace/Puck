@@ -184,7 +184,7 @@ fn spent(host: Host, g: &Block) -> u32 {
 export fn pace(host: Host, g: &Block) -> u64 {
   let at = Pacer.next_start(&g.pacer, host.now_ns())
   let k = g.swapchains.current
-  if g.swapchains.built == 1 and g.swapchains.pending == none and not g.swapchains.replacing and k != none {
+  if g.swapchains.built == 1 and not g.swapchains.replacing and k != none {
     Timing.observe(host, &g.device, &g.timing, g.swapchains.chains[k & 3].handle, &g.pacer, k, at)
   }
   Pacer.sleep(host, &g.pacer, at)
