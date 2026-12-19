@@ -61,6 +61,7 @@ struct World {
   offer: Offer
   release: [u8; 32]
   accepted: u64    // tick the current plan began, for later releases that keep it
+  reserved: u32    // worker owns one retirement place from ready to refusal or reclamation
   prepared: [u8; 32] report: [u8; 32] reports: u32
   watched: u32     // whether a frame reads this world
   shown: u64       // number << 2 | generation: what the frame may draw
@@ -680,7 +681,7 @@ fn ring_ticks(host: Host, node: &State) {
   host.wake(address(node.bell), 1)
 }
 
-fn tend(host: Host, node: &State, w: &World, i: u32) {
+fn collect(host: Host, node: &State, w: &World) {
   if w.state == 0 { return }
   // Dormancy hands back even a ready candidate: there will be no switch tick.
   if w.state == 3 and w.candidate.state == 1 {
@@ -697,7 +698,10 @@ fn tend(host: Host, node: &State, w: &World, i: u32) {
     w.candidate.state = 0
   }
   for k in 0..3 { if w.generations[k].state == 3 { retire(host, &node, &w, &w.generations[k]) } }
-  if w.candidate.state != 0 { return }
+}
+
+fn admit(host: Host, node: &State, w: &World, i: u32) {
+  if w.state == 0 or w.candidate.state != 0 { return }
   if w.state == 1 {
     first_plan(host, &node, &w, i)
   } else if w.offer.asked != w.offer.taken {
@@ -718,7 +722,8 @@ fn tend(host: Host, node: &State, w: &World, i: u32) {
       return
     }
     // One retires at a time in a world, and no more in the node than its plan allows: until then the offer waits.
-    for k in 0..3 { if w.generations[k].state == 0 and not crowded(&node, &w) {
+    if w.reserved != 0 or crowded(&node) { return }
+    for k in 0..3 { if w.generations[k].state == 0 {
       next_plan(host, &node, &w, &w.generations[k], k, address(w.generations[running]))
       w.offer.taken = w.offer.asked
       return
@@ -731,11 +736,11 @@ fn refuse_dormant(host: Host, w: &World, plan: ptr) {
   write_report(host, &w, plan, false, false, 0, reason, explain(reason, 6013))
 }
 
-fn crowded(node: &State, w: &World) -> bool {
+// All ready switches can take effect in one turn. Count their claims before the tick thread can commit any of them.
+fn crowded(node: &State) -> bool {
   var retiring: u32 = 0
-  for i in 0..worlds_most { for k in 0..3 { if node.worlds[i].generations[k].state == 3 { retiring = wrap(retiring + 1) } } }
-  for k in 0..3 { if w.generations[k].state == 3 { return true } }
-  return retiring >= max(load(u32, address(pools) + 32), 1)
+  for i in 0..worlds_most { if node.worlds[i].reserved != 0 { retiring = wrap(retiring + 1) } }
+  return retiring >= load(u32, address(pools) + 32)
 }
 
 // A world from the boot record: its first plan, then its recording, then genesis (tick 0).
@@ -787,6 +792,7 @@ fn next_plan(host: Host, node: &State, w: &World, g: &Generation, k: u32, before
     drop_ring(host, &node, &w.rings[spare])
     return
   }
+  w.reserved = 1
   acknowledge(host, &w, &g, address(Generation(before).plan))
   w.candidate.generation = k
   w.candidate.at = w.offer.at
@@ -813,6 +819,7 @@ fn discard(host: Host, node: &State, w: &World, g: &Generation) {
   let spare = g.ring & 1
   release(host, &node, &g, Plans.bytes_of(index(&g)))
   if spare != w.generations[min(w.current, 2)].ring & 1 { drop_ring(host, &node, &w.rings[spare]) }
+  w.reserved = 0
 }
 
 // The acknowledgement (spec/input.md §6): this node is its world's whole set, so it answers itself. The body is kept in the
@@ -1023,7 +1030,9 @@ export fn run(host: Host, node: &State, boot: ptr) -> u32 {
 export fn worker(host: Host, node: &State, argument: u64) -> u32 {
   while node.control == 0 bound 4294967295 {
     let rung = node.work
-    for i in 0..worlds_most { tend(host, &node, &node.worlds[i], i) }
+    // A frame leaving the last world can unblock an offer for the first.
+    for i in 0..worlds_most { collect(host, &node, &node.worlds[i]) }
+    for i in 0..worlds_most { admit(host, &node, &node.worlds[i], i) }
     if node.control != 0 { break }
     let woken = host.wait(address(node.work), rung, never)
   }
