@@ -250,6 +250,23 @@ public sealed class Session {
             // Only a platform implementation may reach the OS. The callable interface alone cannot tell us that.
             ordered.Add(((implemented.Platform ? "implements platform " : "implements ") + implemented.Name, implemented.Face.Hash));
         }
+        // A shader has the code of what it calls, so its module is built anew when any module it can reach is.
+        var reached = new List<ModuleProduct>();
+        void Reach(string from) {
+            if (products.TryGetValue(from, out var p) && !reached.Contains(p)) {
+                reached.Add(p);
+                foreach (var next in p.Imports) {
+                    Reach(next);
+                }
+            }
+        }
+        if (syntax.Child(SyntaxKind.Pass) is not null) {
+            foreach (var (from, _) in Checker.ImportsOf(syntax)) {
+                Reach(from);
+            }
+            ordered.AddRange(reached.Select(p => ("code " + p.Name, p.BuildKey)));
+        }
+        var code = imports.Keys.Where(products.ContainsKey).ToDictionary(i => i, i => products[i].Symbol!, StringComparer.Ordinal);
         var platforms = declared.ToDictionary(x => x.Key, x => x.Value.Platform, StringComparer.Ordinal);
         var migrates = syntax.Child(SyntaxKind.Migrate) is not null;
         var key = Builder.Key(compiler, syntax, name, ordered, null);
@@ -268,7 +285,7 @@ public sealed class Session {
         if (!unbuilt && built.TryGetValue(full, out var known)) {
             return Placed(known);
         }
-        var symbol = stages.Run("check", () => Checker.Check(syntax, d, imports, previous, platforms, failed, names));
+        var symbol = stages.Run("check", () => Checker.Check(syntax, d, imports, previous, platforms, failed, names, code: code));
         // A draft with no predecessor and its importers have no product to carry their examples. Neither does convert.
         if (rewritten is not null || checking && !brokenHere && !d.Any && (unbuilt || migrates && previous is null)) {
             Examples(words, previous);
@@ -292,7 +309,7 @@ public sealed class Session {
             return null;  // checked, and nothing runs to migrate from: there is no old layout to build against
         }
         try {
-            var product = Shown(Builder.Build(symbol, full, imports, stages, implemented));
+            var product = Shown(Builder.Build(symbol, full, imports, stages, implemented, [.. reached.Select(p => p.Pir).OfType<Puck.Pir.Module>()]));
             built[full] = product;
             order.Enqueue(full);
             if (migrates) {
@@ -314,11 +331,11 @@ public sealed class Session {
 
         // The products stand, but the file around the module may have moved it: a refusal must point at today's lines.
         ModuleProduct Placed(ModuleProduct p) => ReferenceEquals(p.Symbol!.Source, source) ? p
-            : built[p.BuildKey] = Shown(p with { Symbol = stages.Run("check", () => Checker.Check(syntax, new Diagnostics(), imports, p.Symbol.Previous, platforms, failed, names)) });
+            : built[p.BuildKey] = Shown(p with { Symbol = stages.Run("check", () => Checker.Check(syntax, new Diagnostics(), imports, p.Symbol.Previous, platforms, failed, names, code: code)) });
 
         // The examples are checked beside the module, which is whole without them, so nothing of theirs is in a product.
         ModuleSymbol? Examples(Diagnostics aside, LayoutDescriptor? layout) => syntax.Child(SyntaxKind.Example) is null ? null
-            : stages.Run("examples", () => Checker.Check(syntax, aside, imports, layout, platforms, failed, names, true));
+            : stages.Run("examples", () => Checker.Check(syntax, aside, imports, layout, platforms, failed, names, true, code));
 
         ModuleProduct Shown(ModuleProduct p) {
             var aside = new Diagnostics();

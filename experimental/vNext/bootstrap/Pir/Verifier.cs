@@ -46,7 +46,7 @@ public static class Verifier {
         // What a GPU function calls keeps within the GPU's types and instructions too. Each is checked once, however many paths reach it.
         var seen = new HashSet<string>(StringComparer.Ordinal);
         void AsGpu(Function caller) {
-            foreach (var helper in Calls(caller.Body).Select(name => functions[name]).Where(h => h.Effect != Effect.Gpu && seen.Add(h.Name))) {
+            foreach (var helper in Calls(caller.Body).Where(functions.ContainsKey).Select(name => functions[name]).Where(h => h.Effect != Effect.Gpu && seen.Add(h.Name))) {
                 new FunctionCheck(helper with { Effect = Effect.Gpu }, functions, pushes, externals, symbols, tables).Run();
                 AsGpu(helper);
             }
@@ -339,7 +339,7 @@ public static class Verifier {
                 Require.That(member is not null && member.Type == p.Result.Type, "PIR10", $"{Where}: push block '{p.Block}' has no member '{p.Member}' of type {p.Result.Type}; read a declared member with its type");
             }
             if (instr is Call { } x && externals.TryGetValue(x.Callee, out var e)) {
-                Require.That(f.Effect != Effect.Gpu && f.Effect.HasFlag(e.Effect), "PIR09", $"{Where} ({Named(f.Effect)}) calls external @{e.Name} ({Named(e.Effect)}), which its effect does not allow; spec/pir.md §4 lists what each effect may call");
+                Require.That(f.Effect.HasFlag(e.Effect) && (f.Effect != Effect.Gpu || e.Convention == Convention.Puck), "PIR09", $"{Where} ({Named(f.Effect)}) calls external @{e.Name} ({Named(e.Effect)}), which its effect does not allow; spec/pir.md §4 lists what each effect may call");
                 Matches(x.Args.Take(e.Params.Count), e.Params, $"@{e.Name}'s arguments");
                 Require.That(x.Args.Count == e.Params.Count || e.Variadic, "PIR06", $"{Where}: @{e.Name}'s arguments are {e.Params.Count} values but {x.Args.Count} are given; give one per parameter");
                 Matches(x.Results, e.Results, $"@{e.Name}'s results");
