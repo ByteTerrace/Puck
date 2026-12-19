@@ -8,10 +8,12 @@ public static unsafe partial class NodeLaws {
     // The life of a store with two worlds, run after run: each saves once a minute, and goes on until it is asked to end or something befalls it at a step that
     // changes the disk, drawn at random. A crash loses at most the minute; nothing a record names, or one a power cut may bring back, is ever missing; what was
     // there before a run stays; and a run that nothing befell leaves two saves of each world and its quit's, and no more.
-    public static void SaveLife() => SaveLife(2026_12_19, 48);
+    public static void SaveLife() => SaveLife(2026_12_19, 3);
 
-    internal static void SaveLife(int seed, int runs) {
+    // rounds: how often everything befalls a run.
+    internal static void SaveLife(int seed, int rounds) {
         using var life = new StoreLife(seed);
+        var runs = rounds * StoreLife.Fates.Length;
         for (var run = 0; run < runs; run++) life.Run(run);
         life.End(runs);
     }
@@ -20,11 +22,12 @@ public static unsafe partial class NodeLaws {
         const ulong Second = 1_000_000_000, Minute = 60 * Second, Late = Second / 10;
 
         // What befalls a run, and how many objects nobody names it may leave behind: a checkpoint with its snapshot for each thing cut short.
-        static readonly (string What, int Left)[] Fates = [
+        internal static readonly (string What, int Left)[] Fates = [
             ("nothing", 0), ("an older record put back", 0), ("killed after rename", 2), ("quit during replacement", 0), ("killed after replacement", 0), ("repair refused", 2),
             ("a slow save across an update", 0), ("a snapshot held", 0),
             ("killed", 2), ("killed in a write", 2), ("a power cut", 2), ("a step refused", 2), ("the disk full for a while", 2),
             ("a quit in a save", 0), ("another copy takes a world", 6), ("the record gone for a while", 4),
+            ("a change shown and not flushed", 2), ("a change neither flushed nor spoiled", 2),
         ];
 
         readonly Random random = new(seed);
@@ -54,6 +57,9 @@ public static unsafe partial class NodeLaws {
         // The record as the last change made it, and each copy's bytes as the disk has them for good: what was written since, a power cut may take back or tear.
         InstallRecord last = null!;
         readonly byte[]?[] disk = new byte[]?[2];
+        // What each copy held when its flush failed, which the disk may have none the less; and the step that fails next, where the stub then spoils the copy.
+        readonly List<byte[]?>[] unflushed = [[], []];
+        string spoiling = "";
         // The file each thread opened last; and the objects whose names a power cut could take back.
         readonly Dictionary<int, string> opened = [];
         readonly HashSet<Digest> unsettled = [];
@@ -81,7 +87,7 @@ public static unsafe partial class NodeLaws {
             : line with { Newer = name, Older = from, Aside = line.Newer };
 
         // What each copy may hold after a power cut now, and the records a reader could then find. One of the two is always whole and on the disk.
-        byte[]?[] MayHold(int copy) => Now[copy] is var now && (now is null ? disk[copy] is null : disk[copy] is { } d && now.AsSpan().SequenceEqual(d)) ? [now] : [disk[copy], now, []];
+        byte[]?[] MayHold(int copy) => Now[copy] is var now && (now is null ? disk[copy] is null : disk[copy] is { } d && now.AsSpan().SequenceEqual(d)) && unflushed[copy].Count == 0 ? [now] : [disk[copy], now, [], .. unflushed[copy]];
         InstallRecord[] MayBe() => [.. MayHold(0).SelectMany(a => MayHold(1).Select(b => InstallRecord.Newest(a, b) ?? throw new LawFailure("a power cut now may leave no whole record")))];
 
         // Lays a record into both copies, as a player or another copy of the game does.
@@ -237,7 +243,7 @@ public static unsafe partial class NodeLaws {
             }
         }
 
-        bool MayLose => fate is "repair refused" or "a step refused" or "the disk full for a while" or "the record gone for a while";
+        bool MayLose => fate is "repair refused" or "a step refused" or "the disk full for a while" or "the record gone for a while" or "a change neither flushed nor spoiled";
 
         void Happened() => happened[fate] = happened.GetValueOrDefault(fate) + 1;
 
@@ -266,9 +272,14 @@ public static unsafe partial class NodeLaws {
                 var copy = what is "write" or "sync" || (what == "syncdir" && path == Root) ? Array.IndexOf([.. Files.Select(f => f.Replace('\\', '/'))], opened.GetValueOrDefault(thread)) : -1;
                 var changed = what == "sync" && copy >= 0 && InstallRecord.Read(Now[copy])?.Number > last.Number;
                 if (copy >= 0) { MayBe(); }
+                if (copy >= 0 && what == spoiling) {
+                    spoiling = "";
+                    return 1;
+                }
                 var now = !fired && (fate switch {
                     "killed after rename" => what == "syncdir" && unsettled.Any(IsCheckpoint),
                     "killed after replacement" => changed,
+                    "a change shown and not flushed" or "a change neither flushed nor spoiled" => changed && !h.OnTickThread,
                     "quit during replacement" => what == "write" && copy >= 0 && !h.OnTickThread,
                     "repair refused" => what == "create" && Stands(line[0].Newer),
                     "a snapshot held" => what == "remove" && path.StartsWith(Root + "/saves/", StringComparison.Ordinal) && new FileInfo(path).Length != Checkpoint.Size,
@@ -281,6 +292,12 @@ public static unsafe partial class NodeLaws {
                     fired = true;
                     at = step;
                     Happened();
+                    if (fate is "a change shown and not flushed" or "a change neither flushed nor spoiled") {
+                        unflushed[copy].Add(Now[copy]);
+                        (var shown, spoiling) = fate == "a change shown and not flushed" ? (true, "write") : (false, "sync");
+                        if (shown) { EndsWith(() => Kept(InstallRecord.Read(Now[copy])!)); }
+                        return 1;
+                    }
                     if (fate is "a snapshot held" or "repair refused" or "a step refused") { return 1; }
                     if (fate is "the disk full for a while") {
                         fullUntil = h.Now + Minute + (ulong)(random.NextDouble() * 2 * Minute);
@@ -312,7 +329,10 @@ public static unsafe partial class NodeLaws {
                 case "create" or "over" or "write": synced.Remove(Environment.CurrentManagedThreadId); break;
                 case "sync":
                     synced.Add(Environment.CurrentManagedThreadId);
-                    if (copy >= 0) { disk[copy] = Now[copy]; }
+                    if (copy >= 0) {
+                        disk[copy] = Now[copy];
+                        unflushed[copy].Clear();
+                    }
                 break;
                 case "syncdir" when path + "/" == objects: unsettled.Clear(); break;
                 case "syncdir" when copy >= 0 && InstallRecord.Read(disk[copy]) is { } next && next.Number > last.Number: Kept(next); break;

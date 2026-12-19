@@ -103,7 +103,7 @@ The last 32 bytes of every version of the record are that digest, and nothing is
 the higher number. A copy that is missing or damaged leaves the other, and the next change writes both again. Where one cannot be read
 now, or has a whole digest and another version, nothing is read from the other: it says what was true before, and a world that went on
 from there would lose what was played since. With neither copy whole nothing starts (`REL17`), and the message says that the saves are
-still there, and where. Only a store with no record and an empty `saves/` is installed into.
+still there, and where. Only a store with no whole record and an empty `saves/` is installed into.
 
 A trial can go back to the stub before it, and a release does not replace the selector. Both then read what the newer stub wrote, so a
 stub writes the version of the record that it found, and one that meets a later version says so and touches nothing.
@@ -145,7 +145,7 @@ A record written in place needs no new space where the disk writes over old byte
 record a trial's end. btrfs and ReFS write changed blocks elsewhere and can refuse. exFAT has not been tried.
 
 Other files are renamed into place from a flushed temporary one. Linux syncs the directories. Windows sets the name through the
-file's own handle, opened with `FILE_FLAG_WRITE_THROUGH`, and flushes it (`FileRenameInfo`, which every Windows file system takes).
+file's own handle, opened with `FILE_FLAG_WRITE_THROUGH`, and flushes it (`FileRenameInfo`).
 
 ### Installed worlds and replays
 
