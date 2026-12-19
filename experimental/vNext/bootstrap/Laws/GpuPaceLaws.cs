@@ -11,12 +11,12 @@ namespace Puck.Laws;
 /// present_wait2's returns.
 /// </summary>
 public static unsafe class GpuPaceLaws {
-    static readonly Shared<Compiled> Alone = new("the pacer", () => {
+    static readonly Lazy<Compiled> Alone = new(() => {
         var c = new Session().Compile([Files.Read(Paths.Root, Path.Combine(Paths.Root, "src", "gpu", "pacer.puck"))], false);
         Assert.True(c.Succeeded, $"the pacer compiles with no other module:\n{string.Join("\n", c.Diagnostics)}");
         return c;
     });
-    static readonly Shared<MappedModules> Code = new("the pacer's code", () => new(Alone.Value, "Pacer"));
+    static readonly Lazy<MappedModules> Code = new(() => new(Alone.Value, "Pacer"));
     const ulong Base = 1_000_000_000;      // now_ns is never near 0
 
     /// <summary>The pacer's block with one display and up to four swapchains, as the engine leaves them, and the calls the law makes.</summary>

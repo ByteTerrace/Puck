@@ -97,7 +97,7 @@ public static partial class StubLaws {
     /// saying its checkpoint and writing nothing in the install record; '--from &lt;checkpoint&gt;' resumes it, and every tick
     /// line from the next on is the uninterrupted run's (NodeLaws.Model over the real plans).
     /// </summary>
-    [Law("stub/quit-resume", Slow = true)]
+    [Law("stub/quit-resume", Alone = true, Slow = true)]
     public static void QuitResume() {
         var first = Slices.First.Worlds.Single();
         var (root, tape, recording) = NodeStore("quit-resume");
@@ -131,7 +131,7 @@ public static partial class StubLaws {
 
     /// <summary>Quit on both sides of a switch and while the replay has no tick due. Every relaunch reuses the full
     /// schedule, including the switch that must happen on the very first tick after a cut.</summary>
-    [Law("stub/quit-switch", Slow = true)]
+    [Law("stub/quit-switch", Alone = true, Slow = true)]
     public static void QuitSwitch() {
         using var turn = Desktop.Turn();
         var (root, _, _) = NodeStore("quit-switch");
@@ -200,7 +200,7 @@ public static partial class StubLaws {
     /// install record's line; the next launch resumes it from there, its plan accepted at that tick; a kill keeps no new
     /// checkpoint, so the launch after it resumes from the same one; and its next quit replaces the line.
     /// </summary>
-    [Law("stub/quit-installed", Slow = true)]
+    [Law("stub/quit-installed", Alone = true, Slow = true)]
     public static void QuitInstalled() {
         var (root, _, _) = NodeStore("quit-installed");
         var install = Path.Combine(root, "install");
@@ -242,7 +242,7 @@ public static partial class StubLaws {
 
     /// <summary>An installed world's only checkpoint, damaged from outside the process: the node says why, the world does not start, and the
     /// record is as it was. Once its file is whole again, the world goes on from it.</summary>
-    [Law("stub/quit-refusals", Slow = true)]
+    [Law("stub/quit-refusals", Alone = true, Slow = true)]
     public static void QuitRefusals() {
         using var turn = Desktop.Turn();
         var (root, _, _) = NodeStore("quit-refusals");
@@ -288,7 +288,7 @@ public static partial class StubLaws {
     }
 
     /// <summary>World identities outlive their release. A new checkpoint crossing 4 KiB must leave the install launchable.</summary>
-    [Law("stub/quit-many-worlds", Slow = true)]
+    [Law("stub/quit-many-worlds", Alone = true, Slow = true)]
     public static void QuitManyWorlds() {
         using var turn = Desktop.Turn();
         var (root, _, _) = NodeStore("quit-many-worlds");
@@ -325,7 +325,7 @@ public static partial class StubLaws {
     /// A kill with no checkpoint (SIGKILL, TerminateProcess): the next launch starts the world at tick 0 again, with the
     /// identity the install record gave it.
     /// </summary>
-    [Law("stub/kill-restart", Slow = true)]
+    [Law("stub/kill-restart", Alone = true, Slow = true)]
     public static void KillRestart() {
         var (root, _, _) = NodeStore("kill-restart");
         var install = Path.Combine(root, "install");

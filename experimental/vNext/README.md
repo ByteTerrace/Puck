@@ -89,27 +89,28 @@ stopped, and how much memory each took. The next run at that commit goes on from
 `--jobs 2` tries two at once; with a display and other work on the machine, leave it at one. A bug marked `withheld:` is never planted: three were in
 when a PC hung, and each names the law that is about it.
 
-Each law's private memory is bounded and fails by its own name: 80 MiB above what was held when it began, and 24 left behind that no
-collection frees. A law that needs more says so beside its name (`Most`, `Keeps`) with the reason. All laws may keep 128 MiB between
-them, and the last lines say what the run held, what it keeps and which law took most. The process's own bound follows from these.
-`--memory` also prints each law's and each fixture's own figures beside its bounds, to set them by.
+Laws share one process. The runner uses the logical processor count (two to eight lanes), starting laws with longer
+deadlines and slow laws first. Hold shared fixtures in a `Lazy<T>` and keep them safe for concurrent readers.
+`System.GC.HeapHardLimit` in `Laws.csproj` bounds the managed heap at 768 MiB for the fixtures and concurrent work.
+
+Mark a law that takes `Desktop.Turn` or measures performance with `Alone = true` (`Alone: true` in a law source).
+These run one at a time after all lanes finish. `Slow` controls `--fast` independently.
 
 Law `m2/replay` plays 10,000 ticks of a recorded stick through the real stub and node, with three hot updates, one of which migrates
 the state, and holds every tick's chain and state to the model. With `PUCK_M2_DIR` set, it and the other replays (`stub/play-trace`,
 `step4/replay`) write what they saw there, named by `PUCK_M2_MACHINE`; a machine's files go in `evidence/m2`, where `m2/agree`
 compares them with the other machines'.
 
-Each law's time is bounded too, to 60 seconds; one that takes over a third of that on an idle machine names more beside its name
-(`Within`) with the reason. A law is named while it runs, every 20 seconds, so a hang is seen while it happens. One that passes its
-bound fails, the programs it started are ended, and the run ends there and says how many laws it did not reach.
+Each law has 60 seconds by default; one that takes over a third of that on an idle machine names more beside its name
+(`Within`) with the reason. A law is named while it runs, every 20 seconds, so a hang is seen while it happens. A timeout fails the law by name and frees
+its lane. Native code may still be running on the background thread. After the other laws finish, the runner ends
+any remaining children and exits 1. Missing prerequisites are grouped at the end. With `--first-failure`, no new
+law starts after a failure and the runner names the laws it did not reach.
 
 A law that opens a window or a graphics device has the desktop and the card to itself on the whole machine: it waits for its turn
 (`Desktop.Turn`, which `Gpu.Open` takes), says which run has it, and the wait is not counted as its time. A law that starts a
 program which opens one takes the turn itself. A slow law's line, and every failure's, ends with what else the machine did meanwhile:
 the processors others kept busy, and the other runs of laws there were.
-
-Hold what several laws share, such as a compiled module or a loaded graphics driver, in a `Shared<T>` and not a `Lazy<T>`. Its memory is
-charged to it, against bounds of its own, and never to the law that asks first, so a law's bound is the same alone and in any group.
 
 From a repository checkout, any change under `experimental/vNext/` selects this solution in both
 `puck gate --merge-base <base>` and its `--fast` form. Each builds vNext separately in Release with

@@ -12,7 +12,6 @@ public static unsafe partial class GpuLaws {
 
     /// <summary>What each batch's pixels hold: the three targets one after another, each in instance order.</summary>
     internal static (byte[][][] Pixels, string Device) Values(IReadOnlyList<Batch> batches, int columns, int rows) {
-        _ = Gpu.Driver.Value;
         uint[] formats = [107, 108, 109];       // R32G32B32A32_UINT, _SINT, _SFLOAT: each a colour attachment on every Vulkan device (spec, "Required Format Support")
         var (width, height) = (columns, rows * batches.Count);
         using var gpu = Gpu.Open();

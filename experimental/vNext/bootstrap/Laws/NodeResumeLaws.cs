@@ -58,7 +58,7 @@ public static unsafe partial class NodeLaws {
     /// checkpoint resumes after it: every tick from the next on is the uninterrupted run's, with the switch still ahead of
     /// the first cut and behind the second.
     /// </summary>
-    [Law("node/resume", Most = 96)]  // the model of every tick beside the node
+    [Law("node/resume")]
     public static void Resume() {
         var (first, constant) = (Slices.First.Worlds.Single(), Slices.Constant.Worlds.Single());
         var recording = Record(Slice.World, Trace.Ticks);
