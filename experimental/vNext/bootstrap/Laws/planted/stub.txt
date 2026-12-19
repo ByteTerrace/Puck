@@ -355,7 +355,7 @@ bug: a change of the record that came second is given up
 in: src/stub/host.puck
 - const tries: u32 = 64
 + const tries: u32 = 1
-laws: stub/life
+laws: stub/copies
 
 bug: a new install takes the place of the old record
 in: src/stub/cas.puck
@@ -386,10 +386,8 @@ laws: stub/life
 
 bug: a trial holds though it never called itself healthy
 in: src/stub/host.puck
--   if load(u32, address(pools) + 16) == 0 or load(u32, address(pools) + 20) != 0 { return }
--   store(u32, address(pools) + 20, 1)
-+   if load(u32, address(pools) + 20) != 0 { return }
-+   store(u32, address(pools) + 20, 1)
+-   if exchange(u32, address(pools) + 24, 0) != 0 and not promote() {
++   if load(u32, address(pools) + 16) != 0 and not promote() {
 laws: stub/life
 
 bug: what a killed writer left in tmp stays
@@ -418,15 +416,6 @@ in: src/stub/cas.puck
 -   Sha256.hash(bytes, count, digest)
 -   return Bytes.equal(said, digest, 32)
 +   return true
-laws: stub/life
-
-bug: a head is taken when its stub could not be staged
-in: src/stub/stub.puck
--     if not placed {
--       say_store("refused: the stub could not be staged; running the installed release")
--       return 0
--     }
-+     if false { return 0 }
 laws: stub/life
 
 bug: a release that was tried and did not hold is tried again

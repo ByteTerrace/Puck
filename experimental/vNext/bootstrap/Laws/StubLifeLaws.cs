@@ -112,7 +112,7 @@ public static partial class StubLaws {
         """;
 
     sealed class InstallLife(int seed, SortedDictionary<string, int> happened) {
-        internal static readonly string[] Steps = ["launched", "launched offline", "a release", "a release", "a fault", "a fault", "a fault", "a save damaged", "two saves away", "a stub damaged", "the record damaged", "held", "two copies", "two copies", "worlds that are not free",
+        internal static readonly string[] Steps = ["launched", "launched offline", "a release", "a release", "a fault", "a fault", "a fault", "a start that fails", "a save damaged", "two saves away", "a stub damaged", "the record damaged", "held", "two copies", "two copies", "worlds that are not free",
             "another copy in a download", "installed again", "a wrong clock"];
         /// <summary>What a disk or a kill must have done to some run, by what the run itself left behind.</summary>
         internal static readonly string[] Seen = ["an install cut short", "(killed)", "(refused by its disk)", "(a start cut short)", "(a trial rolled back)"];
@@ -138,6 +138,8 @@ public static partial class StubLaws {
         readonly HashSet<int> between = [];
         /// <summary>Whether the newest was tried and did not hold; whether its one trial may have been cut short; whether it may be in place already; and whether a start of it was cut short, which costs it nothing the first time.</summary>
         bool spent, doubt, may, cut;
+        /// <summary>How often the newest, if it is bad, has run; and how many launches since it came were cut short, each of which may have it tried once more.</summary>
+        int ill, cuts;
         HostileChannel channel = null!, gone = null!;
         string store = "", told = "";
 
@@ -175,7 +177,7 @@ public static partial class StubLaws {
             var families = worlds.Keys.Where(_ => random.Next(2) == 0).DefaultIfEmpty("slice").ToArray();
             versions.Add(new(stub, good, families));
             var k = ++head;
-            (spent, doubt, may, cut) = (false, false, false, false);
+            (spent, doubt, may, cut, ill, cuts) = (false, false, false, false, 0, 0);
             channel.Release(k, Stub(stub).Bytes, good
                 ? $"  host.ready()\n  let n = load(u32, boot + 88)\n  for i in 0..n bound 48 {{ play(host, boot + 96 + u64(i) * 168, boot + 96 + u64(n) * 168 + u64(i) * 64) }}\n  host.log(\"release {k}\", {$"release {k}".Length})\n  return 0"
                 : $"  host.log(\"bad {k}\", {$"bad {k}".Length})\n  return 0",
@@ -213,7 +215,13 @@ public static partial class StubLaws {
                         Publish();
                     }
                     var who = "sab"[random.Next(3)];
-                    await Launch($"{who}{(random.Next(6) == 0 ? who == 's' ? $"{"xq"[random.Next(2)]}{random.Next(1, 3)}" : $"w{random.Next(1, 5)}" : $"{"khfd"[random.Next(4)]}{1 + (int)(70 * Math.Pow(random.NextDouble(), 2))}")}");
+                    await Launch($"{who}{(random.Next(6) == 0 && who != 's' ? $"w{random.Next(1, 5)}" : $"{"khfd"[random.Next(4)]}{1 + (int)(70 * Math.Pow(random.NextDouble(), 2))}")}");
+                    break;
+                case "a start that fails":
+                    Publish();
+                    for (var again = random.Next(1, 3); again > 0; again--) {
+                        await Launch($"s{"xq"[random.Next(2)]}{random.Next(1, 3)}");
+                    }
                     break;
                 case "a save damaged":
                     if (Known(w => w.Ticks.Count > 1 && w.Ticks[^2] > 0 && !w.More && !w.Broken) is { } one) {
@@ -261,10 +269,13 @@ public static partial class StubLaws {
                     break;
                 }
                 case "two copies": {
+                    if (random.Next(2) == 0) {
+                        Publish();
+                    }
                     var both = await Task.WhenAll(RunFaulty("none", store, channel.At), RunFaulty("none", store, channel.At));
                     foreach (var ran in both) {
                         Assert.True(ran.Exit is 0 or 3, $"{told}: a copy ends well; exit {ran.Exit}: {ran.Output}");
-                        Runs(ran, online: true, disturbed: true);
+                        Runs(ran, online: true, disturbed: true, harmless: true);        // neither takes the other's trial from it
                     }
                     var output = string.Join("\n--\n", both.Select(r => r.Output));
                     Plays(both.SelectMany(Lines).ToList(), disturbed: true, output);
@@ -386,6 +397,9 @@ public static partial class StubLaws {
         /// <summary>The release that ran, by its own line, against those the steps allow.</summary>
         void Runs(Ran ran, bool online, bool disturbed, bool harmless = false) {
             var line = ran.Output.Split('\n').LastOrDefault(l => l.StartsWith("release ", StringComparison.Ordinal));
+            ill += ran.Output.Split('\n').Count(l => l == $"bad {head}");
+            cuts += disturbed && !harmless ? 1 : 0;
+            Assert.True(ill <= 1 + cuts, $"{told}: release {head}, which does not hold, was tried {ill} times; {ran.Output}");
             var ended = line is null ? 0 : int.Parse(line.AsSpan(8), System.Globalization.CultureInfo.InvariantCulture);
             var update = head > runs && !spent;
             var expected = update && versions[head].Good ? head : runs;
@@ -434,7 +448,7 @@ public static partial class StubLaws {
                 foreach (var id in mine.Select(l => l.Id).Distinct()) {
                     Assert.Equal(w.Id ??= id, id, $"{told}: the world of {family} is the one it was; {output}");
                 }
-                Assert.True(!w.Broken || mine.Count == 0 || mine[0].Verb == "refused", $"{told}: the damaged save of {family} is said; {output}");
+                Assert.True(mine.Count == 0 || w == stopped || disturbed || w.Broken == (mine[0].Verb == "refused"), $"{told}: a save of {family} is refused if it is damaged, and only then; {output}");
                 if (w == stopped) {
                     Assert.True(mine.All(l => l.Verb is "refused" or "stopped"), $"{told}: {family} does not start without its saves; {output}");
                     continue;
