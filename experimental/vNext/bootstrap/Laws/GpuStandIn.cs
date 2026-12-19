@@ -64,7 +64,11 @@ internal sealed unsafe class GpuStandIn : IDisposable {
     public int Acquires => acquires;
     public int Presents => presents;
     public int Objects => alive.Count;
-    readonly HashSet<ulong> acquired = [];
+    readonly Dictionary<ulong, (ulong Chain, uint Image)> acquired = [];
+    (ulong Chain, uint Image) submitted;
+    public int Surfaces { get; private set; }
+    readonly HashSet<ulong> surfaces = [];
+    ulong lostSurface;
     Exception? fault;
     bool apart;
 
@@ -73,7 +77,7 @@ internal sealed unsafe class GpuStandIn : IDisposable {
         export fn vulkan(host: Host) -> ptr { return host.sym("stage", "vkGetInstanceProcAddr") }
         export fn surface_extension() -> ptr { return "VK_KHR_stage_surface" }
         export fn open(host: Host, os: ptr, width: u32, height: u32, title: ptr, length: u32) -> u32 { return 0 }
-        export fn surface(host: Host, os: ptr, instance: ptr, gipa: ptr) -> u64 { return 0x5F0000001 }
+        export fn surface(host: Host, os: ptr, instance: ptr, gipa: ptr) -> u64 { return u64(host.sym("stage", "surface")) }
         export fn pump(host: Host, os: ptr, ring: ptr) -> u32 { return 0 }
         export fn size(os: ptr) -> u64 { return load(u64, os) }
         export fn request_size(host: Host, os: ptr, width: u32, height: u32) -> u32 { return 0 }
@@ -232,7 +236,15 @@ internal sealed unsafe class GpuStandIn : IDisposable {
         return o.At;
     }, (nint)0);
 
-    [UnmanagedCallersOnly] static nint Sym(nint library, nint name) => Try(s => s.commands.Entry(Marshal.PtrToStringUTF8(name)!), (nint)0);
+    [UnmanagedCallersOnly] static nint Sym(nint library, nint name) => Try(s => {
+        var text = Marshal.PtrToStringUTF8(name)!;
+        if (text != "surface") {
+            return s.commands.Entry(text);
+        }
+        var surface = 0x5F0000000UL + (ulong)++s.Surfaces;
+        s.surfaces.Add(surface);
+        return (nint)surface;
+    }, (nint)0);
 
     [UnmanagedCallersOnly] static uint Wait(nint address, uint expected, ulong ns) => Try(s => {
         if (Volatile.Read(ref *(uint*)address) != expected) {
@@ -469,7 +481,7 @@ internal sealed unsafe class GpuStandIn : IDisposable {
     }
 
     sealed class Chain {
-        public required ulong Handle;
+        public required ulong Handle, Surface;
         public required int Number;
         public readonly List<Shown> Presents = [];
         public int Acquired;
@@ -559,7 +571,9 @@ internal sealed unsafe class GpuStandIn : IDisposable {
             case "vkCreateDevice": return Make(0x12, 3);
             case "vkGetDeviceQueue": return Make(0x13, 3);
             case "vkCreateSwapchainKHR": {
-                var chain = new Chain { Handle = Handle(0x20), Number = chains.Count };
+                var surface = *(ulong*)(P(1) + 24);
+                Assert.True(surfaces.Contains(surface) && surface != lostSurface, "creating a swapchain on a lost surface");
+                var chain = new Chain { Surface = surface, Handle = Handle(0x20), Number = chains.Count };
                 chains.Add(chain);
                 *(ulong*)P(3) = chain.Handle;
                 return 0;
@@ -648,13 +662,13 @@ internal sealed unsafe class GpuStandIn : IDisposable {
                 Assert.True(!chain.Retired, "acquiring from a retired swapchain");
                 var result = Acquire(chain, H(2), (uint*)P(5));
                 if (result is 0 or Suboptimal) {
-                    Assert.True(acquired.Add(H(3)), "reusing a still signalled acquire semaphore");
+                    Assert.True(acquired.TryAdd(H(3), (chain.Handle, *(uint*)P(5))), "reusing a still signalled acquire semaphore");
                 }
                 return result;
             }
             case "vkQueueSubmit2": {
                 if (*(uint*)(P(2) + 20) == 1) {
-                    Assert.True(acquired.Remove(*(ulong*)(*(nint*)(P(2) + 24) + 16)), "submit must consume the acquire");
+                    Assert.True(acquired.Remove(*(ulong*)(*(nint*)(P(2) + 24) + 16), out submitted), "submit must consume the acquire");
                 }
                 Clock += 120_000;
                 var at = Math.Max(Clock, drawn) + 2_000_000 + Some(700_000);
@@ -702,6 +716,15 @@ internal sealed unsafe class GpuStandIn : IDisposable {
                 Clock = Math.Max(Clock, Math.Max(drawn, lastFlip));
                 return 0;
             case var _ when name.StartsWith("vkDestroy", StringComparison.Ordinal) || name == "vkFreeMemory":
+                if (name == "vkDestroySemaphore") {
+                    acquired.Remove(H(1));
+                }
+                if (name == "vkDestroySurfaceKHR") {
+                    Assert.True(surfaces.Remove(H(1)) && chains.All(c => c.Surface != H(1) || c.Gone), "a surface outlives all its swapchains");
+                }
+                if (name == "vkDestroyInstance") {
+                    Assert.Equal(0, surfaces.Count, "all the surfaces were destroyed");
+                }
                 if (name is "vkDestroyDevice") {
                     return alive.Count == 0 ? 0 : throw new LawFailure($"the device is destroyed before {string.Join(", ", alive.Select(Hex))}");
                 }
@@ -739,6 +762,10 @@ internal sealed unsafe class GpuStandIn : IDisposable {
         var r = machine.Presents.GetValueOrDefault(++presents);
         Clock += 60_000;
         var chain = Swapchain(*(ulong*)*(nint*)(info + 40));
+        Assert.Equal((chain.Handle, *(uint*)*(nint*)(info + 48)), submitted, "the presented image belongs to this submission's acquire");
+        if (r == -1000000000) {
+            lostSurface = chain.Surface;
+        }
         var p = new Shown { Id = (ulong)presents, Drawn = drawn };
         for (var n = *(nint*)(info + 8); n != 0; n = *(nint*)(n + 8)) {
             switch (*(int*)n) {

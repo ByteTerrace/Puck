@@ -3,14 +3,15 @@ namespace Puck.Laws;
 public static unsafe partial class GpuCallLaws {
     /// <summary>A session driven one operation at a time so a law can stop between an acquire and a submit or between a handover and its reply.</summary>
     sealed class Window : IDisposable {
-        public readonly GpuStandIn Driver = new(new());
+        public readonly GpuStandIn Driver;
         readonly nint block, program, schema, region;
         readonly int length;
         public readonly Places Gpu;
         public nint Device => Gpu.At("device");
         public nint Drawing => Gpu.At("drawing");
 
-        public Window(bool fragment = true, bool resources = false) {
+        public Window(GpuStandIn.Machine? machine = null, bool fragment = true, bool resources = false) {
+            Driver = new(machine ?? new());
             var layout = new Layouts(GpuStandIn.Compiled, "Gpu", "Block");
             block = Driver.Room(layout.Size);
             Gpu = new(block, layout);
@@ -33,6 +34,12 @@ public static unsafe partial class GpuCallLaws {
         public bool Begin() => (Driver.Call("Gpu", "begin_frame", Driver.Table, block) & 1) != 0;
         public void Draw(string view, long tick) => Assert.Equal(0L, Driver.Call("Drawing", "execute", Driver.Table, Device, Drawing, Gpu.At(view), 0, region, tick << 16), "draw");
         public bool Present() => (Driver.Call("Gpu", "present", Driver.Table, block) & 1) != 0;
+        public void RefuseSubmit() {
+            Assert.True(Begin(), "begin");
+            Draw("view", 7);
+            Driver.Fail = "vkQueueSubmit2";
+            Assert.True(!Present(), "submit refused");
+        }
         public void Resize() {
             Driver.Window = (960, 540);
             Driver.Call("Swapchains", "resized", Gpu.At("swapchains"));
@@ -105,10 +112,49 @@ public static unsafe partial class GpuCallLaws {
         s.Call("Frames", "finish", s.Table, area, 0, 0);
     }
 
+    [Law("gpu/retry-before-resize")]
+    public static void RetryBeforeResize() => RetryAcrossChange(false);
+
+    [Law("gpu/retry-before-surface-loss")]
+    public static void RetryBeforeLoss() => RetryAcrossChange(true);
+
+    static void RetryAcrossChange(bool lost) {
+        using var w = new Window(new GpuStandIn.Machine { Presents = lost ? new Dictionary<int, int> { [2] = -1000000000 } : new Dictionary<int, int>() });
+        Assert.Equal(0L, w.Prepare(), "prepare");
+        w.Driver.Rung = w.Work;
+        w.Frame();
+        w.RefuseSubmit();
+        w.Resize();
+        w.Work();
+        Assert.Equal(1UL, w.Gpu["swapchains.builds"], "a size event alone never starts the worker");
+        Assert.True(w.Begin(), "the retry begins on the original chain");
+        w.Draw("view", 7);
+        Assert.Equal(!lost, w.Present(), "the original image is submitted before the handover");
+        Assert.Equal(2, w.Driver.Acquires, "the semaphore is consumed once");
+        for (var i = 0; i < 5; i++) {
+            w.Frame();
+            w.Work();
+        }
+        Assert.Equal(1UL, w.Gpu["swapchains.current"], "frames use the replacement");
+        Assert.Equal(1UL, w.Gpu["swapchains.retired"], "the old chain retires");
+        Assert.Equal(lost ? 2 : 1, w.Driver.Surfaces, "only surface loss needs a new surface");
+    }
+
+    [Law("gpu/close-after-submit-failure")]
+    public static void CloseAfterFailure() {
+        using var w = new Window();
+        Assert.Equal(0L, w.Prepare(), "prepare");
+        w.RefuseSubmit();
+        w.Resize();
+        w.Work();
+        Assert.Equal(1, w.Driver.Acquires, "close with an acquired image and a signalled semaphore");
+    }
+
     [Law("gpu/submit-again")]
     public static void SubmitAgain() {
         using var w = new Window();
         Assert.Equal(0L, w.Prepare(), "prepare");
+        w.Driver.HoldFences = true; // a reset refusal is for the slot, not a collected present
         w.Frame();
         foreach (var failure in new[] { "vkQueueSubmit2", "vkEndCommandBuffer", "vkBeginCommandBuffer", "vkResetCommandBuffer", "vkResetFences" }) {
             w.Driver.Fail = failure;
