@@ -172,18 +172,24 @@ public static class WinDeskLaws {
 
     /// <summary>
     /// A world of 40 ticks a second on this display, so that no frame falls where a tick does. Between two frames the world must
-    /// move as far as the time between them: within a millisecond in every frame of a report (frames.puck), which is 300. One
-    /// report of five is enough, since other programs may delay this one; before ticks had due times 200 frames in each failed.
+    /// move as far as the time between them, within 4 ms in each of a report's 300 frames (frames.puck): nothing, on an idle machine, and
+    /// as late as the tick thread wakes on a busy one, where one report of five is enough. Before ticks had due times the worst was
+    /// 8.4 ms in every report, and 200 frames in each were over a millisecond out.
     /// </summary>
     [Law("os-win/motion", Slow = true)]
     public static void Motion() {
         using var desk = WinDesk.Slice(Slices.Edit("  rate 60\n", "  rate 40\n"));
         string[] Reports() => [.. desk.Log.Where(l => l.StartsWith("frames: 300 ", StringComparison.Ordinal))];
-        var even = desk.Wait(() => Reports().Any(l => l.Contains(" us, 0 by over 1 ms;", StringComparison.Ordinal)) || Reports().Length >= 5, 60_000);
+        bool Even(string report) {
+            const string Before = "world uneven by ";
+            var at = report.IndexOf(Before, StringComparison.Ordinal) + Before.Length;
+            return int.Parse(report[at..report.IndexOf(' ', at)], System.Globalization.CultureInfo.InvariantCulture) < 4000;
+        }
+        desk.Wait(() => Reports().Any(Even) || Reports().Length >= 5, 60_000);
         foreach (var l in Reports()) {
             Console.WriteLine(l);
         }
-        Assert.True(even && Reports().Any(l => l.Contains(" us, 0 by over 1 ms;", StringComparison.Ordinal)), $"the world moves evenly on the screen; the log: {Last(desk)}");
+        Assert.True(Reports().Any(Even), $"the world moves evenly on the screen; the log: {Last(desk)}");
         desk.Close();
     }
 

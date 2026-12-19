@@ -264,7 +264,8 @@ within 0.2 µs of it), so `QUEUE_OPERATIONS_END` and `IMAGE_FIRST_PIXEL_OUT` are
   gives the window to the display.
 
 **What a frame shows.** A frame is drawn for the moment it was due to start. Tick `t` is due at `origin + t / rate`, which the tick thread keeps in one word, and the frame shows the world at
-that moment less one tick and 2 ms, by when the slot of every tick due is published. `execute` takes that time in ticks × 2¹⁶ and
+that moment less one tick and 3 ms, by when the slot of every tick due is published unless the machine is too busy to wake
+the tick thread. `execute` takes that time in ticks × 2¹⁶ and
 forms alpha from the tick of the slot it reads. **Motion is uneven** by the difference between a frame's step of start and
 its step of first pixel.
 

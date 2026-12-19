@@ -45,7 +45,7 @@ const report_every: u64 = 300
 
 const none: u32 = 0xFFFFFFFF
 const frames_in_flight: u64 = 3
-const publish_slack: u64 = 2000000   // a tick's slot is there this long after the tick was due, at the latest
+const publish_slack: u64 = 3000000   // a tick's slot is there this long after the tick was due: a wait's millisecond, its rounding and the tick
 // A frame's record (spec/frame.md §5).
 const r_id: u64 = 0
 const r_began: u64 = 8

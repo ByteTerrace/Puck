@@ -162,6 +162,8 @@ public static partial class StubLaws {
     /// motion even to a millisecond, once start-up and each resize have settled. The GPU lease does not keep other programs off
     /// the desktop, and one that takes the GPU or the compositor for some milliseconds makes a frame late. What paces wrongly
     /// does so in every session: the wait for present n - 2, which paced before, stalled five times in each.
+    /// Under the validation layer (gpu-win/validated) one session is enough and its pace is printed, not judged: the layer is on
+    /// the frame thread's time.
     /// </remarks>
     [Law("gpu-win/present", Slow = true, Keeps = Gpu.Driver)]
     public static void Present() {
@@ -170,7 +172,7 @@ public static partial class StubLaws {
         for (var session = 0; session < 3; session++) {
             try {
                 var fault = Presented();
-                if (fault.Length == 0) {
+                if (fault.Length == 0 || !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("VK_INSTANCE_LAYERS"))) {
                     return;
                 }
                 faults.Add(fault);
