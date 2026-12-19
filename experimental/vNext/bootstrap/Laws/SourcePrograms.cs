@@ -343,6 +343,7 @@ public static class SourcePrograms {
             Named["Phase"] = Numbered(rng.Next(4) == 0 ? rng.Next(17, 41) : rng.Next(1, 8));
             Neighbour();
             sb.Append("module Fuzz\nimport Kit\n").Append(Declared("enum", "Phase")).Append("struct Pair { n: i32 f: fixed64 w: u64 }\nstruct Given { value: i64 odd: bool }\n");
+            if (!node && !walks) sb.Append("struct Mark { pos: fixed64x2 active: bool phase: Phase }\nfn first(row: [Mark; 8]) -> fixed64 { return row[0].pos.x }\n");
             sb.Append(node ? $"struct Room {{ {string.Concat(fields.Select(f => $"{f.Name}: {Said(f.Type)} "))}seats: [i64; 5] pairs: [Pair; 3] duos: [Kit.Duo; 2] phases: [Phase; 3] }}\n"
                 : $"state {{\n{string.Concat(fields.Select(f => $"  {f.Name}: {Said(f.Type)} = {f.Type switch { "bool" => "false", "fixed64x2" => "(0, 0)", "Pair" => "Pair(n = 0, f = 0, w = 0)", "Hue" or "Phase" => $"{Said(f.Type)}.k0", "Mask" => "Kit.Mask.none", "Duo" => "Kit.Duo(hue = Kit.Hue.k0, n = 0, mask = Kit.Mask.none)", _ => "0" }}\n"))}{(walks ? $"  {Arrays}\n" : "")}}}\n");
             sb.Append($"const primes: [u32; 5] = [2, 3, 5, 7, 11]\nconst phases: [Phase; 3] = [{Any("Phase")}, {Any("Phase")}, {Any("Phase")}]\nfn none(v: i32) {{ let same = v }}\n");
@@ -367,8 +368,14 @@ public static class SourcePrograms {
                 Line("if gave.odd { Room(p).odd = true }");
                 Line("return gave.value");
             } else {
+                sb.Replace("state {\n", "state {\n  marks: [Mark; 8] = 0\n  grid: [[u8; 8]; 2] = 0\n");
                 sb.Append("}\ntick {\n");
                 Code("");
+                Line("for slot in 0..8 {");
+                Line($"  marks[slot] = Mark(pos = {Value("fixed64x2", 1)}, active = {Value("bool", 1)}, phase = {Value("Phase", 1)})");
+                Line($"  marks[slot].pos.x = sat(marks[slot].pos.x + first(marks[..]))");
+                Line($"  if marks[slot].active {{ grid[1][slot] = sat(grid[1][slot] + {Value("u8", 1)}) }}");
+                Line("}");
                 Line($"let gave = step({string.Join(", ", fields.Select(f => $"p{f.Name} = {f.Name}"))})");
                 Line("if gave.odd { odd = true }");
                 Line("d = gave.value");
