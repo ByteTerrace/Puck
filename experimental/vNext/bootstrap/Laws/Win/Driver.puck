@@ -269,7 +269,6 @@ fn drive(host: Host, arena: ptr) -> u32 {
   if Os.open(host, w, 640, 360, "Puck Windows", 12) != 0 { host.log("open failed", 11) return 0 }
   let window = ptr(host.handle_get(load(u32, w)))
   if not Desktop.exists(host, window) { return 0 }
-  if test != 4 and not Desktop.show(host, window, out + 208) { return 0 }
   store(u64, out + 32, Os.size(w))
   Os.pump(host, w, q)
   store(u64, q + 16, load(u64, q + 8))
