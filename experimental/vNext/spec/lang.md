@@ -115,7 +115,7 @@ tick {
 }
 ```
 
-- **Types:** `bool`, `i8`…`i64`, `u8`…`u64`, `fixed`, `fixed32`, `vec2` `vec3` `vec4` (of `fixed`, or `vec2<i32>`), a `struct`,
+- **Types:** `bool`, `i8`…`i128`, `u8`…`u128` (each twice the one before), `fixed`, `fixed32`, `vec2` `vec3` `vec4` (of `fixed`, or `vec2<i32>`), a `struct`,
   and in a pass `f32`, `f32x2` `f32x3` `f32x4`. A number nothing else types is `i32` when whole, else `fixed` (`f32` in a pass).
 - **Values:** `let` keeps its value, `var` changes. Each needs a type or a first value, and is read only where every path gave
   it one. A struct names its members. Names are distinct, inside a module too.
@@ -128,8 +128,53 @@ tick {
 - **Whole numbers are proved.** `+ - *` must fit their type, a divisor must not be zero, a shift must be below the width, an index
   inside its table. Ranges come from loops, comparisons, `clamp`, `min`, `max`, `&` and `%`. Where a range is not enough, `wrap(a + b)` keeps the
   low bits (of everything inside it) and `sat(a + b)` saturates the one operation. `fixed` always saturates and needs neither.
+- **Whole products, and longer numbers.** `mul_wide(a, b)` is all of a product: a `u128` of two `u64`, an `i128` of two `i64`.
+  `add_carry(a, b, carry)` adds two `u64` and a `bool` and gives a struct, `sum` and `carry`; `sub_borrow(a, b, borrow)` gives
+  `difference` and `borrow`. Nothing is lost, so nothing is proved. `u64(p >> 64)` and `wrap(u64(p))` are a `u128`'s two words, and
+  cost nothing to take.
 - A comment runs from `//` to the end of the line. A `(` or `[` on a new line begins a new value.
 - A field removed from state leaves its name behind: `retired total`. State holds no pools, handles or streams yet, and a tick's no arrays (§6).
+
+No type is wider than 128 bits. A longer number is words in memory, and each word's sum hands the next its carry:
+
+```puck
+module Long
+export fn add(a: ptr, b: ptr, to: ptr) -> bool {
+  var carry = false
+  for i in 0..4 {
+    let word = add_carry(load(u64, a + i * 8), load(u64, b + i * 8), carry)
+    store(u64, to + i * 8, word.sum)
+    carry = word.carry
+  }
+  return carry
+}
+export fn subtract(a: ptr, b: ptr, to: ptr) -> bool {
+  let w0 = sub_borrow(load(u64, a), load(u64, b), false)
+  let w1 = sub_borrow(load(u64, a + 8), load(u64, b + 8), w0.borrow)
+  let w2 = sub_borrow(load(u64, a + 16), load(u64, b + 16), w1.borrow)
+  let w3 = sub_borrow(load(u64, a + 24), load(u64, b + 24), w2.borrow)
+  store(u64, to, w0.difference)
+  store(u64, to + 8, w1.difference)
+  store(u64, to + 16, w2.difference)
+  store(u64, to + 24, w3.difference)
+  return w3.borrow
+}
+export fn scale(a: ptr, by: u64, to: ptr) -> u64 {
+  var high: u64 = 0
+  for i in 0..4 {
+    let part = mul_wide(load(u64, a + i * 8), by) + u128(high)
+    store(u64, to + i * 8, wrap(u64(part)))
+    high = u64(part >> 64)
+  }
+  return high
+}
+```
+
+Written one after another, as in `subtract`, the steps become one `sub` and then `sbb` after `sbb`: what stands between them
+may be loads, stores and `mul_wide`. They are functions and not operators because each gives two things, and a struct names
+both where `+` has room for one. The carry is a `bool`, so only a carry can be passed as one. Both are Rust's `carrying_add`
+and `borrowing_sub` (its `bigint_helper_methods`) under names that say what comes out. `scale` needs no carry: the largest
+product of two words has room for one word more, which the range proof knows.
 
 ### 5 · The node and the stub
 

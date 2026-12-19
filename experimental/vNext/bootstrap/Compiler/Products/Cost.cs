@@ -5,7 +5,7 @@ namespace Puck.Compiler;
 
 /// <summary>
 /// The proved operation count of a function's longest path (spec/budget.md §2): each instruction counts one per lane of
-/// its result (a store, of what it stores); a constant, a fact, a move between lanes and a region's end count nothing; an
+/// its result (a store, of what it stores; a sum with its carry is one); a constant, a fact, a move between lanes and a region's end count nothing; an
 /// if costs its dearer arm and one; a loop its body and two, times its bound; a call the callee and one.
 /// </summary>
 public static class Cost {
@@ -15,6 +15,7 @@ public static class Cost {
         ulong One(Instr i) => i switch {
             Const or Prove or Construct or Extract or Insert or Yield or Next or Return => 0,
             Pir.Store s => (ulong)s.Stored.Type.Lanes,
+            Carry => 1,
             If x => Add(1, Math.Max(Of(x.Then), x.Else is null ? 0 : Of(x.Else))),
             Loop l => Times(Add(2, Of(l.Body)), (ulong)l.Bound),
             Call c when module.Externals.FirstOrDefault(e => e.Name == c.Callee) is { } e => Add(1, e.Convention == Convention.Puck ? imports?.Invoke(e) ?? 0 : 0),

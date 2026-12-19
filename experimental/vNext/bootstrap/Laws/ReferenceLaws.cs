@@ -98,6 +98,63 @@ public static unsafe class ReferenceLaws {
         Restore.Check(layout, bytes);
     }
 
+    /// <summary>
+    /// 128-bit integers in declared state: in an array and in a struct in an array, each 16 bytes on a 16-byte line, with
+    /// their defaults, and what the program writes read back by it and by the block's descriptor.
+    /// </summary>
+    [Law("front/references-wide")]
+    public static void Wide() {
+        var c = Compile("""
+            module Desk
+            struct Entry { id: u8 total: u128 }
+            state {
+              small: u8 = 3
+              sums: [u128; 3] = 0
+              entries: [Entry; 2] = 0
+              low: i128 = -5
+            }
+            fn raise(e: &Entry, by: u128) { e.total = wrap(e.total * 3 + by) }
+            export fn run(desk: &State, a: u64, b: u64) -> u64 {
+              for i in 0..3 { desk.sums[i] = mul_wide(a, wrap(b + u64(i))) }
+              for i in 0..2 {
+                desk.entries[i].id = u8(i + 1)
+                desk.entries[i].total = desk.sums[i + 1]
+                raise(&desk.entries[i], desk.sums[0])
+              }
+              desk.low = wrap(desk.low - i128(a))
+              return u64(wrap(desk.entries[1].total >> 64) & 0xffffffffffffffff)
+            }
+            """);
+        Assert.True(c.Succeeded, string.Join("\n", c.Diagnostics));
+        var m = c.Modules["Desk"];
+        var layout = LayoutDescriptor.Decode(m.Bytes[m.State.Hash]);
+        Assert.Equal("{small: u8, sums: [u128; 3], entries: [{id: u8, total: u128}; 2], low: i128}", layout.Root.ToString(), "the state's layout");
+        Assert.Equal((16, 64, 128, 144), (layout.Locate("sums").Offset, layout.Locate("entries").Offset, layout.Locate("low").Offset, layout.Size), "each on its 16-byte line");
+        Assert.Equal((Int128)(-5), BinaryPrimitives.ReadInt128LittleEndian(layout.Defaults.AsSpan(128)), "a negative default");
+        using var native = Native.Load(m.Pir!, ["run"]);
+        using var block = new Room(layout.Defaults);
+        var rng = new Random(11);
+        var low = (Int128)(-5);
+        for (var round = 0; round < 1000; round++) {
+            var (a, b) = ((ulong)rng.NextInt64(long.MinValue, long.MaxValue), (ulong)rng.NextInt64(long.MinValue, long.MaxValue));
+            var sums = Enumerable.Range(0, 3).Select(i => (UInt128)a * unchecked(b + (ulong)i)).ToArray();
+            var totals = new[] { unchecked((sums[1] * 3) + sums[0]), unchecked((sums[2] * 3) + sums[0]) };
+            low = unchecked(low - (Int128)a);
+            Assert.Equal((ulong)(totals[1] >> 64), (ulong)native.Call("run", (long)block, (long)a, (long)b), "what run reads back");
+            var want = (byte[])layout.Defaults.Clone();
+            for (var i = 0; i < 3; i++) {
+                BinaryPrimitives.WriteUInt128LittleEndian(want.AsSpan(16 + (16 * i)), sums[i]);
+            }
+            for (var i = 0; i < 2; i++) {
+                want[64 + (32 * i)] = (byte)(i + 1);
+                BinaryPrimitives.WriteUInt128LittleEndian(want.AsSpan(80 + (32 * i)), totals[i]);
+            }
+            BinaryPrimitives.WriteInt128LittleEndian(want.AsSpan(128), low);
+            Assert.Bytes(want, block.Span.ToArray(), $"round {round}: the block after run");
+        }
+        Restore.Check(layout, block.Span.ToArray());
+    }
+
     /// <summary>A host and a reference pass to another module as the addresses they are.</summary>
     [Law("front/references-cross")]
     public static void Cross() {

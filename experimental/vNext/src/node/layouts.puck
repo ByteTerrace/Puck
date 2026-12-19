@@ -53,6 +53,10 @@ export fn open(v: &View, space: u64, from: ptr, length: u64) -> u32 {
   return if Reader.left(r) != 0 then 2099 else 0
 }
 
+// The scalars' kinds (spec/layout.md §4), and their bytes, which are their alignment too.
+fn scalar(kind: u32) -> bool { return kind >= 1 and kind <= 14 or kind == 22 or kind == 23 }
+fn width(kind: u32) -> u32 { return if kind >= 22 then 16 else u32(widths[min(kind, 14)]) }
+
 // Reads type i, and gives its size and alignment by the state rule (spec/layout.md §2).
 fn measured(v: &View, r: ptr, i: u32) -> u32 {
   let one = type_at(&v, i)
@@ -60,10 +64,10 @@ fn measured(v: &View, r: ptr, i: u32) -> u32 {
   Type(one).depth = 0
   let kind = Reader.word(r)
   if Reader.stopped(r) { return 2001 }
-  if kind >= 1 and kind <= 14 {
-    if kind >= 13 { return 2004 }
-    Type(one).bytes = u32(widths[min(kind, 14)])
-    Type(one).align = u32(widths[min(kind, 14)])
+  if scalar(kind) {
+    if kind == 13 or kind == 14 { return 2004 }
+    Type(one).bytes = width(kind)
+    Type(one).align = width(kind)
     return 0
   }
   if kind == 16 or kind == 17 {
@@ -72,7 +76,7 @@ fn measured(v: &View, r: ptr, i: u32) -> u32 {
     if Reader.stopped(r) { return 2001 }
     if element >= i { return 2003 }
     let of = type_at(&v, element)
-    if kind == 16 and (count < 2 or count > 4 or load(u32, Type(of).record) > 14) or count == 0 { return 2005 }
+    if kind == 16 and (count < 2 or count > 4 or not scalar(load(u32, Type(of).record))) or count == 0 { return 2005 }
     let total = wrap(u64(count) * rounded(u64(Type(of).bytes), Type(of).align))
     if total > 0x7fffffff { return 2005 }
     Type(one).bytes = u32(total & 0x7fffffff)
@@ -147,7 +151,7 @@ export fn holds(v: &View, block: ptr) -> bool {
     }
     let one = type_at(&v, element)
     let kind = load(u32, Type(one).record)
-    if kind >= 17 {
+    if not scalar(kind) and kind != 16 {
       if depth > deepest { return false }
       enter(&v, element, at, &Level(level + size(Level)))
       depth = depth + 1
@@ -156,9 +160,9 @@ export fn holds(v: &View, block: ptr) -> bool {
     if not Bytes.blank(block + covered, sat(u64(at) - covered)) { return false }
     covered = u64(at) + u64(Type(one).bytes)
     let vector = kind == 16
-    let scalar = if vector then load(u32, Type(type_at(&v, load(u32, Type(one).record + 4))).record) else kind
+    let of = if vector then load(u32, Type(type_at(&v, load(u32, Type(one).record + 4))).record) else kind
     for lane in 0..(if vector then load(u32, Type(one).record + 8) else 1) bound 4 {
-      if not allowed(scalar, block + at + lane * u32(widths[min(scalar, 14)])) { return false }
+      if not allowed(of, block + at + u64(lane) * u64(width(of))) { return false }
     }
   }
   return Bytes.blank(block + covered, sat(u64(v.bytes) - covered))

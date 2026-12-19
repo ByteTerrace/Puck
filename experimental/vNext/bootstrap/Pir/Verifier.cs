@@ -1,3 +1,4 @@
+using System.Numerics;
 using Puck.Formats;
 
 namespace Puck.Pir;
@@ -75,8 +76,8 @@ public static class Verifier {
     /// <summary>A PIR type as a layout type (spec/layout.md §2), for push blocks.</summary>
     public static LType ToLayout(PType t) {
         var s = t.Kind switch {
-            Kind.Bool => Scalar.Bool, Kind.I8 => Scalar.I8, Kind.I16 => Scalar.I16, Kind.I32 => Scalar.I32, Kind.I64 => Scalar.I64,
-            Kind.U8 => Scalar.U8, Kind.U16 => Scalar.U16, Kind.U32 => Scalar.U32, Kind.U64 => Scalar.U64, Kind.Fixed => Scalar.Fixed,
+            Kind.Bool => Scalar.Bool, Kind.I8 => Scalar.I8, Kind.I16 => Scalar.I16, Kind.I32 => Scalar.I32, Kind.I64 => Scalar.I64, Kind.I128 => Scalar.I128,
+            Kind.U8 => Scalar.U8, Kind.U16 => Scalar.U16, Kind.U32 => Scalar.U32, Kind.U64 => Scalar.U64, Kind.U128 => Scalar.U128, Kind.Fixed => Scalar.Fixed,
             Kind.Fixed32 => Scalar.Fixed32, Kind.Snorm16 => Scalar.Snorm16, Kind.F16 => Scalar.F16, Kind.F32 => Scalar.F32,
             _ => throw new Refusal("PIR10", "a push block holds no pointers; push values, not addresses"),
         };
@@ -124,7 +125,10 @@ public static class Verifier {
         readonly Dictionary<string, PType> names = new(StringComparer.Ordinal);
         readonly List<HashSet<string>> scopes = [];
         /// <summary>What is proved of a value (spec/pir.md §3.3): a constant's own lanes, or a prove's range.</summary>
-        readonly Dictionary<string, (Int128 Low, Int128 High, bool NotZero)> facts = new(StringComparer.Ordinal);
+        readonly Dictionary<string, (BigInteger Low, BigInteger High, bool NotZero)> facts = new(StringComparer.Ordinal);
+
+        /// <summary>What a value nothing was proved of may be: past every type on both sides.</summary>
+        static readonly (BigInteger Low, BigInteger High) Unproved = (-(BigInteger.One << 256), BigInteger.One << 256);
 
         string Where => $"in @{f.Name}";
 
@@ -273,7 +277,7 @@ public static class Verifier {
 
         /// <summary>Division, shifts and table reads rest on a proof, which is here or the module is refused (PIR13).</summary>
         void Facts(Instr instr) {
-            (Int128 Low, Int128 High, bool NotZero) Known(Value v) => facts.TryGetValue(v.Name, out var f) ? f : (Int128.MinValue, Int128.MaxValue, false);
+            (BigInteger Low, BigInteger High, bool NotZero) Known(Value v) => facts.TryGetValue(v.Name, out var f) ? f : (Unproved.Low, Unproved.High, false);
             switch (instr) {
                 case Const c when c.Result.Type is { IsInt: true } or { IsFixed: true }: {
                     var lanes = c.Lanes.Select(l => Literals.Value(c.Result.Type.Element, l)).ToList();
@@ -289,13 +293,13 @@ public static class Verifier {
                     Require.That(notZero, "PIR13", $"{Where}: {Name(instr)} {b.Result} divides by {b.B}, which nothing here proves non-zero; divide by a constant, or by a 'prove {b.B}, low, high, nonzero' of it");
                     if (b.A.Type.IsSigned) {
                         var least = Int.MinOf(Enum.Parse<IntType>(b.A.Type.Kind.ToString()));
-                        Require.That(low > -1 || high < -1 || Known(b.A).Low is var l && l > least && l != Int128.MinValue, "PIR13", $"{Where}: {Name(instr)} {b.Result} may divide {b.A.Type.Element}'s least value by -1, which has no answer; prove the divisor above -1, or the dividend above {least}");
+                        Require.That(low > -1 || high < -1 || Known(b.A).Low is var l && l > least, "PIR13", $"{Where}: {Name(instr)} {b.Result} may divide {b.A.Type.Element}'s least value by -1, which has no answer; prove the divisor above -1, or the dividend above {least}");
                     }
                     break;
                 }
                 case Binary { Op: Arith.Shl or Arith.Shr } b: {
                     var (low, high, _) = Known(b.B);
-                    var width = Width(b.Result.Type);
+                    var width = b.Result.Type.Width;
                     Require.That(low >= 0 && high < width, "PIR13", $"{Where}: {Name(instr)} {b.Result} shifts by {b.B}, which nothing here proves from 0 to {width - 1}; shift by a constant, or by a 'prove {b.B}, 0, {width - 1}' of it");
                     break;
                 }
@@ -383,6 +387,12 @@ public static class Verifier {
                     Is(b.Op != Arith.Rem || e.IsInt, "takes integers only (spec/arithmetic.md §3)");
                     break;
                 }
+                case MultiplyWide m:
+                    Is(m.A.Type == m.B.Type && (m.A.Type.Kind, m.Result.Type.Kind) is (Kind.U64, Kind.U128) or (Kind.I64, Kind.I128) && !m.A.Type.IsVector && !m.Result.Type.IsVector, $"takes two u64 to a u128, or two i64 to an i128, not {m.A.Type} and {m.B.Type} to {m.Result.Type}");
+                    break;
+                case Carry c:
+                    Is(c.A.Type == PType.Of(Kind.U64) && c.B.Type == c.A.Type && c.In.Type == PType.Bool && c.Result.Type == c.A.Type && c.Out.Type == PType.Bool, $"takes two u64 and a bool and gives a u64 and a bool, not {c.A.Type}, {c.B.Type} and {c.In.Type}");
+                    break;
                 case Unary u:
                     Is(u.Result.Type == u.A.Type, $"must return the operand type {u.A.Type}");
                     Is(u.Op == UnaryOp.Not ? u.A.Type.Element.IsInt || u.A.Type.Element.Kind == Kind.Bool : u.A.Type.IsNumeric && (u.A.Type.IsSigned || u.A.Type.IsFixed || u.A.Type.IsFloat), $"is not defined on {u.A.Type}");
@@ -460,19 +470,17 @@ public static class Verifier {
             return op switch {
                 // exact or defined: widening integers, fixed32 → fixed, snorm16 → fixed, int → fixed, any numeric → float, float → float
                 ConvertOp.Convert => a.Kind != b.Kind && (
-                    (a.IsInt && b.IsInt && Width(a) <= Width(b) && (a.IsSigned == b.IsSigned || (!a.IsSigned && Width(a) < Width(b))))
+                    (a.IsInt && b.IsInt && a.Width <= b.Width && (a.IsSigned == b.IsSigned || (!a.IsSigned && a.Width < b.Width)))
                     || (a.Kind == Kind.Fixed32 && b.Kind == Kind.Fixed)
                     || (a.Kind == Kind.Snorm16 && b.IsFixed)
                     || (a.IsInt && b.IsFixed)
                     || (a.Kind, b.Kind) is (Kind.Ptr, Kind.U64) or (Kind.U64, Kind.Ptr)
                     || ((a.IsInt || a.IsFixed || a.IsFloat || a.Kind == Kind.Snorm16) && b.IsFloat)),
                 ConvertOp.Round or ConvertOp.Floor => a.IsFixed && b.IsInt,
-                ConvertOp.Narrow => (a.Kind == Kind.Fixed && b.Kind == Kind.Fixed32) || (a.IsInt && b.IsInt && Width(a) > Width(b)) || (a.IsInt && b.IsInt && a.IsSigned != b.IsSigned),
+                ConvertOp.Narrow => (a.Kind == Kind.Fixed && b.Kind == Kind.Fixed32) || (a.IsInt && b.IsInt && a.Width > b.Width) || (a.IsInt && b.IsInt && a.IsSigned != b.IsSigned),
                 ConvertOp.Wrap => a.IsInt && b.IsInt && a.Kind != b.Kind,
                 _ => false,
             };
         }
-
-        static int Width(PType t) => t.Kind switch { Kind.I8 or Kind.U8 => 8, Kind.I16 or Kind.U16 => 16, Kind.I32 or Kind.U32 => 32, _ => 64 };
     }
 }

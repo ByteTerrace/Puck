@@ -200,7 +200,7 @@ block's descriptor's defaults, gaps zero), and runs its ops in order. A program 
 | Op | Payload | Effect |
 |---|---|---|
 | 1 `copy` | `u32 from, u32 to, u32 length` | copies old bytes into the new arena |
-| 2 `sext` | `u32 from, u32 to, u32 count, u8 from size, u8 to size, u16 0` | sign-extends `count` little-endian integers |
+| 2 `sext` | `u32 from, u32 to, u32 count, u8 from size, u8 to size, u16 0` | sign-extends `count` little-endian integers, from 1, 2, 4 or 8 bytes to a larger 2, 4, 8 or 16 |
 | 3 `zext` | the same | zero-extends them |
 | 4 `shrink` | `u32 pool (old offset), u32 old capacity, u32 new capacity` | refuses (at the switch tick, deterministically) if any slot `≥ new capacity` is live in the old pool |
 | 5 `nullh` | `u32 first (new offset), u32 count, u32 stride, u32 limit` | zeroes each handle at `first + k × stride` whose index is `≥ limit` |

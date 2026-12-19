@@ -1,0 +1,8 @@
+meaning: 128-bit integers: a u128 at 16 after a bool, an i128 defaulting to -1, a vec2<i128>, and a pool of two u128, 16-aligned like them
+expect: accept
+sha256: ccf68f59969767259a459b7db6ea8157bcd2e469af5f2f94bb2e42d1df2a14ec
+rule: state
+size: 144
+align: 16
+fields: on@0:bool total@16:u128 last@32:i128 pair@48:vec2<i128> odd@80:u8 sums@96:pool<u128, 2>
+default-runs: 1

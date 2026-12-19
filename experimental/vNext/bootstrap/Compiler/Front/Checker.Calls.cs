@@ -1,3 +1,4 @@
+using System.Numerics;
 using Puck.Formats;
 using Puck.Pir;
 
@@ -14,11 +15,11 @@ public sealed partial class Checker {
         return list;
     }
 
-    static readonly string[] Conversions = ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "fixed", "fixed32", "f32", "ptr"];
+    static readonly string[] Conversions = ["i8", "i16", "i32", "i64", "i128", "u8", "u16", "u32", "u64", "u128", "fixed", "fixed32", "f32", "ptr"];
     static readonly Dictionary<string, int> BuiltIns = new(StringComparer.Ordinal) {
         ["clamp"] = 3, ["min"] = 2, ["max"] = 2, ["abs"] = 1, ["wide"] = 1, ["narrow"] = 1, ["round"] = 1, ["floor"] = 1, ["wrap"] = 1, ["sat"] = 1,
         ["shown"] = 1, ["corner"] = 1, ["load"] = 2, ["store"] = 3, ["stack"] = 1, ["address"] = 1, ["length"] = 1, ["size"] = 1,
-        ["exchange"] = 3, ["add"] = 3, ["swap_if"] = 4,
+        ["exchange"] = 3, ["add"] = 3, ["swap_if"] = 4, ["mul_wide"] = 2, ["add_carry"] = 3, ["sub_borrow"] = 3,
     };
 
     Expr Call(Syntax s, Ty? want) {
@@ -228,6 +229,27 @@ public sealed partial class Checker {
                 }
                 return t.Kind == target ? Bad("T019", s.Span, $"this is {a.Type} already", Replace(s.Span, first.Text)) : Converted(new Ty.Plain(t with { Kind = target }), a, Mode.Sat, s.Span, first);
             }
+            case "mul_wide": {
+                var (a, b) = Unwrapped(() => Pair(first, args[1].Value, Flexible(first) && Flexible(args[1].Value) ? Ty.U64 : null));
+                if (a.Type.IsUnknown || b.Type.IsUnknown) {
+                    return UnknownValue;
+                }
+                foreach (var (e, other, at) in new[] { (a, b, first), (b, a, args[1].Value) }) {
+                    if (e.Type != Ty.U64 && e.Type != Ty.I64) {
+                        var word = other.Type == Ty.I64 || e.Type.Scalar is { IsSigned: true } ? Ty.I64 : Ty.U64;
+                        return Bad("T001", at.Span, $"mul_wide multiplies two u64 or two i64, and this is {e.Type}", Convert(at.Span, e.Type, word, at.Text));
+                    }
+                }
+                if (a.Type != b.Type) {
+                    return Mismatch(a.Type, b.Type, first, args[1].Value);
+                }
+                var type = a.Type == Ty.U64 ? Ty.U128 : Ty.I128;
+                return a is Literal && b is Literal ? Constant(type, a.Range.Low * b.Range.Low) : new WideProduct(type, a, b) { Range = Range.Arith(Arith.Mul, a.Range, b.Range) };
+            }
+            case "add_carry" or "sub_borrow": {
+                var operands = args.Select((a, i) => (Ty: i < 2 ? Ty.U64 : Ty.Bool, a.Value)).Select(a => Unwrapped(() => Coerce(Bind(a.Value, a.Ty), a.Ty, a.Value.Span))).ToList();
+                return operands.Any(o => o.Type.IsUnknown) ? UnknownValue : new CarryStep(name == "sub_borrow", operands[0], operands[1], operands[2]);
+            }
             case "round" or "floor": return Rounded(s, name, first, want, Mode.Proved);
             case "shown": return ShownValue(s, first);
             case "corner": {
@@ -348,7 +370,7 @@ public sealed partial class Checker {
             return UnknownValue;
         }
         if (!t.IsFloat && low.Range.High > high.Range.Low) {
-            var laned = low is Literal a && high is Literal b && t.IsVector && a.Lanes.Zip(b.Lanes).All(p => ValueOf(t.Element, p.First) <= ValueOf(t.Element, p.Second));
+            var laned = low is Literal a && high is Literal b && t.IsVector && a.Lanes.Zip(b.Lanes).All(p => Literals.Value(t.Element, p.First) <= Literals.Value(t.Element, p.Second));
             if (!laned) {
                 return Bad("R006", s.Span, low is Literal && high is Literal ? "clamp's lower bound is above its upper bound" : "clamp's lower bound is not proved at or below its upper bound",
                     low is Literal && high is Literal ? [Replace(lo.Span, hi.Text), Replace(hi.Span, lo.Text)] : [Replace(s.Span, $"min(max({x.Text}, {lo.Text}), {hi.Text})")]);
@@ -391,8 +413,8 @@ public sealed partial class Checker {
         if (t.IsFloat) {
             return value;
         }
-        var (low, high) = (Int128.Abs(a.Range.Low), Int128.Abs(a.Range.High));
-        return value with { Range = new Range(a.Range.Low <= 0 && a.Range.High >= 0 ? 0 : Int128.Min(low, high), Int128.Max(low, high), a.Range.ExcludesZero) };
+        var (low, high) = (BigInteger.Abs(a.Range.Low), BigInteger.Abs(a.Range.High));
+        return value with { Range = new Range(a.Range.Low <= 0 && a.Range.High >= 0 ? 0 : BigInteger.Min(low, high), BigInteger.Max(low, high), a.Range.ExcludesZero) };
     }
 
     /// <summary><c>round</c> and <c>floor</c>: a fixed value to a whole number, i64 unless the place wants another.</summary>
@@ -405,7 +427,7 @@ public sealed partial class Checker {
             return Bad("T001", inner.Span, $"'{name}' takes a fixed, and this is {a.Type}", Replace(s.Span, inner.Text));
         }
         var ft = t.Kind == Kind.Fixed ? FixedType.Fixed : FixedType.Fixed32;
-        Int128 To(Int128 raw) => name == "round" ? Formats.Fixed.RoundToInt(ft, (long)raw) : Formats.Fixed.FloorToInt(ft, (long)raw);
+        BigInteger To(BigInteger raw) => name == "round" ? Formats.Fixed.RoundToInt(ft, (long)raw) : Formats.Fixed.FloorToInt(ft, (long)raw);
         var range = new Range(To(a.Range.Low), To(a.Range.High));
         var wide = new Ty.Plain(t with { Kind = Kind.I64 });
         var target = want?.Pir is { IsInt: true } w ? w.Element : wide.Type.Element;
@@ -459,7 +481,7 @@ public sealed partial class Checker {
         }
         if (from.IsFixed) {
             return t.Kind == Kind.Fixed ? new Cast(to, ConvertOp.Convert, a) { Range = a.Range }
-                : a is Literal c ? Fixeds(to, c.Lanes.Select(x => Formats.Fixed.ToFixed32((long)ValueOf(from.Element, x))))
+                : a is Literal c ? Fixeds(to, c.Lanes.Select(x => Formats.Fixed.ToFixed32((long)Literals.Value(from.Element, x))))
                 : new Cast(to, ConvertOp.Narrow, a) { Range = new Range(Formats.Fixed.ToFixed32((long)a.Range.Low), Formats.Fixed.ToFixed32((long)a.Range.High)) };
         }
         if (t.IsFixed) {
@@ -468,7 +490,7 @@ public sealed partial class Checker {
         }
         var full = Range.Of(t.Element);
         if (a is Literal l && a.Range.Within(full)) {
-            return Vectorized(to, l.Lanes.Select(x => Constant(new Ty.Plain(t.Element), ValueOf(from.Element, x))));
+            return Vectorized(to, l.Lanes.Select(x => Constant(new Ty.Plain(t.Element), Literals.Value(from.Element, x))));
         }
         var exact = (from.IsSigned == t.IsSigned && Int.Width(Range.IntOf(from.Element)) <= Int.Width(Range.IntOf(t.Element))) || (!from.IsSigned && Int.Width(Range.IntOf(from.Element)) < Int.Width(Range.IntOf(t.Element)));
         if (exact) {

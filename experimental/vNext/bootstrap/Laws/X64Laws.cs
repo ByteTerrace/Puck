@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Numerics;
 using Puck.Formats;
 using Puck.Pir;
 
@@ -66,17 +67,17 @@ public static class X64Laws {
         return Native.Load(m, [.. m.Functions.Select(f => f.Name)]);
     });
 
-    static long Run(string name, params Int128[] a) => All.Value.Call(name, [.. a.Select(x => (long)(ulong)(x & ulong.MaxValue))]);
+    static long Run(string name, params BigInteger[] a) => All.Value.Call(name, [.. a.Select(x => (long)(ulong)(x & ulong.MaxValue))]);
 
     /// <summary>A result as its type's value: the register must hold it extended to 64 bits (spec/abi.md §1).</summary>
-    static Int128 Value(string type, long register) {
+    static BigInteger Value(string type, long register) {
         var t = PType.Of(Enum.Parse<Kind>(type, true));
         var v = Literals.Value(t, (ulong)register);
         Assert.Equal(register, (long)(ulong)(v & ulong.MaxValue), $"a {type} result fills its register by its type");
         return v;
     }
 
-    static Int128 I(string s) => Int128.Parse(s, CultureInfo.InvariantCulture);
+    static BigInteger I(string s) => BigInteger.Parse(s, CultureInfo.InvariantCulture);
 
     /// <summary>Every table vector that gives a value, run as emitted code.</summary>
     [LawSource]
@@ -105,6 +106,11 @@ public static class X64Laws {
                         Assert.True(c.Succeeded, string.Join("\n", c.Diagnostics));
                         using var code = Native.Load(c.Modules["Lit"].Pir!, ["value"]);
                         Assert.Equal(want, Value(a[1], code.Call("value")), line);
+                        cases++;
+                        continue;
+                    }
+                    if (a[1] is "i128" or "u128") {
+                        Assert.Equal(want, WideLaws.Run(a[0].Replace('.', '_'), a[1], I(a[2]), I(a[3])), $"{name}.txt '{line[..eq]}' as emitted code");
                         cases++;
                         continue;
                     }
@@ -198,7 +204,7 @@ public static class X64Laws {
             var t = (i & 1) == 0 ? FixedType.Fixed : FixedType.Fixed32;
             var (a, b) = (Pick(rng, Fixed.Max(t)), Pick(rng, Fixed.Max(t)));
             var n = Fixed.Name(t);
-            void Same(string op, long want, params Int128[] args) => Assert.Equal(want, Value(op is "round" or "floor" ? "i64" : n, Run($"{op}_{n}", args)), $"{op} {n} {string.Join(' ', args)}");
+            void Same(string op, long want, params BigInteger[] args) => Assert.Equal(want, Value(op is "round" or "floor" ? "i64" : n, Run($"{op}_{n}", args)), $"{op} {n} {string.Join(' ', args)}");
             Same("add", Fixed.Add(t, a, b), a, b);
             Same("sub", Fixed.Sub(t, a, b), a, b);
             Same("mul", Fixed.Mul(t, a, b), a, b);
@@ -246,41 +252,38 @@ public static class X64Laws {
         }
     }
 
-    static Int128 Pick(Random rng, IntType t) {
+    static BigInteger Pick(Random rng, IntType t) {
         var (lo, hi) = (Int.MinOf(t), Int.MaxOf(t));
         return rng.Next(4) switch {
             0 => Int.Wrap(t, rng.NextInt64()), 1 => lo + rng.Next(0, 3), 2 => hi - rng.Next(0, 3),
-            _ => Int128.Clamp(rng.Next(-5, 6), lo, hi),
+            _ => BigInteger.Clamp(rng.Next(-5, 6), lo, hi),
         };
     }
+
+    /// <summary>The types a register holds; x86/wide-integers has the others.</summary>
+    static readonly IntType[] Words = [.. Enum.GetValues<IntType>().Where(t => Int.Width(t) <= 64)];
 
     [Law("x86/integers-random")]
     public static void IntegersRandom() {
         var rng = new Random(2);
-        foreach (var t in Enum.GetValues<IntType>()) {
+        foreach (var t in Words) {
             var n = Int.Name(t);
             for (var i = 0; i < 4_000; i++) {
                 var (a, b) = (Pick(rng, t), Pick(rng, t));
-                void Same(string op, Int128 want, string type, params Int128[] args) => Assert.Equal(want, Value(type, Run($"{op}_{n}", args)), $"{op} {n} {string.Join(' ', args)}");
+                void Same(string op, BigInteger want, string type, params BigInteger[] args) => Assert.Equal(want, Value(type, Run($"{op}_{n}", args)), $"{op} {n} {string.Join(' ', args)}");
                 foreach (var op in new[] { "add", "sub", "mul" }) {
-                    var exact = op switch { "add" => a + b, "sub" => a - b, _ => t == IntType.U64 ? 0 : a * b };
-                    if (t != IntType.U64 || op != "mul") {
-                        Same($"{op}_wrap", Int.Wrap(t, exact), n, a, b);
-                        Same($"{op}_sat", Int.Sat(t, exact), n, a, b);
-                        if (exact >= Int.MinOf(t) && exact <= Int.MaxOf(t)) {
-                            Same(op, exact, n, a, b);
-                        }
-                    } else {
-                        var wide = (System.Numerics.BigInteger)a * (System.Numerics.BigInteger)b;
-                        Same("mul_wrap", (ulong)(wide & ulong.MaxValue), n, a, b);
-                        Same("mul_sat", wide > ulong.MaxValue ? ulong.MaxValue : (Int128)(ulong)wide, n, a, b);
+                    var exact = op switch { "add" => a + b, "sub" => a - b, _ => a * b };
+                    Same($"{op}_wrap", Int.Wrap(t, exact), n, a, b);
+                    Same($"{op}_sat", Int.Sat(t, exact), n, a, b);
+                    if (exact >= Int.MinOf(t) && exact <= Int.MaxOf(t)) {
+                        Same(op, exact, n, a, b);
                     }
                 }
                 Same("and", Int.Wrap(t, a & b), n, a, b);
                 Same("or", Int.Wrap(t, a | b), n, a, b);
                 Same("xor", Int.Wrap(t, a ^ b), n, a, b);
-                Same("min", Int128.Min(a, b), n, a, b);
-                Same("max", Int128.Max(a, b), n, a, b);
+                Same("min", BigInteger.Min(a, b), n, a, b);
+                Same("max", BigInteger.Max(a, b), n, a, b);
                 Same("not", Int.Wrap(t, ~a), n, a);
                 if (b != 0 && !(Int.Signed(t) && a == Int.MinOf(t))) {
                     Same("div", Int.Div(t, a, b), n, a, b);
@@ -295,7 +298,7 @@ public static class X64Laws {
                 Same("le", a <= b ? 1 : 0, "bool", a, b);
                 Same("gt", a > b ? 1 : 0, "bool", a, b);
                 Same("ge", a >= b ? 1 : 0, "bool", a, b);
-                foreach (var u in Enum.GetValues<IntType>().Where(u => u != t)) {
+                foreach (var u in Words.Where(u => u != t)) {
                     Assert.Equal(Int.Wrap(u, a), Value(Int.Name(u), Run($"wrap_{n}_{Int.Name(u)}", a)), $"wrap {n} {a} to {Int.Name(u)}");
                     if (Int.Width(t) > Int.Width(u) || Int.Signed(t) != Int.Signed(u)) {
                         Assert.Equal(Int.Sat(u, a), Value(Int.Name(u), Run($"narrow_{n}_{Int.Name(u)}", a)), $"narrow {n} {a} to {Int.Name(u)}");

@@ -1,3 +1,4 @@
+using System.Numerics;
 using Puck.Formats;
 using Puck.Pir;
 
@@ -18,7 +19,7 @@ public sealed partial class Checker {
     /// <summary>The modules these sources have that did not check: an import of one is left unsaid, since its own errors are told.</summary>
     readonly IReadOnlyCollection<string> broken;
     readonly Dictionary<string, (string What, Span Span)> declared = new(StringComparer.Ordinal);
-    readonly Dictionary<string, Ty.Record> records = new(StringComparer.Ordinal) { ["Stick"] = Ty.Stick };
+    readonly Dictionary<string, Ty.Record> records = new(StringComparer.Ordinal) { ["Stick"] = Ty.Stick, ["AddCarry"] = Ty.AddCarry, ["SubBorrow"] = Ty.SubBorrow };
     readonly Dictionary<string, Syntax> constants = new(StringComparer.Ordinal);
     readonly Dictionary<string, Expr?> constantValues = new(StringComparer.Ordinal);
     readonly Dictionary<string, Table> tables = new(StringComparer.Ordinal);
@@ -460,7 +461,7 @@ public sealed partial class Checker {
         if (value.Type.IsUnknown) {
             return null;
         }
-        if (value is Literal l && value.Type.Scalar is { IsInt: true } && (Int128)l.Range.Low >= 1 && l.Range.Low <= uint.MaxValue) {
+        if (value is Literal l && value.Type.Scalar is { IsInt: true } && l.Range.Low >= 1 && l.Range.Low <= uint.MaxValue) {
             return (long)l.Range.Low;
         }
         Error("R008", s.Span, $"{what} is a whole number from 1 to 4294967295, known when the module compiles", Replace(s.Span, "64"));
@@ -477,7 +478,7 @@ public sealed partial class Checker {
 
     // ---- constants
 
-    static readonly Expr UnknownValue = new Literal(Ty.Unknown, Seq<ulong>.Empty);
+    static readonly Expr UnknownValue = new Literal(Ty.Unknown, Seq<UInt128>.Empty);
 
     Expr Constant(string name, Span use) {
         if (constantValues.TryGetValue(name, out var known)) {
@@ -601,7 +602,7 @@ public sealed partial class Checker {
             Error("F003", n.Span, "a field's name is at most 64 characters, since its name is its identity", Replace(n.Span, name[..64]));
         }
         Syntax? value = s.Nodes.Skip(1).Where(x => x.Kind != SyntaxKind.Lineage).Select(x => (Syntax?)x).FirstOrDefault();
-        Seq<ulong>[] defaults;
+        Seq<UInt128>[] defaults;
         if (value is not { } v) {
             if (!type.IsUnknown) {
                 Error("A003", n.Span, $"state field '{name}' needs a default, which a new world and an added field start at", Insert(typeNode.Span.End, $" = {Zero(type)}"));
@@ -624,10 +625,10 @@ public sealed partial class Checker {
     static string FixedFor(Ty type) => type is Ty.Plain { Type: { IsVector: true } v } ? $"vec{v.Lanes}" : "fixed";
 
     /// <summary>A constant value's lanes, leaf by leaf.</summary>
-    static Seq<ulong>[] Constants(Expr value, Ty type) => value switch {
+    static Seq<UInt128>[] Constants(Expr value, Ty type) => value switch {
         Literal { Type.IsUnknown: false } l => [l.Lanes],
         Build { Type: Ty.Record r } b => [.. b.Parts.Zip(r.Members, (p, m) => Constants(p, m.Type)).SelectMany(x => x)],
-        _ => [.. type.Leaves.Select(l => new Seq<ulong>(new ulong[l.Lanes]))],
+        _ => [.. type.Leaves.Select(l => new Seq<UInt128>(new UInt128[l.Lanes]))],
     };
 
     LayoutDescriptor Layout() {
@@ -638,7 +639,7 @@ public sealed partial class Checker {
             var leaves = module.Fields[i].Variable.Type is { HoldsArray: false } type ? type.Leaves.ToList() : [];
             for (var k = 0; k < leaves.Count; k++) {
                 var at = ModuleSymbol.OffsetOf(bare, i, k);
-                var size = Measure.ScalarSize(((ScalarType)Verifier.ToLayout(leaves[k].Element)).Kind);
+                var size = leaves[k].Width / 8;
                 for (var lane = 0; lane < leaves[k].Lanes; lane++) {
                     BitConverter.GetBytes(module.Fields[i].Default[k][lane]).AsSpan(0, size).CopyTo(image.AsSpan(at + lane * size));
                 }

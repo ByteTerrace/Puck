@@ -29,7 +29,7 @@ public sealed class Seq<T> : IEquatable<Seq<T>>, IReadOnlyList<T> {
 public enum LayoutRule { State = 1, Gpu = 2 }
 
 /// <summary>Scalar kinds, numbered as descriptor type records number them (spec/layout.md §4).</summary>
-public enum Scalar : byte { Bool = 1, U8, I8, U16, I16, U32, I32, U64, I64, Fixed, Fixed32, Snorm16, F16, F32 }
+public enum Scalar : byte { Bool = 1, U8, I8, U16, I16, U32, I32, U64, I64, Fixed, Fixed32, Snorm16, F16, F32, U128 = 22, I128 }
 
 /// <summary>A type a block can hold (spec/layout.md §2).</summary>
 public abstract record LType {
@@ -75,6 +75,7 @@ public static class Measure {
         Scalar.Bool or Scalar.U8 or Scalar.I8 => 1,
         Scalar.U16 or Scalar.I16 or Scalar.Snorm16 or Scalar.F16 => 2,
         Scalar.U32 or Scalar.I32 or Scalar.Fixed32 or Scalar.F32 => 4,
+        Scalar.U128 or Scalar.I128 => 16,
         _ => 8,
     };
 
@@ -85,7 +86,7 @@ public static class Measure {
         VecType v => Vec(v, rule),
         ArrayType a => ArraySize(a, rule),
         StructType st => StructSize(st, rule),
-        PoolType p => (Pool(p, rule).Size, 8),
+        PoolType p => (Pool(p, rule).Size, Math.Max(8, Of(p.Element, rule).Align)),
         HandleType => (8, 4),
         StreamType => (16, 8),
         _ => throw new ArgumentException($"unknown type {t}"),
@@ -130,7 +131,7 @@ public static class Measure {
         var stride = Round(s, a);
         var gens = 8 * words;
         var slots = Round(gens + 4 * p.Capacity, a);
-        return (words, gens, slots, stride, Round(checked(slots + p.Capacity * stride), 8));
+        return (words, gens, slots, stride, Round(checked(slots + p.Capacity * stride), Math.Max(8, a)));
     }
 }
 
@@ -400,7 +401,7 @@ static class LayoutCodec {
             var kind = r.U8("type kind");
             r.Zeros(3, "type record's reserved bytes", "LAY99");
             LType t = kind switch {
-                >= 1 and <= 14 => LType.Of((Scalar)kind),
+                >= 1 and <= 14 or 22 or 23 => LType.Of((Scalar)kind),
                 16 => Vector(Ref(r.U32("vector element"), "vector element"), (int)r.U32("vector width")),
                 17 => new ArrayType(Ref(r.U32("array element"), "array element"), (int)r.U32("array length")),
                 18 => ReadStruct(ref r, rule, Ref),

@@ -101,7 +101,7 @@ public static unsafe class NodeLibraryLaws {
     [Law("node/layouts")]
     public static void Layouts() {
         static LType S(Scalar k) => LType.Of(k);
-        var nested = new StructType(new Field("on", S(Scalar.Bool)), new Field("at", new VecType(Scalar.Fixed, 3)), new Field("axis", S(Scalar.Snorm16)), new Field("row", new ArrayType(new StructType(new Field("n", S(Scalar.Fixed32)), new Field("b", S(Scalar.U8))), 3)));
+        var nested = new StructType(new Field("on", S(Scalar.Bool)), new Field("at", new VecType(Scalar.Fixed, 3)), new Field("axis", S(Scalar.Snorm16)), new Field("sum", S(Scalar.U128)), new Field("pair", new VecType(Scalar.I128, 2)), new Field("row", new ArrayType(new StructType(new Field("n", S(Scalar.Fixed32)), new Field("b", S(Scalar.U8))), 3)));
         var root = new StructType(new Field("head", S(Scalar.U16)), new Field("body", nested), new Field("grid", new ArrayType(new ArrayType(S(Scalar.Bool), 3), 2)), new Field("tail", S(Scalar.U64)));
         var bare = new LayoutDescriptor(LayoutRule.State, root);
         var image = new byte[bare.Size];
