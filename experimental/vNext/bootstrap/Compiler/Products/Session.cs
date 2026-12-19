@@ -146,7 +146,7 @@ public sealed class Session {
             var brokenHere = unparsed.Contains(modules[name].Tree.Source) || flawed.Contains(name);
             // What such a module exports is unknown here, so one that imports it is checked, for mistakes of its own, and not built.
             var unbuilt = rewritten is not null || brokenHere || Checker.ImportsOf(modules[name]).Any(i => !products.ContainsKey(i.Name) && !declared.ContainsKey(i.Name));
-            if (Module(modules[name], name, worlds, products, faces, declared, d, stages, checking, brokenHere, unbuilt, rebuilt, failed, names) is { } p) {
+            if (Module(modules[name], name, worlds, products, faces, declared, d, words, stages, checking, brokenHere, unbuilt, rebuilt, failed, names) is { } p) {
                 products.Add(name, p);
                 faces[name] = p.Interface;
             } else if (!checking && !unbuilt && !d.Any && modules[name].Child(SyntaxKind.Migrate) is { } migrate) {
@@ -222,7 +222,7 @@ public sealed class Session {
         return order;
     }
 
-    ModuleProduct? Module(Syntax syntax, string name, Dictionary<string, Syntax> worlds, Dictionary<string, ModuleProduct> products, Dictionary<string, ModuleInterface?> faces, Dictionary<string, DeclaredInterface> declared, Diagnostics d, Stages stages, bool checking, bool brokenHere, bool unbuilt, List<string> rebuilt, IReadOnlyCollection<string> failed, IReadOnlyCollection<string> names) {
+    ModuleProduct? Module(Syntax syntax, string name, Dictionary<string, Syntax> worlds, Dictionary<string, ModuleProduct> products, Dictionary<string, ModuleInterface?> faces, Dictionary<string, DeclaredInterface> declared, Diagnostics d, Diagnostics words, Stages stages, bool checking, bool brokenHere, bool unbuilt, List<string> rebuilt, IReadOnlyCollection<string> failed, IReadOnlyCollection<string> names) {
         var source = syntax.Tree.Source;
         // An import names a module, or a declared interface, whose hash any implementation shares.
         var imports = Checker.ImportsOf(syntax).Where(i => faces.GetValueOrDefault(i.Name) is not null || declared.ContainsKey(i.Name)).Select(i => i.Name).Distinct()
@@ -252,6 +252,10 @@ public sealed class Session {
             return Placed(known);
         }
         var symbol = stages.Run("check", () => Checker.Check(syntax, d, imports, previous, platforms, failed, names));
+        // A draft with no predecessor and its importers have no product to carry their examples. Neither does convert.
+        if (rewritten is not null || checking && !brokenHere && !d.Any && (unbuilt || migrates && previous is null)) {
+            Examples(words, previous);
+        }
         if (rewritten is not null) {
             faces[name] = Builder.FaceOf(symbol, implemented);
             return null;
@@ -296,9 +300,12 @@ public sealed class Session {
             : built[p.BuildKey] = Shown(p with { Symbol = stages.Run("check", () => Checker.Check(syntax, new Diagnostics(), imports, p.Symbol.Previous, platforms, failed, names)) });
 
         // The examples are checked beside the module, which is whole without them, so nothing of theirs is in a product.
+        ModuleSymbol? Examples(Diagnostics aside, LayoutDescriptor? layout) => syntax.Child(SyntaxKind.Example) is null ? null
+            : stages.Run("examples", () => Checker.Check(syntax, aside, imports, layout, platforms, failed, names, true));
+
         ModuleProduct Shown(ModuleProduct p) {
             var aside = new Diagnostics();
-            return p with { Examples = syntax.Child(SyntaxKind.Example) is null ? null : stages.Run("examples", () => Checker.Check(syntax, aside, imports, p.Symbol!.Previous, platforms, failed, names, true)), Aside = aside.All };
+            return p with { Examples = Examples(aside, p.Symbol!.Previous), Aside = aside.All };
         }
     }
 
