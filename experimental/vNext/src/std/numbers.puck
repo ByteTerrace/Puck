@@ -101,3 +101,43 @@ example {
   let normal = cross(a = (1, 0, 0), b = (0, 1, 0))
   normal.z == 1
 }
+
+// Floor root of a sum of up to three squares. Cut an even number of bits so the top 63 or 64
+// remain. The upper estimate misses by at most 2^k, so one Newton step misses by at most one.
+fn root(n: u128) -> u64 {
+  let high = u64(n >> 64)
+  if high == 0 { return isqrt(wrap(u64(n))) }
+  let k = (65 - lzcnt(high)) >> 1
+  let top = wrap(u64(n >> u128(k * 2)))
+  let upper = u128(isqrt(top) + 1) << u128(k)
+  let r = sat(u64((upper + n / max(upper, 1)) >> 1))
+  return if mul_wide(r, r) > n then wrap(r - 1) else r
+}
+
+fn squared(v: fixed64x3) -> u128 {
+  let x = u64(raw(abs(v.x)))
+  let y = u64(raw(abs(v.y)))
+  let z = u64(raw(abs(v.z)))
+  return mul_wide(x, x) + mul_wide(y, y) + mul_wide(z, z)
+}
+
+/// The length of a spatial vector, rounded once.
+export fn magnitude3(v: fixed64x3) -> fixed64 {
+  let n = squared(v = v)
+  let r = root(n = n)
+  let up = n > mul_wide(r, wrap(r + 1))
+  return from_raw(sat(i64(if up then wrap(r + 1) else r)))
+}
+
+example {
+  magnitude3(v = (2, 3, 6)) == 7
+  magnitude3(v = (0, 0, 0)) == 0
+}
+
+/// The length of a planar vector, rounded once.
+export fn magnitude(v: fixed64x2) -> fixed64 { return magnitude3(v = (v, 0)) }
+
+example {
+  magnitude(v = (3, 4)) == 5
+  magnitude(v = (30000000000000, 40000000000000)) == 50000000000000
+}
