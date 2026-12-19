@@ -941,6 +941,165 @@ public static partial class StubLaws {
         Assert.Equal((m6.Name, 6ul, Digest.Of(newer), 0), (staged.Manifest, staged.Sequence, staged.Trial, staged.Attempts), "the record: the head, and the new stub as its trial");
     }
 
+    /// <summary>The selector for this machine, linked once by 'puckc link' as a person would.</summary>
+    static readonly Lazy<string> Selector = new(() => {
+        var dir = Fresh("selector-program");
+        var path = Path.Combine(dir, Windows ? "selector.exe" : "selector");
+        string[] args = ["link", Path.Combine(Src, "std"), Path.Combine(Src, "stub", "gates.puck"), Path.Combine(Src, "stub", "cas.puck"), Path.Combine(Src, "stub", "http.puck"),
+            Path.Combine(Src, "stub", Windows ? "win" : "linux"), Path.Combine(Src, "selector"), "--platform", Windows ? "windows" : "linux", .. (Windows ? new[] { "--subsystem", "gui" } : []), "--out", path];
+        Assert.Equal(0, Compiler.Program.Main(args), "puckc link of the selector");
+        if (!OperatingSystem.IsWindows()) {
+            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+        return path;
+    });
+
+    static Ran Select(params string[] args) {
+        var start = new ProcessStartInfo(Selector.Value) { RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true };
+        foreach (var a in args) {
+            start.ArgumentList.Add(a);
+        }
+        using var p = Process.Start(start)!;
+        var output = p.StandardOutput.ReadToEndAsync();
+        if (!p.WaitForExit(120_000)) {
+            p.Kill(true);
+            throw new LawFailure($"selector {string.Join(' ', args)} did not exit within two minutes");
+        }
+        return new Ran(p.ExitCode, output.GetAwaiter().GetResult());
+    }
+
+    /// <summary>A store installed at release 1 of a node whose run is given, with stubs/ holding the stubs given.</summary>
+    static async Task<(string Store, Manifest M1, ChannelServer Server, string At)> Installed(string name, string run, string active, string trial, params (string Hex, byte[] Bytes)[] stubs) {
+        var dir = Fresh(name);
+        var serverStore = new Channel.Store(Path.Combine(dir, "server"));
+        var server = new ChannelServer(serverStore, Releases.Root, () => 1_800_000_000);
+        var port = server.Start(new IPEndPoint(IPAddress.Loopback, 0)).Port;
+        await using var client = new ChannelClient("127.0.0.1", port);
+        var image = ImageOf(Compile($"module Node1\nexport fn run(host: Host, arena: ptr, boot: ptr) -> u32 {{\n{run}\n}}\n"), "Node1");
+        var code = new[] { new CodeEntry(Digest.Of(image), Seq<CodeSlot>.Empty) };
+        var mine = Windows ? "win" : "linux";
+        var (stubOfMine, _) = stubs.Length > 0 ? stubs[0] : ("", Array.Empty<byte>());
+        var m1 = await new Publisher(client, "test", Releases.Cert, Releases.SignerSecret).PublishAsync(new Release(
+            [(mine, stubs.Length > 0 ? stubs[0].Bytes : Encoding.ASCII.GetBytes("a stub"))], [(mine, NodePlan(code, 0, Os).Encode())], [], [image]));
+        var store = Path.Combine(dir, "store");
+        foreach (var f in Directory.GetFiles(Path.Combine(dir, "server", "objects"))) {
+            Put(store, File.ReadAllBytes(f));
+        }
+        foreach (var (hex, bytes) in stubs) {
+            var folder = Directory.CreateDirectory(Path.Combine(store, "stubs", hex)).FullName;
+            File.WriteAllBytes(Path.Combine(folder, Windows ? "puck.exe" : "puck"), bytes);
+            if (!OperatingSystem.IsWindows()) {
+                File.SetUnixFileMode(Path.Combine(folder, "puck"), UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            }
+        }
+        if (active.Length > 0) {
+            File.WriteAllText(Path.Combine(store, "install"), $"puck-install 1\nchannel test\nactive {active}\nprevious {new string('0', 64)}\ntrial {trial}\nattempts 0\nmanifest {Hex(m1.Name)}\nsequence 1\n");
+        }
+        return (store, m1, server, $"127.0.0.1:{port}");
+    }
+
+    static InstallRecord RecordOf(string store) => InstallRecord.Parse(File.ReadAllText(Path.Combine(store, "install")));
+
+    /// <summary>The stub the laws run, and a second one: its bytes and 16 zeros, another name for the same program.</summary>
+    static (string Hex, byte[] Bytes) StubA => (Hex(Digest.Of(File.ReadAllBytes(Linked.Value))), File.ReadAllBytes(Linked.Value));
+    static (string Hex, byte[] Bytes) StubB {
+        get {
+            byte[] b = [.. File.ReadAllBytes(Linked.Value), .. new byte[16]];
+            return (Hex(Digest.Of(b)), b);
+        }
+    }
+
+    /// <summary>
+    /// The selector promotes a trial on ready (spec/release.md §4 and §5, abi.md §5 entry 27): the record's trial stub runs
+    /// once with --trial, its node calls host.ready, the trial makes itself the active stub (the old one previous, the
+    /// trial and its attempts cleared), and the selector gives the trial's exit code.
+    /// </summary>
+    [Law("stub/selector-promote", Slow = true)]
+    public static void SelectorPromote() => SelectorPromoteAsync().GetAwaiter().GetResult();
+
+    static async Task SelectorPromoteAsync() {
+        var (a, b) = (StubA, StubB);
+        var (store, _, server, _) = await Installed("selector-promote", "  host.ready()\n  host.log(\"release 1, ready\", 16)\n  return 0", a.Hex, b.Hex, a, b);
+        await using (server) {
+            Says(Select(store), 0, "release 1, ready\n", "the selector runs the trial, which becomes ready");
+            var r = RecordOf(store);
+            Assert.Equal((b.Hex, a.Hex, new string('0', 64), 0), (r.Active.ToString(), r.Previous.ToString(), r.Trial.ToString(), r.Attempts), "the trial is active, the old stub previous");
+            Says(Select(store), 0, "release 1, ready\n", "the promoted stub runs as the active one");
+        }
+    }
+
+    /// <summary>
+    /// A trial that never calls ready is rolled back (spec/release.md §4): it runs once, exits without promoting itself,
+    /// and the selector clears the trial and runs the active stub.
+    /// </summary>
+    [Law("stub/selector-rollback", Slow = true)]
+    public static void SelectorRollback() => SelectorRollbackAsync().GetAwaiter().GetResult();
+
+    static async Task SelectorRollbackAsync() {
+        var (a, b) = (StubA, StubB);
+        var (store, _, server, _) = await Installed("selector-rollback", "  host.log(\"release 1\", 9)\n  return 0", a.Hex, b.Hex, a, b);
+        await using (server) {
+            Says(Select(store), 0, $"release 1\nrolled back the trial stub {b.Hex}\nrelease 1\n", "the trial ran, never ready, and was rolled back");
+            var r = RecordOf(store);
+            Assert.Equal((a.Hex, new string('0', 64), 0), (r.Active.ToString(), r.Trial.ToString(), r.Attempts), "the active stub stays, the trial is cleared");
+        }
+    }
+
+    /// <summary>
+    /// A trial that crashes before ready is rolled back, and the active stub runs; a node that crashes after ready has
+    /// already promoted its stub, and a crash is not the stub's to roll back.
+    /// </summary>
+    [Law("stub/selector-crash", Slow = true)]
+    public static void SelectorCrash() => SelectorCrashAsync().GetAwaiter().GetResult();
+
+    static async Task SelectorCrashAsync() {
+        var a = StubA;
+        var crasher = File.ReadAllBytes(LinkProgram("crasher", "module Crasher\nimport Os\nentry(start: ptr) -> u32 {\n  return load(u32, ptr(u64(8)))\n}\n"));
+        var c = (Hex(Digest.Of(crasher)), crasher);
+        var (store, _, server, _) = await Installed("selector-crash", "  host.log(\"release 1\", 9)\n  return 0", a.Hex, c.Item1, a, c);
+        await using (server) {
+            Says(Select(store), 0, $"rolled back the trial stub {c.Item1}\nrelease 1\n", "the crashed trial is rolled back");
+            var r = RecordOf(store);
+            Assert.Equal((a.Hex, new string('0', 64), 0), (r.Active.ToString(), r.Trial.ToString(), r.Attempts), "the record after the crash");
+        }
+        var b = StubB;
+        var (late, _, lateServer, _) = await Installed("selector-crash-after-ready", "  host.ready()\n  return load(u32, ptr(u64(8)))", a.Hex, b.Hex, a, b);
+        await using (lateServer) {
+            var ran = Select(late);
+            Assert.True(ran.Exit != 0 && ran.Output == "", $"a node that crashes after ready ends the run (exit {ran.Exit}, '{ran.Output}')");
+            Assert.Equal(b.Hex, RecordOf(late).Active.ToString(), "and its stub stays promoted: no stub rollback");
+        }
+    }
+
+    /// <summary>
+    /// The first install (spec/release.md §4): the stub of a digest pinned out of band is fetched and checked, accepts the
+    /// channel's head under its compiled-in root, writes the record and is kept under stubs/; the selector then runs it.
+    /// A head whose stub for this platform is not the pinned digest, and a digest the channel lacks, are refused, and
+    /// nothing is written.
+    /// </summary>
+    [Law("stub/first-install", Slow = true)]
+    public static void FirstInstall() => FirstInstallAsync().GetAwaiter().GetResult();
+
+    static async Task FirstInstallAsync() {
+        var (a, b) = (StubA, StubB);
+        var (store, m1, server, at) = await Installed("first-install", "  host.log(\"release 1\", 9)\n  return 0", "", "", a);
+        await using (server) {
+            foreach (var d in Directory.GetDirectories(store)) {
+                Directory.Delete(d, recursive: true);
+            }
+            var serverStore = new Channel.Store(Path.Combine(Path.GetDirectoryName(store)!, "server"));
+            await serverStore.PutAsync(b.Bytes);
+            Says(Select("install", store, at, "test", b.Hex), 1, "refused: the head's stub for this platform is not the pinned digest\nrefused: the first install's head was not accepted\n", "a pinned digest the head does not name");
+            Assert.True(!File.Exists(Path.Combine(store, "install")) && !Directory.Exists(Path.Combine(store, "stubs")), "nothing written: no record, no stubs");
+            Says(Select("install", store, at, "test", Hex(Digest.Of("no such stub"u8.ToArray()))), 1, "refused: the channel gave no stub for the pinned digest\n", "a digest the channel lacks");
+            Says(Select("install", store, at, "test", a.Hex), 0, $"installed head 1 {Hex(m1.Name)}\ninstalled stub {a.Hex}\n", "the first install");
+            var r = RecordOf(store);
+            Assert.Equal((a.Hex, m1.Name, 1ul, new string('0', 64)), (r.Active.ToString(), r.Manifest, r.Sequence, r.Trial.ToString()), "the record the first install wrote");
+            Assert.Bytes(a.Bytes, File.ReadAllBytes(Path.Combine(store, "stubs", a.Hex, Windows ? "puck.exe" : "puck")), "the installed stub");
+            Says(Select(store, at), 0, "release 1\n", "the selector runs the installed stub");
+        }
+    }
+
     /// <summary>
     /// The map refuses before anything runs (spec/image.md §5): bytes that are not an image, an object that does not hash to
     /// its name, a slot paired with the wrong kind (PKM21), a target of another interface (PKM22) or signature (PKM23);
