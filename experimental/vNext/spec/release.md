@@ -62,8 +62,9 @@ The stub checks a new head before launch, in this order.
    the certificate under that root and the manifest under the certified key (`REL14`).
 3. First install needs no history. Otherwise start from `tried` if present, else `manifest` and `sequence`.
    The same name needs no update. Any other head must advance the sequence (`REL16`). For a one-step advance
-   require the recorded name as parent. Across a gap walk back by hash to that name, checking each intervening
-   manifest and signer and requiring its sequence above the recorded one (65,536 iterations, `REL15` on failure).
+   require the recorded name as parent. Across a gap walk back by hash to that name, parsing each intervening
+   manifest and requiring its sequence above the recorded one (65,536 iterations, `REL15` on failure). The head's
+   signature covers them by that chain. Do not check their signers: a certificate may have expired since it was used.
 4. Fetch every `object` and `world` and this platform's `stub` and `node`. Check each hash and exact size (`PKM20`)
    before mapping. Store the verified head and publish it atomically as active or on trial (§4).
 

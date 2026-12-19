@@ -1002,9 +1002,11 @@ public static partial class StubLaws {
         Says(Run("run", store, at), 0, $"accepted head 2 {Hex(m2.Name)}\nrelease 2\n", "the next head");
         Assert.Equal((m2.Name, 2ul), (Record().Manifest, Record().Sequence), "the record names the accepted head");
         Says(Run("run", store, at), 0, "release 2\n", "an unchanged head: nothing to do");
-        var m3 = await publisher.PublishAsync(R(3, stub));
-        var m4 = await publisher.PublishAsync(R(4, stub));
-        Says(Run("run", store, at), 0, $"accepted head 4 {Hex(m4.Name)}\nrelease 4\n", "two heads ahead: the walk back to 2");
+        var m3 = Signed(R(3, stub), m2, Cert(["test"], 1000), Releases.SignerSecret);
+        var m4 = Signed(R(4, stub), m3, Releases.Cert, Releases.SignerSecret);
+        await Head(m3);
+        await Head(m4);
+        Says(Run("run", store, at), 0, $"accepted head 4 {Hex(m4.Name)}\nrelease 4\n", "two heads ahead: the walk back to 2, over one whose certificate has expired since");
         Assert.Equal((m4.Name, 4ul), (Record().Manifest, Record().Sequence), "the record names head 4");
 
         async Task Head(Manifest m) {
@@ -1022,7 +1024,7 @@ public static partial class StubLaws {
             }
             return Signatures.Sign(new Publisher(client, "test", cert, secret).Compose(r, parent), cert, secret);
         }
-        await Refused("REL16", m3, "a head that goes back");
+        await Refused("REL16", m2, "a head that goes back");
         var side = Signed(R(41, stub), m3, Releases.Cert, Releases.SignerSecret);
         var fork = Signed(R(5, stub), side, Releases.Cert, Releases.SignerSecret);
         await serverStore.PutAsync(Encoding.ASCII.GetBytes(side.Text));
