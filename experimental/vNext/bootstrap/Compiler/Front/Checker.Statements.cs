@@ -304,7 +304,9 @@ public sealed partial class Checker {
             root = root.Nodes[0];
         }
         if (root.Kind != SyntaxKind.Name) {
-            Error("N011", s.Span, "only a state field or a var is assigned", Stand(statement.Span, ""));
+            if (!Unsaid(s)) {  // a place of a type whose module did not check is refused there
+                Error("N011", s.Span, "only a state field or a var is assigned", Stand(statement.Span, ""));
+            }
             return null;
         }
         var name = root.Text;
