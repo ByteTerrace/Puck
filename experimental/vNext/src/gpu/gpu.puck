@@ -81,7 +81,6 @@ const format: u64 = 44
 const surface: u64 = 48
 const gdpa: u64 = 56
 const features: u64 = 64       // bit 0 present_id2 and present_wait2, bit 1 swapchain_maintenance1, bit 2 statistics, bit 3 surface_maintenance1, bit 4 present_timing with IMAGE_FIRST_PIXEL_OUT
-const present_size: u64 = 68   // P: the plan's present fields' bytes (spec/layout.md §10)
 const current: u64 = 72        // the chain the frame thread presents to
 const pending: u64 = 76        // a chain the worker built, 0xFFFFFFFF none (atomic)
 const go: u64 = 80             // the worker's word: 1 check the extent, 2 rebuild (atomic)
@@ -96,10 +95,8 @@ const completed: u64 = 128     // the timeline's last polled value
 const present_id: u64 = 136    // the last present's id
 const in_use: u64 = 144        // count of present fences in flight
 const free_fences: u64 = 148   // count of free present fences
-const pass_count: u64 = 152
 const layouts: u64 = 156       // count of pipeline layouts
 const pipelines: u64 = 160     // count of pipelines
-const frame_memory: u64 = 164  // count of frame allocations (one per alias group)
 const resident: u64 = 168      // count of residency allocations: the residency part, empty for the slice
 const offscreen_cmd: u64 = 176
 const offscreen_fence: u64 = 184
@@ -109,7 +106,6 @@ const retired_count: u64 = 204 // the swapchains retired
 const skipped: u64 = 208       // frames skipped (an acquire timeout or out of date)
 const handovers: u64 = 212
 const scratch_name: u64 = 256  // 256 bytes for a name
-const schema: u64 = 512        // the plan's present schema (32 bytes): a slot of another schema is not read (FRM09)
 const refused: u64 = 544       // count of snapshots refused for their schema
 
 const vk: u64 = 1024           // device entry points, 8 bytes each (vk + 8 i)
@@ -118,13 +114,9 @@ const chains: u64 = 4096       // 4 swapchains of 256 (chain below)
 const fence_pool: u64 = 5120   // 32 free present fences
 const fences_out: u64 = 5376   // 32 fences in flight, 16 each: fence, chain
 const pacing: u64 = 5888       // 16 presents, 16 each: id, chain
-const passes: u64 = 6144       // 16 passes, 16 each: pipeline index, layout index
 const layout_table: u64 = 6400 // 16 layouts, 48 each: push layout digest, push size, handle
 const pipeline_table: u64 = 7168   // 16 pipelines, 112 each: vertex, fragment digests, layout index, format, handle
 const targets: u64 = 9216      // offscreen targets, 64 each: image, view, memory, buffer, buffer memory, mapped, width, height
-const groups: u64 = 9728       // frame allocations by alias group, 32 each: group, memory, size
-const frame_images: u64 = 10240    // frame resources, 16 each: image, view (all bound at offset 0 of their group)
-const p_scratch: u64 = 12288   // program scratch for push bytes: 128
 // Two program slots, 2560 bytes each: a frame program prepared into the slot the frame does not draw, flipped at a frame
 // boundary, so nothing the frame thread reads is rewritten under execute.
 const programs: u64 = 16384
@@ -146,7 +138,7 @@ const observations: u64 = 216  // count of present observations
 const suboptimal: u64 = 220    // SUBOPTIMAL from acquire, then from present, then OUT_OF_DATE from present: 3 counts
 const scanouts: u64 = 232      // count of scan-out timestamps
 const scanned: u64 = 15360     // 64 scan-out timestamps, 16 each: present id, IMAGE_FIRST_PIXEL_OUT in domain ns
-const scan_domains: u64 = 16384 // corresponding clock and swapchain serial, u32 each
+const scan_domains: u64 = 21504 // after the program slots: each one's clock and swapchain serial, u32 each
 
 // a chain
 const c_handle: u64 = 0
