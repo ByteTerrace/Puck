@@ -745,7 +745,7 @@ public sealed partial class Checker {
         if (Flexible(r) && !Flexible(l)) {
             return (a, a.Type.IsUnknown ? UnknownValue : Bind(r, Hint(a.Type, r)));
         }
-        return (a, Bind(r, want ?? (a.Type.IsUnknown ? null : a.Type)));
+        return (a, Bind(r, want ?? (a.Type.IsUnknown ? null : Entire(a) ?? a.Type)));
     }
 
     Expr Binary(Syntax s, Ty? want, Mode mode) {
@@ -778,6 +778,9 @@ public sealed partial class Checker {
         if (a.Type.IsUnknown || b.Type.IsUnknown) {
             return UnknownValue;
         }
+        if (Entire(a) is not null && cmp is (Cmp.Eq or Cmp.Ne)) {
+            return Alike(cmp == Cmp.Eq, a, b, s);
+        }
         if (a.Type != b.Type) {
             return Mismatch(a.Type, b.Type, l, r);
         }
@@ -788,7 +791,7 @@ public sealed partial class Checker {
             return !showing && a is Literal x1 && b is Literal y1 ? Constant(Ty.Bool, x1.Lanes[0] == y1.Lanes[0] == (cmp == Cmp.Eq) ? 1 : 0) : new Comparison(cmp, a, b);
         }
         if (a.Type.Pir is not { IsVector: false } t) {
-            return Bad("T007", s.Span, $"only single values compare, and these are {a.Type}; compare their members", a.Type.Pir is null ? Stand(s.Span, "false") : Replace(s.Span, $"{Wrap(l)}.x {s.TextOf(s.Operator!.Value)} {Wrap(r)}.x"));
+            return Bad("T007", s.Span, a.Type is Ty.View ? $"views compare whole where both types say one length, and these are {a.Type}; compare their lengths and then their elements" : $"only single values compare, and these are {a.Type}; compare their members", a.Type.Pir is null ? Stand(s.Span, "false") : Replace(s.Span, $"{Wrap(l)}.x {s.TextOf(s.Operator!.Value)} {Wrap(r)}.x"));
         }
         if (t.Kind is Kind.Bool or Kind.Ptr && cmp is not (Cmp.Eq or Cmp.Ne)) {
             return Bad("T007", s.Operator!.Value.Span, $"{a.Type} has no order; compare with == or !=", Replace(s.Operator!.Value.Span, "=="));

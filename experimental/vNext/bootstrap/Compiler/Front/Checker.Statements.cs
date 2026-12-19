@@ -407,6 +407,10 @@ public sealed partial class Checker {
             Bind(right, null);
             return null;  // what is wrong with the place is told, and it is not that it cannot be assigned
         }
+        if (left.Kind == SyntaxKind.Name && locals.TryGetValue(left.Text, out var buffer) && buffer.Type is Ty.View { Count: not null }) {
+            Node(left.Span, "it writes memory");
+            return Copied(Bind(left, null), left, right);
+        }
         var target = Target(left, s);
         var value = Bind(right, target?.Type);
         if (target is not { } p) {
@@ -438,11 +442,14 @@ public sealed partial class Checker {
             Error("N011", left.Span, $"'{left.Text}' was reached through a view that only reads; take &[...] to write", Stand(new Span(left.Span.Start, right.Span.End), ""));
             return null;
         }
-        if (place.Type.HoldsArray) {
+        if (place.Type is Ty.Record { HoldsArray: true }) {
             Error("T011", left.Span, $"{place.Type} holds an array, so it is not assigned whole; assign its members", Stand(new Span(left.Span.Start, right.Span.End), ""));
             return null;
         }
         if (!state) Node(left.Span, "it writes memory");
+        if (place.Type is Ty.Array) {
+            return Copied(place, left, right);
+        }
         var value = Coerce(Bind(right, place.Type), place.Type, right.Span);
         if (value.Type.IsUnknown) {
             return null;

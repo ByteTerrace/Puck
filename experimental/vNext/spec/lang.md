@@ -294,6 +294,9 @@ entry(args: ptr) -> u32 {
 
 `[T; N]` holds N elements in state layout. T may be a number, vector, bool, enum, set, struct or another array.
 An array, or a struct containing one, stays in place. Its only default is all bytes zero, written `= 0` or omitted.
+Arrays of one type copy by `a = b` and compare by `==` and `!=` wherever they lie, views whose types say that length among them
+(§11): `plan.name = stick`, `own = data[0..32] else { return }`. Their elements are whole or fixed numbers, bools or enums, or arrays of
+those. No array is a value otherwise: none is kept in a `let`, passed or returned.
 Read and assign elements and members in order. Each read sees earlier writes, including through a view.
 
 ```puck

@@ -36,7 +36,7 @@ public static class SourcePrograms {
         string own = "";
         const int Items = 8, Numbers = 16;
         const string Arrays = "items: [Item; 8] = 0\n  words: [u64; 16] = 0\n  bytes: [u8; 16] = 0";
-        const string TickArrays = "marks: [Mark; 8]\n  grid: [[u8; 8]; 2]";
+        const string TickArrays = "marks: [Mark; 8]\n  grid: [[u8; 8]; 2]\n  wide: [[u32; 40]; 2]";
 
         string Pick(params string[] a) => a[rng.Next(a.Length)];
         void Line(string s) => sb.Append(' ', 2 * (depth + 1)).Append(s).Append('\n');
@@ -375,6 +375,8 @@ public static class SourcePrograms {
                 Line($"  marks[slot] = Mark(pos = {Value("fixed64x2", 1)}, active = {Value("bool", 1)}, phase = {Value("Phase", 1)})");
                 Line("  marks[slot].pos.x = marks[slot].pos.x + first(row = marks[..])");
                 Line($"  if marks[slot].active {{ grid[{rng.Next(2)}][slot] = sat(grid[1][{Index(8)}] + {Value("u8", 1)}) }}");
+                Line($"  if grid[0] {Pick("==", "!=")} grid[1] {{ grid[{rng.Next(2)}] = grid[slot & 1] }}");
+                Line($"  if {Value("bool", 1)} {{ wide[0] = wide[1] }} else if wide[0] == wide[1] {{ wide[slot & 1][{Index(40)}] = slot }}");
                 Line("}");
                 Line($"let gave = step({string.Join(", ", fields.Select(f => $"p{f.Name} = {f.Name}"))})");
                 Line("if gave.odd { odd = true }");

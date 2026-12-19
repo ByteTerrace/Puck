@@ -765,8 +765,8 @@ fn compute(w: &World, g: &Generation, t: u64, input: ptr, length: u64, applied: 
 // The pair every node publishes for a tick (spec/input.md §3): whole once w.tick names its tick, for the 64 ticks after.
 fn mark(m: &Mark, w: &World, t: u64) {
   m.tick = t
-  Bytes.copy(to = address(m.chain), from = address(w.chain), count = 32)
-  Bytes.copy(to = address(m.state), from = address(w.hash), count = 16)
+  m.chain = w.chain
+  m.state = w.hash
 }
 
 fn advance(host: Host, node: &State, w: &World) {
@@ -869,7 +869,7 @@ fn change(host: Host, node: &State, w: &World, a: &Generation, b: &Generation, t
   }
   settle(w = &w, r = &w.rings[b.ring & 1], g = &b, fresh = a.ring != b.ring)
   keep(r = &w.rings[b.ring & 1], t = t, input = out, length = length)
-  let same = Bytes.equal(a = address(a.schema), b = address(b.schema), count = 32)
+  let same = a.schema == b.schema
   compute(w = &w, g = &b, t = t, input = out, length = length, applied = true, flags = if same then 1 else 0)
   published(host = host, node = &node, w = &w, t = t)
   if Plans.rate_of(p = index(g = &a)) != Plans.rate_of(p = index(g = &b)) {
@@ -1044,8 +1044,8 @@ fn consider(host: Host, node: &State, w: &World) -> bool {
   let plan = address(w.offer.plan)
   if w.scheduled == 0 and Bytes.equal(a = plan, b = address(w.generations[running].plan), count = 32) {
     // A release may change another world alone. Report this plan's original activation without sealing a switch.
-    if not Bytes.equal(a = address(w.offer.release), b = address(w.release), count = 32) {
-      Bytes.copy(to = address(w.release), from = address(w.offer.release), count = 32)
+    if w.offer.release != w.release {
+      w.release = w.offer.release
       write_report(
         host = host,
         w = &w,
@@ -1059,7 +1059,7 @@ fn consider(host: Host, node: &State, w: &World) -> bool {
     }
     return true
   }
-  Bytes.copy(to = address(w.release), from = address(w.offer.release), count = 32)
+  w.release = w.offer.release
   let busy = w.reserved != 0 or crowded(node = &node)
   if w.scheduled != 0 and (w.tick >= w.offer.at or (busy and w.offer.at == wrap(w.resumed + 1))) {
     refuse_prepare(host = host, w = &w, plan = plan, code = Refusal.missed)
@@ -1273,8 +1273,8 @@ fn started(host: Host, node: &State, w: &World, i: u32, checkpoint: ptr) -> Refu
   } else {
     w.epoch = held.epoch
     w.tick = t
-    Bytes.copy(to = address(w.chain), from = address(held.chain), count = 32)
-    Bytes.copy(to = address(w.hash), from = address(held.state), count = 16)
+    w.chain = held.chain
+    w.hash = held.state
     // A replay goes on with the recording's tick after the checkpoint's.
     let tape = Live(slot).tape
     if tape != null {
@@ -1668,10 +1668,10 @@ fn begin(host: Host, node: &State, boot: ptr) -> bool {
 
 // A world of the boot record takes its place in the table, to be prepared.
 fn enter(w: &World, entry: &Boots.Entry, from_release: ptr) {
-  Bytes.copy(to = address(w.offer.plan), from = address(entry.plan), count = 32)
+  w.offer.plan = entry.plan
   Identities.world(of = &entry.identity, out = address(w.id))
   Bytes.copy(to = address(w.identity), from = address(entry.identity), count = size(Identities.Identity))
-  Bytes.copy(to = address(w.recording), from = address(entry.recording), count = 32)
+  w.recording = entry.recording
   Bytes.copy(to = address(w.release), from = from_release, count = 32)
   w.state = WorldState.preparing
 }
@@ -1765,9 +1765,9 @@ fn compose(w: &World, g: &Generation, body: &Identities.Checkpoint) {
   Identities.begin_checkpoint(to = &body, of = &w.identity)
   body.epoch = w.epoch
   body.tick = w.tick
-  Bytes.copy(to = address(body.chain), from = address(w.chain), count = 32)
-  Bytes.copy(to = address(body.plan), from = address(g.plan), count = 32)
-  Bytes.copy(to = address(body.state), from = address(w.hash), count = 16)
+  body.chain = w.chain
+  body.plan = g.plan
+  body.state = w.hash
 }
 
 fn checkpointed(host: Host, w: &World, g: &Generation) {
