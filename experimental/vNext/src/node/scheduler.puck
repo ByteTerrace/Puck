@@ -76,7 +76,8 @@ state {
   ended: u32 = 0   // the worker returned
 }
 
-// Derived, so not state: 0 the worlds pool and 8 its bytes, 16 the scratch pool and 24 its bytes, 32 the retiring limit.
+// Derived, so not state: 0 the worlds pool and 8 its bytes, 16 the scratch pool and 24 its bytes, 32 the retiring limit,
+// 40 the event ring once initialized.
 cell pools
 
 struct Kit { plan: ptr program: ptr sealed: ptr }
@@ -85,9 +86,6 @@ struct Live { tape: ptr length: u64 }
 const worlds_most: u32 = 4
 const never: u64 = 0xffffffffffffffff
 const nowhere: u64 = 0xffffffffffffffff
-
-// SHA-256(tag("puck.host.v1") ‖ the HostTable's text), which this was written against (spec/abi.md §5).
-const interface_hash: [u8; 32] = (126, 239, 247, 111, 3, 99, 135, 246, 20, 205, 246, 70, 0, 35, 61, 239, 27, 69, 63, 126, 232, 50, 196, 203, 54, 196, 0, 206, 12, 116, 40, 48)
 
 // ---- where things lie
 
@@ -880,7 +878,7 @@ fn offered(host: Host, node: &State, w: &World, plan: ptr, from_release: ptr, at
 }
 
 // Where the os module's platform thread puts raw device events (spec/input.md §7), or null before the node has begun.
-export fn events() -> ptr { return if load(ptr, address(pools) + 16) == null then null else devices() }
+export fn events() -> ptr { return load(ptr, address(pools) + 40) }
 
 // Ends the node: run returns 0 once the tick in hand and the worker are done.
 export fn stop(host: Host, node: &State) {
@@ -965,6 +963,7 @@ fn begin(host: Host, node: &State, boot: ptr) -> bool {
     return false
   }
   Devices.open(devices())
+  store(ptr, address(pools) + 40, devices())
   if table != worlds_most or Boots.worlds(boot) > worlds_most {
     log(host, "NOD10 the boot record has more worlds than this node's table; raise 'worlds' in the node and its table")
     return false
@@ -992,14 +991,24 @@ fn enter(w: &World, entry: ptr, from_release: ptr) {
 
 // spec/abi.md §1.
 export fn run(host: Host, node: &State, boot: ptr) -> u32 {
-  if not Bytes.equal(host, address(interface_hash), 32) { return 0 }  // ABI01: not even its log can be called
+  if not Bytes.equal(host, address(host_interface_hash), 32) { return 0 }  // ABI01: not even its log can be called
   if not begin(host, &node, boot) { return 0 }
+  // A trial becomes active only after every world requested at boot has completed a tick (spec/release.md §5).
+  var starting = min(Boots.worlds(boot), worlds_most)
   while node.control == 0 bound 4294967295 {
     let rung = node.bell
     let now = host.now_ns()
     Devices.take(devices(), address(node.pads))
     var next = never
     for i in 0..worlds_most { next = min(next, turn(host, &node, &node.worlds[i], now)) }
+    if starting != 0 {
+      var healthy = true
+      for i in 0..worlds_most { if i < starting and node.worlds[i].tick == 0 { healthy = false } }
+      if healthy {
+        host.ready()
+        starting = 0
+      }
+    }
     host.quiescent()
     if next > now { let woken = host.wait(address(node.bell), rung, if next == never then never else wrap(next - now)) }
   }

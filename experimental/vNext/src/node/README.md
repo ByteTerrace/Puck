@@ -4,6 +4,10 @@ The node runs worlds: it is the plan the stub starts (`spec/abi.md` §1), writte
 (`node Windows` and `node Linux` in `scheduler.puck`). It ticks each world as its authority, switches a world to a new plan
 while it runs, and publishes what a frame reads.
 
+Before calling any host entry the node compares the HostTable header with `puckc`'s `host_interface_hash`.
+It calls `host.ready()` once after every world requested at boot has completed a tick. An empty boot, a refused
+world or an empty recording leaves a trial unpromoted. The device ring has capacity 1024 before `events()` exposes it.
+
 | Module | What it does |
 |---|---|
 | `scheduler` | the world table, the ticks, prepare and switch, reports, `run` and its worker |
