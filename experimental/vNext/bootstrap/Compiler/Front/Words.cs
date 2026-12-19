@@ -151,10 +151,15 @@ public sealed partial class Words {
 
     /// <summary>Tells of a name that is an item's, and no parameter or member beside the words.</summary>
     void Mentioned(Place p, string[] path, Span at) {
-        var own = Own(p.Module).Any(o => o.Name == path[0]);
-        var away = !own && path.Length > 1 && Checker.ImportsOf(p.Module).Any(i => i.Name == path[0]);
-        if (mention is not null && (own || away) && Parameters(p.Item).All(x => Checker.NameOf(x, 0) != path[0])) {
-            mention(Checker.NameOf(p.Module, 1)!, new Reference(p.Item == p.Module ? "" : (p.Holder == p.Module ? p.Item : p.Holder) is var of && of.Declared is { } d ? of.TextOf(d) : "", away ? path[0] : "", path[away ? 1 : 0], path.ElementAtOrDefault(away ? 2 : 1), Uses.Mentions, at));
+        if (mention is null || Parameters(p.Item).Concat(Members(p.Holder)).Concat(Members(p.Item)).Any(x => Checker.NameOf(x, 0) == path[0])) {
+            return;
+        }
+        var module = Checker.NameOf(p.Module, 1)!;
+        var away = Checker.ImportsOf(p.Module).Any(i => i.Name == path[0]);
+        var name = away || path[0] == module ? path[1..] : path;
+        if (name.Length > 0 && (away || Own(p.Module).Any(o => o.Name == name[0]))) {
+            var owner = p.Item == p.Module ? default(Token?) : (p.Holder == p.Module ? p.Item : p.Holder).Declared;
+            mention(module, new Reference(owner is { } d ? p.Module.TextOf(d) : "", away ? path[0] : "", name[0], name.ElementAtOrDefault(1), Uses.Mentions, at));
         }
     }
 
