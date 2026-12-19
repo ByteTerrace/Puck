@@ -38,7 +38,7 @@ cell pools
 cell trying
 cell trying_head
 
-// saves: 0 what this process has saved as it played and may remove (ptr, 32 records of 104 bytes: 0 whether it is one (u32), 4 whether this
+// saves: 0 what this process has saved as it played and may remove (ptr, saves_most records of 104 bytes: 0 whether it is one (u32), 4 whether this
 // process made the checkpoint's object and 5 the snapshot's (u8 each), 8 the WorldId, 40 the checkpoint, 72 the snapshot), 8 whether the log
 // has said that a save failed, and none has succeeded since (u32).
 cell saves
@@ -600,7 +600,9 @@ fn checkpoint(world: ptr, from: ptr, digest: ptr) -> u32 {
   return if code == 4 then 1 else code
 }
 
-fn saved_at(i: u32) -> ptr { return load(ptr, address(saves)) + u64(i & 31) * 104 }
+// Three for each world the node plays, at the least: a save being written and the two its line names (law stub/save-room).
+const saves_most: u32 = 32
+fn saved_at(i: u32) -> ptr { return load(ptr, address(saves)) + u64(min(i, saves_most - 1)) * 104 }
 
 // 30 save: a checkpoint of a world as it plays (spec/release.md §4). snapshot is its count bytes and body the checkpoint's 175, whose last 32 get the
 // snapshot's name; the checkpoint's goes to name. Both are stored, the world's line goes on from from as checkpoint has it, and what this process
@@ -666,7 +668,7 @@ fn unmake(name: ptr, own: bool, snapshot: ptr, snapshot_own: bool) -> bool {
 // With no place left it is not noted, and so stays in the store.
 fn note_save(world: ptr, name: ptr, own: bool, snapshot: ptr, snapshot_own: bool) {
   if not own { return }
-  for i in 0..32 {
+  for i in 0..saves_most {
     let record = saved_at(i)
     if load(u32, record) == 0 {
       store(u8, record + 5, if snapshot_own then 1 else 0)
@@ -715,7 +717,7 @@ fn forget(world: ptr) {
   if load(ptr, address(saves)) == null { return }
   let names = stack(96)
   if not line_names(world, names) { return }
-  for i in 0..32 {
+  for i in 0..saves_most {
     let record = saved_at(i)
     if load(u32, record) == 0 or not Bytes.equal(record + 8, world, 32) { continue }
     var on = false

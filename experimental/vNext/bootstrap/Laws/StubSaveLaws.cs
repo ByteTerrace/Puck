@@ -149,6 +149,22 @@ public static partial class StubLaws {
         }
     }
 
+    /// <summary>
+    /// The stub can note three saves for each world the node plays, the one being written and the two its line names: with fewer places a save would stay in the store,
+    /// and nothing would say so. The two numbers are in two programs, so nothing but this holds them together.
+    /// </summary>
+    [Law("stub/save-room")]
+    public static void SaveRoom() {
+        static int Const(string file, string name) {
+            var m = System.Text.RegularExpressions.Regex.Match(File.ReadAllText(Path.Combine(Src, file)), $@"^const {name}: u32 = ([0-9]+)\b", System.Text.RegularExpressions.RegexOptions.Multiline);
+            Assert.True(m.Success, $"{file} has the constant {name}");
+            return int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
+        }
+        var (places, worlds) = (Const("stub/host.puck", "saves_most"), Const("node/scheduler.puck", "worlds_most"));
+        Assert.True(places >= 3 * worlds, $"{places} places for the saves of {worlds} worlds, three for each");
+        Assert.True(places * 104 <= 4096, $"{places} places of 104 bytes lie in the page the stub has for them");
+    }
+
     /// <summary>A save no longer wanted, of a world without a line, or not continuing the line: nothing of it is in the store, and the record is as it was.</summary>
     [Law("stub/save-dropped", Slow = true)]
     public static void SaveDropped() {

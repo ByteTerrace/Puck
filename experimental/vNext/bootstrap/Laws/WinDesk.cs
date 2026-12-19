@@ -29,6 +29,14 @@ public sealed unsafe partial class WinDesk : IDisposable {
     public string[] Log => [.. lines];
     public bool Exited => process.HasExited;
     public int Exit => process.ExitCode;
+    /// <summary>The bytes the process has asked Windows to write, to files and to its log.</summary>
+    public ulong Written => GetProcessIoCounters(process.SafeHandle, out var c) ? c.Bytes : 0;
+
+    struct IoCounters { public ulong Reads, Writes, Others, BytesRead, Bytes, OtherBytes; }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    static extern bool GetProcessIoCounters(Microsoft.Win32.SafeHandles.SafeProcessHandle process, out IoCounters counters);
+
     public TimeSpan Cpu { get { process.Refresh(); return process.TotalProcessorTime; } }
     public Event[] Events => [.. lines.Where(l => l.StartsWith("event ", StringComparison.Ordinal)).Select(l => {
         var f = l.Split(' ').Skip(1).Select(uint.Parse).ToArray();
