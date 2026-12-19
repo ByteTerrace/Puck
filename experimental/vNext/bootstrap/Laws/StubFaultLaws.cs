@@ -378,8 +378,10 @@ public static partial class StubLaws {
                     break;
                 case "newer damaged" when older > 0:
                     Assert.True(ran.Output.Contains("a checkpoint is refused", StringComparison.Ordinal), $"the log owns up to it: {told}");
-                    Assert.Equal((older + 1, line.Older, line.Checkpoint), (Tick(now.Checkpoint), now.Older, now.Aside), told);
-                    Assert.Equal(!line.Aside.IsZero, ran.Output.Contains("set aside earlier", StringComparison.Ordinal), $"the one that was aside is named as it leaves: {told}");
+                    // A keeper that comes to the very save that was damaged has mended it, and what was aside stays.
+                    var mended = now.Checkpoint == line.Checkpoint;
+                    Assert.Equal((older + 1, line.Older, mended ? line.Aside : line.Checkpoint), (Tick(now.Checkpoint), now.Older, now.Aside), told);
+                    Assert.Equal(!line.Aside.IsZero && !mended, ran.Output.Contains("set aside earlier", StringComparison.Ordinal), $"the one that was aside is named as it leaves: {told}");
                     break;
                 case "newer damaged" or "both damaged" or "held":
                     Assert.Equal(line, now, told);

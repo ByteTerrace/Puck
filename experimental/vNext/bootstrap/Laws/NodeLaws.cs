@@ -11,9 +11,11 @@ namespace Puck.Laws;
 /// threads, pages and time from <see cref="NodeHost"/>.
 /// </summary>
 public static unsafe partial class NodeLaws {
-    internal static WorldProduct Product => MappedModules.Node.Value is { } c && c.Succeeded
+    internal static WorldProduct Product => ProductOf(MappedModules.Node.Value);
+
+    internal static WorldProduct ProductOf(Compiled c) => c.Succeeded
         ? c.Worlds.Single(w => w.World == (OperatingSystem.IsWindows() ? "Windows" : "Linux"))
-        : throw new LawFailure($"the node composes:\n{string.Join("\n", MappedModules.Node.Value.Diagnostics)}");
+        : throw new LawFailure($"the node composes:\n{string.Join("\n", c.Diagnostics)}");
 
     static ModuleProduct Entry => MappedModules.Node.Value.Modules["Scheduler"];
     static readonly Digest Release = Digest.Of("a release"u8);

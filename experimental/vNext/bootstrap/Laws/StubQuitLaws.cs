@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Text;
+using Puck.Compiler;
 using Puck.Formats;
 
 namespace Puck.Laws;
@@ -12,17 +13,19 @@ namespace Puck.Laws;
 /// </summary>
 public static partial class StubLaws {
     /// <summary>A store with this OS's node, the slice and an install record with no world yet; and the golden trace's recording.</summary>
-    static (string Root, byte[] Tape, Recording Recording) NodeStore(string name) {
+    static (string Root, byte[] Tape, Recording Recording) NodeStore(string name, Compiled? node = null) {
+        node ??= MappedModules.Node.Value;
+        var plan = NodeLaws.ProductOf(node).Plan;
         var first = Slices.First.Worlds.Single();
         var root = Path.Combine(Fresh(name), "store");
-        foreach (var (_, bytes) in MappedModules.Node.Value.Products.Concat(Slices.First.Products)) {
+        foreach (var (_, bytes) in node.Products.Concat(Slices.First.Products)) {
             Put(root, bytes);
         }
-        Put(root, NodeLaws.Product.Plan.Encode());
+        Put(root, plan.Encode());
         Put(root, first.Plan.Encode());
         var zero = new string('0', 64);
         var platform = Windows ? "win" : "linux";
-        var manifest = Encoding.ASCII.GetBytes($"puck-release 1\nchannel test\nsequence 1\nparent {zero}\nstub linux {zero} 0\nstub win {zero} 0\nnode {platform} {NodeLaws.Product.Plan.Hash} {NodeLaws.Product.Plan.Encode().Length}\nworld slice {first.Plan.Hash} {first.Plan.Encode().Length}\nsigner {zero}\nsignature ecdsa-p384-sha384 {new string('0', 192)}\n");
+        var manifest = Encoding.ASCII.GetBytes($"puck-release 1\nchannel test\nsequence 1\nparent {zero}\nstub linux {zero} 0\nstub win {zero} 0\nnode {platform} {plan.Hash} {plan.Encode().Length}\nworld slice {first.Plan.Hash} {first.Plan.Encode().Length}\nsigner {zero}\nsignature ecdsa-p384-sha384 {new string('0', 192)}\n");
         Put(root, manifest);
         File.WriteAllText(Path.Combine(root, "install"), $"puck-install 1\nchannel test\nactive {Hex(Digest.Of("the active stub"u8.ToArray()))}\nprevious {zero}\ntrial {zero}\nattempts 0\nmanifest {Hex(Digest.Of(manifest))}\nsequence 1\n");
         var recording = NodeLaws.Record(Slice.World, Trace.Ticks);

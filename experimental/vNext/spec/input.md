@@ -103,6 +103,9 @@ Changing the encoding would change the previous lease's hash or a record's bytes
 - A **checkpoint** is a product: the chain, plan and state hash (`spec/layout.md` §9) after `tick`, and `snapshot`, the SHA-256 of
   the arena's raw bytes (a product too). Pending events, acknowledgement floors and routes are in the arena, so the
   checkpoint carries them. Version 1 held a 32-byte state; its records are refused (`INP01`, `NOD16`) and none is converted.
+- A checkpoint made **as the world plays** (`spec/release.md` §4) has a snapshot of its own kind: `tag("puck.save.v1") ‖ world[32] ‖ u64 tick ‖ arena`, the
+  world and the tick the checkpoint's. So its name is no other world's, no other tick's and no quit's, and it can be removed. A reader tells the two apart
+  by the length, the arena's or 53 bytes more; the state hash is the arena's alone.
 - **Authority transfer** (choice 3): the holder seals tick `t`, persists the checkpoint at `t` and its input log, then
   signs the lease for `epoch + 1`, `holder = B`, `from tick = t + 1`, naming the checkpoint. B checks the lease chain,
   then either finds its own `(chain_t, state_t)` equal to the checkpoint's or fetches the snapshot and the inputs since;
