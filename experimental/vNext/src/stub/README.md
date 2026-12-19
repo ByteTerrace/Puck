@@ -85,7 +85,7 @@ the bound; a row without one rests on the code named.
 | the command line | each argument | 1,024 bytes | `Os.argument` copies 1,023 and a zero, and leaves the rest out without a word (`stub/arguments-fit`) |
 | | the store's root | the first 512 of each path's 1,024 | `Cas.root_fits`, before anything else (`stub/store-path-bounds`) |
 | | a hash | 32 bytes | `name`: 64 digits, no more and no fewer |
-| | a played family, its switches, the plays | 64 bytes, 16, 16 | `entry` refuses more as usage |
+| | a played family, its switches, the plays | 64 bytes, 16, 16 | `entry` takes each family once and reads the entire schedule, up to 16 switches for each of 16 plays |
 | | a server | a request's `Host`, 4,096 bytes with the rest | `Cas.endpoint` takes `a.b.c.d:port`, 21 bytes at most, without leading zeros, on the command line and in the record |
 | | a channel | the request path | `Cas.channel_ok` checks 1 to 32 of a-z, 0-9 and - on install and on every read |
 | the selector | the stub's arguments | 2,048 bytes | a root of 512, then arguments of 1,023: each place lies past the last (`stub/selector-long-server`) |

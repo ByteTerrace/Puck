@@ -130,7 +130,8 @@ entry(start: ptr) -> u32 {
   var played: u32 = 0
   let word = stack(1024)
   var i: u32 = 3
-  while i < 64 bound 64 {
+  // Even 16 families with 16 switches and a checkpoint each fit below Os.argument's 1,024 words.
+  while i < 1024 bound 1024 {
     if not argument(start = start, index = i, buffer = word) { break }
     if Bytes.equal(a = word, b = "--selected", count = 11) {
       if load(u8, selected) != 0
@@ -143,6 +144,7 @@ entry(start: ptr) -> u32 {
       continue
     }
     if Bytes.equal(a = word, b = "--trial", count = 8) {
+      if trial { return usage() }
       trial = true
       i = i + 1
     } else {
@@ -157,13 +159,17 @@ entry(start: ptr) -> u32 {
           return usage()
         }
         let f = Bytes.length(text = family, limit = 65)
-        if f == 0 or f > 64 { return usage() }
+        if f == 0 or f > 64
+            or has_family_in(lines = plays, n = played, stride = size(Play), family = family, count = f) {
+          return usage()
+        }
         Bytes.copy(to = address(Play(entry).family), from = family, count = f)
         Play(entry).length = u32(f)
         played = played + 1
         i = i + 3
       } else {
         if Bytes.equal(a = word, b = "--record", count = 9) {
+          if record { return usage() }
           record = true
           i = i + 1
           continue
@@ -206,7 +212,7 @@ entry(start: ptr) -> u32 {
       }
     }
   }
-  if trial and load(u8, selected) == 0 { return usage() }
+  if i >= 1024 or (trial and load(u8, selected) == 0) { return usage() }
   if not Cas.enter(root = a, create = false) { return 1 }
   // No server given: the record's, if it names one (spec/release.md §4).
   if u64(server) == 0 { server = record_server(root = a, out = b) }
