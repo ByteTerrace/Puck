@@ -120,6 +120,15 @@ public static partial class FrontLaws {
     static readonly string Node = File.ReadAllText(Path.Combine(Paths.Root, "bootstrap", "Compiler", "fixtures", "node", "node.puck")).ReplaceLineEndings("\n");
 
     static readonly (string Code, string Base, string From, string To)[] Cases = [
+        ("E012", Desk, "fn raise", "fn read(p: ptr) -> u32 { return load(u32, p) } fn raise"),
+        ("E012", Desk, "fn raise", "fn write(p: ptr) { store(u32, p, 1) } fn raise"),
+        ("E012", Desk, "fn raise", "fn next(p: ptr) -> ptr { return p + 4 } fn raise"),
+        ("E012", Desk, "fn raise", "fn pass_on(p: ptr) -> ptr { return p } fn raise"),
+        ("E012", Desk, "fn raise", "fn take(s: &Seat) -> ptr { return address(s.score) } fn raise"),
+        ("E012", Desk, "fn raise", "cell context fn raise"),
+        ("E012", Desk, "fn raise", "fn ring(p: ptr) -> u32 { return exchange(u32, p, 1) } fn raise"),
+        ("E012", Desk, "fn raise", "fn view(p: ptr) -> [u8] { return claim([u8], p, 4) } fn raise"),
+        ("E012", Desk, "fn raise", "foreign puck { fn run() -> u32 } fn raise"),
         ("N005", Stub, "foreign win64 {", "foreign puck \"os\" {"),
         ("E008", Stub, "foreign win64 {\n  fn window", "foreign c {\n  fn window"),
         ("T012", Stub, "fn pointer(x: u32)", "} foreign puck { fn pointer(x: u32, ...)"),
