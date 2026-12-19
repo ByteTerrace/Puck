@@ -118,6 +118,15 @@ its nonce, computes the WorldId, and writes the line before it calls `run`. From
 update finds the line and puts the same WorldId in the boot record (`spec/abi.md` §1). A world started from a
 recording or a checkpoint has no line: that record carries its WorldId. The selector keeps the lines as it finds them.
 
+A replay is a way of running, not installed state, so it is an argument and never a line: `puck run <store> [<server>]
+--play <family> <recording> [--switch <tick> <plan>]...`, once per family. The stub checks the recording in the store
+(its name, its tag, commands only, `spec/input.md` §2), takes the WorldId it carries, and puts the recording, that
+WorldId and the scheduled switches in that family's boot world (`spec/abi.md` §1) in place of the record's; it writes no
+world line, so the next plain run is the installed world again. A switch is the authority's decision and not a
+command, so a replay that includes a hot update names it with `--switch`, ticks ascending; every plan it names must be in
+the store, or the run is refused before it starts. Every machine that replays the same arguments switches at the same tick,
+so their hashes agree across the update.
+
 Stubs live in immutable directories `stubs/<hash>/puck.exe` (Windows) or `stubs/<hash>/puck` (Linux). The selector
 checks the SHA-256 of the stub it launches against the record. With a trial and `attempts 0`, it writes `attempts 1`,
 then launches the trial with `--trial`; a trial that reaches a healthy running node acknowledges by rewriting the record

@@ -11,7 +11,7 @@ namespace Puck.Laws;
 /// threads, pages and time from <see cref="NodeHost"/>.
 /// </summary>
 public static unsafe class NodeLaws {
-    static WorldProduct Product => MappedModules.Node.Value is { } c && c.Succeeded
+    internal static WorldProduct Product => MappedModules.Node.Value is { } c && c.Succeeded
         ? c.Worlds.Single(w => w.World == (OperatingSystem.IsWindows() ? "Windows" : "Linux"))
         : throw new LawFailure($"the node composes:\n{string.Join("\n", MappedModules.Node.Value.Diagnostics)}");
 
@@ -37,14 +37,14 @@ public static unsafe class NodeLaws {
     }
 
     /// <summary>The seats' recorded commands for ticks 1 to <paramref name="ticks"/>: the golden trace's stick, again and again.</summary>
-    static Recording Record(Digest world, int ticks) => new(world, Enumerable.Range(1, ticks).Select(t => Trace.Input(((t - 1) % Trace.Ticks) + 1) with { Tick = (ulong)t, Switch = null }).ToArray());
+    internal static Recording Record(Digest world, int ticks) => new(world, Enumerable.Range(1, ticks).Select(t => Trace.Input(((t - 1) % Trace.Ticks) + 1) with { Tick = (ulong)t, Switch = null }).ToArray());
 
     static byte[] Image(Compiled slice) => slice.Modules["shape"].Bytes.Single(b => b.Key == slice.Modules["shape"].Image).Value;
 
     // ---- watching a world
 
     /// <summary>One tick of a world as the node leaves it; from the model, also the present fields before and after it.</summary>
-    sealed record Seen(ulong Tick, Digest Plan, byte[] Input, Digest Chain, Digest State) {
+    internal sealed record Seen(ulong Tick, Digest Plan, byte[] Input, Digest Chain, Digest State) {
         public byte[] Before { get; init; } = [];
         public byte[] After { get; init; } = [];
     }
@@ -85,10 +85,11 @@ public static unsafe class NodeLaws {
     // ---- what a world should do, from the C# formats
 
     /// <summary>A plan the world runs from a tick on, with its shape's constant; or one whose switch at that tick its data refuses.</summary>
-    sealed record Leg(ulong From, WorldProduct World, string Accel, bool IsRefused = false);
+    internal sealed record Leg(ulong From, WorldProduct World, string Accel, bool IsRefused = false);
 
     /// <summary>spec/plan.md §4 and §6 and spec/input.md §3 over the slice, with the reference evaluator for its tick.</summary>
-    static List<Seen> Model(Digest world, Recording recording, params Leg[] legs) {
+    /// <remarks>Shared with stub/play-trace, which runs it over the real composed plans to check the real stub's replay.</remarks>
+    internal static List<Seen> Model(Digest world, Recording recording, params Leg[] legs) {
         var layouts = legs.SelectMany(l => l.World.Layouts).DistinctBy(l => l.Key).ToDictionary(l => l.Key, l => l.Value);
         var leg = legs[0];
         var arena = Arena.Genesis(leg.World.Plan, d => layouts[d], world);

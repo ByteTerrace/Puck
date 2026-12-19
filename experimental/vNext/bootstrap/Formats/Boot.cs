@@ -5,10 +5,19 @@ namespace Puck.Formats;
 /// <summary>Why the stub calls <c>run</c> (spec/abi.md §1).</summary>
 public enum BootReason : uint { Fresh = 1, Restart = 2, Switch = 3 }
 
-/// <summary>A world the node runs: its family, the plan it starts from, its identity, and a recording its seats play (zero: devices).</summary>
+/// <summary>A plan a world switches to at a tick, scheduled at boot (a replay's hot update, spec/abi.md §1).</summary>
+public sealed record BootSwitch(ulong Tick, Digest Plan) {
+    public const int Size = 8 + 32;
+}
+
+/// <summary>
+/// A world the node runs: its family, the plan it starts from, its identity, a recording its seats play (zero: devices),
+/// and the switches scheduled for it, ticks ascending.
+/// </summary>
 public sealed record BootWorld(string Family, Digest Plan, Digest World, Digest Recording) {
     public const int MostFamily = 64;
     public const int Size = 32 + 32 + 32 + 4 + MostFamily + 4;
+    public Seq<BootSwitch> Switches { get; init; } = Seq<BootSwitch>.Empty;
 }
 
 /// <summary>The boot record: what the stub tells the node when it calls <c>run</c> (spec/abi.md §1).</summary>
@@ -17,11 +26,15 @@ public sealed record Boot(BootReason Reason, uint RunOrdinal, ulong Sequence, Di
     public const int HeaderSize = 96;
 
     public byte[] Encode() {
-        var w = new ByteWriter().U32(Version).U32(HeaderSize + (BootWorld.Size * Worlds.Count)).U32((uint)Reason).U32(RunOrdinal)
+        var switches = Worlds.Sum(x => x.Switches.Count);
+        var w = new ByteWriter().U32(Version).U32((uint)(HeaderSize + (BootWorld.Size * Worlds.Count) + (BootSwitch.Size * switches))).U32((uint)Reason).U32(RunOrdinal)
             .U64(Sequence).D(Manifest).D(NodePlan).U32(Worlds.Count).U32(0);
         foreach (var x in Worlds) {
             var family = Encoding.UTF8.GetBytes(x.Family);
-            w.D(x.Plan).D(x.World).D(x.Recording).U32(family.Length).Bytes(family).Zeros(BootWorld.MostFamily - family.Length).U32(0);
+            w.D(x.Plan).D(x.World).D(x.Recording).U32(family.Length).Bytes(family).Zeros(BootWorld.MostFamily - family.Length).U32((uint)x.Switches.Count);
+        }
+        foreach (var s in Worlds.SelectMany(x => x.Switches)) {
+            w.U64(s.Tick).D(s.Plan);
         }
         return w.ToArray();
     }
@@ -47,14 +60,15 @@ public sealed record Boot(BootReason Reason, uint RunOrdinal, ulong Sequence, Di
         var (manifest, plan) = (r.D("manifest"), r.D("node plan"));
         var n = r.U32("world count");
         r.Zeros(4, "boot record's reserved word", "ABI06");
-        Require(size == HeaderSize + ((ulong)BootWorld.Size * n) && size == (uint)bytes.Length, "size", size, $"{n} worlds take {HeaderSize + ((ulong)BootWorld.Size * n)} bytes, and it has {bytes.Length}");
         var worlds = new List<BootWorld>();
+        var counts = new List<uint>();
         for (var i = 0; i < n; i++) {
             var (from, world, recording) = (r.D("world's plan"), r.D("world's identity"), r.D("world's recording"));
             var length = r.U32("family's length");
             Require(length is >= 1 and <= BootWorld.MostFamily, $"world {i}'s family length", length, $"a family is 1 to {BootWorld.MostFamily} bytes");
             var family = Encoding.UTF8.GetString(r.Bytes((int)length, "family"));
-            r.Zeros(BootWorld.MostFamily - (int)length + 4, "family's padding", "ABI06");
+            r.Zeros(BootWorld.MostFamily - (int)length, "family's padding", "ABI06");
+            counts.Add(r.U32("world's switch count"));
             Require(!world.IsZero && !from.IsZero, $"world {i}'s plan or identity", "zero", "a world has both");
             if (i > 0) {
                 var (a, b) = (Encoding.UTF8.GetBytes(worlds[^1].Family), Encoding.UTF8.GetBytes(family));
@@ -62,6 +76,22 @@ public sealed record Boot(BootReason Reason, uint RunOrdinal, ulong Sequence, Di
                 Require(order < 0 || (order == 0 && worlds[^1].World.CompareTo(world) < 0), $"world {i}", $"'{family}'", "worlds are sorted by family, then identity, each once");
             }
             worlds.Add(new BootWorld(family, from, world, recording));
+        }
+        ulong total = 0;
+        foreach (var c in counts) {
+            total += c;
+        }
+        Require(size == HeaderSize + ((ulong)BootWorld.Size * n) + ((ulong)BootSwitch.Size * total) && size == (uint)bytes.Length, "size", size,
+            $"{n} worlds and {total} switches take {HeaderSize + ((ulong)BootWorld.Size * n) + ((ulong)BootSwitch.Size * total)} bytes, and it has {bytes.Length}");
+        for (var i = 0; i < n; i++) {
+            var switches = new List<BootSwitch>();
+            for (var k = 0; k < counts[i]; k++) {
+                var (tick, target) = (r.U64("switch's tick"), r.D("switch's plan"));
+                Require(tick > (switches.Count == 0 ? 0 : switches[^1].Tick), $"world {i}'s switch {k}", $"at tick {tick}", "a world's switches are at ticks above 0, ascending, each once");
+                Require(!target.IsZero, $"world {i}'s switch {k}'s plan", "zero", "a switch names its plan");
+                switches.Add(new BootSwitch(tick, target));
+            }
+            worlds[i] = worlds[i] with { Switches = switches.ToArray() };
         }
         return new Boot((BootReason)reason, ordinal, sequence, manifest, plan, worlds.ToArray());
     }

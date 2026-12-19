@@ -75,7 +75,7 @@ that `run` returns; the node's arena stays the node's own state. Little-endian; 
 Boot, 8-aligned
 off       field
 0         u32 version = 1
-4         u32 size                the record's bytes: 96 + 168 n
+4         u32 size                the record's bytes: 96 + 168 n + 40 s, s the switches of every world
 8         u32 reason              1 fresh: the first node of this install; 2 restart: the stub started again;
                                   3 switch: 'run' returned 1 and this is the plan 'host.next' named, with its arena migrated
                                   and the worlds pool as it was left
@@ -91,9 +91,12 @@ off       field
   64      D   recording           what its seats play (spec/input.md §2), or zero: its seats are devices
   96      u32 family length       1 to 64
   100     bytes[64] family        UTF-8, zero-padded
-  164     u32 0
+  164     u32 k                   the switches scheduled for this world
+then each world's k switches, in the order of the worlds, 40 bytes each, ticks ascending and above 0, each once:
+  0       u64 tick                the tick the world runs under the plan from
+  8       D   plan                the plan, which the node offers at boot so that it prepares, acknowledges and switches at that
+                                  tick through the usual path (spec/input.md §6)
 ```
-
 A node that cannot read it returns 0 from `run` after logging `ABI06`.
 
 ## 2. Foreign thunks

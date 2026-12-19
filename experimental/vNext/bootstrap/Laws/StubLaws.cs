@@ -1229,6 +1229,135 @@ public static partial class StubLaws {
         Assert.True(late <= early + (64 << 10), $"nothing grows: the last quarter's {late} against the first's {early}");
     }
 
+    /// <summary>A store with a release whose manifest names the world plan given for family slice, and a node that keeps its boot record.</summary>
+    static (string Store, byte[][] Put, string Head) PlayStore(string name, byte[] worldPlan) {
+        var n = Nodes.Make();
+        var store = Path.Combine(Fresh(name), "store");
+        n.PutAll(store);
+        Put(store, worldPlan);
+        var zero = new string('0', 64);
+        var platform = Windows ? "win" : "linux";
+        var manifest = Encoding.ASCII.GetBytes($"puck-release 1\nchannel test\nsequence 3\nparent {zero}\nstub linux {zero} 0\nstub win {zero} 0\nnode {platform} {Hex(n.FirstName)} {n.First.Length}\nworld slice {Hex(Digest.Of(worldPlan))} {worldPlan.Length}\nsigner {zero}\nsignature ecdsa-p384-sha384 {new string('0', 192)}\n");
+        Put(store, manifest);
+        var head = $"puck-install 1\nchannel test\nactive {Hex(Digest.Of("the active stub"u8.ToArray()))}\nprevious {zero}\ntrial {zero}\nattempts 0\nmanifest {Hex(Digest.Of(manifest))}\nsequence 3\n";
+        File.WriteAllText(Path.Combine(store, "install"), head);
+        return (store, [n.First, n.Second, n.FirstImage, n.SecondImage, n.LibImage, manifest, worldPlan], head);
+    }
+
+    static byte[] Recorded(Digest world, int ticks, bool withSwitch = false) => new Recording(world, Enumerable.Range(1, ticks).Select(t =>
+        TickInput.Empty((ulong)t) with { Commands = new[] { new Command(0, [1, 0, 2, 0, 0, 0]) }, Switch = withSwitch && t == 2 ? Plans.Constant.Hash : null }).ToArray()).Encode();
+
+    /// <summary>
+    /// A replay's boot world (spec/release.md §4, abi.md §1): 'puck run <store> --play slice <recording> --switch ...' puts
+    /// the recording, the WorldId it carries and the scheduled switches in the slice's boot world, in place of a world the
+    /// record would make; the record is untouched, so the next plain run is the installed world again.
+    /// </summary>
+    [Law("stub/play-boot", Slow = true)]
+    public static void PlayBoot() {
+        var worldPlan = WorldPlan(Encoding.ASCII.GetBytes("a"), Encoding.ASCII.GetBytes("b"));
+        var (store, put, head) = PlayStore("play-boot", worldPlan);
+        var recordedIn = WorldId.Make(Digest.Of(Convert.FromHexString(Releases.Root)), "slice", new byte[16]);
+        var recording = Recorded(recordedIn, 3);
+        Put(store, recording);
+        var (planA, planB) = (Plans.Constant.Encode(), Plans.Slice.Encode());
+        Put(store, planA);
+        Put(store, planB);
+        Says(Run("run", store, "--play", "slice", Hex(Digest.Of(recording)), "--switch", "5", Hex(Digest.Of(planA)), "--switch", "9", Hex(Digest.Of(planB))), 0, Ran2, "puck run --play with two switches");
+        var first = Kept(store, [.. put, recording, planA, planB]).Single(b => b.NodePlan == Nodes.Make().FirstName);
+        var w = first.Worlds.Single();
+        Assert.Equal(("slice", Digest.Of(worldPlan), recordedIn, Digest.Of(recording)), (w.Family, w.Plan, w.World, w.Recording), "the slice's boot world: the manifest's plan, the recording's WorldId, the recording");
+        Assert.Equal("5 9", string.Join(' ', w.Switches.Select(s => s.Tick)), "the scheduled switches' ticks");
+        Assert.Equal((Digest.Of(planA), Digest.Of(planB)), (w.Switches[0].Plan, w.Switches[1].Plan), "and their plans");
+        Assert.Equal(head, File.ReadAllText(Path.Combine(store, "install")), "the record is untouched: no world line");
+    }
+
+    /// <summary>A replay is refused before run (spec/release.md §4): a recording the store lacks, a switch's plan it lacks,
+    /// a recording holding a switch (INP21), a family the manifest has no plan for, and --switch without --play.</summary>
+    [Law("stub/play-refusals", Slow = true)]
+    public static void PlayRefusals() {
+        var worldPlan = WorldPlan(Encoding.ASCII.GetBytes("a"), Encoding.ASCII.GetBytes("b"));
+        var (store, _, head) = PlayStore("play-refusals", worldPlan);
+        var world = WorldId.Make(Digest.Of(Convert.FromHexString(Releases.Root)), "slice", new byte[16]);
+        var recording = Recorded(world, 3);
+        var absent = Hex(Digest.Of(recording));
+        Says(Run("run", store, "--play", "slice", absent), 1, $"refused: the recording {absent} is not in the store\n", "a recording the store lacks");
+        Put(store, recording);
+        var plan = Hex(Digest.Of(Plans.Constant.Encode()));
+        Says(Run("run", store, "--play", "slice", absent, "--switch", "5", plan), 1, $"refused: the switch at tick 5 names plan {plan}, which is not in the store\n", "a switch's plan the store lacks");
+        var switched = Recorded(world, 3, withSwitch: true);
+        Put(store, switched);
+        Says(Run("run", store, "--play", "slice", Hex(Digest.Of(switched))), 1, "refused INP21: the recording holds a switch; a recording holds commands only, so name the switch with --switch\n", "a recording holding a switch");
+        Says(Run("run", store, "--play", "zone", absent), 1, "refused: the manifest names no world plan for the played family\n", "a family the manifest has no plan for");
+        Assert.Equal(2, Run("run", store, "--switch", "5", plan).Exit, "--switch without --play is a usage error");
+        Assert.Equal(head, File.ReadAllText(Path.Combine(store, "install")), "the record is untouched by every refusal");
+    }
+
+    /// <summary>
+    /// The golden trace's recording played through the real stub: the node composed for this OS, the slice composed by
+    /// puckc, 'puck run <store> --play slice <recording>'. The node's per-tick lines (world slice <id>: tick <t> chain <hex>
+    /// state <hex>) equal NodeLaws.Model over the same real composed plans, and with '--switch 301 <the constant edit>'
+    /// they follow the model's switch. slice-trace.txt stays the spec's vector over stand-in plans: it pins the chain and
+    /// hash formulas, which node/golden-trace checks in process; real plan hashes move with every compiler change, so the
+    /// real stub is checked against the model, and M2 across machines compares the machines with each other and with it.
+    /// </summary>
+    [Law("stub/play-trace", Slow = true)]
+    public static void PlayTrace() {
+        var (first, constant) = (Slices.First.Worlds.Single(), Slices.Constant.Worlds.Single());
+        var root = Path.Combine(Fresh("play-trace"), "store");
+        foreach (var (key, bytes) in MappedModules.Node.Value.Products.Concat(Slices.First.Products).Concat(Slices.Constant.Products)) {
+            Put(root, bytes);
+        }
+        Put(root, NodeLaws.Product.Plan.Encode());
+        Put(root, first.Plan.Encode());
+        Put(root, constant.Plan.Encode());
+        var zero = new string('0', 64);
+        var platform = Windows ? "win" : "linux";
+        var manifest = Encoding.ASCII.GetBytes($"puck-release 1\nchannel test\nsequence 1\nparent {zero}\nstub linux {zero} 0\nstub win {zero} 0\nnode {platform} {NodeLaws.Product.Plan.Hash} {NodeLaws.Product.Plan.Encode().Length}\nworld slice {first.Plan.Hash} {first.Plan.Encode().Length}\nsigner {zero}\nsignature ecdsa-p384-sha384 {new string('0', 192)}\n");
+        Put(root, manifest);
+        File.WriteAllText(Path.Combine(root, "install"), $"puck-install 1\nchannel test\nactive {Hex(Digest.Of("the active stub"u8.ToArray()))}\nprevious {zero}\ntrial {zero}\nattempts 0\nmanifest {Hex(Digest.Of(manifest))}\nsequence 1\n");
+        var recording = NodeLaws.Record(Slice.World, Trace.Ticks);
+        var tape = recording.Encode();
+        Put(root, tape);
+        var id = Hex(Slice.World)[..8];
+        var said = "";
+        List<string> Ticks(params string[] extra) {
+            using var p = Start(["run", root, "--play", "slice", Hex(Digest.Of(tape)), .. extra]);
+            var lines = new List<string>();
+            var watch = Stopwatch.StartNew();
+            try {
+                while (watch.Elapsed < TimeSpan.FromSeconds(60)) {
+                    var line = p.StandardOutput.ReadLineAsync();
+                    if (!line.Wait(TimeSpan.FromSeconds(20)) || line.Result is null) {
+                        break;
+                    }
+                    lines.Add(line.Result);
+                    if (line.Result.Contains("its recording is played", StringComparison.Ordinal)) {
+                        break;
+                    }
+                }
+            } finally {
+                var ended = p.HasExited ? $" (the stub exited {p.ExitCode})" : "";
+                p.Kill(true);
+                p.WaitForExit(10_000);
+                said = string.Join(" | ", lines.Take(4)) + ended;
+            }
+            return [.. lines.Where(l => l.StartsWith($"world slice {id}: tick ", StringComparison.Ordinal))];
+        }
+        string Line(NodeLaws.Seen s) => $"world slice {id}: tick {s.Tick} chain {s.Chain} state {s.State}";
+        var plain = Ticks();
+        if (plain.Count == 0) {
+            throw new LawFailure($"not run: the node gave no per-tick lines for the recorded world (the node job's side: its per-tick log, and its HostTable hash since entry 27); it said: {(said.Trim().Length == 0 ? "nothing" : said)}");
+        }
+        var model = NodeLaws.Model(Slice.World, recording, new NodeLaws.Leg(0, first, "0.004")).Skip(1).Select(Line).ToList();
+        Assert.Equal(string.Join('\n', model), string.Join('\n', plain), "every tick of the replay is the model's, over the real plans");
+        var switched = Ticks("--switch", Trace.SwitchAt.ToString(System.Globalization.CultureInfo.InvariantCulture), Hex(constant.Plan.Hash));
+        var withSwitch = NodeLaws.Model(Slice.World, recording, new NodeLaws.Leg(0, first, "0.004"), new NodeLaws.Leg(Trace.SwitchAt, constant, "0.006")).Skip(1).Select(Line).ToList();
+        if (switched.Count > (int)Trace.SwitchAt && switched[(int)Trace.SwitchAt - 1] == model[(int)Trace.SwitchAt - 1]) {
+            throw new LawFailure("not run: the node does not yet take a boot world's scheduled switches (the node job's side)");
+        }
+        Assert.Equal(string.Join('\n', withSwitch), string.Join('\n', switched), "with --switch at 301, every tick is the model's with its switch");
+    }
+
     /// <summary>
     /// The map refuses before anything runs (spec/image.md §5): bytes that are not an image, an object that does not hash to
     /// its name, a slot paired with the wrong kind (PKM21), a target of another interface (PKM22) or signature (PKM23);
