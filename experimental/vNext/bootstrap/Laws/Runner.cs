@@ -122,6 +122,8 @@ public static class Runner {
             }
             var clock = Stopwatch.StartNew();
             var known = meter.Fixtures.Count;
+            // What was only passing through when the last law ended is gone by now, and the level falls with it.
+            floor = Math.Min(floor, meter.Held);
             var (took, aside, thrown) = meter.Watch(floor, law.Check);
             var left = 0L;
             if (took > largest.Took) {

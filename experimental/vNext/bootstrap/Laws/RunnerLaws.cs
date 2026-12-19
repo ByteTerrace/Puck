@@ -34,9 +34,10 @@ static class RunnerLaws {
     static void PeakBound() {
         const long MiB = 1L << 20;
         var (held, peak) = (10 * MiB, 10 * MiB);
+        var meter = new Meter(() => held, () => peak, () => { });
         void Takes(long more) {
             held += more * MiB;
-            Thread.Sleep(100);  // longer than any system's sleep of a millisecond, so a sample falls inside
+            Seen(meter);
             held -= more * MiB;
         }
         Law[] laws = [
@@ -47,7 +48,7 @@ static class RunnerLaws {
             .. Enumerable.Range(1, 5).Select(n => new Law($"j/drip-{n}", () => held += 20 * MiB)), new("k/wrong", () => { held += 30 * MiB; throw new LawFailure("its own reason"); }),
         ];
         using var output = new StringWriter();
-        Assert.Equal(1, Runner.Run([], laws, output, new Meter(() => held, () => peak, () => { })), "the run fails");
+        Assert.Equal(1, Runner.Run([], laws, output, meter), "the run fails");
         var text = output.ToString();
         string Line(string name) => text.Split(Environment.NewLine).Single(l => l.Contains($" {name} (", StringComparison.Ordinal));
         foreach (var name in new[] { "a/small", "c/after", "d/named", "e/after", "g/after", "h/driver", "j/drip-1", "j/drip-2", "j/drip-3" }) {
@@ -77,6 +78,13 @@ static class RunnerLaws {
 
     static byte[]? leaked;
 
+    /// <summary>Waits until the meter has read twice more, so one whole reading lies inside, however busy the machine is.</summary>
+    static void Seen(Meter meter) {
+        for (var from = meter.Readings; meter.Readings < from + 2;) {
+            Thread.Sleep(1);
+        }
+    }
+
     /// <summary>
     /// Memory that is there for a moment as a law ends, such as a background compile's, is gone later. Were the next laws still measured from
     /// the level it made, so much of what they leak and take would not be seen.
@@ -85,9 +93,10 @@ static class RunnerLaws {
     static void FloorFalls() {
         const long MiB = 1L << 20;
         var held = 10 * MiB;
+        var meter = new Meter(() => held, () => 0, () => { });
         void Holds(long more, long kept) {
             held += more * MiB;
-            Thread.Sleep(60);
+            Seen(meter);
             held -= (more - kept) * MiB;
         }
         Law[] laws = [
@@ -95,7 +104,7 @@ static class RunnerLaws {
             new("d/ends-busy", () => held += 8 * MiB), new("e/idle", () => held -= 8 * MiB), new("f/takes", () => Holds(85, 0)),
         ];
         using var output = new StringWriter();
-        Runner.Run([], laws, output, new Meter(() => held, () => 0, () => { }));
+        Runner.Run([], laws, output, meter);
         var text = output.ToString();
         Assert.True(text.Contains("FAIL c/leaks", StringComparison.Ordinal) && text.Contains("it leaks: 26 MiB", StringComparison.Ordinal), text);
         Assert.True(text.Contains("FAIL f/takes", StringComparison.Ordinal) && text.Contains("it took 85 MiB", StringComparison.Ordinal), text);
@@ -150,12 +159,12 @@ static class RunnerLaws {
         const long MiB = 1L << 20;
         string Run(params string[] order) {
             var (held, peak) = (10 * MiB, 10 * MiB);
+            var meter = new Meter(() => held, () => peak, () => { });
             void Holds(long more, long kept = 0) {
                 held += more * MiB;
-                Thread.Sleep(60);
+                Seen(meter);
                 held -= (more - kept) * MiB;
             }
-            var meter = new Meter(() => held, () => peak, () => { });
             var node = new Shared<int>("the node", () => { Holds(100, 50); return 1; }, most: 112, keeps: 64) { Meter = meter };
             var mapped = new Shared<int>("the node, mapped", () => { var n = node.Value; Holds(20, 10); return n + 1; }) { Meter = meter };
             var huge = new Shared<int>("too much", () => { Holds(90, 0); return 1; }) { Meter = meter };
@@ -223,7 +232,11 @@ static class RunnerLaws {
                 $"$m = [Threading.Mutex]::new($false, 'puck-vnext-laws-desktop'); $got = try {{ $m.WaitOne({wait}) }} catch {{ $true }}; [Console]::Out.WriteLine($(if ($got) {{ 'held' }} else {{ 'busy' }})); [void][Console]::In.ReadLine(); if ($got) {{ $m.ReleaseMutex() }}"]) {
                 RedirectStandardInput = true, RedirectStandardOutput = true, UseShellExecute = false,
             })!;
-            Assert.Equal(says, p.StandardOutput.ReadLine(), $"another program asks for the desktop for {wait} ms");
+            var said = p.StandardOutput.ReadLine();
+            if (says == "held" && said == "busy") {
+                throw new LawFailure($"not run: the laws of another checkout kept the desktop for {wait / 1000} seconds");
+            }
+            Assert.Equal(says, said, $"another program asks for the desktop for {wait} ms");
             return p;
         }
         static void Ends(Process p) {
@@ -231,7 +244,7 @@ static class RunnerLaws {
             Assert.True(p.WaitForExit(20_000), "the other program ends");
             p.Dispose();
         }
-        var holder = Outsider(20_000, "held");
+        var holder = Outsider(240_000, "held");
         var taken = true;
         try {
             Desktop.Turn(TimeSpan.FromSeconds(1)).Dispose();
@@ -240,13 +253,13 @@ static class RunnerLaws {
         }
         Assert.True(!taken, $"a law does not take the desktop while another program has it{(holder.HasExited ? $"; that program ended with {holder.ExitCode}" : "")}");
         Ends(holder);
-        using (Desktop.Turn(TimeSpan.FromSeconds(20))) {
+        using (Desktop.Turn()) {
             Ends(Outsider(500, "busy"));
         }
-        holder = Outsider(20_000, "held");
+        holder = Outsider(240_000, "held");
         holder.Kill(true);
         holder.Dispose();
-        using (Desktop.Turn(TimeSpan.FromSeconds(20))) { }
+        using (Desktop.Turn()) { }
     }
 
     [Law("runner/fast")]

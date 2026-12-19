@@ -3,8 +3,8 @@ using System.Runtime.InteropServices;
 namespace Puck.Laws;
 
 /// <summary>
-/// The runner's own private memory: commit on Windows, and on Linux the resident pages no file backs. Neither system lets a
-/// process lower its peak, so a law's own is sampled each millisecond or so while it runs. Windows' peak catches what falls between two
+/// The runner's own private memory, whichever of it the system keeps in memory just now: commit on Windows, and on Linux, which counts no
+/// process's commit, the pages no file backs that were written, resident or swapped out. Neither system lets a process lower its peak, so a law's own is sampled each millisecond or so while it runs. Windows' peak catches what falls between two
 /// samples once it is the highest yet, so what is missed is never more than some earlier law was allowed.
 /// </summary>
 /// <param name="now">What the process holds at this moment, in bytes.</param>
@@ -46,6 +46,7 @@ internal sealed partial class Meter(Func<long> now, Func<long> peak, Action coll
                 var most = Math.Max(now(), peak() is var high && high > w.Peak ? high : 0);
                 w.Took = Math.Max(w.Took, most - w.Floor - w.Aside);
                 Highest = Math.Max(Highest, most);
+                Interlocked.Increment(ref readings);
             }
         }
     }
@@ -112,6 +113,10 @@ internal sealed partial class Meter(Func<long> now, Func<long> peak, Action coll
 
     public long Held => now();
 
+    /// <summary>How many readings were taken of what is watched.</summary>
+    internal long Readings => Interlocked.Read(ref readings);
+    long readings;
+
     static void Collect() {
         for (var i = 0; i < 2; i++) {
             GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
@@ -123,8 +128,19 @@ internal sealed partial class Meter(Func<long> now, Func<long> peak, Action coll
         if (OperatingSystem.IsWindows()) {
             return (long)Counters().Held;
         }
-        var pages = File.ReadAllText("/proc/self/statm").Split(' ');
-        return (long.Parse(pages[1], System.Globalization.CultureInfo.InvariantCulture) - long.Parse(pages[2], System.Globalization.CultureInfo.InvariantCulture)) * Environment.SystemPageSize;
+        // Read without allocating, since this runs each millisecond of every law.
+        Span<byte> text = stackalloc byte[4096];
+        text = text[..RandomAccess.Read(Status.Value, text, 0)];
+        return Kilobytes(text, "RssAnon:"u8) + Kilobytes(text, "VmSwap:"u8) << 10;
+    }
+
+    static readonly Lazy<Microsoft.Win32.SafeHandles.SafeFileHandle> Status = new(() => File.OpenHandle("/proc/self/status"));
+
+    static long Kilobytes(ReadOnlySpan<byte> status, ReadOnlySpan<byte> name) {
+        var at = status.IndexOf(name);
+        Assert.True(at >= 0, "Linux says what the process holds (proc_pid_status(5), since Linux 4.5)");
+        var rest = status[(at + name.Length)..].TrimStart(" \t"u8);
+        return System.Buffers.Text.Utf8Parser.TryParse(rest, out long kb, out _) ? kb : throw new InvalidOperationException("a number of kB");
     }
 
     /// <summary>PROCESS_MEMORY_COUNTERS: its last two fields are the commit charge and its peak.</summary>
