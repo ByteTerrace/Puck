@@ -277,3 +277,27 @@ in: bootstrap/Formats/Migration.cs
 - if (old.Number == now.Number) {
 + if (old.Number == now.Number || !retired) {
 laws: enums/ layout/ migration/
+
+bug: what an import does is not what its caller does
+in: bootstrap/Compiler/Front/Checker.Calls.cs
+- current.Effect |= export.Effect;
++ current.Effect |= export.Effect & Effect.Sim;
+laws: front/
+
+bug: an interface's pure function may use floats and not say so
+in: bootstrap/Compiler/Front/Interfaces.cs
+- w.Effect.HasFlag(h.Effect)
++ w.Effect == Effect.Node || h.Effect != Effect.Node
+laws: front/ interfaces/
+
+bug: a function may call one that does a part of what it does
+in: bootstrap/Pir/Verifier.cs
+- Require.That(f.Effect.HasFlag(g.Effect),
++ Require.That(g.Effect == Effect.Pure || (f.Effect & g.Effect) != 0,
+laws: pir/
+
+bug: what a GPU function's helper calls is not held to the GPU
+in: bootstrap/Pir/Verifier.cs
+-                 AsGpu(helper);
++                 _ = helper;
+laws: pir/

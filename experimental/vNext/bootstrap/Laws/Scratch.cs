@@ -6,21 +6,17 @@ namespace Puck.Laws;
 /// program a law starts, lands there too, and a law that needs a directory asks <see cref="Fresh"/>. Nothing goes to the machine's own.
 /// </summary>
 public static class Scratch {
-    static string? run;
+    static int next;
 
     /// <summary>Every run's directory lies here.</summary>
     public static string Runs { get; } = Path.Combine(Paths.Root, "out", "laws");
 
     /// <summary>This run's. Its name is short, since a store's paths grow from it: the system's letter and the process's number.</summary>
-    public static string Run => run ??= Begin();
+    public static string Run { get; } = Begin();
 
     /// <summary>An empty directory of this run, by its name.</summary>
     public static string Fresh(string name) {
-        var dir = Path.Combine(Run, name);
-        if (Directory.Exists(dir)) {
-            Directory.Delete(dir, recursive: true);
-        }
-        return Directory.CreateDirectory(dir).FullName;
+        return Directory.CreateDirectory(Path.Combine(Run, $"{Interlocked.Increment(ref next):x}", name)).FullName;
     }
 
     static string Begin() {

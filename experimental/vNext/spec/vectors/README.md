@@ -272,14 +272,6 @@ Of [frame.md](../frame.md): bytes.
 
 Laws beside one for each file: `frame/color-write-after-write`.
 
-### scanout
-
-Of [frame.md](../frame.md): a recorded table: one device's present timing reports, and the first each swapchain's check must refuse.
-
-| Vector | Expect | Shows |
-|---|---|---|
-| `turing-dwm.txt` | every line | IMAGE_FIRST_PIXEL_OUT reports as an RTX 2060 (Turing, driver 621.47) gave them for a window under DWM, recorded by gpu-win/present's first session at fd31ddd513 on 2026-12-18: Windows 11 Pro 10.0.26300, Dell S2722DGM at 2560x1440 on a 60 Hz desktop (165 Hz panel), NVIDIA's global profile with G-SYNC on for fullscreen and windowed; the surface said fixed. |
-
 ### calls
 
 Of [frame.md](../frame.md): a recording: what the engine asks of Vulkan over a stand-in for the driver.
@@ -506,29 +498,19 @@ Of [pir.md](../pir.md): PIR text, in `bootstrap/Pir/fixtures`.
 | `control` | accept | Structured control flow for the back ends to lower: an if with merged results, a bounded loop with an index and carried values, a loop that exits early by 'while', and a pure function called from both sim and gpu code. |
 | `node` | accept | What only CPU code has (spec/pir.md §3.2), and only the node mostly: a read-only table, a data cell, externals of both kinds, a frame buffer, strided addresses, words threads share, calls through an address, and a function the OS enters. |
 | `refuse/atomic-operand` | refuse PIR04 |  |
-| `refuse/atomic-sim` | refuse PIR08 |  |
 | `refuse/atomic-type` | refuse PIR04 |  |
 | `refuse/bound` | refuse PIR07 | A loop whose bound is 0: every loop has a static bound of at least 1. |
 | `refuse/builtin-twice` | refuse PIR10 |  |
 | `refuse/divisor` | refuse PIR13 |  |
 | `refuse/duplicate` | refuse PIR12 | Two functions named @f. |
 | `refuse/escaped-fact` | refuse PIR03 |  |
-| `refuse/float-sim` | refuse PIR08 | A sim function that computes in f32. |
-| `refuse/foreign-sim` | refuse PIR09 |  |
-| `refuse/gpu-type` | refuse PIR11 | A fixed value in gpu code: fixed is converted on the CPU before it is pushed. |
 | `refuse/least` | refuse PIR13 |  |
 | `refuse/lookup` | refuse PIR13 |  |
 | `refuse/nonbool-if` | refuse PIR04 |  |
 | `refuse/parse` | refuse PIR01 | A missing comma between operands. |
-| `refuse/pointer-number` | refuse PIR08 |  |
-| `refuse/pure-float` | refuse PIR08 | A sim function calling a pure function that uses floats. |
-| `refuse/pure-gpu-type` | refuse PIR11 |  |
-| `refuse/pure-rem` | refuse PIR11 |  |
 | `refuse/push-layout` | refuse PIR10 | A push block that puts a vec4&lt;f32> at 8, where std430 puts it at 16. |
 | `refuse/recursion` | refuse PIR09 | @f calls itself. |
 | `refuse/shift` | refuse PIR13 |  |
-| `refuse/srem` | refuse PIR11 | A signed remainder in gpu code. |
-| `refuse/stack-pure` | refuse PIR08 |  |
 | `refuse/stage` | refuse PIR10 | A vertex entry without its @position result. |
 | `refuse/table` | refuse PIR04 |  |
 | `refuse/terminator` | refuse PIR05 | The function body does not end with return. |
@@ -539,7 +521,7 @@ Of [pir.md](../pir.md): PIR text, in `bootstrap/Pir/fixtures`.
 | `shape` | accept | The slice in PIR as spec/pir.md §7 gives it, with the rest step of 32a7ec74d2. |
 | `stripes` | accept | A loop that ends early in one half of the picture and at its bound in the other, its carried values drawn as colours. |
 
-Laws beside one for each file: `pir/clmul`, `pir/control-runs`, `pir/literals`, `pir/push-matches-layout`, `pir/slice-lowers-to-shape`, `pir/ssa-use-type`, `pir/tick-runs`, `pir/xcr0`.
+Laws beside one for each file: `pir/clmul`, `pir/control-runs`, `pir/effects`, `pir/literals`, `pir/push-matches-layout`, `pir/slice-lowers-to-shape`, `pir/ssa-use-type`, `pir/tick-runs`, `pir/xcr0`.
 
 ### std
 

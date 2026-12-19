@@ -146,7 +146,7 @@ public static unsafe class EnumLaws {
     }
 
     /// <summary>A match with an arm for each of many names finds one by halving, so its depth, which the compiler's stack follows, stays small.</summary>
-    [Law("enums/many-names", Most = 96)]  // a match with the most arms, compiled
+    [Law("enums/many-names")]
     public static void Many() {
         const int most = 1000;
         var names = Enumerable.Range(0, most).ToList();
