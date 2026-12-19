@@ -277,14 +277,8 @@ public sealed partial class Checker {
                     return Bad("E003", s.Span, "clmul multiplies two u64, and shaders have bool, i32, u32 and f32 only; push what it gives", Stand(s.Span, "0"));
                 }
                 current.OutsideGpu ??= (s.Span, "clmul");
-                var (a, b) = Unwrapped(() => Pair(first, args[1].Value, Ty.U64));
-                if (a.Type.IsUnknown || b.Type.IsUnknown) {
+                if (Arguments(s, [Ty.U64, Ty.U64]) is not [var a, var b]) {
                     return UnknownValue;
-                }
-                foreach (var (e, at) in new[] { (a, first), (b, args[1].Value) }) {
-                    if (e.Type != Ty.U64) {
-                        return Bad("T001", at.Span, $"clmul multiplies two u64, and this is {e.Type}", Convert(at.Span, e.Type, Ty.U64, at.Text));
-                    }
                 }
                 return a is Literal && b is Literal ? Constant(Ty.U128, Int.Carryless(a.Range.Low, b.Range.Low)) : new WideProduct(Ty.U128, a, b, true) { Range = Range.Carryless(a.Range, b.Range) };
             }

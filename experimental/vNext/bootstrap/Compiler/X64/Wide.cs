@@ -159,7 +159,7 @@ sealed class WideSelector(MachineFunction made) {
 
 /// <summary>
 /// Passes a carry from one step to the next in the flag itself. Between the two only moves, loads, stores, addresses and
-/// <c>mulx</c> may stand, which leave the flags alone, so a chain of steps is one add and then adc after adc. A carry nothing
+/// products by <c>mulx</c> or <c>pclmulqdq</c> may stand. They leave the flags alone, so a chain is an add then adcs. A carry nothing
 /// else reads is then never made a value.
 /// </summary>
 static class Flags {
