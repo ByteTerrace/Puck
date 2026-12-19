@@ -15,7 +15,10 @@ public sealed record Compiled(IReadOnlyList<Diagnostic> Diagnostics, IReadOnlyDi
 /// by build key, so a compile rebuilds the modules whose source or whose imports' interfaces changed and no other, and
 /// the plans that run, which the next ones migrate from.
 /// </summary>
-public sealed class Session {
+/// <param name="compiler">The compiler's identity in its build keys: <see cref="Builder.CompilerId"/>, unless a law stands another in.</param>
+public sealed class Session(Digest? compiler = null) {
+    readonly Digest compiler = compiler ?? Builder.CompilerId;
+
     /// <summary>
     /// How many modules' products a session holds, or twice what its sources have when that is more: a resident one meets a
     /// new build key with every save.
@@ -165,7 +168,7 @@ public sealed class Session {
         }
         var platforms = declared.ToDictionary(x => x.Key, x => x.Value.Platform, StringComparer.Ordinal);
         var migrates = syntax.Child(SyntaxKind.Migrate) is not null;
-        var key = Builder.Key(syntax, name, ordered, null);
+        var key = Builder.Key(compiler, syntax, name, ordered, null);
         var (previous, two) = migrates ? Previous(name, worlds) : (null, false);
         if (two) {
             var node = syntax.Child(SyntaxKind.Migrate)!.Value;
@@ -177,7 +180,7 @@ public sealed class Session {
         if (previous is not null && migrated.TryGetValue(key, out var kept) && built[kept].State.Hash == previous.Hash) {
             return Placed(built[kept]);
         }
-        var full = previous is null ? key : Builder.Key(syntax, name, ordered, previous);
+        var full = previous is null ? key : Builder.Key(compiler, syntax, name, ordered, previous);
         if (built.TryGetValue(full, out var known)) {
             return Placed(known);
         }

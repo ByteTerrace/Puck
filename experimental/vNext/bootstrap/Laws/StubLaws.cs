@@ -1664,7 +1664,7 @@ public static partial class StubLaws {
         var libName = Digest.Of(n.LibImage);
         var second = Digest.Of(n.SecondImage);
         var signature = (byte[])n.FirstImage.Clone();
-        signature[128 + 32] ^= 1;
+        signature[Pkm.HeaderSize + 32] ^= 1;  // import 0's signature
         Put(store, signature);
         var images = new Dictionary<Digest, Pkm> { [Digest.Of(signature)] = Pkm.Decode(signature) };
         Pkm Image(Digest d) => images.TryGetValue(d, out var p) ? p : n.Images(d);
@@ -1682,7 +1682,7 @@ public static partial class StubLaws {
 
     /// <summary>
     /// The stub's checks of an image before it maps one (src/stub/pkm.puck) refuse each image vector with the code
-    /// Formats' reader gives, in the reader's order: bad magic in fewer than the header's 128 bytes is PKM02, not PKM01.
+    /// Formats' reader gives, in the reader's order: bad magic in fewer than the header's 96 bytes is PKM02, not PKM01.
     /// </summary>
     [Law("stub/pkm-check")]
     public static void PkmCheck() {
