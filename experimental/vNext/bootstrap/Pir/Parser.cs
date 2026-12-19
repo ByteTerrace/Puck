@@ -639,6 +639,7 @@ public sealed class Parser {
                 if (!long.TryParse(boundTok.Text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var bound)) {
                     throw Bad(boundTok.Line, boundTok.Column, "the loop's bound, an integer", boundTok.Text);
                 }
+                var ends = Accept("ends");
                 var carried = new List<(Token, PType)>();
                 var inits = new List<Value>();
                 if (Accept("carry")) {
@@ -664,7 +665,7 @@ public sealed class Parser {
                     throw Bad(op.Line, op.Column, $"{results.Count} result types after the loop", $"{types.Count}");
                 }
                 var defs = results.Select((t, i) => Define(t, types[i])).ToArray();
-                return new Loop(defs, index is not null, bound, inits.ToArray(), new Region(values, body));
+                return new Loop(defs, index is not null, bound, inits.ToArray(), new Region(values, body), ends);
             }
             case "yield":
                 None();
