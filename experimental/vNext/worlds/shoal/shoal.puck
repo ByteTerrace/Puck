@@ -22,12 +22,17 @@ tick {
   leader = front(school = fish[..])
 }
 pass draw: graphics(screen, clear = (0.01, 0.04, 0.12, 1)) {
-  push { at: float32x2 = shown(leader) }
-  vertex(i: vertex_index) -> position {
-    (corner(i) * 0.06 + at, 0, 1)
+  // The eight fish, then the 256 cells of the grid, each a mark that grows with its visits.
+  vertex(i: vertex_index, n: instance_index) -> position {
+    if n < 8 { return (corner(i) * 0.08 + shown(fish[n].pos), 0, 1) }
+    let cell = u32(n - 8)
+    let x = cell & 15
+    let y = cell >> 4
+    let size = 0.006 + float32(shown(depth[y][x])) * 0.0004
+    return (corner(i) * size + (float32(x) * 0.125 - 0.9375, float32(y) * 0.125 - 0.9375), 0, 1)
   }
   fragment -> color0 { (0.2, 0.9, 0.8, 1) }
-  draw 3
+  draw 3, instances = 264
 }
 
 world shoal {
