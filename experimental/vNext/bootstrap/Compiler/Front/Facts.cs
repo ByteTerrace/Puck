@@ -16,6 +16,8 @@ sealed partial class Flow {
     static readonly BigInteger Widest = BigInteger.One << 64;
 
     readonly Dictionary<(Term A, Term B), BigInteger> facts = [];
+    /// <summary>The facts by the name they begin with, made when one is asked and gone when one changes.</summary>
+    Dictionary<(Variable, int), List<(Term A, Term B, BigInteger By)>>? leading;
 
     Range Of(Term t) => ranges.TryGetValue((t.Root, t.Leaf), out var r) ? r : Unproved(t.Root, t.Leaf);
 
@@ -28,6 +30,7 @@ sealed partial class Flow {
             if (x.Is(y)) {
                 return;
             }
+            leading = null;
             facts[(x, y)] = facts.TryGetValue((x, y), out var known) ? BigInteger.Max(known, k) : k;
             Narrow(x, high: (Of(y).High * y.Times) - k);
             Narrow(y, low: (Of(x).Low * x.Times) + k);
@@ -53,11 +56,12 @@ sealed partial class Flow {
     void Drop(Variable v, int? leaf = null) {
         foreach (var k in facts.Keys.Where(k => (k.A.Root == v && (leaf is null || k.A.Leaf == leaf)) || (k.B.Root == v && (leaf is null || k.B.Leaf == leaf))).ToList()) {
             facts.Remove(k);
+            leading = null;
         }
     }
 
     /// <summary>
-    /// Whether the facts prove <c>a + k &lt;= b</c>: some chain from a to b adds up to k. It takes as many rounds as there are facts. Where a round more would
+    /// Whether the facts prove <c>a + k &lt;= b</c>: some chain from a to b adds up to k. It takes as many rounds as there are names. Where a round more would
     /// still better a sum, they go round in a circle that adds up to more than nothing: no run comes here, and nothing is proved.
     /// </summary>
     public bool Proves(Term? a, BigInteger k, Term? b) {
@@ -69,8 +73,9 @@ sealed partial class Flow {
         } else {
             zero = 0;
         }
+        leading ??= facts.GroupBy(f => (f.Key.A.Root, f.Key.A.Leaf)).ToDictionary(g => g.Key, g => g.Select(f => (f.Key.A, f.Key.B, f.Value)).ToList());
         var names = facts.Keys.SelectMany(f => new[] { f.A, f.B }).Concat(b is { } goal ? [goal] : Array.Empty<Term>()).Distinct().ToList();
-        for (var round = 0; round <= facts.Count + 2; round++) {
+        for (var round = 0; round <= names.Count + 2; round++) {
             var (bettered, found) = (false, false);
             void Reach(Term t, BigInteger sum) {
                 if (t.Times > Widest) {
@@ -83,8 +88,8 @@ sealed partial class Flow {
                 }
             }
             foreach (var (t, sum) in best.ToList()) {
-                foreach (var ((x, y), by) in facts) {
-                    if (t.Is(x) && (t.Times % x.Times).IsZero && t.Times / x.Times is var times) {
+                foreach (var (x, y, by) in leading.TryGetValue((t.Root, t.Leaf), out var some) ? some : []) {
+                    if ((t.Times % x.Times).IsZero && t.Times / x.Times is var times) {
                         Reach(y with { Times = y.Times * times }, sum + (by * times));
                     }
                 }

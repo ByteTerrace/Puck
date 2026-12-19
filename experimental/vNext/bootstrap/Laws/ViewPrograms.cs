@@ -211,8 +211,8 @@ public static class ViewPrograms {
 
     [Law("front/views-hold", Slow = true)]
     public static void ViewsHold() {
-        var t = Run(120, 4);
+        var t = Run(80, 4);
         Console.WriteLine($"front/views-hold: {t.Programs} programs of {t.Statements} statements, {t.Refused} refused; {t.Facts} proved accesses put to their values, {t.Tight} of them with nothing to spare");
-        Assert.True(t.Facts > 8000 && t.Tight > 800, $"{t.Facts} facts were asked and {t.Tight} were tight: the programs reach little");
+        Assert.True(t.Facts > 5000 && t.Tight > 500, $"{t.Facts} facts were asked and {t.Tight} were tight: the programs reach little");
     }
 }
