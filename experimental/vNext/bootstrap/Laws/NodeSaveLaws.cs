@@ -47,7 +47,7 @@ public static unsafe partial class NodeLaws {
         int at, step, left;
         Random times = null!;
         string started = "";
-        bool dead, unsynced, refused, taken;
+        bool dead, unsynced, fired, taken;
         ulong fullUntil, copying;
         Checkpoint? held;
         readonly InstalledCheckpoint?[] line = new InstalledCheckpoint?[2];
@@ -86,9 +86,9 @@ public static unsafe partial class NodeLaws {
 
         public void Run(int run) {
             (fate, left) = Fates[run % Fates.Length];
-            (step, at, dead, fullUntil) = (0, random.Next(1, steps), false, 0);
-            // The player has put back the record of the run before: it is played once more, and each of its saves is in the store already.
-            taken = refused = false;
+            (step, at, fullUntil, held, copying) = (0, random.Next(1, steps), 0, null, 0);
+            taken = fired = dead = false;
+            // Repeat the same ticks for a duplicate, a name left by a kill, or the repair of a missing snapshot.
             var twice = fate is "an older record put back" or "quit during replacement" or "repair refused";
             times = new(seed + (7919 * (twice ? run - 1 : run)));
             if (fate == "an older record put back") {
@@ -96,17 +96,12 @@ public static unsafe partial class NodeLaws {
                 Happened();
             }
             unsynced = run > 0 && random.Next(4) == 0 && fate is not ("killed after rename" or "quit during replacement" or "a snapshot held");
-            if (fate != "quit during replacement") {
-                unsettled.Clear();
-            }
-            (held, copying) = (null, 0);
+            if (fate != "quit during replacement") { unsettled.Clear(); }
             made.Clear();
             said.Clear();
             if (run == 0) {
                 File.WriteAllText(Install, new InstallRecord("test", Digest.Of("the active stub"u8), default, default, 0, Release, 1,
                     worlds.Select((w, i) => new InstalledWorld("slice", new string((char)('0' + i), 32), w)).ToArray()).Text);
-            }
-            if (run == 0) {
                 SmallPool();
             }
             var start = started = File.ReadAllText(Install);
@@ -133,9 +128,7 @@ public static unsafe partial class NodeLaws {
                 Play(run);
                 told += $", step {at} of {step}; the log:\n{string.Join('\n', h.Log.Concat(said))}\n";
                 Judge(before, began);
-                if (run == 0) {
-                    Replay();
-                }
+                if (run == 0) { Replay(); }
             }
         }
 
@@ -179,7 +172,6 @@ public static unsafe partial class NodeLaws {
             var turns = 0;
             void Turn() {
                 Assert.True(++turns < 20_000, $"{told}: the run goes on for ever");
-                // Every thread waits here, so nothing is being saved.
                 if (dead || end == ulong.MaxValue || h.Number("worlds[0]/state") < 2 || h.Number("worlds[1]/state") < 2) {
                     return;
                 }
@@ -228,9 +220,7 @@ public static unsafe partial class NodeLaws {
             h.Between = () => EndsWith(Turn);
             h.Start(Boot([.. worlds.Select((w, i) => new BootWorld("slice", slice.Plan.Hash, w, Digest.Zero) { Checkpoint = line[i]?.Checkpoint ?? Digest.Zero, Older = line[i]?.Older ?? Digest.Zero })]) with { Record = run == 0 });
             Assert.Equal(0u, h.Finish(), $"{told}: run returns 0; the log:\n{string.Join('\n', h.Log)}");
-            if (fate == "nothing") {
-                steps = Math.Max(steps, step);
-            }
+            if (fate == "nothing") { steps = Math.Max(steps, step); }
         }
 
         /// <summary>A law that breaks ends the run, which would go on for ever without what it does.</summary>
@@ -248,7 +238,6 @@ public static unsafe partial class NodeLaws {
 
         void Happened() => happened[fate] = happened.GetValueOrDefault(fate) + 1;
 
-        /// <summary>The disk, asked before each step: what the fate does to it, and what it then holds.</summary>
         Checkpoint AtTick(int w) => new(worlds[w], (uint)h.Number($"worlds[{w}]/epoch"), h.Number($"worlds[{w}]/tick"),
             h.Digest($"worlds[{w}]/chain"), Running(h, w), h.Fingerprint($"worlds[{w}]/hash"), default);
 
@@ -266,51 +255,34 @@ public static unsafe partial class NodeLaws {
                     said.Add(path.TrimEnd('\n'));
                     return 1;
                 }
-                if (what == "unsynced") {
-                    return unsynced ? 1u : 0;
-                }
-                if (dead) {
-                    return 1;
-                }
-                // Die with the checkpoint visible but its name still at risk. Play the very same ticks again, then quit while publishing it.
-                var now = ++step == at;
-                if (what == "syncdir" && ((fate == "killed after rename" && unsettled.Any(IsCheckpoint)) || (fate == "killed after replacement" && records.Count > 1))) {
+                if (what == "unsynced") { return unsynced ? 1u : 0; }
+                if (dead) { return 1; }
+                step++;
+                var now = !fired && (fate switch {
+                    "killed after rename" => what == "syncdir" && unsettled.Any(IsCheckpoint),
+                    "killed after replacement" => what == "syncdir" && records.Count > 1,
+                    "quit during replacement" => what == "rename" && to == Root + "/install" && !h.OnTickThread,
+                    "repair refused" => what == "create" && Stands(line[0]!.Checkpoint),
+                    "a snapshot held" => what == "remove" && path.StartsWith(Root + "/objects/", StringComparison.Ordinal) && new FileInfo(path).Length != Checkpoint.Size,
+                    "killed in a write" => step >= at && what == "write",
+                    "a quit in a save" => step >= at && h.Number("saver/word") == 1,
+                    "killed" or "a power cut" or "a step refused" or "the disk full for a while" => step == at,
+                    _ => false,
+                });
+                if (now) {
+                    fired = true;
+                    at = step;
                     Happened();
-                    dead = true;
-                    h.Quit();
-                    return 1;
-                }
-                if (fate == "quit during replacement" && what == "rename" && to == Root + "/install" && h.Number("saver/word") == 2) {
-                    Happened();
-                    h.Quit();
-                }
-                // Having mended the missing snapshot, fail the checkpoint write. Or refuse the first deletion of a held snapshot.
-                if (!refused && ((fate == "repair refused" && what == "create" && Stands(line[0]!.Checkpoint)) ||
-                    (fate == "a snapshot held" && what == "remove" && path.StartsWith(Root + "/objects/", StringComparison.Ordinal) && new FileInfo(path).Length != Checkpoint.Size))) {
-                    Happened();
-                    refused = true;
-                    return 1;
-                }
-                if (now && ((fate == "killed in a write" && what != "write") || (fate == "a quit in a save" && h.Number("saver/word") != 1))) {
-                    (now, at) = (false, at + 1);                            // not a step it can befall: the next
-                }
-                if (now && fate is "killed" or "killed in a write" or "a power cut" or "a quit in a save" or "the disk full for a while" or "a step refused") {
-                    Happened();
-                    if (fate is "killed" or "killed in a write" or "a power cut") {
-                        dead = true;
-                        h.Quit();
-                        return fate == "killed in a write" ? 3u : 1;
-                    }
-                    if (fate == "a step refused") {
-                        return 1;
-                    }
-                    if (fate == "the disk full for a while") {
+                    if (fate is "a snapshot held" or "repair refused" or "a step refused") { return 1; }
+                    if (fate is "the disk full for a while") {
                         fullUntil = h.Now + Minute + (ulong)(random.NextDouble() * 2 * Minute);
+                    } else if (fate != "a quit in a save") {
+                        dead = fate != "quit during replacement";
+                        h.Quit();
+                        if (dead) { return fate == "killed in a write" ? 3u : 1; }
                     }
                 }
-                if (what is "create" or "write" or "mkdir" && h.Now < fullUntil) {
-                    return 1;
-                }
+                if (what is "create" or "write" or "mkdir" && h.Now < fullUntil) { return 1; }
                 try {
                     EndsWith(() => Does(what, path, to));
                 } catch (LawFailure e) {
@@ -373,9 +345,6 @@ public static unsafe partial class NodeLaws {
             var w = Of(0) != line[0] || (Of(1) == line[1] && Of(0)?.Checkpoint != from[0]) ? 0 : 1;
             Assert.True(w != 0 || !taken, "a sibling save by another copy is not a refused checkpoint");
             var name = Of(w)!.Checkpoint;
-            if (from[w] == name) {
-                return;                                                     // the same rename, tried again
-            }
             Assert.Equal(Next(line[w], worlds[w], from[w], name) ?? throw new LawFailure($"the line of world {w} stays, for the run did not go on from it"), Of(w), $"the line of world {w}");
             Assert.Equal(line[1 - w], Of(1 - w), "the other world's line");
             Assert.Equal(InstallRecord.Parse(records[^1]) with { Checkpoints = now.Checkpoints }, now, "the rest of the record");
@@ -402,8 +371,9 @@ public static unsafe partial class NodeLaws {
 
         /// <summary>What a world would have lost until now: a minute, or more where a save could not be kept.</summary>
         void Spent(int w, ulong since) {
-            if (copying != 0 && kept[w] <= copying && since <= (kept[w] == Second ? 2 * Minute : Minute) + Second + Late) { return; }
-            if (since > Minute + Late) {
+            // The first copy takes 61 seconds, delaying the other world and overlapping the next deadline by one second.
+            var wait = copying == 0 || kept[w] > copying ? 0 : kept[w] == Second && w == 1 ? Minute + Second : Second;
+            if (since > Minute + Late + wait) {
                 lost[w] = true;
                 Assert.True(MayLose || (w == 0 && fate == "another copy takes a world"), $"world {w} was not saved for {since} ns");
                 Assert.True(since <= (fate == "a step refused" ? 2u : 4) * (Minute + Late), $"world {w} was not saved again: {since} ns");
