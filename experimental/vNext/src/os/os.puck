@@ -1,6 +1,7 @@
 /// What the node and the GPU need of an operating system, which a module for each gives (src/os/linux, src/os/win).
 ///
-/// `os` is 4,096 bytes of the node's, zeroed before `open`, that the platform keeps what it needs in.
+/// Each call takes the same 4,096 bytes of the node's, zeroed before the window opens, that the platform keeps its own
+/// things in.
 interface Os platform {
   /// The address of vkGetInstanceProcAddr, or null where there is no Vulkan.
   fn vulkan(host: Host) -> ptr
