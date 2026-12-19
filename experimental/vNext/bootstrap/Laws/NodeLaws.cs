@@ -231,6 +231,40 @@ public static unsafe partial class NodeLaws {
     }
 
     /// <summary>
+    /// A world whose state holds a struct and an enum of another module, through an edit of both while the node runs it: the
+    /// members widened (including i64 and u64 to 128 bits), a name changed with its lineage and one added. The node's own reader takes the layouts, its migration
+    /// carries the numbers, and every tick's hash is the model's.
+    /// </summary>
+    [Law("node/shared-struct-switch")]
+    public static void SharedStructSwitch() {
+        const string moods = "module Moods\nexport enum Mood: u8 { calm = 0 angry = 7 retired tired = 2 from sleepy }\nexport struct Face { mood: Mood age: i16 seen: u8 low: i64 high: u64 }\n";
+        var edited = moods.Replace("u8 { calm = 0 angry = 7", "u32 { calm = 0 furious = 7 from angry glad = 9", StringComparison.Ordinal).Replace("age: i16", "years: i64 from age", StringComparison.Ordinal).Replace("seen: u8 low: i64 high: u64", "low: i128 high: u128 retired seen", StringComparison.Ordinal);
+        string Shape(string face) => Slices.Text.Replace("input steer", "import Moods\ninput steer", StringComparison.Ordinal).Replace("  vel: vec2 = (0, 0)\n", $"  vel: vec2 = (0, 0)\n  face: Moods.Face = {face}\n", StringComparison.Ordinal);
+        var session = new Session();
+        Compiled Made(string module, string face) {
+            var c = session.Compile([new Source("moods.puck", module), new Source("slice.puck", Shape(face))], true);
+            Assert.True(c.Succeeded, $"it composes:\n{string.Join("\n", c.Diagnostics)}");
+            session.Accept(c.Worlds.Single());
+            return c;
+        }
+        var first = Made(moods, "Moods.Face(mood = Moods.Mood.angry, age = -3, seen = 1, low = -5, high = 18446744073709551615)");
+        var second = Made(edited, "Moods.Face(mood = Moods.Mood.calm, years = 0, low = 0, high = 0)");
+        var (a, b) = (first.Worlds.Single(), second.Worlds.Single());
+        using var h = Host(first, second);
+        var recording = Record(Slice.World, 60);
+        var seen = Follow(h, 0, t => {
+            if (t == 5) {
+                Assert.True(Offer(h, 0, b.Plan.Hash, 20), "the world takes the edit");
+            }
+        });
+        h.Start(Boot(new BootWorld("slice", a.Plan.Hash, Slice.World, h.Store.Put(recording.Encode()))));
+        h.Settle();
+        Same(Model(Slice.World, recording, new Leg(0, a, "0.004"), new Leg(20, b, "0.004")), seen, h);
+        Assert.Equal(b.Plan.Hash, seen[^1].Plan, "it ends on the edit");
+        Stop(h);
+    }
+
+    /// <summary>
     /// Every way an update is refused before its tick: the node reports why, in the words of the code it names, holds nothing
     /// of the plan, and runs on as if it had never been offered. Then one that only the world's data refuses, at its tick
     /// (PLN20): the tick runs under the old plan with neutral input, and the world goes on.

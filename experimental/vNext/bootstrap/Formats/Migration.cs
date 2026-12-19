@@ -336,8 +336,10 @@ public static class Derive {
                 return;
             }
             switch (o, n) {
-                case (ScalarType os, ScalarType ns) when Widening(os.Kind, ns.Kind) is { } w:
-                    ops.Add(new MigrationOp.Extend(w.Signed, (uint)oAt, (uint)nAt, 1, w.From, w.To));
+                case (ScalarType or EnumType, ScalarType or EnumType) when Numbers(o, oAt, n, nAt, 1, path):
+                    return;
+                case (ArrayType { Element: EnumType or ScalarType } oa, ArrayType { Element: EnumType or ScalarType } na) when na.Count >= oa.Count && (oa.Element, na.Element) is not (ScalarType, ScalarType)
+                    && Numbers(oa.Element, oAt, na.Element, nAt, oa.Count, path):
                     return;
                 case (VecType ov, VecType nv) when ov.Count == nv.Count && Widening(ov.Element, nv.Element) is { } w:
                     ops.Add(new MigrationOp.Extend(w.Signed, (uint)oAt, (uint)nAt, (uint)ov.Count, w.From, w.To));
@@ -384,6 +386,61 @@ public static class Derive {
             }
             var whole = $"{instance}/{path}";
             throw new Refusal("LAY08", $"'{whole}' changes from {o} to {n}, which cannot be derived; keep the type, or add a migrate that assigns it") { Path = whole };
+        }
+
+        /// <summary>
+        /// Carries whole numbers, plain or an enum's, as they are or extended; false where neither does it. Between two enums
+        /// every number must still have its name, or have retired with it: what live state holds never changes its name unsaid.
+        /// </summary>
+        bool Numbers(LType o, int oAt, LType n, int nAt, int count, string path) {
+            static Scalar Whole(LType t) => t is EnumType e ? e.Whole : ((ScalarType)t).Kind;
+            var (from, to) = (Whole(o), Whole(n));
+            var widens = Widening(from, to);
+            if ((o is EnumType a && n is EnumType b && (!Renamed(a, b, path) || a.Set != b.Set)) || (from != to && widens is null)) {
+                return false;
+            }
+            ops.Add(widens is { } w ? new MigrationOp.Extend(w.Signed, (uint)oAt, (uint)nAt, (uint)count, w.From, w.To) : new MigrationOp.CopyBytes((uint)oAt, (uint)nAt, (uint)(count * Measure.ScalarSize(to))));
+            return true;
+        }
+
+        /// <summary>The lineage rules (spec/layout.md §5) for an enum's values; false where an authored migrate says what a changed number becomes.</summary>
+        bool Renamed(EnumType o, EnumType n, string path) {
+            var same = true;
+            void Number(EnumValue old, EnumValue now, bool retired) {
+                foreach (var alias in old.Was) {
+                    Lineage(now.Was.Contains(alias), $"{instance}/{Join(path, now.Key)}", alias, $"value '{Join(path, now.Key)}' lost the earlier key '{alias}'; keep its rename lineage");
+                }
+                if (old.Number == now.Number) {
+                    return;
+                }
+                same = false;
+                var whole = $"{instance}/{Join(path, now.Key)}";
+                if (retired || !authored) {
+                    var text = retired
+                        ? $"'{whole}' retires with {now.Number}, but its number {old.Number} stays reserved; retire it with {old.Number}"
+                        : $"'{whole}' has the number {now.Number}, and the state that runs holds it as {old.Number}; keep the number, or add a migrate that says by name what each becomes";
+                    throw new Refusal("LAY08", text) { Path = whole, Key = $"{old.Number}" };
+                }
+            }
+            EnumValue? Retired(string key) => n.Retired.FirstOrDefault(v => v.Key == key);
+            foreach (var r in o.Retired) {
+                var still = Retired(r.Key);
+                Lineage(still is not null, $"{instance}/{Join(path, r.Key)}", r.Key, $"value '{Join(path, r.Key)}' is no longer retired; keep 'retired {r.Key} = {r.Number}', since live state may hold it");
+                Number(r, still!, retired: true);
+            }
+            foreach (var v in o.Values) {
+                if (n.Values.FirstOrDefault(x => x.Key == v.Key || x.Was.Contains(v.Key)) is { } now) {
+                    Number(v, now, retired: false);
+                    continue;
+                }
+                if (n.Values.FirstOrDefault(x => x.Number == v.Number) is { } heir) {
+                    Lineage(false, $"{instance}/{Join(path, heir.Key)}", v.Key, $"value '{Join(path, v.Key)}' disappeared and '{heir.Key}' has its number {v.Number}; write '{heir.Key} = {heir.Number} from {v.Key}' if it is the same value renamed, or give it another number");
+                }
+                var gone = Retired(v.Key);
+                Lineage(gone is not null, $"{instance}/{Join(path, v.Key)}", v.Key, $"value '{Join(path, v.Key)}' disappeared and is not retired; add 'retired {v.Key} = {v.Number}' to the enum, or keep the value");
+                Number(v, gone!, retired: true);
+            }
+            return same;
         }
 
         static (bool Signed, byte From, byte To)? Widening(Scalar from, Scalar to) {

@@ -1,0 +1,3 @@
+meaning: a number outside the enum's u8
+defect: b is 256
+expect: refuse LAY15
