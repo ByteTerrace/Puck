@@ -115,7 +115,13 @@ public sealed unsafe partial class Native : IDisposable {
     [LibraryImport("kernel32")] private static partial byte RtlAddFunctionTable(nint rows, uint count, nint image);
     [LibraryImport("kernel32")] private static partial byte RtlDeleteFunctionTable(nint rows);
 
-    public void Dispose() => Memory.Free(Base, size);
+    public void Dispose() {
+        Memory.Free(Base, size);
+        if (stubs != 0) {
+            Memory.Free(stubs, Pages);
+            Memory.Free(notes, 4096);
+        }
+    }
 
     public static partial class Memory {
         public static nint Allocate(nuint size) {
