@@ -103,6 +103,7 @@ reads one record, replaced atomically (written to a temporary file, flushed, the
 ```
 puck-install 1
 channel <name>
+server <a.b.c.d:port>            optional: the channel server the stub asks for heads
 active <hash>                     the stub the selector launches
 previous <hash>                   the stub before it (64 zeros if none)
 trial <hash>                      a stub under trial (64 zeros if none)
@@ -126,6 +127,10 @@ world line, so the next plain run is the installed world again. A switch is the 
 command, so a replay that includes a hot update names it with `--switch`, ticks ascending; every plan it names must be in
 the store, or the run is refused before it starts. Every machine that replays the same arguments switches at the same tick,
 so their hashes agree across the update.
+
+With no arguments the selector uses its own directory as the store, and the stub the record's server, so a
+shortcut that carries no launch options starts the game; `selector setup <dir> <server> <channel> <digest>` is a
+player's whole install: it places the selector in `<dir>` and runs the first install there, the record naming the server.
 
 Stubs live in immutable directories `stubs/<hash>/puck.exe` (Windows) or `stubs/<hash>/puck` (Linux). The selector
 checks the SHA-256 of the stub it launches against the record. With a trial and `attempts 0`, it writes `attempts 1`,

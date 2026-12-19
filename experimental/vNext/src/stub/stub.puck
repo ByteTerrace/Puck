@@ -151,6 +151,8 @@ entry(start: ptr) -> u32 {
         }
       }
     }
+    // No server given: the record's, if it names one (spec/release.md §4).
+    if u64(server) == 0 { server = record_server(a, b) }
     if u64(server) != 0 {
       let updated = update(a, server, trial)
       if updated == 2 { return 2 }
@@ -963,7 +965,9 @@ fn first_install(root: ptr, server: ptr, channel: ptr, own_text: ptr) -> u32 {
   let out = stack(1024)
   var n = Bytes.append(out, 0, "puck-install 1\nchannel ")
   n = Bytes.append(out, u32(min(n, 512)), channel)
-  n = Bytes.append(out, u32(min(n, 600)), "\nactive ")
+  n = Bytes.append(out, u32(min(n, 560)), "\nserver ")
+  n = Bytes.append(out, u32(min(n, 580)), server)
+  n = Bytes.append(out, u32(min(n, 660)), "\nactive ")
   Bytes.copy(out + min(n, 700), own_text, 64)
   n = min(n, 700) + 64
   n = Bytes.append(out, u32(n), "\nprevious 0000000000000000000000000000000000000000000000000000000000000000\ntrial 0000000000000000000000000000000000000000000000000000000000000000\nattempts 0\nmanifest ")
@@ -982,6 +986,20 @@ fn first_install(root: ptr, server: ptr, channel: ptr, own_text: ptr) -> u32 {
   say_hex(accepted_name, 32)
   say("\n")
   return 0
+}
+
+// The install record's server line, zero-terminated into out, or null when it names none.
+fn record_server(root: ptr, out: ptr) -> ptr {
+  let record = stack(4096)
+  let count = Cas.read_record(root, "install", record, 4095)
+  if count == 18446744073709551615 { return null }
+  let value = line_value(record, count, "server ")
+  if u64(value) == 0 { return null }
+  var n: u64 = 0
+  while n < 64 and load(u8, value + n) != 10 bound 64 { n = n + 1 }
+  Bytes.copy(out, value, n)
+  store(u8, out + n, 0)
+  return out
 }
 
 // Whether 64 hex digits at text spell the 32 bytes at bytes.
