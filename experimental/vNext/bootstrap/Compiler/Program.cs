@@ -82,7 +82,8 @@ public static class Program {
             Console.WriteLine($"module {m.Name} {(m.Code is null ? "no image (it imports from the OS, so it links into a program)" : $"image {m.Image}")} interface {m.Interface.Hash} build {m.BuildKey}");
         }
         foreach (var w in result.Worlds) {
-            Console.WriteLine($"world {w.World} plan {w.Plan.Hash} sim {w.Plan.SimPlan} cpu {w.Plan.Budget.CpuNeed} of {w.Plan.Budget.CpuDeclared}, tick {w.Plan.Budget.TickOps} operations, stack {w.Plan.Budget.StackBytes}");
+            Console.WriteLine(w.Plan.Kind == Formats.PlanKind.Node ? $"node {w.World} plan {w.Plan.Hash} os {w.Plan.Os.ToString().ToLowerInvariant()}, stack {w.Plan.Budget.StackBytes}, pools {string.Join(", ", w.Plan.Budget.Pools.Select(p => $"{p.Name} {p.Bytes}"))}"
+                : $"world {w.World} plan {w.Plan.Hash} sim {w.Plan.SimPlan} cpu {w.Plan.Budget.CpuNeed} of {w.Plan.Budget.CpuDeclared}, tick {w.Plan.Budget.TickOps} operations, stack {w.Plan.Budget.StackBytes}");
             foreach (var d in w.Dropped) {
                 Console.WriteLine($"  a switch drops {d}");
             }

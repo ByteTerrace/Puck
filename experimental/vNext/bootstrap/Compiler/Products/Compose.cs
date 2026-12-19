@@ -24,7 +24,9 @@ public static class Composer {
             if (made is not null) {
                 made.Plan.Validate();
                 made.Plan.CheckLayouts(made.Layout);
-                Budgets.CheckCpu(world.Name, made.Plan, predecessors.Select(p => p.Plan), made.Layout);
+                if (world.Node is null) {
+                    Budgets.CheckCpu(world.Name, made.Plan, predecessors.Select(p => p.Plan), made.Layout);
+                }
                 Binding.Check(made.Plan, d => modules.Values.First(m => m.Image == d).Code!);
             }
             return made;
@@ -64,15 +66,27 @@ public static class Composer {
             return hash;
         }
         var (block, seats, ports) = WorldBlock(world);
-        var stick = Keep(StickLayout);
+        var stick = world.Node is null ? Keep(StickLayout) : Digest.Zero;  // a node has no seats
         var blocks = new List<Block> {
             new("_world", Seq<string>.Empty, Keep(block), 0, (uint)block.Size, Block.None, Block.None, Block.None, Seq<uint>.Empty, Seq<uint>.Empty),
         };
+        if (world.Node is { } owner && world.Instances.FirstOrDefault(i => i.Key == owner.Entry) is { } entry
+            && modules[entry.Module].State.Root.Fields.FirstOrDefault(f => f.Key == "worlds")?.Type is ArrayType table && table.Count != owner.Worlds) {
+            // The plan's limit and the table it admits worlds to are one number, said where each is read.
+            var limit = world.Syntax.All(SyntaxKind.Limit).First(l => Checker.NameOf(l, 0) == "worlds").Token(TokenKind.Number)!.Value;
+            diagnostics.Add("W011", world.Source, limit.Span, $"'worlds' is {owner.Worlds}, and the world table in {entry.Module}'s state holds {table.Count}; make them one number", new Edit(limit.Span, $"{table.Count}"));
+            return null;
+        }
         var code = new List<CodeEntry>();
         foreach (var i in world.Instances) {
             if (Native(modules[i.Module], modules) is { } native) {
-                var node = world.Syntax.All(SyntaxKind.Instance).First(n => Checker.NameOf(n, 0) == i.Key);
-                diagnostics.Add("W008", world.Source, i.Span, $"'{native}' imports from the OS, which only a program does; a world's modules reach it through the node", new Edit(node.Span, ""));
+                var placed = WorldSymbol.Placed(world.Syntax).First(n => Checker.NameOf(n, 0) == i.Key);
+                diagnostics.Add("W008", world.Source, i.Span, $"'{native}' imports from the OS, which only a program does; {(world.Node is null ? "a world's modules reach it through the node" : "a node finds each function with host.sym")}", new Edit(placed.Span, ""));
+                return null;
+            }
+            if (world.Node is not null && modules[i.Module].Pass is not null) {
+                var placed = WorldSymbol.Placed(world.Syntax).First(n => Checker.NameOf(n, 0) == i.Key);
+                diagnostics.Add("W010", world.Source, i.Span, $"'{i.Module}' has a pass, which only a world's frame draws; instance it in a world", new Edit(placed.Span, "", StandIn: true));
                 return null;
             }
         }
@@ -90,7 +104,7 @@ public static class Composer {
         }
         uint Input(string source) => seats.FindIndex(s => s.Name == source) is >= 0 and var i ? (uint)block.Locate($"seat_{seats[i].Name}").Offset
             : (uint)block.Locate($"port_{source}/record").Offset;  // a sampled read points at the record (spec/plan.md §3)
-        var end = (uint)block.Size;
+        var end = Math.Max((uint)block.Size, 1);  // an instance never shares the world block's offset, even when that block is empty
         foreach (var i in world.Instances) {
             var m = modules[i.Module];
             var offset = Align(end, 64);
@@ -103,7 +117,9 @@ public static class Composer {
         if (frame is not null) {
             bytes[frame.Hash] = frame.Encode();
         }
-        var plan = new Plan(PlanKind.World, PlanOs.Any, world.Name, world.Rate, Align(Math.Max(end, 1), StateHash.BlockSize), Block.None, Block.None,
+        var node = world.Node;
+        var plan = new Plan(node is null ? PlanKind.World : PlanKind.Node, node?.Os ?? PlanOs.Any, node is null ? world.Name : "node", world.Rate, Align(end, StateHash.BlockSize),
+            node is null ? Block.None : (uint)blocks.FindIndex(b => b.Key == node.Entry), node?.RunOrdinal ?? Block.None,
             code.ToArray(), blocks.ToArray(), schedule, Seq<Copy>.Empty,
             seats.Select(s => new Seat(s.Name, stick, (uint)block.Locate($"seat_{s.Name}").Offset)).ToArray(),
             ports.Select(p => new Port(p.Name, PortKind.SampledIn, stick, (uint)block.Locate($"port_{p.Name}").Offset, 1, (uint)StickLayout.Size, $"{p.World}.{p.Export}")).ToArray(),
@@ -111,7 +127,9 @@ public static class Composer {
             Seq<MigrationEntry>.Empty, presentSize, present, frame is null ? Seq<TargetProgram>.Empty : new[] { new TargetProgram(TargetProgram.SpirV, frame.Hash) },
             new Budget(world.Cpu, 0, world.Gpu, 0,
                 world.Instances.Aggregate(0UL, (sum, i) => sum + modules[i.Module].Operations), FrameOperations(frame),
-                world.Instances.Select(i => modules[i.Module].Stack).DefaultIfEmpty(0UL).Max(), world.Bake, world.Targets.ToArray()));
+                world.Instances.Select(i => modules[i.Module].Stack).DefaultIfEmpty(0UL).Max(), world.Bake, world.Targets.ToArray()) {
+                MaxWorlds = node?.Worlds ?? 0, MaxRetiring = node?.Retiring ?? 0, Pools = node?.Pools.ToArray() ?? Seq<NodePool>.Empty,
+            });
         var all = new Dictionary<Digest, LayoutDescriptor>(layouts);
         foreach (var (d, l) in predecessors.SelectMany(p => p.Layouts)) {
             all[d] = l;
@@ -133,7 +151,8 @@ public static class Composer {
             return null;
         }
         plan = plan with { Migrations = migrations.OrderBy(m => m.From.ToString(), StringComparer.Ordinal).ToArray() };
-        plan = plan with { Budget = plan.Budget with { CpuNeed = Budgets.CpuNeed(plan, predecessors.Select(p => p.Plan), d => all[d]) } };
+        // A node's memory is its arena and its pools, which it declares whole (spec/budget.md §5): it has no need to derive.
+        plan = node is not null ? plan : plan with { Budget = plan.Budget with { CpuNeed = Budgets.CpuNeed(plan, predecessors.Select(p => p.Plan), d => all[d]) } };
         bytes[plan.Hash] = plan.Encode();
         return new WorldProduct(world.Name, plan, frame, bytes, layouts) { Dropped = dropped };
     }
@@ -214,7 +233,7 @@ public static class Composer {
             return;
         }
         if (path.Length == 1 && r.Key is { } earlier) {
-            var node = world.Syntax.All(SyntaxKind.Instance).First(i => Checker.NameOf(i, 0) == instance.Key);
+            var node = WorldSymbol.Placed(world.Syntax).First(i => Checker.NameOf(i, 0) == instance.Key);
             diagnostics.Add(r.Code, world.Source, instance.Span, r.Text, new Edit(Span.At(node.Span.End), instance.Was.Count == 0 ? $" from {earlier}" : $", {earlier}"));
             return;
         }

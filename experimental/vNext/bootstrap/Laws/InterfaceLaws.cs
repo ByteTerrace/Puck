@@ -4,7 +4,7 @@ using Puck.Formats;
 namespace Puck.Laws;
 
 /// <summary>
-/// Declared interfaces (spec/lang.md §7): the hash is the declaration's own (its name, signatures, types, effects and cost
+/// Declared interfaces (spec/lang.md §9): the hash is the declaration's own (its name, signatures, types, effects and cost
 /// ceilings), every implementation conforms to it and carries it, so an importer's image is one image whichever
 /// implementation a plan binds; a platform interface makes its implementations os modules, which alone (with programs and
 /// library modules) declare fixed conventions and call host.sym.

@@ -1,0 +1,65 @@
+// Reads a format's fields in order, and stops for good at the first that its bytes do not hold.
+module Reader
+
+struct Cursor { at: ptr left: u64 stopped: u32 }
+
+// A cursor is 24 bytes, 8-aligned.
+export fn open(r: &Cursor, from: ptr, count: u64) {
+  r.at = from
+  r.left = count
+  r.stopped = 0
+}
+
+export fn left(r: &Cursor) -> u64 { return r.left }
+export fn place(r: &Cursor) -> ptr { return r.at }
+export fn stopped(r: &Cursor) -> bool { return r.stopped != 0 }
+export fn stop(r: &Cursor) { r.stopped = 1 }
+
+// The next bytes, stepped over: where they are, or null when there are fewer.
+export fn skip(r: &Cursor, count: u64) -> ptr {
+  let at = r.at
+  if r.stopped != 0 or count > r.left {
+    r.stopped = 1
+    return null
+  }
+  r.at = at + count
+  r.left = wrap(r.left - count)
+  return at
+}
+
+export fn byte(r: &Cursor) -> u32 {
+  let at = skip(&r, 1)
+  return if at == null then 0 else u32(load(u8, at))
+}
+
+export fn half(r: &Cursor) -> u32 {
+  let at = skip(&r, 2)
+  return if at == null then 0 else u32(load(u16, at))
+}
+
+export fn word(r: &Cursor) -> u32 {
+  let at = skip(&r, 4)
+  return if at == null then 0 else load(u32, at)
+}
+
+export fn long(r: &Cursor) -> u64 {
+  let at = skip(&r, 8)
+  return if at == null then 0 else load(u64, at)
+}
+
+// A str (u16 length, then its bytes): where it starts, or null.
+export fn string(r: &Cursor) -> ptr {
+  let at = skip(&r, 2)
+  if at == null { return null }
+  return if skip(&r, u64(load(u16, at))) == null then null else at
+}
+
+// How many entries follow; each takes a byte at least, so more than the bytes left is a cut.
+export fn entries(r: &Cursor) -> u32 {
+  let n = word(&r)
+  if u64(n) > r.left {
+    r.stopped = 1
+    return 0
+  }
+  return n
+}

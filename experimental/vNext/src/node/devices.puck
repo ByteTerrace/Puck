@@ -1,0 +1,88 @@
+// What devices do, on its way to seats. The os module pushes raw events into one bounded ring from its thread; the tick
+// thread takes them at each tick's boundary and keeps each device's newest state. A seat's command is then made from that
+// state for the layout the world declares: how a device reaches a seat is the node's to say, and no os module's.
+//
+// Events of every kind have their number now. Only a pad's reaches a seat, since a Stick is the one layout a seat has.
+module Devices
+import Bytes
+import Inputs
+import Plans
+
+struct Event {
+  kind: u32      // 1 pad, 2 key, 3 text, 4 pointer, 5 touch
+  device: u32    // which of its kind, from 0
+  time: u64      // host nanoseconds, for latency figures only
+  data: [u32; 4] // a pad: x and y as i16 in the low and high half, then its buttons
+}
+struct Ring { pushed: u32 taken: u32 lost: u32 zero: u32 events: [Event; 256] }
+struct Pads { sticks: [u64; 4] }
+
+const pads: u32 = 4
+
+export fn room() -> u64 { return size(Ring) }
+
+// From the os module's thread: false when the ring is full, and the event is counted lost.
+export fn push(ring: &Ring, kind: u32, device: u32, time: u64, a: u32, b: u32) -> bool {
+  let at = ring.pushed
+  if wrap(at - ring.taken) >= 256 {
+    ring.lost = wrap(ring.lost + 1)
+    return false
+  }
+  let i = at & 255
+  ring.events[i].kind = kind
+  ring.events[i].device = device
+  ring.events[i].time = time
+  ring.events[i].data[0] = a
+  ring.events[i].data[1] = b
+  ring.pushed = wrap(at + 1)  // the event is whole before this says so
+  return true
+}
+
+// From the tick thread: every event so far, into the state seats are read from (Pads, 32 bytes).
+export fn take(ring: &Ring, state: &Pads) {
+  while ring.taken != ring.pushed bound 256 {
+    let i = ring.taken & 255
+    let device = ring.events[i].device
+    if ring.events[i].kind == 1 and device < pads {
+      let axes = ring.events[i].data[0]
+      state.sticks[device & 3] = u64(axis(axes & 0xffff)) | u64(axis(axes >> 16)) << 16 | u64(ring.events[i].data[1] & 0xffff) << 32
+    }
+    ring.taken = wrap(ring.taken + 1)
+  }
+}
+
+// An axis is -32767 to 32767, so one deflection has one encoding (spec/arithmetic.md §2).
+fn axis(x: u32) -> u32 { return if x == 0x8000 then 0x8001 else x }
+
+// The Stick's descriptor, by hash: the one layout a pad fills.
+const stick: [u8; 32] = (
+  0xdd, 0xbd, 0x11, 0xf0, 0x76, 0x0b, 0x91, 0x5d,
+  0x4a, 0x2a, 0xd5, 0xf3, 0x2d, 0x43, 0xc8, 0xaa,
+  0x06, 0x91, 0xbd, 0xab, 0xcf, 0x40, 0x02, 0xd8,
+  0xf6, 0x5d, 0x25, 0x23, 0xbd, 0x6b, 0x68, 0x72)
+
+// Whether a device reaches every seat the plan declares: 0, or 6003.
+export fn reaches(plan: ptr) -> u32 {
+  for i in 0..Plans.seats(plan) bound 65535 {
+    if not Bytes.equal(Plans.seat_layout(plan, i), address(stick), 32) { return 6003 }
+  }
+  return 0
+}
+
+// Writes the commands of a TickInput from the state: seat n takes pad n, and a seat at rest is left out (INP05). Gives the
+// address after them.
+export fn commands(state: &Pads, plan: ptr, list: ptr) -> ptr {
+  store(u16, list, 0)
+  var at = list + 2
+  for i in 0..min(Plans.seats(plan), pads) bound 4 {
+    let held = state.sticks[i & 3]
+    if held == 0 { continue }
+    store(u16, at, u16(i & 3))
+    store(u16, at + 2, 6)
+    store(u32, at + 4, wrap(u32(held)))
+    store(u16, at + 8, wrap(u16(held >> 32)))
+    at = at + 10
+    store(u16, list, wrap(load(u16, list) + 1))
+  }
+  return at
+}

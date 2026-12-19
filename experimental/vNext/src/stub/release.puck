@@ -1,6 +1,7 @@
 // The release texts the stub reads (spec/release.md §1 and §2), parsed canonically in the order bootstrap/Formats'
 // reader checks them, each refusal given as its REL number: the manifest and the signer certificate. Signatures are
-// checked for their encoding here; whether they verify is std.crypto's (see verify in stub.puck).
+// checked for their encoding here, and keys for lying on the curve; whether a signature verifies is the update's
+// (std.P384, through verified in stub.puck).
 //
 // A text is split into lines first: lines is a table of 16-byte entries (start u64, length u64) the caller owns, room
 // for capacity lines.
@@ -243,7 +244,7 @@ export fn certificate(text: ptr, size: u64, lines: ptr, capacity: u32, c: ptr) -
   if r != 0 { return r }
   r = scheme_hex(text, f, 97, c)
   if r != 0 { return r }
-  if P384.check_point(c, 97) != 0 { return 21 }
+  if not P384.on_curve(c, 97) { return 21 }
   r = take(text, lines, count, 2, "channels", 1, f)
   if r != 0 { return r }
   let list = field_at(f, 1)
@@ -275,7 +276,7 @@ export fn certificate(text: ptr, size: u64, lines: ptr, capacity: u32, c: ptr) -
   if r != 0 { return r }
   r = scheme_hex(text, f, 97, c + 128)
   if r != 0 { return r }
-  if P384.check_point(c + 128, 97) != 0 { return 21 }
+  if not P384.on_curve(c + 128, 97) { return 21 }
   store(u64, c + 232, if count > 5 then line_start(lines, 5) else size)
   r = take(text, lines, count, 5, "signature", 2, f)
   if r != 0 { return r }
