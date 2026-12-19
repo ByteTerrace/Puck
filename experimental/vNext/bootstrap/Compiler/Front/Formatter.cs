@@ -301,9 +301,11 @@ public sealed class Formatter {
                     case Word w: Write(w.Text, by); break;
                     case BlockText block:
                         Write(Lexer.Quotes, by);
-                        foreach (var part in block.Value.Split('\n')) {
+                        foreach (var range in block.Value.AsSpan().Split('\n')) {
+                            var part = block.Value.AsSpan(range);
                             made.Append('\n');
-                            if (part.Length != 0) { made.Append(' ', by).Append(part); }
+                            if (!part.IsEmpty) { made.Append(' ', by).Append(part); }
+                            if (part.EndsWith('\r')) { made.Append('\r'); } // keep a literal CR before the line end
                         }
                         made.Append('\n');
                         (line, column, written) = (made.Length, 0, false);

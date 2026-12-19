@@ -223,12 +223,12 @@ public sealed partial class Checker {
     Expr String(Syntax s, Ty? want) {
         var text = s.Tree.TokenAt(s.First).Value!;
         if (want == Ty.Ptr) { text += "\0"; }
-        if (text.Length > 0 && !strings.ContainsKey(text)) {
-            var name = $"text_{strings.Count}";
+        if (!strings.TryGetValue(text, out var name) && text.Length > 0) {
+            name = $"text_{strings.Count}";
             strings.Add(text, name);
             module.Tables.Add(new Table(name, PType.Of(Kind.U8), System.Text.Encoding.UTF8.GetBytes(text).Select(b => (UInt128)b).ToArray()));
         }
-        Expr address = text.Length == 0 ? Constant(Ty.Ptr, 0) : new SymbolAddress(strings[text]);
+        Expr address = name is null ? Constant(Ty.Ptr, 0) : new SymbolAddress(name);
         if (want != Ty.Ptr) {
             current.Effect |= Effect.Sim;
             return View(new Ty.View(Byte, false), address, Number(System.Text.Encoding.UTF8.GetByteCount(text)));
@@ -1071,7 +1071,7 @@ public sealed partial class Checker {
         }
         var (l, r) = (s.Nodes[1], s.Nodes[2]);
         Expr a, b;
-        if (Flexible(l) && !Flexible(r)) {
+        if ((Flexible(l) || l.Kind == SyntaxKind.Text) && !Flexible(r) && r.Kind != SyntaxKind.Text) {
             b = Arm(r, false, want);
             a = Arm(l, true, b.Type.IsUnknown ? want : b.Type);
         } else {

@@ -99,8 +99,10 @@ public static class Lexer {
     // Look ahead without taking the body until the closing margin is known.
     static string Lines(Source source, ref int i, Diagnostics diagnostics) {
         var s = source.Text;
-        var first = s.IndexOf('\n', i) + 1;
-        if (first > 0 && s.AsSpan(i, first - i - 1).TrimEnd('\r').TrimEnd(' ').IsEmpty) {
+        var first = i;
+        while (first < s.Length && s[first] == ' ') { first++; }
+        if (first < s.Length && s[first] == '\r') { first++; }
+        if (first < s.Length && s[first++] == '\n') {
             for (var line = first; line > 0; line = s.IndexOf('\n', line) + 1) {
                 var at = line;
                 while (at < s.Length && s[at] is ' ' or '\t') { at++; }
@@ -124,7 +126,7 @@ public static class Lexer {
                 return text.ToString();
             }
         }
-        diagnostics.Add("L003", source, new Span(i - 3, i), $"open with {Quotes} at the end of a line and close with {Quotes} at the start of another");
+        diagnostics.Add("L003", source, new Span(i - 3, i), $"unclosed text: end a line with {Quotes} and begin another with {Quotes}");
         return "";
     }
 

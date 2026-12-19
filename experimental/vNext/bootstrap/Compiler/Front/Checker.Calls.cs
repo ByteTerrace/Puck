@@ -437,7 +437,7 @@ public sealed partial class Checker {
                 return Claimed(s);
             case "load": {
                 var type = MemoryType(first);
-                var from = Unwrapped(() => TableView(args[1].Value) is { } table ? View(table.Type, table.At, table.Length) : Bind(args[1].Value, Ty.Ptr));
+                var from = Unwrapped(() => TableView(args[1].Value) is { } table ? View(table.Type, table.At, table.Length) : Bind(args[1].Value, null));
                 if (type is not null && See(from) is { } bytes) {
                     return Start(type, bytes, args[1].Value, first, Stand(s.Span, Zero(type))) ? Through(type, After(bytes.First, Vouch(bytes.At)), true) : UnknownValue;
                 }

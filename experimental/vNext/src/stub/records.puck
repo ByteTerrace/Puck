@@ -287,13 +287,21 @@ export fn refuse(root: ptr) -> u32 {
     n = Bytes.append(
       to = message,
       at = 0,
-      text = "refused REL17: install-a and install-b have the same number but disagree. Nothing was changed. Keep a copy of the whole game folder, then restore both files from the same backup.\n",
+      text = """
+      refused REL17: install-a and install-b have the same number but disagree. Nothing was changed.
+      Keep a copy of the whole game folder, then restore both files from the same backup.
+
+      """,
     )
   } else if why == Found.newer {
     n = Bytes.append(
       to = message,
       at = 0,
-      text = "refused REL17: a newer Puck wrote this game's install record. Nothing was changed. Start the game with the newer Puck.\n",
+      text = """
+      refused REL17: a newer Puck wrote this game's install record. Nothing was changed.
+      Start the game with the newer Puck.
+
+      """,
     )
   } else if has_saves(root = root) {
     n = Bytes.append(

@@ -32,8 +32,9 @@ public static class Files {
             var read = stream.Read(bytes[left..]);
             var input = bytes[..(left + read)];
             var status = System.Text.Unicode.Utf8.ToUtf16(input, chunk, out var used, out var count, replaceInvalidSequences: false, isFinalBlock: read == 0);
-            Source.CheckLength(path, text.Length + count);
-            text.Append(chunk[..count]);
+            var start = stream.Position == input.Length && count > 0 && chunk[0] == '\uFEFF' ? 1 : 0;
+            Source.CheckLength(path, text.Length + count - start);
+            text.Append(chunk[start..count]);
             if (status == System.Buffers.OperationStatus.InvalidData) {
                 var (line, column) = new Source(path, text.ToString()).Position(text.Length);
                 throw new Refusal("L007", $"{path}:{line}:{column}: invalid UTF-8 at byte {stream.Position - input.Length + used + 1}");
