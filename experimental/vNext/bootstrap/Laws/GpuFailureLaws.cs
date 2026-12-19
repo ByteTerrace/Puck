@@ -1,3 +1,5 @@
+using Puck.Formats;
+
 namespace Puck.Laws;
 
 public static unsafe partial class GpuCallLaws {
@@ -313,6 +315,32 @@ public static unsafe partial class GpuCallLaws {
             Assert.True(w.Present(), "the replacement works");
             Assert.Equal(2UL, w.Gpu["swapchains.builds"], "a fresh swapchain, with no retired predecessor given to Vulkan");
         }
+    }
+
+    [Law("gpu/last-fixed32")]
+    public static void LastFixed32() {
+        using var w = new Window();
+        var s = w.Driver;
+        const int bytes = 1024;
+        var frame = FrameProgram.Decode(Programs().Slice);
+        var pass = frame.Passes[0] with { Push = new PushSource[] { new(PushSource.PresentFixed32, 0, 2, bytes - 8, 1) } };
+        var program = frame with { Passes = new[] { pass } };
+        program.Validate(bytes);
+        var encoded = program.Encode();
+        var region = s.Room(64 + (3 * (64 + (2 * bytes))));
+        var slot = region + 64;
+        var schema = Digest.Of("two trailing fixed32"u8).Bytes;
+        schema.CopyTo(new Span<byte>((void*)(slot + 16), 32));
+        (*(ulong*)slot, *(ulong*)(slot + 8), *(uint*)(slot + 52)) = (2, 2, 1);
+        var end = slot + 64 + (2 * bytes);
+        (*(int*)(end - 8), *(int*)(end - 4)) = (65536, -131072);
+        *(ulong*)region = 2 << 2;
+        Assert.Equal(0L, s.Call("Drawing", "prepare", s.Table, w.Device, w.Drawing, 0, s.Room(encoded), encoded.Length, bytes, s.Room(schema)), "prepare");
+        Assert.True(w.Begin(), "begin");
+        Assert.Equal(0L, s.Call("Drawing", "execute", s.Table, w.Device, w.Drawing, w.Gpu.At("view"), 0, region, (2 << 16) + 32768), "draw");
+        Assert.True(w.Present(), "present");
+        var pushed = s.Lines.Single(l => l.StartsWith("vkCmdPushConstants(", StringComparison.Ordinal));
+        Assert.True(pushed.Contains("32 bytes 0000003f000080bf", StringComparison.Ordinal), $"halfway to (1, -2) is (0.5, -1), got {pushed}");
     }
 
     [Law("gpu/window-and-view")]
