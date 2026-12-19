@@ -180,13 +180,13 @@ in: src/node/inputs.puck
 laws: node/
 
 bug: a boot record's worlds may repeat
-in: src/node/boots.puck
+in: src/std/boots.puck
 - Bytes.order(last + 32, 32, entry + 32, 32) >= 0 { return false }
 + Bytes.order(last + 32, 32, entry + 32, 32) > 0 { return false }
 laws: node/
 
 bug: a world's scheduled switches are the next world's
-in: src/node/boots.puck
+in: src/std/boots.puck
 - for j in 0..i bound 4294967295 { index = wrap(index
 + for j in 0..sat(i - 1) bound 4294967295 { index = wrap(index
 laws: node/

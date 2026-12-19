@@ -3,7 +3,9 @@
 module Boots
 import Bytes
 
-struct Boot {
+// The stub writes these (src/stub/stub.puck, boot), and the node reads them where they lie.
+export const version: u32 = 2
+export struct Boot {
   version: u32 bytes: u32 reason: u32 ordinal: u32
   sequence: u64 manifest: [u8; 32] plan: [u8; 32]
   worlds: u32 flags: u32   // bit 0: each world of devices keeps what its seats do
@@ -11,10 +13,12 @@ struct Boot {
 // A world to run, and a switch of its schedule: read where they lie in the record.
 export struct Entry { plan: [u8; 32] world: [u8; 32] recording: [u8; 32] length: u32 family: [u8; 64] switches: u32 }
 export struct Scheduled { at: u64 plan: [u8; 32] }
+// A world's checkpoint and the one it continued: zeros for one it lacks.
+export struct Kept { newer: [u8; 32] older: [u8; 32] }
 
 // Whether the record is one this node reads, whole and in order (ABI06).
 export fn good(boot: &Boot) -> bool {
-  if boot.version != 2 or boot.reason < 1 or boot.reason > 3 or boot.flags > 1 { return false }
+  if boot.version != version or boot.reason < 1 or boot.reason > 3 or boot.flags > 1 { return false }
   var offset = size(Boot) + u64(boot.worlds) * size(Entry)
   if offset > u64(boot.bytes) { return false }
   for i in 0..boot.worlds bound 4294967295 {
@@ -39,7 +43,7 @@ export fn good(boot: &Boot) -> bool {
     }
     offset = end
   }
-  return wrap(offset + u64(boot.worlds) * 64) == u64(boot.bytes)
+  return wrap(offset + u64(boot.worlds) * size(Kept)) == u64(boot.bytes)
 }
 
 export fn reason(boot: &Boot) -> u32 { return boot.reason }
@@ -61,7 +65,8 @@ export fn scheduled(boot: ptr, i: u32, k: u32) -> ptr {
 }
 
 // The checkpoint world i resumes from (spec/input.md §4), after every world's switches; zero: it has none, and starts at its plan's genesis.
-export fn checkpoint(boot: ptr, i: u32) -> ptr { return scheduled(boot, Boot(boot).worlds, 0) + u64(i) * 64 }
+export fn checkpoint(boot: ptr, i: u32) -> ptr { return address(Kept(kept(boot, i)).newer) }
+fn kept(boot: ptr, i: u32) -> ptr { return scheduled(boot, Boot(boot).worlds, 0) + u64(i) * size(Kept) }
 
 // The one that checkpoint continued, which it resumes from when the first is damaged or refused; zero: none.
-export fn older(boot: ptr, i: u32) -> ptr { return checkpoint(boot, i) + 32 }
+export fn older(boot: ptr, i: u32) -> ptr { return address(Kept(kept(boot, i)).older) }

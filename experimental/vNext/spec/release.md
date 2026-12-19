@@ -200,7 +200,7 @@ so shutdown can still cut these tries short. A user may set the system's times s
 **Two copies on one store.** Whoever changes the record reads it, makes the new one and replaces it only while it is still the one it
 read, byte for byte; else another copy of the game has replaced it, and it begins again from that one (`Cas.replace_install`, laws
 `stub/copies-record` and `stub/copies-checkpoint`). `<store>/lock`, a file the system releases when its holder ends, keeps two copies from doing
-that at once. A writer waits at most half a second to acquire it. A timeout or a filesystem that refuses locking costs this write
+that at once. A writer waits at most half a second to acquire it. A timeout or a refused lock costs this write
 (REL23), including any progress since the last saved checkpoint. The earlier record stands. The next write tries for the lock again.
 A slow holder can resume after any delay. An unlocked comparison and rename would let it erase a successful intervening checkpoint
 (law `stub/slow-writer`). Even the first install checks for an existing record under this lock. Repeating that install may finish
@@ -210,6 +210,11 @@ The acquisition order is `open` (shared after cleanup), then `trial` (selector o
 The selector releases `lock` before waiting for a child. The child needs no `trial` lock. A second selector can run the active release
 while the first waits, even if the trial hangs. Without a shared `open` the process only reads the store, and tries for it again at each write. Without `trial` the
 selector leaves a pending trial alone (law `stub/unavailable-locks`). This requires a filesystem that enforces the locks it grants.
+
+A file system that has no locks says so: on Linux `flock` answers `ENOLCK`, `ENOSYS` or `EOPNOTSUPP`. Every lock then counts as held, and
+each program says so once. Refusing would lose every session played there and every update, and what it would prevent is rare: two
+copies at once from such a disk may lose one's change of the record or try a stub twice. A world is guarded by its line all the
+same, which takes no checkpoint that does not continue it (`REL34`). Any other refusal of a lock still costs the write (law `stub/no-flock`).
 
 An update compares the active stub, manifest, trial and tried head again after downloading. A change to the selected stub sends the
 child back to the selector (exit 2). The selector passes the expected stub hash with `--selected` so the child checks it against
@@ -243,7 +248,7 @@ launches `previous`, and with no stub whole it refuses (law `stub/damaged-stub`)
 then launches the trial with `--trial`, which writes `attempts 2` before anything else; a trial that reaches a healthy running node acknowledges by rewriting the record
 (`active` = trial, `previous` = the old active, `trial` zero, `attempts 0`, `manifest` and `sequence` from the `tried` line, which
 goes): healthy is the node's judgment, given by
-`host.ready` (`spec/abi.md` §5, entry 27) once its worlds have started and each has completed a tick, and a crash after
+`host.ready` (`spec/abi.md` §5, entry 27) once its worlds have started and each has completed a tick (but for lost ones, below), and a crash after
 it is the node's or a plan's, not the stub's, so it is not rolled back. Otherwise (the trial exits, crashes or never
 acknowledges, or `attempts` was already 2) the selector clears the trial and launches `active`. Where it cannot write the record (a full
 disk, a program that holds it) it says `REL23` and launches `active` as the record stands: a trial not yet made waits for a launch that can write (law `stub/selector-held`).
@@ -254,6 +259,16 @@ begins stops two (law `stub/trial-interrupted`). The selector holds `<store>/tri
 holder ends, for as long as a trial runs: a second copy of the game that meets it launches `active` and leaves the record alone
 (law `stub/copies-trial`). No step leaves the
 machine without a launchable stub (the attack on C 11's two renames).
+
+**A world whose saves are lost does not count against a trial.** Neither its checkpoint nor the one before it is there whole, by hash: the
+checkpoint or its snapshot is missing, or its bytes do not hash to its name. No release could read it, so it says nothing of this one, and
+its player would otherwise get no new stub until they mend or drop the world. Where every world is such a one, the node is healthy once it has run
+for five seconds after the last of them was given up. Any other reason counts as before: a save that is whole and refused, a plan that does
+not load, a file that is held. One weakness is accepted: a stub that damages whole files, or misreads them as damaged, would be promoted
+by this. A trial writes checkpoints under new names and never over a whole object, and it reads its manifest, node plan and images by the same
+code and hash before any world, so such a fault would have to spare those; telling it apart needs a memory of what each world did under the
+installed release, a new entry of the HostTable and a new field in the record that three programs read. (Laws `node/trial-lost-saves` and
+`stub/trial-lost-saves`.)
 
 **A stub and its release go together.** A node plan may need what only its release's stub has, so `manifest` and `sequence` stay the
 release the active stub runs while another is tried, and `tried` names the one on trial, which the stub run with `--trial` launches. A

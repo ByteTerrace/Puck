@@ -190,6 +190,47 @@ public static class NodeAdmissionLaws {
         }
     }
 
+    /// <summary>
+    /// A world whose saves are all missing or damaged, by their hashes, could be read by no release, so it does not keep a trial from being
+    /// promoted: beside a world that ticks, ready comes with that tick, and alone once the node has run for five seconds after its verdict. A save that is
+    /// whole and refused counts against the trial.
+    /// </summary>
+    [Law("node/trial-lost-saves")]
+    public static unsafe void TrialLostSaves() {
+        const string source = """
+            module Probe
+            cell seen
+            export fn ready() { let was = add(u32, address(seen), 1) }
+            export fn result() -> ptr { return address(seen) }
+            """;
+        var ids = new[] { Slice.World, Digest.Of("another world"u8) }.Order().ToArray();
+        // A save as version 1 had it: whole by its hash, and no node of today reads it.
+        Digest Refused(NodeHost h) => h.Store.Put(NodeLaws.Before(new Checkpoint(ids[0], 0, 5, default, First, default, default)));
+        Digest Damaged(NodeHost h) {
+            byte[] bytes = [1, 2, 3];
+            h.Store.Corrupt(Digest.Of(bytes), bytes);
+            return Digest.Of(bytes);
+        }
+        foreach (var (what, newer, older, beside, ready) in new (string, Func<NodeHost, Digest>, Func<NodeHost, Digest>?, bool, bool)[] {
+            ("both missing", _ => Digest.Of("gone"u8), _ => Digest.Of("gone too"u8), false, true),
+            ("the only one damaged", Damaged, null, false, true),
+            ("one damaged, one missing, beside a world that ticks", Damaged, _ => Digest.Of("gone"u8), true, true),
+            ("the only one refused", Refused, null, false, false),
+            ("one damaged, one refused", Damaged, Refused, false, false),
+            ("one refused, one missing, beside a world that ticks", Refused, _ => Digest.Of("gone"u8), true, false),
+        }) {
+            using var probe = new MappedModules(new Session().Compile([new Source("ready.puck", source)], false), "Probe");
+            using var h = Host();
+            *(nint*)(h.Table + HostTable.Offset(HostTable.Entries.ToList().FindIndex(e => e.Name == "ready"))) = probe.Address("Probe", "ready");
+            var lost = new BootWorld("slice", First, ids[0], Digest.Zero) { Checkpoint = newer(h), Older = older?.Invoke(h) ?? Digest.Zero };
+            h.Start(beside ? Boot(lost, Recorded(h, ids[1], 3)) : Boot(lost));
+            h.Settle();
+            Stop(h);
+            Assert.True(h.Log.Any(l => l.EndsWith("; it has no other, so it does not start", StringComparison.Ordinal)), $"{what}: the world does not start; the log:\n{string.Join('\n', h.Log)}");
+            Assert.Equal(ready ? 1u : 0u, *(uint*)probe.Call("Probe", "result"), $"{what}: ready; the log:\n{string.Join('\n', h.Log)}");
+        }
+    }
+
     [Law("node/trial", Slow = true)]
     public static void Trial() {
         using var store = new StoreDirectory();
