@@ -89,7 +89,9 @@ export struct Prepared {
   constants: ptr                     // in them
   passes: u32
   groups: u32
-  present: u32                       // bytes of the plan's present fields,
+  stride: u64                        // between the plan's present slots
+  half: u64                          // offset of the current fields in the snapshot
+  payload: u64                       // bytes to copy for both halves
   schema: [u8; 32]                   // and their schema
   uses: [Use; most_passes]
   images: [Image; most_resources]    // each frame resource's
@@ -515,7 +517,10 @@ fn prepare_into(host: Host, d: &Device.Block, w: &Block, s: &Prepared, program: 
   release(&d, &s)
   if length < size(Program) { return Outcome.truncated }
   if Program(program).magic != program_magic or Program(program).target != 1 { return Outcome.not_a_program }
-  s.present = min(present, u32(most_present))
+  let fields = min(present, u32(most_present))
+  s.stride = Presents.stride(fields)
+  s.half = Presents.half(fields)
+  s.payload = wrap(s.half + u64(fields))
   Bytes.copy(address(s.schema), schema, 32)
   let n = min(Program(program).passes, most_passes)
   var pass = resource(program, resource_count(program))
@@ -642,23 +647,20 @@ export enum Read: u32 {
   mismatched = 2                     // its schema is not the plan's
 }
 
-fn half_bytes(s: &Prepared) -> u64 { return (u64(s.present) + 7) & ~7 }
-
 /// Reads the present slot that at, a time of the world's in 1/65536ths of a tick, falls in: tick t's slot holds the world from t - 1 to t and
 /// serves t to t + 1. That is the newest, or the one before it when a tick was published just now.
 fn snapshot(s: &Prepared, region: ptr, at: u64, copy: &Slot) {
   copy.read = Read.nothing
   copy.tick = 0
   if region == null { return }
-  let stride = Presents.stride(s.present)
   for attempt in 0..3 {
     let latest = Presents.Region(region).latest
     let n = latest >> 2
     if n == 0 { return }
-    copy.read = read_slot(&s, region + wrap(size(Presents.Region) + (latest & 3) * stride), n, &copy)
+    copy.read = read_slot(&s, region + wrap(size(Presents.Region) + (latest & 3) * s.stride), n, &copy)
     if copy.read == Read.whole and at >> 16 < copy.tick {
       // Of the other two slots one holds the publication before, unless the next tick is being written over it.
-      for k in 1..3 { if read_slot(&s, region + wrap(size(Presents.Region) + ((latest & 3) + u64(k)) % 3 * stride), wrap(n - 1), &copy) == Read.whole { break } }
+      for k in 1..3 { if read_slot(&s, region + wrap(size(Presents.Region) + ((latest & 3) + u64(k)) % 3 * s.stride), wrap(n - 1), &copy) == Read.whole { break } }
     }
     if copy.read != Read.nothing { return }
   }
@@ -666,13 +668,12 @@ fn snapshot(s: &Prepared, region: ptr, at: u64, copy: &Slot) {
 
 /// Copies a slot, pinned while read, if it holds publication n; nothing is copied unless it is read whole.
 fn read_slot(s: &Prepared, slot: ptr, n: u64, copy: &Slot) -> Read {
-  let half = half_bytes(&s)
   add(u32, address(Presents.Slot(slot).pins), 1)
   var got = Read.nothing
   if n != 0 and Presents.Slot(slot).publication == n { got = if digest_equal(address(Presents.Slot(slot).schema), address(s.schema)) then Read.whole else Read.mismatched }
   if got == Read.whole {
     // The two halves are contiguous, with the first padded to a word. Copy their variable-length bytes in one pass.
-    let bytes = wrap(half + u64(s.present))
+    let bytes = s.payload
     let words = bytes / 8
     for i in 0..words bound 256 { store(u64, address(copy.halves) + i * 8, load(u64, slot + size(Presents.Slot) + i * 8)) }
     for i in 0..bytes % 8 bound 8 { store(u8, address(copy.halves) + words * 8 + i, load(u8, slot + size(Presents.Slot) + words * 8 + i)) }
@@ -698,7 +699,7 @@ fn push_source(s: &Prepared, from: &Source, copy: &Slot, alpha: u32, out: ptr) -
   let to = out + u64(min(from.to, 128))
   let last = out + 124
   let at = u64(min(from.at, 1024))
-  let current = address(copy.halves) + half_bytes(&s)
+  let current = address(copy.halves) + s.half
   if from.kind != Origin.constant and count != 0 and copy.read != Read.whole { return false }
   match from.kind {
     constant { for j in 0..count bound 32 { store(u32, within(to, last, j), load(u32, s.constants + at + u64(j) * 4)) } }

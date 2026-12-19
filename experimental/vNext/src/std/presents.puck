@@ -14,11 +14,12 @@ export struct Slot {
 }
 
 // Where the halves and the slots lie, for a present block of count bytes.
-export fn stride(count: u32) -> u64 { return (size(Slot) + (u64(count) + 7 & ~7) + u64(count) + 63) & ~63 }
+export fn half(count: u32) -> u64 { return (u64(count) + 7) & ~7 }
+export fn stride(count: u32) -> u64 { return wrap(size(Slot) + half(count) + u64(count) + 63) & ~63 }
 export fn room(count: u32) -> u64 { return wrap(size(Region) + stride(count) * 3) }
 fn at(region: ptr, i: u64, count: u32) -> ptr { return region + size(Region) + wrap(i * stride(count)) }
 export fn before(slot: ptr) -> ptr { return slot + size(Slot) }
-export fn after(slot: ptr, count: u32) -> ptr { return slot + size(Slot) + (u64(count) + 7 & ~7) }
+export fn after(slot: ptr, count: u32) -> ptr { return slot + size(Slot) + half(count) }
 
 // ---- the tick thread
 
