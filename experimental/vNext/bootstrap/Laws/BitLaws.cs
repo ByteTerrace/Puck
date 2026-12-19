@@ -191,7 +191,6 @@ public static unsafe class BitLaws {
         foreach (var (body, code, mended) in new[] {
             ("fn f(x: i64, y: u64) -> u128 { return clmul(x, y) }", "T001", "clmul(u64(x), y)"), ("fn f(x: u32, y: u64) -> u128 { return clmul(y, x) }", "T001", "clmul(y, u64(x))"),
             ("fn f(x: u64) -> u128 { return clmul(x) }", "T018", "clmul(x, 0)"), ("fn f(x: u64) -> u64 { return clmul(x, 3) }", "T001", "u64(clmul(x, 3))"),
-            ("state { n: i32 = 0 }\nfn f(x: u32) -> f32 { return f32(u32(clmul(3, 5) & 7)) }\ntick { n = 1 }\npass p: graphics(screen, clear = (0, 0, 0, 1)) {\n  vertex(i: vertex_index) -> position { (corner(i), 0, f(1)) }\n  fragment -> color0 { (1, 1, 1, 1) }\n  draw 3\n}", "E003", "(corner(i), 0, 0)"),
             ("const t: [u8; 4] = (1, 2, 3, 4)\nfn f(x: u64) -> u8 { return t[clmul(x & 3, 3)] }", "R005", "min(clmul(x & 3, 3), 3)"),
         }) {
             var c = FrontLaws.Compile($"module M\n{body}\n");
@@ -240,7 +239,7 @@ public static unsafe class BitLaws {
     const string Pixels = """
         module bits
 
-        fn @whole(%at: f32) -> (u32) effect pure {
+        fn @whole(%at: f32) -> (u32) effect floats {
           %zero = const u32 0
           %one = const u32 1
           %n = loop bound 64 carry(%k: u32 = %zero) -> (u32) {

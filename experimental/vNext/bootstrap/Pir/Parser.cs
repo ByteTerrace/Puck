@@ -186,8 +186,8 @@ public sealed class Parser {
     }
 
     Effect EffectName() {
-        var et = Take(T.Word, "an effect (pure, sim, present, gpu, node)");
-        return Enum.TryParse<Effect>(et.Text, true, out var e) && e.ToString().ToLowerInvariant() == et.Text ? e : throw Bad(et.Line, et.Column, "an effect (pure, sim, present, gpu, node)", et.Text);
+        var et = Take(T.Word, "an effect (pure, sim, floats, present, gpu, node)");
+        return Enum.TryParse<Effect>(et.Text, true, out var e) && e.ToString().ToLowerInvariant() == et.Text ? e : throw Bad(et.Line, et.Column, "an effect (pure, sim, floats, present, gpu, node)", et.Text);
     }
 
     External External() {
