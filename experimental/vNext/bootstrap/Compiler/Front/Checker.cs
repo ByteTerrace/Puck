@@ -504,16 +504,9 @@ public sealed partial class Checker {
         }
     }
 
-    static Syntax? ResultNode(Syntax s) {
-        foreach (var n in s.Nodes) {
-            if (IsType(n.Kind)) {
-                return n;
-            }
-        }
-        return null;
-    }
+    internal static Syntax? ResultNode(Syntax s) =>
+        s.Nodes.FirstOrDefault(n => IsType(n.Kind)) is { Tree: not null } type ? type : null;
 
-    /// <summary>Records what a type says of the function that holds it: a float, an address, or a type no shader has.</summary>
     /// <summary>An operation that no GPU has, or that they do not all answer alike: refused in a shader, and in what one calls.</summary>
     void Outside(Span at, string what, Edit fix) {
         if (where == Where.Shader) {
