@@ -24,6 +24,8 @@ internal sealed record ChildRun(string[] Lines, string Summary, int Exit) {
         string[] command = [.. under ?? [], "dotnet", typeof(ChildRun).Assembly.Location, .. options];
         var start = new ProcessStartInfo(command[0], command[1..]) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
         start.Environment[HasDesktop] = Environment.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        // Most children measure time, and tiered compilation stops their threads to replace what has run a while (gpu-linux/present).
+        start.Environment["DOTNET_TieredCompilation"] = "0";
         prepare?.Invoke(start);
         using var p = Process.Start(start)!;
         var (output, errors) = (p.StandardOutput.ReadToEndAsync(), p.StandardError.ReadToEndAsync());
