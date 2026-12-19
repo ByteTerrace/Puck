@@ -39,3 +39,36 @@ in: bootstrap/Laws/GpuLinuxLaws.cs
 - foreach (var swapchain in skips.GroupBy(k => k.Build)) {
 + foreach (var swapchain in skips.GroupBy(k => 0)) {
 laws: gpu-linux/skips
+
+bug: FC32 always place starts on the last anchor after the clock failed
+in: src/gpu/gpu.puck
+- let anchor = if clock_source(gpu) == 0 then 0 else load(u64, p + p_anchor)
++ let anchor = load(u64, p + p_anchor)
+laws: gpu/completions-off-grid
+
+bug: FC33 wait a half second on the third missing image
+in: src/gpu/gpu.puck
+- store(u32, p + p_tries, wrap(load(u32, p + p_tries) + 1))
++ store(u32, p + p_tries, wrap(load(u32, p + p_tries) + 1))
++     if load(u32, p + p_tries) == 3 { let woken = host.wait(p + p_quiet, 0, 500000000) }
+laws: os-win/minimized os-win/minimized-silent
+
+bug: FC34 swallow caption presses so that a drag never starts
+in: src/os/win/win.puck
+- if message == 0x7E { store(ptr, os + monitor, null) }
++ if message == 0xA1 and w == 2 { return 0 }
++     if message == 0x7E { store(ptr, os + monitor, null) }
+laws: os-win/drag
+
+bug: FC35 always report a 60 Hz mode on Windows
+in: src/os/win/win.puck
+- export fn display_refresh(host: Host, os: ptr) -> u64 {
++ export fn display_refresh(host: Host, os: ptr) -> u64 {
++   if os != null { return (u64(60) << 32) | 1 }
+laws: os-win/display
+
+bug: FC36 allow a slow law to tell the runner nothing kept its memory
+in: bootstrap/Laws/Runner.cs
+- if (left > (long)law.Keeps << 20) {
++ if (!law.Slow && left > (long)law.Keeps << 20) {
+laws: runner/peak-bound
