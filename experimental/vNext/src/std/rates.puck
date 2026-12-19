@@ -1,0 +1,63 @@
+/// Each tick returns whole steps and keeps the signed remainder in zero-initialized state, one number per axis.
+module Rates
+
+// Widen before adding, even a small remainder can carry past either end of i64.
+fn share(units: i64, hz: u32, rest: &[i64; 1]) -> i64 {
+  let divisor = i128(max(hz, 1))
+  let total = i128(units) + i128(rest[0])
+  let whole = total / divisor
+  rest[0] = i64(total % divisor)
+  return sat(i64(whole))
+}
+
+/// Advance by one tick of `per_second` at `hz` ticks per second, carrying the fraction in `rest`.
+export fn step(per_second: fixed64, hz: u32, rest: &[i64; 1]) -> fixed64 {
+  return from_raw(share(units = raw(per_second), hz = hz, rest = rest))
+}
+
+example {
+  let r = stack([i64; 1])
+  step(per_second = from_raw(1), hz = 2, rest = r) == 0
+  step(per_second = from_raw(1), hz = 2, rest = r) == from_raw(1)
+  r[0] == 0
+}
+
+/// Advance a planar rate by one tick, keeping both remainders in `rest`.
+export fn step2(per_second: fixed64x2, hz: u32, rest: &[i64; 2]) -> fixed64x2 {
+  let x = step(per_second = per_second.x, hz = hz, rest = rest[0..1])
+  let y = step(per_second = per_second.y, hz = hz, rest = rest[1..2])
+  return (x, y)
+}
+
+example {
+  let r = stack([i64; 2])
+  let (x, y) = step2(per_second = (1, -1), hz = 60, rest = r)
+  raw(x) == 1092 and raw(y) == -1092
+  r[0] == 16 and r[1] == -16
+}
+
+/// Advance a spatial rate by one tick, keeping all three remainders in `rest`.
+export fn step3(per_second: fixed64x3, hz: u32, rest: &[i64; 3]) -> fixed64x3 {
+  let xy = step2(per_second = (per_second.x, per_second.y), hz = hz, rest = rest[0..2])
+  let z = step(per_second = per_second.z, hz = hz, rest = rest[2..3])
+  return (xy, z)
+}
+
+example {
+  let r = stack([i64; 3])
+  let (x, y, z) = step3(per_second = (2, 0, -1), hz = 3, rest = r)
+  raw(x) == 43690 and y == 0 and raw(z) == -21845
+  r[0] == 2 and r[1] == 0 and r[2] == -1
+}
+
+/// Advance a rate in turns by one tick, keeping the fractional step in `rest`.
+export fn turn(per_second: unit64, hz: u32, rest: &[i64; 1]) -> unit64 {
+  return unit_raw(share(units = raw(per_second), hz = hz, rest = rest))
+}
+
+example {
+  let r = stack([i64; 1])
+  // One turn in a day at 60 ticks per second.
+  let angle = turn(per_second = 1, hz = 5184000, rest = r)
+  raw(angle) == 889599926394 and r[0] == 891904
+}

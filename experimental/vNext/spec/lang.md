@@ -125,7 +125,10 @@ tick {
   what a value is, then its bits, then its lanes: `fixed64x2`, `i32x4` and `float32x3` are vectors, of 2 to 4. A number nothing else types is `i32` when whole, else `fixed64` (`float32` in a pass).
 - **Values:** `let` keeps its value, `var` changes. Each needs a type or a first value, and is read only where every path gave
   it one. A struct's value names its members, in the order it declares them. Names are distinct, inside a module too, and a
-  module's own stand throughout it, whatever their order.
+  module's own stand throughout it, whatever their order. A function may reuse state field names for parameters and locals
+  because it cannot see those fields by name. A tick, migration or pass still reserves them.
+- `let (s, c) = Angles.sincos(turns = angle)` evaluates once. Give one name per vector lane or struct member in order.
+  Use `_` to skip any of them and `var` for mutable names.
 - **Operators,** loosest first: `or`, `and`, `not`; `== != < <= > >=`, which do not chain; `|`, `^`, `&`, `<< >>`, `+ -`, `* / %`;
   unary `-` and `~`. Parentheses are asked for where an `and` stands in an `or`, and where `| ^ & << >>` meet arithmetic or each other:
   `(a + b) & c`. They group, and make vectors, `(x, y)`. An array is `[1, 2, 3]` or `[x]` for one element. Where a value may also stand,
@@ -170,6 +173,9 @@ tick {
   Let an angle run on with `wrap(turns + step)`: the picture follows it over the end. Cut it to 0 to 1 only for a text, since a picture goes back through all that the cut takes off.
 - `raw(x)` gives a `fixed64` in `i64` units of 1/65536. `from_raw(n)` reverses it, saturating `i64` minimum to the least fixed value.
   For `unit64` the scale is 2^62 and `unit_raw(n)` is the exact inverse.
+- **Rates.** For `rest: [i64; 1]` in state, `Rates.step(per_second = speed, hz = 60, rest = rest[..])` adds up to
+  exactly `speed` in 60 ticks from zero. Keep one signed remainder per axis (`step2`, `step3`) or per turn rate (`turn`).
+  Give the same positive tick count each time (zero acts as one). Clear the remainder when resetting the quantity or changing the time base.
 - `sqrt(x)` takes `fixed64`, `fixed32`, `unit64` or `float32` lane by lane. Prove every fixed lane nonnegative, for example with `sqrt(max(x, 0))`. The endpoints follow through the root, so `1 / sqrt(max(x, 1))` needs no further guard.
 - `isqrt(n)` gives the floor square root of a `u64` as a `u64`.
 - **A word's bits.** On `u32` and `u64`: `rotl(x, n)` and `rotr(x, n)` move `x`'s bits `n` places up or down, those that leave one end
@@ -515,7 +521,7 @@ export fn run(desk: &State, queue: ptr, entry: ptr) -> bool {
 ```
 
 - **Exports.** `export` before a `const`, `struct`, `enum` or `set` lets a module that imports this one name it as `Vk.Submit`, wherever it
-  would name its own: `&Vk.Submit`, `Vk.Submit(p)`, `size(Vk.Submit)`, a member, `Vk.sizes[i]`. A constant or a table comes by value. A
+  would name its own: `&Vk.Submit`, `Vk.Submit(p)`, `size(Vk.Submit)`, `claim(&[Vk.Submit], p, 1)`, a member, `Vk.sizes[i]`. A constant or a table comes by value. A
   type keeps its module: two modules' `Submit` are two types, and a reference to one never passes for the other. What an export
   rests on is exported as well.
 - **Enums.** `enum Phase: u32 { ... }` is a type of its own over `i8`…`i64` or `u8`…`u64`. Each name states its number, which memory and other
@@ -666,7 +672,7 @@ For example, `sat(round(old.pos))` rounds a fixed vector to whole numbers and sa
 | `N005` `N006` `N007` `N008` | an unknown convention, stage output or input; a constant or struct defined by itself; `old` outside a migrate; a name of the wrong kind |
 | `N009` `N010` `N011` `N012` `N013` | state or an input out of reach; an unknown member, name of an enum or export of a module; an assignment to what keeps its value, or through a view that only reads; a pass without a part; imports in a circle |
 | `N014` `N015` | an implementation missing, adding or reordering an interface's functions; `implements` naming no interface |
-| `T001` `T002` `T003` `T004` | one type where another is needed; a number outside its type; a fraction in a whole type; a vector of the wrong length |
+| `T001` `T002` `T003` `T004` | one type where another is needed; a number outside its type; a fraction in a whole type; a vector or list of names of the wrong length |
 | `T005` `T006` `T007` `T008` | `fixed32` and `fixed64` mixed; an operator on the wrong kind; values that do not compare; an address in state |
 | `T009` `T010` `T011` `T012` | an input that is no device record; an empty struct or enum; a table or array used whole; a type no foreign call takes |
 | `T014` `T015` `T016` | an unsupported type name such as `pool` or `array` (write `[T; N]` for arrays), a constant of the wrong kind, a table of the wrong length or missing brackets |
