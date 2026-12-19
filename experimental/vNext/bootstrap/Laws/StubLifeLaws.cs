@@ -27,7 +27,7 @@ public static partial class StubLaws {
         });
         Assert.True(broken.Count == 0, string.Join("\n\n", broken.Values));
         Console.WriteLine($"life: {lives} installs of {steps} steps; {string.Join(", ", happened.Select(h => $"{h.Key} {h.Value}"))}");
-        Assert.True(lives * steps < 300 || happened.Count == InstallLife.Steps.Distinct().Count() + 1, "every kind of step was taken");
+        Assert.True(lives * steps < 300 || happened.Count == InstallLife.Steps.Distinct().Count() + InstallLife.Seen.Length, $"every kind of step was taken, and everything befell a run: {string.Join(", ", InstallLife.Steps.Concat(InstallLife.Seen).Except(happened.Keys))}");
     }
 
     /// <summary>A node that plays each world of its boot record as the real one does, for two ticks: a save as it plays, and the checkpoint as it ends. Each line is a verb, the WorldId, the tick and the family.</summary>
@@ -112,7 +112,10 @@ public static partial class StubLaws {
         """;
 
     sealed class InstallLife(int seed, SortedDictionary<string, int> happened) {
-        internal static readonly string[] Steps = ["launched", "launched offline", "a release", "a release", "a fault", "a fault", "a fault", "a save damaged", "two saves away", "the record damaged", "held", "two copies", "installed again", "a wrong clock"];
+        internal static readonly string[] Steps = ["launched", "launched offline", "a release", "a release", "a fault", "a fault", "a fault", "a save damaged", "two saves away", "a stub damaged", "the record damaged", "held", "two copies", "two copies", "worlds that are not free",
+            "another copy in a download", "installed again", "a wrong clock"];
+        /// <summary>What a disk or a kill must have done to some run, by what the run itself left behind.</summary>
+        internal static readonly string[] Seen = ["an install cut short", "(killed)", "(refused by its disk)", "(a start cut short)", "(a trial rolled back)"];
 
         sealed record Version(char Stub, bool Good, string[] Families);
         sealed class World {
@@ -133,8 +136,8 @@ public static partial class StubLaws {
         /// <summary>The release that runs, the newest one published, and those between that a launch cut short may have left to be tried.</summary>
         int runs = 1, head;
         readonly HashSet<int> between = [];
-        /// <summary>Whether the newest was tried and did not hold; whether its one trial may have been cut short; whether it may be in place already.</summary>
-        bool spent, doubt, may;
+        /// <summary>Whether the newest was tried and did not hold; whether its one trial may have been cut short; whether it may be in place already; and whether a start of it was cut short, which costs it nothing the first time.</summary>
+        bool spent, doubt, may, cut;
         HostileChannel channel = null!, gone = null!;
         string store = "", told = "";
 
@@ -172,7 +175,7 @@ public static partial class StubLaws {
             var families = worlds.Keys.Where(_ => random.Next(2) == 0).DefaultIfEmpty("slice").ToArray();
             versions.Add(new(stub, good, families));
             var k = ++head;
-            (spent, doubt, may) = (false, false, false);
+            (spent, doubt, may, cut) = (false, false, false, false);
             channel.Release(k, Stub(stub).Bytes, good
                 ? $"  host.ready()\n  let n = load(u32, boot + 88)\n  for i in 0..n bound 48 {{ play(host, boot + 96 + u64(i) * 168, boot + 96 + u64(n) * 168 + u64(i) * 64) }}\n  host.log(\"release {k}\", {$"release {k}".Length})\n  return 0"
                 : $"  host.log(\"bad {k}\", {$"bad {k}".Length})\n  return 0",
@@ -210,7 +213,7 @@ public static partial class StubLaws {
                         Publish();
                     }
                     var who = "sab"[random.Next(3)];
-                    await Launch($"{who}{(random.Next(6) == 0 ? who == 's' ? $"{"xq"[random.Next(2)]}{random.Next(1, 3)}" : $"w{random.Next(1, 5)}" : $"{"khfd"[random.Next(4)]}{random.Next(1, 70)}")}");
+                    await Launch($"{who}{(random.Next(6) == 0 ? who == 's' ? $"{"xq"[random.Next(2)]}{random.Next(1, 3)}" : $"w{random.Next(1, 5)}" : $"{"khfd"[random.Next(4)]}{1 + (int)(70 * Math.Pow(random.NextDouble(), 2))}")}");
                     break;
                 case "a save damaged":
                     if (Known(w => w.Ticks.Count > 1 && w.Ticks[^2] > 0 && !w.More && !w.Broken) is { } one) {
@@ -237,6 +240,16 @@ public static partial class StubLaws {
                     }
                     break;
                 }
+                case "a stub damaged": {
+                    var path = StubFile(store, Stub(versions[runs].Stub).Hex);
+                    if (random.Next(2) == 0) {
+                        File.Delete(path);
+                    } else {
+                        File.WriteAllBytes(path, File.ReadAllBytes(path)[..^1]);
+                    }
+                    await Launch(online: random.Next(2) == 0);
+                    break;
+                }
                 case "the record damaged":
                     await RecordDamaged();
                     break;
@@ -253,7 +266,41 @@ public static partial class StubLaws {
                         Assert.True(ran.Exit is 0 or 3, $"{told}: a copy ends well; exit {ran.Exit}: {ran.Output}");
                         Runs(ran, online: true, disturbed: true);
                     }
-                    Plays(both.SelectMany(Lines).ToList(), disturbed: true, string.Join("\n--\n", both.Select(r => r.Output)));
+                    var output = string.Join("\n--\n", both.Select(r => r.Output));
+                    Plays(both.SelectMany(Lines).ToList(), disturbed: true, output);
+                    Assert.True(both.SelectMany(Lines).All(l => l.Verb != "plays" || l.Kept.Count == 2), $"{told}: each copy keeps what it plays; {output}");
+                    break;
+                }
+                case "worlds that are not free": {
+                    if (random.Next(2) == 0) {
+                        Publish();
+                    }
+                    var theirs = worlds.Values.Where(w => w.Id is not null && random.Next(3) > 0).ToList();
+                    var holders = theirs.Select(w => new FileStream(Path.Combine(store, "worlds", w.Id!), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None)).ToList();
+                    var ran = await RunFaulty("none", store, channel.At);
+                    holders.ForEach(h => h.Dispose());
+                    Assert.True(Lines(ran).All(l => theirs.All(w => w.Id != l.Id)), $"{told}: what another copy runs is not played; {ran.Output}");
+                    Assert.True(ran.Exit == 0 || (ran.Exit == 3 && Lines(ran).Count == 0), $"{told}: exit {ran.Exit}: {ran.Output}");
+                    Judge(ran, online: true, disturbed: true, null, harmless: ran.Exit == 3);
+                    break;
+                }
+                case "another copy in a download": {
+                    Publish();
+                    Ran? other = null;
+                    var asked = 0;
+                    channel.Answer = async (path, _, _) => {
+                        if (path.StartsWith("/o/", StringComparison.Ordinal) && Interlocked.Exchange(ref asked, 1) == 0) {
+                            other = await RunFaulty("none", store, channel.At);
+                        }
+                        return false;
+                    };
+                    var ran = await RunFaulty("none", store, channel.At);
+                    channel.Answer = null;
+                    if (other is not null) {
+                        told += ", the other copy";
+                        Judge(other, online: true, disturbed: false, null, alone: false);
+                    }
+                    Judge(ran, online: true, disturbed: false, null);
                     break;
                 }
                 case "installed again":
@@ -306,13 +353,21 @@ public static partial class StubLaws {
             var hit = ran.Output.Contains("FAULT at ", StringComparison.Ordinal);
             told += $", under {fault}{(online ? "" : " offline")}";
             // A fault in the stub that runs the release before costs the newest one nothing; one in the selector or in the trial may cost its trial.
-            Judge(ran, online, disturbed || hit || special, stopped, hit && fault[0] == versions[runs].Stub);
-            if (hit && fault[1] is 'f' or 'd' && fault[0] != 's') {
+            var harmless = (hit && fault[0] == versions[runs].Stub) || (special && (fault[1] == 'x' || (fault[1] == 'q' && !cut)));
+            cut |= special && fault[1] == 'q';
+            Judge(ran, online, disturbed || hit || special, stopped, harmless);
+            if ((hit && fault[1] is 'f' or 'd') || (special && fault[1] == 'w')) {
                 Assert.True(ran.Output.Split('\n').Any(l => l.StartsWith("release ", StringComparison.Ordinal)), $"{told}: a disk that refuses keeps no release from running; exit {ran.Exit}: {ran.Output}");
             }
         }
 
-        void Judge(Ran ran, bool online, bool disturbed, World? stopped, bool harmless = false) {
+        void Judge(Ran ran, bool online, bool disturbed, World? stopped, bool harmless = false, bool alone = true) {
+            foreach (var (what, seen) in new[] { ("(killed)", ran.Output.Contains("FAULT at ", StringComparison.Ordinal) && ran.Exit == 77), ("(refused by its disk)", ran.Output.Contains(Windows ? "OS error 112" : "OS error 28", StringComparison.Ordinal)),
+                ("(a start cut short)", cut && disturbed && ran.Exit == 77), ("(a trial rolled back)", ran.Output.Contains("rolled back the trial", StringComparison.Ordinal)) }) {
+                if (seen) {
+                    Happened(what);
+                }
+            }
             if (!disturbed) {
                 Assert.Equal(0, ran.Exit, $"{told}: {ran.Output}");
             }
@@ -321,7 +376,7 @@ public static partial class StubLaws {
             if (disturbed) {
                 return;
             }
-            Assert.Equal("", string.Join(' ', Directory.GetFiles(Path.Combine(store, "tmp")).Select(Path.GetFileName)), $"{told}: files left in tmp; {ran.Output}");
+            Assert.Equal("", !alone ? "" : string.Join(' ', Directory.GetFiles(Path.Combine(store, "tmp")).Select(Path.GetFileName)), $"{told}: files left in tmp; {ran.Output}");
             damaged.RemoveWhere(n => File.Exists(Path.Combine(store, "objects", n)) && Hex(Digest.Of(File.ReadAllBytes(Path.Combine(store, "objects", n)))) == n);
             foreach (var file in Directory.GetFiles(Path.Combine(store, "objects")).Where(f => !f.EndsWith(".away", StringComparison.Ordinal) && !damaged.Contains(Path.GetFileName(f)))) {
                 Assert.Equal(Path.GetFileName(file), Hex(Digest.Of(File.ReadAllBytes(file))), $"{told}: an object's bytes hash to its name");
