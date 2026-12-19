@@ -56,3 +56,50 @@ internal static class M2 {
         }
     }
 }
+
+/// <summary>The machines' M2 evidence compared with each other (experimental/vNext/evidence/m2, written by M2.Record).</summary>
+public static class M2Laws {
+    /// <summary>
+    /// M2 across machines: in each run directory of evidence/m2 every machine's .lines are byte for byte the same, each one
+    /// what its .about's sha256 names. A run is named by the plans it ran, so two that differ computed another history from
+    /// the same plans and inputs; the law names the first tick where they part. Every run is of the slice's plans as they are
+    /// now (stub/play-trace's two), so evidence of plans that have moved on is replaced, not kept. Not run until some run has
+    /// two machines.
+    /// </summary>
+    [Law("m2/agree")]
+    public static void Agree() {
+        var root = Path.Combine(Paths.Root, "evidence", "m2");
+        var runs = Directory.Exists(root) ? Directory.GetDirectories(root).Select(d => Path.GetFileName(d)!).Order(StringComparer.Ordinal).ToArray() : [];
+        var (first, constant) = (Slices.First.Worlds.Single(), Slices.Constant.Worlds.Single());
+        string[] current = [$"slice-{first.Plan.Hash}", $"slice-{first.Plan.Hash}-switch{Trace.SwitchAt}-{constant.Plan.Hash}"];
+        var stale = runs.Except(current).ToArray();
+        Assert.True(stale.Length == 0, $"evidence/m2 holds runs of plans that are not the slice's now; replace them: {string.Join(", ", stale)}");
+        var compared = 0;
+        foreach (var run in runs) {
+            var files = Directory.GetFiles(Path.Combine(root, run), "*.lines").Order(StringComparer.Ordinal).ToArray();
+            var texts = files.Select(f => (Name: Path.GetFileNameWithoutExtension(f), Text: File.ReadAllText(f))).ToArray();
+            foreach (var (name, text) in texts) {
+                var about = Path.Combine(root, run, name + ".about");
+                Assert.True(File.Exists(about), $"{run}/{name}.lines has its .about");
+                var sha = File.ReadAllLines(about).Single(l => l.StartsWith("sha256: ", StringComparison.Ordinal))[8..];
+                Assert.Equal(sha, Digest.Of(Encoding.UTF8.GetBytes(text)).ToString(), $"{run}/{name}.lines is what its .about names");
+            }
+            for (var k = 1; k < texts.Length; k++) {
+                if (texts[k].Text == texts[0].Text) {
+                    continue;
+                }
+                var a = texts[0].Text.Split('\n');
+                var b = texts[k].Text.Split('\n');
+                var at = Enumerable.Range(0, Math.Min(a.Length, b.Length)).FirstOrDefault(i => a[i] != b[i], Math.Min(a.Length, b.Length));
+                throw new LawFailure($"{run}: {texts[0].Name} and {texts[k].Name} part at line {at + 1}: '{(at < a.Length ? a[at] : "(end)")}' against '{(at < b.Length ? b[at] : "(end)")}'");
+            }
+            Console.WriteLine($"m2: {run}: {texts.Length} agree ({string.Join(", ", texts.Select(t => t.Name))})");
+            if (texts.Length >= 2) {
+                compared++;
+            }
+        }
+        if (compared == 0) {
+            throw new LawFailure($"not run: no run in evidence/m2 has two machines yet ({(runs.Length == 0 ? "none" : string.Join(", ", runs))})");
+        }
+    }
+}
