@@ -1,7 +1,7 @@
 namespace Puck.Vulkan;
 
 /// <summary>Where the tool's files are, and the SDK's registry.</summary>
-public static class Place {
+public static class Locations {
     public static string List(string root) => Path.Combine(root, "bootstrap", "Vulkan", "engine.txt");
     public static string Written(string root) => Path.Combine(root, "src", "gpu", "vulkan.puck");
 

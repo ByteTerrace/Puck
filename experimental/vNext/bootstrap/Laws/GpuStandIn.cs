@@ -444,7 +444,15 @@ internal sealed unsafe class GpuStandIn : IDisposable {
     }, unchecked((ulong)-4L));
 
     ulong made;
-    ulong Handle(int kind) => ((ulong)kind << 32) | ++made;
+    /// <summary>What was made and is not yet destroyed: each is destroyed once, and before its device.</summary>
+    readonly HashSet<ulong> alive = [];
+    ulong Handle(int kind) {
+        var h = ((ulong)kind << 32) | ++made;
+        if (kind is >= 0x20 and not 0x25) {              // a command buffer goes with its pool
+            alive.Add(h);
+        }
+        return h;
+    }
 
     sealed class Chain {
         public required ulong Handle;
@@ -533,6 +541,7 @@ internal sealed unsafe class GpuStandIn : IDisposable {
                     throw new LawFailure($"swapchain {chain.Number} is destroyed while its last present waits");
                 }
                 chain.Gone = true;
+                alive.Remove(chain.Handle);
                 return 0;
             }
             case "vkGetSwapchainImagesKHR":
@@ -653,7 +662,10 @@ internal sealed unsafe class GpuStandIn : IDisposable {
                 Clock = Math.Max(Clock, Math.Max(drawn, lastFlip));
                 return 0;
             case var _ when name.StartsWith("vkDestroy", StringComparison.Ordinal) || name == "vkFreeMemory":
-                return name is "vkDestroyDevice" or "vkDestroyInstance" || H(1) != 0 ? 0 : throw new LawFailure($"{name} is given nothing to destroy");
+                if (name is "vkDestroyDevice") {
+                    return alive.Count == 0 ? 0 : throw new LawFailure($"the device is destroyed before {string.Join(", ", alive.Select(Hex))}");
+                }
+                return name is "vkDestroyInstance" or "vkDestroySurfaceKHR" || name is "vkDestroySwapchainKHR" | alive.Remove(H(1)) ? 0 : throw new LawFailure($"{name} is given {Hex(H(1))}, which does not stand");
             default: throw new LawFailure($"the stand-in does not answer {name}");
         }
     }

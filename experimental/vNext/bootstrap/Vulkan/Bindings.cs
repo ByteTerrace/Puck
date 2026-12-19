@@ -55,6 +55,13 @@ public sealed class Bindings {
             : throw new BindingFailure($"the registry is of version {registry.Version} and the list is read against {wanted}; give that one's, or change the list and look at what changed");
     }
 
+    /// <summary>Each value the file names: its name in C, and here the type's and its own.</summary>
+    public static IReadOnlyList<(string C, string Type, string Name)> Values(Registry registry, string list) {
+        var b = new Bindings(registry, list);
+        b.Gather();
+        return [.. b.groups.SelectMany(g => g.Value.Select(v => (v.Value, Own(registry.IsBits(g.Key) ? registry.Flags(g.Key) : g.Key), ValueName(g.Key, v.Value))))];
+    }
+
     IEnumerable<string> Listed(string kind) => listed.GetValueOrDefault(kind) ?? [];
 
     // ---- names
@@ -142,7 +149,8 @@ public sealed class Bindings {
 
     // ---- the file
 
-    string Text() {
+    /// <summary>Reads the list against the registry: what is named and is not there is refused here.</summary>
+    void Gather() {
         foreach (var name in Listed("structures")) {
             structures.Add(registry.Category(name) == "struct" && registry.Settled(name) == name ? name : throw new BindingFailure($"{name} is no structure, or another name for one; the list gives the name that stands"));
         }
@@ -164,6 +172,10 @@ public sealed class Bindings {
         foreach (var name in Listed("constants")) {
             constants.Add(name, registry.Constant(name));
         }
+    }
+
+    string Text() {
+        Gather();
         var s = new StringBuilder($"""
             // Vulkan's names, as Khronos's registry has them. bootstrap/Vulkan writes this file from the registry of version {registry.Version} and the list in
             // bootstrap/Vulkan/engine.txt: change the list and run it, and nothing here (dotnet run --project bootstrap/Vulkan; law vulkan/written).
