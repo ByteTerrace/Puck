@@ -109,9 +109,11 @@ fn name(text: ptr, out: ptr) -> bool { return Bytes.length(text, 65) == 64 and B
 entry(start: ptr) -> u32 {
   let lacking = Cpu.lacks()
   if u64(lacking) != 0 {
-    say("refused: this processor has no ")
-    say(lacking)
-    say(", and Puck's code is made of it\n")
+    let message = stack(128)
+    let prefix = Bytes.append(message, 0, "Puck cannot start. This system lacks ")
+    let n = min(Bytes.length(lacking, 64), 64)
+    Bytes.copy(message + prefix, lacking, n)
+    Os.report(message, Bytes.append(message, u32(min(prefix, 60) + n), ".\n"))
     return 1
   }
   let verb = stack(1024)

@@ -14,6 +14,12 @@ The stub, launched by the [selector](../selector/selector.puck) (the two OS-star
 | `Release` | the manifest and certificate readers (`spec/release.md` §1 and §2) |
 | `Root` | the compiled-in root: for a release `root.puck`, the owner's public key as `puck-channel root` prints it, which the owner generates and the repository does not hold; for the laws `test-root/root.puck` |
 
+## Processor check
+
+The selector and stub call `Cpu.lacks` before reading arguments. On failure they report the missing feature to standard
+output and exit 1. If the write fails, a Windows GUI launch shows a message box and Linux tries standard error.
+Laws `std/processor-probe`, `x86/processor-baseline` and `stub/processor-refusal` exercise the checks and the report.
+
 ## Quit
 
 The stub owns one quit word (HostTable entry 28, in the os module's cell) and listens for it once per process, before an

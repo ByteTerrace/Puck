@@ -95,6 +95,15 @@ export fn out(bytes: ptr, count: u64) -> bool {
   return true
 }
 
+foreign win64 { fn message_box(owner: ptr, text: ptr, caption: ptr, style: u32) -> i32 }
+
+// A GUI launch normally has no stdout. Load user32 only to display a zero-terminated ASCII refusal.
+export fn report(text: ptr, count: u64) {
+  if out(text, count) { return }
+  let show = symbol("user32.dll", "MessageBoxA")
+  if u64(show) != 0 { message_box(show, null, text, "Puck", 16) }
+}
+
 fn handle(h: ptr) -> u64 {
   let v = u64(h)
   if v == 18446744073709551615 { return 0 }
