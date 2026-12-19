@@ -17,16 +17,21 @@ namespace Puck.Laws;
 /// channel client against bootstrap/Channel's server (spec/abi.md §1 and §5, spec/image.md §5, spec/channel.md,
 /// spec/release.md §4). The same laws run the Linux stub on Linux.
 /// </summary>
-public static class StubLaws {
+public static partial class StubLaws {
     static readonly bool Windows = OperatingSystem.IsWindows();
     static PlanOs Os => Windows ? PlanOs.Windows : PlanOs.Linux;
     static string Src => Path.Combine(Paths.Root, "src");
 
-    static IEnumerable<string> StubFiles(ExecutablePlatform platform) =>
+    /// <summary>A release stub's sources: std, the stub, its OS's os module and src/stub/root.puck, the owner's root.</summary>
+    static IEnumerable<string> ReleaseFiles(ExecutablePlatform platform) =>
         Directory.GetFiles(Path.Combine(Src, "std"), "*.puck")
             .Concat(Directory.GetFiles(Path.Combine(Src, "stub"), "*.puck"))
             .Concat(Directory.GetFiles(Path.Combine(Src, "stub", platform == ExecutablePlatform.Windows ? "win" : "linux"), "*.puck"))
             .Order(StringComparer.Ordinal);
+
+    /// <summary>The laws' stub: a release stub's sources with the public test root.</summary>
+    static IEnumerable<string> StubFiles(ExecutablePlatform platform) =>
+        ReleaseFiles(platform).Where(f => Path.GetFileName(f) != "root.puck").Append(Path.Combine(Src, "stub", "test-root", "root.puck"));
 
     /// <summary>The stub for this machine, linked once by 'puckc link' as a person would.</summary>
     static readonly Lazy<string> Linked = new(() => {
@@ -119,6 +124,28 @@ public static class StubLaws {
         var objects = Path.Combine(store, "objects");
         Directory.CreateDirectory(objects);
         File.WriteAllBytes(Path.Combine(objects, Hex(Digest.Of(bytes))), bytes);
+    }
+
+    /// <summary>
+    /// The root is a link-time module choice (spec/release.md §0): the test root lives outside a release stub's sources, so
+    /// a release link without the owner's src/stub/root.puck is refused (no module Root), and that file, once the owner
+    /// makes it, never holds the test root.
+    /// </summary>
+    [Law("stub/release-root")]
+    public static void ReleaseRoot() {
+        var platform = Windows ? ExecutablePlatform.Windows : ExecutablePlatform.Linux;
+        var release = Path.Combine(Src, "stub", "root.puck");
+        var test = File.ReadAllText(Path.Combine(Src, "stub", "test-root", "root.puck"));
+        var key = Convert.FromHexString(Releases.Root);
+        Assert.True(test.Contains(string.Join(", ", key), StringComparison.Ordinal), "the test root module holds the public test root");
+        Assert.True(!ReleaseFiles(platform).Any(f => f.Contains("test-root", StringComparison.Ordinal)), "a release link's sources leave the test root out");
+        if (File.Exists(release)) {
+            Assert.True(!File.ReadAllText(release).Contains(string.Join(", ", key), StringComparison.Ordinal), "src/stub/root.puck is the owner's root, never the test root");
+            return;
+        }
+        var root = Src;
+        var c = new Session().Compile([.. ReleaseFiles(platform).Select(f => new Source(Path.GetRelativePath(root, f).Replace('\\', '/'), File.ReadAllText(f)))], false);
+        Assert.True(!c.Succeeded && c.Diagnostics.Any(d => d.Code == "N004" && d.ToString().Contains("Root", StringComparison.Ordinal)), "without the owner's root a release link is refused: no module is named 'Root'");
     }
 
     /// <summary>The stub's HostTable interface hash is Formats' (spec/abi.md §5), so a node built against it accepts the table (ABI01).</summary>
@@ -311,7 +338,7 @@ public static class StubLaws {
         Says(Run("run", store), 1, "refused: there is no install record in the store\n", "no install record");
         File.WriteAllText(Path.Combine(store, "install"), "puck-install 2\n");
         Says(Run("run", store), 1, "refused REL17: install record line 1 must be 'puck-install 1'\n", "a record of another version");
-        var head = $"puck-install 1\nchannel test\nactive {zero}\nprevious {zero}\ntrial {zero}\nattempts 0\nmanifest {Hex(name)}\nsequence 7\n";
+        var head = $"puck-install 1\nchannel test\nactive {Hex(Digest.Of("the active stub"u8.ToArray()))}\nprevious {zero}\ntrial {zero}\nattempts 0\nmanifest {Hex(name)}\nsequence 7\n";
         var put = new List<byte[]> { n.First, n.Second, n.FirstImage, n.SecondImage, n.LibImage, manifest };
 
         // A world the record keeps: its WorldId goes into the boot record as it is, and nothing is drawn.
@@ -336,11 +363,12 @@ public static class StubLaws {
         File.WriteAllText(Path.Combine(store, "install"), head);
         Says(Run("run", store), 0, Ran2, "puck run, at genesis");
         var record = File.ReadAllText(Path.Combine(store, "install"));
-        var line = Regex.Match(record, @"^world slice ([0-9a-f]{32}) ([0-9a-f]{64})\n\z", RegexOptions.Multiline);
-        Assert.True(record.StartsWith(head, StringComparison.Ordinal) && line.Success, $"the record gains the world's line: {record}");
+        var parsed = InstallRecord.Parse(record);
+        Assert.Equal(record, parsed.Text, "the rewritten record is canonical as Formats writes it");
+        Assert.True(record.StartsWith(head, StringComparison.Ordinal) && parsed.Worlds.Count == 1 && parsed.Worlds[0].Family == "slice", $"the record gains the world's line: {record}");
         var owner = Digest.Of(Convert.FromHexString(Releases.Root));
-        var genesis = Formats.Hash.Tagged("puck.world.v1", new ByteWriter().D(owner).Str("slice").Bytes(Convert.FromHexString(line.Groups[1].Value)).ToArray());
-        Assert.Equal(Hex(genesis), line.Groups[2].Value, "WorldId = SHA-256(tag(puck.world.v1) ‖ owner ‖ family ‖ nonce), owner the stub's root");
+        var genesis = WorldId.Make(owner, "slice", Convert.FromHexString(parsed.Worlds[0].Nonce));
+        Assert.Equal(genesis, parsed.Worlds[0].World, "WorldId = SHA-256(tag(puck.world.v1) ‖ owner ‖ family ‖ nonce), owner the stub's root (Formats' WorldId)");
         var born = Kept(store, put).Single(b => b.NodePlan == n.FirstName);
         Assert.Equal(BootReason.Fresh, born.Reason, "the first node of this install");
         Assert.Equal(genesis, born.Worlds.Single().World, "the boot record carries the new WorldId");
@@ -536,7 +564,7 @@ public static class StubLaws {
         var node = Compile("""
             module PoolNode
             export fn run(host: Host, arena: ptr, boot: ptr) -> u32 {
-              let pool = host.reserve(1, 16777216)
+              let pool = host.reserve(1, 4194304)
               if u64(pool) == 0 { return 9 }
               if host.commit(pool, 65536) != 0 { return 8 }
               store(u64, pool + 4096, 0x1234)
@@ -554,6 +582,168 @@ public static class StubLaws {
         Put(store, image);
         Put(store, plan);
         Says(Run("plan", store, Hex(Digest.Of(plan))), 0, "node: committed pages hold what is stored\nnode: decommitted pages come back zeroed\nnode: reserve after seal gives 0\n", "puck plan");
+    }
+
+    /// <summary>
+    /// Retirement (spec/abi.md §6, image.md §7): a plan the node unmaps stays mapped until every stub thread has been
+    /// quiescent since; a worker that goes on calling the retired plan's code until it calls quiescent is never cut off.
+    /// </summary>
+    [Law("stub/retire", Slow = true)]
+    public static void Retire() {
+        var a = Compile("module WorldA\nexport fn seven() -> u32 {\n  let s = stack(64)\n  store(u32, s, 7)\n  return load(u32, s)\n}\n");
+        var b = Compile("module WorldB\nexport fn eight() -> u32 { return 8 }\n");
+        var (imageA, imageB) = (ImageOf(a, "WorldA"), ImageOf(b, "WorldB"));
+        var world = WorldPlan(imageA, imageB);
+        var node = Compile($$"""
+            module RetireNode
+            foreign puck { fn probe() -> u32 }
+            const world: [u8; 32] = ({{Table(Digest.Of(world))}})
+            export fn run(host: Host, arena: ptr, boot: ptr) -> u32 {
+              let handle = stack(8)
+              if host.map(address(world), handle) != 0 { return 9 }
+              store(u64, arena + 32, u64(host.export(load(u64, handle), 2, 0)))
+              if host.thread(1, 0, 65536) == 0 { return 8 }
+              for i in 0..10000 {
+                let n = add(u32, arena + 40, 0)
+                if n >= 1000 { break }
+                host.wait(arena + 40, n, 1000000)
+              }
+              host.unmap(load(u64, handle))
+              exchange(u32, arena + 44, 1)
+              for i in 0..10000 {
+                if add(u32, arena + 48, 0) == 1 { break }
+                host.wait(arena + 48, 0, 1000000)
+              }
+              if add(u32, arena + 48, 0) == 1 { host.log("node: the worker kept calling the retired plan until it was quiescent", length("node: the worker kept calling the retired plan until it was quiescent")) }
+              let text = stack(32)
+              hex(text, load(u64, arena + 32))
+              host.log(text, 18)
+              host.wait(arena + 56, 0, 2000000000)
+              return 0
+            }
+            fn hex(out: ptr, value: u64) {
+              store(u8, out, 48)
+              store(u8, out + 1, 120)
+              for i in 0..16 {
+                let nibble = (value >> (60 - u64(i) * 4)) & 15
+                store(u8, out + 2 + u64(i), u8(if nibble < 10 then 48 + nibble else 87 + nibble))
+              }
+            }
+            export fn worker(host: Host, arena: ptr, argument: u64) -> u32 {
+              let f = ptr(load(u64, arena + 32))
+              var after: u32 = 0
+              for i in 0..10000000 bound 10000000 {
+                if probe(f) == 7 { add(u32, arena + 40, 1) }
+                if add(u32, arena + 44, 0) == 1 {
+                  after = wrap(after + 1)
+                  if after >= 100000 { break }
+                }
+              }
+              host.quiescent()
+              exchange(u32, arena + 48, 1)
+              host.wake(arena + 48, 0xFFFFFFFF)
+              return 0
+            }
+            """);
+        var nodeImage = ImageOf(node, "RetireNode");
+        var plan = NodePlan(new[] { new CodeEntry(Digest.Of(nodeImage), Seq<CodeSlot>.Empty) }, 0).Encode();
+        var store = Path.Combine(Fresh("retire"), "store");
+        foreach (var x in new[] { imageA, imageB, world, nodeImage, plan }) {
+            Put(store, x);
+        }
+        using var p = Start("plan", store, Hex(Digest.Of(plan)));
+        Assert.Equal("node: the worker kept calling the retired plan until it was quiescent", p.StandardOutput.ReadLine(), "the deferral");
+        var at = p.StandardOutput.ReadLine() ?? "";
+        Assert.True(at.StartsWith("0x", StringComparison.Ordinal), $"the retired export's address: {at}");
+        var committed = Committed(p, Convert.ToUInt64(at[2..], 16));
+        var rest = p.StandardOutput.ReadToEnd();
+        Assert.True(p.WaitForExit(30_000), "the node returned");
+        Assert.Equal(0, p.ExitCode, "the exit code");
+        Assert.Equal("", rest, "nothing more");
+        Assert.True(!committed, "once the worker was quiescent and the next stub call returned, the retired plan's pages are not committed: reclaimed");
+    }
+
+    /// <summary>Whether the page holding address is committed in process p: VirtualQueryEx on Windows, /proc/pid/maps on Linux.</summary>
+    static bool Committed(Process p, ulong address) {
+        if (OperatingSystem.IsWindows()) {
+            Assert.True(VirtualQueryEx(p.Handle, (nint)address, out var info, (nuint)System.Runtime.InteropServices.Marshal.SizeOf<MemoryInfo>()) != 0, "VirtualQueryEx answered");
+            return info.State == 0x1000;
+        }
+        foreach (var line in File.ReadLines($"/proc/{p.Id}/maps")) {
+            var range = line.Split(' ')[0].Split('-');
+            var (from, to) = (Convert.ToUInt64(range[0], 16), Convert.ToUInt64(range[1], 16));
+            if (address >= from && address < to) {
+                return line.Split(' ')[1] != "---p";
+            }
+        }
+        return false;
+    }
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    struct MemoryInfo {
+        public nint BaseAddress, AllocationBase;
+        public uint AllocationProtect;
+        public ushort PartitionId;
+        public nuint RegionSize;
+        public uint State, Protect, Type;
+    }
+
+    [System.Runtime.InteropServices.LibraryImport("kernel32")]
+    private static partial nuint VirtualQueryEx(nint process, nint address, out MemoryInfo info, nuint length);
+
+    /// <summary>
+    /// The node's pools hold what it may reserve (spec/budget.md §5, image.md §5 and §7): a pool no larger than the plan
+    /// declares, reserved once, the code pool the stub's own; mapped bindings fill the code pool and no further, and 500
+    /// maps and unmaps reuse its pages, so a long run's reservations stay inside the declared pools.
+    /// </summary>
+    [Law("stub/pools-bounded", Slow = true)]
+    public static void PoolsBounded() {
+        var a = Compile("module WorldA\nexport fn seven() -> u32 {\n  let s = stack(64)\n  store(u32, s, 7)\n  return load(u32, s)\n}\n");
+        var b = Compile("module WorldB\nexport fn eight() -> u32 { return 8 }\n");
+        var (imageA, imageB) = (ImageOf(a, "WorldA"), ImageOf(b, "WorldB"));
+        var world = WorldPlan(imageA, imageB);
+        var node = Compile($$"""
+            module PoolsNode
+            const world: [u8; 32] = ({{Table(Digest.Of(world))}})
+            export fn run(host: Host, arena: ptr, boot: ptr) -> u32 {
+              if u64(host.reserve(2, 8388608)) == 0 { host.log("node: no pool is larger than declared", length("node: no pool is larger than declared")) }
+              if u64(host.reserve(2, 4194304)) != 0 { host.log("node: the scratch pool is reserved whole", length("node: the scratch pool is reserved whole")) }
+              if u64(host.reserve(2, 4096)) == 0 { host.log("node: a pool is reserved once", length("node: a pool is reserved once")) }
+              if u64(host.reserve(0, 4096)) == 0 { host.log("node: the code pool is the stub's", length("node: the code pool is the stub's")) }
+              if u64(host.reserve(5, 4096)) == 0 { host.log("node: there is no sixth pool", length("node: there is no sixth pool")) }
+              var held: u32 = 0
+              for i in 0..400 {
+                if host.map(address(world), arena + 64 + u64(i) * 8) != 0 { break }
+                held = wrap(held + 1)
+              }
+              if held > 0 and held < 400 { host.log("node: mapped bindings fill the code pool and no further", length("node: mapped bindings fill the code pool and no further")) }
+              for i in 0..held bound 400 {
+                host.unmap(load(u64, arena + 64 + u64(i) * 8))
+              }
+              var again = true
+              for i in 0..500 {
+                if host.map(address(world), arena + 8) != 0 {
+                  again = false
+                  break
+                }
+                host.unmap(load(u64, arena + 8))
+              }
+              if again { host.log("node: 500 maps and unmaps reuse the code pool", length("node: 500 maps and unmaps reuse the code pool")) }
+              return 0
+            }
+            """);
+        var nodeImage = ImageOf(node, "PoolsNode");
+        var budget = new Budget(0, 0, 0, 0, 0, 0, 64 * 1024, 0, Seq<TimeTarget>.Empty) {
+            MaxWorlds = 16,
+            MaxRetiring = 2,
+            Pools = new NodePool[] { new("code", 1 << 20), new("gpu", 0), new("scratch", 4 << 20), new("staging", 0), new("worlds", 0) },
+        };
+        var plan = (NodePlan(new[] { new CodeEntry(Digest.Of(nodeImage), Seq<CodeSlot>.Empty) }, 0) with { Budget = budget }).Encode();
+        var store = Path.Combine(Fresh("pools-bounded"), "store");
+        foreach (var x in new[] { imageA, imageB, world, nodeImage, plan }) {
+            Put(store, x);
+        }
+        Says(Run("plan", store, Hex(Digest.Of(plan))), 0, "node: no pool is larger than declared\nnode: the scratch pool is reserved whole\nnode: a pool is reserved once\nnode: the code pool is the stub's\nnode: there is no sixth pool\nnode: mapped bindings fill the code pool and no further\nnode: 500 maps and unmaps reuse the code pool\n", "puck plan");
     }
 
     /// <summary>
