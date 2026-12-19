@@ -152,7 +152,7 @@ public static partial class FrontLaws {
         ("S001", Lift, "offset: fixed = 0.1", "offset fixed = 0.1"), ("S002", Lift, "  on: bool", "  ) on: bool"), ("S003", Lift, "const stride", "const if"),
         ("S004", Lift, "state {", "stat {"), ("S004", Lift, "module Lift\n", ""), ("S005", Stub, " bound 8", ""), ("S006", Lift, "x * 2 }", $"{new string('(', 300)}x{new string(')', 300)} }}"),
         ("S007", Lift, "height = clamp", "on = on && true height = clamp"), ("S008", Lift, "height = clamp", "on = 0 < count < 3 height = clamp"),
-        ("N001", Lift, "height + step", "hieght + step"), ("N001", Lift, "offset: fixed", "offset: fixd"), ("N001", Lift, "clamp(", "clam("), ("N002", Lift, "offset: fixed", "height: fixed"),
+        ("N001", Lift, "height + step", "hieght + step"), ("N001", Lift, "offset: fixed", "offset: fixd"), ("N001", Lift, "clamp(", "clam("), ("N002", Lift, "offset: fixed", "height: fixed"), ("N002", Lift, "fn twice(x: fixed)", "export fn tick() { }\n        fn twice(x: fixed)"),
         ("N003", Lift, "pass paint", "tick { }\npass paint"), ("N004", Stub, "import Math", "import Mth"), ("N005", Stub, "foreign win64 {", "foreign win32 {"), ("N006", Lift, "= 0.01", "= stride"),
         ("N007", Lift, "height + step", "old.height + step"), ("N008", Lift, "height + step", "height + twice"), ("N009", Lift, "return x * 2", "return height * 2"), ("N010", Lift, "lever.y", "lever.yy"),
         ("N011", Lift, "height = clamp", "step = 0 height = clamp"), ("N011", Lift, "height = clamp", "lever.x = 0 height = clamp"), ("N012", Lift, "  draw 3\n", ""), ("N013", Stub, "module Math\n", "module Math\nimport Main\n"),

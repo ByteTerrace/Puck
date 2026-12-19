@@ -92,6 +92,15 @@ public sealed partial class Checker {
         return true;
     }
 
+    /// <summary>The blocks that a module exports under their own names: a function of that name would stand for the block.</summary>
+    bool Taken(string name, Span span) {
+        if (name is not ("tick" or "migrate")) {
+            return false;
+        }
+        Error("N002", span, $"'{name}' names a module's {name} block, and no function; names are distinct", Replace(span, Fresh(name)));
+        return true;
+    }
+
     string Fresh(string name) => Enumerable.Range(2, 1000).Select(n => name + n).First(n => !declared.ContainsKey(n));
 
     // ---- the module's items
@@ -162,7 +171,7 @@ public sealed partial class Checker {
                 break;
             case SyntaxKind.Function: {
                 var exported = s.Has("export");
-                if (Name(exported ? 2 : 1) is { } n && Declare(s.TextOf(n), "a function", n.Span)) {
+                if (Name(exported ? 2 : 1) is { } n && !Taken(s.TextOf(n), n.Span) && Declare(s.TextOf(n), "a function", n.Span)) {
                     Header(new FunctionSymbol(s.TextOf(n), s) { Exported = exported });
                 }
                 break;
