@@ -52,7 +52,12 @@ names one frame program per code target (`spec/plan.md` §2), so it stays one pl
   the new swapchain at its next frame boundary. The old swapchain, its views and semaphores retire by
   `VK_EXT_swapchain_maintenance1`'s present fences where available (each present carries one; the worker destroys
   the old swapchain once every fence of its presents has signalled and two frames have been presented to the new one),
-  else after the timeline passes their last frame. Never `vkDeviceWaitIdle`. Measured on RADV under KWin's XWayland
+  else after the timeline passes their last frame. The worker destroys only while the frame thread is between frames:
+  the frame thread holds a gate word from `begin_frame` to the end of `present`, the worker takes it to destroy and the
+  frame thread waits, bounded by 100 ms, for a destroy under way. Vulkan allows destroying a retired swapchain beside a
+  present to another, but MangoHud's layer frees per-swapchain state in `vkDestroySwapchainKHR` that its acquire and
+  present hooks still use: without the gate it crashed 3 of 8 runs of `gpu-linux/present` (`gpu-linux/mangohud-replace`).
+  Never `vkDeviceWaitIdle`. Measured on RADV under KWin's XWayland
   (`design/probes-p2/wsi`): the handover takes 2.6 ms median, 3.2 ms at most; a frame boundary never misses a
   refresh across four resizes (call-to-call 21.5 ms at most, against 31.9 ms when the frame thread rebuilt behind a
   device wait); old swapchains retire 14 to 50 ms after the switch. Mesa's xcb WSI reports `SUBOPTIMAL` twice per
@@ -265,8 +270,8 @@ within 0.2 µs of it), so `QUEUE_OPERATIONS_END` and `IMAGE_FIRST_PIXEL_OUT` are
 
 **What a frame shows.** A frame is drawn for the moment it was due to start. Tick `t` is due at `origin + t / rate`, which the tick thread keeps in one word, and the frame shows the world at
 that moment less one tick and 3 ms, by when the slot of every tick due is published unless the machine is too busy to wake
-the tick thread. `execute` takes that time in ticks × 2¹⁶ and
-forms alpha from the tick of the slot it reads. **Motion is uneven** by the difference between a frame's step of start and
+the tick thread. `execute` takes that time in ticks × 2¹⁶, reads
+the slot it falls in, the newest or the one before (`spec/layout.md` §10), and forms alpha from that slot's tick. **Motion is uneven** by the difference between a frame's step of start and
 its step of first pixel.
 
 Measured on the RTX 4070 (driver 621.47, 4K at a fixed 59.99 Hz, DWM, sessions of 300 frames with two resizes to 960 × 540;

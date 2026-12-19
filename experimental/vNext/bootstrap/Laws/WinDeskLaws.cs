@@ -172,18 +172,18 @@ public static class WinDeskLaws {
 
     /// <summary>
     /// A world of 40 ticks a second on this display, so that no frame falls where a tick does. Between two frames the world must
-    /// move as far as the time between them, within 4 ms in each of a report's 300 frames (frames.puck): nothing, on an idle machine, and
-    /// as late as the tick thread wakes on a busy one, where one report of five is enough. Before ticks had due times the worst was
-    /// 8.4 ms in every report, and 200 frames in each were over a millisecond out.
+    /// move as far as the time between them, within a millisecond in each of a report's 300 frames (frames.puck). One report of five is
+    /// enough, since a busy machine may wake the tick thread late. Before ticks had due times the worst was 8.4 ms in every report
+    /// and 200 frames in each were over a millisecond out, and while a frame could read the newest slot only, 2.5 ms and 108.
     /// </summary>
-    [Law("os-win/motion", Slow = true)]
+    [Law("os-win/motion", Slow = true, Most = 128)]  // the node, the stub and two slices compiled
     public static void Motion() {
         using var desk = WinDesk.Slice(Slices.Edit("  rate 60\n", "  rate 40\n"));
         string[] Reports() => [.. desk.Log.Where(l => l.StartsWith("frames: 300 ", StringComparison.Ordinal))];
         bool Even(string report) {
             const string Before = "world uneven by ";
             var at = report.IndexOf(Before, StringComparison.Ordinal) + Before.Length;
-            return int.Parse(report[at..report.IndexOf(' ', at)], System.Globalization.CultureInfo.InvariantCulture) < 4000;
+            return int.Parse(report[at..report.IndexOf(' ', at)], System.Globalization.CultureInfo.InvariantCulture) < 1000;
         }
         desk.Wait(() => Reports().Any(Even) || Reports().Length >= 5, 60_000);
         foreach (var l in Reports()) {
@@ -194,7 +194,7 @@ public static class WinDeskLaws {
     }
 
     /// <summary>The slice's frame dragged by its corner for two seconds: the window follows and frames keep coming.</summary>
-    [Law("os-win/resizing", Slow = true)]
+    [Law("os-win/resizing", Slow = true, Most = 128)]  // the node, the stub and the slice compiled
     public static void Resizing() {
         using var desk = WinDesk.Slice();
         string[] Reports() => [.. desk.Log.Where(l => l.StartsWith("frames: 300 ", StringComparison.Ordinal))];
@@ -222,7 +222,7 @@ public static class WinDeskLaws {
         desk.Close();
     }
 
-    [Law("os-win/minimized", Slow = true)]
+    [Law("os-win/minimized", Slow = true, Most = 128)]  // the node, the stub and the slice compiled
     public static void Minimized() {
         using var desk = WinDesk.Slice();
         int Reports() => desk.Log.Count(l => l.StartsWith("frames: 300 ", StringComparison.Ordinal));
