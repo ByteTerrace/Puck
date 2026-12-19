@@ -15,6 +15,20 @@ fn pcg3d(a: u32, b: u32, c: u32) -> u32 {
   return wrap(x + y * z)
 }
 
+// Lemire's multiply-high scaling without rejection, with at most one word of imbalance between buckets.
+/// Chooses an integer from low inclusive to high exclusive, giving low for an empty interval.
+export fn between(draw: u32, low: i32, high: i32) -> i32 {
+  if high <= low { return low }
+  let width = wrap(u64(i64(high) - i64(low)))
+  let offset = wrap(u64(draw) * width) >> 32
+  return wrap(i32(i64(low) + i64(offset)))
+}
+
+example {
+  between(draw = 0, low = -2, high = 3) == -2
+  between(draw = 0xFFFFFFFF, low = -2, high = 3) == 2
+}
+
 // Inverse transform for a Bernoulli draw. The high 16 bits cover every Q48.16 fraction equally often.
 /// Succeeds with probability p for a uniform draw, never below zero and always above one.
 export fn chance(draw: u32, p: fixed64) -> bool {
