@@ -99,7 +99,7 @@ public static partial class StubLaws {
         File.Delete(Path.Combine(store, "objects", channel.Head!.Name.ToString()));           // so this copy asks for it after it read the record
         channel.Answer = (path, _, _) => {
             if (path.StartsWith("/o/", StringComparison.Ordinal)) {
-                File.WriteAllText(install, File.ReadAllText(install).Replace(old.ToString(), newer.ToString(), StringComparison.Ordinal));
+                File.WriteAllText(install, InstallRecord.Sealed(File.ReadAllText(install).Replace(old.ToString(), newer.ToString(), StringComparison.Ordinal)));
             }
             return Task.FromResult(false);
         };
@@ -129,7 +129,7 @@ public static partial class StubLaws {
             var what = $"{before} resumed from {(from.Length == 0 ? "genesis" : from)}{(whole.Length == 0 ? "" : $", {whole} whole")}";
             var store = Path.Combine(Fresh("checkpoint-continues"), "store");
             Directory.CreateDirectory(store);
-            var record = InstallRecord.Parse($"puck-install 1\nchannel test\nactive {Named("a stub")}\nprevious {zero}\ntrial {zero}\nattempts 0\nmanifest {zero}\nsequence 1\nworld slice {new string('1', 32)} {world}\n{Line(before)?.Line}");
+            var record = InstallRecord.Parse(InstallRecord.Sealed($"puck-install 1\nchannel test\nactive {Named("a stub")}\nprevious {zero}\ntrial {zero}\nattempts 0\nmanifest {zero}\nsequence 1\nworld slice {new string('1', 32)} {world}\n{Line(before)?.Line}"));
             File.WriteAllText(Path.Combine(store, "install"), record.Text);
             foreach (var k in whole) {
                 Put(store, KeptAt(world, k).Checkpoint);

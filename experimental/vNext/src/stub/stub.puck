@@ -666,9 +666,9 @@ fn resumable(root: ptr, checkpoint: ptr, world: ptr) -> u32 {
   return refused
 }
 
-// The checkpoints the install record keeps for the WorldId at world, the newer and the one it continued, into out: zeros for
-// none. False for a line that is not one (Cas.checkpoint_line): the world has a checkpoint, and which is not known.
-fn kept_checkpoints(record: ptr, count: u64, world: ptr, out: &Boots.Kept) -> bool {
+// The checkpoints the install record keeps for the WorldId at world, the newer and the one it continued, into out: zeros for a world that has
+// none. Each line that begins "checkpoint" is one by now (Cas.read_install).
+fn kept_checkpoints(record: ptr, count: u64, world: ptr, out: &Boots.Kept) {
   let id = stack(65)
   Bytes.hex(id, world, 32)
   Bytes.fill(address(out), 0, size(Boots.Kept))
@@ -678,13 +678,10 @@ fn kept_checkpoints(record: ptr, count: u64, world: ptr, out: &Boots.Kept) -> bo
     while end < count and load(u8, record + end) != 10 bound 4096 { end = wrap(end + 1) }
     if wrap(end - at) > 75 and Bytes.equal(record + at, "checkpoint ", 11) and Bytes.equal(record + at + 11, id, 64) {
       let names = stack(96)
-      let good = Cas.checkpoint_line(record + at, wrap(end - at), names)
-      if good { Bytes.copy(address(out), names, size(Boots.Kept)) }
-      return good
+      if Cas.checkpoint_line(record + at, wrap(end - at), names) { Bytes.copy(address(out), names, size(Boots.Kept)) }
     }
     at = wrap(end + 1)
   }
-  return true
 }
 
 // Walks a recording's TickInputs (spec/input.md §2) from byte 50: 0 when every tick holds commands only, 1 when a tick
@@ -1412,12 +1409,7 @@ fn launch_installed(root: ptr, server: ptr, trial: bool, recorded: bool, plays: 
   }
   for i in 0..n bound Release.worlds_most {
     let entry = row(worlds, i)
-    if not kept_checkpoints(record, count, address(Row(entry).entry.world), &Boots.Kept(address(Row(entry).kept))) {
-      say("refused REL17: the install record's checkpoint line of world ")
-      say_hex(address(Row(entry).entry.world), 4)
-      say(" must be 'checkpoint <WorldId> <hash> [<hash> [<hash>]]'; write the record as spec/release.md §4 shows\n")
-      return 1
-    }
+    kept_checkpoints(record, count, address(Row(entry).entry.world), &Boots.Kept(address(Row(entry).kept)))
   }
   for p in 0..played bound plays_most {
     Bytes.copy(row(worlds, min(n, Release.worlds_most - 1)), row(playing, p), size(Row))

@@ -418,6 +418,7 @@ Of [release.md](../release.md): text.
 | `refuse-family` | refuse REL01 | a world whose family is 65 bytes |
 | `refuse-header` | refuse REL01 | the first line names version 2 |
 | `refuse-hex` | refuse REL03 | the signer hash in upper case |
+| `refuse-install-damaged` | refuse REL17 | one digit of a world's checkpoint line changed, so that the last line is another record's |
 | `refuse-install` | refuse REL17 | attempts 3 |
 | `refuse-missing` | refuse REL02 | the signature line is missing |
 | `refuse-nonce` | refuse REL03 | a nonce of one byte |
