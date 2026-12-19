@@ -62,7 +62,11 @@ entry(start: ptr) -> u32 {
 
 fn usage() -> u32 {
   Terminal.say(
-    text = "puck run <store> [<server>] [--record] [--play <family> <recording> [--switch <tick> <plan>]... [--from <checkpoint>]]...\n",
+    text = """
+    puck run <store> [<server>] [--record]
+      [--play <family> <recording> [--switch <tick> <plan>]... [--from <checkpoint>]]...
+
+    """,
   )
   return 2
 }

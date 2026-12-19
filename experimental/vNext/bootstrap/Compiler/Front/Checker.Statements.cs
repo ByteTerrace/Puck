@@ -704,7 +704,7 @@ public sealed partial class Checker {
         }
         current.Effect |= Effect.Sim;
         current.OutsideGpu ??= (s.Span, "a loop that its bound may end");
-        return new Statement[] { new Fault(Text($"{module.Name}.{current.Name} loop {nth}")) };
+        return new Statement[] { new Fault(Text($"{module.Name}.{current.Name} loop {nth}\0")) };
     }
 
     Statement? For(Syntax s, Ty result) {

@@ -810,7 +810,7 @@ fn record(
   v.shown = if a.copy.read == Read.whole then wrap(from + u64(alpha)) else 0
   if a.copy.read == Read.mismatched {
     if w.mismatched == 0 {
-      let text = "FRM09: the present slot's schema is not the frame program's plan's; this frame draws no present fields: publish with the plan's present schema, or switch to its plan"
+      let text: ptr = "FRM09: the present slot's schema is not the frame program's plan's; this frame draws no present fields: publish with the plan's present schema, or switch to its plan"
       host.log(text = text, length = Bytes.length(text = text, limit = 255))
     }
     w.mismatched = wrap(w.mismatched + 1)
