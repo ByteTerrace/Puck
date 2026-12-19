@@ -1,6 +1,7 @@
 // SHA-256 (FIPS 180-4 §6.2), streaming: begin, update, finish over a 112-byte context the caller owns
 // (the eight words, the byte count, the buffered bytes and their count), and hash for one buffer.
 module Sha256
+import Cpu
 
 const k: [u32; 64] = (
   0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
@@ -13,56 +14,88 @@ const k: [u32; 64] = (
   0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2)
 const initial: [u32; 8] = (0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19)
 
-fn rotr(x: u32, n: u32) -> u32 {
-  let m = clamp(n, 1, 31)
-  return (x >> m) | wrap(x << (32 - m))
+// FIPS 180-4 §6.2.2 over count 64-byte blocks at data, into the eight words at state: by the SHA extensions where the
+// processor has them (Cpu), and in plain words where it has not. Both give the same words.
+export fn compress(state: ptr, data: ptr, count: u64) {
+  if Cpu.features() & 1 == 1 { by_instruction(state, data, count) } else { by_word(state, data, count) }
 }
 
-fn big(p: ptr) -> u32 {
-  return (u32(load(u8, p)) << 24) | (u32(load(u8, p + 1)) << 16) | (u32(load(u8, p + 2)) << 8) | u32(load(u8, p + 3))
-}
-
-// FIPS 180-4 §6.2.2: one 64-byte block into the eight words at state.
-export fn compress(state: ptr, block: ptr) {
+export fn by_word(state: ptr, data: ptr, count: u64) {
   let w = stack(256)
-  for i in 0..16 {
-    store(u32, w + u64(i) * 4, big(block + u64(i) * 4))
+  for n in 0..count bound 4294967295 {
+    let block = data + n * 64
+    for i in 0..16 {
+      store(u32, w + u64(i) * 4, bswap(load(u32, block + u64(i) * 4)))
+    }
+    for i in 16..64 {
+      let a = load(u32, w + u64(i - 15) * 4)
+      let b = load(u32, w + u64(i - 2) * 4)
+      let s0 = rotr(a, 7) ^ rotr(a, 18) ^ (a >> 3)
+      let s1 = rotr(b, 17) ^ rotr(b, 19) ^ (b >> 10)
+      store(u32, w + u64(i) * 4, wrap(load(u32, w + u64(i - 16) * 4) + s0 + load(u32, w + u64(i - 7) * 4) + s1))
+    }
+    var a = load(u32, state)
+    var b = load(u32, state + 4)
+    var c = load(u32, state + 8)
+    var d = load(u32, state + 12)
+    var e = load(u32, state + 16)
+    var f = load(u32, state + 20)
+    var g = load(u32, state + 24)
+    var h = load(u32, state + 28)
+    for i in 0..64 {
+      let t1 = wrap(h + (rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)) + ((e & f) ^ (~e & g)) + k[i] + load(u32, w + u64(i) * 4))
+      let t2 = wrap((rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)) + ((a & b) ^ (a & c) ^ (b & c)))
+      h = g
+      g = f
+      f = e
+      e = wrap(d + t1)
+      d = c
+      c = b
+      b = a
+      a = wrap(t1 + t2)
+    }
+    store(u32, state, wrap(load(u32, state) + a))
+    store(u32, state + 4, wrap(load(u32, state + 4) + b))
+    store(u32, state + 8, wrap(load(u32, state + 8) + c))
+    store(u32, state + 12, wrap(load(u32, state + 12) + d))
+    store(u32, state + 16, wrap(load(u32, state + 16) + e))
+    store(u32, state + 20, wrap(load(u32, state + 20) + f))
+    store(u32, state + 24, wrap(load(u32, state + 24) + g))
+    store(u32, state + 28, wrap(load(u32, state + 28) + h))
   }
-  for i in 16..64 {
-    let a = load(u32, w + u64(i - 15) * 4)
-    let b = load(u32, w + u64(i - 2) * 4)
-    let s0 = rotr(a, 7) ^ rotr(a, 18) ^ (a >> 3)
-    let s1 = rotr(b, 17) ^ rotr(b, 19) ^ (b >> 10)
-    store(u32, w + u64(i) * 4, wrap(load(u32, w + u64(i - 16) * 4) + s0 + load(u32, w + u64(i - 7) * 4) + s1))
+}
+
+// The SHA extensions hold the state as (f, e, b, a) and (h, g, d, c), and make two rounds and four schedule words at a time
+// (Gulley et al., Intel SHA Extensions, Intel, 2013). Only where Cpu.features() has bit 0: elsewhere it faults.
+export fn by_instruction(state: ptr, data: ptr, count: u64) {
+  let low = load(vec4<u32>, state)
+  let high = load(vec4<u32>, state + 16)
+  var feba: vec4<u32> = (high.y, high.x, low.y, low.x)
+  var hgdc: vec4<u32> = (high.w, high.z, low.w, low.z)
+  for n in 0..count bound 4294967295 {
+    let block = data + n * 64
+    var w0 = bswap(load(vec4<u32>, block))
+    var w1 = bswap(load(vec4<u32>, block + 16))
+    var w2 = bswap(load(vec4<u32>, block + 32))
+    var w3 = bswap(load(vec4<u32>, block + 48))
+    let first = feba
+    let second = hgdc
+    for i in 0..16 {
+      let words = wrap(w0 + load(vec4<u32>, address(k) + u64(i) * 16))
+      let middle = sha256_rnds2(hgdc, feba, words)
+      feba = sha256_rnds2(feba, middle, (words.z, words.w, words.z, words.w))
+      hgdc = middle
+      let next = sha256_msg2(wrap(sha256_msg1(w0, w1) + (w2.y, w2.z, w2.w, w3.x)), w3)
+      w0 = w1
+      w1 = w2
+      w2 = w3
+      w3 = next
+    }
+    feba = wrap(feba + first)
+    hgdc = wrap(hgdc + second)
   }
-  var a = load(u32, state)
-  var b = load(u32, state + 4)
-  var c = load(u32, state + 8)
-  var d = load(u32, state + 12)
-  var e = load(u32, state + 16)
-  var f = load(u32, state + 20)
-  var g = load(u32, state + 24)
-  var h = load(u32, state + 28)
-  for i in 0..64 {
-    let t1 = wrap(h + (rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)) + ((e & f) ^ (~e & g)) + k[i] + load(u32, w + u64(i) * 4))
-    let t2 = wrap((rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)) + ((a & b) ^ (a & c) ^ (b & c)))
-    h = g
-    g = f
-    f = e
-    e = wrap(d + t1)
-    d = c
-    c = b
-    b = a
-    a = wrap(t1 + t2)
-  }
-  store(u32, state, wrap(load(u32, state) + a))
-  store(u32, state + 4, wrap(load(u32, state + 4) + b))
-  store(u32, state + 8, wrap(load(u32, state + 8) + c))
-  store(u32, state + 12, wrap(load(u32, state + 12) + d))
-  store(u32, state + 16, wrap(load(u32, state + 16) + e))
-  store(u32, state + 20, wrap(load(u32, state + 20) + f))
-  store(u32, state + 24, wrap(load(u32, state + 24) + g))
-  store(u32, state + 28, wrap(load(u32, state + 28) + h))
+  store(vec4<u32>, state, (feba.w, feba.z, hgdc.w, hgdc.z))
+  store(vec4<u32>, state + 16, (feba.y, feba.x, hgdc.y, hgdc.x))
 }
 
 export fn begin(context: ptr) {
@@ -89,13 +122,11 @@ export fn update(context: ptr, data: ptr, count: u64) {
       store(u32, context + 40, u32(used + take))
       return
     }
-    compress(context, context + 48)
+    compress(context, context + 48, 1)
   }
   let rest = wrap(count - take)
   let blocks = rest / 64
-  for b in 0..blocks bound 4294967295 {
-    compress(context, data + take + b * 64)
-  }
+  if blocks > 0 { compress(context, data + take, blocks) }
   let tail = rest % 64
   let from = data + take + blocks * 64
   for i in 0..64 {

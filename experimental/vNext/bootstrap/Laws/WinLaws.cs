@@ -111,7 +111,7 @@ public static partial class StubLaws {
         Assert.Equal((512u << 16) | 288, r.Word(208), "second window resized before first pump");
     }
 
-    [Law("gpu-win/shape", Slow = true)]
+    [Law("gpu-win/shape", Slow = true, Keeps = Gpu.Driver)]
     public static void Shape() {
         var r = Run(2);
         for (var i = 0; i < 3; i++) {
@@ -154,7 +154,7 @@ public static partial class StubLaws {
         return 1000.0 * info[2] / info[1];
     }
 
-    [Law("gpu-win/present", Slow = true)]
+    [Law("gpu-win/present", Slow = true, Keeps = Gpu.Driver)]
     public static void Present() {
         var r = Run(3);
         var refresh = Refresh();
@@ -224,7 +224,7 @@ public static partial class StubLaws {
         };
     }
 
-    [Law("gpu-win/resource-barriers", Slow = true)]
+    [Law("gpu-win/resource-barriers", Slow = true, Keeps = Gpu.Driver)]
     public static void ResourceBarriers() {
         var r = Run(5);
         Assert.Equal(0xff0000ffu, r.Word(192), "red clear");
@@ -232,7 +232,7 @@ public static partial class StubLaws {
         Assert.Equal(0xffff0000u, r.Word(200), "blue second draw");
     }
 
-    [Law("gpu-win/validated", Slow = true)]
+    [Law("gpu-win/validated", Slow = true, Keeps = Gpu.Driver)]
     public static void Validated() {
         if (!OperatingSystem.IsWindows()) {
             throw new LawFailure("not run: Win32 desktop required");

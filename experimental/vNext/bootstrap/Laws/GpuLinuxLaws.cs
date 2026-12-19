@@ -133,7 +133,7 @@ public static unsafe class GpuLinuxLaws {
     /// colour, sampled at least 2 pixels inside the triangle (whose corners are at + 0.1 x (-0.5, -0.5), (0, 0.5),
     /// (0.5, -0.5)) and 10 pixels outside it.
     /// </summary>
-    [Law("gpu-linux/shape", Slow = true)]
+    [Law("gpu-linux/shape", Slow = true, Keeps = Gpu.Driver)]
     public static void Shape() {
         using var s = new Session(320, 180);
         var (program, bytes) = SliceProgram();
@@ -198,7 +198,7 @@ public static unsafe class GpuLinuxLaws {
     /// frame thread never stalls past the 100 ms bound, and present_wait2's observations pace it at the display's rate.
     /// Under gamescope (GAMESCOPE_WAYLAND_DISPLAY set) the window keeps the output's size, so no rebuild is expected.
     /// </summary>
-    [Law("gpu-linux/present", Slow = true)]
+    [Law("gpu-linux/present", Slow = true, Keeps = Gpu.Driver)]
     public static void Present() {
         using var s = new Session(640, 360);
         var (_, bytes) = SliceProgram();
@@ -345,7 +345,7 @@ public static unsafe class GpuLinuxLaws {
     /// Wayland backend, so the xcb surface goes through VK_LAYER_FROG_gamescope_wsi: there the frame session must also get
     /// scan-out timestamps (VK_EXT_present_timing's IMAGE_FIRST_PIXEL_OUT) and one rebuild per resize.
     /// </summary>
-    [Law("gpu-linux/gamescope", Slow = true)]
+    [Law("gpu-linux/gamescope", Slow = true, Keeps = Gpu.Driver)]
     public static void Gamescope() {
         if (!OperatingSystem.IsLinux() || !File.Exists("/usr/bin/gamescope")) {
             throw new LawFailure("not run: gamescope is not installed");
@@ -382,7 +382,7 @@ public static unsafe class GpuLinuxLaws {
     /// (spec/frame.md §4.1, frame/color-write-after-write), then the screen pass as the slice's. Read back after the
     /// view: the red, the first pass's green (kept by the load) and the second's blue, each within 1 per channel.
     /// </summary>
-    [Law("gpu-linux/resource-barriers", Slow = true)]
+    [Law("gpu-linux/resource-barriers", Slow = true, Keeps = Gpu.Driver)]
     public static void ResourceBarriers() {
         using var s = new Session(320, 180);
         var program = ResourceProgram();
@@ -448,7 +448,7 @@ public static unsafe class GpuLinuxLaws {
     /// The shape, resource-barriers, present and switch laws again under the Khronos validation layer with synchronization
     /// validation, in a child process: they hold and the layer reports nothing (no hazard, no missing feature).
     /// </summary>
-    [Law("gpu-linux/validated", Slow = true)]
+    [Law("gpu-linux/validated", Slow = true, Keeps = Gpu.Driver)]
     public static void Validated() {
         if (!OperatingSystem.IsLinux()) {
             throw new LawFailure("not run: the gpu module's Linux laws run on Linux");
@@ -486,7 +486,7 @@ public static unsafe class GpuLinuxLaws {
     /// draws the new one; nothing is rewritten under execute (gpu-linux/validated runs this under synchronization
     /// validation).
     /// </summary>
-    [Law("gpu-linux/switch", Slow = true)]
+    [Law("gpu-linux/switch", Slow = true, Keeps = Gpu.Driver)]
     public static void Switch() {
         if (!OperatingSystem.IsLinux() || string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY"))) {
             throw new LawFailure("not run: the gpu module's Linux laws need an X server");

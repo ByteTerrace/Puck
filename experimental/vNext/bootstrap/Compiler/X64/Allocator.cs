@@ -1,6 +1,9 @@
 namespace Puck.Compiler.X64;
 
-/// <summary>Where a virtual register lives for its whole life: a register, or an 8-byte slot of the frame.</summary>
+/// <summary>
+/// Where a virtual register lives for its whole life: a register, or an 8-byte slot of the frame. Four u32 take two slots,
+/// and the number is the lower one's in memory, so it is the later.
+/// </summary>
 public readonly record struct Home(bool InRegister, int Number);
 
 /// <summary>
@@ -39,6 +42,9 @@ public static class Allocator {
         var homes = new Home[f.IsFloat.Count];
         var slots = 0;
         var saved = new SortedSet<Gpr>();
+        // A SHA round reads xmm0 whatever its operands are, so a function that packs leaves it to the emitter.
+        var floats = f.IsPacked.Contains(true) ? Enumerable.Range(1, FloatRegisters - 1) : Enumerable.Range(0, FloatRegisters);
+        Home Spilled(int register) => new(false, (slots += f.IsPacked[register] ? 2 : 1) - 1);
         foreach (var isFloat in new[] { false, true }) {
             var active = new List<Interval>();
             var owner = new Dictionary<int, Interval>();
@@ -47,7 +53,7 @@ public static class Allocator {
                     active.Remove(done);
                     owner.Remove(homes[done.Register].Number);
                 }
-                IEnumerable<int> Allowed(Interval x) => isFloat ? x.CrossesCall ? [] : Enumerable.Range(0, FloatRegisters)
+                IEnumerable<int> Allowed(Interval x) => isFloat ? x.CrossesCall ? [] : floats
                     : (x.CrossesCall ? Preserved : [.. Volatile, .. Preserved]).Select(r => (int)r);
                 var free = Allowed(i).Where(r => !owner.ContainsKey(r)).ToList();
                 var wanted = i.Hints.Concat(i.Copies.Where(c => homes[c].InRegister && f.IsFloat[c] == isFloat && intervals[c].End >= 0 && intervals[c].Start <= i.Start).Select(c => homes[c].Number)).Where(free.Contains).ToList();
@@ -58,13 +64,13 @@ public static class Allocator {
                 var allowed = Allowed(i).ToHashSet();
                 var victim = active.Where(a => allowed.Contains(homes[a.Register].Number)).OrderBy(a => a.Weight).ThenBy(a => a.Register).FirstOrDefault();
                 if (victim is null || victim.Weight >= i.Weight) {
-                    homes[i.Register] = new Home(false, slots++);
+                    homes[i.Register] = Spilled(i.Register);
                     continue;
                 }
                 var register = homes[victim.Register].Number;
                 active.Remove(victim);
                 owner.Remove(register);
-                homes[victim.Register] = new Home(false, slots++);
+                homes[victim.Register] = Spilled(victim.Register);
                 Take(i, register);
 
                 void Take(Interval x, int r) {
@@ -211,7 +217,7 @@ public static class Allocator {
                     }
                 }
                 break;
-            case Code.Arith or Code.Unary or Code.Convert when op.Uses.Length > 0 && !op.Uses[0].IsConstant:
+            case Code.Arith or Code.Unary or Code.Convert or Code.Packed when op.Defines.Length > 0 && op.Uses.Length > 0 && !op.Uses[0].IsConstant:
                 intervals[op.Defines[0]].Copies.Add(op.Uses[0].Register);
                 break;
         }
