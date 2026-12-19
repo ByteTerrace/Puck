@@ -52,7 +52,11 @@ fn object_path(root: ptr, name: ptr, out: ptr) {
   Bytes.hex(out + min(m, 600), name, 32)
 }
 
+// A launch that could not join the store may still read it, but must never race a sweep of tmp.
+cell read_only
+
 fn ensure(root: ptr) -> bool {
+  if load(u32, address(read_only)) != 0 { return false }
   let path = stack(1024)
   let n = Bytes.append(path, 0, root)
   if not Os.make_dir(path) { return note("mkdir", path) }
@@ -82,6 +86,10 @@ export fn enter(root: ptr) {
   while held == 0 and Os.in_use() and wrap(Os.now_ns() - from) < patience bound 4294967295 {
     Os.sleep_ms(1)
     held = Os.share_file(path)
+  }
+  if held == 0 {
+    note("share", path)
+    store(u32, address(read_only), 1)
   }
 }
 
@@ -324,25 +332,37 @@ fn write_install(root: ptr, bytes: ptr, count: u64) -> bool {
   return write_record(root, "install", bytes, count)
 }
 
-// Set once a wait for the record's lock has run out, so a program that is ending waits for a stuck holder once and not at each write.
-cell impatient
-
-// Replaces the install record that a caller read (before) with the one it made of it (after): 0; 1 when the store refused; 2 when the
-// record is no longer the one read, for another copy of the game replaced it, and nothing is written: read it again and begin again.
-// <root>/lock, which the system lets go of when its holder ends, keeps two copies from doing this at once. One that holds it longer
-// than a record is waited for is stuck, and the record is replaced without it.
+// Replace only the record the caller read. 0 kept, 1 refused, 2 changed (read again). A null before means first install.
+// A timeout says nothing about whether the holder will resume. Nobody compares or publishes without the lock.
 export fn replace_install(root: ptr, before: ptr, before_count: u64, after: ptr, after_count: u64) -> u32 {
   let path = stack(1024)
   let p = Bytes.append(path, 0, root)
   Bytes.append(path, u32(min(p, 512)), "/lock")
   let from = Os.now_ns()
   var lock = Os.lock_file(path)
-  while lock == 0 and Os.in_use() and load(u32, address(impatient)) == 0 bound 4294967295 {
-    if wrap(Os.now_ns() - from) >= patience { store(u32, address(impatient), 1) }
+  while lock == 0 and Os.in_use() and wrap(Os.now_ns() - from) < patience bound 4294967295 {
     Os.sleep_ms(1)
     lock = Os.lock_file(path)
   }
+  if lock == 0 {
+    note("lock", path)
+    return 1
+  }
   var code: u32 = 1
+  if u64(before) == 0 {
+    Bytes.append(path, u32(min(p, 512)), "/install")
+    let existing = open_file(path)
+    if existing == 0 and Os.absent() {
+      code = if write_install(root, after, after_count) then 0 else 1
+    } else {
+      if existing != 0 {
+        Os.close(existing)
+        code = 2
+      } else { note("open", path) }
+    }
+    Os.close(lock)
+    return code
+  }
   let current = Os.reserve(40960)
   if u64(current) == 0 {
     note("reserve for", path)
@@ -356,7 +376,7 @@ export fn replace_install(root: ptr, before: ptr, before_count: u64, after: ptr,
     }
     Os.release(current)
   }
-  if lock != 0 { Os.close(lock) }
+  Os.close(lock)
   return code
 }
 

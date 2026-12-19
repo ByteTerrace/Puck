@@ -203,6 +203,8 @@ entry(start: ptr) -> u32 {
       say("selector install <store> <server> <channel> <digest>\n")
       return 2
     }
+    Os.make_dir(b)
+    Cas.enter(b)
     return install(b, c, d, e)
   }
   let server = if argument(start, 2, b) then b else null
@@ -224,6 +226,7 @@ fn own_directory(buffer: ptr) -> bool {
 // install into <dir>, so the selector there needs no argument from then on.
 fn setup(dir: ptr, server: ptr, channel: ptr, digest_text: ptr) -> u32 {
   Os.make_dir(dir)
+  Cas.enter(dir)
   let own = stack(1024)
   if Os.own_path(own, 1024) == 0 {
     say("refused: the selector cannot find its own program\n")
@@ -311,12 +314,12 @@ fn try_alone(root: ptr, server: ptr, record: ptr, count: u64, staged: ptr, attem
   let n = Bytes.append(path, 0, root)
   Bytes.append(path, u32(min(n, 900)), "/trial")
   let lock = Os.lock_file(path)
-  if lock == 0 and Os.in_use() {
-    say("another copy of the game is trying the new stub; running the active one\n")
+  if lock == 0 {
+    say(if Os.in_use() then "another copy of the game is trying the new stub; running the active one\n" else "cannot lock the trial; running the active stub\n")
     return run_active
   }
   let next = try_stub(root, server, record, count, staged, attempted, code)
-  if lock != 0 { Os.close(lock) }
+  Os.close(lock)
   return next
 }
 
@@ -375,7 +378,6 @@ fn install(root: ptr, server: ptr, channel: ptr, digest_text: ptr) -> u32 {
     say("refused REL03: the digest is not 64 lowercase hex digits\n")
     return 1
   }
-  Cas.enter(root)
   let code = Http.object(server, root, digest, program_most, 0)
   if code == 9 {
     say("refused: the channel's bytes for the pinned digest do not hash to it\n")

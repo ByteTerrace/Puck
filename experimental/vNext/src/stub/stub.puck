@@ -101,6 +101,11 @@ entry(start: ptr) -> u32 {
   let has_b = argument(start, 3, b)
   let has_c = argument(start, 4, c)
   let has_d = argument(start, 5, d)
+  if has_a and (Bytes.equal(verb, "first", 6) or Bytes.equal(verb, "put", 4) or Bytes.equal(verb, "fetch", 6)) {
+    Os.make_dir(a)
+    Cas.enter(a)
+  }
+  if has_a and (Bytes.equal(verb, "plan", 5) or Bytes.equal(verb, "image", 6)) { Cas.enter(a) }
   if Bytes.equal(verb, "run", 4) and has_a {
     // run <store> [<server>] [--trial] [--record] [--play <family> <recording> [--switch <tick> <plan>]... [--from <checkpoint>]]...
     // A play is 800 bytes: the family's 64 bytes and length (u32 at 64), the recording's name at 68, the switch count
@@ -1128,7 +1133,16 @@ fn first_install(root: ptr, server: ptr, channel: ptr, own_text: ptr) -> u32 {
   n = Bytes.append(out, u32(n), "\nsequence ")
   n = wrap(min(n, 980) + Bytes.decimal(out + min(n, 980), load(u64, m + 16)))
   n = Bytes.append(out, u32(min(n, 1010)), "\n")
-  if not Cas.write_record(root, "install", out, n) {
+  let created = Cas.replace_install(root, null, 0, out, n)
+  if created == 2 {
+    // A repeated install may finish placing the same stub. Never reset the player's record to its initial state.
+    let current = stack(40960)
+    let count = Cas.read_install(root, current)
+    if count != 18446744073709551615 and count >= n and Bytes.equal(current, out, n) { return 0 }
+    say("refused: this store already has a different install\n")
+    return 1
+  }
+  if created != 0 {
     say_store("refused REL23: the install record could not be replaced")
     return 1
   }
