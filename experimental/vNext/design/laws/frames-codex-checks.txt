@@ -58,7 +58,7 @@ bug: FC22 skip synchronization between the resource passes
 in: src/gpu/gpu.puck
 - record_barriers(gpu, ps, cmd, program, at)
 + if p == 0 { record_barriers(gpu, ps, cmd, program, at) }
-laws: gpu-win/resource-barriers gpu-linux/resource-barriers
+laws: gpu-win/resource-barriers gpu-win/validated gpu-linux/resource-barriers
 
 bug: FC23 ignore previous valid and draw the current tick on every frame
 in: src/gpu/gpu.puck
