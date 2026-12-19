@@ -103,4 +103,62 @@ public static class NodeAdmissionLaws {
         Assert.Equal((1, 3, 0UL), (h.Mapped, h.Views, h.Number("worlds[0]/candidate/state")), "a switch past the recording's end leaves no pending plan");
         Assert.True(h.Log.Any(l => l.Contains("refused prepare", StringComparison.Ordinal)), "the release has a refusal");
     }
+
+    [Law("node/retirement-limit")]
+    public static void RetirementLimit() => Retire(simultaneous: true, stopWatching: false);
+
+    [Law("node/retirement-order")]
+    public static void RetirementOrder() => Retire(simultaneous: false, stopWatching: false);
+
+    [Law("node/retirement-unwatch")]
+    public static void RetirementUnwatch() => Retire(simultaneous: false, stopWatching: true);
+
+    // The two later worlds have frames in flight. An offer for the first world must resume as soon as one
+    // frame releases its old plan, even if that world comes last in the worker's traversal.
+    static void Retire(bool simultaneous, bool stopWatching) {
+        using var h = Host();
+        var worlds = Enumerable.Range(0, 3).Select(i => Digest.Of([(byte)i])).Order().Select(id => Recorded(h, id, 16)).ToArray();
+        var peak = 0;
+        var last = 0UL;
+        var released = false;
+        h.Between = () => {
+            var tick = h.Number("worlds[0]/tick");
+            if (tick == last) {
+                return;
+            }
+            last = tick;
+            var retiring = Enumerable.Range(0, 3).Where(i => h.Number($"worlds[{i}]/generations[0]/state") == 3).ToList();
+            peak = Math.Max(peak, retiring.Count);
+            switch (tick) {
+                case 2:
+                    for (var i = simultaneous ? 0 : 1; i < 3; i++) {
+                        h.Call(Scheduler, "watch", h.Block, i, 1);
+                        Offer(h, i, Next, 5);
+                    }
+                    break;
+                case 7 when !simultaneous:
+                    Offer(h, 0, Next, 10);
+                    break;
+                case 9:
+                    var world = retiring.Last();
+                    if (stopWatching) {
+                        h.Call(Scheduler, "watch", h.Block, world, 0);
+                    } else {
+                        using var scene = new Room(32);
+                        var number = h.Call(Scheduler, "scene", h.Block, world, scene);
+                        h.Call(Scheduler, "drawn", h.Table, h.Block, world, (long)number);
+                    }
+                    released = true;
+                    break;
+            }
+        };
+        h.Start(Boot(worlds));
+        h.Settle();
+        Stop(h);
+        Assert.True(released, "a frame released its old plan");
+        Assert.Equal((int)Product.Plan.Budget.MaxRetiring, peak, "retiring generations never exceed the node plan's limit");
+        for (var i = 0; i < worlds.Length; i++) {
+            Assert.Equal(2UL, h.Number($"worlds[{i}]/reports"), $"world {i} switched without waiting for another offer");
+        }
+    }
 }
