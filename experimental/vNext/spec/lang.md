@@ -1,13 +1,15 @@
 # The language: one page
 
-The surface of vNext's language for the slice, normative for the compiler's parser (P1). Chosen by a syntax test
-(form A); its semantics are `../design/choice.md` decision 20, field identity is
-`layout.md` §5 (names, with `from` lineage), and every number's exact meaning is `arithmetic.md`. It grows with the
-language, one construct at a time, each with its diagnostic. A diagnostic has a code (one letter, three digits), the
-problem in one sentence and a fix the tools can apply.
+The examples give the grammar. See `../design/choice.md` decision 20 for semantics, `layout.md` §5 for field identity
+and `arithmetic.md` for numbers.
 
+Whitespace is flexible. Names are distinct and case sensitive (ASCII letters, digits and underscore, no leading digit). Built-ins need no imports.
 
-The order and punctuation shown are the grammar; whitespace is flexible. Names are case sensitive (ASCII letters, digits and underscore, no leading digit). Use distinct names. Built-ins need no imports. The slice uses one input, state block, constant, tick and pass per module.
+Source and text are UTF-8. Write direction marks only by escape. In `let s = "鯉"`, `s` is a view `[u8]` of three bytes.
+Only a raw module asking for `ptr` gets an address with a zero after the bytes. Write bytes as `[2, 0, 97]`.
+On one line use `\n`, `\r`, `\t`, `\0`, `\"`, `\\` or a Unicode scalar in hex, `\u{1F41F}`.
+End a line with `"""` to take the following lines literally, joined by LF. The closing `"""` begins a line after
+zero or more spaces. Omit that many leading spaces from each line. Empty lines may stand bare.
 
 ### 1 · Local lift
 
@@ -47,6 +49,8 @@ Only the pass uses floats. There `shown` gives a state field or a part of one as
 A vertex may give more than its place: `vertex(i: vertex_index) -> (position, ink: float32x3, cell: u32)` returns a tuple of that many values, and `fragment(ink: float32x3, cell: u32) -> color0` takes the same names and types in the same order. A `float32` or a vector of them reaches a fragment as a mixture of its triangle's three, true under perspective; an `i32` or a `u32` is that of the triangle's first vertex. `discard` in a fragment's own block leaves it without a colour, and what was there stays; the rest of the block is still computed, so it saves no work.
 
 `screen_size` in a stage's own block is how many pixels wide and high the picture is, a `float32x2`.
+
+A module may have several passes. They draw in their order, the later ones over what is there: `pass school: graphics(screen, load)`. Only its first may have a `clear`.
 
 ### 2 · Narrowing and renaming
 
@@ -121,7 +125,10 @@ tick {
   what a value is, then its bits, then its lanes: `fixed64x2`, `i32x4` and `float32x3` are vectors, of 2 to 4. A number nothing else types is `i32` when whole, else `fixed64` (`float32` in a pass).
 - **Values:** `let` keeps its value, `var` changes. Each needs a type or a first value, and is read only where every path gave
   it one. A struct's value names its members, in the order it declares them. Names are distinct, inside a module too, and a
-  module's own stand throughout it, whatever their order.
+  module's own stand throughout it, whatever their order. A function may reuse state field names for parameters and locals
+  because it cannot see those fields by name. A tick, migration or pass still reserves them.
+- `let (s, c) = Angles.sincos(turns = angle)` evaluates once. Give one name per vector lane or struct member in order.
+  Use `_` to skip any of them and `var` for mutable names.
 - **Operators,** loosest first: `or`, `and`, `not`; `== != < <= > >=`, which do not chain; `|`, `^`, `&`, `<< >>`, `+ -`, `* / %`;
   unary `-` and `~`. Parentheses are asked for where an `and` stands in an `or`, and where `| ^ & << >>` meet arithmetic or each other:
   `(a + b) & c`. They group, and make vectors, `(x, y)`. An array is `[1, 2, 3]` or `[x]` for one element. Where a value may also stand,
@@ -132,8 +139,12 @@ tick {
 - **Calls** name every argument, in the order the function declares them: `Bytes.copy(to = p, from = q, count = 8)`. A function whose
   arguments need no telling apart is declared `positional fn`, and then takes no names; a variadic foreign one is always so. What the language
   has itself goes by place, but for `swap_if`, `add_carry`, `sub_borrow`, `cpuid` and the SHA-256 steps. A type stands first and has no name.
-- **Loops** stop: `for i in a..b` counts up to but not including `b`, `while c bound N` asks `c` before each round and runs at
-  most `N`, so it never asks more than `N` times, and a `for` whose length is not known to be small states its `bound` too. With `bound N`, `i` stays below `a + N`. `i` has its ends' type; two bare whole
+- **Loops** stop: `for i in a..b` counts up to but not including `b`, and `while c bound N` asks `c` before each round. `bound N` says that there are
+  never more than `N` rounds; a `for` whose length is not known to be small states it too. One that comes to its bound with more to do does not go on
+  as if it were done: the program ends there by a fault that names the loop, as in `Http.parse loop 1`. A `for` asks before its first round, and not
+  at all where its length is proved. Where data from outside may be longer, an `else` says what happens then, and leaves by `return`, `break` or
+  `continue`, which are those of the code around the loop: `for i in 0..n bound 64 else { return none } { ... }`. A loop that runs as long as the program, or
+  waits for another thread, is `while c unbounded`; that is node code, which no tick, shader or example has. `i` has its ends' type; two bare whole
   numbers make it `u32`, or `i32` when either is negative: `for i in -8..8`. `for i: i8 in -8..8` names another.
 - **Whole numbers are proved.** `+ - *` must fit their type, a divisor must not be zero, a shift must be below the width, an index
   inside its table. Ranges come from loops, comparisons, `clamp`, `min`, `max`, `&` and `%`. Where a range is not enough, `wrap(a + b)` keeps the
@@ -159,8 +170,12 @@ tick {
   Arithmetic saturates. Use `wrap(turns + step)` to cross the endpoints without changing phase. A direction times a `fixed64` length gives
   `fixed64` in either order. Convert a length with `unit64(clamp(x, -2, 1.99998))` or prove the range. `fixed64(u)` rounds once.
   `unit64x2`, `unit64x3` and `unit64x4` work lane by lane. In a pass `shown` presents these values as floats.
+  Let an angle run on with `wrap(turns + step)`: the picture follows it over the end. Cut it to 0 to 1 only for a text, since a picture goes back through all that the cut takes off.
 - `raw(x)` gives a `fixed64` in `i64` units of 1/65536. `from_raw(n)` reverses it, saturating `i64` minimum to the least fixed value.
   For `unit64` the scale is 2^62 and `unit_raw(n)` is the exact inverse.
+- **Rates.** For `rest: [i64; 1]` in state, `Rates.step(per_second = speed, hz = 60, rest = rest[..])` adds up to
+  exactly `speed` in 60 ticks from zero. Keep one signed remainder per axis (`step2`, `step3`) or per turn rate (`turn`).
+  Give the same positive tick count each time (zero acts as one). Clear the remainder when resetting the quantity or changing the time base.
 - `sqrt(x)` takes `fixed64`, `fixed32`, `unit64` or `float32` lane by lane. Prove every fixed lane nonnegative, for example with `sqrt(max(x, 0))`. The endpoints follow through the root, so `1 / sqrt(max(x, 1))` needs no further guard.
 - `isqrt(n)` gives the floor square root of a `u64` as a `u64`.
 - **A word's bits.** On `u32` and `u64`: `rotl(x, n)` and `rotr(x, n)` move `x`'s bits `n` places up or down, those that leave one end
@@ -259,8 +274,7 @@ fn line(host: Host) { host.log(text = "ready", length = length("ready")) }
 
 - `ptr` is an address: `load(u32, p + 4)`, `store(u32, p, x)`, `null`, `u64(p)` and `ptr(n)` for a `u64`. `stack(64)` is a zeroed buffer of the
   function's own, at most 1 MiB per buffer. On x86-64 the entire frame including saved registers, return address and outgoing slots
-  must fit a signed 32-bit byte count (`R008`). `"text"` is the address of UTF-8 bytes and a zero, `length("text")` their count without it; `cell context`
-  64 bytes the stub owns (`abi.md` §7), `address(context)` where they are.
+  must fit a signed 32-bit byte count (`R008`). `cell context` gives the stub 64 bytes (`abi.md` §7) at `address(context)`.
 - **Words that threads share:** `exchange(u64, p, x)` writes `x`, `add(u32, p, x)` adds it with wrapping, and
   `swap_if(u64, at = p, expected = e, value = x)` writes it only over `e`. Each reads and writes a `u32` or `u64` at a multiple of its size as one step, gives the word that was
   there, and is seen by every thread in one order, which no `load` or `store` around it crosses. Plain loads stay in order, and so
@@ -310,7 +324,6 @@ export fn launch(target: ptr, host: ptr, arena: ptr, boot: ptr) -> u32 {
 ```
 
 Use `0x` for hexadecimal integers. Pointer offsets count bytes. `address` also accepts a constant table.
-Inside quoted text, `\n`, `\r`, `\t`, `\0`, `\"` and `\\` give newline, carriage return, tab, zero, quote and backslash.
 Extra arguments to a variadic foreign call are integers, bools or pointers. A Linux example uses a versioned import.
 
 ```puck
@@ -319,7 +332,8 @@ foreign sysv "libc.so.6" {
   fn print(format: ptr, ...) -> i32 as "printf" version "GLIBC_2.2.5"
 }
 entry(args: ptr) -> u32 {
-  let n = print("%s %d\n", "ready", 7)
+  let ready: ptr = "ready"
+  let n = print("%s %d\n", ready, 7)
   return u32(n & 255)
 }
 ```
@@ -372,7 +386,7 @@ bools and integers and enum numbers up to 32 bits give `i32` or `u32` by signedn
 last tick left: an array may be a ring, whose slot held something else a tick ago. Only fields outside arrays move between ticks.
 A `float32` has 24 bits, so a place 1 km out is known to 0.06 mm and one 10 000 km out only to a metre. `shown(fish[i].pos - eye)` takes one `fixed64` place
 from another, or a vector from its like, in whole numbers first: what is near the eye is drawn as exactly there as at the origin.
-The [shoal world](../worlds/shoal/shoal.puck) draws eight fish and the grid that they mark, an instance each.
+The [shoal world](../worlds/shoal/shoal.puck) draws the grid that they mark in one pass and the eight fish over it in another, an instance each.
 
 Node code keeps its state in its own `state` block, so the composer knows its layout and migrates it as it does a
 world's (`layout.md` §7). It reaches it in place, through a reference.
@@ -507,7 +521,7 @@ export fn run(desk: &State, queue: ptr, entry: ptr) -> bool {
 ```
 
 - **Exports.** `export` before a `const`, `struct`, `enum` or `set` lets a module that imports this one name it as `Vk.Submit`, wherever it
-  would name its own: `&Vk.Submit`, `Vk.Submit(p)`, `size(Vk.Submit)`, a member, `Vk.sizes[i]`. A constant or a table comes by value. A
+  would name its own: `&Vk.Submit`, `Vk.Submit(p)`, `size(Vk.Submit)`, `claim(&[Vk.Submit], p, 1)`, a member, `Vk.sizes[i]`. A constant or a table comes by value. A
   type keeps its module: two modules' `Submit` are two types, and a reference to one never passes for the other. What an export
   rests on is exported as well.
 - **Enums.** `enum Phase: u32 { ... }` is a type of its own over `i8`…`i64` or `u8`…`u64`. Each name states its number, which memory and other
@@ -564,8 +578,7 @@ export fn sum(data: [u8], last: &[u8; 4]) -> u32 {
   passes on as `v` or `&v` (unlike `&Cursor`, which needs `&line`). What is reached through a view that only reads only reads, including views
   inside it. `[T; 4]` and `&[T; 4]` have their length in their type: one passes as `[T]` or `&[T]`, and any view proved or checked by `else` to have 4 passes as one.
 - `length(v)` is its elements as a `u64` and `size(v)` its bytes, 2^32 − 1 at most: as many as a loop's `bound` may be.
-- **Where they come from.** Where `[u8]` is asked for (a parameter, a member, or `let s: [u8] = "..."`), text gives one without the zero that ends it
-  (`let s = "..."` alone is a `ptr`); a constant table passes where `[T]` is asked for or is sliced by `table[a..b]`; and an array in state or in a struct in
+- **Where they come from.** A constant table passes where `[T]` is asked for or is sliced by `table[a..b]`. An array in state or in a struct in
   memory gives `[T; N]` or, where writable (§6), `&[T; N]`. `v[..]` gives the whole view.
   `stack([T; N])` gives `&[T; N]`, zeroed each time, up to 1 MiB charged to the stack (in simulation use state element types),
   and `stack(Cursor)` a struct there, as `&Cursor`. `claim([T], p, n)` or `claim(&[T], p, n)` is the author's word that `n` `T` lie at `p`, with `n` proved or
@@ -585,8 +598,7 @@ export fn sum(data: [u8], last: &[u8; 4]) -> u32 {
   `let x = y + k` teaches only `x <= y + k` (so `x <= length(v)` does not prove `y + k <= length(v)`), `let s = v[0..n]` teaches `length(s) <= n` (reach `s` by
   `length(s)`), and `v[a..b]` keeps a fact for its length only when `a` is a constant, or when both ends are the same name and constants: `v[n - 8..n]` has 8. A `for` teaches that its counter is below the end it began with, and what
   is at most `min(y, z)` is at most either. Numbers and views in memory (`r.rest`) have no name; take one out by `let`. What stands in `wrap` or `sat` teaches
-  nothing. An assignment forgets what was known of its name, a loop what was known of all that its body assigns, and a loop's end teaches nothing, since its
-  `bound` may have ended it.
+  nothing. An assignment forgets what was known of its name, a loop what was known of all that its body assigns, and a loop's end teaches nothing.
 - **A place** is a reference, a view whose type says its length, or one whose elements hold views, `&[[u8]]`. It stands in a parameter or a `let` (inferred
   without `: ...`, as `: [u8; 4]` and `: &Cursor` are written only on parameters) and nowhere else, so it has one origin.
 - **A buffer ends with its function.** No view of one, or of an array in one, is returned, stored in a place that is not the function's own, or given to a call beside such a place that could keep it.
@@ -653,14 +665,14 @@ For example, `sat(round(old.pos))` rounds a fixed vector to whole numbers and sa
 
 | Codes | About |
 |---|---|
-| `L001` `L002` `L003` `L004` | a character outside the language; a number with a suffix; an unclosed string; a backslash before what it gives no meaning |
+| `L001`–`L007` | unknown character, number suffix, unclosed text, bad escape, direction mark, short or tabbed margin, invalid UTF-8 |
 | `S001` `S002` `S003` `S004` | a missing token; a stray one; a word of the language as a name; no item or world begins here |
-| `S005` `S006` `S007` `S008` `S009` `S010` | a `while` without `bound`; nesting past 200; `&&` for `and`; chained comparisons; a file past 1,048,576 characters, which is refused whole and has no fix; two operators whose order only parentheses say |
-| `N001` `N002` `N003` `N004` | an unknown name, with the nearest; a name used twice, or a function named `tick` or `migrate` as those blocks are; a second tick, state, pass or stage; an unknown module |
+| `S005` `S006` `S007` `S008` `S009` `S010` | a `while` without `bound` or `unbounded`; nesting past 200; `&&` for `and`; chained comparisons; a file past 1,048,576 characters, which is refused whole and has no fix; two operators whose order only parentheses say |
+| `N001` `N002` `N003` `N004` | an unknown name, with the nearest; a name used twice, or a function named `tick` or `migrate` as those blocks are; a second tick, state or stage; an unknown module |
 | `N005` `N006` `N007` `N008` | an unknown convention, stage output or input; a constant or struct defined by itself; `old` outside a migrate; a name of the wrong kind |
 | `N009` `N010` `N011` `N012` `N013` | state or an input out of reach; an unknown member, name of an enum or export of a module; an assignment to what keeps its value, or through a view that only reads; a pass without a part; imports in a circle |
 | `N014` `N015` | an implementation missing, adding or reordering an interface's functions; `implements` naming no interface |
-| `T001` `T002` `T003` `T004` | one type where another is needed; a number outside its type; a fraction in a whole type; a vector of the wrong length |
+| `T001` `T002` `T003` `T004` | one type where another is needed; a number outside its type; a fraction in a whole type; a vector or list of names of the wrong length |
 | `T005` `T006` `T007` `T008` | `fixed32` and `fixed64` mixed; an operator on the wrong kind; values that do not compare; an address in state |
 | `T009` `T010` `T011` `T012` | an input that is no device record; an empty struct or enum; a table or array used whole; a type no foreign call takes |
 | `T014` `T015` `T016` | an unsupported type name such as `pool` or `array` (write `[T; N]` for arrays), a constant of the wrong kind, a table of the wrong length or missing brackets |
@@ -679,7 +691,7 @@ For example, `sat(round(old.pos))` rounds a fixed vector to whole numbers and sa
 | `E011` | a view of a buffer that outlives its function |
 | `E012` `E013` | a bare address or a raw operation outside a raw module; `discard` outside a fragment |
 | `R001` `R002` `R003` `R004` | a result that may not fit; a divisor that may be zero; the least value over -1; a shift past the width |
-| `R005` `R006` `R007` `R008` `R009` `R010` | an index past the table; `clamp`'s bounds crossed; a rounding that may not fit; a count that is no whole constant; a loop without a small bound; a cost over its interface's bound |
+| `R005` `R006` `R007` `R008` `R009` `R010` | an index past the table; `clamp`'s bounds crossed; a rounding that may not fit; a count that is no whole constant; a loop without a small bound, or always longer than it; a cost over its interface's bound |
 | `R011` `R012` `R013` | an access not proved to lie in a view; a part that may end before it begins; a call that would take a `u64x4` apart |
 | `R014` | a fixed square root whose argument may be negative |
 | `A001` `A002` `A003` `A004` | a value read before it has one; a migrate that misses or repeats a field; a field without a default, or a name of an enum without its number; a constant that is not one |

@@ -545,5 +545,5 @@ static class Sweep {
         Body = new Seq<Instr>([.. r.Body.Take(r.Body.Count - 1), r.Body[^1] switch { Yield y => new Yield(Pick(y.Values, which)), Next n => n with { Values = Pick(n.Values, which) }, var other => other }]),
     };
 
-    static bool Pure(Instr i) => i is not (Pir.Store or Atomic or Pir.Call or CallPointer or If or Loop);
+    static bool Pure(Instr i) => i is not (Pir.Store or Atomic or Pir.Call or CallPointer or Pir.Fault or If or Loop);
 }

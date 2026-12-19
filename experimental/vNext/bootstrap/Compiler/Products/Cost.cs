@@ -14,6 +14,7 @@ public static class Cost {
         ulong Of(Region r) => r.Body.Aggregate(0UL, (sum, i) => Add(sum, One(i)));
         ulong One(Instr i) => i switch {
             If x => Add(1, Math.Max(Of(x.Then), x.Else is null ? 0 : Of(x.Else))),
+            Loop { Bound: 0 } => ulong.MaxValue,
             Loop l => Times(Add(2, Of(l.Body)), (ulong)l.Bound),
             Call c when module.Externals.FirstOrDefault(e => e.Name == c.Callee) is { } e => Add(1, e.Convention == Convention.Puck ? imports?.Invoke(e) ?? 0 : 0),
             Call c => Add(1, Operations(module, c.Callee, imports)),

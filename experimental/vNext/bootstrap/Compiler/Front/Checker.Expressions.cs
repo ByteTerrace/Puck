@@ -220,19 +220,25 @@ public sealed partial class Checker {
     /// <summary>A scalar constant from its value (an integer, a fixed's raw value, a bool's 0 or 1).</summary>
     static Literal Constant(Ty type, BigInteger value) => new(type, new[] { Literals.Bits(type.Scalar!, value) }) { Range = Range.Exactly(value) };
 
-    Expr String(Syntax s, Ty? want) {
-        var text = Unquote(s.Text);
+    /// <summary>The address of a text's bytes, kept once for the module; an empty text has none.</summary>
+    Expr Text(string text) {
+        if (text.Length == 0) { return Constant(Ty.Ptr, 0); }
         if (!strings.TryGetValue(text, out var name)) {
             name = $"text_{strings.Count}";
             strings.Add(text, name);
-            module.Tables.Add(new Table(name, PType.Of(Kind.U8), System.Text.Encoding.UTF8.GetBytes(text + "\0").Select(b => (UInt128)b).ToArray()));
+            module.Tables.Add(new Table(name, PType.Of(Kind.U8), System.Text.Encoding.UTF8.GetBytes(text).Select(b => (UInt128)b).ToArray()));
         }
-        if (want is Ty.View { Element: var element } && element == Byte) {
-            current.Effect |= Effect.Sim;
-            return View(new Ty.View(Byte, false), new SymbolAddress(name), Number(System.Text.Encoding.UTF8.GetByteCount(text)));  // without the zero that ends it
-        }
-        Node(s.Span, "it takes the address of text");
         return new SymbolAddress(name);
+    }
+
+    Expr String(Syntax s, Ty? want) {
+        var text = s.Tree.TokenAt(s.First).Value!;
+        if (want == Ty.Ptr) {
+            Node(s.Span, "it takes the address of text");
+            return Text(text + "\0");  // what the system's calls read ends with a zero
+        }
+        current.Effect |= Effect.Sim;
+        return View(new Ty.View(Byte, false), Text(text), Number(System.Text.Encoding.UTF8.GetByteCount(text)));
     }
 
     /// <summary>Node code: raw memory, the host, foreign calls. A tick or shader may hold none of it.</summary>
@@ -379,7 +385,7 @@ public sealed partial class Checker {
             if (where != Where.Shader) {
                 return Bad("E001", s.Span, $"{PictureSize} is how large the picture is, which only a pass's vertex and fragment know; give a function what it needs of it", Stand(s.Span, "0"));
             }
-            module.Pass!.Sized = true;
+            drawn!.Sized = true;
             return new ScreenSize();
         }
         if (name == HostHash || constants.ContainsKey(name)) {
@@ -1070,7 +1076,7 @@ public sealed partial class Checker {
         }
         var (l, r) = (s.Nodes[1], s.Nodes[2]);
         Expr a, b;
-        if (Flexible(l) && !Flexible(r)) {
+        if ((Flexible(l) || l.Kind == SyntaxKind.Text) && !Flexible(r) && r.Kind != SyntaxKind.Text) {
             b = Arm(r, false, want);
             a = Arm(l, true, b.Type.IsUnknown ? want : b.Type);
         } else {

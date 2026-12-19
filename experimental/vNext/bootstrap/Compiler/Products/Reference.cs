@@ -82,7 +82,7 @@ public sealed partial class ReferencePages {
                 names[page.Name].Add(page);
                 if (c.Modules.GetValueOrDefault(page.Name)?.Symbol is { } symbol) {
                     page.Symbol ??= symbol;
-                    var notes = symbol.References.Concat(c.Modules[page.Name].Examples?.References ?? []).ToHashSet();
+                    var notes = symbol.References.Concat(c.Modules[page.Name].Examples?.References ?? []).Select(r => r.Name.EndsWith(FunctionSymbol.Float, StringComparison.Ordinal) ? r with { Name = r.Name[..^FunctionSymbol.Float.Length] } : r).ToHashSet();
                     page.Notes.UnionWith(notes);
                     told.AddRange(notes.Where(r => r.Module != "local").Select(r => (page, r, names)));
                     if (symbol.Implements is { } face) {

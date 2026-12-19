@@ -37,6 +37,10 @@ calls `futex`). On Windows the stub is a GUI program with no console, so a launc
 `Local\puck-quit-<pid>`, which a thread of the stub waits on (the window's `WM_ENDSESSION` does not set it yet); a console's Ctrl+C, close, logoff and
 shutdown set it too where there is a console, and that handler holds the process until the node has returned. Setting the
 word rings the bell the node gave, so the node finishes the tick in hand, checkpoints its worlds and exits 0.
+
+On Linux it also hears a loop that has more to do than its bound allows, in its own code and in the node's: it writes
+`fault: ...: Plans.advance loop 1` to the error output, and the process ends by SIGILL all the same.
+
 `stub/quit-switch` replays across the cut and quits again with nothing due. `stub/quit-trial-win` checks that only a
 trial that reached `ready` stays active.
 
@@ -79,7 +83,7 @@ the bound; a row without one rests on the code named.
 | From | What | Into | Bound |
 |---|---|---|---|
 | the command line | each argument | 1,024 bytes | `Os.argument` refuses more than 1,023 bytes plus a zero. Windows also refuses unpaired surrogates and uses the Microsoft C quoting rules |
-| | the store's root | the first 512 of each path's 1,024 | `Cas.root_fits`, before anything else (`stub/store-path-bounds`) |
+| | the store's root | the first 512 of each path's 1,024 | `Terminal.fits`, before anything else (`stub/store-path-bounds`) |
 | | a hash | 32 bytes | `name`: 64 digits, no more and no fewer |
 | | a played family, its switches, the plays | 64 bytes, 16, 16 | `entry` takes each family once and reads the entire schedule, up to 16 switches for each of 16 plays |
 | | a server | a request's `Host`, 4,096 bytes with the rest | `Http.is_server` takes `a.b.c.d:port`, 21 bytes at most, without leading zeros, on the command line and before a request |
@@ -95,7 +99,7 @@ the bound; a row without one rests on the code named.
 | | a plan's arena and entry block | the arena's pages | `Plan.read` refuses a block outside it, and a swapped plan's arena is no larger than the first's (`stub/arena-bounds`) |
 | | an image | its extent in the code pool | `Pkm.read` takes it apart into views before any is used; `Map` refuses slots that do not pair with its imports |
 | | a recording, a checkpoint | the object's bytes | `commands_only` asks before each field; `Identities.is_checkpoint` takes 288 bytes exactly |
-| the OS | its own path | 1,024 bytes | Windows: a longer one is refused. Linux: `readlink` cuts it at 1,023, and `root_fits` refuses what is left |
+| the OS | its own path | 1,024 bytes | Windows: a longer one is refused. Linux: `readlink` cuts it at 1,023, and `Terminal.fits` refuses what is left |
 | | a Windows file path | 1,024 UTF-16 units | `path_units` rejects invalid or oversized text and converts separators for extended paths |
 | the node | a log line | 4,096 bytes | `Host.log` copies a shorter one and writes a longer one where it lies |
 

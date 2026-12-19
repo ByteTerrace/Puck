@@ -37,6 +37,9 @@ example {
   sin(turns = 1.125) == 0.7071067811865475244
 }
 
+/// The sine in a shader.
+export fn sin(turns: float32) -> float32 { return shade_sin(turns) }
+
 /// The cosine of an angle in turns.
 export fn cos(turns: unit64) -> unit64 { return wave(phase = wrap((raw(turns) << 1) + 2305843009213693952)) }
 
@@ -46,14 +49,20 @@ example {
   cos(turns = wrap(phase + 0.75)) == 0
 }
 
+/// The cosine in a shader.
+export fn cos(turns: float32) -> float32 { return shade_cos(turns) }
+
 /// The sine and cosine of an angle in turns, in that order.
 export fn sincos(turns: unit64) -> unit64x2 { return (sin(turns = turns), cos(turns = turns)) }
 
 example {
-  let sc = sincos(turns = 0.25)
-  sc.x == 1
-  sc.y == 0
+  let (s, c) = sincos(turns = 0.25)
+  s == 1
+  c == 0
 }
+
+/// The sine and cosine in a shader.
+export fn sincos(turns: float32) -> float32x2 { return (shade_sin(turns), shade_cos(turns)) }
 
 /// The sine and cosine of half the fractional part of `turns`, retaining the half step.
 export fn sincos_half(turns: unit64) -> unit64x2 {
@@ -65,6 +74,9 @@ example {
   let sc = sincos_half(turns = 0.5)
   sc.x == 1 and sc.y == 0
 }
+
+/// The sine and cosine of half the fractional part, in a shader.
+export fn sincos_half(turns: float32) -> float32x2 { return sincos(turns = fract(turns) * 0.5) }
 
 // atan(y/x) for 0 <= y <= x. Subtract the angle of slope 0, 1/2 or 1 to leave |t| <= 1/4.
 fn octant(y: i128, x: i128) -> unit64 {
@@ -104,4 +116,10 @@ export fn of(v: fixed64x2) -> unit64? {
 example {
   let a = of(v = (1, -1)) else { return }
   a == 0.875
+}
+
+/// The angle in a shader, or none at the origin.
+export fn of(v: float32x2) -> float32? {
+  if v.x == 0 and v.y == 0 { return none }
+  return fract(shade_angle(v))
 }

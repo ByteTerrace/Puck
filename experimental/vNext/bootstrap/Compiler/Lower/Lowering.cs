@@ -56,8 +56,8 @@ public sealed class Lowering {
             all.Add(Plain(entry));
         }
         var pushes = new List<PushBlock>();
-        if (module.Pass is { } pass) {
-            if (Pushes(pass)) {
+        foreach (var pass in module.Passes) {
+            if (Pushes(pass) && pushes.Count == 0) {
                 pushes.Add(Frame);
             }
             foreach (var (f, stage) in new[] { (pass.Vertex, Stage.Vertex), (pass.Fragment, Stage.Fragment) }) {
@@ -81,7 +81,7 @@ public sealed class Lowering {
     bool Pushes(PassSymbol pass) => pass.Sized || pass.Shown(module.State!).Size > 0;
 
     /// <summary>Where a field lies in the bytes that are copied for the pass.</summary>
-    int ShownAt(int field) => module.Pass!.Shown(module.State!).Fields.First(f => f.Field == field).Offset;
+    int ShownAt(int field) => drawn!.Shown(module.State!).Fields.First(f => f.Field == field).Offset;
 
     static Seq<Binding?> Unbound(int n) => new Binding?[n];
 
@@ -134,7 +134,10 @@ public sealed class Lowering {
         return b.Finish(f.Name, results, f.Effect, b.Returned()) with { Inbound = f.Inbound };
     }
 
+    PassSymbol? drawn;
+
     Function Shader(FunctionSymbol f, Stage stage, PassSymbol pass) {
+        drawn = pass;
         var b = new Body(this, f);
         var bindings = new List<Binding?>();
         foreach (var p in f.Parameters) {
@@ -385,18 +388,7 @@ public sealed class Lowering {
                     break;
                 case Repeat r: {
                     var merged = Merged(r.Body);
-                    // The condition is asked before each round, so not once the bound is used up: it may take what no round would then get,
-                    // or read past what the bound is for. One that neither has an effect nor reads memory may be asked all the same.
-                    Value? round = null;
-                    Value Asked() {
-                        var more = new Variable("more", Ty.Bool, VariableKind.Local, default);
-                        now[more] = [Constant(PType.Bool, 0)];
-                        var some = Emit(v => new Compare(v, Cmp.Lt, round!, Constant(PType.U32, (UInt128)(r.Bound - 1))), "some", PType.Bool);
-                        Either(some, [more], () => now[more] = [Again(r.Condition)], () => { });
-                        return now[more][0];
-                    }
-                    Either(One(r.Condition), merged, () => Loop(merged, r.Bound, Early(r.Condition) ? null : k => round = k, () => Run(r.Body), r.Body.Any(MayLeaveLoop),
-                        Early(r.Condition) ? () => Again(r.Condition) : Asked), () => { });
+                    Either(One(r.Condition), merged, () => Loop(merged, r.Bound, null, () => Run(r.Body), r.Body.Any(MayLeaveLoop), () => Again(r.Condition), ends: true), () => { });
                     AfterLoop(r.Body);
                     break;
                 }
@@ -408,6 +400,9 @@ public sealed class Lowering {
                         now[result] = Eval(value);
                     }
                     Flag(Returns);
+                    break;
+                case Fault f:
+                    Add(new Pir.Fault(One(f.At)));
                     break;
                 case Break:
                     Flag(Breaks);
@@ -464,7 +459,7 @@ public sealed class Lowering {
                     return;
                 }
                 var start = One(c.First);
-                var trips = (long)BigInteger.Min(l - f, c.Bound);
+                var trips = (long)(l - f);
                 // The counter fits, but a step from a negative start can exceed the signed maximum.
                 // In that case the step and its addition both use the low bits (spec/pir.md §3).
                 var add = trips - 1 > Range.Of(type).High ? Mode.Wrap : Mode.Proved;
@@ -476,17 +471,6 @@ public sealed class Lowering {
                 var (start, end) = (One(c.First), One(c.Last));
                 var any = Emit(v => new Compare(v, Cmp.Lt, start, end), "any", PType.Bool);
                 Either(any, merged, () => {
-                    // In this arm end > start. Their distance fits an unsigned word even across zero.
-                    if (c.Last.Range.High - c.First.Range.Low > c.Bound) {
-                        var distance = first == 0 ? end : Emit(v => new Binary(v, Arith.Sub, Mode.Wrap, end, start), "distance", type);
-                        var word = type.IsSigned ? PType.Of(type.Width switch {
-                            8 => Kind.U8, 16 => Kind.U16, 32 => Kind.U32, 64 => Kind.U64, _ => Kind.U128,
-                        }) : type;
-                        Value As(Value x, PType t) => x.Type == t ? x : Emit(v => new Conversion(v, ConvertOp.Wrap, x), "bits", t);
-                        var count = Emit(v => new Binary(v, Arith.Min, Mode.Proved, As(distance, word), Constant(word, (UInt128)c.Bound)), "count", word);
-                        var step = As(count, type);
-                        end = first == 0 ? step : Emit(v => new Binary(v, Arith.Add, Mode.Wrap, start, step), "end", type);
-                    }
                     now[c.Counter] = [start];
                     Loop([c.Counter, .. merged], c.Bound, null, () => Run(c.Body), leaves, () => {
                         now[c.Counter] = [Emit(v => new Binary(v, Arith.Add, Mode.Proved, now[c.Counter][0], Constant(type, 1)), c.Counter.Name, type)];
@@ -820,17 +804,34 @@ public sealed class Lowering {
             Value Pushed(string name, PType type) => Emit(v => new PushLoad(v, Frame.Name, name), name, type);
             Value Apart(bool newest, int lane) {
                 var ((low, high), (l, h)) = (Words(newest || past is not null ? "now" : "before", lane, at, past), Words(newest || less!.Value.Past is not null ? "now" : "before", lane, less!.Value.At, less.Value.Past));
-                var borrow = Emit(v => new Compare(v, Cmp.Lt, low, l), "borrow", PType.Bool);
-                var rest = Emit(v => new Binary(v, Arith.Sub, Mode.Wrap, high, h), "t", PType.U32);
-                var top = Emit(v => new Binary(v, Arith.Sub, Mode.Wrap, rest, Emit(w => new Pir.Select(w, borrow, Constant(PType.U32, 1), Constant(PType.U32, 0)), "t", PType.U32)), "t", PType.U32);
+                var (bottom, top) = Less(low, high, l, h);
                 // Past an end where the two have different signs and the difference has not the first one's.
                 var past64 = Emit(v => new Compare(v, Cmp.Lt, Signed(Of(Arith.And, Of(Arith.Xor, high, h, PType.U32), Of(Arith.Xor, high, top, PType.U32), PType.U32)), Constant(PType.I32, 0)), "past", PType.Bool);
                 var end = Of(Arith.Xor, Emit(v => new Conversion(v, ConvertOp.Wrap, Of(Arith.Shr, Signed(high), Constant(PType.I32, 31), PType.I32)), "t", PType.U32), Constant(PType.U32, int.MaxValue), PType.U32);
-                return Metres(Emit(v => new Binary(v, Arith.Sub, Mode.Wrap, low, l), "t", PType.U32), Emit(v => new Pir.Select(v, past64, end, top), "t", PType.U32));
+                return Metres(bottom, Emit(v => new Pir.Select(v, past64, end, top), "t", PType.U32));
             }
             // The whole part first: below 2^24 it is exact, so that a small negative number keeps its last bits.
             Value Metres(Value low, Value high) => Of(Arith.Add, Of(Arith.Add, Scaled(Float(Signed(high)), 65536), Float(Whole(Arith.Shr, low, 16)), PType.Float32),
                 Scaled(Float(Whole(Arith.And, low, 0xFFFF)), 1f / 65536), PType.Float32);
+            // Center the low word around zero so small negative directions survive float conversion.
+            Value Turns(Value low, Value high) => Of(Arith.Add, Scaled(Of(Arith.Add, Float(Signed(high)), Float(Whole(Arith.Shr, low, 31)), PType.Float32), 1f / (1 << 30)),
+                Scaled(Float(Signed(low)), 1f / Fixed.Scale(Kind.Unit64)), PType.Float32);
+            // An angle runs over the end of its type every four turns, so the way from one to the next is their difference with wrap.
+            Value Way(int lane, Value before) {
+                var ((low, high), (l, h)) = (Words("now", lane, at, past), Words("before", lane, at, past));
+                var (bottom, top) = Less(low, high, l, h);
+                var way = Turns(bottom, top);
+                // As far one way as the other: a part of a direction that goes from -1 to 1 stays between them.
+                var up = Of(Arith.And, Emit(v => new Compare(v, Cmp.Lt, before, Constant(PType.Float32, 0)), "t", PType.Bool),
+                    Emit(v => new Compare(v, Cmp.Le, way, Constant(PType.Float32, Bits(-2))), "t", PType.Bool), PType.Bool);
+                return Emit(v => new Pir.Select(v, up, Constant(PType.Float32, Bits(2)), way), "way", PType.Float32);
+            }
+            (Value Low, Value High) Less(Value low, Value high, Value l, Value h) {
+                var borrow = Emit(v => new Compare(v, Cmp.Lt, low, l), "borrow", PType.Bool);
+                var rest = Emit(v => new Binary(v, Arith.Sub, Mode.Wrap, high, h), "t", PType.U32);
+                var one = Emit(v => new Pir.Select(v, borrow, Constant(PType.U32, 1), Constant(PType.U32, 0)), "t", PType.U32);
+                return (Emit(v => new Binary(v, Arith.Sub, Mode.Wrap, low, l), "t", PType.U32), Emit(v => new Binary(v, Arith.Sub, Mode.Wrap, rest, one), "t", PType.U32));
+            }
             Value Place(string when, uint bytes, Value? past) => past is null ? Whole(Arith.Add, Pushed(when, PType.U32), bytes / 4)
                 : Of(Arith.Add, Pushed(when, PType.U32), Whole(Arith.Shr, Whole(Arith.Add, past, bytes), 2), PType.U32);
             Value Load(Value word, uint next) => Emit(v => new ShownLoad(v, Whole(Arith.Add, word, next)), "word", PType.U32);
@@ -843,6 +844,10 @@ public sealed class Lowering {
                     var (first, second) = Words(when, lane, at, past);
                     return Metres(first, second);
                 }
+                if (kind == Kind.Unit64) {
+                    var (first, second) = Words(when, lane, at, past);
+                    return Turns(first, second);
+                }
                 var bytes = (uint)(at + (lane * size));
                 var low = Load(Place(when, bytes, past), 0);
                 if (size < 4) {
@@ -854,11 +859,6 @@ public sealed class Lowering {
                         : kind is Kind.U8 or Kind.U16 ? Whole(Arith.And, low, uint.MaxValue >> (int)left)
                         : Of(Arith.Shr, Signed(Whole(Arith.Shl, low, left)), Constant(PType.I32, left), PType.I32);
                 }
-                if (kind == Kind.Unit64) {
-                    // Center the low word around zero so small negative directions survive float conversion.
-                    var high = Of(Arith.Add, Float(Signed(Load(Place(when, bytes, past), 1))), Float(Whole(Arith.Shr, low, 31)), PType.Float32);
-                    return Of(Arith.Add, Scaled(high, 1f / (1 << 30)), Scaled(Float(Signed(low)), 1f / Fixed.Scale(kind)), PType.Float32);
-                }
                 return kind switch {
                     Kind.Fixed32 => Scaled(Float(Signed(low)), 1f / 65536),
                     Kind.I32 => Signed(low),
@@ -866,12 +866,14 @@ public sealed class Lowering {
                 };
             }
             Value One(int lane) {
-                var now = less is null ? From("now", lane) : Apart(true, lane);
+                Value Now() => less is null ? From("now", lane) : Apart(true, lane);
                 if (past is not null && less is not { Past: null } || !t.IsFixed) {
-                    return now;
+                    return Now();
                 }
+                var now = kind == Kind.Unit64 ? null : Now();
                 var before = less is null ? From("before", lane) : Apart(false, lane);
-                return Of(Arith.Add, before, Of(Arith.Mul, Of(Arith.Sub, now, before, PType.Float32), Pushed("between", PType.Float32), PType.Float32), PType.Float32);
+                var way = now is null ? Way(lane, before) : Of(Arith.Sub, now, before, PType.Float32);
+                return Of(Arith.Add, before, Of(Arith.Mul, way, Pushed("between", PType.Float32), PType.Float32), PType.Float32);
             }
             var lanes = Enumerable.Range(0, t.Lanes).Select(One).ToArray();
             return lanes.Length == 1 ? lanes[0] : Emit(v => new Construct(v, lanes), "shown", PType.Vec(lanes[0].Type.Kind, lanes.Length));
@@ -1036,5 +1038,5 @@ public static class Optimizer {
     }
 
     /// <summary>An instruction whose only effect is its results; an atomic's is also its write and its order. A proved division cannot trap.</summary>
-    static bool Pure(Instr i) => !i.IsTerminator && i is not (Pir.Store or Atomic or Pir.Call or CallPointer or Discard) && i.Regions.All(r => r.Body.All(x => x.IsTerminator || Pure(x)));
+    static bool Pure(Instr i) => !i.IsTerminator && i is not (Pir.Store or Atomic or Pir.Call or CallPointer or Discard or Pir.Fault) && i.Regions.All(r => r.Body.All(x => x.IsTerminator || Pure(x)));
 }

@@ -4,6 +4,7 @@ The standard modules written in the language: no OS, no host, so a stub, a tool 
 
 | Module | What |
 |---|---|
+| [Rates](rates.puck) | `step`, `step2`, `step3` and `turn` advance fixed rates and turns without losing fractional steps. The [Moon](../../worlds/moon/moon.puck) drops a body 81 metres in ten seconds. |
 | [Angles](angles.puck) | `sin`, `cos`, `sincos` and `of` (a vector's angle) in `unit64` turns. `sincos_half` keeps the extra half step for rotations. |
 | [Vectors](vectors.puck) | `dot`, `cross`, `magnitude`, `distance`, `within`, `unit` and `mix` in the plane. Append `3` for space. `within` compares squared distances. `unit` returns `unit64` components. |
 | [Rotations](rotations.puck) | `about`, `join`, `inverse`, `between` and `turn` use `unit64x4` quaternions. `turn` rounds each `fixed64` coordinate once. [Arithmetic](../../spec/arithmetic.md) gives the rounding rules and the built-in roots `isqrt` and `sqrt`. |
@@ -19,6 +20,8 @@ The standard modules written in the language: no OS, no host, so a stub, a tool 
 | `Sha384` | SHA-384 (FIPS 180-4 §6.5), the same shape |
 | `Xxh3` | XXH3's 128-bit form (xxHash v0.8.3's `doc/xxhash_spec.md`), seed 0, the same shape: a fingerprint for comparing what our own machines computed (`spec/layout.md` §9), never a name or a signature's digest |
 | `P384` | ECDSA P-384 with SHA-384 verification (FIPS 186-5 §6.4.2): `check_signature`, `check_point`, `on_curve`, `verify` |
+
+In a shader the same names of Angles, Vectors and Rotations take and give `float32`, but for `raw_dot4`. Each device rounds them its own way.
 
 The [marks world](../../worlds/marks/marks.puck) calls both `Chance` and `Bits` from a tick. From the vNext root run
 `puckc compose worlds/marks src/std/bits.puck src/std/draws.puck --out out/marks`. The plan binds imported functions

@@ -90,12 +90,12 @@ public static class FlowLaws {
                         break;
                     case For f:
                         var name = $"i{counters++}";
-                        sb.Append($"for {name} in {f.From}..{(f.To is { } to ? $"{to}" : "i32(n & 7)")} bound {f.Most} {{\n");
+                        sb.Append($"for {name} in {f.From}..{(f.To is { } to ? $"{to}" : "i32(n & 7)")} bound {f.Most} else {{ return n }} {{\n");
                         Write(sb, f.Body, name);
                         sb.Append("}\n");
                         break;
                     case While w:
-                        sb.Append($"while {Say(w.When)} bound {w.Most} {{\n");
+                        sb.Append($"while {Say(w.When)} bound {w.Most} else {{ return n }} {{\n");
                         Write(sb, w.Body, counter);
                         sb.Append("}\n");
                         break;
@@ -139,7 +139,8 @@ public static class FlowLaws {
                     case If c: left = Walk(Says(c.When, n) ? c.Then : c.Else, ref n, counter); break;
                     case For f: {
                         var to = f.To ?? (long)(n & 7);
-                        for (long i = f.From, round = 0; i < to && round < f.Most; i++, round++) {
+                        if (to - f.From > f.Most) return "return";
+                        for (long i = f.From; i < to; i++) {
                             left = Walk(f.Body, ref n, i);
                             if (left is "break" or "return") break;
                         }
@@ -147,7 +148,8 @@ public static class FlowLaws {
                         break;
                     }
                     case While w:
-                        for (var round = 0; round < w.Most && Says(w.When, n); round++) {
+                        for (var round = 0; Says(w.When, n); round++) {
+                            if (round == w.Most) return "return";
                             left = Walk(w.Body, ref n, counter);
                             if (left is "break" or "return") break;
                         }

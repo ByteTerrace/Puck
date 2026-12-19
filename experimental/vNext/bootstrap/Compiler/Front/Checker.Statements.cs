@@ -213,6 +213,15 @@ public sealed partial class Checker {
         if (s.Child(SyntaxKind.Block) is not { } block) {
             return bind();
         }
+        var (savedAhead, savedFailing) = (ahead, failing);
+        (ahead, failing) = ([], Otherwise(block, result));
+        var made = bind();
+        (before, ahead, failing) = (ahead, savedAhead, savedFailing);
+        return made;
+    }
+
+    /// <summary>What an else does, which leaves.</summary>
+    Seq<Statement> Otherwise(Syntax block, Ty result) {
         var (saved, savedAhead, savedFailing) = (flow, ahead, failing);
         (ahead, failing, flow) = (null, null, flow.Clone());
         otherwises++;
@@ -221,10 +230,8 @@ public sealed partial class Checker {
         if (!flow.Dead) {
             Error("A011", block.Span, "this else goes on, and what stands before it has no value then; leave by return, break or continue", Insert(block.Span.End - 1, loops > 0 ? " break " : result == Ty.None ? " return " : $" return {Zero(result)} "));
         }
-        (flow, ahead, failing) = (saved, [], otherwise);
-        var made = bind();
-        (before, ahead, failing) = (ahead, savedAhead, savedFailing);
-        return made;
+        (flow, ahead, failing) = (saved, savedAhead, savedFailing);
+        return otherwise;
     }
 
     /// <summary>The examples being checked: each is a function that gives 0, or the line of what is not true.</summary>
@@ -305,7 +312,7 @@ public sealed partial class Checker {
             case SyntaxKind.Return: return Give(s, result);
             case SyntaxKind.Value: return where == Where.Shader ? Give(s, result) : Last(s, result);
             case SyntaxKind.Discard:
-                if (current != module.Pass?.Fragment) {
+                if (current != drawn?.Fragment) {
                     Error("E013", s.Span, "discard leaves a fragment without a colour, so only a fragment's own block has it", Stand(s.Span, ""));
                     return null;
                 }
@@ -323,10 +330,45 @@ public sealed partial class Checker {
         }
     }
 
-    Statement? Local(Syntax s, List<Variable> mine) {
-        if (s.Token(TokenKind.Name, 1) is not { } n) {
-            return null;
+    void Unpack(Syntax s, Syntax group, Expr value, List<Variable> mine) {
+        var names = group.Nodes;
+        var vector = value.Type.Pir;
+        var record = value.Type as Ty.Record;
+        var count = vector is { IsVector: true } ? vector.Lanes : record is { InPlace: false } ? record.Members.Count : 0;
+        if (count < 2 || names.Count != count) {
+            if (!value.Type.IsUnknown) {
+                Error("T004", group.Span, count < 2 ? $"a list of names needs several values, and this is {value.Type}"
+                    : $"{value.Type} gives {count} values and there are {names.Count} names; use _ to skip a value",
+                    count > names.Count ? Insert(group.Span.End - 1, string.Concat(Enumerable.Repeat(", _", count - names.Count))) : Stand(group.Span, names[0].Text));
+            }
+            return;
         }
+        // Save even an entirely discarded result: the call may write through a view.
+        var (store, saved) = Keep(value);
+        var stores = ahead ?? (before ??= []);
+        stores.Add(store);
+        // Positional reads name no member in the source. Only the local owns this span for rename.
+        var leaf = 0;
+        for (var i = 0; i < count; i++) {
+            var name = names[i];
+            var type = record is null ? new Ty.Plain(vector!.Element) : record.Members[i].Type;
+            var width = record is null ? 1 : type.Leaves.Count();
+            var part = Part(saved, type, leaf, width, record is null ? i : -1);
+            if (record is not null) {
+                leaf += width;
+            }
+            if (name.Text is "_" or "") {
+                continue;
+            }
+            var local = new Variable(name.Text, part.Type, VariableKind.Local, name.Span) { Mutable = s.Kind == SyntaxKind.Var };
+            Introduce(local);
+            mine.Add(local);
+            flow.Assign(local);
+            stores.Add(Written(Whole(local), part));
+        }
+    }
+
+    Statement? Local(Syntax s, List<Variable> mine) {
         var typed = ResultNode(s);
         var type = typed is { } t ? Type(t) : null;
         if (type is Ty.Table) {
@@ -344,9 +386,6 @@ public sealed partial class Checker {
                 value = Coerce(value, type, v.Span);
             }
         }
-        if (type is null && value is null) {
-            Error("A008", n.Span, $"'{s.TextOf(n)}' needs a type or a first value", Insert(n.End, " = 0"));
-        }
         if (value is { Type: { InPlace: true } whole }) {
             Error("T011", valueNode!.Value.Span, $"{whole} lives in state or memory; use next on a stream or index an array in place", Stand(valueNode!.Value.Span, "0"));
             value = UnknownValue;
@@ -357,6 +396,18 @@ public sealed partial class Checker {
         if (value is { Type: var none } && none == Ty.None) {
             Error("T022", valueNode!.Value.Span, "this call gives no value", Stand(valueNode!.Value.Span, "0"));
             value = UnknownValue;
+        }
+        if (s.Child(SyntaxKind.Bindings) is { } group) {
+            if (value is not null) {
+                Unpack(s, group, value, mine);
+            }
+            return null;
+        }
+        if (s.Token(TokenKind.Name, 1) is not { } n) {
+            return null;
+        }
+        if (type is null && value is null) {
+            Error("A008", n.Span, $"'{s.TextOf(n)}' needs a type or a first value", Insert(n.End, " = 0"));
         }
         var variable = new Variable(s.TextOf(n), type ?? value?.Type ?? Ty.Unknown, VariableKind.Local, n.Span) { Mutable = s.Kind == SyntaxKind.Var };
         if (typed is { } spelled) {
@@ -684,10 +735,30 @@ public sealed partial class Checker {
         return statements;
     }
 
+    /// <summary>Set where two compilations are compared whose functions have other names: no name is in the machine code then.</summary>
+    internal static readonly AsyncLocal<bool> Nameless = new();
+
+    /// <summary>
+    /// What a loop does that has had its bound of turns and more to do: its else, or a fault that names it. A name and not a line, for
+    /// a line moves with the comments above it, which change no product.
+    /// </summary>
+    Seq<Statement> Past(Syntax s, int nth, Ty result) {
+        if (s.Nodes[^2].Kind == SyntaxKind.Block) {
+            return Otherwise(s.Nodes[^2], result);
+        }
+        if (where == Where.Shader) {
+            Error("E003", s.Nodes[^2].Span, "this loop is not proved to end within its bound, and a shader cannot stop there; say what it gives then", Insert(s.Nodes[^2].Span.End, $" else {{ return {Zero(result)} }}"));
+        }
+        current.Effect |= Effect.Sim;
+        current.OutsideGpu ??= (s.Span, "a loop that its bound may end");
+        return new Statement[] { new Fault(Text(Nameless.Value ? "a loop\0" : $"{module.Name}.{current.Name} loop {nth}\0")) };
+    }
+
     Statement? For(Syntax s, Ty result) {
-        if (s.Token(TokenKind.Name, 1) is not { } n || s.Child(SyntaxKind.Block) is not { } body) {
+        if (s.Token(TokenKind.Name, 1) is not { } n || s.Nodes.Count == 0 || s.Nodes[^1] is not { Kind: SyntaxKind.Block } body) {
             return null;
         }
+        var nth = ++current.Loops;
         var typed = ResultNode(s);
         var parts = s.Nodes.Where(x => x.Kind is not (SyntaxKind.NamedType or SyntaxKind.ArrayType or SyntaxKind.Block)).ToList();
         if (parts.Count < 2) {
@@ -718,11 +789,25 @@ public sealed partial class Checker {
         long bound;
         if (parts.Count > 2) {
             bound = Whole(parts[2], "a loop's bound") ?? 1;
+            if (s.Nodes[^2].Kind != SyntaxKind.Block && end.Range.Low - first.Range.High is var least && least > bound) {
+                Error("R009", parts[2].Span, $"this loop runs {least} times or more, which is past its bound", Replace(parts[2].Span, $"{trips}"));
+                return null;
+            }
         } else if (trips > 1 << 20) {
             Error("R009", parts[1].Span, $"this loop is proved only to run at most {trips} times; state the most it runs, with 'bound'", Insert(parts[1].Span.End, " bound 1024"));
             return null;
         } else {
             bound = (long)BigInteger.Max(1, trips);
+        }
+        List<Statement>? asked = null;
+        if (trips > bound) {
+            // One question before the first turn. Their distance may fit no signed type, so it asks whether the end lies past the last it may have.
+            (var one, first) = Keep(first);
+            (var other, end) = Keep(end);
+            var wide = first.Type.Scalar is { IsSigned: true, Width: < 64 };
+            Expr As(Expr e) => wide ? new Cast(Ty.I64, ConvertOp.Convert, e) : e;
+            asked = [one, other];
+            asked.Add(new Branch(new Comparison(Cmp.Gt, As(end), new Operate(As(first).Type, Arith.Add, Mode.Sat, As(first), Constant(As(first).Type, bound))), Past(s, nth, result), Seq<Statement>.Empty));
         }
         // It counts between two numbers that were made once, before it, whatever its body does to the names they were made of.
         var stop = new Variable("stop", end.Type, VariableKind.Local, n.Span);
@@ -733,29 +818,55 @@ public sealed partial class Checker {
         var before = flow;
         flow = before.Clone();
         flow.Assign(counter);
-        // It steps by one from its first value, and PIR's loop stops at the bound whatever the end says (spec/pir.md §3.1).
         var span = new Range(first.Range.Low, BigInteger.Min(end.Range.High, first.Range.High + bound) - 1);
         flow.Know(Whole(counter), span.IsEmpty ? first.Range : span);
         Learn(new Read(Whole(counter)), 1, new Read(Whole(stop)));
         var statements = Loop(body, result);
         flow = before;
         Retire(counter);
+        this.before = asked;
         return new Count(counter, first, end, bound, statements);
     }
 
     Statement? While(Syntax s, Ty result) {
-        if (s.Child(SyntaxKind.Block) is not { } body || s.Nodes.Count < 3) {
+        if (s.Nodes.Count < 3 || s.Nodes[^1] is not { Kind: SyntaxKind.Block } body) {
             return null;
         }
+        var nth = ++current.Loops;
         Havoc(body);
         var condition = Coerce(Bind(s.Nodes[0], Ty.Bool), Ty.Bool, s.Nodes[0].Span);
-        var bound = s.Nodes[1].Kind == SyntaxKind.Missing ? 1 : Whole(s.Nodes[1], "a loop's bound") ?? 1;
+        var bound = 0L;
+        if (s.Nodes[1].Text == "unbounded") {
+            const string why = "it has a loop without a bound";
+            if (where != Where.Function) {
+                Error(where == Where.Shader ? "E003" : "E002", s.Nodes[1].Span, "a tick and a shader always end, so each loop of theirs has a bound", Replace(s.Nodes[1].Span, "bound 64"));
+            }
+            current.Node ??= why;
+            current.Beyond ??= (s.Nodes[1].Span, why);
+        } else {
+            bound = s.Nodes[1].Kind == SyntaxKind.Missing ? 1 : Whole(s.Nodes[1], "a loop's bound") ?? 1;
+        }
         var before = flow;
         flow = before.Clone();
         Narrow(condition, true);
         var statements = Loop(body, result);
         flow = before;
-        return condition.Type.IsUnknown ? null : new Repeat(condition, bound, statements);
+        if (condition.Type.IsUnknown || bound == 0) {
+            return condition.Type.IsUnknown ? null : new Repeat(condition, 0, statements);
+        }
+        // It counts its turns, and one more than its bound is past it.
+        var turns = new Read(Whole(new Variable("turns", Ty.U32, VariableKind.Local, s.Span)));
+        var over = new Read(Whole(new Variable("over", Ty.Bool, VariableKind.Local, s.Span)));
+        var (past, leaves) = (Past(s, nth, result), s.Nodes[^2].Kind == SyntaxKind.Block);
+        this.before = [new Store(turns.Place, Constant(Ty.U32, 0))];
+        var loop = new Repeat(condition, bound + 1, statements.Prepend(new Store(turns.Place, new Operate(Ty.U32, Arith.Add, Mode.Wrap, turns, Constant(Ty.U32, 1))))
+            .Prepend(new Branch(new Comparison(Cmp.Eq, turns, Constant(Ty.U32, bound)), leaves ? new Statement[] { new Store(over.Place, Constant(Ty.Bool, 1)), new Break() } : past, Seq<Statement>.Empty)).ToArray());
+        if (!leaves) {
+            return loop;
+        }
+        this.before.Add(new Store(over.Place, Constant(Ty.Bool, 0)));
+        this.before.Add(loop);
+        return new Branch(over, past, Seq<Statement>.Empty);
     }
 
     Statement? Give(Syntax s, Ty result) {
@@ -856,13 +967,17 @@ public sealed partial class Checker {
 
     static readonly Ty Position = new Ty.Plain(PType.Vec(Kind.Float32, 4));
 
+    /// <summary>The pass being checked.</summary>
+    PassSymbol? drawn;
+
     void Pass(Syntax s) {
         if (s.Token(TokenKind.Name, 1) is not { } n) {
             return;
         }
         Declare(s.TextOf(n), "a pass", n.Span);
         var pass = new PassSymbol(s.TextOf(n));
-        module.Pass = pass;
+        module.Passes.Add(pass);
+        drawn = pass;
         if (s.Token(TokenKind.Name, 2) is { } kind && s.TextOf(kind) != "graphics") {
             Error("N005", kind.Span, $"a pass is graphics, not '{s.TextOf(kind)}'", Replace(kind.Span, "graphics"));
         }
@@ -901,9 +1016,18 @@ public sealed partial class Checker {
     void Settings(Syntax s, PassSymbol pass) {
         var args = ArgumentsOf(s);
         var list = s.Child(SyntaxKind.Arguments)?.Span ?? Span.At(passBodyAt);
-        if (args.Count != 2 || args[0].Name is not null || args[0].Value.Text != "screen" || args[1].Name != "clear") {
-            Error("T018", list, "a graphics pass states its target and clear colour: graphics(screen, clear = (0, 0, 0, 1))", Replace(list, "(screen, clear = (0, 0, 0, 1))"));
+        var first = pass == module.Passes[0];
+        var loads = args.Count == 2 && args[1] is { Name: null, Value.Text: "load" };
+        if (args.Count != 2 || args[0].Name is not null || args[0].Value.Text != "screen" || !loads && args[1].Name != "clear") {
+            Error("T018", list, "a graphics pass states its target, and the colour it clears it to or that it draws over what is there: graphics(screen, clear = (0, 0, 0, 1)) or graphics(screen, load)",
+                Replace(list, first ? "(screen, clear = (0, 0, 0, 1))" : "(screen, load)"));
             return;
+        }
+        if (loads) {
+            return;
+        }
+        if (!first) {
+            Error("T018", list, $"a clear here would take away what '{module.Passes[0].Name}' drew; a module's later passes draw over it", Replace(list, "(screen, load)"));
         }
         if (ConstantExpression(args[1].Value, Position, "the clear colour") is Literal { Type.IsUnknown: false } c) {
             pass.Clear = [.. c.Lanes.Select(l => BitConverter.Int32BitsToSingle((int)l))];

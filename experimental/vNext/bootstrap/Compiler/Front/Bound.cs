@@ -122,13 +122,16 @@ public abstract record Statement;
 public sealed record Declare(Variable Variable) : Statement;
 public sealed record Store(Place Place, Expr Value) : Statement;
 public sealed record Branch(Expr Condition, Seq<Statement> Then, Seq<Statement> Else) : Statement;
-/// <summary>From <see cref="First"/> while below <see cref="Last"/>, at most <see cref="Bound"/> times.</summary>
+/// <summary>From <see cref="First"/> while below <see cref="Last"/>, which is at most <see cref="Bound"/> times: proved, or asked before it.</summary>
 public sealed record Count(Variable Counter, Expr First, Expr Last, long Bound, Seq<Statement> Body) : Statement;
+/// <summary>While its condition holds, which is at most <see cref="Bound"/> times, as its body sees to; 0 where nothing bounds it.</summary>
 public sealed record Repeat(Expr Condition, long Bound, Seq<Statement> Body) : Statement;
 public sealed record Leave(Expr? Value) : Statement {
     /// <summary>Whether a fragment leaves here with no colour: what was there before it stays.</summary>
     public bool Discards { get; init; }
 }
+/// <summary>Ends the program, where the text at an address says.</summary>
+public sealed record Fault(Expr At) : Statement;
 public sealed record Break : Statement;
 public sealed record Continue : Statement;
 /// <summary>What is run for its effect: a call, or an atomic whose word nobody wants.</summary>
@@ -154,6 +157,8 @@ public sealed class FunctionSymbol(string name, Syntax syntax) {
     public bool Exported { get; init; }
     public Convention Inbound { get; set; } = Convention.Puck;
     public Seq<Statement> Body { get; set; } = Seq<Statement>.Empty;
+    /// <summary>How many loops of its own have been read, which is the name of the last.</summary>
+    public int Loops { get; set; }
     /// <summary>Why it is node code, when it is.</summary>
     public string? Node { get; set; }
     /// <summary>What it does that only a machine, a host or another module can answer, when it does: no example has it.</summary>
@@ -178,7 +183,8 @@ public sealed record FieldSymbol(Variable Variable, Seq<string> Was, Seq<UInt128
 
 public sealed class PassSymbol(string name) {
     public string Name { get; } = name;
-    public float[] Clear { get; set; } = [0, 0, 0, 1];
+    /// <summary>The colour that the picture has before it, or null where it draws over what is there.</summary>
+    public float[]? Clear { get; set; }
     public List<Sampled> Samples { get; } = [];
     /// <summary>Whether a stage asks how large its picture is.</summary>
     public bool Sized { get; set; }
@@ -245,7 +251,7 @@ public sealed class ModuleSymbol(string name, Syntax syntax) {
         var (size, _, offsets) = Measure.Struct(st, LayoutRule.State);
         return (size, st.Fields.Select((f, i) => (f.Name, offsets[i])).ToDictionary(x => x.Name, x => x.Item2, StringComparer.Ordinal));
     }
-    public PassSymbol? Pass { get; set; }
+    public List<PassSymbol> Passes { get; } = [];
     /// <summary>The state block's layout, with defaults; null without a state block.</summary>
     public LayoutDescriptor? State { get; set; }
     /// <summary>The predecessor's state layout that <c>old</c> names, when the module migrates.</summary>

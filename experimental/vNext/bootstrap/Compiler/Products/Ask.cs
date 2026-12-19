@@ -58,10 +58,13 @@ public sealed partial class ReferencePages {
             say($"nothing is named '{asked}'" + (Nearest.To(asked, all.Select(n => string.Join('.', n.Path[^Math.Min(path.Length, n.Path.Length)..])).Distinct()) is { } near ? $"; did you mean '{near}'?" : ""));
         }
         string Where(Page p, int at) => $"{Path.GetRelativePath(Environment.CurrentDirectory, Path.Combine(root, p.File)).Replace('\\', '/')}:{p.Syntax.Tree.Source.Position(at).Line}";
-        foreach (var n in found) {
+        foreach (var forms in found.GroupBy(n => (n.Page, n.Text))) {
+            var n = forms.First();
             var head = n.Item.Child(SyntaxKind.Block) is { } body ? n.Item.Tree.Source.Slice(new Span(n.Item.Span.Start, body.Span.Start)) : n.Path.Length == 1 ? $"module {n.Text}" : n.Item.Text;
             say($"{Where(n.Page, n.Item.Span.Start)}  {n.Text}");
             if (found.Count > 12) continue;
+            // A float form has the same name, so its uses are the same too.
+            foreach (var form in forms.Skip(1)) say($"  {Where(form.Page, form.Item.Span.Start)}  in a shader: {Words.Said(form.Item)}");
             say($"  {head.TrimEnd().ReplaceLineEndings("\n  ")}");
             if (Words.Said(n.Item) is { Length: > 0 } words) say($"  {words.ReplaceLineEndings("\n  ")}");
             var name = n.Path.Length > 1 ? n.Path[1] : null;
