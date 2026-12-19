@@ -26,6 +26,21 @@ static class RunnerLaws {
         Check(["absent"], 1, "no law matches");
     }
 
+    /// <summary>A law that runs another in a child asks for it by its whole name: a filter also takes every law whose name goes on from it.</summary>
+    [Law("runner/names-one-law")]
+    static void NamesOneLaw() {
+        Law[] laws = [new("step/replay", () => { }), new("step/replay-silent", () => throw new LawFailure("not asked for")), new("step/other", () => { })];
+        string Said(int exit, params string[] args) {
+            using var output = new StringWriter();
+            Assert.Equal(exit, Runner.Run(args, laws, output), output.ToString());
+            return output.ToString();
+        }
+        Assert.True(Said(0, "--law", "step/replay").Contains("1 of 1 laws hold, 0 failed", StringComparison.Ordinal), "the law named, alone");
+        Assert.True(Said(0, "--law", "step/replay", "other").Contains("2 of 2 laws hold, 0 failed", StringComparison.Ordinal), "and beside it what a filter selects");
+        Assert.True(Said(1, "--law", "step/repla").Contains("none is 'step/repla'", StringComparison.Ordinal), "a part of a name is no name");
+        Assert.True(Said(1, "--law").Contains("a law's whole name", StringComparison.Ordinal), "an option without its name");
+    }
+
     /// <summary>
     /// Each law's memory is its own: one that takes too much for a moment, one that leaks, and the one that takes what all keep past its
     /// bound fail by name, though each passed on its own terms, and the laws after it are not blamed. One that names a larger bound has it.

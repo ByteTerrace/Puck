@@ -168,22 +168,11 @@ public static partial class Step4LinuxLaws {
         if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("GAMESCOPE_WAYLAND_DISPLAY"))) {
             throw new LawFailure($"not run: already under gamescope ({law} is its check here)");
         }
-        var start = new ProcessStartInfo("/usr/bin/gamescope", ["-w", "1280", "-h", "720", "-W", "1280", "-H", "720", "-r", "60", "--", "dotnet", Path.Combine(AppContext.BaseDirectory, "Puck.Laws.dll"), law]) {
-            RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false,
-        };
-        using var p = Process.Start(start)!;
-        var output = p.StandardOutput.ReadToEndAsync();
-        var errors = p.StandardError.ReadToEndAsync();
-        if (!p.WaitForExit(240_000)) {
-            p.Kill(true);
-            throw new LawFailure("the nested run did not end in 240 s");
-        }
-        var lines = (output.Result + errors.Result).Split('\n');
-        var mine = lines.Where(l => l.StartsWith(prefix, StringComparison.Ordinal) || l.StartsWith("FAIL ", StringComparison.Ordinal) || l.Contains("laws hold", StringComparison.Ordinal)).ToList();
-        foreach (var l in mine) {
+        var child = ChildRun.Of(ChildRun.Only(law), under: ["/usr/bin/gamescope", "-w", "1280", "-h", "720", "-W", "1280", "-H", "720", "-r", "60", "--"]);
+        foreach (var l in child.Lines.Where(l => l.StartsWith(prefix, StringComparison.Ordinal) || l.StartsWith("FAIL ", StringComparison.Ordinal) || l.Contains("laws hold", StringComparison.Ordinal))) {
             Console.WriteLine("gamescope: " + l);
         }
-        Assert.True(mine.Any(l => l.StartsWith("1 of 1 laws hold", StringComparison.Ordinal)), $"under gamescope, {law} holds: {string.Join(" | ", mine.Where(l => l.StartsWith("FAIL", StringComparison.Ordinal)))}");
+        Assert.True(child.Summary.StartsWith("1 of 1 laws hold", StringComparison.Ordinal), $"under gamescope, {law} holds: {child.Summary} {string.Join(" | ", child.Failures)}");
     }
     /// <summary>
     /// The review point's replay, on Linux and Windows: the golden trace's recording played through the real stub with the window up,

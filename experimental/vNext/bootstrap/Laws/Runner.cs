@@ -42,6 +42,7 @@ public static class Runner {
 
     /// <summary>
     /// Runs every law whose name contains any filter argument (all laws without one).
+    /// <c>--law name</c> selects the law of exactly that name, beside what the filters select.
     /// <c>--fast</c> reports and skips slow laws unless a required prefix covers them.
     /// <c>--require prefix</c> demands that selected laws under that prefix exist and run.
     /// <c>--list</c> prints the names only.
@@ -57,11 +58,13 @@ public static class Runner {
         return Run(args, Discover(), Console.Out);
     }
 
-    internal static int Run(string[] args, IEnumerable<Law> discovered, TextWriter output, Meter? meter = null) {
+    internal static int Run(string[] args, IEnumerable<Law> laid, TextWriter output, Meter? meter = null) {
+        var discovered = laid.ToList();
         meter ??= Meter.Own;
         var fast = false;
         var list = false;
         var filters = new List<string>();
+        var named = new List<string>();
         var required = new List<string>();
         for (var i = 0; i < args.Length; i++) {
             var arg = args[i];
@@ -75,15 +78,21 @@ public static class Runner {
                     return 1;
                 }
                 required.Add(args[i]);
+            } else if (arg == "--law") {
+                if (++i == args.Length || !discovered.Any(l => l.Name == args[i])) {
+                    output.WriteLine($"FAIL --law needs a law's whole name{(i < args.Length ? $", and none is '{args[i]}'" : "")}; run with --list to see the names");
+                    return 1;
+                }
+                named.Add(args[i]);
             } else if (arg.StartsWith("--", StringComparison.Ordinal)) {
-                output.WriteLine($"FAIL unexpected option {arg}; use --fast, --list, --require prefix or --write-vectors alone");
+                output.WriteLine($"FAIL unexpected option {arg}; use --fast, --list, --law name, --require prefix or --write-vectors alone");
                 return 1;
             } else {
                 filters.Add(arg);
             }
         }
         var laws = discovered
-            .Where(l => filters.Count == 0 || filters.Any(f => l.Name.Contains(f, StringComparison.Ordinal)))
+            .Where(l => (filters.Count == 0 && named.Count == 0) || named.Contains(l.Name) || filters.Any(f => l.Name.Contains(f, StringComparison.Ordinal)))
             .OrderBy(l => l.Name, StringComparer.Ordinal)
             .ToList();
         var duplicate = laws.GroupBy(l => l.Name).FirstOrDefault(g => g.Count() > 1);
