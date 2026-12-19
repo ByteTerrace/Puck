@@ -26,13 +26,13 @@ Nanoseconds on the Deck: what `puckc` emits today, and the same work by hand in 
 | Function | How often | Today | 32 bytes | Needs |
 |---|---|---:|---:|---|
 | `Xxh3.accumulate`, `scramble` (4 KiB) | each block of each world's arena, each tick | 358 | 109 | `u64x4`: `load`, `+ ^ & >>`, 32-bit halves multiplied, lanes put together |
-| `Seine`: ripples (2,356 cells) | each tick | 3,780 | 243 | `u16x16`: from 16 bytes and back, `+ << >>`, `sat(a - 1)` |
-| `Seine.crosses` (127 chords, one fish) | 32 a tick | 189 | 116 | `fixed64x4`: `- *`, `bits(a > b)`, lanes put together |
+| `Seine`: ripples (2,356 cells) | each tick | 3,810 | 242 | `u16x16`: from 16 bytes and back, `+ << >>`, `sat(a - 1)` |
+| `Seine.crosses` (127 chords, one fish) | 32 a tick | 202 | 116 | `fixed64x4`: `- *`, `bits(a > b)`, lanes put together |
 | `Seine`: grass (256 blades) | each tick | 519 | 13 | `u8x32`: `+ - & <<`, `min max`, `sat(a + b)` |
 | `Bytes.equal` (a digest) | 100 callers, none hot | 15 | 1 | `u8x32`: `load`, `bits(a == b)` |
-| `Bytes.copy_wide` (60 KiB) | a save, once a minute | 2,290 | 1,100 | `u8x32`: `load`, `store` |
+| `Bytes.copy_wide` (60 KiB) | a save, once a minute | 2,290 | 1,120 | `u8x32`: `load`, `store` |
 
-XXH3 comes first, since every world pays it. The second world (`Seine`) would go from 15.7 us a tick to 5.6, of the 200 it may take, its 15 blocks' hash counted. The 109 ns are
+XXH3 comes first, since every world pays it. The second world (`Seine`) would go from 16.2 us a tick to 5.6, of the 200 it may take, its 15 blocks' hash counted. The 109 ns are
 the lanes without the merge at the end. The last two rows come with `u8x32` and are no reason for it.
 
 ## The types
