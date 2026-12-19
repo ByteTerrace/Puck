@@ -103,6 +103,10 @@ flushes renames through the file itself. Both systems check file locking. If eit
 the program removes only its own new lock file and empty store directory, tells the player why and where to move the
 game, and exits. Law `stub/odd-disk`.
 
+While alone on `open`, try both an exclusive and a shared lock on separate handles. Neither may succeed.
+On Linux `ENOLCK`, `ENOSYS` or `EOPNOTSUPP` on any of these locks or the lifetime shared lock refuses the launch.
+Contention and a full or read-only store do not by themselves mean the disk lacks locks.
+
 ### Replacing the record
 
 1. Take locks in order. Hold `open` shared ([channel §4](channel.md)), then `trial` if needed (nonblocking), then

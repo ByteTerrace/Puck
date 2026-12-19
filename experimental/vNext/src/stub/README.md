@@ -20,6 +20,13 @@ The selector and stub call `Cpu.lacks` before reading arguments. On failure they
 output and exit 1. If the write fails, a Windows GUI launch shows a message box and Linux tries standard error.
 Laws `std/processor-probe`, `x86/processor-baseline` and `stub/processor-refusal` exercise the checks and the report.
 
+## Disk check
+
+Before sweeping temporary files or publishing anything, the selector and stub try the store's own locks and, on Linux,
+directory sync. A launch holding `open` exclusively checks that a second handle can take neither kind of lock.
+An unsupported operation stops the launch with a message about moving the game folder. See
+[release §4](../../spec/release.md#the-disk) and `stub/odd-disk`.
+
 ## Quit
 
 The stub owns one quit word (HostTable entry 28, in the os module's cell) and listens for it once per process, before an

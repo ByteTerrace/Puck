@@ -101,6 +101,14 @@ export fn enter(root: ptr, create: bool) -> bool {
   return false
 }
 
+// An exclusive lock must exclude both another exclusive lock and a writer's shared one.
+// An unsupported operation on the second handle is not evidence of contention.
+fn excluded(file: u64) -> bool {
+  if file == 0 { return not Os.no_locks() }
+  Os.close(file)
+  return false
+}
+
 // Sweep a killed writer's files only while alone. Then hold <root>/open shared for life.
 fn join(root: ptr) -> bool {
   let path = stack(1024)
@@ -108,15 +116,13 @@ fn join(root: ptr) -> bool {
   Bytes.append(path, u32(min(n, 512)), "/open")
   let made = stack(4)
   let alone = Os.first_lock(path, made)
-  let lockless = alone == 0 and Os.no_locks()
-  if alone != 0 or lockless {
-    let twice = if lockless then 0 else Os.lock_file(path)
-    if lockless or twice != 0 {
-      if twice != 0 { Os.close(twice) }
-      if alone != 0 { Os.close(alone) }
-      if load(u32, made) != 0 { Os.remove(path) }
-      return false
-    }
+  let unsupported = if alone == 0 then Os.no_locks() else not excluded(Os.lock_file(path)) or not excluded(Os.share_file(path))
+  if unsupported {
+    if alone != 0 { Os.close(alone) }
+    if load(u32, made) != 0 { Os.remove(path) }
+    return false
+  }
+  if alone != 0 {
     let tmp = stack(1024)
     Bytes.append(tmp, 0, root)
     Bytes.append(tmp, u32(min(n, 512)), "/tmp")
@@ -130,6 +136,7 @@ fn join(root: ptr) -> bool {
     held = Os.share_file(path)
   }
   if held == 0 {
+    if Os.no_locks() { return false }
     note("share", path)
     store(u32, address(read_only), 1)
   }
