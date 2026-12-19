@@ -243,7 +243,7 @@ public static partial class StubLaws {
         Assert.True(reports.Count == 0, $"Khronos reports {reports.Count}: {string.Join(" | ", reports.Distinct().Take(5))}");
         Assert.True(process.ExitCode == 0 && lines.Any(l => l.StartsWith("3 of 3 laws hold", StringComparison.Ordinal)),
             string.Join(" | ", lines.Where(l => l.StartsWith("FAIL", StringComparison.Ordinal))));
-        Assert.True(lines.Count(l => l.Contains("validate_sync", StringComparison.OrdinalIgnoreCase)) >= 3,
+        Assert.True(lines.Count(l => l.Trim() == "- Synchronization") == 3,
             $"missing confirmation of synchronization validation: {string.Join(" | ", lines.Take(12))}");
         Console.WriteLine("validated: shape, resource barriers and present with synchronization validation, zero reports");
     }

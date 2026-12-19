@@ -4,6 +4,8 @@ foreign win64 {
   fn get_dc(window: ptr) -> ptr
   fn get_pixel(dc: ptr, x: i32, y: i32) -> u32
   fn screen(window: ptr, point: ptr) -> i32
+  fn visible(window: ptr) -> i32
+  fn hit(point: u64) -> ptr
   fn release_dc(window: ptr, dc: ptr) -> i32
   fn flush() -> i32
   fn is_window(window: ptr) -> i32
@@ -21,6 +23,14 @@ export fn pixel(host: Host, window: ptr, x: i32, y: i32) -> u32 {
   if screen(host.sym("user32.dll", "ClientToScreen"), window, point) == 0 { return 0xFFFFFFFF }
   let compose = host.sym("dwmapi.dll", "DwmFlush")
   for i in 0..3 { if flush(compose) != 0 { return 0xFFFFFFFF } }
+  if visible(host.sym("user32.dll", "IsWindowVisible"), window) == 0 {
+    host.log("window hidden", 13)
+    return 0xFFFFFFFF
+  }
+  if hit(host.sym("user32.dll", "WindowFromPoint"), load(u64, point)) != window {
+    host.log("window covered", 14)
+    return 0xFFFFFFFF
+  }
   let dc = get_dc(host.sym("user32.dll", "GetDC"), null)
   let rgb = get_pixel(host.sym("gdi32.dll", "GetPixel"), dc, load(i32, point), load(i32, point + 4))
   release_dc(host.sym("user32.dll", "ReleaseDC"), null, dc)
