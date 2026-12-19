@@ -28,7 +28,7 @@ public sealed partial class Words {
         (this.tree, this.faces, this.diagnostics) = (tree, faces, diagnostics);
         foreach (var top in tree.Root.Nodes) {
             if (top.Kind is SyntaxKind.Module or SyntaxKind.Interface) {
-                above[top.First] = new(top, top, top);
+                above[top.First] = beside[AfterHead(top) - 1] = new(top, top, top);
             }
             foreach (var item in Seen(top)) {
                 foreach (var (n, holder) in Members(item).Select(m => (m, item)).Append((item, top))) {
@@ -47,6 +47,9 @@ public sealed partial class Words {
     static IEnumerable<Syntax> Members(Syntax item) => item.Kind is SyntaxKind.Struct or SyntaxKind.Enum ? item.Nodes.Where(n => n.Kind is SyntaxKind.Member or SyntaxKind.EnumValue) : [];
 
     // ---- the comments
+
+    // The last export's trailing words belong to that export. The module ends its own line before its first item.
+    static int AfterHead(Syntax item) => item.Kind == SyntaxKind.Module && item.Nodes.FirstOrDefault() is { Tree: not null } first ? first.First : item.End;
 
     /// <summary>The lines of <c>///</c> before a token: those that end the line before it, then each run of lines above it.</summary>
     static IEnumerable<(bool Beside, List<Span> Lines)> Comments(Tree tree, int token) {
@@ -197,7 +200,7 @@ public sealed partial class Words {
     /// <summary>What is said of an item, a paragraph to a line.</summary>
     static string Said(Syntax item) {
         var (tree, text) = (item.Tree, new StringBuilder());
-        var lines = Comments(tree, item.First).Where(c => !c.Beside).TakeLast(1).Concat(Comments(tree, item.End).Where(c => c.Beside)).SelectMany(c => c.Lines);
+        var lines = Comments(tree, item.First).Where(c => !c.Beside).TakeLast(1).Concat(Comments(tree, AfterHead(item)).Where(c => c.Beside)).SelectMany(c => c.Lines);
         foreach (var l in lines.Select(l => tree.Source.Slice(new Span(l.Start + 3, l.End)))) {
             text.Append(l.Length == 0 ? "\n\n" : l.StartsWith("    ", StringComparison.Ordinal) ? $"\n{l}" : text.Length == 0 || text[^1] == '\n' ? l.Trim() : $" {l.Trim()}");
         }
