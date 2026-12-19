@@ -330,7 +330,7 @@ public static partial class StubLaws {
         foreach (var (what, text, says) in new[] {
             ("the largest record", Lines(full), ""),
             ("251 lines", Lines(full with { Server = null }) + "server 1.2.3.4:5\nx\n", "/install: its lines are not an install record's"),
-            ("a line too long", Lines(full).Replace("channel ", "channel " + new string('x', 270), StringComparison.Ordinal), "/install: its lines are not an install record's"),
+            ("a line too long", Lines(small).Replace("channel ", "channel " + new string('x', 270), StringComparison.Ordinal), "/install: its lines are not an install record's"),
             ("a last line with no end", "x\nx", "/install: it is damaged: its last line is not 'record' and the SHA-256 of the lines before it"),
             ("the most bytes", new string('x', 53_311) + "\n", "/install: its lines are not an install record's"),
             ("one byte more", new string('x', 53_312) + "\n", "/install: it is larger than an install record may be"),
