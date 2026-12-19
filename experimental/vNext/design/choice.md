@@ -54,12 +54,12 @@ comes in waves, each piece behind an interface frozen in `experimental/vNext/spe
   front end, the x86-64 back end, PKM, compose and `serve`; **P2** (Steam Machine)
   the SPIR-V back end from PIR, the ELF writer, Linux and RADV tests; **P3** (2060) SHA-256, ECDSA P-384 with SHA-384 through .NET and signature vectors,
   the manifest, the publisher, the channel tool, the store, the PE writer.
-- **Wave 2,** once `puckc` compiles the subset: the stub modules and `os.win` (2060), `os.linux` and `gpu` (Steam Machine),
+- **Wave 2,** once `puckc` compiles the subset: the stub modules (2060), `os.win` (the lead's PC), `os.linux` and `gpu` (Steam Machine),
   the node and scheduler (this PC), the slice world; then **P4** on the Deck, a player on the test channel, with edits it
   originates published by a compiler elsewhere.
 
 ## Open, each with the test that settles it
 
-Defender on an emitted PE that opens sockets (P3) · real Gaming Mode on the Deck and the Steam Machine (gamescope as DRM master, the Steam overlay, refresh and frame-limit settings; P4) · a warm compile
-under 100 ms (P1's log) · M1 against the attack on C's 1,519 ms test budget (step 7) · deterministic GPU simulation (later) ·
+real Gaming Mode on the Deck and the Steam Machine (gamescope as DRM master, the Steam overlay, refresh and frame-limit settings; P4) ·
+M1 against the attack on C's 1,519 ms test budget (step 7) · deterministic GPU simulation (later) ·
 TLS before any channel leaves the LAN.
