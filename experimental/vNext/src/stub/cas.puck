@@ -4,8 +4,8 @@
 /// it, so no reader sees a part of one. Bare addresses, for paths go to the system, and files come whole into its
 /// pages.
 ///
-/// Paths are UTF-8 with /, which both systems take. The launcher and the selector ask `root_fits` of a root before
-/// anything else.
+/// Paths are UTF-8 with /, which both systems take. A root has 512 bytes at most, which the launcher and the selector
+/// ask before anything else.
 raw module Cas
 import Os
 import Bytes
@@ -81,16 +81,6 @@ fn note_why(what: [u8], path: ptr, why: [u8], more: [u8]) {
 export fn failure() -> ptr {
   let page = load(ptr, address(failed))
   return if page == null then "" else page
-}
-
-/// Whether every path of the store fits the 1,024 bytes it is made in: a longer root would be cut, and name another
-/// folder.
-export fn root_fits(root: ptr) -> bool { return load(u8, root) != 0 and Bytes.length(text = root, limit = 513) <= 512 }
-
-/// Why not, as text.
-export fn root_refused(root: ptr) -> ptr {
-  return if load(u8, root) == 0 then "refused: the store's path is empty\n"
-      else "refused: the store's path is over 512 bytes; keep the game in a directory nearer the top of its disk\n"
 }
 
 /// Writes the path of `after` under `root`, with `name` in hex behind it, to `out`.

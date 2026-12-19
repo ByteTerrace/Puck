@@ -1,0 +1,156 @@
+/// Worlds started from a recording in place of this machine's own (`spec/release.md` §4). All that a replay needs is
+/// looked for before anything is written. Bare addresses, for recordings are read where the store has them.
+raw module Replays
+import Boots
+import Bytes
+import Cas
+import Identities
+import Release
+import Terminal
+import Texts
+import Views
+
+/// What --play asks for. `family` has zeros after its name, and `from`, the checkpoint it resumes after, is zeros for
+/// none. Of `schedule` the first `switches` count.
+export struct Play {
+  family: [u8; 64] recording: [u8; 32] from: [u8; 32] switches: u32 schedule: [Boots.Scheduled; 16]
+}
+
+/// Whether one of them is of the family.
+export fn has_family(plays: &[Play], family: [u8; 64]) -> bool {
+  for i in 0..length(plays) bound 16 {
+    if Views.equal(a = plays[i].family, b = family) { return true }
+  }
+  return false
+}
+
+/// Makes the world that a replay plays, under the release whose manifest is `text`; false once it was said why it
+/// cannot be played.
+export fn world(root: ptr, text: [u8], play: &Play, to: &Boots.Entry) -> bool {
+  let opened = stack(Texts.Cursor)
+  let found = Cas.open_object(root = root, folder = Cas.Folder.saves, name = play.recording, to = &opened)
+  if found != Cas.Result.good {
+    Terminal.say_name(
+      before = "refused: the recording ",
+      name = play.recording,
+      after = if found == Cas.Result.wrong then " does not hash to its name\n" else " is not among the saves\n",
+    )
+    return false
+  }
+  let good = playable(root = root, text = text, play = &play, tape = opened.rest, plan = to.plan)
+  if good {
+    let identity = &Identities.Recorded(address(opened.rest)).identity
+    Bytes.copy(to = address(to.identity), from = address(identity), count = size(Identities.Identity))
+    Views.copy(to = to.recording, from = play.recording)
+    Views.copy(to = to.newer, from = play.from)
+    to.switches = min(play.switches, 16)
+  }
+  Cas.drop(view = address(opened.rest))
+  return good
+}
+
+fn playable(root: ptr, text: [u8], play: &Play, tape: [u8], plan: &[u8; 32]) -> bool {
+  if not Identities.is_recording(bytes = address(tape), count = length(tape)) {
+    Terminal.say(text = "refused INP01: the recording does not start with its tag, puck.recording.v2\n")
+    return false
+  }
+  let identity = &Identities.Recorded(address(tape)).identity
+  if not Views.equal(a = identity.family, b = play.family) {
+    Terminal.say(text = "refused: the recording is of another family than the one it is to be played as\n")
+    return false
+  }
+  if not Release.plan_of(text = text, key = "world ", name = Release.family_name(family = play.family), plan = plan) {
+    Terminal.say(text = "refused: the manifest names no world plan for the played family\n")
+    return false
+  }
+  if not Cas.has(root = root, folder = Cas.Folder.objects, name = plan) {
+    Terminal.say_name(before = "refused: the played family's plan ", name = plan, after = " is not in the store\n")
+    return false
+  }
+  let ticks = tape[size(Identities.Recorded)..] else { return false }
+  match walk(ticks = ticks) {
+    whole { }
+    cut {
+      Terminal.say(text = "refused INP01: the recording ends inside a tick\n")
+      return false
+    }
+    more {
+      Terminal.say(text = "refused INP21: the recording holds more than commands; name a switch with --switch\n")
+      return false
+    }
+  }
+  for i in 0..min(play.switches, 16) {
+    let next = &play.schedule[i]
+    if Cas.has(root = root, folder = Cas.Folder.objects, name = next.plan) { continue }
+    Terminal.say_number(before = "refused: the switch at tick ", number = next.at, after = "")
+    Terminal.say_name(before = " names plan ", name = next.plan, after = ", which is not in the store\n")
+    return false
+  }
+  return Views.blank(of = play.from) or resumable(root = root, checkpoint = play.from, of = &identity)
+}
+
+fn resumable(root: ptr, checkpoint: [u8; 32], of: &Identities.Identity) -> bool {
+  let opened = stack(Texts.Cursor)
+  if Cas.open_object(root = root, folder = Cas.Folder.saves, name = checkpoint, to = &opened) != Cas.Result.good {
+    Terminal.say_name(
+      before = "refused: the checkpoint ",
+      name = checkpoint,
+      after = " is not among the saves, whole\n",
+    )
+    return false
+  }
+  let bytes = address(opened.rest)
+  let id = stack([u8; 32])
+  Identities.world(of = &of, out = address(id))
+  let saved = &Identities.Checkpoint(bytes)
+  var good = false
+  if not Identities.is_checkpoint(bytes = bytes, count = length(opened.rest), id = address(id)) {
+    Terminal.say(
+      text = "refused INP01: the checkpoint is none, or is another world's than the recording's; resume a replay from a checkpoint of its world\n",
+    )
+  } else if not Cas.has(root = root, folder = Cas.Folder.objects, name = saved.plan) {
+    Terminal.say_name(before = "refused: the checkpoint's plan ", name = saved.plan, after = " is not in the store\n")
+  } else if not Cas.has(root = root, folder = Cas.Folder.saves, name = saved.snapshot) {
+    Terminal.say_name(
+      before = "refused: the checkpoint's snapshot ",
+      name = saved.snapshot,
+      after = " is not in the store\n",
+    )
+  } else {
+    good = true
+  }
+  Cas.drop(view = bytes)
+  return good
+}
+
+// more: a tick has a switch, a route, a sample, an event or an acknowledgement (INP21).
+enum Walk: u32 { whole = 0 cut = 1 more = 2 }
+
+// Reads the ticks of a recording (spec/input.md §2) to the end.
+fn walk(ticks: [u8]) -> Walk {
+  let r = stack(Texts.Cursor)
+  r.rest = ticks
+  while length(r.rest) > 0 bound 4294967295 {
+    let head = Texts.take(r = &r, count = 9) else { return Walk.cut }
+    let switched = head[8] else { return Walk.cut }
+    if switched != 0 { return Walk.more }
+    // Routes, commands, samples, events and acknowledgements, each with their count before them.
+    for part in 0..5 {
+      let count = half(r = &r) else { return Walk.cut }
+      if part != 1 and count != 0 { return Walk.more }
+      for i in 0..count bound 65536 {
+        let seat = half(r = &r) else { return Walk.cut }
+        let length = half(r = &r) else { return Walk.cut }
+        let command = Texts.take(r = &r, count = u64(length)) else { return Walk.cut }
+      }
+    }
+  }
+  return Walk.whole
+}
+
+fn half(r: &Texts.Cursor) -> u32? {
+  let rest = r.rest
+  let next = load(u16, rest) else { return none }
+  r.rest = rest[2..]
+  return u32(next)
+}

@@ -1,0 +1,324 @@
+/// Where the release that runs comes from (`spec/release.md` §3 to §5): the first install, and the update before each
+/// launch. A head that is refused changes nothing, and the installed release runs. Bare addresses, for a record is
+/// copied as it lies in memory.
+raw module Updates
+import Bytes
+import Cas
+import Heads
+import Http
+import Identities
+import Os
+import Records
+import Release
+import Replays
+import Root
+import Sha256
+import Terminal
+import Texts
+import Views
+
+// What an update that fails ends its line with.
+fn goes_on() -> [u8] { return "; running the installed release\n" }
+
+/// Accepts the channel's newest release, if it is another, and gets what it needs. `selected` is the launcher that the
+/// selector took this one for, zeros where nobody says, and becomes the record's active one. False where this launcher
+/// makes way, for the selector to start another.
+export fn update(root: ptr, server: [u8], selected: &[u8; 32]) -> bool {
+  if not trial_waits(root = root) {
+    return update_alone(root = root, server = server, selected = selected, waiting = false)
+  }
+  // Another copy of the game is trying it: the record is its to change until that is settled.
+  let trial = Cas.take_trial(root = root)
+  if trial == 0 { return true }
+  // Nobody is: it could not be placed or started when it was last to be tried. It stands until it can, or until a later release takes its place.
+  let stays = update_alone(root = root, server = server, selected = selected, waiting = true)
+  Os.close(file = trial)
+  return stays
+}
+
+fn trial_waits(root: ptr) -> bool {
+  let r = stack(Records.Record)
+  return Records.read(root = root, to = &r) and not Views.blank(of = r.trial)
+}
+
+// waiting: the trial that the record may have is this program's to replace.
+fn update_alone(root: ptr, server: [u8], selected: &[u8; 32], waiting: bool) -> bool {
+  let r = stack(Records.Record)
+  if not Records.read(root = root, to = &r) { return true }
+  if not Views.blank(of = selected) and not Views.equal(a = selected, b = r.active) { return false }
+  Views.copy(to = selected, from = r.active)
+  if not waiting and not Views.blank(of = r.trial) { return true }
+  let head = stack(Texts.Cursor)
+  let m = stack(Release.Manifest)
+  let name = stack([u8; 32])
+  if not next_release(root = root, server = server, r = &r, head = &head, m = &m, name = name) { return true }
+  // A release that the next ordinary launch has no place for is not taken. This launch may play a recording instead of a world.
+  let fresh = stack(Records.Record)
+  let unplayed = stack([Replays.Play; 1])
+  Bytes.copy(to = address(fresh), from = address(r), count = size(Records.Record))
+  if not give_worlds(r = &fresh, text = head.rest, plays = &unplayed[0..0], after = goes_on()) {
+    return true
+  }
+  if Cas.put(root = root, name = name, bytes = head.rest) != Cas.Result.good {
+    Terminal.say_failure(text = "refused: the store could not keep the head", after = goes_on())
+    return true
+  }
+  let staged = m.has_stub and not Views.equal(a = r.active, b = m.stub)
+  if staged and not stage(root = root, name = m.stub) { return true }
+  return publish(root = root, was = &r, fresh = &fresh, text = head.rest, m = &m, name = name, staged = staged)
+}
+
+// The channel's head, where it is one that this install has not got and takes.
+fn next_release(
+  root: ptr,
+  server: [u8],
+  r: &Records.Record,
+  head: &Texts.Cursor,
+  m: &Release.Manifest,
+  name: &[u8; 32],
+) -> bool {
+  let channel = Texts.given(p = address(r.channel))
+  let code = get_head(server = server, channel = channel, known = r.manifest, head = &head)
+  if code == Http.Code.unchanged { return false }
+  if code != Http.Code.got {
+    Terminal.say_number(
+      before = "the channel gave no head (",
+      number = u64(u32(code)),
+      after = "); running the installed release\n",
+    )
+    return false
+  }
+  Sha256.hash(data = head.rest, out = name)
+  // The next release continues from the last head that was accepted, which after a rollback is not the one that runs.
+  let tried = not Views.blank(of = r.tried)
+  if tried and Views.equal(a = r.tried, b = name) {
+    Terminal.say_number(
+      before = "head ",
+      number = r.tried_sequence,
+      after = if Views.blank(of = r.trial) then " was tried and rolled back; running the installed release\n"
+          else " waits to be tried; running the installed release\n",
+    )
+    return false
+  }
+  let last = claim([u8], if tried then address(r.tried) else address(r.manifest), 32)
+  let verdict = Heads.accept(
+    root = root,
+    server = server,
+    channel = channel,
+    head = head.rest,
+    last = last,
+    sequence = if tried then r.tried_sequence else r.sequence,
+    pinned = "",
+    m = &m,
+  )
+  if verdict != Heads.Verdict.accepted and verdict != Heads.Verdict.known {
+    say_verdict(verdict = verdict, after = goes_on())
+  }
+  return verdict == Heads.Verdict.accepted
+}
+
+// The head stays in memory, for the manifest read from it has views of it.
+fn get_head(server: [u8], channel: [u8], known: [u8], head: &Texts.Cursor) -> Http.Code {
+  let pages = Os.reserve(bytes = Http.text_most)
+  if pages == null { return Http.Code.store }
+  let room = claim(&[u8], pages, Http.text_most)
+  return Http.head_of(server = server, channel = channel, known = known, room = &room, head = &head)
+}
+
+fn refuse(text: [u8], after: [u8]) { Terminal.say_name(before = text, name = "", after = after) }
+
+fn say_verdict(verdict: Heads.Verdict, after: [u8]) {
+  match verdict {
+    store { Terminal.say_failure(text = "refused: the store could not keep an object the head needs", after = after) }
+    damaged { refuse(text = "refused PKM20", after = after) }
+    missing {
+      refuse(text = "refused: the channel gave no bytes for an object the head needs", after = after)
+    }
+    other_stub {
+      refuse(text = "refused: the head's stub for this platform is not the pinned digest", after = after)
+    }
+    accepted, known { }
+    else {
+      let code = u32(verdict)
+      Terminal.say_number(
+        before = if code < 10 then "refused REL0" else "refused REL",
+        number = u64(code),
+        after = after,
+      )
+    }
+  }
+}
+
+// Puts a new launcher where the selector starts it from.
+fn stage(root: ptr, name: [u8; 32]) -> bool {
+  if not Cas.may_follow(root = root, name = name) {
+    Terminal.say_failure(
+      text = "refused REL27: the new stub's signature is not as good as this one's",
+      after = goes_on(),
+    )
+    return false
+  }
+  let program = stack(Texts.Cursor)
+  if Cas.open_object(root = root, folder = Cas.Folder.objects, name = name, to = &program) != Cas.Result.good {
+    Terminal.say_failure(text = "refused: the stub could not be read", after = goes_on())
+    return false
+  }
+  let placed = Cas.place(root = root, name = name, program = program.rest)
+  Cas.drop(view = address(program.rest))
+  if not placed { Terminal.say_failure(text = "refused: the stub could not be staged", after = goes_on()) }
+  return placed
+}
+
+// The head goes into the record as it is now, not as it was before the download: another copy of the game may have kept a checkpoint or made a
+// world since. One that has installed a release or staged a stub since has the say, and this copy runs what it installed.
+fn publish(
+  root: ptr,
+  was: &Records.Record,
+  fresh: &Records.Record,
+  text: [u8],
+  m: &Release.Manifest,
+  name: [u8; 32],
+  staged: bool,
+) -> bool {
+  let unplayed = stack([Replays.Play; 1])
+  var replaced = Records.Replaced.changed
+  for attempt in 0..64 {
+    if not Records.read(root = root, to = &fresh) {
+      replaced = Records.Replaced.refused
+      break
+    }
+    if not Views.equal(a = was.active, b = fresh.active) { return false }
+    if not Views.equal(a = was.trial, b = fresh.trial)
+        or not Views.equal(a = was.manifest, b = fresh.manifest)
+        or not Views.equal(a = was.tried, b = fresh.tried) {
+      Terminal.say(text = "another copy of the game updated this install meanwhile; running what it installed\n")
+      return true
+    }
+    fresh.attempts = 0
+    if staged {
+      Views.copy(to = fresh.trial, from = m.stub)
+      Views.copy(to = fresh.tried, from = name)
+      fresh.tried_sequence = m.sequence
+    } else {
+      // No trial outlives the release after it: one that never started gives way to none.
+      Bytes.fill(to = address(fresh.trial), value = 0, count = 32)
+      Bytes.fill(to = address(fresh.tried), value = 0, count = 32)
+      fresh.tried_sequence = 0
+      Views.copy(to = fresh.manifest, from = name)
+      fresh.sequence = m.sequence
+      // A full disk immediately after publication must not strand a release without its new worlds.
+      if not give_worlds(r = &fresh, text = text, plays = &unplayed[0..0], after = goes_on()) {
+        return true
+      }
+    }
+    replaced = Records.replace(root = root, r = &fresh)
+    if replaced != Records.Replaced.changed { break }
+  }
+  if replaced != Records.Replaced.kept {
+    Records.refuse_change(consequence = "running the installed release")
+    return true
+  }
+  Terminal.say_number(before = "accepted head ", number = m.sequence, after = " ")
+  Terminal.say_name(before = "", name = name, after = "\n")
+  if staged { Terminal.say_name(before = "staged stub ", name = m.stub, after = "; restarting into it\n") }
+  return not staged
+}
+
+/// Gives the record a world of each family that the manifest lists and it has none of, but for a played one, whose
+/// world is the recording's. A world that exists stays, and never has its nonce drawn again. False once it was said why
+/// it cannot, with `after` behind that.
+export fn give_worlds(r: &Records.Record, text: [u8], plays: &[Replays.Play], after: [u8]) -> bool {
+  let lines = stack(Texts.Cursor)
+  lines.rest = text
+  let plan = stack([u8; 32])
+  while true bound 1048576 {
+    let name = Release.next_plan(r = &lines, key = "world ", plan = plan) else { break }
+    let family = stack([u8; 64])
+    Views.copy(to = family, from = name)
+    if Records.has_family(r = &r, family = family) or Replays.has_family(plays = &plays, family = family) { continue }
+    let i = r.count
+    if i >= Records.worlds_most {
+      refuse(
+        text = "refused REL33: this install has 120 worlds, as many as it can keep, and the release has a world of another family",
+        after = after,
+      )
+      return false
+    }
+    let born = &r.worlds[i]
+    Bytes.fill(to = address(born), value = 0, count = size(Records.World))
+    Sha256.hash(data = claim([u8], Root.point(), 97), out = born.identity.federation)
+    Views.copy(to = born.identity.family, from = family)
+    if not Os.random(buffer = address(born.identity.nonce), count = 16) {
+      refuse(text = "refused: the OS gave no random bytes for a new world's name", after = after)
+      return false
+    }
+    r.count = i + 1
+  }
+  return true
+}
+
+/// The first install: the channel's head, accepted under the root key that this program has, with `own`, this launcher,
+/// as its stub. A head that is refused leaves no record. False once it was said why.
+export fn install(root: ptr, server: [u8], channel: [u8], own: [u8; 32]) -> bool {
+  let head = stack(Texts.Cursor)
+  let code = get_head(server = server, channel = channel, known = "", head = &head)
+  if code != Http.Code.got {
+    Terminal.say_number(before = "refused: the channel gave no head (", number = u64(u32(code)), after = ")\n")
+    return false
+  }
+  let m = stack(Release.Manifest)
+  let verdict = Heads.accept(
+    root = root,
+    server = server,
+    channel = channel,
+    head = head.rest,
+    last = stack([u8; 32]),
+    sequence = 0,
+    pinned = own,
+    m = &m,
+  )
+  if verdict != Heads.Verdict.accepted {
+    say_verdict(verdict = verdict, after = "\n")
+    return false
+  }
+  let r = stack(Records.Record)
+  Views.copy(to = r.channel, from = channel)
+  Views.copy(to = r.server, from = server)
+  Views.copy(to = r.active, from = own)
+  Sha256.hash(data = head.rest, out = r.manifest)
+  r.sequence = m.sequence
+  if Cas.put(root = root, name = r.manifest, bytes = head.rest) != Cas.Result.good {
+    Terminal.say_failure(text = "refused: the store could not keep the head", after = "\n")
+    return false
+  }
+  let current = stack(Records.Record)
+  if not Records.read(root = root, to = &current) {
+    if not Records.may_begin(root = root) {
+      Records.refuse(root = root)
+      return false
+    }
+    let created = Records.replace(root = root, r = &r)
+    if created == Records.Replaced.kept {
+      Terminal.say_number(before = "installed head ", number = r.sequence, after = " ")
+      Terminal.say_name(before = "", name = r.manifest, after = "\n")
+      return true
+    }
+    if created != Records.Replaced.changed {
+      Records.refuse_change(consequence = "nothing was installed")
+      return false
+    }
+    if not Records.read(root = root, to = &current) {
+      Records.refuse(root = root)
+      return false
+    }
+  }
+  // A repeated install may finish placing the same stub. Never reset the player's record to its initial state. The texts and the five digests
+  // lie side by side.
+  if current.sequence == r.sequence
+      and current.attempts == 0
+      and Bytes.equal(a = address(current.channel), b = address(r.channel), count = 264) {
+    return true
+  }
+  Terminal.say(text = "refused: this store already has a different install\n")
+  return false
+}

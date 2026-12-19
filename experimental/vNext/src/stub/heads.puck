@@ -65,7 +65,7 @@ fn check_signer(root: ptr, server: [u8], m: &Release.Manifest) -> Verdict {
 
 /// Reads `head`, the channel's answer, into `m`, and gets what it needs into the store at `root`. `last` is the
 /// manifest this install has and `sequence` its number. On a first install there is none, and `pinned` is the stub that
-/// the player asked for: zeros at any other time.
+/// the player asked for: nothing at any other time.
 export fn accept(
   root: ptr,
   server: [u8],
@@ -73,14 +73,14 @@ export fn accept(
   head: [u8],
   last: [u8; 32],
   sequence: u64,
-  pinned: [u8; 32],
+  pinned: [u8],
   m: &Release.Manifest,
 ) -> Verdict {
   let refused = Release.manifest(text = head, platform = platform(), m = &m)
   if refused != Release.Refusal.none { return Verdict(u32(refused)) }
   // A server may answer with another channel's head, rightly signed (REL31).
   if not Views.equal(a = m.channel, b = channel) { return Verdict(31) }
-  let first = not Views.blank(of = pinned)
+  let first = length(pinned) > 0
   // Before anything is fetched.
   if first and not (m.has_stub and Views.equal(a = m.stub, b = pinned)) { return Verdict.other_stub }
   let signer = check_signer(root = root, server = server, m = &m)

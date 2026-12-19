@@ -381,11 +381,9 @@ fn keep_checkpoint(world: [u8; 32], from: [u8; 32], name: [u8; 32], how: Keeping
       before = "checkpoint ",
       name = dropped,
       world = world,
-      after = Texts.given(
-        p = if whole
-            then ", set aside earlier, leaves the install record for a newer one, and it is whole after all: the store still has it\n"
-            else ", set aside earlier, leaves the install record for a newer one; it is still damaged or missing\n",
-      ),
+      after = if whole
+          then ", set aside earlier, leaves the install record for a newer one, and it is whole after all: the store still has it\n"
+          else ", set aside earlier, leaves the install record for a newer one; it is still damaged or missing\n",
     )
   }
   return Kept.kept

@@ -19,7 +19,7 @@ each function calls, and what uses each name in all of them; `--all` adds the fi
 
 ```
 puckc reference src/node src/std src/os src/gpu --and src/stub/*.puck src/stub/win src/stub/test-root src/std --and src/stub/*.puck src/stub/linux src/stub/test-root src/std \
-  --and src/selector src/std src/stub/gates.puck src/stub/cas.puck src/stub/http.puck src/stub/records.puck src/stub/win --out out/reference
+  --and src/selector src/std src/stub/gates.puck src/stub/cas.puck src/stub/http.puck src/stub/records.puck src/stub/terminal.puck src/stub/win --out out/reference
 ```
 
 `link` takes one entry module and its imports. The default output is the module name on Linux (ELF64)

@@ -46,8 +46,7 @@ export enum Replaced: u32 {
 }
 
 fn path_of(root: ptr, copy: u32, out: &[u8; 1024]) -> ptr {
-  let after = if copy == 0 then "/install-a" else "/install-b"
-  return Cas.path_of(root = root, after = Texts.given(p = after), name = "", out = &out)
+  return Cas.path_of(root = root, after = if copy == 0 then "/install-a" else "/install-b", name = "", out = &out)
 }
 
 fn read_copy(root: ptr, copy: u32, to: &Record) -> Found {
