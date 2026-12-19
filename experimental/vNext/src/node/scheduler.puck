@@ -1066,7 +1066,7 @@ node Windows {
   rate 60
   worlds 4
   retiring 2
-  Headless()
+  Win()
   entry Scheduler()
   budget { code 16 MiB, gpu 256 MiB, scratch 4 MiB, staging 32 MiB, worlds 64 MiB }
 }

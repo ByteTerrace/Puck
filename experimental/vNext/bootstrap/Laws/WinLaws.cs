@@ -23,7 +23,8 @@ public static partial class StubLaws {
     // Check the real Scheduler plans as well as the isolated GUI workloads. This needs no GPU.
     [Law("os-win/binding")]
     public static void PlatformBinding() {
-        var c = Build(MappedModules.Sources("src/node", "src/std", "src/os", "src/gpu"), true);
+        var c = MappedModules.Node.Value;
+        Assert.True(c.Succeeded, string.Join("\n", c.Diagnostics));
         var gpu = c.Modules["Gpu"];
         foreach (var (name, implementation) in new[] { ("Windows", "Win"), ("Linux", "Linux") }) {
             var plan = c.Worlds.Single(w => w.World == name).Plan;
