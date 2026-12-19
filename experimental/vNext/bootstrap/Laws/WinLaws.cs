@@ -316,33 +316,23 @@ public static partial class StubLaws {
         Assert.Equal(0xffff0000u, r.Word(200), "blue second draw");
     }
 
-    [Law("gpu-win/validated", Slow = true)]
+    [Law("gpu-win/validated", Slow = true, Within = 180)]   // three laws of frames under validation, in a child
     public static void Validated() {
         if (!OperatingSystem.IsWindows()) {
             throw new LawFailure("not run: Win32 desktop required");
         }
-        var start = new System.Diagnostics.ProcessStartInfo("dotnet", [Path.Combine(AppContext.BaseDirectory, "Puck.Laws.dll"),
-            "gpu-win/shape", "gpu-win/resource-barriers", "gpu-win/present"]) {
-            RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false,
-        };
-        start.Environment["VK_INSTANCE_LAYERS"] = "VK_LAYER_KHRONOS_validation";
-        start.Environment["VK_LAYER_VALIDATE_SYNC"] = "1";
-        start.Environment["VK_LAYER_REPORT_FLAGS"] = "error,warn,perf,info";
-        using var process = System.Diagnostics.Process.Start(start)!;
-        var output = process.StandardOutput.ReadToEndAsync();
-        var errors = process.StandardError.ReadToEndAsync();
-        if (!process.WaitForExit(300_000)) {
-            process.Kill(true);
-            throw new LawFailure("the validated run did not end in 300 s");
-        }
-        var lines = (output.Result + errors.Result).Split('\n');
+        var child = ChildRun.Of(ChildRun.Only("gpu-win/shape", "gpu-win/resource-barriers", "gpu-win/present"), start => {
+            start.Environment["VK_INSTANCE_LAYERS"] = "VK_LAYER_KHRONOS_validation";
+            start.Environment["VK_LAYER_VALIDATE_SYNC"] = "1";
+            start.Environment["VK_LAYER_REPORT_FLAGS"] = "error,warn,perf,info";
+        });
+        var lines = child.Lines;
         var reports = lines.Where(l => l.Contains("Validation Error", StringComparison.Ordinal) ||
             l.Contains("Validation Warning", StringComparison.Ordinal) || l.Contains("Performance Warning", StringComparison.Ordinal) ||
             l.Contains("SYNC-HAZARD-", StringComparison.Ordinal)).ToList();
         NotCovered(lines);
         Assert.True(reports.Count == 0, $"Khronos reports {reports.Count}: {string.Join(" | ", reports.Distinct().Take(5))}");
-        Assert.True(process.ExitCode == 0 && lines.Any(l => l.StartsWith("3 of 3 laws hold", StringComparison.Ordinal)),
-            string.Join(" | ", lines.Where(l => l.StartsWith("FAIL", StringComparison.Ordinal))));
+        Assert.True(child.Held(3), $"under validation: {child.Summary} {string.Join(" | ", child.Failures)}");
         Assert.True(lines.Count(l => l.Trim() == "- Synchronization") >= 3,
             $"missing confirmation of synchronization validation: {string.Join(" | ", lines.Take(12))}");
         Console.WriteLine("validated: shape, resource barriers and present with synchronization validation, zero reports");

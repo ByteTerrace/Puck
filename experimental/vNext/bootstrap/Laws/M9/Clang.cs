@@ -81,6 +81,7 @@ public sealed unsafe partial class Native {
         var symbols = sections[".symtab"];
         int SymbolAt(int i) => Offset(symbols) + 24 * i;
         var functions = new List<PlacedFunction>();
+        var takes = new Dictionary<string, int>(StringComparer.Ordinal);
         for (var i = 0; i < Size(symbols) / 24; i++) {
             var s = SymbolAt(i);
             if (U16(s + 6) != code || (obj[s + 4] & 15) != 2) { continue; }
@@ -93,6 +94,7 @@ public sealed unsafe partial class Native {
             var count = function switch {
                 "update" => 1, "by_word" or "by_instruction" or "hash" or "fmul" or "xxh3" => 3, "verify" => 4, _ => 2,
             };
+            takes.Add(function, count);
             var thunk = Thunks.MakeInbound(function, Platform, Enumerable.Repeat(AbiType.U64, count).ToArray(),
                 function is "parse" or "verify" ? AbiType.U64 : null);
             var call = thunk.Fixups.Single();
@@ -120,6 +122,6 @@ public sealed unsafe partial class Native {
                 fixups.Add(new(at, at + 4, new Symbol(SymbolKind.Table, key)));
             }
         }
-        return new Native(new MachineCode(bytes, [.. data], functions, fixups, offsets, [], []), new Dictionary<string, nint>());
+        return new Native(takes, new MachineCode(bytes, [.. data], functions, fixups, offsets, [], []), new Dictionary<string, nint>());
     }
 }

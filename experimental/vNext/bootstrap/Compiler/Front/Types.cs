@@ -18,34 +18,75 @@ public abstract record Ty {
 
     public sealed record Plain(PType Type) : Ty { public override string ToString() => Spell(Type); }
     public sealed record Special(string Name) : Ty { public override string ToString() => Name; }
-    public sealed record Table(PType Element, int Count) : Ty { public override string ToString() => $"[{Spell(Element)}; {Count}]"; }
+    public sealed record Table(Ty Element, int Count) : Ty { public override string ToString() => $"[{Element}; {Count}]"; }
 
     /// <summary>An array that state or a struct in memory holds (spec/lang.md §6): reached in place, never a value.</summary>
     public sealed record Array(Ty Element, int Count) : Ty { public override string ToString() => $"[{Element}; {Count}]"; }
     /// <summary>A parameter that names a struct in memory: its address, in an ABI and in PIR.</summary>
     public sealed record Ref(Record Target) : Ty { public override string ToString() => $"&{Target}"; }
 
-    public sealed record Record(string Name, Seq<(string Name, Ty Type)> Members) : Ty {
-        public override string ToString() => Name;
+    /// <summary>A struct's member. Its name is its identity in state that outlives an edit (spec/layout.md §5).</summary>
+    public sealed record Member(string Name, Ty Type, Seq<string> Was);
+
+    /// <summary>
+    /// A struct. <see cref="Home"/> is the module that declares it: empty in that module itself, null for one of the
+    /// language's. Two structs are one type only when they have one home, one name and one shape.
+    /// </summary>
+    public sealed record Record(string Name, Seq<Member> Members, Seq<string> Retired, string? Home) : Ty {
+        public Record(string name, (string Name, Ty Type)[] members, string? home = null)
+            : this(name, members.Select(m => new Member(m.Name, m.Type, Seq<string>.Empty)).ToArray(), Seq<string>.Empty, home) { }
+        public override string ToString() => Spell(Home, Name);
         public int Find(string name) => Enumerable.Range(0, Members.Count).FirstOrDefault(i => Members[i].Name == name, -1);
     }
 
+    /// <summary>A name an enum gives a number.</summary>
+    public sealed record Value(string Name, BigInteger Number, Seq<string> Was);
+
+    /// <summary>
+    /// Named numbers over a whole type, or with <see cref="Set"/> named bits (spec/lang.md §10), in the order of their
+    /// numbers. A value of it is any number of that type, so nothing is proved from the names. Its home is as a struct's.
+    /// </summary>
+    public sealed record Enum(string Name, PType Whole, bool Set, Seq<Value> Values, Seq<Value> Retired, string? Home) : Ty {
+        public override string ToString() => Spell(Home, Name);
+        public Value? Find(string name) => Values.FirstOrDefault(v => v.Name == name);
+        public Value? Successor(string key) => Values.FirstOrDefault(v => v.Name == key || v.Was.Contains(key));
+        public Ty Number => new Plain(Whole);
+        /// <summary>What the source writes for a number: its name, or the conversion that makes one without a name.</summary>
+        public string Spelled(BigInteger number) => Values.FirstOrDefault(v => v.Number == number) is { } v ? $"{this}.{v.Name}" : $"{this}({number})";
+    }
+
+    static string Spell(string? home, string name) => string.IsNullOrEmpty(home) ? name : $"{home}.{name}";
+
+    /// <summary>The type as other modules see it: what this module declares has its name for a home.</summary>
+    public Ty Homed(string module) => this switch {
+        Record { Home: "" } r => r with { Home = module, Members = r.Members.Select(m => m with { Type = m.Type.Homed(module) }).ToArray() },
+        Enum { Home: "" } e => e with { Home = module },
+        Array a => a with { Element = a.Element.Homed(module) },
+        Table t => t with { Element = t.Element.Homed(module) },
+        Ref r => new Ref((Record)r.Target.Homed(module)),
+        _ => this,
+    };
+
     /// <summary>std.input's Stick (spec/layout.md's `stick` vector): what a seat's command holds in the slice.</summary>
-    public static readonly Record Stick = new("Stick", new (string, Ty)[] {
+    public static readonly Record Stick = new("Stick", [
         ("x", new Plain(PType.Of(Kind.Snorm16))), ("y", new Plain(PType.Of(Kind.Snorm16))), ("buttons", new Plain(PType.Of(Kind.U16))),
-    });
+    ]);
 
     /// <summary>What one step of a long sum gives, and of a long difference (spec/lang.md §4): the word, and whether it carries on.</summary>
-    public static readonly Record AddCarry = new("AddCarry", new (string, Ty)[] { ("sum", U64), ("carry", Bool) });
-    public static readonly Record SubBorrow = new("SubBorrow", new (string, Ty)[] { ("difference", U64), ("borrow", Bool) });
+    public static readonly Record AddCarry = new("AddCarry", [("sum", U64), ("carry", Bool)]);
+    public static readonly Record SubBorrow = new("SubBorrow", [("difference", U64), ("borrow", Bool)]);
 
-    public PType? Scalar => this is Plain { Type.IsVector: false } p ? p.Type : null;
+    /// <summary>The PIR type of a number, a bool, a vector or an address: what operators and conversions take. An enum is none of them.</summary>
     public PType? Pir => this is Plain p ? p.Type : this == Host || this is Ref ? PType.Ptr : null;
+    public PType? Scalar => this is Plain { Type.IsVector: false } p ? p.Type : null;
+    /// <summary>The PIR type that holds one value of it, an enum's number among them: what code and an ABI carry.</summary>
+    public PType? Held => this is Enum e ? e.Whole : Pir;
     public bool IsUnknown => this == Unknown;
 
     /// <summary>The scalar leaves and vectors a value is made of, in order: one PIR value each.</summary>
     public IEnumerable<PType> Leaves => this switch {
         Plain p => [p.Type],
+        Enum e => [e.Whole],
         Record r => r.Members.SelectMany(m => m.Type.Leaves),
         _ when this == Host || this is Ref => [PType.Ptr],
         _ => [],
@@ -71,10 +112,13 @@ public abstract record Ty {
     /// <summary>The layout of a type that state, a command or a push block holds (spec/layout.md §2).</summary>
     public LType ToLayout() => this switch {
         Plain p => Verifier.ToLayout(p.Type),
-        Record r => new StructType(r.Members.Select(m => new Field(m.Name, m.Type.ToLayout())).ToArray()),
+        Enum e => new EnumType(System.Enum.Parse<Scalar>(e.Whole.Kind.ToString()), e.Set, Laid(e.Values), Laid(e.Retired)),
+        Record r => new StructType(r.Members.Select(m => new Field(m.Name, m.Name, m.Type.ToLayout(), m.Was)).ToArray(), r.Retired),
         Array a => new ArrayType(a.Element.ToLayout(), a.Count),
         _ => throw new InvalidOperationException($"{this} has no layout"),
     };
+
+    static Seq<EnumValue> Laid(Seq<Value> values) => values.Select(v => new EnumValue(v.Name, (Int128)v.Number, v.Was)).ToArray();
 
     /// <summary>The same for any memory of node code's, where a struct may also hold addresses, as the u64 each is.</summary>
     public LType InMemory() => this switch {
@@ -88,11 +132,14 @@ public abstract record Ty {
     public static Ty FromLayout(LType t) => t switch {
         ScalarType s => new Plain(PType.Of(KindOf(s.Kind))),
         VecType v => new Plain(PType.Vec(KindOf(v.Element), v.Count)),
+        EnumType e => new Enum("old", PType.Of(KindOf(e.Whole)), e.Set, Named(e.Values), Named(e.Retired), null),
         StructType st => new Record("old", st.Fields.Select(f => (f.Key, FromLayout(f.Type))).ToArray()),
         _ => Unknown,
     };
 
-    static Kind KindOf(Scalar s) => Enum.Parse<Kind>(s.ToString());
+    static Seq<Value> Named(Seq<EnumValue> values) => values.Select(v => new Value(v.Key, v.Number, v.Was)).ToArray();
+
+    static Kind KindOf(Scalar s) => System.Enum.Parse<Kind>(s.ToString());
 }
 
 /// <summary>

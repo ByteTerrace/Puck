@@ -84,6 +84,28 @@ fn measured(v: &View, r: ptr, i: u32) -> u32 {
     Type(one).depth = if kind == 16 then 0 else wrap(Type(of).depth + 1)
     return if Type(one).depth > deepest then 6002 else 0
   }
+  if kind == 24 {
+    // An enum or a set: the whole type its numbers have, then its names, which are the composer's alone.
+    let element = Reader.word(r)
+    let form = Reader.word(r)
+    for list in 0..2 {
+      for k in 0..Reader.entries(r) bound 1048576 {
+        let key = Reader.string(r)
+        let number = Reader.long(r)
+        for j in 0..Reader.half(r) bound 65535 { let was = Reader.string(r) }
+        if Reader.stopped(r) { return 2001 }
+      }
+    }
+    if Reader.stopped(r) { return 2001 }
+    if element >= i { return 2003 }
+    let of = type_at(&v, element)
+    let whole = load(u32, Type(of).record)
+    if whole < 2 or whole > 9 { return 2004 }
+    if form > 1 { return 2099 }
+    Type(one).bytes = Type(of).bytes
+    Type(one).align = Type(of).align
+    return 0
+  }
   if kind != 18 { return if kind >= 19 and kind <= 21 then 6002 else 2003 }
   var end: u64 = 0
   var align: u32 = 1
@@ -123,7 +145,8 @@ export fn defaults(v: &View, block: ptr) {
   }
 }
 
-// Whether a block's bytes are values of this type: no bool but 0 and 1, no fixed MIN, no axis of -32768, zero padding.
+// Whether a block's bytes are values of this type: no bool but 0 and 1, no fixed MIN, no axis of -32768, zero padding. An
+// enum's may be any number, since one without a name is a value too.
 export fn holds(v: &View, block: ptr) -> bool {
   let levels = stack(17 * size(Level))
   var depth: u32 = 1
@@ -151,7 +174,8 @@ export fn holds(v: &View, block: ptr) -> bool {
     }
     let one = type_at(&v, element)
     let kind = load(u32, Type(one).record)
-    if not scalar(kind) and kind != 16 {
+    let named = kind == 24
+    if not scalar(kind) and kind != 16 and not named {
       if depth > deepest { return false }
       enter(&v, element, at, &Level(level + size(Level)))
       depth = depth + 1
@@ -160,7 +184,7 @@ export fn holds(v: &View, block: ptr) -> bool {
     if not Bytes.blank(block + covered, sat(u64(at) - covered)) { return false }
     covered = u64(at) + u64(Type(one).bytes)
     let vector = kind == 16
-    let of = if vector then load(u32, Type(type_at(&v, load(u32, Type(one).record + 4))).record) else kind
+    let of = if vector or named then load(u32, Type(type_at(&v, load(u32, Type(one).record + 4))).record) else kind
     for lane in 0..(if vector then load(u32, Type(one).record + 8) else 1) bound 4 {
       if not allowed(of, block + at + u64(lane) * u64(width(of))) { return false }
     }

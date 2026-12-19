@@ -3,12 +3,12 @@ using System.Runtime.InteropServices;
 namespace Puck.Compiler;
 
 public enum SyntaxKind : byte {
-    File, Module, Import, Input, State, Field, Lineage, Retired, Constant, Struct, Member, Tick, Migrate,
+    File, Module, Import, Input, State, Field, Lineage, Retired, Constant, Struct, Member, Enum, EnumValue, Tick, Migrate,
     Function, Parameters, Parameter, Foreign, ForeignFunction, Cell, Entry,
     Pass, Push, PushMember, Vertex, Fragment, Draw,
     World, Rate, Seat, Port, Export, Instance, Budget, BudgetItem, Node, Platform, Limit, NodeEntry,
     Interface, InterfaceFunction, Cost,
-    Block, Let, Var, Assign, If, For, While, Return, Break, Continue, Call, Value,
+    Block, Let, Var, Assign, If, For, While, Match, Arm, Otherwise, Return, Break, Continue, Call, Value,
     Name, Number, Text, Unary, Binary, Conditional, Invoke, Arguments, Argument, Select, Element, Group,
     NamedType, ArrayType, ReferenceType,
     Missing, Error,
@@ -110,6 +110,12 @@ public readonly record struct Syntax(Tree Tree, int Id) {
     }
 
     public string TextOf(Token t) => Tree.Source.Slice(t.Span);
+
+    /// <summary>Whether it is written with <c>export</c> before it.</summary>
+    public bool Exported => Operator is { Kind: TokenKind.Name } first && TextOf(first) == "export";
+
+    /// <summary>The name a module's item declares: the one after its word.</summary>
+    public Token? Declared => Token(TokenKind.Name, Exported ? 2 : 1);
 
     /// <summary>Whether a direct child is the word <paramref name="word"/>.</summary>
     public bool Has(string word) {

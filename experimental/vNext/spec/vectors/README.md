@@ -106,11 +106,16 @@ Of [layout.md](../layout.md): bytes.
 
 | Vector | Expect | Shows |
 |---|---|---|
+| `enum` | accept | enums over u32, i16 and a set over u64: numbers sorted, a renamed and a retired value, one in a struct in an array, and a default no name has |
 | `ports-world` | accept | plan/ports: seat, arrivals, departures and visitor, with next_seq initially 1 |
 | `position` | accept | plan/ports: pos exports only the position pair, 16 bytes |
 | `push-draw` | accept | the draw pass's push block by the gpu rule: at vec2&lt;f32> @0, size f32 @8, color vec4&lt;f32> @16 (std430), 32 bytes |
 | `refuse-default-run` | refuse LAY12 | rich with its last default run moved to offset 0, out of order |
 | `refuse-duplicate-key` | refuse LAY06 | two fields with the key 'a' |
+| `refuse-enum-gpu` | refuse LAY04 | an enum in a push block, which holds its number instead |
+| `refuse-enum-number` | refuse LAY15 | two values of an enum with the number 3 |
+| `refuse-enum-order` | refuse LAY99 | an enum's values out of the order of their numbers |
+| `refuse-enum-range` | refuse LAY15 | a number outside the enum's u8 |
 | `refuse-fixed-gpu` | refuse LAY04 | a push block holding a fixed: GPU blocks hold i32, u32, f32 and f16 only |
 | `refuse-float-state` | refuse LAY04 | a state block holding an f32: state holds no floats |
 | `refuse-forward` | refuse LAY03 | vec2's element points at type 5, which is not earlier in the table |

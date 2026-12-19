@@ -79,7 +79,8 @@ public static class Builder {
         var signatures = cpu.Functions.ToDictionary(f => f.Name, StringComparer.Ordinal);
         ulong Operations(string f) => Cost.Operations(cpu, f, e => ImportCost(e, x => x.Operations));
         var face = new ModuleInterface(symbol.Name, symbol.Inputs.Select(i => (i.Name, new LayoutDescriptor(LayoutRule.State, (StructType)i.Type.ToLayout()).Hash)).ToArray(),
-            exported.Select(e => new InterfaceExport(e, Linker.SignatureOf(signatures[e]), ParameterTypes(symbol, e, signatures[e]), signatures[e].Results.Count == 0 ? "" : signatures[e].Results[0].ToString(), signatures[e].Effect, ModuleInterface.Class(Operations(e)), ModuleInterface.Class(code.Function(e).Stack))).ToArray());
+            exported.Select(e => TypesOf(symbol, e, signatures[e]) is var (parameters, result) ? new InterfaceExport(e, Linker.SignatureOf(signatures[e]), parameters, result, signatures[e].Effect, ModuleInterface.Class(Operations(e)), ModuleInterface.Class(code.Function(e).Stack)) : null!).ToArray(),
+            symbol.Types.Values.ToArray(), symbol.Constants.Values.ToArray());
         // An implementation's interface is the declared one, once it conforms: so every implementation has one hash.
         if (implemented is not null) {
             face = InterfaceChecker.Conform(face, implemented);
@@ -114,11 +115,10 @@ public static class Builder {
         });
     }
 
-    /// <summary>An export's parameter types as importers check them: the HostTable stays Host, so an importer passes it on.</summary>
-    static Seq<string> ParameterTypes(ModuleSymbol symbol, string export, Function f) {
-        var declared = symbol.Functions.FirstOrDefault(x => x.Name == export);
-        return f.Params.Select((p, i) => declared is not null && i < declared.Parameters.Count && declared.Parameters[i].Type == Ty.Host ? "Host" : p.Type.ToString()).ToArray();
-    }
+    /// <summary>An export's types as importers check them: what it declares, or for a tick the addresses it takes.</summary>
+    static (Seq<Ty> Parameters, Ty Result) TypesOf(ModuleSymbol symbol, string export, Function f) =>
+        symbol.Functions.FirstOrDefault(x => x.Name == export) is { } declared ? (declared.Parameters.Select(p => symbol.Outward(p.Type)).ToArray(), symbol.Outward(declared.Result))
+            : (f.Params.Select(p => (Ty)new Ty.Plain(p.Type)).ToArray(), Ty.None);
 
     static List<string> ExportsOf(ModuleSymbol symbol) => [.. symbol.Tick is null ? Array.Empty<string>() : ["tick"], .. symbol.Functions.Where(f => f.Exported).Select(f => f.Name)];
 
@@ -129,7 +129,7 @@ public static class Builder {
         LayoutDescriptor? push = null;
         var parts = new List<PushPart>();
         if (pass.Push.Count > 0) {
-            push = new LayoutDescriptor(LayoutRule.Gpu, new StructType(pass.Push.Select(p => new Field(p.Variable.Name, p.Variable.Type.ToLayout())).ToArray()));
+            push = new LayoutDescriptor(LayoutRule.Gpu, PassSymbol.PushLayout(pass.Push));
             add(push.Encode());
             var (_, _, offsets) = Measure.Struct(push.Root, LayoutRule.Gpu);
             for (var i = 0; i < pass.Push.Count; i++) {

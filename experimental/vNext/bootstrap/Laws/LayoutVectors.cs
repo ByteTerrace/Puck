@@ -48,6 +48,14 @@ public static partial class VectorFiles {
         yield return Accepted(D, "ports-world", Plans.PortsWorldBlock.Encode(), "plan/ports: seat, arrivals, departures and visitor, with next_seq initially 1", ReadLayout);
         yield return Accepted(D, "position", Plans.Position.Encode(), "plan/ports: pos exports only the position pair, 16 bytes", ReadLayout);
 
+        var named = Slice.Named.Encode();
+        yield return Accepted(D, "enum", named, "enums over u32, i16 and a set over u64: numbers sorted, a renamed and a retired value, one in a struct in an array, and a default no name has", ReadLayout);
+        EnumType Two(Int128 a, Int128 b) => new(Scalar.U8, false, new[] { new EnumValue("a", a, Seq<string>.Empty), new EnumValue("b", b, Seq<string>.Empty) }, Seq<EnumValue>.Empty);
+        yield return RefusedBytes(D, "refuse-enum-number", LayoutDescriptor.EncodeUnchecked(LayoutRule.State, new StructType(new Field("e", Two(3, 3)))), "LAY15", "two values of an enum with the number 3", "a and b are both 3");
+        yield return RefusedBytes(D, "refuse-enum-range", LayoutDescriptor.EncodeUnchecked(LayoutRule.State, new StructType(new Field("e", Two(3, 256)))), "LAY15", "a number outside the enum's u8", "b is 256");
+        yield return RefusedBytes(D, "refuse-enum-order", LayoutDescriptor.EncodeUnchecked(LayoutRule.State, new StructType(new Field("e", Two(4, 3)))), "LAY99", "an enum's values out of the order of their numbers", "a is 4 and b is 3");
+        yield return RefusedBytes(D, "refuse-enum-gpu", LayoutDescriptor.EncodeUnchecked(LayoutRule.Gpu, new StructType(new Field("e", Two(3, 4)))), "LAY04", "an enum in a push block, which holds its number instead", "field e is an enum under the gpu rule");
+
         // slice-shape: header 0..32, type 0 (fixed) 32..36, type 1 (vec2: kind, 3 zeros, u32 element at 40, u32 width) 36..48, type 2 (the struct) from 48.
         var velOffset = OffsetOfFieldOffset(shape, "vel");
         yield return Refused(D, "refuse-magic", shape, b => b[7] = 2, "LAY02", "a descriptor whose magic says version 2", "byte 7 (the version) is 02");
