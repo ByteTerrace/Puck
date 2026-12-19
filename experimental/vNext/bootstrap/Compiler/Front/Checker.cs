@@ -609,7 +609,7 @@ public sealed partial class Checker {
         _ => AbiOf(type) is { } single ? [single] : null,
     };
 
-    public static Kind? AbiOf(PType t) => t.Kind switch { Kind.Fixed64 => Kind.I64, Kind.Fixed32 => Kind.I32, Kind.Snorm16 => Kind.I16, Kind.I128 or Kind.U128 or Kind.Float16 => null, var same => same };
+    public static Kind? AbiOf(PType t) => t.Kind switch { Kind.Fixed64 or Kind.Unit64 => Kind.I64, Kind.Fixed32 => Kind.I32, Kind.Snorm16 => Kind.I16, Kind.I128 or Kind.U128 or Kind.Float16 => null, var same => same };
 
     // ---- types
 

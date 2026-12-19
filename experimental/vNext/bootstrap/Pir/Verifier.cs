@@ -367,14 +367,14 @@ public static class Verifier {
                 case Binary b: {
                     var a = b.A.Type;
                     var t = b.B.Type;
-                    var shapes = a == t || (a.IsVector && t == a.Element) || (t.IsVector && a == t.Element);
+                    var shapes = (a.Kind == t.Kind || b.Op == Arith.Mul && Types.Mixed(a, t)) && (a.Lanes == t.Lanes || !a.IsVector || !t.IsVector);
                     Is(shapes, $"takes {a} and {t}; both operands have one type, or one is a vector and the other its scalar");
                     Is(b.Result.Type == Types.Broadcast(a, t), $"gives {b.Result.Type} but its operands give {Types.Broadcast(a, t)}");
                     var e = a.Element;
                     var bits = b.Op is Arith.And or Arith.Or or Arith.Xor or Arith.Shl or Arith.Shr;
                     Is(bits ? e.IsInt || (e.Kind == Kind.Bool && b.Op is not (Arith.Shl or Arith.Shr)) : e.IsNumeric && e.Kind != Kind.Snorm16, $"is not defined on {e}");
                     Is(b.Op is not (Arith.Rotl or Arith.Rotr) || (a == t && a is { Kind: Kind.U32 or Kind.U64, IsVector: false }), $"turns a u32 or a u64 by a count of its own type, not {a} by {t}");
-                    Is(b.Mode == Mode.Proved || (e.IsInt && b.Op is Arith.Add or Arith.Sub or Arith.Mul), $"has mode .{b.Mode.ToString().ToLowerInvariant()}, which only integer add, sub and mul take (fixed64 always saturates, spec/arithmetic.md)");
+                    Is(b.Mode == Mode.Proved || (e.IsInt && b.Op is Arith.Add or Arith.Sub or Arith.Mul) || (e.Kind == Kind.Unit64 && b.Mode == Mode.Wrap && b.Op is Arith.Add or Arith.Sub), $"has mode .{b.Mode.ToString().ToLowerInvariant()}, which takes integer add, sub and mul or wrapping unit64 add and sub");
                     Is(b.Op != Arith.Rem || e.IsInt, "takes integers only (spec/arithmetic.md §3)");
                     break;
                 }
@@ -484,11 +484,11 @@ public static class Verifier {
                 ConvertOp.Convert => a.Kind != b.Kind && (
                     (a.IsInt && b.IsInt && a.Width <= b.Width && (a.IsSigned == b.IsSigned || (!a.IsSigned && a.Width < b.Width)))
                     || (a.Kind == Kind.Fixed32 && b.Kind == Kind.Fixed64)
-                    || (a.Kind == Kind.Snorm16 && b.IsFixed)
+                    || Types.Mixed(a, b) || (a.Kind == Kind.Snorm16 && b.IsFixed && b.Kind != Kind.Unit64)
                     || (a.IsInt && b.IsFixed)
                     || (a.Kind, b.Kind) is (Kind.Ptr, Kind.U64) or (Kind.U64, Kind.Ptr)
                     || ((a.IsInt || a.IsFixed || a.IsFloat || a.Kind == Kind.Snorm16) && b.IsFloat)),
-                ConvertOp.Raw => (a.Kind, b.Kind) is (Kind.Fixed64, Kind.I64) or (Kind.I64, Kind.Fixed64),
+                ConvertOp.Raw => (a.Kind, b.Kind) is (Kind.Fixed64 or Kind.Unit64, Kind.I64) or (Kind.I64, Kind.Fixed64 or Kind.Unit64),
                 ConvertOp.Round or ConvertOp.Floor => a.IsFixed && b.IsInt,
                 ConvertOp.Narrow => (a.Kind == Kind.Fixed64 && b.Kind == Kind.Fixed32) || (a.IsInt && b.IsInt && a.Width > b.Width) || (a.IsInt && b.IsInt && a.IsSigned != b.IsSigned),
                 ConvertOp.Wrap => a.IsInt && b.IsInt && a.Kind != b.Kind,

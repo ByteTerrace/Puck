@@ -719,5 +719,6 @@ public sealed class Parser {
 /// <summary>Type rules shared by the parser (result types) and the verifier (checks).</summary>
 public static class Types {
     /// <summary>A binary op's result: the vector when one operand is a vector of the other's scalar.</summary>
-    public static PType Broadcast(PType a, PType b) => a.IsVector ? a : b.IsVector ? b : a;
+    public static bool Mixed(PType a, PType b) => (a.Kind, b.Kind) is (Kind.Unit64, Kind.Fixed64) or (Kind.Fixed64, Kind.Unit64);
+    public static PType Broadcast(PType a, PType b) => Mixed(a, b) ? new(Kind.Fixed64, Math.Max(a.Lanes, b.Lanes)) : a.IsVector ? a : b;
 }
