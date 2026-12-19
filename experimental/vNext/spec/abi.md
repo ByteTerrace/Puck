@@ -20,6 +20,7 @@ registers the way ISA 1 builds on System V's; the layout rules and PIR are alrea
 |---|---|
 | Integer and pointer arguments | `rdi rsi rdx rcx r8 r9`, in argument order among integer arguments |
 | `f32` arguments (presentation code only) | `xmm0`–`xmm7`, in order among float arguments |
+| `i128` and `u128` | two integer arguments or results each, the low word first. They pass between the functions of one module; a signature (§4) has neither |
 | Further arguments | on the stack, 8 bytes each, in argument order: the first at `[rsp + 8]` on entry |
 | Results | integer or pointer in `rax` (a second in `rdx`); `f32` in `xmm0` (a second in `xmm1`). A function called only inside its module may give more: each further one has the next 8-byte slot above the stack arguments, which its caller makes |
 | Narrow integers | arguments and results narrower than 64 bits are sign- or zero-extended to 64 bits by whoever produces them; `bool` is 0 or 1 |

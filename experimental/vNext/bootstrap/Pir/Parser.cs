@@ -408,6 +408,25 @@ public sealed class Parser {
                 var mode = Mode.Proved;
                 if (Accept(".")) {
                     var m = Take(T.Word, "'wrap' or 'sat'");
+                    switch (op.Text, m.Text) {
+                        case ("mul", "wide"): {
+                            var x = Use();
+                            Expect(",");
+                            var y = Use();
+                            return new MultiplyWide(One(PType.Of(x.Type.IsSigned ? Kind.I128 : Kind.U128)), x, y);
+                        }
+                        case ("add", "carry") or ("sub", "borrow"): {
+                            var x = Use();
+                            Expect(",");
+                            var y = Use();
+                            Expect(",");
+                            var into = Use();
+                            if (results.Count != 2) {
+                                throw Bad(op.Line, op.Column, $"two results for '{op.Text}.{m.Text}', the word and what it carries", $"{results.Count} results");
+                            }
+                            return new Carry(Define(results[0], PType.Of(Kind.U64)), Define(results[1], PType.Bool), op.Text == "sub", x, y, into);
+                        }
+                    }
                     mode = m.Text switch { "wrap" => Mode.Wrap, "sat" => Mode.Sat, _ => throw Bad(m.Line, m.Column, "'wrap' or 'sat'", m.Text) };
                 }
                 var a = Use();

@@ -109,6 +109,11 @@ public static class X64Laws {
                         cases++;
                         continue;
                     }
+                    if (a[1] is "i128" or "u128") {
+                        Assert.Equal(want, WideLaws.Run(a[0].Replace('.', '_'), a[1], I(a[2]), I(a[3])), $"{name}.txt '{line[..eq]}' as emitted code");
+                        cases++;
+                        continue;
+                    }
                     var (function, type, operands) = a[0] switch {
                         "to-fixed32" => ("narrow", "fixed32", a[1..]),
                         "to-fixed" => ("widen", "fixed", a[1..]),
@@ -255,10 +260,13 @@ public static class X64Laws {
         };
     }
 
+    /// <summary>The types a register holds; x86/wide-integers has the others.</summary>
+    static readonly IntType[] Words = [.. Enum.GetValues<IntType>().Where(t => Int.Width(t) <= 64)];
+
     [Law("x86/integers-random")]
     public static void IntegersRandom() {
         var rng = new Random(2);
-        foreach (var t in Enum.GetValues<IntType>()) {
+        foreach (var t in Words) {
             var n = Int.Name(t);
             for (var i = 0; i < 4_000; i++) {
                 var (a, b) = (Pick(rng, t), Pick(rng, t));
@@ -290,7 +298,7 @@ public static class X64Laws {
                 Same("le", a <= b ? 1 : 0, "bool", a, b);
                 Same("gt", a > b ? 1 : 0, "bool", a, b);
                 Same("ge", a >= b ? 1 : 0, "bool", a, b);
-                foreach (var u in Enum.GetValues<IntType>().Where(u => u != t)) {
+                foreach (var u in Words.Where(u => u != t)) {
                     Assert.Equal(Int.Wrap(u, a), Value(Int.Name(u), Run($"wrap_{n}_{Int.Name(u)}", a)), $"wrap {n} {a} to {Int.Name(u)}");
                     if (Int.Width(t) > Int.Width(u) || Int.Signed(t) != Int.Signed(u)) {
                         Assert.Equal(Int.Sat(u, a), Value(Int.Name(u), Run($"narrow_{n}_{Int.Name(u)}", a)), $"narrow {n} {a} to {Int.Name(u)}");

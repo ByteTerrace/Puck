@@ -189,7 +189,7 @@ public static class Fixed {
 }
 
 /// <summary>The integer types of spec/arithmetic.md §3.</summary>
-public enum IntType { I8, I16, I32, I64, U8, U16, U32, U64 }
+public enum IntType { I8, I16, I32, I64, I128, U8, U16, U32, U64, U128 }
 
 /// <summary>The reference evaluator for integers (spec/arithmetic.md §3). Values travel as <see cref="BigInteger"/>.</summary>
 public static class Int {
@@ -197,10 +197,11 @@ public static class Int {
         IntType.I8 or IntType.U8 => 8,
         IntType.I16 or IntType.U16 => 16,
         IntType.I32 or IntType.U32 => 32,
-        _ => 64,
+        IntType.I64 or IntType.U64 => 64,
+        _ => 128,
     };
 
-    public static bool Signed(IntType t) => t <= IntType.I64;
+    public static bool Signed(IntType t) => t <= IntType.I128;
     public static string Name(IntType t) => t.ToString().ToLowerInvariant();
     public static BigInteger MinOf(IntType t) => Signed(t) ? -((BigInteger)1 << (Width(t) - 1)) : 0;
     public static BigInteger MaxOf(IntType t) => Signed(t) ? ((BigInteger)1 << (Width(t) - 1)) - 1 : ((BigInteger)1 << Width(t)) - 1;

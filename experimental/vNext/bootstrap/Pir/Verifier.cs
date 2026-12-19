@@ -76,8 +76,8 @@ public static class Verifier {
     /// <summary>A PIR type as a layout type (spec/layout.md §2), for push blocks.</summary>
     public static LType ToLayout(PType t) {
         var s = t.Kind switch {
-            Kind.Bool => Scalar.Bool, Kind.I8 => Scalar.I8, Kind.I16 => Scalar.I16, Kind.I32 => Scalar.I32, Kind.I64 => Scalar.I64,
-            Kind.U8 => Scalar.U8, Kind.U16 => Scalar.U16, Kind.U32 => Scalar.U32, Kind.U64 => Scalar.U64, Kind.Fixed => Scalar.Fixed,
+            Kind.Bool => Scalar.Bool, Kind.I8 => Scalar.I8, Kind.I16 => Scalar.I16, Kind.I32 => Scalar.I32, Kind.I64 => Scalar.I64, Kind.I128 => Scalar.I128,
+            Kind.U8 => Scalar.U8, Kind.U16 => Scalar.U16, Kind.U32 => Scalar.U32, Kind.U64 => Scalar.U64, Kind.U128 => Scalar.U128, Kind.Fixed => Scalar.Fixed,
             Kind.Fixed32 => Scalar.Fixed32, Kind.Snorm16 => Scalar.Snorm16, Kind.F16 => Scalar.F16, Kind.F32 => Scalar.F32,
             _ => throw new Refusal("PIR10", "a push block holds no pointers; push values, not addresses"),
         };
@@ -387,6 +387,12 @@ public static class Verifier {
                     Is(b.Op != Arith.Rem || e.IsInt, "takes integers only (spec/arithmetic.md §3)");
                     break;
                 }
+                case MultiplyWide m:
+                    Is(m.A.Type == m.B.Type && (m.A.Type.Kind, m.Result.Type.Kind) is (Kind.U64, Kind.U128) or (Kind.I64, Kind.I128) && !m.A.Type.IsVector && !m.Result.Type.IsVector, $"takes two u64 to a u128, or two i64 to an i128, not {m.A.Type} and {m.B.Type} to {m.Result.Type}");
+                    break;
+                case Carry c:
+                    Is(c.A.Type == PType.Of(Kind.U64) && c.B.Type == c.A.Type && c.In.Type == PType.Bool && c.Result.Type == c.A.Type && c.Out.Type == PType.Bool, $"takes two u64 and a bool and gives a u64 and a bool, not {c.A.Type}, {c.B.Type} and {c.In.Type}");
+                    break;
                 case Unary u:
                     Is(u.Result.Type == u.A.Type, $"must return the operand type {u.A.Type}");
                     Is(u.Op == UnaryOp.Not ? u.A.Type.Element.IsInt || u.A.Type.Element.Kind == Kind.Bool : u.A.Type.IsNumeric && (u.A.Type.IsSigned || u.A.Type.IsFixed || u.A.Type.IsFloat), $"is not defined on {u.A.Type}");

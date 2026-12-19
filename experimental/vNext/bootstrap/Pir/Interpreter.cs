@@ -63,6 +63,15 @@ public sealed class Interpreter(Module module, byte[] memory) {
                 Set(b.Result, [.. Enumerable.Range(0, n).Select(k => Arith(t, b.Op, b.Mode, a[a.Length == 1 ? 0 : k], x[x.Length == 1 ? 0 : k]))]);
                 break;
             }
+            case MultiplyWide m:
+                Set(m.Result, [V(m.A)[0] * V(m.B)[0]]);
+                break;
+            case Carry c: {
+                var exact = c.Borrow ? V(c.A)[0] - V(c.B)[0] - V(c.In)[0] : V(c.A)[0] + V(c.B)[0] + V(c.In)[0];
+                Set(c.Result, [Int.Wrap(IntType.U64, exact)]);
+                Set(c.Out, [exact < 0 || exact > ulong.MaxValue ? 1 : 0]);
+                break;
+            }
             case Unary u: {
                 var t = u.A.Type.Element;
                 Set(u.Result, [.. V(u.A).Select(a => u.Op switch {
@@ -263,31 +272,23 @@ public sealed class Interpreter(Module module, byte[] memory) {
 
     static BigInteger FromBits(PType t, UInt128 bits) => t.IsFloat ? throw new NotSupportedException("the reference interpreter has no floats") : Literals.Value(t, bits);
 
-    static int Size(PType t) => t.Kind switch {
-        Kind.Bool or Kind.I8 or Kind.U8 => 1, Kind.I16 or Kind.U16 or Kind.Snorm16 or Kind.F16 => 2,
-        Kind.I32 or Kind.U32 or Kind.Fixed32 or Kind.F32 => 4, _ => 8,
-    };
+    static int Size(PType t) => t.Width / 8;
 
     Span<byte> Bytes(int at) => at < Frames ? Memory.AsSpan(at) : frames.AsSpan(at - Frames, top - (at - Frames));
 
     BigInteger Read(PType t, int at) {
-        var b = Bytes(at);
-        return t.Kind switch {
-            Kind.Bool or Kind.U8 => b[0], Kind.I8 => (sbyte)b[0],
-            Kind.I16 or Kind.Snorm16 => BinaryPrimitives.ReadInt16LittleEndian(b), Kind.U16 => BinaryPrimitives.ReadUInt16LittleEndian(b),
-            Kind.I32 or Kind.Fixed32 => BinaryPrimitives.ReadInt32LittleEndian(b), Kind.U32 => BinaryPrimitives.ReadUInt32LittleEndian(b),
-            Kind.I64 or Kind.Fixed => BinaryPrimitives.ReadInt64LittleEndian(b), Kind.U64 or Kind.Ptr => BinaryPrimitives.ReadUInt64LittleEndian(b),
-            _ => throw new NotSupportedException("the reference interpreter has no floats"),
-        };
+        UInt128 bits = 0;
+        for (var k = Size(t) - 1; k >= 0; k--) {
+            bits = bits << 8 | Bytes(at)[k];
+        }
+        return FromBits(t, bits);
     }
 
     void Write(PType t, int at, BigInteger v) {
-        var b = Bytes(at);
-        switch (Size(t)) {
-            case 1: b[0] = (byte)(v & 0xFF); break;
-            case 2: BinaryPrimitives.WriteUInt16LittleEndian(b, (ushort)(v & 0xFFFF)); break;
-            case 4: BinaryPrimitives.WriteUInt32LittleEndian(b, (uint)(v & 0xFFFFFFFF)); break;
-            default: BinaryPrimitives.WriteUInt64LittleEndian(b, (ulong)(v & ulong.MaxValue)); break;
+        var bits = Literals.Bits(t, v);
+        var to = Bytes(at)[..Size(t)];
+        for (var k = 0; k < to.Length; k++) {
+            to[k] = (byte)(bits >> (8 * k));
         }
     }
 }

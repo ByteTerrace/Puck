@@ -4,7 +4,7 @@ using Puck.Formats;
 namespace Puck.Pir;
 
 /// <summary>PIR's scalar kinds (spec/pir.md §2). <c>ptr</c> is a CPU address, only in sim, present and node code.</summary>
-public enum Kind { Bool, I8, I16, I32, I64, U8, U16, U32, U64, Fixed, Fixed32, Snorm16, F16, F32, Ptr }
+public enum Kind { Bool, I8, I16, I32, I64, I128, U8, U16, U32, U64, U128, Fixed, Fixed32, Snorm16, F16, F32, Ptr }
 
 /// <summary>A PIR type: a scalar kind, or a vector of 2 to 4 of one.</summary>
 public sealed record PType(Kind Kind, int Lanes = 1) {
@@ -16,12 +16,12 @@ public sealed record PType(Kind Kind, int Lanes = 1) {
 
     public bool IsFloat => Kind is Kind.F16 or Kind.F32;
     public bool IsFixed => Kind is Kind.Fixed or Kind.Fixed32;
-    public bool IsInt => Kind is >= Kind.I8 and <= Kind.U64;
-    public bool IsSigned => Kind is >= Kind.I8 and <= Kind.I64;
+    public bool IsInt => Kind is >= Kind.I8 and <= Kind.U128;
+    public bool IsSigned => Kind is >= Kind.I8 and <= Kind.I128;
     public bool IsNumeric => IsFloat || IsFixed || IsInt || Kind == Kind.Snorm16;
     /// <summary>The bits one lane's value takes.</summary>
     public int Width => Kind switch {
-        Kind.Bool or Kind.I8 or Kind.U8 => 8, Kind.I16 or Kind.U16 or Kind.Snorm16 or Kind.F16 => 16, Kind.I32 or Kind.U32 or Kind.Fixed32 or Kind.F32 => 32, _ => 64,
+        Kind.Bool or Kind.I8 or Kind.U8 => 8, Kind.I16 or Kind.U16 or Kind.Snorm16 or Kind.F16 => 16, Kind.I32 or Kind.U32 or Kind.Fixed32 or Kind.F32 => 32, Kind.I128 or Kind.U128 => 128, _ => 64,
     };
 
     public static string Name(Kind k) => k.ToString().ToLowerInvariant();
@@ -70,6 +70,21 @@ public enum Mode { Proved, Wrap, Sat }
 public sealed record Binary(Value Result, Arith Op, Mode Mode, Value A, Value B) : Instr {
     public override IEnumerable<Value> Defines => [Result];
     public override IEnumerable<Value> Uses => [A, B];
+}
+
+/// <summary>The whole product of two 64-bit integers: u64 × u64 is a u128, and i64 × i64 an i128 (spec/pir.md §3.5).</summary>
+public sealed record MultiplyWide(Value Result, Value A, Value B) : Instr {
+    public override IEnumerable<Value> Defines => [Result];
+    public override IEnumerable<Value> Uses => [A, B];
+}
+
+/// <summary>
+/// One step of an addition or, when <see cref="Borrow"/>, a subtraction longer than a word (spec/pir.md §3.5): <c>a + b + in</c>
+/// or <c>a - b - in</c> on u64, its low 64 bits and what it carries out or borrows.
+/// </summary>
+public sealed record Carry(Value Result, Value Out, bool Borrow, Value A, Value B, Value In) : Instr {
+    public override IEnumerable<Value> Defines => [Result, Out];
+    public override IEnumerable<Value> Uses => [A, B, In];
 }
 
 public enum UnaryOp { Neg, Abs, Not }
