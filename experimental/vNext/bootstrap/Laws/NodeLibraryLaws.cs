@@ -116,6 +116,77 @@ public static unsafe class NodeLibraryLaws {
         Assert.True(taken > 100 && codes > 10_000, $"{taken} damaged plans were still plans, and {codes} of 12000 had the same code from both");
     }
 
+    /// <summary>
+    /// Everything a plan says lies in its arena, its world block or its present block is taken when it ends where that ends, and refused when it
+    /// ends a byte later, by the C# reader and the node's: the node writes where a plan says. A damaged plan seldom comes to the last byte.
+    /// </summary>
+    [Law("node/plans-at-their-ends")]
+    public static void PlansAtTheirEnds() {
+        var plan = Plans.Ports;
+        var (arena, world, present) = (plan.ArenaSize, plan.Blocks[0].Size, plan.PresentSize);
+        void Both(string what, Plan p, string want) {
+            var bytes = p.Encode();
+            var node = Name(OpenPlan(bytes, out var from, out var kit));
+            from.Dispose();
+            kit.Dispose();
+            Assert.Equal((want, want), (Told(() => Plan.Decode(bytes)), node), $"{what}: what the C# reader and the node's say");
+        }
+        void Ends(string what, Func<uint, Plan> at, uint last, string past) {
+            Both($"{what}, at the end", at(last), "accept");
+            Both($"{what}, a byte past it", at(last + 1), past);
+        }
+        Both("the plan as it is", plan, "accept");
+        Ends("a prev copy from the arena", x => plan with { PrevCopies = new[] { new Copy(x, 0, 16) } }, arena - 16, "PLN08");
+        Ends("a prev copy into the world block", x => plan with { PrevCopies = new[] { new Copy(0, x, 16) } }, world - 16, "PLN08");
+        Ends("a present field from the arena", x => plan with { PresentFields = new[] { new Copy(x, 0, 16) } }, arena - 16, "PLN08");
+        Ends("a present field into its block", x => plan with { PresentFields = new[] { new Copy(576, x, 16) } }, present - 16, "PLN08");
+        Ends("an export", x => plan with { Exports = new[] { plan.Exports[0] with { Offset = x } } }, arena - plan.Exports[0].Size, "PLN08");
+        for (var i = 0; i < plan.Ports.Count; i++) {
+            var port = plan.Ports[i];
+            Plan With(Port p) => plan with { Ports = plan.Ports.Select((was, k) => k == i ? p : was).ToArray() };
+            if (port.Kind == PortKind.SampledIn) {
+                var most = ((world - port.Offset) & ~7u) - 40;
+                Both($"port {port.Key}, its record to the end of the world block", With(port with { MaxBytes = most }), "accept");
+                Both($"port {port.Key}, its record past it", With(port with { MaxBytes = most + 8 }), "PLN08");
+                continue;
+            }
+            foreach (var bytes in new uint[] { 1, 8, 32, 100 }) {
+                var most = (world - port.Offset - 48) / ((16 + bytes + 7) & ~7u);
+                Both($"port {port.Key}, {most} entries of {bytes} bytes", With(port with { MaxBytes = bytes, Capacity = most }), "accept");
+                Both($"port {port.Key}, {most + 1} entries of {bytes} bytes", With(port with { MaxBytes = bytes, Capacity = most + 1 }), "PLN08");
+            }
+        }
+        Plan Migrates(MigrationOp op) => plan with { Migrations = new[] { new MigrationEntry(Digest.Of([1]), new[] { op }) } };
+        Ends("a migration's copy", x => Migrates(new MigrationOp.CopyBytes(0, x, 16)), arena - 16, "PLN11");
+        Ends("a migration's longer numbers", x => Migrates(new MigrationOp.Extend(true, 0, x, 3, 4, 8)), arena - 24, "PLN11");
+        Ends("a migration's null handles", x => Migrates(new MigrationOp.NullHandles(x, 3, 32, 4)), arena - 72, "PLN11");
+        Ends("a migration's no handles", x => Migrates(new MigrationOp.NullHandles(x, 0, 32, 4)), arena, "PLN11");
+        Ends("a migration's new stream", x => Migrates(new MigrationOp.Seed(x, "shape", "rng")), arena - 16, "PLN11");
+        Both("a pool that shrinks by one", Migrates(new MigrationOp.Shrink(0, 4, 3)), "accept");
+        Both("a pool that shrinks by none", Migrates(new MigrationOp.Shrink(0, 4, 4)), "PLN11");
+    }
+
+    /// <summary>Step 2 of a tick (spec/plan.md §4): each prev read's whole value is copied, in the plan's order, and nothing beside it.</summary>
+    [Law("node/prev-copies")]
+    public static void PrevCopies() {
+        var rng = new Random(4);
+        for (var round = 0; round < 60; round++) {
+            var (arena, world) = ((int)Plans.Ports.ArenaSize, (int)Plans.Ports.Blocks[0].Size);
+            var copies = Enumerable.Range(0, rng.Next(1, 6)).Select(_ => rng.Next(1, 200) is var n ? new Copy((uint)rng.Next(world, arena - n), (uint)rng.Next(0, world - n), (uint)n) : null!).ToArray();
+            Assert.Equal(0UL, OpenPlan((Plans.Ports with { PrevCopies = copies }).Encode(), out var from, out var kit), "the plan opens");
+            using var memory = new Room(arena);
+            rng.NextBytes(memory.Span);
+            var want = memory.Span.ToArray();
+            foreach (var c in copies) {
+                want.AsSpan((int)c.From, (int)c.Length).CopyTo(want.AsSpan((int)c.To));
+            }
+            Call("Plans", "previous", kit, memory);
+            Assert.Bytes(want, memory.Span.ToArray(), $"the arena after {string.Join(", ", copies.Select(c => $"{c}"))}");
+            from.Dispose();
+            kit.Dispose();
+        }
+    }
+
     // ---- layouts
 
     static ulong OpenLayout(byte[] bytes, out Room from, out Room view) {

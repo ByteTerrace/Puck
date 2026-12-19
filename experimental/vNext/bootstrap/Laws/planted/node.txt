@@ -112,7 +112,7 @@ in: src/node/plans.puck
 + if Code(code_at(&p, target)).sealed == 0 and target != 0 { ready = false }
 laws: node/
 
-bug: a prev read is this tick's value
+bug: a prev read is copied by half
 in: src/node/plans.puck
 - Bytes.copy(base + load(u32, copy + 4), base + load(u32, copy), u64(load(u32, copy + 8)))
 + Bytes.copy(base + load(u32, copy + 4), base + load(u32, copy), u64(load(u32, copy + 8)) / 2)
