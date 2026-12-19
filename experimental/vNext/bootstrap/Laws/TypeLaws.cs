@@ -113,24 +113,57 @@ public static unsafe class TypeLaws {
     }
 
     [System.Runtime.InteropServices.UnmanagedCallersOnly]
-    static int Take(int count, byte* waits) => count == 2 && *(ulong*)(waits + 24) == 10 && *(ulong*)(waits + 48 + 24) == 11 ? -4 : 0;
+    static int Take(byte* buffer, byte* memory) => memory - buffer == 56 ? -4 : 0;
 
-    /// <summary>A C function takes a reference to an exported struct and gives an exported enum: what a Vulkan module is for.</summary>
+    /// <summary>Vulkan's C layout and the call through a function pointer, including the signed return code.</summary>
     [Law("types/foreign")]
     public static void Foreign() {
-        var c = Good(Vk.Replace("export const most", "export enum Result: i32 { success = 0 lost = -4 }\nexport const most", StringComparison.Ordinal), """
-            module Queue
+        var c = Good("""
+            module Vk
+            export enum StructureType: i32 { buffer = 12 memory = 1000060000 }
+            export enum SharingMode: i32 { exclusive = 0 concurrent = 1 }
+            export set BufferCreate: u32 { sparseBinding = 1 sparseResidency = 2 }
+            export set BufferUsage: u32 { transfer = 2 storage = 32 }
+            export set MemoryAllocate: u32 { deviceMask = 1 deviceAddress = 2 }
+            export struct BufferCreateInfo {
+              sType: StructureType pNext: ptr flags: BufferCreate size: u64 usage: BufferUsage
+              sharingMode: SharingMode queueFamilyIndexCount: u32 pQueueFamilyIndices: ptr
+            }
+            export struct MemoryAllocateFlagsInfo {
+              sType: StructureType pNext: ptr flags: MemoryAllocate deviceMask: u32
+            }
+            export enum Result: i32 { success = 0 lost = -4 }
+
+            module Buffers
             import Vk
-            foreign c { fn wait(count: u32, waits: &Vk.Semaphore) -> Vk.Result }
-            export fn go(f: ptr, waits: ptr) -> bool {
-              Vk.Semaphore(waits).value = 10
-              Vk.Semaphore(waits + size(Vk.Semaphore)).value = 11
-              return wait(f, 2, &Vk.Semaphore(waits)) == Vk.Result.lost
+            foreign c { fn take(b: &Vk.BufferCreateInfo, m: &Vk.MemoryAllocateFlagsInfo) -> Vk.Result }
+            fn fill(b: &Vk.BufferCreateInfo, m: &Vk.MemoryAllocateFlagsInfo) {
+              b.sType = Vk.StructureType.buffer
+              b.pNext = ptr(u64(0x12345678))
+              b.flags = Vk.BufferCreate.sparseBinding | Vk.BufferCreate.sparseResidency
+              b.size = 0x1122334455667788
+              b.usage = Vk.BufferUsage.transfer | Vk.BufferUsage.storage
+              b.sharingMode = Vk.SharingMode.concurrent
+              b.queueFamilyIndexCount = 2
+              b.pQueueFamilyIndices = ptr(u64(0x445566))
+              m.sType = Vk.StructureType.memory
+              m.pNext = ptr(u64(0x76543210))
+              m.flags = Vk.MemoryAllocate.deviceMask | Vk.MemoryAllocate.deviceAddress
+              m.deviceMask = 5
+            }
+            export fn go(f: ptr, p: ptr) -> bool {
+              let q = p + size(Vk.BufferCreateInfo)
+              fill(&Vk.BufferCreateInfo(p), &Vk.MemoryAllocateFlagsInfo(q))
+              return take(f, &Vk.BufferCreateInfo(p), &Vk.MemoryAllocateFlagsInfo(q)) == Vk.Result.lost
             }
             """);
-        using var native = Native.Load(c.Modules["Queue"].Pir!, ["go"]);
-        using var waits = new Room(new byte[96]);
-        Assert.Equal(1L, native.Call("go", (nint)(delegate* unmanaged<int, byte*, int>)&Take, (long)waits) & 1, "the C function read the waits and its answer has the enum's name");
+        using var native = Native.Load(c.Modules["Buffers"].Pir!, ["go"]);
+        using var block = new Room(128);
+        Assert.Equal(1L, native.Call("go", (nint)(delegate* unmanaged<byte*, byte*, int>)&Take, (long)block) & 1, "the second structure follows the first and the result has its name");
+        // Clang 19 x86-64 .rdata for the same two initializers in vulkan_core.h 1.4.363.1, including padding.
+        var bytes = Convert.FromHexString("0c00000000000000785634120000000003000000000000008877665544332211" +
+            "22000000010000000200000000000000665544000000000060b49b3b0000000010325476000000000300000005000000");
+        Assert.Bytes(bytes, block.Span[..bytes.Length], "VkBufferCreateInfo and VkMemoryAllocateFlagsInfo");
     }
 
     /// <summary>The wrong struct is refused where it is passed, and a reference to a struct that is not exported is an address to callers.</summary>
