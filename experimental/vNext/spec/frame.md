@@ -217,13 +217,16 @@ objects are destroyed after the timeline passes the last frame that used them.
 44  i32 the wait's VkResult                                     recording, submitting, in vkQueuePresentKHR, in the wait for
 48  u64 drawn (the GPU's end) 56  u64 first pixel               present n - 2, in the swapchain's handover
 64  u64 due to start          72  u32 starts skipped        76  u32 the lead, ns
-88  u64 the world's time shown, (tick × 2^16) + alpha
+80  u32 ns at the gate (§1)   84  u32 ns polling reports    88  u64 the world's time shown, (tick × 2^16) + alpha
+96  u64 ns outside gpu since the last present: the wait for its start, and the caller's own
+104 u64 ns in tries since then that had no image to draw    112 u32 how many
 ```
 
 `drawn` and `first pixel` are 0 until the surface reports them, a frame or more later, or for good where it reports none.
 `Frames` counts every present from its record, and each 300 it writes one `frames:` line to the node's log: the interval
 between starts (mean, longest and how many are late), the display and the target, the newest first pixel's latency, how many
-frames were too late, how unevenly the world moved, and the longest interval's parts (`src/node/frames.puck`, `counted_frame`).
+frames were too late, how unevenly the world moved, and the longest interval's parts, which add up to it: a wait nobody
+times shows as `elsewhere` (`src/node/frames.puck`, `counted_frame`; `os-win/minimized`).
 
 ## 6. Present timing and pacing
 

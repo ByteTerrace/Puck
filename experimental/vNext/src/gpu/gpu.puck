@@ -164,6 +164,11 @@ const k_seen: u64 = 56         // u64: now_ns of its first pixel (IMAGE_FIRST_PI
 const k_start: u64 = 64        // u64: when it was to start, the moment it was drawn for (pace)
 const k_skipped: u64 = 72      // u32: starts the pacer skipped before it, to empty the queue
 const k_lead: u64 = 76         // u32: how long before its refresh it was to start, ns
+const k_gate: u64 = 80         // u32, ns: waiting for the worker to have destroyed a swapchain (gate)
+const k_reports: u64 = 84      // u32, ns: from the end of present and its wait to the handover: polling reports, releasing swapchains
+const k_between: u64 = 96      // u64, ns: outside gpu since the last present, waiting for its start (pace) and the caller's own
+const k_lost: u64 = 104        // u64, ns: in tries since then that had no image to draw (minimized, out of date, a timeout)
+const k_tries: u64 = 112       // u32: how many of them
 const k_world: u64 = 88        // u64: the world's time it showed, in ticks, 1/65536ths, 0 with no slot
 const now_at: u64 = 248        // u64: scratch, when the part being timed began
 
@@ -191,6 +196,10 @@ const p_extra: u64 = 56        // u64: ns added to the lead, for frames that cam
 const p_clear: u64 = 64        // u32: 1 once a frame of this swapchain waited behind none, so one that does came too late
 const p_late: u64 = 68         // u32: how many did
 const p_goal: u64 = 72         // u64: the lead the costs ask for, which p_lead moves to
+const p_left: u64 = 80         // u64: when the last frame or try ended, 0 before the first
+const p_between: u64 = 88      // u64: since the last present, what k_between, k_lost and k_tries will say
+const p_lost: u64 = 96         // u64
+const p_tries: u64 = 104       // u32
 
 fn display_of(gpu: ptr, c: ptr) -> ptr { return gpu + displays + (wrap(u64(c) - u64(gpu) - chains) / 256 & 3) * 64 }
 
@@ -1209,23 +1218,39 @@ export fn pace(host: Host, gpu: ptr) -> u64 {
 /// waits on them), acquires an image (bounded by 100 ms) and begins its command buffer. The image's target index, or
 /// none when the frame is skipped.
 export fn begin_frame(host: Host, gpu: ptr) -> u32 {
-  if not enter_frame(host, gpu) {
+  let p = gpu + pacer
+  let row = cost(gpu)
+  let began = host.now_ns()
+  store(u64, gpu + now_at, began)
+  if load(u64, p + p_left) != 0 { store(u64, p + p_between, wrap(load(u64, p + p_between) + sat(began - load(u64, p + p_left)))) }
+  zero(row, 128)
+  store(u64, row + k_began, began)
+  store(u64, row + k_between, load(u64, p + p_between))
+  store(u64, row + k_lost, load(u64, p + p_lost))
+  store(u32, row + k_tries, load(u32, p + p_tries))
+  store(u64, row + k_start, load(u64, p + p_start))
+  store(u32, row + k_lead, u32(min(load(u64, p + p_lead), 0xFFFFFFFF)))
+  if load(u64, p + p_judge) == wrap(load(u64, gpu + present_id) + 1) { store(u32, row + k_skipped, load(u32, p + p_drained)) }
+  var i = none
+  let entered = enter_frame(host, gpu)
+  spent(host, gpu, row + k_gate)
+  if entered {
+    i = begin(host, gpu)
+    if i == none { leave_frame(host, gpu) }
+  } else {
     store(u32, gpu + skipped, wrap(load(u32, gpu + skipped) + 1))
-    return none
   }
-  let i = begin(host, gpu)
-  if i == none { leave_frame(host, gpu) }
+  if i == none {
+    let now = host.now_ns()
+    store(u64, p + p_left, now)
+    store(u64, p + p_lost, wrap(load(u64, p + p_lost) + sat(now - began)))
+    store(u32, p + p_tries, wrap(load(u32, p + p_tries) + 1))
+  }
   return i
 }
 
 fn begin(host: Host, gpu: ptr) -> u32 {
   let d = dev(gpu)
-  store(u64, gpu + now_at, host.now_ns())
-  zero(cost(gpu), 128)
-  store(u64, cost(gpu) + k_began, load(u64, gpu + now_at))
-  store(u64, cost(gpu) + k_start, load(u64, gpu + pacer + p_start))
-  store(u32, cost(gpu) + k_lead, u32(min(load(u64, gpu + pacer + p_lead), 0xFFFFFFFF)))
-  if load(u64, gpu + pacer + p_judge) == wrap(load(u64, gpu + present_id) + 1) { store(u32, cost(gpu) + k_skipped, load(u32, gpu + pacer + p_drained)) }
   let next = exchange(u32, gpu + pending, none)
   if next != none {
     let prior = load(u32, gpu + current)
@@ -1298,6 +1323,11 @@ fn begin(host: Host, gpu: ptr) -> u32 {
 export fn present(host: Host, gpu: ptr) -> u32 {
   let r = present_frame(host, gpu)
   leave_frame(host, gpu)
+  let p = gpu + pacer
+  store(u64, p + p_left, host.now_ns())
+  store(u64, p + p_between, 0)
+  store(u64, p + p_lost, 0)
+  store(u32, p + p_tries, 0)
   return r
 }
 
@@ -1460,9 +1490,9 @@ fn present_frame(host: Host, gpu: ptr) -> u32 {
       exchange(u32, o + c_released, 1)
     }
   }
+  spent(host, gpu, mine + k_reports)
   let asked = exchange(u32, gpu + rebuild, 0)
   if asked != 0 {
-    store(u64, gpu + now_at, host.now_ns())
     handover(host, gpu, asked)
     spent(host, gpu, mine + k_handover)
     store(u32, gpu + handovers, wrap(load(u32, gpu + handovers) + 1))

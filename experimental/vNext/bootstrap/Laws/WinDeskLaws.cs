@@ -93,11 +93,12 @@ public static class WinDeskLaws {
         using var desk = WinDesk.Watch();
         int[] Pumps() => [.. desk.Log.Where(l => l.StartsWith("pumps ", StringComparison.Ordinal)).Select(l => int.Parse(l.Split(' ')[1], System.Globalization.CultureInfo.InvariantCulture))];
         Assert.True(desk.Wait(() => Pumps().Length >= 3, 8000), "three seconds pass");
-        var shown = Pumps()[1..].Min();
+        // The best second of three: a busy machine can take some from any, and a timer left at 64 Hz gives 64 in every one.
+        var shown = Pumps()[1..].Max();
         desk.Show(6);
         var from = Pumps().Length;
         Assert.True(desk.Wait(() => Pumps().Length >= from + 3, 8000), "three more pass");
-        var minimized = Pumps()[(from + 1)..].Min();
+        var minimized = Pumps()[(from + 1)..].Max();
         Console.WriteLine($"pumps a second with 4 ms waits: {shown} shown, {minimized} minimized");
         Assert.True(shown > 150 && minimized > 150, $"a wait of 4 ms ends within about a millisecond of it: {shown} a second shown, {minimized} minimized");
         desk.Show(9);
@@ -279,6 +280,15 @@ public static class WinDeskLaws {
         desk.Close();
     }
 
+    /// <summary>A report's longest interval, the tries in it that had no image to draw, and what no part accounts for (frames.puck).</summary>
+    static (long Us, int Tries, long Elsewhere) Longest(string report) {
+        long Number(string before, string after) {
+            var end = report.IndexOf(after, report.IndexOf(before, StringComparison.Ordinal) + before.Length, StringComparison.Ordinal);
+            return long.Parse(report[(report.LastIndexOf(' ', end - 1) + 1)..end], System.Globalization.CultureInfo.InvariantCulture);
+        }
+        return (Number(" us, longest ", " us, "), (int)Number(" to the next start, ", " tries with no image"), Number(" tries with no image, ", " elsewhere"));
+    }
+
     [Law("os-win/minimized", Slow = true, Most = 128)]  // the node, the stub and the slice compiled
     public static void Minimized() {
         using var desk = WinDesk.Slice();
@@ -298,6 +308,10 @@ public static class WinDeskLaws {
         var back = desk.Wait(() => Reports() >= from + 2, 15_000);
         Console.WriteLine($"cores: shown {shown:F3}, minimized {hidden:F3}; {string.Join(" | ", desk.Log.Where(l => l.StartsWith("frames", StringComparison.Ordinal)))}");
         Assert.True(back, "a restored window presents again");
+        // The frame thread presented nothing meanwhile, and its report says where it was: every microsecond is accounted for.
+        var gap = desk.Log.Where(l => l.StartsWith("frames: 300 ", StringComparison.Ordinal)).Select(Longest).MaxBy(g => g.Us);
+        Assert.True(gap.Us > 3_000_000 && gap.Tries > 10, $"the report names the minimized time: {gap}");
+        Assert.True(gap.Elsewhere < 5000, $"and leaves nothing of it unnamed: {gap}");
         Assert.True(hidden < 0.1, $"a minimized window costs {hidden:F2} of a core, and {shown:F2} when shown");
         desk.Close();
     }
