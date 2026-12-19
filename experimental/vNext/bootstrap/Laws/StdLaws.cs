@@ -110,6 +110,33 @@ public static class StdLaws {
           if size == 18446744073709551615 { return 7 }
           if Bytes.equal(mode, "signature", 10) { return P384.check_signature(bytes, size) }
           if Bytes.equal(mode, "curve", 6) { return if P384.on_curve(bytes, size) then 0 else 1 }
+          if Bytes.equal(mode, "batch", 6) {
+            // Cases one after another: u32 key length, the key, u32 signature length, the signature, u32 message length,
+            // the message; one line each, 1 verified or 0 not.
+            let all = Os.reserve(16777216)
+            let file2 = Os.open_read(path)
+            var total: u64 = 0
+            while total < 16777216 bound 4294967295 {
+              let got = Os.read(file2, all + total, wrap(16777216 - total))
+              if got == 0 or got == 18446744073709551615 { break }
+              total = wrap(total + got)
+            }
+            var at: u64 = 0
+            while at < total and wrap(total - at) >= 12 bound 1000000 {
+              let key_length = u64(load(u32, all + at))
+              let key = all + at + 4
+              at = wrap(at + 4 + key_length)
+              let signature_length = u64(load(u32, all + at))
+              let signature = all + at + 4
+              at = wrap(at + 4 + signature_length)
+              let message_length = u64(load(u32, all + at))
+              let message = all + at + 4
+              at = wrap(at + 4 + message_length)
+              let ok = key_length == 97 and signature_length == 96 and P384.verify(message, message_length, signature, key)
+              Os.out(if ok then "1\n" else "0\n", 2)
+            }
+            return 0
+          }
           if Bytes.equal(mode, "verify", 7) {
             let message_path = stack(1024)
             let signature_path = stack(1024)
@@ -254,5 +281,79 @@ public static class StdLaws {
         Assert.Equal(0, Curve(Convert.FromHexString(Releases.Cert.Key)), "the test signer lies on the curve");
         Assert.Equal(1, Curve([0x04, .. new byte[96]]), "the origin does not");
         Assert.Equal(1, Curve([.. root[..96], (byte)(root[96] ^ 1)]), "nor does the root with y changed");
+    }
+
+    /// <summary>
+    /// The verifier against outside references (spec/vectors/ecdsa-p384-sha384/provenance.txt): NIST CAVP's SigVer cases
+    /// for P-384 with SHA-384 and Project Wycheproof's ecdsa_secp384r1_sha384_p1363 cases, edge cases and invalid
+    /// encodings included. Every case's verdict is the reference's, except a signature the reference accepts with s above
+    /// floor(n / 2), which our rules refuse on purpose (spec/release.md §0) and the law counts as such.
+    /// </summary>
+    [Law("std/p384-references", Slow = true)]
+    public static void P384References() {
+        var program = StubLaws.LinkProgram("p384-references", P384Check);
+        var dir = Path.GetDirectoryName(program)!;
+        var folder = Path.Combine(Paths.Vectors, "ecdsa-p384-sha384");
+        var half = BigInteger.Parse("0FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFC7634D81F4372DDF581A0DB248B0A77AECEC196ACCC52973", System.Globalization.NumberStyles.HexNumber) / 2;
+        byte[] Pad(string hex) {
+            var b = Convert.FromHexString(hex.Length % 2 == 1 ? "0" + hex : hex);
+            return b.Length >= 48 ? b[^48..] : [.. new byte[48 - b.Length], .. b];
+        }
+        var cases = new List<(string Name, byte[] Key, byte[] Signature, byte[] Message, bool Valid)>();
+        // NIST CAVP SigVer: Msg, Qx, Qy, R, S, Result = P or F (reason).
+        var fields = new Dictionary<string, string>();
+        foreach (var line in File.ReadLines(Path.Combine(folder, "cavp-sigver-p384-sha384.rsp")).Append("")) {
+            var eq = line.IndexOf(" = ", StringComparison.Ordinal);
+            if (eq > 0) {
+                fields[line[..eq]] = line[(eq + 3)..].Trim();
+            }
+            if (fields.ContainsKey("Result")) {
+                cases.Add(($"CAVP {cases.Count + 1} ({fields["Result"]})", [0x04, .. Pad(fields["Qx"]), .. Pad(fields["Qy"])], [.. Pad(fields["R"]), .. Pad(fields["S"])],
+                    Convert.FromHexString(fields["Msg"]), fields["Result"].StartsWith('P')));
+                fields.Clear();
+            }
+        }
+        Assert.Equal(15, cases.Count, "CAVP's 15 P-384 SHA-384 cases");
+        // Wycheproof: groups of one key, tests of msg, sig (P1363) and result valid, invalid or acceptable.
+        using var json = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(Path.Combine(folder, "wycheproof-ecdsa_secp384r1_sha384_p1363_test.json")));
+        var wycheproof = 0;
+        foreach (var g in json.RootElement.GetProperty("testGroups").EnumerateArray()) {
+            Assert.Equal("SHA-384", g.GetProperty("sha").GetString(), "every group hashes with SHA-384");
+            var key = Convert.FromHexString(g.GetProperty("publicKey").GetProperty("uncompressed").GetString()!);
+            foreach (var t in g.GetProperty("tests").EnumerateArray()) {
+                var result = t.GetProperty("result").GetString();
+                Assert.True(result is "valid" or "invalid", $"Wycheproof {t.GetProperty("tcId").GetInt32()} is {result}; this law has no rule for 'acceptable'");
+                cases.Add(($"Wycheproof {t.GetProperty("tcId").GetInt32()} ({t.GetProperty("comment").GetString()})", key, Convert.FromHexString(t.GetProperty("sig").GetString()!),
+                    Convert.FromHexString(t.GetProperty("msg").GetString()!), result == "valid"));
+                wycheproof++;
+            }
+        }
+        Assert.Equal(280, wycheproof, "Wycheproof's 280 cases");
+        var input = new MemoryStream();
+        foreach (var c in cases) {
+            foreach (var part in new[] { c.Key, c.Signature, c.Message }) {
+                input.Write(BitConverter.GetBytes((uint)part.Length));
+                input.Write(part);
+            }
+        }
+        var batch = Path.Combine(dir, "batch");
+        File.WriteAllBytes(batch, input.ToArray());
+        var (exit, output) = StubLaws.RunProgram(program, "batch", batch);
+        Assert.Equal(0, exit, "the batch run's exit code");
+        var verdicts = output.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(cases.Count, verdicts.Length, "one verdict per case");
+        var byRule = new List<string>();
+        for (var i = 0; i < cases.Count; i++) {
+            var c = cases[i];
+            var verified = verdicts[i] == "1";
+            var highS = c.Signature.Length == 96 && new BigInteger(c.Signature.AsSpan(48), isUnsigned: true, isBigEndian: true) > half;
+            if (c.Valid && !verified && highS) {
+                byRule.Add(c.Name);
+                continue;
+            }
+            Assert.Equal(c.Valid, verified, $"{c.Name}: the reference's verdict");
+        }
+        Console.WriteLine($"std/p384-references: {cases.Count} cases, {cases.Count - byRule.Count} with the reference's verdict, {byRule.Count} valid there refused by rule here (s above floor(n/2), spec/release.md section 0)");
+        Assert.True(byRule.Count < cases.Count / 2, "high-s refusals are the exception");
     }
 }
