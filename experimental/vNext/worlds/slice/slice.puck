@@ -14,11 +14,10 @@ tick {
   pos = clamp(pos + vel, (-1, -1), (1, 1))
 }
 pass draw: graphics(screen, clear = (0.05, 0.05, 0.08, 1)) {
-  read { at: float32x2 = shown(pos), size: float32 = 0.1, color: float32x4 = (1, 0.6, 0.1, 1) }
   vertex(i: vertex_index) -> position {
-    (corner(i) * size + at, 0, 1)
+    (corner(i) * 0.1 + shown(pos), 0, 1)
   }
-  fragment -> color0 { color }
+  fragment -> color0 { (1, 0.6, 0.1, 1) }
   draw 3
 }
 

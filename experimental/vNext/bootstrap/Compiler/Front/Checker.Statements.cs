@@ -40,7 +40,7 @@ public sealed partial class Checker {
         }
     }
 
-    /// <summary>A migrate assigns every field once, from <c>old</c> (spec/lang.md §2).</summary>
+    /// <summary>A migrate assigns value fields once and may write elements in place (spec/lang.md §6).</summary>
     void Migrate(Syntax s) {
         var f = new FunctionSymbol("migrate", s) { Effect = Effect.Sim };
         module.Migrate = f;
@@ -53,10 +53,10 @@ public sealed partial class Checker {
         }
         Code(f, b, Where.Migrate);
         // What type an unknown one has was refused elsewhere, and its assignment with it.
-        var missing = module.Fields.Where(x => !last.Assigned(x.Variable) && !last.Dead && !x.Variable.Type.IsUnknown).ToList();
+        var missing = module.Fields.Where(x => !x.Variable.Type.HoldsArray && !last.Assigned(x.Variable) && !last.Dead && !x.Variable.Type.IsUnknown).ToList();
         if (missing.Count > 0) {
             var text = string.Concat(missing.Select(m => $" {m.Variable.Name} = {Carried(m, module, module.Previous)}"));
-            Error("A002", s.Operator!.Value.Span, $"a migrate assigns every field once, and {string.Join(", ", missing.Select(m => $"'{m.Variable.Name}'"))} {(missing.Count == 1 ? "has" : "have")} no value", Insert(b.Span.End - (b.Text.EndsWith('}') ? 1 : 0), text + " "));
+            Error("A002", s.Operator!.Value.Span, $"a migrate assigns each field without arrays once, and {string.Join(", ", missing.Select(m => $"'{m.Variable.Name}'"))} {(missing.Count == 1 ? "has" : "have")} no value", Insert(b.Span.End - (b.Text.EndsWith('}') ? 1 : 0), text + " "));
         }
     }
 
@@ -103,7 +103,13 @@ public sealed partial class Checker {
     /// <summary>Keep the new types and their uses together. The author must approve any conversion of live state.</summary>
     internal static Edit SuggestMigration(ModuleSymbol symbol, LayoutDescriptor previous) {
         var after = symbol.Tick?.Syntax ?? symbol.Syntax.Child(SyntaxKind.State)!.Value;
-        var lines = symbol.Fields.Select(f => $"  {f.Variable.Name} = {Carried(f, symbol, previous)}");
+        var lines = symbol.Fields.Select(f => {
+            if (!f.Variable.Type.HoldsArray) return $"  {f.Variable.Name} = {Carried(f, symbol, previous)}";
+            var old = previous.Root.Fields.FirstOrDefault(x => x.Key == f.Variable.Name || f.Was.Contains(x.Key));
+            return f.Variable.Type is Ty.Array a && old?.Type is ArrayType b && !a.Element.HoldsArray && Same(Ty.FromLayout(b.Element), a.Element)
+                ? $"  for i in 0..{Math.Min(a.Count, b.Count)} {{ {f.Variable.Name}[i] = old.{old.Key}[i] }}"
+                : $"  // Set any elements of {f.Variable.Name} that cannot be carried over.";
+        });
         return new Edit(Span.At(after.Span.End), "\nmigrate {\n" + string.Join('\n', lines) + "\n}\n", StandIn: true);
     }
 
@@ -136,7 +142,7 @@ public sealed partial class Checker {
     }
 
     void Introduce(Variable v) {
-        if (Declare(v.Name, v.Kind == VariableKind.Read ? "what a pass reads" : v.Kind == VariableKind.Parameter ? "a parameter" : "a local value", v.Span)) {
+        if (Declare(v.Name, v.Kind == VariableKind.Parameter ? "a parameter" : "a local value", v.Span)) {
             locals.Add(v.Name, v);
         }
         Held(v.Type, v.Span, declaredTypes.TryGetValue(v, out var end) ? new Span(v.Span.End, end) : Span.At(v.Span.End),
@@ -377,11 +383,22 @@ public sealed partial class Checker {
         return new Store(p, value);
     }
 
+    // Only the root on the left is writable. Its indices and every view still only read.
+    Span? writing;
+
     Statement? Assign(Syntax s) {
         if (s.Nodes.Count < 2) {
             return null;
         }
         var (left, right) = (s.Nodes[0], s.Nodes[1]);
+        if (where is Where.Tick or Where.Migrate && RootOf(left) is { Kind: SyntaxKind.Name } root
+            && Find(root.Text) is { Kind: VariableKind.State, Type.HoldsArray: true }) {
+            writing = root.Span;
+            var targetState = Storing(s.Span, () => Unwrapped(() => BindPlace(left, null)));
+            writing = null;
+            Turned(left, Uses.Writes);
+            return targetState is MemoryRead field ? Remember(field, left, right, state: true) : null;
+        }
         if (left.Kind != SyntaxKind.Name && Storing(s.Span, () => PlaceOf(left)) is { } memory) {
             Turned(left, Uses.Writes);
             return Remember(memory, left, right);
@@ -402,7 +419,7 @@ public sealed partial class Checker {
         value = Coerce(value, p.Type, right.Span);
         if (where == Where.Migrate && p.Root.Kind == VariableKind.State) {
             if (flow.Assigned(p.Root) || loops > 0 || p.Type != p.Root.Type) {
-                Error("A002", s.Span, $"a migrate assigns every field once, whole; '{p.Root.Name}' {(flow.Assigned(p.Root) ? "already has its value" : loops > 0 ? "is assigned in a loop" : "is assigned in part")}", Stand(s.Span, ""));
+                Error("A002", s.Span, $"a migrate assigns each field without arrays once, whole, and '{p.Root.Name}' {(flow.Assigned(p.Root) ? "already has its value" : loops > 0 ? "is assigned in a loop" : "is assigned in part")}", Stand(s.Span, ""));
                 return null;
             }
         }
@@ -416,7 +433,7 @@ public sealed partial class Checker {
     }
 
     /// <summary>An assignment to a place in memory, through a reference or a struct over an address.</summary>
-    Statement? Remember(MemoryRead place, Syntax left, Syntax right) {
+    Statement? Remember(MemoryRead place, Syntax left, Syntax right, bool state = false) {
         if (place.Only) {
             Error("N011", left.Span, $"'{left.Text}' was reached through a view that only reads; take &[...] to write", Stand(new Span(left.Span.Start, right.Span.End), ""));
             return null;
@@ -425,7 +442,7 @@ public sealed partial class Checker {
             Error("T011", left.Span, $"{place.Type} holds an array, so it is not assigned whole; assign its members", Stand(new Span(left.Span.Start, right.Span.End), ""));
             return null;
         }
-        Node(left.Span, "it writes memory");
+        if (!state) Node(left.Span, "it writes memory");
         var value = Coerce(Bind(right, place.Type), place.Type, right.Span);
         if (value.Type.IsUnknown) {
             return null;
@@ -828,31 +845,23 @@ public sealed partial class Checker {
         }
         passBodyAt = s.Token(TokenKind.OpenBrace)?.End ?? s.Span.End;
         Settings(s, pass);
-        (where, current) = (Where.Reads, new FunctionSymbol(pass.Name, s));
-        var reads = s.All(SyntaxKind.Reads).ToList();
-        readsAt = reads.Count > 0 ? reads[0].Token(TokenKind.OpenBrace)?.End : null;
-        readsNothing = reads.Count == 0 || !reads[0].All(SyntaxKind.ReadMember).Any();
-        foreach (var m in reads.SelectMany(p => p.All(SyntaxKind.ReadMember))) {
-            ReadMember(m, pass);
-        }
-        where = Where.Shader;
+        (where, current) = (Where.Shader, new FunctionSymbol(pass.Name, s));
         foreach (var d in s.All(SyntaxKind.Draw)) {
-            if (d.Token(TokenKind.Number) is { } count && (!int.TryParse(d.TextOf(count), out var vertices) || vertices < 1)) {
-                Error("R008", count.Span, "draw takes a whole number of vertices, at least 1", Replace(count.Span, "3"));
-            } else if (d.Token(TokenKind.Number) is { } number) {
-                pass.Draw = int.Parse(d.TextOf(number), System.Globalization.CultureInfo.InvariantCulture);
+            int Count(int nth, string what) {
+                if (d.Token(TokenKind.Number, nth) is not { } n || int.TryParse(d.TextOf(n), out var count) && count > 0) {
+                    return d.Token(TokenKind.Number, nth) is { } given ? int.Parse(d.TextOf(given), System.Globalization.CultureInfo.InvariantCulture) : 1;
+                }
+                Error("R008", n.Span, $"draw takes a whole number of {what}, at least 1", Replace(n.Span, "3"));
+                return 1;
+            }
+            (pass.Draw, pass.Instances) = (Count(0, "vertices"), Count(1, "instances"));
+            if (d.Token(TokenKind.Name, 1) is { } name && d.TextOf(name) != "instances") {
+                Error("N005", name.Span, $"draw takes instances, not '{d.TextOf(name)}'", Replace(name.Span, "instances"));
             }
         }
         Required(s, SyntaxKind.Draw, "draw", " draw 3 ");
-        foreach (var m in pass.Reads) {
-            Introduce(m.Variable);
-            flow.Assign(m.Variable);
-        }
         Stage(s, SyntaxKind.Vertex, "position", "(0, 0, 0, 1)", f => pass.Vertex = f, pass);
         Stage(s, SyntaxKind.Fragment, "color0", "(1, 1, 1, 1)", f => pass.Fragment = f, pass);
-        foreach (var m in pass.Reads) {
-            Retire(m.Variable);
-        }
         where = Where.Constant;
     }
 
@@ -878,33 +887,6 @@ public sealed partial class Checker {
         }
     }
 
-    void ReadMember(Syntax m, PassSymbol pass) {
-        if (m.Token(TokenKind.Name) is not { } n || m.Nodes.Count < 2) {
-            return;
-        }
-        var (type, valueNode) = (m.Nodes[0].Kind == SyntaxKind.ArrayType ? Stored(m.Nodes[0]) : Type(m.Nodes[0]), m.Nodes[^1]);
-        var element = type is Ty.Array a ? a.Element : type;
-        if (element.Held is { } p && p.Kind is not (Kind.Float32 or Kind.I32 or Kind.U32) || element is Ty.Record or Ty.Table or Ty.Array) {
-            var at = type is Ty.Array && m.Nodes[0].Nodes.Count > 0 ? m.Nodes[0].Nodes[0].Span : m.Nodes[0].Span;
-            Error("E003", at, $"'{m.TextOf(n)}' is {type}, and a shader reads i32, u32, float32, their vectors and arrays of those", Replace(at, element.Pir is { IsVector: true } v ? $"float32x{v.Lanes}" : "float32"));
-            type = Ty.Unknown;
-        }
-        var value = type is Ty.Array ? BindPlace(valueNode, type) : Bind(valueNode, type);
-        if (type is not Ty.Array) {
-            value = Coerce(value, type, valueNode.Span);
-        } else if (!value.Type.IsUnknown && value.Type != type) {
-            Error("T001", valueNode.Span, $"this is {value.Type}, and '{m.TextOf(n)}' is {type}", value.Type is Ty.Array ? Replace(m.Nodes[0].Span, $"{value.Type}") : Stand(m.Span, ""));
-            type = Ty.Unknown;
-        }
-        if (!value.Type.IsUnknown && Computed(value)) {
-            Error("E007", valueNode.Span, "a pass reads shown state, a constant, or a tuple of them; compute with it in the vertex", Stand(valueNode.Span, Zero(type)));
-        }
-        var variable = new Variable(m.TextOf(n), type, VariableKind.Read, n.Span, pass.Reads.Count);
-        pass.Reads.Add(new ReadMemberSymbol(variable, value, m.Span));
-    }
-
-    static bool Computed(Expr e) => e is not (Shown or Literal) && !(e is Build b && b.Parts.All(p => !Computed(p)));
-
     void Stage(Syntax pass, SyntaxKind kind, string output, string fallback, Action<FunctionSymbol> set, PassSymbol symbol) {
         var word = kind == SyntaxKind.Vertex ? "vertex" : "fragment";
         Required(pass, kind, word, kind == SyntaxKind.Vertex ? " vertex(i: vertex_index) -> position { (corner(i), 0, 1) } " : $" fragment -> color0 {{ {fallback} }} ");
@@ -921,25 +903,25 @@ public sealed partial class Checker {
                 continue;
             }
             if (kind == SyntaxKind.Fragment || p.Nodes[0].Text is not ("vertex_index" or "instance_index")) {
-                Error("N005", p.Nodes[0].Span, kind == SyntaxKind.Fragment ? "a fragment takes nothing yet; name it in read" : $"a vertex takes vertex_index or instance_index, not '{p.Nodes[0].Text}'",
+                Error("N005", p.Nodes[0].Span, kind == SyntaxKind.Fragment ? "a fragment takes nothing yet; it can show state" : $"a vertex takes vertex_index or instance_index, not '{p.Nodes[0].Text}'",
                     kind == SyntaxKind.Fragment ? Stand(s.Child(SyntaxKind.Parameters)!.Value.Span, "") : Replace(p.Nodes[0].Span, "vertex_index"));
                 continue;
             }
             f.Parameters.Add(new Variable(p.TextOf(n), Ty.I32, VariableKind.Parameter, n.Span, p.Nodes[0].Text == "vertex_index" ? 0 : 1));
         }
         var saved = flow;
-        StageCode(f, body, symbol.Draw);
+        StageCode(f, body, symbol);
         flow = saved;
     }
 
-    /// <summary>A stage's code: what the pass reads is in scope, and its vertex index lies below the draw's count.</summary>
-    void StageCode(FunctionSymbol f, Syntax block, int vertices) {
+    /// <summary>A stage's code: its vertex and instance index lie below what the draw counts.</summary>
+    void StageCode(FunctionSymbol f, Syntax block, PassSymbol pass) {
         var (savedCurrent, savedFlow) = (current, flow);
         current = f;
         flow = savedFlow.Clone();
         foreach (var p in f.Parameters) {
             Introduce(p);
-            flow.Know(Whole(p), new Range(0, p.Index == 0 ? vertices - 1 : 0));
+            flow.Know(Whole(p), new Range(0, (p.Index == 0 ? pass.Draw : pass.Instances) - 1));
         }
         f.Body = Statements(block, f.Result);
         if (!flow.Dead) {

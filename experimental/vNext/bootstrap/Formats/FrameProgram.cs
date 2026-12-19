@@ -1,7 +1,7 @@
 namespace Puck.Formats;
 
-/// <summary>One draw: its shaders, its vertices, and where in the present block what it shows begins, or <see cref="Nothing"/>.</summary>
-public sealed record FramePass(Digest Vertex, Digest Fragment, uint Vertices, uint Shown) {
+/// <summary>One draw: its shaders, its vertices, how many of it, and where in the present block what it shows begins, or <see cref="Nothing"/>.</summary>
+public sealed record FramePass(Digest Vertex, Digest Fragment, uint Vertices, uint Instances, uint Shown) {
     public const uint Nothing = uint.MaxValue;
 }
 
@@ -18,7 +18,7 @@ public sealed record FrameProgram(Seq<float> Clear, Seq<FramePass> Passes) {
             w.F32(c);
         }
         foreach (var p in Passes) {
-            w.D(p.Vertex).D(p.Fragment).U32(p.Vertices).U32(p.Shown);
+            w.D(p.Vertex).D(p.Fragment).U32(p.Vertices).U32(p.Instances).U32(p.Shown);
         }
         return w.ToArray();
     }
@@ -37,7 +37,7 @@ public sealed record FrameProgram(Seq<float> Clear, Seq<FramePass> Passes) {
         var clear = new[] { r.F32("clear"), r.F32("clear"), r.F32("clear"), r.F32("clear") };
         var passes = new List<FramePass>();
         for (var i = 0; i < np; i++) {
-            passes.Add(new FramePass(r.D("vertex"), r.D("fragment"), r.U32("vertices"), r.U32("shown")));
+            passes.Add(new FramePass(r.D("vertex"), r.D("fragment"), r.U32("vertices"), r.U32("instances"), r.U32("shown")));
         }
         r.End("FRM99");
         var program = new FrameProgram(clear, passes.ToArray()) { Target = codeTarget };
@@ -53,6 +53,7 @@ public sealed record FrameProgram(Seq<float> Clear, Seq<FramePass> Passes) {
                 Require.That(ok, "FRM06", $"pass {i}: {field} is {value}, which is not allowed: {why}; recompose the plan");
             Field(!p.Vertex.IsZero && !p.Fragment.IsZero, "stages", "zero", "a pass has a vertex and a fragment shader");
             Field(p.Vertices > 0, "vertices", p.Vertices, "a draw has at least one vertex");
+            Field(p.Instances > 0, "instances", p.Instances, "a draw has at least one instance");
             Field(p.Shown == FramePass.Nothing || (p.Shown % 16 == 0 && p.Shown < (presentSize ?? uint.MaxValue)), "shown", p.Shown, "what it shows begins at a multiple of 16 in the present block");
         }
     }

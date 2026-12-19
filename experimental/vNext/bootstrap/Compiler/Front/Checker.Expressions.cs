@@ -112,7 +112,7 @@ public sealed partial class Checker {
     // ---- literals
 
     /// <summary>The type a number takes when nothing around it says.</summary>
-    Ty Default(bool whole) => whole ? Ty.I32 : where is Where.Shader or Where.Reads ? Ty.Float32 : Ty.Fixed64;
+    Ty Default(bool whole) => whole ? Ty.I32 : where == Where.Shader ? Ty.Float32 : Ty.Fixed64;
 
     Expr Number(Syntax s, Ty? want, bool negative) {
         var text = s.Text;
@@ -182,8 +182,8 @@ public sealed partial class Checker {
     void Node(Span span, string what, bool beyond = false) {
         if (where is Where.Tick or Where.Migrate) {
             Error("E002", span, $"{what}, and simulation reaches neither memory, the host nor foreign code", Stand(span, "0"));
-        } else if (where is Where.Shader or Where.Reads) {
-            Error("E003", span, $"{what}, and shaders reach no memory; read it as shown instead", Stand(span, "0"));
+        } else if (where == Where.Shader) {
+            Error("E003", span, $"{what}, and shaders reach no memory; show it from state", Stand(span, "0"));
         }
         current.Node ??= what;
         current.Beyond ??= beyond ? (span, what) : null;
@@ -228,7 +228,7 @@ public sealed partial class Checker {
                     break;
                 }
             }
-            element ??= new Ty.Plain((where is Where.Shader or Where.Reads ? Ty.Float32 : Ty.Fixed64).Pir!);
+            element ??= new Ty.Plain((where == Where.Shader ? Ty.Float32 : Ty.Fixed64).Pir!);
         }
         var parts = new List<Expr>();
         var lanes = 0;
@@ -337,11 +337,15 @@ public sealed partial class Checker {
         if (v.Type.IsUnknown) {
             return UnknownValue;
         }
+        if (v.Kind == VariableKind.State && v.Type.HoldsArray && (where == Where.Tick || writing == span)) {
+            Noted(span, "", "state", v.Name, Uses.Reads);
+            return Through(v.Type, new StateAddress(v), writing != span);
+        }
         if (v.Kind is VariableKind.State or VariableKind.Input && where != Where.Tick) {
             return OutOfReach(v, span);
         }
-        if (v.Kind is VariableKind.State or VariableKind.Read or VariableKind.Input) {
-            Noted(span, "", v.Kind == VariableKind.State ? "state" : v.Kind == VariableKind.Read ? module.Pass!.Name : v.Name, v.Kind == VariableKind.Input ? null : v.Name, Uses.Reads);
+        if (v.Kind is VariableKind.State or VariableKind.Input) {
+            Noted(span, "", v.Kind == VariableKind.State ? "state" : v.Name, v.Kind == VariableKind.Input ? null : v.Name, Uses.Reads);
         }
         if (v.Kind == VariableKind.Local && !flow.Assigned(v)) {
             return Bad("A001", span, $"'{v.Name}' is read before it has a value on every path", Insert(v.Span.End + DeclaredTypeLength(v), $" = {Zero(v.Type)}"));
@@ -377,18 +381,8 @@ public sealed partial class Checker {
         switch (where) {
             case Where.Migrate when v.Kind == VariableKind.State:
                 return Bad("N009", span, $"a migrate reads the previous state, through 'old', not the state it is making", Insert(span.Start, "old."));
-            case Where.Reads when v.Kind == VariableKind.State:
-                return Bad("E005", span, $"the frame reads state only as it was shown; '{v.Name}' is live state", Replace(span, $"shown({v.Name})"));
-            case Where.Shader when v.Kind == VariableKind.State && module.Pass is not null: {
-                var shown = Presented(v.Type);
-                if (shown is null) {
-                    break;
-                }
-                var name = Fresh(v.Name);
-                return Bad("E005", span, $"a shader reads state only as it was shown; read 'shown({v.Name})'", readsAt is { } at
-                    ? [Insert(at, $" {name}: {shown} = shown({v.Name}){(readsNothing ? "" : ",")}"), Replace(span, name)]
-                    : [Insert(passBodyAt, $" read {{ {name}: {shown} = shown({v.Name}) }}"), Replace(span, name)]);
-            }
+            case Where.Shader when v.Kind == VariableKind.State:
+                return Bad("E005", span, $"a shader reads state only as it was shown; '{v.Name}' is live state", v.Type.HoldsArray ? Stand(span, "0") : Replace(span, $"shown({v.Name})"));
             case Where.Function: {
                 var name = Fresh(v.Name);
                 var open = current.Syntax.Child(SyntaxKind.Parameters)?.Token(TokenKind.OpenParen);
@@ -401,18 +395,7 @@ public sealed partial class Checker {
         return Bad("N009", span, $"'{v.Name}' is {what}, which only the tick reads", Stand(span, Zero(v.Type)));
     }
 
-    int? readsAt;
-    bool readsNothing;
     int passBodyAt;
-
-    /// <summary>The type a state value has once shown: a fixed number is a float32, a whole one an i32 or a u32, and an array one of these.</summary>
-    static Ty? Presented(Ty type) => type is Ty.Array a ? (a.Element is Ty.Array ? null : Presented(a.Element) is { } e ? new Ty.Array(e, a.Count) : null) : type.Held?.Kind switch {
-        Kind.Fixed64 or Kind.Fixed32 => new Ty.Plain(type.Held with { Kind = Kind.Float32 }),
-        Kind.I8 or Kind.I16 => new Ty.Plain(type.Held with { Kind = Kind.I32 }),
-        Kind.U8 or Kind.U16 => new Ty.Plain(type.Held with { Kind = Kind.U32 }),
-        Kind.I32 or Kind.U32 => type,
-        _ => null,
-    };
 
     Expr Selected(Syntax s) {
         if (s.Nodes.Count == 0 || s.Token(TokenKind.Name) is not { } member) {
@@ -497,6 +480,9 @@ public sealed partial class Checker {
         }
         Noted(span, "", "state", name, Uses.Reads);
         var v = new Variable(name, Ty.FromLayout(fields[i].Type), VariableKind.Old, span, i);
+        if (v.Type.HoldsArray) {
+            return Through(v.Type, new StateAddress(v), true);
+        }
         return v.Type.IsUnknown ? UnknownValue : ReadPlace(Whole(v));
     }
 
@@ -572,9 +558,6 @@ public sealed partial class Checker {
         var name = s.Nodes[0].Kind == SyntaxKind.Name ? s.Nodes[0].Text : "";
         if ((ResolveTable(name, s.Nodes[0].Span) ?? ImportedTable(s.Nodes[0])) is not { } table) {
             var from = BindPlace(s.Nodes[0], null);
-            if (from is Read { Place: { Root: { Kind: VariableKind.Read } shownAs }, Type: Ty.Array elements }) {
-                return Inside(s, elements) is var i && i.Type.IsUnknown ? i : new ShownElement(elements.Element, (Shown)module.Pass!.Reads[shownAs.Index].Value, i);
-            }
             if (from is MemoryRead { Type: Ty.Array array, Viewed: false } place && failing is null) {
                 return Indexed(s, place, array);
             }
@@ -596,8 +579,8 @@ public sealed partial class Checker {
             return Bad("R005", s.Nodes[1].Span, $"this index is proved only to lie from {at.Range.Low} to {at.Range.High}, and '{table.Name}' has elements 0 to {last}",
                 Replace(s.Nodes[1].Span, t.IsSigned ? $"clamp({text}, 0, {last})" : $"min({text}, {last})"));
         }
-        if (where is Where.Shader or Where.Reads) {
-            return Bad("E003", s.Span, "a shader cannot read a table yet; compute the value, or read it as shown", Stand(s.Span, "0"));
+        if (where == Where.Shader) {
+            return Bad("E003", s.Span, "a shader cannot read a table yet; compute the value, or show it from state", Stand(s.Span, "0"));
         }
         Tabled(s.Nodes[0]);
         if (name == HostHash) {
@@ -609,15 +592,13 @@ public sealed partial class Checker {
         return table.Element.IsFloat ? read : read with { Range = table.Values.Select(v => Range.Exactly(Literals.Value(table.Element, v))).Aggregate((a, b) => a.Join(b)) };
     }
 
-    /// <summary>An element of an array in memory.</summary>
+    /// <summary>An element of an array in memory, by an index proved inside it.</summary>
     Expr Indexed(Syntax s, MemoryRead place, Ty.Array array) {
-        var at = Inside(s, array);
-        var (size, align) = Measure.Of(array.Element.InMemory(), LayoutRule.State);
-        return at.Type.IsUnknown ? at : Remembered(array.Element, new Advance(place.At, at, Measure.Round(size, align)), s.Span);
+        var at = ArrayIndex(s, array);
+        return at.Type.IsUnknown ? at : Remembered(array.Element, new Advance(place.At, at, new Ty.View(array.Element, false).Stride), s.Span);
     }
 
-    /// <summary>The index of an array's element, proved inside it.</summary>
-    Expr Inside(Syntax s, Ty.Array array) {
+    Expr ArrayIndex(Syntax s, Ty.Array array) {
         var at = Unwrapped(() => Bind(s.Nodes[1], Ty.U32));
         if (at.Type.IsUnknown) {
             return at;
@@ -637,12 +618,17 @@ public sealed partial class Checker {
     /// <summary>A place in memory that a name or a struct over an address begins, for what takes the place and not its value.</summary>
     MemoryRead? PlaceOf(Syntax s) => InMemory(s) && Unwrapped(() => BindPlace(s, null)) is MemoryRead m ? m : null;
 
-    /// <summary>Whether an expression begins at a reference, a view or a struct over an address, so what it names lies in memory, or would.</summary>
-    bool InMemory(Syntax s) {
+    /// <summary>The name or expression before all the indices and members.</summary>
+    static Syntax RootOf(Syntax s) {
         var root = s;
         while (root.Kind is SyntaxKind.Select or SyntaxKind.Element && root.Nodes.Count > 0) {
             root = root.Nodes[0];
         }
+        return root;
+    }
+
+    bool InMemory(Syntax s) {
+        var root = RootOf(s);
         return root.Kind == SyntaxKind.Name ? locals.TryGetValue(root.Text, out var v) && v.Type is Ty.Ref or Ty.View : root.Kind == SyntaxKind.Invoke && TypeNamed(root.Nodes[0]) is Ty.Record;
     }
 
@@ -1060,7 +1046,8 @@ public sealed partial class Checker {
     // ---- fitting a value to its place
 
     /// <summary>Whether two types are one, a predecessor's being the shape it has: its members, or the numbers its names had.</summary>
-    static bool Same(Ty a, Ty b) => a == b || (a is Ty.Record x && b is Ty.Record y && (Old(x.Name, x.Home) || Old(y.Name, y.Home))
+    static bool Same(Ty a, Ty b) => a == b || (a is Ty.Array left && b is Ty.Array right && left.Count == right.Count && Same(left.Element, right.Element))
+        || (a is Ty.Record x && b is Ty.Record y && (Old(x.Name, x.Home) || Old(y.Name, y.Home))
         && x.Members.Count == y.Members.Count && x.Members.Zip(y.Members).All(p => p.First.Name == p.Second.Name && Same(p.First.Type, p.Second.Type)))
         || (a is Ty.Enum e && b is Ty.Enum f && Old(e.Name, e.Home) && e.Whole == f.Whole && e.Set == f.Set
             && e.Values.All(v => f.Successor(v.Name) is not { } w || w.Number == v.Number));

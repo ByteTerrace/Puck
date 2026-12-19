@@ -23,12 +23,10 @@ tick {
   height = clamp(height + lever.y * stride, -1, 1)
 }
 pass paint: graphics(screen, clear = (0, 0, 0, 1)) {
-  read { at: float32x2 = (shown(offset), shown(height)),
-         ink: float32x4 = (0, 1, 1, 1) }
   vertex(i: vertex_index) -> position {
-    (corner(i) + at, 0, 1)
+    (corner(i) + (shown(offset), shown(height)), 0, 1)
   }
-  fragment -> color0 { ink }
+  fragment -> color0 { (0, 1, 1, 1) }
   draw 3
 }
 
@@ -42,13 +40,13 @@ world Hall {
 
 The block sets the effect. In a tick, read state, input and constants by name. Assign only state. Assignments take effect immediately. An unassigned field keeps its value. Stick components like `lever.x` and `lever.y` are normalized to −1 through 1. Use parentheses, unary minus, multiplication before addition and subtraction, and `clamp(value, low, high)`.
 
-Write whole or decimal numbers without suffixes. Context supplies the type. Simulation uses saturating fixed point in metres, wide `fixed64` (Q48.16) or narrow `fixed32` (Q16.16). Round to nearest, ties to even. Use `fixed64(value)` before arithmetic on a narrow field and `fixed32(value)` to saturate back. Every state field needs a numeric default. A new field starts there. Changing a constant leaves live state alone.
+Write whole or decimal numbers without suffixes. Context supplies the type. Simulation uses saturating fixed point in metres, wide `fixed64` (Q48.16) or narrow `fixed32` (Q16.16). Round to nearest, ties to even. Use `fixed64(value)` before arithmetic on a narrow field and `fixed32(value)` to saturate back. A new field starts at its declared default. Fields containing arrays may omit their zero default (§6). Changing a constant leaves live state alone.
 
-Only the pass uses floats. What it reads it names: `shown` gives state as the frame has it, a fixed number as a `float32` in screen units (one per metre), between the last two ticks. A whole number of at most 32 bits is an `i32` or a `u32`, and `bed: [u32; 4096] = shown(grass)` an array of these or of vectors, as the last tick left it, whose elements a stage reads by a proved index, `bed[i]`. Give a pair in horizontal, vertical order and an RGBA tuple. The vertex result joins a pair with depth and w. For indices 0 to 2, `corner` supplies a triangle's three offsets. The fragment result colours it. Use the screen and draw settings shown.
+Only the pass uses floats. There `shown` gives a state field or a part of one as the frame has it: a fixed number as a `float32` in screen units (one per metre), between the last two ticks. Give a pair in horizontal, vertical order and an RGBA tuple. The vertex result joins a pair with depth and w. For indices 0 to 2, `corner` supplies a triangle's three offsets. The fragment result colours it. Use the screen and draw settings shown. `draw 3, instances = 8` draws eight, and a vertex that takes `n: instance_index` knows which it is.
 
 ### 2 · Narrowing and renaming
 
-Change the offset declaration and insert the migration between the tick and pass. Assign every field once from the previous layout.
+Change the offset declaration and insert the migration between the tick and pass. Assign each field without arrays once from the previous layout. §6 covers arrays.
 
 ```puck
 offset: fixed32 = 0.1
@@ -118,7 +116,7 @@ tick {
 - **Types:** `bool`, `i8`…`i128`, `u8`…`u128` (each twice the one before), `fixed64`, `fixed32`, a `struct`, an `enum` (§10), and in a pass `float32`. A name says
   what a value is, then its bits, then its lanes: `fixed64x2`, `i32x4` and `float32x3` are vectors, of 2 to 4. A number nothing else types is `i32` when whole, else `fixed64` (`float32` in a pass).
 - **Values:** `let` keeps its value, `var` changes. Each needs a type or a first value, and is read only where every path gave
-  it one. A struct names its members. Names are distinct, inside a module too, and a
+  it one. A struct's value names its members, in the order it declares them. Names are distinct, inside a module too, and a
   module's own stand throughout it, whatever their order.
 - **Operators,** loosest first: `or`, `and`, `not`; `== != < <= > >=`, which do not chain; `|`, `^`, `&`, `<< >>`, `+ -`, `* / %`;
   unary `-` and `~`. Parentheses are asked for where an `and` stands in an `or`, and where `| ^ & << >>` meet arithmetic or each other:
@@ -152,7 +150,7 @@ tick {
   the bytes in the other order: `bswap(load(u32, p))` reads a big-endian word and `store(u32, p, bswap(x))` writes one.
 - A comment runs from `//` to the end of the line. A `(` or `[` on a new line begins a new value.
 - A field removed from state leaves its name behind: `retired total`. A struct's members take `from` and `retired` too, since state
-  holds them. State holds no pools, handles or streams yet, and a tick's no arrays (§6).
+  holds them. State holds no pools, handles or streams yet.
 
 No type is wider than 128 bits. A longer number is words in memory, and each word's sum hands the next its carry:
 
@@ -290,7 +288,50 @@ entry(args: ptr) -> u32 {
 }
 ```
 
-### 6 · What node code keeps
+### 6 · Arrays in state and references in node code
+
+`[T; N]` holds N elements in state layout. T may be a number, vector, bool, enum, set, struct or another array.
+An array, or a struct containing one, stays in place. Its only default is all bytes zero, written `= 0` or omitted.
+Read and assign elements and members in order. Each read sees earlier writes, including through a view.
+
+```puck
+module Reef
+struct Fish { pos: fixed64x2 speed: fixed64x2 }
+state {
+  fish: [Fish; 64]
+  depth: [u8; 2560]
+}
+
+tick {
+  for i in 0..64 {
+    fish[i].pos = fish[i].pos + fish[i].speed
+    if fish[i].pos.x > 1 { fish[i].speed.x = -fish[i].speed.x }
+  }
+  let cell = clamp(floor((fish[0].pos.x + 1) * 1280), 0, 2559)
+  depth[cell] = sat(depth[cell] + 1)
+}
+```
+
+An index must lie inside the array (§11). A load starts with the range of its type. Bind it to a local to narrow it further.
+The usual arithmetic rules apply, including saturation of fixed numbers and explicit `sat` for integer overflow.
+`for i in 0..length(fish)` has the same bound and tick budget as `0..64`. A helper taking `school: [Fish]` or
+`school: [Fish; 64]` can read `fish[..]`. Only direct state assignments write in simulation. No address is observable.
+
+On edit the composer keeps unchanged arrays and extends them with zeroes, applying the usual element conversions
+where possible (`layout.md` §7). Shrinking or changing an element incompatibly requires a `migrate`. It reads only
+the old state. Stores override the derived bytes in order. Parts with no derived value start at zero.
+For example, after reducing the school to 32 and adjusting the tick, this keeps the first half. The unchanged depth grid carries over.
+
+```puck
+migrate {
+  for i in 0..32 { fish[i] = old.fish[i] }
+}
+```
+
+In a shader, `shown(fish[i].pos)` selects a snapshot element with a proved index. Fixed numbers give `float32`, bools stay
+bools and integers and enum numbers up to 32 bits give `i32` or `u32` by signedness, lane by lane. An element is what the
+last tick left: an array may be a ring, whose slot held something else a tick ago. Only fields outside arrays move between ticks.
+The [shoal world](../worlds/shoal/shoal.puck) draws eight fish and the grid that they mark, an instance each.
 
 Node code keeps its state in its own `state` block, so the composer knows its layout and migrates it as it does a
 world's (`layout.md` §7). It reaches it in place, through a reference.
@@ -319,9 +360,6 @@ export fn run(host: Host, desk: &State, boot: ptr) -> u32 {
 }
 ```
 
-- **Arrays** `[T; N]` stand in state and in structs, of numbers, structs or arrays. One is reached by element, with an index proved inside
-  it, and is never a value: a struct that holds one is not passed, kept or assigned whole. Its default is `0`, every byte zero.
-  A module with a tick or migrate holds none yet.
 - **References:** a parameter `w: &World` names a struct in memory; `&State` is this module's own state. `w.count` reads
   that memory each time, and `w.count = 1` writes it. `&desk.seats[i]` passes one on. Only a parameter holds a reference. Callers of
   an export pass its reference as `&Seat` when the struct is exported (§10) and as a `ptr` when it is not, as `&State` never is. A
@@ -485,7 +523,8 @@ export fn sum(data: [u8], last: &[u8; 4]) -> u32 {
 - `length(v)` is its elements as a `u64` and `size(v)` its bytes, 2^32 − 1 at most: as many as a loop's `bound` may be.
 - **Where they come from.** Where `[u8]` is asked for (a parameter, a member, or `let s: [u8] = "..."`), text gives one without the zero that ends it
   (`let s = "..."` alone is a `ptr`); a constant table passes where `[T]` is asked for or is sliced by `table[a..b]`; and an array in state or in a struct in
-  memory is `&[T; N]`, or `[T; N]` through a view that only reads. `stack([u8; 64])` is up to 1 MiB of zeroed memory of the function's own, as `&[u8; 64]`,
+  memory gives a read-only `[T; N]` in simulation or through a read-only view, and `&[T; N]` in writable node memory. `v[..]` gives the entire view.
+  `stack([u8; 64])` is up to 1 MiB of zeroed memory of the function's own, as `&[u8; 64]`,
   and `stack(Cursor)` a struct there, as `&Cursor`. `claim([T], p, n)` or `claim(&[T], p, n)` is the author's word that `n` `T` lie at `p`, with `n` proved or
   checked to fit in 2^32 − 1 bytes, and `address(v)` gives the address back. Nobody checks the address, so both are node code.
 - `v[i]` is an element, read or assigned, whole or by a member, and `&v[i]` refers to one that is a struct. `v[a..b]` is the part from `a` up to but not
@@ -582,7 +621,7 @@ For example, `sat(round(old.pos))` rounds a fixed vector to whole numbers and sa
 | `T001` `T002` `T003` `T004` | one type where another is needed; a number outside its type; a fraction in a whole type; a vector of the wrong length |
 | `T005` `T006` `T007` `T008` | `fixed32` and `fixed64` mixed; an operator on the wrong kind; values that do not compare; an address in state |
 | `T009` `T010` `T011` `T012` | an input that is no device record; an empty struct or enum; a table or array used whole; a type no foreign call takes |
-| `T014` `T015` `T016` | a type not in the language yet; a constant of the wrong kind; a table of the wrong length, or not in brackets |
+| `T014` `T015` `T016` | an unsupported type name such as `pool` or `array` (write `[T; N]` for arrays), a constant of the wrong kind, a table of the wrong length or missing brackets |
 | `T017` `T018` `T019` `T020` | a type no export passes; the wrong number of arguments; a conversion that changes nothing; an index or a part of what has none |
 | `T021` `T022` `T024` `T025` | a struct's members; a value nothing takes, or a call that gives none; an atomic on no `u32` or `u64`; an implementation's signature that differs from its interface's |
 | `T026` | a reference, `&` or `size` where no struct in memory is named; a place where it could be another (§11) |
@@ -592,7 +631,7 @@ For example, `sat(round(old.pos))` rounds a fixed vector to whole numbers and sa
 | `X001` `X002` | an example that stands after no function, or a line of one that is none of the three; what an example cannot reach |
 | `T033` | an argument without its name, with another's or out of its order; a name where arguments go by place |
 | `E001` `E002` `E003` `E004` | a float in simulation; node code in simulation; a type or call no shader has; recursion |
-| `E005` `E006` `E007` `E008` | live state in a pass; `corner` outside a vertex; what a pass reads, computed; a `c` function entered by foreign code |
+| `E005` `E006` `E007` `E008` | live state in a pass; `corner` outside a vertex; `shown` of what is no state; a `c` function entered by foreign code |
 | `E009` `E010` | a fixed convention or `host.sym` outside a program or os module; an effect wider than the interface allows |
 | `E011` | a view of a buffer that outlives its function |
 | `R001` `R002` `R003` `R004` | a result that may not fit; a divisor that may be zero; the least value over -1; a shift past the width |

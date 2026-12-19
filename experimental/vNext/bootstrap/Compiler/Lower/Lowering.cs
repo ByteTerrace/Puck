@@ -87,7 +87,8 @@ public sealed class Lowering {
         var b = new Body(this, f);
         var (self, env) = (b.Parameter("self", PType.Ptr), b.Parameter("env", PType.Ptr));
         var layout = module.State;
-        foreach (var field in module.Fields) {
+        b.State = self;
+        foreach (var field in module.Fields.Where(x => !x.Variable.Type.HoldsArray)) {
             b.Set(field.Variable, b.LoadAll(layout!, field.Variable.Index, field.Variable.Type, self));
         }
         foreach (var input in module.Inputs) {
@@ -107,12 +108,13 @@ public sealed class Lowering {
         var (old, made) = (b.Parameter("old", PType.Ptr), b.Parameter("new", PType.Ptr));
         b.Parameter("env", PType.Ptr);
         b.Old = old;
+        b.State = made;
         // A field that only the arms of an if or a match assign has a value after them, so it has one before.
-        foreach (var field in module.Fields.Where(x => !f.Body.Any(s => s is Store { Place.Root: var root } && root == x.Variable))) {
+        foreach (var field in module.Fields.Where(x => !x.Variable.Type.HoldsArray && !f.Body.Any(s => s is Store { Place.Root: var root } && root == x.Variable))) {
             b.Set(field.Variable, b.Zeros(field.Variable.Type));
         }
         b.Run(f.Body);
-        foreach (var field in module.Fields) {
+        foreach (var field in module.Fields.Where(x => !x.Variable.Type.HoldsArray)) {
             b.StoreAll(module.State!, field.Variable.Index, b.Get(field.Variable), made);
         }
         return b.Finish("migrate", new[] { PType.U32 }, Effect.Sim, [b.Constant(PType.U32, 0)]);
@@ -135,9 +137,6 @@ public sealed class Lowering {
         foreach (var p in f.Parameters) {
             b.Set(p, [b.Parameter(p.Name, PType.I32)]);
             bindings.Add(new Binding(p.Index == 0 ? "vertex_index" : "instance_index"));
-        }
-        foreach (var m in pass.Reads.Where(m => m.Variable.Type is not Ty.Array)) {
-            b.Set(m.Variable, [b.One(m.Value)]);
         }
         b.Run(f.Body);
         return b.Finish(f.Name, f.Result.Leaves.ToArray(), Effect.Gpu, b.Returned()) with {
@@ -164,6 +163,7 @@ public sealed class Lowering {
         readonly bool flagged;
 
         public Value? Old { get; set; }
+        public Value? State { get; set; }
 
         public Body(Lowering owner, FunctionSymbol function) {
             (this.owner, this.function) = (owner, function);
@@ -641,6 +641,13 @@ public sealed class Lowering {
                         Statement(s);
                     }
                     return Eval(q.Then);
+                case StateAddress a: {
+                    var old = a.Field.Kind == VariableKind.Old;
+                    var layout = old ? owner.module.Previous! : owner.module.State!;
+                    var at = old ? Old! : State!;
+                    var offset = layout.Locate(a.Field.Name).Offset;
+                    return [offset == 0 ? at : Emit(v => new Offset(v, at, offset), "p", PType.Ptr)];
+                }
                 case MemoryRead m: {
                     var (at, offset) = Address(m.At);
                     return [.. m.Type.Leaves.Select((t, i) => Emit(v => new Load(v, at, offset + OffsetIn(m.Type, i)), "t", t))];
@@ -701,15 +708,15 @@ public sealed class Lowering {
                     var up = Emit(v => new Pir.Select(v, top, half, Constant(PType.Float32, Bits(-0.5f))), "y", PType.Float32);
                     return [Emit(v => new Construct(v, new[] { across, up }), "corner", PType.Vec(Kind.Float32, 2))];
                 }
-                case Shown s: {
-                    var t = s.Place.Root.Type.Leaves.ElementAt(s.Place.Leaf);
-                    var at = owner.ShownAt(s.Place.Root.Index) + ModuleSymbol.OffsetOf(owner.module.State!, s.Place.Root.Index, s.Place.Leaf, s.Place.Lane) - ModuleSymbol.OffsetOf(owner.module.State!, s.Place.Root.Index, 0);
-                    return [ShownAs(s.Place.Lane >= 0 ? t.Element : t, at, true)];
-                }
-                case ShownElement s: {
-                    var t = ((Ty.Array)s.From.Place.Root.Type).Element.Held!;
-                    var index = One(s.At);
-                    return [ShownAs(t, owner.ShownAt(s.From.Place.Root.Index), false, index.Type == PType.U32 ? index : Emit(v => new Conversion(v, ConvertOp.Wrap, index), "i", PType.U32))];
+                case Sampled s: {
+                    Value? past = null;
+                    foreach (var (index, stride) in s.Indices) {
+                        var at = One(index);
+                        at = at.Type == PType.U32 ? at : Emit(v => new Conversion(v, ConvertOp.Wrap, at), "i", PType.U32);
+                        var bytes = Emit(v => new Binary(v, Arith.Mul, Mode.Wrap, at, Constant(PType.U32, (uint)stride)), "t", PType.U32);
+                        past = past is null ? bytes : Emit(v => new Binary(v, Arith.Add, Mode.Wrap, past, bytes), "t", PType.U32);
+                    }
+                    return [ShownAs(s.Stored, owner.ShownAt(s.Field.Index) + s.Offset, past)];
                 }
                 case Invoke i: return Call(i);
                 default: throw new InvalidOperationException($"{e.GetType().Name} reached lowering; the checker lets it through only where it has a meaning");
@@ -718,9 +725,9 @@ public sealed class Lowering {
 
         /// <summary>
         /// A value of state as a shader has it, taken from the words that hold it: a byte or a u16 from its word, a fixed64 from two, and a fixed
-        /// number as a float32, between the tick before and now where that is asked. With an index, the element of an array that begins there.
+        /// number as a float32. One that no index chose lies between the tick before and now; an array's element, <paramref name="past"/> the place, is the newest.
         /// </summary>
-        Value ShownAs(PType t, int at, bool between, Value? index = null) {
+        Value ShownAs(PType t, int at, Value? past) {
             var (kind, size) = (t.Kind, t.Element.Width / 8);
             Value Of(Arith op, Value a, Value b, PType type) => Emit(v => new Binary(v, op, !type.IsFloat && op is (Arith.Add or Arith.Mul) ? Mode.Wrap : Mode.Proved, a, b), "t", type);
             Value Whole(Arith op, Value a, uint b) => b == 0 && op != Arith.And ? a : Of(op, a, Constant(PType.U32, b), PType.U32);
@@ -730,16 +737,17 @@ public sealed class Lowering {
             Value Pushed(string name, PType type) => Emit(v => new PushLoad(v, Frame.Name, name), name, type);
             Value From(string when, int lane) {
                 var bytes = (uint)(at + (lane * size));
-                var past = index is null ? null : Whole(Arith.Add, Of(Arith.Mul, index, Constant(PType.U32, (uint)(size * t.Lanes)), PType.U32), bytes);
+                var place = past is null ? null : Whole(Arith.Add, past, bytes);
                 var word = Pushed(when, PType.U32);
-                word = past is null ? Whole(Arith.Add, word, bytes / 4) : Of(Arith.Add, word, Whole(Arith.Shr, past, 2), PType.U32);
+                word = place is null ? Whole(Arith.Add, word, bytes / 4) : Of(Arith.Add, word, Whole(Arith.Shr, place, 2), PType.U32);
                 Value Load(uint next) => Emit(v => new ShownLoad(v, Whole(Arith.Add, word, next)), "word", PType.U32);
                 var low = Load(0);
                 if (size < 4) {
-                    var shift = past is null ? null : Whole(Arith.And, Whole(Arith.Shl, past, 3), 31);
+                    var shift = place is null ? null : Whole(Arith.And, Whole(Arith.Shl, place, 3), 31);
                     low = shift is null ? Whole(Arith.Shr, low, bytes % 4 * 8) : Of(Arith.Shr, low, Emit(v => new Prove(v, shift, 0, 31, false), "t", PType.U32), PType.U32);
                     var left = (uint)(32 - (size * 8));
-                    return kind is Kind.U8 or Kind.U16 ? Whole(Arith.And, low, uint.MaxValue >> (int)left)
+                    return kind == Kind.Bool ? Emit(v => new Compare(v, Cmp.Ne, Whole(Arith.And, low, 255), Constant(PType.U32, 0)), "t", PType.Bool)
+                        : kind is Kind.U8 or Kind.U16 ? Whole(Arith.And, low, uint.MaxValue >> (int)left)
                         : Of(Arith.Shr, Signed(Whole(Arith.Shl, low, left)), Constant(PType.I32, left), PType.I32);
                 }
                 return kind switch {
@@ -751,7 +759,7 @@ public sealed class Lowering {
             }
             Value One(int lane) {
                 var now = From("now", lane);
-                if (!between || !t.IsFixed) {
+                if (past is not null || !t.IsFixed) {
                     return now;
                 }
                 var before = From("before", lane);

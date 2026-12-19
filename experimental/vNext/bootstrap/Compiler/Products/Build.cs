@@ -34,7 +34,7 @@ public sealed class Stages {
 }
 
 /// <summary>A pass: its shaders, and the state fields it shows with where each lies in the bytes that are copied for it.</summary>
-public sealed record PassProduct(string Name, float[] Clear, Seq<(int Field, int Offset, int Size)> Fields, int Size, uint Vertices, Digest Vertex, Digest Fragment);
+public sealed record PassProduct(string Name, float[] Clear, Seq<(int Field, int Offset, int Size)> Fields, int Size, uint Vertices, uint Instances, Digest Vertex, Digest Fragment);
 
 /// <summary>
 /// What one module compiles to. The composer reads names and layouts only, never source, so anything that has these
@@ -157,8 +157,8 @@ public static class Builder {
     // ---- the pass
 
     static PassProduct Pass(ModuleSymbol symbol, byte[] vertex, byte[] fragment, Func<byte[], Digest> add) {
-        var (fields, size) = symbol.Pass!.Shown(symbol.State!);
-        return new PassProduct(symbol.Pass.Name, symbol.Pass.Clear, fields, size, (uint)symbol.Pass.Draw, add(vertex), add(fragment));
+        var (fields, size) = symbol.Pass!.Shown(symbol.State);
+        return new PassProduct(symbol.Pass.Name, symbol.Pass.Clear, fields, size, (uint)symbol.Pass.Draw, (uint)symbol.Pass.Instances, add(vertex), add(fragment));
     }
 
     // ---- the stub

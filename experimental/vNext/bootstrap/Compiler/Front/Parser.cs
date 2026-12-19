@@ -565,28 +565,6 @@ public sealed class Parser {
         while (Kind is not (TokenKind.End or TokenKind.CloseBrace) && !StartsItem()) {
             var p = Mark();
             switch (Word) {
-                case "read":
-                    Take();
-                    Expect(TokenKind.OpenBrace, "{");
-                    while (Kind is not (TokenKind.End or TokenKind.CloseBrace)) {
-                        if (Kind != TokenKind.Name) {
-                            Stray("what the pass reads (name: type = value)");
-                            continue;
-                        }
-                        var f = Mark();
-                        DeclaredName("what the pass reads", "at");
-                        Expect(TokenKind.Colon, ":");
-                        Type();
-                        Expect(TokenKind.Assign, "=");
-                        Expression();
-                        Close(f, SyntaxKind.ReadMember);
-                        if (Kind is not (TokenKind.CloseBrace or TokenKind.End)) {
-                            Expect(TokenKind.Comma, ",");
-                        }
-                    }
-                    Expect(TokenKind.CloseBrace, "}");
-                    Close(p, SyntaxKind.Reads);
-                    break;
                 case "vertex" or "fragment":
                     var kind = Is("vertex") ? SyntaxKind.Vertex : SyntaxKind.Fragment;
                     Take();
@@ -601,10 +579,15 @@ public sealed class Parser {
                 case "draw":
                     Take();
                     Expect(TokenKind.Number, "3");
+                    if (Accept(TokenKind.Comma)) {
+                        DeclaredName("how many of it", "instances");
+                        Expect(TokenKind.Assign, "=");
+                        Expect(TokenKind.Number, "8");
+                    }
                     Close(p, SyntaxKind.Draw);
                     break;
                 default:
-                    Skip("read, vertex, fragment or draw", ["read", "vertex", "fragment", "draw"], () => Word is "read" or "vertex" or "fragment" or "draw" || StartsItem());
+                    Skip("vertex, fragment or draw", ["vertex", "fragment", "draw"], () => Word is "vertex" or "fragment" or "draw" || StartsItem());
                     break;
             }
         }
@@ -1212,7 +1195,9 @@ public sealed class Parser {
                 callable = false;
             } else if (Kind == TokenKind.OpenBracket && !OnNewLine) {
                 Take();
-                Expression();
+                if (Kind != TokenKind.Range || KindAt(1) != TokenKind.CloseBracket) {
+                    Expression();
+                }
                 if (Accept(TokenKind.Range)) {
                     if (Kind != TokenKind.CloseBracket) {
                         Expression();

@@ -28,28 +28,28 @@ public static class StdLaws {
             if got == 0 or got == 18446744073709551615 { return 5 }
             at = wrap(at + got)
           }
-          let out = stack(48)
+          let out = stack([u8; 48])
           let text = stack(112)
           if Bytes.equal(a = mode, b = "whole", count = 6) {
-            Sha384.hash(data = data, count = size, out = out)
-            Bytes.hex(to = text, from = out, count = 48)
+            Sha384.hash(data = claim([u8], data, min(size, 4294967295)), out = out)
+            Bytes.hex(to = text, from = address(out), count = 48)
             Os.out(bytes = text, count = 96)
             Os.out(bytes = "\n", count = 1)
             return 0
           }
-          let context = stack(208)
+          let h = stack(Sha384.Hash)
           for n in 0..min(size, 4096) + 1 bound 4097 {
-            Sha384.begin(context = context)
+            Sha384.begin(h = &h)
             var done: u64 = 0
             var k: u64 = n % 6
             while done < n bound 4096 {
               let part = min(pieces[k % 6], wrap(n - done))
-              Sha384.update(context = context, data = data + done, count = part)
+              Sha384.update(h = &h, data = claim([u8], data + done, part))
               done = wrap(done + part)
               k = wrap(k + 1)
             }
-            Sha384.finish(context = context, out = out)
-            Bytes.hex(to = text, from = out, count = 48)
+            Sha384.finish(h = &h, out = out)
+            Bytes.hex(to = text, from = address(out), count = 48)
             Os.out(bytes = text, count = 96)
             Os.out(bytes = "\n", count = 1)
           }
@@ -117,7 +117,7 @@ public static class StdLaws {
             let message_length = u64(load(u32, all + at))
             let message = all + at + 4
             at = wrap(at + 4 + message_length)
-            let ok = key_length == 97 and signature_length == 96 and P384.verify(message = message, count = message_length, signature = signature, key = key)
+            let ok = key_length == 97 and signature_length == 96 and P384.verify(message = claim([u8], message, min(message_length, 4294967295)), signature = claim([u8], signature, 96), key = claim([u8], key, 97))
             Os.out(bytes = if ok then "1\n" else "0\n", count = 2)
           }
           return 0

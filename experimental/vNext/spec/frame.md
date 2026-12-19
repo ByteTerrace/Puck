@@ -76,15 +76,16 @@ NVIDIA's `Local Memory Size` can be 68719476736 on spill-free code.
 
 ## 3. What a shader reads
 
-In `lang.md` §1, `draw 3` draws one unculled triangle-list instance (`firstVertex = 0`, `firstInstance = 0`, full
+In `lang.md` §1, `draw 3` draws one unculled triangle-list instance, `draw 3, instances = 8` eight of them (`firstVertex = 0`, `firstInstance = 0`, full
 positive-height viewport, linear RGBA tuples), with `corner(0..2)` giving `(-0.5, -0.5)`, `(0, 0.5)` and `(0.5, -0.5)`.
-Bind `i` to the vertex index, `position` to clip position and `color0` to location 0.
+Bind `i` to the vertex index, `n` to the instance index, `position` to clip position and `color0` to location 0.
 
 State reaches both graphics stages as the bytes it has in memory, in one storage buffer of `u32` words at set 0,
 binding 0. A prepared program owns the buffer, in memory of the machine's that the processor writes and that needs no
 flush, with room for each frame in flight. Under the pin the frame thread copies a present slot's two halves into this
 frame's room (`layout.md` §10), and the shaders take the words apart: a `u8`, `i8`, `u16` or `i16` from its word, a
-`fixed64` from two as `i32(high) × 65536 + low / 65536`. Fixed fields lie between the halves, arrays are the newest half's.
+`fixed64` from two as `i32(high) × 65536 + low / 65536`. Fixed fields lie between the halves. What an index chose is the newest half's: an
+array may be a ring, whose slot held something else a tick ago.
 
 Every pipeline has one layout: that set, and 12 pushed bytes {u32 now, u32 before, float32 between}. `now` and `before`
 are the words where the pass's fields begin in the two halves, the same word where the previous half is not valid.
@@ -100,7 +101,7 @@ off  size    field
 16   16      float32 clear[4] (linear RGBA)
      N passes, each:
        D vertex, D fragment
-       u32 vertices
+       u32 vertices, u32 instances
        u32 shown: where in the present block its fields begin, a multiple of 16, or 0xFFFFFFFF when it shows nothing
 ```
 
@@ -197,4 +198,4 @@ again. `played/run` uses the kernel's count or, on Windows, its vertical blank e
 
 The slice clears the swapchain to `(0.05, 0.05, 0.08, 1)` and draws three vertices. Its present block is the 16 bytes of `pos`, so
 `shown` is 0 and a frame's room is 64 bytes: the half before, then the newest. In the second frame in flight `before` is word 16
-and `now` is word 20. The vertex stage takes `pos` from words 0 to 3 past each. Size and color are constants in the shaders.
+and `now` is word 20. The vertex stage takes `pos` from words 0 to 3 past each. Size and color are constants of the shaders.

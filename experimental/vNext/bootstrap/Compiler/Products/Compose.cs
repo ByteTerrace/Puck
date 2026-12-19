@@ -218,7 +218,7 @@ public static class Composer {
             present.AddRange(pass.Fields.Select(f => new Copy(blocks[b].Offset + (uint)offsets[f.Field], from + (uint)f.Offset, (uint)f.Size)));
             end = pass.Size > 0 ? from + (uint)pass.Size : end;
             clear ??= pass.Clear;                  // the first pass's; the others draw over what is there
-            passes.Add(new FramePass(pass.Vertex, pass.Fragment, pass.Vertices, pass.Size > 0 ? from : FramePass.Nothing));
+            passes.Add(new FramePass(pass.Vertex, pass.Fragment, pass.Vertices, pass.Instances, pass.Size > 0 ? from : FramePass.Nothing));
         }
         var frame = clear is null ? null : new FrameProgram(clear, passes.ToArray());
         frame?.Validate(end);

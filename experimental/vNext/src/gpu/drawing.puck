@@ -21,7 +21,7 @@ const magic_puck: u32 = 0x4B435550      // PUCK
 const magic_frame: u32 = 0x034D5246     // FRM 03
 
 struct Program { puck: u32 frame: u32 target: u32 passes: u32 clear: [float32; 4] }
-struct Pass { vertex: [u8; 32] fragment: [u8; 32] vertices: u32 shown: u32 }
+struct Pass { vertex: [u8; 32] fragment: [u8; 32] vertices: u32 instances: u32 shown: u32 }
 
 /// What an image is used for, before or after a transition.
 export enum Access: u32 {
@@ -746,7 +746,7 @@ fn read_slot(s: &Prepared, region: ptr, i: u64, n: u64, into: ptr, copy: &Slot) 
   if slot == null { return Read.nothing }
   let same = digest_equal(a = address(Presents.Slot(slot).schema), b = address(s.schema))
   if same {
-    Bytes.copy_wide(to = into, from = Presents.before(slot = slot), count = shown_bytes(fields = s.fields))
+    Bytes.copy(to = into, from = Presents.before(slot = slot), count = shown_bytes(fields = s.fields))
     copy.previous = Presents.Slot(slot).flags & 1 != 0
     copy.tick = Presents.Slot(slot).tick
   }
@@ -906,7 +906,7 @@ fn draw(d: &Device.Block, w: &Block, commands: ptr, pass: &Pass, through: &Pipel
     d = &d.vk,
     commandBuffer = commands,
     vertexCount = pass.vertices,
-    instanceCount = 1,
+    instanceCount = pass.instances,
     firstVertex = 0,
     firstInstance = 0,
   )
