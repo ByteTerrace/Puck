@@ -413,9 +413,10 @@ public static class X64Programs {
             var (carries, step, start) = (rng.Next(2) == 0, rng.Next(1, 3), rng.Next(0, 3));
             // How far before zero it begins: an unsigned one then passes the end of its type.
             var back = carries && rng.Next(3) == 0 ? rng.Next(1, 5) : 0;
+            var ends = carries && back == 0 && rng.Next(2) == 0;
             if (carries) {
                 var first = Def(type, $"const {type} {(back > 0 ? type[0] == 'i' ? -back : Int.MaxOf(Kinds.Named(type)!.Value) - back + 1 : start)}");
-                Line($"%{result} = loop bound {bound} carry(%{name}: {type} = %{first}) -> ({type}) {{");
+                Line($"%{result} = loop bound {bound}{(ends ? " ends" : "")} carry(%{name}: {type} = %{first}) -> ({type}) {{");
             } else {
                 (type, step, start) = ("u32", 1, 0);
                 Line($"loop %{name} bound {bound} {{");
@@ -436,7 +437,10 @@ public static class X64Programs {
                 var go = rng.Next(3) == 0 ? $" while %{Value("bool")}" : "";
                 if (carries) {
                     var next = Def(type, $"{(back > 0 ? "add.wrap" : Pick("add", "add.wrap"))} %{name}, %{Def(type, $"const {type} {step}")}");
-                    if (rng.Next(3) == 0) go = $" while %{Def("bool", $"lt %{next}, %{Def(type, $"const {type} {rng.Next(1, 12)}")}")}";
+                    if (ends || rng.Next(3) == 0) {
+                        var limit = ends ? start + step * rng.Next(1, bound + 1) : rng.Next(1, 12);
+                        go = $" while %{Def("bool", $"lt %{next}, %{Def(type, $"const {type} {limit}")}")}";
+                    }
                     Line($"next %{next}{go}");
                 } else {
                     Line($"next{go}");

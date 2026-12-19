@@ -453,11 +453,22 @@ public sealed class Lowering {
                 var (start, end) = (One(c.First), One(c.Last));
                 var any = Emit(v => new Compare(v, Cmp.Lt, start, end), "any", PType.Bool);
                 Either(any, merged, () => {
+                    // In this arm end > start. Their distance fits an unsigned word even across zero.
+                    if (c.Last.Range.High - c.First.Range.Low > c.Bound) {
+                        var distance = first == 0 ? end : Emit(v => new Binary(v, Arith.Sub, Mode.Wrap, end, start), "distance", type);
+                        var word = type.IsSigned ? PType.Of(type.Width switch {
+                            8 => Kind.U8, 16 => Kind.U16, 32 => Kind.U32, 64 => Kind.U64, _ => Kind.U128,
+                        }) : type;
+                        Value As(Value x, PType t) => x.Type == t ? x : Emit(v => new Conversion(v, ConvertOp.Wrap, x), "bits", t);
+                        var count = Emit(v => new Binary(v, Arith.Min, Mode.Proved, As(distance, word), Constant(word, (UInt128)c.Bound)), "count", word);
+                        var step = As(count, type);
+                        end = first == 0 ? step : Emit(v => new Binary(v, Arith.Add, Mode.Wrap, start, step), "end", type);
+                    }
                     now[c.Counter] = [start];
                     Loop([c.Counter, .. merged], c.Bound, null, () => Run(c.Body), leaves, () => {
                         now[c.Counter] = [Emit(v => new Binary(v, Arith.Add, Mode.Proved, now[c.Counter][0], Constant(type, 1)), c.Counter.Name, type)];
                         return Emit(v => new Compare(v, Cmp.Lt, now[c.Counter][0], end), "more", PType.Bool);
-                    });
+                    }, ends: true);
                 }, () => { });
             }
             AfterLoop(c.Body);
@@ -469,7 +480,7 @@ public sealed class Lowering {
         /// A loop that carries <paramref name="merged"/>. <paramref name="again"/> says whether to run once more and is
         /// asked only where the body did not leave; null runs it to its bound.
         /// </summary>
-        void Loop(List<Variable> merged, long bound, Action<Value>? index, Action body, bool leaves, Func<Value>? again) {
+        void Loop(List<Variable> merged, long bound, Action<Value>? index, Action body, bool leaves, Func<Value>? again, bool ends = false) {
             if (leaves && !merged.Contains(left)) {
                 merged = [.. merged, left];
             }
@@ -509,7 +520,7 @@ public sealed class Lowering {
             var region = new Region(ps.ToArray(), regions.Pop().Instrs.ToArray());
             now = before;
             var results = merged.Select(v => now[v].Select(x => new Value(Fresh(v.Name), x.Type)).ToArray()).ToList();
-            Add(new Pir.Loop(results.SelectMany(r => r).ToArray(), index is not null, bound, inits, region));
+            Add(new Pir.Loop(results.SelectMany(r => r).ToArray(), index is not null, bound, inits, region, ends));
             for (var i = 0; i < merged.Count; i++) {
                 now[merged[i]] = results[i];
             }

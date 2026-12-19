@@ -278,9 +278,9 @@ public sealed partial class Emitter {
     /// <summary>Whether an operation is made of no instruction: a label, or moves between registers that became one.</summary>
     bool Nothing(Operation o) => o.Code == Code.Label || o.Code == Code.Moves && o.Defines.Zip(o.Uses).All(m => m.Second.IsRegister && homes.Homes[m.First] == HomeOf(m.Second));
 
-    /// <summary>The operation after one that is not a label, and where nothing but such lies between.</summary>
+    /// <summary>The next operation that emits code. Reached has already redirected jumps past empty moves.</summary>
     int Next(int i) {
-        for (i++; f.Operations[i].Code == Code.Label; i++) { }
+        for (i++; Nothing(f.Operations[i]); i++) { }
         return i;
     }
 

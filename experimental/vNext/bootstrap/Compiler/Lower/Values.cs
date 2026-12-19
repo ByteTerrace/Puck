@@ -455,7 +455,7 @@ public sealed class Values {
         var end = (Next)body.Body[^1];
         var moves = walk.Moving.Select(m => new Offset(Fresh(PType.Ptr), m.At, m.Step)).ToArray();
         return new Loop(More(l.Results, walk.Moving.Select(_ => Fresh(PType.Ptr))), l.Index, l.Bound, More(inits, walk.Moving.Select(m => m.Start)),
-            new Region(More(ps, walk.Moving.Select(m => m.At)), More(body.Body.Take(body.Body.Count - 1), moves.Append<Instr>(end with { Values = More(end.Values, moves.Select(m => m.Result)) }))));
+            new Region(More(ps, walk.Moving.Select(m => m.At)), More(body.Body.Take(body.Body.Count - 1), moves.Append<Instr>(end with { Values = More(end.Values, moves.Select(m => m.Result)) }))), l.Ends);
     }
 
     /// <summary>What a turn adds to a parameter, as a constant modulo 2^64, when its next value is the body's own sum of the two.</summary>

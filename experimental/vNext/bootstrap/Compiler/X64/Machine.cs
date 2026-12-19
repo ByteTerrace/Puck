@@ -736,8 +736,9 @@ public sealed partial class Selector {
         var once = l.Bound == 1;
         var inits = l.Inits.SelectMany(Of).ToList();
         // A value the loop steps by a constant from a constant counts the turns itself, and the count is it.
-        var (stepped, last) = counted || once ? default : Counted(l);
-        var own = counted || !once && stepped is null;
+        var ends = l.Ends && !counted;
+        var (stepped, last) = counted || once || ends ? default : Counted(l);
+        var own = counted || !once && !ends && stepped is null;
         Moves([.. own ? [counter] : Array.Empty<Operand>(), .. carried], [.. own ? [Operand.Const(counted ? 0 : (ulong)l.Bound)] : Array.Empty<Operand>(), .. inits]);
         var (head, turn, end) = (Label(), Label(), Label());
         var results = l.Results.SelectMany(Define).ToList();
@@ -769,7 +770,7 @@ public sealed partial class Selector {
             }
             turns.Add((made.Operations.Count, given));
             Add(new Operation(Code.Moves, [], []));
-            Jump(turn);
+            Jump(ends ? head : turn);
         });
         // What begins as a constant and is that again on every way round is not carried: it is the constant, here and after.
         var moving = Enumerable.Range(0, carried.Count).Where(k => !inits[k].IsConstant || turns.Exists(t => t.Given[k] != inits[k])).ToList();
@@ -777,7 +778,7 @@ public sealed partial class Selector {
             var moved = moving.Where(k => carried[k] != given[k]).ToList();
             made.Operations[at] = new Operation(Code.Moves, [.. moved.Select(k => carried[k].Register)], [.. moved.Select(k => given[k])]);
         }
-        if (!once) {
+        if (!once && !ends) {
             Mark(turn);
             if (stepped is not null) {
                 Add(new Operation(Code.JumpUnless, [], [One(stepped), Operand.Const(last)]) { Cmp = Cmp.Eq, Kind = stepped.Type.Kind, Number = head });
