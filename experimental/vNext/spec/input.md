@@ -33,9 +33,10 @@ u16  n, events[n]            {u16 port, D sender world, u64 seq, u32 length, byt
 u16  n, acks[n]              {u16 port, u64 floor}: event outbound ports (INP06, INP09), sorted by port, unique
 ```
 
-Commands and samples are validated against their layout descriptors before copy (`spec/layout.md` §8, `INP14`). Seat and
-port numbers index the proposed plan when `switch plan` is present (even if migration refuses at that tick) and the
-running plan otherwise.
+Seat and port numbers are zero-based indices into the proposed plan on a switch (even on refusal) and the running
+plan otherwise. A missing index or wrong kind gives `INP06`. Check commands and samples against their layouts before copying (`layout.md` §8, `INP14`).
+Supply pre-route `EventState(peer, floor or acked, next_seq)` to `TickInput.Check` for delivery. Without it the
+checker cannot test pending events, sender identity, sequence continuity or acknowledgements against live state.
 
 A **recording** captures seat commands from tick 1 without gaps (`INP11`, `INP21`):
 
@@ -43,11 +44,11 @@ A **recording** captures seat commands from tick 1 without gaps (`INP11`, `INP21
 recording = tag("puck.recording.v1") ‖ world[32] ‖ TickInput_1 ‖ TickInput_2 ‖ …
 ```
 
-When booted with `record` (`puck run --record`), a node records each device world started at genesis (commands only, up
-to 16 MiB, omitting switches; worlds resumed from checkpoints are not recorded) and logs `recorded <n> ticks as <hash>`
-on exit. Replaying that recording under the same plans and switches reproduces every tick's chain and state hash for a
-single-authority (epoch 0) world without port deliveries. Open: general replay of sealed `TickInput` streams across port
-deliveries and authority epochs.
+With `puck run --record`, a device world starting at genesis records commands only, through the last whole tick
+that fits in 16 MiB. If allocation succeeds the node stores the recording at exit and logs `recorded <n> ticks as <hash>`.
+Playback substitutes record `t` for device commands, seals switches separately and stops after the last record.
+For a single authority at epoch 0 without ports, the same genesis plan and sealed switches reproduce the chain
+and state hash at each tick. Open: replay sealed inputs across port deliveries and authority epochs.
 
 ## 3. The chain
 
@@ -67,9 +68,11 @@ lease       = lease body ‖ signer[32] ‖ str scheme ‖ u32 n ‖ sig[n]     
 checkpoint  = tag("puck.checkpoint.v2") ‖ world[32] ‖ u32 epoch ‖ u64 tick ‖ chain[32] ‖ plan[32] ‖ state[16] ‖ snapshot[32]
 ```
 
-Signatures follow `spec/release.md` §0. Epoch 0 is signed by `owner` (`from tick = 1`, zero checkpoint and previous
-lease) and epoch `e + 1` by epoch `e`'s holder. A `checkpoint` binds the 16-byte `state` fingerprint (`spec/layout.md`
-§9) and `snapshot`, the SHA-256 of the raw arena bytes. Open: multi-node lease verification and authority transfer.
+Sign the body alone and hash the entire signed record. Follow `release.md` §0. Wrong scheme or length gives
+`INP17`, wrong signer or failed verification `INP18`, high S `INP19` and out-of-range scalars `INP20`.
+The owner signs epoch 0 from tick 1 with zero checkpoint and previous lease. The checkpoint names the plan,
+chain, state fingerprint and SHA-256 of the raw arena after its tick. Version 1 is refused (`INP01`, `NOD16`).
+Open: verify lease succession at transfer. Only the previous holder signs epoch `e + 1`, naming its last checkpoint, the previous lease and the next tick.
 
 **Resume:** on clean exit a node persists each ticked world's checkpoint and arena snapshot (`spec/release.md` §4).
 Booted with a checkpoint (`spec/abi.md` §1), it maps `plan`, restores `snapshot` (`LAY10` and `state` match, `NOD17`),
@@ -77,14 +80,15 @@ adopts `chain` and `epoch`, and sequences `tick + 1` next, never falling back to
 - If the newer checkpoint or snapshot is missing, damaged, for another world (`NOD16`), fails `LAY10` or `state` match
   (`NOD17`), or its plan is refused, the node logs the failure and resumes from `older` (refusing to start the world if
   `older` also fails).
-- If a file is held open by another program (`NOD20`), a product fetch fails (`NOD06`), or OS/code-pool admission fails,
-  the node retries held reads for up to 15 s and then leaves the world unstarted for this run without falling back to
-  `older` or altering its install-record line.
+- A held file (`NOD20`), network failure (`NOD06`) or shortage of pages or pool space says nothing about the save.
+  Retry for up to 15 s, then leave the world stopped with both saves intact. Reverting could fork the world.
+- Resume replay at the next record, skipping past scheduled switches. For devices, offer a different boot plan
+  from the next tick.
 
 ## 5. Ports
 
-Port states live in `_world` (`spec/layout.md` §6). With capacity `c`, max payload `m`, and entry stride
-`e = round(16 + m, 8)`:
+Port states occupy `_world` (`layout.md` §6). Let `align` be the sampled record alignment, `c` the event capacity,
+`m` the maximum payload and `e = round(16 + m, 8)` the entry stride. Padding and unused payload bytes are zero.
 
 ```
 Sampled inbound (kind 1), size round(round(40, align) + record size, max(8, align))
@@ -105,13 +109,16 @@ Event inbound (kind 2), size 48 + c × e
 48  entries[c]        {u64 seq, u32 length, u32 0, bytes[m]}
 ```
 
-**Applying `TickInput_t`:** (1) clear every seat command and inbound event `count` and entries; (2) apply `routes`
-(changing inbound `source` resets `floor` to 0; changing outbound `destination` requires `acked = next_seq - 1`,
-`INP15`, and resets `next_seq = 1` and `acked = 0`; repeating the current route is a no-op); (3) write `commands`;
-(4) write `samples`; (5) write `events` (requiring nonzero bound `source == sender`, `INP16`, and consecutive `seq` from
-`floor + 1`, `INP08`, advancing `count` and `floor`); (6) apply `acks` (`acked < floor < next_seq`, `INP09`, zeroing
-entries `acked + 1 .. floor` and setting `acked = floor`). Open: runtime port execution (`NOD01` today), event
-retransmission transport, route generations across re-routing, and world crossing.
+`TickInput.Check` validates the records in application order. The node refuses ports and exports (`NOD01`).
+1. Clear seat commands and inbound event counts and entries. Keep the last sample until replaced.
+2. Apply routes. An unchanged peer does nothing. Changing source resets the floor. Changing destination requires
+   `acked = next_seq − 1` (`INP15`), then resets `next_seq` to 1 and `acked` to 0.
+3. Copy commands, then samples including sender and tick.
+4. Fill inbound entries from index zero in sequence, advancing count and floor. Require the bound nonzero
+   source (`INP16`) and consecutive numbers from `floor + 1` (`INP08`).
+5. For each acknowledgement require `acked < floor < next_seq` (`INP09`). Zero entries `acked + 1 … floor`
+   and set `acked = floor`.
+Open: emit in schedule then call order, refuse full queues, retry pending events and acknowledge only committed ticks. Distinguish route generations before reusing sequence numbers for crossing.
 
 ## 6. Prepare, switch and report
 
@@ -121,9 +128,13 @@ prepare body = tag("puck.prepare.v1") ‖ world[32] ‖ u32 epoch ‖ node[32] �
 prepare      = prepare body ‖ str scheme ‖ u32 n ‖ sig[n]
 ```
 
-Prepare maps candidate `B`, builds pipelines (`spec/frame.md` §2) and reserves resources (`spec/budget.md` §5) off the
-frame thread; at switch tick `T`, migration runs (`spec/plan.md` §4, §6). Per-release reports (`spec/channel.md` §6) are
-LF-terminated ASCII with printable ASCII `reason` (`0x20..0x7e`, checked on wire bytes before text decoding, `INP12`):
+The worker maps B beside A, reserves memory and a retirement place, then stores a ready acknowledgement
+(`budget.md` §5). The swapchain worker separately prepares pipelines when the frame requests that scene.
+A live offer names the earliest switch tick. A scheduled switch must be ready at its exact tick (`NOD15`).
+Prepare failure leaves A running without a switch. Migration refusal keeps the switch in the chain (`plan.md` §4).
+A new release naming the current plan gets its original activation tick. Roll back by offering a later release.
+Sign the first seven ASCII lines including each LF. Use lowercase hex and decimal without leading zeros.
+A refusal needs a nonempty printable ASCII reason (`0x20..0x7e`). Check bytes before decoding (`INP12`).
 
 ```
 puck-report 1
@@ -136,14 +147,17 @@ outcome accepted <tick>          or: outcome refused <tick, or 'prepare'> <reaso
 signature ecdsa-p384-sha384 <192 hex>
 ```
 
-Open: `src/node/scheduler.puck` stores unsigned local prepare and report bodies with `node` zero and posts neither.
+The node stores unsigned prepare and report bodies locally with zero node ID. The signed formats above are
+implemented in the bootstrap libraries. Open: sign and send acknowledgements and reports from the node.
 
 ## 7. Device events
 
-The platform thread writes raw events into a 64-aligned SPSC ring (`u32 capacity` power of two at 0, `u32 0` at 4,
-`u64 written` at 8, `u64 read` at 16, 40 zero bytes at 24, and `events[capacity]` `{u16 kind, u16 code, u32 device,
-i32 value, u32 milliseconds}` at 64). The platform writes nothing while `capacity` is zero and drops events when
-`written - read = capacity`; `milliseconds` counts modulo 2^32 since the `os` module opened.
+The platform produces events and the tick thread consumes them at tick boundaries. The 64-aligned ring holds
+`u32 capacity` (1024, a power of two), four zero bytes, `u64 written`, `u64 read` and 40 zero bytes.
+At `64 + 16 × (n mod capacity)` store event `n` as `{u16 kind, u16 code, u32 device, i32 value, u32 milliseconds}`.
+Write the event before releasing `written`. Acquire that count before reading and release `read` after consumption
+(`pir.md` §3.4). Write nothing at zero capacity. A full ring drops ordinary events. Time since open wraps at
+2^32 ms and serves only for latency. Device IDs stay constant while connected.
 
 | Kind | Code | Value |
 |---|---|---|
@@ -155,10 +169,10 @@ i32 value, u32 milliseconds}` at 64). The platform writes nothing while `capacit
 | 6 pointer button | `1` left, `2` right, `3` middle, `4` X1, `5` X2 | `1` down, `0` up |
 | 7 window | `1` size; `2` close | `width × 2^16 + height`; `0` |
 
-Focus loss or controller disconnect releases held controls, and pads continue polling while the window is dragged or
-minimized. Pads are numbered in first-seen order (`n → seat n`), with `Stick` taking left axes and buttons
-`0x130..0x13f` (`bit = code - 0x130`). Open: `src/os/linux/linux.puck` emits window events (dropped when full), four
-stick axes and buttons `0x130..0x13f` from one evdev pad only.
+Windows releases keys on focus loss and pad controls on disconnect, polls during drags and retries pending close
+and size events. Linux sends window events, four axes and buttons `0x130..0x13f` from one evdev pad, preferring
+Steam Input `28de:11ff`. The node numbers up to four pads in first-seen order. Seat `n` takes pad `n`'s left axes
+and buttons `0x130..0x13f` (bit `code − 0x130`) as a `Stick`. Other events have no seat mapping.
 
 ## Refusals
 
@@ -178,13 +192,10 @@ stick axes and buttons `0x130..0x13f` from one evdev pad only.
 | `INP16` | `port {port}'s event comes from {sender}, not its source {source}; record events from the port's source only` |
 | `INP21` | `the recording's tick {tick} holds {what}; a recording holds commands only, so record the seats and let the authority seal the rest` |
 
-Other input refusal codes (`Input.cs`, `P384Signature.cs`): `INP01`, `INP03`, `INP06`, `INP12`, `INP17`, `INP18`,
-`INP19`, `INP20`.
-
 ## Vectors
 
-[`input/`](vectors/README.md#input) (`in.port-state` and `in.peer` supply pre-route `EventState` to `TickInput.Check`),
+The [input vectors](vectors/README.md#input) give pre-route state in `in.port-state` and `in.peer`. See also
 [`recording/`](vectors/README.md#recording), [`chain/`](vectors/README.md#chain), [`lease/`](vectors/README.md#lease),
 [`checkpoint/`](vectors/README.md#checkpoint), [`prepare/`](vectors/README.md#prepare) and
-[`report/`](vectors/README.md#report) (signed under the public test keys of `spec/release.md`, node scalar
-`SHA-384(tag("puck.test.node.ecdsa"))`).
+[report](vectors/README.md#report). Signed vectors use the public test keys of `release.md` and node scalar
+`SHA-384(tag("puck.test.node.ecdsa"))`.

@@ -1,7 +1,7 @@
 # Layout
 
-Machine-independent byte layouts, `PUCKLAY` descriptors, field and enum lineage, pools and handles, restore checks, the
-XXH3-128 state hash and triple-buffered present slots (`bootstrap/Formats/Layout.cs`, `StateHash.cs`).
+A layout fixes the same bytes on every machine. No block contains a pointer, code address or OS handle.
+`bootstrap/Formats/Layout.cs` defines the descriptors and `StateHash.cs` checks restored bytes.
 
 ## 1. Blocks and rules
 
@@ -36,14 +36,16 @@ All multi-byte values are little-endian. Scalars have natural size equal to alig
 |---|---|
 | `0` | `occupancy: [u64; W]`: bit `i % 64` of word `i / 64` is 1 while slot `i` is live; bits `≥ N` are zero |
 | `8W` | `generation: [u32; N]` |
-| `round(8W + 4N, a)` | `slot: [T; N]`; total pool size `round(slots + N × stride, max(8, a))` |
+| `round(8W + 4N, a)` | `slot: [T; N]` at `slots`. Total pool size is `round(slots + N × stride, max(8, a))` |
 
-**Insert** chooses the lowest index `i` with occupancy bit `i` clear and `generation[i] ≠ 0xFFFFFFFF`, sets the bit,
-increments `generation[i]` and returns `(i, generation[i])` (or none when full). **Remove** clears the bit and zeroes
-slot `i`, preserving `generation[i]`; a slot removed at `0xFFFFFFFF` is permanently retired. Generations start at 0, so
-`(0, 0)` is the null handle and never live. Each handle type names its pool's field path in the same block (`LAY13`) and
-cannot appear in ports or exports (`LAY09`). Growing a pool zero-extends; shrinking to `M` refuses at the switch tick if
-any slot `≥ M` is live and zeroes handles into that pool whose index is `≥ M`.
+The occupancy bits and generations determine allocation without a free list. Insert into the lowest free slot whose
+generation is below `0xFFFFFFFF`. Set its bit, increment its generation and return both index and generation. A full
+pool returns none. Removal clears the bit and slot bytes but keeps the generation, retiring the slot at `0xFFFFFFFF`.
+Generations start at zero. A handle `(i, g)` is live only in its named pool when slot `i` is occupied and has generation
+`g ≠ 0`. The null handle is `(0, 0)`. The pool path must resolve within the block (`LAY13`).
+Growing a pool zero-extends it. Shrinking to `M` refuses at the switch if any slot from `M` on is live. Clear handles
+into the discarded range so stale handles cannot revive on regrowth.
+Open: the node refuses pools, handles and streams (`NOD02`). Keep handles out of ports and exports (`LAY09`).
 
 ## 4. The layout descriptor
 
@@ -64,44 +66,50 @@ Each type record begins with `u8 kind` and three zero bytes (`LAY01` on truncati
 - `16` `vecN<T>`, `17` `[T; N]`, `19` `pool<T, N>`: `u32 element`, `u32 N`.
 - `18` struct: `u32 F`, `F` fields `{str key, str name, u32 type, u32 offset, u16 was_count, str was[]}`, `u16 retired_count, str retired[]`.
 - `20` `handle`: `str pool` (field path in this block).
-- `24` enum or set: `u32 element` (`u8`..`i64`), `u32 form` (0 enum, 1 set), then live and retired lists `u32 count, {str key, u64 number, u16 was_count, str was[]}[]` (signed values sign-extended).
+- `24` enum or set: `u32 element` (type index for `u8`..`i64`), `u32 form` (0 enum, 1 set), then two lists, live first, each `u32 count, {str key, u64 number, u16 was_count, str was[]}[]` (signed values sign-extended).
 
-Default runs record sorted maximal stretches of non-zero default bytes inside the block (`LAY12`); `state` default
-images must pass §8's checks with all streams zero (`LAY10`). **Canonical form** (`LAY99`) lists deduplicated types
-children-first in post-order (`LAY03`), struct fields in declaration order, enum live and retired entries in ascending
-numeric order, and §2 sizes and offsets (`LAY05`).
+Start with a zero block. Default runs give the sorted maximal stretches of nonzero bytes inside it (`LAY12`).
+State defaults must pass §8 with streams zero. Genesis seeds them by path (`arithmetic.md` §4).
+For canonical bytes (`LAY99`), visit fields in declaration order and emit each structurally distinct type on its
+first post-order visit. Every type index points backward (`LAY03`). Sort each enum list by number and use §2's
+sizes, alignments and offsets (`LAY05`).
 
 ## 5. Field identity and lineage
 
 Keys are `1..64` ASCII characters of `[A-Za-z0-9_]` (`LAY11`). A rename (`level: fixed = 0 from height`) retains prior
 keys in `was`, and removing a field records its key and lineage in `retired`. Within a struct or enum, live keys, `was`
 entries and retired keys are pairwise distinct (`LAY06`), and live and retired enum numbers are pairwise distinct and in
-range (`LAY15`). Field paths join keys from the root with `/` (`body/vel`).
+range (`LAY15`). Keep all earlier aliases across edits, including those of retired values. A field path joins keys
+from the root with `/` (`body/vel`). Array elements share a path, so they cannot seed distinct streams.
+For source fields the display name equals the key. Instances have their own key and `was` in the plan.
 
 ## 6. The world arena
 
 A world's arena holds values and handles only, sized to a multiple of 4096 bytes with zeroed gaps:
-1. Block 0 (`_world`) at offset 0 (`state` rule): `seat_<key>` sorted by seat key; `port_<key>` sorted by port key
-   (structs of `spec/input.md` §5 with `[u8; 32]` digests and `{seq: u64, length: u32, zero: u32, bytes: [u8; max]}`
-   entries, defaulting to zero except outbound `next_seq = 1`); and `prev_<i>` shadows in plan order.
-2. Instance blocks in plan order, each at a 64-byte-aligned offset.
+1. At offset zero, `_world` holds seats by key, ports by key, then `prev` shadows in plan order. Prefix keys
+   with `seat_` or `port_` but keep the unprefixed display name. A seat holds its command. Sampled port members
+   are `sender: [u8; 32]`, `sender_tick: u64` and `record` in order. Event ports follow `input.md` §5. Defaults
+   are zero except outbound `next_seq = 1`. Shadow `prev_<i>` has its source field's path as name and its type.
+2. Instance blocks follow in plan order at 64-byte boundaries.
 
 ## 7. Zeroing, and what migrations derive
 
-Padding, arena gaps, free pool slots and pool bits `≥ N` are zero at every tick boundary. Between descriptors matched by
-instance and field key or `was`, migrations (`spec/plan.md` §6) derive: byte copies for unchanged, moved or renamed
-fields; default values (and `seed` for streams) for added fields; drops for removed fields whose keys and lineage appear
-in `retired` (`LAY07`; `_world` seats, ports and `prev` shadows drop without retirement); exact widening (`i8→…→i64`,
-`u8→…→u64`, unsigned to wider signed, `fixed32→fixed`), lifted over vectors, non-shrinking arrays, pools and structs;
-and enum/set or integer↔enum/set copies or widenings when every old value is kept or retired with its original number
-(`LAY07`, `LAY08`). Any other change is refused (`LAY08`) unless an authored `migrate` assigns the field.
+Padding, gaps, free slots and unused occupancy bits are zero at tick boundaries. Derive migrations (`plan.md` §6)
+by matching each new instance and field to its old key, directly or through `was`.
+- Copy unchanged values even when moved. Additions keep defaults and seed streams. Record each dropped block or
+  field path once in `Derive.Result.Dropped`. Removed fields must retire all keys (`LAY07`) except in `_world`.
+- Widen integers through 128 bits, preserving signedness or going unsigned to wider signed. Sign-extend `fixed32`
+  to `fixed`. Recurse through structs, equal-width vectors, nonshrinking arrays and pools (§3).
+- Between an integer and an enum or set, copy or widen the number. Between two enums or two sets also preserve
+  each value by key or alias, or retire it. Lost lineage is `LAY07`. Retired numbers stay reserved because live
+  state can hold them. A changed live number or other nonderivable change needs an authored migration (`LAY08`).
 
 ## 8. Restore
 
-Before use, restored bytes are checked against their descriptor (`LAY10`): every `bool` is `0` or `1`, no `fixed` or
-`fixed32` holds `MIN`, every `snorm16` lies in `[-32767, 32767]`, every `stream` has odd `inc` (or all 16 bytes zero),
-pool bits `≥ N` and free slots are zero, and every uncovered or padding byte (including inside live pool slots) is zero.
-Enum fields accept any value of their underlying integer type.
+Check restored bytes before use (`LAY10`). A `bool` is 0 or 1, fixed values exclude `MIN` and `snorm16` excludes
+−32768. Enum fields accept every underlying number. Unused occupancy bits, free slots and padding (including
+inside live slots) must be zero. Live streams require odd `inc` and occupied slots require nonzero generation.
+Open: the bootstrap restore check also accepts the zero stream default and misses generation zero on occupied slots.
 
 ## 9. The state hash
 
@@ -113,8 +121,8 @@ After tick `t` (and at genesis, `t = 0`), with `n = arena size / 4096` and `bloc
 state_t = XXH3-128(tag("puck.state.v2") ‖ world[32] ‖ u64 t ‖ sim_plan[32] ‖ u32 n ‖ block_hash[0] ‖ … ‖ block_hash[n-1])
 ```
 
-`state_t` is a `Fingerprint` for comparing whether two runs computed identical state (the two levels permit hashing only
-dirty blocks), never a product digest; authority metadata stays out of it.
+The fingerprint compares computations. It excludes authority metadata. Two levels locate differences by block
+and permit rehashing only dirty blocks. Verify a fetched snapshot by its SHA-256 name before checking this fingerprint.
 
 ## 10. Present blocks and snapshot tags
 
@@ -134,12 +142,14 @@ off              size  field
 64 + round(P, 8) P     current: present fields after tick
 ```
 
-**Publish:** choose a slot `s` other than `latest`'s, `seq_cst` store `publication = 0` and read `pins` (trying the
-other free slot if pinned, or skipping publication if both are pinned), write `tick`, `schema`, `flags` (bit 0 clear
-across a schema change) and both halves, then release-store `publication = n + 1` and `latest = ((n + 1) << 2) | s`.
-**Read:** acquire-load `latest` (drawing nothing when `n = 0`), `seq_cst` increment `pins[s]` and recheck
-`publication[s] == n` (retrying up to three times), read the halves if `schema` matches (`FRM09`), and
-release-decrement `pins[s]` (reading publication `n - 1` when showing before `tick - 1`, `spec/frame.md` §6).
+Zero the region initially. With `n = latest >> 2`, the tick thread tries the two slots following `latest & 3` cyclically.
+Exchange `publication` with zero before checking pins. Skip pinned slots and skip publication if both are pinned.
+Write both halves from the arena before and after the tick, the tick number, schema and flags. Clear bit 0 on
+schema change. Release-store `publication = n + 1`, then `latest = ((n + 1) << 2) | s`. Simulation never waits.
+The reader acquire-loads `latest` and stops if `n = 0`. Pin slot `s` atomically before rechecking `publication == n`.
+The exchange and pin are sequentially consistent so either the writer sees the pin or the reader sees the closure.
+Copy both halves only on a matching schema (`FRM09`) and release the pin on every path. Try up to three times.
+For an earlier frame time try publication `n − 1` under the same protocol (`frame.md` §6).
 
 ## Refusals
 
@@ -153,10 +163,7 @@ release-decrement `pins[s]` (reading publication `n - 1` when showing before `ti
 | `LAY14` | `a stream inside {where} would share one seed with its neighbours; give each stream its own field` |
 | `LAY15` | `number {number} of '{key}' is another value's (or a retired one's), or is outside {type}; give each value a number of its own` |
 
-Other layout refusal codes (`Layout.cs`, `StateHash.cs`): `LAY01`, `LAY03`, `LAY04`, `LAY05`, `LAY07`, `LAY08`, `LAY09`,
-`LAY10`, `LAY99`.
-
 ## Vectors
 
-[`layout/`](vectors/README.md#layout), [`state/`](vectors/README.md#state), [`restore/`](vectors/README.md#restore),
+The vectors cover [`layout/`](vectors/README.md#layout), [`state/`](vectors/README.md#state), [`restore/`](vectors/README.md#restore),
 [`present/`](vectors/README.md#present) and [`xxh3-128/`](vectors/README.md#xxh3-128).

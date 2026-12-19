@@ -16,19 +16,21 @@ options     = ""   (v1)
 
 - **Module text** runs from `module` through the end of the module's last item, independent of file path or sibling
   modules and worlds in the same `.puck` file.
-- **`compiler_id`** hashes the sorted deterministic Release assemblies of `puckc` and its libraries with PE timestamps,
-  module IDs and debug directories zeroed; a compiler missing any library refuses to produce an identity.
-- **Imports** appear in source order with their resolved interface hashes. A module with a `migrate` block appends a
-  final import named `old` holding its predecessor's state layout hash, and a module implementing a declared interface
-  records `implements <Interface>` in its key.
+- **Compiler identity** includes `puckc` and every transitively referenced `Puck.*` assembly, sorted by ordinal name
+  without `.dll`. Take all file bytes, zeroing the COFF timestamp, the 16-byte module ID, the debug directory and
+  each range it points to. PDB changes then leave the key alone. A missing assembly prevents identification.
+- **Imports** pair names in source order with resolved interface hashes. Sorting hashes would hide swapped bindings.
+  Append `implements <Interface>` with the declared interface hash for an implementation, then `old` with the
+  predecessor's layout hash when compiling against old state.
 - **Build associations** (`GET /d/<build_key>`, `spec/channel.md` §5) record `image`, `interface` and `shader` digests.
   Open: `puckc` does not fetch `/d/<build_key>` yet, and composing without compiling also needs state-layout and pass
   metadata.
 - **Content names:** no product embeds `source_hash` or `compiler_id`.
-- **Interfaces** (named by SHA-256) record exported types (with defining module), constants, ordered export ordinals,
-  signatures, effects and power-of-two cost classes. A **declared interface** hashes its declaration alone (name, ordered
-  signatures, effects and cost ceilings); every conforming implementation publishes that declared interface hash, and
-  `puckc compose` binds an interface import to the unique implementation instanced in the world or node (`W012`, `PKM22`).
+- **Interfaces** include all types an export depends on (even from other modules), their defining modules, exported
+  constants, ordered signatures, effects and operation and stack classes (`budget.md` §2). An export's position gives
+  its ordinal. A declared interface hashes its declaration alone, including its name and cost classes. Implementers
+  publish that hash and must match function order and signatures, permitted effects and cost bounds. Composition
+  binds to the unique instanced implementation (`W012`), and mapping checks the interface hash (`PKM22`).
 
 ## 2. The plan's bytes
 
@@ -50,10 +52,11 @@ off    size  field
 |---|---|---|
 | plan hash | every byte of the plan | `TickInput` switch, chain (`spec/input.md`), manifest |
 | `sim_plan` | `SHA-256(tag("puck.simplan.v1") ‖ u32 kind ‖ u32 os ‖ sim section)` | state hash (`spec/layout.md` §9), unchanged by presentation edits |
-| present schema | `SHA-256(tag("puck.present.v1") ‖ present section)` | present slots (`spec/layout.md` §10), frame program |
+Kind, OS, entry block and run ordinal must agree (`PLN03`). A node plan has zero seats, ports and exports.
+Its present section still contains three zero `u32` words.
 
-Node plans have empty `seats`, `ports`, `exports` and present sections. In every plan, the first instance lies at offset
-64 or later, even when `_world` is empty.
+A node plan has zero seats, ports and exports. Its present section still contains three zero `u32` words.
+An edit confined to the present section changes the chain and plan hash while preserving `sim_plan`.
 
 ### The sim section, in order
 
@@ -78,13 +81,15 @@ u32 n   exports             {str key, u32 kind (1 sampled, 2 event), D record la
 u32 n   migrations          {D from (predecessor arena digest), u32 n, ops[n] (§6)}, sorted by 'from'
 ```
 
-All sorted lists are strictly ordered without duplicates (`PLN09`), all block keys and `was` names are pairwise distinct
-(`PLN09`), and all offsets and sizes lie within their arena or `_world` bounds (`PLN05`, `PLN08`).
+Block and code indices start at zero. Preserve composer order and bind slots in image import order. Use
+`0xFFFFFFFF` for block 0's code and any absent tick or migrate ordinal. Sorted keys use strict byte order.
+Block keys and all their `was` entries must be distinct (`PLN09`). Blocks cannot overlap or leave the arena
+(`PLN05`). The composer starts instances at 64 or later even when `_world` is empty.
 
 ### The present and budget sections
 
 ```
-u32     present size        P, the present block's size (spec/layout.md §10)
+u32     present size        the present block's size (spec/layout.md §10)
 u32 n   present fields      {u32 from, u32 to, u32 length}, strictly sorted by 'to'
 u32 n   frame programs      {u32 target, D program}, sorted by target (v1: target 1, SPIR-V; empty when headless)
 ```
@@ -97,11 +102,12 @@ The budget section follows `spec/budget.md` §2.
 arena digest = SHA-256(tag("puck.arena.v1") ‖ u32 arena size ‖ u32 n ‖ (str key ‖ D layout ‖ u32 offset ‖ u32 size)*n)
 ```
 
-Plans with equal arena digests carry state without migration. `Plan.CheckLayouts` checks that each seat fits `_world` and
-a `u16` command length, and that sampled port `max bytes` and sampled export `size` match their record descriptor's size
-(`PLN08`, `PLN16`). Instance `read` offsets point to bound seats, exported fields, event port headers, or sampled port
-`record` fields (`port_<key>/record` in `_world`: `port.offset + round(40, align)`, which is 40 unless the record is
-16-aligned); `write` offsets point to outbound event port headers.
+Hash the blocks in plan order. Equal arena digests allow an identity copy. Each block's size must match its layout.
+Read and write tables hold arena offsets in interface order. Each read must land inside `_world` or a block already
+scheduled (`PLN07`, `PLN08`). Seats and complete port states including padding must fit `_world`. Exports must fit
+the arena. `Plan.CheckLayouts` checks seat lengths also fit `u16` and sampled sizes match their record descriptors.
+A sampled port has capacity one. Read its `record` at `offset + round(40, record alignment)`. Event ports have
+positive capacity (`PLN16`). Their reads and writes point to the inbound and outbound headers respectively.
 
 ## 4. One tick, in order
 
@@ -109,35 +115,37 @@ At tick `t`:
 1. If `TickInput_t` proposes a switch to plan `B`, run §6's migration into a fresh arena for `B` and adopt `B`; on a
    refusal (`PLN20`), keep the running plan, drop `TickInput_t`'s `B`-indexed records for neutral input, and report
    (`spec/input.md` §6).
-2. Copy `prev copies` into `_world`'s `prev_<i>` fields.
-3. Apply `TickInput_t` to `_world` (`spec/input.md` §5).
-4. Call each scheduled instance's `tick(self, env)` in topological read order (ties broken bytewise by key; same-tick
-   cycles refused `PLN07`).
-5. Hash the arena (`spec/layout.md` §9) and extend the chain (`spec/input.md` §3).
-6. Publish the present block (`spec/layout.md` §10) and sampled exports.
+2. Save the previous present half from the chosen arena. Copy each `prev` source into its `_world` shadow.
+3. Apply the sealed input to `_world` (`input.md` §5), or neutral input on refusal.
+4. In schedule order call `tick(self, env)` where present. Schedule writers before readers and break ties by key.
+   A same-tick cycle needs a `prev` read (`PLN07`). `puckc` currently binds only seats and sampled inputs, so sorts by key.
+5. Hash the arena and extend the chain with the plan that ran and the original sealed input, even on refusal.
+6. Publish the current present half with the previous half (`layout.md` §10).
+Open: the node refuses ports and exports (`NOD01`). Publish sampled exports after the tick when supported.
 
 ## 5. Present fields
 
-Each present field copies `length` bytes read through `shown(...)` from the arena into the present block after the tick.
+Each `shown(...)` field copies `length` bytes from arena offset `from` to present offset `to`. Both ranges must fit (`PLN08`).
 
 ## 6. Migration programs
 
-All writes against the candidate arena and all reads against the predecessor arena (including full `shrink` occupancy
-words and `call` old blocks) are validated before any op executes (`PLN11`). Starting from the candidate plan's default
-images, `u32 n` ops (`u8 op`, three zero bytes, payload) execute in order:
+Validate each destination against the candidate arena and each read against the read-only predecessor before
+executing any op (`PLN11`). Include whole occupancy words for `shrink` and the old block for `call`. Zero gaps
+and apply candidate defaults. Each program has one `u32` count (§2) followed by that many ops in order.
+Each op begins with a `u8` opcode and three zero bytes.
 
 | Op | Payload | Effect |
 |---|---|---|
 | 1 `copy` | `u32 from, u32 to, u32 length` | copies old bytes into the new arena |
 | 2 `sext` / 3 `zext` | `u32 from, u32 to, u32 count, u8 from_size, u8 to_size, u16 0` | sign- or zero-extends `count` integers from `1, 2, 4, 8` bytes to a wider `2, 4, 8, 16` |
 | 4 `shrink` | `u32 old_pool, u32 old_capacity, u32 new_capacity` | refuses at the switch tick if any slot `≥ new_capacity` is live |
-| 5 `nullh` | `u32 first, u32 count, u32 stride, u32 limit` | zeroes handles at `first + k × stride` whose index is `≥ limit` |
+| 5 `nullh` | `u32 first, u32 count, u32 stride, u32 limit` | zeroes handles at `first + k × stride` (`0 ≤ k < count`, `stride ≥ 8`) whose index is `≥ limit` |
 | 6 `seed` | `u32 to, str instance_key, str field_path` | seeds a newly added stream (`spec/arithmetic.md` §4) |
 | 7 `call` | `u32 new_block, u32 old_offset, u32 old_size` | calls `migrate(old, new, env)`; return 1 refuses the switch (`PLN20`) |
 
-Derived steps follow `spec/layout.md` §7; switching from a predecessor with a different arena digest and no migration
-entry is refused at prepare (`PLN10`). Open: node-plan arena migration (`stub.puck` reuses the first node plan's arena
-in place today, `spec/abi.md` §6) and ahead-of-time-linked plan switches on platforms without `maps code`.
+Derive steps per block (`layout.md` §7). Emit any required `call` after that block's derived writes and handle
+clearing. A different arena digest without a migration entry fails at prepare (`PLN10`).
+Open: migrate the node arena. The stub reuses it in place (`abi.md` §6).
 
 ## 7. What compose refuses
 
@@ -147,9 +155,9 @@ in place today, `spec/abi.md` §6) and ahead-of-time-linked plan switches on pla
 | `PLN04` | `rate {rate} does not divide 50400; choose a rate such as 30, 60 or 120` |
 | `PLN10` | `no migration from arena {from}; the predecessor was not given to compose, so recompose against the running plan` |
 
-Other plan refusal codes (`Plan.cs`, `Migration.cs`, `Compose.cs`): `PLN01`, `PLN03`, `PLN05`, `PLN06`, `PLN07`,
-`PLN08`, `PLN09`, `PLN11`, `PLN12`, `PLN13`, `PLN14`, `PLN15`, `PLN16`, `PLN20`, `PLN99`.
+A truncated plan gives `PLN01` and noncanonical bytes give `PLN99`. An invalid code index or cycle gives `PLN06`.
+Open: reserved codes `PLN12` (unbound import), `PLN13` (wrong interface), `PLN14` (duplicate export) and `PLN15` (port type mismatch) are not emitted.
 
 ## Vectors
 
-[`plan/`](vectors/README.md#plan), [`source/`](vectors/README.md#source) and [`products/`](vectors/README.md#products).
+The [plan](vectors/README.md#plan), [source](vectors/README.md#source) and [product](vectors/README.md#products) vectors pin the bytes and keys.
