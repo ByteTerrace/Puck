@@ -423,9 +423,12 @@ public sealed partial class Selector {
         if (Moved(p.From, past) is { } near) {
             (p, past) = (p with { From = near }, 0);
         } else if (past is < int.MinValue or > int.MaxValue) {
+            // A later word of a vector or a pair may be past 2^31 even without p.Past.
+            // Leave one displacement for this instruction and form the rest in a register.
+            var last = Math.Clamp(past, int.MinValue, int.MaxValue);
             var at = Operand.Reg(made.New(Kind.Ptr));
-            Add(new Operation(Code.Address, [at.Register], Memory(p with { Past = 0 }, p.Past)));
-            (p, past) = (new(at, null, 1, 0), past - p.Past);
+            Add(new Operation(Code.Address, [at.Register], Memory(p with { Past = 0 }, past - last)));
+            (p, past) = (new(at, null, 1, 0), last);
         }
         var from = 1 + others.Length;
         var memory = Operand.Memory(from, p.Index is null ? null : from + 1, p.Scale, (int)past);
