@@ -364,28 +364,28 @@ static class RunnerLaws {
         Refuses("StubCode.Call", () => stub.Call("Map.export_address", 0));
     }
 
-    /// <summary>
-    /// A law that runs on is named while it does, and one that passes its bound fails by name and ends the run, which says how many it did not
-    /// reach. A wait for the desktop another checkout has is not its time.
-    /// </summary>
+    /// <summary>A wait for another checkout stops only its own clock. Each lane still knows its own law.</summary>
     [Law("runner/time-bound")]
     static void TimeBound() {
-        (int Code, string Text, bool Ended) Timed(params Law[] laws) {
-            using var output = new StringWriter();
-            var ended = new ManualResetEventSlim();
-            hung = ended;
-            var code = Runner.Run([], laws, output, null, TimeSpan.FromSeconds(0.1), ended.Set);
-            return (code, output.ToString(), ended.IsSet);
+        using var output = new StringWriter();
+        using var together = new Barrier(2);
+        void Meet(string name) {
+            Assert.True(together.SignalAndWait(3000), "two laws can run together");
+            Assert.Equal(name, Runner.Current, "this lane's law");
         }
-        var (code, text, ended) = Timed(new("a/quick", () => { }), new("b/slow", () => Thread.Sleep(350), Within: 30), new("c/waits", () => { using (Watch.Waiting(() => "nothing")) { Thread.Sleep(600); } }, Within: 0.4));
-        Assert.True(code == 0 && !ended && text.Contains("running: b/slow, 0 s of the 30 it may take", StringComparison.Ordinal), text);
-        Assert.True(!text.Contains("running: a/quick", StringComparison.Ordinal) && !text.Contains("running: c/waits", StringComparison.Ordinal) && text.Contains("3 of 3 laws hold", StringComparison.Ordinal), text);
-        (code, text, ended) = Timed(new("a/holds", () => { }), new("b/hangs", () => hung!.Wait(), Within: 0.3), new("c/after", () => { }), new("d/after", () => { }));
-        Assert.True(code == 1 && ended && text.Contains("FAIL b/hangs", StringComparison.Ordinal) && text.Contains("and its bound is 0.3", StringComparison.Ordinal), text);
-        Assert.True(text.Contains("1 of 4 laws hold, 1 failed, 0 not run, 0 skipped, 2 not reached", StringComparison.Ordinal) && !text.Contains("after (", StringComparison.Ordinal), text);
+        var code = Runner.Run([], [
+            new("a/waits", () => {
+                using var wait = Watch.Waiting(() => "another run");
+                Meet("a/waits");
+                Thread.Sleep(500);
+            }, Within: 0.3),
+            new("b/works", () => { Meet("b/works"); Thread.Sleep(300); }),
+        ], output, notice: TimeSpan.FromMilliseconds(100));
+        var text = output.ToString();
+        Assert.Equal(0, code, text);
+        Assert.True(text.Contains("running: b/works", StringComparison.Ordinal) && !text.Contains("running: a/waits", StringComparison.Ordinal), text);
+        Assert.Equal("runner/time-bound", Runner.Current, "back in the outer law");
     }
-
-    static ManualResetEventSlim? hung;
 
     /// <summary>What a law says beside its name is what the runner holds it to.</summary>
     [Law("runner/attributes-hold")]
@@ -407,9 +407,10 @@ static class RunnerLaws {
     /// </summary>
     [Law("runner/hang-ends")]
     static void HangEnds() {
-        var child = ChildRun.Of(ChildRun.Only("planted/hangs"), start => start.Environment[Plant] = "1");
+        var child = ChildRun.Of(ChildRun.Only("planted/hangs", "planted/later"), start => start.Environment[Plant] = "1");
         Assert.True(child.Exit == 1 && child.Failures.Any(l => l.StartsWith("FAIL planted/hangs", StringComparison.Ordinal)), $"the run ends with its law's failure: exit {child.Exit}, {string.Join(" | ", child.Lines)}");
-        Assert.True(child.Summary.StartsWith("0 of 1 laws hold, 1 failed", StringComparison.Ordinal), child.Summary);
+        Assert.True(child.Held(2) == false && child.Summary.StartsWith("1 of 2 laws hold, 1 failed", StringComparison.Ordinal)
+            && child.Lines.Any(l => l.StartsWith("pass planted/later ", StringComparison.Ordinal)), child.Summary);
         var started = int.Parse(child.Lines.Single(l => l.StartsWith("started ", StringComparison.Ordinal))[8..], System.Globalization.CultureInfo.InvariantCulture);
         for (var i = 0; Running(started); i++) {
             Assert.True(i < 100, $"the program the law started, {started}, ended with the run");
@@ -486,6 +487,7 @@ static class RunnerLaws {
             yield break;
         }
         yield return new("planted/waits", () => Thread.Sleep(Timeout.Infinite));
+        yield return new("planted/later", () => { });
         yield return new("planted/holds", () => {
             using var turn = Desktop.Turn();
             Console.WriteLine("holding");
