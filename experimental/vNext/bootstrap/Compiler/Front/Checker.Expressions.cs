@@ -178,13 +178,14 @@ public sealed partial class Checker {
     }
 
     /// <summary>Node code: raw memory, the host, foreign calls. A tick or shader may hold none of it.</summary>
-    void Node(Span span, string what) {
+    void Node(Span span, string what, bool beyond = false) {
         if (where is Where.Tick or Where.Migrate) {
             Error("E002", span, $"{what}, and simulation reaches neither memory, the host nor foreign code", Stand(span, "0"));
         } else if (where is Where.Shader or Where.Push) {
             Error("E003", span, $"{what}, and shaders reach no memory; push the value instead", Stand(span, "0"));
         }
         current.Node ??= what;
+        current.Beyond ??= beyond ? what : null;
     }
 
     /// <summary>
@@ -482,7 +483,8 @@ public sealed partial class Checker {
         }
         if (from.Type is Ty.Record r) {
             if (r == Ty.Stick && name == "dir") {
-                return new Build(Ty.Vec2, new[] { Member(from, "x", span, all), Member(from, "y", span, all) });
+                Expr Both(Expr stick) => new Build(Ty.Vec2, new[] { Member(stick, "x", span, all), Member(stick, "y", span, all) });
+                return from is MemoryRead m ? Once(m.At, at => Both(m with { At = at })) : Once(from, Both);
             }
             if (from is MemoryRead place) {
                 if (!placements.TryGetValue(r, out var members)) {

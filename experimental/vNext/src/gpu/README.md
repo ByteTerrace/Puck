@@ -6,10 +6,10 @@ through the [Os](../os/os.puck) interface.
 | Module | What it does | Who calls it |
 |---|---|---|
 | [`gpu`](gpu.puck) | the frame session: open, pace, begin a frame, present it, close; its `Block` holds the others' | the platform thread opens and closes, the frame thread the rest |
-| [`device`](device.puck) | the instance, the device with its commands, what the two and the surface can do, formats and memory types | the platform opens and closes it. Only the worker can replace a lost surface |
+| [`device`](device.puck) | the instance, the device with its commands, what the two and the surface can do, and the format | the platform opens and closes it. Only the worker can replace a lost surface |
 | [`swapchains`](swapchains.puck) | built and retired, handed over at a frame boundary | the swapchain worker (`work`), the frame thread's side of the handover, the platform thread (`resized`) |
 | [`pacer`](pacer.puck) | when each frame starts, from times alone: it imports nothing | the frame thread |
-| [`drawing`](drawing.puck) | a frame program's pipelines and resources (`prepare`), its recording into a view (`execute`), and the offscreen view | the worker prepares, the frame thread executes |
+| [`drawing`](drawing.puck) | a frame program's pipelines (`prepare`) and its recording into a view (`execute`) | the worker prepares, the frame thread executes |
 | [`vulkan`](vulkan.puck) | module `Vk`: Vulkan's structures, numbers and commands, written by [`bootstrap/Vulkan`](../../bootstrap/Vulkan/engine.txt) | all but the pacer |
 
 **Memory.** Each module exports its `Block`, and says beside each field which thread writes it. `Gpu.Block` holds them all, and whoever hands
@@ -19,17 +19,23 @@ touches, so a call says what it may write. There is no facade: the node calls th
 **Ownership.** The platform thread opens before the helpers start and closes after they join. While they run, a resize can only request
 a check. The frame thread hands a swapchain to the worker by writing `go` after a failed acquire or a submitted frame. The worker
 publishes the next chain before setting `built`. A timeout ends the wait, with the chain still in the worker's hands.
-The frame thread publishes a retiring chain's last use through `released`. The worker checks that word and the fences or timeline
-before taking the gate to destroy it. Aligned reads of those words follow [PIR §3.4](../../spec/pir.md). The gate covers recording and
+The frame thread publishes a retiring chain's last use through `released`. Each slot remembers what its submission fence covers.
+With present fences this is the submission itself, and the worker also checks the chain's outstanding presents. Without them it
+is the previous presentation of the image the submission acquired and waited on, which covers earlier chains on the same queue.
+The worker checks before taking the gate to destroy. Aligned reads of those words follow [PIR §3.4](../../spec/pir.md). The gate covers recording and
 presenting. The handover covers building, which may outlast the gate.
 The worker fills the spare program slot after `Frames.spare_free`. It publishes the slot number before the scene number in
-`Frames.ready`. After three submissions of the new program the frame thread releases the previous slot.
+`Frames.ready`. The frame thread leaves the requested digest, schema and size intact until the worker answers. If a newer
+scene overtakes a prepared program before its first use, the frame returns that slot immediately. After three submissions
+of a program it did take, the frame thread releases the previous slot.
+The caller of `Drawing.prepare` keeps the program bytes until the slot is reused or closed. The node releases each
+store view then, or immediately on refusal. The shader bytes can go as soon as Vulkan returns from shader module creation.
 
 **Failed frames.** The frame thread retries recording into the same acquired image until submission consumes the semaphore.
 There is no second acquire, fence wait or handover in between. A failed attempt does not advance the node's count of frames in flight.
-When all 32 present fences are busy, the frame skips before acquiring. The next frame polls again. Closing drains the device and
-destroys even an unsubmitted image's chain and semaphore. The offscreen view uses its own command buffer, fence and world time,
-on the same thread as window recording.
+When all 32 present fences are busy, the frame skips before acquiring. The next frame polls again.
+At close, a wait-only submission consumes any outstanding acquire. The platform waits for the present fences and drains
+the device before destroying the chains, semaphores and views. A failed wait leaves them intact for retry unless the device is lost.
 
 **Byte operations.** The driver or host writes output handles, shader sizes and counters through pointers. Vulkan names are C strings.
 The generated code clears complete structures and links their common headers. Drawing compares a 32-byte digest a word at a time,
@@ -37,8 +43,8 @@ reads variable-length frame instructions and copies two variable-sized halves wh
 [the same slot header](../std/presents.puck). Push
 data is a byte range of raw words, fixed-point values or floats. The pacer clears whole records. None of these operations counts out the layout of a Vulkan structure or the GPU block.
 
-**Vulkan's names.** A structure is `Vk.ImageCreateInfo`, its members as in C, a value `Vk.Format.r8g8b8a8_srgb`, a command
-`Vk.createImage(&d.vk, &info, out)`. `Vk.startImageCreateInfo(&info)` makes it all zero but its type, and `Vk.append(tail, next)` chains one
+**Vulkan's names.** A structure is `Vk.ImageViewCreateInfo`, its members as in C, a value `Vk.Format.b8g8r8a8_srgb`, a command
+`Vk.createImageView(&d.vk, &info, out)`. `Vk.startImageViewCreateInfo(&info)` makes it all zero but its type, and `Vk.append(tail, next)` chains one
 after another. To use more of Vulkan, name it in `bootstrap/Vulkan/engine.txt` and run the tool; `vulkan/no-others` refuses what nothing uses.
 
 The list pins the full header version. An explicit registry of another version is refused. A named union requires one member

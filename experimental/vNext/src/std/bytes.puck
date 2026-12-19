@@ -54,6 +54,12 @@ export fn order(a: ptr, a_count: u64, b: ptr, b_count: u64) -> i32 {
   return if a_count == b_count then 0 else if a_count < b_count then -1 else 1
 }
 
+example {
+  order(a = "ab", a_count = 2, b = "abc", b_count = 3) == -1
+  order(a = "b", a_count = 1, b = "abc", b_count = 3) == 1
+  order(a = "ab", a_count = 2, b = "abc", b_count = 2) == 0
+}
+
 // The length of a zero-terminated string, at most limit.
 export fn length(text: ptr, limit: u64) -> u64 {
   for i in 0..limit bound 4294967295 {
@@ -69,6 +75,13 @@ export fn append(to: ptr, at: u32, text: ptr) -> u64 {
   copy(to = to + u64(at), from = text, count = n)
   store(u8, to + u64(at) + n, 0)
   return u64(at) + n
+}
+
+example {
+  let path = stack(16)
+  let n = append(to = path, at = 0, text = "store")
+  append(to = path, at = u32(min(n, 8)), text = "/tmp") == 9
+  equal(a = path, b = "store/tmp", count = 10)
 }
 
 // Lowercase hex of count bytes, 2 * count characters and a zero.
@@ -99,6 +112,16 @@ export fn unhex(to: ptr, from: ptr, count: u32) -> bool {
   return good
 }
 
+example {
+  let text = stack(8)
+  hex(to = text, from = "Puck", count = 3)
+  equal(a = text, b = "507563", count = 7)
+  let bytes = stack(4)
+  unhex(to = bytes, from = text, count = 3)
+  equal(a = bytes, b = "Puc", count = 4)
+  not unhex(to = bytes, from = "5G", count = 1)
+}
+
 // Writes value in decimal at to, with a zero; gives its length.
 export fn decimal(to: ptr, value: u64) -> u64 {
   let scratch = stack(24)
@@ -115,6 +138,13 @@ export fn decimal(to: ptr, value: u64) -> u64 {
   }
   store(u8, to + n, 0)
   return n
+}
+
+example {
+  let text = stack(24)
+  decimal(to = text, value = 18446744073709551615) == 20
+  equal(a = text, b = "18446744073709551615", count = 21)
+  decimal(to = text, value = 0) == 1
 }
 
 // The decimal number in count characters at text, no sign or leading zero; 0xFFFFFFFFFFFFFFFF if it is none or too big.

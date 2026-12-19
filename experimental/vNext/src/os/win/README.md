@@ -10,8 +10,17 @@ All windows share one class and stub gate 0 (Win64, four arguments, [ABI §6](..
 [WM_NCCREATE and GWLP_USERDATA](https://learn.microsoft.com/en-us/windows/win32/learnwin32/managing-application-state-)
 associate a window with its block. The node drains the surface before calling `close`. Only the last
 close unregisters the class and clears the gate. `host.sym` resolves the OS calls and the Vulkan loader.
+On Windows the stub accepts bare library names and uses
+[`LOAD_LIBRARY_SEARCH_SYSTEM32`](https://learn.microsoft.com/en-us/windows/win32/api/libloaderapi/nf-libloaderapi-loadlibraryexw).
+[XInput 1.4](https://learn.microsoft.com/en-us/windows/desktop/xinput/xinput-versions) ships with Windows.
+The Vulkan runtime supplies `vulkan-1.dll`. Without it the GPU reports `no_loader`.
+The [Vulkan loader](https://github.com/KhronosGroup/Vulkan-Loader/blob/main/docs/LoaderDriverInterface.md)
+finds the driver through its manifests, which can name files in the driver package.
 The GPU module asks for [VK_KHR_win32_surface](https://docs.vulkan.org/refpages/latest/refpages/source/VK_KHR_win32_surface.html)
 through Os and receives a surface from the HWND in the stub's handle table.
+
+Environment names and values use strict UTF-8. `environment` returns the byte count before the terminator,
+zero for an empty value, and `0xFFFFFFFF` for a missing variable, invalid text or insufficient room.
 
 ## Events
 
@@ -68,9 +77,8 @@ posts to its own window and supplies fixed XInput packets through the node's pri
 resolver. The window law also checks that a host with no libraries gets a refusal before opening a real window.
 Pixel checks read the composed client with
 [PrintWindow](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-printwindow) after
-DwmFlush. The shape law also samples the offscreen image and compares GPU image digests from the Win and
-Linux compositions. `gpu-win/validated` requires the Khronos validation layer and checks for synchronization
-validation startup in all three child workloads.
+DwmFlush. `gpu-win/validated` requires the Khronos validation layer and checks for synchronization
+validation startup in both child workloads.
 
 The [Scheduler law](../../../bootstrap/Laws/WinSchedulerLaws.cs) starts the installed slice via `puck run`,
 asks its HWND for the title length, resizes it, waits for the 300-frame report and closes it with WM_CLOSE.

@@ -1,66 +1,36 @@
-// Drawing (spec/frame.md §2 to §4): a frame program's pipelines and its frame resources made ready, and the program recorded into a command
-// buffer for whatever image a view is drawn to. The screen's is a swapchain image, which this module knows nothing of; its own offscreen target is
-// for views that are not the screen, and for reading one back.
+// Drawing (spec/frame.md §2 to §4): a frame program's pipelines made ready, and the program recorded into a command buffer for the
+// image that a view is drawn to, a swapchain's, of which this module knows nothing more.
 //
-// A program slot owns its pipelines, one a pass, by their shaders, the size of their push block and the format they draw to; those that the other
-// slot has too are one. One that the driver says spills is refused (FRM02). A frame program is prepared into the slot the frame does not draw and taken at a frame boundary, so nothing the frame thread reads is
-// rewritten under execute.
+// A program slot owns its pipelines, one a pass, by their shaders and the size of their push block; those that the other slot has too are one. One
+// that the driver says spills is refused (FRM02). A frame program is prepared into the slot the frame does not draw and taken at a frame boundary,
+// so nothing the frame thread reads is rewritten under execute.
 module Drawing
 import Bytes
 import Device
 import Presents
 import Vk
 
-const none: u32 = 0xFFFFFFFF
 const most_passes: u32 = 16
-const most_resources: u32 = 64
-const most_groups: u32 = 32
-const most_entries: u32 = 64         // a pass's push sources, and its barriers
+const most_entries: u32 = 64         // a pass's push sources
 const most_present: u64 = 1024       // a slot's present fields, bytes
 const most_push: u32 = 128           // Vulkan's least
 
 // ---- a frame program's bytes (spec/frame.md §4)
 
-const program_magic: u64 = 0x014D52464B435550    // PUCKFRM 01
-const screen: u32 = 0xFFFFFFFF
+const magic_puck: u32 = 0x4B435550      // PUCK
+const magic_frame: u32 = 0x024D5246     // FRM 02
 
-struct Program { magic: u64 target: u32 resources: u32 passes: u32 constants: u32 }
-struct Resource { kind: Kind format: Texel width: u32 height: u32 bytes: u64 usage: Usage alias: u32 }
-struct Pass {
-  kind: u32
-  target: u32
-  load: u32
-  clear: [float32; 4]
-  vertex: [u8; 32]
-  fragment: [u8; 32]
-  compute: [u8; 32]
-  push_layout: [u8; 32]
-  push_size: u32
-  vertices: u32
-  instances: u32
-  groups: [u32; 3]
-  sources: u32
-}
+struct Program { puck: u32 frame: u32 target: u32 passes: u32 constants: u32 clear: [float32; 4] }
+struct Pass { vertex: [u8; 32] fragment: [u8; 32] push_layout: [u8; 32] push_size: u32 vertices: u32 sources: u32 }
 struct Source { kind: Origin to: u32 count: u32 at: u32 interpolate: u32 }
-struct Barrier { resource: u32 before: Access after: Access }
 
-enum Kind: u32 { image = 1 buffer = 2 }
-enum Texel: u32 { rgba8_unorm = 1 rgba8_srgb = 2 bgra8_srgb = 3 rgba16_float = 4 r32_float = 5 depth32_float = 6 }
-set Usage: u32 { color_target = 1 sampled = 2 storage = 4 copy_source = 8 copy_target = 16 depth_target = 32 }
 enum Origin: u32 { constant = 1 present_fixed = 2 present_fixed32 = 3 present_raw = 4 }
 
-/// How a pass touches a resource (spec/frame.md §4.1).
+/// What an image is used for, before or after a transition.
 export enum Access: u32 {
-  nothing = 0
+  acquired = 0                       // about to be drawn over, once colour output has waited for its acquire
   color_write = 1
-  sampled_read = 2
-  storage_read = 3
-  storage_write = 4
-  copy_read = 5
-  copy_write = 6
-  depth_write = 7
-  present = 8
-  acquired = 9                       // no program's: an image about to be drawn over, once colour output has waited for its acquire
+  present = 2
 }
 
 // ---- what is kept
@@ -75,47 +45,26 @@ export struct View {
   shown: u64                         // the world's time this view showed, in 1/65536ths of a tick, 0 with no slot
 }
 
-export struct Pipeline { vertex: [u8; 32] fragment: [u8; 32] push: u32 format: Vk.Format handle: u64 }
+export struct Pipeline { vertex: [u8; 32] fragment: [u8; 32] push: u32 handle: u64 }
 export struct Pipelines { of: [Pipeline; most_passes] }
-export struct Image { image: u64 view: u64 }
-export struct Group { alias: u32 types: u32 bytes: u64 memory: u64 }
 
 /// A frame program made ready, and what it draws through.
 export struct Prepared {
   program: ptr                       // its bytes, null when the slot is empty
   constants: ptr                     // in them
   passes: u32
-  groups: u32
-  stride: u64                        // between the plan's present slots
-  half: u64                          // offset of the current fields in the snapshot
-  payload: u64                       // bytes to copy for both halves
+  fields: u32                        // the bytes of the plan's present fields
   schema: [u8; 32]                   // and their schema
   uses: Pipelines                    // each pass's, none where its handle is 0
-  images: [Image; most_resources]    // each frame resource's
-  memory: [Group; most_groups]       // one allocation for each alias group
-}
-
-export struct Offscreen {
-  commands: ptr
-  fence: u64
-  view: View                         // its commands are null until a view is begun
-  memory: u64
-  buffer: u64
-  buffer_memory: u64
-  pending: bool                      // the offscreen submission still owns the commands until its fence is reset
-  pixels: ptr                        // the buffer's, mapped
 }
 
 /// The swapchain worker writes layouts, made and a program slot while it prepares, and the slot's number reaches the
-/// frame thread last (src/node/frames.puck). The frame thread reads those and writes its view and mismatched. Offscreen
-/// laws use the same command pool and queue on the recording thread, serially with any window calls. Opening supplies
-/// their command buffer and fence.
+/// frame thread last (src/node/frames.puck). The frame thread reads those and writes its view and mismatched.
 export struct Block {
   layouts: [u64; 33]                 // the pipeline layout for each size of push block, in words; 0 until one is asked for
   made: Pipelines                    // of the program being prepared
   programs: [Prepared; 2]
   mismatched: u32                    // how many views met a slot of another schema (FRM09)
-  offscreen: Offscreen
   snapshot: Slot                     // recording thread scratch, read only through the bytes pinned and copied for this view
 }
 
@@ -128,7 +77,7 @@ fn digest_equal(a: ptr, b: ptr) -> bool {
   return true
 }
 
-/// Appends a zero-terminated text to the 512-byte line at n; the new length (511 at most).
+// Appends a zero-terminated text to the 512-byte line at n; the new length (511 at most).
 fn put(line: ptr, n: u64, text: ptr) -> u64 {
   let at = min(n, 511)
   let count = min(Bytes.length(text = text, limit = 256), 511 - at)
@@ -136,118 +85,54 @@ fn put(line: ptr, n: u64, text: ptr) -> u64 {
   return at + count
 }
 
-/// Appends v in decimal to the 512-byte line at n; the new length (511 at most).
+// Appends v in decimal to the 512-byte line at n; the new length (511 at most).
 fn put_decimal(line: ptr, n: u64, v: u64) -> u64 {
   let digits = stack(24)
   Bytes.decimal(to = digits, value = v)
   return put(line = line, n = n, text = digits)
 }
 
-// ---- our terms as Vulkan's (spec/frame.md §4.1)
+// ---- transitions
 
-fn vk_format(ours: Texel) -> Vk.Format {
-  match ours {
-    rgba8_unorm { return Vk.Format.r8g8b8a8_unorm }
-    rgba8_srgb { return Vk.Format.r8g8b8a8_srgb }
-    bgra8_srgb { return Vk.Format.b8g8r8a8_srgb }
-    rgba16_float { return Vk.Format.r16g16b16a16_sfloat }
-    r32_float { return Vk.Format.r32_sfloat }
-    depth32_float { return Vk.Format.d32_sfloat }
-    else { return Vk.Format.undefined }
-  }
-}
-
-fn vk_usage(ours: Usage) -> Vk.ImageUsageFlags {
-  var u = Vk.ImageUsageFlags.none
-  if ours & Usage.color_target == Usage.color_target { u = u | Vk.ImageUsageFlags.color_attachment }
-  if ours & Usage.sampled == Usage.sampled { u = u | Vk.ImageUsageFlags.sampled }
-  if ours & Usage.storage == Usage.storage { u = u | Vk.ImageUsageFlags.storage }
-  if ours & Usage.copy_source == Usage.copy_source { u = u | Vk.ImageUsageFlags.transfer_src }
-  if ours & Usage.copy_target == Usage.copy_target { u = u | Vk.ImageUsageFlags.transfer_dst }
-  if ours & Usage.depth_target == Usage.depth_target { u = u | Vk.ImageUsageFlags.depth_stencil_attachment }
-  return u
-}
-
-fn aspect_of(format: Texel) -> Vk.ImageAspectFlags {
-  return if format == Texel.depth32_float then Vk.ImageAspectFlags.depth else Vk.ImageAspectFlags.color
-}
-
-/// An access as synchronization2 has it: the stages it is made in, what it does there, and the layout an image is in
-/// for it.
+// An access as synchronization2 has it: the stages it is made in, what it does there, and the layout an image is in
+// for it.
 struct Scope { stage: Vk.PipelineStageFlags2 access: Vk.AccessFlags2 layout: Vk.ImageLayout }
 
 fn scope_of(a: Access) -> Scope {
-  var stage = Vk.PipelineStageFlags2.none
-  var access = Vk.AccessFlags2.none
-  var layout = Vk.ImageLayout.undefined
+  let output = Vk.PipelineStageFlags2.color_attachment_output
   match a {
-    nothing { }
+    acquired { return Scope(stage = output, access = Vk.AccessFlags2.none, layout = Vk.ImageLayout.undefined) }
     color_write {
-      stage = Vk.PipelineStageFlags2.color_attachment_output
-      access = Vk.AccessFlags2.color_attachment_write
-      layout = Vk.ImageLayout.color_attachment_optimal
+      return Scope(
+        stage = output,
+        access = Vk.AccessFlags2.color_attachment_write,
+        layout = Vk.ImageLayout.color_attachment_optimal,
+      )
     }
-    sampled_read {
-      stage = Vk.PipelineStageFlags2.fragment_shader
-      access = Vk.AccessFlags2.shader_sampled_read
-      layout = Vk.ImageLayout.shader_read_only_optimal
-    }
-    storage_read {
-      stage = Vk.PipelineStageFlags2.fragment_shader | Vk.PipelineStageFlags2.compute_shader
-      access = Vk.AccessFlags2.shader_storage_read
-      layout = Vk.ImageLayout.general
-    }
-    storage_write {
-      stage = Vk.PipelineStageFlags2.fragment_shader | Vk.PipelineStageFlags2.compute_shader
-      access = Vk.AccessFlags2.shader_storage_write
-      layout = Vk.ImageLayout.general
-    }
-    copy_read {
-      stage = Vk.PipelineStageFlags2.copy
-      access = Vk.AccessFlags2.transfer_read
-      layout = Vk.ImageLayout.transfer_src_optimal
-    }
-    copy_write {
-      stage = Vk.PipelineStageFlags2.copy
-      access = Vk.AccessFlags2.transfer_write
-      layout = Vk.ImageLayout.transfer_dst_optimal
-    }
-    depth_write {
-      stage = Vk.PipelineStageFlags2.early_fragment_tests | Vk.PipelineStageFlags2.late_fragment_tests
-      access = Vk.AccessFlags2.depth_stencil_attachment_write
-      layout = Vk.ImageLayout.depth_attachment_optimal
-    }
-    present { layout = Vk.ImageLayout.present_src_khr }
-    acquired { stage = Vk.PipelineStageFlags2.color_attachment_output }
+    present { }
   }
-  return Scope(stage = stage, access = access, layout = layout)
+  return Scope(
+    stage = Vk.PipelineStageFlags2.none,
+    access = Vk.AccessFlags2.none,
+    layout = Vk.ImageLayout.present_src_khr,
+  )
 }
 
 struct ImageBarrier { dependency: Vk.DependencyInfo barrier: Vk.ImageMemoryBarrier2 }
-struct BufferBarrier { dependency: Vk.DependencyInfo barrier: Vk.MemoryBarrier2 }
 
 /// Records that a colour image passes from one access to the next.
 export fn transition(d: &Device.Block, commands: ptr, image: u64, before: Access, after: Access) {
-  image_barrier(
+  barrier(
     d = &d,
     commands = commands,
     image = image,
-    aspect = Vk.ImageAspectFlags.color,
     before = scope_of(a = before),
     after = scope_of(a = after),
     a = &ImageBarrier(stack(size(ImageBarrier))),
   )
 }
 
-fn image_barrier(
-  d: &Device.Block,
-  commands: ptr,
-  image: u64,
-  aspect: Vk.ImageAspectFlags,
-  before: Scope,
-  after: Scope,
-  a: &ImageBarrier,
-) {
+fn barrier(d: &Device.Block, commands: ptr, image: u64, before: Scope, after: Scope, a: &ImageBarrier) {
   Vk.startImageMemoryBarrier2(s = &a.barrier)
   a.barrier.srcStageMask = before.stage
   a.barrier.srcAccessMask = before.access
@@ -258,24 +143,12 @@ fn image_barrier(
   a.barrier.srcQueueFamilyIndex = Vk.QUEUE_FAMILY_IGNORED
   a.barrier.dstQueueFamilyIndex = Vk.QUEUE_FAMILY_IGNORED
   a.barrier.image = image
-  a.barrier.subresourceRange.aspectMask = aspect
+  a.barrier.subresourceRange.aspectMask = Vk.ImageAspectFlags.color
   a.barrier.subresourceRange.levelCount = 1
   a.barrier.subresourceRange.layerCount = 1
   Vk.startDependencyInfo(s = &a.dependency)
   a.dependency.imageMemoryBarrierCount = 1
   a.dependency.pImageMemoryBarriers = address(a.barrier)
-  Vk.cmdPipelineBarrier2(d = &d.vk, commandBuffer = commands, pDependencyInfo = &a.dependency)
-}
-
-fn buffer_barrier(d: &Device.Block, commands: ptr, before: Scope, after: Scope, a: &BufferBarrier) {
-  Vk.startMemoryBarrier2(s = &a.barrier)
-  a.barrier.srcStageMask = before.stage
-  a.barrier.srcAccessMask = before.access
-  a.barrier.dstStageMask = after.stage
-  a.barrier.dstAccessMask = after.access
-  Vk.startDependencyInfo(s = &a.dependency)
-  a.dependency.memoryBarrierCount = 1
-  a.dependency.pMemoryBarriers = address(a.barrier)
   Vk.cmdPipelineBarrier2(d = &d.vk, commandBuffer = commands, pDependencyInfo = &a.dependency)
 }
 
@@ -288,12 +161,11 @@ export enum Outcome: u32 {
   spills = 2                         // FRM02
   truncated = 4                      // FRM04
   not_a_program = 5                  // FRM05
-  unsupported = 6                    // a pass this executor cannot run
-  refused = 7                        // the driver made no pipeline
-  no_memory = 8                      // or no frame resource
+  unsupported = 6                    // more passes than there is room for
+  refused = 7                        // a shader is missing, or the driver made no pipeline
 }
 
-/// The pipeline layout for a push block of so many bytes: one push range, VERTEX | FRAGMENT. 0 when there is none.
+// The pipeline layout for a push block of so many bytes: one push range, VERTEX | FRAGMENT. 0 when there is none.
 fn layout_for(d: &Device.Block, w: &Block, push: u32) -> u64 {
   let k = min(push / 4, most_push / 4)
   if w.layouts[k] != 0 { return w.layouts[k] }
@@ -317,7 +189,7 @@ fn layout_for(d: &Device.Block, w: &Block, push: u32) -> u64 {
   return w.layouts[k]
 }
 
-/// A push block's size as Vulkan takes it: a multiple of 4.
+// A push block's size as Vulkan takes it: a multiple of 4.
 fn push_length(push_size: u32) -> u32 { return (min(push_size, most_push) + 3) & 0xFFFFFFFC }
 
 fn shader(host: Host, d: &Device.Block, digest: ptr, out: ptr) -> bool {
@@ -328,14 +200,12 @@ fn shader(host: Host, d: &Device.Block, digest: ptr, out: ptr) -> bool {
   Vk.startShaderModuleCreateInfo(s = &Vk.ShaderModuleCreateInfo(info))
   Vk.ShaderModuleCreateInfo(info).codeSize = load(u64, length)
   Vk.ShaderModuleCreateInfo(info).pCode = code
-  return Vk.createShaderModule(
-    d = &d.vk,
-    pCreateInfo = &Vk.ShaderModuleCreateInfo(info),
-    pShaderModule = out,
-  ) == Vk.Result.success
+  let made = Vk.createShaderModule(d = &d.vk, pCreateInfo = &Vk.ShaderModuleCreateInfo(info), pShaderModule = out)
+  host.release(object = code)
+  return made == Vk.Result.success
 }
 
-/// What one vkCreateGraphicsPipelines is given.
+// What one vkCreateGraphicsPipelines is given.
 struct PipelineCall {
   info: Vk.GraphicsPipelineCreateInfo
   rendering: Vk.PipelineRenderingCreateInfo
@@ -353,22 +223,14 @@ struct PipelineCall {
   modules: [u64; 2]
 }
 
-/// The pipeline for a pass's shaders, push block and target format into out: one that either slot or this program has
-/// already, else a new one. One that the driver says spills (FRM02) is destroyed and not kept, so it is refused each
-/// time it is asked for.
-fn pipeline_for(
-  host: Host,
-  d: &Device.Block,
-  w: &Block,
-  pass: &Pass,
-  number: u32,
-  format: Vk.Format,
-  out: &Pipeline,
-) -> Outcome {
+// The pipeline for a pass's shaders and push block into out: one that either slot or this program has already, else a
+// new one. One that the driver says spills (FRM02) is destroyed and not kept, so it is refused each time it is asked
+// for.
+fn pipeline_for(host: Host, d: &Device.Block, w: &Block, pass: &Pass, number: u32, out: &Pipeline) -> Outcome {
   let push = push_length(push_size = pass.push_size)
-  if find(among = &w.made, pass = &pass, push = push, format = format, out = &out)
-      or find(among = &w.programs[0].uses, pass = &pass, push = push, format = format, out = &out)
-      or find(among = &w.programs[1].uses, pass = &pass, push = push, format = format, out = &out) {
+  if find(among = &w.made, pass = &pass, push = push, out = &out)
+      or find(among = &w.programs[0].uses, pass = &pass, push = push, out = &out)
+      or find(among = &w.programs[1].uses, pass = &pass, push = push, out = &out) {
     return Outcome.ready
   }
   let layout = layout_for(d = &d, w = &w, push = push)
@@ -379,7 +241,6 @@ fn pipeline_for(
         d = &d,
         pass = &pass,
         layout = layout,
-        format = format,
         out = made,
         a = &PipelineCall(stack(size(PipelineCall))),
       ) {
@@ -399,14 +260,13 @@ fn pipeline_for(
   Bytes.copy(to = address(out.vertex), from = address(pass.vertex), count = 32)
   Bytes.copy(to = address(out.fragment), from = address(pass.fragment), count = 32)
   out.push = push
-  out.format = format
   out.handle = load(u64, made)
   return Outcome.ready
 }
 
-fn find(among: &Pipelines, pass: &Pass, push: u32, format: Vk.Format, out: &Pipeline) -> bool {
+fn find(among: &Pipelines, pass: &Pass, push: u32, out: &Pipeline) -> bool {
   for i in 0..most_passes {
-    if among.of[i].handle == 0 or among.of[i].push != push or among.of[i].format != format { continue }
+    if among.of[i].handle == 0 or among.of[i].push != push { continue }
     if digest_equal(a = address(among.of[i].vertex), b = address(pass.vertex))
         and digest_equal(a = address(among.of[i].fragment), b = address(pass.fragment)) {
       Bytes.copy(to = address(out.vertex), from = address(among.of[i].vertex), count = size(Pipeline))
@@ -421,7 +281,7 @@ fn holds(among: &Pipelines, handle: u64) -> bool {
   return false
 }
 
-/// The pipelines just made become the slot's, and what it had that neither they nor the other slot have is destroyed.
+// The pipelines just made become the slot's, and what it had that neither they nor the other slot have is destroyed.
 fn take_pipelines(d: &Device.Block, w: &Block, which: u32) {
   for i in 0..most_passes {
     let handle = w.programs[which & 1].uses.of[i].handle
@@ -439,15 +299,7 @@ fn take_pipelines(d: &Device.Block, w: &Block, which: u32) {
   Bytes.fill(to = address(w.made), value = 0, count = size(Pipelines))
 }
 
-fn make_pipeline(
-  host: Host,
-  d: &Device.Block,
-  pass: &Pass,
-  layout: u64,
-  format: Vk.Format,
-  out: ptr,
-  a: &PipelineCall,
-) -> bool {
+fn make_pipeline(host: Host, d: &Device.Block, pass: &Pass, layout: u64, out: ptr, a: &PipelineCall) -> bool {
   if not shader(host = host, d = &d, digest = address(pass.vertex), out = address(a.modules[0])) { return false }
   if not shader(host = host, d = &d, digest = address(pass.fragment), out = address(a.modules[1])) {
     Vk.destroyShaderModule(d = &d.vk, shaderModule = a.modules[0])
@@ -456,7 +308,7 @@ fn make_pipeline(
   use_module(s = &a.stages[0], stage = Vk.ShaderStageFlags.vertex, code = a.modules[0])
   use_module(s = &a.stages[1], stage = Vk.ShaderStageFlags.fragment, code = a.modules[1])
   fixed_state(a = &a)
-  a.format = format
+  a.format = d.format
   Vk.startPipelineRenderingCreateInfo(s = &a.rendering)
   a.rendering.colorAttachmentCount = 1
   a.rendering.pColorAttachmentFormats = address(a.format)
@@ -495,8 +347,8 @@ fn use_module(s: &Vk.PipelineShaderStageCreateInfo, stage: Vk.ShaderStageFlags, 
   s.pName = "main"
 }
 
-/// The state every pipeline has: no vertex buffer, triangles, the viewport and scissor given when it draws, no culling,
-/// one sample, no blending.
+// The state every pipeline has: no vertex buffer, triangles, the viewport and scissor given when it draws, no culling,
+// one sample, no blending.
 fn fixed_state(a: &PipelineCall) {
   Vk.startPipelineVertexInputStateCreateInfo(s = &a.vertex_input)
   Vk.startPipelineInputAssemblyStateCreateInfo(s = &a.assembly)
@@ -533,7 +385,7 @@ struct StatisticsCall {
   of: [Vk.PipelineExecutableStatisticKHR; most_statistics]
 }
 
-/// The driver's statistics for each executable of a pipeline: any named for spills and not zero is FRM02.
+// The driver's statistics for each executable of a pipeline: any named for spills and not zero is FRM02.
 fn spilled(host: Host, d: &Device.Block, pipeline: u64, pass: u32, a: &StatisticsCall) -> bool {
   Vk.startPipelineInfoKHR(s = &a.pipeline)
   a.pipeline.pipeline = pipeline
@@ -573,9 +425,9 @@ fn spilled(host: Host, d: &Device.Block, pipeline: u64, pass: u32, a: &Statistic
   return bad
 }
 
-/// FRM02 over n VkPipelineExecutableStatisticKHR of pass on the device named: each spill or scratch statistic that is
-/// not zero is refused and logged with its name and value. The count refused.
-export fn refused_statistics(host: Host, statistics: ptr, n: u32, pass: u32, named: ptr) -> u32 {
+// FRM02 over n VkPipelineExecutableStatisticKHR of pass on the device named: each spill or scratch statistic that is
+// not zero is refused and logged with its name and value. The count refused.
+fn refused_statistics(host: Host, statistics: ptr, n: u32, pass: u32, named: ptr) -> u32 {
   var refused: u32 = 0
   for i in 0..min(n, most_statistics) bound 48 {
     let at = statistics + u64(i) * size(Vk.PipelineExecutableStatisticKHR)
@@ -606,8 +458,8 @@ fn refused_statistic(host: Host, s: &Vk.PipelineExecutableStatisticKHR, pass: u3
   return true
 }
 
-/// Whether a pipeline statistic's name is one spec/frame.md §2 refuses when non-zero: RADV's Spilled SGPRs, Spilled
-/// VGPRs and Scratch size, NVIDIA's Stack Size. Matched whole: NVIDIA's Local Memory Size is not a spill.
+// Whether a pipeline statistic's name is one spec/frame.md §2 refuses when non-zero: RADV's Spilled SGPRs, Spilled
+// VGPRs and Scratch size, NVIDIA's Stack Size. Matched whole: NVIDIA's Local Memory Size is not a spill.
 fn spill_statistic(name: ptr) -> bool {
   return Device.same(a = name, b = "Spilled SGPRs")
       or Device.same(a = name, b = "Spilled VGPRs")
@@ -617,25 +469,14 @@ fn spill_statistic(name: ptr) -> bool {
 
 // ---- prepare: a program
 
-fn resource_count(program: ptr) -> u32 { return min(Program(program).resources, most_resources) }
-fn resource(program: ptr, i: u32) -> ptr { return program + size(Program) + u64(i) * size(Resource) }
-
-// A pass's bytes are its fields, its push sources, how many barriers it has, and those.
+// A pass's bytes are its fields and its push sources.
 fn source_count(pass: ptr) -> u32 { return min(Pass(pass).sources, most_entries) }
 fn source(pass: ptr, i: u32) -> ptr { return pass + size(Pass) + u64(i) * size(Source) }
-fn barrier_count(pass: ptr) -> u32 {
-  return min(load(u32, source(pass = pass, i = source_count(pass = pass))), most_entries)
-}
-fn barrier(pass: ptr, i: u32) -> ptr {
-  return source(pass = pass, i = source_count(pass = pass)) + 4 + u64(i) * size(Barrier)
-}
-fn pass_after(pass: ptr) -> ptr { return barrier(pass = pass, i = barrier_count(pass = pass)) }
 
 /// Prepares a frame program into slot which (0 or 1), which the frame must not be drawing. For presenting: its
-/// pipelines, built here, never on the frame thread, and its frame resources, one allocation for each alias group; what
-/// the slot held and this program does not use is released. present and schema are the plan's present fields' size and
-/// schema (spec/plan.md §2), which every slot read must match. Where it is refused the slot is empty, and the log says
-/// why (FRM10).
+/// pipelines, built here, never on the frame thread; those the slot had and this program does not use are destroyed.
+/// present and schema are the plan's present fields' size and schema (spec/plan.md §2), which every slot read must
+/// match. Where it is refused the slot is empty, and the log says why (FRM10).
 export fn prepare(
   host: Host,
   d: &Device.Block,
@@ -646,7 +487,6 @@ export fn prepare(
   present: u32,
   schema: ptr,
 ) -> Outcome {
-  release(d = &d, s = &w.programs[which & 1])
   let made = if program == null then Outcome.absent
       else prepare_into(
         host = host,
@@ -658,10 +498,10 @@ export fn prepare(
         present = present,
         schema = schema,
       )
+  w.programs[which & 1].program = if made == Outcome.ready then program else null
   take_pipelines(d = &d, w = &w, which = which)
   if made != Outcome.ready {
-    release(d = &d, s = &w.programs[which & 1])
-    take_pipelines(d = &d, w = &w, which = which)
+    take_pipelines(d = &d, w = &w, which = which)    // what this one had begun goes too: the slot is empty
     say_refused(host = host, why = made)
   }
   return made
@@ -676,9 +516,10 @@ fn say_refused(host: Host, why: Outcome) {
     spills { n = put(line = line, n = n, text = "a pipeline spills (FRM02)") }
     truncated { n = put(line = line, n = n, text = "its bytes are cut short") }
     not_a_program { n = put(line = line, n = n, text = "it is not one, or is from a newer composer") }
-    unsupported { n = put(line = line, n = n, text = "it has a pass that this engine cannot run, or more than 16") }
+    unsupported {
+      n = put(line = line, n = n, text = "it has more than 16 passes, or over 1,024 bytes of present fields")
+    }
     refused { n = put(line = line, n = n, text = "a shader is missing, or the driver makes no pipeline of it") }
-    no_memory { n = put(line = line, n = n, text = "the driver gives no memory for its resources") }
   }
   host.log(text = line, length = put(line = line, n = n, text = "; the one before it is drawn on"))
 }
@@ -694,199 +535,25 @@ fn prepare_into(
   schema: ptr,
 ) -> Outcome {
   if length < size(Program) { return Outcome.truncated }
-  if Program(program).magic != program_magic or Program(program).target != 1 { return Outcome.not_a_program }
+  if Program(program).puck != magic_puck or Program(program).frame != magic_frame or Program(program).target != 1 {
+    return Outcome.not_a_program
+  }
   if Program(program).passes > most_passes { return Outcome.unsupported }
-  let fields = min(present, u32(most_present))
-  s.stride = Presents.stride(count = fields)
-  s.half = Presents.half(count = fields)
-  s.payload = wrap(s.half + u64(fields))
+  if u64(present) > most_present { return Outcome.unsupported }
+  s.fields = present
   Bytes.copy(to = address(s.schema), from = schema, count = 32)
   let n = min(Program(program).passes, most_passes)
-  var pass = resource(program = program, i = resource_count(program = program))
+  var pass = program + size(Program)
   for i in 0..n bound 16 {
     let offset = wrap(u64(pass) - u64(program))
     if offset > length or wrap(length - offset) < size(Pass) { return Outcome.truncated }
-    let made = prepare_pass(
-      host = host,
-      d = &d,
-      w = &w,
-      program = program,
-      pass = &Pass(pass),
-      number = i,
-      out = &w.made.of[i],
-    )
+    let made = pipeline_for(host = host, d = &d, w = &w, pass = &Pass(pass), number = i, out = &w.made.of[i])
     if made != Outcome.ready { return made }
-    pass = pass_after(pass = pass)
+    pass = source(pass = pass, i = source_count(pass = pass))
   }
   s.constants = pass
   s.passes = n
-  if not allocate(d = &d, s = &s, program = program) { return Outcome.no_memory }
-  s.program = program
   return Outcome.ready
-}
-
-fn prepare_pass(
-  host: Host,
-  d: &Device.Block,
-  w: &Block,
-  program: ptr,
-  pass: &Pass,
-  number: u32,
-  out: &Pipeline,
-) -> Outcome {
-  if pass.kind != 1 { return Outcome.unsupported }
-  if pass.target == screen {
-    return pipeline_for(host = host, d = &d, w = &w, pass = &pass, number = number, format = d.format, out = &out)
-  }
-  if pass.target >= resource_count(program = program)
-      or Resource(resource(program = program, i = pass.target)).kind != Kind.image {
-    return Outcome.unsupported
-  }
-  return pipeline_for(
-    host = host,
-    d = &d,
-    w = &w,
-    pass = &pass,
-    number = number,
-    format = vk_format(ours = Resource(resource(program = program, i = pass.target)).format),
-    out = &out,
-  )
-}
-
-// ---- prepare: frame resources
-
-/// The frame part of the allocator: each image resource created at its largest size, then one device-local allocation
-/// for each alias group, as large as its largest member, every member bound at offset 0 (resources in one group are
-/// never live in the same pass).
-fn allocate(d: &Device.Block, s: &Prepared, program: ptr) -> bool {
-  let n = resource_count(program = program)
-  for i in 0..n bound 64 {
-    if Resource(resource(program = program, i = i)).kind == Kind.image
-        and not create_resource(d = &d, s = &s, r = &Resource(resource(program = program, i = i)), i = &s.images[i]) {
-      return false
-    }
-  }
-  for i in 0..min(s.groups, most_groups) bound 32 {
-    if not allocate_memory(
-      d = &d,
-      allowed = s.memory[i].types,
-      asked = Vk.MemoryPropertyFlags.device_local,
-      bytes = s.memory[i].bytes,
-      out = address(s.memory[i].memory),
-    ) {
-      return false
-    }
-  }
-  for i in 0..n bound 64 {
-    if Resource(resource(program = program, i = i)).kind == Kind.image
-        and not bind_resource(d = &d, s = &s, r = &Resource(resource(program = program, i = i)), i = &s.images[i]) {
-      return false
-    }
-  }
-  return true
-}
-
-fn create_resource(d: &Device.Block, s: &Prepared, r: &Resource, i: &Image) -> bool {
-  let info = stack(size(Vk.ImageCreateInfo))
-  if not make_image(
-    d = &d,
-    info = &Vk.ImageCreateInfo(info),
-    format = vk_format(ours = r.format),
-    width = r.width,
-    height = r.height,
-    usage = vk_usage(ours = r.usage),
-    out = address(i.image),
-  ) {
-    return false
-  }
-  let needs = stack(size(Vk.MemoryRequirements))
-  Vk.getImageMemoryRequirements(d = &d.vk, image = i.image, pMemoryRequirements = &Vk.MemoryRequirements(needs))
-  let k = group_of(s = &s, alias = r.alias)
-  if k == none { return false }
-  let types = Vk.MemoryRequirements(needs).memoryTypeBits
-  s.memory[k & 31].bytes = max(s.memory[k & 31].bytes, Vk.MemoryRequirements(needs).size)
-  s.memory[k & 31].types = if s.memory[k & 31].types == 0 then types else s.memory[k & 31].types & types
-  return true
-}
-
-fn bind_resource(d: &Device.Block, s: &Prepared, r: &Resource, i: &Image) -> bool {
-  let k = group_of(s = &s, alias = r.alias)
-  if k == none { return false }
-  if Vk.bindImageMemory(
-    d = &d.vk,
-    image = i.image,
-    memory = s.memory[k & 31].memory,
-    memoryOffset = 0,
-  ) != Vk.Result.success {
-    return false
-  }
-  return Device.make_view(
-    d = &d,
-    image = i.image,
-    format = vk_format(ours = r.format),
-    aspect = aspect_of(format = r.format),
-    out = address(i.view),
-  )
-}
-
-/// The place of an alias group's allocation, made on first use, or none.
-fn group_of(s: &Prepared, alias: u32) -> u32 {
-  let n = min(s.groups, most_groups)
-  for k in 0..n bound 32 { if s.memory[k].alias == alias { return k } }
-  if n == most_groups { return none }
-  s.memory[n] = Group(alias = alias, types = 0, bytes = 0, memory = 0)
-  s.groups = n + 1
-  return n
-}
-
-/// A two-dimensional image of one level, one layer and one sample.
-fn make_image(
-  d: &Device.Block,
-  info: &Vk.ImageCreateInfo,
-  format: Vk.Format,
-  width: u32,
-  height: u32,
-  usage: Vk.ImageUsageFlags,
-  out: ptr,
-) -> bool {
-  Vk.startImageCreateInfo(s = &info)
-  info.imageType = Vk.ImageType.type_2d
-  info.format = format
-  info.extent.width = width
-  info.extent.height = height
-  info.extent.depth = 1
-  info.mipLevels = 1
-  info.arrayLayers = 1
-  info.samples = Vk.SampleCountFlags.count_1
-  info.usage = usage
-  return Device.created(result = Vk.createImage(d = &d.vk, pCreateInfo = &info, pImage = out), out = out)
-}
-
-/// Memory of the first type that is allowed and has what is asked.
-fn allocate_memory(d: &Device.Block, allowed: u32, asked: Vk.MemoryPropertyFlags, bytes: u64, out: ptr) -> bool {
-  let type = Device.memory_type(d = &d, allowed = allowed, asked = asked)
-  if type == none { return false }
-  let info = stack(size(Vk.MemoryAllocateInfo))
-  Vk.startMemoryAllocateInfo(s = &Vk.MemoryAllocateInfo(info))
-  Vk.MemoryAllocateInfo(info).allocationSize = bytes
-  Vk.MemoryAllocateInfo(info).memoryTypeIndex = type
-  return Device.created(
-    result = Vk.allocateMemory(d = &d.vk, pAllocateInfo = &Vk.MemoryAllocateInfo(info), pMemory = out),
-    out = out,
-  )
-}
-
-/// A program slot's frame resources destroyed and their memory freed; it is then empty, but for its pipelines.
-fn release(d: &Device.Block, s: &Prepared) {
-  for i in 0..most_resources {
-    if s.images[i].view != 0 { Vk.destroyImageView(d = &d.vk, imageView = s.images[i].view) }
-    if s.images[i].image != 0 { Vk.destroyImage(d = &d.vk, image = s.images[i].image) }
-    s.images[i] = Image(image = 0, view = 0)
-  }
-  for k in 0..min(s.groups, most_groups) bound 32 { Vk.freeMemory(d = &d.vk, memory = s.memory[k].memory) }
-  s.groups = 0
-  s.passes = 0
-  s.program = null
 }
 
 // ---- execute: the present slot
@@ -899,9 +566,9 @@ export enum Read: u32 {
   mismatched = 2                     // its schema is not the plan's
 }
 
-/// Reads the present slot that at, a time of the world's in 1/65536ths of a tick, falls in: tick t's slot holds the
-/// world from t - 1 to t and serves t to t + 1. That is the newest, or the one before it when a tick was published just
-/// now.
+// Reads the present slot that at, a time of the world's in 1/65536ths of a tick, falls in: tick t's slot holds the
+// world from t - 1 to t and serves t to t + 1. That is the newest, or the one before it when a tick was published just
+// now.
 fn snapshot(s: &Prepared, region: ptr, at: u64, copy: &Slot) {
   copy.read = Read.nothing
   copy.tick = 0
@@ -910,18 +577,14 @@ fn snapshot(s: &Prepared, region: ptr, at: u64, copy: &Slot) {
     let latest = Presents.Region(region).latest
     let n = latest >> 2
     if n == 0 { return }
-    copy.read = read_slot(
-      s = &s,
-      slot = region + wrap(size(Presents.Region) + (latest & 3) * s.stride),
-      n = n,
-      copy = &copy,
-    )
+    copy.read = read_slot(s = &s, region = region, i = latest & 3, n = n, copy = &copy)
     if copy.read == Read.whole and at >> 16 < copy.tick {
       // Of the other two slots one holds the publication before, unless the next tick is being written over it.
       for k in 1..3 {
         if read_slot(
           s = &s,
-          slot = region + wrap(size(Presents.Region) + ((latest & 3) + u64(k)) % 3 * s.stride),
+          region = region,
+          i = wrap((latest & 3) + u64(k)),
           n = wrap(n - 1),
           copy = &copy,
         ) == Read.whole {
@@ -933,32 +596,25 @@ fn snapshot(s: &Prepared, region: ptr, at: u64, copy: &Slot) {
   }
 }
 
-/// Copies a slot, pinned while read, if it holds publication n; nothing is copied unless it is read whole.
-fn read_slot(s: &Prepared, slot: ptr, n: u64, copy: &Slot) -> Read {
-  add(u32, address(Presents.Slot(slot).pins), 1)
-  var got = Read.nothing
-  if n != 0 and Presents.Slot(slot).publication == n {
-    got = if digest_equal(a = address(Presents.Slot(slot).schema), b = address(s.schema)) then Read.whole
-        else Read.mismatched
-  }
-  if got == Read.whole {
-    // The two halves are contiguous, with the first padded to a word. Copy their variable-length bytes in one pass.
-    let bytes = s.payload
-    let words = bytes / 8
-    for i in 0..words bound 256 {
-      store(u64, address(copy.halves) + i * 8, load(u64, slot + size(Presents.Slot) + i * 8))
-    }
-    for i in 0..bytes % 8 bound 8 {
-      store(u8, address(copy.halves) + words * 8 + i, load(u8, slot + size(Presents.Slot) + words * 8 + i))
-    }
+// Copies slot i, pinned while read, if it holds publication n; nothing is copied unless it is read whole.
+fn read_slot(s: &Prepared, region: ptr, i: u64, n: u64, copy: &Slot) -> Read {
+  let slot = Presents.hold(region = region, i = i, n = n, count = s.fields)
+  if slot == null { return Read.nothing }
+  let same = digest_equal(a = address(Presents.Slot(slot).schema), b = address(s.schema))
+  if same {
+    Bytes.copy_wide(
+      to = address(copy.halves),
+      from = Presents.before(slot = slot),
+      count = min(wrap(Presents.half(count = s.fields) + u64(s.fields)), 2048),
+    )
     copy.previous = Presents.Slot(slot).flags & 1 != 0
     copy.tick = Presents.Slot(slot).tick
   }
-  add(u32, address(Presents.Slot(slot).pins), 0xFFFFFFFF)
-  return got
+  Presents.unpin(slot = slot)
+  return if same then Read.whole else Read.mismatched
 }
 
-/// The push bytes of a pass from its sources. False where a present field is needed and no slot was read.
+// The push bytes of a pass from its sources. False where a present field is needed and no slot was read.
 fn push_bytes(s: &Prepared, pass: ptr, copy: &Slot, alpha: u32, out: ptr) -> bool {
   for k in 0..source_count(pass = pass) bound 64 {
     if not push_source(s = &s, from = &Source(source(pass = pass, i = k)), copy = &copy, alpha = alpha, out = out) {
@@ -968,14 +624,14 @@ fn push_bytes(s: &Prepared, pass: ptr, copy: &Slot, alpha: u32, out: ptr) -> boo
   return true
 }
 
-/// One source: constants, and present fields converted (fixed, fixed32) or copied raw, interpolated by alpha
-/// (1/65536ths) from the snapshot's two halves when the slot's previous half is valid.
+// One source: constants, and present fields converted (fixed, fixed32) or copied raw, interpolated by alpha
+// (1/65536ths) from the snapshot's two halves when the slot's previous half is valid.
 fn push_source(s: &Prepared, from: &Source, copy: &Slot, alpha: u32, out: ptr) -> bool {
   let count = min(from.count, 32)
   let to = out + u64(min(from.to, 128))
   let last = out + 124
   let at = u64(min(from.at, 1024))
-  let current = address(copy.halves) + s.half
+  let current = address(copy.halves) + min(Presents.half(count = s.fields), 1024)
   if from.kind != Origin.constant and count != 0 and copy.read != Read.whole { return false }
   match from.kind {
     constant {
@@ -1004,10 +660,10 @@ fn push_source(s: &Prepared, from: &Source, copy: &Slot, alpha: u32, out: ptr) -
   return true
 }
 
-/// The j-th word from a place on, or the last there is.
+// The j-th word from a place on, or the last there is.
 fn within(to: ptr, last: ptr, j: u32) -> ptr { return ptr(min(u64(to + u64(j) * 4), u64(last))) }
 
-/// A fixed, or a fixed32, as a screen number.
+// A fixed, or a fixed32, as a screen number.
 fn shown_number(at: ptr, whole: bool) -> float32 {
   return if whole then float32(load(i64, at)) / 65536.0 else float32(load(i32, at)) / 65536.0
 }
@@ -1022,9 +678,8 @@ export enum Drawn: u32 {
   no_program = 4
 }
 
-/// What one pass's calls are given, and where it draws.
-struct PassCall {
-  into: View
+// What a program's calls are given.
+struct FrameCall {
   rendering: Vk.RenderingInfo
   color: Vk.RenderingAttachmentInfo
   viewport: Vk.Viewport
@@ -1032,10 +687,9 @@ struct PassCall {
   push: [u64; 16]
 }
 
-/// Records the frame program of slot which for a view: each pass whose target is the screen draws to the view's image,
-/// cleared or loaded as the pass says, with its pipeline and the push bytes from its sources and the present slot that
-/// at falls in; a pass that reads present fields draws nothing until a slot is published. Barriers between frame
-/// resources follow the program's list.
+/// Records the frame program of slot which for a view: one rendering over all of its image, cleared, in which each pass
+/// is drawn over those before it with its push bytes from its sources and the present slot that at falls in; a pass
+/// that reads present fields draws nothing until a slot is published.
 export fn execute(host: Host, d: &Device.Block, w: &Block, v: &View, which: u32, region: ptr, at: u64) -> Drawn {
   if v.commands == null { return Drawn.no_commands }
   if w.programs[which & 1].program == null { return Drawn.no_program }
@@ -1048,7 +702,7 @@ export fn execute(host: Host, d: &Device.Block, w: &Block, v: &View, which: u32,
     region = region,
     at = at,
     copy = &w.snapshot,
-    a = &PassCall(stack(size(PassCall))),
+    a = &FrameCall(stack(size(FrameCall))),
   )
 }
 
@@ -1061,7 +715,7 @@ fn record(
   region: ptr,
   at: u64,
   copy: &Slot,
-  a: &PassCall,
+  a: &FrameCall,
 ) -> Drawn {
   snapshot(s = &s, region = region, at = at, copy = &copy)
   // Of the slot this frame read, whatever has been published since.
@@ -1075,81 +729,61 @@ fn record(
     }
     w.mismatched = wrap(w.mismatched + 1)
   }
-  var pass = resource(program = s.program, i = resource_count(program = s.program))
-  var drawn: u64 = 0                 // the resources drawn to so far
+  begin_rendering(d = &d, v = &v, program = s.program, a = &a)
+  var pass = s.program + size(Program)
   for i in 0..min(s.passes, most_passes) bound 16 {
-    record_barriers(d = &d, s = &s, commands = v.commands, pass = pass)
-    let into = Pass(pass).target
-    let bit = u64(1) << u64(into & 63)
-    if into == screen { a.into = v }
-    if into < resource_count(program = s.program) {
-      target_resource(d = &d, s = &s, commands = v.commands, r = into, first = drawn & bit == 0, into = &a.into)
+    if i != 0 { for j in 0..16 { a.push[j] = 0 } }   // the first pass has the zeroed stack
+    if push_bytes(s = &s, pass = pass, copy = &copy, alpha = alpha, out = address(a.push)) {
+      draw(d = &d, w = &w, commands = v.commands, pass = &Pass(pass), through = &s.uses.of[i], a = &a)
     }
-    if into == screen or into < resource_count(program = s.program) {
-      begin_pass(d = &d, commands = v.commands, pass = &Pass(pass), a = &a)
-      if i != 0 { for j in 0..16 { a.push[j] = 0 } }   // the first pass has the zeroed stack
-      if push_bytes(s = &s, pass = pass, copy = &copy, alpha = alpha, out = address(a.push)) {
-        draw(d = &d, w = &w, commands = v.commands, pass = &Pass(pass), through = &s.uses.of[i], a = &a)
-      }
-      Vk.cmdEndRendering(d = &d.vk, commandBuffer = v.commands)
-    }
-    if into < resource_count(program = s.program) { drawn = drawn | bit }
-    pass = pass_after(pass = pass)
+    pass = source(pass = pass, i = source_count(pass = pass))
   }
+  Vk.cmdEndRendering(d = &d.vk, commandBuffer = v.commands)
   return if copy.read == Read.mismatched then Drawn.mismatched else Drawn.whole
 }
 
-/// A frame resource as a pass's target. It holds nothing across frames, so its first use in one takes it from no layout
-/// at all.
-fn target_resource(d: &Device.Block, s: &Prepared, commands: ptr, r: u32, first: bool, into: &View) {
-  into.image = s.images[r & 63].image
-  into.view = s.images[r & 63].view
-  into.width = Resource(resource(program = s.program, i = r)).width
-  into.height = Resource(resource(program = s.program, i = r)).height
-  if first {
-    transition(d = &d, commands = commands, image = into.image, before = Access.nothing, after = Access.color_write)
-  }
-}
-
-/// Begins rendering to all of a pass's target, cleared or loaded as the pass says.
-fn begin_pass(d: &Device.Block, commands: ptr, pass: &Pass, a: &PassCall) {
+// Begins rendering to all of a view's image, cleared as the program says.
+fn begin_rendering(d: &Device.Block, v: &View, program: ptr, a: &FrameCall) {
   Vk.startRenderingAttachmentInfo(s = &a.color)
-  a.color.imageView = a.into.view
+  a.color.imageView = v.view
   a.color.imageLayout = Vk.ImageLayout.color_attachment_optimal
-  a.color.loadOp = if pass.load == 0 then Vk.AttachmentLoadOp.clear
-      else if pass.load == 1 then Vk.AttachmentLoadOp.load
-      else Vk.AttachmentLoadOp.dont_care
+  a.color.loadOp = Vk.AttachmentLoadOp.clear
   a.color.storeOp = Vk.AttachmentStoreOp.store
-  for c in 0..4 { a.color.clearValue.color.float32[c] = pass.clear[c] }
+  for c in 0..4 { a.color.clearValue.color.float32[c] = Program(program).clear[c] }
   Vk.startRenderingInfo(s = &a.rendering)
-  a.rendering.renderArea.extent.width = a.into.width
-  a.rendering.renderArea.extent.height = a.into.height
+  a.rendering.renderArea.extent.width = v.width
+  a.rendering.renderArea.extent.height = v.height
   a.rendering.layerCount = 1
   a.rendering.colorAttachmentCount = 1
   a.rendering.pColorAttachments = address(a.color)
-  Vk.cmdBeginRendering(d = &d.vk, commandBuffer = commands, pRenderingInfo = &a.rendering)
+  Vk.cmdBeginRendering(d = &d.vk, commandBuffer = v.commands, pRenderingInfo = &a.rendering)
+  a.viewport = Vk.Viewport(
+    x = 0,
+    y = 0,
+    width = float32(v.width),
+    height = float32(v.height),
+    minDepth = 0,
+    maxDepth = 1,
+  )
+  Vk.cmdSetViewport(
+    d = &d.vk,
+    commandBuffer = v.commands,
+    firstViewport = 0,
+    viewportCount = 1,
+    pViewports = &a.viewport,
+  )
+  a.scissor.extent.width = v.width
+  a.scissor.extent.height = v.height
+  Vk.cmdSetScissor(d = &d.vk, commandBuffer = v.commands, firstScissor = 0, scissorCount = 1, pScissors = &a.scissor)
 }
 
-/// A pass's draw, over all of its target.
-fn draw(d: &Device.Block, w: &Block, commands: ptr, pass: &Pass, through: &Pipeline, a: &PassCall) {
+fn draw(d: &Device.Block, w: &Block, commands: ptr, pass: &Pass, through: &Pipeline, a: &FrameCall) {
   Vk.cmdBindPipeline(
     d = &d.vk,
     commandBuffer = commands,
     pipelineBindPoint = Vk.PipelineBindPoint.graphics,
     pipeline = through.handle,
   )
-  a.viewport = Vk.Viewport(
-    x = 0,
-    y = 0,
-    width = float32(a.into.width),
-    height = float32(a.into.height),
-    minDepth = 0,
-    maxDepth = 1,
-  )
-  Vk.cmdSetViewport(d = &d.vk, commandBuffer = commands, firstViewport = 0, viewportCount = 1, pViewports = &a.viewport)
-  a.scissor.extent.width = a.into.width
-  a.scissor.extent.height = a.into.height
-  Vk.cmdSetScissor(d = &d.vk, commandBuffer = commands, firstScissor = 0, scissorCount = 1, pScissors = &a.scissor)
   if pass.push_size > 0 {
     Vk.cmdPushConstants(
       d = &d.vk,
@@ -1165,138 +799,11 @@ fn draw(d: &Device.Block, w: &Block, commands: ptr, pass: &Pass, through: &Pipel
     d = &d.vk,
     commandBuffer = commands,
     vertexCount = pass.vertices,
-    instanceCount = pass.instances,
+    instanceCount = 1,
     firstVertex = 0,
     firstInstance = 0,
   )
 }
-
-/// A pass's barriers before it: an image barrier for an image resource (its layout changes with the access), a memory
-/// barrier for a buffer.
-fn record_barriers(d: &Device.Block, s: &Prepared, commands: ptr, pass: ptr) {
-  for i in 0..barrier_count(pass = pass) bound 64 {
-    record_barrier(d = &d, s = &s, commands = commands, b = &Barrier(barrier(pass = pass, i = i)))
-  }
-}
-
-fn record_barrier(d: &Device.Block, s: &Prepared, commands: ptr, b: &Barrier) {
-  if b.resource >= resource_count(program = s.program) { return }
-  let r = resource(program = s.program, i = b.resource)
-  if Resource(r).kind == Kind.image {
-    image_barrier(
-      d = &d,
-      commands = commands,
-      image = s.images[b.resource & 63].image,
-      aspect = aspect_of(format = Resource(r).format),
-      before = scope_of(a = b.before),
-      after = scope_of(a = b.after),
-      a = &ImageBarrier(stack(size(ImageBarrier))),
-    )
-  } else {
-    buffer_barrier(
-      d = &d,
-      commands = commands,
-      before = scope_of(a = b.before),
-      after = scope_of(a = b.after),
-      a = &BufferBarrier(stack(size(BufferBarrier))),
-    )
-  }
-}
-
-// ---- views that are not the screen, and reading them back
-
-/// Makes the offscreen target, in the swapchains' format, with a buffer of the host's that its pixels are copied to.
-export fn offscreen(d: &Device.Block, w: &Block, width: u32, height: u32) -> bool {
-  if w.offscreen.view.image != 0 { return false }
-  if not make_target(d = &d, o = &w.offscreen, width = width, height = height)
-      or not make_readback(d = &d, o = &w.offscreen, width = width, height = height) {
-    release_target(d = &d, o = &w.offscreen)
-    return false
-  }
-  w.offscreen.view.width = width
-  w.offscreen.view.height = height
-  return true
-}
-
-fn make_target(d: &Device.Block, o: &Offscreen, width: u32, height: u32) -> bool {
-  let info = stack(size(Vk.ImageCreateInfo))
-  let usage = Vk.ImageUsageFlags.color_attachment | Vk.ImageUsageFlags.transfer_src
-  if not make_image(
-    d = &d,
-    info = &Vk.ImageCreateInfo(info),
-    format = d.format,
-    width = width,
-    height = height,
-    usage = usage,
-    out = address(o.view.image),
-  ) {
-    return false
-  }
-  let needs = stack(size(Vk.MemoryRequirements))
-  Vk.getImageMemoryRequirements(d = &d.vk, image = o.view.image, pMemoryRequirements = &Vk.MemoryRequirements(needs))
-  if not allocate_memory(
-    d = &d,
-    allowed = Vk.MemoryRequirements(needs).memoryTypeBits,
-    asked = Vk.MemoryPropertyFlags.device_local,
-    bytes = Vk.MemoryRequirements(needs).size,
-    out = address(o.memory),
-  ) {
-    return false
-  }
-  if Vk.bindImageMemory(d = &d.vk, image = o.view.image, memory = o.memory, memoryOffset = 0) != Vk.Result.success {
-    return false
-  }
-  return Device.make_view(
-    d = &d,
-    image = o.view.image,
-    format = d.format,
-    aspect = Vk.ImageAspectFlags.color,
-    out = address(o.view.view),
-  )
-}
-
-fn make_readback(d: &Device.Block, o: &Offscreen, width: u32, height: u32) -> bool {
-  let info = stack(size(Vk.BufferCreateInfo))
-  Vk.startBufferCreateInfo(s = &Vk.BufferCreateInfo(info))
-  Vk.BufferCreateInfo(info).size = wrap(pixel_bytes(width = width, height = height) * 2)      // the target's, then a frame resource's (copy_resource)
-  Vk.BufferCreateInfo(info).usage = Vk.BufferUsageFlags.transfer_dst
-  if not Device.created(
-    result = Vk.createBuffer(d = &d.vk, pCreateInfo = &Vk.BufferCreateInfo(info), pBuffer = address(o.buffer)),
-    out = address(o.buffer),
-  ) {
-    return false
-  }
-  let needs = stack(size(Vk.MemoryRequirements))
-  Vk.getBufferMemoryRequirements(d = &d.vk, buffer = o.buffer, pMemoryRequirements = &Vk.MemoryRequirements(needs))
-  let mapped = Vk.MemoryPropertyFlags.host_visible | Vk.MemoryPropertyFlags.host_coherent
-  if not allocate_memory(
-    d = &d,
-    allowed = Vk.MemoryRequirements(needs).memoryTypeBits,
-    asked = mapped,
-    bytes = Vk.MemoryRequirements(needs).size,
-    out = address(o.buffer_memory),
-  ) {
-    return false
-  }
-  if Vk.bindBufferMemory(
-    d = &d.vk,
-    buffer = o.buffer,
-    memory = o.buffer_memory,
-    memoryOffset = 0,
-  ) != Vk.Result.success {
-    return false
-  }
-  return Vk.mapMemory(
-    d = &d.vk,
-    memory = o.buffer_memory,
-    offset = 0,
-    size = Vk.WHOLE_SIZE,
-    flags = 0,
-    ppData = address(o.pixels),
-  ) == Vk.Result.success
-}
-
-fn pixel_bytes(width: u32, height: u32) -> u64 { return u64(min(width, 16384)) * u64(min(height, 16384)) * 4 }
 
 /// Begins recording a command buffer that is submitted once.
 export fn begin_commands(d: &Device.Block, commands: ptr) -> bool {
@@ -1311,148 +818,10 @@ export fn begin_commands(d: &Device.Block, commands: ptr) -> bool {
   ) == Vk.Result.success
 }
 
-/// Begins recording a view into the offscreen target (w.offscreen.view), which execute is then given.
-export fn begin_view(d: &Device.Block, w: &Block) {
-  if w.offscreen.pixels == null or w.offscreen.view.commands != null { return }
-  if w.offscreen.pending and not finish_view(d = &d, o = &w.offscreen) { return }
-  if not begin_commands(d = &d, commands = w.offscreen.commands) { return }
-  w.offscreen.view.commands = w.offscreen.commands
-  transition(
-    d = &d,
-    commands = w.offscreen.commands,
-    image = w.offscreen.view.image,
-    before = Access.acquired,
-    after = Access.color_write,
-  )
-}
-
-/// Records a copy of frame resource r of slot which (an image last used by the given access) into the offscreen
-/// target's buffer, after the target's own pixels; the laws' and a debugger's. False when there is none.
-export fn copy_resource(d: &Device.Block, w: &Block, which: u32, r: u32, last: Access) -> bool {
-  let program = w.programs[which & 1].program
-  if program == null or w.offscreen.view.commands == null or r >= resource_count(program = program) { return false }
-  let image = w.programs[which & 1].images[r & 63].image
-  transition(d = &d, commands = w.offscreen.view.commands, image = image, before = last, after = Access.copy_read)
-  copy_out(
-    d = &d,
-    o = &w.offscreen,
-    image = image,
-    width = Resource(resource(program = program, i = r)).width,
-    height = Resource(resource(program = program, i = r)).height,
-    offset = pixel_bytes(width = w.offscreen.view.width, height = w.offscreen.view.height),
-  )
-  return true
-}
-
-/// Copies all of an image to the offscreen target's buffer, from a byte on.
-fn copy_out(d: &Device.Block, o: &Offscreen, image: u64, width: u32, height: u32, offset: u64) {
-  let region = stack(size(Vk.BufferImageCopy))
-  Vk.BufferImageCopy(region).bufferOffset = offset
-  Vk.BufferImageCopy(region).imageSubresource.aspectMask = Vk.ImageAspectFlags.color
-  Vk.BufferImageCopy(region).imageSubresource.layerCount = 1
-  Vk.BufferImageCopy(region).imageExtent.width = width
-  Vk.BufferImageCopy(region).imageExtent.height = height
-  Vk.BufferImageCopy(region).imageExtent.depth = 1
-  Vk.cmdCopyImageToBuffer(
-    d = &d.vk,
-    commandBuffer = o.view.commands,
-    srcImage = image,
-    srcImageLayout = Vk.ImageLayout.transfer_src_optimal,
-    dstBuffer = o.buffer,
-    regionCount = 1,
-    pRegions = &Vk.BufferImageCopy(region),
-  )
-}
-
-struct ViewSubmission { submit: Vk.SubmitInfo2 commands: Vk.CommandBufferSubmitInfo }
-
-/// Ends the offscreen view: its pixels copied to the target's buffer, submitted and waited for (a second at most); the
-/// mapped pixels, or null.
-export fn end_view(d: &Device.Block, w: &Block) -> ptr {
-  if w.offscreen.view.commands == null { return null }
-  transition(
-    d = &d,
-    commands = w.offscreen.commands,
-    image = w.offscreen.view.image,
-    before = Access.color_write,
-    after = Access.copy_read,
-  )
-  copy_out(
-    d = &d,
-    o = &w.offscreen,
-    image = w.offscreen.view.image,
-    width = w.offscreen.view.width,
-    height = w.offscreen.view.height,
-    offset = 0,
-  )
-  w.offscreen.view.commands = null
-  if Vk.endCommandBuffer(d = &d.vk, commandBuffer = w.offscreen.commands) != Vk.Result.success { return null }
-  if not submit_view(
-    d = &d,
-    commands = w.offscreen.commands,
-    fence = w.offscreen.fence,
-    a = &ViewSubmission(stack(size(ViewSubmission))),
-  ) {
-    return null
-  }
-  w.offscreen.pending = true
-  return if finish_view(d = &d, o = &w.offscreen) then w.offscreen.pixels else null
-}
-
-fn finish_view(d: &Device.Block, o: &Offscreen) -> bool {
-  if Vk.waitForFences(
-    d = &d.vk,
-    fenceCount = 1,
-    pFences = address(o.fence),
-    waitAll = 1,
-    timeout = 1000000000,
-  ) != Vk.Result.success {
-    return false
-  }
-  if Vk.resetFences(d = &d.vk, fenceCount = 1, pFences = address(o.fence)) != Vk.Result.success { return false }
-  o.pending = false
-  return true
-}
-
-fn submit_view(d: &Device.Block, commands: ptr, fence: u64, a: &ViewSubmission) -> bool {
-  Vk.startCommandBufferSubmitInfo(s = &a.commands)
-  a.commands.commandBuffer = commands
-  Vk.startSubmitInfo2(s = &a.submit)
-  a.submit.commandBufferInfoCount = 1
-  a.submit.pCommandBufferInfos = address(a.commands)
-  return Vk.queueSubmit2(
-    d = &d.vk,
-    queue = d.queue,
-    submitCount = 1,
-    pSubmits = &a.submit,
-    fence = fence,
-  ) == Vk.Result.success
-}
-
 // ---- the end
 
-/// Releases both program slots, the pipeline layouts and the offscreen target.
+/// Destroys both program slots' pipelines and their layouts.
 export fn close(d: &Device.Block, w: &Block) {
-  for k in 0..2 {
-    release(d = &d, s = &w.programs[k])
-    take_pipelines(d = &d, w = &w, which = k)
-  }
+  for k in 0..2 { take_pipelines(d = &d, w = &w, which = k) }
   for i in 0..33 { if w.layouts[i] != 0 { Vk.destroyPipelineLayout(d = &d.vk, pipelineLayout = w.layouts[i]) } }
-  release_target(d = &d, o = &w.offscreen)
-}
-
-/// Drop a complete or partial target, keeping the command buffer and fence owned by the session.
-fn release_target(d: &Device.Block, o: &Offscreen) {
-  if o.view.image == 0 { return }
-  Vk.destroyImageView(d = &d.vk, imageView = o.view.view)
-  Vk.destroyImage(d = &d.vk, image = o.view.image)
-  Vk.destroyBuffer(d = &d.vk, buffer = o.buffer)
-  Vk.freeMemory(d = &d.vk, memory = o.memory)
-  Vk.freeMemory(d = &d.vk, memory = o.buffer_memory)
-  o.view.image = 0
-  o.view.view = 0
-  o.buffer = 0
-  o.memory = 0
-  o.buffer_memory = 0
-  o.pixels = null
 }

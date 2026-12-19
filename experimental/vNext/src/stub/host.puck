@@ -34,7 +34,7 @@ cell run
 // writing: 0 the lock a thread holds while it writes a line of the log (u32).
 cell writing
 
-// pools: 0 the running node plan's bytes (ptr, null when a bare image runs), 8 the pools reserved (u64, a bit each),
+// pools: 0 the running node plan's bytes (ptr), 8 the pools reserved (u64, a bit each),
 // 16 whether this stub runs as the record's trial (u32), 20 whether ready was called (u32), 24 the promotion
 // (u32: 0 none to make, 1 the promoter's, 2 settle's, once the node ends), 28 the install record's lock (u32: 0 free).
 cell pools
@@ -397,7 +397,7 @@ fn worker_loop(record: ptr) -> u32 {
   return 0
 }
 
-// The plan that runs first: its bytes (null for a bare image), mapping, entry code and entry block.
+// The plan that runs first: its bytes, mapping, entry code and entry block.
 export fn begin(plan: ptr, mapping: ptr, code: u32, block: ptr) {
   store(ptr, address(pools), plan)
   store(ptr, address(run), mapping)

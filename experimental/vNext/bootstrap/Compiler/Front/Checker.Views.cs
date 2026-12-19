@@ -96,6 +96,15 @@ public sealed partial class Checker {
         return (Written(Whole(v), e), (Read)ReadPlace(Whole(v)));
     }
 
+    /// <summary>What takes a value more than once: one that may not be evaluated twice alike is kept first.</summary>
+    Expr Once(Expr e, Func<Expr, Expr> use) {
+        if (e.Eager || e.Type.IsUnknown) {
+            return use(e);
+        }
+        var (store, name) = Keep(e);
+        return After(store, use(name));
+    }
+
     static Expr After(Statement? first, Expr e) => first is null ? e : new Sequence(new[] { first }, e) { Range = e.Range };
 
     static Expr View(Ty.View type, Expr at, Expr length) => new Build(type, type.Count is null ? new[] { at, length } : [at]);

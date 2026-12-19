@@ -44,11 +44,11 @@ internal sealed unsafe class LinuxScreen : Screen {
             return;
         }
         (pad, made) = (Open("/dev/uinput", 0x801), true);
-        foreach (var (request, value) in new (uint, int)[] { (0x40045564, 1), (0x40045564, 3), (0x40045565, 0x130) }) {      // UI_SET_EVBIT EV_KEY and EV_ABS, UI_SET_KEYBIT BTN_SOUTH
+        foreach (var (request, value) in new (uint, int)[] { (0x40045564, 1), (0x40045564, 3), (0x40045565, 0x130), (0x40045565, 0x131), (0x40045565, 0x133), (0x40045565, 0x134) }) {      // UI_SET_EVBIT EV_KEY and EV_ABS, UI_SET_KEYBIT BTN_SOUTH, EAST, NORTH, WEST: with fewer udev calls it no joystick, and no one may open it
             Asked(pad, request, value);
         }
         var axis = stackalloc int[7];
-        for (var i = 0; i < 2; i++) {
+        foreach (var i in new[] { 0, 1, 3, 4 }) {
             new Span<int>(axis, 7).Clear();
             (axis[0], axis[2], axis[3]) = (i, least, most);
             Asked(pad, 0x40045567, i);                      // UI_SET_ABSBIT
