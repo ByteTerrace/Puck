@@ -5,16 +5,8 @@ using Puck.Formats;
 namespace Puck.Laws;
 
 /// <summary>Run the linked GUI stub on the Windows desktop, with the real gates, HostTable, workers and store.</summary>
-public static class WinLaws {
-    static string Src => Path.Combine(Paths.Root, "src");
+public static partial class StubLaws {
     static Source SourceFile(string file) => new(Path.GetFileName(file), File.ReadAllText(file));
-    static readonly Lazy<string> Stub = new(() => {
-        var path = Path.Combine(StubLaws.Fresh("win"), "puck.exe");
-        var root = Path.Combine(Src, "stub");
-        Assert.Equal(0, Compiler.Program.Main(["link", Path.Combine(Src, "std"), .. Directory.GetFiles(root, "*.puck"),
-            Path.Combine(root, "win"), "--platform", "windows", "--subsystem", "gui", "--out", path]), "link GUI stub");
-        return path;
-    });
 
     static Compiled Build(IEnumerable<Source> sources, bool compose = false) {
         var c = new Session().Compile([.. sources], compose);
@@ -31,16 +23,8 @@ public static class WinLaws {
             _ => new CodeSlot((uint)Array.FindIndex(modules, m => m.Interface.Hash == i.Interface), i.Ordinal),
         };
         var code = modules.Select(m => new CodeEntry(m.Image, m.Code!.Imports.Select(Slot).ToArray())).ToArray();
-        var empty = new LayoutDescriptor(LayoutRule.State, new StructType()).Hash;
-        var blocks = new Block[] {
-            new("_world", Seq<string>.Empty, empty, 0, 0, Block.None, Block.None, Block.None, Seq<uint>.Empty, Seq<uint>.Empty),
-            new("driver", Seq<string>.Empty, empty, 64, 64, 0, Block.None, Block.None, Seq<uint>.Empty, Seq<uint>.Empty),
-        };
-        var budget = new Budget(0, 0, 0, 0, 0, 0, 1048576, 0, Seq<TimeTarget>.Empty) {
-            MaxWorlds = 1, MaxRetiring = 2, Pools = new NodePool[] { new("code", 16 << 20), new("scratch", 90112) },
-        };
-        var plan = new Plan(PlanKind.Node, PlanOs.Windows, "node", 60, 4096, 1, 0, code, blocks, new uint[] { 1 }, Seq<Copy>.Empty,
-            Seq<Seat>.Empty, Seq<Port>.Empty, Seq<PlanExport>.Empty, Seq<MigrationEntry>.Empty, 0, Seq<Copy>.Empty, Seq<TargetProgram>.Empty, budget);
+        var template = NodePlan(code, 0);
+        var plan = template with { Budget = template.Budget with { StackBytes = 1048576 } };
         Binding.Check(plan, d => modules.Single(m => m.Image == d).Code!);
         return plan;
     }
@@ -74,15 +58,16 @@ public static class WinLaws {
             Console.WriteLine($"gpu PKM {c.Modules["Gpu"].Image}, frame {world.FrameProgram}");
         }
         var plan = Node(c).Encode();
-        var store = StubLaws.Fresh($"win-{test}");
+        var store = Fresh($"win-{test}");
         var objects = Directory.CreateDirectory(Path.Combine(store, "objects")).FullName;
         foreach (var (id, bytes) in c.Products.Concat(slice.Products)) {
             File.WriteAllBytes(Path.Combine(objects, id.ToString()), bytes);
         }
         File.WriteAllBytes(Path.Combine(objects, Digest.Of(plan).ToString()), plan);
-        var (exit, output) = StubLaws.RunProgram(Stub.Value, "plan", store, Digest.Of(plan).ToString());
+        var (exit, output) = RunProgram(Linked.Value, "plan", store, Digest.Of(plan).ToString());
         Console.Write(output);
         Assert.Equal(0, exit, "GUI stub exit");
+        Assert.True(!output.Contains("Validation Error", StringComparison.Ordinal), "Vulkan validation rejected a call");
         Assert.True(output.Contains("finished", StringComparison.Ordinal), "the mapped driver finished");
         var report = new Report(Directory.EnumerateFiles(objects).Where(f => new FileInfo(f).Length == 8192)
             .Select(File.ReadAllBytes).Single(b => BitConverter.ToUInt32(b) == 0x57554B50));
@@ -123,6 +108,7 @@ public static class WinLaws {
             Near(r.Word(68 + i * 12), i == 1, "current centroid");
             Near(r.Word(72 + i * 12), false, "corner");
         }
+        Assert.Equal((640UL << 32) | 360, r.Long(24), "worker and platform agree on client pixels");
         Client(r, true);
     }
 
@@ -149,8 +135,8 @@ public static class WinLaws {
 
     // DWM_TIMING_INFO (dwmapi.h, pack 1). Use the actual desktop refresh, including fractional rates.
     static unsafe double Refresh() {
-        var info = stackalloc uint[81];
-        info[0] = 324;
+        var info = stackalloc uint[73];
+        info[0] = 292;
         Assert.Equal(0, DwmGetCompositionTimingInfo(0, (byte*)info), "DWM composition timing");
         Assert.True(info[1] != 0 && info[2] != 0, "DWM refresh rate");
         return 1000.0 * info[2] / info[1];
