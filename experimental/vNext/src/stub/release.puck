@@ -1,0 +1,304 @@
+// The release texts the stub reads (spec/release.md §1 and §2), parsed canonically in the order bootstrap/Formats'
+// reader checks them, each refusal given as its REL number: the manifest and the signer certificate. Signatures are
+// checked for their encoding here, and keys for lying on the curve; whether a signature verifies is the update's
+// (std.P384, through verified in stub.puck).
+//
+// A text is split into lines first: lines is a table of 16-byte entries (start u64, length u64) the caller owns, room
+// for capacity lines.
+module Release
+import Bytes
+import P384
+
+// REL09 for a byte that is not printable ASCII or LF, a CR or tab, an empty line or trailing space; REL02 when the text
+// does not end with a newline; else 0 with the line count at count.
+export fn split(text: ptr, size: u64, lines: ptr, capacity: u32, count: ptr) -> u32 {
+  for i in 0..size bound 4294967295 {
+    let c = load(u8, text + i)
+    if c > 126 or (c < 32 and c != 10) { return 9 }
+  }
+  if size == 0 or load(u8, text + wrap(size - 1)) != 10 { return 2 }
+  var n: u32 = 0
+  var start: u64 = 0
+  for i in 0..size bound 4294967295 {
+    if load(u8, text + i) == 10 {
+      let length = wrap(i - start)
+      if length == 0 or load(u8, text + wrap(i - 1)) == 32 { return 9 }
+      if n >= capacity { return 1 }
+      store(u64, lines + u64(n) * 16, start)
+      store(u64, lines + u64(n) * 16 + 8, length)
+      n = n + 1
+      start = wrap(i + 1)
+    }
+  }
+  store(u32, count, n)
+  return 0
+}
+
+fn line_start(lines: ptr, i: u32) -> u64 { return load(u64, lines + u64(i) * 16) }
+fn line_length(lines: ptr, i: u32) -> u64 { return load(u64, lines + u64(i) * 16 + 8) }
+
+// Splits line i at single spaces into at most 8 fields (start, length each, 16 bytes) at out; gives the field count, or 9
+// for more.
+fn fields(text: ptr, lines: ptr, i: u32, out: ptr) -> u32 {
+  let start = line_start(lines, i)
+  let length = line_length(lines, i)
+  var n: u32 = 0
+  var from = start
+  for k in 0..wrap(length + 1) bound 4294967295 {
+    let at = wrap(start + k)
+    if k == length or load(u8, text + at) == 32 {
+      if n >= 8 { return 9 }
+      store(u64, out + u64(n) * 16, from)
+      store(u64, out + u64(n) * 16 + 8, wrap(at - from))
+      n = n + 1
+      from = wrap(at + 1)
+    }
+  }
+  return n
+}
+
+fn field_at(f: ptr, k: u32) -> u64 { return load(u64, f + u64(k) * 16) }
+fn field_length(f: ptr, k: u32) -> u64 { return load(u64, f + u64(k) * 16 + 8) }
+
+fn is(text: ptr, f: ptr, k: u32, word: ptr) -> bool {
+  let n = Bytes.length(word, 64)
+  return field_length(f, k) == n and Bytes.equal(text + field_at(f, k), word, n)
+}
+
+// The cursor's line i is key with exactly fields more fields: 0, REL02 past the end, REL01 otherwise.
+fn take(text: ptr, lines: ptr, count: u32, i: u32, key: ptr, wanted: u32, f: ptr) -> u32 {
+  if i >= count { return 2 }
+  let n = fields(text, lines, i, f)
+  if n != wrap(wanted + 1) or not is(text, f, 0, key) { return 1 }
+  return 0
+}
+
+fn peek(text: ptr, lines: ptr, count: u32, i: u32, key: ptr) -> bool {
+  if i >= count { return false }
+  let n = Bytes.length(key, 64)
+  let length = line_length(lines, i)
+  return length > n and Bytes.equal(text + line_start(lines, i), key, n) and load(u8, text + line_start(lines, i) + n) == 32
+}
+
+// 64 lowercase hex digits into 32 bytes (REL03).
+fn hash(text: ptr, f: ptr, k: u32, out: ptr) -> u32 {
+  if field_length(f, k) != 64 or not Bytes.unhex(out, text + field_at(f, k), 32) { return 3 }
+  return 0
+}
+
+// A decimal without leading zeros (REL04); 0xFFFFFFFFFFFFFFFF if refused.
+fn number(text: ptr, f: ptr, k: u32) -> u64 {
+  let n = field_length(f, k)
+  if n == 1 and load(u8, text + field_at(f, k)) == 48 { return 0 }
+  return Bytes.number(text + field_at(f, k), n)
+}
+
+fn channel_ok(p: ptr, n: u64) -> bool {
+  if n == 0 or n > 32 { return false }
+  for i in 0..n bound 32 {
+    let c = load(u8, p + i)
+    if not ((c >= 97 and c <= 122) or (c >= 48 and c <= 57) or c == 45) { return false }
+  }
+  return true
+}
+
+// -1, 0 or 1 as the a bytes at pa sort before, equal or after the b bytes at pb (bytewise, then by length).
+fn order(pa: ptr, la: u64, pb: ptr, lb: u64) -> i32 {
+  let n = min(la, lb)
+  for i in 0..n bound 4294967295 {
+    let x = load(u8, pa + i)
+    let y = load(u8, pb + i)
+    if x != y { return if x < y then -1 else 1 }
+  }
+  if la == lb { return 0 }
+  return if la < lb then -1 else 1
+}
+
+// The scheme and hex of a key or signature line's two fields: REL18 for another scheme, REL03 for hex of another length.
+fn scheme_hex(text: ptr, f: ptr, bytes: u64, out: ptr) -> u32 {
+  if not is(text, f, 1, "ecdsa-p384-sha384") { return 18 }
+  if field_length(f, 2) != wrap(2 * bytes) or not Bytes.unhex(out, text + field_at(f, 2), u32(min(bytes, 97))) { return 3 }
+  return 0
+}
+
+fn signature_code(signature: ptr) -> u32 {
+  let s = P384.check_signature(signature, 96)
+  if s == 2 { return 20 }
+  if s == 3 { return 19 }
+  return 0
+}
+
+// A manifest's fields, into m (512 bytes): 0 the channel's offset and 8 its length, 16 the sequence, 24 the parent, 56 the
+// signer, 88 the signing input's length, 96 the signature (96 bytes), 192 this platform's node plan and 224 its size,
+// 232 whether there is one (u32), 240 this platform's stub and 272 its size, 280 whether there is one, 288 the first role
+// line and 292 the signer line (u32 line indices), 296 the line table and 304 the text (ptr). platform is "win" or
+// "linux".
+export fn manifest(text: ptr, size: u64, lines: ptr, capacity: u32, platform: ptr, m: ptr) -> u32 {
+  let counted = stack(8)
+  let refused = split(text, size, lines, capacity, counted)
+  if refused != 0 { return refused }
+  let count = load(u32, counted)
+  let f = stack(128)
+  Bytes.fill(m, 0, 512)
+  store(ptr, m + 296, lines)
+  store(ptr, m + 304, text)
+  if count == 0 or line_length(lines, 0) != 14 or not Bytes.equal(text, "puck-release 1", 14) { return 1 }
+  var at: u32 = 1
+  var r = take(text, lines, count, at, "channel", 1, f)
+  if r != 0 { return r }
+  if not channel_ok(text + field_at(f, 1), field_length(f, 1)) { return 5 }
+  store(u64, m, field_at(f, 1))
+  store(u64, m + 8, field_length(f, 1))
+  at = at + 1
+  r = take(text, lines, count, at, "sequence", 1, f)
+  if r != 0 { return r }
+  let sequence = number(text, f, 1)
+  if sequence == 18446744073709551615 { return 4 }
+  store(u64, m + 16, sequence)
+  at = at + 1
+  r = take(text, lines, count, at, "parent", 1, f)
+  if r != 0 { return r }
+  if hash(text, f, 1, m + 24) != 0 { return 3 }
+  let zero_parent = Bytes.equal(m + 24, address(zeros), 32)
+  if sequence == 0 or (sequence == 1) != zero_parent { return 8 }
+  at = at + 1
+  store(u32, m + 288, at)
+  let scratch = stack(32)
+  for kind in 0..3 {
+    let key = if kind == 0 then "stub" else (if kind == 1 then "node" else "world")
+    var previous: u64 = 0
+    var previous_length: u64 = 0
+    var first = true
+    while peek(text, lines, count, at, key) bound 65536 {
+      r = take(text, lines, count, at, key, 3, f)
+      if r != 0 { return r }
+      let name = text + field_at(f, 1)
+      let length = field_length(f, 1)
+      if kind < 2 and not ((length == 3 and Bytes.equal(name, "win", 3)) or (length == 5 and Bytes.equal(name, "linux", 5))) { return 7 }
+      if hash(text, f, 2, scratch) != 0 { return 3 }
+      let bytes = number(text, f, 3)
+      if bytes == 18446744073709551615 { return 4 }
+      if not first and order(text + previous, previous_length, name, length) >= 0 { return 6 }
+      first = false
+      previous = field_at(f, 1)
+      previous_length = length
+      let mine = length == Bytes.length(platform, 8) and Bytes.equal(name, platform, length)
+      if kind < 2 and mine {
+        let slot = if kind == 0 then m + 240 else m + 192
+        Bytes.copy(slot, scratch, 32)
+        store(u64, slot + 32, bytes)
+        store(u32, slot + 40, 1)
+      }
+      at = wrap(at + 1)
+    }
+  }
+  var previous_object: u64 = 0
+  var any = false
+  while peek(text, lines, count, at, "object") bound 1048576 {
+    r = take(text, lines, count, at, "object", 2, f)
+    if r != 0 { return r }
+    if hash(text, f, 1, scratch) != 0 { return 3 }
+    if number(text, f, 2) == 18446744073709551615 { return 4 }
+    if any and order(text + previous_object, 64, text + field_at(f, 1), 64) >= 0 { return 6 }
+    // A role line's product is never an object too.
+    let roles = load(u32, m + 288)
+    for j in roles..at bound 1048576 {
+      let g = stack(128)
+      let k = fields(text, lines, j, g)
+      if k == 4 and not peek(text, lines, count, j, "object") and Bytes.equal(text + field_at(g, 2), text + field_at(f, 1), 64) { return 6 }
+    }
+    any = true
+    previous_object = field_at(f, 1)
+    at = wrap(at + 1)
+  }
+  store(u32, m + 292, at)
+  r = take(text, lines, count, at, "signer", 1, f)
+  if r != 0 { return r }
+  if hash(text, f, 1, m + 56) != 0 { return 3 }
+  at = wrap(at + 1)
+  store(u64, m + 88, if at < count then line_start(lines, at) else size)
+  r = take(text, lines, count, at, "signature", 2, f)
+  if r != 0 { return r }
+  r = scheme_hex(text, f, 96, m + 96)
+  if r != 0 { return r }
+  r = signature_code(m + 96)
+  if r != 0 { return r }
+  at = wrap(at + 1)
+  if at != count { return 1 }
+  return 0
+}
+
+cell zeros
+
+// A certificate's fields, into c (512 bytes): 0 the key (97 bytes), 104 the channels' offset and 112 their length, 120
+// not-after, 128 the root (97 bytes), 232 the signing input's length, 240 the signature (96 bytes).
+export fn certificate(text: ptr, size: u64, lines: ptr, capacity: u32, c: ptr) -> u32 {
+  let counted = stack(8)
+  let refused = split(text, size, lines, capacity, counted)
+  if refused != 0 { return refused }
+  let count = load(u32, counted)
+  let f = stack(128)
+  Bytes.fill(c, 0, 512)
+  if count == 0 or line_length(lines, 0) != 11 or not Bytes.equal(text, "puck-cert 1", 11) { return 1 }
+  var r = take(text, lines, count, 1, "key", 2, f)
+  if r != 0 { return r }
+  r = scheme_hex(text, f, 97, c)
+  if r != 0 { return r }
+  if not P384.on_curve(c, 97) { return 21 }
+  r = take(text, lines, count, 2, "channels", 1, f)
+  if r != 0 { return r }
+  let list = field_at(f, 1)
+  let list_length = field_length(f, 1)
+  store(u64, c + 104, list)
+  store(u64, c + 112, list_length)
+  var from = list
+  var previous: u64 = 0
+  var previous_length: u64 = 0
+  var first = true
+  for k in 0..wrap(list_length + 1) bound 4294967295 {
+    let at = wrap(list + k)
+    if k == list_length or load(u8, text + at) == 44 {
+      let n = wrap(at - from)
+      if not channel_ok(text + from, n) { return 5 }
+      if not first and order(text + previous, previous_length, text + from, n) >= 0 { return 6 }
+      first = false
+      previous = from
+      previous_length = n
+      from = wrap(at + 1)
+    }
+  }
+  r = take(text, lines, count, 3, "not-after", 1, f)
+  if r != 0 { return r }
+  let not_after = number(text, f, 1)
+  if not_after == 18446744073709551615 { return 4 }
+  store(u64, c + 120, not_after)
+  r = take(text, lines, count, 4, "root", 2, f)
+  if r != 0 { return r }
+  r = scheme_hex(text, f, 97, c + 128)
+  if r != 0 { return r }
+  if not P384.on_curve(c + 128, 97) { return 21 }
+  store(u64, c + 232, if count > 5 then line_start(lines, 5) else size)
+  r = take(text, lines, count, 5, "signature", 2, f)
+  if r != 0 { return r }
+  r = scheme_hex(text, f, 96, c + 240)
+  if r != 0 { return r }
+  r = signature_code(c + 240)
+  if r != 0 { return r }
+  if count != 6 { return 1 }
+  return 0
+}
+
+// Whether the certificate's channels list the n bytes at name.
+export fn lists(c: ptr, text: ptr, name: ptr, n: u64) -> bool {
+  let list = load(u64, c + 104)
+  let length = load(u64, c + 112)
+  var from = list
+  for k in 0..wrap(length + 1) bound 4294967295 {
+    let at = wrap(list + k)
+    if k == length or load(u8, text + at) == 44 {
+      if wrap(at - from) == n and Bytes.equal(text + from, name, n) { return true }
+      from = wrap(at + 1)
+    }
+  }
+  return false
+}

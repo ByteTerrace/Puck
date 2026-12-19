@@ -1,11 +1,13 @@
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
+using System.Numerics;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using Puck.Channel;
 using Puck.Compiler;
+using Puck.Crypto;
 using Puck.Executables;
 using Puck.Formats;
 
@@ -28,6 +30,20 @@ public static partial class StubLaws {
             .Concat(Directory.GetFiles(Path.Combine(Src, "stub"), "*.puck"))
             .Concat(Directory.GetFiles(Path.Combine(Src, "stub", platform == ExecutablePlatform.Windows ? "win" : "linux"), "*.puck"))
             .Order(StringComparer.Ordinal);
+
+    /// <summary>A stub's executable for a platform, linked in-process from its sources with the root module given.</summary>
+    internal static byte[] StubBytes(ExecutablePlatform platform, string rootSource) {
+        var root = Src;
+        var sources = ReleaseFiles(platform).Where(f => Path.GetFileName(f) != "root.puck")
+            .Select(f => new Source(Path.GetRelativePath(root, f).Replace('\\', '/'), File.ReadAllText(f))).Append(new Source("stub/root.puck", rootSource)).ToList();
+        var c = new Session().Compile(sources, false);
+        Assert.True(c.Succeeded, string.Join("\n", c.Diagnostics));
+        var image = Builder.Executable(c.Modules["Stub"], c.Modules, platform);
+        return platform == ExecutablePlatform.Windows ? PeWriter.Write(image) : ElfWriter.Write(image);
+    }
+
+    /// <summary>A root module holding the 97-byte point given, as src/stub/root.puck does.</summary>
+    internal static string RootModule(byte[] point) => $"module Root\nconst key: [u8; 97] = ({string.Join(", ", point)})\nexport fn point() -> ptr {{ return address(key) }}\n";
 
     /// <summary>The laws' stub: a release stub's sources with the public test root.</summary>
     static IEnumerable<string> StubFiles(ExecutablePlatform platform) =>
@@ -115,13 +131,13 @@ public static partial class StubLaws {
 
     static string Hex(Digest d) => d.ToString();
 
-    static Compiled Compile(string text) {
+    internal static Compiled Compile(string text) {
         var c = new Session().Compile([new Source("node.puck", text)], false);
         Assert.True(c.Succeeded, string.Join("\n", c.Diagnostics));
         return c;
     }
 
-    static byte[] ImageOf(Compiled c, string module) => c.Products.First(p => p.Key == c.Modules[module].Image).Value;
+    internal static byte[] ImageOf(Compiled c, string module) => c.Products.First(p => p.Key == c.Modules[module].Image).Value;
 
     static void Put(string store, byte[] bytes) {
         var objects = Path.Combine(store, "objects");
@@ -202,10 +218,12 @@ public static partial class StubLaws {
         Says(Run("image", store, name), 0, "hello from a mapped module, through the HostTable\n", "puck image");
     }
 
-    static readonly LayoutDescriptor Empty = new(LayoutRule.State, new StructType());
+    internal static readonly LayoutDescriptor Empty = new(LayoutRule.State, new StructType());
 
     /// <summary>A node plan: entry block 1 at arena offset 64 runs code entry 0's export run.</summary>
-    static Plan NodePlan(Seq<CodeEntry> code, uint runOrdinal) {
+    static Plan NodePlan(Seq<CodeEntry> code, uint runOrdinal) => NodePlan(code, runOrdinal, Os);
+
+    internal static Plan NodePlan(Seq<CodeEntry> code, uint runOrdinal, PlanOs os) {
         var blocks = new Block[] {
             new("_world", Seq<string>.Empty, Empty.Hash, 0, 0, Block.None, Block.None, Block.None, Seq<uint>.Empty, Seq<uint>.Empty),
             new("node", Seq<string>.Empty, Empty.Hash, 64, 64, 0, Block.None, Block.None, Seq<uint>.Empty, Seq<uint>.Empty),
@@ -215,11 +233,11 @@ public static partial class StubLaws {
             MaxRetiring = 2,
             Pools = new NodePool[] { new("code", 16 << 20), new("scratch", 4 << 20) },
         };
-        return new Plan(PlanKind.Node, Os, "node", 60, 4096, 1, runOrdinal, code, blocks, new uint[] { 1 }, Seq<Copy>.Empty,
+        return new Plan(PlanKind.Node, os, "node", 60, 4096, 1, runOrdinal, code, blocks, new uint[] { 1 }, Seq<Copy>.Empty,
             Seq<Seat>.Empty, Seq<Port>.Empty, Seq<PlanExport>.Empty, Seq<MigrationEntry>.Empty, 0, Seq<Copy>.Empty, Seq<TargetProgram>.Empty, budget);
     }
 
-    static string Table(Digest d) => string.Join(", ", d.Bytes.ToArray());
+    internal static string Table(Digest d) => string.Join(", ", d.Bytes.ToArray());
 
     /// <summary>
     /// Two node plans: the first's run calls Lib through a function slot, counts in its data cell, marks its arena block,
@@ -527,14 +545,14 @@ public static partial class StubLaws {
     }
 
     /// <summary>A world plan of two code entries whose instances name them crosswise: instance 1 is entry 1, instance 2 entry 0.</summary>
-    static byte[] WorldPlan(byte[] imageA, byte[] imageB) {
+    internal static byte[] WorldPlan(byte[] imageA, byte[] imageB) {
         var blocks = new Block[] {
             new("_world", Seq<string>.Empty, Empty.Hash, 0, 0, Block.None, Block.None, Block.None, Seq<uint>.Empty, Seq<uint>.Empty),
             new("b", Seq<string>.Empty, Empty.Hash, 64, 64, 1, Block.None, Block.None, Seq<uint>.Empty, Seq<uint>.Empty),
             new("a", Seq<string>.Empty, Empty.Hash, 128, 64, 0, Block.None, Block.None, Seq<uint>.Empty, Seq<uint>.Empty),
         };
         var budget = new Budget(0, 0, 0, 0, 0, 0, 64 * 1024, 0, Seq<TimeTarget>.Empty);
-        return new Plan(PlanKind.World, PlanOs.Any, "probe", 60, 4096, 0, 0,
+        return new Plan(PlanKind.World, PlanOs.Any, "probe", 60, 4096, Block.None, Block.None,
             new[] { new CodeEntry(Digest.Of(imageA), Seq<CodeSlot>.Empty), new CodeEntry(Digest.Of(imageB), Seq<CodeSlot>.Empty) }, blocks, new uint[] { 1, 2 },
             Seq<Copy>.Empty, Seq<Seat>.Empty, Seq<Port>.Empty, Seq<PlanExport>.Empty, Seq<MigrationEntry>.Empty, 0, Seq<Copy>.Empty, Seq<TargetProgram>.Empty, budget).Encode();
     }
@@ -715,11 +733,13 @@ public static partial class StubLaws {
               if u64(host.reserve(0, 4096)) == 0 { host.log("node: the code pool is the stub's", length("node: the code pool is the stub's")) }
               if u64(host.reserve(5, 4096)) == 0 { host.log("node: there is no sixth pool", length("node: there is no sixth pool")) }
               var held: u32 = 0
+              var refusal: u32 = 0
               for i in 0..400 {
-                if host.map(address(world), arena + 64 + u64(i) * 8) != 0 { break }
+                refusal = host.map(address(world), arena + 64 + u64(i) * 8)
+                if refusal != 0 { break }
                 held = wrap(held + 1)
               }
-              if held > 0 and held < 400 { host.log("node: mapped bindings fill the code pool and no further", length("node: mapped bindings fill the code pool and no further")) }
+              if held > 0 and held < 400 and refusal == 101 { host.log("node: mapped bindings fill the code pool and no further (101)", length("node: mapped bindings fill the code pool and no further (101)")) }
               for i in 0..held bound 400 {
                 host.unmap(load(u64, arena + 64 + u64(i) * 8))
               }
@@ -746,7 +766,182 @@ public static partial class StubLaws {
         foreach (var x in new[] { imageA, imageB, world, nodeImage, plan }) {
             Put(store, x);
         }
-        Says(Run("plan", store, Hex(Digest.Of(plan))), 0, "node: no pool is larger than declared\nnode: the scratch pool is reserved whole\nnode: a pool is reserved once\nnode: the code pool is the stub's\nnode: there is no sixth pool\nnode: mapped bindings fill the code pool and no further\nnode: 500 maps and unmaps reuse the code pool\n", "puck plan");
+        Says(Run("plan", store, Hex(Digest.Of(plan))), 0, "node: no pool is larger than declared\nnode: the scratch pool is reserved whole\nnode: a pool is reserved once\nnode: the code pool is the stub's\nnode: there is no sixth pool\nnode: mapped bindings fill the code pool and no further (101)\nnode: 500 maps and unmaps reuse the code pool\n", "puck plan");
+    }
+
+    /// <summary>
+    /// The stub reads release texts as Formats does (spec/release.md §1 and §2): every manifest and certificate vector,
+    /// and changes to them (a CR, a tab, a trailing space, no final newline, an unknown platform, an object that is a role's,
+    /// a zero r, a high s, a compressed key, channels out of order, a not-after with a leading zero), give the stub's
+    /// verdict Formats' parser gives: the text's name, or the same REL refusal.
+    /// </summary>
+    [Law("stub/release-texts", Slow = true)]
+    public static void ReleaseTexts() {
+        var dir = Fresh("release-texts");
+        var vectors = Path.Combine(Paths.Vectors, "release");
+        var cases = new List<(string Name, string Text, bool Certificate)>();
+        foreach (var f in Directory.GetFiles(vectors, "*.txt").Order(StringComparer.Ordinal)) {
+            var text = File.ReadAllText(f);
+            if (text.StartsWith("puck-release ", StringComparison.Ordinal) || text.StartsWith("puck-cert ", StringComparison.Ordinal)) {
+                cases.Add((Path.GetFileName(f), text, text.StartsWith("puck-cert", StringComparison.Ordinal)));
+            }
+        }
+        var m1 = File.ReadAllText(Path.Combine(vectors, "manifest-1.txt"));
+        var cert = File.ReadAllText(Path.Combine(vectors, "certificate.txt"));
+        string Line(string text, string prefix) => text.Split('\n').First(l => l.StartsWith(prefix, StringComparison.Ordinal));
+        var signature = Line(m1, "signature ");
+        var objectLine = Line(m1, "object ");
+        var nodeLine = Line(m1, "node win ");
+        var nodeHash = nodeLine.Split(' ')[2];
+        cases.AddRange([
+            ("a CR", m1.Replace("channel test\n", "channel test\r\n", StringComparison.Ordinal), false),
+            ("a tab", m1.Replace("channel test", "channel\ttest", StringComparison.Ordinal), false),
+            ("a trailing space", m1.Replace("channel test\n", "channel test \n", StringComparison.Ordinal), false),
+            ("no final newline", m1[..^1], false),
+            ("an unknown platform", m1.Replace("stub win ", "stub xbox ", StringComparison.Ordinal), false),
+            ("an object that is a role's", m1.Replace(objectLine, $"object {nodeHash} 1\n{objectLine}"[..^0], StringComparison.Ordinal), false),
+            ("a zero r", m1.Replace(signature, "signature ecdsa-p384-sha384 " + new string('0', 96) + signature[^96..], StringComparison.Ordinal), false),
+            ("an extra line", m1 + "signer " + new string('0', 64) + "\n", false),
+            ("a compressed key", cert.Replace("key ecdsa-p384-sha384 04", "key ecdsa-p384-sha384 02", StringComparison.Ordinal), true),
+            ("a key off the curve", cert.Replace(Line(cert, "key ").Split(' ')[2], "04" + new string('0', 192), StringComparison.Ordinal), true),
+            ("a root off the curve", cert.Replace(Line(cert, "root ").Split(' ')[2], "04" + new string('0', 190) + "01", StringComparison.Ordinal), true),
+            ("channels out of order", cert.Replace("channels main,test", "channels test,main", StringComparison.Ordinal), true),
+            ("a channel twice", cert.Replace("channels main,test", "channels main,main", StringComparison.Ordinal), true),
+            ("a not-after with a leading zero", cert.Replace("not-after ", "not-after 0", StringComparison.Ordinal), true),
+            ("a certificate's missing root", string.Join('\n', cert.Split('\n').Where(l => !l.StartsWith("root ", StringComparison.Ordinal))), true),
+        ]);
+        var file = Path.Combine(dir, "text");
+        foreach (var (name, text, certificate) in cases) {
+            Assert.True(name.EndsWith(".txt", StringComparison.Ordinal) || (text != m1 && text != cert), $"{name}: the change changed the text");
+            File.WriteAllBytes(file, Encoding.Latin1.GetBytes(text));
+            string want;
+            try {
+                want = certificate ? $"accepted {Certificate.Parse(text).Name}\n" : $"accepted {Manifest.Parse(text).Name}\n";
+            } catch (Refusal r) {
+                want = $"refused {r.Code}\n";
+            }
+            var got = Run(certificate ? "certificate" : "manifest", file);
+            Assert.Equal(want, got.Output, $"{name}: the stub's verdict is Formats'");
+        }
+    }
+
+    /// <summary>
+    /// The stub's update (spec/release.md §3 to §5) against ChannelServer: 'puck run <store> <server>' accepts the next
+    /// head, resumes an unchanged one, walks back two heads to the last verified, and refuses a head that goes back
+    /// (REL16), a fork one or two ahead (REL15), a certificate of another root (REL11), another channel (REL12) or past
+    /// its time (REL13), and a closure object whose bytes are not its line (PKM20), each time running the installed
+    /// release with the record unchanged; a new stub for this platform is staged as the record's trial and the stub
+    /// exits 2 for the selector. Signatures are the marked hole until std.crypto.
+    /// </summary>
+    [Law("stub/update", Slow = true)]
+    public static void Update() => UpdateAsync().GetAwaiter().GetResult();
+
+    static async Task UpdateAsync() {
+        var dir = Fresh("update");
+        var serverStore = new Channel.Store(Path.Combine(dir, "server"));
+        await using var server = new ChannelServer(serverStore, Releases.Root, () => 1_800_000_000);
+        var port = server.Start(new IPEndPoint(IPAddress.Loopback, 0)).Port;
+        var at = $"127.0.0.1:{port}";
+        await using var client = new ChannelClient("127.0.0.1", port);
+        var publisher = new Publisher(client, "test", Releases.Cert, Releases.SignerSecret);
+        var (mine, other) = Windows ? ("win", "linux") : ("linux", "win");
+        var stub = Encoding.ASCII.GetBytes("the running stub");
+        Release R(int k, byte[] myStub) {
+            var image = ImageOf(Compile($"module Rel{k}\nexport fn run(host: Host, arena: ptr, boot: ptr) -> u32 {{\n  host.log(\"release {k}\", {("release " + k).Length})\n  return 0\n}}\n"), $"Rel{k}");
+            var code = new[] { new CodeEntry(Digest.Of(image), Seq<CodeSlot>.Empty) };
+            return new Release([(mine, myStub), (other, Encoding.ASCII.GetBytes("another platform's stub"))],
+                [(mine, NodePlan(code, 0, Os).Encode()), (other, NodePlan(code, 0, Windows ? PlanOs.Linux : PlanOs.Windows).Encode())], [], [image]);
+        }
+        var m1 = await publisher.PublishAsync(R(1, stub));
+        var store = Path.Combine(dir, "store");
+        foreach (var f in Directory.GetFiles(Path.Combine(dir, "server", "objects"))) {
+            Put(store, File.ReadAllBytes(f));
+        }
+        var zero = new string('0', 64);
+        File.WriteAllText(Path.Combine(store, "install"), $"puck-install 1\nchannel test\nactive {Hex(Digest.Of(stub))}\nprevious {zero}\ntrial {zero}\nattempts 0\nmanifest {Hex(m1.Name)}\nsequence 1\n");
+        InstallRecord Record() => InstallRecord.Parse(File.ReadAllText(Path.Combine(store, "install")));
+        Says(Run("run", store), 0, "release 1\n", "the installed release, offline");
+
+        var m2 = await publisher.PublishAsync(R(2, stub));
+        Says(Run("run", store, at), 0, $"accepted head 2 {Hex(m2.Name)}\nrelease 2\n", "the next head");
+        Assert.Equal((m2.Name, 2ul), (Record().Manifest, Record().Sequence), "the record names the accepted head");
+        Says(Run("run", store, at), 0, "release 2\n", "an unchanged head: nothing to do");
+        var m3 = await publisher.PublishAsync(R(3, stub));
+        var m4 = await publisher.PublishAsync(R(4, stub));
+        Says(Run("run", store, at), 0, $"accepted head 4 {Hex(m4.Name)}\nrelease 4\n", "two heads ahead: the walk back to 2");
+        Assert.Equal((m4.Name, 4ul), (Record().Manifest, Record().Sequence), "the record names head 4");
+
+        async Task Head(Manifest m) {
+            await serverStore.PutAsync(Encoding.ASCII.GetBytes(m.Text));
+            serverStore.WriteRecord("heads/test", Encoding.ASCII.GetBytes($"{m.Name}\n"), replace: true);
+        }
+        async Task Refused(string code, Manifest forged, string what) {
+            await Head(forged);
+            Says(Run("run", store, at), 0, $"refused {code}; running the installed release\nrelease 4\n", what);
+            Assert.Equal((m4.Name, 4ul), (Record().Manifest, Record().Sequence), $"{what}: the record unchanged");
+        }
+        Manifest Signed(Release r, Manifest parent, Certificate cert, byte[] secret) {
+            foreach (var p in r.Nodes.Select(n => n.Bytes).Concat(r.Objects).Append(Encoding.ASCII.GetBytes(cert.Text))) {
+                serverStore.PutAsync(p).GetAwaiter().GetResult();
+            }
+            return Signatures.Sign(new Publisher(client, "test", cert, secret).Compose(r, parent), cert, secret);
+        }
+        await Refused("REL16", m3, "a head that goes back");
+        var side = Signed(R(41, stub), m3, Releases.Cert, Releases.SignerSecret);
+        var fork = Signed(R(5, stub), side, Releases.Cert, Releases.SignerSecret);
+        await serverStore.PutAsync(Encoding.ASCII.GetBytes(side.Text));
+        await Refused("REL15", fork, "a fork one ahead");
+        await Refused("REL15", Signed(R(6, stub), fork, Releases.Cert, Releases.SignerSecret), "a fork two ahead");
+        await Refused("REL11", Signed(R(5, stub), m4, ReleaseToolLaws.OwnerCert, Releases.SignerSecret), "a certificate of another root");
+        Certificate Cert(string[] channels, ulong notAfter) => Certificate.Parse(Signatures.Sign(Certificate.Parse(
+            new Certificate(Signatures.PublicKey(Releases.SignerSecret), channels, notAfter, Releases.Root, P384Signature.PlaceholderHex).Text), Releases.RootSecret).Text);
+        await Refused("REL12", Signed(R(5, stub), m4, Cert(["main"], 1830297600), Releases.SignerSecret), "a certificate for another channel");
+        await Refused("REL13", Signed(R(5, stub), m4, Cert(["test"], 1000), Releases.SignerSecret), "a certificate past its time");
+
+        // The signatures (std.P384): another key's, one signed byte changed, a certificate its root did not sign.
+        var r5a = R(5, stub);
+        var good5 = Signed(r5a, m4, Releases.Cert, Releases.SignerSecret);
+        var composed = new Publisher(client, "test", Releases.Cert, Releases.SignerSecret).Compose(r5a, m4);
+        await Refused("REL14", composed with { Signature = Convert.ToHexStringLower(EcdsaP384.Sign(ReleaseToolLaws.OwnerSecret, Encoding.ASCII.GetBytes(composed.SigningInput))) }, "another key's signature");
+        var nodeLine = good5.Text.Split('\n').First(l => l.StartsWith($"node {mine} ", StringComparison.Ordinal));
+        var size = ulong.Parse(nodeLine.Split(' ')[3], System.Globalization.CultureInfo.InvariantCulture);
+        await Refused("REL14", Manifest.Parse(good5.Text.Replace(nodeLine, nodeLine[..^nodeLine.Split(' ')[3].Length] + (size + 1), StringComparison.Ordinal)), "one signed byte changed");
+        var unsignedCert = Certificate.Parse(new Certificate(Signatures.PublicKey(Releases.SignerSecret), new[] { "test" }, 1830297600, Releases.Root, P384Signature.PlaceholderHex).Text);
+        var notByRoot = unsignedCert with { Signature = Convert.ToHexStringLower(EcdsaP384.Sign(ReleaseToolLaws.OwnerSecret, Encoding.ASCII.GetBytes(unsignedCert.SigningInput))) };
+        await Refused("REL14", Signed(R(5, stub), m4, notByRoot, Releases.SignerSecret), "a certificate its root did not sign");
+
+        // Encodings the server would not serve: a high-s twin and an r out of range, given by a server that answers once.
+        var orderHex = "ffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52973";
+        var order = BigInteger.Parse("0" + orderHex, System.Globalization.NumberStyles.HexNumber);
+        var sHex = good5.Signature[96..];
+        var twinS = (order - BigInteger.Parse("0" + sHex, System.Globalization.NumberStyles.HexNumber)).ToString("x96", System.Globalization.CultureInfo.InvariantCulture)[^96..];
+        foreach (var (code, text, what) in new[] {
+            ("REL19", good5.Text.Replace(sHex, twinS, StringComparison.Ordinal), "the signature's high-s twin"),
+            ("REL20", good5.Text.Replace(good5.Signature[..96], orderHex, StringComparison.Ordinal), "an r out of range"),
+        }) {
+            var output = await Serve(_ => $"HTTP/1.1 200 OK\r\nETag: \"{Hex(Digest.Of(Encoding.ASCII.GetBytes(text)))}\"\r\nContent-Length: {text.Length}\r\n\r\n{text}", p => Run("run", store, $"127.0.0.1:{p}").Output);
+            Assert.Equal($"refused {code}; running the installed release\nrelease 4\n", output, what);
+            Assert.Equal((m4.Name, 4ul), (Record().Manifest, Record().Sequence), $"{what}: the record unchanged");
+        }
+        var r5 = R(5, stub);
+        var m5 = Signed(r5, m4, Releases.Cert, Releases.SignerSecret);
+        var image5 = Path.Combine(dir, "server", "objects", Hex(Digest.Of(r5.Objects[0])));
+        var good = File.ReadAllBytes(image5);
+        File.WriteAllBytes(image5, [.. good[..^1], (byte)(good[^1] ^ 1)]);
+        await Refused("PKM20", m5, "a closure object whose bytes are not its line");
+        File.WriteAllBytes(image5, good);
+        await Head(m5);
+
+        var newer = Encoding.ASCII.GetBytes("the next stub");
+        var m6 = Signed(R(6, newer), m5, Releases.Cert, Releases.SignerSecret);
+        foreach (var p in R(6, newer).Stubs.Select(s => s.Bytes)) {
+            await serverStore.PutAsync(p);
+        }
+        await Head(m6);
+        Says(Run("run", store, at), 2, $"accepted head 6 {Hex(m6.Name)}\nstaged stub {Hex(Digest.Of(newer))}; restarting into it\n", "a new stub for this platform");
+        Assert.Bytes(newer, File.ReadAllBytes(Path.Combine(store, "stubs", Hex(Digest.Of(newer)), Windows ? "puck.exe" : "puck")), "the staged stub");
+        var staged = Record();
+        Assert.Equal((m6.Name, 6ul, Digest.Of(newer), 0), (staged.Manifest, staged.Sequence, staged.Trial, staged.Attempts), "the record: the head, and the new stub as its trial");
     }
 
     /// <summary>

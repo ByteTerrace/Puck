@@ -501,7 +501,7 @@ public sealed partial class Checker {
         }
         return mode switch {
             Mode.Wrap => new Cast(to, ConvertOp.Wrap, a),
-            Mode.Sat => new Cast(to, ConvertOp.Narrow, a) { Range = a.Range.Meet(full) is { IsEmpty: false } r ? r : full },
+            Mode.Sat => new Cast(to, ConvertOp.Narrow, a) { Range = a.Range.Saturate(full) },
             _ => Bad("R001", span, $"this lies from {a.Range.Low} to {a.Range.High}, and {to} holds {full.Low} to {full.High}; prove it smaller, or write wrap(...) or sat(...)", Replace(span, $"wrap({Ty.Spell(t.Element)}({inner.Text}))")),
         };
     }

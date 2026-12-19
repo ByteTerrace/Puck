@@ -124,6 +124,12 @@ public readonly record struct Range(BigInteger Low, BigInteger High, bool NotZer
     public Range Join(Range o) => new(BigInteger.Min(Low, o.Low), BigInteger.Max(High, o.High), ExcludesZero && o.ExcludesZero);
     public Range Meet(Range o) => new(BigInteger.Max(Low, o.Low), BigInteger.Min(High, o.High), NotZero || o.NotZero);
 
+    /// <summary>Saturation clamps both ends. A nonzero input can become zero at an unsigned type's lower limit.</summary>
+    public Range Saturate(Range limits) => new(
+        BigInteger.Clamp(Low, limits.Low, limits.High),
+        BigInteger.Clamp(High, limits.Low, limits.High),
+        NotZero && (Low >= 0 || limits.Low < 0));
+
     /// <summary>The range with a zero at either end cut off, once zero is excluded.</summary>
     public Range Without0() => Low == 0 ? new(1, High, true) : High == 0 ? new(Low, -1, true) : this with { NotZero = true };
 

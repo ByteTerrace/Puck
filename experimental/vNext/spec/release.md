@@ -134,8 +134,10 @@ inputs since, `spec/input.md` §4): a stub update is a restart, the one update t
 
 The root a stub trusts is a link-time module: a release stub links `src/stub/root.puck`, the owner's public key that
 `puck-channel root` prints, and the laws link the public test root in `src/stub/test-root/`, outside a release link's
-sources. The publishing tool refuses a stub whose compiled-in root key hashes to the test root's (the Vectors' key
-below), whatever files its link was given.
+sources. The publishing tool, `puck-channel release`, takes puckc's products (the stubs, the node plans per platform and the world
+plans), computes the closure from the plans (`bootstrap/Formats/Closure.cs`), signs the manifest with the publisher's key
+and publishes it; it refuses a stub that carries the test root's key (the Vectors' key below), whatever files its link
+was given (`REL22`).
 
 **Open:** replacing the selector itself in band (it changes only with a trusted install in v1). The test that settles
 it: a selector update staged as a trial selector that the old selector launches once and that rewrites a second record.
@@ -160,6 +162,7 @@ it: a selector update staged as a trial selector that the old selector launches 
 | `REL15` | `head {sequence} does not reach the last verified manifest {last} through its parents; the channel forked, so refuse it and report` |
 | `REL16` | `head {sequence} is not after the last verified {last}; a channel never goes back, so refuse it` |
 | `REL17` | `install record line {n} is '{line}' but must be '{expected}'; write the record as spec/release.md §4 shows` |
+| `REL22` | `stub {platform} carries the public test root, which trusts anyone who reads spec/release.md; link it with the owner's root, src/stub/root.puck` |
 | `REL18` | `{line} names the scheme '{got}', but v1 uses '{expected}' there; write the scheme spec/release.md names` |
 | `REL19` | `the P-384 signature has high S. Fetch the canonical signed bytes` |
 | `REL20` | `the P-384 signature needs r and s in [1, n - 1]` |
