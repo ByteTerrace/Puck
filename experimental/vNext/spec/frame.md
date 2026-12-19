@@ -23,12 +23,16 @@ Open: other executors, code targets and native Wayland surfaces.
   on `VK_ERROR_OUT_OF_DATE_KHR`. Hand over `oldSwapchain` at frame end and suspend acquisition until the worker answers,
   even if the ten 100 ms waits expire. Creation retires the old chain even on failure, so retry without a predecessor.
   On surface loss check the new surface against queue, format and present features. Keep the old surface until its
-  last chain is destroyed. A never-presented chain is released at handover. Otherwise release after two later presents.
-  By then the frame slot's fence has said that its last frame is drawn. Destroy the released chain, views and semaphores once all present
-  fences signal, where there are any. Hold the frame gate from `begin_frame` through present and exclusively for destruction
+  last chain is destroyed. A never-submitted chain is released at handover. Otherwise wait for its last submission's
+  slot fence and every present fence. Without present fences, follow [Khronos's swapchain recreation example](https://docs.vulkan.org/samples/latest/samples/api/swapchain_recreation/README.html).
+  Wait until a submission has reacquired a previously presented image on a later chain on the same queue,
+  waited for its acquire semaphore and signalled its slot fence. Only then destroy the old chains, views and semaphores.
+  Hold the frame gate from `begin_frame` through present and exclusively for destruction
   (100 ms frame wait limit). Layers can otherwise free state inside an acquire or present. Serialize each queue.
 
-Open: without `VK_EXT_swapchain_maintenance1` nothing says that the last present is off the screen when its chain is destroyed.
+On shutdown wait for any unconsumed acquire, the pending present fences and device idle. Without present fences
+[Vulkan gives no final presentation guarantee for device idle](https://docs.vulkan.org/guide/latest/swapchain_semaphore_reuse.html).
+An image may still be on screen after the implementation takes its own reference to it.
 
 ## 2. The GPU subset
 

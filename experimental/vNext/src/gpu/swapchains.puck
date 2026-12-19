@@ -1,6 +1,6 @@
 // Swapchains (spec/frame.md §1), built and retired by the swapchain worker and never by the frame thread. The worker rebuilds only when the
-// surface's extent is not the swapchain's or the driver asked, and retires a replaced one once its presents are done: after two later presents, whose
-// frames waited for its last one to be drawn, and by its presents' fences where there are any (VK_EXT_swapchain_maintenance1). It destroys only
+// surface's extent is not the swapchain's or the driver asked. Retirement needs a completed submission and present fences, or on devices
+// without those fences, a completed wait for the reacquire of a later present's image. It destroys only
 // while the frame thread is between frames (the gate): a layer such as MangoHud frees a swapchain's state in vkDestroySwapchainKHR while its acquire
 // and present hooks still use it, which Vulkan allows.
 module Swapchains
@@ -21,12 +21,13 @@ export struct Chain {
   images: [u64; most_images]
   views: [u64; most_images]
   semaphores: [u64; most_images]     // an image's: signalled when it may be presented
+  presented: [u64; most_images]      // last successful present per image, for retirement without present fences
   count: u32                         // of images
   width: u32
   height: u32
   state: State                       // live and free are the worker's to write, retiring the frame thread's
   outstanding: u32                   // its presents whose fences have not signalled; the worker reads it (atomic)
-  released: u32                      // frame publishes after two later presents, worker also checks outstanding
+  released: u32                      // frame publishes after a slot fence, worker also checks outstanding
   asked: bool                        // frame thread, once per chain on SUBOPTIMAL
   blocked: bool                      // frame thread, after a failed present until replacement
   last: u64                          // its last present's id
@@ -122,6 +123,7 @@ fn make(d: &Device.Block, c: &Chain, said: &Vk.SurfaceCapabilitiesKHR, replaced:
       clear(&d, &c)
       return ready
     }
+    c.presented[i] = 0
     c.count = i + 1
   }
   c.width = width
@@ -281,10 +283,11 @@ export fn handover(host: Host, s: &Block, how: Ask) {
   }
 }
 
-/// After two later presents the frame thread stops polling the replaced chain. Its completion still belongs to retire.
-export fn release(s: &Block, id: u64) {
+/// A slot fence covers submissions through this id. Without present fences it must also cover
+/// a wait for an image presented on a later chain on this queue.
+export fn release(s: &Block, through: u64) {
   for i in 0..4 {
-    if s.chains[i].state == State.retiring and s.chains[i].last <= wrap(id - 2) { exchange(u32, address(s.chains[i].released), 1) }
+    if s.chains[i].state == State.retiring and s.chains[i].last <= through { exchange(u32, address(s.chains[i].released), 1) }
   }
 }
 

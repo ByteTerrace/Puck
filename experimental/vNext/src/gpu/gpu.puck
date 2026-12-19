@@ -29,6 +29,7 @@ export struct Slot {
   commands: ptr
   acquired: u64                      // the semaphore its acquire signals
   done: u64                          // the fence its submission signals
+  through: u64                       // what this submission proves complete when done signals
 }
 
 /// A present fence in flight, and the swapchain its present went to.
@@ -335,7 +336,14 @@ fn finish_frame(host: Host, g: &Block, r: &Pacer.Record, c: &Swapchains.Chain) -
   let earlier = Pacer.waits_for(&g.pacer)
   if shown and earlier != 0 { r.waited = i32(wait_seen(host, &g, earlier, Pacer.timeout)) }
   r.wait = spent(host, &g)
-  Swapchains.release(&g.swapchains, id)
+  // We waited for this slot's previous submission before acquiring. With maintenance the worker
+  // also checks every present fence. Otherwise count only a presentation whose image we reacquired
+  // and waited on in that submission. Queue order covers earlier presentations on replaced chains.
+  let slot = g.slot & 1
+  Swapchains.release(&g.swapchains, g.slots[slot].through)
+  let image = g.image & 7
+  g.slots[slot].through = if g.device.features & Device.Features.maintenance != Device.Features.none then id else c.presented[image]
+  if shown { c.presented[image] = id }
   r.release = spent(host, &g)
   if g.swapchains.rebuild != Swapchains.Ask.nothing {
     let asked = exchange(Swapchains.Ask, address(g.swapchains.rebuild), Swapchains.Ask.nothing)

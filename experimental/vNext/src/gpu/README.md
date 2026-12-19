@@ -19,8 +19,10 @@ touches, so a call says what it may write. There is no facade: the node calls th
 **Ownership.** The platform thread opens before the helpers start and closes after they join. While they run, a resize can only request
 a check. The frame thread hands a swapchain to the worker by writing `go` after a failed acquire or a submitted frame. The worker
 publishes the next chain before setting `built`. A timeout ends the wait, with the chain still in the worker's hands.
-The frame thread publishes a retiring chain's last use through `released`. The worker checks that word and the fences, where there are any,
-before taking the gate to destroy it. Aligned reads of those words follow [PIR §3.4](../../spec/pir.md). The gate covers recording and
+The frame thread publishes a retiring chain's last use through `released`. Each slot remembers what its submission fence covers.
+With present fences this is the submission itself, and the worker also checks the chain's outstanding presents. Without them it
+is the previous presentation of the image the submission acquired and waited on, which covers earlier chains on the same queue.
+The worker checks before taking the gate to destroy. Aligned reads of those words follow [PIR §3.4](../../spec/pir.md). The gate covers recording and
 presenting. The handover covers building, which may outlast the gate.
 The worker fills the spare program slot after `Frames.spare_free`. It publishes the slot number before the scene number in
 `Frames.ready`. The frame thread leaves the requested digest, schema and size intact until the worker answers. If a newer
