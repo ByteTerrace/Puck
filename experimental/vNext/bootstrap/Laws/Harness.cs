@@ -104,13 +104,9 @@ public static partial class StubLaws {
 }
 
 public static unsafe partial class NodeLaws {
-    internal static WorldProduct Product => ProductOf(MappedModules.Node.Value);
+    internal static WorldProduct Product => MappedModules.Headless.Value.Product;
 
-    internal static WorldProduct ProductOf(Compiled c) => c.Succeeded
-        ? c.Worlds.Single(w => w.World == (OperatingSystem.IsWindows() ? "Windows" : "Linux"))
-        : throw new LawFailure($"the node composes:\n{string.Join("\n", c.Diagnostics)}");
-
-    static ModuleProduct Entry => MappedModules.Node.Value.Modules["Scheduler"];
+    static ModuleProduct Entry => MappedModules.Headless.Value.Node.Modules["Scheduler"];
     static readonly Digest Release = Digest.Of("a release"u8);
 
     static Boot Boot(params BootWorld[] worlds) {
