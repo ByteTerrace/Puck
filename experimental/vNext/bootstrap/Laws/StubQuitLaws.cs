@@ -220,6 +220,56 @@ public static partial class StubLaws {
         Run(two.Name, kill: true);
     }
 
+    /// <summary>Damage an installed checkpoint from outside the process. The node must say why it starts at genesis,
+    /// and the checkpoint it writes on the next quit must itself restore, even when the snapshot has the same name.</summary>
+    [Law("stub/quit-refusals", Slow = true, Most = 112, Keeps = 32)] // cold link of the stub and composition of node and slice
+    public static void QuitRefusals() {
+        var (root, _, _) = NodeStore("quit-refusals");
+        string Object(Digest d) => Path.Combine(root, "objects", Hex(d));
+        Digest Stored(byte[] bytes) {
+            Put(root, bytes);
+            return Digest.Of(bytes);
+        }
+        List<string> Launch() {
+            using var p = Start("run", root);
+            try {
+                var lines = Said(p, l => l.Contains(": accepted ", StringComparison.Ordinal));
+                lines.AddRange(Quit(p));
+                return lines;
+            } finally {
+                Killed(p);
+            }
+        }
+        Launch();
+        var good = RecordOf(root);
+        var kept = good.Checkpoints.Single();
+        var c = Checkpoint.Decode(File.ReadAllBytes(Object(kept.Checkpoint)));
+        var prefix = $"world slice {Hex(c.World)[..8]}: ";
+        var plan = Slices.First.Worlds.Single().Plan;
+        var other = File.ReadAllBytes(Object(c.Snapshot));
+        other[plan.Blocks[1].Offset] ^= 1; // a different position, still legal
+        var stray = File.ReadAllBytes(Object(c.Snapshot));
+        stray[^1] = 1; // nonzero padding even though the state hash agrees
+        void Refused(string code, Digest name) {
+            var record = good with { Checkpoints = new[] { new InstalledCheckpoint(c.World, name) } };
+            File.WriteAllText(Path.Combine(root, "install"), record.Text);
+            var lines = Launch();
+            Assert.True(lines.Any(l => l.StartsWith($"{prefix}checkpoint {name} does not restore: {code} ", StringComparison.Ordinal)
+                && l.EndsWith("; it starts at its plan's genesis", StringComparison.Ordinal)) && lines.Contains(prefix + "accepted 0"),
+                $"{code} and genesis for {name}; it said:\n{string.Join('\n', lines)}");
+        }
+        Refused("NOD16", Stored(c.Encode()[..^1]));
+        Refused("NOD16", Stored((c with { World = Digest.Of("another world"u8) }).Encode()));
+        Refused("NOD17", Stored((c with { Snapshot = Stored(other) }).Encode()));
+        Refused("LAY10", Stored((c with { Snapshot = Stored(stray), State = StateHash.Compute(c.World, c.Tick, plan.SimPlan, stray) }).Encode()));
+        File.WriteAllBytes(Object(c.Snapshot), other); // same path, wrong bytes
+        Refused("PKM20", kept.Checkpoint);
+        var now = RecordOf(root).Checkpoints.Single();
+        var resumed = Launch();
+        Assert.True(resumed.Any(l => l.StartsWith(prefix + "resumes after tick ", StringComparison.Ordinal)
+            && l.EndsWith($" from checkpoint {now.Checkpoint}", StringComparison.Ordinal)), $"the next quit kept a restorable checkpoint; it said:\n{string.Join('\n', resumed)}");
+    }
+
     /// <summary>World identities outlive their release. A new checkpoint crossing 4 KiB must leave the install launchable.</summary>
     [Law("stub/quit-many-worlds", Slow = true, Most = 112)] // compiles the node, slice and GUI stub together on a cold run
     public static void QuitManyWorlds() {
