@@ -295,6 +295,31 @@ public static unsafe class EnumLaws {
         }
     }
 
+    [Law("enums/hot-update/renumbered-alias")]
+    public static void RenumberedAlias() {
+        var session = new Session();
+        session.Accept(Good(World(Base), session, true).Worlds.Single());
+        var next = World("enum Phase: u16 { a = 0 bee = 7 from b c = 2 }", more: "migrate { phase = old.phase row = old.row }\n");
+        var c = session.Compile([new Source("e.puck", next)], true);
+        Assert.Equal("T001 T001", string.Join(' ', c.Diagnostics.Select(d => d.Code)), "copying 1 loses its name, in a field and in a struct");
+    }
+
+    [Law("enums/hot-update/retired-alias")]
+    public static void RetiredAlias() {
+        var session = new Session();
+        session.Accept(Good(World("enum Phase: u16 { a = 0 bee = 1 from b }"), session, true).Worlds.Single());
+        var lost = World("enum Phase: u16 { a = 0 retired bee = 1 }");
+        var c = session.Compile([new Source("e.puck", lost)], true);
+        Assert.Equal("LAY07", string.Join(' ', c.Diagnostics.Select(d => d.Code)), "retiring bee must also retire b");
+        var text = Diagnostics.Apply(c.Diagnostics[0].Source, c.Diagnostics);
+        var plan = Good(text, session, true).Worlds.Single();
+        var layout = plan.Layout(plan.Plan.Blocks[1].Layout);
+        Assert.Equal(layout.Root, LayoutDescriptor.Decode(layout.Encode()).Root, "the retired name's earlier keys survive a restart");
+        session.Accept(plan);
+        var reuse = lost.Replace("retired", "b = 3 retired", StringComparison.Ordinal);
+        Assert.Equal("LAY07", string.Join(' ', session.Compile([new Source("e.puck", reuse)], true).Diagnostics.Select(d => d.Code)), "b stays retired");
+    }
+
     /// <summary>Where the numbers do change, a migrate says by name what each becomes: match reads the old names.</summary>
     [Law("enums/migrate")]
     public static void Migrate() {
