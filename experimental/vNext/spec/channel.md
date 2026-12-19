@@ -16,6 +16,9 @@ vectors use are `bootstrap/Formats/Http.cs`.
   vectors write them as below. Connections are persistent (`keep-alive`).
 - `HttpMessage.DecodeHead` reads just the header block. Object streams use a 64-bit length. The bootstrap server
   defaults to a 4 GiB object limit and refuses larger declarations with 413 before reading the body.
+- A refusal that leaves bytes unread carries `Connection: close`. The server then closes its own side and reads on until the
+  client closes, for 5 seconds at most, so that a reset cannot destroy the answer (RFC 9112 §9.6). A client that gets such an
+  answer while it is still sending stops, and the refusal is the answer (§9.5).
 - The header block is at most 8 KiB (431 otherwise). Paths use lowercase hex for hashes; anything else is 404.
 - A wrong method gets 405 with `Allow`. Bodies of texts (manifests, certificates, reports, build associations) are
   `Content-Type: text/plain; charset=us-ascii`; objects are `application/octet-stream`.
