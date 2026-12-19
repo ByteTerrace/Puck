@@ -130,6 +130,14 @@ public sealed partial class Checker {
 
     /// <summary>A value, or the place in memory that a member, an element, an assignment or a reference goes on from.</summary>
     Expr BindPlace(Syntax s, Ty? want) {
+        var value = Expression(s, want);
+        if (value.Type == Ty.Ptr) {
+            NeedsRaw(s.Span);
+        }
+        return value;
+    }
+
+    Expr Expression(Syntax s, Ty? want) {
         switch (s.Kind) {
             case SyntaxKind.Number: return Number(s, want, false);
             case SyntaxKind.Text: return String(s, want);
@@ -1104,6 +1112,7 @@ public sealed partial class Checker {
             return view;
         }
         if (want == Ty.Ptr && (e.Type == Ty.Host || e.Type is Ty.Ref)) {
+            NeedsRaw(span);
             return new Retyped(Ty.Ptr, e);
         }
         if (want is Ty.Ref && e is MemoryRead { Type: Ty.Record named } && named == ((Ty.Ref)want).Target) {

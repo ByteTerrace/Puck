@@ -41,7 +41,7 @@ public static partial class FrontLaws {
         """;
 
     const string Stub = """
-        module Main
+        raw module Main
         import Math
         cell context
         foreign win64 "kernel32.dll" {
@@ -104,7 +104,7 @@ public static partial class FrontLaws {
           if m.row.phase == Phase.busy { m.count = u32(m.row.uses) & 3 }
           return Kinds.grow(s = &p) & Kinds.sizes[1]
         }
-        module Kinds
+        raw module Kinds
         export struct Shape { side: u32 }
         export set Use: u32 { read = 1 write = 2 }
         export enum Place: u8 { left = 0 right = 1 }
@@ -114,10 +114,22 @@ public static partial class FrontLaws {
 
         """;
 
-    const string View = "module Wrong\nstruct Box { view: [u8] }\nBODY\n";
+    const string View = "raw module Wrong\nstruct Box { view: [u8] }\nBODY\n";
     static readonly string Node = File.ReadAllText(Path.Combine(Paths.Root, "bootstrap", "Compiler", "fixtures", "node", "node.puck")).ReplaceLineEndings("\n");
 
     static readonly (string Code, string Base, string From, string To)[] Cases = [
+        ("E012", Desk, "fn raise", "fn read(p: ptr) -> u32 { return load(u32, p) } fn raise"),
+        ("E012", Desk, "fn raise", "fn write(p: ptr) { store(u32, p, 1) } fn raise"),
+        ("E012", Desk, "fn raise", "fn next(p: ptr) -> ptr { return p + 4 } fn raise"),
+        ("E012", Desk, "fn raise", "fn pass_on(p: ptr) -> ptr { return p } fn raise"),
+        ("E012", Desk, "fn raise", "fn use(p: ptr) { } fn f(p: ptr) { use(p = p) } fn raise"),
+        ("E012", Desk, "fn raise", "fn take(s: &Seat) -> ptr { return address(s.score) } fn raise"),
+        ("E012", Desk, "fn raise", "cell context fn raise"),
+        ("E012", Desk, "fn raise", "fn use(p: ptr) { } fn f(s: &Seat) { use(p = &s) } fn raise"),
+        ("E012", Desk, "module Desk", "interface System platform { fn start() node cost { operations 64, stack 1 KiB } } module Platform implements System export fn start() { } module Desk"),
+        ("E012", Desk, "fn raise", "fn ring(p: ptr) -> u32 { return exchange(u32, p, 1) } fn raise"),
+        ("E012", Desk, "fn raise", "fn view(p: ptr) -> [u8] { return claim([u8], p, 4) } fn raise"),
+        ("E012", Desk, "fn raise", "foreign puck { fn run() -> u32 } fn raise"),
         ("N005", Stub, "foreign win64 {", "foreign puck \"os\" {"),
         ("E008", Stub, "foreign win64 {\n  fn window", "foreign c {\n  fn window"),
         ("T012", Stub, "fn pointer(x: u32)", "} foreign puck { fn pointer(x: u32, ...)"),

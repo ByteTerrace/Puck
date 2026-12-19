@@ -47,7 +47,8 @@ public sealed class Parser {
     string Word => tokens[at].Kind == TokenKind.Name ? source.Slice(tokens[at].Span) : "";
     bool Is(string word) => Word == word;
     /// <summary>A module, interface, world or node begins here, so whatever is open has ended.</summary>
-    bool StartsTop => Tops.Contains(Word);
+    bool StartsRaw => Is("raw") && KindAt(1) == TokenKind.Name && source.Slice(tokens[at + 1].Span) == "module";
+    bool StartsTop => StartsRaw || Tops.Contains(Word);
 
     int Mark() => pending.Count;
 
@@ -146,7 +147,7 @@ public sealed class Parser {
 
     void File() {
         while (Kind != TokenKind.End) {
-            if (Is("module")) {
+            if (Is("module") || StartsRaw) {
                 Module();
             } else if (Is("world")) {
                 World();
@@ -199,11 +200,21 @@ public sealed class Parser {
 
     void Module() {
         var m = Mark();
+        if (Is("raw")) {
+            Take();
+            Close(m, SyntaxKind.Raw);
+        }
         Take();
         DeclaredName("the module", "Main");
         if (Is("implements")) {
             Take();
             DeclaredName("the interface", "Os");
+        }
+        if (Is("takes")) {
+            var list = Mark();
+            Take();
+            NameList("a raw module");
+            Close(list, SyntaxKind.Takes);
         }
         ModuleItems();
         Close(m, SyntaxKind.Module);

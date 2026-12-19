@@ -18,7 +18,7 @@ internal sealed unsafe partial class GpuStandIn {
     readonly HashSet<ulong> surfaces = [];
     bool apart;
     const string Os = """
-        module Stage implements Os
+        raw module Stage implements Os
         export fn vulkan(host: Host) -> ptr { return host.sym(library = "stage", symbol = "vkGetInstanceProcAddr") }
         export fn surface_extension() -> ptr { return "VK_KHR_stage_surface" }
         export fn open(host: Host, os: ptr, width: u32, height: u32, title: ptr, length: u32) -> u32 { return 0 }

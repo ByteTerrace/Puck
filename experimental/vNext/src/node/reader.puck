@@ -1,5 +1,5 @@
 // Reads a format's fields in order, and stops for good at the first that its bytes do not hold.
-module Reader
+raw module Reader
 
 struct Cursor { at: ptr left: u64 stopped: u32 }
 

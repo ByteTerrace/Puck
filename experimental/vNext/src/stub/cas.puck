@@ -4,7 +4,7 @@
 // place, so a reader never sees a partial or wrong object and an interrupted write leaves none. The install record beside them is Records'.
 // Paths are UTF-8 with '/', which both platforms take; what is added to the root is ASCII. A refusal names the operation, the path and the
 // OS's error (failure), so a machine on an odd filesystem says why.
-module Cas
+raw module Cas
 import Os
 import Bytes
 import Sha256
