@@ -127,7 +127,7 @@ const observed: u64 = 14336    // 64 present observations, 16 each: present id, 
 const observations: u64 = 216  // count of present observations
 const suboptimal: u64 = 220    // SUBOPTIMAL from acquire, then from present, then OUT_OF_DATE from present: 3 counts
 const scanouts: u64 = 232      // count of scan-out timestamps
-const scanned: u64 = 15360     // 64 scan-out timestamps, 16 each: present id, IMAGE_FIRST_PIXEL_OUT in CLOCK_MONOTONIC ns
+const scanned: u64 = 15360     // 64 scan-out timestamps, 16 each: present id, IMAGE_FIRST_PIXEL_OUT in host ns
 
 // a chain
 const c_handle: u64 = 0
@@ -138,8 +138,9 @@ const c_outstanding: u64 = 20  // its presents whose fences have not signalled (
 const c_released: u64 = 24     // the frame thread has waited its last present (atomic)
 const c_state: u64 = 28        // 0 free, 1 live, 2 retiring
 const c_last: u64 = 32         // its last present's id
-const c_asked: u64 = 36        // the driver has called it SUBOPTIMAL and a rebuild was asked
-const c_domain: u64 = 240      // the present timing time domain id it reports CLOCK_MONOTONIC in
+const c_asked: u64 = 232       // the driver has called it SUBOPTIMAL and a rebuild was asked
+const c_has_domain: u64 = 236  // an id of zero can itself be a valid domain
+const c_domain: u64 = 240      // swapchain-specific time domain id for the clock now_ns reads
 const c_images: u64 = 40
 const c_views: u64 = 104
 const c_semaphores: u64 = 168
@@ -422,7 +423,12 @@ fn make_device(host: Host, gpu: ptr, inst: ptr, loader: ptr, s: u64, props: ptr)
   zero(timing_, 32)
   store(u32, timing_, 1000208000)
   store(u32, timing_ + 16, 1)
-  var tail = v13
+  // The timeline tracks submission completion even when the surface has present fences (VUID 03252).
+  let timeline_features = stack(24)
+  store(u32, timeline_features, 1000207000)
+  store(u32, timeline_features + 16, 1)
+  store(ptr, v13 + 8, timeline_features)
+  var tail = timeline_features
   if (feats & 1) != 0 {
     store(ptr, names + k * 8, "VK_KHR_present_id2")
     store(ptr, names + k * 8 + 8, "VK_KHR_present_wait2")
@@ -685,6 +691,7 @@ fn build(host: Host, gpu: ptr, prior: u32, forced: bool) -> u32 {
   store(u32, c + c_released, 0)
   store(u64, c + c_last, 0)
   store(u32, c + c_asked, 0)
+  store(u32, c + c_has_domain, 0)
   store(u64, c + c_domain, 0)
   if (load(u32, gpu + features) & 16) != 0 { timing_domain(gpu, c) }
   store(u32, c + c_state, 1)
@@ -692,10 +699,12 @@ fn build(host: Host, gpu: ptr, prior: u32, forced: bool) -> u32 {
   return k
 }
 
-/// A present timing queue for a new swapchain, and the id of its CLOCK_MONOTONIC time domain (the one now_ns reads).
+/// VkPresentTimingInfoEXT, VUID 12400: use an id this swapchain returned, never a time domain enum.
+/// CLOCK_MONOTONIC (1) and QUERY_PERFORMANCE_COUNTER (3) are the host clocks. VkPresentStageTimeEXT
+/// is in nanoseconds on both. Without either clock there is no host timestamp to request.
 fn timing_domain(gpu: ptr, c: ptr) {
   let d = dev(gpu)
-  timing_queue_size(f(gpu, e_timing_queue), d, load(u64, c + c_handle), 16)
+  if timing_queue_size(f(gpu, e_timing_queue), d, load(u64, c + c_handle), 16) != 0 { return }
   let props = stack(48)
   zero(props, 48)
   store(u32, props, 1000208002)
@@ -707,7 +716,12 @@ fn timing_domain(gpu: ptr, c: ptr) {
   if time_domains(f(gpu, e_time_domains), d, load(u64, c + c_handle), props, null) < 0 { return }
   let n = min(load(u32, props + 16), 16)
   for i in 0..n bound 16 {
-    if load(u32, domains + u64(i) * 4) == 1 { store(u64, c + c_domain, load(u64, ids + u64(i) * 8)) }
+    let clock = load(u32, domains + u64(i) * 4)
+    if clock == 1 or clock == 3 {
+      store(u64, c + c_domain, load(u64, ids + u64(i) * 8))
+      store(u32, c + c_has_domain, 1)
+      return
+    }
   }
 }
 
@@ -936,11 +950,12 @@ export fn present(host: Host, gpu: ptr) -> u32 {
   zero(signals, 96)
   store(u32, signals, 1000314005)
   store(u64, signals + 16, load(u64, c + c_semaphores + i * 8))
-  store(u64, signals + 32, 0x400)
+  // The signal must include the final transition to PRESENT_SRC, after COLOR_ATTACHMENT_OUTPUT.
+  store(u64, signals + 32, 0x10000)    // ALL_COMMANDS
   store(u32, signals + 48, 1000314005)
   store(u64, signals + 64, load(u64, gpu + timeline))
   store(u64, signals + 72, id)
-  store(u64, signals + 80, 0x400)
+  store(u64, signals + 80, 0x10000)
   let cbi = stack(32)
   zero(cbi, 32)
   store(u32, cbi, 1000314006)
@@ -978,7 +993,7 @@ export fn present(host: Host, gpu: ptr) -> u32 {
   zero(timing_info, 48)
   let timings = stack(32)
   zero(timings, 32)
-  if (feats & 16) != 0 {
+  if load(u32, c + c_has_domain) != 0 {
     store(u32, timing_info, 1000208004)
     store(u64, timing_info + 32, load(u64, c + c_domain))
     store(u32, timing_info + 40, 4)                // IMAGE_FIRST_PIXEL_OUT
@@ -1048,7 +1063,7 @@ export fn present(host: Host, gpu: ptr) -> u32 {
       }
     }
   }
-  if (feats & 16) != 0 { poll_scanout(gpu, c) }
+  if load(u32, c + c_has_domain) != 0 { poll_scanout(gpu, c) }
   // a retiring swapchain whose last present has been waited on is the worker's to destroy
   for j in 0..4 {
     let o = chain(gpu, u32(j))
