@@ -191,6 +191,21 @@ sealed class Lowering {
             case Pir.Select s:
                 env[s.Result.Name] = Emit(s.Result.Type, Ops.Select, Get(s.Cond), Get(s.A), Get(s.B));
                 break;
+            case Shade { Op: ShadeOp.Floor or ShadeOp.Nearest } s: {
+                // A float past the integers has no meaning to OpConvertFTo*, so it is first held to the last that fits; NaN goes to the least.
+                var (type, to) = (s.Args[0].Type, s.Result.Type);
+                Val Every(float v) => cfg.Constant(type, [.. Enumerable.Repeat((ulong)BitConverter.SingleToUInt32Bits(v), type.Lanes)]);
+                var whole = Ext(type, s.Op == ShadeOp.Floor ? Glsl450.Floor : Glsl450.RoundEven, Get(s.Args[0]));
+                var held = Ext(type, Glsl450.NClamp, whole, Every(to.IsSigned ? int.MinValue : 0), Every(to.IsSigned ? 2147483520f : 4294967040f));
+                env[s.Result.Name] = Emit(to, to.IsSigned ? Ops.ConvertFToS : Ops.ConvertFToU, held);
+                break;
+            }
+            case Shade s:
+                env[s.Result.Name] = Ext(s.Result.Type, s.Op switch {
+                    ShadeOp.Sqrt => Glsl450.Sqrt, ShadeOp.Sin => Glsl450.Sin, ShadeOp.Cos => Glsl450.Cos, ShadeOp.Atan2 => Glsl450.Atan2, ShadeOp.Pow => Glsl450.Pow, ShadeOp.Exp => Glsl450.Exp,
+                    ShadeOp.Fract => Glsl450.Fract, _ => Glsl450.SmoothStep,
+                }, [.. s.Args.Select(Get)]);
+                break;
             case Clamp c:
                 // GLSL.std.450 instructions 43–45 give poison when lo > hi. PIR returns hi in that lane.
                 env[c.Result.Name] = Min(Max(Get(c.X), Get(c.Lo)), Get(c.Hi));
@@ -365,5 +380,6 @@ sealed class Lowering {
 
 /// <summary>GLSL.std.450's instruction numbers (Khronos, GLSL.std.450 rev. 9, table 1).</summary>
 public static class Glsl450 {
+    public const uint RoundEven = 2, Floor = 8, Fract = 10, Sin = 13, Cos = 14, Atan2 = 25, Pow = 26, Exp = 27, Sqrt = 31, SmoothStep = 49, NClamp = 81;
     public const uint FAbs = 4, SAbs = 5, FMin = 37, UMin = 38, SMin = 39, FMax = 40, UMax = 41, SMax = 42, FindILsb = 73, FindUMsb = 75;
 }

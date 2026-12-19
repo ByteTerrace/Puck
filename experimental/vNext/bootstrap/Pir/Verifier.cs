@@ -409,6 +409,14 @@ public static class Verifier {
                 case Select s:
                     Is(s.Cond.Type == PType.Bool && s.A.Type == s.B.Type && s.Result.Type == s.A.Type, $"needs a bool and two values of one type, not {s.Cond.Type}, {s.A.Type}, {s.B.Type}");
                     break;
+                case Shade s: {
+                    Require.That(f.Effect == Effect.Gpu, "PIR08", $"{Where}: shade {s.Op.ToString().ToLowerInvariant()} is a shader's, and each device rounds it its own way; give the function effect gpu");
+                    var (t, whole) = (s.Args[0].Type, s.Op is ShadeOp.Floor or ShadeOp.Nearest);
+                    var many = s.Op switch { ShadeOp.SmoothStep => 3, ShadeOp.Atan2 or ShadeOp.Pow => 2, _ => 1 };
+                    Is(t.Kind == Kind.Float32 && s.Args.Count == many && s.Args.All(a => a.Type == t) && (whole ? s.Result.Type.Lanes == t.Lanes && s.Result.Type.Kind is Kind.I32 or Kind.U32 : s.Result.Type == t),
+                        $"takes {many} of one float32 type and gives {(whole ? "as many i32 or u32" : "the same")}");
+                    break;
+                }
                 case Clamp c:
                     Is(c.Result.Type == c.X.Type, $"must return the clamped type {c.X.Type}");
                     Is(c.X.Type == c.Lo.Type && c.X.Type == c.Hi.Type && c.X.Type.IsNumeric, $"needs three values of one numeric type, not {c.X.Type}, {c.Lo.Type}, {c.Hi.Type}");
