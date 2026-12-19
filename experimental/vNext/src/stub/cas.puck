@@ -502,6 +502,7 @@ const malformed: u32 = 0
 const damaged: u32 = 1
 const missing: u32 = 2
 const unreadable: u32 = 3
+const another: u32 = 4         // of another version of the format
 
 fn install_fits(count: u64) -> bool { return count <= install_limit }
 
@@ -608,6 +609,7 @@ export fn refuse_install() -> u32 {
     message = "refused REL17: the install record is damaged: its last line must be 'record' and the SHA-256 of the lines before it. Nothing starts and nothing is changed, so that no world begins again; put a copy of the store's file 'install' back: the worlds' checkpoints are still in the store\n"
   }
   if reason == missing { message = "refused: there is no install record in the store\n" }
+  if reason == another { message = "refused REL17: install record line 1 must be 'puck-install 1'\n" }
   if reason == unreadable {
     message = stack(4096)
     let n = Bytes.append(message, 0, "refused: cannot read the install record (")
@@ -804,6 +806,10 @@ export fn read_install(root: ptr, buffer: ptr) -> u64 {
     at = start                 // until the line is found good
     if wrap(start + n) >= size or n >= line_most { break }
     let k = min(kind(line, n), 12)
+    if i == 0 and k != 1 {
+      store(u32, address(read_failure), another)
+      break
+    }
     if k == 0 or not stands(k, line, n, last, before, before_n) { break }
     if k == 6 { tries = not all_zeros(line + 6) }
     if k == 7 and load(u8, line + 9) != 48 and not tries { break }

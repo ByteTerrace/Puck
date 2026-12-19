@@ -1287,10 +1287,6 @@ fn launch_installed(root: ptr, server: ptr, trial: bool, recorded: bool, plays: 
   if count == 18446744073709551615 {
     return Cas.refuse_install()
   }
-  if count < 15 or not Bytes.equal(record, "puck-install 1\n", 15) {
-    say("refused REL17: install record line 1 must be 'puck-install 1'\n")
-    return 1
-  }
   let chosen = Cas.value(record, count, if trial then "trial " else "active ")
   if load(u8, selected) != 0 and (u64(chosen) == 0 or not Bytes.equal(chosen, selected, 64)) { return 2 }
   if trial { Host.mark_trial(record, count) }

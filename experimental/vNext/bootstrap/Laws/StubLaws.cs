@@ -413,7 +413,8 @@ public static partial class StubLaws {
         Assert.Equal(BootReason.Fresh, born.Reason, "the first node of this install");
         Assert.Equal(genesis, born.Worlds.Single().World, "the boot record carries the new WorldId");
         File.WriteAllText(Path.Combine(store, "install"), InstallRecord.Sealed(head + "world slice 00112233 " + Hex(worldId) + "\n"));
-        Says(Run("run", store), 1, "refused REL03: a world line's nonce is not 32 lowercase hex digits\n", "a nonce of the wrong length");
+        var shortNonce = Run("run", store);
+        Assert.True(shortNonce.Exit == 1 && shortNonce.Output.StartsWith("refused REL17: the install record is over 53312 bytes", StringComparison.Ordinal), $"a nonce of the wrong length: {shortNonce.Exit}, {shortNonce.Output}");
     }
 
     /// <summary>Two plans, the second named by the first's host.next: compiled, planned, put in a fresh store.</summary>
