@@ -371,7 +371,7 @@ public static class SourcePrograms {
                 sb.Replace("state {\n", "state {\n  marks: [Mark; 8] = 0\n  grid: [[u8; 8]; 2] = 0\n");
                 sb.Append("}\ntick {\n");
                 Code("");
-                Line("for slot in 0..8 {");
+                Line("for slot in 0..length(marks) {");
                 Line($"  marks[slot] = Mark(pos = {Value("fixed64x2", 1)}, active = {Value("bool", 1)}, phase = {Value("Phase", 1)})");
                 Line("  marks[slot].pos.x = marks[slot].pos.x + first(row = marks[..])");
                 Line($"  if marks[slot].active {{ grid[1][slot] = sat(grid[1][slot] + {Value("u8", 1)}) }}");
