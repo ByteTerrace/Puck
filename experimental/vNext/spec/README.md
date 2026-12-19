@@ -31,7 +31,7 @@ language's one page) is the lead's, from `../design/syntax/form-a.md`.
 - **`D`** is a 32-byte SHA-256 digest (FIPS 180-4). In text it is 64 lowercase hex digits. A product's **name** is the
   SHA-256 of its exact bytes; nothing embeds its own hash.
 - **`tag("x")`** is the ASCII bytes of `x` followed by one zero byte: every hash over structured data starts with its
-  domain tag, so no two kinds of input can collide (`puck.state.v1`, `puck.chain.v1`, ...).
+  domain tag, so no two kinds of input can collide (`puck.state.v2`, `puck.chain.v1`, ...).
 - **`str`** is a `u16` byte length then UTF-8, no terminator.
 - **Canonical form.** Every binary and text format has exactly one encoding per value; readers refuse anything else
   (decode, re-encode, compare), so a hash names a meaning.

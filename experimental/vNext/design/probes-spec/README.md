@@ -58,11 +58,13 @@ The edit adds `spin: fixed = 0` and updates it by `stick.x * 0.01` after the mot
    ```
 
 5. Hash the single 4096-byte block. Layout §9 uses the new sim hash and input §3 uses the new full plan
-   hash and all 61 input bytes, including the switch. The independently calculated values are pinned in the law.
+   hash and all 61 input bytes, including the switch. The values are pinned in the law, the chain calculated independently. The law
+   also writes out the 106 bytes under the state hash from the text of Layout §9 and hashes them without `StateHash`; the XXH3 under both is
+   Formats', which `xxh3/reference` holds to xxHash's published values.
 
    ```text
-   block  a48f557e47c1a2cd5c96691df5499f6a95abcaa8a54721d69d8a091fd27f4e5a
-   state  b007860b8c3dbe4a8596e66c679812d3a8ae33fea241d8998d3832afafdeb3d4
+   block  2a51f234824e1b3432feee0e85b5efbb
+   state  e0d1ce95a77f72f3b3ba137b333cd24c
    chain  1c9199b164c40693f833a09ab4d8255c185398e61030a6d7eb2cd3a4f1267364
    ```
 

@@ -343,6 +343,7 @@ public sealed unsafe class NodeHost : IDisposable {
     }
 
     public Digest Digest(string path) => new(Bytes(path));
+    public Fingerprint Fingerprint(string path) => Formats.Fingerprint.Read(Bytes(path));
     /// <summary>A world's retained input for a tick, cut to its length: the bytes it was sealed as.</summary>
     public byte[] Sealed(int world, ulong tick) {
         var ring = $"worlds[{world}]/rings[{Number($"worlds[{world}]/generations[{Number($"worlds[{world}]/current")}]/ring")}]";

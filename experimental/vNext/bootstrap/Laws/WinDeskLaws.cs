@@ -251,8 +251,7 @@ public static class WinDeskLaws {
         Assert.True(desk.Log.Any(l => l.Contains(" ticks as ", StringComparison.Ordinal)), $"the node says the recording it kept; the log: {Last(desk)}");
         var (tape, checkpoint) = (desk.Store.Get(Named(" ticks as ")), desk.Store.Get(Named(": checkpoint ")));
         var recording = Recording.Decode(tape);
-        var world = new Digest(checkpoint.AsSpan(19, 32).ToArray());
-        var (ticks, chain, state) = (BitConverter.ToUInt64(checkpoint, 55), new Digest(checkpoint.AsSpan(63, 32).ToArray()), new Digest(checkpoint.AsSpan(127, 32).ToArray()));
+        var (world, _, ticks, chain, _, state, _) = Checkpoint.Decode(checkpoint);
         var moved = recording.Inputs.Count(i => i.Commands.Count > 0);
         Assert.Equal(world, recording.World, "the recording is of the world that ran");
         Assert.Equal((int)ticks, recording.Inputs.Count, "a record for every tick, from 1 to the checkpoint's");
