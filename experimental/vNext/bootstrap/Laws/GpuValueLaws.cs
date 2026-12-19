@@ -90,12 +90,12 @@ public static class GpuValueLaws {
         May[] Pushed(int at, PType t) => [.. Enumerable.Range(0, t.Lanes).Select(i => May.FromBits(t, BitConverter.ToUInt32(Push, at + (4 * i))))];
 
         /// <summary>What PIR says the instance's program gives. In the vertex stage its floats stay there.</summary>
-        public May[][] Meaning(int instance, (string, string) upset = default) {
+        public May[][] Meaning(int instance, (Instr?, string) upset = default, Action<Instr>? reached = null) {
             var w = Operands(instance);
             var c = Lanes(Integers, w.AsSpan(12));
             var (scale, turn) = (Pushed(32, Reals), Pushed(48, Reals));
             May[] d = [.. c.Select((x, i) => May.Real32((int)x.Whole >> 8) * scale[i] * turn[i])];
-            var results = new GpuMeaning(Module) { Upset = upset }.Call($"p{Number(instance)}", [Lanes(Words, w.AsSpan(4)), Lanes(Words, w.AsSpan(8)), c, d,
+            var results = new GpuMeaning(Module) { Upset = upset, Reached = reached }.Call($"p{Number(instance)}", [Lanes(Words, w.AsSpan(4)), Lanes(Words, w.AsSpan(8)), c, d,
                 Pushed(0, PType.F32), Pushed(8, PType.Vec(Kind.F32, 2)), Pushed(16, PType.Vec(Kind.U32, 3)), Pushed(28, PType.I32)]);
             return InVertex ? [results[0], results[1], [.. Enumerable.Repeat(May.Exactly(0), 4)]] : results;
         }
@@ -227,29 +227,35 @@ public static class GpuValueLaws {
     /// </summary>
     static (int Shown, int All) Shows(int seed, int batch) {
         var t = Make(seed, batch);
-        var (shown, all) = (0, 0);
-        var truth = Enumerable.Range(0, Columns * Rows).Select(i => t.Meaning(i)).ToArray();
-        foreach (var f in t.Module.Functions.Where(f => f.Stage == Stage.None)) {
-            var number = int.Parse(f.Name[1..].Split('_')[0]);
-            IEnumerable<Value> Defined(Puck.Pir.Region r) => r.Body.SelectMany(i => i.Defines.Concat(i.Regions.SelectMany(Defined)));
-            bool Other(int i, (string, string) upset) {
+        var all = t.Module.Functions.Where(f => f.Stage == Stage.None).SelectMany(f => Rewrite.All(f.Body)).Sum(i => i.Defines.Count());
+        var shown = new HashSet<Value>(ReferenceEqualityComparer.Instance);
+        // Until the first execution of an altered instruction both runs are identical. An instance
+        // that never reaches it cannot show it. Count it in the denominator just the same.
+        var reached = new HashSet<Instr>(ReferenceEqualityComparer.Instance);
+        for (var i = 0; i < Columns * Rows; i++) {
+            reached.Clear();
+            var truth = t.Meaning(i, reached: step => reached.Add(step));
+            bool Other(Instr step, Value value) {
                 try {
-                    var wrong = t.Meaning(i, upset);
-                    return Enumerable.Range(0, 12).Any(k => truth[i][k / 4][k % 4] is { Known: true } a && wrong[k / 4][k % 4] is { Known: true } b && !a.Within(b) && !b.Within(a));
+                    var wrong = t.Meaning(i, (step, value.Name));
+                    return Enumerable.Range(0, 12).Any(k => truth[k / 4][k % 4] is { Known: true } a && wrong[k / 4][k % 4] is { Known: true } b && !a.Within(b) && !b.Within(a));
                 } catch (Formats.Refusal) {
                     return true;  // a plain operation left its range
                 }
             }
-            foreach (var v in Defined(f.Body)) {
-                all++;
-                shown += Enumerable.Range(0, Columns * Rows).Where(i => t.Number(i) == number).Any(i => Other(i, (f.Name, v.Name))) ? 1 : 0;
+            foreach (var step in reached) {
+                foreach (var v in step.Defines) {
+                    if (!shown.Contains(v) && Other(step, v)) {
+                        shown.Add(v);
+                    }
+                }
             }
         }
-        return (shown, all);
+        return (shown.Count, all);
     }
 
     /// <summary>The generator's programs show what goes wrong in them: a wrong value that no output sees is one that no law judges.</summary>
-    [Law("spirv/values-shown", Slow = true, Most = Judging, Within = 120)]   // 26,207 instructions made wrong one at a time, on one thread: 60 s on an i5-8400
+    [Law("spirv/values-shown", Slow = true, Most = Judging)]
     public static void Shown() {
         var (shown, all) = Enumerable.Range(0, 4).Select(b => Shows(5, b)).Aggregate((a, b) => (a.Shown + b.Shown, a.All + b.All));
         Console.WriteLine($"spirv/values-shown: a wrong result of {shown} of {all} instructions shows ({100.0 * shown / all:0.0}%)");
