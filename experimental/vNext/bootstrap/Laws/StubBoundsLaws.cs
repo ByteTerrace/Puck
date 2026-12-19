@@ -44,4 +44,14 @@ public static partial class StubLaws {
         Console.WriteLine($"{wrong.Count} plans of {plan.Length} bytes");
         Assert.True(broken.IsEmpty, $"{broken.Count} plans ended the stub: {string.Join(", ", broken.Order(StringComparer.Ordinal).Take(20))}");
     }
+
+    /// <summary>A channel name longer than a channel's 32 bytes is refused (REL05), by the first install and by head, before it goes into a request.</summary>
+    [Law("stub/channel-bounds", Slow = true)]
+    public static void ChannelBounds() {
+        var store = Path.Combine(Fresh("channel-bounds"), "store");
+        foreach (var name in new[] { new string('a', 33), new string('a', 900), "", "Test", "a/../b" }) {
+            Says(Run("first", store, "127.0.0.1:1", name, new string('0', 64)), 1, "refused REL05\n", $"the first install of a channel of {name.Length} bytes");
+            Says(Run("head", "127.0.0.1:1", name), 1, "refused REL05\n", $"the head of a channel of {name.Length} bytes");
+        }
+    }
 }

@@ -318,6 +318,10 @@ fn range(server: ptr, text: ptr, first_text: ptr, last_text: ptr) -> u32 {
 fn head(server: ptr, channel: ptr, known: ptr, wait_text: ptr) -> u32 {
   let wait = if u64(wait_text) == 0 then 0 else decimal_argument(wait_text)
   if wait > 3600 { return usage() }
+  if not Release.channel_ok(channel, Bytes.length(channel, 64)) {
+    say_refusal("REL", 5)
+    return 1
+  }
   let text = Os.reserve(1048576)
   let info = stack(128)
   let code = Http.head_of(server, channel, known, u32(wait), text, 1048576, info)
@@ -1080,6 +1084,10 @@ fn update(root: ptr, server: ptr) -> u32 {
 fn first_install(root: ptr, server: ptr, channel: ptr, own_text: ptr) -> u32 {
   let own = stack(32)
   if not name(own_text, own) { return usage() }
+  if not Release.channel_ok(channel, Bytes.length(channel, 64)) {
+    say_refusal("REL", 5)
+    return 1
+  }
   let latest = Os.reserve(1048576)
   let info = stack(128)
   let code = Http.head_of(server, channel, null, 0, latest, 1048576, info)

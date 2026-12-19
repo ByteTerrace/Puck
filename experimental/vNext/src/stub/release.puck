@@ -93,7 +93,8 @@ fn number(text: ptr, f: ptr, k: u32) -> u64 {
   return Bytes.number(text + field_at(f, k), n)
 }
 
-fn channel_ok(p: ptr, n: u64) -> bool {
+// 1 to 32 of a-z, 0-9 and - (REL05).
+export fn channel_ok(p: ptr, n: u64) -> bool {
   if n == 0 or n > 32 { return false }
   for i in 0..n bound 32 {
     let c = load(u8, p + i)
