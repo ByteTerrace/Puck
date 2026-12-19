@@ -255,6 +255,32 @@ public static unsafe partial class NodeLaws {
         Stop(h);
     }
 
+    /// <summary>Words widened to 128 bits (spec/plan.md §6, ops 2 and 3 from 8 bytes to 16), signed and not, by the node's own migration.</summary>
+    [Law("node/widen-to-128")]
+    public static void WidenTo128() {
+        string Shape(string i, string u) => Slices.Text.Replace("  vel: vec2 = (0, 0)\n", $"  vel: vec2 = (0, 0)\n  low: {i} = -5\n  high: {u} = 18446744073709551615\n", StringComparison.Ordinal);
+        var session = new Session();
+        Compiled Made(string text) {
+            var c = session.Compile([new Source("slice.puck", text)], true);
+            Assert.True(c.Succeeded, $"it composes:\n{string.Join("\n", c.Diagnostics)}");
+            session.Accept(c.Worlds.Single());
+            return c;
+        }
+        var (first, second) = (Made(Shape("i64", "u64")), Made(Shape("i128", "u128").Replace("= -5", "= 1", StringComparison.Ordinal)));
+        var (a, b) = (first.Worlds.Single(), second.Worlds.Single());
+        using var h = Host(first, second);
+        var recording = Record(Slice.World, 30);
+        var seen = Follow(h, 0, t => {
+            if (t == 5) {
+                Assert.True(Offer(h, 0, b.Plan.Hash, 10), "the world takes the edit");
+            }
+        });
+        h.Start(Boot(new BootWorld("slice", a.Plan.Hash, Slice.World, h.Store.Put(recording.Encode()))));
+        h.Settle();
+        Same(Model(Slice.World, recording, new Leg(0, a, "0.004"), new Leg(10, b, "0.004")), seen, h);
+        Stop(h);
+    }
+
     /// <summary>
     /// Every way an update is refused before its tick: the node reports why, in the words of the code it names, holds nothing
     /// of the plan, and runs on as if it had never been offered. Then one that only the world's data refuses, at its tick
