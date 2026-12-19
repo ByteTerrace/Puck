@@ -6,5 +6,8 @@
         <RootNamespace>Puck.Vulkan</RootNamespace>
         <AssemblyName>puck-vulkan</AssemblyName>
     </PropertyGroup>
+    <ItemGroup>
+        <ProjectReference Include="../Compiler/Compiler.csproj" />
+    </ItemGroup>
 
 </Project>

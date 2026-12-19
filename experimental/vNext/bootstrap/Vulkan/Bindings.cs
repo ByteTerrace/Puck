@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Numerics;
 using System.Text;
+using Puck.Compiler;
 
 namespace Puck.Vulkan;
 
@@ -9,7 +10,6 @@ namespace Puck.Vulkan;
 /// and no others, each under its name in C without the prefix. A structure that begins with its type has a function that starts it.
 /// </summary>
 public sealed class Bindings {
-    const int Width = 148;
     readonly Registry registry;
     readonly Dictionary<string, List<string>> listed = new(StringComparer.Ordinal);
     readonly HashSet<string> structures = new(StringComparer.Ordinal);
@@ -199,7 +199,9 @@ public sealed class Bindings {
         Structures(s);
         Extensions(s);
         Commands(s);
-        return s.ToString().ReplaceLineEndings("\n");
+        var d = new Diagnostics();
+        var tree = Parser.Parse(new Source("vulkan.puck", s.ToString()), d);
+        return d.Any ? throw new BindingFailure($"{d.All[0]}") : Formatter.Format(tree);
     }
 
     /// <summary>The type a structure begins with, or null.</summary>
@@ -224,25 +226,7 @@ public sealed class Bindings {
         }
     }
 
-    /// <summary>Items between braces: on the line where they fit, else on lines of their own, as many to each as fit.</summary>
-    static void Braced(StringBuilder s, IEnumerable<string> items, string? note = null) {
-        var all = items.ToList();
-        var at = s.Length - (s.ToString().LastIndexOf('\n') + 1);
-        if (at + all.Sum(i => i.Length + 1) + 5 <= Width && note is null) {
-            s.Append($" {{ {string.Join(' ', all)} }}\n");
-            return;
-        }
-        s.Append(" {\n");
-        var line = " ";
-        foreach (var item in all) {
-            if (line.Length + item.Length + 1 > Width) {
-                s.Append(line).Append('\n');
-                line = " ";
-            }
-            line += " " + item;
-        }
-        s.Append(line).Append($"\n}}{note}\n");
-    }
+    static void Braced(StringBuilder s, IEnumerable<string> items) => s.Append($" {{ {string.Join(' ', items)} }}\n");
 
     void Structures(StringBuilder s) {
         foreach (var (name, chosen) in unions) {

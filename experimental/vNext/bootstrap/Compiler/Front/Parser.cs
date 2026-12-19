@@ -1030,9 +1030,12 @@ public sealed class Parser {
         Close(m, SyntaxKind.Conditional);
     }
 
-    int Precedence() => Kind switch {
-        TokenKind.Name => Word switch { "or" => 1, "and" => 2, _ => 0 },
-        TokenKind.Equal or TokenKind.NotEqual or TokenKind.Less or TokenKind.LessEqual or TokenKind.Greater or TokenKind.GreaterEqual => 4,
+    /// <summary>The precedence of the comparisons.</summary>
+    internal const int Compares = 4;
+
+    internal static int Precedence(TokenKind kind, string word) => kind switch {
+        TokenKind.Name => word switch { "or" => 1, "and" => 2, _ => 0 },
+        TokenKind.Equal or TokenKind.NotEqual or TokenKind.Less or TokenKind.LessEqual or TokenKind.Greater or TokenKind.GreaterEqual => Compares,
         TokenKind.Pipe => 5,
         TokenKind.Caret => 6,
         TokenKind.Ampersand => 7,
@@ -1059,7 +1062,7 @@ public sealed class Parser {
         var compared = false;
         var right = Span.At(AfterPrevious);
         while (true) {
-            var p = Precedence();
+            var p = Precedence(Kind, Word);
             var doubled = Kind is TokenKind.Ampersand or TokenKind.Pipe && KindAt(1) == Kind && tokens[at + 1].Trivia == 0;
             if (doubled) {
                 p = Kind == TokenKind.Ampersand ? 2 : 1;
@@ -1077,7 +1080,7 @@ public sealed class Parser {
                 Report("S007", both, $"write '{word}', not '{source.Slice(both)}'", new Edit(both, word));
                 Take();
             }
-            if (p == 4) {
+            if (p == Compares) {
                 if (compared) {
                     Report("S008", tokens[at].Span, "comparisons do not chain; join two with 'and'", new Edit(Span.At(tokens[at].Start), $"and {source.Slice(right)} "));
                 }

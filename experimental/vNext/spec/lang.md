@@ -513,6 +513,19 @@ export fn sum(data: [u8], last: &[u8; 4]) -> u32 {
 The facts are ABCD's inequality graph (Bodík, Gupta and Sarkar, PLDI 2000), asked on demand and without a solver, so every compiler answers alike; that an access is proved or refused and never
 checked in silence is Wuffs'. `let ... else` is Rust's, and `T?` Zig's. Why, and what it costs: `design/views.md`.
 
+## Form
+
+A source has one form, and `puckc format` writes it: two spaces for each level, lines of at most 120 characters. Only a text, a number or a
+`//` comment that is longer goes over. The author decides which blocks are open, which members of a struct, an enum or the state share a
+line, and where one empty line stands; the rest follows from the tokens, so a second run changes nothing.
+
+- What is too long is broken at its outermost place. A block on one line opens before anything in it is broken, and the blocks of one `if`
+  open together. An open block is never folded again, and has a statement a line.
+- A call, a function's head and a struct's value stand one argument a line, with a comma after the last. A table fills its lines.
+- A long condition breaks before its `and` and `or`, a sum before its operators, and a conditional value before its `else`.
+- A `///` is filled to the width; an empty one parts two paragraphs, and one set in by four spaces stays as it is. At the end of an item's
+  line it stays if it fits, or else goes above. A `//` stays as it is.
+
 ## Diagnostics
 
 `path:line:column: error CODE: problem`, then the fix as edits; `puckc check --json` gives both as data. Some fixes only

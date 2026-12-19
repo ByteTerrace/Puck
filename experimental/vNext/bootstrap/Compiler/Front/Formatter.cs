@@ -1,0 +1,406 @@
+using System.Text;
+
+namespace Puck.Compiler;
+
+/// <summary>
+/// The one form of a source (spec/lang.md, "Form"): its tokens as they are, and between them the spaces, line ends and commas that its tree asks for.
+/// A line is broken at the outermost place that can be (Wadler, "A prettier printer", 1998). What the author decides is which blocks are open, which
+/// members share a line, and where one blank line stands; so a second run changes nothing.
+/// </summary>
+public sealed class Formatter {
+    const int Width = 120;
+
+    /// <summary>The source of a tree without syntax errors, in its form.</summary>
+    public static string Format(Tree tree) => new Page(new Formatter(tree).Of(tree.Root)).Text;
+
+    // ---- what is to be laid out
+
+    abstract record Doc;
+    sealed record Word(string Text) : Doc;
+    /// <summary>A comma after the last of several, where they stand one a line.</summary>
+    sealed record LastComma : Doc;
+    sealed record Run(IReadOnlyList<Doc> Parts) : Doc;
+    sealed record Inner(int By, Doc Of) : Doc;
+    /// <summary>On one line if it fits, or else broken at each <see cref="Break"/> that is in no group of its own. An open one is broken in any case.</summary>
+    sealed record Group(Doc Of, bool Open) : Doc;
+    sealed record Break(string Flat) : Doc;
+    sealed record Line(bool Blank) : Doc;
+    /// <summary>A comment at the end of a line, with the spaces that stood before it, and whether an item ends there.</summary>
+    sealed record Note(string Text, int Gap, bool Ends) : Doc;
+    /// <summary>An item begins here: a member, a statement, a function.</summary>
+    sealed record Item : Doc;
+    /// <summary>Comments on lines of their own, above what comes next.</summary>
+    sealed record Above(IReadOnlyList<(string Text, bool Blank)> Lines, bool Blank) : Doc;
+
+    static readonly Doc Space = new Word(" "), Comma = new Word(","), End = new Break(""), Between = new Break(" ");
+    static Run Join(params IReadOnlyList<Doc> parts) => new(parts);
+
+    // ---- from the tree
+
+    readonly Tree tree;
+    /// <summary>The open blocks built so far: what holds one is open too.</summary>
+    int opened;
+    /// <summary>The last tokens of the items being built.</summary>
+    readonly HashSet<int> ends = [];
+
+    Formatter(Tree tree) => this.tree = tree;
+
+    /// <summary>A part of a node: a token, or a node with tokens in it.</summary>
+    readonly record struct Part(int First, int Last, Syntax? Node);
+
+    List<Part> Parts(Syntax s) {
+        var parts = new List<Part>();
+        foreach (var c in s.ChildIds) {
+            if (c >= 0) {
+                parts.Add(new(c, c, null));
+            } else if (tree.Nodes[~c] is var n && n.First < n.End) {
+                parts.Add(new(n.First, n.End - 1, new Syntax(tree, ~c)));
+            }
+        }
+        return parts;
+    }
+
+    TokenKind Kind(int token) => tree.TokenAt(token).Kind;
+    ReadOnlySpan<char> Trivia(int token) => tree.TokenAt(token) is var t ? tree.Source.Text.AsSpan(t.Start - t.Trivia, t.Trivia) : default;
+    bool OnNewLine(int token) => Trivia(token).Contains('\n');
+    /// <summary>Whether spaces hold an empty line, from the end of one line to the start of what comes next.</summary>
+    static bool Blank(ReadOnlySpan<char> spaces) => spaces.IndexOf('\n') is >= 0 and var i && spaces[(i + 1)..].Contains('\n');
+
+    /// <summary>Whether a comment stands between the tokens from one to another.</summary>
+    bool Commented(int first, int last) {
+        for (var i = first + 1; i <= last; i++) {
+            if (Trivia(i).Contains("//", StringComparison.Ordinal)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>The comments on lines of their own before a token; without any, nothing.</summary>
+    Above? Over(int token) {
+        var rest = Trivia(token);
+        if (token > 0) {
+            rest = rest.IndexOf('\n') is >= 0 and var end ? rest[end..] : default;
+        }
+        var lines = new List<(string, bool)>();
+        while (rest.IndexOf("//", StringComparison.Ordinal) is >= 0 and var at) {
+            var blank = Blank(rest[..at]);
+            rest = rest[at..];
+            var length = rest.IndexOf('\n') is >= 0 and var n ? n : rest.Length;
+            lines.Add((rest[..length].TrimEnd().ToString(), blank));
+            rest = rest[length..];
+        }
+        return lines.Count == 0 ? null : new Above(lines, Blank(rest));
+    }
+
+    /// <summary>The comment at the end of a token's line.</summary>
+    Note? After(int token) {
+        if (token + 1 >= tree.Tokens.Count) {
+            return null;
+        }
+        var line = Trivia(token + 1);
+        line = line.IndexOf('\n') is >= 0 and var end ? line[..end] : line;
+        return line.IndexOf("//", StringComparison.Ordinal) is >= 0 and var at ? new Note(line[at..].TrimEnd().ToString(), Math.Max(2, at), ends.Contains(token)) : null;
+    }
+
+    Doc Of(int token, bool above = true, bool said = true) {
+        var parts = new List<Doc>();
+        if (above && Over(token) is { } over) {
+            parts.Add(over);
+        }
+        if (said) {
+            parts.Add(new Word(tree.Source.Slice(tree.TokenAt(token).Span)));
+        }
+        if (After(token) is { } note) {
+            parts.Add(note);
+        }
+        return parts.Count == 1 ? parts[0] : new Run(parts);
+    }
+
+    Doc Of(Part p) => p.Node is { } n ? Of(n) : Of(p.First);
+
+    /// <summary>The space between two parts of a node: one, unless a mark stands close.</summary>
+    Doc? Gap(SyntaxKind within, Part a, Part b) =>
+        Kind(b.First) is TokenKind.Comma or TokenKind.Colon or TokenKind.Semicolon or TokenKind.Question or TokenKind.Dot or TokenKind.CloseParen or TokenKind.CloseBracket or TokenKind.Range
+        || a.Node is null && Kind(a.First) is TokenKind.OpenParen or TokenKind.OpenBracket or TokenKind.Dot or TokenKind.Range
+        || b.Node?.Kind is SyntaxKind.Arguments or SyntaxKind.Parameters
+        || within is SyntaxKind.ReferenceType or SyntaxKind.Element or SyntaxKind.Part || within == SyntaxKind.Unary && Kind(a.First) != TokenKind.Name
+        || within == SyntaxKind.NamedType && Kind(a.First) != TokenKind.Comma ? null : Space;
+
+    /// <summary>Parts side by side.</summary>
+    Doc Words(SyntaxKind within, IReadOnlyList<Part> parts) {
+        var docs = new List<Doc>();
+        for (var i = 0; i < parts.Count; i++) {
+            if (i > 0 && Gap(within, parts[i - 1], parts[i]) is { } gap) {
+                docs.Add(gap);
+            }
+            docs.Add(Of(parts[i]));
+        }
+        return new Run(docs);
+    }
+
+    Doc Of(Syntax s) {
+        var parts = Parts(s);
+        switch (s.Kind) {
+            case SyntaxKind.File:
+                return Lines(parts);
+            case SyntaxKind.Module:
+                var items = parts.FindIndex(p => p.Node is not null) is >= 0 and var first ? first : parts.Count;
+                return items == parts.Count ? Words(s.Kind, parts) : Join(Words(s.Kind, parts[..items]), Next(parts[items].First), Lines(parts[items..]));
+            case SyntaxKind.If: {
+                var before = opened;
+                var chain = Chain(parts);
+                return new Group(chain, opened > before);
+            }
+            case SyntaxKind.Binary: return new Group(Operators(s), Commented(parts[0].First, parts[^1].Last));
+            case SyntaxKind.Conditional: return new Group(Join(Of(parts[0]), Space, Of(parts[1]), new Inner(4, Choice(parts))), Commented(parts[0].First, parts[^1].Last));
+            case SyntaxKind.Arguments when parts.Count == 3 && parts[1].Node is { Nodes.Count: 1 } only && only.Token(TokenKind.Assign) is null:
+                return Join(Of(parts[0]), Of(parts[1]), Of(parts[2]));  // wrap(x) and Slot(p) are no calls
+            case SyntaxKind.Arguments or SyntaxKind.Parameters: return Several(parts, true, false);
+            case SyntaxKind.List: return Several(parts, false, true);
+            case SyntaxKind.Group: return parts.Count == 3 ? Join(Of(parts[0]), Of(parts[1]), Of(parts[2])) : Several(parts, false, false);
+        }
+        if (parts.FindIndex(p => p.Node is null && Kind(p.First) == TokenKind.OpenBrace) is >= 0 and var open) {
+            var before = opened;
+            var body = Body(s.Kind, parts[open..]);
+            return open == 0 ? new Group(body, opened > before) : Join(Words(s.Kind, parts[..open]), Space, new Group(body, opened > before));
+        }
+        return Words(s.Kind, parts);
+    }
+
+    /// <summary>A new line before a token or the comments above it, and an empty one where the author left one.</summary>
+    Line Next(int token) {
+        var spaces = Trivia(token);
+        spaces = spaces.IndexOf('\n') is >= 0 and var end ? spaces[end..] : default;
+        return new(Blank(spaces.IndexOf("//", StringComparison.Ordinal) is >= 0 and var at ? spaces[..at] : spaces));
+    }
+
+    Doc Lines(List<Part> parts) => new Run([.. parts.SelectMany((p, i) => i == 0 ? (Doc[])[ItemOf(p)] : [Next(p.First), ItemOf(p)])]);
+
+    Doc ItemOf(Part p) {
+        ends.Add(p.Last);
+        return Join(new Item(), Of(p));
+    }
+
+    /// <summary><c>if a { } else if b { } else { }</c>: its blocks open together.</summary>
+    Doc Chain(List<Part> parts) => new Run([.. parts.SelectMany((p, i) => (Doc[])[.. i == 0 ? (Doc[])[] : [Space],
+        p.Node is { Kind: SyntaxKind.Block } b ? Body(b.Kind, Parts(b)) : i > 0 && p.Node is { Kind: SyntaxKind.If } n ? Chain(Parts(n)) : Of(p)])]);
+
+    /// <summary>What stands between braces. One a line, or on the lines the author gave them for the members of a struct, an enum or the state.</summary>
+    Run Body(SyntaxKind kind, List<Part> parts) {
+        var (first, last, close) = (parts[0].First, parts[^1].Last, parts[^1]);
+        var items = parts[1..^1];
+        var open = items.Append(close).Any(p => OnNewLine(p.First)) || Commented(first, last);
+        var before = opened;
+        var docs = new List<Doc>();
+        var shared = kind is SyntaxKind.Struct or SyntaxKind.Enum or SyntaxKind.State;
+        var comma = kind is SyntaxKind.Push or SyntaxKind.Budget or SyntaxKind.Cost;
+        var final = items.FindLastIndex(p => p.Node is not null);
+        for (var i = 0; i < items.Count; i++) {
+            if (items[i].Node is null) {
+                docs.Add(Of(items[i].First, true, i < final));
+                continue;
+            }
+            Doc gap = i > 0 && OnNewLine(items[i].First) ? Next(items[i].First) : Between;
+            var item = Join(gap, ItemOf(items[i]));
+            docs.Add(shared && i > 0 && gap is Break ? new Group(item, false) : item);
+            if (comma && i == final) {
+                docs.Add(new LastComma());
+            }
+        }
+        if (Over(close.First) is { } over) {
+            docs.Add(Join(Next(close.First), over with { Blank = false }));
+        }
+        if (open || opened > before) {
+            opened++;
+        }
+        return Join(Of(first), new Inner(2, new Run(docs)), Between, Of(close.First, false));
+    }
+
+    /// <summary>What stands between parentheses or brackets, with commas: one a line where it does not fit, or as many as do.</summary>
+    Group Several(List<Part> parts, bool comma, bool fill) {
+        var (docs, items) = (new List<Doc>(), parts[1..^1]);
+        bool Separates(Part p) => p.Node is null && Kind(p.First) == TokenKind.Comma;
+        var final = items.FindLastIndex(p => !Separates(p));
+        for (var i = 0; i < items.Count; i++) {
+            if (Separates(items[i])) {
+                docs.Add(Of(items[i].First, true, i < final));
+                continue;
+            }
+            var item = Join(i == 0 ? End : Between, Of(items[i]));
+            docs.Add(fill && i > 0 ? new Group(item, Trivia(items[i].First).Contains("//", StringComparison.Ordinal)) : item);
+            if (comma && i == final && Kind(items[i].First) != TokenKind.Ellipsis) {
+                docs.Add(new LastComma());
+            }
+        }
+        var close = parts[^1].First;
+        if (Over(close) is { } over) {
+            docs.Add(Join(new Line(false), over with { Blank = false }));
+        }
+        return new Group(docs.Count == 0 ? Join(Of(parts[0]), Of(close, false)) : Join(Of(parts[0]), new Inner(2, new Run(docs)), End, Of(close, false)), Commented(parts[0].First, close));
+    }
+
+    static int Level(Syntax s) => s.Operator is { } op ? Parser.Precedence(op.Kind, s.TextOf(op)) : 0;
+
+    /// <summary>Operators of one precedence, each of them where a line may begin. Two compared values stay together.</summary>
+    Run Operators(Syntax s) {
+        var (docs, level) = (new List<Doc>(), Level(s));
+        var parts = Parts(s);
+        while (true) {
+            docs.AddRange([Of(parts[2]), Space, Of(parts[1]), level == Parser.Compares ? Space : Between]);
+            if (parts[0].Node is not { Kind: SyntaxKind.Binary } left || Level(left) != level) {
+                break;
+            }
+            parts = Parts(left);
+        }
+        docs.Reverse();
+        return Join(Of(parts[0]), new Inner(4, new Run(docs)));
+    }
+
+    /// <summary><c>if a then b else if c then d else e</c> from its first <c>then</c>: each else begins a line, and a then where it does not fit.</summary>
+    Run Choice(List<Part> parts) => Join(new Group(Join(Between, Of(parts[2]), Space, Of(parts[3])), false), Between, Of(parts[4]), Space,
+        parts[5].Node is { Kind: SyntaxKind.Conditional } n && Parts(n) is var inner ? Join(Of(inner[0]), Space, Of(inner[1]), Choice(inner)) : Of(parts[5]));
+
+    // ---- on the page
+
+    sealed class Page {
+        readonly StringBuilder made = new();
+        readonly List<(int Indent, bool Flat, Doc Of)> rest = [];
+        /// <summary>What ends this line.</summary>
+        Note? note;
+        int line, indent, column;
+        /// <summary>Where the line of the item being written begins, or -1 where it shares one.</summary>
+        int item;
+        bool written, begins;
+
+        public string Text { get; }
+
+        public Page(Doc of) {
+            rest.Add((0, false, of));
+            while (rest.Count > 0) {
+                var (by, flat, doc) = rest[^1];
+                rest.RemoveAt(rest.Count - 1);
+                switch (doc) {
+                    case Word w: Write(w.Text, by); break;
+                    case LastComma when !flat: Write(",", by); break;
+                    case Run r:
+                        for (var i = r.Parts.Count - 1; i >= 0; i--) { rest.Add((by, flat, r.Parts[i])); }
+                        break;
+                    case Inner i: rest.Add((by + i.By, flat, i.Of)); break;
+                    case Group g: rest.Add((by, flat || (!g.Open && Fits(g.Of, by)), g.Of)); break;
+                    case Break b when flat: Write(b.Flat, by); break;
+                    case Break: NewLine(); break;
+                    case Line l:
+                        NewLine();
+                        if (l.Blank) { made.Append('\n'); line = made.Length; }
+                        break;
+                    case Note n when note is null: note = n; break;
+                    case Note n: Comments(new([(n.Text, false)], false), by); break;
+                    case Item: begins = true; break;
+                    case Above a: Comments(a, by); break;
+                }
+            }
+            NewLine();
+            Text = made.ToString().TrimEnd('\n') + "\n";
+        }
+
+        void Write(string text, int by) {
+            if (note is not null && text != ",") {
+                NewLine();  // nothing follows a comment on its line
+            }
+            if (!written && text.Trim().Length == 0) { return; }
+            if (begins) {
+                (item, begins) = (written ? -1 : line, false);
+            }
+            if (!written) {
+                (indent, column, written) = (by, by, true);
+                made.Append(' ', by);
+            }
+            made.Append(text);
+            column += text.Length;
+        }
+
+        void NewLine() {
+            if (!written && note is null) { return; }
+            while (made.Length > line && made[^1] == ' ') { made.Length--; column--; }
+            if (note is { } n) {
+                if (!n.Ends || item != line || !n.Text.StartsWith("///", StringComparison.Ordinal) || column + n.Gap + n.Text.Length <= Width) {
+                    made.Append(' ', n.Gap).Append(n.Text);
+                    column += n.Gap + n.Text.Length;
+                } else {
+                    // It does not fit, so it goes above; a comment that is there already stays a paragraph of its own.
+                    var own = made.ToString(0, line).TrimEnd('\n').Split('\n')[^1].TrimStart().StartsWith("///", StringComparison.Ordinal) ? new string(' ', indent) + "///\n" : "";
+                    made.Insert(line, own + string.Concat(Filled([n.Text], indent).Select(l => new string(' ', indent) + l + "\n")));
+                }
+            }
+            note = null;
+            made.Append('\n');
+            (line, column, written) = (made.Length, 0, false);
+        }
+
+        void Comments(Above a, int by) {
+            NewLine();
+            for (var i = 0; i < a.Lines.Count;) {
+                if (a.Lines[i].Blank && i > 0) { made.Append('\n'); }
+                var end = i + 1;
+                var words = a.Lines[i].Text.StartsWith("///", StringComparison.Ordinal);
+                while (words && end < a.Lines.Count && !a.Lines[end].Blank && a.Lines[end].Text.StartsWith("///", StringComparison.Ordinal)) { end++; }
+                foreach (var l in words ? Filled(a.Lines.Skip(i).Take(end - i).Select(l => l.Text), by) : [a.Lines[i].Text]) {
+                    made.Append(' ', by).Append(l).Append('\n');
+                }
+                i = end;
+            }
+            if (a.Blank) { made.Append('\n'); }
+            line = made.Length;
+        }
+
+        /// <summary>The words of a <c>///</c> in lines as long as may be. An empty one parts two paragraphs, and one set in by four spaces is left as it is.</summary>
+        static IEnumerable<string> Filled(IEnumerable<string> comment, int by) {
+            var now = new StringBuilder();
+            foreach (var l in comment.Select(l => l[3..])) {
+                var kept = l.Length == 0 || l.StartsWith("    ", StringComparison.Ordinal);
+                foreach (var word in kept ? [] : l.Split(' ', StringSplitOptions.RemoveEmptyEntries)) {
+                    if (now.Length > 0 && by + now.Length + 1 + word.Length > Width) {
+                        yield return now.ToString();
+                        now.Clear();
+                    }
+                    now.Append(now.Length == 0 ? "/// " : " ").Append(word);
+                }
+                if (kept) {
+                    if (now.Length > 0) { yield return now.ToString(); }
+                    now.Clear();
+                    yield return "///" + l;
+                }
+            }
+            if (now.Length > 0) { yield return now.ToString(); }
+        }
+
+        /// <summary>Whether something fits on this line, with what follows it up to the first place that can be broken.</summary>
+        bool Fits(Doc of, int by) {
+            var (left, ended) = (Width - (written ? column : by), false);
+            var next = new Stack<(bool Flat, Doc Of)>([(true, of)]);
+            for (var i = rest.Count - 1; left >= 0; ) {
+                if (next.Count == 0) {
+                    if (i < 0) { return true; }
+                    next.Push((rest[i].Flat, rest[i--].Of));
+                }
+                var (flat, doc) = next.Pop();
+                switch (doc) {
+                    case Word w when ended && w.Text != ",": return true;
+                    case Word w: left -= w.Text.Length; break;
+                    case Note: ended = true; break;  // only a comma still goes before it
+                    case LastComma when !flat: left--; break;
+                    case Run r:
+                        for (var k = r.Parts.Count - 1; k >= 0; k--) { next.Push((flat, r.Parts[k])); }
+                        break;
+                    case Inner n: next.Push((flat, n.Of)); break;
+                    case Group g: next.Push((flat, g.Of)); break;
+                    case Break b when flat: left -= b.Flat.Length; break;
+                    case Above when i == rest.Count - 1: break;  // above what is asked of, and not on its line
+                    case Break or Line or Above: return true;
+                }
+            }
+            return false;
+        }
+    }
+}

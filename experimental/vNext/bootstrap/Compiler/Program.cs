@@ -4,11 +4,12 @@ using Puck.Executables;
 
 namespace Puck.Compiler;
 
-/// <summary>The command line: <c>puckc check | convert | build | compose | serve | link</c>.</summary>
+/// <summary>The command line: <c>puckc check | convert | format | build | compose | serve | link</c>.</summary>
 public static class Program {
     const string Usage = """
         puckc check <path>... [--fix] [--json]    read and check the sources; --fix applies each fix that keeps your code
         puckc convert <path>...                   write each old form of the language in the sources as it is now
+        puckc format <path>... [--check]          write the sources in their one form, or name those that are not in it
         puckc build <path>... [--out <dir>]       compile the modules to images, interfaces and shaders, by hash
         puckc compose <path>... [--out <dir>]     build, then plan each world; a plan already in <dir> is migrated from
         puckc serve <path>... [--out <dir>]       stay, watch the sources, and compose on every save
@@ -22,7 +23,7 @@ public static class Program {
 
     public static int Main(string[] args) {
         var paths = new List<string>();
-        var (output, platform, subsystem, fix, json) = ("out", "", "", false, false);
+        var (output, platform, subsystem, fix, json) = ("out", "", "", args is ["format", ..], false);
         var identity = new Dictionary<string, string>(StringComparer.Ordinal);
         for (var i = 1; i < args.Length; i++) {
             switch (args[i]) {
@@ -31,6 +32,7 @@ public static class Program {
                 case "--subsystem" when args[0] == "link" && i + 1 < args.Length: subsystem = args[++i]; break;
                 case "--product" or "--company" or "--version" or "--version-text" or "--description" when args[0] == "link" && i + 1 < args.Length: identity[args[i]] = args[++i]; break;
                 case "--fix" when args[0] == "check": fix = true; break;
+                case "--check" when args[0] == "format": fix = false; break;
                 case "--json" when args[0] == "check": json = true; break;
                 case var option when option.StartsWith("--", StringComparison.Ordinal):
                     Console.Error.WriteLine($"puckc: '{option}' is not an option of {args[0]}\n{Usage}");
@@ -38,7 +40,7 @@ public static class Program {
                 default: paths.Add(args[i]); break;
             }
         }
-        if (args.Length == 0 || args[0] is not ("check" or "convert" or "build" or "compose" or "serve" or "link") || paths.Count == 0 || (args[0] == "link" && platform is not ("windows" or "linux"))) {
+        if (args.Length == 0 || args[0] is not ("check" or "convert" or "format" or "build" or "compose" or "serve" or "link") || paths.Count == 0 || (args[0] == "link" && platform is not ("windows" or "linux"))) {
             Console.Error.WriteLine(Usage);
             return 2;
         }
@@ -77,6 +79,22 @@ public static class Program {
         var sources = files.Select(f => Files.Read(root, f)).ToList();
         if (verb == "check") {
             return Check(sources, root, fix, json);
+        }
+        if (verb == "format") {
+            var (wrong, other) = (new List<Diagnostic>(), false);
+            foreach (var s in sources) {
+                var d = new Diagnostics();
+                var tree = Parser.Parse(s, d);
+                wrong.AddRange(d.All);
+                if (!d.Any && Formatter.Format(tree) is var now && now != s.Text) {
+                    other = true;
+                    Console.WriteLine($"{(fix ? "formatted" : "not in its form:")} {s.Path}");
+                    if (fix) {
+                        File.WriteAllText(Path.Combine(root, s.Path), now, new UTF8Encoding(false));
+                    }
+                }
+            }
+            return wrong.Count > 0 ? Report(wrong, false) : other && !fix ? 1 : 0;
         }
         if (verb == "convert") {
             var (converted, left) = Session.Convert(sources);

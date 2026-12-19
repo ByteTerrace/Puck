@@ -6,12 +6,13 @@ laws are its callers.
 
 ```
 puckc check <path>... [--fix] [--json]    puckc build <path>... [--out dir]     puckc compose <path>... [--out dir]
-puckc convert <path>...                   puckc serve <path>... [--out dir]
+puckc convert <path>...                   puckc format <path>... [--check]          puckc serve <path>... [--out dir]
 puckc link <path>... --platform linux|windows [--subsystem gui|console] [--out file]
 ```
 
 `convert` writes what the language has changed in the sources as it is now, all of it at once: only what the checker knows, so it
-never guesses, and what is left it reports. Give it the sources that go together.
+never guesses, and what is left it reports. Give it the sources that go together. `format` writes the one form of a source
+(`spec/lang.md`, "Form"); with `--check` it only names those that are not in it, and ends in 1.
 
 `link` takes one entry module and its imports. The default output is the module name on Linux (ELF64)
 or the module name with `.exe` on Windows (PE32+). The target follows `--platform` on either host.
