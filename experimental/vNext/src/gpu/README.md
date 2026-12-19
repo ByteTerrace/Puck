@@ -31,8 +31,9 @@ store view then, or immediately on refusal. The shader bytes can go as soon as V
 
 **Failed frames.** The frame thread retries recording into the same acquired image until submission consumes the semaphore.
 There is no second acquire, fence wait or handover in between. A failed attempt does not advance the node's count of frames in flight.
-When all 32 present fences are busy, the frame skips before acquiring. The next frame polls again. Closing drains the device and
-destroys even an unsubmitted image's chain and semaphore.
+When all 32 present fences are busy, the frame skips before acquiring. The next frame polls again.
+At close, a wait-only submission consumes any outstanding acquire. The platform waits for the present fences and drains
+the device before destroying the chains, semaphores and views. A failed wait leaves them intact for retry unless the device is lost.
 
 **Byte operations.** The driver or host writes output handles, shader sizes and counters through pointers. Vulkan names are C strings.
 The generated code clears complete structures and links their common headers. Drawing compares a 32-byte digest a word at a time,

@@ -270,7 +270,7 @@ fn session(host: Host, n: &State, at: ptr, window: ptr) -> bool {
   if n.stopped == 0 { return false }
   keep(&Memory(at).gpu, &Memory(at).report)
   if test != 3 { Memory(at).report.pixel = Desktop.pixel(host, window, 400, 222) }
-  Gpu.close(&Memory(at).gpu)
+  if not Gpu.close(&Memory(at).gpu) { return false }
   host.release(p)
   return n.covered == 0
 }

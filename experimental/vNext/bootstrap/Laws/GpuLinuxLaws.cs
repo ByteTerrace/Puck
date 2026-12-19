@@ -148,7 +148,7 @@ public static unsafe class GpuLinuxLaws {
         }
 
         public void Dispose() {
-            In("Gpu", "close", memory);
+            Assert.Equal(1L, In("Gpu", "close", memory) & 1, "the window drains");
             Os.Call("close", Os.Table, Os.Os);
             NativeMemory.Free((void*)memory);
             NativeMemory.Free((void*)title);

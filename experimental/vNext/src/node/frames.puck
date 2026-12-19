@@ -378,7 +378,10 @@ export fn finish(host: Host, a: &Area, ring: ptr, helpers: u32) -> bool {
     host.log("NOD19 the window's helpers have not ended within what they wait on; the window stays open and finish is asked again", 115)
     return false
   }
-  Gpu.close(&a.gpu)
+  if not Gpu.close(&a.gpu) {
+    if ring != null { let moved = Os.pump(host, address(a.os), ring) }
+    return false
+  }
   for k in 0..2 {
     let bytes = a.gpu.drawing.programs[k].program
     if bytes != null { host.release(bytes) }

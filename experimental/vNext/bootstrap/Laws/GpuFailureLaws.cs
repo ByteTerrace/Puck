@@ -52,7 +52,7 @@ public static unsafe partial class GpuCallLaws {
         }
         public void Dispose() {
             try {
-                Driver.Call("Gpu", "close", block);
+                Assert.Equal(1L, Driver.Call("Gpu", "close", block) & 1, "the window drains");
             } finally {
                 Driver.Dispose();
             }

@@ -57,7 +57,8 @@ export enum PrimitiveTopology: i32 { point_list = 0 triangle_list = 3 }
 export set QueueFlags: u32 { none = 0 graphics = 1 }
 
 export enum Result: i32 {
-  error_out_of_date_khr = -1000001004 error_surface_lost_khr = -1000000000 success = 0 not_ready = 1 timeout = 2 suboptimal_khr = 1000001003
+  error_out_of_date_khr = -1000001004 error_surface_lost_khr = -1000000000 error_device_lost = -4 success = 0 not_ready = 1 timeout = 2
+  suboptimal_khr = 1000001003
 }
 
 export set SampleCountFlags: u32 { none = 0 count_1 = 1 }

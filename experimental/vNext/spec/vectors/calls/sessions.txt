@@ -772,56 +772,57 @@ again 47 48 418 50 419
 446 vkQueuePresentKHR(1300000003, PresentInfoKHR#64{8:PresentId2KHR#32{8:SwapchainPresentFenceInfoKHR#32{10=1 18:[230000002a]} 10=1 18:[31]} 10=1 18:[220000005d] 20=1 28:[2000000059] 30:[1]})
 447 vkWaitForPresent2KHR(1200000002, 2000000059, PresentWait2InfoKHR#32{10=2f 18=5f5e100})
 close
-448 vkDeviceWaitIdle(1200000002)
-449 vkDestroyImageView(1200000002, 210000005a, -)
-450 vkDestroySemaphore(1200000002, 220000005b, -)
-451 vkDestroyImageView(1200000002, 210000005c, -)
-452 vkDestroySemaphore(1200000002, 220000005d, -)
-453 vkDestroyImageView(1200000002, 210000005e, -)
-454 vkDestroySemaphore(1200000002, 220000005f, -)
-455 vkDestroySwapchainKHR(1200000002, 2000000059, -)
-456 vkDestroySemaphore(1200000002, 2200000007, -)
-457 vkDestroyFence(1200000002, 2300000008, -)
-458 vkDestroySemaphore(1200000002, 2200000009, -)
-459 vkDestroyFence(1200000002, 230000000a, -)
-460 vkDestroyFence(1200000002, 230000000b, -)
-461 vkDestroyFence(1200000002, 230000000c, -)
-462 vkDestroyFence(1200000002, 230000000d, -)
-463 vkDestroyFence(1200000002, 230000000e, -)
-464 vkDestroyFence(1200000002, 230000000f, -)
-465 vkDestroyFence(1200000002, 2300000010, -)
-466 vkDestroyFence(1200000002, 2300000011, -)
-467 vkDestroyFence(1200000002, 2300000012, -)
-468 vkDestroyFence(1200000002, 2300000013, -)
-469 vkDestroyFence(1200000002, 2300000014, -)
-470 vkDestroyFence(1200000002, 2300000015, -)
-471 vkDestroyFence(1200000002, 2300000016, -)
-472 vkDestroyFence(1200000002, 2300000017, -)
-473 vkDestroyFence(1200000002, 2300000018, -)
-474 vkDestroyFence(1200000002, 2300000019, -)
-475 vkDestroyFence(1200000002, 230000001a, -)
-476 vkDestroyFence(1200000002, 230000001b, -)
-477 vkDestroyFence(1200000002, 230000001c, -)
-478 vkDestroyFence(1200000002, 230000001d, -)
-479 vkDestroyFence(1200000002, 230000001e, -)
-480 vkDestroyFence(1200000002, 230000001f, -)
-481 vkDestroyFence(1200000002, 2300000020, -)
-482 vkDestroyFence(1200000002, 2300000021, -)
-483 vkDestroyFence(1200000002, 2300000022, -)
-484 vkDestroyFence(1200000002, 2300000023, -)
-485 vkDestroyFence(1200000002, 2300000024, -)
-486 vkDestroyFence(1200000002, 2300000025, -)
-487 vkDestroyFence(1200000002, 2300000026, -)
-488 vkDestroyFence(1200000002, 2300000027, -)
-489 vkDestroyFence(1200000002, 2300000028, -)
-490 vkDestroyFence(1200000002, 2300000029, -)
-491 vkDestroyFence(1200000002, 230000002a, -)
-492 vkDestroyCommandPool(1200000002, 2400000004, -)
-493 vkDestroyPipeline(1200000002, 2800000035, -)
-494 vkDestroyPipelineLayout(1200000002, 2700000032, -)
-495 vkDestroyDevice(1200000002, -)
-496 vkDestroySurfaceKHR(1000000001, 5f0000001, -)
-497 vkDestroyInstance(1000000001, -)
+448 vkWaitForFences(1200000002, 1, [230000002a], 1, 5f5e100)
+449 vkDeviceWaitIdle(1200000002)
+450 vkDestroyImageView(1200000002, 210000005a, -)
+451 vkDestroySemaphore(1200000002, 220000005b, -)
+452 vkDestroyImageView(1200000002, 210000005c, -)
+453 vkDestroySemaphore(1200000002, 220000005d, -)
+454 vkDestroyImageView(1200000002, 210000005e, -)
+455 vkDestroySemaphore(1200000002, 220000005f, -)
+456 vkDestroySwapchainKHR(1200000002, 2000000059, -)
+457 vkDestroySemaphore(1200000002, 2200000007, -)
+458 vkDestroyFence(1200000002, 2300000008, -)
+459 vkDestroySemaphore(1200000002, 2200000009, -)
+460 vkDestroyFence(1200000002, 230000000a, -)
+461 vkDestroyFence(1200000002, 230000000b, -)
+462 vkDestroyFence(1200000002, 230000000c, -)
+463 vkDestroyFence(1200000002, 230000000d, -)
+464 vkDestroyFence(1200000002, 230000000e, -)
+465 vkDestroyFence(1200000002, 230000000f, -)
+466 vkDestroyFence(1200000002, 2300000010, -)
+467 vkDestroyFence(1200000002, 2300000011, -)
+468 vkDestroyFence(1200000002, 2300000012, -)
+469 vkDestroyFence(1200000002, 2300000013, -)
+470 vkDestroyFence(1200000002, 2300000014, -)
+471 vkDestroyFence(1200000002, 2300000015, -)
+472 vkDestroyFence(1200000002, 2300000016, -)
+473 vkDestroyFence(1200000002, 2300000017, -)
+474 vkDestroyFence(1200000002, 2300000018, -)
+475 vkDestroyFence(1200000002, 2300000019, -)
+476 vkDestroyFence(1200000002, 230000001a, -)
+477 vkDestroyFence(1200000002, 230000001b, -)
+478 vkDestroyFence(1200000002, 230000001c, -)
+479 vkDestroyFence(1200000002, 230000001d, -)
+480 vkDestroyFence(1200000002, 230000001e, -)
+481 vkDestroyFence(1200000002, 230000001f, -)
+482 vkDestroyFence(1200000002, 2300000020, -)
+483 vkDestroyFence(1200000002, 2300000021, -)
+484 vkDestroyFence(1200000002, 2300000022, -)
+485 vkDestroyFence(1200000002, 2300000023, -)
+486 vkDestroyFence(1200000002, 2300000024, -)
+487 vkDestroyFence(1200000002, 2300000025, -)
+488 vkDestroyFence(1200000002, 2300000026, -)
+489 vkDestroyFence(1200000002, 2300000027, -)
+490 vkDestroyFence(1200000002, 2300000028, -)
+491 vkDestroyFence(1200000002, 2300000029, -)
+492 vkDestroyFence(1200000002, 230000002a, -)
+493 vkDestroyCommandPool(1200000002, 2400000004, -)
+494 vkDestroyPipeline(1200000002, 2800000035, -)
+495 vkDestroyPipelineLayout(1200000002, 2700000032, -)
+496 vkDestroyDevice(1200000002, -)
+497 vkDestroySurfaceKHR(1000000001, 5f0000001, -)
+498 vkDestroyInstance(1000000001, -)
 asked of the device by name: vkAcquireNextImageKHR vkAllocateCommandBuffers vkBeginCommandBuffer vkCmdBeginRendering vkCmdBindPipeline vkCmdDraw vkCmdEndRendering vkCmdPipelineBarrier2 vkCmdPushConstants vkCmdSetScissor vkCmdSetViewport vkCreateCommandPool vkCreateFence vkCreateGraphicsPipelines vkCreateImageView vkCreatePipelineLayout vkCreateSemaphore vkCreateShaderModule vkCreateSwapchainKHR vkDestroyCommandPool vkDestroyFence vkDestroyImageView vkDestroyPipeline vkDestroyPipelineLayout vkDestroySemaphore vkDestroyShaderModule vkDestroySwapchainKHR vkDeviceWaitIdle vkEndCommandBuffer vkGetDeviceQueue vkGetFenceStatus vkGetPipelineExecutablePropertiesKHR vkGetPipelineExecutableStatisticsKHR vkGetSwapchainImagesKHR vkQueuePresentKHR vkQueueSubmit2 vkResetCommandBuffer vkResetFences vkWaitForFences vkWaitForPresent2KHR
 asked of the instance by name: vkCreateDevice vkDestroyDevice vkDestroyInstance vkDestroySurfaceKHR vkEnumerateDeviceExtensionProperties vkEnumeratePhysicalDevices vkGetDeviceProcAddr vkGetPhysicalDeviceProperties vkGetPhysicalDeviceQueueFamilyProperties vkGetPhysicalDeviceSurfaceCapabilities2KHR vkGetPhysicalDeviceSurfaceCapabilitiesKHR vkGetPhysicalDeviceSurfaceFormatsKHR vkGetPhysicalDeviceSurfaceSupportKHR
 asked of the loader by name: vkCreateInstance vkEnumerateInstanceExtensionProperties
@@ -994,22 +995,22 @@ asked of the instance by name: vkCreateDevice vkDestroyDevice vkDestroyInstance 
 asked of the loader by name: vkCreateInstance vkEnumerateInstanceExtensionProperties
 
 session waited: nothing known of the display, so that the wait for the present before paces
-8386 calls, sha256 3c68b228e2087b5369ab33f85d0013457e50c823cf82e0e080183b0f2b37b346
+8388 calls, sha256 c844bdefaae7ca5a4da0309cae69acd7308d98e95d56de86fe2de1ce85a2093e
 log Stand-in GPU
 log frames: 300 in 4981 ms, call-to-call mean 16604 us, longest 33489 us, 0 refreshes; shown tick 302 pos 197810 -98754; extent 1024x600 builds 3; display unknown 0 us, started 0 us before a refresh; world uneven by 16822 us, 6 by over 1 ms; longest after present 60: gate 0 slot 2 acquire 0 record 8 submit 121 present 60 wait 32996 release 0 handover 0 us, then 300 waiting for 1 starts, 0 in 0 tries with no image, 0 elsewhere
 
 session suboptimal: a driver that calls each swapchain suboptimal until it is replaced
-7319 calls, sha256 733795c14377ef74f0a2eacaabd02c624834a9f6137125d95713e1d7a8543e5a
+7320 calls, sha256 73116ca3f3630009a9ad9fbe383b3b5c0e28051fd8e9abb4c098f130047b6027
 log Stand-in GPU
 log frames: 300 in 4999 ms, call-to-call mean 16666 us, longest 16683 us, 299 refreshes; shown tick 302 pos 197810 -98754; extent 1280x720 builds 7; display fixed 16650 us, started 8325 us before a refresh; world uneven by 0 us, 0 by over 1 ms; longest after present 101: gate 0 slot 1 acquire 0 record 5 submit 121 present 60 wait 9390 release 0 handover 4 us, then 7098 waiting for 1 starts, 0 in 0 tries with no image, 0 elsewhere
 
 session variable: a display whose cycle varies
-7382 calls, sha256 4cb299f57ee4c033ba41f220e8ba0f9d89b2ceb9b783e5ecedd44add4ace24fd
+7383 calls, sha256 7b09fe2544ad45be9d717c3b15deba1ac088b95dfc40535fc9fcd7dea61e1d20
 log Stand-in GPU
 log frames: 300 in 5084 ms, call-to-call mean 16946 us, longest 16950 us, 0 refreshes; shown tick 302 pos 197810 -98754; extent 1600x900 builds 2; display variable 16650 us, started 0 us before a refresh; world uneven by 283 us, 0 by over 1 ms; longest after present 46: gate 0 slot 1 acquire 0 record 5 submit 121 present 60 wait 0 release 0 handover 0 us, then 16760 waiting for 1 starts, 0 in 0 tries with no image, 0 elsewhere
 
 session fixed: a fixed display over many frames and swapchains
-14676 calls, sha256 4575e3ff7587d0cfd2b899500078bfd162f505f99dc1b4e37228e91c4d10baa3
+14677 calls, sha256 810850dcccffe0ac3ad242d41041a2815fe16572962438f8d2e02f1d9bef3204
 log Stand-in GPU
 log frames: 300 in 4999 ms, call-to-call mean 16666 us, longest 16683 us, 299 refreshes; shown tick 302 pos 197810 -98754; extent 960x540 builds 2; display fixed 16650 us, started 8325 us before a refresh; world uneven by 0 us, 0 by over 1 ms; longest after present 200: gate 0 slot 1 acquire 0 record 8 submit 121 present 60 wait 9407 release 0 handover 0 us, then 7083 waiting for 1 starts, 0 in 0 tries with no image, 0 elsewhere
 log frames: 300 in 5000 ms, call-to-call mean 16666 us, longest 16683 us, 300 refreshes; shown tick 602 pos 394310 -196854; extent 640x360 builds 4; display fixed 16650 us, started 8325 us before a refresh; world uneven by 0 us, 0 by over 1 ms; longest after present 320: gate 0 slot 1 acquire 0 record 5 submit 121 present 60 wait 9347 release 0 handover 0 us, then 7146 waiting for 1 starts, 0 in 0 tries with no image, 0 elsewhere

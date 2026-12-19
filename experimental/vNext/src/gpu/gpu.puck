@@ -128,10 +128,11 @@ fn make_fence(d: &Device.Block, flags: Vk.FenceCreateFlags, out: ptr) -> bool {
   return Device.created(Vk.createFence(&d.vk, &Vk.FenceCreateInfo(info), out), out)
 }
 
-/// Shuts down: the device idle (only here), then everything destroyed in reverse order.
-export fn close(g: &Block) {
-  if g.device.vk.handle == null { return }
-  Vk.deviceWaitIdle(&g.device.vk)
+/// Shuts down after the helpers have left. A failed wait other than device loss leaves everything
+/// owned by the caller for another attempt. A partial open has submitted no work.
+export fn close(g: &Block) -> bool {
+  if g.device.vk.handle == null { return true }
+  if not drained(&g) { return false }
   for i in 0..4 {
     if g.swapchains.chains[i].state != Swapchains.State.free { Swapchains.destroy(&g.device, &g.swapchains, &g.swapchains.chains[i]) }
   }
@@ -144,6 +145,31 @@ export fn close(g: &Block) {
   Vk.destroyCommandPool(&g.device.vk, g.pool)
   Drawing.close(&g.device, &g.drawing)
   Device.close(&g.device)
+  return true
+}
+
+fn drained(g: &Block) -> bool {
+  // Acquire can return before WSI signals its semaphore. After a recording or submit failure
+  // no queue operation waits on that signal, and the slot fence may already have been reset.
+  if g.state != SlotState.submitted {
+    let wait = stack(size(Vk.SemaphoreSubmitInfo))
+    semaphore_at(&Vk.SemaphoreSubmitInfo(wait), g.slots[g.slot & 1].acquired, Vk.PipelineStageFlags2.all_commands)
+    let info = stack(size(Vk.SubmitInfo2))
+    Vk.startSubmitInfo2(&Vk.SubmitInfo2(info))
+    Vk.SubmitInfo2(info).waitSemaphoreInfoCount = 1
+    Vk.SubmitInfo2(info).pWaitSemaphoreInfos = wait
+    let took = Vk.queueSubmit2(&g.device.vk, g.device.queue, 1, &Vk.SubmitInfo2(info), 0)
+    if took == Vk.Result.error_device_lost { return true }
+    if took != Vk.Result.success { return false }
+    g.state = SlotState.submitted
+  }
+  for i in 0..min(g.fenced_count, most_fences) bound 32 {
+    let done = Vk.waitForFences(&g.device.vk, 1, address(g.fenced[i].fence), 1, Pacer.timeout)
+    if done == Vk.Result.error_device_lost { return true }
+    if done != Vk.Result.success { return false }
+  }
+  let idle = Vk.deviceWaitIdle(&g.device.vk)
+  return idle == Vk.Result.success or idle == Vk.Result.error_device_lost
 }
 
 // ---- a frame: pace, begin_frame, Drawing.execute into g.view, present
@@ -233,7 +259,7 @@ fn acquire(host: Host, g: &Block, r: &Pacer.Record, s: &Slot) -> bool {
       Swapchains.suboptimal(&g.swapchains, &g.swapchains.chains[k])
       g.suboptimal_acquires = wrap(g.suboptimal_acquires + 1)
     }
-    not_ready, timeout {
+    not_ready, timeout, error_device_lost {
       g.skipped = wrap(g.skipped + 1)
       return false
     }
