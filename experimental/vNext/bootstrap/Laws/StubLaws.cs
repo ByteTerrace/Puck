@@ -1255,6 +1255,52 @@ public static partial class StubLaws {
         Assert.True(late <= early + (64 << 10), $"nothing grows: the last quarter's {late} against the first's {early}");
     }
 
+    /// <summary>
+    /// Two threads of a node log at once, 4,000 lines each, and every line comes out whole, whatever the other writes meanwhile
+    /// (spec/abi.md §5, entry 0). One longer than a page comes out as lines too, none lost.
+    /// </summary>
+    [Law("stub/log-lines-are-whole", Slow = true)]
+    public static void LogLines() {
+        const string One = "the platform thread says where it is and what it saw", Two = "a worker counts";
+        var talk = ImageOf(Compile($$"""
+            module Talk
+            fn say(host: Host, line: ptr, count: u64) {
+              for i in 0..4000 { host.log(line, count) }
+            }
+            export fn run(host: Host, arena: ptr, boot: ptr) -> u32 {
+              let long = host.reserve(2, 65536)
+              if u64(long) == 0 or host.commit(long, 65536) != 0 { return 9 }
+              for i in 0..10000 { store(u8, long + u64(i), u8(97 + i / 1000)) }
+              host.seal()
+              if host.thread(1, 0, 65536) == 0 { return 8 }
+              say(host, "{{One}}", {{One.Length}})
+              while load(u32, arena + 16) == 0 bound 100000 { host.wait(arena + 8, 0, 1000000) }
+              host.log(long, 10000)
+              host.log(long, 0)
+              return 0
+            }
+            export fn worker(host: Host, arena: ptr, argument: u64) -> u32 {
+              say(host, "{{Two}}", {{Two.Length}})
+              exchange(u32, arena + 16, 1)
+              return 0
+            }
+            """), "Talk");
+        var store = Path.Combine(Fresh("log-lines"), "store");
+        var plan = PooledPlan(talk, 2 << 20, 4 << 20);
+        foreach (var x in new[] { talk, plan, Empty.Encode() }) {
+            Put(store, x);
+        }
+        var ran = Run("plan", store, Hex(Digest.Of(plan)));
+        Assert.Equal(0, ran.Exit, ran.Output[..Math.Min(ran.Output.Length, 400)]);
+        var lines = ran.Output.ReplaceLineEndings("\n").Split('\n');
+        var last = Array.FindLastIndex(lines, l => l == One || l == Two);
+        var broken = lines.Take(last + 1).Where(l => l != One && l != Two).ToList();
+        Assert.Equal((0, 4000, 4000), (broken.Count, lines.Count(l => l == One), lines.Count(l => l == Two)), $"broken lines, and each thread's whole ones; the first broken: '{broken.FirstOrDefault()}'");
+        var rest = lines[(last + 1)..];
+        Assert.Equal(string.Concat(Enumerable.Range(0, 10).Select(i => new string((char)('a' + i), 1000))), string.Concat(rest), "the long line's bytes, in order");
+        Assert.True(rest.All(l => l.Length < 4096) && rest[^1] == "" && rest[^2] == "", $"in lines of less than a page, the empty line after them: {string.Join(' ', rest.Select(l => l.Length))}");
+    }
+
     /// <summary>A store with a release whose manifest names the world plan given for family slice, and a node that keeps its boot record.</summary>
     static (string Store, byte[][] Put, string Head) PlayStore(string name, byte[] worldPlan) {
         var n = Nodes.Make();
