@@ -138,9 +138,9 @@ state {
 }
 
 // Derived, so not state: 0 the worlds pool and 8 its bytes, 16 the scratch pool and 24 its bytes, 32 the retiring limit,
-// 40 the event ring once initialized, 48 the frame callback's wake function, 56 the read-only boot record,
-// 64 the saves pool and 72 its bytes.
+// 40 the event ring once initialized, 48 the frame callback's wake function, 56 the read-only boot record.
 cell pools
+cell save_pool  // 0 the saves pool, 8 its bytes
 
 // watch has no Host argument. Keep the wake callback (HostTable v1 entry 16, spec/abi.md §5) in the binding.
 foreign puck { fn wake(address_word: ptr, count: u32) }
@@ -1350,8 +1350,8 @@ fn begin(host: Host, node: &State, boot: ptr) -> bool {
   if scratch_bytes != 0 { store(ptr, address(pools) + 16, host.reserve(load(u32, number), scratch_bytes)) }
   store(u64, address(pools) + 24, scratch_bytes)
   let saves_bytes = Plans.pool_of(room, "saves", 5, number)
-  if saves_bytes != 0 { store(ptr, address(pools) + 64, host.reserve(load(u32, number), saves_bytes)) }
-  store(u64, address(pools) + 72, saves_bytes)
+  if saves_bytes != 0 { store(ptr, address(save_pool), host.reserve(load(u32, number), saves_bytes)) }
+  store(u64, address(save_pool) + 8, saves_bytes)
   store(u32, address(pools) + 32, Plans.retiring_of(room))
   let deepest = Plans.deepest(room)
   let table = Plans.worlds_of(room)
@@ -1383,7 +1383,7 @@ fn begin(host: Host, node: &State, boot: ptr) -> bool {
   }
   if host.thread(wrap(Boots.ordinal(&Boots.Boot(boot)) + 5), 0, 524288) == 0 {
     log(host, "NOD11 the stub gave no thread for the node's saves; a world is saved only as the game ends")
-    store(ptr, address(pools) + 64, null)
+    store(ptr, address(save_pool), null)
   }
   host.seal()
   for i in 0..min(Boots.worlds(&Boots.Boot(boot)), worlds_most) { enter(&node.worlds[i], &Boots.Entry(Boots.world(boot, i)), Boots.manifest(&Boots.Boot(boot))) }
@@ -1510,7 +1510,7 @@ fn checkpointed(host: Host, w: &World, g: &Generation) {
 
 // ---- a world's play saved as it goes (spec/release.md §4)
 
-fn saves() -> ptr { return load(ptr, address(pools) + 64) }
+fn saves() -> ptr { return load(ptr, address(save_pool)) }
 
 fn ring_saver(host: Host, node: &State) {
   let was = add(u32, address(node.saver.bell), 1)
@@ -1597,7 +1597,7 @@ fn saves_room(host: Host, node: &State, w: &World, arena_bytes: u64) {
   let room = node.saver.room
   let need = wrap(arena_bytes + saved_first + 4095) & ~4095
   if need <= room { return }
-  if saves() == null or need > load(u64, address(pools) + 72) or not commit(host, saves() + room, wrap(need - room)) {
+  if saves() == null or need > load(u64, address(save_pool) + 8) or not commit(host, saves() + room, wrap(need - room)) {
     log_world(host, &w, "BUD04 the saves pool has no room for this arena; it is saved only as the game ends")
     return
   }
