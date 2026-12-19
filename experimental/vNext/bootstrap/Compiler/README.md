@@ -19,7 +19,7 @@ each function calls, and what uses each name in all of them; `--all` adds the fi
 
 ```
 puckc reference src/node src/std src/os src/gpu --and src/stub/*.puck src/stub/win src/stub/test-root src/std --and src/stub/*.puck src/stub/linux src/stub/test-root src/std \
-  --and src/selector src/std src/stub/gates.puck src/stub/cas.puck src/stub/http.puck src/stub/win --out out/reference
+  --and src/selector src/std src/stub/gates.puck src/stub/cas.puck src/stub/http.puck src/stub/records.puck src/stub/win --out out/reference
 ```
 
 `link` takes one entry module and its imports. The default output is the module name on Linux (ELF64)
@@ -61,6 +61,9 @@ can still report the failure and exit.
 `clmul` is a `movq` for each operand, `pclmulqdq`, and a `movq` and a `pextrq` back. It leaves the flags alone, so a chain of carries passes it.
 So does `crc32`, one instruction whose word may lie in memory.
 
+**Division.** For a 64-bit constant divisor the high word of a product gives the quotient after a shift
+and, when needed, a correction. Remainder uses the same quotient. Unsigned powers of two keep their shift and mask.
+
 **Four words in a register.** A CPU `u32x4` is one `xmm` register (SSE4.1, below x86-64-v3's floor) and two slots when it is spilled
 (`X64/Packed.cs`); every other vector is still its lanes. Operators have their packed instruction; what has none, such as a
 division, goes lane by lane. Four lanes just read from one or two vectors are one `pshufd`, `shufps` or `palignr`. A call passes the lanes
@@ -72,6 +75,7 @@ the checker proved stands. Sizes are in operations as the budget counts them (`s
 | The body | Goes in |
 |---|---|
 | 8 operations or fewer | always: the call costs as much |
+| up to 48, without loops or calls | also where an innermost loop calls it |
 | up to 256 | where all its calls together add 16 or fewer, a call of a function used nowhere else adding none |
 | over 256, or with a `stack` buffer | never: a buffer stays in a frame that ends with its call |
 
@@ -81,8 +85,12 @@ is entered by keep their names, signatures, frames and unwind rows. The plan's t
 The limits are from a sweep on std's SHA-256 and P-384 and the stub: higher ones made the stub up to twice as large and nothing faster.
 
 **Range proofs** (`spec/lang.md` §4). A counted loop stops at the earlier of its exclusive end and its first value
-plus the bound. In `for i: i8 in -128..127 bound 200` the counter reaches 71, even though the last step from the start is 199.
+plus the bound. The compiler computes this end once and marks the loop `ends` so its condition alone suffices.
+In `for i: i8 in -128..127 bound 200` the counter reaches 71, even though the last step from the start is 199.
 For a divisor made by `sat(u8(x))`, guard the result or prove `x` positive. A negative `x` becomes zero.
+
+For fixed sums and products, the selector uses literal and `prove` ranges to omit saturation where the result fits.
+A product that fits 64 bits with its rounding bias takes one word. Bit 16 supplies the carry for ties to even.
 
 **Bounds.** The reader stops at the first chunk over 1,048,576 UTF-16 units. A compile reports at most 200 diagnostics
 across all files and modules. A session caches syntax for current sources and products for 64 modules (or twice the
@@ -123,7 +131,7 @@ Each pass relies on the properties below. Keep them true when changing a pass or
 | | `rdx` is free where it is given out | `Emitter.TakesRdx` names each operation that writes it, and the emitter throws where one does that is not named |
 | | an address is a register and 32 bits | a buffer already has a displacement from `rbp`, a table or cell one from `rip`. `Memory` forms the excess in a register, counting each word of a pair or vector separately. After allocation `AddressOf` adds the frame offset too and counts from `rsp` if the sum falls below −2^31 |
 | | stack slots and buffer positions fit a displacement | `Frame` counts in 64 bits before narrowing. Saved registers, spills, buffers, padding, outgoing slots and the two frame words together must fit a positive signed 32-bit size (`R008`). The stack pointer stays fixed throughout the body |
-| the emitter | the flags of a condition stand until they are asked | between lie only moves and `lea`; a constant 0 is moved and not made by `xor` |
+| the emitter | the flags of a condition stand until they are asked | between lie only moves and `lea`; a parallel move may zero a register by `xor` only at calls, returns or between blocks outside a carry chain |
 | | a path out of the way may run after its operation | it works on the scratch registers it was left and reads no operand again |
 | | a label passed over is asked by nobody | each jump to a jump was sent on to where that one goes (`Reached`) |
 
