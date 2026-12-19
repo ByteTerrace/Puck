@@ -166,7 +166,11 @@ internal sealed unsafe class GpuStandIn : IDisposable {
         current = this;
         try {
             var r = doors.Call($"call{args.Length}", [(long)code.Export((uint)Array.IndexOf(order, module), (uint)ordinal), .. args]);
-            return fault is null ? r : throw new LawFailure($"in the stand-in, during {module}.{export}: {fault.Message}");
+            if (fault is { } e) {
+                fault = null;
+                throw new LawFailure($"in the stand-in, during {module}.{export}: {e.Message}");
+            }
+            return r;
         } finally {
             current = before;
         }
@@ -209,7 +213,8 @@ internal sealed unsafe class GpuStandIn : IDisposable {
 
     static T Try<T>(Func<GpuStandIn, T> body, T failed) {
         try {
-            return current!.fault is null ? body(current) : failed;
+            // The native caller still has to run to its return, including looking up the next destroy command.
+            return body(current!);
         } catch (Exception e) {
             current!.fault ??= e;
             return failed;
