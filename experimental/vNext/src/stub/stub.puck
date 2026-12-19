@@ -433,7 +433,8 @@ fn give_worlds(r: &Records.Record, text: [u8], plays: ptr, played: u32) -> ptr {
   while true bound 1048576 {
     let listed = Release.next_plan(r = &lines, key = "world ", plan = plan) else { break }
     padded(family = listed, to = family)
-    if Records.has_family(r = &r, family = family) or plays_family(plays = plays, played = played, family = family) {
+    if Records.has_family(r = &r, family = claim([u8], family, 64))
+        or plays_family(plays = plays, played = played, family = family) {
       continue
     }
     let i = r.count
@@ -854,13 +855,13 @@ fn launch_installed(
   for i in 0..n bound Release.worlds_most {
     let entry = &Boots.Entry(row(rows = worlds, i = i))
     Identities.world(of = &entry.identity, out = id)
-    let found = Records.find(r = &r, id = id)
-    if found == null {
+    let found = Records.find(r = &r, id = id) else {
       say(text = "refused REL17: the install record was put back while the game started; start it again\n")
       return 1
     }
-    Bytes.copy(to = address(entry.newer), from = address(Records.World(found).newer), count = 32)
-    Bytes.copy(to = address(entry.older), from = address(Records.World(found).older), count = 32)
+    let kept = &r.worlds[found] else { return 1 }
+    Views.copy(to = entry.newer, from = kept.newer)
+    Views.copy(to = entry.older, from = kept.older)
   }
   for p in 0..played bound plays_most {
     Bytes.copy(

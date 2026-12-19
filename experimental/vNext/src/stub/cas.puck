@@ -20,8 +20,9 @@ export enum Folder: u32 { objects = 0 saves = 1 }
 export enum Result: u32 {
   good = 0
   absent = 1
-  wrong = 2            /// its bytes do not hash to its name, or the disk does not give them all
+  wrong = 2            /// its bytes do not hash to its name, or are more than were asked for
   refused = 3
+  cut = 4              /// the disk does not give all its bytes
 }
 
 /// What became of bytes of this machine's own.
@@ -92,13 +93,14 @@ export fn root_refused(root: ptr) -> ptr {
       else "refused: the store's path is over 512 bytes; keep the game in a directory nearer the top of its disk\n"
 }
 
-/// The path of `after` under `root`, with `name` in hex behind it, in `out`, which has to be zeros.
+/// Writes the path of `after` under `root`, with `name` in hex behind it, to `out`.
 export fn path_of(root: ptr, after: [u8], name: [u8], out: &[u8; 1024]) -> ptr {
   let w = stack(Texts.Writer)
   w.to = out
   Texts.put(w = &w, text = Texts.given(p = root))
   Texts.put(w = &w, text = after)
   Texts.put_hex(w = &w, bytes = name)
+  out[min(w.used, 1023)] = 0
   return address(out)
 }
 
@@ -284,52 +286,63 @@ export fn has(root: ptr, folder: Folder, name: [u8; 32]) -> bool {
 /// Reads the file of this name whole and checks that its bytes hash to it. `drop` ends what `to` then has.
 export fn open_object(root: ptr, folder: Folder, name: [u8; 32], to: &Texts.Cursor) -> Result {
   let path = object_path(root = root, folder = folder, name = name, out = stack([u8; 1024]))
+  let result = read_file(path = path, most = 0xFFFFFFFF, to = &to)
+  if result == Result.cut { return Result.wrong }
+  if result != Result.good or hashes(bytes = to.rest, name = name) { return result }
+  drop(view = address(to.rest))
+  return Result.wrong
+}
+
+/// Whether the bytes hash to `name`.
+export fn hashes(bytes: [u8], name: [u8; 32]) -> bool {
+  let digest = stack([u8; 32])
+  Sha256.hash(data = bytes, out = digest)
+  return Views.equal(a = digest, b = name)
+}
+
+/// Reads a file whole that has at most `most` bytes. `drop` ends what `to` then has.
+export fn read_file(path: ptr, most: u64, to: &Texts.Cursor) -> Result {
   let file = open_file(path = path)
   if file == 0 {
     if Os.absent() { return Result.absent }
     note(what = "open", path = path)
     return Result.refused
   }
-  let result = read_object(file = file, path = path, name = name, to = &to)
+  let result = read_open(file = file, path = path, most = most, to = &to)
   Os.close(file = file)
   return result
 }
 
-fn read_object(file: u64, path: ptr, name: [u8; 32], to: &Texts.Cursor) -> Result {
+fn read_open(file: u64, path: ptr, most: u64, to: &Texts.Cursor) -> Result {
   let size = Os.file_size(file = file)
-  if size > 0xFFFFFFFF {
+  if size == 18446744073709551615 {
     note(what = "size", path = path)
     return Result.refused
   }
+  if size > min(most, 0xFFFFFFFF) { return Result.wrong }
   let pages = Os.reserve(bytes = max(size, 1))
   if pages == null {
     note(what = "reserve for", path = path)
     return Result.refused
   }
   let until = waits_until()
+  var result = Result.good
   var at: u64 = 0
   while at < size bound 4294967295 {
     let got = Os.read(file = file, buffer = pages + at, count = wrap(size - at))
-    if got == 18446744073709551615 {
-      if again(until = until) { continue }
-      if Os.in_use() {
-        note(what = "read", path = path)
-        Os.release(at = pages)
-        return Result.refused
-      }
+    if got == 18446744073709551615 and again(until = until) { continue }
+    if got == 0 or got == 18446744073709551615 {
+      result = if got != 0 and Os.in_use() then Result.refused else Result.cut
+      note(what = "read", path = path)
       break
     }
-    if got == 0 { break }
     at = wrap(at + got)
   }
-  let bytes = claim([u8], pages, size)
-  let digest = stack([u8; 32])
-  Sha256.hash(data = bytes, out = digest)
-  if at != size or not Views.equal(a = digest, b = name) {
+  if result != Result.good {
     Os.release(at = pages)
-    return Result.wrong
+    return result
   }
-  to.rest = bytes
+  to.rest = claim([u8], pages, min(size, 0xFFFFFFFF))
   return Result.good
 }
 
@@ -419,7 +432,6 @@ fn install(w: &Writer, root: ptr, folder: Folder, name: [u8; 32]) -> Result {
 }
 
 // fsync(2) after rename: the source directory and the destination from its leaf through the store root.
-// path is the writer's scratch path, no longer needed after this call.
 fn sync_move(root: ptr, path: ptr) -> bool {
   let tmp = path_of(root = root, after = "/tmp", name = "", out = stack([u8; 1024]))
   if not Os.sync_dir(path = tmp) { return note(what = "fsync directory", path = tmp) }
@@ -429,7 +441,9 @@ fn sync_move(root: ptr, path: ptr) -> bool {
     at = wrap(at - 1)
     if load(u8, path + at) == 47 {
       store(u8, path + at, 0)
-      if not Os.sync_dir(path = path) { return note(what = "fsync directory", path = path) }
+      let synced = Os.sync_dir(path = path) or note(what = "fsync directory", path = path)
+      store(u8, path + at, 47)
+      if not synced { return false }
     }
   }
   return true
@@ -473,13 +487,12 @@ export fn remove_save(root: ptr, name: [u8; 32]) -> bool {
       or Os.absent()
 }
 
-/// Puts a program at `after` under `root`, over what is there.
-export fn write_program(root: ptr, after: [u8], program: [u8]) -> bool {
+/// Puts a program at `path`, over what is there.
+export fn write_program(root: ptr, path: ptr, program: [u8]) -> bool {
   let w = stack(Writer)
   if not wrote(root = root, w = &w, bytes = program) { return false }
   // Before the rename, so that a kill cannot strand a rightly named program that may not run.
   let runs = Os.make_executable(path = address(w.path)) or note(what = "chmod", path = address(w.path))
-  let path = path_of(root = root, after = after, name = "", out = stack([u8; 1024]))
   if not flushed(w = &w) or not runs or not publish(temporary = address(w.path), path = path) {
     Os.remove(path = address(w.path))
     return false
@@ -487,17 +500,21 @@ export fn write_program(root: ptr, after: [u8], program: [u8]) -> bool {
   return sync_move(root = root, path = path)
 }
 
-/// Puts the launcher of this name where the selector starts it.
+/// Writes the path that the launcher of this name starts from to `out`.
+export fn stub_path(root: ptr, name: [u8; 32], out: &[u8; 1024]) -> ptr {
+  let path = path_of(root = root, after = "/stubs/", name = name, out = &out)
+  let program = if Os.platform() == 2 then "/puck" else "/puck.exe"
+  Bytes.append(to = path, at = u32(min(Bytes.length(text = path, limit = 1000), 1000)), text = program)
+  return path
+}
+
+/// Puts the launcher of this name there.
 export fn place(root: ptr, name: [u8; 32], program: [u8]) -> bool {
-  if not make_folder(root = root, after = "/stubs", name = "")
-      or not make_folder(root = root, after = "/stubs/", name = name) {
-    return false
-  }
-  let w = stack(Texts.Writer)
-  w.to = stack([u8; 96])
-  Texts.put(w = &w, text = "/stubs/")
-  Texts.put_hex(w = &w, bytes = name)
-  Texts.put(w = &w, text = Texts.given(p = if Os.platform() == 2 then "/puck" else "/puck.exe"))
-  let after = Texts.written(w = &w) else { return false }
-  return write_program(root = root, after = after, program = program)
+  return make_folder(root = root, after = "/stubs", name = "")
+      and make_folder(root = root, after = "/stubs/", name = name)
+      and write_program(
+        root = root,
+        path = stub_path(root = root, name = name, out = stack([u8; 1024])),
+        program = program,
+      )
 }

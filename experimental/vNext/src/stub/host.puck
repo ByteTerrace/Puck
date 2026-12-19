@@ -717,9 +717,8 @@ fn discard(world: ptr, name: ptr, snapshot: ptr, made: Cas.Own, snapshot_made: C
 fn named(world: ptr, name: ptr) -> u32 {
   let r = stack(Records.Record)
   if not Records.read(root = store_root(), to = &r) { return 1 }
-  let found = Records.find(r = &r, id = world)
-  if found == null { return 2 }
-  let now = &Records.World(found)
+  let i = Records.find(r = &r, id = world) else { return 2 }
+  let now = &r.worlds[i] else { return 2 }
   if Bytes.equal(a = address(now.newer), b = name, count = 32) { return 0 }
   return if Bytes.equal(a = address(now.older), b = name, count = 32)
       or Bytes.equal(a = address(now.aside), b = name, count = 32) then 3
@@ -787,9 +786,8 @@ const unsure: u32 = 6
 fn keep_checkpoint(world: ptr, from: ptr, digest: ptr, how: Keeping) -> u32 {
   let r = stack(Records.Record)
   if not Records.read(root = store_root(), to = &r) { return 1 }
-  let found = Records.find(r = &r, id = world)
-  if found == null { return 2 }
-  let now = &Records.World(found)
+  let i = Records.find(r = &r, id = world) else { return 2 }
+  let now = &r.worlds[i] else { return 2 }
   let older = stack(32)
   Bytes.copy(to = older, from = address(now.older), count = 32)
   let dropped = stack(32)
