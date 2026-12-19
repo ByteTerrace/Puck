@@ -31,9 +31,9 @@ public static unsafe class OsLinuxLaws {
             var sources = new List<Source> { new("os.puck", File.ReadAllText(Path.Combine(root, "os", "os.puck"))), new("linux.puck", File.ReadAllText(Path.Combine(root, "os", "linux", "linux.puck"))) };
             if (gpu) {
                 sources.AddRange(MappedModules.Sources("src/gpu"));
+                sources.Add(new("bytes.puck", File.ReadAllText(Path.Combine(root, "std", "bytes.puck"))));
             }
             if (frames) {
-                sources.Add(new("bytes.puck", File.ReadAllText(Path.Combine(root, "std", "bytes.puck"))));
                 sources.Add(new("frames.puck", File.ReadAllText(Path.Combine(root, "node", "frames.puck"))));
             }
             Compiled = new Session().Compile([.. sources], false);

@@ -112,6 +112,36 @@ public static unsafe partial class GpuCallLaws {
         s.Call("Frames", "finish", s.Table, area, 0, 0);
     }
 
+    [Law("gpu/lost-during-build")]
+    public static void LostDuringBuild() {
+        using var w = new Window();
+        Assert.Equal(0L, w.Prepare(), "prepare");
+        w.Driver.Rung = w.Work;
+        w.Resize();
+        w.Driver.Fail = "vkGetPhysicalDeviceSurfaceCapabilitiesKHR";
+        w.Driver.Error = -1000000000;
+        w.Frame();
+        Assert.True(!w.Begin(), "the old surface was lost during the check");
+        w.Frame();
+        Assert.Equal(2, w.Driver.Surfaces, "a new surface for the same window");
+        Assert.Equal(1UL, w.Gpu["swapchains.current"], "drawing on its chain");
+    }
+
+    [Law("gpu/recheck-surface")]
+    public static void RecheckSurface() {
+        foreach (var query in new[] { "vkGetPhysicalDeviceSurfaceSupportKHR", "vkGetPhysicalDeviceSurfaceFormatsKHR", "vkGetPhysicalDeviceSurfaceCapabilities2KHR" }) {
+            using var w = new Window(new GpuStandIn.Machine { Acquires = new Dictionary<int, int> { [1] = -1000000000 } });
+            Assert.Equal(0L, w.Prepare(), "prepare");
+            w.Driver.Rung = w.Work;
+            w.Driver.Fail = query;
+            Assert.True(!w.Begin(), "surface lost at acquire");
+            Assert.Equal(1UL, w.Gpu["swapchains.builds"], $"reject a fresh surface that fails {query}");
+            Assert.True(!w.Begin(), "request another surface");
+            w.Frame();
+            Assert.Equal(3, w.Driver.Surfaces, "the third surface supports the session");
+        }
+    }
+
     [Law("gpu/retry-before-resize")]
     public static void RetryBeforeResize() => RetryAcrossChange(false);
 

@@ -60,6 +60,7 @@ internal sealed unsafe class GpuStandIn : IDisposable {
     // Refuse a particular call once, leaving undefined output handles unusable.
     public string? Fail { get; set; }
     public int After { get; set; }
+    public int Error { get; set; } = -1;
     public bool HoldFences { get; set; }
     public int Acquires => acquires;
     public int Presents => presents;
@@ -525,7 +526,7 @@ internal sealed unsafe class GpuStandIn : IDisposable {
                 Clock += *(ulong*)(P(2) + 24);
                 return 2;
             }
-            return name == "vkWaitForFences" ? 2 : -1;
+            return name == "vkWaitForFences" ? 2 : Error;
         }
         if (name == Fail) {
             After--;
