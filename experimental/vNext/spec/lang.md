@@ -509,7 +509,7 @@ export fn run(desk: &State, queue: ptr, entry: ptr) -> bool {
 ```
 
 - **Exports.** `export` before a `const`, `struct`, `enum` or `set` lets a module that imports this one name it as `Vk.Submit`, wherever it
-  would name its own: `&Vk.Submit`, `Vk.Submit(p)`, `size(Vk.Submit)`, a member, `Vk.sizes[i]`. A constant or a table comes by value. A
+  would name its own: `&Vk.Submit`, `Vk.Submit(p)`, `size(Vk.Submit)`, `claim(&[Vk.Submit], p, 1)`, a member, `Vk.sizes[i]`. A constant or a table comes by value. A
   type keeps its module: two modules' `Submit` are two types, and a reference to one never passes for the other. What an export
   rests on is exported as well.
 - **Enums.** `enum Phase: u32 { ... }` is a type of its own over `i8`…`i64` or `u8`…`u64`. Each name states its number, which memory and other
