@@ -195,8 +195,7 @@ inputs since, `spec/input.md` §4): a stub update is a restart, the one update t
 2 (Windows GUI) for `stub win`, 3 (console) for tools, and 10 (EFI application) for a `stub efi` later.
 
 The stub and the selector of a release are linked with the release's identity (`spec/executables.md` §3): its product and
-company, and a version, `puckc link --subsystem gui --product … --company … --version 0.0.0.0`. The product and company are
-placeholders, `Puck` and `Puck`, until the owner names them.
+company, and a version, `puckc link --subsystem gui --product Puck --company ByteTerrace --version 0.0.0.0`.
 
 Nobody types a release's version: `puck-channel release` stamps it into the Windows stub. It is `0.0.{sequence >> 16}.{sequence &
 65535}`, which keeps every sequence to 4294967295 apart and in order, and its text is `sequence {n}, parent {16 hex}`, the

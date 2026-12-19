@@ -88,6 +88,7 @@ public static class ReleaseToolLaws {
             }
             var linked = File.ReadAllBytes(stubWin);
             Assert.Equal(("0.0.0.1", "sequence 1, parent 0000000000000000"), (PeIdentity.Read(Stub(head))!.Version, PeIdentity.Read(Stub(head))!.VersionText!), "the first release's version");
+            Assert.Equal(("Puck", "ByteTerrace"), (PeIdentity.Read(Stub(head))!.Product, PeIdentity.Read(Stub(head))!.Company), "whose it is");
             Assert.Bytes(linked, PeIdentity.Stamp(Stub(head), PeIdentity.Read(linked)!), "nothing else of the stub changed");
             var second = Next(stubWin, "a second release");
             Assert.Equal((2ul, head.Stubs.Single(s => s.Platform == "win").Hash), (second.Sequence, second.Stubs.Single(s => s.Platform == "win").Hash), "an unchanged stub is the last release's, version and all");
