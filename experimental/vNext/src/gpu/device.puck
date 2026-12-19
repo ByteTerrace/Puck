@@ -23,7 +23,7 @@ export struct Block {
   instance: Vk.Instance
   physical: ptr
   vk: Vk.Device                      // the device and its commands
-  queue: ptr                         // used from the frame thread alone
+  queue: ptr                         // frame thread, or worker with exclusive ownership during a handover
   family: u32                        // its family
   features: Features
   os: ptr                            // window of the platform thread, valid until the worker ends

@@ -141,7 +141,7 @@ internal sealed unsafe class GpuStandIn : StandIn {
         new("vkGetPhysicalDeviceSurfaceCapabilitiesKHR", "h h o"), new("vkGetPhysicalDeviceSurfaceCapabilities2KHR", "h >PhysicalDeviceSurfaceInfo2KHR ~SurfaceCapabilities2KHR"),
         new("vkGetPhysicalDeviceSurfaceFormatsKHR", "h h c o"),
         new("vkCreateDevice", "h >DeviceCreateInfo a o"), new("vkDestroyDevice", "h a"), new("vkDestroySurfaceKHR", "h h a"),
-        new("vkGetDeviceQueue", "h u u o"), new("vkDeviceWaitIdle", "h"),
+        new("vkGetDeviceQueue", "h u u o"), new("vkDeviceWaitIdle", "h"), new("vkQueueWaitIdle", "h"),
         new("vkCreateSwapchainKHR", "h >SwapchainCreateInfoKHR a o"), new("vkDestroySwapchainKHR", "h h a"), new("vkGetSwapchainImagesKHR", "h h c o"),
         new("vkCreateImageView", "h >ImageViewCreateInfo a o"), new("vkDestroyImageView", "h h a"), new("vkCreateSemaphore", "h >SemaphoreCreateInfo a o"), new("vkDestroySemaphore", "h h a"),
         new("vkCreateFence", "h >FenceCreateInfo a o"), new("vkDestroyFence", "h h a"), new("vkGetFenceStatus", "h h"), new("vkWaitForFences", "h u h[1] u h"), new("vkResetFences", "h u h[1]"),
@@ -512,7 +512,7 @@ internal sealed unsafe class GpuStandIn : StandIn {
             }
             case "vkCmdPipelineBarrier2" or "vkCmdBeginRendering" or "vkCmdEndRendering" or "vkBeginCommandBuffer" or "vkEndCommandBuffer" or "vkResetCommandBuffer" or "vkCmdBindPipeline" or "vkCmdSetViewport"
                 or "vkCmdSetScissor" or "vkCmdPushConstants" or "vkCmdDraw": return 0;
-            case "vkDeviceWaitIdle":
+            case "vkDeviceWaitIdle" or "vkQueueWaitIdle":
                 Clock = Math.Max(Clock, Math.Max(drawn, lastFlip));
                 return 0;
             case var _ when name.StartsWith("vkDestroy", StringComparison.Ordinal):

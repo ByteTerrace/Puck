@@ -235,6 +235,7 @@ fn acquire(host: Host, g: &Block, r: &Pacer.Record, s: &Slot) -> bool {
   if g.swapchains.built == 0 { return false }
   collect_fences(&g, &g.device)    // even while replacing: a retired chain may hold the last place
   if g.swapchains.replacing {
+    if g.swapchains.detached and g.swapchains.current != none { Swapchains.take_built(&g.swapchains) }
     hand_over(host, &g, Swapchains.Ask.rebuild)
     return false
   }
@@ -266,9 +267,11 @@ fn acquire(host: Host, g: &Block, r: &Pacer.Record, s: &Slot) -> bool {
     }
     error_out_of_date_khr, error_surface_lost_khr {
       g.skipped = wrap(g.skipped + 1)
+      g.swapchains.chains[k].blocked = true
       hand_over(host, &g, if got == Vk.Result.error_surface_lost_khr then Swapchains.Ask.lost else Swapchains.Ask.rebuild)
       return false
     }
+    error_native_window_in_use_khr { return false }
     else { return false }
   }
   g.state = SlotState.acquired

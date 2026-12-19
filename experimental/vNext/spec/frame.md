@@ -30,8 +30,11 @@ Open: other executors, code targets and native Wayland surfaces.
   Hold the frame gate from `begin_frame` through present and exclusively for destruction
   (100 ms frame wait limit). Layers can otherwise free state inside an acquire or present. Serialize each queue.
 
-On shutdown wait for any unconsumed acquire, the pending present fences and device idle. Without present fences
-[Vulkan gives no final presentation guarantee for device idle](https://docs.vulkan.org/guide/latest/swapchain_semaphore_reuse.html).
+If the native window is still in use after a surface loss, or all places hold unfenced chains that cannot acquire
+again, the worker drains the queue during handover. The frame releases all chains, still subject to their present
+fences. The worker destroys them under the gate before retrying. On shutdown wait for any unconsumed acquire,
+the pending present fences and device idle. In both cases, without present fences
+[Vulkan gives no final presentation guarantee for queue or device idle](https://docs.vulkan.org/guide/latest/swapchain_semaphore_reuse.html).
 An image may still be on screen after the implementation takes its own reference to it.
 
 ## 2. The GPU subset
