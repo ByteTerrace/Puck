@@ -405,9 +405,13 @@ public sealed class Lowering {
                     return;
                 }
                 var start = One(c.First);
-                Loop(merged, (long)BigInteger.Min(l - f, c.Bound), index => {
+                var trips = (long)BigInteger.Min(l - f, c.Bound);
+                // The counter fits, but a step from a negative start can exceed the signed maximum.
+                // In that case the step and its addition both use the low bits (spec/pir.md §3).
+                var add = trips - 1 > Range.Of(type).High ? Mode.Wrap : Mode.Proved;
+                Loop(merged, trips, index => {
                     var step = type == PType.U32 ? index : Emit(v => new Conversion(v, Widens(type) ? ConvertOp.Convert : ConvertOp.Wrap, index), "step", type);
-                    now[c.Counter] = [f == 0 ? step : Emit(v => new Binary(v, Arith.Add, Mode.Proved, start, step), c.Counter.Name, type)];
+                    now[c.Counter] = [f == 0 ? step : Emit(v => new Binary(v, Arith.Add, add, start, step), c.Counter.Name, type)];
                 }, () => Run(c.Body), leaves, null);
             } else {
                 var (start, end) = (One(c.First), One(c.Last));
