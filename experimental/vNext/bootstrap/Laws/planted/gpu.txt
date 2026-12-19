@@ -90,8 +90,20 @@ laws: gpu/pace
 
 bug: a variable display's frames start at its shortest cycle
 in: src/gpu/pacer.puck
-- .start + cycle + behind_panel)
-+ .start + cycle)
+- wrap(start + cycle + behind_panel)
++ wrap(start + cycle)
+laws: gpu/pace
+
+bug: a start that got no image is given again
+in: src/gpu/pacer.puck
+- let holds = if p.tries != 0 then
++ let holds = if p.tries > 100 then
+laws: gpu/pace
+
+bug: a variable display's start that got no image is given again
+in: src/gpu/pacer.puck
+- let start = if p.tries != 0 then
++ let start = if p.tries > 100 then
 laws: gpu/pace
 
 bug: a frame waits three cycles
