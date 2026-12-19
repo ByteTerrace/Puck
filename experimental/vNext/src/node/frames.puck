@@ -408,7 +408,7 @@ export fn ended(a: &Area) {
 /// Ends the window's helpers, then closes the GPU and the window (Win32 PeekMessage and DestroyWindow require the
 /// creating thread, so it keeps dispatching for WSI while the last present drains): the frame thread first, then the
 /// swapchain worker, which serves the frame's handovers until then. True once both have ended and it has closed them.
-/// Each waits within the bound of what it waits on: the frame thread one frame's waits (Gpu.frame_bound_ns), the worker
+/// Each waits within the bound of what it waits on: the frame thread one frame's waits (`Gpu.frame_bound_ns`), the worker
 /// those and twice its slowest step so far (a slow device's pipeline build). False when a helper is still running past
 /// its bound (NOD19): the area, the os block and the gpu block are still in use, so the caller must not release them;
 /// it asks again.

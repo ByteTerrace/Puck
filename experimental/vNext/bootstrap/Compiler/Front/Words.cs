@@ -87,7 +87,7 @@ public sealed partial class Words {
     }
 
     [GeneratedRegex(@"""(?:[^""\\]|\\.)*""|(?<![\w.])(?<name>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)(?!\s*=[^=]|\w)")] private static partial Regex Name();
-    [GeneratedRegex(@"(?<![\w/:.`-])(?<name>[A-Za-z]\w*_\w+)(?![\w/`])")] private static partial Regex Underscored();
+    [GeneratedRegex(@"(?<![\w/:.`-])(?<name>(?:[A-Za-z_]\w*\.)*[A-Za-z]\w*_\w+)(?![\w/`])")] private static partial Regex Underscored();
 
     /// <summary>The words of one comment: the names between its backticks, which a line may part, and the words that look like names outside them.</summary>
     void Read(Place place, List<Span> lines) {
