@@ -269,6 +269,7 @@ fn drive(host: Host, arena: ptr) -> u32 {
   if Os.open(host, w, 640, 360, "Puck Windows", 12) != 0 { host.log("open failed", 11) return 0 }
   let window = ptr(host.handle_get(load(u32, w)))
   if not Desktop.exists(host, window) { return 0 }
+  if test == 3 and Desktop.expose(host, window) != 2 { host.log("occluded before session", 23) }
   store(u64, out + 32, Os.size(w))
   Os.pump(host, w, q)
   store(u64, q + 16, load(u64, q + 8))
@@ -277,6 +278,7 @@ fn drive(host: Host, arena: ptr) -> u32 {
   } else {
     if not session(host, arena, gpu, window) { return 0 }
   }
+  if test == 3 and Desktop.expose(host, window) != 2 { host.log("occluded after session", 22) }
   if test == 1 {
     if Os.request_size(host, w, 800, 450) != 0 { return 0 }
     drain(host, gpu)
