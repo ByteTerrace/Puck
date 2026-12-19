@@ -126,21 +126,43 @@ public sealed unsafe partial record Picture(int Width, int Height, uint[] Rgb) {
         return window;
     }
 
+    /// <summary>
+    /// The window's pixels now. GetImage of the window itself can return what the last GetImage of it returned, however long
+    /// ago: on Xwayland 24.1.14 over RADV (the Deck, 2026-12-19) about half the reads 0.4 s apart did, while KWin's own pictures
+    /// were right. So the window is copied into a pixmap made for this read, and a row below it is then filled with a colour
+    /// drawn for this read. The server runs one client's requests in order, so a picture with that row holds this read's copy;
+    /// one without it is refused.
+    /// </summary>
     static Picture? Read(nint c, uint window) {
         var geometry = xcb_get_geometry_reply(c, xcb_get_geometry(c, window), 0);
         if (geometry == 0) {
             return null;
         }
-        var (width, height) = (*(ushort*)(geometry + 16), *(ushort*)(geometry + 18));
+        var (depth, width, height) = (*(byte*)(geometry + 1), *(ushort*)(geometry + 16), *(ushort*)(geometry + 18));
         Release(geometry);
-        var image = xcb_get_image_reply(c, xcb_get_image(c, 2, window, 0, 0, width, height, uint.MaxValue), 0);
+        var (copy, gc) = (xcb_generate_id(c), xcb_generate_id(c));
+        var rows = (ushort)(height + 1);
+        var mark = (uint)Random.Shared.Next(1, 1 << 24);
+        _ = xcb_create_pixmap(c, depth, copy, window, width, rows);
+        var settings = stackalloc uint[] { mark, 1, 0 };          // foreground, IncludeInferiors, no exposure events
+        _ = xcb_create_gc(c, gc, copy, 0x4 | 0x8000 | 0x10000, settings);
+        _ = xcb_copy_area(c, window, copy, gc, 0, 0, 0, 0, width, height);
+        var below = stackalloc ushort[] { 0, height, width, 1 };
+        _ = xcb_poly_fill_rectangle(c, copy, gc, 1, below);
+        var image = xcb_get_image_reply(c, xcb_get_image(c, 2, copy, 0, 0, width, rows, uint.MaxValue), 0);
+        _ = xcb_free_gc(c, gc);
+        _ = xcb_free_pixmap(c, copy);
         if (image == 0) {
             return null;
         }
-        var whole = *(uint*)(image + 4) * 4 == (uint)width * height * 4;
-        var pixels = whole ? new Span<uint>((void*)(image + 32), width * height).ToArray() : null;
+        var whole = *(uint*)(image + 4) == (uint)width * rows;
+        var pixels = whole ? new Span<uint>((void*)(image + 32), width * rows).ToArray() : null;
         Release(image);
-        return pixels is null ? null : new(width, height, pixels);
+        if (pixels is null) {
+            return null;
+        }
+        Assert.True(pixels.AsSpan(width * height).IndexOfAnyExcept(mark, mark | 0xFF000000) < 0, $"the X server's picture has the mark 0x{mark:x6} drawn after this read's copy, so it is not an old one");
+        return new(width, height, pixels[..(width * height)]);
     }
 
     static void Release(nint reply) {
@@ -162,6 +184,13 @@ public sealed unsafe partial record Picture(int Width, int Height, uint[] Rgb) {
     [DllImport("libxcb.so.1")] static extern nint xcb_query_tree_reply(nint c, uint cookie, nint e);
     [DllImport("libxcb.so.1")] static extern uint xcb_get_geometry(nint c, uint drawable);
     [DllImport("libxcb.so.1")] static extern nint xcb_get_geometry_reply(nint c, uint cookie, nint e);
+    [DllImport("libxcb.so.1")] static extern uint xcb_generate_id(nint c);
+    [DllImport("libxcb.so.1")] static extern uint xcb_create_pixmap(nint c, byte depth, uint pixmap, uint screenOf, ushort width, ushort height);
+    [DllImport("libxcb.so.1")] static extern uint xcb_free_pixmap(nint c, uint pixmap);
+    [DllImport("libxcb.so.1")] static extern uint xcb_create_gc(nint c, uint gc, uint drawable, uint mask, uint* values);
+    [DllImport("libxcb.so.1")] static extern uint xcb_free_gc(nint c, uint gc);
+    [DllImport("libxcb.so.1")] static extern uint xcb_copy_area(nint c, uint from, uint to, uint gc, short fromX, short fromY, short toX, short toY, ushort width, ushort height);
+    [DllImport("libxcb.so.1")] static extern uint xcb_poly_fill_rectangle(nint c, uint drawable, uint gc, uint count, ushort* rectangles);
     [DllImport("libxcb.so.1")] static extern uint xcb_get_image(nint c, byte format, uint drawable, short x, short y, ushort width, ushort height, uint planes);
     [DllImport("libxcb.so.1")] static extern nint xcb_get_image_reply(nint c, uint cookie, nint e);
     [DllImport("libc")] static extern void free(nint p);
