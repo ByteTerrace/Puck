@@ -213,6 +213,7 @@ const p_left: u64 = 192        // u64: when the last frame or try ended, 0 befor
 const p_between: u64 = 200     // u64: since the last present, what k_between, k_lost and k_tries will say
 const p_lost: u64 = 208        // u64
 const p_tries: u64 = 216       // u32
+const p_locked: u64 = 220      // u32: 1 when the last start was placed on a clock's refresh grid, 0 when its phase was free
 
 fn display_of(gpu: ptr, c: ptr) -> ptr { return gpu + displays + (wrap(u64(c) - u64(gpu) - chains) / 256 & 3) * 64 }
 
@@ -909,6 +910,9 @@ fn calibrated(host: Host, gpu: ptr, c: ptr, stage: u32, out: ptr) -> bool {
 /// Each late frame adds to the lead, which then sheds half of that in about 45 seconds at 60 Hz.
 fn judge(gpu: ptr, id: u64, latency: u64) {
   let p = gpu + pacer
+  // a frame started with the phase free (no clock placed it: its record's lead is 0) was late by its phase, not behind others;
+  // and none is judged by a provisional cycle
+  if load(u32, cost_of(gpu, id) + k_lead) == 0 or not cycle_settled(gpu) { return }
   let cycle = paced_cycle(gpu)
   if not refreshes(gpu) or cycle == 0 { return }
   let behind = u32(min(sat(wrap(latency + cycle / 2) - load(u64, p + p_lead)) / max(cycle, 1), 8))
@@ -1349,6 +1353,14 @@ export fn paced_cycle(gpu: ptr) -> u64 {
   return if mode != 0 then mode else measured
 }
 
+/// Whether the cycle is known well enough to judge a frame late by it: the display's, the Os mode's, or present_wait2's measure
+/// of eight intervals or more. A provisional measure of fewer paces frames but judges none: its error (two intervals' jitter)
+/// puts a frame a refresh late that was not.
+fn cycle_settled(gpu: ptr) -> bool {
+  let p = gpu + pacer
+  return shown_mode(gpu) != 0 or in_range(load(u64, p + p_mode)) != 0 or clock_source(gpu) == 2 and load(u32, p + p_gapped) >= 8
+}
+
 /// Whether frames are paced to refreshes: a fixed display, or one that says nothing but whose cycle is known otherwise.
 fn refreshes(gpu: ptr) -> bool {
   let mode = shown_mode(gpu)
@@ -1375,6 +1387,7 @@ export fn next_start(gpu: ptr, now: u64) -> u64 {
   var at = now
   if mode == 2 { at = max(now, wrap(last + target)) }
   var most = wrap(now + 2 * target)
+  store(u32, p + p_locked, 0)
   if fixed and cycle != 0 {
     if load(u64, gpu + present_id) & 15 == 0 or load(u64, p + p_goal) == 0 {
       let extra = load(u64, p + p_extra)
@@ -1384,9 +1397,12 @@ export fn next_start(gpu: ptr, now: u64) -> u64 {
     let goal = load(u64, p + p_goal)
     let lead = load(u64, p + p_lead)
     store(u64, p + p_lead, if lead == 0 then goal else if goal > lead then min(goal, wrap(lead + lead_step)) else max(goal, sat(lead - lead_step)))
-    // where no clock passes its check the phase is free: a cycle after the last start
+    // where no clock passes its check the phase is free: a cycle after the last start. Where one places the refreshes, the
+    // start is the first on their grid at least half a cycle after the last: on the grid that is a cycle after it, and when
+    // the phase is first locked from a free start the interval may be short, so the lock costs no refresh (gpu/startup-paced)
     let anchor = if clock_source(gpu) == 0 then 0 else load(u64, p + p_anchor)
-    at = max(now, if anchor == 0 then wrap(last + cycle) else wrap(last + cycle / 4 * 3))
+    store(u32, p + p_locked, if anchor == 0 then 0 else 1)
+    at = max(now, if anchor == 0 then wrap(last + cycle) else wrap(last + cycle / 2))
     let start = wrap(anchor - load(u64, p + p_lead))     // one start; the others are whole cycles from it
     if anchor != 0 and start <= at { at = wrap(at + (cycle - 1 - wrap(at - start + cycle - 1) % max(cycle, 1))) }
     let behind = load(u32, p + p_behind)
@@ -1457,7 +1473,8 @@ export fn begin_frame(host: Host, gpu: ptr) -> u32 {
   store(u64, row + k_lost, load(u64, p + p_lost))
   store(u32, row + k_tries, load(u32, p + p_tries))
   store(u64, row + k_start, load(u64, p + p_start))
-  store(u32, row + k_lead, u32(min(load(u64, p + p_lead), 0xFFFFFFFF)))
+  // the lead only for a start a clock placed: a frame started with its phase free is not judged (judge)
+  store(u32, row + k_lead, if load(u32, p + p_locked) == 0 then 0 else u32(min(load(u64, p + p_lead), 0xFFFFFFFF)))
   if load(u64, p + p_judge) == wrap(load(u64, gpu + present_id) + 1) { store(u32, row + k_skipped, load(u32, p + p_drained)) }
   var i = none
   let entered = enter_frame(host, gpu)
