@@ -1,0 +1,15 @@
+machine: 4070
+law: m2/replay
+os: Microsoft Windows 10.0.26300
+processor: AMD64 Family 25 Model 97 Stepping 2, AuthenticAMD
+commit: b1ed7a6f327a3eb3a509b4af0386348fe113e9bb
+compiler: 61cd5b71961fecfe1b7bc6c148033102380d3cfade30896619cd975c5c56ebfb
+lines: 100
+sha256: 5451cf6e276269fe89bcec1f09b09bcfc4440180f3fcb09d281940bbfc0523cd
+ticks: 10000, a line for each 100
+world plan: fda35f8aa5b42bd95f96e6feef9a8ff9ec27a4b4c8e4be205cab4189bd439cb5
+switch: 2501 6d0f303ec3eb5ed96163ed3947729fdc261e4a715dab342cd9906ef398eabafa
+switch: 5001 00123dfd1e3e5191c749861954112f40a85c940e0dd36c2ab4c53479a1ee2912
+switch: 7501 07d9a8bf554bc0c69f494d14f7f55a51a1cd31f5231cf0be15124ffc98f64b60
+node plan: 422538f08b3dfa4a981fd10ac67c15b65af341224394a7cba7fb4c2d9a92ee80
+recording: f1afacc4f662189a654755b77910d21ec68f6176157c2c97ccb25f2f810a7f48

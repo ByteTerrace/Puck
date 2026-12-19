@@ -125,7 +125,7 @@ public static class Linker {
             }
             var code = made[name];
             offsets.Add(name, text.Count);
-            fixups.AddRange(code.Fixups.Select(x => new Fixup(x.At + text.Count, x.Next + text.Count, x.Target)));
+            fixups.AddRange(code.Fixups.Select(x => x with { At = x.At + text.Count, Next = x.Next + text.Count }));
             placed.Add(new PlacedFunction(name, text.Count, code.Code.Length, code.Unwind, StackOf(name), code.Epilogues));
             text.AddRange(code.Code);
         }
@@ -201,7 +201,7 @@ public static class Linker {
                 SymbolKind.Import => bindingRva + 8 * (uint)code.Imports.ToList().FindIndex(e => e.Name == x.Target.Name),
                 _ => bindingRva + 8 * (uint)(code.Imports.Count + platformSlots.Count + code.Cells.ToList().IndexOf(x.Target.Name)),
             };
-            BinaryPrimitives.WriteInt32LittleEndian(text.AsSpan(x.At), (int)((long)target - x.Next));
+            BinaryPrimitives.WriteInt32LittleEndian(text.AsSpan(x.At), (int)((long)target + x.Past - x.Next));
         }
         return new Pkm(interfaceHash, text, constants.ToArray(), imports,
             exports.Select((e, i) => code.Function(e.Name) is var f ? new PkmExport((uint)i, (uint)f.Offset, (uint)f.Size, e.Signature.Hash) : null!).ToArray(), rows, (uint)framed.Count);
@@ -223,9 +223,9 @@ public static class Linker {
             slots.Add(e.Name, offsets[key]);
         }
         var fixups = code.Fixups.Select(x => x.Target.Kind switch {
-            SymbolKind.Table => new Rel32Fixup((uint)x.At, (uint)x.Next, FixupTarget.ReadOnly, (uint)code.TableOffsets[x.Target.Name]),
+            SymbolKind.Table => new Rel32Fixup((uint)x.At, (uint)x.Next, FixupTarget.ReadOnly, (uint)(code.TableOffsets[x.Target.Name] + x.Past)),
             SymbolKind.Import => new Rel32Fixup((uint)x.At, (uint)x.Next, FixupTarget.Import, slots[x.Target.Name]),
-            _ => new Rel32Fixup((uint)x.At, (uint)x.Next, FixupTarget.Data, 64 * (uint)code.Cells.ToList().IndexOf(x.Target.Name)),
+            _ => new Rel32Fixup((uint)x.At, (uint)x.Next, FixupTarget.Data, (uint)(64 * code.Cells.ToList().IndexOf(x.Target.Name) + x.Past)),
         }).ToList();
         return new ExecutableImage(platform, code.Text, code.Tables, new byte[64 * code.Cells.Count],
             imports, fixups, (uint)code.Function(Thunks.ProcessStart).Offset,

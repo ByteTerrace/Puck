@@ -43,10 +43,13 @@ dotnet run --project experimental/vNext/bootstrap/Laws -c Release              #
 dotnet run --project experimental/vNext/bootstrap/Laws -c Release -- --list
 dotnet run --project experimental/vNext/bootstrap/Laws -c Release -- gpu/ spirv/ --require gpu/
 dotnet run --project experimental/vNext/bootstrap/Laws -c Release -- --write-vectors   # rewrite the generated vectors
+dotnet run --project experimental/vNext/bootstrap/Laws -c Release -- --again x86/programs 7   # a random law's programs of one seed
+dotnet run --project experimental/vNext/bootstrap/Laws -c Release -- --soak 60                # new ones for an hour; law names may follow
+dotnet run --project experimental/vNext/bootstrap/Laws -c Release -- --plant spirv            # which small bugs the laws notice; words select
 ```
 
 Filters are case-sensitive substrings. A match on any one selects a law, once. With no filters all laws run.
-`--law <name>` selects the law of exactly that name. A law that runs others in a child process asks so (`ChildRun`).
+`--law <name>` selects the law of exactly that name, and `--without <prefix>` leaves out those whose names begin so. A law that runs others in a child process asks so (`ChildRun`).
 The runner prints one line per law. Everything a run writes (programs, stores, files) lives in `out/laws/<run>` of the
 checkout running it, ignored by git and removed when the run ends. It is the run's temporary directory too, including
 for programs it starts, so an exclusion of Puck's source from Windows Defender covers it and nothing goes to the
@@ -69,9 +72,29 @@ Mark a costly check with `[Law("group/check", Slow = true)]` or return
 `--fast` names each slow law it skips and counts skips separately from missing prerequisites.
 A required prefix overrides the skip. A selection left empty by skipping slow laws exits 1.
 
+**Seeds.** A law that tries random programs has one seed for everybody, and a second law, `<name>-new`, that takes a new seed in every run,
+prints it and, when it fails, gives the `--again` command that repeats it. `--soak` goes on with new seeds for the minutes it is given and
+ends with 1 when any round failed: something for a machine with nothing else to do.
+
+**Planting.** `--plant` takes the small bugs listed in `bootstrap/Laws/planted/`, one at a time, builds a copy of the tree with it, and says which law
+noticed. A bug that none noticed needs a law, or a line in the list that says why it changes nothing that matters (`harmless:`). It needs a clean
+tree whose laws are built, writes only under `out/plant`, and ends where the copy's libraries are not the checkout's byte for byte once
+a bug is out. A law that fails is asked again, and has noticed only when it fails again (`bootstrap/Laws/Planting.cs`; laws `runner/plant*`).
+`--without a,b` asks again about each bug that a law whose name begins so noticed, without those laws: what they add. A bug takes from 10 s
+to 4 minutes, longest where no law notices, so the lists are run now and then and not on every landing. Law `runner/planted-stand` keeps them true to the sources.
+
+Machine code a planted compiler made can do anything, so each run of the laws under a bug is a process of its own, with all it starts, and has bounds on its
+time, its processes and what it may commit (3 GiB) and write (4 GiB); one that reaches a bound is ended, and the bug counts as noticed
+(`bootstrap/Laws/Confined.cs`). No bug goes in while the machine has less than 12 GB left to commit: the tool waits and says so once. Each bug is
+written to `out/plant/journal-<commit>.txt`, on the disk, before it goes in, and its verdict after, so the file says what was in when a machine
+stopped, and how much memory each took. The next run at that commit goes on from there, and tries a bug that was never judged again only with `--retry`.
+`--jobs 2` tries two at once; with a display and other work on the machine, leave it at one. A bug marked `withheld:` is never planted: three were in
+when a PC hung, and each names the law that is about it.
+
 Each law's private memory is bounded and fails by its own name: 80 MiB above what was held when it began, and 24 left behind that no
 collection frees. A law that needs more says so beside its name (`Most`, `Keeps`) with the reason. All laws may keep 128 MiB between
 them, and the last lines say what the run held, what it keeps and which law took most. The process's own bound follows from these.
+`--memory` also prints each law's and each fixture's own figures beside its bounds, to set them by.
 
 Law `m2/replay` plays 10,000 ticks of a recorded stick through the real stub and node, with three hot updates, one of which migrates
 the state, and holds every tick's chain and state to the model. With `PUCK_M2_DIR` set, it and the other replays (`stub/play-trace`,

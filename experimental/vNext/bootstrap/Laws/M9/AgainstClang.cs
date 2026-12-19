@@ -64,8 +64,8 @@ public static unsafe partial class AgainstClang {
 
     sealed class Bench(Native clang, Native scalar) {
         public void Compare(Native puck, string name, int calls, int units, Span<byte> result, Action<nint> run,
-                ReadOnlySpan<byte> expected = default) {
-            nint[] entries = [puck.Entry(name), clang.Entry(name), scalar.Entry(name)];
+                ReadOnlySpan<byte> expected = default, string? own = null) {
+            nint[] entries = [puck.Entry(own ?? name), clang.Entry(name), scalar.Entry(name)];
             var start = result.ToArray();
             var want = new byte[result.Length];
             double[][] ns = [new double[Trials], new double[Trials], new double[Trials]];

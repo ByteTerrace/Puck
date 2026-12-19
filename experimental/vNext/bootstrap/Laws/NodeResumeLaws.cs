@@ -30,7 +30,7 @@ public static unsafe partial class NodeLaws {
     }
 
     /// <summary>Several ticks can be due on a late wake. A quit during publication of one must not seal the rest.</summary>
-    [Law("node/quit-during-catch-up", Most = 96, Keeps = 32)] // first composition of the node, slice and mapped stub
+    [Law("node/quit-during-catch-up")]
     public static void QuitDuringCatchUp() {
         using var h = Host(Slices.First);
         var recording = h.Store.Put(Record(Slice.World, 20).Encode());
@@ -58,7 +58,7 @@ public static unsafe partial class NodeLaws {
     /// checkpoint resumes after it: every tick from the next on is the uninterrupted run's, with the switch still ahead of
     /// the first cut and behind the second.
     /// </summary>
-    [Law("node/resume")]
+    [Law("node/resume", Most = 96)]  // the model of every tick beside the node
     public static void Resume() {
         var (first, constant) = (Slices.First.Worlds.Single(), Slices.Constant.Worlds.Single());
         var recording = Record(Slice.World, Trace.Ticks);

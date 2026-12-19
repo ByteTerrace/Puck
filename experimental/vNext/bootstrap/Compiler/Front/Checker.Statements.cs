@@ -52,7 +52,8 @@ public sealed partial class Checker {
             return;
         }
         Code(f, b, Where.Migrate);
-        var missing = module.Fields.Where(x => !last.Assigned(x.Variable) && !last.Dead).ToList();
+        // What type an unknown one has was refused elsewhere, and its assignment with it.
+        var missing = module.Fields.Where(x => !last.Assigned(x.Variable) && !last.Dead && !x.Variable.Type.IsUnknown).ToList();
         if (missing.Count > 0) {
             var text = string.Concat(missing.Select(m => $" {m.Variable.Name} = {Carried(m, module, module.Previous)}"));
             Error("A002", s.Operator!.Value.Span, $"a migrate assigns every field once, and {string.Join(", ", missing.Select(m => $"'{m.Variable.Name}'"))} {(missing.Count == 1 ? "has" : "have")} no value", Insert(b.Span.End - (b.Text.EndsWith('}') ? 1 : 0), text + " "));
@@ -258,6 +259,10 @@ public sealed partial class Checker {
         var (left, right) = (s.Nodes[0], s.Nodes[1]);
         if (left.Kind != SyntaxKind.Name && PlaceOf(left) is { } memory) {
             return Remember(memory, left, right);
+        }
+        if (left.Kind != SyntaxKind.Name && InMemory(left) && Unsaid(left)) {
+            Bind(right, null);
+            return null;  // what is wrong with the place is told, and it is not that it cannot be assigned
         }
         var target = Target(left, s);
         var value = Bind(right, target?.Type);

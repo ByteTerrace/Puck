@@ -116,6 +116,77 @@ public static unsafe class NodeLibraryLaws {
         Assert.True(taken > 100 && codes > 10_000, $"{taken} damaged plans were still plans, and {codes} of 12000 had the same code from both");
     }
 
+    /// <summary>
+    /// Everything a plan says lies in its arena, its world block or its present block is taken when it ends where that ends, and refused when it
+    /// ends a byte later, by the C# reader and the node's: the node writes where a plan says. A damaged plan seldom comes to the last byte.
+    /// </summary>
+    [Law("node/plans-at-their-ends")]
+    public static void PlansAtTheirEnds() {
+        var plan = Plans.Ports;
+        var (arena, world, present) = (plan.ArenaSize, plan.Blocks[0].Size, plan.PresentSize);
+        void Both(string what, Plan p, string want) {
+            var bytes = p.Encode();
+            var node = Name(OpenPlan(bytes, out var from, out var kit));
+            from.Dispose();
+            kit.Dispose();
+            Assert.Equal((want, want), (Told(() => Plan.Decode(bytes)), node), $"{what}: what the C# reader and the node's say");
+        }
+        void Ends(string what, Func<uint, Plan> at, uint last, string past) {
+            Both($"{what}, at the end", at(last), "accept");
+            Both($"{what}, a byte past it", at(last + 1), past);
+        }
+        Both("the plan as it is", plan, "accept");
+        Ends("a prev copy from the arena", x => plan with { PrevCopies = new[] { new Copy(x, 0, 16) } }, arena - 16, "PLN08");
+        Ends("a prev copy into the world block", x => plan with { PrevCopies = new[] { new Copy(0, x, 16) } }, world - 16, "PLN08");
+        Ends("a present field from the arena", x => plan with { PresentFields = new[] { new Copy(x, 0, 16) } }, arena - 16, "PLN08");
+        Ends("a present field into its block", x => plan with { PresentFields = new[] { new Copy(576, x, 16) } }, present - 16, "PLN08");
+        Ends("an export", x => plan with { Exports = new[] { plan.Exports[0] with { Offset = x } } }, arena - plan.Exports[0].Size, "PLN08");
+        for (var i = 0; i < plan.Ports.Count; i++) {
+            var port = plan.Ports[i];
+            Plan With(Port p) => plan with { Ports = plan.Ports.Select((was, k) => k == i ? p : was).ToArray() };
+            if (port.Kind == PortKind.SampledIn) {
+                var most = ((world - port.Offset) & ~7u) - 40;
+                Both($"port {port.Key}, its record to the end of the world block", With(port with { MaxBytes = most }), "accept");
+                Both($"port {port.Key}, its record past it", With(port with { MaxBytes = most + 8 }), "PLN08");
+                continue;
+            }
+            foreach (var bytes in new uint[] { 1, 8, 32, 100 }) {
+                var most = (world - port.Offset - 48) / ((16 + bytes + 7) & ~7u);
+                Both($"port {port.Key}, {most} entries of {bytes} bytes", With(port with { MaxBytes = bytes, Capacity = most }), "accept");
+                Both($"port {port.Key}, {most + 1} entries of {bytes} bytes", With(port with { MaxBytes = bytes, Capacity = most + 1 }), "PLN08");
+            }
+        }
+        Plan Migrates(MigrationOp op) => plan with { Migrations = new[] { new MigrationEntry(Digest.Of([1]), new[] { op }) } };
+        Ends("a migration's copy", x => Migrates(new MigrationOp.CopyBytes(0, x, 16)), arena - 16, "PLN11");
+        Ends("a migration's longer numbers", x => Migrates(new MigrationOp.Extend(true, 0, x, 3, 4, 8)), arena - 24, "PLN11");
+        Ends("a migration's null handles", x => Migrates(new MigrationOp.NullHandles(x, 3, 32, 4)), arena - 72, "PLN11");
+        Ends("a migration's no handles", x => Migrates(new MigrationOp.NullHandles(x, 0, 32, 4)), arena, "PLN11");
+        Ends("a migration's new stream", x => Migrates(new MigrationOp.Seed(x, "shape", "rng")), arena - 16, "PLN11");
+        Both("a pool that shrinks by one", Migrates(new MigrationOp.Shrink(0, 4, 3)), "accept");
+        Both("a pool that shrinks by none", Migrates(new MigrationOp.Shrink(0, 4, 4)), "PLN11");
+    }
+
+    /// <summary>Step 2 of a tick (spec/plan.md §4): each prev read's whole value is copied, in the plan's order, and nothing beside it.</summary>
+    [Law("node/prev-copies")]
+    public static void PrevCopies() {
+        var rng = new Random(4);
+        for (var round = 0; round < 60; round++) {
+            var (arena, world) = ((int)Plans.Ports.ArenaSize, (int)Plans.Ports.Blocks[0].Size);
+            var copies = Enumerable.Range(0, rng.Next(1, 6)).Select(_ => rng.Next(1, 200) is var n ? new Copy((uint)rng.Next(world, arena - n), (uint)rng.Next(0, world - n), (uint)n) : null!).ToArray();
+            Assert.Equal(0UL, OpenPlan((Plans.Ports with { PrevCopies = copies }).Encode(), out var from, out var kit), "the plan opens");
+            using var memory = new Room(arena);
+            rng.NextBytes(memory.Span);
+            var want = memory.Span.ToArray();
+            foreach (var c in copies) {
+                want.AsSpan((int)c.From, (int)c.Length).CopyTo(want.AsSpan((int)c.To));
+            }
+            Call("Plans", "previous", kit, memory);
+            Assert.Bytes(want, memory.Span.ToArray(), $"the arena after {string.Join(", ", copies.Select(c => $"{c}"))}");
+            from.Dispose();
+            kit.Dispose();
+        }
+    }
+
     // ---- layouts
 
     static ulong OpenLayout(byte[] bytes, out Room from, out Room view) {
@@ -165,6 +236,36 @@ public static unsafe class NodeLibraryLaws {
             from.Dispose();
             view.Dispose();
         }
+    }
+
+    /// <summary>
+    /// Each byte of a block by itself, at the values where a type's own end: a bool of 2, the least fixed, the axis nothing gives, a byte of
+    /// padding between two fields and after the last. The node says of each what the C# check does, and here both answers come up.
+    /// </summary>
+    [Law("node/layouts-each-byte")]
+    public static void EachByte() {
+        static LType S(Scalar k) => LType.Of(k);
+        var tailed = new LayoutDescriptor(LayoutRule.State, new StructType(new Field("a", S(Scalar.U64)), new Field("on", S(Scalar.Bool)), new Field("x", S(Scalar.Fixed)), new Field("axis", S(Scalar.Snorm16)), new Field("last", S(Scalar.Bool))));
+        var inner = new StructType(new Field("n", S(Scalar.U32)), new Field("b", S(Scalar.Bool)));
+        var rows = new LayoutDescriptor(LayoutRule.State, new StructType(new Field("rows", new ArrayType(inner, 3)), new Field("f", S(Scalar.Fixed32)), new Field("v", new VecType(Scalar.Fixed, 2)), new Field("end", S(Scalar.U8))));
+        foreach (var d in new[] { tailed, rows, Slice.Shape, Slice.ShapeWithSpin, Slice.WorldBlock }) {
+            Assert.Equal("accept", Name(OpenLayout(d.Encode(), out var from, out var view)), $"{d.Root} opens");
+            using var block = new Room(d.Size);
+            var (taken, refused) = (0, 0);
+            for (var at = 0; at < d.Size; at++) {
+                foreach (var value in new byte[] { 0, 1, 2, 0x7F, 0x80, 0xFF }) {
+                    block.Span.Clear();
+                    block.Span[at] = value;
+                    var want = Told(() => Restore.Check(d, block.Span)) == "accept";
+                    Assert.Equal(want, (Call("Layouts", "holds", view, block) & 1) == 1, $"whether {d.Root} may have {value} at byte {at} of {d.Size}");
+                    (taken, refused) = (taken + (want ? 1 : 0), refused + (want ? 0 : 1));
+                }
+            }
+            Assert.True(taken >= d.Size && (refused > 0 || d == Slice.WorldBlock), $"{d.Root}: {taken} taken and {refused} refused");
+            from.Dispose();
+            view.Dispose();
+        }
+        Assert.True(tailed.Size - tailed.Locate("last").Offset > 1 && rows.Size - rows.Locate("end").Offset > 1, "both have padding after their last field");
     }
 
     // ---- inputs
@@ -345,6 +446,35 @@ public static unsafe class NodeLibraryLaws {
         Assert.Equal(0UL, Call("Plans", "migration_of", spin, world), "no program from an arena the plan does not know");
         bytes.Dispose();
         spin.Dispose();
+    }
+
+    /// <summary>A handle to a slot the new pool has not is set to none, and one to its last slot stays (spec/plan.md §6).</summary>
+    [Law("node/handles-at-the-limit")]
+    public static void HandlesAtTheLimit() {
+        const uint Limit = 70;
+        uint[] slots = [0, 1, Limit - 1, Limit, Limit + 1, uint.MaxValue];
+        var before = new byte[4096];
+        for (var i = 0; i < slots.Length; i++) {
+            BitConverter.TryWriteBytes(before.AsSpan(8 * i), slots[i]);
+            BitConverter.TryWriteBytes(before.AsSpan((8 * i) + 4), 5 + i);  // its generation
+        }
+        var ops = new MigrationOp[] { new MigrationOp.CopyBytes(0, 64, (uint)(8 * slots.Length)), new MigrationOp.NullHandles(64, (uint)slots.Length, 8, Limit) };
+        var next = Plans.Spin with { Migrations = new[] { new MigrationEntry(Plans.Slice.ArenaDigest, ops) } };
+        Assert.Equal("accept", Name(OpenPlan(next.Encode(), out var from, out var kit)), "the plan opens");
+        using var world = new Room(Slice.World.Bytes);
+        using var origin = new Room(Plans.Slice.ArenaDigest.Bytes);
+        using var reason = new Room(256);
+        using var env = new Room(32);
+        (*(ulong*)env.At, *(long*)(env.At + 8), *(long*)(env.At + 16)) = (9, world, reason);
+        var program = (long)Call("Plans", "migration_of", kit, origin);
+        using var old = new Room(before);
+        using var made = new Room(Arena.Defaults(next, Plans.Layouts));
+        Assert.Equal("accept", Name(Call("Migrations", "run", program, (long)Call("Plans", "after", kit, program), old, made, kit, env)), "the program runs");
+        Assert.Bytes(Arena.Migrate(ops, before, next, Plans.Layouts, Slice.World, 9), made.Span.ToArray(), "the arena, by the C# evaluator");
+        var kept = string.Join(' ', slots.Select((_, i) => BitConverter.ToUInt64(made.Span[(64 + (8 * i))..]) == 0 ? "none" : $"{BitConverter.ToUInt32(made.Span[(64 + (8 * i))..])}"));
+        Assert.Equal("0 1 69 none none none", kept, $"the handles to slots {string.Join(' ', slots)} of a pool of {Limit}");
+        from.Dispose();
+        kit.Dispose();
     }
 
     // ---- presents

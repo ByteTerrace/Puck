@@ -124,8 +124,8 @@ tick {
   unary `-` and `~`. `if c then a else b` is a value. `and` and `or` run their right side only when it matters.
 - **Functions:** `clamp min max abs wide narrow round floor`, and a type's name converts: `fixed(n)`, `u8(x)`. `fn` sees its parameters
   only and ends in `return`; its blocks hold statements, and the last may be a call. A pass's blocks end in their value. No recursion.
-- **Loops** stop: `for i in a..b` counts up to but not including `b`, `while c bound N` runs at most `N` times, and a `for` whose length
-  is not known to be small states its `bound` too. With `bound N`, `i` stays below `a + N`. `i` has its ends' type; two bare whole
+- **Loops** stop: `for i in a..b` counts up to but not including `b`, `while c bound N` asks `c` before each round and runs at
+  most `N`, so it never asks more than `N` times, and a `for` whose length is not known to be small states its `bound` too. With `bound N`, `i` stays below `a + N`. `i` has its ends' type; two bare whole
   numbers make it `u32`, or `i32` when either is negative: `for i in -8..8`. `for i: i8 in -8..8` names another.
 - **Whole numbers are proved.** `+ - *` must fit their type, a divisor must not be zero, a shift must be below the width, an index
   inside its table. Ranges come from loops, comparisons, `clamp`, `min`, `max`, `&` and `%`. Where a range is not enough, `wrap(a + b)` keeps the
@@ -216,7 +216,8 @@ fn line(host: Host) { host.log("ready", length("ready")) }
 ```
 
 - `ptr` is an address: `load(u32, p + 4)`, `store(u32, p, x)`, `null`, `u64(p)` and `ptr(n)` for a `u64`. `stack(64)` is a zeroed buffer of the
-  function's own; `"text"` the address of UTF-8 bytes and a zero, `length("text")` their count without it; `cell context`
+  function's own, at most 1 MiB per buffer. On x86-64 the entire frame including saved registers, return address and outgoing slots
+  must fit a signed 32-bit byte count (`R008`). `"text"` is the address of UTF-8 bytes and a zero, `length("text")` their count without it; `cell context`
   64 bytes the stub owns (`abi.md` §7), `address(context)` where they are.
 - **Words that threads share:** `exchange(u64, p, x)` writes `x`, `add(u32, p, x)` adds it with wrapping, and `swap_if(u64, p, expected, x)`
   writes it only over `expected`. Each reads and writes a `u32` or `u64` at a multiple of its size as one step, gives the word that was

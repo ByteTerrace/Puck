@@ -1,0 +1,81 @@
+# The gpu module (src/gpu). Its windowed laws (gpu-win/) need the desktop, and the gpu lease round the whole run.
+
+bug: the pacer locks at a quarter of a cycle
+in: src/gpu/
+- if anchor == 0 then wrap(last + cycle) else wrap(last + cycle / 2)
++ if anchor == 0 then wrap(last + cycle) else wrap(last + cycle / 4)
+laws: gpu/
+
+bug: a first pixel off the grid is trusted
+in: src/gpu/
+- return off > min(wrap(grid_spread + interval / 1000), cycle / 4)
++ return off > cycle / 4
+laws: gpu/
+
+bug: a first pixel before its frame's start is trusted
+in: src/gpu/
+- if r.id == id and at <= r.start { return Verdict.early }
++ if r.id == id and at == r.start { return Verdict.early }
+laws: gpu/
+
+bug: a late report moves the anchor back
+in: src/gpu/
+- p.anchor = max(p.anchor, seen)
++ p.anchor = seen
+laws: gpu/
+
+bug: a clock that failed is read again
+in: src/gpu/
+- if p.displays[k & 3].pixels != Verdict.used { return Verdict.untrusted }
++ if p.displays[k & 3].pixels == Verdict.untrusted { return Verdict.untrusted }
+laws: gpu/
+
+bug: a cycle no display can have is kept
+in: src/gpu/
+- return if cycle < cycle_least or cycle > cycle_most then 0 else cycle }
++ return if cycle > cycle_most then 0 else cycle }
+laws: gpu/
+
+bug: the lead jumps to its goal
+in: src/gpu/
+- if goal > lead then min(goal, wrap(lead + lead_step)) else max(goal, sat(lead - lead_step))
++ goal
+laws: gpu/
+
+bug: a frame waits three targets
+in: src/gpu/
+- var most = wrap(now + 2 * target)
++ var most = wrap(now + 3 * target)
+laws: gpu/
+
+bug: the measured cycle is the shortest of the gaps
+in: src/gpu/
+- let off = max(sat(below - n / 2), sat(n / 2 - below))
++ let off = below
+laws: gpu/
+
+bug: a frame's record does not say which clock timed it
+in: src/gpu/
+- r.source = source
++ r.source = Clock.nothing
+laws: gpu/ gpu-win/present
+
+bug: the shape is drawn before its image is ready
+in: src/gpu/
+- semaphore_at(&a.wait, s.acquired, output)
++ semaphore_at(&a.wait, s.acquired, Vk.PipelineStageFlags2.copy)
+laws: gpu/ gpu-win/
+
+bug: a pushed value is the tick before's
+in: src/gpu/
+- if lerp then before + (now - before) * a else now)
++ if lerp then now + (before - now) * a else now)
+laws: gpu/ gpu-win/shape
+
+bug: a pass's barrier waits for nothing
+in: src/gpu/
+-   Vk.startImageMemoryBarrier2(&a.barrier)
+-   a.barrier.srcStageMask = before.stage
++   Vk.startImageMemoryBarrier2(&a.barrier)
++   a.barrier.srcStageMask = Vk.PipelineStageFlags2.none
+laws: gpu/ gpu-win/

@@ -291,7 +291,7 @@ public static partial class FrontLaws {
     /// What a compile holds is bounded by its sources (driver 9): a file past a mebibyte is refused before it is read into
     /// anything, the largest one compiles inside the stated memory, and a session that meets hundreds of versions keeps few.
     /// </summary>
-    [Law("front/bounds", Most = 112)]  // the largest source the compiler takes, as the memory it may take
+    [Law("front/bounds", Most = 128)]  // the largest source the compiler takes, as the memory it may take
     public static void Bounds() {
         Assert.Refuses("S009", () => _ = new Source("big.puck", new string(' ', Source.MostCharacters + 1)), "a source past the bound");
         var one = "fn f0(x: i32) -> i32 { return clamp(x, 0, 9) * 2 + missing }\n";

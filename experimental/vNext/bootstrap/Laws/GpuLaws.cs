@@ -8,7 +8,7 @@ namespace Puck.Laws;
 /// the shape and the push block's colour at its centre; control.pir's compute entry builds and dispatches. Where the
 /// device reports pipeline statistics, no pipeline spills or uses scratch (spec/frame.md §2, FRM02).
 /// </summary>
-public static unsafe class GpuLaws {
+public static unsafe partial class GpuLaws {
     const int Size = 64;
     const uint Rgba8Unorm = 37, ColorAttachmentOptimal = 2, TransferSrcOptimal = 6;
     static readonly float[] Clear = [0.05f, 0.05f, 0.08f, 1f];
