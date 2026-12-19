@@ -11,7 +11,7 @@ public static unsafe partial class NodeLaws {
     /// there before a run stays; and a run that nothing befell leaves two saves of each world and its quit's, and no more.
     /// </summary>
     [Law("node/save-life", Slow = true, Most = 160, Keeps = 48, Within = 180)]   // the stub compiled once more, watched
-    public static void SaveLife() => SaveLife(2026_12_19, 45);
+    public static void SaveLife() => SaveLife(2026_12_19, 48);
 
     internal static void SaveLife(int seed, int runs) {
         using var life = new StoreLife(seed);
@@ -47,7 +47,7 @@ public static unsafe partial class NodeLaws {
         int at, step, left;
         Random times = null!;
         string started = "";
-        bool dead, unsynced, refused;
+        bool dead, unsynced, refused, taken;
         ulong fullUntil, copying;
         Checkpoint? held;
         readonly InstalledCheckpoint?[] line = new InstalledCheckpoint?[2];
@@ -88,7 +88,7 @@ public static unsafe partial class NodeLaws {
             (fate, left) = Fates[run % Fates.Length];
             (step, at, dead, fullUntil) = (0, random.Next(1, steps), false, 0);
             // The player has put back the record of the run before: it is played once more, and each of its saves is in the store already.
-            refused = false;
+            taken = refused = false;
             var twice = fate is "an older record put back" or "quit during replacement" or "repair refused";
             times = new(seed + (7919 * (twice ? run - 1 : run)));
             if (fate == "an older record put back") {
@@ -172,8 +172,13 @@ public static unsafe partial class NodeLaws {
                         File.Move(Install, away);
                         back = h.Now + Minute + (ulong)(random.NextDouble() * 2 * Minute);
                         Happened();
-                    } else if (InStore().Where(n => n != from[0] && !bad.Contains(n) && IsCheckpoint(n) && Checkpoint.Decode(store.Get(n)).World == worlds[0] && Stands(n)).OrderBy(n => n.ToString(), StringComparer.Ordinal).ToArray() is { Length: > 0 } others) {
-                        line[0] = new(worlds[0], others[random.Next(others.Length)]);
+                    } else {
+                        // A second copy has saved once from the same parent. Its new head was never refused by this boot.
+                        var g = $"worlds[0]/generations[{h.Number("worlds[0]/current")}]";
+                        var arena = new ReadOnlySpan<byte>((void*)h.In("worlds", h.Number($"{g}/memory")), (int)h.Number($"{g}/arena"));
+                        var sibling = AtTick(0) with { Snapshot = store.Put(arena.ToArray()) };
+                        line[0] = new(worlds[0], store.Put(sibling.Encode())) { Older = from[0] };
+                        taken = true;
                         var record = InstallRecord.Parse(records[^1]) with { Checkpoints = line.Where(l => l is not null).Select(l => l!).ToArray() };
                         File.WriteAllText(Install, record.Text);
                         records = [record.Text];
@@ -342,6 +347,7 @@ public static unsafe partial class NodeLaws {
             InstalledCheckpoint? Of(int w) => now.Checkpoints.SingleOrDefault(l => l.World == worlds[w]);
             var played = !h.OnTickThread;
             var w = Of(0) != line[0] || (Of(1) == line[1] && Of(0)?.Checkpoint != from[0]) ? 0 : 1;
+            Assert.True(w != 0 || !taken, "a sibling save by another copy is not a refused checkpoint");
             var name = Of(w)!.Checkpoint;
             if (from[w] == name) {
                 return;                                                     // the same rename, tried again
