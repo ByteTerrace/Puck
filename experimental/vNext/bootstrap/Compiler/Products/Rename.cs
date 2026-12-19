@@ -51,7 +51,7 @@ public sealed partial class ReferencePages {
         if (of.Path.Length == 2) {
             foreach (var n in made.Names().Where(n => also.Contains(n.Page) && n.Path.Length == 2 && n.Path[1] == of.Path[1]).ToList()) made.Renamed(n, now);
         }
-        if (!made.Written(root, $"{of.Text} -> {now}", of, say)) return 1;
+        if (!made.Written(root, $"{of.Text} -> {now}", of, now, say)) return 1;
         say($"Run: puckc rename {(made.Placed(asked) is null ? of.Text : asked)} {now}");
         return 0;
     }
@@ -189,7 +189,7 @@ public sealed partial class ReferencePages {
     }
 
     /// <summary>Checks what the edits make and compares its machine code; then writes the files, or nothing.</summary>
-    bool Written(string root, string what, Named of, Action<string> say) {
+    bool Written(string root, string what, Named of, string now, Action<string> say) {
         var next = Edited();
         var touched = loaded.Where(p => p.Any(s => next.ContainsKey(s.Path))).ToList();
         var why = new string?[touched.Count];
@@ -204,13 +204,20 @@ public sealed partial class ReferencePages {
         }
         Save(root, next);
         say($"{what}: {changed.Values.Sum(c => c.Edits.Count)} places in {changed.Count} files, and the same machine code in {touched.Count} programs");
+        // A module's file has its name, where it is alone in it.
+        var (file, named) = (of.Page.File, $"{of.Page.Name.ToLowerInvariant()}.puck");
+        if (of.Path.Length == 1 && Path.GetFileName(file) == named && tops.Where(t => t.Tree.Source.Path == file).Select(t => t.Span).Distinct().Count() == 1) {
+            var moved = Path.Combine(Path.GetDirectoryName(file)!, $"{now.ToLowerInvariant()}.puck").Replace('\\', '/');
+            File.Move(Path.Combine(root, file), Path.Combine(root, moved));
+            say($"  {file} is {moved} now");
+        }
         // Pages and laws name things by letters, so a person looks at them.
         var old = of.Path.Length is 2 or 1 ? of.Path[^1] : null;
-        foreach (var file in old is null ? [] : new[] { "spec", "design", "src", "worlds", "bootstrap" }.Select(d => Path.Combine(root, d)).Where(Directory.Exists).SelectMany(d => Directory.EnumerateFiles(d, "*.*", SearchOption.AllDirectories)).Where(f => f.EndsWith(".md", StringComparison.Ordinal) || f.EndsWith(".cs", StringComparison.Ordinal) && f.Contains("Laws") && !f.Contains("obj"))) {
+        foreach (var page in old is null ? [] : new[] { "spec", "design", "src", "worlds", "bootstrap" }.Select(d => Path.Combine(root, d)).Where(Directory.Exists).SelectMany(d => Directory.EnumerateFiles(d, "*.*", SearchOption.AllDirectories)).Where(f => f.EndsWith(".md", StringComparison.Ordinal) || f.EndsWith(".cs", StringComparison.Ordinal) && f.Contains("Laws") && !f.Contains("obj"))) {
             var line = 0;
-            foreach (var l in File.ReadLines(file)) {
+            foreach (var l in File.ReadLines(page)) {
                 line++;
-                if (Regex.IsMatch(l, of.Path.Length == 2 ? $@"\b{of.Page.Name}\.{old}\b|`{old}`" : $@"\b{old}\b(?=[.`""])")) say($"  look at {Path.GetRelativePath(root, file).Replace('\\', '/')}:{line}");
+                if (Regex.IsMatch(l, of.Path.Length == 2 ? $@"\b{of.Page.Name}\.{old}\b|`{old}`" : $@"\b{old}\b(?=[.`""])|\b{Regex.Escape(named)}")) say($"  look at {Path.GetRelativePath(root, page).Replace('\\', '/')}:{line}");
             }
         }
         return true;

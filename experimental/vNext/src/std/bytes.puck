@@ -3,8 +3,6 @@
 /// known. A count is in bytes, and nobody checks it.
 raw module Bytes
 
-const digits: [u8; 16] = [48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 97, 98, 99, 100, 101, 102]
-
 /// Copies `count` bytes. Where they overlap, `to` has to lie below `from`.
 export fn copy(to: ptr, from: ptr, count: u64) {
   // Each size in as few steps as it takes, the last of them over part of what the one before it wrote: so it is read first.
@@ -119,16 +117,6 @@ example {
   equal(a = path, b = "store/tmp", count = 10)
 }
 
-/// Writes `count` bytes in lowercase hex: twice as many digits, and a zero.
-export fn hex(to: ptr, from: ptr, count: u32) {
-  for i in 0..count bound 4294967295 {
-    let b = load(u8, from + i)
-    store(u8, to + 2 * u64(i), digits[b >> 4])
-    store(u8, to + 2 * u64(i) + 1, digits[b & 15])
-  }
-  store(u8, to + 2 * u64(count), 0)
-}
-
 fn nibble(c: u8) -> u32 {
   if c >= 48 and c <= 57 { return u32(c) - 48 }
   if c >= 97 and c <= 102 { return u32(c) - 87 }
@@ -149,11 +137,8 @@ export fn unhex(to: ptr, from: ptr, count: u32) -> bool {
 }
 
 example {
-  let text = stack(8)
-  hex(to = text, from = "Puck", count = 3)
-  equal(a = text, b = "507563", count = 7)
   let bytes = stack(4)
-  unhex(to = bytes, from = text, count = 3)
+  unhex(to = bytes, from = "507563", count = 3)
   equal(a = bytes, b = "Puc", count = 4)
   not unhex(to = bytes, from = "5G", count = 1)
 }
@@ -179,20 +164,6 @@ example {
   decimal(to = text, value = 18446744073709551615) == 20
   equal(a = text, b = "18446744073709551615", count = 21)
   decimal(to = text, value = 0) == 1
-}
-
-/// The number that `count` digits write; 0xFFFFFFFFFFFFFFFF where they are none, more than 19, or begin with a zero
-/// that is not all.
-export fn number(text: ptr, count: u64) -> u64 {
-  if count == 0 or count > 19 { return 18446744073709551615 }
-  if count > 1 and load(u8, text) == 48 { return 18446744073709551615 }
-  var v: u64 = 0
-  for i in 0..count bound 19 {
-    let c = load(u8, text + i)
-    if c < 48 or c > 57 { return 18446744073709551615 }
-    v = sat(sat(v * 10) + u64(c - 48))
-  }
-  return v
 }
 
 /// The text that begins at `p` and ends before a zero, which lies in its first 65,536 bytes; nothing where `p` is null.

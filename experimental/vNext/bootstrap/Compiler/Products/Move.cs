@@ -45,11 +45,12 @@ public sealed partial class ReferencePages {
             say($"{string.Join(", ", bare)} {(bare.Count == 1 ? "is" : "are")} new: say what the calls there are give, {bare[0]}: type = value");
             return 1;
         }
+        var types = f.Item.Child(SyntaxKind.Parameters)!.Value.All(SyntaxKind.Parameter).Select(p => p.Nodes[^1].Text).ToList();
         var look = new List<string>();
         foreach (var n in made.Names().Where(n => pages.Contains(n.Page) && n.Path.Length == 2 && n.Path[1] == f.Path[1]).ToList()) {
             var old = n.Item.Child(SyntaxKind.Parameters)!.Value;
             // A float form and what implements an interface keep their own types.
-            string Of((string Name, string Head, string? Value) p) => n.Item == f.Item ? p.Head : old.All(SyntaxKind.Parameter).FirstOrDefault(x => Checker.NameOf(x, 0) == p.Name) is { Tree: not null } there ? there.Text
+            string Of((string Name, string Head, string? Value) p) => n.Item == f.Item || n.Page != f.Page && was.IndexOf(p.Name) is >= 0 and var i && old.All(SyntaxKind.Parameter).Any(x => x.Text == $"{p.Name}: {types[i]}") ? p.Head : old.All(SyntaxKind.Parameter).FirstOrDefault(x => Checker.NameOf(x, 0) == p.Name) is { Tree: not null } there ? there.Text
                 : f.Page == n.Page ? p.Head.Replace("fixed64", "float32", StringComparison.Ordinal).Replace("fixed32", "float32", StringComparison.Ordinal) : p.Head;
             made.Edit(old.Tree.Source, old.Span, $"({string.Join(", ", now.Select(Of))})");
         }
@@ -58,15 +59,34 @@ public sealed partial class ReferencePages {
             if (r.Use == Uses.Addresses) look.Add($"{made.Line(from, r.At)} takes its address");
             if (r.Use != Uses.Calls || made.Call(from, r.At) is not { } call || call.Child(SyntaxKind.Arguments) is not { } args) continue;
             var all = args.All(SyntaxKind.Argument).ToList();
-            string? Of(string name) => (all[0].Token(TokenKind.Assign) is null ? was.IndexOf(name) is >= 0 and var at && at < all.Count ? all[at] : default : all.FirstOrDefault(a => Checker.NameOf(a, 0) == name)) is { Tree: not null } a ? made.Slice(args.Tree.Source, a.Span) : null;
+            Syntax Given(string name) => all[0].Token(TokenKind.Assign) is null ? was.IndexOf(name) is >= 0 and var at && at < all.Count ? all[at] : default : all.FirstOrDefault(a => Checker.NameOf(a, 0) == name);
             var named = !f.Item.Positional;
+            string? Of(string name) {
+                if (Given(name) is not { Tree: not null } a) return null;
+                var (value, p) = (made.Slice(args.Tree.Source, a.Nodes[^1].Span), was.IndexOf(name));
+                var (before, type) = (types[p], now.First(n => n.Name == name).Head is var head ? head[(head.IndexOf(':') + 1)..].Trim() : "");
+                // The number beside an address that goes is how many lie there.
+                var count = p + 1 < was.Count && now.All(n => n.Name != was[p + 1]) && Given(was[p + 1]) is { Tree: not null } c ? c.Nodes[^1].Text : null;
+                if (before == "ptr" && type != "ptr") value = Viewed(a.Nodes[^1], value, type, count);
+                return a.Token(TokenKind.Assign) is null ? value : $"{name} = {value}";
+            }
             var kept = now.Select(p => was.Contains(p.Name) && all.Count > 0 ? Of(p.Name) : named ? $"{p.Name} = {p.Value}" : p.Value).OfType<string>().ToList();
             if (args.Text.Contains("//")) look.Add($"{made.Line(from, r.At)} has a comment in its arguments, which goes");
             if (!was.Where(w => now.Any(p => p.Name == w)).SequenceEqual(now.Select(p => p.Name).Where(was.Contains)) && all.Count(a => Calls(a)) > 1) look.Add($"{made.Line(from, r.At)} calls in its arguments, and another runs first now");
-            if (was.Except(now.Select(p => p.Name)).Any(w => all.FirstOrDefault(a => Checker.NameOf(a, 0) == w) is { Tree: not null } gone && Calls(gone))) look.Add($"{made.Line(from, r.At)} loses an argument that calls something");
+            if (was.Except(now.Select(p => p.Name)).Any(w => all.FirstOrDefault(a => Checker.NameOf(a, 0) == w) is { Tree: not null } gone && Calls(gone) && types[was.IndexOf(w) - (was.IndexOf(w) > 0 ? 1 : 0)] != "ptr")) look.Add($"{made.Line(from, r.At)} loses an argument that calls something");
             made.Edit(args.Tree.Source, args.Span, $"({string.Join(", ", kept)})");
         }
         return made.Kept(root, $"{f.Text}{list}", $"change {f.Text} \"{list}\"", f.Page, look, partly: true, say) ? 0 : 1;
+    }
+
+    /// <summary>What an argument for an address is where a reference or a view is wanted: what the address was taken of, or the author's word for what lies there.</summary>
+    static string Viewed(Syntax given, string value, string type, string? count) {
+        var of = given.Kind == SyntaxKind.Invoke && given.Nodes[0].Text == "address" ? value[(value.IndexOf('(') + 1)..^1].Trim() : null;
+        if (given.Kind == SyntaxKind.Text || value == "null") return value;
+        if (type.StartsWith('&') && !type.StartsWith("&[")) return of is null ? $"&{type[1..]}({value})" : of.StartsWith('&') ? of : $"&{of}";
+        var fixedly = type.IndexOf(';') is >= 0 and var s ? type[(s + 1)..^1].Trim() : null;
+        if (of is not null && count?.StartsWith("size(", StringComparison.Ordinal) != true) return count is null || count == fixedly || count == $"length({of})" ? of : $"{of}[0..{count}]";
+        return $"claim({(fixedly is null ? type : $"{type[..type.IndexOf(';')]}]")}, {value}, {fixedly ?? count ?? "0"})";
     }
 
     static bool Calls(Syntax s) => s.Kind == SyntaxKind.Invoke || s.Nodes.Any(Calls);
@@ -104,14 +124,23 @@ public sealed partial class ReferencePages {
             say($"there is no one module '{into}'");
             return 1;
         }
-        if (made.Names().Any(n => n.Page == to && n.Path.Length == 2 && n.Path[1] == asked.Split('.')[^1]) && !made.Names().Any(n => n.Page != to && n.Path.Length == 2 && n.Ends(asked.Split('.')))) {
-            say($"{into} has {asked.Split('.')[^1]} already, so nothing is to do");
+        var all = asked.Split(' ');
+        if (all.All(a => made.Names().Any(n => n.Page == to && n.Path.Length == 2 && n.Path[1] == a.Split('.')[^1]) && !made.Names().Any(n => n.Page != to && n.Path.Length == 2 && n.Ends(a.Split('.'))))) {
+            say($"{into} has {string.Join(", ", all.Select(a => a.Split('.')[^1]))} already, so nothing is to do");
             return 0;
         }
-        if (made.Only(asked, say) is not { } first) return 1;
-        var from = first.Page;
+        var chosen = new List<Named>();
+        foreach (var a in all) {
+            if (made.Only(a, say) is not { } one) return 1;
+            chosen.Add(one);
+        }
+        var from = chosen[0].Page;
+        if (chosen.Any(c => c.Page != from)) {
+            say("they are of more than one module; move each module's by itself");
+            return 1;
+        }
         var own = made.Names().Where(n => n.Page == from && n.Path.Length == 2).ToLookup(n => n.Path[1], n => n.Item);
-        var moved = new HashSet<string> { first.Path[1] };
+        var moved = chosen.Select(c => c.Path[1]).ToHashSet();
         // What it uses and nobody else does goes along: so once more as long as there is such a thing.
         while (from.Out.Where(o => o.To == from && moved.Contains(o.Name.Owner)).Select(o => o.Name.Name).FirstOrDefault(n => !moved.Contains(n) && own[n].Any() && !own[n].First().Exported
             && from.In.Where(u => u.Name.Name == n).All(u => u.Name.Owner == n || moved.Contains(u.Name.Owner))) is { } next) {
@@ -163,7 +192,7 @@ public sealed partial class ReferencePages {
             return $"\n\n{words}";
         }));
         made.Edit(to.Syntax.Tree.Source, Span.At(to.Syntax.Span.End), text);
-        return made.Kept(root, $"{string.Join(", ", moved.Select(m => $"{from.Name}.{m}"))} to {to.Name}", $"move {first.Text} {to.Name}", to, look, partly: false, say) ? 0 : 1;
+        return made.Kept(root, $"{string.Join(", ", moved.Select(m => $"{from.Name}.{m}"))} to {to.Name}", $"move {asked} {to.Name}", to, look, partly: false, say) ? 0 : 1;
     }
 
     /// <summary>What stands before a name of another module, in code just before it and in words at the start of it, is written anew.</summary>

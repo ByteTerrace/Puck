@@ -4,6 +4,7 @@ raw module Replays
 import Boots
 import Bytes
 import Cas
+import Heads
 import Identities
 import Release
 import Terminal
@@ -55,6 +56,14 @@ fn playable(root: ptr, text: [u8], play: &Play, tape: [u8], plan: &[u8; 32]) -> 
     return false
   }
   let identity = &Identities.Recorded(address(tape)).identity
+  let ours = stack([u8; 32])
+  Heads.federation(to = ours)
+  if identity.federation != ours {
+    Terminal.say(
+      text = "refused: this recording is from a world of another federation; only a Puck of that federation can play it\n",
+    )
+    return false
+  }
   if identity.family != play.family {
     Terminal.say(text = "refused: the recording is of another family than the one it is to be played as\n")
     return false
