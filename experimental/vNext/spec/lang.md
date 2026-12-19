@@ -175,6 +175,7 @@ tick {
   Let an angle run on with `wrap(turns + step)`: the picture follows it over the end. Cut it to 0 to 1 only for a text, since a picture goes back through all that the cut takes off.
 - `raw(x)` gives a `fixed64` in `i64` units of 1/65536. `from_raw(n)` reverses it, saturating `i64` minimum to the least fixed value.
   For `unit64` the scale is 2^62 and `unit_raw(n)` is the exact inverse.
+- At `|x| ≥ 11,863,283.203033447265625`, `fixed64` holds `x * x` at its maximum, while `Vectors.within` compares and `Vectors.distance` takes the root using full-width squares.
 - **Rates.** For `rest: [i64; 1]` in state, `Rates.step(per_second = speed, hz = 60, rest = rest[..])` adds up to
   exactly `speed` in 60 ticks from zero. Keep one signed remainder per axis (`step2`, `step3`) or per turn rate (`turn`).
   Give the same positive tick count each time (zero acts as one). Clear the remainder when resetting the quantity or changing the time base.
