@@ -157,6 +157,51 @@ public static unsafe class X64PassLaws {
         }
     }
 
+    /// <summary>The first word fits a displacement. The last can be past 2^31, even past two displacements together.</summary>
+    [Law("x86/last-word-over-the-edge")]
+    public static void LastWord() {
+        var bytes = Enumerable.Range(1, 64).Select(i => (byte)i).ToArray();
+        foreach (var type in new[] { "u128", "vec4<u64>", "vec4<u128>" }) {
+            foreach (var step in new[] { 0, int.MaxValue }) {
+                foreach (var offset in new[] { int.MaxValue - 8, int.MaxValue - 7, int.MaxValue }) {
+                    var module = Read($$"""
+                        module edge
+                        fn @copy(%src: ptr, %dst: ptr) -> () effect node {
+                          %a = offset %src + {{step}}
+                          %b = offset %dst + {{step}}
+                          %x = load {{type}}, %a + {{offset}}
+                          store %x, %b + {{offset}}
+                          return
+                        }
+                        """);
+                    // Check the selected addresses before running either access. A wrapped store could be 4 GiB off.
+                    var distance = (long)step + offset;
+                    var offsets = new Dictionary<int, long>();
+                    var (read, written) = (0, 0);
+                    foreach (var op in Selector.Select(module, module.Functions.Single(), true, Native.Platform).Operations) {
+                        if (op.Code is not (Code.Address or Code.Load or Code.Store)) {
+                            continue;
+                        }
+                        var m = op.Uses[0];
+                        var at = offsets.GetValueOrDefault(op.Uses[m.From].Register) + m.Past;
+                        if (op.Code == Code.Address) {
+                            offsets.Add(op.Defines.Single(), at);
+                        } else {
+                            Assert.Equal(distance + 8 * (op.Code == Code.Load ? read++ : written++), at, $"{type} {op.Code} at {step} + {offset}");
+                        }
+                    }
+                    var target = new byte[bytes.Length];
+                    using var native = Native.Load(module, ["copy"]);
+                    fixed (byte* src = bytes, dst = target) {
+                        native.Call("copy", (nint)src - distance, (nint)dst - distance);
+                    }
+                    var size = type switch { "u128" => 16, "vec4<u64>" => 32, _ => 64 };
+                    Assert.Bytes(bytes[..size], target[..size], $"{type} at {step} + {offset}");
+                }
+            }
+        }
+    }
+
     static readonly string[] Whole = ["u8", "i8", "u16", "i16", "u32", "i32", "u64", "i64"];
 
     /// <summary>
