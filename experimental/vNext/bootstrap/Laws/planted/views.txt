@@ -2,16 +2,40 @@
 
 bug: what wraps is a fact
 in: bootstrap/Compiler/Front/Checker.Views.cs
-- case Operate { Mode: Mode.Proved, Op: Arith.Add or Arith.Sub } o
-+ case Operate { Op: Arith.Add or Arith.Sub } o
-laws: front/views-hold front/wrong-views
+- Operate { Mode: Mode.Proved, Op: Arith.Add or Arith.Sub, B: Literal by } o
++ Operate { Op: Arith.Add or Arith.Sub, B: Literal by } o
+laws: front/view
+
+bug: what is added is taken away
+in: bootstrap/Compiler/Front/Checker.Views.cs
+- (x, o.Op == Arith.Add ? p + by.Range.Low : p - by.Range.Low)
++ (x, p + by.Range.Low)
+laws: front/view
+
+bug: one lane of a vector is the other
+in: bootstrap/Compiler/Front/Checker.Views.cs
+- Read { Place: { Lane: < 0, Count: 1,
++ Read { Place: { Count: 1,
+laws: front/wrong-views
+
+bug: a number is at least the least of two that it is compared with
+in: bootstrap/Compiler/Front/Checker.Views.cs
+- Over(a).Any(o =>
++ Over(a).Concat(Over(b)).Any(o =>
+laws: front/view
+
+bug: at most is less than
+in: bootstrap/Compiler/Front/Checker.Views.cs
+- Learn(a, op == Cmp.Lt ? 1 : 0, b);
++ Learn(a, 1, b);
+laws: front/view
 
 bug: a loop keeps what was known of what it assigns
 in: bootstrap/Compiler/Front/Checker.Expressions.cs
 -     public void Forget(Variable v) {
 -         Drop(v);
 +     public void Forget(Variable v) {
-laws: front/views-hold front/wrong-views
+laws: front/view front/wrong-views
 
 bug: where two ways meet, what either knew is known
 in: bootstrap/Compiler/Front/Checker.Expressions.cs
@@ -19,32 +43,32 @@ in: bootstrap/Compiler/Front/Checker.Expressions.cs
 -                 f.facts.Add(k, BigInteger.Min(v, w));
 -             }
 +             f.facts.Add(k, b.facts.TryGetValue(k, out var w) ? BigInteger.Min(v, w) : v);
-laws: front/views-hold front/wrong-views
-
-bug: at most is less than
-in: bootstrap/Compiler/Front/Checker.Views.cs
-- Learn(a, op == Cmp.Lt ? 1 : 0, b);
-+ Learn(a, 1, b);
-laws: front/views-hold front/wrong-views
+laws: front/view
 
 bug: a number that is assigned keeps what was known of it
 in: bootstrap/Compiler/Front/Checker.Expressions.cs
 -     public void Become(Place p, Range r) {
 -         Drop(p.Root, p.Leaf);
 +     public void Become(Place p, Range r) {
-laws: front/views-hold front/wrong-views
+laws: front/view
+
+bug: facts in a circle prove what they have reached
+in: bootstrap/Compiler/Front/Facts.cs
+-         return false;
++         return best.TryGetValue(b, out var reached) && reached >= k;
+laws: front/wrong-views
 
 bug: a part may end before it begins
 in: bootstrap/Compiler/Front/Checker.Views.cs
 - if (!Inside(a, 0, b, s.Nodes.Count > 2 ? "R012" : "R011",
 + if (s.Nodes.Count > 2 ? false : !Inside(a, 0, b, s.Nodes.Count > 2 ? "R012" : "R011",
-laws: front/views-hold front/wrong-views
+laws: front/view front/wrong-views
 
 bug: an index less than nothing is an index
 in: bootstrap/Compiler/Front/Checker.Views.cs
 - if (t.IsSigned && e.Range.Low < 0 && !Inside(
 + if (t.IsSigned && e.Range.Low < -1 && !Inside(
-laws: front/views-hold front/wrong-views
+laws: front/wrong-views
 
 bug: an array in a place that a call is given is not a view it may keep
 in: bootstrap/Compiler/Front/Escapes.cs
@@ -52,14 +76,8 @@ in: bootstrap/Compiler/Front/Escapes.cs
 + !element.HoldsView && a.Type is Ty.View
 laws: front/wrong-views
 
-bug: a number is the same number after a conversion that wraps it
-in: bootstrap/Compiler/Front/Checker.Views.cs
-- when a.Type.Scalar is { IsInt: true } && e.Type.Scalar is { IsInt: true } t && a.Range.Within(Range.Of(t)):
-+ when a.Type.Scalar is { IsInt: true } && e.Type.Scalar is { IsInt: true } t:
-laws: front/views-hold front/wrong-views
-
-bug: what is less a number that may be negative is at most what it was taken from
-in: bootstrap/Compiler/Front/Checker.Views.cs
-- Below(name, less.A, less.B.Range.Low);
-+ Below(name, less.A, BigInteger.Max(0, less.B.Range.Low));
-laws: front/views-hold front/wrong-views
+bug: a shader may call what reads memory
+in: bootstrap/Compiler/Front/Checker.cs
+- f.Calls.Where(c => !Effect.Gpu.HasFlag(c.Callee.Effect) ||
++ f.Calls.Where(c => c.Callee.Node is not null ||
+laws: front/effects

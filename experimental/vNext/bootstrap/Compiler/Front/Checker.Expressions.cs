@@ -621,9 +621,6 @@ public sealed partial class Checker {
             return b.Type.IsUnknown ? b : b is Literal l ? Constant(Ty.Bool, 1 - (BigInteger)l.Lanes[0]) : new Apply(Ty.Bool, UnaryOp.Not, b);
         }
         if (op.Kind == TokenKind.Ampersand) {
-            if (inner.Kind == SyntaxKind.Invoke && inner.Nodes[0].Kind is SyntaxKind.ViewType or SyntaxKind.ArrayType) {
-                return Retold(inner, true);
-            }
             if (inner.Kind is SyntaxKind.Name or SyntaxKind.Part or SyntaxKind.Select or SyntaxKind.Element && !(inner.Kind == SyntaxKind.Name && !locals.ContainsKey(inner.Text)) && BindPlace(inner, null) is var passed && See(passed) is { } seen) {
                 return seen.Type.Writes ? passed.Type is Ty.View ? passed : View(seen.Type, After(seen.First, seen.At), seen.Length) : Bad("N011", s.Span, $"{seen.Type} only reads; leave out the '&'", Replace(s.Span, inner.Text));
             }
@@ -895,9 +892,6 @@ public sealed partial class Checker {
             return Bad("R003", left, $"{t}'s least value over -1 has no {t} answer, and neither is ruled out", Replace(left, $"max({Text(left)}, {full.Low + 1})"));
         }
         var exact = Range.Arith(op, a.Range, b.Range);
-        if (op == Arith.Sub && mode == Mode.Proved && !wrapping && exact.Low < full.Low && exact.High <= full.High && Proves(b, full.Low, a)) {
-            exact = exact with { Low = full.Low };  // what is known of the two together says more than where each may lie
-        }
         var checkedOp = op is Arith.Add or Arith.Sub or Arith.Mul;
         if (checkedOp && mode == Mode.Proved) {
             mode = wrapping ? Mode.Wrap : Mode.Proved;

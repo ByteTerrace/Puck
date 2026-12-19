@@ -1,232 +1,101 @@
-using System.Globalization;
-using System.Runtime.InteropServices;
-using System.Text;
-using System.Text.RegularExpressions;
 using Puck.Compiler;
-using Puck.Executables;
 
 namespace Puck.Laws;
 
-/// <summary>
-/// The programs of design/views/wrong, each of which would reach memory that is not its own, or have a tick answer by an address. The first line of
-/// each says what becomes of it: refused, by its code and no other, or run, with an answer that only a check can give.
-/// </summary>
-public static unsafe partial class ViewLaws {
-    static string Wrong => Path.Combine(Paths.Root, "design", "views", "wrong");
-
-    [GeneratedRegex(@"^// (?:refused (?<code>[A-Z]\d{3})(?:, [^:]*)?|gives 0: wrong\((?<args>[^)]*)\)): \S")]
-    private static partial Regex Verdict();
-
-    [LawSource]
-    public static IEnumerable<Law> WrongViews() =>
-        Directory.GetFiles(Wrong, "*.puck").Order(StringComparer.Ordinal).Select(f => new Law($"front/wrong-views/{Path.GetFileNameWithoutExtension(f)}", () => Hold(f)));
-
-    static void Hold(string file) {
-        var text = File.ReadAllText(file).ReplaceLineEndings("\n");
-        var verdict = Verdict().Match(text);
-        Assert.True(verdict.Success, $"{Path.GetFileName(file)} begins with '// refused <code>: why' or '// gives 0: wrong(<arguments>): why'");
-        var c = new Session().Compile([new Source(Path.GetFileName(file), text)], false);
-        var said = string.Join("\n", c.Diagnostics);
-        if (verdict.Groups["code"] is { Success: true } code) {
-            Assert.True(!c.Succeeded, $"it checks, and it is wrong:\n{text}");
-            Assert.True(c.Diagnostics.All(d => d.Code == code.Value), $"it is refused as {code.Value} and nothing else, and the compiler says:\n{said}");
-            return;
-        }
-        Assert.True(c.Succeeded, $"it checks, and its check answers when it runs:\n{said}");
-        using var native = Native.Load(c.Modules["Wrong"].Pir!, ["wrong"]);
-        // An argument is a number, or 'bytes n' or 'bytes n at k': a view of n bytes that begins k past a multiple of 16.
-        var room = stackalloc ulong[8];
-        var at = ((nint)room + 15) / 16 * 16;
-        new Span<byte>((void*)at, 40).Fill(0xFF);
-        var given = verdict.Groups["args"].Value.Split(", ", StringSplitOptions.RemoveEmptyEntries).SelectMany(a => a.Split(' ') switch {
-            ["bytes", var n] => new[] { (long)at, long.Parse(n, CultureInfo.InvariantCulture) },
-            ["bytes", var n, "at", var k] => [at + int.Parse(k, CultureInfo.InvariantCulture), long.Parse(n, CultureInfo.InvariantCulture)],
-            _ => [(long)ulong.Parse(a, CultureInfo.InvariantCulture)],
-        }).ToArray();
-        Assert.Equal(0L, native.Call("wrong", given), $"what it gives:\n{text}");
-    }
-
-    // ---- what is proved though nobody names it
-
-    /// <summary>A least or a greatest number proves by what it is made of where it stands, as it does once it has a name.</summary>
-    [Law("front/min-proves-in-place")]
-    public static void MinInPlace() {
-        static string Codes(string body) => string.Join(' ', new Session().Check([new Source("least.puck", $"module Least\nexport fn f(v: [u8], n: u64, m: u64) -> u64 {{\n{body}\n}}\n")]).Diagnostics.Select(d => d.Code));
-        foreach (var good in new[] {
-            "let w = v[0..min(length(v), n)]\nreturn length(w)", "let w = v[0..min(n, length(v))]\nreturn length(w)", "if length(v) == 0 { return 0 }\nreturn u64(v[min(n, length(v) - 1)])",
-            "if n > length(v) or m > length(v) { return 0 }\nlet w = v[max(n, m)..]\nreturn length(w)",
-        }) {
-            Assert.Equal("", Codes(good), good);
-        }
-        foreach (var bad in new[] { "let w = v[0..max(length(v), n)]\nreturn length(w)", "if n > length(v) { return 0 }\nlet w = v[max(n, m)..]\nreturn length(w)", "if length(v) == 0 { return 0 }\nreturn u64(v[min(n, length(v))])", "let w = v[0..min(n, m)]\nreturn length(w)" }) {
-            Assert.Equal("R011", Codes(bad), bad);
-        }
-    }
-
-    // ---- what nobody checks
-
-    /// <summary>Each module of the stub that gives its word for a view, or gives a view or a table up for its address, and how often: the numbers only fall.</summary>
-    static readonly (string Module, int Claims, int Addresses)[] Unchecked = [("Http", 3, 3), ("Os", 0, 2), /* Windows's */ ("P384", 0, 28), ("Root", 0, 1), ("Sha256", 0, 1), ("Stub", 0, 1), ("Xxh3", 0, 10)];
-
-    /// <summary>A <c>claim</c> is what the checker cannot ask, so each stands where code that has no views yet gives an address, and goes when that code has them.</summary>
-    [Law("front/claims-only-fall")]
-    public static void Claims() {
-        var read = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var platform in new[] { ExecutablePlatform.Windows, ExecutablePlatform.Linux }) {
-            var sources = StubLaws.StubFiles(platform).SelectMany(p => Directory.Exists(p) ? Directory.GetFiles(p, "*.puck", SearchOption.AllDirectories) : [p]).Select(Path.GetFullPath).Distinct().ToArray();
-            read.UnionWith(sources);
-            var c = new Session().Compile([.. sources.Select(f => new Source(f, File.ReadAllText(f).ReplaceLineEndings("\n")))], false);
-            Assert.True(c.Succeeded, string.Join("\n", c.Diagnostics));
-            Assert.Equal(string.Join("\n", Unchecked.Where(u => u.Module != "Os" || platform == ExecutablePlatform.Windows)), string.Join("\n", c.Modules.Values.Select(m => (Module: m.Name, Claims: m.Symbol!.Claims.Count, Addresses: m.Symbol.Bared.Count)).Where(m => m.Claims + m.Addresses > 0).OrderBy(m => m.Module, StringComparer.Ordinal)),
-                $"what each module claims and gives up on {platform}; write a number that fell into the table, and say at the claim why one had to rise");
-        }
-        var elsewhere = Directory.GetFiles(Path.Combine(Paths.Root, "src"), "*.puck", SearchOption.AllDirectories).Select(Path.GetFullPath).Except(read).Where(f => File.ReadAllText(f).Contains("claim(", StringComparison.Ordinal));
-        Assert.Equal("", string.Join(' ', elsewhere), "modules with claims that this law does not read; give it their sources");
-    }
-
-    // ---- what must pass: the pieces of design/views, whole, as programs
-
-    static readonly Shared<Native> Pieces = new("the pieces of design/views, linked", () => {
-        var dir = Path.Combine(Paths.Root, "bootstrap", "Laws", "Views");
-        var c = new Session().Compile([.. Directory.GetFiles(dir, "*.puck").Append(Path.Combine(Paths.Root, "src", "std", "texts.puck")).Order(StringComparer.Ordinal).Select(f => new Source(Path.GetFileName(f), File.ReadAllText(f)))], false);
-        Assert.True(c.Succeeded, string.Join("\n", c.Diagnostics));
-        return Native.Enter([c.Modules["Pieces"].Pir!, c.Modules["Texts"].Pir!], ["head", "known", "measured", "judged", "events"]);
-    });
-
-    static long Ask(Native n, string function, byte[] given, params long[] more) {
-        fixed (byte* p = (byte[])[.. given, 0xCC]) {
-            return n.Call(function, [(nint)p, given.Length, .. more]);
-        }
-    }
-
-    /// <summary>A response's head, by views and by the parser of src/stub/http.puck as design/views/measured has it: over the good head and damaged ones.</summary>
-    [Law("views/head")]
-    public static void Heads() {
-        var c = new Session().Compile([new Source("heads.puck", File.ReadAllText(Path.Combine(Paths.Root, "design", "views", "measured", "heads.puck")))], false);
-        using var today = Native.Load(c.Modules["Heads"].Pir!, ["today_head"]);
-        var good = Encoding.ASCII.GetBytes($"HTTP/1.1 206 Partial Content\r\nContent-Length: 65536\r\nContent-Range: bytes 131072-196607/184832000\r\nETag: \"{new string('a', 64)}\"\r\nConnection: close\r\n\r\n");
-        var (rng, agreed, read) = (new Random(5), new Dictionary<long, int>(), 0);
-        for (var k = 0; k < 20_000; k++) {
-            var head = (byte[])good.Clone();
-            for (var n = k == 0 ? 0 : rng.Next(1, 4); n > 0; n--) {
-                head[rng.Next(head.Length - 4)] = (byte)" \r\n:-/\"09zA"[rng.Next(11)];
-            }
-            var (x, y) = (new byte[128], new byte[128]);
-            long a, b;
-            fixed (byte* p = x, q = y) {
-                (a, b) = (Ask(today, "today_head", head, (nint)p), Ask(Pieces.Value, "head", head, (nint)q));
-            }
-            Assert.Equal(a, b, $"head {k}: what today's parser says of it, and views\n{Encoding.Latin1.GetString(head)}");
-            agreed[a] = agreed.GetValueOrDefault(a) + 1;
-            if (a == 0) {
-                Assert.Bytes(x[..108], y[..108], $"head {k}: what each found in it\n{Encoding.Latin1.GetString(head)}");
-                read++;
-            }
-        }
-        Assert.True(read > 1000 && agreed.Keys.Count >= 4, $"{read} heads were read, and {agreed.Keys.Count} answers given");
-    }
-
-    /// <summary>264 characters of a known name do not fit the 256 bytes they go to, and nothing is written: what <c>puck head</c> overran (stub/head-arguments).</summary>
-    [Law("views/writer-says-it-is-full")]
-    public static void Writer() {
-        foreach (var count in new[] { 0, 64, 237, 238, 239, 264, 5000 }) {
-            var tag = Enumerable.Repeat((byte)'f', count).ToArray();
-            var out_ = new byte[512];
-            long wrote;
-            fixed (byte* to = out_) {
-                wrote = Ask(Pieces.Value, "known", tag, (nint)to, 256);
-            }
-            var want = Encoding.ASCII.GetBytes($"If-None-Match: \"{new string('f', count)}\"\r\n");
-            Assert.Equal(want.Length <= 256 ? want.Length : 0L, wrote, $"what is written of {count} characters");
-            Assert.Bytes([.. want.Length <= 256 ? want : [], .. new byte[512 - wrote]], out_, $"the buffer after {count} characters");
-        }
-    }
-
-    [Law("views/lines")]
-    public static void Lines() {
-        foreach (var (text, want) in new (string, long)[] { ("", 0), ("a\n", 1001), ("ab\nc\n", 2002001), ("a", -1), ("a\nb", -1), ("a \n", -1), ("\n", -1), ("a\na\na\na\na\na\n", 6001001001001001001), ("a\na\na\na\na\na\na\n", -1) }) {
-            Assert.Equal(want, Ask(Pieces.Value, "measured", Encoding.ASCII.GetBytes(text)), $"the lines of '{text}'");
-        }
-    }
-
-    /// <summary>An image's tables are had only where they lie in it whole, and begin where their records may.</summary>
-    [Law("views/tables")]
-    public static void Tables() {
-        byte[] Image(uint imports, uint exports, int given) {
-            var b = new List<byte>(new byte[8]);
-            b.AddRange(BitConverter.GetBytes(imports));
-            b.AddRange(BitConverter.GetBytes(exports));
-            for (var i = 0; i < given; i++) {
-                b.AddRange(BitConverter.GetBytes((ulong)(i + 1)));
-                b.AddRange(BitConverter.GetBytes(i < 2 ? 0u : 7u));
-                b.AddRange(new byte[4]);
-            }
-            return [.. b];
-        }
-        long Of(byte[] image, int past) {
-            var room = stackalloc byte[256];
-            var at = (byte*)(((nint)room + 15) / 16 * 16) + past;
-            image.CopyTo(new Span<byte>(at, image.Length));
-            return Pieces.Value.Call("judged", (nint)at, image.Length);
-        }
-        Assert.Equal(1000L, Of(Image(0, 0, 0), 0), "no tables");
-        Assert.Equal(1003L, Of(Image(2, 0, 2), 0), "two imports");
-        Assert.Equal(1003L + (3 * 7), Of(Image(2, 1, 3), 0), "two imports and an export");
-        Assert.Equal(2L, Of(Image(3, 0, 2), 0), "an import past the end");
-        Assert.Equal(3L, Of(Image(2, 1, 2), 0), "an export past the end");
-        Assert.Equal(2L, Of(Image(uint.MaxValue, 0, 3), 0), "more imports than memory has");
-        Assert.Equal(1L, Of(Image(0, 0, 0)[..15], 0), "no whole header");
-        Assert.Equal(2L, Of(Image(2, 1, 3), 4), "an image whose imports begin between two places of theirs");
-        Assert.Equal(1L, Of(Image(2, 1, 3), 2), "an image whose header does");
-    }
-
-    /// <summary>Records of a length each says itself, from an address of any kind: each is inside, or the reading says that one is not.</summary>
-    [Law("views/events")]
-    public static void Events() {
-        var rng = new Random(8);
-        for (var k = 0; k < 2000; k++) {
-            var bytes = new List<byte>();
-            ulong sum = 0;
-            var count = rng.Next(0, 5);
-            for (var i = 0; i < count; i++) {
-                var (port, sequence, body) = ((ushort)rng.Next(65536), (ulong)rng.NextInt64(), new byte[rng.Next(0, 9)]);
-                rng.NextBytes(body);
-                bytes.AddRange([.. BitConverter.GetBytes(port), .. new byte[32], .. BitConverter.GetBytes(sequence), .. BitConverter.GetBytes(body.Length), .. body]);
-                sum = body.Aggregate(sum + (sequence * port), (s, b) => (s * 31) + b);
-            }
-            var cut = k % 3 == 0 && bytes.Count > 0 ? rng.Next(1, 47) : 0;
-            var given = bytes.Take(Math.Max(0, bytes.Count - cut)).ToArray();
-            Assert.Equal(cut > 0 ? -1L : (long)((sum * 31) + 0), Ask(Pieces.Value, "events", given, count), $"{count} events, {cut} bytes short");
-        }
-    }
-
-    /// <summary>std.Xxh3's lanes after some stripes, by views and by the reference's own step (XXH3_accumulate_512).</summary>
-    [Law("views/lanes")]
-    public static void Lanes() {
-        var c = new Session().Compile([new Source("Lanes.puck", File.ReadAllText(Path.Combine(Paths.Root, "bootstrap", "Laws", "Views", "Lanes.puck")))], false);
-        Assert.True(c.Succeeded, string.Join("\n", c.Diagnostics));
-        using var native = Native.Enter([c.Modules["Lanes"].Pir!], ["add"]);
-        var rng = new Random(9);
-        for (var k = 0; k < 400; k++) {
-            var (lanes, secret, data) = (new ulong[8], new byte[192], new byte[rng.Next(0, 20 * 64)]);
-            rng.NextBytes(MemoryMarshal.AsBytes(lanes.AsSpan()));
-            rng.NextBytes(secret);
-            rng.NextBytes(data);
-            var (from, odd) = (rng.Next(0, 17), rng.Next(0, 2));
-            var want = (ulong[])lanes.Clone();
-            var (n, at) = (from, 0);
-            for (; n < 16 && data.Length - at >= 64; n++, at += 64) {
-                for (var i = 0; i < 8; i++) {
-                    var (value, key) = (BitConverter.ToUInt64(data, at + (8 * i)), BitConverter.ToUInt64(secret, (8 * n) + odd + (8 * i)));
-                    want[i ^ 1] += value;
-                    want[i] += (uint)(value ^ key) * ((value ^ key) >> 32);
+/// <summary>What is proved of a view, and what is refused (spec/lang.md §11). <see cref="ViewPrograms"/> looks for what nobody thought of.</summary>
+public static class ViewLaws {
+    /// <summary>
+    /// Every way there is to tell of two numbers, then of one of them and a view's length, and then each use of what was told. The right answer is had by
+    /// counting: a use is taken exactly when it lies inside for every a, b and length for which the code comes there. What cannot come there says nothing.
+    /// </summary>
+    [Law("front/view-facts")]
+    public static void Facts() {
+        (string Op, Func<int, int, bool> Holds)[] ops = [("<", (x, y) => x < y), ("<=", (x, y) => x <= y), (">", (x, y) => x > y), (">=", (x, y) => x >= y), ("==", (x, y) => x == y), ("!=", (x, y) => x != y)];
+        static IEnumerable<int> If(bool holds, int i) => holds ? [i] : [];
+        (string Text, string End, string Name, Func<int, int, IEnumerable<int>> Gives)[] firsts = [
+            .. ops.SelectMany(o => new[] { 0, 1 }.Select(k => ($"if a + {k} {o.Op} b {{", "}", "a", (Func<int, int, IEnumerable<int>>)((a, b) => If(o.Holds(a + k, b), a))))),
+            .. ops.Select(o => ($"if b {o.Op} a {{ return 0 }}", "", "a", (Func<int, int, IEnumerable<int>>)((a, b) => If(!o.Holds(b, a), a)))),
+            ("if a < b and b < 3 {", "}", "a", (a, b) => If(a < b && b < 3, a)), ("if a < min(3, b) {", "}", "a", (a, b) => If(a < Math.Min(3, b), a)), ("if not (a < b or a == 3) {", "}", "a", (a, b) => If(!(a < b || a == 3), a)),
+            ("let i = b + 1", "", "i", (a, b) => [b + 1]), ("let i = min(a, b)", "", "i", (a, b) => [Math.Min(a, b)]), ("var i = a i = b", "", "i", (a, b) => [b]), ("var i = a if a < b { i = b }", "", "i", (a, b) => [Math.Max(a, b)]),
+            ("for i in a..b {", "}", "i", (a, b) => Enumerable.Range(a, Math.Max(0, b - a))), ("for i in 0..min(a, b) {", "}", "i", (a, b) => Enumerable.Range(0, Math.Min(a, b))),
+            ("var i = a while i < b bound 4 {", "i = i + 1 }", "i", (a, b) => Enumerable.Range(a, Math.Max(0, b - a))), ("var i = a while i < b bound 2 { i = i + 1 }", "", "i", (a, b) => [Math.Max(a, Math.Min(a + 2, b))]),
+        ];
+        (string Text, string End, Func<int, int, bool> Holds)[] seconds = [
+            .. ops.SelectMany(o => new[] { 0, 1 }.Select(k => ($"if b + {k} {o.Op} length(v) {{", "}", (Func<int, int, bool>)((b, n) => o.Holds(b + k, n))))),
+            ("let w = v[b..] else { return 0 }", "", (b, n) => b <= n), ("let c = v[b] else { return 0 }", "", (b, n) => b < n), ("", "", (_, _) => true),
+        ];
+        (string Text, Func<int, int, int, bool> Inside)[] uses = [
+            ("u64(v[$])", (i, _, n) => i < n), ("u64(v[$ + 1])", (i, _, n) => i + 1 < n), ("length(v[$..])", (i, _, n) => i <= n), ("length(v[$..b])", (i, b, n) => i <= b && b <= n), ("u64(load(u16, v[$..]))", (i, _, n) => i + 2 <= n),
+        ];
+        var (taken, refused) = (0, 0);
+        foreach (var (first, firstEnd, name, gives) in firsts) {
+            // Right code is refused that rests on a loop's having ended, on two numbers not being the same, or on a sum of two that are both unknown.
+            var loose = first.EndsWith("i + 1 }", StringComparison.Ordinal);
+            foreach (var (second, secondEnd, holds) in seconds) {
+                var comes = (from a in Enumerable.Range(0, 4) from b in Enumerable.Range(0, 4) from n in Enumerable.Range(0, 9) where holds(b, n) from i in gives(a, b) select (i, b, n)).ToList();
+                foreach (var (use, inside) in uses) {
+                    var unsaid = use.Contains("load", StringComparison.Ordinal) || $"{first}{second}".Contains("!=", StringComparison.Ordinal) || first.Contains("b == a {", StringComparison.Ordinal);
+                    var text = $"module Facts\nexport fn f(v: [u8], x: u64, y: u64) -> u64 {{\nlet a = x & 3\nlet b = y & 3\n{second}\n{first}\nlet z = {use.Replace("$", name, StringComparison.Ordinal)}\nif z > 0 {{ return z }}\n{firstEnd}\n{secondEnd}\nreturn 0\n}}\n";
+                    var right = comes.TrueForAll(c => inside(c.i, c.b, c.n));
+                    var c = FrontLaws.Compile(text);
+                    Assert.True(c.Succeeded || c.Diagnostics.All(d => d.Code is "R011" or "R012" || loose && d.Code == "R001"), $"it is asked of nothing but a view's end:\n{text}\n{string.Join("\n", c.Diagnostics)}");
+                    Assert.True(comes.Count == 0 || c.Succeeded == right || (loose || unsaid) && !c.Succeeded, $"it {(right ? "lies inside, and is refused" : "may lie outside, and is taken")}:\n{text}\n{string.Join("\n", c.Diagnostics)}");
+                    _ = c.Succeeded ? taken++ : refused++;
                 }
             }
-            fixed (ulong* l = lanes)
-            fixed (byte* s = secret, d = (byte[])[.. data, 0]) {
-                Assert.Equal((long)(data.Length - at), native.Call("add", (nint)l, (nint)s, (nint)d, data.Length, from, odd), $"case {k}: the bytes left");
-            }
-            Assert.Equal(string.Join(' ', want), string.Join(' ', lanes), $"case {k}: the lanes after {at / 64} stripes from {from}");
+        }
+        Console.WriteLine($"front/view-facts: {taken} uses taken, {refused} refused");
+    }
+
+    /// <summary>Programs that would reach memory not their own, each with the code that refuses it and no other. The fix offered makes one that checks.</summary>
+    internal static readonly (string Code, string Body)[] Wrong = [
+        // what is no fact
+        ("R011", "export fn f(v: [u8], a: u64) -> u8 { if wrap(a + 1) <= length(v) { return v[a] } return 0 }"),
+        ("R011", "export fn f(v: [u8], a: u64, b: u64) -> u8 { if sat(a + 1) <= b and b <= a { return v[999999] } return 0 }"),
+        ("R011", "export fn f(v: [u8], a: u64, b: u64) -> u8 { if a < b and b < a { return v[a] } return 0 }"),  // a circle, which proves nothing and ends
+        ("R011", "export fn f(v: [u8], a: u64, x: u32, y: u32) -> u8 { let b = u64(x) let c = u64(y) if a <= b + 9223372036854775808 and b <= c + 9223372036854775808 and c <= length(v) { return v[a] } return 0 }"),  // 2^64 in all
+        ("R011", "export fn f(v: [u8], i: i64) -> u8 { if i >= -1 and i < 4 and length(v) >= 4 { return v[i] } return 0 }"),
+        ("R011", "export fn f(v: [u8], x: i64) -> u8 { if x < 4 and length(v) >= 4 { return v[wrap(u64(x))] } return 0 }"),
+        ("R011", "fn f(v: [u8], p: vec2<u64>) -> u8 { if p.x < length(v) { return v[p.y] } return 0 }"),
+        ("R011", "fn f(r: &Box) -> u8 { if length(r.view) > 0 { return r.view[0] } return 0 }"),  // memory is read each time, and may be another's between
+        ("R011", "export fn f(v: [u8], i: u64, first: bool) -> u8 { if first { if i >= length(v) { return 0 } } return v[i] }"),
+        ("R011", "export fn f(data: [u8]) -> u8 { var v = data var c: u8 = 0 for i in 0..length(v) bound 100 { c = v[i] v = data[0..0] } return c }"),
+        ("R011", "export fn f(data: [u8]) -> u8 { var v = data var c: u8 = 0 for i in 0..length(v) bound 100 { c = v[i] for j in 0..2 { v = data[0..0] } } return c }"),
+        ("R011", "export fn f(to: &[u8], at: u64, text: [u8]) { if at <= length(to) { let room = to[at..] for i in 0..length(text) bound 65536 { room[i] = text[i] } } }"),  // what Http.put did
+        ("R011", "export fn f(v: &[u8]) { if length(v) >= 3 { store(u32, v, 1) } }"),
+        ("R011", "export fn f(p: ptr, n: u64) -> u64 { return length(claim([u8], p, n)) }"), ("R011", "export fn f(p: ptr) -> u64 { return length(claim([u32], p, 1073741824)) }"),  // a view has 2^32 - 1 bytes at most
+        ("R012", "export fn f(v: [u8], a: u64, b: u64) -> u64 { if a <= length(v) and b <= length(v) { return length(v[a..b]) } return 0 }"),
+        // what has no answer, and what leaves
+        ("T032", "fn first(v: [u8]) -> u8? { if length(v) == 0 { return none } return v[0] }\nexport fn f(v: [u8]) -> u8 { let c = first(v) return c }"), ("T032", "fn f(n: u64?) -> u64 { return 0 }"),
+        ("A011", "export fn f(v: [u8], i: u64) -> u8 { let c = v[i] else { let nothing = 0 } return c }"),
+        // what bytes are not, and who may write
+        ("T031", "export fn f(v: [u8]) -> bool { if length(v) == 0 { return false } return load(bool, v) }"), ("T031", "export fn f(v: [u8]) -> i32 { if length(v) < 8 { return 0 } return round(load(fixed, v)) }"),
+        ("T031", "export fn f(p: ptr) -> u64 { return length(Box(p).view) }"),
+        ("N011", "export fn f(v: [u8]) { if length(v) > 0 { v[0] = 1 } }"), ("N011", "export fn f(v: [u8]) { if length(v) > 4 { store(u32, v, 1) } }"),
+        ("N011", "struct Writer { to: &[u8] }\nexport fn f(all: [Writer]) { if length(all) == 0 { return } let to = all[0].to if length(to) > 0 { to[0] = 1 } }"),
+        ("T001", "fn fill(all: &[[u8]]) { if length(all) > 0 { all[0] = \"constant\" } }\nexport fn f(all: &[&[u8]]) { if length(all) > 0 { fill(&all) let line = all[0] if length(line) > 0 { line[0] = 1 } } }"),
+        // where a view may stand
+        ("T026", "struct Eight { to: &[u64; 8] }\nexport fn f() { let box = stack(Eight) }"), ("T026", "struct All { boxes: &[Box] }\nfn f(all: &All) -> u64 { return length(all.boxes) }"),
+        ("T026", "fn f(r: &Box) -> u64 { var w = &r return length(w.view) }"),
+        ("T008", "state { seen: [u8] = \"\" }\nexport fn f(desk: &State, text: [u8]) { desk.seen = text }"), ("T012", "foreign puck { fn run(text: [u8]) -> u32 }\nexport fn f(entry: ptr, text: [u8]) -> u32 { return run(entry, text) }"),
+        ("T017", "export struct Two { a: [u8] b: [u8] }\nexport fn f(v: [u8]) -> Two { return Two(a = v, b = v) }"), ("T020", "export fn f(n: u32) -> u64 { return length(n[1..3]) }"),
+        // what outlives the function that its buffer ends with
+        ("E011", "export fn f() -> [u8] { let buffer = stack([u8; 64]) return buffer[0..8] }"), ("E011", "fn f(box: &Box) { box.view = stack([u8; 64]) }"),
+        ("E011", "export fn f(all: &[[u8]]) { if length(all) > 0 { all[0] = stack([u8; 64]) } }"), ("E011", "fn put(box: &Box, text: [u8]) { box.view = text }\nfn f(box: &Box) { put(&box, stack([u8; 64])) }"),
+        ("E011", "fn pick(a: [u8], b: [u8], first: bool) -> [u8] { if first { return a } return b }\nexport fn f(data: [u8]) -> [u8] { return pick(data, stack([u8; 64]), false) }"),
+        ("E011", "export fn f() -> [u8] { let all = stack([[u8]; 2]) all[0] = stack([u8; 64]) return all[0] }"), ("E011", "export fn f() -> [u8] { let mine = stack(Box) let w = &mine w.view = stack([u8; 64]) return mine.view }"),
+        ("E011", "struct Named { view: [u8] name: [u8; 64] }\nfn keep(box: &Named) { box.view = box.name }\nexport fn f() -> [u8] { let mine = stack(Named) keep(&mine) return mine.view }"),
+        ("E011", "struct Named { name: [u8; 64] }\nfn f(box: &Box) { let mine = stack(Named) box.view = mine.name }"),
+    ];
+
+    [Law("front/wrong-views")]
+    public static void Refused() {
+        foreach (var (code, body) in Wrong) {
+            var text = $"module Wrong\nstruct Box {{ view: [u8] }}\n{body}\n";
+            var c = FrontLaws.Compile(text);
+            Assert.Equal(code, string.Join(' ', c.Diagnostics.Select(d => d.Code).Distinct()), $"{body}\n{string.Join("\n", c.Diagnostics)}");
+            var (after, last, _) = FrontLaws.Fixed(text);
+            Assert.True(last.Succeeded, $"the fixes of\n{body}\nmake a program that checks:\n{after}\n{string.Join("\n", last.Diagnostics)}");
         }
     }
 }

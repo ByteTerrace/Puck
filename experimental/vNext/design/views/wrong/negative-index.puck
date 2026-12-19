@@ -1,6 +1,0 @@
-// refused R011: S4. x = -1 is below the length too.
-module Wrong
-export fn wrong(v: [u8], x: i64) -> u8 {
-  if x < i64(length(v)) { return v[x] }
-  return 0
-}

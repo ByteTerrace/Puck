@@ -29,9 +29,6 @@ public sealed partial class Checker {
         if (callee.Kind == SyntaxKind.Select) {
             return MemberCall(s, callee);
         }
-        if (callee.Kind is SyntaxKind.ViewType or SyntaxKind.ArrayType) {
-            return Retold(s, false);
-        }
         var name = callee.Text;
         if (functions.TryGetValue(name, out var f)) {
             return FunctionCall(s, f);
@@ -330,7 +327,7 @@ public sealed partial class Checker {
                 var type = MemoryType(first);
                 var from = Unwrapped(() => TableView(args[1].Value) is { } table ? View(table.Type, table.At, table.Length) : Bind(args[1].Value, Ty.Ptr));
                 if (type is not null && See(from) is { } bytes) {
-                    return Start(type, bytes, args[1].Value, first) ? Through(type, After(bytes.First, Vouch(bytes.At)), true) : UnknownValue;
+                    return Start(type, bytes, args[1].Value, first, Stand(s.Span, Zero(type))) ? Through(type, After(bytes.First, Vouch(bytes.At)), true) : UnknownValue;
                 }
                 var at = Coerce(from, Ty.Ptr, args[1].Value.Span);
                 Node(s.Span, "it reads memory");
@@ -376,7 +373,6 @@ public sealed partial class Checker {
             }
             case "address" when Lengths(first) is { } whole: {
                 Node(s.Span, "it takes an address");
-                module.Bared.Add(s.Span.Start);
                 return After(whole.First, whole.At);
             }
             case "address": {

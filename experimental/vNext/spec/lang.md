@@ -445,8 +445,8 @@ synchronization takes both, as bare `u64`s, side by side.
 ```puck
 module Fields
 export struct Cursor { rest: [u8] }
-struct Pair { key: u32 value: u32 }
 
+// The text up to the next stop, which the cursor then passes; none without one.
 export fn until(r: &Cursor, stop: u8) -> [u8]? {
   let text = r.rest
   for i in 0..length(text) bound 4294967295 {
@@ -459,40 +459,42 @@ export fn until(r: &Cursor, stop: u8) -> [u8]? {
 }
 export fn sum(data: [u8], last: &[u8; 4]) -> u32 {
   let count = load(u32, data) else { return 0 }
-  let pairs = [Pair; count](data[4..]) else { return 0 }
-  var total: u32 = 0
-  for i in 0..length(pairs) bound 4294967295 { total = wrap(total + pairs[i].value) }
+  let line = stack(Cursor)
+  line.rest = data[4..] else { return 0 }
+  var total = count
+  while length(line.rest) > 0 bound 4294967295 {
+    let word = until(&line, 32) else { break }
+    total = wrap(total + u32(length(word)))
+  }
   last[0] = u8(total & 255)
   return total
 }
 ```
 
 - **A view** `[T]` is an address and how many `T` lie there, and only reads them. `&[T]` writes them too, passes as a `[T]` of the same `T`, and is
-  passed on as `&last`. What is reached through a view that only reads only reads.
-- `length(v)` is its elements and `size(v)` its bytes, 2^47 at most, so either and one more is a `u64` without a question.
+  passed on as `&last`. What is reached through a view that only reads only reads. `[T; 4]` has its length in its type, and any view proved to have 4 passes as one.
+- `length(v)` is its elements and `size(v)` its bytes, 2^32 − 1 at most: as many as a loop's `bound` may be.
 - **Where they come from.** Text, without the zero that ends it, a constant table, and an array in state or in a struct in memory. `stack([u8; 64])` is zeroed
-  memory of the function's own, and `stack(Cursor)` a struct there, as a reference to it.
+  memory of the function's own, and `stack(Cursor)` a struct there, as a reference to it. `claim([T], p, n)` is the author's word that `n` `T` lie at the address `p`, and
+  `address(v)` gives the address back. Nobody checks either, so both are node code.
 - `v[i]` is an element, read or assigned, whole or by a member, and `&v[i]` refers to one that is a struct. `v[a..b]` is the part from `a` up to but not
-  including `b`, and `v[a..]` the rest.
-- **Bytes.** `load(u32, v)` and `store(u32, v, x)` take the number that begins a view of bytes, at any address. `[T; n](v)` is a view of the first `n` `T` in bytes and
-  `[T](v)` of as many whole ones as they have; they must begin at a multiple of `T`'s alignment. `&[T](v)` writes. `[u8](v)` is the bytes of a `v` whose `T`
-  has no gaps and no addresses. Bytes become whole numbers, enums, sets, and arrays and structs of them, and nothing that some bytes are not: no `bool`, fraction, address or view.
-- `claim([T], p, n)` is the author's word that `n` `T` lie at the address `p`, and `address(v)` gives the address back. Nobody checks either, so both are node code.
+  including `b`, and `v[a..]` the rest. `load(u32, v)` and `store(u32, v, x)` take the number that begins a view of bytes, at any address: a whole number, an enum or a set,
+  and nothing that some bytes are not, as a `bool`, a fraction, an address or a view.
 - **Each access lies inside,** proved, or the `let`, `var` or assignment it stands in ends with `else { ... }`, which leaves by `return`, `break` or `continue` where one does not. The
   `else` answers for every access and call to its left, in order. Elsewhere, in a condition, an argument or behind an `and`, an access is proved.
 - **`T?`** is the result of a function that may have no answer, by `return none`. Such a call stands where an `else` does. Nothing else has that type.
-- **What is proved** comes from ranges (§4) and from facts `a + k <= b` between names: numbers, and the lengths and sizes of views that have a name. A comparison teaches one,
-  as do a `for`'s counter, adding or taking away a constant, `min`, `max`, a part, and an access gone past. Numbers in memory have no name; take one out by `let`. What stands in `wrap` or `sat`
-  teaches only where there was nothing to wrap. An assignment forgets what was known of its name, a loop what was known of all its body assigns, and the end of a loop teaches
-  nothing, since its `bound` may have ended it. `a - b` asks these facts too.
-- **A place** is a reference, a view whose type says its length, `&[u64; 8]`, or one whose elements hold views, `&[[u8]]`. It stands in a parameter or a `let` and nowhere else, so it has one origin. Any view
-  proved to have 8 elements passes as a `[T; 8]`.
+- **What is proved** comes from ranges (§4) and from one kind of fact, `a + k <= b` of two `u64`s that have names, where the length of a view with a name is one.
+  A comparison teaches it, `let x = y + k` that `x` is at most that, and a `for` that its counter is below the end it began with. What is at most `min(y, z)` is at most either. Numbers in memory
+  have no name; take one out by `let`. What stands in `wrap` or `sat` teaches nothing. An assignment forgets what was known of its name, a loop what was known of all that its body
+  assigns, and a loop's end teaches nothing, since its `bound` may have ended it.
+- **A place** is a reference, a view whose type says its length, or one whose elements hold views, `&[[u8]]`. It stands in a parameter or a `let` and nowhere else, so it has one origin.
 - **A buffer ends with its function.** No view of one, or of an array in one, is returned, stored in a place that is not the function's own, or given to a call beside such a place that could keep it.
-- Views stand in no state, input, constant, cell or foreign call. An export takes them, and gives one view or one number, either with a `?` (`abi.md` §1).
-- A tick may call what only reads through views. Whether bytes lie at a multiple of something is node code's to ask, since it differs from machine to machine; `load` does not ask it.
+- Two views may lie over one another: each load sees every store before it, and no pass takes anything else for granted.
+- Views stand in no state, input, constant, cell or foreign call. An export takes them, and gives one view or one number, either with a `?` (`abi.md` §1). A tick may call
+  what only reads through views. Writing through one is node code.
 
 The facts are ABCD's inequality graph (Bodík, Gupta and Sarkar, PLDI 2000), asked on demand and without a solver, so every compiler answers alike; that an access is proved or refused and never
-checked in silence is Wuffs'. `let ... else` is Rust's, and `T?` Zig's. `design/views` has the programs that must not pass.
+checked in silence is Wuffs'. `let ... else` is Rust's, and `T?` Zig's. Why, and what it costs: `design/views.md`.
 
 ## Diagnostics
 

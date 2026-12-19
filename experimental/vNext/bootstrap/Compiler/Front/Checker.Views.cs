@@ -133,108 +133,45 @@ public sealed partial class Checker {
 
     // ---- what is known
 
-    /// <summary>A whole number as a name some times over and a constant, where what it was made of is proved: what wraps or saturates is no fact (spec/lang.md §11).</summary>
-    static (Term? Name, BigInteger Plus)? Linear(Expr e) {
-        switch (e) {
-            case Literal { Type.Scalar.IsInt: true } l:
-                return (null, l.Range.Low);
-            case Read { Place: { Lane: < 0, Count: 1, Root: { Kind: not VariableKind.Old } root } p } when e.Type.Scalar is { IsInt: true }:
-                return (new Term(root, p.Leaf, 1), 0);
-            case Sequence q:
-                return Linear(q.Then);
-            case Cast { Op: ConvertOp.Convert or ConvertOp.Wrap, A: var a } when a.Type.Scalar is { IsInt: true } && e.Type.Scalar is { IsInt: true } t && a.Range.Within(Range.Of(t)):
-                return Linear(a);
-            case Operate { Mode: Mode.Proved, Op: Arith.Add or Arith.Sub } o when e.Type.Scalar is { IsInt: true } && Linear(o.A) is var (x, p) && Linear(o.B) is var (y, q):
-                return y is null ? (x, o.Op == Arith.Add ? p + q : p - q) : x is null && o.Op == Arith.Add ? (y, p + q) : null;
-            case Operate { Mode: Mode.Proved, Op: Arith.Mul } o when e.Type.Scalar is { IsInt: true } && Linear(o.A) is var (x, p) && Linear(o.B) is var (y, q):
-                return y is null && q > 0 ? (x is { } n ? n with { Times = n.Times * q } : null, p * q) : x is null && p > 0 ? (y is { } m ? m with { Times = m.Times * p } : null, p * q) : null;
-            default:
-                return null;
-        }
-    }
+    /// <summary>A u64 as a name and a constant, where what it was made of is proved: what wraps or saturates is no fact (spec/lang.md §11).</summary>
+    static (Term Name, BigInteger Plus)? Linear(Expr e) => e.Type != Ty.U64 ? null : e switch {
+        Literal l => (default, l.Range.Low),
+        Read { Place: { Lane: < 0, Count: 1, Root: { Kind: not VariableKind.Old } root } p } => (new Term(root, p.Leaf), 0),
+        Sequence q => Linear(q.Then),
+        Operate { Mode: Mode.Proved, Op: Arith.Add or Arith.Sub, B: Literal by } o when Linear(o.A) is var (x, p) => (x, o.Op == Arith.Add ? p + by.Range.Low : p - by.Range.Low),
+        Operate { Mode: Mode.Proved, Op: Arith.Add, A: Literal by } o when Linear(o.B) is var (x, p) => (x, p + by.Range.Low),
+        _ => null,
+    };
 
-    /// <summary>Whether <c>a + k &lt;= b</c> is proved, by the two ranges alone or by what is known of their names.</summary>
+    /// <summary>What a number is at most: itself, and each side of a least of two.</summary>
+    static IEnumerable<Expr> Over(Expr e) => e switch {
+        Sequence q => Over(q.Then),
+        Operate { Op: Arith.Min } m => [e, .. Over(m.A), .. Over(m.B)],
+        _ => [e],
+    };
+
+    /// <summary>Whether <c>a + k &lt;= b</c> is proved, by the two ranges alone or by what is known of their names. What has no name is at most the end of its range.</summary>
     bool Proves(Expr a, BigInteger k, Expr b) {
-        if (a.Range.High + k <= b.Range.Low) {
-            return true;
-        }
-        // The least of two is at most either, and the greatest at least either; what is past one of two is past both ways it may come out.
-        switch (a, b) {
-            case (Operate { Op: Arith.Min } m, _): return Proves(m.A, k, b) || Proves(m.B, k, b);
-            case (Operate { Op: Arith.Max } m, _): return Proves(m.A, k, b) && Proves(m.B, k, b);
-            case (_, Operate { Op: Arith.Max } m): return Proves(a, k, m.A) || Proves(a, k, m.B);
-            case (_, Operate { Op: Arith.Min } m): return Proves(a, k, m.A) && Proves(a, k, m.B);
-        }
-        // What has no name is at most the end of its range, and at least the other.
-        var (x, p) = Linear(a) ?? (null, a.Range.High);
-        var (y, q) = Linear(b) ?? (null, b.Range.Low);
-        return flow.Proves(x, k + p - q, y);
+        var (y, q) = Linear(b) ?? (default, b.Range.Low);
+        return a.Range.High + k <= b.Range.Low || Over(a).Any(o => (Linear(o) ?? (default, o.Range.High)) is var (x, p) && flow.Proves(x, k + p - q, y));
     }
 
     /// <summary>Learns <c>a + k &lt;= b</c> from code that was gone past where it holds.</summary>
     void Learn(Expr a, BigInteger k, Expr b) {
-        if (Linear(a) is var (x, p) && Linear(b) is var (y, q)) {
-            flow.Learn(x, k + p - q, y);
-        } else if (Linear(a) is var (only, r)) {
-            flow.Learn(only, k + r - b.Range.High, null);
-        } else if (Linear(b) is var (sole, s)) {
-            flow.Learn(null, k + a.Range.Low - s, sole);
-        }
-    }
-
-    /// <summary>What a comparison that holds says of the two sides together. A lesser of two is less than either, and more than a greater is more than both.</summary>
-    void Compare(Cmp op, Expr a, Expr b) {
-        if (a.Type.Scalar is not { IsInt: true }) {
-            return;
-        }
-        switch (op) {
-            case Cmp.Gt or Cmp.Ge:
-                Compare(op == Cmp.Gt ? Cmp.Lt : Cmp.Le, b, a);
-                return;
-            case Cmp.Eq:
-                Compare(Cmp.Le, a, b);
-                Compare(Cmp.Le, b, a);
-                return;
-            case Cmp.Ne:
-                return;
-        }
-        if (b is Operate { Op: Arith.Min } least) {
-            Compare(op, a, least.A);
-            Compare(op, a, least.B);
-        } else if (a is Operate { Op: Arith.Max } most) {
-            Compare(op, most.A, b);
-            Compare(op, most.B, b);
-        } else {
-            Learn(a, op == Cmp.Lt ? 1 : 0, b);
-        }
-    }
-
-    /// <summary>What a name is to others once it holds this value: what it was before is already forgotten, so a value made of the name itself teaches its range alone.</summary>
-    void Named(Place place, Expr value) {
-        if (place.Type.Scalar is not { IsInt: true } || place.Lane >= 0) {
-            return;
-        }
-        var name = new Read(place);
-        bool Mentions(Expr e) => Linear(e) is ({ } t, _) && t.Root == place.Root && t.Leaf == place.Leaf;
-        void Below(Expr lesser, Expr greater, BigInteger k) {
-            if (!Mentions(lesser == (Expr)name ? greater : lesser)) {
-                Learn(lesser, k, greater);
+        foreach (var o in Over(b)) {
+            if (Linear(a) is var (x, p) && Linear(o) is var (y, q)) {
+                flow.Learn(x, k + p - q, y);
             }
         }
-        while (value is Sequence q) {
-            value = q.Then;
+    }
+
+    /// <summary>What a comparison that holds says of the two sides together.</summary>
+    void Compare(Cmp op, Expr a, Expr b) {
+        if (op is Cmp.Lt or Cmp.Le or Cmp.Eq) {
+            Learn(a, op == Cmp.Lt ? 1 : 0, b);
         }
-        if (Linear(value) is not null) {
-            Below(name, value, 0);
-            Below(value, name, 0);
-        } else if (value is Operate { Op: Arith.Min } least) {
-            Below(name, least.A, 0);
-            Below(name, least.B, 0);
-        } else if (value is Operate { Op: Arith.Max } most) {
-            Below(most.A, name, 0);
-            Below(most.B, name, 0);
-        } else if (value is Operate { Op: Arith.Sub, Mode: Mode.Proved } less) {
-            Below(name, less.A, less.B.Range.Low);  // which may be below nothing, and then the name may be more than what it was taken from
+        if (op is Cmp.Gt or Cmp.Ge or Cmp.Eq) {
+            Learn(b, op == Cmp.Gt ? 1 : 0, a);
         }
     }
 
@@ -255,28 +192,35 @@ public sealed partial class Checker {
             ahead!.Add(store);
             e = name;
         }
-        if (t.IsSigned && e.Range.Low < 0 && !Inside(Constant(e.Type, 0), 0, e, "R011", s.Span, () => $"this is proved only to lie from {e.Range.Low}, and a view has nothing before its start", $"max({s.Text}, 0)")) {
+        if (t.IsSigned && e.Range.Low < 0 && !Inside(Constant(e.Type, 0), 0, e, "R011", s.Span, () => $"this is proved only to lie from {e.Range.Low}, and a view has nothing before its start", Replace(s.Span, $"max({s.Text}, 0)"))) {
             return null;
         }
         var (low, high) = (BigInteger.Max(0, e.Range.Low), e.Range.High);
         return e.Type == Ty.U64 ? e : e is Literal ? Number(low) : new Cast(Ty.U64, t.IsSigned ? ConvertOp.Wrap : ConvertOp.Convert, e) { Range = new Range(low, high) };
     }
 
-    /// <summary>Asks that <c>a + k &lt;= b</c>: proved, or checked by the <c>else</c> that stands after it, or refused.</summary>
-    bool Inside(Expr a, BigInteger k, Expr b, string code, Span span, Func<string> problem, string? fix = null) {
+    /// <summary>Asks that <c>a + k &lt;= b</c>, of a k that is 0 or 1: proved, or checked by the <c>else</c> that stands after it, or refused.</summary>
+    bool Inside(Expr a, int k, Expr b, string code, Span span, Func<string> problem, Edit fix) {
         if (Proves(a, k, b)) {
             proved.Add((a, k, b));
             return true;
         }
         if (failing is not null) {
-            // Both are numbers of one type that k does not carry past it: a view's length and size lie far below a u64's end.
-            Fail(k.IsZero ? new Comparison(Cmp.Le, a, b) : k.IsOne ? new Comparison(Cmp.Lt, a, b)
-                : new Comparison(Cmp.Le, Constant(a.Type, k), b) is var least && a is Literal { Range.Low.IsZero: true } ? least : new Logic(true, least, new Comparison(Cmp.Le, a, new Operate(b.Type, Arith.Sub, Mode.Wrap, b, Constant(b.Type, k)))));
-            Learn(a, k, b);
+            Fail(new Comparison(k == 0 ? Cmp.Le : Cmp.Lt, a, b));
             return true;
         }
-        Error(code, span, problem(), fix is null ? Stand(span, "0") : Replace(span, fix));
+        Error(code, span, problem(), unstored ?? fix);
         return false;
+    }
+
+    /// <summary>What stands in for a statement that stores, while the place it stores in is bound: without the place there is nothing to do.</summary>
+    Edit? unstored;
+
+    T Storing<T>(Span statement, Func<T> bind) {
+        unstored = Stand(statement, "");
+        var made = bind();
+        unstored = null;
+        return made;
     }
 
     /// <summary>The address an access makes, with what was proved for it. A number that a call gives is not asked twice.</summary>
@@ -301,7 +245,7 @@ public sealed partial class Checker {
             v = v with { First = null };
         }
         if (AsCount(s.Nodes[1]) is not { } i
-            || !Inside(i, 1, v.Length, "R011", s.Nodes[1].Span, () => $"this index is not proved to lie in '{s.Nodes[0].Text}': it may be {Said(i)}, and the view has {Said(v.Length)} elements; ask with an if, or give the let or the assignment an else")) {
+            || !Inside(i, 1, v.Length, "R011", s.Nodes[1].Span, () => $"this index is not proved to lie in '{s.Nodes[0].Text}': it may be {Said(i)}, and the view has {Said(v.Length)} elements; ask with an if, or give the let or the assignment an else", Stand(s.Span, Zero(v.Type.Element)))) {
             return UnknownValue;
         }
         return Through(v.Type.Element, After(v.First, Vouch(new Advance(v.At, i, v.Type.Stride))), !v.Type.Writes);
@@ -331,18 +275,18 @@ public sealed partial class Checker {
         if (AsCount(s.Nodes[1]) is not { } a) {
             return UnknownValue;
         }
-        var b = v.Length;
+        var (b, empty) = (v.Length, Stand(s.Span, $"{s.Nodes[0].Text}[0..0]"));
         if (s.Nodes.Count > 2) {
             if (AsCount(s.Nodes[2]) is not { } end) {
                 return UnknownValue;
             }
             b = end;
-            if (!Inside(b, 0, v.Length, "R011", s.Nodes[2].Span, () => $"this end is not proved to lie in '{s.Nodes[0].Text}': it may be {Said(b)}, and the view has {Said(v.Length)} elements; ask with an if, or give the let or the assignment an else")) {
+            if (!Inside(b, 0, v.Length, "R011", s.Nodes[2].Span, () => $"this end is not proved to lie in '{s.Nodes[0].Text}': it may be {Said(b)}, and the view has {Said(v.Length)} elements; ask with an if, or give the let or the assignment an else", empty)) {
                 return UnknownValue;
             }
         }
         if (!Inside(a, 0, b, s.Nodes.Count > 2 ? "R012" : "R011", s.Nodes[1].Span, () => s.Nodes.Count > 2 ? $"this part may end before it begins: it begins at {Said(a)} and ends at {Said(b)}"
-            : $"this start is not proved to lie in '{s.Nodes[0].Text}': it may be {Said(a)}, and the view has {Said(v.Length)} elements; ask with an if, or give the let or the assignment an else")) {
+            : $"this start is not proved to lie in '{s.Nodes[0].Text}': it may be {Said(a)}, and the view has {Said(v.Length)} elements; ask with an if, or give the let or the assignment an else", empty)) {
             return UnknownValue;
         }
         var none = a is Literal { Range.High.IsZero: true };
@@ -378,76 +322,10 @@ public sealed partial class Checker {
 
     // ---- making one
 
-    /// <summary><c>[T; n](v)</c>, <c>[T](v)</c> and, after <c>&amp;</c>, the ones that write: bytes as what lies in them, and back.</summary>
-    Expr Retold(Syntax s, bool writes) {
-        if (Made(s.Nodes[0]) is not var (element, written)) {
-            return UnknownValue;
-        }
-        if (!Counted(s, s.Nodes[0].Text, 1) || Source(ArgumentsOf(s)[0].Value, s) is not { } v) {
-            return UnknownValue;
-        }
-        if (v.First is not null) {
-            if (ahead is null) {
-                return Bad("T020", s.Span, "give this view a name by let, and then make another of it", Stand(s.Span, "0"));
-            }
-            ahead.Add(v.First);
-        }
-        if (writes && !v.Type.Writes) {
-            return Bad("N011", s.Span, $"{v.Type} only reads, so nothing made of it writes", Stand(s.Span, "0"));
-        }
-        var type = new Ty.View(element, writes);
-        if (element == Byte) {
-            if (!IsWhole(v.Type.Element) || writes && !v.Type.Element.IsTotal) {
-                return Bad("T031", s.Span, writes ? $"a byte written into {v.Type.Element} may make it no {v.Type.Element}; write its values" : $"{v.Type.Element} holds an address, or has bytes between its members that nobody wrote", Stand(s.Span, "0"));
-            }
-            return View(type, v.At, Scaled(v.Length, v.Type.Stride));
-        }
-        if (v.Type.Element != Byte) {
-            return Bad("T001", ArgumentsOf(s)[0].Value.Span, $"only bytes become {element}s, and this is {v.Type}", Stand(s.Span, "0"));
-        }
-        if (!element.IsTotal) {
-            return Bad("T031", s.Nodes[0].Span, $"bytes may be no {element}: they become whole numbers, enums, sets, and arrays and structs of them; read the numbers and make the value", Stand(s.Span, "0"));
-        }
-        var (_, align) = Measure.Of(element.InMemory(), LayoutRule.State);
-        Expr length;
-        if (written is { } count) {
-            if (AsCount(count) is not { } n) {
-                return UnknownValue;
-            }
-            length = n;
-            if (!Inside(n, 0, Whole(v.Length, type.Stride), "R011", count.Span, () => $"this many {element}s are not proved to lie in '{ArgumentsOf(s)[0].Value.Text}', which has {Said(v.Length)} bytes; give the let or the assignment an else")) {
-                return UnknownValue;
-            }
-            Learn(Scaled(n, type.Stride), 0, v.Length);
-        } else {
-            length = Whole(v.Length, type.Stride);
-        }
-        if (align > 1) {
-            // Where bytes lie is no number of a program's: another machine has them elsewhere.
-            if (where is Where.Tick or Where.Migrate || failing is null) {
-                return where is Where.Tick or Where.Migrate ? Bad("E002", s.Span, $"whether bytes lie where a {element} may differs from machine to machine; read them by load, which takes any address", Stand(s.Span, "0"))
-                    : Bad("R011", s.Span, $"{element} lies at multiples of {align}, and nothing says that these bytes do; give the let or the assignment an else, or read by load, which takes any address", Stand(s.Span, "0"));
-            }
-            current.Node ??= $"it asks whether bytes lie where a {element} may, which differs from machine to machine";
-            Fail(new Comparison(Cmp.Eq, new Operate(Ty.U64, Arith.And, Mode.Proved, new Cast(Ty.U64, ConvertOp.Convert, v.At), Number(align - 1)), Number(0)));
-        }
-        return View(type, Vouch(v.At), length);
-    }
-
     static readonly Ty Byte = new Ty.Plain(PType.Of(Kind.U8));
-
-    /// <summary>How many whole elements so many bytes are.</summary>
-    static Expr Whole(Expr bytes, int stride) => stride == 1 ? bytes : bytes is Literal l ? Number(l.Range.Low / stride)
-        : new Operate(Ty.U64, Arith.Div, Mode.Proved, bytes, Number(stride)) { Range = new(bytes.Range.Low / stride, bytes.Range.High / stride) };
 
     static Expr Scaled(Expr count, int stride) => stride == 1 ? count : count is Literal l ? Number(l.Range.Low * stride)
         : new Operate(Ty.U64, Arith.Mul, Mode.Proved, count, Number(stride)) { Range = new(count.Range.Low * stride, count.Range.High * stride) };
-
-    /// <summary>Whether every byte of a type is of some number in it, and of no address: so its bytes say what it is, on every machine.</summary>
-    static bool IsWhole(Ty type) {
-        static int Sum(Ty t) => t switch { Ty.Array a => a.Count * Sum(a.Element), Ty.Record r => r.Members.Sum(m => Sum(m.Type)), _ => Measure.Of(t.InMemory(), LayoutRule.State).Size };
-        return !type.HoldsView && type.Parts.All(p => p.Kind != Kind.Ptr) && Sum(type) == Measure.Round(Measure.Of(type.InMemory(), LayoutRule.State).Size, Measure.Of(type.InMemory(), LayoutRule.State).Align);
-    }
 
     /// <summary><c>claim([T], p, n)</c>: the author's word for what lies at an address, which no one checks but its size.</summary>
     Expr Claimed(Syntax s) {
@@ -458,13 +336,12 @@ public sealed partial class Checker {
             return diagnostics.Any ? UnknownValue : Bad("T001", type.Span, "claim names what lies at an address as a view, [T] or &[T], and then says how many", Replace(type.Span, "[u8]"));
         }
         Node(s.Span, "it says what lies at an address");
-        module.Claims.Add(s.Span.Start);
         var at = Unwrapped(() => Coerce(Bind(args[1].Value, Ty.Ptr), Ty.Ptr, args[1].Value.Span));
         if (at.Type.IsUnknown || AsCount(args[2].Value) is not { } n) {
             return UnknownValue;
         }
         var view = new Ty.View(element, writes);
-        return Inside(n, 0, Number(view.Lengths.High), "R011", args[2].Value.Span, () => $"a view has at most {view.Lengths.High} elements of {view.Stride} bytes, 2^47 bytes together, and this may be {Said(n)}", $"min({args[2].Value.Text}, {view.Lengths.High})")
+        return Inside(n, 0, Number(view.Lengths.High), "R011", args[2].Value.Span, () => $"a view has at most {view.Lengths.High} elements of {view.Stride} bytes, 2^32 - 1 bytes together, and this may be {Said(n)}", Replace(args[2].Value.Span, $"min({args[2].Value.Text}, {view.Lengths.High})"))
             ? View(view, Vouch(at), n) : UnknownValue;
     }
 
@@ -500,7 +377,7 @@ public sealed partial class Checker {
     // ---- fitting
 
     /// <summary>Whether a view of bytes holds a number of this type at its start.</summary>
-    bool Start(Ty type, Seen bytes, Syntax s, Syntax named) {
+    bool Start(Ty type, Seen bytes, Syntax s, Syntax named, Edit fix) {
         if (bytes.Type.Element != Byte) {
             Error("T001", s.Span, $"a number is read from bytes, and this is {bytes.Type}; name an element", Stand(s.Span, "null"));
             return false;
@@ -510,7 +387,7 @@ public sealed partial class Checker {
             return false;
         }
         var size = Measure.Of(type.InMemory(), LayoutRule.State).Size;
-        return Inside(Number(0), size, bytes.Length, "R011", s.Span, () => $"{(size == 1 ? "a byte is" : $"{size} bytes are")} not proved to lie here: this view has {Said(bytes.Length)} bytes; ask with an if, or give the let or the assignment an else");
+        return Inside(Number(size), 0, bytes.Length, "R011", s.Span, () => $"{(size == 1 ? "a byte is" : $"{size} bytes are")} not proved to lie here: this view has {Said(bytes.Length)} bytes; ask with an if, or give the let or the assignment an else", fix);
     }
 
     /// <summary>A view, an array in memory or a table, for what asks of the whole; null where the syntax is none of them.</summary>
@@ -534,7 +411,8 @@ public sealed partial class Checker {
             return Bad("N011", span, $"this only reads, and {to} writes", Stand(span, "0"));
         }
         if (to.Count is { } n && !(v.Length.Range.Low == n && v.Length.Range.High == n)) {
-            if (!Inside(Number(n), 0, v.Length, "R011", span, () => $"this is not proved to have {n} elements: it may have {Said(v.Length)}") || !Inside(v.Length, 0, Number(n), "R011", span, () => $"this is not proved to have {n} elements: it may have {Said(v.Length)}")) {
+            string Other() => $"this is not proved to have {n} elements: it may have {Said(v.Length)}";
+            if (!Inside(Number(n), 0, v.Length, "R011", span, Other, Stand(span, "0")) || !Inside(v.Length, 0, Number(n), "R011", span, Other, Stand(span, "0"))) {
                 return UnknownValue;
             }
         }

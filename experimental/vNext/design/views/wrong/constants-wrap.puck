@@ -1,6 +1,0 @@
-// refused R011: S4. a = 2^62 and b = c = d = 0 pass. The chain adds up to -3 * 2^62, which 64 bits hold as 2^62.
-module Wrong
-export fn wrong(v: [u8], a: u64, b: u32, c: u32, d: u32) -> u8 {
-  if a <= u64(b) + 4611686018427387904 and u64(b) <= u64(c) + 4611686018427387904 and u64(c) <= u64(d) + 4611686018427387904 and u64(d) <= length(v) { return v[a] }
-  return 0
-}

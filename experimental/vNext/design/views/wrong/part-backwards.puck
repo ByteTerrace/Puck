@@ -1,6 +1,0 @@
-// refused R012: S4. Both ends lie in v and nothing says a <= b: v[8..3] would have 2^64 - 5 elements.
-module Wrong
-export fn wrong(v: [u8], a: u64, b: u64) -> u64 {
-  if a <= length(v) and b <= length(v) { return length(v[a..b]) }
-  return 0
-}

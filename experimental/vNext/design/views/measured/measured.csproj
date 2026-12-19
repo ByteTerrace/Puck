@@ -1,8 +1,0 @@
-<Project Sdk="Microsoft.NET.Sdk">
-  <!-- Build bootstrap/Laws first: this times what its compiler makes. -->
-  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net11.0</TargetFramework><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings><AllowUnsafeBlocks>true</AllowUnsafeBlocks></PropertyGroup>
-  <ItemGroup>
-    <Reference Include="../../../bootstrap/Laws/bin/Release/net11.0/Puck.*.dll" />
-    <Reference Include="../../../bootstrap/Laws/bin/Release/net11.0/puckc.dll" />
-  </ItemGroup>
-</Project>

@@ -1,8 +1,0 @@
-// refused E011: an array in a struct on the stack is the stack's.
-module Wrong
-struct Box { view: [u8] }
-struct Named { name: [u8; 64] }
-fn wrong(box: &Box) {
-  let mine = stack(Named)
-  box.view = mine.name
-}

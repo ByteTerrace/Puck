@@ -1,5 +1,0 @@
-// refused R011: a u32 takes 4 bytes.
-module Wrong
-export fn wrong(v: &[u8]) {
-  if length(v) >= 3 { store(u32, v, 1) }
-}

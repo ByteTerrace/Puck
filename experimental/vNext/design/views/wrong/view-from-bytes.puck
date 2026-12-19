@@ -1,7 +1,0 @@
-// refused T031: S3. Whoever wrote the bytes would choose the address and the length.
-module Wrong
-struct Line { text: [u8] }
-export fn wrong(data: [u8]) -> u64 {
-  let line = [Line; 1](data) else { return 0 }
-  return length(line[0].text)
-}

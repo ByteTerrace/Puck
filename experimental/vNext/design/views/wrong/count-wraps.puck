@@ -1,8 +1,0 @@
-// gives 0: wrong(bytes 8, 2305843009213693952): S1. 2^61 pairs of 8 bytes are 2^64, which is 0 when it wraps.
-module Wrong
-struct Pair { key: u32 value: u32 }
-export fn wrong(data: [u8], count: u64) -> u32 {
-  let pairs = [Pair; count](data) else { return 0 }
-  if length(pairs) == 0 { return 0 }
-  return pairs[0].key | 1
-}

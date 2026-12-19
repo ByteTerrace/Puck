@@ -1,4 +1,0 @@
-// refused E011: S5. The caller's struct outlives the buffer.
-module Wrong
-struct Box { view: [u8] }
-fn wrong(box: &Box) { box.view = stack([u8; 64]) }

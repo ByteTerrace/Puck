@@ -1,5 +1,0 @@
-// refused N011: [u8] only reads. Take &[u8] to write.
-module Wrong
-export fn wrong(v: [u8]) {
-  if length(v) > 0 { v[0] = 1 }
-}

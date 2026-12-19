@@ -166,9 +166,6 @@ public sealed class ModuleSymbol(string name, Syntax syntax) {
     public List<string> Cells { get; } = [];
     public List<ExternalSymbol> Externals { get; } = [];
     public List<string> Imports { get; } = [];
-    /// <summary>Where its text gives the author's word for a view (<c>claim</c>), and where it gives a view up for its address: what nobody checks (spec/lang.md §11).</summary>
-    public HashSet<int> Claims { get; } = [];
-    public HashSet<int> Bared { get; } = [];
     public FunctionSymbol? Tick { get; set; }
     public FunctionSymbol? Migrate { get; set; }
     public FunctionSymbol? Entry { get; set; }

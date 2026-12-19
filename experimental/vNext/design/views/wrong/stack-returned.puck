@@ -1,6 +1,0 @@
-// refused E011: S5. The buffer ends with the function.
-module Wrong
-export fn wrong() -> [u8] {
-  let buffer = stack([u8; 64])
-  return buffer[0..8]
-}

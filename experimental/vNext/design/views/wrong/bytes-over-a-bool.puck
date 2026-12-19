@@ -1,9 +1,0 @@
-// refused T031: a byte written through &[u8] may be 2, which is no bool.
-module Wrong
-struct Flag { set: bool }
-export fn wrong(flags: &[Flag]) -> bool {
-  if length(flags) == 0 { return false }
-  let bytes = &[u8](flags)
-  store(u8, bytes, 2)
-  return flags[0].set
-}

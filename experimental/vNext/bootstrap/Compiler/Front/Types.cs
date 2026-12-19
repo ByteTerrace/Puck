@@ -30,8 +30,8 @@ public abstract record Ty {
     /// <see cref="Count"/> its length is in its type, and it is its address alone.
     /// </summary>
     public sealed record View(Ty Element, bool Writes, int? Count = null) : Ty {
-        /// <summary>The most bytes a view has, whoever makes it: so its length and its size and one more than either are u64s without a question.</summary>
-        public const long Most = 1L << 47;
+        /// <summary>The most bytes a view has, whoever makes it: a loop over it is never longer than a loop may be (spec/pir.md §3.1), and no sum of two lengths wraps.</summary>
+        public const long Most = uint.MaxValue;
         public override string ToString() => $"{(Writes ? "&" : "")}[{Element}{(Count is { } n ? $"; {n}" : "")}]";
         public int Stride => Formats.Measure.Of(Element.InMemory(), LayoutRule.State) is var (size, align) ? Math.Max(1, Formats.Measure.Round(size, align)) : 1;
         /// <summary>What its length may be.</summary>

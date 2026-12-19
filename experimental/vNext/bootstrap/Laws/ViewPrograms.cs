@@ -9,7 +9,7 @@ namespace Puck.Laws;
 /// <summary>
 /// Random functions over views, grown a statement at a time: what the checker refuses is left out, and what it takes must be right. Every access it proved is
 /// put to its values by the interpreter (<see cref="Lowering.Believed"/>), where each lies at the edge of what was proved as often as not; and the code must
-/// give what the interpreter does. The programs of design/views/wrong are the holes that somebody thought of, and these look for the others.
+/// give what the interpreter does. <see cref="ViewLaws"/> has the holes that somebody thought of, and these look for the others.
 /// </summary>
 public static class ViewPrograms {
     /// <summary>Writes statements. What a condition or a loop makes likely is what it then reaches, with a slip here and there that only a check would catch.</summary>
@@ -110,19 +110,6 @@ public static class ViewPrograms {
                     return Use(View(), Number(1));
                 case 7: {
                     // What the condition asks is what the arm reaches.
-                    if (Some(4)) {
-                        // By a signed number, which may lie under nothing as well as past the end.
-                        var (w, s) = (View(), Pick("x", "x", "i64(a)", "x + 1"));
-                        var low = Pick($"{s} >= 0", $"{s} > -1", $"{s} > 0", $"{s} >= -1", $"0 <= {s}");
-                        var high = Some(2) ? $"{s} < i64(length({w}))" : $"{s} < 4 and length({w}) >= 4";
-                        var signed = Some(6) ? high : $"{low} and {high}";
-                        if (Some(3)) {
-                            // A difference whose lesser part may be negative is more than what it was taken from.
-                            var (most, less) = ($"s{next++}", $"s{next++}");
-                            return Closed(() => $"let {most} = min(i64({Number(0)} & 255), {Pick("3", "100")}) let {less} = {most} - clamp(x, {Pick("-3", "-1", "0")}, 2) if {most} < i64(length({w})) and {less} >= 0 {{ sum = wrap(sum * 31 + u64({w}[{less}])) }}");
-                        }
-                        return Closed(() => $"if {signed} {{ {(Some(3) ? Use(w, s) : $"sum = wrap(sum * 31 + u64({w}[{(Some(3) ? $"wrap(u64({s}))" : Near(s))}]))")} }}");
-                    }
                     var (v, i) = (View(), Number(1));
                     var asked = rng.Next(4) switch { 0 => $"{i} + 1 <= length({v})", 1 => $"length({v}) > {i}", 2 => $"{i} <= length({v})", _ => $"{i} < length({v})" };
                     return Closed(() => $"if {(Some(4) ? $"{asked} and {Compared()}" : asked)} {{ {Inner(() => Use(v, i))} }}{(Some(3) ? $" else {{ {Inner(() => Use(View(), Number(1)))} }}" : "")}");
@@ -195,12 +182,12 @@ public static class ViewPrograms {
                 var (n, m) = (Length(rng), Length(rng));
                 ulong Any() => rng.Next(7) switch { 0 => (ulong)n, 1 => (ulong)n - 1, 2 => (ulong)m, 3 => (ulong)rng.Next(0, 9), 4 => ulong.MaxValue - (ulong)rng.Next(0, 3), 5 => 1UL << rng.Next(64), _ => (ulong)rng.Next(0, 70) };
                 var (a, b, x) = (Any(), Any(), rng.Next(4) == 0 ? (long)Any() : rng.Next(-3, 70));
-                // The views stand apart, with room around each that belongs to neither.
+                // The views stand apart or over one another, which no pass may take for granted, with room around them that belongs to neither.
                 var memory = new byte[512];
                 rng.NextBytes(memory);
                 var (doubted, machine, second) = ((byte[])memory.Clone(), (byte[])memory.Clone(), (byte[])memory.Clone());
-                var (data, out_) = (128, 320);
-                string Case() => $"program {p} of seed {seed}, over {n} and {m} bytes, a {a}, b {b}, x {x}";
+                var (data, out_) = (128, rng.Next(3) == 0 ? 128 + rng.Next(-8, 9) : 320);
+                string Case() => $"program {p} of seed {seed}, over {n} and {m} bytes, {out_ - data} apart, a {a}, b {b}, x {x}";
                 BigInteger[][] Given() => [[data], [n], [out_], [m], [a], [b], [x]];
                 BigInteger want;
                 try {

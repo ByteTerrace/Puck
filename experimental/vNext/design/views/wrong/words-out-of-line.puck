@@ -1,6 +1,0 @@
-// gives 0: wrong(bytes 16 at 1): a view of u64 begins at a multiple of 8. load(u64, data) takes any address.
-module Wrong
-export fn wrong(data: [u8]) -> u64 {
-  let words = [u64; 1](data) else { return 0 }
-  return words[0] | 1
-}

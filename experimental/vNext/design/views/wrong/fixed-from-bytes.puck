@@ -1,7 +1,0 @@
-// refused T031: S3. The bytes 00 00 00 00 00 00 00 80 are no fixed.
-module Wrong
-struct Pace { speed: fixed }
-export fn wrong(data: [u8]) -> i32 {
-  let pace = [Pace; 1](data) else { return 0 }
-  return round(abs(pace[0].speed))
-}

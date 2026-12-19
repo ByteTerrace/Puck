@@ -1,9 +1,0 @@
-// refused T026, at var w: w would be r or mine, and the store through it would reach the caller's cursor. A place stands in a parameter or a let.
-module Wrong
-struct Cursor { rest: [u8] }
-fn wrong(r: &Cursor, own: bool) {
-  let mine = stack(Cursor)
-  var w = &r
-  if own { w = &mine }
-  w.rest = stack([u8; 64])
-}

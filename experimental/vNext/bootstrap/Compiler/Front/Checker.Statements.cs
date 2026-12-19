@@ -272,10 +272,15 @@ public sealed partial class Checker {
         return value.Type.IsUnknown || variable.Type.IsUnknown ? null : Written(Whole(variable), value);
     }
 
+    /// <summary>A number has this value now, and is at most what that is.</summary>
+    void Become(Place p, Expr value) {
+        flow.Become(p, value.Range);
+        Learn(new Read(p), 0, value);
+    }
+
     Store Written(Place p, Expr value) {
         if (p.Type.Scalar is { IsFloat: false }) {
-            flow.Become(p, value.Range);
-            Named(p, value);
+            Become(p, value);
         } else if (p.Type is Ty.View { Count: null } && p.Count == 2) {
             var (length, whole) = (new Place(p.Root, p.Leaf + 1, 1, -1, Ty.U64), value);
             while (whole is Sequence q) {
@@ -283,9 +288,10 @@ public sealed partial class Checker {
             }
             // A call or a read of memory says nothing of its length but what any view's may be.
             var given = whole is Build { Parts: { Count: 2 } parts } ? parts[1] : whole is Read r ? ReadPlace(r.Place with { Leaf = r.Place.Leaf + 1, Count = 1, Type = Ty.U64 }) : null;
-            flow.Become(length, given?.Range ?? ((Ty.View)p.Type).Lengths);
-            if (given is not null) {
-                Named(length, given);
+            if (given is null) {
+                flow.Become(length, ((Ty.View)p.Type).Lengths);
+            } else {
+                Become(length, given);
             }
         } else {
             flow.Forget(p.Root);
@@ -298,7 +304,7 @@ public sealed partial class Checker {
             return null;
         }
         var (left, right) = (s.Nodes[0], s.Nodes[1]);
-        if (left.Kind != SyntaxKind.Name && PlaceOf(left) is { } memory) {
+        if (left.Kind != SyntaxKind.Name && Storing(s.Span, () => PlaceOf(left)) is { } memory) {
             return Remember(memory, left, right);
         }
         if (left.Kind != SyntaxKind.Name && InMemory(left) && Unsaid(left)) {
@@ -593,11 +599,8 @@ public sealed partial class Checker {
             bound = (long)BigInteger.Max(1, trips);
         }
         // It counts between two numbers that were made once, before it, whatever its body does to the names they were made of.
-        var (from, stop) = (new Variable("from", first.Type, VariableKind.Local, n.Span), new Variable("stop", end.Type, VariableKind.Local, n.Span));
-        foreach (var (v, e) in new[] { (from, first), (stop, end) }) {
-            flow.Become(Whole(v), e.Range);
-            Named(Whole(v), e);
-        }
+        var stop = new Variable("stop", end.Type, VariableKind.Local, n.Span);
+        Become(Whole(stop), end);
         Havoc(body);
         var counter = new Variable(s.TextOf(n), first.Type, VariableKind.Local, n.Span);
         Introduce(counter);
@@ -607,7 +610,6 @@ public sealed partial class Checker {
         // It steps by one from its first value, and PIR's loop stops at the bound whatever the end says (spec/pir.md §3.1).
         var span = new Range(first.Range.Low, BigInteger.Min(end.Range.High, first.Range.High + bound) - 1);
         flow.Know(Whole(counter), span.IsEmpty ? first.Range : span);
-        Learn(new Read(Whole(from)), 0, new Read(Whole(counter)));
         Learn(new Read(Whole(counter)), 1, new Read(Whole(stop)));
         var statements = Loop(body, result);
         flow = before;
@@ -695,7 +697,7 @@ public sealed partial class Checker {
             }
             var args = ArgumentsOf(call);
             var type = MemoryType(args[0].Value);
-            var at = Bind(args[1].Value, Ty.Ptr);
+            var at = Storing(call.Span, () => Bind(args[1].Value, Ty.Ptr));
             if (type is not null && See(at) is { } bytes) {
                 if (!bytes.Type.Writes) {
                     Error("N011", args[1].Value.Span, $"{bytes.Type} only reads; take &[u8] to write", Stand(call.Span, ""));
@@ -703,7 +705,7 @@ public sealed partial class Checker {
                 }
                 var stored = Coerce(Bind(args[2].Value, type), type, args[2].Value.Span);
                 current.Node ??= "it writes memory";
-                return Start(type, bytes, args[1].Value, args[0].Value) && !stored.Type.IsUnknown ? new MemoryWrite(type, After(bytes.First, Vouch(bytes.At)), stored) : null;
+                return Start(type, bytes, args[1].Value, args[0].Value, Stand(call.Span, "")) && !stored.Type.IsUnknown ? new MemoryWrite(type, After(bytes.First, Vouch(bytes.At)), stored) : null;
             }
             at = Coerce(at, Ty.Ptr, args[1].Value.Span);
             var value = type is null ? UnknownValue : Coerce(Bind(args[2].Value, type), type, args[2].Value.Span);
