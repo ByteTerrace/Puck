@@ -161,25 +161,28 @@ public static unsafe class X64PassLaws {
     [Law("x86/last-word-over-the-edge")]
     public static void LastWord() {
         var bytes = Enumerable.Range(1, 64).Select(i => (byte)i).ToArray();
-        foreach (var type in new[] { "u128", "vec4<u64>", "vec4<u128>" }) {
-            foreach (var step in new[] { 0, int.MaxValue }) {
-                foreach (var offset in new[] { int.MaxValue - 8, int.MaxValue - 7, int.MaxValue }) {
+        foreach (var type in new[] { "u128", "vec4<u32>", "vec4<u64>", "vec4<u128>" }) {
+            foreach (var step in new[] { int.MinValue, -1, 0, int.MaxValue }) {
+                foreach (var offset in new[] { 0, int.MaxValue - 8, int.MaxValue - 7, int.MaxValue }) {
+                    var before = step == -1 ? int.MinValue : 0;
                     var module = Read($$"""
                         module edge
                         fn @copy(%src: ptr, %dst: ptr) -> () effect node {
-                          %a = offset %src + {{step}}
-                          %b = offset %dst + {{step}}
+                          %p = offset %src + {{before}}
+                          %q = offset %dst + {{before}}
+                          %a = offset %p + {{step}}
+                          %b = offset %q + {{step}}
                           %x = load {{type}}, %a + {{offset}}
                           store %x, %b + {{offset}}
                           return
                         }
                         """);
                     // Check the selected addresses before running either access. A wrapped store could be 4 GiB off.
-                    var distance = (long)step + offset;
+                    var distance = (long)before + step + offset;
                     var offsets = new Dictionary<int, long>();
                     var (read, written) = (0, 0);
                     foreach (var op in Selector.Select(module, module.Functions.Single(), true, Native.Platform).Operations) {
-                        if (op.Code is not (Code.Address or Code.Load or Code.Store)) {
+                        if (op.Code is not (Code.Address or Code.Load or Code.Store or Code.Packed)) {
                             continue;
                         }
                         var m = op.Uses[0];
@@ -187,7 +190,8 @@ public static unsafe class X64PassLaws {
                         if (op.Code == Code.Address) {
                             offsets.Add(op.Defines.Single(), at);
                         } else {
-                            Assert.Equal(distance + 8 * (op.Code == Code.Load ? read++ : written++), at, $"{type} {op.Code} at {step} + {offset}");
+                            var loads = op.Code == Code.Load || op.PackedOp == PackedOp.Load;
+                            Assert.Equal(distance + 8 * (loads ? read++ : written++), at, $"{type} {op.Code} at {distance}");
                         }
                     }
                     var target = new byte[bytes.Length];
@@ -195,11 +199,93 @@ public static unsafe class X64PassLaws {
                     fixed (byte* src = bytes, dst = target) {
                         native.Call("copy", (nint)src - distance, (nint)dst - distance);
                     }
-                    var size = type switch { "u128" => 16, "vec4<u64>" => 32, _ => 64 };
+                    var size = type switch { "vec4<u128>" => 64, "vec4<u64>" => 32, _ => 16 };
                     Assert.Bytes(bytes[..size], target[..size], $"{type} at {step} + {offset}");
                 }
             }
         }
+        RecordsAtEnds();
+        AddressesAcrossCall();
+        FrameAtEnds();
+    }
+
+    static void RecordsAtEnds() {
+        foreach (var distance in new long[] { int.MinValue - 1L, int.MinValue, int.MaxValue - 7, int.MaxValue, int.MaxValue + 1L }) {
+            var c = FrontLaws.Compile($$"""
+                module Edge
+                struct Row { first: u64 last: u64 }
+                export fn copy(src: ptr, dst: ptr) {
+                  Row(dst + i64({{distance}})) = Row(src + i64({{distance}}))
+                }
+                """);
+            Assert.True(c.Succeeded, string.Join("\n", c.Diagnostics));
+            using var native = Native.Load(c.Modules["Edge"].Pir!, ["copy"]);
+            var bytes = Enumerable.Range(1, 16).Select(i => (byte)i).ToArray();
+            var target = new byte[16];
+            fixed (byte* src = bytes, dst = target) {
+                native.Call("copy", (nint)src - distance, (nint)dst - distance);
+            }
+            Assert.Bytes(bytes, target, $"a struct at {distance}");
+        }
+    }
+
+    // Pass and return addresses on the stack. Keep them and a packed vector live across the call.
+    static void AddressesAcrossCall() {
+        int[] scales = [1, 2, 4, 8, 9, int.MaxValue];
+        var places = (from step in new[] { int.MinValue, int.MaxValue } from scale in scales select (step, scale)).ToArray();
+        var ids = Enumerable.Range(0, places.Length);
+        string List(string prefix) => string.Join(", ", ids.Select(i => $"%{prefix}{i}"));
+        var types = string.Join(", ", ids.Select(_ => "ptr"));
+        var parameters = string.Join(", ", ids.Select(i => $"%a{i}: ptr"));
+        var text = new StringBuilder($"module across\nfn @back({parameters}) -> ({types}) effect node {{\n return {List("a")}\n}}\n"
+            + "fn @main(%self: ptr, %n: i64) -> () effect node {\n %v = load vec4<u32>, %self + 0\n");
+        foreach (var i in ids) {
+            text.Append($" %p{i} = index %self, %n, {places[i].scale}\n %q{i} = offset %p{i} + {places[i].step}\n");
+        }
+        text.Append($" {List("r")} = call @back({List("q")}) -> ({types})\n");
+        foreach (var i in ids) {
+            text.Append($" store %q{i}, %self + {16 * i}\n store %r{i}, %self + {16 * i + 8}\n");
+        }
+        text.Append($" store %v, %self + {16 * places.Length}\n return\n}}\n");
+        var module = Read(text.ToString());
+        var f = Selector.Select(module, module.Functions[1], true, Native.Platform);
+        Assert.True(f.OutgoingSlots > 0 && Allocator.Allocate(f).Slots > 2, "stack arguments, results and spills");
+        using var native = Native.Load(module, ["main"]);
+        var words = stackalloc long[2 * places.Length + 2];
+        foreach (var n in new long[] { int.MinValue - 1L, int.MinValue, -1, 1, int.MaxValue, int.MaxValue + 1L }) {
+            (words[0], words[1]) = (n, ~n);
+            native.Call("main", (nint)words, n);
+            foreach (var i in ids) {
+                var (step, scale) = places[i];
+                var expected = (long)words + n * scale + step;
+                Assert.Equal(expected, words[2 * i], $"spilled {n} * {scale} + {step}");
+                Assert.Equal(expected, words[2 * i + 1], $"returned {n} * {scale} + {step}");
+            }
+            Assert.Equal((n, ~n), (words[2 * places.Length], words[2 * places.Length + 1]), "packed spill");
+        }
+    }
+
+    // Compile only. No machine running the laws needs a gigabyte of stack.
+    static void FrameAtEnds() {
+        static FunctionCode Frame(int size, int step) {
+            var module = Read($"module deep\nfn @main() -> (ptr) effect node {{\n %p = stack {size}\n %q = offset %p + {step}\n return %q\n}}\n");
+            return Emitter.Emit(Selector.Select(module, module.Functions.Single(), true, Native.Platform));
+        }
+        // Each of these buffers separately fits the language's one MiB limit.
+        var many = Read("module deep\nfn @large(%x: u64) -> () effect node {\n"
+            + string.Concat(Enumerable.Range(0, 2048).Select(i => $" %p{i} = stack 1048576\n store %x, %p{i} + 0\n")) + " return\n}\n");
+        Assert.Refuses("R008", () => {
+            var f = Emitter.Emit(Selector.Select(many, many.Functions.Single(), true, Native.Platform));
+            throw new LawFailure($"2048 one MiB buffers gave a frame of {f.FrameBytes} bytes");
+        }, "the buffers together do not fit");
+        foreach (var (size, step) in new[] { ((1 << 30) + 16, -(1 << 30)), (int.MaxValue - 31, -(1 << 20)) }) {
+            var f = Frame(size, step);
+            Assert.Equal(size + 16, f.FrameBytes, "the buffer and two frame words");
+            var wrapped = step - size;
+            Assert.True(f.Code.AsSpan().IndexOf(BitConverter.GetBytes(wrapped)) < 0, $"rbp {step} - {size} became rbp + {wrapped}: {Convert.ToHexString(f.Code)}");
+        }
+        Assert.Refuses("R008", () => Frame(int.MaxValue - 15, 0), "the frame including its two words exceeds what FrameBytes holds");
+        Assert.Refuses("R008", () => Frame(int.MaxValue, 0), "the buffer rounds up past the last displacement");
     }
 
     static readonly string[] Whole = ["u8", "i8", "u16", "i16", "u32", "i32", "u64", "i64"];
