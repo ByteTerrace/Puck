@@ -2,6 +2,7 @@
 // (each entry's ISA-1 image and its slots) and the arena's size. check walks every list the stub reads inside the plan's
 // bytes before any accessor is used.
 module Plan
+import Bytes
 
 const magic: [u8; 8] = (80, 85, 67, 75, 80, 76, 78, 1)
 
@@ -84,6 +85,43 @@ export fn entry_offset(plan: ptr) -> u32 {
   return load(u32, plan + at + 32)
 }
 
+// The offset of the budget section's pool count: 8 u64s, the time targets, max worlds and max retiring (spec/budget.md §2).
+fn pools_at(plan: ptr) -> u64 {
+  var at = wrap(wrap(32 + u64(load(u32, plan + 16))) + u64(load(u32, plan + 20)))
+  at = wrap(at + 64)
+  let targets = load(u32, plan + at)
+  at = wrap(at + 4)
+  for t in 0..targets bound 256 {
+    at = wrap(text(plan, at) + 16)
+  }
+  return wrap(at + 8)
+}
+
+// How many pools a node plan declares (spec/budget.md §2), sorted by name.
+export fn pool_count(plan: ptr) -> u32 { return load(u32, plan + pools_at(plan)) }
+
+// The declared bytes of pool index, or 0 if there is none.
+export fn pool_bytes(plan: ptr, index: u32) -> u64 {
+  if index >= pool_count(plan) { return 0 }
+  var at = wrap(pools_at(plan) + 4)
+  for i in 0..index bound 64 {
+    at = wrap(text(plan, at) + 8)
+  }
+  return load(u64, plan + text(plan, at))
+}
+
+// The index of the pool named by the count bytes at name, or 0xFFFFFFFF.
+export fn pool_named(plan: ptr, name: ptr, count: u64) -> u32 {
+  var at = wrap(pools_at(plan) + 4)
+  let n = pool_count(plan)
+  for i in 0..n bound 64 {
+    let length = u64(load(u16, plan + at))
+    if length == count and Bytes.equal(plan + at + 2, name, min(count, 64)) { return i }
+    at = wrap(text(plan, at) + 8)
+  }
+  return 0xFFFFFFFF
+}
+
 // 0 when the plan is a world plan (kind 1, os 0) or a node plan for this platform (kind 2) whose code table and slots
 // lie inside its length bytes; 1 when it is not a plan (PUCKPLN 01), 2 when it is neither, 3 when a list leaves its
 // bytes.
@@ -110,5 +148,29 @@ export fn check(plan: ptr, length: u64, platform: u32) -> u32 {
     at = wrap(wrap(slots + 4) + 8 * m)
   }
   if kind == 2 and entry_code(plan) >= n { return 3 }
+  if kind == 2 {
+    // The budget's lists, inside the bytes: its time targets, then its pools.
+    let budget = wrap(wrap(sim + u64(load(u32, plan + 20))) + u64(load(u32, plan + 24)))
+    if budget > length { return 3 }
+    var b = wrap(wrap(sim + u64(load(u32, plan + 20))) + 64)
+    if wrap(b + 4) > budget { return 3 }
+    let targets = load(u32, plan + b)
+    if targets > 256 { return 3 }
+    b = wrap(b + 4)
+    for t in 0..targets bound 256 {
+      if wrap(b + 2) > budget { return 3 }
+      b = wrap(text(plan, b) + 16)
+    }
+    b = wrap(b + 8)
+    if wrap(b + 4) > budget { return 3 }
+    let pools = load(u32, plan + b)
+    if pools > 64 { return 3 }
+    b = wrap(b + 4)
+    for p in 0..pools bound 64 {
+      if wrap(b + 2) > budget { return 3 }
+      b = wrap(text(plan, b) + 8)
+    }
+    if b > budget { return 3 }
+  }
   return 0
 }
