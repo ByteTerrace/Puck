@@ -557,6 +557,64 @@ public static class StubLaws {
     }
 
     /// <summary>
+    /// Retirement (spec/abi.md §6, image.md §7): a plan the node unmaps stays mapped until every stub thread has been
+    /// quiescent since; a worker that goes on calling the retired plan's code until it calls quiescent is never cut off.
+    /// </summary>
+    [Law("stub/retire", Slow = true)]
+    public static void Retire() {
+        var a = Compile("module WorldA\nexport fn seven() -> u32 {\n  let s = stack(64)\n  store(u32, s, 7)\n  return load(u32, s)\n}\n");
+        var b = Compile("module WorldB\nexport fn eight() -> u32 { return 8 }\n");
+        var (imageA, imageB) = (ImageOf(a, "WorldA"), ImageOf(b, "WorldB"));
+        var world = WorldPlan(imageA, imageB);
+        var node = Compile($$"""
+            module RetireNode
+            foreign puck { fn probe() -> u32 }
+            const world: [u8; 32] = ({{Table(Digest.Of(world))}})
+            export fn run(host: Host, arena: ptr, boot: ptr) -> u32 {
+              let handle = stack(8)
+              if host.map(address(world), handle) != 0 { return 9 }
+              store(u64, arena + 32, u64(host.export(load(u64, handle), 2, 0)))
+              if host.thread(1, 0, 65536) == 0 { return 8 }
+              for i in 0..10000 {
+                let n = add(u32, arena + 40, 0)
+                if n >= 1000 { break }
+                host.wait(arena + 40, n, 1000000)
+              }
+              host.unmap(load(u64, handle))
+              exchange(u32, arena + 44, 1)
+              for i in 0..10000 {
+                if add(u32, arena + 48, 0) == 1 { break }
+                host.wait(arena + 48, 0, 1000000)
+              }
+              if add(u32, arena + 48, 0) == 1 { host.log("node: the worker kept calling the retired plan until it was quiescent", length("node: the worker kept calling the retired plan until it was quiescent")) }
+              return 0
+            }
+            export fn worker(host: Host, arena: ptr, argument: u64) -> u32 {
+              let f = ptr(load(u64, arena + 32))
+              var after: u32 = 0
+              for i in 0..10000000 bound 10000000 {
+                if probe(f) == 7 { add(u32, arena + 40, 1) }
+                if add(u32, arena + 44, 0) == 1 {
+                  after = wrap(after + 1)
+                  if after >= 100000 { break }
+                }
+              }
+              host.quiescent()
+              exchange(u32, arena + 48, 1)
+              host.wake(arena + 48, 0xFFFFFFFF)
+              return 0
+            }
+            """);
+        var nodeImage = ImageOf(node, "RetireNode");
+        var plan = NodePlan(new[] { new CodeEntry(Digest.Of(nodeImage), Seq<CodeSlot>.Empty) }, 0).Encode();
+        var store = Path.Combine(Fresh("retire"), "store");
+        foreach (var x in new[] { imageA, imageB, world, nodeImage, plan }) {
+            Put(store, x);
+        }
+        Says(Run("plan", store, Hex(Digest.Of(plan))), 0, "node: the worker kept calling the retired plan until it was quiescent\n", "puck plan");
+    }
+
+    /// <summary>
     /// The map refuses before anything runs (spec/image.md §5): bytes that are not an image, an object that does not hash to
     /// its name, a slot paired with the wrong kind (PKM21), a target of another interface (PKM22) or signature (PKM23);
     /// Formats' Binding.Check refuses the same plans.

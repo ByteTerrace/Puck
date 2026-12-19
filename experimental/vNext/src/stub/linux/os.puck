@@ -275,6 +275,9 @@ export fn wait_u32(at: ptr, expected: u32, timeout: u64) -> u32 {
   return 0
 }
 
+// The calling thread's OS id (gettid), which the stub finds its thread record by.
+export fn thread_id() -> u64 { return u64(sys_syscall(186) & 0x7FFFFFFF) }
+
 // Wakes count waiters on at (0xFFFFFFFF: all), by futex(2) FUTEX_WAKE_PRIVATE.
 export fn wake(at: ptr, count: u32) { sys_syscall(202, at, 129, min(count, 0x7FFFFFFF)) }
 
