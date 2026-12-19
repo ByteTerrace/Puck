@@ -253,7 +253,9 @@ fn wait_seen(host: Host, g: &Block, id: u64, ns: u64) -> Vk.Result {
   if id > g.pacer.seen {
     Pacer.waited(p = &g.pacer, id = id, from = from, now = host.now_ns(), done = done)
   }
-  return Device.observed(d = &g.device, result = said)
+  // Not Device.observed: RADV on X11 (Mesa 26.2-devel) answers device lost here some hundred times in 900 frames of a device that is well. One
+  // that is lost says so at the next submit or fence.
+  return said
 }
 
 /// Begins a frame: takes the worker's new swapchain at this boundary, acquires an image (bounded by 100 ms) and begins
