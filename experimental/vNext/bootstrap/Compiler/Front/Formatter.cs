@@ -103,14 +103,22 @@ public sealed class Formatter {
         return line.IndexOf("//", StringComparison.Ordinal) is >= 0 and var at ? new Note(line[at..].TrimEnd().ToString(), Math.Max(2, at), ends.Contains(token)) : null;
     }
 
-    Doc Of(int token, bool above = true, bool said = true) {
+    /// <summary>The comment at the end of a last comma's line, which stays where the comma goes; after others it is one of them, above what closes.</summary>
+    Doc[] Dropped(int comma) => After(comma) is { } note && Over(comma) is null ? [note] : [];
+
+    /// <summary>The comments above what closes, with those around a last comma that goes.</summary>
+    Above? Over(int? comma, int close) {
+        var before = comma is { } c && Over(c) is { } own ? After(c) is { } note ? own.Lines.Append((note.Text, false)) : own.Lines : [];
+        var lines = before.Concat(Over(close)?.Lines ?? []).ToList();
+        return lines.Count == 0 ? null : new Above(lines, false);
+    }
+
+    Doc Of(int token, bool above = true) {
         var parts = new List<Doc>();
         if (above && Over(token) is { } over) {
             parts.Add(over);
         }
-        if (said) {
-            parts.Add(new Word(tree.Source.Slice(tree.TokenAt(token).Span)));
-        }
+        parts.Add(new Word(tree.Source.Slice(tree.TokenAt(token).Span)));
         if (After(token) is { } note) {
             parts.Add(note);
         }
@@ -198,7 +206,7 @@ public sealed class Formatter {
         var final = items.FindLastIndex(p => p.Node is not null);
         for (var i = 0; i < items.Count; i++) {
             if (items[i].Node is null) {
-                docs.Add(Of(items[i].First, true, i < final));
+                docs.AddRange(i < final ? [Of(items[i].First)] : Dropped(items[i].First));
                 continue;
             }
             Doc gap = i > 0 && OnNewLine(items[i].First) ? Next(items[i].First) : Between;
@@ -208,8 +216,8 @@ public sealed class Formatter {
                 docs.Add(new LastComma());
             }
         }
-        if (Over(close.First) is { } over) {
-            docs.Add(Join(Next(close.First), over with { Blank = false }));
+        if (Over(final + 1 < items.Count ? items[^1].First : null, close.First) is { } over) {
+            docs.Add(Join(new Line(over.Lines[0].Blank), over));
         }
         if (open || opened > before) {
             opened++;
@@ -224,7 +232,7 @@ public sealed class Formatter {
         var final = items.FindLastIndex(p => !Separates(p));
         for (var i = 0; i < items.Count; i++) {
             if (Separates(items[i])) {
-                docs.Add(Of(items[i].First, true, i < final));
+                docs.AddRange(i < final ? [Of(items[i].First)] : Dropped(items[i].First));
                 continue;
             }
             var item = Join(i == 0 ? End : Between, Of(items[i]));
@@ -234,8 +242,8 @@ public sealed class Formatter {
             }
         }
         var close = parts[^1].First;
-        if (Over(close) is { } over) {
-            docs.Add(Join(new Line(false), over with { Blank = false }));
+        if (Over(final + 1 < items.Count ? items[^1].First : null, close) is { } over) {
+            docs.Add(Join(new Line(false), over));
         }
         return new Group(docs.Count == 0 ? Join(Of(parts[0]), Of(close, false)) : Join(Of(parts[0]), new Inner(2, new Run(docs)), End, Of(close, false)), Commented(parts[0].First, close));
     }
@@ -295,7 +303,7 @@ public sealed class Formatter {
                         if (l.Blank) { made.Append('\n'); line = made.Length; }
                         break;
                     case Note n when note is null: note = n; break;
-                    case Note n: Comments(new([(n.Text, false)], false), by); break;
+                    case Note n: note = note! with { Text = $"{note.Text}  {n.Text}", Ends = note.Ends || n.Ends }; break;  // two meet at a comma
                     case Item: begins = true; break;
                     case Above a: Comments(a, by); break;
                 }
