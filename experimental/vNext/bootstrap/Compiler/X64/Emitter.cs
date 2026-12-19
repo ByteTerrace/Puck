@@ -526,6 +526,16 @@ public sealed partial class Emitter {
             case Code.Arith when Selector.Wide(o.Kind):
                 WideArith(o);
                 break;
+            case Code.Xcr0:
+                // XGETBV reads ECX and returns EDX:EAX. TakesRdx reserves rdx, but rcx may hold a live value.
+                a.Move(R11, Gpr.Rcx);
+                a.Zero(Gpr.Rcx);
+                a.Xgetbv();
+                a.Move(Gpr.Rcx, R11);
+                a.Shifted(Shift.Left, Rdx, 32);
+                a.Arith(Alu.Or, Rax, Rdx);
+                Write(o.Defines[0], Rax);
+                break;
             case Code.Packed:
                 Packed(o);
                 break;

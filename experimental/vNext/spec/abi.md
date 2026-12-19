@@ -12,8 +12,12 @@ serves (no red zone, explicit context, the frame-pointer rule).
 
 Every call between modules, and between the stub or node and a module, uses it. It is defined per instruction set;
 v1 defines ISA 1, x86-64-v3 and PCLMULQDQ (so AVX2, BMI1, BMI2, FMA, LZCNT, MOVBE, SSE4.2; the SHA extensions only behind a CPUID check, in
-hashing only). The stub and the selector ask the processor for each of these before anything else, and name the first one it lacks
-(`src/std/cpu.puck`). **Door:** AArch64 (ISA 2, with the Switch) gets its own Puck ABI section here, built on AAPCS64's
+hashing only). The selector and stub start on the x86-64 baseline. Before using any extension they check PCLMULQDQ and
+the cumulative v2 and v3 requirements (`src/std/cpu.puck`). CPUID leaves are bounded by the basic and extended maxima.
+Only after OSXSAVE and AVX are present does XGETBV read XCR0, whose bits 1 and 2 must both be set. A refusal names
+the first missing feature and exits 1.
+
+**Door:** AArch64 (ISA 2, with the Switch) gets its own Puck ABI section here, built on AAPCS64's
 registers the way ISA 1 builds on System V's; the layout rules and PIR are already ISA-neutral, and
 `spec/arithmetic.md`'s exact results are what keep state hashes equal across ISAs.
 
@@ -33,7 +37,7 @@ registers the way ISA 1 builds on System V's; the layout rules and PIR are alrea
 | Context | passed explicitly as arguments. No thread-local storage; Puck code never reads or writes `fs` or `gs` |
 | MXCSR | `0x1F80` (all exceptions masked, round to nearest, no FTZ or DAZ) on entry to Puck code; code that changes it restores it before it calls out or returns |
 | Direction flag | clear on every call and return |
-| Upper `ymm` | `vzeroupper` before calling foreign code or returning to it |
+| Upper `ymm` | Code that writes upper lanes must clear them before calling foreign code or returning to it. The bootstrap emitter leaves them untouched |
 | Addressing | position-independent: code reaches its own text, const and binding slots `rip`-relative only (`spec/image.md` §3) |
 
 Simulation code passes only integers, fixed values and pointers, so the bytes a tick computes cannot depend on the
@@ -149,7 +153,7 @@ and pointers; aggregates by value are refused at compile time.
 - **System V:** the registers are Puck's. Stack arguments are at `[rsp + 8k]` at the `call` in argument order. For a
   variadic callee the thunk sets `al` to the number of `xmm` registers used.
 - **Both:** narrow arguments are extended as the Puck ABI requires; a narrow result is extended by the thunk after the
-  call (neither foreign ABI guarantees the upper bits); MXCSR is `0x1F80` around the call; `vzeroupper` before it.
+  call (neither foreign ABI guarantees the upper bits). MXCSR is `0x1F80` around the call. The upper-lane rule of §1 applies.
 
 **Inbound (foreign → Puck)**: only through gates (§6), which save what Puck does not preserve: on Win64 `rdi`, `rsi` and
 `xmm6`–`xmm15` (callee-saved there, caller-saved in Puck), and on both the foreign MXCSR (whose control bits are

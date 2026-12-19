@@ -6,6 +6,7 @@ namespace Puck.Compiler.X64;
 /// <summary>
 /// The thunks between the Puck ABI and the platforms' (spec/abi.md §2), one per signature and direction, generated from
 /// the convention table (<see cref="Abi.Locate"/>), so an argument's place is written once.
+/// The emitter never writes upper YMM lanes. Keep the thunks usable on the refusal path, even without AVX.
 /// </summary>
 public static class Thunks {
     // Like "in " and "out ", a name no source identifier can take.
@@ -46,7 +47,6 @@ public static class Thunks {
         frame.Take(bytes);
         frame.End();
         ParallelMove.Emit(a, s.Args.Select((_, i) => (At(to[i], false), At(from[i], true))));
-        a.ZeroUpper();
         if (s.Variadic && !win) {
             a.Move(Gpr.Rax, (ulong)Abi.VectorRegisters(s.Args));
         }
@@ -108,7 +108,6 @@ public static class Thunks {
             }
         }
         a.Call(new Symbol(SymbolKind.Function, function));
-        a.ZeroUpper();
         a.LoadControl(control);
         if (win) {
             for (var i = 0; i < 10; i++) {
@@ -144,7 +143,6 @@ public static class Thunks {
         }
         a.Call(new Symbol(SymbolKind.Function, "entry"));
         a.Move32(windows ? Gpr.Rcx : Gpr.Rdi, Gpr.Rax);
-        a.ZeroUpper();
         a.Call(Mem.Of(new Symbol(SymbolKind.Import, exit)));
         a.Trap();
         return Finish(ProcessStart, a, windows ? frame : null, 48, ["entry"]);

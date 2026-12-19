@@ -21,7 +21,7 @@ public sealed partial class Checker {
         ["shown"] = 1, ["corner"] = 1, ["load"] = 2, ["store"] = 3, ["stack"] = 1, ["address"] = 1, ["length"] = 1, ["size"] = 1,
         ["exchange"] = 3, ["add"] = 3, ["swap_if"] = 4, ["mul_wide"] = 2, ["clmul"] = 2, ["add_carry"] = 3, ["sub_borrow"] = 3,
         ["rotl"] = 2, ["rotr"] = 2, ["bswap"] = 1, ["popcount"] = 1, ["lzcnt"] = 1, ["tzcnt"] = 1,
-        ["sha256_rnds2"] = 3, ["sha256_msg1"] = 2, ["sha256_msg2"] = 2, ["cpuid"] = 2,
+        ["sha256_rnds2"] = 3, ["sha256_msg1"] = 2, ["sha256_msg2"] = 2, ["cpuid"] = 2, ["xcr0"] = 0,
     };
 
     Expr Call(Syntax s, Ty? want) {
@@ -219,6 +219,10 @@ public sealed partial class Checker {
         var need = BuiltIns.GetValueOrDefault(name, 1);
         if (!Counted(s, name, need)) {
             return UnknownValue;
+        }
+        if (name == "xcr0") {
+            Node(s.Span, "it asks which processor state the OS enables");
+            return new ReadXcr0();
         }
         var args = ArgumentsOf(s);
         var first = args[0].Value;

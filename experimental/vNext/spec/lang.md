@@ -232,6 +232,8 @@ fn line(host: Host) { host.log("ready", length("ready")) }
   `sha256_msg1(a, b)` and `sha256_msg2(a, b)` are the processor's SHA-256 steps (`pir.md` §3.6). Not every processor has them: ask
   `cpuid(leaf, subleaf)`, which gives `(eax, ebx, ecx, edx)`, or the host's `cpu()`, and keep a portable path beside them. A tick runs
   none of these, so its answer never rests on the processor.
+- In node code, `xcr0()` returns the OS-enabled processor state mask as a `u64`. Call it only after checking OSXSAVE
+  (bit 27 of `cpuid(1, 0).z`). See `abi.md` §1 for the AVX test.
 - `export fn` is what another module's `import` calls as `Words.output()`. An exported function passes numbers, bools, addresses, enums
   and references to structs. Types and constants are exported too (§10).
 - `host: Host` is the HostTable (`abi.md` §5): its entries are called by name.

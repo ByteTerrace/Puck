@@ -39,7 +39,7 @@ public readonly record struct Operand(int Register, ulong Constant) {
 
 public enum Code : byte {
     Label, Jump, JumpUnless, Turn, Moves, Parameters, Return, Call,
-    Arith, Unary, Compare, Select, Convert, Load, Store, Update, Atomic, Address, AddressOf, Buffer, MultiplyWide, MultiplyCarryless, Carry, Packed,
+    Arith, Unary, Compare, Select, Convert, Load, Store, Update, Atomic, Address, AddressOf, Buffer, MultiplyWide, MultiplyCarryless, Carry, Packed, Xcr0,
 }
 
 /// <summary>
@@ -474,6 +474,9 @@ public sealed partial class Selector {
             }
             case Conversion c when Wide(c.A.Type.Kind) || Wide(c.Result.Type.Kind):
                 PerWide(c.Result, k => wide.Convert(c.Op, c.A.Type.Kind, c.Result.Type.Kind, Wide(c.A.Type.Kind) ? WideLane(c.A, k) : [Of(c.A)[k]]));
+                break;
+            case Xcr0 x:
+                Add(new Operation(Code.Xcr0, [Define(x.Result)[0].Register], []) { Kind = Kind.U64 });
                 break;
             case MultiplyWide m: {
                 var d = Define(m.Result);

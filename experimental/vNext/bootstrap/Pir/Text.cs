@@ -165,6 +165,9 @@ public static class Printer {
             case Sha256Step h:
                 sb.Append(h.Result).Append(" = sha256.").Append(Lower(h.Op)).Append(' ').Append(Names(h.Words));
                 break;
+            case Xcr0 c:
+                sb.Append(c.Result).Append(" = xcr0");
+                break;
             case CpuId c:
                 sb.Append(c.Result).Append(" = cpuid ").Append(c.Leaf).Append(", ").Append(c.Subleaf);
                 break;

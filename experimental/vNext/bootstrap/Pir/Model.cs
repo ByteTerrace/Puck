@@ -191,6 +191,11 @@ public sealed record CpuId(Value Result, Value Leaf, Value Subleaf) : Instr {
     public override IEnumerable<Value> Uses => [Leaf, Subleaf];
 }
 
+/// <summary>Node code only: the state enabled by the OS (XGETBV with ECX = 0). Requires CPUID.1:ECX.OSXSAVE.</summary>
+public sealed record Xcr0(Value Result) : Instr {
+    public override IEnumerable<Value> Defines => [Result];
+}
+
 /// <summary>An address a constant number of bytes past another.</summary>
 public sealed record Offset(Value Result, Value Address, int Bytes) : Instr {
     public override IEnumerable<Value> Defines => [Result];

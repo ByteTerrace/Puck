@@ -645,6 +645,8 @@ public sealed class Lowering {
                     var (leaf, subleaf) = (One(q.Leaf), One(q.Subleaf));
                     return [Emit(v => new CpuId(v, leaf, subleaf), "cpu", q.Type.Held!)];
                 }
+                case ReadXcr0:
+                    return [Emit(v => new Xcr0(v), "state", PType.Of(Kind.U64))];
                 case CarryStep c: {
                     var (a, b, into) = (One(c.A), One(c.B), One(c.In));
                     var (word, over) = (new Value(Fresh("t"), PType.Of(Kind.U64)), new Value(Fresh(c.Borrow ? "borrow" : "carry"), PType.Bool));

@@ -469,12 +469,12 @@ public sealed class Assembler {
     /// <summary>One of the SHA extensions' steps (0F 38 CB to CD); two rounds read xmm0 besides.</summary>
     public void Sha256(int opcode, Xmm d, Xmm s) => Op(0, false, 0x38, opcode, (int)d, (Gpr)s);
     public void CpuId() { Byte(0x0F); Byte(0xA2); }
+    public void Xgetbv() { Byte(0x0F); Byte(0x01); Byte(0xD0); }
     public void StoreAll(Mem m, Xmm s) => Op(0, false, 1, 0x11, (int)s, m);
     public void SaveAligned(Mem m, Xmm s) => Op(0, false, 1, 0x29, (int)s, m);
     public void RestoreAligned(Xmm d, Mem m) => Op(0, false, 1, 0x28, (int)d, m);
     public void SaveControl(Mem m) => Op(0, false, 1, 0xAE, 3, m);
     public void LoadControl(Mem m) => Op(0, false, 1, 0xAE, 2, m);
-    public void ZeroUpper() { Byte(0xC5); Byte(0xF8); Byte(0x77); }
 
     // ---- layout
 

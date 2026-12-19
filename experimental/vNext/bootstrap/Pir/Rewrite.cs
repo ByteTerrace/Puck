@@ -27,6 +27,7 @@ public static class Rewrite {
             Atomic x => x with { Address = use(x.Address), Expected = x.Expected is null ? null : use(x.Expected), Operand = use(x.Operand), Result = define(x.Result) },
             Sha256Step x => x with { Words = Uses(x.Words), Result = define(x.Result) },
             CpuId x => x with { Leaf = use(x.Leaf), Subleaf = use(x.Subleaf), Result = define(x.Result) },
+            Xcr0 x => x with { Result = define(x.Result) },
             Offset x => x with { Address = use(x.Address), Result = define(x.Result) },
             PushLoad x => x with { Result = define(x.Result) },
             Lookup x => x with { Index = use(x.Index), Result = define(x.Result) },

@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics.X86;
 using Puck.Compiler;
 using Puck.Compiler.X64;
 using Puck.Formats;
@@ -28,6 +29,30 @@ public static unsafe class ProcessorLaws {
           return u64(load(u32, p + 20))
         }
         """;
+
+    [Law("std/processor-floor")]
+    public static void Floor() {
+        using var native = Native.Enter([CodeQuality.StdModules()["Cpu"]], ["lacks"]);
+        Assert.Equal((string?)null, Marshal.PtrToStringAnsi((nint)native.Call("lacks")), "this processor runs ISA 1");
+        Assert.True(Pclmulqdq.IsSupported && Bmi1.IsSupported && Avx2.IsSupported && Bmi2.IsSupported && Lzcnt.IsSupported && Fma.IsSupported, ".NET agrees");
+    }
+
+    [Law("pir/xcr0")]
+    public static void Control() {
+        const string text = """
+            module probe
+
+            fn @state() -> (u64) effect node {
+              %bits = xcr0
+              return %bits
+            }
+            """;
+        var m = Pir.Parser.Parse(text);
+        Pir.Verifier.Verify(m);
+        Assert.Equal(text.ReplaceLineEndings("\n"), Pir.Printer.Print(m).Trim(), "XCR0 reads back");
+        Assert.True(new Pir.Interpreter(m, []).Call("state")[0][0].IsZero, "the interpreter enables nothing");
+        Assert.Refuses("PIR08", () => Pir.Verifier.Verify(Pir.Parser.Parse(text.Replace("effect node", "effect sim", StringComparison.Ordinal))), "sim XCR0");
+    }
 
     [Law("std/processor-probe")]
     public static void Probe() {

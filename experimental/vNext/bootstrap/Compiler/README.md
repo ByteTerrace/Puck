@@ -39,6 +39,10 @@ Every frame begins `push rbp; mov rbp, rsp` and carries Windows unwind data made
 Windows thunks save xmm registers above the outgoing arguments. From 1 MiB on the displacement is in bytes in
 [`UWOP_SAVE_XMM128_FAR`](https://learn.microsoft.com/en-us/cpp/build/exception-handling-x64#struct-unwind_code) (`x86/last-word-over-the-edge`).
 
+**Startup.** CPUID packs its four words with SSE2, and direct lane reads use SSE2 too. `xcr0()` is a node-only
+XGETBV with ECX zero. It stays behind the source's OSXSAVE guard. The thunks use no AVX, so a machine that lacks it
+can still report the failure and exit.
+
 **Bits.** A rotate by a constant is `rorx` with an immediate, and any other `rol` or `ror` by `cl`, whose register is saved around it.
 `bswap` of a word that was just loaded, or that is then stored, is one `movbe` with the memory.
 `clmul` is a `movq` for each operand, `pclmulqdq`, and a `movq` and a `pextrq` back. It leaves the flags alone, so a chain of carries passes it.

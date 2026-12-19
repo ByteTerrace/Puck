@@ -197,6 +197,9 @@ public sealed class Interpreter(Module module, byte[] memory) {
                 // This machine claims nothing past the ISA's floor, so code that asks takes its portable path.
                 Set(c.Result, [0, 0, 0, 0]);
                 break;
+            case Xcr0 c:
+                Set(c.Result, [0]);
+                break;
             case Stack s: {
                 if (!buffers.TryGetValue(s.Result.Name, out var at)) {
                     buffers.Add(s.Result.Name, at = top);

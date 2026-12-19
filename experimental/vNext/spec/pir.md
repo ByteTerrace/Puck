@@ -200,6 +200,7 @@ Node code only (`PIR08` elsewhere): simulation may not rest on which processor r
 | `%x = sha256.msg1 %a, %b` | `Sha256Step` | each word of `%a` plus σ0 of the one after it, the last one's being `%b`'s first |
 | `%x = sha256.msg2 %a, %b` | `Sha256Step` | `%a`'s words plus σ1 of the two last of `%b`, and then of the two first just made |
 | `%x = cpuid %leaf, %subleaf` | `CpuId` | a `vec4<u32>`: what the processor says of itself, `(eax, ebx, ecx, edx)` |
+| `%x = xcr0` | `Xcr0` | a `u64` from XGETBV with ECX zero. Node code must check OSXSAVE first. The interpreter returns zero |
 
 The first three are the Intel SDM's `SHA256RNDS2`, `SHA256MSG1` and `SHA256MSG2` (volume 2), and the reference is
 `bootstrap/Formats/Sha256Words.cs`. A processor without the SHA extensions (CPUID leaf 7, `ebx` bit 29) faults on them, so the code around

@@ -457,6 +457,7 @@ public sealed class Parser {
                 }
                 return new Sha256Step(One(PType.Vec(Kind.U32, 4)), step, words.ToArray());
             }
+            case "xcr0": return new Xcr0(One(PType.Of(Kind.U64)));
             case "cpuid": {
                 var leaf = Use();
                 Expect(",");
