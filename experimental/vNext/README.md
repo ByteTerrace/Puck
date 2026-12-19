@@ -29,9 +29,11 @@ vNext has its own build: `Directory.Build.props` and `.targets` here import noth
 `net11.0`, treat warnings as errors, build deterministically on each OS, and take **no NuGet packages at all**: the targets refuse
 any package reference, any project reference and any source file outside `experimental/vNext`.
 
-Open: the build is not reproducible across OSes. MSBuild writes its generated sources with the OS's line ending, so
-the compiler's DLLs differ between Windows and Linux, and with them its identity (`Builder.CompilerId`) and every
-product's name.
+The same sources give products of the same names on every OS (`spec/plan.md` §1, law `products/names`). Open: the compiler's
+own DLLs differ between Windows and Linux, and with them its identity (`Builder.CompilerId`) and every `build_key`, so one
+OS cannot fetch what the other built. Their code and metadata are equal. Their PDBs are not, and a DLL holds its PDB's checksum:
+the .NET SDK's reference assemblies for the two OSes have other module ids, and MSBuild, the regex generator and the C#
+compiler's default manifest (which an executable embeds) write the OS's line ending.
 
 ```
 dotnet build experimental/vNext/vNext.slnx -c Release

@@ -1,7 +1,7 @@
-meaning: the first 128 bytes: the image's header
+meaning: the first 96 bytes: the image's header
 expect: accept
-sha256: 489b616ee23daa634f89b460531b38c6cf1943116cb3488fb8f5fc03a9b42f70
-start: GET /o/17e62939d59a887929a846bb00341294ac5e18e64d22411e00ec225cd37e6010 HTTP/1.1
-route: object 17e62939d59a887929a846bb00341294ac5e18e64d22411e00ec225cd37e6010
-range: bytes=0-127
+sha256: 1cf6b4a1788e689ca83ef2fb31f9936948dcdca151169002076acfa8a80a84cb
+start: GET /o/53e25eeb8031c6fac2a0655667c8fdeca7aff153e24f170eb592595622b9cee2 HTTP/1.1
+route: object 53e25eeb8031c6fac2a0655667c8fdeca7aff153e24f170eb592595622b9cee2
+range: bytes=0-95
 body-length: 0

@@ -13,16 +13,12 @@ source_hash = SHA-256(tag("puck.source.v1") ‖ u32 n ‖ (str path ‖ u64 leng
                  the module's files sorted by path (bytewise on UTF-8), paths unique, relative, '/'-separated,
                  no empty, '.' or '..' segments (PLN99)
 compiler_id = SHA-256 of the compiler's product: in the bootstrap, the bytes of its deterministic Release build
-              (per OS; cross-OS reproducibility is open, README.md)
+              (these differ between Windows and Linux, so build keys do too: open, README.md)
 build_key   = SHA-256(tag("puck.build.v1") ‖ source_hash ‖ compiler_id ‖ str target ‖ str options ‖
                       u32 n ‖ (str import name ‖ interface hash)*n)
                  the imports in source order, as the module names them, each with the interface hash its lock resolves
 target      = "x86-64-v3+spirv-1.6"      the products one build makes: the PKM image and the module's SPIR-V shaders
 options     = "" in v1; later "key=value" pairs sorted by key, joined by ';'
-code_key    = SHA-256(tag("puck.code.v1") ‖ compiler_id ‖ str target ‖ u32 n ‖ (str import ‖ interface hash)*n ‖
-                      u64 length ‖ PIR text)
-                 what an image is made from: the canonical PIR (spec/pir.md §3) of the functions its exports reach, with
-                 the tables, cells and externals they use, and each module they call by the interface it was read from
 ```
 
 Imports are **ordered and named** in `build_key`, so swapping which interface two import names resolve to changes the
@@ -39,8 +35,11 @@ A module that migrates (`lang.md` §2) reads its predecessor's state, so its ima
 language, so no module has the name. A module implementing a declared interface adds `implements <Interface>` to its
 `build_key`.
 
-An image's header holds `code_key`, not `build_key`: the source also holds the pass, so a `build_key` in the image would
-give a colour edit a new image, a new `sim_plan` (§2) and new state hashes.
+**A product's name is its content's alone.** The `compiler_id` is in the `build_key`, which decides what a machine may
+fetch instead of building, and in no product: an image, interface, shader, layout, frame program or plan names neither its
+source nor its compiler. So a colour edit leaves the image, its `sim_plan` (§2) and every state hash as they were, and so does
+an edit to the compiler that changes none of its output (laws `products/names-are-content`, `products/node-names-are-content`).
+The same sources give the same names on every OS: law `products/names` holds each machine to one table.
 
 **The interface** is the compiler's product (types, signatures, effects, costs, layouts of exported types, the order of
 export ordinals). Its bytes are the compiler's to define (P1); every other piece treats it as a digest. The
@@ -253,3 +252,4 @@ At the switch tick, a migration's data-dependent refusal uses `PLN20`: `the swit
 
 [`plan/`](vectors/README.md#plan): world plans of the slice and its edits, node plans, and the refusals (`PLN10` and `PLN20` are checked in `PlanLaws`; `PLN12`–`PLN15` are not yet emitted); each accepted one gives its plan hash, `sim_plan`, present schema and arena
 digest. [`source/`](vectors/README.md#source) gives `source_hash` and `build_key` for small file sets, including the swapped-imports case.
+[`products/`](vectors/README.md#products) pins the names of every product of the compiler's fixtures.

@@ -17,7 +17,8 @@ public static partial class VectorIndex {
     static readonly Part[] Parts = [
         new("fixed", "arithmetic.md", "tables"), new("abi", "abi.md", "tables"), new("boot", "abi.md", "bytes"),
         new("layout", "layout.md", "bytes"), new("restore", "layout.md", "bytes"), new("present", "layout.md", "bytes"), new("state", "layout.md", "bytes"),
-        new("image", "image.md", "bytes"), new("plan", "plan.md", "bytes"), new("source", "plan.md", "a table"), new("frame", "frame.md", "bytes"),
+        new("image", "image.md", "bytes"), new("plan", "plan.md", "bytes"), new("source", "plan.md", "a table"), new("products", "plan.md", "a table, and the laws of what the compiler makes"),
+        new("frame", "frame.md", "bytes"),
         new("scanout", "frame.md", "a recorded table: one device's present timing reports, and the first each swapchain's check must refuse", "gpu/scanout"),
         new("budget", "budget.md", "laws alone: the budget section's bytes are in every plan vector"),
         new("input", "input.md", "bytes"), new("recording", "input.md", "bytes"), new("chain", "input.md", "bytes, and the golden trace"), new("lease", "input.md", "bytes"),

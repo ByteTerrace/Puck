@@ -7,18 +7,18 @@ const magic: [u8; 8] = (80, 85, 67, 75, 80, 75, 77, 1)
 fn pages(n: u64) -> u64 { return (min(n, 0xFFFFFFFF) + 4095) / 4096 * 4096 }
 fn align16(n: u64) -> u64 { return (min(n, 0xFFFFFFFFFF) + 15) / 16 * 16 }
 
-export fn text_size(image: ptr) -> u32 { return load(u32, image + 88) }
-export fn const_rva(image: ptr) -> u32 { return load(u32, image + 92) }
-export fn const_size(image: ptr) -> u32 { return load(u32, image + 96) }
-export fn binding_rva(image: ptr) -> u32 { return load(u32, image + 100) }
-export fn imports(image: ptr) -> u32 { return load(u32, image + 104) }
-export fn exports(image: ptr) -> u32 { return load(u32, image + 108) }
-export fn unwind_rva(image: ptr) -> u32 { return load(u32, image + 112) }
-export fn unwind_count(image: ptr) -> u32 { return load(u32, image + 116) }
+export fn text_size(image: ptr) -> u32 { return load(u32, image + 56) }
+export fn const_rva(image: ptr) -> u32 { return load(u32, image + 60) }
+export fn const_size(image: ptr) -> u32 { return load(u32, image + 64) }
+export fn binding_rva(image: ptr) -> u32 { return load(u32, image + 68) }
+export fn imports(image: ptr) -> u32 { return load(u32, image + 72) }
+export fn exports(image: ptr) -> u32 { return load(u32, image + 76) }
+export fn unwind_rva(image: ptr) -> u32 { return load(u32, image + 80) }
+export fn unwind_count(image: ptr) -> u32 { return load(u32, image + 84) }
 export fn interface(image: ptr) -> ptr { return image + 24 }
-export fn import_at(image: ptr, i: u32) -> ptr { return image + 128 + u64(i) * 80 }
-export fn export_at(image: ptr, i: u32) -> ptr { return image + 128 + u64(imports(image)) * 80 + u64(i) * 48 }
-fn tables(image: ptr) -> u64 { return 128 + u64(imports(image)) * 80 + u64(exports(image)) * 48 }
+export fn import_at(image: ptr, i: u32) -> ptr { return image + 96 + u64(i) * 80 }
+export fn export_at(image: ptr, i: u32) -> ptr { return image + 96 + u64(imports(image)) * 80 + u64(i) * 48 }
+fn tables(image: ptr) -> u64 { return 96 + u64(imports(image)) * 80 + u64(exports(image)) * 48 }
 export fn text_at(image: ptr) -> ptr { return image + align16(tables(image)) }
 export fn const_at(image: ptr) -> ptr { return text_at(image) + align16(u64(text_size(image))) }
 // The mapped extent: binding RVA plus the slots' pages.
@@ -37,11 +37,11 @@ export fn check(image: ptr, length: u64) -> u32 {
   for i in 0..8 {
     if load(u8, image + i) != magic[i] { return 2 }
   }
-  if length < 128 { return 1 }
-  if load(u32, image + 8) != 128 or load(u32, image + 12) != 0 or load(u32, image + 16) != 1 or load(u32, image + 20) != 4096 { return 3 }
+  if length < 96 { return 1 }
+  if load(u32, image + 8) != 96 or load(u32, image + 12) != 0 or load(u32, image + 16) != 1 or load(u32, image + 20) != 4096 { return 3 }
   let text = u64(text_size(image))
   let constant = u64(const_size(image))
-  if load(u64, image + 120) != 0 { return 10 }
+  if load(u64, image + 88) != 0 { return 10 }
   if u64(const_rva(image)) != pages(text) { return 4 }
   if u64(binding_rva(image)) != wrap(u64(const_rva(image)) + pages(constant)) { return 4 }
   if extent(image) >= 2147479552 { return 12 }

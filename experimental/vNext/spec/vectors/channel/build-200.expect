@@ -1,5 +1,5 @@
 meaning: the signed build association (release/build)
 expect: accept
-sha256: 0606a6c1e155e8a11ccfb03c7b546ee57a1c0a25da0a41d8d0578ebff118e902
+sha256: 0e26df60cea0cabcb9630268bb1e5ff364dfdb31d3263092c8fb2f5576efb06f
 start: HTTP/1.1 200 OK
 body-length: 540

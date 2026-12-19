@@ -241,6 +241,16 @@ Of [plan.md](../plan.md): a table.
 
 Laws beside one for each file: `source/duplicate-path`.
 
+### products
+
+Of [plan.md](../plan.md): a table, and the laws of what the compiler makes.
+
+| Vector | Expect | Shows |
+|---|---|---|
+| `names.txt` | every line | The names puckc gives its fixtures' products (spec/plan.md §1), the same on every OS and in every checkout. |
+
+Laws beside one for each file: `products/added-field`, `products/budget`, `products/colour-edit`, `products/dispatch`, `products/elf-runs`, `products/executable`, `products/form-a-edits`, `products/host`, `products/image`, `products/import-aliases`, `products/imports`, `products/lineage`, `products/link-subsystem`, `products/link-windows`, `products/migrate-cache-layout`, `products/migrate-needs-predecessor`, `products/migrate-two-layouts`, `products/migrate-unused`, `products/migrate-widens`, `products/names-are-content`, `products/native-module`, `products/node-migrates`, `products/node-names-are-content`, `products/node-resumes`, `products/node-table`, `products/plan-node-linux`, `products/plan-node-win`, `products/plan-slice`, `products/plan-slice-color`, `products/plan-slice-constant`, `products/plan-slice-spin`, `products/rebuilds-one-module`, `products/shaders`, `products/shared-import`, `products/start-name`, `products/type-change`.
+
 ### frame
 
 Of [frame.md](../frame.md): bytes.
@@ -440,7 +450,7 @@ Of [channel.md](../channel.md): bytes, since HTTP's lines end in CRLF.
 | `object-head` | accept | is the object present, and how big |
 | `object-put-422` | accept | bytes that do not hash to the path's name are refused |
 | `object-put` | accept | pushing an object; the server re-hashes it |
-| `object-range` | accept | the first 128 bytes: the image's header |
+| `object-range` | accept | the first 96 bytes: the image's header |
 | `refuse-chunked` | refuse CHN04 | a chunked body |
 | `refuse-header` | refuse CHN03 | a header line without its colon |
 | `refuse-large` | refuse CHN07 | a header block over 8 KiB |
