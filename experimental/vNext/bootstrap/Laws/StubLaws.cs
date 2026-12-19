@@ -1149,6 +1149,8 @@ public static partial class StubLaws {
                 break;
             }
         }
+        // It may be past reading and not yet ended.
+        Assert.True(p.WaitForExit(120_000), "the measured run ends within two minutes");
         Assert.Equal(0, p.ExitCode, $"the measured run's exit code: {output.GetAwaiter().GetResult()}");
         return samples;
     }
