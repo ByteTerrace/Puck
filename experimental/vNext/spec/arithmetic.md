@@ -57,13 +57,13 @@ or restored (`LAY10`).
 ### Turns
 
 A turn is one revolution. Take the low 16 raw bits of a `fixed64` angle as `p`, even for a
-negative angle. `Numbers.sin` returns the nearest integer to `65536 sin(2πp/65536)` as raw
-`fixed64`. `Numbers.cos` uses the same rule with phase `(p + 16384) mod 65536`.
+negative angle. `Angles.sin` returns the nearest integer to `65536 sin(2πp/65536)` as raw
+`fixed64`. `Angles.cos` uses the same rule with phase `(p + 16384) mod 65536`.
 The implementation reflects one quarter wave and evaluates the degree-17 Taylor
 polynomial with 48 fractional bits. Every phase rounds to the same integer as the real sine.
 The nearest half-step is more than 0.000005 raw units away.
 
-For `Numbers.angle((x,y))` zero has no angle. Otherwise take absolute raw values and
+For `Angles.of(v = (x, y))` zero has no angle. Otherwise take absolute raw values and
 put the larger in X, smaller in Y. Compute this first octant in Q48 turns, with
 S = 2^48. Use the first matching row:
 
@@ -81,7 +81,8 @@ defines the answer even arbitrarily close to a rounding boundary.
 
 ### Vectors
 
-`Numbers` uses `fixed64` lanes. Dot and cross round each output once, after summing
+`Vectors` uses `fixed64` lanes. The bare names are planar. Append `3` for space, so
+`cross` returns a signed area and `cross3` returns a vector. Dot and cross round each output once, after summing
 the exact products. `mix` takes the dot with (1−t, t) after clamping t to [0,1].
 For magnitude, take the nearest integer square root of the sum of raw squares and
 saturate once. Distance is the magnitude of the difference. If a component of the
@@ -94,17 +95,17 @@ iff x² ≤ floor(n(2q+1)²/2^34). Splitting n at bit 34 keeps that comparison e
 
 ### Rotations
 
-A rotation is a unit `fixed64x4` quaternion (x, y, z, w), w real, right-handed. The
+In `Rotations` a rotation is a unit `fixed64x4` quaternion (x, y, z, w), w real, right-handed. The
 identity is (0, 0, 0, 1). Use the unit-component rule above for normalization, with
 four squares for quaternions. The following operations take unit quaternions, including
 the rounded results they produce.
 
-- `rotation(axis, turns)` normalizes the axis (none for zero). Reduce the turn to
+- `about(axis, turns)` normalizes the axis (none for zero). Reduce the turn to
   [0, 1) before halving, keeping the extra phase bit. Take sine and cosine as above
   at this exact half angle. Normalize (unit axis × sine, cosine).
 - `inverse(q)` negates the first three components. `join(a, b)` applies a then b.
   Normalize the Hamilton product b × a after rounding each four-term sum once.
-- `rotate(q, v)` computes q × (v, 0) × conjugate(q) divided by the sum of squares
+- `turn(q, v)` computes q × (v, 0) × conjugate(q) divided by the sum of squares
   of q. Round each of the three coordinates only at the end. This division removes
   the scale error of a rounded unit quaternion.
 - `between(a, b)` normalizes both directions to u and v (none for either zero).

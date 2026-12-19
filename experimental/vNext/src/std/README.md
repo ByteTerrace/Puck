@@ -4,7 +4,9 @@ The standard modules written in the language: no OS, no host, so a stub, a tool 
 
 | Module | What |
 |---|---|
-| `Numbers` | `sin`, `cos`, `sincos` and `angle` in turns, planar `dot`, `magnitude`, `distance`, `unit`, `mix` and their spatial forms with `3` appended, `cross` in space and `cross2` in the plane. `rotation`, `join`, `inverse`, `rotate` and `between` use unit quaternions. `isqrt` and `sqrt` are built in ([arithmetic](../../spec/arithmetic.md)) |
+| [Angles](angles.puck) | `sin`, `cos`, `sincos` and `of` (a vector's angle) in turns. `sincos_half` keeps the extra half step for rotations. |
+| [Vectors](vectors.puck) | `dot`, `cross`, `magnitude`, `distance`, `unit` and `mix` in the plane. Append `3` for space. Rotations also use `dot4`, `raw_dot4` and `unit4`. |
+| [Rotations](rotations.puck) | `about`, `join`, `inverse`, `between` and `turn` use unit quaternions. [Arithmetic](../../spec/arithmetic.md) gives the rounding rules and the built-in roots `isqrt` and `sqrt`. |
 | `Bytes` | copies, fills, comparisons, lengths, hex and decimal |
 | `Texts` | text as views (`spec/lang.md` §11): a cursor that cuts, follows and reads numbers, and a writer that takes text, numbers and hex and says whether all of it fitted |
 | `Presents` | present slots (spec/layout.md §10), written by the tick thread and read by the frame thread |
