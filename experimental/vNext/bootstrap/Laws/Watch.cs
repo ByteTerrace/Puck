@@ -104,7 +104,7 @@ internal static unsafe partial class Descendants {
     }
 
     /// <summary>Each process of the machine and the one that started it.</summary>
-    static List<(int Id, int Parent)> Parents() {
+    internal static List<(int Id, int Parent)> Parents(int group = 0) {
         var all = new List<(int, int)>();
         if (!OperatingSystem.IsWindows()) {
             foreach (var directory in Directory.GetDirectories("/proc")) {
@@ -112,8 +112,10 @@ internal static unsafe partial class Descendants {
                     try {
                         // proc_pid_stat(5): the name, in brackets, may hold anything; after it the state, then the parent.
                         var stat = File.ReadAllText(Path.Combine(directory, "stat"));
-                        all.Add((id, int.Parse(stat[(stat.LastIndexOf(')') + 2)..].Split(' ')[1], System.Globalization.CultureInfo.InvariantCulture)));
-                    } catch (IOException) {
+                        var fields = stat[(stat.LastIndexOf(')') + 2)..].Split(' ');
+                        if (group == 0 || int.Parse(fields[2], System.Globalization.CultureInfo.InvariantCulture) == group)
+                            all.Add((id, int.Parse(fields[1], System.Globalization.CultureInfo.InvariantCulture)));
+                    } catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
                         // It has ended.
                     }
                 }

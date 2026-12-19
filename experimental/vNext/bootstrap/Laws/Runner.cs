@@ -42,7 +42,7 @@ public static class Runner {
     /// <c>--list</c> prints the names only.
     /// <c>--first-failure</c> stops starting laws after a failure and lets those already running finish.
     /// <c>--again name seed</c> runs a random law's programs of one seed, and <c>--soak minutes [name ...]</c> new ones until the time is up (Seeds.cs).
-    /// <c>--plant [--jobs n] [--retry] [word ...]</c> says which small bugs the laws notice (Planting.cs).
+    /// <c>--plant [--quick] [word ...]</c> says which small bugs the laws notice (Planting.cs).
     /// <c>--write-vectors</c> rewrites the generated positive vectors under spec/vectors (see Vectors.cs).
     /// </summary>
     public static int Main(string[] args) {
@@ -55,7 +55,13 @@ public static class Runner {
         switch (args) {
             case ["--again", var law, var seed]: return Seeds.RunAgain(law, seed);
             case ["--soak", var minutes, .. var names]: return Seeds.Soak(minutes, names);
-            case ["--plant", .. var what]: return Planting.Run(what);
+            case ["--plant", .. var what]:
+                try { return Planting.Run(what); }
+                catch (LawFailure e) { Console.WriteLine($"FAIL {e.Message}"); return 1; }
+        }
+        if (Planting.Check() is { } refused) {
+            Console.WriteLine($"FAIL source refused: {refused}");
+            return 1;
         }
         return Run(args, Discover(), Console.Out);
     }
