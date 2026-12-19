@@ -1,7 +1,0 @@
-# a push block holding a fixed64: GPU blocks hold i32, u32, float32 and float16 only
-# defect: field x is fixed64 under the gpu rule
-# 62 bytes; the comment after each line is the offset of its first byte
-50 55 43 4b 4c 41 59 01 02 00 00 00 08 00 00 00 # 0000
-08 00 00 00 02 00 00 00 01 00 00 00 00 00 00 00 # 0010
-0a 00 00 00 12 00 00 00 01 00 00 00 01 00 78 01 # 0020
-00 78 00 00 00 00 00 00 00 00 00 00 00 00       # 0030

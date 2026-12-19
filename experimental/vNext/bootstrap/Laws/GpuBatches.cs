@@ -2,15 +2,15 @@ using System.Runtime.InteropServices;
 
 namespace Puck.Laws;
 
-/// <summary>Many small programs on the device in one submission, each case an instance that covers one pixel of three targets: words, integers and floats.</summary>
+// Many small programs on the device in one submission, each case an instance that covers one pixel of three targets: words, integers and floats.
 public static unsafe partial class GpuLaws {
-    /// <summary>One pair of stages, its push block, and 64 bytes an instance: the program's number, then at 16, 32 and 48 its operands.</summary>
+    // One pair of stages, its push block, and 64 bytes an instance: the program's number, then at 16, 32 and 48 its operands.
     internal sealed record Batch(byte[] Vertex, byte[] Fragment, byte[] Push, byte[] Instances);
 
-    /// <summary>The bytes an instance's operands take, and the bytes of one pixel of a target.</summary>
+    // The bytes an instance's operands take, and the bytes of one pixel of a target.
     internal const int Stride = 64, Texel = 16;
 
-    /// <summary>What each batch's pixels hold: the three targets one after another, each in instance order.</summary>
+    // What each batch's pixels hold: the three targets one after another, each in instance order.
     internal static (byte[][][] Pixels, string Device) Values(IReadOnlyList<Batch> batches, int columns, int rows) {
         uint[] formats = [107, 108, 109];       // R32G32B32A32_UINT, _SINT, _SFLOAT: each a colour attachment on every Vulkan device (spec, "Required Format Support")
         var (width, height) = (columns, rows * batches.Count);
@@ -37,14 +37,10 @@ public static unsafe partial class GpuLaws {
         }
 
         var starts = new int[batches.Count + 1];
-        for (var i = 0; i < batches.Count; i++) {
-            starts[i + 1] = starts[i] + batches[i].Instances.Length;
-        }
+        for (var i = 0; i < batches.Count; i++) starts[i + 1] = starts[i] + batches[i].Instances.Length;
         var instances = Buffer(starts[^1], 0x80, out var instanceMemory);       // VERTEX_BUFFER
         Mapped(instanceMemory, starts[^1], at => {
-            for (var i = 0; i < batches.Count; i++) {
-                Marshal.Copy(batches[i].Instances, 0, at + starts[i], batches[i].Instances.Length);
-            }
+            for (var i = 0; i < batches.Count; i++) Marshal.Copy(batches[i].Instances, 0, at + starts[i], batches[i].Instances.Length);
         });
         var plane = width * height * Texel;
         var readback = Buffer(plane * formats.Length, 0x2, out var readbackMemory);  // TRANSFER_DST
@@ -126,9 +122,7 @@ public static unsafe partial class GpuLaws {
         stages[1] = new StageInfo { SType = 18, Stage = 0x10, Module = gpu.ShaderModule(batch.Fragment), Name = gpu.Utf8("main") };
         var colors = (uint*)gpu.Alloc(formats.Length * sizeof(uint));
         var attachments = (BlendAttachment*)gpu.Alloc(formats.Length * sizeof(BlendAttachment));
-        for (var i = 0; i < formats.Length; i++) {
-            (colors[i], attachments[i].WriteMask) = (formats[i], 0xF);
-        }
+        for (var i = 0; i < formats.Length; i++) (colors[i], attachments[i].WriteMask) = (formats[i], 0xF);
         var rendering = gpu.Alloc<RenderingPipelineInfo>();
         *rendering = new RenderingPipelineInfo { SType = 1000044002, ColorCount = (uint)formats.Length, ColorFormats = colors };
         var binding = (uint*)gpu.Alloc(12);                     // VkVertexInputBindingDescription: binding, stride, one step an instance

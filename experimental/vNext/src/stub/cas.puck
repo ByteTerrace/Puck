@@ -65,7 +65,7 @@ fn ensure(root: ptr) -> bool {
   let path = stack(1024)
   let n = Bytes.append(path, 0, root)
   if load(u32, address(read_only)) != 0 {
-    // What held the store as this process entered it may be gone: join it now, for a world's checkpoint comes hours later (law stub/open-held).
+    // What held the store as this process entered it may be gone: join it now, for a world's checkpoint comes hours later.
     Bytes.append(path, u32(min(n, 512)), "/open")
     if Os.share_file(path) == 0 { return note("share", path) }
     store(u32, address(read_only), 0)

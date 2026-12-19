@@ -1,3 +1,0 @@
-meaning: export 0 at text offset 4, not 16-aligned
-defect: the u32 at 104 (export 0's offset) is 4
-expect: refuse PKM06

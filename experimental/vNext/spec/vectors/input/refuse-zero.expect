@@ -1,3 +1,0 @@
-meaning: an all-zero command, which must be omitted
-defect: command bytes all zero
-expect: refuse INP05

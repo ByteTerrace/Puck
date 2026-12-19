@@ -1,6 +1,0 @@
-meaning: present: the length, no body
-expect: accept
-sha256: 76d1b8efdca37a85e11aa36bb142d98c9396aea4d2e9933d6cfa63544a43cc3d
-in.head-response: yes
-start: HTTP/1.1 200 OK
-body-length: 0

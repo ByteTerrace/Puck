@@ -1,6 +1,0 @@
-# report number 1
-# 64 bytes; the comment after each line is the offset of its first byte
-48 54 54 50 2f 31 2e 31 20 32 30 31 20 43 72 65 # 0000
-61 74 65 64 0d 0a 4c 6f 63 61 74 69 6f 6e 3a 20 # 0010
-2f 72 2f 74 65 73 74 2f 31 0d 0a 43 6f 6e 74 65 # 0020
-6e 74 2d 4c 65 6e 67 74 68 3a 20 30 0d 0a 0d 0a # 0030

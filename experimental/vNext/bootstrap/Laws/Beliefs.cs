@@ -6,12 +6,10 @@ using Range = Puck.Compiler.Range;
 
 namespace Puck.Laws;
 
-/// <summary>
-/// Which of the checker's rules about ranges a run put to a value (<see cref="Lowering.Believed"/>), and whether a value came to each end of
-/// what was believed: a bound that no value comes to is one that no run would see move.
-/// </summary>
+// Which of the checker's rules about ranges a run put to a value (Lowering.Believed), and whether a value came to each end of
+// what was believed: a bound that no value comes to is one that no run would see move.
 public sealed class Beliefs {
-    /// <summary>The rules, one for each way the checker makes a range narrower than the type's (Checker.Expressions.cs, Checker.Calls.cs, Types.cs).</summary>
+    // The rules, one for each way the checker makes a range narrower than the type's (Checker.Expressions.cs, Checker.Calls.cs, Types.cs).
     public static readonly string[] Rules = [
         "name", "field or counter narrowed", "add", "sub", "mul", "div", "rem", "and", "or", "xor", "shl", "shr", "rotl", "rotr", "not", "min", "max", "add.wrap", "sub.wrap", "mul.wrap", "add.sat", "sub.sat", "mul.sat",
         "fixed64 add", "fixed64 sub", "fixed64 mul", "fixed64 div", "fixed64 min", "fixed64 max", "fixed64 neg", "fixed64 abs", "fixed64 clamp", "abs", "popcount", "lzcnt", "tzcnt", "bswap", "clamp", "if",
@@ -25,8 +23,8 @@ public sealed class Beliefs {
         static string Word(Enum w) => w.ToString().ToLowerInvariant();
         return e switch {
             Read r => e.Range == Range.Of(r.Type.Held!) ? "name" : "field or counter narrowed",
-            Operate o => (real ? "fixed " : "") + Word(o.Op) + (o.Mode == Mode.Proved ? "" : "." + Word(o.Mode)),
-            Apply a => (real ? "fixed " : "") + Word(a.Op),
+            Operate o => (real ? "fixed64 " : "") + Word(o.Op) + (o.Mode == Mode.Proved ? "" : "." + Word(o.Mode)),
+            Apply a => (real ? "fixed64 " : "") + Word(a.Op),
             Choose => "if",
             Limit => real ? "fixed64 clamp" : "clamp",
             Cast { Op: ConvertOp.Round or ConvertOp.Floor } c => Word(c.Op),
@@ -58,7 +56,7 @@ public sealed class Beliefs {
     }
 
     public IEnumerable<string> Unseen => Rules.Where(r => !rules.ContainsKey(r));
-    /// <summary>The rules some end of whose ranges no value came to.</summary>
+    // The rules some end of whose ranges no value came to.
     public IEnumerable<string> Short => Rules.Where(r => rules.TryGetValue(r, out var t) && (t.Low == 0 || t.High == 0));
 
     public override string ToString() {

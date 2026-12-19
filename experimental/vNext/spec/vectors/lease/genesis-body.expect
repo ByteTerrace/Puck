@@ -1,5 +1,0 @@
-meaning: the signing input of the slice's epoch-0 lease: held by the owner from tick 1; the owner's root signs these bytes (ecdsa-p384-sha384, law input/signatures)
-expect: accept
-sha256: 853c8b1a87b787a997b609e55fe48ffed58910ffc24b183b8d574142a96cbd97
-epoch: 0
-from-tick: 1

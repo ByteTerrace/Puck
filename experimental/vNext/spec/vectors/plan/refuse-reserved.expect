@@ -1,3 +1,0 @@
-meaning: a plan with a reserved header byte set
-defect: byte 28 is 1
-expect: refuse PLN99

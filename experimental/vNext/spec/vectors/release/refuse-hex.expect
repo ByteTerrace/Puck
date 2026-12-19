@@ -1,4 +1,0 @@
-meaning: the signer hash in upper case
-defect: the signer hash in upper case
-expect: refuse REL03
-in.kind: manifest

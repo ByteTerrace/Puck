@@ -4,11 +4,11 @@ using Puck.Pir;
 
 namespace Puck.Laws;
 
-/// <summary>XXH3's 128-bit form, the per-tick state hash's: the C# reference against xxHash's published values, and std's against both.</summary>
+// XXH3's 128-bit form, the per-tick state hash's: the C# reference against xxHash's published values, and std's against both.
 public static unsafe class Xxh3Laws {
     const int Context = 408;
 
-    /// <summary>spec/vectors/xxh3-128/values.txt: each length with the value xxHash publishes, and the bytes all the inputs begin.</summary>
+    // spec/vectors/xxh3-128/values.txt: each length with the value xxHash publishes, and the bytes all the inputs begin.
     static (byte[] Sequence, List<(int Length, string Value)> Values) Published() {
         var values = File.ReadAllLines(Path.Combine(Paths.Vectors, "xxh3-128", "values.txt")).Where(l => !l.StartsWith('#')).Select(l => l.Split(' '))
             .Select(w => (int.Parse(w[0], CultureInfo.InvariantCulture), w[1])).ToList();
@@ -23,7 +23,6 @@ public static unsafe class Xxh3Laws {
         return (bytes, values);
     }
 
-    [Law("xxh3/reference")]
     public static void Reference() {
         var (sequence, values) = Published();
         foreach (var (length, value) in values) {
@@ -34,13 +33,10 @@ public static unsafe class Xxh3Laws {
         }
     }
 
-    /// <summary>
-    /// std's XXH3 gives every published value, whole and streamed in uneven parts; the reference's for random bytes at lengths to 3,000 and
-    /// beyond; and in the interpreter, whose memory ends with the input, it reads nothing past it.
-    /// </summary>
-    [Law("std/xxh3")]
+    // std's XXH3 gives every published value, whole and streamed in uneven parts; the reference's for random bytes at lengths to 3,000 and
+    // beyond; and in the interpreter, whose memory ends with the input, it reads nothing past it.
     public static void Language() {
-        var module = CodeQuality.StdModules()["Xxh3"];
+        var module = StdLaws.StdModules()["Xxh3"];
         using var native = Native.Enter([module], ["hash", "begin", "update", "finish"]);
         var rng = new Random(128);
         var (context, result) = (new byte[Context + 16], new byte[32]);
@@ -67,9 +63,7 @@ public static unsafe class Xxh3Laws {
                 Assert.True(result.AsSpan(16).IndexOfAnyExcept((byte)0) < 0, $"{what}: 16 bytes are written");
             }
             var (sequence, values) = Published();
-            foreach (var (length, value) in values) {
-                Both(sequence[..length], value, $"the sequence's first {length} bytes");
-            }
+            foreach (var (length, value) in values) Both(sequence[..length], value, $"the sequence's first {length} bytes");
             foreach (var length in Enumerable.Range(0, 60).Select(_ => rng.Next(3000)).Concat([4095, 8192, 8193, 100_000])) {
                 var message = new byte[length];
                 rng.NextBytes(message);

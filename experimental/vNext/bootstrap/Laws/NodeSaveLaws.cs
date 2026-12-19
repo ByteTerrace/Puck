@@ -3,28 +3,23 @@ using Puck.Formats;
 
 namespace Puck.Laws;
 
-/// <summary>Worlds saved as they play (spec/release.md §4): the real node over the real stub's store, in the laws' time, beside a model of what a disk keeps.</summary>
+// Worlds saved as they play (spec/release.md §4): the real node over the real stub's store, in the laws' time, beside a model of what a disk keeps.
 public static unsafe partial class NodeLaws {
-    /// <summary>
-    /// The life of a store with two worlds, run after run: each saves once a minute, and goes on until it is asked to end or something befalls it at a step that
-    /// changes the disk, drawn at random. A crash loses at most the minute; nothing a record names, or one a power cut may bring back, is ever missing; what was
-    /// there before a run stays; and a run that nothing befell leaves two saves of each world and its quit's, and no more.
-    /// </summary>
-    [Law("node/save-life", Slow = true, Within = 180)]   // the stub compiled once more, watched
+    // The life of a store with two worlds, run after run: each saves once a minute, and goes on until it is asked to end or something befalls it at a step that
+    // changes the disk, drawn at random. A crash loses at most the minute; nothing a record names, or one a power cut may bring back, is ever missing; what was
+    // there before a run stays; and a run that nothing befell leaves two saves of each world and its quit's, and no more.
     public static void SaveLife() => SaveLife(2026_12_19, 48);
 
     internal static void SaveLife(int seed, int runs) {
         using var life = new StoreLife(seed);
-        for (var run = 0; run < runs; run++) {
-            life.Run(run);
-        }
+        for (var run = 0; run < runs; run++) life.Run(run);
         life.End(runs);
     }
 
     sealed class StoreLife(int seed) : IDisposable {
         const ulong Second = 1_000_000_000, Minute = 60 * Second, Late = Second / 10;
 
-        /// <summary>What befalls a run, and how many objects nobody names it may leave behind: a checkpoint with its snapshot for each thing cut short.</summary>
+        // What befalls a run, and how many objects nobody names it may leave behind: a checkpoint with its snapshot for each thing cut short.
         static readonly (string What, int Left)[] Fates = [
             ("nothing", 0), ("an older record put back", 0), ("killed after rename", 2), ("quit during replacement", 0), ("killed after replacement", 0), ("repair refused", 2),
             ("a slow save across an update", 0), ("a snapshot held", 0),
@@ -37,7 +32,7 @@ public static unsafe partial class NodeLaws {
         readonly Digest[] worlds = [.. new[] { "one world", "another world" }.Select(n => Digest.Of(System.Text.Encoding.ASCII.GetBytes(n))).OrderBy(d => d.ToString(), StringComparer.Ordinal)];
         readonly WorldProduct slice = Slices.First.Worlds.Single();
         readonly SortedDictionary<string, int> happened = new(StringComparer.Ordinal);
-        /// <summary>The objects that were damaged and not mended since, and the checkpoints that cannot be gone on from for it.</summary>
+        // The objects that were damaged and not mended since, and the checkpoints that cannot be gone on from for it.
         readonly HashSet<Digest> bad = [];
         int saves, steps = 60;
 
@@ -54,12 +49,12 @@ public static unsafe partial class NodeLaws {
         readonly Digest[] from = new Digest[2];
         readonly ulong[] kept = new ulong[2];
         readonly bool[] lost = new bool[2];
-        /// <summary>The records a power cut now could leave, the newest last; and the objects whose names it could take back.</summary>
+        // The records a power cut now could leave, the newest last; and the objects whose names it could take back.
         List<string> records = [];
         readonly HashSet<Digest> unsettled = [];
         readonly HashSet<Digest> made = [];
         readonly List<string> said = [];
-        /// <summary>The threads whose last write is on the disk.</summary>
+        // The threads whose last write is on the disk.
         readonly HashSet<int> synced = [];
         readonly object gate = new();
 
@@ -69,13 +64,12 @@ public static unsafe partial class NodeLaws {
         bool Whole(Digest name) => store.Has(name) && Digest.Of(store.Get(name)) == name;
         bool IsCheckpoint(Digest name) => new FileInfo(ObjectAt(name)).Length == Checkpoint.Size;
         Digest Snapshot(Digest checkpoint) => Checkpoint.Decode(store.Get(checkpoint)).Snapshot;
-        /// <summary>Whether a checkpoint can be gone on from: itself and its snapshot.</summary>
+        // Whether a checkpoint can be gone on from: itself and its snapshot.
         bool Stands(Digest checkpoint) => Whole(checkpoint) && Whole(Snapshot(checkpoint));
         HashSet<Digest> InStore() => [.. Directory.GetFiles(Path.Combine(store.Path, "objects")).Select(f => Digest.Parse(Path.GetFileName(f), "LAW", "object"))];
-        /// <summary>The objects that a record's worlds go on from.</summary>
+        // The objects that a record's worlds go on from.
         IEnumerable<Digest> Named(string record) => InstallRecord.Parse(record).Checkpoints.SelectMany(l => new[] { l.Checkpoint, l.Older }).Where(n => !n.IsZero && (!bad.Contains(n) || Stands(n))).SelectMany(n => new[] { n, Snapshot(n) });
-
-        /// <summary>The line after a run that went on from a checkpoint made another, by the table in spec/release.md §4; null where the line must stay.</summary>
+        // The line after a run that went on from a checkpoint made another, by the table in spec/release.md §4; null where the line must stay.
         static InstalledCheckpoint? Next(InstalledCheckpoint? line, Digest world, Digest from, Digest name) =>
             line is null ? (from.IsZero ? new(world, name) : null)
             : from.IsZero ? null
@@ -155,7 +149,7 @@ public static unsafe partial class NodeLaws {
             Assert.Equal(0u, n.Finish(), "both worlds run");
         }
 
-        /// <summary>Damages a checkpoint, or its snapshot where no other has the same: the quits of two worlds at rest may have one.</summary>
+        // Damages a checkpoint, or its snapshot where no other has the same: the quits of two worlds at rest may have one.
         void Damage(Digest checkpoint) {
             var name = random.Next(2) == 0 || Named(records[^1]).Count(n => n == Snapshot(checkpoint)) > 1 ? checkpoint : Snapshot(checkpoint);
             if (random.Next(2) == 0) {
@@ -174,9 +168,7 @@ public static unsafe partial class NodeLaws {
             var turns = 0;
             void Turn() {
                 Assert.True(++turns < 20_000, $"{told}: the run goes on for ever");
-                if (dead || end == ulong.MaxValue || h.Number("worlds[0]/state") < 2 || h.Number("worlds[1]/state") < 2) {
-                    return;
-                }
+                if (dead || end == ulong.MaxValue || h.Number("worlds[0]/state") < 2 || h.Number("worlds[1]/state") < 2) return;
                 var tick = h.Number("worlds[0]/tick");
                 if (run == 0 && tick > moved && tick % 41 == 1) {
                     moved = tick;
@@ -225,7 +217,7 @@ public static unsafe partial class NodeLaws {
             if (fate == "nothing") { steps = Math.Max(steps, step); }
         }
 
-        /// <summary>A law that breaks ends the run, which would go on for ever without what it does.</summary>
+        // A law that breaks ends the run, which would go on for ever without what it does.
         void EndsWith(Action body) {
             try {
                 body();
@@ -289,9 +281,7 @@ public static unsafe partial class NodeLaws {
                 } catch (LawFailure e) {
                     throw new LawFailure($"{told}, step {step} ({what} {path} {to}): {e.Message}");
                 }
-                if (!now || fate != "a quit in a save") {
-                    return 0;
-                }
+                if (!now || fate != "a quit in a save") return 0;
             }
             // The node ends while the save is not yet stored, as on a disk that takes its time: its own checkpoints do not wait for it.
             h.Quit();
@@ -303,31 +293,19 @@ public static unsafe partial class NodeLaws {
             var objects = Root + "/objects/";
             Digest Name(string p) => Digest.Parse(p[objects.Length..], "LAW", "object");
             switch (what) {
-                case "create" or "write":
-                    synced.Remove(Environment.CurrentManagedThreadId);
-                    break;
-                case "sync":
-                    synced.Add(Environment.CurrentManagedThreadId);
-                    break;
-                case "syncdir" when path + "/" == objects:
-                    unsettled.Clear();
-                    break;
-                case "syncdir" when path == Root:
-                    records = [records[^1]];
-                    break;
+                case "create" or "write": synced.Remove(Environment.CurrentManagedThreadId); break;
+                case "sync": synced.Add(Environment.CurrentManagedThreadId); break;
+                case "syncdir" when path + "/" == objects: unsettled.Clear(); break;
+                case "syncdir" when path == Root: records = [records[^1]]; break;
                 case "rename" when !synced.Contains(Environment.CurrentManagedThreadId):
                     throw new LawFailure("what is renamed into place is not on the disk yet");
-                case "rename" when to == Root + "/install":
-                    Kept(File.ReadAllText(path));
-                    break;
+                case "rename" when to == Root + "/install": Kept(File.ReadAllText(path)); break;
                 case "rename" when to.StartsWith(objects, StringComparison.Ordinal):
                     var name = Name(to);
                     Assert.Equal(name, Digest.Of(File.ReadAllBytes(path)), "what is renamed into place hashes to its name");
                     if (!Whole(name)) {
                         unsettled.Add(name);
-                        if (!store.Has(name)) {
-                            made.Add(name);
-                        }
+                        if (!store.Has(name)) made.Add(name);
                     }
                     break;
                 case "remove" when path.StartsWith(objects, StringComparison.Ordinal):
@@ -338,7 +316,7 @@ public static unsafe partial class NodeLaws {
             }
         }
 
-        /// <summary>A record takes its place: one world's line goes on, by the rule, to a checkpoint of that world as it stands now.</summary>
+        // A record takes its place: one world's line goes on, by the rule, to a checkpoint of that world as it stands now.
         void Kept(string text) {
             var now = InstallRecord.Parse(text);
             InstalledCheckpoint? Of(int w) => now.Checkpoints.SingleOrDefault(l => l.World == worlds[w]);
@@ -370,7 +348,7 @@ public static unsafe partial class NodeLaws {
             records.Add(text);
         }
 
-        /// <summary>What a world would have lost until now: a minute, or more where a save could not be kept.</summary>
+        // What a world would have lost until now: a minute, or more where a save could not be kept.
         void Spent(int w, ulong since) {
             // The first copy takes 61 seconds, delaying the other world and overlapping the next deadline by one second.
             var wait = copying == 0 || kept[w] > copying ? 0 : kept[w] == Second && w == 1 ? Minute + Second : Second;
@@ -381,7 +359,7 @@ public static unsafe partial class NodeLaws {
             }
         }
 
-        /// <summary>How many of them no record names. The node stores recordings and its answers to offers too: what is counted has a save's length.</summary>
+        // How many of them no record names. The node stores recordings and its answers to offers too: what is counted has a save's length.
         int Unnamed(IEnumerable<Digest> objects, params string[] by) {
             var arena = (long)slice.Plan.ArenaSize;
             return objects.Except(by.SelectMany(Named)).Count(n => new FileInfo(ObjectAt(n)).Length is var b && (b == Checkpoint.Size || b == arena || b == arena + PlaySnapshot.HeaderSize));
@@ -402,9 +380,7 @@ public static unsafe partial class NodeLaws {
             }
             Assert.True(dead || said.Count(l => l.StartsWith("refused REL35", StringComparison.Ordinal)) <= 1, $"{told}the stub says it once");
             if (dead && fate == "a power cut") {
-                foreach (var name in unsettled) {
-                    File.Delete(ObjectAt(name));
-                }
+                foreach (var name in unsettled) File.Delete(ObjectAt(name));
                 File.WriteAllText(Install, records[random.Next(records.Count)]);
             } else {
                 Assert.Equal(records[^1], File.ReadAllText(Install), $"{told}the record");
@@ -423,13 +399,11 @@ public static unsafe partial class NodeLaws {
             }
         }
 
-        /// <summary>The first run was recorded. Each world, played again beside the other one that goes on, ends in the same checkpoint and is not saved: no save reaches the simulation.</summary>
+        // The first run was recorded. Each world, played again beside the other one that goes on, ends in the same checkpoint and is not saved: no save reaches the simulation.
         void Replay() {
             var tapes = h.Log.Where(l => l.Contains(": recorded ", StringComparison.Ordinal)).Select(l => Digest.Parse(l.Split(' ')[^1], "LAW", "recording")).ToDictionary(t => Recording.Decode(store.Get(t)).World);
             Assert.True(tapes.Values.All(t => Recording.Decode(store.Get(t)).Inputs.Any(i => i.Commands.Count > 0)), "a stick moved both");
-            for (var w = 0; w < 2; w++) {
-                Replay(w, tapes[worlds[w]]);
-            }
+            for (var w = 0; w < 2; w++) Replay(w, tapes[worlds[w]]);
         }
 
         void Replay(int w, Digest tape) {

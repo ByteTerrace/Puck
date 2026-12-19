@@ -110,6 +110,10 @@ state = ((0 × M + inc) + initstate) × M + inc
 | `FIX07` | `{type} MIN / -1 overflows; prove the divisor is not -1 or the dividend is not MIN` |
 | `FIX08` | `shift count {n} is outside [0, {w - 1}] for {type}; mask the count or prove its range` |
 
-## Vectors
+## Reference results
 
-[`fixed/`](vectors/README.md#fixed): table cases and `fixed/rational-agrees` (200,000 random pairs against exact rationals).
+With `initstate = 42` and `initseq = 54`, the first six PCG32 draws in hexadecimal are
+`a15c02b7 7b47f409 ba1d3330 83d2f293 bfa4784b cbed606e`. For a world of 32 bytes of `0x11`,
+instance `shape` and field path `rng`, seeding gives `state = 0xedfd089d80fcad56` and `inc = 0x848ccab21ab300f3`.
+
+The [fixed-point tables](vectors/README.md) give arithmetic, conversion and refusal examples.

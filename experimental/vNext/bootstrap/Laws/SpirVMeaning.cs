@@ -14,7 +14,7 @@ namespace Puck.Laws;
 /// drivers that compile it). None says which results the specification leaves open, and that is what a device is held to here.
 /// </summary>
 public sealed class SpirVMeaning {
-    /// <summary>The module's own words break a rule that makes a result poison or the behaviour undefined.</summary>
+    // The module's own words break a rule that makes a result poison or the behaviour undefined.
     public sealed class Undefined(string message) : Exception(message);
 
     readonly record struct Inst(int Op, uint[] W);
@@ -49,9 +49,7 @@ public sealed class SpirVMeaning {
                 case 71 when i.W[1] == 11: builtins[i.W[0]] = i.W[2]; break;                                // OpDecorate BuiltIn
                 case 72 when i.W[2] == 35: offsets[(i.W[0], i.W[1])] = i.W[3]; break;                       // OpMemberDecorate Offset
                 case 248:                                                                                   // OpLabel
-                    if (first == 0) {
-                        first = i.W[0];
-                    }
+                    if (first == 0) first = i.W[0];
                     blocks[i.W[0]] = block = [];
                     break;
                 case 56: block = null; break;                                                               // OpFunctionEnd
@@ -60,10 +58,10 @@ public sealed class SpirVMeaning {
         }
     }
 
-    /// <summary>What the entry's inputs are, by <c>Location</c> or by <c>BuiltIn</c>'s number, and its push block's bytes.</summary>
+    // What the entry's inputs are, by Location or by BuiltIn's number, and its push block's bytes.
     public sealed record Given(Dictionary<uint, May[]> Locations, Dictionary<uint, May[]> BuiltIns, byte[] Push);
 
-    /// <summary>The value each output location ends with, the position at 2^32 - 1; null when too many conditions were open to follow them all.</summary>
+    // The value each output location ends with, the position at 2^32 - 1; null when too many conditions were open to follow them all.
     public Dictionary<uint, May[]>? Run(Given given) {
         // Where a condition is open both ways are run to the end, and past so many of them it is given up.
         const int Most = 16;
@@ -72,9 +70,7 @@ public sealed class SpirVMeaning {
         var visited = 0;
         void Path(uint label, uint from, Dictionary<uint, May[]> values, Dictionary<uint, (uint Type, int Offset)> places, Dictionary<uint, May[]> outputs) {
             while (true) {
-                if (++visited > 1_000_000) {
-                    throw new Undefined("a million blocks run, and no end: a loop has lost its bound");
-                }
+                if (++visited > 1_000_000) throw new Undefined("a million blocks run, and no end: a loop has lost its bound");
                 var arriving = new List<(uint, May[])>();
                 foreach (var i in blocks[label]) {
                     May[] V(uint id) => constants.TryGetValue(id, out var c) ? c : values[id];
@@ -86,9 +82,7 @@ public sealed class SpirVMeaning {
                         arriving.Add((i.W[1], V(i.W[k - 1])));
                         continue;
                     }
-                    foreach (var (id, v) in arriving) {
-                        values[id] = v;
-                    }
+                    foreach (var (id, v) in arriving) values[id] = v;
                     arriving.Clear();
                     switch (i.Op) {
                         case 246 or 247: continue;  // OpLoopMerge, OpSelectionMerge
@@ -98,12 +92,8 @@ public sealed class SpirVMeaning {
                         case 250: {                 // OpBranchConditional
                             var way = V(i.W[0])[0];
                             if (!way.Known) {
-                                if (++paths <= Most) {
-                                    Path(i.W[1], label, new(values), new(places), new(outputs));
-                                }
-                                if (paths > Most) {
-                                    return;
-                                }
+                                if (++paths <= Most) Path(i.W[1], label, new(values), new(places), new(outputs));
+                                if (paths > Most) return;
                             }
                             (from, label) = (label, way.Known && !way.Whole.IsZero ? i.W[1] : i.W[2]);
                             goto next;
@@ -224,11 +214,9 @@ public sealed class SpirVMeaning {
         }
     }
 
-    /// <summary>
-    /// The module with every float32 +, -, ×, / and negation decorated NoContraction (42), so each keeps the precision Vulkan promises of it alone.
-    /// Undecorated, as target 1 writes them, a device "may rearrange floating-point operations using any of the mathematical properties
-    /// governing the expressions in precise arithmetic", and then no reference bounds an expression of several.
-    /// </summary>
+    // The module with every float32 +, -, ×, / and negation decorated NoContraction (42), so each keeps the precision Vulkan promises of it alone.
+    // Undecorated, as target 1 writes them, a device "may rearrange floating-point operations using any of the mathematical properties
+    // governing the expressions in precise arithmetic", and then no reference bounds an expression of several.
     public static byte[] Precise(ReadOnlySpan<byte> blob) {
         var w = MemoryMarshal.Cast<byte, uint>(blob).ToArray();
         var decorations = new List<uint>();
@@ -238,9 +226,7 @@ public sealed class SpirVMeaning {
             if (globals == 0 && op is >= 19 and <= 33) {
                 globals = at;  // the first type: annotations end here (SPIR-V 1.6 §2.4)
             }
-            if (op is 127 or 129 or 131 or 133 or 136) {
-                decorations.AddRange([(3u << 16) | 71, w[at + 2], 42]);
-            }
+            if (op is 127 or 129 or 131 or 133 or 136) decorations.AddRange([(3u << 16) | 71, w[at + 2], 42]);
         }
         uint[] made = [.. w[..globals], .. decorations, .. w[globals..]];
         return MemoryMarshal.AsBytes(made.AsSpan()).ToArray();

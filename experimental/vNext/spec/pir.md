@@ -180,7 +180,7 @@ holds**. An export's effect is in its module's interface, so what stands behind 
 | `gpu` | floats, and what only a GPU does | `bool i32 u32 float32 float16` and their vectors | none; push blocks in stage entries |
 
 A foreign external's effect is `node`. A `gpu` function's calls are inlined, so it calls nothing outside its module, and what it
-reaches keeps to its row at every depth. Law `pir/effects` asks every effect about every instruction and every other effect.
+reaches keeps to its row at every depth.
 
 `Verifier.Verify` checks, and refuses with:
 
@@ -236,11 +236,11 @@ constant shift counts (`0…31`) in every lane.
 rounded (device rounding mode), `/` is within 2.5 ulp for divisor magnitudes in `[2^-126, 2^126]`, `neg`/`abs`/`min`/`max` and
 comparisons are exact, subnormals may flush to zero, infinities and NaNs are unspecified, and target 1 omits
 `NoContraction` and float controls, allowing devices to fuse or reassociate expressions. Law `gpu/values` adds
-`NoContraction` to test rounding one operation at a time. `gpu/forms` runs single operations unchanged.
+`NoContraction` to test rounding one operation at a time.
 
-## 7. Fixtures and vectors
+## 7. Fixtures
 
 `bootstrap/Pir/fixtures/` holds `shape.pir` (the slice's `@tick`, `@draw_vertex`, `@draw_fragment`), `node.pir` (§3.2),
-`control.pir`, `stripes.pir` and `refuse/*.pir` (`PIR01`–`PIR13`). The [index](vectors/README.md#pir) lists every
-fixture and law. In `shape.pir` the stick at `TickEnv.read[0]` supplies `dir`. For each lane compute
+`control.pir`, `stripes.pir` and `refuse/*.pir` (`PIR01`–`PIR13`).
+In `shape.pir` the stick at `TickEnv.read[0]` supplies `dir`. For each lane compute
 `vel' = vel × 0.9 + dir × 0.004 − clamp(vel, −2^-16, 2^-16)`, then `pos' = clamp(pos + vel', −1, 1)`.

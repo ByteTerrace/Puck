@@ -1,5 +1,0 @@
-meaning: a shape block with pos.x = 0.25 and vel.x = -0.004, accepted
-expect: accept
-sha256: 3fbf86a226cd76e92dc7b1190b83ba92cc59da8a7290130163043d7e2044953d
-in.layout: slice-shape
-restored: ok

@@ -106,6 +106,16 @@ arrive.
 
 `HttpMessage.Decode` reports `CHN01` for a truncated message or bytes after one complete message and `CHN04` for a framing error (§1).
 
-## Vectors
+## Example of a range
 
-[`channel/`](vectors/README.md#channel) holds hex CRLF exchanges and refusals; build association text is in `release/build.txt`.
+For a 208-byte object, `Range: bytes=0-95` requests the image header. The server sends these lines,
+each with CRLF, then an empty CRLF line and the first 96 bytes of the object.
+
+```http
+HTTP/1.1 206 Partial Content
+Content-Type: application/octet-stream
+Content-Range: bytes 0-95/208
+Content-Length: 96
+```
+
+See also the [build association for this object](release.md#example-of-a-signing-input).

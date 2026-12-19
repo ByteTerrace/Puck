@@ -25,7 +25,7 @@ Laws `std/processor-probe`, `x86/processor-baseline` and `stub/processor-refusal
 Before sweeping temporary files or publishing anything, the selector and stub try the store's own locks and, on Linux,
 directory sync. A launch holding `open` exclusively checks that a second handle can take neither kind of lock.
 An unsupported operation stops the launch with a message about moving the game folder. See
-[release §4](../../spec/release.md#the-disk) and `stub/odd-disk`.
+[release §4](../../spec/release.md#the-disk).
 
 ## Quit
 

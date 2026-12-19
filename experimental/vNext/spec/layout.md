@@ -163,7 +163,20 @@ For an earlier frame time try publication `n − 1` under the same protocol (`fr
 | `LAY14` | `a stream inside {where} would share one seed with its neighbours; give each stream its own field` |
 | `LAY15` | `number {number} of '{key}' is another value's (or a retired one's), or is outside {type}; give each value a number of its own` |
 
-## Vectors
+## Example of a state descriptor
 
-The vectors cover [`layout/`](vectors/README.md#layout), [`state/`](vectors/README.md#state), [`restore/`](vectors/README.md#restore),
-[`present/`](vectors/README.md#present) and [`xxh3-128/`](vectors/README.md#xxh3-128).
+The slice's `shape` has `pos` and `vel`, both `fixed64x2`, at offsets 0 and 16. The state occupies
+32 bytes aligned to 8. All defaults are zero, so there are no default runs. The 98 descriptor bytes are
+
+```text
+50 55 43 4b 4c 41 59 01 01 00 00 00 20 00 00 00
+08 00 00 00 03 00 00 00 02 00 00 00 00 00 00 00
+0a 00 00 00 10 00 00 00 00 00 00 00 02 00 00 00
+12 00 00 00 02 00 00 00 03 00 70 6f 73 03 00 70
+6f 73 01 00 00 00 00 00 00 00 00 00 03 00 76 65
+6c 03 00 76 65 6c 01 00 00 00 10 00 00 00 00 00
+00 00
+```
+
+Their SHA-256 is `450630a02313ec9f68578a683173725b787c1b28b2ce1f0167c3ed36ee231669`.
+For state hashing see the [XXH3-128 reference answers](vectors/README.md).

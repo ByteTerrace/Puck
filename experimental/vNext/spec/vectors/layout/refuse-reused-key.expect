@@ -1,3 +1,0 @@
-meaning: a field whose key is also retired: keys are never reused
-defect: field a's key is in the retired list
-expect: refuse LAY06

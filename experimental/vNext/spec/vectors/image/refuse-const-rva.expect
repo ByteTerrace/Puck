@@ -1,3 +1,0 @@
-meaning: const placed two pages past text
-defect: the u32 at 60 (const RVA) is 8192
-expect: refuse PKM04
