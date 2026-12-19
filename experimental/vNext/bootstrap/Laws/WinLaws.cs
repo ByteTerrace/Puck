@@ -160,12 +160,14 @@ public static partial class StubLaws {
     /// <remarks>
     /// The pacing (spec/frame.md §6) must come out clean once in three sessions: no start over 1.5 targets after the last and
     /// motion even to a millisecond, once start-up and each resize have settled. The GPU lease does not keep other programs off
-    /// the desktop, and one that takes the GPU or the compositor for some milliseconds makes a frame late. What paces wrongly
-    /// does so in every session: the wait for present n - 2, which paced before, stalled five times in each.
+    /// the desktop, and one that takes the GPU for some milliseconds makes a frame late whatever the pacer does. Such a frame says so
+    /// itself: the GPU had drawn it only after half its lead, where one in twenty takes over a millisecond. It and the five after
+    /// it, in which the pacer empties the queue, are counted apart, and may be one present in fifty. The wait for present n - 2,
+    /// which paced before, stalled five times in each session with no such frame.
     /// Under the validation layer (gpu-win/validated) one session is enough and its pace is printed, not judged: the layer is on
     /// the frame thread's time.
     /// </remarks>
-    [Law("gpu-win/present", Slow = true, Keeps = Gpu.Driver)]
+    [Law("gpu-win/present", Slow = true, Most = 128, Keeps = Gpu.Driver)]   // three sessions' stores and reports
     public static void Present() {
         var faults = new List<string>();
         LawFailure? covered = null;
@@ -237,6 +239,8 @@ public static partial class StubLaws {
                 $"latency, due start to first pixel: min {At(latency, 0):F2} ms, median {At(latency, 0.5):F2}, worst {At(latency, 1):F2}");
             Console.WriteLine($"first pixels: {seen.Length} reported (domain {r.Word(176)}, {r.Word(184)} offered), apart median {At(pixel, 0.5):F3} ms, max {pixel[^1]:F3}, {offGrid} not whole refreshes; " +
                 $"motion uneven by median {At(settled, 0.5):F3} ms, worst {At(settled, 1):F3}, and within {Settled} frames of the first or a handover worst {uneven.Max(u => u.Ms):F3} ({string.Join(" ", uneven.Where(u => u.Ms > 1).Select(u => $"{u.Id}:{u.Ms:F1}"))})");
+            var dear = frames.Where(f => f.Drawn - f.Start > Math.Max(2, r.Word(f.At + 76) / 2e6) && !Settling(f.Id)).Select(f => f.Id).ToArray();
+            bool Excused(int id) => dear.Any(d => id >= d && id <= d + 5);
             foreach (var u in uneven.Where(u => u.Ms > 1 && !Settling(u.Id))) {
                 var f = frames.Single(f => f.Id == u.Id);
                 var skips = r.Word(f.At + 72);
@@ -246,9 +250,11 @@ public static partial class StubLaws {
             Assert.True(steps.Length > 250, $"first pixels of consecutive frames: {steps.Length}");
             Assert.True(latency[0] > 0 && latency[^1] < 500, "a first pixel follows its frame's start");
             Assert.True(mode != 1 || offGrid == 0, $"a fixed display refreshes by whole cycles ({offGrid} intervals did not)");
-            var stalls = gaps.Count(g => g.Ms > target * 1.5 && !Settling(g.Id));
-            if (stalls > 0 || At(settled, 1) >= 1) {
-                fault = $"{stalls} starts over 1.5 targets after the last, motion uneven by {At(settled, 1):F1} ms at worst";
+            var stalls = gaps.Count(g => g.Ms > target * 1.5 && !Settling(g.Id) && !Excused(g.Id));
+            var worst = uneven.Where(u => !Settling(u.Id) && !Excused(u.Id)).Select(u => u.Ms).DefaultIfEmpty(0).Max();
+            Console.WriteLine($"drawn after half their lead: {dear.Length} presents [{string.Join(" ", dear)}]; but for them {stalls} starts over 1.5 targets, motion uneven by {worst:F3} ms at worst");
+            if (stalls > 0 || worst >= 1 || dear.Length > 6) {
+                fault = $"{stalls} starts over 1.5 targets after the last, motion uneven by {worst:F1} ms at worst, {dear.Length} frames drawn late";
             }
         }
         Assert.Equal(r.Word(156), r.Word(212), "no failed present except OUT_OF_DATE on resize");
