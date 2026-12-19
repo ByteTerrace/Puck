@@ -16,11 +16,20 @@ through Os and receives a surface from the HWND in the stub's handle table.
 ## Events
 
 `pump` borrows the [Os ring](../os.puck) for one call. The producer writes a complete event before
-publishing its count. The timestamp counts milliseconds since open. A full ring drops ordinary input.
+publishing its count. The timestamp counts milliseconds since open
+([timeGetTime](https://learn.microsoft.com/en-us/windows/win32/api/timeapi/nf-timeapi-timegettime), to the
+millisecond the stub asks Windows' timer for). A full ring drops ordinary input.
 A pending close and the latest size can be delivered in a later pump. `size` also reports the initial
 extent and any synchronous change before the first pump.
 
 [Input §7](../../../spec/input.md#7-device-events) defines the event kinds, codes and packed values.
+
+A window that loses the keyboard (WM_KILLFOCUS) lets go of its keys. It
+[captures the mouse](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setcapture) while a
+button is held, so a button let go outside it comes up too. Alt and F10 do not open the window menu, whose loop would
+hold the thread until the next key. Dragging the frame runs such a loop as well, and a timer reads the pads in it.
+After its own messages `pump` dispatches the thread's others, which are the input method windows'
+([the dangers of filtering window messages](https://devblogs.microsoft.com/oldnewthing/20050209-00/?p=36493)).
 
 [WM_CHAR](https://learn.microsoft.com/en-us/windows/win32/inputdev/wm-char) supplies UTF-16 code units.
 A surrogate pair may straddle pump calls. After dispatch the pump reads connected XInput gamepads in slot
@@ -52,9 +61,14 @@ validation startup in all three child workloads.
 
 The [Scheduler law](../../../bootstrap/Laws/WinSchedulerLaws.cs) starts the installed slice via `puck run`,
 asks its HWND for the title length, resizes it, waits for the 300-frame report and closes it with WM_CLOSE.
-The Scheduler and pacing laws raise their own windows for the measurement. The pacing law records 300 calls,
-requests 800×450 and 960×540 at frames 90 and 180, and measures refresh with
-[DwmGetCompositionTimingInfo](https://learn.microsoft.com/en-us/windows/win32/api/dwmapi/nf-dwmapi-dwmgetcompositiontiminginfo).
-Like `gpu-linux/present`, it excludes the first call and counts intervals over one refresh plus 1 ms and
-over 1.5 refreshes. The latter is a missed-vblank estimate. The law separately reports host wait completions
-and consecutive first-pixel intervals on each swapchain, where available. See [frame §6](../../../spec/frame.md).
+
+`gpu-win/present` is the pacing law ([frame §6](../../../spec/frame.md)). It presents 300 frames, requests 800×450 and
+960×540 at frames 90 and 180, and reads each frame's record: when it was due, when it started, what each part of it cost,
+when the GPU had drawn it and when its first pixel was seen. The display is what the swapchain's surface says of it, fixed or
+variable, and its cycle. From 24 frames after the start and each resize, no start may be over 1.5 targets after the last and
+motion must be even to a millisecond, in one session of three. Windows draws a window that another covers, even in part, along
+another path, so the law raises its own, watches its middle and corners, and says `not run: window covered by <title>`.
+
+The [desk laws](../../../bootstrap/Laws/WinDeskLaws.cs) use a window as a person does, through `SendInput` and, where
+[ViGEmBus](https://github.com/nefarius/ViGEmBus) is installed, a virtual Xbox 360 controller plugged in and out. `os-win/motion`
+runs the slice at 40 ticks a second and reads from the `frames:` reports how evenly the world moves on the screen.

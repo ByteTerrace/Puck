@@ -239,12 +239,15 @@ platform drops the event.
 | 1 pad axis | 0 left x, 1 left y, 3 right x, 4 right y | −32767 to 32767, positive y down |
 | 1 pad trigger | 2 left, 5 right | 0 to 32767 |
 | 2 pad button | Linux evdev key on every OS, `0x130` (south) to `0x13f`, D-pad up/down/left/right `0x220` to `0x223` | 1 down, 0 up |
-| 3 key | platform key code (Windows virtual key on Win32) | 1 down, 0 up |
+| 3 key | platform key code (Windows virtual key on Win32) | 1 down, 0 up; a key held down comes once |
 | 4 text | UTF-8 byte count, 1 to 4 | one scalar in memory order, unused bytes zero |
 | 5 pointer | 0 position | signed client x low and y high, 16 bits each |
 | 5 wheel | 1 vertical, 2 horizontal | signed wheel delta |
 | 6 pointer button | left 1, right 2, middle 3, X1 4, X2 5 | 1 down, 0 up |
 | 7 window | 1 size; 2 close | size: width × 2¹⁶ + height; close: 0 |
+
+Whatever goes down comes up: a window that loses the keyboard or the pointer, and a pad that is unplugged, first let go of what
+they held. Pads are read while a window is dragged or minimized.
 
 `device` is the platform's name for the device, constant while it is connected. The node numbers pads in the order they
 are first heard from, and seat `n` takes pad `n`. A `Stick` takes the left axes and maps buttons `0x130` to `0x13f`

@@ -6,7 +6,7 @@ foreign win64 {
   fn module_handle(name: ptr) -> ptr
   fn to_wide(page: u32, flags: u32, text: ptr, n: i32, out: ptr, capacity: i32) -> i32
   fn to_bytes(page: u32, flags: u32, text: ptr, n: i32, out: ptr, capacity: i32, replacement: ptr, used: ptr) -> i32
-  fn milliseconds() -> u64
+  fn milliseconds() -> u32
   fn process_dpi(context: ptr) -> i32
   fn thread_dpi() -> ptr
   fn equal_dpi(a: ptr, b: ptr) -> i32
@@ -25,6 +25,11 @@ foreign win64 {
   fn peek(msg: ptr, window: ptr, first: u32, last: u32, remove: u32) -> i32
   fn translate(msg: ptr) -> i32
   fn dispatch(msg: ptr) -> u64
+  fn set_capture(window: ptr) -> ptr
+  fn release_capture() -> i32
+  fn set_timer(window: ptr, id: u64, ms: u32, callback: ptr) -> u64
+  fn kill_timer(window: ptr, id: u64) -> i32
+  fn class_word(window: ptr, index: i32) -> u16
   fn capabilities(index: u32, flags: u32, out: ptr) -> u32
   fn get_state(index: u32, out: ptr) -> u32
   fn get_environment(name: ptr, buffer: ptr, size: u32) -> u32
@@ -36,7 +41,7 @@ foreign c {
 }
 
 // One WNDCLASSW for the platform thread. The cell's first three entries serve even the messages
-// before WM_NCCREATE. +24 is the class's window count. Gate 0 always belongs to the class (abi.md §6).
+// before WM_NCCREATE. +24 is the class's window count (u32) and +28 its atom (u16). Gate 0 always belongs to the class (abi.md §6).
 cell callbacks
 const name: [u16; 5] = (80, 117, 99, 107, 0)
 const style: u32 = 0x00CF0000
@@ -56,7 +61,14 @@ const size_pending: u64 = 88
 const high: u64 = 96
 const closing: u64 = 100
 const next_scan: u64 = 104
+const buttons_down: u64 = 108  // u32: the pointer buttons held, bit n for button n
 const pads: u64 = 128  // four records of 24 bytes: connected, XINPUT_STATE at +4
+const keys_down: u64 = 224     // 256 bits: the keys held, by virtual key
+const capture_fn: u64 = 256
+const uncapture_fn: u64 = 264
+const timer_fn: u64 = 272
+const untimer_fn: u64 = 280
+const class_word_fn: u64 = 288
 
 export fn vulkan(host: Host) -> ptr { return host.sym("vulkan-1.dll", "vkGetInstanceProcAddr") }
 export fn surface_extension() -> ptr { return "VK_KHR_win32_surface" }
@@ -83,7 +95,9 @@ fn acquire_class(host: Host, app: ptr) -> bool {
     store(ptr, wc + 24, app)
     store(ptr, wc + 40, load_cursor(host.sym("user32.dll", "LoadCursorW"), null, ptr(u64(32512))))
     store(ptr, wc + 64, address(name))
-    if register_class(host.sym("user32.dll", "RegisterClassW"), wc) == 0 { return false }
+    let atom = register_class(host.sym("user32.dll", "RegisterClassW"), wc)
+    if atom == 0 { return false }
+    store(u16, c + 28, atom)
   }
   store(u32, c + 24, wrap(load(u32, c + 24) + 1))
   return true
@@ -113,14 +127,21 @@ export fn open(host: Host, os: ptr, width: u32, height: u32, title: ptr, length:
   store(ptr, os + peek_fn, host.sym("user32.dll", "PeekMessageW"))
   store(ptr, os + translate_fn, host.sym("user32.dll", "TranslateMessage"))
   store(ptr, os + dispatch_fn, host.sym("user32.dll", "DispatchMessageW"))
-  store(ptr, os + tick, host.sym("kernel32.dll", "GetTickCount64"))
+  store(ptr, os + capture_fn, host.sym("user32.dll", "SetCapture"))
+  store(ptr, os + uncapture_fn, host.sym("user32.dll", "ReleaseCapture"))
+  store(ptr, os + timer_fn, host.sym("user32.dll", "SetTimer"))
+  store(ptr, os + untimer_fn, host.sym("user32.dll", "KillTimer"))
+  store(ptr, os + class_word_fn, host.sym("user32.dll", "GetClassWord"))
+  store(ptr, os + tick, host.sym("winmm.dll", "timeGetTime"))     // to the millisecond, as the stub's waits are (spec/abi.md §5)
   store(ptr, os + utf8, host.sym("kernel32.dll", "WideCharToMultiByte"))
   store(ptr, os + get_caps, host.sym("xinput1_4.dll", "XInputGetCapabilities"))
   store(ptr, os + read_pad, host.sym("xinput1_4.dll", "XInputGetState"))
-  store(u64, os + started, milliseconds(load(ptr, os + tick)))
-  store(u64, os + next_scan, 0)
+  store(u32, os + started, milliseconds(load(ptr, os + tick)))
+  store(u32, os + next_scan, 0)
   store(u64, os + high, 0)
+  store(u32, os + buttons_down, 0)
   for i in 0..4 { store(u32, os + pads + i * 24, 0) }
+  for i in 0..4 { store(u64, os + keys_down + i * 8, 0) }
   let hwnd = create_window(create, 0, address(name), text, style, -2147483648, 0, 0, 0, null, null, app, os)
   if hwnd != null {
     let id = host.handle_put(1, u64(hwnd))
@@ -152,6 +173,8 @@ export fn surface(host: Host, os: ptr, vk: ptr, gipa: ptr) -> u64 {
   return load(u64, out)
 }
 
+fn since_open(os: ptr) -> u32 { return wrap(milliseconds(load(ptr, os + tick)) - load(u32, os + started)) }
+
 // Same single-producer publication as os.linux. Never overwrite an event the consumer still owns.
 fn put(os: ptr, kind: u16, code: u16, device: u32, value: i32) -> bool {
   let q = load(ptr, os + events)
@@ -164,7 +187,7 @@ fn put(os: ptr, kind: u16, code: u16, device: u32, value: i32) -> bool {
   store(u16, at + 2, code)
   store(u32, at + 4, device)
   store(i32, at + 8, value)
-  store(u32, at + 12, wrap(u32(milliseconds(load(ptr, os + tick)) - load(u64, os + started))))
+  store(u32, at + 12, since_open(os))
   store(u64, q + 8, wrap(written + 1))
   return true
 }
@@ -204,6 +227,31 @@ fn publish_size(os: ptr, extent: u64) {
   store(u32, os + size_pending, if put(os, 7, 1, 0, value) then 0 else 1)
 }
 
+// A key goes down once however long it repeats, and comes up once: when it does, or when the keyboard goes to another window,
+// which will be told of the release instead (WM_KILLFOCUS).
+fn key(os: ptr, code: u64, down: bool) {
+  let word = os + keys_down + (code >> 6 & 3) * 8
+  let bit = u64(1) << (code & 63)
+  let held = load(u64, word)
+  if down == ((held & bit) != 0) { return }
+  store(u64, word, held ^ bit)
+  put(os, 3, u16(code & 0xFFFF), 0, if down then 1 else 0)
+}
+
+fn release_keys(os: ptr) { for code in 0..256 { key(os, u64(code), false) } }
+
+// The window keeps the mouse while a button is held (SetCapture), so a button let go over another window or the frame comes up
+// here. Losing the mouse lets go of all of them (WM_CAPTURECHANGED).
+fn button(os: ptr, hwnd: ptr, n: u32, down: bool) {
+  let bit = u32(1) << (n & 7)
+  let held = load(u32, os + buttons_down)
+  if down == ((held & bit) != 0) { return }
+  store(u32, os + buttons_down, held ^ bit)
+  put(os, 6, u16(n & 7), 0, if down then 1 else 0)
+  if held == 0 { set_capture(load(ptr, os + capture_fn), hwnd) }
+  if held == bit { release_capture(load(ptr, os + uncapture_fn)) }
+}
+
 fn window_proc(hwnd: ptr, message: u32, w: u64, l: u64) -> u64 {
   let c = address(callbacks)
   if message == 0x81 { set_data(load(ptr, c + 16), hwnd, -21, load(ptr, ptr(l))) }
@@ -225,8 +273,17 @@ fn window_proc(hwnd: ptr, message: u32, w: u64, l: u64) -> u64 {
       if put(os, 7, 2, 0, 0) { store(u32, os + closing, 0) }
       return 0
     }
-    if message == 0x100 or message == 0x101 or message == 0x104 or message == 0x105 {
-      put(os, 3, u16(w & 0xFFFF), 0, if message & 1 == 0 then 1 else 0)
+    if message == 0x100 or message == 0x101 or message == 0x104 or message == 0x105 { key(os, w & 0xFF, message & 1 == 0) }
+    if message == 8 { release_keys(os) }
+    // Alt or F10 alone would open the window menu, whose loop keeps this thread until the next key or click.
+    if message == 0x112 and w & 0xFFF0 == 0xF100 { return 0 }
+    // Dragging the frame and the menu run loops of their own inside DefWindowProc, until the button is let go. They dispatch a
+    // timer's messages, so the pads are still read.
+    if message == 0x231 or message == 0x211 { set_timer(load(ptr, os + timer_fn), hwnd, 1, 10, null) }
+    if message == 0x232 or message == 0x212 { kill_timer(load(ptr, os + untimer_fn), hwnd, 1) }
+    if message == 0x113 and w == 1 {
+      poll_pads(os)
+      return 0
     }
     if message == 0x102 {
       character(os, u16(w & 0xFFFF))
@@ -235,13 +292,15 @@ fn window_proc(hwnd: ptr, message: u32, w: u64, l: u64) -> u64 {
     if message == 0x200 { put(os, 5, 0, 0, wrap(i32(l))) }
     if message >= 0x201 and message <= 0x208 {
       let b = message - 0x201
-      if b % 3 != 2 { put(os, 6, u16(1 + b / 3), 0, if b % 3 == 0 then 1 else 0) }
+      // A double click's second press is a press too.
+      button(os, hwnd, 1 + b / 3, b % 3 != 1)
     }
+    if message == 0x215 { for n in 1..6 { button(os, hwnd, n, false) } }
     if message == 0x20A or message == 0x20E {
       put(os, 5, if message == 0x20A then 1 else 2, 0, wrap(i32(i16(w >> 16))))
     }
     if message == 0x20B or message == 0x20C {
-      put(os, 6, u16(3 + ((w >> 16) & 3)), 0, if message == 0x20B then 1 else 0)
+      button(os, hwnd, u32(3 + ((w >> 16) & 3)), message == 0x20B)
       return 1
     }
   }
@@ -276,13 +335,13 @@ fn changes(os: ptr, device: u32, last: ptr, now: ptr) {
   store(u64, last + 8, load(u64, now + 8))
 }
 
-fn poll_pads(host: Host, os: ptr) {
+fn poll_pads(os: ptr) {
   let caps = load(ptr, os + get_caps)
   let read = load(ptr, os + read_pad)
   if caps == null or read == null { return }
-  let time = host.now_ns()
-  let scan = time >= load(u64, os + next_scan)
-  if scan { store(u64, os + next_scan, wrap(time + 1000000000)) }
+  let time = since_open(os)
+  let scan = wrap(time - load(u32, os + next_scan)) < 0x80000000
+  if scan { store(u32, os + next_scan, wrap(time + 1000)) }
   let info = stack(20)
   let now = stack(16)
   let neutral = stack(16)
@@ -322,7 +381,17 @@ export fn pump(host: Host, os: ptr, ring: ptr) -> u32 {
     translate(load(ptr, os + translate_fn), msg)
     dispatch(load(ptr, os + dispatch_fn), msg)
   }
-  poll_pads(host, os)
+  // Then the thread's other messages: to no window, or to the windows Windows gives a thread for input methods. They queue with
+  // ours and nothing else dispatches them. One for another window of this class waits for that window's own pump and ring.
+  for i in 0..4096 {
+    if peek(load(ptr, os + peek_fn), msg, null, 0, 0, 0) == 0 { break }
+    let to = load(ptr, msg)
+    if to != null and class_word(load(ptr, os + class_word_fn), to, -32) == load(u16, address(callbacks) + 28) { break }
+    if peek(load(ptr, os + peek_fn), msg, if to == null then ptr(u64(0xFFFFFFFFFFFFFFFF)) else to, 0, 0, 1) == 0 { break }
+    translate(load(ptr, os + translate_fn), msg)
+    dispatch(load(ptr, os + dispatch_fn), msg)
+  }
+  poll_pads(os)
   store(ptr, os + events, null)
   return wrap(u32(load(u64, ring + 8) - before))
 }

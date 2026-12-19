@@ -385,7 +385,7 @@ public static unsafe class NodeLaws {
         var slices = new[] { Slices.First, Slices.Constant, Slices.Edit("0.004", "0.005"), Slices.Edit("0.004", "0.007") };
         var plans = slices.Select(c => c.Worlds.Single()).ToArray();
         using var h = Host(slices);
-        using var scene = new Room(32);
+        using var scene = new Room(40);
         (ulong Number, nint Region) Scene() => (h.Call(Entry, "scene", h.Block, 0, scene), *(nint*)scene.At);
         void Drawn(ulong number) => h.Call(Entry, "drawn", h.Table, h.Block, 0, (long)number);
         nint region = 0;
@@ -604,7 +604,7 @@ public static unsafe class NodeLaws {
         var started = new ManualResetEventSlim();
         var frame = new Thread(() => {
             try {
-                using var scene = new Room(32);
+                using var scene = new Room(40);
                 started.Wait();
                 h.Call(Entry, "watch", h.Block, 0, 1);
                 ulong drawn = 0;
