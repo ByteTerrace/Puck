@@ -1,0 +1,478 @@
+using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+using Puck.Channel;
+using Puck.Compiler;
+using Puck.Executables;
+using Puck.Formats;
+
+namespace Puck.Laws;
+
+/// <summary>
+/// The stub (src/stub and src/std, in the language), linked by puckc for this machine's OS and run as a person runs it:
+/// its store, its two-phase map behind the HostTable, the node's entry from a plan and from the install record, and its
+/// channel client against bootstrap/Channel's server (spec/abi.md §1 and §5, spec/image.md §5, spec/channel.md,
+/// spec/release.md §4). The same laws run the Linux stub on Linux.
+/// </summary>
+public static class StubLaws {
+    static readonly bool Windows = OperatingSystem.IsWindows();
+    static PlanOs Os => Windows ? PlanOs.Windows : PlanOs.Linux;
+    static string Src => Path.Combine(Paths.Root, "src");
+
+    static IEnumerable<string> StubFiles(ExecutablePlatform platform) =>
+        Directory.GetFiles(Path.Combine(Src, "std"), "*.puck")
+            .Concat(Directory.GetFiles(Path.Combine(Src, "stub"), "*.puck"))
+            .Concat(Directory.GetFiles(Path.Combine(Src, "stub", platform == ExecutablePlatform.Windows ? "win" : "linux"), "*.puck"))
+            .Order(StringComparer.Ordinal);
+
+    /// <summary>The stub for this machine, linked once by 'puckc link' as a person would.</summary>
+    static readonly Lazy<string> Linked = new(() => {
+        var dir = Fresh("program");
+        var path = Path.Combine(dir, Windows ? "puck.exe" : "puck");
+        var platform = Windows ? ExecutablePlatform.Windows : ExecutablePlatform.Linux;
+        string[] args = ["link", .. StubFiles(platform), "--platform", Windows ? "windows" : "linux", "--out", path];
+        Assert.Equal(0, Compiler.Program.Main(args), "puckc link of the stub");
+        if (!OperatingSystem.IsWindows()) {
+            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+        return path;
+    });
+
+    static string Fresh(string name) {
+        var dir = Path.Combine(AppContext.BaseDirectory, "stub", name);
+        if (Directory.Exists(dir)) {
+            Directory.Delete(dir, recursive: true);
+        }
+        Directory.CreateDirectory(dir);
+        return dir;
+    }
+
+    sealed record Ran(int Exit, string Output);
+
+    static Process Start(params string[] args) {
+        var start = new ProcessStartInfo(Linked.Value) { RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true };
+        foreach (var a in args) {
+            start.ArgumentList.Add(a);
+        }
+        return Process.Start(start)!;
+    }
+
+    static Ran Run(params string[] args) {
+        using var p = Start(args);
+        var output = p.StandardOutput.ReadToEndAsync();
+        if (!p.WaitForExit(60_000)) {
+            p.Kill(true);
+            throw new LawFailure($"puck {string.Join(' ', args)} did not exit within a minute");
+        }
+        return new Ran(p.ExitCode, output.GetAwaiter().GetResult());
+    }
+
+    static void Says(Ran ran, int exit, string output, string what) {
+        Assert.Equal(output, ran.Output, what);
+        Assert.Equal(exit, ran.Exit, $"{what}: the exit code");
+    }
+
+    static string Hex(Digest d) => d.ToString();
+
+    static Compiled Compile(string text) {
+        var c = new Session().Compile([new Source("node.puck", text)], false);
+        Assert.True(c.Succeeded, string.Join("\n", c.Diagnostics));
+        return c;
+    }
+
+    static byte[] ImageOf(Compiled c, string module) => c.Products.First(p => p.Key == c.Modules[module].Image).Value;
+
+    static void Put(string store, byte[] bytes) {
+        var objects = Path.Combine(store, "objects");
+        Directory.CreateDirectory(objects);
+        File.WriteAllBytes(Path.Combine(objects, Hex(Digest.Of(bytes))), bytes);
+    }
+
+    /// <summary>The stub's HostTable interface hash is Formats' (spec/abi.md §5), so a node built against it accepts the table (ABI01).</summary>
+    [Law("stub/host-interface")]
+    public static void HostInterface() {
+        var text = File.ReadAllText(Path.Combine(Src, "stub", "host.puck"));
+        var m = Regex.Match(text, @"const interface: \[u8; 32\] = \(([^)]*)\)");
+        Assert.True(m.Success, "host.puck declares the interface hash as a table");
+        var bytes = m.Groups[1].Value.Split(',').Select(s => byte.Parse(s.Trim(), System.Globalization.CultureInfo.InvariantCulture)).ToArray();
+        Assert.Bytes(HostTable.InterfaceHash.Bytes, bytes, "the HostTable v1 interface hash in host.puck");
+    }
+
+    /// <summary>
+    /// The stub links for both platforms from the same modules but its os, and imports only from what the OS ships: kernel32,
+    /// ws2_32 and bcrypt on Windows, libc on Linux. No .NET and no other C runtime.
+    /// </summary>
+    [Law("stub/links")]
+    public static void Links() {
+        foreach (var (platform, libraries) in new[] { (ExecutablePlatform.Windows, "bcrypt.dll kernel32.dll ws2_32.dll"), (ExecutablePlatform.Linux, "libc.so.6") }) {
+            var root = Src;
+            var c = new Session().Compile([.. StubFiles(platform).Select(f => new Source(Path.GetRelativePath(root, f).Replace('\\', '/'), File.ReadAllText(f)))], false);
+            Assert.True(c.Succeeded, string.Join("\n", c.Diagnostics));
+            var image = Builder.Executable(c.Modules["Stub"], c.Modules, platform);
+            Assert.Equal(libraries, string.Join(' ', image.Imports.Select(i => i.Library).Distinct().Order(StringComparer.Ordinal)), $"the {platform} stub's libraries");
+            var bytes = platform == ExecutablePlatform.Windows ? PeWriter.Write(image) : ElfWriter.Write(image);
+            Assert.True(bytes.Length is > 0 and < 1 << 20, $"the {platform} stub is {bytes.Length} bytes");
+        }
+    }
+
+    const string Hello = """
+        module Hello
+        export fn run(host: Host, arena: ptr, boot: ptr) -> u32 {
+          host.log("hello from a mapped module, through the HostTable", length("hello from a mapped module, through the HostTable"))
+          return 0
+        }
+        """;
+
+    /// <summary>Slice step 1: the stub stores a hello image, reads it back verified, maps it and runs it; it prints through the HostTable.</summary>
+    [Law("stub/step1-hello", Slow = true)]
+    public static void Step1Hello() {
+        var image = ImageOf(Compile(Hello), "Hello");
+        var name = Hex(Digest.Of(image));
+        var dir = Fresh("hello");
+        var store = Path.Combine(dir, "store");
+        var file = Path.Combine(dir, "hello.pkm");
+        File.WriteAllBytes(file, image);
+        Says(Run("put", store, file), 0, $"put {name} {image.Length}\n", "puck put");
+        Assert.Bytes(image, File.ReadAllBytes(Path.Combine(store, "objects", name)), "the stored object");
+        Assert.Equal(0, Directory.GetFiles(Path.Combine(store, "tmp")).Length, "put leaves nothing in tmp");
+        Says(Run("get", store, name), 0, $"object {name} {image.Length} verified\n", "puck get");
+        Says(Run("image", store, name), 0, "hello from a mapped module, through the HostTable\n", "puck image");
+    }
+
+    static readonly LayoutDescriptor Empty = new(LayoutRule.State, new StructType());
+
+    /// <summary>A node plan: entry block 1 at arena offset 64 runs code entry 0's export run.</summary>
+    static Plan NodePlan(Seq<CodeEntry> code, uint runOrdinal) {
+        var blocks = new Block[] {
+            new("_world", Seq<string>.Empty, Empty.Hash, 0, 0, Block.None, Block.None, Block.None, Seq<uint>.Empty, Seq<uint>.Empty),
+            new("node", Seq<string>.Empty, Empty.Hash, 64, 64, 0, Block.None, Block.None, Seq<uint>.Empty, Seq<uint>.Empty),
+        };
+        var budget = new Budget(0, 0, 0, 0, 0, 0, 64 * 1024, 0, Seq<TimeTarget>.Empty) {
+            MaxWorlds = 16,
+            MaxRetiring = 2,
+            Pools = new NodePool[] { new("code", 16 << 20), new("scratch", 4 << 20) },
+        };
+        return new Plan(PlanKind.Node, Os, "node", 60, 4096, 1, runOrdinal, code, blocks, new uint[] { 1 }, Seq<Copy>.Empty,
+            Seq<Seat>.Empty, Seq<Port>.Empty, Seq<PlanExport>.Empty, Seq<MigrationEntry>.Empty, 0, Seq<Copy>.Empty, Seq<TargetProgram>.Empty, budget);
+    }
+
+    static string Table(Digest d) => string.Join(", ", d.Bytes.ToArray());
+
+    /// <summary>
+    /// Two node plans: the first's run calls Lib through a function slot, counts in its data cell, marks its arena block,
+    /// keeps its boot record in the store (host.store), names the second (host.next) and returns 1; the second's finds the
+    /// block kept and keeps its own boot record.
+    /// </summary>
+    sealed class Nodes {
+        public required byte[] First, Second, Lib, FirstImage, SecondImage, LibImage;
+        public required Plan FirstPlan;
+        public required Func<Digest, Pkm> Images;
+        public Digest FirstName => Digest.Of(First);
+        public Digest SecondName => Digest.Of(Second);
+
+        public static Nodes Make() {
+            var second = Compile("""
+                module Second
+                export fn run(host: Host, arena: ptr, boot: ptr) -> u32 {
+                  host.log("second: run", length("second: run"))
+                  if load(u64, arena) == 0x5EED { host.log("second: arena block kept", length("second: arena block kept")) }
+                  let digest = stack(32)
+                  host.store(boot, u64(load(u32, boot + 4)), digest)
+                  return 0
+                }
+                """);
+            var secondImage = ImageOf(second, "Second");
+            var secondPlan = NodePlan(new[] { new CodeEntry(Digest.Of(secondImage), Seq<CodeSlot>.Empty) }, 0).Encode();
+            var first = Compile($$"""
+                module Lib
+                export fn answer() -> u32 { return 42 }
+
+                module First
+                import Lib
+                cell calls
+                const second: [u8; 32] = ({{Table(Digest.Of(secondPlan))}})
+                export fn run(host: Host, arena: ptr, boot: ptr) -> u32 {
+                  host.log("first: run", length("first: run"))
+                  if Lib.answer() == 42 { host.log("first: Lib answered through its slot", length("first: Lib answered through its slot")) }
+                  store(u32, address(calls), wrap(load(u32, address(calls)) + 1))
+                  if load(u32, address(calls)) == 1 { host.log("first: its data cell counts", length("first: its data cell counts")) }
+                  if load(u64, arena) == 0 { host.log("first: arena block zeroed", length("first: arena block zeroed")) }
+                  store(u64, arena, 0x5EED)
+                  let digest = stack(32)
+                  host.store(boot, u64(load(u32, boot + 4)), digest)
+                  host.next(address(second))
+                  return 1
+                }
+                """);
+            var firstImage = ImageOf(first, "First");
+            var libImage = ImageOf(first, "Lib");
+            Assert.Equal(1, first.Modules["First"].Code!.Exports.Count, "First exports run only, at ordinal 0");
+            var plan = NodePlan(new[] {
+                new CodeEntry(Digest.Of(firstImage), new[] { new CodeSlot(1, 0), CodeSlot.DataCell }),
+                new CodeEntry(Digest.Of(libImage), Seq<CodeSlot>.Empty),
+            }, 0);
+            var images = new Dictionary<Digest, Pkm> {
+                [Digest.Of(firstImage)] = Pkm.Decode(firstImage), [Digest.Of(libImage)] = Pkm.Decode(libImage), [Digest.Of(secondImage)] = Pkm.Decode(secondImage),
+            };
+            Binding.Check(plan, d => images[d]);
+            return new Nodes {
+                First = plan.Encode(), Second = secondPlan, Lib = libImage, FirstImage = firstImage, SecondImage = secondImage, LibImage = libImage,
+                FirstPlan = plan, Images = d => images[d],
+            };
+        }
+
+        public void PutAll(string store) {
+            foreach (var b in new[] { First, Second, FirstImage, SecondImage, LibImage }) {
+                Put(store, b);
+            }
+        }
+    }
+
+    const string Ran2 = "first: run\nfirst: Lib answered through its slot\nfirst: its data cell counts\nfirst: arena block zeroed\nsecond: run\nsecond: arena block kept\n";
+
+    /// <summary>The boot records the nodes kept with host.store: every object the store holds that the law did not put.</summary>
+    static List<Boot> Kept(string store, IEnumerable<byte[]> put) {
+        var known = put.Select(b => Hex(Digest.Of(b))).ToHashSet();
+        return [.. Directory.GetFiles(Path.Combine(store, "objects")).Where(f => !known.Contains(Path.GetFileName(f))).Select(f => Boot.Decode(File.ReadAllBytes(f)))];
+    }
+
+    /// <summary>
+    /// Slice step 1, the node's entry from a plan: the stub maps a node plan whose images it finds by hash, binds a function
+    /// slot and a data cell, calls run(host, arena, boot) with arena the entry block, and on 1 swaps to the plan host.next
+    /// named, the block kept, each run given its boot record (spec/abi.md §1, read back with Formats' Boot).
+    /// </summary>
+    [Law("stub/step1-plan", Slow = true)]
+    public static void Step1Plan() {
+        var n = Nodes.Make();
+        var store = Path.Combine(Fresh("plan"), "store");
+        n.PutAll(store);
+        Says(Run("plan", store, Hex(n.FirstName)), 0, Ran2, "puck plan");
+        var boots = Kept(store, [n.First, n.Second, n.FirstImage, n.SecondImage, n.LibImage]);
+        Assert.Equal(2, boots.Count, "two boot records kept, one per run");
+        var first = boots.Single(b => b.NodePlan == n.FirstName);
+        var second = boots.Single(b => b.NodePlan == n.SecondName);
+        Assert.Equal(BootReason.Fresh, first.Reason, "the first run's reason");
+        Assert.Equal(BootReason.Switch, second.Reason, "after run returned 1, the switch");
+        Assert.Equal(0u, first.RunOrdinal, "the plan's run ordinal");
+        Assert.Equal(0, first.Worlds.Count + second.Worlds.Count, "a plan run by hash has no worlds");
+    }
+
+    /// <summary>
+    /// The launch a player's machine makes: the install record names the accepted manifest, whose node line names the
+    /// plan; the boot record carries the manifest's name and sequence, and each world the record keeps with the plan the
+    /// manifest gives its family (spec/release.md §4).
+    /// </summary>
+    [Law("stub/launch", Slow = true)]
+    public static void Launch() {
+        var n = Nodes.Make();
+        var store = Path.Combine(Fresh("launch"), "store");
+        n.PutAll(store);
+        var world = Encoding.ASCII.GetBytes("a world plan the stub only names");
+        var worldPlan = Digest.Of(world);
+        var worldId = Digest.Of(Encoding.ASCII.GetBytes("a WorldId kept from genesis"));
+        var platform = Windows ? "win" : "linux";
+        var zero = new string('0', 64);
+        var manifest = Encoding.ASCII.GetBytes($"puck-release 1\nchannel test\nsequence 7\nparent {zero}\nstub linux {zero} 0\nstub win {zero} 0\nnode {platform} {Hex(n.FirstName)} {n.First.Length}\nworld slice {Hex(worldPlan)} {world.Length}\nsigner {zero}\nsignature ecdsa-p384-sha384 {new string('0', 192)}\n");
+        Put(store, manifest);
+        var name = Digest.Of(manifest);
+        Says(Run("run", store), 1, "refused: there is no install record in the store\n", "no install record");
+        File.WriteAllText(Path.Combine(store, "install"), "puck-install 2\n");
+        Says(Run("run", store), 1, "refused REL17: install record line 1 must be 'puck-install 1'\n", "a record of another version");
+        File.WriteAllText(Path.Combine(store, "install"), $"puck-install 1\nchannel test\nactive {zero}\nprevious {zero}\ntrial {zero}\nattempts 0\nmanifest {Hex(name)}\nsequence 7\nworld slice {Hex(worldId)}\n");
+        Says(Run("run", store), 0, Ran2, "puck run");
+        var boots = Kept(store, [n.First, n.Second, n.FirstImage, n.SecondImage, n.LibImage, manifest]);
+        var first = boots.Single(b => b.NodePlan == n.FirstName);
+        Assert.Equal(7ul, first.Sequence, "the accepted manifest's sequence");
+        Assert.Equal(name, first.Manifest, "the accepted manifest's name");
+        Assert.Equal(1, first.Worlds.Count, "the record's one world");
+        Assert.Equal(("slice", worldPlan, worldId, Digest.Zero), (first.Worlds[0].Family, first.Worlds[0].Plan, first.Worlds[0].World, first.Worlds[0].Recording), "its family, plan, WorldId and no recording");
+        Assert.Equal(BootReason.Switch, boots.Single(b => b.NodePlan == n.SecondName).Reason, "the swap");
+    }
+
+    /// <summary>
+    /// The map refuses before anything runs (spec/image.md §5): bytes that are not an image, an object that does not hash to
+    /// its name, a slot paired with the wrong kind (PKM21), a target of another interface (PKM22) or signature (PKM23);
+    /// Formats' Binding.Check refuses the same plans.
+    /// </summary>
+    [Law("stub/map-refusals", Slow = true)]
+    public static void MapRefusals() {
+        var n = Nodes.Make();
+        var store = Path.Combine(Fresh("refusals"), "store");
+        n.PutAll(store);
+        var junk = new byte[200];
+        new Random(3).NextBytes(junk);
+        Put(store, junk);
+        Says(Run("image", store, Hex(Digest.Of(junk))), 1, "refused PKM02\n", "bytes without the magic");
+        var tampered = (byte[])n.LibImage.Clone();
+        var lib = Hex(Digest.Of(tampered));
+        File.WriteAllBytes(Path.Combine(store, "objects", lib), [.. tampered.Take(tampered.Length - 1), (byte)(tampered[^1] ^ 1)]);
+        Says(Run("image", store, lib), 1, "refused PKM20\n", "an object that does not hash to its name");
+        Put(store, n.LibImage);
+        Plan With(params CodeEntry[] code) => n.FirstPlan with { Code = code };
+        var first = Digest.Of(n.FirstImage);
+        var libName = Digest.Of(n.LibImage);
+        var second = Digest.Of(n.SecondImage);
+        var signature = (byte[])n.FirstImage.Clone();
+        signature[128 + 32] ^= 1;
+        Put(store, signature);
+        var images = new Dictionary<Digest, Pkm> { [Digest.Of(signature)] = Pkm.Decode(signature) };
+        Pkm Image(Digest d) => images.TryGetValue(d, out var p) ? p : n.Images(d);
+        foreach (var (code, plan) in new[] {
+            ("PKM21", With(new CodeEntry(first, new[] { CodeSlot.DataCell, new CodeSlot(1, 0) }), new CodeEntry(libName, Seq<CodeSlot>.Empty))),
+            ("PKM22", With(new CodeEntry(first, new[] { new CodeSlot(1, 0), CodeSlot.DataCell }), new CodeEntry(second, Seq<CodeSlot>.Empty))),
+            ("PKM23", With(new CodeEntry(Digest.Of(signature), new[] { new CodeSlot(1, 0), CodeSlot.DataCell }), new CodeEntry(libName, Seq<CodeSlot>.Empty))),
+        }) {
+            Assert.Refuses(code, () => Binding.Check(plan, Image), $"Formats refuses the {code} plan");
+            var bytes = plan.Encode();
+            Put(store, bytes);
+            Says(Run("plan", store, Hex(Digest.Of(bytes))), 1, $"refused {code}\n", $"the stub refuses the {code} plan, and nothing ran");
+        }
+    }
+
+    /// <summary>
+    /// The store (spec/channel.md §4): a put streams a file in while it hashes it and renames it into place; a read verifies;
+    /// bytes changed on disk are refused; a put killed mid-write leaves no visible object.
+    /// </summary>
+    [Law("stub/cas", Slow = true)]
+    public static void Cas() {
+        var dir = Fresh("cas");
+        var store = Path.Combine(dir, "store");
+        var file = Path.Combine(dir, "three-mib");
+        var bytes = new byte[3 << 20];
+        new Random(11).NextBytes(bytes);
+        File.WriteAllBytes(file, bytes);
+        var name = Hex(Digest.Of(bytes));
+        Says(Run("put", store, file), 0, $"put {name} {bytes.Length}\n", "puck put of 3 MiB");
+        Says(Run("put", store, file), 0, $"put {name} {bytes.Length}\n", "a second put of the same bytes");
+        Assert.Bytes(SHA256.HashData(File.ReadAllBytes(Path.Combine(store, "objects", name))), Digest.Of(bytes).Bytes, "the object's bytes");
+        Assert.Equal(0, Directory.GetFiles(Path.Combine(store, "tmp")).Length, "nothing left in tmp");
+        Says(Run("get", store, name), 0, $"object {name} {bytes.Length} verified\n", "puck get");
+        var path = Path.Combine(store, "objects", name);
+        var changed = File.ReadAllBytes(path);
+        changed[12345] ^= 0x40;
+        File.WriteAllBytes(path, changed);
+        Says(Run("get", store, name), 1, $"refused PKM20: the bytes of {name} do not hash to it\n", "bytes changed on disk");
+        File.Delete(path);
+        Says(Run("get", store, name), 1, "absent\n", "an object the store lacks");
+
+        var big = Path.Combine(dir, "big");
+        string bigName;
+        using (var w = File.Create(big))
+        using (var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256)) {
+            var part = new byte[1 << 20];
+            for (var i = 0; i < 384; i++) {
+                part[0] = (byte)i;
+                w.Write(part);
+                hash.AppendData(part);
+            }
+            bigName = Convert.ToHexStringLower(hash.GetHashAndReset());
+        }
+        using var p = Start("put", store, big);
+        var tmp = Path.Combine(store, "tmp");
+        var started = Stopwatch.StartNew();
+        while (!(Directory.Exists(tmp) && Directory.GetFiles(tmp).Any(f => new FileInfo(f).Length > 0)) && started.Elapsed < TimeSpan.FromSeconds(30)) {
+            Thread.Sleep(5);
+        }
+        var midway = !p.HasExited;
+        p.Kill(true);
+        p.WaitForExit();
+        Assert.True(midway, "the put was killed while it was writing");
+        Assert.True(!File.Exists(Path.Combine(store, "objects", bigName)), "a put killed mid-write leaves no visible object");
+        Says(Run("get", store, bigName), 1, "absent\n", "the interrupted object is absent");
+    }
+
+    static async Task<string> Serve(Func<string, string> respond, Func<int, string> run) {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        var stub = Task.Run(() => run(port));
+        using var client = await listener.AcceptTcpClientAsync();
+        var stream = client.GetStream();
+        var head = new StringBuilder();
+        var one = new byte[1];
+        while (!head.ToString().EndsWith("\r\n\r\n", StringComparison.Ordinal) && await stream.ReadAsync(one) == 1) {
+            head.Append((char)one[0]);
+        }
+        await stream.WriteAsync(Encoding.ASCII.GetBytes(respond(head.ToString())));
+        client.Client.Shutdown(SocketShutdown.Send);
+        return await stub;
+    }
+
+    /// <summary>
+    /// The channel client (spec/channel.md) against puck-channel's server: objects by hash, whole and by ranges (206 and its
+    /// Content-Range checked), a single range and an unsatisfiable one, an absent object, the head, its long-poll's 304 and
+    /// a change seen while it waits; against a server that misbehaves, the reader's refusals CHN01 to CHN04 and CHN07, and
+    /// bytes that do not hash to their name, with nothing kept.
+    /// </summary>
+    [Law("stub/http", Slow = true)]
+    public static void Http() => HttpAsync().GetAwaiter().GetResult();
+
+    static async Task HttpAsync() {
+        var dir = Fresh("http");
+        var serverStore = new Channel.Store(Path.Combine(dir, "server"));
+        var mine = Path.Combine(dir, "store");
+        var bytes = new byte[300_000];
+        new Random(5).NextBytes(bytes);
+        var name = Hex(Digest.Of(bytes));
+        await serverStore.PutAsync(bytes);
+        await using var server = new ChannelServer(serverStore, Releases.Root, () => 1_800_000_000);
+        var at = $"127.0.0.1:{server.Start(new IPEndPoint(IPAddress.Loopback, 0)).Port}";
+        Says(Run("fetch", mine, at, name), 0, $"fetched {name}\n", "a whole object");
+        Assert.Bytes(bytes, File.ReadAllBytes(Path.Combine(mine, "objects", name)), "the fetched object");
+        File.Delete(Path.Combine(mine, "objects", name));
+        Says(Run("fetch", mine, at, name, "65536"), 0, $"fetched {name}\n", "the object in 64 KiB ranges");
+        Assert.Bytes(bytes, File.ReadAllBytes(Path.Combine(mine, "objects", name)), "the object fetched by ranges");
+        Says(Run("range", at, name, "1000", "1999"), 0, $"206 bytes 1000-1999/300000 {Hex(Digest.Of(bytes.AsSpan(1000, 1000).ToArray()))}\n", "one range");
+        Says(Run("range", at, name, "400000", "400010"), 1, "status 416\n", "an unsatisfiable range");
+        var absent = Hex(Digest.Of("absent"u8.ToArray()));
+        Says(Run("fetch", mine, at, absent), 1, "status 404\n", "an object the server lacks");
+        Assert.True(!File.Exists(Path.Combine(mine, "objects", absent)), "nothing kept for it");
+
+        Says(Run("head", at, "test"), 1, "status 404\n", "a channel with no head");
+        await using var client = new ChannelClient("127.0.0.1", int.Parse(at.Split(':')[1], System.Globalization.CultureInfo.InvariantCulture));
+        var publisher = new Publisher(client, "test", Releases.Cert, Releases.SignerSecret);
+        Release R(int k) => new([("linux", Encoding.ASCII.GetBytes($"stub linux {k}")), ("win", Encoding.ASCII.GetBytes($"stub win {k}"))],
+            [("linux", Encoding.ASCII.GetBytes($"node linux {k}")), ("win", Encoding.ASCII.GetBytes($"node win {k}"))], [("slice", Encoding.ASCII.GetBytes($"world slice {k}"))], []);
+        var m1 = await publisher.PublishAsync(R(1));
+        var m1Name = Hex(m1.Name);
+        var m1Length = Encoding.ASCII.GetByteCount(m1.Text);
+        Says(Run("head", at, "test"), 0, $"200 {m1Name} {m1Length} {m1Name}\n", "the head: its ETag is its name, and its bytes hash to it");
+        var waited = Stopwatch.StartNew();
+        Says(Run("head", at, "test", m1Name, "1"), 0, $"304 {m1Name}\n", "the long-poll, when nothing changes");
+        Assert.True(waited.Elapsed >= TimeSpan.FromSeconds(0.9), $"the server held the long-poll for its wait ({waited.Elapsed.TotalSeconds:0.00} s)");
+        using (var poll = Start("head", at, "test", m1Name, "25")) {
+            var output = poll.StandardOutput.ReadToEndAsync();
+            await Task.Delay(500);
+            var m2 = await publisher.PublishAsync(R(2));
+            Assert.True(poll.WaitForExit(20_000), "the long-poll returned when the head changed");
+            Assert.Equal($"200 {Hex(m2.Name)} {Encoding.ASCII.GetByteCount(m2.Text)} {Hex(m2.Name)}\n", await output, "the long-poll's new head");
+        }
+
+        string Fetch(int port) {
+            var r = Run("fetch", mine, $"127.0.0.1:{port}", name);
+            return $"{r.Exit} {r.Output}";
+        }
+        File.Delete(Path.Combine(mine, "objects", name));
+        foreach (var (what, response, said) in new[] {
+            ("a body cut short", "HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nabc", "refused CHN01"),
+            ("a head cut short", "HTTP/1.1 200 OK\r\nContent-Le", "refused CHN01"),
+            ("HTTP/1.0", "HTTP/1.0 200 OK\r\nContent-Length: 0\r\n\r\n", "refused CHN02"),
+            ("a header line without a colon", "HTTP/1.1 200 OK\r\nbroken\r\nContent-Length: 0\r\n\r\n", "refused CHN03"),
+            ("a chunked body", "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n", "refused CHN04"),
+            ("a body without a length", "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n\r\nabc", "refused CHN04"),
+            ("a header block over 8 KiB", $"HTTP/1.1 200 OK\r\nX-Long: {new string('a', 9000)}\r\nContent-Length: 0\r\n\r\n", "refused CHN07"),
+            ("bytes of another name", "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello", "refused PKM20: the bytes do not hash to their name, so nothing was kept"),
+        }) {
+            var got = await Serve(head => response, Fetch);
+            Assert.Equal($"1 {said}\n", got, what);
+            Assert.True(!File.Exists(Path.Combine(mine, "objects", name)), $"{what}: nothing kept");
+            Assert.Equal(0, Directory.GetFiles(Path.Combine(mine, "tmp")).Length, $"{what}: nothing left in tmp");
+        }
+        var request = "";
+        await Serve(head => { request = head; return "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n"; }, Fetch);
+        Assert.Equal($"GET /o/{name} HTTP/1.1\r\nHost: 127.0.0.1:", request[..(request.IndexOf("Host: ", StringComparison.Ordinal) + 16)], "the request line and Host the stub sends");
+    }
+}
