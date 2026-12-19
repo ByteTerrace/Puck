@@ -40,6 +40,18 @@ regardless of subtype, the same test as the Linux south button and absolute X an
 The device field is the slot for pads and zero otherwise. Disconnect releases held controls.
 The node owns dead zones, seats and bindings.
 
+## The display
+
+`display_refresh` is the active path's `refreshRate` from
+[QueryDisplayConfig](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-querydisplayconfig) for the monitor the
+window is mostly on, read again when that changes or Windows sends WM_DISPLAYCHANGE. Under Windows 11's dynamic refresh rate
+it is the [virtual rate](https://learn.microsoft.com/en-us/windows/win32/api/wingdi/ns-wingdi-displayconfig_path_info), which is
+the one applications [are kept to](https://learn.microsoft.com/en-us/windows/win32/directcomp/compositor-clock/compositor-clock).
+DWM's own timing is [of the desktop as a whole](https://learn.microsoft.com/en-us/windows/win32/api/dwmapi/nf-dwmapi-dwmgetcompositiontiminginfo),
+so it only checks this in `os-win/display`. `display_variable` is not known: DXGI says whether
+[tearing is supported](https://learn.microsoft.com/en-us/windows/win32/direct3ddxgi/variable-refresh-rate-displays), which is not
+whether variable refresh is on, and no query of the desktop's configuration says it either.
+
 ## Windows laws
 
 Run on an unlocked desktop from the repository root after checking load and leases.
