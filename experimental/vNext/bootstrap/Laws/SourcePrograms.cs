@@ -36,6 +36,7 @@ public static class SourcePrograms {
         string own = "";
         const int Items = 8, Numbers = 16;
         const string Arrays = "items: [Item; 8] = 0\n  words: [u64; 16] = 0\n  bytes: [u8; 16] = 0";
+        const string TickArrays = "marks: [Mark; 8]\n  grid: [[u8; 8]; 2]";
 
         string Pick(params string[] a) => a[rng.Next(a.Length)];
         void Line(string s) => sb.Append(' ', 2 * (depth + 1)).Append(s).Append('\n');
@@ -343,8 +344,9 @@ public static class SourcePrograms {
             Named["Phase"] = Numbered(rng.Next(4) == 0 ? rng.Next(17, 41) : rng.Next(1, 8));
             Neighbour();
             sb.Append("module Fuzz\nimport Kit\n").Append(Declared("enum", "Phase")).Append("struct Pair { n: i32 f: fixed64 w: u64 }\nstruct Given { value: i64 odd: bool }\n");
+            if (!node && !walks) sb.Append("struct Mark { pos: fixed64x2 active: bool phase: Phase }\nfn first(row: [Mark; 8]) -> fixed64 { return row[0].pos.x }\n");
             sb.Append(node ? $"struct Room {{ {string.Concat(fields.Select(f => $"{f.Name}: {Said(f.Type)} "))}seats: [i64; 5] pairs: [Pair; 3] duos: [Kit.Duo; 2] phases: [Phase; 3] }}\n"
-                : $"state {{\n{string.Concat(fields.Select(f => $"  {f.Name}: {Said(f.Type)} = {f.Type switch { "bool" => "false", "fixed64x2" => "(0, 0)", "Pair" => "Pair(n = 0, f = 0, w = 0)", "Hue" or "Phase" => $"{Said(f.Type)}.k0", "Mask" => "Kit.Mask.none", "Duo" => "Kit.Duo(hue = Kit.Hue.k0, n = 0, mask = Kit.Mask.none)", _ => "0" }}\n"))}{(walks ? $"  {Arrays}\n" : "")}}}\n");
+                : $"state {{\n{string.Concat(fields.Select(f => $"  {f.Name}: {Said(f.Type)} = {f.Type switch { "bool" => "false", "fixed64x2" => "(0, 0)", "Pair" => "Pair(n = 0, f = 0, w = 0)", "Hue" or "Phase" => $"{Said(f.Type)}.k0", "Mask" => "Kit.Mask.none", "Duo" => "Kit.Duo(hue = Kit.Hue.k0, n = 0, mask = Kit.Mask.none)", _ => "0" }}\n"))}  {(walks ? Arrays : TickArrays)}\n}}\n");
             sb.Append($"const primes: [u32; 5] = [2, 3, 5, 7, 11]\nconst phases: [Phase; 3] = [{Any("Phase")}, {Any("Phase")}, {Any("Phase")}]\nfn none(v: i32) {{ let same = v }}\n");
             if (walks) {
                 sb.Append("struct Item { flags: u32 value: u32 kind: u8 step: u32 score: i64 }\nfn raise(item: &Item, by: u32) { if item.flags & 1 == 0 { item.value = wrap(item.value + by + item.step) } }\n");
@@ -369,6 +371,11 @@ public static class SourcePrograms {
             } else {
                 sb.Append("}\ntick {\n");
                 Code("");
+                Line("for slot in 0..length(marks) {");
+                Line($"  marks[slot] = Mark(pos = {Value("fixed64x2", 1)}, active = {Value("bool", 1)}, phase = {Value("Phase", 1)})");
+                Line("  marks[slot].pos.x = marks[slot].pos.x + first(row = marks[..])");
+                Line($"  if marks[slot].active {{ grid[{rng.Next(2)}][slot] = sat(grid[1][{Index(8)}] + {Value("u8", 1)}) }}");
+                Line("}");
                 Line($"let gave = step({string.Join(", ", fields.Select(f => $"p{f.Name} = {f.Name}"))})");
                 Line("if gave.odd { odd = true }");
                 Line("d = gave.value");
@@ -439,6 +446,7 @@ public static class SourcePrograms {
             Assert.True(c.Succeeded, $"program {p} of seed {seed} is brought to check by its fixes:\n{string.Join("\n", c.Diagnostics)}\n{text}");
             var (product, kit) = (c.Modules["Fuzz"], c.Modules["Kit"]);
             var entry = walks ? "run" : product.Symbol!.Tick is null ? "work" : "tick";
+            if (entry == "tick") Assert.True(text.Contains("0..length(marks)", StringComparison.Ordinal), "fixes kept the array loop and its bound");
             var linked = Compiler.X64.Linker.Merge([product.Pir!, kit.Pir!]);
             using var native = Native.Load(linked, [entry]);
             var inlined = Compiler.Inliner.Run(linked, [entry]);

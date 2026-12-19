@@ -157,7 +157,9 @@ public static partial class FrontLaws {
         ("W011", Node, "  worlds 16\n", ""), ("W011", Node, "  retiring 2\n", "  retiring 0\n"), ("W006", Node, "scratch 4 MiB, ", ""), ("W006", Node, "  budget { code 16 MiB, gpu 256 MiB, scratch 4 MiB, staging 32 MiB, worlds 64 MiB }\n", ""),
         ("W007", Node, "staging 32 MiB", "stagnig 32 MiB"), ("W007", Node, "code 16 MiB", "code 16 us @ deck"), ("S004", Node, "retiring 2", "retirng 2"), ("S004", Node, "node Windows", "nod Windows"),
         ("R005", Desk, "min(at, 2)", "at"), ("T011", Desk, "let both = desk.pair", "let both = desk.pair let seat = desk.seats[0]"), ("T011", Desk, "let both = desk.pair", "let both = desk.pair let all = desk.seats"),
-        ("T011", Desk, "seat: &Seat", "other: Seat, seat: &Seat"), ("T014", Desk, "export fn run", "tick { }\nexport fn run"), ("A003", Desk, "seats: [Seat; 3] = 0", "seats: [Seat; 3]"), ("A004", Desk, "seats: [Seat; 3] = 0", "seats: [Seat; 3] = 1"),
+        ("T011", Desk, "seat: &Seat", "other: Seat, seat: &Seat"), ("T011", Desk, "export fn run", "tick { seats = seats }\nexport fn run"), ("R011", Desk, "export fn run", "tick { seats[3].score = 1 }\nexport fn run"), ("A004", Desk, "seats: [Seat; 3] = 0", "seats: [Seat; 3] = 1"),
+        ("N011", Desk, "export fn run", "tick { let rows = seats[..] rows[0].score = 1 }\nexport fn run"),
+        ("E002", Desk, "export fn run", "tick { let p = address(seats[..]) }\nexport fn run"),
         ("T026", Desk, "raise(seat = &desk.seats[min(at, 2)]", "raise(seat = &both"), ("T026", Desk, "let both = desk.pair", "let both: &Pair = desk.pair"), ("T026", Desk, "rounds: u32 = 0", "rounds: u32 = 0 one: &Pair = 0"), ("T026", Desk, "&desk.seats[min(at, 2)]", "&desk.rounds"),
         ("T001", Desk, "raise(seat = &desk.seats[min(at, 2)]", "raise(seat = desk.seats[min(at, 2)]"), ("T008", Desk, "name: [u8; 4]", "name: [ptr; 4]"), ("N011", Desk, "desk.rounds = 1", "desk = 1"), ("N001", Desk, "&State", "&Stat"),
         ("E001", Lift, "offset: fixed64", "offset: float32"), ("E001", Lift, "let step =", "let step: float32 ="), ("E001", Lift, "height + step", "shown(height) + step"),
@@ -239,6 +241,16 @@ public static partial class FrontLaws {
     }
 
     public static void Refused() {
+        var sampled = Lift.Replace("state {", "struct Dot { pos: fixed64x2 mark: u8 }\nstate { dots: [Dot; 3]", StringComparison.Ordinal)
+            .Replace("(corner(i) + at2", "let mark = shown(dots[i].mark)\n    (corner(i) + shown(dots[i].pos)", StringComparison.Ordinal);
+        var read = Compile(sampled);
+        Assert.True(read.Succeeded, $"the vertex index lies in the sampled array: {string.Join('\n', read.Diagnostics)}");
+        var d = new Diagnostics();
+        var tree = Parser.Parse(new Source("dots.puck", sampled), d);
+        var pass = Checker.Check(tree.Root.All(SyntaxKind.Module).Single(), d, new Dictionary<string, ModuleInterface>()).Pass!;
+        var mark = pass.Samples.Single(s => s.Stored.Width == 8);
+        Assert.Equal((16, 24, Ty.U32), (mark.Offset, mark.Indices.Single().Stride, mark.Type), "the byte keeps its state offset and stride before extraction");
+        Assert.True(Compile(sampled.Replace("draw 3", "draw 4", StringComparison.Ordinal)).Diagnostics.Any(d => d.Code == "R005"), "the fourth vertex would read past the sampled array");
         foreach (var program in Cases.Select(c => c.Base).Distinct().Where(p => p != View)) {
             var check = Compile(program);
             Assert.True(check.All.Count == 0, $"the base program checks:\n{string.Join('\n', check.All)}");

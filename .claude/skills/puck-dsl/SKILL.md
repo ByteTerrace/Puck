@@ -8,6 +8,12 @@ description: >-
 
 # The `.puck` authoring language
 
+For `experimental/vNext` use [its language spec](../../../experimental/vNext/spec/lang.md) and
+[bootstrap compiler](../../../experimental/vNext/bootstrap/Compiler/README.md). In a tick, index
+`[T; N]` state directly and pass `field[..]` to a read-only helper. See
+[shoal](../../../experimental/vNext/worlds/shoal/shoal.puck) and run `front/proofs-hold`,
+`front/refused` and `node/save-life` for indexing, proofs, edits and replay.
+
 | Task | Owner |
 |---|---|
 | Syntax, lexer/parser, canonical printer, diagnostics | `Puck.Transpiler`: `PuckParser`, `PuckPrinter`, `PuckDiagnosticCodes`, `UnitConversion`. |

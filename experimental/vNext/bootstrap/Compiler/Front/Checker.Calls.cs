@@ -429,7 +429,7 @@ public sealed partial class Checker {
                 }
                 return bytes is null ? UnknownValue : new Buffer((int)bytes.Value);
             }
-            case "size" when first.Kind is not SyntaxKind.Name || locals.ContainsKey(first.Text): {
+            case "size" when first.Kind is not SyntaxKind.Name || Find(first.Text) is not null: {
                 if (Lengths(first) is { } of) {
                     return After(of.First, Scaled(of.Length, of.Type.Stride));
                 }
@@ -723,9 +723,59 @@ public sealed partial class Checker {
         return list.Count == 1 ? list[0] : Vector(to, [.. list]);
     }
 
+    // Keep the storage layout separate from the shader's arithmetic. Only the indices
+    // are shader expressions, so neither a live state read nor a CPU address enters one.
+    Expr Sample(Syntax call, Syntax inner, Variable field) {
+        var offset = 0;
+        var indices = new List<(Expr, int)>();
+        Ty Path(Syntax part) {
+            if (part.Kind == SyntaxKind.Name) {
+                Noted(part.Span, "", "state", field.Name, Uses.Reads);
+                return field.Type;
+            }
+            var from = Path(part.Nodes[0]);
+            if (from.IsUnknown) return from;
+            if (part.Kind == SyntaxKind.Element && part.Nodes.Count == 2 && from is Ty.Array a) {
+                var index = ArrayIndex(part, a);
+                if (index.Type.IsUnknown) return Ty.Unknown;
+                indices.Add((index, new Ty.View(a.Element, false).Stride));
+                return a.Element;
+            }
+            if (part.Kind == SyntaxKind.Select && part.Token(TokenKind.Name) is { } member) {
+                var name = part.TextOf(member);
+                if (from is Ty.Record r && r.Find(name) is >= 0 and var i) {
+                    Noted(member.Span, r, name, Uses.Reads);
+                    var (_, _, offsets) = Measure.Struct((StructType)r.ToLayout(), LayoutRule.State);
+                    offset += offsets[i];
+                    return r.Members[i].Type;
+                }
+                if (from.Pir is { IsVector: true } v && name.Length == 1 && "xyzw"[..v.Lanes].IndexOf(name[0]) is >= 0 and var lane) {
+                    offset += lane * v.Kind.Size;
+                    return new Ty.Plain(v.Element);
+                }
+            }
+            Error("E007", part.Span, $"this does not select an element or member of {from}", Stand(call.Span, "0"));
+            return Ty.Unknown;
+        }
+        var leaf = Path(inner);
+        if (leaf.IsUnknown) return UnknownValue;
+        if (indices.Count == 0 || leaf.Held is not { } stored || !stored.IsFixed && stored.Width > 32) {
+            return Bad("E007", inner.Span, "show an indexed fixed number, bool or integer of at most 32 bits, or a vector of them", Stand(call.Span, "0"));
+        }
+        var kind = stored.IsFixed ? Kind.Float32 : stored.IsInt ? stored.IsSigned ? Kind.I32 : Kind.U32 : stored.Kind;
+        var read = new Sampled(field, offset, indices.ToArray(), stored, new Ty.Plain(stored with { Kind = kind }), call.Span) {
+            Range = stored.IsFixed ? Range.Any : Range.Of(stored),
+        };
+        module.Pass?.Samples.Add(read);
+        return read;
+    }
+
     Expr ShownValue(Syntax s, Syntax inner) {
         if (where != Where.Push) {
             if (where == Where.Shader) {
+                if (RootOf(inner) is { Kind: SyntaxKind.Name } root && Find(root.Text) is { Kind: VariableKind.State, Type.HoldsArray: true } field) {
+                    return Sample(s, inner, field);
+                }
                 return Bad("E005", s.Span, "a shader reads state only through the push block; show it there", Replace(s.Span, inner.Text));
             }
             return Bad("E001", s.Span, $"shown gives a float to a push block, and nothing else shows state; {Floating}", Replace(s.Span, inner.Text));
