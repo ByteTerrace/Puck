@@ -111,6 +111,8 @@ Open: without `maps code`, switch only among bindings linked into the executable
 | `PKM22` | `slot {slot} of code entry {entry} imports interface {want} but its target has interface {got}; recompose against the locked interface` |
 | `PKM23` | `slot {slot} of code entry {entry} expects signature {want} but export {ordinal} has {got}; recompile the importer against the interface` |
 
-## Vectors
+## Example of a leaf
 
-[`image/`](vectors/README.md#image) covers runnable x86-64 images, unwind rows, `PKM01`–`PKM13` refusals, and `image/bindings` (`PKM21`–`PKM23`).
+An x86-64 function returning 42 has six text bytes, `b8 2a 00 00 00 c3`. Export 0 starts at RVA 0 and
+covers all six bytes. With no constants, imports or unwind rows, const RVA, binding RVA and mapped
+extent are all 4,096. The last two sections take no pages.

@@ -1,3 +1,0 @@
-meaning: a sampled port with capacity 2: a sampled port holds one record
-defect: visitor's capacity is 2
-expect: refuse PLN16

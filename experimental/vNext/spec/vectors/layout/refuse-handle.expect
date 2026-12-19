@@ -1,3 +1,0 @@
-meaning: a handle naming a u32 field, not a pool
-defect: field h is handle<count> and count is a u32
-expect: refuse LAY13

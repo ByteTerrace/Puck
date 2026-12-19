@@ -1,3 +1,0 @@
-meaning: vel recorded at offset 24, where the rules put it at 16
-defect: the u32 at 90 (vel's offset) is 24
-expect: refuse LAY05

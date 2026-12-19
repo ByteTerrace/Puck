@@ -1,12 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-    <!-- The law runner: finds every law in this assembly, runs it, prints one line per law, exits non-zero on any
-         failure. dotnet run, project experimental/vNext/bootstrap/Laws, then optional name filters. -->
     <PropertyGroup>
         <OutputType>Exe</OutputType>
         <RootNamespace>Puck.Laws</RootNamespace>
         <AssemblyName>Puck.Laws</AssemblyName>
-        <!-- The image laws map the fixture images and call them, as the stub will. -->
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     </PropertyGroup>
 
@@ -16,13 +13,11 @@
     </ItemGroup>
 
     <ItemGroup>
-        <Compile Include="../../design/probes-spec/*.cs" />
         <ProjectReference Include="../Pir/Pir.csproj" />
         <ProjectReference Include="../Formats/Formats.csproj" />
         <ProjectReference Include="../Executables/Executables.csproj" />
         <ProjectReference Include="../Compiler/Compiler.csproj" />
         <ProjectReference Include="../SpirV/SpirV.csproj" />
-        <ProjectReference Include="../Vulkan/Vulkan.csproj" />
         <ProjectReference Include="../Crypto/Crypto.csproj" />
         <ProjectReference Include="../Channel/Channel.csproj" />
     </ItemGroup>

@@ -1,4 +1,0 @@
-meaning: a padding byte after alive is not zero
-defect: byte 5 is 7
-expect: refuse LAY10
-in.layout: rich

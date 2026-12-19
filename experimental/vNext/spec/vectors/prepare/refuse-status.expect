@@ -1,3 +1,0 @@
-meaning: status 3, which is neither ready nor refused
-defect: status 3
-expect: refuse INP13

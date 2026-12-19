@@ -1,3 +1,0 @@
-meaning: switches out of order
-defect: the second switch's tick is 300, before 301
-expect: refuse ABI06

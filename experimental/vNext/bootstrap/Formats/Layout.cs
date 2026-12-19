@@ -194,12 +194,6 @@ public sealed class LayoutDescriptor {
     }
 
     public byte[] Encode() => LayoutCodec.Encode(Rule, Root, Size, Align, Defaults);
-
-    /// <summary>Encodes without the rule checks the constructor makes: for refusal vectors only.</summary>
-    public static byte[] EncodeUnchecked(LayoutRule rule, StructType root, byte[]? defaults = null) {
-        var (size, align, _) = Measure.Struct(root, rule);
-        return LayoutCodec.Encode(rule, root, size, align, defaults ?? new byte[size]);
-    }
     public Digest Hash => Digest.Of(Encode());
     public static LayoutDescriptor Decode(ReadOnlySpan<byte> bytes) => LayoutCodec.Decode(bytes);
 

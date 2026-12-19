@@ -62,8 +62,9 @@ The stub checks a new head before launch, in this order.
    the certificate under that root and the manifest under the certified key (`REL14`).
 3. First install needs no history. Otherwise start from `tried` if present, else `manifest` and `sequence`.
    The same name needs no update. Any other head must advance the sequence (`REL16`). For a one-step advance
-   require the recorded name as parent. Across a gap walk back by hash to that name, checking each intervening
-   manifest and signer and requiring its sequence above the recorded one (65,536 iterations, `REL15` on failure).
+   require the recorded name as parent. Across a gap walk back by hash to that name, parsing each intervening
+   manifest and requiring its sequence above the recorded one (65,536 iterations, `REL15` on failure). The head's
+   signature covers them by that chain. Do not check their signers: a certificate may have expired since it was used.
 4. Fetch every `object` and `world` and this platform's `stub` and `node`. Check each hash and exact size (`PKM20`)
    before mapping. Store the verified head and publish it atomically as active or on trial (§4).
 
@@ -229,9 +230,21 @@ revocation. Failure (`REL27`) leaves the install unchanged. Unsigned programs an
 | `REL32` | `the manifest lists {n} worlds, and one launch takes {most}; release fewer` |
 | `REL35` | `the play could not be saved now ({operation} {path}: OS error {n}); it goes on, and is saved again in a minute` |
 
-## Vectors
+## Example of a signing input
 
-[`release/`](vectors/README.md#release) gives the SHA-256 of each signing input in its `.expect`. Regeneration retains
-valid signatures on unchanged inputs to keep names stable. The public scalars `SHA-384(tag("puck.test.root.ecdsa"))`,
-`SHA-384(tag("puck.test.signer.ecdsa"))` and `SHA-384(tag("puck.test.node.ecdsa"))` are for tests only.
-See also [signature refusals](vectors/README.md#ecdsa-p384-sha384) and [language checks](vectors/README.md#std).
+For the [example build key](plan.md#example-of-a-build-key), a [build association](channel.md) signs
+the following ASCII bytes, including the LF after the signer. Their SHA-256 is
+`c9222a9a7908dd0a96215a87167a070ac85e833ea6c4d90845d2782c0acf2855`.
+
+```text
+puck-build 1
+channel test
+key 5938c1d554dd2bf2c4d81722c96402d1ece4cb5f8e80515ff1eb6f741f32d4c4
+image 53e25eeb8031c6fac2a0655667c8fdeca7aff153e24f170eb592595622b9cee2 208
+interface b430ea1af84407b7a161cff542e71314e46fdedc89355072379090f6bdb2f032 0
+signer cb4ac0de55fac7cc3d0d5256a87d4a40bccb29b50ea92fbc186af9bcb63b034e
+```
+
+The laws use publicly known test scalars `SHA-384(tag("puck.test.root.ecdsa"))` and
+`SHA-384(tag("puck.test.signer.ecdsa"))`. They belong only in tests. The [P-384 reference cases](vectors/README.md)
+include signatures subject to the low-S rule in §0.
