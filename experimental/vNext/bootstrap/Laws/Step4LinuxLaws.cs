@@ -82,7 +82,7 @@ public static partial class Step4LinuxLaws {
         }
     }
 
-    [Law("step4/linux", Slow = true, Keeps = Gpu.Driver)]   // the node opens RADV in this process; under gamescope its WSI layer stays loaded too (25 MiB)
+    [Law("step4/linux", Slow = true)]
     public static void Linux() {
         if (!OperatingSystem.IsLinux() || string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY"))) {
             throw new LawFailure("not run: slice step 4 on Linux needs Linux and an X server");
@@ -190,7 +190,7 @@ public static partial class Step4LinuxLaws {
     /// in order and none missing, while the frame thread presents: its frame reports come during the replay at the
     /// display's rate.
     /// </summary>
-    [Law("step4/replay", Slow = true, Most = 128, Keeps = Gpu.Driver)]   // the node, the stub and the slice compiled, and the model of every tick
+    [Law("step4/replay", Slow = true)]
     public static void Replay() {
         var windows = OperatingSystem.IsWindows();
         if (!windows && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY"))) {

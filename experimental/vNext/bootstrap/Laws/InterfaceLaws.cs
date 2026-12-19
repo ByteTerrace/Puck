@@ -98,7 +98,7 @@ public static unsafe class InterfaceLaws {
     }
 
     /// <summary>now_ns as the stub gives it, a Puck function (spec/abi.md §5), and a Puck caller to enter the export.</summary>
-    static readonly Lazy<Native> Host = new(() => Native.Load("""
+    static readonly Shared<Native> Host = new("the interface laws' host", () => Native.Load("""
         module h
 
         fn @now() -> (u64) effect node {

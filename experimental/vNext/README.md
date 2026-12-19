@@ -54,6 +54,9 @@ Each law's private memory is bounded and fails by its own name: 80 MiB above wha
 collection frees. A law that needs more says so beside its name (`Most`, `Keeps`) with the reason. All laws may keep 128 MiB between
 them, and the last lines say what the run held, what it keeps and which law took most. The process's own bound follows from these.
 
+Hold what several laws share, such as a compiled module or a loaded graphics driver, in a `Shared<T>` and not a `Lazy<T>`. Its memory is
+charged to it, against bounds of its own, and never to the law that asks first, so a law's bound is the same alone and in any group.
+
 From a repository checkout, any change under `experimental/vNext/` selects this solution in both
 `puck gate --merge-base <base>` and its `--fast` form. Each builds vNext separately in Release with
 `-warnaserror`, then runs `dotnet run --project experimental/vNext/bootstrap/Laws -c Release --no-build`.
