@@ -247,6 +247,7 @@ public static unsafe class NodeLaws {
             ("an image the channel lacks", Put(constant.Plan with { Code = new[] { new CodeEntry(absent, Seq<CodeSlot>.Empty) } }), "NOD05"),
             ("an image that is none", Put(constant.Plan with { Code = new[] { new CodeEntry(constant.Plan.Blocks[1].Layout, Seq<CodeSlot>.Empty) } }), "PKM01"),
             ("an export the image has not", Put(constant.Plan with { Blocks = constant.Plan.Blocks.Select((b, i) => i == 1 ? b with { Tick = 9 } : b).ToArray() }), "NOD08"),
+            ("more code than the pool holds", Put(constant.Plan with { Code = Enumerable.Repeat(constant.Plan.Code[0], 4000).ToArray() }), "BUD04"),
             ("an arena larger than the pool", Put(constant.Plan with { ArenaSize = 1 << 30 }), "BUD04"),
         };
         Digest Plan(string named) => Put(Plans.Named(named));

@@ -23,7 +23,6 @@ struct Generation {
   ring: u32        // which of the world's two rings it runs with
   number: u64      // 1 for the world's first, and up
   mapped: u64      // the host's handle of its code
-  code: u64        // what its images take of the code pool
   memory: u64      // where its arena lies in the worlds pool
   memory_bytes: u64
   kit: u64         // where its index lies in the scratch pool
@@ -76,7 +75,7 @@ state {
   ended: u32 = 0   // the worker returned
 }
 
-// Derived, so not state: 0 the worlds pool and 8 its bytes, 16 the scratch pool and 24 its bytes, 32 the code pool's bytes.
+// Derived, so not state: 0 the worlds pool and 8 its bytes, 16 the scratch pool and 24 its bytes, 32 the retiring limit.
 cell pools
 
 struct Kit { plan: ptr program: ptr sealed: ptr }
@@ -181,6 +180,7 @@ fn said(code: u32) -> ptr {
   if code == 6005 { return " a product is not on the channel; publish the plan's whole closure" }
   if code == 6006 { return " a product could not be fetched; the network failed" }
   if code == 6007 { return " the plan is another family's, or no world's" }
+  if code == 6012 { return " the OS gave no pages for the plan's code" }
   if code == 6008 { return " the plan's code exports no tick or migrate where it says" }
   if code / 1000 == 5 { return " the stub refused the plan's code (spec/image.md)" }
   if code / 1000 == 3 { return " the recording cannot play in this plan's seats (spec/input.md)" }
@@ -279,11 +279,10 @@ fn assemble(host: Host, node: &State, w: &World, g: &Generation, bytes: ptr, len
   let family = Plans.family_of(index(&g))
   if Bytes.order(family + 2, u64(load(u16, family)), address(w.family), u64(min(w.family_length, 64))) != 0 { return 6007 }
   if Plans.links(index(&g)) != 0 { return 6001 }
-  let needs = stack(16)
+  let needs = stack(8)
   code = gathered(host, index(&g), needs)
   if code != 0 { return code }
   let more = load(u64, needs)
-  let taken = load(u64, needs + 8)
   let first_kit = g.kit
   g.kit_bytes = 0
   vacate(host, &node, true, first_kit, plain)
@@ -355,7 +354,7 @@ fn assemble(host: Host, node: &State, w: &World, g: &Generation, bytes: ptr, len
       if code != 0 { return code }
     }
   }
-  code = mapped(host, &node, &g, taken)
+  code = mapped(host, &g)
   if code != 0 { return code }
   w.numbered = wrap(w.numbered + 1)
   g.number = w.numbered
@@ -372,7 +371,7 @@ fn kitted(host: Host, node: &State, g: &Generation, count: u64) -> bool {
 }
 
 // Makes everything a plan names present. At needs: the kit's room for its seats' types, the largest block type and one
-// sealed input; then what its images take of the code pool.
+// sealed input.
 fn gathered(host: Host, p: ptr, needs: ptr) -> u32 {
   let length = stack(8)
   var more: u64 = 0
@@ -395,22 +394,11 @@ fn gathered(host: Host, p: ptr, needs: ptr) -> u32 {
     if load(u64, length) >= 16 { input = wrap(input + 4 + u64(load(u32, view + 12))) }
     host.release(view)
   }
-  var taken: u64 = 0
   for i in 0..Plans.codes(p) bound 1048576 {
     let code = fetched(host, Plans.image_of(p, i))
     if code != 0 { return code }
-    let view = host.object(Plans.image_of(p, i), length)
-    if view == null { return 5020 }
-    if load(u64, length) < 128 {
-      host.release(view)
-      return 5001
-    }
-    // Its extent (spec/image.md §3): the binding page after text and const, eight bytes for each import.
-    taken = wrap(taken + u64(load(u32, view + 100)) + (u64(load(u32, view + 104)) * 8 + 4095 & ~4095))
-    host.release(view)
   }
   store(u64, needs, wrap(more + (wrap(largest + 7) & ~7) + (wrap(input + 7) & ~7)))
-  store(u64, needs + 8, taken)
   return 0
 }
 
@@ -427,16 +415,12 @@ fn filled(host: Host, p: ptr, i: u32, space: ptr, base: ptr) -> u32 {
   return code
 }
 
-// Its code, mapped by the stub, and each instance's tick and migrate.
-fn mapped(host: Host, node: &State, g: &Generation, taken: u64) -> u32 {
-  var held = taken
-  for w in 0..worlds_most { for k in 0..3 { held = wrap(held + node.worlds[w].generations[k].code) } }
-  if held > load(u64, address(pools) + 32) { return 4004 }
+// Its code, mapped by the stub from the code pool, and each instance's tick and migrate.
+fn mapped(host: Host, g: &Generation) -> u32 {
   let handle = stack(8)
   let refused = host.map(address(g.plan), handle)
-  if refused != 0 { return wrap(5000 + refused % 1000) }
+  if refused != 0 { return if refused < 100 then wrap(5000 + refused) else if refused == 101 then 4004 else 6012 }
   g.mapped = load(u64, handle)
-  g.code = taken
   let p = index(&g)
   for i in 1..Plans.blocks(p) bound 1048576 {
     let tick = Plans.ticker_of(p, i)
@@ -731,7 +715,7 @@ fn crowded(node: &State, w: &World) -> bool {
   var retiring: u32 = 0
   for i in 0..worlds_most { for k in 0..3 { if node.worlds[i].generations[k].state == 3 { retiring = wrap(retiring + 1) } } }
   for k in 0..3 { if w.generations[k].state == 3 { return true } }
-  return retiring >= max(load(u32, address(pools) + 40), 1)
+  return retiring >= max(load(u32, address(pools) + 32), 1)
 }
 
 // A world from the boot record: its first plan, then its recording, then genesis (tick 0).
@@ -942,8 +926,7 @@ fn begin(host: Host, node: &State, boot: ptr) -> bool {
   let scratch_bytes = Plans.pool_of(room, "scratch", 7, number)
   if scratch_bytes != 0 { store(ptr, address(pools) + 16, host.reserve(load(u32, number), scratch_bytes)) }
   store(u64, address(pools) + 24, scratch_bytes)
-  store(u64, address(pools) + 32, Plans.pool_of(room, "code", 4, number))
-  store(u32, address(pools) + 40, Plans.retiring_of(room))
+  store(u32, address(pools) + 32, Plans.retiring_of(room))
   let deepest = Plans.deepest(room)
   let table = Plans.worlds_of(room)
   host.release(bytes)

@@ -39,24 +39,23 @@ public sealed unsafe class Room : IDisposable {
 /// </summary>
 public sealed unsafe class StubCode : IDisposable {
     static readonly Lazy<IReadOnlyList<Pir.Module>> Modules = new(() => {
-        var src = Path.Combine(Paths.Root, "src");
-        var files = new[] { "std", "stub", OperatingSystem.IsWindows() ? "stub/win" : "stub/linux" }.SelectMany(d => Directory.GetFiles(Path.Combine(src, d), "*.puck"));
-        var c = new Session().Compile([.. files.Select(f => new Source(Path.GetRelativePath(src, f).Replace('\\', '/'), File.ReadAllText(f)))], false);
+        var c = new Session().Compile([.. StubLaws.Sources.Select(f => Files.Read(Path.Combine(Paths.Root, "src"), f))], false);
         Assert.True(c.Succeeded, $"the stub compiles:\n{string.Join("\n", c.Diagnostics)}");
-        return [c.Modules["Host"].Pir!, .. new[] { "Os", "Bytes", "Sha256", "Cas", "Pkm", "Plan", "Map", "Http", "Gates" }.Select(m => c.Modules[m].Pir!)];
+        return [c.Modules["Host"].Pir!, .. c.Modules.Values.Where(m => m.Name != "Host" && m.Name != "Stub" && m.Pir is not null).Select(m => m.Pir!)];
     });
 
-    readonly Native code = Native.Link(Modules.Value, ["table", "Cas.open_object", "Cas.drop", "Cas.keep", "Map.map", "Map.unmap", "Map.export_address", "Os.release"]);
+    readonly Native code = Native.Link(Modules.Value, ["table", "begin", "Cas.open_object", "Cas.drop", "Cas.keep", "Pool.init", "Map.map", "Map.unmap", "Map.export_address", "Os.release"]);
     readonly nint directory;
 
     /// <summary>The HostTable as the stub makes it, read-only, over a store directory.</summary>
     public nint Table { get; }
 
-    public StubCode(string store) {
+    public StubCode(string store, ulong codePool) {
         directory = Marshal.StringToHGlobalAnsi(store.Replace('\\', '/'));
         Table = (nint)Call("table", directory);
         Assert.True(Table != 0, "the stub makes its HostTable");
         HostTable.Check(new Digest(new ReadOnlySpan<byte>((void*)Table, 32)));
+        Assert.True((Call("Pool.init", (long)codePool) & 1) == 1, "the stub reserves its image pool");
     }
 
     public ulong Call(string function, params long[] args) => Enter.Puck(code.Body(function), args);
@@ -139,7 +138,7 @@ public sealed unsafe class MappedModules : IDisposable {
             Add(c.Modules[r]);
         }
         store.Put(c.Products);
-        stub = new StubCode(store.Path);
+        stub = new StubCode(store.Path, 64 << 20);
         var bytes = (Plans.Slice with { Code = code.ToArray() }).Encode();
         plan = Marshal.AllocHGlobal(bytes.Length);
         Marshal.Copy(bytes, 0, plan, bytes.Length);
@@ -190,7 +189,7 @@ public sealed unsafe class NodeHost : IDisposable {
     readonly SortedDictionary<uint, (nint At, ulong Bytes, HashSet<nint> Pages)> pools = [];
     readonly ConcurrentQueue<string> lines = new();
     readonly ConcurrentQueue<Exception> faults = new();
-    readonly nint table, arena;
+    readonly nint table, arena, bytes;
     readonly ulong mapping;
     readonly Plan plan;
     readonly LayoutDescriptor layout;
@@ -211,11 +210,18 @@ public sealed unsafe class NodeHost : IDisposable {
         real = realTime;
         plan = product.Plan;
         Store.Put(products);
-        stub = new StubCode(Store.Path);
-        mapping = MapPlan(Store.Put(plan.Encode()));
+        stub = new StubCode(Store.Path, plan.Budget.Pools.Single(p => p.Name == "code").Bytes);
+        var name = Store.Put(plan.Encode()).Bytes.ToArray();
+        fixed (byte* n = name) {
+            ulong handle = 0, length = 0;
+            Assert.Equal(0UL, stub.Host("map", (nint)n, (nint)(&handle)), "the stub maps the node plan: its PKM number");
+            mapping = handle;
+            bytes = (nint)stub.Host("object", (nint)n, (nint)(&length));
+        }
         layout = product.Layout(plan.Blocks[(int)plan.EntryBlock].Layout);
         arena = Native.Memory.Allocate(plan.ArenaSize);
         Arena.Defaults(plan, product.Layout).CopyTo(new Span<byte>((void*)arena, (int)plan.ArenaSize));
+        stub.Call("begin", bytes, (long)mapping, plan.Blocks[(int)plan.EntryBlock].Code, Block);
         table = Native.Memory.Allocate(4096);
         new Span<byte>((void*)stub.Table, HostTable.Size).CopyTo(new Span<byte>((void*)table, HostTable.Size));
         for (var i = 0; i < HostTable.Entries.Count; i++) {
@@ -223,16 +229,6 @@ public sealed unsafe class NodeHost : IDisposable {
                 *(nint*)(table + HostTable.Offset(i)) = Doors.Value.Body(HostTable.Entries[i].Name);
             }
         }
-    }
-
-    ulong MapPlan(Digest named) {
-        ulong handle = 0;
-        var name = named.Bytes.ToArray();
-        fixed (byte* n = name) {
-            var refusal = stub.Host("map", (nint)n, (nint)(&handle));
-            Assert.Equal(0UL, refusal, "the stub maps the plan: its PKM number");
-        }
-        return handle;
     }
 
     nint Export(uint ordinal) => (nint)stub.Host("export", (long)mapping, plan.EntryBlock, ordinal);
@@ -636,6 +632,7 @@ public sealed unsafe class NodeHost : IDisposable {
         foreach (var p in plans.Append(mapping)) {
             stub.Host("unmap", (long)p);
         }
+        stub.Host("release", bytes);
         foreach (var p in pools.Values) {
             stub.Call("Os.release", p.At);
         }
