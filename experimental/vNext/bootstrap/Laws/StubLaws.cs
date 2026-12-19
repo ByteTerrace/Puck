@@ -1170,7 +1170,7 @@ public static partial class StubLaws {
             }
         }
         blocked.ForEach(Console.WriteLine);
-        PeLaws.Undetected(Scratch, dir, Process.GetCurrentProcess().StartTime);
+        PeLaws.Undetected(Scratch.Run, dir, Process.GetCurrentProcess().StartTime);
         Assert.True(blocked.Count == 0, $"Windows starts every stub and selector: {string.Join("; ", blocked)}");
     }
 

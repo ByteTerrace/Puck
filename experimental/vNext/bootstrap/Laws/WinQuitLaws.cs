@@ -198,7 +198,7 @@ public static partial class StubLaws {
         if (!OperatingSystem.IsWindows()) {
             throw new LawFailure("not run: Windows refuses a rename over an open file, and Linux does not");
         }
-        using var turn = WinDesk.Turn();
+        using var turn = Desktop.Turn();
         var (a, b) = (StubA, StubB);
         var (root, _, _) = NodeStore("install-held");
         string Exe(string stub) => Path.Combine(root, "stubs", stub, "puck.exe");
