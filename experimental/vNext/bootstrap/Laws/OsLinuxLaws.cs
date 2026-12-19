@@ -230,4 +230,139 @@ public static unsafe class OsLinuxLaws {
         }
         Assert.True(*(nint*)os.Os == 0, "close disconnects");
     }
+
+    // ---- a virtual pad through uinput, as Steam Input makes one
+
+    [DllImport("libc", EntryPoint = "open", SetLastError = true)] static extern int open(string path, int flags);
+    [DllImport("libc", EntryPoint = "ioctl", SetLastError = true)] static extern int ioctl(int fd, ulong request, nint arg);
+    [DllImport("libc", EntryPoint = "ioctl", SetLastError = true)] static extern int ioctl(int fd, ulong request, int arg);
+    [DllImport("libc", EntryPoint = "write", SetLastError = true)] static extern nint write(int fd, nint buffer, nint count);
+    [DllImport("libc", EntryPoint = "close")] static extern int closefd(int fd);
+
+    /// <summary>A uinput gamepad: two sticks (ABS_X, ABS_Y, ABS_RX, ABS_RY over min..max) and the face buttons.</summary>
+    sealed class Pad : IDisposable {
+        readonly int fd;
+        public string Name { get; }
+
+        public Pad(string name, ushort vendor, ushort product, int min, int max) {
+            Name = name;
+            fd = open("/dev/uinput", 0x801);    // O_WRONLY | O_NONBLOCK
+            if (fd < 0) {
+                throw new LawFailure($"not run: /dev/uinput cannot be opened for writing (errno {Marshal.GetLastPInvokeError()})");
+            }
+            Check(ioctl(fd, 0x40045564, 1), "UI_SET_EVBIT EV_KEY");
+            Check(ioctl(fd, 0x40045564, 3), "UI_SET_EVBIT EV_ABS");
+            foreach (var key in new[] { 0x130, 0x131, 0x133, 0x134, 0x13B }) {     // BTN_SOUTH, EAST, NORTH, WEST, START
+                Check(ioctl(fd, 0x40045565, key), "UI_SET_KEYBIT");
+            }
+            var abs = stackalloc byte[28];
+            foreach (var axis in new[] { 0, 1, 3, 4 }) {
+                Check(ioctl(fd, 0x40045567, axis), "UI_SET_ABSBIT");
+                new Span<byte>(abs, 28).Clear();
+                *(ushort*)abs = (ushort)axis;
+                *(int*)(abs + 8) = min;
+                *(int*)(abs + 12) = max;
+                Check(ioctl(fd, 0x401C5504, (nint)abs), "UI_ABS_SETUP");
+            }
+            var setup = stackalloc byte[92];
+            new Span<byte>(setup, 92).Clear();
+            *(ushort*)setup = 3;               // BUS_USB
+            *(ushort*)(setup + 2) = vendor;
+            *(ushort*)(setup + 4) = product;
+            *(ushort*)(setup + 6) = 1;
+            Encoding.ASCII.GetBytes(name).CopyTo(new Span<byte>(setup + 8, 79));
+            Check(ioctl(fd, 0x405C5503, (nint)setup), "UI_DEV_SETUP");
+            Check(ioctl(fd, 0x5501, 0), "UI_DEV_CREATE");
+        }
+
+        void Check(int r, string what) {
+            if (r < 0) {
+                var e = Marshal.GetLastPInvokeError();
+                closefd(fd);
+                throw new LawFailure($"uinput {what} failed (errno {e})");
+            }
+        }
+
+        public void Emit(ushort type, ushort code, int value) {
+            var ev = stackalloc byte[48];
+            new Span<byte>(ev, 48).Clear();
+            *(ushort*)(ev + 16) = type;
+            *(ushort*)(ev + 18) = code;
+            *(int*)(ev + 20) = value;
+            // then SYN_REPORT
+            if (write(fd, (nint)ev, 48) != 48) {
+                throw new LawFailure($"uinput write failed (errno {Marshal.GetLastPInvokeError()})");
+            }
+        }
+
+        public void Dispose() {
+            ioctl(fd, 0x5502, 0);              // UI_DEV_DESTROY
+            closefd(fd);
+        }
+    }
+
+    /// <summary>The evdev node a uinput pad got, by its name in /proc/bus/input/devices; -1 while udev has not made it.</summary>
+    static int EventIndex(string name) {
+        var block = File.ReadAllText("/proc/bus/input/devices").Split("\n\n").FirstOrDefault(b => b.Contains($"N: Name=\"{name}\"", StringComparison.Ordinal));
+        var handlers = block?.Split('\n').FirstOrDefault(l => l.StartsWith("H: ", StringComparison.Ordinal));
+        var ev = handlers?.Replace("H: Handlers=", " ", StringComparison.Ordinal).Split(' ').FirstOrDefault(h => h.StartsWith("event", StringComparison.Ordinal));
+        return ev is null ? -1 : int.Parse(ev[5..], System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    static int Await(string name) {
+        var until = Environment.TickCount64 + 3000;
+        while (Environment.TickCount64 < until) {
+            var i = EventIndex(name);
+            if (i >= 0 && File.Exists($"/dev/input/event{i}")) {
+                Thread.Sleep(300);             // udev's ACL for the seat's user
+                return i;
+            }
+            Thread.Sleep(20);
+        }
+        throw new LawFailure($"uinput pad '{name}' got no evdev node in 3 s; devices: {string.Join(" | ", File.ReadAllText("/proc/bus/input/devices").Split("\n\n").Where(b => b.Contains("puck", StringComparison.Ordinal)).Select(b => b.Replace("\n", "; ", StringComparison.Ordinal)))}");
+    }
+
+    /// <summary>
+    /// The gamepad by capability, one path: with a generic pad and Steam Input's virtual pad (28de:11ff) both present,
+    /// os.linux reads Steam's, as it would with Steam running and owning the physical pad; its sticks reach the ring
+    /// normalized over the device's own range (-32767..32767), its buttons as presses and releases, and the other pad's
+    /// events do not reach it at all.
+    /// </summary>
+    [Law("os-linux/input", Slow = true)]
+    public static void Input() {
+        RequireX();
+        using var generic = new Pad("puck law generic pad", 0x045E, 0x028E, -32768, 32767);
+        using var steam = new Pad("puck law Steam Virtual Gamepad", 0x28DE, 0x11FF, 0, 255);
+        var (gi, si) = (Await(generic.Name), Await(steam.Name));
+        using var os = new Loaded();
+        var n = Text("puck os.linux input", out var title);
+        try {
+            Assert.Equal(0L, os.Call("open", os.Table, os.Os, 320, 180, title, n), "open");
+            Assert.True(*(int*)(os.Os + 28) >= 0, "a pad was opened");
+            Assert.Equal((uint)si, *(uint*)(os.Os + 96), $"the pad read is Steam's virtual pad (event{si}), not the generic one (event{gi})");
+            os.Call("pump", os.Table, os.Os, os.Ring);
+            os.Drain();
+            generic.Emit(3, 0, 32767);
+            generic.Emit(0, 0, 0);
+            steam.Emit(3, 0, 255);              // left stick: full right
+            steam.Emit(3, 1, 64);               // a quarter down from the top (evdev drops a write of the value it holds)
+            steam.Emit(3, 3, 128);              // right stick x: just past the middle of 0..255
+            steam.Emit(1, 0x130, 1);            // south down
+            steam.Emit(0, 0, 0);
+            steam.Emit(1, 0x130, 0);            // south up
+            steam.Emit(0, 0, 0);
+            var events = new List<(ushort Kind, ushort Code, uint Device, int Value, uint Ms)>();
+            Pump(os, () => {
+                events.AddRange(os.Drain());
+                return events.Count(e => e.Kind == 2) >= 2;
+            }, 2000);
+            var pad = events.Where(e => e.Kind is 1 or 2).ToList();
+            Assert.True(pad.All(e => e.Device == (uint)si), $"every pad event is from Steam's pad: {string.Join(", ", pad)}");
+            Assert.Equal("1:0=32767 1:1=-16320 1:3=128 2:304=1 2:304=0", string.Join(" ", pad.Select(e => $"{e.Kind}:{e.Code}={e.Value}")), "the pad's events in the ring, in order");
+            Console.WriteLine($"input: Steam's virtual pad event{si} read over the generic event{gi}; {pad.Count} events, {pad[^1].Ms - pad[0].Ms} ms apart end to end");
+        } finally {
+            os.Call("close", os.Table, os.Os);
+            Native.Memory.Free(title, 4096);
+        }
+    }
 }

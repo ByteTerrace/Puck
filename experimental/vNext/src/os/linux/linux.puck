@@ -198,8 +198,9 @@ fn normalize(os: ptr, code: u32, value: i32) -> i32 {
 }
 
 /// Opens the first event device that is a gamepad by capability: EV_ABS with ABS_X and ABS_Y, EV_KEY with BTN_SOUTH.
-/// Steam Input's virtual pad (vendor 0x28de) is chosen over any other when present: with Steam running it owns the
-/// physical pad, so one path reads it.
+/// Steam Input's virtual pad (28de:11ff) is chosen over any other when present: with Steam running it owns the physical
+/// pads (the Deck's, a Steam Controller's) and gives them to games through it, and the hidraw and evdev nodes of the
+/// same pads would report every press again, so one path reads it. Without Steam the first pad by capability is read.
 fn open_pad(host: Host, os: ptr) {
   let open_ = host.sym("libc.so.6", "open")
   let ioctl = host.sym("libc.so.6", "ioctl")
@@ -243,7 +244,7 @@ fn open_pad(host: Host, os: ptr) {
     if pad {
       let id = os + pad_scan + 160
       libc_ioctl(ioctl, fd, 0x80084502, id)           // EVIOCGID: bus, vendor, product, version
-      let is_steam = load(u16, id + 2) == 0x28DE
+      let is_steam = load(u16, id + 2) == 0x28DE and load(u16, id + 4) == 0x11FF
       if chosen < 0 or (is_steam and not steam) {
         if chosen >= 0 { libc_close(load(ptr, os + fn_close), chosen) }
         chosen = fd
