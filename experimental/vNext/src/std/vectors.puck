@@ -132,33 +132,84 @@ example {
   distance3(a = (1, 2, 3), b = (3, 5, 9)) == 7
 }
 
-// Divide by a strict upper bound on the length. The quotient is low by less than half
-// a unit. Compare x² to floor(n * (2q+1)² / 2^34), splitting n so no product overflows.
-fn component(x: fixed64, n: u128, scale: u128, upper: u128) -> fixed64 {
-  let a = u64(raw(abs(x)))
-  let q = min(wrap(u64((u128(a) << (scale & 127)) / max(upper, 1))), 65535)
-  let odd = q * 2 + 1
-  let m = u128(odd * odd)
-  let edge = wrap((n >> 34) * m + (((n & 0x3ffffffff) * m) >> 34))
-  let value = from_raw(i64(if mul_wide(a, a) > edge then q + 1 else q))
+fn gap(a: fixed64, b: fixed64) -> u64 {
+  return wrap(u64(abs(i128(raw(a)) - i128(raw(b)))))
+}
+
+/// Whether the spatial distance from `a` to `b` is at most `r`, without taking a root.
+export fn within3(a: fixed64x3, b: fixed64x3, r: fixed64) -> bool {
+  if r < 0 { return false }
+  let limit = wrap(u64(raw(r)))
+  let x = gap(a = a.x, b = b.x)
+  let y = gap(a = a.y, b = b.y)
+  let z = gap(a = a.z, b = b.z)
+  if max(max(x, y), z) > limit { return false }
+  return wrap(mul_wide(x, x) + mul_wide(y, y) + mul_wide(z, z)) <= mul_wide(limit, limit)
+}
+
+example {
+  within3(a = (0, 0, 0), b = (2, 3, 6), r = 7)
+}
+
+/// Whether the planar distance from `a` to `b` is at most `r`, without taking a root.
+export fn within(a: fixed64x2, b: fixed64x2, r: fixed64) -> bool {
+  return within3(a = (a, 0), b = (b, 0), r = r)
+}
+
+example {
+  within(a = (1, 2), b = (4, 6), r = 5)
+  not within(a = (1, 2), b = (4, 6), r = 4)
+}
+
+// floor(n*m / 2^126) for m < 2^126. Keep the carry across the middle two words.
+fn edge(n: u128, m: u128) -> u128 {
+  let a = wrap(u64(n))
+  let b = u64(n >> 64)
+  let c = wrap(u64(m))
+  let d = u64(m >> 64)
+  let first = wrap(mul_wide(a, d) + (mul_wide(a, c) >> 64))
+  let second = wrap(mul_wide(b, c) + u128(u64(first)))
+  let high = wrap(mul_wide(b, d) + (first >> 64) + (second >> 64))
+  return (high << 2) | ((second >> 62) & 3)
+}
+
+// The scaled floor root is at least 2^63. Dividing by it overestimates by less
+// than half a step, so compare the exact squared midpoint between q and q+1.
+fn component(x: i64, n: u128, shift: u128, divisor: u128) -> unit64 {
+  let a = wrap(u64(if x < 0 then -x else x))
+  let q = wrap(u64((u128(a) << (shift & 127)) / max(divisor, 1)))
+  let odd = wrap(2 * q + 1)
+  let up = q < 4611686018427387904 and mul_wide(a, a) > edge(n = n, m = mul_wide(odd, odd))
+  let value = unit_raw(wrap(i64(if up then q + 1 else q)))
   return if x < 0 then -value else value
 }
 
-// Four squares still fit in 128 bits because each magnitude is strictly below 2^63.
-/// A unit vector along `v` in four dimensions, or none at the origin.
-export fn unit4(v: fixed64x4) -> fixed64x4? {
-  let w = u64(raw(abs(v.w)))
-  let n = wrap(squared(v = (v.x, v.y, v.z)) + mul_wide(w, w))
-  if n == 0 { return none }
-  let small = (n >> 64) == 0
-  let scale: u128 = if small then 48 else 16
-  let upper = u128(root(n = if small then n << 64 else n)) + 1
+fn normalize(v: i64x4) -> unit64x4? {
+  let xy = wrap(mul_wide(v.x, v.x) + mul_wide(v.y, v.y))
+  let zw = wrap(mul_wide(v.z, v.z) + mul_wide(v.w, v.w))
+  let n = wrap(u128(xy) + u128(zw))
+  // Four copies of -2 are the only input with sum exactly 2^128.
+  if n == 0 {
+    if v.x == 0 { return none }
+    return (-0.5, -0.5, -0.5, -0.5)
+  }
+  let high = u64(n >> 64)
+  let zeros = if high == 0 then 64 + lzcnt(wrap(u64(n))) else lzcnt(high)
+  let k = u128(zeros >> 1)
+  let divisor = u128(root(n = n << ((k << 1) & 127)))
+  let shift = k + 62
   return (
-    component(x = v.x, n = n, scale = scale, upper = upper),
-    component(x = v.y, n = n, scale = scale, upper = upper),
-    component(x = v.z, n = n, scale = scale, upper = upper),
-    component(x = v.w, n = n, scale = scale, upper = upper)
+    component(x = v.x, n = n, shift = shift, divisor = divisor),
+    component(x = v.y, n = n, shift = shift, divisor = divisor),
+    component(x = v.z, n = n, shift = shift, divisor = divisor),
+    component(x = v.w, n = n, shift = shift, divisor = divisor)
   )
+}
+
+/// Normalize a four-component direction, or return none at the origin.
+export fn unit4(v: unit64x4) -> unit64x4? {
+  let d = normalize(v = (raw(v.x), raw(v.y), raw(v.z), raw(v.w))) else { return none }
+  return d
 }
 
 example {
@@ -167,8 +218,8 @@ example {
 }
 
 /// A unit vector along `v` in space, or none at the origin.
-export fn unit3(v: fixed64x3) -> fixed64x3? {
-  let d = unit4(v = (v, 0)) else { return none }
+export fn unit3(v: fixed64x3) -> unit64x3? {
+  let d = normalize(v = (raw(v.x), raw(v.y), raw(v.z), 0)) else { return none }
   return (d.x, d.y, d.z)
 }
 
@@ -178,7 +229,7 @@ example {
 }
 
 /// A unit vector along `v` in the plane, or none at the origin.
-export fn unit(v: fixed64x2) -> fixed64x2? {
+export fn unit(v: fixed64x2) -> unit64x2? {
   let d = unit3(v = (v, 0)) else { return none }
   return (d.x, d.y)
 }
