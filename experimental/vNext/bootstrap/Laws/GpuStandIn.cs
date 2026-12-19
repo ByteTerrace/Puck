@@ -82,6 +82,7 @@ internal sealed unsafe partial class GpuStandIn {
         ("vkCreateShaderModule", 4), ("vkDestroyShaderModule", 3), ("vkCreatePipelineLayout", 4), ("vkDestroyPipelineLayout", 3),
         ("vkCreateGraphicsPipelines", 6), ("vkDestroyPipeline", 3),
         ("vkCreateBuffer", 4), ("vkDestroyBuffer", 3), ("vkGetBufferMemoryRequirements", 3), ("vkAllocateMemory", 4), ("vkFreeMemory", 3), ("vkBindBufferMemory", 4),
+        ("vkCreateImage", 4), ("vkDestroyImage", 3), ("vkGetImageMemoryRequirements", 3), ("vkBindImageMemory", 4),
         ("vkMapMemory", 6), ("vkCreateDescriptorSetLayout", 4), ("vkDestroyDescriptorSetLayout", 3), ("vkCreateDescriptorPool", 4), ("vkDestroyDescriptorPool", 3),
         ("vkAllocateDescriptorSets", 3), ("vkUpdateDescriptorSets", 5), ("vkCmdBindDescriptorSets", 8),
         ("vkGetPipelineExecutablePropertiesKHR", 4), ("vkGetPipelineExecutableStatisticsKHR", 4),
