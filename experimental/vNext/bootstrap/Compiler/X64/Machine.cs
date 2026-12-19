@@ -107,8 +107,7 @@ public static class Places {
     };
 
     /// <summary>
-    /// Results: two integers in rax and rdx, two floats in xmm0 and xmm1 (spec/abi.md §1). A function inside its
-    /// module may give more: the rest lie above its stack arguments, in slots its caller made.
+    /// Results: two integers in rax and rdx, two floats in xmm0 and xmm1 (spec/abi.md §1). Puck functions may give more: the rest lie above its stack arguments, in slots its caller made.
     /// </summary>
     public static Place[] Results(IReadOnlyList<Kind> results, int stackArguments) {
         var places = new Place[results.Count];
@@ -234,14 +233,17 @@ public sealed partial class Selector {
             : ranges.TryGetValue(v.Name, out var range) ? range : Range.Of(v.Type);
         var raw = Range.Arith(b.Op, Of(b.A), Of(b.B));
         var limit = (BigInteger)Fixed.Max(b.Result.Type.Kind);
+        var least = (BigInteger)Fixed.Least(b.Result.Type.Kind);
         if (b.Op == Arith.Mul) {
             // MAX is odd, so exactly half a unit past it already rounds out of range.
-            limit = limit * Fixed.One + Fixed.One / 2 - 1;
-            if (b.Result.Type.Kind == Kind.Fixed64 && raw.Low >= long.MinValue && raw.High <= long.MaxValue - Fixed.One / 2) {
+            var scale = Fixed.Scale(Types.Mixed(b.A.Type, b.B.Type) ? Kind.Unit64 : b.Result.Type.Kind);
+            limit = limit * scale + scale / 2 - 1;
+            least = least * scale - scale / 2 + (least.IsEven ? 0 : 1);
+            if (scale == Fixed.One && b.Result.Type.Kind == Kind.Fixed64 && raw.Low >= long.MinValue && raw.High <= long.MaxValue - Fixed.One / 2) {
                 return Operation.FixedFit.Product;
             }
         }
-        return raw.Low >= -limit && raw.High <= limit ? Operation.FixedFit.Result : Operation.FixedFit.Check;
+        return raw.Low >= least && raw.High <= limit ? Operation.FixedFit.Result : Operation.FixedFit.Check;
     }
 
     // ---- helpers
@@ -519,7 +521,7 @@ public sealed partial class Selector {
             case Binary b: {
                 var (x, y, d) = (Of(b.A), Of(b.B), Define(b.Result));
                 var fits = FixedRange(b);
-                Lanes(b.Result, k => new Operation(Code.Arith, [d[k].Register], [Lane(x, k), Lane(y, k)]) { Arith = b.Op, Mode = b.Mode, Fits = fits, Kind = b.Result.Type.Kind });
+                Lanes(b.Result, k => new Operation(Code.Arith, [d[k].Register], [Lane(x, k), Lane(y, k)]) { Arith = b.Op, Mode = b.Mode, Fits = fits, From = Types.Mixed(b.A.Type, b.B.Type) ? Kind.Unit64 : b.Result.Type.Kind, Kind = b.Result.Type.Kind });
                 break;
             }
             case Unary { Op: UnaryOp.Bswap } u when u.A.Type.Kind != Kind.U16 && useCounts[u.A.Name] == 1 && last == (u.A.Name, made.Operations.Count) && made.Operations[^1] is { Code: Code.Load } l:
@@ -683,13 +685,14 @@ public sealed partial class Selector {
     /// <summary>A widening keeps its register: every value is already extended to 64 bits.</summary>
     void Conversion(Conversion c) {
         var (from, to, x) = (c.A.Type.Kind, c.Result.Type.Kind, Of(c.A));
-        var same = c.Op == ConvertOp.Convert && ((c.A.Type.IsInt && c.Result.Type.IsInt) || (from, to) is (Kind.Fixed32, Kind.Fixed64) or (Kind.Ptr, Kind.U64) or (Kind.U64, Kind.Ptr));
+        var same = c.Op == ConvertOp.Raw && to != Kind.Fixed64 || c.Op == ConvertOp.Convert && ((c.A.Type.IsInt && c.Result.Type.IsInt) || (from, to) is (Kind.Fixed32, Kind.Fixed64) or (Kind.Ptr, Kind.U64) or (Kind.U64, Kind.Ptr));
         if (same) {
             values[c.Result.Name] = x;
             return;
         }
         var d = Define(c.Result);
-        Lanes(c.Result, k => new Operation(Code.Convert, [d[k].Register], [x[k]]) { ConvertOp = c.Op, From = from, Kind = to });
+        var exact = from == Kind.Fixed64 && to == Kind.Unit64 && ranges.TryGetValue(c.A.Name, out var r) && r.Within(new Range(-131072, 131071));
+        Lanes(c.Result, k => new Operation(Code.Convert, [d[k].Register], [x[k]]) { ConvertOp = c.Op, From = from, Kind = to, Fits = exact ? Operation.FixedFit.Result : Operation.FixedFit.Check });
     }
 
     void Call(Pir.Call c) {

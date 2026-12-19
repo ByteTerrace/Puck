@@ -94,7 +94,7 @@ static class Joins {
         void Update(int at) {
             var store = ops[at];
             if (store is not { Code: Code.Store, Swapped: false } || store.Kind == Kind.Float32 || store.Kind.Size == 2 || Giver(at, store.Uses[1]) is not { } i
-                || ops[i] is not { Code: Code.Arith, Defines.Length: 1 } op || op.Mode == Mode.Sat || op.Kind is Kind.Float32 or Kind.Fixed64 or Kind.Fixed32
+                || ops[i] is not { Code: Code.Arith, Defines.Length: 1 } op || op.Mode == Mode.Sat || op.Kind is Kind.Float32 or Kind.Fixed64 or Kind.Fixed32 or Kind.Unit64
                 || op.Arith is not (Arith.Add or Arith.Sub or Arith.And or Arith.Or or Arith.Xor)) {
                 return;
             }
@@ -181,7 +181,7 @@ static class Joins {
         switch (o.Code) {
             case Code.Arith when Selector.Wide(o.Kind):
                 return o.Arith is Arith.Add or Arith.Sub ? [(3, false), (2, false)] : [];
-            case Code.Arith when o.Kind == Kind.Fixed64:
+            case Code.Arith when o.Kind is Kind.Fixed64 or Kind.Unit64:
                 return o.Arith switch { Arith.Add or Arith.Sub or Arith.Mul => [(1, false), (0, false)], Arith.Min or Arith.Max => [(0, false)], _ => [] };
             case Code.Arith when o.Kind == Kind.Fixed32:
                 return o.Arith is Arith.Add or Arith.Sub ? [(0, false)] : [];

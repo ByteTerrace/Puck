@@ -1,0 +1,107 @@
+/// Angles in turns, measured counterclockwise from positive x.
+module Angles
+
+// One phase step is half a unit64 step, so even half angles keep every input bit.
+// Fold to a quarter and evaluate sin(pi*t/2) through degree 23.
+fn wave(phase: i64) -> unit64 {
+  let k = 2305843009213693952 - abs((phase & 4611686018427387903) - 2305843009213693952)
+  let t = unit_raw(k << 1)
+  let square = t * t
+  var p: unit64 = -0.00000000000000000125389
+  p = p * square + 0.00000000000000025714228
+  p = p * square - 0.00000000000004377065467
+  p = p * square + 0.00000000000606693573110
+  p = p * square - 0.00000000066880351098114
+  p = p * square + 0.00000005692172921967926
+  p = p * square - 0.00000359884323521208534
+  p = p * square + 0.00016044118478735982187
+  p = p * square - 0.00468175413531868810068
+  p = p * square + 0.07969262624616704512050
+  p = p * square - 0.64596409750624625365575
+  p = p * square + 1.57079632679489661923132
+  let value = if t == 1 then unit64(1) else p * t
+  return if phase & 4611686018427387904 == 0 then value else -value
+}
+
+example {
+  isqrt(26) == 5
+  sqrt(2) == 1.41421
+  sqrt(fixed32(4)) == 2
+}
+
+/// The sine of an angle in turns.
+export fn sin(turns: unit64) -> unit64 { return wave(phase = raw(turns) << 1) }
+
+example {
+  sin(turns = -0.25) == -1
+  sin(turns = 1.125) == 0.7071067811865475244
+}
+
+/// The cosine of an angle in turns.
+export fn cos(turns: unit64) -> unit64 { return wave(phase = wrap((raw(turns) << 1) + 2305843009213693952)) }
+
+example {
+  let phase: unit64 = 1.5
+  cos(turns = phase) == -1
+  cos(turns = wrap(phase + 0.75)) == 0
+}
+
+/// The sine and cosine of an angle in turns, in that order.
+export fn sincos(turns: unit64) -> unit64x2 { return (sin(turns = turns), cos(turns = turns)) }
+
+example {
+  let sc = sincos(turns = 0.25)
+  sc.x == 1
+  sc.y == 0
+}
+
+/// The sine and cosine of half the fractional part of `turns`, retaining the half step.
+export fn sincos_half(turns: unit64) -> unit64x2 {
+  let phase = raw(turns) & 4611686018427387903
+  return (wave(phase = phase), wave(phase = phase + 2305843009213693952))
+}
+
+example {
+  let sc = sincos_half(turns = 0.5)
+  sc.x == 1 and sc.y == 0
+}
+
+// atan(y/x) for 0 <= y <= x. Subtract the angle of slope 0, 1/2 or 1 to leave |t| <= 1/4.
+fn octant(y: i128, x: i128) -> unit64 {
+  let low = wrap(4 * y) <= x
+  let high = wrap(4 * y) >= wrap(3 * x)
+  let base: unit64 = if low then 0 else if high then 0.125 else 0.07379180882521663708770
+  let top = if low then y else if high then wrap(y - x) else wrap(2 * y - x)
+  let bottom = if low then x else if high then wrap(x + y) else wrap(2 * x + y)
+  let t = unit_raw(wrap(i64((top << 62) / max(bottom, 1))))
+  let square = t * t
+  var p: unit64 = -0.00691978013443023198995
+  p = p * square + 0.00757880681389977789375
+  p = p * square - 0.00837657595220501767204
+  p = p * square + 0.00936205547599384328052
+  p = p * square - 0.01061032953945968905125
+  p = p * square + 0.01224268793014579505914
+  p = p * square - 0.01446863119017230325171
+  p = p * square + 0.01768388256576614841876
+  p = p * square - 0.02273642044169933368126
+  p = p * square + 0.03183098861837906715377
+  p = p * square - 0.05305164769729844525629
+  p = p * square + 0.15915494309189533576888
+  return base + p * t
+}
+
+/// The counterclockwise angle from positive x in turns, or none at the origin.
+export fn of(v: fixed64x2) -> unit64? {
+  let x = raw(abs(v.x))
+  let y = raw(abs(v.y))
+  if x == 0 and y == 0 { return none }
+  let a = octant(y = i128(min(x, y)), x = i128(max(x, y)))
+  let b = if y > x then 0.25 - a else a
+  let c = if v.x < 0 then 0.5 - b else b
+  return unit_raw(raw(if v.y < 0 then -c else c) & 4611686018427387903)
+}
+
+example {
+  let a = of(v = (1, -1)) else { return }
+  a == 0.875
+}
