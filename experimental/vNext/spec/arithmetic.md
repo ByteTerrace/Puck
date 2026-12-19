@@ -63,6 +63,35 @@ The implementation reflects one quarter wave and evaluates the degree-17 Taylor
 polynomial with 48 fractional bits. Every phase rounds to the same integer as the real sine.
 The nearest half-step is more than 0.000005 raw units away.
 
+For `Numbers.angle((x,y))` zero has no angle. Otherwise take absolute raw values and
+put the larger in X, smaller in Y. Compute this first octant in Q48 turns, with
+S = 2^48. Use the first matching row:
+
+| Condition | Base | Numerator | Denominator |
+|---|---:|---:|---:|
+| 4Y ≤ X | 0 | Y | X |
+| 4Y ≥ 3X | S/8 | Y − X | X + Y |
+| otherwise | 20770547670515 | 2Y − X | 2X + Y |
+
+Let t be S times the ratio truncated toward zero and z = floor(t²/S). For j from 9
+through 0 start with p = 0 and set p = RNE((−1)^j S / (2π(2j+1))) + floor(pz/S).
+Take floor((base + floor(pt/S) + 2^31) / 2^32). Reflect from 16384 if |y| > |x|,
+then from 32768 if x < 0, then negate if y < 0. Keep the low 16 bits. This polynomial
+defines the answer even arbitrarily close to a rounding boundary.
+
+### Vectors
+
+`Numbers` uses `fixed64` lanes. Dot and cross round each output once, after summing
+the exact products. `mix` takes the dot with (1−t, t) after clamping t to [0,1].
+For magnitude, take the nearest integer square root of the sum of raw squares and
+saturate once. Distance is the magnitude of the difference. If a component of the
+difference saturates, the distance must saturate too.
+
+`unit` returns none for zero. Otherwise round each raw component x to the nearest
+integer to 65536x/√n where n is the sum of raw squares, even if the length itself
+would saturate. For absolute x, choose the smaller of two candidates q and q+1
+iff x² ≤ floor(n(2q+1)²/2^34). Splitting n at bit 34 keeps that comparison exact.
+
 ## 3. Integers
 
 `i8 i16 i32 i64 i128 u8 u16 u32 u64 u128`, two's complement of width `w` (128 bits is the widest integer), and `bool`
