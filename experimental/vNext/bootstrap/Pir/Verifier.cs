@@ -243,7 +243,7 @@ public static class Verifier {
                     break;
                 }
                 case Loop l: {
-                    Require.That(l.Bound >= 1 && l.Bound <= uint.MaxValue, "PIR07", $"{Where}: loop bound {l.Bound} is not between 1 and 2^32 - 1; every loop has a static bound, which gives its cost; write the bound the loop never exceeds");
+                    Require.That(l.Bound >= 1 && l.Bound <= uint.MaxValue + (l.Ends ? 1L : 0) || l.Bound == 0 && l.Ends && f.Effect == Effect.Node, "PIR07", $"{Where}: loop bound {l.Bound} is not between 1 and 2^32 - 1, or 2^32 with 'ends'; every loop but node code's has a static bound, which gives its cost; write the bound the loop never exceeds");
                     var carried = l.Body.Params.Skip(l.Index ? 1 : 0).ToList();
                     Require.That(!l.Index || l.Body.Params[0].Type == PType.U32, "PIR04", $"{Where}: a loop's index is u32");
                     Matches(l.Inits, carried.Select(c => c.Type), "the loop's initial values");
@@ -325,7 +325,7 @@ public static class Verifier {
         }
 
         void Effects(Instr instr) {
-            var memory = instr is Load or Store or Offset or Indexed or Atomic or Stack;
+            var memory = instr is Load or Store or Offset or Indexed or Atomic or Fault or Stack;
             Require.That(f.Effect == Effect.Node || instr is AddressOf table && f.Effect.HasFlag(Effect.Sim) && tables.ContainsKey(table.Symbol) || instr is not (AddressOf or CallPointer or Atomic or Sha256Step or CpuId or Xcr0 or Conversion { A.Type.Kind: Kind.Ptr } or Conversion { Result.Type.Kind: Kind.Ptr }), "PIR08", $"{Where}: {Name(instr)} is node code (spec/pir.md §3.2); only the node reaches raw memory, other threads and foreign code, so give the function effect node");
             Require.That(f.Effect != Effect.Gpu || instr is not Lookup, "PIR08", $"{Where}: lookup reads CPU memory, which gpu code has none of; pass values through parameters or the push block");
             switch (f.Effect) {
@@ -453,6 +453,9 @@ public static class Verifier {
                     break;
                 case Load l:
                     Is(l.Address.Type == PType.Ptr && l.Offset >= 0, "needs a ptr and a non-negative offset");
+                    break;
+                case Fault x:
+                    Is(x.At.Type == PType.Ptr, "needs the address of a text");
                     break;
                 case Store s:
                     Is(s.Address.Type == PType.Ptr && s.Offset >= 0, "needs a ptr and a non-negative offset");

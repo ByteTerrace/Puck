@@ -28,7 +28,7 @@ export fn init(bytes: u64) -> bool {
 }
 
 fn lock(r: &Region) {
-  while swap_if(u32, at = address(r.lock), expected = 0, value = 1) != 0 bound 4294967295 {
+  while swap_if(u32, at = address(r.lock), expected = 0, value = 1) != 0 unbounded {
     Os.sleep_ms(milliseconds = 0)
   }
 }

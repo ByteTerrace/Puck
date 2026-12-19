@@ -81,7 +81,7 @@ export fn ready() {
 fn promoter(given: ptr) -> u32 {
   let s = &State(given)
   var rest: u64 = 500000000
-  while add(u32, address(s.promotion), 0) == 1 bound 4294967295 {
+  while add(u32, address(s.promotion), 0) == 1 unbounded {
     lock_record()
     if add(u32, address(s.promotion), 0) == 1 {
       if promote() {
@@ -102,7 +102,7 @@ fn promoter(given: ptr) -> u32 {
 // One thread at a time reads the install record and replaces it; Records.replace sees to other programs.
 fn lock_record() {
   let lock = address(State(address(state)).lock)
-  while exchange(u32, lock, 1) != 0 bound 4294967295 {
+  while exchange(u32, lock, 1) != 0 unbounded {
     Os.wait_u32(at = lock, expected = 1, timeout = 18446744073709551615)
   }
 }

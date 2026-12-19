@@ -256,7 +256,7 @@ export fn run_program(path: ptr, arguments: ptr, n: u32) -> u64 {
   for i in 0..n bound 64 {
     store(ptr, argv + 8 + u64(i) * 8, from)
     var length: u64 = 0
-    while load(u8, from + length) != 0 and length < 4096 bound 4096 { length = length + 1 }
+    while length < 4096 and load(u8, from + length) != 0 bound 4096 { length = length + 1 }
     from = from + length + 1
   }
   store(ptr, argv + 8 + u64(min(n, 64)) * 8, null)
@@ -277,7 +277,7 @@ export fn run_program(path: ptr, arguments: ptr, n: u32) -> u64 {
   if pid < 0 { return 0x100000000 }
   let status = stack(8)
   var waited = sys_waitpid(pid = pid, status = status, options = 0)
-  while waited < 0 and load(i32, sys_errno()) == 4 bound 4294967295 {
+  while waited < 0 and load(i32, sys_errno()) == 4 unbounded {
     waited = sys_waitpid(pid = pid, status = status, options = 0)
   }
   if failed { return 0x100000000 }

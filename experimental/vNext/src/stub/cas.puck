@@ -185,7 +185,7 @@ fn join(root: ptr) -> bool {
   }
   let until = waits_until()
   var held = Os.share_file(path = path)
-  while held == 0 and again(until = until) bound 4294967295 { held = Os.share_file(path = path) }
+  while held == 0 and again(until = until) unbounded { held = Os.share_file(path = path) }
   if held == 0 {
     if Os.no_locks() { return false }
     note(what = "share", path = path)
@@ -234,7 +234,7 @@ fn lock_world(root: ptr, id: [u8; 32], until: u64) -> Taken {
   if not make_folder(root = root, after = "/worlds", name = "") { return Taken.unasked }
   let path = path_of(root = root, after = "/worlds/", name = id, out = stack([u8; 1024]))
   var held = Os.lock_file(path = path)
-  while held == 0 and again(until = until) bound 4294967295 { held = Os.lock_file(path = path) }
+  while held == 0 and again(until = until) unbounded { held = Os.lock_file(path = path) }
   if held != 0 { return Taken.taken }
   let busy = Os.in_use()
   note(what = "lock", path = path)
@@ -252,7 +252,7 @@ export fn take_trial(root: ptr) -> u64 {
 export fn open_file(path: ptr) -> u64 {
   let until = waits_until()
   var file = Os.open_read(path = path)
-  while file == 0 and again(until = until) bound 4294967295 { file = Os.open_read(path = path) }
+  while file == 0 and again(until = until) unbounded { file = Os.open_read(path = path) }
   return file
 }
 
@@ -260,7 +260,7 @@ export fn open_file(path: ptr) -> u64 {
 export fn open_over(path: ptr) -> u64 {
   let until = waits_until()
   var file = Os.open_over(path = path)
-  while file == 0 and again(until = until) bound 4294967295 { file = Os.open_over(path = path) }
+  while file == 0 and again(until = until) unbounded { file = Os.open_over(path = path) }
   return file
 }
 
@@ -394,7 +394,7 @@ fn flushed(w: &Writer) -> bool {
 fn publish(temporary: ptr, path: ptr) -> bool {
   let until = waits_until()
   var renamed = Os.rename(from = temporary, to = path)
-  while not renamed and again(until = until) bound 4294967295 { renamed = Os.rename(from = temporary, to = path) }
+  while not renamed and again(until = until) unbounded { renamed = Os.rename(from = temporary, to = path) }
   return renamed or note(what = "rename to", path = path)
 }
 

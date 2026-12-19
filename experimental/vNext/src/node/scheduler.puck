@@ -370,7 +370,7 @@ fn release(host: Host, node: &State, g: &Generation) {
   if g.kit_bytes != 0 {
     let k = claim(&[Kit], kit(g = &g), 1)
     let seats = k[0].plan.seats
-    for i in 0..length(seats) bound 65535 {
+    for i in 0..length(seats) bound 4294967295 {
       if seats[i].view == null { continue }
       let layout = claim(&[Layouts.Layout], seats[i].view, 1)
       host.release(object = address(layout[0].text))
@@ -418,7 +418,7 @@ fn assemble(host: Host, node: &State, w: &World, g: &Generation, bytes: [u8], be
   if code != Refusals.Why.none { return code }
   var at = kit(g = &g) + plain
   let seats = p.seats
-  for i in 0..length(seats) bound 65535 {
+  for i in 0..length(seats) bound 4294967295 {
     let name = Plans.name(p = &p, at = seats[i].layout)
     let text = product(host = host, name = name) else { return lost(host = host, name = address(name)) }
     code = opened_layout(at = at, text = text)
@@ -445,7 +445,7 @@ fn assemble(host: Host, node: &State, w: &World, g: &Generation, bytes: [u8], be
   g.memory_bytes = memory
   if not commit(host = host, at = world_memory(offset = offset), count = memory) { return Refusals.Why.room }
   let blocks = p.blocks
-  for i in 0..length(blocks) bound 1048576 {
+  for i in 0..length(blocks) bound 4294967295 {
     let place = part_of(all = arena(g = &g), block = &blocks[i])
     let key = Plans.text(p = &p, at = blocks[i].key)
     let name = Plans.name(p = &p, at = blocks[i].layout)
@@ -504,7 +504,7 @@ fn gathered(host: Host, p: &Plans.Plan, needs: ptr) -> Refusals.Why {
   var largest: u64 = 0
   var input: u64 = 51
   let blocks = p.blocks
-  for i in 0..length(blocks) bound 1048576 {
+  for i in 0..length(blocks) bound 4294967295 {
     let name = Plans.name(p = &p, at = blocks[i].layout)
     let code = fetched(host = host, name = address(name))
     if code != Refusals.Why.none { return code }
@@ -513,7 +513,7 @@ fn gathered(host: Host, p: &Plans.Plan, needs: ptr) -> Refusals.Why {
     host.release(object = address(text))
   }
   let seats = p.seats
-  for i in 0..length(seats) bound 65535 {
+  for i in 0..length(seats) bound 4294967295 {
     let name = Plans.name(p = &p, at = seats[i].layout)
     let code = fetched(host = host, name = address(name))
     if code != Refusals.Why.none { return code }
@@ -523,7 +523,7 @@ fn gathered(host: Host, p: &Plans.Plan, needs: ptr) -> Refusals.Why {
     host.release(object = address(text))
   }
   let codes = p.codes
-  for i in 0..length(codes) bound 1048576 {
+  for i in 0..length(codes) bound 4294967295 {
     let code = fetched(host = host, name = address(Plans.name(p = &p, at = codes[i].image)))
     if code != Refusals.Why.none { return code }
   }
@@ -551,7 +551,7 @@ fn mapped(host: Host, g: &Generation, p: &Plans.Plan) -> Refusals.Why {
   if refused == 20 {
     // Every image was whole as the plan was gathered: which is not now, or was held as the stub read it.
     let codes = p.codes
-    for i in 0..length(codes) bound 1048576 {
+    for i in 0..length(codes) bound 4294967295 {
       let code = fetched(host = host, name = address(Plans.name(p = &p, at = codes[i].image)))
       if code != Refusals.Why.none { return code }
     }
@@ -564,7 +564,7 @@ fn mapped(host: Host, g: &Generation, p: &Plans.Plan) -> Refusals.Why {
   }
   g.mapped = load(u64, handle)
   let steps = p.steps
-  for i in 0..length(steps) bound 1048576 {
+  for i in 0..length(steps) bound 4294967295 {
     let at = steps[i].block
     let block = &p.blocks[at] else { return Refusals.Why.exports }
     if block.tick != Plans.none {
@@ -1315,7 +1315,7 @@ fn restored(host: Host, w: &World, g: &Generation, held: &Identities.Checkpoint)
   let layout = claim(&[Layouts.Layout], k[0].space, 1)
   let blocks = p.blocks
   var covered: u64 = 0
-  for i in 0..length(blocks) bound 1048576 {
+  for i in 0..length(blocks) bound 4294967295 {
     let between = state[covered..blocks[i].offset] else { return Refusals.Why.restored }
     let name = Plans.name(p = &p, at = blocks[i].layout)
     let text = product(host = host, name = name) else { return lost(host = host, name = address(name)) }
@@ -1653,7 +1653,7 @@ export fn run(host: Host, node: &State, boot: ptr) -> u32 {
   store(ptr, quit + 8, address(node.bell))
   var proven = never
   var starting = min(Boots.Boot(boot).worlds, worlds_most)
-  while node.control == Control.run bound 4294967295 {
+  while node.control == Control.run unbounded {
     let rung = node.bell
     if add(u32, quit, 0) != 0 {
       stop(host = host, node = &node)
@@ -1689,7 +1689,7 @@ export fn run(host: Host, node: &State, boot: ptr) -> u32 {
       )
     }
   }
-  while node.ended < 2 bound 4294967295 {
+  while node.ended < 2 unbounded {
     let rung = node.bell
     if node.ended < 2 { let woken = host.wait(word = address(node.bell), expected = rung, timeout = never) }
   }
@@ -1841,7 +1841,7 @@ fn store_copy(host: Host, copy: &Saver, w: &World) {
 // As run ends, before it keeps the worlds itself: a save whose record is not being written yet is dropped, and one that is has its answer first.
 fn end_saves(host: Host, node: &State) {
   if swap_if(u32, at = address(node.saver.word), expected = 1, value = 0) == 1 { return }
-  while add(u32, address(node.saver.word), 0) == 2 bound 4294967295 {
+  while add(u32, address(node.saver.word), 0) == 2 unbounded {
     let woken = host.wait(word = address(node.saver.word), expected = 2, timeout = never)
   }
 }
@@ -1866,7 +1866,7 @@ fn saves_room(host: Host, node: &State, w: &World, arena_bytes: u64) {
 
 // The worker's thread, until stop. It stays the export after run: run asks for it by that ordinal.
 export fn worker(host: Host, node: &State, argument: u64) -> u32 {
-  while node.control == Control.run bound 4294967295 {
+  while node.control == Control.run unbounded {
     let rung = node.work
     // A frame leaving the last world can unblock an offer for the first.
     for i in 0..worlds_most { collect(host = host, node = &node, w = &node.worlds[i]) }
@@ -1887,7 +1887,7 @@ export fn worker(host: Host, node: &State, argument: u64) -> u32 {
 
 // The swapchain worker must serve handovers until the frame thread has finished presenting.
 export fn swapchain_thread(host: Host, node: &State, argument: u64) -> u32 {
-  while Frames.swapchain(host = host, a = window_area()) bound 4294967295 { }
+  while Frames.swapchain(host = host, a = window_area()) unbounded { }
   Frames.ended(a = window_area())
   return 0
 }
@@ -1902,7 +1902,7 @@ export fn platform_thread(host: Host, node: &State, argument: u64) -> u32 {
       if host.thread(ordinal = wrap(run_ordinal + 4), argument = 0, stack = 1048576) != 0 { helpers = 2 }
     }
     if helpers == 2 {
-      while node.control == Control.run bound 4294967295 {
+      while node.control == Control.run unbounded {
         if Frames.platform(host = host, a = window_area(), ring = events()) { ring_ticks(host = host, node = &node) }
       }
     } else {
@@ -1912,7 +1912,7 @@ export fn platform_thread(host: Host, node: &State, argument: u64) -> u32 {
       )
     }
     // never past a helper still running: the window's area is the node's, and its code the helpers run
-    while not Frames.finish(host = host, a = window_area(), ring = events(), helpers = helpers) bound 4294967295 { }
+    while not Frames.finish(host = host, a = window_area(), ring = events(), helpers = helpers) unbounded { }
   }
   let done = add(u32, address(node.ended), 1)
   ring_ticks(host = host, node = &node)
@@ -1924,7 +1924,7 @@ export fn frame_thread(host: Host, node: &State, argument: u64) -> u32 {
   watch(node = &node, i = 0, on = true)
   let s = stack(size(Scene))
   var held: u64 = 0
-  while node.control == Control.run bound 4294967295 {
+  while node.control == Control.run unbounded {
     let number = scene(node = &node, i = 0, out = &Scene(s))
     let drawing = Frames.frame(
       host = host,
@@ -1955,7 +1955,7 @@ export fn frame_thread(host: Host, node: &State, argument: u64) -> u32 {
 
 // The save thread stores what the tick thread copied. It may be in a write as run ends, and run does not wait for it (end_saves).
 export fn save_thread(host: Host, node: &State, argument: u64) -> u32 {
-  while node.control == Control.run bound 4294967295 {
+  while node.control == Control.run unbounded {
     let rung = add(u32, address(node.saver.bell), 0)
     let word = address(node.saver.word)
     if add(u32, word, 0) == 1 {

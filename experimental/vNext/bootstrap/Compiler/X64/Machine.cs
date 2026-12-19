@@ -39,7 +39,7 @@ public readonly record struct Operand(int Register, ulong Constant) {
 
 public enum Code : byte {
     Label, Jump, JumpUnless, Turn, Moves, Parameters, Return, Call,
-    Arith, Unary, Compare, Select, Convert, Load, Store, Update, Atomic, Address, AddressOf, Buffer, MultiplyWide, MultiplyCarryless, Checksum, Carry, Packed, Xcr0,
+    Arith, Unary, Compare, Select, Convert, Load, Store, Update, Atomic, Address, AddressOf, Buffer, MultiplyWide, MultiplyCarryless, Checksum, Carry, Packed, Xcr0, Fault,
 }
 
 /// <summary>
@@ -203,6 +203,9 @@ public sealed partial class Selector {
         var s = new Selector(module, f, executable, platform);
         s.Parameters();
         s.Region(f.Body);
+        while (s.faults.TryDequeue(out var fault)) {
+            fault();
+        }
         Joins.Run(s.made, f.Effect == Effect.Node);
         Flags.Thread(s.made);
         return s.made;
@@ -596,6 +599,9 @@ public sealed partial class Selector {
                 }
                 break;
             }
+            case Pir.Fault x:
+                Add(new Operation(Code.Fault, [], Memory(At(x.At), 0)));
+                break;
             case Atomic x: {
                 Operand[] others = x.Expected is { } expected ? [One(expected), One(x.Operand)] : [One(x.Operand)];
                 var uses = Memory(At(x.Address), x.Offset, others);
@@ -724,7 +730,19 @@ public sealed partial class Selector {
         packed();
     }
 
+    /// <summary>The arms that end the program, which stand after the function, so that what goes on jumps over nothing.</summary>
+    readonly Queue<Action> faults = new();
+
     void If(If i) {
+        if (i is { Results.Count: 0, Else: null } && i.Then.Body.Any(x => x is Pir.Fault)) {
+            var fault = Label();
+            Branch(i.Cond, true, fault);
+            faults.Enqueue(() => {
+                Mark(fault);
+                Region(i.Then);
+            });
+            return;
+        }
         var (otherwise, end) = (Label(), Label());
         Branch(i.Cond, false, otherwise);
         var results = i.Results.Select(Define).ToList();

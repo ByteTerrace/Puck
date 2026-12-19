@@ -213,6 +213,15 @@ public sealed partial class Checker {
         if (s.Child(SyntaxKind.Block) is not { } block) {
             return bind();
         }
+        var (savedAhead, savedFailing) = (ahead, failing);
+        (ahead, failing) = ([], Otherwise(block, result));
+        var made = bind();
+        (before, ahead, failing) = (ahead, savedAhead, savedFailing);
+        return made;
+    }
+
+    /// <summary>What an else does, which leaves.</summary>
+    Seq<Statement> Otherwise(Syntax block, Ty result) {
         var (saved, savedAhead, savedFailing) = (flow, ahead, failing);
         (ahead, failing, flow) = (null, null, flow.Clone());
         otherwises++;
@@ -221,10 +230,8 @@ public sealed partial class Checker {
         if (!flow.Dead) {
             Error("A011", block.Span, "this else goes on, and what stands before it has no value then; leave by return, break or continue", Insert(block.Span.End - 1, loops > 0 ? " break " : result == Ty.None ? " return " : $" return {Zero(result)} "));
         }
-        (flow, ahead, failing) = (saved, [], otherwise);
-        var made = bind();
-        (before, ahead, failing) = (ahead, savedAhead, savedFailing);
-        return made;
+        (flow, ahead, failing) = (saved, savedAhead, savedFailing);
+        return otherwise;
     }
 
     /// <summary>The examples being checked: each is a function that gives 0, or the line of what is not true.</summary>
@@ -684,10 +691,27 @@ public sealed partial class Checker {
         return statements;
     }
 
+    /// <summary>
+    /// What a loop does that has had its bound of turns and more to do: its else, or a fault that names it. A name and not a line, for
+    /// a line moves with the comments above it, which change no product.
+    /// </summary>
+    Seq<Statement> Past(Syntax s, int nth, Ty result) {
+        if (s.Nodes[^2].Kind == SyntaxKind.Block) {
+            return Otherwise(s.Nodes[^2], result);
+        }
+        if (where == Where.Shader) {
+            Error("E003", s.Nodes[^2].Span, "this loop is not proved to end within its bound, and a shader cannot stop there; say what it gives then", Insert(s.Nodes[^2].Span.End, $" else {{ return {Zero(result)} }}"));
+        }
+        current.Effect |= Effect.Sim;
+        current.OutsideGpu ??= (s.Span, "a loop that its bound may end");
+        return new Statement[] { new Fault(Text($"{module.Name}.{current.Name} loop {nth}")) };
+    }
+
     Statement? For(Syntax s, Ty result) {
-        if (s.Token(TokenKind.Name, 1) is not { } n || s.Child(SyntaxKind.Block) is not { } body) {
+        if (s.Token(TokenKind.Name, 1) is not { } n || s.Nodes.Count == 0 || s.Nodes[^1] is not { Kind: SyntaxKind.Block } body) {
             return null;
         }
+        var nth = ++current.Loops;
         var typed = ResultNode(s);
         var parts = s.Nodes.Where(x => x.Kind is not (SyntaxKind.NamedType or SyntaxKind.ArrayType or SyntaxKind.Block)).ToList();
         if (parts.Count < 2) {
@@ -718,11 +742,25 @@ public sealed partial class Checker {
         long bound;
         if (parts.Count > 2) {
             bound = Whole(parts[2], "a loop's bound") ?? 1;
+            if (s.Nodes[^2].Kind != SyntaxKind.Block && end.Range.Low - first.Range.High is var least && least > bound) {
+                Error("R009", parts[2].Span, $"this loop runs {least} times or more, which is past its bound", Replace(parts[2].Span, $"{trips}"));
+                return null;
+            }
         } else if (trips > 1 << 20) {
             Error("R009", parts[1].Span, $"this loop is proved only to run at most {trips} times; state the most it runs, with 'bound'", Insert(parts[1].Span.End, " bound 1024"));
             return null;
         } else {
             bound = (long)BigInteger.Max(1, trips);
+        }
+        List<Statement>? asked = null;
+        if (trips > bound) {
+            // One question before the first turn. Their distance may fit no signed type, so it asks whether the end lies past the last it may have.
+            (var one, first) = Keep(first);
+            (var other, end) = Keep(end);
+            var wide = first.Type.Scalar is { IsSigned: true, Width: < 64 };
+            Expr As(Expr e) => wide ? new Cast(Ty.I64, ConvertOp.Convert, e) : e;
+            asked = [one, other];
+            asked.Add(new Branch(new Comparison(Cmp.Gt, As(end), new Operate(As(first).Type, Arith.Add, Mode.Sat, As(first), Constant(As(first).Type, bound))), Past(s, nth, result), Seq<Statement>.Empty));
         }
         // It counts between two numbers that were made once, before it, whatever its body does to the names they were made of.
         var stop = new Variable("stop", end.Type, VariableKind.Local, n.Span);
@@ -733,29 +771,55 @@ public sealed partial class Checker {
         var before = flow;
         flow = before.Clone();
         flow.Assign(counter);
-        // It steps by one from its first value, and PIR's loop stops at the bound whatever the end says (spec/pir.md §3.1).
         var span = new Range(first.Range.Low, BigInteger.Min(end.Range.High, first.Range.High + bound) - 1);
         flow.Know(Whole(counter), span.IsEmpty ? first.Range : span);
         Learn(new Read(Whole(counter)), 1, new Read(Whole(stop)));
         var statements = Loop(body, result);
         flow = before;
         Retire(counter);
+        this.before = asked;
         return new Count(counter, first, end, bound, statements);
     }
 
     Statement? While(Syntax s, Ty result) {
-        if (s.Child(SyntaxKind.Block) is not { } body || s.Nodes.Count < 3) {
+        if (s.Nodes.Count < 3 || s.Nodes[^1] is not { Kind: SyntaxKind.Block } body) {
             return null;
         }
+        var nth = ++current.Loops;
         Havoc(body);
         var condition = Coerce(Bind(s.Nodes[0], Ty.Bool), Ty.Bool, s.Nodes[0].Span);
-        var bound = s.Nodes[1].Kind == SyntaxKind.Missing ? 1 : Whole(s.Nodes[1], "a loop's bound") ?? 1;
+        var bound = 0L;
+        if (s.Nodes[1].Text == "unbounded") {
+            const string why = "it has a loop without a bound";
+            if (where != Where.Function) {
+                Error(where == Where.Shader ? "E003" : "E002", s.Nodes[1].Span, "a tick and a shader always end, so each loop of theirs has a bound", Replace(s.Nodes[1].Span, "bound 64"));
+            }
+            current.Node ??= why;
+            current.Beyond ??= (s.Nodes[1].Span, why);
+        } else {
+            bound = s.Nodes[1].Kind == SyntaxKind.Missing ? 1 : Whole(s.Nodes[1], "a loop's bound") ?? 1;
+        }
         var before = flow;
         flow = before.Clone();
         Narrow(condition, true);
         var statements = Loop(body, result);
         flow = before;
-        return condition.Type.IsUnknown ? null : new Repeat(condition, bound, statements);
+        if (condition.Type.IsUnknown || bound == 0) {
+            return condition.Type.IsUnknown ? null : new Repeat(condition, 0, statements);
+        }
+        // It counts its turns, and one more than its bound is past it.
+        var turns = new Read(Whole(new Variable("turns", Ty.U32, VariableKind.Local, s.Span)));
+        var over = new Read(Whole(new Variable("over", Ty.Bool, VariableKind.Local, s.Span)));
+        var (past, leaves) = (Past(s, nth, result), s.Nodes[^2].Kind == SyntaxKind.Block);
+        this.before = [new Store(turns.Place, Constant(Ty.U32, 0))];
+        var loop = new Repeat(condition, bound + 1, statements.Prepend(new Store(turns.Place, new Operate(Ty.U32, Arith.Add, Mode.Wrap, turns, Constant(Ty.U32, 1))))
+            .Prepend(new Branch(new Comparison(Cmp.Eq, turns, Constant(Ty.U32, bound)), leaves ? new Statement[] { new Store(over.Place, Constant(Ty.Bool, 1)), new Break() } : past, Seq<Statement>.Empty)).ToArray());
+        if (!leaves) {
+            return loop;
+        }
+        this.before.Add(new Store(over.Place, Constant(Ty.Bool, 0)));
+        this.before.Add(loop);
+        return new Branch(over, past, Seq<Statement>.Empty);
     }
 
     Statement? Give(Syntax s, Ty result) {

@@ -102,9 +102,10 @@ the plan binds it and may bind it anew; in a program every binding is final, so 
 is entered by keep their names, signatures, frames and unwind rows. The plan's tick operations and stack count the code that runs.
 The limits are from a sweep on std's SHA-256 and P-384 and the stub: higher ones made the stub up to twice as large and nothing faster.
 
-**Range proofs** (`spec/lang.md` §4). A counted loop stops at the earlier of its exclusive end and its first value
-plus the bound. The compiler computes this end once and marks the loop `ends` so its condition alone suffices.
-In `for i: i8 in -128..127 bound 200` the counter reaches 71, even though the last step from the start is 199.
+**Range proofs** (`spec/lang.md` §4). A counted loop whose length is not proved asks once, before it, whether its end lies past its first
+value plus the bound. A `while` counts its rounds. Both are marked `ends`, so their condition alone suffices. The fault they may come to stands
+after the function's last `ret`, as `ud1 eax, [rip + text]` (0F B9 05 and the distance): the text at the next instruction's address plus that distance is
+`Module.function loop n`. It is no line number, for a comment moves lines and changes no product.
 For a divisor made by `sat(u8(x))`, guard the result or prove `x` positive. A negative `x` becomes zero.
 
 For fixed sums and products, the selector uses literal and `prove` ranges to omit saturation where the result fits.
