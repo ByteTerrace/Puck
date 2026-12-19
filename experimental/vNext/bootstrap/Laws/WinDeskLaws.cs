@@ -67,6 +67,28 @@ public static class WinDeskLaws {
         desk.Close();
     }
 
+    /// <summary>
+    /// The refresh of the display the window is on, from Windows, for the drivers whose Vulkan surface says nothing of it (Intel's).
+    /// DWM's own rate is the other witness, where the desk has one monitor. Windows has no call that says whether variable refresh
+    /// is on, so the mode is not known.
+    /// </summary>
+    [Law("os-win/display", Slow = true)]
+    public static void Display() {
+        using var desk = WinDesk.Watch();
+        Assert.True(desk.Wait(() => desk.Log.Any(l => l.StartsWith("display ", StringComparison.Ordinal)), 5000), $"Os answers; the log: {Last(desk)}");
+        var said = desk.Log.First(l => l.StartsWith("display ", StringComparison.Ordinal)).Split(' ');
+        double Number(int i) => double.Parse(said[i], System.Globalization.CultureInfo.InvariantCulture);
+        var cycle = 1000 * Number(2) / Number(1);
+        var dwm = WinDesk.Composition();
+        Console.WriteLine($"display: {said[1]}/{said[2]} a second, {cycle:F4} ms, variable {said[3]}; DWM composes every {dwm:F4} ms; {WinDesk.Monitors} monitor(s)");
+        Assert.True(cycle is > 1 and < 100, $"a cycle a display can have: {cycle} ms");
+        Assert.Equal("0", said[3], "Windows does not say whether variable refresh is on");
+        if (WinDesk.Monitors == 1) {
+            Assert.True(Math.Abs(cycle - dwm) < dwm / 500, $"the cycle is the desktop's to a fifth of a percent: {cycle} ms, and DWM's {dwm} ms");
+        }
+        desk.Close();
+    }
+
     // Windows gives a thread with a window others of its own, for input methods, and posts to them. A pump that asks for its own
     // window's messages alone leaves theirs in the queue, which holds 10,000: then nothing more can be posted to the thread.
     [Law("os-win/companions", Slow = true)]

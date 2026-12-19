@@ -346,3 +346,8 @@ fn decimal(text: ptr) -> u64 {
   }
   return v
 }
+
+/// Not known yet: RandR has the mode, and gamescope's root atoms whether variable refresh is on (STEAM_GAMESCOPE_VRR_ENABLED).
+export fn display_refresh(host: Host, os: ptr) -> u64 { return 0 }
+
+export fn display_variable(host: Host, os: ptr) -> u32 { return 0 }
