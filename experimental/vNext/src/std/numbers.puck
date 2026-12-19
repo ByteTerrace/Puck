@@ -39,3 +39,12 @@ example {
   cos(turns = 1.5) == -1
   cos(turns = 0.25) == 0
 }
+
+/// The sine and cosine of an angle in turns, in that order.
+export fn sincos(turns: fixed64) -> fixed64x2 { return (sin(turns = turns), cos(turns = turns)) }
+
+example {
+  let pair = sincos(turns = 0.25)
+  pair.x == 1
+  pair.y == 0
+}
