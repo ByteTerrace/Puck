@@ -1,5 +1,7 @@
 using System.Diagnostics;
 
+using Puck.Formats;
+
 namespace Puck.Laws;
 
 /// <summary>src/os/win used as a person uses it: real mouse, keys and text, a pad plugged in and out, and the window dragged.</summary>
@@ -223,6 +225,61 @@ public static class WinDeskLaws {
     /// </summary>
     [Law("step4/windows", Slow = true, Most = 144)]  // two nodes, the stub and the slice compiled
     public static void Step4() {
+        using var desk = WinDesk.Slice(through: Driven());
+        Moves(desk, () => desk.Key(0x27, true), () => desk.Key(0x27, false));
+    }
+
+    /// <summary>
+    /// The live input path and the deterministic one are the same world. The slice runs with --record while the stick moves it
+    /// (raw ring events, as in step4/windows) and is closed as a person closes it. Its checkpoint then holds the chain and state hash
+    /// of the last tick, and its recording what the seat did in each. The model plays the recording to that very chain and state,
+    /// and so does the stub: 'puck run --play' logs every tick, and each is the model's.
+    /// </summary>
+    [Law("step4/windows-live", Slow = true, Most = 144)]  // two nodes, the stub and the slice compiled
+    public static void Live() {
+        var node = Driven();
+        using var desk = WinDesk.Slice(through: node, more: "--record");
+        Assert.True(desk.Wait(() => desk.Log.Any(l => l.EndsWith(": accepted 0", StringComparison.Ordinal)), 10_000), $"the slice starts; the log: {Last(desk)}");
+        desk.Activate();
+        foreach (var (key, ms) in new (ushort, int)[] { (0x27, 900), (0x26, 500), (0x25, 300) }) {
+            desk.Key(key, true);
+            Thread.Sleep(ms);
+            desk.Key(key, false);
+        }
+        desk.Close();
+        Digest Named(string before) => Digest.Parse(desk.Log.Single(l => l.Contains(before, StringComparison.Ordinal)).Split(before)[1][..64], "PKM01", "a name in the log");
+        Assert.True(desk.Log.Any(l => l.Contains(" ticks as ", StringComparison.Ordinal)), $"the node says the recording it kept; the log: {Last(desk)}");
+        var (tape, checkpoint) = (desk.Store.Get(Named(" ticks as ")), desk.Store.Get(Named(": checkpoint ")));
+        var recording = Recording.Decode(tape);
+        var world = new Digest(checkpoint.AsSpan(19, 32).ToArray());
+        var (ticks, chain, state) = (BitConverter.ToUInt64(checkpoint, 55), new Digest(checkpoint.AsSpan(63, 32).ToArray()), new Digest(checkpoint.AsSpan(127, 32).ToArray()));
+        var moved = recording.Inputs.Count(i => i.Commands.Count > 0);
+        Assert.Equal(world, recording.World, "the recording is of the world that ran");
+        Assert.Equal((int)ticks, recording.Inputs.Count, "a record for every tick, from 1 to the checkpoint's");
+        Assert.True(moved > 60, $"the stick is in it: {moved} of {ticks} ticks have a command");
+        var model = NodeLaws.Model(world, recording, new NodeLaws.Leg(0, Slices.First.Worlds.Single(), "0.004"));
+        Assert.Equal((ticks, chain, state), (model[^1].Tick, model[^1].Chain, model[^1].State), "the live session ended on the model's tick, chain and state");
+        using var replay = StubLaws.Start("run", desk.Store.Path, "--play", "slice", Digest.Of(tape).ToString());
+        var said = new List<string>();
+        try {
+            while (said.Count < (int)ticks + 50 && replay.StandardOutput.ReadLine() is { } line) {
+                said.Add(line);
+                if (line.Contains("its recording is played", StringComparison.Ordinal)) {
+                    break;
+                }
+            }
+        } finally {
+            replay.Kill(true);
+            replay.WaitForExit(10_000);
+        }
+        var id = world.ToString()[..8];
+        Assert.Equal(string.Join('\n', model.Skip(1).Select(s => $"world slice {id}: tick {s.Tick} chain {s.Chain} state {s.State}")),
+            string.Join('\n', said.Where(l => l.StartsWith($"world slice {id}: tick ", StringComparison.Ordinal))), "every tick of the replay is the model's");
+        Console.WriteLine($"live: {ticks} ticks, {moved} with the stick, recorded in {tape.Length} bytes; the session, the model and the replay agree on every tick (state {state.ToString()[..16]})");
+    }
+
+    /// <summary>The node with Win/Driven.puck added to its Win, and nothing else changed.</summary>
+    static Compiler.Compiled Driven() {
         const string Polled = "  poll_pads(os)\n", After = "  store(ptr, os + events, null)\n";
         var added = File.ReadAllText(Path.Combine(Paths.Root, "bootstrap", "Laws", "Win", "Driven.puck")).ReplaceLineEndings("\n");
         var node = new Compiler.Session().Compile([.. MappedModules.Sources("src/node", "src/std", "src/os", "src/gpu")
@@ -230,8 +287,7 @@ public static class WinDeskLaws {
         Assert.True(node.Succeeded, string.Join("\n", node.Diagnostics));
         Assert.True(node.Modules["Win"].Image != MappedModules.Node.Value.Modules["Win"].Image && node.Modules["Gpu"].Image == MappedModules.Node.Value.Modules["Gpu"].Image,
             "only Win is the law's own");
-        using var desk = WinDesk.Slice(through: node);
-        Moves(desk, () => desk.Key(0x27, true), () => desk.Key(0x27, false));
+        return node;
     }
 
     static void Moves(WinDesk desk, Action right, Action let) {

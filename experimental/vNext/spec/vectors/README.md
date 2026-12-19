@@ -81,8 +81,10 @@ Of [abi.md](../abi.md): bytes.
 |---|---|---|
 | `no-worlds` | accept | a node with no world to run |
 | `recorded` | accept | a restarted node told to play a recording in the slice's seat |
+| `recording` | accept | the slice's node told to keep what its seat does |
 | `refuse-checkpoint-missing` | refuse ABI06 | the resumed slice's boot record without its checkpoint, its size agreeing |
 | `refuse-family` | refuse ABI06 | a family of 65 bytes |
+| `refuse-flags` | refuse ABI06 | a flag that is not defined |
 | `refuse-order` | refuse ABI06 | worlds out of order |
 | `refuse-padding` | refuse ABI06 | a byte after the family's name |
 | `refuse-reason` | refuse ABI06 | a reason outside 1 to 3 |

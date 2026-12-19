@@ -61,6 +61,12 @@ only (`INP21`). It is a product, so a boot record can name one for a world (`spe
 then takes tick `t`'s commands from record `t` where it would have read its seats' devices, seals its own `TickInput_t`
 from them with any switch it commits, and stops after the last one.
 
+**Recording a live world.** Told to (the boot record's flag `record`, `puck run --record`), a node keeps each world of devices'
+commands as it seals them, from tick 1 and without the switches, and stores the recording when it ends: the log says
+`recorded <n> ticks as <hash>`. A world that resumes after a checkpoint is not recorded, since a recording starts at tick 1. One
+holds 16 MiB, 19 bytes a tick and 10 a command; a tick that does not fit ends it, and it is whole up to there. Played in a run of the
+same plans and switches it gives the chain and state hash of every tick the world had (`node/records`, `step4/windows-live`).
+
 ## 3. The chain
 
 ```

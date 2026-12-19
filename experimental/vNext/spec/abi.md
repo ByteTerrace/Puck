@@ -84,7 +84,8 @@ off       field
 24        D   manifest            its name
 56        D   node plan           the plan that runs: its pools and limits are in its budget section
 88        u32 n                   the worlds to run
-92        u32 0
+92        u32 flags               bit 0 'record': each world of devices that starts at its genesis keeps what its seats do, and the
+                                  node stores it as a recording (spec/input.md §2) when it ends; all other bits zero
 96        n world entries, 168 bytes each, sorted by family (bytewise) then identity, each world once:
   0       D   plan                the world plan a new world starts from: the manifest's for its family
   32      D   world               its WorldId (spec/input.md §1): the install record's, or the recording's
