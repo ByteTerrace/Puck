@@ -253,7 +253,7 @@ fn wait_seen(host: Host, g: &Block, id: u64, ns: u64) -> Vk.Result {
   if id > g.pacer.seen {
     Pacer.waited(p = &g.pacer, id = id, from = from, now = host.now_ns(), done = done)
   }
-  // Not Device.observed: RADV on X11 (Mesa 26.2-devel) answers device lost here some hundred times in 900 frames of a device that is well. One
+  // Not Device.observed: RADV on X11 (Mesa 26.2-devel) answers device lost here in most frames of a device that is well. One
   // that is lost says so at the next submit or fence.
   return said
 }
