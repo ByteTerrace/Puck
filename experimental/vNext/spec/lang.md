@@ -119,7 +119,7 @@ tick {
 }
 ```
 
-- **Types:** `bool`, `i8`…`i128`, `u8`…`u128` (each twice the one before), `fixed64`, `fixed32`, a `struct`, an `enum` (§10), and in a pass `float32`. A name says
+- **Types:** `bool`, `i8`…`i128`, `u8`…`u128` (each twice the one before), `fixed64`, `fixed32`, `unit64`, a `struct`, an `enum` (§10), and in a pass `float32`. A name says
   what a value is, then its bits, then its lanes: `fixed64x2`, `i32x4` and `float32x3` are vectors, of 2 to 4. A number nothing else types is `i32` when whole, else `fixed64` (`float32` in a pass).
 - **Values:** `let` keeps its value, `var` changes. Each needs a type or a first value, and is read only where every path gave
   it one. A struct's value names its members, in the order it declares them. Names are distinct, inside a module too, and a
@@ -157,6 +157,14 @@ tick {
   over fields of two.
 - **A checksum.** `crc32(h, x)` is CRC-32C's state, a `u32`, after the eight bytes of a `u64`; a checksum begins with `0xFFFFFFFF` and ends with `~h`. It is linear, so words that
   differ alike give states that differ alike, whatever the words: multiply what it gives before it serves a table.
+- **Directions and turns.** `unit64` has 62 fractional bits and holds −2 up to, but excluding, 2. Write `turns: unit64 = 0.25` for a quarter turn.
+  Arithmetic saturates. Use `wrap(turns + step)` to cross the endpoints without changing phase. A direction times a `fixed64` length gives
+  `fixed64` in either order. Convert a length with `unit64(clamp(x, -2, 1.99998))` or prove the range. `fixed64(u)` rounds once.
+  `unit64x2`, `unit64x3` and `unit64x4` work lane by lane. In a pass `shown` presents these values as floats.
+- `raw(x)` gives a `fixed64` in `i64` units of 1/65536. `from_raw(n)` reverses it, saturating `i64` minimum to the least fixed value.
+  For `unit64` the scale is 2^62 and `unit_raw(n)` is the exact inverse.
+- `sqrt(x)` takes `fixed64`, `fixed32`, `unit64` or `float32` lane by lane. Prove every fixed lane nonnegative, for example with `sqrt(max(x, 0))`. The endpoints follow through the root, so `1 / sqrt(max(x, 1))` needs no further guard.
+- `isqrt(n)` gives the floor square root of a `u64` as a `u64`.
 - **A word's bits.** On `u32` and `u64`: `rotl(x, n)` and `rotr(x, n)` move `x`'s bits `n` places up or down, those that leave one end
   entering at the other; `n` has `x`'s type and counts modulo the width, so nothing is proved. `popcount(x)` is how many bits are one;
   `lzcnt(x)` and `tzcnt(x)` are the zeros above the highest one and below the lowest, the width when `x` is 0. `bswap(x)`, on `u16` too, has
@@ -271,7 +279,7 @@ fn line(host: Host) { host.log(text = "ready", length = length("ready")) }
   gives one has its body put where it is called; a call where that cannot be is refused by name (`R013`).
 - In node code, `xcr0()` returns the OS-enabled processor state mask as a `u64`. Call it only after checking OSXSAVE
   (bit 27 of `cpuid(leaf = 1, subleaf = 0).z`). See `abi.md` §1 for the AVX test.
-- `export fn` is what another module's `import` calls as `Words.output()`. An exported function passes numbers, bools, addresses, enums
+- `export fn` is what another module's `import` calls as `Words.output()`. An exported function passes numbers, vectors, bools, addresses, enums
   and references to structs. Types and constants are exported too (§10).
 - `host: Host` is the HostTable (`abi.md` §5): its entries are called by name.
 - `host_interface_hash` is a built-in constant table of type `[u8; 32]`, available to node code. The compiler supplies
@@ -572,7 +580,7 @@ export fn sum(data: [u8], last: &[u8; 4]) -> u32 {
   where one does not. The `else` answers for every access, `claim` and call to its left, in order, and what it checked holds for the code after the statement
   (not inside the `else`). A call statement such as `store(u32, v, x)`, a `return`, a condition, and what stands behind `and`, `or` or `then` take no `else`;
   there an access is proved.
-- **`T?`** is the result of a function that may have no answer, by `return none`, over a scalar, view, enum or struct without an array; `return x` gives `x`.
+- **`T?`** is the result of a function that may have no answer, by `return none`, over a scalar, vector, view, enum or struct without an array; `return x` gives `x`.
   Such a call stands in a `let`, `var` or assignment with `else` — even to pass `none` on, write `let x = until(&r, 10) else { return none }`. Nothing else has that type.
 - **What is proved** comes from ranges (§4) and from one kind of fact, `a + k <= b` of two `u64`s that have names, where the length of a view with a name is one
   (`var at = 0` is `i32`, so write `var at: u64 = 0`, and bind a conversion as `let n = u64(count)` before comparing). A comparison teaches both ways;
@@ -585,7 +593,7 @@ export fn sum(data: [u8], last: &[u8; 4]) -> u32 {
   without `: ...`, as `: [u8; 4]` and `: &Cursor` are written only on parameters) and nowhere else, so it has one origin.
 - **A buffer ends with its function.** No view of one, or of an array in one, is returned, stored in a place that is not the function's own, or given to a call beside such a place that could keep it.
 - Overlapping views see writes in statement order.
-- Views stand in no state, input, constant, cell or foreign call. An export takes them and gives one view or number, optionally with `?` (`abi.md` §1).
+- Views stand in no state, input, constant, cell or foreign call. An export takes them and gives one view, vector or number, optionally with `?` (`abi.md` §1).
 
 The facts are ABCD's inequality graph (Bodík, Gupta and Sarkar, PLDI 2000), asked on demand and without a solver, so every compiler answers alike; that an access is proved or refused and never
 checked in silence is Wuffs'. `let ... else` is Rust's, and `T?` Zig's. Why, and what it costs: `design/views.md`.
@@ -647,7 +655,7 @@ For example, `sat(round(old.pos))` rounds a fixed vector to whole numbers and sa
 
 | Codes | About |
 |---|---|
-| `L001` `L002` `L003` | a character outside the language; a number with a suffix; an unclosed string |
+| `L001` `L002` `L003` `L004` | a character outside the language; a number with a suffix; an unclosed string; a backslash before what it gives no meaning |
 | `S001` `S002` `S003` `S004` | a missing token; a stray one; a word of the language as a name; no item or world begins here |
 | `S005` `S006` `S007` `S008` `S009` `S010` | a `while` without `bound`; nesting past 200; `&&` for `and`; chained comparisons; a file past 1,048,576 characters, which is refused whole and has no fix; two operators whose order only parentheses say |
 | `N001` `N002` `N003` `N004` | an unknown name, with the nearest; a name used twice, or a function named `tick` or `migrate` as those blocks are; a second tick, state or stage; an unknown module |
@@ -675,6 +683,7 @@ For example, `sat(round(old.pos))` rounds a fixed vector to whole numbers and sa
 | `R001` `R002` `R003` `R004` | a result that may not fit; a divisor that may be zero; the least value over -1; a shift past the width |
 | `R005` `R006` `R007` `R008` `R009` `R010` | an index past the table; `clamp`'s bounds crossed; a rounding that may not fit; a count that is no whole constant; a loop without a small bound; a cost over its interface's bound |
 | `R011` `R012` `R013` | an access not proved to lie in a view; a part that may end before it begins; a call that would take a `u64x4` apart |
+| `R014` | a fixed square root whose argument may be negative |
 | `A001` `A002` `A003` `A004` | a value read before it has one; a migrate that misses or repeats a field; a field without a default, or a name of an enum without its number; a constant that is not one |
 | `A005` `A006` `A007` `A008` `A009` | `break` outside a loop; code never reached; a path that gives no result; a value without type or start; an interface without its cost bounds |
 | `A010` `A011` | a `match` that says nothing for a name of its enum; an `else` after a value that goes on |

@@ -6,7 +6,7 @@ namespace Puck.Compiler;
 
 /// <summary>A type of the language: PIR's scalars and vectors, records, tables, and what stands for an error.</summary>
 public abstract record Ty {
-    public static readonly Ty Bool = new Plain(PType.Bool), Fixed64 = new Plain(PType.Fixed64), Fixed32 = new Plain(PType.Of(Kind.Fixed32)),
+    public static readonly Ty Bool = new Plain(PType.Bool), Fixed64 = new Plain(PType.Fixed64), Unit64 = new Plain(PType.Of(Kind.Unit64)), Fixed32 = new Plain(PType.Of(Kind.Fixed32)),
         Float32 = new Plain(PType.Float32), Ptr = new Plain(PType.Ptr), U32 = new Plain(PType.U32), I32 = new Plain(PType.I32),
         I64 = new Plain(PType.Of(Kind.I64)), U64 = new Plain(PType.Of(Kind.U64)), I128 = new Plain(PType.Of(Kind.I128)), U128 = new Plain(PType.Of(Kind.U128)), Vec2 = new Plain(PType.Vec(Kind.Fixed64, 2)), Words = new Plain(PType.Vec(Kind.U32, 4));
     /// <summary>No value: what a function without a result gives.</summary>
@@ -192,8 +192,7 @@ public readonly record struct Range(BigInteger Low, BigInteger High, bool NotZer
     /// <summary>Everything a scalar of the type can hold.</summary>
     public static Range Of(PType t) => t.Kind switch {
         Kind.Bool => new(0, 1),
-        Kind.Fixed64 => new(-Formats.Fixed.Max(Kind.Fixed64), Formats.Fixed.Max(Kind.Fixed64)),
-        Kind.Fixed32 => new(-Formats.Fixed.Max(Kind.Fixed32), Formats.Fixed.Max(Kind.Fixed32)),
+        _ when t.IsFixed => new(Formats.Fixed.Least(t.Kind), Formats.Fixed.Max(t.Kind)),
         Kind.Snorm16 => new(short.MinValue, short.MaxValue),
         Kind.Ptr => new(0, ulong.MaxValue),
         _ when t.IsInt => new(Int.MinOf(IntOf(t)), Int.MaxOf(IntOf(t))),
@@ -266,12 +265,13 @@ public readonly record struct Range(BigInteger Low, BigInteger High, bool NotZer
     }
 
     /// <summary>The results of a fixed operation on raw ranges: each is monotonic in each operand, so corners bound it.</summary>
-    public static Range Fixed(Arith op, Kind t, Range a, Range b) => op switch {
+    public static Range Fixed(Arith op, Kind t, Range a, Range b, bool mixed = false) => op switch {
+        Pir.Arith.Mul when mixed => Corners(a, b, (x, y) => Formats.Fixed.Mixed((long)x, (long)y)),
         Pir.Arith.Add => Corners(a, b, (x, y) => Formats.Fixed.Add(t, (long)x, (long)y)),
         Pir.Arith.Sub => Corners(a, b, (x, y) => Formats.Fixed.Sub(t, (long)x, (long)y)),
         Pir.Arith.Mul => Corners(a, b, (x, y) => Formats.Fixed.Mul(t, (long)x, (long)y)),
         Pir.Arith.Div when b.Low > 0 || b.High < 0 => Corners(a, b, (x, y) => Formats.Fixed.Div(t, (long)x, (long)y)),
         Pir.Arith.Min or Pir.Arith.Max => Arith(op, a, b),
-        _ => new(-Formats.Fixed.Max(t), Formats.Fixed.Max(t)),
+        _ => new(Formats.Fixed.Least(t), Formats.Fixed.Max(t)),
     };
 }

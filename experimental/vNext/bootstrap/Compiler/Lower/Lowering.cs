@@ -643,6 +643,7 @@ public sealed class Lowering {
                 }
                 case Apply a: {
                     var x = One(a.A);
+                    if (a.Op == UnaryOp.Sqrt && x.Type.IsFixed) x = Proved(x, a.A, true);
                     return [Emit(v => new Pir.Unary(v, a.Op, x), "t", a.Type.Held!)];
                 }
                 case Comparison c: {
@@ -674,6 +675,7 @@ public sealed class Lowering {
                     if (c.Op is ConvertOp.Floor or ConvertOp.Round && x.Type.Kind == Kind.Float32) {
                         return [Emit(v => new Shade(v, c.Op == ConvertOp.Floor ? ShadeOp.Floor : ShadeOp.Nearest, new[] { x }), "whole", c.Type.Held!)];
                     }
+                    if (x.Type.Kind == Kind.Fixed64 && c.Type.Held?.Kind == Kind.Unit64) x = Proved(x, c.A, false);
                     return [Emit(v => new Conversion(v, c.Op, x), "t", c.Type.Held!)];
                 }
                 case Build b when b.Type is Ty.Record or Ty.View or Ty.Maybe:
@@ -854,6 +856,11 @@ public sealed class Lowering {
                     return kind == Kind.Bool ? Emit(v => new Compare(v, Cmp.Ne, Whole(Arith.And, low, 255), Constant(PType.U32, 0)), "t", PType.Bool)
                         : kind is Kind.U8 or Kind.U16 ? Whole(Arith.And, low, uint.MaxValue >> (int)left)
                         : Of(Arith.Shr, Signed(Whole(Arith.Shl, low, left)), Constant(PType.I32, left), PType.I32);
+                }
+                if (kind == Kind.Unit64) {
+                    // Center the low word around zero so small negative directions survive float conversion.
+                    var high = Of(Arith.Add, Float(Signed(Load(Place(when, bytes, past), 1))), Float(Whole(Arith.Shr, low, 31)), PType.Float32);
+                    return Of(Arith.Add, Scaled(high, 1f / (1 << 30)), Scaled(Float(Signed(low)), 1f / Fixed.Scale(kind)), PType.Float32);
                 }
                 return kind switch {
                     Kind.Fixed32 => Scaled(Float(Signed(low)), 1f / 65536),
