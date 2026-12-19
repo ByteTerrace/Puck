@@ -224,8 +224,9 @@ with `PKM25`.
 | 27 | `ready` | `fn()->()` | the node is healthy: it calls this once, after it has started its worlds and completed its first tick. A trial stub promotes itself in the install record then (`spec/release.md` §5); otherwise it does nothing |
 
 The **interface hash** is `SHA-256(tag("puck.host.v1") ‖ T)`, where `T` is the table above as text: one line per entry,
-`<i> <name> <signature>\n`, in index order (`0 log fn(ptr,u64)->()\n1 now_ns fn()->u64\n…`). The node compares it with
-the hash it was compiled against before it touches any entry, and refuses to start on a mismatch (`ABI01`). Changing the
+`<i> <name> <signature>\n`, in index order (`0 log fn(ptr,u64)->()\n1 now_ns fn()->u64\n…`). The compiler derives
+`host_interface_hash` (`lang.md` §5) from the table it uses for host calls. The node compares the header with
+this constant before it touches any entry and refuses to start on a mismatch (`ABI01`). Changing the
 table is the one update that is not hot: it needs a stub restart.
 
 ## 6. Gates, safe points and park

@@ -318,8 +318,35 @@ public sealed class Assembler {
         Direct((int)high, (int)s);
     }
 
-    /// <summary>The zeros above a word's highest one, 64 of them for zero (lzcnt).</summary>
-    public void LeadingZeros(Gpr d, Gpr s) => Op(0xF3, true, 1, 0xBD, (int)d, s);
+    /// <summary>The zeros above a word's highest one, its width for zero (lzcnt).</summary>
+    public void LeadingZeros(Gpr d, Gpr s, int size = 8) => Op(0xF3, size == 8, 1, 0xBD, (int)d, s);
+    /// <summary>The zeros below a word's lowest one, its width for zero (tzcnt).</summary>
+    public void TrailingZeros(Gpr d, Gpr s, int size) => Op(0xF3, size == 8, 1, 0xBC, (int)d, s);
+    public void CountOnes(Gpr d, Gpr s, int size) => Op(0xF3, size == 8, 1, 0xB8, (int)d, s);
+
+    /// <summary>d = a 4 or 8 byte word turned right by a constant, leaving the flags alone (BMI2's rorx).</summary>
+    public void RotateRight(Gpr d, Gpr s, int count, int size) {
+        Byte(0xC4);
+        Byte((d < Gpr.R8 ? 0x80 : 0) | 0x40 | (s < Gpr.R8 ? 0x20 : 0) | 3);
+        Byte((size == 8 ? 0x80 : 0) | 0x7B);
+        Byte(0xF0);
+        Direct((int)d, (int)s);
+        Byte(count);
+    }
+
+    /// <summary>Turns a 4 or 8 byte word by cl, which the processor takes modulo the width (rol, ror).</summary>
+    public void RotateByCl(bool right, Gpr d, int size) => Op(0, size == 8, 0, 0xD3, right ? 1 : 0, d);
+
+    /// <summary>The bytes of a 4 or 8 byte word in the other order (bswap).</summary>
+    public void SwapBytes(Gpr d, int size) {
+        Rex(size == 8, 0, 0, (int)d);
+        Byte(0x0F);
+        Byte(0xC8 | ((int)d & 7));
+    }
+
+    /// <summary>Loads or stores 4 or 8 bytes in the other order (movbe).</summary>
+    public void LoadSwapped(Gpr d, Mem m, int size) => Op(0, size == 8, 0x38, 0xF0, (int)d, m);
+    public void StoreSwapped(Mem m, Gpr s, int size) => Op(0, size == 8, 0x38, 0xF1, (int)s, m);
     /// <summary>The carry flag takes a register's bit.</summary>
     public void BitTest(Gpr s, int bit) {
         Op(0, true, 1, 0xBA, 4, s);

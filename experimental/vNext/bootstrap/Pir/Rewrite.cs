@@ -1,0 +1,47 @@
+using Puck.Formats;
+
+namespace Puck.Pir;
+
+/// <summary>One instruction over other values: what a pass that copies or renames PIR is made of.</summary>
+public static class Rewrite {
+    /// <summary>The same operation with each value it uses, each it defines and each of its regions replaced.</summary>
+    public static Instr Map(Instr i, Func<Value, Value> use, Func<Value, Value> define, Func<Region, Region> region) {
+        Seq<Value> Uses(Seq<Value> values) => values.Select(use).ToArray();
+        Seq<Value> Defines(Seq<Value> values) => values.Select(define).ToArray();
+        return i switch {
+            Const x => x with { Result = define(x.Result) },
+            Binary x => x with { A = use(x.A), B = use(x.B), Result = define(x.Result) },
+            MultiplyWide x => x with { A = use(x.A), B = use(x.B), Result = define(x.Result) },
+            Carry x => x with { A = use(x.A), B = use(x.B), In = use(x.In), Result = define(x.Result), Out = define(x.Out) },
+            Unary x => x with { A = use(x.A), Result = define(x.Result) },
+            Compare x => x with { A = use(x.A), B = use(x.B), Result = define(x.Result) },
+            Select x => x with { Cond = use(x.Cond), A = use(x.A), B = use(x.B), Result = define(x.Result) },
+            Clamp x => x with { X = use(x.X), Lo = use(x.Lo), Hi = use(x.Hi), Result = define(x.Result) },
+            Conversion x => x with { A = use(x.A), Result = define(x.Result) },
+            Prove x => x with { A = use(x.A), Result = define(x.Result) },
+            Construct x => x with { Parts = Uses(x.Parts), Result = define(x.Result) },
+            Extract x => x with { Vector = use(x.Vector), Result = define(x.Result) },
+            Insert x => x with { Vector = use(x.Vector), Part = use(x.Part), Result = define(x.Result) },
+            Load x => x with { Address = use(x.Address), Result = define(x.Result) },
+            Store x => x with { Stored = use(x.Stored), Address = use(x.Address) },
+            Atomic x => x with { Address = use(x.Address), Expected = x.Expected is null ? null : use(x.Expected), Operand = use(x.Operand), Result = define(x.Result) },
+            Offset x => x with { Address = use(x.Address), Result = define(x.Result) },
+            PushLoad x => x with { Result = define(x.Result) },
+            Lookup x => x with { Index = use(x.Index), Result = define(x.Result) },
+            AddressOf x => x with { Result = define(x.Result) },
+            Stack x => x with { Result = define(x.Result) },
+            Indexed x => x with { Address = use(x.Address), Count = use(x.Count), Result = define(x.Result) },
+            Call x => x with { Args = Uses(x.Args), Results = Defines(x.Results) },
+            CallPointer x => x with { Target = use(x.Target), Args = Uses(x.Args), Results = Defines(x.Results) },
+            If x => x with { Cond = use(x.Cond), Then = region(x.Then), Else = x.Else is null ? null : region(x.Else), Results = Defines(x.Results) },
+            Loop x => x with { Inits = Uses(x.Inits), Body = region(x.Body), Results = Defines(x.Results) },
+            Yield x => x with { Values = Uses(x.Values) },
+            Next x => x with { Values = Uses(x.Values), While = x.While is null ? null : use(x.While) },
+            Return x => x with { Values = Uses(x.Values) },
+            _ => throw new InvalidOperationException($"{i.GetType().Name} has no rewrite; give it one beside its record"),
+        };
+    }
+
+    /// <summary>Every instruction of a region, those of its inner regions after the one that holds them.</summary>
+    public static IEnumerable<Instr> All(Region r) => r.Body.SelectMany(i => i.Regions.SelectMany(All).Prepend(i));
+}

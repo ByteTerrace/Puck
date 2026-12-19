@@ -32,6 +32,9 @@ public static class SourcePrograms {
                 };
             }
             string V(string t) => Value(t, deep - 1);
+            if (type is "u32" or "u64" && rng.Next(6) == 0) {
+                return rng.Next(2) == 0 ? $"{Pick("rotl", "rotr")}({V(type)}, {V(type)})" : $"{Pick("bswap", "popcount", "lzcnt", "tzcnt")}({V(type)})";
+            }
             return type switch {
                 "bool" => rng.Next(5) switch {
                     4 => $"add_carry({V("u64")}, {V("u64")}, {V("bool")}).carry",
@@ -175,6 +178,8 @@ public static class SourcePrograms {
             Assert.True(c.Succeeded, $"program {p} of seed {seed} is brought to check by its fixes:\n{string.Join("\n", c.Diagnostics)}\n{text}");
             var product = c.Modules["Fuzz"];
             using var native = Native.Load(product.Pir!, ["tick"]);
+            var inlined = Compiler.Inliner.Run(product.Pir!, ["tick"]);
+            using var whole = Native.Load(inlined, ["tick"]);
             var rng = new Random(p);
             for (var run = 0; run < 6; run++) {
                 var memory = new byte[(product.State.Size + 15) / 16 * 16];
@@ -187,16 +192,21 @@ public static class SourcePrograms {
                 BitConverter.GetBytes(run == 0 ? 0 : run == 1 ? -long.MaxValue : rng.NextInt64(-1L << 40, 1L << 40)).CopyTo(memory, product.State.Locate("x").Offset);
                 BitConverter.GetBytes(run == 0 ? 0 : rng.NextInt64(-200_000, 200_000)).CopyTo(memory, product.State.Locate("y").Offset);
                 memory[product.State.Locate("on").Offset] = (byte)rng.Next(2);
-                var machine = (byte[])memory.Clone();
-                try {
-                    new Interpreter(product.Pir!, memory).Call("tick", [0], [0]);
-                } catch (Refusal r) {
-                    throw new LawFailure($"program {p} of seed {seed}, run {run}: a proof does not hold: {r.Message}\n{text}\n{Printer.Print(product.Pir!)}");
+                var (machine, other, third) = ((byte[])memory.Clone(), (byte[])memory.Clone(), (byte[])memory.Clone());
+                foreach (var (pir, state) in new[] { (product.Pir!, memory), (inlined, other) }) {
+                    try {
+                        new Interpreter(pir, state).Call("tick", [0], [0]);
+                    } catch (Refusal r) {
+                        throw new LawFailure($"program {p} of seed {seed}, run {run}: a proof does not hold: {r.Message}\n{text}\n{Printer.Print(pir)}");
+                    }
                 }
-                fixed (byte* m = machine) {
+                fixed (byte* m = machine, w = third) {
                     native.Call("tick", (nint)m, 0);
+                    whole.Call("tick", (nint)w, 0);
                 }
                 Assert.Bytes(memory, machine, $"program {p} of seed {seed}, run {run}: the code's state against the interpreter's\n{text}");
+                Assert.Bytes(memory, other, $"program {p} of seed {seed}, run {run}: the state with calls inlined against without, in the interpreter\n{text}");
+                Assert.Bytes(memory, third, $"program {p} of seed {seed}, run {run}: the inlined code's state against the interpreter's\n{text}");
             }
         }
     }

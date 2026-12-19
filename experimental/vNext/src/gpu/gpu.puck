@@ -81,7 +81,6 @@ const format: u64 = 44
 const surface: u64 = 48
 const gdpa: u64 = 56
 const features: u64 = 64       // bit 0 present_id2 and present_wait2, bit 1 swapchain_maintenance1, bit 2 statistics, bit 3 surface_maintenance1, bit 4 present_timing with IMAGE_FIRST_PIXEL_OUT
-const present_size: u64 = 68   // P: the plan's present fields' bytes (spec/layout.md §10)
 const current: u64 = 72        // the chain the frame thread presents to
 const pending: u64 = 76        // a chain the worker built, 0xFFFFFFFF none (atomic)
 const go: u64 = 80             // the worker's word: 1 check the extent, 2 rebuild (atomic)
@@ -96,10 +95,8 @@ const completed: u64 = 128     // the timeline's last polled value
 const present_id: u64 = 136    // the last present's id
 const in_use: u64 = 144        // count of present fences in flight
 const free_fences: u64 = 148   // count of free present fences
-const pass_count: u64 = 152
 const layouts: u64 = 156       // count of pipeline layouts
 const pipelines: u64 = 160     // count of pipelines
-const frame_memory: u64 = 164  // count of frame allocations (one per alias group)
 const resident: u64 = 168      // count of residency allocations: the residency part, empty for the slice
 const offscreen_cmd: u64 = 176
 const offscreen_fence: u64 = 184
@@ -109,7 +106,6 @@ const retired_count: u64 = 204 // the swapchains retired
 const skipped: u64 = 208       // frames skipped (an acquire timeout or out of date)
 const handovers: u64 = 212
 const scratch_name: u64 = 256  // 256 bytes for a name
-const schema: u64 = 512        // the plan's present schema (32 bytes): a slot of another schema is not read (FRM09)
 const refused: u64 = 544       // count of snapshots refused for their schema
 
 const vk: u64 = 1024           // device entry points, 8 bytes each (vk + 8 i)
@@ -118,18 +114,31 @@ const chains: u64 = 4096       // 4 swapchains of 256 (chain below)
 const fence_pool: u64 = 5120   // 32 free present fences
 const fences_out: u64 = 5376   // 32 fences in flight, 16 each: fence, chain
 const pacing: u64 = 5888       // 16 presents, 16 each: id, chain
-const passes: u64 = 6144       // 16 passes, 16 each: pipeline index, layout index
 const layout_table: u64 = 6400 // 16 layouts, 48 each: push layout digest, push size, handle
 const pipeline_table: u64 = 7168   // 16 pipelines, 112 each: vertex, fragment digests, layout index, format, handle
 const targets: u64 = 9216      // offscreen targets, 64 each: image, view, memory, buffer, buffer memory, mapped, width, height
-const groups: u64 = 9728       // frame allocations by alias group, 32 each: group, memory, size
-const frame_images: u64 = 10240    // frame resources, 16 each: image, view (all bound at offset 0 of their group)
-const p_scratch: u64 = 12288   // program scratch for push bytes: 128
+// Two program slots, 2560 bytes each: a frame program prepared into the slot the frame does not draw, flipped at a frame
+// boundary, so nothing the frame thread reads is rewritten under execute.
+const programs: u64 = 16384
+const program_slot_bytes: u64 = 2560
+const p_program: u64 = 0       // ptr: the frame program's bytes
+const p_length: u64 = 8
+const p_present: u64 = 16      // u32: the plan's present fields' bytes
+const p_count: u64 = 20        // u32: passes prepared
+const p_memory: u64 = 24       // u32: frame allocations, one per alias group
+const p_schema: u64 = 32       // 32 bytes: the plan's present schema
+const p_passes: u64 = 64       // 16 passes, 16 each: pipeline index, layout index
+const p_images: u64 = 320      // 64 frame resources, 16 each: image, view
+const p_groups: u64 = 1344     // 32 alias groups, 32 each: group, memory, size, type bits
+
+fn program_slot(gpu: ptr, which: u32) -> ptr { return gpu + programs + u64(which & 1) * program_slot_bytes }
+
 const observed: u64 = 14336    // 64 present observations, 16 each: present id, now_ns when its wait returned (spec/frame.md §6)
 const observations: u64 = 216  // count of present observations
 const suboptimal: u64 = 220    // SUBOPTIMAL from acquire, then from present, then OUT_OF_DATE from present: 3 counts
 const scanouts: u64 = 232      // count of scan-out timestamps
-const scanned: u64 = 15360     // 64 scan-out timestamps, 16 each: present id, IMAGE_FIRST_PIXEL_OUT in CLOCK_MONOTONIC ns
+const scanned: u64 = 15360     // 64 scan-out timestamps, 16 each: present id, IMAGE_FIRST_PIXEL_OUT in domain ns
+const scan_domains: u64 = 21504 // after the program slots: each one's clock and swapchain serial, u32 each
 
 // a chain
 const c_handle: u64 = 0
@@ -141,7 +150,11 @@ const c_released: u64 = 24     // the frame thread has waited its last present (
 const c_state: u64 = 28        // 0 free, 1 live, 2 retiring
 const c_last: u64 = 32         // its last present's id
 const c_asked: u64 = 232       // the driver has called it SUBOPTIMAL and a rebuild was asked
-const c_domain: u64 = 240      // the present timing time domain id it reports CLOCK_MONOTONIC in
+const c_clock: u64 = 236       // VkTimeDomainKHR, or 0 when no timing is requested
+const c_domain: u64 = 240      // swapchain-specific time domain id
+const c_serial: u64 = 248      // distinguishes local clocks even when the chain index is reused
+const c_queries: u64 = 252     // slots still owned by outstanding present timing requests
+const timing_slots: u32 = 16
 const c_images: u64 = 40
 const c_views: u64 = 104
 const c_semaphores: u64 = 168
@@ -692,6 +705,9 @@ fn build(host: Host, gpu: ptr, prior: u32, forced: bool) -> u32 {
   store(u32, c + c_released, 0)
   store(u64, c + c_last, 0)
   store(u32, c + c_asked, 0)
+  store(u32, c + c_clock, 0)
+  store(u32, c + c_serial, wrap(load(u32, gpu + builds) + 1))
+  store(u32, c + c_queries, 0)
   store(u64, c + c_domain, 0)
   if (load(u32, gpu + features) & 16) != 0 { timing_domain(gpu, c) }
   store(u32, c + c_state, 1)
@@ -699,10 +715,12 @@ fn build(host: Host, gpu: ptr, prior: u32, forced: bool) -> u32 {
   return k
 }
 
-/// A present timing queue for a new swapchain, and the id of its CLOCK_MONOTONIC time domain (the one now_ns reads).
+/// VkPresentTimingInfoEXT, VUID 12400: use an id this swapchain returned, never a time domain enum.
+/// Prefer CLOCK_MONOTONIC (1) or QUERY_PERFORMANCE_COUNTER (3). PRESENT_STAGE_LOCAL_EXT
+/// is mandatory and gives intervals only within this swapchain's IMAGE_FIRST_PIXEL_OUT stage.
 fn timing_domain(gpu: ptr, c: ptr) {
   let d = dev(gpu)
-  timing_queue_size(f(gpu, e_timing_queue), d, load(u64, c + c_handle), 16)
+  if timing_queue_size(f(gpu, e_timing_queue), d, load(u64, c + c_handle), timing_slots) != 0 { return }
   let props = stack(48)
   zero(props, 48)
   store(u32, props, 1000208002)
@@ -714,7 +732,12 @@ fn timing_domain(gpu: ptr, c: ptr) {
   if time_domains(f(gpu, e_time_domains), d, load(u64, c + c_handle), props, null) < 0 { return }
   let n = min(load(u32, props + 16), 16)
   for i in 0..n bound 16 {
-    if load(u32, domains + u64(i) * 4) == 1 { store(u64, c + c_domain, load(u64, ids + u64(i) * 8)) }
+    let clock = load(u32, domains + u64(i) * 4)
+    if clock == 1 or clock == 3 or clock == 1000208000 {
+      store(u64, c + c_domain, load(u64, ids + u64(i) * 8))
+      store(u32, c + c_clock, clock)
+      if clock != 1000208000 { return }
+    }
   }
 }
 
@@ -723,7 +746,7 @@ fn poll_scanout(gpu: ptr, c: ptr) {
   let info = stack(32)
   zero(info, 32)
   store(u32, info, 1000208005)
-  store(u32, info + 16, 1)                         // ALLOW_PARTIAL_RESULTS
+  store(u32, info + 16, 3)                         // ALLOW_PARTIAL_RESULTS | ALLOW_OUT_OF_ORDER_RESULTS
   store(u64, info + 24, load(u64, c + c_handle))
   let timings = stack(8 * 72)                      // VkPastPresentationTimingEXT is 72 bytes
   let stages = stack(8 * 16)
@@ -743,12 +766,20 @@ fn poll_scanout(gpu: ptr, c: ptr) {
   let n = min(load(u32, props + 32), 8)
   for i in 0..n bound 8 {
     let t = timings + u64(i) * 72
+    // vkGetPastPresentationTimingEXT frees a slot only for a complete report. An occluded
+    // surface may keep some reports pending while later ones are already available.
+    if load(u32, t + 64) != 0 {
+      store(u32, c + c_queries, sat(load(u32, c + c_queries) - 1))
+    }
     let st = load(ptr, t + 40)
     if load(u32, t + 32) > 0 and load(u32, st) == 4 and load(u64, st + 8) != 0 {
       let o = load(u32, gpu + scanouts)
       let at = gpu + scanned + u64(o & 63) * 16
       store(u64, at, load(u64, t + 16))
       store(u64, at + 8, load(u64, st + 8))
+      let source = gpu + scan_domains + u64(o & 63) * 8
+      store(u32, source, load(u32, c + c_clock))
+      store(u32, source + 4, load(u32, c + c_serial))
       store(u32, gpu + scanouts, wrap(o + 1))
     }
   }
@@ -948,7 +979,7 @@ export fn present(host: Host, gpu: ptr) -> u32 {
   store(u32, signals, 1000314005)
   store(u64, signals + 16, load(u64, c + c_semaphores + i * 8))
   store(u64, signals + 32, 0x10000)                // ALL_COMMANDS: after the image's transition to PRESENT_SRC
-  
+
   store(u32, signals + 48, 1000314005)
   store(u64, signals + 64, load(u64, gpu + timeline))
   store(u64, signals + 72, id)
@@ -990,7 +1021,10 @@ export fn present(host: Host, gpu: ptr) -> u32 {
   zero(timing_info, 48)
   let timings = stack(32)
   zero(timings, 32)
-  if (feats & 16) != 0 {
+  // A timing queue cannot backpressure presentation: asking when it is full fails the
+  // whole present with VK_ERROR_PRESENT_TIMING_QUEUE_FULL_EXT (VkPresentTimingInfoEXT).
+  let timed = load(u32, c + c_clock) != 0 and load(u32, c + c_queries) < timing_slots
+  if timed {
     store(u32, timing_info, 1000208004)
     store(u64, timing_info + 32, load(u64, c + c_domain))
     store(u32, timing_info + 40, 4)                // IMAGE_FIRST_PIXEL_OUT
@@ -1024,6 +1058,9 @@ export fn present(host: Host, gpu: ptr) -> u32 {
   store(ptr, pi + 48, idx)
   add(u32, c + c_outstanding, 1)
   let r = queue_present(f(gpu, e_present), load(ptr, gpu + queue), pi)
+  if timed and (r == 0 or r == 1000001003) {
+    store(u32, c + c_queries, wrap(load(u32, c + c_queries) + 1))
+  }
   store(u64, gpu + present_id, id)
   store(u64, c + c_last, id)
   store(u64, gpu + frames, wrap(load(u64, gpu + frames) + 1))
@@ -1060,7 +1097,7 @@ export fn present(host: Host, gpu: ptr) -> u32 {
       }
     }
   }
-  if (feats & 16) != 0 { poll_scanout(gpu, c) }
+  if load(u32, c + c_clock) != 0 { poll_scanout(gpu, c) }
   // a retiring swapchain whose last present has been waited on is the worker's to destroy
   for j in 0..4 {
     let o = chain(gpu, u32(j))
@@ -1275,15 +1312,18 @@ fn pass_size(pass: ptr) -> u64 {
   return 184 + n * 20 + 4 + b * 12
 }
 
-/// Prepares a frame program (spec/frame.md §4) for presenting: its pipelines, each keyed by its layout descriptor and
+/// Prepares a frame program (spec/frame.md §4) into program slot which (0 or 1), which the frame must not be drawing: the
+/// slot's earlier program, its frame resources and their memory, are released first. For presenting: its pipelines, each keyed by its layout descriptor and
 /// built here, never on the frame thread, and its frame resources, one allocation per alias group. present_bytes and
 /// present_schema are the plan's present fields' size and schema (spec/plan.md §2), which every slot read must match. 0 when ready; 4 truncated, 5 not PUCKFRM 1, 6 a pass this executor cannot run, 2 FRM02,
 /// 7 a pipeline the driver refused, 8 its memory.
-export fn prepare(host: Host, gpu: ptr, program: ptr, length: u64, present_bytes: u32, present_schema: ptr) -> u32 {
+export fn prepare(host: Host, gpu: ptr, which: u32, program: ptr, length: u64, present_bytes: u32, present_schema: ptr) -> u32 {
+  let ps = program_slot(gpu, which)
+  release(gpu, ps)
   if length < 24 { return 4 }
   if load(u64, program) != 0x014D52464B435550 or load(u32, program + 8) != 1 { return 5 }
-  store(u32, gpu + present_size, present_bytes)
-  copy32(gpu + schema, present_schema)
+  store(u32, ps + p_present, present_bytes)
+  copy32(ps + p_schema, present_schema)
   let r = u64(min(load(u32, program + 12), 64))
   let n = min(load(u32, program + 16), 16)
   var off: u64 = 24 + r * 32
@@ -1302,12 +1342,14 @@ export fn prepare(host: Host, gpu: ptr, program: ptr, length: u64, present_bytes
     let pipe = pipeline_for(host, gpu, at, layout, fmt)
     if pipe == 0xFFFFFFFE { return 2 }
     if pipe == none { return 7 }
-    store(u32, gpu + passes + u64(p) * 16, pipe)
-    store(u32, gpu + passes + u64(p) * 16 + 4, layout)
+    store(u32, ps + p_passes + u64(p) * 16, pipe)
+    store(u32, ps + p_passes + u64(p) * 16 + 4, layout)
     off = wrap(off + pass_size(at))
   }
-  store(u32, gpu + pass_count, n)
-  if not allocate_frame(gpu, program, u32(r)) { return 8 }
+  store(u32, ps + p_count, n)
+  if not allocate_frame(gpu, ps, program, u32(r)) { return 8 }
+  store(ptr, ps + p_program, program)
+  store(u64, ps + p_length, length)
   return 0
 }
 
@@ -1323,7 +1365,7 @@ fn memory_type(gpu: ptr, allowed: u32, flags: u32) -> u32 {
 /// The frame part of the allocator: each image resource created at its largest size, then one device-local allocation
 /// per alias group, as large as its largest member, every member bound at offset 0 (resources in one group are never
 /// live in the same pass). The residency part (resources that outlive a frame) has its own count, empty for the slice.
-fn allocate_frame(gpu: ptr, program: ptr, r: u32) -> bool {
+fn allocate_frame(gpu: ptr, ps: ptr, program: ptr, r: u32) -> bool {
   let d = dev(gpu)
   let info = stack(96)
   let req = stack(32)
@@ -1341,19 +1383,19 @@ fn allocate_frame(gpu: ptr, program: ptr, r: u32) -> bool {
       store(u32, info + 44, 1)
       store(u32, info + 48, 1)
       store(u32, info + 56, vk_usage(load(u32, res + 24)))
-      let img = gpu + frame_images + u64(i) * 16
+      let img = ps + p_images + u64(i) * 16
       if create(f(gpu, e_create_image), d, info, null, img) != 0 { return false }
       memory_requirements(f(gpu, e_image_requirements), d, load(u64, img), req)
-      let g = group(gpu, load(u32, res + 28))
+      let g = group(ps, load(u32, res + 28))
       if g == null { return false }
       store(u64, g + 16, max(load(u64, g + 16), load(u64, req)))
       store(u32, g + 24, if load(u32, g + 24) == 0 then load(u32, req + 16) else load(u32, g + 24) & load(u32, req + 16))
     }
   }
   let alloc = stack(32)
-  let groups_n = min(load(u32, gpu + frame_memory), 32)
+  let groups_n = min(load(u32, ps + p_memory), 32)
   for k in 0..groups_n bound 32 {
-    let g = gpu + groups + u64(k) * 32
+    let g = ps + p_groups + u64(k) * 32
     let kind = memory_type(gpu, load(u32, g + 24), 1)
     if kind == none { return false }
     zero(alloc, 32)
@@ -1365,9 +1407,9 @@ fn allocate_frame(gpu: ptr, program: ptr, r: u32) -> bool {
   for i in 0..r bound 64 {
     let res = program + 24 + u64(i) * 32
     if load(u32, res) == 1 {
-      let g = group(gpu, load(u32, res + 28))
+      let g = group(ps, load(u32, res + 28))
       if g == null { return false }
-      let img = gpu + frame_images + u64(i) * 16
+      let img = ps + p_images + u64(i) * 16
       if bind_memory(f(gpu, e_bind_image), d, load(u64, img), load(u64, g + 8), 0) != 0 { return false }
       zero(info, 96)
       store(u32, info, 15)
@@ -1384,18 +1426,37 @@ fn allocate_frame(gpu: ptr, program: ptr, r: u32) -> bool {
 }
 
 /// The allocation record of an alias group, made on first use.
-fn group(gpu: ptr, alias: u32) -> ptr {
-  let n = min(load(u32, gpu + frame_memory), 32)
+fn group(ps: ptr, alias: u32) -> ptr {
+  let n = min(load(u32, ps + p_memory), 32)
   for k in 0..n bound 32 {
-    let g = gpu + groups + u64(k) * 32
+    let g = ps + p_groups + u64(k) * 32
     if load(u32, g) == alias { return g }
   }
   if n == 32 { return null }
-  let g = gpu + groups + u64(n) * 32
+  let g = ps + p_groups + u64(n) * 32
   zero(g, 32)
   store(u32, g, alias)
-  store(u32, gpu + frame_memory, n + 1)
+  store(u32, ps + p_memory, n + 1)
   return g
+}
+
+/// A program slot's frame resources destroyed and their memory freed; the slot is then empty.
+fn release(gpu: ptr, ps: ptr) {
+  let d = dev(gpu)
+  for i in 0..64 {
+    let img = ps + p_images + u64(i) * 16
+    if load(u64, img + 8) != 0 { destroy(f(gpu, e_destroy_view), d, load(u64, img + 8), null) }
+    if load(u64, img) != 0 { destroy(f(gpu, e_destroy_image), d, load(u64, img), null) }
+    store(u64, img, 0)
+    store(u64, img + 8, 0)
+  }
+  let groups_n = min(load(u32, ps + p_memory), 32)
+  for k in 0..groups_n bound 32 {
+    destroy(f(gpu, e_free), d, load(u64, ps + p_groups + u64(k) * 32 + 8), null)
+  }
+  store(u32, ps + p_memory, 0)
+  store(u32, ps + p_count, 0)
+  store(ptr, ps + p_program, null)
 }
 
 fn vk_format(ours: u32) -> u32 {
@@ -1438,10 +1499,10 @@ fn target_of(gpu: ptr, t: u32, out: ptr) -> bool {
 /// Reads the newest present slot (spec/layout.md §10) into a copy: both halves and the flags, pinned while read. The
 /// copy's flags (bit 0 previous valid, bit 1 read at all, bit 2 refused: the slot's schema is not the plan's) at copy,
 /// the previous half at copy + 8, the current after it.
-fn snapshot(gpu: ptr, region: ptr, copy: ptr) {
+fn snapshot(ps: ptr, region: ptr, copy: ptr) {
   store(u32, copy, 0)
   if region == null { return }
-  let p = u64(min(load(u32, gpu + present_size), 1024))
+  let p = u64(min(load(u32, ps + p_present), 1024))
   let half = (p + 7) & 0xFFFFFFFFFFFFFFF8
   let stride = (64 + half + p + 63) & 0xFFFFFFFFFFFFFFC0
   for attempt in 0..3 {
@@ -1450,7 +1511,7 @@ fn snapshot(gpu: ptr, region: ptr, copy: ptr) {
     if n == 0 { return }
     let s = region + 64 + (latest & 3) * stride
     add(u32, s + 48, 1)
-    if load(u64, s) == n and not digest_equal(s + 16, gpu + schema) {
+    if load(u64, s) == n and not digest_equal(s + 16, ps + p_schema) {
       add(u32, s + 48, 0xFFFFFFFF)
       store(u32, copy, 4)
       return
@@ -1472,7 +1533,7 @@ fn snapshot(gpu: ptr, region: ptr, copy: ptr) {
 
 /// The push bytes of a pass from its sources: constants, and present fields converted (fixed, fixed32) or copied raw,
 /// interpolated by alpha (1/65536ths) from the snapshot's two halves when the slot's previous half is valid.
-fn push_bytes(gpu: ptr, program: ptr, pass: ptr, copy: ptr, alpha: u32, out: ptr) -> bool {
+fn push_bytes(ps: ptr, program: ptr, pass: ptr, copy: ptr, alpha: u32, out: ptr) -> bool {
   let r = u64(min(load(u32, program + 12), 64))
   let n_pass = min(load(u32, program + 16), 16)
   // the constants follow the last pass
@@ -1480,7 +1541,7 @@ fn push_bytes(gpu: ptr, program: ptr, pass: ptr, copy: ptr, alpha: u32, out: ptr
   for p in 0..n_pass bound 16 {
     end = end + pass_size(end)
   }
-  let p = u64(min(load(u32, gpu + present_size), 1024))
+  let p = u64(min(load(u32, ps + p_present), 1024))
   let half = (p + 7) & 0xFFFFFFFFFFFFFFF8
   let a = f32(min(alpha, 65536)) / 65536.0
   let previous_valid = (load(u32, copy) & 1) != 0
@@ -1520,13 +1581,16 @@ fn push_bytes(gpu: ptr, program: ptr, pass: ptr, copy: ptr, alpha: u32, out: ptr
 /// (0xFFFFFFFF) draws into that target, cleared or loaded as the pass says, with its pipeline and the push bytes from
 /// its sources and the present snapshot; a pass that reads present fields draws nothing until a slot is published.
 /// Barriers between frame resources follow the program's list. 0 when recorded.
-export fn execute(host: Host, gpu: ptr, program: ptr, region: ptr, alpha: u32, target: u32) -> u32 {
+export fn execute(host: Host, gpu: ptr, which: u32, region: ptr, alpha: u32, target: u32) -> u32 {
   let cmd = load(ptr, gpu + recording)
   if cmd == null { return 1 }
+  let ps = program_slot(gpu, which)
+  let program = load(ptr, ps + p_program)
+  if program == null { return 4 }
   let screen = stack(32)
   if not target_of(gpu, target, screen) { return 2 }
   let copy = stack(2064)
-  snapshot(gpu, region, copy)
+  snapshot(ps, region, copy)
   var result: u32 = 0
   if (load(u32, copy) & 4) != 0 {
     let k = load(u32, gpu + refused)
@@ -1540,7 +1604,7 @@ export fn execute(host: Host, gpu: ptr, program: ptr, region: ptr, alpha: u32, t
   var first_use: u64 = 0
   let push = stack(128)
   let r = u64(min(load(u32, program + 12), 64))
-  let n = min(load(u32, program + 16), min(load(u32, gpu + pass_count), 16))
+  let n = min(load(u32, program + 16), min(load(u32, ps + p_count), 16))
   var at = program + 24 + r * 32
   let color = stack(80)
   let ri = stack(80)
@@ -1549,14 +1613,14 @@ export fn execute(host: Host, gpu: ptr, program: ptr, region: ptr, alpha: u32, t
   for p in 0..n bound 16 {
     let into = load(u32, at + 4)
     // the program's barriers before the pass (spec/frame.md §4.1), then a frame resource's first use this frame
-    record_barriers(gpu, cmd, program, at)
+    record_barriers(gpu, ps, cmd, program, at)
     var drawn = false
     if into == 0xFFFFFFFF {
       copy32(t, screen)
       drawn = true
     }
     if into != 0xFFFFFFFF and u64(into) < r {
-      let img = gpu + frame_images + u64(into) * 16
+      let img = ps + p_images + u64(into) * 16
       let res = program + 24 + u64(into) * 32
       store(u64, t, load(u64, img))
       store(u64, t + 8, load(u64, img + 8))
@@ -1590,8 +1654,8 @@ export fn execute(host: Host, gpu: ptr, program: ptr, region: ptr, alpha: u32, t
       store(ptr, ri + 48, color)
       begin_rendering(f(gpu, e_begin_rendering), cmd, ri)
       zero(push, 128)
-      if push_bytes(gpu, program, at, copy, alpha, push) {
-        let entry_ = gpu + passes + u64(p) * 16
+      if push_bytes(ps, program, at, copy, alpha, push) {
+        let entry_ = ps + p_passes + u64(p) * 16
         let pipe = gpu + pipeline_table + u64(min(load(u32, entry_), 15)) * 112
         let layout = gpu + layout_table + u64(min(load(u32, entry_ + 4), 15)) * 48
         bind_pipeline(f(gpu, e_bind_pipeline), cmd, 0, load(u64, pipe + 72))
@@ -1670,7 +1734,7 @@ fn access_of(a: u32, out: ptr) {
 
 /// A pass's barriers: an image barrier for an image resource (its layout changes with the access), a memory barrier
 /// for a buffer.
-fn record_barriers(gpu: ptr, cmd: ptr, program: ptr, pass: ptr) {
+fn record_barriers(gpu: ptr, ps: ptr, cmd: ptr, program: ptr, pass: ptr) {
   let r = u64(min(load(u32, program + 12), 64))
   let n = u64(min(load(u32, pass + 180), 64))
   let list = pass + 184 + n * 20
@@ -1685,7 +1749,7 @@ fn record_barriers(gpu: ptr, cmd: ptr, program: ptr, pass: ptr) {
       access_of(load(u32, entry_ + 8), after)
       if load(u32, program + 24 + res * 32) == 1 {
         let aspect_depth = load(u32, program + 24 + res * 32 + 4) == 6
-        image_barrier_aspect(gpu, cmd, load(u64, gpu + frame_images + res * 16), load(u64, before), load(u64, before + 8), load(u64, after), load(u64, after + 8), load(u32, before + 16), load(u32, after + 16), if aspect_depth then 2 else 1)
+        image_barrier_aspect(gpu, cmd, load(u64, ps + p_images + res * 16), load(u64, before), load(u64, before + 8), load(u64, after), load(u64, after + 8), load(u32, before + 16), load(u32, after + 16), if aspect_depth then 2 else 1)
       } else {
         let m = stack(48)
         zero(m, 48)
@@ -1777,11 +1841,14 @@ export fn begin_view(host: Host, gpu: ptr) -> u32 {
 
 /// Records a copy of frame resource r (an image last used by the given access) into the offscreen target's buffer, after
 /// the target's own pixels; the laws' and a debugger's (not the frame thread's). 0 when recorded.
-export fn copy_resource(host: Host, gpu: ptr, program: ptr, r: u32, last_access: u32) -> u32 {
+export fn copy_resource(host: Host, gpu: ptr, which: u32, r: u32, last_access: u32) -> u32 {
+  let ps = program_slot(gpu, which)
+  let program = load(ptr, ps + p_program)
+  if program == null { return 1 }
   let cmd = load(ptr, gpu + recording)
   if cmd == null or u64(r) >= u64(min(load(u32, program + 12), 64)) { return 1 }
   let res = program + 24 + u64(r) * 32
-  let img = load(u64, gpu + frame_images + u64(r) * 16)
+  let img = load(u64, ps + p_images + u64(r) * 16)
   let before = stack(32)
   access_of(last_access, before)
   image_barrier(gpu, cmd, img, load(u64, before), load(u64, before + 8), 0x100000000, 0x800, load(u32, before + 16), 6)
@@ -1835,6 +1902,9 @@ export fn extent(gpu: ptr) -> u64 {
   return (u64(load(u32, chain(gpu, k) + c_width)) << 32) | u64(load(u32, chain(gpu, k) + c_height))
 }
 
+/// How many swapchains have been built, for reports.
+export fn swapchains_built(gpu: ptr) -> u32 { return load(u32, gpu + builds) }
+
 /// Shuts down: the device idle (only here), then everything destroyed in reverse order.
 export fn close(host: Host, gpu: ptr) -> u32 {
   let d = dev(gpu)
@@ -1866,15 +1936,8 @@ export fn close(host: Host, gpu: ptr) -> u32 {
   }
   destroy(f(gpu, e_destroy_semaphore), d, load(u64, gpu + timeline), null)
   destroy(f(gpu, e_destroy_pool), d, load(u64, gpu + pool), null)
-  for i in 0..64 {
-    let img = gpu + frame_images + u64(i) * 16
-    if load(u64, img + 8) != 0 { destroy(f(gpu, e_destroy_view), d, load(u64, img + 8), null) }
-    if load(u64, img) != 0 { destroy(f(gpu, e_destroy_image), d, load(u64, img), null) }
-  }
-  let groups_n = min(load(u32, gpu + frame_memory), 32)
-  for k in 0..groups_n bound 32 {
-    destroy(f(gpu, e_free), d, load(u64, gpu + groups + u64(k) * 32 + 8), null)
-  }
+  release(gpu, program_slot(gpu, 0))
+  release(gpu, program_slot(gpu, 1))
   let t = gpu + targets
   if load(u64, t) != 0 {
     destroy(f(gpu, e_destroy_view), d, load(u64, t + 8), null)

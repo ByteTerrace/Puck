@@ -383,6 +383,7 @@ public static class Verifier {
                     var e = a.Element;
                     var bits = b.Op is Arith.And or Arith.Or or Arith.Xor or Arith.Shl or Arith.Shr;
                     Is(bits ? e.IsInt || (e.Kind == Kind.Bool && b.Op is not (Arith.Shl or Arith.Shr)) : e.IsNumeric && e.Kind != Kind.Snorm16, $"is not defined on {e}");
+                    Is(b.Op is not (Arith.Rotl or Arith.Rotr) || (a == t && a is { Kind: Kind.U32 or Kind.U64, IsVector: false }), $"turns a u32 or a u64 by a count of its own type, not {a} by {t}");
                     Is(b.Mode == Mode.Proved || (e.IsInt && b.Op is Arith.Add or Arith.Sub or Arith.Mul), $"has mode .{b.Mode.ToString().ToLowerInvariant()}, which only integer add, sub and mul take (fixed always saturates, spec/arithmetic.md)");
                     Is(b.Op != Arith.Rem || e.IsInt, "takes integers only (spec/arithmetic.md §3)");
                     break;
@@ -395,6 +396,10 @@ public static class Verifier {
                     break;
                 case Unary u:
                     Is(u.Result.Type == u.A.Type, $"must return the operand type {u.A.Type}");
+                    if (u.Op is UnaryOp.Bswap or UnaryOp.Popcount or UnaryOp.Lzcnt or UnaryOp.Tzcnt) {
+                        Is(!u.A.Type.IsVector && (u.A.Type.Kind is Kind.U32 or Kind.U64 || (u.A.Type.Kind == Kind.U16 && u.Op == UnaryOp.Bswap)), $"reads the bits of a u32 or a u64{(u.Op == UnaryOp.Bswap ? ", or a u16" : "")}, not {u.A.Type}");
+                        break;
+                    }
                     Is(u.Op == UnaryOp.Not ? u.A.Type.Element.IsInt || u.A.Type.Element.Kind == Kind.Bool : u.A.Type.IsNumeric && (u.A.Type.IsSigned || u.A.Type.IsFixed || u.A.Type.IsFloat), $"is not defined on {u.A.Type}");
                     break;
                 case Compare c:

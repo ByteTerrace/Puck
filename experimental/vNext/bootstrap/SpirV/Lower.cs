@@ -110,6 +110,19 @@ sealed class Lowering {
 
     static uint Lane32(ulong bits) => (uint)bits;
 
+    Val U32(uint v) => cfg.Constant(PType.U32, [v]);
+
+    /// <summary>SPIR-V has no rotate, and a shift by the width is undefined there, so both counts are kept below it.</summary>
+    Val Rotate(Val x, Val n, bool right) {
+        var (by, back) = n.IsConstant ? (U32((uint)n.Lanes![0] & 31), U32((32 - ((uint)n.Lanes[0] & 31)) & 31))
+            : (Emit(PType.U32, Ops.BitwiseAnd, n, U32(31)), Emit(PType.U32, Ops.BitwiseAnd, Emit(PType.U32, Ops.ISub, U32(0), n), U32(31)));
+        return Emit(PType.U32, Ops.BitwiseOr, Emit(PType.U32, right ? Ops.ShiftRightLogical : Ops.ShiftLeftLogical, x, by), Emit(PType.U32, right ? Ops.ShiftLeftLogical : Ops.ShiftRightLogical, x, back));
+    }
+
+    /// <summary>The outer bytes by one rotate and the inner by another: x turned left by 8 has bytes 3 and 1 in place, and by 24 bytes 2 and 0.</summary>
+    Val SwapBytes(Val x) => Emit(PType.U32, Ops.BitwiseOr,
+        Emit(PType.U32, Ops.BitwiseAnd, Rotate(x, U32(8), false), U32(0x00FF00FF)), Emit(PType.U32, Ops.BitwiseAnd, Rotate(x, U32(24), false), U32(0xFF00FF00)));
+
     void Instruction(Instr instr, Dictionary<string, Val> env, Function f) {
         Val Get(Value v) => env[v.Name];
         string where = $"@{f.Name}";
@@ -141,6 +154,7 @@ sealed class Lowering {
                     Arith.Or => Emit(t, e.Kind == Kind.Bool ? Ops.LogicalOr : Ops.BitwiseOr, x, y),
                     Arith.Xor => Emit(t, e.Kind == Kind.Bool ? Ops.LogicalNotEqual : Ops.BitwiseXor, x, y),
                     Arith.Shl => Emit(t, Ops.ShiftLeftLogical, x, y),
+                    Arith.Rotl or Arith.Rotr => Rotate(x, y, b.Op == Arith.Rotr),
                     Arith.Shr => Emit(t, e.IsSigned ? Ops.ShiftRightArithmetic : Ops.ShiftRightLogical, x, y),
                     _ => throw new BackEndDefect($"{where}: no lowering for {b.Op}"),
                 };
@@ -153,6 +167,11 @@ sealed class Lowering {
                     UnaryOp.Neg => Emit(u.Result.Type, e.IsFloat ? Ops.FNegate : Ops.SNegate, a),
                     UnaryOp.Abs => Ext(u.Result.Type, e.IsFloat ? Glsl450.FAbs : Glsl450.SAbs, a),
                     UnaryOp.Not => Emit(u.Result.Type, e.Kind == Kind.Bool ? Ops.LogicalNot : Ops.Not, a),
+                    UnaryOp.Bswap => SwapBytes(a),
+                    UnaryOp.Popcount => Emit(u.Result.Type, Ops.BitCount, a),
+                    // Both find no one in zero and say -1, which is 2^32 - 1 here: 31 less that is 32, and so is the lesser of it and 32.
+                    UnaryOp.Lzcnt => Emit(u.Result.Type, Ops.ISub, U32(31), Ext(u.Result.Type, Glsl450.FindUMsb, a)),
+                    UnaryOp.Tzcnt => Min(Ext(u.Result.Type, Glsl450.FindILsb, a), U32(32)),
                     _ => throw new BackEndDefect($"{where}: no lowering for {u.Op}"),
                 };
                 break;
@@ -332,5 +351,5 @@ sealed class Lowering {
 
 /// <summary>GLSL.std.450's instruction numbers (Khronos, GLSL.std.450 rev. 9, table 1).</summary>
 public static class Glsl450 {
-    public const uint FAbs = 4, SAbs = 5, FMin = 37, UMin = 38, SMin = 39, FMax = 40, UMax = 41, SMax = 42;
+    public const uint FAbs = 4, SAbs = 5, FMin = 37, UMin = 38, SMin = 39, FMax = 40, UMax = 41, SMax = 42, FindILsb = 73, FindUMsb = 75;
 }

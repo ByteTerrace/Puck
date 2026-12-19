@@ -133,6 +133,10 @@ tick {
   `add_carry(a, b, carry)` adds two `u64` and a `bool` and gives a struct, `sum` and `carry`; `sub_borrow(a, b, borrow)` gives
   `difference` and `borrow`. Nothing is lost, so nothing is proved. `u64(p >> 64)` and `wrap(u64(p))` are a `u128`'s two words, and
   cost nothing to take.
+- **A word's bits.** On `u32` and `u64`: `rotl(x, n)` and `rotr(x, n)` move `x`'s bits `n` places up or down, those that leave one end
+  entering at the other; `n` has `x`'s type and counts modulo the width, so nothing is proved. `popcount(x)` is how many bits are one;
+  `lzcnt(x)` and `tzcnt(x)` are the zeros above the highest one and below the lowest, the width when `x` is 0. `bswap(x)`, on `u16` too, has
+  the bytes in the other order: `bswap(load(u32, p))` reads a big-endian word and `store(u32, p, bswap(x))` writes one.
 - A comment runs from `//` to the end of the line. A `(` or `[` on a new line begins a new value.
 - A field removed from state leaves its name behind: `retired total`. State holds no pools, handles or streams yet, and a tick's no arrays (§6).
 
@@ -219,6 +223,9 @@ fn line(host: Host) { host.log("ready", length("ready")) }
   `load` may be seen before an earlier `store`; where that matters, make the store an `exchange` (`pir.md` §3.4).
 - `export fn` is what another module's `import` calls as `Words.output()`. An exported function passes numbers, bools and addresses.
 - `host: Host` is the HostTable (`abi.md` §5): its entries are called by name.
+- `host_interface_hash` is a built-in constant table of type `[u8; 32]`, available to node code. The compiler supplies
+  the hash of the same HostTable it uses to check calls. Compare `address(host_interface_hash)` with the first 32 bytes
+  at `host` before calling any entry. The name is reserved, and indexing follows the usual table bounds.
 - `foreign win64`, `foreign sysv` or `foreign c` declares foreign functions (`abi.md` §2); `c` is the platform's C convention,
   for C APIs reached through pointers, and one image calls it on either platform. With a library, an executable imports them
   (`as "symbol"` and `version "GLIBC_2.34"` may follow one); without one, the call's first argument is the function's

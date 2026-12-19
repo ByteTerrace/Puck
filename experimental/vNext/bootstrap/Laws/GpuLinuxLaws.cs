@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
 using Puck.Formats;
@@ -86,7 +87,7 @@ public static unsafe class GpuLinuxLaws {
         public long Prepare(nint program, int length) {
             var schema = (nint)NativeMemory.Alloc(32);
             Plans.Slice.PresentSchema.Bytes.CopyTo(new Span<byte>((void*)schema, 32));
-            var r = Os.Gpu("prepare", Os.Table, Gpu, program, length, 16, schema);
+            var r = Os.Gpu("prepare", Os.Table, Gpu, 0, program, length, 16, schema);
             NativeMemory.Free((void*)schema);
             return r;
         }
@@ -122,7 +123,7 @@ public static unsafe class GpuLinuxLaws {
             byte[] clear = [Srgb(pass.Clear[0]), Srgb(pass.Clear[1]), Srgb(pass.Clear[2])];
             byte[] Draw(nint region, uint alpha) {
                 Assert.Equal(16L, s.Os.Gpu("begin_view", s.Os.Table, s.Gpu), "begin_view");
-                Assert.Equal(0L, s.Os.Gpu("execute", s.Os.Table, s.Gpu, p, region, alpha, 16), "execute");
+                Assert.Equal(0L, s.Os.Gpu("execute", s.Os.Table, s.Gpu, 0, region, alpha, 16), "execute");
                 var px = (nint)s.Os.Gpu("end_view", s.Os.Table, s.Gpu);
                 Assert.True(px != 0, "end_view gives the pixels");
                 return new ReadOnlySpan<byte>((void*)px, 256 * 256 * 4).ToArray();
@@ -149,7 +150,7 @@ public static unsafe class GpuLinuxLaws {
             // a slot of another schema is not read (spec/layout.md §10): FRM09, and no present fields drawn
             var foreign = Region((0, 0), (0.5, 0.5), true, Digest.Of([1, 2, 3]));
             Assert.Equal(16L, s.Os.Gpu("begin_view", s.Os.Table, s.Gpu), "begin_view");
-            Assert.Equal(3L, s.Os.Gpu("execute", s.Os.Table, s.Gpu, p, foreign, 32768, 16), "execute refuses a slot of another schema (3, FRM09)");
+            Assert.Equal(3L, s.Os.Gpu("execute", s.Os.Table, s.Gpu, 0, foreign, 32768, 16), "execute refuses a slot of another schema (3, FRM09)");
             var dpx = (nint)s.Os.Gpu("end_view", s.Os.Table, s.Gpu);
             var d = new ReadOnlySpan<byte>((void*)dpx, 256 * 256 * 4).ToArray();
             Near(d, clear, 0.25, 0.25 - 1 / 60.0, "another schema: no shape");
@@ -180,6 +181,7 @@ public static unsafe class GpuLinuxLaws {
         var p = (nint)NativeMemory.Alloc((nuint)bytes.Length);
         bytes.CopyTo(new Span<byte>((void*)p, bytes.Length));
         var region = Region((-0.5, -0.2), (0.5, 0.2), true);
+        OsLinuxLaws.Loaded.Serve(bytes);
         try {
             Assert.Equal(0L, s.Prepare(p, bytes.Length), "prepare");
             var quit = 0;
@@ -221,7 +223,7 @@ public static unsafe class GpuLinuxLaws {
                 Volatile.Write(ref frame, f);
                 var t = (uint)s.Os.Gpu("begin_frame", s.Os.Table, s.Gpu);
                 if (t != 0xFFFFFFFF) {
-                    Assert.Equal(0L, s.Os.Gpu("execute", s.Os.Table, s.Gpu, p, region, (f * 655) % 65536, t), $"frame {f}: execute");
+                    Assert.Equal(0L, s.Os.Gpu("execute", s.Os.Table, s.Gpu, 0, region, (f * 655) % 65536, t), $"frame {f}: execute");
                     var r = s.Os.Gpu("present", s.Os.Table, s.Gpu);
                     Assert.True(r is 0 or 2, $"frame {f}: present gave {r}");
                     shown++;
@@ -342,6 +344,14 @@ public static unsafe class GpuLinuxLaws {
     [Law("gpu-linux/resource-barriers", Slow = true)]
     public static void ResourceBarriers() {
         using var s = new Session(320, 180);
+        var program = ResourceProgram();
+        var bytes = program.Encode();
+        Assert.Bytes(bytes, FrameProgram.Decode(bytes).Encode(), "the program round-trips through its reader");
+        ResourceBarriersOn(s, program, bytes);
+    }
+
+    /// <summary>The slice's draw into a 64 x 64 frame resource twice across a barrier, then the screen pass.</summary>
+    static FrameProgram ResourceProgram() {
         var (slice, _) = SliceProgram();
         var draw = slice.Passes[0];
         float[] green = [0, 0, 0.5f, 0, 1, 0, 1], blue = [0.5f, 0.5f, 0.5f, 0, 0, 1, 1];
@@ -360,18 +370,21 @@ public static unsafe class GpuLinuxLaws {
             },
             Constants = constants.ToArray(),
         };
-        var bytes = program.Encode();
-        Assert.Bytes(bytes, FrameProgram.Decode(bytes).Encode(), "the program round-trips through its reader");
+        OsLinuxLaws.Loaded.Serve(program.Encode());
+        return program;
+    }
+
+    static void ResourceBarriersOn(Session s, FrameProgram program, byte[] bytes) {
         var p = (nint)NativeMemory.Alloc((nuint)bytes.Length);
         bytes.CopyTo(new Span<byte>((void*)p, bytes.Length));
         var region = Region((0, 0), (0, 0), true);
         try {
             Assert.Equal(0L, s.Prepare(p, bytes.Length), "prepare: pipelines for the resource's format and the screen's, the resource allocated in its alias group");
-            Assert.Equal(1u, *(uint*)(s.Gpu + 164), "one frame allocation, for alias group 0");
+            Assert.Equal(1u, *(uint*)(s.Gpu + 16384 + 24), "one frame allocation, for alias group 0, in program slot 0");
             Assert.Equal(16L, s.Os.Gpu("offscreen", s.Os.Table, s.Gpu, 256, 256), "an offscreen target");
             Assert.Equal(16L, s.Os.Gpu("begin_view", s.Os.Table, s.Gpu), "begin_view");
-            Assert.Equal(0L, s.Os.Gpu("execute", s.Os.Table, s.Gpu, p, region, 0, 16), "execute");
-            Assert.Equal(0L, s.Os.Gpu("copy_resource", s.Os.Table, s.Gpu, p, 0, Access.ColorWrite), "copy_resource");
+            Assert.Equal(0L, s.Os.Gpu("execute", s.Os.Table, s.Gpu, 0, region, 0, 16), "execute");
+            Assert.Equal(0L, s.Os.Gpu("copy_resource", s.Os.Table, s.Gpu, 0, 0, Access.ColorWrite), "copy_resource");
             var px = (nint)s.Os.Gpu("end_view", s.Os.Table, s.Gpu);
             Assert.True(px != 0, "end_view");
             var res = new ReadOnlySpan<byte>((void*)(px + 256 * 256 * 4), 64 * 64 * 4).ToArray();
@@ -391,7 +404,7 @@ public static unsafe class GpuLinuxLaws {
     }
 
     /// <summary>
-    /// The shape, resource-barriers and present laws again under the Khronos validation layer with synchronization
+    /// The shape, resource-barriers, present and switch laws again under the Khronos validation layer with synchronization
     /// validation, in a child process: they hold and the layer reports nothing (no hazard, no missing feature).
     /// </summary>
     [Law("gpu-linux/validated", Slow = true)]
@@ -404,7 +417,7 @@ public static unsafe class GpuLinuxLaws {
         if (!manifests.Any(File.Exists)) {
             throw new LawFailure("not run: the Khronos validation layer is not installed");
         }
-        var start = new System.Diagnostics.ProcessStartInfo("dotnet", [Path.Combine(AppContext.BaseDirectory, "Puck.Laws.dll"), "gpu-linux/shape", "gpu-linux/resource-barriers", "gpu-linux/present"]) {
+        var start = new System.Diagnostics.ProcessStartInfo("dotnet", [Path.Combine(AppContext.BaseDirectory, "Puck.Laws.dll"), "gpu-linux/shape", "gpu-linux/resource-barriers", "gpu-linux/present", "gpu-linux/switch"]) {
             RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false,
         };
         start.Environment["VK_INSTANCE_LAYERS"] = "VK_LAYER_KHRONOS_validation";
@@ -421,6 +434,75 @@ public static unsafe class GpuLinuxLaws {
         Assert.True(reports.Count == 0, $"the validation layer reports {reports.Count}: {string.Join(" | ", reports.Distinct().Take(5))}");
         var summary = lines.FirstOrDefault(l => l.Contains("laws hold", StringComparison.Ordinal)) ?? "(no summary)";
         Console.WriteLine($"validated: {summary.Trim()}; no validation reports");
-        Assert.True(summary.StartsWith("3 of 3 laws hold", StringComparison.Ordinal), $"under validation: {summary} {string.Join(" | ", lines.Where(l => l.StartsWith("FAIL", StringComparison.Ordinal)))}");
+        Assert.True(summary.StartsWith("4 of 4 laws hold", StringComparison.Ordinal), $"under validation: {summary} {string.Join(" | ", lines.Where(l => l.StartsWith("FAIL", StringComparison.Ordinal)))}");
+    }
+
+    /// <summary>
+    /// A hot switch of frame programs while frames present, through the node's Frames and its threads: every 60 frames the
+    /// scene's number goes up and its frame program alternates between the slice's and one with a frame resource (two
+    /// passes across a barrier into it, then the screen). Each is prepared on the swapchain thread into the program slot
+    /// the frame does not draw and taken at a frame boundary, and the frame says drawn only once every frame in flight
+    /// draws the new one; nothing is rewritten under execute (gpu-linux/validated runs this under synchronization
+    /// validation).
+    /// </summary>
+    [Law("gpu-linux/switch", Slow = true)]
+    public static void Switch() {
+        if (!OperatingSystem.IsLinux() || string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY"))) {
+            throw new LawFailure("not run: the gpu module's Linux laws need an X server");
+        }
+        using var os = new OsLinuxLaws.Loaded(frames: true);
+        var area = (nint)NativeMemory.AlignedAlloc((nuint)os.Frames("room"), 64);
+        new Span<byte>((void*)area, (int)os.Frames("room")).Clear();
+        var (slice, sliceBytes) = SliceProgram();
+        OsLinuxLaws.Loaded.Serve(sliceBytes);
+        var resource = ResourceProgram();
+        var digests = (nint)NativeMemory.Alloc(96);
+        Digest.Of(sliceBytes).Bytes.CopyTo(new Span<byte>((void*)digests, 32));
+        Digest.Of(resource.Encode()).Bytes.CopyTo(new Span<byte>((void*)(digests + 32), 32));
+        Plans.Slice.PresentSchema.Bytes.CopyTo(new Span<byte>((void*)(digests + 64), 32));
+        var region = Region((-0.5, -0.2), (0.5, 0.2), true);
+        try {
+            if (os.Frames("open", os.Table, area) == 0) {
+                throw new LawFailure("not run: no window or no Vulkan device for the node's Frames");
+            }
+            var helpers = new[] {
+                new Thread(() => { while (os.Frames("swapchain", os.Table, area) != 0) { } }) { IsBackground = true },
+                new Thread(() => { while (os.Frames("platform", os.Table, area, 0) != 0) { } }) { IsBackground = true },
+            };
+            foreach (var t in helpers) {
+                t.Start();
+            }
+            const int Frames = 420, Every = 60;
+            var held = new List<(int Frame, long Number)>();
+            var last = 0L;
+            var longest = 0.0;
+            var at = Stopwatch.GetTimestamp();
+            for (var f = 0; f < Frames; f++) {
+                var number = 1 + (f / Every);
+                var program = digests + (number % 2 == 1 ? 0 : 32);
+                var now = os.Frames("frame", os.Table, area, number, region, digests + 64, program, 16, 60);
+                if (now != last) {
+                    held.Add((f, now));
+                    last = now;
+                }
+                var t = Stopwatch.GetTimestamp();
+                longest = Math.Max(longest, (t - at) * 1000.0 / Stopwatch.Frequency);
+                at = t;
+            }
+            var frames = *(ulong*)(area + 4096 + 192);
+            os.Frames("finish", os.Table, area);
+            foreach (var t in helpers) {
+                Assert.True(t.Join(5000), "the swapchain and platform threads end");
+            }
+            Console.WriteLine($"switch: {frames} frames presented of {Frames}; drawn {string.Join(", ", held.Select(h => $"{h.Number} at frame {h.Frame}"))}; longest frame {longest:F1} ms");
+            Assert.Equal(string.Join(" ", Enumerable.Range(1, Frames / Every)), string.Join(" ", held.Select(h => h.Number)), "every scene is drawn, in order, each once its frames in flight all draw it");
+            Assert.True(held.Zip(held.Skip(1)).All(x => x.Second.Frame - x.First.Frame >= 3), "a scene is drawn only after three frames of it");
+            Assert.True(frames >= Frames - 30, $"frames present through the switches ({frames} of {Frames})");
+            Assert.True(longest < 150, $"no frame stalls across a switch: the longest took {longest:F1} ms");
+        } finally {
+            NativeMemory.Free((void*)digests);
+            NativeMemory.Free((void*)region);
+            NativeMemory.AlignedFree((void*)area);
+        }
     }
 }

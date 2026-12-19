@@ -23,27 +23,33 @@ public static unsafe class OsLinuxLaws {
         public nint Ring { get; }
         public const int RingCapacity = 256;
 
-        /// <summary>The os module, and with <paramref name="gpu"/> the gpu module bound to it through the Os interface.</summary>
-        public Loaded(bool gpu = false) {
+        /// <summary>The os module, with <paramref name="gpu"/> the gpu module bound to it through the Os interface, and with
+        /// <paramref name="frames"/> the node's Frames over both.</summary>
+        public Loaded(bool gpu = false, bool frames = false) {
+            gpu |= frames;
             var root = Path.Combine(Paths.Root, "src");
             var sources = new List<Source> { new("os.puck", File.ReadAllText(Path.Combine(root, "os", "os.puck"))), new("linux.puck", File.ReadAllText(Path.Combine(root, "os", "linux", "linux.puck"))) };
             if (gpu) {
                 sources.Add(new("gpu.puck", File.ReadAllText(Path.Combine(root, "gpu", "gpu.puck"))));
+            }
+            if (frames) {
+                sources.Add(new("bytes.puck", File.ReadAllText(Path.Combine(root, "std", "bytes.puck"))));
+                sources.Add(new("frames.puck", File.ReadAllText(Path.Combine(root, "node", "frames.puck"))));
             }
             Compiled = new Session().Compile([.. sources], false);
             Assert.True(Compiled.Succeeded, $"os.linux and gpu compile:\n{string.Join("\n", Compiled.Diagnostics)}");
             var linux = Compiled.Modules["Linux"];
             Assert.Equal("Os", linux.Implements, "os.linux implements the Os interface");
             Image = linux.Code!;
-            var entries = new List<CodeEntry> { new(linux.Image, Image.Imports.Select(Slot).ToArray()) };
+            order = ["Linux", .. gpu ? new[] { "Gpu" } : [], .. frames ? new[] { "Bytes", "Frames" } : []];
             if (gpu) {
                 var g = Compiled.Modules["Gpu"].Code!;
                 Assert.True(g.Imports.Where(i => i.Kind == ImportKind.Function).All(i => i.Interface == linux.Interface.Hash), "gpu's imports name the Os interface's hash, which os.linux carries");
-                entries.Add(new(Compiled.Modules["Gpu"].Image, g.Imports.Select(Slot).ToArray()));
             }
+            var entries = order.Select(m => new CodeEntry(Compiled.Modules[m].Image, Compiled.Modules[m].Code!.Imports.Select(Slot).ToArray())).ToList();
             var plan = Plans.Slice with { Code = entries.ToArray() };
             code = new ProductLaws.Mapping(plan, ProductLaws.Objects(Compiled));
-            host = Native.Load(HostPir, ["log", "now_ns", "sym", "object", "wait", "wake", "quiescent", "call0", "call1", "call2", "call3", "call4", "call5", "call6"], new Dictionary<string, nint> {
+            host = Native.Load(HostPir, ["log", "now_ns", "sym", "object", "wait", "wake", "quiescent", "call0", "call1", "call2", "call3", "call4", "call5", "call6", "call7", "call8"], new Dictionary<string, nint> {
                 ["host_log"] = (nint)(delegate* unmanaged<nint, ulong, void>)&Log,
                 ["host_now"] = (nint)(delegate* unmanaged<ulong>)&Now,
                 ["host_sym"] = (nint)(delegate* unmanaged<nint, nint, nint>)&Sym,
@@ -70,17 +76,22 @@ public static unsafe class OsLinuxLaws {
             *(uint*)Ring = RingCapacity;
         }
 
-        static CodeSlot Slot(PkmImport i) => i.Kind switch {
+        readonly string[] order;
+
+        CodeSlot Slot(PkmImport i) => i.Kind switch {
             ImportKind.DataCell => CodeSlot.DataCell,
             ImportKind.Platform => CodeSlot.PlatformThunk,
-            _ => new CodeSlot(0, i.Ordinal),     // a function import: the Os interface, which entry 0 implements
+            _ => new CodeSlot((uint)Array.FindIndex(order, m => Compiled.Modules[m].Interface.Hash == i.Interface), i.Ordinal),
         };
 
         /// <summary>The export of the Os interface by its name, called with the Puck ABI.</summary>
         public long Call(string export, params long[] args) => CallIn("Linux", 0, export, args);
 
         /// <summary>The gpu module's export by its name.</summary>
-        public long Gpu(string export, params long[] args) => CallIn("Gpu", 1, export, args);
+        public long Gpu(string export, params long[] args) => CallIn("Gpu", (uint)Array.IndexOf(order, "Gpu"), export, args);
+
+        /// <summary>The node's Frames' export by its name.</summary>
+        public long Frames(string export, params long[] args) => CallIn("Frames", (uint)Array.IndexOf(order, "Frames"), export, args);
 
         long CallIn(string module, uint entry, string export, long[] args) {
             var ordinal = Compiled.Modules[module].Interface.Exports.Select((e, i) => (e, i)).Single(x => x.e.Name == export).i;
@@ -200,6 +211,16 @@ public static unsafe class OsLinuxLaws {
 
         fn @call6(%f: ptr, %a: u64, %b: u64, %c: u64, %d: u64, %e: u64, %g: u64) -> (u64) effect node {
           %r = callptr puck %f(%a, %b, %c, %d, %e, %g) -> (u64)
+          return %r
+        }
+
+        fn @call7(%f: ptr, %a: u64, %b: u64, %c: u64, %d: u64, %e: u64, %g: u64, %h: u64) -> (u64) effect node {
+          %r = callptr puck %f(%a, %b, %c, %d, %e, %g, %h) -> (u64)
+          return %r
+        }
+
+        fn @call8(%f: ptr, %a: u64, %b: u64, %c: u64, %d: u64, %e: u64, %g: u64, %h: u64, %i: u64) -> (u64) effect node {
+          %r = callptr puck %f(%a, %b, %c, %d, %e, %g, %h, %i) -> (u64)
           return %r
         }
         """;

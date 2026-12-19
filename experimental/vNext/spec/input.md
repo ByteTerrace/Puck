@@ -227,18 +227,28 @@ os module knows nothing of seats. The ring is the node's memory, 64-aligned: a h
 64  events[capacity]   event n lies at n mod capacity: {u16 kind, u16 code, u32 device, i32 value, u32 milliseconds}
 ```
 
+The node sets `capacity` before the platform's first pump. The platform writes nothing while it is zero.
+`milliseconds` counts time since the os module opened, modulo 2³², for latency figures only.
+
 The platform thread writes the event and then `written`; the node reads the event and then writes `read`. A plain aligned
 store releases and a plain load acquires (`spec/pir.md` §3.4), so neither waits. With `written - read = capacity` the
 platform drops the event.
 
 | Kind | Code | Value |
 |---|---|---|
-| 1 pad axis | 0 left x, 1 left y, 3 right x, 4 right y | −32767 to 32767 |
-| 2 pad button | the Linux evdev key, on every OS: `0x130` (south) to `0x13f` | 1 down, 0 up |
+| 1 pad axis | 0 left x, 1 left y, 3 right x, 4 right y | −32767 to 32767, positive y down |
+| 1 pad trigger | 2 left, 5 right | 0 to 32767 |
+| 2 pad button | Linux evdev key on every OS, `0x130` (south) to `0x13f`, D-pad up/down/left/right `0x220` to `0x223` | 1 down, 0 up |
+| 3 key | platform key code (Windows virtual key on Win32) | 1 down, 0 up |
+| 4 text | UTF-8 byte count, 1 to 4 | one scalar in memory order, unused bytes zero |
+| 5 pointer | 0 position | signed client x low and y high, 16 bits each |
+| 5 wheel | 1 vertical, 2 horizontal | signed wheel delta |
+| 6 pointer button | left 1, right 2, middle 3, X1 4, X2 5 | 1 down, 0 up |
 | 7 window | 1 size; 2 close | size: width × 2¹⁶ + height; close: 0 |
 
 `device` is the platform's name for the device, constant while it is connected. The node numbers pads in the order they
-are first heard from, and seat `n` takes pad `n`. A `Stick` takes the left axes, and bit `code − 0x130` of `buttons`.
+are first heard from, and seat `n` takes pad `n`. A `Stick` takes the left axes and maps buttons `0x130` to `0x13f`
+to bit `code − 0x130` of `buttons`. Other events have no seat mapping in the slice.
 
 ## Refusals
 

@@ -24,24 +24,47 @@ public static class Linker {
     public const ulong ForeignStack = 64 * 1024;
 
     /// <summary>
-    /// Compiles the functions <paramref name="roots"/> reach. An executable links several modules into one text, where
-    /// another module's export is a direct call; an image is one module, and reaches another through a binding slot.
+    /// The modules an executable links, as one: the first module's names stand as they are, another's are
+    /// <c>Module.name</c>, and a call of another module's export is a call like any other.
+    /// </summary>
+    public static Module Merge(IReadOnlyList<Module> modules) {
+        Module Own(Module m, int index) {
+            string Named(string name) => index == 0 ? name : $"{m.Name}.{name}";
+            var exports = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var e in m.Externals.Where(e => e.Convention == Convention.Puck)) {
+                if (Enumerable.Range(0, modules.Count).FirstOrDefault(i => modules[i].Name == e.Library, -1) is >= 0 and var i) {
+                    exports.Add(e.Name, i == 0 ? e.Symbol : $"{e.Library}.{e.Symbol}");
+                }
+            }
+            string Symbol(string name) => exports.GetValueOrDefault(name) ?? Named(name);
+            Region Over(Region r) => r with {
+                Body = r.Body.Select(i => Rewrite.Map(i, v => v, v => v, Over) switch {
+                    Call c => c with { Callee = Symbol(c.Callee) }, Lookup l => l with { Table = Named(l.Table) }, AddressOf a => a with { Symbol = Named(a.Symbol) }, var same => same,
+                }).ToArray(),
+            };
+            return m with {
+                Functions = m.Functions.Where(f => f.Stage == Stage.None && f.Effect != Effect.Gpu).Select(f => f with { Name = Named(f.Name), Body = Over(f.Body) }).ToArray(),
+                Tables = m.Tables.Select(t => t with { Name = Named(t.Name) }).ToArray(),
+                Cells = m.Cells.Select(Named).ToArray(),
+                // One that is left names a module nothing gave: Compile says so where the program reaches it.
+                Externals = m.Externals.Where(e => !exports.ContainsKey(e.Name)).Select(e => e with { Name = Named(e.Name) }).ToArray(),
+            };
+        }
+        var own = modules.Select(Own).ToList();
+        return new Module(modules[0].Name, Seq<PushBlock>.Empty, own.SelectMany(m => m.Functions).ToArray()) {
+            Tables = own.SelectMany(m => m.Tables).ToArray(), Cells = own.SelectMany(m => m.Cells).ToArray(), Externals = own.SelectMany(m => m.Externals).ToArray(),
+        };
+    }
+
+    /// <summary>
+    /// Compiles the functions <paramref name="roots"/> reach. An executable holds all it calls but the platform's functions
+    /// (<see cref="Merge"/>); an image reaches another module through a binding slot.
     /// </summary>
     /// <param name="platform">An executable's platform convention, for its <c>c</c> calls (this host's when not given).</param>
-    public static MachineCode Compile(IReadOnlyList<Module> modules, IEnumerable<string> roots, bool executable, Func<External, ulong>? importStack = null, Convention? platform = null) {
+    public static MachineCode Compile(Module module, IEnumerable<string> roots, bool executable, Func<External, ulong>? importStack = null, Convention? platform = null) {
         var target = platform ?? (OperatingSystem.IsWindows() ? Convention.Win64 : Convention.SysV);
-        var functions = new Dictionary<string, (Module Module, Function Function)>(StringComparer.Ordinal);
-        for (var m = 0; m < modules.Count; m++) {
-            foreach (var f in modules[m].Functions.Where(f => f.Stage == Stage.None && f.Effect != Effect.Gpu)) {
-                functions.Add(Qualified(modules, m, f.Name), (modules[m], f));
-            }
-        }
-        var imports = new List<External>();
-        for (var m = 0; m < modules.Count; m++) {
-            foreach (var e in modules[m].Externals.Where(e => !executable || e.Convention != Convention.Puck)) {
-                imports.Add(e with { Name = Qualified(modules, m, e.Name) });
-            }
-        }
+        var functions = module.Functions.Where(f => f.Stage == Stage.None && f.Effect != Effect.Gpu).ToDictionary(f => f.Name, StringComparer.Ordinal);
+        var imports = module.Externals.Where(e => !executable || e.Convention != Convention.Puck).ToList();
         var made = new Dictionary<string, FunctionCode>(StringComparer.Ordinal);
         var platforms = new List<Signature>();
         var order = new List<string>();
@@ -73,7 +96,7 @@ public static class Linker {
                 return Thunks.MakeOutbound(Signature.Parse(name[4..]));
             }
             if (name.StartsWith("in ", StringComparison.Ordinal)) {
-                var (_, g) = functions[name[3..]];
+                var g = functions[name[3..]];
                 return Thunks.MakeInbound(name[3..], g.Inbound, SignatureOf(g).Args, SignatureOf(g).Result);
             }
             if (Routines.Make(name, target) is { } routine) {
@@ -84,14 +107,10 @@ public static class Linker {
                 return Thunks.MakeStart(exit.Convention == Convention.Win64, exit.Name);
             }
             if (!functions.TryGetValue(name, out var f)) {
-                throw new Refusal("PIR09", $"nothing linked defines @{name}; give the module that exports it");
+                throw new Refusal("PIR09", module.Externals.FirstOrDefault(e => e.Name == name) is { } missing
+                    ? $"@{missing.Symbol} is in module '{missing.Library}', which is not linked; give its source too" : $"nothing linked defines @{name}; give the module that exports it");
             }
-            var code = Emitter.Emit(Selector.Select(f.Module, f.Function, executable, target));
-            return code with {
-                Name = name,
-                Fixups = [.. code.Fixups.Select(x => x with { Target = Resolve(modules, f.Module, x.Target) })],
-                Callees = [.. code.Callees.Select(c => Resolve(modules, f.Module, new Symbol(SymbolKind.Function, c)).Name)],
-            };
+            return Emitter.Emit(Selector.Select(module, f, executable, target));
         }
 
         var text = new List<byte>();
@@ -115,54 +134,31 @@ public static class Linker {
         }
         var tables = new List<byte>();
         var tableOffsets = new Dictionary<string, int>(StringComparer.Ordinal);
-        for (var m = 0; m < modules.Count; m++) {
-            foreach (var t in modules[m].Tables) {
-                while (tables.Count % 16 != 0) {
-                    tables.Add(0);
-                }
-                tableOffsets.Add(Qualified(modules, m, t.Name), tables.Count);
-                foreach (var v in t.Values) {
-                    tables.AddRange(BitConverter.GetBytes(v).AsSpan(0, Selector.Size(t.Element.Kind)));
-                }
+        foreach (var t in module.Tables) {
+            while (tables.Count % 16 != 0) {
+                tables.Add(0);
+            }
+            tableOffsets.Add(t.Name, tables.Count);
+            foreach (var v in t.Values) {
+                tables.AddRange(BitConverter.GetBytes(v).AsSpan(0, Selector.Size(t.Element.Kind)));
             }
         }
-        return new MachineCode(bytes, [.. tables], placed, [.. fixups.Where(x => x.Target.Kind != SymbolKind.Function)], tableOffsets, imports,
-            [.. modules.SelectMany((m, i) => m.Cells.Select(c => Qualified(modules, i, c)))], platforms);
+        return new MachineCode(bytes, [.. tables], placed, [.. fixups.Where(x => x.Target.Kind != SymbolKind.Function)], tableOffsets, imports, module.Cells, platforms);
 
         ulong StackOf(string name) {
             var code = made[name];
             var deepest = code.Callees.Where(made.ContainsKey).Select(StackOf).DefaultIfEmpty(0UL).Max();
             if (functions.TryGetValue(name, out var f)) {
-                foreach (var i in Instructions(f.Function.Body)) {
+                foreach (var i in Rewrite.All(f.Body)) {
                     if (i is CallPointer) {
                         deepest = Math.Max(deepest, ForeignStack);
-                    } else if (i is Call c && f.Module.Externals.FirstOrDefault(e => e.Name == c.Callee) is { } e && !(executable && e.Convention == Convention.Puck)) {
+                    } else if (i is Call c && module.Externals.FirstOrDefault(e => e.Name == c.Callee) is { } e) {
                         deepest = Math.Max(deepest, e.Convention == Convention.Puck ? importStack?.Invoke(e) ?? ForeignStack : ForeignStack);
                     }
                 }
             }
             return (ulong)code.FrameBytes + deepest;
         }
-    }
-
-    static IEnumerable<Instr> Instructions(Region r) => r.Body.SelectMany(i => i.Regions.SelectMany(Instructions).Prepend(i));
-
-    /// <summary>In an executable each module's names are its own; the first module's stand as they are.</summary>
-    static string Qualified(IReadOnlyList<Module> modules, int module, string name) => module == 0 ? name : $"{modules[module].Name}.{name}";
-
-    static Symbol Resolve(IReadOnlyList<Module> modules, Module from, Symbol s) {
-        var index = Enumerable.Range(0, modules.Count).First(i => ReferenceEquals(modules[i], from));
-        if (index == 0 && !(s.Kind == SymbolKind.Function && from.Externals.Any(e => e.Name == s.Name))) {
-            return s;
-        }
-        if (s.Name.StartsWith("out ", StringComparison.Ordinal) || Routines.Names(s)) {
-            return s;
-        }
-        if (s.Kind == SymbolKind.Function && from.Externals.FirstOrDefault(e => e.Name == s.Name) is { } e) {
-            var target = Enumerable.Range(0, modules.Count).FirstOrDefault(i => modules[i].Name == e.Library, -1);
-            return target < 0 ? throw new Refusal("PIR09", $"@{e.Name} is in module '{e.Library}', which is not linked; give its source too") : s with { Name = Qualified(modules, target, e.Symbol) };
-        }
-        return s.Name.StartsWith("in ", StringComparison.Ordinal) ? s with { Name = "in " + Qualified(modules, index, s.Name[3..]) } : s with { Name = Qualified(modules, index, s.Name) };
     }
 
     /// <summary>A function's signature, for an export or an inbound thunk.</summary>

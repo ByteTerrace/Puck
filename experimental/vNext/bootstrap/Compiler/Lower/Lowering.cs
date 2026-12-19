@@ -690,7 +690,7 @@ public sealed class Lowering {
 public static class Optimizer {
     public static Module Run(Module m) => m with { Functions = m.Functions.Select(Clean).ToArray() };
 
-    static Function Clean(Function f) {
+    public static Function Clean(Function f) {
         while (true) {
             var used = new HashSet<string>(StringComparer.Ordinal);
             Collect(f.Body, used);
