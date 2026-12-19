@@ -57,8 +57,8 @@ export enum PrimitiveTopology: i32 { point_list = 0 triangle_list = 3 }
 export set QueueFlags: u32 { none = 0 graphics = 1 }
 
 export enum Result: i32 {
-  error_out_of_date_khr = -1000001004 error_surface_lost_khr = -1000000000 success = 0 not_ready = 1 timeout = 2
-  suboptimal_khr = 1000001003
+  error_out_of_date_khr = -1000001004 error_native_window_in_use_khr = -1000000001 error_surface_lost_khr = -1000000000
+  error_device_lost = -4 success = 0 not_ready = 1 timeout = 2 suboptimal_khr = 1000001003
 }
 
 export set SampleCountFlags: u32 { none = 0 count_1 = 1 }
@@ -67,27 +67,22 @@ export set ShaderStageFlags: u32 { none = 0 vertex = 1 fragment = 0x10 }
 
 export enum StructureType: i32 {
   application_info = 0 instance_create_info = 1 device_queue_create_info = 2 device_create_info = 3
-  fence_create_info = 8 semaphore_create_info = 9
-  image_view_create_info = 15 shader_module_create_info = 16 pipeline_shader_stage_create_info = 18
-  pipeline_vertex_input_state_create_info = 19
+  fence_create_info = 8 semaphore_create_info = 9 image_view_create_info = 15 shader_module_create_info = 16
+  pipeline_shader_stage_create_info = 18 pipeline_vertex_input_state_create_info = 19
   pipeline_input_assembly_state_create_info = 20 pipeline_viewport_state_create_info = 22
-  pipeline_rasterization_state_create_info = 23
-  pipeline_multisample_state_create_info = 24 pipeline_color_blend_state_create_info = 26
-  pipeline_dynamic_state_create_info = 27
-  graphics_pipeline_create_info = 28 pipeline_layout_create_info = 30 command_pool_create_info = 39
-  command_buffer_allocate_info = 40
+  pipeline_rasterization_state_create_info = 23 pipeline_multisample_state_create_info = 24
+  pipeline_color_blend_state_create_info = 26 pipeline_dynamic_state_create_info = 27 graphics_pipeline_create_info = 28
+  pipeline_layout_create_info = 30 command_pool_create_info = 39 command_buffer_allocate_info = 40
   command_buffer_begin_info = 42 physical_device_vulkan_1_3_features = 53 swapchain_create_info_khr = 1000001000
-  present_info_khr = 1000001001
-  rendering_info = 1000044000 rendering_attachment_info = 1000044001 pipeline_rendering_create_info = 1000044002
-  physical_device_surface_info_2_khr = 1000119000 surface_capabilities_2_khr = 1000119001
-  physical_device_pipeline_executable_properties_features_khr = 1000269000 pipeline_info_khr = 1000269001
-  pipeline_executable_info_khr = 1000269003
-  pipeline_executable_statistic_khr = 1000269004 image_memory_barrier_2 = 1000314002 dependency_info = 1000314003
-  submit_info_2 = 1000314004
-  semaphore_submit_info = 1000314005 command_buffer_submit_info = 1000314006
-  surface_capabilities_present_id_2_khr = 1000479000
-  present_id_2_khr = 1000479001 physical_device_present_id_2_features_khr = 1000479002
-  surface_capabilities_present_wait_2_khr = 1000480000
+  present_info_khr = 1000001001 rendering_info = 1000044000 rendering_attachment_info = 1000044001
+  pipeline_rendering_create_info = 1000044002 physical_device_surface_info_2_khr = 1000119000
+  surface_capabilities_2_khr = 1000119001 physical_device_pipeline_executable_properties_features_khr = 1000269000
+  pipeline_info_khr = 1000269001 pipeline_executable_info_khr = 1000269003
+  pipeline_executable_statistic_khr = 1000269004
+  image_memory_barrier_2 = 1000314002 dependency_info = 1000314003
+  submit_info_2 = 1000314004 semaphore_submit_info = 1000314005 command_buffer_submit_info = 1000314006
+  surface_capabilities_present_id_2_khr = 1000479000 present_id_2_khr = 1000479001
+  physical_device_present_id_2_features_khr = 1000479002 surface_capabilities_present_wait_2_khr = 1000480000
   physical_device_present_wait_2_features_khr = 1000480001 present_wait_2_info_khr = 1000480002
 }
 
@@ -106,8 +101,7 @@ export struct ApplicationInfo {
 
 export struct InstanceCreateInfo {
   sType: StructureType pNext: ptr flags: u32 pApplicationInfo: ptr enabledLayerCount: u32 ppEnabledLayerNames: ptr
-  enabledExtensionCount: u32
-  ppEnabledExtensionNames: ptr
+  enabledExtensionCount: u32 ppEnabledExtensionNames: ptr
 }
 
 export struct ExtensionProperties { extensionName: [u8; 256] specVersion: u32 }
@@ -115,22 +109,19 @@ export struct ExtensionProperties { extensionName: [u8; 256] specVersion: u32 }
 // limits is a VkPhysicalDeviceLimits, sparseProperties is a VkPhysicalDeviceSparseProperties.
 export struct PhysicalDeviceProperties {
   apiVersion: u32 driverVersion: u32 vendorID: u32 deviceID: u32 deviceType: i32 deviceName: [u8; 256]
-  pipelineCacheUUID: [u8; 16] limits: [u64; 63]
-  sparseProperties: [u32; 5]
+  pipelineCacheUUID: [u8; 16] limits: [u64; 63] sparseProperties: [u32; 5]
 }
 
 export struct QueueFamilyProperties {
   queueFlags: QueueFlags queueCount: u32 timestampValidBits: u32 minImageTransferGranularity: Extent3D
 }
 
-// memoryHeaps is a VkMemoryHeap.
 export struct SurfaceFormatKHR { format: Format colorSpace: ColorSpaceKHR }
 
 export struct SurfaceCapabilitiesKHR {
   minImageCount: u32 maxImageCount: u32 currentExtent: Extent2D minImageExtent: Extent2D maxImageExtent: Extent2D
-  maxImageArrayLayers: u32
-  supportedTransforms: u32 currentTransform: u32 supportedCompositeAlpha: CompositeAlphaFlagsKHR
-  supportedUsageFlags: ImageUsageFlags
+  maxImageArrayLayers: u32 supportedTransforms: u32 currentTransform: u32
+  supportedCompositeAlpha: CompositeAlphaFlagsKHR supportedUsageFlags: ImageUsageFlags
 }
 
 export struct PhysicalDeviceSurfaceInfo2KHR { sType: StructureType pNext: ptr surface: u64 }
@@ -147,17 +138,14 @@ export struct DeviceQueueCreateInfo {
 
 export struct DeviceCreateInfo {
   sType: StructureType pNext: ptr flags: u32 queueCreateInfoCount: u32 pQueueCreateInfos: ptr enabledLayerCount: u32
-  ppEnabledLayerNames: ptr
-  enabledExtensionCount: u32 ppEnabledExtensionNames: ptr pEnabledFeatures: ptr
+  ppEnabledLayerNames: ptr enabledExtensionCount: u32 ppEnabledExtensionNames: ptr pEnabledFeatures: ptr
 }
 
 export struct PhysicalDeviceVulkan13Features {
   sType: StructureType pNext: ptr robustImageAccess: u32 inlineUniformBlock: u32
-  descriptorBindingInlineUniformBlockUpdateAfterBind: u32
-  pipelineCreationCacheControl: u32 privateData: u32 shaderDemoteToHelperInvocation: u32 shaderTerminateInvocation: u32
-  subgroupSizeControl: u32
-  computeFullSubgroups: u32 synchronization2: u32 textureCompressionASTC_HDR: u32
-  shaderZeroInitializeWorkgroupMemory: u32 dynamicRendering: u32
+  descriptorBindingInlineUniformBlockUpdateAfterBind: u32 pipelineCreationCacheControl: u32 privateData: u32
+  shaderDemoteToHelperInvocation: u32 shaderTerminateInvocation: u32 subgroupSizeControl: u32 computeFullSubgroups: u32
+  synchronization2: u32 textureCompressionASTC_HDR: u32 shaderZeroInitializeWorkgroupMemory: u32 dynamicRendering: u32
   shaderIntegerDotProduct: u32 maintenance4: u32
 }
 
@@ -197,10 +185,9 @@ export struct FenceCreateInfo { sType: StructureType pNext: ptr flags: FenceCrea
 
 export struct SwapchainCreateInfoKHR {
   sType: StructureType pNext: ptr flags: SwapchainCreateFlagsKHR surface: u64 minImageCount: u32 imageFormat: Format
-  imageColorSpace: ColorSpaceKHR
-  imageExtent: Extent2D imageArrayLayers: u32 imageUsage: ImageUsageFlags imageSharingMode: i32
-  queueFamilyIndexCount: u32 pQueueFamilyIndices: ptr
-  preTransform: u32 compositeAlpha: CompositeAlphaFlagsKHR presentMode: PresentModeKHR clipped: u32 oldSwapchain: u64
+  imageColorSpace: ColorSpaceKHR imageExtent: Extent2D imageArrayLayers: u32 imageUsage: ImageUsageFlags
+  imageSharingMode: i32 queueFamilyIndexCount: u32 pQueueFamilyIndices: ptr preTransform: u32
+  compositeAlpha: CompositeAlphaFlagsKHR presentMode: PresentModeKHR clipped: u32 oldSwapchain: u64
 }
 
 export struct ImageSubresourceRange {
@@ -213,7 +200,6 @@ export struct ImageViewCreateInfo {
   subresourceRange: ImageSubresourceRange
 }
 
-// imageOffset is a VkOffset3D.
 export struct ShaderModuleCreateInfo { sType: StructureType pNext: ptr flags: u32 codeSize: u64 pCode: ptr }
 
 export struct PushConstantRange { stageFlags: ShaderStageFlags offset: u32 size: u32 }
@@ -229,8 +215,7 @@ export struct PipelineShaderStageCreateInfo {
 
 export struct PipelineVertexInputStateCreateInfo {
   sType: StructureType pNext: ptr flags: u32 vertexBindingDescriptionCount: u32 pVertexBindingDescriptions: ptr
-  vertexAttributeDescriptionCount: u32
-  pVertexAttributeDescriptions: ptr
+  vertexAttributeDescriptionCount: u32 pVertexAttributeDescriptions: ptr
 }
 
 export struct PipelineInputAssemblyStateCreateInfo {
@@ -243,21 +228,18 @@ export struct PipelineViewportStateCreateInfo {
 
 export struct PipelineRasterizationStateCreateInfo {
   sType: StructureType pNext: ptr flags: u32 depthClampEnable: u32 rasterizerDiscardEnable: u32 polygonMode: i32
-  cullMode: u32 frontFace: i32
-  depthBiasEnable: u32 depthBiasConstantFactor: float32 depthBiasClamp: float32 depthBiasSlopeFactor: float32
-  lineWidth: float32
+  cullMode: u32 frontFace: i32 depthBiasEnable: u32 depthBiasConstantFactor: float32 depthBiasClamp: float32
+  depthBiasSlopeFactor: float32 lineWidth: float32
 }
 
 export struct PipelineMultisampleStateCreateInfo {
   sType: StructureType pNext: ptr flags: u32 rasterizationSamples: SampleCountFlags sampleShadingEnable: u32
-  minSampleShading: float32
-  pSampleMask: ptr alphaToCoverageEnable: u32 alphaToOneEnable: u32
+  minSampleShading: float32 pSampleMask: ptr alphaToCoverageEnable: u32 alphaToOneEnable: u32
 }
 
 export struct PipelineColorBlendAttachmentState {
   blendEnable: u32 srcColorBlendFactor: i32 dstColorBlendFactor: i32 colorBlendOp: i32 srcAlphaBlendFactor: i32
-  dstAlphaBlendFactor: i32
-  alphaBlendOp: i32 colorWriteMask: ColorComponentFlags
+  dstAlphaBlendFactor: i32 alphaBlendOp: i32 colorWriteMask: ColorComponentFlags
 }
 
 export struct PipelineColorBlendStateCreateInfo {
@@ -271,16 +253,14 @@ export struct PipelineDynamicStateCreateInfo {
 
 export struct PipelineRenderingCreateInfo {
   sType: StructureType pNext: ptr viewMask: u32 colorAttachmentCount: u32 pColorAttachmentFormats: ptr
-  depthAttachmentFormat: Format
-  stencilAttachmentFormat: Format
+  depthAttachmentFormat: Format stencilAttachmentFormat: Format
 }
 
 export struct GraphicsPipelineCreateInfo {
   sType: StructureType pNext: ptr flags: PipelineCreateFlags stageCount: u32 pStages: ptr pVertexInputState: ptr
-  pInputAssemblyState: ptr
-  pTessellationState: ptr pViewportState: ptr pRasterizationState: ptr pMultisampleState: ptr pDepthStencilState: ptr
-  pColorBlendState: ptr
-  pDynamicState: ptr layout: u64 renderPass: u64 subpass: u32 basePipelineHandle: u64 basePipelineIndex: i32
+  pInputAssemblyState: ptr pTessellationState: ptr pViewportState: ptr pRasterizationState: ptr pMultisampleState: ptr
+  pDepthStencilState: ptr pColorBlendState: ptr pDynamicState: ptr layout: u64 renderPass: u64 subpass: u32
+  basePipelineHandle: u64 basePipelineIndex: i32
 }
 
 export struct PipelineInfoKHR { sType: StructureType pNext: ptr pipeline: u64 }
@@ -294,28 +274,23 @@ export struct PipelineExecutableStatisticKHR {
 
 export struct ImageMemoryBarrier2 {
   sType: StructureType pNext: ptr srcStageMask: PipelineStageFlags2 srcAccessMask: AccessFlags2
-  dstStageMask: PipelineStageFlags2
-  dstAccessMask: AccessFlags2 oldLayout: ImageLayout newLayout: ImageLayout srcQueueFamilyIndex: u32
-  dstQueueFamilyIndex: u32 image: u64
-  subresourceRange: ImageSubresourceRange
+  dstStageMask: PipelineStageFlags2 dstAccessMask: AccessFlags2 oldLayout: ImageLayout newLayout: ImageLayout
+  srcQueueFamilyIndex: u32 dstQueueFamilyIndex: u32 image: u64 subresourceRange: ImageSubresourceRange
 }
 
 export struct DependencyInfo {
   sType: StructureType pNext: ptr dependencyFlags: u32 memoryBarrierCount: u32 pMemoryBarriers: ptr
-  bufferMemoryBarrierCount: u32
-  pBufferMemoryBarriers: ptr imageMemoryBarrierCount: u32 pImageMemoryBarriers: ptr
+  bufferMemoryBarrierCount: u32 pBufferMemoryBarriers: ptr imageMemoryBarrierCount: u32 pImageMemoryBarriers: ptr
 }
 
 export struct RenderingAttachmentInfo {
   sType: StructureType pNext: ptr imageView: u64 imageLayout: ImageLayout resolveMode: u32 resolveImageView: u64
-  resolveImageLayout: ImageLayout
-  loadOp: AttachmentLoadOp storeOp: AttachmentStoreOp clearValue: ClearValue
+  resolveImageLayout: ImageLayout loadOp: AttachmentLoadOp storeOp: AttachmentStoreOp clearValue: ClearValue
 }
 
 export struct RenderingInfo {
   sType: StructureType pNext: ptr flags: u32 renderArea: Rect2D layerCount: u32 viewMask: u32 colorAttachmentCount: u32
-  pColorAttachments: ptr
-  pDepthAttachment: ptr pStencilAttachment: ptr
+  pColorAttachments: ptr pDepthAttachment: ptr pStencilAttachment: ptr
 }
 
 export struct SemaphoreSubmitInfo {
@@ -326,8 +301,7 @@ export struct CommandBufferSubmitInfo { sType: StructureType pNext: ptr commandB
 
 export struct SubmitInfo2 {
   sType: StructureType pNext: ptr flags: u32 waitSemaphoreInfoCount: u32 pWaitSemaphoreInfos: ptr
-  commandBufferInfoCount: u32
-  pCommandBufferInfos: ptr signalSemaphoreInfoCount: u32 pSignalSemaphoreInfos: ptr
+  commandBufferInfoCount: u32 pCommandBufferInfos: ptr signalSemaphoreInfoCount: u32 pSignalSemaphoreInfos: ptr
 }
 
 export struct PresentInfoKHR {
@@ -522,7 +496,6 @@ export fn startPresentWait2InfoKHR(s: &PresentWait2InfoKHR) {
   clear(p = &s, bytes = size(PresentWait2InfoKHR))
   s.sType = StructureType.present_wait_2_info_khr
 }
-
 /// Puts a structure after another in a chain (pNext, which every structure that begins with its type has second), and
 /// gives it: the next goes after it.
 export fn append(after: ptr, next: ptr) -> ptr {
@@ -664,6 +637,7 @@ foreign c {
     pStatistics: ptr,
   ) -> Result
   fn vkDeviceWaitIdle(device: ptr) -> Result
+  fn vkQueueWaitIdle(queue: ptr) -> Result
   fn vkGetDeviceQueue(device: ptr, queueFamilyIndex: u32, queueIndex: u32, pQueue: ptr)
 }
 
@@ -839,18 +813,14 @@ export fn destroySurfaceKHR(i: &Instance, surface: u64) {
 /// A device and the addresses of its commands, which loadDevice looks up once.
 export struct Device {
   handle: ptr createSwapchainKHR: ptr destroySwapchainKHR: ptr getSwapchainImagesKHR: ptr createImageView: ptr
-  destroyImageView: ptr
-  createSemaphore: ptr destroySemaphore: ptr createFence: ptr destroyFence: ptr waitForFences: ptr resetFences: ptr
-  acquireNextImageKHR: ptr
-  queuePresentKHR: ptr waitForPresent2KHR: ptr queueSubmit2: ptr cmdPipelineBarrier2: ptr cmdBeginRendering: ptr
-  cmdEndRendering: ptr
+  destroyImageView: ptr createSemaphore: ptr destroySemaphore: ptr createFence: ptr destroyFence: ptr
+  waitForFences: ptr resetFences: ptr acquireNextImageKHR: ptr queuePresentKHR: ptr
+  waitForPresent2KHR: ptr queueSubmit2: ptr cmdPipelineBarrier2: ptr cmdBeginRendering: ptr cmdEndRendering: ptr
   beginCommandBuffer: ptr endCommandBuffer: ptr resetCommandBuffer: ptr createCommandPool: ptr destroyCommandPool: ptr
-  allocateCommandBuffers: ptr
-  cmdBindPipeline: ptr cmdSetViewport: ptr cmdSetScissor: ptr cmdPushConstants: ptr cmdDraw: ptr createShaderModule: ptr
-  destroyShaderModule: ptr
-  createPipelineLayout: ptr destroyPipelineLayout: ptr createGraphicsPipelines: ptr destroyPipeline: ptr
-  getPipelineExecutablePropertiesKHR: ptr
-  getPipelineExecutableStatisticsKHR: ptr deviceWaitIdle: ptr getDeviceQueue: ptr
+  allocateCommandBuffers: ptr cmdBindPipeline: ptr cmdSetViewport: ptr cmdSetScissor: ptr cmdPushConstants: ptr
+  cmdDraw: ptr createShaderModule: ptr destroyShaderModule: ptr createPipelineLayout: ptr destroyPipelineLayout: ptr
+  createGraphicsPipelines: ptr destroyPipeline: ptr getPipelineExecutablePropertiesKHR: ptr
+  getPipelineExecutableStatisticsKHR: ptr deviceWaitIdle: ptr queueWaitIdle: ptr getDeviceQueue: ptr
 }
 
 export fn loadDevice(d: &Device, i: &Instance, device: ptr) {
@@ -902,6 +872,7 @@ export fn loadDevice(d: &Device, i: &Instance, device: ptr) {
     pName = "vkGetPipelineExecutableStatisticsKHR",
   )
   d.deviceWaitIdle = vkGetProcAddr(at = get, scope = d.handle, pName = "vkDeviceWaitIdle")
+  d.queueWaitIdle = vkGetProcAddr(at = get, scope = d.handle, pName = "vkQueueWaitIdle")
   d.getDeviceQueue = vkGetProcAddr(at = get, scope = d.handle, pName = "vkGetDeviceQueue")
 }
 
@@ -1206,6 +1177,9 @@ export fn getPipelineExecutableStatisticsKHR(
   )
 }
 export fn deviceWaitIdle(d: &Device) -> Result { return vkDeviceWaitIdle(at = d.deviceWaitIdle, device = d.handle) }
+export fn queueWaitIdle(d: &Device, queue: ptr) -> Result {
+  return vkQueueWaitIdle(at = d.queueWaitIdle, queue = queue)
+}
 export fn getDeviceQueue(d: &Device, queueFamilyIndex: u32, queueIndex: u32, pQueue: ptr) {
   vkGetDeviceQueue(
     at = d.getDeviceQueue,

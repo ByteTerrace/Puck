@@ -20,6 +20,13 @@ The selector and stub call `Cpu.lacks` before reading arguments. On failure they
 output and exit 1. If the write fails, a Windows GUI launch shows a message box and Linux tries standard error.
 Laws `std/processor-probe`, `x86/processor-baseline` and `stub/processor-refusal` exercise the checks and the report.
 
+## Disk check
+
+Before sweeping temporary files or publishing anything, the selector and stub try the store's own locks and, on Linux,
+directory sync. A launch holding `open` exclusively checks that a second handle can take neither kind of lock.
+An unsupported operation stops the launch with a message about moving the game folder. See
+[release §4](../../spec/release.md#the-disk).
+
 ## Quit
 
 The stub owns one quit word (HostTable entry 28, in the os module's cell) and listens for it once per process, before an
@@ -42,9 +49,11 @@ the header and all 120 retained identities, each with a 64-byte family and a che
 the current release; `Cas.replace_install` writes none larger, and both say which bound was passed (`stub/record-bounds`).
 `stub/quit-many-worlds` crosses the first 4 KiB with a checkpoint and relaunches, and `stub/promote-full` promotes a trial with the fullest record.
 
-On a duplicate write the store verifies the existing bytes and syncs the directory even on a match, since the previous
-writer may have died just after the rename. It replaces damaged bytes atomically with the verified temporary file.
+On a duplicate write the store verifies the existing bytes. Linux syncs the directories even on a match, since the
+previous writer may have died just after the rename. Windows requests write-through on the rename and flushes
+the renamed file. The store replaces damaged bytes atomically with the verified temporary file.
 
+Automatic saves need the world's lock. If the world started without it, the stub retries before each save.
 During play the stub remembers only checkpoints it created. Once a synced install record drops the older checkpoint
 for a second successor, the stub removes that checkpoint and then its own snapshot. A held file waits for the next
 save. A failed write may leave an unused object because it could also have repaired a previous save (`node/save-life`).
@@ -53,13 +62,13 @@ save. A failed write may leave an unused object because it could also have repai
 
 The selector and stub use `Cas.replace_install` for every install record write, including the first.
 `Cas.write_named` publishes the record and programs by the same rename. A failed lock acquisition refuses a write.
-The player can still run an existing release from a read-only store. The order and recovery cases are in
-[release §4](../../spec/release.md#4-the-install-record-and-the-selector) and `bootstrap/Laws/StubRecoveryLaws.cs`. On Windows
-the os module renames with POSIX semantics, so a reader that shares deletion is no obstacle, and `Cas` waits up to half a
-second for one that does not, then refuses (`REL23`, `spec/release.md` §4). `ready` touches no file: it starts
+The player can still run an existing release from a read-only store. See
+[release §4](../../spec/release.md#4-the-install-record-and-the-selector) and `stub/copies-record`. On Windows
+the os module requests POSIX semantics so a reader sharing deletion can finish on the old file. Where they are
+unavailable it uses `MoveFileExA`. `Cas` waits up to half a second for a blocking reader, then refuses (`REL23`).
+`ready` touches no file. It starts
 the promoter, a thread of the stub's that makes the trial the active stub and tries again until the node ends, and `settle`
-tries a last time. Laws `stub/record-held`, `stub/promote-held`, `stub/checkpoint-held`, `stub/selector-held`,
-`stub/ready-no-files` (what `ready`, `wait` and `quiescent` can reach, by the stub's calls) and `stub/ready-time`. On the Surface
+tries a last time. On the Surface
 (i7-1255U, 2026-12-18) `ready` takes 22 to 42 us, the record held or free.
 
 ## What it reads, and what bounds it

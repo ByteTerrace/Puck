@@ -20,14 +20,14 @@ fn entry(index: u32) -> ptr { return load(ptr, address(state)) + u64(index & 63)
 export fn enter(index: u32, a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
   let pins = address(state) + 8
   add(u64, pins, 1)
-  let at = entry(index)
+  let at = entry(index = index)
   let target = load(ptr, at)
   let closed = load(u64, at + 8)
   if load(u32, address(state) + 16) != 0 or load(u32, at + 20) == 0 or u64(target) == 0 {
     add(u64, pins, 0xFFFFFFFFFFFFFFFF)
     return closed
   }
-  let result = target6(target, a, b, c, d, e, f)
+  let result = target6(at = target, a = a, b = b, c = c, d = d, e = e, f = f)
   add(u64, pins, 0xFFFFFFFFFFFFFFFF)
   if load(u32, at + 16) & 0x100 == 0 { return 0 }
   return result
@@ -37,7 +37,7 @@ export fn enter(index: u32, a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u
 // or a class of more than six arguments (ABI04).
 export fn set(index: u32, class: u32, target: ptr, closed: u64) -> bool {
   if index > 63 or class & 15 > 6 or class & 0xFFFFFEF0 != 0 { return false }
-  let at = entry(index)
+  let at = entry(index = index)
   store(u32, at + 20, 0)
   store(ptr, at, target)
   store(u64, at + 8, closed)
@@ -55,7 +55,7 @@ export fn pinned() -> u64 { return add(u64, address(state) + 8, 0) }
 // After a swap: every gate is closed with no target, as the new node finds them until it registers its own with gate.
 export fn reset() {
   for i in 0..64 {
-    let at = entry(i)
+    let at = entry(index = i)
     store(u32, at + 20, 0)
     store(ptr, at, null)
   }

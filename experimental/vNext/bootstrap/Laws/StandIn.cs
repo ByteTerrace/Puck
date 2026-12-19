@@ -10,7 +10,7 @@ internal sealed unsafe partial class GpuStandIn : IDisposable {
         ("log", "ptr, u64", ""), ("now_ns", "", "u64"), ("sym", "ptr, ptr", "ptr"), ("object", "ptr, ptr", "ptr"), ("wait", "ptr, u32, u64", "u32"), ("wake", "ptr, u32", ""),
     ];
     static readonly int[] Arity = [0, 2, 3, 9];
-    static string[] Doors => [.. Host.Select(h => h.Name), "quiescent", .. Arity.Select(n => $"call{n}")];
+    static string[] Doors => [.. Host.Select(h => h.Name), "release", "quiescent", .. Arity.Select(n => $"call{n}")];
     // The host's entries as Puck functions over foreign host_*, and the doors, which enter a Puck function from this platform's convention.
     internal static string HostPir { get; } = Written();
 
@@ -23,6 +23,8 @@ internal sealed unsafe partial class GpuStandIn : IDisposable {
             s.Append($"\nextern @host_{name} {conv} \"test\" \"host_{name}\" ({takes}) -> ({gives}) effect node\n")
                 .Append($"\nfn @{name}({string.Join(", ", types.Select((t, i) => $"%a{i}: {t}"))}) -> ({gives}) effect node {{\n  {(gives == "" ? "" : "%r = ")}call @host_{name}({given}) -> ({gives})\n  return{(gives == "" ? "" : " %r")}\n}}\n");
         }
+        // Both stand-in hosts lend the same bytes on every object call and free them together.
+        s.Append("\nfn @release(%view: ptr) -> () effect node {\n  return\n}\n");
         s.Append("\nfn @quiescent() -> () effect node {\n  return\n}\n");
         foreach (var n in Arity) {
             s.Append($"\nfn @call{n}(%f: ptr{string.Concat(Enumerable.Range(0, n).Select(i => $", %a{i}: u64"))}) -> (u64) effect node {{\n  %r = callptr puck %f({string.Join(", ", Enumerable.Range(0, n).Select(i => $"%a{i}"))}) -> (u64)\n  return %r\n}}\n");
@@ -72,7 +74,7 @@ internal sealed unsafe partial class GpuStandIn : IDisposable {
         Table = Room(4096);
         HostTable.InterfaceHash.Bytes.CopyTo(new Span<byte>((void*)Table, 32));
         (*(uint*)(Table + 32), *(uint*)(Table + 36), *(uint*)(Table + 40), *(uint*)(Table + 44), *(uint*)(Table + 52)) = (1, 2, 1, 4096, (uint)HostTable.Entries.Count);
-        foreach (var name in Host.Select(h => h.Name).Append("quiescent")) Gives(name, Door.Value);
+        foreach (var name in Host.Select(h => h.Name).Append("release").Append("quiescent")) Gives(name, Door.Value);
     }
     // The host's entry of that name is this code's function.
     void Gives(string name, Native from) => *(nint*)(Table + HostTable.Offset(HostTable.Entries.ToList().FindIndex(e => e.Name == name))) = from.Body(name);

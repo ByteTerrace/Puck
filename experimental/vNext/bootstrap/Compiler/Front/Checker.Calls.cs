@@ -16,6 +16,11 @@ public sealed partial class Checker {
     }
 
     static readonly string[] Conversions = [.. Enum.GetValues<Kind>().Where(k => k is not (Kind.Bool or Kind.Snorm16 or Kind.Float16)).Select(k => k.Name)];
+    /// <summary>The functions of the language whose arguments are of one kind and have an order to mistake, and what they are named. The others take theirs by place.</summary>
+    static readonly Dictionary<string, string[]> ArgumentNames = new(StringComparer.Ordinal) {
+        ["swap_if"] = ["at", "expected", "value"], ["add_carry"] = ["a", "b", "carry"], ["sub_borrow"] = ["a", "b", "borrow"], ["cpuid"] = ["leaf", "subleaf"],
+        ["sha256_rnds2"] = ["hgdc", "feba", "words"], ["sha256_msg1"] = ["words", "next"], ["sha256_msg2"] = ["words", "last"],
+    };
     static readonly Dictionary<string, int> BuiltIns = new(StringComparer.Ordinal) {
         ["clamp"] = 3, ["min"] = 2, ["max"] = 2, ["abs"] = 1, ["round"] = 1, ["floor"] = 1, ["wrap"] = 1, ["sat"] = 1,
         ["shown"] = 1, ["corner"] = 1, ["load"] = 2, ["store"] = 3, ["stack"] = 1, ["address"] = 1, ["length"] = 1, ["size"] = 1,
@@ -52,7 +57,7 @@ public sealed partial class Checker {
     /// <summary>A type's name with arguments: a struct at an address or from its members, or an enum's value from a number.</summary>
     Expr TypeCall(Syntax s, Ty type) {
         if (type is Ty.Enum e) {
-            if (!Counted(s, $"{e}", 1)) {
+            if (!Counted(s, $"{e}", 1) || !ByName(s, $"{e}", null)) {
                 return UnknownValue;
             }
             var given = ArgumentsOf(s)[0].Value;
@@ -69,15 +74,41 @@ public sealed partial class Checker {
     }
 
     /// <summary>Checks a count of arguments; a fix adds zeros or cuts what is extra.</summary>
-    bool Counted(Syntax s, string name, int need, IReadOnlyList<Ty>? types = null, bool more = false) {
+    bool Counted(Syntax s, string name, int need, IReadOnlyList<Ty>? types = null, bool more = false, IReadOnlyList<string>? names = null) {
         var args = ArgumentsOf(s);
         if (args.Count == need || (more && args.Count > need)) {
             return true;
         }
         var list = s.Child(SyntaxKind.Arguments)!.Value;
-        var kept = args.Take(need).Select(a => a.Node.Text).Concat(Enumerable.Range(args.Count, Math.Max(0, need - args.Count)).Select(i => types is null ? "0" : Zero(types[i])));
+        var kept = args.Take(need).Select(a => a.Node.Text).Concat(Enumerable.Range(args.Count, Math.Max(0, need - args.Count)).Select(i => (names is null ? "" : $"{names[i]} = ") + (types is null ? "0" : Zero(types[i]))));
         Error("T018", s.Span, $"'{name}' takes {need} argument{(need == 1 ? "" : "s")}, and this gives {args.Count}", Replace(list.Span, $"({string.Join(", ", kept)})"));
         return false;
+    }
+
+    /// <summary>
+    /// Whether the arguments of a call say which they are, in the order the function declares them; or, where it takes them by their places, whether
+    /// none does. A first one may be a type, which has no name.
+    /// </summary>
+    bool ByName(Syntax s, string callee, IReadOnlyList<string>? names, int skip = 0) {
+        var args = ArgumentsOf(s);
+        var right = true;
+        foreach (var (a, i) in args.Select((a, i) => (a, i - skip))) {
+            if (names is null || i < 0) {
+                if (a.Name is not null) {
+                    Error("T033", a.Node.Span, names is null ? $"'{callee}' takes its arguments by their places, without names" : "a type stands first, without a name", Replace(a.Node.Span, a.Value.Text));
+                }
+            } else if (a.Name is null) {
+                diagnostics.Rewrite("T033", source, a.Node.Span, $"this argument of '{callee}' is its '{names[i]}'; a call says so", Insert(a.Node.Span.Start, $"{names[i]} = "));
+            } else if (a.Name != names[i]) {
+                var list = s.Child(SyntaxKind.Arguments)!.Value.Span;
+                var each = args.Skip(skip).ToLookup(x => x.Name);
+                Error("T033", a.Node.Span, names.Contains(a.Name) ? $"'{callee}' takes '{names[i]}' here and '{a.Name}' elsewhere; its arguments stand in the order it declares: {string.Join(", ", names)}" : $"'{callee}' has no '{a.Name}'; this argument is its '{names[i]}'",
+                    names.All(n => each[n].Count() == 1) ? Stand(list, $"({string.Join(", ", args.Take(skip).Select(x => x.Node.Text).Concat(names.Select(n => each[n].Single().Node.Text)))})") : Replace(a.Node.Token(TokenKind.Name)!.Value.Span, names[i]));
+                right = false;
+                break;
+            }
+        }
+        return right;
     }
 
     Expr FunctionCall(Syntax s, FunctionSymbol f) {
@@ -87,7 +118,7 @@ public sealed partial class Checker {
         if (f.Inbound != Convention.Puck) {
             return Bad("N008", s.Span, $"'{f.Name}' is entered by foreign code, not called; its address is address({f.Name})", Replace(s.Span, $"address({f.Name})"));
         }
-        if (!Counted(s, f.Name, f.Parameters.Count, f.Parameters.Select(p => p.Type).ToList())) {
+        if (!Counted(s, f.Name, f.Parameters.Count, f.Parameters.Select(p => p.Type).ToList(), names: f.Names) || !ByName(s, f.Name, f.Names)) {
             return UnknownValue;
         }
         var args = Arguments(s, f.Parameters.Select(p => p.Type).ToList());
@@ -111,7 +142,7 @@ public sealed partial class Checker {
         if (e.Library is null) {
             types.Insert(0, Ty.Ptr);
         }
-        if (!Counted(s, e.Name, types.Count, types, e.Variadic)) {
+        if (!Counted(s, e.Name, types.Count, types, e.Variadic, e.Names) || !ByName(s, e.Name, e.Names)) {
             return UnknownValue;
         }
         Node(s.Span, $"'{e.Name}' is a foreign call");
@@ -158,7 +189,7 @@ public sealed partial class Checker {
                 return import.Constant(name) is null ? NotExported(import, name, member.Span, "function", Stand(s.Span, "0")) : Bad("N008", callee.Span, $"'{callee.Text}' is a constant, not a function", Replace(s.Span, callee.Text));
             }
             var types = export.Parameters.ToList();
-            if (!Counted(s, $"{left.Text}.{name}", types.Count, types)) {
+            if (!Counted(s, $"{left.Text}.{name}", types.Count, types, names: export.Names) || !ByName(s, $"{left.Text}.{name}", export.Names)) {
                 return UnknownValue;
             }
             var args = Arguments(s, types);
@@ -182,7 +213,8 @@ public sealed partial class Checker {
         }
         var signature = Formats.Signature.Parse(entries[i].Signature);
         var want = signature.Args.Select(TypeOf).ToList();
-        if (!Counted(s, $"host.{name}", want.Count, want)) {
+        var names = entries[i].Names.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (!Counted(s, $"host.{name}", want.Count, want, names: names) || !ByName(s, $"host.{name}", names)) {
             return UnknownValue;
         }
         if (name == "sym" && !reachesOs) {
@@ -222,7 +254,7 @@ public sealed partial class Checker {
 
     Expr BuiltIn(Syntax s, string name, Ty? want) {
         var need = BuiltIns.GetValueOrDefault(name, 1);
-        if (!Counted(s, name, need)) {
+        if (!Counted(s, name, need) || !ByName(s, name, ArgumentNames.GetValueOrDefault(name), name == "swap_if" ? 1 : 0)) {
             return UnknownValue;
         }
         if (name == "xcr0") {

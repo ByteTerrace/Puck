@@ -12,7 +12,7 @@ public sealed class Parser {
         "true", "false", "null", "not", "and", "or", "old", "match",
     };
 
-    static readonly string[] Items = ["import", "input", "state", "const", "struct", "enum", "set", "tick", "migrate", "fn", "export", "foreign", "cell", "entry", "pass"];
+    static readonly string[] Items = ["import", "input", "state", "const", "struct", "enum", "set", "tick", "migrate", "fn", "positional", "export", "foreign", "cell", "entry", "pass"];
     static readonly string[] Tops = ["module", "interface", "world", "node"];
     static readonly string[] WorldItems = ["rate", "seat", "port", "export", "budget"];
     static readonly string[] NodeItems = ["os", "rate", "worlds", "retiring", "entry", "budget"];
@@ -223,9 +223,8 @@ public sealed class Parser {
         Expect(TokenKind.OpenBrace, "{");
         while (Kind is not (TokenKind.End or TokenKind.CloseBrace) && !StartsTop) {
             var f = Mark();
-            if (Is("fn")) {
-                Take();
-                DeclaredName("the function", "f");
+            if (Is("fn") || Is("positional")) {
+                Fn("the function", "f");
                 Parameters();
                 Result();
                 if (Is("node") || Is("pure")) {
@@ -281,7 +280,7 @@ public sealed class Parser {
                 case "state":
                     State();
                     break;
-                case "const" or "struct" or "enum" or "set" or "fn" or "export":
+                case "const" or "struct" or "enum" or "set" or "fn" or "positional" or "export":
                     Exportable(m);
                     break;
                 case "tick":
@@ -344,14 +343,22 @@ public sealed class Parser {
                 Enum(m);
                 break;
             default:
-                Keyword("fn");
-                DeclaredName("the function", "f");
+                Fn("the function", "f");
                 Parameters();
                 Result();
                 Block();
                 Close(m, SyntaxKind.Function);
                 break;
         }
+    }
+
+    /// <summary><c>fn name</c>, or <c>positional fn name</c> of one that is called by its arguments' places.</summary>
+    void Fn(string what, string example) {
+        if (Is("positional")) {
+            Take();
+        }
+        Keyword("fn");
+        DeclaredName(what, example);
     }
 
     /// <summary><c>retired a, b</c>: names that were fields or members here and are never used again.</summary>
@@ -514,7 +521,7 @@ public sealed class Parser {
         Accept(TokenKind.String);
         Expect(TokenKind.OpenBrace, "{");
         while (Kind is not (TokenKind.End or TokenKind.CloseBrace)) {
-            if (!Is("fn")) {
+            if (!Is("fn") && !Is("positional")) {
                 if (StartsItem()) {
                     break;
                 }
@@ -522,8 +529,7 @@ public sealed class Parser {
                 continue;
             }
             var f = Mark();
-            Take();
-            DeclaredName("the foreign function", "Function");
+            Fn("the foreign function", "Function");
             Parameters();
             Result();
             if (Is("as")) {
@@ -1024,9 +1030,12 @@ public sealed class Parser {
         Close(m, SyntaxKind.Conditional);
     }
 
-    int Precedence() => Kind switch {
-        TokenKind.Name => Word switch { "or" => 1, "and" => 2, _ => 0 },
-        TokenKind.Equal or TokenKind.NotEqual or TokenKind.Less or TokenKind.LessEqual or TokenKind.Greater or TokenKind.GreaterEqual => 4,
+    /// <summary>The precedence of the comparisons.</summary>
+    internal const int Compares = 4;
+
+    internal static int Precedence(TokenKind kind, string word) => kind switch {
+        TokenKind.Name => word switch { "or" => 1, "and" => 2, _ => 0 },
+        TokenKind.Equal or TokenKind.NotEqual or TokenKind.Less or TokenKind.LessEqual or TokenKind.Greater or TokenKind.GreaterEqual => Compares,
         TokenKind.Pipe => 5,
         TokenKind.Caret => 6,
         TokenKind.Ampersand => 7,
@@ -1036,19 +1045,34 @@ public sealed class Parser {
         _ => 0,
     };
 
-    void Climb(int minimum) {
+    /// <summary>
+    /// Whether an operand of one operator has another at its top and no parentheses: <c>and</c> in <c>or</c>, and arithmetic or another of them in the
+    /// bitwise operators and the shifts. Languages read these in different orders, and readers with them.
+    /// </summary>
+    static bool Unclear(int op, int operand) => operand != 0 && operand != op && (op >> 8) switch { 1 => operand >> 8 == 2, >= 5 and <= 8 => operand >> 8 >= 5, _ => false };
+
+    void Parenthesized(Span operand) =>
+        diagnostics.Rewrite("S010", source, operand, "parentheses say which of two operators comes first", new Edit(Span.At(operand.Start), "("), new Edit(Span.At(operand.End), ")"));
+
+    /// <summary>Reads operators of at least this precedence, and gives the last one it took, which is at the top: its precedence and its token; 0 for a value without one.</summary>
+    int Climb(int minimum) {
         var m = Mark();
+        var (begin, top) = (tokens[at].Start, 0);
         Prefix();
         var compared = false;
         var right = Span.At(AfterPrevious);
         while (true) {
-            var p = Precedence();
+            var p = Precedence(Kind, Word);
             var doubled = Kind is TokenKind.Ampersand or TokenKind.Pipe && KindAt(1) == Kind && tokens[at + 1].Trivia == 0;
             if (doubled) {
                 p = Kind == TokenKind.Ampersand ? 2 : 1;
             }
             if (p == 0 || p < minimum) {
-                return;
+                return top;
+            }
+            var op = p << 8 | (int)Kind;
+            if (Unclear(op, top)) {
+                Parenthesized(new Span(begin, AfterPrevious));
             }
             if (doubled) {
                 var word = Kind == TokenKind.Ampersand ? "and" : "or";
@@ -1056,7 +1080,7 @@ public sealed class Parser {
                 Report("S007", both, $"write '{word}', not '{source.Slice(both)}'", new Edit(both, word));
                 Take();
             }
-            if (p == 4) {
+            if (p == Compares) {
                 if (compared) {
                     Report("S008", tokens[at].Span, "comparisons do not chain; join two with 'and'", new Edit(Span.At(tokens[at].Start), $"and {source.Slice(right)} "));
                 }
@@ -1064,8 +1088,12 @@ public sealed class Parser {
             }
             Take();
             var start = tokens[at].Start;
-            Climb(p + 1);
+            var operand = Climb(p + 1);
             right = new Span(Math.Min(start, AfterPrevious), AfterPrevious);
+            if (Unclear(op, operand)) {
+                Parenthesized(right);
+            }
+            top = op;
             Close(m, SyntaxKind.Binary);
         }
     }
@@ -1091,6 +1119,23 @@ public sealed class Parser {
 
     /// <summary>Whether the token stands on a later line than the one before it.</summary>
     bool OnNewLine => source.Text.AsSpan(tokens[at].Start - tokens[at].Trivia, tokens[at].Trivia).Contains('\n');
+
+    /// <summary>The token the call being read has its first argument at.</summary>
+    int firstArgument = -1;
+
+    /// <summary>Whether a '[' where a value may stand begins a type: it has a ';' of its own, or no ',' and is a call's first argument or called itself.</summary>
+    bool StartsType {
+        get {
+            var (i, level) = (at, 0);
+            do {
+                level += tokens[i].Kind is TokenKind.OpenParen or TokenKind.OpenBracket ? 1 : tokens[i].Kind is TokenKind.CloseParen or TokenKind.CloseBracket ? -1 : 0;
+                if (level == 1 && tokens[i].Kind is TokenKind.Semicolon or TokenKind.Comma) {
+                    return tokens[i].Kind == TokenKind.Semicolon;
+                }
+            } while (level > 0 && tokens[++i].Kind is not (TokenKind.End or TokenKind.OpenBrace or TokenKind.CloseBrace));
+            return level == 0 && (at == firstArgument || (at == firstArgument + 1 && tokens[at - 1].Kind == TokenKind.Ampersand) || tokens[i + 1] is { Kind: TokenKind.OpenParen, Trivia: 0 });
+        }
+    }
 
     /// <summary>
     /// A value and what follows it. Only a name is called, and its '(' stands on its line: a '(' on the next line begins
@@ -1122,10 +1167,21 @@ public sealed class Parser {
                 Expect(TokenKind.CloseParen, ")");
                 Close(m, SyntaxKind.Group);
                 break;
-            case TokenKind.OpenBracket:
+            case TokenKind.OpenBracket when StartsType:
                 // [Pair; n](v), and stack([u8; 64]): a type where a value stands, to make one or to be named.
                 Type();
                 callable = true;
+                break;
+            case TokenKind.OpenBracket:
+                Take();
+                while (Kind is not (TokenKind.CloseBracket or TokenKind.End)) {
+                    Expression();
+                    if (!Accept(TokenKind.Comma)) {
+                        break;
+                    }
+                }
+                Expect(TokenKind.CloseBracket, "]");
+                Close(m, SyntaxKind.List);
                 break;
             default:
                 Missing("a value", "0");
@@ -1172,6 +1228,7 @@ public sealed class Parser {
             Close(m, SyntaxKind.Arguments);
             return;
         }
+        firstArgument = at;
         while (Kind is not (TokenKind.End or TokenKind.CloseParen or TokenKind.CloseBrace or TokenKind.OpenBrace)) {
             var a = Mark();
             if (Kind == TokenKind.Name && KindAt(1) == TokenKind.Assign) {

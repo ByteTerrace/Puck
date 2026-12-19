@@ -19,10 +19,10 @@ internal sealed unsafe partial class GpuStandIn {
     bool apart;
     const string Os = """
         module Stage implements Os
-        export fn vulkan(host: Host) -> ptr { return host.sym("stage", "vkGetInstanceProcAddr") }
+        export fn vulkan(host: Host) -> ptr { return host.sym(library = "stage", symbol = "vkGetInstanceProcAddr") }
         export fn surface_extension() -> ptr { return "VK_KHR_stage_surface" }
         export fn open(host: Host, os: ptr, width: u32, height: u32, title: ptr, length: u32) -> u32 { return 0 }
-        export fn surface(host: Host, os: ptr, instance: ptr, gipa: ptr) -> u64 { return u64(host.sym("stage", "surface")) }
+        export fn surface(host: Host, os: ptr, instance: ptr, gipa: ptr) -> u64 { return u64(host.sym(library = "stage", symbol = "surface")) }
         export fn pump(host: Host, os: ptr, ring: ptr) -> u32 { return 0 }
         export fn size(os: ptr) -> u64 { return load(u64, os) }
         export fn request_size(host: Host, os: ptr, width: u32, height: u32) -> u32 { return 0 }
@@ -70,9 +70,9 @@ internal sealed unsafe partial class GpuStandIn {
         ("vkEnumeratePhysicalDevices", 3), ("vkGetPhysicalDeviceProperties", 2), ("vkGetPhysicalDeviceQueueFamilyProperties", 3),
         ("vkGetPhysicalDeviceSurfaceSupportKHR", 4), ("vkEnumerateDeviceExtensionProperties", 4),
         ("vkGetPhysicalDeviceSurfaceCapabilitiesKHR", 3), ("vkGetPhysicalDeviceSurfaceCapabilities2KHR", 3),
-        ("vkGetPhysicalDeviceSurfaceFormatsKHR", 4), ("vkGetPhysicalDeviceMemoryProperties", 2),
+        ("vkGetPhysicalDeviceSurfaceFormatsKHR", 4),
         ("vkCreateDevice", 4), ("vkDestroyDevice", 2), ("vkDestroySurfaceKHR", 3),
-        ("vkGetDeviceQueue", 4), ("vkDeviceWaitIdle", 1),
+        ("vkGetDeviceQueue", 4), ("vkDeviceWaitIdle", 1), ("vkQueueWaitIdle", 1),
         ("vkCreateSwapchainKHR", 4), ("vkDestroySwapchainKHR", 3), ("vkGetSwapchainImagesKHR", 4),
         ("vkCreateImageView", 4), ("vkDestroyImageView", 3), ("vkCreateSemaphore", 4), ("vkDestroySemaphore", 3),
         ("vkCreateFence", 4), ("vkDestroyFence", 3), ("vkGetFenceStatus", 2), ("vkWaitForFences", 5), ("vkResetFences", 3),
@@ -84,9 +84,6 @@ internal sealed unsafe partial class GpuStandIn {
         ("vkCreateShaderModule", 4), ("vkDestroyShaderModule", 3), ("vkCreatePipelineLayout", 4), ("vkDestroyPipelineLayout", 3),
         ("vkCreateGraphicsPipelines", 6), ("vkDestroyPipeline", 3),
         ("vkGetPipelineExecutablePropertiesKHR", 4), ("vkGetPipelineExecutableStatisticsKHR", 4),
-        ("vkCreateImage", 4), ("vkDestroyImage", 3), ("vkGetImageMemoryRequirements", 3), ("vkBindImageMemory", 4),
-        ("vkCreateBuffer", 4), ("vkDestroyBuffer", 3), ("vkGetBufferMemoryRequirements", 3), ("vkBindBufferMemory", 4),
-        ("vkAllocateMemory", 4), ("vkFreeMemory", 3), ("vkMapMemory", 6), ("vkCmdCopyImageToBuffer", 6),
     ];
     static readonly Lazy<Native> Commands = new(() => Entries(Called));
     static string Hex(ulong v) => v.ToString("x", CultureInfo.InvariantCulture);
@@ -177,10 +174,6 @@ internal sealed unsafe partial class GpuStandIn {
                 *(uint*)P(2) = (uint)Formats.Length;
                 for (var i = 0; i < Formats.Length; i++) (*(uint*)(P(3) + (8 * i)), *(uint*)(P(3) + (8 * i) + 4)) = (Formats[i], 0);
                 return 0;
-            case "vkGetPhysicalDeviceMemoryProperties": {
-                (*(uint*)P(1), *(uint*)(P(1) + 4), *(uint*)(P(1) + 12), *(uint*)(P(1) + 16), *(uint*)(P(1) + 20)) = (3, 2 | 4, 1, 1, 1 | 2 | 4);     // host, the device's, both
-                return 0;
-            }
             case "vkCreateDevice": return Make(0x12, 3);
             case "vkGetDeviceQueue": return Make(0x13, 3);
             case "vkCreateSwapchainKHR": {
@@ -219,15 +212,6 @@ internal sealed unsafe partial class GpuStandIn {
             case "vkCreateShaderModule": return Make(0x26, 3);
             case "vkCreatePipelineLayout": return Make(0x27, 3);
             case "vkCreateGraphicsPipelines": return Make(0x28, 5);
-            case "vkCreateImage": return Make(0x29, 3);
-            case "vkCreateBuffer": return Make(0x2A, 3);
-            case "vkAllocateMemory": return Make(0x2B, 3);
-            case "vkGetImageMemoryRequirements" or "vkGetBufferMemoryRequirements":
-                (*(ulong*)P(2), *(ulong*)(P(2) + 8), *(uint*)(P(2) + 16)) = (name.Contains("Image", StringComparison.Ordinal) ? 65536UL : 1 << 20, 256, name.Contains("Image", StringComparison.Ordinal) ? 6u : 7);
-                return 0;
-            case "vkMapMemory":
-                *(nint*)P(5) = Room(1 << 20);
-                return 0;
             case "vkGetPipelineExecutablePropertiesKHR":
                 *(uint*)P(2) = 2;
                 return 0;
@@ -292,8 +276,8 @@ internal sealed unsafe partial class GpuStandIn {
                 return 0;
             }
             case "vkCmdPipelineBarrier2" or "vkCmdBeginRendering" or "vkCmdEndRendering" or "vkBeginCommandBuffer" or "vkEndCommandBuffer" or "vkResetCommandBuffer" or "vkCmdBindPipeline" or "vkCmdSetViewport"
-                or "vkCmdSetScissor" or "vkCmdPushConstants" or "vkCmdDraw" or "vkCmdCopyImageToBuffer" or "vkBindImageMemory" or "vkBindBufferMemory": return 0;
-            case "vkDeviceWaitIdle":
+                or "vkCmdSetScissor" or "vkCmdPushConstants" or "vkCmdDraw": return 0;
+            case "vkDeviceWaitIdle" or "vkQueueWaitIdle":
                 Clock = Math.Max(Clock, Math.Max(drawn, lastFlip));
                 return 0;
             case var _ when name.StartsWith("vkDestroy", StringComparison.Ordinal) || name == "vkFreeMemory":

@@ -137,37 +137,37 @@ Hash all 31 ASCII lines in index order as `<i> <name> <signature>\n`, including 
 
 | i | Entry | Signature | Contract |
 |---|---|---|---|
-| 0 | `log` | `fn(ptr,u64)->()` | writes one atomic UTF-8 line to the node log, appending LF |
-| 1 | `now_ns` | `fn()->u64` | monotonic nanoseconds for scheduling and presentation, never simulation |
-| 2 | `sym` | `fn(ptr,ptr)->ptr` | NUL-terminated ASCII library and symbol → address or 0 (§2) |
-| 3 | `object` | `fn(ptr,ptr)->ptr` | digest, `u64*` out length → read-only view of verified store object, until `release`, or 0 |
-| 4 | `fetch` | `fn(ptr)->u32` | Blocks off the frame thread. For a digest return 0 verified, 1 absent locally and remotely, 2 damaged with no valid replacement, 3 network or response failure, 4 store busy or unable to keep the object. |
-| 5 | `store` | `fn(ptr,u64,ptr)->u32` | bytes, length, out digest → writes durably under SHA-256; 0 ok, 1 failed |
-| 6 | `release` | `fn(ptr)->()` | releases a view returned by `object` |
-| 7 | `map` | `fn(ptr,ptr)->u32` | plan digest, `u64*` out handle → maps plan code (`spec/image.md` §5); 0 ok, `PKM` code number, 100 OS page refusal, 101 code pool full |
-| 8 | `unmap` | `fn(u64)->()` | retires a mapped plan for reclamation after a quiescent epoch (§6) |
-| 9 | `export` | `fn(u64,u32,u32)->ptr` | handle, instance block index, export ordinal → function address or 0 |
-| 10 | `reserve` | `fn(u32,u64)->ptr` | Reserve bytes once per pool by sorted index below 64. Return null for `code`, unknown pools, excess size, failure or after `seal`. |
-| 11 | `seal` | `fn()->()` | ends startup so `reserve` returns 0 thereafter (`spec/budget.md` §5) |
-| 12 | `commit` | `fn(ptr,u64)->u32` | commits pages in a reservation (Windows commit charge, Linux touched pages); 0 ok, 1 refused |
-| 13 | `decommit` | `fn(ptr,u64)->()` | returns committed pages to their reservation |
-| 14 | `thread` | `fn(u32,u64,u64)->u32` | worker export ordinal, argument, stack bytes (minimum 64 KiB) → worker ID 1 to 64 or 0 |
-| 15 | `wait` | `fn(ptr,u32,u64)->u32` | `u32*`, expected, timeout ns → 0 woken, 1 value differed, 2 timed out (within ~1 ms on an uncontended host); quiescent while waiting |
-| 16 | `wake` | `fn(ptr,u32)->()` | `u32*`, waiter count to wake |
-| 17 | `quiescent` | `fn()->()` | marks the calling thread free of references into retired code or arenas |
-| 18 | `gate` | `fn(u32,u32,ptr,u64)->ptr` | gate index `0..63` (`ABI05`), class (`ABI04`), Puck target, closed value → foreign callback address or 0 |
-| 19 | `handle_put` | `fn(u32,u64)->u32` | kind, native handle → stable ID 1 to 255 in the stub's handle table, or 0 when full |
-| 20 | `handle_get` | `fn(u32)->u64` | id → native handle, or 0 |
-| 21 | `handle_drop` | `fn(u32)->()` | removes an id from the handle table |
-| 22 | `next` | `fn(ptr)->()` | Records the node plan digest for return 1 from `run`. |
-| 23 | `stage_stub` | `fn(ptr)->u32` | Takes a trial stub digest and returns 1 (failure). |
-| 24 | `spawn` | `fn(ptr,ptr,u64)->u32` | Takes a product digest, NUL-separated UTF-8 arguments and byte count. Returns handle ID 0 (failure). |
-| 25 | `install` | `fn(ptr,u64)->u32` | Takes a manifest digest and sequence. Returns 1 (failure). The stub updates the record before `run`. |
-| 26 | `cpu` | `fn()->u64` | Bit 0 reports SHA extensions. Bit 1 (AVX-512F) stays clear until OS support is checked. |
-| 27 | `ready` | `fn()->()` | Report health once under `release.md` §4's lost-save rule. Only a trial starts promotion on a separate thread. |
-| 28 | `quit` | `fn()->ptr` | stub quit cell: `u32` at 0 becomes 1 on termination (`SIGTERM`/`SIGINT`/`SIGHUP` on Linux; console `Ctrl+C`/close/logoff/shutdown or `Local\puck-quit-<pid>` on Windows); optional `u32*` at 8 is incremented and woken |
-| 29 | `checkpoint` | `fn(ptr,ptr,ptr)->u32` | WorldId, resumed-from checkpoint (zero = genesis), new checkpoint → atomically updates the install record's `checkpoint` line (`spec/release.md` §4): 0 ok, 1 write failed, 2 no matching world line, 3 non-continuing (`REL34`) |
-| 30 | `save` | `fn(ptr,ptr,ptr,u64,ptr,ptr)->u32` | checkpoint body (175 bytes, the stub fills in the last 32), resumed-from checkpoint, snapshot, its length, `u32*` (1 wanted, 2 set by the stub as it writes the record), `out` checkpoint name → stores both and updates the line as `checkpoint` does (`spec/release.md` §4): 0 ok, 1 not kept (`REL35`, `REL23`), 2 and 3 as `checkpoint`, 5 no longer wanted |
+| 0 | `log(text, length)` | `fn(ptr,u64)->()` | writes one atomic UTF-8 line to the node log, appending LF |
+| 1 | `now_ns()` | `fn()->u64` | monotonic nanoseconds for scheduling and presentation, never simulation |
+| 2 | `sym(library, symbol)` | `fn(ptr,ptr)->ptr` | NUL-terminated ASCII library and symbol → address or 0 (§2) |
+| 3 | `object(digest, length)` | `fn(ptr,ptr)->ptr` | digest, `u64*` out length → read-only view of verified store object, until `release`, or 0 |
+| 4 | `fetch(digest)` | `fn(ptr)->u32` | Blocks off the frame thread. For a digest return 0 verified, 1 absent locally and remotely, 2 damaged with no valid replacement, 3 network or response failure, 4 store busy or unable to keep the object. |
+| 5 | `store(bytes, length, digest)` | `fn(ptr,u64,ptr)->u32` | bytes, length, out digest → writes durably under SHA-256; 0 ok, 1 failed |
+| 6 | `release(object)` | `fn(ptr)->()` | releases a view returned by `object` |
+| 7 | `map(plan, handle)` | `fn(ptr,ptr)->u32` | plan digest, `u64*` out handle → maps plan code (`spec/image.md` §5); 0 ok, `PKM` code number, 100 OS page refusal, 101 code pool full |
+| 8 | `unmap(handle)` | `fn(u64)->()` | retires a mapped plan for reclamation after a quiescent epoch (§6) |
+| 9 | `export(handle, block, ordinal)` | `fn(u64,u32,u32)->ptr` | handle, instance block index, export ordinal → function address or 0 |
+| 10 | `reserve(pool, bytes)` | `fn(u32,u64)->ptr` | Reserve bytes once per pool by sorted index below 64. Return null for `code`, unknown pools, excess size, failure or after `seal`. |
+| 11 | `seal()` | `fn()->()` | ends startup so `reserve` returns 0 thereafter (`spec/budget.md` §5) |
+| 12 | `commit(pages, bytes)` | `fn(ptr,u64)->u32` | commits pages in a reservation (Windows commit charge, Linux touched pages); 0 ok, 1 refused |
+| 13 | `decommit(pages, bytes)` | `fn(ptr,u64)->()` | returns committed pages to their reservation |
+| 14 | `thread(ordinal, argument, stack)` | `fn(u32,u64,u64)->u32` | worker export ordinal, argument, stack bytes (minimum 64 KiB) → worker ID 1 to 64 or 0 |
+| 15 | `wait(word, expected, timeout)` | `fn(ptr,u32,u64)->u32` | `u32*`, expected, timeout ns → 0 woken, 1 value differed, 2 timed out (within ~1 ms on an uncontended host); quiescent while waiting |
+| 16 | `wake(word, count)` | `fn(ptr,u32)->()` | `u32*`, waiter count to wake |
+| 17 | `quiescent()` | `fn()->()` | marks the calling thread free of references into retired code or arenas |
+| 18 | `gate(index, class, target, closed)` | `fn(u32,u32,ptr,u64)->ptr` | gate index `0..63` (`ABI05`), class (`ABI04`), Puck target, closed value → foreign callback address or 0 |
+| 19 | `handle_put(kind, native)` | `fn(u32,u64)->u32` | kind, native handle → stable ID 1 to 255 in the stub's handle table, or 0 when full |
+| 20 | `handle_get(id)` | `fn(u32)->u64` | id → native handle, or 0 |
+| 21 | `handle_drop(id)` | `fn(u32)->()` | removes an id from the handle table |
+| 22 | `next(plan)` | `fn(ptr)->()` | Records the node plan digest for return 1 from `run`. |
+| 23 | `stage_stub(stub)` | `fn(ptr)->u32` | Takes a trial stub digest and returns 1 (failure). |
+| 24 | `spawn(product, arguments, length)` | `fn(ptr,ptr,u64)->u32` | Takes a product digest, NUL-separated UTF-8 arguments and byte count. Returns handle ID 0 (failure). |
+| 25 | `install(manifest, sequence)` | `fn(ptr,u64)->u32` | Takes a manifest digest and sequence. Returns 1 (failure). The stub updates the record before `run`. |
+| 26 | `cpu()` | `fn()->u64` | Bit 0 reports SHA extensions. Bit 1 (AVX-512F) stays clear until OS support is checked. |
+| 27 | `ready()` | `fn()->()` | Report health once under `release.md` §4's lost-save rule. Only a trial starts promotion on a separate thread. |
+| 28 | `quit()` | `fn()->ptr` | stub quit cell: `u32` at 0 becomes 1 on termination (`SIGTERM`/`SIGINT`/`SIGHUP` on Linux; console `Ctrl+C`/close/logoff/shutdown or `Local\puck-quit-<pid>` on Windows); optional `u32*` at 8 is incremented and woken |
+| 29 | `checkpoint(world, from, to)` | `fn(ptr,ptr,ptr)->u32` | WorldId, resumed-from checkpoint (zero = genesis), new checkpoint → atomically updates the install record's `checkpoint` line (`spec/release.md` §4): 0 ok, 1 write failed, 2 no matching world line, 3 non-continuing (`REL34`) |
+| 30 | `save(checkpoint, from, snapshot, length, wanted, out)` | `fn(ptr,ptr,ptr,u64,ptr,ptr)->u32` | checkpoint body (175 bytes, the stub fills in the last 32), resumed-from checkpoint, snapshot, its length, `u32*` (1 wanted, 2 set by the stub as it writes the record), `out` checkpoint name → stores both and updates the line as `checkpoint` does (`spec/release.md` §4): 0 ok, 1 not kept (`REL35`, `REL23`), 2 and 3 as `checkpoint`, 5 no longer wanted |
 
 Store the snapshot and checkpoint before calling entry 29. For quit, read the bell before the quit word each turn
 so that a simultaneous wake cannot be missed. Try each world's checkpoint before returning 0.

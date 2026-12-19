@@ -13,40 +13,10 @@ import Http
 import Gates
 
 // SHA-256(tag("puck.host.v1") ‖ the table's text), spec/abi.md §5; law stub/host-interface checks it against Formats.
-const interface: [u8; 32] = (
-  35,
-  178,
-  160,
-  81,
-  211,
-  24,
-  15,
-  225,
-  194,
-  146,
-  188,
-  209,
-  107,
-  53,
-  165,
-  245,
-  156,
-  87,
-  229,
-  213,
-  188,
-  128,
-  101,
-  27,
-  68,
-  26,
-  55,
-  88,
-  105,
-  51,
-  32,
-  85
-)
+const interface: [u8; 32] = [
+  35, 178, 160, 81, 211, 24, 15, 225, 194, 146, 188, 209, 107, 53, 165, 245, 156, 87, 229, 213, 188, 128, 101, 27, 68,
+  26, 55, 88, 105, 51, 32, 85
+]
 
 // state: 0 the store's root (ptr), 8 sealed (u32), 16 the handle table (ptr, 256 entries of 16 bytes), 24 the next
 // node plan (ptr, 32 bytes), 32 the channel server's a.b.c.d:port (ptr, null if none), 40 the boot during run (ptr).
@@ -79,7 +49,7 @@ cell saves
 foreign puck { fn worker(host: ptr, arena: ptr, argument: u64) -> u32 }
 
 export fn table(directory: ptr) -> ptr {
-  let t = Os.reserve(4096)
+  let t = Os.reserve(bytes = 4096)
   if u64(t) == 0 { return null }
   for i in 0..32 {
     store(u8, t + i, interface[i])
@@ -123,18 +93,18 @@ export fn table(directory: ptr) -> ptr {
   store(ptr, t + 296, address(save))
   store(ptr, address(state), directory)
   store(u32, address(state) + 8, 0)
-  store(ptr, address(state) + 16, Os.reserve(4096))
-  store(ptr, address(state) + 24, Os.reserve(4096))
-  let gates = Os.reserve(4096)
-  let workers = Os.reserve(4096)
+  store(ptr, address(state) + 16, Os.reserve(bytes = 4096))
+  store(ptr, address(state) + 24, Os.reserve(bytes = 4096))
+  let gates = Os.reserve(bytes = 4096)
+  let workers = Os.reserve(bytes = 4096)
   if u64(gates) == 0 or u64(workers) == 0 { return null }
-  let retired = Os.reserve(4096)
+  let retired = Os.reserve(bytes = 4096)
   if u64(retired) == 0 { return null }
-  Gates.init(gates)
+  Gates.init(table = gates)
   store(ptr, address(run) + 24, workers)
   store(ptr, address(run) + 56, retired)
   store(ptr, address(run) + 40, t)
-  if not Os.protect(t, 4096, false) { return null }
+  if not Os.protect(at = t, bytes = 4096, executable = false) { return null }
   Os.steady_waits()
   return t
 }
@@ -146,21 +116,28 @@ fn store_root() -> ptr { return load(ptr, address(state)) }
 
 // An object of the store, fetched again from the channel when it is missing or damaged (Http.open).
 export fn open(root: ptr, digest: ptr, view: ptr, length: ptr) -> u32 {
-  return Http.open(load(ptr, address(state) + 32), root, digest, Http.object_most(), view, length)
+  return Http.open(
+    server = load(ptr, address(state) + 32),
+    root = root,
+    name = digest,
+    most = Http.object_most(),
+    view = view,
+    count = length,
+  )
 }
 
 // The plan's code mapped (Map.map); an image that is missing or damaged (20) is fetched again first, when the channel has it.
 export fn map_code(root: ptr, plan: ptr, out: ptr) -> u32 {
-  let refusal = Map.map(root, plan, out)
+  let refusal = Map.map(root = root, plan = plan, out = out)
   if refusal != 20 { return refusal }
   let view = stack(8)
   let length = stack(8)
-  for i in 0..Plan.code_count(plan) bound 4096 {
-    let name = Plan.image_of(plan, Plan.entry_at(plan, i))
-    if u64(name) == 0 or open(root, name, view, length) != 0 { return 20 }
-    Cas.drop(load(ptr, view))
+  for i in 0..Plan.code_count(plan = plan) bound 4096 {
+    let name = Plan.image_of(plan = plan, entry = Plan.entry_at(plan = plan, index = i))
+    if u64(name) == 0 or open(root = root, digest = name, view = view, length = length) != 0 { return 20 }
+    Cas.drop(view = load(ptr, view))
   }
-  return Map.map(root, plan, out)
+  return Map.map(root = root, plan = plan, out = out)
 }
 
 // 0 log: one line to the node's log, here standard output, and its newline. One thread writes at a time, so a line is whole beside every
@@ -168,33 +145,33 @@ export fn map_code(root: ptr, plan: ptr, out: ptr) -> u32 {
 fn log(bytes: ptr, count: u64) {
   let short = stack(4096)
   if count < 4096 {
-    Bytes.copy(short, bytes, count)
+    Bytes.copy(to = short, from = bytes, count = count)
     store(u8, short + count, 10)
   }
   // Drepper's second mutex (Futexes Are Tricky, 2011, section 5): 0 free, 1 held, 2 held and waited for.
   let held = address(writing)
-  if swap_if(u32, held, 0, 1) != 0 {
-    while exchange(u32, held, 2) != 0 bound 4294967295 { Os.wait_u32(held, 2, 1000000000) }
+  if swap_if(u32, at = held, expected = 0, value = 1) != 0 {
+    while exchange(u32, held, 2) != 0 bound 4294967295 { Os.wait_u32(at = held, expected = 2, timeout = 1000000000) }
   }
   if count < 4096 {
-    Os.out(short, count + 1)
+    Os.out(bytes = short, count = count + 1)
   } else {
-    Os.out(bytes, count)
-    Os.out("\n", 1)
+    Os.out(bytes = bytes, count = count)
+    Os.out(bytes = "\n", count = 1)
   }
-  if exchange(u32, held, 0) == 2 { Os.wake(held, 1) }
+  if exchange(u32, held, 0) == 2 { Os.wake(at = held, count = 1) }
 }
 
 // 1 now_ns: monotonic nanoseconds.
 fn now_ns() -> u64 { return Os.now_ns() }
 
 // 2 sym: a library's symbol, for os modules.
-fn sym(library: ptr, name: ptr) -> ptr { return Os.symbol(library, name) }
+fn sym(library: ptr, name: ptr) -> ptr { return Os.symbol(library = library, name = name) }
 
 // 3 object: a view of a verified object of the store and its length, or null.
 fn object(digest: ptr, length: ptr) -> ptr {
   let view = stack(8)
-  if Cas.open_object(store_root(), digest, view, length) != 0 { return null }
+  if Cas.open_object(root = store_root(), name = digest, view = view, count = length) != 0 { return null }
   return load(ptr, view)
 }
 
@@ -204,9 +181,9 @@ fn object(digest: ptr, length: ptr) -> ptr {
 fn fetch(digest: ptr) -> u32 {
   let view = stack(8)
   let length = stack(8)
-  let code = open(store_root(), digest, view, length)
+  let code = open(root = store_root(), digest = digest, view = view, length = length)
   if code == 0 {
-    Cas.drop(load(ptr, view))
+    Cas.drop(view = load(ptr, view))
     return 0
   }
   if code == 404 { return 1 }
@@ -216,11 +193,11 @@ fn fetch(digest: ptr) -> u32 {
 
 // 5 store: the bytes under their SHA-256, written durably; 0 ok, 1 failed.
 fn keep(bytes: ptr, count: u64, digest: ptr) -> u32 {
-  return if Cas.put_own(store_root(), bytes, count, digest, stack(4)) then 0 else 1
+  return if Cas.put_own(root = store_root(), bytes = bytes, count = count, name = digest, made = stack(4)) then 0 else 1
 }
 
 // 6 release: ends a view object gave.
-fn release(view: ptr) { Cas.drop(view) }
+fn release(view: ptr) { Cas.drop(view = view) }
 
 // 7 map: maps a world plan (kind 1, os 0) or a node plan for this platform in two phases (spec/image.md §5), its pages
 // from the code pool; 0 with the handle, else a PKM number, 100 when the OS gives no pages, 101 when the code pool has no
@@ -228,19 +205,19 @@ fn release(view: ptr) { Cas.drop(view) }
 fn map(plan: ptr, handle: ptr) -> u32 {
   let view = stack(8)
   let length = stack(8)
-  if open(store_root(), plan, view, length) != 0 { return 20 }
+  if open(root = store_root(), digest = plan, view = view, length = length) != 0 { return 20 }
   let bytes = load(ptr, view)
-  if Plan.check(bytes, load(u64, length), Os.platform()) != 0 {
-    Cas.drop(bytes)
+  if Plan.check(plan = bytes, length = load(u64, length), platform = Os.platform()) != 0 {
+    Cas.drop(view = bytes)
     return 21
   }
   let mapping = stack(8)
-  let refusal = map_code(store_root(), bytes, mapping)
+  let refusal = map_code(root = store_root(), plan = bytes, out = mapping)
   if refusal != 0 {
-    Cas.drop(bytes)
+    Cas.drop(view = bytes)
     return refusal
   }
-  Map.own(load(ptr, mapping), bytes)
+  Map.own(mapping = load(ptr, mapping), view = bytes)
   store(u64, handle, u64(load(ptr, mapping)))
   return 0
 }
@@ -260,7 +237,7 @@ fn unmap(handle: u64) {
   for attempt in 0..100000 bound 100000 {
     for i in 0..256 {
       let entry = list + u64(i) * 16
-      if swap_if(u64, entry, 0, 1) == 0 {
+      if swap_if(u64, at = entry, expected = 0, value = 1) == 0 {
         store(u64, entry + 8, epoch)
         add(u32, address(run) + 36, 1)
         exchange(u64, entry, handle)
@@ -269,7 +246,7 @@ fn unmap(handle: u64) {
       }
     }
     reclaim()
-    Os.sleep_ms(1)
+    Os.sleep_ms(milliseconds = 1)
   }
 }
 
@@ -286,12 +263,12 @@ fn reclaim() {
       let epoch = load(u64, entry + 8)
       var quiet = true
       for w in 0..n bound 64 {
-        let record = worker_at(w)
+        let record = worker_at(i = w)
         let phase = add(u32, record + 4, 0)
         if phase < 2 and add(u64, record + 16, 0) < epoch { quiet = false }
       }
-      if quiet and swap_if(u64, entry, handle, 1) == handle {
-        Map.unmap(ptr(handle))
+      if quiet and swap_if(u64, at = entry, expected = handle, value = 1) == handle {
+        Map.unmap(mapping = ptr(handle))
         exchange(u64, entry, 0)
         add(u32, address(run) + 36, 0xFFFFFFFF)
       }
@@ -304,7 +281,7 @@ fn me() -> ptr {
   let id = Os.thread_id()
   let n = min(add(u32, address(run) + 32, 0), 64)
   for w in 0..n bound 64 {
-    let record = worker_at(w)
+    let record = worker_at(i = w)
     if add(u64, record + 24, 0) == id { return record }
   }
   return null
@@ -318,7 +295,7 @@ fn seen(record: ptr) {
 // 9 export: the address of an instance's export in its mapped binding (the code entry its block names), or null.
 fn exported(handle: u64, instance: u32, ordinal: u32) -> ptr {
   if handle == 0 { return null }
-  return Map.export_instance(ptr(handle), instance, ordinal)
+  return Map.export_instance(mapping = ptr(handle), instance = instance, ordinal = ordinal)
 }
 
 // 10 reserve: pool's address space, during node start only (spec/budget.md §5): pool is an index into the node plan's
@@ -327,12 +304,15 @@ fn exported(handle: u64, instance: u32, ordinal: u32) -> ptr {
 fn reserve(pool: u32, bytes: u64) -> ptr {
   if load(u32, address(state) + 8) != 0 { return null }
   let plan = load(ptr, address(pools))
-  if u64(plan) == 0 or pool >= min(Plan.pool_count(plan), 64) { return null }
-  if pool == Plan.pool_named(plan, "code", 4) or bytes > Plan.pool_bytes(plan, pool) { return null }
+  if u64(plan) == 0 or pool >= min(Plan.pool_count(plan = plan), 64) { return null }
+  if pool == Plan.pool_named(plan = plan, name = "code", count = 4)
+      or bytes > Plan.pool_bytes(plan = plan, index = pool) {
+    return null
+  }
   let bit = u64(1) << u64(pool & 63)
   if load(u64, address(pools) + 8) & bit != 0 { return null }
   store(u64, address(pools) + 8, load(u64, address(pools) + 8) | bit)
-  return Os.reserve_space(bytes)
+  return Os.reserve_space(bytes = bytes)
 }
 
 // 11 seal: ends node start.
@@ -340,12 +320,12 @@ fn seal() { store(u32, address(state) + 8, 1) }
 
 // 12 commit: commits pages inside a reservation, at prepare (Windows commit charge, Linux touched pages); 0 ok, 1 refused.
 fn commit(at: ptr, bytes: u64) -> u32 {
-  if Os.commit_pages(at, bytes) { return 0 }
+  if Os.commit_pages(at = at, bytes = bytes) { return 0 }
   return 1
 }
 
 // 13 decommit: returns committed pages to their reservation; their contents are gone.
-fn decommit(at: ptr, bytes: u64) { Os.decommit_pages(at, bytes) }
+fn decommit(at: ptr, bytes: u64) { Os.decommit_pages(at = at, bytes = bytes) }
 
 fn worker_at(i: u32) -> ptr { return load(ptr, address(run) + 24) + u64(i & 63) * 32 }
 
@@ -354,13 +334,13 @@ fn worker_at(i: u32) -> ptr { return load(ptr, address(run) + 24) + u64(i & 63) 
 fn thread(ordinal: u32, argument: u64, bytes: u64) -> u32 {
   let n = add(u32, address(run) + 32, 1)
   if n >= 64 { return 0 }
-  let record = worker_at(n)
+  let record = worker_at(i = n)
   store(u32, record, ordinal)
   store(u64, record + 8, argument)
   exchange(u64, record + 16, add(u64, address(run) + 48, 0))
   exchange(u64, record + 24, 0)
   exchange(u32, record + 4, 0)
-  if not Os.thread(address(worker_loop), record, max(bytes, 65536)) {
+  if not Os.thread(start = address(worker_loop), given = record, stack = max(bytes, 65536)) {
     exchange(u32, record + 4, 3)
     return 0
   }
@@ -373,16 +353,25 @@ fn thread(ordinal: u32, argument: u64, bytes: u64) -> u32 {
 fn worker_loop(record: ptr) -> u32 {
   exchange(u64, record + 24, Os.thread_id())
   for round in 0..4294967295 bound 4294967295 {
-    seen(record)
+    seen(record = record)
     let generation = add(u32, address(run) + 20, 0)
-    let target = Map.export_address(load(ptr, address(run)), load(u32, address(run) + 16), load(u32, record))
+    let target = Map.export_address(
+      mapping = load(ptr, address(run)),
+      index = load(u32, address(run) + 16),
+      ordinal = load(u32, record),
+    )
     if u64(target) == 0 {
       exchange(u32, record + 4, 3)
       return 0
     }
     exchange(u32, record + 4, 1)
-    let parked = worker(target, load(ptr, address(run) + 40), load(ptr, address(run) + 8), load(u64, record + 8))
-    seen(record)
+    let parked = worker(
+      at = target,
+      host = load(ptr, address(run) + 40),
+      arena = load(ptr, address(run) + 8),
+      argument = load(u64, record + 8),
+    )
+    seen(record = record)
     if parked != 1 {
       exchange(u32, record + 4, 3)
       reclaim()
@@ -391,7 +380,7 @@ fn worker_loop(record: ptr) -> u32 {
     exchange(u32, record + 4, 2)
     reclaim()
     while add(u32, address(run) + 20, 0) == generation bound 4294967295 {
-      Os.wait_u32(address(run) + 20, generation, 18446744073709551615)
+      Os.wait_u32(at = address(run) + 20, expected = generation, timeout = 18446744073709551615)
     }
   }
   return 0
@@ -408,48 +397,48 @@ export fn begin(plan: ptr, mapping: ptr, code: u32, block: ptr) {
 // run returned 1: closes every gate, waits until no callback is inside the node and every worker has parked or ended.
 export fn swap_begin() {
   Gates.close_all()
-  while Gates.pinned() != 0 bound 4294967295 { Os.sleep_ms(1) }
+  while Gates.pinned() != 0 bound 4294967295 { Os.sleep_ms(milliseconds = 1) }
   let n = min(add(u32, address(run) + 32, 0), 64)
   for i in 0..n bound 64 {
-    let record = worker_at(i)
-    while add(u32, record + 4, 0) < 2 bound 4294967295 { Os.sleep_ms(1) }
+    let record = worker_at(i = i)
+    while add(u32, record + 4, 0) < 2 bound 4294967295 { Os.sleep_ms(milliseconds = 1) }
   }
 }
 
 // The new plan is mapped: it becomes the one that runs, every gate waits closed for the new node's registrations, and
 // the parked workers go on in it.
 export fn swap_end(plan: ptr, mapping: ptr, code: u32, block: ptr) {
-  begin(plan, mapping, code, block)
+  begin(plan = plan, mapping = mapping, code = code, block = block)
   Gates.reset()
   add(u32, address(run) + 20, 1)
-  Os.wake(address(run) + 20, 0xFFFFFFFF)
+  Os.wake(at = address(run) + 20, count = 0xFFFFFFFF)
 }
 
 // 15 wait: 0 woken, 1 the value differed, 2 timed out; a waiting thread is quiescent, so it never holds up reclamation.
 fn wait(at: ptr, expected: u32, timeout: u64) -> u32 {
   let record = me()
-  seen(record)
+  seen(record = record)
   if u64(record) != 0 { exchange(u32, record + 4, 4) }
   reclaim()
-  let result = Os.wait_u32(at, expected, timeout)
+  let result = Os.wait_u32(at = at, expected = expected, timeout = timeout)
   if u64(record) != 0 { exchange(u32, record + 4, 1) }
   return result
 }
 
 // 16 wake: wakes count waiters on the address.
-fn wake(at: ptr, count: u32) { Os.wake(at, count) }
+fn wake(at: ptr, count: u32) { Os.wake(at = at, count = count) }
 
 // 17 quiescent: the calling thread holds no reference into retired code or arenas (a tick boundary).
 fn quiescent() {
-  seen(me())
+  seen(record = me())
   reclaim()
 }
 
 // 18 gate: registers gate index (spec/abi.md §6) and gives the address to hand the OS, or null for an index outside
 // 0..63 (ABI05) or a class of more than six arguments (ABI04).
 fn gate(index: u32, class: u32, target: ptr, closed: u64) -> ptr {
-  if not Gates.set(index, class, target, closed) { return null }
-  return Os.gate_address(index)
+  if not Gates.set(index = index, class = class, target = target, closed = closed) { return null }
+  return Os.gate_address(index = index)
 }
 
 fn slot(id: u32) -> ptr { return load(ptr, address(state) + 16) + u64(id & 255) * 16 }
@@ -457,9 +446,9 @@ fn slot(id: u32) -> ptr { return load(ptr, address(state) + 16) + u64(id & 255) 
 // 19 handle_put: a stable id (1 to 255) for a native value; 0 when full.
 fn handle_put(kind: u32, value: u64) -> u32 {
   for id in 1..256 {
-    if load(u32, slot(id)) == 0 {
-      store(u32, slot(id), max(kind, 1))
-      store(u64, slot(id) + 8, value)
+    if load(u32, slot(id = id)) == 0 {
+      store(u32, slot(id = id), max(kind, 1))
+      store(u64, slot(id = id) + 8, value)
       return id
     }
   }
@@ -469,16 +458,16 @@ fn handle_put(kind: u32, value: u64) -> u32 {
 // 20 handle_get: the native value of an id, or 0.
 fn handle_get(id: u32) -> u64 {
   if id == 0 or id > 255 { return 0 }
-  return load(u64, slot(id) + 8)
+  return load(u64, slot(id = id) + 8)
 }
 
 // 21 handle_drop: removes an id.
 fn handle_drop(id: u32) {
-  if id > 0 and id < 256 { Bytes.fill(slot(id), 0, 16) }
+  if id > 0 and id < 256 { Bytes.fill(to = slot(id = id), value = 0, count = 16) }
 }
 
 // 22 next: names the node plan run swaps to when it returns 1.
-fn next(plan: ptr) { Bytes.copy(load(ptr, address(state) + 24), plan, 32) }
+fn next(plan: ptr) { Bytes.copy(to = load(ptr, address(state) + 24), from = plan, count = 32) }
 
 export fn next_plan() -> ptr { return load(ptr, address(state) + 24) }
 
@@ -497,10 +486,10 @@ fn cpu() -> u64 { return Cpu.features() }
 // This stub runs as the install record's trial (the selector started it with --trial).
 export fn mark_trial(record: ptr, count: u64) {
   store(u32, address(pools) + 16, 1)
-  let tried = Cas.value(record, count, "tried ")
-  if u64(tried) != 0 { Bytes.copy(address(trying_head), tried, 64) }
-  let trial = Cas.value(record, count, "trial ")
-  if u64(trial) != 0 { Bytes.copy(address(trying), trial, 64) }
+  let tried = Cas.value(text = record, count = count, key = "tried ")
+  if u64(tried) != 0 { Bytes.copy(to = address(trying_head), from = tried, count = 64) }
+  let trial = Cas.value(text = record, count = count, key = "trial ")
+  if u64(trial) != 0 { Bytes.copy(to = address(trying), from = trial, count = 64) }
 }
 
 // 27 ready: the node is healthy, its worlds started and its first tick done. A trial stub promotes itself in the install
@@ -513,7 +502,7 @@ fn ready() {
   if load(u32, address(pools) + 16) == 0 or load(u32, address(pools) + 20) != 0 { return }
   store(u32, address(pools) + 20, 1)
   exchange(u32, address(pools) + 24, 1)
-  Os.thread(address(promoter), address(pools), 262144)      // promote holds two whole records, 128 KiB
+  Os.thread(start = address(promoter), given = address(pools), stack = 262144)      // promote holds two whole records, 128 KiB
 }
 
 // The promoter's thread: each try waits for the record as every writer does (Cas.write_record), and says REL23 when that
@@ -527,11 +516,13 @@ fn promoter(given: ptr) -> u32 {
       if promote() {
         exchange(u32, address(pools) + 24, 0)
       } else {
-        refused_record("this stub stays a trial until the record can be replaced, and tries again while it runs")
+        refused_record(
+          consequence = "this stub stays a trial until the record can be replaced, and tries again while it runs",
+        )
       }
     }
     unlock_record()
-    Os.wait_u32(address(pools) + 24, 1, rest)
+    Os.wait_u32(at = address(pools) + 24, expected = 1, timeout = rest)
     rest = min(wrap(rest * 2), 8000000000)
   }
   return 0
@@ -540,20 +531,20 @@ fn promoter(given: ptr) -> u32 {
 // One thread at a time reads the install record and replaces it; Cas.replace_install sees to other programs.
 fn lock_record() {
   while exchange(u32, address(pools) + 28, 1) != 0 bound 4294967295 {
-    Os.wait_u32(address(pools) + 28, 1, 18446744073709551615)
+    Os.wait_u32(at = address(pools) + 28, expected = 1, timeout = 18446744073709551615)
   }
 }
 
 fn unlock_record() {
   exchange(u32, address(pools) + 28, 0)
-  Os.wake(address(pools) + 28, 1)
+  Os.wake(at = address(pools) + 28, count = 1)
 }
 
 // The node is ending: a promotion still to be made is settle's from here, so the promoter starts no other try.
 fn stop_promoter() {
   if exchange(u32, address(pools) + 24, 0) == 0 { return }
   exchange(u32, address(pools) + 24, 2)
-  Os.wake(address(pools) + 24, 0xFFFFFFFF)
+  Os.wake(at = address(pools) + 24, count = 0xFFFFFFFF)
 }
 
 // The node has returned for good: the promotion's last try.
@@ -561,7 +552,7 @@ export fn settle() {
   stop_promoter()
   lock_record()
   if exchange(u32, address(pools) + 24, 0) != 0 and not promote() {
-    refused_record("this stub is still a trial, so the next launch runs the active stub")
+    refused_record(consequence = "this stub is still a trial, so the next launch runs the active stub")
   }
   unlock_record()
 }
@@ -569,12 +560,12 @@ export fn settle() {
 // REL23: a record the store could not replace, why, and what follows, in one write, for the node logs beside it.
 fn refused_record(consequence: ptr) {
   let line = stack(4096)
-  var n = Bytes.append(line, 0, "refused REL23: the install record could not be replaced (")
-  n = Bytes.append(line, u32(min(n, 64)), Cas.failure())
-  n = Bytes.append(line, u32(min(n, 2400)), "); ")
-  n = Bytes.append(line, u32(min(n, 2403)), consequence)
-  n = Bytes.append(line, u32(min(n, 2700)), "\n")
-  Os.out(line, min(n, 4095))
+  var n = Bytes.append(to = line, at = 0, text = "refused REL23: the install record could not be replaced (")
+  n = Bytes.append(to = line, at = u32(min(n, 64)), text = Cas.failure())
+  n = Bytes.append(to = line, at = u32(min(n, 2400)), text = "); ")
+  n = Bytes.append(to = line, at = u32(min(n, 2403)), text = consequence)
+  n = Bytes.append(to = line, at = u32(min(n, 2700)), text = "\n")
+  Os.out(bytes = line, count = min(n, 4095))
 }
 
 // How often a change to the record begins again because another copy of the game replaced it meanwhile.
@@ -592,30 +583,44 @@ fn promote() -> bool {
 // One try: Cas.replace_install's codes.
 fn promote_once() -> u32 {
   let record = stack(65536)
-  let count = Cas.read_install(store_root(), record)
+  let count = Cas.read_install(root = store_root(), buffer = record)
   if count == 18446744073709551615 { return 1 }
-  let active = Cas.value(record, count, "active ")
-  let trial = Cas.value(record, count, "trial ")
+  let active = Cas.value(text = record, count = count, key = "active ")
+  let trial = Cas.value(text = record, count = count, key = "trial ")
   if u64(active) == 0
       or u64(trial) == 0
-      or Bytes.equal(trial, "0000000000000000000000000000000000000000000000000000000000000000", 64) {
+      or Bytes.equal(a = trial, b = "0000000000000000000000000000000000000000000000000000000000000000", count = 64) {
     return 0
   }
   // This stub's trial was rolled back and another staged: that one is not this one's to promote.
-  if not Bytes.equal(trial, address(trying), 64) { return 0 }
-  let tried = Cas.value(record, count, "tried ")
+  if not Bytes.equal(a = trial, b = address(trying), count = 64) { return 0 }
+  let tried = Cas.value(text = record, count = count, key = "tried ")
   if (u64(tried) == 0) != (load(u8, address(trying_head)) == 0) { return 0 }
-  if u64(tried) != 0 and not Bytes.equal(tried, address(trying_head), 64) { return 0 }
+  if u64(tried) != 0 and not Bytes.equal(a = tried, b = address(trying_head), count = 64) { return 0 }
   let out = stack(65536)
-  let length = Cas.version(record, count, null, 0, null, true, out)
+  let length = Cas.version(
+    record = record,
+    count = count,
+    manifest = null,
+    sequence = 0,
+    staged = null,
+    promote = true,
+    out = out,
+  )
   if length == 0 { return 1 }
-  let replaced = Cas.replace_install(store_root(), record, count, out, length)
+  let replaced = Cas.replace_install(
+    root = store_root(),
+    before = record,
+    before_count = count,
+    after = out,
+    after_count = length,
+  )
   if replaced != 0 { return replaced }
   let line = stack(96)
-  Bytes.copy(line, "promoted the trial stub ", 24)
-  Bytes.copy(line + 24, trial, 64)
+  Bytes.copy(to = line, from = "promoted the trial stub ", count = 24)
+  Bytes.copy(to = line + 24, from = trial, count = 64)
   store(u8, line + 88, 10)
-  Os.out(line, 89)
+  Os.out(bytes = line, count = 89)
   return 0
 }
 
@@ -629,9 +634,9 @@ export fn set_boot(boot: ptr) { store(ptr, address(state) + 40, boot) }
 fn boot_head(world: ptr, head: ptr) -> bool {
   let boot = load(ptr, address(state) + 40)
   if boot == null { return true }
-  for i in 0..Boots.worlds(&Boots.Boot(boot)) bound 4294967295 {
-    if Bytes.equal(address(Boots.Entry(Boots.world(boot, i)).world), world, 32) {
-      return Bytes.equal(Boots.checkpoint(boot, i), head, 32)
+  for i in 0..Boots.worlds(boot = &Boots.Boot(boot)) bound 4294967295 {
+    if Bytes.equal(a = address(Boots.Entry(Boots.world(boot = boot, i = i)).world), b = world, count = 32) {
+      return Bytes.equal(a = Boots.checkpoint(boot = boot, i = i), b = head, count = 32)
     }
   }
   return true    // a bare plan can run without boot worlds
@@ -643,17 +648,17 @@ fn boot_head(world: ptr, head: ptr) -> bool {
 fn checkpoint(world: ptr, from: ptr, digest: ptr) -> u32 {
   stop_promoter()      // the node checkpoints as it ends
   lock_record()
-  let code = publish(world, from, digest, Keeping.said)
+  let code = publish(world = world, from = from, digest = digest, how = Keeping.said)
   unlock_record()
   return code
 }
 
 fn publish(world: ptr, from: ptr, digest: ptr, how: Keeping) -> u32 {
   for attempt in 0..tries {
-    let code = keep_checkpoint(world, from, digest, how)
+    let code = keep_checkpoint(world = world, from = from, digest = digest, how = how)
     if code != 4 { return code }
   }
-  if how == Keeping.said { refused_record("the world's last checkpoint line stays") }
+  if how == Keeping.said { refused_record(consequence = "the world's last checkpoint line stays") }
   return 1
 }
 
@@ -667,15 +672,17 @@ fn saved_at(i: u32) -> ptr { return load(ptr, address(saves)) + u64(min(i, saves
 // record is written, which the node then waits for. 0 ok, 1 it could not be kept (said once, until one is), 2 and 3 as checkpoint, 5 no longer wanted.
 fn save(body: ptr, from: ptr, snapshot: ptr, count: u64, wanted: ptr, name: ptr) -> u32 {
   let world = body + 19
-  if load(ptr, address(saves)) == null { store(ptr, address(saves), Os.reserve(4096)) }
+  if load(ptr, address(saves)) == null { store(ptr, address(saves), Os.reserve(bytes = 4096)) }
   if load(ptr, address(saves)) == null { return 1 }
   let told = load(u32, address(saves) + 8) != 0
   // A record that will not take it costs no write. A failed write may still have mended a missing object of an earlier save.
   let made = stack(8)
-  var code = keep_checkpoint(world, from, world, Keeping.asked)
+  var code = if Cas.can_save(root = store_root(), id = world)
+      then keep_checkpoint(world = world, from = from, digest = world, how = Keeping.asked)
+      else 1
   if code == 0
-      and (not Cas.put_own(store_root(), snapshot, count, body + 143, made + 4)
-          or not Cas.put_own(store_root(), body, 175, name, made)) {
+      and (not Cas.put_own(root = store_root(), bytes = snapshot, count = count, name = body + 143, made = made + 4)
+          or not Cas.put_own(root = store_root(), bytes = body, count = 175, name = name, made = made)) {
     code = 1
   }
   if code != 0 {
@@ -683,15 +690,23 @@ fn save(body: ptr, from: ptr, snapshot: ptr, count: u64, wanted: ptr, name: ptr)
     store(u32, address(saves) + 8, 1)
     return code
   }
-  if swap_if(u32, wanted, 1, 2) != 1 {
-    discard(world, name, body + 143, made)
+  if swap_if(u32, at = wanted, expected = 1, value = 2) != 1 {
+    discard(world = world, name = name, snapshot = body + 143, made = made)
     return 5
   }
   lock_record()
-  code = publish(world, from, name, if told then Keeping.quiet else Keeping.said)
+  code = publish(world = world, from = from, digest = name, how = if told then Keeping.quiet else Keeping.said)
   // A replacement whose directory sync failed can already be the visible record.
-  if code != 0 and discard(world, name, body + 143, made) { code = 0 }
-  if code == 0 { note_save(world, name, load(u32, made) != 0, body + 143, load(u32, made + 4) != 0) }
+  if code != 0 and discard(world = world, name = name, snapshot = body + 143, made = made) { code = 0 }
+  if code == 0 {
+    note_save(
+      world = world,
+      name = name,
+      own = load(u32, made) != 0,
+      snapshot = body + 143,
+      snapshot_own = load(u32, made + 4) != 0,
+    )
+  }
   unlock_record()
   store(u32, address(saves) + 8, if code == 0 then 0 else 1)
   return code
@@ -699,9 +714,12 @@ fn save(body: ptr, from: ptr, snapshot: ptr, count: u64, wanted: ptr, name: ptr)
 
 // Give back a cancelled or refused pair only when the record rules it out. True if it is the current checkpoint.
 fn discard(world: ptr, name: ptr, snapshot: ptr, made: ptr) -> bool {
-  let found = keep_checkpoint(world, world, name, Keeping.lookup)
-  if found == 2 and load(u32, made) != 0 and Cas.remove_object(store_root(), name) and load(u32, made + 4) != 0 {
-    let gone = Cas.remove_object(store_root(), snapshot)
+  let found = keep_checkpoint(world = world, from = world, digest = name, how = Keeping.lookup)
+  if found == 2
+      and load(u32, made) != 0
+      and Cas.remove_object(root = store_root(), name = name)
+      and load(u32, made + 4) != 0 {
+    let gone = Cas.remove_object(root = store_root(), name = snapshot)
   }
   return found == 0
 }
@@ -710,12 +728,12 @@ fn discard(world: ptr, name: ptr, snapshot: ptr, made: ptr) -> bool {
 fn note_save(world: ptr, name: ptr, own: bool, snapshot: ptr, snapshot_own: bool) {
   if not own { return }
   for i in 0..saves_most {
-    let record = saved_at(i)
+    let record = saved_at(i = i)
     if load(u32, record) == 0 {
       store(u8, record + 5, if snapshot_own then 1 else 0)
-      Bytes.copy(record + 8, world, 32)
-      Bytes.copy(record + 40, name, 32)
-      Bytes.copy(record + 72, snapshot, 32)
+      Bytes.copy(to = record + 8, from = world, count = 32)
+      Bytes.copy(to = record + 40, from = name, count = 32)
+      Bytes.copy(to = record + 72, from = snapshot, count = 32)
       store(u32, record, 1)
       return
     }
@@ -724,31 +742,33 @@ fn note_save(world: ptr, name: ptr, own: bool, snapshot: ptr, snapshot_own: bool
 
 // A synced replacement displaces the old second name. Retry a held file from the step that failed.
 fn forget(world: ptr, older: ptr, names: ptr) {
-  if load(ptr, address(saves)) == null or Cas.may_come_back() { return }
+  if load(ptr, address(saves)) == null { return }
   for i in 0..saves_most {
-    let record = saved_at(i)
+    let record = saved_at(i = i)
     let stage = load(u32, record)
-    if stage == 0 or not Bytes.equal(record + 8, world, 32) { continue }
+    if stage == 0 or not Bytes.equal(a = record + 8, b = world, count = 32) { continue }
     let name = record + 40
-    if stage == 1 and not Bytes.equal(name, older, 32) { continue }
-    if Bytes.equal(name, names, 32) or Bytes.equal(name, names + 32, 32) or Bytes.equal(name, names + 64, 32) {
+    if stage == 1 and not Bytes.equal(a = name, b = older, count = 32) { continue }
+    if Bytes.equal(a = name, b = names, count = 32)
+        or Bytes.equal(a = name, b = names + 32, count = 32)
+        or Bytes.equal(a = name, b = names + 64, count = 32) {
       continue
     }
     if stage != 3 {
       store(u32, record, 2)
-      if not Cas.remove_object(store_root(), name) { continue }
+      if not Cas.remove_object(root = store_root(), name = name) { continue }
       store(u32, record, 3)
     }
-    if load(u8, record + 5) == 0 or Cas.remove_object(store_root(), record + 72) { store(u32, record, 0) }
+    if load(u8, record + 5) == 0 or Cas.remove_object(root = store_root(), name = record + 72) { store(u32, record, 0) }
   }
 }
 
 fn refused_save() {
   let line = stack(4096)
-  var n = Bytes.append(line, 0, "refused REL35: the play could not be saved now (")
-  n = Bytes.append(line, u32(min(n, 64)), Cas.failure())
-  n = Bytes.append(line, u32(min(n, 2400)), "); it goes on, and is saved again in a minute\n")
-  Os.out(line, min(n, 4095))
+  var n = Bytes.append(to = line, at = 0, text = "refused REL35: the play could not be saved now (")
+  n = Bytes.append(to = line, at = u32(min(n, 64)), text = Cas.failure())
+  n = Bytes.append(to = line, at = u32(min(n, 2400)), text = "); it goes on, and is saved again in a minute\n")
+  Os.out(bytes = line, count = min(n, 4095))
 }
 
 // Replace loudly or quietly, check whether the record would take it, or look for the digest.
@@ -758,23 +778,23 @@ enum Keeping: u32 { said = 0 quiet = 1 asked = 2 lookup = 3 }
 // One try: checkpoint's codes, or 4 when another copy of the game replaced the record meanwhile.
 fn keep_checkpoint(world: ptr, from: ptr, digest: ptr, how: Keeping) -> u32 {
   let record = stack(65536)
-  let count = Cas.read_install(store_root(), record)
+  let count = Cas.read_install(root = store_root(), buffer = record)
   if count == 18446744073709551615 { return 1 }
   let id = stack(65)
-  Bytes.hex(id, world, 32)
+  Bytes.hex(to = id, from = world, count = 32)
   let out = stack(65536)
   var length: u64 = 0
   // The line to be: digest and the one it continued, then the one set aside. Rule: a name leaves the line only for one that continues it, but
   // for the place aside, which holds one.
   let names = stack(96)
-  Bytes.fill(names, 0, 96)
-  Bytes.copy(names, digest, 32)
+  Bytes.fill(to = names, value = 0, count = 96)
+  Bytes.copy(to = names, from = digest, count = 32)
   let dropped = stack(32)
-  Bytes.fill(dropped, 0, 32)
+  Bytes.fill(to = dropped, value = 0, count = 32)
   var installed = false
   let had = stack(96)
-  Bytes.fill(had, 0, 96)
-  var continues = Bytes.blank(from, 32)
+  Bytes.fill(to = had, value = 0, count = 96)
+  var continues = Bytes.blank(from = from, count = 32)
   var placed = false
   var at: u64 = 0
   while at < count and length <= 65536 - 2 * Cas.line_most bound Cas.lines_most {
@@ -782,34 +802,41 @@ fn keep_checkpoint(world: ptr, from: ptr, digest: ptr, how: Keeping) -> u32 {
     while end < count and load(u8, record + end) != 10 bound 4096 { end = wrap(end + 1) }
     let line = record + at
     let size = min(wrap(end - at), Cas.line_most - 1)
-    if size > 70 and Bytes.equal(line, "world ", 6) and Bytes.equal(line + wrap(size - 64), id, 64) { installed = true }
-    let kept = size >= 140 and Bytes.equal(line, "checkpoint ", 11)
-    let order = if kept then Bytes.order(line + 11, 64, id, 64) else 0
+    if size > 70
+        and Bytes.equal(a = line, b = "world ", count = 6)
+        and Bytes.equal(a = line + wrap(size - 64), b = id, count = 64) {
+      installed = true
+    }
+    let kept = size >= 140 and Bytes.equal(a = line, b = "checkpoint ", count = 11)
+    let order = if kept then Bytes.order(a = line + 11, a_count = 64, b = id, b_count = 64) else 0
     if kept and order == 0 {
-      continues = Cas.checkpoint_line(line, size, had) and not Bytes.blank(from, 32)
+      continues = Cas.checkpoint_line(line = line, size = size, out = had) and not Bytes.blank(from = from, count = 32)
       if how == Keeping.lookup {
-        if Bytes.equal(had, digest, 32) { return 0 }
-        return if Bytes.equal(had + 32, digest, 32) or Bytes.equal(had + 64, digest, 32) then 3 else 2
+        if Bytes.equal(a = had, b = digest, count = 32) { return 0 }
+        return if Bytes.equal(a = had + 32, b = digest, count = 32) or Bytes.equal(a = had + 64, b = digest, count = 32)
+            then 3
+            else 2
       }
       if continues {
-        Bytes.copy(names + 32, from, 32)
-        Bytes.copy(names + 64, had + 64, 32)
-        if not Bytes.equal(had, from, 32) {
-          continues = Bytes.equal(had + 32, from, 32) and (how == Keeping.asked or boot_head(world, had))
+        Bytes.copy(to = names + 32, from = from, count = 32)
+        Bytes.copy(to = names + 64, from = had + 64, count = 32)
+        if not Bytes.equal(a = had, b = from, count = 32) {
+          continues = Bytes.equal(a = had + 32, b = from, count = 32)
+              and (how == Keeping.asked or boot_head(world = world, head = had))
           // Coming to the very same checkpoint mends it in place.
-          if not Bytes.equal(had, digest, 32) {
-            Bytes.copy(dropped, had + 64, 32)
-            Bytes.copy(names + 64, had, 32)
+          if not Bytes.equal(a = had, b = digest, count = 32) {
+            Bytes.copy(to = dropped, from = had + 64, count = 32)
+            Bytes.copy(to = names + 64, from = had, count = 32)
           }
         }
       }
     }
     if kept and order > 0 and not placed {
-      length = put_checkpoint(out, length, id, names)
+      length = put_checkpoint(out = out, at = length, id = id, names = names)
       placed = true
     }
     if not kept or order != 0 {
-      Bytes.copy(out + length, line, size)
+      Bytes.copy(to = out + length, from = line, count = size)
       store(u8, out + length + size, 10)
       length = wrap(length + size + 1)
     }
@@ -819,26 +846,32 @@ fn keep_checkpoint(world: ptr, from: ptr, digest: ptr, how: Keeping) -> u32 {
   if not continues {
     if how == Keeping.said {
       say_checkpoint(
-        "refused REL34: the install record keeps a checkpoint that this run did not resume from, so its line stays; checkpoint ",
-        digest,
-        world,
-        " is in the store alone\n",
+        before = "refused REL34: the install record keeps a checkpoint that this run did not resume from, so its line stays; checkpoint ",
+        name = digest,
+        world = world,
+        after = " is in the store alone\n",
       )
     }
     return 3
   }
   if how == Keeping.asked { return 0 }
-  if not placed { length = put_checkpoint(out, length, id, names) }
-  let whole = not Bytes.blank(dropped, 32) and whole_checkpoint(dropped, world)
-  let replaced = Cas.replace_install(store_root(), record, count, out, length)
-  if replaced == 1 and how == Keeping.said { refused_record("the world's last checkpoint line stays") }
-  if replaced == 0 { forget(world, had + 32, names) }
-  if replaced == 0 and not Bytes.blank(dropped, 32) {
+  if not placed { length = put_checkpoint(out = out, at = length, id = id, names = names) }
+  let whole = not Bytes.blank(from = dropped, count = 32) and whole_checkpoint(name = dropped, world = world)
+  let replaced = Cas.replace_install(
+    root = store_root(),
+    before = record,
+    before_count = count,
+    after = out,
+    after_count = length,
+  )
+  if replaced == 1 and how == Keeping.said { refused_record(consequence = "the world's last checkpoint line stays") }
+  if replaced == 0 { forget(world = world, older = had + 32, names = names) }
+  if replaced == 0 and not Bytes.blank(from = dropped, count = 32) {
     say_checkpoint(
-      "checkpoint ",
-      dropped,
-      world,
-      if whole
+      before = "checkpoint ",
+      name = dropped,
+      world = world,
+      after = if whole
           then ", set aside earlier, leaves the install record for a newer one, and it is whole after all: the store still has it\n"
           else ", set aside earlier, leaves the install record for a newer one; it is still damaged or missing\n",
     )
@@ -848,13 +881,15 @@ fn keep_checkpoint(world: ptr, from: ptr, digest: ptr, how: Keeping) -> u32 {
 
 // A world's line of the install record, without the zeros at its end.
 fn put_checkpoint(out: ptr, at: u64, id: ptr, names: ptr) -> u64 {
-  let n: u64 = if not Bytes.blank(names + 64, 32) then 3 else if not Bytes.blank(names + 32, 32) then 2 else 1
+  let n: u64 = if not Bytes.blank(from = names + 64, count = 32) then 3
+      else if not Bytes.blank(from = names + 32, count = 32) then 2
+      else 1
   let to = out + at
-  Bytes.copy(to, "checkpoint ", 11)
-  Bytes.copy(to + 11, id, 64)
+  Bytes.copy(to = to, from = "checkpoint ", count = 11)
+  Bytes.copy(to = to + 11, from = id, count = 64)
   for k in 0..n bound 3 {
     store(u8, to + 75 + k * 65, 32)
-    Bytes.hex(to + 76 + k * 65, names + k * 32, 32)
+    Bytes.hex(to = to + 76 + k * 65, from = names + k * 32, count = 32)
   }
   store(u8, to + 75 + n * 65, 10)
   return wrap(at + 76 + n * 65)
@@ -864,26 +899,28 @@ fn put_checkpoint(out: ptr, at: u64, id: ptr, names: ptr) -> u64 {
 fn whole_checkpoint(name: ptr, world: ptr) -> bool {
   let view = stack(8)
   let length = stack(8)
-  if Cas.open_object(store_root(), name, view, length) != 0 { return false }
+  if Cas.open_object(root = store_root(), name = name, view = view, count = length) != 0 { return false }
   let bytes = load(ptr, view)
   let snapshot = stack(32)
   let whole = load(u64, length) == 175
-      and Bytes.equal(bytes, "puck.checkpoint.v2", 19)
-      and Bytes.equal(bytes + 19, world, 32)
-  if whole { Bytes.copy(snapshot, bytes + 143, 32) }
-  Cas.drop(bytes)
-  if not whole or Cas.open_object(store_root(), snapshot, view, length) != 0 { return false }
-  Cas.drop(load(ptr, view))
+      and Bytes.equal(a = bytes, b = "puck.checkpoint.v2", count = 19)
+      and Bytes.equal(a = bytes + 19, b = world, count = 32)
+  if whole { Bytes.copy(to = snapshot, from = bytes + 143, count = 32) }
+  Cas.drop(view = bytes)
+  if not whole or Cas.open_object(root = store_root(), name = snapshot, view = view, count = length) != 0 {
+    return false
+  }
+  Cas.drop(view = load(ptr, view))
   return true
 }
 
 // <before><the checkpoint's name> of world <the start of its id><after>, in one write.
 fn say_checkpoint(before: ptr, name: ptr, world: ptr, after: ptr) {
   let line = stack(512)
-  var n = min(Bytes.append(line, 0, before), 160)
-  Bytes.hex(line + n, name, 32)
-  n = min(Bytes.append(line, u32(n + 64), " of world "), 240)
-  Bytes.hex(line + n, world, 4)
-  n = Bytes.append(line, u32(n + 8), after)
-  Os.out(line, min(n, 511))
+  var n = min(Bytes.append(to = line, at = 0, text = before), 160)
+  Bytes.hex(to = line + n, from = name, count = 32)
+  n = min(Bytes.append(to = line, at = u32(n + 64), text = " of world "), 240)
+  Bytes.hex(to = line + n, from = world, count = 4)
+  n = Bytes.append(to = line, at = u32(n + 8), text = after)
+  Os.out(bytes = line, count = min(n, 511))
 }

@@ -96,18 +96,33 @@ record <hash>                     SHA-256 of every byte before this line (REL17)
 Check the seal and exact line order before using any field (`REL17`). Skipping even one line could restart a saved
 world at genesis. Only an absent record permits a fresh install. Restore a known good copy to retain identities.
 
+### The disk
+
+Before sweeping temporary files or writing game data, each selector and stub checks the store. Linux first tries to sync
+the root directory even when another copy is running. `EINVAL`, `ENOSYS` or `EOPNOTSUPP` means it cannot. Windows
+flushes renames through the file itself. Both systems check file locking. If either check finds an unsupported operation,
+the program removes only its own new lock file and empty store directory, tells the player why and where to move the
+game, and exits.
+
+While alone on `open`, try both an exclusive and a shared lock on separate handles. Both must report contention.
+On Linux `ENOLCK`, `ENOSYS` or `EOPNOTSUPP` on the first lock or the lifetime shared lock also stops the launch.
+`ENOLCK` can be temporary, so the message suggests trying again before moving the game.
+Contention and a full or read-only store do not by themselves mean the disk lacks locks.
+
 ### Replacing the record
 
 1. Take locks in order. Hold `open` shared ([channel §4](channel.md)), then `trial` if needed (nonblocking), then
    `lock` for a single change. Under `lock`, compare the entire record byte for byte with the copy used to prepare
    the replacement. On mismatch retry from the new record. Even first install checks absence under this lock.
-2. Flush a temporary file and rename it over the old one. Linux syncs the directories. Windows uses
+2. Flush a temporary file and rename it over the old one. Linux syncs the directories. Windows opens
+   the temporary file for rename with `FILE_FLAG_WRITE_THROUGH`, uses
    `FileRenameInfoEx` with POSIX semantics so readers sharing deletion can finish on the old bytes, then flushes
-   the file. The fallback is `MoveFileExA(MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)`.
+   the file. If Windows rejects the rename with `ERROR_INVALID_FUNCTION`, `ERROR_NOT_SUPPORTED` or
+   `ERROR_INVALID_PARAMETER`, use `MoveFileExA(MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)`.
+   A disk can support locking without supporting POSIX replacement. A flush failure never takes that fallback.
 3. Retry held reads and renames every 10 ms, writer lock contention every 1 ms, each up to 0.5 s.
-   A writer timeout costs the write (`REL23`). A delayed lock holder could still resume and overwrite a save.
-   Release `lock` before waiting for a child. Linux `ENOLCK`, `ENOSYS` or `EOPNOTSUPP` counts as a granted lock
-   with one warning per process. Concurrent launches there can lose changes or try a stub twice.
+   A writer timeout costs the write (`REL23`). Never bypass the lock on timeout, since its holder may still publish.
+   Release `lock` before waiting for a child.
 
 ### Installed worlds and replays
 
@@ -116,8 +131,11 @@ new identities with the release so a full disk cannot separate them. No identity
 family blocks the update or, for an already installed release, the launch (`REL33`).
 
 Hold `worlds/<WorldId>` for the process lifetime. Allow 0.5 s total for all worlds, skip those held elsewhere and
-exit 3 if all are held. Other lock errors log a warning and the world runs. Reread checkpoints after acquiring the
-worlds so a previous process's final save reaches the boot record.
+exit 3 if all are held. Other lock errors log a warning and the world runs. Retry a missing lock before each
+automatic save. Until it succeeds, skip that save. Two copies at the same tick can produce the same snapshot
+with different checkpoints, so neither can safely remove a cancelled save without the lock. The clean-exit
+checkpoint uses a raw snapshot that is never reclaimed. Reread checkpoints after acquiring the worlds so a
+previous process's final save reaches the boot record.
 
 **A device world is saved once a minute as it plays**, so a crash or power cut costs a minute and the time of a save.
 Between two ticks the tick thread copies the arena, and the save thread gives it to `host.save` ([abi §5](abi.md)).
@@ -128,8 +146,8 @@ Recordings hash the same with saves or without, and a replay is not saved.
 - An arena with no room in the saves pool is saved only at a clean exit (`BUD04`). Other worlds are saved as usual.
 
 Remove only saves of this process, and only once two newer checkpoints continue them and the synced record no longer
-names them: first the checkpoint, then its snapshot. Where a directory cannot be synced (`EINVAL`) remove nothing. A
-kill between two steps leaves something unused, never something missing. A held file waits for the next save.
+names them. Remove the checkpoint before its snapshot. A kill between steps leaves something unused, never
+something missing. A held file waits for the next save.
 
 On clean exit the node stores a snapshot and checkpoint for each ticked device world (`NOD18` on store failure).
 `host.checkpoint` replaces the three names together (`REL23` on write failure). Missing names are zero hashes.

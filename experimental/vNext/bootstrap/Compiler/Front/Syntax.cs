@@ -9,7 +9,7 @@ public enum SyntaxKind : byte {
     World, Rate, Seat, Port, Export, Instance, Budget, BudgetItem, Node, Platform, Limit, NodeEntry,
     Interface, InterfaceFunction, Cost,
     Block, Let, Var, Assign, If, For, While, Match, Arm, Otherwise, Return, Break, Continue, Call, Value,
-    Name, Number, Text, Unary, Binary, Conditional, Invoke, Arguments, Argument, Select, Element, Part, Group,
+    Name, Number, Text, Unary, Binary, Conditional, Invoke, Arguments, Argument, Select, Element, Part, Group, List,
     NamedType, ArrayType, ViewType, ReferenceType, MaybeType,
     Missing, Error,
 }
@@ -54,7 +54,7 @@ public sealed class Tree(Source source, Token[] tokens) {
 public readonly record struct Syntax(Tree Tree, int Id) {
     Tree.Node Node => Tree.Nodes[Id];
     public SyntaxKind Kind => Node.Kind;
-    ReadOnlySpan<int> ChildIds => CollectionsMarshal.AsSpan(Tree.Children).Slice(Node.Children, Node.Count);
+    internal ReadOnlySpan<int> ChildIds => CollectionsMarshal.AsSpan(Tree.Children).Slice(Node.Children, Node.Count);
 
     /// <summary>From its first token to its last, without the trivia before it; empty for a missing node.</summary>
     public Span Span => Node.First == Node.End
@@ -115,7 +115,10 @@ public readonly record struct Syntax(Tree Tree, int Id) {
     public bool Exported => Operator is { Kind: TokenKind.Name } first && TextOf(first) == "export";
 
     /// <summary>The name a module's item declares: the one after its word.</summary>
-    public Token? Declared => Token(TokenKind.Name, Exported ? 2 : 1);
+    public Token? Declared => Token(TokenKind.Name, (Exported ? 2 : 1) + (Positional ? 1 : 0));
+
+    /// <summary>Whether a function takes its arguments by their places: <c>positional fn max(...)</c>.</summary>
+    public bool Positional => Token(TokenKind.Name, Exported ? 1 : 0) is { } t && TextOf(t) == "positional";
 
     /// <summary>Whether a direct child is the word <paramref name="word"/>.</summary>
     public bool Has(string word) {

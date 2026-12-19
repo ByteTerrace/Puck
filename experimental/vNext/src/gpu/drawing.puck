@@ -10,7 +10,6 @@ import Device
 import Presents
 import Vk
 
-const none: u32 = 0xFFFFFFFF
 const most_passes: u32 = 16
 const most_entries: u32 = 64         // a pass's push sources
 const most_present: u64 = 1024       // a slot's present fields, bytes
@@ -201,11 +200,9 @@ fn shader(host: Host, d: &Device.Block, digest: ptr, out: ptr) -> bool {
   Vk.startShaderModuleCreateInfo(s = &Vk.ShaderModuleCreateInfo(info))
   Vk.ShaderModuleCreateInfo(info).codeSize = load(u64, length)
   Vk.ShaderModuleCreateInfo(info).pCode = code
-  return Vk.createShaderModule(
-    d = &d.vk,
-    pCreateInfo = &Vk.ShaderModuleCreateInfo(info),
-    pShaderModule = out,
-  ) == Vk.Result.success
+  let made = Vk.createShaderModule(d = &d.vk, pCreateInfo = &Vk.ShaderModuleCreateInfo(info), pShaderModule = out)
+  host.release(object = code)
+  return made == Vk.Result.success
 }
 
 /// What one vkCreateGraphicsPipelines is given.
@@ -515,8 +512,8 @@ fn say_refused(host: Host, why: Outcome) {
     ready { }
     absent { n = put(line = line, n = n, text = "the store does not have it") }
     spills { n = put(line = line, n = n, text = "a pipeline spills (FRM02)") }
-    truncated { n = put(line = line, n = n, text = "its bytes are cut short") }
-    not_a_program { n = put(line = line, n = n, text = "it is not one, or is from a newer composer") }
+    truncated { n = put(line = line, n = n, text = "its bytes are cut short, or a push source points outside them") }
+    not_a_program { n = put(line = line, n = n, text = "it is not one of version 2: compose the plan again") }
     unsupported {
       n = put(line = line, n = n, text = "it has more than 16 passes, or over 1,024 bytes of present fields")
     }
@@ -548,13 +545,34 @@ fn prepare_into(
   for i in 0..n bound 16 {
     let offset = wrap(u64(pass) - u64(program))
     if offset > length or wrap(length - offset) < size(Pass) { return Outcome.truncated }
+    if not sources_inside(pass = pass, left = wrap(length - offset), constants = Program(program).constants) {
+      return Outcome.truncated
+    }
     let made = pipeline_for(host = host, d = &d, w = &w, pass = &Pass(pass), number = i, out = &w.made.of[i])
     if made != Outcome.ready { return made }
     pass = source(pass = pass, i = source_count(pass = pass))
   }
+  let offset = wrap(u64(pass) - u64(program))
+  if offset > length or wrap(length - offset) < u64(Program(program).constants) { return Outcome.truncated }
   s.constants = pass
   s.passes = n
   return Outcome.ready
+}
+
+/// Whether a pass's push sources lie in the bytes left from it on, and what they take of the constants in those. The
+/// rest a composer checks: a program comes by its hash, from a signed release.
+fn sources_inside(pass: ptr, left: u64, constants: u32) -> bool {
+  if Pass(pass).sources > most_entries or left < size(Pass) + u64(source_count(pass = pass)) * size(Source) {
+    return false
+  }
+  for k in 0..source_count(pass = pass) bound 64 {
+    let from = source(pass = pass, i = k)
+    if Source(from).kind == Origin.constant
+        and u64(Source(from).at) + u64(min(Source(from).count, 32)) * 4 > u64(constants) {
+      return false
+    }
+  }
+  return true
 }
 
 // ---- execute: the present slot
@@ -637,7 +655,7 @@ fn push_source(s: &Prepared, from: &Source, copy: &Slot, alpha: u32, out: ptr) -
   match from.kind {
     constant {
       for j in 0..count bound 32 {
-        store(u32, within(to = to, last = last, j = j), load(u32, s.constants + at + u64(j) * 4))
+        store(u32, within(to = to, last = last, j = j), load(u32, s.constants + u64(from.at) + u64(j) * 4))
       }
     }
     present_raw {

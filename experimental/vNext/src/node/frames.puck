@@ -117,6 +117,8 @@ fn prepare(host: Host, a: &Area) {
   if want == 0 or want == a.ready or want == a.refused or a.spare_free != 1 { return }
   let into: u32 = if a.drawing == 0 then 1 else 0
   exchange(u32, address(a.spare_free), 0)
+  let previous = a.gpu.drawing.programs[into].program
+  if previous != null { host.release(object = previous) }
   let length = stack(16)
   let bytes = host.object(digest = address(a.digest), length = length)
   if Drawing.prepare(
@@ -132,6 +134,7 @@ fn prepare(host: Host, a: &Area) {
     exchange(u32, address(a.ready_slot), into)
     exchange(u64, address(a.ready), want)
   } else {
+    if bytes != null { host.release(object = bytes) }
     exchange(u64, address(a.refused), want)
     exchange(u32, address(a.spare_free), 1)
   }
@@ -171,7 +174,11 @@ export fn frame(
     let woken = host.wait(word = address(a.quit), expected = 0, timeout = 16000000)
     return a.held
   }
-  if number != a.asked {
+  // The worker may still be reading the digest, schema and size together. Keep them until its answer.
+  // A switch can overtake even the first answer, before any frame took its slot or could release it.
+  let prepared = a.ready
+  if number != a.asked and (a.asked == prepared or a.asked == a.refused) {
+    if a.asked == prepared and prepared != a.drawing_number { exchange(u32, address(a.spare_free), 1) }
     copy32(to = address(a.digest), from = frame_program)
     copy32(to = address(a.schema), from = scene_schema)
     a.present = present
@@ -179,7 +186,6 @@ export fn frame(
   }
   // The frame boundary: the newly prepared program is drawn from this frame on; the slot it leaves stays in the frames in
   // flight until they are done.
-  let prepared = a.ready
   if prepared == number and prepared != a.drawing_number {
     exchange(u32, address(a.drawing), a.ready_slot)
     a.drawing_number = prepared
@@ -216,6 +222,10 @@ export fn frame(
   }
   return a.held
 }
+
+/// A refused scene needs no earlier plan either. The fallback program owns its bytes independently and records with a
+/// null region. It keeps its pipeline slot until a later program takes over.
+export fn refused(a: &Area) -> u64 { return a.refused }
 
 /// Once every frame in flight draws the new program, the old slot and the old scene are the GPU's no longer.
 fn hold(a: &Area) {
@@ -431,7 +441,14 @@ export fn finish(host: Host, a: &Area, ring: ptr, helpers: u32) -> bool {
     )
     return false
   }
-  Gpu.close(g = &a.gpu)
+  if not Gpu.close(g = &a.gpu) {
+    if ring != null { let moved = Os.pump(host = host, os = address(a.os), ring = ring) }
+    return false
+  }
+  for k in 0..2 {
+    let bytes = a.gpu.drawing.programs[k].program
+    if bytes != null { host.release(object = bytes) }
+  }
   let closed = Os.close(host = host, os = address(a.os))
   exchange(Window, address(a.opened), Window.closed)
   return true

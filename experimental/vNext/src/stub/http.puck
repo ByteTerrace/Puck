@@ -33,7 +33,9 @@ struct Connection { socket: u64 filled: u64 at: u64 patience: u64 buffer: [u8; 1
 struct Endpoint { ipv4: u32 port: u32 }
 
 // The callers' texts end with a zero, and one that is not there is null: both become views here.
-fn given(p: ptr) -> [u8] { return if u64(p) == 0 then "" else claim([u8], p, min(Bytes.length(p, 4096), 4096)) }
+fn given(p: ptr) -> [u8] {
+  return if u64(p) == 0 then "" else claim([u8], p, min(Bytes.length(text = p, limit = 4096), 4096))
+}
 
 // A number of at most six digits, which the cursor passes.
 fn decimal(r: &Texts.Cursor) -> u32? {
@@ -56,34 +58,34 @@ fn endpoint(server: [u8], to: &Endpoint) -> bool {
   let r = stack(Texts.Cursor)
   r.rest = server
   for i in 0..4 {
-    let n = decimal(&r) else { return false }
-    if n > 255 or not Texts.follows(&r, if i < 3 then "." else ":") { return false }
+    let n = decimal(r = &r) else { return false }
+    if n > 255 or not Texts.follows(r = &r, start = if i < 3 then "." else ":") { return false }
     to.ipv4 = (to.ipv4 << 8) | n
   }
-  let port = decimal(&r) else { return false }
+  let port = decimal(r = &r) else { return false }
   to.port = port
   return port != 0 and port <= 65535 and length(r.rest) == 0
 }
 
 // Ends a request's first line and names the host.
 fn host(w: &Texts.Writer, server: [u8]) {
-  Texts.put(&w, " HTTP/1.1\r\nHost: ")
-  Texts.put(&w, server)
-  Texts.put(&w, "\r\n")
+  Texts.put(w = &w, text = " HTTP/1.1\r\nHost: ")
+  Texts.put(w = &w, text = server)
+  Texts.put(w = &w, text = "\r\n")
 }
 
 // Connects and sends the request, which the blank line then ends; the server may hold its answer for held nanoseconds beyond the
 // connection's patience (the long-poll).
 fn request(c: &Connection, server: [u8], w: &Texts.Writer, held: u64) -> bool {
   let to = stack(Endpoint)
-  if not endpoint(server, &to) { return false }
-  Texts.put(&w, "\r\n")
-  let all = Texts.written(&w) else { return false }
+  if not endpoint(server = server, to = &to) { return false }
+  Texts.put(w = &w, text = "\r\n")
+  let all = Texts.written(w = &w) else { return false }
   c.patience = silence
-  let s = Os.connect_tcp(to.ipv4, to.port, address(c.patience))
+  let s = Os.connect_tcp(ipv4 = to.ipv4, port = to.port, patience = address(c.patience))
   if s == 0 { return false }
-  if not Os.send_all(s, address(all), length(all), address(c.patience)) {
-    Os.close_socket(s)
+  if not Os.send_all(s = s, bytes = address(all), count = length(all), patience = address(c.patience)) {
+    Os.close_socket(s = s)
     return false
   }
   c.socket = s
@@ -97,24 +99,24 @@ fn request(c: &Connection, server: [u8], w: &Texts.Writer, held: u64) -> bool {
 fn ask(c: &Connection, server: [u8], name: ptr, ranged: bool, first: u64, last: u64) -> bool {
   let w = stack(Texts.Writer)
   w.to = stack([u8; 4096])
-  Texts.put(&w, "GET /o/")
-  Texts.put_hex(&w, claim([u8], name, 32))
-  host(&w, server)
+  Texts.put(w = &w, text = "GET /o/")
+  Texts.put_hex(w = &w, bytes = claim([u8], name, 32))
+  host(w = &w, server = server)
   if ranged {
-    Texts.put(&w, "Range: bytes=")
-    Texts.put_number(&w, first)
-    Texts.put(&w, "-")
-    Texts.put_number(&w, last)
-    Texts.put(&w, "\r\n")
+    Texts.put(w = &w, text = "Range: bytes=")
+    Texts.put_number(w = &w, value = first)
+    Texts.put(w = &w, text = "-")
+    Texts.put_number(w = &w, value = last)
+    Texts.put(w = &w, text = "\r\n")
   }
-  return request(&c, server, &w, 0)
+  return request(c = &c, server = server, w = &w, held = 0)
 }
 
 fn more(c: &Connection) -> bool {
   let filled = c.filled
   let room = c.buffer[filled..] else { return false }
   if length(room) == 0 { return false }
-  let got = Os.receive(c.socket, address(room), length(room), address(c.patience))
+  let got = Os.receive(s = c.socket, buffer = address(room), count = length(room), patience = address(c.patience))
   if got == 0 { return false }
   // The server stopped holding the poll. No unused part of Prefer: wait carries into the response.
   c.patience = min(sat(c.patience + min(got, 16384) * 1000000000 / 4096), silence)
@@ -136,7 +138,7 @@ fn lower(c: u8) -> u8 { return if c >= 65 and c <= 90 then c + 32 else c }
 fn named(text: [u8], name: [u8]) -> bool {
   if length(text) != length(name) { return false }
   for i in 0..length(text) bound 64 {
-    if lower(text[i]) != name[i] { return false }
+    if lower(c = text[i]) != name[i] { return false }
   }
   return true
 }
@@ -146,7 +148,7 @@ fn digits(r: &Texts.Cursor) -> u64? {
   let text = r.rest
   var n: u64 = 0
   while n < min(length(text), 19) and text[n] >= 48 and text[n] <= 57 bound 19 { n = n + 1 }
-  let value = Texts.number(text[0..n]) else { return none }
+  let value = Texts.number(text = text[0..n]) else { return none }
   r.rest = text[n..]
   return value
 }
@@ -155,12 +157,12 @@ fn digits(r: &Texts.Cursor) -> u64? {
 fn content_range(value: [u8], to: &Response) -> bool {
   let r = stack(Texts.Cursor)
   r.rest = value
-  if not Texts.follows(&r, "bytes ") { return false }
-  let first = digits(&r) else { return false }
-  if not Texts.follows(&r, "-") { return false }
-  let last = digits(&r) else { return false }
-  if not Texts.follows(&r, "/") { return false }
-  let total = digits(&r) else { return false }
+  if not Texts.follows(r = &r, start = "bytes ") { return false }
+  let first = digits(r = &r) else { return false }
+  if not Texts.follows(r = &r, start = "-") { return false }
+  let last = digits(r = &r) else { return false }
+  if not Texts.follows(r = &r, start = "/") { return false }
+  let total = digits(r = &r) else { return false }
   if length(r.rest) != 0 { return false }
   to.first = first
   to.last = last
@@ -180,7 +182,7 @@ fn parse(data: [u8], to: &Response) -> u32 {
   let r = stack(Texts.Cursor)
   r.rest = data
   // The status line: HTTP/1.1, a space, three digits, then a space or the line's end.
-  if not Texts.follows(&r, "HTTP/1.1 ") { return 2 }
+  if not Texts.follows(r = &r, start = "HTTP/1.1 ") { return 2 }
   let s = r.rest
   if length(s) < 5 { return 2 }
   let a = s[0]
@@ -188,24 +190,24 @@ fn parse(data: [u8], to: &Response) -> u32 {
   let d = s[2]
   if a < 49 or a > 53 or b < 48 or b > 57 or d < 48 or d > 57 or (s[3] != 32 and s[3] != 13) { return 2 }
   to.status = u32(a - 48) * 100 + u32(b - 48) * 10 + u32(d - 48)
-  let reason = Texts.until(&r, 10) else { return 2 }
+  let reason = Texts.until(r = &r, stop = 10) else { return 2 }
   // Header lines up to the blank line.
   while length(r.rest) > 2 bound 8192 {
     let field = stack(Texts.Cursor)
-    field.rest = Texts.until(&r, 13) else { return 3 }
-    let name = Texts.until(&field, 58) else { return 3 }
+    field.rest = Texts.until(r = &r, stop = 13) else { return 3 }
+    let name = Texts.until(r = &field, stop = 58) else { return 3 }
     if length(name) == 0 { return 3 }
-    let value = trimmed(field.rest)
-    if named(name, "content-length") {
+    let value = trimmed(text = field.rest)
+    if named(text = name, name = "content-length") {
       let n = stack(Texts.Cursor)
       n.rest = value
-      let count = digits(&n) else { return 4 }
+      let count = digits(r = &n) else { return 4 }
       if length(n.rest) != 0 { return 4 }
       to.length = count
       to.sized = true
     }
-    if named(name, "transfer-encoding") { to.coded = true }
-    if named(name, "etag")
+    if named(text = name, name = "transfer-encoding") { to.coded = true }
+    if named(text = name, name = "etag")
         and length(value) >= 2
         and length(value) <= 66
         and value[0] == 34
@@ -214,7 +216,7 @@ fn parse(data: [u8], to: &Response) -> u32 {
       for i in 0..length(tag) { to.tag[i] = tag[i] }
       to.tagged = u32(length(tag))
     }
-    if named(name, "content-range") and content_range(value, &to) { to.ranged = true }
+    if named(text = name, name = "content-range") and content_range(value = value, to = &to) { to.ranged = true }
     let rest = r.rest
     r.rest = rest[1..] else { return 3 }
   }
@@ -227,14 +229,14 @@ fn parse(data: [u8], to: &Response) -> u32 {
 fn head(c: &Connection, to: &Response) -> u32 {
   for turn in 0..16384 {
     let come = c.buffer[0..min(c.filled, 16384)]
-    let data = whole(come) else {
+    let data = whole(data = come) else {
       if length(come) >= 8192 { return 7 }
-      if not more(&c) { return 1 }
+      if not more(c = &c) { return 1 }
       continue
     }
     if length(data) > 8192 { return 7 }
     c.at = length(data)
-    return parse(data, &to)
+    return parse(data = data, to = &to)
   }
   return 1
 }
@@ -244,7 +246,7 @@ fn next(c: &Connection, most: u64) -> [u8]? {
   if c.at >= c.filled {
     c.at = 0
     c.filled = 0
-    if not more(&c) { return none }
+    if not more(c = &c) { return none }
   }
   let come = c.buffer[c.at..min(c.filled, 16384)] else { return none }
   let part = come[0..min(length(come), most)]
@@ -258,8 +260,8 @@ fn store_body(c: &Connection, count: u64, most: u64, writer: ptr) -> u32 {
   if count > most { return 12 }
   var left = count
   while left > 0 bound 4294967295 {
-    let part = next(&c, left) else { return 1 }
-    if not Cas.part(writer, address(part), length(part)) { return 11 }
+    let part = next(c = &c, most = left) else { return 1 }
+    if not Cas.part(writer = writer, bytes = address(part), count = length(part)) { return 11 }
     left = sat(left - length(part))
   }
   return 0
@@ -270,7 +272,7 @@ fn read_body(c: &Connection, count: u64, into: ptr, capacity: u64) -> u32 {
   if count > capacity { return 12 }
   var rest = claim(&[u8], into, count) else { return 12 }
   while length(rest) > 0 bound 4294967295 {
-    let part = next(&c, length(rest)) else { return 1 }
+    let part = next(c = &c, most = length(rest)) else { return 1 }
     if length(part) > length(rest) { return 12 }
     for i in 0..length(part) bound 16384 { rest[i] = part[i] }
     rest = rest[length(part)..]
@@ -291,16 +293,18 @@ export fn object(server: ptr, root: ptr, name: ptr, most: u64, chunk: u64) -> u3
   if most > object_most() { return 12 }
   let c = stack(Connection)
   let writer = stack(1024)
-  if not Cas.begin(root, writer) { return 11 }
+  if not Cas.begin(root = root, writer = writer) { return 11 }
   var first: u64 = 0
   var total: u64 = 1
   while first < total bound 4294967295 {
     let last = wrap(sat(first + chunk) - 1)
-    if not ask(&c, given(server), name, chunk != 0, first, last) { return abandon(writer, 8) }
+    if not ask(c = &c, server = given(p = server), name = name, ranged = chunk != 0, first = first, last = last) {
+      return abandon(writer = writer, code = 8)
+    }
     let info = stack(Response)
-    let refusal = head(&c, &info)
-    if refusal != 0 { return done(&c, writer, refusal) }
-    if info.status != (if chunk == 0 then 200 else 206) { return done(&c, writer, info.status) }
+    let refusal = head(c = &c, to = &info)
+    if refusal != 0 { return done(c = &c, writer = writer, code = refusal) }
+    if info.status != (if chunk == 0 then 200 else 206) { return done(c = &c, writer = writer, code = info.status) }
     if chunk != 0 {
       if not info.ranged
           or info.first != first
@@ -308,31 +312,31 @@ export fn object(server: ptr, root: ptr, name: ptr, most: u64, chunk: u64) -> u3
           or info.last > last
           or info.last >= info.total
           or info.length != wrap(wrap(info.last - first) + 1) {
-        return done(&c, writer, 10)
+        return done(c = &c, writer = writer, code = 10)
       }
-      if info.total > most { return done(&c, writer, 12) }
+      if info.total > most { return done(c = &c, writer = writer, code = 12) }
       first = wrap(info.last + 1)
       total = info.total
     } else {
       first = total
     }
-    let read = store_body(&c, info.length, most, writer)
-    Os.close_socket(c.socket)
-    if read != 0 { return abandon(writer, read) }
+    let read = store_body(c = &c, count = info.length, most = most, writer = writer)
+    Os.close_socket(s = c.socket)
+    if read != 0 { return abandon(writer = writer, code = read) }
   }
-  let kept = Cas.finish(writer, root, name)
+  let kept = Cas.finish(writer = writer, root = root, name = name)
   if kept == 2 { return 9 }
   if kept != 0 { return 11 }
   return 0
 }
 
 fn done(c: &Connection, writer: ptr, code: u32) -> u32 {
-  Os.close_socket(c.socket)
-  return abandon(writer, code)
+  Os.close_socket(s = c.socket)
+  return abandon(writer = writer, code = code)
 }
 
 fn abandon(writer: ptr, code: u32) -> u32 {
-  Cas.abandon(writer)
+  Cas.abandon(writer = writer)
   return code
 }
 
@@ -340,10 +344,10 @@ fn abandon(writer: ptr, code: u32) -> u32 {
 // whose Content-Range is the range asked for, else as above.
 export fn range(server: ptr, name: ptr, first: u64, last: u64, into: ptr, capacity: u64, info: &Response) -> u32 {
   let c = stack(Connection)
-  if not ask(&c, given(server), name, true, first, last) { return 8 }
-  let refusal = head(&c, &info)
-  let read = if refusal == 0 then read_body(&c, info.length, into, capacity) else refusal
-  Os.close_socket(c.socket)
+  if not ask(c = &c, server = given(p = server), name = name, ranged = true, first = first, last = last) { return 8 }
+  let refusal = head(c = &c, to = &info)
+  let read = if refusal == 0 then read_body(c = &c, count = info.length, into = into, capacity = capacity) else refusal
+  Os.close_socket(s = c.socket)
   if read != 0 { return read }
   if info.status != 206 { return info.status }
   if not info.ranged or info.first != first or info.last > last { return 10 }
@@ -354,31 +358,33 @@ export fn range(server: ptr, name: ptr, first: u64, last: u64, into: ptr, capaci
 // with wait > 0 the long-poll (Prefer: wait). Gives 0 for a 200 (info, which says nothing yet, then has the manifest's length
 // and its name as the tag), 304 when the head is still known, else as above.
 export fn head_of(server: ptr, channel: ptr, known: ptr, wait: u32, into: ptr, capacity: u64, info: &Response) -> u32 {
-  let place = given(channel)
+  let place = given(p = channel)
   if length(place) > 32 { return 5 }
   let w = stack(Texts.Writer)
   w.to = stack([u8; 4096])
-  Texts.put(&w, "GET /c/")
-  Texts.put(&w, place)
-  Texts.put(&w, "/head")
-  host(&w, given(server))
+  Texts.put(w = &w, text = "GET /c/")
+  Texts.put(w = &w, text = place)
+  Texts.put(w = &w, text = "/head")
+  host(w = &w, server = given(p = server))
   if u64(known) != 0 {
-    let name = given(known)
-    if length(name) != 64 or not Bytes.unhex(stack(32), known, 32) { return 3 }
-    Texts.put(&w, "If-None-Match: \"")
-    Texts.put(&w, name)
-    Texts.put(&w, "\"\r\n")
+    let name = given(p = known)
+    if length(name) != 64 or not Bytes.unhex(to = stack(32), from = known, count = 32) { return 3 }
+    Texts.put(w = &w, text = "If-None-Match: \"")
+    Texts.put(w = &w, text = name)
+    Texts.put(w = &w, text = "\"\r\n")
   }
   if wait > 0 {
-    Texts.put(&w, "Prefer: wait=")
-    Texts.put_number(&w, u64(wait))
-    Texts.put(&w, "\r\n")
+    Texts.put(w = &w, text = "Prefer: wait=")
+    Texts.put_number(w = &w, value = u64(wait))
+    Texts.put(w = &w, text = "\r\n")
   }
   let c = stack(Connection)
-  if not request(&c, given(server), &w, u64(wait) * 1000000000) { return 8 }
-  let refusal = head(&c, &info)
-  let read = if refusal == 0 and info.status == 200 then read_body(&c, info.length, into, capacity) else refusal
-  Os.close_socket(c.socket)
+  if not request(c = &c, server = given(p = server), w = &w, held = u64(wait) * 1000000000) { return 8 }
+  let refusal = head(c = &c, to = &info)
+  let read = if refusal == 0 and info.status == 200
+      then read_body(c = &c, count = info.length, into = into, capacity = capacity)
+      else refusal
+  Os.close_socket(s = c.socket)
   if read != 0 { return read }
   return if info.status == 200 then 0 else info.status
 }
@@ -387,16 +393,16 @@ export fn head_of(server: ptr, channel: ptr, known: ptr, wait: u32, into: ptr, c
 // another program), is fetched from server first, when there is one, and replaces what was there. 0, or object's code: 404 when neither has
 // it, 9 when the store's is damaged and there is no other, 11 when the store has it and cannot read it now.
 export fn open(server: ptr, root: ptr, name: ptr, most: u64, view: ptr, count: ptr) -> u32 {
-  let held = Cas.open_object(root, name, view, count)
+  let held = Cas.open_object(root = root, name = name, view = view, count = count)
   if held == 0 {
     if load(u64, count) <= most { return 0 }
-    Cas.drop(load(ptr, view))
+    Cas.drop(view = load(ptr, view))
     return 12
   }
   if held == 3 { return 11 }
   if u64(server) == 0 { return if held == 1 then 404 else 9 }
-  let code = object(server, root, name, most, 0)
+  let code = object(server = server, root = root, name = name, most = most, chunk = 0)
   if code == 404 and held == 2 { return 9 }
   if code != 0 { return code }
-  return if Cas.open_object(root, name, view, count) == 0 then 0 else 11
+  return if Cas.open_object(root = root, name = name, view = view, count = count) == 0 then 0 else 11
 }

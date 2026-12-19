@@ -19,15 +19,20 @@ touches, so a call says what it may write. There is no facade: the node calls th
 **Ownership.** The platform thread opens before the helpers start and closes after they join. While they run, a resize can only request
 a check. The frame thread hands a swapchain to the worker by writing `go` after a failed acquire or a submitted frame. The worker
 publishes the next chain before setting `built`. A timeout ends the wait, with the chain still in the worker's hands.
-The frame thread publishes a retiring chain's last use through `released`. The worker checks that word before taking the gate to destroy it. Aligned reads of those words follow [PIR §3.4](../../spec/pir.md). The gate covers recording and
+The frame thread publishes a retiring chain's last use through `released`. Each slot remembers what its submission
+fence covers: the previous presentation of the image it acquired and waited on, and with it earlier chains on the same queue.
+The worker checks before taking the gate to destroy. Aligned reads of those words follow [PIR §3.4](../../spec/pir.md). The gate covers recording and
 presenting. The handover covers building, which may outlast the gate.
 The worker fills the spare program slot after `Frames.spare_free`. It publishes the slot number before the scene number in
-`Frames.ready`. After three submissions of the new program the frame thread releases the previous slot.
+`Frames.ready`. The frame thread leaves the requested digest, schema and size intact until the worker answers. If a newer
+scene overtakes a prepared program before its first use, the frame returns that slot immediately. After three submissions
+of a program it did take, the frame thread releases the previous slot.
+The caller of `Drawing.prepare` keeps the program bytes until the slot is reused or closed. The node releases each
+store view then, or immediately on refusal. The shader bytes can go as soon as Vulkan returns from shader module creation.
 
 **Failed frames.** The frame thread retries recording into the same acquired image until submission consumes the semaphore.
 There is no second acquire, fence wait or handover in between. A failed attempt does not advance the node's count of frames in flight.
-Closing drains the device and
-destroys even an unsubmitted image's chain and semaphore.
+At close, a wait-only submission consumes any outstanding acquire. The platform drains the device before destroying the chains, semaphores and views. A failed wait leaves them intact for retry unless the device is lost.
 
 **Byte operations.** The driver or host writes output handles, shader sizes and counters through pointers. Vulkan names are C strings.
 The generated code clears complete structures and links their common headers. Drawing compares a 32-byte digest a word at a time,
