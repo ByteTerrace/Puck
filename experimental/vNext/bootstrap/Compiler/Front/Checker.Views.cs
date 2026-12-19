@@ -234,7 +234,7 @@ public sealed partial class Checker {
             Below(most.A, name, 0);
             Below(most.B, name, 0);
         } else if (value is Operate { Op: Arith.Sub, Mode: Mode.Proved } less) {
-            Below(name, less.A, BigInteger.Max(0, less.B.Range.Low));
+            Below(name, less.A, less.B.Range.Low);  // which may be below nothing, and then the name may be more than what it was taken from
         }
     }
 

@@ -57,3 +57,9 @@ in: bootstrap/Compiler/Front/Checker.Views.cs
 - when a.Type.Scalar is { IsInt: true } && e.Type.Scalar is { IsInt: true } t && a.Range.Within(Range.Of(t)):
 + when a.Type.Scalar is { IsInt: true } && e.Type.Scalar is { IsInt: true } t:
 laws: front/views-hold front/wrong-views
+
+bug: what is less a number that may be negative is at most what it was taken from
+in: bootstrap/Compiler/Front/Checker.Views.cs
+- Below(name, less.A, less.B.Range.Low);
++ Below(name, less.A, BigInteger.Max(0, less.B.Range.Low));
+laws: front/views-hold front/wrong-views

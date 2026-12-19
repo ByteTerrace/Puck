@@ -116,6 +116,11 @@ public static class ViewPrograms {
                         var low = Pick($"{s} >= 0", $"{s} > -1", $"{s} > 0", $"{s} >= -1", $"0 <= {s}");
                         var high = Some(2) ? $"{s} < i64(length({w}))" : $"{s} < 4 and length({w}) >= 4";
                         var signed = Some(6) ? high : $"{low} and {high}";
+                        if (Some(3)) {
+                            // A difference whose lesser part may be negative is more than what it was taken from.
+                            var (most, less) = ($"s{next++}", $"s{next++}");
+                            return Closed(() => $"let {most} = min(i64({Number(0)} & 255), {Pick("3", "100")}) let {less} = {most} - clamp(x, {Pick("-3", "-1", "0")}, 2) if {most} < i64(length({w})) and {less} >= 0 {{ sum = wrap(sum * 31 + u64({w}[{less}])) }}");
+                        }
                         return Closed(() => $"if {signed} {{ {(Some(3) ? Use(w, s) : $"sum = wrap(sum * 31 + u64({w}[{(Some(3) ? $"wrap(u64({s}))" : Near(s))}]))")} }}");
                     }
                     var (v, i) = (View(), Number(1));
