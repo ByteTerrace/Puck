@@ -114,7 +114,8 @@ public static class ViewPrograms {
                         // By a signed number, which may lie under nothing as well as past the end.
                         var (w, s) = (View(), Pick("x", "x", "i64(a)", "x + 1"));
                         var low = Pick($"{s} >= 0", $"{s} > -1", $"{s} > 0", $"{s} >= -1", $"0 <= {s}");
-                        var signed = Some(6) ? $"{s} < i64(length({w}))" : $"{low} and {s} < i64(length({w}))";
+                        var high = Some(2) ? $"{s} < i64(length({w}))" : $"{s} < 4 and length({w}) >= 4";
+                        var signed = Some(6) ? high : $"{low} and {high}";
                         return Closed(() => $"if {signed} {{ {(Some(3) ? Use(w, s) : $"sum = wrap(sum * 31 + u64({w}[{Near(s)}]))")} }}");
                     }
                     var (v, i) = (View(), Number(1));

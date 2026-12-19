@@ -51,3 +51,9 @@ in: bootstrap/Compiler/Front/Escapes.cs
 - !element.HoldsView && a.Type is Ty.View || Arrays(element)
 + !element.HoldsView && a.Type is Ty.View
 laws: front/wrong-views
+
+bug: a number is the same number after a conversion that wraps it
+in: bootstrap/Compiler/Front/Checker.Views.cs
+- when a.Type.Scalar is { IsInt: true } && e.Type.Scalar is { IsInt: true } t && a.Range.Within(Range.Of(t)):
++ when a.Type.Scalar is { IsInt: true } && e.Type.Scalar is { IsInt: true } t:
+laws: front/views-hold front/wrong-views
