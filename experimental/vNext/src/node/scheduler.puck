@@ -736,6 +736,7 @@ fn first_plan(host: Host, node: &State, w: &World, i: u32) {
     if code != 0 { release(host, &node, &w.generations[0], Plans.bytes_of(index(&w.generations[0]))) }
   }
   if code != 0 {
+    drop_ring(host, &node, &w.rings[0])
     let reason = stack(256)
     write_report(host, &w, name, false, false, 0, reason, explain(reason, code))
     w.state = 0
