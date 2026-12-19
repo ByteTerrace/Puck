@@ -32,6 +32,7 @@ public static class Desktop {
         var own = new Mutex(false, OperatingSystem.IsWindows() ? Name : @"Global\" + Name);
         var ours = false;
         try {
+            using var waiting = Watch.Waiting();
             try {
                 ours = own.WaitOne(patience);
             } catch (AbandonedMutexException) {

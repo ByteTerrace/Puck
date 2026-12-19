@@ -83,7 +83,7 @@ public static partial class Step4LinuxLaws {
         }
     }
 
-    [Law("step4/linux", Slow = true)]
+    [Law("step4/linux", Slow = true, Within = 120)]   // five frame reports of 300 frames each at 60 Hz: 26 s
     public static void Linux() {
         if (!OperatingSystem.IsLinux() || string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY"))) {
             throw new LawFailure("not run: slice step 4 on Linux needs Linux and an X server");
@@ -157,7 +157,7 @@ public static partial class Step4LinuxLaws {
     }
 
     /// <summary>step4/linux nested in gamescope, through its WSI layer, as SteamOS's Gaming Mode runs a game.</summary>
-    [Law("step4/gamescope", Slow = true)]
+    [Law("step4/gamescope", Slow = true, Within = 120)]   // step4/linux in a child: 28 s
     public static void Gamescope() => Nested("step4/linux", "step4:");
 
     /// <summary>A step4 law run nested in gamescope (1280 x 720 at 60 Hz); its lines that start with prefix are echoed.</summary>

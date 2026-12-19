@@ -1512,7 +1512,7 @@ public static partial class StubLaws {
     /// hash formulas, which node/golden-trace checks in process; real plan hashes move with every compiler change, so the
     /// real stub is checked against the model, and M2 across machines compares the machines with each other and with it.
     /// </summary>
-    [Law("stub/play-trace", Slow = true)]
+    [Law("stub/play-trace", Slow = true, Within = 120)]   // 600 ticks at 60 a second, twice: 20 s
     public static void PlayTrace() {
         var (first, constant) = (Slices.First.Worlds.Single(), Slices.Constant.Worlds.Single());
         var root = Path.Combine(Fresh("play-trace"), "store");

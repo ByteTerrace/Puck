@@ -4,7 +4,7 @@ using System.Reflection;
 namespace Puck.Laws;
 
 /// <summary>A law: a named statement about vNext's behaviour that holds, or fails by throwing.</summary>
-public sealed record Law(string Name, Action Check, bool Slow = false, int Most = Runner.Most, int Keeps = Runner.Keeps);
+public sealed record Law(string Name, Action Check, bool Slow = false, int Most = Runner.Most, int Keeps = Runner.Keeps, double Within = Runner.Within);
 
 /// <summary>Marks a static, parameterless method as a law.</summary>
 [AttributeUsage(AttributeTargets.Method)]
@@ -15,6 +15,8 @@ public sealed class LawAttribute(string name) : Attribute {
     public int Most { get; init; } = Runner.Most;
     /// <summary>The memory it may leave behind, in MiB: a graphics driver stays loaded once a device was opened.</summary>
     public int Keeps { get; init; } = Runner.Keeps;
+    /// <summary>The time it may take, in seconds.</summary>
+    public double Within { get; init; } = Runner.Within;
 }
 
 /// <summary>Marks a static method returning <c>IEnumerable&lt;Law&gt;</c>: laws made from data, one per vector.</summary>
@@ -37,6 +39,11 @@ public static class Runner {
     public const int Keeps = 24;
     /// <summary>What all the laws may leave behind between them, in MiB: compiled fixtures that several share, and code.</summary>
     public const int Kept = 128;
+    /// <summary>
+    /// How long one law may run, unless it names more (<see cref="LawAttribute.Within"/>), in seconds. It is there to end a hang, not to
+    /// judge speed, so a law names more when it takes over a third of this on an idle machine: others are slower, or busy.
+    /// </summary>
+    public const double Within = 60;
     /// <summary>What a law may leave uncollected before the runner collects for the next one, in bytes.</summary>
     const long Slack = 2L << 20;
 
@@ -58,8 +65,15 @@ public static class Runner {
         return Run(args, Discover(), Console.Out);
     }
 
-    internal static int Run(string[] args, IEnumerable<Law> laid, TextWriter output, Meter? meter = null) {
+    /// <param name="notice">How long a law runs before it is named, or <see cref="Watch.Notice"/>.</param>
+    /// <param name="end">Ends this run from inside a law that passed its bound: the process, unless a law of the runner stands something in.</param>
+    internal static int Run(string[] args, IEnumerable<Law> laid, TextWriter output, Meter? meter = null, TimeSpan? notice = null, Action? end = null) {
         var discovered = laid.ToList();
+        output = TextWriter.Synchronized(output);
+        end ??= () => {
+            Descendants.End();
+            Environment.Exit(1);
+        };
         meter ??= Meter.Own;
         var fast = false;
         var list = false;
@@ -134,7 +148,18 @@ public static class Runner {
             var known = meter.Fixtures.Count;
             // What was only passing through when the last law ended is gone by now, and the level falls with it.
             floor = Math.Min(floor, meter.Held);
+            var watch = new Watch(law.Name, law.Within, notice ?? Watch.Notice, output, spent => {
+                output.WriteLine($"FAIL {law.Name} ({spent.TotalMilliseconds:0.0} ms): it has run {spent.TotalSeconds:0.#} s, and its bound is {law.Within:0.#}; find where it waits, or give it a larger Within and say why. Nothing can stop a law inside the runner, so the run ends here");
+                var reached = laws.IndexOf(law);
+                output.WriteLine($"{reached - failed - notRun - skipped} of {laws.Count} laws hold, {failed + 1} failed, {notRun} not run, {skipped} skipped, {laws.Count - reached - 1} not reached ({total.Elapsed.TotalMilliseconds:0} ms)");
+                output.Flush();
+                end();
+            });
             var (took, aside, thrown) = meter.Watch(floor, law.Check);
+            watch.Dispose();
+            if (watch.Passed) {
+                return 1;
+            }
             var left = 0L;
             if (took > largest.Took) {
                 largest = (law.Name, took, law.Most);

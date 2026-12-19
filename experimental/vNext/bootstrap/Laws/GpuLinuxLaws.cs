@@ -744,7 +744,7 @@ public static unsafe class GpuLinuxLaws {
     /// when swapchains are replaced.
     /// No Steam setting is changed.
     /// </summary>
-    [Law("gpu-linux/steam-layers", Slow = true)]
+    [Law("gpu-linux/steam-layers", Slow = true, Within = 120)]   // three child runs, one of them of four laws under validation: 33 s
     public static void SteamLayers() {
         if (!OperatingSystem.IsLinux() || string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY"))) {
             throw new LawFailure("not run: the gpu module's Linux laws need an X server");
@@ -786,7 +786,7 @@ public static unsafe class GpuLinuxLaws {
     /// still use it, which Vulkan allows; gpu's worker destroys a retired swapchain only while the frame thread is between
     /// presents (src/gpu/gpu.puck, the gate word).
     /// </summary>
-    [Law("gpu-linux/mangohud-replace", Slow = true)]
+    [Law("gpu-linux/mangohud-replace", Slow = true, Within = 180)]   // eight child runs of six seconds each
     public static void MangoHudReplace() {
         if (!OperatingSystem.IsLinux() || string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY"))) {
             throw new LawFailure("not run: the gpu module's Linux laws need an X server");

@@ -309,7 +309,7 @@ public static partial class StubLaws {
         Assert.Equal(0xffff0000u, r.Word(200), "blue second draw");
     }
 
-    [Law("gpu-win/validated", Slow = true)]
+    [Law("gpu-win/validated", Slow = true, Within = 180)]   // three laws of frames under validation, in a child
     public static void Validated() {
         if (!OperatingSystem.IsWindows()) {
             throw new LawFailure("not run: Win32 desktop required");

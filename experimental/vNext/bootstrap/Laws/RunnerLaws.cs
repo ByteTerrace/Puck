@@ -247,7 +247,10 @@ static class RunnerLaws {
                 $"$m = [Threading.Mutex]::new($false, 'puck-vnext-laws-desktop'); $got = try {{ $m.WaitOne({wait}) }} catch {{ $true }}; [Console]::Out.WriteLine($(if ($got) {{ 'held' }} else {{ 'busy' }})); [void][Console]::In.ReadLine(); if ($got) {{ $m.ReleaseMutex() }}"]) {
                 RedirectStandardInput = true, RedirectStandardOutput = true, UseShellExecute = false,
             })!;
-            var said = p.StandardOutput.ReadLine();
+            string? said;
+            using (Watch.Waiting()) {
+                said = p.StandardOutput.ReadLine();
+            }
             if (says == "held" && said == "busy") {
                 throw new LawFailure($"not run: the laws of another checkout kept the desktop for {wait / 1000} seconds");
             }
@@ -307,6 +310,69 @@ static class RunnerLaws {
         Assert.True(stub.Host("now_ns") != 0, "none for none");
         Refuses("StubCode.Host", () => stub.Host("now_ns", 1));
         Refuses("StubCode.Call", () => stub.Call("Map.export_address", 0));
+    }
+
+    /// <summary>
+    /// A law that runs on is named while it does, and one that passes its bound fails by name and ends the run, which says how many it did not
+    /// reach. A wait for the desktop another checkout has is not its time.
+    /// </summary>
+    [Law("runner/time-bound")]
+    static void TimeBound() {
+        (int Code, string Text, bool Ended) Timed(params Law[] laws) {
+            using var output = new StringWriter();
+            var ended = new ManualResetEventSlim();
+            hung = ended;
+            var code = Runner.Run([], laws, output, null, TimeSpan.FromSeconds(0.1), ended.Set);
+            return (code, output.ToString(), ended.IsSet);
+        }
+        var (code, text, ended) = Timed(new("a/quick", () => { }), new("b/slow", () => Thread.Sleep(350), Within: 30), new("c/waits", () => { using (Watch.Waiting()) { Thread.Sleep(600); } }, Within: 0.4));
+        Assert.True(code == 0 && !ended && text.Contains("running: b/slow, 0 s of the 30 it may take", StringComparison.Ordinal), text);
+        Assert.True(!text.Contains("running: a/quick", StringComparison.Ordinal) && !text.Contains("running: c/waits", StringComparison.Ordinal) && text.Contains("3 of 3 laws hold", StringComparison.Ordinal), text);
+        (code, text, ended) = Timed(new("a/holds", () => { }), new("b/hangs", () => hung!.Wait(), Within: 0.3), new("c/after", () => { }), new("d/after", () => { }));
+        Assert.True(code == 1 && ended && text.Contains("FAIL b/hangs", StringComparison.Ordinal) && text.Contains("and its bound is 0.3", StringComparison.Ordinal), text);
+        Assert.True(text.Contains("1 of 4 laws hold, 1 failed, 0 not run, 0 skipped, 2 not reached", StringComparison.Ordinal) && !text.Contains("after (", StringComparison.Ordinal), text);
+    }
+
+    static ManualResetEventSlim? hung;
+
+    /// <summary>
+    /// The same of a whole run: a child runner whose law hangs in native code, with a program of its own running, ends by itself with a
+    /// failure, and that program ends with it.
+    /// </summary>
+    [Law("runner/hang-ends")]
+    static void HangEnds() {
+        var child = ChildRun.Of(ChildRun.Only("planted/hangs"), start => start.Environment[Plant] = "1");
+        Assert.True(child.Exit == 1 && child.Failures.Any(l => l.StartsWith("FAIL planted/hangs", StringComparison.Ordinal)), $"the run ends with its law's failure: exit {child.Exit}, {string.Join(" | ", child.Lines)}");
+        Assert.True(child.Summary.StartsWith("0 of 1 laws hold, 1 failed", StringComparison.Ordinal), child.Summary);
+        var started = int.Parse(child.Lines.Single(l => l.StartsWith("started ", StringComparison.Ordinal))[8..], System.Globalization.CultureInfo.InvariantCulture);
+        for (var i = 0; Running(started); i++) {
+            Assert.True(i < 100, $"the program the law started, {started}, ended with the run");
+            Thread.Sleep(50);
+        }
+        static bool Running(int id) {
+            try {
+                using var p = Process.GetProcessById(id);
+                return !p.HasExited && p.ProcessName.Contains("dotnet", StringComparison.OrdinalIgnoreCase);
+            } catch (ArgumentException) {
+                return false;
+            }
+        }
+    }
+
+    const string Plant = "PUCK_LAWS_PLANT";
+
+    /// <summary>Laws only a child of runner/hang-ends has.</summary>
+    [LawSource]
+    static IEnumerable<Law> Planted() {
+        if (Environment.GetEnvironmentVariable(Plant) != "1") {
+            yield break;
+        }
+        yield return new("planted/waits", () => Thread.Sleep(Timeout.Infinite));
+        yield return new("planted/hangs", () => {
+            using var p = Process.Start(new ProcessStartInfo("dotnet", [typeof(RunnerLaws).Assembly.Location, .. ChildRun.Only("planted/waits")]) { UseShellExecute = false })!;
+            Console.WriteLine($"started {p.Id}");
+            p.WaitForExit();
+        }, Within: 3);
     }
 
     [Law("runner/fast")]

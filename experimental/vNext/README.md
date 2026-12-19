@@ -44,6 +44,7 @@ dotnet run --project experimental/vNext/bootstrap/Laws -c Release -- --write-vec
 ```
 
 Filters are case-sensitive substrings. A match on any one selects a law, once. With no filters all laws run.
+`--law <name>` selects the law of exactly that name. A law that runs others in a child process asks so (`ChildRun`).
 The runner prints one line per law. Everything a run writes (programs, stores, files) lives in `out/laws/<run>` of the
 checkout running it, ignored by git and removed when the run ends. It is the run's temporary directory too, including
 for programs it starts, so an exclusion of Puck's source from Windows Defender covers it and nothing goes to the
@@ -65,6 +66,11 @@ A required prefix overrides the skip. A selection left empty by skipping slow la
 Each law's private memory is bounded and fails by its own name: 80 MiB above what was held when it began, and 24 left behind that no
 collection frees. A law that needs more says so beside its name (`Most`, `Keeps`) with the reason. All laws may keep 128 MiB between
 them, and the last lines say what the run held, what it keeps and which law took most. The process's own bound follows from these.
+
+Each law's time is bounded too, to 60 seconds; one that takes over a third of that on an idle machine names more beside its name
+(`Within`) with the reason. A law is named while it runs, every 20 seconds, so a hang is seen while it happens. One that passes its
+bound fails, the programs it started are ended, and the run ends there and says how many laws it did not reach. Waiting for the
+desktop another checkout's laws have is not counted.
 
 Hold what several laws share, such as a compiled module or a loaded graphics driver, in a `Shared<T>` and not a `Lazy<T>`. Its memory is
 charged to it, against bounds of its own, and never to the law that asks first, so a law's bound is the same alone and in any group.
