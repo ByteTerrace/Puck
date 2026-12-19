@@ -385,7 +385,8 @@ fn install(writer: ptr, root: ptr, digest: ptr, name: ptr) -> u32 {
     if existing == 0 {
       drop(load(ptr, view))
       Os.remove(temporary)
-      return 0
+      // A killed writer may have renamed this object without syncing the directory.
+      return if not sync_move(root, path) then 3 else 0
     }
     // With no object there, the file system may know no rename that refuses to replace (renameat2's EINVAL on NFS, on WSL's view of a
     // Windows disk and on some of FUSE's). These bytes are the object's, so a rename that replaces is as right.
