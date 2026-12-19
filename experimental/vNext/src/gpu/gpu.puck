@@ -157,8 +157,7 @@ const k_handover: u64 = 40     // and in the handover.
 const k_waited: u64 = 44       // i32: that wait's VkResult
 const k_done: u64 = 48         // u64: now_ns when the GPU had drawn it (QUEUE_OPERATIONS_END), 0 until it is reported
 const k_seen: u64 = 56         // u64: now_ns of its first pixel (IMAGE_FIRST_PIXEL_OUT), 0 until it is reported
-const k_time: u64 = 64         // u64: the moment it was drawn for (pace)
-const k_start: u64 = 80        // u64: when it was to start (pace)
+const k_start: u64 = 64        // u64: when it was to start, the moment it was drawn for (pace)
 const k_skipped: u64 = 72      // u32: starts the pacer skipped before it, to empty the queue
 const k_lead: u64 = 76         // u32: how long before its refresh it was to start, ns
 const k_world: u64 = 88        // u64: the world's time it showed, in ticks, 1/65536ths, 0 with no slot
@@ -175,7 +174,7 @@ const d_shown: u64 = 40        // u64: now_ns less the clock of IMAGE_FIRST_PIXE
 
 // The pacer (spec/frame.md §6).
 const pacer: u64 = 30464
-const p_start: u64 = 0         // u64: when the last frame was to start
+const p_start: u64 = 0         // u64: when the last frame was to start, which is the moment it was drawn for
 const p_target: u64 = 8        // u64: the interval it keeps, ns; 0 when the display says nothing, and the wait for n - 2 paces
 const p_anchor: u64 = 16       // u64: the newest first pixel, which fixes where the refreshes fall
 const p_lead: u64 = 24         // u64: how long before a refresh a frame starts (fixed displays)
@@ -187,8 +186,7 @@ const p_judge: u64 = 48        // u64: the first present whose wait is judged
 const p_extra: u64 = 56        // u64: ns added to the lead, for frames that came too late for their refresh
 const p_clear: u64 = 64        // u32: 1 once a frame of this swapchain waited behind none, so one that does came too late
 const p_late: u64 = 68         // u32: how many did
-const p_time: u64 = 72         // u64: the moment the last frame was drawn for
-const p_lag: u64 = 80          // u64: how long before its refresh that is: the lead, without its jumps
+const p_goal: u64 = 72         // u64: the lead the costs ask for, which p_lead moves to
 
 fn display_of(gpu: ptr, c: ptr) -> ptr { return gpu + displays + (wrap(u64(c) - u64(gpu) - chains) / 256 & 3) * 64 }
 
@@ -1058,7 +1056,7 @@ fn spent(host: Host, gpu: ptr, part: ptr) {
 const wait_slack: u64 = 1000000       // host.wait ends at most this late (spec/abi.md §5)
 const margin: u64 = 4000000           // the lead over the median cost: a late wake-up (1 ms), a dearer frame, and the flip's own 0.3 ms
 const late_step: u64 = 1000000        // and how much more after a frame came too late for its refresh
-const lag_step: u64 = 50000           // how fast the moment a frame is drawn for follows a new lead, ns a frame
+const lead_step: u64 = 50000          // how fast the lead follows, ns a frame: the world is drawn for the start, so this is motion too
 const settle_frames: u64 = 8
 const behind_panel: u64 = 300000      // how far over the shortest cycle a variable display's target is
 
@@ -1099,7 +1097,7 @@ fn settle(gpu: ptr) {
   store(u64, p + p_judge, wrap(load(u64, gpu + present_id) + settle_frames))
 }
 
-/// Waits for the next frame's start and gives the moment to draw it for (spec/frame.md §6). Frames start a target apart: the
+/// Waits for the next frame's start and gives it: the moment to draw the frame for (spec/frame.md §6). Frames start a target apart: the
 /// display's cycle where that is fixed, each as late before a refresh as its cost allows; a little over the shortest cycle
 /// where it is variable. A start that has passed is not made up: the frame takes the next one. A display that says nothing has no
 /// target, and the wait for present n - 2 paces.
@@ -1110,18 +1108,17 @@ export fn pace(host: Host, gpu: ptr) -> u64 {
   let cycle = display_cycle(gpu)
   let mode = display_mode(gpu)
   var at = now
-  var moment = now
   store(u64, p + p_target, if mode == 0 then 0 else if mode == 1 then cycle else wrap(cycle + behind_panel))
-  if mode == 2 {
-    at = max(now, wrap(last + load(u64, p + p_target)))
-    moment = at
-  }
+  if mode == 2 { at = max(now, wrap(last + load(u64, p + p_target))) }
   if mode == 1 and cycle != 0 {
-    if load(u64, gpu + present_id) & 15 == 0 or load(u64, p + p_lead) == 0 {
+    if load(u64, gpu + present_id) & 15 == 0 or load(u64, p + p_goal) == 0 {
       let extra = load(u64, p + p_extra)
       store(u64, p + p_extra, sat(extra - extra / 256))
-      store(u64, p + p_lead, min(wrap(median_cost(gpu) + margin + extra), cycle))
+      store(u64, p + p_goal, min(wrap(median_cost(gpu) + margin + extra), cycle))
     }
+    let goal = load(u64, p + p_goal)
+    let lead = load(u64, p + p_lead)
+    store(u64, p + p_lead, if lead == 0 then goal else if goal > lead then min(goal, wrap(lead + lead_step)) else max(goal, sat(lead - lead_step)))
     let anchor = load(u64, p + p_anchor)
     at = max(now, if anchor == 0 then wrap(last + cycle) else wrap(last + cycle / 4 * 3))
     let start = wrap(anchor - load(u64, p + p_lead))     // one start; the others are whole cycles from it
@@ -1133,20 +1130,14 @@ export fn pace(host: Host, gpu: ptr) -> u64 {
       store(u32, p + p_drained, behind)
       store(u64, p + p_judge, wrap(load(u64, gpu + present_id) + 1))
     }
-    let lead = load(u64, p + p_lead)
-    let lag = load(u64, p + p_lag)
-    let next = if lag == 0 then lead else if lead > lag then min(lead, wrap(lag + lag_step)) else max(lead, sat(lag - lag_step))
-    store(u64, p + p_lag, next)
-    moment = wrap(at + lead - next)
   }
   store(u64, p + p_start, at)
-  store(u64, p + p_time, moment)
   for i in 0..4 {
     let left = sat(at - host.now_ns())
     if left < wait_slack { break }
     host.wait(p + p_quiet, 0, min(wrap(left - wait_slack + 1), timeout))
   }
-  return moment
+  return at
 }
 
 /// Begins a frame: takes the worker's new swapchain at this boundary, polls present fences and the timeline (never
@@ -1157,7 +1148,6 @@ export fn begin_frame(host: Host, gpu: ptr) -> u32 {
   store(u64, gpu + now_at, host.now_ns())
   zero(cost(gpu), 128)
   store(u64, cost(gpu) + k_began, load(u64, gpu + now_at))
-  store(u64, cost(gpu) + k_time, load(u64, gpu + pacer + p_time))
   store(u64, cost(gpu) + k_start, load(u64, gpu + pacer + p_start))
   store(u32, cost(gpu) + k_lead, u32(min(load(u64, gpu + pacer + p_lead), 0xFFFFFFFF)))
   if load(u64, gpu + pacer + p_judge) == wrap(load(u64, gpu + present_id) + 1) { store(u32, cost(gpu) + k_skipped, load(u32, gpu + pacer + p_drained)) }

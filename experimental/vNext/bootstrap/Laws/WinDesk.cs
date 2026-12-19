@@ -63,6 +63,7 @@ public sealed unsafe partial class WinDesk : IDisposable {
     })];
 
     WinDesk(params string[] args) {
+        _ = SetThreadDpiAwarenessContext(-4);     // per monitor, v2: this thread sees the pixels the window sees
         _ = GetCursorPos(out cursor);
         process = StubLaws.Start(args);
         process.OutputDataReceived += (_, e) => {
@@ -144,6 +145,25 @@ public sealed unsafe partial class WinDesk : IDisposable {
             var p = default(Point);
             _ = ClientToScreen(Window, ref p);
             return ((r.Left + r.Right) / 2, (r.Top + p.Y) / 2 + 2);
+        }
+    }
+
+    /// <summary>Just inside the bottom right corner of the frame, which resizes the window.</summary>
+    public (int X, int Y) Corner {
+        get {
+            _ = GetWindowRect(Window, out var r);
+            var client = default(Rect);
+            _ = GetClientRect(Window, out client);
+            var p = new Point { X = client.Right, Y = client.Bottom };
+            _ = ClientToScreen(Window, ref p);
+            return ((p.X + r.Right) / 2, (p.Y + r.Bottom) / 2);
+        }
+    }
+
+    public (int Width, int Height) Client {
+        get {
+            _ = GetClientRect(Window, out var r);
+            return (r.Right, r.Bottom);
         }
     }
 
@@ -273,6 +293,7 @@ public sealed unsafe partial class WinDesk : IDisposable {
     [StructLayout(LayoutKind.Sequential)] struct KeyInput { public ushort Key, Scan; public uint Flags, Time; public nuint Extra; }
     [StructLayout(LayoutKind.Explicit)] struct Input { [FieldOffset(0)] public uint Type; [FieldOffset(8)] public MouseInput Mouse; [FieldOffset(8)] public KeyInput Key; }
 
+    [DllImport("user32.dll")] static extern nint SetThreadDpiAwarenessContext(nint context);
     [DllImport("user32.dll")] static extern uint SendInput(uint count, Input* inputs, int size);
     [DllImport("user32.dll")] static extern int SetCursorPos(int x, int y);
     [DllImport("user32.dll")] static extern int GetCursorPos(out Point p);

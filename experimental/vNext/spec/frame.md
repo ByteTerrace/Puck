@@ -211,8 +211,8 @@ objects are destroyed after the timeline passes the last frame that used them.
 0   u64 present id            8   u64 begun                 16  7 × u32 ns: waiting for the frame slot's fence, in acquire,
 44  i32 the wait's VkResult                                     recording, submitting, in vkQueuePresentKHR, in the wait for
 48  u64 drawn (the GPU's end) 56  u64 first pixel               present n - 2, in the swapchain's handover
-64  u64 the moment drawn for  72  u32 starts skipped        76  u32 the lead, ns
-80  u64 due to start          88  u64 the world's time shown, (tick × 2^16) + alpha
+64  u64 due to start          72  u32 starts skipped        76  u32 the lead, ns
+88  u64 the world's time shown, (tick × 2^16) + alpha
 ```
 
 `drawn` and `first pixel` are 0 until the surface reports them, a frame or more later, or for good where it reports none.
@@ -248,7 +248,7 @@ within 0.2 µs of it), so `QUEUE_OPERATIONS_END` and `IMAGE_FIRST_PIXEL_OUT` are
   places: a refresh less the **lead**. The lead is the median of the last 64 frames' cost, from the due start to the
   GPU's end, plus a margin of 4 ms: 1 ms for a late wake-up (`spec/abi.md` §5, `wait`), 0.3 ms for the flip itself, the rest for a
   dearer frame. A frame that came too late for its refresh adds 1 ms more, and half of what was added is gone after about
-  45 s at 60 Hz. The lead is never over a cycle.
+  45 s at 60 Hz. The lead moves by 50 µs a frame at most, so that it does not show as motion, and is never over a cycle.
 - **Variable:** the target is the shortest cycle plus 0.3 ms, so a frame never queues behind the panel and variable refresh stays
   engaged; the panel refreshes when the frame comes. 0.3 ms is what frame limiters made for G-SYNC are measured to keep
   (138 at 144 Hz, 224 at 240, 351 at 390: each within 0.02 ms of it; community measurements, no vendor text found). It is 4 % at
@@ -263,10 +263,9 @@ within 0.2 µs of it), so `QUEUE_OPERATIONS_END` and `IMAGE_FIRST_PIXEL_OUT` are
   again after 120 frames, then 240 and so on. A new swapchain's first 8 frames are not judged: Windows composes them, then
   gives the window to the display.
 
-**What a frame shows.** A frame is drawn for a **moment**: its start, less the jumps of the lead (the moment follows a new lead by
-50 µs a frame). Tick `t` is due at `origin + t / rate`, which the tick thread keeps in one word, and the frame shows the world at
-the moment less one tick and 2 ms, by when the slot of every tick due is published. `execute` takes that time in ticks × 2¹⁶ and
-forms alpha from the tick of the slot it reads. **Motion is uneven** by the difference between a frame's step of moment and
+**What a frame shows.** A frame is drawn for the moment it was due to start. Tick `t` is due at `origin + t / rate`, which the tick thread keeps in one word, and the frame shows the world at
+that moment less one tick and 2 ms, by when the slot of every tick due is published. `execute` takes that time in ticks × 2¹⁶ and
+forms alpha from the tick of the slot it reads. **Motion is uneven** by the difference between a frame's step of start and
 its step of first pixel.
 
 Measured on the RTX 4070 (driver 621.47, 4K at a fixed 59.99 Hz, DWM, sessions of 300 frames with two resizes to 960 × 540;

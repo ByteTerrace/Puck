@@ -187,7 +187,7 @@ public static partial class StubLaws {
         var (cycle, mode) = (r.Long(51200) / 1e6, r.Word(51208));
         // present n's row (gpu.puck, costs), in ms; a report that never came leaves 0
         var frames = Enumerable.Range(1, 300).Select(n => (Id: n, At: 12288 + (n - 1) * 128)).Where(f => r.Long(f.At) == (ulong)f.Id)
-            .Select(f => (f.Id, f.At, Start: r.Long(f.At + 80) / 1e6, Began: r.Long(f.At + 8) / 1e6, Drawn: r.Long(f.At + 48) / 1e6, Seen: r.Long(f.At + 56) / 1e6, Time: r.Long(f.At + 64) / 1e6)).ToArray();
+            .Select(f => (f.Id, f.At, Start: r.Long(f.At + 64) / 1e6, Began: r.Long(f.At + 8) / 1e6, Drawn: r.Long(f.At + 48) / 1e6, Seen: r.Long(f.At + 56) / 1e6)).ToArray();
         Assert.True(frames.Length >= 290, $"frames presented: {frames.Length} of 300");
         var gaps = frames.Zip(frames.Skip(1)).Select(p => (p.Second.Id, p.First.At, Ms: p.Second.Began - p.First.Began)).ToArray();
         var sorted = gaps.Select(g => g.Ms).Order().ToArray();
@@ -223,11 +223,11 @@ public static partial class StubLaws {
                 "the swapchain advertised the chosen timing domain");
             Assert.True(mode != 0 && cycle is > 1 and < 100, $"the surface says what its display does: mode {mode}, {cycle} ms");
             var seen = frames.Where(f => f.Seen != 0).ToArray();
-            var steps = seen.Zip(seen.Skip(1)).Where(p => p.First.Id + 1 == p.Second.Id).Select(p => (p.Second.Id, Pixel: p.Second.Seen - p.First.Seen, Time: p.Second.Time - p.First.Time)).ToArray();
+            var steps = seen.Zip(seen.Skip(1)).Where(p => p.First.Id + 1 == p.Second.Id).Select(p => (p.Second.Id, Pixel: p.Second.Seen - p.First.Seen, Time: p.Second.Start - p.First.Start)).ToArray();
             var pixel = steps.Select(s => s.Pixel).Order().ToArray();
             var latency = seen.Where(f => !Settling(f.Id)).Select(f => f.Seen - f.Start).Order().ToArray();
             var cost = frames.Where(f => f.Drawn != 0).Select(f => f.Drawn - f.Start).Order().ToArray();
-            // A moving thing is drawn where it is at its frame's moment, so what the screen shows is uneven by the difference.
+            // A moving thing is drawn where it is at its frame's start, so what the screen shows is uneven by the difference.
             var uneven = steps.Select(s => (s.Id, Ms: Math.Abs(s.Pixel - s.Time))).ToArray();
             var settled = uneven.Where(u => !Settling(u.Id)).Select(u => u.Ms).Order().ToArray();
             var offGrid = pixel.Count(ms => Math.Abs(ms / cycle - Math.Round(ms / cycle)) > 0.05);

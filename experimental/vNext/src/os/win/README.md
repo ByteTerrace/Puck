@@ -16,11 +16,20 @@ through Os and receives a surface from the HWND in the stub's handle table.
 ## Events
 
 `pump` borrows the [Os ring](../os.puck) for one call. The producer writes a complete event before
-publishing its count. The timestamp counts milliseconds since open. A full ring drops ordinary input.
+publishing its count. The timestamp counts milliseconds since open
+([timeGetTime](https://learn.microsoft.com/en-us/windows/win32/api/timeapi/nf-timeapi-timegettime), to the
+millisecond the stub asks Windows' timer for). A full ring drops ordinary input.
 A pending close and the latest size can be delivered in a later pump. `size` also reports the initial
 extent and any synchronous change before the first pump.
 
 [Input §7](../../../spec/input.md#7-device-events) defines the event kinds, codes and packed values.
+
+A window that loses the keyboard (WM_KILLFOCUS) lets go of its keys. It
+[captures the mouse](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setcapture) while a
+button is held, so a button let go outside it comes up too. Alt and F10 do not open the window menu, whose loop would
+hold the thread until the next key. Dragging the frame runs such a loop as well, and a timer reads the pads in it.
+After its own messages `pump` dispatches the thread's others, which are the input method windows'
+([the dangers of filtering window messages](https://devblogs.microsoft.com/oldnewthing/20050209-00/?p=36493)).
 
 [WM_CHAR](https://learn.microsoft.com/en-us/windows/win32/inputdev/wm-char) supplies UTF-16 code units.
 A surrogate pair may straddle pump calls. After dispatch the pump reads connected XInput gamepads in slot

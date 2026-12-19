@@ -51,9 +51,8 @@ const r_id: u64 = 0
 const r_began: u64 = 8
 const r_parts: u64 = 16
 const r_seen: u64 = 56
-const r_time: u64 = 64
+const r_start: u64 = 64
 const r_skipped: u64 = 72
-const r_start: u64 = 80
 const r_world: u64 = 88
 
 export fn room() -> u64 { return 73728 }
@@ -194,7 +193,7 @@ fn counted_frame(host: Host, area: ptr, region: ptr, present: u32, rate: u32) {
   let before = load(u64, last + r_world)
   if world != 0 and before != 0 {
     let stepped = min(wrap(world - before), 0xFFFFFFFF) * tick_time / 65536
-    let passed = wrap(load(u64, mine + r_time) - load(u64, last + r_time))
+    let passed = wrap(load(u64, mine + r_start) - load(u64, last + r_start))
     let off = max(sat(stepped - passed), sat(passed - stepped))
     store(u64, word(area, uneven), max(load(u64, word(area, uneven)), off))
     if off > 1000000 { store(u64, word(area, uneven_count), wrap(load(u64, word(area, uneven_count)) + 1)) }

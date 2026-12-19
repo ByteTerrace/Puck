@@ -187,6 +187,35 @@ public static class WinDeskLaws {
         desk.Close();
     }
 
+    /// <summary>The slice's frame dragged by its corner for two seconds: the window follows and frames keep coming.</summary>
+    [Law("os-win/resizing", Slow = true)]
+    public static void Resizing() {
+        using var desk = WinDesk.Slice();
+        string[] Reports() => [.. desk.Log.Where(l => l.StartsWith("frames: 300 ", StringComparison.Ordinal))];
+        Assert.True(desk.Wait(() => Reports().Length > 0, 20_000), "the slice presents");
+        desk.Activate();
+        var (width, height) = desk.Client;
+        var from = Reports().Length;
+        desk.Move(desk.Corner);
+        WinDesk.Mouse(2);
+        for (var i = 0; i < 120; i++) {
+            WinDesk.Mouse(1, i < 60 ? -4 : 2, i < 60 ? -2 : 1);
+            Thread.Sleep(16);
+        }
+        var answers = desk.Answers;
+        WinDesk.Mouse(4);
+        Assert.True(desk.Wait(() => Reports().Length >= from + 2, 20_000), $"frames keep coming; the log: {Last(desk)}");
+        var now = desk.Client;
+        foreach (var l in Reports()) {
+            Console.WriteLine(l);
+        }
+        Console.WriteLine($"client {width}x{height}, then {now.Width}x{now.Height}");
+        Assert.True(answers, "the window answers while it is dragged");
+        Assert.True(now.Width < width - 50 && now.Height < height - 20, $"the window followed the drag: {width}x{height}, then {now.Width}x{now.Height}");
+        Assert.True(Reports()[^1].Contains($"extent {now.Width}x{now.Height} ", StringComparison.Ordinal), $"the swapchain has the window's size: {Reports()[^1]}");
+        desk.Close();
+    }
+
     [Law("os-win/minimized", Slow = true)]
     public static void Minimized() {
         using var desk = WinDesk.Slice();
