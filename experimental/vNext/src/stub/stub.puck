@@ -137,7 +137,7 @@ entry(start: ptr) -> u32 {
             continue
           }
           if Bytes.equal(word, "--switch", 9) {
-            let tick_text = stack(64)
+            let tick_text = stack(1024)
             let plan_text = stack(1024)
             if played == 0 or not argument(start, i + 1, tick_text) or not argument(start, i + 2, plan_text) { return usage() }
             let entry = plays + u64(min(played - 1, 15)) * 800
