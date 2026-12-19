@@ -107,6 +107,7 @@ fn measured(v: &View, r: ptr, i: u32) -> u32 {
 }
 
 export fn extent(v: &View) -> u32 { return v.bytes }
+export fn bytes_of(v: &View) -> ptr { return v.from }
 
 // Writes the default image over a block of zeros.
 export fn defaults(v: &View, block: ptr) {
@@ -152,7 +153,7 @@ export fn holds(v: &View, block: ptr) -> bool {
       depth = depth + 1
       continue
     }
-    if not Reader.blank(block + covered, sat(u64(at) - covered)) { return false }
+    if not Bytes.blank(block + covered, sat(u64(at) - covered)) { return false }
     covered = u64(at) + u64(Type(one).bytes)
     let vector = kind == 16
     let scalar = if vector then load(u32, Type(type_at(&v, load(u32, Type(one).record + 4))).record) else kind
@@ -160,7 +161,7 @@ export fn holds(v: &View, block: ptr) -> bool {
       if not allowed(scalar, block + at + lane * u32(widths[min(scalar, 14)])) { return false }
     }
   }
-  return Reader.blank(block + covered, sat(u64(v.bytes) - covered))
+  return Bytes.blank(block + covered, sat(u64(v.bytes) - covered))
 }
 
 fn passed(text: ptr) -> ptr { return text + 2 + load(u16, text) }

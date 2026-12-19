@@ -58,11 +58,11 @@ fn seat_at(p: &Plan, i: u32) -> ptr { return p.seat + u64(i) * size(Seat) }
 // ---- strings, as the plan holds them: u16 length, then UTF-8
 
 fn compared(a: ptr, b: ptr) -> i32 {
-  return Reader.order(a + 2, u64(load(u16, a)), b + 2, u64(load(u16, b)))
+  return Bytes.order(a + 2, u64(load(u16, a)), b + 2, u64(load(u16, b)))
 }
 
 fn named(a: ptr, name: ptr, count: u64) -> bool {
-  return Reader.order(a + 2, u64(load(u16, a)), name, count) == 0
+  return Bytes.order(a + 2, u64(load(u16, a)), name, count) == 0
 }
 
 // ---- reading
@@ -201,7 +201,7 @@ fn simulation(p: &Plan, r: ptr) -> u32 {
     let refused = program(&p, r)
     if Reader.stopped(r) { return 1001 }
     if refused != 0 { return refused }
-    if last != null and Reader.order(last, 32, origin, 32) >= 0 { return 1009 }
+    if last != null and Bytes.order(last, 32, origin, 32) >= 0 { return 1009 }
     last = origin
   }
   return 0
@@ -598,7 +598,7 @@ export fn previous(p: &Plan, base: ptr) {
 }
 
 // Step 4: the schedule.
-export fn tick(p: &Plan, t: u64) {
+export fn advance(p: &Plan, t: u64) {
   for i in 0..p.steps bound 1048576 {
     let step = p.step + u64(i) * size(Step)
     Env(Step(step).env).tick = t

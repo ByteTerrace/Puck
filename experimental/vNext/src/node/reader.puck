@@ -1,5 +1,4 @@
-// Reads a format's fields in order, and stops for good at the first that its bytes do not hold; and the two comparisons
-// the formats ask for: bytes that must be zero, and lists sorted bytewise.
+// Reads a format's fields in order, and stops for good at the first that its bytes do not hold.
 module Reader
 
 struct Cursor { at: ptr left: u64 stopped: u32 }
@@ -63,22 +62,4 @@ export fn entries(r: &Cursor) -> u32 {
     return 0
   }
   return n
-}
-
-// Whether count bytes are all zero.
-export fn blank(from: ptr, count: u64) -> bool {
-  for i in 0..count bound 4294967295 {
-    if load(u8, from + i) != 0 { return false }
-  }
-  return true
-}
-
-// Bytewise order: -1, 0 or 1 as a comes before b, is b, or comes after it. A prefix comes first.
-export fn order(a: ptr, a_count: u64, b: ptr, b_count: u64) -> i32 {
-  for i in 0..min(a_count, b_count) bound 4294967295 {
-    let x = load(u8, a + i)
-    let y = load(u8, b + i)
-    if x != y { return if x < y then -1 else 1 }
-  }
-  return if a_count == b_count then 0 else if a_count < b_count then -1 else 1
 }
