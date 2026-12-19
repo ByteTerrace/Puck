@@ -156,8 +156,13 @@ public sealed partial class Checker {
         var list = new List<Statement>();
         var mine = new List<Variable>();
         var told = false;
+        var previous = 0;
         foreach (var s in block.Nodes) {
             if (showing) {
+                if (source.Position(s.Span.Start).Line == previous) {
+                    Error("X001", s.Span, "each statement of an example starts on its own line", Insert(s.Span.Start, "\n  "));
+                }
+                previous = source.Position(s.Span.End).Line;
                 list.Add(Report(ExampleReport.Line, Line(s)));
             }
             if (flow.Dead && !told && s.Kind != SyntaxKind.Error) {

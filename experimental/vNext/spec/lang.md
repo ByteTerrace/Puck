@@ -537,7 +537,8 @@ Every name in backticks has to be there: a parameter, a member beside it, a name
 the language. A word like `this_one` is a name, so it stands in backticks. CAPITALS are the system's, and free. So a renamed function is missed
 where it is told of.
 
-An `example` stands directly after its function, and each of its lines holds:
+An `example` stands directly after its function. Each statement starts on its own line. An expression may continue
+inside brackets or before `and` or `or`.
 
 ```puck
 module Pairs
