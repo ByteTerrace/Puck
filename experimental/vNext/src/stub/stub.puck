@@ -8,7 +8,7 @@
 //                                                         world from a recording instead, with its hot updates and the
 //                                                         checkpoint it resumes after (spec/release.md §4)
 //   puck first <store> <server> <channel> <own digest>     the first install's acceptance (spec/release.md §4): the selector runs it
-raw module Stub takes Boots, Bytes, Cas, Cpu, Gates, Heads, Host, Http, Identities, Map, Os, Pool, Records, Release, Root, Sha256, Texts
+raw module Stub takes Boots, Bytes, Cas, Cpu, Gates, Heads, Host, Http, Identities, Map, Os, Pool, Records, Release, Root, Saves, Sha256, Texts
 import Os
 import Bytes
 import Cpu
@@ -19,6 +19,7 @@ import Plan
 import Map
 import Host
 import Root
+import Saves
 import Pool
 import Release
 import Heads
@@ -755,7 +756,7 @@ fn launch_installed(
   if trial {
     if r.attempts == 0 { return 2 }
     began(root = root, selected = selected)
-    Host.mark_trial(record = &r)
+    Saves.mark_trial(record = &r)
   }
   // A trial runs the release it was staged with, not the one the active stub runs.
   let tried = trial and not Bytes.blank(from = address(r.tried), count = 32)
@@ -987,7 +988,7 @@ fn launch(
   var reason = first_reason
   for ordinal in 0..4294967295 bound 4294967295 {
     let opened = stack(Texts.Cursor)
-    if Host.open(root = root, digest = current, to = &opened) != Http.Code.got {
+    if Host.open(root = root, name = claim([u8], current, 32), to = &opened) != Http.Code.got {
       say(text = "refused PKM20: the node plan ")
       say_hex(bytes = current, count = 32)
       say(text = " is not in the store, verified\n")
@@ -1066,11 +1067,11 @@ fn launch(
       say(text = "refused: the boot record's pages\n")
       return 1
     }
-    Host.set_boot(boot = record)
+    Saves.set_boot(boot = record)
     let result = run(at = target, host = host, arena = block, boot = record)
     Os.release(at = record)
     if result != 1 {
-      Host.settle()
+      Saves.settle()
       Os.quit_ended()
       return result
     }
