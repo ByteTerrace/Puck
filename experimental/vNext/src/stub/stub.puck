@@ -161,7 +161,8 @@ entry(start: ptr) -> u32 {
           return usage()
         }
         let f = Bytes.length(text = family, limit = 65)
-        if f == 0 or f > 64
+        if f == 0
+            or f > 64
             or has_family_in(lines = plays, n = played, stride = size(Play), family = family, count = f) {
           return usage()
         }
