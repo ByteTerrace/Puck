@@ -153,6 +153,10 @@ public sealed class Values {
             case Lookup { Result.Type.IsFloat: false } l when Constant(l.Index) is { } at && module.Tables.FirstOrDefault(t => t.Name == l.Table) is { } table:
                 next = new Const(l.Result, new[] { table.Values[(int)at] });
                 break;
+            case AddressOf a:
+                // It is the same wherever it is asked for, so it stands before everything, and a loop's addresses start from it.
+                Number(a, 0);
+                return;
         }
         if ((next is Binary plain ? Simpler(plain, blocks.Count - 1) : next is Compare test ? Chosen(test) : null) is var (instead, value)) {
             if (value is not null) {

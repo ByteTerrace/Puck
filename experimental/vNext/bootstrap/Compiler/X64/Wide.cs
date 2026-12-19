@@ -323,7 +323,7 @@ public sealed partial class Emitter {
         var (over, done) = (a.NewLabel(), a.NewLabel());
         a.Jump(signed ? Cc.Overflow : Cc.Below, over);
         a.Bind(done);
-        cold.Add(() => {
+        Later(() => {
             a.Bind(over);
             if (signed) {
                 a.Shifted(Shift.ArithmeticRight, Rdx, 63);

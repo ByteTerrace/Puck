@@ -66,6 +66,8 @@ public sealed class Operation(Code code, int[] defines, Operand[] uses) {
     public PackedOp PackedOp { get; init; }
     /// <summary>A <see cref="Code.Carry"/> whose carry in is the flag an earlier one left (<see cref="Flags"/>).</summary>
     public bool ByFlag { get; init; }
+    /// <summary>A label that a loop with no other inside it jumps back to.</summary>
+    public bool Loops { get; init; }
     /// <summary>A load or store of the bytes in the other order (movbe).</summary>
     public bool Swapped { get; init; }
     /// <summary>A label's number, a buffer's, or an instruction's immediate. The emitter sends a jump on to where the jump it would come to goes.</summary>
@@ -726,7 +728,7 @@ public sealed partial class Selector {
         var leaving = new Queue<Action>();
         var turns = new List<(int At, List<Operand> Given)>();
         if (!once) {
-            Mark(head);
+            Add(new Operation(Code.Label, [], []) { Number = head, Loops = !Rewrite.All(l.Body).Any(i => i is Loop) });
         }
         var goesOn = ((Next)l.Body.Body[^1]).While;
         Ending(l.Body, goesOn, Deciding(goesOn), leaving, last => {

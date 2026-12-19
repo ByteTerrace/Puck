@@ -12,10 +12,11 @@ public readonly record struct Home(bool InRegister, int Number);
 /// move joins become one where they are never alive together, the most often run move first (the coalescing of Chaitin, 1982, on ranges),
 /// so what a loop carries, its next value and what it leaves are one register and no move. One that lives across a call takes only a
 /// register calls preserve. When none is free, what is used least for its length goes to the frame, where the emitter reaches it through
-/// x86's memory operands and the four scratch registers nothing is given (rax, rdx, r10, r11; xmm14 and xmm15).
+/// x86's memory operands and the scratch registers nothing is given (rax, r10, r11; xmm14 and xmm15). rdx is given where no operation
+/// in the range takes it (<see cref="Emitter.TakesRdx"/>), as the fixed ranges of that paper's section 4 are.
 /// </summary>
 public static class Allocator {
-    static readonly Gpr[] Volatile = [Gpr.Rcx, Gpr.Rsi, Gpr.Rdi, Gpr.R8, Gpr.R9];
+    static readonly Gpr[] Volatile = [Gpr.Rcx, Gpr.Rsi, Gpr.Rdi, Gpr.R8, Gpr.R9, Gpr.Rdx];
     /// <summary>The registers a call preserves (spec/abi.md §1), but rbp, which is the frame's.</summary>
     static readonly Gpr[] Preserved = [Gpr.Rbx, Gpr.R12, Gpr.R13, Gpr.R14, Gpr.R15];
     const int FloatRegisters = 14;
@@ -100,6 +101,14 @@ public static class Allocator {
         var saved = new SortedSet<Gpr>();
         // A SHA round reads xmm0 whatever its operands are, so a function that packs leaves it to the emitter.
         var floats = f.IsPacked.Contains(true) ? Enumerable.Range(1, FloatRegisters - 1).ToArray() : [.. Enumerable.Range(0, FloatRegisters)];
+        // What the operations hold of rdx for themselves is worth more than any value.
+        var taken = new Interval(-1) { Uses = double.PositiveInfinity };
+        for (var i = f.Operations.Count - 1; i >= 0; i--) {
+            if (Emitter.TakesRdx(f.Operations[i])) {
+                taken.Open(2 * i, 2 * i + 2);
+            }
+        }
+        taken.Finish();
         int[] preserved = [.. Preserved.Select(r => (int)r)], all = [.. Volatile.Select(r => (int)r), .. preserved];
         Home Spilled(int register) => new(false, (slots += f.IsPacked[register] ? 2 : 1) - 1);
         foreach (var isFloat in new[] { false, true }) {
@@ -107,6 +116,9 @@ public static class Allocator {
             var held = new List<Interval>[16];
             foreach (var r in isFloat ? floats : all) {
                 held[r] = [];
+            }
+            if (!isFloat && taken.Ranges.Count > 0) {
+                held[(int)Gpr.Rdx].Add(taken);
             }
             foreach (var i in intervals.Where(i => one[i.Register] == i.Register && i.Ranges.Count > 0 && f.IsFloat[i.Register] == isFloat).OrderBy(i => i.Start).ThenBy(i => i.Register)) {
                 var allowed = isFloat ? i.CrossesCall ? [] : floats : i.CrossesCall ? preserved : all;

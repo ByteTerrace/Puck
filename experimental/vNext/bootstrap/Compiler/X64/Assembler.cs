@@ -40,8 +40,12 @@ public sealed class Assembler {
     readonly List<byte> code = [];
     readonly List<Fixup> fixups = [];
     readonly List<int> labels = [];
-    /// <summary>Branches in order: where the bytes so far stand, the condition (null: jmp), and the target.</summary>
+    /// <summary>
+    /// What has no size yet, in order: where the bytes so far stand, and a branch's condition (null: jmp) and target; or, with no target,
+    /// the room up to the next 16-byte line.
+    /// </summary>
     readonly List<(int At, Cc? Condition, int Target)> branches = [];
+    const int ToLine = -1;
 
     /// <summary>Bytes so far, without the branches, whose size is not yet known.</summary>
     public int Position => code.Count;
@@ -58,6 +62,9 @@ public sealed class Assembler {
         labels[l.Id] = code.Count;
         branchesBefore[l.Id] = branches.Count;
     }
+
+    /// <summary>What follows begins on a 16-byte line, as a function does: where a loop starts is how well the processor fetches all of it.</summary>
+    public void Align() => branches.Add((code.Count, null, ToLine));
 
     public void Jump(Label l) => branches.Add((code.Count, null, l.Id));
     public void Jump(Cc c, Label l) => branches.Add((code.Count, c, l.Id));
@@ -467,18 +474,24 @@ public sealed class Assembler {
 
     // ---- layout
 
+    /// <summary>One instruction that does nothing, of 1 to 8 bytes (Intel SDM vol. 2, "NOP").</summary>
+    static readonly byte[][] Nothing = [
+        [0x90], [0x66, 0x90], [0x0F, 0x1F, 0x00], [0x0F, 0x1F, 0x40, 0x00], [0x0F, 0x1F, 0x44, 0x00, 0x00], [0x66, 0x0F, 0x1F, 0x44, 0x00, 0x00],
+        [0x0F, 0x1F, 0x80, 0x00, 0x00, 0x00, 0x00], [0x0F, 0x1F, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00],
+    ];
+
     /// <summary>Sizes the branches and gives the bytes, with the fixups moved to where their bytes now lie.</summary>
     public (byte[] Code, List<Fixup> Fixups, Func<int, int> Place) Finish() {
         var longForm = new bool[branches.Count];
         var starts = new int[branches.Count + 1];  // how many branch bytes come before branch i
-        int Size(int i) => longForm[i] ? branches[i].Condition is null ? 5 : 6 : 2;
+        int Size(int i) => branches[i].Target == ToLine ? 15 & -(branches[i].At + starts[i]) : longForm[i] ? branches[i].Condition is null ? 5 : 6 : 2;
         for (var grown = true; grown;) {
             for (var i = 0; i < branches.Count; i++) {
                 starts[i + 1] = starts[i] + Size(i);
             }
             grown = false;
             for (var i = 0; i < branches.Count; i++) {
-                if (longForm[i]) {
+                if (longForm[i] || branches[i].Target == ToLine) {
                     continue;
                 }
                 var distance = Target(i) - (branches[i].At + starts[i] + 2);
@@ -498,6 +511,12 @@ public sealed class Assembler {
             var (position, condition, _) = branches[i];
             output.AddRange(code.GetRange(at, position - at));
             at = position;
+            if (branches[i].Target == ToLine) {
+                for (var left = Size(i); left > 0; left -= Math.Min(left, 8)) {
+                    output.AddRange(Nothing[Math.Min(left, 8) - 1]);
+                }
+                continue;
+            }
             var distance = Target(i) - (output.Count + Size(i));
             if (!longForm[i]) {
                 output.Add((byte)(condition is { } c ? 0x70 | (int)c : 0xEB));

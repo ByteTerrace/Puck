@@ -170,11 +170,11 @@ public static class ParallelMove {
 
 /// <summary>
 /// Machine operations to x86-64. Each reads its operands from wherever they live and leaves its result where it
-/// belongs; rax, rdx, r10, r11, xmm14 and xmm15 are its own. Fixed-point sequences are spec/arithmetic.md's rules:
+/// belongs; rax, r10, r11, xmm14 and xmm15 are its own, and rdx in the operations that say so (<see cref="TakesRdx"/>). Fixed-point sequences are spec/arithmetic.md's rules:
 /// the exact result in 128 bits, rounded once to even, then saturated; what saturates is out of the way, at the end.
 /// </summary>
 public sealed partial class Emitter {
-    const Gpr Rax = Gpr.Rax, Rdx = Gpr.Rdx, R10 = Gpr.R10, R11 = Gpr.R11;
+    const Gpr Rax = Gpr.Rax, R10 = Gpr.R10, R11 = Gpr.R11;
     const ulong MaxFixed = long.MaxValue;
 
     readonly Assembler a = new();
@@ -190,6 +190,8 @@ public sealed partial class Emitter {
     readonly List<int> epilogues = [];
     /// <summary>The operation being made, whose uses hold the registers of its memory operand.</summary>
     Operation now = null!;
+    /// <summary>The processor multiplies and divides through rdx, so it is scratch there, and elsewhere a value may live in it.</summary>
+    Gpr Rdx => TakesRdx(now) ? Gpr.Rdx : throw new InvalidOperationException($"{now.Code} writes rdx, where a value may live; name it in {nameof(TakesRdx)}");
     /// <summary>The operations that some way through the function comes to.</summary>
     bool[] reached = [];
 
@@ -329,6 +331,26 @@ public sealed partial class Emitter {
         a.Return();
     }
 
+    /// <summary>Makes part of this operation's code after all the others', out of the way of what runs.</summary>
+    void Later(Action code) {
+        var o = now;
+        cold.Add(() => {
+            now = o;
+            code();
+        });
+    }
+
+    /// <summary>Whether the code of an operation writes rdx for itself: no operand or result of it lives there, nor anything that lives across it.</summary>
+    internal static bool TakesRdx(Operation o) => o.Code switch {
+        Code.Label or Code.Jump or Code.JumpUnless or Code.Turn or Code.Moves or Code.Parameters or Code.Return or Code.Call => false,
+        Code.Unary or Code.Select or Code.Load or Code.Store or Code.Update or Code.Address or Code.AddressOf or Code.Buffer or Code.Carry => false,
+        Code.Arith when !Selector.Wide(o.Kind) => o.Arith is Arith.Div or Arith.Rem || o.Arith == Arith.Mul && (o.Mode == Mode.Sat || o.Kind is Kind.Fixed or Kind.Fixed32),
+        Code.Compare => o.Kind == Kind.F32,
+        Code.Convert => o.ConvertOp is ConvertOp.Convert or ConvertOp.Round,
+        Code.Packed => o.PackedOp == PackedOp.CpuId,
+        _ => true,
+    };
+
     // ---- operands
 
     Mem Slot(int n) => new(Gpr.Rbp, -8 * (homes.Saved.Length + 1 + n));
@@ -429,6 +451,9 @@ public sealed partial class Emitter {
         now = o;
         switch (o.Code) {
             case Code.Label:
+                if (o.Loops) {
+                    a.Align();
+                }
                 a.Bind(labels[o.Number]);
                 break;
             case Code.JumpUnless:
@@ -568,11 +593,11 @@ public sealed partial class Emitter {
                 break;
             }
             case Code.Address: {
-                var d = Target(o.Defines[0], Rax);
-                if (At(o.Uses[0]) is { Index: null, Disp: 0, Symbol: null } same) {
-                    a.Move(d, same.Base);
+                var (d, at) = (Target(o.Defines[0], Rax), At(o.Uses[0]));
+                if (at is { Index: null, Disp: 0, Symbol: null }) {
+                    a.Move(d, at.Base);
                 } else {
-                    a.Address(d, At(o.Uses[0]));
+                    a.Address(d, at);
                 }
                 Write(o.Defines[0], d);
                 break;
@@ -899,7 +924,7 @@ public sealed partial class Emitter {
     // ---- fixed point (spec/arithmetic.md §2)
 
     /// <summary>Puts ±MAX in rax by the sign in a register that is all ones or all zeros, out of the way of the code.</summary>
-    void Saturated(Gpr sign, Label from, Label back) => cold.Add(() => {
+    void Saturated(Gpr sign, Label from, Label back) => Later(() => {
         a.Bind(from);
         a.Move(Rax, MaxFixed);
         a.Arith(Alu.Xor, Rax, sign);
@@ -923,7 +948,7 @@ public sealed partial class Emitter {
                     a.Arith(Alu.Cmp, Rax, 1);
                     a.Jump(Cc.Overflow, least);
                     a.Bind(done);
-                    cold.Add(() => {
+                    Later(() => {
                         a.Bind(over);
                         a.Shifted(Shift.ArithmeticRight, Rax, 63);
                         a.Not(Rax);
@@ -1150,7 +1175,7 @@ public sealed partial class Emitter {
             a.Jump(Cc.Sign, high);
             a.Convert(x, Rax);
             a.Bind(done);
-            cold.Add(() => {
+            Later(() => {
                 a.Bind(high);
                 a.Move(R10, Rax);
                 a.And32(R10, 1);
