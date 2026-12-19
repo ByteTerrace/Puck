@@ -333,7 +333,7 @@ public static unsafe class OsLinuxLaws {
     [DllImport("libc", EntryPoint = "close")] static extern int closefd(int fd);
 
     /// <summary>A uinput gamepad: two sticks (ABS_X, ABS_Y, ABS_RX, ABS_RY over min..max) and the face buttons.</summary>
-    sealed class Pad : IDisposable {
+    internal sealed class Pad : IDisposable {
         readonly int fd;
         public string Name { get; }
 
@@ -402,7 +402,7 @@ public static unsafe class OsLinuxLaws {
         return ev is null ? -1 : int.Parse(ev[5..], System.Globalization.CultureInfo.InvariantCulture);
     }
 
-    static int Await(string name) {
+    internal static int Await(string name) {
         var until = Environment.TickCount64 + 3000;
         while (Environment.TickCount64 < until) {
             var i = EventIndex(name);
