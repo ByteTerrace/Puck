@@ -19,7 +19,7 @@ public static class Program {
         puckc change <function> <parameters> [<path>... [--and <path>...]...]
                                                   give a function these parameters, "(to: &[u8], count: u64 = 4)", and its calls with it: a new one its value, one
                                                   that is not there goes
-        puckc move <Module.name> <Module> [<path>... [--and <path>...]...]
+        puckc move <Module.name>... <Module> [<path>... [--and <path>...]...]
                                                   take an item to another module with its words, its examples and what only it uses, and follow its uses
         puckc reference <path>... [--and <path>...]... [--out <dir>] [--all]
                                                   write a page for each module of these programs: what it exports, what is said of it and what uses it;
@@ -57,7 +57,7 @@ public static class Program {
                 default: paths.Add(args[i]); break;
             }
         }
-        var asked = args is ["ask", ..] && programs[0].Count > 0 || args is ["rename" or "change" or "move", ..] && programs[0].Count > 1 ? programs[0][..(args[0] == "ask" ? 1 : 2)] : [];
+        var asked = args is ["ask", ..] && programs[0].Count > 0 || args is ["rename" or "change" or "move", ..] && programs[0].Count > 1 ? programs[0][..(args[0] switch { "ask" => 1, "move" => programs[0].TakeWhile(p => !Directory.Exists(p) && !File.Exists(p)).Count(), _ => 2 })] : [];
         if (asked.Count > 0) {
             programs[0].RemoveRange(0, asked.Count);
             if (programs[0].Count == 0 && Programs.Home() is { } home) {
@@ -86,7 +86,7 @@ public static class Program {
                 return Report(ReferencePages.Ask(programs, asked[0], Console.WriteLine), false);
             }
             if (args[0] is "rename" or "change" or "move") {
-                return (args[0] == "rename" ? ReferencePages.Rename : args[0] == "change" ? ReferencePages.Change : (Func<IReadOnlyList<IReadOnlyList<string>>, string, string, Action<string>, int>)ReferencePages.Move)(programs, asked[0], asked[1], Console.WriteLine);
+                return (args[0] == "rename" ? ReferencePages.Rename : args[0] == "change" ? ReferencePages.Change : (Func<IReadOnlyList<IReadOnlyList<string>>, string, string, Action<string>, int>)ReferencePages.Move)(programs, string.Join(' ', asked[..^1]), asked[^1], Console.WriteLine);
             }
             if (args[0] == "reference") {
                 return Report(ReferencePages.Write(programs, output, fix, p => Console.WriteLine($"wrote {p}")), false);
