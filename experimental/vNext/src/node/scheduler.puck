@@ -1025,9 +1025,7 @@ export fn worker(host: Host, node: &State, argument: u64) -> u32 {
 
 // The swapchain worker must serve handovers until the frame thread has finished presenting.
 export fn swapchain_thread(host: Host, node: &State, argument: u64) -> u32 {
-  for i in 0..4294967295 {
-    if not Frames.swapchain(host, window_area()) { break }
-  }
+  while Frames.swapchain(host, window_area()) bound 4294967295 { }
   Frames.ended(window_area())
   return 0
 }

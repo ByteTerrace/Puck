@@ -213,12 +213,17 @@ export fn ended(area: ptr) {
 /// Win32 PeekMessage and DestroyWindow require the creating thread. Keep dispatching for WSI
 /// while the last present drains, then stop the swapchain worker before freeing the surface.
 export fn finish(host: Host, area: ptr, ring: ptr, helpers: u32) {
-  for i in 0..4294967295 {
+  // Allow two seconds for the final handover (ten 100 ms waits), acquire and present.
+  for i in 0..500 {
     let done = load(u32, word(area, left))
     if done >= helpers { break }
-    if done + 1 == helpers { exchange(u32, word(area, quit), 1) }
+    if wrap(done + 1) == helpers { exchange(u32, word(area, quit), 1) }
     if ring != null { let moved = Os.pump(host, os(area), ring) }
     let woken = host.wait(word(area, left), done, 4000000)
+  }
+  if load(u32, word(area, left)) < helpers {
+    host.log("window helpers did not stop", 27)
+    return
   }
   let g = Gpu.close(host, gpu(area))
   let o = Os.close(host, os(area))
