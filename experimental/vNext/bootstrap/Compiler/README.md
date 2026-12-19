@@ -29,7 +29,8 @@ Each rebuild logs the stages and elapsed milliseconds from the write.
 | check | `Front/Checker*.cs`, `Types.cs`, `Worlds.cs`, `Nodes.cs`, `Interfaces.cs` | a module's types made as each is first named, then one walk for names, types, effects, ranges (Moore's intervals, narrowed by conditions and loops) and definite assignment; fixes are edits |
 | lower | `Lower/Lowering.cs` | structured SSA made directly (Braun et al.); an early exit is a flag, since PIR has none; unused values removed |
 | inline | `Lower/Inliner.cs` | callees first (Scheifler); the model below; constants then folded by the reference interpreter's arithmetic |
-| x86-64 | `X64/` | selection to operations on virtual registers; linear scan (Poletto and Sarkar) over dataflow liveness; a typed encoder with branch relaxation (Szymanski); thunks and frames from the ABI's one table; a 128-bit integer is two registers (`Wide.cs`), and its division a routine (`Routines.cs`) |
+| make less of it | `Lower/Unroll.cs`, `Exits.cs`, `Values.cs` | on each function as the x86-64 back end takes it: short loops written out or two turns at once (Dongarra and Hinds); jumps threaded through what an arm decides (Mueller and Whalley); value numbering down the dominator tree (Briggs et al.), and addresses a loop moves (Cocke and Kennedy) |
+| x86-64 | `X64/` | selection to operations on virtual registers; what one instruction does joined (`Joins.cs`, after Davidson and Fraser); linear scan (Poletto and Sarkar) over live ranges with holes (Wimmer and Franz), what a move joins made one register first; a typed encoder with branch relaxation (Szymanski); thunks and frames from the ABI's one table; a 128-bit integer is two registers (`Wide.cs`), and its division a routine (`Routines.cs`) |
 | SPIR-V | `../SpirV` | P2's, one module per stage |
 | image, compose | `Products/Build.cs`, `X64/Linker.cs`, `Products/Compose.cs` | PKM or the executable writers' seam; plans with derived migrations |
 
@@ -75,6 +76,34 @@ a copy in the importer's image, named `Module.table`, and a program that links b
 **A `match`** tries up to 16 names in the order of its arms, as ifs. Past that it finds the number by halving and then the arm by its place,
 so its time and its nesting grow with the logarithm.
 
+## What each pass assumes
+
+A pass is right because of things it does not check. Whoever changes one, or what comes before it, keeps these or changes them here too. `bootstrap/Laws/planted/passes.txt`
+has a bug for most of them, and `Laws/X64PassLaws.cs` a law.
+
+| Pass | Assumes | What makes it true | Put to it by |
+|---|---|---|---|
+| `Unroll` | a loop without a `while` runs exactly to its bound | `spec/pir.md` §3.1, and the interpreter does | `x86/programs` |
+| | half the turns of two are all of them, and an index two on does not wrap | only an even bound is halved, and a bound is at most 2^32 − 1 (`PIR07`), so the last sum is the bound | `x86/loops-at-the-types-ends`, `x86/loops-of-the-greatest-bound` |
+| `Exits` | which arm is which | an arm is named by its place, then or else. PIR's records compare by what they hold, so `==` on a region asks whether it reads the same, never whether it is the same | `x86/arms-that-read-alike` |
+| | what goes before both `if`s gives the same there | it only computes, and from nothing the first `if` gives; it ran on every way through already, so its proofs hold there. A read or a write between them stays between, and is copied only for a second that asks the same condition | `x86/programs` |
+| `Values` | equal operations on equal operands are equal | no read of memory is ever numbered. A proved sum and a wrapping one are the same where both run | `x86/memory-in-order`, `x86/programs` |
+| | a wider word is the same number and the same register | every register holds its value extended to 64 bits by its type | `x86/forms` |
+| | an address is a base, a count times a scale and a constant, modulo 2^64 | a sum or product of fewer than 64 bits is followed only where it was proved not to wrap | `x86/loops-at-the-types-ends` |
+| | what moves out of a loop may run where the loop's conditions do not hold | it is address arithmetic, which faults at nothing and rests on no proof. A read never moves up, in this pass or any other | `x86/reach-waits-for-its-condition` |
+| | an address that a loop carries keeps step with its count | the count's next value is its own sum with a constant, made in the body itself and not in an arm, so each turn adds it once | `x86/loops-at-the-types-ends` |
+| the selector | a condition held back for its one jump still reads what it read | values never change; a register that a loop carries does, and only at the end of the turn, after the turn's conditions | `x86/programs` |
+| | code selected twice is selected from nothing of the first time | what follows an `if` that ends a turn is selected for each arm. Each name is then written again in `values`, `deferred` and `addresses`, and `Reach` first takes out the other arm's address. `Values` joins most chains of offsets, so this shows only where two steps together pass 2^30; a `Values` that joined fewer would make it common | `x86/addresses-of-each-arm` |
+| | a value that comes to its last number has counted the turns | the sum is proved. Were it one that wraps, the answer would be the same: the first and the last number are of its type and each turn's lies between them, so no such sum wraps | `x86/loops-at-the-types-ends` |
+| `Joins` | a read may be made later | it has one use and moves down to it, never past a label, a write, a call, an atomic or a zeroed buffer, nor past what changes its address. In node code it passes no other read, since another thread can see the order (`spec/pir.md` §3.4). A table never changes, so a read of one passes anything | `x86/memory-in-order`, `x86/programs` |
+| | an operation may read memory for a register | it reads that operand once and exactly as wide as the word it was (`Operation.Takes`), and of two it reads the earlier first (`Slots`) | `x86/forms`, `atomic/` |
+| `Flags` | the carry flag outlives what stands between two steps | only loads, stores, moves, addresses and `mulx` may, and none of their instructions writes a flag | `x86/long-sums`, `x86/long-multiply` |
+| the allocator | two ranges that never meet may share a register, also where one lies in the other's hole | liveness is exact for each block, and an operation n reads at 2n and writes at 2n + 1, so a result may take the register of an operand that ends there. The emitter therefore asks of every result whether it stands in an operand, or in an operand's address, that is still to be read (`In`) | `x86/programs`, every call watched |
+| | `rdx` is free where it is given out | `Emitter.TakesRdx` names each operation that writes it, and the emitter throws where one does that is not named | `x86/programs` |
+| the emitter | the flags of a condition stand until they are asked | between lie only moves and `lea`; a constant 0 is moved and not made by `xor` | `x86/programs` |
+| | a path out of the way may run after its operation | it works on the scratch registers it was left and reads no operand again | `x86/fixed-random`, `x86/forms` |
+| | a label passed over is asked by nobody | each jump to a jump was sent on to where that one goes (`Reached`) | `x86/programs` |
+
 ## Laws
 
 `front/` (the language, one planted error per diagnostic, its fix applied until the program checks, damaged files, references
@@ -94,7 +123,7 @@ a law runs: `dotnet-coverage collect -f cobertura -o out.xml "dotnet Puck.Laws.d
 | Law | Tries | Reaches |
 |---|---|---|
 | `x86/forms` | every form an instruction has in CPU code (operation, mode, kind, lanes, broadcast, conversion), found by asking the verifier, with and without a constant, at the ends of its types | all 3,768 forms, 10,099 with their constants |
-| `x86/programs` | how instructions lie together: nested control, calls, more values than registers, four words in a register, floats, tables, atomics, deep frames, calls by address | 98.5% of `Emitter.cs`'s lines, all of `Allocator.cs`, 98% of `Machine.cs` and `Wide.cs`, 88% of `Packed.cs`; the rest are foreign calls, `cpuid` and the SHA steps, which have laws of their own |
+| `x86/programs` | how instructions lie together: nested control, calls, more values than registers, four words in a register, floats, tables, atomics, deep frames, calls by address; and the shapes the passes look for: things computed again, arms that read alike, loops of 16 turns and more, counts that pass their type's end, words widened before use, and arms that must never reach memory | all of `Unroll.cs` and `Allocator.cs`, 99% of `Values.cs` and `Joins.cs`, 98% of `Exits.cs` and `Machine.cs`, 96% of `Emitter.cs`, 95% of `Wide.cs`, 87% of `Packed.cs`. With the other laws of `x86/` and `front/`: all of `Wide.cs` and `Packed.cs` and all of `Emitter.cs` but one line. What none runs, beside refusals: an address 2 GiB past its base, and a constant that breaks a proof in code that never runs |
 | `front/ranges-*` | the checker's range arithmetic over every pair of small intervals and every value in them | every operation; most bounds are the least possible |
 | `front/proofs-hold` | ticks over state, and node code over arrays in memory, written in the language | all 50 ways the checker narrows a range, each with a value at both of its ends |
 | `spirv/forms`, `spirv/values` | the GPU subset (`spec/pir.md` §6) | all 740 forms, every line of `SpirV/Lower.cs` but its refusals |

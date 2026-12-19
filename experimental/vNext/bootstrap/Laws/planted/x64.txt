@@ -2,8 +2,8 @@
 
 bug: a value needed just after a call is not kept across it
 in: bootstrap/Compiler/X64/Allocator.cs
-- v.End > 2 * i + 1
-+ v.End > 2 * i + 2
+- v.Covers(2 * i, 2 * i + 2)
++ v.Covers(2 * i, 2 * i + 4)
 laws: x86/
 
 bug: xmm0 is given out beside a SHA round
@@ -14,8 +14,8 @@ laws: x86/ std/sha
 
 bug: a register is used again one step early
 in: bootstrap/Compiler/X64/Allocator.cs
-- active.Where(a => a.End < i.Start)
-+ active.Where(a => a.End <= i.Start + 1)
+- held[r].RemoveAll(h => h.End <= i.Start);
++ held[r].RemoveAll(h => h.End <= i.Start + 1);
 laws: x86/
 
 bug: four words spill into one slot
@@ -26,14 +26,14 @@ laws: x86/
 
 bug: a value live out of a loop is thought dead at its end
 in: bootstrap/Compiler/X64/Allocator.cs
-- intervals[r].Cover(2 * End(b) - 1);
-+ intervals[r].Cover(2 * End(b) - 3);
+- var (from, to) = (2 * starts[b], 2 * End(b));
++ var (from, to) = (2 * starts[b], 2 * End(b) - 2);
 laws: x86/
 
 bug: a preserved register is not saved
 in: bootstrap/Compiler/X64/Allocator.cs
-- if (!isFloat && Preserved.Contains((Gpr)r)) {
-+ if (!isFloat && Preserved.Contains((Gpr)r) && (Gpr)r != Gpr.R15) {
+- homes[r].InRegister && Preserved.Contains((Gpr)homes[r].Number) && intervals[r].Ranges.Count > 0
++ homes[r].InRegister && Preserved.Contains((Gpr)homes[r].Number) && (Gpr)homes[r].Number != Gpr.R15 && intervals[r].Ranges.Count > 0
 laws: x86/
 
 bug: a fixed quotient's tie rounds up and not to even
@@ -106,20 +106,20 @@ laws: x86/
 
 bug: a shift left keeps the bits past its type
 in: bootstrap/Compiler/X64/Emitter.cs
--             if (o.Arith == Arith.Shl) {
+-             if (o.Arith == Arith.Shl && wide) {
 -                 Normalize(d, k);
 -             }
-+             if (o.Arith == Arith.Shl && k != Kind.U8) {
++             if (o.Arith == Arith.Shl && wide && k != Kind.U8) {
 +                 Normalize(d, k);
 +             }
 laws: x86/
 
 bug: a wrapped 16-bit sum keeps its carry
 in: bootstrap/Compiler/X64/Emitter.cs
--         if (o.Mode == Mode.Wrap) {
+-         if (wide && o.Mode == Mode.Wrap) {
 -             Normalize(d, k);
 -         }
-+         if (o.Mode == Mode.Wrap && k != Kind.U16) {
++         if (wide && o.Mode == Mode.Wrap && k != Kind.U16) {
 +             Normalize(d, k);
 +         }
 laws: x86/
@@ -197,9 +197,9 @@ in: bootstrap/Compiler/X64/Emitter.cs
 laws: x86/
 
 bug: an index is scaled by its neighbour's stride
-in: bootstrap/Compiler/X64/Emitter.cs
-- a.Move(R11, (ulong)o.Number);
-+ a.Move(R11, (ulong)o.Number & ~4UL);
+in: bootstrap/Compiler/X64/Assembler.cs
+- 4 => 2, 8 => 3, _ => throw
++ 4 => 2, 8 => 2, _ => throw
 laws: x86/
 
 bug: a 128-bit sum drops the carry between its words
@@ -216,8 +216,8 @@ laws: x86/
 
 bug: a carry is passed in the flag over an instruction that sets it
 in: bootstrap/Compiler/X64/Wide.cs
-- Code.Load or Code.Store or Code.Moves or Code.AddressOf or Code.Table => true,
-+ Code.Load or Code.Store or Code.Moves or Code.AddressOf or Code.Table or Code.Unary => true,
+- Code.Load or Code.Store or Code.Moves or Code.AddressOf or Code.Address => true,
++ Code.Load or Code.Store or Code.Moves or Code.AddressOf or Code.Address or Code.Unary => true,
 laws: x86/
 
 bug: a 128-bit <= is <
@@ -252,8 +252,8 @@ laws: x86/
 
 bug: a compare used twice is held back for the branch
 in: bootstrap/Compiler/X64/Machine.cs
-- if (useCounts.GetValueOrDefault(c.Result.Name) == 1 && UsedByBranch(c.Result.Name)) {
-+ if (UsedByBranch(c.Result.Name)) {
+- if (useCounts[name] == 1 && made.TryGetValue(name, out var i) && conditions.Add(name)
++ if (made.TryGetValue(name, out var i) && conditions.Add(name)
 laws: x86/
 
 bug: a loop of one turn looks at its condition

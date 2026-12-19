@@ -1,0 +1,87 @@
+# PIR to PIR before selection (bootstrap/Compiler/Lower), and what becomes one instruction (X64/Joins.cs, Machine.cs). Each is an assumption
+# of "What each pass assumes" in bootstrap/Compiler/README.md, taken away.
+
+bug: two arms with the same text are one arm
+in: bootstrap/Compiler/Lower/Exits.cs
+- return held;
++ return arm == first.Then;
+laws: x86/
+
+bug: what stands between two ifs is asked of no condition
+in: bootstrap/Compiler/Lower/Exits.cs
+- from.Contains(second.Cond.Name) && between.All(Values.IsExpression))
++ from.Contains(second.Cond.Name))
+laws: x86/
+
+bug: a loop of an odd number of turns is taken two at once
+in: bootstrap/Compiler/Lower/Unroll.cs
+- l.Bound >= Many && l.Bound % 2 == 0
++ l.Bound >= Many
+laws: x86/
+
+bug: a loop written out starts its index at one
+in: bootstrap/Compiler/Lower/Unroll.cs
+- made.Add(new Const(index, new[] { (UInt128)turn }));
++ made.Add(new Const(index, new[] { (UInt128)turn + 1 }));
+laws: x86/
+
+bug: a narrow count that wraps moves an address
+in: bootstrap/Compiler/Lower/Values.cs
+- b.Mode == Mode.Wrap && p.Type.Width != 64 || b.A.Name != p.Name
++ b.A.Name != p.Name
+laws: x86/
+
+bug: a narrow sum that wraps is a constant of an address
+in: bootstrap/Compiler/Lower/Values.cs
+- if (b.Mode != Mode.Proved && !(b.Mode == Mode.Wrap && b.Result.Type.Width == 64) ||
++ if (b.Mode == Mode.Sat ||
+laws: x86/
+
+bug: an address that a loop moves starts a turn late
+in: bootstrap/Compiler/Lower/Values.cs
+- counter.Start.Past * scale)
++ counter.Start.Past * scale + scale)
+laws: x86/
+
+bug: a difference is the same either way round
+in: bootstrap/Compiler/Lower/Values.cs
+- b.Op is Arith.Add or Arith.Mul or Arith.Min
++ b.Op is Arith.Add or Arith.Sub or Arith.Mul or Arith.Min
+laws: x86/
+
+bug: node code's reads pass each other
+in: bootstrap/Compiler/X64/Machine.cs
+- Joins.Run(s.made, f.Effect == Effect.Node);
++ Joins.Run(s.made, false);
+laws: x86/
+
+bug: a read moves past a write
+in: bootstrap/Compiler/X64/Joins.cs
+- (Writes(o) || ordered && Reads(f, o))
++ (ordered && Reads(f, o))
+laws: x86/
+
+bug: a read moves past a change of its address
+in: bootstrap/Compiler/X64/Joins.cs
+- || o.Defines.Any(registers.Contains)) {
++ ) {
+laws: x86/
+
+bug: an address made for one arm is the other's
+in: bootstrap/Compiler/X64/Machine.cs
+- addresses.Remove(result.Name);
++ _ = result;
+laws: x86/
+
+bug: what a condition proves is read before it is asked
+in: bootstrap/Compiler/Front/Bound.cs
+- MemoryRead(Ty Type, Expr At) : Expr(Type) { public override bool Eager => false; }
++ MemoryRead(Ty Type, Expr At) : Expr(Type) { public override bool Eager => true; }
+laws: x86/ front/
+
+bug: a sum that wraps counts the turns
+in: bootstrap/Compiler/X64/Machine.cs
+- is Binary { Op: Arith.Add, Mode: Mode.Proved } b && b.A == p
++ is Binary { Op: Arith.Add, Mode: Mode.Proved or Mode.Wrap } b && b.A == p
+laws: x86/
+harmless: each turn's value lies between the first and the last, which both are numbers of its type, so no sum that is asked here wraps and the two modes give the same
