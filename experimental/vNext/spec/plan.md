@@ -15,7 +15,7 @@ options     = ""   (v1)
 ```
 
 - **Module text** is the module's tokens from `module` through its last item, with an LF between two where a line begins and one space elsewhere, and
-  an LF after the last. Skip examples, retaining a line break on either side as a break between the surrounding tokens.
+  an LF after the last. Within tokens write CRLF as LF. Skip examples, keeping a break on either side between the surrounding tokens.
   Comments, examples, empty lines, the file's path and its other modules are absent, so they rebuild nothing.
 - **Compiler identity** includes `puckc` and every transitively referenced `Puck.*` assembly, sorted by ordinal name
   without `.dll`. Take all file bytes, zeroing the COFF timestamp, the 16-byte module ID, the debug directory and
