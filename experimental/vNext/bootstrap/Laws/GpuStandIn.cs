@@ -163,6 +163,14 @@ internal sealed unsafe class GpuStandIn : IDisposable {
         }
     }
 
+    /// <summary>An export to be called over and over, with nothing in the way: a door of this platform's convention, and what it is given first.
+    /// This thread's calls reach this stand-in from here on.</summary>
+    public (nint Door, long Export) Entered(string module, string export, int arguments) {
+        current = this;
+        var exports = Compiled.Modules[module].Interface.Exports;
+        return (doors.Entry($"call{arguments}"), code.Export((uint)Array.IndexOf(order, module), (uint)Enumerable.Range(0, exports.Count).Single(i => exports[i].Name == export)));
+    }
+
     /// <summary>From here the host's time, waits and wakes are code that does nothing else either.</summary>
     public void Hush() {
         Silent.Value.Call("set", (long)Clock);
@@ -180,6 +188,7 @@ internal sealed unsafe class GpuStandIn : IDisposable {
     }
 
     public void Dispose() {
+        current = current == this ? null : current;
         code.Dispose();
         doors.Dispose();
         foreach (var at in memory) {
@@ -309,7 +318,7 @@ internal sealed unsafe class GpuStandIn : IDisposable {
             """);
         foreach (var c in Called.Where(c => InFrame(c.Name))) {
             s.Append($"\nfn @{c.Name}({string.Join(", ", c.Arguments.Select((a, k) => $"%a{k}: {(a[0] == '~' ? "ptr" : "u64")}"))}) -> (u64) effect node {{\n  %zero = const u64 0\n")
-                .Append(c.Name == "vkGetPastPresentationTimingEXT" ? "  %none = const u32 0\n  store %none, %a2 + 32\n" : "").Append("  return %zero\n}\n");
+                .Append(c.Name == "vkGetPastPresentationTimingEXT" ? "  %none = const u32 0\n  store %none, %a2 + 32\n  %same = const u64 1\n  store %same, %a2 + 16\n" : "").Append("  return %zero\n}\n");
         }
         return Native.Load(s.ToString(), ["set", "now_ns", "wait", "wake", .. Called.Where(c => InFrame(c.Name)).Select(c => c.Name)]);
     });

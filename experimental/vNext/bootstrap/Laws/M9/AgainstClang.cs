@@ -16,7 +16,7 @@ public static unsafe partial class AgainstClang {
     [LibraryImport("libc")] private static partial int sched_getaffinity(int pid, nuint size, ulong* mask);
     [LibraryImport("libc")] private static partial int sched_setaffinity(int pid, nuint size, ulong* mask);
 
-    static void Pinned(Action measure) {
+    internal static void Pinned(Action measure) {
         if (OperatingSystem.IsWindows()) {
             using var process = Process.GetCurrentProcess();
             var mask = (nuint)process.ProcessorAffinity;

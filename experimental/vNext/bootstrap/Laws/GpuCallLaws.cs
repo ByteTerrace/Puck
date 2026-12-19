@@ -233,19 +233,22 @@ public static unsafe class GpuCallLaws {
         Publish(region, 1);
         Assert.Equal(1L, s.Call("Frames", "open", s.Table, area) & 1, "the window opens");
         s.Hush();
-        long Frame() => s.Call("Frames", "frame", s.Table, area, 1, region, schema, program, 16, 60, 0);
+        var (door, export) = s.Entered("Frames", "frame", 9);
+        long Frame() => ((delegate* unmanaged<long, long, long, long, long, long, long, long, long, long, long>)door)(export, s.Table, area, 1, region, schema, program, 16, 60, 0);
         Frame();
         s.Call("Frames", "swapchain", s.Table, area);
         var times = new double[Batches];
-        for (var i = -20; i < Batches; i++) {
-            var from = System.Diagnostics.Stopwatch.GetTimestamp();
-            for (var f = 0; f < Batch; f++) {
-                Frame();
+        AgainstClang.Pinned(() => {
+            for (var i = -20; i < Batches; i++) {
+                var from = System.Diagnostics.Stopwatch.GetTimestamp();
+                for (var f = 0; f < Batch; f++) {
+                    Frame();
+                }
+                if (i >= 0) {
+                    times[i] = System.Diagnostics.Stopwatch.GetElapsedTime(from).TotalNanoseconds / Batch;
+                }
             }
-            if (i >= 0) {
-                times[i] = System.Diagnostics.Stopwatch.GetElapsedTime(from).TotalNanoseconds / Batch;
-            }
-        }
+        });
         Array.Sort(times);
         Assert.Equal(1L, Frame(), "the scene is drawn");
         Console.WriteLine($"a frame of the slice costs the engine's own code {times[Batches / 2]:F0} ns (the 10th to the 90th of 100 batches: {times[Batches / 10]:F0} to {times[Batches * 9 / 10]:F0})");
