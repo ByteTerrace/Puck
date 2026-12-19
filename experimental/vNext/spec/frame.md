@@ -129,7 +129,6 @@ swapchain and pipeline creation stay off this thread.
 
 `Record` in `src/gpu/pacer.puck` keeps the last 64 presents at `n mod 64` (128 bytes each, `now_ns` timestamps):
 
-120  u64 zero
 ```
 off  field                                    off  field
 0    u64 present id                           8    u64 begun
@@ -141,6 +140,7 @@ off  field                                    off  field
 88   u64 world time shown ((tick × 2^16) + alpha)
 96   u64 ns outside gpu since last present    104  u64 ns in no-image tries
 112  u32 no-image try count                   116  u32 clock (0 none, 1 first pixel, 2 present_wait2)
+120  u64 zero
 ```
 
 GPU end and first pixel stay zero until reported. Every 300 presents `frames.puck` logs a `frames:` summary.

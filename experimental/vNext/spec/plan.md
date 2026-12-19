@@ -22,15 +22,15 @@ options     = ""   (v1)
 - **Imports** pair names in source order with resolved interface hashes. Sorting hashes would hide swapped bindings.
   Append `implements <Interface>` with the declared interface hash for an implementation, then `old` with the
   predecessor's layout hash when compiling against old state.
-- **Build associations** (`GET /d/<build_key>`, `spec/channel.md` §5) record `image`, `interface` and `shader` digests.
-  Open: `puckc` does not fetch `/d/<build_key>` yet, and composing without compiling also needs state-layout and pass
-  metadata.
-- **Content names:** no product embeds `source_hash` or `compiler_id`.
+- [Build associations](channel.md) record image, interface and shader digests. No product embeds `source_hash` or
+  `compiler_id`. The cache key identifies the build inputs independently of the resulting bytes.
 - **Interfaces** include all types an export depends on (even from other modules), their defining modules, exported
   constants, ordered signatures, effects and operation and stack classes (`budget.md` §2). An export's position gives
   its ordinal. A declared interface hashes its declaration alone, including its name and cost classes. Implementers
   publish that hash and must match function order and signatures, permitted effects and cost bounds. Composition
   binds to the unique instanced implementation (`W012`), and mapping checks the interface hash (`PKM22`).
+
+Open: `puckc` does not fetch `/d/<build_key>`. Composing from cached outputs also needs state layouts and pass metadata.
 
 ## 2. The plan's bytes
 
@@ -52,11 +52,11 @@ off    size  field
 |---|---|---|
 | plan hash | every byte of the plan | `TickInput` switch, chain (`spec/input.md`), manifest |
 | `sim_plan` | `SHA-256(tag("puck.simplan.v1") ‖ u32 kind ‖ u32 os ‖ sim section)` | state hash (`spec/layout.md` §9), unchanged by presentation edits |
-Kind, OS, entry block and run ordinal must agree (`PLN03`). A node plan has zero seats, ports and exports.
-Its present section still contains three zero `u32` words.
+| present schema | `SHA-256(tag("puck.present.v1") ‖ present section)` | present slots (`layout.md` §10) and frame program |
 
-A node plan has zero seats, ports and exports. Its present section still contains three zero `u32` words.
-An edit confined to the present section changes the chain and plan hash while preserving `sim_plan`.
+Kind, OS, entry block and run ordinal must agree (`PLN03`). A node plan has zero seats, ports and exports.
+Its present section still contains three zero `u32` words. An edit confined to that section changes the plan hash,
+present schema and chain while preserving `sim_plan`.
 
 ### The sim section, in order
 
@@ -105,14 +105,15 @@ arena digest = SHA-256(tag("puck.arena.v1") ‖ u32 arena size ‖ u32 n ‖ (st
 Hash the blocks in plan order. Equal arena digests allow an identity copy. Each block's size must match its layout.
 Read and write tables hold arena offsets in interface order. Each read must land inside `_world` or a block already
 scheduled (`PLN07`, `PLN08`). Seats and complete port states including padding must fit `_world`. Exports must fit
-the arena. `Plan.CheckLayouts` checks seat lengths also fit `u16` and sampled sizes match their record descriptors.
-A sampled port has capacity one. Read its `record` at `offset + round(40, record alignment)`. Event ports have
-positive capacity (`PLN16`). Their reads and writes point to the inbound and outbound headers respectively.
+the arena. `Plan.CheckLayouts` checks that seat lengths fit `u16` and sampled sizes match their descriptors.
+A sampled port has capacity one. Read its record at `offset + round(40, record alignment)` ([input §5](input.md)).
+The composer emits sampled `Stick` records and exports seat commands. Event ports need positive capacity (`PLN16`).
+Their reads and writes point to the inbound and outbound headers respectively.
 
 ## 4. One tick, in order
 
-At tick `t`:
-1. If `TickInput_t` proposes a switch to plan `B`, run §6's migration into a fresh arena for `B` and adopt `B`; on a
+At tick `t` the node follows this order.
+1. If `TickInput_t` proposes a switch to plan `B`, run §6's migration in a fresh arena and adopt `B`. On a
    refusal (`PLN20`), keep the running plan, drop `TickInput_t`'s `B`-indexed records for neutral input, and report
    (`spec/input.md` §6).
 2. Save the previous present half from the chosen arena. Copy each `prev` source into its `_world` shadow.
@@ -121,6 +122,7 @@ At tick `t`:
    A same-tick cycle needs a `prev` read (`PLN07`). `puckc` currently binds only seats and sampled inputs, so sorts by key.
 5. Hash the arena and extend the chain with the plan that ran and the original sealed input, even on refusal.
 6. Publish the current present half with the previous half (`layout.md` §10).
+
 Open: the node refuses ports and exports (`NOD01`). Publish sampled exports after the tick when supported.
 
 ## 5. Present fields
