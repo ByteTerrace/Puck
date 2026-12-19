@@ -1,0 +1,73 @@
+# For bootstrap/Laws/planted. The companion refusal vector in FC13 is a positive control.
+bug: FC13 omit import slots from the mapped extent limit
+in: bootstrap/Formats/Pkm.cs
+- var extent = bindRva + Pages(8UL * importCount);
++ var extent = bindRva;
+laws: probe/image-import-extent
+
+bug: FC14 lose the only typed export
+in: bootstrap/Laws/PlanVectors.cs
+- Exports = new PlanExport[] { new("pos", ExportKind.Sampled, Position.Hash, 576, (uint)Position.Size) },
++ Exports = new PlanExport[] { },
+laws: probe/ports-typed-export
+
+bug: FC15 emit one invocation per compute workgroup
+in: bootstrap/SpirV/Emitter.cs
+- asm.ExecutionMode(main, 17, [.. iface.LocalSize.Select(n => (uint)n)]);
++ asm.ExecutionMode(main, 17, [1u, 1u, 1u]);
+laws: gpu/compute-dispatch
+
+bug: FC16 accept a push writing beyond its block
+in: bootstrap/Formats/FrameProgram.cs
+- && (ulong)s.To + 4UL * s.Count <= p.PushSize
++ && s.To <= p.PushSize
+laws: frame/refuse-source
+
+bug: FC17 take excess arguments at the mapped module door
+in: bootstrap/Laws/NodeHost.cs
+- Enter.Fits($"{module}.{export}", entries[module].Module.Interface.Exports.First(e => e.Name == export).Signature.Args.Count, args.Length);
++ if (args.Length < entries[module].Module.Interface.Exports.First(e => e.Name == export).Signature.Args.Count) Enter.Fits($"{module}.{export}", entries[module].Module.Interface.Exports.First(e => e.Name == export).Signature.Args.Count, args.Length);
+laws: runner/argument-count
+
+bug: FC18 filter only on the beginning of a name
+in: bootstrap/Laws/Runner.cs
+- filters.Any(f => l.Name.Contains(f, StringComparison.Ordinal))
++ filters.Any(f => l.Name.StartsWith(f, StringComparison.Ordinal))
+laws: runner/filter-any
+
+bug: FC19 require a substring even inside a name
+in: bootstrap/Laws/Runner.cs
+- var mustRun = required.Any(p => law.Name.StartsWith(p, StringComparison.Ordinal));
++ var mustRun = required.Any(p => law.Name.Contains(p, StringComparison.Ordinal));
+laws: runner/required-prefix
+
+bug: FC20 leak a file in a sibling of the run directory
+in: bootstrap/Laws/Scratch.cs
+- Directory.CreateDirectory(mine);
++ Directory.CreateDirectory(mine);
++         File.WriteAllText(Path.Combine(Runs, $"left-{Environment.ProcessId}"), "stray");
+laws: runner/writes-in-one-place
+
+bug: FC21 report the longest gap in nanoseconds under a microsecond label
+in: src/node/frames.puck
+- at = digits(out, at, load(u64, word(area, longest)) / 1000)
++ at = digits(out, at, load(u64, word(area, longest)))
+laws: step4/replay step4/replay-silent
+
+bug: FC22 skip synchronization between the resource passes
+in: src/gpu/gpu.puck
+- record_barriers(gpu, ps, cmd, program, at)
++ if p == 0 { record_barriers(gpu, ps, cmd, program, at) }
+laws: gpu-win/resource-barriers gpu-linux/resource-barriers
+
+bug: FC23 ignore previous valid and draw the current tick on every frame
+in: src/gpu/gpu.puck
+- if lerp then prev + (cur - prev) * a else cur
++ cur
+laws: step4/replay step4/replay-silent
+
+bug: FC24 allow unknown nonzero pass kinds through the kind check
+in: bootstrap/Formats/FrameProgram.cs
+- Field(p.Kind is 1 or 2, "kind", p.Kind, "passes are graphics (1) or compute (2)");
++ Field(p.Kind > 0, "kind", p.Kind, "passes are graphics (1) or compute (2)");
+laws: frame/refuse-kind
