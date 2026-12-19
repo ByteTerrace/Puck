@@ -1207,7 +1207,8 @@ fn first_install(root: ptr, server: ptr, channel: ptr, own_text: ptr) -> u32 {
     // A repeated install may finish placing the same stub. Never reset the player's record to its initial state.
     let current = stack(65536)
     let count = Cas.read_install(root, current)
-    if count != 18446744073709551615 and count >= n and Bytes.equal(current, out, n) { return 0 }
+    if count == 18446744073709551615 { return Cas.refuse_install() }
+    if count >= n and Bytes.equal(current, out, n) { return 0 }
     say("refused: this store already has a different install\n")
     return 1
   }
@@ -1284,8 +1285,7 @@ fn launch_installed(root: ptr, server: ptr, trial: bool, recorded: bool, plays: 
   let record = stack(65536)
   var count = Cas.read_install(root, record)
   if count == 18446744073709551615 {
-    say(Cas.install_refusal(root))
-    return 1
+    return Cas.refuse_install()
   }
   if count < 15 or not Bytes.equal(record, "puck-install 1\n", 15) {
     say("refused REL17: install record line 1 must be 'puck-install 1'\n")
@@ -1404,8 +1404,7 @@ fn launch_installed(root: ptr, server: ptr, trial: bool, recorded: bool, plays: 
   // Their checkpoints are read only now that the worlds are this process's: another copy that ran one until a moment ago has kept its own.
   count = Cas.read_install(root, record)
   if count == 18446744073709551615 {
-    say_store("refused: the install record cannot be read for the worlds' checkpoints")
-    return 1
+    return Cas.refuse_install()
   }
   for i in 0..n bound Release.worlds_most {
     let entry = row(worlds, i)

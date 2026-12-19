@@ -6,6 +6,49 @@ namespace Puck.Laws;
 
 /// <summary>An install record that is not as it was written starts nothing (spec/release.md §4).</summary>
 public static partial class StubLaws {
+    [Law("stub/record-open", Slow = true)]
+    public static void RecordOpen() => RecordOpenAsync().GetAwaiter().GetResult();
+
+    static async Task RecordOpenAsync() {
+        var a = StubA;
+        await using var channel = new HostileChannel();
+        channel.Release(1, a.Bytes, Teller, worlds: OneWorld);
+        var id = Named("played");
+        var saved = Named("saved");
+        var store = StoreAt("record-open", channel, a, $"world slice {new string('1', 32)} {id}\ncheckpoint {id} {saved}\n");
+        var install = Path.Combine(store, "install");
+        var whole = File.ReadAllText(install);
+        var failures = new List<string>();
+        Ran Reinstall() => Select("install", store, channel.At, "test", a.Hex);
+        if (Windows) {
+            // A scanner denies reading but permits replacement. The file must never be taken for absent.
+            using (Hold(install, FileShare.Delete)) {
+                foreach (var ran in new[] { Run("run", store), Select(store), Reinstall() }) {
+                    if (ran.Exit != 1 || !ran.Output.Contains("OS error 32", StringComparison.Ordinal) || ran.Output.Contains("no install record", StringComparison.Ordinal)) {
+                        failures.Add($"held: {ran.Exit} {ran.Output}");
+                    }
+                }
+            }
+            Assert.Equal(whole, File.ReadAllText(install), "no replacement while unreadable");
+        }
+        foreach (var bytes in new[] { "", whole[..^72], whole[..^2], new string('x', 53385) }) {
+            File.WriteAllText(install, bytes);
+            foreach (var ran in new[] { Run("run", store), Select(store), Reinstall() }) {
+                if (ran.Exit != 1 || !ran.Output.Contains("refused REL17", StringComparison.Ordinal)) {
+                    failures.Add($"{bytes.Length} bytes: {ran.Exit} {ran.Output}");
+                }
+                Assert.Equal(bytes, File.ReadAllText(install), "no replacement of an invalid record");
+            }
+        }
+        File.WriteAllText(install, whole);
+        Says(Select(store), 0, $"{Hex(id)[..8]} {Hex(saved)[..8]}\n", "after restoring the record");
+        File.Delete(install);
+        Assert.Equal(1, Select(store).Exit, "a launch alone cannot recreate the file");
+        Assert.Equal(0, Reinstall().Exit, "an explicit install on a genuinely empty path");
+        Assert.Equal(0, RecordOf(store).Worlds.Count, "no identities without a copy");
+        Assert.True(failures.Count == 0, string.Join("", failures));
+    }
+
     /// <summary>A node that says each world it was given and the checkpoint it resumes after, eight digits of each, and ends.</summary>
     const string Teller = """
           let n = min(load(u32, boot + 88), 8)

@@ -496,8 +496,12 @@ const install_limit: u64 = 512 + u64(worlds_most) * (world_line_most + line_most
 // Its last line, "record " and the SHA-256 of every byte before it: write_install adds it and read_install checks it and leaves it out, so that a
 // record in memory is its lines alone and nobody else knows of it.
 const seal_bytes: u64 = 72
-// Why read_install gave none: 1 when the bytes are not those that were written.
-cell damaged
+// The reason from the read itself. A second open could see an entirely different file.
+cell read_failure
+const malformed: u32 = 0
+const damaged: u32 = 1
+const missing: u32 = 2
+const unreadable: u32 = 3
 
 fn install_fits(count: u64) -> bool { return count <= install_limit }
 
@@ -596,23 +600,22 @@ export fn replace_install(root: ptr, before: ptr, before_count: u64, after: ptr,
   return code
 }
 
-// What the stub and the selector say when read_install gave none: the record is not as it was written, it is past its bounds (install_limit, and
-// the lines read_install takes), or there is none.
-export fn install_refusal(root: ptr) -> ptr {
-  if load(u32, address(damaged)) != 0 {
-    return "refused REL17: the install record is damaged: its last line must be 'record' and the SHA-256 of the lines before it. Nothing starts and nothing is changed, so that no world begins again; put a copy of the store's file 'install' back: the worlds' checkpoints are still in the store\n"
+// A launch can have no console. Report the reason even then, including the original OS error for an inaccessible record.
+export fn refuse_install() -> u32 {
+  let reason = load(u32, address(read_failure))
+  var message = "refused REL17: the install record is over 53312 bytes, has a line over 270 bytes or more than 250 lines, or a line that is none of a record's; write the record as spec/release.md §4 shows\n"
+  if reason == damaged {
+    message = "refused REL17: the install record is damaged: its last line must be 'record' and the SHA-256 of the lines before it. Nothing starts and nothing is changed, so that no world begins again; put a copy of the store's file 'install' back: the worlds' checkpoints are still in the store\n"
   }
-  return if install_present(root) then "refused REL17: the install record is over 53312 bytes, has a line over 270 bytes or more than 250 lines, or a line that is none of a record's; write the record as spec/release.md §4 shows\n" else "refused: there is no install record in the store\n"
-}
-
-fn install_present(root: ptr) -> bool {
-  let path = stack(1024)
-  let p = Bytes.append(path, 0, root)
-  Bytes.append(path, u32(min(p, 512)), "/install")
-  let file = open_file(path)
-  if file == 0 { return false }
-  Os.close(file)
-  return true
+  if reason == missing { message = "refused: there is no install record in the store\n" }
+  if reason == unreadable {
+    message = stack(4096)
+    let n = Bytes.append(message, 0, "refused: cannot read the install record (")
+    let end = Bytes.append(message, u32(min(n, 64)), failure())
+    Bytes.append(message, u32(min(end, 2400)), "). Close any program holding it and try again.\n")
+  }
+  Os.report(message, Bytes.length(message, 4096))
+  return 1
 }
 
 // A nonempty value on a complete line. Both programs read the same validated install fields.
@@ -706,17 +709,24 @@ export fn version(record: ptr, count: u64, manifest: ptr, sequence: u64, staged:
 
 // Reads install into a 64 KiB buffer, and gives how many bytes its lines are, without the last one, which says that they are whole. A record outside its line or byte bounds must never be rewritten in part.
 export fn read_install(root: ptr, buffer: ptr) -> u64 {
-  store(u32, address(damaged), 0)
+  store(u32, address(read_failure), malformed)
   let path = stack(1024)
   let p = Bytes.append(path, 0, root)
   Bytes.append(path, u32(min(p, 512)), "/")
   Bytes.append(path, u32(min(p, 512) + 1), "install")
   let file = open_file(path)
   if file == 0 {
+    store(u32, address(read_failure), if Os.absent() then missing else unreadable)
     note("open", path)
     return 18446744073709551615
   }
   let whole = Os.file_size(file)
+  if whole == 18446744073709551615 {
+    store(u32, address(read_failure), unreadable)
+    note("size", path)
+    Os.close(file)
+    return 18446744073709551615
+  }
   if whole > install_limit + seal_bytes {
     Os.close(file)
     note_why("read", path, ": it is larger than an install record may be")
@@ -728,11 +738,14 @@ export fn read_install(root: ptr, buffer: ptr) -> u64 {
     if got == 0 or got == 18446744073709551615 { break }
     at = wrap(at + got)
   }
-  if at != whole { note("read", path) }
+  if at != whole {
+    store(u32, address(read_failure), unreadable)
+    note("read", path)
+  }
   Os.close(file)
   if at != whole { return 18446744073709551615 }
   if not sealed(buffer, whole) {
-    store(u32, address(damaged), 1)
+    store(u32, address(read_failure), damaged)
     note_why("read", path, ": it is damaged: its last line is not 'record' and the SHA-256 of the lines before it")
     return 18446744073709551615
   }

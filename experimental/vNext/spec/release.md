@@ -129,7 +129,10 @@ bytes and ending in a newline. The stub and the selector refuse a larger or ill-
 word of the rest. A record that does not match is refused (`REL17`): nothing starts and nothing is written. Without it a damaged byte in a world's or a
 checkpoint's line, or a line gone missing, would be a world that has no checkpoint, and it would begin again. The checkpoints themselves are still in the
 store then, so a copy of the file `install` put back is all that is needed. Law `stub/record-every-byte`: each byte of a record changed, lost or doubled, and the record
-cut after each.
+cut after each. This also refuses records made before the last line was introduced. An open or read error reports the operation and OS
+error, so the player can release the file and retry. Only an absent file permits a fresh install. A launch alone never creates it.
+With the file gone, installing again creates new identities beside the old saves. Restore a known good copy before reinstalling
+to keep playing those worlds (`stub/record-open`).
 
 It gives no world up, so a release with a new family for a record that has 120 is refused (`REL33`): as an update, and the installed one runs on;
 and as the installed one, which then does not run.
