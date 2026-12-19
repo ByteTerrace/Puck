@@ -61,6 +61,7 @@ what was held goes when the worker next wakes.
 - It refuses a plan with ports or exports (`NOD01`). Ports arrive only as `TickInput` records: no world reads another's arena.
 - It refuses a layout with a pool, a handle or a stream (`NOD02`), and a seat that is no `Stick` (`NOD03`).
 - It does not take over from a running node (`boot` reason 3, `NOD09`).
+- It writes no checkpoint, so after a restart (`boot` reason 2) a world keeps its identity and starts again at tick 0.
 - Reports and prepare bodies are unsigned and name node zero: the HostTable has no entry that signs with the node's key, and
   the boot record does not say who the node is.
 
