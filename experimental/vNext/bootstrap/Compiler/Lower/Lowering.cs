@@ -794,7 +794,9 @@ public sealed class Lowering {
                         : Of(Arith.Shr, Signed(Whole(Arith.Shl, low, left)), Constant(PType.I32, left), PType.I32);
                 }
                 return kind switch {
-                    Kind.Fixed64 => Of(Arith.Add, Scaled(Float(Signed(Load(1))), 65536), Scaled(Float(low), 1f / 65536), PType.Float32),
+                    // The whole part first: below 2^24 it is exact, so that a small negative number keeps its last bits.
+                    Kind.Fixed64 => Of(Arith.Add, Of(Arith.Add, Scaled(Float(Signed(Load(1))), 65536), Float(Whole(Arith.Shr, low, 16)), PType.Float32),
+                        Scaled(Float(Whole(Arith.And, low, 0xFFFF)), 1f / 65536), PType.Float32),
                     Kind.Fixed32 => Scaled(Float(Signed(low)), 1f / 65536),
                     Kind.I32 => Signed(low),
                     _ => low,

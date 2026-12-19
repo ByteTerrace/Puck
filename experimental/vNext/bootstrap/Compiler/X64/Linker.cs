@@ -27,8 +27,9 @@ public static class Linker {
     /// The modules an executable links, as one: the first module's names stand as they are, another's are
     /// <c>Module.name</c>, and a call of another module's export is a call like any other. A table an importer took by value has
     /// that name already, so the program holds one copy of it.
+    /// With <paramref name="stages"/> the first keeps its shaders.
     /// </summary>
-    public static Module Merge(IReadOnlyList<Module> modules) {
+    public static Module Merge(IReadOnlyList<Module> modules, bool stages = false) {
         Module Own(Module m, int index) {
             string Named(string name) => index == 0 ? name : $"{m.Name}.{name}";
             string Shared(string table) => table.Contains('.', StringComparison.Ordinal) ? table : Named(table);
@@ -45,7 +46,7 @@ public static class Linker {
                 }).ToArray(),
             };
             return m with {
-                Functions = m.Functions.Where(f => f.Stage == Stage.None && f.Effect != Effect.Gpu).Select(f => f with { Name = Named(f.Name), Body = Over(f.Body) }).ToArray(),
+                Functions = m.Functions.Where(f => f.Stage == Stage.None && f.Effect != Effect.Gpu || stages && index == 0).Select(f => f with { Name = Named(f.Name), Body = Over(f.Body) }).ToArray(),
                 Tables = m.Tables.Select(t => t with { Name = Shared(t.Name) }).ToArray(),
                 Cells = m.Cells.Select(Named).ToArray(),
                 // One that is left names a module nothing gave: Compile says so where the program reaches it.
@@ -53,7 +54,7 @@ public static class Linker {
             };
         }
         var own = modules.Select(Own).ToList();
-        return new Module(modules[0].Name, Seq<PushBlock>.Empty, own.SelectMany(m => m.Functions).ToArray()) {
+        return new Module(modules[0].Name, stages ? modules[0].PushBlocks : Seq<PushBlock>.Empty, own.SelectMany(m => m.Functions).ToArray()) {
             Tables = own.SelectMany(m => m.Tables).DistinctBy(t => t.Name).ToArray(), Cells = own.SelectMany(m => m.Cells).ToArray(), Externals = own.SelectMany(m => m.Externals).ToArray(),
         };
     }

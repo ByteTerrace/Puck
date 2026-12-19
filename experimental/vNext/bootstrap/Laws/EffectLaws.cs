@@ -64,7 +64,7 @@ public static class EffectLaws {
                 + $"raw module M{i}{(declared ? $" implements I{i}" : "")}\n{imports}{Table}{module}export {function}";
             wider |= chain[i] == Hop.Pure && (does & (Fact.Node | Fact.Floats)) != 0;
             does = chain[i] switch { Hop.Pure => Fact.None, Hop.Interface => Fact.Node, _ => does };
-            (imports, module, outside) = ($"import {(declared ? "I" : "M")}{i}\n", "", true);
+            (imports, module, outside) = ($"import {(declared ? "I" : "M")}{i}\n", "", outside || declared);
         }
         return ($"{done}raw module Main\n{imports}{Table}{module}", does, outside, wider);
     }
