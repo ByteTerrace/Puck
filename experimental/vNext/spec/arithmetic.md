@@ -73,7 +73,7 @@ grammar is `-?[0-9]+(\.[0-9]+)?`; `0.004` is raw 262 (`262.144` rounds down) and
 ## 3. Integers
 
 `i8 i16 i32 i64 u8 u16 u32 u64`, two's complement, with width `w`. Each arithmetic operation comes in three forms; the
-language will spell them (a construct after the slice, not yet in `lang.md`), PIR names them (`spec/pir.md`):
+language spells them `a + b`, `wrap(a + b)` and `sat(a + b)` (`lang.md` §4), PIR names them (`spec/pir.md`):
 
 | Form | Meaning |
 |---|---|

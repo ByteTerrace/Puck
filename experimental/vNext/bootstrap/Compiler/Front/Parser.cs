@@ -146,13 +146,15 @@ public sealed class Parser {
                 Module();
             } else if (Is("world")) {
                 World();
+            } else if (Is("interface")) {
+                Interface();
             } else if (Items.Contains(Word)) {
                 Report("S004", tokens[at].Span, $"'{Word}' is outside a module", new Edit(Span.At(tokens[at].Start), "module Main\n"));
                 var m = Mark();
                 ModuleItems();
                 Close(m, SyntaxKind.Error);
             } else {
-                Skip("'module' or 'world'", ["module", "world"], () => Is("module") || Is("world") || Items.Contains(Word));
+                Skip("'module', 'interface' or 'world'", ["module", "interface", "world"], () => Is("module") || Is("world") || Is("interface") || Items.Contains(Word));
             }
         }
         pending.Add(at);  // the end token, which holds the last trivia
@@ -193,12 +195,69 @@ public sealed class Parser {
         var m = Mark();
         Take();
         DeclaredName("the module", "Main");
+        if (Is("implements")) {
+            Take();
+            DeclaredName("the interface", "Os");
+        }
         ModuleItems();
         Close(m, SyntaxKind.Module);
     }
 
+    /// <summary>
+    /// <c>interface Os platform { fn name(params) -> type node; cost { operations N, stack S KiB } }</c>: the functions a
+    /// module that implements it exports, in order, with the bounds every one keeps.
+    /// </summary>
+    void Interface() {
+        var m = Mark();
+        Take();
+        DeclaredName("the interface", "Os");
+        if (Is("platform")) {
+            Take();
+        }
+        Expect(TokenKind.OpenBrace, "{");
+        while (Kind is not (TokenKind.End or TokenKind.CloseBrace) && !Is("module") && !Is("world") && !Is("interface")) {
+            var f = Mark();
+            if (Is("fn")) {
+                Take();
+                DeclaredName("the function", "f");
+                Parameters();
+                Result();
+                if (Is("node") || Is("pure")) {
+                    Take();
+                }
+                Close(f, SyntaxKind.InterfaceFunction);
+            } else if (Is("cost")) {
+                Take();
+                Expect(TokenKind.OpenBrace, "{");
+                while (Kind is not (TokenKind.End or TokenKind.CloseBrace)) {
+                    var i = Mark();
+                    if (Kind != TokenKind.Name) {
+                        Stray("a bound (operations N or stack N KiB)");
+                        continue;
+                    }
+                    Take();
+                    Expect(TokenKind.Number, "a number");
+                    if (Is("KiB") || Is("MiB")) {
+                        Take();
+                    }
+                    Close(i, SyntaxKind.BudgetItem);
+                    if (Kind != TokenKind.CloseBrace) {
+                        Expect(TokenKind.Comma, ",");
+                    }
+                }
+                Expect(TokenKind.CloseBrace, "}");
+                Close(f, SyntaxKind.Cost);
+            } else {
+                Stray("a function (fn name(...) -> type) or cost { ... }");
+                Close(f, SyntaxKind.Error);
+            }
+        }
+        Expect(TokenKind.CloseBrace, "}");
+        Close(m, SyntaxKind.Interface);
+    }
+
     void ModuleItems() {
-        while (Kind != TokenKind.End && !Is("module") && !Is("world")) {
+        while (Kind != TokenKind.End && !Is("module") && !Is("world") && !Is("interface")) {
             var m = Mark();
             switch (Word) {
                 case "import":
@@ -268,7 +327,7 @@ public sealed class Parser {
                     Pass();
                     break;
                 default:
-                    Skip("an item (input, state, const, tick, pass, fn, ...)", [.. Items, "module", "world"], () => Items.Contains(Word) || Is("module") || Is("world"));
+                    Skip("an item (input, state, const, tick, pass, fn, ...)", [.. Items, "module", "world", "interface"], () => Items.Contains(Word) || Is("module") || Is("world") || Is("interface"));
                     if (Kind == TokenKind.CloseBrace) {
                         Stray("an item");
                     }
@@ -326,7 +385,7 @@ public sealed class Parser {
     }
 
     /// <summary>An item's word where a block continues: the block's closing brace is missing.</summary>
-    bool StartsItem() => Kind == TokenKind.Name && (Items.Contains(Word) || Word is "module" or "world")
+    bool StartsItem() => Kind == TokenKind.Name && (Items.Contains(Word) || Word is "module" or "world" or "interface")
         && (KindAt(1) == TokenKind.Name || (KindAt(1) == TokenKind.OpenBrace && Word is "state" or "tick" or "migrate"));
 
     void Struct() {

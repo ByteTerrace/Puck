@@ -40,7 +40,7 @@ current module count if larger). The managed heap stops at 512 MiB.
 
 `front/` (the language, one planted error per diagnostic, its fix applied until the program checks, damaged files, proofs put to
 the interpreter), `pir/slice-lowers-to-shape`, `x86/` (the arithmetic vectors, random operands and random programs against the
-reference evaluator and interpreter, calls, thunks, probes, walks, the golden trace from mapped images), `atomic/` (the operations
+reference evaluator and interpreter, every call watched for a lost register, buffers of every size to 256 bytes, calls, thunks, probes, walks, the golden trace from mapped images), `atomic/` (the operations
 against `Interlocked`, under contention, and the store-buffer litmus), `products/` (the
 plan vectors with the model's hashes and counts, migrations, imports, programs), `serve/`, `measure/`.
 

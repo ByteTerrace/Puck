@@ -28,20 +28,40 @@ public sealed partial class Checker {
     FunctionSymbol current;
     Flow flow = new();
 
-    Checker(Syntax syntax, Diagnostics diagnostics, IReadOnlyDictionary<string, ModuleInterface> imports, LayoutDescriptor? previous) {
+    /// <summary>Whether this module may declare fixed conventions and libraries and call host.sym: a program, or an os
+    /// module (one that implements a platform interface, spec/abi.md §2).</summary>
+    bool reachesOs;
+
+    Checker(Syntax syntax, Diagnostics diagnostics, IReadOnlyDictionary<string, ModuleInterface> imports, LayoutDescriptor? previous, IReadOnlyDictionary<string, bool>? interfaces) {
         this.diagnostics = diagnostics;
         this.imports = imports;
         source = syntax.Tree.Source;
         module = new ModuleSymbol(NameOf(syntax, 1) ?? "Main", syntax) { Previous = previous };
         current = new FunctionSymbol("", syntax);
+        var platform = false;
+        if (syntax.Has("implements") && syntax.Token(TokenKind.Name, 3) is { } i) {
+            var name = syntax.TextOf(i);
+            if (interfaces is not null && interfaces.TryGetValue(name, out var p)) {
+                module.Implements = name;
+                platform = p;
+            } else if (interfaces is not null) {
+                var near = Nearest.To(name, interfaces.Keys);
+                Error("N015", i.Span, $"no interface is named '{name}'", near is null ? Stand(new Span(syntax.Token(TokenKind.Name, 2)!.Value.Start, i.End), "") : Replace(i.Span, near));
+            }
+        }
+        // A module that imports from a library is linked into a program and never mapped as an image (spec/image.md §1).
+        var native = syntax.All(SyntaxKind.Foreign).Any(f => f.Token(TokenKind.String) is not null);
+        reachesOs = platform || native || syntax.Child(SyntaxKind.Entry) is not null;
     }
 
     /// <summary>
     /// Checks a module. <paramref name="previous"/> is the state layout <c>old</c> names; without one, what
     /// <c>migrate</c> reads of it has no known type and goes unchecked, and the module cannot be built.
     /// </summary>
-    public static ModuleSymbol Check(Syntax syntax, Diagnostics diagnostics, IReadOnlyDictionary<string, ModuleInterface> imports, LayoutDescriptor? previous = null) {
-        var c = new Checker(syntax, diagnostics, imports, previous);
+    /// <param name="interfaces">The declared interfaces by name, each whether it is a platform's; null where no
+    /// implementation is checked against them (a module placed again whose products stand).</param>
+    public static ModuleSymbol Check(Syntax syntax, Diagnostics diagnostics, IReadOnlyDictionary<string, ModuleInterface> imports, LayoutDescriptor? previous = null, IReadOnlyDictionary<string, bool>? interfaces = null) {
+        var c = new Checker(syntax, diagnostics, imports, previous, interfaces);
         c.Module();
         return c.module;
     }
@@ -234,6 +254,9 @@ public sealed partial class Checker {
             Error("N005", bad.Span, $"'{text}' is not a calling convention; they are c, win64, sysv and puck", Replace(bad.Span, Nearest.To(text, ["win64", "sysv", "c", "puck"]) ?? "win64"));
         }
         var library = s.Token(TokenKind.String) is { } l ? Unquote(s.TextOf(l)) : null;
+        if (!reachesOs && convention is Convention.SysV or Convention.Win64 && conventionToken is { } ct2) {
+            Error("E009", ct2.Span, $"only a program or an os module (one that implements a platform interface) declares the fixed convention {text}; call C APIs through pointers with foreign c", Replace(ct2.Span, "c"));
+        }
         if (convention == Convention.Puck && s.Token(TokenKind.String) is { } dll) {
             Error("N005", dll.Span, "a Puck call through a pointer takes its address at the call site; remove the library", Stand(dll.Span, ""));
         }

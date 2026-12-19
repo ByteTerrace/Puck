@@ -162,15 +162,15 @@ public static unsafe class ForeignCLaws {
         var good = Compile(Source).Code!;
         var i = good.Imports[0];
         foreach (var (what, bad) in new[] {
-            ("thunks at one offset", i with { Alternate = i.Ordinal }),
-            ("a thunk past text", i with { Alternate = (uint)good.Text.Length + 16 }),
+            ("thunks at one offset", i with { Win64Thunk = i.SysVThunk }),
+            ("a thunk past text", i with { Win64Thunk = (uint)good.Text.Length + 16 }),
             ("an unaligned thunk", i with { Ordinal = i.Ordinal + 1 }),
             ("an interface", i with { Interface = good.Interface }),
         }) {
             var image = good with { Imports = new[] { bad }.Concat(good.Imports.Skip(1)).ToArray() };
             Assert.Refuses("PKM13", () => Pkm.Decode(image.Encode()), $"a platform import with {what}");
         }
-        var cell = good with { Imports = new[] { PkmImport.Cell() with { Alternate = 16 } }.Concat(good.Imports.Skip(1)).ToArray() };
-        Assert.Refuses("PKM10", () => Pkm.Decode(cell.Encode()), "a data cell with a non-zero alternate word");
+        var cell = good with { Imports = new[] { PkmImport.Cell() with { Win64Thunk = 16 } }.Concat(good.Imports.Skip(1)).ToArray() };
+        Assert.Refuses("PKM10", () => Pkm.Decode(cell.Encode()), "a data cell with a non-zero second word");
     }
 }

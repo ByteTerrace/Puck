@@ -153,6 +153,9 @@ public sealed partial class Checker {
         if (!Counted(s, $"host.{name}", want.Count, want)) {
             return UnknownValue;
         }
+        if (name == "sym" && !reachesOs) {
+            return Bad("E009", member.Span, "only a program or an os module (one that implements a platform interface) loads libraries with host.sym; ask the os module for what it loads", Stand(s.Span, "null"));
+        }
         Node(s.Span, "it calls the host");
         var given = Arguments(s, want);
         return given is null ? UnknownValue : new Invoke(new Callee.HostEntry(i, signature.Result is { } result ? TypeOf(result) : Ty.None), given.Prepend(host).ToArray());

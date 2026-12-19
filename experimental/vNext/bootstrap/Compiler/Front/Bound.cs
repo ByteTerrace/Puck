@@ -142,6 +142,8 @@ public sealed class ModuleSymbol(string name, Syntax syntax) {
     public FunctionSymbol? Tick { get; set; }
     public FunctionSymbol? Migrate { get; set; }
     public FunctionSymbol? Entry { get; set; }
+    /// <summary>The declared interface the module implements, or null.</summary>
+    public string? Implements { get; set; }
     public PassSymbol? Pass { get; set; }
     /// <summary>The state block's layout, with defaults; null without a state block.</summary>
     public LayoutDescriptor? State { get; set; }
