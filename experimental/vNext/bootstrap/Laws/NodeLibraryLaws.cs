@@ -203,7 +203,8 @@ public static unsafe class NodeLibraryLaws {
         using var plan = new Room(Plans.Constant.Hash.Bytes);
         using var output = new Room(256);
         using var ring = new Room((int)Call("Devices", "room"));
-        using var pads = new Room(32);
+        using var pads = new Room(48);
+        Call("Devices", "open", ring);
         using var arena = new Room(4096);
         var rng = new Random(5);
         for (var t = 1; t <= 400; t++) {
@@ -211,10 +212,13 @@ public static unsafe class NodeLibraryLaws {
             if (rng.Next(4) == 0) {
                 (x, y, buttons) = (0, 0, 0);
             }
-            // A pad nothing listens to, a key, then the pad of seat 0: only the last reaches the command.
-            Assert.Equal(1UL, Call("Devices", "push", ring, 1, 7, t, 1, 1) & 1, "an event goes in");
-            Call("Devices", "push", ring, 2, 0, t, 65, 1);
-            Call("Devices", "push", ring, 1, 0, t, (long)((uint)(ushort)x | ((uint)(ushort)y << 16)), buttons);
+            // Seat 0's pad is the first heard from; another pad, its right stick, a window and a repeated button say nothing to it.
+            Assert.True(DeviceRing.Put(ring, 1, 0, 7, x) && DeviceRing.Put(ring, 1, 1, 7, y) && DeviceRing.Put(ring, 1, 0, 9, 5) && DeviceRing.Put(ring, 1, 3, 7, 6)
+                && DeviceRing.Put(ring, 7, 1, 0, 800 << 16) && DeviceRing.Put(ring, 2, 0x13F + 1, 7, 1), "the events go in");
+            for (var k = 0; k < 16; k++) {
+                DeviceRing.Put(ring, 2, 0x130 + k, 7, (buttons >> k) & 1);
+                DeviceRing.Put(ring, 2, 0x130 + k, 7, 2);
+            }
             Call("Devices", "take", ring, pads);
             var switched = rng.Next(5) == 0;
             var list = (long)Call("Inputs", "begin", output, t, switched ? plan : 0);
@@ -231,10 +235,10 @@ public static unsafe class NodeLibraryLaws {
             Call("Inputs", "apply", output, slice.Kit, arena);
             Assert.Bytes(bytes, arena.Span[..6].ToArray(), $"tick {t}: the seat");
         }
-        for (var i = 0; i < 300; i++) {
-            Call("Devices", "push", ring, 1, 0, 0, 5, 0);
-        }
-        Assert.Equal(44u, *(uint*)(ring.At + 8), "events past the 256 a ring holds are counted lost");
+        var put = Enumerable.Range(0, 1100).Count(i => DeviceRing.Put(ring, 1, 0, 7, i));
+        Assert.Equal(1024, put, "a ring full of events takes no more");
+        Call("Devices", "take", ring, pads);
+        Assert.True(DeviceRing.Put(ring, 1, 0, 7, 0) && *(ushort*)pads.At == 1023, "until the node has read them, in order");
     }
 
     [Law("node/recordings")]

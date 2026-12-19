@@ -33,6 +33,23 @@ public sealed unsafe class Room : IDisposable {
     public void Dispose() => NativeMemory.AlignedFree(At);
 }
 
+/// <summary>The platform thread's side of the device ring (spec/input.md §7).</summary>
+public static unsafe class DeviceRing {
+    public static bool Put(nint ring, int kind, int code, uint device, int value) {
+        var written = *(ulong*)(ring + 8);
+        var capacity = *(uint*)ring;
+        if (written - Volatile.Read(ref *(ulong*)(ring + 16)) >= capacity) {
+            return false;
+        }
+        var at = ring + 64 + ((nint)(written & (capacity - 1)) * 16);
+        (*(ushort*)at, *(ushort*)(at + 2), *(uint*)(at + 4), *(int*)(at + 8), *(uint*)(at + 12)) = ((ushort)kind, (ushort)code, device, value, 0);
+        Volatile.Write(ref *(ulong*)(ring + 8), written + 1);
+        return true;
+    }
+
+    public static bool Put(Room ring, int kind, int code, uint device, int value) => Put((nint)ring.At, kind, code, device, value);
+}
+
 /// <summary>
 /// The 2060's stub (src/stub), linked as its program is and entered without its process: its store, its two-phase map and its
 /// HostTable, which the laws run the node through.
