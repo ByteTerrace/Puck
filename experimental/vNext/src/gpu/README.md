@@ -23,7 +23,9 @@ The frame thread publishes a retiring chain's last use through `released`. The w
 before taking the gate to destroy it. Aligned reads of those words follow [PIR §3.4](../../spec/pir.md). The gate covers recording and
 presenting. The handover covers building, which may outlast the gate.
 The worker fills the spare program slot after `Frames.spare_free`. It publishes the slot number before the scene number in
-`Frames.ready`. After three submissions of the new program the frame thread releases the previous slot.
+`Frames.ready`. The frame thread leaves the requested digest, schema and size intact until the worker answers. If a newer
+scene overtakes a prepared program before its first use, the frame returns that slot immediately. After three submissions
+of a program it did take, the frame thread releases the previous slot.
 
 **Failed frames.** The frame thread retries recording into the same acquired image until submission consumes the semaphore.
 There is no second acquire, fence wait or handover in between. A failed attempt does not advance the node's count of frames in flight.
