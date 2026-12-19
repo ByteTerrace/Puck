@@ -69,52 +69,64 @@ export struct Block {
 /// Opens Vulkan on the os module's window, with a first swapchain.
 export fn open(host: Host, g: &Block, os: ptr) -> Device.Opened {
   let opened = Device.open(host, &g.device, os)
-  if opened != Device.Opened.ready { return opened }
-  if not frame_objects(&g, &g.device) { return Device.Opened.no_objects }
+  if opened != Device.Opened.ready {
+    Device.close(&g.device)
+    return opened
+  }
+  if not frame_objects(&g, &g.device, &Commands(stack(size(Commands)))) {
+    close(&g)
+    return Device.Opened.no_objects
+  }
   Timing.open(&g.timing)
   g.pacer.current = none
   g.pacer.waits = g.device.features & Device.Features.present_wait != Device.Features.none
   g.swapchains.current = none
   g.swapchains.pending = none
   let k = Swapchains.build(&g.device, &g.swapchains, &g.pacer, none, true)
-  if k == none { return Device.Opened.no_swapchain }
+  if k == none {
+    close(&g)
+    return Device.Opened.no_swapchain
+  }
   g.swapchains.current = k
   Pacer.switch_to(&g.pacer, k)
   return Device.Opened.ready
 }
 
+struct Commands { buffers: [ptr; 3] }
+
 /// The command pool, two frame slots (a command buffer, an acquire semaphore, a fence), the present fences, the timeline, and what the offscreen
 /// view is recorded in.
-fn frame_objects(g: &Block, d: &Device.Block) -> bool {
+fn frame_objects(g: &Block, d: &Device.Block, commands: &Commands) -> bool {
   let info = stack(size(Vk.CommandPoolCreateInfo))
   Vk.startCommandPoolCreateInfo(&Vk.CommandPoolCreateInfo(info))
   Vk.CommandPoolCreateInfo(info).flags = Vk.CommandPoolCreateFlags.reset_command_buffer
   Vk.CommandPoolCreateInfo(info).queueFamilyIndex = d.family
-  if Vk.createCommandPool(&d.vk, &Vk.CommandPoolCreateInfo(info), address(g.pool)) != Vk.Result.success { return false }
+  if not Device.created(Vk.createCommandPool(&d.vk, &Vk.CommandPoolCreateInfo(info), address(g.pool)), address(g.pool)) { return false }
   let wanted = stack(size(Vk.CommandBufferAllocateInfo))
-  let commands = stack(24)
   Vk.startCommandBufferAllocateInfo(&Vk.CommandBufferAllocateInfo(wanted))
   Vk.CommandBufferAllocateInfo(wanted).commandPool = g.pool
   Vk.CommandBufferAllocateInfo(wanted).commandBufferCount = 3
-  if Vk.allocateCommandBuffers(&d.vk, &Vk.CommandBufferAllocateInfo(wanted), commands) != Vk.Result.success { return false }
+  if Vk.allocateCommandBuffers(&d.vk, &Vk.CommandBufferAllocateInfo(wanted), address(commands.buffers)) != Vk.Result.success { return false }
   for i in 0..2 {
-    g.slots[i].commands = load(ptr, commands + u64(i) * 8)
-    make_semaphore(&d, address(g.slots[i].acquired))
-    make_fence(&d, Vk.FenceCreateFlags.signaled, address(g.slots[i].done))
+    g.slots[i].commands = commands.buffers[i]
+    if not make_semaphore(&d, address(g.slots[i].acquired)) { return false }
+    if not make_fence(&d, Vk.FenceCreateFlags.signaled, address(g.slots[i].done)) { return false }
   }
-  g.drawing.offscreen.commands = load(ptr, commands + 16)
-  make_fence(&d, Vk.FenceCreateFlags.none, address(g.drawing.offscreen.fence))
+  g.drawing.offscreen.commands = commands.buffers[2]
+  if not make_fence(&d, Vk.FenceCreateFlags.none, address(g.drawing.offscreen.fence)) { return false }
   if d.features & Device.Features.maintenance != Device.Features.none {
-    for i in 0..most_fences { make_fence(&d, Vk.FenceCreateFlags.none, address(g.free[i])) }
-    g.free_count = most_fences
+    for i in 0..most_fences {
+      if not make_fence(&d, Vk.FenceCreateFlags.none, address(g.free[i])) { return false }
+      g.free_count = i + 1
+    }
   }
   return make_timeline(&d, address(g.timeline))
 }
 
-fn make_semaphore(d: &Device.Block, out: ptr) {
+fn make_semaphore(d: &Device.Block, out: ptr) -> bool {
   let info = stack(size(Vk.SemaphoreCreateInfo))
   Vk.startSemaphoreCreateInfo(&Vk.SemaphoreCreateInfo(info))
-  Vk.createSemaphore(&d.vk, &Vk.SemaphoreCreateInfo(info), out)
+  return Device.created(Vk.createSemaphore(&d.vk, &Vk.SemaphoreCreateInfo(info), out), out)
 }
 
 fn make_timeline(d: &Device.Block, out: ptr) -> bool {
@@ -124,14 +136,14 @@ fn make_timeline(d: &Device.Block, out: ptr) -> bool {
   Vk.SemaphoreTypeCreateInfo(type).semaphoreType = Vk.SemaphoreType.timeline
   Vk.startSemaphoreCreateInfo(&Vk.SemaphoreCreateInfo(info))
   Vk.SemaphoreCreateInfo(info).pNext = type
-  return Vk.createSemaphore(&d.vk, &Vk.SemaphoreCreateInfo(info), out) == Vk.Result.success
+  return Device.created(Vk.createSemaphore(&d.vk, &Vk.SemaphoreCreateInfo(info), out), out)
 }
 
-fn make_fence(d: &Device.Block, flags: Vk.FenceCreateFlags, out: ptr) {
+fn make_fence(d: &Device.Block, flags: Vk.FenceCreateFlags, out: ptr) -> bool {
   let info = stack(size(Vk.FenceCreateInfo))
   Vk.startFenceCreateInfo(&Vk.FenceCreateInfo(info))
   Vk.FenceCreateInfo(info).flags = flags
-  Vk.createFence(&d.vk, &Vk.FenceCreateInfo(info), out)
+  return Device.created(Vk.createFence(&d.vk, &Vk.FenceCreateInfo(info), out), out)
 }
 
 /// Shuts down: the device idle (only here), then everything destroyed in reverse order.
