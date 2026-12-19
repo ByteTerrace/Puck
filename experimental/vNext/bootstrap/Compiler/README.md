@@ -128,15 +128,24 @@ a law runs: `dotnet-coverage collect -f cobertura -o out.xml "dotnet Puck.Laws.d
 | Law | Tries | Reaches |
 |---|---|---|
 | `x86/forms` | every form an instruction has in CPU code (operation, mode, kind, lanes, broadcast, conversion), found by asking the verifier, with and without a constant, at the ends of its types | all 3,768 forms, 10,099 with their constants |
-| `x86/programs` | how instructions lie together: nested control, calls, more values than registers, four words in a register, floats, tables, atomics, deep frames, calls by address; and the shapes the passes look for: things computed again, arms that read alike, loops of 16 turns and more, counts that pass their type's end, words widened before use, arms that must never reach memory, and addresses that are a buffer on one way and in a register on the other, with steps past 2^30 and to 2^31 | all of `Unroll.cs` and `Allocator.cs`, 99% of `Values.cs` and `Joins.cs`, 98% of `Exits.cs` and `Machine.cs`, 96% of `Emitter.cs`, 95% of `Wide.cs`, 87% of `Packed.cs`. With the other laws of `x86/` and `front/`: all of `Wide.cs` and `Packed.cs` and all of `Emitter.cs` but one line. What none runs, beside refusals: an address 2 GiB past its base, and a constant that breaks a proof in code that never runs |
+| `x86/programs` | how instructions lie together: nested control, calls, more values than registers, four words in a register, floats, tables, atomics, deep frames, calls by address; and the shapes the passes look for: things computed again, arms that read alike, loops of 16 turns and more, counts that pass their type's end, words widened before use, arms that must never reach memory, and addresses that are a buffer on one way and in a register on the other, with steps past 2^30 and to 2^31 | all of `Unroll.cs` and `Allocator.cs`, 99% of `Values.cs` and `Joins.cs`, 98% of `Exits.cs` and `Machine.cs`, 96% of `Emitter.cs`, 95% of `Wide.cs`, 87% of `Packed.cs`. With the other laws of `x86/` and `front/`: all of `Wide.cs` and `Packed.cs` and all of `Emitter.cs` but one line. The coverage run predates the displacement laws. It missed, beside refusals, an address 2 GiB past its base, and a constant that breaks a proof in code that never runs |
 | `front/ranges-*` | the checker's range arithmetic over every pair of small intervals and every value in them | every operation; most bounds are the least possible |
 | `front/flow` | trees of `if`, `for`, `while`, `match`, `break`, `continue`, `return`, `and`, `or` and calls, against a reading of `spec/lang.md` of its own, since the interpreter and the code both start from what the lowering made | each step's trace in memory |
 | `front/proofs-hold` | ticks over state, and node code over arrays in memory, written in the language | all 52 ways the checker narrows a range, each with a value at both of its ends |
 | `spirv/forms`, `spirv/values` | the GPU subset (`spec/pir.md` §6) | all 740 forms, every line of `SpirV/Lower.cs` but its refusals |
 
-The last of these showed two miscompiles that the law had run past, so it is counted: 1,000 programs of `x86/programs` hold 842 such addresses, in 414 of them. In 95 of the 1,000 the
+The two-arm addresses showed two miscompiles that the law had run past, so they are counted: 1,000 programs of `x86/programs` hold 842 such addresses, in 414 of them. In 95 of the 1,000 the
 `if` ends a loop's turn with a register in the first arm, a buffer in the second, a near step and then a far one, which is what either miscompile takes. Each distance is stored where
 the law compares memory; before it was, the shape was there and the wrong address seen by nobody.
+
+`x86/last-word-over-the-edge` places the actual source and destination in small arrays and moves the arguments back by the full
+distance. The selected addresses are checked before the first native copy. It also returns twelve scaled addresses across a call,
+compares the spills and inspects the displacements and unwind rows of frames too large to run.
+
+`spirv/values-shown` asks which definitions would give a different observable answer if changed. An input that never reaches
+the definition cannot tell, since execution is identical up to its first visit. Only reaching inputs replay it. Each replay
+reuses an integer calculation only if the same instruction sees identical inputs in every lane. Unreached definitions still
+count in the total. Seed 5 over four batches shows 14,241 of 26,207, the same as replaying every case.
 
 In `front/proofs-hold` a wrong range is caught at the value that leaves it and not only where it spoils a result: `Lowering.Believed` makes PIR with a `prove` on every value an
 expression gives, by the range the checker believed, and the interpreter refuses the first that is false. The law prints how often a value came to
@@ -391,7 +400,27 @@ time of code that did little else (the 46 to 70 us above, uninlined) and nothing
 16.7 us (16.6 to 17.0) for its 64 blocks, and the SHA extensions do them in 1.68 us (1.67 to 1.72). `Sha256.hash` takes 1.79 us (1.78 to 1.80)
 with its padding and bookkeeping, beside .NET's 1.85 (1.84 to 1.86). `Cpu.features()` chooses the path once and keeps the answer in a cell.
 
+**Product sizes.** Bytes with the same sources on Windows, before the passes and after the displacement and read-order fixes.
+The stub uses `puckc link` with `StubLaws`' test root and release arguments. For the other rows,
+`puckc compose src/std src/node src/os src/gpu worlds/slice` gives one plan per target.
+Count each distinct x86-64 PKM named by that plan once, including its headers and data. Plan bytes are separate.
+
+| Product | `b343a70858` | `3b5dabe010` | Plan at both |
+|---|---:|---:|---:|
+| Windows stub (PE) | 214,528 | 155,648 | — |
+| Linux stub (ELF) | 229,344 | 167,904 | — |
+| Windows node (17 images) | 221,100 | 170,576 | 3,093 |
+| Linux node (17 images) | 218,916 | 168,988 | 3,071 |
+| Slice (one image) | 1,228 | 1,208 | 481 |
+
 **Edit to products** (`puckc serve`, ten saves of the slice's constant, three runs of ten): 3.1 to 3.5 ms in the median and 5.2 ms at
 most from waking to the plan written, against the 100 ms target; 4.4 to 5.2 ms in the median and 12.5 ms at most counted from the
 file's write time. By stage, median and worst: read 0.2, 0.3; parse 0.05, 0.13; check 0.3, 0.6; lower 0.4, 2.4; x86-64 0.2, 0.5;
 SPIR-V 0.5, 1.0; image 0.1, 0.3; compose 0.2, 1.7; write 0.9, 1.1. `spirv-val` is not in these (open: publication does not run it yet; only the laws do).
+
+On the shared USUL-CUBE (Ryzen 7 7800X3D, Windows, .NET 11, CPU sampled at 26% before and 52% after), three fresh
+sessions per revision interleaved in `Confined` made the same ten edits as `serve/edits`. At `3b5dabe010` the medians
+were 5.30–6.27 ms from waking (max 10.05), 5.71–6.90 from the write (max 11.91), 0.33–0.40 in x86-64 and 2.76–3.24
+writing products. At `b343a70858` the medians from waking were 6.06–8.22 ms (max 248.50, of which 227.13 in SPIR-V)
+and 0.27–0.38 in x86-64. This measures a save on a busy machine. The variation between runs exceeds the difference
+in median x86-64 time.
