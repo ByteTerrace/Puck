@@ -200,7 +200,7 @@ so shutdown can still cut these tries short. A user may set the system's times s
 **Two copies on one store.** Whoever changes the record reads it, makes the new one and replaces it only while it is still the one it
 read, byte for byte; else another copy of the game has replaced it, and it begins again from that one (`Cas.replace_install`, laws
 `stub/copies-record` and `stub/copies-checkpoint`). `<store>/lock`, a file the system releases when its holder ends, keeps two copies from doing
-that at once. A writer waits at most half a second to acquire it. A timeout or a filesystem that refuses locking costs this write
+that at once. A writer waits at most half a second to acquire it. A timeout or a refused lock costs this write
 (REL23), including any progress since the last saved checkpoint. The earlier record stands. The next write tries for the lock again.
 A slow holder can resume after any delay. An unlocked comparison and rename would let it erase a successful intervening checkpoint
 (law `stub/slow-writer`). Even the first install checks for an existing record under this lock. Repeating that install may finish
@@ -210,6 +210,11 @@ The acquisition order is `open` (shared after cleanup), then `trial` (selector o
 The selector releases `lock` before waiting for a child. The child needs no `trial` lock. A second selector can run the active release
 while the first waits, even if the trial hangs. Without a shared `open` the process only reads the store, and tries for it again at each write. Without `trial` the
 selector leaves a pending trial alone (law `stub/unavailable-locks`). This requires a filesystem that enforces the locks it grants.
+
+A file system that has no locks says so: on Linux `flock` answers `ENOLCK`, `ENOSYS` or `EOPNOTSUPP`. Every lock then counts as held, and
+each program says so once. Refusing would lose every session played there and every update, and what it would prevent is rare: two
+copies at once from such a disk may lose one's change of the record or try a stub twice. A world is guarded by its line all the
+same, which takes no checkpoint that does not continue it (`REL34`). Any other refusal of a lock still costs the write (law `stub/no-flock`).
 
 An update compares the active stub, manifest, trial and tried head again after downloading. A change to the selected stub sends the
 child back to the selector (exit 2). The selector passes the expected stub hash with `--selected` so the child checks it against
