@@ -742,7 +742,7 @@ public sealed partial class Checker {
             if (cmp is not (Cmp.Eq or Cmp.Ne)) {
                 return Bad("T007", s.Operator!.Value.Span, $"{e} has no order; compare with == or !=, or compare the numbers, {e.Whole}(...)", Replace(s.Operator!.Value.Span, "=="));
             }
-            return a is Literal x1 && b is Literal y1 ? Constant(Ty.Bool, x1.Lanes[0] == y1.Lanes[0] == (cmp == Cmp.Eq) ? 1 : 0) : new Comparison(cmp, a, b);
+            return !showing && a is Literal x1 && b is Literal y1 ? Constant(Ty.Bool, x1.Lanes[0] == y1.Lanes[0] == (cmp == Cmp.Eq) ? 1 : 0) : new Comparison(cmp, a, b);
         }
         if (a.Type.Pir is not { IsVector: false } t) {
             return Bad("T007", s.Span, $"only single values compare, and these are {a.Type}; compare their members", a.Type.Pir is null ? Stand(s.Span, "false") : Replace(s.Span, $"{Wrap(l)}.x {s.TextOf(s.Operator!.Value)} {Wrap(r)}.x"));
@@ -753,7 +753,7 @@ public sealed partial class Checker {
         if (t.Kind == Kind.Ptr) {
             (a, b) = (new Cast(Ty.U64, ConvertOp.Convert, a), new Cast(Ty.U64, ConvertOp.Convert, b));
         }
-        if (a is Literal x && b is Literal y && !t.IsFloat) {
+        if (!showing && a is Literal x && b is Literal y && !t.IsFloat) {
             var (p, q) = (Literals.Value(t, x.Lanes[0]), Literals.Value(t, y.Lanes[0]));
             return Constant(Ty.Bool, cmp switch { Cmp.Eq => p == q, Cmp.Ne => p != q, Cmp.Lt => p < q, Cmp.Le => p <= q, Cmp.Gt => p > q, _ => p >= q } ? 1 : 0);
         }

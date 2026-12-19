@@ -119,6 +119,11 @@ public sealed record MemoryWrite(Ty Type, Expr At, Expr Value) : Statement;
 
 // ---- a module
 
+/// <summary>The example runner supplies this buffer. A line is marked before it runs, and a failed equality gives both operands, up to 128 bits each.</summary>
+public static class ExampleReport {
+    public const int Line = 0, Type = 4, Left = 16, Right = 32, Size = 48;
+}
+
 public sealed class FunctionSymbol(string name, Syntax syntax) {
     public string Name { get; } = name;
     public Syntax Syntax { get; } = syntax;

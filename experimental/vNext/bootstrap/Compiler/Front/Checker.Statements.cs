@@ -157,6 +157,9 @@ public sealed partial class Checker {
         var mine = new List<Variable>();
         var told = false;
         foreach (var s in block.Nodes) {
+            if (showing) {
+                list.Add(Report(ExampleReport.Line, Line(s)));
+            }
             if (flow.Dead && !told && s.Kind != SyntaxKind.Error) {
                 told = true;
                 Error("A006", s.Span, "this never runs: the statement before it always leaves", Replace(new Span(s.Span.Start, block.Nodes[^1].Span.End), ""));
@@ -220,7 +223,8 @@ public sealed partial class Checker {
                 Error("X001", s.Operator!.Value.Span, "an example stands directly after the function it is of", Stand(s.Span, ""));
                 continue;
             }
-            var f = new FunctionSymbol($"{s.TextOf(n)}.example", s);
+            var f = new FunctionSymbol($"{s.TextOf(n)}.example", s) { Node = "it writes an example report" };
+            f.Parameters.Add(new Variable("example.report", Ty.Ptr, VariableKind.Parameter, s.Span));
             showing = true;
             Code(f, block, Where.Function);
             showing = false;
@@ -246,8 +250,18 @@ public sealed partial class Checker {
         }
         var holds = Coerce(Bind(said, Ty.Bool), Ty.Bool, said.Span);
         Narrow(holds, true);
+        if (holds is Comparison { Op: Cmp.Eq } eq) {
+            // An operand may call or read memory. Save its value once, in evaluation order, before testing it.
+            var (left, a) = Keep(eq.A);
+            var (right, b) = Keep(eq.B);
+            return new Branch(new Sequence(new[] { left, right }, new Comparison(Cmp.Eq, a, b)), Seq<Statement>.Empty,
+                new Statement[] { Report(ExampleReport.Type, Constant(Ty.U32, (int)a.Type.Held!.Kind)),
+                    Report(ExampleReport.Left, a), Report(ExampleReport.Right, b), new Leave(Line(s)) });
+        }
         return holds.Type.IsUnknown ? null : new Branch(holds, Seq<Statement>.Empty, new Statement[] { new Leave(Line(s)) });
     }
+
+    MemoryWrite Report(int offset, Expr value) => new(value.Type, Past(new Read(Whole(current.Parameters[0])), offset), value);
 
     Expr Line(Syntax s) => Constant(Ty.U32, source.Position(s.Span.Start).Line);
 

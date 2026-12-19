@@ -553,7 +553,8 @@ example {
 
 A line is a bool that has to be true, a `let`, or a call without a result; a `let` may end in `else { return }`, and then its value has to be there. An
 example runs alone: what it calls is its own module's, and reaches no host, foreign code, cell, other module or instruction that not every processor has.
-`puckc` checks it, and the laws run it, interpreted and as machine code.
+`puckc` checks it, and the laws run it, interpreted and as machine code. A trap names the line being tried.
+When a line tests equality and fails, the report includes the two values as they were compared.
 
 Words and examples change no product and no build key. A world that runs takes a save in which they are wrong, and says what is wrong; every other use
 of `puckc` refuses it.

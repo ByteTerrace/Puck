@@ -15,6 +15,8 @@ namespace Puck.Pir;
 public sealed class Interpreter(Module module, byte[] memory) {
     readonly Dictionary<string, Function> functions = module.Functions.ToDictionary(f => f.Name, StringComparer.Ordinal);
     public byte[] Memory { get; } = memory;
+    /// <summary>The first address backed by Memory. A caller may leave null unmapped.</summary>
+    public int MemoryBase { get; init; }
     /// <summary>Told of each fact that a run puts to a value, with the value: how a law learns which were tried, and how near their ends.</summary>
     public Action<Prove, BigInteger[]>? Tried { get; init; }
 
@@ -359,7 +361,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
 
     static int Size(PType t) => t.Width / 8;
 
-    Span<byte> Bytes(int at) => at < Frames ? Memory.AsSpan(at) : at < Statics ? frames.AsSpan(at - Frames, top - (at - Frames)) : statics.AsSpan(at - Statics);
+    Span<byte> Bytes(int at) => at < Frames ? Memory.AsSpan(at - MemoryBase) : at < Statics ? frames.AsSpan(at - Frames, top - (at - Frames)) : statics.AsSpan(at - Statics);
 
     /// <summary>Where a table's bytes or a cell's 64 zeros lie among the statics, placed when first asked for.</summary>
     int Placed(string symbol) {
