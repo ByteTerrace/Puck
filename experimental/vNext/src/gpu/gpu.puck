@@ -6,9 +6,11 @@
 // program, a present snapshot and an output target; the program's screen target, 0xFFFFFFFF, binds to that output, the
 // swapchain image for the slice, an offscreen target for portal views later). Swapchain replacement is the worker's
 // (work), never the frame thread's: it rebuilds only on a changed extent or when the swapchain is out of date, and
-// retires prior swapchains by their present fences (VK_EXT_swapchain_maintenance1), else by the timeline. Pipelines are
+// retires prior swapchains by their present fences (VK_EXT_swapchain_maintenance1), else by the timeline, destroying them
+// only while the frame thread is between frames (the gate word: a layer such as MangoHud frees a swapchain's state in
+// vkDestroySwapchainKHR while its acquire and present hooks still use it, which Vulkan allows). Pipelines are
 // built at prepare, keyed by their layout descriptor, and refused there when the driver reports spills (FRM02). The frame
-// thread creates nothing, destroys nothing and waits only for its own pacing and the bounded handover.
+// thread creates nothing, destroys nothing and waits only for its own pacing, the bounded handover and a destroy under way.
 //
 // The gpu block (zeroed, 64 KiB, the node's) holds all of its state at the offsets below.
 module Gpu
@@ -108,6 +110,7 @@ const skipped: u64 = 208       // frames skipped (an acquire timeout or out of d
 const handovers: u64 = 212
 const scratch_name: u64 = 256  // 256 bytes for a name
 const refused: u64 = 544       // count of snapshots refused for their schema
+const device_name: u64 = 768   // 256 bytes: the chosen device's name (VkPhysicalDeviceProperties.deviceName)
 
 const vk: u64 = 1024           // device entry points, 8 bytes each (vk + 8 i)
 const slots: u64 = 2048        // 2 frame slots of 64: cmd, acquire semaphore, fence
@@ -138,6 +141,7 @@ const observed: u64 = 14336    // 64 present observations, 16 each: present id, 
 const observations: u64 = 216  // count of present observations
 const suboptimal: u64 = 220    // SUBOPTIMAL from acquire, then from present, then OUT_OF_DATE from present: 3 counts
 const scanouts: u64 = 232      // count of scan-out timestamps
+const gate: u64 = 236          // 0 free, 1 the frame thread is in a frame (begin_frame to the end of present), 2 the worker is destroying retired swapchains (atomic)
 const scanned: u64 = 15360     // 64 scan-out timestamps, 16 each: present id, IMAGE_FIRST_PIXEL_OUT in domain ns
 const scan_domains: u64 = 21504 // after the program slots: each one's clock and swapchain serial, u32 each
 const refresh_duration: u64 = 240  // u64: the swapchain's refreshDuration, ns (VK_EXT_present_timing), 0 unknown
@@ -241,16 +245,42 @@ fn same(a: ptr, b: ptr) -> bool {
   return true
 }
 
-/// Whether a name contains "Spill".
-fn spills(name: ptr) -> bool {
-  for i in 0..250 {
-    let at = name + u64(i)
-    if load(u8, at) == 0 { return false }
-    if load(u8, at) == 83 and load(u8, at + 1) == 112 and load(u8, at + 2) == 105 and load(u8, at + 3) == 108 and load(u8, at + 4) == 108 {
-      return true
-    }
+/// Whether a pipeline statistic's name is one spec/frame.md §2 refuses when non-zero: RADV's Spilled SGPRs, Spilled VGPRs
+/// and Scratch size, NVIDIA's Stack Size. Matched whole: NVIDIA's Local Memory Size is not a spill.
+fn spill_statistic(name: ptr) -> bool {
+  return same(name, "Spilled SGPRs") or same(name, "Spilled VGPRs") or same(name, "Scratch size") or same(name, "Stack Size")
+}
+
+/// Appends the NUL-terminated text to the 512-byte line at n; the new length (511 at most).
+fn put(line: ptr, n: u64, text: ptr) -> u64 {
+  var k = min(n, 511)
+  for i in 0..256 {
+    let ch = load(u8, text + u64(i))
+    if ch == 0 or k >= 511 { break }
+    store(u8, line + k, ch)
+    k = k + 1
   }
-  return false
+  return k
+}
+
+/// Appends v in decimal to the 512-byte line at n; the new length (511 at most).
+fn put_decimal(line: ptr, n: u64, v: u64) -> u64 {
+  let digits = stack(32)
+  var x = v
+  var d: u64 = 0
+  for i in 0..20 {
+    store(u8, digits + u64(i), u8(48 + x % 10))
+    d = u64(i) + 1
+    x = x / 10
+    if x == 0 { break }
+  }
+  var k = min(n, 511)
+  for i in 0..20 {
+    if u64(i) >= d or k >= 511 { break }
+    store(u8, line + k, load(u8, digits + wrap(d - 1 - u64(i))))
+    k = k + 1
+  }
+  return k
 }
 
 /// Whether a list of n extension properties (260 bytes each) names one.
@@ -350,6 +380,9 @@ fn choose(host: Host, gpu: ptr, inst: ptr, loader: ptr, s: u64, scratch: ptr) ->
         if (load(u32, scratch + 1024 + u64(q) * 24) & 1) != 0 and load(u32, ok) != 0 {
           store(ptr, gpu + physical, pd)
           store(u32, gpu + family, q)
+          for b in 0..32 {
+            store(u64, gpu + device_name + u64(b) * 8, load(u64, scratch + 20 + u64(b) * 8))
+          }
           host.log(scratch + 20, length_of(scratch + 20))
           return true
         }
@@ -833,16 +866,48 @@ export fn work(host: Host, gpu: ptr) -> u32 {
     counter_value(f(gpu, e_counter), dev(gpu), load(u64, gpu + timeline), v)
     done = load(u64, v)
   }
+  var held = false
   for i in 0..4 {
     let c = chain(gpu, u32(i))
     if load(u32, c + c_state) == 2 and load(u32, c + c_released) == 1 {
       if (maintained and load(u32, c + c_outstanding) == 0) or (not maintained and done >= load(u64, c + c_last)) {
-        destroy_chain(gpu, u32(i))
-        store(u32, gpu + retired_count, wrap(load(u32, gpu + retired_count) + 1))
+        if not held { held = take_gate(host, gpu) }
+        if held {
+          destroy_chain(gpu, u32(i))
+          store(u32, gpu + retired_count, wrap(load(u32, gpu + retired_count) + 1))
+        }
       }
     }
   }
+  if held {
+    exchange(u32, gpu + gate, 0)
+    host.wake(gpu + gate, 1)
+  }
   return made
+}
+
+/// The worker takes the gate to destroy: at once when the frame thread is between frames, else once it leaves this frame
+/// (waiting up to 2 ms). Whether it holds the gate; if not, the retirement waits for a later step.
+fn take_gate(host: Host, gpu: ptr) -> bool {
+  if swap_if(u32, gpu + gate, 0, 2) == 0 { return true }
+  host.wait(gpu + gate, 1, 2000000)
+  return swap_if(u32, gpu + gate, 0, 2) == 0
+}
+
+/// The frame thread enters a frame: it holds the gate from begin_frame to the end of present. A destroy under way is
+/// waited for, bounded by 100 ms; false when it is still under way (the frame is skipped).
+fn enter_frame(host: Host, gpu: ptr) -> bool {
+  for i in 0..50 {
+    if swap_if(u32, gpu + gate, 0, 1) == 0 { return true }
+    host.wait(gpu + gate, 2, 2000000)
+  }
+  return false
+}
+
+/// The frame thread leaves its frame: the worker may destroy retired swapchains until the next begin_frame.
+fn leave_frame(host: Host, gpu: ptr) {
+  exchange(u32, gpu + gate, 0)
+  host.wake(gpu + gate, 1)
 }
 
 /// Asks for a swapchain check at the next frame boundary: the platform thread calls it on a size event. The worker
@@ -905,6 +970,16 @@ fn image_barrier_aspect(gpu: ptr, cmd: ptr, img: u64, src_stage: u64, src_access
 /// waits on them), acquires an image (bounded by 100 ms) and begins its command buffer. The image's target index, or
 /// none when the frame is skipped.
 export fn begin_frame(host: Host, gpu: ptr) -> u32 {
+  if not enter_frame(host, gpu) {
+    store(u32, gpu + skipped, wrap(load(u32, gpu + skipped) + 1))
+    return none
+  }
+  let i = begin(host, gpu)
+  if i == none { leave_frame(host, gpu) }
+  return i
+}
+
+fn begin(host: Host, gpu: ptr) -> u32 {
   let d = dev(gpu)
   let next = exchange(u32, gpu + pending, none)
   if next != none {
@@ -973,6 +1048,12 @@ export fn begin_frame(host: Host, gpu: ptr) -> u32 {
 /// timeline, presented with its id and a present fence, then paced by waiting for present n - 2 on the swapchain it went
 /// to (bounded by 100 ms); a rebuild asked this frame hands the swapchain to the worker. 0 when presented.
 export fn present(host: Host, gpu: ptr) -> u32 {
+  let r = present_frame(host, gpu)
+  leave_frame(host, gpu)
+  return r
+}
+
+fn present_frame(host: Host, gpu: ptr) -> u32 {
   let d = dev(gpu)
   let k = load(u32, gpu + current)
   let c = chain(gpu, k)
@@ -1184,7 +1265,7 @@ fn shader(host: Host, gpu: ptr, digest: ptr, out: ptr) -> bool {
 
 /// A graphics pipeline for a pass's shaders, layout and the target format, keyed by them. Its index, or none (logged);
 /// 0xFFFFFFFE when the driver reports that it spills (FRM02).
-fn pipeline_for(host: Host, gpu: ptr, pass: ptr, layout: u32, fmt: u32) -> u32 {
+fn pipeline_for(host: Host, gpu: ptr, pass: ptr, pass_index: u32, layout: u32, fmt: u32) -> u32 {
   let n = min(load(u32, gpu + pipelines), 16)
   for i in 0..n bound 16 {
     let at = gpu + pipeline_table + u64(i) * 112
@@ -1274,12 +1355,12 @@ fn pipeline_for(host: Host, gpu: ptr, pass: ptr, layout: u32, fmt: u32) -> u32 {
   store(u32, at + 64, layout)
   store(u32, at + 68, fmt)
   store(u32, gpu + pipelines, n + 1)
-  if statistics and spilled(host, gpu, load(u64, at + 72)) { return 0xFFFFFFFE }
+  if statistics and spilled(host, gpu, load(u64, at + 72), pass_index) { return 0xFFFFFFFE }
   return n
 }
 
 /// The driver's statistics for each executable of a pipeline: any named for spills and not zero is FRM02.
-fn spilled(host: Host, gpu: ptr, pipeline: u64) -> bool {
+fn spilled(host: Host, gpu: ptr, pipeline: u64, pass: u32) -> bool {
   let d = dev(gpu)
   let info = stack(32)
   zero(info, 32)
@@ -1306,17 +1387,40 @@ fn spilled(host: Host, gpu: ptr, pipeline: u64) -> bool {
       store(u32, stats + u64(i) * 544, 1000269004)
     }
     executable_statistics(f(gpu, e_exec_statistics), d, exec, count, stats)
-    for i in 0..n bound 48 {
-      let st = stats + u64(i) * 544
-      let kind = load(u32, st + 528)
-      if spills(st + 16) and kind != 3 and load(u64, st + 536) != 0 {
-        say(host, "FRM02: a pipeline on this device reports a spill: it spills, which ACO has miscompiled; simplify the pass or split it")
-        host.log(st + 16, length_of(st + 16))
-        bad = true
-      }
-    }
+    if refused_statistics(host, stats, n, pass, gpu + device_name) != 0 { bad = true }
   }
   return bad
+}
+
+/// FRM02 over n VkPipelineExecutableStatisticKHR (544 bytes each) of pass on the device named: each spill or scratch
+/// statistic that is not zero is refused and logged with its name and value (spec/frame.md §2). The count refused.
+export fn refused_statistics(host: Host, stats: ptr, n: u32, pass: u32, named: ptr) -> u32 {
+  var refused_: u32 = 0
+  let line = stack(512)
+  for i in 0..min(n, 48) bound 48 {
+    let st = stats + u64(i) * 544
+    let kind = load(u32, st + 528)
+    // The value by its format: BOOL32 (0) a u32, INT64 (1) and UINT64 (2) a u64, FLOAT64 (3) non-zero when any bit but
+    // the sign's is set, logged as its bits.
+    var value = load(u64, st + 536)
+    if kind == 0 { value = u64(load(u32, st + 536)) }
+    if kind == 3 { value = value & 0x7FFFFFFFFFFFFFFF }
+    if spill_statistic(st + 16) and value != 0 {
+      var k = put(line, 0, "FRM02: pipeline ")
+      k = put_decimal(line, k, u64(pass))
+      k = put(line, k, " on ")
+      k = put(line, k, named)
+      k = put(line, k, " reports ")
+      k = put(line, k, st + 16)
+      k = put(line, k, " = ")
+      k = put_decimal(line, k, value)
+      if kind == 3 { k = put(line, k, " (float64 bits)") }
+      k = put(line, k, ": it spills, which ACO has miscompiled; simplify the pass or split it")
+      host.log(line, k)
+      refused_ = wrap(refused_ + 1)
+    }
+  }
+  return refused_
 }
 
 fn pass_size(pass: ptr) -> u64 {
@@ -1352,7 +1456,7 @@ export fn prepare(host: Host, gpu: ptr, which: u32, program: ptr, length: u64, p
       if u64(target) >= r or load(u32, program + 24 + u64(target) * 32) != 1 { return 6 }
       fmt = vk_format(load(u32, program + 24 + u64(target) * 32 + 4))
     }
-    let pipe = pipeline_for(host, gpu, at, layout, fmt)
+    let pipe = pipeline_for(host, gpu, at, p, layout, fmt)
     if pipe == 0xFFFFFFFE { return 2 }
     if pipe == none { return 7 }
     store(u32, ps + p_passes + u64(p) * 16, pipe)

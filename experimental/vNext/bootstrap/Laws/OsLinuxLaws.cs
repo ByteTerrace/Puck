@@ -565,9 +565,12 @@ public static unsafe class OsLinuxLaws {
     }
 
     /// <summary>
-    /// Under Steam the window says which game it is: STEAM_GAME (CARDINAL) from SteamGameId, which gamescope picks the game's
-    /// window by and which Steam's overlay sets only for windows made through Xlib; and _NET_WM_PID always. With no
-    /// SteamGameId the window has no STEAM_GAME, and Os.environment says the name is not set.
+    /// Under Steam the window says which game it is: STEAM_GAME (CARDINAL), the 32-bit app id Steam launched it as, which
+    /// gamescope picks the game's window by and which Steam's overlay sets only for windows made through Xlib; and
+    /// _NET_WM_PID always. SteamGameId is a 64-bit game id (app id in bits 0-23, type in 24-31, and for a non-Steam
+    /// shortcut, type 2, the shortcut's app id in bits 32-63): a Steam app's STEAM_GAME is its app id, a shortcut's the
+    /// high half, never the low half's constant 0x02000000. With no SteamGameId the window has no STEAM_GAME, and
+    /// Os.environment says the name is not set.
     /// </summary>
     [Law("os-linux/steam-game", Slow = true)]
     public static void SteamGame() {
@@ -577,8 +580,9 @@ public static unsafe class OsLinuxLaws {
         Assert.Equal(0xFFFFFFFFL, without.Read, "environment: SteamGameId is not set");
         Assert.True(without.Game is null, $"no SteamGameId: no STEAM_GAME (got {without.Game})");
         Assert.Equal((uint?)pid, without.Pid, "_NET_WM_PID is this process");
-        // A Steam app's id, and a non-Steam shortcut's 64-bit game id: the property holds the low 32 bits, as the overlay's.
-        foreach (var (id, want) in new[] { ("1145360", 1145360u), ("17823946528227409920", (uint)(17823946528227409920UL & 0xFFFFFFFF)) }) {
+        // A Steam app's id, and a non-Steam shortcut's game id: (0x80001234 << 32) | 0x02000000, launched by Steam as
+        // `SteamLaunch AppId=2147488308`, the id gamescope reads from the reaper and Steam's focus list carries.
+        foreach (var (id, want) in new[] { ("1145360", 1145360u), ("9223392051435929600", 0x80001234u) }) {
             var with = OpenWith(id);
             Assert.Equal(((long)id.Length, id), (with.Read, with.Value), "environment reads SteamGameId through libc");
             Assert.Equal((uint?)want, with.Game, $"SteamGameId {id}: STEAM_GAME");

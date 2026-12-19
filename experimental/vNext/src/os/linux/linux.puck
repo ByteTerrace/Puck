@@ -104,11 +104,20 @@ export fn open(host: Host, os: ptr, width_: u32, height_: u32, title: ptr, lengt
   xcb_change_property(change, c, 0, wid, protocols, 4, 32, 1, list)     // ATOM, 32-bit
   // _NET_WM_PID, and under Steam STEAM_GAME from SteamGameId: gamescope picks the game's window by STEAM_GAME, which
   // Steam's overlay sets by hooking Xlib's window creation, and this window is made with xcb, which it does not see.
+  // gamescope (src/steamcompmgr.cpp, get_win_title's caller and the gameAtom PropertyNotify) reads it as a 32-bit app id
+  // that overrides the one it derives from the pid (src/Utils/Process.cpp GetAppIdFromReaper: the reaper's
+  // `SteamLaunch AppId=N`, or the cgroup scope app-steam-appN), and matches it against GAMESCOPECTRL_BASELAYER_APPID.
+  // SteamGameId is a 64-bit game id: app id in bits 0-23, type in 24-31; a non-Steam shortcut (type 2) carries its app
+  // id N in bits 32-63, its low half the constant 0x02000000. So the property is the high half for a shortcut and the
+  // low 24 bits otherwise.
   store(u32, list, wrap(u32(libc_getpid(host.sym("libc.so.6", "getpid")))))
   xcb_change_property(change, c, 0, wid, atom(host, os, "_NET_WM_PID", 11), 6, 32, 1, list)     // CARDINAL
   let id = stack(32)
   if environment(host, "SteamGameId", id, 32) != 0xFFFFFFFF {
-    store(u32, list, wrap(u32(decimal(id) & 0xFFFFFFFF)))
+    let game = decimal(id)
+    var app = game & 0xFFFFFF
+    if (game >> 24) & 0xFF == 2 { app = game >> 32 }
+    store(u32, list, wrap(u32(app)))
     xcb_change_property(change, c, 0, wid, atom(host, os, "STEAM_GAME", 10), 6, 32, 1, list)
   }
   xcb_map_window(host.sym("libxcb.so.1", "xcb_map_window"), c, wid)
