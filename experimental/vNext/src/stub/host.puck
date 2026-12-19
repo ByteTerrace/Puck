@@ -142,7 +142,7 @@ fn fetch(digest: ptr) -> u32 {
   if Cas.has(store_root(), digest) { return 0 }
   let server = load(ptr, address(state) + 32)
   if u64(server) == 0 { return 1 }
-  let code = Http.object(server, store_root(), digest, 0)
+  let code = Http.object(server, store_root(), digest, Http.object_most(), 0)
   if code == 0 { return 0 }
   if code == 404 { return 1 }
   if code == 9 { return 2 }

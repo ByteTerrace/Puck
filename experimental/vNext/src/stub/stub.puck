@@ -275,7 +275,7 @@ fn fetch(root: ptr, server: ptr, text: ptr, chunk: ptr) -> u32 {
   if not name(text, digest) { return usage() }
   let size = if u64(chunk) == 0 then 0 else decimal_argument(chunk)
   if size == 18446744073709551615 { return usage() }
-  let code = Http.object(server, root, digest, size)
+  let code = Http.object(server, root, digest, Http.object_most(), size)
   if code != 0 {
     say_http(code)
     return 1
@@ -742,20 +742,20 @@ fn rewrite(root: ptr, record: ptr, count: u64, lines: ptr, n: u32) -> bool {
 // SHA-384, std.P384).
 fn verified(signed: ptr, count: u64, signature: ptr, key: ptr) -> bool { return P384.verify(signed, count, signature, key) }
 
-// Fetches an object into the store unless it is there: 0, 120 for bytes that do not hash to its name (PKM20), 200 when
-// the channel gave none.
-fn present(root: ptr, server: ptr, accepted_name: ptr) -> u32 {
+// Fetches an object of at most most bytes into the store unless it is there: 0, 120 for bytes that do not hash to its name or
+// are more (PKM20), 200 when the channel gave none.
+fn present(root: ptr, server: ptr, accepted_name: ptr, most: u64) -> u32 {
   if Cas.has(root, accepted_name) { return 0 }
-  let code = Http.object(server, root, accepted_name, 0)
+  let code = Http.object(server, root, accepted_name, most, 0)
   if code == 0 { return 0 }
-  if code == 9 { return 120 }
+  if code == 9 or code == 12 { return 120 }
   return 200
 }
 
 // Step 2 of spec/release.md §3 for a parsed manifest m (its text at text): its certificate fetched by its name, signed by
 // the stub's root (REL11), listing the channel (REL12), not expired (REL13), and both signatures verifying (REL14).
 fn check_signer(root: ptr, server: ptr, text: ptr, m: ptr) -> u32 {
-  let fetched = present(root, server, m + 56)
+  let fetched = present(root, server, m + 56, Http.text_most())
   if fetched != 0 { return fetched }
   let view = stack(8)
   let length = stack(8)
@@ -804,7 +804,7 @@ fn accept(root: ptr, server: ptr, latest: ptr, size: u64, last: ptr, last_sequen
         reached = true
         break
       }
-      if present(root, server, parent) != 0 { return 15 }
+      if present(root, server, parent, Http.text_most()) != 0 { return 15 }
       let view = stack(8)
       let length = stack(8)
       if Cas.open_object(root, parent, view, length) != 0 { return 15 }
@@ -860,7 +860,7 @@ fn closure(root: ptr, server: ptr, latest: ptr, lines: ptr, m: ptr) -> u32 {
       if not Bytes.unhex(digest, latest + at, 32) { return 120 }
       let size_text = wrap(at + 65)
       let bytes = Bytes.number(latest + size_text, wrap(start + length - size_text))
-      let fetched = present(root, server, digest)
+      let fetched = present(root, server, digest, bytes)
       if fetched != 0 { return fetched }
       let view = stack(8)
       let got = stack(8)

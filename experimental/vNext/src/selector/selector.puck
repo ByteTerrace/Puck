@@ -18,6 +18,9 @@ import Http
 
 const zeros: [u8; 64] = (48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48)
 
+// The most bytes a program the selector places or fetches may have.
+const program_most: u64 = 268435456
+
 fn say(text: ptr) { Os.out(text, Bytes.length(text, 65536)) }
 
 // A refusal of the store's, with what it noted: the operation, the path and the OS's error.
@@ -181,9 +184,9 @@ fn setup(dir: ptr, server: ptr, channel: ptr, digest_text: ptr) -> u32 {
     return 1
   }
   let size = Os.file_size(file)
-  let bytes = Os.reserve(max(min(size, 268435456), 1))
+  let bytes = Os.reserve(max(min(size, program_most), 1))
   var at: u64 = 0
-  while at < size and at < 268435456 bound 4294967295 {
+  while at < size and at < program_most bound 4294967295 {
     let got = Os.read(file, bytes + at, wrap(size - at))
     if got == 0 or got == 18446744073709551615 { break }
     at = wrap(at + got)
@@ -275,7 +278,7 @@ fn install(root: ptr, server: ptr, channel: ptr, digest_text: ptr) -> u32 {
     say("refused REL03: the digest is not 64 lowercase hex digits\n")
     return 1
   }
-  let code = Http.object(server, root, digest, 0)
+  let code = Http.object(server, root, digest, program_most, 0)
   if code == 9 {
     say("refused: the channel's bytes for the pinned digest do not hash to it\n")
     return 1

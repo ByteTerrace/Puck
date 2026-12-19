@@ -85,4 +85,41 @@ public static partial class StubLaws {
                 }
             }));
     }
+
+    /// <summary>
+    /// A channel that says an object is longer than the manifest does, and goes on sending, gets no more of the disk than the head's own
+    /// line allows (PKM20); nor does one that gives a certificate without end, which no line sizes.
+    /// </summary>
+    [Law("stub/lying-length", Slow = true)]
+    public static void LyingLength() => LyingLengthAsync().GetAwaiter().GetResult();
+
+    static async Task LyingLengthAsync() {
+        var a = StubA;
+        foreach (var what in new[] { "object", "certificate" }) {
+            await using var channel = new HostileChannel();
+            channel.Release(1, a.Bytes);
+            var store = StoreAt("lying-" + what, channel, a);
+            channel.Release(2, a.Bytes);
+            var certificate = "/o/" + Digest.Of(Encoding.ASCII.GetBytes(Releases.Cert.Text));
+            if (what == "certificate") {
+                File.Delete(Path.Combine(store, "objects", certificate[3..]));
+            }
+            long sent = 0;
+            channel.Answer = async (path, stream, end) => {
+                if (!path.StartsWith("/o/", StringComparison.Ordinal)) {
+                    return false;
+                }
+                await stream.WriteAsync("HTTP/1.1 200 OK\r\nContent-Length: 1099511627776\r\n\r\n"u8.ToArray(), end);
+                var part = new byte[1 << 16];
+                for (; sent < 256 << 20; sent += part.Length) {       // no further: this machine's disk is real
+                    await stream.WriteAsync(part, end);
+                }
+                return true;
+            };
+            var (ran, took) = await Task.Run(() => Timed("run", store));
+            Console.WriteLine($"{what}: the stub took at most {sent >> 10} KiB in {took.TotalSeconds:0.0} s: {ran.Output.TrimEnd().Replace("\n", " | ", StringComparison.Ordinal)}");
+            Assert.True(ran.Exit == 0 && ran.Output == "refused PKM20; running the installed release\nrelease 1\n", $"{what}: refused, and the installed release runs; exit {ran.Exit}: {ran.Output}");
+            Assert.True(sent < 16 << 20, $"{what}: the stub took {sent >> 20} MiB");
+        }
+    }
 }

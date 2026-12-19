@@ -9,7 +9,7 @@
 //   9        the object's bytes do not hash to its name, so nothing was kept
 //   10       a 206's Content-Range is not the range asked for
 //   11       the store refused (the OS)
-//   12       the body is larger than the buffer given
+//   12       the body is larger than the buffer given, or the object than the most the caller takes
 //
 // A response's facts go to info, 128 bytes the caller owns: 0 status (u32), 4 flags (u32: 1 Content-Length, 2
 // Transfer-Encoding, 4 ETag, 8 Content-Range), 8 Content-Length (u64), 16 first, 24 last, 32 total (Content-Range),
@@ -224,11 +224,11 @@ fn head(c: ptr, info: ptr) -> u32 {
   return 0
 }
 
-// Reads the body's Content-Length bytes into a store writer (when writer is not null) or into buffer; 0, or 1 when the
-// connection ends inside it, 11 when the store refused, 12 when it does not fit.
+// Reads the body's Content-Length bytes, at most capacity, into a store writer (when writer is not null) or into buffer; 0, or 1
+// when the connection ends inside it, 11 when the store refused, 12 when it is more.
 fn body(c: ptr, info: ptr, writer: ptr, into: ptr, capacity: u64) -> u32 {
   let want = load(u64, info + 8)
-  if u64(writer) == 0 and want > capacity { return 12 }
+  if want > capacity { return 12 }
   var have: u64 = 0
   var consumed = min(load(u64, c + 16), 16384)
   while have < want bound 4294967295 {
@@ -258,9 +258,16 @@ fn object_path(path: ptr, name: ptr) {
   Bytes.hex(path + 3, name, 32)
 }
 
-// GET /o/<name> into the store under root, kept only if it hashes to name. With chunk 0 it is one request; otherwise
-// ranged requests of chunk bytes each (206 and Content-Range checked), resumable by design.
-export fn object(server: ptr, root: ptr, name: ptr, chunk: u64) -> u32 {
+// The most bytes an object no text sizes may have: what Cas.open_object reads.
+export fn object_most() -> u64 { return 0x100000000 }
+
+// And a manifest or a certificate.
+export fn text_most() -> u64 { return 1048576 }
+
+// GET /o/<name> into the store under root, kept only if it hashes to name. The server's word for its length counts for nothing:
+// one of more than most bytes is refused before any is written. With chunk 0 it is one request; otherwise ranged requests of chunk
+// bytes each (206 and Content-Range checked), resumable by design.
+export fn object(server: ptr, root: ptr, name: ptr, most: u64, chunk: u64) -> u32 {
   let c = stack(16448)
   let info = stack(128)
   let path = stack(80)
@@ -272,7 +279,7 @@ export fn object(server: ptr, root: ptr, name: ptr, chunk: u64) -> u32 {
     let refusal = head(c, info)
     if refusal != 0 { return done(c, writer, refusal) }
     if load(u32, info) != 200 { return done(c, writer, load(u32, info)) }
-    let read = body(c, info, writer, null, 0)
+    let read = body(c, info, writer, null, most)
     close(c)
     if read != 0 { return abandon(writer, read) }
   } else {
@@ -293,7 +300,8 @@ export fn object(server: ptr, root: ptr, name: ptr, chunk: u64) -> u32 {
       let got_last = load(u64, info + 24)
       total = load(u64, info + 32)
       if load(u32, info + 4) & 8 == 0 or load(u64, info + 16) != first or got_last > last or got_last >= total or load(u64, info + 8) != wrap(wrap(got_last - first) + 1) { return done(c, writer, 10) }
-      let read = body(c, info, writer, null, 0)
+      if total > most { return done(c, writer, 12) }
+      let read = body(c, info, writer, null, most)
       close(c)
       if read != 0 { return abandon(writer, read) }
       first = wrap(got_last + 1)
