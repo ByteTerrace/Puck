@@ -65,6 +65,15 @@ public sealed record TickInput(ulong Tick, Digest? Switch, Seq<Route> Routes, Se
     /// <summary>Reads a TickInput, checking its own canonical form (INP01-INP03, INP05, INP10).</summary>
     public static TickInput Decode(ReadOnlySpan<byte> bytes) {
         var r = new ByteReader(bytes, "INP01", "TickInput");
+        var input = Read(ref r);
+        if (r.Remaining > 0) {
+            throw new Refusal("INP10", $"TickInput has {r.Remaining} bytes after its end; nothing follows the acknowledgements");
+        }
+        return input.Canonical();
+    }
+
+    /// <summary>Reads one record's fields and leaves the reader at its end; <see cref="Canonical"/> checks them.</summary>
+    internal static TickInput Read(ref ByteReader r) {
         var tick = r.U64("tick");
         var flags = r.U8("flags");
         Require.That(flags <= 1, "INP02", $"TickInput flags are {flags}; only bit 0 (switch) is defined, so clear the others");
@@ -99,21 +108,23 @@ public sealed record TickInput(ulong Tick, Digest? Switch, Seq<Route> Routes, Se
         for (int i = 0, n = r.U16("ack count"); i < n; i++) {
             acks.Add(new Ack(r.U16("ack port"), r.U64("ack floor")));
         }
-        if (r.Remaining > 0) {
-            throw new Refusal("INP10", $"TickInput has {r.Remaining} bytes after its end; nothing follows the acknowledgements");
+        return new TickInput(tick, sw, routes.ToArray(), commands.ToArray(), samples.ToArray(), events.ToArray(), acks.ToArray());
+    }
+
+    /// <summary>This record, refused unless its lists are sorted and unique and no command is the absent one.</summary>
+    internal TickInput Canonical() {
+        Increasing("routes", Routes.Select(x => (ulong)x.Port), "port");
+        Increasing("commands", Commands.Select(x => (ulong)x.Seat), "seat");
+        Increasing("samples", Samples.Select(x => (ulong)x.Port), "port");
+        Increasing("acks", Acks.Select(x => (ulong)x.Port), "port");
+        for (var i = 1; i < Events.Count; i++) {
+            var ok = Events[i].Port > Events[i - 1].Port || (Events[i].Port == Events[i - 1].Port && Events[i].Seq > Events[i - 1].Seq);
+            Require.That(ok, "INP03", $"events is not sorted or has a duplicate (port, seq) ({Events[i].Port}, {Events[i].Seq}); the authority must sort and deduplicate before sealing");
         }
-        Increasing("routes", routes.Select(x => (ulong)x.Port), "port");
-        Increasing("commands", commands.Select(x => (ulong)x.Seat), "seat");
-        Increasing("samples", samples.Select(x => (ulong)x.Port), "port");
-        Increasing("acks", acks.Select(x => (ulong)x.Port), "port");
-        for (var i = 1; i < events.Count; i++) {
-            var ok = events[i].Port > events[i - 1].Port || (events[i].Port == events[i - 1].Port && events[i].Seq > events[i - 1].Seq);
-            Require.That(ok, "INP03", $"events is not sorted or has a duplicate (port, seq) ({events[i].Port}, {events[i].Seq}); the authority must sort and deduplicate before sealing");
-        }
-        foreach (var c in commands) {
+        foreach (var c in Commands) {
             Require.That(c.Bytes.AsSpan().IndexOfAnyExcept((byte)0) >= 0, "INP05", $"seat {c.Seat}'s command is all zero bytes, which is the absent command; omit it");
         }
-        return new TickInput(tick, sw, routes.ToArray(), commands.ToArray(), samples.ToArray(), events.ToArray(), acks.ToArray());
+        return this;
     }
 
     /// <summary>Recorded bytes are values of their type (INP14): no snorm16 -32768, no bool 2, zero padding.</summary>
@@ -192,6 +203,37 @@ public sealed record TickInput(ulong Tick, Digest? Switch, Seq<Route> Routes, Se
                 Require.That(a.Floor > acked && a.Floor < next, "INP09", $"port {a.Port}'s acknowledgement {a.Floor} is not above {acked} and below {next}; record only new floors");
             }
         }
+    }
+}
+
+/// <summary>
+/// A recording (spec/input.md §2): the world it was made in, then each tick's commands as a canonical TickInput, from
+/// tick 1 without a gap.
+/// </summary>
+public sealed record Recording(Digest World, Seq<TickInput> Inputs) {
+    public static byte[] Tag => Hash.Tag("puck.recording.v1");
+
+    public byte[] Encode() {
+        var w = new ByteWriter().Bytes(Tag).D(World);
+        foreach (var i in Inputs) {
+            w.Bytes(i.Encode());
+        }
+        return w.ToArray();
+    }
+
+    public static Recording Decode(ReadOnlySpan<byte> bytes) {
+        var r = new ByteReader(bytes, "INP01", "recording");
+        Require.That(r.Bytes(Tag.Length, "tag").SequenceEqual(Tag), "INP01", "a recording starts with its tag, puck.recording.v1; fetch it again by hash");
+        var world = r.D("world");
+        var inputs = new List<TickInput>();
+        while (r.Remaining > 0) {
+            var i = TickInput.Read(ref r).Canonical();
+            Require.That(i.Tick == (ulong)inputs.Count + 1, "INP11", $"the stream's tick {i.Tick} does not follow {inputs.Count}; ticks are consecutive from 1");
+            var other = i.Switch is not null ? "a switch" : i.Routes.Count > 0 ? "a route" : i.Samples.Count > 0 ? "a sample" : i.Events.Count > 0 ? "an event" : i.Acks.Count > 0 ? "an acknowledgement" : null;
+            Require.That(other is null, "INP21", $"the recording's tick {i.Tick} holds {other}; a recording holds commands only, so record the seats and let the authority seal the rest");
+            inputs.Add(i);
+        }
+        return new Recording(world, inputs.ToArray());
     }
 }
 

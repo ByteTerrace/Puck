@@ -1,0 +1,3 @@
+meaning: a sealed input where a seat's commands belong
+defect: tick 1 carries a switch
+expect: refuse INP21
