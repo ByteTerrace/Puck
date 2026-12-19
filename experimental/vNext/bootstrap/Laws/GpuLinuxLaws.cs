@@ -587,6 +587,8 @@ public static unsafe class GpuLinuxLaws {
                 start.Environment[name] = "1";
             }
             start.Environment["VK_LOADER_DEBUG"] = "layer";
+            Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "puck-fossilize"));
+            start.Environment["STEAM_FOSSILIZE_DUMP_PATH"] = Path.Combine(Path.GetTempPath(), "puck-fossilize", "dump");   // Steam's pipeline cache, not the working tree
             if (validate) {
                 start.Environment["VK_INSTANCE_LAYERS"] = "VK_LAYER_KHRONOS_validation";
                 start.Environment["VK_KHRONOS_VALIDATION_VALIDATE_SYNC"] = "true";
