@@ -16,7 +16,8 @@ public static partial class Step4LinuxLaws {
     [GeneratedRegex(@"^frames: (\d+) in (\d+) ms, call-to-call mean (\d+) us, longest (\d+) us, (\d+) over (?:one refresh by 1 ms|1\.5 targets); shown tick (\d+) pos (-?\d+) (-?\d+); extent (\d+)x(\d+) builds (\d+);")]
     private static partial Regex FrameReport();
 
-    [GeneratedRegex(@", target (\d+) us, first pixel ")]
+    // Up to the target and no further: what follows names the clock the pacer trusts, in as many words as there are clocks.
+    [GeneratedRegex(@"; display \w+ \d+ us, target (\d+) us, ")]
     private static partial Regex PaceTarget();
 
     sealed record Report(int Frames, int Ms, int MeanUs, int LongestUs, int Late, ulong Tick, long X, long Y, int Width, int Height, int Builds);
@@ -248,7 +249,9 @@ public static partial class Step4LinuxLaws {
             throw new LawFailure($"not run: {device} is a CPU implementation and nothing paces its frames; the {ticks.Count} ticks are the model's");
         }
         // Windows' desktop may be any: what the report says of the display is its rate.
-        var rate = windows ? lines.Where(l => FrameReport().IsMatch(l)).Select(l => int.Parse(PaceTarget().Match(l).Groups[1].Value, CultureInfo.InvariantCulture)).First(t => t > 0) : 16_667;
+        var said = lines.Where(l => FrameReport().IsMatch(l)).ToList();
+        Assert.True(said.All(l => PaceTarget().IsMatch(l)), $"each frame report says the pacer's target where this law reads it: {said.FirstOrDefault(l => !PaceTarget().IsMatch(l))}");
+        var rate = windows ? said.Select(l => int.Parse(PaceTarget().Match(l).Groups[1].Value, CultureInfo.InvariantCulture)).FirstOrDefault(t => t > 0, 16_667) : 16_667;
         Assert.True(reports.All(r => r.MeanUs > rate * 0.9 && r.MeanUs < rate * 1.11), $"frames come at the display's rate, {rate} us, while it replays: means {string.Join(" ", reports.Select(r => r.MeanUs))} us");
         Assert.Equal(install, File.ReadAllText(Path.Combine(store.Path, "install")), "a replay writes nothing in the install record");
     }
