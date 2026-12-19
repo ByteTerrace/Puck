@@ -47,6 +47,24 @@ public static class WinDeskLaws {
         desk.Close();
     }
 
+    // A wait of 4 ms between pumps, as frames.puck's platform thread makes it. Windows' timer runs at 64 Hz until a program asks
+    // for more, and from Windows 11 on it is slowed again for a program whose window is minimized.
+    [Law("os-win/waits", Slow = true)]
+    public static void Waits() {
+        using var desk = WinDesk.Watch();
+        int[] Pumps() => [.. desk.Log.Where(l => l.StartsWith("pumps ", StringComparison.Ordinal)).Select(l => int.Parse(l.Split(' ')[1], System.Globalization.CultureInfo.InvariantCulture))];
+        Assert.True(desk.Wait(() => Pumps().Length >= 3, 8000), "three seconds pass");
+        var shown = Pumps()[1..].Min();
+        desk.Show(6);
+        var from = Pumps().Length;
+        Assert.True(desk.Wait(() => Pumps().Length >= from + 3, 8000), "three more pass");
+        var minimized = Pumps()[(from + 1)..].Min();
+        Console.WriteLine($"pumps a second with 4 ms waits: {shown} shown, {minimized} minimized");
+        Assert.True(shown > 150 && minimized > 150, $"a wait of 4 ms ends within about a millisecond of it: {shown} a second shown, {minimized} minimized");
+        desk.Show(9);
+        desk.Close();
+    }
+
     [Law("os-win/focus", Slow = true)]
     public static void Focus() {
         using var desk = WinDesk.Watch();

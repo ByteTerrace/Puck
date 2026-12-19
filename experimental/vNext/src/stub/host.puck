@@ -85,6 +85,7 @@ export fn table(directory: ptr) -> ptr {
   store(ptr, address(run) + 56, retired)
   store(ptr, address(run) + 40, t)
   if not Os.protect(t, 4096, false) { return null }
+  Os.steady_waits()
   return t
 }
 

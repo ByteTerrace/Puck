@@ -209,7 +209,7 @@ with `PKM25`.
 | 12 | `commit` | `fn(ptr,u64)->u32` | commits pages inside a reservation (address, bytes), at prepare: Windows commit charge, Linux touched pages; 0 ok, 1 refused |
 | 13 | `decommit` | `fn(ptr,u64)->()` | returns committed pages to their reservation |
 | 14 | `thread` | `fn(u32,u64,u64)->u32` | worker export ordinal of the node plan, argument, stack bytes (committed whole) → thread id, 0 on failure |
-| 15 | `wait` | `fn(ptr,u32,u64)->u32` | address of a `u32`, expected value, timeout ns → 0 woken, 1 value differed, 2 timed out. A waiting thread is quiescent |
+| 15 | `wait` | `fn(ptr,u32,u64)->u32` | address of a `u32`, expected value, timeout ns → 0 woken, 1 value differed, 2 timed out, at most about a millisecond after the timeout on a machine that is not busy, with the window minimized or not (`os-win/waits`). A waiting thread is quiescent |
 | 16 | `wake` | `fn(ptr,u32)->()` | address, number of waiters to wake |
 | 17 | `quiescent` | `fn()->()` | the calling thread holds no reference into retired code or arenas (a tick boundary) |
 | 18 | `gate` | `fn(u32,u32,ptr,u64)->ptr` | gate index (0–63), class, target (a Puck function), closed value → the foreign-callable address to give the OS, or 0 |
