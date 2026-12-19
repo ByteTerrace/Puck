@@ -658,8 +658,6 @@ fn commands_only(tape: ptr, bytes: u64) -> u32 {
 
 // Whether one of the first n record lines (128 bytes each: the family's 64 bytes and length, the nonce, the WorldId)
 // is of the family of count bytes at family.
-fn has_family(lines: ptr, n: u32, family: ptr, count: u64) -> bool { return has_family_in(lines, n, 128, family, count) }
-
 fn has_family_in(lines: ptr, n: u32, stride: u64, family: ptr, count: u64) -> bool {
   for i in 0..n bound 120 {
     let line = lines + u64(i) * min(stride, 1024)
@@ -684,21 +682,8 @@ fn world_id(line: ptr, out: ptr) {
 
 // Whether record line a sorts before b: by family bytewise, then by nonce (spec/release.md §4).
 fn line_before(a: ptr, b: ptr) -> bool {
-  let la = u64(min(load(u32, a + 64), 64))
-  let lb = u64(min(load(u32, b + 64), 64))
-  for i in 0..64 {
-    if u64(i) >= la or u64(i) >= lb { break }
-    let x = load(u8, a + u64(i))
-    let y = load(u8, b + u64(i))
-    if x != y { return x < y }
-  }
-  if la != lb { return la < lb }
-  for i in 0..16 {
-    let x = load(u8, a + 68 + u64(i))
-    let y = load(u8, b + 68 + u64(i))
-    if x != y { return x < y }
-  }
-  return false
+  let order = Bytes.order(a, u64(min(load(u32, a + 64), 64)), b, u64(min(load(u32, b + 64), 64)))
+  return order < 0 or order == 0 and Bytes.order(a + 68, 16, b + 68, 16) < 0
 }
 
 fn sort_lines(lines: ptr, n: u32) {
@@ -750,7 +735,7 @@ fn world_lines(record: ptr, count: u64, text: ptr, size: u64, plays: ptr, played
     if wrap(size - at) > 6 and Bytes.equal(text + at, "world ", 6) {
       var f: u64 = 0
       while f < 64 and wrap(wrap(at + 6) + f) < size and load(u8, text + at + 6 + f) != 32 bound 64 { f = wrap(f + 1) }
-      if f > 0 and not has_family(lines, kept, text + at + 6, f) and not has_family_in(plays, played, 800, text + at + 6, f) {
+      if f > 0 and not has_family_in(lines, kept, 128, text + at + 6, f) and not has_family_in(plays, played, 800, text + at + 6, f) {
         if kept >= 120 { return 121 }
         let line = lines + u64(kept) * 128
         Bytes.copy(line, text + at + 6, f)
@@ -773,19 +758,12 @@ fn world_lines(record: ptr, count: u64, text: ptr, size: u64, plays: ptr, played
 // then the checkpoint lines as they were. Cas.replace_install's codes: 2, another copy of the game replaced it meanwhile.
 fn rewrite(root: ptr, original: ptr, original_count: u64, record: ptr, count: u64, lines: ptr, n: u32) -> u32 {
   let out = stack(40960)
-  var length: u64 = 0
-  var at: u64 = 0
-  while at < count bound 4096 {
-    var end = at
-    while end < count and load(u8, record + end) != 10 bound 4096 { end = wrap(end + 1) }
-    let line = wrap(wrap(end - at) + 1)
-    if not (line > 6 and Bytes.equal(record + at, "world ", 6)) and not (line > 11 and Bytes.equal(record + at, "checkpoint ", 11)) {
-      if length > 40960 - 169 { return 1 }
-      Bytes.copy(out + length, record + at, min(line, 169))
-      length = length + min(line, 169)
-    }
-    at = wrap(end + 1)
-  }
+  let first = Cas.value(record, count, "world ")
+  let checkpoints = Cas.value(record, count, "checkpoint ")
+  let tail = if u64(checkpoints) == 0 then count else wrap(u64(checkpoints) - u64(record) - 11)
+  var length = if u64(first) == 0 then tail else wrap(u64(first) - u64(record) - 6)
+  if length > tail or tail > count { return 1 }
+  Bytes.copy(out, record, length)
   for i in 0..n bound 120 {
     let entry = lines + u64(i) * 128
     let f = u64(min(load(u32, entry + 64), 64))
@@ -800,24 +778,11 @@ fn rewrite(root: ptr, original: ptr, original_count: u64, record: ptr, count: u6
     store(u8, to + 104 + f, 10)
     length = wrap(length + 105 + f)
   }
-  at = 0
-  while at < count bound 4096 {
-    var end = at
-    while end < count and load(u8, record + end) != 10 bound 4096 { end = wrap(end + 1) }
-    let line = wrap(wrap(end - at) + 1)
-    if line > 11 and Bytes.equal(record + at, "checkpoint ", 11) {
-      if length > 40960 - 169 { return 1 }
-      Bytes.copy(out + length, record + at, min(line, 169))
-      length = length + min(line, 169)
-    }
-    at = wrap(end + 1)
-  }
-  return Cas.replace_install(root, original, original_count, out, length)
+  let rest = wrap(count - tail)
+  if wrap(length + rest) > 40960 { return 1 }
+  Bytes.copy(out + length, record + tail, rest)
+  return Cas.replace_install(root, original, original_count, out, wrap(length + rest))
 }
-
-// Whether the 96-byte signature r ‖ s verifies over the count bytes at signed under the 97-byte key (ECDSA P-384 with
-// SHA-384, std.P384).
-fn verified(signed: ptr, count: u64, signature: ptr, key: ptr) -> bool { return P384.verify(signed, count, signature, key) }
 
 // Opens an object of at most most bytes (Http.open), fetched unless the store has it whole: 0 with its bytes at view and their
 // count at length, 120 for bytes that do not hash to its name or are more (PKM20), 200 when the channel gave none.
@@ -846,7 +811,7 @@ fn check_signer(root: ptr, server: ptr, text: ptr, m: ptr) -> u32 {
   if refusal == 0 and not Bytes.equal(c + 128, Root.point(), 97) { refusal = 11 }
   if refusal == 0 and not Release.lists(c, cert, text + load(u64, m), load(u64, m + 8)) { refusal = 12 }
   if refusal == 0 and Os.unix_seconds() > load(u64, c + 120) { refusal = 13 }
-  if refusal == 0 and not (verified(cert, load(u64, c + 232), c + 240, Root.point()) and verified(text, load(u64, m + 88), m + 96, c)) { refusal = 14 }
+  if refusal == 0 and not (P384.verify(cert, load(u64, c + 232), c + 240, Root.point()) and P384.verify(text, load(u64, m + 88), m + 96, c)) { refusal = 14 }
   Os.release(lines)
   Cas.drop(cert)
   return refusal
@@ -918,35 +883,24 @@ fn closure(root: ptr, server: ptr, latest: ptr, lines: ptr, m: ptr) -> u32 {
   // Step 4: every closure object this machine needs, fetched by hash, its size its line's.
   let first = load(u32, m + 288)
   let signer_line = load(u32, m + 292)
-  let f = stack(128)
   let digest = stack(32)
   for i in first..signer_line bound 1048576 {
     let start = load(u64, lines + u64(i) * 16)
     let length = load(u64, lines + u64(i) * 16 + 8)
     let is_object = length > 7 and Bytes.equal(latest + start, "object ", 7)
-    let hash_at = if is_object then wrap(start + 7) else start
-    var wanted = is_object or (length > 6 and Bytes.equal(latest + start, "world ", 6))
-    // A node plan or stub only for this platform.
+    // Release.manifest has checked the role names, fields and ordering.
     let mine = platform_name()
     let p = Bytes.length(mine, 8)
-    if (length > 5 and Bytes.equal(latest + start, "node ", 5) and Bytes.equal(latest + start + 5, mine, p) and load(u8, latest + start + 5 + p) == 32)
-      or (length > 5 and Bytes.equal(latest + start, "stub ", 5) and Bytes.equal(latest + start + 5, mine, p) and load(u8, latest + start + 5 + p) == 32) { wanted = true }
-    if wanted {
-      // The hash is the field after the kind and the name (or after "object"); the size is the line's last field.
-      var at = if is_object then hash_at else start
+    let here = (Bytes.equal(latest + start, "node ", 5) or Bytes.equal(latest + start, "stub ", 5))
+      and Bytes.equal(latest + start + 5, mine, p) and load(u8, latest + start + 5 + p) == 32
+    if is_object or here or Bytes.equal(latest + start, "world ", 6) {
+      var at = wrap(start + 7)
       if not is_object {
-        var spaces: u32 = 0
-        for k in 0..length bound 4096 {
-          if load(u8, latest + start + k) == 32 {
-            spaces = wrap(spaces + 1)
-            if spaces == 2 {
-              at = wrap(wrap(start + k) + 1)
-              break
-            }
-          }
-        }
+        at = wrap(start + (if here then 5 else 6))
+        while at < wrap(start + length) and load(u8, latest + at) != 32 bound 1048576 { at = wrap(at + 1) }
+        at = wrap(at + 1)
       }
-      if not Bytes.unhex(digest, latest + at, 32) { return 120 }
+      if wrap(at + 65) >= wrap(start + length) or not Bytes.unhex(digest, latest + at, 32) { return 120 }
       let size_text = wrap(at + 65)
       let bytes = Bytes.number(latest + size_text, wrap(start + length - size_text))
       let view = stack(8)
@@ -992,11 +946,6 @@ fn update(root: ptr, server: ptr, selected: ptr, plays: ptr, played: u32) -> u32
   Bytes.copy(channel, channel_text, c)
   let known = stack(80)
   Bytes.copy(known, manifest_text, 64)
-  let last = stack(32)
-  if not Bytes.unhex(last, manifest_text, 32) { return 0 }
-  var digits: u64 = 0
-  while digits < 20 and load(u8, sequence_text + digits) != 10 bound 20 { digits = digits + 1 }
-  var last_sequence = Bytes.number(sequence_text, digits)
   let latest = Os.reserve(1048576)
   if u64(latest) == 0 {
     say("refused: no memory for a channel head; running the installed release\n")
@@ -1016,20 +965,18 @@ fn update(root: ptr, server: ptr, selected: ptr, plays: ptr, played: u32) -> u32
   let accepted_name = stack(32)
   Sha256.hash(latest, size, accepted_name)
   let tried = Cas.value(record, count, "tried ")
-  if u64(tried) != 0 and hex_equal(tried, accepted_name) {
+  // A rollback changes what runs, while the next release continues from the last verified head.
+  let last = stack(32)
+  if not Bytes.unhex(last, if u64(tried) == 0 then manifest_text else tried, 32) { return 0 }
+  let number = if u64(tried) == 0 then sequence_text else tried + 65
+  var digits: u64 = 0
+  while digits < 20 and load(u8, number + digits) != 10 bound 20 { digits = digits + 1 }
+  let last_sequence = Bytes.number(number, digits)
+  if u64(tried) != 0 and Bytes.equal(last, accepted_name, 32) {
     say("head ")
-    var t: u64 = 0
-    while t < 20 and load(u8, tried + 65 + t) != 10 bound 20 { t = t + 1 }
-    Os.out(tried + 65, t)
+    Os.out(number, digits)
     say(" was tried and rolled back; running the installed release\n")
     return 0
-  }
-  // A rollback changes what runs, not the last verified head. Continue its chain, even when the channel goes back.
-  if u64(tried) != 0 {
-    var n: u64 = 0
-    while n < 20 and load(u8, tried + 65 + n) != 10 bound 20 { n = n + 1 }
-    if not Bytes.unhex(last, tried, 32) { return 0 }
-    last_sequence = Bytes.number(tried + 65, n)
   }
   let verdict = accept(root, server, latest, size, last, last_sequence, m, null)
   if verdict == 255 { return 0 }
@@ -1384,21 +1331,8 @@ fn boot(manifest: ptr, sequence: u64, node: ptr, ordinal: u32, reason: u32, worl
 
 // Whether world entry a sorts before b: by family bytewise, then by identity.
 fn before(a: ptr, b: ptr) -> bool {
-  let la = u64(min(load(u32, a + 96), 64))
-  let lb = u64(min(load(u32, b + 96), 64))
-  for i in 0..64 {
-    if u64(i) >= la or u64(i) >= lb { break }
-    let x = load(u8, a + 100 + u64(i))
-    let y = load(u8, b + 100 + u64(i))
-    if x != y { return x < y }
-  }
-  if la != lb { return la < lb }
-  for i in 0..32 {
-    let x = load(u8, a + 32 + u64(i))
-    let y = load(u8, b + 32 + u64(i))
-    if x != y { return x < y }
-  }
-  return false
+  let order = Bytes.order(a + 100, u64(min(load(u32, a + 96), 64)), b + 100, u64(min(load(u32, b + 96), 64)))
+  return order < 0 or order == 0 and Bytes.order(a + 32, 32, b + 32, 32) < 0
 }
 
 // Sorts n world entries of 200 bytes in place (insertion sort: n is at most 48).
