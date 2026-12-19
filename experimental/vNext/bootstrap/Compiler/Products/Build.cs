@@ -55,8 +55,10 @@ public sealed record ModuleProduct(string Name, Digest BuildKey, ModuleInterface
     /// <summary>What is wrong with the examples.</summary>
     public IReadOnlyList<Diagnostic> Aside { get; init; } = [];
     public bool Migrates => Migrate != Block.None;
-    /// <summary>The declared interface this module implements, or null: its interface product is that one's.</summary>
+    /// <summary>The declared interface this module implements, or null: it binds by the declared hash.</summary>
     public string? Implements { get; init; }
+    public IReadOnlySet<string> Takes { get; init; } = new HashSet<string>();
+    public bool Allows(ModuleProduct m) => !m.Interface.Raw || m.Name == Name || Takes.Contains(m.Name);
 }
 
 /// <summary>Compiles one checked module to its products.</summary>
@@ -96,13 +98,14 @@ public static class Builder {
         ulong ImportCost(External e, Func<InterfaceExport, byte> cost) => 1UL << Math.Min(62, (int)cost(imports[e.Library].Exports.First(x => x.Name == e.Symbol)));
         string[] roots = [.. exported, .. symbol.Migrate is null ? Array.Empty<string>() : ["migrate"]];
         var cpu = stages.Run("inline", () => Inliner.Run(pir, roots));
+        Inliner.Refuse(cpu);
         var code = stages.Run("x86-64", () => Linker.Compile(cpu, roots, false, e => ImportCost(e, x => x.Stack)));
         var signatures = cpu.Functions.ToDictionary(f => f.Name, StringComparer.Ordinal);
         ulong Operations(string f) => Cost.Operations(cpu, f, e => ImportCost(e, x => x.Operations));
         var face = new ModuleInterface(symbol.Name, symbol.Inputs.Select(i => (i.Name, new LayoutDescriptor(LayoutRule.State, (StructType)i.Type.ToLayout()).Hash)).ToArray(),
             exported.Select(e => TypesOf(symbol, e, signatures[e]) is var (parameters, result) ? new InterfaceExport(e, Linker.SignatureOf(signatures[e]), parameters, result, signatures[e].Effect, ModuleInterface.Class(Operations(e)), ModuleInterface.Class(code.Function(e).Stack)) { Names = symbol.Functions.FirstOrDefault(f => f.Name == e) is { } named ? named.Names : Seq<string>.Empty } : null!).ToArray(),
-            symbol.Types.Values.ToArray(), symbol.Constants.Values.ToArray());
-        // An implementation's interface is the declared one, once it conforms: so every implementation has one hash.
+            symbol.Types.Values.ToArray(), symbol.Constants.Values.ToArray(), symbol.Raw);
+        // The declaration fixes the binding hash. The module still reports its own raw status.
         if (implemented is not null) {
             face = InterfaceChecker.Conform(face, implemented);
         }
@@ -115,16 +118,16 @@ public static class Builder {
                 bytes[d] = b;
                 return d;
             }
-            var faceHash = Add(face.Encode());
+            bytes[face.Hash] = face.Encode();
             var exports = exported.Select(e => (e, Linker.SignatureOf(signatures[e]))).ToList();
             if (symbol.Migrate is not null) {
                 // A migrate stands between two versions of one module, so no importer sees it: it is last, and not in the interface.
                 exports.Add(("migrate", Linker.SignatureOf(signatures["migrate"])));
             }
-            var image = pir.Externals.Any(e => e.Convention != Convention.Puck) ? null : Linker.Image(code, faceHash, exports, e => {
+            var image = pir.Externals.Any(e => e.Convention != Convention.Puck) ? null : Linker.Image(code, face.BindingHash, exports, e => {
                 var target = imports[e.Library];
-                return (target.Hash, (uint)target.Exports.ToList().FindIndex(x => x.Name == e.Symbol));
-            });
+                return (target.BindingHash, (uint)target.Exports.ToList().FindIndex(x => x.Name == e.Symbol));
+            }) with { Raw = face.Raw };
             var name = image is null ? Digest.Zero : Add(image.Encode());
             Add(state.Encode());
             var pass = symbol.Pass is null ? null : Pass(symbol, shaders.Vertex, shaders.Fragment, Add);
@@ -132,20 +135,21 @@ public static class Builder {
             return new ModuleProduct(symbol.Name, key, face, name, state, symbol.Tick is null ? Block.None : 0, symbol.Migrate is null ? Block.None : last, pass,
                 symbol.Imports.ToArray(), symbol.Tick is null ? 0 : Operations("tick"), code.Functions.Select(f => f.Stack).DefaultIfEmpty(0UL).Max()) {
                 Bytes = bytes, Pir = pir, Code = image, Symbol = symbol, Implements = implemented?.Name,
+                Takes = symbol.Syntax.Child(SyntaxKind.Takes)?.All(SyntaxKind.Name).Select(n => n.Text).ToHashSet(StringComparer.Ordinal) ?? [],
             };
         });
     }
 
     /// <summary>A checked module's interface before code is built: what importers and worlds check against when no build runs.</summary>
     public static ModuleInterface FaceOf(ModuleSymbol symbol, DeclaredInterface? implemented = null) =>
-        implemented?.Face ?? new ModuleInterface(symbol.Name,
+        implemented?.Face.ForImplementation(symbol.Raw) ?? new ModuleInterface(symbol.Name,
             symbol.Inputs.Select(i => (i.Name, new LayoutDescriptor(LayoutRule.State, (StructType)i.Type.ToLayout()).Hash)).ToArray(),
             ExportsOf(symbol).Select(e => symbol.Functions.FirstOrDefault(f => f.Name == e) is { } f
                 ? new InterfaceExport(e, Signature.Of([.. f.Parameters.SelectMany(p => Checker.Crossing(symbol.Outward(p.Type)) ?? [Kind.I32])], f.Result == Ty.None ? [] : Checker.Crossing(symbol.Outward(f.Result)) ?? [Kind.I32]),
                     f.Parameters.Select(p => symbol.Outward(p.Type)).ToArray(), symbol.Outward(f.Result), f.Effect, 0, 0) { Names = f.Names }
                 : new InterfaceExport(e, Signature.Of([.. Enumerable.Repeat(Kind.Ptr, 1 + symbol.Inputs.Count)], []),
                     Enumerable.Repeat((Ty)Ty.Ptr, 1 + symbol.Inputs.Count).ToArray(), Ty.None, Effect.Sim, 0, 0)).ToArray(),
-            symbol.Types.Values.ToArray(), symbol.Constants.Values.ToArray());
+            symbol.Types.Values.ToArray(), symbol.Constants.Values.ToArray(), symbol.Raw);
 
     /// <summary>An export's types as importers check them: what it declares, or for a tick the addresses it takes.</summary>
     static (Seq<Ty> Parameters, Ty Result) TypesOf(ModuleSymbol symbol, string export, Function f) =>
@@ -171,6 +175,7 @@ public static class Builder {
         var modules = new List<Module>();
         void Add(ModuleProduct m) {
             if (modules.All(x => x.Name != m.Name)) {
+                Require.That(program.Allows(m), "W013", $"'{m.Name}' is raw; name it in the takes list of '{program.Name}' or use views");
                 modules.Add(m.Pir!);
                 foreach (var i in m.Imports) {
                     Add(all[i]);

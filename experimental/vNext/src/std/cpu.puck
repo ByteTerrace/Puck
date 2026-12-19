@@ -1,5 +1,5 @@
 /// What this processor has: what all our code is made for (spec/abi.md §1), and what some of it uses where it is there.
-module Cpu
+raw module Cpu
 
 /// What a processor may have beyond what all code needs.
 export set Features: u64 {

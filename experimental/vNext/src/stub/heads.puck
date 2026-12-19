@@ -1,6 +1,6 @@
 /// Whether a channel's head is taken (spec/release.md §3): whose it is, that it comes after what this install has, and
 /// that all it needs is here.
-module Heads
+raw module Heads
 import Os
 import Cas
 import Http

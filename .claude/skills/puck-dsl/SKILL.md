@@ -12,10 +12,18 @@ For `experimental/vNext` use [its language spec](../../../experimental/vNext/spe
 [bootstrap compiler](../../../experimental/vNext/bootstrap/Compiler/README.md). For roots use `isqrt` on `u64` or `sqrt(max(x, 0))` on fixed values. See [Angles](../../../experimental/vNext/src/std/angles.puck) for turns,
 [Vectors](../../../experimental/vNext/src/std/vectors.puck) for the plane (append `3` for space) and
 [Rotations](../../../experimental/vNext/src/std/rotations.puck) for quaternions.
-`Vectors.unit`, `Angles.of`, `Rotations.about` and `Rotations.between` give optional results. Use `let … else { return }` to handle zero directions. In a tick, index
-`[T; N]` state directly and pass `field[..]` to a read-only helper. See
+`Vectors.unit`, `Angles.of`, `Rotations.about` and `Rotations.between` give optional results. Use `let … else { return }` to handle zero directions.
+
+In a tick, index
+`[T; N]` state directly and pass `field[..]` to a read-only helper. Draw a u32 in a tick with
+`next(sea)` from `state { sea: stream }`. Streams need individual fields and no defaults. See
 [shoal](../../../experimental/vNext/worlds/shoal/shoal.puck) and run `front/proofs-hold`,
 `front/refused` and `node/save-life` for indexing, proofs, edits and replay.
+Worlds have no bare addresses. Use views. When a system module no longer needs `raw`,
+remove it from the entry module's `takes` list too. Check `front/refused` and compose or link
+the entry to check the whole import graph.
+Supply imported modules alongside the world to `puckc compose`. An `example` can call another
+module's pure functions from those sources. See [marks](../../../experimental/vNext/worlds/marks/marks.puck).
 
 | Task | Owner |
 |---|---|

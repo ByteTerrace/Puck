@@ -1,6 +1,6 @@
 /// The channel's client (spec/channel.md): HTTP/1.1 GETs over plain sockets, one request a connection. A server's word
 /// counts for nothing: an object is kept only if it hashes to its name.
-module Http
+raw module Http
 import Os
 import Bytes
 import Cas
@@ -181,12 +181,12 @@ fn next(c: &Connection, most: u64) -> [u8]? {
 }
 
 // Reads the body's count bytes, at most most, into a store's writer.
-fn store_body(c: &Connection, count: u64, most: u64, writer: ptr) -> Code {
+fn store_body(c: &Connection, count: u64, most: u64, w: &Cas.Writer) -> Code {
   if count > most { return Code.large }
   var left = count
   while left > 0 bound 4294967295 {
     let part = next(c = &c, most = left) else { return Code.ended }
-    if not Cas.part(writer = writer, bytes = address(part), count = length(part)) { return Code.store }
+    if not Cas.part(w = &w, bytes = part) { return Code.store }
     left = sat(left - length(part))
   }
   return Code.got
@@ -214,24 +214,22 @@ export const text_most: u64 = 1048576
 /// before any is written.
 export fn object(server: [u8], root: ptr, name: [u8; 32], most: u64) -> Code {
   if most > object_most { return Code.large }
-  let writer = stack(1024)
-  if not Cas.begin(root = root, writer = writer) { return Code.store }
-  let code = download(server = server, name = name, most = most, writer = writer)
+  let w = stack(Cas.Writer)
+  if not Cas.begin(root = root, w = &w) { return Code.store }
+  let code = download(server = server, name = name, most = most, w = &w)
   if code != Code.got {
-    Cas.abandon(writer = writer)
+    Cas.abandon(w = &w)
     return code
   }
-  let kept = Cas.finish(writer = writer, root = root, name = address(name))
-  if kept == 2 { return Code.wrong }
-  return if kept == 0 then Code.got else Code.store
+  return told(kept = Cas.finish(w = &w, root = root, name = name))
 }
 
-fn download(server: [u8], name: [u8; 32], most: u64, writer: ptr) -> Code {
+fn download(server: [u8], name: [u8; 32], most: u64, w: &Cas.Writer) -> Code {
   let c = stack(Connection)
   if not ask(c = &c, server = server, name = name) { return Code.unsent }
   let info = stack(Response)
   var code = response(c = &c, to = &info)
-  if code == Code.got { code = store_body(c = &c, count = info.length, most = most, writer = writer) }
+  if code == Code.got { code = store_body(c = &c, count = info.length, most = most, w = &w) }
   Os.close_socket(s = c.socket)
   return code
 }
@@ -284,18 +282,18 @@ export fn open(server: [u8], root: ptr, name: [u8; 32], most: u64, to: &Texts.Cu
   return if opened(root = root, name = name, to = &to) == Code.got then Code.got else Code.store
 }
 
-fn opened(root: ptr, name: [u8; 32], to: &Texts.Cursor) -> Code {
-  let view = stack(8)
-  let count = stack(8)
-  let code = Cas.open_object(root = root, folder = Cas.Folder.objects, name = address(name), view = view, count = count)
-  if code == 1 { return Code.absent }
-  if code == 2 { return Code.wrong }
-  if code != 0 { return Code.store }
-  to.rest = claim([u8], load(ptr, view), load(u64, count)) else {
-    Cas.drop(view = load(ptr, view))
-    return Code.store
+fn told(kept: Cas.Result) -> Code {
+  match kept {
+    good { return Code.got }
+    absent { return Code.absent }
+    wrong { return Code.wrong }
+    refused { return Code.store }
   }
-  return Code.got
+  return Code.store
+}
+
+fn opened(root: ptr, name: [u8; 32], to: &Texts.Cursor) -> Code {
+  return told(kept = Cas.open_object(root = root, folder = Cas.Folder.objects, name = name, to = &to))
 }
 
 /// Whether the text names a channel: 1 to 32 of a-z, 0-9 and - (REL05).

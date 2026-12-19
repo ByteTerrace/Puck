@@ -38,6 +38,7 @@ public sealed record Literal(Ty Type, Seq<UInt128> Lanes) : Expr(Type);
 public sealed record Read(Place Place) : Expr(Place.Type);
 /// <summary>The start of a field held in place, in the tick's block or either side of a migration.</summary>
 public sealed record StateAddress(Variable Field) : Expr(Ty.Ptr);
+public sealed record Draw(Expr At) : Expr(Ty.U32) { public override bool Eager => false; }
 public sealed record Operate(Ty Type, Arith Op, Mode Mode, Expr A, Expr B) : Expr(Type) {
     public override bool Eager => A.Eager && B.Eager && Op is not (Arith.Div or Arith.Rem)
         && !(Type.Pir is { IsInt: true } && Mode != Mode.Wrap && Op is Arith.Add or Arith.Sub or Arith.Mul or Arith.Shl or Arith.Shr);
@@ -184,6 +185,7 @@ public sealed class PassSymbol(string name) {
 
 /// <summary>A checked module: everything lowering, the interface and the composer read.</summary>
 public sealed class ModuleSymbol(string name, Syntax syntax) {
+    public bool Raw { get; } = syntax.Child(SyntaxKind.Raw) is not null;
     public string Name { get; } = name;
     public Syntax Syntax { get; } = syntax;
     public Source Source => Syntax.Tree.Source;

@@ -1,16 +1,10 @@
-// The frame session (spec/frame.md §5): what the frame thread does with a frame, from waiting for its start to presenting it, between opening
-// Vulkan on the window and closing it. One image for every OS: what it needs of the platform comes through the Os interface.
-//
-// The rest of the GPU's work has a module each, and each keeps its memory in a block that it exports:
-//   Device      Vulkan's instance, the device, its commands and what it can do; only a lost surface changes after open
-//   Swapchains  built and retired by the swapchain worker, handed over at a frame boundary
-//   Pacer       when each frame starts; it knows no Vulkan
-//   Drawing     frame programs, prepared by the worker and recorded by the frame thread
-//   Vk          Vulkan's own names, written by bootstrap/Vulkan from Khronos's registry
-// A thread calls the module whose work it does with the blocks that work touches, so a call says what it may write.
-//
-// The frame thread creates nothing, destroys nothing, and bounds its waits (frame_bound_ns).
-module Gpu
+/// What the frame thread does with a frame, from waiting for its start to presenting it, and Vulkan's opening and
+/// closing around that (spec/frame.md §5).
+///
+/// The parts have a module each: `Device`, `Swapchains`, `Pacer`, `Drawing`, and `Vk` for Vulkan's own names. Each
+/// keeps its memory in a block that it exports, and a call takes the blocks that it may write. The frame thread makes
+/// nothing, destroys nothing, and bounds its waits by `frame_bound_ns`.
+raw module Gpu
 import Device
 import Drawing
 import Os
@@ -20,10 +14,11 @@ import Vk
 
 const none: u32 = 0xFFFFFFFF
 
-/// How far the frame thread got with the current slot. A submit reporting device loss counts as submitted for teardown.
+/// How far the frame thread got with the current slot.
+// A submit that reports a lost device counts as submitted, so that nothing is submitted again at the end.
 export enum SlotState: u32 { submitted = 0 acquired = 1 reset = 2 }
 
-/// A frame slot: the commands of one frame in flight.
+/// What one of the two frames in flight has of its own.
 export struct Slot {
   commands: ptr
   acquired: u64                      // the semaphore its acquire signals
@@ -31,8 +26,8 @@ export struct Slot {
   through: u64                       // what this submission proves complete when done signals
 }
 
-/// All that the GPU modules keep: zeroed memory of size(Block), the node's. After the parts comes what open makes and
-/// then the frame thread alone writes; the laws and a report read the counts.
+/// All that these modules keep, in memory that the node gives zeroed.
+// After the parts comes what open makes and then the frame thread alone writes; a report reads the counts.
 export struct Block {
   device: Device.Block
   swapchains: Swapchains.Block
@@ -55,7 +50,7 @@ export struct Block {
 
 // ---- open and close: on the thread that opens the window, before the others start and after they end
 
-/// Opens Vulkan on the os module's window. If it opens minimized the worker makes the first chain on restore.
+/// Opens Vulkan on the platform's window, with a first swapchain unless the window has no size yet.
 export fn open(host: Host, g: &Block, os: ptr) -> Device.Opened {
   let opened = Device.open(host = host, d = &g.device, os = os)
   if opened != Device.Opened.ready {
@@ -76,7 +71,7 @@ export fn open(host: Host, g: &Block, os: ptr) -> Device.Opened {
   }
   g.swapchains.replacing = k == none
   g.swapchains.current = k
-  g.swapchains.built = 1
+  g.swapchains.turn = Swapchains.Turn.frame
   Pacer.switch_to(p = &g.pacer)
   return Device.Opened.ready
 }
@@ -137,8 +132,8 @@ fn make_fence(d: &Device.Block, out: ptr) -> bool {
   )
 }
 
-/// Shuts down after the helpers have left. A failed wait other than device loss leaves everything owned by the caller
-/// for another attempt.
+/// Destroys everything, once the other threads have ended; false where the device does not come to rest, and it can be
+/// asked again.
 export fn close(g: &Block) -> bool {
   if g.device.vk.handle == null { return true }
   if not drained(g = &g) { return false }
@@ -201,8 +196,8 @@ fn spent(host: Host, g: &Block) -> u32 {
   return took
 }
 
-/// Waits for the next frame's start and gives it: the moment to draw the frame for (spec/frame.md §6). While it waits,
-/// it waits for the oldest present not known to have taken effect, and at the start it asks once more.
+/// Waits for the next frame's start and gives it: the moment to draw the frame for.
+// While it waits, it waits for the oldest present not known to have taken effect, and at the start it asks once more.
 export fn pace(host: Host, g: &Block) -> u64 {
   if not Os.last_refresh(host = host, os = g.device.os, out = address(g.pacer.display))
       or g.pacer.display.cycle > Pacer.timeout {
@@ -212,7 +207,7 @@ export fn pace(host: Host, g: &Block) -> u64 {
   let margin = min(2 * Pacer.wait_slack, g.pacer.display.cycle / 8)
   let whole = g.pacer.display.cycle != 0
       and g.state == SlotState.submitted
-      and g.swapchains.built == 1
+      and g.swapchains.turn == Swapchains.Turn.frame
       and not g.swapchains.replacing
       and g.swapchains.pending == none
   for i in 0..3 {
@@ -226,7 +221,7 @@ export fn pace(host: Host, g: &Block) -> u64 {
 // Whether the oldest present not known to have taken effect has, after so long at most.
 fn seen_next(host: Host, g: &Block, ns: u64) -> bool {
   return g.pacer.waits
-      and g.device.lost == 0
+      and g.device.health == Device.Health.well
       and not g.swapchains.chains[g.swapchains.current & 3].blocked
       and g.pacer.seen < g.pacer.presented
       and wait_seen(host = host, g = &g, id = wrap(g.pacer.seen + 1), ns = ns) == Vk.Result.success
@@ -258,8 +253,7 @@ fn wait_seen(host: Host, g: &Block, id: u64, ns: u64) -> Vk.Result {
   return said
 }
 
-/// Begins a frame: takes the worker's new swapchain at this boundary, acquires an image (bounded by 100 ms) and begins
-/// its command buffer: g.view is then what to draw to. False when the frame is skipped.
+/// Begins a frame with an image to draw to, `Block.view`; false where there is none and the frame is skipped.
 export fn begin_frame(host: Host, g: &Block) -> bool {
   let began = host.now_ns()
   g.part_began = began
@@ -282,8 +276,8 @@ export fn begin_frame(host: Host, g: &Block) -> bool {
 
 fn acquire(host: Host, g: &Block, r: &Pacer.Record, s: &Slot) -> bool {
   // A resize only sets rebuild. The frame never hands over a held image.
-  // A timed-out handover still owns current until built, so no late answer can overtake a retry.
-  if g.swapchains.built == 0 or g.device.lost != 0 { return false }
+  // A timed-out handover still owns current until its turn ends, so no late answer can overtake a retry.
+  if g.swapchains.turn == Swapchains.Turn.worker or g.device.health == Device.Health.lost { return false }
   if g.state != SlotState.submitted {
     return begin_view(g = &g, c = &g.swapchains.chains[g.swapchains.current & 3], s = &s)
   }
@@ -386,9 +380,8 @@ fn hand_over(host: Host, g: &Block, required: bool) {
   g.handovers = wrap(g.handovers + 1)
 }
 
-/// Ends the frame: the image to PRESENT_SRC, submitted after its acquire and signalling its present semaphore,
-/// presented with its id, then a wait for an earlier present if that went to this swapchain, which bounds the queue
-/// (100 ms at most); a rebuild asked this frame hands the swapchain to the worker. Whether it was presented.
+/// Submits and presents the frame, and says whether it was presented.
+// Then a wait for an earlier present of this swapchain bounds the queue, and a rebuild asked this frame hands the swapchain to the worker.
 export fn present(host: Host, g: &Block) -> bool {
   let shown = finish_frame(
     host = host,
@@ -424,7 +417,7 @@ fn finish_frame(host: Host, g: &Block, r: &Pacer.Record, c: &Swapchains.Chain) -
   let image = g.image & 7
   g.slots[g.slot & 1].through = c.presented[image]
   if shown { c.presented[image] = id }
-  if g.device.lost == 0 and g.swapchains.rebuild != Swapchains.Ask.nothing {
+  if g.device.health == Device.Health.well and g.swapchains.rebuild != Swapchains.Ask.nothing {
     hand_over(host = host, g = &g, required = false)
     r.handover = spent(host = host, g = &g)
   }
@@ -527,7 +520,7 @@ fn block(g: &Block, said: Vk.Result) {
   }
 }
 
-/// What one frame can wait for, pace to the end of present, in ns: pace's wait for the start (four timeouts at most), a
-/// destroy under way (`Swapchains.enter_frame`, 100 ms), the slot's fence, the acquire and the wait for an earlier
-/// present (one timeout each) and a handover (ten). Frames.finish's bound.
+/// The longest that one frame waits, from `pace` to the end of `present`, in ns.
+// Pace's wait for the start (four timeouts), a destroy under way (100 ms), the slot's fence, the acquire and the wait for an earlier present
+// (one each) and a handover (ten).
 export fn frame_bound_ns() -> u64 { return 100000000 + 17 * Pacer.timeout }

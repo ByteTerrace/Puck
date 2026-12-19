@@ -80,7 +80,7 @@ public sealed partial class Checker {
 
     /// <summary>A value. Where an else stands after it, what it reads or calls is settled here, in order.</summary>
     Expr Bind(Syntax s, Ty? want) {
-        var e = BindPlace(s, want);
+        var e = Quick(BindPlace(s, want), s);
         if (e is not (Read or MemoryRead { Type: Ty.Record })) {  // a name was asked when it was made, and a struct in memory is asked by its members
             Held(e.Type, s.Span, Flexible(s) ? null : s.Span, _ => "0");
         }
@@ -88,8 +88,56 @@ public sealed partial class Checker {
         return Settled(e, s.Span);
     }
 
+    /// <summary>An operation on a <c>u64x4</c>, where the processor does it to all four at once; of no other is it said as if it did.</summary>
+    Expr Quick(Expr e, Syntax s) {
+        static bool Four(Expr e) => e.Type.Pir is { Kind: Kind.U64, Lanes: 4 };
+        static bool Half(Expr e) => e.Range.High <= uint.MaxValue;
+        var product = e is Operate { Op: Arith.Mul, Mode: not Mode.Sat };
+        var quick = e switch {
+            Operate o => !Four(o) || o.Mode != Mode.Sat && o.Op switch {
+                Arith.Add or Arith.And or Arith.Xor => true,
+                Arith.Shl or Arith.Shr => o.B is Literal { Type.Pir.IsVector: false },
+                Arith.Mul => Half(o.A) && Half(o.B),
+                _ => false,
+            },
+            Apply a => !Four(a.A),
+            Limit l => !Four(l),
+            Cast c => !Four(c) && !Four(c.A),
+            _ => true,
+        };
+        return quick || where is Where.Shader ? e : Bad("T034", s.Span, product
+            ? "four u64 are multiplied at once where each is below 4294967296, and these are not proved to be; mask them, or write the lanes"
+            : "no instruction does this to four u64 at once; write the lanes", Replace(s.Span, $"({string.Join(", ", Enumerable.Range(0, 4).Select(k => Laned(s, k)))})"));
+    }
+
+    /// <summary>The text of an expression over vectors, for one lane.</summary>
+    string Laned(Syntax s, int lane) {
+        if (s.Kind == SyntaxKind.Group && s.Nodes.Count == 4) {
+            return s.Nodes[lane].Text;
+        }
+        var parts = s.Kind is SyntaxKind.Binary or SyntaxKind.Unary or SyntaxKind.Group ? s.Nodes
+            : s.Kind == SyntaxKind.Invoke && s.Nodes[0].Text is var name && !functions.ContainsKey(name) && name != "load" ? ArgumentsOf(s).Select(a => a.Value) : null;
+        if (parts is null) {
+            return Probe(s).Pir is { IsVector: true } ? $"{s.Text}.{"xyzw"[lane]}" : s.Text;
+        }
+        var (text, at) = ("", s.Span.Start);
+        foreach (var p in parts) {
+            text += Text(new Span(at, p.Span.Start)) + Laned(p, lane);
+            at = p.Span.End;
+        }
+        return text + Text(new Span(at, s.Span.End));
+    }
+
     /// <summary>A value, or the place in memory that a member, an element, an assignment or a reference goes on from.</summary>
     Expr BindPlace(Syntax s, Ty? want) {
+        var value = Expression(s, want);
+        if (value.Type == Ty.Ptr) {
+            NeedsRaw(s.Span);
+        }
+        return value;
+    }
+
+    Expr Expression(Syntax s, Ty? want) {
         switch (s.Kind) {
             case SyntaxKind.Number: return Number(s, want, false);
             case SyntaxKind.Text: return String(s, want);
@@ -337,7 +385,7 @@ public sealed partial class Checker {
         if (v.Type.IsUnknown) {
             return UnknownValue;
         }
-        if (v.Kind == VariableKind.State && v.Type.HoldsArray && (where == Where.Tick || writing == span)) {
+        if (v.Kind == VariableKind.State && v.Type.InPlace && (where == Where.Tick || writing == span)) {
             Noted(span, "", "state", v.Name, Uses.Reads);
             return Through(v.Type, new StateAddress(v), writing != span);
         }
@@ -382,7 +430,7 @@ public sealed partial class Checker {
             case Where.Migrate when v.Kind == VariableKind.State:
                 return Bad("N009", span, $"a migrate reads the previous state, through 'old', not the state it is making", Insert(span.Start, "old."));
             case Where.Shader when v.Kind == VariableKind.State:
-                return Bad("E005", span, $"a shader reads state only as it was shown; '{v.Name}' is live state", v.Type.HoldsArray ? Stand(span, "0") : Replace(span, $"shown({v.Name})"));
+                return Bad("E005", span, $"a shader reads state only as it was shown; '{v.Name}' is live state", v.Type.InPlace ? Stand(span, "0") : Replace(span, $"shown({v.Name})"));
             case Where.Function: {
                 var name = Fresh(v.Name);
                 var open = current.Syntax.Child(SyntaxKind.Parameters)?.Token(TokenKind.OpenParen);
@@ -480,7 +528,7 @@ public sealed partial class Checker {
         }
         Noted(span, "", "state", name, Uses.Reads);
         var v = new Variable(name, Ty.FromLayout(fields[i].Type), VariableKind.Old, span, i);
-        if (v.Type.HoldsArray) {
+        if (v.Type.InPlace) {
             return Through(v.Type, new StateAddress(v), true);
         }
         return v.Type.IsUnknown ? UnknownValue : ReadPlace(Whole(v));
@@ -1064,6 +1112,7 @@ public sealed partial class Checker {
             return view;
         }
         if (want == Ty.Ptr && (e.Type == Ty.Host || e.Type is Ty.Ref)) {
+            NeedsRaw(span);
             return new Retyped(Ty.Ptr, e);
         }
         if (want is Ty.Ref && e is MemoryRead { Type: Ty.Record named } && named == ((Ty.Ref)want).Target) {

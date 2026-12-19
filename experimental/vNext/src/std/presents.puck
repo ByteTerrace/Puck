@@ -1,6 +1,6 @@
 // The present region (spec/layout.md §10): three slots, the newest named by one word. The tick thread writes a slot no
 // reader holds; the frame thread pins the newest and reads it. Neither waits for the other.
-module Presents
+raw module Presents
 
 // The tick thread publishes latest last. A reader pins a slot before checking its publication number.
 export struct Region { latest: u64 reserved: [u64; 7] }

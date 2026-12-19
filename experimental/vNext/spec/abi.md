@@ -28,6 +28,11 @@ Open: implement ISA 2 for AArch64 with AAPCS64 registers.
 | MXCSR, DF, upper `ymm` | `MXCSR` is `0x1F80` (nearest, masked exceptions, no FTZ or DAZ) and the direction flag is clear on every call and return; code writing upper `ymm` lanes clears them before calling or returning to foreign code |
 | Addressing | position-independent: code reaches its own text, const and binding slots `rip`-relative only (`spec/image.md` §3) |
 
+A pointer in this ABI gives no permission to use a bare address in source. The compiler supplies the addresses
+for views, references and tick state. Only raw modules use `ptr` expressions (`lang.md` §5). The composer and
+linker check raw modules against the entry's list. The launcher refuses a raw image in a world before assigning
+any bases (`image.md` §5).
+
 ### Entry points
 
 | Export | Signature | Meaning |

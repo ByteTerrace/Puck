@@ -1,7 +1,7 @@
 // TickInput (spec/input.md §2): sealed by the authority, checked, and applied to the world block; and recordings of one.
 //
 // A plan here has no ports yet (plans.links), so a route, sample, event or acknowledgement names a port that is not there.
-module Inputs
+raw module Inputs
 import Bytes
 import Identities
 import Layouts

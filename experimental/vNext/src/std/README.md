@@ -7,6 +7,8 @@ The standard modules written in the language: no OS, no host, so a stub, a tool 
 | [Angles](angles.puck) | `sin`, `cos`, `sincos` and `of` (a vector's angle) in turns. `sincos_half` keeps the extra half step for rotations. |
 | [Vectors](vectors.puck) | `dot`, `cross`, `magnitude`, `distance`, `unit` and `mix` in the plane. Append `3` for space. Rotations also use `dot4`, `raw_dot4` and `unit4`. |
 | [Rotations](rotations.puck) | `about`, `join`, `inverse`, `between` and `turn` use unit quaternions. [Arithmetic](../../spec/arithmetic.md) gives the rounding rules and the built-in roots `isqrt` and `sqrt`. |
+| `Bits` | Fermat and every-third-block masks, two- and three-way spreading and gathering, leading-bit comparison, spans between marks and power-of-two capacities |
+| `Chance` | `hash2` and `hash3` key signed lattice coordinates by a seed. Give `below`, `between` or `chance` a word from either hash or a tick's `next(sea)` (spec/arithmetic.md §4). |
 | `Bytes` | copies, fills, comparisons, lengths, hex and decimal |
 | `Texts` | text as views (`spec/lang.md` §11): a cursor that cuts, follows and reads numbers, and a writer that takes text, numbers and hex and says whether all of it fitted |
 | `Presents` | present slots (spec/layout.md §10), written by the tick thread and read by the frame thread |
@@ -15,8 +17,12 @@ The standard modules written in the language: no OS, no host, so a stub, a tool 
 | `Cpu` | `lacks` names the first missing ISA 1 feature, including OS support for AVX, or returns null. `missing` checks the CPUID words alone. `features` reports the optional SHA extensions via CPUID leaf 7, EBX bit 29 |
 | `Sha256` | SHA-256 (FIPS 180-4), streaming: `begin`, `update`, `finish`, `hash` |
 | `Sha384` | SHA-384 (FIPS 180-4 §6.5), the same shape |
-| `Xxh3` | XXH3's 128-bit form (xxHash v0.8.3's `doc/xxhash_spec.md`), seed 0, the same shape over a 408-byte context: a fingerprint for comparing what our own machines computed (`spec/layout.md` §9), never a name or a signature's digest |
+| `Xxh3` | XXH3's 128-bit form (xxHash v0.8.3's `doc/xxhash_spec.md`), seed 0, the same shape: a fingerprint for comparing what our own machines computed (`spec/layout.md` §9), never a name or a signature's digest |
 | `P384` | ECDSA P-384 with SHA-384 verification (FIPS 186-5 §6.4.2): `check_signature`, `check_point`, `on_curve`, `verify` |
+
+The [marks world](../../worlds/marks/marks.puck) calls both `Chance` and `Bits` from a tick. From the vNext root run
+`puckc compose worlds/marks src/std/bits.puck src/std/draws.puck --out out/marks`. The plan binds imported functions
+without a state block for either library. A tick passes state arrays as read-only views.
 
 `P384` handles public data only (keys, signatures, signed texts), so none of it runs in constant time. Numbers are six
 u64 words; products are `mul_wide` and Montgomery multiplication (CIOS) for both p and n; inverses are Fermat's;

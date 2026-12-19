@@ -29,7 +29,7 @@ public sealed partial class Checker {
         ["clamp"] = 3, ["min"] = 2, ["max"] = 2, ["abs"] = 1, ["sqrt"] = 1, ["isqrt"] = 1, ["raw"] = 1, ["from_raw"] = 1, ["round"] = 1, ["floor"] = 1, ["wrap"] = 1, ["sat"] = 1,
         ["shown"] = 1, ["corner"] = 1, ["load"] = 2, ["store"] = 3, ["stack"] = 1, ["address"] = 1, ["length"] = 1, ["size"] = 1,
         ["exchange"] = 3, ["add"] = 3, ["swap_if"] = 4, ["mul_wide"] = 2, ["clmul"] = 2, ["crc32"] = 2, ["add_carry"] = 3, ["sub_borrow"] = 3,
-        ["rotl"] = 2, ["rotr"] = 2, ["bswap"] = 1, ["popcount"] = 1, ["lzcnt"] = 1, ["tzcnt"] = 1,
+        ["next"] = 1, ["rotl"] = 2, ["rotr"] = 2, ["bswap"] = 1, ["popcount"] = 1, ["lzcnt"] = 1, ["tzcnt"] = 1,
         ["sha256_rnds2"] = 3, ["sha256_msg1"] = 2, ["sha256_msg2"] = 2, ["cpuid"] = 2, ["xcr0"] = 0, ["claim"] = 3,
     };
 
@@ -75,7 +75,7 @@ public sealed partial class Checker {
         if (type is not Ty.Record r) {
             return UnknownValue;
         }
-        if (ArgumentsOf(s) is [var only] && (only.Name is null || r.HoldsArray || r.Find(only.Name) < 0)
+        if (ArgumentsOf(s) is [var only] && (only.Name is null || r.InPlace || r.Find(only.Name) < 0)
             && (only.Name is null ? Unwrapped(() => Bind(only.Value, Ty.Ptr)) : Quietly(only.Value, Ty.Ptr)) is var at
             && (at.Type == Ty.Ptr || only.Name is null && at.Type.IsUnknown)) {
             if (only.Name is not null) {
@@ -228,7 +228,9 @@ public sealed partial class Checker {
             current.Effect |= export.Effect;
             current.Node ??= export.Effect == Effect.Node ? $"it calls '{symbol.Name}', which is node code" : null;
             current.OutsideGpu ??= (s.Span, $"'{symbol.Name}' of another module");
-            current.Beyond ??= (s.Span, $"it calls '{symbol.Name}' of another module");
+            if (export.Effect != Effect.Pure) {
+                current.Beyond ??= (s.Span, $"'{symbol.Name}' is not a pure module function");
+            }
             return args is null ? UnknownValue : Told(new Invoke(new Callee.Outside(symbol), args), s);
         }
         var host = Bind(left, null);
@@ -270,8 +272,8 @@ public sealed partial class Checker {
 
     Expr RecordValue(Syntax s, Ty.Record r) {
         var args = ArgumentsOf(s);
-        if (r.HoldsArray) {
-            return Bad("T011", s.Span, $"{r} holds an array, so it is no value; name one in memory, {r}(p), and assign its members", Stand(s.Span, $"{r}(null)"));
+        if (r.InPlace) {
+            return Bad("T011", s.Span, $"{r} contains an array or stream, so it is no value; name one in memory, {r}(p), and assign its members", Stand(s.Span, $"{r}(null)"));
         }
         var parts = new Expr?[r.Members.Count];
         var bad = false;
@@ -311,6 +313,15 @@ public sealed partial class Checker {
         var args = ArgumentsOf(s);
         var first = args[0].Value;
         switch (name) {
+            case "next": {
+                if (where != Where.Tick) return Bad("E005", s.Span, "only a tick draws from a stream", Stand(s.Span, "0"));
+                if (RootOf(first) is not { Kind: SyntaxKind.Name } root || Find(root.Text) is not { Kind: VariableKind.State }
+                    || Bind(first, null) is not MemoryRead read || read.Type != Ty.Stream) {
+                    return Bad("T001", first.Span, "next takes a stream field of this instance", Stand(s.Span, "0"));
+                }
+                Turned(first, Uses.Writes);
+                return new Draw(read.At);
+            }
             case "wrap": {
                 var saved = wrapping;
                 wrapping = true;
@@ -341,7 +352,7 @@ public sealed partial class Checker {
                     return Bad("T001", first.Span, $"{name} takes {(whole ? "a u64" : "a fixed or floating number")}, and this is {a.Type}", Replace(s.Span, first.Text));
                 }
                 if (a.Range.Low < 0) {
-                    return Bad("R013", first.Span, "sqrt needs a value proved at least zero in every lane", Replace(first.Span, $"max({first.Text}, 0)"));
+                    return Bad("R014", first.Span, "sqrt needs a value proved at least zero in every lane", Replace(first.Span, $"max({first.Text}, 0)"));
                 }
                 BigInteger Root(BigInteger n) => whole ? Int.Isqrt((ulong)n) : Formats.Fixed.Sqrt(a.Type.Pir!.Kind, (long)n);
                 if (a is Literal && a.Type.Scalar is not null) return Constant(a.Type, Root(a.Range.Low));
@@ -417,7 +428,9 @@ public sealed partial class Checker {
                 return where != Where.Shader ? Bad("E006", s.Span, "corner gives a vertex its place, so only a vertex block uses it", Stand(s.Span, "(0, 0)"))
                     : a.Type.IsUnknown ? a : new Corner(a);
             }
-            case "claim": return Claimed(s);
+            case "claim":
+                NeedsRaw(s.Span, "claim", "take a view and slice it instead");
+                return Claimed(s);
             case "load": {
                 var type = MemoryType(first);
                 var from = Unwrapped(() => TableView(args[1].Value) is { } table ? View(table.Type, table.At, table.Length) : Bind(args[1].Value, Ty.Ptr));
@@ -430,6 +443,7 @@ public sealed partial class Checker {
             }
             case "store": return Bad("T022", s.Span, "store writes memory and gives no value; write it as a statement of its own", Stand(s.Span, "0"));
             case "exchange" or "add" or "swap_if": {
+                NeedsRaw(s.Span, "an atomic on an address", "call a module that owns the shared word instead");
                 Node(s.Span, "it changes memory that threads share");
                 var type = MemoryType(first);
                 var word = type ?? Ty.U64;

@@ -41,7 +41,7 @@ public static partial class FrontLaws {
         """;
 
     const string Stub = """
-        module Main
+        raw module Main
         import Math
         cell context
         foreign win64 "kernel32.dll" {
@@ -104,7 +104,7 @@ public static partial class FrontLaws {
           if m.row.phase == Phase.busy { m.count = u32(m.row.uses) & 3 }
           return Kinds.grow(s = &p) & Kinds.sizes[1]
         }
-        module Kinds
+        raw module Kinds
         export struct Shape { side: u32 }
         export set Use: u32 { read = 1 write = 2 }
         export enum Place: u8 { left = 0 right = 1 }
@@ -114,10 +114,22 @@ public static partial class FrontLaws {
 
         """;
 
-    const string View = "module Wrong\nstruct Box { view: [u8] }\nBODY\n";
+    const string View = "raw module Wrong\nstruct Box { view: [u8] }\nBODY\n";
     static readonly string Node = File.ReadAllText(Path.Combine(Paths.Root, "bootstrap", "Compiler", "fixtures", "node", "node.puck")).ReplaceLineEndings("\n");
 
     static readonly (string Code, string Base, string From, string To)[] Cases = [
+        ("E012", Desk, "fn raise", "fn read(p: ptr) -> u32 { return load(u32, p) } fn raise"),
+        ("E012", Desk, "fn raise", "fn write(p: ptr) { store(u32, p, 1) } fn raise"),
+        ("E012", Desk, "fn raise", "fn next(p: ptr) -> ptr { return p + 4 } fn raise"),
+        ("E012", Desk, "fn raise", "fn pass_on(p: ptr) -> ptr { return p } fn raise"),
+        ("E012", Desk, "fn raise", "fn use(p: ptr) { } fn f(p: ptr) { use(p = p) } fn raise"),
+        ("E012", Desk, "fn raise", "fn take(s: &Seat) -> ptr { return address(s.score) } fn raise"),
+        ("E012", Desk, "fn raise", "cell context fn raise"),
+        ("E012", Desk, "fn raise", "fn use(p: ptr) { } fn f(s: &Seat) { use(p = &s) } fn raise"),
+        ("E012", Desk, "module Desk", "interface System platform { fn start() node cost { operations 64, stack 1 KiB } } module Platform implements System export fn start() { } module Desk"),
+        ("E012", Desk, "fn raise", "fn ring(p: ptr) -> u32 { return exchange(u32, p, 1) } fn raise"),
+        ("E012", Desk, "fn raise", "fn view(p: ptr) -> [u8] { return claim([u8], p, 4) } fn raise"),
+        ("E012", Desk, "fn raise", "foreign puck { fn run() -> u32 } fn raise"),
         ("N005", Stub, "foreign win64 {", "foreign puck \"os\" {"),
         ("E008", Stub, "foreign win64 {\n  fn window", "foreign c {\n  fn window"),
         ("T012", Stub, "fn pointer(x: u32)", "} foreign puck { fn pointer(x: u32, ...)"),
@@ -177,6 +189,8 @@ public static partial class FrontLaws {
         ("F001", Lift, "offset: fixed64 = 0.1", "offset: fixed64 = 0.1 from height"), ("F002", Lift, "offset: fixed64 = 0.1", "offset: fixed64 = 0.1 retired height"), ("F003", Lift, "on: bool", $"{new string('a', 70)}: bool"),
         ("W001", Lift, "  rate 60\n", ""), ("W002", Lift, "rate 60", "rate 11"), ("W003", Lift, "lever = pad", "lever = pda"), ("W004", Lift, "lever = pad", "levre = pad"), ("W005", Lift, "lever = pad", ""),
         ("W006", Lift, "  budget { cpu 64 KiB, gpu 1 MiB }\n", ""), ("W007", Lift, "64 KiB", "64 kilobytes"),
+        ("T034", Stub, "module Math\n", "module Math\nfn f(a: u64x4, b: u64x4) -> u64x4 { return wrap(a * (b >> 32)) }\n"), ("T034", Stub, "module Math\n", "module Math\nfn f(a: u64x4) -> u64x4 { return ~a }\n"),
+        ("T034", Lift, "height = clamp", "let four = (u64(1), 2, 3, 4) let most = max(four, (4, 3, 2, 1)) height = clamp"),
         // Views must give exactly the named code.
         // what is no fact
         ("R011", View, "BODY", "export fn f(v: [u8], a: u64) -> u8 { if wrap(a + 1) <= length(v) { return v[a] } return 0 }"),
@@ -264,6 +278,12 @@ public static partial class FrontLaws {
             Assert.True(c.All.All(d => !d.Problem.Contains('\n') && !d.Problem.EndsWith('.')), "each problem is one sentence");
             var (after, last, rounds) = Fixed(text);
             Assert.True(last.All.Count == 0, $"the fixes lead to a program that checks after {rounds} rounds:\n{string.Join('\n', last.All)}\n{after}");
+        }
+        // A call that a u64x4 would be taken apart for goes in, through as many as there are, or is refused by name.
+        const string Through = "raw module Four\nfn mixed(v: u64x4) -> u64x4 { WORK return v ^ (v >> 7) }\nfn twice(v: u64x4) -> u64x4 { return mixed(v = mixed(v = v)) }\nexport fn f(p: [u8; 32]) -> u64 { return twice(v = load(u64x4, p)).x }\n";
+        foreach (var (work, says) in new[] { ("", null), ("let room = stack(16) store(u64, room, v.x)", "'f' calls 'mixed', which takes or gives a u64x4 and so has its body put there; it has a stack"), (string.Concat(Enumerable.Range(0, 1200).Select(i => $"store(u64, address(far), {i}) ")), "that would pass 2048 operations") }) {
+            var late = new Session().Compile([new Source("four.puck", Through.Replace("WORK", work) + "cell far\n")], true).Diagnostics.ToList();
+            Assert.True(says is null ? late.Count == 0 : late is [{ Code: "R013" } only] && only.Problem.Contains(says), $"{work.Length} characters more in mixed: {string.Join('\n', late)}");
         }
         Console.WriteLine($"front/refused: {Cases.Length} programs");
     }
