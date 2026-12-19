@@ -531,10 +531,10 @@ Of [pir.md](../pir.md): PIR text, in `bootstrap/Pir/fixtures`.
 | `shape` | accept | The slice in PIR as spec/pir.md §7 gives it, with the rest step of 32a7ec74d2 (design/claude/core.md §9 is its dated first form). |
 | `stripes` | accept | A loop that ends early in one half of the picture and at its bound in the other, its carried values drawn as colours. |
 
-Laws beside one for each file: `pir/control-runs`, `pir/literals`, `pir/push-matches-layout`, `pir/slice-lowers-to-shape`, `pir/ssa-use-type`, `pir/tick-runs`.
+Laws beside one for each file: `pir/clmul`, `pir/control-runs`, `pir/literals`, `pir/push-matches-layout`, `pir/slice-lowers-to-shape`, `pir/ssa-use-type`, `pir/tick-runs`, `pir/xcr0`.
 
 ### std
 
 Of [release.md](../release.md): laws alone: std's hashes and signatures against .NET's and the outside references above.
 
-Laws: `std/p384-bench`, `std/p384-encodings`, `std/p384-references`, `std/p384-verify`, `std/sha256-bench`, `std/sha256-paths`, `std/sha384`, `std/sha384-bench`, `std/xxh3`.
+Laws: `std/p384-bench`, `std/p384-encodings`, `std/p384-references`, `std/p384-verify`, `std/processor-floor`, `std/processor-probe`, `std/sha256-bench`, `std/sha256-paths`, `std/sha384`, `std/sha384-bench`, `std/xxh3`.

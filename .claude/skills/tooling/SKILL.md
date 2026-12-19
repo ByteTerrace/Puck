@@ -88,6 +88,9 @@ For a scoped vNext check, use `dotnet run --project experimental/vNext/bootstrap
 followed by the filters. For example, `--fast x86/ pir/ front/` selects the fast compiler laws in those groups.
 Omit `--fast` to include slow matches. A filter such as `clmul` matches a substring across groups,
 and `--law std/processor-probe` selects one exact name. The law runner is a console program.
+After adding or renaming laws, include `vectors/index` in scoped checks. It compares the generated
+index in `spec/vectors/README.md` with the discovered laws in each indexed group. Run the built
+runner with `--write-vectors` alone to refresh it and inspect the diff for changes to vector data.
 
 Help examples live on the commands (`CliHelp.Examples`). Use a real input and
 exercise it from the checkout, including `puck test <path> --plan` for a test
