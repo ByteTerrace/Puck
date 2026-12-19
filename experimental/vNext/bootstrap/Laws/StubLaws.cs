@@ -292,6 +292,113 @@ public static class StubLaws {
         Assert.Equal(BootReason.Switch, boots.Single(b => b.NodePlan == n.SecondName).Reason, "the swap");
     }
 
+    /// <summary>Two plans, the second named by the first's host.next: compiled, planned, put in a fresh store.</summary>
+    static (string Store, Digest First) Pair(string name, Func<Digest, string> first, string firstModule, Seq<CodeSlot> firstSlots, string second, string secondModule, Seq<CodeSlot> secondSlots, uint run, uint worker) {
+        var s = Compile(second);
+        var secondImage = ImageOf(s, secondModule);
+        var secondPlan = NodePlan(new[] { new CodeEntry(Digest.Of(secondImage), secondSlots) }, run).Encode();
+        var f = Compile(first(Digest.Of(secondPlan)));
+        var firstImage = ImageOf(f, firstModule);
+        var firstPlan = NodePlan(new[] { new CodeEntry(Digest.Of(firstImage), firstSlots) }, run);
+        foreach (var (c, m) in new[] { (f, firstModule), (s, secondModule) }) {
+            var exports = c.Modules[m].Code!.Exports;
+            Assert.Equal(Signature.Parse("fn(ptr,ptr,ptr)->u32").Hash, exports[(int)run].Signature, $"{m}'s run is export {run}");
+            if (worker != uint.MaxValue) {
+                Assert.Equal(Signature.Parse("fn(ptr,ptr,u64)->u32").Hash, exports[(int)worker].Signature, $"{m}'s worker is export {worker}");
+            }
+        }
+        var images = new Dictionary<Digest, Pkm> { [Digest.Of(firstImage)] = Pkm.Decode(firstImage) };
+        Binding.Check(firstPlan, d => images[d]);
+        var store = Path.Combine(Fresh(name), "store");
+        foreach (var b in new[] { firstPlan.Encode(), secondPlan, firstImage, secondImage }) {
+            Put(store, b);
+        }
+        return (store, Digest.Of(firstPlan.Encode()));
+    }
+
+    /// <summary>
+    /// Gates (spec/abi.md §6): a node registers gate 3 on its own function and calls the address it is given in the
+    /// platform's C convention, as the OS would; a gate with no target gives its closed value; index 64 and seven
+    /// arguments are refused. Across the swap the old node's gate is closed, and the new node reopens it at the same
+    /// address with its own target.
+    /// </summary>
+    [Law("stub/gates", Slow = true)]
+    public static void Gates() {
+        var (store, first) = Pair("gates", second => $$"""
+            module GateFirst
+            foreign c { fn two(a: u64, b: u64) -> u64 }
+            const second: [u8; 32] = ({{Table(second)}})
+            fn sum(a: u64, b: u64) -> u64 { return wrap(a + b) }
+            export fn run(host: Host, arena: ptr, boot: ptr) -> u32 {
+              let g = host.gate(3, 0x102, address(sum), 7)
+              if u64(g) != 0 and two(g, 40, 2) == 42 { host.log("first: gate 3 called its target", length("first: gate 3 called its target")) }
+              let closed = host.gate(4, 0x102, null, 9)
+              if u64(closed) != 0 and two(closed, 40, 2) == 9 { host.log("first: a gate with no target gives its closed value", length("first: a gate with no target gives its closed value")) }
+              if u64(host.gate(64, 0x100, address(sum), 0)) == 0 and u64(host.gate(5, 0x107, address(sum), 0)) == 0 { host.log("first: gate 64 and seven arguments are refused", length("first: gate 64 and seven arguments are refused")) }
+              store(u64, arena, u64(g))
+              host.next(address(second))
+              return 1
+            }
+            """, "GateFirst", new[] { CodeSlot.PlatformThunk }, """
+            module GateSecond
+            foreign c { fn two(a: u64, b: u64) -> u64 }
+            fn product(a: u64, b: u64) -> u64 { return wrap(a * b) }
+            export fn run(host: Host, arena: ptr, boot: ptr) -> u32 {
+              let kept = ptr(load(u64, arena))
+              if two(kept, 40, 2) == 7 { host.log("second: the old node's gate is closed after the swap", length("second: the old node's gate is closed after the swap")) }
+              let g = host.gate(3, 0x102, address(product), 7)
+              if u64(g) == u64(kept) and two(g, 40, 2) == 80 { host.log("second: gate 3 reopened at its address with the new target", length("second: gate 3 reopened at its address with the new target")) }
+              return 0
+            }
+            """, "GateSecond", new[] { CodeSlot.PlatformThunk }, 0, uint.MaxValue);
+        Says(Run("plan", store, Hex(first)), 0, "first: gate 3 called its target\nfirst: a gate with no target gives its closed value\nfirst: gate 64 and seven arguments are refused\nsecond: the old node's gate is closed after the swap\nsecond: gate 3 reopened at its address with the new target\n", "puck plan");
+    }
+
+    /// <summary>
+    /// Park (spec/abi.md §6): two core threads run the node's worker export and park; run returns 1 once both have; the
+    /// stub swaps with them parked in its own loop and calls the same ordinal in the new node, whose run sees both resume.
+    /// </summary>
+    [Law("stub/park", Slow = true)]
+    public static void Park() {
+        var (store, first) = Pair("park", second => $$"""
+            module ParkFirst
+            const second: [u8; 32] = ({{Table(second)}})
+            export fn run(host: Host, arena: ptr, boot: ptr) -> u32 {
+              if host.thread(1, 1, 65536) == 0 or host.thread(1, 2, 65536) == 0 { return 9 }
+              for i in 0..1000 {
+                let n = add(u32, arena + 16, 0)
+                if n >= 2 { break }
+                host.wait(arena + 16, n, 10000000)
+              }
+              if add(u32, arena + 16, 0) == 2 { host.log("first: two workers ran and parked", length("first: two workers ran and parked")) }
+              host.next(address(second))
+              return 1
+            }
+            export fn worker(host: Host, arena: ptr, argument: u64) -> u32 {
+              add(u32, arena + 16, 1)
+              host.wake(arena + 16, 0xFFFFFFFF)
+              return 1
+            }
+            """, "ParkFirst", Seq<CodeSlot>.Empty, """
+            module ParkSecond
+            export fn run(host: Host, arena: ptr, boot: ptr) -> u32 {
+              for i in 0..1000 {
+                let n = add(u32, arena + 20, 0)
+                if n >= 2 { break }
+                host.wait(arena + 20, n, 10000000)
+              }
+              if add(u32, arena + 20, 0) == 2 { host.log("second: both workers resumed by the same ordinal", length("second: both workers resumed by the same ordinal")) }
+              return 0
+            }
+            export fn worker(host: Host, arena: ptr, argument: u64) -> u32 {
+              add(u32, arena + 20, 1)
+              host.wake(arena + 20, 0xFFFFFFFF)
+              return 0
+            }
+            """, "ParkSecond", Seq<CodeSlot>.Empty, 0, 1);
+        Says(Run("plan", store, Hex(first)), 0, "first: two workers ran and parked\nsecond: both workers resumed by the same ordinal\n", "puck plan");
+    }
+
     /// <summary>
     /// The map refuses before anything runs (spec/image.md §5): bytes that are not an image, an object that does not hash to
     /// its name, a slot paired with the wrong kind (PKM21), a target of another interface (PKM22) or signature (PKM23);
