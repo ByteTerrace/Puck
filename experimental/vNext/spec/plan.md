@@ -49,7 +49,9 @@ rebuilt. A **declared interface** (`lang.md` §9) is made from its declaration a
 signatures, types and effects, and its declared cost ceilings, never an implementer's name or measured costs. Each
 module that implements it is checked against it (the same functions in order, equal signatures, an effect it allows,
 proved costs within the ceilings), records that it implements it, and has it as its interface; so an importer's image
-names one hash and binds, by the seal phase's interface check (`PKM22`), to whichever implementation a plan names. A
+names one hash and binds, by the seal phase's interface check (`PKM22`), to whichever implementation a plan names. The
+composer binds an import of a declared interface to the one implementation the world or node instances (a node instances
+its platform's os module), never to another implementer compiled beside it; none or two is `W012`. A
 `platform` interface is implemented once per platform by its `os` module, and each platform's node plan names its own.
 
 ## 2. The plan's bytes
