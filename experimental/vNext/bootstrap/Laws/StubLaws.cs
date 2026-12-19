@@ -1797,6 +1797,38 @@ public static partial class StubLaws {
     }
 
     /// <summary>
+    /// What a person gives <c>puck head</c> is a channel's name, of 32 characters at most (REL05), and the 64 of a manifest's: a known name that is not
+    /// one is refused as usage, and neither is copied. A longer one ran past its buffer into the path beside it, so the stub asked the server for another path.
+    /// </summary>
+    [Law("stub/head-arguments", Slow = true)]
+    public static void HeadArguments() {
+        using var server = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+        server.Start();
+        var at = server.LocalEndpoint.ToString()!;
+        // Asks, and gives the request line the server met, or none.
+        (int Exit, string Line) Ask(string channel, string known) {
+            using var p = Start("head", at, channel, known, "0");
+            var met = server.AcceptTcpClientAsync();
+            var ended = p.WaitForExitAsync();
+            var line = "";
+            if (Task.WaitAny([met, ended], 20_000) == 0) {
+                using var c = met.Result;
+                line = new StreamReader(c.GetStream(), Encoding.ASCII).ReadLine() ?? "";
+            }
+            Assert.True(p.WaitForExit(20_000), "puck head ends");
+            return (p.ExitCode, line);
+        }
+        var name = new string('a', 64);
+        Assert.Equal((1, "GET /c/test/head HTTP/1.1"), Ask("test", name), "a channel and a name: the server hangs up, so it is refused, but its path is the channel's");
+        foreach (var (channel, known, exit, what) in new[] {
+            ("test", name + new string('b', 200), 2, "a known name of 264 characters"), ("test", name[1..], 2, "one of 63"),
+            (new string('c', 33), name, 1, "a channel of 33 characters"), (new string('c', 900), name, 1, "one of 900"),
+        }) {
+            Assert.Equal((exit, ""), Ask(channel, known), $"{what} is refused before a word is sent");
+        }
+    }
+
+    /// <summary>
     /// The channel client (spec/channel.md) against puck-channel's server: objects by hash, whole and by ranges (206 and its
     /// Content-Range checked), a single range and an unsatisfiable one, an absent object, the head, its long-poll's 304 and
     /// a change seen while it waits; against a server that misbehaves, the reader's refusals CHN01 to CHN04 and CHN07, and

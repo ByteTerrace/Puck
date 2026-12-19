@@ -332,6 +332,8 @@ fn head(server: ptr, channel: ptr, known: ptr, wait_text: ptr) -> u32 {
     say_refusal("REL", 5)
     return 1
   }
+  // Http builds the ETag of the known name in a buffer made for a manifest's name.
+  if u64(known) != 0 and not name(known, stack(32)) { return usage() }
   let text = Os.reserve(1048576)
   let info = stack(128)
   let code = Http.head_of(server, channel, known, u32(wait), text, 1048576, info)
