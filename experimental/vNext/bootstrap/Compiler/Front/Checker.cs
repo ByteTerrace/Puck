@@ -250,7 +250,7 @@ public sealed partial class Checker {
     /// </summary>
     List<(string Name, Span Span)> Lineages(Syntax block, SyntaxKind item, IEnumerable<string> names, string what) {
         var keys = names.ToDictionary(n => n, _ => what, StringComparer.Ordinal);
-        foreach (var f in block.All(item)) {
+        foreach (var f in block.Nodes.Where(n => n.Kind == item || n.Kind == SyntaxKind.Retired)) {
             if (f.Child(SyntaxKind.Lineage) is not { } lineage) {
                 continue;
             }
@@ -258,7 +258,7 @@ public sealed partial class Checker {
                 if (keys.TryGetValue(n.Text, out var other)) {
                     Error("F001", n.Span, $"'{n.Text}' is {other} here, so it cannot also be an earlier name; a name belongs to one for good", Stand(lineage.Span, ""));
                 } else {
-                    keys.Add(n.Text, $"the earlier name of '{NameOf(f, 0)}'");
+                    keys.Add(n.Text, $"the earlier name of '{NameOf(f, f.Kind == SyntaxKind.Retired ? 1 : 0)}'");
                 }
             }
         }
@@ -324,7 +324,7 @@ public sealed partial class Checker {
             } else {
                 Error("A003", n.Span, $"'{text}' needs its number, which memory and other modules hold for it", Insert(n.End, $" = {Free()}"));
             }
-            var value = new Ty.Value(text, stated ?? Free(), retired ? Seq<string>.Empty : EarlierNames(v));
+            var value = new Ty.Value(text, stated ?? Free(), EarlierNames(v));
             holders.TryAdd(value.Number, text);
             (retired ? gone : values).Add(value);
         }

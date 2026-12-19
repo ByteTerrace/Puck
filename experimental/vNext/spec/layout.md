@@ -102,7 +102,7 @@ A type record is `u8 kind`, three zero bytes, then by kind:
 | 20 | `handle` | `str pool`: the field path of its pool in this block |
 | 21 | `stream` | none |
 | 22, 23 | `u128`, `i128` | none |
-| 24 | an enum or a set (`lang.md` §10) | `u32 element` (its whole type's index, `u8` to `i64`), `u32 form` (0 an enum, 1 a set of bits), `u32 V`, then V values `{str key, u64 number, u16 was count, str was[]}`, then `u16 retired count, {str key, u64 number} retired[]`; a signed type's number is sign-extended |
+| 24 | an enum or a set (`lang.md` §10) | `u32 element` (its whole type's index, `u8` to `i64`), `u32 form` (0 an enum, 1 a set of bits), two lists (live, then retired), each `u32 count, {str key, u64 number, u16 was count, str was[]}[]`; a signed type's number is sign-extended |
 
 A default run is `u32 offset, u32 length, bytes[length]`. The runs are the block's **default image**: the bytes a new
 block holds before anything runs. Bytes outside every run are zero; each run is a maximal stretch of non-zero bytes, and
@@ -128,7 +128,7 @@ used again. Within one struct the keys, every `was` entry and every retired key 
 key is never reused for a different field, even across versions a migration skips.
 
 **An enum's values** are identified the same way, each by its key with its own `was`, and its number is what memory
-holds for it. A value that goes is `retired` with its number: live state may hold it, so neither is used again. Keys are
+holds for it. A value that goes is `retired` with its number and all earlier keys. Live state may hold it, so neither the number nor any key is used again. Keys are
 distinct as a struct's are, and so are numbers, the retired ones among them (`LAY15`).
 
 A **field path** is the keys from the block's root joined by `/` (`body/vel`); array elements share their array's path.

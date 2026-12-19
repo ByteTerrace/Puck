@@ -81,7 +81,7 @@ public sealed partial class Checker {
             }
             var fits = whole == now.Whole ? number : Range.Of(whole).Within(Range.Of(now.Whole)) ? $"{now.Whole}({number})" : $"sat({now.Whole}({number}))";
             // Numbers that changed are told by their old ones: each becomes the one its name has now.
-            var moved = type is Ty.Enum old2 ? old2.Values.Select(v => (v.Number, Now: now.Values.FirstOrDefault(x => x.Name == v.Name || x.Was.Contains(v.Name)))).Where(v => v.Now is not null && v.Now.Number != v.Number).ToList() : [];
+            var moved = type is Ty.Enum old2 ? old2.Values.Select(v => (v.Number, Now: now.Successor(v.Name))).Where(v => v.Now is not null && v.Now.Number != v.Number).ToList() : [];
             return string.Concat(moved.Select(v => $"if {number} == {v.Number} then {now}.{v.Now!.Name} else ")) + $"{now}({fits})";
         }
         if (type is Ty.Enum numbers && f.Variable.Type.Scalar is { IsInt: true } plain) {

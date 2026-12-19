@@ -49,6 +49,7 @@ public abstract record Ty {
     public sealed record Enum(string Name, PType Whole, bool Set, Seq<Value> Values, Seq<Value> Retired, string? Home) : Ty {
         public override string ToString() => Spell(Home, Name);
         public Value? Find(string name) => Values.FirstOrDefault(v => v.Name == name);
+        public Value? Successor(string key) => Values.FirstOrDefault(v => v.Name == key || v.Was.Contains(key));
         public Ty Number => new Plain(Whole);
         /// <summary>What the source writes for a number: its name, or the conversion that makes one without a name.</summary>
         public string Spelled(BigInteger number) => Values.FirstOrDefault(v => v.Number == number) is { } v ? $"{this}.{v.Name}" : $"{this}({number})";

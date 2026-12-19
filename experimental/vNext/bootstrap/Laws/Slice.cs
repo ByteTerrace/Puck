@@ -9,12 +9,11 @@ namespace Puck.Laws;
 public static class Slice {
     static LType S(Scalar s) => LType.Of(s);
 
-    /// <summary>std.input's Stick: x and y as snorm16, then buttons (6 bytes, alignment 2).</summary>
     /// <summary>Enums and a set (spec/layout.md §4): one in a struct in an array, a signed one that defaults to -4, a retired value, and a number in state that no name has.</summary>
     public static LayoutDescriptor Named { get; } = MakeNamed();
     static LayoutDescriptor MakeNamed() {
         static EnumValue V(string key, Int128 number, params string[] was) => new(key, number, was);
-        var phase = new EnumType(Scalar.U32, false, new[] { V("idle", 0), V("busy", 1, "working"), V("gone", 4000000000) }, new[] { V("lost", 2) });
+        var phase = new EnumType(Scalar.U32, false, new[] { V("idle", 0), V("busy", 1, "working"), V("gone", 4000000000) }, new[] { V("lost", 2, "missing") });
         var error = new EnumType(Scalar.I16, false, new[] { V("out", -1000), V("refused", -4), V("none", 0) }, Seq<EnumValue>.Empty);
         var usage = new EnumType(Scalar.U64, true, new[] { V("read", 1), V("write", 2), V("last", 0x8000000000000000) }, Seq<EnumValue>.Empty);
         var root = new StructType(new Field("phase", phase), new Field("error", error), new Field("rows", new ArrayType(new StructType(new Field("small", S(Scalar.U8)), new Field("phase", phase)), 2)), new Field("usage", usage));
@@ -24,6 +23,7 @@ public static class Slice {
         return new LayoutDescriptor(LayoutRule.State, root, image);
     }
 
+    /// <summary>std.input's Stick: x and y as snorm16, then buttons (6 bytes, alignment 2).</summary>
     public static StructType Stick { get; } = new(
         new Field("x", S(Scalar.Snorm16)),
         new Field("y", S(Scalar.Snorm16)),

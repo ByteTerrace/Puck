@@ -237,8 +237,8 @@ public static unsafe partial class NodeLaws {
     /// </summary>
     [Law("node/shared-struct-switch")]
     public static void SharedStructSwitch() {
-        const string moods = "module Moods\nexport enum Mood: u8 { calm = 0 angry = 7 }\nexport struct Face { mood: Mood age: i16 seen: u8 }\n";
-        var edited = moods.Replace("u8 { calm = 0 angry = 7 }", "u32 { calm = 0 furious = 7 from angry glad = 9 }", StringComparison.Ordinal).Replace("age: i16", "years: i64 from age", StringComparison.Ordinal).Replace("seen: u8", "retired seen", StringComparison.Ordinal);
+        const string moods = "module Moods\nexport enum Mood: u8 { calm = 0 angry = 7 retired tired = 2 from sleepy }\nexport struct Face { mood: Mood age: i16 seen: u8 }\n";
+        var edited = moods.Replace("u8 { calm = 0 angry = 7", "u32 { calm = 0 furious = 7 from angry glad = 9", StringComparison.Ordinal).Replace("age: i16", "years: i64 from age", StringComparison.Ordinal).Replace("seen: u8", "retired seen", StringComparison.Ordinal);
         string Shape(string face) => Slices.Text.Replace("input steer", "import Moods\ninput steer", StringComparison.Ordinal).Replace("  vel: vec2 = (0, 0)\n", $"  vel: vec2 = (0, 0)\n  face: Moods.Face = {face}\n", StringComparison.Ordinal);
         var session = new Session();
         Compiled Made(string module, string face) {

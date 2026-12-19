@@ -326,9 +326,9 @@ public static class Composer {
         }
         // A name that vanished is retired; a lineage that was cut is given back.
         var name = r.Key ?? path[^1];
-        if (at.Item is { Kind: not SyntaxKind.Retired } kept) {
+        if (at.Item is { } kept && (kept.Kind != SyntaxKind.Retired || at.Held is EnumType)) {
             var lineage = kept.Child(SyntaxKind.Lineage);
-            diagnostics.Add(r.Code, at.Module.Source, kept.Token(TokenKind.Name)!.Value.Span, r.Text, new Edit(Span.At(kept.Span.End), lineage is null ? $" from {name}" : $", {name}"));
+            diagnostics.Add(r.Code, at.Module.Source, kept.Token(TokenKind.Name, kept.Kind == SyntaxKind.Retired ? 1 : 0)!.Value.Span, r.Text, new Edit(Span.At(kept.Span.End), lineage is null ? $" from {name}" : $", {name}"));
             return;
         }
         var numbered = at.Held is EnumType held && held.Values.Concat(held.Retired).FirstOrDefault(v => v.Key == name) is { } former ? $" = {former.Number}" : "";

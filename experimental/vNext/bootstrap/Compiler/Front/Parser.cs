@@ -467,9 +467,7 @@ public sealed class Parser {
             if (Accept(TokenKind.Assign)) {
                 Expression();
             }
-            if (!retired) {
-                Lineage("the value's earlier name");
-            }
+            Lineage("the value's earlier name");
             Close(f, retired ? SyntaxKind.Retired : SyntaxKind.EnumValue);
         }
         Expect(TokenKind.CloseBrace, "}");

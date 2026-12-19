@@ -389,16 +389,15 @@ static class LayoutCodec {
                     break;
                 case PoolType p: w.U8(19).Zeros(3).U32(index[p.Element]).U32(p.Capacity); break;
                 case EnumType e:
-                    w.U8(24).Zeros(3).U32(index[LType.Of(e.Whole)]).U32(e.Set ? 1 : 0).U32(e.Values.Count);
-                    foreach (var v in e.Values) {
-                        w.Str(v.Key).U64(unchecked((ulong)v.Number)).U16(v.Was.Count);
-                        foreach (var was in v.Was) {
-                            w.Str(was);
+                    w.U8(24).Zeros(3).U32(index[LType.Of(e.Whole)]).U32(e.Set ? 1 : 0);
+                    foreach (var list in new[] { e.Values, e.Retired }) {
+                        w.U32(list.Count);
+                        foreach (var v in list) {
+                            w.Str(v.Key).U64(unchecked((ulong)v.Number)).U16(v.Was.Count);
+                            foreach (var was in v.Was) {
+                                w.Str(was);
+                            }
                         }
-                    }
-                    w.U16(e.Retired.Count);
-                    foreach (var v in e.Retired) {
-                        w.Str(v.Key).U64(unchecked((ulong)v.Number));
                     }
                     break;
                 case HandleType h: w.U8(20).Zeros(3).Str(h.Pool); break;
@@ -505,20 +504,16 @@ static class LayoutCodec {
         Require.That(form <= 1, "LAY99", $"enum form {form} at byte {r.Position - 4} is not 0 (values) or 1 (a set); layout descriptor is not in canonical form, so rewrite it with the descriptor writer");
         // A signed whole type's number is sign-extended to 64 bits.
         static Int128 Number(Scalar kind, ulong bits) => kind is Scalar.I8 or Scalar.I16 or Scalar.I32 or Scalar.I64 ? unchecked((long)bits) : bits;
-        var values = new List<EnumValue>();
-        for (var n = r.U32("enum value count"); n > 0; n--) {
-            var (key, number) = (r.Str("enum value key", "LAY11"), Number(kind, r.U64("enum value's number")));
-            var was = new List<string>();
-            for (var k = r.U16("was count"); k > 0; k--) {
-                was.Add(r.Str("was key", "LAY11"));
-            }
-            values.Add(new EnumValue(key, number, was.ToArray()));
-        }
-        var retired = new List<EnumValue>();
-        for (var n = r.U16("retired count"); n > 0; n--) {
-            retired.Add(new EnumValue(r.Str("retired key", "LAY11"), Number(kind, r.U64("retired value's number")), Seq<string>.Empty));
-        }
+        var (values, retired) = (new List<EnumValue>(), new List<EnumValue>());
         foreach (var list in new[] { values, retired }) {
+            for (var n = r.U32("enum value count"); n > 0; n--) {
+                var (key, number) = (r.Str("enum value key", "LAY11"), Number(kind, r.U64("enum value's number")));
+                var was = new List<string>();
+                for (var k = r.U16("was count"); k > 0; k--) {
+                    was.Add(r.Str("was key", "LAY11"));
+                }
+                list.Add(new EnumValue(key, number, was.ToArray()));
+            }
             Require.That(list.Zip(list.Skip(1)).All(p => p.First.Number <= p.Second.Number), "LAY99", $"an enum's values before byte {r.Position} are not in the order of their numbers; layout descriptor is not in canonical form, so rewrite it with the descriptor writer");
         }
         return new EnumType(kind, form == 1, values.ToArray(), retired.ToArray());

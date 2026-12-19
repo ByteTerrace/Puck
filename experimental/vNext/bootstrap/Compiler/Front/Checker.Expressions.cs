@@ -938,10 +938,9 @@ public sealed partial class Checker {
     /// <summary>Whether two types are one, a predecessor's being the shape it has: its members, or the numbers its names had.</summary>
     static bool Same(Ty a, Ty b) => a == b || (a is Ty.Record x && b is Ty.Record y && (Old(x.Name, x.Home) || Old(y.Name, y.Home))
         && x.Members.Count == y.Members.Count && x.Members.Zip(y.Members).All(p => p.First.Name == p.Second.Name && Same(p.First.Type, p.Second.Type)))
-        || (a is Ty.Enum e && b is Ty.Enum f && (Old(e.Name, e.Home) || Old(f.Name, f.Home)) && e.Whole == f.Whole && e.Set == f.Set && Kept(e, f) && Kept(f, e));
+        || (a is Ty.Enum e && b is Ty.Enum f && Old(e.Name, e.Home) && e.Whole == f.Whole && e.Set == f.Set
+            && e.Values.All(v => f.Successor(v.Name) is not { } w || w.Number == v.Number));
     static bool Old(string name, string? home) => name == "old" && home is null;
-    /// <summary>Whether every name of one that the other has too has its number there.</summary>
-    static bool Kept(Ty.Enum a, Ty.Enum b) => a.Values.All(v => b.Find(v.Name) is not { } w || w.Number == v.Number);
 
     Expr Coerce(Expr e, Ty want, Span span) {
         if (e.Type.IsUnknown || want.IsUnknown) {

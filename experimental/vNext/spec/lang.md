@@ -215,7 +215,7 @@ export fn output() -> u32 { return 4294967285 }
 fn line(host: Host) { host.log("ready", length("ready")) }
 ```
 
-- `ptr` is an address: `load(u32, p + 4)`, `store(u32, p, x)`, `null`, `u64(p)` and `ptr(n)`. `stack(64)` is a zeroed buffer of the
+- `ptr` is an address: `load(u32, p + 4)`, `store(u32, p, x)`, `null`, `u64(p)` and `ptr(n)` for a `u64`. `stack(64)` is a zeroed buffer of the
   function's own; `"text"` the address of UTF-8 bytes and a zero, `length("text")` their count without it; `cell context`
   64 bytes the stub owns (`abi.md` §7), `address(context)` where they are.
 - **Words that threads share:** `exchange(u64, p, x)` writes `x`, `add(u32, p, x)` adds it with wrapping, and `swap_if(u64, p, expected, x)`
@@ -387,7 +387,7 @@ export struct Submit { count: u32 waits: [Wait; most] }
 
 module Queue
 import Vk
-enum Phase: u32 { idle = 0 busy = 1 from working retired lost = 2 }
+enum Phase: u32 { idle = 0 busy = 1 from working retired lost = 2 from missing }
 struct Frame { phase: Phase submit: Vk.Submit }
 state { frame: Frame = 0 }
 foreign c { fn submit(queue: ptr, work: &Vk.Submit) -> Vk.Result }
@@ -422,7 +422,7 @@ export fn run(desk: &State, queue: ptr, entry: ptr) -> bool {
 - **Sets.** The names of a `set` are bits, joined by `|`, and `&`, `^` and `~` take them apart: `used & Access.color_read != Access.none`. Two sets
   never mix, and a set has no `match`.
 - **In what runs,** a name is its value's identity, as a field's is (`layout.md` §5). Names may be added, and the type widened. A new name
-  says `from` its old one; one that goes is `retired` with its number, which nothing takes again. A name whose number changes is
+  says `from` its old one; one that goes is `retired` with its number and earlier names. None may be used again. A name whose number changes is
   refused (`LAY08`) unless a `migrate` says what each becomes: there `match old.phase` goes by the old names. A number kept bare may become an
   enum, and back.
 

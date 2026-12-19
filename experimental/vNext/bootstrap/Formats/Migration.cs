@@ -396,7 +396,7 @@ public static class Derive {
             static Scalar Whole(LType t) => t is EnumType e ? e.Whole : ((ScalarType)t).Kind;
             var (from, to) = (Whole(o), Whole(n));
             var widens = Widening(from, to);
-            if ((from != to && widens is null) || (o is EnumType a && n is EnumType b && (a.Set != b.Set || !Renamed(a, b, path)))) {
+            if ((o is EnumType a && n is EnumType b && (!Renamed(a, b, path) || a.Set != b.Set)) || (from != to && widens is null)) {
                 return false;
             }
             ops.Add(widens is { } w ? new MigrationOp.Extend(w.Signed, (uint)oAt, (uint)nAt, (uint)count, w.From, w.To) : new MigrationOp.CopyBytes((uint)oAt, (uint)nAt, (uint)(count * Measure.ScalarSize(to))));
@@ -407,6 +407,9 @@ public static class Derive {
         bool Renamed(EnumType o, EnumType n, string path) {
             var same = true;
             void Number(EnumValue old, EnumValue now, string what) {
+                foreach (var alias in old.Was) {
+                    Lineage(now.Was.Contains(alias), $"{instance}/{Join(path, now.Key)}", alias, $"value '{Join(path, now.Key)}' lost the earlier key '{alias}'; keep its rename lineage");
+                }
                 if (old.Number == now.Number) {
                     return;
                 }
@@ -424,9 +427,6 @@ public static class Derive {
             }
             foreach (var v in o.Values) {
                 if (n.Values.FirstOrDefault(x => x.Key == v.Key || x.Was.Contains(v.Key)) is { } now) {
-                    foreach (var alias in v.Was) {
-                        Lineage(now.Was.Contains(alias), $"{instance}/{Join(path, now.Key)}", alias, $"value '{Join(path, now.Key)}' lost the earlier key '{alias}'; keep its rename lineage");
-                    }
                     Number(v, now, "has");
                     continue;
                 }

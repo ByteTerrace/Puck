@@ -88,15 +88,13 @@ fn measured(v: &View, r: ptr, i: u32) -> u32 {
     // An enum or a set: the whole type its numbers have, then its names, which are the composer's alone.
     let element = Reader.word(r)
     let form = Reader.word(r)
-    for k in 0..Reader.entries(r) bound 1048576 {
-      let key = Reader.string(r)
-      let number = Reader.long(r)
-      for j in 0..Reader.half(r) bound 65535 { let was = Reader.string(r) }
-      if Reader.stopped(r) { return 2001 }
-    }
-    for k in 0..Reader.half(r) bound 65535 {
-      let retired = Reader.string(r)
-      let number = Reader.long(r)
+    for list in 0..2 {
+      for k in 0..Reader.entries(r) bound 1048576 {
+        let key = Reader.string(r)
+        let number = Reader.long(r)
+        for j in 0..Reader.half(r) bound 65535 { let was = Reader.string(r) }
+        if Reader.stopped(r) { return 2001 }
+      }
     }
     if Reader.stopped(r) { return 2001 }
     if element >= i { return 2003 }
