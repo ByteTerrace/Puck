@@ -376,8 +376,8 @@ export fn read_install(root: ptr, buffer: ptr) -> u64 {
   Os.close(file)
   if at != size { return 18446744073709551615 }
   at = 0
-  // Nine header lines at most, then up to 120 world lines and 120 checkpoints.
-  for i in 0..249 {
+  // Ten header lines at most, then up to 120 world lines and 120 checkpoints.
+  for i in 0..250 {
     if at == size { break }
     let start = at
     while at < size and wrap(at - start) < 169 and load(u8, buffer + at) != 10 bound 169 { at = wrap(at + 1) }

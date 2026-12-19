@@ -309,8 +309,8 @@ public static partial class StubLaws {
         var install = Path.Combine(root, "install");
         var line = new string('x', 168) + "\n";
         foreach (var (what, text, says) in new[] {
-            ("249 lines", string.Concat(Enumerable.Repeat("x\n", 249)), ""), ("the longest line", line, ""),
-            ("250 lines", string.Concat(Enumerable.Repeat("x\n", 250)), "/install: its lines are not an install record's"),
+            ("250 lines", string.Concat(Enumerable.Repeat("x\n", 250)), ""), ("the longest line", line, ""),
+            ("251 lines", string.Concat(Enumerable.Repeat("x\n", 251)), "/install: its lines are not an install record's"),
             ("a line too long", "x" + line, "/install: its lines are not an install record's"), ("a last line with no end", "x\nx", "/install: its lines are not an install record's"),
             ("the most bytes", string.Concat(Enumerable.Repeat(line, 223)) + new string('x', 24) + "\n", ""),
             ("one byte more", string.Concat(Enumerable.Repeat(line, 223)) + new string('x', 25) + "\n", "/install: it is larger than an install record may be"),

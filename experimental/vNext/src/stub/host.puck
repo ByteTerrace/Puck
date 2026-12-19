@@ -34,6 +34,9 @@ cell writing
 // (u32: 0 none to make, 1 the promoter's, 2 settle's, once the node ends), 28 the install record's lock (u32: 0 free).
 cell pools
 
+// trying: the 64 digits of the stub on trial when this one started as it, for promote to promote no other.
+cell trying
+
 foreign puck { fn worker(host: ptr, arena: ptr, argument: u64) -> u32 }
 
 export fn table(directory: ptr) -> ptr {
@@ -442,10 +445,18 @@ fn install(manifest: ptr, sequence: u64) -> u32 { return 1 }
 fn cpu() -> u64 { return Cpu.features() }
 
 // This stub runs as the install record's trial (the selector started it with --trial).
-export fn mark_trial() { store(u32, address(pools) + 16, 1) }
+export fn mark_trial(root: ptr) {
+  store(u32, address(pools) + 16, 1)
+  let record = stack(40960)
+  let count = Cas.read_install(root, record)
+  if count == 18446744073709551615 { return }
+  let trial = value_of(record, count, "trial ")
+  if u64(trial) != 0 { Bytes.copy(address(trying), trial, 64) }
+}
 
 // 27 ready: the node is healthy, its worlds started and its first tick done. A trial stub promotes itself in the install
-// record (spec/release.md §5): active becomes the trial, previous the old active, the trial and its attempts cleared.
+// record (spec/release.md §5): active becomes the trial, previous the old active, the trial and its attempts cleared, and the release
+// it was staged with (the line tried) becomes the manifest and sequence.
 // Otherwise, and on any later call, it does nothing. The node calls it on its tick thread, which touches no file: a thread
 // of the stub's makes the promotion, and tries again while another program holds the record, for a promotion lost would
 // have the next launch roll a healthy trial back. Where no thread starts, settle makes it.
@@ -535,15 +546,42 @@ fn promote_once() -> u32 {
   let active = value_of(record, count, "active ")
   let trial = value_of(record, count, "trial ")
   if u64(active) == 0 or u64(trial) == 0 or Bytes.equal(trial, "0000000000000000000000000000000000000000000000000000000000000000", 64) { return 0 }
+  // This stub's trial was rolled back and another staged: that one is not this one's to promote.
+  if load(u8, address(trying)) != 0 and not Bytes.equal(trial, address(trying), 64) { return 0 }
+  let tried = value_of(record, count, "tried ")
   let out = stack(40960)
   var length: u64 = 0
   var at: u64 = 0
-  while at < count and length <= 40960 - 169 bound 249 {
+  while at < count and length <= 40960 - 169 bound 250 {
     var end = at
     while end < count and load(u8, record + end) != 10 bound 4096 { end = wrap(end + 1) }
     let line = record + at
     let size = min(wrap(end - at), 168)
     let to = out + length
+    if u64(tried) != 0 {
+      if size > 6 and Bytes.equal(line, "tried ", 6) {
+        at = wrap(end + 1)
+        continue
+      }
+      if size > 9 and Bytes.equal(line, "manifest ", 9) {
+        Bytes.copy(to, "manifest ", 9)
+        Bytes.copy(to + 9, tried, 64)
+        store(u8, to + 73, 10)
+        length = length + 74
+        at = wrap(end + 1)
+        continue
+      }
+      if size > 9 and Bytes.equal(line, "sequence ", 9) {
+        Bytes.copy(to, "sequence ", 9)
+        var digits: u64 = 0
+        while digits < 20 and load(u8, tried + 65 + digits) != 10 bound 20 { digits = digits + 1 }
+        Bytes.copy(to + 9, tried + 65, digits)
+        store(u8, to + 9 + digits, 10)
+        length = length + 10 + min(digits, 20)
+        at = wrap(end + 1)
+        continue
+      }
+    }
     if size > 7 and Bytes.equal(line, "active ", 7) {
       Bytes.copy(to, "active ", 7)
       Bytes.copy(to + 7, trial, 64)
@@ -614,7 +652,7 @@ fn keep_checkpoint(world: ptr, digest: ptr) -> u32 {
   var installed = false
   var placed = false
   var at: u64 = 0
-  while at < count and length <= 40960 - 310 bound 249 {
+  while at < count and length <= 40960 - 310 bound 250 {
     var end = at
     while end < count and load(u8, record + end) != 10 bound 4096 { end = wrap(end + 1) }
     let line = record + at

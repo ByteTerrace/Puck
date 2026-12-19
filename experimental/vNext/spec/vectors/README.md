@@ -381,6 +381,7 @@ Of [release.md](../release.md): text.
 | `build` | accept | a build association for a one-file module: its image (image/hello as a stand-in) and interface; signed by the test signer (P-384) |
 | `certificate` | accept | a signer certificate for channels main and test until 2028-01-01: the test signer's key (P-384), signed by the test root (P-384) |
 | `install-server` | accept | an install record that names its channel server, so the stub and the selector need no argument for it |
+| `install-tried` | accept | an install record whose trial stub came with release 2: the active stub's release stays 1 until the trial is promoted |
 | `install` | accept | an install record with a trial stub not yet attempted: the selector launches the trial with --trial; two worlds of one family were created on this machine |
 | `manifest-1` | accept | the slice's first release on channel test: stand-in stubs for linux and win, both node plans, the slice's world plan, its closure; signed by the test signer (P-384) over every byte above the signature line |
 | `manifest-2` | accept | the constant edit's release: sequence 2, parent = manifest-1's name, the world line names plan/slice-constant |

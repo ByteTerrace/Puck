@@ -170,10 +170,11 @@ entry(start: ptr) -> u32 {
     // No server given: the record's, if it names one (spec/release.md §4).
     if u64(server) == 0 { server = record_server(a, b) }
     if u64(server) != 0 {
-      let updated = update(a, server, trial)
+      // A trial runs the release it was staged with: a head that has moved since is the next launch's.
+      let updated = if trial then 0 else update(a, server)
       if updated == 2 { return 2 }
     }
-    if trial { Host.mark_trial() }
+    if trial { Host.mark_trial(a) }
     return launch_installed(a, server, trial, record, plays, played)
   }
   if Bytes.equal(verb, "first", 6) and has_d { return first_install(a, b, c, d) }
@@ -869,17 +870,34 @@ fn closure(root: ptr, server: ptr, latest: ptr, lines: ptr, m: ptr) -> u32 {
   return 0
 }
 
-// The install record with manifest and sequence the accepted head's, and with a trial stub when one is staged.
+// The install record with manifest and sequence the accepted head's; or, when its stub is staged, with that stub as the trial and the
+// head on the line tried, for the manifest stays the release the active stub runs until the trial is promoted. An older tried line goes.
 fn record_with(record: ptr, count: u64, accepted_name: ptr, sequence: u64, trial: ptr, out: ptr) -> u64 {
   var length: u64 = 0
   var at: u64 = 0
-  while at < count and length <= 40960 - 169 bound 249 {
+  while at < count and length <= 40960 - 169 bound 250 {
     var end = at
     while end < count and load(u8, record + end) != 10 bound 4096 { end = wrap(end + 1) }
     let line = record + at
     let size = wrap(end - at)
     let to = out + length
-    if size > 9 and Bytes.equal(line, "manifest ", 9) {
+    if size > 6 and Bytes.equal(line, "tried ", 6) {
+      at = wrap(end + 1)
+      continue
+    }
+    if u64(trial) != 0 and size > 9 and Bytes.equal(line, "sequence ", 9) {
+      Bytes.copy(to, line, min(size, 29))
+      Bytes.copy(to + min(size, 29), "\ntried ", 7)
+      let name_at = to + min(size, 29) + 7
+      Bytes.hex(name_at, accepted_name, 32)
+      store(u8, name_at + 64, 32)
+      let n = Bytes.decimal(name_at + 65, sequence)
+      store(u8, name_at + 65 + min(n, 20), 10)
+      length = length + min(size, 29) + 73 + min(n, 20)
+      at = wrap(end + 1)
+      continue
+    }
+    if u64(trial) == 0 and size > 9 and Bytes.equal(line, "manifest ", 9) {
       Bytes.copy(to, "manifest ", 9)
       Bytes.hex(to + 9, accepted_name, 32)
       store(u8, to + 73, 10)
@@ -923,10 +941,13 @@ fn same_value(a: ptr, a_count: u64, b: ptr, b_count: u64, key: ptr) -> bool {
 // The update (spec/release.md §3 and §5): the channel's head, accepted, its closure fetched, the install record
 // rewritten; 0 to run the installed release (nothing new, or a head refused), 1 to run the accepted one, 2 when a new
 // stub for this platform is staged as the record's trial, for the selector to restart into.
-fn update(root: ptr, server: ptr, trial: bool) -> u32 {
+fn update(root: ptr, server: ptr) -> u32 {
   let record = stack(40960)
   let count = Cas.read_install(root, record)
   if count == 18446744073709551615 { return 0 }
+  // Another copy of the game is trying a stub: the record is its to change until that is settled.
+  let staged_text = line_value(record, count, "trial ")
+  if u64(staged_text) == 0 or not Bytes.equal(staged_text, "0000000000000000000000000000000000000000000000000000000000000000", 64) { return 0 }
   let channel_text = line_value(record, count, "channel ")
   let manifest_text = line_value(record, count, "manifest ")
   let sequence_text = line_value(record, count, "sequence ")
@@ -954,6 +975,17 @@ fn update(root: ptr, server: ptr, trial: bool) -> u32 {
   }
   let size = load(u64, info + 8)
   let m = stack(512)
+  let accepted_name = stack(32)
+  Sha256.hash(latest, size, accepted_name)
+  let tried = line_value(record, count, "tried ")
+  if u64(tried) != 0 and hex_equal(tried, accepted_name) {
+    say("head ")
+    var t: u64 = 0
+    while t < 20 and load(u8, tried + 65 + t) != 10 bound 20 { t = t + 1 }
+    Os.out(tried + 65, t)
+    say(" was tried and rolled back; running the installed release\n")
+    return 0
+  }
   let verdict = accept(root, server, latest, size, last, last_sequence, m, null)
   if verdict == 255 { return 0 }
   if verdict != 0 {
@@ -967,14 +999,12 @@ fn update(root: ptr, server: ptr, trial: bool) -> u32 {
     say("; running the installed release\n")
     return 0
   }
-  let accepted_name = stack(32)
-  Sha256.hash(latest, size, accepted_name)
   if Cas.put(root, accepted_name, latest, size) != 0 {
     say_store("refused: the store could not keep the head; running the installed release")
     return 0
   }
   // A new stub for this platform: staged under stubs/<hash>/ and made the record's trial.
-  let running = line_value(record, count, if trial then "trial " else "active ")
+  let running = line_value(record, count, "active ")
   let staged = load(u32, m + 280) != 0 and u64(running) != 0 and not hex_equal(running, m + 240)
   let out = stack(40960)
   if staged {
@@ -1139,17 +1169,25 @@ fn launch_installed(root: ptr, server: ptr, trial: bool, recorded: bool, plays: 
   let record = stack(40960)
   var count = Cas.read_install(root, record)
   if count == 18446744073709551615 {
-    say(if Cas.install_present(root) then "refused REL17: the install record is over 37712 bytes, has a line over 168 bytes or more than 249 lines, or does not end in a newline; write the record as spec/release.md §4 shows\n" else "refused: there is no install record in the store\n")
+    say(if Cas.install_present(root) then "refused REL17: the install record is over 37712 bytes, has a line over 168 bytes or more than 250 lines, or does not end in a newline; write the record as spec/release.md §4 shows\n" else "refused: there is no install record in the store\n")
     return 1
   }
   if count < 15 or not Bytes.equal(record, "puck-install 1\n", 15) {
     say("refused REL17: install record line 1 must be 'puck-install 1'\n")
     return 1
   }
-  let manifest_text = line_value(record, count, "manifest ")
-  let sequence_text = line_value(record, count, "sequence ")
+  var manifest_text = line_value(record, count, "manifest ")
+  var sequence_text = line_value(record, count, "sequence ")
+  var after_name: u8 = 10
+  // A trial runs the release it was staged with, not the one the active stub runs.
+  let tried = if trial then line_value(record, count, "tried ") else null
+  if u64(tried) != 0 {
+    manifest_text = tried
+    sequence_text = tried + 65
+    after_name = 32
+  }
   let manifest = stack(32)
-  if u64(manifest_text) == 0 or u64(sequence_text) == 0 or not Bytes.unhex(manifest, manifest_text, 32) or load(u8, manifest_text + 64) != 10 {
+  if u64(manifest_text) == 0 or u64(sequence_text) == 0 or not Bytes.unhex(manifest, manifest_text, 32) or load(u8, manifest_text + 64) != after_name {
     say("refused REL17: the install record's manifest line must be 'manifest <hash>'\n")
     return 1
   }

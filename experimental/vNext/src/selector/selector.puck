@@ -52,7 +52,7 @@ fn rewrite(root: ptr, record: ptr, count: u64, attempted: bool) -> u32 {
   let out = stack(40960)
   var length: u64 = 0
   var at: u64 = 0
-  while at < count and length <= 40960 - 169 bound 249 {
+  while at < count and length <= 40960 - 169 bound 250 {
     var end = at
     while end < count and load(u8, record + end) != 10 bound 4096 { end = wrap(end + 1) }
     let line = record + at
@@ -215,7 +215,7 @@ fn launch(root: ptr, server: ptr) -> u32 {
   for round in 0..16 {
     let count = Cas.read_install(root, record)
     if count == 18446744073709551615 {
-      say(if Cas.install_present(root) then "refused REL17: the install record is over 37712 bytes, has a line over 168 bytes or more than 249 lines, or does not end in a newline; write the record as spec/release.md §4 shows\n" else "refused: there is no install record\n")
+      say(if Cas.install_present(root) then "refused REL17: the install record is over 37712 bytes, has a line over 168 bytes or more than 250 lines, or does not end in a newline; write the record as spec/release.md §4 shows\n" else "refused: there is no install record\n")
       return 1
     }
     let active = value_of(record, count, "active ")

@@ -352,7 +352,7 @@ public static partial class StubLaws {
     }
     /// <summary>
     /// An install record that is there but not one the stub and selector read (Cas.read_install: over its bound, a line over
-    /// 168 bytes, more than 249 lines, or no newline at its end) is refused as REL17 (spec/release.md §4), not called missing.
+    /// 168 bytes, more than 250 lines, or no newline at its end) is refused as REL17 (spec/release.md §4), not called missing.
     /// </summary>
     [Law("stub/install-unreadable", Slow = true)]
     public static void InstallUnreadable() {

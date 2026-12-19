@@ -138,6 +138,7 @@ public static partial class VectorFiles {
         // CRLF bytes go in a .hex file: git normalizes line endings in .txt files (.gitattributes), which would erase the defect.
         yield return Bad("refuse-crlf", m1.Replace("\n", "\r\n"), "manifest", "REL09", "CRLF line endings") with { Text = false };
         yield return Ok("install-server", (Releases.Install with { Server = "127.0.0.1:7311" }).Text, "install", "an install record that names its channel server, so the stub and the selector need no argument for it");
+        yield return Ok("install-tried", (Releases.Install with { Tried = (Releases.Second.Name, 2) }).Text, "install", "an install record whose trial stub came with release 2: the active stub's release stays 1 until the trial is promoted");
         yield return Bad("refuse-install", Releases.Install.Text.Replace("attempts 0", "attempts 2"), "install", "REL17", "attempts 2");
         yield return Bad("refuse-server", (Releases.Install with { Server = "127.0.0.1:7311" }).Text.Replace("server 127.0.0.1:7311", "server localhost:7311"), "install", "REL17", "a server named by host name, not a.b.c.d:port");
         yield return Bad("refuse-nonce", Releases.Install.Text.Replace("a0000000000000000000000000000001", "a1"), "install", "REL03", "a nonce of one byte");

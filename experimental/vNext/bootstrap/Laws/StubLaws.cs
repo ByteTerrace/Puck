@@ -950,7 +950,7 @@ public static partial class StubLaws {
         Says(Run("run", store, at), 2, $"accepted head 6 {Hex(m6.Name)}\nstaged stub {Hex(Digest.Of(newer))}; restarting into it\n", "a new stub for this platform");
         Assert.Bytes(newer, File.ReadAllBytes(Path.Combine(store, "stubs", Hex(Digest.Of(newer)), Windows ? "puck.exe" : "puck")), "the staged stub");
         var staged = Record();
-        Assert.Equal((m6.Name, 6ul, Digest.Of(newer), 0), (staged.Manifest, staged.Sequence, staged.Trial, staged.Attempts), "the record: the head, and the new stub as its trial");
+        Assert.Equal(((m6.Name, 6ul), 4ul, Digest.Of(newer), 0), (staged.Tried!.Value, staged.Sequence, staged.Trial, staged.Attempts), "the record: the head as the release on trial, with its stub; the active stub's stays");
     }
 
     /// <summary>The selector for this machine, linked once by 'puckc link' as a person would.</summary>

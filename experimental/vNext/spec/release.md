@@ -111,13 +111,14 @@ trial <hash>                      a stub under trial (64 zeros if none)
 attempts <0 or 1>                 trial launches made
 manifest <hash>                   the last verified manifest's name
 sequence <n>                      its sequence
+tried <hash> <n>                  optional: the manifest and sequence of the release whose stub is the trial, or was rolled back
 world <family> <nonce> <hash>     zero or more: a world this machine created, with the 32 hex digits of the nonce it
                                   drew at genesis and its WorldId (spec/input.md §1); sorted by family, then nonce
 checkpoint <WorldId> <hash>       zero or more: the checkpoint a world line's world resumes after (spec/input.md §4); sorted
                                   by WorldId, each once
 ```
 
-A record is at most 37,712 bytes: up to nine header lines, 120 world lines and 120 checkpoint lines, each line at most 168
+A record is at most 37,712 bytes: up to ten header lines, 120 world lines and 120 checkpoint lines, each line at most 168
 bytes and ending in a newline. The stub and the selector refuse a larger or ill-formed one (`REL17`) and never rewrite it in part.
 
 The `world` lines are why a world keeps its identity, and the `checkpoint` lines why it keeps its state. A node that ends
@@ -194,16 +195,25 @@ player's whole install: it places the selector in `<dir>` and runs the first ins
 Stubs live in immutable directories `stubs/<hash>/puck.exe` (Windows) or `stubs/<hash>/puck` (Linux). The selector
 checks the SHA-256 of the stub it launches against the record. With a trial and `attempts 0`, it writes `attempts 1`,
 then launches the trial with `--trial`; a trial that reaches a healthy running node acknowledges by rewriting the record
-(`active` = trial, `previous` = the old active, `trial` zero, `attempts 0`): healthy is the node's judgment, given by
+(`active` = trial, `previous` = the old active, `trial` zero, `attempts 0`, `manifest` and `sequence` from the `tried` line, which
+goes): healthy is the node's judgment, given by
 `host.ready` (`spec/abi.md` §5, entry 27) once its worlds have started and each has completed a tick, and a crash after
 it is the node's or a plan's, not the stub's, so it is not rolled back. Otherwise (the trial exits, crashes or never
 acknowledges, or `attempts` was already 1) the selector clears the trial and launches `active`. No step leaves the
 machine without a launchable stub (the attack on C 11's two renames).
 
+**A stub and its release go together.** A node plan may need what only its release's stub has, so `manifest` and `sequence` stay the
+release the active stub runs while another is tried, and `tried` names the one on trial, which the stub run with `--trial` launches. A
+rollback clears the trial and leaves the line: the active stub goes on with its own release, and a head of that name is not tried again
+(one attempt, for a release that hangs would hold every launch). The next head is accepted over it through its parents (§3), and its
+record has no such line unless it brings a new stub too. A trial asks the channel for nothing, so a head that moves while it starts waits
+for the next launch, and no stub updates while another copy's trial stands in the record (laws `stub/trial-rollback-release` and
+`stub/trial-head-moves`).
+
 ## 5. The stub's own update
 
 A node that accepts a head whose `stub <platform>` differs from its own: fetches and verifies the new stub; calls
-`host.stage_stub`, which writes `stubs/<hash>/` and the record's trial (open: `host.stage_stub` answers failure today;
+`host.stage_stub`, which writes `stubs/<hash>/` and the record's `trial` and `tried` lines (open: `host.stage_stub` answers failure today;
 the stub stages and exits before launching the node); persists its worlds' checkpoints; and returns 2
 from `run`. The stub exits, the selector starts the trial, and the trial joins through the join path (checkpoint and the
 inputs since, `spec/input.md` §4): a stub update is a restart, the one update that is not hot, and the old stub stays
@@ -294,7 +304,7 @@ it: a selector update staged as a trial selector that the old selector launches 
 | `REL14` | `the {kind}'s signature does not verify under the {scheme} key {key}; it was altered or signed by another key, so fetch it again` |
 | `REL15` | `head {sequence} does not reach the last verified manifest {last} through its parents; the channel forked, so refuse it and report` |
 | `REL16` | `head {sequence} is not after the last verified {last}; a channel never goes back, so refuse it` |
-| `REL17` | `install record line {n} is '{line}' but must be '{expected}'; write the record as spec/release.md §4 shows`, and for a record past its bounds `the install record is over 37712 bytes, has a line over 168 bytes or more than 249 lines, or does not end in a newline; write the record as spec/release.md §4 shows` |
+| `REL17` | `install record line {n} is '{line}' but must be '{expected}'; write the record as spec/release.md §4 shows`, and for a record past its bounds `the install record is over 37712 bytes, has a line over 168 bytes or more than 250 lines, or does not end in a newline; write the record as spec/release.md §4 shows` |
 | `REL18` | `{line} names the scheme '{got}', but v1 uses '{expected}' there; write the scheme spec/release.md names` |
 | `REL19` | `the P-384 signature has high S. Fetch the canonical signed bytes` |
 | `REL20` | `the P-384 signature needs r and s in [1, n - 1]` |

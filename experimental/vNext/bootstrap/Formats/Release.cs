@@ -212,10 +212,13 @@ public sealed partial record InstallRecord(string Channel, Digest Active, Digest
     /// <summary>The channel server the stub asks for heads, a.b.c.d:port, or null: a record without one runs offline.</summary>
     public string? Server { get; init; }
 
+    /// <summary>The release whose stub is the trial, or was rolled back: the manifest's name and its sequence. <see cref="Manifest"/> stays the active stub's until the trial is promoted.</summary>
+    public (Digest Manifest, ulong Sequence)? Tried { get; init; }
+
     /// <summary>The installed worlds' checkpoints, sorted by WorldId, each naming a world line's.</summary>
     public Seq<InstalledCheckpoint> Checkpoints { get; init; } = Seq<InstalledCheckpoint>.Empty;
 
-    public string Text => $"puck-install 1\nchannel {Channel}\n{(Server is null ? "" : $"server {Server}\n")}active {Active}\nprevious {Previous}\ntrial {Trial}\nattempts {Attempts}\nmanifest {Manifest}\nsequence {Sequence}\n"
+    public string Text => $"puck-install 1\nchannel {Channel}\n{(Server is null ? "" : $"server {Server}\n")}active {Active}\nprevious {Previous}\ntrial {Trial}\nattempts {Attempts}\nmanifest {Manifest}\nsequence {Sequence}\n{(Tried is { } t ? $"tried {t.Manifest} {t.Sequence}\n" : "")}"
         + string.Concat(Worlds.Select(w => w.Line)) + string.Concat(Checkpoints.Select(c => c.Line));
 
     [System.Text.RegularExpressions.GeneratedRegex("^(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])(\\.(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])){3}:([1-9][0-9]{0,4})$")]
@@ -235,6 +238,10 @@ public sealed partial record InstallRecord(string Channel, Digest Active, Digest
             }
             var r = new InstallRecord(channel, Lines.Hash(c.Take("active", 1)[0]), Lines.Hash(c.Take("previous", 1)[0]), Lines.Hash(c.Take("trial", 1)[0]),
                 (int)Lines.Number(c.Take("attempts", 1)[0]), Lines.Hash(c.Take("manifest", 1)[0]), Lines.Number(c.Take("sequence", 1)[0]), Seq<InstalledWorld>.Empty);
+            if (c.PeekKey == "tried") {
+                var f = c.Take("tried", 2);
+                r = r with { Tried = (Lines.Hash(f[0]), Lines.Number(f[1])) };
+            }
             var worlds = new List<InstalledWorld>();
             while (c.PeekKey == "world") {
                 var f = c.Take("world", 3);
@@ -265,5 +272,5 @@ public sealed partial record InstallRecord(string Channel, Digest Active, Digest
         : (Active, false, this with { Trial = Digest.Zero, Attempts = 0 });
 
     /// <summary>The record a healthy trial writes.</summary>
-    public InstallRecord Healthy() => this with { Previous = Active, Active = Trial, Trial = Digest.Zero, Attempts = 0 };
+    public InstallRecord Healthy() => this with { Previous = Active, Active = Trial, Trial = Digest.Zero, Attempts = 0, Manifest = Tried?.Manifest ?? Manifest, Sequence = Tried?.Sequence ?? Sequence, Tried = null };
 }
