@@ -1,10 +1,96 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
 using Puck.Formats;
 
 namespace Puck.Laws;
 
 public static partial class StubLaws {
+    [DllImport("kernel32.dll")]
+    static extern bool TerminateProcess(SafeProcessHandle process, uint exitCode);
+
+    /// <summary>Interrupt the actual store writes, with no probe in the writer. After its acceptance report, the only
+    /// temporary files this offline slice creates are the snapshot, checkpoint and install record, in that order.</summary>
+    [Law("stub/kill-write-win", Slow = true, Most = 112, Keeps = 32)] // cold link and composition of node and slice
+    public static void KillWrite() {
+        if (!OperatingSystem.IsWindows()) {
+            throw new LawFailure("not run: Windows TerminateProcess required");
+        }
+        using var turn = WinDesk.Turn();
+        var (root, _, _) = NodeStore("kill-write");
+        var random = new Random(2060);
+        Digest? world = null;
+        InstalledCheckpoint? last = null;
+        const int killed = 2060;
+
+        bool Run(int write) {
+            using var p = Start("run", root);
+            try {
+                var lines = Said(p, l => l.Contains(": accepted ", StringComparison.Ordinal));
+                var record = RecordOf(root);
+                world ??= record.Worlds.Single().World;
+                Assert.Equal(world.Value, record.Worlds.Single().World, "the identity survived");
+                var prefix = $"world slice {Hex(world.Value)[..8]}: ";
+                if (last is null) {
+                    Assert.True(lines.Contains(prefix + "accepted 0"), "genesis before the first checkpoint");
+                } else {
+                    var c = Checkpoint.Decode(File.ReadAllBytes(Path.Combine(root, "objects", Hex(last.Checkpoint))));
+                    Assert.True(lines.Contains($"{prefix}resumes after tick {c.Tick} from checkpoint {last.Checkpoint}")
+                        && lines.Contains($"{prefix}accepted {c.Tick}"), $"the last whole checkpoint resumes; it said:\n{string.Join('\n', lines)}");
+                }
+                Thread.Sleep(random.Next(1, 120));
+                if (write < 0) {
+                    var kept = KeptBy(Quit(p), Hex(world.Value)[..8]);
+                    last = new InstalledCheckpoint(world.Value, kept.Name);
+                    Assert.Equal(last, RecordOf(root).Checkpoints.Single(), "clean quit advances the checkpoint");
+                    return true;
+                }
+                if (write == 0) {
+                    Assert.True(TerminateProcess(p.SafeHandle, killed) && p.WaitForExit(10_000) && p.ExitCode == killed, "TerminateProcess during play");
+                    Assert.Equal(record.Text, RecordOf(root).Text, "a kill during play leaves the record alone");
+                    return true;
+                }
+                var tmp = Path.Combine(root, "tmp");
+                var prior = Directory.GetFiles(tmp).ToHashSet();
+                using var watch = new FileSystemWatcher(tmp) { NotifyFilter = NotifyFilters.FileName };
+                var handle = p.SafeHandle;
+                var created = 0;
+                watch.Created += (_, _) => {
+                    if (Interlocked.Increment(ref created) == write) {
+                        TerminateProcess(handle, killed);
+                    }
+                };
+                watch.EnableRaisingEvents = true;
+                RequestQuit(p.Id);
+                Assert.True(p.WaitForExit(20_000) && p.ExitCode is killed or 0, "quit or TerminateProcess during storage");
+                var after = RecordOf(root);
+                last = after.Checkpoints.Single();
+                Assert.Equal(world.Value, last.World, "the checkpoint still belongs to this world");
+                var left = Directory.GetFiles(tmp).Except(prior).SingleOrDefault();
+                if (left is null) {
+                    return false; // the rename won, so the next launch checks the winner before trying again
+                }
+                Assert.Equal(killed, p.ExitCode, "the writer was terminated");
+                Assert.Equal(record.Text, after.Text, "before rename, the old record stands");
+                var bytes = File.ReadAllBytes(left);
+                return write == 2 ? bytes.Length == 191 && Checkpoint.Decode(bytes).World == world
+                    : bytes.Length == record.Text.Length && InstallRecord.Parse(System.Text.Encoding.ASCII.GetString(bytes)).Checkpoints.Single().World == world;
+            } finally {
+                Killed(p);
+            }
+        }
+        Run(0);
+        Run(-1);
+        Run(0);
+        Run(0);
+        foreach (var write in new[] { 2, 3 }) {
+            Assert.True(Enumerable.Range(0, 10).Any(_ => Run(write)), $"caught temporary file {write} before rename");
+        }
+        Run(-1);
+        Run(0);
+    }
+
     // The selector waits on its child. Only signal the stub installed in this law's private directory.
     static void QuitSelected(string exe) {
         int? pid = null;
