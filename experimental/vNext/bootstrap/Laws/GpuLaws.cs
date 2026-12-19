@@ -45,7 +45,8 @@ public static unsafe class GpuLaws {
 
     static byte[] Pixel(byte[] pixels, int x, int y) => pixels[((y * Size + x) * 4)..((y * Size + x) * 4 + 4)];
 
-    static (byte[] Pixels, string Device) Draw(byte[] fragment) {
+    /// <summary>The shape's triangle drawn with a fragment and the push block given (the shape's own when not), read back.</summary>
+    internal static (byte[] Pixels, string Device) Draw(byte[] fragment, float[]? push = null) {
         var vertex = SpirVLaws.Shader("shape", "draw_vertex");
         using var gpu = Gpu.Open();
         var dev = gpu.Device;
@@ -173,7 +174,7 @@ public static unsafe class GpuLaws {
         ri->Colors = color;
         ((delegate* unmanaged<nint, RenderingInfo*, void>)gpu.D("vkCmdBeginRendering"))(cmd, ri);
         ((delegate* unmanaged<nint, uint, ulong, void>)gpu.D("vkCmdBindPipeline"))(cmd, 0, pipeline);
-        fixed (float* p = Push) {
+        fixed (float* p = push ?? Push) {
             ((delegate* unmanaged<nint, ulong, uint, uint, uint, void*, void>)gpu.D("vkCmdPushConstants"))(cmd, layout, 0x1 | 0x10, 0, 32, p);
         }
         ((delegate* unmanaged<nint, uint, uint, uint, uint, void>)gpu.D("vkCmdDraw"))(cmd, 3, 1, 0, 0);

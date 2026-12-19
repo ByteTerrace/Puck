@@ -286,6 +286,46 @@ public static class Int {
         return a >> n;  // an exact arithmetic shift equals the type's own: logical for an unsigned (non-negative) value
     }
 
+    /// <summary>An unsigned word's value, for the operations that read it as bits and not as a number.</summary>
+    static ulong Word(IntType t, BigInteger a) => t is IntType.U16 or IntType.U32 or IntType.U64 ? (ulong)In(t, a) : throw new ArgumentException($"{Name(t)} is no word whose bits are turned or counted");
+
+    /// <summary>The bits moved <paramref name="n"/> places up, or down when <paramref name="right"/>, the ones that leave one end entering at the other. The count is taken modulo the width.</summary>
+    public static BigInteger Rotate(IntType t, BigInteger a, BigInteger n, bool right) {
+        var (x, w) = (Word(t, a), Width(t));
+        var up = (int)((right ? w - (n % w) : n) % w);
+        return Wrap(t, ((BigInteger)x << up) | (x >> (w - up) % 64 & (up == 0 ? 0 : ulong.MaxValue)));
+    }
+
+    /// <summary>The bytes in the other order.</summary>
+    public static BigInteger SwapBytes(IntType t, BigInteger a) {
+        var (x, y) = (Word(t, a), 0UL);
+        for (var i = 0; i < Width(t); i += 8) {
+            y = y << 8 | (x >> i & 255);
+        }
+        return y;
+    }
+
+    /// <summary>How many bits are one.</summary>
+    public static BigInteger Ones(IntType t, BigInteger a) {
+        var n = 0;
+        for (var x = Word(t, a); x != 0; x >>= 1) {
+            n += (int)(x & 1);
+        }
+        return n;
+    }
+
+    /// <summary>The zeros above the highest one; the width when there is none.</summary>
+    public static BigInteger LeadingZeros(IntType t, BigInteger a) => Width(t) - (int)((BigInteger)Word(t, a)).GetBitLength();
+
+    /// <summary>The zeros below the lowest one; the width when there is none.</summary>
+    public static BigInteger TrailingZeros(IntType t, BigInteger a) {
+        var (x, n) = (Word(t, a), 0);
+        while (n < Width(t) && (x >> n & 1) == 0) {
+            n++;
+        }
+        return n;
+    }
+
     static void Count(IntType t, int n) {
         if (n < 0 || n >= Width(t)) {
             throw new Refusal("FIX08", $"shift count {n} is outside [0, {Width(t) - 1}] for {Name(t)}; mask the count or prove its range");

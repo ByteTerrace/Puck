@@ -227,6 +227,9 @@ os module knows nothing of seats. The ring is the node's memory, 64-aligned: a h
 64  events[capacity]   event n lies at n mod capacity: {u16 kind, u16 code, u32 device, i32 value, u32 milliseconds}
 ```
 
+The node sets `capacity` before the platform's first pump. The platform writes nothing while it is zero.
+`milliseconds` counts time since the os module opened, modulo 2³², for latency figures only.
+
 The platform thread writes the event and then `written`; the node reads the event and then writes `read`. A plain aligned
 store releases and a plain load acquires (`spec/pir.md` §3.4), so neither waits. With `written - read = capacity` the
 platform drops the event.

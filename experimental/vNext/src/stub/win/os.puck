@@ -35,6 +35,10 @@ foreign win64 "kernel32.dll" {
   fn CreateThread(security: ptr, stack: u64, start: ptr, parameter: ptr, flags: u32, id: ptr) -> ptr
   fn GetCurrentThreadId() -> u32
   fn GetSystemTimeAsFileTime(time: ptr)
+  fn CreateProcessA(application: ptr, command: ptr, process_security: ptr, thread_security: ptr, inherit: i32, flags: u32, environment: ptr, directory: ptr, startup: ptr, information: ptr) -> i32
+  fn WaitForSingleObject(handle: ptr, milliseconds: u32) -> u32
+  fn GetExitCodeProcess(process: ptr, code: ptr) -> i32
+  fn SetErrorMode(mode: u32) -> u32
 }
 foreign win64 "api-ms-win-core-synch-l1-2-0.dll" {
   fn WaitOnAddress(at: ptr, compare: ptr, size: u64, milliseconds: u32) -> i32
@@ -308,6 +312,66 @@ export fn wait_u32(at: ptr, expected: u32, timeout: u64) -> u32 {
   if GetLastError() == 1460 { return 2 }
   return 0
 }
+
+// Runs the program at path with the arguments (each a zero-terminated string, n of them, one after another at
+// arguments), its standard handles this process's, and waits for it; its exit code, or 0xFFFFFFFF if it could not
+// start. A crash gives the exception's code (0xC0000005 and the like).
+export fn run_program(path: ptr, arguments: ptr, n: u32) -> u32 {
+  // The command line: the path and each argument, quoted.
+  let line = reserve_line()
+  var at: u64 = 0
+  at = quote(line, at, path)
+  var from = arguments
+  for i in 0..n bound 64 {
+    store(u8, line + min(at, 32000), 32)
+    at = quote(line, min(at, 32000) + 1, from)
+    from = from + Bytes_length(from) + 1
+  }
+  store(u8, line + min(at, 32766), 0)
+  let startup = stack(104)
+  store(u32, startup, 104)
+  store(u32, startup + 60, 0x100)
+  store(ptr, startup + 80, GetStdHandle(4294967286))
+  store(ptr, startup + 88, GetStdHandle(4294967285))
+  store(ptr, startup + 96, GetStdHandle(4294967284))
+  let information = stack(24)
+  // A crash ends the child quietly (no error dialog), for the selector to roll it back.
+  SetErrorMode(3)
+  if CreateProcessA(path, line, null, null, 1, 0, null, null, startup, information) == 0 {
+    release(line)
+    return 0xFFFFFFFF
+  }
+  WaitForSingleObject(load(ptr, information), 0xFFFFFFFF)
+  let code = stack(8)
+  GetExitCodeProcess(load(ptr, information), code)
+  CloseHandle(load(ptr, information))
+  CloseHandle(load(ptr, information + 8))
+  release(line)
+  return load(u32, code)
+}
+
+fn reserve_line() -> ptr { return reserve(32768) }
+
+fn Bytes_length(text: ptr) -> u64 {
+  var n: u64 = 0
+  while load(u8, text + n) != 0 and n < 4096 bound 4096 { n = n + 1 }
+  return n
+}
+
+fn quote(line: ptr, from: u64, text: ptr) -> u64 {
+  let n = min(Bytes_length(text), 4096)
+  let at = min(from, 32000)
+  if at + n + 2 >= 32000 { return at }
+  store(u8, line + at, 34)
+  for i in 0..n bound 4096 {
+    store(u8, line + at + 1 + i, load(u8, text + i))
+  }
+  store(u8, line + at + 1 + n, 34)
+  return at + n + 2
+}
+
+// The OS's error for the call that just failed (GetLastError).
+export fn last_error() -> u32 { return GetLastError() }
 
 // A staged stub is executable as written on Windows.
 export fn make_executable(path: ptr) -> bool { return true }

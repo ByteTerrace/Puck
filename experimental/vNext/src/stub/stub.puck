@@ -3,11 +3,14 @@
 // name first), gives the node the HostTable and a read-only boot record, and calls the node's run(host, arena, boot);
 // on 1 it swaps to the plan named by host.next, on 2 it exits for the selector to start the staged stub.
 //
-//   puck run <store> [<server a.b.c.d:port>] [--trial]   the launch, from <store>/install
+//   puck run <store> [<server a.b.c.d:port>] [--trial] [--play <family> <recording>]...
+//                                                         the launch, from <store>/install; each --play starts that family's
+//                                                         world from a recording instead (spec/release.md §4)
 //   puck plan <store> <hash>                              maps a node plan from the store and runs it
 //   puck image <store> <hash> [<ordinal>]                 maps one image with no imports and calls export ordinal as run
 //   puck map <store> <hash>                               maps a plan, counts the unwind rows found, unmaps it, counts again
 //   puck manifest <file> | certificate <file>             parses a release text as the update path does: its name, or the REL refusal
+//   puck first <store> <server> <channel> <own digest>     the first install's acceptance (spec/release.md §4): the selector runs it
 //   puck put <store> <file>                               stores a file under its SHA-256
 //   puck get <store> <hash>                               reads an object back, verified
 //   puck fetch <store> <server> <hash> [<chunk>]          fetches an object into the store, by ranges of chunk bytes
@@ -52,6 +55,18 @@ fn say_refusal(prefix: ptr, code: u32) {
   say("\n")
 }
 
+// A store refusal with the store's noted failure: the operation, the path and the OS's error.
+fn say_store(text: ptr) {
+  say(text)
+  let why = Cas.failure()
+  if load(u8, why) != 0 {
+    say(" (")
+    say(why)
+    say(")")
+  }
+  say("\n")
+}
+
 fn say_http(code: u32) {
   if code >= 1 and code <= 7 {
     say_refusal("CHN", code)
@@ -60,7 +75,7 @@ fn say_http(code: u32) {
   if code == 8 { say("refused: no connection to the server\n") }
   if code == 9 { say("refused PKM20: the bytes do not hash to their name, so nothing was kept\n") }
   if code == 10 { say("refused: the 206's Content-Range is not the range asked for\n") }
-  if code == 11 { say("refused: the store's write failed\n") }
+  if code == 11 { say_store("refused: the store's write failed") }
   if code == 12 { say("refused: the body is larger than the buffer\n") }
   if code >= 100 {
     say("status ")
@@ -86,14 +101,64 @@ entry(start: ptr) -> u32 {
   let has_c = argument(start, 4, c)
   let has_d = argument(start, 5, d)
   if Bytes.equal(verb, "run", 4) and has_a {
-    let trial = (has_b and Bytes.equal(b, "--trial", 8)) or (has_c and Bytes.equal(c, "--trial", 8))
-    let server = if has_b and not Bytes.equal(b, "--trial", 8) then b else null
+    // run <store> [<server>] [--trial] [--play <family> <recording> [--switch <tick> <plan>]...]...
+    // A play is 768 bytes: the family's 64 bytes and length (u32 at 64), the recording's name at 68, the switch count
+    // (u32 at 100), then up to 16 switches from 104, 40 bytes each (u64 tick, the plan).
+    var trial = false
+    var server = null
+    let plays = stack(12288)
+    var played: u32 = 0
+    let word = stack(1024)
+    var i: u32 = 3
+    while i < 64 bound 64 {
+      if not argument(start, i, word) { break }
+      if Bytes.equal(word, "--trial", 8) {
+        trial = true
+        i = i + 1
+      } else {
+        if Bytes.equal(word, "--play", 7) {
+          let entry = plays + u64(min(played, 15)) * 768
+          let family = stack(1024)
+          let digest = stack(1024)
+          if played >= 16 or not argument(start, i + 1, family) or not argument(start, i + 2, digest) or not name(digest, entry + 68) { return usage() }
+          let f = Bytes.length(family, 65)
+          if f == 0 or f > 64 { return usage() }
+          Bytes.copy(entry, family, f)
+          store(u32, entry + 64, u32(f))
+          played = played + 1
+          i = i + 3
+        } else {
+          if Bytes.equal(word, "--switch", 9) {
+            let tick_text = stack(64)
+            let plan_text = stack(1024)
+            if played == 0 or not argument(start, i + 1, tick_text) or not argument(start, i + 2, plan_text) { return usage() }
+            let entry = plays + u64(min(played - 1, 15)) * 768
+            let k = load(u32, entry + 100)
+            let tick = Bytes.number(tick_text, Bytes.length(tick_text, 20))
+            let previous = if k == 0 then 0 else load(u64, entry + 104 + u64(min(k, 16) - 1) * 40)
+            if k >= 16 or tick == 0 or tick == 18446744073709551615 or tick <= previous { return usage() }
+            let at = entry + 104 + u64(k) * 40
+            store(u64, at, tick)
+            if not name(plan_text, at + 8) { return usage() }
+            store(u32, entry + 100, k + 1)
+            i = i + 3
+            continue
+          }
+          if i != 3 { return usage() }
+          Bytes.copy(b, word, 1024)
+          server = b
+          i = i + 1
+        }
+      }
+    }
     if u64(server) != 0 {
       let updated = update(a, server, trial)
       if updated == 2 { return 2 }
     }
-    return launch_installed(a, server, trial)
+    if trial { Host.mark_trial() }
+    return launch_installed(a, server, trial, plays, played)
   }
+  if Bytes.equal(verb, "first", 6) and has_d { return first_install(a, b, c, d) }
   if Bytes.equal(verb, "plan", 5) and has_b { return plan(a, b) }
   if Bytes.equal(verb, "image", 6) and has_b { return image(a, b, if has_c then c else null) }
   if Bytes.equal(verb, "map", 4) and has_b { return map_check(a, b) }
@@ -108,7 +173,7 @@ entry(start: ptr) -> u32 {
 }
 
 fn usage() -> u32 {
-  say("puck run <store> [<server>] [--trial] | plan <store> <hash> | image <store> <hash> [<ordinal>] | map <store> <hash>\n")
+  say("puck run <store> [<server>] [--trial] [--play <family> <recording>]... | plan <store> <hash> | image <store> <hash> [<ordinal>] | map <store> <hash>\n")
   say("     | manifest <file> | certificate <file> | put <store> <file>\n")
   say("     | get <store> <hash> | fetch <store> <server> <hash> [<chunk>] | range <server> <hash> <first> <last>\n")
   say("     | head <server> <channel> [<known> <wait>]\n")
@@ -126,7 +191,7 @@ fn put(root: ptr, path: ptr) -> u32 {
   let writer = stack(1024)
   if not Cas.begin(root, writer) {
     Os.close(file)
-    say("refused: the store's write failed\n")
+    say_store("refused: the store's write failed")
     return 1
   }
   let part = Os.reserve(1048576)
@@ -136,7 +201,7 @@ fn put(root: ptr, path: ptr) -> u32 {
     if got == 18446744073709551615 or (got > 0 and not Cas.part(writer, part, got)) {
       Os.close(file)
       Cas.abandon(writer)
-      say("refused: the store's write failed\n")
+      say_store("refused: the store's write failed")
       return 1
     }
     if got == 0 { break }
@@ -146,7 +211,7 @@ fn put(root: ptr, path: ptr) -> u32 {
   Os.release(part)
   let digest = stack(32)
   if Cas.keep(writer, root, digest) != 0 {
-    say("refused: the store's write failed\n")
+    say_store("refused: the store's write failed")
     return 1
   }
   say("put ")
@@ -174,7 +239,7 @@ fn get(root: ptr, text: ptr) -> u32 {
     return 1
   }
   if code != 0 {
-    say("refused: the store's read failed\n")
+    say_store("refused: the store's read failed")
     return 1
   }
   say("object ")
@@ -284,7 +349,7 @@ fn image(root: ptr, text: ptr, ordinal_text: ptr) -> u32 {
   store(u32, sim + 31, 1)
   Bytes.copy(sim + 35, digest, 32)
   store(u32, sim + 67, 0)
-  return launch(root, one, null, null, 0, 1, null, 0)
+  return launch(root, one, null, null, 0, 1, null, 0, null, 0)
 }
 
 // The whole file at path in fresh pages (at most capacity bytes), its length at count; null if it cannot be read.
@@ -385,7 +450,7 @@ fn map_check(root: ptr, text: ptr) -> u32 {
 fn plan(root: ptr, text: ptr) -> u32 {
   let digest = stack(32)
   if not name(text, digest) { return usage() }
-  return launch(root, null, null, digest, 0, 1, null, 0)
+  return launch(root, null, null, digest, 0, 1, null, 0, null, 0)
 }
 
 // The value after "key " on a line of the count bytes at text, or null.
@@ -400,11 +465,103 @@ fn line_value(text: ptr, count: u64, key: ptr) -> ptr {
   return null
 }
 
+// A played world for the boot record (spec/release.md §4): the recording (a play, as run parses it) in the store and
+// verified; its tag; the WorldId it carries; commands only (INP21); the family's plan from the manifest; and every plan
+// its scheduled switches name in the store. Writes the 168-byte entry, its switch count at 164; 0, or the exit code after
+// a refusal said why.
+fn played_world(root: ptr, text: ptr, size: u64, play: ptr, entry: ptr) -> u32 {
+  let family = u64(min(load(u32, play + 64), 64))
+  let view = stack(8)
+  let length = stack(8)
+  let opened = Cas.open_object(root, play + 68, view, length)
+  if opened != 0 {
+    say("refused: the recording ")
+    say_hex(play + 68, 32)
+    say(if opened == 2 then " does not hash to its name\n" else " is not in the store\n")
+    return 1
+  }
+  let tape = load(ptr, view)
+  let bytes = load(u64, length)
+  if bytes < 50 or not Bytes.equal(tape, "puck.recording.v1", 18) {
+    Cas.drop(tape)
+    say("refused INP01: the recording does not start with its tag, puck.recording.v1\n")
+    return 1
+  }
+  let plan_text = family_plan(text, size, play, family)
+  if u64(plan_text) == 0 or not Bytes.unhex(entry, plan_text, 32) {
+    Cas.drop(tape)
+    say("refused: the manifest names no world plan for the played family\n")
+    return 1
+  }
+  if not Cas.has(root, entry) {
+    Cas.drop(tape)
+    say("refused: the played family's plan ")
+    say_hex(entry, 32)
+    say(" is not in the store\n")
+    return 1
+  }
+  let walked = commands_only(tape, bytes)
+  if walked != 0 {
+    Cas.drop(tape)
+    if walked == 1 { say("refused INP01: the recording ends inside a tick\n") }
+    if walked == 2 { say("refused INP21: the recording holds a switch; a recording holds commands only, so name the switch with --switch\n") }
+    return 1
+  }
+  let k = min(load(u32, play + 100), 16)
+  for s in 0..k bound 16 {
+    let scheduled = play + 104 + u64(s) * 40
+    if not Cas.has(root, scheduled + 8) {
+      Cas.drop(tape)
+      say("refused: the switch at tick ")
+      say_number(load(u64, scheduled))
+      say(" names plan ")
+      say_hex(scheduled + 8, 32)
+      say(", which is not in the store\n")
+      return 1
+    }
+  }
+  Bytes.copy(entry + 32, tape + 18, 32)
+  Bytes.copy(entry + 64, play + 68, 32)
+  store(u32, entry + 96, u32(family))
+  Bytes.fill(entry + 100, 0, 68)
+  Bytes.copy(entry + 100, play, family)
+  store(u32, entry + 164, k)
+  Cas.drop(tape)
+  return 0
+}
+
+// Walks a recording's TickInputs (spec/input.md §2) from byte 50: 0 when every tick holds commands only, 1 when a tick
+// ends past the bytes, 2 when one holds a switch, route, sample, event or acknowledgement (INP21).
+fn commands_only(tape: ptr, bytes: u64) -> u32 {
+  var at: u64 = 50
+  while at < bytes bound 1048576 {
+    if wrap(bytes - at) < 9 { return 1 }
+    if load(u8, tape + wrap(at + 8)) != 0 { return 2 }
+    at = wrap(at + 9)
+    // routes, commands {u16 seat, u16 length, bytes}, samples, events, acks: only commands may be there.
+    for part in 0..5 {
+      if at >= bytes or wrap(bytes - at) < 2 { return 1 }
+      let n = u64(load(u16, tape + at))
+      at = wrap(at + 2)
+      if part != 1 and n != 0 { return 2 }
+      for k in 0..n bound 65536 {
+        if at >= bytes or wrap(bytes - at) < 4 { return 1 }
+        let record = 4 + u64(load(u16, tape + wrap(at + 2)))
+        if wrap(bytes - at) < record { return 1 }
+        at = wrap(at + record)
+      }
+    }
+  }
+  return 0
+}
+
 // Whether one of the first n record lines (128 bytes each: the family's 64 bytes and length, the nonce, the WorldId)
 // is of the family of count bytes at family.
-fn has_family(lines: ptr, n: u32, family: ptr, count: u64) -> bool {
+fn has_family(lines: ptr, n: u32, family: ptr, count: u64) -> bool { return has_family_in(lines, n, 128, family, count) }
+
+fn has_family_in(lines: ptr, n: u32, stride: u64, family: ptr, count: u64) -> bool {
   for i in 0..n bound 120 {
-    let line = lines + u64(i) * 128
+    let line = lines + u64(i) * min(stride, 1024)
     if u64(load(u32, line + 64)) == count and Bytes.equal(line, family, min(count, 64)) { return true }
   }
   return false
@@ -528,16 +685,20 @@ fn check_signer(root: ptr, server: ptr, text: ptr, m: ptr) -> u32 {
 // spec/release.md §3 for the head's size bytes at head against the last verified manifest (last, last_sequence): 0 to
 // accept it, 255 when it is that manifest (nothing to do), a REL number, 120 for a closure object that is not its line
 // (PKM20) or 200 when the channel gave an object the walk or the closure needs no bytes.
-fn accept(root: ptr, server: ptr, latest: ptr, size: u64, last: ptr, last_sequence: u64, m: ptr) -> u32 {
+fn accept(root: ptr, server: ptr, latest: ptr, size: u64, last: ptr, last_sequence: u64, m: ptr, pinned: ptr) -> u32 {
   let lines = Os.reserve(1048576)
   let parsed = Release.manifest(latest, size, lines, 65536, platform_name(), m)
   if parsed != 0 { return parsed }
+  // The first install: the head's stub for this platform must be the digest pinned out of band, checked before
+  // anything is fetched; there is no last manifest to follow.
+  if u64(pinned) != 0 and (load(u32, m + 280) == 0 or not Bytes.equal(m + 240, pinned, 32)) { return 230 }
   let signer = check_signer(root, server, latest, m)
   if signer != 0 { return signer }
   let accepted_name = stack(32)
   Sha256.hash(latest, size, accepted_name)
   if Bytes.equal(accepted_name, last, 32) { return 255 }
   let sequence = load(u64, m + 16)
+  if u64(pinned) != 0 { return closure(root, server, latest, lines, m) }
   if sequence <= last_sequence { return 16 }
   if sequence == last_sequence + 1 {
     if not Bytes.equal(m + 24, last, 32) { return 15 }
@@ -568,6 +729,12 @@ fn accept(root: ptr, server: ptr, latest: ptr, size: u64, last: ptr, last_sequen
     }
     if not reached { return 15 }
   }
+  return closure(root, server, latest, lines, m)
+}
+
+// Step 4 of spec/release.md §3: every closure object this machine needs, fetched by hash, its size its line's; 0, 120
+// (PKM20) or 200.
+fn closure(root: ptr, server: ptr, latest: ptr, lines: ptr, m: ptr) -> u32 {
   // Step 4: every closure object this machine needs, fetched by hash, its size its line's.
   let first = load(u32, m + 288)
   let signer_line = load(u32, m + 292)
@@ -693,7 +860,7 @@ fn update(root: ptr, server: ptr, trial: bool) -> u32 {
   }
   let size = load(u64, info + 8)
   let m = stack(512)
-  let verdict = accept(root, server, latest, size, last, last_sequence, m)
+  let verdict = accept(root, server, latest, size, last, last_sequence, m, null)
   if verdict == 255 { return 0 }
   if verdict != 0 {
     if verdict == 120 { say("refused PKM20") }
@@ -709,7 +876,7 @@ fn update(root: ptr, server: ptr, trial: bool) -> u32 {
   let accepted_name = stack(32)
   Sha256.hash(latest, size, accepted_name)
   if Cas.put(root, accepted_name, latest, size) != 0 {
-    say("refused: the store could not keep the head; running the installed release\n")
+    say_store("refused: the store could not keep the head; running the installed release")
     return 0
   }
   // A new stub for this platform: staged under stubs/<hash>/ and made the record's trial.
@@ -733,7 +900,7 @@ fn update(root: ptr, server: ptr, trial: bool) -> u32 {
     let view = stack(8)
     let length = stack(8)
     if Cas.open_object(root, m + 240, view, length) != 0 or not Cas.write_record(root, relative, load(ptr, view), load(u64, length)) {
-      say("refused: the stub could not be staged; running the installed release\n")
+      say_store("refused: the stub could not be staged; running the installed release")
       return 0
     }
     let full = stack(1024)
@@ -744,7 +911,7 @@ fn update(root: ptr, server: ptr, trial: bool) -> u32 {
   }
   let length = record_with(record, count, accepted_name, load(u64, m + 16), if staged then m + 240 else null, out)
   if not Cas.write_record(root, "install", out, length) {
-    say("refused: the install record could not be written; running the installed release\n")
+    say_store("refused: the install record could not be written; running the installed release")
     return 0
   }
   say("accepted head ")
@@ -759,6 +926,62 @@ fn update(root: ptr, server: ptr, trial: bool) -> u32 {
     return 2
   }
   return 1
+}
+
+// The first install (spec/release.md §4): the channel's head accepted under the compiled-in root, its stub for this
+// platform the pinned digest (this stub's own), its closure fetched, and the install record written; a refused head
+// writes nothing.
+fn first_install(root: ptr, server: ptr, channel: ptr, own_text: ptr) -> u32 {
+  let own = stack(32)
+  if not name(own_text, own) { return usage() }
+  let latest = Os.reserve(1048576)
+  let info = stack(128)
+  let code = Http.head_of(server, channel, null, 0, latest, 1048576, info)
+  if code != 0 {
+    say("refused: the channel gave no head (")
+    say_number(u64(code))
+    say(")\n")
+    return 1
+  }
+  let size = load(u64, info + 8)
+  let m = stack(512)
+  let zero = stack(32)
+  let verdict = accept(root, server, latest, size, zero, 0, m, own)
+  if verdict != 0 {
+    if verdict == 230 { say("refused: the head's stub for this platform is not the pinned digest\n") }
+    if verdict == 120 { say("refused PKM20\n") }
+    if verdict == 200 { say("refused: the channel gave no bytes for an object the head needs\n") }
+    if verdict < 100 { say_refusal("REL", verdict) }
+    return 1
+  }
+  let accepted_name = stack(32)
+  Sha256.hash(latest, size, accepted_name)
+  if Cas.put(root, accepted_name, latest, size) != 0 {
+    say_store("refused: the store could not keep the head")
+    return 1
+  }
+  let out = stack(1024)
+  var n = Bytes.append(out, 0, "puck-install 1\nchannel ")
+  n = Bytes.append(out, u32(min(n, 512)), channel)
+  n = Bytes.append(out, u32(min(n, 600)), "\nactive ")
+  Bytes.copy(out + min(n, 700), own_text, 64)
+  n = min(n, 700) + 64
+  n = Bytes.append(out, u32(n), "\nprevious 0000000000000000000000000000000000000000000000000000000000000000\ntrial 0000000000000000000000000000000000000000000000000000000000000000\nattempts 0\nmanifest ")
+  Bytes.hex(out + min(n, 900), accepted_name, 32)
+  n = min(n, 900) + 64
+  n = Bytes.append(out, u32(n), "\nsequence ")
+  n = wrap(min(n, 980) + Bytes.decimal(out + min(n, 980), load(u64, m + 16)))
+  n = Bytes.append(out, u32(min(n, 1010)), "\n")
+  if not Cas.write_record(root, "install", out, n) {
+    say_store("refused: the install record could not be written")
+    return 1
+  }
+  say("installed head ")
+  say_number(load(u64, m + 16))
+  say(" ")
+  say_hex(accepted_name, 32)
+  say("\n")
+  return 0
 }
 
 // Whether 64 hex digits at text spell the 32 bytes at bytes.
@@ -781,7 +1004,7 @@ fn family_plan(text: ptr, size: u64, family: ptr, length: u64) -> ptr {
 
 // The launch: the install record's manifest (the last one the node verified), its node plan for this platform, and
 // its world plans for the boot record.
-fn launch_installed(root: ptr, server: ptr, trial: bool) -> u32 {
+fn launch_installed(root: ptr, server: ptr, trial: bool, plays: ptr, played: u32) -> u32 {
   let record = stack(4096)
   let count = Cas.read_record(root, "install", record, 4095)
   if count == 18446744073709551615 {
@@ -822,6 +1045,12 @@ fn launch_installed(root: ptr, server: ptr, trial: bool) -> u32 {
     return 1
   }
   if u64(server) != 0 { Host.set_channel(server) }
+  // Each replay, checked before anything is written (spec/release.md §4): a refused one leaves the record as it was.
+  let playing = stack(2688)
+  for p in 0..played bound 16 {
+    let refused = played_world(root, text, size, plays + u64(p) * 768, playing + u64(p) * 168)
+    if refused != 0 { return refused }
+  }
   // The worlds to run: each 'world <family> <nonce> <WorldId>' line of the install record keeps a world this machine
   // created (spec/release.md §4); a family the manifest lists with no line is born here: the stub draws its nonce,
   // computes its WorldId and writes the line before run. Nothing draws a nonce for a world that has one.
@@ -859,7 +1088,7 @@ fn launch_installed(root: ptr, server: ptr, trial: bool) -> u32 {
     if wrap(size - at) > 6 and Bytes.equal(text + at, "world ", 6) {
       var f: u64 = 0
       while f < 64 and wrap(wrap(at + 6) + f) < size and load(u8, text + at + 6 + f) != 32 bound 64 { f = wrap(f + 1) }
-      if f > 0 and not has_family(lines, kept, text + at + 6, f) {
+      if f > 0 and not has_family(lines, kept, text + at + 6, f) and not has_family_in(plays, played, 768, text + at + 6, f) {
         let line = lines + u64(kept) * 128
         Bytes.copy(line, text + at + 6, f)
         store(u32, line + 64, u32(min(f, 64)))
@@ -877,16 +1106,18 @@ fn launch_installed(root: ptr, server: ptr, trial: bool) -> u32 {
   if kept > had {
     sort_lines(lines, kept)
     if not rewrite(root, record, count, lines, kept) {
-      say("refused: the install record could not be written\n")
+      say_store("refused: the install record could not be written")
       return 1
     }
   }
-  // The boot record's worlds: each line whose family the manifest gives a plan.
+  // The boot record's worlds: each line whose family the manifest gives a plan, but a played family's, which is the
+  // recording's world instead.
   let worlds = Os.reserve(8192)
   var n: u32 = 0
   for i in 0..kept bound 120 {
     let line = lines + u64(i) * 128
     let family = u64(min(load(u32, line + 64), 64))
+    if has_family_in(plays, played, 768, line, family) { continue }
     let plan_text = family_plan(text, size, line, family)
     let entry = worlds + u64(n) * 168
     if n < 48 and u64(plan_text) != 0 and Bytes.unhex(entry, plan_text, 32) {
@@ -896,9 +1127,13 @@ fn launch_installed(root: ptr, server: ptr, trial: bool) -> u32 {
       n = n + 1
     }
   }
+  for p in 0..played bound 16 {
+    Bytes.copy(worlds + u64(min(n, 47)) * 168, playing + u64(p) * 168, 168)
+    n = min(wrap(n + 1), 48)
+  }
   sort_worlds(worlds, n)
   let reason: u32 = if trial or had > 0 then 2 else 1
-  let code = launch(root, null, manifest, node, sequence, reason, worlds, n)
+  let code = launch(root, null, manifest, node, sequence, reason, worlds, n, plays, played)
   Cas.drop(text)
   return code
 }
@@ -906,12 +1141,18 @@ fn launch_installed(root: ptr, server: ptr, trial: bool) -> u32 {
 // The boot record (spec/abi.md §1, bootstrap/Formats/Boot.cs), read-only once written: a 96-byte header, then n world
 // entries of 168 bytes (the world plan, the WorldId, the recording or zero, the family's length and its 64 bytes,
 // zero), already sorted by family then identity.
-fn boot(manifest: ptr, sequence: u64, node: ptr, ordinal: u32, reason: u32, worlds: ptr, n: u32) -> ptr {
+fn boot(manifest: ptr, sequence: u64, node: ptr, ordinal: u32, reason: u32, worlds: ptr, n: u32, plays: ptr, played: u32) -> ptr {
   let count = min(n, 48)
-  let record = Os.reserve(8192)
+  var total: u64 = 0
+  for i in 0..count bound 48 {
+    total = wrap(total + u64(min(load(u32, worlds + u64(i) * 168 + 164), 16)))
+  }
+  let size = wrap(96 + 168 * u64(count) + wrap(40 * total))
+  let pages = (wrap(size + 4095)) / 4096 * 4096
+  let record = Os.reserve(pages)
   if u64(record) == 0 { return null }
   store(u32, record, 1)
-  store(u32, record + 4, 96 + 168 * count)
+  store(u32, record + 4, wrap(u32(size)))
   store(u32, record + 8, reason)
   store(u32, record + 12, ordinal)
   store(u64, record + 16, sequence)
@@ -919,7 +1160,22 @@ fn boot(manifest: ptr, sequence: u64, node: ptr, ordinal: u32, reason: u32, worl
   if u64(node) != 0 { Bytes.copy(record + 56, node, 32) }
   store(u32, record + 88, count)
   if u64(worlds) != 0 { Bytes.copy(record + 96, worlds, u64(count) * 168) }
-  if not Os.protect(record, 8192, false) { return null }
+  // Each world's scheduled switches, in the order of the worlds: a played family's, from its play.
+  var at = 96 + 168 * u64(count)
+  for i in 0..count bound 48 {
+    let entry = worlds + u64(i) * 168
+    let k = u64(min(load(u32, entry + 164), 16))
+    if k > 0 {
+      for p in 0..played bound 16 {
+        let play = plays + u64(p) * 768
+        if load(u32, play + 64) == load(u32, entry + 96) and Bytes.equal(play, entry + 100, u64(min(load(u32, play + 64), 64))) {
+          Bytes.copy(record + min(at, 65536), play + 104, k * 40)
+        }
+      }
+      at = wrap(at + k * 40)
+    }
+  }
+  if not Os.protect(record, pages, false) { return null }
   return record
 }
 
@@ -959,7 +1215,7 @@ fn sort_worlds(worlds: ptr, n: u32) {
 // Maps the plan (given as bytes, or by its name in the store), runs it, and follows swaps; gives the process's exit code.
 // A swap (run gave 1) closes the gates and waits for every worker to park (Host.swap_begin), maps the plan host.next
 // named, makes it the one that runs (Host.swap_end) and only then unmaps the old one.
-fn launch(root: ptr, given: ptr, manifest: ptr, named: ptr, sequence: u64, first_reason: u32, worlds: ptr, n: u32) -> u32 {
+fn launch(root: ptr, given: ptr, manifest: ptr, named: ptr, sequence: u64, first_reason: u32, worlds: ptr, n: u32, plays: ptr, played: u32) -> u32 {
   let host = Host.table(root)
   if u64(host) == 0 {
     say("refused: the HostTable's pages\n")
@@ -1036,7 +1292,7 @@ fn launch(root: ptr, given: ptr, manifest: ptr, named: ptr, sequence: u64, first
       Map.unmap(retiring)
     }
     retiring = load(ptr, mapping)
-    let record = boot(manifest, sequence, if plain then null else current, Plan.run_ordinal(bytes), reason, worlds, n)
+    let record = boot(manifest, sequence, if plain then null else current, Plan.run_ordinal(bytes), reason, worlds, n, plays, played)
     if u64(record) == 0 {
       say("refused: the boot record's pages\n")
       return 1

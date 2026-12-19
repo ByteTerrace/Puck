@@ -34,6 +34,9 @@ Each rebuild logs the stages and elapsed milliseconds from the write.
 Every frame begins `push rbp; mov rbp, rsp` and carries Windows unwind data made by the code that makes the prologue
 (`X64/Emitter.cs`, `Frame`); law `x86/walk` walks emitted frames by `RtlVirtualUnwind` and by the `rbp` chain.
 
+**Bits.** A rotate by a constant is `rorx` with an immediate, and any other `rol` or `ror` by `cl`, whose register is saved around it.
+`bswap` of a word that was just loaded, or that is then stored, is one `movbe` with the memory.
+
 **Inlining.** A call is replaced by its callee's body in the CPU code of an image or a program, after checking, so every range
 the checker proved stands. Sizes are in operations as the budget counts them (`spec/budget.md` §2), each once, however often it runs:
 
@@ -61,7 +64,7 @@ current module count if larger). The managed heap stops at 512 MiB.
 `front/` (the language, one planted error per diagnostic, its fix applied until the program checks, damaged files, references
 and arrays at their descriptor's offsets, proofs put to the interpreter), `pir/slice-lowers-to-shape`, `x86/` (the arithmetic
 vectors, random operands and random programs against the reference evaluator and interpreter, every call watched for a lost
-register, buffers of every size to 256 bytes, 128-bit integers against .NET's, a four-word product against the instructions one
+register, buffers of every size to 256 bytes, 128-bit integers against .NET's, rotates, byte order and bit counts against `BitOperations` and `BinaryPrimitives` (on the GPU too, `gpu/bits-readback`), a four-word product against the instructions one
 would write by hand, calls, thunks, probes, walks, the golden trace from mapped images), `atomic/` (the operations
 against `Interlocked`, under contention, and the store-buffer litmus), `products/` (the
 plan vectors with the model's hashes and counts, world and node, migrations, imports, programs), `inline/` (the model, imports, arms

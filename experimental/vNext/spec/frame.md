@@ -86,7 +86,7 @@ Every SPIR-V module the compiler emits is:
 - Free of dynamically indexed `Function`-storage arrays (they spill to local memory). Each array index must be an
   in-range constant, including for an array inside a struct or reached through successive access chains.
 - Free of undefined behaviour the compiler can see: division by a value not proved non-zero, `OpSDiv` of `MIN / -1`,
-  shifts by a count not proved in `[0, 31]`, an index not proved in range (the compiler emits a guard where it cannot
+  shifts by a count not proved in `[0, 31]` (a constant, or a value a constant masks to it), an index not proved in range (the compiler emits a guard where it cannot
   prove one), reads of undefined values.
 - **Race-free:** a compute invocation writes only locations no other invocation reads or writes (writes proved disjoint
   from every access of other invocations), or reads only immutable inputs and writes separate outputs. Graphics stages

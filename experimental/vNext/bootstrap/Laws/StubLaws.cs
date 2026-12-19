@@ -95,8 +95,26 @@ public static partial class StubLaws {
         return (p.ExitCode, output.GetAwaiter().GetResult());
     }
 
+    /// <summary>
+    /// The laws' stores and programs live under the machine's own temporary directory, not the checkout: a store tests the
+    /// stub, not the checkout's filesystem (WSL's drvfs, say). The directory goes when the runner exits.
+    /// </summary>
+    static readonly string Scratch = MakeScratch();
+
+    static string MakeScratch() {
+        var root = Path.Combine(Path.GetTempPath(), $"puck-stub-laws-{Environment.ProcessId}");
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => {
+            try {
+                Directory.Delete(root, recursive: true);
+            } catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
+                // A stub still holding a file leaves it for the OS's own cleaning.
+            }
+        };
+        return root;
+    }
+
     internal static string Fresh(string name) {
-        var dir = Path.Combine(AppContext.BaseDirectory, "stub", name);
+        var dir = Path.Combine(Scratch, name);
         if (Directory.Exists(dir)) {
             Directory.Delete(dir, recursive: true);
         }
@@ -944,6 +962,402 @@ public static partial class StubLaws {
         Assert.Equal((m6.Name, 6ul, Digest.Of(newer), 0), (staged.Manifest, staged.Sequence, staged.Trial, staged.Attempts), "the record: the head, and the new stub as its trial");
     }
 
+    /// <summary>The selector for this machine, linked once by 'puckc link' as a person would.</summary>
+    static readonly Lazy<string> Selector = new(() => {
+        var dir = Fresh("selector-program");
+        var path = Path.Combine(dir, Windows ? "selector.exe" : "selector");
+        string[] args = ["link", Path.Combine(Src, "std"), Path.Combine(Src, "stub", "gates.puck"), Path.Combine(Src, "stub", "cas.puck"), Path.Combine(Src, "stub", "http.puck"),
+            Path.Combine(Src, "stub", Windows ? "win" : "linux"), Path.Combine(Src, "selector"), "--platform", Windows ? "windows" : "linux", .. (Windows ? new[] { "--subsystem", "gui" } : []), "--out", path];
+        Assert.Equal(0, Compiler.Program.Main(args), "puckc link of the selector");
+        if (!OperatingSystem.IsWindows()) {
+            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+        return path;
+    });
+
+    static Ran Select(params string[] args) {
+        var start = new ProcessStartInfo(Selector.Value) { RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true };
+        foreach (var a in args) {
+            start.ArgumentList.Add(a);
+        }
+        using var p = Process.Start(start)!;
+        var output = p.StandardOutput.ReadToEndAsync();
+        if (!p.WaitForExit(120_000)) {
+            p.Kill(true);
+            throw new LawFailure($"selector {string.Join(' ', args)} did not exit within two minutes");
+        }
+        return new Ran(p.ExitCode, output.GetAwaiter().GetResult());
+    }
+
+    /// <summary>A store installed at release 1 of a node whose run is given, with stubs/ holding the stubs given.</summary>
+    static async Task<(string Store, Manifest M1, ChannelServer Server, string At)> Installed(string name, string run, string active, string trial, params (string Hex, byte[] Bytes)[] stubs) {
+        var dir = Fresh(name);
+        var serverStore = new Channel.Store(Path.Combine(dir, "server"));
+        var server = new ChannelServer(serverStore, Releases.Root, () => 1_800_000_000);
+        var port = server.Start(new IPEndPoint(IPAddress.Loopback, 0)).Port;
+        await using var client = new ChannelClient("127.0.0.1", port);
+        var image = ImageOf(Compile($"module Node1\nexport fn run(host: Host, arena: ptr, boot: ptr) -> u32 {{\n{run}\n}}\n"), "Node1");
+        var code = new[] { new CodeEntry(Digest.Of(image), Seq<CodeSlot>.Empty) };
+        var mine = Windows ? "win" : "linux";
+        var (stubOfMine, _) = stubs.Length > 0 ? stubs[0] : ("", Array.Empty<byte>());
+        var m1 = await new Publisher(client, "test", Releases.Cert, Releases.SignerSecret).PublishAsync(new Release(
+            [(mine, stubs.Length > 0 ? stubs[0].Bytes : Encoding.ASCII.GetBytes("a stub"))], [(mine, NodePlan(code, 0, Os).Encode())], [], [image]));
+        var store = Path.Combine(dir, "store");
+        foreach (var f in Directory.GetFiles(Path.Combine(dir, "server", "objects"))) {
+            Put(store, File.ReadAllBytes(f));
+        }
+        foreach (var (hex, bytes) in stubs) {
+            var folder = Directory.CreateDirectory(Path.Combine(store, "stubs", hex)).FullName;
+            File.WriteAllBytes(Path.Combine(folder, Windows ? "puck.exe" : "puck"), bytes);
+            if (!OperatingSystem.IsWindows()) {
+                File.SetUnixFileMode(Path.Combine(folder, "puck"), UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            }
+        }
+        if (active.Length > 0) {
+            File.WriteAllText(Path.Combine(store, "install"), $"puck-install 1\nchannel test\nactive {active}\nprevious {new string('0', 64)}\ntrial {trial}\nattempts 0\nmanifest {Hex(m1.Name)}\nsequence 1\n");
+        }
+        return (store, m1, server, $"127.0.0.1:{port}");
+    }
+
+    static InstallRecord RecordOf(string store) => InstallRecord.Parse(File.ReadAllText(Path.Combine(store, "install")));
+
+    /// <summary>The stub the laws run, and a second one: its bytes and 16 zeros, another name for the same program.</summary>
+    static (string Hex, byte[] Bytes) StubA => (Hex(Digest.Of(File.ReadAllBytes(Linked.Value))), File.ReadAllBytes(Linked.Value));
+    static (string Hex, byte[] Bytes) StubB {
+        get {
+            byte[] b = [.. File.ReadAllBytes(Linked.Value), .. new byte[16]];
+            return (Hex(Digest.Of(b)), b);
+        }
+    }
+
+    /// <summary>
+    /// The selector promotes a trial on ready (spec/release.md §4 and §5, abi.md §5 entry 27): the record's trial stub runs
+    /// once with --trial, its node calls host.ready, the trial makes itself the active stub (the old one previous, the
+    /// trial and its attempts cleared), and the selector gives the trial's exit code.
+    /// </summary>
+    [Law("stub/selector-promote", Slow = true)]
+    public static void SelectorPromote() => SelectorPromoteAsync().GetAwaiter().GetResult();
+
+    static async Task SelectorPromoteAsync() {
+        var (a, b) = (StubA, StubB);
+        var (store, _, server, _) = await Installed("selector-promote", "  host.ready()\n  host.log(\"release 1, ready\", 16)\n  return 0", a.Hex, b.Hex, a, b);
+        await using (server) {
+            Says(Select(store), 0, "release 1, ready\n", "the selector runs the trial, which becomes ready");
+            var r = RecordOf(store);
+            Assert.Equal((b.Hex, a.Hex, new string('0', 64), 0), (r.Active.ToString(), r.Previous.ToString(), r.Trial.ToString(), r.Attempts), "the trial is active, the old stub previous");
+            Says(Select(store), 0, "release 1, ready\n", "the promoted stub runs as the active one");
+        }
+    }
+
+    /// <summary>
+    /// A trial that never calls ready is rolled back (spec/release.md §4): it runs once, exits without promoting itself,
+    /// and the selector clears the trial and runs the active stub.
+    /// </summary>
+    [Law("stub/selector-rollback", Slow = true)]
+    public static void SelectorRollback() => SelectorRollbackAsync().GetAwaiter().GetResult();
+
+    static async Task SelectorRollbackAsync() {
+        var (a, b) = (StubA, StubB);
+        var (store, _, server, _) = await Installed("selector-rollback", "  host.log(\"release 1\", 9)\n  return 0", a.Hex, b.Hex, a, b);
+        await using (server) {
+            Says(Select(store), 0, $"release 1\nrolled back the trial stub {b.Hex}\nrelease 1\n", "the trial ran, never ready, and was rolled back");
+            var r = RecordOf(store);
+            Assert.Equal((a.Hex, new string('0', 64), 0), (r.Active.ToString(), r.Trial.ToString(), r.Attempts), "the active stub stays, the trial is cleared");
+        }
+    }
+
+    /// <summary>
+    /// A trial that crashes before ready is rolled back, and the active stub runs; a node that crashes after ready has
+    /// already promoted its stub, and a crash is not the stub's to roll back.
+    /// </summary>
+    [Law("stub/selector-crash", Slow = true)]
+    public static void SelectorCrash() => SelectorCrashAsync().GetAwaiter().GetResult();
+
+    static async Task SelectorCrashAsync() {
+        var a = StubA;
+        var crasher = File.ReadAllBytes(LinkProgram("crasher", "module Crasher\nimport Os\nentry(start: ptr) -> u32 {\n  return load(u32, ptr(u64(8)))\n}\n"));
+        var c = (Hex(Digest.Of(crasher)), crasher);
+        var (store, _, server, _) = await Installed("selector-crash", "  host.log(\"release 1\", 9)\n  return 0", a.Hex, c.Item1, a, c);
+        await using (server) {
+            Says(Select(store), 0, $"rolled back the trial stub {c.Item1}\nrelease 1\n", "the crashed trial is rolled back");
+            var r = RecordOf(store);
+            Assert.Equal((a.Hex, new string('0', 64), 0), (r.Active.ToString(), r.Trial.ToString(), r.Attempts), "the record after the crash");
+        }
+        var b = StubB;
+        var (late, _, lateServer, _) = await Installed("selector-crash-after-ready", "  host.ready()\n  return load(u32, ptr(u64(8)))", a.Hex, b.Hex, a, b);
+        await using (lateServer) {
+            var ran = Select(late);
+            Assert.True(ran.Exit != 0 && ran.Output == "", $"a node that crashes after ready ends the run (exit {ran.Exit}, '{ran.Output}')");
+            Assert.Equal(b.Hex, RecordOf(late).Active.ToString(), "and its stub stays promoted: no stub rollback");
+        }
+    }
+
+    /// <summary>
+    /// The first install (spec/release.md §4): the stub of a digest pinned out of band is fetched and checked, accepts the
+    /// channel's head under its compiled-in root, writes the record and is kept under stubs/; the selector then runs it.
+    /// A head whose stub for this platform is not the pinned digest, and a digest the channel lacks, are refused, and
+    /// nothing is written.
+    /// </summary>
+    [Law("stub/first-install", Slow = true)]
+    public static void FirstInstall() => FirstInstallAsync().GetAwaiter().GetResult();
+
+    static async Task FirstInstallAsync() {
+        var (a, b) = (StubA, StubB);
+        var (store, m1, server, at) = await Installed("first-install", "  host.log(\"release 1\", 9)\n  return 0", "", "", a);
+        await using (server) {
+            foreach (var d in Directory.GetDirectories(store)) {
+                Directory.Delete(d, recursive: true);
+            }
+            var serverStore = new Channel.Store(Path.Combine(Path.GetDirectoryName(store)!, "server"));
+            await serverStore.PutAsync(b.Bytes);
+            Says(Select("install", store, at, "test", b.Hex), 1, "refused: the head's stub for this platform is not the pinned digest\nrefused: the first install's head was not accepted\n", "a pinned digest the head does not name");
+            Assert.True(!File.Exists(Path.Combine(store, "install")) && !Directory.Exists(Path.Combine(store, "stubs")), "nothing written: no record, no stubs");
+            Says(Select("install", store, at, "test", Hex(Digest.Of("no such stub"u8.ToArray()))), 1, "refused: the channel gave no stub for the pinned digest\n", "a digest the channel lacks");
+            Says(Select("install", store, at, "test", a.Hex), 0, $"installed head 1 {Hex(m1.Name)}\ninstalled stub {a.Hex}\n", "the first install");
+            var r = RecordOf(store);
+            Assert.Equal((a.Hex, m1.Name, 1ul, new string('0', 64)), (r.Active.ToString(), r.Manifest, r.Sequence, r.Trial.ToString()), "the record the first install wrote");
+            Assert.Bytes(a.Bytes, File.ReadAllBytes(Path.Combine(store, "stubs", a.Hex, Windows ? "puck.exe" : "puck")), "the installed stub");
+            Says(Select(store, at), 0, "release 1\n", "the selector runs the installed stub");
+        }
+    }
+
+    /// <summary>A node plan of one image whose pools are code and scratch (the rest 0), as M3 declares them.</summary>
+    static byte[] PooledPlan(byte[] image, ulong code, ulong scratch) {
+        var budget = new Budget(0, 0, 0, 0, 0, 0, 64 * 1024, 0, Seq<TimeTarget>.Empty) {
+            MaxWorlds = 16,
+            MaxRetiring = 2,
+            Pools = new NodePool[] { new("code", code), new("gpu", 0), new("scratch", scratch), new("staging", 0), new("worlds", 0) },
+        };
+        return (NodePlan(new[] { new CodeEntry(Digest.Of(image), Seq<CodeSlot>.Empty) }, 0) with { Budget = budget }).Encode();
+    }
+
+    /// <summary>The stub's committed bytes from outside, sampled until it exits: private commit on Windows, private resident on Linux.</summary>
+    static List<long> Sampled(params string[] args) {
+        using var p = Start(args);
+        var output = p.StandardOutput.ReadToEndAsync();
+        var samples = new List<long>();
+        while (!p.WaitForExit(5)) {
+            try {
+                p.Refresh();
+                samples.Add(OperatingSystem.IsWindows() ? p.PrivateMemorySize64 : PrivateResident(p.Id));
+            } catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) {
+                break;
+            }
+        }
+        Assert.Equal(0, p.ExitCode, $"the measured run's exit code: {output.GetAwaiter().GetResult()}");
+        return samples;
+    }
+
+    static long PrivateResident(int pid) {
+        long kb = 0;
+        foreach (var line in File.ReadLines($"/proc/{pid}/smaps_rollup")) {
+            if (line.StartsWith("Private_Clean:", StringComparison.Ordinal) || line.StartsWith("Private_Dirty:", StringComparison.Ordinal)) {
+                kb += long.Parse(line.Split(' ', StringSplitOptions.RemoveEmptyEntries)[1], System.Globalization.CultureInfo.InvariantCulture);
+            }
+        }
+        return kb * 1024;
+    }
+
+    /// <summary>
+    /// M3 for the stub: a long run's whole-process committed bytes stay inside the plan's declared pools plus the stub's
+    /// own fixed overhead. The overhead is a node that reserves nothing and waits; the long run commits its whole scratch
+    /// pool, keeps a worker calling quiescent, and maps, calls and unmaps a world plan 2,000 times. Its peak stays within
+    /// the overhead and the declared pools, and its last quarter is no higher than its first: nothing grows.
+    /// </summary>
+    [Law("stub/committed", Slow = true)]
+    public static void Committed() {
+        const ulong CodePool = 2 << 20, ScratchPool = 4 << 20;
+        var a = Compile("module WorldA\nexport fn seven() -> u32 {\n  let s = stack(64)\n  store(u32, s, 7)\n  return load(u32, s)\n}\n");
+        var b = Compile("module WorldB\nexport fn eight() -> u32 { return 8 }\n");
+        var (imageA, imageB) = (ImageOf(a, "WorldA"), ImageOf(b, "WorldB"));
+        var world = WorldPlan(imageA, imageB);
+        var idle = ImageOf(Compile("""
+            module Idle
+            export fn run(host: Host, arena: ptr, boot: ptr) -> u32 {
+              host.seal()
+              host.wait(arena + 8, 0, 1500000000)
+              return 0
+            }
+            """), "Idle");
+        var busy = ImageOf(Compile($$"""
+            module Busy
+            foreign puck { fn probe() -> u32 }
+            const world: [u8; 32] = ({{Table(Digest.Of(world))}})
+            export fn run(host: Host, arena: ptr, boot: ptr) -> u32 {
+              let scratch = host.reserve(2, 4194304)
+              if u64(scratch) == 0 or host.commit(scratch, 4194304) != 0 { return 9 }
+              for i in 0..1024 {
+                store(u64, scratch + u64(i) * 4096, u64(i))
+              }
+              host.seal()
+              if host.thread(1, 0, 65536) == 0 { return 8 }
+              let handle = stack(8)
+              for round in 0..2000 {
+                if host.map(address(world), handle) != 0 { return 7 }
+                if probe(host.export(load(u64, handle), 2, 0)) != 7 { return 6 }
+                host.unmap(load(u64, handle))
+                host.quiescent()
+                if round % 50 == 0 { host.wait(arena + 8, 0, 2000000) }
+              }
+              exchange(u32, arena + 16, 1)
+              host.wait(arena + 8, 0, 50000000)
+              return 0
+            }
+            export fn worker(host: Host, arena: ptr, argument: u64) -> u32 {
+              for i in 0..100000 {
+                if add(u32, arena + 16, 0) == 1 { break }
+                host.quiescent()
+                host.wait(arena + 8, 0, 1000000)
+              }
+              return 0
+            }
+            """), "Busy");
+        var store = Path.Combine(Fresh("committed"), "store");
+        var (idlePlan, busyPlan) = (PooledPlan(idle, CodePool, ScratchPool), PooledPlan(busy, CodePool, ScratchPool));
+        foreach (var x in new[] { imageA, imageB, world, idle, busy, idlePlan, busyPlan, Empty.Encode() }) {
+            Put(store, x);
+        }
+        var overhead = Sampled("plan", store, Hex(Digest.Of(idlePlan))).Max();
+        var run = Sampled("plan", store, Hex(Digest.Of(busyPlan)));
+        Assert.True(run.Count >= 8, $"the long run was sampled {run.Count} times");
+        var peak = run.Max();
+        var quarter = run.Count / 4;
+        var (early, late) = (run.Skip(quarter / 2).Take(quarter).Max(), run.Skip(run.Count - quarter).Max());
+        const long Declared = (long)(CodePool + ScratchPool);
+        Console.WriteLine($"stub/committed: fixed overhead {overhead / 1024} KiB; long run peak {peak / 1024} KiB over {run.Count} samples; declared pools {Declared / 1024} KiB (code {CodePool / 1024}, scratch {ScratchPool / 1024}); first quarter {early / 1024} KiB, last {late / 1024} KiB");
+        Assert.True(peak <= overhead + Declared, $"the peak {peak} is within the overhead {overhead} and the declared pools {Declared}");
+        Assert.True(late <= early + (64 << 10), $"nothing grows: the last quarter's {late} against the first's {early}");
+    }
+
+    /// <summary>A store with a release whose manifest names the world plan given for family slice, and a node that keeps its boot record.</summary>
+    static (string Store, byte[][] Put, string Head) PlayStore(string name, byte[] worldPlan) {
+        var n = Nodes.Make();
+        var store = Path.Combine(Fresh(name), "store");
+        n.PutAll(store);
+        Put(store, worldPlan);
+        var zero = new string('0', 64);
+        var platform = Windows ? "win" : "linux";
+        var manifest = Encoding.ASCII.GetBytes($"puck-release 1\nchannel test\nsequence 3\nparent {zero}\nstub linux {zero} 0\nstub win {zero} 0\nnode {platform} {Hex(n.FirstName)} {n.First.Length}\nworld slice {Hex(Digest.Of(worldPlan))} {worldPlan.Length}\nsigner {zero}\nsignature ecdsa-p384-sha384 {new string('0', 192)}\n");
+        Put(store, manifest);
+        var head = $"puck-install 1\nchannel test\nactive {Hex(Digest.Of("the active stub"u8.ToArray()))}\nprevious {zero}\ntrial {zero}\nattempts 0\nmanifest {Hex(Digest.Of(manifest))}\nsequence 3\n";
+        File.WriteAllText(Path.Combine(store, "install"), head);
+        return (store, [n.First, n.Second, n.FirstImage, n.SecondImage, n.LibImage, manifest, worldPlan], head);
+    }
+
+    static byte[] Recorded(Digest world, int ticks, bool withSwitch = false) => new Recording(world, Enumerable.Range(1, ticks).Select(t =>
+        TickInput.Empty((ulong)t) with { Commands = new[] { new Command(0, [1, 0, 2, 0, 0, 0]) }, Switch = withSwitch && t == 2 ? Plans.Constant.Hash : null }).ToArray()).Encode();
+
+    /// <summary>
+    /// A replay's boot world (spec/release.md §4, abi.md §1): 'puck run <store> --play slice <recording> --switch ...' puts
+    /// the recording, the WorldId it carries and the scheduled switches in the slice's boot world, in place of a world the
+    /// record would make; the record is untouched, so the next plain run is the installed world again.
+    /// </summary>
+    [Law("stub/play-boot", Slow = true)]
+    public static void PlayBoot() {
+        var worldPlan = WorldPlan(Encoding.ASCII.GetBytes("a"), Encoding.ASCII.GetBytes("b"));
+        var (store, put, head) = PlayStore("play-boot", worldPlan);
+        var recordedIn = WorldId.Make(Digest.Of(Convert.FromHexString(Releases.Root)), "slice", new byte[16]);
+        var recording = Recorded(recordedIn, 3);
+        Put(store, recording);
+        var (planA, planB) = (Plans.Constant.Encode(), Plans.Slice.Encode());
+        Put(store, planA);
+        Put(store, planB);
+        Says(Run("run", store, "--play", "slice", Hex(Digest.Of(recording)), "--switch", "5", Hex(Digest.Of(planA)), "--switch", "9", Hex(Digest.Of(planB))), 0, Ran2, "puck run --play with two switches");
+        var first = Kept(store, [.. put, recording, planA, planB]).Single(b => b.NodePlan == Nodes.Make().FirstName);
+        var w = first.Worlds.Single();
+        Assert.Equal(("slice", Digest.Of(worldPlan), recordedIn, Digest.Of(recording)), (w.Family, w.Plan, w.World, w.Recording), "the slice's boot world: the manifest's plan, the recording's WorldId, the recording");
+        Assert.Equal("5 9", string.Join(' ', w.Switches.Select(s => s.Tick)), "the scheduled switches' ticks");
+        Assert.Equal((Digest.Of(planA), Digest.Of(planB)), (w.Switches[0].Plan, w.Switches[1].Plan), "and their plans");
+        Assert.Equal(head, File.ReadAllText(Path.Combine(store, "install")), "the record is untouched: no world line");
+    }
+
+    /// <summary>A replay is refused before run (spec/release.md §4): a recording the store lacks, a switch's plan it lacks,
+    /// a recording holding a switch (INP21), a family the manifest has no plan for, and --switch without --play.</summary>
+    [Law("stub/play-refusals", Slow = true)]
+    public static void PlayRefusals() {
+        var worldPlan = WorldPlan(Encoding.ASCII.GetBytes("a"), Encoding.ASCII.GetBytes("b"));
+        var (store, _, head) = PlayStore("play-refusals", worldPlan);
+        var world = WorldId.Make(Digest.Of(Convert.FromHexString(Releases.Root)), "slice", new byte[16]);
+        var recording = Recorded(world, 3);
+        var absent = Hex(Digest.Of(recording));
+        Says(Run("run", store, "--play", "slice", absent), 1, $"refused: the recording {absent} is not in the store\n", "a recording the store lacks");
+        Put(store, recording);
+        var plan = Hex(Digest.Of(Plans.Constant.Encode()));
+        Says(Run("run", store, "--play", "slice", absent, "--switch", "5", plan), 1, $"refused: the switch at tick 5 names plan {plan}, which is not in the store\n", "a switch's plan the store lacks");
+        var switched = Recorded(world, 3, withSwitch: true);
+        Put(store, switched);
+        Says(Run("run", store, "--play", "slice", Hex(Digest.Of(switched))), 1, "refused INP21: the recording holds a switch; a recording holds commands only, so name the switch with --switch\n", "a recording holding a switch");
+        Says(Run("run", store, "--play", "zone", absent), 1, "refused: the manifest names no world plan for the played family\n", "a family the manifest has no plan for");
+        Assert.Equal(2, Run("run", store, "--switch", "5", plan).Exit, "--switch without --play is a usage error");
+        Assert.Equal(head, File.ReadAllText(Path.Combine(store, "install")), "the record is untouched by every refusal");
+    }
+
+    /// <summary>
+    /// The golden trace's recording played through the real stub: the node composed for this OS, the slice composed by
+    /// puckc, 'puck run <store> --play slice <recording>'. The node's per-tick lines (world slice <id>: tick <t> chain <hex>
+    /// state <hex>) equal NodeLaws.Model over the same real composed plans, and with '--switch 301 <the constant edit>'
+    /// they follow the model's switch. slice-trace.txt stays the spec's vector over stand-in plans: it pins the chain and
+    /// hash formulas, which node/golden-trace checks in process; real plan hashes move with every compiler change, so the
+    /// real stub is checked against the model, and M2 across machines compares the machines with each other and with it.
+    /// </summary>
+    [Law("stub/play-trace", Slow = true)]
+    public static void PlayTrace() {
+        var (first, constant) = (Slices.First.Worlds.Single(), Slices.Constant.Worlds.Single());
+        var root = Path.Combine(Fresh("play-trace"), "store");
+        foreach (var (key, bytes) in MappedModules.Node.Value.Products.Concat(Slices.First.Products).Concat(Slices.Constant.Products)) {
+            Put(root, bytes);
+        }
+        Put(root, NodeLaws.Product.Plan.Encode());
+        Put(root, first.Plan.Encode());
+        Put(root, constant.Plan.Encode());
+        var zero = new string('0', 64);
+        var platform = Windows ? "win" : "linux";
+        var manifest = Encoding.ASCII.GetBytes($"puck-release 1\nchannel test\nsequence 1\nparent {zero}\nstub linux {zero} 0\nstub win {zero} 0\nnode {platform} {NodeLaws.Product.Plan.Hash} {NodeLaws.Product.Plan.Encode().Length}\nworld slice {first.Plan.Hash} {first.Plan.Encode().Length}\nsigner {zero}\nsignature ecdsa-p384-sha384 {new string('0', 192)}\n");
+        Put(root, manifest);
+        File.WriteAllText(Path.Combine(root, "install"), $"puck-install 1\nchannel test\nactive {Hex(Digest.Of("the active stub"u8.ToArray()))}\nprevious {zero}\ntrial {zero}\nattempts 0\nmanifest {Hex(Digest.Of(manifest))}\nsequence 1\n");
+        var recording = NodeLaws.Record(Slice.World, Trace.Ticks);
+        var tape = recording.Encode();
+        Put(root, tape);
+        var id = Hex(Slice.World)[..8];
+        var said = "";
+        List<string> Ticks(params string[] extra) {
+            using var p = Start(["run", root, "--play", "slice", Hex(Digest.Of(tape)), .. extra]);
+            var lines = new List<string>();
+            var watch = Stopwatch.StartNew();
+            try {
+                while (watch.Elapsed < TimeSpan.FromSeconds(60)) {
+                    var line = p.StandardOutput.ReadLineAsync();
+                    if (!line.Wait(TimeSpan.FromSeconds(20)) || line.Result is null) {
+                        break;
+                    }
+                    lines.Add(line.Result);
+                    if (line.Result.Contains("its recording is played", StringComparison.Ordinal)) {
+                        break;
+                    }
+                }
+            } finally {
+                var ended = p.HasExited ? $" (the stub exited {p.ExitCode})" : "";
+                p.Kill(true);
+                p.WaitForExit(10_000);
+                said = string.Join(" | ", lines.Take(4)) + ended;
+            }
+            return [.. lines.Where(l => l.StartsWith($"world slice {id}: tick ", StringComparison.Ordinal))];
+        }
+        string Line(NodeLaws.Seen s) => $"world slice {id}: tick {s.Tick} chain {s.Chain} state {s.State}";
+        var plain = Ticks();
+        if (plain.Count == 0) {
+            throw new LawFailure($"not run: the node gave no per-tick lines for the recorded world (the node job's side: its per-tick log, and its HostTable hash since entry 27); it said: {(said.Trim().Length == 0 ? "nothing" : said)}");
+        }
+        var model = NodeLaws.Model(Slice.World, recording, new NodeLaws.Leg(0, first, "0.004")).Skip(1).Select(Line).ToList();
+        Assert.Equal(string.Join('\n', model), string.Join('\n', plain), "every tick of the replay is the model's, over the real plans");
+        var switched = Ticks("--switch", Trace.SwitchAt.ToString(System.Globalization.CultureInfo.InvariantCulture), Hex(constant.Plan.Hash));
+        var withSwitch = NodeLaws.Model(Slice.World, recording, new NodeLaws.Leg(0, first, "0.004"), new NodeLaws.Leg(Trace.SwitchAt, constant, "0.006")).Skip(1).Select(Line).ToList();
+        if (switched.Count > (int)Trace.SwitchAt && switched[(int)Trace.SwitchAt - 1] == model[(int)Trace.SwitchAt - 1]) {
+            throw new LawFailure("not run: the node does not yet take a boot world's scheduled switches (the node job's side)");
+        }
+        Assert.Equal(string.Join('\n', withSwitch), string.Join('\n', switched), "with --switch at 301, every tick is the model's with its switch");
+    }
+
     /// <summary>
     /// The map refuses before anything runs (spec/image.md §5): bytes that are not an image, an object that does not hash to
     /// its name, a slot paired with the wrong kind (PKM21), a target of another interface (PKM22) or signature (PKM23);
@@ -1009,6 +1423,14 @@ public static partial class StubLaws {
         Says(Run("get", store, name), 1, $"refused PKM20: the bytes of {name} do not hash to it\n", "bytes changed on disk");
         File.Delete(path);
         Says(Run("get", store, name), 1, "absent\n", "an object the store lacks");
+
+        // A store whose tmp is a file cannot write: the refusal names the operation, the path and the OS's error.
+        var broken = Path.Combine(dir, "broken");
+        Directory.CreateDirectory(Path.Combine(broken, "objects"));
+        File.WriteAllText(Path.Combine(broken, "tmp"), "not a directory");
+        var refused = Run("put", broken, file);
+        Assert.Equal(1, refused.Exit, "a put into a broken store");
+        Assert.True(Regex.IsMatch(refused.Output, @"^refused: the store's write failed \(create .*broken/tmp/[0-9a-f]{32}: OS error [1-9][0-9]*\)\n$"), $"it names the operation, the path and the OS's error: {refused.Output}");
 
         var big = Path.Combine(dir, "big");
         string bigName;

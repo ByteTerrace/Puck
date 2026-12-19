@@ -75,7 +75,7 @@ that `run` returns; the node's arena stays the node's own state. Little-endian; 
 Boot, 8-aligned
 off       field
 0         u32 version = 1
-4         u32 size                the record's bytes: 96 + 168 n
+4         u32 size                the record's bytes: 96 + 168 n + 40 s, s the switches of every world
 8         u32 reason              1 fresh: the first node of this install; 2 restart: the stub started again;
                                   3 switch: 'run' returned 1 and this is the plan 'host.next' named, with its arena migrated
                                   and the worlds pool as it was left
@@ -91,9 +91,12 @@ off       field
   64      D   recording           what its seats play (spec/input.md §2), or zero: its seats are devices
   96      u32 family length       1 to 64
   100     bytes[64] family        UTF-8, zero-padded
-  164     u32 0
+  164     u32 k                   the switches scheduled for this world
+then each world's k switches, in the order of the worlds, 40 bytes each, ticks ascending and above 0, each once:
+  0       u64 tick                the tick the world runs under the plan from
+  8       D   plan                the plan, which the node offers at boot so that it prepares, acknowledges and switches at that
+                                  tick through the usual path (spec/input.md §6)
 ```
-
 A node that cannot read it returns 0 from `run` after logging `ABI06`.
 
 ## 2. Foreign thunks
@@ -218,10 +221,12 @@ with `PKM25`.
 | 24 | `spawn` | `fn(ptr,ptr,u64)->u32` | product digest, arguments (UTF-8, NUL-separated), length → a handle-table id for the worker process, 0 on failure |
 | 25 | `install` | `fn(ptr,u64)->u32` | manifest digest, sequence → persists the last verified head in the install record, atomically; 0 ok |
 | 26 | `cpu` | `fn()->u64` | CPU feature bits: bit 0 SHA extensions, bit 1 AVX-512F; the x86-64-v3 baseline is assumed |
+| 27 | `ready` | `fn()->()` | the node is healthy: it calls this once, after it has started its worlds and completed its first tick. A trial stub promotes itself in the install record then (`spec/release.md` §5); otherwise it does nothing |
 
 The **interface hash** is `SHA-256(tag("puck.host.v1") ‖ T)`, where `T` is the table above as text: one line per entry,
-`<i> <name> <signature>\n`, in index order (`0 log fn(ptr,u64)->()\n1 now_ns fn()->u64\n…`). The node compares it with
-the hash it was compiled against before it touches any entry, and refuses to start on a mismatch (`ABI01`). Changing the
+`<i> <name> <signature>\n`, in index order (`0 log fn(ptr,u64)->()\n1 now_ns fn()->u64\n…`). The compiler derives
+`host_interface_hash` (`lang.md` §5) from the table it uses for host calls. The node compares the header with
+this constant before it touches any entry and refuses to start on a mismatch (`ABI01`). Changing the
 table is the one update that is not hot: it needs a stub restart.
 
 ## 6. Gates, safe points and park

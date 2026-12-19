@@ -249,12 +249,11 @@ public sealed partial class Checker {
         if (Find(name) is { } v) {
             return ReadOf(v, s.Span);
         }
-        if (constants.ContainsKey(name)) {
-            var value = Constant(name, s.Span);
-            if (tables.ContainsKey(name)) {
-                return Bad("T011", s.Span, $"'{name}' is a table; read one element", Insert(s.Span.End, "[0]"));
-            }
-            return value;
+        if (name == HostHash || constants.ContainsKey(name)) {
+            var value = name == HostHash ? UnknownValue : Constant(name, s.Span);
+            return name == HostHash || tables.ContainsKey(name)
+                ? Bad("T011", s.Span, $"'{name}' is a table; read one element", Insert(s.Span.End, "[0]"))
+                : value;
         }
         if (declared.TryGetValue(name, out var other)) {
             return Bad("N008", s.Span, $"'{name}' is {other.What}, not a value", functions.TryGetValue(name, out var f) && f.Parameters.Count == 0 ? Insert(s.Span.End, "()") : Stand(s.Span, "0"));
@@ -429,10 +428,7 @@ public sealed partial class Checker {
             return UnknownValue;
         }
         var name = s.Nodes[0].Kind == SyntaxKind.Name ? s.Nodes[0].Text : "";
-        if (constants.ContainsKey(name)) {
-            Constant(name, s.Nodes[0].Span);
-        }
-        if (!tables.TryGetValue(name, out var table)) {
+        if (ResolveTable(name, s.Nodes[0].Span) is not { } table) {
             var from = Bind(s.Nodes[0], null);
             if (from is MemoryRead { Type: Ty.Array array } place) {
                 return Indexed(s, place, array);
@@ -454,6 +450,9 @@ public sealed partial class Checker {
         }
         if (where is Where.Shader or Where.Push) {
             return Bad("E003", s.Span, "a shader cannot read a table yet; compute the value, or push it", Stand(s.Span, "0"));
+        }
+        if (name == HostHash) {
+            Node(s.Span, "it reads the HostTable interface hash");
         }
         current.OutsideGpu ??= (s.Span, "a table");
         var ty = new Ty.Plain(table.Element);

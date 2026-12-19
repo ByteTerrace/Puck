@@ -183,7 +183,7 @@ public static class X64Programs {
                     if (IsFixed(t)) {
                         Def(t, $"{Pick("neg", "abs")} %{Value(t)}");
                     } else if (t != "bool" && IsInt(t)) {
-                        Def(t, $"not %{Value(t)}");
+                        Def(t, t is not ("u32" or "u64") || rng.Next(3) == 0 ? $"not %{Value(t)}" : rng.Next(2) == 0 ? $"{Pick("rotl", "rotr")} %{Value(t)}, %{Value(t)}" : $"{Pick("bswap", "popcount", "lzcnt", "tzcnt")} %{Value(t)}");
                     }
                     break;
             }

@@ -404,7 +404,7 @@ public sealed class Parser {
                 }
                 return new Const(One(type), lanes.ToArray());
             }
-            case "add" or "sub" or "mul" or "div" or "rem" or "min" or "max" or "and" or "or" or "xor" or "shl" or "shr": {
+            case "add" or "sub" or "mul" or "div" or "rem" or "min" or "max" or "and" or "or" or "xor" or "shl" or "shr" or "rotl" or "rotr": {
                 var mode = Mode.Proved;
                 if (Accept(".")) {
                     var m = Take(T.Word, "'wrap' or 'sat'");
@@ -434,7 +434,7 @@ public sealed class Parser {
                 var b = Use();
                 return new Binary(One(Types.Broadcast(a.Type, b.Type)), Enum.Parse<Arith>(op.Text, true), mode, a, b);
             }
-            case "neg" or "abs" or "not": {
+            case "neg" or "abs" or "not" or "bswap" or "popcount" or "lzcnt" or "tzcnt": {
                 var a = Use();
                 return new Unary(One(a.Type), Enum.Parse<UnaryOp>(op.Text, true), a);
             }
