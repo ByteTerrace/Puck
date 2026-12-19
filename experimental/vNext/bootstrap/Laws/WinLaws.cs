@@ -42,9 +42,13 @@ public static partial class StubLaws {
         var slice = Build([new Source("slice.puck", FrontLaws.Fixture("slice"))], true);
         var world = slice.Worlds.Single().Plan;
         Assert.Equal(16u, world.PresentSize, "two fixed coordinates");
+        var frame = slice.Worlds.Single().Bytes[world.FrameProgram];
+        if (test == 5) {
+            frame = WithResource(FrameProgram.Decode(frame)).Encode();
+        }
         var dir = Path.Combine(Paths.Root, "bootstrap", "Laws", "Win");
         var source = File.ReadAllText(Path.Combine(dir, "Driver.puck")) +
-            $"\nconst test: u32 = {test}\nconst program: [u8; 32] = ({Table(world.FrameProgram)})\nconst schema: [u8; 32] = ({Table(world.PresentSchema)})\n";
+            $"\nconst test: u32 = {test}\nconst program: [u8; 32] = ({Table(Digest.Of(frame))})\nconst schema: [u8; 32] = ({Table(world.PresentSchema)})\n";
         var os = SourceFile(Path.Combine(Src, "os", "os.puck"));
         var gpu = SourceFile(Path.Combine(Src, "gpu", "gpu.puck"));
         var win = Path.Combine(Src, "os", "win", "win.puck");
@@ -64,6 +68,7 @@ public static partial class StubLaws {
             File.WriteAllBytes(Path.Combine(objects, id.ToString()), bytes);
         }
         File.WriteAllBytes(Path.Combine(objects, Digest.Of(plan).ToString()), plan);
+        if (test == 5) { Put(store, frame); }
         var (exit, output) = RunProgram(Linked.Value, "plan", store, Digest.Of(plan).ToString());
         Console.Write(output);
         Assert.Equal(0, exit, "GUI stub exit");
@@ -165,8 +170,15 @@ public static partial class StubLaws {
             Console.WriteLine($"{label}: {r.Word(count)} observations, {intervals.Length} consecutive intervals, " +
                 $"median {(intervals.Length > 0 ? intervals[intervals.Length / 2] : 0):F3} ms");
             if ((r.Features & mask) != 0) {
+                if (mask == 16) {
+                    Console.WriteLine($"scan-out domain {r.Word(176)}, id {r.Long(168)}, offered {r.Word(184)}");
+                    Assert.True(Enumerable.Range(0, (int)r.Word(184)).Any(i => r.Word(6208 + 4 * i) == r.Word(176) &&
+                        r.Long(6272 + 8 * i) == r.Long(168)), "the swapchain advertised the chosen timing domain");
+                }
                 Assert.True(intervals.Length > 10, $"{label} records consecutive frames");
-                Assert.True(Math.Abs((double)observations[^1].Ns - r.Long(2656)) < 1e9, $"{label} in host nanoseconds");
+                if (mask == 1 || r.Word(176) is 1 or 3) {
+                    Assert.True(Math.Abs((double)observations[^1].Ns - r.Long(2656)) < 1e9, $"{label} in host nanoseconds");
+                }
             }
         }
         Assert.True(r.Long(120) >= 290 && gaps.Max(g => g.Ms) < 150, "frame session within bounds");
@@ -176,5 +188,63 @@ public static partial class StubLaws {
         Assert.Equal((960UL << 32) | 540, extent, "swapchain follows the last resize");
         Assert.True(r.Word(108) == 1 && r.Word(112) > 1 && builds > r.Word(112) && builds <= 5, "bounded rebuilds for both resizes");
         Assert.Equal(builds - 1, r.Word(132), "all old swapchains retired");
+    }
+
+    // The workload of gpu-linux/resource-barriers with the compiled slice's own shaders.
+    static FrameProgram WithResource(FrameProgram slice) {
+        var draw = slice.Passes[0];
+        var constants = new ByteWriter();
+        foreach (var x in new float[] { 0, 0, .5f, 0, 1, 0, 1, .5f, .5f, .5f, 0, 0, 1, 1 }) {
+            constants.F32(x);
+        }
+        var start = (uint)slice.Constants.Length;
+        PushSource[] From(uint at) => [new(PushSource.Constant, 0, 2, at, 0), new(PushSource.Constant, 8, 1, at + 8, 0), new(PushSource.Constant, 16, 4, at + 12, 0)];
+        return slice with {
+            Resources = new FrameResource[] { new(1, TexelFormat.Rgba8Unorm, 64, 64, 0, Usage.ColorTarget | Usage.CopySource, 0) },
+            Passes = new FramePass[] {
+                draw with { Target = 0, Clear = new float[] { 1, 0, 0, 1 }, Push = From(start) },
+                draw with { Target = 0, Load = 1, Push = From(start + 28), Barriers = new FrameBarrier[] { new(0, Access.ColorWrite, Access.ColorWrite) } },
+                draw,
+            },
+            Constants = [.. slice.Constants, .. constants.ToArray()],
+        };
+    }
+
+    [Law("gpu-win/resource-barriers", Slow = true)]
+    public static void ResourceBarriers() {
+        var r = Run(5);
+        Assert.Equal(0xff0000ffu, r.Word(192), "red clear");
+        Assert.Equal(0xff00ff00u, r.Word(196), "green first draw survives the second pass");
+        Assert.Equal(0xffff0000u, r.Word(200), "blue second draw");
+    }
+
+    [Law("gpu-win/validated", Slow = true)]
+    public static void Validated() {
+        if (!OperatingSystem.IsWindows()) {
+            throw new LawFailure("not run: Win32 desktop required");
+        }
+        var start = new System.Diagnostics.ProcessStartInfo("dotnet", [Path.Combine(AppContext.BaseDirectory, "Puck.Laws.dll"),
+            "gpu-win/shape", "gpu-win/resource-barriers", "gpu-win/present"]) {
+            RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false,
+        };
+        start.Environment["VK_INSTANCE_LAYERS"] = "VK_LAYER_KHRONOS_validation";
+        start.Environment["VK_LAYER_VALIDATE_SYNC"] = "1";
+        start.Environment["VK_LAYER_REPORT_FLAGS"] = "error,warn,info";
+        using var process = System.Diagnostics.Process.Start(start)!;
+        var output = process.StandardOutput.ReadToEndAsync();
+        var errors = process.StandardError.ReadToEndAsync();
+        if (!process.WaitForExit(180_000)) {
+            process.Kill(true);
+            throw new LawFailure("the validated run did not end in 180 s");
+        }
+        var lines = (output.Result + errors.Result).Split('\n');
+        var reports = lines.Where(l => l.StartsWith("Validation Error", StringComparison.Ordinal) ||
+            l.StartsWith("Validation Warning", StringComparison.Ordinal) || l.StartsWith("Validation Performance Warning", StringComparison.Ordinal)).ToList();
+        Assert.True(reports.Count == 0, $"Khronos reports {reports.Count}: {string.Join(" | ", reports.Distinct().Take(5))}");
+        Assert.True(process.ExitCode == 0 && lines.Any(l => l.StartsWith("3 of 3 laws hold", StringComparison.Ordinal)),
+            string.Join(" | ", lines.Where(l => l.StartsWith("FAIL", StringComparison.Ordinal))));
+        Assert.True(lines.Count(l => l.Contains("validate_sync", StringComparison.OrdinalIgnoreCase)) >= 3,
+            $"missing confirmation of synchronization validation: {string.Join(" | ", lines.Take(12))}");
+        Console.WriteLine("validated: shape, resource barriers and present with synchronization validation, zero reports");
     }
 }

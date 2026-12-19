@@ -141,8 +141,16 @@ fn views(host: Host, gpu: ptr, p: ptr) -> bool {
     store(i64, r + 144, 32768)
     store(i64, r + 152, 32768)
     if Gpu.begin_view(host, gpu) != 16 or Gpu.execute(host, gpu, p, r, 32768, 16) != 0 { return false }
+    if test == 5 and Gpu.copy_resource(host, gpu, p, 0, 1) != 0 { return false }
     let pixels = Gpu.end_view(host, gpu)
     if pixels == null { return false }
+    if test == 5 {
+      let image = pixels + 256 * 256 * 4
+      store(u32, gpu + report + 192, load(u32, image + (6 * 64 + 6) * 4))
+      store(u32, gpu + report + 196, load(u32, image + (29 * 64 + 32) * 4))
+      store(u32, gpu + report + 200, load(u32, image + (45 * 64 + 48) * 4))
+      return true
+    }
     let sample = gpu + report + 64 + i * 12
     store(u32, sample, load(u32, pixels + (158 * 256 + 160) * 4))
     store(u32, sample + 4, load(u32, pixels + (190 * 256 + 192) * 4))
@@ -184,6 +192,11 @@ fn session(host: Host, arena: ptr, gpu: ptr, window: ptr) -> bool {
   if Gpu.prepare(host, gpu, p, load(u64, length), 16, address(schema)) != 0 { host.log("prepare failed", 14) return false }
   for i in 0..32 { store(u8, gpu + region + 80 + i, schema[i]) }
   if test != 3 and not views(host, gpu, p) { host.log("views failed", 12) return false }
+  if test == 5 {
+    Gpu.close(host, gpu)
+    host.release(p)
+    return true
+  }
   if test == 3 {
     let r = gpu + region
     store(u64, r, 4)

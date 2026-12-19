@@ -3,6 +3,7 @@ foreign win64 {
   fn post_message(window: ptr, message: u32, w: u64, l: u64) -> i32
   fn get_dc(window: ptr) -> ptr
   fn get_pixel(dc: ptr, x: i32, y: i32) -> u32
+  fn screen(window: ptr, point: ptr) -> i32
   fn release_dc(window: ptr, dc: ptr) -> i32
   fn flush() -> i32
   fn is_window(window: ptr) -> i32
@@ -14,10 +15,15 @@ export fn post(host: Host, window: ptr, message: u32, w: u64, l: u64) -> bool {
 export fn pixel(host: Host, window: ptr, x: i32, y: i32) -> u32 {
   // A covered client DC can return the occluder's pixel. Raise just this test window without activation.
   position(host.sym("user32.dll", "SetWindowPos"), window, ptr(u64(0xFFFFFFFFFFFFFFFF)), 0, 0, 0, 0, 0x13)
-  if flush(host.sym("dwmapi.dll", "DwmFlush")) != 0 { return 0xFFFFFFFF }
-  let dc = get_dc(host.sym("user32.dll", "GetDC"), window)
-  let rgb = get_pixel(host.sym("gdi32.dll", "GetPixel"), dc, x, y)
-  release_dc(host.sym("user32.dll", "ReleaseDC"), window, dc)
+  let point = stack(8)
+  store(i32, point, x)
+  store(i32, point + 4, y)
+  if screen(host.sym("user32.dll", "ClientToScreen"), window, point) == 0 { return 0xFFFFFFFF }
+  let compose = host.sym("dwmapi.dll", "DwmFlush")
+  for i in 0..3 { if flush(compose) != 0 { return 0xFFFFFFFF } }
+  let dc = get_dc(host.sym("user32.dll", "GetDC"), null)
+  let rgb = get_pixel(host.sym("gdi32.dll", "GetPixel"), dc, load(i32, point), load(i32, point + 4))
+  release_dc(host.sym("user32.dll", "ReleaseDC"), null, dc)
   return rgb
 }
 export fn exists(host: Host, window: ptr) -> bool {
