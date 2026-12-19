@@ -39,8 +39,7 @@ word rings the bell the node gave, so the node finishes the tick in hand, checkp
 `stub/quit-switch` replays across the cut and quits again with nothing due. `stub/quit-trial-win` checks that only a
 trial that reached `ready` stays active.
 
-A kill (SIGKILL, `TerminateProcess`) starts no checkpoint. If it interrupts a quit, the newest whole copy of the install record decides which checkpoint the next launch sees. Laws `stub/quit-resume`, `stub/quit-installed`,
-`stub/kill-restart` and `stub/kill-write-win` cover these launches.
+A kill (SIGKILL, `TerminateProcess`) starts no checkpoint. If it interrupts a quit, the newest whole copy of the install record decides which checkpoint the next launch sees. Laws `stub/quit-resume`, `stub/quit-installed`, `stub/kill-restart` and `stub/kill-write-win` cover these launches.
 
 `stub\/record-every-byte` damages one copy of the record in every field and at every length, then both: a launch goes on from the one that is
 whole, and starts nothing and changes nothing where none is.

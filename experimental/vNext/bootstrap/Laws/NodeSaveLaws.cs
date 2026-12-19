@@ -41,25 +41,31 @@ public static unsafe partial class NodeLaws {
         NodeHost h = null!;
         string fate = "", told = "";
         int at, step, left;
-        Random times = null!;        InstallRecord started = null!;        // copies: whether the full disk has no room to write over what is there either, as one that never writes in place.
+        Random times = null!;
+        InstallRecord started = null!;
+        // copies: whether the full disk has no room to write over what is there either, as one that never writes in place.
         bool dead, fired, taken, copies;
-ulong fullUntil, copying;
-        Checkpoint? held;        readonly InstallRecord.World[] line = new InstallRecord.World[2];
-readonly Digest[] from = new Digest[2];
+        ulong fullUntil, copying;
+        Checkpoint? held;
+        readonly InstallRecord.World[] line = new InstallRecord.World[2];
+        readonly Digest[] from = new Digest[2];
         readonly ulong[] kept = new ulong[2];
-        readonly bool[] lost = new bool[2];        // The record as the last change made it, and each copy's bytes as the disk has them for good: what was written since, a power cut may take back or tear.
+        readonly bool[] lost = new bool[2];
+        // The record as the last change made it, and each copy's bytes as the disk has them for good: what was written since, a power cut may take back or tear.
         InstallRecord last = null!;
         readonly byte[]?[] disk = new byte[]?[2];
         // The file each thread opened last; and the objects whose names a power cut could take back.
         readonly Dictionary<int, string> opened = [];
-readonly HashSet<Digest> unsettled = [];
+        readonly HashSet<Digest> unsettled = [];
         readonly HashSet<Digest> made = [];
         readonly List<string> said = [];
         // The threads whose last write is on the disk.
         readonly HashSet<int> synced = [];
-        readonly object gate = new();        string[] Files => InstallRecord.Files(store.Path);
+        readonly object gate = new();
+        string[] Files => InstallRecord.Files(store.Path);
         byte[]?[] Now => [.. Files.Select(InstallRecord.Bytes)];
-string Root => store.Path.Replace('\\', '/');bool Whole(Digest name) => store.Has(name) && Digest.Of(store.Get(name)) == name;
+        string Root => store.Path.Replace('\\', '/');
+        bool Whole(Digest name) => store.Has(name) && Digest.Of(store.Get(name)) == name;
         bool IsCheckpoint(Digest name) => new FileInfo(store.At(name)).Length == Checkpoint.Size;
         Digest Snapshot(Digest checkpoint) => Checkpoint.Decode(store.Get(checkpoint)).Snapshot;
         // Whether a checkpoint can be gone on from: itself and its snapshot.
@@ -92,8 +98,9 @@ string Root => store.Path.Replace('\\', '/');bool Whole(Digest name) => store.Ha
             // Repeat the same ticks for a duplicate, a name left by a kill, or the repair of a missing snapshot.
             var twice = fate is "an older record put back" or "quit during replacement" or "repair refused";
             times = new(seed + (7919 * (twice ? run - 1 : run)));
-            if (fate == "an older record put back") {                Lay(started);
-Happened();
+            if (fate == "an older record put back") {
+                Lay(started);
+                Happened();
             }
             if (fate != "quit during replacement") { unsettled.Clear(); }
             made.Clear();
@@ -101,12 +108,14 @@ Happened();
             if (run == 0) {
                 Lay(new() { Active = Digest.Of("the active stub"u8), Manifest = Release, Sequence = 1, Worlds = Of.Select(o => new InstallRecord.World(o)).ToArray() });
                 SmallPool();
-            }            opened.Clear();
+            }
+            opened.Clear();
             last = started = InstallRecord.Of(store.Path);
-for (var w = 0; w < 2; w++) {                var l = line[w] = last.Worlds[w];
+            for (var w = 0; w < 2; w++) {
+                var l = line[w] = last.Worlds[w];
                 from[w] = Digest.Zero;
                 if (!l.Newer.IsZero) {
-if (fate == "repair refused" && w == 0) {
+                    if (fate == "repair refused" && w == 0) {
                         File.Delete(store.At(Snapshot(l.Newer)));
                         bad.Add(l.Newer);
                     } else if (!twice && !l.Older.IsZero && Stands(l.Newer) && random.Next(4) == 0) {
@@ -133,8 +142,9 @@ if (fate == "repair refused" && w == 0) {
             var budget = Product.Plan.Budget;
             var pools = budget.Pools.Select(p => p.Name == "saves" ? p with { Bytes = 8192 } : p).ToArray();
             var node = Product with { Plan = Product.Plan with { Budget = budget with { Pools = pools } } };
-            using var n = new NodeHost(node, MappedModules.Node.Value.Products.Concat(Slices.First.Products));            last.Write(n.Store.Path);
-var fast = n.Store.Put((slice.Plan with { Rate = 1008 }).Encode()); // less than 1 ms between ticks (PLN04)
+            using var n = new NodeHost(node, MappedModules.Node.Value.Products.Concat(Slices.First.Products));
+            last.Write(n.Store.Path);
+            var fast = n.Store.Put((slice.Plan with { Rate = 1008 }).Encode()); // less than 1 ms between ticks (PLN04)
             var big = n.Store.Put((slice.Plan with { ArenaSize = 8192 }).Encode());
             n.Between = () => {
                 if (n.Now > Minute + 2 * Second) {
@@ -164,8 +174,9 @@ var fast = n.Store.Put((slice.Plan with { Rate = 1008 }).Encode()); // less than
         void Play(int run) {
             var end = fate == "a snapshot held" ? 5 * Minute : (ulong)(times.NextDouble() * 1.5 * Minute) + (5 * Minute / 2);
             var change = fate is "another copy takes a world" or "the record gone for a while" ? Second + (ulong)(random.NextDouble() * 1.5 * Minute) : ulong.MaxValue;
-            var back = ulong.MaxValue;            var moved = 0UL;
-var turns = 0;
+            var back = ulong.MaxValue;
+            var moved = 0UL;
+            var turns = 0;
             void Turn() {
                 Assert.True(++turns < 20_000, $"{told}: the run goes on for ever");
                 if (dead || end == ulong.MaxValue || h.Number("worlds[0]/state") < 2 || h.Number("worlds[1]/state") < 2) return;
@@ -178,8 +189,9 @@ var turns = 0;
                 }
                 if (h.Now >= change) {
                     change = ulong.MaxValue;
-                    if (fate == "the record gone for a while") {                        foreach (var file in Files) File.Move(file, file + ".away");
-back = h.Now + Minute + (ulong)(random.NextDouble() * 2 * Minute);
+                    if (fate == "the record gone for a while") {
+                        foreach (var file in Files) File.Move(file, file + ".away");
+                        back = h.Now + Minute + (ulong)(random.NextDouble() * 2 * Minute);
                         Happened();
                     } else {
                         // A second copy has saved once from the same parent. Its new head was never refused by this boot.
@@ -195,7 +207,7 @@ back = h.Now + Minute + (ulong)(random.NextDouble() * 2 * Minute);
                 if (h.Now >= Math.Min(back, end) && File.Exists(Files[0] + ".away")) {
                     back = ulong.MaxValue;
                     foreach (var file in Files) File.Move(file + ".away", file);
-}
+                }
                 if (h.Now >= end) {
                     end = ulong.MaxValue;
                     h.Quit();
@@ -246,9 +258,11 @@ back = h.Now + Minute + (ulong)(random.NextDouble() * 2 * Minute);
                     said.Add(path.TrimEnd('\n'));
                     return 1;
                 }
-                if (dead) { return 1; }                step++;
+                if (dead) { return 1; }
+                step++;
                 var thread = Environment.CurrentManagedThreadId;
-                if (what is "create" or "over") opened[thread] = path;                // The copy of the record that this step is of, or neither; and whether the step makes its change last, the folder's flush being the last of them.
+                if (what is "create" or "over") opened[thread] = path;
+                // The copy of the record that this step is of, or neither; and whether the step makes its change last, the folder's flush being the last of them.
                 var copy = what is "write" or "sync" || (what == "syncdir" && path == Root) ? Array.IndexOf([.. Files.Select(f => f.Replace('\\', '/'))], opened.GetValueOrDefault(thread)) : -1;
                 var changed = what == "sync" && copy >= 0 && InstallRecord.Read(Now[copy])?.Number > last.Number;
                 if (copy >= 0) { MayBe(); }
@@ -268,15 +282,17 @@ back = h.Now + Minute + (ulong)(random.NextDouble() * 2 * Minute);
                     at = step;
                     Happened();
                     if (fate is "a snapshot held" or "repair refused" or "a step refused") { return 1; }
-                    if (fate is "the disk full for a while") {                        fullUntil = h.Now + Minute + (ulong)(random.NextDouble() * 2 * Minute);
+                    if (fate is "the disk full for a while") {
+                        fullUntil = h.Now + Minute + (ulong)(random.NextDouble() * 2 * Minute);
                         copies = random.Next(2) == 0;
                     } else if (fate != "a quit in a save") {
                         dead = fate != "quit during replacement";
                         h.Quit();
                         if (dead) { return fate == "killed in a write" ? 3u : 1; }
                     }
-                }                if (what is "create" or "write" or "mkdir" && (copy < 0 || copies) && h.Now < fullUntil) { return 1; }
-try {
+                }
+                if (what is "create" or "write" or "mkdir" && (copy < 0 || copies) && h.Now < fullUntil) { return 1; }
+                try {
                     EndsWith(() => Does(what, path, to, copy));
                 } catch (LawFailure e) {
                     throw new LawFailure($"{told}, step {step} ({what} {path} {to}): {e.Message}");
@@ -287,17 +303,22 @@ try {
             h.Quit();
             Assert.True(SpinWait.SpinUntil(() => h.Log.Any(l => l.Contains(": checkpoint ", StringComparison.Ordinal)), 20_000), $"{told}: the quit's checkpoint waits for a save that nobody needs");
             return 0;
-        }        void Does(string what, string path, string to, int copy) {
+        }
+
+        void Does(string what, string path, string to, int copy) {
             var objects = Root + "/saves/";
             Digest Name(string p) => Digest.Parse(p[objects.Length..], "LAW", "object");
             switch (what) {
                 case "create" or "over" or "write": synced.Remove(Environment.CurrentManagedThreadId); break;
                 case "sync":
-                    synced.Add(Environment.CurrentManagedThreadId);                    if (copy >= 0) { disk[copy] = Now[copy]; }
-break;                case "syncdir" when path + "/" == objects: unsettled.Clear(); break;
+                    synced.Add(Environment.CurrentManagedThreadId);
+                    if (copy >= 0) { disk[copy] = Now[copy]; }
+                break;
+                case "syncdir" when path + "/" == objects: unsettled.Clear(); break;
                 case "syncdir" when copy >= 0 && InstallRecord.Read(disk[copy]) is { } next && next.Number > last.Number: Kept(next); break;
-case "rename" when !synced.Contains(Environment.CurrentManagedThreadId):
-                    throw new LawFailure("what is renamed into place is not on the disk yet");case "rename" when to.StartsWith(objects, StringComparison.Ordinal):
+                case "rename" when !synced.Contains(Environment.CurrentManagedThreadId):
+                    throw new LawFailure("what is renamed into place is not on the disk yet");
+                case "rename" when to.StartsWith(objects, StringComparison.Ordinal):
                     var name = Name(to);
                     Assert.Equal(name, Digest.Of(File.ReadAllBytes(path)), "what is renamed into place hashes to its name");
                     if (!Whole(name)) {
@@ -338,9 +359,10 @@ case "rename" when !synced.Contains(Environment.CurrentManagedThreadId):
                 Assert.True(since >= Minute, $"world {w} is saved {since} ns after the last");
                 saves++;
             }
-            Spent(w, since);            (line[w], from[w], kept[w]) = (now.Worlds[w], name, copied);
+            Spent(w, since);
+            (line[w], from[w], kept[w]) = (now.Worlds[w], name, copied);
             last = now;
-}
+        }
 
         // What a world would have lost until now: a minute, or more where a save could not be kept.
         void Spent(int w, ulong since) {
@@ -382,6 +404,8 @@ case "rename" when !synced.Contains(Environment.CurrentManagedThreadId):
                 }
             } else if (!dead) {
                 Assert.Equal(last, InstallRecord.Of(store.Path), $"{told}the record");
+                // Nothing refused the last change, so there are two of it: one alone would be lost with the next damage.
+                Assert.True(MayLose || (Now[0] is { } one && one.AsSpan().SequenceEqual(Now[1])), $"{told}both copies are the same");
             }
             bad.RemoveWhere(n => Whole(n) && (!IsCheckpoint(n) || Stands(n)));
             var after = InStore();

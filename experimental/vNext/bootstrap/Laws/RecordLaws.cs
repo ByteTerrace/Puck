@@ -39,7 +39,8 @@ public static partial class StubLaws {
             };
             Says(await Task.Run(() => Run("run", store)), 0, "release 1\n", "the first launch");
             Assert.Equal(theirs, InstallRecord.Of(store).Worlds.Single(), "the world the other copy made, and its checkpoint");
-        }    }
+        }
+    }
 
     // A node that says each world it was given, by its nonce, and the checkpoint it resumes after, eight digits of each, and ends.
     const string Teller = """
