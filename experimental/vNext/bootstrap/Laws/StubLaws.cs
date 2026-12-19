@@ -53,7 +53,7 @@ public static partial class StubLaws {
     internal static IEnumerable<string> Sources => StubFiles(Windows ? ExecutablePlatform.Windows : ExecutablePlatform.Linux);
 
     /// <summary>The stub for this machine, linked once by 'puckc link' as a person would.</summary>
-    static readonly Lazy<string> Linked = new(() => {
+    static readonly Shared<string> Linked = new("the stub, linked", () => {
         var dir = Fresh("program");
         var path = Path.Combine(dir, Windows ? "puck.exe" : "puck");
         var platform = Windows ? ExecutablePlatform.Windows : ExecutablePlatform.Linux;
@@ -964,7 +964,7 @@ public static partial class StubLaws {
     }
 
     /// <summary>The selector for this machine, linked once by 'puckc link' as a person would.</summary>
-    static readonly Lazy<string> Selector = new(() => {
+    static readonly Shared<string> Selector = new("the selector, linked", () => {
         var dir = Fresh("selector-program");
         var path = Path.Combine(dir, Windows ? "selector.exe" : "selector");
         string[] args = ["link", Path.Combine(Src, "std"), Path.Combine(Src, "stub", "gates.puck"), Path.Combine(Src, "stub", "cas.puck"), Path.Combine(Src, "stub", "http.puck"),

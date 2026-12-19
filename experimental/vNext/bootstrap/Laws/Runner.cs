@@ -168,8 +168,8 @@ public static class Runner {
         // The process's own bound follows from the others: what it began with, what all may keep, the largest law, and a fixture made while it holds that.
         var whole = start + ((long)Kept + laws.Max(l => l.Most) + meter.Fixtures.Select(f => f.Most).DefaultIfEmpty(0).Max() << 20);
         output.WriteLine($"memory: {MiB(Math.Max(start, meter.Highest))} MiB at most of {MiB(whole)}; began with {MiB(start)}, keeps {MiB(floor - start)} of {Kept}; the largest law took {MiB(largest.Took)} of {largest.Most} ({largest.Name})");
-        if (meter.Fixtures.Count > 0 && meter.Fixtures.MaxBy(f => f.Took) is { } top) {
-            output.WriteLine($"fixtures: {meter.Fixtures.Count} made, which keep {MiB(meter.Fixtures.Sum(f => f.Kept))} MiB; the largest took {MiB(top.Took)} of {top.Most} and keeps {MiB(top.Kept)} of {top.Keeps} ({top.Name})");
+        if (meter.Fixtures.Count > 0) {
+            output.WriteLine($"fixtures, as MiB taken and kept: {string.Join(", ", meter.Fixtures.OrderByDescending(f => f.Took).Select(f => $"{f.Name} {MiB(f.Took)} and {MiB(f.Kept)}"))}");
         }
         var passed = laws.Count - failed - notRun - skipped;
         output.WriteLine($"{passed} of {laws.Count} laws hold, {failed} failed, {notRun} not run, {skipped} skipped ({total.Elapsed.TotalMilliseconds:0} ms)");

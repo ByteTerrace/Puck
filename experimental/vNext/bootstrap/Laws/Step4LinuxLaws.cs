@@ -79,7 +79,7 @@ public static partial class Step4LinuxLaws {
         }
     }
 
-    [Law("step4/linux", Slow = true, Keeps = Gpu.Driver)]   // the node opens RADV in this process; under gamescope its WSI layer stays loaded too (25 MiB)
+    [Law("step4/linux", Slow = true)]
     public static void Linux() {
         if (!OperatingSystem.IsLinux() || string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY"))) {
             throw new LawFailure("not run: slice step 4 on Linux needs Linux and an X server");
