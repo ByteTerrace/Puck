@@ -1,0 +1,70 @@
+/// Choices made from a word that the caller draws, and words that belong to a place and a seed.
+module Chance
+
+// Jarzynski and Olano, PCG3D. Only the first lane of the last round contributes to X.
+fn pcg3d(a: u32, b: u32, c: u32) -> u32 {
+  var x = wrap(a * 1664525 + 1013904223)
+  var y = wrap(b * 1664525 + 1013904223)
+  var z = wrap(c * 1664525 + 1013904223)
+  x = wrap(x + y * z)
+  y = wrap(y + z * x)
+  z = wrap(z + x * y)
+  x = x ^ (x >> 16)
+  y = y ^ (y >> 16)
+  z = z ^ (z >> 16)
+  return wrap(x + y * z)
+}
+
+/// Scales a uniform draw into n buckets with counts differing by at most one, giving zero for no buckets.
+export fn below(draw: u32, n: u32) -> u32 { return u32((u64(draw) * u64(n)) >> 32) }
+
+example {
+  below(draw = 0xFFFFFFFF, n = 7) == 6
+  below(draw = 1, n = 0) == 0
+}
+
+// Lemire's multiply-high scaling without rejection, with at most one word of imbalance between buckets.
+/// Chooses an integer from low inclusive to high exclusive, giving low for an empty interval.
+export fn between(draw: u32, low: i32, high: i32) -> i32 {
+  if high <= low { return low }
+  let width = wrap(u32(high - low))
+  let offset = (u64(draw) * u64(width)) >> 32
+  return wrap(low + i32(offset))
+}
+
+example {
+  between(draw = 0, low = -2, high = 3) == -2
+  between(draw = 0xFFFFFFFF, low = -2, high = 3) == 2
+}
+
+// Inverse transform for a Bernoulli draw. The high 16 bits cover every Q48.16 fraction equally often.
+/// Succeeds with probability p for a uniform draw, clamping p to the unit interval.
+export fn chance(draw: u32, p: fixed64) -> bool {
+  return fixed64(draw >> 16) < p * 65536
+}
+
+example {
+  chance(draw = 0x7FFFFFFF, p = 0.5)
+  not chance(draw = 0x80000000, p = 0.5)
+  chance(draw = 0xFFFFFFFF, p = 1)
+}
+
+/// Hashes a three-dimensional lattice point using the axis salts of Puck's terrain noise.
+export fn hash3(seed: u32, x: i32, y: i32, z: i32) -> u32 {
+  return pcg3d(a = wrap(u32(x)) ^ seed, b = wrap(u32(y)) ^ seed ^ 0x9E3779B9, c = wrap(u32(z)) ^ seed ^ 0x85EBCA77)
+}
+
+example {
+  hash3(seed = 0, x = 0, y = 0, z = 0) == 607769583
+  hash3(seed = 3, x = -1, y = 2, z = 4) == 316431373
+}
+
+/// Gives the same unsigned word at a two-dimensional lattice point for each visit with this seed.
+export fn hash2(seed: u32, x: i32, y: i32) -> u32 {
+  return pcg3d(a = wrap(u32(x)), b = wrap(u32(y)), c = seed)
+}
+
+example {
+  hash2(seed = 0, x = 0, y = 0) == 2611992518
+  hash2(seed = 3, x = -1, y = 2) == 1398477850
+}

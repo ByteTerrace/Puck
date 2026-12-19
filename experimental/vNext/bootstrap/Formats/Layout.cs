@@ -159,10 +159,7 @@ public sealed class LayoutDescriptor {
         LayoutCheck.Types(rule, root);
         Handles(root);
         if (defaults is not null && rule == LayoutRule.State) {
-            Restore.Check(this, Defaults);
-            foreach (var (path, at) in Arena.Streams(this))
-                Require.That(!Defaults.AsSpan(at, 16).ContainsAnyExcept((byte)0), "LAY10",
-                    $"stream '{path}' at offset {at} has a nonzero default; leave it zero for per-world seeding");
+            Restore.Check(this, Defaults, defaults: true);
         }
     }
 

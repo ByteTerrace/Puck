@@ -88,7 +88,7 @@ public sealed class Lowering {
         var (self, env) = (b.Parameter("self", PType.Ptr), b.Parameter("env", PType.Ptr));
         var layout = module.State;
         b.State = self;
-        foreach (var field in module.Fields.Where(x => !x.Variable.Type.HoldsArray)) {
+        foreach (var field in module.Fields.Where(x => !x.Variable.Type.InPlace)) {
             b.Set(field.Variable, b.LoadAll(layout!, field.Variable.Index, field.Variable.Type, self));
         }
         foreach (var input in module.Inputs) {
@@ -110,11 +110,11 @@ public sealed class Lowering {
         b.Old = old;
         b.State = made;
         // A field that only the arms of an if or a match assign has a value after them, so it has one before.
-        foreach (var field in module.Fields.Where(x => !x.Variable.Type.HoldsArray && !f.Body.Any(s => s is Store { Place.Root: var root } && root == x.Variable))) {
+        foreach (var field in module.Fields.Where(x => !x.Variable.Type.InPlace && !f.Body.Any(s => s is Store { Place.Root: var root } && root == x.Variable))) {
             b.Set(field.Variable, b.Zeros(field.Variable.Type));
         }
         b.Run(f.Body);
-        foreach (var field in module.Fields.Where(x => !x.Variable.Type.HoldsArray)) {
+        foreach (var field in module.Fields.Where(x => !x.Variable.Type.InPlace)) {
             b.StoreAll(module.State!, field.Variable.Index, b.Get(field.Variable), made);
         }
         return b.Finish("migrate", new[] { PType.U32 }, Effect.Sim, [b.Constant(PType.U32, 0)]);
@@ -596,6 +596,11 @@ public sealed class Lowering {
                         if (o.Mode == Mode.Sat || t.IsFixed && o.Op is Arith.Add or Arith.Sub or Arith.Mul) {
                             (a, b) = (Proved(a, o.A, false), Proved(b, o.B, false));
                         }
+                        if (o.Op == Arith.Mul && t is { Kind: Kind.U64, Lanes: 4 }) {
+                            // The checker proved both below 2^32. The back end reads that off a mask, and makes none.
+                            Value Half(Value of) => Emit(v => new Binary(v, Arith.And, Mode.Proved, of, Constant(PType.Of(Kind.U64), uint.MaxValue)), "half", of.Type);
+                            (a, b) = (Half(a), Half(b));
+                        }
                     }
                     return [Emit(v => new Binary(v, o.Op, o.Mode, a, b), "t", o.Type.Held!)];
                 }
@@ -653,6 +658,21 @@ public sealed class Lowering {
                         Statement(s);
                     }
                     return Eval(q.Then);
+                // O'Neill's PCG32-XSH-RR (arithmetic §4). Permute the old word, even on successive draws in one expression.
+                case Draw draw: {
+                    var at = One(draw.At);
+                    var wide = PType.Of(Kind.U64);
+                    var old = Emit(v => new Load(v, at, 0), "old", wide);
+                    var inc = Emit(v => new Load(v, at, 8), "inc", wide);
+                    Value Op(Arith op, Value a, Value b, Mode mode = Mode.Proved) =>
+                        Emit(v => new Binary(v, op, mode, a, b), "t", a.Type);
+                    Value Right(Value x, uint n) => Op(Arith.Shr, x, Constant(wide, n));
+                    Value Low(Value x) => Emit(v => new Conversion(v, ConvertOp.Wrap, x), "t", PType.U32);
+                    var product = Op(Arith.Mul, old, Constant(wide, Pcg32.Multiplier), Mode.Wrap);
+                    Add(new Pir.Store(Op(Arith.Add, product, inc, Mode.Wrap), at, 0));
+                    var bits = Right(Op(Arith.Xor, Right(old, 18), old), 27);
+                    return [Op(Arith.Rotr, Low(bits), Low(Right(old, 59)))];
+                }
                 case StateAddress a: {
                     var old = a.Field.Kind == VariableKind.Old;
                     var layout = old ? owner.module.Previous! : owner.module.State!;
