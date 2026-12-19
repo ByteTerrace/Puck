@@ -86,6 +86,12 @@ export fn build(d: &Device.Block, s: &Block, before: u32, forced: bool) -> u32 {
   }
   var k = free_place(s = &s)
   if k == none {
+    // If the fourth chain never gave us an image, it can give back its own place. Have the frame
+    // retire it before retrying, without assuming any of the older presents are done.
+    if before != none and s.chains[before & 3].last == 0 {
+      s.replacing = true
+      return none
+    }
     // A swapchain that still presents soon gives a place back, so the size is looked at again after the next frame.
     if not s.replacing and not s.chains[before & 3].blocked {
       return retry(s = &s, forced = forced)
@@ -105,7 +111,7 @@ export fn build(d: &Device.Block, s: &Block, before: u32, forced: bool) -> u32 {
     height = height,
   )
   if made == Vk.Result.error_surface_lost_khr { lose_surface(d = &d, s = &s) }
-  if made == Vk.Result.error_native_window_in_use_khr and before != none { detach(d = &d, s = &s) }
+  if made == Vk.Result.error_native_window_in_use_khr { detach(d = &d, s = &s) }
   if Device.observed(d = &d, result = made) != Vk.Result.success { return none }
   s.replacing = false
   s.chains[k & 3].state = State.live
@@ -116,10 +122,12 @@ export fn build(d: &Device.Block, s: &Block, before: u32, forced: bool) -> u32 {
 /// No further acquire is possible, even on a new surface if the window is still associated with an old swapchain. Only
 /// under go, so even after a handover timeout no frame can use the queue.
 fn detach(d: &Device.Block, s: &Block) {
-  let idle = Vk.queueWaitIdle(d = &d.vk, queue = d.queue)
-  if Device.observed(d = &d, result = idle) != Vk.Result.success { return }
-  s.replacing = true
-  s.detached = true
+  for i in 0..4 {
+    if s.chains[i].state == State.free { continue }
+    let idle = Vk.queueWaitIdle(d = &d.vk, queue = d.queue)
+    s.detached = Device.observed(d = &d, result = idle) == Vk.Result.success
+    return
+  }
 }
 
 fn free_place(s: &Block) -> u32 {

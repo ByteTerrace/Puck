@@ -24,7 +24,8 @@ Open: other executors, code targets and native Wayland surfaces.
   [the pacing wait](https://docs.vulkan.org/refpages/latest/refpages/source/vkWaitForPresent2KHR.html).
   Retry after a failed extent query, zero extent or four occupied places. A size event
   cannot downgrade a forced rebuild. With all places occupied keep presenting until a place comes free if the
-  current chain still works. Hand over `oldSwapchain` at frame end and suspend acquisition until the worker answers,
+  current chain still works. A fourth chain which never supplied an image can give back its own place for a resize.
+  Hand over `oldSwapchain` at frame end and suspend acquisition until the worker answers,
   even if the ten 100 ms waits expire. Creation retires the old chain even on failure, so retry without a predecessor.
   On surface loss check the new surface against queue, format and present features. Keep the old surface until its
   last chain is destroyed. A never-submitted chain is released at handover. Otherwise retire it
