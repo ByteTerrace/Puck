@@ -28,13 +28,13 @@ decisions behind these contracts, see [`../design/choice.md`](../design/choice.m
   padding; every explicit padding or reserved byte is zero.
 - **`D`** is a 32-byte SHA-256 digest (FIPS 180-4), written in text as 64 lowercase hex digits. A product's **name** is
   the SHA-256 of its exact bytes; nothing embeds its own hash.
-- **`tag("x")`** is the ASCII bytes of `x` followed by one zero byte. Every hash over structured data starts with a
-  domain tag (`puck.state.v2`, `puck.chain.v1`, …).
+- **`tag("x")`** is the ASCII string `x` with one trailing zero byte. Where specified, it separates hash domains
+  such as `puck.state.v2` and `puck.chain.v1`.
 - **`str`** is a `u16` byte length followed by UTF-8 bytes, with no terminator.
-- **Canonical form.** Every binary and text format has one valid encoding per value; readers refuse non-canonical encodings
-  (decode, re-encode, compare), so a hash names a unique value.
-- **Magic.** Binary products start with `PUCK`, three format letters and a version byte (`PUCKPKM 01`, `PUCKPLN 01`,
-  `PUCKLAY 01`, `PUCKFRM 01`).
+- **Canonical form.** Wire formats have one encoding per value. A reader can check this by decoding, re-encoding and
+  comparing the bytes. PIR text is a working notation.
+- **Magic.** Images, plans, layouts and frame programs start with eight bytes. The first seven are ASCII
+  (`PUCKPKM`, `PUCKPLN`, `PUCKLAY` or `PUCKFRM`), followed by the binary version byte `01`.
 - **Refusals** pair a code (three file letters and two digits: `ABI`, `PKM`, `PIR`, `LAY`, `PLN`, `INP`, `FIX`, `FRM`,
-  `BUD`, `REL`, `CHN`, `EXE`, and `NOD` in `../src/node/README.md`) with a single-sentence problem and fix. Language
+  `BUD`, `REL`, `CHN`, `EXE`, and `NOD` in `../src/node/README.md`) with a description of the problem and its fix. Language
   diagnostics (one letter, three digits) live in `lang.md`.

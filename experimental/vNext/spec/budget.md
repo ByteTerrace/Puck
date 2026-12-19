@@ -1,7 +1,7 @@
 # Budget
 
-A world declares its resource ceilings and the composer proves they hold; a node declares its pools and reserves them
-whole at boot before sealing allocation. The reference arithmetic is `bootstrap/Formats/Budget.cs`.
+A world declares resource ceilings. The composer checks the CPU bytes needed across a switch and records operation
+counts and stack sizes. The reference arithmetic is `bootstrap/Formats/Budget.cs`.
 
 ## 1. What a world declares
 
@@ -12,10 +12,10 @@ budget { cpu 64 KiB, gpu 1 MiB, tick 20 us @ deck, frame 1 ms @ deck, bake 0 }
 | Item | Counts | Held by |
 |---|---|---|
 | `cpu` | §3's formula: swap overlap of arenas and present slots, `TickEnv`s, and 1 s of retained inputs | exact at compose (`BUD01`) |
-| `gpu` | maximum-extent frame resources (§4) | conservative bound at compose (`BUD02`), driver requirements at prepare (`BUD05`) |
-| `tick @ profile` | proved worst-path tick operations × calibrated ns/op | operation count proved (`BUD03`); ns calibrated and reported |
-| `frame @ profile` | proved CPU frame recording operations; GPU frame time | operations proved; GPU time measured |
-| `bake` | tiles in flight × tile bytes | admitted tile by tile (0 in v1) |
+| `gpu` | frame resources at maximum extent | Open: compose and driver checks (§4) |
+| `tick @ profile` | tick time target | The composer counts operations (§2). |
+| `frame @ profile` | frame time target | The composer counts CPU recording operations. |
+| `bake` | tiles in flight × tile bytes | Open: admit tiles in view order. |
 
 ## 2. The plan's budget section
 
@@ -37,14 +37,15 @@ u32  n, pools[n]         node plans: {str name, u64 bytes}, sorted by name; worl
 Node plans set `cpu`, `gpu`, `bake`, needs and `targets` to zero; where the entry's state declares `worlds: [T; N]`,
 `N` equals `max worlds` (`W011`). World plans with node limits or pools are refused (`BUD06`).
 
-**Tick operations (`tick ops`)** count the longest path of the post-inline image: 1 per result lane (or stored lane for
-`store`; `add.carry`/`sub.borrow` and `callptr` count 1 total), 0 for constants, `prove`, `vec`/`extract`/`insert` and
-terminators, `1 + max(then, else)` for `if`, `bound × (body + 2)` for `loop`, and `1 + callee` for calls (local body,
-or `2^class` for an imported module's export, where `class` is the smallest power-of-two exponent at or above its own
-count; 0 extra ops for foreign calls). **Frame operations** count 5 commands per pass (begin, bind, push, draw, end)
-plus 1 per pushed word and 1 per barrier. **Stack** sums frame bytes (including return address and `rbp`) along the
-deepest call chain, charging 64 KiB for a foreign call or host entry and `2^class` for an imported Puck export. Open:
-the composer does not check `BUD03` against `targets` yet.
+**Tick operations.** After inlining, count one per result lane or lane stored. A carry, borrow or indirect call costs
+one in all. Constants, `prove`, vector construction, extraction, insertion and terminators cost zero. An `if` costs
+`1 + max(then, else)` and a loop `bound × (body + 2)`. A direct call costs one plus the local body's count or the
+imported count below. Foreign calls add only one. Sums and products within a function saturate at `u64.MAX`.
+**Frame operations.** Count five commands per pass (begin, bind, push, draw, end), one per pushed word and one per barrier.
+**Stack.** Add each frame (including return address and saved `rbp`) to its deepest callee. Charge foreign and indirect
+calls 64 KiB. For both operations and stack, charge an imported Puck function `2^class`, where the interface rounds
+the count or declared ceiling up to a power of two (minimum 1).
+Open: calibrate ns/op per profile, check tick operations × ns/op against the target (`BUD03`) and measure GPU frame time.
 
 ## 3. The CPU need
 
@@ -66,33 +67,32 @@ max TickInput(B) = 8 + 1 + 32 + 2 + 34 × (event ports) + 2 + Σ seats (4 + comm
                  + 2 + 10 × (outbound event ports)
 ```
 
-Retained inputs occupy a one-second ring in the world's memory; older inputs live on disk in the store. Exceeding
-`cpu declared` is refused at compose (`BUD01`).
+Here `P_X` is the present payload size. A ticks until the switch. If B's ring and environments fit in A's allocation,
+B takes it over at the switch. Otherwise both allocations must stand together. The one-second ring holds sealed inputs. The node
+can store a separate command recording (§2 of `input.md`). The composer refuses a need above `cpu declared` (`BUD01`).
 
 ## 4. The GPU need and the driver's check
 
-At compose, each resource counts `round((extent bytes) × 5 / 4, 65536)`, summed, plus `2 × uniform buffer bytes`; push
-constants count 0, and the window swapchain is outside memory (§6). Exceeding `gpu declared` is `BUD02`. At prepare, the
-`gpu` module queries `vkGetDeviceImageMemoryRequirements` and `vkGetDeviceBufferMemoryRequirements` at maximum extents,
-sums them with per-memory-type alignment, `bufferImageGranularity` and dedicated-allocation preferences, and refuses the
-plan on that device if the total exceeds `gpu declared` (`BUD05`). Open: the composer sets `gpu need` to 0 (`BUD02`
-unchecked), and `gpu` allocates per frame resource group without checking `BUD05`.
+The composer writes zero for GPU need. The GPU executor allocates per frame resource group. Push constants take
+no resource storage and the swapchain counts as outside memory.
+Open: check `Σ round(5 × maximum extent bytes / 4, 65536) + 2 × uniform buffer bytes` against `gpu declared` at compose (`BUD02`).
+Open: at prepare check driver requirements at maximum extents by memory type, respecting alignment, `bufferImageGranularity` between linear and optimal resources and full dedicated sizes (`BUD05`).
 
 ## 5. Node pools and admission
 
-At startup the stub reserves the `code` pool before mapping the node, the node reserves its remaining pools via
-`host.reserve`, commits initial pages and calls `host.seal`, after which `host.reserve` returns 0. Prepare admits a
-candidate `B` alongside `A` by charging `worlds` (`cpu need(B)`), `code` (new mapped bindings' extents; `host.map`
-status 101 reports `BUD04`), `staging` (products in flight), `gpu` (§4's driver requirements), and `retiring` (deferring
-prepare while retiring generations equal `max retiring`), committing pages up front (`BUD04` on shortage). Open: only
-`worlds`, `scratch` and `code` are reserved today (`gpu` and `staging` are not).
+The stub reserves `code` before mapping the node. Each new binding takes its extent once until reclamation.
+The node reserves `worlds` and `scratch` by name, commits initial scratch pages and calls `host.seal`. Later reserves return 0.
+Prepare takes arena, slots and running storage from `worlds`, and indexes and layouts from `scratch`. It commits pages
+before acknowledging. Lack of space or commit failure gives `BUD04`, as does `host.map` status 101.
+The worker reserves a retirement place before acknowledging. At `max retiring` it defers admission until a place
+returns on refusal or reclamation. A scheduled switch can miss its deadline while waiting (`NOD15`).
+Open: charge products in flight to `staging` and device requirements to `gpu` at prepare.
 
 ## 6. Outside memory
 
-Driver, loader and window-system allocations sit outside the pools and are measured as process private bytes
-(`PrivateUsage` on Windows; `Private_Clean + Private_Dirty` from `/proc/self/smaps_rollup` on Linux) minus committed
-pools (`ours`), logged at boot stages as `memory <stage> private <bytes> ours <bytes> outside <bytes>`. Open: the node
-does not log these lines yet.
+Driver, loader and window-system allocations lie outside the pools. Measure private bytes as Windows `PrivateUsage`
+or Linux `Private_Clean + Private_Dirty` in `/proc/self/smaps_rollup`. Subtract committed pools (`ours`) for `outside`.
+Open: log `memory <stage> private <bytes> ours <bytes> outside <bytes>` after stub start, pool commitment, Vulkan instance, device, swapchain and first pipelines.
 
 ## Refusals
 
@@ -100,9 +100,6 @@ does not log these lines yet.
 |---|---|
 | `BUD01` | `world '{world}' needs {need} of cpu but declares {declared}: {largest terms}; lower a capacity or raise 'budget cpu'` |
 | `BUD06` | `the budget section is a world plan's with node pools; recompose the plan` |
-
-Other budget refusal codes (§2, §4, §5): `BUD02` (compose GPU bound), `BUD03` (tick operation target), `BUD04` (node
-pool or page commit shortage), `BUD05` (device driver memory requirements).
 
 ## Vectors
 

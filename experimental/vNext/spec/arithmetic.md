@@ -9,8 +9,8 @@ is IEEE 754 `roundTiesToEven` on exact rationals; streams are O'Neill's PCG32-XS
 ## 1. Notation
 
 - `raw(x)` is the stored two's-complement integer; `value(x) = raw(x) / 2^16` for both fixed types.
-- `RNE(n / d)` for integers `n` and `d > 0` is the integer nearest the exact quotient, ties (positive or negative) to
-  the even integer (`RNE(-7 / 2) = -4`, `RNE(-5 / 2) = -2`), never rounding a truncated intermediate.
+- `RNE(n / d)` rounds the exact quotient to the nearest integer. For negative divisors negate both operands first.
+  Ties go to the even integer (`RNE(-7 / 2) = -4`, `RNE(-5 / 2) = -2`).
 - `S_k(n)` saturates an exact integer to `[-2^k + 1, 2^k - 1]`.
 
 ## 2. `fixed` (Q48.16) and `fixed32` (Q16.16)
@@ -27,7 +27,7 @@ rounds once with `RNE` when not a multiple of 2^-16, then saturates (`k = 63` fo
 | Operation | Exact result, as a raw value |
 |---|---|
 | `add a b`, `sub a b` | `S_k(raw a + raw b)`, `S_k(raw a - raw b)` |
-| `neg a`, `abs a` | `-raw a`, `|raw a|` |
+| `neg a`, `abs a` | `-raw a`, `abs(raw a)` |
 | `mul a b` | `S_k(RNE(raw a × raw b / 2^16))` |
 | `div a b` | `S_k(RNE(raw a × 2^16 / raw b))`; `b = 0` is refused (`FIX02`) |
 | `min a b`, `max a b` | the smaller, the larger |
@@ -44,7 +44,7 @@ broadcasting a scalar operand across lanes; comparisons (`eq` through `ne`) take
 |---|---|
 | `fixed32` → `fixed` / `fixed` → `fixed32` | sign-extension (exact) / `S_31(raw)` |
 | integer `i` (any width) → `fixed` / `fixed32` | `S_63(i × 2^16)` / `S_31(i × 2^16)` |
-| `fixed` or `fixed32` → integer `T`, `round` / `floor` | `RNE(raw / 2^16)` / `floor(raw / 2^16)` in `T` (`i64` unless context names `T`; proved in `T`'s range, `FIX06`, or narrowed) |
+| `fixed` or `fixed32` → integer `T`, `round` / `floor` | `RNE(raw / 2^16)` / `floor(raw / 2^16)`. The context supplies `T` (default `i64`). Prove the result fits (`R007` in source, `FIX06` in the evaluator) or round to `i64` before `wrap` or `narrow`. |
 | `snorm16` `v` → `fixed` or `fixed32` | `RNE(v × 2^16 / 32767)` with `-32768` read as `-32767` (Vulkan SNORM `max(v / 32767, -1)`, so ±32767 is ±1) |
 | decimal literal `d` (`-?[0-9]+(\.[0-9]+)?`) → `fixed` / `fixed32` | `RNE(d × 2^16)` on the exact decimal; out of range is refused (`FIX03`) |
 | `fixed`, `fixed32`, integer or `snorm16` → `f32` | nearest `f32` to `value` (`max(v / 32767, -1)` for `snorm16`); non-`sim` only, never hashed |
@@ -61,14 +61,14 @@ or restored (`LAY10`).
 
 | Operation | Result |
 |---|---|
-| `neg a`, `abs a` | exact `-a` and `|a|` on signed integers, proved in range (`FIX06` on `MIN`) |
+| `neg a`, `abs a` | exact `-a` and `abs(a)` on signed integers, proved in range (`FIX06` on `MIN`) |
 | `div a b`, `rem a b` | quotient truncated toward zero and `a - div(a, b) × b`; `b = 0` (`FIX02`) and signed `MIN / -1` (`FIX07`) are refused; GPU code forbids signed `rem` (`spec/frame.md` §2) |
-| `min a b`, `max a b`, `clamp x lo hi` | smaller, larger, and `min(max(x, lo), hi)` (compiler proves `lo ≤ hi`; GPU `clamp` returns `hi` if `lo > hi`) |
+| `min a b`, `max a b`, `clamp x lo hi` | smaller, larger, and `min(max(x, lo), hi)`. The compiler proves `lo ≤ hi` (`R006`). |
 | `and or xor not` | bitwise (or logical on `bool`) |
 | `shl a n`, `shr a n` | low `w` bits of `a × 2^n`, and arithmetic (signed) or logical (unsigned) right shift; `n ∈ [0, w - 1]` proved (`FIX08`) |
-| `rotl a n`, `rotr a n` | on scalar `u32` or `u64` (`n` same type), rotate by `m = n mod w`: any `n` is defined |
+| `rotl a n`, `rotr a n` | For scalar `u32` or `u64` operands of one type, let `m = n mod w`. Left rotation gives the low `w` bits of `a × 2^m` plus `floor(a / 2^(w − m))`. Right rotation rotates left by `w − m`. |
 | `bswap a` | on `u16`, `u32`, `u64`, and CPU `vec4<u32>` (lane by lane): reverses each element's bytes |
-| `popcount a`, `lzcnt a`, `tzcnt a` | on scalar `u32` or `u64`: one-bit count, leading zeros, trailing zeros (`w` when `a = 0`) |
+| `popcount a`, `lzcnt a`, `tzcnt a` | on scalar `u32` or `u64`: one-bit count, leading zeros, trailing zeros (zero has no one bits and `w` leading and trailing zeros) |
 | `eq ne lt le gt ge` | scalar comparison (`bool`), signed or unsigned by type |
 | `mul.wide a b` | exact `u64 × u64 → u128` or `i64 × i64 → i128` |
 | `clmul a b` | carryless product `u64 × u64 → u128` (XOR of `a × 2^i` over set bits `i` of `b`, `< 2^127`) |
@@ -83,12 +83,12 @@ A `stream` (`spec/layout.md` §2) is a 16-byte PCG32-XSH-RR generator: `u64 stat
 
 ```
 old   = state;  state = old × M + inc
-x     = u32(((old >> 18) ^ old) >> 27)
+x     = u32(((old >> 18) ^ old) >> 27)    -- keep the low 32 bits
 r     = u32(old >> 59)
-next  = (x >> r) | (x << ((32 - r) & 31))
+next  = (x >> r) | (x << ((32 - r) & 31))    -- rotate on u32
 ```
 
-Seeded once when the field first exists (genesis or a migration that adds it) from
+Seed the field once, at genesis or on addition by migration. Use the path in `layout.md` §5 and compute
 `d = SHA-256(tag("puck.stream.v1") ‖ world[32] ‖ str(instance key) ‖ str(field path))`, `initstate = u64le(d[0..8])`,
 `initseq = u64le(d[8..16])`:
 
