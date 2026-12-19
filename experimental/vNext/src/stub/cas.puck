@@ -13,8 +13,10 @@ import Sha256
 cell failed
 
 // Records why the OS refused, its error read before anything else can change it; gives false, for the caller to return.
-fn note(what: ptr, path: ptr) -> bool {
-  let code = Os.last_error()
+fn note(what: ptr, path: ptr) -> bool { return noted(what, path, Os.last_error()) }
+
+// Records a refusal whose OS error was read earlier, when what came after it could change the OS's last error.
+fn noted(what: ptr, path: ptr, code: u32) -> bool {
   var page = load(ptr, address(failed))
   if u64(page) == 0 {
     page = Os.reserve(4096)
@@ -162,7 +164,8 @@ fn install(writer: ptr, root: ptr, digest: ptr, name: ptr) -> u32 {
   let path = stack(1024)
   object_path(root, name, path)
   if not Os.rename(temporary, path, false) {
-    note("rename to", path)
+    // Its error is kept for a note, which only a write that fails makes: a duplicate that verifies is no failure.
+    let refused = Os.last_error()
     // A name alone cannot satisfy the write. After PKM20 a fresh arena can have the very digest whose bytes
     // were lost. Keep a verified duplicate, or atomically repair a bad copy with the already synced bytes.
     let view = stack(8)
@@ -174,7 +177,7 @@ fn install(writer: ptr, root: ptr, digest: ptr, name: ptr) -> u32 {
       return 0
     }
     if existing != 2 or not Os.rename(temporary, path, true) {
-      if existing == 2 { note("replace", path) }
+      if existing == 2 { note("replace", path) } else { let said = noted("rename to", path, refused) }
       Os.remove(temporary)
       return 3
     }
