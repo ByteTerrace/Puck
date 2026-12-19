@@ -101,6 +101,9 @@ export fn open_read(path: ptr) -> u64 { return handle(descriptor = sys_open(path
 // Creates a file that must not exist yet, for writing (O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, mode 0644).
 export fn open_new(path: ptr) -> u64 { return handle(descriptor = sys_open(path, 0x800C1, 420)) }
 
+// Opens a file to read and to write over it where it lies, made if it is not there (O_RDWR | O_CREAT | O_CLOEXEC, mode 0644).
+export fn open_over(path: ptr) -> u64 { return handle(descriptor = sys_open(path, 0x80042, 420)) }
+
 export fn file_size(file: u64) -> u64 {
   let end = sys_lseek(fd = fd(of = file), offset = 0, whence = 2)
   if end < 0 or sys_lseek(fd = fd(of = file), offset = 0, whence = 0) != 0 { return 18446744073709551615 }
@@ -118,7 +121,7 @@ export fn write(file: u64, bytes: ptr, count: u64) -> bool {
   return write_all(descriptor = fd(of = file), bytes = bytes, count = count)
 }
 
-// Makes what was written durable before it is renamed into place.
+// Makes what was written durable.
 export fn sync(file: u64) -> bool { return sys_fsync(fd = fd(of = file)) == 0 }
 
 export fn close(file: u64) { sys_close(fd = fd(of = file)) }

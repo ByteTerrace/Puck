@@ -1,0 +1,282 @@
+// The install record (spec/release.md §4): which stub runs, from which release, and the worlds this machine has. The selector and the stub change
+// it here and nowhere else. It is kept twice, in <root>/install-a and <root>/install-b, each with its number and its digest, and each is
+// written over in place: what cuts a change short costs one of the two.
+module Records
+import Os
+import Bytes
+import Cas
+import Identities
+import Sha256
+
+// No world leaves the record, not even one whose family the release lacks.
+export const worlds_most: u32 = 120
+
+// Where a world goes on: from newer, or from older, which newer continued; and one set aside, which was newer and was refused (zeros for one it lacks).
+export struct World { identity: Identities.Identity newer: [u8; 32] older: [u8; 32] aside: [u8; 32] }
+
+// Digests are zeros where there is none. tried is the release that came with trial, or with one that was rolled back; manifest stays active's.
+// The texts end with a zero, and server is empty when the record names none.
+export struct Record {
+  tag: [u8; 16] number: u64 sequence: u64 tried_sequence: u64 attempts: u32 count: u32
+  channel: [u8; 40] server: [u8; 64]
+  active: [u8; 32] previous: [u8; 32] trial: [u8; 32] manifest: [u8; 32] tried: [u8; 32]
+  worlds: [World; 120]
+  digest: [u8; 32]
+}
+
+// What a copy is: whole, not there, bytes that are not one, a file that the OS does not give now, or one that a newer Puck wrote. found is the worst
+// of the two where no record was read.
+enum Found: u32 { whole = 0 missing = 1 damaged = 2 unreadable = 3 newer = 4 }
+cell found
+
+// What became of a change. unsure: the disk did not say that it was kept, nor let it be taken back.
+export enum Replaced: u32 { kept = 0 refused = 1 changed = 2 unsure = 3 }
+
+fn path_of(root: ptr, copy: u32, out: ptr) {
+  let n = Bytes.append(to = out, at = 0, text = root)
+  Bytes.append(to = out, at = u32(min(n, 512)), text = if copy == 0 then "/install-a" else "/install-b")
+}
+
+// Reads one copy. Nothing in it is believed before its digest, which every version of the record has at its end.
+fn read_copy(root: ptr, copy: u32, to: &Record) -> Found {
+  let path = stack(1024)
+  path_of(root = root, copy = copy, out = path)
+  let file = Cas.open_file(path = path)
+  if file == 0 {
+    if Os.absent() { return Found.missing }
+    Cas.note(what = "open", path = path)
+    return Found.unreadable
+  }
+  let size = Os.file_size(file = file)
+  if size < 48 or size > 1048576 {
+    Os.close(file = file)
+    return Found.damaged
+  }
+  let bytes = Os.reserve(bytes = size)
+  if bytes == null {
+    Cas.note(what = "reserve for", path = path)
+    Os.close(file = file)
+    return Found.unreadable
+  }
+  var at: u64 = 0
+  while at < size bound 1048576 {
+    let got = Os.read(file = file, buffer = bytes + at, count = wrap(size - at))
+    if got == 0 or got == 18446744073709551615 { break }
+    at = wrap(at + got)
+  }
+  if at != size { Cas.note(what = "read", path = path) }
+  Os.close(file = file)
+  let digest = stack(32)
+  Sha256.hash(data = bytes, count = wrap(size - 32), out = digest)
+  var result = Found.damaged
+  if at == size
+      and Bytes.equal(a = digest, b = bytes + wrap(size - 32), count = 32)
+      and Bytes.equal(a = bytes, b = "puck.install.v", count = 14) {
+    if not Bytes.equal(a = bytes, b = "puck.install.v2", count = 16) {
+      result = Found.newer
+    } else if size == size(Record) and Record(bytes).count <= worlds_most {
+      Bytes.copy(to = address(to), from = bytes, count = size(Record))
+      result = Found.whole
+    }
+  }
+  Os.release(at = bytes)
+  return result
+}
+
+// The newest whole copy, into to, and which of the two it is. None when neither is whole, and none when one cannot be read now or is a newer
+// Puck's: the other says then what was true before, and a world that went on from there would lose what was played since.
+fn newest(root: ptr, to: &Record) -> u32? {
+  let other = stack(Record)
+  let first = read_copy(root = root, copy = 0, to = &to)
+  let second = read_copy(root = root, copy = 1, to = &other)
+  let worst = max(u32(first), u32(second))
+  if worst >= u32(Found.unreadable) or (first != Found.whole and second != Found.whole) {
+    store(u32, address(found), worst)
+    return none
+  }
+  if second != Found.whole or (first == Found.whole and to.number >= other.number) { return 0 }
+  Bytes.copy(to = address(to), from = address(other), count = size(Record))
+  return 1
+}
+
+fn have(root: ptr, to: &Record) -> bool {
+  let copy = newest(root = root, to = &to) else { return false }
+  return true
+}
+
+fn take_lock(root: ptr) -> u64 {
+  let path = stack(1024)
+  let n = Bytes.append(to = path, at = 0, text = root)
+  Bytes.append(to = path, at = u32(min(n, 512)), text = "/lock")
+  let until = Cas.waits_until()
+  var lock = Os.lock_file(path = path)
+  while lock == 0 and Os.in_use() and Os.now_ns() < until bound 4294967295 {
+    Os.sleep_ms(milliseconds = 1)
+    lock = Os.lock_file(path = path)
+  }
+  if lock == 0 { Cas.note(what = "lock", path = path) }
+  return lock
+}
+
+// Reads the record. One that is being changed has a whole copy at every moment, and yet a reader can come to each while it is written: so where it
+// finds none, it looks once more with the lock, under which nothing is written.
+export fn read(root: ptr, to: &Record) -> bool {
+  if have(root = root, to = &to) { return true }
+  let lock = take_lock(root = root)
+  if lock == 0 {
+    store(u32, address(found), u32(Found.unreadable))
+    return false
+  }
+  let again = have(root = root, to = &to)
+  Os.close(file = lock)
+  return again
+}
+
+// Whether the store has saves. Only an empty directory can be removed, and no save is lost with that.
+fn has_saves(root: ptr) -> bool {
+  let path = stack(1024)
+  let n = Bytes.append(to = path, at = 0, text = root)
+  Bytes.append(to = path, at = u32(min(n, 512)), text = "/saves")
+  return not Os.remove_dir(path = path) and not Os.absent()
+}
+
+// Whether a first record may be written, after read gave none: nothing that could still be one is there, and no save that would lose its world.
+export fn may_begin(root: ptr) -> bool {
+  return load(u32, address(found)) < u32(Found.unreadable) and not has_saves(root = root)
+}
+
+// Writes count bytes over the start of a copy, and has the disk keep them: kept, refused before a byte changed, or unsure.
+fn write_copy(root: ptr, copy: u32, bytes: ptr, count: u64) -> Replaced {
+  let path = stack(1024)
+  path_of(root = root, copy = copy, out = path)
+  let file = Cas.open_over(path = path)
+  if file == 0 {
+    Cas.note(what = "open", path = path)
+    return Replaced.refused
+  }
+  let written = Os.write(file = file, bytes = bytes, count = count) and Os.sync(file = file)
+  if not written { Cas.note(what = "write and fsync", path = path) }
+  Os.close(file = file)
+  if not written { return Replaced.unsure }
+  if Os.sync_dir(path = root) { return Replaced.kept }
+  Cas.note(what = "fsync directory", path = root)
+  return Replaced.unsure
+}
+
+// What a failed flush leaves can be read back and still not be on the disk, so a copy that was not kept is spoiled, for nobody to take it for whole.
+fn spoil(root: ptr, copy: u32) -> bool {
+  let nothing = stack(16)
+  Bytes.fill(to = nothing, value = 0, count = 16)
+  return write_copy(root = root, copy = copy, bytes = nothing, count = 16) == Replaced.kept
+}
+
+// Puts r in the place of the record that has its number, as read gave it, or where there is none for number 0.
+export fn replace(root: ptr, r: &Record) -> Replaced {
+  let lock = take_lock(root = root)
+  if lock == 0 { return Replaced.refused }
+  let code = replace_locked(root = root, r = &r)
+  Os.close(file = lock)
+  return code
+}
+
+fn replace_locked(root: ptr, r: &Record) -> Replaced {
+  let now = stack(Record)
+  let relied = newest(root = root, to = &now) else {
+    return if r.number == 0 and may_begin(root = root) then write_both(root = root, r = &r, first = 0)
+        else Replaced.refused
+  }
+  if now.number != r.number { return Replaced.changed }
+  // A writer killed before its flush can have left this copy in memory alone, and the other is about to be written over.
+  let path = stack(1024)
+  path_of(root = root, copy = relied, out = path)
+  let file = Cas.open_over(path = path)
+  if file == 0 {
+    Cas.note(what = "open", path = path)
+    return Replaced.refused
+  }
+  let safe = Os.sync(file = file)
+  if not safe { Cas.note(what = "fsync", path = path) }
+  Os.close(file = file)
+  return if safe then write_both(root = root, r = &r, first = relied ^ 1) else Replaced.refused
+}
+
+// The copy not relied on goes first. Once it is kept, the change is made, and the other follows so that there are two again.
+fn write_both(root: ptr, r: &Record, first: u32) -> Replaced {
+  Bytes.copy(to = address(r.tag), from = "puck.install.v2", count = 16)
+  r.number = sat(r.number + 1)
+  Sha256.hash(data = address(r), count = wrap(size(Record) - 32), out = address(r.digest))
+  let made = write_copy(root = root, copy = first, bytes = address(r), count = size(Record))
+  if made != Replaced.kept {
+    return if made == Replaced.refused or spoil(root = root, copy = first) then Replaced.refused else Replaced.unsure
+  }
+  if write_copy(root = root, copy = first ^ 1, bytes = address(r), count = size(Record)) == Replaced.unsure {
+    spoil(root = root, copy = first ^ 1)
+  }
+  return Replaced.kept
+}
+
+// Where the record has the world with that WorldId, or null.
+export fn find(r: &Record, id: ptr) -> ptr {
+  for i in 0..min(r.count, worlds_most) {
+    if Identities.is_world(of = &r.worlds[i].identity, id = id) { return address(r.worlds[i]) }
+  }
+  return null
+}
+
+// Whether the record has a world of the family, its 64 bytes.
+export fn has_family(r: &Record, family: ptr) -> bool {
+  for i in 0..min(r.count, worlds_most) {
+    if Bytes.equal(a = address(r.worlds[i].identity.family), b = family, count = 64) { return true }
+  }
+  return false
+}
+
+// Says that a change was not made, why, and what follows, in one write, for the node logs beside it.
+export fn refuse_change(consequence: ptr) {
+  let line = stack(4096)
+  var n = Bytes.append(to = line, at = 0, text = "refused REL23: the install record could not be replaced (")
+  n = Bytes.append(to = line, at = u32(min(n, 64)), text = Cas.failure())
+  n = Bytes.append(to = line, at = u32(min(n, 2400)), text = "); ")
+  n = Bytes.append(to = line, at = u32(min(n, 2403)), text = consequence)
+  n = Bytes.append(to = line, at = u32(min(n, 2700)), text = "\n")
+  Os.out(bytes = line, count = min(n, 4095))
+}
+
+// Says why read gave no record, in a message box where there is no console; gives the exit code.
+export fn refuse(root: ptr) -> u32 {
+  let why = Found(load(u32, address(found)))
+  let message = stack(4096)
+  var n: u64 = 0
+  if why == Found.unreadable {
+    n = Bytes.append(to = message, at = 0, text = "refused: cannot read the install record (")
+    n = Bytes.append(to = message, at = u32(min(n, 64)), text = Cas.failure())
+    n = Bytes.append(to = message, at = u32(min(n, 2400)), text = "). Close any program holding it and try again.\n")
+  } else if why == Found.newer {
+    n = Bytes.append(
+      to = message,
+      at = 0,
+      text = "refused REL17: a newer Puck wrote this game's install record. Nothing was changed. Start the game with the newer Puck.\n",
+    )
+  } else if has_saves(root = root) {
+    n = Bytes.append(
+      to = message,
+      at = 0,
+      text = "refused REL17: Puck cannot tell which world each of your saves belongs to, because the files install-a and install-b are missing or damaged. Your saves are still there, in ",
+    )
+    n = Bytes.append(to = message, at = u32(min(n, 512)), text = root)
+    n = Bytes.append(
+      to = message,
+      at = u32(min(n, 1100)),
+      text = "/saves, and nothing was changed. Keep that folder. If you have a copy of the game folder, put install-a or install-b back from it. To play a new game meanwhile, install it in another folder.\n",
+    )
+  } else {
+    n = Bytes.append(
+      to = message,
+      at = 0,
+      text = if why == Found.missing then "refused: there is no install record in the store\n"
+          else "refused REL17: the install record is damaged, and there are no saves yet; install the game again\n",
+    )
+  }
+  Os.report(text = message, count = min(n, 4095))
+  return 1
+}

@@ -88,29 +88,27 @@ public sealed unsafe class StubCode : IDisposable {
 // A store directory as the stub and bootstrap/Channel lay it out, removed at the end.
 public sealed class StoreDirectory : IDisposable {
     public string Path { get; } = Directory.CreateTempSubdirectory("node-").FullName;
-    string Objects => Directory.CreateDirectory(System.IO.Path.Combine(Path, "objects")).FullName;
+    string In(string folder, Digest name) => System.IO.Path.Combine(Directory.CreateDirectory(System.IO.Path.Combine(Path, folder)).FullName, name.ToString());
+    // Where an object lies: what this machine made among its saves, what is published among the objects.
+    public string At(Digest name) => In("saves", name) is var own && File.Exists(own) ? own : In("objects", name);
 
-    public Digest Put(byte[] bytes) {
-        var name = Digest.Of(bytes);
-        var file = System.IO.Path.Combine(Objects, name.ToString());
+    static Digest Into(string file, Digest name, byte[] bytes) {
         if (!File.Exists(file)) File.WriteAllBytes(file, bytes);
         return name;
     }
+
+    public Digest Put(byte[] bytes) => Digest.Of(bytes) is var name ? Into(In("objects", name), name, bytes) : default;
+    public Digest Save(byte[] bytes) => Digest.Of(bytes) is var name ? Into(In("saves", name), name, bytes) : default;
 
     public void Put(IEnumerable<KeyValuePair<Digest, byte[]>> products) {
         foreach (var (_, bytes) in products) Put(bytes);
     }
     // Puts bytes with their first one changed under their own name, as a failing disk would.
-    public void Corrupt(Digest name, byte[] bytes) => File.WriteAllBytes(System.IO.Path.Combine(Objects, name.ToString()), [(byte)(bytes[0] ^ 1), .. bytes[1..]]);
+    public void Corrupt(Digest name, byte[] bytes) => File.WriteAllBytes(At(name), [(byte)(bytes[0] ^ 1), .. bytes[1..]]);
 
-    public bool Has(Digest name) => File.Exists(System.IO.Path.Combine(Objects, name.ToString()));
-    public byte[] Get(Digest name) {
-        // Like Os.open_read, allow a writer that has renamed the object and still has it open for the final flush.
-        using var file = File.Open(System.IO.Path.Combine(Objects, name.ToString()), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-        var bytes = new byte[file.Length];
-        file.ReadExactly(bytes);
-        return bytes;
-    }
+    public bool Has(Digest name) => File.Exists(At(name));
+    // Like Os.open_read, allow a writer that has renamed the object and still has it open for the final flush.
+    public byte[] Get(Digest name) => InstallRecord.Bytes(At(name)) ?? throw new LawFailure($"{name} is in the store");
     public void Dispose() => Directory.Delete(Path, true);
 }
 
@@ -372,7 +370,7 @@ public sealed unsafe class NodeHost : IDisposable {
 
     static readonly Lazy<Dictionary<string, nint>> Given = new(() => new() {
         ["log"] = (nint)(delegate* unmanaged<nint, ulong, void>)&OnLog, ["now_ns"] = (nint)(delegate* unmanaged<ulong>)&OnNow,
-        ["object"] = (nint)(delegate* unmanaged<nint, nint, nint>)&OnObject,
+        ["object"] = (nint)(delegate* unmanaged<nint, nint, nint>)&OnObject, ["saved"] = (nint)(delegate* unmanaged<nint, nint, nint, uint>)&OnSaved,
         ["release"] = (nint)(delegate* unmanaged<nint, void>)&OnRelease, ["map"] = (nint)(delegate* unmanaged<nint, nint, uint>)&OnMap,
         ["unmap"] = (nint)(delegate* unmanaged<ulong, void>)&OnUnmap,
         ["reserve"] = (nint)(delegate* unmanaged<uint, ulong, nint>)&OnReserve,
@@ -420,13 +418,20 @@ public sealed unsafe class NodeHost : IDisposable {
 
     [UnmanagedCallersOnly] static ulong OnNow() => Try(h => h.Now, 0UL);
 
-    [UnmanagedCallersOnly] static nint OnObject(nint digest, nint length) => Try(h => {
-        var view = (nint)h.stub.Host("object", digest, length);
+    nint Viewed(nint view) {
         if (view != 0) {
-            lock (h.views) h.views[view] = h.views.GetValueOrDefault(view) + 1;
+            lock (views) views[view] = views.GetValueOrDefault(view) + 1;
         }
         return view;
-    }, (nint)0);
+    }
+
+    [UnmanagedCallersOnly] static nint OnObject(nint digest, nint length) => Try(h => h.Viewed((nint)h.stub.Host("object", digest, length)), (nint)0);
+
+    [UnmanagedCallersOnly] static uint OnSaved(nint digest, nint view, nint length) => Try(h => {
+        var code = (uint)h.stub.Host("saved", digest, view, length);
+        if (code == 0) h.Viewed(*(nint*)view);
+        return code;
+    }, 4u);
 
     [UnmanagedCallersOnly] static void OnRelease(nint view) => Try(h => {
         lock (h.views) Assert.True(h.views.Remove(view, out var n) && n == 1, "the node releases a view it holds, once");

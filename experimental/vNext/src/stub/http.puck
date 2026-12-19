@@ -393,7 +393,7 @@ export fn head_of(server: ptr, channel: ptr, known: ptr, wait: u32, into: ptr, c
 // another program), is fetched from server first, when there is one, and replaces what was there. 0, or object's code: 404 when neither has
 // it, 9 when the store's is damaged and there is no other, 11 when the store has it and cannot read it now.
 export fn open(server: ptr, root: ptr, name: ptr, most: u64, view: ptr, count: ptr) -> u32 {
-  let held = Cas.open_object(root = root, name = name, view = view, count = count)
+  let held = Cas.open_object(root = root, folder = Cas.Folder.objects, name = name, view = view, count = count)
   if held == 0 {
     if load(u64, count) <= most { return 0 }
     Cas.drop(view = load(ptr, view))
@@ -404,5 +404,7 @@ export fn open(server: ptr, root: ptr, name: ptr, most: u64, view: ptr, count: p
   let code = object(server = server, root = root, name = name, most = most, chunk = 0)
   if code == 404 and held == 2 { return 9 }
   if code != 0 { return code }
-  return if Cas.open_object(root = root, name = name, view = view, count = count) == 0 then 0 else 11
+  return if Cas.open_object(root = root, folder = Cas.Folder.objects, name = name, view = view, count = count) == 0
+      then 0
+      else 11
 }
