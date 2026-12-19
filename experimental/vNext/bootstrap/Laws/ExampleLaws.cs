@@ -28,7 +28,7 @@ public static class ExampleLaws {
         Assert.True(c.All.Count == 0, string.Join('\n', c.All));
         var wrong = new List<string>();
         count = 0;
-        foreach (var m in c.Modules.Values.Select(m => m.Examples).OfType<ModuleSymbol>().Where(m => ran.Add(m.Source.Path))) {
+        foreach (var m in c.Modules.Values.Select(m => m.Examples).OfType<ModuleSymbol>().Where(m => ran.Add($"{m.Source.Path}:{m.Name}"))) {
             var pir = Lowering.Lower(m);
             string[] names = [.. pir.Functions.Select(f => f.Name).Where(n => n.EndsWith(".example", StringComparison.Ordinal))];
             using var native = Native.Load(pir, names);
