@@ -693,6 +693,122 @@ public static partial class StubLaws {
         Assert.True(!committed, "once the worker was quiescent and the next stub call returned, the retired plan's pages are not committed: reclaimed");
     }
 
+    /// <summary>
+    /// The count of retired plans that host.wait and host.quiescent read before they look for one to unmap (src/stub/host.puck, unmap):
+    /// it covers every plan retired and not yet unmapped. With none retired a call does not search the slots; a plan some thread may
+    /// still use stays and is counted; the call after that thread was quiescent unmaps it and the count is 0; and so it ends when
+    /// plans are retired while other threads are in reclaim, where the count never falls below 0.
+    /// </summary>
+    [Law("stub/retired-count")]
+    public static unsafe void RetiredCount() {
+        var (a, b) = (Compile("module WorldA\nexport fn seven() -> u32 { return 7 }\n"), Compile("module WorldB\nexport fn eight() -> u32 { return 8 }\n"));
+        var (imageA, imageB) = (ImageOf(a, "WorldA"), ImageOf(b, "WorldB"));
+        var world = WorldPlan(imageA, imageB);
+        using var store = new StoreDirectory();
+        foreach (var x in new[] { imageA, imageB, world }) {
+            store.Put(x);
+        }
+        using var stub = new StubCode(store.Path, 1 << 24);
+        using var room = new Room(4096);
+        var digest = room.At;
+        Digest.Of(world).Bytes.CopyTo(new Span<byte>(digest, 32));
+        var handle = (ulong*)(room.At + 64);
+        // src/stub/host.puck, cell run: 24 the workers' records, 32 how many, 36 the count, 48 the epoch, 56 the retired plans
+        var run = (byte*)stub.Cell("run");
+        var worker = *(byte**)(run + 24);
+        var list = *(ulong**)(run + 56);
+        uint Count() => Volatile.Read(ref *(uint*)(run + 36));
+        int Held() => Enumerable.Range(0, 256).Count(i => Volatile.Read(ref list[2 * i]) != 0);
+        ulong Map() {
+            Assert.Equal(0UL, stub.Host("map", (long)digest, (long)handle) & 0xFFFFFFFF, "the plan maps");
+            return *handle;
+        }
+        var quiescent = stub.Entry("quiescent");
+        double Nanoseconds() {
+            var best = double.MaxValue;
+            for (var round = 0; round < 50; round++) {
+                var from = Stopwatch.GetTimestamp();
+                for (var i = 0; i < 200; i++) {
+                    Enter.Puck(quiescent);
+                }
+                best = Math.Min(best, Stopwatch.GetElapsedTime(from).TotalNanoseconds / 200);
+            }
+            return best;
+        }
+        // a worker's record, running and of no thread that calls here: it holds what is retired after the epoch it saw
+        *(uint*)(worker + 4) = 1;
+        *(uint*)(run + 32) = 1;
+        var idle = Nanoseconds();
+        var plan = Map();
+        stub.Host("unmap", (long)plan);
+        var searching = Nanoseconds();
+        Console.WriteLine($"retired-count: host.quiescent takes {idle:F0} ns with no plan retired and {searching:F0} ns with one held");
+        Assert.True(idle < searching / 2, $"with no plan retired a call does not search: {idle:F0} ns, and {searching:F0} with one");
+        Assert.Equal(1, Held(), "the worker may still use the plan, so it is not unmapped");
+        Assert.Equal(1u, Count(), "and it is counted");
+        Volatile.Write(ref *(ulong*)(worker + 16), *(ulong*)(run + 48));
+        stub.Host("quiescent");
+        Assert.Equal((0, 0u), (Held(), Count()), "the first call after the worker was quiescent unmaps it, and none is counted");
+        stub.Host("unmap", (long)Map());
+        Assert.Equal((1, 1u), (Held(), Count()), "the next plan waits for the worker again");
+        Volatile.Write(ref *(ulong*)(worker + 16), ulong.MaxValue - 1);
+        stub.Host("quiescent");
+        stub.Host("unmap", (long)Map());
+        Assert.Equal((0, 0u), (Held(), Count()), "a plan nobody may use is unmapped by the call that retires it");
+
+        // Plans retired while two threads are in reclaim all the while and a third watches the count.
+        (uint Least, uint Most, long Calls) Race(int plans, Action<int> between) {
+            var (stop, least, most, calls) = (false, uint.MaxValue, 0u, 0L);
+            var threads = Enumerable.Range(0, 2).Select(_ => new Thread(() => {
+                while (!Volatile.Read(ref stop)) {
+                    Enter.Puck(quiescent);
+                    Interlocked.Increment(ref calls);
+                }
+            })).Append(new Thread(() => {
+                while (!Volatile.Read(ref stop)) {
+                    var n = Count();
+                    (least, most) = (Math.Min(least, n), Math.Max(most, n));
+                }
+            })).ToList();
+            threads.ForEach(t => t.Start());
+            try {
+                for (var i = 0; i < plans; i++) {
+                    stub.Host("unmap", (long)Map());
+                    between(i);
+                }
+            } finally {
+                Volatile.Write(ref stop, true);
+                threads.ForEach(t => t.Join());
+            }
+            return (least, most, calls);
+        }
+        // The worker is quiescent now and then, so plans wait and any of the three unmaps them.
+        const int Plans = 2_000;
+        Volatile.Write(ref *(ulong*)(worker + 16), *(ulong*)(run + 48));
+        var waiting = Race(Plans, i => {
+            if (i % 3 == 0) {
+                Volatile.Write(ref *(ulong*)(worker + 16), Volatile.Read(ref *(ulong*)(run + 48)));
+            }
+        });
+        Volatile.Write(ref *(ulong*)(worker + 16), *(ulong*)(run + 48));
+        stub.Host("quiescent");
+        Assert.Equal((0, 0u), (Held(), Count()), "every plan is unmapped, and none is counted");
+        Assert.True(waiting.Most <= 256, $"the count never falls below 0: {waiting.Most}");
+        // One plan is held throughout, by an epoch no thread reaches, so the count is never 0; the others are unmapped as soon as they are seen.
+        stub.Host("unmap", (long)Map());
+        var kept = Enumerable.Range(0, 256).Single(i => list[2 * i] != 0);
+        var epoch = list[(2 * kept) + 1];
+        Volatile.Write(ref list[(2 * kept) + 1], ulong.MaxValue);
+        Volatile.Write(ref *(ulong*)(worker + 16), ulong.MaxValue - 1);
+        var held = Race(Plans, _ => { });
+        Console.WriteLine($"retired-count: {Plans} plans retired while two threads made {waiting.Calls} calls, at most {waiting.Most} counted at once; {Plans} more with one held, {held.Calls} calls, {held.Least} to {held.Most} counted");
+        Assert.True(held.Least >= 1 && held.Most <= 256, $"the count is never below the plans held: {held.Least} to {held.Most}, with one held throughout");
+        Assert.Equal((1, 1u), (Held(), Count()), "only the held plan is left");
+        Volatile.Write(ref list[(2 * kept) + 1], epoch);
+        stub.Host("quiescent");
+        Assert.Equal((0, 0u), (Held(), Count()), "and it goes once nobody holds it");
+    }
+
     /// <summary>Whether the page holding address is committed in process p: VirtualQueryEx on Windows, /proc/pid/maps on Linux.</summary>
     static bool Committed(Process p, ulong address) {
         if (OperatingSystem.IsWindows()) {
