@@ -109,10 +109,12 @@ fn scheme_hex(text: ptr, f: ptr, bytes: u64, out: ptr) -> u32 {
 }
 
 fn signature_code(signature: ptr) -> u32 {
-  let s = P384.check_signature(signature = signature, length = 96)
-  if s == 2 { return 20 }
-  if s == 3 { return 19 }
-  return 0
+  match P384.check_signature(signature = claim([u8], signature, 96)) {
+    good { return 0 }
+    outside { return 20 }
+    high { return 19 }
+    else { return 20 }
+  }
 }
 
 // The worlds one launch takes (launch_installed, the boot record), and so the most a manifest lists (REL32).
@@ -271,7 +273,7 @@ export fn certificate(text: ptr, size: u64, lines: ptr, capacity: u32, c: ptr) -
   if r != 0 { return r }
   r = scheme_hex(text = text, f = f, bytes = 97, out = c)
   if r != 0 { return r }
-  if not P384.on_curve(point = c, length = 97) { return 21 }
+  if not P384.on_curve(key = claim([u8], c, 97)) { return 21 }
   r = take(text = text, lines = lines, count = count, i = 2, key = "channels", wanted = 1, f = f)
   if r != 0 { return r }
   let list = field_at(f = f, k = 1)
@@ -305,7 +307,7 @@ export fn certificate(text: ptr, size: u64, lines: ptr, capacity: u32, c: ptr) -
   if r != 0 { return r }
   r = scheme_hex(text = text, f = f, bytes = 97, out = c + 128)
   if r != 0 { return r }
-  if not P384.on_curve(point = c + 128, length = 97) { return 21 }
+  if not P384.on_curve(key = claim([u8], c + 128, 97)) { return 21 }
   store(u64, c + 232, if count > 5 then line_start(lines = lines, i = 5) else size)
   r = take(text = text, lines = lines, count = count, i = 5, key = "signature", wanted = 2, f = f)
   if r != 0 { return r }

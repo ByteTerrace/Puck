@@ -1,21 +1,28 @@
-// What this processor has: what our code is made for (spec/abi.md §1) and what it may have beyond it (§5, entry 26).
+/// What this processor has: what all our code is made for (spec/abi.md §1), and what some of it uses where it is there.
 module Cpu
 
-cell known
-
-// Bit 0: the SHA extensions (CPUID leaf 7, ebx bit 29). Bit 1, AVX-512F, also needs the OS's word (XGETBV), so it is not claimed.
-// Asked once: CPUID leaves a virtual machine each time, and its answer does not change.
-export fn features() -> u64 {
-  let at = address(known)
-  if load(u32, at) == 0 {
-    let sha = cpuid(leaf = 0, subleaf = 0).x >= 7 and (cpuid(leaf = 7, subleaf = 0).y >> 29) & 1 == 1
-    store(u64, at + 8, if sha then 1 else 0)
-    store(u32, at, 1)
-  }
-  return load(u64, at + 8)
+/// What a processor may have beyond what all code needs.
+export set Features: u64 {
+  none = 0
+  sha = 1              /// the SHA extensions: `sha256_rnds2` and its like
+  avx512 = 2           /// never set yet, since nobody asks the system whether it keeps those registers
 }
 
-// The first thing that ISA 1 is made of (spec/abi.md §1) and this processor has not, by its name; null when it has them all.
+// Word 0 is 1 once it was asked, word 1 the answer: CPUID leaves a virtual machine each time, and never says another thing.
+cell known
+
+/// Which of those this processor has.
+export fn features() -> Features {
+  let at = address(known)
+  if load(u64, at) == 0 {
+    let sha = cpuid(leaf = 0, subleaf = 0).x >= 7 and (cpuid(leaf = 7, subleaf = 0).y >> 29) & 1 == 1
+    store(Features, at + 8, if sha then Features.sha else Features.none)
+    store(u64, at, 1)
+  }
+  return load(Features, at + 8)
+}
+
+/// The first thing this processor lacks of what all our code needs, by its name; null where it has everything.
 export fn lacks() -> ptr {
   let basic = cpuid(leaf = 0, subleaf = 0).x
   let one = if basic >= 1 then cpuid(leaf = 1, subleaf = 0).z else 0
@@ -24,13 +31,13 @@ export fn lacks() -> ptr {
       else 0
   let absent = missing(one = one, seven = seven, extended = extended)
   if u64(absent) != 0 { return absent }
-  // Only OSXSAVE makes XGETBV legal. AVX needs both XMM and YMM state (Intel SDM vol. 1, Detecting AVX).
+  // XGETBV is there where OSXSAVE is, which missing has asked for; the system has to keep both halves of AVX's registers.
   if xcr0() & 6 != 6 { return "AVX (OS XMM/YMM state)" }
   return null
 }
 
-// By CPUID's words: leaf 1's ecx, leaf 7's ebx and leaf 0x80000001's ecx (Intel SDM volume 2, CPUID).
-export fn missing(one: u32, seven: u32, extended: u32) -> ptr {
+// By CPUID's words: leaf 1's ecx, leaf 7's ebx and leaf 0x80000001's ecx (Intel SDM, volume 2).
+fn missing(one: u32, seven: u32, extended: u32) -> ptr {
   if one & (1 << 1) == 0 { return "PCLMULQDQ" }
   if one & (1 << 0) == 0 { return "SSE3" }
   if one & (1 << 9) == 0 { return "SSSE3" }

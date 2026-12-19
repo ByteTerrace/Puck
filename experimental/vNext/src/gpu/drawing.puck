@@ -620,7 +620,7 @@ fn read_slot(s: &Prepared, region: ptr, i: u64, n: u64, copy: &Slot) -> Read {
   if slot == null { return Read.nothing }
   let same = digest_equal(a = address(Presents.Slot(slot).schema), b = address(s.schema))
   if same {
-    Bytes.copy_wide(
+    Bytes.copy(
       to = address(copy.halves),
       from = Presents.before(slot = slot),
       count = min(wrap(Presents.half(count = s.fields) + u64(s.fields)), 2048),
