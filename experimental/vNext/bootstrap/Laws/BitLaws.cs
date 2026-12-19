@@ -296,7 +296,7 @@ public static unsafe class BitLaws {
     public static void Shader() => SpirVLaws.Validate(Fragment());
 
     /// <summary>The GPU gives .NET's word at every pixel: a count past the width, a word of zero and each single bit among them.</summary>
-    [Law("gpu/bits-readback", Keeps = Gpu.Driver)]
+    [Law("gpu/bits-readback")]
     public static void Readback() {
         var (pixels, device) = GpuLaws.Draw(Fragment(), [0f, 0f, 16f, 0f, 0f, 0f, 0f, 0f]);
         string[] ops = ["rotl", "rotr", "rotl", "rotr", "bswap", "popcount", "lzcnt", "tzcnt"];

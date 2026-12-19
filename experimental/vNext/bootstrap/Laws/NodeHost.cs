@@ -9,7 +9,7 @@ namespace Puck.Laws;
 
 /// <summary>Entering Puck code from C#, through the compiler's own inbound thunk.</summary>
 public static class Enter {
-    static readonly Lazy<Native> Trampoline = new(() => Native.Load(
+    static readonly Shared<Native> Trampoline = new("the door into Puck code", () => Native.Load(
         "module t\n\nfn @call(%f: ptr, %a: u64, %b: u64, %c: u64, %d: u64, %e: u64, %g: u64) -> (u64) effect node {\n  %r = callptr puck %f(%a, %b, %c, %d, %e, %g) -> (u64)\n  return %r\n}\n", ["call"]));
 
     public static ulong Puck(nint f, params long[] a) {
@@ -55,7 +55,7 @@ public static unsafe class DeviceRing {
 /// HostTable, which the laws run the node through.
 /// </summary>
 public sealed unsafe class StubCode : IDisposable {
-    static readonly Lazy<IReadOnlyList<Pir.Module>> Modules = new(() => {
+    static readonly Shared<IReadOnlyList<Pir.Module>> Modules = new("the stub's modules", () => {
         var c = new Session().Compile([.. StubLaws.Sources.Select(f => Files.Read(Path.Combine(Paths.Root, "src"), f))], false);
         Assert.True(c.Succeeded, $"the stub compiles:\n{string.Join("\n", c.Diagnostics)}");
         return [c.Modules["Host"].Pir!, .. c.Modules.Values.Where(m => m.Name != "Host" && m.Name != "Stub" && m.Pir is not null).Select(m => m.Pir!)];
@@ -180,7 +180,7 @@ public sealed unsafe class MappedModules : IDisposable {
     }
 
     /// <summary>The node (src/node with src/std) and the slice (worlds/slice), compiled once.</summary>
-    public static Lazy<Compiled> Node { get; } = new(() => new Session().Compile(Sources("src/node", "src/std", "src/os", "src/gpu"), true));
+    public static Shared<Compiled> Node { get; } = new("the node", () => new Session().Compile(Sources("src/node", "src/std", "src/os", "src/gpu"), true));
 
     /// <summary>Every source under directories of vNext, named from its root.</summary>
     public static Source[] Sources(params string[] directories) =>
@@ -196,7 +196,7 @@ public sealed unsafe class MappedModules : IDisposable {
 /// </summary>
 public sealed unsafe class NodeHost : IDisposable {
     static NodeHost? current;
-    static readonly Lazy<Native> Doors = new(MakeDoors);
+    static readonly Shared<Native> Doors = new("the laws' HostTable entries", MakeDoors);
 
     public StoreDirectory Store { get; } = new();
     readonly StubCode stub;
@@ -222,6 +222,14 @@ public sealed unsafe class NodeHost : IDisposable {
     public int Mapped { get { lock (gate) { return plans.Count; } } }
     /// <summary>Called with the gate held each time every thread waits, before time moves: where a law looks, or acts as a device or a channel.</summary>
     public Action? Between { get; set; }
+    /// <summary>Observe a line on the thread that wrote it, before the host returns to the node.</summary>
+    public Action<string>? Logged { get; set; }
+
+    /// <summary>Delay the next wake in virtual time, while all threads wait in Between.</summary>
+    public void Delay(ulong nanoseconds) {
+        Assert.True(!real && Monitor.IsEntered(gate), "only delay a virtual wake between turns");
+        clock += nanoseconds;
+    }
 
     public NodeHost(WorldProduct product, IEnumerable<KeyValuePair<Digest, byte[]>> products, bool realTime = false) {
         real = realTime;
@@ -524,7 +532,12 @@ public sealed unsafe class NodeHost : IDisposable {
     static Digest At(nint p) => new(new ReadOnlySpan<byte>((void*)p, 32));
 
     [UnmanagedCallersOnly]
-    static void OnLog(nint p, ulong n) => Try(h => { h.lines.Enqueue(Encoding.UTF8.GetString((byte*)p, (int)n)); return 0; }, 0);
+    static void OnLog(nint p, ulong n) => Try(h => {
+        var line = Encoding.UTF8.GetString((byte*)p, (int)n);
+        h.lines.Enqueue(line);
+        h.Logged?.Invoke(line);
+        return 0;
+    }, 0);
 
     [UnmanagedCallersOnly]
     static ulong OnNow() => Try(h => h.Now, 0UL);

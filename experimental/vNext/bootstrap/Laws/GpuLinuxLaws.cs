@@ -94,6 +94,7 @@ public static unsafe class GpuLinuxLaws {
             if (!NativeLibrary.TryLoad("libvulkan.so.1", out _)) {
                 throw new LawFailure("not run: no Vulkan device (the Vulkan loader is not installed)");
             }
+            _ = Laws.Gpu.Driver.Value;
             var t = Encoding.UTF8.GetBytes("puck gpu\0");
             title = (nint)NativeMemory.Alloc((nuint)t.Length);
             t.CopyTo(new Span<byte>((void*)title, t.Length));
@@ -133,7 +134,7 @@ public static unsafe class GpuLinuxLaws {
     /// colour, sampled at least 2 pixels inside the triangle (whose corners are at + 0.1 x (-0.5, -0.5), (0, 0.5),
     /// (0.5, -0.5)) and 10 pixels outside it.
     /// </summary>
-    [Law("gpu-linux/shape", Slow = true, Keeps = Gpu.Driver)]
+    [Law("gpu-linux/shape", Slow = true)]
     public static void Shape() {
         using var s = new Session(320, 180);
         var (program, bytes) = SliceProgram();
@@ -147,7 +148,7 @@ public static unsafe class GpuLinuxLaws {
             byte[] clear = [Srgb(pass.Clear[0]), Srgb(pass.Clear[1]), Srgb(pass.Clear[2])];
             byte[] Draw(nint region, uint alpha) {
                 Assert.Equal(16L, s.Os.Gpu("begin_view", s.Os.Table, s.Gpu), "begin_view");
-                Assert.Equal(0L, s.Os.Gpu("execute", s.Os.Table, s.Gpu, 0, region, alpha, 16), "execute");
+                Assert.Equal(0L, s.Os.Gpu("execute", s.Os.Table, s.Gpu, 0, region, (7 << 16) + alpha, 16), "execute");
                 var px = (nint)s.Os.Gpu("end_view", s.Os.Table, s.Gpu);
                 Assert.True(px != 0, "end_view gives the pixels");
                 return new ReadOnlySpan<byte>((void*)px, 256 * 256 * 4).ToArray();
@@ -174,7 +175,7 @@ public static unsafe class GpuLinuxLaws {
             // a slot of another schema is not read (spec/layout.md §10): FRM09, and no present fields drawn
             var foreign = Region((0, 0), (0.5, 0.5), true, Digest.Of([1, 2, 3]));
             Assert.Equal(16L, s.Os.Gpu("begin_view", s.Os.Table, s.Gpu), "begin_view");
-            Assert.Equal(3L, s.Os.Gpu("execute", s.Os.Table, s.Gpu, 0, foreign, 32768, 16), "execute refuses a slot of another schema (3, FRM09)");
+            Assert.Equal(3L, s.Os.Gpu("execute", s.Os.Table, s.Gpu, 0, foreign, (7 << 16) + 32768, 16), "execute refuses a slot of another schema (3, FRM09)");
             var dpx = (nint)s.Os.Gpu("end_view", s.Os.Table, s.Gpu);
             var d = new ReadOnlySpan<byte>((void*)dpx, 256 * 256 * 4).ToArray();
             Near(d, clear, 0.25, 0.25 - 1 / 60.0, "another schema: no shape");
@@ -198,7 +199,7 @@ public static unsafe class GpuLinuxLaws {
     /// frame thread never stalls past the 100 ms bound, and present_wait2's observations pace it at the display's rate.
     /// Under gamescope (GAMESCOPE_WAYLAND_DISPLAY set) the window keeps the output's size, so no rebuild is expected.
     /// </summary>
-    [Law("gpu-linux/present", Slow = true, Keeps = Gpu.Driver)]
+    [Law("gpu-linux/present", Slow = true)]
     public static void Present() {
         using var s = new Session(640, 360);
         var (_, bytes) = SliceProgram();
@@ -247,7 +248,7 @@ public static unsafe class GpuLinuxLaws {
                 Volatile.Write(ref frame, f);
                 var t = (uint)s.Os.Gpu("begin_frame", s.Os.Table, s.Gpu);
                 if (t != 0xFFFFFFFF) {
-                    Assert.Equal(0L, s.Os.Gpu("execute", s.Os.Table, s.Gpu, 0, region, (f * 655) % 65536, t), $"frame {f}: execute");
+                    Assert.Equal(0L, s.Os.Gpu("execute", s.Os.Table, s.Gpu, 0, region, (7 << 16) + ((f * 655) % 65536), t), $"frame {f}: execute");
                     var r = s.Os.Gpu("present", s.Os.Table, s.Gpu);
                     Assert.True(r is 0 or 2, $"frame {f}: present gave {r}");
                     shown++;
@@ -279,7 +280,8 @@ public static unsafe class GpuLinuxLaws {
             // where the surface reports it, else the present observations' median interval. Under variable refresh there is
             // no refresh to miss, so the frame thread's own target, the plan's rate (60).
             var compositorName = Compositor();
-            var (refreshDuration, refreshInterval) = (*(ulong*)(g + 240), *(ulong*)(g + 248));
+            var refreshDuration = (ulong)s.Os.Gpu("display_cycle", g);
+            var refreshInterval = s.Os.Gpu("display_mode", g) switch { 2 => ulong.MaxValue, 1 => refreshDuration, _ => 0UL };
             // VkSwapchainTimingPropertiesEXT: an interval equal to the duration is fixed refresh, UINT64_MAX variable, 0 unknown
             var (variable, how) = refreshInterval == ulong.MaxValue ? (true, "present timing: refreshInterval UINT64_MAX")
                 : refreshInterval != 0 && refreshInterval == refreshDuration ? (false, "present timing: refreshInterval equals refreshDuration")
@@ -345,7 +347,7 @@ public static unsafe class GpuLinuxLaws {
     /// Wayland backend, so the xcb surface goes through VK_LAYER_FROG_gamescope_wsi: there the frame session must also get
     /// scan-out timestamps (VK_EXT_present_timing's IMAGE_FIRST_PIXEL_OUT) and one rebuild per resize.
     /// </summary>
-    [Law("gpu-linux/gamescope", Slow = true, Keeps = Gpu.Driver)]
+    [Law("gpu-linux/gamescope", Slow = true)]
     public static void Gamescope() {
         if (!OperatingSystem.IsLinux() || !File.Exists("/usr/bin/gamescope")) {
             throw new LawFailure("not run: gamescope is not installed");
@@ -382,7 +384,7 @@ public static unsafe class GpuLinuxLaws {
     /// (spec/frame.md §4.1, frame/color-write-after-write), then the screen pass as the slice's. Read back after the
     /// view: the red, the first pass's green (kept by the load) and the second's blue, each within 1 per channel.
     /// </summary>
-    [Law("gpu-linux/resource-barriers", Slow = true, Keeps = Gpu.Driver)]
+    [Law("gpu-linux/resource-barriers", Slow = true)]
     public static void ResourceBarriers() {
         using var s = new Session(320, 180);
         var program = ResourceProgram();
@@ -424,7 +426,7 @@ public static unsafe class GpuLinuxLaws {
             Assert.Equal(1u, *(uint*)(s.Gpu + 16384 + 24), "one frame allocation, for alias group 0, in program slot 0");
             Assert.Equal(16L, s.Os.Gpu("offscreen", s.Os.Table, s.Gpu, 256, 256), "an offscreen target");
             Assert.Equal(16L, s.Os.Gpu("begin_view", s.Os.Table, s.Gpu), "begin_view");
-            Assert.Equal(0L, s.Os.Gpu("execute", s.Os.Table, s.Gpu, 0, region, 0, 16), "execute");
+            Assert.Equal(0L, s.Os.Gpu("execute", s.Os.Table, s.Gpu, 0, region, 7 << 16, 16), "execute");
             Assert.Equal(0L, s.Os.Gpu("copy_resource", s.Os.Table, s.Gpu, 0, 0, Access.ColorWrite), "copy_resource");
             var px = (nint)s.Os.Gpu("end_view", s.Os.Table, s.Gpu);
             Assert.True(px != 0, "end_view");
@@ -448,7 +450,7 @@ public static unsafe class GpuLinuxLaws {
     /// The shape, resource-barriers, present and switch laws again under the Khronos validation layer with synchronization
     /// validation, in a child process: they hold and the layer reports nothing (no hazard, no missing feature).
     /// </summary>
-    [Law("gpu-linux/validated", Slow = true, Keeps = Gpu.Driver)]
+    [Law("gpu-linux/validated", Slow = true)]
     public static void Validated() {
         if (!OperatingSystem.IsLinux()) {
             throw new LawFailure("not run: the gpu module's Linux laws run on Linux");
@@ -463,6 +465,7 @@ public static unsafe class GpuLinuxLaws {
         };
         start.Environment["VK_INSTANCE_LAYERS"] = "VK_LAYER_KHRONOS_validation";
         start.Environment["VK_KHRONOS_VALIDATION_VALIDATE_SYNC"] = "true";
+        start.Environment[ChildVariable] = "1";
         using var p = System.Diagnostics.Process.Start(start)!;
         var output = p.StandardOutput.ReadToEndAsync();
         var errors = p.StandardError.ReadToEndAsync();
@@ -486,10 +489,13 @@ public static unsafe class GpuLinuxLaws {
     /// draws the new one; nothing is rewritten under execute (gpu-linux/validated runs this under synchronization
     /// validation).
     /// </summary>
-    [Law("gpu-linux/switch", Slow = true, Keeps = Gpu.Driver)]
+    [Law("gpu-linux/switch", Slow = true)]
     public static void Switch() {
         if (!OperatingSystem.IsLinux() || string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY"))) {
             throw new LawFailure("not run: the gpu module's Linux laws need an X server");
+        }
+        if (InChild("gpu-linux/switch")) {
+            return;
         }
         using var os = new OsLinuxLaws.Loaded(frames: true);
         var area = (nint)NativeMemory.AlignedAlloc((nuint)os.Frames("room"), 64);
@@ -527,7 +533,7 @@ public static unsafe class GpuLinuxLaws {
             for (var f = 0; f < Frames; f++) {
                 var number = 1 + (f / Every);
                 var program = digests + (number % 2 == 1 ? 0 : 32);
-                var now = os.Frames("frame", os.Table, area, number, region, digests + 64, program, 16, 60);
+                var now = os.Frames("frame", os.Table, area, number, region, digests + 64, program, 16, 60, 0);
                 if (now != last) {
                     held.Add((f, now));
                     last = now;
@@ -540,7 +546,10 @@ public static unsafe class GpuLinuxLaws {
             Volatile.Write(ref pumping, false);
             Assert.True(helpers[1].Join(5000), "the platform pump ends");
             os.Frames("ended", area);                     // the frame thread is done
-            os.Frames("finish", os.Table, area, 0, 2);    // the swapchain worker and the frame thread
+            var finished = Stopwatch.StartNew();          // the swapchain worker and the frame thread: asked until done
+            while ((os.Frames("finish", os.Table, area, 0, 2) & 0xFF) == 0) {
+                Assert.True(finished.Elapsed < TimeSpan.FromSeconds(30), "finish says done within 30 s");
+            }
             Assert.True(helpers[0].Join(5000), "the swapchain worker ends at finish");
             Console.WriteLine($"switch: {frames} frames presented of {Frames}; drawn {string.Join(", ", held.Select(h => $"{h.Number} at frame {h.Frame}"))}; longest frame {longest:F1} ms");
             Assert.Equal(string.Join(" ", Enumerable.Range(1, Frames / Every)), string.Join(" ", held.Select(h => h.Number)), "every scene is drawn, in order, each once its frames in flight all draw it");
@@ -554,16 +563,184 @@ public static unsafe class GpuLinuxLaws {
         }
     }
 
+    [DllImport("libc", EntryPoint = "mmap", SetLastError = true)] static extern nint mmap(nint address, nuint length, int protection, int flags, int fd, nint offset);
+    [DllImport("libc", EntryPoint = "munmap", SetLastError = true)] static extern int munmap(nint address, nuint length);
+
+    /// <summary>
+    /// The window's helpers end before their area goes: the node's platform thread calls Frames.finish, then releases the
+    /// area (the node's scratch pool, or a law's memory). With the swapchain worker held past finish's bound once quit is
+    /// asked (a test hook in this law: a slow device's step), finish must not return done while the worker still runs,
+    /// and the caller asks again until it does; the area is released only after both helpers have ended. The area is
+    /// mapped pages, released by munmap, so a helper that touches it after that crashes this law's child run.
+    /// </summary>
+    [Law("gpu-linux/finish-slow-worker", Slow = true)]
+    public static void FinishSlowWorker() {
+        if (!OperatingSystem.IsLinux() || string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY"))) {
+            throw new LawFailure("not run: the gpu module's Linux laws need an X server");
+        }
+        if (InChild("gpu-linux/finish-slow-worker")) {
+            return;
+        }
+        _ = Laws.Gpu.Driver.Value;
+        using var os = new OsLinuxLaws.Loaded(frames: true);
+        var room = (nuint)os.Frames("room");
+        var area = mmap(0, room, 3, 0x22, -1, 0);       // PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS: zeroed
+        Assert.True(area != -1, "mmap of the Frames area");
+        var (_, sliceBytes) = SliceProgram();
+        OsLinuxLaws.Loaded.Serve(sliceBytes);
+        var digests = (nint)NativeMemory.Alloc(96);
+        Digest.Of(sliceBytes).Bytes.CopyTo(new Span<byte>((void*)digests, 32));
+        Plans.Slice.PresentSchema.Bytes.CopyTo(new Span<byte>((void*)(digests + 64), 32));
+        var region = Region((-0.5, -0.2), (0.5, 0.2), true);
+        var released = false;
+        try {
+            if (os.Frames("open", os.Table, area) == 0) {
+                throw new LawFailure("not run: no window or no Vulkan device for the node's Frames");
+            }
+            const int Hold = 3000;                       // ms the worker is held once quit is asked: past finish's bound
+            var pumping = true;
+            var held = Stopwatch.StartNew();
+            var helpers = new[] {
+                new Thread(() => {
+                    var quitAsked = false;
+                    while (true) {
+                        if (!quitAsked && *(uint*)(area + 69632 + 4) != 0) {
+                            quitAsked = true;
+                            held.Restart();
+                            Thread.Sleep(Hold);          // the hook: a step that outlasts finish's bound
+                        }
+                        if (os.Frames("swapchain", os.Table, area) == 0) {
+                            break;
+                        }
+                    }
+                    os.Frames("ended", area);
+                }) { IsBackground = true },
+                new Thread(() => { while (Volatile.Read(ref pumping)) { os.Frames("platform", os.Table, area, 0); } }) { IsBackground = true },
+            };
+            foreach (var t in helpers) {
+                t.Start();
+            }
+            for (var f = 0; f < 120; f++) {
+                os.Frames("frame", os.Table, area, 1, region, digests + 64, digests, 16, 60);
+            }
+            Volatile.Write(ref pumping, false);
+            Assert.True(helpers[1].Join(5000), "the platform pump ends");
+            os.Frames("ended", area);                     // the frame thread is done
+            // The platform thread's finish, asked again until it says the helpers have ended and the window is closed.
+            var calls = new List<double>();
+            var watch = Stopwatch.StartNew();
+            while (true) {
+                var call = Stopwatch.StartNew();
+                var done = os.Frames("finish", os.Table, area, 0, 2) & 0xFF;
+                calls.Add(call.Elapsed.TotalMilliseconds);
+                if (done != 0 || watch.Elapsed > TimeSpan.FromSeconds(30)) {
+                    break;
+                }
+            }
+            var alive = helpers[0].IsAlive;
+            Console.WriteLine($"finish-slow-worker: finish called {calls.Count} times ({string.Join(", ", calls.Select(c => $"{c:F0} ms"))}); the worker held {Hold} ms; alive when finish said done: {alive}");
+            Assert.True(!alive, $"finish says done only once the swapchain worker has ended (it returned after {watch.Elapsed.TotalMilliseconds:F0} ms, the worker held {Hold} ms)");
+            Assert.True(helpers[0].Join(5000), "the swapchain worker ends");
+            Assert.True(calls.Count > 1, "the first finish said the worker had not stopped");
+            munmap(area, room);
+            released = true;
+        } finally {
+            NativeMemory.Free((void*)digests);
+            NativeMemory.Free((void*)region);
+            if (!released) {
+                munmap(area, room);                      // a helper still running crashes here: this law's child fails
+            }
+        }
+    }
+
+    /// <summary>The variables that turn on Steam's implicit layers (each layer's enable_environment).</summary>
+    static readonly string[] SteamLayerSwitches = ["ENABLE_VK_LAYER_VALVE_steam_overlay_1", "ENABLE_VK_LAYER_VALVE_steam_fossilize_1", "ENABLE_LAYER_MESA_ANTI_LAG"];
+
+    /// <summary>
+    /// The laws named, run by this runner in a child process (so a crash fails the caller's law, not the runner), with only
+    /// the layers named in enable turned on, optionally under synchronization validation: its lines, its summary line and
+    /// its exit code.
+    /// </summary>
+    static (string[] Lines, string Summary, int Exit) Child(string[] enable, bool validate, params string[] laws) {
+        var start = new ProcessStartInfo("dotnet", [Path.Combine(AppContext.BaseDirectory, "Puck.Laws.dll"), .. laws]) {
+            RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false,
+        };
+        start.Environment[ChildVariable] = "1";
+        foreach (var name in SteamLayerSwitches.Append("MANGOHUD")) {
+            start.Environment.Remove(name);
+        }
+        foreach (var name in enable) {
+            start.Environment[name] = "1";
+        }
+        start.Environment["VK_LOADER_DEBUG"] = "layer";
+        Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "puck-fossilize"));
+        start.Environment["STEAM_FOSSILIZE_DUMP_PATH"] = Path.Combine(Path.GetTempPath(), "puck-fossilize", "dump");   // Steam's pipeline cache, not the working tree
+        if (validate) {
+            start.Environment["VK_INSTANCE_LAYERS"] = "VK_LAYER_KHRONOS_validation";
+            start.Environment["VK_KHRONOS_VALIDATION_VALIDATE_SYNC"] = "true";
+        }
+        using var p = Process.Start(start)!;
+        var output = p.StandardOutput.ReadToEndAsync();
+        var errors = p.StandardError.ReadToEndAsync();
+        if (!p.WaitForExit(240_000)) {
+            p.Kill(true);
+            throw new LawFailure("the child run did not end in 240 s");
+        }
+        var lines = (output.Result + "\n" + errors.Result).Split('\n');
+        return (lines, lines.LastOrDefault(l => l.Contains("laws hold", StringComparison.Ordinal)) ?? "(no summary)", p.ExitCode);
+    }
+
+    /// <summary>Set in a child run's environment: a law that runs itself in a child runs inline there.</summary>
+    const string ChildVariable = "PUCK_LAWS_CHILD";
+
+    /// <summary>
+    /// Runs the law in a child process (with this process's layers and validation), so a crash in the driver, a layer or
+    /// gpu after the law's threads end fails this law instead of ending the runner: true when it did, its lines echoed and
+    /// its outcome this law's; false inside the child, where the law runs inline.
+    /// </summary>
+    static bool InChild(string law) {
+        if (Environment.GetEnvironmentVariable(ChildVariable) == "1") {
+            return false;
+        }
+        var start = new ProcessStartInfo("dotnet", [Path.Combine(AppContext.BaseDirectory, "Puck.Laws.dll"), law]) {
+            RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false,
+        };
+        start.Environment[ChildVariable] = "1";
+        using var p = Process.Start(start)!;
+        var output = p.StandardOutput.ReadToEndAsync();
+        var errors = p.StandardError.ReadToEndAsync();
+        if (!p.WaitForExit(240_000)) {
+            p.Kill(true);
+            throw new LawFailure($"{law} in a child did not end in 240 s");
+        }
+        var lines = (output.Result + "\n" + errors.Result).Split('\n');
+        foreach (var line in lines.Where(l => l.Length > 0 && !l.StartsWith("peak ", StringComparison.Ordinal) && !l.StartsWith("memory: ", StringComparison.Ordinal) && !l.Contains("laws hold", StringComparison.Ordinal) && !l.StartsWith("pass ", StringComparison.Ordinal) && !l.StartsWith("FAIL ", StringComparison.Ordinal))) {
+            Console.WriteLine(line);
+        }
+        var summary = lines.LastOrDefault(l => l.Contains("laws hold", StringComparison.Ordinal));
+        if (summary is null) {
+            throw new LawFailure($"{law} in a child ended with {p.ExitCode} (signal {(p.ExitCode > 128 ? p.ExitCode - 128 : 0)}) before its summary: it did not end through the runner (a crash leaves its stacks with coredumpctl)");
+        }
+        var notRun = lines.FirstOrDefault(l => l.StartsWith(law + " (", StringComparison.Ordinal) && l.Contains("): not run: ", StringComparison.Ordinal));
+        if (notRun is not null) {
+            throw new LawFailure(notRun[(notRun.IndexOf("): not run: ", StringComparison.Ordinal) + 3)..]);
+        }
+        Assert.True(p.ExitCode == 0 && summary.StartsWith("1 of 1 laws hold", StringComparison.Ordinal), $"{law} in a child: {summary} {string.Join(" | ", lines.Where(l => l.StartsWith("FAIL", StringComparison.Ordinal)))}");
+        return true;
+    }
+
+    /// <summary>The instance layers the loader inserted, by its VK_LOADER_DEBUG=layer lines.</summary>
+    static List<string> Inserted(string[] lines) => lines.Select(l => System.Text.RegularExpressions.Regex.Match(l, "Insert instance layer \"([^\"]+)\"")).Where(m => m.Success).Select(m => m.Groups[1].Value).Distinct().ToList();
+
     /// <summary>
     /// The present and validated laws again with Steam's implicit Vulkan layers enabled per process, as Steam enables them
     /// for a game (its overlay and pipeline cache, Mesa's anti-lag), beside a run without them: every layer the loader
     /// inserted is named, present_id2, present_wait2, swapchain maintenance and present timing survive (the same
     /// features), and the laws hold, validation's included. MangoHud (Gaming Mode's performance overlay, on only when a
     /// player turns it on; Gaming Mode's own performance overlay is mangoapp, another process) runs apart, without
-    /// validation, and is reported, not failed. Here it stalls a resize's frames (41 to 43 ms), synchronization validation
-    /// reports only its own render passes (gpu records none), and it crashes the process inside libMangoHud in most runs
-    /// that replace a swapchain: it destroys per-swapchain state the frame thread's present still uses when gpu's worker
-    /// retires an old swapchain beside it, which Vulkan allows; with retirement held back, or with no resize, it never did.
+    /// validation, and is reported, not failed. Here it stalls a resize's frames (41 to 43 ms) and synchronization
+    /// validation reports only its own render passes (gpu records none); gpu-linux/mangohud-replace holds it to no crash
+    /// when swapchains are replaced.
     /// No Steam setting is changed.
     /// </summary>
     [Law("gpu-linux/steam-layers", Slow = true)]
@@ -575,42 +752,13 @@ public static unsafe class GpuLinuxLaws {
         if (!File.Exists(Path.Combine(home, ".local/share/vulkan/implicit_layer.d/steamoverlay_x86_64.json"))) {
             throw new LawFailure("not run: Steam's implicit layers are not installed for this user");
         }
-        string[] steamLayers = ["ENABLE_VK_LAYER_VALVE_steam_overlay_1", "ENABLE_VK_LAYER_VALVE_steam_fossilize_1", "ENABLE_LAYER_MESA_ANTI_LAG"];
-        (string[] Lines, string Summary, int Exit) Run(string[] enable, bool validate, params string[] laws) {
-            var start = new ProcessStartInfo("dotnet", [Path.Combine(AppContext.BaseDirectory, "Puck.Laws.dll"), .. laws]) {
-                RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false,
-            };
-            foreach (var name in steamLayers.Append("MANGOHUD")) {
-                start.Environment.Remove(name);
-            }
-            foreach (var name in enable) {
-                start.Environment[name] = "1";
-            }
-            start.Environment["VK_LOADER_DEBUG"] = "layer";
-            Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "puck-fossilize"));
-            start.Environment["STEAM_FOSSILIZE_DUMP_PATH"] = Path.Combine(Path.GetTempPath(), "puck-fossilize", "dump");   // Steam's pipeline cache, not the working tree
-            if (validate) {
-                start.Environment["VK_INSTANCE_LAYERS"] = "VK_LAYER_KHRONOS_validation";
-                start.Environment["VK_KHRONOS_VALIDATION_VALIDATE_SYNC"] = "true";
-            }
-            using var p = Process.Start(start)!;
-            var output = p.StandardOutput.ReadToEndAsync();
-            var errors = p.StandardError.ReadToEndAsync();
-            if (!p.WaitForExit(240_000)) {
-                p.Kill(true);
-                throw new LawFailure("the child run did not end in 240 s");
-            }
-            var lines = (output.Result + "\n" + errors.Result).Split('\n');
-            return (lines, lines.LastOrDefault(l => l.Contains("laws hold", StringComparison.Ordinal)) ?? "(no summary)", p.ExitCode);
-        }
-        static List<string> Inserted(string[] lines) => lines.Select(l => System.Text.RegularExpressions.Regex.Match(l, "Insert instance layer \"([^\"]+)\"")).Where(m => m.Success).Select(m => m.Groups[1].Value).Distinct().ToList();
         static string Of(string[] lines, string prefix) => lines.FirstOrDefault(l => l.StartsWith(prefix, StringComparison.Ordinal)) ?? "(none)";
         static string Features(string present) => System.Text.RegularExpressions.Regex.Match(present, "features (0x[0-9a-f]+)").Groups[1].Value;
         static string Short(string present) => System.Text.RegularExpressions.Regex.Match(present, "frame call-to-call median [^;]*; frames over one refresh by more than 1 ms: \\d+ \\[[^\\]]*\\], \\d+ of them missed vblanks").Value;
 
-        var plain = Run([], false, "gpu-linux/present");
-        var steam = Run(steamLayers, false, "gpu-linux/present", "gpu-linux/validated");
-        var mango = Run(["MANGOHUD"], false, "gpu-linux/present");
+        var plain = Child([], false, "gpu-linux/present");
+        var steam = Child(SteamLayerSwitches, false, "gpu-linux/present", "gpu-linux/validated");
+        var mango = Child(["MANGOHUD"], false, "gpu-linux/present");
         var (without, with, withMango) = (Inserted(plain.Lines), Inserted(steam.Lines), Inserted(mango.Lines));
         var (presentPlain, presentSteam, presentMango) = (Of(plain.Lines, "present (under"), Of(steam.Lines, "present (under"), Of(mango.Lines, "present (under"));
         Console.WriteLine($"steam-layers: none: layers {string.Join(", ", without)}; {Short(presentPlain)}; features {Features(presentPlain)}");
@@ -627,5 +775,104 @@ public static unsafe class GpuLinuxLaws {
         if (presentMango != "(none)") {
             Assert.Equal(Features(presentPlain), Features(presentMango), "and under MangoHud");
         }
+    }
+    /// <summary>
+    /// MangoHud (the Deck's performance overlay when a player turns it on) over gpu-linux/present, whose two resizes replace
+    /// the swapchain and retire the old ones, in eight child runs: none crashes (each reaches its summary and exits 0 or 1)
+    /// and each retires every swapchain it replaced. Its timing may fail: MangoHud's swapchain creation stalls a resize's
+    /// handover frame by 40 ms or more, which misses vblanks and is reported, not failed here. MangoHud's
+    /// layer frees a swapchain's state in vkDestroySwapchainKHR while its acquire and present hooks on another thread may
+    /// still use it, which Vulkan allows; gpu's worker destroys a retired swapchain only while the frame thread is between
+    /// presents (src/gpu/gpu.puck, the gate word).
+    /// </summary>
+    [Law("gpu-linux/mangohud-replace", Slow = true)]
+    public static void MangoHudReplace() {
+        if (!OperatingSystem.IsLinux() || string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY"))) {
+            throw new LawFailure("not run: the gpu module's Linux laws need an X server");
+        }
+        const int Runs = 8;
+        var runs = new List<(string[] Lines, string Summary, int Exit)>();
+        for (var i = 0; i < Runs; i++) {
+            runs.Add(Child(["MANGOHUD"], false, "gpu-linux/present"));
+            if (i == 0 && !Inserted(runs[0].Lines).Contains("VK_LAYER_MANGOHUD_overlay_x86_64")) {
+                throw new LawFailure("not run: MangoHud's layer is not installed");
+            }
+        }
+        static string Replaced(string[] lines) => lines.Select(l => System.Text.RegularExpressions.Regex.Match(l, "(\\d+) swapchains built, (\\d+) retired")).FirstOrDefault(m => m.Success)?.Value ?? "no report";
+        static bool Retired(string[] lines) => System.Text.RegularExpressions.Regex.Match(string.Join("\n", lines), "(\\d+) swapchains built, (\\d+) retired") is { Success: true } m && int.Parse(m.Groups[1].Value) - 1 == int.Parse(m.Groups[2].Value) && int.Parse(m.Groups[1].Value) > 1;
+        static string Failed(string[] lines) => System.Text.RegularExpressions.Regex.Replace(lines.FirstOrDefault(l => l.StartsWith("FAIL", StringComparison.Ordinal)) ?? "", " \\([0-9.]+ ms\\)", "");
+        var crashed = runs.Where(r => r.Summary == "(no summary)" || r.Exit is not (0 or 1)).ToList();
+        Console.WriteLine($"mangohud-replace: {Runs - crashed.Count} of {Runs} runs without a crash; exits {string.Join(" ", runs.Select(r => r.Exit))}; {string.Join("; ", runs.Select(r => Replaced(r.Lines)))}; present held in {runs.Count(r => r.Exit == 0)} ({string.Join(" | ", runs.Select(r => Failed(r.Lines)).Where(f => f != "").Distinct())})");
+        Assert.Equal(0, crashed.Count, $"runs under MangoHud that crashed (exits {string.Join(" ", crashed.Select(r => r.Exit))})");
+        Assert.True(runs.All(r => Retired(r.Lines)), "each run replaced swapchains and retired every one it replaced");
+    }
+    /// <summary>
+    /// FRM02 (spec/frame.md §2): a pipeline whose driver reports a non-zero spill or scratch statistic is refused, the
+    /// statistic logged by its name and value. Over a stand-in statistics table (VkPipelineExecutableStatisticKHR, 544
+    /// bytes each) handed to the gpu module's check: the statistic among zeroed others and NVIDIA's spill-free
+    /// Local Memory Size is the one refused, and the line names the pass, the device, the statistic and its value.
+    /// </summary>
+    static void Refuses(string statistic, uint format, ulong value) {
+        if (!OperatingSystem.IsLinux()) {
+            throw new LawFailure("not run: the gpu module's Linux laws run on Linux");
+        }
+        using var os = new OsLinuxLaws.Loaded(gpu: true);
+        var before = OsLinuxLaws.Lines.Count;
+        var refused = Statistics(os, [("Spilled SGPRs", 2, 0), ("Local Memory Size", 2, 68719476736), (statistic, format, value), ("Scratch size", 2, 0)], 3);
+        var lines = OsLinuxLaws.Lines.Skip(before).Where(l => l.StartsWith("FRM02", StringComparison.Ordinal)).ToList();
+        Assert.Equal(1L, refused, $"{statistic} = {value}: one statistic refused");
+        Assert.Equal($"FRM02: pipeline 3 on Stand-in GPU reports {statistic} = {value}: it spills, which ACO has miscompiled; simplify the pass or split it", string.Join(" | ", lines), "the FRM02 line");
+    }
+
+    static long Statistics(OsLinuxLaws.Loaded os, (string Name, uint Format, ulong Value)[] stats, uint pass) {
+        var table = (nint)NativeMemory.AllocZeroed((nuint)(544 * stats.Length));
+        var named = (nint)NativeMemory.AllocZeroed(256);
+        try {
+            Encoding.ASCII.GetBytes("Stand-in GPU").CopyTo(new Span<byte>((void*)named, 256));
+            for (var i = 0; i < stats.Length; i++) {
+                var st = table + 544 * i;
+                *(uint*)st = 1000269004;                 // VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_STATISTIC_KHR
+                Encoding.ASCII.GetBytes(stats[i].Name).CopyTo(new Span<byte>((void*)(st + 16), 255));
+                *(uint*)(st + 528) = stats[i].Format;
+                *(ulong*)(st + 536) = stats[i].Value;
+            }
+            return os.Gpu("refused_statistics", os.Table, table, stats.Length, pass, named);
+        } finally {
+            NativeMemory.Free((void*)table);
+            NativeMemory.Free((void*)named);
+        }
+    }
+
+    /// <summary>RADV's spilled scalar registers (FRM02).</summary>
+    [Law("gpu-linux/frm02-spilled-sgprs")]
+    public static void Frm02SpilledSgprs() => Refuses("Spilled SGPRs", 2, 4);
+
+    /// <summary>RADV's spilled vector registers (FRM02).</summary>
+    [Law("gpu-linux/frm02-spilled-vgprs")]
+    public static void Frm02SpilledVgprs() => Refuses("Spilled VGPRs", 2, 12);
+
+    /// <summary>RADV's scratch, in bytes (FRM02).</summary>
+    [Law("gpu-linux/frm02-scratch-size")]
+    public static void Frm02ScratchSize() => Refuses("Scratch size", 2, 1024);
+
+    /// <summary>NVIDIA's stack, in bytes (FRM02).</summary>
+    [Law("gpu-linux/frm02-stack-size")]
+    public static void Frm02StackSize() => Refuses("Stack Size", 2, 64);
+
+    /// <summary>
+    /// No refusal for a spill-free table: every spill and scratch statistic zero, NVIDIA's Local Memory Size of
+    /// 68719476736 (spec/frame.md §2: not a spill), and statistics whose names merely mention spills or stacks.
+    /// </summary>
+    [Law("gpu-linux/frm02-spill-free")]
+    public static void Frm02SpillFree() {
+        if (!OperatingSystem.IsLinux()) {
+            throw new LawFailure("not run: the gpu module's Linux laws run on Linux");
+        }
+        using var os = new OsLinuxLaws.Loaded(gpu: true);
+        var before = OsLinuxLaws.Lines.Count;
+        var refused = Statistics(os, [("Spilled SGPRs", 2, 0), ("Spilled VGPRs", 2, 0), ("Scratch size", 2, 0), ("Stack Size", 2, 0),
+            ("Local Memory Size", 2, 68719476736), ("SGPRs", 2, 108), ("VGPRs", 2, 16), ("Spill-free waves", 2, 9), ("Stack frames", 2, 2)], 0);
+        Assert.Equal(0L, refused, "nothing refused");
+        Assert.True(!OsLinuxLaws.Lines.Skip(before).Any(l => l.StartsWith("FRM02", StringComparison.Ordinal)), "no FRM02 line");
     }
 }

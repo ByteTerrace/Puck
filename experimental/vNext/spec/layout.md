@@ -225,7 +225,8 @@ interpolates across schemas.
 - **Read** (the frame thread): load `latest` with acquire to get `s` and `n` (stop if `n = 0`); increment `pins[s]`; then load
   `publication[s]` (both sequentially consistent); if it is not `n`, decrement and retry (at most three times, then keep
   the previous frame's values). Read the halves, check `schema` against the frame program's, then decrement `pins[s]`
-  with release.
+  with release. A frame that shows the world before `tick - 1` (`spec/frame.md` §6: a tick was published just now) then reads
+  publication `n - 1` the same way from the other slot that still holds it, and else shows the newest's previous half.
 
 ## Refusals
 
@@ -236,7 +237,7 @@ interpolates across schemas.
 | `LAY03` | `type {i} points at type {j}, which is not earlier in the table; list types children first` |
 | `LAY04` | `{type} is not allowed by rule {rule}: state holds no floats, and push and uniform blocks hold only i32, u32, f32, f16 and their vectors, arrays and structs` |
 | `LAY05` | `{what} is {actual} but the layout rules give {expected}; recompute offsets with spec/layout.md §2` |
-| `LAY06` | `key '{key}' is used twice in struct {i} (as a field, a was entry or a retired key); keys are never reused, so pick a new key` |
+| `LAY06` | `key '{key}' is used twice in a struct (as a field, a was entry or a retired key); keys are never reused, so pick a new key` |
 | `LAY07` | `field '{path}' disappeared but its key is not retired; add '{key}' to the struct's retired keys, or keep the field` or `{field or instance} '{path}' lost the earlier key '{key}'; keep its rename lineage` |
 | `LAY08` | `'{path}' changes from {old} to {new}, which cannot be derived; keep the type, or add a migrate that assigns it` |
 | `LAY09` | `a handle cannot leave its block: {where} holds a handle; send the value it names instead` |
@@ -249,8 +250,5 @@ interpolates across schemas.
 
 ## Vectors
 
-`spec/vectors/layout/`: the slice's `shape` block (`pos`, `vel`: 32 bytes), the slice's world block (`pad: Stick`), a
-`Stick` seat type, a push block by the `gpu` rule (`vec2<f32>`, `f32`, `vec4<f32>`: 32 bytes), a block with a pool, a
-handle, a stream and a renamed field, and refusals (`spec/vectors/README.md` lists which codes). `spec/vectors/state/`: the slice's arena at genesis and
-after one tick with its state hash; the restore refusals for each §8 check are in `spec/vectors/restore/`.
-`spec/vectors/present/`: a slot of the slice's present block, the first slot after a schema change, and a refusal.
+The index has [`layout/`](vectors/README.md#layout) for descriptors, [`state/`](vectors/README.md#state) for arenas with their state hashes, [`restore/`](vectors/README.md#restore) for §8's checks and
+[`present/`](vectors/README.md#present) for slots.

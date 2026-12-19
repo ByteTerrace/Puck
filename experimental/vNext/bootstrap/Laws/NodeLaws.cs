@@ -250,7 +250,7 @@ public static unsafe partial class NodeLaws {
             ("no migration from the running arena", Put(spin.Plan with { Migrations = Seq<MigrationEntry>.Empty }), "PLN10"),
             ("a migration that reads past the running arena", Put(spin.Plan with { Migrations = new[] { new MigrationEntry(from, new MigrationOp[] { new MigrationOp.CopyBytes(4090, 64, 16) }) } }), "PLN11"),
             ("an image the channel lacks", Put(constant.Plan with { Code = new[] { new CodeEntry(absent, Seq<CodeSlot>.Empty) } }), "NOD05"),
-            ("an image that is none", Put(constant.Plan with { Code = new[] { new CodeEntry(constant.Plan.Blocks[1].Layout, Seq<CodeSlot>.Empty) } }), "PKM01"),
+            ("an image that is none", Put(constant.Plan with { Code = new[] { new CodeEntry(constant.Plan.Blocks[1].Layout, Seq<CodeSlot>.Empty) } }), "PKM02"),
             ("an export the image has not", Put(constant.Plan with { Blocks = constant.Plan.Blocks.Select((b, i) => i == 1 ? b with { Tick = 9 } : b).ToArray() }), "NOD08"),
             ("more code than the pool holds", Put(constant.Plan with { Code = Enumerable.Repeat(constant.Plan.Code[0], 4000).ToArray() }), "BUD04"),
             ("an arena larger than the pool", Put(constant.Plan with { ArenaSize = 1 << 30 }), "BUD04"),
@@ -387,7 +387,7 @@ public static unsafe partial class NodeLaws {
         var slices = new[] { Slices.First, Slices.Constant, Slices.Edit("0.004", "0.005"), Slices.Edit("0.004", "0.007") };
         var plans = slices.Select(c => c.Worlds.Single()).ToArray();
         using var h = Host(slices);
-        using var scene = new Room(32);
+        using var scene = new Room(40);
         (ulong Number, nint Region) Scene() => (h.Call(Entry, "scene", h.Block, 0, scene), *(nint*)scene.At);
         void Drawn(ulong number) => h.Call(Entry, "drawn", h.Table, h.Block, 0, (long)number);
         nint region = 0;
@@ -504,7 +504,7 @@ public static unsafe partial class NodeLaws {
     /// record that has no world yet. The stub makes the world's identity, maps the node plan and calls run with its own
     /// HostTable, threads and waits; the node maps the world's plan through it, starts the world and reports it.
     /// </summary>
-    [Law("node/stub-program", Slow = true, Keeps = Gpu.Driver)]
+    [Law("node/stub-program", Slow = true)]
     public static void StubProgram() {
         var slice = Slices.First.Worlds.Single().Plan;
         using var store = new StoreDirectory();
@@ -545,6 +545,7 @@ public static unsafe partial class NodeLaws {
             var busy = (p.TotalProcessorTime - before).TotalMilliseconds / 2000;
             if (busy >= 0.25) {
                 // Where the device is the processor itself, drawing is processor time too, and how long the node sleeps cannot be told apart.
+                _ = Gpu.Driver.Value;
                 using var gpu = Gpu.Open();
                 if (gpu.Software) {
                     throw new LawFailure($"not run: the Vulkan device {gpu.DeviceName} is a CPU implementation, so its frames take the processor time this would measure ({busy:0.0%}); the rest held");
@@ -606,7 +607,7 @@ public static unsafe partial class NodeLaws {
         var started = new ManualResetEventSlim();
         var frame = new Thread(() => {
             try {
-                using var scene = new Room(32);
+                using var scene = new Room(40);
                 started.Wait();
                 h.Call(Entry, "watch", h.Block, 0, 1);
                 ulong drawn = 0;
@@ -735,7 +736,7 @@ public static class Slices {
     public static string Text { get; } = File.ReadAllText(Path.Combine(Paths.Root, "worlds", "slice", "slice.puck")).ReplaceLineEndings("\n");
 
     static readonly Session Session = new();
-    static readonly Lazy<Compiled> Made = new(() => {
+    static readonly Shared<Compiled> Made = new("the slice", () => {
         var c = Compile(Text);
         Session.Accept(c.Worlds.Single());
         return c;
@@ -748,7 +749,7 @@ public static class Slices {
     }
 
     public static Compiled First => Made.Value;
-    static readonly Lazy<Compiled> Edited = new(() => Edit("0.004", "0.006"));
+    static readonly Shared<Compiled> Edited = new("the slice, edited", () => Edit("0.004", "0.006"));
     public static Compiled Constant => Edited.Value;
 
     /// <summary>The slice with one text in place of another, composed as the next plan after <see cref="First"/>.</summary>

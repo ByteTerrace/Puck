@@ -251,6 +251,80 @@ public static partial class StubLaws {
     }
 
     /// <summary>
+    /// A promotion of the largest record there is (spec/release.md §4): 120 identities of 64-byte families, a checkpoint for
+    /// each, the most text a line of each kind has. The promoter's thread holds it twice on its own stack; every line is kept.
+    /// </summary>
+    [Law("stub/promote-full", Slow = true)]
+    public static void PromoteFull() => PromoteFullAsync().GetAwaiter().GetResult();
+
+    static InstallRecord Full(InstallRecord record) {
+        var owner = Digest.Of(Convert.FromHexString(Releases.Root));
+        var worlds = Enumerable.Range(0, 120).Select(i => {
+            var family = "a" + i.ToString("D3", System.Globalization.CultureInfo.InvariantCulture).PadLeft(63, '0');
+            return new InstalledWorld(family, new string('0', 32), WorldId.Make(owner, family, new byte[16]));
+        }).ToArray();
+        return record with {
+            Worlds = worlds,
+            Checkpoints = worlds.OrderBy(w => w.World.ToString(), StringComparer.Ordinal).Select(w => new InstalledCheckpoint(w.World, Digest.Of(Encoding.ASCII.GetBytes(w.Family)))).ToArray(),
+        };
+    }
+
+    static async Task PromoteFullAsync() {
+        var (a, b) = (StubA, StubB);
+        var (store, _, server, _) = await Installed("promote-full", ReadyThenAsleep, a.Hex, b.Hex, a, b);
+        await using (server) {
+            var trial = Full(RecordOf(store)) with { Attempts = 1 };
+            Assert.True(trial.Text.Length > 36_000, $"a full record, {trial.Text.Length} bytes");
+            File.WriteAllText(Path.Combine(store, "install"), trial.Text);
+            using var p = Start("run", store, "--trial");
+            try {
+                var said = Said(p, l => l + "\n" == Promotion(b.Hex));
+                Assert.True(said.Any(l => l + "\n" == Promotion(b.Hex)), $"promoted; it said:\n{string.Join('\n', said)}");
+                Quit(p);
+            } finally {
+                Killed(p);
+            }
+            Assert.Equal(trial.Healthy().Text, RecordOf(store).Text, "the trial is active, and every world and checkpoint is kept");
+        }
+    }
+
+    /// <summary>Cas.read_install refuses a record past its bounds, and Cas.write_install one it could not read back, each saying which file and why.</summary>
+    [Law("stub/record-bounds", Slow = true)]
+    public static void RecordBounds() {
+        var root = Path.Combine(Fresh("record-bounds-store"), "store");
+        Directory.CreateDirectory(root);
+        var program = LinkProgram("record-bounds", $$"""
+            module RecordBounds
+            import Os
+            import Bytes
+            import Cas
+            entry(start: ptr) -> u32 {
+              let record = stack(40960)
+              let count = Cas.read_install("{{root.Replace('\\', '/')}}", record)
+              if count != 18446744073709551615 and Cas.write_install("{{root.Replace('\\', '/')}}", record, if count == 4 then 40000 else count) { return 0 }
+              Os.out(Cas.failure(), Bytes.length(Cas.failure(), 4096))
+              return 1
+            }
+            """, Path.Combine(Src, "stub", "cas.puck"));
+        var install = Path.Combine(root, "install");
+        var line = new string('x', 168) + "\n";
+        foreach (var (what, text, says) in new[] {
+            ("249 lines", string.Concat(Enumerable.Repeat("x\n", 249)), ""), ("the longest line", line, ""),
+            ("250 lines", string.Concat(Enumerable.Repeat("x\n", 250)), "/install: its lines are not an install record's"),
+            ("a line too long", "x" + line, "/install: its lines are not an install record's"), ("a last line with no end", "x\nx", "/install: its lines are not an install record's"),
+            ("the most bytes", string.Concat(Enumerable.Repeat(line, 223)) + new string('x', 24) + "\n", ""),
+            ("one byte more", string.Concat(Enumerable.Repeat(line, 223)) + new string('x', 25) + "\n", "/install: it is larger than an install record may be"),
+            ("a write too large", "abc\n", "write install: it would be larger than an install record may be"),
+        }) {
+            File.WriteAllText(install, text);
+            var (exit, output) = RunProgram(program);
+            Assert.Equal(says.Length == 0 ? 0 : 1, exit, $"{what}: {output}");
+            Assert.True(output.EndsWith(says, StringComparison.Ordinal) && (says.Length > 0 || output.Length == 0), $"{what} says why: {output}");
+            Assert.Equal(text, File.ReadAllText(install), $"{what}: the record is as it was");
+        }
+    }
+
+    /// <summary>
     /// Cas.write_record alone, the one way every record is written: with no file yet, over one nobody reads, under a reader that
     /// shares deletion, under one that lets go while the writer waits (it has written its temporary file), and under one that
     /// never does: refused with the OS's error after its half second, the old record whole and no temporary file left.

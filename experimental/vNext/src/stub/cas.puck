@@ -9,24 +9,29 @@ import Os
 import Bytes
 import Sha256
 
-// The last failure, for a refusal to name: "<operation> <path>: OS error <n>" in a page of its own.
+// The last failure, for a refusal to name: "<operation> <path>: OS error <n>", or what is wrong with the path's file, in a page of its own.
 cell failed
 
 // Records why the OS refused, its error read before anything else can change it; gives false, for the caller to return.
 fn note(what: ptr, path: ptr) -> bool {
   let code = Os.last_error()
+  let n = note_why(what, path, ": OS error ")
+  if n != 0 { Bytes.decimal(load(ptr, address(failed)) + min(n, 2100), u64(code)) }
+  return false
+}
+
+// Records a failure the OS had no part in; gives where its text ends, 0 with no page for it.
+fn note_why(what: ptr, path: ptr, why: ptr) -> u64 {
   var page = load(ptr, address(failed))
   if u64(page) == 0 {
     page = Os.reserve(4096)
-    if u64(page) == 0 { return false }
+    if u64(page) == 0 { return 0 }
     store(ptr, address(failed), page)
   }
   var n = Bytes.append(page, 0, what)
   n = Bytes.append(page, u32(min(n, 64)), " ")
   n = Bytes.append(page, u32(min(n, 65)), path)
-  n = Bytes.append(page, u32(min(n, 2000)), ": OS error ")
-  Bytes.decimal(page + min(n, 2100), u64(code))
-  return false
+  return u64(Bytes.append(page, u32(min(n, 2000)), why))
 }
 
 // The last failure the store noted, as text (empty if none).
@@ -163,9 +168,21 @@ fn install(writer: ptr, root: ptr, digest: ptr, name: ptr) -> u32 {
   object_path(root, name, path)
   if not Os.rename(temporary, path, false) {
     note("rename to", path)
-    Os.remove(temporary)
-    if has(root, name) { return 0 }
-    return 3
+    // A name alone cannot satisfy the write. After PKM20 a fresh arena can have the very digest whose bytes
+    // were lost. Keep a verified duplicate, or atomically repair a bad copy with the already synced bytes.
+    let view = stack(8)
+    let length = stack(8)
+    let existing = open_object(root, name, view, length)
+    if existing == 0 {
+      drop(load(ptr, view))
+      Os.remove(temporary)
+      return 0
+    }
+    if existing != 2 or not Os.rename(temporary, path, true) {
+      if existing == 2 { note("replace", path) }
+      Os.remove(temporary)
+      return 3
+    }
   }
   let objects = stack(1024)
   let n = Bytes.append(objects, 0, root)
@@ -235,21 +252,36 @@ export fn write_record(root: ptr, record: ptr, bytes: ptr, count: u64) -> bool {
   return true
 }
 
-// Reads the named record <root>/<record> into buffer (capacity bytes); gives its length, or 0xFFFFFFFFFFFFFFFF if it is
-// missing or larger.
-export fn read_record(root: ptr, record: ptr, buffer: ptr, capacity: u64) -> u64 {
+// The selector and stub keep 120 identities, including families absent from the current release. Allow one checkpoint
+// per identity (spec/release.md §4), even during a trial. The header including server fits in 512 bytes.
+const install_limit: u64 = 512 + 120 * (169 + 141)
+
+fn install_fits(count: u64) -> bool { return count <= install_limit }
+
+// Replaces the install record (write_record), unless it would be larger than read_install takes.
+export fn write_install(root: ptr, bytes: ptr, count: u64) -> bool {
+  if not install_fits(count) {
+    note_why("write", "install", ": it would be larger than an install record may be")
+    return false
+  }
+  return write_record(root, "install", bytes, count)
+}
+
+// Reads install into a 40 KiB buffer. A record outside its line or byte bounds must never be rewritten in part.
+export fn read_install(root: ptr, buffer: ptr) -> u64 {
   let path = stack(1024)
   let p = Bytes.append(path, 0, root)
   Bytes.append(path, u32(min(p, 512)), "/")
-  Bytes.append(path, u32(min(p, 512) + 1), record)
+  Bytes.append(path, u32(min(p, 512) + 1), "install")
   let file = Os.open_read(path)
   if file == 0 {
     note("open", path)
     return 18446744073709551615
   }
   let size = Os.file_size(file)
-  if size > capacity {
+  if not install_fits(size) {
     Os.close(file)
+    note_why("read", path, ": it is larger than an install record may be")
     return 18446744073709551615
   }
   var at: u64 = 0
@@ -258,7 +290,21 @@ export fn read_record(root: ptr, record: ptr, buffer: ptr, capacity: u64) -> u64
     if got == 0 or got == 18446744073709551615 { break }
     at = wrap(at + got)
   }
+  if at != size { note("read", path) }
   Os.close(file)
   if at != size { return 18446744073709551615 }
+  at = 0
+  // Nine header lines at most, then up to 120 world lines and 120 checkpoints.
+  for i in 0..249 {
+    if at == size { break }
+    let start = at
+    while at < size and wrap(at - start) < 169 and load(u8, buffer + at) != 10 bound 169 { at = wrap(at + 1) }
+    if at >= size or wrap(at - start) >= 169 { break }
+    at = wrap(at + 1)
+  }
+  if at != size or size != 0 and load(u8, buffer + wrap(size - 1)) != 10 {
+    note_why("read", path, ": its lines are not an install record's")
+    return 18446744073709551615
+  }
   return size
 }

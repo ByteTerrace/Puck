@@ -29,6 +29,29 @@ public static unsafe partial class NodeLaws {
         Assert.True(asked, $"the world passed tick {tick}; its log:\n{string.Join('\n', h.Log)}");
     }
 
+    /// <summary>Several ticks can be due on a late wake. A quit during publication of one must not seal the rest.</summary>
+    [Law("node/quit-during-catch-up", Most = 96, Keeps = 32)] // first composition of the node, slice and mapped stub
+    public static void QuitDuringCatchUp() {
+        using var h = Host(Slices.First);
+        var recording = h.Store.Put(Record(Slice.World, 20).Encode());
+        var delayed = false;
+        h.Between = () => {
+            if (!delayed && h.Number("worlds[0]/tick") == 1) {
+                delayed = true;
+                h.Delay(100_000_000); // six ticks due on the next turn
+            }
+        };
+        h.Logged = line => {
+            if (line.Contains(": tick 2 chain ", StringComparison.Ordinal)) {
+                h.Quit();
+            }
+        };
+        h.Start(Boot(new BootWorld("slice", Slices.First.Worlds.Single().Plan.Hash, Slice.World, recording)));
+        Assert.Equal(0u, h.Finish(), "run returns after quit");
+        Assert.True(delayed, "the next wake was late");
+        Assert.Equal(2UL, KeptCheckpoint(h).Tick, $"quit during tick 2 must checkpoint tick 2; its log:\n{string.Join('\n', h.Log)}");
+    }
+
     /// <summary>
     /// The golden trace's recording and its switch at 301, cut by a quit at 250 and at 350: the node checkpoints the tick in
     /// hand (its plan, chain and state the model's there, its snapshot giving the state hash), and a node booted with the

@@ -382,7 +382,8 @@ public static class Derive {
                 NeedsCall = true;  // the instance's migrate assigns it; the default stays until then
                 return;
             }
-            throw new Refusal("LAY08", $"'{instance}/{path}' changes from {o} to {n}, which cannot be derived; keep the type, or add a migrate that assigns it") { Path = $"{instance}/{path}" };
+            var whole = $"{instance}/{path}";
+            throw new Refusal("LAY08", $"'{whole}' changes from {o} to {n}, which cannot be derived; keep the type, or add a migrate that assigns it") { Path = whole };
         }
 
         static (bool Signed, byte From, byte To)? Widening(Scalar from, Scalar to) {

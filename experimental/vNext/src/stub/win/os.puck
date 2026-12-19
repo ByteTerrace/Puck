@@ -38,6 +38,7 @@ foreign win64 "kernel32.dll" {
   fn CreateThread(security: ptr, stack: u64, start: ptr, parameter: ptr, flags: u32, id: ptr) -> ptr
   fn GetCurrentThreadId() -> u32
   fn GetSystemTimeAsFileTime(time: ptr)
+  fn SetProcessInformation(process: ptr, class: i32, information: ptr, size: u32) -> i32
   fn CreateProcessA(application: ptr, command: ptr, process_security: ptr, thread_security: ptr, inherit: i32, flags: u32, environment: ptr, directory: ptr, startup: ptr, information: ptr) -> i32
   fn WaitForSingleObject(handle: ptr, milliseconds: u32) -> u32
   fn GetExitCodeProcess(process: ptr, code: ptr) -> i32
@@ -51,6 +52,9 @@ foreign win64 "api-ms-win-core-synch-l1-2-0.dll" {
   fn WaitOnAddress(at: ptr, compare: ptr, size: u64, milliseconds: u32) -> i32
   fn WakeByAddressSingle(at: ptr)
   fn WakeByAddressAll(at: ptr)
+}
+foreign win64 "winmm.dll" {
+  fn timeBeginPeriod(milliseconds: u32) -> u32
 }
 foreign win64 "bcrypt.dll" {
   fn BCryptGenRandom(algorithm: ptr, bytes: ptr, count: u32, flags: u32) -> i32
@@ -339,6 +343,18 @@ export fn thread(start: ptr, given: ptr, stack: u64) -> bool {
   if u64(created) == 0 { return false }
   CloseHandle(created)
   return true
+}
+
+// Asks for waits that end within about a millisecond of their time, before the node runs. Windows' timer ticks at 64 Hz until
+// a process asks for more (timeBeginPeriod), and since Windows 11 it slows again for one whose window is minimized or hidden
+// unless the process says it must not (PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION off). A node keeps its worlds'
+// ticks and its frames by these waits. An older Windows refuses the second call, and needs none.
+export fn steady_waits() {
+  timeBeginPeriod(1)
+  let throttling = stack(16)
+  store(u32, throttling, 1)
+  store(u32, throttling + 4, 4)
+  SetProcessInformation(GetCurrentProcess(), 4, throttling, 12)
 }
 
 // Waits while the u32 at at holds expected, up to timeout nanoseconds (0xFFFFFFFFFFFFFFFF: no limit): 0 woken, 1 the

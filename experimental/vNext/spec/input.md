@@ -245,12 +245,15 @@ platform drops the event.
 | 1 pad axis | 0 left x, 1 left y, 3 right x, 4 right y | −32767 to 32767, positive y down |
 | 1 pad trigger | 2 left, 5 right | 0 to 32767 |
 | 2 pad button | Linux evdev key on every OS, `0x130` (south) to `0x13f`, D-pad up/down/left/right `0x220` to `0x223` | 1 down, 0 up |
-| 3 key | platform key code (Windows virtual key on Win32) | 1 down, 0 up |
+| 3 key | platform key code (Windows virtual key on Win32) | 1 down, 0 up; a key held down comes once |
 | 4 text | UTF-8 byte count, 1 to 4 | one scalar in memory order, unused bytes zero |
 | 5 pointer | 0 position | signed client x low and y high, 16 bits each |
 | 5 wheel | 1 vertical, 2 horizontal | signed wheel delta |
 | 6 pointer button | left 1, right 2, middle 3, X1 4, X2 5 | 1 down, 0 up |
 | 7 window | 1 size; 2 close | size: width × 2¹⁶ + height; close: 0 |
+
+Whatever goes down comes up: a window that loses the keyboard or the pointer, and a pad that is unplugged, first let go of what
+they held. Pads are read while a window is dragged or minimized.
 
 `device` is the platform's name for the device, constant while it is connected. The node numbers pads in the order they
 are first heard from, and seat `n` takes pad `n`. A `Stick` takes the left axes and maps buttons `0x130` to `0x13f`
@@ -284,19 +287,15 @@ to bit `code − 0x130` of `buttons`. Other events have no seat mapping in the s
 
 ## Vectors
 
-`spec/vectors/input/`: the slice's first ticks (the empty input; a full-right stick; a stick with buttons), a tick with
-a switch, a tick with every record kind against a plan with ports, rebinding, and refusals for `INP01`–`INP10`
-and `INP14`–`INP16`. In these vectors `in.port-state` gives `port:floor-or-acked:next-seq` before routes,
-and `in.peer` is the initial peer on those ports. Supply these as `EventState` to `TickInput.Check`.
-Omitting the callback checks only plan and value constraints. The scheduler must supply it before delivery.
-`spec/vectors/chain/slice-trace.txt`: the slice's golden trace, genesis then 600 ticks with each `TickInput`, chain and
-state hash, across the constant edit's switch at tick 301 (law `chain/slice-trace`); law `chain/plan-in-chain` shows the
-attack on C 1's case (one input under two plans chains differently). `spec/vectors/lease/`,
-`prepare/` and `report/` give signing inputs and records checked by `input/signed-files` under the public test keys
-from `spec/release.md` (Vectors). The node's scalar is `SHA-384(tag("puck.test.node.ecdsa"))`.
-`spec/vectors/recording/`: three ticks of the slice's seat, and refusals for `INP01`, `INP11` and `INP21`.
-`checkpoint/slice` binds the chain and state at tick 300 to the raw arena in `state/slice-tick300`. The transfer example
-branches here, with a successor lease from tick 301. The main trace keeps epoch 0. Short lease and checkpoint records
-give `INP01`. `lease/genesis` and `prepare/ready-signed` carry the complete records (`in.record: signed`) with a
-signature over the corresponding body. `prepare/refuse-signature-length` ends one byte early (`INP01`), and
-`prepare/refuse-scheme` and `report/refuse-scheme` name a scheme those records are not signed with (`INP17`).
+The index has [`input/`](vectors/README.md#input), [`recording/`](vectors/README.md#recording), [`chain/`](vectors/README.md#chain) with the golden trace, [`lease/`](vectors/README.md#lease),
+[`checkpoint/`](vectors/README.md#checkpoint), [`prepare/`](vectors/README.md#prepare) and [`report/`](vectors/README.md#report).
+
+In the input vectors `in.port-state` gives `port:floor-or-acked:next-seq` before routes, and `in.peer` is the initial peer on those ports. Supply these
+as `EventState` to `TickInput.Check`. Omitting the callback checks only plan and value constraints. The scheduler must supply it before delivery.
+
+The golden trace is the slice's: genesis, then 600 ticks with each `TickInput`, chain and state hash, across the constant edit's switch at tick 301. Law
+`chain/plan-in-chain` shows the attack on C 1's case: one input under two plans chains differently. `checkpoint/slice` binds the chain and state at tick
+300 to the raw arena in `state/slice-tick300`. The transfer example branches there, with a successor lease from tick 301; the main trace keeps epoch 0.
+
+`lease/genesis` and `prepare/ready-signed` carry the complete records (`in.record: signed`), and law `input/signed-files` checks every signature here under the public
+test keys of `spec/release.md`. The node's scalar is `SHA-384(tag("puck.test.node.ecdsa"))`.

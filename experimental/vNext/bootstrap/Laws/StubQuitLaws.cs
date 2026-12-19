@@ -48,23 +48,31 @@ public static partial class StubLaws {
         return lines;
     }
 
-    /// <summary>Asks the stub to end as the OS or a launcher does, and gives what it says until it exits, with 0.</summary>
-    static List<string> Quit(Process p) {
+    static void RequestQuit(int pid) {
         if (OperatingSystem.IsWindows()) {
             EventWaitHandle? quit = null;
             var watch = Stopwatch.StartNew();
-            while (!EventWaitHandle.TryOpenExisting($"Local\\puck-quit-{p.Id}", out quit)) {
-                Assert.True(watch.Elapsed < TimeSpan.FromSeconds(10), $"the stub {p.Id} makes its quit event");
+            while (!EventWaitHandle.TryOpenExisting($"Local\\puck-quit-{pid}", out quit)) {
+                Assert.True(watch.Elapsed < TimeSpan.FromSeconds(10), $"the stub {pid} makes its quit event");
                 Thread.Sleep(20);
             }
             using (quit) {
                 quit.Set();
             }
         } else {
-            using var kill = Process.Start(new ProcessStartInfo("kill") { ArgumentList = { "-TERM", p.Id.ToString(CultureInfo.InvariantCulture) }, UseShellExecute = false })!;
+            using var kill = Process.Start(new ProcessStartInfo("kill") { ArgumentList = { "-TERM", pid.ToString(CultureInfo.InvariantCulture) }, UseShellExecute = false })!;
             kill.WaitForExit();
             Assert.Equal(0, kill.ExitCode, "kill -TERM");
         }
+    }
+
+    /// <summary>Asks the stub to end as the OS or a launcher does, and gives what it says until it exits, with 0.</summary>
+    static List<string> Quit(Process p) {
+        RequestQuit(p.Id);
+        return Exited(p);
+    }
+
+    static List<string> Exited(Process p) {
         var rest = Said(p, _ => false);
         Assert.True(p.WaitForExit(20_000), $"the stub exits within 20 s of the quit; it said:\n{string.Join('\n', rest)}");
         Assert.Equal(0, p.ExitCode, $"the stub exits 0 after the quit; it said:\n{string.Join('\n', rest)}");
@@ -121,6 +129,61 @@ public static partial class StubLaws {
         }
     }
 
+    /// <summary>Quit on both sides of a switch and while the replay has no tick due. Every relaunch reuses the full
+    /// schedule, including the switch that must happen on the very first tick after a cut.</summary>
+    [Law("stub/quit-switch", Slow = true, Most = 112, Keeps = 32)] // cold link of the stub and composition of the node and both releases
+    public static void QuitSwitch() {
+        using var turn = WinDesk.Turn();
+        var (root, _, _) = NodeStore("quit-switch");
+        var first = Slices.First.Worlds.Single();
+        var edit = Slices.Constant.Worlds.Single();
+        foreach (var (_, bytes) in Slices.Constant.Products) {
+            Put(root, bytes);
+        }
+        Put(root, edit.Plan.Encode());
+        var recording = NodeLaws.Record(Slice.World, 40);
+        var tape = recording.Encode();
+        Put(root, tape);
+        var head = RecordOf(root).Text;
+        var id = Hex(Slice.World)[..8];
+        var prefix = $"world slice {id}: ";
+        var model = NodeLaws.Model(Slice.World, recording, new NodeLaws.Leg(0, first, "0.004"), new NodeLaws.Leg(25, edit, "0.006"));
+        string Line(NodeLaws.Seen s) => $"{prefix}tick {s.Tick} chain {s.Chain} state {s.State}";
+        string[] play = ["run", root, "--play", "slice", Hex(Digest.Of(tape)), "--switch", "25", Hex(edit.Plan.Hash)];
+        string[] from = [];
+        var start = 0;
+        foreach (var cut in new[] { 1, 24, 25, 40, 40 }) {
+            var until = cut == 40 ? prefix + "its recording is played, and it is dormant" : Line(model[cut]);
+            using var p = Start([.. play, .. from]);
+            try {
+                var lines = Said(p, l => l == until || l.Contains("NOD15", StringComparison.Ordinal));
+                Assert.True(lines.Contains(until), $"the replay reaches {until}; it said:\n{string.Join('\n', lines.TakeLast(5))}");
+                if (cut == 40) {
+                    Thread.Sleep(50); // let the tick thread enter the indefinite wait
+                }
+                lines.AddRange(Quit(p));
+                if (start > 0) {
+                    Assert.True(lines.Contains($"{prefix}resumes after tick {start} from checkpoint {from[1]}"), $"the replay resumes at {start}");
+                }
+                var ticks = lines.Where(l => l.StartsWith(prefix + "tick ", StringComparison.Ordinal));
+                Assert.Equal(string.Join('\n', model.Skip(start + 1).Take(cut - start).Select(Line)), string.Join('\n', ticks), $"every tick from {start + 1} through {cut}");
+                Assert.Equal(head, RecordOf(root).Text, "replays leave the install record alone");
+                if (start == cut) {
+                    Assert.True(!lines.Any(l => l.StartsWith(prefix + "checkpoint ", StringComparison.Ordinal)), "no new tick, no new checkpoint");
+                    continue;
+                }
+                var kept = KeptBy(lines, id);
+                Assert.Equal((ulong)cut, kept.Tick, "the checkpoint is at the cut");
+                var c = Checkpoint.Decode(File.ReadAllBytes(Path.Combine(root, "objects", Hex(kept.Name))));
+                Assert.Equal((model[cut].Plan, model[cut].Chain, model[cut].State), (c.Plan, c.Chain, c.State), $"checkpoint after {cut}");
+                from = ["--from", Hex(kept.Name)];
+                start = cut;
+            } finally {
+                Killed(p);
+            }
+        }
+    }
+
     /// <summary>
     /// An installed world kept across quits (the Deck's "quit, relaunch, state kept"): a quit checkpoints it into the
     /// install record's line; the next launch resumes it from there, its plan accepted at that tick; a kill keeps no new
@@ -164,6 +227,91 @@ public static partial class StubLaws {
         var two = Run(one.Name, kill: false);
         Assert.True(two.Tick > one.Tick, $"the world went on from tick {one.Tick} to {two.Tick}");
         Run(two.Name, kill: true);
+    }
+
+    /// <summary>Damage an installed checkpoint from outside the process. The node must say why it starts at genesis,
+    /// and the checkpoint it writes on the next quit must itself restore, even when the snapshot has the same name.</summary>
+    [Law("stub/quit-refusals", Slow = true, Most = 112, Keeps = 32)] // cold link of the stub and composition of node and slice
+    public static void QuitRefusals() {
+        using var turn = WinDesk.Turn();
+        var (root, _, _) = NodeStore("quit-refusals");
+        string Object(Digest d) => Path.Combine(root, "objects", Hex(d));
+        Digest Stored(byte[] bytes) {
+            Put(root, bytes);
+            return Digest.Of(bytes);
+        }
+        List<string> Launch() {
+            using var p = Start("run", root);
+            try {
+                var lines = Said(p, l => l.Contains(": accepted ", StringComparison.Ordinal));
+                lines.AddRange(Quit(p));
+                return lines;
+            } finally {
+                Killed(p);
+            }
+        }
+        Launch();
+        var good = RecordOf(root);
+        var kept = good.Checkpoints.Single();
+        var c = Checkpoint.Decode(File.ReadAllBytes(Object(kept.Checkpoint)));
+        var prefix = $"world slice {Hex(c.World)[..8]}: ";
+        var plan = Slices.First.Worlds.Single().Plan;
+        var other = File.ReadAllBytes(Object(c.Snapshot));
+        other[plan.Blocks[1].Offset] ^= 1; // a different position, still legal
+        var stray = File.ReadAllBytes(Object(c.Snapshot));
+        stray[^1] = 1; // nonzero padding even though the state hash agrees
+        void Refused(string code, Digest name) {
+            var record = good with { Checkpoints = new[] { new InstalledCheckpoint(c.World, name) } };
+            File.WriteAllText(Path.Combine(root, "install"), record.Text);
+            var lines = Launch();
+            Assert.True(lines.Any(l => l.StartsWith($"{prefix}checkpoint {name} does not restore: {code} ", StringComparison.Ordinal)
+                && l.EndsWith("; it starts at its plan's genesis", StringComparison.Ordinal)) && lines.Contains(prefix + "accepted 0"),
+                $"{code} and genesis for {name}; it said:\n{string.Join('\n', lines)}");
+        }
+        Refused("NOD16", Stored(c.Encode()[..^1]));
+        Refused("NOD16", Stored((c with { World = Digest.Of("another world"u8) }).Encode()));
+        Refused("NOD17", Stored((c with { Snapshot = Stored(other) }).Encode()));
+        Refused("LAY10", Stored((c with { Snapshot = Stored(stray), State = StateHash.Compute(c.World, c.Tick, plan.SimPlan, stray) }).Encode()));
+        File.WriteAllBytes(Object(c.Snapshot), other); // same path, wrong bytes
+        Refused("PKM20", kept.Checkpoint);
+        var now = RecordOf(root).Checkpoints.Single();
+        var resumed = Launch();
+        Assert.True(resumed.Any(l => l.StartsWith(prefix + "resumes after tick ", StringComparison.Ordinal)
+            && l.EndsWith($" from checkpoint {now.Checkpoint}", StringComparison.Ordinal)), $"the next quit kept a restorable checkpoint; it said:\n{string.Join('\n', resumed)}");
+    }
+
+    /// <summary>World identities outlive their release. A new checkpoint crossing 4 KiB must leave the install launchable.</summary>
+    [Law("stub/quit-many-worlds", Slow = true, Most = 112)] // compiles the node, slice and GUI stub together on a cold run
+    public static void QuitManyWorlds() {
+        using var turn = WinDesk.Turn();
+        var (root, _, _) = NodeStore("quit-many-worlds");
+        var install = Path.Combine(root, "install");
+        var owner = Digest.Of(Convert.FromHexString(Releases.Root));
+        var old = Enumerable.Range(0, 33).Select(i => {
+            var family = "old" + i.ToString("D2", CultureInfo.InvariantCulture);
+            return new InstalledWorld(family, new string('0', 32), WorldId.Make(owner, family, new byte[16]));
+        }).ToArray();
+        File.WriteAllText(install, (RecordOf(root) with { Worlds = old }).Text);
+        using (var p = Start("run", root)) {
+            try {
+                var lines = Said(p, l => l.EndsWith(": accepted 0", StringComparison.Ordinal));
+                Assert.True(lines.LastOrDefault()?.EndsWith(": accepted 0", StringComparison.Ordinal) == true, string.Join('\n', lines));
+                Assert.True(new FileInfo(install).Length < 4096, "the new world fits in one page");
+                Quit(p);
+            } finally {
+                Killed(p);
+            }
+        }
+        var saved = RecordOf(root);
+        Assert.True(saved.Worlds.Take(old.Length).SequenceEqual(old) && saved.Text.Length > 4096, "the old worlds and the new checkpoint cross one page");
+        var kept = saved.Checkpoints.Single();
+        using var q = Start("run", root);
+        try {
+            var lines = Said(q, l => l.Contains(": accepted ", StringComparison.Ordinal));
+            Assert.True(lines.Any(l => l.EndsWith($" from checkpoint {kept.Checkpoint}", StringComparison.Ordinal)), $"the next launch resumes {kept.World}; it said:\n{string.Join('\n', lines)}");
+        } finally {
+            Killed(q);
+        }
     }
 
     /// <summary>

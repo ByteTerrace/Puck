@@ -55,7 +55,8 @@ struct World {
   current: u32     // the running generation
   tick: u64 chain: [u8; 32] hash: [u8; 32]
   marks: [Mark; 64]
-  began: u64 since: u64  // a host time, and the tick that was due then
+  began: u64 since: u64  // a host time, and the tick the world had then: the next was due
+  origin: u64      // when tick 0 would have been due at this rate, for the frame: one word, so never half written
   recording: [u8; 32] played: u64
   generations: [Generation; 3] numbered: u64
   rings: [Ring; 2]
@@ -181,7 +182,7 @@ fn said(code: u32) -> ptr {
   if code == 1010 { return " no migration from the running arena; recompose against the running plan" }
   if code == 1011 { return " a migration op has bytes outside an arena; recompose the plan against the running plan" }
   if code == 4004 { return " a node pool has not the room this update needs; retire a plan or raise the pool at the next start" }
-  if code == 5020 { return " the plan's bytes were not verified against its name; fetch them again" }
+  if code == 5020 { return " the product's bytes were not verified against its name; fetch them again" }
   if code == 6001 { return " the plan has ports or exports, which this node does not deliver yet" }
   if code == 6002 { return " a layout holds a pool, handle or stream, which this node does not keep yet" }
   if code == 6003 { return " a seat's layout is none a device reaches; declare the seat a Stick" }
@@ -638,8 +639,7 @@ fn change(host: Host, node: &State, w: &World, a: &Generation, b: &Generation, t
   compute(&w, &b, t, out, length, true, if same then 1 else 0)
   published(host, &node, &w, t)
   if Plans.rate_of(index(&a)) != Plans.rate_of(index(&b)) {
-    w.began = due(&w, &a)
-    w.since = t
+    paced(&w, &b, due(&w, &a), t)
   }
   b.state = 2
   w.current = w.candidate.generation
@@ -677,9 +677,16 @@ fn due(w: &World, g: &Generation) -> u64 {
   return wrap(w.began + (w.tick - w.since) * 1000000000 / max(u64(Plans.rate_of(index(&g))), 1))
 }
 
+// The world's ticks are counted from here on: the one after t is due at the host time at.
+fn paced(w: &World, g: &Generation, at: u64, t: u64) {
+  w.began = at
+  w.since = t
+  w.origin = wrap(at - (t + 1) * 1000000000 / max(u64(Plans.rate_of(index(&g))), 1))
+}
+
 // Runs the ticks a world has due, and gives when its next is. Eight in one turn at most, so a world that fell behind holds
 // back no other; a quarter second behind, it goes on from now.
-fn turn(host: Host, node: &State, w: &World, now: u64) -> u64 {
+fn turn(host: Host, node: &State, w: &World, now: u64, quit: ptr) -> u64 {
   if w.state == 1 and w.candidate.state == 1 { activate(host, &node, &w, now) }
   // An offer for the very first tick is part of startup. Give the worker its turn before advancing.
   if w.tick == w.resumed and w.scheduled != 0 and w.offer.at == wrap(w.resumed + 1) { return never }
@@ -687,13 +694,14 @@ fn turn(host: Host, node: &State, w: &World, now: u64) -> u64 {
     if w.state != 2 { return never }
     let next = due(&w, &w.generations[min(w.current, 2)])
     if next > now { return next }
+    // A stop or quit during the previous tick ends this batch, even if more ticks or worlds are due.
+    if node.control != 0 or load(u32, quit) != 0 { return never }
     advance(host, &node, &w)
   }
   if w.state != 2 { return never }
   let next = due(&w, &w.generations[min(w.current, 2)])
   if next < now and wrap(now - next) > 250000000 {
-    w.began = now
-    w.since = w.tick
+    paced(&w, &w.generations[min(w.current, 2)], now, w.tick)
   }
   return next
 }
@@ -703,8 +711,7 @@ fn activate(host: Host, node: &State, w: &World, now: u64) {
   let first = min(w.candidate.generation, 2)
   w.current = first
   w.generations[first].state = 2
-  w.began = now
-  w.since = w.tick
+  paced(&w, &w.generations[first], now, w.tick)
   let was = exchange(u64, address(w.shown), w.generations[first].number << 2 | u64(first))
   w.state = 2
   w.candidate.at = w.tick
@@ -1091,7 +1098,7 @@ export fn stop(host: Host, node: &State) {
 
 // The frame thread's side. watch, then scene each frame: the number of the plan to draw, 0 for none yet, with what the frame
 // needs at out. After the last use of any older scene, drawn says so, and its memory may go.
-struct Scene { region: ptr schema: ptr frame: ptr present: u32 rate: u32 }
+struct Scene { region: ptr schema: ptr frame: ptr present: u32 rate: u32 origin: u64 }
 
 export fn watch(node: &State, i: u32, on: bool) {
   let was = exchange(u32, address(node.worlds[min(i, worlds_most - 1)].watched), if on then 1 else 0)
@@ -1109,6 +1116,7 @@ export fn scene(node: &State, i: u32, out: &Scene) -> u64 {
   let shown = node.worlds[w].shown
   if shown == 0 { return 0 }
   draw(&node.worlds[w].generations[min(shown & 3, 2)], &out)
+  out.origin = node.worlds[w].origin
   return shown >> 2
 }
 
@@ -1186,7 +1194,7 @@ fn begin(host: Host, node: &State, boot: ptr) -> bool {
   let window = host.thread(wrap(Boots.ordinal(boot) + 3), u64(Boots.ordinal(boot)), 1048576)
   if window == 0 {
     let absent = add(u32, address(node.ended), 1)
-    log(host, "NOD11 the stub gave no thread for the node's window")
+    log(host, "NOD11 the stub gave no thread for the node's window; the node ticks without one")
   }
   host.seal()
   for i in 0..min(Boots.worlds(boot), worlds_most) { enter(&node.worlds[i], Boots.world(boot, i), Boots.manifest(boot)) }
@@ -1228,7 +1236,7 @@ export fn run(host: Host, node: &State, boot: ptr) -> u32 {
       break
     }
     var next = never
-    for i in 0..worlds_most { next = min(next, turn(host, &node, &node.worlds[i], now)) }
+    for i in 0..worlds_most { next = min(next, turn(host, &node, &node.worlds[i], now, quit)) }
     if starting != 0 {
       var healthy = true
       for i in 0..worlds_most { if i < starting and (node.worlds[i].state < 2 or node.worlds[i].tick <= node.worlds[i].resumed) { healthy = false } }
@@ -1319,9 +1327,10 @@ export fn platform_thread(host: Host, node: &State, argument: u64) -> u32 {
         if Frames.platform(host, window_area(), events()) { ring_ticks(host, &node) }
       }
     } else {
-      log(host, "NOD11 the stub gave no thread for the node's window")
+      log(host, "NOD11 the stub gave no thread for the window's swapchain or frame; the node ticks without a window")
     }
-    Frames.finish(host, window_area(), events(), helpers)
+    // never past a helper still running: the window's area is the node's, and its code the helpers run
+    while not Frames.finish(host, window_area(), events(), helpers) bound 4294967295 { }
   }
   let done = add(u32, address(node.ended), 1)
   ring_ticks(host, &node)
@@ -1335,7 +1344,7 @@ export fn frame_thread(host: Host, node: &State, argument: u64) -> u32 {
   var held: u64 = 0
   while node.control == 0 bound 4294967295 {
     let number = scene(&node, 0, &Scene(s))
-    let now = Frames.frame(host, window_area(), number, Scene(s).region, Scene(s).schema, Scene(s).frame, Scene(s).present, Scene(s).rate)
+    let now = Frames.frame(host, window_area(), number, Scene(s).region, Scene(s).schema, Scene(s).frame, Scene(s).present, Scene(s).rate, Scene(s).origin)
     if now != 0 and now != held {
       held = now
       drawn(host, &node, 0, held)

@@ -84,8 +84,8 @@ The golden state hashes likewise use the vectors' simulation plan identifiers. `
 a second spelling of the motion rule directly against the fixed evaluator. `x86/vectors-stream` exercises
 PCG32 as integer code with the field digest from Formats. The language has no stream field type yet.
 
-The full run includes the generated source and PIR programs and the RyuJIT comparison. `--fast` skips
-`front/proofs-hold`, `x86/programs` and `measure/x86-against-ryujit` unless required.
+The full run includes the generated source and PIR programs and the measurements. `--fast` skips every law marked `Slow` unless
+`--require` names it: those programs (`front/proofs-hold`, `x86/programs`), all of `measure/`, and each law that runs a whole stub, node or device.
 The parser's nesting limit and typed branch fixups follow lessons from the old Puck
 (`src/Puck.Transpiler/Parsing/PuckParser.Expressions.cs:15` and
 `src/Puck.AdvancedGamingBrick.Forge/ThumbEmitter.cs:59`).

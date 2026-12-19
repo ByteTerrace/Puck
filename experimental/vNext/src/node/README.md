@@ -107,7 +107,8 @@ hold and wakes the worker even when no more frames will be drawn.
 ## Quit and resume
 
 The stub's quit word (HostTable entry 28) is read at each turn of the tick thread, after its bell, and the stub rings the
-bell when it sets the word, so a quit wakes a node that has nothing due. A quit, a window's close and `stop` end `run` the
+bell when it sets the word, so a quit wakes a node that has nothing due. The scheduler checks quit and stop before each
+due tick, even within a batch on a late wake (`node/quit-during-catch-up`). A quit, a window's close and `stop` end `run` the
 same way: once the worker and the platform have returned, each world that ticked in this run is kept as a checkpoint
 (`spec/input.md` §4) after the tick in hand: its arena's raw bytes, then the checkpoint naming them, both through
 `host.store`, and a log line `world <family> <id>: checkpoint <hash> after tick <t>`. A world of devices also gets the
@@ -143,7 +144,7 @@ A report and a log line carry the code of the spec the bytes broke (`PLN`, `LAY`
 | `NOD08` | the plan's code has no tick or migrate where it says |
 | `NOD09` | the boot record asks for a takeover |
 | `NOD10` | the boot record has more worlds than the table |
-| `NOD11` | the stub gave no thread for the worker |
+| `NOD11` | the stub gave no thread: for the worker, and the node does not start; or for the window, its swapchain or its frame, and the node ticks without a window |
 | `NOD12` | the OS gave no pages for the plan's code |
 | `NOD13` | the world went dormant before the switch |
 | `NOD14` | the store refused the prepare acknowledgement |

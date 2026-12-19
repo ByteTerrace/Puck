@@ -89,6 +89,7 @@ export fn table(directory: ptr) -> ptr {
   store(ptr, address(run) + 56, retired)
   store(ptr, address(run) + 40, t)
   if not Os.protect(t, 4096, false) { return null }
+  Os.steady_waits()
   return t
 }
 
@@ -413,7 +414,7 @@ fn ready() {
   if load(u32, address(pools) + 16) == 0 or load(u32, address(pools) + 20) != 0 { return }
   store(u32, address(pools) + 20, 1)
   exchange(u32, address(pools) + 24, 1)
-  Os.thread(address(promoter), address(pools), 65536)
+  Os.thread(address(promoter), address(pools), 131072)      // promote holds two whole records, 80 KiB
 }
 
 // The promoter's thread: each try waits for the record as every writer does (Cas.write_record), and says REL23 when that
@@ -477,20 +478,20 @@ fn refused_record(consequence: ptr) {
 
 // Makes this trial the active stub in the install record, which the caller has locked; true once there is nothing left to do.
 fn promote() -> bool {
-  let record = stack(4096)
-  let count = Cas.read_record(store_root(), "install", record, 4095)
+  let record = stack(40960)
+  let count = Cas.read_install(store_root(), record)
   if count == 18446744073709551615 { return false }
   let active = value_of(record, count, "active ")
   let trial = value_of(record, count, "trial ")
   if u64(active) == 0 or u64(trial) == 0 or Bytes.equal(trial, "0000000000000000000000000000000000000000000000000000000000000000", 64) { return true }
-  let out = stack(8192)
+  let out = stack(40960)
   var length: u64 = 0
   var at: u64 = 0
-  while at < count and length < 7000 bound 4096 {
+  while at < count and length <= 40960 - 169 bound 249 {
     var end = at
     while end < count and load(u8, record + end) != 10 bound 4096 { end = wrap(end + 1) }
     let line = record + at
-    let size = min(wrap(end - at), 4096)
+    let size = min(wrap(end - at), 168)
     let to = out + length
     if size > 7 and Bytes.equal(line, "active ", 7) {
       Bytes.copy(to, "active ", 7)
@@ -521,7 +522,7 @@ fn promote() -> bool {
     }
     at = wrap(end + 1)
   }
-  if not Cas.write_record(store_root(), "install", out, length) { return false }
+  if not Cas.write_install(store_root(), out, length) { return false }
   let line = stack(96)
   Bytes.copy(line, "promoted the trial stub ", 24)
   Bytes.copy(line + 24, trial, 64)
@@ -545,21 +546,21 @@ fn checkpoint(world: ptr, digest: ptr) -> u32 {
 }
 
 fn keep_checkpoint(world: ptr, digest: ptr) -> u32 {
-  let record = stack(4096)
-  let count = Cas.read_record(store_root(), "install", record, 4095)
+  let record = stack(40960)
+  let count = Cas.read_install(store_root(), record)
   if count == 18446744073709551615 { return 1 }
   let id = stack(65)
   Bytes.hex(id, world, 32)
-  let out = stack(8192)
+  let out = stack(40960)
   var length: u64 = 0
   var installed = false
   var placed = false
   var at: u64 = 0
-  while at < count and length < 7000 bound 4096 {
+  while at < count and length <= 40960 - 310 bound 249 {
     var end = at
     while end < count and load(u8, record + end) != 10 bound 4096 { end = wrap(end + 1) }
     let line = record + at
-    let size = min(wrap(end - at), 4096)
+    let size = min(wrap(end - at), 168)
     if size > 70 and Bytes.equal(line, "world ", 6) and Bytes.equal(line + wrap(size - 64), id, 64) { installed = true }
     let kept = size == 140 and Bytes.equal(line, "checkpoint ", 11)
     let order = if kept then Bytes.order(line + 11, 64, id, 64) else 0
@@ -576,7 +577,7 @@ fn keep_checkpoint(world: ptr, digest: ptr) -> u32 {
   }
   if not installed { return 2 }
   if not placed { length = checkpoint_line(out, length, id, digest) }
-  if not Cas.write_record(store_root(), "install", out, length) {
+  if not Cas.write_install(store_root(), out, length) {
     refused_record("the world's last checkpoint line stays")
     return 1
   }

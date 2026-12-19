@@ -1,0 +1,3 @@
+meaning: hello cut inside its header, its magic starting with Q: the magic is read first
+defect: 64 bytes, byte 0 'Q'
+expect: refuse PKM02

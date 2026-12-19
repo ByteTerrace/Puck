@@ -158,6 +158,18 @@ public sealed class ModuleSymbol(string name, Syntax syntax) {
     public FunctionSymbol? Entry { get; set; }
     /// <summary>The declared interface the module implements, or null.</summary>
     public string? Implements { get; set; }
+    /// <summary>The structs the module declares, by name: what <c>Name(p)</c> and <c>size(Name)</c> lay out.</summary>
+    public Dictionary<string, Ty.Record> Structs { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// A declared struct as memory lays it out (spec/layout.md §2, the state rule, an address as its u64), the placement
+    /// <c>size(Name)</c> and <c>Name(p).member</c> use: its size and each member's offset, by name.
+    /// </summary>
+    public (int Size, IReadOnlyDictionary<string, int> Offsets) Placement(string name) {
+        var st = (StructType)Structs[name].InMemory();
+        var (size, _, offsets) = Measure.Struct(st, LayoutRule.State);
+        return (size, st.Fields.Select((f, i) => (f.Name, offsets[i])).ToDictionary(x => x.Name, x => x.Item2, StringComparer.Ordinal));
+    }
     public PassSymbol? Pass { get; set; }
     /// <summary>The state block's layout, with defaults; null without a state block.</summary>
     public LayoutDescriptor? State { get; set; }

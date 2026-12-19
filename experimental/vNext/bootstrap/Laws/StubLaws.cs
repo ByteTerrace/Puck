@@ -59,10 +59,10 @@ public static partial class StubLaws {
     internal static IEnumerable<string> Sources => StubFiles(Windows ? ExecutablePlatform.Windows : ExecutablePlatform.Linux);
 
     /// <summary>The stub for this machine, linked once by 'puckc link' as a person would.</summary>
-    static readonly Lazy<string> Linked = new(() => Link("program", StubFiles(Windows ? ExecutablePlatform.Windows : ExecutablePlatform.Linux)));
+    static readonly Shared<string> Linked = new("the stub, linked", () => Link("program", StubFiles(Windows ? ExecutablePlatform.Windows : ExecutablePlatform.Linux)));
 
     /// <summary>The release after it: the same root with one more byte compiled in, the release's number, and on Windows its version.</summary>
-    static readonly Lazy<string> LinkedNext = new(() => {
+    static readonly Shared<string> LinkedNext = new("the next release's stub, linked", () => {
         var root = Path.Combine(Fresh("next-root"), "root.puck");
         File.WriteAllText(root, RootModule([.. Convert.FromHexString(Releases.Root), 2]));
         return Link("program-next", ReleaseFiles(Windows ? ExecutablePlatform.Windows : ExecutablePlatform.Linux).Where(f => Path.GetFileName(f) != "root.puck").Append(root), "0.0.2.0");
@@ -212,11 +212,12 @@ public static partial class StubLaws {
 
     /// <summary>
     /// The stub links for both platforms from the same modules but its os, and imports only from what the OS ships: kernel32,
-    /// ws2_32, bcrypt and the synchronization API set (WaitOnAddress) on Windows, libc on Linux. No .NET and no other C runtime.
+    /// ws2_32, bcrypt, the synchronization API set (WaitOnAddress) and winmm (timeBeginPeriod, without which a wait of 4 ms
+    /// takes 16: os-win/waits) on Windows, libc on Linux. No .NET and no other C runtime.
     /// </summary>
     [Law("stub/links", Most = 112)]  // both stubs linked and compared
     public static void Links() {
-        foreach (var (platform, libraries) in new[] { (ExecutablePlatform.Windows, "api-ms-win-core-synch-l1-2-0.dll bcrypt.dll kernel32.dll ws2_32.dll"), (ExecutablePlatform.Linux, "libc.so.6") }) {
+        foreach (var (platform, libraries) in new[] { (ExecutablePlatform.Windows, "api-ms-win-core-synch-l1-2-0.dll bcrypt.dll kernel32.dll winmm.dll ws2_32.dll"), (ExecutablePlatform.Linux, "libc.so.6") }) {
             var root = Src;
             var c = new Session().Compile([.. StubFiles(platform).Select(f => new Source(Path.GetRelativePath(root, f).Replace('\\', '/'), File.ReadAllText(f)))], false);
             Assert.True(c.Succeeded, string.Join("\n", c.Diagnostics));
@@ -978,7 +979,7 @@ public static partial class StubLaws {
     }
 
     /// <summary>The selector for this machine, linked once by 'puckc link' as a person would.</summary>
-    static readonly Lazy<string> LinkedSelector = new(() => {
+    static readonly Shared<string> LinkedSelector = new("the selector, linked", () => {
         var dir = Fresh("selector-program");
         var path = Path.Combine(dir, Windows ? "selector.exe" : "selector");
         string[] args = ["link", Path.Combine(Src, "std"), Path.Combine(Src, "stub", "gates.puck"), Path.Combine(Src, "stub", "cas.puck"), Path.Combine(Src, "stub", "http.puck"),
@@ -1280,18 +1281,43 @@ public static partial class StubLaws {
     /// <summary>The stub's committed bytes from outside, sampled until it exits: private commit on Windows, private resident on Linux.</summary>
     static List<long> Sampled(params string[] args) {
         using var p = Start(args);
+        return Sampled(p, () => OperatingSystem.IsWindows() ? p.PrivateMemorySize64 : PrivateResident(p.Id));
+    }
+
+    /// <summary>What a process holds, read every few milliseconds until it ends or can no longer be read. It must end with 0.</summary>
+    static List<long> Sampled(Process p, Func<long> held) {
         var output = p.StandardOutput.ReadToEndAsync();
         var samples = new List<long>();
         while (!p.WaitForExit(5)) {
             try {
                 p.Refresh();
-                samples.Add(OperatingSystem.IsWindows() ? p.PrivateMemorySize64 : PrivateResident(p.Id));
+                samples.Add(held());
             } catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) {
                 break;
             }
         }
+        // It may be past reading and not yet ended.
+        Assert.True(p.WaitForExit(120_000), "the measured run ends within two minutes");
         Assert.Equal(0, p.ExitCode, $"the measured run's exit code: {output.GetAwaiter().GetResult()}");
         return samples;
+    }
+
+    /// <summary>
+    /// A process that is ending has no memory to read some time before it has an exit code. Here it is unreadable 200 ms before: both
+    /// systems' <c>sort</c> reads until its input closes.
+    /// </summary>
+    [Law("stub/sampled-to-the-end")]
+    public static void SampledToTheEnd() {
+        using var p = Process.Start(new ProcessStartInfo("sort") { RedirectStandardInput = true, RedirectStandardOutput = true, UseShellExecute = false })!;
+        var reads = 0;
+        var samples = Sampled(p, () => {
+            if (++reads < 3) {
+                return reads;
+            }
+            _ = Task.Delay(200).ContinueWith(_ => p.StandardInput.Close(), TaskScheduler.Default);
+            throw new IOException("its memory is gone");
+        });
+        Assert.Equal((3, "1 2", 0), (reads, string.Join(' ', samples), p.ExitCode), "two samples, then the end is waited for");
     }
 
     static long PrivateResident(int pid) {
@@ -1435,6 +1461,17 @@ public static partial class StubLaws {
         Says(Run("run", store, "--play", "slice", Hex(Digest.Of(switched))), 1, "refused INP21: the recording holds a switch; a recording holds commands only, so name the switch with --switch\n", "a recording holding a switch");
         Says(Run("run", store, "--play", "zone", absent), 1, "refused: the manifest names no world plan for the played family\n", "a family the manifest has no plan for");
         Assert.Equal(2, Run("run", store, "--switch", "5", plan).Exit, "--switch without --play is a usage error");
+        Assert.Equal(2, Run("run", store, "--from", plan).Exit, "--from without --play is a usage error");
+        var checkpoint = new Checkpoint(world, 0, 1, default, Digest.Of(worldPlan), default, Digest.Of("absent snapshot"u8));
+        void RefuseFrom(byte[] bytes, string message) {
+            Put(store, bytes);
+            Says(Run("run", store, "--play", "slice", absent, "--from", Hex(Digest.Of(bytes))), 1, message + "\n", "refused before run");
+        }
+        Says(Run("run", store, "--play", "slice", absent, "--from", plan), 1, $"refused: the checkpoint {plan} is not in the store, verified\n", "missing checkpoint");
+        RefuseFrom(checkpoint.Encode()[..^1], "refused INP01: the checkpoint is not 191 bytes from its tag, puck.checkpoint.v1");
+        RefuseFrom((checkpoint with { World = Slice.World }).Encode(), "refused: the checkpoint is another world's than the recording's; resume a replay from a checkpoint of its world");
+        RefuseFrom((checkpoint with { Plan = Plans.Constant.Hash }).Encode(), $"refused: the checkpoint's plan {plan} is not in the store");
+        RefuseFrom(checkpoint.Encode(), $"refused: the checkpoint's snapshot {checkpoint.Snapshot} is not in the store");
         Assert.Equal(head, File.ReadAllText(Path.Combine(store, "install")), "the record is untouched by every refusal");
     }
 
@@ -1611,6 +1648,28 @@ public static partial class StubLaws {
     }
 
     /// <summary>
+    /// The stub's checks of an image before it maps one (src/stub/pkm.puck) refuse each image vector with the code
+    /// Formats' reader gives, in the reader's order: bad magic in fewer than the header's 128 bytes is PKM02, not PKM01.
+    /// </summary>
+    [Law("stub/pkm-check")]
+    public static void PkmCheck() {
+        var c = new Session().Compile([Files.Read(Src, Path.Combine(Src, "stub", "pkm.puck"))], false);
+        using var m = new MappedModules(c, "Pkm");
+        var dir = Path.Combine(Paths.Vectors, "image");
+        foreach (var file in Directory.GetFiles(dir, "*.hex").Order(StringComparer.Ordinal)) {
+            var bytes = Formats.Hex.ReadVector(File.ReadAllText(file));
+            uint want = 0;
+            try {
+                Pkm.Decode(bytes);
+            } catch (Refusal r) {
+                want = uint.Parse(r.Code[3..], System.Globalization.CultureInfo.InvariantCulture);
+            }
+            using var image = new Room(bytes);
+            Assert.Equal(want, (uint)m.Call("Pkm", "check", image, bytes.Length), $"image/{Path.GetFileNameWithoutExtension(file)}: the stub's refusal is the reader's");
+        }
+    }
+
+    /// <summary>
     /// The store (spec/channel.md §4): a put streams a file in while it hashes it and renames it into place; a read verifies;
     /// bytes changed on disk are refused; a put killed mid-write leaves no visible object.
     /// </summary>
@@ -1633,6 +1692,8 @@ public static partial class StubLaws {
         changed[12345] ^= 0x40;
         File.WriteAllBytes(path, changed);
         Says(Run("get", store, name), 1, $"refused PKM20: the bytes of {name} do not hash to it\n", "bytes changed on disk");
+        Says(Run("put", store, file), 0, $"put {name} {bytes.Length}\n", "rewrite over the corrupt object");
+        Says(Run("get", store, name), 0, $"object {name} {bytes.Length} verified\n", "the store repaired the object");
         File.Delete(path);
         Says(Run("get", store, name), 1, "absent\n", "an object the store lacks");
 
