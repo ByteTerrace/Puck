@@ -521,6 +521,10 @@ internal sealed unsafe class GpuStandIn : IDisposable {
             if (name.StartsWith("vkCreate", StringComparison.Ordinal) || name == "vkAllocateMemory") {
                 *(ulong*)P(Called.Single(c => c.Name == name).Arguments.Length - 1) = 0xBAD;
             }
+            if (name == "vkWaitForPresent2KHR") {
+                Clock += *(ulong*)(P(2) + 24);
+                return 2;
+            }
             return name == "vkWaitForFences" ? 2 : -1;
         }
         if (name == Fail) {

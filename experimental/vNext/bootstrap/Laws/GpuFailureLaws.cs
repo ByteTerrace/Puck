@@ -198,6 +198,21 @@ public static unsafe partial class GpuCallLaws {
         // The stand-in checks that nothing survives the device, including the vertex module.
     }
 
+    [Law("gpu/which-return")]
+    public static void WhichReturn() {
+        using var w = new Window();
+        Assert.Equal(0L, w.Prepare(), "prepare");
+        w.Frame();
+        w.Frame();
+        Assert.Equal(1UL, GpuLinuxLaws.BlockedReturn(w.Gpu)?.Id ?? 0, "frame two waited for present one");
+        w.Driver.Clock += 100_000_000;
+        w.Frame();
+        Assert.True(GpuLinuxLaws.BlockedReturn(w.Gpu) is null, "an immediate return says nothing");
+        w.Driver.Fail = "vkWaitForPresent2KHR";
+        w.Frame();
+        Assert.True(GpuLinuxLaws.BlockedReturn(w.Gpu) is null, "a timeout cannot make the previous immediate return a clock");
+    }
+
     [Law("gpu/late-worker")]
     public static void LateWorker() {
         using var w = new Window();

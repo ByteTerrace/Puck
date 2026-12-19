@@ -296,7 +296,7 @@ public static unsafe class GpuLinuxLaws {
             var latency = new Dictionary<ulong, double>();                           // a present's first pixel after its start, ms, once its clock says
             var pixels = new Dictionary<ulong, (ulong Ns, int Frame)>();             // and the pixel itself
             var frameOf = new Dictionary<ulong, int>();
-            var waits = new Dictionary<ulong, (ulong Ns, int Frame)>();
+            var waits = new Dictionary<ulong, (ulong Ns, int Frame)>();  // when an earlier present took effect, where the wait blocked
             var (shown, refused) = (0, 0);
             var handoverFrames = new List<int>();
             var handed = 0u;
@@ -322,11 +322,8 @@ public static unsafe class GpuLinuxLaws {
                     presented.Add($"{s.Extent.Width}x{s.Extent.Height}");
                     shown++;
                 }
-                // A wait shorter than Pacer.blocked says when it was asked.
-                if (began_ && g["timing.returned"] is > 0 and var observations && Cost(g["pacer.presented"], "wait") >= 100_000) {
-                    var newest = $"timing.returns[{(observations - 1) & 63}]";
-                    var waited = g[$"{newest}.id"];
-                    waits.TryAdd(waited, (g[$"{newest}.at"], frameOf.GetValueOrDefault(waited, -1)));
+                if (began_ && BlockedReturn(g) is { } observedWait) {
+                    waits.TryAdd(observedWait.Id, (observedWait.At, frameOf.GetValueOrDefault(observedWait.Id, -1)));
                 }
                 last = System.Diagnostics.Stopwatch.GetTimestamp();
                 // A frame's time is from the start of the one before to its own, as the node reports it (spec/frame.md §5): what
@@ -458,6 +455,16 @@ public static unsafe class GpuLinuxLaws {
             NativeMemory.Free((void*)p);
             NativeMemory.Free((void*)region);
         }
+    }
+
+    /// <summary>The newest record measures the wait, the return names the earlier present it waited for (Timing.blocked).</summary>
+    internal static (ulong Id, ulong At)? BlockedReturn(Places g) {
+        var record = $"pacer.records[{g["pacer.presented"] & 63}]";
+        if (g["timing.returned"] is > 0 and var observations && g[$"{record}.wait"] >= 100_000) {
+            var newest = $"timing.returns[{(observations - 1) & 63}]";
+            return (g[$"{newest}.id"], g[$"{newest}.at"]);
+        }
+        return null;
     }
 
     /// <summary>Whether the frame's present is known to have taken effect one refresh after the present before it, by times of one source.</summary>
