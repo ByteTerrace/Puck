@@ -77,6 +77,54 @@ public static class PlantedLaws {
         }
     }
 
+    static void Codes(string code, string text, string what) =>
+        Assert.Equal(code, string.Join(' ', FrontLaws.Compile($"module M\nenum Two: u8 {{ a = 0 b = 1 }}\n{text}\n").Diagnostics.Select(d => d.Code)), what);
+
+    /// <summary>clamp's bounds may meet and may not cross, and they cross where some value of the one is past some value of the other (R006).</summary>
+    [Law("front/clamp-may-cross")]
+    public static void MayCross() {
+        foreach (var (low, high, fits) in new[] {
+            ("2", "2", true), ("3", "2", false), ("min(i, 2)", "2", true), ("min(i, 3)", "2", false), ("2", "max(i, 2)", true), ("2", "max(i, 1)", false), ("min(i, 2)", "max(i, 2)", true), ("min(i, 3)", "max(i, 2)", false),
+        }) {
+            Codes(fits ? "" : "R006", $"fn f(x: u32, i: u32) -> u32 {{ return clamp(x, {low}, {high}) }}", $"clamp(x, {low}, {high})");
+        }
+        foreach (var (low, high, fits) in new[] { ("0.5", "0.5", true), ("min(y, 0.5)", "0.5", true), ("min(y, 1)", "0.5", false), ("-1", "max(y, -1)", true), ("-1", "max(y, -2)", false) }) {
+            Codes(fits ? "" : "R006", $"fn f(x: fixed, y: fixed) -> fixed {{ return clamp(x, {low}, {high}) }}", $"clamp(x, {low}, {high}) of fixed");
+        }
+    }
+
+    /// <summary>A var that begins without a value is read only where every way there gives it one (A001): each arm of an if and of a match, and never a loop, which may not run.</summary>
+    [Law("front/value-on-every-path")]
+    public static void EveryPath() {
+        foreach (var (code, gives) in new[] {
+            ("", "n = 1"), ("A001", "if c { n = 1 }"), ("A001", "if c { let m = 1 } else { n = 1 }"), ("", "if c { n = 1 } else { n = 2 }"), ("", "if c { n = 1 } else { return 0 }"), ("A001", "if c { if c { n = 1 } } else { n = 2 }"),
+            ("A001", "for i in 0..3 { n = i }"), ("A001", "while c bound 3 { n = 1 }"),
+            ("A001", "match e { a { n = 1 } b { n = 2 } }"), ("", "match e { a { n = 1 } b { n = 2 } else { n = 3 } }"), ("A001", "match e { a { n = 1 } b { } else { n = 3 } }"), ("", "match e { a { n = 1 } b { return 0 } else { n = 3 } }"),
+        }) {
+            Codes(code, $"fn f(c: bool, e: Two) -> u32 {{\n  var n: u32\n  {gives}\n  return n\n}}", gives);
+        }
+    }
+
+    /// <summary>What the operators of a set give is the same number worked out by the compiler and by the code, with the top bit of a signed type among the bits.</summary>
+    [Law("front/sets-as-constants")]
+    public static void SetConstants() {
+        foreach (var whole in new[] { "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64" }) {
+            var width = int.Parse(whole[1..], System.Globalization.CultureInfo.InvariantCulture);
+            var top = whole[0] == 'i' ? -(System.Numerics.BigInteger.One << (width - 1)) : System.Numerics.BigInteger.One << (width - 1);
+            foreach (var expression in new[] { "~A", "~C", "~N", "A | C", "~A & C", "~A ^ C", "~(A | C)", "~B" }) {
+                string With(string a, string b, string top, string n) => string.Concat(expression.Select(x => x switch { 'A' => a, 'B' => b, 'C' => top, 'N' => n, _ => $"{x}" }));
+                var c = FrontLaws.Compile($"module M\nset Bits: {whole} {{ none = 0 one = 1 two = 2 top = {top} }}\n" +
+                    $"fn known() -> {whole} {{ return {whole}({With("Bits.one", "Bits.two", "Bits.top", "Bits.none")}) }}\nfn run(a: Bits, b: Bits, c: Bits, n: Bits) -> {whole} {{ return {whole}({With("a", "b", "c", "n")}) }}\n");
+                Assert.True(c.Succeeded, string.Join("\n", c.Diagnostics));
+                var pir = new Interpreter(c.Modules["M"].Pir!, []);
+                System.Numerics.BigInteger mask = (System.Numerics.BigInteger.One << width) - 1, high = System.Numerics.BigInteger.One << (width - 1);
+                System.Numerics.BigInteger one = 1, two = 2, bits = expression switch { "~A" => ~one, "~C" => ~high, "~N" => mask, "A | C" => one | high, "~A & C" => ~one & high, "~A ^ C" => ~one ^ high, "~(A | C)" => ~(one | high), _ => ~two } & mask;
+                var want = whole[0] == 'i' && bits >= high ? bits - mask - 1 : bits;
+                Assert.Equal((want, want), (pir.Call("known", [])[0][0], pir.Call("run", [1], [2], [top], [0])[0][0]), $"{expression} over {whole}, as constants and as values");
+            }
+        }
+    }
+
     /// <summary>
     /// A program that takes functions of one name from two libraries calls each through a slot of its own, and one function under two names
     /// through one. Windows knows a library by its name in any case, and Linux a symbol by its version.
