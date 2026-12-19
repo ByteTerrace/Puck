@@ -9,15 +9,6 @@ import Vk
 
 export const none: u32 = 0xFFFFFFFF
 
-/// The optional extensions in use.
-export set Features: u32 {
-  none = 0
-  present_wait = 1                   // VK_KHR_present_id2 and VK_KHR_present_wait2, on the surface too
-  maintenance = 2                    // VK_EXT_swapchain_maintenance1: presents have fences
-  statistics = 4                     // VK_KHR_pipeline_executable_properties
-  surface_maintenance = 8            // the instance extensions that maintenance and present_wait need
-}
-
 /// How opening ended.
 export enum Opened: u32 { ready = 0 no_loader = 1 no_instance = 2 no_surface = 3 no_device = 4 no_objects = 5 no_swapchain = 6 }
 
@@ -27,7 +18,8 @@ export struct Block {
   vk: Vk.Device                      // the device and its commands
   queue: ptr                         // used from the frame thread alone
   family: u32                        // its family
-  features: Features
+  waits: bool                        // VK_KHR_present_id2 and VK_KHR_present_wait2, on the surface too
+  statistics: bool                   // VK_KHR_pipeline_executable_properties
   os: ptr                            // window of the platform thread, valid until the worker ends
   surface: u64                       // worker after open, read only during swapchain builds and teardown
   format: Vk.Format                  // the swapchains'
@@ -75,7 +67,7 @@ fn compatible(d: &Block, a: &Formats) -> bool {
   if Vk.getPhysicalDeviceSurfaceSupportKHR(&d.instance, d.physical, d.family, d.surface, address(a.presents)) != Vk.Result.success { return false }
   if a.presents == 0 or not formats(&d, &a) { return false }
   if first_of(&a, d.format, Vk.Format.undefined) == Vk.Format.undefined { return false }
-  return d.features & Features.present_wait == Features.none or surface_waits(&d, &SurfaceCall(stack(size(SurfaceCall))))
+  return not d.waits or surface_waits(&d, &SurfaceCall(stack(size(SurfaceCall))))
 }
 
 /// The end of it: everything made from the device is gone by now.
@@ -126,11 +118,11 @@ fn make_instance(d: &Block, e: &Extensions, a: &InstanceCall) -> bool {
   a.names[1] = Os.surface_extension()
   Vk.startInstanceCreateInfo(&a.info)
   a.info.enabledExtensionCount = 2
-  if has(&e, Vk.KHR_get_surface_capabilities2()) and has(&e, Vk.EXT_surface_maintenance1()) {
+  // what asks a surface for presents that can be waited for
+  d.waits = has(&e, Vk.KHR_get_surface_capabilities2())
+  if d.waits {
     a.names[2] = Vk.KHR_get_surface_capabilities2()
-    a.names[3] = Vk.EXT_surface_maintenance1()
-    a.info.enabledExtensionCount = 4
-    d.features = Features.surface_maintenance
+    a.info.enabledExtensionCount = 3
   }
   Vk.startApplicationInfo(&a.app)
   a.app.apiVersion = Vk.API_VERSION_1_3
@@ -183,12 +175,8 @@ struct SurfaceCall {
 
 /// The features that the device has, and the surface where it matters.
 fn find_features(d: &Block, e: &Extensions) {
-  let maintained = d.features & Features.surface_maintenance != Features.none
-  if maintained and has(&e, Vk.KHR_present_id2()) and has(&e, Vk.KHR_present_wait2()) {
-    if surface_waits(&d, &SurfaceCall(stack(size(SurfaceCall)))) { d.features = d.features | Features.present_wait }
-  }
-  if maintained and has(&e, Vk.EXT_swapchain_maintenance1()) { d.features = d.features | Features.maintenance }
-  if has(&e, Vk.KHR_pipeline_executable_properties()) { d.features = d.features | Features.statistics }
+  d.waits = d.waits and has(&e, Vk.KHR_present_id2()) and has(&e, Vk.KHR_present_wait2()) and surface_waits(&d, &SurfaceCall(stack(size(SurfaceCall))))
+  d.statistics = has(&e, Vk.KHR_pipeline_executable_properties())
 }
 
 /// Whether the surface reports both present_id2 and present_wait2.
@@ -210,7 +198,6 @@ struct DeviceCall {
   core13: Vk.PhysicalDeviceVulkan13Features
   id: Vk.PhysicalDevicePresentId2FeaturesKHR
   wait: Vk.PhysicalDevicePresentWait2FeaturesKHR
-  maintenance: Vk.PhysicalDeviceSwapchainMaintenance1FeaturesKHR
   executables: Vk.PhysicalDevicePipelineExecutablePropertiesFeaturesKHR
   names: [ptr; 8]
 }
@@ -250,7 +237,7 @@ fn enable(a: &DeviceCall, extension: ptr) {
 /// Enables each optional feature and its extensions, its structure after the others.
 fn add_features(d: &Block, e: &Extensions, a: &DeviceCall, after: ptr) {
   var tail = after
-  if d.features & Features.present_wait != Features.none {
+  if d.waits {
     enable(&a, Vk.KHR_present_id2())
     enable(&a, Vk.KHR_present_wait2())
     Vk.startPhysicalDevicePresentId2FeaturesKHR(&a.id)
@@ -259,13 +246,7 @@ fn add_features(d: &Block, e: &Extensions, a: &DeviceCall, after: ptr) {
     a.wait.presentWait2 = 1
     tail = Vk.append(Vk.append(tail, address(a.id)), address(a.wait))
   }
-  if d.features & Features.maintenance != Features.none {
-    enable(&a, Vk.EXT_swapchain_maintenance1())
-    Vk.startPhysicalDeviceSwapchainMaintenance1FeaturesKHR(&a.maintenance)
-    a.maintenance.swapchainMaintenance1 = 1
-    tail = Vk.append(tail, address(a.maintenance))
-  }
-  if d.features & Features.statistics != Features.none {
+  if d.statistics {
     enable(&a, Vk.KHR_pipeline_executable_properties())
     Vk.startPhysicalDevicePipelineExecutablePropertiesFeaturesKHR(&a.executables)
     a.executables.pipelineExecutableInfo = 1

@@ -19,7 +19,6 @@ import Swapchains
 import Vk
 
 const none: u32 = 0xFFFFFFFF
-const most_fences: u32 = 32
 
 /// How far the frame thread got with the current slot. Only a successful submission consumes the acquire semaphore and arms the fence.
 export enum SlotState: u32 { submitted = 0 acquired = 1 reset = 2 }
@@ -30,9 +29,6 @@ export struct Slot {
   acquired: u64                      // the semaphore its acquire signals
   done: u64                          // the fence its submission signals
 }
-
-/// A present fence in flight, and the swapchain its present went to.
-export struct Fenced { fence: u64 chain: u32 }
 
 /// All that the GPU modules keep: zeroed memory of size(Block), the node's. After the parts comes what open makes and then the frame thread
 /// alone writes; the laws and a report read the counts.
@@ -47,10 +43,6 @@ export struct Block {
   state: SlotState                   // of that slot, retained across a failed recording or submit
   image: u32                         // its acquired image until submit succeeds
   view: Drawing.View                 // the same, as a view to draw
-  free: [u64; most_fences]           // present fences that wait for nothing
-  free_count: u32
-  fenced: [Fenced; most_fences]      // and those in flight
-  fenced_count: u32
   part_began: u64                    // when the part of the frame now being timed began
   frames: u64                        // how many were presented,
   skipped: u32                       // skipped, for a timeout or no image,
@@ -73,7 +65,7 @@ export fn open(host: Host, g: &Block, os: ptr) -> Device.Opened {
     close(&g)
     return Device.Opened.no_objects
   }
-  g.pacer.waits = g.device.features & Device.Features.present_wait != Device.Features.none
+  g.pacer.waits = g.device.waits
   g.swapchains.current = none
   g.swapchains.pending = none
   let k = Swapchains.build(&g.device, &g.swapchains, none, true)
@@ -89,7 +81,7 @@ export fn open(host: Host, g: &Block, os: ptr) -> Device.Opened {
 
 struct Commands { buffers: [ptr; 2] }
 
-/// The command pool, two frame slots (a command buffer, an acquire semaphore, a fence) and the present fences.
+/// The command pool, two frame slots (a command buffer, an acquire semaphore, a fence).
 fn frame_objects(g: &Block, d: &Device.Block, commands: &Commands) -> bool {
   let info = stack(size(Vk.CommandPoolCreateInfo))
   Vk.startCommandPoolCreateInfo(&Vk.CommandPoolCreateInfo(info))
@@ -105,12 +97,6 @@ fn frame_objects(g: &Block, d: &Device.Block, commands: &Commands) -> bool {
     g.slots[i].commands = commands.buffers[i]
     if not make_semaphore(&d, address(g.slots[i].acquired)) { return false }
     if not make_fence(&d, Vk.FenceCreateFlags.signaled, address(g.slots[i].done)) { return false }
-  }
-  if d.features & Device.Features.maintenance != Device.Features.none {
-    for i in 0..most_fences {
-      if not make_fence(&d, Vk.FenceCreateFlags.none, address(g.free[i])) { return false }
-      g.free_count = i + 1
-    }
   }
   return true
 }
@@ -139,8 +125,6 @@ export fn close(g: &Block) {
     Vk.destroySemaphore(&g.device.vk, g.slots[i].acquired)
     Vk.destroyFence(&g.device.vk, g.slots[i].done)
   }
-  for i in 0..min(g.free_count, most_fences) bound 32 { Vk.destroyFence(&g.device.vk, g.free[i]) }
-  for i in 0..min(g.fenced_count, most_fences) bound 32 { Vk.destroyFence(&g.device.vk, g.fenced[i].fence) }
   Vk.destroyCommandPool(&g.device.vk, g.pool)
   Drawing.close(&g.device, &g.drawing)
   Device.close(&g.device)
@@ -186,7 +170,7 @@ fn wait_seen(host: Host, g: &Block, id: u64, ns: u64) -> Vk.Result {
   return said
 }
 
-/// Begins a frame: takes the worker's new swapchain at this boundary, polls present fences (never waits on them), acquires an
+/// Begins a frame: takes the worker's new swapchain at this boundary, acquires an
 /// image (bounded by 100 ms) and begins its command buffer: g.view is then what to draw to. False when the frame is skipped.
 export fn begin_frame(host: Host, g: &Block) -> bool {
   let began = host.now_ns()
@@ -205,7 +189,6 @@ fn acquire(host: Host, g: &Block, r: &Pacer.Record, s: &Slot) -> bool {
   // A timed-out handover still owns current until built, so no late answer can overtake a retry.
   if g.state != SlotState.submitted { return begin_view(&g, &g.swapchains.chains[g.swapchains.current & 3], &s) }
   if g.swapchains.built == 0 { return false }
-  collect_fences(&g, &g.device)    // even while replacing: a retired chain may hold the last place
   if g.swapchains.replacing {
     hand_over(host, &g, Swapchains.Ask.rebuild)
     return false
@@ -214,7 +197,6 @@ fn acquire(host: Host, g: &Block, r: &Pacer.Record, s: &Slot) -> bool {
     Swapchains.take_built(&g.swapchains)
     Pacer.switch_to(&g.pacer)
   }
-  if g.fenced_count == most_fences { return false }    // leave the image with the surface until its present can carry a fence
   if Vk.waitForFences(&g.device.vk, 1, address(s.done), 1, Pacer.timeout) != Vk.Result.success { return false }
   r.slot = spent(host, &g)
   let k = g.swapchains.current & 3
@@ -238,6 +220,7 @@ fn acquire(host: Host, g: &Block, r: &Pacer.Record, s: &Slot) -> bool {
     else { return false }
   }
   g.state = SlotState.acquired
+  Swapchains.came_round(&g.swapchains.chains[k], g.image, wrap(g.pacer.presented + 1))
   return begin_view(&g, &g.swapchains.chains[k], &s)
 }
 
@@ -258,29 +241,13 @@ fn begin_view(g: &Block, c: &Swapchains.Chain, s: &Slot) -> bool {
   return true
 }
 
-/// Polls the present fences in flight: one that is signalled is free again, and its swapchain has one present fewer to wait for.
-fn collect_fences(g: &Block, d: &Device.Block) {
-  var kept: u32 = 0
-  for i in 0..min(g.fenced_count, most_fences) bound 32 {
-    if Vk.getFenceStatus(&d.vk, g.fenced[i].fence) == Vk.Result.success and Vk.resetFences(&d.vk, 1, address(g.fenced[i].fence)) == Vk.Result.success {
-      add(u32, address(g.swapchains.chains[g.fenced[i].chain & 3].outstanding), 0xFFFFFFFF)
-      g.free[g.free_count & 31] = g.fenced[i].fence
-      g.free_count = wrap(g.free_count + 1)
-    } else {
-      if kept != i { g.fenced[kept & 31] = g.fenced[i] }
-      kept = wrap(kept + 1)
-    }
-  }
-  g.fenced_count = kept
-}
-
 fn hand_over(host: Host, g: &Block, how: Swapchains.Ask) {
   Swapchains.handover(host, &g.swapchains, how)
   g.handovers = wrap(g.handovers + 1)
 }
 
 /// Ends the frame: the image to PRESENT_SRC, submitted after its acquire and signalling its present semaphore, presented with its
-/// id and a present fence, then a wait for an earlier present if that went to this swapchain, which bounds the queue (100 ms at most); a rebuild
+/// id, then a wait for an earlier present if that went to this swapchain, which bounds the queue (100 ms at most); a rebuild
 /// asked this frame hands the swapchain to the worker. Whether it was presented.
 export fn present(host: Host, g: &Block) -> bool {
   let shown = finish_frame(host, &g, &g.pacer.records[wrap(g.pacer.presented + 1) & 63], &g.swapchains.chains[g.swapchains.current & 3])
@@ -346,31 +313,19 @@ fn semaphore_at(i: &Vk.SemaphoreSubmitInfo, semaphore: u64, stages: Vk.PipelineS
 struct Presentation {
   info: Vk.PresentInfoKHR
   number: Vk.PresentId2KHR
-  fence_info: Vk.SwapchainPresentFenceInfoKHR
   id: u64
-  fence: u64
   index: u32
 }
 
-/// Presents the image, with its id, a request for its timing and a fence where there are those. Whether it was presented.
+/// Presents the image, with its id where that can be waited for. Whether it was presented.
 fn present_image(host: Host, g: &Block, r: &Pacer.Record, c: &Swapchains.Chain, id: u64, a: &Presentation) -> bool {
   Vk.startPresentInfoKHR(&a.info)
-  var tail = address(a.info)
   if g.pacer.waits {
     a.id = id
     Vk.startPresentId2KHR(&a.number)
     a.number.swapchainCount = 1
     a.number.pPresentIds = address(a.id)
-    tail = Vk.append(tail, address(a.number))
-  }
-  let fenced = g.free_count != 0
-  if fenced {
-    g.free_count = wrap(g.free_count - 1)
-    a.fence = g.free[g.free_count & 31]
-    Vk.startSwapchainPresentFenceInfoKHR(&a.fence_info)
-    a.fence_info.swapchainCount = 1
-    a.fence_info.pFences = address(a.fence)
-    tail = Vk.append(tail, address(a.fence_info))
+    let tail = Vk.append(address(a.info), address(a.number))
   }
   a.index = g.image & 7
   a.info.waitSemaphoreCount = 1
@@ -383,12 +338,7 @@ fn present_image(host: Host, g: &Block, r: &Pacer.Record, c: &Swapchains.Chain, 
   r.id = id
   Pacer.presented(&g.pacer, id, g.part_began)
   c.last = id
-  if fenced {
-    // The worker reads outstanding only after release. The frame thread alone adds and collects fences.
-    c.outstanding = wrap(c.outstanding + 1)
-    g.fenced[g.fenced_count & 31] = Fenced(fence = a.fence, chain = g.swapchains.current)
-    g.fenced_count = wrap(g.fenced_count + 1)
-  }
+  c.shown = c.shown | u32(1) << (g.image & 7)
   return presented(&g, &c, said)
 }
 

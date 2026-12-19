@@ -74,8 +74,7 @@ export enum StructureType: i32 {
   rendering_info = 1000044000 rendering_attachment_info = 1000044001 pipeline_rendering_create_info = 1000044002
   physical_device_surface_info_2_khr = 1000119000 surface_capabilities_2_khr = 1000119001
   physical_device_pipeline_executable_properties_features_khr = 1000269000 pipeline_info_khr = 1000269001 pipeline_executable_info_khr = 1000269003
-  pipeline_executable_statistic_khr = 1000269004 physical_device_swapchain_maintenance_1_features_khr = 1000275000
-  swapchain_present_fence_info_khr = 1000275001 image_memory_barrier_2 = 1000314002 dependency_info = 1000314003 submit_info_2 = 1000314004
+  pipeline_executable_statistic_khr = 1000269004 image_memory_barrier_2 = 1000314002 dependency_info = 1000314003 submit_info_2 = 1000314004
   semaphore_submit_info = 1000314005 command_buffer_submit_info = 1000314006 surface_capabilities_present_id_2_khr = 1000479000
   present_id_2_khr = 1000479001 physical_device_present_id_2_features_khr = 1000479002 surface_capabilities_present_wait_2_khr = 1000480000
   physical_device_present_wait_2_features_khr = 1000480001 present_wait_2_info_khr = 1000480002
@@ -141,8 +140,6 @@ export struct PhysicalDeviceVulkan13Features {
 export struct PhysicalDevicePresentId2FeaturesKHR { sType: StructureType pNext: ptr presentId2: u32 }
 
 export struct PhysicalDevicePresentWait2FeaturesKHR { sType: StructureType pNext: ptr presentWait2: u32 }
-
-export struct PhysicalDeviceSwapchainMaintenance1FeaturesKHR { sType: StructureType pNext: ptr swapchainMaintenance1: u32 }
 
 export struct PhysicalDevicePipelineExecutablePropertiesFeaturesKHR { sType: StructureType pNext: ptr pipelineExecutableInfo: u32 }
 
@@ -285,8 +282,6 @@ export struct PresentId2KHR { sType: StructureType pNext: ptr swapchainCount: u3
 
 export struct PresentWait2InfoKHR { sType: StructureType pNext: ptr presentId: u64 timeout: u64 }
 
-export struct SwapchainPresentFenceInfoKHR { sType: StructureType pNext: ptr swapchainCount: u32 pFences: ptr }
-
 // ---- starting a structure: all of it zero but its type
 
 fn clear(p: ptr, bytes: u64) {
@@ -335,10 +330,6 @@ export fn startPhysicalDevicePresentId2FeaturesKHR(s: &PhysicalDevicePresentId2F
 export fn startPhysicalDevicePresentWait2FeaturesKHR(s: &PhysicalDevicePresentWait2FeaturesKHR) {
   clear(&s, size(PhysicalDevicePresentWait2FeaturesKHR))
   s.sType = StructureType.physical_device_present_wait_2_features_khr
-}
-export fn startPhysicalDeviceSwapchainMaintenance1FeaturesKHR(s: &PhysicalDeviceSwapchainMaintenance1FeaturesKHR) {
-  clear(&s, size(PhysicalDeviceSwapchainMaintenance1FeaturesKHR))
-  s.sType = StructureType.physical_device_swapchain_maintenance_1_features_khr
 }
 export fn startPhysicalDevicePipelineExecutablePropertiesFeaturesKHR(s: &PhysicalDevicePipelineExecutablePropertiesFeaturesKHR) {
   clear(&s, size(PhysicalDevicePipelineExecutablePropertiesFeaturesKHR))
@@ -472,10 +463,6 @@ export fn startPresentWait2InfoKHR(s: &PresentWait2InfoKHR) {
   clear(&s, size(PresentWait2InfoKHR))
   s.sType = StructureType.present_wait_2_info_khr
 }
-export fn startSwapchainPresentFenceInfoKHR(s: &SwapchainPresentFenceInfoKHR) {
-  clear(&s, size(SwapchainPresentFenceInfoKHR))
-  s.sType = StructureType.swapchain_present_fence_info_khr
-}
 
 /// Puts a structure after another in a chain (pNext, which every structure that begins with its type has second), and gives it: the next goes
 /// after it.
@@ -488,11 +475,9 @@ export fn append(after: ptr, next: ptr) -> ptr {
 
 export fn KHR_surface() -> ptr { return "VK_KHR_surface" }
 export fn KHR_get_surface_capabilities2() -> ptr { return "VK_KHR_get_surface_capabilities2" }
-export fn EXT_surface_maintenance1() -> ptr { return "VK_EXT_surface_maintenance1" }
 export fn KHR_swapchain() -> ptr { return "VK_KHR_swapchain" }
 export fn KHR_present_id2() -> ptr { return "VK_KHR_present_id2" }
 export fn KHR_present_wait2() -> ptr { return "VK_KHR_present_wait2" }
-export fn EXT_swapchain_maintenance1() -> ptr { return "VK_EXT_swapchain_maintenance1" }
 export fn KHR_pipeline_executable_properties() -> ptr { return "VK_KHR_pipeline_executable_properties" }
 
 // ---- commands
@@ -523,7 +508,6 @@ foreign c {
   fn vkDestroySemaphore(device: ptr, semaphore: u64, pAllocator: ptr)
   fn vkCreateFence(device: ptr, pCreateInfo: &FenceCreateInfo, pAllocator: ptr, pFence: ptr) -> Result
   fn vkDestroyFence(device: ptr, fence: u64, pAllocator: ptr)
-  fn vkGetFenceStatus(device: ptr, fence: u64) -> Result
   fn vkWaitForFences(device: ptr, fenceCount: u32, pFences: ptr, waitAll: u32, timeout: u64) -> Result
   fn vkResetFences(device: ptr, fenceCount: u32, pFences: ptr) -> Result
   fn vkAcquireNextImageKHR(device: ptr, swapchain: u64, timeout: u64, semaphore: u64, fence: u64, pImageIndex: ptr) -> Result
@@ -579,12 +563,12 @@ export fn destroySurfaceKHR(i: &Instance, surface: u64) { vkDestroySurfaceKHR(vk
 /// A device and the addresses of its commands, which loadDevice looks up once.
 export struct Device {
   handle: ptr createSwapchainKHR: ptr destroySwapchainKHR: ptr getSwapchainImagesKHR: ptr createImageView: ptr destroyImageView: ptr
-  createSemaphore: ptr destroySemaphore: ptr createFence: ptr destroyFence: ptr getFenceStatus: ptr waitForFences: ptr resetFences: ptr
-  acquireNextImageKHR: ptr queuePresentKHR: ptr waitForPresent2KHR: ptr queueSubmit2: ptr cmdPipelineBarrier2: ptr cmdBeginRendering: ptr
-  cmdEndRendering: ptr beginCommandBuffer: ptr endCommandBuffer: ptr resetCommandBuffer: ptr createCommandPool: ptr destroyCommandPool: ptr
-  allocateCommandBuffers: ptr cmdBindPipeline: ptr cmdSetViewport: ptr cmdSetScissor: ptr cmdPushConstants: ptr cmdDraw: ptr createShaderModule: ptr
-  destroyShaderModule: ptr createPipelineLayout: ptr destroyPipelineLayout: ptr createGraphicsPipelines: ptr destroyPipeline: ptr
-  getPipelineExecutablePropertiesKHR: ptr getPipelineExecutableStatisticsKHR: ptr deviceWaitIdle: ptr getDeviceQueue: ptr
+  createSemaphore: ptr destroySemaphore: ptr createFence: ptr destroyFence: ptr waitForFences: ptr resetFences: ptr acquireNextImageKHR: ptr
+  queuePresentKHR: ptr waitForPresent2KHR: ptr queueSubmit2: ptr cmdPipelineBarrier2: ptr cmdBeginRendering: ptr cmdEndRendering: ptr
+  beginCommandBuffer: ptr endCommandBuffer: ptr resetCommandBuffer: ptr createCommandPool: ptr destroyCommandPool: ptr allocateCommandBuffers: ptr
+  cmdBindPipeline: ptr cmdSetViewport: ptr cmdSetScissor: ptr cmdPushConstants: ptr cmdDraw: ptr createShaderModule: ptr destroyShaderModule: ptr
+  createPipelineLayout: ptr destroyPipelineLayout: ptr createGraphicsPipelines: ptr destroyPipeline: ptr getPipelineExecutablePropertiesKHR: ptr
+  getPipelineExecutableStatisticsKHR: ptr deviceWaitIdle: ptr getDeviceQueue: ptr
 }
 
 export fn loadDevice(d: &Device, i: &Instance, device: ptr) {
@@ -599,7 +583,6 @@ export fn loadDevice(d: &Device, i: &Instance, device: ptr) {
   d.destroySemaphore = vkGetProcAddr(get, d.handle, "vkDestroySemaphore")
   d.createFence = vkGetProcAddr(get, d.handle, "vkCreateFence")
   d.destroyFence = vkGetProcAddr(get, d.handle, "vkDestroyFence")
-  d.getFenceStatus = vkGetProcAddr(get, d.handle, "vkGetFenceStatus")
   d.waitForFences = vkGetProcAddr(get, d.handle, "vkWaitForFences")
   d.resetFences = vkGetProcAddr(get, d.handle, "vkResetFences")
   d.acquireNextImageKHR = vkGetProcAddr(get, d.handle, "vkAcquireNextImageKHR")
@@ -641,7 +624,6 @@ export fn createSemaphore(d: &Device, pCreateInfo: &SemaphoreCreateInfo, pSemaph
 export fn destroySemaphore(d: &Device, semaphore: u64) { vkDestroySemaphore(d.destroySemaphore, d.handle, semaphore, null) }
 export fn createFence(d: &Device, pCreateInfo: &FenceCreateInfo, pFence: ptr) -> Result { return vkCreateFence(d.createFence, d.handle, &pCreateInfo, null, pFence) }
 export fn destroyFence(d: &Device, fence: u64) { vkDestroyFence(d.destroyFence, d.handle, fence, null) }
-export fn getFenceStatus(d: &Device, fence: u64) -> Result { return vkGetFenceStatus(d.getFenceStatus, d.handle, fence) }
 export fn waitForFences(d: &Device, fenceCount: u32, pFences: ptr, waitAll: u32, timeout: u64) -> Result { return vkWaitForFences(d.waitForFences, d.handle, fenceCount, pFences, waitAll, timeout) }
 export fn resetFences(d: &Device, fenceCount: u32, pFences: ptr) -> Result { return vkResetFences(d.resetFences, d.handle, fenceCount, pFences) }
 export fn acquireNextImageKHR(d: &Device, swapchain: u64, timeout: u64, semaphore: u64, fence: u64, pImageIndex: ptr) -> Result { return vkAcquireNextImageKHR(d.acquireNextImageKHR, d.handle, swapchain, timeout, semaphore, fence, pImageIndex) }

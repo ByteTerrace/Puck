@@ -9,26 +9,25 @@ Open: other executors, code targets and native Wayland surfaces.
 - **Core and extensions:** Vulkan 1.3 with `dynamicRendering` and `synchronization2` enabled, using no render passes or
   framebuffers; instance extensions `VK_KHR_surface` with `VK_KHR_win32_surface` or `VK_KHR_xcb_surface`, and device
   extension `VK_KHR_swapchain`. Use the first presenting graphics device meeting the version requirement.
-  Use `VK_EXT_surface_maintenance1` with `VK_KHR_get_surface_capabilities2` to query optional surface features.
-  Enable `VK_KHR_present_id2` and `VK_KHR_present_wait2` together when device and surface support both. A retired swapchain may not be waited on.
-  Use `VK_EXT_swapchain_maintenance1` for fences and `VK_KHR_pipeline_executable_properties` for statistics.
+  Enable `VK_KHR_present_id2` and `VK_KHR_present_wait2` together when device and surface support both (`VK_KHR_get_surface_capabilities2` asks the surface). A retired swapchain may not be waited on.
+  Use `VK_KHR_pipeline_executable_properties` for statistics.
   Load calls via `vkGetInstanceProcAddr` and `vkGetDeviceProcAddr`. `bootstrap/Vulkan` generates `src/gpu/vulkan.puck`.
 - **Swapchain and semaphores:** `FIFO`, `SRGB_NONLINEAR`, usage `COLOR_ATTACHMENT`, format `B8G8R8A8_SRGB`, else
   `R8G8B8A8_SRGB`, else `B8G8R8A8_UNORM`, requesting `minImageCount + 1` images capped at 8 and any nonzero `maxImageCount`. Each
-  swapchain image owns one present-wait semaphore, reused only after that image's present fence signals or after that
+  swapchain image owns one present-wait semaphore, reused only after that
   same image is re-acquired and waited on. Acquiring any other image says nothing about its completion.
-- **Swapchain replacement:** always runs on a worker thread, never on the frame thread, and never calls
-  `vkDeviceWaitIdle`. A platform size event rebuilds only when the surface's current extent differs from the
+- **Swapchain replacement:** always runs on a worker thread, never on the frame thread, and calls
+  `vkDeviceWaitIdle` only where a storm of resizes has taken all four places: the oldest retired swapchain then goes. A platform size event rebuilds only when the surface's current extent differs from the
   swapchain's. Rebuild once per suboptimal chain even if the extent matches (xcb can keep reporting it), and always
   on `VK_ERROR_OUT_OF_DATE_KHR`. Hand over `oldSwapchain` at frame end and suspend acquisition until the worker answers,
   even if the ten 100 ms waits expire. Creation retires the old chain even on failure, so retry without a predecessor.
   On surface loss check the new surface against queue, format and present features. Keep the old surface until its
-  last chain is destroyed. A never-presented chain is released at handover. Otherwise release after two later presents.
-  By then the frame slot's fence has said that its last frame is drawn. Destroy the released chain, views and semaphores once all present
-  fences signal, where there are any. Hold the frame gate from `begin_frame` through present and exclusively for destruction
+  last chain is destroyed. A never-presented chain is released at handover. Otherwise release it once its
+  presents are done, which needs no extension. An image that the new swapchain has presented is acquired again and drawn to, and that frame's fence
+  signals: so the new one's first present is done. Presents of one surface are done in order, so the old one's last is too. The second half no
+  specification promises in words; Khronos's own [sample](https://docs.vulkan.org/samples/latest/samples/api/swapchain_recreation/README.html) rests on it.
+  Hold the frame gate from `begin_frame` through present and exclusively for destruction
   (100 ms frame wait limit). Layers can otherwise free state inside an acquire or present. Serialize each queue.
-
-Open: without `VK_EXT_swapchain_maintenance1` nothing says that the last present is off the screen when its chain is destroyed.
 
 ## 2. The GPU subset
 

@@ -1,8 +1,9 @@
 // Swapchains (spec/frame.md §1), built and retired by the swapchain worker and never by the frame thread. The worker rebuilds only when the
-// surface's extent is not the swapchain's or the driver asked, and retires a replaced one once its presents are done: after two later presents, whose
-// frames waited for its last one to be drawn, and by its presents' fences where there are any (VK_EXT_swapchain_maintenance1). It destroys only
-// while the frame thread is between frames (the gate): a layer such as MangoHud frees a swapchain's state in vkDestroySwapchainKHR while its acquire
-// and present hooks still use it, which Vulkan allows.
+// surface's extent is not the swapchain's or the driver asked, and retires a replaced one once its presents are done. That is known without any
+// extension: an image of the new one that was presented is acquired again and waited for, so the new one's first present is done, and presents of
+// one surface are done in order (Khronos's swapchain_recreation sample rests on the same). It destroys only while the frame thread is between frames
+// (the gate): a layer such as MangoHud frees a swapchain's state in vkDestroySwapchainKHR while its acquire and present hooks still use it, which
+// Vulkan allows.
 module Swapchains
 import Device
 import Pacer
@@ -25,8 +26,9 @@ export struct Chain {
   width: u32
   height: u32
   state: State                       // live and free are the worker's to write, retiring the frame thread's
-  outstanding: u32                   // its presents whose fences have not signalled; the worker reads it (atomic)
-  released: u32                      // frame publishes after two later presents, worker also checks outstanding
+  released: u32                      // the frame thread publishes it once a later one's image came round; then the worker destroys
+  shown: u32                         // a bit for each image that was presented
+  again: u64                         // the first frame that drew to one of those, 0 before
   asked: bool                        // frame thread, once per chain on SUBOPTIMAL
   last: u64                          // its last present's id
 }
@@ -74,7 +76,7 @@ export fn build(d: &Device.Block, s: &Block, before: u32, forced: bool) -> u32 {
   let height = if own then Vk.SurfaceCapabilitiesKHR(said).currentExtent.height else 360
   if width == 0 or height == 0 { return none }
   if before != none and not forced and s.chains[before & 3].width == width and s.chains[before & 3].height == height { return none }
-  let k = free_place(&s)
+  let k = free_place(&d, &s)
   if k == none { return none }
   // VkSwapchainCreateInfoKHR retires oldSwapchain on the call itself, even on failure. Never give it twice.
   let replaced = if before == none or s.replacing then 0 else s.chains[before & 3].handle
@@ -88,9 +90,23 @@ export fn build(d: &Device.Block, s: &Block, before: u32, forced: bool) -> u32 {
   return k
 }
 
-fn free_place(s: &Block) -> u32 {
+/// A free place. Where a storm of resizes has taken all four, none of them may ever come round, so the device is let go idle and the oldest
+/// retired goes: the frame thread waits for this answer, outside acquire and present.
+fn free_place(d: &Device.Block, s: &Block) -> u32 {
   for i in 0..4 { if s.chains[i].state == State.free { return i } }
-  return none
+  var oldest: u32 = none
+  var last: u64 = 0xFFFFFFFFFFFFFFFF
+  for i in 0..4 {
+    if s.chains[i].state == State.retiring and s.chains[i].last < last {
+      oldest = i
+      last = s.chains[i].last
+    }
+  }
+  if oldest == none { return none }
+  Vk.deviceWaitIdle(&d.vk)
+  destroy(&d, &s, &s.chains[oldest & 3])
+  s.retired = wrap(s.retired + 1)
+  return oldest
 }
 
 /// The swapchain itself, its images, their views and present semaphores.
@@ -125,7 +141,8 @@ fn make(d: &Device.Block, c: &Chain, said: &Vk.SurfaceCapabilitiesKHR, replaced:
   }
   c.width = width
   c.height = height
-  c.outstanding = 0
+  c.shown = 0
+  c.again = 0
   c.released = 0
   c.asked = false
   c.last = 0
@@ -135,7 +152,7 @@ fn make(d: &Device.Block, c: &Chain, said: &Vk.SurfaceCapabilitiesKHR, replaced:
 /// FIFO, one image more than the least, the surface's own transform, opaque where it can be.
 fn describe(d: &Device.Block, info: &Vk.SwapchainCreateInfoKHR, said: &Vk.SurfaceCapabilitiesKHR, replaced: u64, width: u32, height: u32) {
   Vk.startSwapchainCreateInfoKHR(&info)
-  if d.features & Device.Features.present_wait != Device.Features.none {
+  if d.waits {
     info.flags = Vk.SwapchainCreateFlagsKHR.present_id_2 | Vk.SwapchainCreateFlagsKHR.present_wait_2
   }
   info.surface = d.surface
@@ -205,11 +222,9 @@ export fn work(host: Host, d: &Device.Block, s: &Block) {
 }
 
 fn retire(host: Host, d: &Device.Block, s: &Block) {
-  let fenced = d.features & Device.Features.maintenance != Device.Features.none
   var held = false
   for i in 0..4 {
     if s.chains[i].state != State.retiring or s.chains[i].released != 1 { continue }
-    if fenced and s.chains[i].outstanding != 0 { continue }
     if not held { held = take_gate(host, &s) }
     if held {
       destroy(&d, &s, &s.chains[i])
@@ -279,11 +294,17 @@ export fn handover(host: Host, s: &Block, how: Ask) {
   }
 }
 
-/// After two later presents the frame thread stops polling the replaced chain. Its completion still belongs to retire.
+/// Frame id is to draw to an image of the swapchain, which was presented before if it has come round.
+export fn came_round(c: &Chain, image: u32, id: u64) {
+  if c.again == 0 and c.shown & u32(1) << (image & 7) != 0 { c.again = id }
+}
+
+/// Frame id is presented. Two frames after one drew to an image that came round its fence has signalled, and with it the acquire that it waited for:
+/// every swapchain before this one is done with.
 export fn release(s: &Block, id: u64) {
-  for i in 0..4 {
-    if s.chains[i].state == State.retiring and s.chains[i].last <= wrap(id - 2) { exchange(u32, address(s.chains[i].released), 1) }
-  }
+  let again = s.chains[s.current & 3].again
+  if again == 0 or id < wrap(again + 2) { return }
+  for i in 0..4 { if s.chains[i].state == State.retiring { exchange(u32, address(s.chains[i].released), 1) } }
 }
 
 // ---- the platform thread's

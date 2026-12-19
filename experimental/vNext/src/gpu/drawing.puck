@@ -205,7 +205,7 @@ fn pipeline_for(host: Host, d: &Device.Block, w: &Block, pass: &Pass, number: u3
   let layout = layout_for(&d, &w, push)
   let made = stack(8)
   if layout == 0 or not make_pipeline(host, &d, &pass, layout, made, &PipelineCall(stack(size(PipelineCall)))) { return Outcome.refused }
-  if d.features & Device.Features.statistics != Device.Features.none and spilled(host, &d, load(u64, made), number, &StatisticsCall(stack(size(StatisticsCall)))) {
+  if d.statistics and spilled(host, &d, load(u64, made), number, &StatisticsCall(stack(size(StatisticsCall)))) {
     Vk.destroyPipeline(&d.vk, load(u64, made))
     return Outcome.spills
   }
@@ -259,7 +259,7 @@ fn make_pipeline(host: Host, d: &Device.Block, pass: &Pass, layout: u64, out: pt
   a.rendering.pColorAttachmentFormats = address(a.format)
   Vk.startGraphicsPipelineCreateInfo(&a.info)
   a.info.pNext = address(a.rendering)
-  if d.features & Device.Features.statistics != Device.Features.none { a.info.flags = Vk.PipelineCreateFlags.capture_statistics_khr }
+  if d.statistics { a.info.flags = Vk.PipelineCreateFlags.capture_statistics_khr }
   a.info.stageCount = 2
   a.info.pStages = address(a.stages)
   a.info.pVertexInputState = address(a.vertex_input)
