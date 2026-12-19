@@ -203,7 +203,7 @@ public sealed partial class Checker {
         if (t.IsSigned && e.Range.Low < 0 && !Inside(Constant(e.Type, 0), 0, e, "R011", s.Span, () => $"this is proved only to lie from {e.Range.Low}, and a view has nothing before its start", Replace(s.Span, $"max({s.Text}, 0)"))) {
             return null;
         }
-        var (low, high) = (BigInteger.Max(0, e.Range.Low), e.Range.High);
+        var (low, high) = (BigInteger.Max(0, e.Range.Low), BigInteger.Max(0, e.Range.High));
         return e.Type == Ty.U64 ? e : e is Literal ? Number(low) : new Cast(Ty.U64, t.IsSigned ? ConvertOp.Wrap : ConvertOp.Convert, e) { Range = new Range(low, high) };
     }
 
@@ -320,9 +320,11 @@ public sealed partial class Checker {
         if (!a.Eager) {
             (start, a) = Keep(a);
         }
+        var high = BigInteger.Min(b.Range.High, v.Length.Range.High);
         var none = a is Literal { Range.High.IsZero: true };
-        var length = none ? b : a is Literal x && b is Literal y ? Number(y.Range.Low - x.Range.Low)
-            : new Operate(Ty.U64, Arith.Sub, Mode.Proved, b, a) { Range = new(BigInteger.Max(0, b.Range.Low - a.Range.High), BigInteger.Max(0, b.Range.High - a.Range.Low)) };
+        var length = none ? (b.Range.High <= high ? b : b with { Range = new(b.Range.Low, BigInteger.Max(b.Range.Low, high), b.Range.NotZero) })
+            : a is Literal x && b is Literal y ? Number(y.Range.Low - x.Range.Low)
+            : new Operate(Ty.U64, Arith.Sub, Mode.Proved, b, a) { Range = new(BigInteger.Max(0, b.Range.Low - a.Range.High), BigInteger.Max(0, high - a.Range.Low)) };
         var part = View(v.Type with { Count = null }, Vouch(none ? v.At : new Advance(v.At, a, v.Type.Stride)), length);
         return After(before, After(start, part));
     }
@@ -374,7 +376,7 @@ public sealed partial class Checker {
         }
         var view = new Ty.View(element, writes);
         return Inside(n, 0, Number(view.Lengths.High), "R011", args[2].Value.Span, () => $"a view has at most {view.Lengths.High} elements of {view.Stride} bytes, 2^32 - 1 bytes together, and this may be {Said(n)}", Replace(args[2].Value.Span, $"min({args[2].Value.Text}, {view.Lengths.High})"))
-            ? View(view, Vouch(at), n) : UnknownValue;
+            ? View(view, Vouch(at), n.Range.High <= view.Lengths.High ? n : n with { Range = new(n.Range.Low, BigInteger.Max(n.Range.Low, view.Lengths.High), n.Range.NotZero) }) : UnknownValue;
     }
 
     /// <summary><c>stack([T; N])</c> and <c>stack(Cursor)</c>: zeroed memory of the function's own, as what it is for. Null for <c>stack(64)</c>.</summary>
@@ -430,8 +432,7 @@ public sealed partial class Checker {
         if (s.Kind is SyntaxKind.Name && !locals.ContainsKey(s.Text) || s.Kind is SyntaxKind.ViewType or SyntaxKind.ArrayType || TypeNamed(s) is not null) {
             return null;
         }
-        var quiet = Quietly(s, null);
-        return quiet.Type is Ty.View || Quiet().BindPlace(s, null) is MemoryRead { Type: Ty.Array, Viewed: true } ? See(BindPlace(s, null)) : null;
+        return Quiet().BindPlace(s, null).Type is Ty.View or Ty.Array or Ty.Maybe { Of: Ty.View } ? See(Bind(s, null)) : null;
     }
 
     /// <summary>A view, an array in memory or a table where a view is wanted; null where this is not how it fits.</summary>
