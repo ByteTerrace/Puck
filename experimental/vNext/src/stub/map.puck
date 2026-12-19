@@ -21,8 +21,8 @@ export enum Refusal: u32 {
   full = 101           /// the region for code has no room (BUD04)
 }
 
-/// A plan where it is mapped. An entry for each of its codes lies after it.
-export struct Mapping { plan: Plan.Plan file: [u8] }
+// A plan where it is mapped. An entry for each of its codes lies after it.
+struct Mapping { plan: Plan.Plan file: [u8] }
 
 // One code of the plan: its image, and where it lies.
 struct Entry {
@@ -63,19 +63,12 @@ fn check(root: ptr, code: [u8], entries: &[Entry]) -> Refusal {
     let next = stack(Plan.Code)
     if not Plan.next_code(r = &r, code = &next) { return Refusal.slot }
     e.slots = next.slots
-    if length(next.image) != 32 { return Refusal(u32(Pkm.Refusal.header)) }
-    let view = stack(8)
-    let count = stack(8)
-    let opened = Cas.open_object(
-      root = root,
-      folder = Cas.Folder.objects,
-      name = address(next.image),
-      view = view,
-      count = count,
-    )
-    if opened == 1 or opened == 2 { return Refusal.unverified }
-    if opened != 0 { return Refusal.pages }
-    e.file = claim([u8], load(ptr, view), min(load(u64, count), 4294967295))
+    let name = next.image[0..32] else { return Refusal(u32(Pkm.Refusal.header)) }
+    let opened = stack(Texts.Cursor)
+    let found = Cas.open_object(root = root, folder = Cas.Folder.objects, name = name, to = &opened)
+    if found == Cas.Result.refused { return Refusal.pages }
+    if found != Cas.Result.good { return Refusal.unverified }
+    e.file = opened.rest
     let refused = Pkm.read(file = e.file, image = &e.image)
     if refused != Pkm.Refusal.none { return Refusal(u32(refused)) }
     if not paired(e = &e, codes = length(entries)) { return Refusal.slot }
@@ -187,6 +180,13 @@ export fn export_instance(mapping: ptr, instance: u32, ordinal: u32) -> ptr {
   let mappings = claim(&[Mapping], mapping, 1)
   let code = Plan.code_of(plan = &mappings[0].plan, index = instance) else { return null }
   return export_address(mapping = mapping, code = code, ordinal = ordinal)
+}
+
+/// The bytes of a pool that the node may reserve (`Plan.pool_bytes`).
+export fn pool_bytes(mapping: ptr, pool: u32) -> u64? {
+  let mappings = claim(&[Mapping], mapping, 1)
+  let bytes = Plan.pool_bytes(plan = &mappings[0].plan, index = pool) else { return none }
+  return bytes
 }
 
 /// Takes all of a mapping away, with the plan's file that it kept.

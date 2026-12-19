@@ -173,17 +173,17 @@ fn sym(library: ptr, name: ptr) -> ptr { return Os.symbol(library = library, nam
 
 // 3 object: a view of a verified object of the store, published, and its length, or null.
 fn object(digest: ptr, length: ptr) -> ptr {
-  let view = stack(8)
+  let opened = stack(Texts.Cursor)
   if Cas.open_object(
     root = store_root(),
     folder = Cas.Folder.objects,
-    name = digest,
-    view = view,
-    count = length,
-  ) != 0 {
+    name = claim([u8], digest, 32),
+    to = &opened,
+  ) != Cas.Result.good {
     return null
   }
-  return load(ptr, view)
+  store(u64, length, length(opened.rest))
+  return address(opened.rest)
 }
 
 // 4 fetch: makes an object present and verified (0); 1 the store and the channel lack it (or no server is set), 2 its bytes, the store's
@@ -200,7 +200,9 @@ fn fetch(digest: ptr) -> u32 {
 
 // 5 store: the bytes under their SHA-256 among the saves, written durably; 0 ok, 1 failed.
 fn keep(bytes: ptr, count: u64, digest: ptr) -> u32 {
-  return if Cas.put_own(root = store_root(), bytes = bytes, count = count, name = digest, made = stack(4)) then 0 else 1
+  let all = claim([u8], bytes, count) else { return 1 }
+  return if Cas.put_own(root = store_root(), bytes = all, name = claim(&[u8], digest, 32)) == Cas.Own.refused then 1
+      else 0
 }
 
 // 6 release: ends a view object gave.
@@ -303,8 +305,7 @@ fn exported(handle: u64, instance: u32, ordinal: u32) -> ptr {
 fn reserve(pool: u32, bytes: u64) -> ptr {
   if load(u32, address(state) + 8) != 0 { return null }
   if u64(load(ptr, address(run))) == 0 { return null }
-  let running = claim(&[Map.Mapping], load(ptr, address(run)), 1)
-  let most = Plan.pool_bytes(plan = &running[0].plan, index = pool) else { return null }
+  let most = Map.pool_bytes(mapping = load(ptr, address(run)), pool = pool) else { return null }
   if bytes > most { return null }
   let bit = u64(1) << u64(pool & 63)
   if load(u64, address(pools) + 8) & bit != 0 { return null }
@@ -647,21 +648,23 @@ fn save(body: ptr, from: ptr, snapshot: ptr, count: u64, wanted: ptr, name: ptr)
   if load(ptr, address(saves)) == null { store(ptr, address(saves), Os.reserve(bytes = 4096)) }
   if load(ptr, address(saves)) == null { return 1 }
   let told = load(u32, address(saves) + 8) != 0
+  let all = claim([u8], snapshot, count) else { return 1 }
   // A record that will not take it costs no write. A failed write may still have mended a missing object of an earlier save.
-  let made = stack(8)
-  var code = if Cas.can_save(root = store_root(), id = world)
+  var made = Cas.Own.refused
+  var snapshot_made = Cas.Own.refused
+  var code = if Cas.can_save(root = store_root(), id = claim([u8], world, 32))
       then keep_checkpoint(world = world, from = from, digest = world, how = Keeping.asked)
       else 1
-  if code == 0
-      and (not Cas.put_own(root = store_root(), bytes = snapshot, count = count, name = snapshot_name, made = made + 4)
-          or not Cas.put_own(
-            root = store_root(),
-            bytes = body,
-            count = size(Identities.Checkpoint),
-            name = name,
-            made = made,
-          )) {
-    code = 1
+  if code == 0 {
+    snapshot_made = Cas.put_own(root = store_root(), bytes = all, name = part.snapshot)
+    if snapshot_made != Cas.Own.refused {
+      made = Cas.put_own(
+        root = store_root(),
+        bytes = claim([u8], body, size(Identities.Checkpoint)),
+        name = claim(&[u8], name, 32),
+      )
+    }
+    if made == Cas.Own.refused { code = 1 }
   }
   if code != 0 {
     if code == 1 and not told { refused_save() }
@@ -669,7 +672,7 @@ fn save(body: ptr, from: ptr, snapshot: ptr, count: u64, wanted: ptr, name: ptr)
     return code
   }
   if swap_if(u32, at = wanted, expected = 1, value = 2) != 1 {
-    discard(world = world, name = name, snapshot = snapshot_name, made = made)
+    discard(world = world, name = name, snapshot = snapshot_name, made = made, snapshot_made = snapshot_made)
     return 5
   }
   lock_record()
@@ -679,15 +682,17 @@ fn save(body: ptr, from: ptr, snapshot: ptr, count: u64, wanted: ptr, name: ptr)
   if code == unsure {
     code = if named(world = world, name = name) == 0 then 0 else 1
   } else if code != 0 {
-    if discard(world = world, name = name, snapshot = snapshot_name, made = made) { code = 0 }
+    if discard(world = world, name = name, snapshot = snapshot_name, made = made, snapshot_made = snapshot_made) {
+      code = 0
+    }
   }
   if code == 0 {
     note_save(
       world = world,
       name = name,
-      own = load(u32, made) != 0,
+      own = made == Cas.Own.made,
       snapshot = snapshot_name,
-      snapshot_own = load(u32, made + 4) != 0,
+      snapshot_own = snapshot_made == Cas.Own.made,
     )
   }
   unlock_record()
@@ -696,13 +701,13 @@ fn save(body: ptr, from: ptr, snapshot: ptr, count: u64, wanted: ptr, name: ptr)
 }
 
 // Give back a cancelled or refused pair only when the record rules it out. True if it is the current checkpoint.
-fn discard(world: ptr, name: ptr, snapshot: ptr, made: ptr) -> bool {
+fn discard(world: ptr, name: ptr, snapshot: ptr, made: Cas.Own, snapshot_made: Cas.Own) -> bool {
   let found = named(world = world, name = name)
   if found == 2
-      and load(u32, made) != 0
-      and Cas.remove_save(root = store_root(), name = name)
-      and load(u32, made + 4) != 0 {
-    Cas.remove_save(root = store_root(), name = snapshot)
+      and made == Cas.Own.made
+      and Cas.remove_save(root = store_root(), name = claim([u8], name, 32))
+      and snapshot_made == Cas.Own.made {
+    Cas.remove_save(root = store_root(), name = claim([u8], snapshot, 32))
   }
   return found == 0
 }
@@ -753,10 +758,12 @@ fn forget(world: ptr, older: ptr, now: &Records.World) {
     }
     if stage != 3 {
       store(u32, record, 2)
-      if not Cas.remove_save(root = store_root(), name = name) { continue }
+      if not Cas.remove_save(root = store_root(), name = claim([u8], name, 32)) { continue }
       store(u32, record, 3)
     }
-    if load(u8, record + 5) == 0 or Cas.remove_save(root = store_root(), name = record + 72) { store(u32, record, 0) }
+    if load(u8, record + 5) == 0 or Cas.remove_save(root = store_root(), name = claim([u8], record + 72, 32)) {
+      store(u32, record, 0)
+    }
   }
 }
 
@@ -834,24 +841,32 @@ fn keep_checkpoint(world: ptr, from: ptr, digest: ptr, how: Keeping) -> u32 {
 
 // Whether the store has the checkpoint named, of this world, and its snapshot, each with the bytes its name says.
 fn whole_checkpoint(name: ptr, world: ptr) -> bool {
-  let view = stack(8)
-  let length = stack(8)
-  if saved(digest = name, view = view, length = length) != 0 { return false }
-  let bytes = load(ptr, view)
+  let opened = stack(Texts.Cursor)
+  if among_saves(digest = name, to = &opened) != Cas.Result.good { return false }
+  let bytes = address(opened.rest)
   let snapshot = stack(32)
-  let whole = Identities.is_checkpoint(bytes = bytes, count = load(u64, length), id = world)
+  let whole = Identities.is_checkpoint(bytes = bytes, count = length(opened.rest), id = world)
   if whole { Bytes.copy(to = snapshot, from = address(Identities.Checkpoint(bytes).snapshot), count = 32) }
   Cas.drop(view = bytes)
-  if not whole or saved(digest = snapshot, view = view, length = length) != 0 { return false }
-  Cas.drop(view = load(ptr, view))
+  if not whole or among_saves(digest = snapshot, to = &opened) != Cas.Result.good { return false }
+  Cas.drop(view = address(opened.rest))
   return true
 }
 
 // 31 saved: a save or a recording of this machine's own, its bytes at view and their count at length, until released; 0 whole, 1 it is not there,
 // 2 its bytes do not hash to its name, 4 it cannot be read now. No network is asked for it.
 fn saved(digest: ptr, view: ptr, length: ptr) -> u32 {
-  let code = Cas.open_object(root = store_root(), folder = Cas.Folder.saves, name = digest, view = view, count = length)
-  return if code == 3 then 4 else code
+  let opened = stack(Texts.Cursor)
+  let found = among_saves(digest = digest, to = &opened)
+  if found == Cas.Result.good {
+    store(ptr, view, address(opened.rest))
+    store(u64, length, length(opened.rest))
+  }
+  return if found == Cas.Result.refused then 4 else u32(found)
+}
+
+fn among_saves(digest: ptr, to: &Texts.Cursor) -> Cas.Result {
+  return Cas.open_object(root = store_root(), folder = Cas.Folder.saves, name = claim([u8], digest, 32), to = &to)
 }
 
 // <before><the checkpoint's name> of world <the start of its id><after>, in one write.

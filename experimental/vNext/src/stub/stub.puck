@@ -275,22 +275,21 @@ fn usage() -> u32 {
 // and playable (played_tape), and its world's entry, with its switch count and its checkpoint; 0, or the exit code after a refusal said why.
 fn played_world(root: ptr, text: [u8], play: &Play, world: &Boots.Entry) -> u32 {
   let recording = address(play.recording)
-  let view = stack(8)
-  let length = stack(8)
-  let opened = Cas.open_object(root = root, folder = Cas.Folder.saves, name = recording, view = view, count = length)
-  if opened != 0 {
+  let opened = stack(Texts.Cursor)
+  let found = Cas.open_object(root = root, folder = Cas.Folder.saves, name = play.recording, to = &opened)
+  if found != Cas.Result.good {
     say(text = "refused: the recording ")
     say_hex(bytes = recording, count = 32)
-    say(text = if opened == 2 then " does not hash to its name\n" else " is not among the saves\n")
+    say(text = if found == Cas.Result.wrong then " does not hash to its name\n" else " is not among the saves\n")
     return 1
   }
-  let tape = load(ptr, view)
+  let tape = address(opened.rest)
   let refused = played_tape(
     root = root,
     text = text,
     play = &play,
     tape = tape,
-    bytes = load(u64, length),
+    bytes = length(opened.rest),
     plan = address(world.plan),
   )
   if refused == 0 {
@@ -323,7 +322,7 @@ fn played_tape(root: ptr, text: [u8], play: &Play, tape: ptr, bytes: u64, plan: 
     say(text = "refused: the manifest names no world plan for the played family\n")
     return 1
   }
-  if not Cas.has(root = root, folder = Cas.Folder.objects, name = plan) {
+  if not Cas.has(root = root, folder = Cas.Folder.objects, name = claim([u8], plan, 32)) {
     say(text = "refused: the played family's plan ")
     say_hex(bytes = plan, count = 32)
     say(text = " is not in the store\n")
@@ -339,7 +338,7 @@ fn played_tape(root: ptr, text: [u8], play: &Play, tape: ptr, bytes: u64, plan: 
   }
   for s in 0..min(play.switches, 16) {
     let scheduled = address(play.schedule[s].plan)
-    if not Cas.has(root = root, folder = Cas.Folder.objects, name = scheduled) {
+    if not Cas.has(root = root, folder = Cas.Folder.objects, name = claim([u8], scheduled, 32)) {
       say(text = "refused: the switch at tick ")
       say_number(value = play.schedule[s].at)
       say(text = " names plan ")
@@ -355,26 +354,30 @@ fn played_tape(root: ptr, text: [u8], play: &Play, tape: ptr, bytes: u64, plan: 
 // A replay's checkpoint (spec/input.md §4): among the saves, whole and of the world given, its plan in the store and its snapshot among the
 // saves; 0, or the exit code after a refusal said why.
 fn resumable(root: ptr, checkpoint: ptr, of: &Identities.Identity) -> u32 {
-  let view = stack(8)
-  let length = stack(8)
-  if Cas.open_object(root = root, folder = Cas.Folder.saves, name = checkpoint, view = view, count = length) != 0 {
+  let opened = stack(Texts.Cursor)
+  if Cas.open_object(
+    root = root,
+    folder = Cas.Folder.saves,
+    name = claim([u8], checkpoint, 32),
+    to = &opened,
+  ) != Cas.Result.good {
     say(text = "refused: the checkpoint ")
     say_hex(bytes = checkpoint, count = 32)
     say(text = " is not among the saves, whole\n")
     return 1
   }
-  let bytes = load(ptr, view)
+  let bytes = address(opened.rest)
   let id = stack(32)
   Identities.world(of = &of, out = id)
   let saved = &Identities.Checkpoint(bytes)
   var refused: ptr = null
   var named: ptr = null
-  if not Identities.is_checkpoint(bytes = bytes, count = load(u64, length), id = id) {
+  if not Identities.is_checkpoint(bytes = bytes, count = length(opened.rest), id = id) {
     refused = "refused INP01: the checkpoint is none, or is another world's than the recording's; resume a replay from a checkpoint of its world\n"
-  } else if not Cas.has(root = root, folder = Cas.Folder.objects, name = address(saved.plan)) {
+  } else if not Cas.has(root = root, folder = Cas.Folder.objects, name = saved.plan) {
     refused = "refused: the checkpoint's plan "
     named = address(saved.plan)
-  } else if not Cas.has(root = root, folder = Cas.Folder.saves, name = address(saved.snapshot)) {
+  } else if not Cas.has(root = root, folder = Cas.Folder.saves, name = saved.snapshot) {
     refused = "refused: the checkpoint's snapshot "
     named = address(saved.snapshot)
   }
@@ -550,34 +553,25 @@ fn update_from(root: ptr, server: ptr, selected: ptr, waiting: bool) -> u32 {
     say(text = "; running the installed release\n")
     return 0
   }
-  if Cas.put(root = root, name = accepted_name, bytes = address(head.rest), count = length(head.rest)) != 0 {
+  if Cas.put(root = root, name = claim([u8], accepted_name, 32), bytes = head.rest) != Cas.Result.good {
     say_store(text = "refused: the store could not keep the head; running the installed release")
     return 0
   }
   // A new stub for this platform: staged under stubs/<hash>/ and made the record's trial.
   let staged = m.has_stub and not Bytes.equal(a = running, b = address(m.stub), count = 32)
   if staged {
-    if not Cas.may_follow(root = root, name = address(m.stub)) {
+    if not Cas.may_follow(root = root, name = m.stub) {
       say_store(
         text = "refused REL27: the new stub's signature is not as good as this one's; running the installed release",
       )
       return 0
     }
-    let hex = stack(80)
-    Bytes.hex(to = hex, from = address(m.stub), count = 32)
-    let view = stack(8)
-    let length = stack(8)
-    if Cas.open_object(
-      root = root,
-      folder = Cas.Folder.objects,
-      name = address(m.stub),
-      view = view,
-      count = length,
-    ) != 0 {
+    let program = stack(Texts.Cursor)
+    if Cas.open_object(root = root, folder = Cas.Folder.objects, name = m.stub, to = &program) != Cas.Result.good {
       return 0
     }
-    let placed = Cas.place(root = root, hex = hex, bytes = load(ptr, view), count = load(u64, length))
-    Cas.drop(view = load(ptr, view))
+    let placed = Cas.place(root = root, name = m.stub, program = program.rest)
+    Cas.drop(view = address(program.rest))
     if not placed {
       say_store(text = "refused: the stub could not be staged; running the installed release")
       return 0
@@ -676,7 +670,7 @@ fn first_install(root: ptr, server: ptr, channel: ptr, own_text: ptr) -> u32 {
   }
   let accepted_name = stack(32)
   Sha256.hash(data = head.rest, out = claim(&[u8], accepted_name, 32))
-  if Cas.put(root = root, name = accepted_name, bytes = address(head.rest), count = length(head.rest)) != 0 {
+  if Cas.put(root = root, name = claim([u8], accepted_name, 32), bytes = head.rest) != Cas.Result.good {
     say_store(text = "refused: the store could not keep the head")
     return 1
   }
@@ -832,18 +826,18 @@ fn launch_installed(
       continue
     }
     Identities.world(of = &of, out = id)
-    let taken = Cas.take_world(root = root, id = id, until = until)
-    if taken != 0 {
+    let taken = Cas.take_world(root = root, id = claim([u8], id, 32), until = until)
+    if taken != Cas.Taken.taken {
       say(text = "world ")
       Os.out(bytes = family, count = Identities.family_length(of = &of))
       say(text = " ")
       say_hex(bytes = id, count = 4)
-      if taken == 1 {
+      if taken == Cas.Taken.busy {
         say(text = ": another copy of the game is running it, so it does not start here\n")
         elsewhere = true
         continue
       }
-      if taken == 3 {
+      if taken == Cas.Taken.full {
         say(text = ": there is no memory to track its lock\n")
         return 1
       }
