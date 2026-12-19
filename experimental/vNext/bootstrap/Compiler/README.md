@@ -25,6 +25,12 @@ it, or a local by its place (`inputs.puck:83:9`). Names between backticks in com
 nothing is written; so the checker refuses a name that is taken. It lists the lines of pages and laws to look at. Run again, it finds nothing to do, so a
 commit says the line (`Run: puckc rename ...`) and whoever merges it runs it first.
 
+`change` gives a function the parameters that follow it, and every call with them: `puckc change Os.pump "(host: Host, os: ptr, ring: ptr, most: u32 = 1024)"`. A new
+one has the value that the calls there are give, one that is not in the list goes, and a float form or what implements an interface keeps its own types. It writes
+also what does not check yet, such as a body that still uses what went, and lists that. `move` takes an item to the end of another module, with its words, its
+examples and the private things only it uses, and mends every use and import: `puckc move Programs.seed Layouts`. It writes nothing where the sources would not check.
+Both change what is compiled, so they compare no machine code.
+
 `reference` writes a page for each module of the programs given, each program after an `--and`: what it exports and what is said of it, its effect, what
 each function calls, and what uses each name in all of them; `--all` adds the file and the line of every use. From `experimental/vNext`:
 

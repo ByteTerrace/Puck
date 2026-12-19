@@ -46,7 +46,7 @@ Write whole or decimal numbers without suffixes. Context supplies the type. Simu
 
 Only the pass uses floats. There `shown` gives a state field or a part of one as the frame has it: a fixed number as a `float32` in screen units (one per metre), between the last two ticks. A stage calls the functions of its module, and those of an imported one, where all that they use is `bool`, `i32`, `u32` or `float32` and they read no memory: their code goes into the shader. Give a pair in horizontal, vertical order and an RGBA tuple. The vertex result joins a pair with depth and w. For indices 0 to 2, `corner` supplies a triangle's three offsets. The fragment result colours it. Use the screen and draw settings shown. `draw 3, instances = 8` draws eight, and a vertex that takes `n: instance_index` knows which it is.
 
-A vertex may give more than its place: `vertex(i: vertex_index) -> (position, ink: float32x3, cell: u32)` returns a tuple of that many values, and `fragment(ink: float32x3, cell: u32) -> color0` takes the same names and types in the same order. A `float32` or a vector of them reaches a fragment as a mixture of its triangle's three, true under perspective; an `i32` or a `u32` is that of the triangle's first vertex. `discard` in a fragment's own block leaves it without a colour, and what was there stays; the rest of the block is still computed, so it saves no work.
+A vertex may give more than its place: `vertex(i: vertex_index) -> (position, ink: float32x3, cell: u32)` returns a tuple of that many values, and `fragment(ink: float32x3, cell: u32) -> color0` takes the same names and types in the same order. A `float32` or a vector of them reaches a fragment as a mixture of its triangle's three, true under perspective; an `i32` or a `u32` is that of the triangle's first vertex. `discard` in a fragment's own block leaves it without a colour, and what was there stays; the rest of the block is skipped.
 
 `screen_size` in a stage's own block is how many pixels wide and high the picture is, a `float32x2`.
 
@@ -386,6 +386,7 @@ bools and integers and enum numbers up to 32 bits give `i32` or `u32` by signedn
 between the last two ticks, as far as the frame does; the others are what the last tick left. `shown_now(place)` and `shown_before(place)` give one of the two ticks itself.
 A slot that the tick used again held something else before, and so does a place after a leap, so there the way between means nothing: where
 `shown_before(puff[i].born) != shown_now(puff[i].born)`, draw `shown_now(puff[i].pos)`.
+Each frame copies both ticks of every field that a pass shows, whole: an array of 1 MiB is 2 MiB a frame, however little of it is drawn.
 A `float32` has 24 bits, so a place 1 km out is known to 0.06 mm and one 10 000 km out only to a metre. `shown(fish[i].pos - eye)` takes one `fixed64` place
 from another, or a vector from its like, in whole numbers first: what is near the eye is drawn as exactly there as at the origin.
 The [shoal world](../worlds/shoal/shoal.puck) draws the grid that they mark in one pass and the eight fish over it in another, an instance each.
