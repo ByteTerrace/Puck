@@ -649,12 +649,16 @@ public sealed class Parser {
                 if (Peek.Kind == T.Value) {
                     index = tokens[at++];
                 }
-                Expect("bound");
-                var boundTok = Take(T.Number, "the loop's bound");
-                if (!long.TryParse(boundTok.Text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var bound)) {
-                    throw Bad(boundTok.Line, boundTok.Column, "the loop's bound, an integer", boundTok.Text);
+                var ends = Accept("unbounded");
+                var bound = 0L;
+                if (!ends) {
+                    Expect("bound");
+                    var boundTok = Take(T.Number, "the loop's bound");
+                    if (!long.TryParse(boundTok.Text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out bound)) {
+                        throw Bad(boundTok.Line, boundTok.Column, "the loop's bound, an integer", boundTok.Text);
+                    }
+                    ends = Accept("ends");
                 }
-                var ends = Accept("ends");
                 var carried = new List<(Token, PType)>();
                 var inits = new List<Value>();
                 if (Accept("carry")) {
@@ -682,6 +686,9 @@ public sealed class Parser {
                 var defs = results.Select((t, i) => Define(t, types[i])).ToArray();
                 return new Loop(defs, index is not null, bound, inits.ToArray(), new Region(values, body), ends);
             }
+            case "fault":
+                None();
+                return new Fault(Use());
             case "yield":
                 None();
                 return new Yield(Values());

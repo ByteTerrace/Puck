@@ -283,7 +283,7 @@ public static class Printer {
                 if (l.Index) {
                     sb.Append(l.Body.Params[0]).Append(' ');
                 }
-                sb.Append("bound ").Append(l.Bound).Append(l.Ends ? " ends" : "");
+                sb.Append(l.Bound == 0 ? "unbounded" : $"bound {l.Bound}{(l.Ends ? " ends" : "")}");
                 if (carried.Count > 0) {
                     sb.Append(" carry(").Append(string.Join(", ", carried.Select((c, k) => $"{c}: {c.Type} = {l.Inits[k]}"))).Append(')');
                     sb.Append(" -> (").Append(string.Join(", ", l.Results.Select(r => r.Type))).Append(')');
@@ -291,6 +291,9 @@ public static class Printer {
                 sb.Append(" {\n");
                 Body(sb, l.Body.Body, depth + 1);
                 sb.Append(pad).Append('}');
+                break;
+            case Fault x:
+                sb.Append("fault ").Append(x.At);
                 break;
             case Yield y:
                 sb.Append("yield");

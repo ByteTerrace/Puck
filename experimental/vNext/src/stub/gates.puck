@@ -1,63 +1,67 @@
-// The 64 gates (spec/abi.md §6): the only addresses the OS and drivers are ever given. Each gate is a foreign-convention
-// function of the stub's own text (stub/win/os.puck and stub/linux/os.puck hold the 64 bodies), entered with up to six
-// integer or pointer arguments; it pins the node generation, gives the closed value if a swap is under way or it has no
-// target, calls its target with the arguments in Puck locations, unpins, and gives the target's result.
-//
-// The table is 64 entries of 32 bytes the host gives init: 0 the target (a Puck function, null for none), 8 the closed
-// value, 16 the class (bits 0-3 the argument count, bit 8 a result), 20 open (u32).
+/// The 64 gates (`spec/abi.md` §6): the only addresses that the system and drivers are ever given. Each is a function
+/// of the launcher's own (stub/win/os.puck and stub/linux/os.puck have them), so it stays where it is when the node is
+/// replaced. A call that comes in while there is nothing to take it gets the gate's closed value. Bare addresses, for
+/// the targets are functions of mapped code.
 raw module Gates
 
 foreign puck { fn target6(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 }
 
-// state: 0 the table (ptr), 8 the generation's pin count (u64), 16 closing (u32: a swap is under way).
+// Bits 0 to 3 of class count the arguments, and bit 8 says that it gives a result.
+struct Gate { target: ptr closed: u64 class: u32 open: u32 }
+
+struct State {
+  gates: ptr           // 64 times Gate
+  pins: u64            // the calls that are inside the node now
+  closing: u32         // a swap is under way
+}
 cell state
 
-export fn init(table: ptr) { store(ptr, address(state), table) }
+/// Begins with every gate closed, in the zeroed page at `table`.
+export fn init(table: ptr) { State(address(state)).gates = table }
 
-fn entry(index: u32) -> ptr { return load(ptr, address(state)) + u64(index & 63) * 32 }
+fn gate_at(index: u32) -> ptr { return State(address(state)).gates + u64(index & 63) * size(Gate) }
 
-// A gate's body: what each of the 64 foreign functions does with its index.
+/// What each of the 64 functions does: it calls the target of the gate at `index`.
 export fn enter(index: u32, a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
-  let pins = address(state) + 8
-  add(u64, pins, 1)
-  let at = entry(index = index)
-  let target = load(ptr, at)
-  let closed = load(u64, at + 8)
-  if load(u32, address(state) + 16) != 0 or load(u32, at + 20) == 0 or u64(target) == 0 {
-    add(u64, pins, 0xFFFFFFFFFFFFFFFF)
-    return closed
+  let s = &State(address(state))
+  let gate = &Gate(gate_at(index = index))
+  // Pinned first, so that a swap which saw no pin has this call see that it closes.
+  add(u64, address(s.pins), 1)
+  let target = gate.target
+  var result = gate.closed
+  if s.closing == 0 and gate.open != 0 and target != null {
+    result = target6(at = target, a = a, b = b, c = c, d = d, e = e, f = f)
+    if gate.class & 0x100 == 0 { result = 0 }
   }
-  let result = target6(at = target, a = a, b = b, c = c, d = d, e = e, f = f)
-  add(u64, pins, 0xFFFFFFFFFFFFFFFF)
-  if load(u32, at + 16) & 0x100 == 0 { return 0 }
+  add(u64, address(s.pins), 0xFFFFFFFFFFFFFFFF)
   return result
 }
 
-// Registers gate index with its class, target and closed value and opens it; false for an index outside 0..63 (ABI05)
-// or a class of more than six arguments (ABI04).
+/// Opens a gate on a function of the node's; false for an index above 63 (ABI05), or a class that has more than six
+/// arguments (ABI04).
 export fn set(index: u32, class: u32, target: ptr, closed: u64) -> bool {
   if index > 63 or class & 15 > 6 or class & 0xFFFFFEF0 != 0 { return false }
-  let at = entry(index = index)
-  store(u32, at + 20, 0)
-  store(ptr, at, target)
-  store(u64, at + 8, closed)
-  store(u32, at + 16, class)
-  exchange(u32, at + 20, 1)
+  let gate = &Gate(gate_at(index = index))
+  exchange(u32, address(gate.open), 0)
+  gate.target = target
+  gate.closed = closed
+  gate.class = class
+  exchange(u32, address(gate.open), 1)
   return true
 }
 
-// Closes every gate (a swap begins): a callback now gets its gate's closed value.
-export fn close_all() { exchange(u32, address(state) + 16, 1) }
+/// Closes every gate, for a swap.
+export fn close_all() { exchange(u32, address(State(address(state)).closing), 1) }
 
-// How many callbacks are inside the node now; a swap waits for none.
-export fn pinned() -> u64 { return add(u64, address(state) + 8, 0) }
+/// How many calls are inside the node now; a swap waits for none.
+export fn pinned() -> u64 { return add(u64, address(State(address(state)).pins), 0) }
 
-// After a swap: every gate is closed with no target, as the new node finds them until it registers its own with gate.
+/// After a swap: no gate has a target until the new node gives it one.
 export fn reset() {
   for i in 0..64 {
-    let at = entry(index = i)
-    store(u32, at + 20, 0)
-    store(ptr, at, null)
+    let gate = &Gate(gate_at(index = i))
+    gate.open = 0
+    gate.target = null
   }
-  exchange(u32, address(state) + 16, 0)
+  exchange(u32, address(State(address(state)).closing), 0)
 }

@@ -421,6 +421,8 @@ public sealed class Assembler {
 
     public void Return() => Byte(0xC3);
     public void Trap() => Byte(0xCC);
+    /// <summary>UD1, which no processor runs: the text its operand reaches says where.</summary>
+    public void Fault(Mem at) => Op(0, false, 1, 0xB9, 0, at);
     public void Call(Symbol function) {
         Byte(0xE8);
         fixups.Add(new Fixup(code.Count, code.Count + 4, function));

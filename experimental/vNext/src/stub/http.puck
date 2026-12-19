@@ -287,7 +287,7 @@ fn told(kept: Cas.Result) -> Code {
     good { return Code.got }
     absent { return Code.absent }
     wrong { return Code.wrong }
-    refused { return Code.store }
+    refused, cut { return Code.store }
   }
   return Code.store
 }

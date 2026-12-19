@@ -196,7 +196,7 @@ public static class Allocator {
         // Blocks: each starts at a label or after a jump.
         var starts = new List<int> { 0 };
         for (var i = 0; i < ops.Count; i++) {
-            if (i > 0 && (ops[i].Code == Code.Label || ops[i - 1].Code is Code.Jump or Code.JumpUnless or Code.Turn or Code.Return) && starts[^1] != i) {
+            if (i > 0 && (ops[i].Code == Code.Label || ops[i - 1].Code is Code.Jump or Code.JumpUnless or Code.Turn or Code.Return or Code.Fault) && starts[^1] != i) {
                 starts.Add(i);
             }
         }
@@ -213,7 +213,7 @@ public static class Allocator {
             if (last.Code is Code.Jump or Code.JumpUnless or Code.Turn) {
                 yield return labels[last.Number];
             }
-            if (last.Code is not (Code.Jump or Code.Return) && b + 1 < blocks) {
+            if (last.Code is not (Code.Jump or Code.Return or Code.Fault) && b + 1 < blocks) {
                 yield return b + 1;
             }
         }

@@ -388,18 +388,7 @@ public sealed class Lowering {
                     break;
                 case Repeat r: {
                     var merged = Merged(r.Body);
-                    // The condition is asked before each round, so not once the bound is used up: it may take what no round would then get,
-                    // or read past what the bound is for. One that neither has an effect nor reads memory may be asked all the same.
-                    Value? round = null;
-                    Value Asked() {
-                        var more = new Variable("more", Ty.Bool, VariableKind.Local, default);
-                        now[more] = [Constant(PType.Bool, 0)];
-                        var some = Emit(v => new Compare(v, Cmp.Lt, round!, Constant(PType.U32, (UInt128)(r.Bound - 1))), "some", PType.Bool);
-                        Either(some, [more], () => now[more] = [Again(r.Condition)], () => { });
-                        return now[more][0];
-                    }
-                    Either(One(r.Condition), merged, () => Loop(merged, r.Bound, Early(r.Condition) ? null : k => round = k, () => Run(r.Body), r.Body.Any(MayLeaveLoop),
-                        Early(r.Condition) ? () => Again(r.Condition) : Asked), () => { });
+                    Either(One(r.Condition), merged, () => Loop(merged, r.Bound, null, () => Run(r.Body), r.Body.Any(MayLeaveLoop), () => Again(r.Condition), ends: true), () => { });
                     AfterLoop(r.Body);
                     break;
                 }
@@ -411,6 +400,9 @@ public sealed class Lowering {
                         now[result] = Eval(value);
                     }
                     Flag(Returns);
+                    break;
+                case Fault f:
+                    Add(new Pir.Fault(One(f.At)));
                     break;
                 case Break:
                     Flag(Breaks);
@@ -467,7 +459,7 @@ public sealed class Lowering {
                     return;
                 }
                 var start = One(c.First);
-                var trips = (long)BigInteger.Min(l - f, c.Bound);
+                var trips = (long)(l - f);
                 // The counter fits, but a step from a negative start can exceed the signed maximum.
                 // In that case the step and its addition both use the low bits (spec/pir.md §3).
                 var add = trips - 1 > Range.Of(type).High ? Mode.Wrap : Mode.Proved;
@@ -479,17 +471,6 @@ public sealed class Lowering {
                 var (start, end) = (One(c.First), One(c.Last));
                 var any = Emit(v => new Compare(v, Cmp.Lt, start, end), "any", PType.Bool);
                 Either(any, merged, () => {
-                    // In this arm end > start. Their distance fits an unsigned word even across zero.
-                    if (c.Last.Range.High - c.First.Range.Low > c.Bound) {
-                        var distance = first == 0 ? end : Emit(v => new Binary(v, Arith.Sub, Mode.Wrap, end, start), "distance", type);
-                        var word = type.IsSigned ? PType.Of(type.Width switch {
-                            8 => Kind.U8, 16 => Kind.U16, 32 => Kind.U32, 64 => Kind.U64, _ => Kind.U128,
-                        }) : type;
-                        Value As(Value x, PType t) => x.Type == t ? x : Emit(v => new Conversion(v, ConvertOp.Wrap, x), "bits", t);
-                        var count = Emit(v => new Binary(v, Arith.Min, Mode.Proved, As(distance, word), Constant(word, (UInt128)c.Bound)), "count", word);
-                        var step = As(count, type);
-                        end = first == 0 ? step : Emit(v => new Binary(v, Arith.Add, Mode.Wrap, start, step), "end", type);
-                    }
                     now[c.Counter] = [start];
                     Loop([c.Counter, .. merged], c.Bound, null, () => Run(c.Body), leaves, () => {
                         now[c.Counter] = [Emit(v => new Binary(v, Arith.Add, Mode.Proved, now[c.Counter][0], Constant(type, 1)), c.Counter.Name, type)];
@@ -1057,5 +1038,5 @@ public static class Optimizer {
     }
 
     /// <summary>An instruction whose only effect is its results; an atomic's is also its write and its order. A proved division cannot trap.</summary>
-    static bool Pure(Instr i) => !i.IsTerminator && i is not (Pir.Store or Atomic or Pir.Call or CallPointer or Discard) && i.Regions.All(r => r.Body.All(x => x.IsTerminator || Pure(x)));
+    static bool Pure(Instr i) => !i.IsTerminator && i is not (Pir.Store or Atomic or Pir.Call or CallPointer or Discard or Pir.Fault) && i.Regions.All(r => r.Body.All(x => x.IsTerminator || Pure(x)));
 }

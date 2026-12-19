@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Numerics;
+using System.Text;
 using Puck.Formats;
 
 namespace Puck.Pir;
@@ -261,9 +262,16 @@ public sealed class Interpreter(Module module, byte[] memory) {
                 }
                 break;
             }
+            case Fault x: {
+                var (at, text) = (At(x.At, 0), new StringBuilder());
+                for (; Read(PType.Of(Kind.U8), at) is { IsZero: false } c; at++) {
+                    text.Append((char)(byte)c);
+                }
+                throw new Refusal("fault", text.ToString());
+            }
             case Loop l: {
                 var carried = l.Inits.Select(V).ToArray();
-                for (long iteration = 0; iteration < l.Bound; iteration++) {
+                for (long iteration = 0; l.Bound == 0 || iteration < l.Bound; iteration++) {
                     var inner = new Dictionary<string, BigInteger[]>(env, StringComparer.Ordinal);
                     var ps = l.Body.Params;
                     var at = 0;
