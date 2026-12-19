@@ -149,7 +149,8 @@ were by the system's word, the display, how unevenly the world moved, and the pa
 
 **One clock: the system's.** Before every frame the frame thread asks Os when the display the window is on last refreshed, its cycle and whether
 that varies (`last_refresh`, `src/os/os.puck`), in `now_ns`'s clock. On Linux the kernel says: the last vblank of the crtc that drives the
-connector of the window's monitor, and that crtc's mode and `VRR_ENABLED`, all of which a program that is no DRM master may read. Nested gamescope
+connector of the window's monitor, and that crtc's mode and `VRR_ENABLED`, all of which a program that is no DRM master may read. The engine need not ask
+for variable refresh there: Mesa sets `_VARIABLE_REFRESH` on the window itself, and the compositor decides (KWin by its display settings). Nested gamescope
 names no connector, so the only crtc in use is taken. Os does not know where no card may be opened (the seat's user has an ACL) or several
 displays are in use and none has the monitor's name. On Windows the kernel says which line the display is at (`D3DKMTGetScanLine`), and the active
 path's mode how many lines and how long a refresh is. Nothing that a surface says of refreshes or first pixels is read, nor DWM's timing: neither
