@@ -7,6 +7,7 @@ import Bytes
 import Cas
 import Identities
 import Records
+import Terminal
 import Texts
 import Views
 
@@ -164,12 +165,7 @@ fn promote_once() -> Records.Replaced {
   }
   let code = Records.replace(root = root, r = &r)
   if code != Records.Replaced.kept { return code }
-  let w = stack(Texts.Writer)
-  w.to = stack([u8; 96])
-  Texts.put(w = &w, text = "promoted the trial stub ")
-  Texts.put_hex(w = &w, bytes = r.active)
-  Texts.put(w = &w, text = "\n")
-  Os.out(bytes = address(w.to), count = w.used)
+  Terminal.say_name(before = "promoted the trial stub ", name = r.active, after = "\n")
   return code
 }
 
@@ -321,7 +317,7 @@ fn refused_save() {
   Texts.put(w = &w, text = "refused REL35: the play could not be saved now (")
   Texts.put(w = &w, text = Bytes.given(p = Cas.failure()))
   Texts.put(w = &w, text = "); it goes on, and is saved again in a minute\n")
-  Os.out(bytes = address(w.to), count = w.used)
+  Terminal.written(w = &w)
 }
 
 // Replace loudly or quietly, or ask whether the record would take it.
@@ -410,5 +406,5 @@ fn say_checkpoint(before: [u8], name: [u8; 32], world: [u8; 32], after: [u8]) {
   Texts.put(w = &w, text = " of world ")
   Texts.put_hex(w = &w, bytes = world[0..4])
   Texts.put(w = &w, text = after)
-  Os.out(bytes = address(w.to), count = w.used)
+  Terminal.written(w = &w)
 }
