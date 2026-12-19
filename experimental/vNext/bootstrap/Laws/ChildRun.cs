@@ -20,10 +20,11 @@ internal sealed record ChildRun(string[] Lines, string Summary, int Exit) {
 
     /// <summary>Runs it with these options, under a program if one is named, and gives what it said on both its outputs.</summary>
     public static ChildRun Of(string[] options, Action<ProcessStartInfo>? prepare = null, string[]? under = null) {
-        using var turn = Desktop.Turn();
+        using var turn = Watch.Current is { Alone: true } ? Desktop.Turn() : null;
         string[] command = [.. under ?? [], "dotnet", typeof(ChildRun).Assembly.Location, .. options];
         var start = new ProcessStartInfo(command[0], command[1..]) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
-        start.Environment[HasDesktop] = Environment.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        if (turn is not null) start.Environment[HasDesktop] = Environment.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        else start.Environment.Remove(HasDesktop);
         // Most children measure time, and tiered compilation stops their threads to replace what has run a while (gpu-linux/present).
         start.Environment["DOTNET_TieredCompilation"] = "0";
         prepare?.Invoke(start);

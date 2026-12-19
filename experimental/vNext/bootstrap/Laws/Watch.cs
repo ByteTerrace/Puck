@@ -6,6 +6,8 @@ namespace Puck.Laws;
 /// <summary>One law on a background thread. Only its own wait for the desktop stops its clock.</summary>
 internal sealed class Watch {
     static readonly AsyncLocal<Watch?> active = new();
+    internal static Watch? Active => active.Value;
+    internal volatile bool TimedOut;
     public static Law? Current => active.Value?.Law;
 
     public Law Law { get; }

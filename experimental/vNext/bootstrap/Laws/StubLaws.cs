@@ -1648,28 +1648,28 @@ public static partial class StubLaws {
     /// hash formulas, which node/golden-trace checks in process; real plan hashes move with every compiler change, so the
     /// real stub is checked against the model, and M2 across machines compares the machines with each other and with it.
     /// </summary>
-    [Law("stub/play-trace", Alone = true, Slow = true, Within = 120)]   // 600 ticks at 60 a second, twice: 20 s
+    [Law("stub/play-trace", Slow = true, Within = 120)]   // 600 ticks at 60 a second, twice: 20 s
     public static void PlayTrace() {
         var (first, constant) = (Slices.First.Worlds.Single(), Slices.Constant.Worlds.Single());
         var root = Path.Combine(Fresh("play-trace"), "store");
-        foreach (var (key, bytes) in MappedModules.Node.Value.Products.Concat(Slices.First.Products).Concat(Slices.Constant.Products)) {
+        var (headless, product) = MappedModules.Headless.Value;
+        foreach (var (key, bytes) in headless.Products.Concat(Slices.First.Products).Concat(Slices.Constant.Products)) {
             Put(root, bytes);
         }
         Put(root, constant.Plan.Encode());
-        Install(root, NodeLaws.Product.Plan, first.Plan);
+        Install(root, product.Plan, first.Plan);
         var recording = NodeLaws.Record(Slice.World, Trace.Ticks);
         var tape = recording.Encode();
         Put(root, tape);
         var id = Hex(Slice.World)[..8];
         var said = "";
         List<string> Ticks(params string[] extra) {
-            using var turn = Desktop.Turn();
             (var ticks, said) = Played(root, id, [Hex(Digest.Of(tape)), .. extra]);
             return ticks;
         }
         string Line(NodeLaws.Seen s) => $"world slice {id}: tick {s.Tick} chain {s.Chain} state {s.State}";
         var plain = Ticks();
-        (string, string)[] made = [("node plan", NodeLaws.Product.Plan.Hash.ToString()), ("stub", Hex(Digest.Of(File.ReadAllBytes(Linked.Value)))), ("recording", Hex(Digest.Of(tape)))];
+        (string, string)[] made = [("node plan", product.Plan.Hash.ToString()), ("stub", Hex(Digest.Of(File.ReadAllBytes(Linked.Value)))), ("recording", Hex(Digest.Of(tape)))];
         List<string> Model(params NodeLaws.Leg[] legs) => [.. NodeLaws.Model(Slice.World, recording, legs).Skip(1).Select(Line)];
         M2.Held($"slice-{first.Plan.Hash}", "stub/play-trace", Model(new NodeLaws.Leg(0, first, "0.004")), plain, said, [("world plan", first.Plan.Hash.ToString()), .. made]);
         var switched = Ticks("--switch", Trace.SwitchAt.ToString(System.Globalization.CultureInfo.InvariantCulture), Hex(constant.Plan.Hash));

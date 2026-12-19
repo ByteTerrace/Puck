@@ -132,6 +132,7 @@ public static class Runner {
         var pending = new Queue<Law>(laws.Except(skipped).OrderBy(l => l.Alone).ThenByDescending(l => l.Within).ThenByDescending(l => l.Slow));
         var running = new List<Watch>();
         var absent = new List<string>();
+        var unreached = new List<string>();
         var (passed, failed) = (0, 0);
         var timeout = false;
         // Laws also run their own compiler builds, processes and node threads.
@@ -151,6 +152,7 @@ public static class Runner {
                 if (!done && !late) continue;
 
                 running.Remove(watch);
+                watch.TimedOut = late;
                 timeout |= late;
                 var line = $"{law.Name} ({took.TotalMilliseconds:0.0} ms)";
                 var error = late ? new LawFailure($"time limit of {law.Within:0.###} s exceeded")
@@ -158,6 +160,8 @@ public static class Runner {
                 if (error is null) {
                     passed++;
                     output.WriteLine($"pass {line}{(law.Slow ? watch.Around.Said() : "")}");
+                } else if (error is Desktop.Blocked) {
+                    unreached.Add(law.Name);
                 } else if (error is LawFailure { NotRun: true } && !Required(law)) {
                     absent.Add($"{line}: {error.Message.ReplaceLineEndings(" | ")}");
                 } else {
@@ -169,9 +173,10 @@ public static class Runner {
         }
         foreach (var law in skipped) output.WriteLine($"skip {law.Name} (slow)");
         foreach (var line in absent) output.WriteLine(line);
-        var missed = pending.Count == 0 ? "" : $", {pending.Count} not reached";
+        unreached.AddRange(pending.Select(l => l.Name));
+        var missed = unreached.Count == 0 ? "" : $", {unreached.Count} not reached";
         output.WriteLine($"{passed} of {laws.Count} laws hold, {failed} failed, {absent.Count} not run, {skipped.Count} skipped{missed} ({total.Elapsed.TotalMilliseconds:0} ms)");
-        if (pending.Count != 0) output.WriteLine($"NOT REACHED: {string.Join(", ", pending.Select(l => l.Name))}");
+        if (unreached.Count != 0) output.WriteLine($"NOT REACHED: {string.Join(", ", unreached)}");
         if (skipped.Count == laws.Count) {
             output.WriteLine("FAIL no law left after skipping slow laws; run without --fast");
             return 1;
@@ -182,7 +187,7 @@ public static class Runner {
             Descendants.End();
             Environment.Exit(1);
         }
-        return failed == 0 ? 0 : 1;
+        return failed == 0 && unreached.Count == 0 ? 0 : 1;
     }
 
     internal static IEnumerable<Law> Discover() {

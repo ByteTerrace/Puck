@@ -179,9 +179,9 @@ static class RunnerLaws {
     /// </summary>
     [Law("runner/hang-ends", Alone = true)]
     static void HangEnds() {
-        var child = ChildRun.Of(ChildRun.Only("planted/hangs", "planted/later"), start => start.Environment[Plant] = "1");
+        var child = ChildRun.Of(ChildRun.Only("planted/hangs", "planted/later", "planted/screen"), start => start.Environment[Plant] = "1");
         Assert.True(child.Exit == 1 && child.Failures.Any(l => l.StartsWith("FAIL planted/hangs", StringComparison.Ordinal)), $"the run ends with its law's failure: exit {child.Exit}, {string.Join(" | ", child.Lines)}");
-        Assert.True(child.Summary.StartsWith("1 of 2 laws hold, 1 failed", StringComparison.Ordinal)
+        Assert.True(child.Lines.Contains("NOT REACHED: planted/screen") && child.Summary.StartsWith("1 of 3 laws hold, 1 failed", StringComparison.Ordinal)
             && Array.FindIndex(child.Lines, l => l.StartsWith("pass planted/later ", StringComparison.Ordinal))
                 > Array.FindIndex(child.Lines, l => l.StartsWith("FAIL planted/hangs", StringComparison.Ordinal)), child.Summary);
         var started = int.Parse(child.Lines.Single(l => l.StartsWith("started ", StringComparison.Ordinal))[8..], System.Globalization.CultureInfo.InvariantCulture);
@@ -260,17 +260,19 @@ static class RunnerLaws {
             yield break;
         }
         yield return new("planted/waits", () => Thread.Sleep(Timeout.Infinite));
-        yield return new("planted/later", () => { }, Alone: true);
+        yield return new("planted/later", () => { }, Alone: true, Within: 1);
+        yield return new("planted/screen", () => Desktop.Turn(TimeSpan.FromSeconds(1)).Dispose(), Alone: true, Within: 1);
         yield return new("planted/holds", () => {
             using var turn = Desktop.Turn();
             Console.WriteLine("holding");
             Console.In.ReadToEnd();
         }, Alone: true);
         yield return new("planted/hangs", () => {
+            using var turn = Desktop.Turn();
             using var p = Process.Start(new ProcessStartInfo("dotnet", [typeof(RunnerLaws).Assembly.Location, .. ChildRun.Only("planted/waits")]) { UseShellExecute = false })!;
             Console.WriteLine($"started {p.Id}");
             p.WaitForExit();
-        }, Within: 3);
+        }, Alone: true, Within: 1);
     }
 
     [Law("runner/fast")]

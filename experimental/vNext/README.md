@@ -95,6 +95,8 @@ deadlines and slow laws first. Hold shared fixtures in a `Lazy<T>` and keep them
 
 Mark a law that takes `Desktop.Turn` or measures performance with `Alone = true` (`Alone: true` in a law source).
 These run one at a time after all lanes finish. `Slow` controls `--fast` independently.
+Use `MappedModules.Headless` for a store whose node needs no display. `node/stub-program` launches the
+installed game with the real platform on each system.
 
 Law `m2/replay` plays 10,000 ticks of a recorded stick through the real stub and node, with three hot updates, one of which migrates
 the state, and holds every tick's chain and state to the model. With `PUCK_M2_DIR` set, it and the other replays (`stub/play-trace`,
@@ -105,7 +107,8 @@ Each law has 60 seconds by default; one that takes over a third of that on an id
 (`Within`) with the reason. A law is named while it runs, every 20 seconds, so a hang is seen while it happens. A timeout fails the law by name and frees
 its lane. Native code may still be running on the background thread. After the other laws finish, the runner ends
 any remaining children and exits 1. Missing prerequisites are grouped at the end. With `--first-failure`, no new
-law starts after a failure and the runner names the laws it did not reach.
+law starts after a failure and the runner names the laws it did not reach. If a timed-out law still holds
+the desktop, later laws that ask for it go straight on that list. Other laws continue.
 
 A law that opens a window or a graphics device has the desktop and the card to itself on the whole machine: it waits for its turn
 (`Desktop.Turn`, which `Gpu.Open` takes), says which run has it, and the wait is not counted as its time. A law that starts a

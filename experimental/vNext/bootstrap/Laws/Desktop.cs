@@ -18,6 +18,8 @@ public static class Desktop {
     /// <summary>Turns this thread holds, since a law may take the desktop again inside its own, and the first of them.</summary>
     [ThreadStatic] static int held;
     [ThreadStatic] static Held? first;
+    static volatile Watch? holder;
+    internal sealed class Blocked : Exception;
 
     /// <summary>Whether this thread has the desktop now.</summary>
     public static bool Mine => held > 0;
@@ -27,7 +29,9 @@ public static class Desktop {
         if (Watch.Current is { Alone: false } law) {
             throw new LawFailure($"{law.Name} takes the desktop and must declare Alone");
         }
+        if (holder is { TimedOut: true }) throw new Blocked();
         if (held > 0 || given) {
+            if (held == 0) holder = Watch.Active;
             held++;
             return new Held(null);
         }
@@ -54,6 +58,7 @@ public static class Desktop {
             throw;
         }
         held = 1;
+        holder = Watch.Active;
         return first = new Held(own, Runs.Says("has the machine's turn in"));
     }
 
@@ -74,7 +79,7 @@ public static class Desktop {
                 return;
             }
             given = true;
-            held--;
+            if (--held == 0) holder = null;
             if (own is not null) {
                 first = null;
                 says?.Dispose();
