@@ -72,7 +72,8 @@ public sealed partial class Checker {
     /// <summary>What an expression is as a view: a view, or an array in memory, which is one of itself. Null where it is neither.</summary>
     Seen? See(Expr e) {
         if (e is MemoryRead { Type: Ty.Array array } place) {
-            e = View(new Ty.View(array.Element, !place.Only, (uint)array.Count), place.At, Number(array.Count));
+            var at = place.At.Type == Ty.Ptr ? place.At : new Retyped(Ty.Ptr, place.At);
+            e = View(new Ty.View(array.Element, !place.Only, (uint)array.Count), at, Number(array.Count));
         }
         if (e.Type is not Ty.View type) {
             return null;
