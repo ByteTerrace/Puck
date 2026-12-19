@@ -106,6 +106,27 @@ public static unsafe class X64PassLaws {
         }
     }
 
+    /// <summary>
+    /// What follows the <c>if</c> that ends a loop's turn is selected once for each arm, so an address made there is each arm's own. One arm gives an
+    /// address in a register and the other a buffer's, which takes none; the steps are too long together for <see cref="Compiler.Values"/> to make one
+    /// of them, so the first stays an address that the second starts from.
+    /// </summary>
+    [Law("x86/addresses-of-each-arm")]
+    public static void AddressesOfArms() {
+        foreach (var (then, otherwise) in new[] { ("self", "room"), ("room", "self") }) {
+            foreach (var step in new[] { 8, -8 }) {
+                var module = Read($"module arms\nfn @main(%self: ptr, %most: i64) -> (i64) effect node {{\n %room = stack 64\n %m = wrap u32, %most\n %last = loop %i bound 4 carry(%p: ptr = %self) -> (ptr) {{\n"
+                    + $"  %c = lt %i, %m\n  %from, %go = if %c -> (ptr, bool) {{\n   %yes = const bool true\n   yield %{then}, %yes\n  }} else {{\n   %no = const bool false\n   yield %{otherwise}, %no\n  }}\n"
+                    + $"  %near = offset %from + {step}\n  %far = offset %near + 1500000000\n  next %far while %go\n }}\n"
+                    + $" %x = convert u64, %last\n %y = convert u64, %{otherwise}\n %d = sub.wrap %x, %y\n %r = wrap i64, %d\n return %r\n}}\n");
+                using var native = Native.Load(module, ["main"]);
+                foreach (var most in new[] { 0, 1, 3 }) {
+                    Alike(module, native, "main", new byte[64], $"{then}, then {otherwise} at turn {most}, {step} bytes on", most);
+                }
+            }
+        }
+    }
+
     static readonly string[] Whole = ["u8", "i8", "u16", "i16", "u32", "i32", "u64", "i64"];
 
     /// <summary>
