@@ -104,6 +104,11 @@ public static unsafe class GpuLinuxLaws {
                 throw new LawFailure("not run: no Vulkan 1.3 device with a graphics queue that presents to the window");
             }
             Assert.Equal(0L, opened, "gpu opens Vulkan on the window (0 ready; 1 loader, 2 instance, 3 surface, 4 device, 5 device, 6 swapchain)");
+            // as the node's Frames does: the display mode's refresh (Os) is the pacer's first cycle
+            var rate = (ulong)Os.Call("display_refresh", Os.Table, Os.Os);
+            if (rate >> 32 != 0) {
+                Os.Gpu("mode_cycle", Gpu, (long)(((rate & 0xFFFFFFFF) * 1_000_000_000 + (rate >> 32) / 2) / (rate >> 32)));
+            }
         }
 
         public uint Features => *(uint*)(Gpu + 64);
@@ -244,18 +249,40 @@ public static unsafe class GpuLinuxLaws {
             var shown = 0;
             var handoverFrames = new List<int>();
             var handed = 0u;
+            var sources = new Dictionary<uint, int>();
+            var stalls = new List<string>();
+            var presented = new HashSet<string>();
             for (var f = 0; f < Frames; f++) {
                 Volatile.Write(ref frame, f);
+                // the frame thread waits for its start, as the node's does (frames.puck): the pacer, not the wait for n - 2, paces
+                s.Os.Gpu("pace", s.Os.Table, s.Gpu);
                 var t = (uint)s.Os.Gpu("begin_frame", s.Os.Table, s.Gpu);
                 if (t != 0xFFFFFFFF) {
                     Assert.Equal(0L, s.Os.Gpu("execute", s.Os.Table, s.Gpu, 0, region, (7 << 16) + ((f * 655) % 65536), t), $"frame {f}: execute");
                     var r = s.Os.Gpu("present", s.Os.Table, s.Gpu);
                     Assert.True(r is 0 or 2, $"frame {f}: present gave {r}");
+                    var at = (ulong)s.Os.Gpu("extent", s.Gpu);
+                    presented.Add($"{at >> 32}x{at & 0xFFFFFFFF}");
                     shown++;
                 }
                 var now = System.Diagnostics.Stopwatch.GetTimestamp();
                 gaps.Add((now - last) * 1000.0 / System.Diagnostics.Stopwatch.Frequency);
                 last = now;
+                if (gaps[^1] > 25 && t != 0xFFFFFFFF) {
+                    // where a long frame's time went (spec/frame.md §5): its record's parts, the pacer's skips and its clock
+                    var row = (nint)s.Os.Gpu("record", s.Gpu, 0);
+                    string[] parts = ["slot fence", "acquire", "record", "submit", "present", "wait", "handover"];
+                    stalls.Add($"frame {f} took {gaps[^1]:F1} ms: " + string.Join(", ", parts.Select((name, i) => (name, Ms: *(uint*)(row + GpuPaceLaws.O("k_slot") + i * 4) / 1e6)).Where(x => x.Ms > 0.5).Select(x => $"{x.name} {x.Ms:F1}")) +
+                        $"; between {*(ulong*)(row + GpuPaceLaws.O("k_between")) / 1e6:F1}, skipped {*(uint*)(row + GpuPaceLaws.O("k_skipped"))}, lead {*(uint*)(row + GpuPaceLaws.O("k_lead")) / 1e6:F2}, clock {(uint)s.Os.Gpu("clock_source", s.Gpu)}, cycle {(ulong)s.Os.Gpu("paced_cycle", s.Gpu) / 1e6:F3}");
+                }
+                // the clock that timed each frame, read eight presents later when its first pixel is in (spec/frame.md §5, §6)
+                if (*(ulong*)(s.Gpu + GpuPaceLaws.O("present_id")) is var id && id > 8) {
+                    var old = (nint)s.Os.Gpu("record", s.Gpu, 8);
+                    if (*(ulong*)(old + GpuPaceLaws.O("k_id")) == id - 8) {
+                        var clock = *(uint*)(old + GpuPaceLaws.O("k_source"));
+                        sources[clock] = sources.GetValueOrDefault(clock) + 1;
+                    }
+                }
                 var h = *(uint*)(s.Gpu + 212);
                 if (h != handed) {
                     handoverFrames.Add(f);
@@ -263,6 +290,11 @@ public static unsafe class GpuLinuxLaws {
                 }
             }
             var wall = (last - started) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+            string[] clocks = ["nothing", "IMAGE_FIRST_PIXEL_OUT", "present_wait2's returns"];
+            Console.WriteLine($"clock: {string.Join(", ", sources.OrderBy(k => k.Key).Select(k => $"{(k.Key < clocks.Length ? clocks[k.Key] : $"source {k.Key}")} for {k.Value} frames"))}; paced cycle {(ulong)s.Os.Gpu("paced_cycle", s.Gpu) / 1e6:F3} ms");
+            foreach (var stall in stalls) {
+                Console.WriteLine("stall: " + stall);
+            }
             Thread.Sleep(200);          // the worker retires what the last frames released
             Volatile.Write(ref quit, 1);
             worker.Join();
@@ -327,15 +359,16 @@ public static unsafe class GpuLinuxLaws {
             if ((s.Features & 1) != 0) {
                 Assert.True(intervals.Count > 10, $"present_wait2 observed presents ({intervals.Count} intervals)");
             }
-            // rebuilds per resize (spec/frame.md §1): a changed extent rebuilds; the driver's SUBOPTIMAL rebuilds once per
-            // swapchain; OUT_OF_DATE always. Mesa's xcb WSI under KWin says SUBOPTIMAL of the swapchain built for the new size
-            // as well, so two builds a resize; gamescope's WSI layer says OUT_OF_DATE once, so one. Another compositor's counts
-            // are not recorded, so they are not asserted.
-            if (compositor is not ("gamescope" or "KWin's XWayland")) {
-                throw new LawFailure($"not run: compositor {compositor} has no recorded rebuild counts (it built {builds} swapchains for 2 resizes); the rest held");
+            // rebuilds per resize (spec/frame.md §1), as correctness and not a compositor's habit: each resize at least one build
+            // and at most two (the size event's check, and the driver's SUBOPTIMAL or OUT_OF_DATE of the swapchain built for it),
+            // every new extent presented, and no frame presented to a swapchain already out of date: present says OUT_OF_DATE of
+            // a swapchain at most once, which is then replaced
+            var outOfDate = *(uint*)(g + 228);
+            Assert.True(builds >= 1 + 2 && builds <= 1 + 2 * 2, $"swapchains built: the first, then one or two per resize ({builds} for 2 resizes under {compositor})");
+            foreach (var size in sizes.Select(z => z.Split(' ')[0])) {
+                Assert.True(presented.Contains(size), $"the new extent {size} was presented (presented: {string.Join(", ", presented)})");
             }
-            var perResize = gamescope ? 1u : 2u;
-            Assert.Equal(1 + perResize * 2, builds, $"swapchains built: the first, then {perResize} per resize under {compositor}");
+            Assert.True(outOfDate <= builds - 1, $"no frame presented to a swapchain already out of date: OUT_OF_DATE from present {outOfDate} times, {builds - 1} swapchains replaced");
         } finally {
             NativeMemory.Free((void*)p);
             NativeMemory.Free((void*)region);

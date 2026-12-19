@@ -220,11 +220,14 @@ objects are destroyed after the timeline passes the last frame that used them.
 80  u32 ns at the gate (§1)   84  u32 ns polling reports    88  u64 the world's time shown, (tick × 2^16) + alpha
 96  u64 ns outside gpu since the last present: the wait for its start, and the caller's own
 104 u64 ns in tries since then that had no image to draw    112 u32 how many
+116 u32 the clock that gave its first pixel: 1 IMAGE_FIRST_PIXEL_OUT, 2 present_wait2's return (§6)
 ```
 
-`drawn` and `first pixel` are 0 until the surface reports them, a frame or more later, or for good where it reports none.
+`drawn` and `first pixel` are 0 until the surface reports them, a frame or more later, or for good where it reports none;
+`first pixel` is only ever the time of the clock the pacer reads (§6), and 0 while it has none.
 `Frames` counts every present from its record, and each 300 it writes one `frames:` line to the node's log: the interval
-between starts (mean, longest and how many are late), the display and the target, the newest first pixel's latency, how many
+between starts (mean, longest and how many are late), the display, the target and the clock (and, with none, what bounds the
+queue), the newest first pixel's latency, how many
 frames were too late, how unevenly the world moved, and the longest interval's parts, which add up to it: a wait nobody
 times shows as `elsewhere` (`src/node/frames.puck`, `counted_frame`; `os-win/minimized`).
 
@@ -232,9 +235,8 @@ times shows as `elsewhere` (`src/node/frames.puck`, `counted_frame`; `os-win/min
 
 **Present ids** count from 1 and never start again: one counter serves every swapchain of a surface, which the extension allows
 ([VkPresentId2KHR](https://docs.vulkan.org/refpages/latest/refpages/source/VkPresentId2KHR.html): each greater than the
-last of its swapchain). A successful wait for `n - 2` says that present took effect in the presentation engine, at
-`now_ns` when it returned. It is a host observation: under DWM it comes about a refresh before the first pixel while Windows
-composes the window and just after it once the display takes its images directly, so nothing is paced by it.
+last of its swapchain). The wait for `n - 2` after each present bounds the queue and never paces. It returns when that present
+took effect in the presentation engine, or at once when it already had: only a wait that waited (0.1 ms or more) says when.
 
 **The display.** Per swapchain, from
 [VkSwapchainTimingPropertiesEXT](https://docs.vulkan.org/refpages/latest/refpages/source/VkSwapchainTimingPropertiesEXT.html), read
@@ -250,10 +252,39 @@ when it is made and again whenever `timingPropertiesCounter` moves:
 `now_ns`, gives each stage's clock against `now_ns` once per swapchain (the RTX 4070's `PRESENT_STAGE_LOCAL_EXT` clock stands
 within 0.2 µs of it), so `QUEUE_OPERATIONS_END` and `IMAGE_FIRST_PIXEL_OUT` are host times and latency is measured.
 
+**The clock.** The pacer places the refreshes by the best of three clocks that passes its check, per swapchain:
+
+1. **First pixels**, `IMAGE_FIRST_PIXEL_OUT`, where the surface reports them in a clock calibrated to `now_ns`.
+2. **present_wait2's returns**, where the surface has present_wait2: while a frame waits for its start, the frame thread waits for
+   its swapchain's oldest present not known to have taken effect, until 2 ms before the start, and a wait that waited returned
+   when that present took effect (a wait for `n - 2` that waited counts too). Under KWin's XWayland, which reports no present
+   timing, these are its refreshes. Under DWM on the RTX 2060 they came 1 to 10 ms after their frames' starts, as each was
+   handed over, and fail the check.
+3. **None**: no surface clock passes, or there is none (Intel's Windows driver has neither present timing nor present_wait2).
+   Frames start a cycle apart by the processor's clock, the phase free; the wait for `n - 2`, where there is present_wait2,
+   or else acquire's back-pressure under FIFO alone bounds the queue, and the `frames:` line says which.
+
+**The check**, for each time against the newest of the same clock that passed: it is later than its frame's start; later than
+an earlier present's time and earlier than a later one's; and where the display refreshes by a known cycle, within a tolerance
+of a whole number k ≥ 1 of cycles from it. The tolerance is 0.5 ms plus 0.1 % of the interval, at most a quarter cycle. 0.5 ms
+covers the spread of clocks that are right, with room: the RTX 4070's first pixels move within 0.3 ms of their starts' steps,
+gamescope's are 16.67 to 16.69 ms apart, and a wait's wake-up adds tenths of a millisecond. 0.1 % of the interval covers a
+refresh duration that is off the panel's own by as much as 60 Hz is off 59.94 Hz, an error that grows with k. A quarter cycle
+off is never a refresh at any rate. The RTX 2060's first pixels under DWM fail it on every swapchain within six presents: they
+repeat for 2 to 11 presents, then jump 3.6 to 187 ms, 2 to 4 ms off the grid ([`scanout/`](vectors/README.md#scanout), `turing-dwm.txt`). A clock
+of a swapchain that fails is not read again until the swapchain is rebuilt, and gpu says so once, with the reason. Nothing
+reads a time that has not passed: the record's first pixel, the anchor and the judging below take only the clock in use, and
+the record names it.
+
+**The cycle** is the display's (above); where the display says none, present_wait2's returns of consecutive presents measure it
+(the median of the last 16 intervals, from 8 of them); else the display mode's, which Os says of the window's display
+(`display_refresh`, `src/os/os.puck`) and the platform thread passes on (`Gpu.mode_cycle`). The cycle and the **anchor**, the
+newest time of the clock in use, are the pacer's and not a swapchain's, so they carry over a replacement until the new swapchain's own times come: frames after a resize start on time.
+
 **Pacing.** Each frame has a start, and waits for it (`Gpu.pace`). Starts are a **target** apart:
 
-- **Fixed:** the target is the display's cycle, and the start is phase-locked to its refreshes, which the newest first pixel
-  places: a refresh less the **lead**. The lead is the median of the last 64 frames' cost, from the due start to the
+- **Fixed**, or a display that says nothing but whose cycle is known: the target is the cycle. With a clock the start is
+  phase-locked to the refreshes, which the anchor places: a refresh less the **lead**; with none it is a cycle after the last. The lead is the median of the last 64 frames' cost, from the due start to the
   GPU's end, plus a margin of 4 ms: 1 ms for a late wake-up (`spec/abi.md` §5, `wait`), 0.3 ms for the flip itself, the rest for a
   dearer frame. A frame that came too late for its refresh adds 1 ms more, and half of what was added is gone after about
   45 s at 60 Hz. The lead moves by 50 µs a frame at most, so that it does not show as motion, and is never over a cycle.
@@ -262,14 +293,15 @@ within 0.2 µs of it), so `QUEUE_OPERATIONS_END` and `IMAGE_FIRST_PIXEL_OUT` are
   (138 at 144 Hz, 224 at 240, 351 at 390: each within 0.02 ms of it; community measurements, no vendor text found). It is 4 % at
   144 Hz, 2.7 % at 90. **Gap:** a platform's or a player's limit would raise the target (the Deck's frame limiter in Gaming Mode, a
   setting); where each is read is not decided.
-- **Not known:** there is no target. Frames start at once and the wait for `n - 2` holds them back, as it does under KWin's XWayland.
+- **No cycle known:** there is no target, and frames start at once: the wait for `n - 2`, where there is present_wait2, or else
+  acquire under FIFO holds them back. They bunch then: 1 to 2.5 ms apart at p5 on Intel's Windows driver, before Os gave a cycle.
 - **Bounds:** a frame waits for its start two targets at most, and the starts it skips (eight at most), whatever a report or a clock
-  said. A cycle under 1 ms or over 100 ms is no display's and counts as not known (`gpu/pace-bounds`).
+  said. A cycle under 1 ms or over 100 ms, from any source, is no display's and counts as not known (`gpu/pace-bounds`).
 - **No image:** a driver may give a minimized window no image (NVIDIA on Windows) or go on giving them (Intel). Without one the
   frame thread tries again at its next start or, where there is no target, every 16 ms after the first (`os-win/minimized-silent`).
 - A start that has passed is not made up: the frame takes the next one. The tick rate plays no part: frames show the world
   between ticks.
-- **The queue.** A frame on a fixed display that is seen a refresh or more after its lead waited behind others, from before the
+- **The queue.** A frame paced to refreshes that its clock sees a refresh or more after its lead waited behind others, from before the
   swapchain was paced or because one came too late, and a queue does not empty while a frame comes every refresh. The pacer
   then skips that many starts, once. Where that changed nothing twice, the compositor holds frames that long itself, and it asks
   again after 120 frames, then 240 and so on. A new swapchain's first 8 frames are not judged: Windows composes them, then
@@ -290,6 +322,17 @@ Measured on the RTX 4070 (driver 621.47, 4K at a fixed 59.99 Hz, DWM, sessions o
 | Due start to first pixel, median | 49 ms | 4.0 to 5.1 ms |
 | Motion uneven, worst | 65 ms | 17 to 67 ms, in those same frames |
 | The same two, from 24 frames after the start and each resize | not measured | none, and under 0.3 ms, in 9 sessions; other programs disturbed 2 |
+
+Measured on the RTX 2060 (driver 621.47, 2560 × 1440 at a fixed 60 Hz, DWM, the same sessions; `gpu-win/present`, 2026-12-18): on
+each swapchain the first pixels fail the check within six presents and present_wait2's returns within three, so the pacer
+has no clock and the motion on the screen is not measured.
+
+| | Phase-locked to the RTX 2060's first pixels, 2 sessions | No clock, 5 sessions |
+|---|---|---|
+| Starts apart, median | 16.75 to 16.77 ms | 16.61 to 16.64 ms |
+| p5 and p95 | 15.1 to 15.5, 22.5 to 23.1 ms | 15.5 to 15.8, 17.6 to 17.9 ms |
+| Longest | 50 to 60 ms | 26 to 34 ms, and 84 ms once while the window opened |
+| Starts over 1.5 targets apart | 5 to 10 while settling, 0 or 2 after | 1 or 2 while settling, none after |
 
 On an xcb surface the observation is present_wait's completion as XWayland reports it, not scan-out: under KWin's
 XWayland on RADV, `VK_EXT_present_timing` is advertised by the device but the xcb surface reports

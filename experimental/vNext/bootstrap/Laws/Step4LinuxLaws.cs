@@ -16,7 +16,8 @@ public static partial class Step4LinuxLaws {
     [GeneratedRegex(@"^frames: (\d+) in (\d+) ms, call-to-call mean (\d+) us, longest (\d+) us, (\d+) over (?:one refresh by 1 ms|1\.5 targets); shown tick (\d+) pos (-?\d+) (-?\d+); extent (\d+)x(\d+) builds (\d+);")]
     private static partial Regex FrameReport();
 
-    [GeneratedRegex(@", target (\d+) us, first pixel ")]
+    // Up to the target and no further: what follows names the clock the pacer trusts, in as many words as there are clocks.
+    [GeneratedRegex(@"; display \w+ \d+ us, target (\d+) us, ")]
     private static partial Regex PaceTarget();
 
     sealed record Report(int Frames, int Ms, int MeanUs, int LongestUs, int Late, ulong Tick, long X, long Y, int Width, int Height, int Builds);
@@ -257,6 +258,7 @@ public static partial class Step4LinuxLaws {
             }
         }
         var ticks = lines.Where(l => l.StartsWith($"world slice {id}: tick ", StringComparison.Ordinal)).ToList();
+        M2.Record($"slice-{first.Plan.Hash}", "step4/replay", ticks, ("world plan", first.Plan.Hash.ToString()), ("node plan", product.Plan.Hash.ToString()), ("recording", Digest.Of(tape).ToString()));
         var reports = lines.Select(l => FrameReport().Match(l)).Where(m => m.Success).Select(m => (Frames: int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture), MeanUs: int.Parse(m.Groups[3].Value, CultureInfo.InvariantCulture), LongestUs: int.Parse(m.Groups[4].Value, CultureInfo.InvariantCulture), Tick: ulong.Parse(m.Groups[6].Value, CultureInfo.InvariantCulture))).ToList();
         var device = lines.FirstOrDefault(l => l.Contains("RADV", StringComparison.Ordinal) || l.Contains("NVIDIA", StringComparison.Ordinal) || l.Contains("llvmpipe", StringComparison.Ordinal)) ?? "(no device line)";
         Console.WriteLine($"replay: {ticks.Count} tick lines of {model.Count} in {clock.Elapsed.TotalMilliseconds:F0} ms on {device}; frame reports {string.Join("; ", reports.Select(r => $"{r.Frames} frames to tick {r.Tick}, mean {r.MeanUs} us, longest {r.LongestUs} us"))}");
@@ -286,7 +288,9 @@ public static partial class Step4LinuxLaws {
             throw new LawFailure($"not run: {device} is a CPU implementation and nothing paces its frames; the {ticks.Count} ticks are the model's");
         }
         // Windows' desktop may be any: the pacer's target is its rate. With none the driver paces, and no frame may stall.
-        var targets = lines.Where(l => FrameReport().IsMatch(l)).Select(l => PaceTarget().Match(l)).Where(m => m.Success).Select(m => int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture)).Where(t => t > 0).ToList();
+        var said = lines.Where(l => FrameReport().IsMatch(l)).ToList();
+        Assert.True(said.All(l => PaceTarget().IsMatch(l)), $"each frame report says the pacer's target where this law reads it: {said.FirstOrDefault(l => !PaceTarget().IsMatch(l))}");
+        var targets = said.Select(l => int.Parse(PaceTarget().Match(l).Groups[1].Value, CultureInfo.InvariantCulture)).Where(t => t > 0).ToList();
         if (windows && targets.Count == 0) {
             Console.WriteLine("replay: the display says nothing, so the pacer had no target; the frames are judged by their own rate");
             Assert.True(reports.All(r => r.MeanUs is > 1_000 and < 50_000 && r.LongestUs < 150_000), $"frames keep coming while it replays: means {string.Join(" ", reports.Select(r => r.MeanUs))} us, longest {string.Join(" ", reports.Select(r => r.LongestUs))} us");
@@ -297,7 +301,7 @@ public static partial class Step4LinuxLaws {
         Assert.Equal(install, File.ReadAllText(Path.Combine(store.Path, "install")), "a replay writes nothing in the install record");
     }
 
-    /// <summary>step4/replay on a gpu that says nothing of the display, as Intel's Windows driver: no target to pace to.</summary>
+    /// <summary>step4/replay on a gpu that says nothing of the display, as Intel's Windows driver: Os's cycle is the target, and no clock.</summary>
     [Law("step4/replay-silent", Slow = true, Most = 144)]   // two nodes, the stub and the slice compiled, and the model of every tick
     public static void ReplaySilent() => Replayed(WinDeskLaws.Silent());
 

@@ -373,22 +373,27 @@ public static class WinDeskLaws {
         return (Number(" us, longest ", " us, "), (int)Number(" waiting for ", " starts, ") - 1, Number(" tries with no image, ", " elsewhere"));
     }
 
-    /// <summary>The node on a gpu without present timing or present_wait2, as Intel's Windows driver leaves it.</summary>
-    internal static Compiler.Compiled Silent() {
-        const string Features = "  store(u32, gpu + features, feats)\n";
+    /// <summary>
+    /// The node on a gpu without present timing or present_wait2, as Intel's Windows driver leaves it: the pacer has the display
+    /// mode's cycle from Os and no clock. With mute Os says nothing either, and the pacer has no target.
+    /// </summary>
+    internal static Compiler.Compiled Silent(bool mute = false) {
+        const string Features = "  store(u32, gpu + features, feats)\n", Told = "  Gpu.mode_cycle(gpu(area), ";
         var node = new Compiler.Session().Compile([.. MappedModules.Sources("src/node", "src/std", "src/os", "src/gpu")
-            .Select(s => s.Path.EndsWith("gpu.puck", StringComparison.Ordinal) ? new Compiler.Source(s.Path, s.Text.Replace(Features, "  feats = feats & 0xFFFFFFEE\n" + Features, StringComparison.Ordinal)) : s)], true);
+            .Select(s => s.Path.EndsWith("gpu.puck", StringComparison.Ordinal) ? new Compiler.Source(s.Path, s.Text.Replace(Features, "  feats = feats & 0xFFFFFFEE\n" + Features, StringComparison.Ordinal))
+                : mute && s.Path.EndsWith("frames.puck", StringComparison.Ordinal) ? new Compiler.Source(s.Path, s.Text.Replace(Told, "  let untold = max(u64(0), ", StringComparison.Ordinal)) : s)], true);
         Assert.True(node.Succeeded, string.Join("\n", node.Diagnostics));
         Assert.True(node.Modules["Gpu"].Image != MappedModules.Node.Value.Modules["Gpu"].Image, "gpu is the law's own");
+        Assert.Equal(mute, node.Modules["Frames"].Image != MappedModules.Node.Value.Modules["Frames"].Image, "and Frames where Os is silent too");
         return node;
     }
 
     [Law("os-win/minimized", Slow = true, Most = 128)]  // the node, the stub and the slice compiled
     public static void Minimized() => Minimized(null);
 
-    /// <summary>os-win/minimized where Vulkan says nothing of the display.</summary>
+    /// <summary>os-win/minimized where neither Vulkan nor Os says anything of the display, so no target spaces the tries.</summary>
     [Law("os-win/minimized-silent", Slow = true, Most = 144)]  // two nodes, the stub and the slice compiled
-    public static void MinimizedSilent() => Minimized(Silent());
+    public static void MinimizedSilent() => Minimized(Silent(mute: true));
 
     static void Minimized(Compiler.Compiled? node) {
         using var desk = WinDesk.Slice(through: node);

@@ -258,6 +258,14 @@ Of [frame.md](../frame.md): bytes.
 
 Laws beside one for each file: `frame/color-write-after-write`.
 
+### scanout
+
+Of [frame.md](../frame.md): a recorded table: one device's present timing reports, and the first each swapchain's check must refuse.
+
+| Vector | Expect | Shows |
+|---|---|---|
+| `turing-dwm.txt` | every line | IMAGE_FIRST_PIXEL_OUT reports as an RTX 2060 (Turing, driver 621.47) gave them for a window under DWM, recorded by gpu-win/present's first session at fd31ddd513 on 2026-12-18: Windows 11 Pro 10.0.26300, Dell S2722DGM at 2560x1440 on a 60 Hz desktop (165 Hz panel), NVIDIA's global profile with G-SYNC on for fullscreen and windowed; the surface said fixed. |
+
 ### budget
 
 Of [budget.md](../budget.md): laws alone: the budget section's bytes are in every plan vector.
