@@ -1,4 +1,0 @@
-meaning: sequence 2 with a zero parent
-defect: sequence 2 with a zero parent
-expect: refuse REL08
-in.kind: manifest

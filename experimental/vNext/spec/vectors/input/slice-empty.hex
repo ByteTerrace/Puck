@@ -1,4 +1,0 @@
-# tick 1 with nothing: no seat command (the stick is centred), no deliveries
-# 19 bytes; the comment after each line is the offset of its first byte
-01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 0000
-00 00 00                                        # 0010

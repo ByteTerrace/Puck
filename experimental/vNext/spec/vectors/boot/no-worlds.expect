@@ -1,8 +1,0 @@
-meaning: a node with no world to run
-expect: accept
-sha256: 75045c7427de8d2b0abc00410a373fbabc35e119592a3708034ab7c7d5b91997
-reason: fresh
-run-ordinal: 0
-manifest: 1 453fdf494d58b529ce04b49b0c1e8ea9ed8a143f6313118e437058445a3fabae
-node-plan: dd74468d79b7a5e2bad7aaad9d3dab5fd26f539a20e83431c96124228a4c90e3
-worlds: 

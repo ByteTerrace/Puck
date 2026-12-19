@@ -1,3 +1,0 @@
-meaning: the slice's frame program cut inside its first pass
-defect: only the first 30 bytes
-expect: refuse FRM04

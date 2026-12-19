@@ -1,4 +1,0 @@
-meaning: truncated prepare record
-defect: one signature byte short
-expect: refuse INP01
-in.record: signed

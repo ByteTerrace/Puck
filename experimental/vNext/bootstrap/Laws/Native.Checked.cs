@@ -4,21 +4,19 @@ using Puck.Pir;
 
 namespace Puck.Laws;
 
-/// <summary>
-/// The same code with every call watched: each goes through a stub that notes what the ABI says a call keeps
-/// (spec/abi.md §1), enters the function with its stack as the caller made it, and compares afterwards. A function that
-/// loses its caller's register is then named at that call, whether or not the caller still needed the register.
-/// </summary>
+// The same code with every call watched: each goes through a stub that notes what the ABI says a call keeps
+// (spec/abi.md §1), enters the function with its stack as the caller made it, and compares afterwards. A function that
+// loses its caller's register is then named at that call, whether or not the caller still needed the register.
 public sealed unsafe partial class Native {
     static readonly Gpr[] Kept = [Gpr.Rbx, Gpr.Rbp, Gpr.R12, Gpr.R13, Gpr.R14, Gpr.R15, Gpr.Rsp];
-    /// <summary>One call's notes: its return address, then the registers.</summary>
+    // One call's notes: its return address, then the registers.
     const int Note = 64;
     const int StubBytes = 512, Pages = 4096 * 4;
 
     string[] watched = [];
     nint stubs, notes;
 
-    /// <summary>Maps a module whose calls, and whose entry from here, are all watched.</summary>
+    // Maps a module whose calls, and whose entry from here, are all watched.
     public static Native Watched(Module module, string entry) {
         var names = module.Functions.Select(f => f.Name).ToArray();
         static string Through(string name) => $"watched {name}";
@@ -47,16 +45,14 @@ public sealed unsafe partial class Native {
         return native;
     }
 
-    /// <summary>rax, r10 and r11 carry nothing into a call, and only rax comes out of one. It ends by the return address it took, so a hardware shadow stack stays in step.</summary>
+    // rax, r10 and r11 carry nothing into a call, and only rax comes out of one. It ends by the return address it took, so a hardware shadow stack stays in step.
     static byte[] Stub(nint notes, nint target, int number) {
         var a = new Assembler();
         a.Move(Gpr.R11, (ulong)notes);
         a.Load(Gpr.R10, new Mem(Gpr.R11, 0));
         a.Pop(Gpr.Rax);
         a.Store(new Mem(Gpr.R10, 0), Gpr.Rax, 8);
-        for (var k = 0; k < Kept.Length; k++) {
-            a.Store(new Mem(Gpr.R10, 8 + (8 * k)), Kept[k], 8);
-        }
+        for (var k = 0; k < Kept.Length; k++) a.Store(new Mem(Gpr.R10, 8 + (8 * k)), Kept[k], 8);
         a.Arith(Alu.Add, Gpr.R10, Note);
         a.Store(new Mem(Gpr.R11, 0), Gpr.R10, 8);
         a.Move(Gpr.Rax, (ulong)target);
@@ -79,14 +75,12 @@ public sealed unsafe partial class Native {
         return a.Finish().Code;
     }
 
-    /// <summary>Calls the watched entry; a lost register is a failure that names the function that lost it.</summary>
+    // Calls the watched entry; a lost register is a failure that names the function that lost it.
     public long CallWatched(params long[] a) {
         var state = (long*)notes;
         (state[0], state[1]) = (notes + Note, 0);
         var result = Call(stubs + ((watched.Length - 1) * StubBytes), a);
-        if (state[1] != 0) {
-            throw new LawFailure($"a call of @{watched[(state[1] - 1) / 8]} loses its caller's {Kept[(state[1] - 1) % 8]}");
-        }
+        if (state[1] != 0) throw new LawFailure($"a call of @{watched[(state[1] - 1) / 8]} loses its caller's {Kept[(state[1] - 1) % 8]}");
         return result;
     }
 }

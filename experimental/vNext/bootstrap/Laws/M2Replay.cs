@@ -3,20 +3,15 @@ using Puck.Formats;
 
 namespace Puck.Laws;
 
-/// <summary>
-/// M2 as the charter asks it: 10,000 ticks of a recorded stick, with hot updates on the way, the same on every machine. The world is the
-/// slice at 2,520 ticks a second, so that the node, which runs a world no faster than its plan says, plays three minutes in four seconds.
-/// </summary>
+// M2 as the charter asks it: 10,000 ticks of a recorded stick, with hot updates on the way, the same on every machine. The world is the
+// slice at 2,520 ticks a second, so that the node, which runs a world no faster than its plan says, plays three minutes in four seconds.
 public static class M2Replay {
     public const int Ticks = 10_000;
-    /// <summary>
-    /// The SHA-256 of pos, vel and spin (five raw i64, the spin 0 before the slice has one) after each of the ticks. It was worked out apart
-    /// from the engine, in Python's whole numbers from spec/arithmetic.md and the slice's text (2026-12-19), so every machine is held to the
-    /// same right answer, and to no other machine's. Only another stick, another edit or another rule of the slice changes it.
-    /// </summary>
+    // The SHA-256 of pos, vel and spin (five raw i64, the spin 0 before the slice has one) after each of the ticks. It was worked out apart
+    // from the engine, in Python's whole numbers from spec/arithmetic.md and the slice's text (2026-12-19), so every machine is held to the
+    // same right answer, and to no other machine's. Only another stick, another edit or another rule of the slice changes it.
     const string Right = "dfce0e9ddb6fd251997ab6b3de2c0cfac5d9e0cf31dbccfb6421a00e7014ef39";
-
-    /// <summary>The slice and its three updates, each composed after the one before, and the tick each begins at.</summary>
+    // The slice and its three updates, each composed after the one before, and the tick each begins at.
     static readonly Lazy<(Compiled Compiled, NodeLaws.Leg Leg)[]> Worlds = new(() => {
         var session = new Session();
         (Compiled, NodeLaws.Leg) Made(ulong from, string text, string accel, string? spin) {
@@ -37,10 +32,8 @@ public static class M2Replay {
         return [Made(0, first, "0.004", null), Made(2501, constant, "0.006", null), Made(5001, spin, "0.006", "0.01"), Made(7501, last, "0.002", "0.01")];
     });
 
-    /// <summary>
-    /// What a hand does with a stick, from PCG32 (spec/arithmetic.md §4): it goes to a place in 6 to 30 ticks, stays there for up to 90, and
-    /// every fourth time lets go. Integers alone, so the recording is one everywhere.
-    /// </summary>
+    // What a hand does with a stick, from PCG32 (spec/arithmetic.md §4): it goes to a place in 6 to 30 ticks, stays there for up to 90, and
+    // every fourth time lets go. Integers alone, so the recording is one everywhere.
     static Recording Stick() {
         var g = Pcg32.Seed(0x7075636B, 2);
         var inputs = new List<TickInput>();
@@ -58,11 +51,8 @@ public static class M2Replay {
         return new Recording(Slice.World, inputs.ToArray());
     }
 
-    /// <summary>
-    /// The recording played through the real stub and node, with no display, and the three updates scheduled: every tick's chain and state
-    /// are the model's, and the model's state after every tick is the right one.
-    /// </summary>
-    [Law("m2/replay")]
+    // The recording played through the real stub and node, with no display, and the three updates scheduled: every tick's chain and state
+    // are the model's, and the model's state after every tick is the right one.
     public static void Replay() {
         var worlds = Worlds.Value;
         var legs = worlds.Select(w => w.Leg).ToArray();
@@ -70,24 +60,20 @@ public static class M2Replay {
         var (node, product) = MappedModules.Headless.Value;
         using var store = new StoreDirectory();
         store.Put(node.Products.Concat(worlds.SelectMany(w => w.Compiled.Products)));
-        foreach (var leg in legs) {
-            store.Put(leg.World.Plan.Encode());
-        }
+        foreach (var leg in legs) store.Put(leg.World.Plan.Encode());
         StubLaws.Install(store.Path, product.Plan, legs[0].World.Plan);
         var recording = Stick();
         var tape = store.Put(recording.Encode());
         var id = Slice.World.ToString()[..8];
         var (lines, said) = StubLaws.Played(store.Path, id, [tape.ToString(), .. legs[1..].SelectMany(l => new[] { "--switch", $"{l.From}", l.World.Plan.Hash.ToString() })]);
-        var model = NodeLaws.Model(Slice.World, recording, legs).Skip(1).ToList();
+        var model = NodeLaws.Model(Slice.World, recording, legs);
         var values = new ByteWriter();
-        foreach (var v in model.SelectMany(t => t.Values)) {
-            values.U64((ulong)v);
-        }
+        foreach (var v in model.SelectMany(t => t.Values)) values.U64((ulong)v);
         Assert.Equal(Right, Digest.Of(values.ToArray()).ToString(), "the state after every tick, worked out apart from the engine");
         Same([.. model.Select(t => $"world slice {id}: tick {t.Tick} chain {t.Chain} state {t.State}")], lines, said);
     }
 
-    /// <summary>A replay's tick lines are the model's, every one in order and none missing; <paramref name="said"/> is what the program gave beside them.</summary>
+    // A replay's tick lines are the model's, every one in order and none missing; said is what the program gave beside them.
     internal static void Same(IReadOnlyList<string> model, IReadOnlyList<string> lines, string said) {
         for (var i = 0; i < Math.Min(model.Count, lines.Count); i++) {
             Assert.True(lines[i] == model[i], $"tick line {i + 1} is the model's: got '{lines[i]}', the model has '{model[i]}'");

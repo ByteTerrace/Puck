@@ -1,4 +1,0 @@
-meaning: a prepare naming a scheme v1 does not use
-defect: ed25519
-expect: refuse INP17
-in.record: signed

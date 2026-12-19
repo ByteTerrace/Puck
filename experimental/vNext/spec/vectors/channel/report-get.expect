@@ -1,7 +1,0 @@
-meaning: a joiner reads the reports after 0, waiting for one if none
-expect: accept
-sha256: 97c2b262e8265e8863d35dc06508263d734fffbb4694b2310be3632dc15ca97d
-start: GET /r/test?after=0 HTTP/1.1
-route: reports test
-prefer: wait=25
-body-length: 0

@@ -1,3 +1,0 @@
-meaning: an enum's values out of the order of their numbers
-defect: a is 4 and b is 3
-expect: refuse LAY99

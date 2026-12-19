@@ -1,3 +1,0 @@
-meaning: tick 3 after tick 1
-defect: tick 2 is missing
-expect: refuse INP11

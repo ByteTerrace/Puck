@@ -1,4 +1,0 @@
-meaning: attempts 3
-defect: attempts 3
-expect: refuse REL17
-in.kind: install

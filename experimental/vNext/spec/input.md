@@ -195,10 +195,19 @@ and buttons `0x130..0x13f` (bit `code − 0x130`) as a `Stick`. Other events hav
 | `INP16` | `port {port}'s event comes from {sender}, not its source {source}; record events from the port's source only` |
 | `INP21` | `the recording's tick {tick} holds {what}; a recording holds commands only, so record the seats and let the authority seal the rest` |
 
-## Vectors
+## Example of the first tick
 
-The [input vectors](vectors/README.md#input) give pre-route state in `in.port-state` and `in.peer`. See also
-[`recording/`](vectors/README.md#recording), [`chain/`](vectors/README.md#chain), [`lease/`](vectors/README.md#lease),
-[`checkpoint/`](vectors/README.md#checkpoint), [`prepare/`](vectors/README.md#prepare) and
-[report](vectors/README.md#report). Signed vectors use the public test keys of `release.md` and node scalar
-`SHA-384(tag("puck.test.node.ecdsa"))`.
+Take an owner digest of 32 bytes of `0x01`, family `slice` and a nonce of 16 zero bytes.
+`WorldId` is `6adffdc80fda66420446411d653ccfdde10a06598641fe536064766446873f61`.
+At tick 1 seat 0 pushes right. With no ports or switch, the 29 bytes of `TickInput` are
+
+```text
+01 00 00 00 00 00 00 00 00 00 00 01 00 00 00 06
+00 ff 7f 00 00 00 00 00 00 00 00 00 00
+```
+
+With epoch 0 and genesis plan `67fc35c1e2d4bdf56532467c27ac78d6318d02deb71764d1bed0744cfdfa5eb7`,
+§3 gives `chain_1 = 6cc6d115a05c4328421bed1f39f633608e5376f977c489f69d0ea2207de375b8`.
+
+For a route change, suppose port 0 has accepted sequence 3. Switching its source at tick 9 resets
+the floor to zero before delivery, so sequence 1 from the new source can arrive on tick 9.

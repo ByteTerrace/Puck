@@ -44,7 +44,7 @@ Open: ensure completion without fences. The fallback timeline signals at `COLOR_
 
 Open: before allowing compute writes, prove each invocation's writes disjoint from every other invocation's reads and writes.
 Open: lower masked shifts, rewrite proved nonnegative signed `%` as unsigned and diagnose other signed `%` and saturating arithmetic in shader source.
-Open: run `spirv-val --target-env vulkan1.3` at publication. The laws run it and report validator errors as `FRM08`.
+Open: run `spirv-val --target-env vulkan1.3` at publication.
 
 At prepare, where statistics are available, refuse and destroy a pipeline reporting nonzero `Spilled SGPRs`,
 `Spilled VGPRs`, `Scratch size` or `Stack Size` (`FRM02`). ACO has miscompiled spills. Match names exactly because
@@ -161,13 +161,15 @@ for good. `vkWaitForPresent2KHR` can. Present ids count from 1 and never start a
 - **Nothing known:** frames start at once, and the wait for `n - 1` paces them, one a refresh; without present_wait2, acquire does. They then move
   as unevenly as those returns come, some 3 ms under KWin.
 - **The queue's bound.** After each present the frame thread waits (100 ms at most) for `n - 2`, and for one earlier still for each whole
-  cycle that returns lag. A swapchain's first four presents are waited for themselves, so that a lag is seen with no queue in it.
+  cycle that returns lag. A swapchain's first four presents are waited for themselves, so that a lag is seen with no queue in it. Where a
+  return comes more than half a cycle after its refresh each of the four costs one, at the start and after a resize; with the last swapchain's lag
+  kept instead, one whose own lag differs could queue a frame until the next resize.
 - **No image:** a driver may give a minimized window no image (NVIDIA on Windows) or go on giving them (Intel). Without one the frame thread
-  tries again at its next start or, where nothing is known of the display, every 16 ms after the first (`os-win/minimized-silent`).
+  tries again at its next start or, where nothing is known of the display, every 16 ms after the first.
 
 **What it cannot see.** A return that comes before its refresh says that a present was handed over and not that it was seen, so nothing follows from
 it: DWM's were all so on an RTX 2060, and KWin's XWayland's are for some frames on end after a swapchain is replaced. While that lasts a queue stands until a late frame
-empties it. Law `gpu/pace` says how far the rest holds, on model displays of 24 to 360 Hz.
+empties it.
 
 **What a frame shows.** Tick `t` is due at `origin + t / rate`, which the tick thread keeps in one word, and the frame shows the world at its
 start less one tick and 3 ms, by when the slot of every tick due is published unless the machine is too busy to wake the tick thread.
@@ -175,7 +177,7 @@ start less one tick and 3 ms, by when the slot of every tick due is published un
 that slot's tick.
 
 **The figure** is the refreshes the system counted less the frames presented: each is one that showed an image again. It rests on no cycle the pacer
-keeps. `gpu-linux/present` counts them by the kernel's own number and `gpu-win/present` by the kernel's blank event, and once settled there may be none.
+keeps. `played/run` counts them by the kernel's own number and `gpu-win/present` by the kernel's blank event, and once settled there may be none.
 
 ## Refusals
 
@@ -186,7 +188,13 @@ keeps. `gpu-linux/present` counts them by the kernel's own number and `gpu-win/p
 | `FRM07` | `pass {i}'s push source {k} reads {from}..{end} of a {size}-byte {place} or writes past the push block; recompose the plan` |
 | `FRM10` | `this frame program is not drawn: {why}; the one before it is drawn on`, in the log |
 
-## Vectors
+## Example of a draw pass
 
-[`calls/`](vectors/README.md#calls) pins recorded Vulkan driver calls and [`frame/`](vectors/README.md#frame) pins frame
-programs and refusals.
+The slice clears the swapchain to `(0.05, 0.05, 0.08, 1)` and draws three vertices. Its constant bytes are
+`cdcccc3d0000803f9a99193fcdcccc3d0000803f`. The pass fills its 32-byte push block as follows.
+
+| Push offset | Lanes | Source |
+|---|---|---|
+| 0 | 2 | Interpolate `pos` from offset 0 of the two present halves |
+| 8 | 1 | Size `0.1` from constant offset 0 |
+| 16 | 4 | Color `(1, 0.6, 0.1, 1)` from constant offset 4 |

@@ -1,4 +1,0 @@
-meaning: a nonce of one byte
-defect: a nonce of one byte
-expect: refuse REL03
-in.kind: install

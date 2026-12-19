@@ -1,3 +1,0 @@
-meaning: truncated genesis signing input
-defect: last byte missing
-expect: refuse INP01

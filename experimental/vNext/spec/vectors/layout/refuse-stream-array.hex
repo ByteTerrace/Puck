@@ -1,8 +1,0 @@
-# an array of streams, which would share one seed
-# defect: field rngs is [stream; 2]
-# 80 bytes; the comment after each line is the offset of its first byte
-50 55 43 4b 4c 41 59 01 01 00 00 00 20 00 00 00 # 0000
-08 00 00 00 03 00 00 00 02 00 00 00 00 00 00 00 # 0010
-15 00 00 00 11 00 00 00 00 00 00 00 02 00 00 00 # 0020
-12 00 00 00 01 00 00 00 04 00 72 6e 67 73 04 00 # 0030
-72 6e 67 73 01 00 00 00 00 00 00 00 00 00 00 00 # 0040

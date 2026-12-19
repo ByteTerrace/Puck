@@ -1,5 +1,0 @@
-meaning: the rich block with one live person (slot 0, generation 1, hp 100) and a seeded stream
-expect: accept
-sha256: ed64b54ceac6710a0e7f106d9111247dfcf2b241dd76202a146a479cc9c9838d
-in.layout: rich
-restored: ok

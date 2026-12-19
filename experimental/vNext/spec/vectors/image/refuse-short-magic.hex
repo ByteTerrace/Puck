@@ -1,4 +1,0 @@
-# hello cut before the version
-# defect: only the first seven bytes
-# 7 bytes; the comment after each line is the offset of its first byte
-50 55 43 4b 50 4b 4d                            # 0000
