@@ -377,12 +377,12 @@ public static class WinDeskLaws {
     /// mode's cycle from Os and no clock. With mute Os says nothing either, and the pacer has no target.
     /// </summary>
     internal static Compiler.Compiled Silent(bool mute = false) {
-        const string Features = "  store(u32, gpu + features, feats)\n", Told = "  Gpu.mode_cycle(gpu(area), ";
+        const string Statistics = "  if has(&e, Vk.KHR_pipeline_executable_properties())", Told = "  Pacer.mode_cycle(&a.gpu.pacer, ";
         var node = new Compiler.Session().Compile([.. MappedModules.Sources("src/node", "src/std", "src/os", "src/gpu")
-            .Select(s => s.Path.EndsWith("gpu.puck", StringComparison.Ordinal) ? new Compiler.Source(s.Path, s.Text.Replace(Features, "  feats = feats & 0xFFFFFFEE\n" + Features, StringComparison.Ordinal))
+            .Select(s => s.Path.EndsWith("device.puck", StringComparison.Ordinal) ? new Compiler.Source(s.Path, s.Text.Replace(Statistics, "  d.features = d.features & ~(Features.present_wait | Features.present_timing)\n" + Statistics, StringComparison.Ordinal))
                 : mute && s.Path.EndsWith("frames.puck", StringComparison.Ordinal) ? new Compiler.Source(s.Path, s.Text.Replace(Told, "  let untold = max(u64(0), ", StringComparison.Ordinal)) : s)], true);
         Assert.True(node.Succeeded, string.Join("\n", node.Diagnostics));
-        Assert.True(node.Modules["Gpu"].Image != MappedModules.Node.Value.Modules["Gpu"].Image, "gpu is the law's own");
+        Assert.True(node.Modules["Device"].Image != MappedModules.Node.Value.Modules["Device"].Image, "the device is the law's own");
         Assert.Equal(mute, node.Modules["Frames"].Image != MappedModules.Node.Value.Modules["Frames"].Image, "and Frames where Os is silent too");
         return node;
     }

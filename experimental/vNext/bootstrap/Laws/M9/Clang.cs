@@ -12,7 +12,7 @@ internal static class Clang {
 
     const string Flags = "--target=x86_64-unknown-linux-gnu -std=c17 -O2 -march=x86-64-v3 -ffreestanding -fPIC -fvisibility=hidden -fno-strict-aliasing -mno-red-zone -fno-omit-frame-pointer -fno-ident -Wall -Wextra -Werror";
 
-    static string Run(string compiler, params string[] args) {
+    internal static string Run(string compiler, params string[] args) {
         using var process = Process.Start(new ProcessStartInfo(compiler, args) {
             WorkingDirectory = Directory, UseShellExecute = false, RedirectStandardOutput = true, CreateNoWindow = true,
         })!;
@@ -22,7 +22,7 @@ internal static class Clang {
         return output;
     }
 
-    static string Compiler() {
+    internal static string Compiler() {
         var paths = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator).ToList();
         if (OperatingSystem.IsWindows()) {
             paths.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "LLVM", "bin"));

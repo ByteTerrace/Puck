@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <!-- Writes src/gpu/vulkan.puck, Vulkan's own names for the engine, from Khronos's registry and engine.txt's list. -->
+    <PropertyGroup>
+        <OutputType>Exe</OutputType>
+        <RootNamespace>Puck.Vulkan</RootNamespace>
+        <AssemblyName>puck-vulkan</AssemblyName>
+    </PropertyGroup>
+
+</Project>

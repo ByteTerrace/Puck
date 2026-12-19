@@ -180,16 +180,18 @@ export fn take_trial(root: ptr) -> u64 {
 export fn waits_until() -> u64 { return sat(Os.now_ns() + patience) }
 
 // A checkpoint line of the record, 'checkpoint <WorldId> <newer> [<older> [<set aside>]]' (spec/release.md §4), the size bytes at line without
-// its newline: its world's 64 digits, then the three names. Whether it is one; the names go to out, 32 bytes each, zeros for one it lacks.
+// its newline: its world's 64 digits, then the three names, none of them left out or zero but the older of three. Whether it is one; the names go to out, 32 bytes each, zeros for one it lacks.
 export fn checkpoint_line(line: ptr, size: u64, out: ptr) -> bool {
   Bytes.fill(out, 0, 96)
   if (size != 140 and size != 205 and size != 270) or not Bytes.equal(line, "checkpoint ", 11) { return false }
+  var last = out
   for k in 0..3 {
     let at = 75 + 65 * u64(k)
     if at >= size { break }
-    if load(u8, line + at) != 32 or not Bytes.unhex(out + 32 * u64(k), line + at + 1, 32) { return false }
+    last = out + 32 * u64(k)
+    if load(u8, line + at) != 32 or not Bytes.unhex(last, line + at + 1, 32) { return false }
   }
-  return not Bytes.blank(out, 32)
+  return not Bytes.blank(out, 32) and not Bytes.blank(last, 32)
 }
 
 // How long a record's writer, or any reader, waits for another program to let go of the file (spec/release.md §4 derives it).
@@ -516,6 +518,11 @@ export const line_most: u64 = 271
 const world_line_most: u64 = 169
 export const lines_most: u32 = 10 + 2 * worlds_most
 const install_limit: u64 = 512 + u64(worlds_most) * (world_line_most + line_most)
+// Its last line, "record " and the SHA-256 of every byte before it: write_install adds it and read_install checks it and leaves it out, so that a
+// record in memory is its lines alone and nobody else knows of it.
+const seal_bytes: u64 = 72
+// Why read_install gave none: 1 when the bytes are not those that were written.
+cell damaged
 
 fn install_fits(count: u64) -> bool { return count <= install_limit }
 
@@ -525,7 +532,45 @@ fn write_install(root: ptr, bytes: ptr, count: u64) -> bool {
     note_why("write", "install", ": it would be larger than an install record may be")
     return false
   }
-  return write_record(root, "install", bytes, count)
+  let whole = Os.reserve(65536)
+  if u64(whole) == 0 { return note("reserve for", "install") }
+  Bytes.copy(whole, bytes, count)
+  let digest = stack(32)
+  Sha256.hash(whole, count, digest)
+  Bytes.copy(whole + count, "record ", 7)
+  Bytes.hex(whole + count + 7, digest, 32)
+  store(u8, whole + count + 71, 10)
+  let written = write_record(root, "install", whole, wrap(count + seal_bytes))
+  Os.release(whole)
+  return written
+}
+
+// Whether the size bytes end with the line that says what those before it hash to. One byte changed, lost or added anywhere is seen here, before
+// a word of the record is used: a world's line that went missing would have its world begin again.
+fn sealed(bytes: ptr, size: u64) -> bool {
+  let count = wrap(size - seal_bytes)
+  if size <= seal_bytes or size > 65536 { return false }
+  let line = bytes + count
+  let said = stack(32)
+  let digest = stack(32)
+  if load(u8, bytes + wrap(count - 1)) != 10 or not Bytes.equal(line, "record ", 7) or not Bytes.unhex(said, line + 7, 32) or load(u8, line + 71) != 10 { return false }
+  Sha256.hash(bytes, count, digest)
+  return Bytes.equal(said, digest, 32)
+}
+
+// A line that begins "checkpoint" is read strictly, and is a world line's, once (spec/release.md §4). The worlds are the 64 digits of each world
+// line before it; the one that has its checkpoint leaves the list, so a second line of it has none.
+fn its_checkpoint(line: ptr, n: u64, worlds: ptr, count: u32) -> bool {
+  let names = stack(96)
+  if not checkpoint_line(line, n, names) { return false }
+  for i in 0..count bound worlds_most {
+    let at = worlds + u64(i) * 8
+    if load(ptr, at) != null and Bytes.equal(load(ptr, at), line + 11, 64) {
+      store(ptr, at, null)
+      return true
+    }
+  }
+  return false
 }
 
 // Replace only the record the caller read. 0 kept, 1 refused, 2 changed (read again). A null before means first install.
@@ -576,10 +621,13 @@ export fn replace_install(root: ptr, before: ptr, before_count: u64, after: ptr,
   return code
 }
 
-// What the stub and the selector say when read_install gave none: the record is past its bounds (install_limit, and the lines read_install
-// takes), or there is none.
+// What the stub and the selector say when read_install gave none: the record is not as it was written, it is past its bounds (install_limit, and
+// the lines read_install takes), or there is none.
 export fn install_refusal(root: ptr) -> ptr {
-  return if install_present(root) then "refused REL17: the install record is over 53312 bytes, has a line over 270 bytes or more than 250 lines, or does not end in a newline; write the record as spec/release.md §4 shows\n" else "refused: there is no install record in the store\n"
+  if load(u32, address(damaged)) != 0 {
+    return "refused REL17: the install record is damaged: its last line must be 'record' and the SHA-256 of the lines before it. Nothing starts and nothing is changed, so that no world begins again; put a copy of the store's file 'install' back: the worlds' checkpoints are still in the store\n"
+  }
+  return if install_present(root) then "refused REL17: the install record is over 53312 bytes, has a line over 270 bytes or more than 250 lines, or a line that is none of a record's; write the record as spec/release.md §4 shows\n" else "refused: there is no install record in the store\n"
 }
 
 fn install_present(root: ptr) -> bool {
@@ -681,8 +729,9 @@ export fn version(record: ptr, count: u64, manifest: ptr, sequence: u64, staged:
   return wrap(at + rest)
 }
 
-// Reads install into a 64 KiB buffer. A record outside its line or byte bounds must never be rewritten in part.
+// Reads install into a 64 KiB buffer, and gives how many bytes its lines are, without the last one, which says that they are whole. A record outside its line or byte bounds must never be rewritten in part.
 export fn read_install(root: ptr, buffer: ptr) -> u64 {
+  store(u32, address(damaged), 0)
   let path = stack(1024)
   let p = Bytes.append(path, 0, root)
   Bytes.append(path, u32(min(p, 512)), "/")
@@ -692,30 +741,44 @@ export fn read_install(root: ptr, buffer: ptr) -> u64 {
     note("open", path)
     return 18446744073709551615
   }
-  let size = Os.file_size(file)
-  if not install_fits(size) {
+  let whole = Os.file_size(file)
+  if whole > install_limit + seal_bytes {
     Os.close(file)
     note_why("read", path, ": it is larger than an install record may be")
     return 18446744073709551615
   }
   var at: u64 = 0
-  while at < size bound 4294967295 {
-    let got = Os.read(file, buffer + at, wrap(size - at))
+  while at < whole bound 4294967295 {
+    let got = Os.read(file, buffer + at, wrap(whole - at))
     if got == 0 or got == 18446744073709551615 { break }
     at = wrap(at + got)
   }
-  if at != size { note("read", path) }
+  if at != whole { note("read", path) }
   Os.close(file)
-  if at != size { return 18446744073709551615 }
+  if at != whole { return 18446744073709551615 }
+  if not sealed(buffer, whole) {
+    store(u32, address(damaged), 1)
+    note_why("read", path, ": it is damaged: its last line is not 'record' and the SHA-256 of the lines before it")
+    return 18446744073709551615
+  }
+  let size = wrap(whole - seal_bytes)
+  let worlds = stack(960)      // 120 of them, worlds_most
+  var known: u32 = 0
   at = 0
   for i in 0..lines_most {
     if at == size { break }
     let start = at
     while at < size and wrap(at - start) < line_most and load(u8, buffer + at) != 10 bound line_most { at = wrap(at + 1) }
     if at >= size or wrap(at - start) >= line_most or not fits_line(buffer + start, wrap(at - start)) { break }
+    let n = wrap(at - start)
+    if n > 70 and known < worlds_most and Bytes.equal(buffer + start, "world ", 6) {
+      store(ptr, worlds + u64(known) * 8, buffer + start + wrap(n - 64))
+      known = known + 1
+    }
+    if n >= 10 and Bytes.equal(buffer + start, "checkpoint", 10) and not its_checkpoint(buffer + start, n, worlds, known) { break }
     at = wrap(at + 1)
   }
-  if at != size or size != 0 and load(u8, buffer + wrap(size - 1)) != 10 {
+  if at != size {
     note_why("read", path, ": its lines are not an install record's")
     return 18446744073709551615
   }

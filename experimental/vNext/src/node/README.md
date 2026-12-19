@@ -108,7 +108,7 @@ their checkpoints and `run` returns 0 (`step4/x-gone`).
 
 A frame calls `watch(node, world, true)` once. Each frame, `scene(node, world, out)` gives the number of the plan to draw
 (0: none yet) with its present region, schema, frame program and rate. The frame pins a slot of that region
-(`presents.puck`), draws, and unpins it. When the GPU is done with every older scene it calls `drawn(host, node, world, number)`,
+([`Presents`](../std/presents.puck)), copies it, unpins it and draws. When the GPU is done with every older scene it calls `drawn(host, node, world, number)`,
 and only then may an older plan's memory go. A tick never waits for a frame: with every other slot pinned the tick goes
 unpublished, and an undrawn plan only makes the next offer wait. `watch(node, world, false)` releases the frame's
 hold and wakes the worker even when no more frames will be drawn.

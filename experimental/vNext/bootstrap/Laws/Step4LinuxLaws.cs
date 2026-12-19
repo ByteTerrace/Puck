@@ -294,7 +294,7 @@ public static partial class Step4LinuxLaws {
         store.Put(slice.Encode());
         var zero = new string('0', 64);
         var manifest = store.Put(System.Text.Encoding.ASCII.GetBytes($"puck-release 1\nchannel test\nsequence 1\nparent {zero}\nstub linux {zero} 0\nstub win {zero} 0\nnode linux {product.Hash} {product.Encode().Length}\nworld slice {slice.Hash} {slice.Encode().Length}\nsigner {zero}\nsignature ecdsa-p384-sha384 {new string('0', 192)}\n"));
-        File.WriteAllText(Path.Combine(store.Path, "install"), $"puck-install 1\nchannel test\nactive {Digest.Of("the active stub"u8)}\nprevious {zero}\ntrial {zero}\nattempts 0\nmanifest {manifest}\nsequence 1\n");
+        File.WriteAllText(Path.Combine(store.Path, "install"), InstallRecord.Sealed($"puck-install 1\nchannel test\nactive {Digest.Of("the active stub"u8)}\nprevious {zero}\ntrial {zero}\nattempts 0\nmanifest {manifest}\nsequence 1\n"));
     }
 
     /// <summary>The pacer's targets are RandR's current mode, where it gives one.</summary>
@@ -348,7 +348,7 @@ public static partial class Step4LinuxLaws {
         var zero = new string('0', 64);
         var manifest = store.Put(System.Text.Encoding.ASCII.GetBytes($"puck-release 1\nchannel test\nsequence 1\nparent {zero}\nstub linux {zero} 0\nstub win {zero} 0\nnode {(windows ? "win" : "linux")} {product.Plan.Hash} {product.Plan.Encode().Length}\nworld slice {first.Plan.Hash} {first.Plan.Encode().Length}\nsigner {zero}\nsignature ecdsa-p384-sha384 {new string('0', 192)}\n"));
         var install = $"puck-install 1\nchannel test\nactive {Digest.Of("the active stub"u8)}\nprevious {zero}\ntrial {zero}\nattempts 0\nmanifest {manifest}\nsequence 1\n";
-        File.WriteAllText(Path.Combine(store.Path, "install"), install);
+        File.WriteAllText(Path.Combine(store.Path, "install"), InstallRecord.Sealed(install));
         var recording = NodeLaws.Record(Slice.World, Trace.Ticks);
         var tape = recording.Encode();
         store.Put(tape);
@@ -452,7 +452,7 @@ public static partial class Step4LinuxLaws {
             var rate = targets[0];
             Assert.True(reports.All(r => r.MeanUs > rate * 0.9 && r.MeanUs < rate * 1.11), $"frames come at the display's rate, {rate} us, while it replays: means {string.Join(" ", reports.Select(r => r.MeanUs))} us");
         }
-        Assert.Equal(install, File.ReadAllText(Path.Combine(store.Path, "install")), "a replay writes nothing in the install record");
+        Assert.Equal(InstallRecord.Sealed(install), File.ReadAllText(Path.Combine(store.Path, "install")), "a replay writes nothing in the install record");
     }
 
     /// <summary>step4/replay on a gpu that says nothing of the display, as Intel's Windows driver: Os's cycle is the target, and no clock.</summary>

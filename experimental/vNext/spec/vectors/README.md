@@ -281,6 +281,14 @@ Of [frame.md](../frame.md): a recorded table: one device's present timing report
 |---|---|---|
 | `turing-dwm.txt` | every line | IMAGE_FIRST_PIXEL_OUT reports as an RTX 2060 (Turing, driver 621.47) gave them for a window under DWM, recorded by gpu-win/present's first session at fd31ddd513 on 2026-12-18: Windows 11 Pro 10.0.26300, Dell S2722DGM at 2560x1440 on a 60 Hz desktop (165 Hz panel), NVIDIA's global profile with G-SYNC on for fullscreen and windowed; the surface said fixed. |
 
+### calls
+
+Of [frame.md](../frame.md): a recording: what the engine asks of Vulkan over a stand-in for the driver.
+
+| Vector | Expect | Shows |
+|---|---|---|
+| `sessions.txt` | every line | What the engine asks of Vulkan in six sessions over a stand-in for the driver, call for call (src/gpu, src/node/frames.puck). |
+
 ### budget
 
 Of [budget.md](../budget.md): laws alone: the budget section's bytes are in every plan vector.
@@ -410,6 +418,7 @@ Of [release.md](../release.md): text.
 | `refuse-family` | refuse REL01 | a world whose family is 65 bytes |
 | `refuse-header` | refuse REL01 | the first line names version 2 |
 | `refuse-hex` | refuse REL03 | the signer hash in upper case |
+| `refuse-install-damaged` | refuse REL17 | one digit of a world's checkpoint line changed, so that the last line is another record's |
 | `refuse-install` | refuse REL17 | attempts 3 |
 | `refuse-missing` | refuse REL02 | the signature line is missing |
 | `refuse-nonce` | refuse REL03 | a nonce of one byte |

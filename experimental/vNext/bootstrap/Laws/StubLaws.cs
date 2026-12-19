@@ -377,14 +377,14 @@ public static partial class StubLaws {
         Put(store, manifest);
         var name = Digest.Of(manifest);
         Says(Run("run", store), 1, "refused: there is no install record in the store\n", "no install record");
-        File.WriteAllText(Path.Combine(store, "install"), "puck-install 2\n");
+        File.WriteAllText(Path.Combine(store, "install"), InstallRecord.Sealed("puck-install 2\n"));
         Says(Run("run", store), 1, "refused REL17: install record line 1 must be 'puck-install 1'\n", "a record of another version");
         var head = $"puck-install 1\nchannel test\nactive {Hex(Digest.Of("the active stub"u8.ToArray()))}\nprevious {zero}\ntrial {zero}\nattempts 0\nmanifest {Hex(name)}\nsequence 7\n";
         var put = new List<byte[]> { n.First, n.Second, n.FirstImage, n.SecondImage, n.LibImage, manifest };
 
         // A world the record keeps: its WorldId goes into the boot record as it is, and nothing is drawn.
         var nonce = "00112233445566778899aabbccddeeff";
-        File.WriteAllText(Path.Combine(store, "install"), head + $"world slice {nonce} {Hex(worldId)}\n");
+        File.WriteAllText(Path.Combine(store, "install"), InstallRecord.Sealed(head + $"world slice {nonce} {Hex(worldId)}\n"));
         Says(Run("run", store), 0, Ran2, "puck run, with the world in the record");
         var boots = Kept(store, put);
         var first = boots.Single(b => b.NodePlan == n.FirstName);
@@ -394,14 +394,14 @@ public static partial class StubLaws {
         Assert.Equal(1, first.Worlds.Count, "the record's one world");
         Assert.Equal(("slice", worldPlan, worldId, Digest.Zero), (first.Worlds[0].Family, first.Worlds[0].Plan, first.Worlds[0].World, first.Worlds[0].Recording), "its family, plan, WorldId and no recording");
         Assert.Equal(BootReason.Switch, boots.Single(b => b.NodePlan == n.SecondName).Reason, "the swap");
-        Assert.Equal(head + $"world slice {nonce} {Hex(worldId)}\n", File.ReadAllText(Path.Combine(store, "install")), "the record as it was");
+        Assert.Equal(InstallRecord.Sealed(head + $"world slice {nonce} {Hex(worldId)}\n"), File.ReadAllText(Path.Combine(store, "install")), "the record as it was");
 
         // Genesis: the manifest's family has no line, so the stub draws a nonce, computes the WorldId under its compiled-in
         // root (spec/input.md §1) and writes the line before it calls run (spec/release.md §4).
         foreach (var f in Directory.GetFiles(Path.Combine(store, "objects")).Where(f => !put.Select(b => Hex(Digest.Of(b))).Contains(Path.GetFileName(f)))) {
             File.Delete(f);
         }
-        File.WriteAllText(Path.Combine(store, "install"), head);
+        File.WriteAllText(Path.Combine(store, "install"), InstallRecord.Sealed(head));
         Says(Run("run", store), 0, Ran2, "puck run, at genesis");
         var record = File.ReadAllText(Path.Combine(store, "install"));
         var parsed = InstallRecord.Parse(record);
@@ -413,7 +413,7 @@ public static partial class StubLaws {
         var born = Kept(store, put).Single(b => b.NodePlan == n.FirstName);
         Assert.Equal(BootReason.Fresh, born.Reason, "the first node of this install");
         Assert.Equal(genesis, born.Worlds.Single().World, "the boot record carries the new WorldId");
-        File.WriteAllText(Path.Combine(store, "install"), head + "world slice 00112233 " + Hex(worldId) + "\n");
+        File.WriteAllText(Path.Combine(store, "install"), InstallRecord.Sealed(head + "world slice 00112233 " + Hex(worldId) + "\n"));
         Says(Run("run", store), 1, "refused REL03: a world line's nonce is not 32 lowercase hex digits\n", "a nonce of the wrong length");
     }
 
@@ -997,7 +997,7 @@ public static partial class StubLaws {
             Put(store, File.ReadAllBytes(f));
         }
         var zero = new string('0', 64);
-        File.WriteAllText(Path.Combine(store, "install"), $"puck-install 1\nchannel test\nactive {Hex(Digest.Of(stub))}\nprevious {zero}\ntrial {zero}\nattempts 0\nmanifest {Hex(m1.Name)}\nsequence 1\n");
+        File.WriteAllText(Path.Combine(store, "install"), InstallRecord.Sealed($"puck-install 1\nchannel test\nactive {Hex(Digest.Of(stub))}\nprevious {zero}\ntrial {zero}\nattempts 0\nmanifest {Hex(m1.Name)}\nsequence 1\n"));
         InstallRecord Record() => InstallRecord.Parse(File.ReadAllText(Path.Combine(store, "install")));
         Says(Run("run", store), 0, "release 1\n", "the installed release, offline");
 
@@ -1158,7 +1158,7 @@ public static partial class StubLaws {
             }
         }
         if (active.Length > 0) {
-            File.WriteAllText(Path.Combine(store, "install"), $"puck-install 1\nchannel test\nactive {active}\nprevious {new string('0', 64)}\ntrial {trial}\nattempts 0\nmanifest {Hex(m1.Name)}\nsequence 1\n");
+            File.WriteAllText(Path.Combine(store, "install"), InstallRecord.Sealed($"puck-install 1\nchannel test\nactive {active}\nprevious {new string('0', 64)}\ntrial {trial}\nattempts 0\nmanifest {Hex(m1.Name)}\nsequence 1\n"));
         }
         return (store, m1, server, $"127.0.0.1:{port}");
     }
@@ -1267,8 +1267,8 @@ public static partial class StubLaws {
                 Console.WriteLine($"crash {name}: {(promoted ? "promoted" : "rolled back")}");
                 Assert.True(promoted || !after, $"a crash {name} leaves the stub promoted; it said:\n{ran.Output}");
                 Assert.Equal(promoted
-                    ? before.Replace($"active {a.Hex}", $"active {b.Hex}", StringComparison.Ordinal).Replace($"previous {new string('0', 64)}", $"previous {a.Hex}", StringComparison.Ordinal).Replace($"trial {b.Hex}", $"trial {new string('0', 64)}", StringComparison.Ordinal)
-                    : before.Replace($"trial {b.Hex}", $"trial {new string('0', 64)}", StringComparison.Ordinal), now, $"the record after a crash {name}");
+                    ? InstallRecord.Sealed(before.Replace($"active {a.Hex}", $"active {b.Hex}", StringComparison.Ordinal).Replace($"previous {new string('0', 64)}", $"previous {a.Hex}", StringComparison.Ordinal).Replace($"trial {b.Hex}", $"trial {new string('0', 64)}", StringComparison.Ordinal))
+                    : InstallRecord.Sealed(before.Replace($"trial {b.Hex}", $"trial {new string('0', 64)}", StringComparison.Ordinal)), now, $"the record after a crash {name}");
                 Assert.Equal(!promoted, ran.Output.Contains($"rolled back the trial stub {b.Hex}\n", StringComparison.Ordinal), $"what the run says of a crash {name}:\n{ran.Output}");
                 Appear(late, Healthy);
                 Says(Select(late), 0, "healthy\n", $"the launch after a crash {name}");
@@ -1579,7 +1579,7 @@ public static partial class StubLaws {
         var manifest = Encoding.ASCII.GetBytes($"puck-release 1\nchannel test\nsequence 3\nparent {zero}\nstub linux {zero} 0\nstub win {zero} 0\nnode {platform} {Hex(n.FirstName)} {n.First.Length}\nworld slice {Hex(Digest.Of(worldPlan))} {worldPlan.Length}\nsigner {zero}\nsignature ecdsa-p384-sha384 {new string('0', 192)}\n");
         Put(store, manifest);
         var head = $"puck-install 1\nchannel test\nactive {Hex(Digest.Of("the active stub"u8.ToArray()))}\nprevious {zero}\ntrial {zero}\nattempts 0\nmanifest {Hex(Digest.Of(manifest))}\nsequence 3\n";
-        File.WriteAllText(Path.Combine(store, "install"), head);
+        File.WriteAllText(Path.Combine(store, "install"), InstallRecord.Sealed(head));
         return (store, [n.First, n.Second, n.FirstImage, n.SecondImage, n.LibImage, manifest, worldPlan], head);
     }
 
@@ -1607,7 +1607,7 @@ public static partial class StubLaws {
         Assert.Equal(("slice", Digest.Of(worldPlan), recordedIn, Digest.Of(recording)), (w.Family, w.Plan, w.World, w.Recording), "the slice's boot world: the manifest's plan, the recording's WorldId, the recording");
         Assert.Equal("5 9", string.Join(' ', w.Switches.Select(s => s.Tick)), "the scheduled switches' ticks");
         Assert.Equal((Digest.Of(planA), Digest.Of(planB)), (w.Switches[0].Plan, w.Switches[1].Plan), "and their plans");
-        Assert.Equal(head, File.ReadAllText(Path.Combine(store, "install")), "the record is untouched: no world line");
+        Assert.Equal(InstallRecord.Sealed(head), File.ReadAllText(Path.Combine(store, "install")), "the record is untouched: no world line");
     }
 
     /// <summary>A replay is refused before run (spec/release.md §4): a recording the store lacks, a switch's plan it lacks,
@@ -1640,7 +1640,7 @@ public static partial class StubLaws {
         RefuseFrom((checkpoint with { World = Slice.World }).Encode(), "refused: the checkpoint is another world's than the recording's; resume a replay from a checkpoint of its world");
         RefuseFrom((checkpoint with { Plan = Plans.Constant.Hash }).Encode(), $"refused: the checkpoint's plan {plan} is not in the store");
         RefuseFrom(checkpoint.Encode(), $"refused: the checkpoint's snapshot {checkpoint.Snapshot} is not in the store");
-        Assert.Equal(head, File.ReadAllText(Path.Combine(store, "install")), "the record is untouched by every refusal");
+        Assert.Equal(InstallRecord.Sealed(head), File.ReadAllText(Path.Combine(store, "install")), "the record is untouched by every refusal");
     }
 
     /// <summary>
@@ -1687,7 +1687,7 @@ public static partial class StubLaws {
         var zero = new string('0', 64);
         var manifest = Encoding.ASCII.GetBytes($"puck-release 1\nchannel test\nsequence 1\nparent {zero}\nstub linux {zero} 0\nstub win {zero} 0\nnode {(Windows ? "win" : "linux")} {node.Hash} {node.Encode().Length}\nworld slice {world.Hash} {world.Encode().Length}\nsigner {zero}\nsignature ecdsa-p384-sha384 {new string('0', 192)}\n");
         Put(root, manifest);
-        File.WriteAllText(Path.Combine(root, "install"), $"puck-install 1\nchannel test\nactive {Hex(Digest.Of("the active stub"u8.ToArray()))}\nprevious {zero}\ntrial {zero}\nattempts 0\nmanifest {Hex(Digest.Of(manifest))}\nsequence 1\n");
+        File.WriteAllText(Path.Combine(root, "install"), InstallRecord.Sealed($"puck-install 1\nchannel test\nactive {Hex(Digest.Of("the active stub"u8.ToArray()))}\nprevious {zero}\ntrial {zero}\nattempts 0\nmanifest {Hex(Digest.Of(manifest))}\nsequence 1\n"));
     }
 
     /// <summary>
@@ -1743,7 +1743,7 @@ public static partial class StubLaws {
         var (store, m1, server, at) = await Installed("selector-defaults", "  host.log(\"release 1\", 9)\n  return 0", a.Hex, new string('0', 64), a);
         await using (server) {
             var install = Path.Combine(store, "install");
-            File.WriteAllText(install, File.ReadAllText(install).Replace("channel test\n", $"channel test\nserver {at}\n", StringComparison.Ordinal));
+            File.WriteAllText(install, InstallRecord.Sealed(File.ReadAllText(install).Replace("channel test\n", $"channel test\nserver {at}\n", StringComparison.Ordinal)));
             var placed = Path.Combine(store, Windows ? "selector.exe" : "selector");
             File.Copy(Selector, placed);
             if (!OperatingSystem.IsWindows()) {
