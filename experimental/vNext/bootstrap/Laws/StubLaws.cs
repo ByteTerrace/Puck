@@ -1157,7 +1157,8 @@ public static partial class StubLaws {
         if (!OperatingSystem.IsWindows()) {
             throw new LawFailure("not run: Windows Defender exists only on Windows");
         }
-        var dir = Fresh("defender");
+        using var place = new PeLaws.Scanned("stub-defender");
+        var dir = place.Dir;
         var store = Path.Combine(dir, "store");
         Directory.CreateDirectory(store);
         var blocked = new List<string>();
@@ -1177,7 +1178,7 @@ public static partial class StubLaws {
             }
         }
         blocked.ForEach(Console.WriteLine);
-        PeLaws.Undetected(Scratch.Run, dir, Process.GetCurrentProcess().StartTime);
+        PeLaws.Undetected(place, place.Told is null ? Scratch.Run : dir, Process.GetCurrentProcess().StartTime);
         Assert.True(blocked.Count == 0, $"Windows starts every stub and selector: {string.Join("; ", blocked)}");
     }
 
