@@ -35,9 +35,10 @@ struct Ring { memory: u64 bytes: u64 envs: u64 stride: u64 kept: u64 }
 
 // What the worker hands the tick thread, and gets back.
 struct Candidate {
-  state: u32       // 0 none, 1 ready, 2 switched, 3 refused at its tick
+  state: u32       // 0 none, 1 ready, 2 switched, 3 refused at its tick, 4 missed deadline
   generation: u32
   at: u64          // the tick it may switch at, or the tick it did
+  exact: u32       // the boot schedule fixes the tick, even if preparation finishes late
   reason_length: u32
   reason: [u8; 256]
 }
@@ -60,6 +61,7 @@ struct World {
   rings: [Ring; 2]
   candidate: Candidate
   offer: Offer
+  scheduled: u32   // boot offers still to admit, including the head of the list in offer
   release: [u8; 32]
   accepted: u64    // tick the current plan began, for later releases that keep it
   reserved: u32    // worker owns one retirement place from ready to refusal or reclamation
@@ -79,7 +81,7 @@ state {
 }
 
 // Derived, so not state: 0 the worlds pool and 8 its bytes, 16 the scratch pool and 24 its bytes, 32 the retiring limit,
-// 40 the event ring once initialized, 48 the frame callback's wake function.
+// 40 the event ring once initialized, 48 the frame callback's wake function, 56 the read-only boot record.
 cell pools
 
 // watch has no Host argument. Keep the wake callback (HostTable v1 entry 16, spec/abi.md §5) in the binding.
@@ -190,6 +192,7 @@ fn said(code: u32) -> ptr {
   if code == 6008 { return " the plan's code exports no tick or migrate where it says" }
   if code == 6013 { return " the world went dormant before the switch; offer the plan to a ticking world" }
   if code == 6014 { return " the prepare acknowledgement could not be stored; check the store before retrying" }
+  if code == 6015 { return " the scheduled tick passed before the plan was ready; replay with the plan available earlier" }
   if code / 1000 == 5 { return " the stub refused the plan's code (spec/image.md)" }
   if code / 1000 == 3 { return " the recording cannot play in this plan's seats (spec/input.md)" }
   return " the plan or a layout is not what its composer writes; recompose it"
@@ -550,8 +553,13 @@ fn advance(host: Host, node: &State, w: &World) {
   let t = wrap(w.tick + 1)
   let running = min(w.current, 2)
   if w.candidate.state == 1 and t >= w.candidate.at {
-    change(host, &node, &w, &w.generations[running], &w.generations[min(w.candidate.generation, 2)], t)
-    return
+    if w.candidate.exact == 0 or t == w.candidate.at {
+      change(host, &node, &w, &w.generations[running], &w.generations[min(w.candidate.generation, 2)], t)
+      return
+    }
+    // Publication raced the deadline. Only the tick thread can hand a published candidate back.
+    w.candidate.state = 4
+    ring_worker(host, &node)
   }
   let ring = w.generations[running].ring & 1
   let out = kept(&w.rings[ring], t)
@@ -562,6 +570,8 @@ fn advance(host: Host, node: &State, w: &World) {
   }
   compute(&w, &w.generations[running], t, out, length, true, 1)
   published(host, &node, &w, t)
+  // A held frame can keep an offer waiting. Its deadline still needs a report and the next offer a turn.
+  if w.scheduled != 0 and t == w.offer.at { ring_worker(host, &node) }
 }
 
 // A world that plays a recording says each tick's pair (spec/input.md §3) in the log: a replay is a check, and the log is
@@ -665,6 +675,8 @@ fn due(w: &World, g: &Generation) -> u64 {
 // back no other; a quarter second behind, it goes on from now.
 fn turn(host: Host, node: &State, w: &World, now: u64) -> u64 {
   if w.state == 1 and w.candidate.state == 1 { activate(host, &node, &w, now) }
+  // An offer for the very first tick is part of startup. Give the worker its turn before starting the clock.
+  if w.tick == 0 and w.scheduled != 0 and w.offer.at == 1 { return never }
   for i in 0..8 {
     if w.state != 2 { return never }
     let next = due(&w, &w.generations[min(w.current, 2)])
@@ -709,9 +721,9 @@ fn ring_ticks(host: Host, node: &State) {
 fn collect(host: Host, node: &State, w: &World) {
   if w.state == 0 { return }
   // Dormancy hands back even a ready candidate: there will be no switch tick.
-  if w.state == 3 and w.candidate.state == 1 {
+  if w.candidate.state == 4 or w.state == 3 and w.candidate.state == 1 {
     let j = min(w.candidate.generation, 2)
-    refuse_dormant(host, &w, address(w.generations[j].plan))
+    refuse_prepare(host, &w, address(w.generations[j].plan), if w.candidate.state == 4 then 6015 else 6013)
     discard(host, &node, &w, &w.generations[j])
     w.candidate.state = 0
   } else if w.candidate.state >= 2 {
@@ -729,36 +741,62 @@ fn admit(host: Host, node: &State, w: &World, i: u32) {
   if w.state == 0 or w.candidate.state != 0 { return }
   if w.state == 1 {
     first_plan(host, &node, &w, i)
+  } else if w.scheduled != 0 {
+    let first = w.offer.at == 1
+    if not consider(host, &node, &w) { return }
+    queue_boot(&w, i, wrap(w.scheduled - 1))
+    if first { ring_ticks(host, &node) }
+    if w.scheduled != 0 and w.candidate.state == 0 { ring_worker(host, &node) }
   } else if w.offer.asked != w.offer.taken {
-    let running = min(w.current, 2)
-    if Bytes.equal(address(w.offer.plan), address(w.generations[running].plan), 32) {
-      // A release may change another world alone. Report this plan's original activation without sealing a switch.
-      if not Bytes.equal(address(w.offer.release), address(w.release), 32) {
-        Bytes.copy(address(w.release), address(w.offer.release), 32)
-        write_report(host, &w, address(w.offer.plan), true, true, w.accepted, null, 0)
-      }
-      w.offer.taken = w.offer.asked  // it runs already
-      return
-    }
-    if w.state == 3 {
-      Bytes.copy(address(w.release), address(w.offer.release), 32)
-      refuse_dormant(host, &w, address(w.offer.plan))
-      w.offer.taken = w.offer.asked
-      return
-    }
-    // One retires at a time in a world, and no more in the node than its plan allows: until then the offer waits.
-    if w.reserved != 0 or crowded(&node) { return }
-    for k in 0..3 { if w.generations[k].state == 0 {
-      next_plan(host, &node, &w, &w.generations[k], k, address(w.generations[running]))
-      w.offer.taken = w.offer.asked
-      return
-    } }
+    if consider(host, &node, &w) { w.offer.taken = w.offer.asked }
   }
 }
 
-fn refuse_dormant(host: Host, w: &World, plan: ptr) {
+// The worker owns the offer slot until the last scheduled request has gone through the usual prepare path.
+fn queue_boot(w: &World, i: u32, remaining: u32) {
+  if remaining != 0 {
+    let boot = load(ptr, address(pools) + 56)
+    let item = Boots.scheduled(boot, i, wrap(Boots.switches(Boots.world(boot, i)) - remaining))
+    Bytes.copy(address(w.offer.plan), item + 8, 32)
+    Bytes.copy(address(w.offer.release), Boots.manifest(boot), 32)
+    w.offer.at = load(u64, item)
+  }
+  w.scheduled = remaining
+}
+
+// True once the offer has an outcome or a ready candidate. A frame leaving may let a waiting offer proceed.
+fn consider(host: Host, node: &State, w: &World) -> bool {
+  let running = min(w.current, 2)
+  let plan = address(w.offer.plan)
+  if w.scheduled == 0 and Bytes.equal(plan, address(w.generations[running].plan), 32) {
+    // A release may change another world alone. Report this plan's original activation without sealing a switch.
+    if not Bytes.equal(address(w.offer.release), address(w.release), 32) {
+      Bytes.copy(address(w.release), address(w.offer.release), 32)
+      write_report(host, &w, plan, true, true, w.accepted, null, 0)
+    }
+    return true
+  }
+  Bytes.copy(address(w.release), address(w.offer.release), 32)
+  let busy = w.reserved != 0 or crowded(&node)
+  if w.scheduled != 0 and (w.tick >= w.offer.at or busy and w.offer.at == 1) {
+    refuse_prepare(host, &w, plan, 6015)
+    return true
+  }
+  if w.state == 3 {
+    refuse_prepare(host, &w, plan, 6013)
+    return true
+  }
+  if busy { return false }
+  for k in 0..3 { if w.generations[k].state == 0 {
+    next_plan(host, &node, &w, &w.generations[k], k, address(w.generations[running]))
+    return true
+  } }
+  return false
+}
+
+fn refuse_prepare(host: Host, w: &World, plan: ptr, code: u32) {
   let reason = stack(256)
-  write_report(host, &w, plan, false, false, 0, reason, explain(reason, 6013))
+  write_report(host, &w, plan, false, false, 0, reason, explain(reason, code))
 }
 
 // All ready switches can take effect in one turn. Count their claims before the tick thread can commit any of them.
@@ -798,21 +836,20 @@ fn first_plan(host: Host, node: &State, w: &World, i: u32) {
   chain_first(&w, &w.generations[0])
   hash_state(&w, &w.generations[0], 0, address(w.hash))
   mark(&w.marks[0], &w, 0)
+  queue_boot(&w, i, Boots.switches(Boots.world(load(ptr, address(pools) + 56), i)))
   w.candidate.generation = 0
   w.candidate.reason_length = 0
   w.candidate.state = 1
   ring_ticks(host, &node)
 }
 
-// A plan from the channel, made ready beside the running one; the tick thread may then commit the switch.
+// A plan from the channel or boot record, made ready beside the running one.
 fn next_plan(host: Host, node: &State, w: &World, g: &Generation, k: u32, before: ptr) {
   let name = stack(32)
   Bytes.copy(name, address(w.offer.plan), 32)
-  Bytes.copy(address(w.release), address(w.offer.release), 32)
   let code = prepare(host, &node, &w, &g, name, before)
   if code != 0 {
-    let reason = stack(256)
-    write_report(host, &w, name, false, false, 0, reason, explain(reason, code))
+    refuse_prepare(host, &w, name, code)
     let spare = (Generation(before).ring ^ 1) & 1
     drop_ring(host, &node, &w.rings[spare])
     return
@@ -820,12 +857,17 @@ fn next_plan(host: Host, node: &State, w: &World, g: &Generation, k: u32, before
   w.reserved = 1
   if not acknowledge(host, &w, &g, address(Generation(before).plan)) {
     discard(host, &node, &w, &g)
-    let reason = stack(256)
-    write_report(host, &w, name, false, false, 0, reason, explain(reason, 6014))
+    refuse_prepare(host, &w, name, 6014)
+    return
+  }
+  if w.scheduled != 0 and w.tick >= w.offer.at {
+    discard(host, &node, &w, &g)
+    refuse_prepare(host, &w, name, 6015)
     return
   }
   w.candidate.generation = k
   w.candidate.at = w.offer.at
+  w.candidate.exact = if w.scheduled != 0 then 1 else 0
   w.candidate.reason_length = 0
   w.candidate.state = 1
   ring_ticks(host, &node)
@@ -905,7 +947,7 @@ export fn offer(host: Host, node: &State, i: u32, plan: ptr, from_release: ptr, 
 }
 
 fn offered(host: Host, node: &State, w: &World, plan: ptr, from_release: ptr, at: u64) -> bool {
-  if w.state != 2 or w.offer.asked != w.offer.taken { return false }
+  if w.state != 2 or w.scheduled != 0 or w.offer.asked != w.offer.taken { return false }
   Bytes.copy(address(w.offer.plan), plan, 32)
   Bytes.copy(address(w.offer.release), from_release, 32)
   w.offer.at = at
@@ -1039,6 +1081,7 @@ fn enter(w: &World, entry: ptr, from_release: ptr) {
 // spec/abi.md §1.
 export fn run(host: Host, node: &State, boot: ptr) -> u32 {
   if not Bytes.equal(host, address(host_interface_hash), 32) { return 0 }  // ABI01: not even its log can be called
+  store(ptr, address(pools) + 56, boot)
   if not begin(host, &node, boot) { return 0 }
   // A trial becomes active only after every world requested at boot has completed a tick (spec/release.md §5).
   var starting = min(Boots.worlds(boot), worlds_most)
