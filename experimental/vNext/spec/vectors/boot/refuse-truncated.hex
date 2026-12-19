@@ -1,7 +1,7 @@
 # the slice's boot record cut inside its world
 # defect: only the first 200 bytes
 # 200 bytes; the comment after each line is the offset of its first byte
-01 00 00 00 28 01 00 00 01 00 00 00 00 00 00 00 # 0000
+02 00 00 00 48 01 00 00 01 00 00 00 00 00 00 00 # 0000
 01 00 00 00 00 00 00 00 45 3f df 49 4d 58 b5 29 # 0010
 ce 04 b4 9b 0c 1e 8e a9 ed 8a 14 3f 63 13 11 8e # 0020
 43 70 58 44 5a 3f ab ae dd 74 46 8d 79 b7 a5 e2 # 0030

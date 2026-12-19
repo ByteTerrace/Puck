@@ -56,9 +56,10 @@ struct OsBlock {
   delete_atom: u32       // WM_DELETE_WINDOW
   width: u32
   height: u32
-  closed: u32            // 1 once the window manager asked the window to close
+  closed: u32            // 1 once the window manager asked the window to close, 2 once the X connection is gone
   pad_fd: i32            // the gamepad's evdev file, -1 for none
   fn_poll: ptr           // the library functions the platform thread calls, resolved once at open
+  fn_error: ptr
   fn_flush: ptr
   fn_free: ptr
   fn_configure: ptr
@@ -97,8 +98,10 @@ export fn open(host: Host, os: ptr, width_: u32, height_: u32, title: ptr, lengt
   if connect == null { return 1 }
   let c = xcb_connect(connect, null, null)
   if c == null { return 2 }
-  if xcb_connection_has_error(host.sym("libxcb.so.1", "xcb_connection_has_error"), c) != 0 { return 2 }
+  let error = host.sym("libxcb.so.1", "xcb_connection_has_error")
+  if xcb_connection_has_error(error, c) != 0 { return 2 }
   OsBlock(os).conn = c
+  OsBlock(os).fn_error = error
   OsBlock(os).fn_poll = host.sym("libxcb.so.1", "xcb_poll_for_event")
   OsBlock(os).fn_flush = host.sym("libxcb.so.1", "xcb_flush")
   OsBlock(os).fn_free = host.sym("libc.so.6", "free")
@@ -173,11 +176,11 @@ export fn surface(host: Host, os: ptr, instance: ptr, gipa: ptr) -> u64 {
   return load(u64, out)
 }
 
-/// One event into the ring; a full ring drops it (the node reads every frame, far faster than devices write).
-fn put(host: Host, os: ptr, ring: ptr, kind: u32, code: u32, device: u32, value: i32) {
+/// One event into the ring; a full ring drops it (the node reads every frame, far faster than devices write). False when dropped.
+fn put(host: Host, os: ptr, ring: ptr, kind: u32, code: u32, device: u32, value: i32) -> bool {
   let capacity = u64(load(u32, ring))
   let written = load(u64, ring + 8)
-  if capacity == 0 or wrap(written - load(u64, ring + 16)) >= capacity { return }
+  if capacity == 0 or wrap(written - load(u64, ring + 16)) >= capacity { return false }
   let at = ring + 64 + (written & wrap(capacity - 1)) * 16
   store(u16, at, u16(kind & 0xFFFF))
   store(u16, at + 2, u16(code & 0xFFFF))
@@ -185,17 +188,28 @@ fn put(host: Host, os: ptr, ring: ptr, kind: u32, code: u32, device: u32, value:
   store(i32, at + 8, value)
   store(u32, at + 12, wrap(u32((wrap(host.now_ns() - OsBlock(os).started) / 1000000) & 0xFFFFFFFF)))
   store(u64, ring + 8, wrap(written + 1))           // a store releases (pir.md §3.4): the event is whole before it counts
+  return true
 }
 
 /// The platform thread's work: every queued window event and pad event into the ring. Returns how many it moved.
 /// Kinds: 1 pad axis (code: 0 left x, 1 left y, 3 right x, 4 right y; value -32767..32767), 2 pad button (code: the
-/// evdev key, value 1 down, 0 up), 7 window (code 1 size: value width << 16 | height; code 2 close).
+/// evdev key, value 1 down, 0 up), 7 window (code 1 size: value width << 16 | height; code 2 close). A connection that is gone
+/// (the server ended it, or died) gives no event for ever and no error unless asked, so a poll that finds nothing asks: the
+/// window is then gone too, which the node is told as a close, once, with a line that says why. Nothing else here has to ask:
+/// a reply waited for on such a connection is null at once, and a request is dropped.
 export fn pump(host: Host, os: ptr, ring: ptr) -> u32 {
   var moved: u32 = 0
   let c = OsBlock(os).conn
   while moved < 4096 bound 4096 {
     let e = xcb_poll_for_event(OsBlock(os).fn_poll, c)
-    if e == null { break }
+    if e == null {
+      if OsBlock(os).closed != 2 and xcb_connection_has_error(OsBlock(os).fn_error, c) != 0 and put(host, os, ring, 7, 2, 0, 0) {
+        OsBlock(os).closed = 2
+        host.log("the X server's connection is gone, and the window with it; the node ends as if the window was closed", 100)
+        moved = moved + 1
+      }
+      break
+    }
     let kind = u32(load(u8, e) & 0x7F)
     // the window moved (it may be on another monitor now), RandR's screen, CRTC or output changed, or gamescope's VRR atom
     if kind == 22 or OsBlock(os).randr_event != 0 and (kind == OsBlock(os).randr_event or kind == wrap(OsBlock(os).randr_event + 1)) or kind == 28 and load(u32, e + 4) == OsBlock(os).root and load(u32, e + 8) == OsBlock(os).vrr_atom {

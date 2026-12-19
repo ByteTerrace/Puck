@@ -10,8 +10,18 @@ namespace Puck.Laws;
 /// <param name="now">What the process holds at this moment, in bytes.</param>
 /// <param name="peak">The most it has held since it began, or 0 where the system does not say.</param>
 /// <param name="collect">Gives back what nothing uses any more.</param>
-internal sealed partial class Meter(Func<long> now, Func<long> peak, Action collect) {
-    public static Meter Own { get; } = new(Now, OperatingSystem.IsWindows() ? () => (long)Counters().Peak : () => 0, Collect);
+/// <param name="made">All that was ever allocated from the collector, in bytes, or none where nothing is.</param>
+internal sealed partial class Meter(Func<long> now, Func<long> peak, Action collect, Func<long>? made = null) {
+    public static Meter Own { get; } = new(Now, OperatingSystem.IsWindows() ? () => (long)Counters().Peak : () => 0, Collect, () => GC.GetTotalAllocatedBytes());
+
+    /// <summary>
+    /// How much a law allocates before what it no longer uses is collected, in bytes. Left to itself the collector lets as much lie as the
+    /// processor's last cache suggests, 96 MiB on one of our machines, so a law would be measured by its processor. What a law still uses is
+    /// counted as before: a collection frees none of it. One that allocates faster than it is read is still measured with what lies meanwhile.
+    /// </summary>
+    const long Sweep = 8L << 20;
+    /// <summary>One sweep in this many is of everything, large objects and what outlived two sweeps too.</summary>
+    const int Whole = 4;
 
     /// <summary>What is held once nothing unused is.</summary>
     public long Settled() {
@@ -61,8 +71,14 @@ internal sealed partial class Meter(Func<long> now, Func<long> peak, Action coll
         watched.Push(w);
         using var done = new ManualResetEventSlim();
         var sampler = new Thread(() => {
+            var (swept, sweeps) = (made?.Invoke() ?? 0, 0);
             do {
                 Read(w);
+                if (made is not null && made() - swept >= Sweep) {
+                    // Most garbage is young, and a whole collection each time makes the laws that compile most take two thirds longer.
+                    GC.Collect(++sweeps % Whole == 0 ? GC.MaxGeneration : 1, GCCollectionMode.Forced, blocking: true, compacting: false);
+                    swept = made();
+                }
             } while (!done.Wait(1));
         }) { IsBackground = true, Priority = ThreadPriority.AboveNormal };
         sampler.Start();

@@ -60,6 +60,10 @@ groups. It leaves selection unchanged and makes a missing group or a selected la
 prefix a failure. The example selects GPU and SPIR-V laws and requires GPU laws. Any failure or empty selection
 exits 1. Use `--write-vectors` alone.
 
+The two laws that show Windows Defender our executables (`pe/defender`, `stub/defender`) fail on any detection, and pass only where Defender is known to
+look: name such a folder in `PUCK_DEFENDER_DIR`, and they put the files there for as long as they run. Without it they say not run, unless an
+administrator runs them, since Defender tells no one else whether it passes over a folder.
+
 Mark a costly check with `[Law("group/check", Slow = true)]` or return
 `new Law("group/check", Check, Slow: true)` from a law source. The runner executes these by default.
 `--fast` names each slow law it skips and counts skips separately from missing prerequisites.
@@ -76,8 +80,12 @@ compares them with the other machines'.
 
 Each law's time is bounded too, to 60 seconds; one that takes over a third of that on an idle machine names more beside its name
 (`Within`) with the reason. A law is named while it runs, every 20 seconds, so a hang is seen while it happens. One that passes its
-bound fails, the programs it started are ended, and the run ends there and says how many laws it did not reach. Waiting for the
-desktop another checkout's laws have is not counted.
+bound fails, the programs it started are ended, and the run ends there and says how many laws it did not reach.
+
+A law that opens a window or a graphics device has the desktop and the card to itself on the whole machine: it waits for its turn
+(`Desktop.Turn`, which `Gpu.Open` takes), says which run has it, and the wait is not counted as its time. A law that starts a
+program which opens one takes the turn itself. A slow law's line, and every failure's, ends with what else the machine did meanwhile:
+the processors others kept busy, and the other runs of laws there were.
 
 Hold what several laws share, such as a compiled module or a loaded graphics driver, in a `Shared<T>` and not a `Lazy<T>`. Its memory is
 charged to it, against bounds of its own, and never to the law that asks first, so a law's bound is the same alone and in any group.

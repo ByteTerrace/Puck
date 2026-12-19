@@ -1,7 +1,7 @@
 # switches out of order
 # defect: the second switch's tick is 300, before 301
-# 376 bytes; the comment after each line is the offset of its first byte
-01 00 00 00 78 01 00 00 02 00 00 00 00 00 00 00 # 0000
+# 408 bytes; the comment after each line is the offset of its first byte
+02 00 00 00 98 01 00 00 02 00 00 00 00 00 00 00 # 0000
 01 00 00 00 00 00 00 00 45 3f df 49 4d 58 b5 29 # 0010
 ce 04 b4 9b 0c 1e 8e a9 ed 8a 14 3f 63 13 11 8e # 0020
 43 70 58 44 5a 3f ab ae dd 74 46 8d 79 b7 a5 e2 # 0030
@@ -24,4 +24,6 @@ ca 3a 13 8f 4a 31 a1 8d 9e c2 d4 7f ab 1c 85 45 # 0120
 65 32 46 7c 27 ac 78 d6 31 8d 02 de b7 17 64 d1 # 0140
 be d0 74 4c fd fa 5e b7 00 00 00 00 00 00 00 00 # 0150
 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 0160
-00 00 00 00 00 00 00 00                         # 0170
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 0170
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 0180
+00 00 00 00 00 00 00 00                         # 0190
