@@ -211,7 +211,7 @@ public sealed partial class Checker {
 
     /// <summary>An expression's type, learned without reporting or recording anything.</summary>
     Ty Probe(Syntax s) {
-        var quiet = new Checker(module.Syntax, new Diagnostics(), imports, module.Previous, broken) { where = where, flow = flow.Clone(), wrapping = wrapping };
+        var quiet = new Checker(module.Syntax, new Diagnostics(), imports, module.Previous, null, broken) { where = where, flow = flow.Clone(), wrapping = wrapping, reachesOs = reachesOs };
         foreach (var (k, v) in declared) { quiet.declared[k] = v; }
         foreach (var (k, v) in records) { quiet.records[k] = v; }
         foreach (var (k, v) in constants) { quiet.constants[k] = v; }
@@ -519,7 +519,7 @@ public sealed partial class Checker {
             if (PlaceOf(inner) is { Type: Ty.Record target } place) {
                 return new Retyped(new Ty.Ref(target), place.At);
             }
-            return diagnostics.Any ? UnknownValue : Bad("T025", s.Span, "'&' refers to a struct in memory: a reference, one of its struct members, or a struct over an address", Stand(s.Span, inner.Text));
+            return diagnostics.Any ? UnknownValue : Bad("T026", s.Span, "'&' refers to a struct in memory: a reference, one of its struct members, or a struct over an address", Stand(s.Span, inner.Text));
         }
         if (op.Kind == TokenKind.Minus && inner.Kind == SyntaxKind.Number) {
             return Number(inner, want, true);

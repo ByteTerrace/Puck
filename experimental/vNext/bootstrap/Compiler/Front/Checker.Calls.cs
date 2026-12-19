@@ -157,6 +157,9 @@ public sealed partial class Checker {
         if (!Counted(s, $"host.{name}", want.Count, want)) {
             return UnknownValue;
         }
+        if (name == "sym" && !reachesOs) {
+            return Bad("E009", member.Span, "only a program or an os module (one that implements a platform interface) loads libraries with host.sym; ask the os module for what it loads", Stand(s.Span, "null"));
+        }
         Node(s.Span, "it calls the host");
         var given = Arguments(s, want);
         return given is null ? UnknownValue : new Invoke(new Callee.HostEntry(i, signature.Result is { } result ? TypeOf(result) : Ty.None), given.Prepend(host).ToArray());
@@ -264,7 +267,7 @@ public sealed partial class Checker {
             case "size": {
                 var type = first.Kind == SyntaxKind.Name && records.TryGetValue(first.Text, out var record) ? record
                     : first.Kind == SyntaxKind.Name && Plains.TryGetValue(first.Text, out var plain) && plain != Ty.Host ? plain : PlaceOf(first)?.Type;
-                return type is null || type.IsBroken ? diagnostics.Any ? UnknownValue : Bad("T025", first.Span, "size counts the bytes of a type, or of a place in memory", Stand(first.Span, "u32"))
+                return type is null || type.IsBroken ? diagnostics.Any ? UnknownValue : Bad("T026", first.Span, "size counts the bytes of a type, or of a place in memory", Stand(first.Span, "u32"))
                     : Constant(Ty.U64, Measure.Of(type.InMemory(), LayoutRule.State).Size);
             }
             case "address": {

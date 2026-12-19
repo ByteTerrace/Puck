@@ -182,7 +182,7 @@ public sealed class Emitter {
         var below = 8 * (homes.Saved.Length + homes.Slots);
         buffers = new int[f.Buffers.Count];
         for (var i = 0; i < buffers.Length; i++) {
-            below = (below + f.Buffers[i] + 15) / 16 * 16;
+            below = (below + 15) / 16 * 16 + f.Buffers[i];
             buffers[i] = below;
         }
         below += 8 * f.OutgoingSlots;
@@ -470,7 +470,7 @@ public sealed class Emitter {
     /// <summary>A frame buffer, zeroed each time its place in the code runs.</summary>
     void Buffer(Operation o) {
         var at = new Mem(Gpr.Rbp, -buffers[o.Number]);
-        var bytes = (f.Buffers[o.Number] + 15) / 16 * 16;
+        var bytes = f.Buffers[o.Number];
         a.Zero(Xmm.X15);
         if (bytes <= 256) {
             for (var i = 0; i < bytes; i += 16) {

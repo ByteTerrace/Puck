@@ -206,7 +206,7 @@ public sealed partial class Checker {
             Error("T011", valueNode!.Value.Span, $"{whole} holds an array, so it is reached in place and not kept; name its members where they are used", Stand(valueNode!.Value.Span, "0"));
             value = UnknownValue;
         } else if (value is { Type: Ty.Ref }) {
-            Error("T025", valueNode!.Value.Span, "a reference is a function's parameter, and nothing else keeps one: what it names stays where it is", Stand(valueNode!.Value.Span, "0"));
+            Error("T026", valueNode!.Value.Span, "a reference is a function's parameter, and nothing else keeps one: what it names stays where it is", Stand(valueNode!.Value.Span, "0"));
             value = UnknownValue;
         }
         if (value is { Type: var none } && none == Ty.None) {

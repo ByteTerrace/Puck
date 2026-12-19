@@ -171,7 +171,7 @@ public static partial class FrontLaws {
         ("W007", NodePlanLaws.Fixture, "staging 32 MiB", "stagnig 32 MiB"), ("W007", NodePlanLaws.Fixture, "code 16 MiB", "code 16 us @ deck"), ("S004", NodePlanLaws.Fixture, "retiring 2", "retirng 2"), ("S004", NodePlanLaws.Fixture, "node Windows", "nod Windows"),
         ("R005", Desk, "min(at, 2)", "at"), ("T011", Desk, "let both = desk.pair", "let both = desk.pair let seat = desk.seats[0]"), ("T011", Desk, "let both = desk.pair", "let both = desk.pair let all = desk.seats"),
         ("T011", Desk, "seat: &Seat", "other: Seat, seat: &Seat"), ("T014", Desk, "export fn run", "tick { }\nexport fn run"), ("A003", Desk, "seats: [Seat; 3] = 0", "seats: [Seat; 3]"), ("A004", Desk, "seats: [Seat; 3] = 0", "seats: [Seat; 3] = 1"),
-        ("T025", Desk, "raise(&desk.seats[min(at, 2)]", "raise(&both"), ("T025", Desk, "let both = desk.pair", "let both: &Pair = desk.pair"), ("T025", Desk, "rounds: u32 = 0", "rounds: u32 = 0 one: &Pair = 0"), ("T025", Desk, "&desk.seats[min(at, 2)]", "&desk.rounds"),
+        ("T026", Desk, "raise(&desk.seats[min(at, 2)]", "raise(&both"), ("T026", Desk, "let both = desk.pair", "let both: &Pair = desk.pair"), ("T026", Desk, "rounds: u32 = 0", "rounds: u32 = 0 one: &Pair = 0"), ("T026", Desk, "&desk.seats[min(at, 2)]", "&desk.rounds"),
         ("T001", Desk, "raise(&desk.seats[min(at, 2)]", "raise(desk.seats[min(at, 2)]"), ("T008", Desk, "name: [u8; 4]", "name: [ptr; 4]"), ("N011", Desk, "desk.rounds = 1", "desk = 1"), ("N001", Desk, "&State", "&Stat"),
         ("E001", Lift, "offset: fixed", "offset: f32"), ("E001", Lift, "let step =", "let step: f32 ="), ("E001", Lift, "height + step", "shown(height) + step"), ("E001", Lift, "height = clamp", "half(0.5) height = clamp"),
         ("E002", Lift, "height = clamp", "let b = stack(16) height = clamp"), ("E002", Lift, "height = clamp", "add(u32, null, 1) height = clamp"), ("E003", Lift, "(corner(i) + at2, 0, 1)", "let t = twice(1)\n    (corner(i) + at2, 0, 1)"), ("E004", Lift, "return x * 2", "return twice(x)"),
@@ -242,7 +242,7 @@ public static partial class FrontLaws {
     public static void EveryCode() {
         var compiler = Path.Combine(Paths.Root, "bootstrap", "Compiler");
         var given = new[] { "Front", "Products" }.SelectMany(d => Directory.GetFiles(Path.Combine(compiler, d), "*.cs")).SelectMany(f => DiagnosticCode().Matches(File.ReadAllText(f))).Select(m => m.Groups[1].Value).Distinct().Order(StringComparer.Ordinal).ToList();
-        var shown = Planted.Select(p => p.Code).Concat(["F004", "F005", "S009", "W008"]).ToHashSet();  // products/migrate-unused, products/migrate-two-layouts, front/bounds, products/native-module
+        var shown = Planted.Select(p => p.Code).Concat(["F004", "F005", "S009", "W008", "A009", "E009", "E010", "N014", "N015", "R010", "T025"]).ToHashSet();  // products/migrate-unused, products/migrate-two-layouts, front/bounds, products/native-module; interfaces/refuse-* and interfaces/os-only-*
         var page = File.ReadAllText(Path.Combine(Paths.Spec, "lang.md"));
         Assert.Equal("", string.Join(' ', given.Where(c => !shown.Contains(c))), "codes without a planted error");
         Assert.Equal("", string.Join(' ', shown.Where(c => !given.Contains(c)).Order(StringComparer.Ordinal)), "planted codes nothing gives");

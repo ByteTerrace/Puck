@@ -279,6 +279,38 @@ whole at start (`budget.md` §5): these five, and any others it names. Nodes and
 Two instances of a module have their own names, `left: Lift(lever = pad)`, and a renamed one keeps its state by
 `Elevator(lever = pad) from Lift`. A budget may also state `tick 20 us @ deck`, `frame 1 ms @ deck` and `bake 0` (`budget.md` §1).
 
+### 9 · Interfaces
+
+An interface is a set of functions declared on its own; modules implement it, and an importer binds to the interface,
+so one importer's image works with every implementation (`plan.md` §1). The services of an OS are a `platform`
+interface, implemented once per platform by its os module.
+
+```puck
+interface Os platform {
+  fn vulkan(host: Host) -> ptr
+  fn scale(x: u64) -> u64 pure
+  cost { operations 65536, stack 256 KiB }
+}
+
+module Linux implements Os
+foreign sysv {
+  fn create(instance: ptr, info: ptr, alloc: ptr, out: ptr) -> i32
+}
+export fn vulkan(host: Host) -> ptr { return host.sym("libvulkan.so.1", "vkGetInstanceProcAddr") }
+export fn scale(x: u64) -> u64 { return wrap(x * 2) }
+
+module Gpu
+import Os
+export fn loader(host: Host) -> ptr { return Os.vulkan(host) }
+```
+
+- A function's effect is `node` unless it says `pure`; `cost` bounds every function's proved operations and stack.
+- An implementation exports exactly the interface's functions, in its order, with its signatures, an effect it allows and
+  costs within its bounds; its interface is then the declared one, hash for hash.
+- Only a program (a module with `entry`), an os module (one that implements a `platform` interface) or a module that
+  imports from a library declares the fixed conventions `sysv` and `win64` or calls `host.sym`; others call C APIs
+  through pointers with `foreign c` (`abi.md` §2).
+
 ## Diagnostics
 
 `path:line:column: error CODE: problem`, then the fix as edits; `puckc check --json` gives both as data. Some fixes only
@@ -297,19 +329,21 @@ For example, `sat(round(old.pos))` rounds a fixed vector to whole numbers and sa
 | `N001` `N002` `N003` `N004` | an unknown name, with the nearest; a name used twice; a second tick, state, pass or stage; an unknown module |
 | `N005` `N006` `N007` `N008` | an unknown convention, stage output or input; a constant defined by itself; `old` outside a migrate; a name of the wrong kind |
 | `N009` `N010` `N011` `N012` `N013` | state or an input out of reach; an unknown member; an assignment to what keeps its value; a pass without a part; imports in a circle |
+| `N014` `N015` | an implementation missing, adding or reordering an interface's functions; `implements` naming no interface |
 | `T001` `T002` `T003` `T004` | one type where another is needed; a number outside its type; a fraction in a whole type; a vector of the wrong length |
 | `T005` `T006` `T007` `T008` | `fixed32` and `fixed` mixed; an operator on the wrong kind; values that do not compare; an address in state |
 | `T009` `T010` `T011` `T012` | an input that is no device record; an empty struct; a table or array used whole; a type no foreign call takes |
 | `T013` `T014` `T015` `T016` | a vector of non-numbers; a type not in the language yet; a constant of the wrong kind; a table of the wrong length |
 | `T017` `T018` `T019` `T020` | a type no export passes; the wrong number of arguments; a conversion that changes nothing; an index on no table |
-| `T021` `T022` `T023` `T024` | a struct's members; a value nothing takes, or a call that gives none; a push block over 128 bytes; an atomic on no `u32` or `u64` |
-| `T025` | a reference, `&` or `size` where no struct in memory is named |
+| `T021` `T022` `T023` `T024` `T025` | a struct's members; a value nothing takes, or a call that gives none; a push block over 128 bytes; an atomic on no `u32` or `u64`; an implementation's signature that differs from its interface's |
+| `T026` | a reference, `&` or `size` where no struct in memory is named |
 | `E001` `E002` `E003` `E004` | a float in simulation; node code in simulation; a type or call no shader has; recursion |
 | `E005` `E006` `E007` `E008` | live state in a pass; `corner` outside a vertex; a push member that is computed; a `c` function entered by foreign code |
+| `E009` `E010` | a fixed convention or `host.sym` outside a program or os module; an effect wider than the interface allows |
 | `R001` `R002` `R003` `R004` | a result that may not fit; a divisor that may be zero; the least value over -1; a shift past the width |
-| `R005` `R006` `R007` `R008` `R009` | an index past the table; `clamp`'s bounds crossed; a rounding that may not fit; a count that is no whole constant; a loop without a small bound |
+| `R005` `R006` `R007` `R008` `R009` `R010` | an index past the table; `clamp`'s bounds crossed; a rounding that may not fit; a count that is no whole constant; a loop without a small bound; a cost over its interface's bound |
 | `A001` `A002` `A003` `A004` | a value read before it has one; a migrate that misses or repeats a field; a field without a default; a constant that is not one |
-| `A005` `A006` `A007` `A008` | `break` outside a loop; code never reached; a path that gives no result; a value without type or start |
+| `A005` `A006` `A007` `A008` `A009` | `break` outside a loop; code never reached; a path that gives no result; a value without type or start; an interface without its cost bounds |
 | `F001` `F002` `F003` `F004` `F005` | a name given to two fields; a retired name used; a name over 64 characters; a migrate that never runs; one migrate for two old layouts |
 | `W001` `W002` `W003` `W004` | a world without a rate; a rate that does not divide 50400; no such seat or port; no such input |
 | `W005` `W006` `W007` `W008` | an input bound to nothing; a budget missing; a budget that cannot be read; a world's or node's module that imports from the OS |

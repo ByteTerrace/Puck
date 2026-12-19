@@ -98,23 +98,33 @@ A node that cannot read it returns 0 from `run` after logging `ABI06`.
 ## 2. Foreign thunks
 
 Code never calls an OS, a driver or the Vulkan loader directly. The compiler generates one thunk per declared foreign
-signature, in each direction, from its declaration (a language construct after the slice, not yet in `lang.md`; `os` modules are the only ones allowed to
-declare them, by the `node` effect, also after the slice), and from a **table of platform calling conventions**:
+signature, in each direction, from its declaration (`lang.md` §5; the fixed conventions only in programs and `os` modules,
+`lang.md` §9), and from a **table of platform calling conventions**. Calls bind to the ABI (a calling convention), services
+bind to the OS (`os` modules behind a `platform` interface), and a platform, an ISA and an environment, selects both:
 
 | Convention | ISA | Platforms | Status |
 |---|---|---|---|
 | `win64` (Microsoft x64) | 1 | Windows; UEFI firmware calls; Xbox | v1 |
 | `sysv` (System V AMD64 psABI) | 1 | Linux; PlayStation | v1 |
 | `aapcs64` (Arm AAPCS64) | 2 | Switch, AArch64 Linux | a door: a row and its rules, when ISA 2 comes |
-| `c` (the platform's C convention) | 1 | `sysv` on Linux, `win64` on Windows | v1: outbound calls through a pointer |
+
+| Platform | Its C convention (`c`) |
+|---|---|
+| Linux, PlayStation, macOS | `sysv` |
+| Windows, Xbox, UEFI firmware | `win64` |
+| AArch64 platforms (the Switch, AArch64 Linux) | `aapcs64`, when ISA 2 comes |
+
+This table is the one truth for each platform's C convention: `c` is the platform's C convention, from this table. A
+platform has one C ABI, and anything hosted on it is built for that ABI (a hosted RADV under UEFI is compiled for
+`win64`), so the binding stays platform → convention.
 
 A foreign declaration names its convention (`win64 fn(...)`, §4), so one `os` module source can declare both and the
 composer binds the image of the platform's. **`c`** is the platform's C convention for portable C APIs reached through
 pointers (Vulkan's, through what `vkGetInstanceProcAddr` and `vkGetDeviceProcAddr` return): Rust's `extern "C"` is the
 precedent. One image calls a `c` signature on either platform: its text holds both the signature's System V and Win64
 outbound thunks, its call is `call [rip + slot]` with the target in `r11`, and the slot is a **platform import**
-(`spec/image.md` §2, kind 3) that the map seals with the platform's thunk, so the image's bytes are the same on both
-and no call branches. A program (an executable, for one platform) resolves `c` to its platform's convention at link time.
+(`spec/image.md` §2, kind 3) that the map seals with the thunk for the stub's platform convention (a constant each stub
+carries), so the image's bytes are the same on every platform and no call branches. A program (an executable, for one platform) resolves `c` to its platform's convention at link time.
 A `c` function with a body (entered by foreign code) is refused in v1 (`E008`); callbacks are declared in the `os`
 module with the platform's convention. In v1 a foreign signature holds only scalars (`i8`–`u64`, `bool`, `f32`)
 and pointers; aggregates by value are refused at compile time.

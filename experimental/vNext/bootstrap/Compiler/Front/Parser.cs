@@ -13,7 +13,7 @@ public sealed class Parser {
     };
 
     static readonly string[] Items = ["import", "input", "state", "const", "struct", "tick", "migrate", "fn", "export", "foreign", "cell", "entry", "pass"];
-    static readonly string[] Tops = ["module", "world", "node"];
+    static readonly string[] Tops = ["module", "interface", "world", "node"];
     static readonly string[] WorldItems = ["rate", "seat", "port", "export", "budget"];
     static readonly string[] NodeItems = ["os", "rate", "worlds", "retiring", "entry", "budget"];
     const int MaxDepth = 200;
@@ -46,7 +46,7 @@ public sealed class Parser {
     TokenKind KindAt(int ahead) => at + ahead < tokens.Length ? tokens[at + ahead].Kind : TokenKind.End;
     string Word => tokens[at].Kind == TokenKind.Name ? source.Slice(tokens[at].Span) : "";
     bool Is(string word) => Word == word;
-    /// <summary>A module, world or node begins here, so whatever is open has ended.</summary>
+    /// <summary>A module, interface, world or node begins here, so whatever is open has ended.</summary>
     bool StartsTop => Tops.Contains(Word);
 
     int Mark() => pending.Count;
@@ -152,13 +152,15 @@ public sealed class Parser {
                 World();
             } else if (Is("node")) {
                 Node();
+            } else if (Is("interface")) {
+                Interface();
             } else if (Items.Contains(Word)) {
                 Report("S004", tokens[at].Span, $"'{Word}' is outside a module", new Edit(Span.At(tokens[at].Start), "module Main\n"));
                 var m = Mark();
                 ModuleItems();
                 Close(m, SyntaxKind.Error);
             } else {
-                Skip("'module', 'world' or 'node'", Tops, () => StartsTop || Items.Contains(Word));
+                Skip("'module', 'interface', 'world' or 'node'", Tops, () => StartsTop || Items.Contains(Word));
             }
         }
         pending.Add(at);  // the end token, which holds the last trivia
@@ -199,8 +201,65 @@ public sealed class Parser {
         var m = Mark();
         Take();
         DeclaredName("the module", "Main");
+        if (Is("implements")) {
+            Take();
+            DeclaredName("the interface", "Os");
+        }
         ModuleItems();
         Close(m, SyntaxKind.Module);
+    }
+
+    /// <summary>
+    /// <c>interface Os platform { fn name(params) -> type node; cost { operations N, stack S KiB } }</c>: the functions a
+    /// module that implements it exports, in order, with the bounds every one keeps.
+    /// </summary>
+    void Interface() {
+        var m = Mark();
+        Take();
+        DeclaredName("the interface", "Os");
+        if (Is("platform")) {
+            Take();
+        }
+        Expect(TokenKind.OpenBrace, "{");
+        while (Kind is not (TokenKind.End or TokenKind.CloseBrace) && !StartsTop) {
+            var f = Mark();
+            if (Is("fn")) {
+                Take();
+                DeclaredName("the function", "f");
+                Parameters();
+                Result();
+                if (Is("node") || Is("pure")) {
+                    Take();
+                }
+                Close(f, SyntaxKind.InterfaceFunction);
+            } else if (Is("cost")) {
+                Take();
+                Expect(TokenKind.OpenBrace, "{");
+                while (Kind is not (TokenKind.End or TokenKind.CloseBrace)) {
+                    var i = Mark();
+                    if (Kind != TokenKind.Name) {
+                        Stray("a bound (operations N or stack N KiB)");
+                        continue;
+                    }
+                    Take();
+                    Expect(TokenKind.Number, "a number");
+                    if (Is("KiB") || Is("MiB")) {
+                        Take();
+                    }
+                    Close(i, SyntaxKind.BudgetItem);
+                    if (Kind != TokenKind.CloseBrace) {
+                        Expect(TokenKind.Comma, ",");
+                    }
+                }
+                Expect(TokenKind.CloseBrace, "}");
+                Close(f, SyntaxKind.Cost);
+            } else {
+                Stray("a function (fn name(...) -> type) or cost { ... }");
+                Close(f, SyntaxKind.Error);
+            }
+        }
+        Expect(TokenKind.CloseBrace, "}");
+        Close(m, SyntaxKind.Interface);
     }
 
     void ModuleItems() {
