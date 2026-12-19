@@ -1,0 +1,7 @@
+// A law-only client of User32. Post only to our own HWND. Inspect the client after DWM has composed it.
+interface Desktop platform {
+  fn post(host: Host, window: ptr, message: u32, w: u64, l: u64) -> bool
+  fn pixel(host: Host, window: ptr, x: i32, y: i32) -> u32
+  fn exists(host: Host, window: ptr) -> bool
+  cost { operations 4096, stack 16 KiB }
+}
