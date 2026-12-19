@@ -441,6 +441,15 @@ public sealed unsafe class NodeHost : IDisposable {
         }
         current = null;
         Check();
+        // Map.seal reserves a page-rounded 64 bytes per import. Only data imports have writable cells (abi §7).
+        int entry = (int)plan.Blocks[(int)plan.EntryBlock].Code;
+        var slots = plan.Code[entry].Slots;
+        var cells = *(byte**)(mapping + 64UL * (ulong)(1 + entry) + 40);
+        for (var i = 0; i < Measure.Round(slots.Count, 64); i++) {
+            if (i >= slots.Count || slots[i] != CodeSlot.DataCell) {
+                Assert.True(!new ReadOnlySpan<byte>(cells + 64 * i, 64).ContainsAnyExcept((byte)0), $"the node wrote outside its data cells at slot {i} of {slots.Count}");
+            }
+        }
         return result;
     }
 
