@@ -15,12 +15,13 @@ options     = ""   (v1)
 ```
 
 - **Module text** is the module's tokens from `module` through its last item, with an LF between two where a line begins and one space elsewhere, and
-  an LF after the last. Comments, examples, empty lines, the file's path and its other modules are not in it, so they rebuild nothing.
+  an LF after the last. Skip examples, retaining a line break on either side as a break between the surrounding tokens.
+  Comments, examples, empty lines, the file's path and its other modules are absent, so they rebuild nothing.
 - **Compiler identity** includes `puckc` and every transitively referenced `Puck.*` assembly, sorted by ordinal name
   without `.dll`. Take all file bytes, zeroing the COFF timestamp, the 16-byte module ID, the debug directory and
   each range it points to. PDB changes then leave the key alone. A missing assembly prevents identification.
 - **Imports** pair names in source order with resolved interface hashes. Sorting hashes would hide swapped bindings.
-  Append `implements <Interface>` with the declared interface hash for an implementation, then `old` with the
+  Append `implements <Interface>` (or `implements platform <Interface>` for an OS implementation) with the declared interface hash, then `old` with the
   predecessor's layout hash when compiling against old state.
 - [Build associations](channel.md) record image, interface and shader digests. No product embeds `source_hash` or
   `compiler_id`. The cache key identifies the build inputs independently of the resulting bytes.

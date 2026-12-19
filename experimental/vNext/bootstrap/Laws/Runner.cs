@@ -53,8 +53,12 @@ public static class Runner {
     }
 
     public static async Task<int> Main(string[] args) {
+        if (args is ["--example", var name, var directory]) {
+            return ExampleLaws.Machine(name, directory);
+        }
         try {
             _ = Scratch.Run;
+            Puck.Compiler.Lowering.Watched = true;
             return await Run(args);
         } catch (Exception e) {
             Console.WriteLine($"FAIL {e.Message}");

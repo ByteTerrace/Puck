@@ -156,12 +156,20 @@ public sealed partial class Checker {
         var list = new List<Statement>();
         var mine = new List<Variable>();
         var told = false;
+        var previous = 0;
         foreach (var s in block.Nodes) {
+            if (showing) {
+                if (source.Position(s.Span.Start).Line == previous) {
+                    Error("X001", s.Span, "each statement of an example starts on its own line", Insert(s.Span.Start, "\n  "));
+                }
+                previous = source.Position(s.Span.End).Line;
+                list.Add(Report(ExampleReport.Line, Line(s)));
+            }
             if (flow.Dead && !told && s.Kind != SyntaxKind.Error) {
                 told = true;
                 Error("A006", s.Span, "this never runs: the statement before it always leaves", Replace(new Span(s.Span.Start, block.Nodes[^1].Span.End), ""));
             }
-            if (s.Kind == SyntaxKind.Match) {
+            if (!showing && s.Kind == SyntaxKind.Match) {
                 list.AddRange(Match(s, result));
             } else {
                 var made = Statement(s, result, mine);
@@ -220,7 +228,8 @@ public sealed partial class Checker {
                 Error("X001", s.Operator!.Value.Span, "an example stands directly after the function it is of", Stand(s.Span, ""));
                 continue;
             }
-            var f = new FunctionSymbol($"{s.TextOf(n)}.example", s);
+            var f = new FunctionSymbol($"{s.TextOf(n)}.example", s) { Node = "it writes an example report" };
+            f.Parameters.Add(new Variable("example.report", Ty.Ptr, VariableKind.Parameter, s.Span));
             showing = true;
             Code(f, block, Where.Function);
             showing = false;
@@ -228,14 +237,14 @@ public sealed partial class Checker {
             f.Body = f.Body.Append(new Leave(Constant(Ty.U32, 0))).ToArray();
             module.Functions.Add(f);
             if (Beyond(f, []) is { } far) {
-                Error("X002", far.At, $"an example runs alone, and {(far.In == f ? "" : $"'{far.In.Name}' does not: ")}{far.In.Beyond}", Stand(block.Nodes.First(l => l.Span.Start <= far.At.Start && far.At.End <= l.Span.End).Span, ""));
+                Error("X002", far.At, $"an example runs alone, and {(far.In == f ? "" : $"'{far.In.Name}' does not: ")}{far.In.Beyond!.Value.Why}", Stand(block.Nodes.First(l => l.Span.Start <= far.At.Start && far.At.End <= l.Span.End).Span, ""));
             }
         }
     }
 
     /// <summary>The first function an example reaches that goes beyond its module, and where the example calls on the way to it.</summary>
     static (FunctionSymbol In, Span At)? Beyond(FunctionSymbol f, HashSet<FunctionSymbol> seen) =>
-        f.Beyond is not null ? (f, f.OutsideCalls.Select(c => c.Span).FirstOrDefault(f.Syntax.Child(SyntaxKind.Block)!.Value.Nodes[0].Span))
+        f.Beyond is { } reason ? (f, reason.At)
             : f.Calls.Where(c => seen.Add(c.Callee)).Select(c => Beyond(c.Callee, seen) is { } far ? (far.In, c.Span) : ((FunctionSymbol, Span)?)null).FirstOrDefault(x => x is not null);
 
     /// <summary>A line of an example that is no let.</summary>
@@ -246,8 +255,18 @@ public sealed partial class Checker {
         }
         var holds = Coerce(Bind(said, Ty.Bool), Ty.Bool, said.Span);
         Narrow(holds, true);
+        if (holds is Comparison { Op: Cmp.Eq } eq) {
+            // An operand may call or read memory. Save its value once, in evaluation order, before testing it.
+            var (left, a) = Keep(eq.A);
+            var (right, b) = Keep(eq.B);
+            return new Branch(new Sequence(new[] { left, right }, new Comparison(Cmp.Eq, a, b)), Seq<Statement>.Empty,
+                new Statement[] { Report(ExampleReport.Type, Constant(Ty.U32, (int)a.Type.Held!.Kind)),
+                    Report(ExampleReport.Left, a), Report(ExampleReport.Right, b), new Leave(Line(s)) });
+        }
         return holds.Type.IsUnknown ? null : new Branch(holds, Seq<Statement>.Empty, new Statement[] { new Leave(Line(s)) });
     }
+
+    MemoryWrite Report(int offset, Expr value) => new(value.Type, Past(new Read(Whole(current.Parameters[0])), offset), value);
 
     Expr Line(Syntax s) => Constant(Ty.U32, source.Position(s.Span.Start).Line);
 
@@ -364,6 +383,7 @@ public sealed partial class Checker {
         }
         var (left, right) = (s.Nodes[0], s.Nodes[1]);
         if (left.Kind != SyntaxKind.Name && Storing(s.Span, () => PlaceOf(left)) is { } memory) {
+            Turned(left, Uses.Writes);
             return Remember(memory, left, right);
         }
         if (left.Kind != SyntaxKind.Name && InMemory(left) && Unsaid(left)) {
@@ -458,10 +478,14 @@ public sealed partial class Checker {
             }, fix);
             return null;
         }
+        if (v.Kind == VariableKind.State) {
+            Noted(root.Span, "", "state", name, Uses.Reads);
+        }
         var place = Whole(v);
         foreach (var m in chain) {
             var part = s.TextOf(m);
             if (place.Type is Ty.Record r && r.Find(part) is >= 0 and var i) {
+                Noted(m.Span, r, part, Uses.Reads);
                 place = new Place(v, place.Leaf + r.Members.Take(i).Sum(x => x.Type.Leaves.Count()), r.Members[i].Type.Leaves.Count(), -1, r.Members[i].Type);
             } else if (place.Type.Pir is { IsVector: true } vec && part.Length == 1 && "xyzw".IndexOf(part[0]) is >= 0 and var lane && lane < vec.Lanes) {
                 place = new Place(v, place.Leaf, 1, lane, new Ty.Plain(vec.Element));
@@ -471,6 +495,7 @@ public sealed partial class Checker {
                 return null;
             }
         }
+        Turned(s, Uses.Writes);
         return place;
     }
 
@@ -534,6 +559,7 @@ public sealed partial class Checker {
                 } else if (!seen.Add(n.Text)) {
                     Error("N002", n.Span, $"'{n.Text}' has an arm already; each name has one", Stand(arm.Span, ""));
                 } else {
+                    Noted(n.Span, of, n.Text, Uses.Reads);
                     numbers.Add(value.Number);
                 }
             }
