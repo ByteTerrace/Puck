@@ -229,8 +229,8 @@ laws: node/save
 
 bug: a world goes on from the save before its last
 in: src/node/scheduler.puck
-- Bytes.copy(address(node.worlds[i].from), address(node.saver.name), 32)
-+ Bytes.copy(address(node.worlds[i].from), address(node.saver.from), 32)
+- Bytes.copy(address(w.from), name, 32)
++ Bytes.copy(address(w.from), name, 0)
 laws: node/save
 
 bug: a save has the last block of the one before

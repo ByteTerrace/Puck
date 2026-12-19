@@ -116,14 +116,11 @@ struct World {
 
 // A world's play saved as it goes (spec/release.md §4): the tick thread copies an arena into the saves pool, and the save thread stores it.
 struct Saver {
-  word: u32        // 0 free, 1 a copy to store, 2 the stub writes the record with it, 3 done: its answer is for the tick thread
+  word: u32        // 0 free, 1 a copy to store, 2 publishing the checkpoint (quit waits)
   bell: u32        // rung for the save thread
   world: u32
-  answer: u32
   count: u64       // the bytes to store
   room: u64        // the bytes of the pool the worker has committed
-  tick: u64
-  from: [u8; 32] name: [u8; 32]
   body: [u8; 176]
 }
 
@@ -1517,11 +1514,10 @@ fn ring_saver(host: Host, node: &State) {
   host.wake(address(node.saver.bell), 1)
 }
 
-// The tick thread's part, between two ticks: takes the last save's answer, and copies the arena of the world whose save has been due the longest
-// if the save thread is free. Gives the host time the next is due.
+// Between ticks copy the world due longest. While the saver owns the copy it also owns saved, unsaved and from.
 fn save_play(host: Host, node: &State, now: u64, next: u64) -> u64 {
-  if add(u32, address(node.saver.word), 0) == 3 { answered(&node) }
-  let room = add(u64, address(node.saver.room), 0)
+  if add(u32, address(node.saver.word), 0) != 0 { return never }  // the saver rings when done
+  let room = node.saver.room
   if room == 0 { return never }
   var at = never
   var pick: u32 = 0
@@ -1535,7 +1531,6 @@ fn save_play(host: Host, node: &State, now: u64, next: u64) -> u64 {
     }
   }
   if at > now { return at }
-  if add(u32, address(node.saver.word), 0) != 0 { return never }       // the save thread rings when it is done
   // A tick that is due next is not late for a copy, unless there is never a moment free.
   if next != never and next < sat(now + 1000000) and wrap(now - at) < save_every / 4 { return never }
   copied(host, &node, &node.worlds[min(pick, worlds_most - 1)], min(pick, worlds_most - 1), now)
@@ -1551,29 +1546,23 @@ fn copy_arena(host: Host, node: &State, w: &World, g: &Generation, i: u32, now: 
   store(u64, head + 45, w.tick)
   Bytes.copy_wide(saves() + saved_first, arena(&g), u64(g.arena))
   compose(&w, &g, address(node.saver.body))
-  Bytes.copy(address(node.saver.from), address(w.from), 32)
   node.saver.count = u64(g.arena) + 53
-  node.saver.tick = w.tick
   node.saver.world = i
   w.save_at = sat(now + save_every)
   let was = exchange(u32, address(node.saver.word), 1)
   ring_saver(host, &node)
 }
 
-// What the stub answered to the last save, on the tick thread: the world goes on from it or stops asking.
-fn answered(node: &State) {
-  let i = min(node.saver.world, worlds_most - 1)
-  if node.saver.answer == 0 {
-    Bytes.copy(address(node.worlds[i].from), address(node.saver.name), 32)
-    node.worlds[i].saved = node.saver.tick
+// The saver changes from only after the stub claims word 2, so quit either sees the answer or cancels before it can change.
+fn store_copy(host: Host, copy: &Saver, w: &World) {
+  let name = stack(32)
+  let answer = host.save(address(copy.body), address(w.from), saves() + 11, copy.count, address(copy.word), name)
+  if answer == 0 {
+    Bytes.copy(address(w.from), name, 32)
+    w.saved = load(u64, address(copy.body) + 55)
+    w.save_failed = 0
   }
-  if node.saver.answer == 2 or node.saver.answer == 3 { node.worlds[i].unsaved = 1 }
-  let was = exchange(u32, address(node.saver.word), 0)
-}
-
-// Only the save thread writes save_failed. Output may wait on another writer.
-fn report_save(host: Host, w: &World, answer: u32) {
-  if answer == 0 { w.save_failed = 0 }
+  if answer == 2 or answer == 3 { w.unsaved = 1 }
   if answer == 1 and w.save_failed == 0 {
     w.save_failed = 1
     log_world(host, &w, "its play could not be saved now; it goes on, and is saved again in a minute")
@@ -1589,7 +1578,6 @@ fn report_save(host: Host, w: &World, answer: u32) {
 fn end_saves(host: Host, node: &State) {
   if swap_if(u32, address(node.saver.word), 1, 0) == 1 { return }
   while add(u32, address(node.saver.word), 0) == 2 bound 4294967295 { let woken = host.wait(address(node.saver.word), 2, never) }
-  if add(u32, address(node.saver.word), 0) == 3 { answered(&node) }
 }
 
 // Grow and touch the copy space before publishing a plan. A large arena cannot cost a smaller one its saves.
@@ -1678,10 +1666,8 @@ export fn save_thread(host: Host, node: &State, argument: u64) -> u32 {
     let rung = add(u32, address(node.saver.bell), 0)
     let word = address(node.saver.word)
     if add(u32, word, 0) == 1 {
-      node.saver.answer = host.save(address(node.saver.body), address(node.saver.from), saves() + 11, node.saver.count, word, address(node.saver.name))
-      report_save(host, &node.worlds[min(node.saver.world, worlds_most - 1)], node.saver.answer)
-      // The tick thread took the word back if the save was dropped.
-      if swap_if(u32, word, 2, 3) != 2 { let was = swap_if(u32, word, 1, 3) }
+      store_copy(host, &node.saver, &node.worlds[min(node.saver.world, worlds_most - 1)])
+      let was = exchange(u32, word, 0)
       host.wake(word, 1)
       ring_ticks(host, &node)
     }
