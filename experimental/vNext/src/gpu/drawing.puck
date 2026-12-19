@@ -2,8 +2,8 @@
 // buffer for whatever image a view is drawn to. The screen's is a swapchain image, which this module knows nothing of; its own offscreen target is
 // for views that are not the screen, and for reading one back.
 //
-// Pipelines are keyed by their shaders, their push layout and the format they draw to, and refused where the driver says they spill (FRM02).
-// A frame program is prepared into the slot the frame does not draw and taken at a frame boundary, so nothing the frame thread reads is
+// A program slot owns its pipelines, one a pass, by their shaders, the size of their push block and the format they draw to; those that the other
+// slot has too are one. One that the driver says spills is refused (FRM02). A frame program is prepared into the slot the frame does not draw and taken at a frame boundary, so nothing the frame thread reads is
 // rewritten under execute.
 module Drawing
 import Bytes
@@ -12,8 +12,6 @@ import Presents
 import Vk
 
 const none: u32 = 0xFFFFFFFF
-const most_layouts: u32 = 16
-const most_pipelines: u32 = 16
 const most_passes: u32 = 16
 const most_resources: u32 = 64
 const most_groups: u32 = 32
@@ -77,9 +75,8 @@ export struct View {
   shown: u64                         // the world's time this view showed, in 1/65536ths of a tick, 0 with no slot
 }
 
-export struct Layout { digest: [u8; 32] push_size: u32 handle: u64 }
-export struct Pipeline { vertex: [u8; 32] fragment: [u8; 32] layout: u32 format: Vk.Format handle: u64 }
-export struct Use { pipeline: u32 layout: u32 }
+export struct Pipeline { vertex: [u8; 32] fragment: [u8; 32] push: u32 format: Vk.Format handle: u64 }
+export struct Pipelines { of: [Pipeline; most_passes] }
 export struct Image { image: u64 view: u64 }
 export struct Group { alias: u32 types: u32 bytes: u64 memory: u64 }
 
@@ -93,7 +90,7 @@ export struct Prepared {
   half: u64                          // offset of the current fields in the snapshot
   payload: u64                       // bytes to copy for both halves
   schema: [u8; 32]                   // and their schema
-  uses: [Use; most_passes]
+  uses: Pipelines                    // each pass's, none where its handle is 0
   images: [Image; most_resources]    // each frame resource's
   memory: [Group; most_groups]       // one allocation for each alias group
 }
@@ -109,14 +106,12 @@ export struct Offscreen {
   pixels: ptr                        // the buffer's, mapped
 }
 
-/// The swapchain worker writes layouts, pipelines and a program slot while it prepares, and the slot's number reaches the frame thread last
+/// The swapchain worker writes layouts, made and a program slot while it prepares, and the slot's number reaches the frame thread last
 /// (src/node/frames.puck). The frame thread reads those and writes its view and mismatched. Offscreen laws use the same command pool
 /// and queue on the recording thread, serially with any window calls. Opening supplies their command buffer and fence.
 export struct Block {
-  layouts: [Layout; most_layouts]
-  pipelines: [Pipeline; most_pipelines]
-  layout_count: u32
-  pipeline_count: u32
+  layouts: [u64; 33]                 // the pipeline layout for each size of push block, in words; 0 until one is asked for
+  made: Pipelines                    // of the program being prepared
   programs: [Prepared; 2]
   mismatched: u32                    // how many views met a slot of another schema (FRM09)
   offscreen: Offscreen
@@ -271,6 +266,7 @@ fn buffer_barrier(d: &Device.Block, commands: ptr, before: Scope, after: Scope, 
 /// How preparing a frame program ended.
 export enum Outcome: u32 {
   ready = 0
+  absent = 1                         // the store gave nothing
   spills = 2                         // FRM02
   truncated = 4                      // FRM04
   not_a_program = 5                  // FRM05
@@ -279,27 +275,21 @@ export enum Outcome: u32 {
   no_memory = 8                      // or no frame resource
 }
 
-/// The pipeline layout for a push layout descriptor and size: one push range, VERTEX | FRAGMENT. Its place, or none.
-fn layout_for(d: &Device.Block, w: &Block, digest: ptr, push_size: u32) -> u32 {
-  let n = min(w.layout_count, most_layouts)
-  for i in 0..n bound 16 {
-    if digest_equal(address(w.layouts[i].digest), digest) and w.layouts[i].push_size == push_size { return i }
-  }
-  if n == most_layouts { return none }
+/// The pipeline layout for a push block of so many bytes: one push range, VERTEX | FRAGMENT. 0 when there is none.
+fn layout_for(d: &Device.Block, w: &Block, push: u32) -> u64 {
+  let k = min(push / 4, most_push / 4)
+  if w.layouts[k] != 0 { return w.layouts[k] }
   let range = stack(size(Vk.PushConstantRange))
   Vk.PushConstantRange(range).stageFlags = Vk.ShaderStageFlags.vertex | Vk.ShaderStageFlags.fragment
-  Vk.PushConstantRange(range).size = push_length(push_size)
+  Vk.PushConstantRange(range).size = push
   let info = stack(size(Vk.PipelineLayoutCreateInfo))
   Vk.startPipelineLayoutCreateInfo(&Vk.PipelineLayoutCreateInfo(info))
-  if push_size > 0 {
+  if push > 0 {
     Vk.PipelineLayoutCreateInfo(info).pushConstantRangeCount = 1
     Vk.PipelineLayoutCreateInfo(info).pPushConstantRanges = range
   }
-  if Vk.createPipelineLayout(&d.vk, &Vk.PipelineLayoutCreateInfo(info), address(w.layouts[n].handle)) != Vk.Result.success { return none }
-  Bytes.copy(address(w.layouts[n].digest), digest, 32)
-  w.layouts[n].push_size = push_size
-  w.layout_count = n + 1
-  return n
+  let made = Device.created(Vk.createPipelineLayout(&d.vk, &Vk.PipelineLayoutCreateInfo(info), address(w.layouts[k])), address(w.layouts[k]))
+  return w.layouts[k]
 }
 
 /// A push block's size as Vulkan takes it: a multiple of 4.
@@ -334,32 +324,52 @@ struct PipelineCall {
   modules: [u64; 2]
 }
 
-/// A graphics pipeline for a pass's shaders, layout and the target format, keyed by them: its place in out. One that the driver says spills (FRM02)
-/// is destroyed and not kept, so it is refused each time it is asked for.
-fn pipeline_for(host: Host, d: &Device.Block, w: &Block, pass: &Pass, number: u32, layout: u32, format: Vk.Format, out: &Use) -> Outcome {
-  out.layout = layout
-  let n = min(w.pipeline_count, most_pipelines)
-  for i in 0..n bound 16 {
-    let shaders = digest_equal(address(w.pipelines[i].vertex), address(pass.vertex)) and digest_equal(address(w.pipelines[i].fragment), address(pass.fragment))
-    if shaders and w.pipelines[i].layout == layout and w.pipelines[i].format == format {
-      out.pipeline = i
-      return Outcome.ready
-    }
-  }
-  if n == most_pipelines { return Outcome.refused }
-  let made = address(w.pipelines[n].handle)
-  if not make_pipeline(host, &d, &pass, w.layouts[layout & 15].handle, format, made, &PipelineCall(stack(size(PipelineCall)))) { return Outcome.refused }
-  if d.features & Device.Features.statistics != Device.Features.none and spilled(host, &d, w.pipelines[n].handle, number, &StatisticsCall(stack(size(StatisticsCall)))) {
-    Vk.destroyPipeline(&d.vk, w.pipelines[n].handle)
+/// The pipeline for a pass's shaders, push block and target format into out: one that either slot or this program has already, else a new one.
+/// One that the driver says spills (FRM02) is destroyed and not kept, so it is refused each time it is asked for.
+fn pipeline_for(host: Host, d: &Device.Block, w: &Block, pass: &Pass, number: u32, format: Vk.Format, out: &Pipeline) -> Outcome {
+  let push = push_length(pass.push_size)
+  if find(&w.made, &pass, push, format, &out) or find(&w.programs[0].uses, &pass, push, format, &out) or find(&w.programs[1].uses, &pass, push, format, &out) { return Outcome.ready }
+  let layout = layout_for(&d, &w, push)
+  let made = stack(8)
+  if layout == 0 or not make_pipeline(host, &d, &pass, layout, format, made, &PipelineCall(stack(size(PipelineCall)))) { return Outcome.refused }
+  if d.features & Device.Features.statistics != Device.Features.none and spilled(host, &d, load(u64, made), number, &StatisticsCall(stack(size(StatisticsCall)))) {
+    Vk.destroyPipeline(&d.vk, load(u64, made))
     return Outcome.spills
   }
-  Bytes.copy(address(w.pipelines[n].vertex), address(pass.vertex), 32)
-  Bytes.copy(address(w.pipelines[n].fragment), address(pass.fragment), 32)
-  w.pipelines[n].layout = layout
-  w.pipelines[n].format = format
-  w.pipeline_count = n + 1
-  out.pipeline = n
+  Bytes.copy(address(out.vertex), address(pass.vertex), 32)
+  Bytes.copy(address(out.fragment), address(pass.fragment), 32)
+  out.push = push
+  out.format = format
+  out.handle = load(u64, made)
   return Outcome.ready
+}
+
+fn find(among: &Pipelines, pass: &Pass, push: u32, format: Vk.Format, out: &Pipeline) -> bool {
+  for i in 0..most_passes {
+    if among.of[i].handle == 0 or among.of[i].push != push or among.of[i].format != format { continue }
+    if digest_equal(address(among.of[i].vertex), address(pass.vertex)) and digest_equal(address(among.of[i].fragment), address(pass.fragment)) {
+      Bytes.copy(address(out.vertex), address(among.of[i].vertex), size(Pipeline))
+      return true
+    }
+  }
+  return false
+}
+
+fn holds(among: &Pipelines, handle: u64) -> bool {
+  for i in 0..most_passes { if among.of[i].handle == handle { return true } }
+  return false
+}
+
+/// The pipelines just made become the slot's, and what it had that neither they nor the other slot have is destroyed.
+fn take_pipelines(d: &Device.Block, w: &Block, which: u32) {
+  for i in 0..most_passes {
+    let handle = w.programs[which & 1].uses.of[i].handle
+    if handle == 0 or holds(&w.made, handle) or holds(&w.programs[wrap(which + 1) & 1].uses, handle) { continue }
+    Vk.destroyPipeline(&d.vk, handle)
+    for j in 0..most_passes { if w.programs[which & 1].uses.of[j].handle == handle { w.programs[which & 1].uses.of[j].handle = 0 } }
+  }
+  Bytes.copy(address(w.programs[which & 1].uses), address(w.made), size(Pipelines))
+  Bytes.fill(address(w.made), 0, size(Pipelines))
 }
 
 fn make_pipeline(host: Host, d: &Device.Block, pass: &Pass, layout: u64, format: Vk.Format, out: ptr, a: &PipelineCall) -> bool {
@@ -505,18 +515,42 @@ fn barrier_count(pass: ptr) -> u32 { return min(load(u32, source(pass, source_co
 fn barrier(pass: ptr, i: u32) -> ptr { return source(pass, source_count(pass)) + 4 + u64(i) * size(Barrier) }
 fn pass_after(pass: ptr) -> ptr { return barrier(pass, barrier_count(pass)) }
 
-/// Prepares a frame program into slot which (0 or 1), which the frame must not be drawing: the slot's earlier program, its frame resources and
-/// their memory, are released first. For presenting: its pipelines, each keyed by its layout descriptor and built here, never on the frame thread,
-/// and its frame resources, one allocation for each alias group. present and schema are the plan's present fields' size and schema (spec/plan.md
-/// §2), which every slot read must match.
+/// Prepares a frame program into slot which (0 or 1), which the frame must not be drawing. For presenting: its pipelines, built here, never on
+/// the frame thread, and its frame resources, one allocation for each alias group; what the slot held and this program does not use is released.
+/// present and schema are the plan's present fields' size and schema (spec/plan.md §2), which every slot read must match. Where it is refused the
+/// slot is empty, and the log says why (FRM10).
 export fn prepare(host: Host, d: &Device.Block, w: &Block, which: u32, program: ptr, length: u64, present: u32, schema: ptr) -> Outcome {
-  return prepare_into(host, &d, &w, &w.programs[which & 1], program, length, present, schema)
+  release(&d, &w.programs[which & 1])
+  let made = if program == null then Outcome.absent else prepare_into(host, &d, &w, &w.programs[which & 1], program, length, present, schema)
+  take_pipelines(&d, &w, which)
+  if made != Outcome.ready {
+    release(&d, &w.programs[which & 1])
+    take_pipelines(&d, &w, which)
+    say_refused(host, made)
+  }
+  return made
+}
+
+fn say_refused(host: Host, why: Outcome) {
+  let line = stack(512)
+  var n = put(line, 0, "FRM10: this frame program is not drawn: ")
+  match why {
+    ready { }
+    absent { n = put(line, n, "the store does not have it") }
+    spills { n = put(line, n, "a pipeline spills (FRM02)") }
+    truncated { n = put(line, n, "its bytes are cut short") }
+    not_a_program { n = put(line, n, "it is not one, or is from a newer composer") }
+    unsupported { n = put(line, n, "it has a pass that this engine cannot run, or more than 16") }
+    refused { n = put(line, n, "a shader is missing, or the driver makes no pipeline of it") }
+    no_memory { n = put(line, n, "the driver gives no memory for its resources") }
+  }
+  host.log(line, put(line, n, "; the one before it is drawn on"))
 }
 
 fn prepare_into(host: Host, d: &Device.Block, w: &Block, s: &Prepared, program: ptr, length: u64, present: u32, schema: ptr) -> Outcome {
-  release(&d, &s)
   if length < size(Program) { return Outcome.truncated }
   if Program(program).magic != program_magic or Program(program).target != 1 { return Outcome.not_a_program }
+  if Program(program).passes > most_passes { return Outcome.unsupported }
   let fields = min(present, u32(most_present))
   s.stride = Presents.stride(fields)
   s.half = Presents.half(fields)
@@ -527,27 +561,22 @@ fn prepare_into(host: Host, d: &Device.Block, w: &Block, s: &Prepared, program: 
   for i in 0..n bound 16 {
     let offset = wrap(u64(pass) - u64(program))
     if offset > length or wrap(length - offset) < size(Pass) { return Outcome.truncated }
-    let made = prepare_pass(host, &d, &w, program, &Pass(pass), i, &s.uses[i])
+    let made = prepare_pass(host, &d, &w, program, &Pass(pass), i, &w.made.of[i])
     if made != Outcome.ready { return made }
     pass = pass_after(pass)
   }
   s.constants = pass
   s.passes = n
-  if not allocate(&d, &s, program) {
-    release(&d, &s)
-    return Outcome.no_memory
-  }
+  if not allocate(&d, &s, program) { return Outcome.no_memory }
   s.program = program
   return Outcome.ready
 }
 
-fn prepare_pass(host: Host, d: &Device.Block, w: &Block, program: ptr, pass: &Pass, number: u32, out: &Use) -> Outcome {
+fn prepare_pass(host: Host, d: &Device.Block, w: &Block, program: ptr, pass: &Pass, number: u32, out: &Pipeline) -> Outcome {
   if pass.kind != 1 { return Outcome.unsupported }
-  let layout = layout_for(&d, &w, address(pass.push_layout), pass.push_size)
-  if layout == none { return Outcome.refused }
-  if pass.target == screen { return pipeline_for(host, &d, &w, &pass, number, layout, d.format, &out) }
+  if pass.target == screen { return pipeline_for(host, &d, &w, &pass, number, d.format, &out) }
   if pass.target >= resource_count(program) or Resource(resource(program, pass.target)).kind != Kind.image { return Outcome.unsupported }
-  return pipeline_for(host, &d, &w, &pass, number, layout, vk_format(Resource(resource(program, pass.target)).format), &out)
+  return pipeline_for(host, &d, &w, &pass, number, vk_format(Resource(resource(program, pass.target)).format), &out)
 }
 
 // ---- prepare: frame resources
@@ -624,7 +653,7 @@ fn allocate_memory(d: &Device.Block, allowed: u32, asked: Vk.MemoryPropertyFlags
   return Device.created(Vk.allocateMemory(&d.vk, &Vk.MemoryAllocateInfo(info), out), out)
 }
 
-/// A program slot's frame resources destroyed and their memory freed; the slot is then empty.
+/// A program slot's frame resources destroyed and their memory freed; it is then empty, but for its pipelines.
 fn release(d: &Device.Block, s: &Prepared) {
   for i in 0..most_resources {
     if s.images[i].view != 0 { Vk.destroyImageView(&d.vk, s.images[i].view) }
@@ -779,7 +808,7 @@ fn record(host: Host, d: &Device.Block, w: &Block, s: &Prepared, v: &View, regio
     if into == screen or into < resource_count(s.program) {
       begin_pass(&d, v.commands, &Pass(pass), &a)
       if i != 0 { for j in 0..16 { a.push[j] = 0 } }   // the first pass has the zeroed stack
-      if push_bytes(&s, pass, &copy, alpha, address(a.push)) { draw(&d, &w, v.commands, &Pass(pass), &s.uses[i], &a) }
+      if push_bytes(&s, pass, &copy, alpha, address(a.push)) { draw(&d, &w, v.commands, &Pass(pass), &s.uses.of[i], &a) }
       Vk.cmdEndRendering(&d.vk, v.commands)
     }
     if into < resource_count(s.program) { drawn = drawn | bit }
@@ -815,15 +844,15 @@ fn begin_pass(d: &Device.Block, commands: ptr, pass: &Pass, a: &PassCall) {
 }
 
 /// A pass's draw, over all of its target.
-fn draw(d: &Device.Block, w: &Block, commands: ptr, pass: &Pass, through: &Use, a: &PassCall) {
-  Vk.cmdBindPipeline(&d.vk, commands, Vk.PipelineBindPoint.graphics, w.pipelines[through.pipeline & 15].handle)
+fn draw(d: &Device.Block, w: &Block, commands: ptr, pass: &Pass, through: &Pipeline, a: &PassCall) {
+  Vk.cmdBindPipeline(&d.vk, commands, Vk.PipelineBindPoint.graphics, through.handle)
   a.viewport = Vk.Viewport(x = 0, y = 0, width = f32(a.into.width), height = f32(a.into.height), minDepth = 0, maxDepth = 1)
   Vk.cmdSetViewport(&d.vk, commands, 0, 1, &a.viewport)
   a.scissor.extent.width = a.into.width
   a.scissor.extent.height = a.into.height
   Vk.cmdSetScissor(&d.vk, commands, 0, 1, &a.scissor)
   if pass.push_size > 0 {
-    Vk.cmdPushConstants(&d.vk, commands, w.layouts[through.layout & 15].handle, Vk.ShaderStageFlags.vertex | Vk.ShaderStageFlags.fragment, 0, push_length(pass.push_size), address(a.push))
+    Vk.cmdPushConstants(&d.vk, commands, w.layouts[min(through.push / 4, 32)], Vk.ShaderStageFlags.vertex | Vk.ShaderStageFlags.fragment, 0, through.push, address(a.push))
   }
   Vk.cmdDraw(&d.vk, commands, pass.vertices, pass.instances, 0, 0)
 }
@@ -957,16 +986,13 @@ fn submit_view(d: &Device.Block, commands: ptr, fence: u64, a: &ViewSubmission) 
 
 // ---- the end
 
-/// Destroys the pipelines and their layouts.
-export fn close_pipelines(d: &Device.Block, w: &Block) {
-  for i in 0..min(w.pipeline_count, most_pipelines) bound 16 { Vk.destroyPipeline(&d.vk, w.pipelines[i].handle) }
-  for i in 0..min(w.layout_count, most_layouts) bound 16 { Vk.destroyPipelineLayout(&d.vk, w.layouts[i].handle) }
-}
-
-/// Releases both program slots and the offscreen target.
-export fn close_programs(d: &Device.Block, w: &Block) {
-  release(&d, &w.programs[0])
-  release(&d, &w.programs[1])
+/// Releases both program slots, the pipeline layouts and the offscreen target.
+export fn close(d: &Device.Block, w: &Block) {
+  for k in 0..2 {
+    release(&d, &w.programs[k])
+    take_pipelines(&d, &w, k)
+  }
+  for i in 0..33 { if w.layouts[i] != 0 { Vk.destroyPipelineLayout(&d.vk, w.layouts[i]) } }
   release_target(&d, &w.offscreen)
 }
 
