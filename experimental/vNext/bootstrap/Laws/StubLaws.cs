@@ -2028,5 +2028,17 @@ public static partial class StubLaws {
         var request = "";
         await Serve(head => { request = head; return "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n"; }, Fetch);
         Assert.Equal($"GET /o/{name} HTTP/1.1\r\nHost: 127.0.0.1:", request[..(request.IndexOf("Host: ", StringComparison.Ordinal) + 16)], "the request line and Host the stub sends");
+        RangeIntoLargeBuffer(at, Digest.Of(bytes).Bytes.ToArray(), bytes[1000..1005]);
+    }
+
+    static unsafe void RangeIntoLargeBuffer(string at, byte[] digest, byte[] expected) {
+        var merged = Compiler.X64.Linker.Merge(StubCode.AllModules);
+        using var code = Native.Load(merged, ["Http.range"], merged.Externals.Where(e => e.Library.Length > 0)
+            .ToDictionary(e => e.Name, e => System.Runtime.InteropServices.NativeLibrary.GetExport(System.Runtime.InteropServices.NativeLibrary.Load(e.Library), e.Symbol)));
+        var (server, into, info) = (Encoding.ASCII.GetBytes(at + "\0"), new byte[16], new byte[128]);
+        fixed (byte* s = server, d = digest, b = into, r = info) {
+            Assert.Equal(0L, code.Call("Http.range", (nint)s, (nint)d, 1000L, 1004L, (nint)b, 1L << 32, (nint)r), "a small body fits a capacity of 4 GiB");
+        }
+        Assert.Bytes(expected, into[..expected.Length], "the ranged bytes read into it");
     }
 }
