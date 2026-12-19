@@ -24,6 +24,7 @@ foreign sysv "libc.so.6" {
   fn sys_munmap(address: ptr, length: u64) -> i32 as "munmap" version "GLIBC_2.2.5"
   fn sys_madvise(address: ptr, length: u64, advice: i32) -> i32 as "madvise" version "GLIBC_2.2.5"
   fn sys_chmod(path: ptr, mode: u32) -> i32 as "chmod" version "GLIBC_2.2.5"
+  fn sys_lstat(path: ptr, status: ptr) -> i32 as "lstat" version "GLIBC_2.33"
   fn sys_readlink(path: ptr, buffer: ptr, size: u64) -> i64 as "readlink" version "GLIBC_2.2.5"
   fn sys_pipe(fds: ptr) -> i32 as "pipe" version "GLIBC_2.2.5"
   fn sys_fork() -> i32 as "fork" version "GLIBC_2.2.5"
@@ -170,8 +171,21 @@ export fn remove(path: ptr) -> bool { return sys_unlink(path) == 0 }
 
 foreign puck { fn owned_file(name: ptr) -> bool }
 
-// Remove only the store's temporary files, never directories. The directory path is at most 700 bytes.
-export fn remove_files(path: ptr, owned: ptr) {
+// When the file at path was last written, by its file system's clock, in seconds since 1970; 0 when that cannot be had.
+fn written(path: ptr) -> u64 {
+  let status = stack(144)      // struct stat: st_mtim at 88
+  if sys_lstat(path, status) != 0 { return 0 }
+  return load(u64, status + 88)
+}
+
+// Remove only the store's temporary files, never directories. The directory path is at most 700 bytes. With a path at beside, only those
+// last written more than a day before the file there.
+export fn remove_files(path: ptr, owned: ptr, beside: ptr) {
+  var now: u64 = 0
+  if u64(beside) != 0 {
+    now = written(beside)
+    if now == 0 { return }
+  }
   let directory = sys_opendir(path)
   if u64(directory) == 0 { return }
   let name = stack(1024)
@@ -188,6 +202,10 @@ export fn remove_files(path: ptr, owned: ptr) {
     for k in 0..256 {
       store(u8, name + n + 1 + u64(k), load(u8, found + 19 + u64(k)))
       if load(u8, found + 19 + u64(k)) == 0 { break }
+    }
+    if now != 0 {
+      let last = written(name)
+      if last == 0 or sat(last + 86400) >= now { continue }
     }
     remove(name)
   }

@@ -211,8 +211,10 @@ export fn remove(path: ptr) -> bool { return DeleteFileA(path) != 0 }
 
 foreign puck { fn owned_file(name: ptr) -> bool }
 
-// Remove only the store's temporary files, never directories. The directory path is at most 700 bytes.
-export fn remove_files(path: ptr, owned: ptr) {
+// Remove only the store's temporary files, never directories. The directory path is at most 700 bytes. beside is
+// for a file system without locks, which Windows has none of (cannot_lock): with it nothing is removed.
+export fn remove_files(path: ptr, owned: ptr, beside: ptr) {
+  if u64(beside) != 0 { return }
   let name = stack(1024)
   var n: u64 = 0
   while n < 700 and load(u8, path + n) != 0 bound 700 {

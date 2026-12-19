@@ -136,6 +136,41 @@ public static partial class StubLaws {
         }
     }
 
+    /// <summary>
+    /// Where no lock can say that nobody else is in the store, a launch takes from tmp only what is the updater's by name and was last written more
+    /// than a day ago, by the file system's clock and not the machine's (spec/channel.md §4): what a live writer has there is younger.
+    /// </summary>
+    [Law("stub/lockless-sweep", Slow = true, Most = 160)]
+    public static void LocklessSweep() {
+        if (!OperatingSystem.IsLinux()) {
+            throw new LawFailure("not run: flock is Linux's");
+        }
+        var os = File.ReadAllText(Path.Combine(Src, "stub", "linux", "os.puck"));
+        const string flock = "sys_flock(file, operation) == 0", time = "load(u64, status + 88)";
+        Assert.Equal(2, os.Split(flock).Length, $"'{flock}' is in the os module once");
+        Assert.Equal(2, os.Split(time).Length, $"'{time}' is in the os module once");
+        // The second file system's clock is ten years behind the machine's.
+        foreach (var (what, clock) in new[] { ("the machine's clock", time), ("a server's clock", $"wrap({time} - 315360000)") }) {
+            var system = os.Replace(flock, "failing() == 0", StringComparison.Ordinal).Replace(time, clock, StringComparison.Ordinal) + "\n\nfn failing() -> i32 {\n  store(i32, sys_errno(), 37)\n  return -1\n}\n";
+            var selector = FaultyProgram("sweeping-selector", "Selector", '-', SelectorFiles, system: system);
+            var store = Fresh("lockless-sweep");
+            var tmp = Directory.CreateDirectory(Path.Combine(store, "tmp")).FullName;
+            string Made(string name, double hours) {
+                var path = Path.Combine(tmp, name);
+                File.WriteAllText(path, name);
+                File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddHours(-hours));
+                return name;
+            }
+            string Ours(char digit, int digits) => "puck-" + new string(digit, digits);
+            string[] stay = [Made(Ours('a', 32), 0), Made(Ours('b', 32), 23), Made(Ours('c', 64), 23), Made("player.txt", 48), Made("puck-notes", 24 * 400)];
+            _ = Made(Ours('d', 32), 48);
+            _ = Made(Ours('e', 64), 25);
+            var ran = RunExe(selector, store);
+            Assert.Equal(string.Join(' ', stay.Order(StringComparer.Ordinal)), string.Join(' ', Directory.GetFiles(tmp).Select(f => Path.GetFileName(f)!).Order(StringComparer.Ordinal)),
+                $"by {what}, what is ours and older than a day goes and nothing else; it said {ran.Output}");
+        }
+    }
+
     [LawSource]
     static IEnumerable<Law> PlantedDisk() {
         if (Environment.GetEnvironmentVariable(DiskVariable) == "1") {

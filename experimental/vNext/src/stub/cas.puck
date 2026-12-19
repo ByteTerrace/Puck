@@ -103,6 +103,18 @@ fn temporary_name(name: ptr) -> bool {
   return program and Bytes.unhex(scratch, name + 5, 32)
 }
 
+// Where nobody can know to be alone in the store, a live writer's file is told by its age: it was written to within a day. A file made here
+// and now says what the file system's clock shows, which may be a server's.
+fn sweep_old(root: ptr, tmp: ptr) {
+  let path = stack(1024)
+  if not temporary_path(root, path) { return }
+  let file = Os.open_new(path)
+  if file == 0 { return }
+  Os.close(file)
+  Os.remove_files(tmp, address(temporary_name), path)
+  Os.remove(path)
+}
+
 // Enters the store at root, for as long as this process runs: what a writer that was killed left under tmp is removed, when nobody else is
 // in the store to be writing there. <root>/open is held for that by one process alone, and then by every one that uses the store together.
 export fn enter(root: ptr) {
@@ -110,14 +122,11 @@ export fn enter(root: ptr) {
   let n = Bytes.append(path, 0, root)
   Bytes.append(path, u32(min(n, 512)), "/open")
   let alone = Os.lock_file(path)
-  if alone != 0 and Os.cannot_lock() {
-    // Nobody can know to be alone here, so what a killed writer left stays.
-    Os.close(alone)
-  } else if alone != 0 {
+  if alone != 0 {
     let tmp = stack(1024)
     Bytes.append(tmp, 0, root)
     Bytes.append(tmp, u32(min(n, 512)), "/tmp")
-    Os.remove_files(tmp, address(temporary_name))
+    if Os.cannot_lock() { sweep_old(root, tmp) } else { Os.remove_files(tmp, address(temporary_name), null) }
     Os.close(alone)
   }
   let from = Os.now_ns()
@@ -280,15 +289,21 @@ export fn may_follow(root: ptr, name: ptr) -> bool {
 // Ends a view open_object gave.
 export fn drop(view: ptr) { Os.release(view) }
 
-// Starts a writer in the 1,024 bytes at writer: a fresh temporary file under <root>/tmp.
-export fn begin(root: ptr, writer: ptr) -> bool {
-  if not ensure(root) { return false }
+// A fresh name under <root>/tmp, to path.
+fn temporary_path(root: ptr, path: ptr) -> bool {
   let random = stack(16)
   if not Os.random(random, 16) { return note("random for", root) }
-  let path = writer + 128
   let n = Bytes.append(path, 0, root)
   let m = Bytes.append(path, u32(min(n, 512)), "/tmp/puck-")
   Bytes.hex(path + min(m, 700), random, 16)
+  return true
+}
+
+// Starts a writer in the 1,024 bytes at writer: a fresh temporary file under <root>/tmp.
+export fn begin(root: ptr, writer: ptr) -> bool {
+  if not ensure(root) { return false }
+  let path = writer + 128
+  if not temporary_path(root, path) { return false }
   let file = Os.open_new(path)
   if file == 0 { return note("create", path) }
   store(u64, writer, file)
