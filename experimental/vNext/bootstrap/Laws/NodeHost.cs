@@ -477,6 +477,13 @@ public sealed unsafe class NodeHost : IDisposable {
 
     public ulong Now => real ? 1_000_000_000 + (ulong)watch.Elapsed.TotalNanoseconds : clock;
 
+    internal bool OnTickThread => Thread.CurrentThread == main;
+
+    internal void Sleep(ulong duration) {
+        uint word = 0;
+        Wait((nint)(&word), 0, duration);
+    }
+
     uint Wait(nint address, uint expected, ulong timeout) {
         lock (gate) {
             if (Volatile.Read(ref *(uint*)address) != expected) {
