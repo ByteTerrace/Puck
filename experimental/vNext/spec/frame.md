@@ -1,63 +1,61 @@
 # Frame
 
-The GPU shader subset, std430 push layouts, the `PUCKFRM` frame program, the Vulkan 1.3 executor and present pacing
-(`bootstrap/Formats/FrameProgram.cs`). v1 defines one executor (Vulkan 1.3) and one GPU code target (`1`, SPIR-V 1.6);
-a world plan names one frame program per code target (`spec/plan.md` §2). Open: additional GPU executors and targets,
-and `VK_KHR_wayland_surface`.
+A frame program names resources and passes in engine terms. The executor turns them into Vulkan 1.3 calls.
+A world plan names one program per GPU code target (`plan.md` §2). Target 1 uses SPIR-V 1.6.
+Open: other executors, code targets and native Wayland surfaces.
 
 ## 1. The Vulkan executor
 
 - **Core and extensions:** Vulkan 1.3 with `dynamicRendering` and `synchronization2` enabled, using no render passes or
   framebuffers; instance extensions `VK_KHR_surface` with `VK_KHR_win32_surface` or `VK_KHR_xcb_surface`, and device
-  extension `VK_KHR_swapchain`. Optional extensions used when reported: `VK_KHR_present_id2` and `VK_KHR_present_wait2`
-  (with no v1 fallback, and never waiting on a retired swapchain), `VK_EXT_present_timing` (where the surface reports
-  `IMAGE_FIRST_PIXEL_OUT`) with `VK_KHR_calibrated_timestamps`, `VK_EXT_swapchain_maintenance1` (with
-  `VK_EXT_surface_maintenance1` and `VK_KHR_get_surface_capabilities2`) for present fences, and
-  `VK_KHR_pipeline_executable_properties` (§2). All entry points load via `vkGetInstanceProcAddr` and
-  `vkGetDeviceProcAddr` through generated `src/gpu/vulkan.puck` (`bootstrap/Vulkan`).
+  extension `VK_KHR_swapchain`. Use the first presenting graphics device meeting the version requirement.
+  `VK_EXT_surface_maintenance1` and `VK_KHR_get_surface_capabilities2` enable checks for optional features.
+  Enable `VK_KHR_present_id2` and `VK_KHR_present_wait2` together when device and surface support both. Only then
+  probe `VK_EXT_present_timing` for `IMAGE_FIRST_PIXEL_OUT`. Use `VK_EXT_swapchain_maintenance1` for present fences
+  and `VK_KHR_pipeline_executable_properties` for statistics when available. Load calls via `vkGetInstanceProcAddr`
+  and `vkGetDeviceProcAddr`. Only `bootstrap/Vulkan` generates Vulkan declarations (`src/gpu/vulkan.puck`).
 - **Swapchain and semaphores:** `FIFO`, `SRGB_NONLINEAR`, usage `COLOR_ATTACHMENT`, format `B8G8R8A8_SRGB`, else
-  `R8G8B8A8_SRGB`, else `B8G8R8A8_UNORM`, requesting `minImageCount + 1` images capped at nonzero `maxImageCount`. Each
+  `R8G8B8A8_SRGB`, else `B8G8R8A8_UNORM`, requesting `minImageCount + 1` images capped at 8 and any nonzero `maxImageCount`. Each
   swapchain image owns one present-wait semaphore, reused only after that image's present fence signals or after that
-  same image is re-acquired and waited on.
+  same image is re-acquired and waited on. Acquiring any other image says nothing about its completion.
 - **Swapchain replacement:** always runs on a worker thread, never on the frame thread, and never calls
   `vkDeviceWaitIdle`. A platform size event rebuilds only when the surface's current extent differs from the
-  swapchain's; `VK_SUBOPTIMAL_KHR` rebuilds once for that swapchain; `VK_ERROR_OUT_OF_DATE_KHR` always rebuilds. The
-  frame thread hands `oldSwapchain` over at the end of the frame and skips further acquisitions after a timeout until
-  the worker answers. A failed `vkCreateSwapchainKHR` retires `oldSwapchain`, so retries pass none; surface loss asks
-  `Os` for a new surface while keeping the old surface until its last swapchain is destroyed. A swapchain that never
-  presented retires on handover; otherwise it retires after all its present fences signal plus two later presents (or
-  after the fallback timeline). Destruction holds a frame-boundary gate word (100 ms max wait on the frame thread) so
-  layers never see `vkDestroySwapchainKHR` concurrently with acquire or present. Each Vulkan queue is used from one
-  thread at a time.
-- Open: `observe` in `src/gpu/timing.puck` can wait on a replaced swapchain before `begin_frame` switches; `submit` in
-  `src/gpu/gpu.puck` signals the fallback timeline at `COLOR_ATTACHMENT_OUTPUT` before `ALL_COMMANDS`; `device.puck`
-  does not filter `driverID` and probes `VK_EXT_present_timing` only when `present_id2` and `present_wait2` are present.
+  swapchain's. Rebuild once per suboptimal chain even if the extent matches (xcb can keep reporting it), and always
+  on `VK_ERROR_OUT_OF_DATE_KHR`. Hand over `oldSwapchain` at frame end and suspend acquisition until the worker answers,
+  even if the ten 100 ms waits expire. Creation retires the old chain even on failure, so retry without a predecessor.
+  On surface loss check the new surface against queue, format and present features. Keep the old surface until its
+  last chain is destroyed. A never-presented chain is released at handover. Otherwise release after two later presents.
+  Destroy the released chain, views and semaphores once all present fences signal or, without fences, the timeline
+  reaches its last frame. Hold the frame gate from `begin_frame` through present and exclusively for destruction
+  (100 ms frame wait limit). Layers can otherwise free state inside an acquire or present. Serialize each queue.
+Open: prevent `observe` waiting on a retired chain and ensure completion without fences. The fallback timeline signals at `COLOR_ATTACHMENT_OUTPUT`, before the final transition is guaranteed complete.
 
 ## 2. The GPU subset
 
-`GpuRules.cs` enforces these rules on every SPIR-V module (`FRM01`):
+`bootstrap/SpirV/GpuRules.cs` checks emitted modules (`FRM01`). Validation alone allows calls and dynamic local indexing.
 - Target 1 emits SPIR-V 1.6 with `Shader`, `Logical` addressing, `GLSL450`, and one entry point `main` whose interface
   lists every referenced global variable, push constants included.
-- Every helper call is inlined (`OpFunctionCall` is forbidden), `OpSRem` and `OpSMod` are forbidden, and every index
-  into a `Function`-storage array (including nested access chains) is an in-range constant.
-- Divisors are proved non-zero (and not `MIN / -1` for `OpSDiv`), and shift counts are proved in `[0, 31]` (a constant,
-  or a value masked by one).
-- Graphics stages write no storage, compute writes are proved disjoint across invocations, and v1 uses no atomics or
-  subgroup operations.
+- Inline all calls. `OpFunctionCall` has caused device loss. Require in-range constant indices for `Function` arrays,
+  including nested access chains, to avoid spills. Negative operands make signed remainder unreliable, so forbid
+  `OpSRem` and `OpSMod`.
+- Integer divisors must be nonzero constants in every lane and signed divisors must also exclude −1. A shift
+  count must be a constant in `[0, 31]` or ANDed with such a constant. PIR lowering is stricter (`pir.md` §6).
+- The emitter generates no storage writes, atomics or subgroup operations.
+Open: before allowing compute writes, prove each invocation's writes disjoint from every other invocation's reads and writes.
+Open: lower masked shifts, rewrite proved nonnegative signed `%` as unsigned and diagnose other signed `%` and saturating arithmetic in shader source.
+Open: run `spirv-val --target-env vulkan1.3` at publication. The laws run it and report validator errors as `FRM08`.
 
-Every blob must also pass `spirv-val --target-env vulkan1.3` (`FRM08`). At prepare, the `gpu` module checks
-`VK_KHR_pipeline_executable_properties` where available and refuses any pipeline reporting non-zero spill or scratch
-(`FRM02`: RADV `Spilled SGPRs`, `Spilled VGPRs`, `Scratch size`; NVIDIA `Stack Size`, ignoring NVIDIA's sentinel
-`Local Memory Size` of `68719476736`), destroying the pipeline on refusal. Open: publication does not invoke `spirv-val`
-yet; `SpirV/Lower.cs` currently requires constant integer divisors and shift counts (`spec/pir.md` §6), and `Checker`
-does not yet rewrite non-negative signed `%` or refuse `.sat` before lowering.
+At prepare, where statistics are available, refuse and destroy a pipeline reporting nonzero `Spilled SGPRs`,
+`Spilled VGPRs`, `Scratch size` or `Stack Size` (`FRM02`). ACO has miscompiled spills. Match names exactly because
+NVIDIA's `Local Memory Size` can be 68719476736 on spill-free code.
 
 ## 3. Push and uniform layouts
 
 In `lang.md` §1, `draw 3` draws one unculled triangle-list instance (`firstVertex = 0`, `firstInstance = 0`, full
 positive-height viewport, linear RGBA tuples), with `corner(0..2)` giving `(-0.5, -0.5)`, `(0, 0.5)` and `(0.5, -0.5)`.
-Push blocks use `spec/layout.md` §2's `gpu` (std430) descriptor in one `PushConstant` range at offset 0 (size rounded up
-to 4, at most 128 bytes, `FRM03`, stages `VERTEX | FRAGMENT` or `COMPUTE`).
+Bind `i` to the vertex index, `position` to clip position and `color0` to location 0. Only authored members occupy
+the push block. One std430 descriptor (`layout.md` §2) gives CPU offsets and shader `Offset` decorations. Use one
+range at 0 for both graphics stages, size rounded up to 4 and at most 128 bytes (`FRM03`).
 
 ## 4. The frame program
 
@@ -91,31 +89,41 @@ off  size    field
 | Usage bits | `1 color target`, `2 sampled`, `4 storage`, `8 copy source`, `16 copy target`, `32 depth target` |
 | Accesses | `0 none`, `1 color write`, `2 sampled read`, `3 storage read`, `4 storage write`, `5 copy read`, `6 copy write`, `7 depth write`, `8 present` |
 
-The composer emits a barrier before a pass for every overlapping access pair (read→write, write→read, write→write,
-including equal consecutive writes) and maps each access to a `synchronization2` stage, mask and layout (`color write`
-to `COLOR_ATTACHMENT_OUTPUT` / `COLOR_ATTACHMENT_WRITE` / `COLOR_ATTACHMENT_OPTIMAL`, `sampled read` to
-`FRAGMENT_SHADER` / `SHADER_SAMPLED_READ` / `SHADER_READ_ONLY_OPTIMAL`, `present` to `NONE` / `0` / `PRESENT_SRC_KHR`).
-The executor supplies per-frame first-use `UNDEFINED →` transitions and screen transitions (`UNDEFINED →
-COLOR_ATTACHMENT_OPTIMAL` waited at `COLOR_ATTACHMENT_OUTPUT`, then `COLOR_ATTACHMENT_OPTIMAL → PRESENT_SRC_KHR` with
-the present semaphore signalled at `ALL_COMMANDS`).
+An image has a positive extent, a listed format and zero bytes in the bytes field. A buffer has positive bytes and
+format zero. Usage is a nonempty subset of the bits above. Graphics requires a vertex shader, no compute shader
+and positive vertex and instance counts. Compute has only a compute shader. Push size is zero exactly when its
+layout digest is zero. Invalid fields or barriers give `FRM06`, truncation `FRM04` and trailing bytes `FRM99`.
 
-**Push sources:** kind `1` copies `count × 4` constant bytes from `from`; kinds `2` and `3` convert `count` `fixed` or
-`fixed32` values from the present block at `from` to `f32` (interpolating `previous + (current - previous) × alpha` when
-`interpolate = 1` and the slot's previous half is valid); kind `4` copies `count × 4` raw present bytes. Open:
-`src/gpu/drawing.puck` executes graphics passes and image resources only, and `prepare` does not check `FRM03`, `FRM07`
-or `FRM99`.
+`puckc` emits screen passes in instance order, clearing first and loading thereafter, with no resource barriers.
+For resource programs, list barriers before the next overlapping access if either it or the last access writes.
+Only consecutive writes may repeat the same access number, e.g. `{0, 1, 1}` on a second clear of resource 0.
+`Drawing.scope_of` maps accesses to synchronization2 stages, masks and layouts. The executor transitions each
+image target from `UNDEFINED` on first use per frame. Screen transitions stay out of the list. Wait for acquire
+at `COLOR_ATTACHMENT_OUTPUT`, transition to `COLOR_ATTACHMENT_OPTIMAL` for color writes, then to `PRESENT_SRC_KHR`
+and signal the present semaphore at `ALL_COMMANDS` to include the transition.
+
+Zero the push block each pass. `from` and `to` are byte offsets. Destinations strictly increase. Each source writes
+`count > 0` four-byte words within the block. Kind 1 copies from constant bytes, kind 4 from current present bytes.
+Kinds 2 and 3 convert present `fixed` and `fixed32` respectively to `f32`. Only these may set `interpolate` to 1.
+With a valid previous half use `previous + (current − previous) × (alpha / 65536)`, otherwise use current.
+`FrameProgram.cs` checks these fields and source bounds (`FRM07`) given the present size.
+`drawing.puck` runs graphics on screen or image targets, with limits of 16 passes, 64 resources, 64 sources and
+64 barriers per pass and 1024 present bytes. It also records buffer barriers.
+Open: check `FRM03`, `FRM07` and `FRM99` at runtime prepare.
 
 ## 5. The frame thread
 
-Per frame, the frame thread waits for its due start (§6), reads the newest matching present slot (`spec/layout.md` §10),
-acquires a swapchain image (100 ms timeout; skipping if timed out or if all present or slot fences are busy, and keeping
-an acquired image across a failed submission), writes push bytes, records and submits passes, presents, waits via
-`present_wait2` for `n - 2` (when phase-locked) or `n - 1` (when unlocked or cycle unknown) on the current swapchain
-(100 ms timeout), hands over the swapchain on resize, and polls timeline semaphores without ever blocking on background
-work, allocating memory, doing I/O or building pipelines.
+The platform thread owns the window. The frame thread waits for its start, then for a frame slot and acquisition
+(100 ms each). Skip on timeout or when all present fences are busy. Record passes using the prepared program and
+the slot selected in §6. Without a matching slot, skip draws needing present fields (`FRM09` on schema mismatch).
+On recording or submission failure keep the acquired image and signalled semaphore for retry. Only a successful
+submission arms the fence and advances program retirement. Present, bound the queue on this chain via `present_wait2`
+(100 ms for `n − 2` when locked or `n − 1` otherwise), poll reports and hand over on resize. Background work,
+swapchain and pipeline creation stay off this thread.
 
 `Record` in `src/gpu/pacer.puck` keeps the last 64 presents at `n mod 64` (128 bytes each, `now_ns` timestamps):
 
+120  u64 zero
 ```
 off  field                                    off  field
 0    u64 present id                           8    u64 begun
@@ -129,19 +137,17 @@ off  field                                    off  field
 112  u32 no-image try count                   116  u32 clock (0 none, 1 first pixel, 2 present_wait2)
 ```
 
-Every 300 presents, `src/node/frames.puck` logs one `frames:` summary (`world uneven by` measures
-`|Δk_world - Δk_start|`). Open: `frames.puck` prints `n - 2` even when `queue_depth` waits for `n - 1`.
+GPU end and first pixel stay zero until reported. Every 300 presents `frames.puck` logs a `frames:` summary.
+`world uneven by` measures `|Δk_world − Δk_start|`. The log says `n − 2` even when queue depth is one.
 
 ## 6. Present timing and pacing
 
 - **Present IDs and timing queue:** present IDs increase strictly from 1 across swapchains. Where the surface reports
   `IMAGE_FIRST_PIXEL_OUT`, the swapchain enables `PRESENT_TIMING` with a 16-slot queue polled non-blocking via
   `vkGetPastPresentationTimingEXT`, preferring a host clock where offered (`src/os/win/README.md`).
-- **Display properties** (`VkSwapchainTimingPropertiesEXT`): `refreshInterval == refreshDuration` means fixed refresh at
-  `refreshDuration`; `2^64 − 1` means variable refresh (VRR) with shortest cycle `refreshDuration`; `0` or no extension
-  means unknown. Stage clocks calibrate to `now_ns` via `VkSwapchainCalibratedTimestampInfoEXT`. Open: `display_mode` in
-  `pacer.puck` treats any finite nonzero `refreshInterval` as fixed; `QUERY_PERFORMANCE_COUNTER` is unscaled;
-  `Os.display_variable` and active driver or DRM VRR detection and engagement are unbuilt.
+- `display_mode` reads `refreshInterval` as unknown at zero, variable at `2^64 − 1` and fixed otherwise.
+  `refreshDuration` gives the cycle (shortest on VRR). Stage clocks calibrate to `now_ns`.
+Open: scale `QUERY_PERFORMANCE_COUNTER` ticks and detect and engage VRR. Linux reads gamescope's VRR flag in `Os.display_variable`, but the node never asks and Windows returns unknown.
 - **Clock selection and check:** per swapchain, the pacer uses the best clock passing validation: (1) calibrated
   `IMAGE_FIRST_PIXEL_OUT`, (2) `present_wait2` completions that waited ≥ 0.1 ms (polled until 2 ms before due start,
   plus post-present waits), or (3) none (free-phase host clock). Each timestamp must exceed its frame start, increase
@@ -157,8 +163,10 @@ Every 300 presents, `src/node/frames.puck` logs one `frames:` summary (`world un
   (backing off by 120, 240, … frames if held by the compositor). On a **variable** display, starts target
   `shortest_cycle + 0.3 ms` (Open: platform and player frame-rate limits). With **no known cycle**, frames start at once
   (retrying every 16 ms when minimized with no image). Waits cap at two targets and skipped starts at eight.
-- **World time shown:** each frame renders `due_start - 1 tick - 3 ms` in `ticks × 2^16`; scan-out motion unevenness is
-  `|Δfirst_pixel - Δdue_start|`.
+- Tick `t` is due at `origin + t / rate`. Compute `at = floor(max(0, due_start − origin − 3 ms) × rate × 65536)`
+  with times in seconds. If the newest slot is ahead of `at`, try the preceding publication. For slot `t`, take
+  `alpha = clamp(at − t × 65536, 0, 65536)`. It shows ticks `t − 1` to `t`, one tick behind. Scan-out motion error
+  is `|Δfirst_pixel − Δdue_start|`.
 
 ## Refusals
 
@@ -167,9 +175,6 @@ Every 300 presents, `src/node/frames.puck` logs one `frames:` summary (`world un
 | `FRM03` | `push block of {size} bytes is over 128; move data to a uniform or storage buffer` |
 | `FRM05` | `magic is not PUCKFRM version 1; this is not a frame program, or it is from a newer composer` |
 | `FRM07` | `pass {i}'s push source {k} reads {from}..{end} of a {size}-byte {place} or writes past the push block; recompose the plan` |
-
-Other frame refusal codes (`FrameProgram.cs`, `GpuRules.cs`): `FRM01`, `FRM02`, `FRM04`, `FRM06`, `FRM08`, `FRM09`,
-`FRM99`.
 
 ## Vectors
 

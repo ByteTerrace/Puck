@@ -2,7 +2,7 @@
 
 PIR is the compiler's structured-SSA intermediate form, shared by the x86-64 and SPIR-V back ends. **The C# records and
 text form in `bootstrap/Pir` are the definition** (`Model.cs`, `Text.cs`, `Parser.cs`, `Verifier.cs`); this file states
-their semantics.
+their semantics. Regions have explicit merges so the same control flow maps to SPIR-V structured control flow.
 
 ## 1. Modules, functions, regions
 
@@ -23,8 +23,8 @@ their semantics.
 | `i8 i16 i32 i64 i128 u8 u16 u32 u64 u128` | two's-complement integers (`spec/arithmetic.md` §3) |
 | `fixed fixed32` | Q48.16 and Q16.16 (`spec/arithmetic.md` §2) |
 | `snorm16` | stick axis, Vulkan SNORM (`spec/arithmetic.md` §2) |
-| `f16 f32` | IEEE floats: forbidden in `sim` and in `pure` functions `sim` reaches (`PIR08`); GPU precision is §6's. `f16` is parsed and verified in PIR, while the interpreter, x86-64 (`PIR04`) and SPIR-V target 1 (`PIR11`) refuse it today (Open: `f16` lowering) |
-| `ptr` | CPU address: `sim`, `present` and `node` only, never stored in state |
+| `f16 f32` | IEEE floats are forbidden in `sim` and any `pure` function it reaches (`PIR08`). PIR accepts `f16`, but the interpreter lacks it, the x86-64 ABI rejects it (`PIR04`) and target 1 refuses it (`PIR11`). |
+| `ptr` | CPU address. Only `sim`, `present` and `node` may access memory through it. State never stores addresses. |
 | `vec2<T> vec3<T> vec4<T>` | 2-, 3- or 4-lane vectors of a scalar type |
 
 Memory layout follows `spec/layout.md` for `load` and `store`.
@@ -33,7 +33,7 @@ Memory layout follows `spec/layout.md` for `load` and `store`.
 
 A module begins with `module name` (no braces), then push blocks, module items (§3.2) and functions. Push members write
 byte offset before `name: type` without separators. Functions always write parenthesized parameter and result lists,
-then `effect`, optional `stage` (`compute` followed by `local(x, y, z)`), and optional `push`.
+then `effect`, optional `stage` (`compute` followed by `local(x, y, z)`), and optional `push`. Parameters have names, results are positional and bindings follow types.
 
 ```text
 module paint
@@ -71,13 +71,13 @@ value or bits; vectors write `(a, b)`.
 | `%x = clamp %v, %lo, %hi` | `Clamp` | `min(max(v, lo), hi)` per lane |
 | `%x = convert T, %a` | `Conversion` | integer widening, `fixed32 → fixed`, `snorm16 → fixed`, saturating integer → fixed, numeric or `snorm16` → float, float → float |
 | `%x = round T, %a`, `floor T, %a` | `Conversion` | fixed → integer `T` (`spec/arithmetic.md` §2) |
-| `%x = narrow T, %a`, `wrap T, %a` | `Conversion` | saturating (`fixed → fixed32` or integer) or low-bits integer narrowing |
+| `%x = narrow T, %a`, `wrap T, %a` | `Conversion` | `narrow` saturates `fixed` to `fixed32` or integers to smaller or differently signed types. `wrap` reduces an integer modulo the target width. |
 | `%v = vec vecN<T>, %a, …` | `Construct` | vector from scalar lanes |
 | `%x = extract %v, k` / `%w = insert %v, k, %x` | `Extract` / `Insert` | read or replace lane `k` |
 | `%x = load T, %p + off` / `store %x, %p + off` / `%q = offset %p + off` | `Load` / `Store` / `Offset` | CPU memory at constant byte offset |
 | `%x = push block.member : T` | `PushLoad` | load member of the entry's push block |
 | `%r = call @f(%a) -> (T)` | `Call` | function call (always inlined on GPU, `spec/frame.md` §2) |
-| `%r = if %c -> (T) { … yield %a } else { … yield %b }` | `If` | structured branch on scalar `bool` `%c` |
+| `%r = if %c -> (T) { … yield %a } else { … yield %b }` | `If` | The chosen arm yields the results. Only a resultless `if` can omit `else`. |
 | `%r = loop %i bound N carry(%s: T = %init) -> (T) { … next %s2 while %more }` | `Loop` | bounded loop (§3.1) |
 | `yield`, `next`, `return` | terminators | end a region |
 
@@ -107,33 +107,39 @@ Module items appear after push blocks and before functions in this order:
 | `%p = address @k` | `AddressOf` | `node` | address of a table, cell or CPU function (inbound thunk when `inbound`) |
 | `%p = stack N` | `Stack` | `node` | `N` zeroed bytes in the frame, 16-aligned, cleared on each execution |
 | `%n = convert u64, %p` / `%p = convert ptr, %n` | `Conversion` | `node` | pointer-to-`u64` bit identity and back |
-| `%w = atomic.exchange u64, %p + off, %x` (`add`, `swap_if`) | `Atomic` | `node` | atomic read-modify-write (§3.4) |
+| `%w = atomic.exchange u64, %p + off, %x`, `atomic.add`, `atomic.swap_if u64, %p + off, %e, %x` | `Atomic` | `node` | atomic read-modify-write (§3.4) |
 | `%r = callptr win64 [variadic] %f(%a) -> (u32)` | `CallPointer` | `node` | indirect call by convention (`puck`, `c`, `sysv`, `win64`) |
 
 ### 3.3 Proved facts
 
-The compiler owns the proofs and a back end trusts them without adding runtime guards; the verifier checks that each
-required fact is there and within its type (`PIR04`, `PIR13`), no more.
+The compiler proves each precondition. Back ends trust the proof. PIR checks the presence and type of required
+facts, without deriving them again. The parser reads bounds as typed literals. For records supplied directly the
+verifier checks matching integer or fixed types and `lo ≤ hi` (`PIR04`), but assumes the bounds fit the type.
 
 | Text | Record | Meaning |
 |---|---|---|
 | `%d = prove %b, lo, hi[, nonzero]` | `Prove` | `%d` aliases `%b` and lies in `[lo, hi]` (per lane, raw values for `fixed`), non-zero when marked |
 
-Bounds are literals of the operand's type and hold only where `%d` is in scope. Back ends alias `%d` to `%b`. The
-verifier tracks only constants and `prove` results, requiring (`PIR13`):
-- `div` and `rem` (integer and fixed): divisor proved non-zero, and for signed integers divisor ≠ −1 or dividend > `MIN`;
-- `shl` and `shr`: count proved in `[0, w - 1]`;
-- `lookup`: index proved in `[0, count - 1]`.
+A fixed bound is written as a fixed literal and compared in raw units. The fact holds only where `%d` is visible,
+so a proof inside a guard cannot escape its arm. The interpreter checks it on execution (`PIR13`). The verifier
+uses only constants and `prove` results to check these conditions (`PIR13`).
+- Integer division and remainder and fixed division need a nonzero divisor. For signed integers the divisor's range
+  must exclude −1 or the dividend's lower bound must exceed `MIN`.
+- A shift count must lie in `[0, w − 1]` and a table index in `[0, count − 1]`.
+The front end writes plain integer `add`, `sub` and `mul` when the exact result fits, even for `.sat` and `.wrap`.
+It proves this fit itself, as it does for `neg`, `abs`, `round`, `floor` and the order of integer and fixed clamp bounds.
 
 ### 3.4 Words that threads share
 
-`atomic.exchange`, `atomic.add` (wrapping modulo 2^w) and `atomic.swap_if` operate on naturally aligned `u32` or `u64`
-addresses, return the old word, and are **sequentially consistent** (`xchg`, `lock xadd`, `lock cmpxchg` on ISA 1).
+`atomic.exchange` writes `%x`, `atomic.add` adds it modulo 2^w and `atomic.swap_if` writes it only if the old word
+equals `%e`. All three return the old word, require a naturally aligned `u32` or `u64` and are sequentially
+consistent (`xchg`, `lock xadd`, `lock cmpxchg` on ISA 1).
 
 In `node` code, plain `load` and `store` of 1, 2, 4 or 8 bytes at natural alignment are atomic and preserve x86-TSO
 ordering: loads are not reordered with loads, stores with stores, or stores before earlier loads, so aligned plain
-stores release and aligned plain loads acquire. The compiler preserves source order and drops unused loads only.
-`sim` runs single-threaded per world and needs no cross-thread ordering. Open: ISA 2 memory-ordering emission.
+stores release and aligned plain loads acquire. Only a load may pass an earlier store to a different address,
+never across an atomic. The compiler keeps source order and may drop unused loads. One thread runs a world's tick.
+Open: preserve this ordering on ISA 2.
 
 ### 3.5 Integers of 128 bits, and longer ones
 
@@ -141,6 +147,7 @@ stores release and aligned plain loads acquire. The compiler preserves source or
 `u128` in two registers, low word first: `mul.wide` lowers to `mulx`/`imul`, `clmul` to `pclmulqdq`, `+`/`-` and
 chains of `add.carry`/`sub.borrow` thread carry flags through `add`/`adc` and `sub`/`sbb` across flag-preserving moves,
 loads, stores, `lea` and `mulx`, and 128-bit division calls an in-image helper over hardware 128-by-64 division.
+When an intervening operation changes the flags, preserve the carry as an ordinary `bool`.
 
 ### 3.6 Steps not every processor has
 
@@ -148,12 +155,13 @@ loads, stores, `lea` and `mulx`, and 128-bit division calls an in-image helper o
 
 | Text | Record | Meaning |
 |---|---|---|
-| `%x = sha256.rnds2 %hgdc, %feba, %wk` | `Sha256Step` | two SHA-256 rounds (`SHA256RNDS2`; reference `bootstrap/Formats/Sha256Words.cs`) |
-| `%x = sha256.msg1 %a, %b` / `sha256.msg2 %a, %b` | `Sha256Step` | SHA-256 schedule steps (`SHA256MSG1`, `SHA256MSG2`) |
+| `%x = sha256.rnds2 %hgdc, %feba, %wk` | `Sha256Step` | Two rounds take `(h,g,d,c)`, `(f,e,b,a)` and schedule plus constant in lanes 0 and 1. Return the new `(f,e,b,a)`. The old tuple becomes `(h,g,d,c)`. |
+| `%x = sha256.msg1 %a, %b` | `Sha256Step` | Add σ0 of the following word to each word of `%a`, using `%b[0]` after the last. |
+| `%x = sha256.msg2 %a, %b` | `Sha256Step` | Add σ1 of `%b[2]`, `%b[3]`, then the first two results in turn to the four words of `%a`. |
 | `%x = cpuid %leaf, %subleaf` | `CpuId` | `vec4<u32>` `(eax, ebx, ecx, edx)`; the interpreter returns `(0, 0, 0, 0)` |
 | `%x = xcr0` | `Xcr0` | `u64` from `XGETBV(0)` (caller checks `OSXSAVE` first); the interpreter returns `0` |
 
-Callers guard `sha256.*` with CPUID leaf 7, `ebx` bit 29.
+Callers guard `sha256.*` with CPUID leaf 7, `ebx` bit 29. All operands and results are `vec4<u32>` (`bootstrap/Formats/Sha256Words.cs`).
 
 ## 4. Effects and the verifier
 
@@ -165,12 +173,14 @@ Callers guard `sha256.*` with CPUID leaf 7, `ebx` bit 29.
 | `node` | all | all | anything except `gpu` |
 | `pure` | all | `lookup` only | `pure` |
 
-Foreign externals are callable from `node` only; Puck externals follow the table by their declared effect.
-`Verifier.Verify` checks and refuses with:
+Only `node` calls foreign externals. Puck externals follow their declared effect. The verifier rechecks local
+`pure` helpers transitively under `sim` and `gpu`. It cannot inspect imported bodies. GPU lowering needs every
+callee's body in the module so it can inline the call.
+Open: carry float use across imports so an integer signature cannot hide it from simulation checks.
 
 | Code | Check |
 |---|---|
-| `PIR01` | the text parses (parser refusal with line and column) |
+| `PIR01` | the parser reports invalid text with line and column |
 | `PIR02` | each value is defined once in its function |
 | `PIR03` | each use is dominated by an earlier definition in its region or an enclosing region |
 | `PIR04` | operand, result and use types match each instruction and definition |
@@ -181,7 +191,7 @@ Foreign externals are callable from `node` only; Puck externals follow the table
 | `PIR09` | calls target defined non-entry, non-inbound functions allowed by §4 without recursion |
 | `PIR10` | stage entries have effect `gpu`, valid §5 bindings, and std430 push-block offsets and size |
 | `PIR11` | GPU functions and transitive `pure` helpers stay within the GPU subset (no signed `rem`) |
-| `PIR12` | function, external, table, cell and push-block names are unique in the module |
+| `PIR12` | push names are unique, functions and externals share one namespace, and tables, cells and CPU functions share another |
 | `PIR13` | every divisor, shift count and table index is constant or proved in range (§3.3) |
 
 ## 5. GPU entries, bindings and push blocks
@@ -192,7 +202,8 @@ Foreign externals are callable from `node` only; Puck externals follow the table
 | `fragment` | `vec4<f32> @frag_coord`, `T @location(n)` | `T @location(n)` |
 | `compute local(x, y, z)` | `vec3<u32> @global_id`, `@local_id`, `@group_id` | none |
 
-Each builtin and location index appears at most once per direction (`PIR10`); inputs and outputs may share a location.
+Every parameter and result has a binding. Builtins and nonnegative location numbers are unique per direction (`PIR10`).
+Inputs and outputs may reuse a location. Compute workgroup dimensions must each be at least one.
 Push blocks follow the `gpu` (std430) rule (`spec/layout.md` §2) and match the frame program's descriptor
 (`spec/frame.md` §3).
 
@@ -205,21 +216,25 @@ constant shift counts (`0…31`) in every lane.
 
 | PIR | SPIR-V |
 |---|---|
-| region / `if` / `loop … bound N … next v while c` | `OpPhi`s; `OpSelectionMerge` + `OpBranchConditional`; `OpLoopMerge` testing `i + 1 < N && c` in continue |
+| `if` | `OpSelectionMerge` and `OpBranchConditional` select an arm. `OpPhi` joins results at the merge. |
+| `loop` | The header carries index and values through `OpPhi` with `OpLoopMerge`. Continue tests `i + 1 < N && c` before returning to the header. |
 | `add sub mul div min max` / `rem` (`u32` only) | `OpFAdd`/`OpIAdd`, `OpFDiv`/`OpSDiv`/`OpUDiv`, `GLSL.std.450` `*Min`/`*Max`; `OpUMod` (`PIR11` on signed `rem`) |
-| `rotl`, `rotr`, `bswap`, `popcount`, `lzcnt`, `tzcnt` | masked shifts + `OpBitwiseOr`; two masked rotates; `OpBitCount`; `31 − FindUMsb`; `UMin(FindILsb, 32)` |
+| `rotl`, `rotr`, `bswap` | Mask counts by 31 and OR two shifts. For byte swap, mask and combine left rotations by 8 and 24. |
+| `popcount`, `lzcnt`, `tzcnt` | Use `OpBitCount`, `31 − FindUMsb`, `UMin(FindILsb, 32)` respectively. Both finds return −1 for zero. |
 | `eq lt …` / `select` / `clamp` | `OpFOrd*`, `OpSLessThan`, `OpULessThan`, …; `OpSelect`; `GLSL.std.450` max then min (avoiding `Clamp` poison when `lo > hi`) |
 | `convert`, `vec`, `extract`, `insert` / `call` | `OpConvert*`, `OpComposite*`; calls inlined (`OpFunctionCall` never emitted) |
+| `wrap`, `narrow` between `i32` and `u32` | Bitcast for `wrap`. Before bitcasting for `narrow`, clamp signed inputs below zero or unsigned inputs above `i32.MAX`. |
 | entry bindings / `push block.member` | `Input`/`Output` variables on `OpEntryPoint`; `OpAccessChain` into `Block`-decorated `PushConstant` |
 
 **Floats.** GPU `f32` follows Vulkan's SPIR-V precision rules: `+ - ×` and integer-to-float conversions are correctly
-rounded (device rounding mode), `/` is within 2.5 ulp for divisors in `[2^-126, 2^126]`, `neg`/`abs`/`min`/`max` and
+rounded (device rounding mode), `/` is within 2.5 ulp for divisor magnitudes in `[2^-126, 2^126]`, `neg`/`abs`/`min`/`max` and
 comparisons are exact, subnormals may flush to zero, infinities and NaNs are unspecified, and target 1 omits
-`NoContraction`, allowing devices to fuse or reassociate float expressions. Open: opt-in exact GPU float contraction
-control.
+`NoContraction` and float controls, allowing devices to fuse or reassociate expressions. Law `gpu/values` adds
+`NoContraction` to test rounding one operation at a time. `gpu/forms` runs single operations unchanged.
 
 ## 7. Fixtures and vectors
 
 `bootstrap/Pir/fixtures/` holds `shape.pir` (the slice's `@tick`, `@draw_vertex`, `@draw_fragment`), `node.pir` (§3.2),
 `control.pir`, `stripes.pir` and `refuse/*.pir` (`PIR01`–`PIR13`). The [index](vectors/README.md#pir) lists every
-fixture and law.
+fixture and law. In `shape.pir` the stick at `TickEnv.read[0]` supplies `dir`. For each lane compute
+`vel' = vel × 0.9 + dir × 0.004 − clamp(vel, −2^-16, 2^-16)`, then `pos' = clamp(pos + vel', −1, 1)`.
