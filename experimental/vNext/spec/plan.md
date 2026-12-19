@@ -128,7 +128,7 @@ Open: the node refuses ports and exports (`NOD01`). Publish sampled exports afte
 
 ## 5. Present fields
 
-Each `shown(...)` field copies `length` bytes from arena offset `from` to present offset `to`. Both ranges must fit (`PLN08`).
+Each field that a pass shows copies `length` bytes from arena offset `from` to present offset `to`. Both ranges must fit (`PLN08`).
 
 ## 6. Migration programs
 

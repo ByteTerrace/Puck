@@ -15,7 +15,7 @@ and [architectural decisions](../design/choice.md).
 | [plan.md](plan.md) | `build_key`, interface hash, `PUCKPLN`, tick sequence, derived and authored migrations |
 | [input.md](input.md) | `WorldId`, `TickInput`, recordings, chain, lease, checkpoint, port states, prepare, switch, reports, device ring |
 | [arithmetic.md](arithmetic.md) | `fixed64`, `fixed32`, integers and PCG32 streams: exact simulation results |
-| [frame.md](frame.md) | Vulkan 1.3 executor, GPU subset, push layouts, `PUCKFRM`, frame thread, present timing and pacing |
+| [frame.md](frame.md) | Vulkan 1.3 executor, GPU subset, what a shader reads, `PUCKFRM`, frame thread, present timing and pacing |
 | [budget.md](budget.md) | world and node budgets, operation and CPU/GPU need formulas, node pools and admission, outside memory |
 | [release.md](release.md) | P-384 signatures, manifest, certificates, head acceptance, install record, selector, Windows signing |
 | [channel.md](channel.md) | HTTP/1.1 head conditional GET/PUT, immutable objects, build associations, reports |

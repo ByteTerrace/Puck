@@ -207,7 +207,7 @@ public sealed class Formatter {
         var before = opened;
         var docs = new List<Doc>();
         var shared = kind is SyntaxKind.Struct or SyntaxKind.Enum or SyntaxKind.State;
-        var comma = kind is SyntaxKind.Push or SyntaxKind.Budget or SyntaxKind.Cost;
+        var comma = kind is SyntaxKind.Budget or SyntaxKind.Cost;
         var final = items.FindLastIndex(p => p.Node is not null);
         for (var i = 0; i < items.Count; i++) {
             if (items[i].Node is null) {
