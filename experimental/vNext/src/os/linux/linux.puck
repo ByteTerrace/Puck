@@ -27,11 +27,27 @@ foreign sysv {
   fn libc_close(fd: i32) -> i32
   fn libc_getenv(name: ptr) -> ptr
   fn libc_getpid() -> i32
+  fn xcb_get_extension_data(c: ptr, extension: ptr) -> ptr
+  fn xcb_change_window_attributes(c: ptr, window: u32, mask: u32, values: ptr) -> u32
+  fn xcb_translate_coordinates(c: ptr, from: u32, to: u32, x: i16, y: i16) -> u32
+  fn xcb_translate_coordinates_reply(c: ptr, cookie: u32, e: ptr) -> ptr
+  fn xcb_get_property(c: ptr, delete: u8, window: u32, property: u32, type: u32, offset: u32, length: u32) -> u32
+  fn xcb_get_property_reply(c: ptr, cookie: u32, e: ptr) -> ptr
+  fn xcb_get_property_value(reply: ptr) -> ptr
+  fn xcb_get_property_value_length(reply: ptr) -> i32
+  fn xcb_randr_select_input(c: ptr, window: u32, mask: u16) -> u32
+  fn xcb_randr_get_screen_resources_current(c: ptr, window: u32) -> u32
+  fn xcb_randr_get_screen_resources_current_reply(c: ptr, cookie: u32, e: ptr) -> ptr
+  fn xcb_randr_get_screen_resources_current_crtcs(reply: ptr) -> ptr
+  fn xcb_randr_get_screen_resources_current_crtcs_length(reply: ptr) -> i32
+  fn xcb_randr_get_screen_resources_current_modes(reply: ptr) -> ptr
+  fn xcb_randr_get_screen_resources_current_modes_length(reply: ptr) -> i32
+  fn xcb_randr_get_crtc_info(c: ptr, crtc: u32, timestamp: u32) -> u32
+  fn xcb_randr_get_crtc_info_reply(c: ptr, cookie: u32, e: ptr) -> ptr
   fn vk_get_instance_proc_addr(instance: ptr, name: ptr) -> ptr
   fn vk_create_xcb_surface(instance: ptr, info: ptr, alloc: ptr, out: ptr) -> i32
 }
 
-// The os block the node gives (zeroed, 4096 bytes).
 // The os block the node gives (zeroed): the compiler places it (size(OsBlock) fits the node's 4096 bytes, os-linux/block).
 struct Range { low: i32 high: i32 }
 struct OsBlock {
@@ -54,6 +70,12 @@ struct OsBlock {
   started: u64           // now_ns at open: the ring's milliseconds count from it
   axes: [Range; 4]       // ABS_X, ABS_Y, ABS_RX, ABS_RY: the device's minimum and maximum
   scan: [u8; 256]        // scratch for a device's capability bits and its path
+  root: u32              // the screen's root window
+  randr_event: u32       // RandR's first event code, 0 when the server has no RandR
+  vrr_atom: u32          // STEAM_GAMESCOPE_VRR_ENABLED
+  display_dirty: u32     // 1 when the display may have changed since refresh and variable were read
+  refresh: u64           // display_refresh, cached: numerator << 32 | denominator, 0 not known
+  variable: u32          // display_variable, cached: 1 no, 2 yes, 0 not known
 }
 
 export fn vulkan(host: Host) -> ptr { return host.sym("libvulkan.so.1", "vkGetInstanceProcAddr") }
@@ -98,6 +120,8 @@ export fn open(host: Host, os: ptr, width_: u32, height_: u32, title: ptr, lengt
   OsBlock(os).window = wid
   OsBlock(os).width = width_
   OsBlock(os).height = height_
+  OsBlock(os).root = root
+  watch_display(host, os, c, root)
   let change = host.sym("libxcb.so.1", "xcb_change_property")
   xcb_change_property(change, c, 0, wid, 39, 31, 8, length, title)        // WM_NAME, STRING, 8-bit
   let protocols = atom(host, os, "WM_PROTOCOLS", 12)
@@ -172,7 +196,11 @@ export fn pump(host: Host, os: ptr, ring: ptr) -> u32 {
   while moved < 4096 bound 4096 {
     let e = xcb_poll_for_event(OsBlock(os).fn_poll, c)
     if e == null { break }
-    let kind = load(u8, e) & 0x7F
+    let kind = u32(load(u8, e) & 0x7F)
+    // the window moved (it may be on another monitor now), RandR's screen, CRTC or output changed, or gamescope's VRR atom
+    if kind == 22 or OsBlock(os).randr_event != 0 and (kind == OsBlock(os).randr_event or kind == wrap(OsBlock(os).randr_event + 1)) or kind == 28 and load(u32, e + 4) == OsBlock(os).root and load(u32, e + 8) == OsBlock(os).vrr_atom {
+      OsBlock(os).display_dirty = 1
+    }
     if kind == 22 {
       let w = u32(load(u16, e + 20))
       let h = u32(load(u16, e + 22))
@@ -349,4 +377,133 @@ fn decimal(text: ptr) -> u64 {
     v = wrap(v * 10 + u64(ch - 48))
   }
   return v
+}
+
+/// Asks the X server for what may change the display under the window: RandR's screen, CRTC and output changes on the root,
+/// and the root's property changes (gamescope's STEAM_GAMESCOPE_VRR_ENABLED). The first read happens on the first ask.
+fn watch_display(host: Host, os: ptr, c: ptr, root: u32) {
+  OsBlock(os).display_dirty = 1
+  OsBlock(os).vrr_atom = atom(host, os, "STEAM_GAMESCOPE_VRR_ENABLED", 27)
+  let randr = host.sym("libxcb-randr.so.0", "xcb_randr_id")
+  if randr != null {
+    let ext = xcb_get_extension_data(host.sym("libxcb.so.1", "xcb_get_extension_data"), c, randr)
+    if ext != null and load(u8, ext + 8) != 0 {                 // present
+      OsBlock(os).randr_event = u32(load(u8, ext + 10))         // first_event: ScreenChangeNotify, then RRNotify
+      xcb_randr_select_input(host.sym("libxcb-randr.so.0", "xcb_randr_select_input"), c, root, 0x7)
+    }
+  }
+  let mask = stack(16)
+  store(u32, mask, 0x400000)                                     // PropertyChange
+  xcb_change_window_attributes(host.sym("libxcb.so.1", "xcb_change_window_attributes"), c, root, 0x800, mask)
+}
+
+fn gcd(a: u64, b: u64) -> u64 {
+  var x = a
+  var y = b
+  for i in 0..96 {
+    if y == 0 { break }
+    let r = x % y
+    x = y
+    y = r
+  }
+  return x
+}
+
+/// The refresh of the RandR mode of the CRTC the window's centre is on (else the first active one): the dot clock over
+/// htotal x vtotal, twice the clock for an interlaced mode and twice the lines for a doubled one, reduced. Under XWayland
+/// the mode is one XWayland made for its wl_output's refresh, so it is near the display's, not exact (59.91 Hz for this HDMI
+/// panel's 59.95, which present_wait2 measures at 59.94): a first cycle for the pacer until its clock measures one. 0 with
+/// no RandR or no active CRTC.
+fn mode_refresh(host: Host, os: ptr) -> u64 {
+  if OsBlock(os).randr_event == 0 { return 0 }
+  let c = OsBlock(os).conn
+  let free_ = OsBlock(os).fn_free
+  let root = OsBlock(os).root
+  var cx: i64 = i64(OsBlock(os).width / 2)
+  var cy: i64 = i64(OsBlock(os).height / 2)
+  let where_ = xcb_translate_coordinates_reply(host.sym("libxcb.so.1", "xcb_translate_coordinates_reply"), c, xcb_translate_coordinates(host.sym("libxcb.so.1", "xcb_translate_coordinates"), c, OsBlock(os).window, root, 0, 0), null)
+  if where_ != null {
+    cx = cx + i64(load(i16, where_ + 12))
+    cy = cy + i64(load(i16, where_ + 14))
+    libc_free(free_, where_)
+  }
+  let res = xcb_randr_get_screen_resources_current_reply(host.sym("libxcb-randr.so.0", "xcb_randr_get_screen_resources_current_reply"), c, xcb_randr_get_screen_resources_current(host.sym("libxcb-randr.so.0", "xcb_randr_get_screen_resources_current"), c, root), null)
+  if res == null { return 0 }
+  let stamp = load(u32, res + 12)                                // config_timestamp
+  let crtcs = xcb_randr_get_screen_resources_current_crtcs(host.sym("libxcb-randr.so.0", "xcb_randr_get_screen_resources_current_crtcs"), res)
+  let nc = u32(max(xcb_randr_get_screen_resources_current_crtcs_length(host.sym("libxcb-randr.so.0", "xcb_randr_get_screen_resources_current_crtcs_length"), res), 0))
+  let modes = xcb_randr_get_screen_resources_current_modes(host.sym("libxcb-randr.so.0", "xcb_randr_get_screen_resources_current_modes"), res)
+  let nm = u32(max(xcb_randr_get_screen_resources_current_modes_length(host.sym("libxcb-randr.so.0", "xcb_randr_get_screen_resources_current_modes_length"), res), 0))
+  let info_of = host.sym("libxcb-randr.so.0", "xcb_randr_get_crtc_info")
+  let info_reply = host.sym("libxcb-randr.so.0", "xcb_randr_get_crtc_info_reply")
+  var under: u32 = 0
+  var first: u32 = 0
+  for i in 0..min(nc, 32) bound 32 {
+    let info = xcb_randr_get_crtc_info_reply(info_reply, c, xcb_randr_get_crtc_info(info_of, c, load(u32, crtcs + u64(i) * 4), stamp), null)
+    if info != null {
+      let mode = load(u32, info + 20)
+      if mode != 0 {
+        if first == 0 { first = mode }
+        let x = i64(load(i16, info + 12))
+        let y = i64(load(i16, info + 14))
+        if under == 0 and cx >= x and cx < x + i64(load(u16, info + 16)) and cy >= y and cy < y + i64(load(u16, info + 18)) { under = mode }
+      }
+      libc_free(free_, info)
+    }
+  }
+  let want = if under != 0 then under else first
+  var rate: u64 = 0
+  for m in 0..min(nm, 512) bound 512 {
+    let at = modes + u64(m) * 32                                 // xcb_randr_mode_info_t
+    if want != 0 and load(u32, at) == want {
+      var num = u64(load(u32, at + 8))                           // dot_clock, Hz
+      var den = u64(load(u16, at + 16)) * u64(load(u16, at + 24))   // htotal x vtotal
+      let flags = load(u32, at + 28)
+      if (flags & 0x10) != 0 { num = num * 2 }                   // interlaced: two fields a frame
+      if (flags & 0x20) != 0 { den = den * 2 }                   // doublescan: each line twice
+      let g = gcd(num, den)
+      if num != 0 and den != 0 and g != 0 {
+        num = num / g
+        den = den / g
+        if num <= 0xFFFFFFFF and den <= 0xFFFFFFFF { rate = (num << 32) | den }
+      }
+      break
+    }
+  }
+  libc_free(free_, res)
+  return rate
+}
+
+/// gamescope's STEAM_GAMESCOPE_VRR_ENABLED on the root (CARDINAL): 2 when it is 1, 1 when 0; 0 where no one sets it
+/// (KWin says nothing to X clients about variable refresh).
+fn gamescope_vrr(host: Host, os: ptr) -> u32 {
+  let c = OsBlock(os).conn
+  let reply = xcb_get_property_reply(host.sym("libxcb.so.1", "xcb_get_property_reply"), c, xcb_get_property(host.sym("libxcb.so.1", "xcb_get_property"), c, 0, OsBlock(os).root, OsBlock(os).vrr_atom, 6, 0, 1), null)
+  if reply == null { return 0 }
+  var v: u32 = 0
+  if xcb_get_property_value_length(host.sym("libxcb.so.1", "xcb_get_property_value_length"), reply) == 4 {
+    v = if load(u32, xcb_get_property_value(host.sym("libxcb.so.1", "xcb_get_property_value"), reply)) != 0 then 2 else 1
+  }
+  libc_free(OsBlock(os).fn_free, reply)
+  return v
+}
+
+fn read_display(host: Host, os: ptr) {
+  OsBlock(os).display_dirty = 0
+  OsBlock(os).refresh = mode_refresh(host, os)
+  OsBlock(os).variable = if OsBlock(os).vrr_atom == 0 then 0 else gamescope_vrr(host, os)
+}
+
+/// RandR's mode for the window's monitor (mode_refresh), read again only after the display may have changed.
+export fn display_refresh(host: Host, os: ptr) -> u64 {
+  if OsBlock(os).conn == null { return 0 }
+  if OsBlock(os).display_dirty != 0 { read_display(host, os) }
+  return OsBlock(os).refresh
+}
+
+/// gamescope's root atom (gamescope_vrr), read again only after it changes.
+export fn display_variable(host: Host, os: ptr) -> u32 {
+  if OsBlock(os).conn == null { return 0 }
+  if OsBlock(os).display_dirty != 0 { read_display(host, os) }
+  return OsBlock(os).variable
 }

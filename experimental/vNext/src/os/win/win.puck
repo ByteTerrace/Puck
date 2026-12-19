@@ -30,6 +30,10 @@ foreign win64 {
   fn set_timer(window: ptr, id: u64, ms: u32, callback: ptr) -> u64
   fn kill_timer(window: ptr, id: u64) -> i32
   fn class_word(window: ptr, index: i32) -> u16
+  fn monitor_of(window: ptr, otherwise: u32) -> ptr
+  fn monitor_info(monitor: ptr, out: ptr) -> i32
+  fn query_displays(flags: u32, path_count: ptr, paths: ptr, mode_count: ptr, modes: ptr, topology: ptr) -> i32
+  fn display_info(packet: ptr) -> i32
   fn capabilities(index: u32, flags: u32, out: ptr) -> u32
   fn get_state(index: u32, out: ptr) -> u32
   fn get_environment(name: ptr, buffer: ptr, size: u32) -> u32
@@ -69,6 +73,9 @@ const uncapture_fn: u64 = 264
 const timer_fn: u64 = 272
 const untimer_fn: u64 = 280
 const class_word_fn: u64 = 288
+const monitor_fn: u64 = 296
+const monitor: u64 = 304       // ptr: the HMONITOR whose refresh is below, null to read it again
+const refresh: u64 = 312       // u64: its refreshes a second, numerator << 32 | denominator, 0 when Windows does not say
 
 export fn vulkan(host: Host) -> ptr { return host.sym("vulkan-1.dll", "vkGetInstanceProcAddr") }
 export fn surface_extension() -> ptr { return "VK_KHR_win32_surface" }
@@ -132,6 +139,8 @@ export fn open(host: Host, os: ptr, width: u32, height: u32, title: ptr, length:
   store(ptr, os + timer_fn, host.sym("user32.dll", "SetTimer"))
   store(ptr, os + untimer_fn, host.sym("user32.dll", "KillTimer"))
   store(ptr, os + class_word_fn, host.sym("user32.dll", "GetClassWord"))
+  store(ptr, os + monitor_fn, host.sym("user32.dll", "MonitorFromWindow"))
+  store(ptr, os + monitor, null)
   store(ptr, os + tick, host.sym("winmm.dll", "timeGetTime"))     // to the millisecond, as the stub's waits are (spec/abi.md §5)
   store(ptr, os + utf8, host.sym("kernel32.dll", "WideCharToMultiByte"))
   store(ptr, os + get_caps, host.sym("xinput1_4.dll", "XInputGetCapabilities"))
@@ -275,6 +284,7 @@ fn window_proc(hwnd: ptr, message: u32, w: u64, l: u64) -> u64 {
     }
     if message == 0x100 or message == 0x101 or message == 0x104 or message == 0x105 { key(os, w & 0xFF, message & 1 == 0) }
     if message == 8 { release_keys(os) }
+    if message == 0x7E { store(ptr, os + monitor, null) }      // WM_DISPLAYCHANGE: a mode changed
     // Alt or F10 alone would open the window menu, whose loop keeps this thread until the next key or click.
     if message == 0x112 and w & 0xFFF0 == 0xF100 { return 0 }
     // Dragging the frame and the menu run loops of their own inside DefWindowProc, until the button is let go. They dispatch a
@@ -439,3 +449,66 @@ export fn environment(host: Host, variable: ptr, out: ptr, capacity: u32) -> u32
   store(u8, out + u64(min(length, wrap(capacity - 1))), 0)
   return length
 }
+
+/// The refresh of the mode of the display the window is mostly on: the active path (QueryDisplayConfig) whose source is that
+/// monitor's device. Under Windows 11's dynamic refresh rate that is the virtual rate, which Windows keeps applications to
+/// (DISPLAYCONFIG_PATH_INFO). A display that mirrors another has a path too, and the slower of them counts. DWM's timing would
+/// not do: it is of the desktop, whichever monitor the window is on.
+export fn display_refresh(host: Host, os: ptr) -> u64 {
+  let hwnd = ptr(host.handle_get(load(u32, os + handle)))
+  if hwnd == null { return 0 }
+  let on = monitor_of(load(ptr, os + monitor_fn), hwnd, 2)       // MONITOR_DEFAULTTONEAREST
+  if on == load(ptr, os + monitor) { return load(u64, os + refresh) }
+  store(u64, os + refresh, if on == null then 0 else read_refresh(host, on))
+  store(ptr, os + monitor, on)
+  return load(u64, os + refresh)
+}
+
+fn read_refresh(host: Host, on: ptr) -> u64 {
+  let info = stack(104)                            // MONITORINFOEXW: its device's name at 40
+  store(u32, info, 104)
+  if monitor_info(host.sym("user32.dll", "GetMonitorInfoW"), on, info) == 0 { return 0 }
+  let counts = stack(16)
+  store(u32, counts, 64)
+  store(u32, counts + 8, 128)
+  let paths = stack(64 * 72)                       // DISPLAYCONFIG_PATH_INFO: source adapter 0 and id 8, target refreshRate 48
+  let modes = stack(128 * 64)
+  // QDC_ONLY_ACTIVE_PATHS | QDC_VIRTUAL_MODE_AWARE. More than 64 paths are none this reads.
+  if query_displays(host.sym("user32.dll", "QueryDisplayConfig"), 0x12, counts, paths, counts + 8, modes, null) != 0 { return 0 }
+  let ask = host.sym("user32.dll", "DisplayConfigGetDeviceInfo")
+  let source = stack(84)                             // DISPLAYCONFIG_SOURCE_DEVICE_NAME: a header of 20, then the device's name
+  var top: u64 = 0
+  var bottom: u64 = 0
+  for i in 0..min(load(u32, counts), 64) bound 64 {
+    let path = paths + u64(i) * 72
+    store(u32, source, 1)                            // DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME
+    store(u32, source + 4, 84)
+    store(u32, source + 8, load(u32, path))
+    store(u32, source + 12, load(u32, path + 4))
+    store(u32, source + 16, load(u32, path + 8))
+    if display_info(ask, source) != 0 { continue }
+    var same = true
+    for k in 0..32 {
+      let c = load(u16, info + 40 + u64(k) * 2)
+      if c != load(u16, source + 20 + u64(k) * 2) {
+        same = false
+        break
+      }
+      if c == 0 { break }
+    }
+    let numerator = u64(load(u32, path + 48))      // DISPLAYCONFIG_RATIONAL
+    let denominator = u64(load(u32, path + 52))
+    if not same or numerator == 0 or denominator == 0 { continue }
+    if top == 0 or wrap(numerator * bottom) < wrap(top * denominator) {
+      top = numerator
+      bottom = denominator
+    }
+  }
+  return (top << 32) | bottom
+}
+
+/// Not known. Windows documents no call that says whether variable refresh is on for a monitor. DXGI says whether tearing is
+/// supported (CheckFeatureSupport, DXGI_FEATURE_PRESENT_ALLOW_TEARING), which is not that, and the desktop's queries
+/// (QueryDisplayConfig's flags, DisplayConfigGetDeviceInfo's types in wingdi.h) have dynamic refresh rate and colour, and nothing
+/// of variable refresh.
+export fn display_variable(host: Host, os: ptr) -> u32 { return 0 }

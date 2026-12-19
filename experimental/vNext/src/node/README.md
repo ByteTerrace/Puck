@@ -28,6 +28,9 @@ including switches and migration refusals.
 
 ## Replay and hot update
 
+`puck run <store> --record` makes such a recording: each world of devices keeps its seats' commands, and the log names it
+when the node ends (`spec/input.md` §2).
+
 `puck run <store> --play slice <recording> --switch 301 <plan>` supplies a boot schedule alongside the recorded
 commands. Each world has its own list in tick order. The worker puts the next item through the same prepare,
 retirement reservation and acknowledgement as a channel offer. It holds the offer slot until the last scheduled

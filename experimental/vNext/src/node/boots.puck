@@ -6,14 +6,14 @@ import Bytes
 struct Boot {
   version: u32 bytes: u32 reason: u32 ordinal: u32
   sequence: u64 manifest: [u8; 32] plan: [u8; 32]
-  worlds: u32 zero: u32
+  worlds: u32 flags: u32   // bit 0: each world of devices keeps what its seats do
 }
 struct Entry { plan: [u8; 32] world: [u8; 32] recording: [u8; 32] length: u32 family: [u8; 64] switches: u32 }
 struct Scheduled { at: u64 plan: [u8; 32] }
 
 // Whether the record is one this node reads, whole and in order (ABI06).
 export fn good(boot: &Boot) -> bool {
-  if boot.version != 1 or boot.reason < 1 or boot.reason > 3 or boot.zero != 0 { return false }
+  if boot.version != 1 or boot.reason < 1 or boot.reason > 3 or boot.flags > 1 { return false }
   var offset = size(Boot) + u64(boot.worlds) * size(Entry)
   if offset > u64(boot.bytes) { return false }
   for i in 0..boot.worlds bound 4294967295 {
@@ -46,6 +46,7 @@ export fn ordinal(boot: &Boot) -> u32 { return boot.ordinal }
 export fn manifest(boot: &Boot) -> ptr { return address(boot.manifest) }
 export fn plan(boot: &Boot) -> ptr { return address(boot.plan) }
 export fn worlds(boot: &Boot) -> u32 { return boot.worlds }
+export fn record(boot: &Boot) -> bool { return boot.flags & 1 == 1 }
 
 // A world to run: its plan at 0, its WorldId at 32, its recording at 64 (zero: devices), its family's length at 96 and bytes at 100.
 export fn world(boot: ptr, i: u32) -> ptr { return boot + size(Boot) + u64(i) * size(Entry) }
