@@ -194,7 +194,7 @@ public static class Composer {
     /// The frame's CPU recording operations (spec/budget.md §2): per pass, begin, bind, push, draw and end, one per
     /// pushed value, and one per barrier.
     /// </summary>
-    static ulong FrameOperations(FrameProgram? f) => f is null ? 0 : f.Passes.Aggregate(0UL, (sum, p) => sum + 5 + (ulong)p.Push.Sum(s => s.Count) + (ulong)p.Barriers.Count);
+    static ulong FrameOperations(FrameProgram? f) => f is null ? 0 : f.Passes.Aggregate(0UL, (sum, p) => sum + 5 + (ulong)p.Push.Sum(s => s.Count));
 
     // ---- the frame
 
@@ -205,6 +205,7 @@ public static class Composer {
     static (FrameProgram? Frame, Seq<Copy> Present, uint Size) Frame(WorldSymbol world, IReadOnlyDictionary<string, ModuleProduct> modules, List<Block> blocks) {
         var present = new List<Copy>();
         var passes = new List<FramePass>();
+        Seq<float>? clear = null;
         var constants = new ByteWriter();
         var end = 0u;
         for (var b = 1; b < blocks.Count; b++) {
@@ -240,10 +241,10 @@ public static class Composer {
                     }
                 }
             }
-            passes.Add(new FramePass(1, FramePass.Swapchain, passes.Count == 0 ? 0u : 1u, pass.Clear, pass.Vertex, pass.Fragment, Digest.Zero,
-                pass.Push?.Hash ?? Digest.Zero, (uint)(pass.Push?.Size ?? 0), pass.Vertices, 1, new uint[] { 0, 0, 0 }, sources.ToArray(), Seq<FrameBarrier>.Empty));
+            clear ??= pass.Clear;                  // the first pass's; the others draw over what is there
+            passes.Add(new FramePass(pass.Vertex, pass.Fragment, pass.Push?.Hash ?? Digest.Zero, (uint)(pass.Push?.Size ?? 0), pass.Vertices, sources.ToArray()));
         }
-        var frame = passes.Count == 0 ? null : new FrameProgram(Seq<FrameResource>.Empty, passes.ToArray(), constants.ToArray());
+        var frame = clear is null ? null : new FrameProgram(clear, passes.ToArray(), constants.ToArray());
         frame?.Validate(end);
         return (frame, present.ToArray(), end);
     }

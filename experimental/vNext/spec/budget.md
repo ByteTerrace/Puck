@@ -12,7 +12,7 @@ budget { cpu 64 KiB, gpu 1 MiB, tick 20 us @ deck, frame 1 ms @ deck, bake 0 }
 | Item | Counts | Held by |
 |---|---|---|
 | `cpu` | §3's formula: swap overlap of arenas and present slots, `TickEnv`s, and 1 s of retained inputs | exact at compose (`BUD01`) |
-| `gpu` | frame resources at maximum extent | Open: compose and driver checks (§4) |
+| `gpu` | what a frame program allocates | Nothing yet (§4) |
 | `tick @ profile` | tick time target | The composer counts operations (§2). |
 | `frame @ profile` | frame time target | The composer counts CPU recording operations. |
 | `bake` | tiles in flight × tile bytes | Open: admit tiles in view order. |
@@ -41,7 +41,7 @@ Node plans set `cpu`, `gpu`, `bake`, needs and `targets` to zero; where the entr
 one in all. Constants, `prove`, vector construction, extraction, insertion and terminators cost zero. An `if` costs
 `1 + max(then, else)` and a loop `bound × (body + 2)`. A direct call costs one plus the local body's count or the
 imported count below. Foreign calls add only one. Sums and products within a function saturate at `u64.MAX`.
-**Frame operations.** Count five commands per pass (begin, bind, push, draw, end), one per pushed word and one per barrier.
+**Frame operations.** Count five commands per pass (begin, bind, push, draw, end) and one per pushed word.
 **Stack.** Add each frame (including return address and saved `rbp`) to its deepest callee. Charge foreign and indirect
 calls 64 KiB. For both operations and stack, charge an imported Puck function `2^class`, where the interface rounds
 the count or declared ceiling up to a power of two (minimum 1).
@@ -73,10 +73,10 @@ can store a separate command recording (§2 of `input.md`). The composer refuses
 
 ## 4. The GPU need and the driver's check
 
-The composer writes zero for GPU need. The GPU executor allocates per frame resource group. Push constants take
-no resource storage and the swapchain counts as outside memory.
-Open: check `Σ round(5 × maximum extent bytes / 4, 65536) + 2 × uniform buffer bytes` against `gpu declared` at compose (`BUD02`).
-Open: at prepare check driver requirements at maximum extents by memory type, respecting alignment, `bufferImageGranularity` between linear and optimal resources and full dedicated sizes (`BUD05`).
+The composer writes zero for GPU need. The GPU executor allocates nothing for a frame program. Push constants take
+no storage and the swapchain counts as outside memory.
+Open: once a frame program allocates, check its need against `gpu declared` at compose (`BUD02`) and the driver's requirements by memory type at
+prepare (`BUD05`).
 
 ## 5. Node pools and admission
 
