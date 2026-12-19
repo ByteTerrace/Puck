@@ -217,4 +217,39 @@ public static unsafe class GpuCallLaws {
         }
         Console.WriteLine($"calls: {want.Length} lines in {Sessions.Length} sessions");
     }
+
+    /// <summary>
+    /// What a frame costs the engine's own code (pace to the end of present, through src/node/frames.puck), with a driver and a host that do
+    /// nothing: the rest of a frame's time is theirs. A record and not a bar.
+    /// </summary>
+    [Law("measure/gpu-frame", Slow = true)]
+    public static void FrameCost() {
+        const int Batches = 201, Batch = 500;
+        using var s = new GpuStandIn(new GpuStandIn.Machine { Timing = true, Quiet = true }) { Records = false };
+        var (slice, _, shaders) = Programs();
+        foreach (var shader in shaders) {
+            s.Serve(shader);
+        }
+        var (program, schema, region, area) = (s.Serve(slice), s.Room(Plans.Slice.PresentSchema.Bytes), Region(s), s.Room((int)s.Call("Frames", "room")));
+        *(ulong*)(area + Area) = (1280UL << 32) | 720;
+        Publish(region, 1);
+        Assert.Equal(1L, s.Call("Frames", "open", s.Table, area) & 1, "the window opens");
+        s.Hush();
+        long Frame() => s.Call("Frames", "frame", s.Table, area, 1, region, schema, program, 16, 60, 0);
+        Frame();
+        s.Call("Frames", "swapchain", s.Table, area);
+        var times = new double[Batches];
+        for (var i = -20; i < Batches; i++) {
+            var from = System.Diagnostics.Stopwatch.GetTimestamp();
+            for (var f = 0; f < Batch; f++) {
+                Frame();
+            }
+            if (i >= 0) {
+                times[i] = System.Diagnostics.Stopwatch.GetElapsedTime(from).TotalNanoseconds / Batch;
+            }
+        }
+        Array.Sort(times);
+        Assert.Equal(1L, Frame(), "the scene is drawn");
+        Console.WriteLine($"a frame of the slice costs the engine's own code {times[Batches / 2]:F0} ns (the 10th to the 90th of 100 batches: {times[Batches / 10]:F0} to {times[Batches * 9 / 10]:F0})");
+    }
 }

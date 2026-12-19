@@ -29,6 +29,7 @@ internal sealed unsafe class GpuStandIn : IDisposable {
         public IReadOnlyDictionary<int, int> Acquires { get; init; } = new Dictionary<int, int>();
         public IReadOnlyDictionary<int, int> Presents { get; init; } = new Dictionary<int, int>();
         public ulong Spills { get; init; }                       // the value of the pipeline statistic Spilled VGPRs
+        public bool Quiet { get; init; }                         // what a frame calls answers at once and is written nowhere, so a frame's time is the engine's own
     }
 
     public const ulong Refresh = 16_666_667;
@@ -157,6 +158,14 @@ internal sealed unsafe class GpuStandIn : IDisposable {
         }
     }
 
+    /// <summary>From here the host's time, waits and wakes are code that does nothing else either.</summary>
+    public void Hush() {
+        Silent.Value.Call("set", (long)Clock);
+        foreach (var name in new[] { "now_ns", "wait", "wake" }) {
+            *(nint*)(Table + HostTable.Offset(HostTable.Entries.ToList().FindIndex(e => e.Name == name))) = Silent.Value.Body(name);
+        }
+    }
+
     /// <summary>Runs what another thread of the node does: its waits take none of this thread's time.</summary>
     public void Apart(Action body) {
         var was = apart;
@@ -256,6 +265,52 @@ internal sealed unsafe class GpuStandIn : IDisposable {
         new("vkGetPastPresentationTimingEXT", "h >PastPresentationTimingInfoEXT ~PastPresentationTimingPropertiesEXT"), new("vkGetSwapchainTimingPropertiesEXT", "h h ~SwapchainTimingPropertiesEXT o"),
         new("vkGetCalibratedTimestampsKHR", "h u >CalibratedTimestampInfoKHR[1] o o"),
     ];
+
+    /// <summary>What a frame calls, as code that answers 0 and does nothing, and a host whose time is a word, for a frame's own cost to be measured.</summary>
+    static readonly Shared<Native> Silent = new("the stand-in Vulkan's commands that do nothing", () => {
+        var s = new StringBuilder("""
+            module silent
+
+            cell @clock
+
+            fn @set(%t: u64) -> () effect node {
+              %at = address @clock
+              store %t, %at + 0
+              return
+            }
+
+            fn @now_ns() -> (u64) effect node {
+              %at = address @clock
+              %t = load u64, %at + 0
+              %step = const u64 200
+              %n = add.wrap %t, %step
+              store %n, %at + 0
+              return %t
+            }
+
+            fn @wait(%a: ptr, %e: u32, %ns: u64) -> (u32) effect node {
+              %at = address @clock
+              %t = load u64, %at + 0
+              %n = add.wrap %t, %ns
+              store %n, %at + 0
+              %r = const u32 2
+              return %r
+            }
+
+            fn @wake(%a: ptr, %n: u32) -> () effect node {
+              return
+            }
+
+            """);
+        foreach (var c in Called.Where(c => InFrame(c.Name))) {
+            s.Append($"\nfn @{c.Name}({string.Join(", ", c.Arguments.Select((a, k) => $"%a{k}: {(a[0] == '~' ? "ptr" : "u64")}"))}) -> (u64) effect node {{\n  %zero = const u64 0\n")
+                .Append(c.Name == "vkGetPastPresentationTimingEXT" ? "  %none = const u32 0\n  store %none, %a2 + 32\n" : "").Append("  return %zero\n}\n");
+        }
+        return Native.Load(s.ToString(), ["set", "now_ns", "wait", "wake", .. Called.Where(c => InFrame(c.Name)).Select(c => c.Name)]);
+    });
+
+    static bool InFrame(string name) => name.StartsWith("vkCmd", StringComparison.Ordinal) || name.EndsWith("CommandBuffer", StringComparison.Ordinal) || name is "vkGetFenceStatus" or "vkWaitForFences" or "vkResetFences"
+        or "vkGetSemaphoreCounterValue" or "vkAcquireNextImageKHR" or "vkQueuePresentKHR" or "vkWaitForPresent2KHR" or "vkQueueSubmit2" or "vkGetPastPresentationTimingEXT";
 
     static readonly Shared<Native> Commands = new("the stand-in Vulkan's commands", () => {
         var conv = Native.Platform == Convention.Win64 ? "win64" : "sysv";
@@ -365,7 +420,7 @@ internal sealed unsafe class GpuStandIn : IDisposable {
         if (c.Name is "vkGetInstanceProcAddr" or "vkGetDeviceProcAddr") {
             var name = Marshal.PtrToStringUTF8((nint)a1)!;
             s.Names.Add($"{(c.Name == "vkGetDeviceProcAddr" ? "device" : a0 == 0 ? "loader" : "instance")} {name}");
-            return Called.Any(k => k.Name == name) ? (ulong)s.commands.Entry(name) : throw new LawFailure($"the stand-in has no {name}");
+            return s.machine.Quiet && InFrame(name) ? (ulong)Silent.Value.Entry(name) : Called.Any(k => k.Name == name) ? (ulong)s.commands.Entry(name) : throw new LawFailure($"the stand-in has no {name}");
         }
         var line = s.Records ? $"{c.Name}({string.Join(", ", c.Arguments.Select((k, i) => Argument(k, a, i)))})" : "";
         s.Clock += 500;
