@@ -86,5 +86,8 @@ It runs while 8 places are left and a plain loop does the rest, so a list with j
 
 Then `u8x32` with `Bytes`; `u16x16` and `fixed64x4` with the second world, once ticks have arrays.
 
+**Being measured,** in a study of its own: five named operations. A byte looked up in a table of 16, a random number scaled to 0..N without a division, marking what stands between pairs,
+multiplying pairs and adding, and a loop over a mask's set bits.
+
 **Not known:** what `puckc` will reach (the 32-byte column is .NET's compiler); Intel and Windows; the second world's real wakes (its loops ran as node code over made-up data, where the
 plain chord loop gains by leaving early).
