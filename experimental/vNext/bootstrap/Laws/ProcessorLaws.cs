@@ -75,11 +75,12 @@ public static unsafe class ProcessorLaws {
                 }
             }
             var got = Marshal.PtrToStringAnsi((nint)native.Call("lacks"));
-            if (want != got || data[6] != 0 || (data[0] & (1u << 27)) == 0 && data[7] != 0) {
+            if (want != got || data[6] != 0 || data[7] != (start < 0 && basic >= 7 && extended >= 0x80000001 ? 1u : 0u)) {
                 errors.Add($"expected {want ?? "success"} with max {basic:x}/{extended:x}, XCR0={state}, later absent={later}, got {got ?? "success"}, invalid leaf {data[6]:x}, XGETBV={data[7]}");
             }
         }
         Check(null);
+        Check(null, basic: 32, extended: 0x80000008, state: 0xFFFF_FFFF);
         for (var i = 0; i < floor.Length; i++) {
             Check(floor[i].Name, i);
             Check(floor[i].Name, i, true);

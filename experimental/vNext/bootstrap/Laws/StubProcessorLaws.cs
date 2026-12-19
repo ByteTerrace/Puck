@@ -19,14 +19,18 @@ public static partial class StubLaws {
         var os = Path.Combine(dir, "os.puck");
         File.WriteAllText(cpu, File.ReadAllText(Path.Combine(Src, "std", "cpu.puck")) + "\nfn cpuid(leaf: u32, sub: u32) -> vec4<u32> { return (0, 0, 0, 0) }\n");
         var system = File.ReadAllText(Path.Combine(Src, "stub", Windows ? "win" : "linux", "os.puck"));
+        const string stdout = "let console = GetStdHandle(4294967285)", box = "symbol(\"user32.dll\", \"MessageBoxA\")";
         var errors = new List<string>();
         foreach (var gui in Windows ? new[] { false, true } : [false]) {
-            File.WriteAllText(os, gui ? system.Replace("let console = GetStdHandle(4294967285)", "let console = null", StringComparison.Ordinal)
-                .Replace("symbol(\"user32.dll\", \"MessageBoxA\")", "address(capture)", StringComparison.Ordinal) + "\n" + Capture : system);
+            if (gui) {
+                Assert.True(system.Contains(stdout, StringComparison.Ordinal) && system.Contains(box, StringComparison.Ordinal), "the law can intercept both output paths");
+            }
+            File.WriteAllText(os, gui ? system.Replace(stdout, "let console = null", StringComparison.Ordinal)
+                .Replace(box, "address(capture)", StringComparison.Ordinal) + "\n" + Capture : system);
             foreach (var (name, files) in new[] { ("selector", SelectorFiles), ("stub", Sources) }) {
                 var path = Link($"{name}-{gui}", files.Where(f => Path.GetFileName(f) is not ("cpu.puck" or "os.puck")).Append(cpu).Append(os));
                 var (exit, output) = RunProgram(path);
-                if (exit != 1 || !output.Contains("PCLMULQDQ", StringComparison.Ordinal)) {
+                if (exit != 1 || output != "Puck cannot start. This system lacks PCLMULQDQ.\n") {
                     errors.Add($"{name} {(gui ? "dialog" : "stdout")}: exit {exit}, text '{output}'");
                 }
             }

@@ -84,6 +84,11 @@ nothing. The fast gate passes `--fast` to the runner to skip laws marked
 prerequisites separately. A failed law or empty selection fails the gate.
 `puck gate --gpu` passes `--require gpu/`, so missing GPU coverage fails too.
 
+For a scoped vNext check, use `dotnet run --project experimental/vNext/bootstrap/Laws -c Release --no-build --`
+followed by the filters. For example, `--fast x86/ pir/ front/` selects the fast compiler laws in those groups.
+Omit `--fast` to include slow matches. A filter such as `clmul` matches a substring across groups,
+and `--law std/processor-probe` selects one exact name. The law runner is a console program.
+
 Help examples live on the commands (`CliHelp.Examples`). Use a real input and
 exercise it from the checkout, including `puck test <path> --plan` for a test
 selection. `puck compile <source> -o <path>` (also `--out` or `--output`) writes
