@@ -120,7 +120,10 @@ public sealed record Branch(Expr Condition, Seq<Statement> Then, Seq<Statement> 
 /// <summary>From <see cref="First"/> while below <see cref="Last"/>, at most <see cref="Bound"/> times.</summary>
 public sealed record Count(Variable Counter, Expr First, Expr Last, long Bound, Seq<Statement> Body) : Statement;
 public sealed record Repeat(Expr Condition, long Bound, Seq<Statement> Body) : Statement;
-public sealed record Leave(Expr? Value) : Statement;
+public sealed record Leave(Expr? Value) : Statement {
+    /// <summary>Whether a fragment leaves here with no colour: what was there before it stays.</summary>
+    public bool Discards { get; init; }
+}
 public sealed record Break : Statement;
 public sealed record Continue : Statement;
 /// <summary>What is run for its effect: a call, or an atomic whose word nobody wants.</summary>
@@ -172,6 +175,8 @@ public sealed class PassSymbol(string name) {
     public string Name { get; } = name;
     public float[] Clear { get; set; } = [0, 0, 0, 1];
     public List<Sampled> Samples { get; } = [];
+    /// <summary>What the vertex gives beside its place and the fragment takes, in order.</summary>
+    public List<Variable> Between { get; } = [];
     public FunctionSymbol? Vertex { get; set; }
     public FunctionSymbol? Fragment { get; set; }
     public int Draw { get; set; } = 3;

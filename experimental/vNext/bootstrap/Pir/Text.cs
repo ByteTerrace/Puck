@@ -221,6 +221,9 @@ public static class Printer {
             case PushLoad p:
                 sb.Append(p.Result).Append(" = push ").Append(p.Block).Append('.').Append(p.Member).Append(" : ").Append(p.Result.Type);
                 break;
+            case Discard:
+                sb.Append("discard");
+                break;
             case ShownLoad s:
                 sb.Append(s.Result).Append(" = shown ").Append(s.Index);
                 break;

@@ -177,6 +177,9 @@ sealed class Emitter {
                 case Ret:
                     asm.Code(Ops.Return);
                     break;
+                case Dropped:
+                    asm.Code(Ops.Kill);
+                    break;
             }
         }
         asm.Code(Ops.FunctionEnd);

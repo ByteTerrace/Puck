@@ -135,13 +135,14 @@ public sealed class Lowering {
         var b = new Body(this, f);
         var bindings = new List<Binding?>();
         foreach (var p in f.Parameters) {
-            b.Set(p, [b.Parameter(p.Name, PType.I32)]);
-            bindings.Add(new Binding(p.Index == 0 ? "vertex_index" : "instance_index"));
+            b.Set(p, [b.Parameter(p.Name, p.Type.Held!)]);
+            bindings.Add(stage == Stage.Fragment ? Binding.At(p.Index) : new Binding(p.Index == 0 ? "vertex_index" : "instance_index"));
         }
         b.Run(f.Body);
+        b.Discard();
         return b.Finish(f.Name, f.Result.Leaves.ToArray(), Effect.Gpu, b.Returned()) with {
             ParamBindings = bindings.ToArray(),
-            ResultBindings = new Binding?[] { stage == Stage.Vertex ? new Binding("position") : Binding.At(0) },
+            ResultBindings = stage == Stage.Vertex ? [new Binding("position"), .. pass.Between.Select((_, i) => Binding.At(i))] : new Binding?[] { Binding.At(0) },
             Stage = stage,
             Push = pass.Shown(module.State!).Size > 0 ? Frame.Name : null,
         };
@@ -160,6 +161,8 @@ public sealed class Lowering {
         /// <summary>Whether, and how, the code has left what encloses it: one of the three above, or 0.</summary>
         readonly Variable left = new("left", Ty.U32, VariableKind.Local, default);
         readonly Variable result;
+        /// <summary>Whether a fragment has no colour; asked once, at its end, since PIR has no early exit.</summary>
+        readonly Variable discarded = new("discarded", Ty.Bool, VariableKind.Local, default);
         readonly bool flagged;
 
         public Value? Old { get; set; }
@@ -175,6 +178,9 @@ public sealed class Lowering {
             }
             if (function.Result != Ty.None) {
                 Set(result, Zeros(function.Result));
+            }
+            if (Written(function.Body).Contains(discarded)) {
+                Set(discarded, [Constant(PType.Bool, 0)]);
             }
         }
 
@@ -231,6 +237,13 @@ public sealed class Lowering {
             }
         }
 
+        /// <summary>Ends a fragment that discards, where it does.</summary>
+        public void Discard() {
+            if (Written(function.Body).Contains(discarded)) {
+                Add(new If(Seq<Value>.Empty, now[discarded][0], new Region(Seq<Value>.Empty, new Instr[] { new Discard(), new Yield(Seq<Value>.Empty) }), null));
+            }
+        }
+
         public Value[] Returned() => function.Result == Ty.None ? [] : now[result];
 
         public Function Finish(string name, Seq<PType> results, Effect effect, Value[] returned) {
@@ -284,6 +297,10 @@ public sealed class Lowering {
             void Visit(Statement s) {
                 switch (s) {
                     case Store x: set.Add(x.Place.Root); break;
+                    case Leave { Discards: true }:
+                        set.Add(discarded);
+                        set.Add(left);
+                        break;
                     case Leave:
                         set.Add(result);
                         set.Add(left);
@@ -381,6 +398,9 @@ public sealed class Lowering {
                     break;
                 }
                 case Leave l:
+                    if (l.Discards) {
+                        now[discarded] = [Constant(PType.Bool, 1)];
+                    }
                     if (l.Value is { } value) {
                         now[result] = Eval(value);
                     }
@@ -977,5 +997,5 @@ public static class Optimizer {
     }
 
     /// <summary>An instruction whose only effect is its results; an atomic's is also its write and its order. A proved division cannot trap.</summary>
-    static bool Pure(Instr i) => !i.IsTerminator && i is not (Pir.Store or Atomic or Pir.Call or CallPointer) && i.Regions.All(r => r.Body.All(x => x.IsTerminator || Pure(x)));
+    static bool Pure(Instr i) => !i.IsTerminator && i is not (Pir.Store or Atomic or Pir.Call or CallPointer or Discard) && i.Regions.All(r => r.Body.All(x => x.IsTerminator || Pure(x)));
 }

@@ -308,6 +308,11 @@ sealed class Lowering {
         var merge = cfg.NewBlock();
         header.Merge = new SelectionMerge(merge);
         header.Exit = new Branch(env[i.Cond.Name], then, otherwise ?? merge);
+        if (i.Then.Body[0] is Discard) {
+            then.Exit = new Dropped();
+            current = merge;
+            return;
+        }
         current = then;
         var a = Body(i.Then.Body, env, f);
         var thenEnd = current;
