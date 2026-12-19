@@ -95,7 +95,8 @@ driver prefers a dedicated allocation is counted at its full size.
 The node plan declares its pools (§2), and the node finds each by its name. At start, the stub reserves each whole (`host.reserve`), the node commits what it
 needs, then calls `host.seal`: from then on `reserve` returns 0, the language has no allocation primitive, and every
 admission sub-allocates from a pool or is refused. There is no other path to `VirtualAlloc`, `mmap` or
-`vkAllocateMemory`.
+`vkAllocateMemory`. Open: the slice's `gpu` does not sub-allocate from the `gpu` pool yet; it allocates per frame resource group
+and checks no `BUD05`.
 
 **Admission at prepare** (`spec/input.md` §6), before a node acknowledges ready, reserves together, or refuses with the
 pool's name and numbers:

@@ -356,7 +356,7 @@ export fn ended(area: ptr) {
 /// worker, which serves the frame's handovers until then. True once both have ended and it has closed them. Each waits
 /// within the bound of what it waits on: the frame thread one frame's waits (Gpu.frame_bound_ns), the worker those and
 /// twice its slowest step so far (a slow device's pipeline build). False when a helper is still running past its bound
-/// (NOD12): the area, the os block and the gpu block are still in use, so the caller must not release them; it asks again.
+/// (NOD19): the area, the os block and the gpu block are still in use, so the caller must not release them; it asks again.
 export fn finish(host: Host, area: ptr, ring: ptr, helpers: u32) -> bool {
   if load(u32, word(area, opened)) == 3 { return true }
   let frame_bound = Gpu.frame_bound_ns()
@@ -380,7 +380,7 @@ export fn finish(host: Host, area: ptr, ring: ptr, helpers: u32) -> bool {
     let woken = host.wait(word(area, left), done, 4000000)
   }
   if not ended_ {
-    host.log("NOD12 the window's helpers have not ended within what they wait on; the window stays open and finish is asked again", 115)
+    host.log("NOD19 the window's helpers have not ended within what they wait on; the window stays open and finish is asked again", 115)
     return false
   }
   let g = Gpu.close(host, gpu(area))

@@ -99,7 +99,8 @@ Every SPIR-V module the compiler emits is:
   write no storage. No atomics or subgroup operations in v1.
 
 Before publication, each blob must also pass `spirv-val --target-env vulkan1.3` until our own checker covers its
-rules. A failure here carries the validator's message (`FRM08`).
+rules. A failure here carries the validator's message (`FRM08`). Open: publication does not run it yet; only the laws call
+`spirv-val`.
 
 At prepare, on each device, the `gpu` module creates each pipeline on a worker and, where
 `VK_KHR_pipeline_executable_properties` exists, reads its statistics: a pipeline with a non-zero spill or scratch
@@ -250,7 +251,9 @@ when it is made and again whenever `timingPropertiesCounter` moves:
 
 **Times.** A surface may stamp presents by a clock of its own. `VkSwapchainCalibratedTimestampInfoEXT`, read between two
 `now_ns`, gives each stage's clock against `now_ns` once per swapchain (the RTX 4070's `PRESENT_STAGE_LOCAL_EXT` clock stands
-within 0.2 µs of it), so `QUEUE_OPERATIONS_END` and `IMAGE_FIRST_PIXEL_OUT` are host times and latency is measured.
+within 0.2 µs of it), so `QUEUE_OPERATIONS_END` and `IMAGE_FIRST_PIXEL_OUT` are host times and latency is measured. A
+`QUERY_PERFORMANCE_COUNTER` domain counts in the counter's ticks and must be scaled by its frequency first (open: `gpu`
+takes it unscaled today; NVIDIA offers only the stage-local domain).
 
 **The clock.** The pacer places the refreshes by the best of three clocks that passes its check, per swapchain:
 

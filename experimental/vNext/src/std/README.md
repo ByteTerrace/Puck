@@ -17,7 +17,7 @@ points are Jacobian, and `u1·G + u2·Q` is one pass of Shamir's trick. Its laws
 
 ## Measurement (M9)
 
-One verification of a signed 1,329-byte manifest, 400 runs after 20 warm-up, law `std/p384-bench`:
+One verification of a signed 1,329-byte manifest, 400 runs after 20 warm-up, law `std/p384-bench`, before puckc inlined calls (after it, 1.1 to 1.2 ms on the 4070, the Steam Machine and the Surface's P cores; `../../bootstrap/Compiler/README.md`):
 
 | Verifier | Median | p10 | p90 | Min | Max |
 |---|---|---|---|---|---|
@@ -37,7 +37,7 @@ is available.
 
 ## Measurement: SHA-256 per 4 KiB block
 
-A baseline for the node's hashing budget (a 20 µs tick), before puckc inlines calls. One 4 KiB block, 2,000 runs after
+A baseline for the node's hashing budget (a 20 µs tick), measured before puckc inlined calls or had the bit built-ins and kept as that baseline; today's figures are in `../../bootstrap/Compiler/README.md`. One 4 KiB block, 2,000 runs after
 200 warm-up, law `std/sha256-bench`, the digest checked against .NET's:
 
 | Hasher | Median | p10 | p90 | Min | Max |
@@ -61,5 +61,5 @@ machine, three runs each at 1 to 11% CPU load:
 | the `rotr` built-in and `bswap` of a load or a store (`rorx`, `movbe`) | 18.5 µs | 18.5 µs | 18.6 µs | 2.0 |
 | .NET `SHA384.HashData` (Windows CNG) | 9.1 to 9.4 µs | 9.0 µs | 9.6 µs | |
 
-The built-ins make it 1.5 times faster. SHA-256 is the puckc job's, which is moving it onto the same built-ins and
-the SHA instructions together.
+The built-ins make it 1.5 times faster. SHA-256 moved onto the same built-ins and the SHA instructions (`d5db276451`): 1.79 µs per 4 KiB on the 4070
+and 1.85 µs on the Steam Machine (`../../bootstrap/Compiler/README.md`, measurements).

@@ -409,7 +409,7 @@ Of [release.md](../release.md): a table of changes to signed vectors, and outsid
 | Vector | Expect | Shows |
 |---|---|---|
 | `cavp-sigver-p384-sha384.rsp` |  | an outside reference, as published |
-| `provenance.txt` |  | Outside references for ECDSA P-384 with SHA-384 (law std/p384-verify), retrieved 2026-12-19. |
+| `provenance.txt` |  | Outside references for ECDSA P-384 with SHA-384 (law std/p384-references), retrieved 2026-12-19. |
 | `refusals.txt` | every line | Each row applies one change to a signed fixture. |
 | `wycheproof-ecdsa_secp384r1_sha384_p1363_test.json` |  | an outside reference, as published |
 
@@ -494,7 +494,7 @@ Of [pir.md](../pir.md): PIR text, in `bootstrap/Pir/fixtures`.
 | `refuse/types` | refuse PIR04 | add of an i32 and a u32. |
 | `refuse/undefined` | refuse PIR03 | %y is defined inside the if region and used after it: no definition reaches the use. |
 | `refuse/yield` | refuse PIR06 | The then region yields an f32 where the if declares i32. |
-| `shape` | accept | The vector-based slice of design/claude/core.md §9. |
+| `shape` | accept | The slice in PIR as spec/pir.md §7 gives it, with the rest step of 32a7ec74d2 (design/claude/core.md §9 is its dated first form). |
 | `stripes` | accept | A loop that ends early in one half of the picture and at its bound in the other, its carried values drawn as colours. |
 
 Laws beside one for each file: `pir/control-runs`, `pir/literals`, `pir/push-matches-layout`, `pir/slice-lowers-to-shape`, `pir/ssa-use-type`, `pir/tick-runs`.

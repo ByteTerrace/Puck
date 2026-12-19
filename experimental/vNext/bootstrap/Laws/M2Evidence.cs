@@ -65,7 +65,7 @@ public static class M2Laws {
     /// what its .about's sha256 names. A run is named by the plans it ran, so two that differ computed another history from
     /// the same plans and inputs; the law names the first tick where they part. Every run is of the slice's plans as they are
     /// now (stub/play-trace's two), so evidence of plans that have moved on is replaced, not kept. Not run until some run has
-    /// two machines.
+    /// two machines: lines from two laws on one machine compare nothing across machines.
     /// </summary>
     [Law("m2/agree")]
     public static void Agree() {
@@ -94,8 +94,10 @@ public static class M2Laws {
                 var at = Enumerable.Range(0, Math.Min(a.Length, b.Length)).FirstOrDefault(i => a[i] != b[i], Math.Min(a.Length, b.Length));
                 throw new LawFailure($"{run}: {texts[0].Name} and {texts[k].Name} part at line {at + 1}: '{(at < a.Length ? a[at] : "(end)")}' against '{(at < b.Length ? b[at] : "(end)")}'");
             }
-            Console.WriteLine($"m2: {run}: {texts.Length} agree ({string.Join(", ", texts.Select(t => t.Name))})");
-            if (texts.Length >= 2) {
+            // A file is named <machine>.<law>: two laws on one machine agreeing is no comparison between machines.
+            var machines = texts.Select(t => t.Name[..t.Name.IndexOf('.')]).Distinct(StringComparer.Ordinal).Count();
+            Console.WriteLine($"m2: {run}: {texts.Length} agree, from {machines} machine(s) ({string.Join(", ", texts.Select(t => t.Name))})");
+            if (machines >= 2) {
                 compared++;
             }
         }

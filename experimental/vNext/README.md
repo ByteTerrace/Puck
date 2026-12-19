@@ -26,7 +26,7 @@ build or port it from here.
 
 vNext has its own build: `Directory.Build.props` and `.targets` here import nothing from the repository root (with
 `Directory.Build.rsp`, `.editorconfig`, `nuget.config` and `global.json` they stop every upward search), target
-`net11.0`, treat warnings as errors, build deterministically, and take **no NuGet packages at all**: the targets refuse
+`net11.0`, treat warnings as errors, build deterministically on each OS, and take **no NuGet packages at all**: the targets refuse
 any package reference, any project reference and any source file outside `experimental/vNext`.
 
 ```
@@ -39,7 +39,13 @@ dotnet run --project experimental/vNext/bootstrap/Laws -c Release -- --write-vec
 ```
 
 Filters are case-sensitive substrings. A match on any one selects a law, once. With no filters all laws run.
-The runner prints one line per law. For a missing prerequisite, throw `new LawFailure("not run: reason")`.
+The runner prints one line per law. Everything a run makes (programs, stores, files) lives in `out/laws/<run>` of the
+checkout running it, ignored by git and removed when the run ends, so an exclusion of Puck's source from Windows Defender
+covers it and nothing goes to the machine's temporary directory (law `runner/writes-in-one-place`).
+
+Open: the build is not reproducible across OSes. MSBuild writes its generated sources with the OS's line ending, so
+the compiler's DLLs differ between Windows and Linux, and with them its identity (`Builder.CompilerId`) and every
+product's name. For a missing prerequisite, throw `new LawFailure("not run: reason")`.
 The summary counts these separately from passes and failures. A repeated `--require prefix` can name several
 groups. It leaves selection unchanged and makes a missing group or a selected law that cannot run under that
 prefix a failure. The example selects GPU and SPIR-V laws and requires GPU laws. Any failure or empty selection

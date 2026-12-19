@@ -155,3 +155,4 @@ A report and a log line carry the code of the spec the bytes broke (`PLN`, `LAY`
 | `NOD16` | a checkpoint is not whole, or is another world's |
 | `NOD17` | a checkpoint's snapshot does not give its state hash |
 | `NOD18` | a checkpoint could not be stored as the node ended |
+| `NOD19` | the window's helpers have not ended within what they wait on; the window stays open and finish is asked again |
