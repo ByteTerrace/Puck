@@ -11,8 +11,8 @@ the reference migration interpreter are `bootstrap/Formats/Plan.cs` and `Migrati
 ```
 source_hash = SHA-256(tag("puck.source.v1") ‖ str module name ‖ u64 length ‖ bytes)
                  the module's own text in UTF-8
-compiler_id = SHA-256 of the compiler's product: in the bootstrap, the bytes of its deterministic Release build
-              (these differ between Windows and Linux, so build keys do too: open, README.md)
+compiler_id = SHA-256(tag("puck.compiler.v1") ‖ u32 n ‖ (str library ‖ u64 length ‖ code)*n)
+                 the bootstrap compiler and every Puck library it reaches, sorted by name; code is below
 build_key   = SHA-256(tag("puck.build.v1") ‖ source_hash ‖ compiler_id ‖ str target ‖ str options ‖
                       u32 n ‖ (str import name ‖ interface hash)*n)
                  the imports in source order, as the module names them, each with the interface hash its lock resolves
@@ -29,6 +29,15 @@ A `.puck` file may hold several modules and worlds, so a module's source is its 
 `module` to the end of its last item. Two modules of one file have two keys, and an edit to a world rebuilds no module. No
 product depends on where a file lies, so no key does: moving a file, or giving the compiler other paths beside it, changes
 nothing (law `products/key-ignores-path`).
+
+**Which compiler.** A library's code is every byte of its deterministic Release build, with zeros in the fields that say how it
+was built and not what it does: the debug directory and its data, the PE header's time stamp and the module id, which all follow
+the PDB. So the `compiler_id` is the same on every OS and in every checkout, and moves with any instruction, constant or table,
+not with a comment or a line ending (law `compiler/identity-is-code`). An identity that moves too often costs a build; one that
+failed to move would let a machine take another compiler's products for its own, so it also moves with changes that leave every
+product alone: a refactoring, or code no product depends on. One SDK compiles it everywhere (law `compiler/one-sdk`). What
+it does not see is the .NET runtime the compiler runs on: a runtime that computed differently would give other products under the
+same key. A compiler with a library missing has no identity and refuses (law `compiler/whole`).
 
 A module that migrates (`lang.md` §2) reads its predecessor's state, so its image depends on that layout: its
 `build_key` has one more import, last, named `old`, whose hash is the predecessor's layout hash. `old` is a word of the
