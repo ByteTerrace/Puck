@@ -143,6 +143,33 @@ public static unsafe partial class NodeLaws {
     }
 
     /// <summary>
+    /// A quit while a save is still being stored, as on a disk that takes its time: the node keeps its own checkpoint without waiting for it, and the save, no longer
+    /// wanted, leaves the record alone and nothing in the store.
+    /// </summary>
+    [Law("node/save-quit", Slow = true)]
+    public static void SaveQuit() {
+        using var h = Host(Slices.First);
+        var install = Path.Combine(h.Store.Path, "install");
+        File.WriteAllText(install, OneWorldInstalled.Text);
+        var (kept, saves) = (false, 0);
+        h.Saving = () => {
+            if (++saves == 2) {
+                h.Quit();
+                kept = SpinWait.SpinUntil(() => h.Log.Any(l => l.Contains(": checkpoint ", StringComparison.Ordinal)), 20_000);
+            }
+        };
+        h.Start(Boot(new BootWorld("slice", Slices.First.Worlds.Single().Plan.Hash, Slice.World, Digest.Zero)));
+        Assert.Equal(0u, h.Finish(), "run returns 0");
+        Assert.True(kept, $"the quit's checkpoint is kept while the save is not yet stored; the log:\n{string.Join('\n', h.Log)}");
+        var (quit, tick) = KeptCheckpoint(h);
+        var line = InstallRecord.Parse(File.ReadAllText(install)).Checkpoints.Single();
+        Assert.Equal((quit, 3601UL), (line.Checkpoint, Checkpoint.Decode(h.Store.Get(line.Older)).Tick), "the line: the quit's, after the first save");
+        Assert.Equal(2, ObjectsOf(h.Store).Values.Count(b => b.AsSpan().StartsWith("puck.checkpoint.v2"u8)), "the checkpoints in the store");
+        Assert.Equal(1, ObjectsOf(h.Store).Values.Count(b => b.AsSpan().StartsWith("puck.save.v1"u8)), "the snapshots made in play");
+        Assert.True(tick > 3601, "the world went on from the first save");
+    }
+
+    /// <summary>
     /// What a save costs: the tick thread's copy of an arena, the slice's and one of 4 MiB, and what an hour of it writes. A record of the machine, with a bar
     /// only where a tick would be late for it.
     /// </summary>
