@@ -122,7 +122,7 @@ export fn open(host: Host, os: ptr, width: u32, height: u32, title: ptr, length:
     if id != 0 {
       store(u32, os + handle, id)
       if request_size(host, os, width, height) == 0 {
-        show_window(host.sym("user32.dll", "ShowWindow"), hwnd, 4)
+        show_window(host.sym("user32.dll", "ShowWindow"), hwnd, 5)     // SW_SHOW: make the player window active
         return 0
       }
       host.handle_drop(id)
