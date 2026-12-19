@@ -202,15 +202,17 @@ public sealed partial class ReferencePages {
             say($"refused, and nothing is written: {what}\n{no}");
             return false;
         }
-        Save(root, next);
-        say($"{what}: {changed.Values.Sum(c => c.Edits.Count)} places in {changed.Count} files, and the same machine code in {touched.Count} programs");
-        // A module's file has its name, where it is alone in it.
-        var (file, named) = (of.Page.File, $"{of.Page.Name.ToLowerInvariant()}.puck");
-        if (of.Path.Length == 1 && Path.GetFileName(file) == named && tops.Where(t => t.Tree.Source.Path == file).Select(t => t.Span).Distinct().Count() == 1) {
-            var moved = Path.Combine(Path.GetDirectoryName(file)!, $"{now.ToLowerInvariant()}.puck").Replace('\\', '/');
+        var file = of.Page.File;
+        var moved = Path.Combine(Path.GetDirectoryName(file)!, $"{now.ToLowerInvariant()}.puck").Replace('\\', '/');
+        if (of.Path.Length == 1 && file != moved && Path.GetFileName(file) == $"{of.Page.Name.ToLowerInvariant()}.puck"
+            && tops.Where(t => t.Tree.Source.Path == file).Select(t => t.Span).Distinct().Count() == 1) {
             File.Move(Path.Combine(root, file), Path.Combine(root, moved));
+            next.Add(moved, next[file]);
+            next.Remove(file);
             say($"  {file} is {moved} now");
         }
+        Save(root, next);
+        say($"{what}: {changed.Values.Sum(c => c.Edits.Count)} places in {changed.Count} files, and the same machine code in {touched.Count} programs");
         // Pages and laws name things by letters, so a person looks at them.
         var old = of.Path.Length is 2 or 1 ? of.Path[^1] : null;
         foreach (var page in old is null ? [] : new[] { "spec", "design", "src", "worlds", "bootstrap" }.Select(d => Path.Combine(root, d)).Where(Directory.Exists).SelectMany(d => Directory.EnumerateFiles(d, "*.*", SearchOption.AllDirectories)).Where(f => f.EndsWith(".md", StringComparison.Ordinal) || f.EndsWith(".cs", StringComparison.Ordinal) && f.Contains("Laws") && !f.Contains("obj"))) {
