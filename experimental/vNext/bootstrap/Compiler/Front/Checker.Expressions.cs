@@ -62,19 +62,23 @@ public sealed partial class Checker {
     bool wrapping;
 
     Expr Bind(Syntax s, Ty? want) {
-        switch (s.Kind) {
-            case SyntaxKind.Number: return Number(s, want, false);
-            case SyntaxKind.Text: return String(s);
-            case SyntaxKind.Name: return Named(s);
-            case SyntaxKind.Group: return s.Nodes.Count == 1 ? Bind(s.Nodes[0], want) : Tuple(s, want);
-            case SyntaxKind.Unary: return Unary(s, want);
-            case SyntaxKind.Binary: return Binary(s, want, Mode.Proved);
-            case SyntaxKind.Conditional: return Conditional(s, want);
-            case SyntaxKind.Select: return Selected(s);
-            case SyntaxKind.Element: return Element(s);
-            case SyntaxKind.Invoke: return Call(s, want);
-            default: return UnknownValue;
+        var e = s.Kind switch {
+            SyntaxKind.Number => Number(s, want, false),
+            SyntaxKind.Text => String(s),
+            SyntaxKind.Name => Named(s),
+            SyntaxKind.Group => s.Nodes.Count == 1 ? Bind(s.Nodes[0], want) : Tuple(s, want),
+            SyntaxKind.Unary => Unary(s, want),
+            SyntaxKind.Binary => Binary(s, want, Mode.Proved),
+            SyntaxKind.Conditional => Conditional(s, want),
+            SyntaxKind.Select => Selected(s),
+            SyntaxKind.Element => Element(s),
+            SyntaxKind.Invoke => Call(s, want),
+            _ => UnknownValue,
+        };
+        if (e is not (Read or MemoryRead { Type: Ty.Record })) {  // a name was asked when it was made, and a struct in memory is asked by its members
+            Held(e.Type, s.Span, Flexible(s) ? null : s.Span, _ => "0");
         }
+        return e;
     }
 
     // ---- literals
@@ -149,16 +153,29 @@ public sealed partial class Checker {
         } else if (where is Where.Shader or Where.Push) {
             Error("E003", span, $"{what}, and shaders reach no memory; push the value instead", Stand(span, "0"));
         }
-        current.Node ??= (span, what);
+        current.Node ??= what;
     }
 
-    /// <summary>A float: in a tick it may reach only presentation, and v1's ticks have no presentation output.</summary>
-    void Floats(Span span, Span fixSpan, string fix) {
-        if (where is Where.Tick or Where.Migrate or Where.Constant) {
-            Error("E001", span, "simulation uses no floats: a float may reach only presentation, and a tick presents nothing; use fixed, or compute it in the pass", Replace(fixSpan, fix));
+    /// <summary>
+    /// What the type of a value says of the code that holds it, which every name and every expression passes: simulation has no floats, and a
+    /// shader no type that a GPU has not. What is made from a value already refused is not refused again, and a bare number, which has nowhere
+    /// to be mended, has its type from what stands beside it.
+    /// </summary>
+    void Held(Ty type, Span span, Span? mend, Func<PType, string> fix) {
+        Touch(type, span, current);
+        var shader = where == Where.Shader;
+        if (mend is not { } at || !shader && where is not (Where.Tick or Where.Migrate) || span.Start <= refused.Start && refused.End <= span.End
+            || type.Leaves.FirstOrDefault(l => shader ? l.Kind is not (Kind.Bool or Kind.I32 or Kind.U32 or Kind.F32) : l.IsFloat) is not { } leaf) {
+            return;
         }
-        current.Float ??= span;
+        refused = span;
+        Error(shader ? "E003" : "E001", span, shader ? $"this is {Ty.Spell(leaf)}, and shaders have bool, i32, u32 and f32 only" : Floating, Replace(at, fix(leaf)));
     }
+
+    const string Floating = "simulation uses no floats: a float may reach only presentation, and a tick presents nothing; use fixed, or compute it in the pass";
+
+    /// <summary>The last value that Held refused.</summary>
+    Span refused = Span.At(-1);
 
     static bool Flexible(Syntax s) => s.Kind switch {
         SyntaxKind.Number => true,

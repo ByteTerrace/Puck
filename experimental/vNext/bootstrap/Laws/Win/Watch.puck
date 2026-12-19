@@ -1,7 +1,7 @@
 // A node that opens one window and says in its log what Os puts in its ring, as the Scheduler's platform thread pumps it
 // (frames.puck). The law is the person at the desk: it clicks, types, drags the frame and plugs pads in from outside.
 //   event <kind> <code> <device> <value, as u32> <milliseconds>
-//   display <numerator> <denominator> <variable>  when what Os says of the display changes
+//   display <cycle, ns> <0, or 1 where it varies>  when what Os says of the display changes
 //   pumps <n> longest <us>      each second: how many calls there were, and the longest time from one's start to the next
 module Watch
 import Os
@@ -71,13 +71,13 @@ export fn run(host: Host, node: &State, boot: ptr) -> u32 {
     }
     let moved = Os.pump(host, w, ring)
     pumps = wrap(pumps + 1)
-    let said = Os.display_refresh(host, w)
-    if said != display {
-      display = said
+    let said = stack(24)
+    if not Os.last_refresh(host, w, said) { store(u64, said + 8, 0) }
+    if load(u64, said + 8) != display {
+      display = load(u64, said + 8)
       let line = stack(128)
-      var at = number(line, Bytes.append(line, 0, "display "), said >> 32, " ")
-      at = number(line, at, said & 0xFFFFFFFF, " ")
-      host.log(line, number(line, at, u64(Os.display_variable(host, w)), ""))
+      let at = number(line, Bytes.append(line, 0, "display "), display, " ")
+      host.log(line, number(line, at, if display == 0 then 0 else load(u64, said + 16), ""))
     }
     let woken = host.wait(address(node.quiet), 0, 4000000)
   }

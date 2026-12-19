@@ -13,14 +13,14 @@ namespace Puck.Laws;
 /// sees is the node's log on the stub's output: its frame reports (frames.puck) every 300 frames.
 /// </summary>
 public static partial class Step4LinuxLaws {
-    [GeneratedRegex(@"^frames: (\d+) in (\d+) ms, call-to-call mean (\d+) us, longest (\d+) us, (\d+) over (?:one refresh by 1 ms|1\.5 targets); shown tick (\d+) pos (-?\d+) (-?\d+); extent (\d+)x(\d+) builds (\d+);")]
+    [GeneratedRegex(@"^frames: (\d+) in (\d+) ms, call-to-call mean (\d+) us, longest (\d+) us, (\d+) refreshes; shown tick (\d+) pos (-?\d+) (-?\d+); extent (\d+)x(\d+) builds (\d+);")]
     private static partial Regex FrameReport();
 
-    // Up to the target and no further: what follows names the clock the pacer trusts, in as many words as there are clocks.
-    [GeneratedRegex(@"; display \w+ \d+ us, target (\d+) us, ")]
+    // The display's cycle, which the pacer keeps to.
+    [GeneratedRegex(@"; display \w+ (\d+) us, ")]
     private static partial Regex PaceTarget();
 
-    sealed record Report(int Frames, int Ms, int MeanUs, int LongestUs, int Late, ulong Tick, long X, long Y, int Width, int Height, int Builds, int TargetUs);
+    sealed record Report(int Frames, int Ms, int MeanUs, int LongestUs, int Refreshes, ulong Tick, long X, long Y, int Width, int Height, int Builds, int TargetUs);
 
     /// <summary>Another client of the X server, as a person dragging the window's frame is: it finds the node's window by its
     /// name and asks for a size.</summary>
@@ -129,7 +129,7 @@ public static partial class Step4LinuxLaws {
         }
     }
 
-    [Law("step4/linux", Slow = true, Within = 120)]   // five frame reports of 300 frames each at 60 Hz: 26 s
+    [Law("step4/linux", Alone = true, Slow = true, Within = 120)]   // five frame reports of 300 frames each at 60 Hz: 26 s
     public static void Linux() {
         if (!OperatingSystem.IsLinux() || string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY"))) {
             throw new LawFailure("not run: slice step 4 on Linux needs Linux and an X server");
@@ -176,7 +176,7 @@ public static partial class Step4LinuxLaws {
             Assert.True(Wait(() => reports.Count >= 5, 20_000), $"two more reports after the resize; the log: {string.Join(" | ", lines)}");
             var resized = reports[^1];
             foreach (var r in reports) {
-                Console.WriteLine($"step4: {r.Frames} frames in {r.Ms} ms, call-to-call mean {r.MeanUs} us, longest {r.LongestUs} us, {r.Late} over one refresh by 1 ms; shown tick {r.Tick} pos {r.X / 65536.0:F3} {r.Y / 65536.0:F3}; extent {r.Width}x{r.Height}, {r.Builds} swapchains built");
+                Console.WriteLine($"step4: {r.Frames} frames in {r.Ms} ms, call-to-call mean {r.MeanUs} us, longest {r.LongestUs} us, {r.Refreshes} refreshes; shown tick {r.Tick} pos {r.X / 65536.0:F3} {r.Y / 65536.0:F3}; extent {r.Width}x{r.Height}, {r.Builds} swapchains built");
             }
             Assert.Equal((960, 540), (resized.Width, resized.Height), "the swapchain follows the window to 960 x 540");
             Assert.True(resized.Builds > moved.Builds, $"the worker rebuilt it ({moved.Builds}, then {resized.Builds} swapchains built)");
@@ -201,7 +201,7 @@ public static partial class Step4LinuxLaws {
     /// (the server ends this one client's, or is killed itself): while frames present, and before the GPU is open on the window.
     /// The server is an Xwayland of the law's own.
     /// </summary>
-    [Law("step4/x-gone", Slow = true, Within = 120)]
+    [Law("step4/x-gone", Alone = true, Slow = true, Within = 120)]
     public static void XGone() {
         if (!OperatingSystem.IsLinux() || string.IsNullOrEmpty(Environment.GetEnvironmentVariable("WAYLAND_DISPLAY")) || !File.Exists("/usr/bin/Xwayland")) {
             throw new LawFailure("not run: an X server of the law's own needs Xwayland and a Wayland session");
@@ -301,14 +301,14 @@ public static partial class Step4LinuxLaws {
         File.WriteAllText(Path.Combine(store.Path, "install"), InstallRecord.Sealed($"puck-install 1\nchannel test\nactive {Digest.Of("the active stub"u8)}\nprevious {zero}\ntrial {zero}\nattempts 0\nmanifest {manifest}\nsequence 1\n"));
     }
 
-    /// <summary>The pacer's targets are RandR's current mode, where it gives one.</summary>
+    /// <summary>The cycle the pacer is told is RandR's current mode's, where it gives one.</summary>
     static void OfTheDisplay(List<int> targets) {
         var mode = OsLinuxLaws.Mode();
-        Assert.True(mode is null || (targets.Count > 0 && targets.All(t => Math.Abs((t * mode.Value / 1e6) - 1) < 0.01)), $"the pacer's target is RandR's mode, {mode:F3} Hz, {1e6 / mode:F0} us: {string.Join(" ", targets)} us");
+        Assert.True(mode is null || (targets.Count > 0 && targets.All(t => Math.Abs((t * mode.Value / 1e6) - 1) < 0.01)), $"the pacer's cycle is RandR's mode, {mode:F3} Hz, {1e6 / mode:F0} us: {string.Join(" ", targets)} us");
     }
 
     /// <summary>step4/linux nested in gamescope, through its WSI layer, as SteamOS's Gaming Mode runs a game.</summary>
-    [Law("step4/gamescope", Slow = true, Within = 120)]   // step4/linux in a child: 28 s
+    [Law("step4/gamescope", Alone = true, Slow = true, Within = 120)]   // step4/linux in a child: 28 s
     public static void Gamescope() => Nested("step4/linux", "step4:");
 
     /// <summary>A step4 law run nested in gamescope (1280 x 720 at OsLinuxLaws.NestedRate); its lines that start with prefix are echoed.</summary>
@@ -332,7 +332,7 @@ public static partial class Step4LinuxLaws {
     /// in order and none missing, while the frame thread presents: its frame reports come during the replay at the
     /// display's rate.
     /// </summary>
-    [Law("step4/replay", Slow = true)]
+    [Law("step4/replay", Alone = true, Slow = true)]
     public static void Replay() => Replayed(MappedModules.Node.Value, "step4/replay");
 
     static void Replayed(Puck.Compiler.Compiled node, string law) {
@@ -414,8 +414,7 @@ public static partial class Step4LinuxLaws {
         var reports = lines.Select(l => FrameReport().Match(l)).Where(m => m.Success).Select(m => (Frames: int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture), MeanUs: int.Parse(m.Groups[3].Value, CultureInfo.InvariantCulture), LongestUs: int.Parse(m.Groups[4].Value, CultureInfo.InvariantCulture), Tick: ulong.Parse(m.Groups[6].Value, CultureInfo.InvariantCulture))).ToList();
         var device = lines.FirstOrDefault(l => l.Contains("RADV", StringComparison.Ordinal) || l.Contains("NVIDIA", StringComparison.Ordinal) || l.Contains("llvmpipe", StringComparison.Ordinal)) ?? "(no device line)";
         Console.WriteLine($"replay: {ticks.Count} tick lines of {model.Count} in {clock.Elapsed.TotalMilliseconds:F0} ms on {device}; frame reports {string.Join("; ", reports.Select(r => $"{r.Frames} frames to tick {r.Tick}, mean {r.MeanUs} us, longest {r.LongestUs} us"))}");
-        M2.Held($"slice-{first.Plan.Hash}-switch{Trace.SwitchAt}-{constant.Plan.Hash}", law, model, ticks, others,
-            ("world plan", first.Plan.Hash.ToString()), ("switch", $"{Trace.SwitchAt} {constant.Plan.Hash}"), ("node plan", product.Plan.Hash.ToString()), ("recording", Digest.Of(tape).ToString()));
+        M2Replay.Same(model, ticks, others);
         if (cover is not null) {
             throw new LawFailure($"not run: window covered by {cover}, so its frames are not the display's ({reports.Count} reports of 300); the {ticks.Count} ticks are the model's");
         }
@@ -460,10 +459,10 @@ public static partial class Step4LinuxLaws {
     }
 
     /// <summary>step4/replay on a gpu that says nothing of the display, as Intel's Windows driver: Os's cycle is the target, and no clock.</summary>
-    [Law("step4/replay-silent", Slow = true, Most = 96)]   // two nodes, the stub and the slice compiled, and the model of every tick
+    [Law("step4/replay-silent", Alone = true, Slow = true)]
     public static void ReplaySilent() => Replayed(WinDeskLaws.Silent(), "step4/replay-silent");
 
     /// <summary>step4/replay nested in gamescope, through its WSI layer, as SteamOS's Gaming Mode runs a game.</summary>
-    [Law("step4/gamescope-replay", Slow = true)]
+    [Law("step4/gamescope-replay", Alone = true, Slow = true)]
     public static void ReplayGamescope() => Nested("step4/replay", "replay:");
 }

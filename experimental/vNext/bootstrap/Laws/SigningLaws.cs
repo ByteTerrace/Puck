@@ -62,7 +62,7 @@ public static class SigningLaws {
     /// what is left without them is the program that was signed, and it says what it is as before. Windows finds the signature whole
     /// and its root unknown; one changed byte makes it a bad digest. The tool takes it only from a judge that forgives the root.
     /// </summary>
-    [Law("release/signature", Slow = true, Most = 112)]  // a link of its own
+    [Law("release/signature", Slow = true)]
     public static void Signature() {
         var dir = StubLaws.Fresh("release-signature");
         var settings = TestSigner(dir);
@@ -94,7 +94,7 @@ public static class SigningLaws {
     /// stub is the parent's signed file and is not signed again; a channel whose stub is signed takes no unsigned one; and a release
     /// that Windows would not trust is refused with nothing published.
     /// </summary>
-    [Law("release/signed", Slow = true, Most = 128)]  // a release's products and both stubs
+    [Law("release/signed", Slow = true)]
     public static void Release() {
         var dir = StubLaws.Fresh("release-signed");
         var settings = TestSigner(dir);

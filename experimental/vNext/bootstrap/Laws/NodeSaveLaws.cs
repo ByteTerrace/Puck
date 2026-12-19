@@ -10,7 +10,7 @@ public static unsafe partial class NodeLaws {
     /// changes the disk, drawn at random. A crash loses at most the minute; nothing a record names, or one a power cut may bring back, is ever missing; what was
     /// there before a run stays; and a run that nothing befell leaves two saves of each world and its quit's, and no more.
     /// </summary>
-    [Law("node/save-life", Slow = true, Most = 160, Keeps = 48, Within = 180)]   // the stub compiled once more, watched
+    [Law("node/save-life", Slow = true, Within = 180)]   // the stub compiled once more, watched
     public static void SaveLife() => SaveLife(2026_12_19, 45);
 
     internal static void SaveLife(int seed, int runs) {

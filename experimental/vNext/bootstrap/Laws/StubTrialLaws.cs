@@ -7,7 +7,7 @@ namespace Puck.Laws;
 /// <summary>A release that brings a new stub (spec/release.md §4 and §5): the stub and the release are tried, kept or rolled back together.</summary>
 public static partial class StubLaws {
     /// <summary>A third stub of this machine: the same sources, its root with one more byte, another one.</summary>
-    static readonly Shared<(string Hex, byte[] Bytes)> StubC = new("a third stub", () => {
+    static readonly Lazy<(string Hex, byte[] Bytes)> StubC = new(() => {
         var bytes = StubBytes(Windows ? ExecutablePlatform.Windows : ExecutablePlatform.Linux, RootModule([.. Convert.FromHexString(Releases.Root), 3]));
         return (Hex(Digest.Of(bytes)), bytes);
     });

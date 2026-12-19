@@ -543,6 +543,8 @@ public sealed class Lowering {
 
         Value[] Made(Expr e) {
             switch (e) {
+                case Literal { Type.IsUnknown: true }:
+                    throw new InvalidOperationException("the checker passed a value that it gave no type");
                 case Literal l when l.Type == Ty.Ptr:
                     return [Zero(PType.Ptr)];
                 case Literal l:

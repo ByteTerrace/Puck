@@ -260,17 +260,14 @@ public static class GpuValueLaws {
     /// The generator's programs show what goes wrong in them: a wrong value that no output sees is one that no law judges. One batch of programs,
     /// since each is run again for every instruction in it.
     /// </summary>
-    [Law("spirv/values-shown", Slow = true, Most = Judging)]
+    [Law("spirv/values-shown", Slow = true)]
     public static void Shown() {
         var (shown, all) = Shows(5, 0);
         Console.WriteLine($"spirv/values-shown: a wrong result of {shown} of {all} instructions shows ({100.0 * shown / all:0.0}%)");
         Assert.True(2 * shown > all, $"more than half of the instructions would show a wrong result: {shown} of {all}");
     }
 
-    /// <summary>What judging a batch may take, in MiB: a value of the reference is a small object, and the collector lets many of them gather.</summary>
-    public const int Judging = 128;
-
-    [Law("spirv/values", Most = Judging)]
+    [Law("spirv/values")]
     public static void EmittedValues() => Emitted(5, 0, 4);
 
     /// <summary>The emitted words of these batches of a seed mean what their PIR does.</summary>
@@ -285,7 +282,7 @@ public static class GpuValueLaws {
         Console.WriteLine($"spirv/values: {batches * Programs} programs of seed {seed}, {Cases} cases each; {reach}");
     }
 
-    [Law("gpu/values", Most = Judging + 48, Keeps = 48)]  // the shaders, the driver's compiler at work on them, and what it keeps of them
+    [Law("gpu/values", Alone = true)]
     public static void DeviceValues() => OnDevice(5, 0, 8);
 
     /// <summary>The device gives what the PIR of these batches allows. Where it does not, the emitted words say whose the defect is.</summary>
@@ -307,7 +304,7 @@ public static class GpuValueLaws {
     static List<Trial> Forms() => [.. GpuForms.Standing.Programs.Chunk(Programs).Select((p, b) => new Trial(p, 101 + b, false))];
 
     /// <summary>Each form an instruction of the subset has, in the emitted words: every one that the verifier and the back end both take.</summary>
-    [Law("spirv/forms", Most = Judging)]
+    [Law("spirv/forms")]
     public static void EmittedForms() {
         foreach (var t in Forms()) {
             if (FirstWrong(t) is { } wrong) {
@@ -317,7 +314,7 @@ public static class GpuValueLaws {
         Console.WriteLine($"spirv/forms: {GpuForms.Standing.Programs.Count} forms; {GpuForms.Standing.Refused.Count} more are gpu code to the verifier and refused by target 1: {string.Join(", ", GpuForms.Standing.Refused.GroupBy(n => n.Split(' ')[0]).Select(g => $"{g.Count()} {g.Key}"))}");
     }
 
-    [Law("gpu/forms", Most = Judging + 48, Keeps = 48)]
+    [Law("gpu/forms", Alone = true)]
     public static void DeviceForms() {
         var trials = Forms();
         // One operation each, so nothing can be rearranged, and the words run just as target 1 writes them.
