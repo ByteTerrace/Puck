@@ -64,7 +64,7 @@ or restored (`LAY10`).
 A turn is one revolution. `Angles` uses `unit64`. Keep the fractional part of the input,
 halve it exactly for `sincos_half`, then add a quarter turn for cosine. Reflect sine into
 the first quadrant, retaining its sign separately. Let t be four times the reflected
-angle. Evaluate sin(πt/2) through degree 23 with coefficients
+angle. At t = 1 use exactly 1. Else evaluate sin(πt/2) through degree 23 with coefficients
 `(−1)^j (π/2)^(2j+1) / (2j+1)!` for j = 11 down to 0.
 
 `of(x,y)` returns none at zero. Put the larger absolute raw coordinate in X and the
