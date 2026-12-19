@@ -39,13 +39,15 @@ namespace Puck.Laws;
 /// The text after <c>-</c> stands once in the file, or in one file of a directory named with its <c>/</c> (more lines, more <c>-</c>), and
 /// <c>+</c> takes its place. <c>laws:</c> names the laws that
 /// run first, slow ones too. A bug those miss is put to every quick law (<see cref="Everywhere"/>). <c>harmless: why</c> is for a change that
-/// alters nothing that matters: it is expected to go unseen, and reported when it does not. A bug whose text is gone is stale, and fails the run.
+/// alters nothing that matters: it is expected to go unseen, and reported when it does not. <c>withheld: why</c> is for one that is never planted.
+/// A bug whose text is gone is stale, and fails the run.
 /// </remarks>
 public static class Planting {
-    internal sealed record Bug(string List, string Name, string File, string Before, string After, string[] Laws, string? Harmless);
+    internal sealed record Bug(string List, string Name, string File, string Before, string After, string[] Laws, string? Harmless, string? Withheld = null);
 
     /// <summary>What is said of one bug: whether it needs somebody's attention, and the line.</summary>
-    internal sealed record Verdict(Bug Bug, bool Wrong, string Word, string Why, double Seconds);
+    /// <param name="Peak">The most that the laws held committed with the bug in, in MiB.</param>
+    internal sealed record Verdict(Bug Bug, bool Wrong, string Word, string Why, double Seconds, long Peak = 0);
 
     /// <summary>Nothing more can be learned in this run.</summary>
     internal sealed class Unsound(string why) : Exception(why);
@@ -69,7 +71,7 @@ public static class Planting {
                 string Side(char sign) => string.Join('\n', lines.Where(l => l[0] == sign).Select(l => l.Length > 2 ? l[2..] : ""));
                 var name = Field("bug") ?? throw new LawFailure($"{Path.GetFileName(file)}: a block has no 'bug:' line: {lines[0]}");
                 bugs.Add(new(Path.GetFileNameWithoutExtension(file), name, Field("in") ?? throw new LawFailure($"'{name}' names no file: add an 'in:' line"), Side('-'), Side('+'),
-                    Field("laws")?.Split(' ', StringSplitOptions.RemoveEmptyEntries) ?? [], Field("harmless")));
+                    Field("laws")?.Split(' ', StringSplitOptions.RemoveEmptyEntries) ?? [], Field("harmless"), Field("withheld")));
             }
         }
         if (bugs.GroupBy(b => b.Name).FirstOrDefault(g => g.Count() > 1) is { } twice) {
@@ -131,7 +133,7 @@ public static class Planting {
                 var parts = line.Split('\t');
                 if (parts is [_, "begins", var begun]) {
                     Open.Add(begun);
-                } else if (parts is [_, "ends", var ended, var word, var said]) {
+                } else if (parts is [_, "ends", var ended, var word, var said, ..]) {
                     Open.Remove(ended);
                     Known[ended] = (word, said);
                 }
@@ -149,7 +151,7 @@ public static class Planting {
         public void Begins(Bug b) => Write("begins", $"{b.List}: {b.Name}");
         /// <summary>The laws about to run on it, so that a stop says which of them it was in.</summary>
         public void Asks(Bug b, string laws) => Write("asks", $"{b.List}: {b.Name}", laws);
-        public void Ends(Bug b, string word, string line) => Write("ends", $"{b.List}: {b.Name}", word, line);
+        public void Ends(Bug b, string word, string line, long peak) => Write("ends", $"{b.List}: {b.Name}", word, line, $"{peak} MiB");
     }
 
     internal static int Run(string[] args) {
@@ -178,6 +180,12 @@ public static class Planting {
             Console.WriteLine($"FAIL planting starts from a clean tree, so that what it learns is about a commit; commit this first, or put it aside:\n{status.Output.TrimEnd()}");
             return 1;
         }
+        var withheld = bugs.RemoveAll(b => {
+            if (b.Withheld is not null) {
+                Console.WriteLine($"withheld  {b.List}: {b.Name} | {b.Withheld}");
+            }
+            return b.Withheld is not null;
+        });
         var commit = Start(root, 60, "git", "rev-parse", "HEAD").Output.Trim();
         var journal = new Journal(root, commit);
         var verdicts = new List<Verdict>();
@@ -213,10 +221,10 @@ public static class Planting {
                     }
                     journal.Begins(b);
                     var v = tree.Try(b);
-                    journal.Ends(b, v.Word, v.Why);
+                    journal.Ends(b, v.Word, v.Why, v.Peak);
                     lock (verdicts) {
                         verdicts.Add(v);
-                        Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"{v.Word,-9} {b.List}: {b.Name} | {v.Why} ({v.Seconds:0} s)"));
+                        Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"{v.Word,-9} {b.List}: {b.Name} | {v.Why} ({v.Seconds:0} s, {v.Peak} MiB)"));
                     }
                     tree.TakeOut();
                 }
@@ -229,7 +237,7 @@ public static class Planting {
         threads.ForEach(t => t.Start());
         threads.ForEach(t => t.Join());
         var wrong = verdicts.Where(v => v.Wrong).ToList();
-        Console.WriteLine($"{verdicts.Count} of {bugs.Count} planted: {verdicts.Count(v => v.Word == "noticed")} noticed, {verdicts.Count(v => v.Word == "harmless")} harmless, {wrong.Count} to look at ({clock.Elapsed.TotalMinutes:0.0} min)");
+        Console.WriteLine($"{verdicts.Count} of {bugs.Count} planted: {verdicts.Count(v => v.Word == "noticed")} noticed, {verdicts.Count(v => v.Word == "harmless")} harmless, {wrong.Count} to look at{(withheld > 0 ? $", and {withheld} withheld" : "")} ({clock.Elapsed.TotalMinutes:0.0} min)");
         foreach (var v in wrong) {
             Console.WriteLine($"  {v.Word}: {v.Bug.List}: {v.Bug.Name} ({v.Bug.File})");
         }
@@ -368,7 +376,8 @@ public static class Planting {
 
         public Verdict Try(Bug b) {
             var clock = Stopwatch.StartNew();
-            Verdict Say(bool wrong, string word, string why) => new(b, wrong, word, why, clock.Elapsed.TotalSeconds);
+            Peak = 0;
+            Verdict Say(bool wrong, string word, string why) => new(b, wrong, word, why, clock.Elapsed.TotalSeconds, Peak);
             if (Plant(b) is { } none) {
                 return Say(true, none.Word, none.Why);
             }

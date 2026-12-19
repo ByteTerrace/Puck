@@ -10,7 +10,7 @@ public static class PlantingLaws {
         var bugs = Planting.Read(Paths.Root);
         var fallen = bugs.Select(b => (Bug: b, b.Before == b.After ? "it changes nothing" : Planting.Place(Paths.Root, b).Why)).Where(b => b.Item2.Length > 0).ToList();
         Assert.True(fallen.Count == 0, $"{fallen.Count} planted bugs no longer stand; write their '-' lines as the files have them now, or remove them: {string.Join("; ", fallen.Select(f => $"{f.Bug.List}: {f.Bug.Name}: {f.Item2}"))}");
-        Console.WriteLine($"runner/planted-stand: {bugs.Count} bugs to plant, {bugs.Count(b => b.Harmless is not null)} of them known to change nothing that matters");
+        Console.WriteLine($"runner/planted-stand: {bugs.Count} bugs to plant, {bugs.Count(b => b.Harmless is not null)} of them known to change nothing that matters, {bugs.Count(b => b.Withheld is not null)} withheld");
     }
 
     const string Lists = """
@@ -25,6 +25,13 @@ public static class PlantingLaws {
         - forty-two
         + forty-three
         laws: mini/
+
+        bug: the answer is never asked
+        in: bootstrap/Laws/Answer.cs
+        - Value => 42;
+        + Value => 44;
+        laws: mini/
+        withheld: a machine stopped with it
 
         bug: a file nothing compiles
         in: bootstrap/Laws/Spare.cs
@@ -105,9 +112,10 @@ public static class PlantingLaws {
         var journal = File.ReadAllText(Directory.GetFiles(Path.Combine(root, "out", "plant"), "journal-*.txt").Single());
         Says(journal, "\tbegins\tmini: the answer is another\n", "\tasks\tmini: the answer is another\t--first-failure --fast mini/");
         var output = Plant();
-        Says(output, "UNFINISHED mini: the answer is another", "noticed   mini: the word is another | mini/word", "3 of 3 planted: 1 noticed, 0 harmless, 2 to look at");
+        Says(output, "UNFINISHED mini: the answer is another", "noticed   mini: the word is another | mini/word", "withheld  mini: the answer is never asked | a machine stopped with it", "3 of 3 planted: 1 noticed, 0 harmless, 2 to look at, and 1 withheld");
         output = Plant("--retry");
-        Says(output, "noticed   mini: the answer is another | mini/answer", "noticed   mini: the word is another | mini/word (0.1 ms): 42 and forty-three (before)", "3 of 3 planted: 2 noticed, 0 harmless, 1 to look at");
+        Says(output, "noticed   mini: the answer is another | mini/answer", "noticed   mini: the word is another | mini/word (0.1 ms): 42 and forty-three (before)", "3 of 3 planted: 2 noticed, 0 harmless, 1 to look at, and 1 withheld");
+        Assert.True(!File.ReadAllText(Directory.GetFiles(Path.Combine(root, "out", "plant"), "journal-*.txt").Single()).Contains("never asked", StringComparison.Ordinal), "a withheld bug never goes in, with --retry or without");
         Assert.Equal(string.Join('\n', before), string.Join('\n', Files(root)), "every file of the checkout after a whole run");
         Assert.True(output.Contains("NO CHANGE mini: a file nothing compiles", StringComparison.Ordinal), $"a bug that changes no library is none, and it says so: {output}");
         File.AppendAllText(Path.Combine(root, "bootstrap", "Laws", "Answer.cs"), "// not built\n");

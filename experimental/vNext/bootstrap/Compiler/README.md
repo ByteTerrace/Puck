@@ -96,7 +96,8 @@ a law runs: `dotnet-coverage collect -f cobertura -o out.xml "dotnet Puck.Laws.d
 | `x86/forms` | every form an instruction has in CPU code (operation, mode, kind, lanes, broadcast, conversion), found by asking the verifier, with and without a constant, at the ends of its types | all 3,768 forms, 10,099 with their constants |
 | `x86/programs` | how instructions lie together: nested control, calls, more values than registers, four words in a register, floats, tables, atomics, deep frames, calls by address | 98.5% of `Emitter.cs`'s lines, all of `Allocator.cs`, 98% of `Machine.cs` and `Wide.cs`, 88% of `Packed.cs`; the rest are foreign calls, `cpuid` and the SHA steps, which have laws of their own |
 | `front/ranges-*` | the checker's range arithmetic over every pair of small intervals and every value in them | every operation; most bounds are the least possible |
-| `front/proofs-hold` | ticks over state, and node code over arrays in memory, written in the language | all 50 ways the checker narrows a range, each with a value at both of its ends |
+| `front/proofs-hold` | ticks over state, and node code over arrays in memory, written in the language: two modules, the one with the other's enum, set, struct, constants and functions | all 52 ways the checker narrows a range, each with a value at both of its ends; each `match` is asked again with `==` |
+| `front/flow` | trees of `if`, `for`, `while`, `match`, `break`, `continue`, `return`, `and`, `or` and calls, against C# that walks the same tree | which statement runs, how often and in which order, for every kind of statement and each way out of it |
 | `spirv/forms`, `spirv/values` | the GPU subset (`spec/pir.md` §6) | all 740 forms, every line of `SpirV/Lower.cs` but its refusals |
 
 In `front/proofs-hold` a wrong range is caught at the value that leaves it and not only where it spoils a result: `Lowering.Believed` makes PIR with a `prove` on every value an

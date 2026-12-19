@@ -5,6 +5,7 @@ in: bootstrap/Compiler/Lower/Lowering.cs
 - new Compare(v, Cmp.Lt, now[left][0], Constant(PType.U32, Breaks)), "stays"
 + new Compare(v, Cmp.Le, now[left][0], Constant(PType.U32, Breaks)), "stays"
 laws: front/ x86/
+withheld: it was in when the machine this runs on hung, on 2026-12-19 at 04:50, and nobody knows why; law front/flow is about it
 
 bug: a return inside a loop ends only the loop
 in: bootstrap/Compiler/Lower/Lowering.cs
@@ -45,6 +46,7 @@ in: bootstrap/Compiler/Lower/Lowering.cs
 - var trips = (long)BigInteger.Min(l - f, c.Bound);
 + var trips = (long)BigInteger.Min(l - f + 1, c.Bound);
 laws: front/ x86/
+withheld: it was in when the machine this runs on hung, on 2026-12-19 at 04:50, and nobody knows why; law front/flow is about it
 
 bug: a loop from a number starts at zero
 in: bootstrap/Compiler/Lower/Lowering.cs

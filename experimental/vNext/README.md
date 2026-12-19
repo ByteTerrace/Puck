@@ -79,8 +79,9 @@ only in the windowed laws. It takes hours, so it is run now and then. Law `runne
 Machine code a planted compiler made can do anything, so each build and each run of the laws under a bug is a process of its own with bounds on its
 time, its processes and what it may commit (3 GiB) and write (4 GiB); one that reaches a bound is ended, and the bug counts as noticed
 (`bootstrap/Laws/Confined.cs`). Each bug is written to `out/plant/journal-<commit>.txt`, on the disk, before it goes in, and its verdict after, so the file
-says what was in when a machine stopped. The next run at that commit goes on from there, and tries a bug that was never judged again only with `--retry`.
-`--jobs 2` tries two at once; with a display and other work on the machine, leave it at one.
+says what was in when a machine stopped, and how much memory each took. The next run at that commit goes on from there, and tries a bug that was never judged again only with `--retry`.
+`--jobs 2` tries two at once; with a display and other work on the machine, leave it at one. A bug marked `withheld:` is never planted: three were in
+when a PC hung, and each names the law that is about it.
 
 Each law's private memory is bounded and fails by its own name: 80 MiB above what was held when it began, and 24 left behind that no
 collection frees. A law that needs more says so beside its name (`Most`, `Keeps`) with the reason. All laws may keep 128 MiB between

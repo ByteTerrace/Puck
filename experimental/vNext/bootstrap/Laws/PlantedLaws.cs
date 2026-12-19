@@ -1,4 +1,7 @@
 using System.Runtime.InteropServices;
+using Puck.Compiler.X64;
+using Puck.Executables;
+using Puck.Formats;
 using Puck.Pir;
 using Puck.SpirV;
 
@@ -55,6 +58,31 @@ public static class PlantedLaws {
                 Assert.Equal("17 2 3 5", string.Join(' ', all.Single(i => i.Op == 16).W[1..]), "LocalSize and the three numbers local(...) gives");
             }
         }
+    }
+
+    /// <summary>
+    /// A program that takes functions of one name from two libraries calls each through a slot of its own, and one function under two names
+    /// through one. Windows knows a library by its name in any case, and Linux a symbol by its version.
+    /// </summary>
+    [Law("products/one-symbol-two-libraries")]
+    public static void TwoLibraries() {
+        static string Calls(ExecutablePlatform platform, string convention, params string[] externs) {
+            var module = Parser.Parse($"module m\n\n{string.Concat(externs.Select((e, i) => $"extern @f{i} {convention} {e} effect node\n"))}" +
+                (platform == ExecutablePlatform.Windows ? "extern @ExitProcess win64 \"kernel32.dll\" \"ExitProcess\" (u32) -> () effect node\n" : "extern @exit sysv \"libc.so.6\" \"exit\" version \"GLIBC_2.2.5\" (i32) -> () effect node\n") +
+                $"\nfn @entry(%start: ptr) -> (i32) effect node {{\n{string.Concat(externs.Select((_, i) => $"  call @f{i}() -> ()\n"))}  %r = const i32 0\n  return %r\n}}\n");
+            Verifier.Verify(module);
+            var code = Linker.Compile(module, [Thunks.ProcessStart], true, platform: platform == ExecutablePlatform.Windows ? Convention.Win64 : Convention.SysV);
+            var image = Linker.Executable(code, platform);
+            // What each call in the entry's own text goes through, in their order.
+            var entry = code.Function("entry");
+            return string.Join(", ", image.Fixups.Where(x => x.Target == FixupTarget.Import && x.At >= entry.Offset && x.At < entry.Offset + entry.Size).OrderBy(x => x.At)
+                .Select(x => image.Imports[(int)x.TargetOffset / 8]).Select(i => $"{i.Library}:{i.Symbol}{(i.Version is null ? "" : "@" + i.Version)}"));
+        }
+        static string Of(string library, string symbol, string version = "") => $"\"{library}\" \"{symbol}\"{(version.Length > 0 ? $" version \"{version}\"" : "")} () -> ()";
+        Assert.Equal("one.dll:take, two.dll:take, one.dll:take, two.dll:give",
+            Calls(ExecutablePlatform.Windows, "win64", Of("one.dll", "take"), Of("two.dll", "take"), Of("ONE.dll", "take"), Of("two.dll", "give")), "what four calls on Windows reach");
+        Assert.Equal("libone.so:take@V1, libtwo.so:take@V1, libone.so:take@V2, libone.so:take@V1",
+            Calls(ExecutablePlatform.Linux, "sysv", Of("libone.so", "take", "V1"), Of("libtwo.so", "take", "V1"), Of("libone.so", "take", "V2"), Of("libone.so", "take", "V1")), "what four calls on Linux reach");
     }
 
     static IEnumerable<(int Op, uint[] W)> Instructions(byte[] blob) {
