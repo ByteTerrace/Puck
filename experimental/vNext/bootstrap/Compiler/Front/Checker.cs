@@ -10,7 +10,7 @@ namespace Puck.Compiler;
 /// </summary>
 public sealed partial class Checker {
     /// <summary>Where code stands: it decides which names are visible and what a float may reach.</summary>
-    enum Where { Constant, Tick, Migrate, Function, Push, Shader }
+    enum Where { Constant, Tick, Migrate, Function, Shader }
 
     readonly Diagnostics diagnostics;
     readonly Source source;

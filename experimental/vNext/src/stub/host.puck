@@ -13,6 +13,7 @@ import Identities
 import Records
 import Http
 import Gates
+import Texts
 
 // SHA-256(tag("puck.host.v1") ‖ the table's text), spec/abi.md §5; law stub/host-interface checks it against Formats.
 const interface: [u8; 32] = [
@@ -118,27 +119,20 @@ export fn set_channel(server: ptr) { store(ptr, address(state) + 32, server) }
 fn store_root() -> ptr { return load(ptr, address(state)) }
 
 // An object of the store, fetched again from the channel when it is missing or damaged (Http.open).
-export fn open(root: ptr, digest: ptr, view: ptr, length: ptr) -> u32 {
-  return Http.open(
-    server = load(ptr, address(state) + 32),
-    root = root,
-    name = digest,
-    most = Http.object_most(),
-    view = view,
-    count = length,
-  )
+export fn open(root: ptr, digest: ptr, to: &Texts.Cursor) -> Http.Code {
+  let server = Texts.given(p = load(ptr, address(state) + 32))
+  return Http.open(server = server, root = root, name = claim([u8], digest, 32), most = Http.object_most, to = &to)
 }
 
 // The plan's code mapped (Map.map); an image that is missing or damaged (20) is fetched again first, when the channel has it.
 export fn map_code(root: ptr, plan: ptr, out: ptr) -> u32 {
   let refusal = Map.map(root = root, plan = plan, out = out)
   if refusal != 20 { return refusal }
-  let view = stack(8)
-  let length = stack(8)
+  let bytes = stack(Texts.Cursor)
   for i in 0..Plan.code_count(plan = plan) bound 4096 {
     let name = Plan.image_of(plan = plan, entry = Plan.entry_at(plan = plan, index = i))
-    if u64(name) == 0 or open(root = root, digest = name, view = view, length = length) != 0 { return 20 }
-    Cas.drop(view = load(ptr, view))
+    if u64(name) == 0 or open(root = root, digest = name, to = &bytes) != Http.Code.got { return 20 }
+    Cas.drop(view = address(bytes.rest))
   }
   return Map.map(root = root, plan = plan, out = out)
 }
@@ -190,16 +184,12 @@ fn object(digest: ptr, length: ptr) -> ptr {
 // or the channel's, did not hash to its name and there are no others, 3 a network failure or a refused response, 4 the store refused: it has
 // the object and cannot read it now, or cannot keep it.
 fn fetch(digest: ptr) -> u32 {
-  let view = stack(8)
-  let length = stack(8)
-  let code = open(root = store_root(), digest = digest, view = view, length = length)
-  if code == 0 {
-    Cas.drop(view = load(ptr, view))
-    return 0
-  }
-  if code == 404 { return 1 }
-  if code == 9 { return 2 }
-  return if code == 11 then 4 else 3
+  let bytes = stack(Texts.Cursor)
+  let code = open(root = store_root(), digest = digest, to = &bytes)
+  if code == Http.Code.got { Cas.drop(view = address(bytes.rest)) }
+  if code == Http.Code.absent { return 1 }
+  if code == Http.Code.wrong { return 2 }
+  return if code == Http.Code.got then 0 else if code == Http.Code.store then 4 else 3
 }
 
 // 5 store: the bytes under their SHA-256 among the saves, written durably; 0 ok, 1 failed.
@@ -214,11 +204,10 @@ fn release(view: ptr) { Cas.drop(view = view) }
 // from the code pool; 0 with the handle, else a PKM number, 100 when the OS gives no pages, 101 when the code pool has no
 // room (spec/abi.md §5).
 fn map(plan: ptr, handle: ptr) -> u32 {
-  let view = stack(8)
-  let length = stack(8)
-  if open(root = store_root(), digest = plan, view = view, length = length) != 0 { return 20 }
-  let bytes = load(ptr, view)
-  if Plan.check(plan = bytes, length = load(u64, length), platform = Os.platform()) != 0 {
+  let opened = stack(Texts.Cursor)
+  if open(root = store_root(), digest = plan, to = &opened) != Http.Code.got { return 20 }
+  let bytes = address(opened.rest)
+  if Plan.check(plan = bytes, length = length(opened.rest), platform = Os.platform()) != 0 {
     Cas.drop(view = bytes)
     return 21
   }

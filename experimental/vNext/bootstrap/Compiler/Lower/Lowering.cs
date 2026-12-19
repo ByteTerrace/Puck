@@ -31,10 +31,10 @@ public sealed class Lowering {
         return (made, l.beliefs);
     }
 
-    /// <summary>The module's PIR, verified: the CPU code, and the pass's two entries with their push block.</summary>
     /// <summary>Whether to stop at an expression that would be evaluated twice: the laws' to turn on.</summary>
     public static bool Watched { get; set; }
 
+    /// <summary>The module's PIR, verified: the CPU code, and the pass's two entries.</summary>
     public static Module Lower(ModuleSymbol module) {
         var made = Optimizer.Run(new Lowering(module).Module());
         Verifier.Verify(made);
@@ -57,8 +57,8 @@ public sealed class Lowering {
         }
         var pushes = new List<PushBlock>();
         if (module.Pass is { } pass) {
-            if (pass.Push.Count > 0) {
-                pushes.Add(Block(pass));
+            if (pass.Shown(module.State!).Size > 0) {
+                pushes.Add(Frame);
             }
             foreach (var (f, stage) in new[] { (pass.Vertex, Stage.Vertex), (pass.Fragment, Stage.Fragment) }) {
                 if (f is not null) {
@@ -74,11 +74,11 @@ public sealed class Lowering {
         };
     }
 
-    /// <summary>The pass's push block, at the offsets the gpu rule gives (spec/layout.md §2).</summary>
-    public static PushBlock Block(PassSymbol pass) {
-        var (size, _, offsets) = Measure.Struct(PassSymbol.PushLayout(pass.Push), LayoutRule.Gpu);
-        return new PushBlock(pass.Name, size, pass.Push.Select((p, i) => new PushMember(offsets[i], p.Variable.Name, p.Variable.Type.Held!)).ToArray());
-    }
+    /// <summary>What the executor pushes (spec/frame.md §3): the words where what a pass shows begins, now and a tick before, and how far between them the frame lies.</summary>
+    static readonly PushBlock Frame = new("frame", 12, new PushMember[] { new(0, "now", PType.U32), new(4, "before", PType.U32), new(8, "between", PType.Float32) });
+
+    /// <summary>Where a field lies in the bytes that are copied for the pass.</summary>
+    int ShownAt(int field) => module.Pass!.Shown(module.State!).Fields.First(f => f.Field == field).Offset;
 
     static Seq<Binding?> Unbound(int n) => new Binding?[n];
 
@@ -138,15 +138,12 @@ public sealed class Lowering {
             b.Set(p, [b.Parameter(p.Name, PType.I32)]);
             bindings.Add(new Binding(p.Index == 0 ? "vertex_index" : "instance_index"));
         }
-        foreach (var m in pass.Push) {
-            b.Set(m.Variable, [b.Emit(v => new PushLoad(v, pass.Name, m.Variable.Name), m.Variable.Name, m.Variable.Type.Held!)]);
-        }
         b.Run(f.Body);
         return b.Finish(f.Name, f.Result.Leaves.ToArray(), Effect.Gpu, b.Returned()) with {
             ParamBindings = bindings.ToArray(),
             ResultBindings = new Binding?[] { stage == Stage.Vertex ? new Binding("position") : Binding.At(0) },
             Stage = stage,
-            Push = pass.Push.Count > 0 ? pass.Name : null,
+            Push = pass.Shown(module.State!).Size > 0 ? Frame.Name : null,
         };
     }
 
@@ -544,7 +541,7 @@ public sealed class Lowering {
 
         // ---- expressions
 
-        Value One(Expr e) => Eval(e)[0];
+        public Value One(Expr e) => Eval(e)[0];
 
         /// <summary>Whether an expression may be evaluated before its turn, where the beliefs about it are not being checked.</summary>
         bool Early(Expr e) => e.Eager && owner.beliefs is null;
@@ -724,9 +721,65 @@ public sealed class Lowering {
                     var up = Emit(v => new Pir.Select(v, top, half, Constant(PType.Float32, Bits(-0.5f))), "y", PType.Float32);
                     return [Emit(v => new Construct(v, new[] { across, up }), "corner", PType.Vec(Kind.Float32, 2))];
                 }
+                case Sampled s: {
+                    Value? past = null;
+                    foreach (var (index, stride) in s.Indices) {
+                        var at = One(index);
+                        at = at.Type == PType.U32 ? at : Emit(v => new Conversion(v, ConvertOp.Wrap, at), "i", PType.U32);
+                        var bytes = Emit(v => new Binary(v, Arith.Mul, Mode.Wrap, at, Constant(PType.U32, (uint)stride)), "t", PType.U32);
+                        past = past is null ? bytes : Emit(v => new Binary(v, Arith.Add, Mode.Wrap, past, bytes), "t", PType.U32);
+                    }
+                    return [ShownAs(s.Stored, owner.ShownAt(s.Field.Index) + s.Offset, past)];
+                }
                 case Invoke i: return Call(i);
                 default: throw new InvalidOperationException($"{e.GetType().Name} reached lowering; the checker lets it through only where it has a meaning");
             }
+        }
+
+        /// <summary>
+        /// A value of state as a shader has it, taken from the words that hold it: a byte or a u16 from its word, a fixed64 from two, and a fixed
+        /// number as a float32. One that no index chose lies between the tick before and now; an array's element, <paramref name="past"/> the place, is the newest.
+        /// </summary>
+        Value ShownAs(PType t, int at, Value? past) {
+            var (kind, size) = (t.Kind, t.Element.Width / 8);
+            Value Of(Arith op, Value a, Value b, PType type) => Emit(v => new Binary(v, op, !type.IsFloat && op is (Arith.Add or Arith.Mul) ? Mode.Wrap : Mode.Proved, a, b), "t", type);
+            Value Whole(Arith op, Value a, uint b) => b == 0 && op != Arith.And ? a : Of(op, a, Constant(PType.U32, b), PType.U32);
+            Value Float(Value a) => Emit(v => new Conversion(v, ConvertOp.Convert, a), "t", PType.Float32);
+            Value Signed(Value a) => Emit(v => new Conversion(v, ConvertOp.Wrap, a), "t", PType.I32);
+            Value Scaled(Value a, float by) => Of(Arith.Mul, a, Constant(PType.Float32, Bits(by)), PType.Float32);
+            Value Pushed(string name, PType type) => Emit(v => new PushLoad(v, Frame.Name, name), name, type);
+            Value From(string when, int lane) {
+                var bytes = (uint)(at + (lane * size));
+                var place = past is null ? null : Whole(Arith.Add, past, bytes);
+                var word = Pushed(when, PType.U32);
+                word = place is null ? Whole(Arith.Add, word, bytes / 4) : Of(Arith.Add, word, Whole(Arith.Shr, place, 2), PType.U32);
+                Value Load(uint next) => Emit(v => new ShownLoad(v, Whole(Arith.Add, word, next)), "word", PType.U32);
+                var low = Load(0);
+                if (size < 4) {
+                    var shift = place is null ? null : Whole(Arith.And, Whole(Arith.Shl, place, 3), 31);
+                    low = shift is null ? Whole(Arith.Shr, low, bytes % 4 * 8) : Of(Arith.Shr, low, Emit(v => new Prove(v, shift, 0, 31, false), "t", PType.U32), PType.U32);
+                    var left = (uint)(32 - (size * 8));
+                    return kind == Kind.Bool ? Emit(v => new Compare(v, Cmp.Ne, Whole(Arith.And, low, 255), Constant(PType.U32, 0)), "t", PType.Bool)
+                        : kind is Kind.U8 or Kind.U16 ? Whole(Arith.And, low, uint.MaxValue >> (int)left)
+                        : Of(Arith.Shr, Signed(Whole(Arith.Shl, low, left)), Constant(PType.I32, left), PType.I32);
+                }
+                return kind switch {
+                    Kind.Fixed64 => Of(Arith.Add, Scaled(Float(Signed(Load(1))), 65536), Scaled(Float(low), 1f / 65536), PType.Float32),
+                    Kind.Fixed32 => Scaled(Float(Signed(low)), 1f / 65536),
+                    Kind.I32 => Signed(low),
+                    _ => low,
+                };
+            }
+            Value One(int lane) {
+                var now = From("now", lane);
+                if (past is not null || !t.IsFixed) {
+                    return now;
+                }
+                var before = From("before", lane);
+                return Of(Arith.Add, before, Of(Arith.Mul, Of(Arith.Sub, now, before, PType.Float32), Pushed("between", PType.Float32), PType.Float32), PType.Float32);
+            }
+            var lanes = Enumerable.Range(0, t.Lanes).Select(One).ToArray();
+            return lanes.Length == 1 ? lanes[0] : Emit(v => new Construct(v, lanes), "shown", PType.Vec(lanes[0].Type.Kind, lanes.Length));
         }
 
         /// <summary>An address as a base and the constant bytes past it, which a load or a store takes with it.</summary>

@@ -74,48 +74,47 @@ At prepare, where statistics are available, refuse and destroy a pipeline report
 `Spilled VGPRs`, `Scratch size` or `Stack Size` (`FRM02`). ACO has miscompiled spills. Match names exactly because
 NVIDIA's `Local Memory Size` can be 68719476736 on spill-free code.
 
-## 3. Push and uniform layouts
+## 3. What a shader reads
 
-In `lang.md` §1, `draw 3` draws one unculled triangle-list instance (`firstVertex = 0`, `firstInstance = 0`, full
+In `lang.md` §1, `draw 3` draws one unculled triangle-list instance, `draw 3, instances = 8` eight of them (`firstVertex = 0`, `firstInstance = 0`, full
 positive-height viewport, linear RGBA tuples), with `corner(0..2)` giving `(-0.5, -0.5)`, `(0, 0.5)` and `(0.5, -0.5)`.
-Bind `i` to the vertex index, `position` to clip position and `color0` to location 0. Only authored members occupy
-the push block. One std430 descriptor (`layout.md` §2) gives CPU offsets and shader `Offset` decorations. Use one
-range at 0 for both graphics stages, size rounded up to 4 and at most 128 bytes (`FRM03`).
+Bind `i` to the vertex index, `n` to the instance index, `position` to clip position and `color0` to location 0.
+
+State reaches both graphics stages as the bytes it has in memory, in one storage buffer of `u32` words at set 0,
+binding 0. A prepared program owns the buffer, in memory of the machine's that the processor writes and that needs no
+flush, with room for each frame in flight. Under the pin the frame thread copies a present slot's two halves into this
+frame's room (`layout.md` §10), and the shaders take the words apart: a `u8`, `i8`, `u16` or `i16` from its word, a
+`fixed64` from two as `i32(high) × 65536 + low / 65536`. Fixed fields lie between the halves. What an index chose is the newest half's: an
+array may be a ring, whose slot held something else a tick ago.
+
+Every pipeline has one layout: that set, and 12 pushed bytes {u32 now, u32 before, float32 between}. `now` and `before`
+are the words where the pass's fields begin in the two halves, the same word where the previous half is not valid.
+A fixed field is `before + (now − before) × between`.
 
 ## 4. The frame program
 
 ```
 off  size    field
-0    8       magic 50 55 43 4B 46 52 4D 02 ("PUCKFRM", version 2; FRM05)
+0    8       magic 50 55 43 4B 46 52 4D 03 ("PUCKFRM", version 3; FRM05)
 8    4       GPU code target: 1 (SPIR-V 1.6 for Vulkan 1.3)
 12   4       pass count N, 1 to 16
-16   4       constant bytes length C
-20   16      float32 clear[4] (linear RGBA)
+16   16      float32 clear[4] (linear RGBA)
      N passes, each:
        D vertex, D fragment
-       D push layout (zero when absent), u32 push size
-       u32 vertices
-       u32 n, push sources[n] {u32 kind, u32 to, u32 count, u32 from, u32 interpolate}, sorted by 'to' (FRM07)
-     C constant bytes
+       u32 vertices, u32 instances
+       u32 shown: where in the present block its fields begin, a multiple of 16, or 0xFFFFFFFF when it shows nothing
 ```
 
 The screen is cleared, then each pass drawn over it in order, all in one rendering, so nothing lies between passes to wait for. `puckc` takes the
-passes in instance order and the clear of the first. Push size is zero exactly when its layout digest is zero. Invalid fields give `FRM06`,
+passes in instance order and the clear of the first. Invalid fields give `FRM06`,
 truncation `FRM04` and trailing bytes `FRM99`. There is no depth, no blending, no target but the screen and no compute until a world needs one.
 
 Wait for acquire at `COLOR_ATTACHMENT_OUTPUT`, transition from `UNDEFINED` for color writes, then to `PRESENT_SRC_KHR` with stage `NONE` and access 0
 (`Drawing.transition`). Signal at `ALL_COMMANDS` to include the final transition.
 
-Zero the push block each pass. `from` and `to` are byte offsets. Destinations strictly increase. Each source writes
-`count > 0` four-byte words within the block. Kind 1 copies from constant bytes, kind 4 from current present bytes.
-Kinds 2 and 3 convert present `fixed64` and `fixed32` respectively to `float32`. Only these may set `interpolate` to 1.
-With a valid previous half use `previous + (current − previous) × (alpha / 65536)`, otherwise use current.
-`FrameProgram.cs` checks these fields and source bounds (`FRM07`) given the present size. The executor (`drawing.puck`)
-has room for 64 sources a pass and 1024 present bytes.
-At prepare the executor checks the header, each pass and its source table against the remaining bytes,
-then the entire constants table. Each constant source must fit that table. Compute `from + 4 × count`
-in 64 bits before limiting the copy to the push block. The program stays pinned as long as the slot uses it.
-The executor trusts the composer for the other field rules. Program bytes come by hash from a signed release.
+`FrameProgram.cs` checks these fields given the present size. At prepare the executor checks the header, that every pass
+lies in the bytes and that what each shows begins inside the present block. It trusts the composer for the rest: the bytes come
+by hash from a signed release. The program stays pinned as long as the slot uses it.
 
 ## 5. The frame thread
 
@@ -191,18 +190,12 @@ again. `played/run` uses the kernel's count or, on Windows, its vertical blank e
 
 | Code | Text |
 |---|---|
-| `FRM03` | `push block of {size} bytes is over 128; move data to a uniform or storage buffer` |
-| `FRM05` | `magic is not PUCKFRM version 2; this is not a frame program, or it is from another composer` |
-| `FRM07` | `pass {i}'s push source {k} reads {from}..{end} of a {size}-byte {place} or writes past the push block; recompose the plan` |
+| `FRM03` | `push block of {size} bytes is over 128; move data to a uniform or storage buffer`, for PIR that is not `puckc`'s |
+| `FRM05` | `magic is not PUCKFRM version 3; this is not a frame program, or it is from another composer` |
 | `FRM10` | `this frame program is not drawn: {why}; the one before it is drawn on`, in the log |
 
 ## Example of a draw pass
 
-The slice clears the swapchain to `(0.05, 0.05, 0.08, 1)` and draws three vertices. Its constant bytes are
-`cdcccc3d0000803f9a99193fcdcccc3d0000803f`. The pass fills its 32-byte push block as follows.
-
-| Push offset | Lanes | Source |
-|---|---|---|
-| 0 | 2 | Interpolate `pos` from offset 0 of the two present halves |
-| 8 | 1 | Size `0.1` from constant offset 0 |
-| 16 | 4 | Color `(1, 0.6, 0.1, 1)` from constant offset 4 |
+The slice clears the swapchain to `(0.05, 0.05, 0.08, 1)` and draws three vertices. Its present block is the 16 bytes of `pos`, so
+`shown` is 0 and a frame's room is 64 bytes: the half before, then the newest. In the second frame in flight `before` is word 16
+and `now` is word 20. The vertex stage takes `pos` from words 0 to 3 past each. Size and color are constants of the shaders.

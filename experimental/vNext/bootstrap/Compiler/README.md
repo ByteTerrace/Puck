@@ -19,7 +19,7 @@ each function calls, and what uses each name in all of them; `--all` adds the fi
 
 ```
 puckc reference src/node src/std src/os src/gpu --and src/stub/*.puck src/stub/win src/stub/test-root src/std --and src/stub/*.puck src/stub/linux src/stub/test-root src/std \
-  --and src/selector src/std src/stub/gates.puck src/stub/cas.puck src/stub/http.puck src/stub/win --out out/reference
+  --and src/selector src/std src/stub/gates.puck src/stub/cas.puck src/stub/http.puck src/stub/records.puck src/stub/win --out out/reference
 ```
 
 `link` takes one entry module and its imports. The default output is the module name on Linux (ELF64)
@@ -147,9 +147,8 @@ and the expected diagnostic code. The law checks the refusal and applies the sug
 
 For array state, `front/proofs-hold` compares generated indexed ticks with native code. `node/save-life` plays
 [shoal](../../worlds/shoal/shoal.puck), replays its first recording, resumes and edits the school twice.
-In a checked shader, `PassSymbol.Samples` lists the `Sampled` expressions. Copy each distinct `Field` once
-in state layout. From its base in the snapshot add `Offset` and each `Index * Stride` in bytes, read
-`Stored` and convert to `Type` in the shader. `Session` withholds emission until the backend handles those reads.
+In a checked shader, `PassSymbol.Samples` lists the `Sampled` expressions. The composer copies each distinct `Field` once in state layout
+(`PassSymbol.Shown`). `Lowering.ShownAs` adds `Offset` and each `Index * Stride` to its base, reads `Stored` from the words and makes `Type` of it.
 
 `front/examples` runs each example in the interpreter and in a separate native process. Each has ten million PIR
 instructions, including terminators. The native run charges each region when it enters it. The report gives the current

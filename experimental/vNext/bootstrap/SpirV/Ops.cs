@@ -25,7 +25,7 @@ public sealed record OpInfo(ushort Code, string Name, Word[] Shape, OpEffect Eff
 public static class Ops {
     public const ushort Name = 5, MemberName = 6, Extension = 10, ExtInstImport = 11, ExtInst = 12, MemoryModel = 14,
         EntryPoint = 15, ExecutionMode = 16, Capability = 17, TypeVoid = 19, TypeBool = 20, TypeInt = 21, TypeFloat = 22,
-        TypeVector = 23, TypeArray = 28, TypeStruct = 30, TypePointer = 32, TypeFunction = 33, ConstantTrue = 41,
+        TypeVector = 23, TypeArray = 28, TypeRuntimeArray = 29, TypeStruct = 30, TypePointer = 32, TypeFunction = 33, ConstantTrue = 41,
         ConstantFalse = 42, Constant = 43, ConstantComposite = 44, Function = 54, FunctionEnd = 56, FunctionCall = 57,
         Variable = 59, Load = 61, Store = 62, AccessChain = 65, InBoundsAccessChain = 66, Decorate = 71, MemberDecorate = 72,
         CompositeConstruct = 80, CompositeExtract = 81, CompositeInsert = 82, ConvertFToU = 109, ConvertFToS = 110,
@@ -66,6 +66,7 @@ public static class Ops {
         new(TypeFloat, "OpTypeFloat", [Word.Result, Word.Literal], OpEffect.Declare),
         new(TypeVector, "OpTypeVector", [Word.Result, Word.Id, Word.Literal], OpEffect.Declare),
         new(TypeArray, "OpTypeArray", [Word.Result, Word.Id, Word.Id], OpEffect.Declare),
+        new(TypeRuntimeArray, "OpTypeRuntimeArray", [Word.Result, Word.Id], OpEffect.Declare),
         new(TypeStruct, "OpTypeStruct", [Word.Result, Word.Ids], OpEffect.Declare),
         new(TypePointer, "OpTypePointer", [Word.Result, Word.Literal, Word.Id], OpEffect.Declare),
         new(TypeFunction, "OpTypeFunction", [Word.Result, Word.Id, Word.Ids], OpEffect.Declare),

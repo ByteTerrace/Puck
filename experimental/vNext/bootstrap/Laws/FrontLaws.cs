@@ -24,12 +24,10 @@ public static partial class FrontLaws {
           height = clamp(height + step, -1, 1)
         }
         pass paint: graphics(screen, clear = (0, 0, 0, 1)) {
-          push { at2: float32x2 = (shown(offset), shown(height)),
-                 ink: float32x4 = (0, 1, 1, 1) }
           vertex(i: vertex_index) -> position {
-            (corner(i) + at2, 0, 1)
+            (corner(i) + (shown(offset), shown(height)), 0, 1)
           }
-          fragment -> color0 { ink }
+          fragment -> color0 { (0, 1, 1, 1) }
           draw 3
         }
 
@@ -140,7 +138,6 @@ public static partial class FrontLaws {
         ("T011", Lift, "height = clamp", "count = primes height = clamp"), ("T012", Stub, "message: u32", "message: fixed64x2"), ("N001", Lift, "at: fixed64x2 =", "at: vec2 ="), ("N001", Kinds, "uses: Kinds.Use size2: u64 from width", "uses: Kinds.Use size2: vec2<u64> from width"), ("T014", Lift, "count: i32 = 0", "count: pool = 0"),
         ("T015", Lift, "const stride: fixed64 = 0.01", "const stride: Pair = 0.01"), ("T016", Lift, "[2, 3, 5]", "[2, 3]"), ("T016", Lift, "[2, 3, 5]", "(2, 3, 5)"), ("S010", Lift, "height + step", "height + (if on or on and on then step else 0)"), ("T017", Stub, "fn add(a: u32,", "fn add(v: fixed64x2, a: u32,"), ("T018", Lift, ", -1, 1)\n", ", -1)\n"),
         ("N001", Lift, "height + step", "wide(height) + step"), ("T019", Stub, "return sum & 255", "return abs(sum) & 255"), ("T020", Lift, "height + step", "height[0] + step"), ("T021", Lift, "height = clamp", "let p = Pair(a = 1) height = clamp"), ("T022", Lift, "height = clamp", "height height = clamp"), ("T022", Lift, "{ return x * 2 }", "{ x * 2 }"), ("T022", Stub, "sum = wrap(sum + table[i]) }", "sum = wrap(sum + table[i]) sum }"),
-        ("T023", Lift, "ink: float32x4 =", "a1: float32x4 = (0, 0, 0, 0), a2: float32x4 = (0, 0, 0, 0), a3: float32x4 = (0, 0, 0, 0), a4: float32x4 = (0, 0, 0, 0), a5: float32x4 = (0, 0, 0, 0), a6: float32x4 = (0, 0, 0, 0), a7: float32x4 = (0, 0, 0, 0), ink: float32x4 ="),
         ("T024", Stub, "store(u32, buffer, 7)", "store(u32, buffer, 7) exchange(i32, buffer, 7)"), ("T018", Stub, "store(u32, buffer, 7)", "store(u32, buffer, 7) swap_if(u32, buffer, 7)"),
         ("T027", Kinds, "enum Phase: u32", "enum Phase: fixed64"), ("T027", Kinds, "set Use: u32", "set Use: u128"), ("T028", Kinds, "busy = 1", "busy = 0"), ("T028", Kinds, "write = 2", "write = 1"), ("A003", Kinds, "busy = 1", "busy"), ("T010", Kinds, "{ left = 0 right = 1 }", "{ }"),
         ("T002", Kinds, "right = 1", "right = 256"), ("A004", Kinds, "right = 1", "right = if most > 1 then 1 else 2"), ("N002", Kinds, "right = 1", "left = 1"), ("F001", Kinds, "from working", "from idle"), ("F002", Kinds, "retired gone = 3", "retired idle = 3"), ("T028", Kinds, "retired gone = 3", "retired gone = 1"),
@@ -170,8 +167,8 @@ public static partial class FrontLaws {
         ("D001", Kinds, "enum Phase: u32", "/// What a row does.\nenum Phase: u32"), ("D002", Kinds, "export fn grow(s:", "/// The side of `t`.\nexport fn grow(s:"),
         ("D002", Kinds, "export fn grow(s:", "/// What `Shape.sid` has, or `s.side`.\nexport fn grow(s:"), ("D003", Kinds, "export const most", "/// As old_size had it.\nexport const most"),
         ("E002", Lift, "height = clamp", "add(u32, null, 1) height = clamp"), ("E004", Lift, "return x * 2", "return twice(x)"),
-        ("E003", Lift, "(corner(i) + at2, 0, 1)", "(corner(i) + at2, float32((i - 5) % 3), 1)"), ("E003", Lift, "(corner(i) + at2, 0, 1)", "(corner(i) + at2, float32(sat(i * 2147483647)), 1)"),
-        ("E005", Lift, "(corner(i) + at2, 0, 1)", "(corner(i) * height + at2, 0, 1)"), ("E006", Lift, "height = clamp", "let c = corner(0) height = clamp"), ("E007", Lift, "shown(height)", "shown(height) * 2"),
+        ("E003", Lift, "shown(height)), 0, 1)", "shown(height)), float32((i - 5) % 3), 1)"), ("E003", Lift, "shown(height)), 0, 1)", "shown(height)), float32(sat(i * 2147483647)), 1)"),
+        ("E005", Lift, "(corner(i) + (", "(corner(i) * height + ("), ("E006", Lift, "height = clamp", "let c = corner(0) height = clamp"), ("E007", Lift, "shown(height)", "shown(i)"),
         ("R001", Lift, "height = clamp", "count = count + 1 height = clamp"), ("R002", Lift, "height + step", "height / offset"), ("R003", Lift, "height = clamp", "count = count / (if count == 0 then 1 else count) height = clamp"),
         ("R004", Lift, "height = clamp", "count = count >> count height = clamp"), ("R005", Stub, "table[i & 3]", "table[i]"), ("R006", Lift, "step, -1, 1)", "step, 1, -1)"), ("R007", Lift, "height = clamp", "count = round(offset) height = clamp"),
         ("R008", Lift, "draw 3", "draw 0"), ("R009", Stub, "for i in 0..4 { sum = wrap(sum + table[i]) }", "for i in 0..load(u32, buffer) { sum = wrap(sum + i) }"),
@@ -242,7 +239,7 @@ public static partial class FrontLaws {
 
     public static void Refused() {
         var sampled = Lift.Replace("state {", "struct Dot { pos: fixed64x2 mark: u8 }\nstate { dots: [Dot; 3]", StringComparison.Ordinal)
-            .Replace("(corner(i) + at2", "let mark = shown(dots[i].mark)\n    (corner(i) + shown(dots[i].pos)", StringComparison.Ordinal);
+            .Replace("(corner(i) + (shown(offset), shown(height))", "let mark = shown(dots[i].mark)\n    (corner(i) + shown(dots[i].pos)", StringComparison.Ordinal);
         var read = Compile(sampled);
         Assert.True(read.Succeeded, $"the vertex index lies in the sampled array: {string.Join('\n', read.Diagnostics)}");
         var d = new Diagnostics();

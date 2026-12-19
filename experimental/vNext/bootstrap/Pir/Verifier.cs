@@ -327,11 +327,14 @@ public static class Verifier {
                     Require.That(!memory, "PIR08", $"{Where}: {Name(instr)} is CPU memory access, which gpu code has none of; pass values through parameters or the push block");
                     break;
                 case Effect.Pure or Effect.Floats:
-                    Require.That(!memory && instr is not PushLoad, "PIR08", $"{Where}: {Name(instr)} reads or writes memory, and a pure function touches none; pass the values as parameters, or give the function an effect");
+                    Require.That(!memory && instr is not (PushLoad or ShownLoad), "PIR08", $"{Where}: {Name(instr)} reads or writes memory, and a pure function touches none; pass the values as parameters, or give the function an effect");
                     break;
                 default:
-                    Require.That(instr is not PushLoad, "PIR08", $"{Where}: only gpu stage entries read push blocks");
+                    Require.That(instr is not (PushLoad or ShownLoad), "PIR08", $"{Where}: only gpu stage entries read push blocks and what the frame shows");
                     break;
+            }
+            if (instr is ShownLoad shown) {
+                Require.That(f.Stage != Stage.None && shown.Index.Type == PType.U32 && shown.Result.Type == PType.U32, "PIR08", $"{Where}: shown reads a u32 by a u32, in a stage entry");
             }
             if (instr is PushLoad p) {
                 Require.That(f.Push == p.Block, "PIR10", $"{Where}: reads push block '{p.Block}' but the entry declares {(f.Push is null ? "none" : $"'{f.Push}'")}; declare 'push {p.Block}' on the entry");
@@ -466,7 +469,7 @@ public static class Verifier {
                     Is(c.Target.Type == PType.Ptr && c.Args.Concat(c.Results).All(v => !v.Type.IsVector) && c.Results.Count <= 1, "needs a ptr, scalar arguments and at most one scalar result");
                     Is(c.Convention != Convention.Puck || !c.Variadic, "is variadic, which the Puck ABI has not; name a foreign convention");
                     break;
-                case Yield or Next or Return or Call or If or Loop or PushLoad:
+                case Yield or Next or Return or Call or If or Loop or PushLoad or ShownLoad:
                     break;
             }
         }

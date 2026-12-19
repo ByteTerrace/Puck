@@ -112,7 +112,7 @@ public sealed partial class Checker {
     // ---- literals
 
     /// <summary>The type a number takes when nothing around it says.</summary>
-    Ty Default(bool whole) => whole ? Ty.I32 : where is Where.Shader or Where.Push ? Ty.Float32 : Ty.Fixed64;
+    Ty Default(bool whole) => whole ? Ty.I32 : where == Where.Shader ? Ty.Float32 : Ty.Fixed64;
 
     Expr Number(Syntax s, Ty? want, bool negative) {
         var text = s.Text;
@@ -182,8 +182,8 @@ public sealed partial class Checker {
     void Node(Span span, string what, bool beyond = false) {
         if (where is Where.Tick or Where.Migrate) {
             Error("E002", span, $"{what}, and simulation reaches neither memory, the host nor foreign code", Stand(span, "0"));
-        } else if (where is Where.Shader or Where.Push) {
-            Error("E003", span, $"{what}, and shaders reach no memory; push the value instead", Stand(span, "0"));
+        } else if (where == Where.Shader) {
+            Error("E003", span, $"{what}, and shaders reach no memory; show it from state", Stand(span, "0"));
         }
         current.Node ??= what;
         current.Beyond ??= beyond ? (span, what) : null;
@@ -228,7 +228,7 @@ public sealed partial class Checker {
                     break;
                 }
             }
-            element ??= new Ty.Plain((where is Where.Shader or Where.Push ? Ty.Float32 : Ty.Fixed64).Pir!);
+            element ??= new Ty.Plain((where == Where.Shader ? Ty.Float32 : Ty.Fixed64).Pir!);
         }
         var parts = new List<Expr>();
         var lanes = 0;
@@ -344,8 +344,8 @@ public sealed partial class Checker {
         if (v.Kind is VariableKind.State or VariableKind.Input && where != Where.Tick) {
             return OutOfReach(v, span);
         }
-        if (v.Kind is VariableKind.State or VariableKind.Push or VariableKind.Input) {
-            Noted(span, "", v.Kind == VariableKind.State ? "state" : v.Kind == VariableKind.Push ? module.Pass!.Name : v.Name, v.Kind == VariableKind.Input ? null : v.Name, Uses.Reads);
+        if (v.Kind is VariableKind.State or VariableKind.Input) {
+            Noted(span, "", v.Kind == VariableKind.State ? "state" : v.Name, v.Kind == VariableKind.Input ? null : v.Name, Uses.Reads);
         }
         if (v.Kind == VariableKind.Local && !flow.Assigned(v)) {
             return Bad("A001", span, $"'{v.Name}' is read before it has a value on every path", Insert(v.Span.End + DeclaredTypeLength(v), $" = {Zero(v.Type)}"));
@@ -381,18 +381,8 @@ public sealed partial class Checker {
         switch (where) {
             case Where.Migrate when v.Kind == VariableKind.State:
                 return Bad("N009", span, $"a migrate reads the previous state, through 'old', not the state it is making", Insert(span.Start, "old."));
-            case Where.Push when v.Kind == VariableKind.State:
-                return Bad("E005", span, $"the frame reads state only as it was shown; '{v.Name}' is live state", Replace(span, $"shown({v.Name})"));
-            case Where.Shader when v.Kind == VariableKind.State && module.Pass is not null: {
-                var shown = Presented(v.Type);
-                if (shown is null) {
-                    break;
-                }
-                var name = Fresh(v.Name);
-                return Bad("E005", span, $"a shader reads state only through the push block; push 'shown({v.Name})'", pushAt is { } at
-                    ? [Insert(at, $" {name}: {shown} = shown({v.Name}){(pushEmpty ? "" : ",")}"), Replace(span, name)]
-                    : [Insert(passBodyAt, $" push {{ {name}: {shown} = shown({v.Name}) }}"), Replace(span, name)]);
-            }
+            case Where.Shader when v.Kind == VariableKind.State:
+                return Bad("E005", span, $"a shader reads state only as it was shown; '{v.Name}' is live state", v.Type.HoldsArray ? Stand(span, "0") : Replace(span, $"shown({v.Name})"));
             case Where.Function: {
                 var name = Fresh(v.Name);
                 var open = current.Syntax.Child(SyntaxKind.Parameters)?.Token(TokenKind.OpenParen);
@@ -405,13 +395,7 @@ public sealed partial class Checker {
         return Bad("N009", span, $"'{v.Name}' is {what}, which only the tick reads", Stand(span, Zero(v.Type)));
     }
 
-    int? pushAt;
-    bool pushEmpty;
     int passBodyAt;
-
-    /// <summary>The type a state value has once shown: fixed numbers become float32, i32 and u32 stay.</summary>
-    static Ty? Presented(Ty type) => type.Held is not { } t ? null : t.IsFixed ? new Ty.Plain(t with { Kind = Kind.Float32 })
-        : t.Kind is Kind.I32 or Kind.U32 ? type : null;
 
     Expr Selected(Syntax s) {
         if (s.Nodes.Count == 0 || s.Token(TokenKind.Name) is not { } member) {
@@ -595,8 +579,8 @@ public sealed partial class Checker {
             return Bad("R005", s.Nodes[1].Span, $"this index is proved only to lie from {at.Range.Low} to {at.Range.High}, and '{table.Name}' has elements 0 to {last}",
                 Replace(s.Nodes[1].Span, t.IsSigned ? $"clamp({text}, 0, {last})" : $"min({text}, {last})"));
         }
-        if (where is Where.Shader or Where.Push) {
-            return Bad("E003", s.Span, "a shader cannot read a table yet; compute the value, or push it", Stand(s.Span, "0"));
+        if (where == Where.Shader) {
+            return Bad("E003", s.Span, "a shader cannot read a table yet; compute the value, or show it from state", Stand(s.Span, "0"));
         }
         Tabled(s.Nodes[0]);
         if (name == HostHash) {

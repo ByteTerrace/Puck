@@ -41,7 +41,7 @@ Node plans set `cpu`, `gpu`, `bake`, needs and `targets` to zero; where the entr
 one in all. Constants, `prove`, vector construction, extraction, insertion and terminators cost zero. An `if` costs
 `1 + max(then, else)` and a loop `bound × (body + 2)`. A direct call costs one plus the local body's count or the
 imported count below. Foreign calls add only one. Sums and products within a function saturate at `u64.MAX`.
-**Frame operations.** Count five commands per pass (begin, bind, push, draw, end) and one per pushed word.
+**Frame operations.** Count five commands per pass (begin, bind, push, draw, end).
 **Stack.** Add each frame (including return address and saved `rbp`) to its deepest callee. Charge foreign and indirect
 calls 64 KiB. For both operations and stack, charge an imported Puck function `2^class`, where the interface rounds
 the count or declared ceiling up to a power of two (minimum 1).
@@ -73,10 +73,10 @@ can store a separate command recording (§2 of `input.md`). The composer refuses
 
 ## 4. The GPU need and the driver's check
 
-The composer writes zero for GPU need. The GPU executor allocates nothing for a frame program. Push constants take
-no storage and the swapchain counts as outside memory.
-Open: once a frame program allocates, check its need against `gpu declared` at compose (`BUD02`) and the driver's requirements by memory type at
-prepare (`BUD05`).
+A frame program has one buffer of what it shows (`frame.md` §3): a present slot's two halves, rounded up to 64 bytes, for each
+of two frames in flight. The program that takes over has one beside it, so the need is four times that, and nothing where
+nothing is shown. The composer refuses a need above `gpu declared` (`BUD02`). The swapchain counts as outside memory.
+Open: check the driver's requirements by memory type at prepare (`BUD05`).
 
 ## 5. Node pools and admission
 
@@ -99,6 +99,7 @@ Open: log `memory <stage> private <bytes> ours <bytes> outside <bytes>` after st
 | Code | Text |
 |---|---|
 | `BUD01` | `world '{world}' needs {need} of cpu but declares {declared}: {largest terms}; lower a capacity or raise 'budget cpu'` |
+| `BUD02` | `world '{world}' needs {need} of gpu but declares {declared}: four times what it shows, {size} bytes now and a tick before; show less or raise 'budget gpu'` |
 | `BUD06` | `the budget section is a world plan's with node pools; recompose the plan` |
 
 ## Example of a switch

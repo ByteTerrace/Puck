@@ -563,6 +563,8 @@ public sealed class Parser {
                 Expect(":");
                 return new PushLoad(One(Type()), block, member);
             }
+            case "shown":
+                return new ShownLoad(One(PType.U32), Use());
             case "lookup": {
                 var type = Type();
                 Expect(",");

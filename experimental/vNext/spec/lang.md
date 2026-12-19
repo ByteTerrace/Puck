@@ -23,12 +23,10 @@ tick {
   height = clamp(height + lever.y * stride, -1, 1)
 }
 pass paint: graphics(screen, clear = (0, 0, 0, 1)) {
-  push { at: float32x2 = (shown(offset), shown(height)),
-         ink: float32x4 = (0, 1, 1, 1) }
   vertex(i: vertex_index) -> position {
-    (corner(i) + at, 0, 1)
+    (corner(i) + (shown(offset), shown(height)), 0, 1)
   }
-  fragment -> color0 { ink }
+  fragment -> color0 { (0, 1, 1, 1) }
   draw 3
 }
 
@@ -44,7 +42,7 @@ The block sets the effect. In a tick, read state, input and constants by name. A
 
 Write whole or decimal numbers without suffixes. Context supplies the type. Simulation uses saturating fixed point in metres, wide `fixed64` (Q48.16) or narrow `fixed32` (Q16.16). Round to nearest, ties to even. Use `fixed64(value)` before arithmetic on a narrow field and `fixed32(value)` to saturate back. A new field starts at its declared default. Fields containing arrays may omit their zero default (§6). Changing a constant leaves live state alone.
 
-Only the pass uses floats. In the push block, `shown` converts a state snapshot to screen units (one per metre). Push a pair in horizontal, vertical order and an RGBA tuple. The vertex result joins a pair with depth and w. For indices 0 to 2, `corner` supplies a triangle's three offsets. The fragment result colours it. Use the screen and draw settings shown.
+Only the pass uses floats. There `shown` gives a state field or a part of one as the frame has it: a fixed number as a `float32` in screen units (one per metre), between the last two ticks. Give a pair in horizontal, vertical order and an RGBA tuple. The vertex result joins a pair with depth and w. For indices 0 to 2, `corner` supplies a triangle's three offsets. The fragment result colours it. Use the screen and draw settings shown. `draw 3, instances = 8` draws eight, and a vertex that takes `n: instance_index` knows which it is.
 
 ### 2 · Narrowing and renaming
 
@@ -333,10 +331,10 @@ migrate {
 }
 ```
 
-In a shader, `shown(fish[i].pos)` selects a snapshot element with a proved index. The checker keeps state byte
-strides and offsets. Fixed numbers give `float32`, bools stay bools and integers and enum numbers up to 32 bits give
-`i32` or `u32` by signedness, lane by lane. This form checks only. Shader emission still requires a push field.
-The [shoal world](../worlds/shoal/shoal.puck) pushes the leader's position while eight fish mark a grid.
+In a shader, `shown(fish[i].pos)` selects a snapshot element with a proved index. Fixed numbers give `float32`, bools stay
+bools and integers and enum numbers up to 32 bits give `i32` or `u32` by signedness, lane by lane. An element is what the
+last tick left: an array may be a ring, whose slot held something else a tick ago. Only fields outside arrays move between ticks.
+The [shoal world](../worlds/shoal/shoal.puck) draws eight fish and the grid that they mark, an instance each.
 
 Node code keeps its state in its own `state` block, so the composer knows its layout and migrates it as it does a
 world's (`layout.md` §7). It reaches it in place, through a reference.
@@ -628,7 +626,7 @@ For example, `sat(round(old.pos))` rounds a fixed vector to whole numbers and sa
 | `T009` `T010` `T011` `T012` | an input that is no device record; an empty struct or enum; a table or array used whole; a type no foreign call takes |
 | `T014` `T015` `T016` | an unsupported type name such as `pool` or `array` (write `[T; N]` for arrays), a constant of the wrong kind, a table of the wrong length or missing brackets |
 | `T017` `T018` `T019` `T020` | a type no export passes; the wrong number of arguments; a conversion that changes nothing; an index or a part of what has none |
-| `T021` `T022` `T023` `T024` `T025` | a struct's members; a value nothing takes, or a call that gives none; a push block over 128 bytes; an atomic on no `u32` or `u64`; an implementation's signature that differs from its interface's |
+| `T021` `T022` `T024` `T025` | a struct's members; a value nothing takes, or a call that gives none; an atomic on no `u32` or `u64`; an implementation's signature that differs from its interface's |
 | `T026` | a reference, `&` or `size` where no struct in memory is named; a place where it could be another (§11) |
 | `T027` `T028` `T029` `T030` | an enum over no whole type of 8 to 64 bits; a number two names of an enum have; an export that rests on a type not exported; a `match` on what is no enum |
 | `T031` `T032` | bytes as what some bytes are not, or an address that is no view's; a result that may not be there, where nothing says what happens then |
@@ -636,7 +634,7 @@ For example, `sat(round(old.pos))` rounds a fixed vector to whole numbers and sa
 | `X001` `X002` | an example that stands after no function, or a line of one that is none of the three; what an example cannot reach |
 | `T033` | an argument without its name, with another's or out of its order; a name where arguments go by place |
 | `E001` `E002` `E003` `E004` | a float in simulation; node code in simulation; a type or call no shader has; recursion |
-| `E005` `E006` `E007` `E008` | live state in a pass; `corner` outside a vertex; a push member that is computed; a `c` function entered by foreign code |
+| `E005` `E006` `E007` `E008` | live state in a pass; `corner` outside a vertex; `shown` of what is no state; a `c` function entered by foreign code |
 | `E009` `E010` | a fixed convention or `host.sym` outside a program or os module; an effect wider than the interface allows |
 | `E011` | a view of a buffer that outlives its function |
 | `R001` `R002` `R003` `R004` | a result that may not fit; a divisor that may be zero; the least value over -1; a shift past the width |
