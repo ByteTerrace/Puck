@@ -106,3 +106,4 @@ void matrix(const fixed *in, fixed *out) {
 
 #include "sha.h"
 #include "p384.h"
+#include "xxh3.h"
