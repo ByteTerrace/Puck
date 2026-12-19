@@ -134,7 +134,10 @@ public static class Planting {
         var threads = Enumerable.Range(0, Math.Min(jobs, bugs.Count)).Select(n => new Thread(() => {
             try {
                 var tree = new Tree(root, n);
-                tree.Ready([.. bugs.SelectMany(b => b.Laws).Distinct()]);
+                tree.Ready();
+                if (n == 0) {
+                    tree.Holds([.. bugs.SelectMany(b => b.Laws).Distinct()]);  // once: every copy has the same bytes
+                }
                 while (true) {
                     Bug b;
                     lock (verdicts) {
@@ -222,10 +225,14 @@ public static class Planting {
             return [.. mine.Keys.Union(theirs.Keys).Where(n => mine.GetValueOrDefault(n) != theirs.GetValueOrDefault(n)).Order(StringComparer.Ordinal)];
         }
 
-        /// <summary>The copy as the checkout is, built to the same bytes, and with every law a bug names passing.</summary>
-        public void Ready(string[] laws) {
+        /// <summary>The copy as the checkout is, and built to the same bytes.</summary>
+        public void Ready() {
             Copy();
             Same("the copy is not yet changed");
+        }
+
+        /// <summary>Every law that will be asked about a bug passes without one.</summary>
+        public void Holds(string[] laws) {
             var failing = Noticed(laws, 1800);
             if (failing is not null) {
                 throw new Unsound($"the tree as it is does not pass: {failing}");

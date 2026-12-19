@@ -14,7 +14,11 @@ namespace Puck.Laws;
 public static class SourcePrograms {
     sealed class Generator(Random rng) {
         static readonly string[] Whole = ["i8", "i16", "i32", "i64", "i128", "u8", "u16", "u32", "u64", "u128"];
-        static readonly string[] Types = [.. Whole, "i32", "u32", "i64", "u64", "fixed", "fixed", "fixed32", "bool"];
+        static readonly string[] Types = [.. Whole, "i32", "u32", "i64", "u64", "fixed", "fixed", "fixed32", "bool", "vec2", "Pair"];
+        /// <summary>Whether it is node code, over a struct in memory with arrays in it, and not a tick over state.</summary>
+        readonly bool node = rng.Next(3) == 0;
+        /// <summary>Whether the code being written has the struct's address.</summary>
+        bool memory;
         readonly StringBuilder sb = new();
         readonly List<(string Name, string Type, bool Mutable)> scope = [];
         int next, depth, loops;
@@ -31,6 +35,7 @@ public static class SourcePrograms {
                     "bool" => Pick("true", "false"), "fixed" or "fixed32" => Pick("0.5", "-2", "0", "3.25", "1000"), "u8" => Pick("0", "1", "7", "255"),
                     "i8" => Pick("0", "1", "-1", "5", "-128", "127"), "i16" => Pick("0", "1", "-1", "300", "-32768", "32767"), "u16" => Pick("0", "1", "255", "65535"),
                     "u32" => Pick("0", "1", "3", "31", "4000000000"), "u64" => Pick("0", "1", "63", "18446744073709551615"),
+                    "vec2" => Pick("(0.5, -2)", "(0, 0)", "(3.25, 1000)"), "Pair" => Pick("Pair(n = 1, f = 0.5, w = 3)", "Pair(n = -1, f = 0, w = 0)"),
                     "u128" => Pick("0", "1", "64", "18446744073709551616", "340282366920938463463374607431768211455"), "i128" => Pick("0", "-1", "64", "-18446744073709551616", "170141183460469231731687303715884105727"), _ => Pick("0", "1", "-1", "5", "-2147483647", "2147483647"),
                 };
             }
@@ -38,7 +43,20 @@ public static class SourcePrograms {
             if (type is "u32" or "u64" && rng.Next(6) == 0) {
                 return rng.Next(2) == 0 ? $"{Pick("rotl", "rotr")}({V(type)}, {V(type)})" : $"{Pick("bswap", "popcount", "lzcnt", "tzcnt")}({V(type)})";
             }
+            if (memory && rng.Next(6) == 0 && type is "i64" or "i32" or "fixed" or "u64" or "Pair" or "u8") {
+                return type switch {
+                    "i64" => $"Room(p).seats[{V("u32")}]", "i32" => $"Room(p).pairs[{V("u32")}].n", "fixed" => $"Room(p).pairs[{V("u32")}].f", "u64" => $"Room(p).pairs[{V("u32")}].w", "u8" => $"load(u8, p + {rng.Next(64)})", _ => $"Room(p).pairs[{V("u32")}]",
+                };
+            }
+            if (rng.Next(9) == 0 && type is "i32" or "fixed" or "u64") {
+                return type == "i32" ? $"({V("Pair")}).n" : type == "u64" ? $"({V("Pair")}).w" : rng.Next(3) == 0 ? $"({V("Pair")}).f" : $"({V("vec2")}).{Pick("x", "y")}";
+            }
             return type switch {
+                "vec2" => rng.Next(9) switch {
+                    0 or 1 => $"({V("fixed")}, {V("fixed")})", 2 => $"({V("vec2")} * {V("fixed")})", 3 => $"{Pick("min", "max")}({V("vec2")}, {V("vec2")})", 4 => $"clamp({V("vec2")}, (-4, -1), (4, 1))",
+                    5 => $"(if {V("bool")} then {V("vec2")} else {V("vec2")})", 6 => Pick($"(-{V("vec2")})", $"abs({V("vec2")})"), 7 => $"({V("vec2")} / {V("fixed")})", _ => $"({V("vec2")} {Pick("+", "-")} {V("vec2")})",
+                },
+                "Pair" => rng.Next(4) == 0 ? $"(if {V("bool")} then {V("Pair")} else {V("Pair")})" : $"Pair(n = {V("i32")}, f = {V("fixed")}, w = {V("u64")})",
                 "bool" => rng.Next(5) switch {
                     4 => $"add_carry({V("u64")}, {V("u64")}, {V("bool")}).carry",
                     0 => $"({V("bool")} and {V("bool")})", 1 => $"({V("bool")} or {V("bool")})", 2 => $"(not {V("bool")})",
@@ -68,6 +86,13 @@ public static class SourcePrograms {
         }
 
         void Statement() {
+            if (memory && rng.Next(5) == 0) {
+                Line(rng.Next(6) switch {
+                    0 => $"Room(p).seats[{Value("u32", 2)}] = {Value("i64", 2)}", 1 => $"Room(p).pairs[{Value("u32", 2)}].n = {Value("i32", 2)}", 2 => $"Room(p).pairs[{Value("u32", 1)}] = {Value("Pair", 2)}",
+                    3 => $"Room(p).pairs[{Value("u32", 2)}].f = {Value("fixed", 2)}", 4 => $"{Pick("add", "exchange")}(u64, address(Room(p).pairs[{Value("u32", 1)}].w), {Value("u64", 2)})", _ => $"swap_if(u64, address(Room(p).pairs[{Value("u32", 1)}].w), {Value("u64", 1)}, {Value("u64", 1)})",
+                });
+                return;
+            }
             switch (rng.Next(depth < 4 ? 11 : 5)) {
                 case 5 or 6: {
                     Line($"if {Value("bool", 2)} {{");
@@ -101,7 +126,7 @@ public static class SourcePrograms {
                     Line("}");
                     break;
                 case 9 when loops > 0:
-                    Line($"if {Value("bool", 1)} {{ {Pick("break", "continue", own == "" ? "return" : $"return {Value("i64", 1)}")} }}");
+                    Line($"if {Value("bool", 1)} {{ {Pick("break", "continue", own == "" ? "return" : $"return {(memory ? "0" : Value("i64", 1))}")} }}");
                     break;
                 case 10:
                     Line($"none({Value("i32", 1)})");
@@ -116,6 +141,11 @@ public static class SourcePrograms {
                 default: {
                     var targets = scope.Where(v => v.Mutable).ToList();
                     var (name, type, _) = targets[rng.Next(targets.Count)];
+                    if (type is "vec2" or "Pair" && rng.Next(2) == 0) {
+                        var (part, of) = type == "vec2" ? (Pick("x", "y"), "fixed") : Pick("n", "f", "w") is var m ? (m, m switch { "n" => "i32", "f" => "fixed", _ => "u64" }) : default;
+                        Line($"{name}.{part} = {Value(of, 3)}");
+                        break;
+                    }
                     Line($"{name} = {Value(type, 3)}");
                     break;
                 }
@@ -145,22 +175,50 @@ public static class SourcePrograms {
                     Statement();
                 }
             }
-            sb.Append($"module Fuzz\nstate {{\n{string.Concat(fields.Select(f => $"  {f.Name}: {f.Type} = {(f.Type == "bool" ? "false" : "0")}\n"))}}}\nconst primes: [u32; 5] = (2, 3, 5, 7, 11)\n");
-            sb.Append("fn none(v: i32) { let same = v }\n");
+            sb.Append("module Fuzz\nstruct Pair { n: i32 f: fixed w: u64 }\n");
+            sb.Append(node ? $"struct Room {{ {string.Concat(fields.Select(f => $"{f.Name}: {f.Type} "))}seats: [i64; 5] pairs: [Pair; 3] }}\n"
+                : $"state {{\n{string.Concat(fields.Select(f => $"  {f.Name}: {f.Type} = {f.Type switch { "bool" => "false", "vec2" => "(0, 0)", "Pair" => "Pair(n = 0, f = 0, w = 0)", _ => "0" }}\n"))}}}\n");
+            sb.Append("const primes: [u32; 5] = (2, 3, 5, 7, 11)\nfn none(v: i32) { let same = v }\n");
             sb.Append($"fn step({string.Join(", ", fields.Select(f => $"p{f.Name}: {f.Type}"))}) -> i64 {{\n{string.Concat(fields.Select(f => $"  var f{f.Name} = p{f.Name}\n"))}");
             Code("f");
             Line($"return {Value("i64", 2)}");
-            sb.Append("}\ntick {\n");
-            Code("");
-            Line($"d = step({string.Join(", ", fields.Select(f => f.Name))})");
+            if (node) {
+                // The struct's members become variables, and go back at the end; its arrays are used where they lie.
+                sb.Append($"}}\nexport fn work(p: ptr) -> i64 {{\n{string.Concat(fields.Select(f => $"  var m{f.Name} = Room(p).{f.Name}\n"))}");
+                memory = true;
+                Code("m");
+                foreach (var f in fields) {
+                    Line($"Room(p).{f.Name} = m{f.Name}");
+                }
+                Line($"return step({string.Join(", ", fields.Select(f => "m" + f.Name))})");
+            } else {
+                sb.Append("}\ntick {\n");
+                Code("");
+                Line($"d = step({string.Join(", ", fields.Select(f => f.Name))})");
+            }
             return sb.Append("}\n").ToString();
         }
     }
 
-    static readonly (string Name, string Type)[] Fields = [("a", "i32"), ("b", "u32"), ("c", "u8"), ("d", "i64"), ("x", "fixed"), ("y", "fixed"), ("w", "u128"), ("v", "i128"), ("on", "bool"), ("h", "i16"), ("g", "fixed32")];
+    static readonly (string Name, string Type)[] Fields = [("a", "i32"), ("b", "u32"), ("c", "u8"), ("d", "i64"), ("x", "fixed"), ("y", "fixed"), ("w", "u128"), ("v", "i128"), ("on", "bool"), ("h", "i16"), ("g", "fixed32"), ("s", "vec2"), ("q", "Pair")];
+
+    /// <summary>Every scalar of a program's state, or of the struct its node code is given, and where it lies.</summary>
+    static IEnumerable<(int At, PType Type)> Leaves(ModuleProduct product) {
+        var ticks = product.Symbol!.Tick is not null;
+        var pair = product.Symbol.Placement("Pair");
+        IEnumerable<(int, PType)> Of(int at, string type) => type switch {
+            "bool" => [(at, PType.Bool)],
+            "vec2" => [(at, PType.Fixed), (at + 8, PType.Fixed)],
+            "Pair" => [(at + pair.Offsets["n"], PType.I32), (at + pair.Offsets["f"], PType.Fixed), (at + pair.Offsets["w"], PType.Of(Kind.U64))],
+            _ => [(at, PType.Of(Enum.Parse<Kind>(type, true)))],
+        };
+        var leaves = Fields.SelectMany(f => Of(ticks ? product.State.Locate(f.Name).Offset : product.Symbol.Placement("Room").Offsets[f.Name], f.Type));
+        return ticks ? leaves : leaves.Concat(Enumerable.Range(0, 5).SelectMany(i => Of(product.Symbol.Placement("Room").Offsets["seats"] + (8 * i), "i64")))
+            .Concat(Enumerable.Range(0, 3).SelectMany(i => Of(product.Symbol.Placement("Room").Offsets["pairs"] + (pair.Size * i), "Pair")));
+    }
 
     /// <summary>
-    /// What a field holds when the tick begins: a number the program itself names, or one beside it, for its conditions and bounds lie there;
+    /// What a field holds when the code begins: a number the program itself names, or one beside it, for its conditions and bounds lie there;
     /// an end of its type; or any.
     /// </summary>
     static BigInteger Start(Random rng, PType t, IReadOnlyList<BigInteger> said) {
@@ -206,39 +264,51 @@ public static class SourcePrograms {
             }
             Assert.True(c.Succeeded, $"program {p} of seed {seed} is brought to check by its fixes:\n{string.Join("\n", c.Diagnostics)}\n{text}");
             var product = c.Modules["Fuzz"];
-            using var native = Native.Load(product.Pir!, ["tick"]);
-            var inlined = Compiler.Inliner.Run(product.Pir!, ["tick"]);
-            using var whole = Native.Load(inlined, ["tick"]);
+            var entry = product.Symbol!.Tick is null ? "work" : "tick";
+            using var native = Native.Load(product.Pir!, [entry]);
+            var inlined = Compiler.Inliner.Run(product.Pir!, [entry]);
+            using var whole = Native.Load(inlined, [entry]);
             // The same module with every range the checker believed put to the value itself (Lowering.Believed).
             var (believed, beliefs) = Lowering.Believed(product.Symbol!);
+            var leaves = Leaves(product).ToList();
+            var bytes = entry == "tick" ? (product.State.Size + 15) / 16 * 16 : product.Symbol.Placement("Room").Size;
             var rng = new Random(p);
             List<BigInteger> said = [.. System.Text.RegularExpressions.Regex.Matches(text, "(?<![\\w.])-?\\d+(?![\\w.])").Select(m => BigInteger.Parse(m.Value))];
             for (var run = 0; run < 6; run++) {
-                var memory = new byte[(product.State.Size + 15) / 16 * 16];
-                foreach (var (name, type) in Fields) {
-                    var t = type == "bool" ? PType.Bool : PType.Of(Enum.Parse<Kind>(type, true));
+                var memory = new byte[bytes];
+                foreach (var (at, t) in leaves) {
                     var bits = run == 0 ? 0 : Literals.Bits(t, Start(rng, t, said));
                     for (var i = 0; i < t.Width / 8; i++) {
-                        memory[product.State.Locate(name).Offset + i] = (byte)(bits >> (8 * i));
+                        memory[at + i] = (byte)(bits >> (8 * i));
                     }
                 }
+                // A tick takes its state and its surroundings, and node code one address; each leaves what it gives beside the memory.
+                BigInteger Meaning(Module pir, byte[] over, Action<Prove, BigInteger[]>? tried = null) =>
+                    new Interpreter(pir, over) { Tried = tried }.Call(entry, entry == "tick" ? [[0], [0]] : [[0]]) is [var result] ? result[0] : 0;
+                long Code(Native code, byte* over) => entry == "tick" ? code.Call(entry, (nint)over, 0) & 0 : code.Call(entry, (nint)over);
                 var (machine, other, third, again) = ((byte[])memory.Clone(), (byte[])memory.Clone(), (byte[])memory.Clone(), (byte[])memory.Clone());
                 try {
-                    new Interpreter(believed, again) { Tried = (f, v) => { if (beliefs.TryGetValue(f, out var e)) { tried.Add(e, v); } } }.Call("tick", [0], [0]);
+Meaning(believed, again, (f, v) => {
+                        if (beliefs.TryGetValue(f, out var e)) {
+                            tried.Add(e, v);
+                        }
+                    });
                 } catch (Refusal r) {
                     throw new LawFailure($"program {p} of seed {seed}, run {run}: the checker believed a range that the value leaves: {r.Message}\n{text}");
                 }
-                foreach (var (pir, state) in new[] { (product.Pir!, memory), (inlined, other) }) {
+                BigInteger gives = 0;
+                foreach (var (pir, state) in new[] { (inlined, other), (product.Pir!, memory) }) {
                     try {
-                        new Interpreter(pir, state).Call("tick", [0], [0]);
+                        gives = Meaning(pir, state);
                     } catch (Refusal r) {
                         throw new LawFailure($"program {p} of seed {seed}, run {run}: a proof does not hold: {r.Message}\n{text}\n{Printer.Print(pir)}");
                     }
                 }
+                long first_, second;
                 fixed (byte* m = machine, w = third) {
-                    native.Call("tick", (nint)m, 0);
-                    whole.Call("tick", (nint)w, 0);
+                    (first_, second) = (Code(native, m), Code(whole, w));
                 }
+                Assert.Equal(((long)gives, (long)gives), (first_, second), $"program {p} of seed {seed}, run {run}: what it gives, as code and inlined\n{text}");
                 Assert.Bytes(memory, again, $"program {p} of seed {seed}, run {run}: the state with every belief checked against without, in the interpreter\n{text}");
                 Assert.Bytes(memory, machine, $"program {p} of seed {seed}, run {run}: the code's state against the interpreter's\n{text}");
                 Assert.Bytes(memory, other, $"program {p} of seed {seed}, run {run}: the state with calls inlined against without, in the interpreter\n{text}");

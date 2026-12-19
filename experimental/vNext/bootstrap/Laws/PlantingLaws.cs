@@ -116,7 +116,8 @@ public static class PlantingLaws {
         var root = Small("mini-time");
         var bug = Planting.Read(root)[0];
         var tree = new Planting.Tree(root, 0);
-        tree.Ready(bug.Laws);
+        tree.Ready();
+        tree.Holds(bug.Laws);
         var file = Path.Combine(tree.Root, bug.File);
         var (bytes, time) = (File.ReadAllBytes(file), File.GetLastWriteTimeUtc(file));
         Assert.True(tree.Plant(bug) is null && tree.Different().SequenceEqual(["Puck.Laws.dll"]), "the bug changes the one library");
@@ -131,7 +132,7 @@ public static class PlantingLaws {
         File.WriteAllBytes(file, bytes);
         File.SetLastWriteTimeUtc(file, time);
         try {
-            left.Ready(bug.Laws);
+            left.Ready();
         } catch (Planting.Unsound u) {
             Assert.True(u.Message.Contains("a bug is still in this one", StringComparison.Ordinal), u.Message);
             return;

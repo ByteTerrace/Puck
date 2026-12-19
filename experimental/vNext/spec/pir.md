@@ -32,7 +32,7 @@ https://shokado.org/). It costs the x86-64 back end nothing.
 | `i8 i16 i32 i64 i128 u8 u16 u32 u64 u128` | integers, spec/arithmetic.md §3 |
 | `fixed fixed32` | Q48.16 and Q16.16, spec/arithmetic.md §2 |
 | `snorm16` | a stick axis, Vulkan's SNORM rule |
-| `f16 f32` | IEEE floats: present and gpu code only |
+| `f16 f32` | IEEE floats: present and gpu code only; what a GPU promises of them is §6's |
 | `ptr` | a CPU address: sim, present and node code only, never stored in state |
 | `vec2<T> vec3<T> vec4<T>` | vectors of a scalar type |
 
@@ -284,6 +284,21 @@ target 1 does not read it yet.
 | `call` | inlined (no `OpFunctionCall` in the output) |
 | entry parameters and results with bindings | `Input`/`Output` variables with `BuiltIn` or `Location`, all listed in `OpEntryPoint` |
 | push block member | an `OpAccessChain` into a `Block`-decorated `PushConstant` struct, `Offset` per member |
+
+**Floats.** Vulkan promises each operation's precision (appendix [SPIR-V environment](https://docs.vulkan.org/spec/latest/appendices/spirvenv.html),
+"Precision and Operation of SPIR-V Instructions"): `+ - ×` and a whole number's conversion are correctly rounded, in a direction that is the device's own; `/` is within 2.5
+units in the last place for a divisor of magnitude 2⁻¹²⁶ to 2¹²⁶; negation, `abs`, `min`, `max` and comparisons are exact; a subnormal may become zero;
+and nothing is promised of an infinity or a NaN. Target 1 writes neither `NoContraction` nor the float controls, so a device may also
+fuse and rearrange several operations as if they were exact ("implementations are allowed to implement a + b - a … as b"). So an `f32` in GPU
+code is IEEE 754's only up to that, where CPU code gives its nearest result. Open: whether the language should offer a way to ask for exactness.
+
+**Judged by values.** Law `spirv/forms` runs every form an instruction of the subset has (740: each operation, kind, number of lanes and broadcast that
+the verifier and the back end both take), and `spirv/values` random programs of them with nested ifs, loops and calls. Each puts the meaning of the emitted words, read by the SPIR-V
+specification alone (`bootstrap/Laws/SpirVMeaning.cs`), beside PIR's (`GpuMeaning.cs`): whole numbers exactly, floats as the range the promises
+allow (`May.cs`). `gpu/forms` and `gpu/values` put the same programs to the device, many in one draw, in the vertex and the fragment stage. A device that
+differs where the words agree has a defect of its own, and the law says so. `gpu/values` decorates float arithmetic `NoContraction` in the
+words it runs, since nothing bounds a rearranged expression; `gpu/forms`, one operation each, runs the words as they are. Not judged: a compute entry's
+results, which have nowhere to go yet.
 
 GPU `clamp` computes `min(max(x, lo), hi)` even when one lane has `lo > hi`. The combined clamp instructions
 43–45 of [GLSL.std.450](https://registry.khronos.org/SPIR-V/specs/unified1/GLSL.std.450.html) give poison in that case.
