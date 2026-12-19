@@ -5,7 +5,7 @@ public enum Uses : byte { Calls, Addresses, Reads, Writes, Types, Mentions }
 
 /// <summary>
 /// A name where it stands in a module: the item it stands in, and what it is of. <paramref name="Module"/> is empty for this module's own and
-/// <c>host</c> for the HostTable's entries; a field of the state is a member of <c>state</c>, and a push member one of its pass.
+/// <c>host</c> for the HostTable's entries; a field of the state is a member of <c>state</c>.
 /// </summary>
 public readonly record struct Reference(string Owner, string Module, string Name, string? Member, Uses Use, Span At);
 

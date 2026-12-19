@@ -10,7 +10,7 @@ namespace Puck.Compiler;
 /// </summary>
 public sealed partial class Checker {
     /// <summary>Where code stands: it decides which names are visible and what a float may reach.</summary>
-    enum Where { Constant, Tick, Migrate, Function, Push, Shader }
+    enum Where { Constant, Tick, Migrate, Function, Shader }
 
     readonly Diagnostics diagnostics;
     readonly Source source;
@@ -61,6 +61,9 @@ public sealed partial class Checker {
             if (interfaces is not null && interfaces.TryGetValue(name, out var p)) {
                 module.Implements = name;
                 platform = p;
+                if (platform) {
+                    NeedsRaw(i.Span, "implementing a platform interface", "import the interface instead");
+                }
             } else if (interfaces is not null) {
                 var near = Nearest.To(name, interfaces.Keys);
                 Error("N015", i.Span, $"no interface is named '{name}'", near is null ? Stand(new Span(syntax.Token(TokenKind.Name, 2)!.Value.Start, i.End), "") : Replace(i.Span, near));
@@ -126,6 +129,12 @@ public sealed partial class Checker {
     string Fresh(string name) => Enumerable.Range(2, 1000).Select(n => name + n).First(n => !declared.ContainsKey(n));
 
     // ---- the module's items
+
+    void NeedsRaw(Span span, string what = "a bare address", string instead = "pass a view [T] or &[T] instead") {
+        if (!module.Raw) {
+            Error("E012", span, $"{what} requires a raw module; {instead}", Stand(Span.At(module.Syntax.Span.Start), "raw "));
+        }
+    }
 
     void Module() {
         var items = module.Syntax.Nodes;
@@ -199,6 +208,7 @@ public sealed partial class Checker {
                 break;
             }
             case SyntaxKind.Cell when Name(1) is { } n:
+                NeedsRaw(s.Span, "a cell", "keep data in state or a stack buffer instead");
                 if (Declare(s.TextOf(n), "a cell", n.Span)) {
                     module.Cells.Add(s.TextOf(n));
                 }
@@ -210,6 +220,7 @@ public sealed partial class Checker {
                 break;
             }
             case SyntaxKind.Foreign:
+                NeedsRaw(s.Span, "foreign code", "import a module with a view-based API instead");
                 Foreign(s);
                 break;
         }
@@ -242,7 +253,7 @@ public sealed partial class Checker {
             if (m.Token(TokenKind.Name) is not { } mn || m.Nodes.Count == 0) {
                 continue;
             }
-            var type = Stored(m.Nodes[0]);
+            var type = Stored(m.Nodes[0], field: true);
             if (!type.IsBroken) {
                 var (size, a) = Measure.Of(type.InMemory(), LayoutRule.State);
                 align = Math.Max(align, a);
@@ -370,7 +381,7 @@ public sealed partial class Checker {
                 continue;
             }
             foreach (var m in s.All(SyntaxKind.Member).Where(m => m.Nodes.Count > 0)) {
-                Rests(Stored(m.Nodes[0]), m.Nodes[0].Span, $"struct '{name}' is exported, and its member");
+                Rests(Stored(m.Nodes[0], field: true), m.Nodes[0].Span, $"struct '{name}' is exported, and its member");
             }
             module.Types[name] = made.Homed(module.Name);
         }
@@ -438,8 +449,8 @@ public sealed partial class Checker {
                 if (type is Ty.Table) {
                     Error("T011", p.Nodes[^1].Span, "a table is a constant and cannot be passed; pass an element, or name the table in the function", Replace(p.Nodes[^1].Span, "u32"));
                     type = Ty.Unknown;
-                } else if (type.HoldsArray) {
-                    Error("T011", p.Nodes[^1].Span, $"{type} holds an array, so it is reached in place; take a reference to it", Replace(p.Nodes[^1].Span, $"&{type}"));
+                } else if (type.InPlace) {
+                    Error("T011", p.Nodes[^1].Span, $"{type} contains an array or stream, so it is reached in place; take a reference to it", Replace(p.Nodes[^1].Span, $"&{type}"));
                     type = Ty.Unknown;
                 }
                 var pname = p.TextOf(n);
@@ -455,8 +466,8 @@ public sealed partial class Checker {
             var maybe = r.Kind == SyntaxKind.MaybeType;
             f.Result = maybe ? Type(r.Nodes[0]) is { IsUnknown: false } given ? new Ty.Maybe(given) : new Ty.Maybe(Ty.Unknown) : Type(r);
             var (returned, span) = maybe ? (((Ty.Maybe)f.Result).Of, r.Nodes[0].Span) : (f.Result, r.Span);
-            if (returned.HoldsArray) {
-                Error("T011", span, $"{returned} holds an array, so it is reached in place and not returned; take a reference to where it goes", Replace(span, "u32"));
+            if (returned.InPlace) {
+                Error("T011", span, $"{returned} contains an array or stream, so it is reached in place and not returned; take a reference to where it goes", Replace(span, "u32"));
                 f.Result = maybe ? new Ty.Maybe(Ty.Unknown) : Ty.Unknown;
             }
             if (returned is Ty.Table) {
@@ -618,14 +629,19 @@ public sealed partial class Checker {
     }
 
     /// <summary>A type that a state field or a struct's member may have: any other, or an array of one.</summary>
-    Ty Stored(Syntax s) {
+    Ty Stored(Syntax s, bool field = false) {
+        if (field && s.Text == "stream") return Ty.Stream;
         if (Viewed(s, false) is { } view) {
             return view;
         }
         if (s.Kind != SyntaxKind.ArrayType || s.Nodes.Count != 2) {
             return Type(s);
         }
-        var element = Stored(s.Nodes[0]);
+        var element = Stored(s.Nodes[0], field: true);
+        if (element.HoldsStream) {
+            Error("LAY14", s.Span, "array elements would share one seed; give each stream its own field", Stand(s.Span, "u32"));
+            return Ty.Unknown;
+        }
         var count = Whole(s.Nodes[1], "an array's length");
         if (element.IsUnknown || element.IsBroken || count is null) {
             return Ty.Unknown;
@@ -665,7 +681,7 @@ public sealed partial class Checker {
             return ownState;
         }
         var quiet = Quiet();
-        var members = block.All(SyntaxKind.Field).Where(f => f.Token(TokenKind.Name) is not null && f.Nodes.Count > 0).Select(f => (NameOf(f, 0)!, quiet.Stored(f.Nodes[0]))).DistinctBy(m => m.Item1).ToArray();
+        var members = block.All(SyntaxKind.Field).Where(f => f.Token(TokenKind.Name) is not null && f.Nodes.Count > 0).Select(f => (NameOf(f, 0)!, quiet.Stored(f.Nodes[0], field: true))).DistinctBy(m => m.Item1).ToArray();
         return ownState = new Ty.Record("State", members, "");
     }
 
@@ -712,7 +728,11 @@ public sealed partial class Checker {
             Noted(n.Span, own, null, Uses.Types);
             return own;
         }
-        if (name is "pool" or "handle" or "stream" or "array") {
+        if (name == "stream") {
+            Error("T014", s.Span, "a stream needs its own state field; use next on the field to get a u32", Stand(s.Span, "u32"));
+            return Ty.Unknown;
+        }
+        if (name is "pool" or "handle" or "array") {
             Error("T014", s.Span, $"'{name}' is not a type; state holds numbers, bools, enums, vectors, structs and arrays written [T; N]", Replace(s.Span, "fixed64"));
             return Ty.Unknown;
         }
@@ -831,7 +851,7 @@ public sealed partial class Checker {
         Ty.Plain { Type: { IsVector: true } v } => "(" + string.Join(", ", Enumerable.Repeat(v.Kind == Kind.Bool ? "false" : "0", v.Lanes)) + ")",
         Ty.Plain { Type.Kind: Kind.Bool } => "false",
         Ty.Plain { Type.Kind: Kind.Ptr } => "null",
-        _ when type.HoldsArray => "0",
+        _ when type.InPlace => "0",
         Ty.Enum e => $"{e}.{(e.Values.FirstOrDefault(v => v.Number.IsZero) ?? e.Values[0]).Name}",
         Ty.Maybe => "none",
         Ty.View { Writes: false, Count: null, Element: Ty.Plain { Type.Kind: Kind.U8 } } => "\"\"",
@@ -865,7 +885,7 @@ public sealed partial class Checker {
             return;
         }
         var (name, typeNode) = (s.TextOf(n), s.Nodes[0]);
-        var type = Stored(typeNode);
+        var type = Stored(typeNode, field: true);
         if (type.Parts.Any(l => l.IsFloat)) {
             Error("E001", typeNode.Span, $"state field '{name}' is {type}, and state holds no floats: simulation gives the same bits on every machine", Replace(typeNode.Span, FixedFor(type)));
             type = Ty.Unknown;
@@ -879,12 +899,14 @@ public sealed partial class Checker {
         Syntax? value = s.Nodes.Skip(1).Where(x => x.Kind != SyntaxKind.Lineage).Select(x => (Syntax?)x).FirstOrDefault();
         Seq<UInt128>[] defaults;
         if (value is not { } v) {
-            if (!type.IsUnknown && !type.HoldsArray) {
+            if (!type.IsUnknown && !type.InPlace) {
                 Error("A003", n.Span, $"state field '{name}' needs a default, which a new world and an added field start at", Insert(typeNode.Span.End, $" = {Zero(type)}"));
             }
             defaults = Constants(UnknownValue, type);
-        } else if (type.HoldsArray) {
-            if (v.Text != "0") {
+        } else if (type.InPlace) {
+            if (type.HoldsStream) {
+                Error("A004", v.Span, "the world seeds streams; omit the default", Stand(new Span(typeNode.Span.End, v.Span.End), ""));
+            } else if (v.Text != "0") {
                 Error("A004", v.Span, $"{type} holds an array, whose default is 0: every byte of it zero", Stand(v.Span, "0"));
             }
             defaults = Constants(UnknownValue, type);
@@ -910,7 +932,7 @@ public sealed partial class Checker {
         var bare = new LayoutDescriptor(LayoutRule.State, root);
         var image = new byte[bare.Size];
         for (var i = 0; i < module.Fields.Count; i++) {
-            var leaves = module.Fields[i].Variable.Type is { HoldsArray: false } type ? type.Leaves.ToList() : [];
+            var leaves = module.Fields[i].Variable.Type is { InPlace: false } type ? type.Leaves.ToList() : [];
             for (var k = 0; k < leaves.Count; k++) {
                 var at = ModuleSymbol.OffsetOf(bare, i, k);
                 var size = leaves[k].Width / 8;

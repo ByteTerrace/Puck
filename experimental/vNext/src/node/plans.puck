@@ -2,7 +2,7 @@
 // gives, its kit, and points into the plan's own bytes, which stay as long as it does.
 //
 // A refusal is a number: 1005 is PLN05, 4006 is BUD06, and 6001 to 6003 are this node's own (README.md).
-module Plans
+raw module Plans
 import Bytes
 import Reader
 import Sha256
@@ -492,6 +492,8 @@ export fn codes(p: &Plan) -> u32 { return p.codes }
 export fn image_of(p: &Plan, i: u32) -> ptr { return Code(code_at(p = &p, i = i)).image }
 
 export fn blocks(p: &Plan) -> u32 { return p.blocks }
+/// Gives the length-prefixed key that identifies this instance.
+export fn key_of(p: &Plan, i: u32) -> ptr { return Block(block_at(p = &p, i = i)).key }
 export fn layout_of(p: &Plan, i: u32) -> ptr { return Block(block_at(p = &p, i = i)).layout }
 export fn offset_of(p: &Plan, i: u32) -> u32 { return Block(block_at(p = &p, i = i)).offset }
 export fn extent_of(p: &Plan, i: u32) -> u32 { return Block(block_at(p = &p, i = i)).bytes }

@@ -1,5 +1,5 @@
 // Runs a migration program (spec/plan.md §6): the running arena, read only, into a new one that holds the new plan's defaults.
-module Migrations
+raw module Migrations
 import Bytes
 import Plans
 import Reader
@@ -84,7 +84,7 @@ export fn run(program: ptr, length: u64, before: ptr, after: ptr, plan: ptr, env
     } else if op == 6 {
       let name = Reader.string(r = r)
       let path = Reader.string(r = r)
-      seed(out = after + one, world = env.world, names = name, count = wrap(u64(Reader.place(r = r)) - u64(name)))
+      seed(out = after + one, world = env.world, instance = name, path = path)
     } else {
       let offset = Reader.word(r = r)
       let count = Reader.word(r = r)
@@ -139,13 +139,15 @@ fn shrunk(env: &Env, pool: u32, kept: u32, slot: u32) {
 }
 
 // A new stream (spec/arithmetic.md §4), from the world, the instance's key and the field's path as the plan spells them.
-fn seed(out: ptr, world: ptr, names: ptr, count: u64) {
+/// Seeds one PCG32 field from its world and two length-prefixed keys.
+export fn seed(out: ptr, world: ptr, instance: ptr, path: ptr) {
   let digest = stack([u8; 32])
   let h = stack(Sha256.Hash)
   Sha256.begin(h = &h)
   Sha256.update(h = &h, data = "puck.stream.v1\0")
   Sha256.update(h = &h, data = claim([u8], world, 32))
-  Sha256.update(h = &h, data = claim([u8], names, min(count, 4294967295)))
+  Sha256.update(h = &h, data = claim([u8], instance, 2 + u64(load(u16, instance))))
+  Sha256.update(h = &h, data = claim([u8], path, 2 + u64(load(u16, path))))
   Sha256.finish(h = &h, out = digest)
   let odd = (load(u64, digest[8..]) << 1) | 1
   let state = wrap((odd + load(u64, digest)) * 6364136223846793005 + odd)

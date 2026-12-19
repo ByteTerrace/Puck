@@ -4,7 +4,7 @@ using Puck.Pir;
 namespace Puck.Compiler;
 
 /// <summary>What a name stands for inside code: each is one set of PIR values while the code runs.</summary>
-public enum VariableKind { Local, Parameter, State, Old, Input, Push }
+public enum VariableKind { Local, Parameter, State, Old, Input }
 
 public sealed class Variable(string name, Ty type, VariableKind kind, Span span, int index = 0) {
     public string Name { get; } = name;
@@ -38,6 +38,7 @@ public sealed record Literal(Ty Type, Seq<UInt128> Lanes) : Expr(Type);
 public sealed record Read(Place Place) : Expr(Place.Type);
 /// <summary>The start of a field held in place, in the tick's block or either side of a migration.</summary>
 public sealed record StateAddress(Variable Field) : Expr(Ty.Ptr);
+public sealed record Draw(Expr At) : Expr(Ty.U32) { public override bool Eager => false; }
 public sealed record Operate(Ty Type, Arith Op, Mode Mode, Expr A, Expr B) : Expr(Type) {
     public override bool Eager => A.Eager && B.Eager && Op is not (Arith.Div or Arith.Rem)
         && !(Type.Pir is { IsInt: true } && Mode != Mode.Wrap && Op is Arith.Add or Arith.Sub or Arith.Mul or Arith.Shl or Arith.Shr);
@@ -89,9 +90,9 @@ public sealed record ReadXcr0() : Expr(Ty.U64) { public override bool Eager => f
 public sealed record CarryStep(bool Borrow, Expr A, Expr B, Expr In) : Expr(Borrow ? Ty.SubBorrow : Ty.AddCarry) { public override bool Eager => A.Eager && B.Eager && In.Eager; }
 /// <summary>The triangle's corner for a vertex index: ((i - 1) / 2, 1/2 at 1 and -1/2 elsewhere).</summary>
 public sealed record Corner(Expr At) : Expr(new Ty.Plain(PType.Vec(Kind.Float32, 2))) { public override bool Eager => At.Eager; }
-public sealed record Shown(Place Place, Ty Type) : Expr(Type);
-/// <summary>One shader read at Field + Offset + sum(Index * Stride), all offsets in state bytes.
-/// Stored is the original scalar or vector. Type is the value after extraction.</summary>
+/// <summary>A state field, or a part of one, as a shader sees it: the read at Field + Offset + sum(Index * Stride), all offsets in state bytes.
+/// Stored is the original scalar or vector. Type is the value after extraction. With an index it is what the last tick left; without, a fixed
+/// number lies between the last two.</summary>
 public sealed record Sampled(Variable Field, int Offset, Seq<(Expr Index, int Stride)> Indices, PType Stored, Ty Type, Span Span) : Expr(Type) {
     public override bool Eager => false;
 }
@@ -160,23 +161,31 @@ public sealed record ExternalSymbol(string Name, Convention Convention, string? 
 }
 
 public sealed record FieldSymbol(Variable Variable, Seq<string> Was, Seq<UInt128>[] Default, Span Name, Span Type, Span All);
-public sealed record PushMemberSymbol(Variable Variable, Expr Value, Span Span);
 
 public sealed class PassSymbol(string name) {
     public string Name { get; } = name;
     public float[] Clear { get; set; } = [0, 0, 0, 1];
-    public List<PushMemberSymbol> Push { get; } = [];
     public List<Sampled> Samples { get; } = [];
     public FunctionSymbol? Vertex { get; set; }
     public FunctionSymbol? Fragment { get; set; }
     public int Draw { get; set; } = 3;
+    public int Instances { get; set; } = 1;
 
-    /// <summary>Some push members as the gpu rule lays them out: a shader has an enum as its number.</summary>
-    public static StructType PushLayout(IEnumerable<PushMemberSymbol> members) => new([.. members.Select(p => new Field(p.Variable.Name, Verifier.ToLayout(p.Variable.Type.Held!)))]);
+    /// <summary>The state fields it shows and where each lies in the bytes that are copied for it, in state layout; what they take together.</summary>
+    public (Seq<(int Field, int Offset, int Size)> Fields, int Size) Shown(LayoutDescriptor? state) {
+        var (fields, end) = (new List<(int Field, int Offset, int Size)>(), 0);
+        foreach (var field in Samples.Select(s => s.Field.Index).Distinct().Order()) {
+            var (size, align) = Measure.Of(state!.Root.Fields[field].Type, LayoutRule.State);
+            fields.Add((field, Measure.Round(end, align), size));
+            end = fields[^1].Offset + size;
+        }
+        return (fields.ToArray(), end);
+    }
 }
 
 /// <summary>A checked module: everything lowering, the interface and the composer read.</summary>
 public sealed class ModuleSymbol(string name, Syntax syntax) {
+    public bool Raw { get; } = syntax.Child(SyntaxKind.Raw) is not null;
     public string Name { get; } = name;
     public Syntax Syntax { get; } = syntax;
     public Source Source => Syntax.Tree.Source;

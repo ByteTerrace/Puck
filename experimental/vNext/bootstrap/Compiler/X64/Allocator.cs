@@ -1,8 +1,8 @@
 namespace Puck.Compiler.X64;
 
 /// <summary>
-/// Where a virtual register lives for its whole life: a register, or an 8-byte slot of the frame. Four u32 take two slots,
-/// and the number is the lower one's in memory, so it is the later.
+/// Where a virtual register lives for its whole life: a register, or an 8-byte slot of the frame. A packed vector takes
+/// two or four, and the number is the lowest one's in memory, so it is the last.
 /// </summary>
 public readonly record struct Home(bool InRegister, int Number);
 
@@ -100,7 +100,7 @@ public static class Allocator {
         var slots = 0;
         var saved = new SortedSet<Gpr>();
         // A SHA round reads xmm0 whatever its operands are, so a function that packs leaves it to the emitter.
-        var floats = f.IsPacked.Contains(true) ? Enumerable.Range(1, FloatRegisters - 1).ToArray() : [.. Enumerable.Range(0, FloatRegisters)];
+        var floats = f.Slots.Exists(s => s > 1) ? Enumerable.Range(1, FloatRegisters - 1).ToArray() : [.. Enumerable.Range(0, FloatRegisters)];
         // What the operations hold of rdx for themselves is worth more than any value.
         var taken = new Interval(-1) { Uses = double.PositiveInfinity };
         for (var i = f.Operations.Count - 1; i >= 0; i--) {
@@ -110,7 +110,7 @@ public static class Allocator {
         }
         taken.Finish();
         int[] preserved = [.. Preserved.Select(r => (int)r)], all = [.. Volatile.Select(r => (int)r), .. preserved];
-        Home Spilled(int register) => new(false, (slots += f.IsPacked[register] ? 2 : 1) - 1);
+        Home Spilled(int register) => new(false, (slots += f.Slots[register]) - 1);
         foreach (var isFloat in new[] { false, true }) {
             // What each register holds now or will hold again, after a hole.
             var held = new List<Interval>[16];
@@ -175,7 +175,7 @@ public static class Allocator {
         }
         foreach (var (to, from, _) in moves.OrderByDescending(m => m.Weight)) {
             var (x, y) = (intervals[Of(to)], intervals[Of(from)]);
-            if (x != y && f.IsFloat[x.Register] == f.IsFloat[y.Register] && f.IsPacked[x.Register] == f.IsPacked[y.Register] && !x.Meets(y)) {
+            if (x != y && f.IsFloat[x.Register] == f.IsFloat[y.Register] && f.Slots[x.Register] == f.Slots[y.Register] && !x.Meets(y)) {
                 x.Join(y);
                 one[y.Register] = x.Register;
             }

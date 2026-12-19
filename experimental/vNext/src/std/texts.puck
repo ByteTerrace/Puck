@@ -1,6 +1,6 @@
 /// Text read and written through views: a cursor that moves over bytes, and a writer that says whether all of it
 /// fitted.
-module Texts
+raw module Texts
 import Views
 
 const digits: [u8; 16] = [48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 97, 98, 99, 100, 101, 102]
@@ -34,6 +34,22 @@ export fn follows(r: &Cursor, start: [u8]) -> bool {
   if length(start) > length(rest) or not Views.equal(a = rest[0..length(start)], b = start) { return false }
   r.rest = rest[length(start)..]
   return true
+}
+
+/// Passes the next `count` bytes and gives them; none, and the cursor stays, where there are fewer.
+export fn take(r: &Cursor, count: u64) -> [u8]? {
+  let rest = r.rest
+  let part = rest[0..count] else { return none }
+  r.rest = rest[count..]
+  return part
+}
+
+/// Passes the next 4 bytes, a number with its lowest byte first; none, and the cursor stays, where there are fewer.
+export fn word(r: &Cursor) -> u32? {
+  let rest = r.rest
+  let next = load(u32, rest) else { return none }
+  r.rest = rest[4..]
+  return next
 }
 
 /// The number that 1 to 19 digits write; none for anything else, and for one with a zero before others.

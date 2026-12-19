@@ -131,7 +131,7 @@ public sealed unsafe class NodeHost : IDisposable {
     readonly SortedDictionary<uint, (nint At, ulong Bytes)> pools = [];
     readonly ConcurrentQueue<string> lines = new();
     readonly ConcurrentQueue<Exception> faults = new();
-    readonly nint table, arena, bytes;
+    readonly nint table, arena;
     readonly ulong mapping;
     readonly Plan plan;
     readonly LayoutDescriptor layout;
@@ -159,15 +159,14 @@ public sealed unsafe class NodeHost : IDisposable {
         stub = new StubCode(Store.Path, plan.Budget.Pools.Single(p => p.Name == "code").Bytes, disk is null ? 0 : Doors.Value.Body("step"));
         var name = Store.Put(plan.Encode()).Bytes.ToArray();
         fixed (byte* n = name) {
-            ulong handle = 0, length = 0;
+            ulong handle = 0;
             Assert.Equal(0UL, stub.Host("map", (nint)n, (nint)(&handle)), "the stub maps the node plan: its PKM number");
             mapping = handle;
-            bytes = (nint)stub.Host("object", (nint)n, (nint)(&length));
         }
         layout = product.Layout(plan.Blocks[(int)plan.EntryBlock].Layout);
         arena = Native.Memory.Allocate(plan.ArenaSize);
         Arena.Defaults(plan, product.Layout).CopyTo(new Span<byte>((void*)arena, (int)plan.ArenaSize));
-        stub.Call("begin", bytes, (long)mapping, plan.Blocks[(int)plan.EntryBlock].Code, Block);
+        stub.Call("begin", (long)mapping, plan.Blocks[(int)plan.EntryBlock].Code, Block);
         table = Native.Memory.Allocate(4096);
         new Span<byte>((void*)stub.Table, HostTable.Size).CopyTo(new Span<byte>((void*)table, HostTable.Size));
         for (var i = 0; i < HostTable.Entries.Count; i++) {
@@ -272,10 +271,12 @@ public sealed unsafe class NodeHost : IDisposable {
             Assert.True(t.Join(TimeSpan.FromSeconds(seconds)), $"the node ends within {seconds} s; its log:\n{string.Join('\n', Log)}");
         }
         Check();
-        // Map.seal reserves a page-rounded 64 bytes per import. Only data imports have writable cells (abi §7).
-        int entry = (int)plan.Blocks[(int)plan.EntryBlock].Code;
-        var slots = plan.Code[entry].Slots;
-        var cells = *(byte**)(mapping + 64UL * (ulong)(1 + entry) + 40);
+        // The map reserves a page-rounded 64 bytes per import. Only data imports have writable cells (abi §7).
+        var code = plan.Code[(int)plan.Blocks[(int)plan.EntryBlock].Code];
+        var slots = code.Slots;
+        var image = Pkm.Decode(Store.Get(code.Image));
+        var data = Enumerable.Range(0, slots.Count).First(i => slots[i] == CodeSlot.DataCell);
+        var cells = *(byte**)(Export(plan.RunOrdinal) - (nint)image.Exports[(int)plan.RunOrdinal].Offset + (nint)image.BindingRva + 8 * data) - 64 * data;
         for (var i = 0; i < Measure.Round(slots.Count, 64); i++) {
             if (i >= slots.Count || slots[i] != CodeSlot.DataCell) {
                 Assert.True(!new ReadOnlySpan<byte>(cells + 64 * i, 64).ContainsAnyExcept((byte)0), $"the node wrote outside its data cells at slot {i} of {slots.Count}");
@@ -497,7 +498,6 @@ public sealed unsafe class NodeHost : IDisposable {
 
     public void Dispose() {
         foreach (var p in plans.Append(mapping)) stub.Host("unmap", (long)p);
-        stub.Host("release", bytes);
         foreach (var p in pools.Values) stub.Call("Os.release", p.At);
         stub.Dispose();
         Native.Memory.Free(arena, plan.ArenaSize);

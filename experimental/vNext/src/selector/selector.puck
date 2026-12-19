@@ -9,7 +9,7 @@
 //   selector install <store> <server> <channel> <digest>  the first install, from a stub digest pinned out of band
 //   selector setup <dir> <server> <channel> <digest>      a player's whole install: this selector placed in <dir>, then
 //                                                         the first install into it
-module Selector
+raw module Selector takes Bytes, Cas, Cpu, Gates, Http, Identities, Os, Records, Sha256, Texts
 import Os
 import Bytes
 import Cpu
@@ -98,7 +98,7 @@ fn ready_stub(root: ptr, server: ptr, r: &Records.Record, name: ptr, path: ptr) 
   ) != Http.Code.got {
     return false
   }
-  let placed = Cas.place(root = root, hex = hex, bytes = address(program.rest), count = length(program.rest))
+  let placed = Cas.place(root = root, name = claim([u8], name, 32), program = program.rest)
   Cas.drop(view = address(program.rest))
   if not placed or not is_named(path = path, name = name) { return false }
   say_stub(before = "placed the stub ", name = name, after = " again\n")
@@ -238,8 +238,9 @@ fn setup(dir: ptr, server: ptr, channel: ptr, digest_text: ptr) -> u32 {
     at = wrap(at + got)
   }
   Os.close(file = file)
-  let placed = if Os.platform() == 2 then "selector" else "selector.exe"
-  if at != size or not Cas.write_program(root = dir, record = placed, bytes = bytes, count = size) {
+  let after = if Os.platform() == 2 then "/selector" else "/selector.exe"
+  let program = claim([u8], bytes, min(size, program_most))
+  if at != size or not Cas.write_program(root = dir, after = Texts.given(p = after), program = program) {
     return refused(text = "refused: the selector could not be placed")
   }
   Os.release(at = bytes)
@@ -393,27 +394,26 @@ fn install(root: ptr, server: ptr, channel: ptr, digest_text: ptr) -> u32 {
     say(text = "refused: the channel gave no stub for the pinned digest\n")
     return 1
   }
-  let view = stack(8)
-  let length = stack(8)
-  if Cas.open_object(root = root, folder = Cas.Folder.objects, name = digest, view = view, count = length) != 0 {
+  let name = claim([u8], digest, 32)
+  let program = stack(Texts.Cursor)
+  if Cas.open_object(root = root, folder = Cas.Folder.objects, name = name, to = &program) != Cas.Result.good {
     return 1
   }
-  if not Cas.may_follow(root = root, name = digest) {
+  if not Cas.may_follow(root = root, name = name) {
     return refused(text = "refused REL27: the stub's signature is not as good as the selector's")
   }
   // Run it from tmp first; only an accepted install keeps it under stubs/.
   let trying = stack(256)
-  let t = Bytes.append(to = trying, at = 0, text = "tmp/puck-")
-  Bytes.copy(to = trying + min(t, 9), from = digest_text, count = 64)
-  store(u8, trying + min(t, 9) + 64, 0)
-  Bytes.append(to = trying, at = u32(min(t, 9) + 64), text = if Os.platform() == 2 then "" else ".exe")
-  if not Cas.write_program(root = root, record = trying, bytes = load(ptr, view), count = load(u64, length)) {
+  let t = Bytes.append(to = trying, at = 0, text = "/tmp/puck-")
+  Bytes.copy(to = trying + min(t, 10), from = digest_text, count = 64)
+  store(u8, trying + min(t, 10) + 64, 0)
+  Bytes.append(to = trying, at = u32(min(t, 10) + 64), text = if Os.platform() == 2 then "" else ".exe")
+  if not Cas.write_program(root = root, after = Texts.given(p = trying), program = program.rest) {
     return refused(text = "refused: the stub could not be written")
   }
   let full = stack(1024)
   let f = Bytes.append(to = full, at = 0, text = root)
-  Bytes.append(to = full, at = u32(min(f, 512)), text = "/")
-  Bytes.append(to = full, at = u32(min(f, 512) + 1), text = trying)
+  Bytes.append(to = full, at = u32(min(f, 512)), text = trying)
   let arguments = stack(2048)
   var n = Bytes.append(to = arguments, at = 0, text = "first")
   n = Bytes.append(to = arguments, at = u32(min(n, 8)) + 1, text = root)
@@ -426,7 +426,7 @@ fn install(root: ptr, server: ptr, channel: ptr, digest_text: ptr) -> u32 {
     say(text = "refused: the first install's head was not accepted\n")
     return 1
   }
-  if not Cas.place(root = root, hex = digest_text, bytes = load(ptr, view), count = load(u64, length)) {
+  if not Cas.place(root = root, name = name, program = program.rest) {
     return refused(text = "refused: the stub could not be kept")
   }
   Os.remove(path = full)

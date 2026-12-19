@@ -12,6 +12,23 @@ public sealed record Compiled(IReadOnlyList<Diagnostic> Diagnostics, IReadOnlyDi
 
     /// <summary>Every product's bytes by hash.</summary>
     public IEnumerable<KeyValuePair<Digest, byte[]>> Products => Modules.Values.SelectMany(m => m.Bytes).Concat(Worlds.SelectMany(w => w.Bytes)).DistinctBy(p => p.Key);
+
+    /// <summary>Link the examples to the pure functions they call, without a plan or host.</summary>
+    public Pir.Module ExampleCode(ModuleSymbol examples, out string[] roots) {
+        var pir = Lowering.Lower(examples);
+        roots = [.. pir.Functions.Select(f => f.Name).Where(n => n.EndsWith(".example", StringComparison.Ordinal))];
+        pir = Inliner.Reached(pir, roots);
+        if (pir.Externals.Count == 0) return pir;
+        var imports = new Dictionary<string, Pir.Module>();
+        void Include(Pir.Module module) {
+            foreach (var e in module.Externals) {
+                if (e.Convention == Convention.Puck && Modules.TryGetValue(e.Library, out var p) && imports.TryAdd(p.Name, p.Pir!))
+                    Include(p.Pir!);
+            }
+        }
+        Include(pir);
+        return Inliner.Reached(X64.Linker.Merge([pir, .. imports.Values]), roots);
+    }
 }
 
 /// <summary>
@@ -252,13 +269,6 @@ public sealed class Session {
             return Placed(known);
         }
         var symbol = stages.Run("check", () => Checker.Check(syntax, d, imports, previous, platforms, failed, names));
-        // The executor's storage-buffer reader is not yet in the shader backend.
-        if (symbol.Pass?.Samples.FirstOrDefault() is { } sample) {
-            if (!checking) {
-                d.Add("E007", source, sample.Span, "sampled array reads check but cannot yet be emitted; push a field instead", new Edit(sample.Span, "0", StandIn: true));
-            }
-            unbuilt = true;
-        }
         // A draft with no predecessor and its importers have no product to carry their examples. Neither does convert.
         if (rewritten is not null || checking && !brokenHere && !d.Any && (unbuilt || migrates && previous is null)) {
             Examples(words, previous);

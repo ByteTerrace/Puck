@@ -5,7 +5,7 @@
 //
 // Their memory is one area in the node's scratch pool (Area): the os block, the gpu modules' block, and the words below that the three threads
 // share, each with one writer, the word that hands the rest over written last (spec/pir.md §3.4).
-module Frames
+raw module Frames
 import Bytes
 import Drawing
 import Gpu
@@ -106,7 +106,7 @@ export fn swapchain(host: Host, a: &Area) -> bool {
   if a.quit != 0 { return false }
   let began = host.now_ns()
   Swapchains.work(host = host, d = &a.gpu.device, s = &a.gpu.swapchains)
-  if a.gpu.device.lost == 0 { prepare(host = host, a = &a) }
+  if a.gpu.device.health == Device.Health.well { prepare(host = host, a = &a) }
   let took = wrap(host.now_ns() - began)
   if took > a.slowest_step { exchange(u64, address(a.slowest_step), took) }
   return true
@@ -229,7 +229,7 @@ export fn frame(
 export fn refused(a: &Area) -> u64 { return a.refused }
 
 /// Only the session can end now. A new one opens a new device.
-export fn device_lost(a: &Area) -> bool { return a.gpu.device.lost != 0 }
+export fn device_lost(a: &Area) -> bool { return a.gpu.device.health == Device.Health.lost }
 
 // Once every frame in flight draws the new program, the old slot and the old scene are the GPU's no longer.
 fn hold(a: &Area) {

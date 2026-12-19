@@ -23,12 +23,10 @@ tick {
   height = clamp(height + lever.y * stride, -1, 1)
 }
 pass paint: graphics(screen, clear = (0, 0, 0, 1)) {
-  push { at: float32x2 = (shown(offset), shown(height)),
-         ink: float32x4 = (0, 1, 1, 1) }
   vertex(i: vertex_index) -> position {
-    (corner(i) + at, 0, 1)
+    (corner(i) + (shown(offset), shown(height)), 0, 1)
   }
-  fragment -> color0 { ink }
+  fragment -> color0 { (0, 1, 1, 1) }
   draw 3
 }
 
@@ -44,7 +42,7 @@ The block sets the effect. In a tick, read state, input and constants by name. A
 
 Write whole or decimal numbers without suffixes. Context supplies the type. Simulation uses saturating fixed point in metres, wide `fixed64` (Q48.16) or narrow `fixed32` (Q16.16). Round to nearest, ties to even. Use `fixed64(value)` before arithmetic on a narrow field and `fixed32(value)` to saturate back. A new field starts at its declared default. Fields containing arrays may omit their zero default (§6). Changing a constant leaves live state alone.
 
-Only the pass uses floats. In the push block, `shown` converts a state snapshot to screen units (one per metre). Push a pair in horizontal, vertical order and an RGBA tuple. The vertex result joins a pair with depth and w. For indices 0 to 2, `corner` supplies a triangle's three offsets. The fragment result colours it. Use the screen and draw settings shown.
+Only the pass uses floats. There `shown` gives a state field or a part of one as the frame has it: a fixed number as a `float32` in screen units (one per metre), between the last two ticks. Give a pair in horizontal, vertical order and an RGBA tuple. The vertex result joins a pair with depth and w. For indices 0 to 2, `corner` supplies a triangle's three offsets. The fragment result colours it. Use the screen and draw settings shown. `draw 3, instances = 8` draws eight, and a vertex that takes `n: instance_index` knows which it is.
 
 ### 2 · Narrowing and renaming
 
@@ -152,12 +150,16 @@ tick {
   the bytes in the other order: `bswap(load(u32, p))` reads a big-endian word and `store(u32, p, bswap(x))` writes one.
 - A comment runs from `//` to the end of the line. A `(` or `[` on a new line begins a new value.
 - A field removed from state leaves its name behind: `retired total`. A struct's members take `from` and `retired` too, since state
-  holds them. State holds no pools, handles or streams yet.
+  holds them. State holds no pools or handles yet.
+- **Streams:** Give each generator its own field, as in `state { sea: stream wave: u32 = 0 }`.
+  In `tick { wave = next(sea) }`, each evaluated call advances the field once and returns a `u32` (arithmetic §4).
+  A stream can be nested in a struct but never in a collection. It has no authored default, cannot be copied
+  as a value or shown in a pass, and survives edits by the usual key and lineage rules (layout §5).
 
 No type is wider than 128 bits. A longer number is words in memory, and each word's sum hands the next its carry:
 
 ```puck
-module Long
+raw module Long
 export fn add(a: ptr, b: ptr, to: ptr) -> bool {
   var carry = false
   for i in 0..4 {
@@ -197,11 +199,21 @@ product of two words has room for one word more, which the range proof knows.
 
 ### 5 · The node and the stub
 
+Only a `raw module` may use a `ptr` expression, even to pass it on. This includes implicit conversions
+from a reference or `Host`, address arithmetic, loads, stores and atomics on addresses, `address`, `cell`,
+`claim`, `foreign` and implementing a `platform` interface. Elsewhere use views (§11). A view may still
+be sliced, indexed, loaded from and, when writable, stored to.
+
+The entry module names every other raw module the program or node takes, including indirect imports and
+platform implementations. For example, `raw module Launcher takes Files, Window` admits Launcher itself,
+Files and Window. The same list serves every node with that entry. Without `takes` it admits no others.
+Only the entry's list counts. A world admits none, even if a module writes its own list.
+
 Code that reaches memory, the host or the OS. The effect is inferred, as everywhere, through every function and module on the way:
 a tick or a shader that reaches it is refused (law `front/effects`).
 
 ```puck
-module Hello
+raw module Hello takes Words
 import Words
 cell context
 foreign win64 "kernel32.dll" {
@@ -222,7 +234,7 @@ entry(start: ptr) -> u32 {
   return load(u32, written) & 1
 }
 
-module Words
+raw module Words
 export fn output() -> u32 { return 4294967285 }
 fn line(host: Host) { host.log(text = "ready", length = length("ready")) }
 ```
@@ -241,6 +253,10 @@ fn line(host: Host) { host.log(text = "ready", length = length("ready")) }
   `sha256_msg1(words =, next =)` and `sha256_msg2(words =, last =)` are the processor's SHA-256 steps (`pir.md` §3.6). Not every processor has them: ask
   `cpuid(leaf =, subleaf =)`, which gives `(eax, ebx, ecx, edx)`, or the host's `cpu()`, and keep a portable path beside them. A tick runs
   none of these, so its answer never rests on the processor.
+- **Four `u64` at once:** a `u64x4` in processor code is one register, and has what one or two instructions do to it: `load` and `store`,
+  `+` (in `wrap` where it may pass), `^`, `&`, `<<` and `>>` by one constant, `*` where both sides are proved below 2^32 in every lane, its own lanes
+  in another order, and a number beside it in every lane. Anything else is refused, and the fix writes the lanes (`T034`). A function that takes or
+  gives one has its body put where it is called; a call where that cannot be is refused by name (`R013`).
 - In node code, `xcr0()` returns the OS-enabled processor state mask as a `u64`. Call it only after checking OSXSAVE
   (bit 27 of `cpuid(leaf = 1, subleaf = 0).z`). See `abi.md` §1 for the AVX test.
 - `export fn` is what another module's `import` calls as `Words.output()`. An exported function passes numbers, bools, addresses, enums
@@ -263,7 +279,7 @@ callback. The declaration must match the target. All arguments and results acros
 The example installs one entry into a HostTable whose header and other slots the caller has prepared (`abi.md` §5).
 
 ```puck
-module Launch
+raw module Launch
 foreign puck { fn run(host: ptr, arena: ptr, boot: ptr) -> u32 }
 cell last
 fn log(bytes: ptr, count: u64) {
@@ -280,7 +296,7 @@ Inside quoted text, `\n`, `\r`, `\t`, `\0`, `\"` and `\\` give newline, carriage
 Extra arguments to a variadic foreign call are integers, bools or pointers. A Linux example uses a versioned import.
 
 ```puck
-module Probe
+raw module Probe
 foreign sysv "libc.so.6" {
   fn print(format: ptr, ...) -> i32 as "printf" version "GLIBC_2.2.5"
 }
@@ -333,16 +349,16 @@ migrate {
 }
 ```
 
-In a shader, `shown(fish[i].pos)` selects a snapshot element with a proved index. The checker keeps state byte
-strides and offsets. Fixed numbers give `float32`, bools stay bools and integers and enum numbers up to 32 bits give
-`i32` or `u32` by signedness, lane by lane. This form checks only. Shader emission still requires a push field.
-The [shoal world](../worlds/shoal/shoal.puck) pushes the leader's position while eight fish mark a grid.
+In a shader, `shown(fish[i].pos)` selects a snapshot element with a proved index. Fixed numbers give `float32`, bools stay
+bools and integers and enum numbers up to 32 bits give `i32` or `u32` by signedness, lane by lane. An element is what the
+last tick left: an array may be a ring, whose slot held something else a tick ago. Only fields outside arrays move between ticks.
+The [shoal world](../worlds/shoal/shoal.puck) draws eight fish and the grid that they mark, an instance each.
 
 Node code keeps its state in its own `state` block, so the composer knows its layout and migrates it as it does a
 world's (`layout.md` §7). It reaches it in place, through a reference.
 
 ```puck
-module Desk
+raw module Desk
 struct Seat { name: [u8; 16] taken: u32 }
 state {
   rounds: u32 = 0
@@ -396,6 +412,8 @@ whole at start (`budget.md` §5): these five, and any others it names. Nodes and
 
 ### 8 · Worlds
 
+Worlds have no bare addresses.
+
 Two instances of a module have their own names, `left: Lift(lever = pad)`, and a renamed one keeps its state by
 `Elevator(lever = pad) from Lift`. A budget may also state `tick 20 us @ deck`, `frame 1 ms @ deck` and `bake 0` (`budget.md` §1).
 
@@ -412,14 +430,14 @@ interface Os platform {
   cost { operations 65536, stack 256 KiB }
 }
 
-module Linux implements Os
+raw module Linux implements Os
 foreign sysv {
   fn create(instance: ptr, info: ptr, alloc: ptr, out: ptr) -> i32
 }
 export fn vulkan(host: Host) -> ptr { return host.sym(library = "libvulkan.so.1", symbol = "vkGetInstanceProcAddr") }
 export fn scale(x: u64) -> u64 { return wrap(x * 2) }
 
-module Gpu
+raw module Gpu
 import Os
 export fn loader(host: Host) -> ptr { return Os.vulkan(host = host) }
 ```
@@ -428,7 +446,7 @@ export fn loader(host: Host) -> ptr { return Os.vulkan(host = host) }
 - A function is node code unless it says `pure`. A pure one may read what it is given, and uses floats only where its signature has one.
 - `cost` bounds every function's proved operations and stack.
 - An implementation exports exactly the interface's functions, in its order, with its signatures, an effect it allows and
-  costs within its bounds; its interface is then the declared one, hash for hash.
+  costs within its bounds. It binds by the declared hash and retains its own raw mark (`plan.md` §1).
 - Only a program (a module with `entry`), an os module (one that implements a `platform` interface) or a module that
   imports from a library declares the fixed conventions `sysv` and `win64` or calls `host.sym`; others call C APIs
   through pointers with `foreign c` (`abi.md` §2).
@@ -444,7 +462,7 @@ export set Access: u64 { none = 0 color_read = 0x80 color_write = 0x100 }
 export struct Wait { semaphore: u64 access: Access }
 export struct Submit { count: u32 waits: [Wait; most] }
 
-module Queue
+raw module Queue
 import Vk
 enum Phase: u32 { idle = 0 busy = 1 from working retired lost = 2 from missing }
 struct Frame { phase: Phase submit: Vk.Submit }
@@ -531,7 +549,7 @@ export fn sum(data: [u8], last: &[u8; 4]) -> u32 {
   memory gives a read-only `[T; N]` in simulation or through a read-only view, and `&[T; N]` in writable node memory. `v[..]` gives the entire view.
   `stack([u8; 64])` is up to 1 MiB of zeroed memory of the function's own, as `&[u8; 64]`,
   and `stack(Cursor)` a struct there, as `&Cursor`. `claim([T], p, n)` or `claim(&[T], p, n)` is the author's word that `n` `T` lie at `p`, with `n` proved or
-  checked to fit in 2^32 − 1 bytes, and `address(v)` gives the address back. Nobody checks the address, so both are node code.
+  checked to fit in 2^32 − 1 bytes, and `address(v)` gives the address back. Nobody checks the address, so both require a raw module.
 - `v[i]` is an element, read or assigned, whole or by a member, and `&v[i]` refers to one that is a struct. `v[a..b]` is the part from `a` up to but not
   including `b`, and `v[a..]` the rest; a part from the start writes `0`, `v[0..b]`. Indices and ends are whole numbers of up to 64 bits (a signed one proved
   or checked `>= 0`). `load(u32, v)` and `store(u32, v, x)` read and write little-endian bytes at the start of `[u8]` (`&[u8]` for `store`), at any address:
@@ -545,7 +563,7 @@ export fn sum(data: [u8], last: &[u8; 4]) -> u32 {
 - **What is proved** comes from ranges (§4) and from one kind of fact, `a + k <= b` of two `u64`s that have names, where the length of a view with a name is one
   (`var at = 0` is `i32`, so write `var at: u64 = 0`, and bind a conversion as `let n = u64(count)` before comparing). A comparison teaches both ways;
   `let x = y + k` teaches only `x <= y + k` (so `x <= length(v)` does not prove `y + k <= length(v)`), `let s = v[0..n]` teaches `length(s) <= n` (reach `s` by
-  `length(s)`), and `v[a..b]` keeps a fact for its length only when `a` is a constant. A `for` teaches that its counter is below the end it began with, and what
+  `length(s)`), and `v[a..b]` keeps a fact for its length only when `a` is a constant, or when both ends are the same name and constants: `v[n - 8..n]` has 8. A `for` teaches that its counter is below the end it began with, and what
   is at most `min(y, z)` is at most either. Numbers and views in memory (`r.rest`) have no name; take one out by `let`. What stands in `wrap` or `sat` teaches
   nothing. An assignment forgets what was known of its name, a loop what was known of all that its body assigns, and a loop's end teaches nothing, since its
   `bound` may have ended it.
@@ -597,7 +615,7 @@ example {
 ```
 
 A line is a bool that has to be true, a `let`, or a call without a result; a `let` may end in `else { return }`, and then its value has to be there. An
-example runs alone: what it calls is its own module's, and reaches no host, foreign code, cell, other module or instruction that not every processor has.
+example runs alone. It may call pure functions from concrete modules in the same sources. It reaches no host, foreign code, cell, interface binding or instruction that not every processor has.
 `puckc` checks it, and the laws run it, interpreted and as machine code. A trap names the line being tried.
 When a line tests equality and fails, the report includes the two values as they were compared.
 
@@ -628,20 +646,22 @@ For example, `sat(round(old.pos))` rounds a fixed vector to whole numbers and sa
 | `T009` `T010` `T011` `T012` | an input that is no device record; an empty struct or enum; a table or array used whole; a type no foreign call takes |
 | `T014` `T015` `T016` | an unsupported type name such as `pool` or `array` (write `[T; N]` for arrays), a constant of the wrong kind, a table of the wrong length or missing brackets |
 | `T017` `T018` `T019` `T020` | a type no export passes; the wrong number of arguments; a conversion that changes nothing; an index or a part of what has none |
-| `T021` `T022` `T023` `T024` `T025` | a struct's members; a value nothing takes, or a call that gives none; a push block over 128 bytes; an atomic on no `u32` or `u64`; an implementation's signature that differs from its interface's |
+| `T021` `T022` `T024` `T025` | a struct's members; a value nothing takes, or a call that gives none; an atomic on no `u32` or `u64`; an implementation's signature that differs from its interface's |
 | `T026` | a reference, `&` or `size` where no struct in memory is named; a place where it could be another (§11) |
 | `T027` `T028` `T029` `T030` | an enum over no whole type of 8 to 64 bits; a number two names of an enum have; an export that rests on a type not exported; a `match` on what is no enum |
 | `T031` `T032` | bytes as what some bytes are not, or an address that is no view's; a result that may not be there, where nothing says what happens then |
 | `D001` `D002` `D003` | a `///` on what no other module sees; a name in backticks that is not there; a name without them |
 | `X001` `X002` | an example that stands after no function, or a line of one that is none of the three; what an example cannot reach |
 | `T033` | an argument without its name, with another's or out of its order; a name where arguments go by place |
+| `T034` | an operation on a `u64x4` that no instruction does to all four |
 | `E001` `E002` `E003` `E004` | a float in simulation; node code in simulation; a type or call no shader has; recursion |
-| `E005` `E006` `E007` `E008` | live state in a pass; `corner` outside a vertex; a push member that is computed; a `c` function entered by foreign code |
+| `E005` `E006` `E007` `E008` | live state in a pass; `corner` outside a vertex; `shown` of what is no state; a `c` function entered by foreign code |
 | `E009` `E010` | a fixed convention or `host.sym` outside a program or os module; an effect wider than the interface allows |
 | `E011` | a view of a buffer that outlives its function |
+| `E012` | a bare address or a raw operation outside a raw module |
 | `R001` `R002` `R003` `R004` | a result that may not fit; a divisor that may be zero; the least value over -1; a shift past the width |
 | `R005` `R006` `R007` `R008` `R009` `R010` | an index past the table; `clamp`'s bounds crossed; a rounding that may not fit; a count that is no whole constant; a loop without a small bound; a cost over its interface's bound |
-| `R011` `R012` | an access not proved to lie in a view; a part that may end before it begins |
+| `R011` `R012` `R013` | an access not proved to lie in a view; a part that may end before it begins; a call that would take a `u64x4` apart |
 | `A001` `A002` `A003` `A004` | a value read before it has one; a migrate that misses or repeats a field; a field without a default, or a name of an enum without its number; a constant that is not one |
 | `A005` `A006` `A007` `A008` `A009` | `break` outside a loop; code never reached; a path that gives no result; a value without type or start; an interface without its cost bounds |
 | `A010` `A011` | a `match` that says nothing for a name of its enum; an `else` after a value that goes on |
@@ -650,3 +670,4 @@ For example, `sat(round(old.pos))` rounds a fixed vector to whole numbers and sa
 | `W005` `W006` `W007` `W008` | an input bound to nothing; a budget missing; a budget that cannot be read; a world's or node's module that imports from the OS |
 | `W009` `W010` `W011` | a node without its platform; a node's entry or instance that is none; a node's limit missing, out of range or unlike its table |
 | `W012` | an import of a declared interface that the plan instances no implementation of, or two |
+| `W013` | a raw module in a world or absent from the entry module's list |

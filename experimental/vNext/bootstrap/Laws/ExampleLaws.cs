@@ -14,7 +14,7 @@ public static class ExampleLaws {
 
     // An argument with an effect, where the compiler has a use for its value more than once: p counts how often it ran.
     const string Once = """
-        module Once
+        raw module Once
         fn clamped(p: ptr) -> i64 {
           let zero: fixed64x4 = (0, 0, 0, 0)
           let v = clamp(zero, fixed64(add(u32, p, 1)), 140737488355327.99998) + clamp((9, 9, 9, 9), 0, max(0, fixed64(add(u32, p, 1))))
@@ -69,8 +69,7 @@ public static class ExampleLaws {
         var wrong = new List<string>();
         count = 0;
         foreach (var m in c.Modules.Values.Select(m => m.Examples).OfType<ModuleSymbol>().Where(m => ran.Add($"{m.Source.Path}:{m.Name}"))) {
-            var pir = Lowering.Lower(m);
-            string[] names = [.. pir.Functions.Select(f => f.Name).Where(n => n.EndsWith(".example", StringComparison.Ordinal))];
+            var pir = c.ExampleCode(m, out var names);
             foreach (var name in names) {
                 var report = new byte[ExampleReport.Size];
                 var interpreter = new Interpreter(pir, report) { MemoryBase = 4096, Steps = Most };

@@ -1,6 +1,6 @@
 // The boot record (spec/abi.md §1): what the stub tells the node each time it calls run: a header, the worlds, then each world's scheduled
 // switches.
-module Boots
+raw module Boots
 import Bytes
 import Identities
 

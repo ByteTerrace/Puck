@@ -1,92 +1,144 @@
-// The stub's local store (spec/channel.md §4, spec/abi.md §5). What is published lies under <root>/objects/<hex name>, laid out as bootstrap/Channel's
-// Store; what this machine made, its saves and recordings, under <root>/saves/<hex name>, and nobody asks the network for a name of those. A writer
-// streams into <root>/tmp/puck-<random> while it hashes, keeps the bytes only if they hash to the name, makes them durable, then renames them into
-// place, so a reader never sees a partial or wrong object and an interrupted write leaves none. The install record beside them is Records'.
-// Paths are UTF-8 with '/', which both platforms take; what is added to the root is ASCII. A refusal names the operation, the path and the
-// OS's error (failure), so a machine on an odd filesystem says why.
-module Cas
+/// The store on this machine (`spec/channel.md` §4, `spec/abi.md` §5). What is published lies in its folder objects,
+/// and what this machine made, its saves and recordings, in saves, which nobody asks the network for; each under the
+/// hash of its bytes, in hex. A file is written and flushed under tmp, and takes its name only when its bytes go with
+/// it, so no reader sees a part of one. Bare addresses, for paths go to the system, and files come whole into its
+/// pages.
+///
+/// Paths are UTF-8 with /, which both systems take. The launcher and the selector ask `root_fits` of a root before
+/// anything else.
+raw module Cas
 import Os
 import Bytes
 import Sha256
+import Texts
+import Views
 
-// The last failure, for a refusal to name: "<operation> <path>: OS error <n>", or what is wrong with the path's file, in a page of its own.
+/// Where a file of the store lies: what the channel publishes, or what this machine made.
+export enum Folder: u32 { objects = 0 saves = 1 }
+
+/// What became of a file that was to be read or kept; `refused` is the system's answer, and `failure` has its words.
+export enum Result: u32 {
+  good = 0
+  absent = 1
+  wrong = 2            /// its bytes do not hash to its name, or the disk does not give them all
+  refused = 3
+}
+
+/// What became of bytes of this machine's own.
+export enum Own: u32 {
+  refused = 0
+  there = 1            /// a file had their name, whole or damaged, so it may be someone else's as well
+  made = 2
+}
+
+/// Whether a world is this program's to run.
+export enum Taken: u32 {
+  taken = 0
+  busy = 1             /// another program runs it
+  unasked = 2          /// the store could not be asked
+  full = 3             /// and there is no room to remember that
+}
+
+/// A file that is being written.
+export struct Writer {
+  file: u64
+  hash: Sha256.Hash
+  path: [u8; 1024]
+  made: bool           /// nothing had its name before
+}
+
+// The last failure: "<operation> <path>: OS error <n>", or what is wrong with the path's file, in a page of its own.
 cell failed
 
-// Records why the OS refused, its error read before anything else can change it; gives false, for the caller to return.
-export fn note(what: ptr, path: ptr) -> bool {
-  let code = Os.last_error()
-  let n = note_why(what = what, path = path, why = ": OS error ")
-  if n != 0 { Bytes.decimal(to = load(ptr, address(failed)) + min(n, 2100), value = u64(code)) }
+/// Keeps why the system refused `what`, its error read before anything else can change it; always false, for the caller
+/// to give.
+export fn note(what: [u8], path: ptr) -> bool {
+  let number = stack(32)
+  Bytes.decimal(to = number, value = u64(Os.last_error()))
+  note_why(what = what, path = path, why = ": OS error ", more = Texts.given(p = number))
   return false
 }
 
-// Records a failure the OS had no part in; gives where its text ends, 0 with no page for it.
-fn note_why(what: ptr, path: ptr, why: ptr) -> u64 {
+fn note_why(what: [u8], path: ptr, why: [u8], more: [u8]) {
   var page = load(ptr, address(failed))
-  if u64(page) == 0 {
+  if page == null {
     page = Os.reserve(bytes = 4096)
-    if u64(page) == 0 { return 0 }
+    if page == null { return }
     store(ptr, address(failed), page)
   }
-  var n = Bytes.append(to = page, at = 0, text = what)
-  n = Bytes.append(to = page, at = u32(min(n, 64)), text = " ")
-  n = Bytes.append(to = page, at = u32(min(n, 65)), text = path)
-  return u64(Bytes.append(to = page, at = u32(min(n, 2000)), text = why))
+  Bytes.fill(to = page, value = 0, count = 4096)
+  let w = stack(Texts.Writer)
+  w.to = claim(&[u8], page, 4095)
+  Texts.put(w = &w, text = what)
+  Texts.put(w = &w, text = " ")
+  Texts.put(w = &w, text = Texts.given(p = path))
+  Texts.put(w = &w, text = why)
+  Texts.put(w = &w, text = more)
 }
 
-// The last failure the store noted, as text (empty if none).
+/// What `note` kept last, as text.
 export fn failure() -> ptr {
   let page = load(ptr, address(failed))
-  if u64(page) == 0 { return "" }
-  return page
+  return if page == null then "" else page
 }
 
-// A writer is 1,024 bytes the caller owns: at 0 the file (u64), at 8 the count written (u64), at 16 the SHA-256 context
-// (112 bytes), at 128 the temporary file's path, at 1020 whether its end made the object (u32): 0 where one of that name was there, whole or
-// damaged, for then it may be someone else's.
-
-// Every path of a store is made in 1,024 bytes, its root the first 512 of them: a longer root would be cut there, and name another
-// directory. The stub and the selector ask this of a root before anything else (law stub/store-path-bounds).
+/// Whether every path of the store fits the 1,024 bytes it is made in: a longer root would be cut, and name another
+/// folder.
 export fn root_fits(root: ptr) -> bool { return load(u8, root) != 0 and Bytes.length(text = root, limit = 513) <= 512 }
+
+/// Why not, as text.
 export fn root_refused(root: ptr) -> ptr {
   return if load(u8, root) == 0 then "refused: the store's path is empty\n"
       else "refused: the store's path is over 512 bytes; keep the game in a directory nearer the top of its disk\n"
 }
 
-// What the channel publishes, or what this machine made.
-export enum Folder: u32 { objects = 0 saves = 1 }
+/// The path of `after` under `root`, with `name` in hex behind it, in `out`, which has to be zeros.
+export fn path_of(root: ptr, after: [u8], name: [u8], out: &[u8; 1024]) -> ptr {
+  let w = stack(Texts.Writer)
+  w.to = out
+  Texts.put(w = &w, text = Texts.given(p = root))
+  Texts.put(w = &w, text = after)
+  Texts.put_hex(w = &w, bytes = name)
+  return address(out)
+}
 
-fn object_path(root: ptr, folder: Folder, name: ptr, out: ptr) {
-  let n = Bytes.append(to = out, at = 0, text = root)
-  let m = Bytes.append(
-    to = out,
-    at = u32(min(n, 512)),
-    text = if folder == Folder.saves then "/saves/" else "/objects/",
-  )
-  Bytes.hex(to = out + min(m, 600), from = name, count = 32)
+fn object_path(root: ptr, folder: Folder, name: [u8; 32], out: &[u8; 1024]) -> ptr {
+  let after = if folder == Folder.saves then "/saves/" else "/objects/"
+  return path_of(root = root, after = Texts.given(p = after), name = name, out = &out)
+}
+
+// How long a writer, or any reader, waits for another program to let go of the file (spec/release.md §4 derives it).
+const patience: u64 = 500000000
+
+/// When a wait that begins now ends.
+export fn waits_until() -> u64 { return sat(Os.now_ns() + patience) }
+
+/// After a refusal: whether another program holds the file and it is worth trying again before `until`. Waits a moment.
+export fn again(until: u64) -> bool {
+  if not Os.in_use() or Os.now_ns() >= until { return false }
+  Os.sleep_ms(milliseconds = 1)
+  return true
 }
 
 // Set while this process is not among those that hold <root>/open: it may read the store, and must never race a sweep of tmp.
 cell read_only
 
 fn ensure(root: ptr) -> bool {
-  let path = stack(1024)
-  let n = Bytes.append(to = path, at = 0, text = root)
   if load(u32, address(read_only)) != 0 {
     // What held the store as this process entered it may be gone: join it now, for a world's checkpoint comes hours later.
-    Bytes.append(to = path, at = u32(min(n, 512)), text = "/open")
-    if Os.share_file(path = path) == 0 { return note(what = "share", path = path) }
+    let open = path_of(root = root, after = "/open", name = "", out = stack([u8; 1024]))
+    if Os.share_file(path = open) == 0 { return note(what = "share", path = open) }
     store(u32, address(read_only), 0)
-    Bytes.append(to = path, at = 0, text = root)
   }
-  if not Os.make_dir(path = path) { return note(what = "mkdir", path = path) }
-  Bytes.append(to = path, at = u32(min(n, 512)), text = "/objects")
-  if not Os.make_dir(path = path) { return note(what = "mkdir", path = path) }
-  Bytes.append(to = path, at = u32(min(n, 512)), text = "/saves")
-  if not Os.make_dir(path = path) { return note(what = "mkdir", path = path) }
-  Bytes.append(to = path, at = u32(min(n, 512)), text = "/tmp")
-  if not Os.make_dir(path = path) { return note(what = "mkdir", path = path) }
-  return true
+  return make_folder(root = root, after = "", name = "")
+      and make_folder(root = root, after = "/objects", name = "")
+      and make_folder(root = root, after = "/saves", name = "")
+      and make_folder(root = root, after = "/tmp", name = "")
+}
+
+fn make_folder(root: ptr, after: [u8], name: [u8]) -> bool {
+  let path = path_of(root = root, after = after, name = name, out = stack([u8; 1024]))
+  return Os.make_dir(path = path) or note(what = "mkdir", path = path)
 }
 
 // Recognize only our two temporary names. Even a mistaken store argument must leave other files alone.
@@ -100,8 +152,10 @@ fn temporary_name(name: ptr) -> bool {
   return program and Bytes.unhex(to = scratch, from = name + 5, count = 32)
 }
 
-// Even when another launch holds open, this one must be able to sync the directory. Try it before creating a lock file.
+/// Joins the store at `root`, made first with `create`, for as long as this program runs. False when the disk cannot
+/// keep a save or lock a file, which the player has then been told.
 export fn enter(root: ptr, create: bool) -> bool {
+  // Even when another launch holds open, this one must be able to sync the directory. Try it before creating a lock file.
   let fresh = create and Os.create_dir(path = root)
   let unsynced = not Os.sync_dir(path = root) and Os.no_directory_sync()
   if not unsynced and join(root = root) { return true }
@@ -123,9 +177,7 @@ fn excluded(file: u64) -> bool {
 
 // Sweep a killed writer's files only while alone. Then hold <root>/open shared for life.
 fn join(root: ptr) -> bool {
-  let path = stack(1024)
-  let n = Bytes.append(to = path, at = 0, text = root)
-  Bytes.append(to = path, at = u32(min(n, 512)), text = "/open")
+  let path = path_of(root = root, after = "/open", name = "", out = stack([u8; 1024]))
   let made = stack(4)
   let alone = Os.first_lock(path = path, made = made)
   let unsupported = if alone == 0 then Os.no_locks()
@@ -136,18 +188,13 @@ fn join(root: ptr) -> bool {
     return false
   }
   if alone != 0 {
-    let tmp = stack(1024)
-    Bytes.append(to = tmp, at = 0, text = root)
-    Bytes.append(to = tmp, at = u32(min(n, 512)), text = "/tmp")
+    let tmp = path_of(root = root, after = "/tmp", name = "", out = stack([u8; 1024]))
     Os.remove_files(path = tmp, owned = address(temporary_name))
     Os.close(file = alone)
   }
-  let from = Os.now_ns()
+  let until = waits_until()
   var held = Os.share_file(path = path)
-  while held == 0 and Os.in_use() and wrap(Os.now_ns() - from) < patience bound 4294967295 {
-    Os.sleep_ms(milliseconds = 1)
-    held = Os.share_file(path = path)
-  }
+  while held == 0 and again(until = until) bound 4294967295 { held = Os.share_file(path = path) }
   if held == 0 {
     if Os.no_locks() { return false }
     note(what = "share", path = path)
@@ -157,293 +204,226 @@ fn join(root: ptr) -> bool {
 }
 
 // The worlds that started without a lock. The launcher fills this list, then only the saver uses it.
-// A page holds the count and unlocked_most WorldIds, more than one launch runs.
+struct Unlocked { count: u32 worlds: [[u8; 32]; 127] }
 cell unlocked
-const unlocked_most: u32 = 127
 
-// Takes the world whose WorldId is at id for this process, for as long as it runs: <root>/worlds/<WorldId>, which the system lets go of when
-// its holder ends, however it ends. 0 taken; 1 when another process runs it, which is waited for until the time given (now_ns); 2 when the
-// store could not be asked, and failure says why; 3 when there is no room to remember that.
-export fn take_world(root: ptr, id: ptr, until: u64) -> u32 {
+/// Takes a world, by its id, for this program: the system lets go of it when the program ends, however it ends. Another
+/// program that runs it is waited for until `until`.
+export fn take_world(root: ptr, id: [u8; 32], until: u64) -> Taken {
   let result = lock_world(root = root, id = id, until = until)
-  if result != 2 { return result }
-  var list = load(ptr, address(unlocked))
-  if list == null {
-    list = Os.reserve(bytes = 4096)
-    if list == null { return 3 }
-    store(ptr, address(unlocked), list)
-  }
-  let n = load(u32, list)
-  if n >= unlocked_most { return 3 }
-  Bytes.copy(to = list + 4 + u64(n) * 32, from = id, count = 32)
-  store(u32, list, n + 1)
-  return 2
+  if result != Taken.unasked { return result }
+  if load(ptr, address(unlocked)) == null { store(ptr, address(unlocked), Os.reserve(bytes = size(Unlocked))) }
+  if load(ptr, address(unlocked)) == null { return Taken.full }
+  let list = &Unlocked(load(ptr, address(unlocked)))
+  let n = list.count
+  if n >= 127 { return Taken.full }
+  Views.copy(to = list.worlds[n], from = id)
+  list.count = n + 1
+  return Taken.unasked
 }
 
-// Only a world's sole writer can claim a new play snapshot for later removal. Two copies at the same tick can
-// write the same snapshot under different checkpoints. Retry a missing lock before either can publish it.
-export fn can_save(root: ptr, id: ptr) -> bool {
-  let list = load(ptr, address(unlocked))
-  if list == null { return true }
-  let n = min(load(u32, list), unlocked_most)
-  for i in 0..n bound unlocked_most {
-    let world = list + 4 + u64(i) * 32
-    if not Bytes.equal(a = world, b = id, count = 32) { continue }
-    if lock_world(root = root, id = id, until = waits_until()) != 0 { return false }
-    let last = wrap(n - 1)
-    Bytes.copy(to = world, from = list + 4 + u64(last) * 32, count = 32)
-    store(u32, list, last)
+/// Whether the world is this program's alone to save, asking again for a lock that it lacks. Two copies at one tick can
+/// write the same snapshot under different checkpoints, and only a sole writer may remove one later.
+export fn can_save(root: ptr, id: [u8; 32]) -> bool {
+  if load(ptr, address(unlocked)) == null { return true }
+  let list = &Unlocked(load(ptr, address(unlocked)))
+  let n = min(list.count, 127)
+  for i in 0..n bound 127 {
+    if not Views.equal(a = list.worlds[i], b = id) { continue }
+    if lock_world(root = root, id = id, until = waits_until()) != Taken.taken { return false }
+    let last = min(wrap(n - 1), 126)
+    Views.copy(to = list.worlds[i], from = list.worlds[last])
+    list.count = last
     break
   }
   return true
 }
 
-fn lock_world(root: ptr, id: ptr, until: u64) -> u32 {
-  let path = stack(1024)
-  let n = Bytes.append(to = path, at = 0, text = root)
-  let m = Bytes.append(to = path, at = u32(min(n, 512)), text = "/worlds")
-  if not Os.make_dir(path = path) {
-    note(what = "mkdir", path = path)
-    return 2
-  }
-  Bytes.append(to = path, at = u32(min(m, 520)), text = "/")
-  Bytes.hex(to = path + min(m, 520) + 1, from = id, count = 32)
-  store(u8, path + min(m, 520) + 65, 0)
+fn lock_world(root: ptr, id: [u8; 32], until: u64) -> Taken {
+  if not make_folder(root = root, after = "/worlds", name = "") { return Taken.unasked }
+  let path = path_of(root = root, after = "/worlds/", name = id, out = stack([u8; 1024]))
   var held = Os.lock_file(path = path)
-  while held == 0 and Os.in_use() and Os.now_ns() < until bound 4294967295 {
-    Os.sleep_ms(milliseconds = 10)
-    held = Os.lock_file(path = path)
-  }
-  if held != 0 { return 0 }
+  while held == 0 and again(until = until) bound 4294967295 { held = Os.lock_file(path = path) }
+  if held != 0 { return Taken.taken }
   let busy = Os.in_use()
   note(what = "lock", path = path)
-  return if busy then 1 else 2
+  return if busy then Taken.busy else Taken.unasked
 }
 
-// Takes the record's trial for one program at a time: <root>/trial, which the system lets go of when its holder ends. The selector holds it
-// for as long as a trial runs, and an update while it looks for a release to put in a waiting trial's place. 0 when it cannot be had.
+/// The lock on the install record's trial, 0 when another program has it. The selector holds it for as long as a trial
+/// runs, and an update while it looks for a release to put in a waiting trial's place.
 export fn take_trial(root: ptr) -> u64 {
-  let path = stack(1024)
-  let n = Bytes.append(to = path, at = 0, text = root)
-  Bytes.append(to = path, at = u32(min(n, 512)), text = "/trial")
-  return Os.lock_file(path = path)
+  return Os.lock_file(path = path_of(root = root, after = "/trial", name = "", out = stack([u8; 1024])))
 }
 
-// When a wait that begins now ends.
-export fn waits_until() -> u64 { return sat(Os.now_ns() + patience) }
-
-// How long a writer, or any reader, waits for another program to let go of the file (spec/release.md §4 derives it).
-const patience: u64 = 500000000
-
-// Opens a file of the store to read, or 0. Another program may have it open to itself for a moment (a scanner, a backup), which says
-// nothing of the file: the reader tries again until its patience ends, as a writer does.
+/// Opens a file to read, or 0. A scanner or a backup may have it to itself for a moment, which says nothing of the
+/// file: that is waited out.
 export fn open_file(path: ptr) -> u64 {
+  let until = waits_until()
   var file = Os.open_read(path = path)
-  let from = Os.now_ns()
-  while file == 0 and Os.in_use() and wrap(Os.now_ns() - from) < patience bound 4294967295 {
-    Os.sleep_ms(milliseconds = 10)
-    file = Os.open_read(path = path)
-  }
+  while file == 0 and again(until = until) bound 4294967295 { file = Os.open_read(path = path) }
   return file
 }
 
-// Opens a file of the store to write over it where it lies, made if it is not there, or 0.
+/// Opens a file to write over where it lies, made where there is none, or 0. It waits as `open_file` does.
 export fn open_over(path: ptr) -> u64 {
+  let until = waits_until()
   var file = Os.open_over(path = path)
-  let from = Os.now_ns()
-  while file == 0 and Os.in_use() and wrap(Os.now_ns() - from) < patience bound 4294967295 {
-    Os.sleep_ms(milliseconds = 10)
-    file = Os.open_over(path = path)
-  }
+  while file == 0 and again(until = until) bound 4294967295 { file = Os.open_over(path = path) }
   return file
 }
 
-// Whether the store has a file for the object named by the 32 bytes at name, whole or not: only open_object says it is whole.
-export fn has(root: ptr, folder: Folder, name: ptr) -> bool {
-  let path = stack(1024)
-  object_path(root = root, folder = folder, name = name, out = path)
-  let file = open_file(path = path)
+/// Whether the store has a file of this name; only `open_object` says that it is whole.
+export fn has(root: ptr, folder: Folder, name: [u8; 32]) -> bool {
+  let file = open_file(path = object_path(root = root, folder = folder, name = name, out = stack([u8; 1024])))
   if file == 0 { return false }
   Os.close(file = file)
   return true
 }
 
-// Reads the object whole into fresh read-write pages and checks its SHA-256 against its name (PKM20's check): 0 with the
-// pages' address at view and the length at count, 1 absent, 2 the bytes do not hash to the name or the disk does not give them all, 3 the
-// OS refused: it is there, and cannot be read now.
-export fn open_object(root: ptr, folder: Folder, name: ptr, view: ptr, count: ptr) -> u32 {
-  let path = stack(1024)
-  object_path(root = root, folder = folder, name = name, out = path)
+/// Reads the file of this name whole and checks that its bytes hash to it. `drop` ends what `to` then has.
+export fn open_object(root: ptr, folder: Folder, name: [u8; 32], to: &Texts.Cursor) -> Result {
+  let path = object_path(root = root, folder = folder, name = name, out = stack([u8; 1024]))
   let file = open_file(path = path)
   if file == 0 {
-    if Os.absent() { return 1 }
+    if Os.absent() { return Result.absent }
     note(what = "open", path = path)
-    return 3
+    return Result.refused
   }
-  let size = Os.file_size(file = file)
-  if size > 0x100000000 {
-    note(what = "size", path = path)
-    Os.close(file = file)
-    return 3
-  }
-  let pages = Os.reserve(bytes = max(size, 1))
-  if u64(pages) == 0 {
-    note(what = "reserve for", path = path)
-    Os.close(file = file)
-    return 3
-  }
-  var at: u64 = 0
-  let from = Os.now_ns()
-  while at < size bound 4294967295 {
-    let got = Os.read(file = file, buffer = pages + at, count = wrap(size - at))
-    if got == 18446744073709551615 and Os.in_use() {
-      // Another program holds this part of it.
-      if wrap(Os.now_ns() - from) >= patience {
-        note(what = "read", path = path)
-        Os.close(file = file)
-        Os.release(at = pages)
-        return 3
-      }
-      Os.sleep_ms(milliseconds = 10)
-      continue
-    }
-    if got == 0 or got == 18446744073709551615 { break }
-    at = wrap(at + got)
-  }
+  let result = read_object(file = file, path = path, name = name, to = &to)
   Os.close(file = file)
-  let digest = stack(32)
-  Sha256.hash(data = claim([u8], pages, min(at, 4294967295)), out = claim(&[u8], digest, 32))
-  if at != size or not Bytes.equal(a = digest, b = name, count = 32) {
-    Os.release(at = pages)
-    return 2
-  }
-  store(ptr, view, pages)
-  store(u64, count, size)
-  return 0
+  return result
 }
 
-// Whether the program in the store under name may follow the running one (Os.unfit_to_follow); if not, failure says why.
-export fn may_follow(root: ptr, name: ptr) -> bool {
-  let path = stack(1024)
-  object_path(root = root, folder = Folder.objects, name = name, out = path)
+fn read_object(file: u64, path: ptr, name: [u8; 32], to: &Texts.Cursor) -> Result {
+  let size = Os.file_size(file = file)
+  if size > 0xFFFFFFFF {
+    note(what = "size", path = path)
+    return Result.refused
+  }
+  let pages = Os.reserve(bytes = max(size, 1))
+  if pages == null {
+    note(what = "reserve for", path = path)
+    return Result.refused
+  }
+  let until = waits_until()
+  var at: u64 = 0
+  while at < size bound 4294967295 {
+    let got = Os.read(file = file, buffer = pages + at, count = wrap(size - at))
+    if got == 18446744073709551615 {
+      if again(until = until) { continue }
+      if Os.in_use() {
+        note(what = "read", path = path)
+        Os.release(at = pages)
+        return Result.refused
+      }
+      break
+    }
+    if got == 0 { break }
+    at = wrap(at + got)
+  }
+  let bytes = claim([u8], pages, size)
+  let digest = stack([u8; 32])
+  Sha256.hash(data = bytes, out = digest)
+  if at != size or not Views.equal(a = digest, b = name) {
+    Os.release(at = pages)
+    return Result.wrong
+  }
+  to.rest = bytes
+  return Result.good
+}
+
+/// Whether the system lets the program of this name follow the one that runs; where not, `failure` says why.
+export fn may_follow(root: ptr, name: [u8; 32]) -> bool {
+  let path = object_path(root = root, folder = Folder.objects, name = name, out = stack([u8; 1024]))
   let status = Os.unfit_to_follow(path = path)
   if status == 0 { return true }
-  let why = stack(64)
-  Bytes.append(to = why, at = 0, text = ": Windows says 0x")
-  let big = stack(4)
-  for i in 0..4 { store(u8, big + u64(i), u8((status >> (24 - i * 8)) & 0xFF)) }
-  Bytes.hex(to = why + 17, from = big, count = 4)
-  Bytes.append(to = why, at = 25, text = " of its signature")
-  note_why(what = "verify", path = path, why = why)
+  let code = stack([u8; 4])
+  for i in 0..4 { code[i] = u8((status >> (24 - u32(i) * 8)) & 0xFF) }
+  let w = stack(Texts.Writer)
+  w.to = stack([u8; 64])
+  Texts.put_hex(w = &w, bytes = code)
+  Texts.put(w = &w, text = " of its signature")
+  let more = Texts.written(w = &w) else { return false }
+  note_why(what = "verify", path = path, why = ": Windows says 0x", more = more)
   return false
 }
 
-// Ends a view open_object gave.
+/// Ends what `open_object` gave.
 export fn drop(view: ptr) { Os.release(at = view) }
 
-// A fresh name under <root>/tmp, to path.
-fn temporary_path(root: ptr, path: ptr) -> bool {
-  let random = stack(16)
-  if not Os.random(buffer = random, count = 16) { return note(what = "random for", path = root) }
-  let n = Bytes.append(to = path, at = 0, text = root)
-  let m = Bytes.append(to = path, at = u32(min(n, 512)), text = "/tmp/puck-")
-  Bytes.hex(to = path + min(m, 700), from = random, count = 16)
-  return true
-}
-
-// Starts a writer in the 1,024 bytes at writer: a fresh temporary file under <root>/tmp.
-export fn begin(root: ptr, writer: ptr) -> bool {
+/// Starts a file in the store's folder tmp; `w` has to be zeros. `finish` or `abandon` ends it.
+export fn begin(root: ptr, w: &Writer) -> bool {
   if not ensure(root = root) { return false }
-  let path = writer + 128
-  if not temporary_path(root = root, path = path) { return false }
-  let file = Os.open_new(path = path)
-  if file == 0 { return note(what = "create", path = path) }
-  store(u64, writer, file)
-  store(u64, writer + 8, 0)
-  store(u32, writer + 1020, 0)
-  Sha256.begin(h = &Sha256.Hash(writer + 16))
+  let random = stack([u8; 16])
+  if not Os.random(buffer = address(random), count = 16) { return note(what = "random for", path = root) }
+  let path = path_of(root = root, after = "/tmp/puck-", name = random, out = w.path)
+  w.file = Os.open_new(path = path)
+  if w.file == 0 { return note(what = "create", path = path) }
+  Sha256.begin(h = &w.hash)
   return true
 }
 
-// Appends count bytes, hashing them as they go.
-export fn part(writer: ptr, bytes: ptr, count: u64) -> bool {
-  Sha256.update(h = &Sha256.Hash(writer + 16), data = claim([u8], bytes, min(count, 4294967295)))
-  store(u64, writer + 8, wrap(load(u64, writer + 8) + count))
-  if not Os.write(file = load(u64, writer), bytes = bytes, count = count) {
-    return note(what = "write", path = writer + 128)
-  }
-  return true
+/// Writes `bytes` behind what is there.
+export fn part(w: &Writer, bytes: [u8]) -> bool {
+  Sha256.update(h = &w.hash, data = bytes)
+  return Os.write(file = w.file, bytes = address(bytes), count = length(bytes))
+      or note(what = "write", path = address(w.path))
 }
 
-// Ends a writer of a save, under the bytes' own SHA-256, which goes to name: finish's codes.
-export fn keep(writer: ptr, root: ptr, name: ptr) -> u32 {
-  Sha256.finish(h = &Sha256.Hash(writer + 16), out = claim(&[u8], name, 32))
-  return install(writer = writer, root = root, folder = Folder.saves, digest = name, name = name)
+/// Ends a file of what is published, which is kept only where its bytes hash to `name`.
+export fn finish(w: &Writer, root: ptr, name: [u8; 32]) -> Result {
+  let digest = stack([u8; 32])
+  Sha256.finish(h = &w.hash, out = digest)
+  let same = Views.equal(a = digest, b = name)
+  let durable = flushed(w = &w)
+  if same and durable { return install(w = &w, root = root, folder = Folder.objects, name = name) }
+  Os.remove(path = address(w.path))
+  return if same then Result.refused else Result.wrong
 }
 
-// Ends a writer of what is published: 0 when the bytes hash to name and are now the object (or it was there already), 2 when they hash to
-// another name (nothing is kept), 3 when the OS refused. The temporary file is gone either way.
-export fn finish(writer: ptr, root: ptr, name: ptr) -> u32 {
-  let digest = stack(32)
-  Sha256.finish(h = &Sha256.Hash(writer + 16), out = claim(&[u8], digest, 32))
-  return install(writer = writer, root = root, folder = Folder.objects, digest = digest, name = name)
+fn flushed(w: &Writer) -> bool {
+  let durable = Os.sync(file = w.file) or note(what = "fsync", path = address(w.path))
+  Os.close(file = w.file)
+  return durable
 }
 
-// Renames a synced temporary file to path, over what is there. While another program holds that against it, it tries again until its patience ends.
+// Renames a flushed file of tmp to path, over what is there.
 fn publish(temporary: ptr, path: ptr) -> bool {
-  let from = Os.now_ns()
+  let until = waits_until()
   var renamed = Os.rename(from = temporary, to = path)
-  while not renamed and Os.in_use() and wrap(Os.now_ns() - from) < patience bound 4294967295 {
-    Os.sleep_ms(milliseconds = 10)
-    renamed = Os.rename(from = temporary, to = path)
-  }
+  while not renamed and again(until = until) bound 4294967295 { renamed = Os.rename(from = temporary, to = path) }
   return renamed or note(what = "rename to", path = path)
 }
 
-fn install(writer: ptr, root: ptr, folder: Folder, digest: ptr, name: ptr) -> u32 {
-  let file = load(u64, writer)
-  let durable = Os.sync(file = file)
-  if not durable { note(what = "fsync", path = writer + 128) }
-  Os.close(file = file)
-  let temporary = writer + 128
-  if not Bytes.equal(a = digest, b = name, count = 32) {
-    Os.remove(path = temporary)
-    return 2
-  }
-  if not durable {
-    Os.remove(path = temporary)
-    return 3
-  }
-  let path = stack(1024)
-  object_path(root = root, folder = folder, name = name, out = path)
+fn install(w: &Writer, root: ptr, folder: Folder, name: [u8; 32]) -> Result {
+  let temporary = address(w.path)
+  let path = object_path(root = root, folder = folder, name = name, out = stack([u8; 1024]))
   // A name alone cannot satisfy the write: after PKM20 a fresh arena can have the very digest whose bytes were lost. So a whole duplicate is kept,
   // and what is missing or damaged is replaced. Another copy that puts the same bytes there meanwhile has done as well.
-  let view = stack(8)
-  let length = stack(8)
-  let existing = open_object(root = root, folder = folder, name = name, view = view, count = length)
-  if existing == 0 {
-    drop(view = load(ptr, view))
+  let there = stack(Texts.Cursor)
+  let existing = open_object(root = root, folder = folder, name = name, to = &there)
+  if existing == Result.good {
+    drop(view = address(there.rest))
     Os.remove(path = temporary)
   } else {
     // The name can already be ours even when the flush after the rename failed. Reading it back cannot prove durability.
-    if existing == 3 or not publish(temporary = temporary, path = path) {
+    if existing == Result.refused or not publish(temporary = temporary, path = path) {
       Os.remove(path = temporary)
-      return 3
+      return Result.refused
     }
-    if existing == 1 { store(u32, writer + 1020, 1) }
+    w.made = existing == Result.absent
   }
   // Even a duplicate may have been renamed by a writer killed before the directory sync.
-  return if sync_move(root = root, path = path) then 0 else 3
+  return if sync_move(root = root, path = path) then Result.good else Result.refused
 }
 
 // fsync(2) after rename: the source directory and the destination from its leaf through the store root.
 // path is the writer's scratch path, no longer needed after this call.
 fn sync_move(root: ptr, path: ptr) -> bool {
-  let n = Bytes.length(text = root, limit = 513)
-  let tmp = stack(1024)
-  Bytes.append(to = tmp, at = 0, text = root)
-  Bytes.append(to = tmp, at = u32(min(n, 512)), text = "/tmp")
+  let tmp = path_of(root = root, after = "/tmp", name = "", out = stack([u8; 1024]))
   if not Os.sync_dir(path = tmp) { return note(what = "fsync directory", path = tmp) }
+  let n = Bytes.length(text = root, limit = 513)
   var at = Bytes.length(text = path, limit = 1024)
   while at > n bound 1024 {
     at = wrap(at - 1)
@@ -455,85 +435,69 @@ fn sync_move(root: ptr, path: ptr) -> bool {
   return true
 }
 
-// Abandons a writer: its temporary file is removed.
-export fn abandon(writer: ptr) {
-  Os.close(file = load(u64, writer))
-  Os.remove(path = writer + 128)
+/// Ends a file that is not to be kept.
+export fn abandon(w: &Writer) {
+  Os.close(file = w.file)
+  Os.remove(path = address(w.path))
 }
 
-fn wrote(root: ptr, writer: ptr, bytes: ptr, count: u64) -> bool {
-  if not begin(root = root, writer = writer) { return false }
-  if part(writer = writer, bytes = bytes, count = count) { return true }
-  abandon(writer = writer)
+fn wrote(root: ptr, w: &Writer, bytes: [u8]) -> bool {
+  if not begin(root = root, w = &w) { return false }
+  if part(w = &w, bytes = bytes) { return true }
+  abandon(w = &w)
   return false
 }
 
-// Stores count bytes under the supplied name if they hash to it (finish's codes).
-export fn put(root: ptr, name: ptr, bytes: ptr, count: u64) -> u32 {
-  let writer = stack(1024)
-  return if wrote(root = root, writer = writer, bytes = bytes, count = count)
-      then finish(writer = writer, root = root, name = name)
-      else 3
+/// Keeps `bytes` that are published, where they hash to `name`.
+export fn put(root: ptr, name: [u8; 32], bytes: [u8]) -> Result {
+  let w = stack(Writer)
+  return if wrote(root = root, w = &w, bytes = bytes) then finish(w = &w, root = root, name = name) else Result.refused
 }
 
-// Stores count bytes of this machine's own under their name, among the saves. On success made says whether the object was new.
-export fn put_own(root: ptr, bytes: ptr, count: u64, name: ptr, made: ptr) -> bool {
-  let writer = stack(1024)
-  if not wrote(root = root, writer = writer, bytes = bytes, count = count)
-      or keep(writer = writer, root = root, name = name) != 0 {
-    return false
+/// Keeps `bytes` of this machine's own among the saves, under their hash, which goes to `name`.
+export fn put_own(root: ptr, bytes: [u8], name: &[u8; 32]) -> Own {
+  let w = stack(Writer)
+  if not wrote(root = root, w = &w, bytes = bytes) { return Own.refused }
+  Sha256.finish(h = &w.hash, out = name)
+  if not flushed(w = &w) {
+    Os.remove(path = address(w.path))
+    return Own.refused
   }
-  store(u32, made, load(u32, writer + 1020))
-  return true
+  if install(w = &w, root = root, folder = Folder.saves, name = name) != Result.good { return Own.refused }
+  return if w.made then Own.made else Own.there
 }
 
-// Removes the save of that name; true when there is none of it after.
-export fn remove_save(root: ptr, name: ptr) -> bool {
-  let path = stack(1024)
-  object_path(root = root, folder = Folder.saves, name = name, out = path)
-  return Os.remove(path = path) or Os.absent()
+/// Removes a save; true when there is none of that name after.
+export fn remove_save(root: ptr, name: [u8; 32]) -> bool {
+  return Os.remove(path = object_path(root = root, folder = Folder.saves, name = name, out = stack([u8; 1024])))
+      or Os.absent()
 }
 
-// Puts a program at <root>/<record>, over what is there. It has its execute bit before the durable rename, so a kill cannot strand a correctly named
-// non-executable.
-export fn write_program(root: ptr, record: ptr, bytes: ptr, count: u64) -> bool {
-  let writer = stack(1024)
-  if not begin(root = root, writer = writer) { return false }
-  let file = load(u64, writer)
-  let temporary = writer + 128
-  let written = Os.write(file = file, bytes = bytes, count = count)
-      and Os.make_executable(path = temporary)
-      and Os.sync(file = file)
-  if not written { note(what = "write and fsync", path = temporary) }
-  Os.close(file = file)
-  if not written {
-    Os.remove(path = temporary)
-    return false
-  }
-  let path = stack(1024)
-  let p = Bytes.append(to = path, at = 0, text = root)
-  Bytes.append(to = path, at = u32(min(p, 512)), text = "/")
-  Bytes.append(to = path, at = u32(min(p, 512) + 1), text = record)
-  if not publish(temporary = temporary, path = path) {
-    Os.remove(path = temporary)
+/// Puts a program at `after` under `root`, over what is there.
+export fn write_program(root: ptr, after: [u8], program: [u8]) -> bool {
+  let w = stack(Writer)
+  if not wrote(root = root, w = &w, bytes = program) { return false }
+  // Before the rename, so that a kill cannot strand a rightly named program that may not run.
+  let runs = Os.make_executable(path = address(w.path)) or note(what = "chmod", path = address(w.path))
+  let path = path_of(root = root, after = after, name = "", out = stack([u8; 1024]))
+  if not flushed(w = &w) or not runs or not publish(temporary = address(w.path), path = path) {
+    Os.remove(path = address(w.path))
     return false
   }
   return sync_move(root = root, path = path)
 }
 
-// One staging path for a first install, a repair and an update.
-export fn place(root: ptr, hex: ptr, bytes: ptr, count: u64) -> bool {
-  let path = stack(1024)
-  let n = Bytes.append(to = path, at = 0, text = root)
-  Bytes.append(to = path, at = u32(min(n, 512)), text = "/stubs")
-  if not Os.make_dir(path = path) { return note(what = "mkdir", path = path) }
-  let relative = stack(96)
-  Bytes.copy(to = relative, from = "stubs/", count = 6)
-  Bytes.copy(to = relative + 6, from = hex, count = 64)
-  store(u8, relative + 70, 0)
-  Bytes.append(to = path, at = u32(min(n, 512)), text = "/")
-  Bytes.append(to = path, at = u32(min(n, 512)) + 1, text = relative)
-  if not Os.make_dir(path = path) { return note(what = "mkdir", path = path) }
-  Bytes.append(to = relative, at = 70, text = if Os.platform() == 2 then "/puck" else "/puck.exe")
-  return write_program(root = root, record = relative, bytes = bytes, count = count)
+/// Puts the launcher of this name where the selector starts it.
+export fn place(root: ptr, name: [u8; 32], program: [u8]) -> bool {
+  if not make_folder(root = root, after = "/stubs", name = "")
+      or not make_folder(root = root, after = "/stubs/", name = name) {
+    return false
+  }
+  let w = stack(Texts.Writer)
+  w.to = stack([u8; 96])
+  Texts.put(w = &w, text = "/stubs/")
+  Texts.put_hex(w = &w, bytes = name)
+  Texts.put(w = &w, text = Texts.given(p = if Os.platform() == 2 then "/puck" else "/puck.exe"))
+  let after = Texts.written(w = &w) else { return false }
+  return write_program(root = root, after = after, program = program)
 }

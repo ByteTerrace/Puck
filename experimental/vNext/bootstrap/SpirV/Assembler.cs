@@ -60,6 +60,7 @@ public sealed class Assembler {
     public uint TypeFloat(uint width) => Unique($"float {width}", Section.Global, Ops.TypeFloat, id => [id, width]);
     public uint TypeVector(uint element, uint lanes) => Unique($"vec {element} {lanes}", Section.Global, Ops.TypeVector, id => [id, element, lanes]);
     public uint TypeArray(uint element, uint lengthConstant) => Unique($"array {element} {lengthConstant}", Section.Global, Ops.TypeArray, id => [id, element, lengthConstant]);
+    public uint TypeRuntimeArray(uint element) => Unique($"array {element}", Section.Global, Ops.TypeRuntimeArray, id => [id, element]);
     public uint TypePointer(uint storage, uint type) => Unique($"ptr {storage} {type}", Section.Global, Ops.TypePointer, id => [id, storage, type]);
     public uint TypeFunction(uint result, params uint[] parameters) => Unique($"fn {result} ({string.Join(',', parameters)})", Section.Global, Ops.TypeFunction, id => [id, result, .. parameters]);
 

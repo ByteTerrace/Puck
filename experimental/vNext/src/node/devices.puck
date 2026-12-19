@@ -3,7 +3,7 @@
 // from that state for the layout the world declares: how a device reaches a seat is the node's to say, and no os module's.
 //
 // Only a pad's events reach a seat. A close request goes to the scheduler.
-module Devices
+raw module Devices
 import Bytes
 import Inputs
 import Plans
