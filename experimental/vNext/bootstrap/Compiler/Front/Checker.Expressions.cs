@@ -384,7 +384,7 @@ public sealed partial class Checker {
             if (where != Where.Shader) {
                 return Bad("E001", s.Span, $"{PictureSize} is how large the picture is, which only a pass's vertex and fragment know; give a function what it needs of it", Stand(s.Span, "0"));
             }
-            module.Pass!.Sized = true;
+            drawn!.Sized = true;
             return new ScreenSize();
         }
         if (name == HostHash || constants.ContainsKey(name)) {

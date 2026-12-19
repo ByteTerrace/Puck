@@ -304,7 +304,7 @@ public sealed partial class Checker {
             case SyntaxKind.Return: return Give(s, result);
             case SyntaxKind.Value: return where == Where.Shader ? Give(s, result) : Last(s, result);
             case SyntaxKind.Discard:
-                if (current != module.Pass?.Fragment) {
+                if (current != drawn?.Fragment) {
                     Error("E013", s.Span, "discard leaves a fragment without a colour, so only a fragment's own block has it", Stand(s.Span, ""));
                     return null;
                 }
@@ -911,13 +911,17 @@ public sealed partial class Checker {
 
     static readonly Ty Position = new Ty.Plain(PType.Vec(Kind.Float32, 4));
 
+    /// <summary>The pass being checked.</summary>
+    PassSymbol? drawn;
+
     void Pass(Syntax s) {
         if (s.Token(TokenKind.Name, 1) is not { } n) {
             return;
         }
         Declare(s.TextOf(n), "a pass", n.Span);
         var pass = new PassSymbol(s.TextOf(n));
-        module.Pass = pass;
+        module.Passes.Add(pass);
+        drawn = pass;
         if (s.Token(TokenKind.Name, 2) is { } kind && s.TextOf(kind) != "graphics") {
             Error("N005", kind.Span, $"a pass is graphics, not '{s.TextOf(kind)}'", Replace(kind.Span, "graphics"));
         }
@@ -956,9 +960,18 @@ public sealed partial class Checker {
     void Settings(Syntax s, PassSymbol pass) {
         var args = ArgumentsOf(s);
         var list = s.Child(SyntaxKind.Arguments)?.Span ?? Span.At(passBodyAt);
-        if (args.Count != 2 || args[0].Name is not null || args[0].Value.Text != "screen" || args[1].Name != "clear") {
-            Error("T018", list, "a graphics pass states its target and clear colour: graphics(screen, clear = (0, 0, 0, 1))", Replace(list, "(screen, clear = (0, 0, 0, 1))"));
+        var first = pass == module.Passes[0];
+        var loads = args.Count == 2 && args[1] is { Name: null, Value.Text: "load" };
+        if (args.Count != 2 || args[0].Name is not null || args[0].Value.Text != "screen" || !loads && args[1].Name != "clear") {
+            Error("T018", list, "a graphics pass states its target, and the colour it clears it to or that it draws over what is there: graphics(screen, clear = (0, 0, 0, 1)) or graphics(screen, load)",
+                Replace(list, first ? "(screen, clear = (0, 0, 0, 1))" : "(screen, load)"));
             return;
+        }
+        if (loads) {
+            return;
+        }
+        if (!first) {
+            Error("T018", list, $"a clear here would take away what '{module.Passes[0].Name}' drew; a module's later passes draw over it", Replace(list, "(screen, load)"));
         }
         if (ConstantExpression(args[1].Value, Position, "the clear colour") is Literal { Type.IsUnknown: false } c) {
             pass.Clear = [.. c.Lanes.Select(l => BitConverter.Int32BitsToSingle((int)l))];

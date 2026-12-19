@@ -56,8 +56,8 @@ public sealed class Lowering {
             all.Add(Plain(entry));
         }
         var pushes = new List<PushBlock>();
-        if (module.Pass is { } pass) {
-            if (Pushes(pass)) {
+        foreach (var pass in module.Passes) {
+            if (Pushes(pass) && pushes.Count == 0) {
                 pushes.Add(Frame);
             }
             foreach (var (f, stage) in new[] { (pass.Vertex, Stage.Vertex), (pass.Fragment, Stage.Fragment) }) {
@@ -81,7 +81,7 @@ public sealed class Lowering {
     bool Pushes(PassSymbol pass) => pass.Sized || pass.Shown(module.State!).Size > 0;
 
     /// <summary>Where a field lies in the bytes that are copied for the pass.</summary>
-    int ShownAt(int field) => module.Pass!.Shown(module.State!).Fields.First(f => f.Field == field).Offset;
+    int ShownAt(int field) => drawn!.Shown(module.State!).Fields.First(f => f.Field == field).Offset;
 
     static Seq<Binding?> Unbound(int n) => new Binding?[n];
 
@@ -134,7 +134,10 @@ public sealed class Lowering {
         return b.Finish(f.Name, results, f.Effect, b.Returned()) with { Inbound = f.Inbound };
     }
 
+    PassSymbol? drawn;
+
     Function Shader(FunctionSymbol f, Stage stage, PassSymbol pass) {
+        drawn = pass;
         var b = new Body(this, f);
         var bindings = new List<Binding?>();
         foreach (var p in f.Parameters) {
