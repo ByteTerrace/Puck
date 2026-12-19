@@ -6,6 +6,10 @@ namespace Puck.Compiler;
 public sealed record Compiled(IReadOnlyList<Diagnostic> Diagnostics, IReadOnlyDictionary<string, ModuleProduct> Modules, IReadOnlyList<WorldProduct> Worlds, IReadOnlyList<string> Rebuilt, Stages Stages) {
     public bool Succeeded => Diagnostics.Count == 0;
 
+    /// <summary>What is wrong with the sources' documentation. It hinders no product, so a running world takes a save that has it.</summary>
+    public required IReadOnlyList<Diagnostic> Words { get; init; }
+    public IReadOnlyList<Diagnostic> All => [.. Diagnostics, .. Words];
+
     /// <summary>Every product's bytes by hash.</summary>
     public IEnumerable<KeyValuePair<Digest, byte[]>> Products => Modules.Values.SelectMany(m => m.Bytes).Concat(Worlds.SelectMany(w => w.Bytes)).DistinctBy(p => p.Key);
 }
@@ -49,7 +53,7 @@ public sealed class Session {
         new Session { rewritten = rewritten }.Check(sources);
         var edits = rewritten.SelectMany(r => r.Value.Select(e => (r.Key.Source, r.Key.Of, Edit: e))).ToLookup(r => r.Source);
         var now = sources.Select(s => edits[s].Any() ? new Source(s.Path, Rewrite(s.Text, edits[s].Select(e => (e.Of, e.Edit)))) : s).ToList();
-        return (now, new Session().Check(now).Diagnostics);
+        return (now, new Session().Check(now).All);
     }
 
     /// <summary>
@@ -73,6 +77,7 @@ public sealed class Session {
         var modules = new Dictionary<string, Syntax>(StringComparer.Ordinal);
         var worlds = new Dictionary<string, Syntax>(StringComparer.Ordinal);  // and nodes: each has a plan and a head by its name
         var interfaces = new Dictionary<string, Syntax>(StringComparer.Ordinal);
+        var trees = new List<Tree>();
         var live = sources.Select(s => (s.Path, s.Text)).ToHashSet();
         foreach (var stale in parsed.Keys.Where(k => !live.Contains(k)).ToList()) {
             parsed.Remove(stale);
@@ -83,6 +88,7 @@ public sealed class Session {
             }
             var (tree, found) = stages.Run("parse", () => Parse(s));
             errors.AddRange(found);
+            trees.Add(tree);
             foreach (var n in tree.Root.Nodes.Where(n => n.Kind is SyntaxKind.Module or SyntaxKind.World or SyntaxKind.Node or SyntaxKind.Interface)) {
                 // Missing names already have S001 and an insertion. They declare no symbol until repaired.
                 if (n.Token(TokenKind.Name, 1) is not { } token) {
@@ -128,6 +134,14 @@ public sealed class Session {
             }
             errors.AddRange(d.All);
         }
+        foreach (var (name, i) in declared) {
+            faces.TryAdd(name, i.Face);
+        }
+        var words = new Diagnostics { Rewritten = rewritten };
+        stages.Run("words", () => {
+            trees.ForEach(t => Words.Check(t, faces, words));
+            return 0;
+        });
         var planned = new List<WorldProduct>();
         foreach (var (name, syntax) in worlds) {
             if (errors.Full) {
@@ -143,7 +157,8 @@ public sealed class Session {
             }
             errors.AddRange(d.All);
         }
-        return new Compiled([.. errors.All.OrderBy(e => e.Source.Path, StringComparer.Ordinal).ThenBy(e => e.Span.Start)], products, planned, rebuilt, stages);
+        static Diagnostic[] Placed(Diagnostics d) => [.. d.All.OrderBy(e => e.Source.Path, StringComparer.Ordinal).ThenBy(e => e.Span.Start)];
+        return new Compiled(Placed(errors), products, planned, rebuilt, stages) { Words = Placed(words) };
     }
 
     (Tree, IReadOnlyList<Diagnostic>) Parse(Source s) {
@@ -241,7 +256,7 @@ public sealed class Session {
 
         // The products stand, but the file around the module may have moved it: a refusal must point at today's lines.
         ModuleProduct Placed(ModuleProduct p) => ReferenceEquals(p.Symbol!.Source, source) ? p
-            : built[p.BuildKey] = p with { Symbol = stages.Run("check", () => Checker.Check(syntax, new Diagnostics(), imports, p.Symbol.Previous)) };
+            : built[p.BuildKey] = p with { Symbol = stages.Run("check", () => Checker.Check(syntax, new Diagnostics(), imports, p.Symbol.Previous, platforms, failed, names)) };
     }
 
     /// <summary>The last build key for a source with a migrate, used only after reaching its destination layout.</summary>

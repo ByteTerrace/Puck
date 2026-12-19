@@ -62,11 +62,23 @@ public sealed record ModuleProduct(string Name, Digest BuildKey, ModuleInterface
 public static class Builder {
     /// <summary>
     /// A module's build key. A module that migrates also imports its predecessor's state layout, named <c>old</c>: its
-    /// image depends on it, so its key does (spec/plan.md §1).
+    /// image depends on it, so its key does (spec/plan.md §1). Of its source it has what can change a product: the tokens, and where lines begin.
     /// </summary>
     public static Digest Key(Digest compiler, Syntax module, string name, IEnumerable<(string Name, Digest Interface)> imports, LayoutDescriptor? previous) =>
-        BuildKey.Of(BuildKey.Source(name, Encoding.UTF8.GetBytes(module.Text)), compiler, BuildKey.Target, "",
+        BuildKey.Of(BuildKey.Source(name, Encoding.UTF8.GetBytes(Told(module))), compiler, BuildKey.Target, "",
             previous is null ? imports : imports.Append(("old", previous.Hash)));
+
+    static string Told(Syntax module) {
+        var (tree, told) = (module.Tree, new StringBuilder(module.Span.Length));
+        for (var i = module.First; i < module.End; i++) {
+            var t = tree.TokenAt(i);
+            if (i > module.First) {
+                told.Append(tree.Source.Text.AsSpan(t.Start - t.Trivia, t.Trivia).Contains('\n') ? '\n' : ' ');
+            }
+            told.Append(tree.Source.Text, t.Start, t.Length);
+        }
+        return told.Append('\n').ToString();
+    }
 
     public static ModuleProduct Build(ModuleSymbol symbol, Digest key, IReadOnlyDictionary<string, ModuleInterface> imports, Stages stages, DeclaredInterface? implemented = null) {
         var pir = stages.Run("lower", () => Lowering.Lower(symbol));

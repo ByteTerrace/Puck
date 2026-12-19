@@ -90,9 +90,9 @@ public sealed partial class Checker {
 
     public static string? NameOf(Syntax s, int nth) => s.Token(TokenKind.Name, nth) is { } t ? s.TextOf(t) : null;
 
-    /// <summary>What does not check. Nothing is said of a range past the first thing that could not be told, here or in a module this one imports: that is refused already.</summary>
+    /// <summary>What does not check. Where a module this one imports did not, nothing is said of a range past the first thing that could not be told.</summary>
     void Error(string code, Span span, string problem, params Edit[] fix) {
-        if (!flow.Unsure || !(diagnostics.Any || broken.Count > 0) || code is not ("R001" or "R002" or "R003" or "R004" or "R005" or "R006" or "R007" or "R009" or "R011" or "R012")) {
+        if (!flow.Unsure || broken.Count == 0 || code is not ("R001" or "R002" or "R003" or "R004" or "R005" or "R006" or "R007" or "R009" or "R011" or "R012")) {
             diagnostics.Add(code, source, span, problem, fix);
         }
     }
@@ -582,6 +582,9 @@ public sealed partial class Checker {
     // ---- types
 
     static readonly Dictionary<string, Ty> Plains = MakePlains();
+    /// <summary>The words that the language has itself, which any text may name.</summary>
+    internal static HashSet<string> Language => language ??= new([.. Parser.Reserved, .. Parser.Items, .. Plains.Keys, .. BuiltIns.Keys, "Host", "State", "Stick", "none"], StringComparer.Ordinal);
+    static HashSet<string>? language;
 
     static Dictionary<string, Ty> MakePlains() {
         var map = new Dictionary<string, Ty>(StringComparer.Ordinal) { ["Host"] = Ty.Host };

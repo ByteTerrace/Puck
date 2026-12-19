@@ -12,7 +12,7 @@ public sealed class Parser {
         "true", "false", "null", "not", "and", "or", "old", "match",
     };
 
-    static readonly string[] Items = ["import", "input", "state", "const", "struct", "enum", "set", "tick", "migrate", "fn", "positional", "export", "foreign", "cell", "entry", "pass"];
+    internal static readonly string[] Items = ["import", "input", "state", "const", "struct", "enum", "set", "tick", "migrate", "fn", "positional", "export", "foreign", "cell", "entry", "pass"];
     static readonly string[] Tops = ["module", "interface", "world", "node"];
     static readonly string[] WorldItems = ["rate", "seat", "port", "export", "budget"];
     static readonly string[] NodeItems = ["os", "rate", "worlds", "retiring", "entry", "budget"];
@@ -1118,7 +1118,8 @@ public sealed class Parser {
     }
 
     /// <summary>Whether the token stands on a later line than the one before it.</summary>
-    bool OnNewLine => source.Text.AsSpan(tokens[at].Start - tokens[at].Trivia, tokens[at].Trivia).Contains('\n');
+    bool OnNewLine => BeginsLine(at);
+    bool BeginsLine(int token) => source.Text.AsSpan(tokens[token].Start - tokens[token].Trivia, tokens[token].Trivia).Contains('\n');
 
     /// <summary>The token the call being read has its first argument at.</summary>
     int firstArgument = -1;
@@ -1133,7 +1134,7 @@ public sealed class Parser {
                     return tokens[i].Kind == TokenKind.Semicolon;
                 }
             } while (level > 0 && tokens[++i].Kind is not (TokenKind.End or TokenKind.OpenBrace or TokenKind.CloseBrace));
-            return level == 0 && (at == firstArgument || (at == firstArgument + 1 && tokens[at - 1].Kind == TokenKind.Ampersand) || tokens[i + 1] is { Kind: TokenKind.OpenParen, Trivia: 0 });
+            return level == 0 && (at == firstArgument || (at == firstArgument + 1 && tokens[at - 1].Kind == TokenKind.Ampersand) || (tokens[i + 1].Kind == TokenKind.OpenParen && !BeginsLine(i + 1)));
         }
     }
 

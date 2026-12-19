@@ -54,6 +54,9 @@ public sealed class Tree(Source source, Token[] tokens) {
 public readonly record struct Syntax(Tree Tree, int Id) {
     Tree.Node Node => Tree.Nodes[Id];
     public SyntaxKind Kind => Node.Kind;
+    /// <summary>Its first token, and the one after its last.</summary>
+    internal int First => Node.First;
+    internal int End => Node.End;
     internal ReadOnlySpan<int> ChildIds => CollectionsMarshal.AsSpan(Tree.Children).Slice(Node.Children, Node.Count);
 
     /// <summary>From its first token to its last, without the trivia before it; empty for a missing node.</summary>

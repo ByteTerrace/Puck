@@ -64,8 +64,8 @@ foreign sysv {
 
 // The os block the node gives (zeroed): the compiler places it (size(OsBlock) fits the node's 4096 bytes, os-linux/asked).
 struct Range { low: i32 high: i32 }
-/// Why the node is to be told that the window closes, until a ring has room for it; told once the window is gone and
-/// the node knows.
+// Why the node is to be told that the window closes, until a ring has room for it; told once the window is gone and
+// the node knows.
 enum Close: u32 { none = 0 asked = 1 destroyed = 2 lost = 3 told = 4 }
 struct OsBlock {
   conn: ptr              // the xcb connection, null when closed
@@ -270,8 +270,8 @@ export fn surface(host: Host, os: ptr, instance: ptr, gipa: ptr) -> u64 {
   return load(u64, out)
 }
 
-/// One event into the ring; a full ring drops it (the node reads every frame, far faster than devices write). False
-/// when dropped.
+// One event into the ring; a full ring drops it (the node reads every frame, far faster than devices write). False
+// when dropped.
 fn put(host: Host, os: ptr, ring: ptr, kind: u32, code: u32, device: u32, value: i32) -> bool {
   let capacity = u64(load(u32, ring))
   let written = load(u64, ring + 8)
@@ -286,10 +286,10 @@ fn put(host: Host, os: ptr, ring: ptr, kind: u32, code: u32, device: u32, value:
   return true
 }
 
-/// Tells the node, as soon as the ring has room, that the window was asked to close, or is gone: another client
-/// destroyed it, or the connection is gone (the server ended it, or died), which gives no event for ever and no error
-/// unless asked. That it is gone is told once, with a line that says why. Nothing else here has to ask: a reply waited
-/// for on such a connection is null at once, and a request is dropped.
+// Tells the node, as soon as the ring has room, that the window was asked to close, or is gone: another client
+// destroyed it, or the connection is gone (the server ended it, or died), which gives no event for ever and no error
+// unless asked. That it is gone is told once, with a line that says why. Nothing else here has to ask: a reply waited
+// for on such a connection is null at once, and a request is dropped.
 fn tell_close(host: Host, os: ptr, ring: ptr) -> bool {
   let lost = OsBlock(os).close == Close.none
       and xcb_connection_has_error(at = OsBlock(os).fn_error, c = OsBlock(os).conn) != 0
@@ -395,7 +395,7 @@ export fn pump(host: Host, os: ptr, ring: ptr) -> u32 {
   return moved
 }
 
-/// An axis's raw value as -32767..32767 over the device's own range (Vulkan's SNORM rule, spec/arithmetic.md §2).
+// An axis's raw value as -32767..32767 over the device's own range (Vulkan's SNORM rule, spec/arithmetic.md §2).
 fn normalize(os: ptr, code: u32, value: i32) -> i32 {
   let slot = u64(if code >= 3 then code - 1 else code)
   let low = i64(OsBlock(os).axes[min(slot, 3)].low)
@@ -406,10 +406,10 @@ fn normalize(os: ptr, code: u32, value: i32) -> i32 {
   return i32(clamp(scaled, -32767, 32767))
 }
 
-/// Opens the first event device that is a gamepad by capability: EV_ABS with ABS_X and ABS_Y, EV_KEY with BTN_SOUTH.
-/// Steam Input's virtual pad (28de:11ff) is chosen over any other when present: with Steam running it owns the physical
-/// pads (the Deck's, a Steam Controller's) and gives them to games through it, and the hidraw and evdev nodes of the
-/// same pads would report every press again, so one path reads it. Without Steam the first pad by capability is read.
+// Opens the first event device that is a gamepad by capability: EV_ABS with ABS_X and ABS_Y, EV_KEY with BTN_SOUTH.
+// Steam Input's virtual pad (28de:11ff) is chosen over any other when present: with Steam running it owns the physical
+// pads (the Deck's, a Steam Controller's) and gives them to games through it, and the hidraw and evdev nodes of the
+// same pads would report every press again, so one path reads it. Without Steam the first pad by capability is read.
 fn open_pad(host: Host, os: ptr) {
   let open_ = host.sym(library = "libc.so.6", symbol = "open")
   let ioctl = host.sym(library = "libc.so.6", symbol = "ioctl")
@@ -534,7 +534,7 @@ export fn environment(host: Host, name: ptr, out: ptr, capacity: u32) -> u32 {
   return n
 }
 
-/// A decimal's value, up to its first non-digit (wrapping past 2^64).
+// A decimal's value, up to its first non-digit (wrapping past 2^64).
 fn decimal(text: ptr) -> u64 {
   var v: u64 = 0
   for i in 0..20 {
@@ -545,8 +545,8 @@ fn decimal(text: ptr) -> u64 {
   return v
 }
 
-/// Asks RandR for its screen, CRTC and output changes, opens the kernel's cards (the seat's user may; no one becomes
-/// their master), and reads the display.
+// Asks RandR for its screen, CRTC and output changes, opens the kernel's cards (the seat's user may; no one becomes
+// their master), and reads the display.
 fn watch_display(host: Host, os: ptr, c: ptr, root: u32) {
   let randr = host.sym(library = "libxcb-randr.so.0", symbol = "xcb_randr_id")
   if randr != null {
@@ -581,9 +581,9 @@ fn watch_display(host: Host, os: ptr, c: ptr, root: u32) {
   read_display(host = host, os = os)
 }
 
-/// The name of the monitor the window's centre is on, else of the first, NUL-terminated into out, 32 bytes: X servers
-/// and KWin's XWayland name it as the kernel names its connector; nested gamescope gives a name of its own. Empty with
-/// no RandR.
+// The name of the monitor the window's centre is on, else of the first, NUL-terminated into out, 32 bytes: X servers
+// and KWin's XWayland name it as the kernel names its connector; nested gamescope gives a name of its own. Empty with
+// no RandR.
 fn monitor_name(host: Host, os: ptr, out: ptr) {
   store(u8, out, 0)
   if OsBlock(os).randr_event == 0 { return }
@@ -649,7 +649,7 @@ fn monitor_name(host: Host, os: ptr, out: ptr) {
   libc_free(at = free_, p = text)
 }
 
-/// Puts the first 31 bytes of a text after the at that a path of 128 has: how many it has then.
+// Puts the first 31 bytes of a text after the at that a path of 128 has: how many it has then.
 fn put_text(path: ptr, at: u64, text: ptr) -> u64 {
   var n = min(at, 96)
   for i in 0..31 {
@@ -661,8 +661,8 @@ fn put_text(path: ptr, at: u64, text: ptr) -> u64 {
   return min(n, 127)
 }
 
-/// The kernel's number for the connector of that name on a card, 0 for none:
-/// /sys/class/drm/card<n>-<name>/connector_id.
+// The kernel's number for the connector of that name on a card, 0 for none:
+// /sys/class/drm/card<n>-<name>/connector_id.
 fn connector(host: Host, card: u32, called: ptr) -> u32 {
   if load(u8, called) == 0 { return 0 }
   let path = stack(128)
@@ -686,8 +686,8 @@ fn connector(host: Host, card: u32, called: ptr) -> u32 {
   return wrap(u32(decimal(text = path) & 0xFFFFFFFF))
 }
 
-/// The display the window is on, as the kernel drives it (drm_mode.h): the one whose connector has the monitor's name,
-/// else the only one there is. With neither, or no card this user may open (the seat's has an ACL), its cycle is 0.
+// The display the window is on, as the kernel drives it (drm_mode.h): the one whose connector has the monitor's name,
+// else the only one there is. With neither, or no card this user may open (the seat's has an ACL), its cycle is 0.
 fn read_display(host: Host, os: ptr) {
   let was = exchange(u64, address(OsBlock(os).cycle), 0)
   OsBlock(os).display_dirty = 0
@@ -736,11 +736,11 @@ fn read_display(host: Host, os: ptr) {
   let before = exchange(u64, address(OsBlock(os).cycle), cycle)
 }
 
-/// An ioctl's argument, 128 bytes, none of it said yet.
+// An ioctl's argument, 128 bytes, none of it said yet.
 fn clear(ask: ptr) { for i in 0..16 { store(u64, ask + u64(i) * 8, 0) } }
 
-/// The cycle of the mode a crtc drives a display by, ns, 0 for none: DRM_IOCTL_MODE_GETCRTC, its drm_mode_modeinfo at
-/// 36.
+// The cycle of the mode a crtc drives a display by, ns, 0 for none: DRM_IOCTL_MODE_GETCRTC, its drm_mode_modeinfo at
+// 36.
 fn mode_cycle(ioctl: ptr, fd: i32, crtc: u32) -> u64 {
   let ask = stack(128)
   clear(ask = ask)
@@ -754,8 +754,8 @@ fn mode_cycle(ioctl: ptr, fd: i32, crtc: u32) -> u64 {
   return if khz == 0 then 0 else wrap(dots * 1000000) / khz
 }
 
-/// Whether variable refresh is on at a crtc, 1 or 0: its property VRR_ENABLED, which anyone may read, whoever the
-/// compositor is.
+// Whether variable refresh is on at a crtc, 1 or 0: its property VRR_ENABLED, which anyone may read, whoever the
+// compositor is.
 fn varies(ioctl: ptr, fd: i32, crtc: u32) -> u64 {
   let ids = stack(256)
   let values = stack(512)
@@ -780,8 +780,8 @@ fn varies(ioctl: ptr, fd: i32, crtc: u32) -> u64 {
 }
 
 /// When the display the window is on last refreshed, by the kernel's own count: DRM_IOCTL_WAIT_VBLANK for the one that
-/// is past (_DRM_VBLANK_RELATIVE, 0), whose time is CLOCK_MONOTONIC's, the clock now_ns reads. It waits for nothing: 1
-/// us here, 30 at most.
+/// is past (_DRM_VBLANK_RELATIVE, 0), whose time is CLOCK_MONOTONIC's, the clock `host.now_ns` reads. It waits for
+/// nothing: 1 us here, 30 at most.
 export fn last_refresh(host: Host, os: ptr, out: ptr) -> bool {
   let cycle = OsBlock(os).cycle
   if cycle == 0 { return false }

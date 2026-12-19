@@ -128,7 +128,7 @@ fn digest_equal(a: ptr, b: ptr) -> bool {
   return true
 }
 
-/// Appends a zero-terminated text to the 512-byte line at n; the new length (511 at most).
+// Appends a zero-terminated text to the 512-byte line at n; the new length (511 at most).
 fn put(line: ptr, n: u64, text: ptr) -> u64 {
   let at = min(n, 511)
   let count = min(Bytes.length(text = text, limit = 256), 511 - at)
@@ -136,7 +136,7 @@ fn put(line: ptr, n: u64, text: ptr) -> u64 {
   return at + count
 }
 
-/// Appends v in decimal to the 512-byte line at n; the new length (511 at most).
+// Appends v in decimal to the 512-byte line at n; the new length (511 at most).
 fn put_decimal(line: ptr, n: u64, v: u64) -> u64 {
   let digits = stack(24)
   Bytes.decimal(to = digits, value = v)
@@ -172,8 +172,8 @@ fn aspect_of(format: Texel) -> Vk.ImageAspectFlags {
   return if format == Texel.depth32_float then Vk.ImageAspectFlags.depth else Vk.ImageAspectFlags.color
 }
 
-/// An access as synchronization2 has it: the stages it is made in, what it does there, and the layout an image is in
-/// for it.
+// An access as synchronization2 has it: the stages it is made in, what it does there, and the layout an image is in
+// for it.
 struct Scope { stage: Vk.PipelineStageFlags2 access: Vk.AccessFlags2 layout: Vk.ImageLayout }
 
 fn scope_of(a: Access) -> Scope {
@@ -293,7 +293,7 @@ export enum Outcome: u32 {
   no_memory = 8                      // or no frame resource
 }
 
-/// The pipeline layout for a push block of so many bytes: one push range, VERTEX | FRAGMENT. 0 when there is none.
+// The pipeline layout for a push block of so many bytes: one push range, VERTEX | FRAGMENT. 0 when there is none.
 fn layout_for(d: &Device.Block, w: &Block, push: u32) -> u64 {
   let k = min(push / 4, most_push / 4)
   if w.layouts[k] != 0 { return w.layouts[k] }
@@ -317,7 +317,7 @@ fn layout_for(d: &Device.Block, w: &Block, push: u32) -> u64 {
   return w.layouts[k]
 }
 
-/// A push block's size as Vulkan takes it: a multiple of 4.
+// A push block's size as Vulkan takes it: a multiple of 4.
 fn push_length(push_size: u32) -> u32 { return (min(push_size, most_push) + 3) & 0xFFFFFFFC }
 
 fn shader(host: Host, d: &Device.Block, digest: ptr, out: ptr) -> bool {
@@ -335,7 +335,7 @@ fn shader(host: Host, d: &Device.Block, digest: ptr, out: ptr) -> bool {
   ) == Vk.Result.success
 }
 
-/// What one vkCreateGraphicsPipelines is given.
+// What one vkCreateGraphicsPipelines is given.
 struct PipelineCall {
   info: Vk.GraphicsPipelineCreateInfo
   rendering: Vk.PipelineRenderingCreateInfo
@@ -353,9 +353,9 @@ struct PipelineCall {
   modules: [u64; 2]
 }
 
-/// The pipeline for a pass's shaders, push block and target format into out: one that either slot or this program has
-/// already, else a new one. One that the driver says spills (FRM02) is destroyed and not kept, so it is refused each
-/// time it is asked for.
+// The pipeline for a pass's shaders, push block and target format into out: one that either slot or this program has
+// already, else a new one. One that the driver says spills (FRM02) is destroyed and not kept, so it is refused each
+// time it is asked for.
 fn pipeline_for(
   host: Host,
   d: &Device.Block,
@@ -421,7 +421,7 @@ fn holds(among: &Pipelines, handle: u64) -> bool {
   return false
 }
 
-/// The pipelines just made become the slot's, and what it had that neither they nor the other slot have is destroyed.
+// The pipelines just made become the slot's, and what it had that neither they nor the other slot have is destroyed.
 fn take_pipelines(d: &Device.Block, w: &Block, which: u32) {
   for i in 0..most_passes {
     let handle = w.programs[which & 1].uses.of[i].handle
@@ -495,8 +495,8 @@ fn use_module(s: &Vk.PipelineShaderStageCreateInfo, stage: Vk.ShaderStageFlags, 
   s.pName = "main"
 }
 
-/// The state every pipeline has: no vertex buffer, triangles, the viewport and scissor given when it draws, no culling,
-/// one sample, no blending.
+// The state every pipeline has: no vertex buffer, triangles, the viewport and scissor given when it draws, no culling,
+// one sample, no blending.
 fn fixed_state(a: &PipelineCall) {
   Vk.startPipelineVertexInputStateCreateInfo(s = &a.vertex_input)
   Vk.startPipelineInputAssemblyStateCreateInfo(s = &a.assembly)
@@ -533,7 +533,7 @@ struct StatisticsCall {
   of: [Vk.PipelineExecutableStatisticKHR; most_statistics]
 }
 
-/// The driver's statistics for each executable of a pipeline: any named for spills and not zero is FRM02.
+// The driver's statistics for each executable of a pipeline: any named for spills and not zero is FRM02.
 fn spilled(host: Host, d: &Device.Block, pipeline: u64, pass: u32, a: &StatisticsCall) -> bool {
   Vk.startPipelineInfoKHR(s = &a.pipeline)
   a.pipeline.pipeline = pipeline
@@ -606,8 +606,8 @@ fn refused_statistic(host: Host, s: &Vk.PipelineExecutableStatisticKHR, pass: u3
   return true
 }
 
-/// Whether a pipeline statistic's name is one spec/frame.md §2 refuses when non-zero: RADV's Spilled SGPRs, Spilled
-/// VGPRs and Scratch size, NVIDIA's Stack Size. Matched whole: NVIDIA's Local Memory Size is not a spill.
+// Whether a pipeline statistic's name is one spec/frame.md §2 refuses when non-zero: RADV's Spilled SGPRs, Spilled
+// VGPRs and Scratch size, NVIDIA's Stack Size. Matched whole: NVIDIA's Local Memory Size is not a spill.
 fn spill_statistic(name: ptr) -> bool {
   return Device.same(a = name, b = "Spilled SGPRs")
       or Device.same(a = name, b = "Spilled VGPRs")
@@ -755,9 +755,9 @@ fn prepare_pass(
 
 // ---- prepare: frame resources
 
-/// The frame part of the allocator: each image resource created at its largest size, then one device-local allocation
-/// for each alias group, as large as its largest member, every member bound at offset 0 (resources in one group are
-/// never live in the same pass).
+// The frame part of the allocator: each image resource created at its largest size, then one device-local allocation
+// for each alias group, as large as its largest member, every member bound at offset 0 (resources in one group are
+// never live in the same pass).
 fn allocate(d: &Device.Block, s: &Prepared, program: ptr) -> bool {
   let n = resource_count(program = program)
   for i in 0..n bound 64 {
@@ -829,7 +829,7 @@ fn bind_resource(d: &Device.Block, s: &Prepared, r: &Resource, i: &Image) -> boo
   )
 }
 
-/// The place of an alias group's allocation, made on first use, or none.
+// The place of an alias group's allocation, made on first use, or none.
 fn group_of(s: &Prepared, alias: u32) -> u32 {
   let n = min(s.groups, most_groups)
   for k in 0..n bound 32 { if s.memory[k].alias == alias { return k } }
@@ -839,7 +839,7 @@ fn group_of(s: &Prepared, alias: u32) -> u32 {
   return n
 }
 
-/// A two-dimensional image of one level, one layer and one sample.
+// A two-dimensional image of one level, one layer and one sample.
 fn make_image(
   d: &Device.Block,
   info: &Vk.ImageCreateInfo,
@@ -862,7 +862,7 @@ fn make_image(
   return Device.created(result = Vk.createImage(d = &d.vk, pCreateInfo = &info, pImage = out), out = out)
 }
 
-/// Memory of the first type that is allowed and has what is asked.
+// Memory of the first type that is allowed and has what is asked.
 fn allocate_memory(d: &Device.Block, allowed: u32, asked: Vk.MemoryPropertyFlags, bytes: u64, out: ptr) -> bool {
   let type = Device.memory_type(d = &d, allowed = allowed, asked = asked)
   if type == none { return false }
@@ -876,7 +876,7 @@ fn allocate_memory(d: &Device.Block, allowed: u32, asked: Vk.MemoryPropertyFlags
   )
 }
 
-/// A program slot's frame resources destroyed and their memory freed; it is then empty, but for its pipelines.
+// A program slot's frame resources destroyed and their memory freed; it is then empty, but for its pipelines.
 fn release(d: &Device.Block, s: &Prepared) {
   for i in 0..most_resources {
     if s.images[i].view != 0 { Vk.destroyImageView(d = &d.vk, imageView = s.images[i].view) }
@@ -899,9 +899,9 @@ export enum Read: u32 {
   mismatched = 2                     // its schema is not the plan's
 }
 
-/// Reads the present slot that at, a time of the world's in 1/65536ths of a tick, falls in: tick t's slot holds the
-/// world from t - 1 to t and serves t to t + 1. That is the newest, or the one before it when a tick was published just
-/// now.
+// Reads the present slot that at, a time of the world's in 1/65536ths of a tick, falls in: tick t's slot holds the
+// world from t - 1 to t and serves t to t + 1. That is the newest, or the one before it when a tick was published just
+// now.
 fn snapshot(s: &Prepared, region: ptr, at: u64, copy: &Slot) {
   copy.read = Read.nothing
   copy.tick = 0
@@ -933,7 +933,7 @@ fn snapshot(s: &Prepared, region: ptr, at: u64, copy: &Slot) {
   }
 }
 
-/// Copies a slot, pinned while read, if it holds publication n; nothing is copied unless it is read whole.
+// Copies a slot, pinned while read, if it holds publication n; nothing is copied unless it is read whole.
 fn read_slot(s: &Prepared, slot: ptr, n: u64, copy: &Slot) -> Read {
   add(u32, address(Presents.Slot(slot).pins), 1)
   var got = Read.nothing
@@ -958,7 +958,7 @@ fn read_slot(s: &Prepared, slot: ptr, n: u64, copy: &Slot) -> Read {
   return got
 }
 
-/// The push bytes of a pass from its sources. False where a present field is needed and no slot was read.
+// The push bytes of a pass from its sources. False where a present field is needed and no slot was read.
 fn push_bytes(s: &Prepared, pass: ptr, copy: &Slot, alpha: u32, out: ptr) -> bool {
   for k in 0..source_count(pass = pass) bound 64 {
     if not push_source(s = &s, from = &Source(source(pass = pass, i = k)), copy = &copy, alpha = alpha, out = out) {
@@ -968,8 +968,8 @@ fn push_bytes(s: &Prepared, pass: ptr, copy: &Slot, alpha: u32, out: ptr) -> boo
   return true
 }
 
-/// One source: constants, and present fields converted (fixed, fixed32) or copied raw, interpolated by alpha
-/// (1/65536ths) from the snapshot's two halves when the slot's previous half is valid.
+// One source: constants, and present fields converted (fixed, fixed32) or copied raw, interpolated by alpha
+// (1/65536ths) from the snapshot's two halves when the slot's previous half is valid.
 fn push_source(s: &Prepared, from: &Source, copy: &Slot, alpha: u32, out: ptr) -> bool {
   let count = min(from.count, 32)
   let to = out + u64(min(from.to, 128))
@@ -1004,10 +1004,10 @@ fn push_source(s: &Prepared, from: &Source, copy: &Slot, alpha: u32, out: ptr) -
   return true
 }
 
-/// The j-th word from a place on, or the last there is.
+// The j-th word from a place on, or the last there is.
 fn within(to: ptr, last: ptr, j: u32) -> ptr { return ptr(min(u64(to + u64(j) * 4), u64(last))) }
 
-/// A fixed, or a fixed32, as a screen number.
+// A fixed, or a fixed32, as a screen number.
 fn shown_number(at: ptr, whole: bool) -> float32 {
   return if whole then float32(load(i64, at)) / 65536.0 else float32(load(i32, at)) / 65536.0
 }
@@ -1022,7 +1022,7 @@ export enum Drawn: u32 {
   no_program = 4
 }
 
-/// What one pass's calls are given, and where it draws.
+// What one pass's calls are given, and where it draws.
 struct PassCall {
   into: View
   rendering: Vk.RenderingInfo
@@ -1099,8 +1099,8 @@ fn record(
   return if copy.read == Read.mismatched then Drawn.mismatched else Drawn.whole
 }
 
-/// A frame resource as a pass's target. It holds nothing across frames, so its first use in one takes it from no layout
-/// at all.
+// A frame resource as a pass's target. It holds nothing across frames, so its first use in one takes it from no layout
+// at all.
 fn target_resource(d: &Device.Block, s: &Prepared, commands: ptr, r: u32, first: bool, into: &View) {
   into.image = s.images[r & 63].image
   into.view = s.images[r & 63].view
@@ -1111,7 +1111,7 @@ fn target_resource(d: &Device.Block, s: &Prepared, commands: ptr, r: u32, first:
   }
 }
 
-/// Begins rendering to all of a pass's target, cleared or loaded as the pass says.
+// Begins rendering to all of a pass's target, cleared or loaded as the pass says.
 fn begin_pass(d: &Device.Block, commands: ptr, pass: &Pass, a: &PassCall) {
   Vk.startRenderingAttachmentInfo(s = &a.color)
   a.color.imageView = a.into.view
@@ -1130,7 +1130,7 @@ fn begin_pass(d: &Device.Block, commands: ptr, pass: &Pass, a: &PassCall) {
   Vk.cmdBeginRendering(d = &d.vk, commandBuffer = commands, pRenderingInfo = &a.rendering)
 }
 
-/// A pass's draw, over all of its target.
+// A pass's draw, over all of its target.
 fn draw(d: &Device.Block, w: &Block, commands: ptr, pass: &Pass, through: &Pipeline, a: &PassCall) {
   Vk.cmdBindPipeline(
     d = &d.vk,
@@ -1171,8 +1171,8 @@ fn draw(d: &Device.Block, w: &Block, commands: ptr, pass: &Pass, through: &Pipel
   )
 }
 
-/// A pass's barriers before it: an image barrier for an image resource (its layout changes with the access), a memory
-/// barrier for a buffer.
+// A pass's barriers before it: an image barrier for an image resource (its layout changes with the access), a memory
+// barrier for a buffer.
 fn record_barriers(d: &Device.Block, s: &Prepared, commands: ptr, pass: ptr) {
   for i in 0..barrier_count(pass = pass) bound 64 {
     record_barrier(d = &d, s = &s, commands = commands, b = &Barrier(barrier(pass = pass, i = i)))
@@ -1344,7 +1344,7 @@ export fn copy_resource(d: &Device.Block, w: &Block, which: u32, r: u32, last: A
   return true
 }
 
-/// Copies all of an image to the offscreen target's buffer, from a byte on.
+// Copies all of an image to the offscreen target's buffer, from a byte on.
 fn copy_out(d: &Device.Block, o: &Offscreen, image: u64, width: u32, height: u32, offset: u64) {
   let region = stack(size(Vk.BufferImageCopy))
   Vk.BufferImageCopy(region).bufferOffset = offset
@@ -1441,7 +1441,7 @@ export fn close(d: &Device.Block, w: &Block) {
   release_target(d = &d, o = &w.offscreen)
 }
 
-/// Drop a complete or partial target, keeping the command buffer and fence owned by the session.
+// Drop a complete or partial target, keeping the command buffer and fence owned by the session.
 fn release_target(d: &Device.Block, o: &Offscreen) {
   if o.view.image == 0 { return }
   Vk.destroyImageView(d = &d.vk, imageView = o.view.view)
