@@ -1,4 +1,4 @@
-// The HostTable v1 (spec/abi.md §5): the one table the stub gives the node, its header and its 28 entries, each a Puck
+// The HostTable v1 (spec/abi.md §5): the one table the stub gives the node, its header and its 30 entries, each a Puck
 // function of the stub. Entries v1's slice does not use yet answer as their contracts say for "none" (0, null, a failure
 // code), so a node that calls them sees a refusal, never a crash.
 module Host
@@ -12,7 +12,7 @@ import Http
 import Gates
 
 // SHA-256(tag("puck.host.v1") ‖ the table's text), spec/abi.md §5; law stub/host-hash checks it against Formats.
-const interface: [u8; 32] = (226, 222, 36, 117, 198, 135, 28, 149, 220, 194, 240, 60, 34, 216, 107, 103, 47, 147, 136, 30, 130, 10, 141, 229, 175, 5, 145, 76, 72, 156, 187, 22)
+const interface: [u8; 32] = (95, 228, 11, 148, 169, 229, 116, 157, 205, 128, 220, 173, 206, 158, 19, 181, 47, 214, 201, 104, 88, 206, 117, 237, 3, 124, 40, 1, 117, 202, 96, 238)
 
 // state: 0 the store's root (ptr), 8 sealed (u32), 16 the handle table (ptr, 256 entries of 16 bytes), 24 the next
 // node plan (ptr, 32 bytes), 32 the channel server's a.b.c.d:port (ptr, null if none).
@@ -42,7 +42,7 @@ export fn table(directory: ptr) -> ptr {
   store(u32, t + 40, 1)
   store(u32, t + 44, 4096)
   store(u32, t + 48, 1)
-  store(u32, t + 52, 28)
+  store(u32, t + 52, 30)
   store(ptr, t + 56, address(log))
   store(ptr, t + 64, address(now_ns))
   store(ptr, t + 72, address(sym))
@@ -71,6 +71,8 @@ export fn table(directory: ptr) -> ptr {
   store(ptr, t + 256, address(install))
   store(ptr, t + 264, address(cpu))
   store(ptr, t + 272, address(ready))
+  store(ptr, t + 280, address(quit))
+  store(ptr, t + 288, address(checkpoint))
   store(ptr, address(state), directory)
   store(u32, address(state) + 8, 0)
   store(ptr, address(state) + 16, Os.reserve(4096))
@@ -451,6 +453,57 @@ fn ready() {
     at = wrap(end + 1)
   }
   Cas.write_record(store_root(), "install", out, length)
+}
+
+// 28 quit: the quit cell (Os.quit_cell), its word set by the OS's ways of asking a process to end.
+fn quit() -> ptr { return Os.quit_cell() }
+
+// 29 checkpoint: the install record's line 'checkpoint <WorldId> <hash>' for an installed world (spec/release.md §4),
+// in place of the one it had, the lines sorted by WorldId after the world lines, and the record replaced atomically; 0 ok,
+// 1 no record or it could not be written, 2 no world line has that WorldId (a replay's world keeps none).
+fn checkpoint(world: ptr, digest: ptr) -> u32 {
+  let record = stack(4096)
+  let count = Cas.read_record(store_root(), "install", record, 4095)
+  if count == 18446744073709551615 { return 1 }
+  let id = stack(65)
+  Bytes.hex(id, world, 32)
+  let out = stack(8192)
+  var length: u64 = 0
+  var installed = false
+  var placed = false
+  var at: u64 = 0
+  while at < count and length < 7000 bound 4096 {
+    var end = at
+    while end < count and load(u8, record + end) != 10 bound 4096 { end = wrap(end + 1) }
+    let line = record + at
+    let size = min(wrap(end - at), 4096)
+    if size > 70 and Bytes.equal(line, "world ", 6) and Bytes.equal(line + wrap(size - 64), id, 64) { installed = true }
+    let kept = size == 140 and Bytes.equal(line, "checkpoint ", 11)
+    let order = if kept then Bytes.order(line + 11, 64, id, 64) else 0
+    if kept and order > 0 and not placed {
+      length = checkpoint_line(out, length, id, digest)
+      placed = true
+    }
+    if not kept or order != 0 {
+      Bytes.copy(out + length, line, size)
+      store(u8, out + length + size, 10)
+      length = wrap(length + size + 1)
+    }
+    at = wrap(end + 1)
+  }
+  if not installed { return 2 }
+  if not placed { length = checkpoint_line(out, length, id, digest) }
+  if not Cas.write_record(store_root(), "install", out, length) { return 1 }
+  return 0
+}
+
+fn checkpoint_line(out: ptr, at: u64, id: ptr, digest: ptr) -> u64 {
+  Bytes.copy(out + at, "checkpoint ", 11)
+  Bytes.copy(out + at + 11, id, 64)
+  store(u8, out + at + 75, 32)
+  Bytes.hex(out + at + 76, digest, 32)
+  store(u8, out + at + 140, 10)
+  return wrap(at + 141)
 }
 
 // The value after "key " on a line of the count bytes at text, or null.
