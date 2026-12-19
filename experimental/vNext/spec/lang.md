@@ -376,8 +376,10 @@ migrate {
 ```
 
 In a shader, `shown(fish[i].pos)` selects a snapshot element with a proved index. Fixed numbers give `float32`, bools stay
-bools and integers and enum numbers up to 32 bits give `i32` or `u32` by signedness, lane by lane. An element is what the
-last tick left: an array may be a ring, whose slot held something else a tick ago. Only fields outside arrays move between ticks.
+bools and integers and enum numbers up to 32 bits give `i32` or `u32` by signedness, lane by lane. A fixed number lies
+between the last two ticks, as far as the frame does; the others are what the last tick left. `shown_now(place)` and `shown_before(place)` give one of the two ticks itself.
+A slot that the tick used again held something else before, and so does a place after a leap, so there the way between means nothing: where
+`shown_before(puff[i].born) != shown_now(puff[i].born)`, draw `shown_now(puff[i].pos)`.
 A `float32` has 24 bits, so a place 1 km out is known to 0.06 mm and one 10 000 km out only to a metre. `shown(fish[i].pos - eye)` takes one `fixed64` place
 from another, or a vector from its like, in whole numbers first: what is near the eye is drawn as exactly there as at the origin.
 The [shoal world](../worlds/shoal/shoal.puck) draws the grid that they mark in one pass and the eight fish over it in another, an instance each.
