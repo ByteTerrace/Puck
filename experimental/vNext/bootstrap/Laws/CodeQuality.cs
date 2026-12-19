@@ -185,4 +185,54 @@ public static unsafe class CodeQuality {
             NativeMemory.Free(memory);
         }
     }
+
+    /// <summary>
+    /// std's SHA-256 over one 4 KiB block and its P-384 verification, as a program links them, beside .NET's (the platform's
+    /// own, with the processor's SHA instructions): a record of scale, not a bar. Both sides must agree.
+    /// </summary>
+    [Law("measure/std", Slow = true)]
+    public static void Standard() {
+        var std = StdModules();
+        var data = new byte[4096];
+        new Random(4096).NextBytes(data);
+        static (double Median, double Low, double High) Each(int calls, Action run) {
+            for (var warm = 0; warm < 3 * calls; warm++) { run(); }
+            var us = Enumerable.Range(0, Trials).Select(_ => {
+                var start = Stopwatch.GetTimestamp();
+                for (var k = 0; k < calls; k++) { run(); }
+                return Stopwatch.GetElapsedTime(start).TotalMicroseconds / calls;
+            }).Order().ToArray();
+            return (us[Trials / 2], us[Trials / 10], us[Trials - 1 - (Trials / 10)]);
+        }
+        static string N((double Median, double Low, double High) t) => string.Create(CultureInfo.InvariantCulture, $"{t.Median:0.00} us ({t.Low:0.00} to {t.High:0.00})");
+        var (ours, theirs) = (new byte[32], new byte[32]);
+        fixed (byte* d = data, o = ours) {
+            var (at, to) = ((nint)d, (nint)o);
+            using (var native = Native.Enter([std["Sha256"]], ["hash"])) {
+                var hash = (delegate* unmanaged<nint, ulong, nint, void>)native.Entry("hash");
+                Console.WriteLine($"  SHA-256 of 4 KiB: emitted {N(Each(50, () => hash(at, 4096, to)))}, .NET {N(Each(500, () => System.Security.Cryptography.SHA256.HashData(data, theirs)))}");
+                Assert.Bytes(theirs, ours, "both give the same digest");
+            }
+            var cert = Certificate.Parse(File.ReadAllText(Path.Combine(Paths.Vectors, "release", "certificate.txt")));
+            var manifest = Manifest.Parse(File.ReadAllText(Path.Combine(Paths.Vectors, "release", "manifest-1.txt")));
+            var (message, signature, point) = (System.Text.Encoding.ASCII.GetBytes(manifest.SigningInput), Convert.FromHexString(manifest.Signature), Convert.FromHexString(cert.Key));
+            using var key = System.Security.Cryptography.ECDsa.Create(new System.Security.Cryptography.ECParameters {
+                Curve = System.Security.Cryptography.ECCurve.NamedCurves.nistP384, Q = new() { X = point[1..49], Y = point[49..] },
+            });
+            fixed (byte* m = message, s = signature, k = point) {
+                var (ma, sa, ka) = ((nint)m, (nint)s, (nint)k);
+                using var native = Native.Enter([std["P384"], std["Sha384"], std["Bytes"]], ["verify"]);
+                var verify = (delegate* unmanaged<nint, ulong, nint, nint, byte>)native.Entry("verify");
+                Assert.Equal((byte)1, verify(ma, (ulong)message.Length, sa, ka), "std verifies the release's signature");
+                Console.WriteLine($"  P-384 verification: emitted {N(Each(2, () => verify(ma, (ulong)message.Length, sa, ka)))}, .NET {N(Each(4, () => key.VerifyData(message, signature, System.Security.Cryptography.HashAlgorithmName.SHA384)))}");
+            }
+        }
+    }
+
+    internal static Dictionary<string, Module> StdModules() {
+        var dir = Path.Combine(Paths.Root, "src", "std");
+        var c = new Compiler.Session().Compile([.. Directory.GetFiles(dir, "*.puck").Order(StringComparer.Ordinal).Select(f => new Compiler.Source(Path.GetFileName(f), File.ReadAllText(f)))], false);
+        Assert.True(c.Succeeded, string.Join("\n", c.Diagnostics));
+        return c.Modules.Values.ToDictionary(m => m.Name, m => m.Pir!, StringComparer.Ordinal);
+    }
 }
