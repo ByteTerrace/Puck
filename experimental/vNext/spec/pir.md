@@ -112,9 +112,9 @@ Module items appear after push blocks and before functions in this order:
 
 ### 3.3 Proved facts
 
-The compiler proves each precondition. Back ends trust the proof. PIR checks the presence and type of required
-facts, without deriving them again. The parser reads bounds as typed literals. For records supplied directly the
-verifier checks matching integer or fixed types and `lo ≤ hi` (`PIR04`), but assumes the bounds fit the type.
+The compiler proves each precondition and the back end trusts that proof. PIR checks that required facts are
+present and correctly typed. The parser checks that bounds fit their type. On directly constructed records the
+verifier checks only matching integer or fixed types and `lo ≤ hi` (`PIR04`).
 
 | Text | Record | Meaning |
 |---|---|---|
@@ -126,8 +126,9 @@ uses only constants and `prove` results to check these conditions (`PIR13`).
 - Integer division and remainder and fixed division need a nonzero divisor. For signed integers the divisor's range
   must exclude −1 or the dividend's lower bound must exceed `MIN`.
 - A shift count must lie in `[0, w − 1]` and a table index in `[0, count − 1]`.
-The front end writes plain integer `add`, `sub` and `mul` when the exact result fits, even for `.sat` and `.wrap`.
-It proves this fit itself, as it does for `neg`, `abs`, `round`, `floor` and the order of integer and fixed clamp bounds.
+
+The compiler can emit plain `add`, `sub` and `mul` even for `.sat` and `.wrap` when it proves the result fits.
+It also proves the range of `neg`, `abs`, `round` and `floor` and the order of integer and fixed clamp bounds.
 
 ### 3.4 Words that threads share
 
@@ -173,9 +174,8 @@ Callers guard `sha256.*` with CPUID leaf 7, `ebx` bit 29. All operands and resul
 | `node` | all | all | anything except `gpu` |
 | `pure` | all | `lookup` only | `pure` |
 
-Only `node` calls foreign externals. Puck externals follow their declared effect. The verifier rechecks local
-`pure` helpers transitively under `sim` and `gpu`. It cannot inspect imported bodies. GPU lowering needs every
-callee's body in the module so it can inline the call.
+Only `node` calls foreign externals. The verifier checks local `pure` helpers transitively under `sim` and `gpu`
+but sees only imported effects and signatures. GPU lowering requires local bodies to inline every call.
 Open: carry float use across imports so an integer signature cannot hide it from simulation checks.
 
 | Code | Check |

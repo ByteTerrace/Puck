@@ -46,9 +46,9 @@ recording = tag("puck.recording.v1") ‖ world[32] ‖ TickInput_1 ‖ TickInput
 
 With `puck run --record`, a device world starting at genesis records commands only, through the last whole tick
 that fits in 16 MiB. If allocation succeeds the node stores the recording at exit and logs `recorded <n> ticks as <hash>`.
-Playback substitutes record `t` for device commands, seals switches separately and stops after the last record.
-For a single authority at epoch 0 without ports, the same genesis plan and sealed switches reproduce the chain
-and state hash at each tick. Open: replay sealed inputs across port deliveries and authority epochs.
+Playback substitutes record `t` for device commands and stops after the last record. For one authority at epoch 0
+without ports, the same genesis plan and separately sealed switches reproduce each tick's chain and state hash.
+Open: replay sealed inputs across port deliveries and authority epochs.
 
 ## 3. The chain
 
@@ -109,15 +109,15 @@ Event inbound (kind 2), size 48 + c × e
 48  entries[c]        {u64 seq, u32 length, u32 0, bytes[m]}
 ```
 
-`TickInput.Check` validates the records in application order. The node refuses ports and exports (`NOD01`).
+`TickInput.Check` validates records in the order below. The node refuses ports and exports (`NOD01`).
 1. Clear seat commands and inbound event counts and entries. Keep the last sample until replaced.
 2. Apply routes. An unchanged peer does nothing. Changing source resets the floor. Changing destination requires
    `acked = next_seq − 1` (`INP15`), then resets `next_seq` to 1 and `acked` to 0.
 3. Copy commands, then samples including sender and tick.
 4. Fill inbound entries from index zero in sequence, advancing count and floor. Require the bound nonzero
    source (`INP16`) and consecutive numbers from `floor + 1` (`INP08`).
-5. For each acknowledgement require `acked < floor < next_seq` (`INP09`). Zero entries `acked + 1 … floor`
-   and set `acked = floor`.
+5. Require `acked < floor < next_seq` for each ack (`INP09`). Zero entries `acked + 1 … floor` and set `acked = floor`.
+
 Open: emit in schedule then call order, refuse full queues, retry pending events and acknowledge only committed ticks. Distinguish route generations before reusing sequence numbers for crossing.
 
 ## 6. Prepare, switch and report
@@ -147,8 +147,8 @@ outcome accepted <tick>          or: outcome refused <tick, or 'prepare'> <reaso
 signature ecdsa-p384-sha384 <192 hex>
 ```
 
-The node stores unsigned prepare and report bodies locally with zero node ID. The signed formats above are
-implemented in the bootstrap libraries. Open: sign and send acknowledgements and reports from the node.
+The bootstrap libraries implement the signed formats. The node stores unsigned bodies locally with zero node ID.
+Open: sign and send acknowledgements and reports from the node.
 
 ## 7. Device events
 

@@ -5,11 +5,11 @@ defines signature texts and hashes, argument locations for each calling conventi
 
 ## 1. The Puck ABI
 
-Every call between modules, and between the stub or node and a module, uses the Puck ABI. v1 defines ISA 1:
-**x86-64-v3 and `PCLMULQDQ`** (AVX2, BMI1, BMI2, FMA, LZCNT, MOVBE, SSE4.2; SHA extensions only behind a CPUID check in
-hashing). The selector and stub start on baseline x86-64, check basic and extended CPUID maxima, cumulative v2 and v3
-features, `PCLMULQDQ`, `OSXSAVE` with `AVX`, and `XGETBV(0)` bits 1 and 2 (`src/std/cpu.puck`), and exit 1 naming the
-first missing feature. Open: ISA 2 (AArch64 on AAPCS64 registers).
+Calls across modules or from the stub or node into a module use the Puck ABI. ISA 1 requires **x86-64-v3 and
+`PCLMULQDQ`**. Hashing checks CPUID before using SHA extensions. The selector and stub start on baseline x86-64.
+They check basic and extended CPUID maxima, cumulative v2 and v3 features, `PCLMULQDQ`, `OSXSAVE` with `AVX` and
+`XGETBV(0)` bits 1 and 2 (`src/std/cpu.puck`). On failure they name the first missing feature and exit 1.
+Open: implement ISA 2 for AArch64 with AAPCS64 registers.
 
 | Rule | Puck ABI |
 |---|---|
@@ -33,7 +33,7 @@ first missing feature. Open: ISA 2 (AArch64 on AAPCS64 registers).
 |---|---|---|
 | `tick` | `fn(ptr,ptr)->()` | `tick(self, env)`: `self` is the instance's arena block and `env` is its `TickEnv` |
 | `migrate` | `fn(ptr,ptr,ptr)->u32` | `migrate(old, new, env)`: read-only old block, new block with defaults and derived copies and `MigrateEnv`; returns 0 to accept or 1 with a reason in `env` to refuse |
-| `run` | `fn(ptr,ptr,ptr)->u32` | `run(host, entry_block, boot)`: returns 0 to exit, 1 to swap to `host.next`, or 2 to restart into a staged stub |
+| `run` | `fn(ptr,ptr,ptr)->u32` | `run(host, entry_block, boot)` returns 0 to exit. The stub treats 1 as a request for `host.next` and passes 2 back to the selector. The scheduler only returns 0. |
 | `worker` | `fn(ptr,ptr,u64)->u32` | `worker(host, entry_block, arg)` returns 0 to end or 1 to park in the stub (§6). |
 
 ```
@@ -183,7 +183,7 @@ stub closes the gates, drains callback pins and waits for workers to leave the s
 It maps the next plan and checks its arena fits the first reservation. It reuses the bytes without migration,
 resets gates for registration and wakes parked workers at their old ordinals (missing exports end the thread).
 It then unmaps the old node and enters `run` with reason 3. The scheduler refuses that reason (`NOD09`).
-Open: no node calls `host.next`. A takeover needs arena migration and actual parking. `host.wait` leaves a return address in the old node.
+Open: no node calls `host.next`. Before unmapping, migrate the arena and require workers to park or end. `host.wait` retains a return address in the old node.
 
 For world code the node waits out GPU use before `unmap`. The stub advances the retirement epoch. Each running
 worker must have seen that epoch on return to the stub, in `quiescent` or at `wait`. Parked, ended and waiting
