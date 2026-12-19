@@ -329,6 +329,42 @@ public static unsafe class X64PassLaws {
         }
     }
 
+    /// <summary>The arm which leaves is placed after the loop. Turning the jump must keep the answer for unordered operands.</summary>
+    [Law("x86/unordered-loop-exits")]
+    public static void Unordered() {
+        foreach (var op in new[] { "eq", "ne", "lt", "le", "gt", "ge" }) {
+            foreach (var leaves in new[] { false, true }) {
+                var module = Read($$"""
+                    module floats
+                    fn @main(%self: ptr) -> (u32) effect node {
+                      %x = load f32, %self + 0
+                      %y = load f32, %self + 4
+                      %z = const u32 0
+                      %yes = const bool true
+                      %no = const bool false
+                      %last = loop %i bound 3 carry(%p: u32 = %z) -> (u32) {
+                        %c = {{op}} %x, %y
+                        %go = if %c -> (bool) {
+                          yield %{{(leaves ? "no" : "yes")}}
+                        } else {
+                          yield %{{(leaves ? "yes" : "no")}}
+                        }
+                        next %i while %go
+                      }
+                      return %last
+                    }
+                    """);
+                using var native = Native.Load(module, ["main"]);
+                float[] values = [float.NaN, float.NegativeInfinity, -0f, 0f, 1f, float.PositiveInfinity];
+                foreach (var x in values) {
+                    foreach (var y in values) {
+                        Alike(module, native, "main", [.. BitConverter.GetBytes(x), .. BitConverter.GetBytes(y)], $"{x} {op} {y}, leaves on {leaves}");
+                    }
+                }
+            }
+        }
+    }
+
     static readonly string[] Whole = ["u8", "i8", "u16", "i16", "u32", "i32", "u64", "i64"];
 
     /// <summary>

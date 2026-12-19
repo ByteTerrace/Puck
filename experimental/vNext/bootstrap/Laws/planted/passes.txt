@@ -85,3 +85,33 @@ in: bootstrap/Compiler/X64/Machine.cs
 + is Binary { Op: Arith.Add, Mode: Mode.Proved or Mode.Wrap } b && b.A == p
 laws: x86/
 harmless: each turn's value lies between the first and the last, which both are numbers of its type, so no sum that is asked here wraps and the two modes give the same
+
+bug: the second turn uses the next pair's index
+in: bootstrap/Compiler/Lower/Unroll.cs
+- Turn(l, l.Index ? Plus(index, 1) : index, between, body)
++ Turn(l, l.Index ? Plus(index, 2) : index, between, body)
+laws: x86/programs
+
+bug: a reversed loop exit compares floats by the inverse relation
+in: bootstrap/Compiler/X64/Machine.cs
+- case Compare c when when && c.A.Type.Kind == Kind.F32:
++ case Compare c when when && c.A.Type.Kind == Kind.F32 && c.Op == Cmp.Eq:
+laws: x86/unordered-loop-exits
+
+bug: a plain read can cross an atomic
+in: bootstrap/Compiler/X64/Joins.cs
+- changes && i != but && !gone.Contains(o)
++ changes && o.Code != Code.Atomic && i != but && !gone.Contains(o)
+laws: x86/memory-in-order
+
+bug: a signed wide multiply preserves the carry like mulx
+in: bootstrap/Compiler/X64/Wide.cs
+- Code.MultiplyWide => o.Kind == Kind.U64,
++ Code.MultiplyWide => true,
+laws: x86/wide-integers
+
+bug: only the last call constrains the register
+in: bootstrap/Compiler/X64/Allocator.cs
+- v.CrossesCall |= v.Covers(2 * i, 2 * i + 2);
++ v.CrossesCall = v.Covers(2 * i, 2 * i + 2);
+laws: x86/programs
