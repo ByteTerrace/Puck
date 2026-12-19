@@ -32,17 +32,73 @@ public static class NodeAdmissionLaws {
     }
 
     // Unlike the golden vector these are the plans as composed, with real image names all the way into the chain.
-    [Law("node/replay-offer")]
-    public static void ReplayOffer() {
+    [Law("node/replay-schedule")]
+    public static void ReplaySchedule() {
         var recording = NodeLaws.Record(Slice.World, Trace.Ticks);
         var model = NodeLaws.Model(Slice.World, recording, new NodeLaws.Leg(0, Slices.First.Worlds.Single(), "0.004"),
             new NodeLaws.Leg(301, Slices.Constant.Worlds.Single(), "0.006"));
         var expected = model.Skip(1).Select(t => $"world slice {Slice.World.ToString()[..8]}: tick {t.Tick} chain {t.Chain} state {t.State}").ToArray();
         var lines = Replay(recording, world => world, offer: true);
+        var scheduled = Replay(recording, world => world with { Switches = new[] { new BootSwitch(301, Next) } }, offer: false);
         Assert.Equal(expected.Length, lines.Length, "one line per tick");
+        Assert.Equal(lines.Length, scheduled.Length, "the boot schedule plays the same number of ticks");
         for (var i = 0; i < expected.Length; i++) {
             Assert.Equal(expected[i], lines[i], $"tick {i + 1} against the model");
+            Assert.Equal(lines[i], scheduled[i], $"tick {i + 1} through the boot schedule and the offer path");
         }
+    }
+
+    [Law("node/boot-schedules")]
+    public static void BootSchedules() {
+        using var probe = new MappedModules(Node, "Boots");
+        foreach (var name in new[] { "scheduled", "refuse-switch-size", "refuse-switch-order", "refuse-switch-zero" }) {
+            using var bytes = new Room(Hex.ReadVector(File.ReadAllText(Path.Combine(Paths.Vectors, "boot", name + ".hex"))));
+            Assert.Equal(name == "scheduled" ? 1UL : 0UL, probe.Call("Boots", "good", bytes), name);
+        }
+    }
+
+    [Law("node/replay-worlds")]
+    public static void ReplayWorlds() {
+        using var h = Host();
+        var ids = new[] { Slice.World, Digest.Of("second world"u8) }.Order().ToArray();
+        h.Start(Boot(
+            Recorded(h, ids[0], 12) with { Switches = new[] { new BootSwitch(1, Next), new BootSwitch(9, First) } },
+            Recorded(h, ids[1], 12) with { Switches = new[] { new BootSwitch(6, Next) } }));
+        h.Settle();
+        Stop(h);
+        Assert.Equal((12UL, 12UL), (h.Number("worlds[0]/tick"), h.Number("worlds[1]/tick")), "both recordings played");
+        for (ulong t = 1; t <= 12; t++) {
+            Assert.Equal(t == 1 ? Next : t == 9 ? First : null, TickInput.Decode(h.Sealed(0, t)).Switch, $"first world tick {t}");
+            Assert.Equal(t == 6 ? Next : null, TickInput.Decode(h.Sealed(1, t)).Switch, $"second world tick {t}");
+        }
+    }
+
+    // Hold the generation that retired at 4 past the deadline at 8. Releasing it at 10 must only admit the edit at 14.
+    [Law("node/replay-deadline")]
+    public static void ReplayDeadline() {
+        using var h = Host();
+        var refused = "";
+        h.Between = () => {
+            switch (h.Number("worlds[0]/tick")) {
+                case 1:
+                    h.Call(Scheduler, "watch", h.Block, 0, 1);
+                    break;
+                case 10:
+                    refused = System.Text.Encoding.ASCII.GetString(h.Store.Get(h.Digest("worlds[0]/report")));
+                    h.Call(Scheduler, "watch", h.Block, 0, 0);
+                    break;
+            }
+        };
+        h.Start(Boot(Recorded(h, Slice.World, 18) with {
+            Switches = new[] { new BootSwitch(4, Next), new BootSwitch(8, First), new BootSwitch(14, First) }
+        }));
+        h.Settle();
+        Stop(h);
+        Assert.True(refused.Contains($"plan {First}\noutcome refused prepare NOD15", StringComparison.Ordinal), $"the missed deadline is reported, got {refused}");
+        for (ulong t = 1; t <= 18; t++) {
+            Assert.Equal(t == 4 ? Next : t == 14 ? First : null, TickInput.Decode(h.Sealed(0, t)).Switch, $"tick {t}");
+        }
+        Assert.Equal(4UL, h.Number("worlds[0]/reports"), "genesis and one outcome per scheduled switch");
     }
 
     static string[] Replay(Recording recording, Func<BootWorld, BootWorld> schedule, bool offer) {
