@@ -684,7 +684,7 @@ public sealed partial class Checker {
         if (exact.Within(full)) {
             mode = Mode.Proved;  // nothing to wrap or saturate
         }
-        var range = exact.Within(full) ? exact : mode == Mode.Sat ? new Range(BigInteger.Clamp(exact.Low, full.Low, full.High), BigInteger.Clamp(exact.High, full.Low, full.High)) : full;
+        var range = exact.Within(full) ? exact : mode == Mode.Sat ? exact.Saturate(full) : full;
         if (a is Literal x && b is Literal y) {
             var it = Range.IntOf(t);
             var form = mode switch { Mode.Wrap => ".wrap", Mode.Sat => ".sat", _ => "" };
