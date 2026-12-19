@@ -73,6 +73,7 @@ value or bits; vectors write `(a, b)`.
 | `%x = convert T, %a` | `Conversion` | integer widening, `fixed32 → fixed64`, `snorm16 → fixed64`, saturating integer → fixed, numeric or `snorm16` → float, float → float |
 | `%x = round T, %a`, `floor T, %a` | `Conversion` | fixed → integer `T` (`spec/arithmetic.md` §2) |
 | `%x = narrow T, %a`, `wrap T, %a` | `Conversion` | `narrow` saturates `fixed64` to `fixed32` or integers to smaller or differently signed types. `wrap` reduces an integer modulo the target width. |
+| `%x = shade op : T %a, …` | `Shade` | in `gpu` functions, of `float32` and its vectors: `sqrt sin cos atan2 pow exp fract smoothstep` by `GLSL.std.450`, in radians; `floor` and `nearest` to `i32` or `u32`, held to the last that fits, NaN to the least |
 | `%v = vec TxN, %a, …` | `Construct` | vector from scalar lanes |
 | `%x = extract %v, k` / `%w = insert %v, k, %x` | `Extract` / `Insert` | read or replace lane `k` |
 | `%x = load T, %p + off` / `store %x, %p + off` / `%q = offset %p + off` | `Load` / `Store` / `Offset` | CPU memory at constant byte offset |

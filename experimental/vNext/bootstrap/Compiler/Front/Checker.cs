@@ -218,7 +218,13 @@ public sealed partial class Checker {
                 }
                 break;
             case SyntaxKind.Function: {
-                if (s.Declared is { } n && !Taken(s.TextOf(n), n.Span) && Declare(s.TextOf(n), "a function", n.Span)) {
+                if (s.Declared is { } again && functions.TryGetValue(s.TextOf(again), out var first) && Floats(s) && !Floats(first.Syntax) && !functions.ContainsKey(first.Name + FunctionSymbol.Float)) {
+                    var form = new FunctionSymbol(first.Name + FunctionSymbol.Float, s) { Exported = s.Exported, Effect = Effect.Gpu };
+                    Header(form);
+                    if (!form.Parameters.Select(p => p.Name).SequenceEqual(first.Parameters.Select(p => p.Name))) {
+                        Error("T033", again.Span, $"this is the float form of '{first.Name}', so a call has to fit both: it takes {string.Join(", ", first.Parameters.Select(p => p.Name))}", Stand(s.Span, ""));
+                    }
+                } else if (s.Declared is { } n && !Taken(s.TextOf(n), n.Span) && Declare(s.TextOf(n), "a function", n.Span)) {
                     Header(new FunctionSymbol(s.TextOf(n), s) { Exported = s.Exported });
                 }
                 break;
@@ -441,9 +447,11 @@ public sealed partial class Checker {
 
     /// <summary>What a module does not export, with what its exports are near to.</summary>
     Expr NotExported(ModuleInterface face, string name, Span span, string what, Edit instead) {
-        var near = Nearest.To(name, face.Names.Where(n => n != "tick"));
+        var near = Nearest.To(name, face.Names.Where(n => n != "tick" && !n.EndsWith(FunctionSymbol.Float, StringComparison.Ordinal)));
         return Bad("N010", span, $"module '{face.Module}' exports no {what} '{name}'" + (near is null ? "" : $"; did you mean '{near}'?"), near is null ? instead : Replace(span, near));
     }
+
+    static bool Floats(Syntax function) => function.Child(SyntaxKind.Parameters)?.Text.Contains("float32", StringComparison.Ordinal) == true;
 
     /// <summary>Reads a function's parameters and result, and adds it to the module.</summary>
     void Header(FunctionSymbol f) {
@@ -1035,6 +1043,10 @@ public sealed partial class Checker {
     }
 
     void Exportable(FunctionSymbol f) {
+        // What only shaders call crosses no boundary: its code goes into theirs.
+        if (f.Effect == Effect.Gpu && f.OutsideGpu is null) {
+            return;
+        }
         foreach (var p in f.Parameters.Where(p => !p.Type.IsUnknown && Crossing(p.Type) is null)) {
             Error("T017", p.Span, $"'{f.Name}' is exported, and {p.Type} does not cross a module boundary; {(p.Type is Ty.Record ? "take a reference to it, or its parts" : "pass its parts")}", Stand(f.Syntax.Token(TokenKind.Name)!.Value.Span, ""));
         }

@@ -71,10 +71,10 @@ public static class Builder {
         BuildKey.Of(BuildKey.Source(name, Encoding.UTF8.GetBytes(Told(module))), compiler, BuildKey.Target, "",
             previous is null ? imports : imports.Append(("old", previous.Hash)));
 
-    static Function Hollow(Function f) {
-        var zeros = f.Results.Select((t, i) => new Value($"zero{i}", t)).ToArray();
-        return f with { Effect = Effect.Present, Body = f.Body with { Body = zeros.Select(z => (Instr)new Const(z, new UInt128[z.Type.Lanes])).Append(new Return(zeros)).ToArray() } };
-    }
+    static Function Hollow(Function f) => f with {
+        ParamBindings = Seq<Puck.Pir.Binding?>.Empty, Results = Seq<PType>.Empty, ResultBindings = Seq<Puck.Pir.Binding?>.Empty, Effect = Effect.Present,
+        Body = new Region(Seq<Value>.Empty, new Instr[] { new Return(Seq<Value>.Empty) }),
+    };
 
     static string Told(Syntax module) {
         var (tree, told) = (module.Tree, new StringBuilder(module.Span.Length));

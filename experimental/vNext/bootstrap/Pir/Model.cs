@@ -95,8 +95,8 @@ public sealed record Carry(Value Result, Value Out, bool Borrow, Value A, Value 
 /// <summary>The last four read a word as bits: its bytes in the other order, its ones, and the zeros above and below them (spec/arithmetic.md §3).</summary>
 public enum UnaryOp { Neg, Abs, Not, Bswap, Popcount, Lzcnt, Tzcnt }
 
-/// <summary>What only a shader computes, over floats: bits that each device may round its own way (spec/pir.md §6).</summary>
-public enum ShadeOp { Sqrt, Sin, Cos, Atan2, Pow, Exp, Fract, Mix, SmoothStep, Dot, Cross, Length, Distance, Normalize }
+/// <summary>What only a shader computes, over floats: bits that each device may round its own way (spec/pir.md §6). Floor and nearest give the whole number, the last that there is for one past it.</summary>
+public enum ShadeOp { Sqrt, Sin, Cos, Atan2, Pow, Exp, Fract, SmoothStep, Floor, Nearest }
 
 public sealed record Shade(Value Result, ShadeOp Op, Seq<Value> Args) : Instr {
     public override IEnumerable<Value> Defines => [Result];

@@ -135,6 +135,8 @@ public static class ExampleReport {
 }
 
 public sealed class FunctionSymbol(string name, Syntax syntax) {
+    /// <summary>What follows the name of a function's float form: the second body under one name, which a shader gets (spec/lang.md §5).</summary>
+    public const string Float = ".float";
     public string Name { get; } = name;
     public Syntax Syntax { get; } = syntax;
     public List<Variable> Parameters { get; } = [];

@@ -645,6 +645,9 @@ public sealed class Lowering {
                 }
                 case Cast c: {
                     var x = One(c.A);
+                    if (c.Op is ConvertOp.Floor or ConvertOp.Round && x.Type.Kind == Kind.Float32) {
+                        return [Emit(v => new Shade(v, c.Op == ConvertOp.Floor ? ShadeOp.Floor : ShadeOp.Nearest, new[] { x }), "whole", c.Type.Held!)];
+                    }
                     return [Emit(v => new Conversion(v, c.Op, x), "t", c.Type.Held!)];
                 }
                 case Build b when b.Type is Ty.Record or Ty.View or Ty.Maybe:
@@ -818,21 +821,23 @@ public sealed class Lowering {
         /// <summary>What the language names, of what the devices compute: angles in turns, and a meaning where theirs has none.</summary>
         Value Shaded(Shading s) {
             var t = s.Type.Held!;
-            var all = Math.Max(t.Lanes, s.Args.Max(a => a.Type.Held!.Lanes));
-            Value Number(float v, int lanes) => Constant(lanes == 1 ? PType.Float32 : PType.Vec(Kind.Float32, lanes), Bits(v));
-            Value Of(ShadeOp op, PType type, params Value[] args) => Emit(v => new Shade(v, op, args), "t", type);
-            Value Two(Arith op, Value a, Value b) => Emit(v => new Binary(v, op, Mode.Proved, a, b), "t", a.Type);
-            Value Wide(Value v) => v.Type.Lanes == all ? v : Emit(x => new Construct(x, Enumerable.Repeat(v, all).ToArray()), "t", PType.Vec(Kind.Float32, all));
-            var args = s.Args.Select(a => Wide(One(a))).ToArray();
-            var x = args[0];
-            Value Unless(Value zero, Value value) => Emit(v => new Pir.Select(v, Emit(c => new Compare(c, Cmp.Gt, Of(ShadeOp.Dot, PType.Float32, zero, zero), Number(0, 1)), "some", PType.Bool), value, Number(0, value.Type.Lanes)), "t", value.Type);
+            var lanes = s.Args.Max(a => a.Type.Held!.Lanes);
+            var type = lanes == 1 ? PType.Float32 : PType.Vec(Kind.Float32, lanes);
+            Value Of(ShadeOp op, params Value[] args) => Emit(v => new Shade(v, op, args), "t", args[0].Type);
+            Value With(Arith op, Value a, float b) => Emit(v => new Binary(v, op, Mode.Proved, a, Constant(a.Type, Bits(b))), "t", a.Type);
+            var x = s.Args.Select(One).Select(v => v.Type == type ? v : Emit(w => new Construct(w, Enumerable.Repeat(v, lanes).ToArray()), "t", type)).ToArray();
             switch (s.Name) {
-                case "sqrt": return Of(ShadeOp.Sqrt, t, Two(Arith.Max, x, Number(0, all)));
-                case "sin" or "cos": return Of(s.Name == "sin" ? ShadeOp.Sin : ShadeOp.Cos, t, Two(Arith.Mul, Of(ShadeOp.Fract, t, x), Number(MathF.Tau, all)));
-                case "angle": return Unless(x, Two(Arith.Mul, Of(ShadeOp.Atan2, t, Lane(x, 1), Lane(x, 0)), Number(1 / MathF.Tau, 1)));
-                case "direction": return Unless(x, Of(ShadeOp.Normalize, t, x));
-                case "pow": return Of(ShadeOp.Pow, t, Two(Arith.Max, x, Number(0, all)), args[1]);
-                default: return Of(s.Name switch { "dot" => ShadeOp.Dot, "cross" => ShadeOp.Cross, "length" => ShadeOp.Length, "distance" => ShadeOp.Distance, "mix" => ShadeOp.Mix, "fract" => ShadeOp.Fract, "smooth_step" => ShadeOp.SmoothStep, _ => ShadeOp.Exp }, t, args);
+                case "sqrt": return Of(ShadeOp.Sqrt, With(Arith.Max, x[0], 0));
+                case "pow": return Of(ShadeOp.Pow, With(Arith.Max, x[0], 0), x[1]);
+                // A device is exact near no turn at all, so the whole ones go first.
+                case "shade_sin" or "shade_cos": return Of(s.Name == "shade_sin" ? ShadeOp.Sin : ShadeOp.Cos, With(Arith.Mul, Of(ShadeOp.Fract, x[0]), MathF.Tau));
+                case "shade_angle": {
+                    var (across, up, none) = (Lane(x[0], 0), Lane(x[0], 1), Constant(PType.Float32, 0));
+                    Value Zero(Value v) => Emit(c => new Compare(c, Cmp.Eq, v, none), "none", PType.Bool);
+                    var nowhere = Emit(v => new Binary(v, Arith.And, Mode.Proved, Zero(across), Zero(up)), "nowhere", PType.Bool);
+                    return Emit(v => new Pir.Select(v, nowhere, none, With(Arith.Mul, Of(ShadeOp.Atan2, up, across), 1 / MathF.Tau)), "t", t);
+                }
+                default: return Of(s.Name switch { "fract" => ShadeOp.Fract, "exp" => ShadeOp.Exp, _ => ShadeOp.SmoothStep }, x);
             }
         }
 
