@@ -81,7 +81,7 @@ edit (a predecessor of the same shape) the need is 12780. The composer refuses a
 At compose, each resource's bound is its maximum extent's bytes (width × height × texel size, or a buffer's bytes) × 5/4,
 rounded up to 64 KiB, summed; plus `frames in flight (2) × uniform buffer bytes`. Push constants travel in the command buffer and count nothing. The slice has no resources: need 0
 (the swapchain is the window system's, measured as outside memory, §6). A plan over its declaration is refused
-(`BUD02`).
+(`BUD02`). Open: the composer sets `gpu need` to 0 and does not check `BUD02` or `BUD03` yet.
 
 At prepare, on each device, the `gpu` module asks the driver for each resource's real requirements at its maximum extent
 (`vkGetDeviceImageMemoryRequirements` and `vkGetDeviceBufferMemoryRequirements`, Vulkan 1.3 core, so nothing is
@@ -95,7 +95,7 @@ driver prefers a dedicated allocation is counted at its full size.
 The node plan declares its pools (§2), and the node finds each by its name. At start, the stub reserves each whole (`host.reserve`), the node commits what it
 needs, then calls `host.seal`: from then on `reserve` returns 0, the language has no allocation primitive, and every
 admission sub-allocates from a pool or is refused. There is no other path to `VirtualAlloc`, `mmap` or
-`vkAllocateMemory`. Open: the slice's `gpu` does not sub-allocate from the `gpu` pool yet; it allocates per frame resource group
+`vkAllocateMemory`. Open: only `worlds`, `scratch` and `code` are reserved today (`gpu` and `staging` are not); the slice's `gpu` allocates per frame resource group
 and checks no `BUD05`.
 
 **Admission at prepare** (`spec/input.md` §6), before a node acknowledges ready, reserves together, or refuses with the
@@ -128,6 +128,8 @@ instance, after the device, after the swapchain, and after the first plan's pipe
 ```
 memory <stage> private <bytes> ours <bytes> outside <bytes>
 ```
+
+Open: the node does not log these staged memory lines yet.
 
 where `ours` is the sum of committed pools and `outside = private - ours`. The attack on X 8 measured 6.85 → 89.03 MiB
 of private bytes on the 4070 through device creation and one pipeline: that is the size of the number this reports.
