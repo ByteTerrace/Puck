@@ -1,0 +1,33 @@
+// A grid of byte cells stepped: Life, 256 by 128 cells, 0 or 1, inside a border nobody writes. was is read and now is written.
+module Cells
+
+export fn step(was: [u8; 33540], now: &[u8; 33540]) {
+  for y in 1..129 {
+    let up = was[(y - 1) * 258..]
+    let here = was[y * 258..]
+    let down = was[(y + 1) * 258..]
+    let to = &[u8x32; 8](now[y * 258 + 1..])
+    for i in 0..8 {
+      let x = i * 32
+      let above = wrap(load(u8x32, up[x..]) + load(u8x32, up[x + 1..]) + load(u8x32, up[x + 2..]))
+      let beside = wrap(load(u8x32, here[x..]) + load(u8x32, here[x + 2..]))
+      let below = wrap(load(u8x32, down[x..]) + load(u8x32, down[x + 1..]) + load(u8x32, down[x + 2..]))
+      let alive = wrap(above + beside + below) | load(u8x32, here[x + 1..])
+      to[i] = if alive == 3 then 1 else 0
+    }
+  }
+}
+
+// As a loop: the best case for one. Each turn writes its own cell and reads another list.
+export fn step_loop(was: [u8; 33540], now: &[u8; 33540]) {
+  for y in 1..129 {
+    let up = was[(y - 1) * 258..]
+    let here = was[y * 258..]
+    let down = was[(y + 1) * 258..]
+    let to = &now[y * 258..]
+    for x in 1..257 together {
+      let around = wrap(up[x - 1] + up[x] + up[x + 1] + here[x - 1] + here[x + 1] + down[x - 1] + down[x] + down[x + 1])
+      to[x] = if around | here[x] == 3 then 1 else 0
+    }
+  }
+}

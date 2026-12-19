@@ -1,0 +1,23 @@
+// A text searched for a line's end: where the first stop is, or the text's length.
+module LineEnd
+
+export fn find(text: [u8], stop: u8) -> u64 {
+  var rest = text
+  var at: u64 = 0
+  while length(rest) >= 32 bound 4294967295 {
+    let hit = bits(load(u8x32, rest) == stop)
+    if hit != 0 { return wrap(at + u64(tzcnt(hit))) }
+    at = wrap(at + 32)
+    rest = rest[32..]
+  }
+  let hit = bits(load_part(u8x32, rest) == stop)               // a stop of 0 is found past the end too, so the least of the two
+  return wrap(at + min(u64(tzcnt(hit)), length(rest)))
+}
+
+// As a loop. Its rules would have to say what a turn after the one that returns may have read.
+export fn find_loop(text: [u8], stop: u8) -> u64 {
+  for i in 0..length(text) bound 4294967295 together {
+    if text[i] == stop { return i }
+  }
+  return length(text)
+}

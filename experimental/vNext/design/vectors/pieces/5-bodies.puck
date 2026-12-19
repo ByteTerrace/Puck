@@ -1,0 +1,45 @@
+// 256 bodies between walls: slowed, pulled down, moved and turned back. fixed saturates in lanes as it does alone.
+module Bodies
+
+const wall: fixed = 100
+const pull: fixed = 0.01
+const drag: fixed = 0.98
+
+struct Axis4 { at: fixedx4 speed: fixedx4 }
+
+fn bounce4(at: fixedx4, speed: fixedx4) -> Axis4 {
+  let next = at + speed
+  return Axis4(at = clamp(next, -wall, wall), speed = if abs(next) > wall then -speed else speed)
+}
+export fn move(x: &[fixed; 256], y: &[fixed; 256], vx: &[fixed; 256], vy: &[fixed; 256]) {
+  let xs = &[fixedx4; 64](x)
+  let ys = &[fixedx4; 64](y)
+  let vxs = &[fixedx4; 64](vx)
+  let vys = &[fixedx4; 64](vy)
+  for i in 0..64 {
+    let across = bounce4(xs[i], vxs[i] * drag)                 // a factor proved from 0 to 1: ten instructions, whatever the speed
+    let down = bounce4(ys[i], vys[i] * drag - pull)
+    xs[i] = across.at
+    ys[i] = down.at
+    vxs[i] = across.speed
+    vys[i] = down.speed
+  }
+}
+
+// As a loop: the same lines with another count.
+struct Axis { at: fixed speed: fixed }
+
+fn bounce(at: fixed, speed: fixed) -> Axis {
+  let next = at + speed
+  return Axis(at = clamp(next, -wall, wall), speed = if abs(next) > wall then -speed else speed)
+}
+export fn move_loop(x: &[fixed; 256], y: &[fixed; 256], vx: &[fixed; 256], vy: &[fixed; 256]) {
+  for i in 0..256 together {
+    let across = bounce(x[i], vx[i] * drag)
+    let down = bounce(y[i], vy[i] * drag - pull)
+    x[i] = across.at
+    y[i] = down.at
+    vx[i] = across.speed
+    vy[i] = down.speed
+  }
+}
