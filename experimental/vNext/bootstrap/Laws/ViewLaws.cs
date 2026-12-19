@@ -45,6 +45,27 @@ public static class ViewLaws {
             }
         }
         Console.WriteLine($"front/view-facts: {taken} uses taken, {refused} refused");
+
+        // Count the evaluations too. A part uses its start twice, and another part may need only its address or only its length.
+        const string parts = """
+            module Parts
+            struct Cursor { calls: u64 rest: [u8] }
+            fn next(c: &Cursor) -> u64 { c.calls = wrap(c.calls + 1) return c.calls }
+            export fn run() -> u64 {
+              let c = stack(Cursor)
+              let data = stack([u8; 4])
+              c.rest = data[min(next(&c), 4)..]
+              let first = c.rest
+              if c.calls != 1 or length(first) != 3 { return 0 }
+              let empty = first[0..min(next(&c), length(first))][0..0]
+              if length(c.rest[0..]) != 3 { return 0 }
+              return c.calls
+            }
+            """;
+        var made = new Session().Compile([new Source("parts.puck", parts)], false);
+        Assert.True(made.Succeeded, string.Join("\n", made.Diagnostics));
+        var pir = made.Modules["Parts"].Pir!;
+        Assert.Equal(2L, (long)new Pir.Interpreter(pir, []).Call("run")[0][0], "each end runs once");
     }
 
     /// <summary>Programs that would reach memory not their own, each with the code that refuses it and no other. The fix offered makes one that checks.</summary>
