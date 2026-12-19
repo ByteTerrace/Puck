@@ -203,9 +203,15 @@ public sealed record InstalledWorld(string Family, string Nonce, Digest World) {
 }
 
 /// <summary>The install record (spec/release.md §4).</summary>
-public sealed record InstallRecord(string Channel, Digest Active, Digest Previous, Digest Trial, int Attempts, Digest Manifest, ulong Sequence, Seq<InstalledWorld> Worlds) {
-    public string Text => $"puck-install 1\nchannel {Channel}\nactive {Active}\nprevious {Previous}\ntrial {Trial}\nattempts {Attempts}\nmanifest {Manifest}\nsequence {Sequence}\n"
+public sealed partial record InstallRecord(string Channel, Digest Active, Digest Previous, Digest Trial, int Attempts, Digest Manifest, ulong Sequence, Seq<InstalledWorld> Worlds) {
+    /// <summary>The channel server the stub asks for heads, a.b.c.d:port, or null: a record without one runs offline.</summary>
+    public string? Server { get; init; }
+
+    public string Text => $"puck-install 1\nchannel {Channel}\n{(Server is null ? "" : $"server {Server}\n")}active {Active}\nprevious {Previous}\ntrial {Trial}\nattempts {Attempts}\nmanifest {Manifest}\nsequence {Sequence}\n"
         + string.Concat(Worlds.Select(w => w.Line));
+
+    [System.Text.RegularExpressions.GeneratedRegex("^(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])(\\.(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])){3}:([1-9][0-9]{0,4})$")]
+    private static partial System.Text.RegularExpressions.Regex Address();
 
     public static InstallRecord Parse(string text) {
         try {
@@ -213,6 +219,12 @@ public sealed record InstallRecord(string Channel, Digest Active, Digest Previou
             c.Exact("puck-install 1");
             var channel = c.Take("channel", 1)[0];
             Require.That(Lines.Channel().IsMatch(channel), "REL05", $"channel name '{channel}' is not 1 to 32 of a-z, 0-9 and -; rename the channel");
+            string? server = null;
+            if (c.PeekKey == "server") {
+                server = c.Take("server", 1)[0];
+                Require.That(Address().IsMatch(server) && int.Parse(server[(server.IndexOf(':') + 1)..], System.Globalization.CultureInfo.InvariantCulture) <= 65535, "REL17",
+                    $"'{server}' is not an IPv4 address and port, a.b.c.d:port; write the channel server as the stub reaches it");
+            }
             var r = new InstallRecord(channel, Lines.Hash(c.Take("active", 1)[0]), Lines.Hash(c.Take("previous", 1)[0]), Lines.Hash(c.Take("trial", 1)[0]),
                 (int)Lines.Number(c.Take("attempts", 1)[0]), Lines.Hash(c.Take("manifest", 1)[0]), Lines.Number(c.Take("sequence", 1)[0]), Seq<InstalledWorld>.Empty);
             var worlds = new List<InstalledWorld>();
@@ -222,7 +234,7 @@ public sealed record InstallRecord(string Channel, Digest Active, Digest Previou
                 worlds.Add(new InstalledWorld(f[0], f[1], Lines.Hash(f[2])));
             }
             Lines.Sorted(worlds.Select(w => $"{w.Family} {w.Nonce}"), "world");
-            r = r with { Worlds = worlds.ToArray() };
+            r = r with { Worlds = worlds.ToArray(), Server = server };
             c.End();
             Require.That(r.Attempts is 0 or 1 && (r.Attempts == 0 || !r.Trial.IsZero) && !r.Active.IsZero, "REL17", "install record line 6 is the attempts, 0 or 1 (1 only with a trial), and the active stub is not zero; write the record as spec/release.md §4 shows");
             return r;

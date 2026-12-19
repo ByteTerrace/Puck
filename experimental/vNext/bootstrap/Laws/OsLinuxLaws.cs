@@ -479,4 +479,111 @@ public static unsafe class OsLinuxLaws {
             Native.Memory.Free(title, 4096);
         }
     }
+
+    // ---- the window's properties, read back as gamescope reads them
+
+    [DllImport("libc", EntryPoint = "setenv")] static extern int setenv(string name, string value, int overwrite);
+    [DllImport("libc", EntryPoint = "unsetenv")] static extern int unsetenv(string name);
+    [DllImport("libxcb.so.1")] static extern nint xcb_connect(nint display, nint screen);
+    [DllImport("libxcb.so.1")] static extern void xcb_disconnect(nint c);
+    [DllImport("libxcb.so.1")] static extern uint xcb_intern_atom(nint c, byte onlyIfExists, ushort length, string name);
+    [DllImport("libxcb.so.1")] static extern nint xcb_intern_atom_reply(nint c, uint cookie, nint e);
+    [DllImport("libxcb.so.1")] static extern uint xcb_get_property(nint c, byte delete, uint window, uint property, uint type, uint offset, uint length);
+    [DllImport("libxcb.so.1")] static extern nint xcb_get_property_reply(nint c, uint cookie, nint e);
+    [DllImport("libxcb.so.1")] static extern nint xcb_get_property_value(nint reply);
+    [DllImport("libxcb.so.1")] static extern int xcb_get_property_value_length(nint reply);
+    [DllImport("libc", EntryPoint = "free")] static extern void cfree(nint p);
+
+    [DllImport("libxcb.so.1")] static extern nint xcb_get_setup(nint c);
+    [DllImport("libxcb.so.1")] static extern RootIterator xcb_setup_roots_iterator(nint setup);
+    [StructLayout(LayoutKind.Sequential)] struct RootIterator { public nint Data; public int Rem; public int Index; }
+
+    /// <summary>The root window's 32-bit CARDINAL property by its name (gamescope's STEAM_GAMESCOPE_* say what it can do).</summary>
+    public static uint? RootCardinal(string name) {
+        var c = xcb_connect(0, 0);
+        uint root;
+        try {
+            root = *(uint*)xcb_setup_roots_iterator(xcb_get_setup(c)).Data;
+        } finally {
+            xcb_disconnect(c);
+        }
+        return Cardinal(root, name);
+    }
+
+    /// <summary>A window's 32-bit CARDINAL property by its name, or null when it is not set.</summary>
+    static uint? Cardinal(uint window, string name) {
+        var c = xcb_connect(0, 0);
+        try {
+            var a = xcb_intern_atom_reply(c, xcb_intern_atom(c, 1, (ushort)name.Length, name), 0);
+            if (a == 0) {
+                return null;
+            }
+            var atom = *(uint*)(a + 8);
+            cfree(a);
+            if (atom == 0) {
+                return null;
+            }
+            var reply = xcb_get_property_reply(c, xcb_get_property(c, 0, window, atom, 6, 0, 1), 0);
+            if (reply == 0) {
+                return null;
+            }
+            var value = xcb_get_property_value_length(reply) == 4 ? *(uint*)xcb_get_property_value(reply) : (uint?)null;
+            cfree(reply);
+            return value;
+        } finally {
+            xcb_disconnect(c);
+        }
+    }
+
+    static (uint? Game, uint? Pid, long Read, string Value) OpenWith(string? steamGameId) {
+        if (steamGameId is null) {
+            unsetenv("SteamGameId");
+        } else {
+            setenv("SteamGameId", steamGameId, 1);
+        }
+        try {
+            using var os = new Loaded();
+            var buffer = Native.Memory.Allocate(4096);
+            var name = Native.Memory.Allocate(4096);
+            System.Text.Encoding.ASCII.GetBytes("SteamGameId\0").CopyTo(new Span<byte>((void*)name, 12));
+            var read = os.Call("environment", os.Table, name, buffer, 64);
+            var value = read == 0xFFFFFFFF ? "" : Marshal.PtrToStringUTF8(buffer)!;
+            var n = Text("puck steam game", out var title);
+            try {
+                Assert.Equal(0L, os.Call("open", os.Table, os.Os, 320, 180, title, n), "open");
+                var window = *(uint*)(os.Os + 8);
+                return (Cardinal(window, "STEAM_GAME"), Cardinal(window, "_NET_WM_PID"), read, value);
+            } finally {
+                os.Call("close", os.Table, os.Os);
+                Native.Memory.Free(title, 4096);
+                Native.Memory.Free(buffer, 4096);
+                Native.Memory.Free(name, 4096);
+            }
+        } finally {
+            unsetenv("SteamGameId");
+        }
+    }
+
+    /// <summary>
+    /// Under Steam the window says which game it is: STEAM_GAME (CARDINAL) from SteamGameId, which gamescope picks the game's
+    /// window by and which Steam's overlay sets only for windows made through Xlib; and _NET_WM_PID always. With no
+    /// SteamGameId the window has no STEAM_GAME, and Os.environment says the name is not set.
+    /// </summary>
+    [Law("os-linux/steam-game", Slow = true)]
+    public static void SteamGame() {
+        RequireX();
+        var pid = (uint)Environment.ProcessId;
+        var without = OpenWith(null);
+        Assert.Equal(0xFFFFFFFFL, without.Read, "environment: SteamGameId is not set");
+        Assert.True(without.Game is null, $"no SteamGameId: no STEAM_GAME (got {without.Game})");
+        Assert.Equal((uint?)pid, without.Pid, "_NET_WM_PID is this process");
+        // A Steam app's id, and a non-Steam shortcut's 64-bit game id: the property holds the low 32 bits, as the overlay's.
+        foreach (var (id, want) in new[] { ("1145360", 1145360u), ("17823946528227409920", (uint)(17823946528227409920UL & 0xFFFFFFFF)) }) {
+            var with = OpenWith(id);
+            Assert.Equal(((long)id.Length, id), (with.Read, with.Value), "environment reads SteamGameId through libc");
+            Assert.Equal((uint?)want, with.Game, $"SteamGameId {id}: STEAM_GAME");
+            Assert.Equal((uint?)pid, with.Pid, "_NET_WM_PID");
+            Console.WriteLine($"steam-game: SteamGameId {id} gives STEAM_GAME {with.Game}, _NET_WM_PID {with.Pid}");
+        }
+    }
 }

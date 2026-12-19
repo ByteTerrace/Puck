@@ -39,6 +39,7 @@ foreign win64 "kernel32.dll" {
   fn WaitForSingleObject(handle: ptr, milliseconds: u32) -> u32
   fn GetExitCodeProcess(process: ptr, code: ptr) -> i32
   fn SetErrorMode(mode: u32) -> u32
+  fn GetModuleFileNameA(module: ptr, path: ptr, size: u32) -> u32
 }
 foreign win64 "api-ms-win-core-synch-l1-2-0.dll" {
   fn WaitOnAddress(at: ptr, compare: ptr, size: u64, milliseconds: u32) -> i32
@@ -368,6 +369,13 @@ fn quote(line: ptr, from: u64, text: ptr) -> u64 {
   }
   store(u8, line + at + 1 + n, 34)
   return at + n + 2
+}
+
+// The running program's own path, with a zero, into buffer of capacity bytes; its length, or 0.
+export fn own_path(buffer: ptr, capacity: u32) -> u64 {
+  let n = GetModuleFileNameA(null, buffer, capacity)
+  if n == 0 or n >= capacity { return 0 }
+  return u64(n)
 }
 
 // The OS's error for the call that just failed (GetLastError).

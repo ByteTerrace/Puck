@@ -1,5 +1,5 @@
 // SHA-384 (FIPS 180-4 §6.5): SHA-512's compression on 64-bit words with its own initial value, the digest its first
-// 48 bytes. Streaming: begin, update with any pieces, finish. It hashes public data only (manifests, certificates,
+// 48 bytes. Rotations are the rotr built-in (one rorx each) and big-endian words bswap of a load or a store (movbe). Streaming: begin, update with any pieces, finish. It hashes public data only (manifests, certificates,
 // objects), so nothing here needs to run in constant time.
 //
 // A context is 208 bytes the caller owns: h[8] at 0, the byte count (u64) at 64, the bytes buffered (u32) at 72, the
@@ -33,18 +33,8 @@ const k: [u64; 80] = (
 // The first 64 bits of the fractional parts of the square roots of the ninth to sixteenth primes (§5.3.4).
 const initial: [u64; 8] = (0xcbbb9d5dc1059ed8, 0x629a292a367cd507, 0x9159015a3070dd17, 0x152fecd8f70e5939, 0x67332667ffc00b31, 0x8eb44a8768581511, 0xdb0c2e0d64f98fa7, 0x47b5481dbefa4fa4)
 
-fn rotr(x: u64, n: u64) -> u64 {
-  let m = clamp(n, 1, 63)
-  return (x >> m) | wrap(x << (64 - m))
-}
-
-fn big(p: ptr) -> u64 {
-  var v: u64 = 0
-  for i in 0..8 {
-    v = (v << 8) | u64(load(u8, p + u64(i)))
-  }
-  return v
-}
+// A big-endian word: one movbe.
+fn big(p: ptr) -> u64 { return bswap(load(u64, p)) }
 
 // §6.4.2: one 128-byte block into the eight words at state.
 export fn compress(state: ptr, block: ptr) {
@@ -136,18 +126,11 @@ export fn finish(context: ptr, out: ptr) {
   let zeros = if used < 112 then 111 - used else 239 - used
   update(context, pad, zeros + 1)
   let length = stack(16)
-  let high = count >> 61
-  let low = wrap(count << 3)
-  for i in 0..8 {
-    store(u8, length + u64(i), u8((high >> (56 - u64(i) * 8)) & 255))
-    store(u8, length + 8 + u64(i), u8((low >> (56 - u64(i) * 8)) & 255))
-  }
+  store(u64, length, bswap(count >> 61))
+  store(u64, length + 8, bswap(wrap(count << 3)))
   update(context, length, 16)
   for i in 0..6 {
-    let word = load(u64, context + u64(i) * 8)
-    for j in 0..8 {
-      store(u8, out + u64(i) * 8 + u64(j), u8((word >> (56 - u64(j) * 8)) & 255))
-    }
+    store(u64, out + u64(i) * 8, bswap(load(u64, context + u64(i) * 8)))
   }
 }
 

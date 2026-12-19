@@ -490,4 +490,36 @@ public static class StdLaws {
         Console.WriteLine(Row(".NET", net));
         Console.WriteLine($"ratio      {language[language.Length / 2] / net[net.Length / 2]:0.00}");
     }
+
+    /// <summary>
+    /// SHA-384 of one 4 KiB block, 2,000 runs after 200 warm-up, against .NET's SHA384 on the same bytes, printed with its
+    /// spread (src/std/README.md); the digest checked against .NET's.
+    /// </summary>
+    [Law("std/sha384-bench", Slow = true)]
+    public static void Sha384BenchLaw() {
+        var program = StubLaws.LinkProgram("sha384-bench", Sha256Bench.Replace("module Sha256Bench", "module Sha384Bench", StringComparison.Ordinal)
+            .Replace("import Sha256", "import Sha384", StringComparison.Ordinal).Replace("Sha256.hash", "Sha384.hash", StringComparison.Ordinal)
+            .Replace("let out = stack(32)", "let out = stack(48)", StringComparison.Ordinal));
+        var (exit, output) = StubLaws.RunProgram(program, "4096", "2200");
+        Assert.Equal(0, exit, "the bench run's exit code");
+        var lines = output.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        var data = Enumerable.Range(0, 4096).Select(i => (byte)i).ToArray();
+        Assert.Equal(Convert.ToHexStringLower(SHA384.HashData(data))[..16], lines[^1], "the language's digest is .NET's");
+        var language = lines[..^1].Skip(200).Select(s => double.Parse(s, System.Globalization.CultureInfo.InvariantCulture) / 1e3).Order().ToArray();
+        var dotnet = new List<double>();
+        for (var i = 0; i < 2200; i++) {
+            var t = System.Diagnostics.Stopwatch.GetTimestamp();
+            SHA384.HashData(data);
+            var us = System.Diagnostics.Stopwatch.GetElapsedTime(t).TotalMicroseconds;
+            if (i >= 200) {
+                dotnet.Add(us);
+            }
+        }
+        var net = dotnet.Order().ToArray();
+        string Row(string who, double[] v) => $"{who,-10} median {v[v.Length / 2],7:0.00} us   p10 {v[v.Length / 10],7:0.00}   p90 {v[v.Length * 9 / 10],7:0.00}   min {v[0],7:0.00}   max {v[^1],8:0.00}";
+        Console.WriteLine("std/sha384-bench: SHA-384 of one 4 KiB block, 2,000 runs after 200 warm-up");
+        Console.WriteLine(Row("language", language));
+        Console.WriteLine(Row(".NET", net));
+        Console.WriteLine($"ratio      {language[language.Length / 2] / net[net.Length / 2]:0.00}");
+    }
 }
