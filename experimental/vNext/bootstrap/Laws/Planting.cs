@@ -126,6 +126,8 @@ public static class Planting {
         public string Path { get; }
         public Dictionary<string, (string Word, string Line)> Known { get; } = new(StringComparer.Ordinal);
         public List<string> Open { get; } = [];
+        /// <summary>The laws that held at this commit with no bug in.</summary>
+        public HashSet<string> Held { get; } = new(StringComparer.Ordinal);
 
         public Journal(string root, string commit) {
             Path = System.IO.Path.Combine(Directory.CreateDirectory(System.IO.Path.Combine(root, "out", "plant")).FullName, $"journal-{commit[..12]}.txt");
@@ -136,6 +138,8 @@ public static class Planting {
                 } else if (parts is [_, "ends", var ended, var word, var said, ..]) {
                     Open.Remove(ended);
                     Known[ended] = (word, said);
+                } else if (parts is [_, "holds", var held]) {
+                    Held.UnionWith(held.Split(' '));
                 }
             }
             file = new FileStream(Path, FileMode.Append, FileAccess.Write, FileShare.ReadWrite);
@@ -148,6 +152,7 @@ public static class Planting {
             }
         }
 
+        public void Holds(string[] laws) => Write("holds", string.Join(' ', laws));
         public void Begins(Bug b) => Write("begins", $"{b.List}: {b.Name}");
         /// <summary>The laws about to run on it, so that a stop says which of them it was in.</summary>
         public void Asks(Bug b, string laws) => Write("asks", $"{b.List}: {b.Name}", laws);
@@ -210,7 +215,11 @@ public static class Planting {
                 var tree = new Tree(root, n) { Journal = journal };
                 tree.Ready();
                 if (n == 0) {
-                    tree.Holds([.. bugs.SelectMany(b => b.Laws).Distinct()]);  // once: every copy has the same bytes
+                    // Once for a commit: every copy has the same bytes.
+                    if (bugs.SelectMany(b => b.Laws).Distinct().Where(l => !journal.Held.Contains(l)).ToArray() is { Length: > 0 } unasked) {
+                        tree.Holds(unasked);
+                        journal.Holds(unasked);
+                    }
                 }
                 while (true) {
                     Bug b;
