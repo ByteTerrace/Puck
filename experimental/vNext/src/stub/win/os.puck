@@ -500,11 +500,15 @@ export fn sleep_ms(milliseconds: u32) { Sleep(milliseconds = milliseconds) }
 // The address of symbol in library, or null. The library is Windows' own, or its drivers': one that lies beside the program or the player's files
 // is never taken (LOAD_LIBRARY_SEARCH_SYSTEM32). The libraries imported above are safe without: Windows knows their names.
 export fn symbol(library: ptr, name: ptr) -> ptr {
-  let module_handle = LoadLibraryExW(
-    name = wide(text = library, to = stack(512), room = 256),
-    file = null,
-    flags = 0x800,
-  )
+  // The search flag selects a directory only for a bare name. An explicit path overrides it.
+  let file = stack(512)
+  if wide(text = library, to = file, room = 256) == null { return null }
+  for i in 0..256 {
+    let c = load(u16, file + i * 2)
+    if c == 0 { break }
+    if c == 47 or c == 92 or c == 58 { return null }
+  }
+  let module_handle = LoadLibraryExW(name = file, file = null, flags = 0x800)
   if u64(module_handle) == 0 { return null }
   return GetProcAddress(library = module_handle, name = name)
 }
