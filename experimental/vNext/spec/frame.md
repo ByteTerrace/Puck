@@ -49,9 +49,13 @@ names one frame program per code target (`spec/plan.md` §2), so it stays one pl
   `OUT_OF_DATE` once per resize: one build each (`gpu-linux/present`, `gpu-linux/gamescope`). The worker builds the
   new swapchain with `oldSwapchain`, its views and its present wait semaphores. `vkCreateSwapchainKHR` needs `oldSwapchain` externally synchronized, so the frame thread hands the
   current swapchain over at the end of that frame and does not touch it until the build is done; it switches to
-  the new swapchain at its next frame boundary. The old swapchain, its views and semaphores retire by
+  the new swapchain at its next frame boundary. A timeout skips further acquisitions until the worker answers. Even a failed
+  [creation](https://docs.vulkan.org/refpages/latest/refpages/source/VkSwapchainCreateInfoKHR.html) retires the old swapchain, so a retry passes
+  no predecessor. On surface loss the worker requests a fresh surface from Os. The worker checks the new surface against the existing queue,
+  format and presentation features. The old surface lives until its last swapchain is gone.
+  A chain that never presented can retire on handover. Otherwise the old swapchain, its views and semaphores retire by
   `VK_EXT_swapchain_maintenance1`'s present fences where available (each present carries one; the worker destroys
-  the old swapchain once every fence of its presents has signalled and two frames have been presented to the new one),
+  the old swapchain once every fence of its presents has signalled and two later presents have been submitted),
   else after the timeline passes their last frame (open: `submit` in `src/gpu/gpu.puck` signals that timeline at `COLOR_ATTACHMENT_OUTPUT`, before the present wait semaphore at `ALL_COMMANDS`, so without `VK_EXT_swapchain_maintenance1` it does not guarantee presentation or transition completion). The worker destroys only while the frame thread is between frames:
   the frame thread holds a gate word from `begin_frame` to the end of `present`, the worker takes it to destroy and the
   frame thread waits, bounded by 100 ms, for a destroy under way. Vulkan allows destroying a retired swapchain beside a
@@ -208,6 +212,11 @@ A platform thread owns the window and input; the frame thread only presents (cho
   (a bound on the queue, never the pacer, §6; the same timeout);
 - hand the swapchain to the worker that replaces it, and take the new one at the next frame boundary (§1);
 - **poll** (never wait on) timeline semaphores, to learn which background work and which retired objects are done.
+
+When all present fences are in flight the frame skips before acquiring. A timed-out slot fence also skips the frame.
+On a failed recording or [submission](https://docs.vulkan.org/refpages/latest/refpages/source/vkQueueSubmit2.html), the next attempt
+keeps the acquired image and its signalled semaphore. Only a successful submission arms the fence and lets the node count a frame
+towards releasing a program slot. A resize waits for that submission.
 
 It never waits on background work except that bounded handover, never creates or destroys swapchains or pipelines, allocates memory, compiles, reads files, or touches
 the network. It uses the newest plan whose pipelines are ready and whose present slot has a matching schema; a plan's GPU

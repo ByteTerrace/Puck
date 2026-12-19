@@ -6,7 +6,7 @@ through the [Os](../os/os.puck) interface.
 | Module | What it does | Who calls it |
 |---|---|---|
 | [`gpu`](gpu.puck) | the frame session: open, pace, begin a frame, present it, close; its `Block` holds the others' | the platform thread opens and closes, the frame thread the rest |
-| [`device`](device.puck) | the instance, the device with its commands, what the two and the surface can do, formats and memory types | made at open; read by every thread and written by none after |
+| [`device`](device.puck) | the instance, the device with its commands, what the two and the surface can do, formats and memory types | the platform opens and closes it. Only the worker can replace a lost surface |
 | [`swapchains`](swapchains.puck) | built and retired, handed over at a frame boundary | the swapchain worker (`work`), the frame thread's side of the handover, the platform thread (`resized`) |
 | [`timing`](timing.puck) | when the surface says a frame was seen, and when a wait for a present came back, told to the pacer | the frame thread; `begin` with the swapchain that the worker builds |
 | [`pacer`](pacer.puck) | when each frame starts, from times alone: it imports nothing | the frame thread; `mode_cycle` the platform thread; `begin_display` the worker |
@@ -17,9 +17,35 @@ through the [Os](../os/os.puck) interface.
 over the memory asks for `size(Gpu.Block)` (the node's `Frames`, `room`; law `gpu/block`). A caller passes a module the blocks that the work
 touches, so a call says what it may write. There is no facade: the node calls the module whose work it wants done.
 
+**Ownership.** The platform thread opens before the helpers start and closes after they join. While they run, a resize can only request
+a check. The frame thread hands a swapchain to the worker by writing `go` after a failed acquire or a submitted frame. The worker
+publishes the next chain and its display before setting `built`. A timeout ends the wait, with the chain still in the worker's hands.
+The frame thread publishes a retiring chain's last use through `released`. The worker checks that word and the fences or timeline
+before taking the gate to destroy it. Aligned reads of those words follow [PIR §3.4](../../spec/pir.md). The gate covers recording and
+presenting. The handover covers building, which may outlast the gate.
+The worker fills the spare program slot after `Frames.spare_free`. It publishes the slot number before the scene number in
+`Frames.ready`. After three submissions of the new program the frame thread releases the previous slot.
+
+**Failed frames.** The frame thread retries recording into the same acquired image until submission consumes the semaphore.
+There is no second acquire, fence wait or handover in between. A failed attempt does not advance the node's count of frames in flight.
+When all 32 present fences are busy, the frame skips before acquiring. The next frame polls again. Closing drains the device and
+destroys even an unsubmitted image's chain and semaphore. The offscreen view uses its own command buffer, fence and world time,
+on the same thread as window recording.
+
+**Byte operations.** The driver or host writes output handles, shader sizes and counters through pointers. Vulkan names are C strings.
+The generated code clears complete structures and links their common headers. Drawing compares a 32-byte digest a word at a time,
+reads variable-length frame instructions and copies two variable-sized halves while the slot is pinned. Both threads use
+[the same slot header](../std/presents.puck). Push
+data is a byte range of raw words, fixed-point values or floats. The pacer clears whole records and ranks samples from arrays
+of different sizes. None of these operations counts out the layout of a Vulkan structure or the GPU block.
+
 **Vulkan's names.** A structure is `Vk.ImageCreateInfo`, its members as in C, a value `Vk.Format.r8g8b8a8_srgb`, a command
 `Vk.createImage(&d.vk, &info, out)`. `Vk.startImageCreateInfo(&info)` makes it all zero but its type, and `Vk.append(tail, next)` chains one
 after another. To use more of Vulkan, name it in `bootstrap/Vulkan/engine.txt` and run the tool; `vulkan/no-others` refuses what nothing uses.
+
+The list pins the full header version. An explicit registry of another version is refused. A named union requires one member
+with the union's size and alignment. Bit fields and nested arrays are refused with the member name. The SDK-dependent laws
+report missing prerequisites separately.
 
 **The shape of a call.** What one command is given lies in one struct on the stack of the function that makes the call
 (`PipelineCall`, `Submission`, `Presentation`), and a function that takes it by reference fills it and calls.
@@ -29,7 +55,9 @@ after another. To use more of Vulkan, name it in `bootstrap/Vulkan/engine.txt` a
 `gpu/calls` runs the node's own window code over a stand-in for the driver (`bootstrap/Laws/GpuStandIn.cs`), on any machine, and compares every
 call and every byte of every structure with [`spec/vectors/calls`](../../spec/vectors/README.md#calls). An edit that should change nothing
 changes no line; where one should, `--write-vectors` writes the recording again and the diff shows a reviewer which calls changed. The
-stand-in also refuses a wait for what nothing will signal, a fence reset while in flight, and anything not destroyed once before its device.
+stand-in also refuses a wait for what nothing will signal, a fence reset while in flight, a second acquire on a signalled semaphore, presenting the wrong acquired image, and anything that
+outlives its device. The failure laws in [GpuFailureLaws](../../bootstrap/Laws/GpuFailureLaws.cs) exercise refused calls, a late
+worker, a lost surface and the full fence pool.
 `gpu/pace-*`, `gpu/scanout-*`, `gpu/completions-*`, `gpu/no-clock-pace` and `gpu/startup-paced` run the pacer alone, and hold each of its
 decisions to a recorded digest; with `PUCK_PACER=<directory>` they write the decisions there, to compare with another revision's.
 `measure/gpu-frame` times a frame of the engine's own code. `gpu-win/` and `gpu-linux/` run on the device.
