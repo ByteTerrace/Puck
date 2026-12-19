@@ -39,8 +39,13 @@ Every frame begins `push rbp; mov rbp, rsp` and carries Windows unwind data made
 Windows thunks save xmm registers above the outgoing arguments. From 1 MiB on the displacement is in bytes in
 [`UWOP_SAVE_XMM128_FAR`](https://learn.microsoft.com/en-us/cpp/build/exception-handling-x64#struct-unwind_code) (`x86/last-word-over-the-edge`).
 
+**Startup.** CPUID packs its four words with SSE2, and direct lane reads use SSE2 too. `xcr0()` is a node-only
+XGETBV with ECX zero. It stays behind the source's OSXSAVE guard. The thunks use no AVX, so a machine that lacks it
+can still report the failure and exit.
+
 **Bits.** A rotate by a constant is `rorx` with an immediate, and any other `rol` or `ror` by `cl`, whose register is saved around it.
 `bswap` of a word that was just loaded, or that is then stored, is one `movbe` with the memory.
+`clmul` is a `movq` for each operand, `pclmulqdq`, and a `movq` and a `pextrq` back. It leaves the flags alone, so a chain of carries passes it.
 
 **Four words in a register.** A CPU `vec4<u32>` is one `xmm` register (SSE4.1, below x86-64-v3's floor) and two slots when it is spilled
 (`X64/Packed.cs`); every other vector is still its lanes. Operators have their packed instruction; what has none, such as a
@@ -100,7 +105,7 @@ has a bug for most of them, and `Laws/X64PassLaws.cs` a law.
 | | a value that comes to its last number has counted the turns | the sum is proved. Were it one that wraps, the answer would be the same: the first and the last number are of its type and each turn's lies between them, so no such sum wraps | `x86/loops-at-the-types-ends` |
 | `Joins` | a read may be made later | it has one use and moves down to it, never past a label or what changes its address. A write, call, atomic or zeroed buffer stops it, as does another read in node code (`spec/pir.md` §3.4). Only `lookup` has a proof that the read stays inside an immutable table, so only it may pass those memory operations. A raw index from a table can reach writable memory | `x86/index-beyond-a-table`, `x86/memory-in-order`, `x86/programs` |
 | | an operation may read memory for a register | it reads that operand once and exactly as wide as the word it was (`Operation.Takes`), and of two it reads the earlier first (`Slots`) | `x86/forms`, `atomic/` |
-| `Flags` | the carry flag outlives what stands between two steps | only loads, stores, moves, addresses and `mulx` may, and none of their instructions writes a flag | `x86/long-sums`, `x86/long-multiply` |
+| `Flags` | the carry flag outlives what stands between two steps | loads, stores, moves, addresses, `mulx` and `clmul` leave the flags alone | `x86/long-sums`, `x86/long-multiply`, `x86/wide-integers` |
 | the allocator | two ranges that never meet may share a register, also where one lies in the other's hole | liveness is exact for each block, and an operation n reads at 2n and writes at 2n + 1, so a result may take the register of an operand that ends there. The emitter therefore asks of every result whether it stands in an operand, or in an operand's address, that is still to be read (`In`) | `x86/programs`, every call watched |
 | | `rdx` is free where it is given out | `Emitter.TakesRdx` names each operation that writes it, and the emitter throws where one does that is not named | `x86/programs` |
 | | an address is a register and 32 bits | a buffer already has a displacement from `rbp`, a table or cell one from `rip`. `Memory` forms the excess in a register, counting each word of a pair or vector separately. After allocation `AddressOf` adds the frame offset too and counts from `rsp` if the sum falls below −2^31 | `x86/far-from-a-buffer`, `x86/last-word-over-the-edge` |

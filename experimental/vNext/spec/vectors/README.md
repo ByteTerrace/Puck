@@ -53,7 +53,7 @@ Of [arithmetic.md](../arithmetic.md): tables.
 | Vector | Expect | Shows |
 |---|---|---|
 | `add.txt` | every line | fixed add, sub, neg, abs, min, max, clamp: `<op> <type> <raw operands...> = <raw result>` (spec/arithmetic.md §2). |
-| `bits.txt` | every line | A word's bits (spec/arithmetic.md §3): `rotl\|rotr <type> <a> <n> = <result>`, `bswap\|popcount\|lzcnt\|tzcnt <type> <a> = <result>`. |
+| `bits.txt` | every line | A word's bits (spec/arithmetic.md §3): `rotl\|rotr <type> <a> <n> = <result>`, `bswap\|popcount\|lzcnt\|tzcnt <type> <a> = <result>`, `clmul u64 <a> <b> = <result>`, made by the plain loop of its definition. |
 | `convert.txt` | every line | Conversions (spec/arithmetic.md §2): `<op> <operand> = <result>`. |
 | `div.txt` | every line | fixed div: `div <type> <raw a> <raw b> = <raw result>`; result = RNE(a·65536 / b), saturated (spec/arithmetic.md §2). |
 | `int.txt` | every line | Integers (spec/arithmetic.md §3): `<op> <type> <a> [<b>] = <result>`; operations add sub mul, each plain (proved), .wrap or .sat; div rem (truncating); shl shr. |
@@ -539,10 +539,10 @@ Of [pir.md](../pir.md): PIR text, in `bootstrap/Pir/fixtures`.
 | `shape` | accept | The slice in PIR as spec/pir.md §7 gives it, with the rest step of 32a7ec74d2 (design/claude/core.md §9 is its dated first form). |
 | `stripes` | accept | A loop that ends early in one half of the picture and at its bound in the other, its carried values drawn as colours. |
 
-Laws beside one for each file: `pir/control-runs`, `pir/literals`, `pir/push-matches-layout`, `pir/slice-lowers-to-shape`, `pir/ssa-use-type`, `pir/tick-runs`.
+Laws beside one for each file: `pir/clmul`, `pir/control-runs`, `pir/literals`, `pir/push-matches-layout`, `pir/slice-lowers-to-shape`, `pir/ssa-use-type`, `pir/tick-runs`, `pir/xcr0`.
 
 ### std
 
 Of [release.md](../release.md): laws alone: std's hashes and signatures against .NET's and the outside references above.
 
-Laws: `std/p384-bench`, `std/p384-encodings`, `std/p384-references`, `std/p384-verify`, `std/sha256-bench`, `std/sha256-paths`, `std/sha384`, `std/sha384-bench`, `std/xxh3`.
+Laws: `std/p384-bench`, `std/p384-encodings`, `std/p384-references`, `std/p384-verify`, `std/processor-floor`, `std/processor-probe`, `std/sha256-bench`, `std/sha256-paths`, `std/sha384`, `std/sha384-bench`, `std/xxh3`.

@@ -12,7 +12,7 @@ public enum PackedOp : byte {
     Shuffle, Align, Halves,
     Select,
     /// <summary>The SHA extensions' three, and what cpuid leaves in its four registers.</summary>
-    Rnds2, Msg1, Msg2, CpuId,
+    Rnds2, Msg1, Msg2, CpuId, CpuLane,
 }
 
 /// <summary>
@@ -65,9 +65,13 @@ public sealed partial class Selector {
         return Operand.Reg(d);
     }
 
+    // A processor query and reads of its words have to work before we know whether SSE4.1 is available.
+    HashSet<int>? cpuResults;
+
     Operand LaneOf(Operand packed, int lane) {
         var d = made.New(Kind.U32);
-        Add(new Operation(Code.Packed, [d], [packed]) { PackedOp = PackedOp.Lane, Number = lane, Kind = Kind.U32 });
+        var op = lane != 0 && cpuResults?.Contains(packed.Register) == true ? PackedOp.CpuLane : PackedOp.Lane;
+        Add(new Operation(Code.Packed, [d], [packed]) { PackedOp = op, Number = lane, Kind = Kind.U32 });
         return Operand.Reg(d);
     }
 
@@ -150,6 +154,7 @@ public sealed partial class Selector {
                 return true;
             case CpuId c:
                 Give(c.Result, Pack(PackedOp.CpuId, 0, One(c.Leaf), One(c.Subleaf)));
+                (cpuResults ??= []).Add(One(c.Result).Register);
                 return true;
             default:
                 return false;
@@ -177,6 +182,11 @@ public sealed partial class Emitter {
             }
             case PackedOp.Store:
                 a.StoreAll(At(u[0]), ReadPacked(u[1], X14));
+                return;
+            case PackedOp.CpuLane:
+                a.Shuffle(X14, ReadPacked(u[0], X14), o.Number);
+                a.Move(Rax, X14);
+                Write(o.Defines[0], Rax);
                 return;
             case PackedOp.Lane: {
                 var d = Target(o.Defines[0], Rax);
@@ -233,10 +243,14 @@ public sealed partial class Emitter {
                 a.Move(R11, Gpr.Rcx);
                 ParallelMove.Emit(a, [(Spot.Of(Rax), SpotOf(u[0])), (Spot.Of(Gpr.Rcx), SpotOf(u[1]))]);
                 a.CpuId();
+                // SSE2: interleave the low dwords in each pair, then the two low qwords.
                 a.Move(X14, Rax);
-                a.Insert(X14, Gpr.Rbx, 1);
-                a.Insert(X14, Gpr.Rcx, 2);
-                a.Insert(X14, Rdx, 3);
+                a.Move(X15, Gpr.Rbx);
+                a.Packed(0x62, X14, X15); // punpckldq
+                a.Move(X15, Gpr.Rcx);
+                a.Move(Xmm.X0, Rdx);
+                a.Packed(0x62, X15, Xmm.X0);
+                a.Packed(0x6C, X14, X15); // punpcklqdq
                 a.Move(Gpr.Rbx, R10);
                 a.Move(Gpr.Rcx, R11);
                 Write(o.Defines[0], X14);

@@ -355,7 +355,7 @@ public static class X64Programs {
             }
             string r;
             if (t == "u64" && rng.Next(4) == 0) {
-                r = Def("u128", $"mul.wide %{(rng.Next(2) == 0 ? v : u)}, %{v}");
+                r = Def("u128", $"{Pick("mul.wide", "clmul")} %{(rng.Next(2) == 0 ? v : u)}, %{v}");
                 r = Def("u128", $"add.wrap %{r}, %{Def("u128", $"convert u128, %{(rng.Next(2) == 0 ? v : u)}")}");
                 r = Def("u64", $"wrap u64, %{r}");
             } else if (rng.Next(5) == 0) {
@@ -664,7 +664,7 @@ public static class X64Programs {
                     break;
                 case 14: {
                     var word = Pick("u64", "i64");
-                    Def(word == "u64" ? "u128" : "i128", $"mul.wide %{Value(word)}, %{Value(word)}");
+                    Def(word == "u64" ? "u128" : "i128", $"{(word == "u64" && rng.Next(2) == 0 ? "clmul" : "mul.wide")} %{Value(word)}, %{Value(word)}");
                     break;
                 }
                 case 15: {

@@ -404,6 +404,12 @@ public sealed class Parser {
                 }
                 return new Const(One(type), lanes.ToArray());
             }
+            case "clmul": {
+                var x = Use();
+                Expect(",");
+                var y = Use();
+                return new MultiplyWide(One(PType.Of(Kind.U128)), x, y, true);
+            }
             case "add" or "sub" or "mul" or "div" or "rem" or "min" or "max" or "and" or "or" or "xor" or "shl" or "shr" or "rotl" or "rotr": {
                 var mode = Mode.Proved;
                 if (Accept(".")) {
@@ -451,6 +457,7 @@ public sealed class Parser {
                 }
                 return new Sha256Step(One(PType.Vec(Kind.U32, 4)), step, words.ToArray());
             }
+            case "xcr0": return new Xcr0(One(PType.Of(Kind.U64)));
             case "cpuid": {
                 var leaf = Use();
                 Expect(",");
