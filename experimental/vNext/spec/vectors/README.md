@@ -432,7 +432,7 @@ Of [release.md](../release.md): text.
 | `refuse-world-order` | refuse REL06 | the worlds out of nonce order |
 | `refuse-worlds` | refuse REL32 | 49 worlds, and a launch takes 48 |
 
-Laws beside one for each file: `release/accept`, `release/build-high-s`, `release/canonical-parent`, `release/certificate-high-s`, `release/manifest-high-s`, `release/one-byte`, `release/refuse-signatures`, `release/selector`, `release/signature`, `release/signatures`, `release/signed`, `release/signing-settings`, `release/tool`.
+Laws beside one for each file: `release/accept`, `release/build-high-s`, `release/canonical-parent`, `release/certificate-high-s`, `release/install-utf8`, `release/manifest-high-s`, `release/one-byte`, `release/refuse-signatures`, `release/selector`, `release/signature`, `release/signatures`, `release/signed`, `release/signing-settings`, `release/tool`.
 
 ### ecdsa-p384-sha384
 
