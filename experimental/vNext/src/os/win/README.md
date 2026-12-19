@@ -59,10 +59,10 @@ DWM's own timing does not do: it is [of the desktop as a whole](https://learn.mi
 and its refreshes ran fast and off the display's.
 Whether the refresh varies is asked of the driver once a second. The present mode is fifo, and with it the driver varies the refresh by
 itself, where the player's settings allow it and nothing lies over the window. NVIDIA's library says whether it does so now
-([NvAPI_Disp_GetVRRInfo](https:\/\/docs.nvidia.com\/nvapi\/struct__NV__GET__VRR__INFO__V1.html), `bIsVRREnabled`). Intel's and AMD's say only
+([NvAPI_Disp_GetVRRInfo](https://docs.nvidia.com/nvapi/struct__NV__GET__VRR__INFO__V1.html), `bIsVRREnabled`). Intel's and AMD's say only
 whether the monitor could, so a display on those counts as fixed, which costs nothing while frames keep up with it.
-Open: [VK_EXT_present_timing](https:\/\/docs.vulkan.org\/refpages\/latest\/refpages\/source\/VkSwapchainTimingPropertiesEXT.html) has the same
-word for every driver, once they offer it. Not seen: a display that varies, a second monitor, AMD.
+Open: [VK_EXT_present_timing](https://docs.vulkan.org/refpages/latest/refpages/source/VkSwapchainTimingPropertiesEXT.html) has the same
+word for every driver, once they offer it. Not seen: a display that varies, a second monitor, AMD or Intel.
 
 
 ## Window check
