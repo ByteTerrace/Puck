@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using Puck.Formats;
 
@@ -12,10 +13,71 @@ namespace Puck.Laws;
 /// sees is the node's log on the stub's output: its frame reports (frames.puck) every 300 frames.
 /// </summary>
 public static partial class Step4LinuxLaws {
-    [GeneratedRegex(@"^frames: (\d+) in (\d+) ms, call-to-call mean (\d+) us, longest (\d+) us, (\d+) over one refresh by 1 ms; shown tick (\d+) pos (-?\d+) (-?\d+)$")]
+    [GeneratedRegex(@"^frames: (\d+) in (\d+) ms, call-to-call mean (\d+) us, longest (\d+) us, (\d+) over one refresh by 1 ms; shown tick (\d+) pos (-?\d+) (-?\d+); extent (\d+)x(\d+) builds (\d+)$")]
     private static partial Regex FrameReport();
 
-    sealed record Report(int Frames, int Ms, int MeanUs, int LongestUs, int Late, ulong Tick, long X, long Y);
+    sealed record Report(int Frames, int Ms, int MeanUs, int LongestUs, int Late, ulong Tick, long X, long Y, int Width, int Height, int Builds);
+
+    /// <summary>Another client of the X server, as a person dragging the window's frame is: it finds the node's window by its
+    /// name and asks for a size.</summary>
+    static unsafe class X {
+        [DllImport("libxcb.so.1")] static extern nint xcb_connect(nint display, nint screen);
+        [DllImport("libxcb.so.1")] static extern void xcb_disconnect(nint c);
+        [DllImport("libxcb.so.1")] static extern nint xcb_get_setup(nint c);
+        [DllImport("libxcb.so.1")] static extern Iterator xcb_setup_roots_iterator(nint setup);
+        [DllImport("libxcb.so.1")] static extern uint xcb_query_tree(nint c, uint window);
+        [DllImport("libxcb.so.1")] static extern nint xcb_query_tree_reply(nint c, uint cookie, nint e);
+        [DllImport("libxcb.so.1")] static extern uint* xcb_query_tree_children(nint reply);
+        [DllImport("libxcb.so.1")] static extern int xcb_query_tree_children_length(nint reply);
+        [DllImport("libxcb.so.1")] static extern uint xcb_get_property(nint c, byte delete, uint window, uint property, uint type, uint offset, uint length);
+        [DllImport("libxcb.so.1")] static extern nint xcb_get_property_reply(nint c, uint cookie, nint e);
+        [DllImport("libxcb.so.1")] static extern nint xcb_get_property_value(nint reply);
+        [DllImport("libxcb.so.1")] static extern int xcb_get_property_value_length(nint reply);
+        [DllImport("libxcb.so.1")] static extern uint xcb_configure_window(nint c, uint window, ushort mask, uint* values);
+        [DllImport("libxcb.so.1")] static extern int xcb_flush(nint c);
+        [DllImport("libc", EntryPoint = "free")] static extern void free(nint p);
+        [StructLayout(LayoutKind.Sequential)] struct Iterator { public nint Data; public int Rem; public int Index; }
+
+        static string? Name(nint c, uint w) {
+            var reply = xcb_get_property_reply(c, xcb_get_property(c, 0, w, 39, 31, 0, 16), 0);    // WM_NAME, STRING
+            if (reply == 0) {
+                return null;
+            }
+            var name = Marshal.PtrToStringUTF8(xcb_get_property_value(reply), xcb_get_property_value_length(reply));
+            free(reply);
+            return name;
+        }
+
+        /// <summary>Asks the window named name for width x height; false when there is no such window.</summary>
+        public static bool Resize(string name, uint width, uint height) {
+            var c = xcb_connect(0, 0);
+            try {
+                var root = *(uint*)xcb_setup_roots_iterator(xcb_get_setup(c)).Data;
+                var tree = xcb_query_tree_reply(c, xcb_query_tree(c, root), 0);
+                if (tree == 0) {
+                    return false;
+                }
+                var children = xcb_query_tree_children(tree);
+                var n = xcb_query_tree_children_length(tree);
+                uint found = 0;
+                for (var i = 0; i < n && found == 0; i++) {
+                    if (Name(c, children[i]) == name) {
+                        found = children[i];
+                    }
+                }
+                free(tree);
+                if (found == 0) {
+                    return false;
+                }
+                var values = stackalloc uint[] { width, height };
+                xcb_configure_window(c, found, 0x4 | 0x8, values);
+                xcb_flush(c);
+                return true;
+            } finally {
+                xcb_disconnect(c);
+            }
+        }
+    }
 
     [Law("step4/linux", Slow = true)]
     public static void Linux() {
@@ -47,7 +109,7 @@ public static partial class Step4LinuxLaws {
                     var m = FrameReport().Match(l);
                     if (m.Success && !reports.Any(r => r.Tick == ulong.Parse(m.Groups[6].Value, CultureInfo.InvariantCulture))) {
                         int I(int g) => int.Parse(m.Groups[g].Value, CultureInfo.InvariantCulture);
-                        reports.Add(new Report(I(1), I(2), I(3), I(4), I(5), ulong.Parse(m.Groups[6].Value, CultureInfo.InvariantCulture), long.Parse(m.Groups[7].Value, CultureInfo.InvariantCulture), long.Parse(m.Groups[8].Value, CultureInfo.InvariantCulture)));
+                        reports.Add(new Report(I(1), I(2), I(3), I(4), I(5), ulong.Parse(m.Groups[6].Value, CultureInfo.InvariantCulture), long.Parse(m.Groups[7].Value, CultureInfo.InvariantCulture), long.Parse(m.Groups[8].Value, CultureInfo.InvariantCulture), I(9), I(10), I(11)));
                     }
                 }
                 if (done()) {
@@ -65,9 +127,17 @@ public static partial class Step4LinuxLaws {
             pad.Emit(0, 0, 0);
             Assert.True(Wait(() => reports.Count >= 3, 20_000), $"two more reports; the log: {string.Join(" | ", lines)}");
             var moved = reports[^1];
+            // The window resized as a person would: the platform thread sees the size, gpu's worker rebuilds the swapchain,
+            // and frames present through it.
+            Assert.True(X.Resize("puck", 960, 540), "the node's window, named puck, is on the X server");
+            Assert.True(Wait(() => reports.Count >= 5, 20_000), $"two more reports after the resize; the log: {string.Join(" | ", lines)}");
+            var resized = reports[^1];
             foreach (var r in reports) {
-                Console.WriteLine($"step4: {r.Frames} frames in {r.Ms} ms, call-to-call mean {r.MeanUs} us, longest {r.LongestUs} us, {r.Late} over one refresh by 1 ms; shown tick {r.Tick} pos {r.X / 65536.0:F3} {r.Y / 65536.0:F3}");
+                Console.WriteLine($"step4: {r.Frames} frames in {r.Ms} ms, call-to-call mean {r.MeanUs} us, longest {r.LongestUs} us, {r.Late} over one refresh by 1 ms; shown tick {r.Tick} pos {r.X / 65536.0:F3} {r.Y / 65536.0:F3}; extent {r.Width}x{r.Height}, {r.Builds} swapchains built");
             }
+            Assert.Equal((960, 540), (resized.Width, resized.Height), "the swapchain follows the window to 960 x 540");
+            Assert.True(resized.Builds > moved.Builds, $"the worker rebuilt it ({moved.Builds}, then {resized.Builds} swapchains built)");
+            Assert.True(resized.Tick > moved.Tick, "the world ticks on through the resize");
             Assert.True(moved.Tick > still.Tick, $"the world ticks on while frames present (tick {still.Tick}, then {moved.Tick})");
             Assert.True(moved.X > still.X, $"the shape moves right with the stick: pos x {still.X / 65536.0:F3}, then {moved.X / 65536.0:F3}");
             Assert.True(reports.All(r => r.MeanUs is > 15_000 and < 18_500), $"frames come at the display's rate: means {string.Join(" ", reports.Select(r => r.MeanUs))} us");

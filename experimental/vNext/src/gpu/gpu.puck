@@ -1881,6 +1881,9 @@ export fn extent(gpu: ptr) -> u64 {
   return (u64(load(u32, chain(gpu, k) + c_width)) << 32) | u64(load(u32, chain(gpu, k) + c_height))
 }
 
+/// How many swapchains have been built, for reports.
+export fn swapchains_built(gpu: ptr) -> u32 { return load(u32, gpu + builds) }
+
 /// Shuts down: the device idle (only here), then everything destroyed in reverse order.
 export fn close(host: Host, gpu: ptr) -> u32 {
   let d = dev(gpu)

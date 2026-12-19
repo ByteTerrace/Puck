@@ -170,7 +170,8 @@ export fn frame(host: Host, area: ptr, number: u64, region: ptr, scene_schema: p
 }
 
 /// Counts a presented frame, and every 300 says so in the log: frames: <n> in <ms> ms, call-to-call mean <us> us, longest
-/// <us> us, <k> over one refresh by 1 ms; shown tick <t> pos <x> <y> (the newest slot's first two fixed, raw).
+/// <us> us, <k> over one refresh by 1 ms; shown tick <t> pos <x> <y> (the newest slot's first two fixed, raw); extent <w>x<h>
+/// builds <n> (the swapchain's).
 fn counted_frame(host: Host, area: ptr, now: u64, region: ptr, present: u32, rate: u32) {
   let before = load(u64, word(area, last_at))
   store(u64, word(area, last_at), now)
@@ -211,6 +212,13 @@ fn counted_frame(host: Host, area: ptr, now: u64, region: ptr, present: u32, rat
   at = signed(out, at, x)
   at = text(out, at, " ")
   at = signed(out, at, y)
+  let e = Gpu.extent(gpu(area))
+  at = text(out, at, "; extent ")
+  at = digits(out, at, e >> 32)
+  at = text(out, at, "x")
+  at = digits(out, at, e & 0xFFFFFFFF)
+  at = text(out, at, " builds ")
+  at = digits(out, at, u64(Gpu.swapchains_built(gpu(area))))
   host.log(out, u64(min(at, 500)))
   store(u64, word(area, counted), 0)
   store(u64, word(area, longest), 0)
