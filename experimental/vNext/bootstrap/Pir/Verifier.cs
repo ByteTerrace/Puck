@@ -248,6 +248,7 @@ public static class Verifier {
                         Define(p);
                     }
                     var n = (Next)Region(l.Body.Body, "loop");
+                    Require.That(!l.Ends || n.While is not null, "PIR07", $"{Where}: 'ends' requires a 'while' condition on next");
                     Matches(n.Values, carried.Select(c => c.Type), "next's values");
                     Require.That(n.While is null || n.While.Type == PType.Bool, "PIR04", $"{Where}: next's 'while' is {n.While?.Type}, not bool");
                     scopes.RemoveAt(scopes.Count - 1);
