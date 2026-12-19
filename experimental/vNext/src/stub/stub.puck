@@ -219,8 +219,7 @@ entry(start: ptr) -> u32 {
   }
   if u64(server) != 0 {
     // A trial runs the release it was staged with: a head that has moved since is the next launch's.
-    let updated = if trial then 0
-        else update(root = a, server = server, selected = selected, plays = plays, played = played)
+    let updated = if trial then 0 else update(root = a, server = server, selected = selected)
     if updated == 2 { return 2 }
   }
   return launch_installed(
@@ -685,29 +684,15 @@ fn same_release(a: &Records.Record, b: &Records.Record) -> bool {
 // The update (spec/release.md §3 and §5): the channel's head, accepted, its closure fetched, the install record
 // rewritten; 0 to run the installed release (nothing new, or a head refused), 1 to run the accepted one, 2 when a new
 // stub for this platform is staged as the record's trial, for the selector to restart into.
-fn update(root: ptr, server: ptr, selected: ptr, plays: ptr, played: u32) -> u32 {
+fn update(root: ptr, server: ptr, selected: ptr) -> u32 {
   if not trial_waits(root = root) {
-    return update_from(
-      root = root,
-      server = server,
-      selected = selected,
-      plays = plays,
-      played = played,
-      waiting = false,
-    )
+    return update_from(root = root, server = server, selected = selected, waiting = false)
   }
   // Another copy of the game is trying it: the record is its to change until that is settled.
   let trial = Cas.take_trial(root = root)
   if trial == 0 { return 0 }
   // Nobody is: it could not be placed or started when it was last to be tried. It stands until it can, or until a later release takes its place.
-  let code = update_from(
-    root = root,
-    server = server,
-    selected = selected,
-    plays = plays,
-    played = played,
-    waiting = true,
-  )
+  let code = update_from(root = root, server = server, selected = selected, waiting = true)
   Os.close(file = trial)
   return code
 }
@@ -718,7 +703,7 @@ fn trial_waits(root: ptr) -> bool {
 }
 
 // The update; waiting says the trial the record may have is this program's to replace.
-fn update_from(root: ptr, server: ptr, selected: ptr, plays: ptr, played: u32, waiting: bool) -> u32 {
+fn update_from(root: ptr, server: ptr, selected: ptr, waiting: bool) -> u32 {
   let r = stack(Records.Record)
   if not Records.read(root = root, to = &r) { return 0 }
   let running = address(r.active)
@@ -798,7 +783,8 @@ fn update_from(root: ptr, server: ptr, selected: ptr, plays: ptr, played: u32, w
   }
   let fresh = stack(Records.Record)
   Bytes.copy(to = address(fresh), from = address(r), count = size(Records.Record))
-  let unfit = give_worlds(r = &fresh, text = latest, size = size, plays = plays, played = played)
+  // A replay substitutes a world for one launch only. The release must fit on the next ordinary launch too.
+  let unfit = give_worlds(r = &fresh, text = latest, size = size, plays = null, played = 0)
   if unfit != null {
     say(text = unfit)
     say(text = "; running the installed release\n")
@@ -857,7 +843,7 @@ fn update_from(root: ptr, server: ptr, selected: ptr, plays: ptr, played: u32, w
       Bytes.copy(to = address(fresh.manifest), from = accepted_name, count = 32)
       fresh.sequence = load(u64, m + 16)
       // A full disk immediately after publication must not strand a release without its new worlds.
-      if give_worlds(r = &fresh, text = latest, size = size, plays = plays, played = played) != null { return 0 }
+      if give_worlds(r = &fresh, text = latest, size = size, plays = null, played = 0) != null { return 0 }
     }
     replaced = Records.replace(root = root, r = &fresh)
     if replaced != Records.Replaced.changed { break }
