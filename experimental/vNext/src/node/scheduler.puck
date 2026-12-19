@@ -1636,7 +1636,7 @@ export fn swapchain_thread(host: Host, node: &State, argument: u64) -> u32 {
 
 // The platform thread opens the window and gpu before starting the other two. argument is run's ordinal.
 export fn platform_thread(host: Host, node: &State, argument: u64) -> u32 {
-  if Frames.open(host, window_area()) {
+  if Frames.open(host, window_area(), events()) {
     let run_ordinal = u32(argument & 0xffff)
     var helpers: u32 = 0
     if host.thread(wrap(run_ordinal + 2), 0, 1048576) != 0 {
