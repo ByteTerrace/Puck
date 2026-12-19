@@ -161,7 +161,9 @@ for good. `vkWaitForPresent2KHR` can. Present ids count from 1 and never start a
 - **Nothing known:** frames start at once, and the wait for `n - 1` paces them, one a refresh; without present_wait2, acquire does. They then move
   as unevenly as those returns come, some 3 ms under KWin.
 - **The queue's bound.** After each present the frame thread waits (100 ms at most) for `n - 2`, and for one earlier still for each whole
-  cycle that returns lag. A swapchain's first four presents are waited for themselves, so that a lag is seen with no queue in it.
+  cycle that returns lag. A swapchain's first four presents are waited for themselves, so that a lag is seen with no queue in it. Where a
+  return comes more than half a cycle after its refresh each of the four costs one, at the start and after a resize; with the last swapchain's lag
+  kept instead, one whose own lag differs could queue a frame until the next resize.
 - **No image:** a driver may give a minimized window no image (NVIDIA on Windows) or go on giving them (Intel). Without one the frame thread
   tries again at its next start or, where nothing is known of the display, every 16 ms after the first (`os-win/minimized-silent`).
 
