@@ -91,6 +91,9 @@ public sealed class Interpreter(Module module, byte[] memory) {
             case MultiplyWide m:
                 Set(m.Result, [m.Carryless ? Int.Carryless(V(m.A)[0], V(m.B)[0]) : V(m.A)[0] * V(m.B)[0]]);
                 break;
+            case Checksum c:
+                Set(c.Result, [Int.Crc32(V(c.State)[0], V(c.Word)[0])]);
+                break;
             case Carry c: {
                 var exact = c.Borrow ? V(c.A)[0] - V(c.B)[0] - V(c.In)[0] : V(c.A)[0] + V(c.B)[0] + V(c.In)[0];
                 Set(c.Result, [Int.Wrap(IntType.U64, exact)]);

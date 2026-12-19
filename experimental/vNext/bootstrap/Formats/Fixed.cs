@@ -316,6 +316,15 @@ public static class Int {
         return r;
     }
 
+    /// <summary>CRC-32C's state after eight more bytes, the lowest first: the remainder by the polynomial 0x1EDC6F41, written with its bits the other way round. Nothing is turned over before or after.</summary>
+    public static BigInteger Crc32(BigInteger h, BigInteger x) {
+        var r = Word(IntType.U64, x) ^ Word(IntType.U32, h);
+        for (var i = 0; i < 64; i++) {
+            r = r >> 1 ^ ((r & 1) != 0 ? 0x82F63B78UL : 0);
+        }
+        return r;
+    }
+
     /// <summary>How many bits are one.</summary>
     public static BigInteger Ones(IntType t, BigInteger a) {
         var n = 0;

@@ -29,6 +29,7 @@ public static class X64Laws {
                 sb.Append(Pure($"from_{i}_{t}", $"%a: {i}", t, $"  %r = convert {t}, %a\n"));
             }
         }
+        sb.Append(Pure("crc32", "%a: u32, %b: u64", "u32", "  %r = crc32 %a, %b\n"));
         sb.Append(Pure("narrow", "%a: fixed", "fixed32", "  %r = narrow fixed32, %a\n"));
         sb.Append(Pure("widen", "%a: fixed32", "fixed", "  %r = convert fixed, %a\n"));
         foreach (var t in Ints) {
@@ -125,6 +126,7 @@ public static class X64Laws {
                         "to-fixed" => ("widen", "fixed", a[1..]),
                         "round" or "floor" => ($"{a[0]}_{a[1]}", "i64", a[2..]),
                         "snorm16" => ("snorm_fixed", "fixed", a[1..]),
+                        "crc32" => ("crc32", "u32", a[2..]),
                         "from-int" => (I(a[2]) < long.MinValue || I(a[2]) > long.MaxValue ? $"from_u64_{a[1]}" : $"from_i64_{a[1]}", a[1], a[2..]),
                         _ => ($"{a[0].Replace('.', '_')}_{a[1]}", a[1], a[2..]),
                     };

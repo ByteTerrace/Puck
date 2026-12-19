@@ -639,6 +639,10 @@ public sealed class Lowering {
                     var (a, b) = (One(p.A), One(p.B));
                     return [Emit(v => new MultiplyWide(v, a, b, p.Carryless), "t", p.Type.Held!)];
                 }
+                case ChecksumStep c: {
+                    var (state, word) = (One(c.State), One(c.Word));
+                    return [Emit(v => new Checksum(v, state, word), "t", PType.Of(Kind.U32))];
+                }
                 case ShaStep h: {
                     var words = h.Words.Select(One).ToArray();
                     return [Emit(v => new Sha256Step(v, h.Op, words), "t", h.Type.Held!)];

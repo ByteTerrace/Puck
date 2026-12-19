@@ -167,6 +167,34 @@ public static unsafe class BitLaws {
         }
     }
 
+    /// <summary>crc32 in the language: RFC 3720's example by words, a constant, and the refusals.</summary>
+    [Law("front/crc32")]
+    public static void Checksums() {
+        var m = Lowered("""
+            module Sums
+            const first: u32 = crc32(0xFFFFFFFF, 0)
+            export fn rising(p: ptr) -> u32 {
+              var h: u32 = 0xFFFFFFFF
+              for i in 0..4 { h = crc32(h, load(u64, p + u64(i) * 8)) }
+              return ~h
+            }
+            export fn told() -> u32 { return first }
+            """);
+        using var native = Native.Load(m, ["rising", "told"]);
+        fixed (byte* p = Enumerable.Range(0, 32).Select(i => (byte)i).ToArray()) {
+            Assert.Equal(0x46dd794eL, native.Call("rising", (nint)p), "the 32 bytes 0 to 31 (RFC 3720, appendix B.4)");
+        }
+        Assert.Equal((long)BitOperations.Crc32C(uint.MaxValue, 0UL), native.Call("told"), "a constant");
+        foreach (var (body, code, mended) in new[] {
+            ("fn f(h: u64, x: u64) -> u32 { return crc32(h, x) }", "T001", "crc32(u32(h), x)"), ("fn f(h: u32, x: u32) -> u32 { return crc32(h, x) }", "T001", "crc32(h, u64(x))"),
+            ("fn f(h: u32) -> u32 { return crc32(h) }", "T018", "crc32(h, 0)"), ("fn f(h: u32, x: u64) -> u64 { return crc32(h, x) }", "T001", "u64(crc32(h, x))"),
+        }) {
+            var c = FrontLaws.Compile($"module M\n{body}\n");
+            Assert.Equal(code, c.Diagnostics[0].Code, $"{body}: {string.Join("\n", c.Diagnostics)}");
+            Assert.True(Diagnostics.Apply(c.Diagnostics[0].Source, c.Diagnostics).Contains(mended, StringComparison.Ordinal), $"{body} mends to {mended}:\n{Diagnostics.Apply(c.Diagnostics[0].Source, c.Diagnostics)}");
+        }
+    }
+
     /// <summary>The product without carries in the language: a constant, what its range proves, a tick that calls it, and the refusals.</summary>
     [Law("front/clmul")]
     public static void Carryless() {

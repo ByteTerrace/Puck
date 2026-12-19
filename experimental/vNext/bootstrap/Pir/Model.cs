@@ -83,6 +83,12 @@ public sealed record MultiplyWide(Value Result, Value A, Value B, bool Carryless
     public override IEnumerable<Value> Uses => [A, B];
 }
 
+/// <summary>CRC-32C of a state, a u32, and the eight bytes of a u64 after it (spec/arithmetic.md §3).</summary>
+public sealed record Checksum(Value Result, Value State, Value Word) : Instr {
+    public override IEnumerable<Value> Defines => [Result];
+    public override IEnumerable<Value> Uses => [State, Word];
+}
+
 /// <summary>
 /// One step of an addition or, when <see cref="Borrow"/>, a subtraction longer than a word (spec/pir.md §3.5): <c>a + b + in</c>
 /// or <c>a - b - in</c> on u64, its low 64 bits and what it carries out or borrows.

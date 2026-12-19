@@ -11,7 +11,7 @@ public static class EffectLaws {
     static readonly (string Instruction, string In)[] Holds = [
         ("%x = const f32 1", "floats present node gpu"), ("%x = load u32, %p + 0", "sim present node"), ("store %one, %p + 0", "sim present node"),
         ("%x = const u64 1", Cpu), ("%x = const fixed 1", Cpu), ("%x = lookup u32, @t, %one", Cpu), ("%x = rem %two, %two", Cpu), ("%x = rem %one, %one", $"{Cpu} gpu"),
-        ("%x = mul.wide %w, %w", Cpu), ("%x = clmul %w, %w", Cpu), ("%x, %y = add.carry %w, %w, %no", Cpu),
+        ("%x = mul.wide %w, %w", Cpu), ("%x = clmul %w, %w", Cpu), ("%x = crc32 %one, %w", Cpu), ("%x, %y = add.carry %w, %w, %no", Cpu),
         ("%x = stack 16", Node), ("%x = address @t", Node), ("%x = address @c", Node), ("%x = convert u64, %p", Node), ("%x = convert ptr, %w", Node),
         ("%x = atomic.add u32, %p + 0, %one", Node), ("%x = callptr puck %p() -> (u32)", Node), ("%x = cpuid %one, %one", Node), ("%x = xcr0", Node),
         ("%x = sha256.rnds2 %v, %v, %v", Node), ("%x = sha256.msg1 %v, %v", Node), ("%x = sha256.msg2 %v, %v", Node),
@@ -65,7 +65,7 @@ public static class EffectLaws {
 
     /// <summary>A number from a number, and what it does beside.</summary>
     static readonly (string Of, Fact Does)[] Does = [
-        ("$ & 7", Fact.None), ("if f32($) > 0.5 then 1 else 0", Fact.Floats), ("if f32(3) > 0.5 then $ else 0", Fact.Floats), ("i32(i64($) & 1)", Fact.Wide), ("i32(clmul(3, 5) & 1)", Fact.Wide), ("i32(load(u32, null) & 1)", Fact.Node),
+        ("$ & 7", Fact.None), ("if f32($) > 0.5 then 1 else 0", Fact.Floats), ("if f32(3) > 0.5 then $ else 0", Fact.Floats), ("i32(i64($) & 1)", Fact.Wide), ("i32(clmul(3, 5) & 1)", Fact.Wide), ("i32(crc32(3, 5) & 1)", Fact.Wide), ("i32(load(u32, null) & 1)", Fact.Node),
         ("i32(load(u32, stack(16)) & 1)", Fact.Node), ("i32(load(vec4<u32>, null).x & 1)", Fact.Node), ("i32(cpuid(0, 0).x & 1)", Fact.Node), ("i32(wrap(u32(xcr0())) & 1)", Fact.Node),
         ("i32(sha256_rnds2((1, 2, 3, 4), (1, 2, 3, 4), (1, 2, 3, 4)).x & 1)", Fact.Node), ("i32(sha256_msg1((1, 2, 3, 4), (1, 2, 3, 4)).x & 1)", Fact.Node), ("i32(sha256_msg2((1, 2, 3, 4), (1, 2, 3, 4)).x & 1)", Fact.Node),
         ("if f32($) > 0.5 then i32(load(u32, null) & 1) else 0", Fact.Floats | Fact.Node),

@@ -188,6 +188,8 @@ static class Joins {
                 return o.Uses[0].IsConstant || o.Uses[1].IsConstant ? [] : o.Arith == Arith.Sub ? [(1, false)] : [(1, false), (0, true)];
             case Code.MultiplyWide:
                 return [(1, false), (0, false)];
+            case Code.Checksum:
+                return [(1, false)];
             case Code.Carry:
                 return o.Arith == Arith.Add ? [(1, false), (0, true)] : [(1, false)];
             case Code.Convert:

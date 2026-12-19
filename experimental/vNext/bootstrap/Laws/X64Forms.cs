@@ -67,6 +67,7 @@ public static unsafe class X64Forms {
             yield return new($"mul.wide {Word(word)}", "mul.wide %x, %y", PType.Of(wide), [PType.Of(word), PType.Of(word)], Fit.Any);
         }
         yield return new("clmul u64", "clmul %x, %y", PType.Of(Kind.U128), [PType.Of(Kind.U64), PType.Of(Kind.U64)], Fit.Any);
+        yield return new("crc32", "crc32 %x, %y", PType.Of(Kind.U32), [PType.Of(Kind.U32), PType.Of(Kind.U64)], Fit.Any);
     }
 
     static bool Stands(Form f) {

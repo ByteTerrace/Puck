@@ -195,7 +195,7 @@ static class Flags {
     static bool Keeps(Operation o) => o.Code switch {
         Code.Load or Code.Store or Code.Moves or Code.AddressOf or Code.Address => true,
         Code.MultiplyWide => o.Kind == Kind.U64,
-        Code.MultiplyCarryless => true,
+        Code.MultiplyCarryless or Code.Checksum => true,
         _ => false,
     };
 }
@@ -269,6 +269,22 @@ public sealed partial class Emitter {
         a.MoveWord(low, Xmm.X14);
         a.HighWord(high, Xmm.X14);
         WritePair(o, low, high);
+    }
+
+    /// <summary>A checksum's step, which changes the register its state is in.</summary>
+    void Checksum(Operation o) {
+        var (state, word) = (o.Uses[0], o.Uses[1]);
+        var d = Target(o.Defines[0], Rax);
+        if (In(word, d) && !Is(state, d)) {
+            d = Rax;
+        }
+        Into(d, state);
+        if (word.IsMemory) {
+            a.Crc32(d, At(word));
+        } else {
+            a.Crc32(d, Read(word, R11));
+        }
+        Write(o.Defines[0], d);
     }
 
     void WritePair(Operation o, Gpr low, Gpr high) => ParallelMove.Emit(a, [(SpotOf(o.Defines[0]), Spot.Of(low)), (SpotOf(o.Defines[1]), Spot.Of(high))]);
