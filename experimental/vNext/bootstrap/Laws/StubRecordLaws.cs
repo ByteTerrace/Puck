@@ -323,12 +323,25 @@ public static partial class StubLaws {
             Checkpoints = Enumerable.Range(0, 120).Select(i => new InstalledCheckpoint(Name("world", i), Name("new", i)) { Older = Name("old", i), Aside = Name("aside", i) })
                 .OrderBy(c => c.World.ToString(), StringComparer.Ordinal).ToArray(),
         };
+        var utf8 = small with {
+            Worlds = new[] {
+                new InstalledWorld("a", $"{1:x32}", Name("world", 191)),
+                new InstalledWorld(new string('b', 64), $"{2:x32}", Name("world", 192)),
+                new InstalledWorld(new string('\u00e9', 32), $"{3:x32}", Name("world", 193)),
+                new InstalledWorld("\uff01", $"{4:x32}", Name("world", 194)),
+                new InstalledWorld("\U0001f30d", $"{5:x32}", Name("world", 195)),
+            },
+        };
         static string Lines(InstallRecord r) => r.Text[..^72];  // its last line apart
         Assert.Equal(250, Lines(full).Count(c => c == '\n'), "the lines of the largest record");
         Assert.Equal(270, Lines(full).Split('\n').Max(l => l.Length), "its longest line");
         Assert.Equal(full.Text, InstallRecord.Parse(full.Text).Text, "the largest record as Formats reads it");
+        Assert.Equal(utf8.Text, InstallRecord.Parse(utf8.Text).Text, "UTF-8 families as Formats reads them");
         foreach (var (what, text, says) in new[] {
             ("the largest record", Lines(full), ""),
+            ("UTF-8 families", Lines(utf8), ""),
+            ("UTF-8 family too long", Lines(small with { Worlds = new[] { new InstalledWorld("a" + new string('\u00e9', 32), new string('0', 32), Name("world", 200)) } }), "/install: its lines are not an install record's"),
+            ("UTF-8 worlds out of byte order", Lines(small with { Worlds = new[] { new InstalledWorld("\U0001f30d", new string('0', 32), Name("world", 201)), new InstalledWorld("\uff01", new string('0', 32), Name("world", 202)) } }), "/install: its lines are not an install record's"),
             ("251 lines", Lines(full with { Server = null }) + "server 1.2.3.4:5\nx\n", "/install: its lines are not an install record's"),
             ("a line too long", Lines(small).Replace("channel ", "channel " + new string('x', 270), StringComparison.Ordinal), "/install: its lines are not an install record's"),
             ("a last line with no end", "x\nx", "/install: it is damaged: its last line is not 'record' and the SHA-256 of the lines before it"),
