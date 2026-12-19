@@ -24,7 +24,7 @@ public static partial class FrontLaws {
           height = clamp(height + step, -1, 1)
         }
         pass paint: graphics(screen, clear = (0, 0, 0, 1)) {
-          push { at2: float32x2 = (shown(offset), shown(height)),
+          read { at2: float32x2 = (shown(offset), shown(height)),
                  ink: float32x4 = (0, 1, 1, 1) }
           vertex(i: vertex_index) -> position {
             (corner(i) + at2, 0, 1)
@@ -140,7 +140,6 @@ public static partial class FrontLaws {
         ("T011", Lift, "height = clamp", "count = primes height = clamp"), ("T012", Stub, "message: u32", "message: fixed64x2"), ("N001", Lift, "at: fixed64x2 =", "at: vec2 ="), ("N001", Kinds, "uses: Kinds.Use size2: u64 from width", "uses: Kinds.Use size2: vec2<u64> from width"), ("T014", Lift, "count: i32 = 0", "count: pool = 0"),
         ("T015", Lift, "const stride: fixed64 = 0.01", "const stride: Pair = 0.01"), ("T016", Lift, "[2, 3, 5]", "[2, 3]"), ("T016", Lift, "[2, 3, 5]", "(2, 3, 5)"), ("S010", Lift, "height + step", "height + (if on or on and on then step else 0)"), ("T017", Stub, "fn add(a: u32,", "fn add(v: fixed64x2, a: u32,"), ("T018", Lift, ", -1, 1)\n", ", -1)\n"),
         ("N001", Lift, "height + step", "wide(height) + step"), ("T019", Stub, "return sum & 255", "return abs(sum) & 255"), ("T020", Lift, "height + step", "height[0] + step"), ("T021", Lift, "height = clamp", "let p = Pair(a = 1) height = clamp"), ("T022", Lift, "height = clamp", "height height = clamp"), ("T022", Lift, "{ return x * 2 }", "{ x * 2 }"), ("T022", Stub, "sum = wrap(sum + table[i]) }", "sum = wrap(sum + table[i]) sum }"),
-        ("T023", Lift, "ink: float32x4 =", "a1: float32x4 = (0, 0, 0, 0), a2: float32x4 = (0, 0, 0, 0), a3: float32x4 = (0, 0, 0, 0), a4: float32x4 = (0, 0, 0, 0), a5: float32x4 = (0, 0, 0, 0), a6: float32x4 = (0, 0, 0, 0), a7: float32x4 = (0, 0, 0, 0), ink: float32x4 ="),
         ("T024", Stub, "store(u32, buffer, 7)", "store(u32, buffer, 7) exchange(i32, buffer, 7)"), ("T018", Stub, "store(u32, buffer, 7)", "store(u32, buffer, 7) swap_if(u32, buffer, 7)"),
         ("T027", Kinds, "enum Phase: u32", "enum Phase: fixed64"), ("T027", Kinds, "set Use: u32", "set Use: u128"), ("T028", Kinds, "busy = 1", "busy = 0"), ("T028", Kinds, "write = 2", "write = 1"), ("A003", Kinds, "busy = 1", "busy"), ("T010", Kinds, "{ left = 0 right = 1 }", "{ }"),
         ("T002", Kinds, "right = 1", "right = 256"), ("A004", Kinds, "right = 1", "right = if most > 1 then 1 else 2"), ("N002", Kinds, "right = 1", "left = 1"), ("F001", Kinds, "from working", "from idle"), ("F002", Kinds, "retired gone = 3", "retired idle = 3"), ("T028", Kinds, "retired gone = 3", "retired gone = 1"),

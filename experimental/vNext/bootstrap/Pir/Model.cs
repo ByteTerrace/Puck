@@ -212,6 +212,12 @@ public sealed record PushLoad(Value Result, string Block, string Member) : Instr
     public override IEnumerable<Value> Defines => [Result];
 }
 
+/// <summary>The index-th u32 of the buffer that holds what the frame shows (spec/frame.md §3).</summary>
+public sealed record ShownLoad(Value Result, Value Index) : Instr {
+    public override IEnumerable<Value> Defines => [Result];
+    public override IEnumerable<Value> Uses => [Index];
+}
+
 public sealed record Call(Seq<Value> Results, string Callee, Seq<Value> Args) : Instr {
     public override IEnumerable<Value> Defines => Results;
     public override IEnumerable<Value> Uses => Args;

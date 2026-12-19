@@ -343,6 +343,7 @@ fn begin_view(g: &Block, c: &Swapchains.Chain, s: &Slot) -> bool {
   }
   if not Drawing.begin_commands(d = &g.device, commands = s.commands) { return false }
   g.view.commands = s.commands
+  g.view.frame = g.slot & 1
   g.view.image = c.images[g.image & 7]
   g.view.view = c.views[g.image & 7]
   g.view.width = c.width

@@ -7,11 +7,13 @@ namespace Puck.SpirV;
 /// Writes a checked <see cref="Cfg"/> as a SPIR-V 1.6 module for Vulkan 1.3 (spec/frame.md §2): <c>Shader</c>,
 /// <c>Logical</c> addressing, <c>GLSL450</c> memory model, one entry point <c>main</c> whose interface lists every global
 /// variable it references, push constants included; the push block a <c>Block</c>-decorated struct with the
-/// descriptor's <c>Offset</c> per member in a <c>PushConstant</c> variable (§3).
+/// descriptor's <c>Offset</c> per member in a <c>PushConstant</c> variable, and what the frame shows as words in a
+/// <c>StorageBuffer</c> at set 0, binding 0 that nothing writes (§3).
 /// </summary>
 sealed class Emitter {
     // SPIR-V enumerants (SPIR-V 1.6 §3): storage classes, decorations, built-ins, execution models and modes.
-    const uint Input = 1, Output = 3, PushConstant = 9, BlockDecoration = 2, BuiltIn = 11, Location = 30, Offset = 35, Flat = 14;
+    const uint Input = 1, Output = 3, PushConstant = 9, BlockDecoration = 2, BuiltIn = 11, Location = 30, Offset = 35, Flat = 14,
+        StorageBuffer = 12, ArrayStride = 6, NonWritable = 24, BoundTo = 33, DescriptorSet = 34;
 
     readonly Assembler asm = new();
     readonly Dictionary<Val, uint> ids = [];
@@ -97,9 +99,22 @@ sealed class Emitter {
             }
             pushVar = asm.Variable(asm.TypePointer(PushConstant, pushStruct), PushConstant);
         }
+        uint words = 0;
+        var blocks = cfg.ReversePostorder().ToList();
+        if (blocks.Any(b => b.Body.Any(n => n is LoadShown))) {
+            var array = asm.TypeRuntimeArray(Type(PType.U32));
+            asm.Decorate(array, ArrayStride, 4);
+            var block = asm.TypeStruct(array);
+            asm.Decorate(block, BlockDecoration);
+            asm.MemberDecorate(block, 0, NonWritable);
+            asm.MemberDecorate(block, 0, Offset, 0);
+            words = asm.Variable(asm.TypePointer(StorageBuffer, block), StorageBuffer);
+            asm.Decorate(words, DescriptorSet, 0);
+            asm.Decorate(words, BoundTo, 0);
+        }
         var main = asm.Id();
         var (model, _) = Model(iface.Stage);
-        asm.EntryPoint(model, main, "main", [.. inputs, .. outputs, .. pushVar == 0 ? [] : new[] { pushVar }]);
+        asm.EntryPoint(model, main, "main", [.. inputs, .. outputs, .. new[] { pushVar, words }.Where(v => v != 0)]);
         if (iface.Stage == Stage.Fragment) {
             asm.ExecutionMode(main, 7);         // OriginUpperLeft
         } else if (iface.Stage == Stage.Compute) {
@@ -107,7 +122,7 @@ sealed class Emitter {
         }
         var voidType = asm.TypeVoid();
         asm.Code(Ops.Function, voidType, main, 0, asm.TypeFunction(voidType));
-        foreach (var b in cfg.ReversePostorder()) {
+        foreach (var b in blocks) {
             asm.Code(Ops.Label, Label(b));
             foreach (var phi in b.Phis) {
                 asm.Code(Ops.Phi, [Type(phi.Result.Type), Ref(phi.Result), .. phi.Incoming.SelectMany(x => new[] { Ref(x.Value), Label(x.From) })]);
@@ -129,6 +144,11 @@ sealed class Emitter {
                     case LoadPush l: {
                         var member = asm.Constant(asm.TypeInt(32, true), (uint)l.Member);
                         var at = asm.Result(Ops.AccessChain, asm.TypePointer(PushConstant, Type(l.Out.Type)), pushVar, member);
+                        asm.Code(Ops.Load, Type(l.Out.Type), Ref(l.Out), at);
+                        break;
+                    }
+                    case LoadShown l: {
+                        var at = asm.Result(Ops.AccessChain, asm.TypePointer(StorageBuffer, Type(PType.U32)), words, asm.Constant(asm.TypeInt(32, true), 0), Ref(l.Index));
                         asm.Code(Ops.Load, Type(l.Out.Type), Ref(l.Out), at);
                         break;
                     }

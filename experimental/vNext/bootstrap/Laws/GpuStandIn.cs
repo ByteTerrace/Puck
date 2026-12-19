@@ -67,7 +67,7 @@ internal sealed unsafe partial class GpuStandIn {
     static readonly (string Name, int Arguments)[] Called = [
         ("vkGetInstanceProcAddr", 2), ("vkGetDeviceProcAddr", 2),
         ("vkEnumerateInstanceExtensionProperties", 3), ("vkCreateInstance", 3), ("vkDestroyInstance", 2),
-        ("vkEnumeratePhysicalDevices", 3), ("vkGetPhysicalDeviceProperties", 2), ("vkGetPhysicalDeviceQueueFamilyProperties", 3),
+        ("vkEnumeratePhysicalDevices", 3), ("vkGetPhysicalDeviceProperties", 2), ("vkGetPhysicalDeviceMemoryProperties", 2), ("vkGetPhysicalDeviceQueueFamilyProperties", 3),
         ("vkGetPhysicalDeviceSurfaceSupportKHR", 4), ("vkEnumerateDeviceExtensionProperties", 4),
         ("vkGetPhysicalDeviceSurfaceCapabilitiesKHR", 3), ("vkGetPhysicalDeviceSurfaceCapabilities2KHR", 3),
         ("vkGetPhysicalDeviceSurfaceFormatsKHR", 4),
@@ -83,6 +83,9 @@ internal sealed unsafe partial class GpuStandIn {
         ("vkCmdBindPipeline", 3), ("vkCmdSetViewport", 4), ("vkCmdSetScissor", 4), ("vkCmdPushConstants", 6), ("vkCmdDraw", 5),
         ("vkCreateShaderModule", 4), ("vkDestroyShaderModule", 3), ("vkCreatePipelineLayout", 4), ("vkDestroyPipelineLayout", 3),
         ("vkCreateGraphicsPipelines", 6), ("vkDestroyPipeline", 3),
+        ("vkCreateBuffer", 4), ("vkDestroyBuffer", 3), ("vkGetBufferMemoryRequirements", 3), ("vkAllocateMemory", 4), ("vkFreeMemory", 3), ("vkBindBufferMemory", 4),
+        ("vkMapMemory", 6), ("vkCreateDescriptorSetLayout", 4), ("vkDestroyDescriptorSetLayout", 3), ("vkCreateDescriptorPool", 4), ("vkDestroyDescriptorPool", 3),
+        ("vkAllocateDescriptorSets", 3), ("vkUpdateDescriptorSets", 5), ("vkCmdBindDescriptorSets", 8),
         ("vkGetPipelineExecutablePropertiesKHR", 4), ("vkGetPipelineExecutableStatisticsKHR", 4),
     ];
     static readonly Lazy<Native> Commands = new(() => Entries(Called));
@@ -157,6 +160,25 @@ internal sealed unsafe partial class GpuStandIn {
                 *(uint*)P(1) = H(0) == 0x1100000001 ? (1u << 22) | (2 << 12) : (1 << 22) | (3 << 12) | 7;
                 Encoding.ASCII.GetBytes("Stand-in GPU\0").CopyTo(new Span<byte>(P(1) + 20, 256));
                 return 0;
+            case "vkGetPhysicalDeviceMemoryProperties":     // the card's alone, the card's that the processor writes, the machine's
+                (*(uint*)P(1), *(uint*)(P(1) + 4), *(uint*)(P(1) + 12), *(uint*)(P(1) + 20)) = (3, 1, 7, 6);
+                return 0;
+            case "vkCreateBuffer": return Make(0x29, 3);
+            case "vkGetBufferMemoryRequirements":
+                (*(ulong*)P(2), *(ulong*)(P(2) + 8), *(uint*)(P(2) + 16)) = (1 << 18, 256, 7);
+                return 0;
+            case "vkAllocateMemory":
+                Assert.Equal(2u, *(uint*)(P(1) + 24), "what the frame shows lies in the machine's memory");
+                return Make(0x2A, 3);
+            case "vkMapMemory":
+                *(nint*)P(5) = Room(1 << 18);
+                return 0;
+            case "vkCreateDescriptorSetLayout": return Make(0x2B, 3);
+            case "vkCreateDescriptorPool": return Make(0x2C, 3);
+            case "vkAllocateDescriptorSets":
+                (*(ulong*)P(2), *(ulong*)(P(2) + 8)) = (Handle(0x25), Handle(0x25));
+                return 0;
+            case "vkBindBufferMemory" or "vkUpdateDescriptorSets": return 0;
             case "vkGetPhysicalDeviceQueueFamilyProperties":
                 (*(uint*)P(1), *(uint*)P(2), *(uint*)(P(2) + 24)) = (2, 2, 1 | 2 | 4);
                 return 0;
@@ -276,7 +298,7 @@ internal sealed unsafe partial class GpuStandIn {
                 return 0;
             }
             case "vkCmdPipelineBarrier2" or "vkCmdBeginRendering" or "vkCmdEndRendering" or "vkBeginCommandBuffer" or "vkEndCommandBuffer" or "vkResetCommandBuffer" or "vkCmdBindPipeline" or "vkCmdSetViewport"
-                or "vkCmdSetScissor" or "vkCmdPushConstants" or "vkCmdDraw": return 0;
+                or "vkCmdSetScissor" or "vkCmdPushConstants" or "vkCmdBindDescriptorSets" or "vkCmdDraw": return 0;
             case "vkDeviceWaitIdle" or "vkQueueWaitIdle":
                 Clock = Math.Max(Clock, Math.Max(drawn, lastFlip));
                 return 0;

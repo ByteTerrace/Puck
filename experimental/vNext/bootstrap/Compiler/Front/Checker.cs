@@ -10,7 +10,7 @@ namespace Puck.Compiler;
 /// </summary>
 public sealed partial class Checker {
     /// <summary>Where code stands: it decides which names are visible and what a float may reach.</summary>
-    enum Where { Constant, Tick, Migrate, Function, Push, Shader }
+    enum Where { Constant, Tick, Migrate, Function, Reads, Shader }
 
     readonly Diagnostics diagnostics;
     readonly Source source;
@@ -842,7 +842,7 @@ public sealed partial class Checker {
         var (name, typeNode) = (s.TextOf(n), s.Nodes[0]);
         var type = Stored(typeNode);
         // A tick's state is values it holds while it runs, and an array is none; node code reaches its state in place.
-        var simulated = module.Syntax.Nodes.Any(n => n.Kind is SyntaxKind.Tick or SyntaxKind.Migrate or SyntaxKind.Pass);
+        var simulated = module.Syntax.Nodes.Any(n => n.Kind is SyntaxKind.Tick or SyntaxKind.Migrate);
         if (type.Parts.Any(l => l.IsFloat)) {
             Error("E001", typeNode.Span, $"state field '{name}' is {type}, and state holds no floats: simulation gives the same bits on every machine", Replace(typeNode.Span, FixedFor(type)));
             type = Ty.Unknown;

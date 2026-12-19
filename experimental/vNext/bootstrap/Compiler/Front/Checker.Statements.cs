@@ -136,7 +136,7 @@ public sealed partial class Checker {
     }
 
     void Introduce(Variable v) {
-        if (Declare(v.Name, v.Kind == VariableKind.Push ? "a push member" : v.Kind == VariableKind.Parameter ? "a parameter" : "a local value", v.Span)) {
+        if (Declare(v.Name, v.Kind == VariableKind.Read ? "what a pass reads" : v.Kind == VariableKind.Parameter ? "a parameter" : "a local value", v.Span)) {
             locals.Add(v.Name, v);
         }
         Held(v.Type, v.Span, declaredTypes.TryGetValue(v, out var end) ? new Span(v.Span.End, end) : Span.At(v.Span.End),
@@ -743,14 +743,13 @@ public sealed partial class Checker {
         }
         passBodyAt = s.Token(TokenKind.OpenBrace)?.End ?? s.Span.End;
         Settings(s, pass);
-        (where, current) = (Where.Push, new FunctionSymbol(pass.Name, s));
-        var pushes = s.All(SyntaxKind.Push).ToList();
-        pushAt = pushes.Count > 0 ? pushes[0].Token(TokenKind.OpenBrace)?.End : null;
-        pushEmpty = pushes.Count == 0 || !pushes[0].All(SyntaxKind.PushMember).Any();
-        foreach (var m in pushes.SelectMany(p => p.All(SyntaxKind.PushMember))) {
-            PushMember(m, pass);
+        (where, current) = (Where.Reads, new FunctionSymbol(pass.Name, s));
+        var reads = s.All(SyntaxKind.Reads).ToList();
+        readsAt = reads.Count > 0 ? reads[0].Token(TokenKind.OpenBrace)?.End : null;
+        readsNothing = reads.Count == 0 || !reads[0].All(SyntaxKind.ReadMember).Any();
+        foreach (var m in reads.SelectMany(p => p.All(SyntaxKind.ReadMember))) {
+            ReadMember(m, pass);
         }
-        CheckPushSize(pass, s);
         where = Where.Shader;
         foreach (var d in s.All(SyntaxKind.Draw)) {
             if (d.Token(TokenKind.Number) is { } count && (!int.TryParse(d.TextOf(count), out var vertices) || vertices < 1)) {
@@ -760,13 +759,13 @@ public sealed partial class Checker {
             }
         }
         Required(s, SyntaxKind.Draw, "draw", " draw 3 ");
-        foreach (var m in pass.Push) {
+        foreach (var m in pass.Reads) {
             Introduce(m.Variable);
             flow.Assign(m.Variable);
         }
         Stage(s, SyntaxKind.Vertex, "position", "(0, 0, 0, 1)", f => pass.Vertex = f, pass);
         Stage(s, SyntaxKind.Fragment, "color0", "(1, 1, 1, 1)", f => pass.Fragment = f, pass);
-        foreach (var m in pass.Push) {
+        foreach (var m in pass.Reads) {
             Retire(m.Variable);
         }
         where = Where.Constant;
@@ -794,37 +793,32 @@ public sealed partial class Checker {
         }
     }
 
-    void PushMember(Syntax m, PassSymbol pass) {
+    void ReadMember(Syntax m, PassSymbol pass) {
         if (m.Token(TokenKind.Name) is not { } n || m.Nodes.Count < 2) {
             return;
         }
-        var (type, valueNode) = (Type(m.Nodes[0]), m.Nodes[^1]);
-        if (type.Held is { } p && p.Kind is not (Kind.Float32 or Kind.I32 or Kind.U32) || type is Ty.Record or Ty.Table) {
-            Error("E003", m.Nodes[0].Span, $"push member '{m.TextOf(n)}' is {type}, and a push block holds i32, u32, float32 and their vectors", Replace(m.Nodes[0].Span, type.Pir is { IsVector: true } v ? $"float32x{v.Lanes}" : "float32"));
+        var (type, valueNode) = (m.Nodes[0].Kind == SyntaxKind.ArrayType ? Stored(m.Nodes[0]) : Type(m.Nodes[0]), m.Nodes[^1]);
+        var element = type is Ty.Array a ? a.Element : type;
+        if (element.Held is { } p && p.Kind is not (Kind.Float32 or Kind.I32 or Kind.U32) || element is Ty.Record or Ty.Table or Ty.Array) {
+            var at = type is Ty.Array && m.Nodes[0].Nodes.Count > 0 ? m.Nodes[0].Nodes[0].Span : m.Nodes[0].Span;
+            Error("E003", at, $"'{m.TextOf(n)}' is {type}, and a shader reads i32, u32, float32, their vectors and arrays of those", Replace(at, element.Pir is { IsVector: true } v ? $"float32x{v.Lanes}" : "float32"));
             type = Ty.Unknown;
         }
-        var value = Coerce(Bind(valueNode, type), type, valueNode.Span);
-        if (!value.Type.IsUnknown && Computed(value)) {
-            Error("E007", valueNode.Span, "a push member is shown state, a constant, or a tuple of them; compute with it in the vertex", Stand(valueNode.Span, Zero(type)));
+        var value = type is Ty.Array ? BindPlace(valueNode, type) : Bind(valueNode, type);
+        if (type is not Ty.Array) {
+            value = Coerce(value, type, valueNode.Span);
+        } else if (!value.Type.IsUnknown && value.Type != type) {
+            Error("T001", valueNode.Span, $"this is {value.Type}, and '{m.TextOf(n)}' is {type}", value.Type is Ty.Array ? Replace(m.Nodes[0].Span, $"{value.Type}") : Stand(m.Span, ""));
+            type = Ty.Unknown;
         }
-        var variable = new Variable(m.TextOf(n), type, VariableKind.Push, n.Span, pass.Push.Count);
-        pass.Push.Add(new PushMemberSymbol(variable, value, m.Span));
+        if (!value.Type.IsUnknown && Computed(value)) {
+            Error("E007", valueNode.Span, "a pass reads shown state, a constant, or a tuple of them; compute with it in the vertex", Stand(valueNode.Span, Zero(type)));
+        }
+        var variable = new Variable(m.TextOf(n), type, VariableKind.Read, n.Span, pass.Reads.Count);
+        pass.Reads.Add(new ReadMemberSymbol(variable, value, m.Span));
     }
 
     static bool Computed(Expr e) => e is not (Shown or Literal) && !(e is Build b && b.Parts.All(p => !Computed(p)));
-
-    void CheckPushSize(PassSymbol pass, Syntax s) {
-        var known = pass.Push.Where(p => !p.Variable.Type.IsUnknown).ToList();
-        if (known.Count == 0) {
-            return;
-        }
-        var (size, _, _) = Measure.Struct(PassSymbol.PushLayout(known), LayoutRule.Gpu);
-        if (size > FrameProgram.MaxPush) {
-            var over = known[^1];
-            var before = known.Count > 1 ? known[^2].Span.End : over.Span.Start;
-            Error("T023", over.Span, $"the push block is {size} bytes, and every device takes 128; push less", Stand(new Span(before, over.Span.End), ""));
-        }
-    }
 
     void Stage(Syntax pass, SyntaxKind kind, string output, string fallback, Action<FunctionSymbol> set, PassSymbol symbol) {
         var word = kind == SyntaxKind.Vertex ? "vertex" : "fragment";
@@ -842,7 +836,7 @@ public sealed partial class Checker {
                 continue;
             }
             if (kind == SyntaxKind.Fragment || p.Nodes[0].Text is not ("vertex_index" or "instance_index")) {
-                Error("N005", p.Nodes[0].Span, kind == SyntaxKind.Fragment ? "a fragment takes nothing yet; read the push block" : $"a vertex takes vertex_index or instance_index, not '{p.Nodes[0].Text}'",
+                Error("N005", p.Nodes[0].Span, kind == SyntaxKind.Fragment ? "a fragment takes nothing yet; name it in read" : $"a vertex takes vertex_index or instance_index, not '{p.Nodes[0].Text}'",
                     kind == SyntaxKind.Fragment ? Stand(s.Child(SyntaxKind.Parameters)!.Value.Span, "") : Replace(p.Nodes[0].Span, "vertex_index"));
                 continue;
             }
@@ -853,7 +847,7 @@ public sealed partial class Checker {
         flow = saved;
     }
 
-    /// <summary>A stage's code: its push members are in scope, and its vertex index lies below the draw's count.</summary>
+    /// <summary>A stage's code: what the pass reads is in scope, and its vertex index lies below the draw's count.</summary>
     void StageCode(FunctionSymbol f, Syntax block, int vertices) {
         var (savedCurrent, savedFlow) = (current, flow);
         current = f;

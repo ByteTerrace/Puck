@@ -191,10 +191,9 @@ public static class Composer {
         m.Code is null ? m.Name : m.Pir!.Externals.Select(e => e.Library).Distinct().Where(modules.ContainsKey).Select(i => Native(modules[i], modules)).FirstOrDefault(n => n is not null);
 
     /// <summary>
-    /// The frame's CPU recording operations (spec/budget.md §2): per pass, begin, bind, push, draw and end, one per
-    /// pushed value, and one per barrier.
+    /// The frame's CPU recording operations (spec/budget.md §2): per pass, begin, bind, push, draw and end.
     /// </summary>
-    static ulong FrameOperations(FrameProgram? f) => f is null ? 0 : f.Passes.Aggregate(0UL, (sum, p) => sum + 5 + (ulong)p.Push.Sum(s => s.Count));
+    static ulong FrameOperations(FrameProgram? f) => f is null ? 0 : 5 * (ulong)f.Passes.Count;
 
     // ---- the frame
 
@@ -206,45 +205,20 @@ public static class Composer {
         var present = new List<Copy>();
         var passes = new List<FramePass>();
         Seq<float>? clear = null;
-        var constants = new ByteWriter();
         var end = 0u;
         for (var b = 1; b < blocks.Count; b++) {
             var m = modules[world.Instances[b - 1].Module];
             if (m.Pass is not { } pass) {
                 continue;
             }
-            var at = new Dictionary<int, uint>();  // where in the present block each shown field lies
-            var sources = new List<PushSource>();
-            foreach (var part in pass.Parts) {
-                if (part.Constant is { } bytes) {
-                    sources.Add(new PushSource(part.Kind, part.To, part.Count, (uint)constants.Length, 0));
-                    constants.Bytes(bytes);
-                    continue;
-                }
-                var (_, _, offsets) = Measure.Struct(m.State.Root, LayoutRule.State);
-                for (var k = 0u; k < part.Count; k++) {
-                    // A part may run over neighbouring fields; each is presented whole, once.
-                    var field = Enumerable.Range(0, offsets.Length).Last(i => offsets[i] <= part.Offset + (k * part.Size));
-                    if (!at.ContainsKey(field)) {
-                        var (size, align) = Measure.Of(m.State.Root.Fields[field].Type, LayoutRule.State);
-                        end = Align(end, (uint)align);
-                        at.Add(field, end);
-                        present.Add(new Copy(blocks[b].Offset + (uint)offsets[field], end, (uint)size));
-                        end += (uint)size;
-                    }
-                    var from = at[field] + (uint)(part.Offset + (k * part.Size) - offsets[field]);
-                    var interpolate = part.Kind == PushSource.PresentRaw ? 0u : 1u;
-                    if (k > 0 && sources[^1].From + (sources[^1].Count * (uint)part.Size) == from) {
-                        sources[^1] = sources[^1] with { Count = sources[^1].Count + 1 };
-                    } else {
-                        sources.Add(new PushSource(part.Kind, part.To + (4 * k), 1, from, interpolate));
-                    }
-                }
-            }
+            var (_, _, offsets) = Measure.Struct(m.State.Root, LayoutRule.State);
+            var from = Align(end, 16);
+            present.AddRange(pass.Fields.Select(f => new Copy(blocks[b].Offset + (uint)offsets[f.Field], from + (uint)f.Offset, (uint)f.Size)));
+            end = pass.Size > 0 ? from + (uint)pass.Size : end;
             clear ??= pass.Clear;                  // the first pass's; the others draw over what is there
-            passes.Add(new FramePass(pass.Vertex, pass.Fragment, pass.Push?.Hash ?? Digest.Zero, (uint)(pass.Push?.Size ?? 0), pass.Vertices, sources.ToArray()));
+            passes.Add(new FramePass(pass.Vertex, pass.Fragment, pass.Vertices, pass.Size > 0 ? from : FramePass.Nothing));
         }
-        var frame = clear is null ? null : new FrameProgram(clear, passes.ToArray(), constants.ToArray());
+        var frame = clear is null ? null : new FrameProgram(clear, passes.ToArray());
         frame?.Validate(end);
         return (frame, present.ToArray(), end);
     }

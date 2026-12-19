@@ -138,9 +138,8 @@ sealed class Lowering {
                 if (b.Op is Arith.Div or Arith.Rem && e.IsInt) {
                     ProvedDivisor(y, e, b.Op, where, b.Result);
                 }
-                if (b.Op is Arith.Shl or Arith.Shr) {
-                    var ok = y.IsConstant && y.Lanes!.All(l => l < 32);
-                    Require.That(ok, "PIR11", $"{where}: {b.Result} shifts by {b.B}, which is not a constant count in [0, 31]; a shift by 32 or more is undefined in SPIR-V, so shift by a constant or mask the count first");
+                if (b.Op is Arith.Shl or Arith.Shr && !y.IsConstant) {
+                    y = Emit(y.Type, Ops.BitwiseAnd, y, y.Type.IsVector ? Splat(cfg.Constant(e, [31]), y.Type.Lanes) : cfg.Constant(y.Type, [31]));      // PIR13 proved it below the width, and SPIR-V asks to see it
                 }
                 env[b.Result.Name] = b.Op switch {
                     Arith.Add => Emit(t, e.IsFloat ? Ops.FAdd : Ops.IAdd, x, y),
@@ -221,6 +220,15 @@ sealed class Lowering {
                 env[p.Result.Name] = v;
                 break;
             }
+            case ShownLoad s: {
+                var v = cfg.NewVal(PType.U32);
+                current.Body.Add(new LoadShown(v, Get(s.Index)));
+                env[s.Result.Name] = v;
+                break;
+            }
+            case Prove p:
+                env[p.Result.Name] = Get(p.A);
+                break;
             case Call c: {
                 // inlined: the callee's body runs here with its parameters bound to the arguments
                 var g = functions[c.Callee];

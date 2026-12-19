@@ -111,7 +111,7 @@ public sealed partial class Checker {
     // ---- literals
 
     /// <summary>The type a number takes when nothing around it says.</summary>
-    Ty Default(bool whole) => whole ? Ty.I32 : where is Where.Shader or Where.Push ? Ty.Float32 : Ty.Fixed64;
+    Ty Default(bool whole) => whole ? Ty.I32 : where is Where.Shader or Where.Reads ? Ty.Float32 : Ty.Fixed64;
 
     Expr Number(Syntax s, Ty? want, bool negative) {
         var text = s.Text;
@@ -181,8 +181,8 @@ public sealed partial class Checker {
     void Node(Span span, string what) {
         if (where is Where.Tick or Where.Migrate) {
             Error("E002", span, $"{what}, and simulation reaches neither memory, the host nor foreign code", Stand(span, "0"));
-        } else if (where is Where.Shader or Where.Push) {
-            Error("E003", span, $"{what}, and shaders reach no memory; push the value instead", Stand(span, "0"));
+        } else if (where is Where.Shader or Where.Reads) {
+            Error("E003", span, $"{what}, and shaders reach no memory; read it as shown instead", Stand(span, "0"));
         }
         current.Node ??= what;
     }
@@ -226,7 +226,7 @@ public sealed partial class Checker {
                     break;
                 }
             }
-            element ??= new Ty.Plain((where is Where.Shader or Where.Push ? Ty.Float32 : Ty.Fixed64).Pir!);
+            element ??= new Ty.Plain((where is Where.Shader or Where.Reads ? Ty.Float32 : Ty.Fixed64).Pir!);
         }
         var parts = new List<Expr>();
         var lanes = 0;
@@ -371,7 +371,7 @@ public sealed partial class Checker {
         switch (where) {
             case Where.Migrate when v.Kind == VariableKind.State:
                 return Bad("N009", span, $"a migrate reads the previous state, through 'old', not the state it is making", Insert(span.Start, "old."));
-            case Where.Push when v.Kind == VariableKind.State:
+            case Where.Reads when v.Kind == VariableKind.State:
                 return Bad("E005", span, $"the frame reads state only as it was shown; '{v.Name}' is live state", Replace(span, $"shown({v.Name})"));
             case Where.Shader when v.Kind == VariableKind.State && module.Pass is not null: {
                 var shown = Presented(v.Type);
@@ -379,9 +379,9 @@ public sealed partial class Checker {
                     break;
                 }
                 var name = Fresh(v.Name);
-                return Bad("E005", span, $"a shader reads state only through the push block; push 'shown({v.Name})'", pushAt is { } at
-                    ? [Insert(at, $" {name}: {shown} = shown({v.Name}){(pushEmpty ? "" : ",")}"), Replace(span, name)]
-                    : [Insert(passBodyAt, $" push {{ {name}: {shown} = shown({v.Name}) }}"), Replace(span, name)]);
+                return Bad("E005", span, $"a shader reads state only as it was shown; read 'shown({v.Name})'", readsAt is { } at
+                    ? [Insert(at, $" {name}: {shown} = shown({v.Name}){(readsNothing ? "" : ",")}"), Replace(span, name)]
+                    : [Insert(passBodyAt, $" read {{ {name}: {shown} = shown({v.Name}) }}"), Replace(span, name)]);
             }
             case Where.Function: {
                 var name = Fresh(v.Name);
@@ -395,13 +395,18 @@ public sealed partial class Checker {
         return Bad("N009", span, $"'{v.Name}' is {what}, which only the tick reads", Stand(span, Zero(v.Type)));
     }
 
-    int? pushAt;
-    bool pushEmpty;
+    int? readsAt;
+    bool readsNothing;
     int passBodyAt;
 
-    /// <summary>The type a state value has once shown: fixed numbers become float32, i32 and u32 stay.</summary>
-    static Ty? Presented(Ty type) => type.Held is not { } t ? null : t.IsFixed ? new Ty.Plain(t with { Kind = Kind.Float32 })
-        : t.Kind is Kind.I32 or Kind.U32 ? type : null;
+    /// <summary>The type a state value has once shown: a fixed number is a float32, a whole one an i32 or a u32, and an array one of these.</summary>
+    static Ty? Presented(Ty type) => type is Ty.Array a ? (a.Element is Ty.Array ? null : Presented(a.Element) is { } e ? new Ty.Array(e, a.Count) : null) : type.Held?.Kind switch {
+        Kind.Fixed64 or Kind.Fixed32 => new Ty.Plain(type.Held with { Kind = Kind.Float32 }),
+        Kind.I8 or Kind.I16 => new Ty.Plain(type.Held with { Kind = Kind.I32 }),
+        Kind.U8 or Kind.U16 => new Ty.Plain(type.Held with { Kind = Kind.U32 }),
+        Kind.I32 or Kind.U32 => type,
+        _ => null,
+    };
 
     Expr Selected(Syntax s) {
         if (s.Nodes.Count == 0 || s.Token(TokenKind.Name) is not { } member) {
@@ -541,6 +546,9 @@ public sealed partial class Checker {
         var name = s.Nodes[0].Kind == SyntaxKind.Name ? s.Nodes[0].Text : "";
         if ((ResolveTable(name, s.Nodes[0].Span) ?? ImportedTable(s.Nodes[0])) is not { } table) {
             var from = BindPlace(s.Nodes[0], null);
+            if (from is Read { Place: { Root: { Kind: VariableKind.Read } shownAs }, Type: Ty.Array elements }) {
+                return Inside(s, elements) is var i && i.Type.IsUnknown ? i : new ShownElement(elements.Element, (Shown)module.Pass!.Reads[shownAs.Index].Value, i);
+            }
             if (from is MemoryRead { Type: Ty.Array array, Viewed: false } place && failing is null) {
                 return Indexed(s, place, array);
             }
@@ -562,8 +570,8 @@ public sealed partial class Checker {
             return Bad("R005", s.Nodes[1].Span, $"this index is proved only to lie from {at.Range.Low} to {at.Range.High}, and '{table.Name}' has elements 0 to {last}",
                 Replace(s.Nodes[1].Span, t.IsSigned ? $"clamp({text}, 0, {last})" : $"min({text}, {last})"));
         }
-        if (where is Where.Shader or Where.Push) {
-            return Bad("E003", s.Span, "a shader cannot read a table yet; compute the value, or push it", Stand(s.Span, "0"));
+        if (where is Where.Shader or Where.Reads) {
+            return Bad("E003", s.Span, "a shader cannot read a table yet; compute the value, or read it as shown", Stand(s.Span, "0"));
         }
         if (name == HostHash) {
             Node(s.Span, "it reads the HostTable interface hash");
@@ -574,8 +582,15 @@ public sealed partial class Checker {
         return table.Element.IsFloat ? read : read with { Range = table.Values.Select(v => Range.Exactly(Literals.Value(table.Element, v))).Aggregate((a, b) => a.Join(b)) };
     }
 
-    /// <summary>An element of an array in memory, by an index proved inside it.</summary>
+    /// <summary>An element of an array in memory.</summary>
     Expr Indexed(Syntax s, MemoryRead place, Ty.Array array) {
+        var at = Inside(s, array);
+        var (size, align) = Measure.Of(array.Element.InMemory(), LayoutRule.State);
+        return at.Type.IsUnknown ? at : Remembered(array.Element, new Advance(place.At, at, Measure.Round(size, align)), s.Span);
+    }
+
+    /// <summary>The index of an array's element, proved inside it.</summary>
+    Expr Inside(Syntax s, Ty.Array array) {
         var at = Unwrapped(() => Bind(s.Nodes[1], Ty.U32));
         if (at.Type.IsUnknown) {
             return at;
@@ -589,8 +604,7 @@ public sealed partial class Checker {
             return Bad("R005", s.Nodes[1].Span, $"this index is proved only to lie from {at.Range.Low} to {at.Range.High}, and '{s.Nodes[0].Text}' has elements 0 to {last}",
                 Replace(s.Nodes[1].Span, t.IsSigned ? $"clamp({text}, 0, {last})" : $"min({text}, {last})"));
         }
-        var (size, align) = Measure.Of(array.Element.InMemory(), LayoutRule.State);
-        return Remembered(array.Element, new Advance(place.At, at, Measure.Round(size, align)), s.Span);
+        return at;
     }
 
     /// <summary>A place in memory that a name or a struct over an address begins, for what takes the place and not its value.</summary>

@@ -46,6 +46,12 @@ public sealed record LoadPush(Val Out, int Member) : Node {
     public override IEnumerable<Val> Uses => [];
 }
 
+/// <summary>Reads a word of what the frame shows.</summary>
+public sealed record LoadShown(Val Out, Val Index) : Node {
+    public override Val? Result => Out;
+    public override IEnumerable<Val> Uses => [Index];
+}
+
 /// <summary>Writes entry result <c>Output</c> to its interface variable.</summary>
 public sealed record StoreOutput(int Output, Val Value) : Node {
     public override Val? Result => null;

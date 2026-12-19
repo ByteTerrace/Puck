@@ -277,8 +277,8 @@ public sealed partial class Checker {
 
     /// <summary>What lies at a place reached by a view: reading it is no node's work, for the view answers for the memory.</summary>
     Expr Through(Ty type, Expr at, bool only) {
-        if (where is Where.Shader or Where.Push) {
-            Error("E003", current.Syntax.Span, "a shader has no views; its buffers are indexed, and a value is pushed", Stand(current.Syntax.Span, ""));
+        if (where is Where.Shader or Where.Reads) {
+            Error("E003", current.Syntax.Span, "a shader has no views; it reads what the pass names in read", Stand(current.Syntax.Span, ""));
             return UnknownValue;
         }
         current.Effect |= Effect.Sim;

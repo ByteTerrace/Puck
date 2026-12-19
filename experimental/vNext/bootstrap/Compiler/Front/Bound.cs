@@ -4,7 +4,7 @@ using Puck.Pir;
 namespace Puck.Compiler;
 
 /// <summary>What a name stands for inside code: each is one set of PIR values while the code runs.</summary>
-public enum VariableKind { Local, Parameter, State, Old, Input, Push }
+public enum VariableKind { Local, Parameter, State, Old, Input, Read }
 
 public sealed class Variable(string name, Ty type, VariableKind kind, Span span, int index = 0) {
     public string Name { get; } = name;
@@ -87,7 +87,10 @@ public sealed record ReadXcr0() : Expr(Ty.U64) { public override bool Eager => f
 public sealed record CarryStep(bool Borrow, Expr A, Expr B, Expr In) : Expr(Borrow ? Ty.SubBorrow : Ty.AddCarry) { public override bool Eager => A.Eager && B.Eager && In.Eager; }
 /// <summary>The triangle's corner for a vertex index: ((i - 1) / 2, 1/2 at 1 and -1/2 elsewhere).</summary>
 public sealed record Corner(Expr At) : Expr(new Ty.Plain(PType.Vec(Kind.Float32, 2))) { public override bool Eager => At.Eager; }
+/// <summary>A state field, or a part of one, as the frame shows it.</summary>
 public sealed record Shown(Place Place, Ty Type) : Expr(Type);
+/// <summary>An element of a shown array, by an index proved inside it.</summary>
+public sealed record ShownElement(Ty Type, Shown From, Expr At) : Expr(Type) { public override bool Eager => false; }
 public sealed record Invoke(Callee Callee, Seq<Expr> Args) : Expr(Callee.Result) { public override bool Eager => false; }
 
 /// <summary>What a call reaches.</summary>
@@ -146,18 +149,35 @@ public sealed record ExternalSymbol(string Name, Convention Convention, string? 
 }
 
 public sealed record FieldSymbol(Variable Variable, Seq<string> Was, Seq<UInt128>[] Default, Span Name, Span Type, Span All);
-public sealed record PushMemberSymbol(Variable Variable, Expr Value, Span Span);
+public sealed record ReadMemberSymbol(Variable Variable, Expr Value, Span Span);
 
 public sealed class PassSymbol(string name) {
     public string Name { get; } = name;
     public float[] Clear { get; set; } = [0, 0, 0, 1];
-    public List<PushMemberSymbol> Push { get; } = [];
+    public List<ReadMemberSymbol> Reads { get; } = [];
     public FunctionSymbol? Vertex { get; set; }
     public FunctionSymbol? Fragment { get; set; }
     public int Draw { get; set; } = 3;
 
-    /// <summary>Some push members as the gpu rule lays them out: a shader has an enum as its number.</summary>
-    public static StructType PushLayout(IEnumerable<PushMemberSymbol> members) => new([.. members.Select(p => new Field(p.Variable.Name, Verifier.ToLayout(p.Variable.Type.Held!)))]);
+    /// <summary>The state fields it shows, in the order it names them, and where each lies in the bytes that are copied for it; what they take together.</summary>
+    public (Seq<(int Field, int Offset, int Size)> Fields, int Size) Shown(LayoutDescriptor state) {
+        var (fields, end) = (new List<(int Field, int Offset, int Size)>(), 0);
+        void Walk(Expr e) {
+            if (e is Build b) {
+                foreach (var p in b.Parts) {
+                    Walk(p);
+                }
+            } else if (e is Shown { Place.Root.Index: var field } && fields.All(f => f.Field != field)) {
+                var (size, align) = Measure.Of(state.Root.Fields[field].Type, LayoutRule.State);
+                fields.Add((field, Measure.Round(end, align), size));
+                end = fields[^1].Offset + size;
+            }
+        }
+        foreach (var r in Reads) {
+            Walk(r.Value);
+        }
+        return (fields.ToArray(), end);
+    }
 }
 
 /// <summary>A checked module: everything lowering, the interface and the composer read.</summary>

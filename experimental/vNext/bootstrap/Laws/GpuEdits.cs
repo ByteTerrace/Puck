@@ -20,7 +20,7 @@ public static unsafe class GpuEdits {
         (*(long*)(slot + 80), *(long*)(slot + 88)) = ((long)t * 655, -(long)t * 327);
         *(ulong*)region = (t << 2) | (t % 3);
     }
-    // A session of edits has no end: each of forty frame programs with a new shader and a new push layout is made ready and drawn, through the
+    // A session of edits has no end: each of forty frame programs with a new shader is made ready and drawn, through the
     // node's Frames, and what the ones before were made of is gone. One that is refused leaves the one before it drawn, and the log says why.
     public static void Edits() {
         using var s = new GpuStandIn();
@@ -48,7 +48,7 @@ public static unsafe class GpuEdits {
             byte[] shader = [.. fragment, (byte)edit, 0, 0, 0];
             if (served) s.Serve(shader);
             var program = FrameProgram.Decode(slice);
-            return s.Serve((program with { Passes = program.Passes.Select(p => p with { Fragment = Digest.Of(shader), PushLayout = Digest.Of(shader) }).ToArray() }).Encode());
+            return s.Serve((program with { Passes = program.Passes.Select(p => p with { Fragment = Digest.Of(shader) }).ToArray() }).Encode());
         }
         var objects = 0;
         for (var edit = 1; edit <= 40; edit++) {

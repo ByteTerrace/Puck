@@ -439,7 +439,7 @@ public sealed partial class Checker {
         if (a.Type.IsUnknown) {
             return a;
         }
-        if (name == "bswap" && a.Type == Ty.Words && where is not (Where.Shader or Where.Push)) {
+        if (name == "bswap" && a.Type == Ty.Words && where is not (Where.Shader or Where.Reads)) {
             return new Apply(a.Type, UnaryOp.Bswap, a);
         }
         if (a.Type != Ty.U32 && a.Type != Ty.U64 && !(name == "bswap" && a.Type.Scalar is { Kind: Kind.U16 })) {
@@ -667,15 +667,15 @@ public sealed partial class Checker {
     }
 
     Expr ShownValue(Syntax s, Syntax inner) {
-        if (where != Where.Push) {
+        if (where != Where.Reads) {
             if (where == Where.Shader) {
-                return Bad("E005", s.Span, "a shader reads state only through the push block; show it there", Replace(s.Span, inner.Text));
+                return Bad("E005", s.Span, "a shader reads state only as the pass reads it; show it there", Replace(s.Span, inner.Text));
             }
-            return Bad("E001", s.Span, $"shown gives a float to a push block, and nothing else shows state; {Floating}", Replace(s.Span, inner.Text));
+            return Bad("E001", s.Span, $"shown gives a pass what it reads, and nothing else shows state; {Floating}", Replace(s.Span, inner.Text));
         }
         var saved = where;
         where = Where.Tick;  // the argument names live state, as the tick sees it
-        var value = Bind(inner, null);
+        var value = BindPlace(inner, null);
         where = saved;
         if (value.Type.IsUnknown) {
             return value;
@@ -684,7 +684,7 @@ public sealed partial class Checker {
             return Bad("E007", inner.Span, "shown takes a state field or a part of one; compute with it in the tick or the vertex", Stand(s.Span, "0"));
         }
         if (Presented(value.Type) is not { } type) {
-            return Bad("E007", inner.Span, $"a {value.Type} cannot be shown; show a fixed64, i32 or u32", Stand(s.Span, "0"));
+            return Bad("E007", inner.Span, $"a {value.Type} cannot be shown; show a fixed number, a whole one of at most 32 bits, a vector of those, or an array of these", Stand(s.Span, "0"));
         }
         return new Shown(p, type);
     }

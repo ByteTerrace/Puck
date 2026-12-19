@@ -18,6 +18,8 @@ export enum AttachmentLoadOp: i32 { load = 0 clear = 1 }
 
 export enum AttachmentStoreOp: i32 { store = 0 }
 
+export set BufferUsageFlags: u32 { none = 0 storage_buffer = 0x20 }
+
 export set ColorComponentFlags: u32 { none = 0 r = 1 g = 2 b = 4 a = 8 }
 
 export enum ColorSpaceKHR: i32 { srgb_nonlinear = 0 }
@@ -27,6 +29,8 @@ export set CommandBufferUsageFlags: u32 { none = 0 one_time_submit = 1 }
 export set CommandPoolCreateFlags: u32 { none = 0 reset_command_buffer = 2 }
 
 export set CompositeAlphaFlagsKHR: u32 { none = 0 opaque = 1 }
+
+export enum DescriptorType: i32 { sampler = 0 storage_buffer = 7 }
 
 export enum DynamicState: i32 { viewport = 0 scissor = 1 }
 
@@ -43,6 +47,8 @@ export set ImageUsageFlags: u32 { none = 0 color_attachment = 0x10 }
 export enum ImageViewType: i32 { type_1d = 0 type_2d = 1 }
 
 export enum PipelineBindPoint: i32 { graphics = 0 }
+
+export set MemoryPropertyFlags: u32 { none = 0 device_local = 1 host_visible = 2 host_coherent = 4 }
 
 export set PipelineCreateFlags: u32 { none = 0 capture_statistics_khr = 0x40 }
 
@@ -67,12 +73,16 @@ export set ShaderStageFlags: u32 { none = 0 vertex = 1 fragment = 0x10 }
 
 export enum StructureType: i32 {
   application_info = 0 instance_create_info = 1 device_queue_create_info = 2 device_create_info = 3
-  fence_create_info = 8 semaphore_create_info = 9 image_view_create_info = 15 shader_module_create_info = 16
+  memory_allocate_info = 5
+  fence_create_info = 8 semaphore_create_info = 9 buffer_create_info = 12 image_view_create_info = 15
+  shader_module_create_info = 16
   pipeline_shader_stage_create_info = 18 pipeline_vertex_input_state_create_info = 19
   pipeline_input_assembly_state_create_info = 20 pipeline_viewport_state_create_info = 22
   pipeline_rasterization_state_create_info = 23 pipeline_multisample_state_create_info = 24
   pipeline_color_blend_state_create_info = 26 pipeline_dynamic_state_create_info = 27 graphics_pipeline_create_info = 28
-  pipeline_layout_create_info = 30 command_pool_create_info = 39 command_buffer_allocate_info = 40
+  pipeline_layout_create_info = 30 descriptor_set_layout_create_info = 32 descriptor_pool_create_info = 33
+  descriptor_set_allocate_info = 34 write_descriptor_set = 35 command_pool_create_info = 39
+  command_buffer_allocate_info = 40
   command_buffer_begin_info = 42 physical_device_vulkan_1_3_features = 53 swapchain_create_info_khr = 1000001000
   present_info_khr = 1000001001 rendering_info = 1000044000 rendering_attachment_info = 1000044001
   pipeline_rendering_create_info = 1000044002 physical_device_surface_info_2_khr = 1000119000
@@ -201,6 +211,56 @@ export struct ImageViewCreateInfo {
 }
 
 export struct ShaderModuleCreateInfo { sType: StructureType pNext: ptr flags: u32 codeSize: u64 pCode: ptr }
+
+export struct DescriptorSetLayoutBinding {
+  binding: u32 descriptorType: DescriptorType descriptorCount: u32 stageFlags: ShaderStageFlags pImmutableSamplers: ptr
+}
+
+export struct DescriptorSetLayoutCreateInfo {
+  sType: StructureType pNext: ptr flags: u32 bindingCount: u32 pBindings: ptr
+}
+
+export struct DescriptorPoolSize {
+  type: DescriptorType descriptorCount: u32
+}
+
+export struct DescriptorPoolCreateInfo {
+  sType: StructureType pNext: ptr flags: u32 maxSets: u32 poolSizeCount: u32 pPoolSizes: ptr
+}
+
+export struct DescriptorSetAllocateInfo {
+  sType: StructureType pNext: ptr descriptorPool: u64 descriptorSetCount: u32 pSetLayouts: ptr
+}
+
+export struct DescriptorBufferInfo {
+  buffer: u64 offset: u64 range: u64
+}
+
+export struct WriteDescriptorSet {
+  sType: StructureType pNext: ptr dstSet: u64 dstBinding: u32 dstArrayElement: u32 descriptorCount: u32
+  descriptorType: DescriptorType pImageInfo: ptr pBufferInfo: ptr pTexelBufferView: ptr
+}
+
+export struct MemoryType {
+  propertyFlags: MemoryPropertyFlags heapIndex: u32
+}
+
+export struct PhysicalDeviceMemoryProperties {
+  memoryTypeCount: u32 memoryTypes: [MemoryType; 32] memoryHeapCount: u32 memoryHeaps: [[u64; 2]; 16]
+}
+
+export struct MemoryRequirements {
+  size: u64 alignment: u64 memoryTypeBits: u32
+}
+
+export struct MemoryAllocateInfo {
+  sType: StructureType pNext: ptr allocationSize: u64 memoryTypeIndex: u32
+}
+
+export struct BufferCreateInfo {
+  sType: StructureType pNext: ptr flags: u32 size: u64 usage: BufferUsageFlags sharingMode: i32
+  queueFamilyIndexCount: u32 pQueueFamilyIndices: ptr
+}
 
 export struct PushConstantRange { stageFlags: ShaderStageFlags offset: u32 size: u32 }
 
@@ -400,6 +460,30 @@ export fn startShaderModuleCreateInfo(s: &ShaderModuleCreateInfo) {
   clear(p = &s, bytes = size(ShaderModuleCreateInfo))
   s.sType = StructureType.shader_module_create_info
 }
+export fn startDescriptorSetLayoutCreateInfo(s: &DescriptorSetLayoutCreateInfo) {
+  clear(p = &s, bytes = size(DescriptorSetLayoutCreateInfo))
+  s.sType = StructureType.descriptor_set_layout_create_info
+}
+export fn startDescriptorPoolCreateInfo(s: &DescriptorPoolCreateInfo) {
+  clear(p = &s, bytes = size(DescriptorPoolCreateInfo))
+  s.sType = StructureType.descriptor_pool_create_info
+}
+export fn startDescriptorSetAllocateInfo(s: &DescriptorSetAllocateInfo) {
+  clear(p = &s, bytes = size(DescriptorSetAllocateInfo))
+  s.sType = StructureType.descriptor_set_allocate_info
+}
+export fn startWriteDescriptorSet(s: &WriteDescriptorSet) {
+  clear(p = &s, bytes = size(WriteDescriptorSet))
+  s.sType = StructureType.write_descriptor_set
+}
+export fn startMemoryAllocateInfo(s: &MemoryAllocateInfo) {
+  clear(p = &s, bytes = size(MemoryAllocateInfo))
+  s.sType = StructureType.memory_allocate_info
+}
+export fn startBufferCreateInfo(s: &BufferCreateInfo) {
+  clear(p = &s, bytes = size(BufferCreateInfo))
+  s.sType = StructureType.buffer_create_info
+}
 export fn startPipelineLayoutCreateInfo(s: &PipelineLayoutCreateInfo) {
   clear(p = &s, bytes = size(PipelineLayoutCreateInfo))
   s.sType = StructureType.pipeline_layout_create_info
@@ -522,6 +606,7 @@ foreign c {
   fn vkDestroyInstance(instance: ptr, pAllocator: ptr)
   fn vkEnumeratePhysicalDevices(instance: ptr, pPhysicalDeviceCount: ptr, pPhysicalDevices: ptr) -> Result
   fn vkGetPhysicalDeviceProperties(physicalDevice: ptr, pProperties: &PhysicalDeviceProperties)
+  fn vkGetPhysicalDeviceMemoryProperties(physicalDevice: ptr, pMemoryProperties: &PhysicalDeviceMemoryProperties)
   fn vkGetPhysicalDeviceQueueFamilyProperties(
     physicalDevice: ptr,
     pQueueFamilyPropertyCount: ptr,
@@ -639,6 +724,45 @@ foreign c {
   fn vkDeviceWaitIdle(device: ptr) -> Result
   fn vkQueueWaitIdle(queue: ptr) -> Result
   fn vkGetDeviceQueue(device: ptr, queueFamilyIndex: u32, queueIndex: u32, pQueue: ptr)
+  fn vkCreateBuffer(device: ptr, pCreateInfo: &BufferCreateInfo, pAllocator: ptr, pBuffer: ptr) -> Result
+  fn vkDestroyBuffer(device: ptr, buffer: u64, pAllocator: ptr)
+  fn vkGetBufferMemoryRequirements(device: ptr, buffer: u64, pMemoryRequirements: &MemoryRequirements)
+  fn vkAllocateMemory(device: ptr, pAllocateInfo: &MemoryAllocateInfo, pAllocator: ptr, pMemory: ptr) -> Result
+  fn vkFreeMemory(device: ptr, memory: u64, pAllocator: ptr)
+  fn vkBindBufferMemory(device: ptr, buffer: u64, memory: u64, memoryOffset: u64) -> Result
+  fn vkMapMemory(device: ptr, memory: u64, offset: u64, size: u64, flags: u32, ppData: ptr) -> Result
+  fn vkCreateDescriptorSetLayout(
+    device: ptr,
+    pCreateInfo: &DescriptorSetLayoutCreateInfo,
+    pAllocator: ptr,
+    pSetLayout: ptr,
+  ) -> Result
+  fn vkDestroyDescriptorSetLayout(device: ptr, descriptorSetLayout: u64, pAllocator: ptr)
+  fn vkCreateDescriptorPool(
+    device: ptr,
+    pCreateInfo: &DescriptorPoolCreateInfo,
+    pAllocator: ptr,
+    pDescriptorPool: ptr,
+  ) -> Result
+  fn vkDestroyDescriptorPool(device: ptr, descriptorPool: u64, pAllocator: ptr)
+  fn vkAllocateDescriptorSets(device: ptr, pAllocateInfo: &DescriptorSetAllocateInfo, pDescriptorSets: ptr) -> Result
+  fn vkUpdateDescriptorSets(
+    device: ptr,
+    descriptorWriteCount: u32,
+    pDescriptorWrites: &WriteDescriptorSet,
+    descriptorCopyCount: u32,
+    pDescriptorCopies: ptr,
+  )
+  fn vkCmdBindDescriptorSets(
+    commandBuffer: ptr,
+    pipelineBindPoint: PipelineBindPoint,
+    layout: u64,
+    firstSet: u32,
+    descriptorSetCount: u32,
+    pDescriptorSets: ptr,
+    dynamicOffsetCount: u32,
+    pDynamicOffsets: ptr,
+  )
 }
 
 /// An instance, and what gives its commands.
@@ -687,6 +811,17 @@ export fn getPhysicalDeviceProperties(i: &Instance, physicalDevice: ptr, pProper
     at = vkGetProcAddr(at = i.getInstanceProcAddr, scope = i.handle, pName = "vkGetPhysicalDeviceProperties"),
     physicalDevice = physicalDevice,
     pProperties = &pProperties,
+  )
+}
+export fn getPhysicalDeviceMemoryProperties(
+  i: &Instance,
+  physicalDevice: ptr,
+  pMemoryProperties: &PhysicalDeviceMemoryProperties,
+) {
+  vkGetPhysicalDeviceMemoryProperties(
+    at = vkGetProcAddr(at = i.getInstanceProcAddr, scope = i.handle, pName = "vkGetPhysicalDeviceMemoryProperties"),
+    physicalDevice = physicalDevice,
+    pMemoryProperties = &pMemoryProperties,
   )
 }
 export fn getPhysicalDeviceQueueFamilyProperties(
@@ -820,7 +955,10 @@ export struct Device {
   allocateCommandBuffers: ptr cmdBindPipeline: ptr cmdSetViewport: ptr cmdSetScissor: ptr cmdPushConstants: ptr
   cmdDraw: ptr createShaderModule: ptr destroyShaderModule: ptr createPipelineLayout: ptr destroyPipelineLayout: ptr
   createGraphicsPipelines: ptr destroyPipeline: ptr getPipelineExecutablePropertiesKHR: ptr
-  getPipelineExecutableStatisticsKHR: ptr deviceWaitIdle: ptr queueWaitIdle: ptr getDeviceQueue: ptr
+  getPipelineExecutableStatisticsKHR: ptr deviceWaitIdle: ptr queueWaitIdle: ptr getDeviceQueue: ptr createBuffer: ptr
+  destroyBuffer: ptr getBufferMemoryRequirements: ptr allocateMemory: ptr freeMemory: ptr bindBufferMemory: ptr
+  mapMemory: ptr createDescriptorSetLayout: ptr destroyDescriptorSetLayout: ptr createDescriptorPool: ptr
+  destroyDescriptorPool: ptr allocateDescriptorSets: ptr updateDescriptorSets: ptr cmdBindDescriptorSets: ptr
 }
 
 export fn loadDevice(d: &Device, i: &Instance, device: ptr) {
@@ -874,6 +1012,20 @@ export fn loadDevice(d: &Device, i: &Instance, device: ptr) {
   d.deviceWaitIdle = vkGetProcAddr(at = get, scope = d.handle, pName = "vkDeviceWaitIdle")
   d.queueWaitIdle = vkGetProcAddr(at = get, scope = d.handle, pName = "vkQueueWaitIdle")
   d.getDeviceQueue = vkGetProcAddr(at = get, scope = d.handle, pName = "vkGetDeviceQueue")
+  d.createBuffer = vkGetProcAddr(at = get, scope = d.handle, pName = "vkCreateBuffer")
+  d.destroyBuffer = vkGetProcAddr(at = get, scope = d.handle, pName = "vkDestroyBuffer")
+  d.getBufferMemoryRequirements = vkGetProcAddr(at = get, scope = d.handle, pName = "vkGetBufferMemoryRequirements")
+  d.allocateMemory = vkGetProcAddr(at = get, scope = d.handle, pName = "vkAllocateMemory")
+  d.freeMemory = vkGetProcAddr(at = get, scope = d.handle, pName = "vkFreeMemory")
+  d.bindBufferMemory = vkGetProcAddr(at = get, scope = d.handle, pName = "vkBindBufferMemory")
+  d.mapMemory = vkGetProcAddr(at = get, scope = d.handle, pName = "vkMapMemory")
+  d.createDescriptorSetLayout = vkGetProcAddr(at = get, scope = d.handle, pName = "vkCreateDescriptorSetLayout")
+  d.destroyDescriptorSetLayout = vkGetProcAddr(at = get, scope = d.handle, pName = "vkDestroyDescriptorSetLayout")
+  d.createDescriptorPool = vkGetProcAddr(at = get, scope = d.handle, pName = "vkCreateDescriptorPool")
+  d.destroyDescriptorPool = vkGetProcAddr(at = get, scope = d.handle, pName = "vkDestroyDescriptorPool")
+  d.allocateDescriptorSets = vkGetProcAddr(at = get, scope = d.handle, pName = "vkAllocateDescriptorSets")
+  d.updateDescriptorSets = vkGetProcAddr(at = get, scope = d.handle, pName = "vkUpdateDescriptorSets")
+  d.cmdBindDescriptorSets = vkGetProcAddr(at = get, scope = d.handle, pName = "vkCmdBindDescriptorSets")
 }
 
 export fn createSwapchainKHR(d: &Device, pCreateInfo: &SwapchainCreateInfoKHR, pSwapchain: ptr) -> Result {
@@ -1187,5 +1339,146 @@ export fn getDeviceQueue(d: &Device, queueFamilyIndex: u32, queueIndex: u32, pQu
     queueFamilyIndex = queueFamilyIndex,
     queueIndex = queueIndex,
     pQueue = pQueue,
+  )
+}
+export fn createBuffer(d: &Device, pCreateInfo: &BufferCreateInfo, pBuffer: ptr) -> Result {
+  return vkCreateBuffer(
+    at = d.createBuffer,
+    device = d.handle,
+    pCreateInfo = &pCreateInfo,
+    pAllocator = null,
+    pBuffer = pBuffer,
+  )
+}
+export fn destroyBuffer(d: &Device, buffer: u64) {
+  vkDestroyBuffer(at = d.destroyBuffer, device = d.handle, buffer = buffer, pAllocator = null)
+}
+export fn getBufferMemoryRequirements(d: &Device, buffer: u64, pMemoryRequirements: &MemoryRequirements) {
+  vkGetBufferMemoryRequirements(
+    at = d.getBufferMemoryRequirements,
+    device = d.handle,
+    buffer = buffer,
+    pMemoryRequirements = &pMemoryRequirements,
+  )
+}
+export fn allocateMemory(d: &Device, pAllocateInfo: &MemoryAllocateInfo, pMemory: ptr) -> Result {
+  return vkAllocateMemory(
+    at = d.allocateMemory,
+    device = d.handle,
+    pAllocateInfo = &pAllocateInfo,
+    pAllocator = null,
+    pMemory = pMemory,
+  )
+}
+export fn freeMemory(d: &Device, memory: u64) {
+  vkFreeMemory(at = d.freeMemory, device = d.handle, memory = memory, pAllocator = null)
+}
+export fn bindBufferMemory(d: &Device, buffer: u64, memory: u64, memoryOffset: u64) -> Result {
+  return vkBindBufferMemory(
+    at = d.bindBufferMemory,
+    device = d.handle,
+    buffer = buffer,
+    memory = memory,
+    memoryOffset = memoryOffset,
+  )
+}
+export fn mapMemory(d: &Device, memory: u64, offset: u64, size: u64, flags: u32, ppData: ptr) -> Result {
+  return vkMapMemory(
+    at = d.mapMemory,
+    device = d.handle,
+    memory = memory,
+    offset = offset,
+    size = size,
+    flags = flags,
+    ppData = ppData,
+  )
+}
+export fn createDescriptorSetLayout(
+  d: &Device,
+  pCreateInfo: &DescriptorSetLayoutCreateInfo,
+  pSetLayout: ptr,
+) -> Result {
+  return vkCreateDescriptorSetLayout(
+    at = d.createDescriptorSetLayout,
+    device = d.handle,
+    pCreateInfo = &pCreateInfo,
+    pAllocator = null,
+    pSetLayout = pSetLayout,
+  )
+}
+export fn destroyDescriptorSetLayout(d: &Device, descriptorSetLayout: u64) {
+  vkDestroyDescriptorSetLayout(
+    at = d.destroyDescriptorSetLayout,
+    device = d.handle,
+    descriptorSetLayout = descriptorSetLayout,
+    pAllocator = null,
+  )
+}
+export fn createDescriptorPool(d: &Device, pCreateInfo: &DescriptorPoolCreateInfo, pDescriptorPool: ptr) -> Result {
+  return vkCreateDescriptorPool(
+    at = d.createDescriptorPool,
+    device = d.handle,
+    pCreateInfo = &pCreateInfo,
+    pAllocator = null,
+    pDescriptorPool = pDescriptorPool,
+  )
+}
+export fn destroyDescriptorPool(d: &Device, descriptorPool: u64) {
+  vkDestroyDescriptorPool(
+    at = d.destroyDescriptorPool,
+    device = d.handle,
+    descriptorPool = descriptorPool,
+    pAllocator = null,
+  )
+}
+export fn allocateDescriptorSets(
+  d: &Device,
+  pAllocateInfo: &DescriptorSetAllocateInfo,
+  pDescriptorSets: ptr,
+) -> Result {
+  return vkAllocateDescriptorSets(
+    at = d.allocateDescriptorSets,
+    device = d.handle,
+    pAllocateInfo = &pAllocateInfo,
+    pDescriptorSets = pDescriptorSets,
+  )
+}
+export fn updateDescriptorSets(
+  d: &Device,
+  descriptorWriteCount: u32,
+  pDescriptorWrites: &WriteDescriptorSet,
+  descriptorCopyCount: u32,
+  pDescriptorCopies: ptr,
+) {
+  vkUpdateDescriptorSets(
+    at = d.updateDescriptorSets,
+    device = d.handle,
+    descriptorWriteCount = descriptorWriteCount,
+    pDescriptorWrites = &pDescriptorWrites,
+    descriptorCopyCount = descriptorCopyCount,
+    pDescriptorCopies = pDescriptorCopies,
+  )
+}
+export fn cmdBindDescriptorSets(
+  d: &Device,
+  commandBuffer: ptr,
+  pipelineBindPoint: PipelineBindPoint,
+  layout: u64,
+  firstSet: u32,
+  descriptorSetCount: u32,
+  pDescriptorSets: ptr,
+  dynamicOffsetCount: u32,
+  pDynamicOffsets: ptr,
+) {
+  vkCmdBindDescriptorSets(
+    at = d.cmdBindDescriptorSets,
+    commandBuffer = commandBuffer,
+    pipelineBindPoint = pipelineBindPoint,
+    layout = layout,
+    firstSet = firstSet,
+    descriptorSetCount = descriptorSetCount,
+    pDescriptorSets = pDescriptorSets,
+    dynamicOffsetCount = dynamicOffsetCount,
+    pDynamicOffsets = pDynamicOffsets,
   )
 }
