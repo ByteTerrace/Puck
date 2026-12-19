@@ -20,11 +20,11 @@ first missing feature. Open: ISA 2 (AArch64 on AAPCS64 registers).
 | Results | integer or pointer in `rax` (a second in `rdx`); `f32` in `xmm0` (a second in `xmm1`); further module-internal results take 8-byte caller-allocated slots above the stack arguments |
 | Narrow integers | arguments and results narrower than 64 bits are sign- or zero-extended to 64 bits by their producer; `bool` is `0` or `1` |
 | Callee-saved | `rbx rbp r12 r13 r14 r15`; every other general register and every `xmm`/`ymm` register is caller-saved |
-| Stack and red zone | `rsp` is 16-byte aligned at every `call` (`rsp ≡ 8 mod 16` on entry); **no red zone** |
+| Stack and red zone | `rsp` is 16-byte aligned at every `call` (`rsp ≡ 8 mod 16` on entry); Windows exception dispatch can overwrite bytes below `rsp`, so there is no red zone |
 | Frame pointer | every function that calls or allocates a frame begins `push rbp; mov rbp, rsp` and keeps `rbp` as its frame pointer |
 | Stack probes | a frame larger than 4096 bytes touches every page between the old and new `rsp` in descending order, in steps of at most 4096 bytes, before storing below the new `rsp` |
 | Context | passed explicitly as arguments; Puck code never uses thread-local storage or reads or writes `fs` or `gs` |
-| MXCSR, DF, upper `ymm` | `MXCSR` is `0x1F80` and the direction flag is clear on every call and return; code writing upper `ymm` lanes clears them before calling or returning to foreign code |
+| MXCSR, DF, upper `ymm` | `MXCSR` is `0x1F80` (nearest, masked exceptions, no FTZ or DAZ) and the direction flag is clear on every call and return; code writing upper `ymm` lanes clears them before calling or returning to foreign code |
 | Addressing | position-independent: code reaches its own text, const and binding slots `rip`-relative only (`spec/image.md` §3) |
 
 ### Entry points
@@ -32,9 +32,9 @@ first missing feature. Open: ISA 2 (AArch64 on AAPCS64 registers).
 | Export | Signature | Meaning |
 |---|---|---|
 | `tick` | `fn(ptr,ptr)->()` | `tick(self, env)`: `self` is the instance's arena block and `env` is its `TickEnv` |
-| `migrate` | `fn(ptr,ptr,ptr)->u32` | `migrate(old, new, env)`: read-only old block, pre-copied new block and `MigrateEnv`; returns 0 to accept or 1 to refuse |
-| `run` | `fn(ptr,ptr,ptr)->u32` | `run(host, arena, boot)`: returns 0 to exit, 1 to swap to `host.next`, or 2 to restart into a staged stub |
-| `worker` | `fn(ptr,ptr,u64)->u32` | `worker(host, arena, arg)`: returns 0 to end the thread or 1 to return to the stub's loop |
+| `migrate` | `fn(ptr,ptr,ptr)->u32` | `migrate(old, new, env)`: read-only old block, new block with defaults and derived copies and `MigrateEnv`; returns 0 to accept or 1 with a reason in `env` to refuse |
+| `run` | `fn(ptr,ptr,ptr)->u32` | `run(host, entry_block, boot)`: returns 0 to exit, 1 to swap to `host.next`, or 2 to restart into a staged stub |
+| `worker` | `fn(ptr,ptr,u64)->u32` | `worker(host, entry_block, arg)` returns 0 to end or 1 to park in the stub (§6). |
 
 ```
 TickEnv, 8-aligned (only 'tick' changes between ticks)
@@ -55,7 +55,7 @@ MigrateEnv, 8-aligned
 ```
 
 **The boot record** (`bootstrap/Formats/Boot.cs`) is written by the stub and stays read-only until `run` returns; a node
-that cannot decode it logs `ABI06` and returns 0:
+that cannot decode it logs `ABI06` and returns 0. World IDs and all starting and scheduled world plan hashes must be nonzero.
 
 ```
 Boot, 8-aligned
@@ -86,22 +86,21 @@ then each world's checkpoints in world order, 64 bytes each:
 
 ## 2. Foreign thunks
 
-The compiler generates one outbound or inbound thunk per declared foreign signature. v1 allows scalars (`i8`–`u64`,
-`bool`, `f32`) and pointers only (`ABI03` on aggregates) and defines `win64` (Windows) and `sysv` (Linux); **`c`**
-names the platform's C convention (`win64` on Windows, `sysv` on Linux). An image calling a `c` pointer embeds both
-outbound thunks in its text and executes `call [rip + slot]` with the callee in `r11`, where `host.map` seals the
-platform-import slot (`spec/image.md` §2, kind 3) to the host convention's thunk; an executable resolves `c` at link
-time. Inbound `c` function bodies are refused (`E008`).
+Generated thunks translate between Puck and foreign calls. Only scalar arguments and results from §4 are supported
+(`ABI03`). Programs, modules importing libraries and platform interface implementations may declare fixed conventions
+and use `host.sym` (`E009`). For portable function pointers use `c`. An image embeds System V and Win64 outbound
+thunks and calls through a platform slot with the target in `r11`. Mapping selects Win64 on Windows and System V
+on Linux once per slot. Executables resolve `c` at link time. Inbound `c` bodies are refused (`E008`).
 
 - **Outbound Win64:** argument `i` (`0..3`, counting all arguments) passes in `rcx rdx r8 r9` (integer/pointer) or
   `xmm0`–`xmm3` (`f32`), and further arguments pass at `[rsp + 32 + 8(i - 4)]` above 32 bytes of shadow space with
   `rsp` 16-aligned at `call`.
-- **Outbound System V:** registers match the Puck ABI, stack arguments start at `[rsp + 8k]`, and variadic calls set
-  `al` to the number of `xmm` registers used. Both conventions extend narrow arguments and results and keep `MXCSR` at
-  `0x1F80`.
-- **Inbound (via §6 gates):** gates save foreign callee-saved state (`rdi`, `rsi`, `xmm6`–`xmm15` on Win64, plus caller
-  `MXCSR`), move Win64 arguments (`rcx rdx r8 r9 [rsp+40] [rsp+48]`) into `rdi rsi rdx rcx r8 r9`, and extend narrow
-  values.
+- **Outbound System V.** Stack arguments start at `[rsp]` at the call, in order at eight-byte intervals.
+  Registers match Puck. Variadic calls set `al` to the number of `xmm` argument registers used.
+- **Inbound.** Save and restore the foreign `MXCSR` and, on Win64, `rdi`, `rsi` and `xmm6` through `xmm15`.
+  Load Puck's `MXCSR`. For Win64 gates move `rcx rdx r8 r9 [rsp+40] [rsp+48]` to `rdi rsi rdx rcx r8 r9`.
+- Extend narrow arguments on entry to Puck and narrow results on return from foreign calls. Foreign code
+  need not supply the upper bits.
 
 ## 3. Calling into the image
 
@@ -110,8 +109,10 @@ OS libraries only through the HostTable and `os`-module thunks over `host.sym` a
 
 ## 4. Signatures and their hashes
 
-A signature's text is `[win64 |sysv |c ]fn(<types>[,...])-><type|()>` over `i8 i16 i32 i64 u8 u16 u32 u64 bool f32 ptr`
-with no spaces inside `fn(...)` (`ABI02`), hashed as `SHA-256(tag("puck.sig.v1") ‖ ASCII text)`.
+Write `fn(ptr,u64)->u32` or `fn()->()`, using comma-separated `i8 i16 i32 i64 u8 u16 u32 u64 bool f32 ptr`
+and no internal spaces. Prefix a foreign signature with its convention and one space. A variadic list ends
+with an extra item `...` (e.g. `sysv fn(ptr,...)->i32`). Hash the canonical text (`ABI02`) as
+`SHA-256(tag("puck.sig.v1") ‖ ASCII text)`.
 
 ## 5. The HostTable, v1
 
@@ -129,55 +130,64 @@ off        field
 56 + 8i    ptr  entry i
 ```
 
-The node checks `hash` against `host_interface_hash` before calling any entry (`ABI01`). Open: non-desktop platforms
-and platforms where `maps code` is clear (`PKM25`).
+Hash all 30 ASCII lines in index order as `<i> <name> <signature>\n`, including the final LF. Before calling even
+`log`, compare the digest to the compiler's `host_interface_hash`. On mismatch return 0 (`ABI01`).
 
 | i | Entry | Signature | Contract |
 |---|---|---|---|
 | 0 | `log` | `fn(ptr,u64)->()` | writes one atomic UTF-8 line to the node log, appending LF |
 | 1 | `now_ns` | `fn()->u64` | monotonic nanoseconds for scheduling and presentation, never simulation |
-| 2 | `sym` | `fn(ptr,ptr)->ptr` | NUL-terminated ASCII library and symbol → address or 0 (`os` modules only) |
-| 3 | `object` | `fn(ptr,ptr)->ptr` | digest, `u64*` out length → read-only view of verified store object, or 0 |
-| 4 | `fetch` | `fn(ptr)->u32` | digest → 0 present and verified, 1 absent, 2 hash mismatch, 3 network error, 4 store error (blocks; never on the frame thread) |
+| 2 | `sym` | `fn(ptr,ptr)->ptr` | NUL-terminated ASCII library and symbol → address or 0 (§2) |
+| 3 | `object` | `fn(ptr,ptr)->ptr` | digest, `u64*` out length → read-only view of verified store object, until `release`, or 0 |
+| 4 | `fetch` | `fn(ptr)->u32` | Blocks off the frame thread. For a digest return 0 verified, 1 absent locally and remotely, 2 damaged with no valid replacement, 3 network or response failure, 4 store busy or unable to keep the object. |
 | 5 | `store` | `fn(ptr,u64,ptr)->u32` | bytes, length, out digest → writes durably under SHA-256; 0 ok, 1 failed |
 | 6 | `release` | `fn(ptr)->()` | releases a view returned by `object` |
 | 7 | `map` | `fn(ptr,ptr)->u32` | plan digest, `u64*` out handle → maps plan code (`spec/image.md` §5); 0 ok, `PKM` code number, 100 OS page refusal, 101 code pool full |
 | 8 | `unmap` | `fn(u64)->()` | retires a mapped plan for reclamation after a quiescent epoch (§6) |
-| 9 | `export` | `fn(u64,u32,u32)->ptr` | handle, code-table index, export ordinal → function address or 0 |
-| 10 | `reserve` | `fn(u32,u64)->ptr` | pool index, bytes → reservation during node startup; 0 after `seal` |
+| 9 | `export` | `fn(u64,u32,u32)->ptr` | handle, instance block index, export ordinal → function address or 0 |
+| 10 | `reserve` | `fn(u32,u64)->ptr` | Reserve bytes once per pool by sorted index below 64. Return null for `code`, unknown pools, excess size, failure or after `seal`. |
 | 11 | `seal` | `fn()->()` | ends startup so `reserve` returns 0 thereafter (`spec/budget.md` §5) |
 | 12 | `commit` | `fn(ptr,u64)->u32` | commits pages in a reservation (Windows commit charge, Linux touched pages); 0 ok, 1 refused |
 | 13 | `decommit` | `fn(ptr,u64)->()` | returns committed pages to their reservation |
-| 14 | `thread` | `fn(u32,u64,u64)->u32` | worker export ordinal, argument, committed stack bytes → thread id or 0 |
+| 14 | `thread` | `fn(u32,u64,u64)->u32` | worker export ordinal, argument, stack bytes (minimum 64 KiB) → worker ID 1 to 64 or 0 |
 | 15 | `wait` | `fn(ptr,u32,u64)->u32` | `u32*`, expected, timeout ns → 0 woken, 1 value differed, 2 timed out (within ~1 ms on an uncontended host); quiescent while waiting |
 | 16 | `wake` | `fn(ptr,u32)->()` | `u32*`, waiter count to wake |
 | 17 | `quiescent` | `fn()->()` | marks the calling thread free of references into retired code or arenas |
 | 18 | `gate` | `fn(u32,u32,ptr,u64)->ptr` | gate index `0..63` (`ABI05`), class (`ABI04`), Puck target, closed value → foreign callback address or 0 |
-| 19 | `handle_put` | `fn(u32,u64)->u32` | kind, native handle → stable id in the stub's handle table, or 0 when full |
+| 19 | `handle_put` | `fn(u32,u64)->u32` | kind, native handle → stable ID 1 to 255 in the stub's handle table, or 0 when full |
 | 20 | `handle_get` | `fn(u32)->u64` | id → native handle, or 0 |
 | 21 | `handle_drop` | `fn(u32)->()` | removes an id from the handle table |
-| 22 | `next` | `fn(ptr)->()` | records the node plan digest to swap to when `run` returns 1 (Open: no node calls `next` today, `NOD09`) |
-| 23 | `stage_stub` | `fn(ptr)->u32` | stages `stubs/<hash>/` as trial (`spec/release.md` §5); Open: `stub.puck` returns failure today |
-| 24 | `spawn` | `fn(ptr,ptr,u64)->u32` | product digest, NUL-separated UTF-8 args, length → worker process handle id; Open: `stub.puck` returns 0 today |
-| 25 | `install` | `fn(ptr,u64)->u32` | manifest digest, sequence → updates the install record; Open: `stub.puck` returns failure today and updates the record before `run` |
-| 26 | `cpu` | `fn()->u64` | optional CPU feature bits: bit 0 SHA extensions, bit 1 AVX-512F |
-| 27 | `ready` | `fn()->()` | called once after boot worlds complete a tick (skipping worlds whose saves are both missing or damaged by hash, or 5 s after the last verdict when every boot world has lost saves, `spec/release.md` §4); starts the stub's trial-promotion thread |
+| 22 | `next` | `fn(ptr)->()` | Records the node plan digest for return 1 from `run`. |
+| 23 | `stage_stub` | `fn(ptr)->u32` | Takes a trial stub digest and returns 1 (failure). |
+| 24 | `spawn` | `fn(ptr,ptr,u64)->u32` | Takes a product digest, NUL-separated UTF-8 arguments and byte count. Returns handle ID 0 (failure). |
+| 25 | `install` | `fn(ptr,u64)->u32` | Takes a manifest digest and sequence. Returns 1 (failure). The stub updates the record before `run`. |
+| 26 | `cpu` | `fn()->u64` | Bit 0 reports SHA extensions. Bit 1 (AVX-512F) stays clear until OS support is checked. |
+| 27 | `ready` | `fn()->()` | Report health once under `release.md` §4's lost-save rule. Only a trial starts promotion on a separate thread. |
 | 28 | `quit` | `fn()->ptr` | stub quit cell: `u32` at 0 becomes 1 on termination (`SIGTERM`/`SIGINT`/`SIGHUP` on Linux; console `Ctrl+C`/close/logoff/shutdown or `Local\puck-quit-<pid>` on Windows); optional `u32*` at 8 is incremented and woken |
 | 29 | `checkpoint` | `fn(ptr,ptr,ptr)->u32` | WorldId, resumed-from checkpoint (zero = genesis), new checkpoint → atomically updates the install record's `checkpoint` line (`spec/release.md` §4): 0 ok, 1 write failed, 2 no matching world line, 3 non-continuing (`REL34`) |
 
+Store the snapshot and checkpoint before calling entry 29. For quit, read the bell before the quit word each turn
+so that a simultaneous wake cannot be missed. Try each world's checkpoint before returning 0.
+Open: implement HostTable entries 23–25 for a running node.
+
 ## 6. Gates and retirement epochs
 
-The stub maps one permanent RX page of 64 gates; OS and driver callbacks are given only gate addresses. Gate `class`
-bits `0–3` encode the integer or pointer argument count (`0..6`, `ABI04`) and bit `8` indicates a return value. Each
-gate saves foreign callee-saved registers (§2), sets `MXCSR` to `0x1F80`, increments the current node generation's pin
-count (unpinning and returning its closed value if closed), calls its target in Puck locations, unpins and restores.
+Give the OS only permanent stub addresses for callbacks into replaceable code. There are 64 gates compiled into
+the stub. Class bits 0–3 give the integer or pointer argument count (0 to 6), bit 8 requests a result and all
+others are zero. Each entry, including a nested callback, pins the generation before checking the target.
+A closed or unregistered gate unpins and returns its closed value. Otherwise call the Puck target, unpin and
+restore foreign state (§2).
 
-If `run` returns 1, `stub.puck` closes gates, waits for pins to reach zero, verifies that the next node plan's arena
-fits the first plan's reservation (`stub/arena-bounds`), reuses that arena in place without running a migration, maps the
-new plan and enters `run` with `reason = 3`. Open: node hot-swap worker parking and node arena migration.
+Returning 1 from a worker parks it in the stub without a return address into the node. When `run` returns 1 the
+stub closes the gates, drains callback pins and waits for workers to leave the starting and running states.
+It maps the next plan and checks its arena fits the first reservation. It reuses the bytes without migration,
+resets gates for registration and wakes parked workers at their old ordinals (missing exports end the thread).
+It then unmaps the old node and enters `run` with reason 3. The scheduler refuses that reason (`NOD09`).
+Open: no node calls `host.next`. A takeover needs arena migration and actual parking. `host.wait` leaves a return address in the old node.
 
-A plan passed to `unmap` is reclaimed once every stub-created thread has since returned to the stub, called `quiescent`
-or blocked in `wait`, after the node has waited out GPU use (`spec/image.md` §7).
+For world code the node waits out GPU use before `unmap`. The stub advances the retirement epoch. Each running
+worker must have seen that epoch on return to the stub, in `quiescent` or at `wait`. Parked, ended and waiting
+workers hold no world code references and do not delay reclamation.
 
 ## 7. The data-import cell
 
@@ -192,9 +202,6 @@ mapped binding is unmapped.
 | `ABI01` | `the HostTable's hash is {got} but this node was compiled against {want}; the stub and node disagree on the ABI, so restart into a stub of the same release` |
 | `ABI02` | `signature '{text}' is not in the signature grammar (fn(types)->type, types i8..u64, bool, f32, ptr); write it as spec/abi.md §4 does` |
 | `ABI04` | `gate class 0x{class} has {n} arguments but gates take at most 6 integers or pointers; pack the arguments behind a pointer` |
-
-Other ABI refusal codes: `ABI03` (non-scalar foreign parameter or result), `ABI05` (gate index outside `0..63`), and
-`ABI06` (invalid `Boot` record).
 
 ## Vectors
 

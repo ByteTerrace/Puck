@@ -1,7 +1,7 @@
 # Image
 
-PKM is the OS-independent code container for compiled modules (`bootstrap/Formats/Pkm.cs`). Only the selector and stub
-use PE32+ or ELF64 (`spec/executables.md`).
+PKM is the OS-independent code container for compiled modules (`bootstrap/Formats/Pkm.cs`). The OS starts
+the selector and stub as PE32+ or ELF64 executables (`executables.md`).
 
 ## 1. What an image is
 
@@ -37,14 +37,14 @@ off  size  field
 - **Import record (80 bytes):** `interface[32]`, `signature[32]` (`spec/abi.md` §4), `u32 kind`, `u32 word0`,
   `u32 word1`, `u32 0`, owning slot `i` at `binding RVA + 8i`. The compiler emits kind `1` **function imports** first
   (`word0 = ordinal`, `word1 = 0`), then kind `3` **platform imports** (`interface = 0`, `signature` = `c` signature
-  hash, `word0` = System V thunk RVA and `word1` = Win64 thunk RVA, both 16-aligned inside text, `PKM13`), then kind `2`
+  hash, `word0` = System V thunk RVA and `word1` = Win64 thunk RVA, distinct and 16-aligned inside text, nonzero signature, `PKM13`), then kind `2`
   **data cells** (`interface`, `signature`, `word0` and `word1` all zero, `PKM08`).
 - **Export record (48 bytes):** `u32 ordinal` (equal to its index from 0, `PKM05`), `u32 kind = 1` (`PKM03`),
   `u32 offset` (16-aligned in text), `u32 size` (at least 1, `offset + size ≤ text size`, `PKM06`), `signature[32]`.
 - **Unwind rows:** 4-aligned inside const, sorted non-overlapping Windows x64 `RUNTIME_FUNCTION` records `{u32 begin,
   u32 end, u32 unwind_info}` (`begin < end ≤ text size`, 4-aligned version-1 `UNWIND_INFO` inside const, `PKM09`);
-  unused on Linux.
-- **Check order:** magic (`< 8` bytes `PKM01`, wrong magic `PKM02`), header fields in offset order (`PKM03`), derived
+  one per non-leaf function. Windows registers the rows. Linux uses frame pointers.
+- **Check order.** Refuse at the first failure. Check magic (`< 8` bytes `PKM01`, wrong magic `PKM02`), header fields in offset order (`PKM03`), derived
   RVAs (`PKM04`), mapped extent (`PKM12`), table fit (`PKM01`), import records, export records, pre-text padding
   (`PKM10`), text, pre-const padding (`PKM10`), const, trailing bytes (`PKM11`), unwind rows (`PKM09`).
 
@@ -56,42 +56,43 @@ off  size  field
 | `[const RVA, binding RVA)` | const, zero-filled to the page | R |
 | `[binding RVA, binding RVA + round(8m, 4096))` | `m` `u64` binding slots | R |
 
-All derived RVAs, table lengths and `extent = binding RVA + round(8m, 4096)` are computed in `u64` without wrapping and
-must stay below `2^31 − 4096` (`PKM12`) so `rip`-relative references reach. Text and const carry no relocations, and no
-page is ever writable and executable at once.
+Compute RVAs and table sizes in `u64` without wrapping. Only the mapped extent, `binding RVA + round(8m, 4096)`,
+must stay below `2^31 − 4096` (`PKM12`) for `rip`-relative reach. Mapping never patches text or const.
+No page is writable and executable at once.
 
 ## 4. Mapped bindings
 
-A **mapped binding** is one copy of an image's text and const with one sealed binding page (`spec/plan.md` §2). Distinct
-code-table entries of one image allocate separate copies in the `code` pool (`spec/budget.md` §5).
+Instances share a mapped binding only by naming the same code entry. Each entry gets its own text, const,
+slots and cells even when another names the same image. The same code can thus call different implementations.
 
 ## 5. The two-phase map (`host.map`)
 
-The plan and every image it names must already be verified in the local store.
+`host.map` opens and verifies the plan by digest. If mapping lacks a verified image, the stub tries to fetch the images and retries mapping once.
 1. **Check:** read the plan and each entry's ISA-matching image, verifying one slot per import in order (`0xFFFFFFFF`/0
    for kind 2, `0xFFFFFFFE`/0 for kind 3, valid code entry and matching ordinal for kind 1; else `PKM21`).
 2. **Assign bases:** allocate page-aligned `extent` bytes per entry from the image pool, commit RW, and copy text and
    const.
-3. **Seal bindings:** fill each slot with `target base + export offset`, a fresh zeroed 64-byte cell address, or
-   `own base + platform thunk offset`; protect text RX and const/slots R; on Windows call `FlushInstructionCache` and
-   `RtlAddFunctionTable`.
-4. Any failure unmaps everything mapped in this call, leaving the running plan untouched.
+3. **Seal bindings.** For functions check the target interface, existence of the ordinal, then the export signature.
+   A pointer signature alone cannot distinguish two layouts of a shared struct. Write `target base + export offset`
+   for functions, a fresh zeroed 64-byte cell address for data, and `own base + platform thunk offset` for kind 3.
+   Protect text RX and const and slots R. On Windows flush the instruction cache and call `RtlAddFunctionTable`.
+4. On failure undo this entire mapping. Run nothing until sealing succeeds.
 
 ## 6. What the stub refuses
 
-`host.map` refuses unverified image digests (`PKM20`), missing or out-of-range slot targets (`PKM21`), interface hash
-mismatches (`PKM22`), signature hash mismatches (`PKM23`), OS page allocation failure (status 100), and image-pool
-exhaustion (status 101, reported by the node as `BUD04`).
+`PKM20` means plan or image bytes could not be verified or obtained. `PKM21` covers invalid plans and slot or
+ordinal mismatches. `PKM22` and `PKM23` distinguish interface and signature mismatches. Status 100 means OS
+allocation, protection or registration failed. Status 101 means the code pool could not supply an extent (`BUD04`).
 
 ## 7. Retirement
 
-Bindings retired with `host.unmap` are unmapped once no live plan names them, GPU work has passed, and every
-stub-created thread has reached a quiescent point (`spec/abi.md` §6). Unmapping calls `RtlDeleteFunctionTable` on
-Windows, makes pages RW, zeroes them and returns them to the image pool without `MEM_RELEASE`.
+The node waits out GPU use before retiring the plan. Once workers have passed its epoch (`abi.md` §6), delete
+registered unwind rows (`RtlDeleteFunctionTable`), decommit and return the extents, release cell storage and
+drop object views. Never `MEM_RELEASE` a subrange of the reserved pool.
 
 ## 8. Ahead-of-time linking
 
-Open: ahead-of-time-linked code tables for platforms without the `maps code` capability (`PKM25`, `spec/abi.md` §5).
+Open: without `maps code`, switch only among bindings linked into the executable. Refuse missing code (`PKM25`).
 
 ## Refusals
 
@@ -109,8 +110,6 @@ Open: ahead-of-time-linked code tables for platforms without the `maps code` cap
 | `PKM13` | `platform import {i} names its System V thunk at {sysv} and its Win64 thunk at {win64}, which are not two 16-aligned functions inside text, or it names an interface or no signature; rebuild the image` |
 | `PKM22` | `slot {slot} of code entry {entry} imports interface {want} but its target has interface {got}; recompose against the locked interface` |
 | `PKM23` | `slot {slot} of code entry {entry} expects signature {want} but export {ordinal} has {got}; recompile the importer against the interface` |
-
-Other PKM refusal codes (`Pkm.cs`, `stub.puck`): `PKM01`, `PKM03`, `PKM09`, `PKM20`, `PKM21`, `PKM25`.
 
 ## Vectors
 
