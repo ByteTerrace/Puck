@@ -1,22 +1,22 @@
 // The state hash (spec/layout.md §9): each 4 KiB block of an arena, then one hash over the blocks' and what they are the state of.
 module States
-import Sha256
+import Xxh3
 
-// state_t of the arena of a world after tick t, under the plan whose simulation digest is given, into the 32 bytes at out.
+// state_t of a world's arena after tick t, under the plan whose simulation digest is given, into the 16 bytes at out.
 export fn hash(world: ptr, t: u64, simulation: ptr, arena: ptr, blocks: u32, out: ptr) {
-  let context = stack(112)
-  let part = stack(32)
+  let context = stack(408)
+  let part = stack(16)
+  Xxh3.begin(context)
+  Xxh3.update(context, "puck.state.v2", 14)
+  Xxh3.update(context, world, 32)
   store(u64, part, t)
-  store(u32, part + 8, blocks)
-  Sha256.begin(context)
-  Sha256.update(context, "puck.state.v1", 14)
-  Sha256.update(context, world, 32)
-  Sha256.update(context, part, 8)
-  Sha256.update(context, simulation, 32)
-  Sha256.update(context, part + 8, 4)
+  Xxh3.update(context, part, 8)
+  Xxh3.update(context, simulation, 32)
+  store(u32, part, blocks)
+  Xxh3.update(context, part, 4)
   for i in 0..blocks bound 1048576 {
-    Sha256.hash(arena + u64(i) * 4096, 4096, part)
-    Sha256.update(context, part, 32)
+    Xxh3.hash(arena + u64(i) * 4096, 4096, part)
+    Xxh3.update(context, part, 16)
   }
-  Sha256.finish(context, out)
+  Xxh3.finish(context, out)
 }

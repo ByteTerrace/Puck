@@ -1497,7 +1497,8 @@ public static partial class StubLaws {
             Says(Run("run", store, "--play", "slice", absent, "--from", Hex(Digest.Of(bytes))), 1, message + "\n", "refused before run");
         }
         Says(Run("run", store, "--play", "slice", absent, "--from", plan), 1, $"refused: the checkpoint {plan} is not in the store, verified\n", "missing checkpoint");
-        RefuseFrom(checkpoint.Encode()[..^1], "refused INP01: the checkpoint is not 191 bytes from its tag, puck.checkpoint.v1");
+        RefuseFrom(checkpoint.Encode()[..^1], "refused INP01: the checkpoint is not 175 bytes from its tag, puck.checkpoint.v2");
+        RefuseFrom(NodeLaws.Before(checkpoint), "refused INP01: the checkpoint is not 175 bytes from its tag, puck.checkpoint.v2");
         RefuseFrom((checkpoint with { World = Slice.World }).Encode(), "refused: the checkpoint is another world's than the recording's; resume a replay from a checkpoint of its world");
         RefuseFrom((checkpoint with { Plan = Plans.Constant.Hash }).Encode(), $"refused: the checkpoint's plan {plan} is not in the store");
         RefuseFrom(checkpoint.Encode(), $"refused: the checkpoint's snapshot {checkpoint.Snapshot} is not in the store");

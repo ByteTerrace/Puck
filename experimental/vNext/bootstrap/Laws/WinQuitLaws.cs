@@ -74,7 +74,7 @@ public static partial class StubLaws {
                 Assert.Equal(killed, p.ExitCode, "the writer was terminated");
                 Assert.Equal(record.Text, after.Text, "before rename, the old record stands");
                 var bytes = File.ReadAllBytes(left);
-                return write == 2 ? bytes.Length == 191 && Checkpoint.Decode(bytes).World == world
+                return write == 2 ? bytes.Length == Checkpoint.Size && Checkpoint.Decode(bytes).World == world
                     : bytes.Length == record.Text.Length && InstallRecord.Parse(System.Text.Encoding.ASCII.GetString(bytes)).Checkpoints.Single().World == world;
             } finally {
                 Killed(p);

@@ -198,14 +198,14 @@ public static unsafe class CodeQuality {
         new Random(4096).NextBytes(data);
         var names = new byte[64];
         new Random(64).NextBytes(names);
-        var state = new byte[32];
-        using var native = Native.Enter([node["States"].Pir!, std["Sha256"], std["Cpu"]], ["hash"]);
+        var state = new byte[Fingerprint.Size];
+        using var native = Native.Enter([node["States"].Pir!, std["Xxh3"]], ["hash"]);
         var hash = (delegate* unmanaged<nint, ulong, nint, nint, uint, nint, void>)native.Entry("hash");
         fixed (byte* d = data, n = names, s = state) {
             var (arena, world, plan, to) = ((nint)d, (nint)n, (nint)n + 32, (nint)s);
             foreach (var (size, calls) in new[] { (4096, 200), (4 << 20, 1) }) {
                 Console.WriteLine($"  the state hash of {size >> 10} KiB: {N(Each(calls, () => hash(world, 77, plan, arena, (uint)size / 4096, to)))}");
-                Assert.Equal(StateHash.Compute(new Digest(names.AsSpan(0, 32)), 77, new Digest(names.AsSpan(32)), data.AsSpan(0, size)), new Digest(state), $"the C# reference's state over {size} bytes");
+                Assert.Equal(StateHash.Compute(new Digest(names.AsSpan(0, 32)), 77, new Digest(names.AsSpan(32)), data.AsSpan(0, size)), Fingerprint.Read(state), $"the C# reference's state over {size} bytes");
             }
         }
     }

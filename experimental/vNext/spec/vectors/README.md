@@ -343,6 +343,7 @@ Of [input.md](../input.md): bytes.
 | Vector | Expect | Shows |
 |---|---|---|
 | `refuse-short` | refuse INP01 | truncated checkpoint |
+| `refuse-v1` | refuse INP01 | a whole checkpoint of the version before, whose state was a SHA-256 |
 | `slice` | accept | the trace at tick 300, naming state/slice-tick300 |
 
 ### prepare

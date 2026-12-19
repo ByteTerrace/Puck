@@ -47,7 +47,7 @@ struct Candidate {
 // What the channel hands the worker: a plan for this world, from a release, not before a tick.
 struct Offer { plan: [u8; 32] release: [u8; 32] at: u64 asked: u32 taken: u32 }
 
-struct Mark { tick: u64 chain: [u8; 32] state: [u8; 32] }
+struct Mark { tick: u64 chain: [u8; 32] state: [u8; 16] }
 
 // What a world's seats did from tick 1, as the recording it becomes when the node ends (spec/input.md §2): in the worlds pool.
 struct Kept {
@@ -62,7 +62,7 @@ struct World {
   state: u32       // 0 none, 1 preparing, 2 active, 3 dormant, 4 retiring
   epoch: u32
   current: u32     // the running generation
-  tick: u64 chain: [u8; 32] hash: [u8; 32]
+  tick: u64 chain: [u8; 32] hash: [u8; 16]
   marks: [Mark; 64]
   began: u64 since: u64  // a host time, and the tick the world had then: the next was due
   origin: u64      // when tick 0 would have been due at this rate, for the frame: one word, so never half written
@@ -599,7 +599,7 @@ fn compute(w: &World, g: &Generation, t: u64, input: ptr, length: u64, applied: 
 fn mark(m: &Mark, w: &World, t: u64) {
   m.tick = t
   Bytes.copy(address(m.chain), address(w.chain), 32)
-  Bytes.copy(address(m.state), address(w.hash), 32)
+  Bytes.copy(address(m.state), address(w.hash), 16)
 }
 
 fn advance(host: Host, node: &State, w: &World) {
@@ -644,8 +644,8 @@ fn published(host: Host, node: &State, w: &World, t: u64) {
   at = add_text(line, at, " chain ")
   Bytes.hex(line + at, address(w.chain), 32)
   at = add_text(line, wrap(at + 64), " state ")
-  Bytes.hex(line + at, address(w.hash), 32)
-  store(u8, line + min(wrap(at + 64), 255), 0)
+  Bytes.hex(line + at, address(w.hash), 16)
+  store(u8, line + min(wrap(at + 32), 255), 0)
   log_world(host, &w, line)
 }
 
@@ -900,7 +900,7 @@ fn first_plan(host: Host, node: &State, w: &World, i: u32) {
 // chain and tick (spec/input.md §4), and hands it to the tick thread; or gives the refusal with nothing left behind.
 fn started(host: Host, node: &State, w: &World, i: u32, checkpoint: ptr) -> u32 {
   let boot = load(ptr, address(pools) + 56)
-  let held = stack(192)
+  let held = stack(176)
   let name = stack(32)
   Bytes.copy(name, address(w.offer.plan), 32)
   if checkpoint != null {
@@ -942,7 +942,7 @@ fn started(host: Host, node: &State, w: &World, i: u32, checkpoint: ptr) -> u32 
     w.epoch = load(u32, held + 51)
     w.tick = t
     Bytes.copy(address(w.chain), held + 63, 32)
-    Bytes.copy(address(w.hash), held + 127, 32)
+    Bytes.copy(address(w.hash), held + 127, 16)
     // A replay goes on with the recording's tick after the checkpoint's.
     let tape = Live(slot).tape
     if tape != null {
@@ -980,15 +980,15 @@ fn started(host: Host, node: &State, w: &World, i: u32, checkpoint: ptr) -> u32 
   return 0
 }
 
-// A checkpoint (spec/input.md §4) of this world, whole, into held: 191 bytes from its tag. 0, or the refusal.
+// A checkpoint (spec/input.md §4) of this world, whole, into held: 175 bytes from its tag. 0, or the refusal.
 fn opened_checkpoint(host: Host, w: &World, checkpoint: ptr, held: ptr) -> u32 {
   let code = fetched(host, checkpoint)
   if code != 0 { return code }
   let length = stack(8)
   let bytes = host.object(checkpoint, length)
   if bytes == null { return 5020 }
-  let whole = load(u64, length) == 191 and Bytes.equal(bytes, "puck.checkpoint.v1", 19) and Bytes.equal(bytes + 19, address(w.id), 32)
-  if whole { Bytes.copy(held, bytes, 191) }
+  let whole = load(u64, length) == 175 and Bytes.equal(bytes, "puck.checkpoint.v2", 19) and Bytes.equal(bytes + 19, address(w.id), 32)
+  if whole { Bytes.copy(held, bytes, 175) }
   host.release(bytes)
   return if whole then 0 else 6016
 }
@@ -996,10 +996,10 @@ fn opened_checkpoint(host: Host, w: &World, checkpoint: ptr, held: ptr) -> u32 {
 // The checkpoint's snapshot in the generation's arena, checked against its layouts (spec/layout.md §8, LAY10) and giving
 // the checkpoint's state hash. 0, or the refusal.
 fn restored(host: Host, w: &World, g: &Generation, held: ptr) -> u32 {
-  let code = fetched(host, held + 159)
+  let code = fetched(host, held + 143)
   if code != 0 { return code }
   let length = stack(8)
-  let bytes = host.object(held + 159, length)
+  let bytes = host.object(held + 143, length)
   if bytes == null { return 5020 }
   let fits = load(u64, length) == u64(g.arena)
   if fits { Bytes.copy(arena(&g), bytes, u64(g.arena)) }
@@ -1022,9 +1022,9 @@ fn restored(host: Host, w: &World, g: &Generation, held: ptr) -> u32 {
     covered = max(covered, wrap(at + u64(Plans.extent_of(p, i))))
   }
   if covered < u64(g.arena) and not Bytes.blank(arena(&g) + covered, wrap(u64(g.arena) - covered)) { return 2010 }
-  let state = stack(32)
+  let state = stack(16)
   hash_state(&w, &g, load(u64, held + 55), state)
-  return if Bytes.equal(state, held + 127, 32) then 0 else 6017
+  return if Bytes.equal(state, held + 127, 16) then 0 else 6017
 }
 
 // A plan from the channel or boot record, made ready beside the running one.
@@ -1323,16 +1323,16 @@ fn keep_world(host: Host, w: &World) {
 }
 
 fn checkpointed(host: Host, w: &World, g: &Generation) {
-  let body = stack(192)
-  Bytes.copy(body, "puck.checkpoint.v1", 19)
+  let body = stack(176)
+  Bytes.copy(body, "puck.checkpoint.v2", 19)
   Bytes.copy(body + 19, address(w.id), 32)
   store(u32, body + 51, w.epoch)
   store(u64, body + 55, w.tick)
   Bytes.copy(body + 63, address(w.chain), 32)
   Bytes.copy(body + 95, address(g.plan), 32)
-  Bytes.copy(body + 127, address(w.hash), 32)
+  Bytes.copy(body + 127, address(w.hash), 16)
   let name = stack(32)
-  if host.store(arena(&g), u64(g.arena), body + 159) != 0 or host.store(body, 191, name) != 0 {
+  if host.store(arena(&g), u64(g.arena), body + 143) != 0 or host.store(body, 175, name) != 0 {
     let reason = stack(256)
     store(u8, reason + explain(reason, 6018), 0)
     log_world(host, &w, reason)

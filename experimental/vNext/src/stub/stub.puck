@@ -558,7 +558,7 @@ fn played_world(root: ptr, text: ptr, size: u64, play: ptr, entry: ptr) -> u32 {
   return 0
 }
 
-// A replay's checkpoint (spec/input.md §4): in the store and verified, whole (191 bytes from its tag), of the world given,
+// A replay's checkpoint (spec/input.md §4): in the store and verified, whole (175 bytes from its tag), of the world given,
 // and its plan and snapshot in the store; 0, or the exit code after a refusal said why.
 fn resumable(root: ptr, checkpoint: ptr, world: ptr) -> u32 {
   let view = stack(8)
@@ -571,8 +571,8 @@ fn resumable(root: ptr, checkpoint: ptr, world: ptr) -> u32 {
   }
   let bytes = load(ptr, view)
   var refused: u32 = 0
-  if load(u64, length) != 191 or not Bytes.equal(bytes, "puck.checkpoint.v1", 19) {
-    say("refused INP01: the checkpoint is not 191 bytes from its tag, puck.checkpoint.v1\n")
+  if load(u64, length) != 175 or not Bytes.equal(bytes, "puck.checkpoint.v2", 19) {
+    say("refused INP01: the checkpoint is not 175 bytes from its tag, puck.checkpoint.v2\n")
     refused = 1
   } else {
     if not Bytes.equal(bytes + 19, world, 32) {
@@ -580,7 +580,7 @@ fn resumable(root: ptr, checkpoint: ptr, world: ptr) -> u32 {
       refused = 1
     } else {
       for k in 0..2 {
-        let named = bytes + (if k == 0 then 95 else 159)
+        let named = bytes + (if k == 0 then 95 else 143)
         if refused == 0 and not Cas.has(root, named) {
           say(if k == 0 then "refused: the checkpoint's plan " else "refused: the checkpoint's snapshot ")
           say_hex(named, 32)

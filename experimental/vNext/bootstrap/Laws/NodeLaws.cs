@@ -44,7 +44,7 @@ public static unsafe partial class NodeLaws {
     // ---- watching a world
 
     /// <summary>One tick of a world as the node leaves it; from the model, also the present fields before and after it.</summary>
-    internal sealed record Seen(ulong Tick, Digest Plan, byte[] Input, Digest Chain, Digest State) {
+    internal sealed record Seen(ulong Tick, Digest Plan, byte[] Input, Digest Chain, Fingerprint State) {
         public byte[] Before { get; init; } = [];
         public byte[] After { get; init; } = [];
     }
@@ -64,11 +64,11 @@ public static unsafe partial class NodeLaws {
             if (seen.Count == 0) {
                 // The tick it began at: genesis, or its checkpoint's.
                 var from = h.Number($"worlds[{world}]/resumed") & 63;
-                seen.Add(new Seen(h.Number($"worlds[{world}]/marks[{from}]/tick"), Running(h, world), [], h.Digest($"worlds[{world}]/marks[{from}]/chain"), h.Digest($"worlds[{world}]/marks[{from}]/state")));
+                seen.Add(new Seen(h.Number($"worlds[{world}]/marks[{from}]/tick"), Running(h, world), [], h.Digest($"worlds[{world}]/marks[{from}]/chain"), h.Fingerprint($"worlds[{world}]/marks[{from}]/state")));
             }
             var tick = h.Number($"worlds[{world}]/tick");
             if (seen[^1].Tick != tick) {
-                seen.Add(new Seen(tick, Running(h, world), h.Sealed(world, tick), h.Digest($"worlds[{world}]/chain"), h.Digest($"worlds[{world}]/hash")));
+                seen.Add(new Seen(tick, Running(h, world), h.Sealed(world, tick), h.Digest($"worlds[{world}]/chain"), h.Fingerprint($"worlds[{world}]/hash")));
                 then?.Invoke(tick);
             }
         };
@@ -152,8 +152,9 @@ public static unsafe partial class NodeLaws {
         h.Store.Put(Plans.Constant.Encode());
         var recording = h.Store.Put(Record(Slice.World, Trace.Ticks).Encode());
         Digest D(string s) => Digest.Parse(s, "LAW", "digest");
+        Fingerprint F(string s) => Fingerprint.Read(Convert.FromHexString(s));
         var golden = File.ReadAllLines(Trace.Path).Select(l => l.Split(' ')).Where(w => w[0] is "genesis" or "tick")
-            .Select(w => w[0] == "genesis" ? new Seen(0, D(w[2]), [], D(w[4]), D(w[6])) : new Seen(ulong.Parse(w[1], CultureInfo.InvariantCulture), D(w[5]), Convert.FromHexString(w[7]), D(w[9]), D(w[11]))).ToList();
+            .Select(w => w[0] == "genesis" ? new Seen(0, D(w[2]), [], D(w[4]), F(w[6])) : new Seen(ulong.Parse(w[1], CultureInfo.InvariantCulture), D(w[5]), Convert.FromHexString(w[7]), D(w[9]), F(w[11]))).ToList();
         Assert.Equal(Trace.Ticks + 1, golden.Count, "the golden trace's lines");
         var seen = Follow(h, 0, t => {
             if (t == 1) {
