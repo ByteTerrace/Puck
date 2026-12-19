@@ -57,7 +57,7 @@ public sealed unsafe partial class Native : IDisposable {
     /// <summary>Compiles and maps a module whose named functions this platform's C# will call.</summary>
     public static Native Load(Module module, string[] called, IReadOnlyDictionary<string, nint>? imports = null) {
         var entered = module with { Functions = module.Functions.Select(f => called.Contains(f.Name) ? f with { Inbound = Platform } : f).ToArray() };
-        return new Native(Linker.Compile([entered], called.Select(c => Thunks.Inbound(c).Name), true), imports ?? new Dictionary<string, nint>());
+        return new Native(Linker.Compile(entered, called.Select(c => Thunks.Inbound(c).Name), true), imports ?? new Dictionary<string, nint>());
     }
 
     public static Native Load(string pir, string[] called, IReadOnlyDictionary<string, nint>? imports = null) {
@@ -72,8 +72,14 @@ public sealed unsafe partial class Native : IDisposable {
     /// <c>Module.function</c>.
     /// </summary>
     public static Native Link(IReadOnlyList<Module> modules, string[] roots) {
-        var code = Linker.Compile(modules, roots, true);
+        var code = Linker.Compile(Linker.Merge(modules), roots, true);
         return new Native(code, code.Imports.ToDictionary(i => i.Name, i => NativeLibrary.GetExport(NativeLibrary.Load(i.Library), i.Symbol)));
+    }
+
+    /// <summary>Links modules as <c>puckc link</c> does, calls inlined, and maps them so that this platform's C# can call the first module's named functions.</summary>
+    public static Native Enter(IReadOnlyList<Module> modules, string[] called) {
+        var whole = Compiler.Inliner.Run(Linker.Merge(modules), called);
+        return Load(whole, called);
     }
 
     public nint Entry(string function) => Base + Code.Function(Thunks.Inbound(function).Name).Offset;
