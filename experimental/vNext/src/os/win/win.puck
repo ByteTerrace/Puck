@@ -98,6 +98,8 @@ fn release_class(host: Host) {
 
 export fn open(host: Host, os: ptr, width: u32, height: u32, title: ptr, length: u32) -> u32 {
   if length > 32767 or load(u32, os + handle) != 0 { return 1 }
+  let create = host.sym("user32.dll", "CreateWindowExW")
+  if create == null { return 2 }
   let text = stack(65536)
   if length != 0 {
     let n = to_wide(host.sym("kernel32.dll", "MultiByteToWideChar"), 65001, 8, title, i32(length), text, 32767)
@@ -117,7 +119,7 @@ export fn open(host: Host, os: ptr, width: u32, height: u32, title: ptr, length:
   store(u64, os + next_scan, 0)
   store(u64, os + high, 0)
   for i in 0..4 { store(u32, os + pads + i * 24, 0) }
-  let hwnd = create_window(host.sym("user32.dll", "CreateWindowExW"), 0, address(name), text, style, -2147483648, 0, 0, 0, null, null, app, os)
+  let hwnd = create_window(create, 0, address(name), text, style, -2147483648, 0, 0, 0, null, null, app, os)
   if hwnd != null {
     let id = host.handle_put(1, u64(hwnd))
     if id != 0 {
