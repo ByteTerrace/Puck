@@ -259,6 +259,21 @@ public sealed partial class Checker {
         return Through(v.Type.Element, After(v.First, Vouch(new Advance(v.At, i, v.Type.Stride))), !v.Type.Writes);
     }
 
+    /// <summary>The same type without permission to write through any view it holds.</summary>
+    static Ty ReadOnly(Ty type) => type switch {
+        Ty.View v => new Ty.View(ReadOnly(v.Element), false, v.Count),
+        Ty.Array a => new Ty.Array(ReadOnly(a.Element), a.Count),
+        Ty.Record r when Writable(r) => r with { Members = r.Members.Select(m => m with { Type = ReadOnly(m.Type) }).ToArray() },
+        _ => type,
+    };
+
+    static bool Writable(Ty type) => type switch {
+        Ty.View v => v.Writes || Writable(v.Element),
+        Ty.Array a => Writable(a.Element),
+        Ty.Record r => r.Members.Any(m => Writable(m.Type)),
+        _ => false,
+    };
+
     /// <summary>What lies at a place reached by a view: reading it is no node's work, for the view answers for the memory.</summary>
     Expr Through(Ty type, Expr at, bool only) {
         if (where is Where.Shader or Where.Push) {
@@ -266,6 +281,9 @@ public sealed partial class Checker {
             return UnknownValue;
         }
         current.Effect |= Effect.Sim;
+        if (only) {
+            type = ReadOnly(type);
+        }
         var read = new MemoryRead(type, at) { Only = only, Viewed = true };
         return type.Scalar?.Kind == Kind.Snorm16 ? new Cast(Ty.Fixed, ConvertOp.Convert, read) { Range = new Range(-Formats.Fixed.One, Formats.Fixed.One) } : read;
     }
@@ -418,6 +436,9 @@ public sealed partial class Checker {
 
     /// <summary>A view, an array in memory or a table where a view is wanted; null where this is not how it fits.</summary>
     Expr? Fitted(Expr e, Ty want, Span span) {
+        if (e.Type is Ty.Record rx && want is Ty.Record ry && (rx.Home, rx.Name) == (ry.Home, ry.Name) && rx != ry) {
+            return Writable(ry) ? Bad("N011", span, $"this was reached through a view that only reads, and {ry} writes", Stand(span, Zero(ry))) : new Retyped(ry, e);
+        }
         if (want is not Ty.View to || See(e) is not { } v || v.Type.Element != to.Element) {
             return null;
         }

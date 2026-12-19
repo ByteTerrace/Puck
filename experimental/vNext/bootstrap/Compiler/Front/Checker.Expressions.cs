@@ -482,8 +482,7 @@ public sealed partial class Checker {
                     placements[r] = members = r.Members.Zip(offsets).ToDictionary(p => p.First.Name, p => (p.First.Type, p.Second), StringComparer.Ordinal);
                 }
                 if (members.TryGetValue(name, out var member)) {
-                    var held = place.Only && member.Type is Ty.View { Writes: true } of ? of with { Writes = false } : member.Type;
-                    return place.Viewed ? Through(held, Past(place.At, member.Offset), place.Only) : Remembered(held, Past(place.At, member.Offset), span);
+                    return place.Viewed ? Through(member.Type, Past(place.At, member.Offset), place.Only) : Remembered(member.Type, Past(place.At, member.Offset), span);
                 }
             }
             var i = r.Find(name);
