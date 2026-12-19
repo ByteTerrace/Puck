@@ -50,7 +50,7 @@ pass sea_floor: graphics(screen, clear = (0.01, 0.04, 0.12, 1)) {
 }
 
 // The eight fish over it, each looking where it swims.
-pass school: graphics(screen, load) {
+pass school: graphics(screen) {
   vertex(i: vertex_index, n: instance_index) -> (position, ink: float32x3, place: float32x2) {
     let at = corner(i)
     // A fish looks along its way across the pixels, and is as long in any window.

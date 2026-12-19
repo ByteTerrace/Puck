@@ -23,6 +23,7 @@ export struct Chain {
   surface: u64                       // kept until the last chain on it is destroyed
   images: [u64; most_images]
   views: [u64; most_images]
+  depth: Device.Depth                // what all its images share, where a frame program wants one
   semaphores: [u64; most_images]     // an image's: signalled when it may be presented
   presented: [u64; most_images]      // each image's last successful present
   count: u32                         // of images
@@ -203,6 +204,10 @@ fn make(
     clear(d = &d, c = &c)
     return got
   }
+  if d.depth and not Device.make_depth(d = &d, width = width, height = height, out = &c.depth) {
+    clear(d = &d, c = &c)
+    return Vk.Result.not_ready
+  }
   let semaphore = stack(size(Vk.SemaphoreCreateInfo))
   Vk.startSemaphoreCreateInfo(s = &Vk.SemaphoreCreateInfo(semaphore))
   for i in 0..min(images, most_images) bound 8 {
@@ -271,6 +276,19 @@ example {
   lowest(of = Vk.CompositeAlphaFlagsKHR.opaque) == Vk.CompositeAlphaFlagsKHR.opaque
 }
 
+/// Gives each swapchain a depth image, and those to come; the worker's, before a program that wants one is drawn. False
+/// where there is no memory for it.
+export fn give_depth(d: &Device.Block, s: &Block) -> bool {
+  d.depth = true
+  for i in 0..4 {
+    if s.chains[i].state != State.live or s.chains[i].depth.image != 0 { continue }
+    if not Device.make_depth(d = &d, width = s.chains[i].width, height = s.chains[i].height, out = &s.chains[i].depth) {
+      return false
+    }
+  }
+  return true
+}
+
 /// Destroys a swapchain whose presents are done, with all that was made for it.
 export fn destroy(d: &Device.Block, s: &Block, c: &Chain) {
   clear(d = &d, c = &c)
@@ -282,6 +300,7 @@ fn clear(d: &Device.Block, c: &Chain) {
     Vk.destroyImageView(d = &d.vk, imageView = c.views[i])
     Vk.destroySemaphore(d = &d.vk, semaphore = c.semaphores[i])
   }
+  Device.free_depth(d = &d, depth = &c.depth)
   Vk.destroySwapchainKHR(d = &d.vk, swapchain = c.handle)
   c.state = State.free
 }

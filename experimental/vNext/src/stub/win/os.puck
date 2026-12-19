@@ -1,7 +1,9 @@
-// The stub's operating system on Windows: the console, files, memory, unwind tables, sockets, time and randomness,
-// through kernel32, ws2_32 and bcrypt (Win64). Text is UTF-8 here and everywhere; Windows gets and gives it as UTF-16 (wide, narrow). Its exports are the same as stub/linux/os.puck's, so one stub links for
-// either platform with one of the two. Handles and sockets are u64; 0 is "none".
+/// What the launcher and the selector ask of Windows 11. stub/linux/os.puck exports the same for Linux, and a program
+/// is linked with one of the two. Text and paths are UTF-8 that ends with a zero, with / between folders. A file or a
+/// socket is a number, and 0 is none: what opens one gives 0 when it cannot. Bare addresses, for they are what the
+/// system takes.
 raw module Os
+import Bytes
 import Gates
 
 cell network
@@ -93,10 +95,10 @@ foreign win64 "ws2_32.dll" {
   fn WSAGetLastError() -> i32
 }
 
-export fn platform() -> u32 { return 1 }
+export enum Platform: u32 { windows = 1 linux = 2 }
 
-// The platform's C convention (spec/abi.md §2): 1 sysv, 2 win64. The Windows stub's is win64.
-export fn convention() -> u32 { return 2 }
+/// The system that this module is for.
+export fn platform() -> Platform { return Platform.windows }
 
 // The zero-terminated text in UTF-16 at to, which has room for that many units; to itself, or null when it is no UTF-8 or does not fit.
 fn wide(text: ptr, to: ptr, room: i32) -> ptr {
@@ -134,38 +136,48 @@ fn narrow(text: ptr, to: ptr, room: i32) -> u64 {
   ))
 }
 
-// Writes count bytes to standard output; false if the OS refused.
-export fn out(bytes: ptr, count: u64) -> bool {
+fn write_all(handle: ptr, bytes: [u8]) -> bool {
   let written = stack(8)
-  let console = GetStdHandle(which = 4294967285)
-  var at: u64 = 0
-  while at < count bound 4294967295 {
-    let part = min(wrap(count - at), 1048576)
-    if WriteFile(file = console, bytes = bytes + at, count = u32(part), written = written, overlapped = null) == 0 {
+  var rest = bytes
+  while length(rest) > 0 bound 4294967295 {
+    let part = u32(min(length(rest), 1048576))
+    if WriteFile(file = handle, bytes = address(rest), count = part, written = written, overlapped = null) == 0 {
       return false
     }
     let done = u64(load(u32, written))
     if done == 0 { return false }
-    at = wrap(at + done)
+    rest = rest[done..] else { return false }
   }
   return true
 }
 
+/// Writes to the standard output; false if the system refused.
+export fn out(text: [u8]) -> bool { return write_all(handle = GetStdHandle(which = 4294967285), bytes = text) }
+
 foreign win64 { fn message_box(owner: ptr, text: ptr, caption: ptr, style: u32) -> i32 }
 
-// A GUI launch normally has no stdout. Load user32 only to display a zero-terminated refusal.
-export fn report(text: ptr, count: u64) {
-  if out(bytes = text, count = count) { return }
+/// Says why the program does not start: on the standard output, or in a message box where there is none.
+export fn report(text: [u8]) {
+  if out(text = text) { return }
+  // Only here is user32 loaded, for a node that shows nothing needs none of it.
   let show = symbol(library = "user32.dll", name = "MessageBoxW")
-  if u64(show) != 0 {
-    message_box(
-      at = show,
-      owner = null,
-      text = wide(text = text, to = stack(8192), room = 4096),
-      caption = wide(text = "Puck", to = stack(16), room = 8),
-      style = 16,
-    )
-  }
+  if show == null { return }
+  let shown = stack(8192)
+  MultiByteToWideChar(
+    page = 65001,
+    flags = 8,
+    text = address(text),
+    count = i32(min(length(text), 4095)),
+    wide = shown,
+    room = 4095,
+  )
+  message_box(
+    at = show,
+    owner = null,
+    text = shown,
+    caption = wide(text = "Puck", to = stack(16), room = 8),
+    style = 16,
+  )
 }
 
 // Opens the file at path: how this process uses it, what others may do with it meanwhile, and whether it must be there (3), must not (1) or is
@@ -189,68 +201,56 @@ fn opened_with(path: ptr, access: u32, share: u32, disposition: u32, flags: u32)
   return if file == 18446744073709551615 then 0 else file
 }
 
-// Opens an existing file for reading (shared with readers and with a rename or delete of it).
+/// Opens a file that is there to read it. Others may read, rename or remove it meanwhile.
 export fn open_read(path: ptr) -> u64 { return opened(path = path, access = 0x80000000, share = 7, disposition = 3) }
 
-// Creates a file that must not exist yet, for writing.
+/// Makes a file that must not be there yet, to write it.
 export fn open_new(path: ptr) -> u64 { return opened(path = path, access = 0x40000000, share = 0, disposition = 1) }
 
-// Opens a file to read and to write over it where it lies, made if it is not there; others may go on reading it.
+/// Opens a file to read and to write over it where it lies, made if it is not there. Others may go on reading it.
 export fn open_over(path: ptr) -> u64 { return opened(path = path, access = 0xC0000000, share = 7, disposition = 4) }
 
-// Opens path, made if it is not there, for this process alone until it closes it or ends, however it ends; 0 when it cannot, and
-// in_use then says whether another has it.
+/// Opens a file, made if it is not there, for this process alone until it closes it or ends, however it ends. Where
+/// that gives 0, `in_use` says whether another process has it.
 export fn lock_file(path: ptr) -> u64 { return opened(path = path, access = 0xC0000000, share = 0, disposition = 4) }
 
-// OPEN_ALWAYS leaves the last error zero only when it created the file.
-export fn first_lock(path: ptr, made: ptr) -> u64 {
+/// `lock_file`, and whether this made the file.
+export fn first_lock(path: ptr, made: &[bool; 1]) -> u64 {
   let file = lock_file(path = path)
-  if file != 0 and GetLastError() == 0 { store(u32, made, 1) }
+  made[0] = file != 0 and GetLastError() == 0
   return file
 }
 
-// The same, but beside others that open it so: lock_file and share_file refuse each other, and no two share_file do.
+/// Opens a file, made if it is not there, beside others that open it so. This and `lock_file` refuse each other.
 export fn share_file(path: ptr) -> u64 { return opened(path = path, access = 0x80000000, share = 1, disposition = 4) }
 
-export fn file_size(file: u64) -> u64 {
+/// The file's bytes; none if the system refused.
+export fn file_size(file: u64) -> u64? {
   let size = stack(8)
-  if GetFileSizeEx(handle = ptr(file), size = size) == 0 { return 18446744073709551615 }
+  if GetFileSizeEx(handle = ptr(file), size = size) == 0 { return none }
   return load(u64, size)
 }
 
-// Reads up to count bytes; gives how many (0 at the end), or 0xFFFFFFFFFFFFFFFF if the OS refused.
-export fn read(file: u64, buffer: ptr, count: u64) -> u64 {
+/// Reads what comes next, and gives how much; 0 at the end, and none if the system refused.
+export fn read(file: u64, to: &[u8]) -> u64? {
   let got = stack(8)
-  let part = min(count, 1048576)
-  if ReadFile(file = ptr(file), bytes = buffer, count = u32(part), read = got, overlapped = null) == 0 {
-    return 18446744073709551615
-  }
+  let room = u32(min(length(to), 1048576))
+  if ReadFile(file = ptr(file), bytes = address(to), count = room, read = got, overlapped = null) == 0 { return none }
   return u64(load(u32, got))
 }
 
-export fn write(file: u64, bytes: ptr, count: u64) -> bool {
-  let written = stack(8)
-  var at: u64 = 0
-  while at < count bound 4294967295 {
-    let part = min(wrap(count - at), 1048576)
-    if WriteFile(file = ptr(file), bytes = bytes + at, count = u32(part), written = written, overlapped = null) == 0 {
-      return false
-    }
-    let done = u64(load(u32, written))
-    if done == 0 { return false }
-    at = wrap(at + done)
-  }
-  return true
-}
+/// Writes all the bytes; false if the system refused, when some may have been written.
+export fn write(file: u64, bytes: [u8]) -> bool { return write_all(handle = ptr(file), bytes = bytes) }
 
-// Makes what was written durable (FlushFileBuffers).
+/// Has the disk keep what was written to the file.
 export fn sync(file: u64) -> bool { return FlushFileBuffers(handle = ptr(file)) != 0 }
 
 export fn close(file: u64) { CloseHandle(handle = ptr(file)) }
 
-// Renames from to to, over what is there, unless a program has that open (in_use). FileRenameInfo is the form that every file system here takes.
-// The flush makes the rename durable; the write-through on the file is for a writer that dies before it.
+/// Gives the file at `from` the name `to`, over what is there. It fails where another program has that open.
 export fn rename(from: ptr, to: ptr) -> bool {
+  // FileRenameInfo is the form that every file system here takes. The flush makes the rename durable; the write-through on the file is for a
+  // writer that dies before it.
   let file = opened_with(path = from, access = 0x40010000, share = 7, disposition = 3, flags = 0x80000080)    // GENERIC_WRITE and DELETE, FILE_FLAG_WRITE_THROUGH
   if file == 0 { return false }
   // FILE_RENAME_INFO: to replace what exists, no root, the name's bytes, the name in UTF-16.
@@ -269,24 +269,25 @@ export fn rename(from: ptr, to: ptr) -> bool {
   return durable
 }
 
-// Whether the call that just failed did because another program has the file open: ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION for a part of
-// it, or the ERROR_ACCESS_DENIED that a rename gives for it (and for a file this user may not replace).
+/// Whether the call that just failed did because another program has the file.
 export fn in_use() -> bool {
   let code = GetLastError()
   return code == 32 or code == 33 or code == 5
 }
 
-// Whether the call that just failed did because nothing has that name: ERROR_FILE_NOT_FOUND or ERROR_PATH_NOT_FOUND.
+/// Whether the call that just failed did because nothing has that name.
 export fn absent() -> bool {
   let code = GetLastError()
   return code == 2 or code == 3
 }
 
-// After a rename the directory is durable already on Windows (see rename); Linux syncs it.
+/// Has the disk keep what was renamed and made in a folder. On Windows `rename` did.
 export fn sync_dir(path: ptr) -> bool { return true }
+
+/// Whether `sync_dir` failed because this disk cannot do it at all.
 export fn no_directory_sync() -> bool { return false }
 
-// Windows opens a file for one program alone on every file system it has.
+/// Whether a lock failed because this disk has none, or the system has none left.
 export fn no_locks() -> bool { return false }
 
 export fn remove(path: ptr) -> bool {
@@ -296,17 +297,12 @@ export fn remove(path: ptr) -> bool {
 
 foreign puck { fn owned_file(name: ptr) -> bool }
 
-// Remove only the store's temporary files, never directories. The directory path is at most 700 bytes.
+/// Removes the files in a folder, given by at most 700 bytes, whose names `owned` takes, a function from a name to a
+/// bool. Folders stay.
 export fn remove_files(path: ptr, owned: ptr) {
   let name = stack(1024)
-  var n: u64 = 0
-  while n < 700 and load(u8, path + n) != 0 bound 700 {
-    store(u8, name + n, load(u8, path + n))
-    n = n + 1
-  }
-  store(u8, name + n, 47)
-  store(u8, name + n + 1, 42)
-  store(u8, name + n + 2, 0)
+  let n = min(Bytes.append(to = name, at = 0, text = path), 700)
+  Bytes.append(to = name, at = u32(n), text = "/*")
   let found = stack(592)      // WIN32_FIND_DATAW: the attributes at 0, the name at 44
   let pattern = stack(2048)
   if path_units(text = name, to = pattern) == 0 { return }
@@ -327,18 +323,19 @@ export fn create_dir(path: ptr) -> bool {
   let name = stack(2048)
   return path_units(text = path, to = name) != 0 and CreateDirectoryW(path = name, security = null) != 0
 }
+
 export fn remove_dir(path: ptr) -> bool {
   let name = stack(2048)
   return path_units(text = path, to = name) != 0 and RemoveDirectoryW(path = name) != 0
 }
 
-// Creates a directory; true if it exists afterwards.
+/// Makes a folder, or finds it there.
 export fn make_dir(path: ptr) -> bool { return create_dir(path = path) or GetLastError() == 183 }
 
-// Zeroed, committed, read-write pages.
+/// Zeroed pages to read and write, until `release`; null when the system gives none.
 export fn reserve(bytes: u64) -> ptr { return VirtualAlloc(address = null, size = bytes, kind = 0x3000, protect = 4) }
 
-// Makes pages read and execute (executable) or read only; no page is ever writable and executable.
+/// Makes pages ones to run or ones to read only. None can be both written and run.
 export fn protect(at: ptr, bytes: u64, executable: bool) -> bool {
   let previous = stack(8)
   let protection: u32 = if executable then 0x20 else 2
@@ -349,36 +346,37 @@ export fn protect(at: ptr, bytes: u64, executable: bool) -> bool {
   return true
 }
 
+/// Gives back what `reserve` or `reserve_space` gave.
 export fn release(at: ptr) { VirtualFree(address = at, size = 0, kind = 0x8000) }
 
-// Registers count RUNTIME_FUNCTION rows for code at base, so unwinders walk through it.
+/// Tells the system how to walk the stack through code at `base`, from `count` rows of its own kind.
 export fn add_unwind(rows: ptr, count: u32, base: ptr) -> bool {
   if count == 0 { return true }
   return RtlAddFunctionTable(rows = rows, count = count, base = u64(base)) & 255 != 0
 }
 
-// Removes the rows add_unwind registered at rows, before their code's pages go (spec/image.md §7).
+/// Takes those rows back, before the code's pages go.
 export fn remove_unwind(rows: ptr) -> bool { return RtlDeleteFunctionTable(rows = rows) & 255 != 0 }
 
-// Address space only (MEM_RESERVE, no access): a pool the node commits pages inside (spec/budget.md §5).
+/// Addresses without memory, for a pool that `commit_pages` gives it in; null when the system gives none.
 export fn reserve_space(bytes: u64) -> ptr {
   return VirtualAlloc(address = null, size = bytes, kind = 0x2000, protect = 1)
 }
 
-// Commits pages inside a reservation, read-write and zeroed (the commit charge is taken now); false if refused.
+/// Gives pages of such a space memory, zeroed, to read and write; false when there is none.
 export fn commit_pages(at: ptr, bytes: u64) -> bool {
   return u64(VirtualAlloc(address = at, size = bytes, kind = 0x1000, protect = 4)) != 0
 }
 
-// Returns committed pages to their reservation (MEM_DECOMMIT): their contents are gone.
+/// Takes the memory of pages back, and what it held is gone. The space stays.
 export fn decommit_pages(at: ptr, bytes: u64) { VirtualFree(address = at, size = bytes, kind = 0x4000) }
 
-// No socket call here blocks on a peer: each waits in ready for as long as its caller's patience lasts, the nanoseconds (u64)
-// its pointer names, which the waits use up.
+/// The nanoseconds that a caller still waits for a peer. Each wait uses them up.
+export struct Patience { left: u64 }
 
-// Connects to an IPv4 address (four bytes, most significant first) and port; gives the socket, or 0 when it could not, when
-// patience ended or once the process is asked to end.
-export fn connect_tcp(ipv4: u32, port: u32, patience: ptr) -> u64 {
+/// Connects to an IPv4 address, whose first byte is the highest; 0 when it could not, when the patience ended or once
+/// the process is asked to end.
+export fn connect_tcp(ipv4: u32, port: u32, patience: &Patience) -> u64 {
   if load(u32, address(network)) == 0 {
     let data = stack(512)
     if WSAStartup(version = 0x0202, data = data) != 0 { return 0 }
@@ -407,7 +405,7 @@ export fn connect_tcp(ipv4: u32, port: u32, patience: ptr) -> u64 {
     store(i32, length, 4)
     // WSAEWOULDBLOCK: done once the socket is writable, then SO_ERROR says how
     if WSAGetLastError() != 10035
-        or not ready(s = s, events = 0x10, patience = patience)
+        or not ready(s = s, events = 0x10, patience = &patience)
         or getsockopt(s = s, level = 0xFFFF, name = 0x1007, value = failed, length = length) != 0
         or load(i32, failed) != 0 {
       closesocket(s = s)
@@ -421,51 +419,47 @@ export fn connect_tcp(ipv4: u32, port: u32, patience: ptr) -> u64 {
 // between them: true when it is (or the peer is gone, which the call after says), false on a failure, once patience has run out
 // or once the process is asked to end. A slice costs the patience the time it took and at most 100 ms, so a
 // process that was suspended has waited no longer than it ran.
-fn ready(s: u64, events: u16, patience: ptr) -> bool {
+fn ready(s: u64, events: u16, patience: &Patience) -> bool {
   let one = stack(16)
   store(u64, one, s)
   for slice in 0..4294967295 bound 4294967295 {
-    if load(u32, address(quitting)) != 0 or load(u64, patience) == 0 { return false }
+    if Quit(address(quitting)).asked != 0 or patience.left == 0 { return false }
     store(u16, one + 8, events)
     store(u16, one + 10, 0)
     let from = now_ns()
-    let got = WSAPoll(sockets = one, count = 1, milliseconds = i32(min(load(u64, patience) / 1000000 + 1, 50)))
+    let got = WSAPoll(sockets = one, count = 1, milliseconds = i32(min(patience.left / 1000000 + 1, 50)))
     if got < 0 { return false }
-    store(u64, patience, wrap(load(u64, patience) - min(load(u64, patience), min(wrap(now_ns() - from), 100000000))))
+    patience.left = sat(patience.left - min(wrap(now_ns() - from), 100000000))
     if got > 0 { return true }
   }
   return false
 }
 
-// Sends all count bytes; false on a failure, once patience has run out or once the process is asked to end.
-export fn send_all(s: u64, bytes: ptr, count: u64, patience: ptr) -> bool {
-  var at: u64 = 0
-  while at < count bound 4294967295 {
-    let part = min(wrap(count - at), 1048576)
-    let done = send(s = s, bytes = bytes + at, count = i32(part), flags = 0)
-    if done < 0 and WSAGetLastError() == 10035 {   // WSAEWOULDBLOCK: wait until it can take more
-      if not ready(s = s, events = 0x10, patience = patience) { return false }
-    } else {
-      if done <= 0 { return false }
-      at = wrap(at + u64(done))
+/// Sends all the bytes; false on a failure, when the patience ended or once the process is asked to end.
+export fn send_all(s: u64, bytes: [u8], patience: &Patience) -> bool {
+  var rest = bytes
+  while length(rest) > 0 bound 4294967295 {
+    let done = send(s = s, bytes = address(rest), count = i32(min(length(rest), 1048576)), flags = 0)
+    if done > 0 {
+      rest = rest[u64(done)..] else { return false }
+    } else if done == 0 or WSAGetLastError() != 10035 or not ready(s = s, events = 0x10, patience = &patience) {
+      return false       // WSAEWOULDBLOCK waits until it can take more
     }
   }
   return true
 }
 
-// Receives up to count bytes; gives how many, 0 when the peer closed, on failure, once patience has run out or once the process
-// is asked to end.
-export fn receive(s: u64, buffer: ptr, count: u64, patience: ptr) -> u64 {
-  if not ready(s = s, events = 0x300, patience = patience) { return 0 }
-  let part = min(count, 1048576)
-  let got = recv(s = s, bytes = buffer, count = i32(part), flags = 0)
-  if got <= 0 { return 0 }
-  return u64(got)
+/// Receives what has come, and gives how much; 0 when the peer closed, on a failure, when the patience ended or once
+/// the process is asked to end.
+export fn receive(s: u64, to: &[u8], patience: &Patience) -> u64 {
+  if not ready(s = s, events = 0x300, patience = &patience) { return 0 }
+  let got = recv(s = s, bytes = address(to), count = i32(min(length(to), 1048576)), flags = 0)
+  return if got > 0 then u64(got) else 0
 }
 
 export fn close_socket(s: u64) { closesocket(s = s) }
 
-// Monotonic nanoseconds (QueryPerformanceCounter), for timing only, never simulation.
+/// Nanoseconds that only go up, for timing and never for a simulation.
 export fn now_ns() -> u64 {
   let count = stack(8)
   let frequency = stack(8)
@@ -478,17 +472,19 @@ export fn now_ns() -> u64 {
 
 foreign win64 { fn gen_random(algorithm: ptr, bytes: ptr, count: u32, flags: u32) -> i32 }
 
-export fn random(buffer: ptr, count: u32) -> bool {
+/// Fills it with random bytes that nobody can guess; false if the system gives none.
+export fn random(to: &[u8]) -> bool {
   let gen = symbol(library = "bcrypt.dll", name = "BCryptGenRandom")
-  return u64(gen) != 0 and gen_random(at = gen, algorithm = null, bytes = buffer, count = count, flags = 2) == 0
+  return gen != null
+      and gen_random(at = gen, algorithm = null, bytes = address(to), count = u32(length(to)), flags = 2) == 0
 }
 
 export fn sleep_ms(milliseconds: u32) { Sleep(milliseconds = milliseconds) }
 
-// The address of symbol in library, or null. The library is Windows' own, or its drivers': one that lies beside the program or the player's files
-// is never taken (LOAD_LIBRARY_SEARCH_SYSTEM32). The libraries imported above are safe without: Windows knows their names.
+/// The address of a name in a library of the system's or of its drivers; null where there is none.
 export fn symbol(library: ptr, name: ptr) -> ptr {
-  // The search flag selects a directory only for a bare name. An explicit path overrides it.
+  // A library that lies beside the program or among the player's files is never taken: the flag searches System32 alone, but only for a bare
+  // name, for a path overrides it. The libraries imported above are safe without, since Windows knows their names.
   let file = stack(512)
   if wide(text = library, to = file, room = 256) == null { return null }
   for i in 0..256 {
@@ -497,20 +493,22 @@ export fn symbol(library: ptr, name: ptr) -> ptr {
     if c == 47 or c == 92 or c == 58 { return null }
   }
   let module_handle = LoadLibraryExW(name = file, file = null, flags = 0x800)
-  if u64(module_handle) == 0 { return null }
+  if module_handle == null { return null }
   return GetProcAddress(library = module_handle, name = name)
 }
 
-// As in Microsoft's C argument parser, quotes group spaces and tabs. Only the backslashes
-// immediately before a quote are paired. An odd one escapes that quote. argv[0] is a path.
-// Return all ones when absent, capacity when the whole argument cannot be represented.
-export fn argument(start: ptr, index: u32, buffer: ptr, capacity: u64) -> u64 {
+/// The program's argument of that number, which lies in `to` with a zero behind it; none where there is no such
+/// argument. One that does not fit, or is no text, fills all 1,024 bytes instead, with no zero. `start` is what entry
+/// was given.
+export fn argument(start: ptr, index: u32, to: &[u8; 1024]) -> [u8]? {
+  // As in Microsoft's C argument parser, quotes group spaces and tabs, and only the backslashes right before a quote are paired: an odd one
+  // escapes that quote. The program's own path has no escapes.
   let line = GetCommandLineW()
   let units = stack(2048)
   var at: u64 = 0
   for which in 0..1024 {
     while load(u16, line + at) == 32 or load(u16, line + at) == 9 bound 32768 { at = wrap(at + 2) }
-    if load(u16, line + at) == 0 { return 18446744073709551615 }
+    if load(u16, line + at) == 0 { return none }
     var n: u64 = 0
     var quoted = false
     while load(u16, line + at) != 0 bound 32768 {
@@ -525,7 +523,7 @@ export fn argument(start: ptr, index: u32, buffer: ptr, capacity: u64) -> u64 {
       let copies = if c == 34 then slashes / 2 else slashes
       if which == index {
         for j in 0..copies bound 32768 {
-          if n >= 1023 { return capacity }
+          if n >= 1023 { return to[..] }
           store(u16, units + n * 2, 92)
           n = n + 1
         }
@@ -541,19 +539,19 @@ export fn argument(start: ptr, index: u32, buffer: ptr, capacity: u64) -> u64 {
         }
       }
       if which == index {
-        if n >= 1023 { return capacity }
+        if n >= 1023 { return to[..] }
         store(u16, units + n * 2, c)
         n = n + 1
       }
     }
     if which == index {
-      if capacity == 0 { return capacity }
       store(u16, units + min(n, 1023) * 2, 0)
-      let bytes = narrow(text = units, to = buffer, room = i32(min(capacity, 0x7FFFFFFF)))
-      return if bytes == 0 then capacity else bytes - 1
+      let bytes = narrow(text = units, to = address(to), room = 1024)
+      if bytes == 0 or bytes > 1024 { return to[..] }
+      return to[0..bytes - 1]
     }
   }
-  return capacity
+  return none
 }
 
 foreign puck { fn body(argument: ptr) -> u32 }
@@ -563,10 +561,10 @@ foreign win64 {
   fn thread_start(block: ptr) -> u32 { return body(at = load(ptr, block), argument = load(ptr, block + 8)) }
 }
 
-// Starts a thread running the Puck function start(given) on a stack of stack bytes, committed whole.
+/// Starts a thread that runs `start`, a function from a pointer to a u32, with `given`, on a stack of as many bytes.
 export fn thread(start: ptr, given: ptr, stack: u64) -> bool {
   let block = reserve(bytes = 16)
-  if u64(block) == 0 { return false }
+  if block == null { return false }
   store(ptr, block, start)
   store(ptr, block + 8, given)
   let created = CreateThread(
@@ -577,16 +575,16 @@ export fn thread(start: ptr, given: ptr, stack: u64) -> bool {
     flags = 0,
     id = null,
   )
-  if u64(created) == 0 { return false }
+  if created == null { return false }
   CloseHandle(handle = created)
   return true
 }
 
-// Asks for waits that end within about a millisecond of their time, before the node runs. Windows' timer ticks at 64 Hz until
-// a process asks for more (timeBeginPeriod), and it slows again for one whose window is minimized or hidden
-// unless the process says it must not (PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION off). A node keeps its worlds'
-// ticks and its frames by these waits.
+/// Asks for waits that end within about a millisecond of their time, for the node keeps its ticks and its frames by
+/// them.
 export fn steady_waits() {
+  // Windows' timer ticks at 64 Hz until a process asks for more, and slows again for one whose window is hidden unless the process says that
+  // it must not (PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION off).
   timeBeginPeriod(milliseconds = 1)
   let throttling = stack(16)
   store(u32, throttling, 1)
@@ -594,45 +592,47 @@ export fn steady_waits() {
   SetProcessInformation(process = GetCurrentProcess(), class = 4, information = throttling, size = 12)
 }
 
-// Waits while the u32 at at holds expected, up to timeout nanoseconds (0xFFFFFFFFFFFFFFFF: no limit): 0 woken, 1 the
-// value differed, 2 timed out (spec/abi.md §5 wait).
-export fn wait_u32(at: ptr, expected: u32, timeout: u64) -> u32 {
-  if load(u32, at) != expected { return 1 }
+export enum Waited: u32 {
+  woken = 0
+  differed = 1         /// the address held something else when the wait began
+  late = 2
+}
+
+/// Waits while the u32 at an address holds `expected`, for `timeout` nanoseconds at most; 0xFFFFFFFFFFFFFFFF for no
+/// end.
+export fn wait_u32(at: ptr, expected: u32, timeout: u64) -> Waited {
+  if load(u32, at) != expected { return Waited.differed }
   let compare = stack(8)
   store(u32, compare, expected)
   let milliseconds: u32 = if timeout == 18446744073709551615 then 0xFFFFFFFF
       else u32(min(sat(timeout + 999999) / 1000000, 0xFFFFFFFE))
-  if WaitOnAddress(at = at, compare = compare, size = 4, milliseconds = milliseconds) != 0 { return 0 }
-  if GetLastError() == 1460 { return 2 }
-  return 0
+  if WaitOnAddress(at = at, compare = compare, size = 4, milliseconds = milliseconds) != 0 { return Waited.woken }
+  return if GetLastError() == 1460 then Waited.late else Waited.woken
 }
 
-// Runs the program at path with the arguments (each a zero-terminated string, n of them, one after another at
-// arguments), its standard handles this process's, and waits for it; its exit code, or 0x100000000 if it could not
-// start. A crash gives the exception's code (0xC0000005 and the like).
-export fn run_program(path: ptr, arguments: ptr, n: u32) -> u64 {
+/// Runs the program at `path` with this one's standard streams, and waits for it. Each of `arguments` ends with a zero.
+/// Gives what the program ended with, which after a crash is the system's number for it; none when it did not start.
+export fn run_program(path: ptr, arguments: [u8]) -> u32? {
   // The command line: the path and each argument, quoted, and after it the same in UTF-16.
-  if n > 64 { return 0x100000000 }
   let line = reserve(bytes = 32768 + 65536)
-  if u64(line) == 0 { return 0x100000000 }
+  if line == null { return none }
   var at = quote(line = line, from = 0, text = path)
-  var from = arguments
-  for i in 0..n bound 64 {
-    if at >= 32766 { break }
+  var rest = arguments
+  while length(rest) > 0 and at < 32766 bound 32768 {
     store(u8, line + at, 32)
-    at = quote(line = line, from = at + 1, text = from)
-    from = from + Bytes_length(text = from) + 1
+    at = quote(line = line, from = at + 1, text = address(rest))
+    rest = rest[min(Bytes.length(text = address(rest), limit = 4096), 4096) + 1..] else { break }
   }
   if at >= 32766 {
     release(at = line)
-    return 0x100000000
+    return none
   }
   store(u8, line + at, 0)
   let application = stack(2048)
   let command = line + 32768
   if path_units(text = path, to = application) == 0 or wide(text = line, to = command, room = 32767) == null {
     release(at = line)
-    return 0x100000000
+    return none
   }
   let startup = stack(104)
   store(u32, startup, 104)
@@ -656,7 +656,7 @@ export fn run_program(path: ptr, arguments: ptr, n: u32) -> u64 {
     information = information,
   ) == 0 {
     release(at = line)
-    return 0x100000000
+    return none
   }
   WaitForSingleObject(handle = load(ptr, information), milliseconds = 0xFFFFFFFF)
   let code = stack(8)
@@ -664,18 +664,12 @@ export fn run_program(path: ptr, arguments: ptr, n: u32) -> u64 {
   CloseHandle(handle = load(ptr, information))
   CloseHandle(handle = load(ptr, information + 8))
   release(at = line)
-  return u64(load(u32, code))
-}
-
-fn Bytes_length(text: ptr) -> u64 {
-  var n: u64 = 0
-  while n < 4096 and load(u8, text + n) != 0 bound 4096 { n = n + 1 }
-  return n
+  return load(u32, code)
 }
 
 // Double backslashes before a quote (including the closing one), then escape each literal quote.
 fn quote(line: ptr, from: u64, text: ptr) -> u64 {
-  let n = min(Bytes_length(text = text), 4096)
+  let n = min(Bytes.length(text = text, limit = 4096), 4096)
   if n == 4096 or from > 32765 or from + 2 * n + 2 >= 32766 { return 32766 }
   store(u8, line + from, 34)
   var at = from + 1
@@ -699,11 +693,14 @@ fn quote(line: ptr, from: u64, text: ptr) -> u64 {
   return at
 }
 
-// The running program's own path, with a zero, into buffer of capacity bytes; its length, or 0.
-export fn own_path(buffer: ptr, capacity: u32) -> u64 {
+/// The path of the program that runs, which lies in `to` with a zero behind it; none where it does not fit.
+export fn own_path(to: &[u8; 1024]) -> [u8]? {
   let units = stack(2048)
   let n = GetModuleFileNameW(module = null, path = units, size = 1024)
-  return if n == 0 or n >= 1024 then 0 else sat(narrow(text = units, to = buffer, room = i32(min(capacity, 4096))) - 1)
+  if n == 0 or n >= 1024 { return none }
+  let bytes = narrow(text = units, to = address(to), room = 1024)
+  if bytes == 0 or bytes > 1024 { return none }
+  return to[0..bytes - 1]
 }
 
 foreign win64 { fn win_verify_trust(window: ptr, action: ptr, data: ptr) -> u32 }
@@ -715,7 +712,7 @@ const generic_verify: [u8; 16] = [107, 197, 170, 0, 68, 205, 208, 17, 140, 194, 
 // not. It shows nothing and asks the network for nothing: no revocation (WTD_REVOCATION_CHECK_NONE), and only what is cached.
 fn signature_of(path: ptr) -> u32 {
   let verify = symbol(library = "wintrust.dll", name = "WinVerifyTrust")
-  if u64(verify) == 0 { return 0x800B0001 }                       // TRUST_E_PROVIDER_UNKNOWN
+  if verify == null { return 0x800B0001 }                       // TRUST_E_PROVIDER_UNKNOWN
   let name = stack(2048)
   if path_units(text = path, to = name) == 0 { return 0x800B0003 }
   let file = stack(32)                                            // WINTRUST_FILE_INFO: its size, the path, no handle, no subject
@@ -738,24 +735,26 @@ fn signature_of(path: ptr) -> u32 {
   return status
 }
 
-// Whether the program at path may follow the running one (spec/release.md §5): 0, or what Windows says of its signature. An
-// unsigned program asks nothing of the next; a signed one, that Windows trust the next or say of it what it says of this one.
-export fn unfit_to_follow(path: ptr) -> u32 {
-  let own = stack(1024)
-  if own_path(buffer = own, capacity = 1024) == 0 { return 0x800B0003 }               // TRUST_E_SUBJECT_FORM_UNKNOWN
-  let mine = signature_of(path = own)
-  if mine == 0x800B0100 { return 0 }
+/// Why the program at `path` may not follow the one that runs (`spec/release.md` §5), as the system's word on its
+/// signature; none where it may.
+export fn unfit_to_follow(path: ptr) -> u32? {
+  // An unsigned program asks nothing of the next. A signed one asks that Windows trust the next, or say of it what it says of this one.
+  let path_of_own = stack([u8; 1024])
+  let own = own_path(to = path_of_own) else { return 0x800B0003 }               // TRUST_E_SUBJECT_FORM_UNKNOWN
+  let mine = signature_of(path = address(own))
+  if mine == 0x800B0100 { return none }
   let its = signature_of(path = path)
-  return if its == mine then 0 else its
+  if its == mine { return none }
+  return its
 }
 
-// The OS's error for the call that just failed (GetLastError).
+/// The system's number for why the last call failed.
 export fn last_error() -> u32 { return GetLastError() }
 
-// A staged stub is executable as written on Windows.
+/// Lets a file be run as a program.
 export fn make_executable(path: ptr) -> bool { return true }
 
-// Wall-clock Unix seconds, for a certificate's not-after only, never simulation.
+/// Seconds since 1970 by the clock on the wall, for a certificate's end and never for a simulation.
 export fn unix_seconds() -> u64 {
   let time = stack(8)
   GetSystemTimeAsFileTime(time = time)
@@ -764,20 +763,21 @@ export fn unix_seconds() -> u64 {
   return (ticks - 116444736000000000) / 10000000
 }
 
-// The calling thread's OS id, which the stub finds its thread record by.
+/// The system's number for the thread that calls.
 export fn thread_id() -> u64 { return u64(GetCurrentThreadId()) }
 
-// The quit (spec/abi.md §5, entry 28): 0 the word (u32, 1 once the process is asked to end), 8 the u32 the node rings
-// then (ptr, null for none), 16 whether the stub listens yet (u32), 20 whether its node has returned (u32).
+// The node reads the first two. listens: a listener is there already. ended: the node has returned.
+struct Quit { asked: u32 bell: ptr listens: u32 ended: u32 }
 cell quitting
 
+/// Where the node reads that it is asked to end (`spec/abi.md` §5, entry 28).
 export fn quit_cell() -> ptr { return address(quitting) }
 
 // Sets the word and rings the node's bell, once, from whichever of the ways in comes first.
 fn raise_quit() {
-  if exchange(u32, address(quitting), 1) != 0 { return }
-  let bell = load(ptr, address(quitting) + 8)
-  if u64(bell) != 0 {
+  if exchange(u32, address(Quit(address(quitting)).asked), 1) != 0 { return }
+  let bell = Quit(address(quitting)).bell
+  if bell != null {
     add(u32, bell, 1)
     WakeByAddressAll(at = bell)
   }
@@ -804,18 +804,18 @@ foreign win64 {
   fn console_quit(kind: u32) -> i32 {
     raise_quit()
     let compare = stack(8)
+    let ended = address(Quit(address(quitting)).ended)
     store(u32, compare, 0)
-    if load(u32, address(quitting) + 20) == 0 {
-      WaitOnAddress(at = address(quitting) + 20, compare = compare, size = 4, milliseconds = 10000)
+    if load(u32, ended) == 0 {
+      WaitOnAddress(at = ended, compare = compare, size = 4, milliseconds = 10000)
     }
     return 1
   }
 }
 
 fn say_fault(text: ptr) {
-  var n: u64 = 0
-  while n < 300 and load(u8, text + n) != 0 bound 300 { n = n + 1 }
-  write(file = u64(GetStdHandle(which = 4294967284)), bytes = text, count = n)
+  let all = claim([u8], text, min(Bytes.length(text = text, limit = 300), 300))
+  write_all(handle = GetStdHandle(which = 4294967284), bytes = all)
 }
 
 // The thread that waits for the named event, which a launcher or a law sets.
@@ -824,54 +824,35 @@ fn watch_quit(event: ptr) -> u32 {
   return 0
 }
 
-// Listens for the quit, once per process: the console's events, and the event Local\puck-quit-<pid>. A stub that runs with
-// no console (the GUI subsystem's) has only the event.
+/// Listens for what asks the process to end, and for a loop that has more to do than its bound allows; once for each
+/// process.
 export fn listen_quit() {
-  if exchange(u32, address(quitting) + 16, 1) != 0 { return }
+  // The console's events, and the event Local\puck-quit-<pid>, which is all that a launcher without a console has.
+  if exchange(u32, address(Quit(address(quitting)).listens), 1) != 0 { return }
   SetConsoleCtrlHandler(handler = address(console_quit), add = 1)
   AddVectoredExceptionHandler(first = 1, handler = address(fault_raised))
   let name = stack(64)
-  let prefix: ptr = "Local\\puck-quit-"
-  var n: u64 = 0
-  while n < 32 and load(u8, prefix + n) != 0 bound 32 {
-    store(u8, name + n, load(u8, prefix + n))
-    n = n + 1
-  }
-  let pid = GetCurrentProcessId()
-  var digits: u64 = 1
-  var rest = pid / 10
-  while rest != 0 bound 10 {
-    digits = wrap(digits + 1)
-    rest = rest / 10
-  }
-  var value = pid
-  for i in 0..digits bound 10 {
-    store(u8, name + wrap(n + digits - 1 - i), u8(48 + value % 10))
-    value = value / 10
-  }
-  store(u8, name + n + digits, 0)
+  let at = Bytes.append(to = name, at = 0, text = "Local\\puck-quit-")
+  Bytes.decimal(to = name + min(at, 32), value = u64(GetCurrentProcessId()))
   let event = CreateEventW(
     security = null,
     manual = 1,
     initial = 0,
     name = wide(text = name, to = stack(128), room = 64),
   )
-  if u64(event) != 0 { thread(start = address(watch_quit), given = event, stack = 65536) }
+  if event != null { thread(start = address(watch_quit), given = event, stack = 65536) }
 }
 
-// The node has returned to the stub: a console handler waiting on it may let the system end the process.
+/// Says that the node has returned, so the process may end.
 export fn quit_ended() {
-  exchange(u32, address(quitting) + 20, 1)
-  WakeByAddressAll(at = address(quitting) + 20)
+  let ended = address(Quit(address(quitting)).ended)
+  exchange(u32, ended, 1)
+  WakeByAddressAll(at = ended)
 }
 
-// Wakes count waiters on at (0xFFFFFFFF: all).
+/// Wakes as many of the threads that wait at an address; 0xFFFFFFFF for all.
 export fn wake(at: ptr, count: u32) {
-  if count == 1 {
-    WakeByAddressSingle(at = at)
-  } else {
-    WakeByAddressAll(at = at)
-  }
+  if count == 1 { WakeByAddressSingle(at = at) } else { WakeByAddressAll(at = at) }
 }
 
 // The 64 gates' bodies (spec/abi.md §6), entered by the OS in the Win64 convention with up to six integer or pointer
@@ -1071,7 +1052,7 @@ foreign win64 {
   }
 }
 
-// The address the OS is given for gate index, or null outside 0..63.
+/// The address that the system is given for a gate; null for an index above 63.
 export fn gate_address(index: u32) -> ptr {
   if index == 0 { return address(gate0) }
   if index == 1 { return address(gate1) }

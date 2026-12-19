@@ -231,7 +231,7 @@ public static class Composer {
                 if (clear is null && pass.Clear is { } colour) {
                     clear = colour;                // the first that there is; the others draw over what is there
                 }
-                passes.Add(new FramePass(pass.Vertex, pass.Fragment, pass.Vertices, pass.Instances, pass.Size > 0 ? from : FramePass.Nothing));
+                passes.Add(new FramePass(pass.Vertex, pass.Fragment, pass.Vertices, pass.Instances, pass.Size > 0 ? from : FramePass.Nothing) { Depth = pass.Depth, Blend = pass.Blend });
             }
         }
         // Where no pass clears, the screen begins black.

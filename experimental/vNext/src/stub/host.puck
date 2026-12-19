@@ -12,6 +12,7 @@ import Bytes
 import Http
 import Gates
 import Saves
+import Terminal
 import Texts
 
 // SHA-256(tag("puck.host.v1") ‖ the table's text), spec/abi.md §5.
@@ -27,8 +28,7 @@ struct State {
   handles: ptr         // 256 times Handle
   pools: u64           // a bit for each pool that the node has reserved
   sealed: bool         // the node has started
-  writing: u32         // the lock a thread holds while it writes a line of the log
-  last: ptr            // how many bytes the last line had, and those
+  last: ptr            // how many bytes the last line of the log had, and those
 }
 cell state
 
@@ -66,7 +66,7 @@ export fn table(directory: ptr) -> ptr {
   if t == null { return null }
   for i in 0..32 { store(u8, t + i, interface[i]) }
   store(u32, t + 32, 1)
-  store(u32, t + 36, Os.platform())
+  store(u32, t + 36, u32(Os.platform()))
   store(u32, t + 40, 1)
   store(u32, t + 44, 4096)
   store(u32, t + 48, 1)
@@ -149,29 +149,19 @@ export fn map_code(root: ptr, file: [u8], plan: &Plan.Plan, out: ptr) -> Map.Ref
   return Map.map(root = root, file = file, plan = &plan, out = out)
 }
 
-// 0 log: one line to the node's log, here standard output, and its newline. One thread writes at a time, so a line is whole beside every
-// other, whatever its length and whatever standard output is; a short one is also one write, since a driver may write there too.
+// 0 log: give the OS a short line with its newline in one write, since a driver may write there too.
 fn log(bytes: ptr, count: u64) {
+  let last = State(address(state)).last
+  store(u64, last, min(count, 1024))
+  Bytes.copy(to = last + 8, from = bytes, count = min(count, 1024))
   let short = stack(4096)
   if count < 4096 {
     Bytes.copy(to = short, from = bytes, count = count)
     store(u8, short + count, 10)
-  }
-  // Drepper's second mutex (Futexes Are Tricky, 2011, section 5): 0 free, 1 held, 2 held and waited for.
-  let held = address(State(address(state)).writing)
-  if swap_if(u32, at = held, expected = 0, value = 1) != 0 {
-    while exchange(u32, held, 2) != 0 unbounded { Os.wait_u32(at = held, expected = 2, timeout = 1000000000) }
-  }
-  let last = State(address(state)).last
-  store(u64, last, min(count, 1024))
-  Bytes.copy(to = last + 8, from = bytes, count = min(count, 1024))
-  if count < 4096 {
-    Os.out(bytes = short, count = count + 1)
+    Terminal.write(text = claim([u8], short, count + 1), newline = false)
   } else {
-    Os.out(bytes = bytes, count = count)
-    Os.out(bytes = "\n", count = 1)
+    Terminal.write(text = claim([u8], bytes, min(count, 0xFFFFFFFF)), newline = true)
   }
-  if exchange(u32, held, 0) == 2 { Os.wake(at = held, count = 1) }
 }
 
 /// The last line of the log, once no thread of the node writes one.
@@ -231,7 +221,7 @@ fn map(plan: ptr, handle: ptr) -> u32 {
   }
   let read = stack(Plan.Plan)
   var refused = Map.Refusal.slot
-  if Plan.read(file = opened.rest, platform = Os.platform(), plan = &read) == Plan.Read.good {
+  if Plan.read(file = opened.rest, platform = u32(Os.platform()), plan = &read) == Plan.Read.good {
     refused = map_code(root = store_root(), file = opened.rest, plan = &read, out = handle)
   }
   if refused != Map.Refusal.none { Cas.drop(view = address(opened.rest)) }
@@ -429,7 +419,7 @@ fn wait(at: ptr, expected: u32, timeout: u64) -> u32 {
   reclaim()
   let result = Os.wait_u32(at = at, expected = expected, timeout = timeout)
   enter_phase(record = record, phase = Phase.running)
-  return result
+  return u32(result)
 }
 
 // 16 wake: wakes count waiters on the address.

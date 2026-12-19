@@ -50,7 +50,14 @@ A vertex may give more than its place: `vertex(i: vertex_index) -> (position, in
 
 `screen_size` in a stage's own block is how many pixels wide and high the picture is, a `float32x2`.
 
-A module may have several passes. They draw in their order, the later ones over what is there: `pass school: graphics(screen, load)`. Only its first may have a `clear`.
+A module may have several passes. They draw in their order, each over what is there: `pass school: graphics(screen)`. Only its first may have a `clear`.
+
+`pass hull: graphics(screen, depth)` is drawn only where nothing nearer is, and then is the nearest there itself. All passes with `depth` share one, which is empty when a
+frame begins. Near is what the vertex gives: of `(x, y, z, w)` the greater `z / w`, from 0, endlessly far, to 1. For an eye that looks along −z, `(x * k, -y * k, near, -z)` has that:
+the screen's y goes down, and `near` is the least distance seen, so that far places keep as many bits as near ones. A pass without `depth` is drawn over all, whatever is nearer.
+
+`blend = over` lays a colour over what is there: the fragment gives it already times its alpha, so `(colour * a, a)`. `blend = add` adds it. With `depth` such a pass is hidden by what is
+nearer and hides nothing itself, so it comes after the passes that do, and among its own the farther first.
 
 ### 2 · Narrowing and renaming
 
@@ -148,7 +155,9 @@ tick {
   numbers make it `u32`, or `i32` when either is negative: `for i in -8..8`. `for i: i8 in -8..8` names another.
 - **Whole numbers are proved.** `+ - *` must fit their type, a divisor must not be zero, a shift must be below the width, an index
   inside its table. Ranges come from loops, comparisons, `clamp`, `min`, `max`, `&` and `%`. Where a range is not enough, `wrap(a + b)` keeps the
-  low bits (of everything inside it) and `sat(a + b)` saturates the one operation. `fixed64` always saturates and needs neither.
+  low bits (of everything inside it) and `sat(a + b)` saturates the one operation. For the least signed integer, `sat(-x)` and `sat(abs(x))`
+  both give the greatest, lane by lane. Both forms require a whole-number result, except that `wrap` also takes `unit64`.
+  Fixed arithmetic already saturates. Neither form applies to a float result.
 - **What a shader computes.** Over a `float32` or a vector of them, lane by lane: `sqrt(x)` (0 below 0), `fract(x)`, `smoothstep(from, to, x)`, `pow(x, y)`
   of an `x` not below 0, and `exp(x)`. `sat(floor(x))` and `sat(round(x))` give the whole number, an `i32` or a `u32`, and the last one that there is
   for a float past it. `shade_sin(turns)`, `shade_cos(turns)` and `shade_angle(v)`, in turns, are what a library's float forms stand on. Each device rounds
@@ -173,6 +182,7 @@ tick {
   Let an angle run on with `wrap(turns + step)`: the picture follows it over the end. Cut it to 0 to 1 only for a text, since a picture goes back through all that the cut takes off.
 - `raw(x)` gives a `fixed64` in `i64` units of 1/65536. `from_raw(n)` reverses it, saturating `i64` minimum to the least fixed value.
   For `unit64` the scale is 2^62 and `unit_raw(n)` is the exact inverse.
+- At `|x| ≥ 11,863,283.203033447265625`, `fixed64` holds `x * x` at its maximum, while `Vectors.within` compares and `Vectors.distance` takes the root using full-width squares.
 - **Rates.** For `rest: [i64; 1]` in state, `Rates.step(per_second = speed, hz = 60, rest = rest[..])` adds up to
   exactly `speed` in 60 ticks from zero. Keep one signed remainder per axis (`step2`, `step3`) or per turn rate (`turn`).
   Give the same positive tick count each time (zero acts as one). Clear the remainder when resetting the quantity or changing the time base.

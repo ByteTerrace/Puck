@@ -146,10 +146,12 @@ fn prepare(host: Host, a: &Area) {
     length = load(u64, length),
     present = a.present,
     schema = address(a.schema),
-  ) == Drawing.Outcome.ready {
+  ) == Drawing.Outcome.ready
+      and (not a.gpu.drawing.programs[into].depth or Swapchains.give_depth(d = &a.gpu.device, s = &a.gpu.swapchains)) {
     exchange(u32, address(a.ready_slot), into)
     exchange(u64, address(a.ready), want)
   } else {
+    a.gpu.drawing.programs[into].program = null      // also where only the depth image has no memory
     if bytes != null { host.release(object = bytes) }
     exchange(u64, address(a.refused), want)
     exchange(u32, address(a.spare_free), 1)

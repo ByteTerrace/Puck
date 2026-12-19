@@ -29,8 +29,8 @@ struct Response { status: u32 length: u64 sized: bool coded: bool }
 // a server that stops ends the request after 10 s, one slower than 4 KiB/s a little later, and one that keeps its pace never.
 const silence: u64 = 10000000000
 
-// A connection: filled bytes of its buffer have come, and at of those were taken; patience is the nanoseconds left to wait.
-struct Connection { socket: u64 filled: u64 at: u64 patience: u64 buffer: [u8; 16384] }
+// A connection: filled bytes of its buffer have come, and at of those were taken; patience is what is left of silence.
+struct Connection { socket: u64 filled: u64 at: u64 patience: Os.Patience buffer: [u8; 16384] }
 
 // Ends a request's first line and names the host.
 fn host(w: &Texts.Writer, server: [u8]) {
@@ -44,10 +44,10 @@ fn request(c: &Connection, server: [u8], w: &Texts.Writer) -> bool {
   if not endpoint(server = server, to = &to) { return false }
   Texts.put(w = &w, text = "\r\n")
   let all = Texts.written(w = &w) else { return false }
-  c.patience = silence
-  let s = Os.connect_tcp(ipv4 = to.ipv4, port = to.port, patience = address(c.patience))
+  c.patience.left = silence
+  let s = Os.connect_tcp(ipv4 = to.ipv4, port = to.port, patience = &c.patience)
   if s == 0 { return false }
-  if not Os.send_all(s = s, bytes = address(all), count = length(all), patience = address(c.patience)) {
+  if not Os.send_all(s = s, bytes = all, patience = &c.patience) {
     Os.close_socket(s = s)
     return false
   }
@@ -70,9 +70,9 @@ fn more(c: &Connection) -> bool {
   let filled = c.filled
   let room = c.buffer[filled..] else { return false }
   if length(room) == 0 { return false }
-  let got = Os.receive(s = c.socket, buffer = address(room), count = length(room), patience = address(c.patience))
+  let got = Os.receive(s = c.socket, to = &room, patience = &c.patience)
   if got == 0 { return false }
-  c.patience = min(sat(c.patience + min(got, 16384) * 1000000000 / 4096), silence)
+  c.patience.left = min(sat(c.patience.left + min(got, 16384) * 1000000000 / 4096), silence)
   c.filled = filled + min(got, length(room))
   return true
 }
@@ -108,8 +108,8 @@ fn digits(r: &Texts.Cursor) -> u64? {
 
 fn trimmed(text: [u8]) -> [u8] {
   var rest = text
-  while length(rest) > 0 and rest[0] == 32 bound 8192 { rest = rest[1..] }
-  while length(rest) > 0 and rest[length(rest) - 1] == 32 bound 8192 { rest = rest[0..length(rest) - 1] }
+  while length(rest) > 0 and rest[0] == 32 bound 16384 { rest = rest[1..] }
+  while length(rest) > 0 and rest[length(rest) - 1] == 32 bound 16384 { rest = rest[0..length(rest) - 1] }
   return rest
 }
 

@@ -716,9 +716,10 @@ public sealed partial class Checker {
     /// <summary>Whether what should be a place or a type rests on something refused, here or in the module it is of: that is told once.</summary>
     bool Unsaid(Syntax s) => s.Kind == SyntaxKind.Name ? locals.TryGetValue(s.Text, out var v) && v.Type.IsUnknown : Unwrapped(() => BindPlace(s, null)).Type.IsUnknown;
 
-    T Unwrapped<T>(Func<T> bind) {
+    T Unwrapped<T>(Func<T> bind) => WithWrapping(false, bind);
+    T WithWrapping<T>(bool wrap, Func<T> bind) {
         var saved = wrapping;
-        wrapping = false;
+        wrapping = wrap;
         var value = bind();
         wrapping = saved;
         return value;
@@ -726,7 +727,7 @@ public sealed partial class Checker {
 
     // ---- operators
 
-    Expr Unary(Syntax s, Ty? want) {
+    Expr Unary(Syntax s, Ty? want, bool saturate = false) {
         if (s.Nodes.Count == 0 || s.Operator is not { } op) {
             return UnknownValue;
         }
@@ -769,7 +770,9 @@ public sealed partial class Checker {
             return Bad("T006", s.Span, $"'-' takes a number, and this is {a.Type}", Replace(s.Span, inner.Text));
         }
         if (t.IsInt) {
-            return Arithmetic(Arith.Sub, Constant(new Ty.Plain(t.Element), 0), a, inner.Span, inner.Span, s.Span, Mode.Proved);
+            var zero = Constant(new Ty.Plain(t.Element), 0);
+            if (saturate && !t.IsSigned) return Least(s, Arith.Min, a, zero, inner, inner);
+            return Arithmetic(Arith.Sub, zero, saturate ? Symmetric(a, inner) : a, inner.Span, inner.Span, s.Span, Mode.Proved);
         }
         if (a is Literal c && t.IsFixed) {
             return Fixeds(a.Type, c.Lanes.Select(x => Formats.Fixed.Neg(t.Kind, (long)Literals.Value(t.Element, x))));

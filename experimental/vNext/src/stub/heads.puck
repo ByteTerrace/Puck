@@ -26,9 +26,12 @@ export enum Verdict: u32 {
   known = 255
 }
 
+/// Writes the name of this launcher's federation, the SHA-256 of its root key.
+export fn federation(to: &[u8; 32]) { Sha256.hash(data = claim([u8], Root.point(), 97), out = to) }
+
 /// "linux" or "win", as a manifest writes it.
 export fn platform() -> [u8] {
-  if Os.platform() == 2 { return "linux" }
+  if Os.platform() == Os.Platform.linux { return "linux" }
   return "win"
 }
 
