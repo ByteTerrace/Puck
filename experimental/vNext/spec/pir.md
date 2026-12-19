@@ -82,6 +82,7 @@ value or bits; vectors write `(a, b)`.
 | `%r = call @f(%a) -> (T)` | `Call` | function call (always inlined on GPU, `spec/frame.md` §2) |
 | `%r = if %c -> (T) { … yield %a } else { … yield %b }` | `If` | The chosen arm yields the results. Only a resultless `if` can omit `else`. |
 | `%r = loop %i bound N carry(%s: T = %init) -> (T) { … next %s2 while %more }` | `Loop` | bounded loop (§3.1) |
+| `discard` | `Discard` | ends a fragment without a colour: alone before the `yield` of an `if` in a fragment entry that has no results and no `else` (`PIR05`) |
 | `yield`, `next`, `return` | terminators | end a region |
 
 ### 3.1 Loops

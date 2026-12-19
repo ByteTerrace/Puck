@@ -27,17 +27,38 @@ tick {
   }
   leader = front(school = fish[..])
 }
+fn heading(of: float32x2) -> float32x2 {
+  let long = sqrt(of.x * of.x + of.y * of.y)
+  return if long > 0 then of / long else (0, 1)
+}
+fn hue(turns: float32) -> float32x3 {
+  return (0.55, 0.55, 0.55) + (0.45, 0.45, 0.45) * shade_cos((turns, turns + 0.67, turns + 0.33))
+}
 pass draw: graphics(screen, clear = (0.01, 0.04, 0.12, 1)) {
-  // The eight fish, then the 256 cells of the grid, each a mark that grows with its visits.
-  vertex(i: vertex_index, n: instance_index) -> position {
-    if n < 8 { return (corner(i) * 0.08 + shown(fish[n].pos), 0, 1) }
+  // The eight fish, each looking where it swims, then the 256 cells of the grid, each a mark that grows with its visits.
+  vertex(i: vertex_index, n: instance_index) -> (position, ink: float32x3, place: float32x2) {
+    let at = corner(i)
+    if n < 8 {
+      // The picture is 16 wide and 9 high, and so is the way a fish takes across it.
+      let ahead = heading(of = shown(fish[n].speed) * (16, 9))
+      let across = at.x * 0.6
+      let turned = (at.y * ahead.x - across * ahead.y, at.y * ahead.y + across * ahead.x)
+      let body = (turned.x * 0.09, turned.y * 0.16)
+      return ((body + shown(fish[n].pos), 0, 1), hue(turns = float32(n) * 0.125), at)
+    }
     let cell = u32(n - 8)
     let x = cell & 15
     let y = cell >> 4
-    let size = 0.006 + float32(shown(depth[y][x])) * 0.0004
-    return (corner(i) * size + (float32(x) * 0.125 - 0.9375, float32(y) * 0.125 - 0.9375), 0, 1)
+    let visits = float32(shown(depth[y][x]))
+    let size = 0.02 + visits * 0.0006
+    let middle = (float32(x) * 0.125 - 0.9375, float32(y) * 0.125 - 0.9375)
+    return ((at * size + middle, 0, 1), (0.05, 0.2, 0.3) + (0.1, 0.5, 0.5) * (visits / (visits + 20)), (0, 0))
   }
-  fragment -> color0 { (0.2, 0.9, 0.8, 1) }
+  fragment(ink: float32x3, place: float32x2) -> color0 {
+    // The notch of the tail.
+    if abs(place.x) < -0.3 - place.y { discard }
+    return (ink * (0.75 + place.y * 0.5), 1)
+  }
   draw 3, instances = 264
 }
 

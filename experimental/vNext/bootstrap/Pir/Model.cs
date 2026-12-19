@@ -220,6 +220,9 @@ public sealed record PushLoad(Value Result, string Block, string Member) : Instr
     public override IEnumerable<Value> Defines => [Result];
 }
 
+/// <summary>Ends a fragment without a colour: the last of an <c>if</c> that gives nothing (spec/pir.md §5).</summary>
+public sealed record Discard : Instr;
+
 /// <summary>The index-th u32 of the buffer that holds what the frame shows (spec/frame.md §3).</summary>
 public sealed record ShownLoad(Value Result, Value Index) : Instr {
     public override IEnumerable<Value> Defines => [Result];

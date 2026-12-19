@@ -296,6 +296,13 @@ public sealed partial class Checker {
             case SyntaxKind.While: return While(s, result);
             case SyntaxKind.Return: return Give(s, result);
             case SyntaxKind.Value: return where == Where.Shader ? Give(s, result) : Last(s, result);
+            case SyntaxKind.Discard:
+                if (current != module.Pass?.Fragment) {
+                    Error("E013", s.Span, "discard leaves a fragment without a colour, so only a fragment's own block has it", Stand(s.Span, ""));
+                    return null;
+                }
+                flow.Dead = true;
+                return new Leave(null) { Discards = true };
             case SyntaxKind.Break or SyntaxKind.Continue:
                 if (loops == 0) {
                     Error("A005", s.Span, $"'{s.Text}' leaves a loop, and no loop is here", Stand(s.Span, ""));
@@ -903,15 +910,33 @@ public sealed partial class Checker {
         if (s.Token(TokenKind.Name, 1) is { } o && s.TextOf(o) != output) {
             Error("N005", o.Span, $"a {word} gives {output}, not '{s.TextOf(o)}'", Replace(o.Span, output));
         }
-        var f = new FunctionSymbol($"{symbol.Name}_{word}", s) { Effect = Effect.Gpu, Result = Position };
+        foreach (var p in kind == SyntaxKind.Vertex ? s.All(SyntaxKind.Parameter) : []) {
+            if (p.Token(TokenKind.Name) is { } n && p.Nodes.Count > 0) {
+                symbol.Between.Add(new Variable(p.TextOf(n), Passed(p.Nodes[0]), VariableKind.Parameter, n.Span, symbol.Between.Count));
+            }
+        }
+        var f = new FunctionSymbol($"{symbol.Name}_{word}", s) {
+            Effect = Effect.Gpu, Result = kind == SyntaxKind.Fragment || symbol.Between.Count == 0 ? Position : new Ty.Record(Given, [("position", Position), .. symbol.Between.Select(v => (v.Name, v.Type))]),
+        };
         set(f);
+        var taken = 0;
         foreach (var p in s.Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter) ?? []) {
             if (p.Token(TokenKind.Name) is not { } n || p.Nodes.Count == 0) {
                 continue;
             }
-            if (kind == SyntaxKind.Fragment || p.Nodes[0].Text is not ("vertex_index" or "instance_index")) {
-                Error("N005", p.Nodes[0].Span, kind == SyntaxKind.Fragment ? "a fragment takes nothing yet; it can show state" : $"a vertex takes vertex_index or instance_index, not '{p.Nodes[0].Text}'",
-                    kind == SyntaxKind.Fragment ? Stand(s.Child(SyntaxKind.Parameters)!.Value.Span, "") : Replace(p.Nodes[0].Span, "vertex_index"));
+            if (kind == SyntaxKind.Fragment) {
+                var type = Passed(p.Nodes[0]);
+                var given = taken < symbol.Between.Count ? symbol.Between[taken] : null;
+                if (!type.IsUnknown && (given is null || given.Name != p.TextOf(n) || given.Type != type && !given.Type.IsUnknown)) {
+                    Error("T033", p.Span, given is null ? $"the vertex gives {(symbol.Between.Count == 0 ? "nothing beside its position" : $"{symbol.Between.Count} beside its position")}, and a fragment takes what it gives"
+                        : $"the vertex gives '{given.Name}: {given.Type}' here; a fragment takes the same, in the same order", given is null ? Stand(p.Span, "") : Replace(p.Span, $"{given.Name}: {given.Type}"));
+                    type = given?.Type ?? Ty.Unknown;
+                }
+                f.Parameters.Add(new Variable(p.TextOf(n), type, VariableKind.Parameter, n.Span, taken++));
+                continue;
+            }
+            if (p.Nodes[0].Text is not ("vertex_index" or "instance_index")) {
+                Error("N005", p.Nodes[0].Span, $"a vertex takes vertex_index or instance_index, not '{p.Nodes[0].Text}'", Replace(p.Nodes[0].Span, "vertex_index"));
                 continue;
             }
             f.Parameters.Add(new Variable(p.TextOf(n), Ty.I32, VariableKind.Parameter, n.Span, p.Nodes[0].Text == "vertex_index" ? 0 : 1));
@@ -921,6 +946,19 @@ public sealed partial class Checker {
         flow = saved;
     }
 
+    /// <summary>The type of what goes from the vertex to the fragment.</summary>
+    Ty Passed(Syntax s) {
+        var type = Type(s);
+        if (type.IsUnknown || type.Pir is { Kind: Kind.Float32 or Kind.I32 or Kind.U32 }) {
+            return type;
+        }
+        Error("E003", s.Span, $"a fragment takes float32, i32, u32 and their vectors, and this is {type}", Replace(s.Span, "float32"));
+        return Ty.Unknown;
+    }
+
+    /// <summary>The name of what a vertex gives, which no source can write.</summary>
+    const string Given = "a vertex's values";
+
     /// <summary>A stage's code: its vertex and instance index lie below what the draw counts.</summary>
     void StageCode(FunctionSymbol f, Syntax block, PassSymbol pass) {
         var (savedCurrent, savedFlow) = (current, flow);
@@ -928,7 +966,9 @@ public sealed partial class Checker {
         flow = savedFlow.Clone();
         foreach (var p in f.Parameters) {
             Introduce(p);
-            flow.Know(Whole(p), new Range(0, (p.Index == 0 ? pass.Draw : pass.Instances) - 1));
+            if (f == pass.Vertex) {
+                flow.Know(Whole(p), new Range(0, (p.Index == 0 ? pass.Draw : pass.Instances) - 1));
+            }
         }
         f.Body = Statements(block, f.Result);
         if (!flow.Dead) {

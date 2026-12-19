@@ -78,7 +78,7 @@ NVIDIA's `Local Memory Size` can be 68719476736 on spill-free code.
 
 In `lang.md` §1, `draw 3` draws one unculled triangle-list instance, `draw 3, instances = 8` eight of them (`firstVertex = 0`, `firstInstance = 0`, full
 positive-height viewport, linear RGBA tuples), with `corner(0..2)` giving `(-0.5, -0.5)`, `(0, 0.5)` and `(0.5, -0.5)`.
-Bind `i` to the vertex index, `n` to the instance index, `position` to clip position and `color0` to location 0.
+Bind `i` to the vertex index, `n` to the instance index, `position` to clip position and `color0` to location 0. What else a vertex gives has locations 0, 1, … in its order, and whole numbers are `Flat`.
 
 State reaches both graphics stages as the bytes it has in memory, in one storage buffer of `u32` words at set 0,
 binding 0. A prepared program owns the buffer, in memory of the machine's that the processor writes and that needs no
