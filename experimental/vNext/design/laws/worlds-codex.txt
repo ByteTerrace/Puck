@@ -257,3 +257,22 @@ in: src/stub/http.puck
 - u64(wait) * 1000000000
 + u64(wait) * 100000000
 laws: stub/poll-patience
+
+bug: W37 forget every widened member
+in: bootstrap/Formats/Migration.cs
+- ops.Add(widens is { } w ? new MigrationOp.Extend(w.Signed, (uint)oAt, (uint)nAt, (uint)count, w.From, w.To) : new MigrationOp.CopyBytes((uint)oAt, (uint)nAt, (uint)(count * Measure.ScalarSize(to))));
++ if (widens is not null) return true;
++             ops.Add(widens is { } w ? new MigrationOp.Extend(w.Signed, (uint)oAt, (uint)nAt, (uint)count, w.From, w.To) : new MigrationOp.CopyBytes((uint)oAt, (uint)nAt, (uint)(count * Measure.ScalarSize(to))));
+laws: node/shared-struct-switch
+
+bug: W38 the three racing threads start too late
+in: bootstrap/Laws/StubLaws.cs
+- var (stop, least, most, calls) = (false, uint.MaxValue, 0u, 0L);
++ var (stop, least, most, calls) = (true, uint.MaxValue, 0u, 0L);
+laws: stub/retired-count
+
+bug: W39 the last frame never manages to take a slot
+in: bootstrap/Laws/NodeLaws.cs
+- ReadSlot(region, bytes, true);
++ Console.WriteLine("failed to take slot");
+laws: node/snapshot
