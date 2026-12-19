@@ -199,7 +199,7 @@ placeholders, `Puck` and `Puck`, until the owner names them.
 Nobody types a release's version: `puck-channel release` stamps it into the Windows stub. It is `0.0.{sequence >> 16}.{sequence &
 65535}`, which keeps every sequence to 4294967295 apart and in order, and its text is `sequence {n}, parent {16 hex}`, the
 start of the parent manifest's name: the manifest names the stub by its hash, so the stub cannot name that manifest. The
-stamp replaces `.rsrc`, the file's last section, so the result is byte for byte what `puckc link` writes with that `--version` and
+stamp replaces `.rsrc`, the file's last section, and the PE writer lays the file out again, so the result is byte for byte what `puckc link` writes with that `--version` and
 `--version-text`. A stub that differs from the parent release's in its version alone is not a new stub: the release keeps the
 parent's, with the version of the release that first shipped it, for otherwise every release would restart every player.
 The tool asks this again for each new head it finds (`spec/channel.md` §3).
@@ -219,7 +219,7 @@ signed bytes. A new head that changes the stamp needs a new signature. A signatu
 after the last section and its entry, directory 4, whose address is a place in the file
 ([PE format](https://learn.microsoft.com/en-us/windows/win32/debug/pe-format#the-attribute-certificate-table-image-only)), and a signer may
 write the header's `CheckSum`. The identity reader and the comparison with the parent release's stub will therefore skip those three,
-and nothing else; today the reader refuses a file with bytes after its last section, so a signed one. Two signatures of one file can differ, so an unchanged stub is
+and nothing else; today the reader refuses a file with any of them. Two signatures of one file can differ, so an unchanged stub is
 the parent's signed file, never signed again.
 
 **Open:** replacing the selector itself in band (it changes only with a trusted install in v1). The test that settles

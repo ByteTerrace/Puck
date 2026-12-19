@@ -311,8 +311,13 @@ public static partial class PeLaws {
         }
         var edited = programs[0].Bytes.ToArray();
         edited[edited.AsSpan().IndexOf("asInvoker"u8)] = (byte)'A';
+        byte[] With(int at) {                                                     // one byte of the optional header set
+            var b = programs[0].Bytes.ToArray();
+            b[0x58 + at] = 1;
+            return b;
+        }
         foreach (var (bytes, what) in new (byte[], string)[] {
-            (PeWriter.Write(Hello()), "no identity"), (PeWriter.Write(Efi()), "an EFI application"), ([], "no bytes"), ([.. "MZ"u8, .. new byte[600]], "no PE"),
+            (With(64), "a checksum"), (With(112 + 8 * 4), "a certificate table's entry"), (PeWriter.Write(Hello()), "no identity"), (PeWriter.Write(Efi()), "an EFI application"), ([], "no bytes"), ([.. "MZ"u8, .. new byte[600]], "no PE"),
             (edited, "another manifest"), ([.. programs[0].Bytes, 0], "bytes after the last section"), (programs[0].Bytes[..^512], "a file cut short"),
         }) {
             Assert.True(PeIdentity.Read(bytes) is null, $"{what}: no identity of ours");
