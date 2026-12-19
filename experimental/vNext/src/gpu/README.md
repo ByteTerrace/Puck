@@ -8,8 +8,7 @@ through the [Os](../os/os.puck) interface.
 | [`gpu`](gpu.puck) | the frame session: open, pace, begin a frame, present it, close; its `Block` holds the others' | the platform thread opens and closes, the frame thread the rest |
 | [`device`](device.puck) | the instance, the device with its commands, what the two and the surface can do, formats and memory types | the platform opens and closes it. Only the worker can replace a lost surface |
 | [`swapchains`](swapchains.puck) | built and retired, handed over at a frame boundary | the swapchain worker (`work`), the frame thread's side of the handover, the platform thread (`resized`) |
-| [`timing`](timing.puck) | when the surface says a frame was seen, and when a wait for a present came back, told to the pacer | the frame thread; `begin` with the swapchain that the worker builds |
-| [`pacer`](pacer.puck) | when each frame starts, from times alone: it imports nothing | the frame thread; `mode_cycle` the platform thread; `begin_display` the worker |
+| [`pacer`](pacer.puck) | when each frame starts, from times alone: it imports nothing | the frame thread |
 | [`drawing`](drawing.puck) | a frame program's pipelines and resources (`prepare`), its recording into a view (`execute`), and the offscreen view | the worker prepares, the frame thread executes |
 | [`vulkan`](vulkan.puck) | module `Vk`: Vulkan's structures, numbers and commands, written by [`bootstrap/Vulkan`](../../bootstrap/Vulkan/engine.txt) | all but the pacer |
 
@@ -19,7 +18,7 @@ touches, so a call says what it may write. There is no facade: the node calls th
 
 **Ownership.** The platform thread opens before the helpers start and closes after they join. While they run, a resize can only request
 a check. The frame thread hands a swapchain to the worker by writing `go` after a failed acquire or a submitted frame. The worker
-publishes the next chain and its display before setting `built`. A timeout ends the wait, with the chain still in the worker's hands.
+publishes the next chain before setting `built`. A timeout ends the wait, with the chain still in the worker's hands.
 The frame thread publishes a retiring chain's last use through `released`. The worker checks that word and the fences or timeline
 before taking the gate to destroy it. Aligned reads of those words follow [PIR §3.4](../../spec/pir.md). The gate covers recording and
 presenting. The handover covers building, which may outlast the gate.
@@ -36,8 +35,7 @@ on the same thread as window recording.
 The generated code clears complete structures and links their common headers. Drawing compares a 32-byte digest a word at a time,
 reads variable-length frame instructions and copies two variable-sized halves while the slot is pinned. Both threads use
 [the same slot header](../std/presents.puck). Push
-data is a byte range of raw words, fixed-point values or floats. The pacer clears whole records and ranks samples from arrays
-of different sizes. None of these operations counts out the layout of a Vulkan structure or the GPU block.
+data is a byte range of raw words, fixed-point values or floats. The pacer clears whole records. None of these operations counts out the layout of a Vulkan structure or the GPU block.
 
 **Vulkan's names.** A structure is `Vk.ImageCreateInfo`, its members as in C, a value `Vk.Format.r8g8b8a8_srgb`, a command
 `Vk.createImage(&d.vk, &info, out)`. `Vk.startImageCreateInfo(&info)` makes it all zero but its type, and `Vk.append(tail, next)` chains one
@@ -58,6 +56,5 @@ changes no line; where one should, `--write-vectors` writes the recording again 
 stand-in also refuses a wait for what nothing will signal, a fence reset while in flight, a second acquire on a signalled semaphore, presenting the wrong acquired image, and anything that
 outlives its device. The failure laws in [GpuFailureLaws](../../bootstrap/Laws/GpuFailureLaws.cs) exercise refused calls, a late
 worker, a lost surface and the full fence pool.
-`gpu/pace-*`, `gpu/scanout-*`, `gpu/completions-*`, `gpu/no-clock-pace` and `gpu/startup-paced` run the pacer alone, and hold each of its
-decisions to a recorded digest; with `PUCK_PACER=<directory>` they write the decisions there, to compare with another revision's.
+`gpu/pace*` run the pacer alone beside a model of a display that knows nothing of it, and judge what the model showed.
 `measure/gpu-frame` times a frame of the engine's own code. `gpu-win/` and `gpu-linux/` run on the device.

@@ -4,17 +4,15 @@ using System.Reflection;
 namespace Puck.Laws;
 
 /// <summary>A law: a named statement about vNext's behaviour that holds, or fails by throwing.</summary>
-public sealed record Law(string Name, Action Check, bool Slow = false, int Most = Runner.Most, int Keeps = Runner.Keeps, double Within = Runner.Within);
+public sealed record Law(string Name, Action Check, bool Slow = false, bool Alone = false, double Within = Runner.Within);
 
 /// <summary>Marks a static, parameterless method as a law.</summary>
 [AttributeUsage(AttributeTargets.Method)]
 public sealed class LawAttribute(string name) : Attribute {
     public string Name { get; } = name;
     public bool Slow { get; init; }
-    /// <summary>The memory it may take above what was held when it began, in MiB.</summary>
-    public int Most { get; init; } = Runner.Most;
-    /// <summary>The memory it may leave behind, in MiB: a graphics driver stays loaded once a device was opened.</summary>
-    public int Keeps { get; init; } = Runner.Keeps;
+    /// <summary>Needs the desktop or measures performance. Run without other laws.</summary>
+    public bool Alone { get; init; }
     /// <summary>The time it may take, in seconds.</summary>
     public double Within { get; init; } = Runner.Within;
 }
@@ -30,33 +28,19 @@ public sealed class LawFailure(string message) : Exception(message) {
 }
 
 public static class Runner {
-    // The runner shares its machine with other agents and a game, so each law's memory is bounded, and a law that takes or keeps too
-    // much fails by its own name, whatever ran before it. Measured by --memory on 2026-12-19 on Windows and
-    // Linux: half the laws take 2 MiB or less, and all but sixteen under 53. One that names a bound has half again the most it took, alone or not,
-    // but for the laws of the runner itself, which take what they mean to.
-
-    /// <summary>What one law may hold above what the process held when it began, unless it names more (<see cref="LawAttribute.Most"/>), in MiB.</summary>
-    public const int Most = 80;
-    /// <summary>What one law may leave behind that no collection frees, unless it names more (<see cref="LawAttribute.Keeps"/>), in MiB.</summary>
-    public const int Keeps = 24;
-    /// <summary>What all the laws may leave behind between them, in MiB: compiled fixtures that several share, and code.</summary>
-    public const int Kept = 128;
     /// <summary>
     /// How long one law may run, unless it names more (<see cref="LawAttribute.Within"/>), in seconds. It is there to end a hang, not to
     /// judge speed, so a law names more when it takes over a third of this on an idle machine: others are slower, or busy.
     /// </summary>
     public const double Within = 60;
-    /// <summary>What a law may leave uncollected before the runner collects for the next one, in bytes.</summary>
-    const long Slack = 2L << 20;
 
     /// <summary>
     /// Runs every law whose name contains any filter argument (all laws without one).
     /// <c>--law name</c> selects the law of exactly that name, beside what the filters select.
     /// <c>--fast</c> reports and skips slow laws unless a required prefix covers them.
     /// <c>--require prefix</c> demands that selected laws under that prefix exist and run.
-    /// <c>--memory</c> also prints what each law and fixture took and kept, beside its bounds.
     /// <c>--list</c> prints the names only.
-    /// <c>--first-failure</c> ends the run with the first law that fails, which is all that planting asks.
+    /// <c>--first-failure</c> stops starting laws after a failure and lets those already running finish.
     /// <c>--again name seed</c> runs a random law's programs of one seed, and <c>--soak minutes [name ...]</c> new ones until the time is up (Seeds.cs).
     /// <c>--plant [--jobs n] [--retry] [word ...]</c> says which small bugs the laws notice (Planting.cs).
     /// <c>--write-vectors</c> rewrites the generated positive vectors under spec/vectors (see Vectors.cs).
@@ -76,23 +60,13 @@ public static class Runner {
         return Run(args, Discover(), Console.Out);
     }
 
-    /// <summary>The law that runs now.</summary>
-    internal static string? Current { get; private set; }
+    internal static string? Current => Watch.Current?.Name;
 
-    /// <param name="notice">How long a law runs before it is named, or <see cref="Watch.Notice"/>.</param>
-    /// <param name="end">Ends this run from inside a law that passed its bound: the process, unless a law of the runner stands something in.</param>
-    internal static int Run(string[] args, IEnumerable<Law> laid, TextWriter output, Meter? meter = null, TimeSpan? notice = null, Action? end = null) {
+    internal static int Run(string[] args, IEnumerable<Law> laid, TextWriter output, TimeSpan? notice = null) {
         var discovered = laid.ToList();
-        output = TextWriter.Synchronized(output);
-        end ??= () => {
-            Descendants.End();
-            Environment.Exit(1);
-        };
-        meter ??= Meter.Own;
         var fast = false;
         var list = false;
         var first = false;
-        var figures = false;
         var filters = new List<string>();
         var named = new List<string>();
         var required = new List<string>();
@@ -105,8 +79,6 @@ public static class Runner {
                 list = true;
             } else if (arg == "--first-failure") {
                 first = true;
-            } else if (arg == "--memory") {
-                figures = true;
             } else if (arg == "--require") {
                 if (++i == args.Length || string.IsNullOrWhiteSpace(args[i]) || args[i].StartsWith("--", StringComparison.Ordinal)) {
                     output.WriteLine("FAIL --require needs a law name prefix, for example --require gpu/");
@@ -122,7 +94,7 @@ public static class Runner {
                 }
                 named.Add(args[i]);
             } else if (arg.StartsWith("--", StringComparison.Ordinal)) {
-                output.WriteLine($"FAIL unexpected option {arg}; use --fast, --list, --memory, --first-failure, --law name, --without prefix, --require prefix or --write-vectors alone");
+                output.WriteLine($"FAIL unexpected option {arg}; use --fast, --list, --first-failure, --law name, --without prefix, --require prefix or --write-vectors alone");
                 return 1;
             } else {
                 filters.Add(arg);
@@ -154,115 +126,61 @@ public static class Runner {
             }
             return 0;
         }
-        var failed = 0;
-        var notRun = 0;
-        var skipped = 0;
-        var outer = Current;  // a law of the runner runs laws
+        bool Required(Law law) => required.Any(p => law.Name.StartsWith(p, StringComparison.Ordinal));
         var total = Stopwatch.StartNew();
-        var start = meter.Settled();
-        var (floor, largest) = (start, (Name: "none", Took: 0L, Most));
-        static long MiB(long bytes) => bytes + (1 << 19) >> 20;
-        foreach (var law in laws) {
-            if (first && failed > 0) {
-                break;
+        var skipped = laws.Where(l => fast && l.Slow && !Required(l)).ToList();
+        var pending = new Queue<Law>(laws.Except(skipped).OrderBy(l => l.Alone).ThenByDescending(l => l.Within).ThenByDescending(l => l.Slow));
+        var running = new List<Watch>();
+        var absent = new List<string>();
+        var (passed, failed) = (0, 0);
+        var timeout = false;
+        // Laws also run their own compiler builds, processes and node threads.
+        var lanes = Math.Clamp(Environment.ProcessorCount, 2, 8);
+        while (true) {
+            while ((!first || failed == 0) && running.Count < lanes && pending.TryPeek(out var next)
+                && (running.Count == 0 || !next.Alone && !running[0].Law.Alone)) {
+                running.Add(new Watch(pending.Dequeue(), notice ?? TimeSpan.FromSeconds(20)));
             }
-            var mustRun = required.Any(p => law.Name.StartsWith(p, StringComparison.Ordinal));
-            if (fast && law.Slow && !mustRun) {
-                skipped++;
-                output.WriteLine($"skip {law.Name} (slow)");
-                continue;
-            }
-            Current = law.Name;
-            // A slow law is where time is measured, so it says what else the machine did; a failure does, whatever the law.
-            var around = new Circumstances(law.Slow);
-            var clock = Stopwatch.StartNew();
-            var known = meter.Fixtures.Count;
-            // What was only passing through when the last law ended is gone by now, and the level falls with it.
-            floor = Math.Min(floor, meter.Held);
-            var watch = new Watch(law.Name, law.Within, notice ?? Watch.Notice, output, spent => {
-                output.WriteLine($"FAIL {law.Name} ({spent.TotalMilliseconds:0.0} ms): it has run {spent.TotalSeconds:0.#} s, and its bound is {law.Within:0.#}; find where it waits, or give it a larger Within and say why. Nothing can stop a law inside the runner, so the run ends here{around.Said()}");
-                var reached = laws.IndexOf(law);
-                output.WriteLine($"{reached - failed - notRun - skipped} of {laws.Count} laws hold, {failed + 1} failed, {notRun} not run, {skipped} skipped, {laws.Count - reached - 1} not reached ({total.Elapsed.TotalMilliseconds:0} ms)");
-                output.Flush();
-                end();
-            });
-            var (took, aside, thrown) = meter.Watch(floor, law.Check);
-            watch.Dispose();
-            if (watch.Passed) {
-                return 1;
-            }
-            var left = 0L;
-            if (took > largest.Took) {
-                largest = (law.Name, took, law.Most);
-            }
-            // The floor a law is measured from already holds what the fixtures it asked for keep, and they answer for that themselves.
-            var began = floor + aside;
-            floor = began;
-            if (meter.Held - floor > Slack) {
-                var settled = meter.Settled();
-                (left, floor) = (settled - floor, settled);
-            }
-            try {
-                if (Desktop.Mine) {
-                    Desktop.LetGo();
-                    throw new LawFailure($"it still has the desktop; dispose its turn, on the thread that took it{(thrown is null ? "" : $" (and it failed: {thrown.Message})")}");
+            if (running.Count == 0) break;
+            Task.WaitAny([.. running.Select(w => w.Work)], 100);
+            foreach (var watch in running.ToArray()) {
+                var law = watch.Law;
+                var done = watch.Work.IsCompleted;
+                var took = watch.Elapsed(output);
+                var late = took.TotalSeconds >= law.Within;
+                if (!done && !late) continue;
+
+                running.Remove(watch);
+                timeout |= late;
+                var line = $"{law.Name} ({took.TotalMilliseconds:0.0} ms)";
+                var error = late ? new LawFailure($"time limit of {law.Within:0.###} s exceeded")
+                    : watch.Work.IsCanceled ? new TaskCanceledException(watch.Work) : watch.Work.Exception?.InnerException;
+                if (error is null) {
+                    passed++;
+                    output.WriteLine($"pass {line}{(law.Slow ? watch.Around.Said() : "")}");
+                } else if (error is LawFailure { NotRun: true } && !Required(law)) {
+                    absent.Add($"{line}: {error.Message.ReplaceLineEndings(" | ")}");
+                } else {
+                    failed++;
+                    var why = error is LawFailure ? error.Message : $"{error.GetType().Name}: {error.Message}";
+                    output.WriteLine($"FAIL {line}: {why.ReplaceLineEndings(" | ")}{watch.Around.Said()}");
                 }
-                if (thrown is not null) {
-                    System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(thrown);
-                }
-                // Planting runs several of these at once, and what it asks is what the laws make of a bug, not of the collector.
-                if (Planting.Asks) {
-                    (took, left, aside) = (0, 0, 0);
-                    known = meter.Fixtures.Count;
-                }
-                if (took > (long)law.Most << 20) {
-                    throw new LawFailure($"it took {MiB(took)} MiB above the {MiB(began)} it began with, and its bound is {law.Most}; bound what it makes, or give it a larger Most and say why");
-                }
-                if (left > (long)law.Keeps << 20) {
-                    throw new LawFailure($"it leaks: {MiB(left)} MiB stay held after it, and its bound is {law.Keeps}; free what it makes, or give it a larger Keeps and say why");
-                }
-                foreach (var f in meter.Fixtures.Skip(known)) {
-                    if (f.Took > (long)f.Most << 20) {
-                        throw new LawFailure($"the fixture '{f.Name}', which it was the first to ask for, took {MiB(f.Took)} MiB to make, and its bound is {f.Most}; bound what it makes, or give it a larger most and say why");
-                    }
-                    if (f.Kept > (long)f.Keeps << 20) {
-                        throw new LawFailure($"the fixture '{f.Name}', which it was the first to ask for, keeps {MiB(f.Kept)} MiB, and its bound is {f.Keeps}; free what making it uses, or give it a larger keeps and say why");
-                    }
-                }
-                if (left + aside > 0 && floor - start > (long)Kept << 20) {
-                    throw new LawFailure($"the laws so far keep {MiB(floor - start)} MiB between them, {MiB(left + aside)} of it since this one, and the bound is {Kept}; find what holds it");
-                }
-                output.WriteLine($"pass {law.Name} ({clock.Elapsed.TotalMilliseconds:0.0} ms){(law.Slow ? around.Said() : "")}");
-            } catch (LawFailure e) when (e.NotRun && !mustRun) {
-                notRun++;
-                output.WriteLine($"{law.Name} ({clock.Elapsed.TotalMilliseconds:0.0} ms): {e.Message.ReplaceLineEndings(" | ")}");
-            } catch (Exception e) {
-                failed++;
-                var failure = e is LawFailure ? e.Message : $"{e.GetType().Name}: {e.Message}";
-                output.WriteLine($"FAIL {law.Name} ({clock.Elapsed.TotalMilliseconds:0.0} ms): {failure.ReplaceLineEndings(" | ")}{around.Said()}");
-            }
-            // A law that did not run took nothing that says anything of its bound.
-            if (figures && thrown is not LawFailure { NotRun: true }) {
-                output.WriteLine($"memory of {law.Name}: took {MiB(took)} of {law.Most}, keeps {MiB(left)} of {law.Keeps}");
             }
         }
-        Current = outer;
-        // The process's own bound follows from the others: what it began with, what all may keep, the largest law, and a fixture made while it holds that.
-        var whole = start + ((long)Kept + laws.Max(l => l.Most) + meter.Fixtures.Select(f => f.Most).DefaultIfEmpty(0).Max() << 20);
-        output.WriteLine($"memory: {MiB(Math.Max(start, meter.Highest))} MiB at most of {MiB(whole)}; began with {MiB(start)}, keeps {MiB(floor - start)} of {Kept}; the largest law took {MiB(largest.Took)} of {largest.Most} ({largest.Name})");
-        if (meter.Fixtures.Count > 0) {
-            output.WriteLine($"fixtures, as MiB taken and kept: {string.Join(", ", meter.Fixtures.OrderByDescending(f => f.Took).Select(f => $"{f.Name} {MiB(f.Took)} and {MiB(f.Kept)}"))}");
-        }
-        if (figures) {
-            foreach (var f in meter.Fixtures) {
-                output.WriteLine($"memory of the fixture '{f.Name}': took {MiB(f.Took)} of {f.Most}, keeps {MiB(f.Kept)} of {f.Keeps}");
-            }
-        }
-        var passed = laws.Count - failed - notRun - skipped;
-        output.WriteLine($"{passed} of {laws.Count} laws hold, {failed} failed, {notRun} not run, {skipped} skipped ({total.Elapsed.TotalMilliseconds:0} ms)");
-        if (skipped == laws.Count) {
+        foreach (var law in skipped) output.WriteLine($"skip {law.Name} (slow)");
+        foreach (var line in absent) output.WriteLine(line);
+        var missed = pending.Count == 0 ? "" : $", {pending.Count} not reached";
+        output.WriteLine($"{passed} of {laws.Count} laws hold, {failed} failed, {absent.Count} not run, {skipped.Count} skipped{missed} ({total.Elapsed.TotalMilliseconds:0} ms)");
+        if (pending.Count != 0) output.WriteLine($"NOT REACHED: {string.Join(", ", pending.Select(l => l.Name))}");
+        if (skipped.Count == laws.Count) {
             output.WriteLine("FAIL no law left after skipping slow laws; run without --fast");
             return 1;
+        }
+        if (timeout && Current is null) {
+            // A native call cannot be interrupted. Only now is it safe to end the programs still running.
+            output.Flush();
+            Descendants.End();
+            Environment.Exit(1);
         }
         return failed == 0 ? 0 : 1;
     }
@@ -271,22 +189,13 @@ public static class Runner {
         foreach (var type in typeof(Runner).Assembly.GetTypes()) {
             foreach (var method in type.GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)) {
                 if (method.GetCustomAttribute<LawAttribute>() is { } law) {
-                    var m = method;
-                    yield return new Law(law.Name, () => Invoke(m), law.Slow, law.Most, law.Keeps, law.Within);
+                    yield return new Law(law.Name, method.CreateDelegate<Action>(), law.Slow, law.Alone, law.Within);
                 } else if (method.GetCustomAttribute<LawSourceAttribute>() is not null) {
                     foreach (var made in (IEnumerable<Law>)method.Invoke(null, null)!) {
                         yield return made;
                     }
                 }
             }
-        }
-    }
-
-    static void Invoke(MethodInfo method) {
-        try {
-            method.Invoke(null, null);
-        } catch (TargetInvocationException e) when (e.InnerException is not null) {
-            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(e.InnerException).Throw();
         }
     }
 }

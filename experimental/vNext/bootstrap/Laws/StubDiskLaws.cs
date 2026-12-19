@@ -14,7 +14,7 @@ public static partial class StubLaws {
     /// record, and the launch runs the installed release; with space made, the next makes the update. And a disk mounted noexec is named as
     /// the reason why no stub starts.
     /// </summary>
-    [Law("stub/real-disk", Slow = true)]
+    [Law("stub/real-disk", Alone = true, Slow = true)]
     public static void RealDisk() {
         if (!OperatingSystem.IsLinux()) {
             throw new LawFailure("not run: a mount namespace is Linux's");
@@ -36,7 +36,7 @@ public static partial class StubLaws {
     /// A disk whose file system knows no rename that refuses to replace, as NFS, WSL's view of a Windows disk and some of FUSE's answer
     /// renameat2's flag with EINVAL: the store keeps an object there all the same, once and again, and mends a damaged one.
     /// </summary>
-    [Law("stub/plain-rename", Slow = true, Most = 96)]  // programs with a seam compiled
+    [Law("stub/plain-rename", Slow = true)]
     public static void PlainRename() {
         if (!OperatingSystem.IsLinux()) {
             throw new LawFailure("not run: renameat2 is Linux's");
@@ -64,7 +64,7 @@ public static partial class StubLaws {
     /// A file system that has no fsync for a directory says so with EINVAL, and that counts as done (spec/channel.md §4): an update is made, and
     /// each program that meets it says one line. Any other answer fails the write, and so does EINVAL for a file's own fsync.
     /// </summary>
-    [Law("stub/directory-sync", Slow = true, Most = 112, Keeps = 32)]  // a stub compiled for each answer
+    [Law("stub/directory-sync", Slow = true)]
     public static void DirectorySync() => DirectorySyncAsync().GetAwaiter().GetResult();
 
     static async Task DirectorySyncAsync() {
@@ -100,7 +100,7 @@ public static partial class StubLaws {
     /// tried, the world is played on and its checkpoint kept, and each program says one line. What another program is writing under tmp stays,
     /// for there nobody can know to be alone. A lock refused for any other reason still costs the write.
     /// </summary>
-    [Law("stub/no-flock", Slow = true, Most = 112, Keeps = 32)]  // fifteen programs compiled, three for each answer
+    [Law("stub/no-flock", Slow = true)]
     public static void NoFlock() => NoFlockAsync().GetAwaiter().GetResult();
 
     static async Task NoFlockAsync() {

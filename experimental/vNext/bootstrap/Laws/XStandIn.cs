@@ -17,21 +17,37 @@ internal sealed unsafe class XStandIn() : StandIn(m => Compiled.Modules[m], "Lin
         (Xcb, "xcb_connect", "pp"), (Xcb, "xcb_connection_has_error", "p"), (Xcb, "xcb_get_setup", "p"), (Xcb, "xcb_setup_roots_iterator", "p"), (Xcb, "xcb_generate_id", "p"),
         (Xcb, "xcb_create_window", "pbuusshhhhuup"), (Xcb, "xcb_change_property", "pbuuubup"), (Xcb, "xcb_intern_atom", "pbhp"), (Xcb, "xcb_intern_atom_reply", "pup"), (Xcb, "xcb_map_window", "pu"),
         (Xcb, "xcb_flush", "p"), (Xcb, "xcb_poll_for_event", "p"), (Xcb, "xcb_configure_window", "puhp"), (Xcb, "xcb_destroy_window", "pu"), (Xcb, "xcb_disconnect", "p"),
-        (Xcb, "xcb_get_extension_data", "pp"), (Xcb, "xcb_change_window_attributes", "puup"), (Xcb, "xcb_translate_coordinates", "puuss"), (Xcb, "xcb_translate_coordinates_reply", "pup"),
-        (Xcb, "xcb_get_property", "pbuuuuu"), (Xcb, "xcb_get_property_reply", "pup"), (Xcb, "xcb_get_property_value", "p"), (Xcb, "xcb_get_property_value_length", "p"),
-        (Randr, "xcb_randr_select_input", "puh"), (Randr, "xcb_randr_get_screen_resources_current", "pu"), (Randr, "xcb_randr_get_screen_resources_current_reply", "pup"),
-        (Randr, "xcb_randr_get_screen_resources_current_crtcs", "p"), (Randr, "xcb_randr_get_screen_resources_current_crtcs_length", "p"), (Randr, "xcb_randr_get_screen_resources_current_modes", "p"),
-        (Randr, "xcb_randr_get_screen_resources_current_modes_length", "p"), (Randr, "xcb_randr_get_crtc_info", "puu"), (Randr, "xcb_randr_get_crtc_info_reply", "pup"),
+        (Xcb, "xcb_get_extension_data", "pp"), (Xcb, "xcb_translate_coordinates", "puuss"), (Xcb, "xcb_translate_coordinates_reply", "pup"),
+        (Xcb, "xcb_get_atom_name", "pu"), (Xcb, "xcb_get_atom_name_reply", "pup"), (Randr, "xcb_randr_select_input", "puh"), (Randr, "xcb_randr_get_monitors", "pub"), (Randr, "xcb_randr_get_monitors_reply", "pup"),
         (C, "free", "p"), (C, "open", "puu"), (C, "ioctl", "upp"), (C, "read", "upp"), (C, "close", "u"), (C, "getenv", "p"), (C, "getpid", ""),
         (Vulkan, "vkGetInstanceProcAddr", "pp"), ("", "vkCreateXcbSurfaceKHR", "pppp"),
     ];
-    static readonly Shared<Native> Functions = new("the stand-in X server's functions", () => Entries(Formats.Convention.SysV, [.. Called.Select(c => (c.Name, c.Takes.Length))]));
+    static readonly Lazy<Native> Functions = new(() => Entries(Formats.Convention.SysV, [.. Called.Select(c => (c.Name, c.Takes.Length))]));
 
     public const uint Root = 0x111, Visual = 0x21, Pid = 4242, RandrEvent = 89;
     public const ulong Surface = 0x5F00000001;
 
-    public sealed record Mode(uint Id, uint Clock, ushort Across, ushort Down, uint Flags);
-    public sealed record Crtc(short X, short Y, ushort Width, ushort Height, uint Mode);
+    public sealed record Monitor(string Name, short X, short Y, ushort Width, ushort Height, int Outputs);
+
+    /// <summary>A part of a card that drives a display: the connector it is plugged into, the mode it drives it by, and when it refreshes.</summary>
+    public sealed class Crtc {
+        public required uint Id;
+        public required string Plug;
+        public required ulong Phase;
+        public bool Lit;
+        public bool? Varies;                                      // null where the driver has no such property
+        public uint Khz, Flags;
+        public ushort Across, Down, Scans;
+        /// <summary>ns between refreshes: every dot of the whole frame, blanking and all, at the dots' rate; 0 where nothing is driven.</summary>
+        public double Cycle => !Lit || Khz == 0 ? 0 : (double)Across * Down * Math.Max((int)Scans, 1) * ((Flags & 0x20) != 0 ? 2 : 1) / ((Flags & 0x10) != 0 ? 2 : 1) * 1e6 / Khz;
+        /// <summary>The last refresh by then, in ns, though the kernel says it in us.</summary>
+        public ulong Last(ulong now) => (Phase + ((ulong)((now - Phase) / Cycle) * (ulong)Cycle)) / 1000 * 1000;
+    }
+
+    public sealed class Card {
+        public required int Index;
+        public required List<Crtc> Crtcs;
+    }
 
     public sealed class Pad {
         public required int Index;
@@ -59,28 +75,27 @@ internal sealed unsafe class XStandIn() : StandIn(m => Compiled.Modules[m], "Lin
     public bool HasRandrLibrary { get; init; } = true;
     public string? Variable { get; init; }                        // SteamGameId
     public List<Pad> Pads { get; } = [];
-    public List<Crtc> Crtcs { get; set; } = [];
-    public List<Mode> Modes { get; set; } = [];
-    public uint? Vrr { get; set; }
+    public List<Monitor> Monitors { get; set; } = [];
+    public List<Card> Cards { get; } = [];
     public bool Broken { get; set; }
     public int SurfaceResult { get; init; }
 
     // ---- what came of it
 
     public Dictionary<uint, Window> Windows { get; } = [];
-    public uint RootSelected { get; private set; }
     public uint RandrSelected { get; private set; }
     /// <summary>What was handed out and not given back: replies and events, files, and the connection.</summary>
     public int Held => held.Count + files.Count + (connection ? 1 : 0);
 
     bool connection;
     readonly HashSet<nint> held = [];
-    readonly Dictionary<int, Pad> files = [];
+    readonly Dictionary<int, object> files = [];                  // a Pad, a Card, or the bytes that are left of a file
     readonly Queue<byte[]> events = [];
     readonly List<Action> requests = [];
     readonly Dictionary<uint, Func<byte[]?>> replies = [];
     readonly List<string> atoms = [];
-    uint cookies, ids, stamp = 7;
+    uint cookies, ids;
+    int opened = 9;
     nint randr, setup;
 
     public uint Atom(string name) {
@@ -116,11 +131,8 @@ internal sealed unsafe class XStandIn() : StandIn(m => Compiled.Modules[m], "Lin
 
     /// <summary>The displays changed: RandR says so to who asked.</summary>
     public void Redisplay(bool screen) {
-        stamp++;
         Event((RandrSelected & (screen ? 1 : 2)) != 0, RandrEvent + (screen ? 0u : 1));
     }
-
-    public void RootProperty(string name) => Event((RootSelected & 0x400000) != 0, 28, Root, Atom(name));
 
     // ---- what is asked
 
@@ -168,8 +180,7 @@ internal sealed unsafe class XStandIn() : StandIn(m => Compiled.Modules[m], "Lin
         uint U(int i) => (uint)S(i);
         byte* P(int i) => (byte*)S(i);
         string Text(int i) => Marshal.PtrToStringUTF8((nint)P(i))!;
-        if (library is Xcb or Randr && name != "xcb_connect" && takes.Length > 0 && !name.Contains("_value", StringComparison.Ordinal) && !name.Contains("_current_crtcs", StringComparison.Ordinal)
-            && !name.Contains("_current_modes", StringComparison.Ordinal) && name != "xcb_setup_roots_iterator" && (S(0) != 0xC0 || !connection)) {
+        if (library is Xcb or Randr && name is not ("xcb_connect" or "xcb_setup_roots_iterator") && (S(0) != 0xC0 || !connection)) {
             throw new LawFailure($"{name} on no connection that stands");
         }
         if (name.EndsWith("_reply", StringComparison.Ordinal)) {
@@ -200,11 +211,6 @@ internal sealed unsafe class XStandIn() : StandIn(m => Compiled.Modules[m], "Lin
             }
             case "xcb_map_window": { var id = U(1); return Request(() => Of(id).Mapped = true); }
             case "xcb_destroy_window": { var id = U(1); return Request(() => Windows.Remove(id)); }
-            case "xcb_change_window_attributes": {
-                Assert.Equal((Root, 0x800u), (U(1), U(2)), "the root's events alone are asked for");
-                var mask = *(uint*)P(3);
-                return Request(() => RootSelected = mask);
-            }
             case "xcb_randr_select_input": { var mask = U(2); return Request(() => RandrSelected = mask); }
             case "xcb_change_property": {
                 Assert.Equal(0u, U(1), "a property is replaced");
@@ -229,24 +235,14 @@ internal sealed unsafe class XStandIn() : StandIn(m => Compiled.Modules[m], "Lin
                 Assert.Equal(Root, U(2), "to the root's");
                 return Query(() => Windows.TryGetValue(id, out var w) ? Words(1, 0, 0, (ushort)(w.X + x) | ((uint)(ushort)(w.Y + y) << 16)) : null);
             }
-            case "xcb_get_property": {
-                Assert.Equal((0u, Root, Atom("STEAM_GAMESCOPE_VRR_ENABLED"), 6u, 0u), (U(1), U(2), U(3), U(4), U(5)), "the one property that is read");
-                return Query(() => Vrr is { } v ? Words(1, 1, 6, 0, 1, 0, 0, 0, v) : Words(1, 0, 0, 0, 0, 0, 0, 0));
+            case "xcb_get_atom_name": {
+                var letters = U(1) == 0 ? null : Encoding.ASCII.GetBytes(AtomName(U(1)));      // none is an error, whose reply is null
+                return Query(() => letters is null ? null : [.. Words(1, 0, (uint)letters.Length, 0, 0, 0, 0, 0), .. letters]);
             }
-            case "xcb_get_property_value": return (ulong)S(0) + 32;
-            case "xcb_get_property_value_length": return *(uint*)(P(0) + 16) * 4;
-            case "xcb_randr_get_screen_resources_current":
-                return Query(() => [.. Words([1, 0, stamp, stamp + 1, (uint)Crtcs.Count, (uint)Modes.Count, 0, 0, .. Enumerable.Range(0, Crtcs.Count).Select(i => 60u + (uint)i)]),
-                    .. Modes.SelectMany(m => Words(m.Id, 0, m.Clock, 0, m.Across, 0, m.Down, m.Flags))]);
-            case "xcb_randr_get_screen_resources_current_crtcs": return (ulong)S(0) + 32;
-            case "xcb_randr_get_screen_resources_current_crtcs_length": return *(uint*)(P(0) + 16);
-            case "xcb_randr_get_screen_resources_current_modes": return (ulong)S(0) + 32 + (4 * *(uint*)(P(0) + 16));
-            case "xcb_randr_get_screen_resources_current_modes_length": return *(uint*)(P(0) + 20);
-            case "xcb_randr_get_crtc_info": {
-                Assert.Equal(stamp + 1, U(2), "asked by the configuration's own time");
-                var c = Crtcs[(int)U(1) - 60];
-                return Query(() => Words(1, 0, 0, (ushort)c.X | ((uint)(ushort)c.Y << 16), c.Width | ((uint)c.Height << 16), c.Mode));
-            }
+            case "xcb_randr_get_monitors":
+                Assert.Equal((Root, 1u), (U(1), U(2)), "the root's monitors that are lit");
+                return Query(() => [.. Words(1, 0, 1, (uint)Monitors.Count, (uint)Monitors.Sum(m => m.Outputs), 0, 0, 0), .. Monitors.SelectMany(m => Words([Atom(m.Name), (uint)m.Outputs << 16,
+                    (ushort)m.X | ((uint)(ushort)m.Y << 16), m.Width | ((uint)m.Height << 16), 600, 340, .. Enumerable.Repeat(0xEEEEEEEE, m.Outputs)]))]);
             case "free":
                 Assert.True(S(0) == 0 || held.Remove((nint)S(0)), "freed once, and what was given");
                 NativeMemory.Free(P(0));
@@ -254,17 +250,25 @@ internal sealed unsafe class XStandIn() : StandIn(m => Compiled.Modules[m], "Lin
             case "getenv": return Text(0) == "SteamGameId" ? Variable is null ? 0 : (ulong)Room(Encoding.ASCII.GetBytes(Variable + "\0")) : throw new LawFailure($"getenv of {Text(0)}");
             case "getpid": return Pid;
             case "open": {
-                Assert.Equal(0x80800u, U(1), "read only, not blocking, and not a child's");
-                if (Pads.FirstOrDefault(p => Text(0) == $"/dev/input/event{p.Index}") is not { } pad) {
+                var (path, flags) = (Text(0), U(1));
+                var dri = path.StartsWith("/dev/dri/card", StringComparison.Ordinal);
+                Assert.Equal(dri ? 0x80002u : path.StartsWith("/dev/input/", StringComparison.Ordinal) ? 0x80800u : 0x80000, flags, $"{path} is not a child's, and of these only a device is not waited for and a card is written");
+                var file = dri ? Cards.FirstOrDefault(c => path == $"/dev/dri/card{c.Index}") : Pads.FirstOrDefault(p => path == $"/dev/input/event{p.Index}")
+                    ?? (object?)Cards.SelectMany(c => c.Crtcs.Select((o, i) => (Path: $"/sys/class/drm/card{c.Index}-{o.Plug}/connector_id", Id: 90 + i))).Where(c => c.Path == path).Select(c => Encoding.ASCII.GetBytes($"{c.Id}\n")).FirstOrDefault();
+                if (file is null) {
                     return unchecked((ulong)-1L);
                 }
-                files.Add(10 + pad.Index, pad);
-                return 10 + (ulong)pad.Index;
+                files.Add(++opened, file);
+                return (ulong)opened;
             }
             case "close": return files.Remove((int)U(0)) ? 0ul : throw new LawFailure($"file {U(0)} is not open");
-            case "ioctl": return Control(files[(int)U(0)], (uint)S(1), P(2));
+            case "ioctl": return files[(int)U(0)] is Card card ? Drive(card, (uint)S(1), P(2)) : Control((Pad)files[(int)U(0)], (uint)S(1), P(2));
             case "read": {
-                var (pad, n) = (files[(int)U(0)], 0);
+                if (files[(int)U(0)] is byte[] bytes) {
+                    bytes.CopyTo(new Span<byte>(P(1), (int)S(2)));
+                    return (ulong)bytes.Length;
+                }
+                var (pad, n) = ((Pad)files[(int)U(0)], 0);
                 for (; n + 24 <= S(2) && pad.Events.TryDequeue(out var one); n += 24) {
                     one.CopyTo(new Span<byte>(P(1) + n, 24));
                 }
@@ -279,6 +283,51 @@ internal sealed unsafe class XStandIn() : StandIn(m => Compiled.Modules[m], "Lin
                 *(ulong*)P(3) = Surface;
                 return (ulong)(uint)SurfaceResult;
             default: throw new LawFailure($"{name} has no answer");
+        }
+    }
+
+    /// <summary>What a card answers who is not its master, by drm.h and drm_mode.h: -1 for what it does not have.</summary>
+    ulong Drive(Card card, uint request, byte* a) {
+        const ulong No = unchecked((ulong)-1L);
+        Crtc? Of(uint id) => card.Crtcs.FirstOrDefault(c => c.Id == id);
+        switch (request) {
+            case 0xC05064A7 when *(uint*)(a + 48) - 90 < card.Crtcs.Count:                       // GETCONNECTOR: 70 and on are its encoders, none where nothing is lit
+                var plug = *(uint*)(a + 48) - 90;
+                *(uint*)(a + 44) = card.Crtcs[(int)plug].Lit ? 70 + plug : 0;
+                return 0;
+            case 0xC01464A6 when *(uint*)a - 70 < card.Crtcs.Count:                              // GETENCODER
+                *(uint*)(a + 8) = card.Crtcs[(int)(*(uint*)a - 70)].Id;
+                return 0;
+            case 0xC04064A0:                                                                     // GETRESOURCES
+                Assert.True(*(uint*)(a + 36) >= card.Crtcs.Count && *(uint*)(a + 32) == 0, "room for the crtcs, and nothing else is asked for");
+                foreach (var (i, c) in card.Crtcs.Index()) {
+                    (*(uint**)(a + 8))[i] = c.Id;
+                }
+                *(uint*)(a + 36) = (uint)card.Crtcs.Count;
+                return 0;
+            case 0xC06864A1 when Of(*(uint*)(a + 12)) is { } c:                                  // GETCRTC, its drm_mode_modeinfo: the dots shown, those with the blanking
+                (*(uint*)(a + 32), *(uint*)(a + 36), *(uint*)(a + 64)) = (c.Lit ? 1u : 0, c.Khz, c.Flags);
+                (*(ushort*)(a + 40), *(ushort*)(a + 46), *(ushort*)(a + 50), *(ushort*)(a + 56), *(ushort*)(a + 58)) = ((ushort)(c.Across - 160), c.Across, (ushort)(c.Down - 60), c.Down, c.Scans);
+                return 0;
+            case 0xC02064B9 when Of(*(uint*)(a + 20)) is { } c && *(uint*)(a + 24) == 0xCCCCCCCC: // OBJ_GETPROPERTIES, of a crtc
+                var has = c.Varies is null ? new[] { (31u, 1UL) } : [(31, 1), (33, c.Varies.Value ? 1UL : 0), (32, 5)];
+                Assert.True(*(uint*)(a + 16) >= has.Length, "room for the properties");
+                foreach (var (i, (id, value)) in has.Index()) {
+                    ((*(uint**)a)[i], (*(ulong**)(a + 8))[i]) = (id, value);
+                }
+                *(uint*)(a + 16) = (uint)has.Length;
+                return 0;
+            case 0xC04064AA:                                                                     // GETPROPERTY
+                Encoding.ASCII.GetBytes(*(uint*)(a + 16) switch { 31 => "ACTIVE", 32 => "VRR_ENABLED_MAX", 33 => "VRR_ENABLED", _ => throw new LawFailure("no such property") }).CopyTo(new Span<byte>(a + 24, 32));
+                return 0;
+            case 0xC018643A:                                                                     // WAIT_VBLANK: relative, 0 from now, of a crtc by its place
+                Assert.Equal((1u, 0u), (*(uint*)a & ~0x3Eu, *(uint*)(a + 4)), "the refresh that is past, which is not waited for");
+                if (card.Crtcs.ElementAtOrDefault((int)(*(uint*)a >> 1 & 31)) is not { Cycle: > 0 } lit) {
+                    return No;
+                }
+                (*(ulong*)(a + 8), *(ulong*)(a + 16)) = (lit.Last(Clock) / 1_000_000_000, lit.Last(Clock) % 1_000_000_000 / 1000);
+                return 0;
+            default: return request is 0xC05064A7 or 0xC01464A6 or 0xC06864A1 or 0xC02064B9 ? No : throw new LawFailure($"no such question of a card: {request:x}");
         }
     }
 

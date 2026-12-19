@@ -45,7 +45,7 @@ internal abstract unsafe class StandIn : IDisposable {
         return Native.Load(s.ToString(), [.. called.Select(c => c.Name)], new Dictionary<string, nint> { ["driver"] = (nint)(delegate* unmanaged<uint, long*, ulong>)&Driver }, convention);
     }
 
-    static readonly Shared<Native> Door = new("the stand-ins' host", () => Native.Load(HostPir, Doors, new Dictionary<string, nint> {
+    static readonly Lazy<Native> Door = new(() => Native.Load(HostPir, Doors, new Dictionary<string, nint> {
         ["host_log"] = (nint)(delegate* unmanaged<nint, ulong, void>)&Log,
         ["host_now_ns"] = (nint)(delegate* unmanaged<ulong>)&Now,
         ["host_sym"] = (nint)(delegate* unmanaged<nint, nint, nint>)&Sym,

@@ -68,14 +68,14 @@ laws: os-linux/
 
 bug: an interlaced mode refreshes at half its rate
 in: src/os/linux/linux.puck
-- if (flags & 0x10) != 0 { num = num * 2 }
-+ if (flags & 0x10) != 0 { num = num * 1 }
+- dots = dots / 2
++ dots = dots / 1
 laws: os-linux/
 
 bug: the refresh is the first display's, whichever the window is on
 in: src/os/linux/linux.puck
-- let want = if under != 0 then under else first
-+ let want = first
+- if mine != want and (named or active != 1) { continue }
++ if active != 1 { continue }
 laws: os-linux/
 
 bug: a window left of the root's corner is far to its right
@@ -86,8 +86,20 @@ laws: os-linux/
 
 bug: a display that changed is not read again
 in: src/os/linux/linux.puck
-- kind == wrap(OsBlock(os).randr_event + 1)) or
-+ kind == wrap(OsBlock(os).randr_event + 2)) or
+- kind == wrap(OsBlock(os).randr_event + 1)) {
++ kind == wrap(OsBlock(os).randr_event + 2)) {
+laws: os-linux/
+
+bug: whether the refresh varies is read once
+in: src/os/linux/linux.puck
+- OsBlock(os).pumps & 255 == 0 {
++ OsBlock(os).pumps & 255 == 256 {
+laws: os-linux/
+
+bug: a card stays open
+in: src/os/linux/linux.puck
+- for i in 0..4 { if OsBlock(os).cards[i] >= 0
++ for i in 1..4 { if OsBlock(os).cards[i] >= 0
 laws: os-linux/
 
 bug: a connection that failed is kept

@@ -17,7 +17,7 @@ public static class PlantingLaws {
     /// Each bug in the language's own sources is a program that checks: one the compiler refuses is noticed by every law that compiles it, which
     /// says nothing of them.
     /// </summary>
-    [Law("runner/planted-checks", Slow = true, Most = 224, Keeps = 48)]  // a session with the node's and both stubs' modules, and the versions a bug makes of one
+    [Law("runner/planted-checks", Slow = true)]
     public static void Checks() {
         var session = new Compiler.Session();
         var (bugs, wrong, programs) = (0, new List<string>(), new HashSet<string>());

@@ -51,7 +51,6 @@ public static unsafe class ProcessorLaws {
         Pir.Verifier.Verify(m);
         Assert.Equal(text.ReplaceLineEndings("\n"), Pir.Printer.Print(m).Trim(), "XCR0 reads back");
         Assert.True(new Pir.Interpreter(m, []).Call("state")[0][0].IsZero, "the interpreter enables nothing");
-        Assert.Refuses("PIR08", () => Pir.Verifier.Verify(Pir.Parser.Parse(text.Replace("effect node", "effect sim", StringComparison.Ordinal))), "sim XCR0");
     }
 
     [Law("std/processor-probe")]

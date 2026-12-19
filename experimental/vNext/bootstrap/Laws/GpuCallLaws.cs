@@ -27,17 +27,16 @@ public static unsafe partial class GpuCallLaws {
     }
 
     static readonly Session[] Sessions = [
-        new("timed", "every extension, and first pixels in a clock of the surface's own that a second swapchain's fail to keep to", new() {
-            Timing = true, Rate = (60000UL << 32) | 1001, OffGridFrom = 4,
+        new("timed", "every extension, on a display the system tells of", new() {
             Acquires = new Dictionary<int, int> { [27] = -1000001004, [31] = 2, [35] = 1000001003 }, Presents = new Dictionary<int, int> { [20] = 1000001003, [21] = 1000001003, [38] = -1000001004 },
         }, 52, true) { Sizes = new Dictionary<int, (uint, uint)> { [10] = (960, 540) }, Switches = [14, 44], Views = true },
-        new("bare", "no optional extension: no clock, no cycle, and swapchains retired by the timeline", new() { Optional = false, Statistics = false, AnySize = true, Images = 2, Formats = [43], Presents = new Dictionary<int, int> { [6] = -1000001004 } }, 14, true),
-        new("waited", "present_wait2 alone says when presents took effect, and nothing says the cycle", new() { Interval = 0 }, 340, false) { Sizes = new Dictionary<int, (uint, uint)> { [60] = (800, 450), [130] = (1024, 600) }, Switches = [40, 90, 200] },
-        new("moded", "the display mode's cycle (Os), and a driver that calls each swapchain suboptimal until it is replaced", new() {
-            Interval = 0, Rate = (60000UL << 32) | 1001, Acquires = Enumerable.Range(100, 6).ToDictionary(i => i, _ => 1000001003), Presents = Enumerable.Range(100, 6).ToDictionary(i => i, _ => 1000001003),
+        new("bare", "no optional extension, nothing known of the display, and swapchains retired by the timeline", new() { Cycle = 0, Optional = false, Statistics = false, AnySize = true, Images = 2, Formats = [43], Presents = new Dictionary<int, int> { [6] = -1000001004 } }, 14, true),
+        new("waited", "nothing known of the display, so that the wait for the present before paces", new() { Cycle = 0 }, 340, false) { Sizes = new Dictionary<int, (uint, uint)> { [60] = (800, 450), [130] = (1024, 600) }, Switches = [40, 90, 200] },
+        new("suboptimal", "a driver that calls each swapchain suboptimal until it is replaced", new() {
+            Acquires = Enumerable.Range(100, 6).ToDictionary(i => i, _ => 1000001003), Presents = Enumerable.Range(100, 6).ToDictionary(i => i, _ => 1000001003),
         }, 340, false),
-        new("variable", "a variable display whose clock is now_ns's own", new() { Timing = true, Domain = 1, Interval = ulong.MaxValue }, 340, false) { Sizes = new Dictionary<int, (uint, uint)> { [150] = (1600, 900) } },
-        new("fixed", "a fixed display over many frames, its first pixels' clock lost at the third swapchain", new() { Timing = true, OffGridFrom = 2 }, 640, false) {
+        new("variable", "a display whose cycle varies", new() { Varies = true }, 340, false) { Sizes = new Dictionary<int, (uint, uint)> { [150] = (1600, 900) } },
+        new("fixed", "a fixed display over many frames and swapchains", new(), 640, false) {
             Sizes = new Dictionary<int, (uint, uint)> { [200] = (960, 540), [320] = (1280, 720), [400] = (640, 360) }, Switches = [64, 250],
         },
     ];
@@ -88,7 +87,7 @@ public static unsafe partial class GpuCallLaws {
                 *(ulong*)(area + layout["os"]) = ((ulong)size.Width << 32) | size.Height;
             }
             Size((1280, 720));
-            *(ulong*)(area + layout["os"] + 8) = session.Machine.Rate;
+            (*(ulong*)(area + layout["os"] + 8), *(ulong*)(area + layout["os"] + 16)) = (session.Machine.Cycle, session.Machine.Varies ? 1UL : 0);
             s.Lines.Add("open");
             Assert.Equal(1L, s.Call("Frames", "open", s.Table, area, 0) & 1, "the window opens");
             var number = 1;
@@ -229,16 +228,16 @@ public static unsafe partial class GpuCallLaws {
         var now = GpuStandIn.Compiled;
         var grown = new Compiler.Session().Compile([.. Sources().Concat(new[] { "src/os/os.puck", "src/os/headless.puck", "src/node/frames.puck" }
             .Select(f => Files.Read(Paths.Root, Path.Combine(Paths.Root, f))))
-            .Select(s => s.Path.EndsWith("timing.puck", StringComparison.Ordinal) ? new Source(s.Path, s.Text.Replace("pixels: [Pixel; 64]", "pixels: [Pixel; 6400]", StringComparison.Ordinal)) : s)], false);
+            .Select(s => s.Path.EndsWith("pacer.puck", StringComparison.Ordinal) ? new Source(s.Path, s.Text.Replace("  quiet: u32 ", "  more: [u64; 6336]\n  quiet: u32 ", StringComparison.Ordinal)) : s)], false);
         Assert.True(grown.Succeeded, string.Join("\n", grown.Diagnostics));
         var (area, more) = (new Layouts(now, "Frames", "Area"), new Layouts(grown, "Frames", "Area"));
-        Assert.Equal(area.Size + (6336 * new Layouts(now, "Timing", "Pixel").Size), more.Size, "the area grows by what a module's block did");
+        Assert.Equal(area.Size + (6336 * 8), more.Size, "the area grows by what a module's block did");
         foreach (var (c, layout) in new[] { (now, area), (grown, more) }) {
             using var frames = new MappedModules(c, c == now ? (OperatingSystem.IsWindows() ? "Win" : "Linux") : "Headless", "Frames");
             Assert.Equal((ulong)((layout.Size + 4095) / 4096 * 4096), frames.Call("Frames", "room"), "and Frames.room gives the pages that hold it");
         }
         var parts = new Layouts(now, "Gpu", "Block");
-        Console.WriteLine($"gpu block: {parts.Size} bytes, of them {string.Join(", ", new[] { "device", "swapchains", "timing", "pacer", "drawing" }.Select(p => $"{p} {parts.SizeOf(p)}"))}; the node's area {area.Size}");
+        Console.WriteLine($"gpu block: {parts.Size} bytes, of them {string.Join(", ", new[] { "device", "swapchains", "pacer", "drawing" }.Select(p => $"{p} {parts.SizeOf(p)}"))}; the node's area {area.Size}");
     }
 
     /// <summary>
@@ -275,10 +274,10 @@ public static unsafe partial class GpuCallLaws {
     /// What a frame costs the engine's own code (pace to the end of present, through src/node/frames.puck), with a driver and a host that do
     /// nothing: the rest of a frame's time is theirs. A record and not a bar.
     /// </summary>
-    [Law("measure/gpu-frame", Slow = true)]
+    [Law("measure/gpu-frame", Alone = true, Slow = true)]
     public static void FrameCost() {
         const int Batches = 201, Batch = 500;
-        using var s = new GpuStandIn(new GpuStandIn.Machine { Timing = true, Quiet = true }) { Records = false };
+        using var s = new GpuStandIn(new GpuStandIn.Machine { Quiet = true }) { Records = false };
         var (slice, _, shaders) = Programs();
         foreach (var shader in shaders) {
             s.Serve(shader);

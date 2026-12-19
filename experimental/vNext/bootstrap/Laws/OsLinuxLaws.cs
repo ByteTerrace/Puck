@@ -403,7 +403,6 @@ public static unsafe class OsLinuxLaws {
 
     static void Live(Random r, int blockSize, List<string> steps) {
         bool One(int of) => r.Next(of) == 0;
-        uint Edge(uint most) => r.Next(4) switch { 0 => 0, 1 => most, _ => (uint)r.NextInt64((long)most + 1) };
         var id = r.NextInt64() & (One(2) ? 0xFFFFFF : long.MaxValue);
         var game = One(3) ? null : (One(3) ? id & ~0xFF000000L | 0x02000000 : id).ToString(System.Globalization.CultureInfo.InvariantCulture);
         using var x = new XStandIn { Variable = game, Refused = One(20), HasRandr = !One(10), HasRandrLibrary = !One(10), SurfaceResult = One(8) ? -1 : 0 };
@@ -413,12 +412,22 @@ public static unsafe class OsLinuxLaws {
         *(uint*)ring = Capacity;
         long Os(string export, params long[] args) => x.Call("Linux", export, args);
 
+        // The cards of the kernel's and what is plugged into them stay; which display is lit, by which mode, and where it stands in the root, change.
+        static string Plug(int card, int crtc) => $"{(crtc == 1 ? "HDMI-A" : "DP")}-{(3 * card) + crtc + 1}";      // numbered over all cards, as the kernel does
+        foreach (var card in Enumerable.Range(0, 4).Where(_ => One(2))) {
+            x.Cards.Add(new() { Index = card, Crtcs = [.. Enumerable.Range(0, r.Next(1, 4)).Select(i => new XStandIn.Crtc { Id = 50u + (uint)i, Plug = Plug(card, i), Phase = (ulong)r.Next(1_000_000) })] });
+        }
         void Displays() {
-            x.Modes = [.. Enumerable.Range(0, r.Next(1, 5)).Select(i => new XStandIn.Mode(70u + (uint)i, One(6) ? Edge(uint.MaxValue) : (uint)r.Next(20_000_000, 600_000_000), (ushort)(One(12) ? 0 : r.Next(700, 5000)), (ushort)r.Next(500, 3000), (One(4) ? 0x10u : 0) | (One(4) ? 0x20u : 0) | 5))];
-            x.Crtcs = [.. Enumerable.Range(0, r.Next(0, 4)).OrderBy(_ => r.Next()).Select(i => new XStandIn.Crtc((short)(i * 1000), (short)r.Next(-300, 300), (ushort)r.Next(500, 1500), (ushort)r.Next(400, 1500), One(4) ? 0 : 70u + (uint)r.Next(x.Modes.Count)))];
+            var lit = One(3) ? 1 : r.Next(0, 5);
+            foreach (var c in x.Cards.SelectMany(c => c.Crtcs).OrderBy(_ => r.Next())) {
+                c.Lit = lit-- > 0;
+                (c.Khz, c.Across, c.Down, c.Scans, c.Flags) = (One(12) ? 0 : (uint)r.Next(25_000, 1_200_000), (ushort)r.Next(700, 5000), (ushort)r.Next(500, 3000), (ushort)r.Next(3), (One(4) ? 0x10u : 0) | (One(4) ? 0x20u : 0) | 5);
+                c.Varies = One(3) ? null : One(2);
+            }
+            var names = x.Cards.SelectMany(c => c.Crtcs).Where(c => c.Lit && !One(6)).Select(c => c.Plug).Append("gamescope").OrderBy(_ => r.Next());
+            x.Monitors = [.. names.Take(r.Next(0, 5)).Select((name, i) => new XStandIn.Monitor(name, (short)(i * 1000), (short)r.Next(-300, 300), (ushort)r.Next(500, 1500), (ushort)r.Next(400, 1500), r.Next(3))).OrderBy(_ => r.Next())];
         }
         Displays();
-        x.Vrr = One(2) ? null : Edge(1);
         foreach (var index in Enumerable.Range(0, 64).OrderBy(_ => r.Next()).Take(r.Next(4)).Order()) {
             var steam = One(3);
             (int, int) Range() => r.Next(4) switch { 0 => (0, 255), 1 => (-32768, 32767), 2 => (0, 0), _ => (int.MinValue, int.MaxValue) };
@@ -429,7 +438,7 @@ public static unsafe class OsLinuxLaws {
         Assert.Equal("VK_KHR_xcb_surface", Marshal.PtrToStringUTF8((nint)Os("surface_extension")), "the surface's extension");
         var (width, height) = (r.Next(1, 20000), r.Next(1, 20000));
         var title = Encoding.UTF8.GetBytes("puck")[..r.Next(1, 5)];
-        x.Clock = (ulong)r.NextInt64(1, 1L << 50);
+        x.Clock = (ulong)r.NextInt64(1_000_000_000, 1L << 50);
         var opened = Os("open", x.Table, os, width, height, x.Room(title), title.Length);
         steps.Add($"open {width}x{height}");
         if (x.Refused) {
@@ -451,7 +460,7 @@ public static unsafe class OsLinuxLaws {
         Assert.Equal(string.Join(' ', properties), string.Join(' ', w.Properties.OrderBy(p => p.Key, StringComparer.Ordinal)), "what the window says of itself");
         Assert.True(w.Mapped, "the window is shown");
         var mine = x.Pads.FirstOrDefault(p => p.Is && p.Steam) ?? x.Pads.FirstOrDefault(p => p.Is);
-        Assert.Equal(mine is null ? 1 : 2, x.Held, "the connection is held, and one pad's file where there is a pad");
+        Assert.Equal((mine is null ? 1 : 2) + x.Cards.Count, x.Held, "the connection is held, the cards, and one pad's file where there is a pad");
         Assert.Equal(x.SurfaceResult == 0 ? XStandIn.Surface : 0, (ulong)Os("surface", x.Table, os, 0x77, Os("vulkan", x.Table)), "a surface, or 0 where there is none");
 
         // ---- the model: what the node is owed
@@ -459,9 +468,10 @@ public static unsafe class OsLinuxLaws {
         var owed = new Queue<(ushort Kind, ushort Code, uint Device, int Value)>();      // in the ring, unread
         var pending = new List<(int Width, int Height)>();                               // sizes the server has told
         var (asking, going) = (false, false);                                            // that it was asked to close, or is destroyed
-        var (asked, destroyed, told, dirty, logs) = (false, false, false, true, 0);
+        var (asked, destroyed, told, logs) = (false, false, false, 0);
         var sayings = new List<string>();
-        (ulong Refresh, long Variable) display = default;
+        var display = Lit();                                                             // the one it is on, its cycle then, and whether it varied
+        var (cycle, varied, pumps) = (display?.Cycle ?? 0, display?.Varies ?? false, 0);
         var changed = false;                                                             // and that the display may have changed
 
         bool Put(ushort kind, ushort code, uint device, int value) {
@@ -482,7 +492,8 @@ public static unsafe class OsLinuxLaws {
                 }
             }
             pending.Clear();
-            (dirty, asked, destroyed) = (dirty || changed, asked || asking, destroyed || going);
+            (asked, destroyed) = (asked || asking, destroyed || going);
+            var moving = changed;
             (changed, asking, going) = (false, false, false);
             if (!told && (asked || destroyed || x.Broken) && Put(7, 2, 0, 0)) {
                 if (destroyed || !asked) {
@@ -501,6 +512,11 @@ public static unsafe class OsLinuxLaws {
                 }
             }
             var moved = Os("pump", x.Table, os, ring);
+            if (moving) {
+                display = Lit();
+                (cycle, varied) = (display?.Cycle ?? 0, display?.Varies ?? false);
+            }
+            pumps++;
             Assert.True(written == before || moved != 0, "what came is said, so that the node is woken");
             Assert.Equal((written, read), (*(ulong*)(ring + 8), *(ulong*)(ring + 16)), "events written and read");
             for (var n = before; n < written; n++) {
@@ -513,29 +529,28 @@ public static unsafe class OsLinuxLaws {
             Assert.Equal(sayings.Count, logs, "why the window is gone is said");
         }
 
-        ulong Refresh() {
-            if (!x.HasRandr || !x.HasRandrLibrary || x.Broken) {
-                return 0;
-            }
+        // The display the window is on: the one the monitor under its centre is named after, or the first monitor; else the only one that is lit.
+        XStandIn.Crtc? Lit() {
             var at = x.Windows.TryGetValue(window, out var stands) ? (stands.X, stands.Y) : (0, 0);
             var (cx, cy) = (at.Item1 + (width / 2), at.Item2 + (height / 2));
-            var lit = x.Crtcs.Where(c => c.Mode != 0).ToList();
-            var on = lit.FirstOrDefault(c => cx >= c.X && cx < c.X + c.Width && cy >= c.Y && cy < c.Y + c.Height) ?? lit.FirstOrDefault();
-            if (on is null || x.Modes.First(m => m.Id == on.Mode) is not { } m || m.Clock == 0 || m.Across == 0) {
-                return 0;
-            }
-            var (over, under) = ((System.Numerics.BigInteger)m.Clock * ((m.Flags & 0x10) != 0 ? 2 : 1), (System.Numerics.BigInteger)m.Across * m.Down * ((m.Flags & 0x20) != 0 ? 2 : 1));
-            var common = System.Numerics.BigInteger.GreatestCommonDivisor(over, under);
-            return over / common > uint.MaxValue || under / common > uint.MaxValue ? 0 : ((ulong)(over / common) << 32) | (ulong)(under / common);
+            var on = !x.HasRandr || !x.HasRandrLibrary || x.Broken ? null : x.Monitors.FirstOrDefault(m => cx >= m.X && cx < m.X + m.Width && cy >= m.Y && cy < m.Y + m.Height) ?? x.Monitors.FirstOrDefault();
+            var lit = x.Cards.SelectMany(c => c.Crtcs).Where(c => c.Cycle > 0).ToList();
+            return lit.FirstOrDefault(c => c.Plug == on?.Name) ?? (lit.Count == 1 ? lit[0] : null);
         }
 
         void Display() {
-            if (dirty) {
-                (display, dirty) = ((Refresh(), x.Broken || x.Vrr is null ? 0 : x.Vrr == 0 ? 1 : 2), false);
+            var said = (ulong*)x.Room(32);
+            new Span<ulong>(said, 4).Fill(7);
+            var known = display is { Cycle: > 0 };        // and is still lit: what is not told yet, the kernel says
+            Assert.Equal(known, (Os("last_refresh", x.Table, os, (nint)said) & 0xFF) != 0, "whether the last refresh is known");
+            if (!known) {
+                Assert.Equal((7UL, 7UL, 7UL), (said[0], said[1], said[2]), "nothing is written where it is not");
+                return;
             }
-            var order = One(2);       // whichever is asked first reads both
-            var (a, b) = (Os(order ? "display_refresh" : "display_variable", x.Table, os), Os(order ? "display_variable" : "display_refresh", x.Table, os));
-            Assert.Equal(display, order ? ((ulong)a, b) : ((ulong)b, a), "the refresh of the mode the window is on, and whether it varies");
+            Assert.Equal(display!.Last(x.Clock), said[0], "when the display the window is on last refreshed");
+            Assert.True(Math.Abs(said[1] - cycle) < 100, $"its cycle: {said[1]} ns, and its mode's {cycle:F0}");
+            Assert.True(said[2] == (display.Varies == true ? 1UL : 0) || (pumps < 256 && said[2] == (varied ? 1UL : 0)), $"whether it varies, {display.Varies}, no later than 256 pumps after it changed: {said[2]}");
+            Assert.Equal(7UL, said[3], "and no more is written");
         }
 
         // ---- its life
@@ -574,19 +589,14 @@ public static unsafe class OsLinuxLaws {
                     break;
                 case 5 when !x.Broken:
                     steps.Add("redisplay");
+                    (varied, pumps) = (pumps < 256 ? varied : display?.Varies == true, 0);
                     Displays();
                     x.Redisplay(One(2));
                     changed |= x.HasRandr && x.HasRandrLibrary;
                     break;
                 case 6 when !x.Broken: {
-                    var (vrr, other) = (One(2), x.Windows.ContainsKey(window) ? 12u : 0);
-                    steps.Add(vrr ? "vary" : "other");
-                    if (vrr) {
-                        x.Vrr = One(3) ? null : Edge(1);
-                        changed = true;
-                    }
-                    x.RootProperty(vrr ? "STEAM_GAMESCOPE_VRR_ENABLED" : "_NET_ACTIVE_WINDOW");
-                    x.Event(true, other, window);       // an exposure, or an error
+                    steps.Add("other");
+                    x.Event(true, x.Windows.ContainsKey(window) ? 12u : 0, window);       // an exposure, or an error
                     break;
                 }
                 case 7 or 8 or 9 when x.Pads.Count > 0:
@@ -618,6 +628,16 @@ public static unsafe class OsLinuxLaws {
                     steps.Add("display");
                     Display();
                     break;
+                case 14 when display is not null: {
+                    (varied, display.Varies, pumps) = (pumps < 256 ? varied : display.Varies == true, One(2), 0);
+                    var many = One(4);
+                    steps.Add(many ? "vary-long" : "vary");
+                    for (var n = many ? 256 : 0; n > 0; n--) {
+                        Pump();
+                    }
+                    Display();
+                    break;
+                }
                 default:
                     steps.Add("pump");
                     Pump();
@@ -639,8 +659,59 @@ public static unsafe class OsLinuxLaws {
             Assert.Equal(0L, Os("close", x.Table, os), "closed");
             Assert.Equal((0, 0), (x.Held, x.Windows.Count), "replies, events, files, the connection and the window that are left");
         }
-        Assert.Equal((0L, 0L), (Os("display_refresh", x.Table, os), Os("display_variable", x.Table, os)), "nothing is known of a display then");
+        Assert.Equal(0L, Os("last_refresh", x.Table, os, x.Room(32)) & 0xFF, "nothing is known of a display then");
         Assert.True(new ReadOnlySpan<byte>((void*)(os + blockSize), 64).IndexOfAnyExcept((byte)0xA5) < 0 && new ReadOnlySpan<byte>((void*)(ring + 64 + (16 * Capacity)), 64).IndexOfAnyExcept((byte)0xA5) < 0, "nothing is written past the block or the ring");
+    }
+
+    static void RequireX() {
+        if (!OperatingSystem.IsLinux()) {
+            throw new LawFailure("not run: os.linux runs on Linux");
+        }
+        if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY"))) {
+            throw new LawFailure("not run: no X server (DISPLAY is not set)");
+        }
+    }
+
+    static long Text(string s, out nint at) {
+        var bytes = Encoding.UTF8.GetBytes(s + "\0");
+        at = Native.Memory.Allocate(4096);
+        bytes.CopyTo(new Span<byte>((void*)at, bytes.Length));
+        return bytes.Length - 1;
+    }
+
+    /// <summary>
+    /// Os.last_refresh beside the kernel's own count of the display's refreshes, read by the law: each time it gives is the last one's, its
+    /// cycle is the time between them, measured over a second, to a thousandth, and both hold after the window is resized.
+    /// </summary>
+    [Law("os-linux/display", Alone = true, Slow = true)]
+    public static void Display() {
+        RequireX();
+        using var display = new GpuLinuxLaws.Refreshes();
+        using var os = new Loaded();
+        var n = Text("puck display", out var title);
+        try {
+            Assert.Equal(0L, os.Call("open", os.Table, os.Os, 640, 360, title, n), "open");
+            var said = stackalloc ulong[3];
+            var first = display.Read()!.Value;
+            for (var i = 0; i < 100; i++) {
+                if (i == 50) {
+                    os.Call("request_size", os.Table, os.Os, 800, 450);
+                }
+                os.Call("pump", os.Table, os.Os, os.Ring);
+                var before = display.Read()!.Value;
+                Assert.Equal(1L, os.Call("last_refresh", os.Table, os.Os, (long)said) & 1, "Os says when the display last refreshed");
+                var after = display.Read()!.Value;
+                Assert.True(said[0] >= before.At && said[0] <= after.At, $"ask {i}: the last refresh was at {said[0]}, and the kernel's from {before.At} to {after.At}");
+                Thread.Sleep(10);
+            }
+            var last = display.Read()!.Value;
+            var cycle = (last.At - first.At) / (double)(last.Count - first.Count);
+            Console.WriteLine($"display: {said[1]} ns a refresh, measured {cycle:F0} over {last.Count - first.Count}; {(said[2] == 0 ? "fixed" : "variable")}");
+            Assert.True(said[2] != 0 || Math.Abs(said[1] - cycle) < cycle / 1000, $"the cycle is the time between refreshes: {said[1]} ns, and {cycle:F0} measured");
+        } finally {
+            os.Call("close", os.Table, os.Os);
+            Native.Memory.Free(title, 4096);
+        }
     }
 
     /// <summary>RandR's current mode as xrandr reads it, in Hz (its dot clock over htotal x vtotal); null where there is none or no xrandr.</summary>

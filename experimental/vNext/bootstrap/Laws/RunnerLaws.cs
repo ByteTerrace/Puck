@@ -8,7 +8,7 @@ static class RunnerLaws {
             new("elf/host", () => throw new LawFailure("not run: Linux only")),
             new("gpu/draw", () => throw new LawFailure("not run: no Vulkan device")),
             new("spirv/emit", () => { }),
-            new("costly/check", () => throw new LawFailure("expensive failure"), Slow: true),
+            new("costly/check", () => throw new LawFailure("expensive failure"), Slow: true, Alone: true),
             new("bad/check", () => throw new LawFailure("wrong result")),
             new("bad/error", () => throw new InvalidOperationException("not run: unexpected error"))
         ];
@@ -42,238 +42,10 @@ static class RunnerLaws {
     }
 
     /// <summary>
-    /// Each law's memory is its own: one that takes too much for a moment, one that leaks, and the one that takes what all keep past its
-    /// bound fail by name, though each passed on its own terms, and the laws after it are not blamed. One that names a larger bound has it.
-    /// </summary>
-    [Law("runner/peak-bound", Most = 144)]
-    static void PeakBound() {
-        const long MiB = 1L << 20;
-        var (held, peak) = (10 * MiB, 10 * MiB);
-        var meter = new Meter(() => held, () => peak, () => { });
-        void Takes(long more) {
-            held += more * MiB;
-            Seen(meter);
-            held -= more * MiB;
-        }
-        Law[] laws = [
-            new("a/small", () => Takes(60)), new("b/greedy", () => Takes(90)), new("c/after", () => { }), new("d/named", () => Takes(200), Most: 208), new("e/after", () => Takes(60)),
-            new("f/leaks", () => held += 30 * MiB), new("g/after", () => { }), new("h/driver", () => held += 30 * MiB, Keeps: 64),
-            // Over before a sample falls inside, and the highest the process has been.
-            new("i/spike", () => peak = held + (100 * MiB)),
-            .. Enumerable.Range(1, 5).Select(n => new Law($"j/drip-{n}", () => held += 20 * MiB)), new("k/wrong", () => { held += 30 * MiB; throw new LawFailure("its own reason"); }),
-        ];
-        using var output = new StringWriter();
-        Assert.Equal(1, Runner.Run([], laws, output, meter), "the run fails");
-        var text = output.ToString();
-        string Line(string name) => text.Split(Environment.NewLine).Single(l => l.Contains($" {name} (", StringComparison.Ordinal));
-        foreach (var name in new[] { "a/small", "c/after", "d/named", "e/after", "g/after", "h/driver", "j/drip-1", "j/drip-2", "j/drip-3" }) {
-            Assert.True(Line(name).StartsWith("pass ", StringComparison.Ordinal), text);
-        }
-        foreach (var (name, why) in new[] {
-            ("b/greedy", "it took 90 MiB above the 10 it began with, and its bound is 80"), ("f/leaks", "it leaks: 30 MiB stay held after it, and its bound is 24"),
-            ("i/spike", "it took 100 MiB above the 70 it began with"), ("j/drip-4", "the laws so far keep 140 MiB between them, 20 of it since this one, and the bound is 128"), ("k/wrong", "its own reason"),
-        }) {
-            Assert.True(Line(name).StartsWith($"FAIL {name}", StringComparison.Ordinal) && Line(name).Contains(why, StringComparison.Ordinal), $"{name}: {why} in\n{text}");
-        }
-        Assert.True(text.Contains("the largest law took 200 of 208 (d/named)", StringComparison.Ordinal), text);
-
-        // The same of this process: memory that is really taken, and a static that really keeps it.
-        using var real = new StringWriter();
-        Law[] own = [
-            new("real/takes", () => { var b = new byte[90 << 20]; b.AsSpan().Fill(1); Thread.Sleep(100); GC.KeepAlive(b); }), new("real/after", () => { }),
-            new("real/leaks", () => (leaked = new byte[30 << 20]).AsSpan().Fill(1)), new("real/last", () => { }),
-        ];
-        var code = Runner.Run([], own, real);
-        leaked = null;
-        text = real.ToString();
-        Assert.True(code == 1 && Line("real/takes").StartsWith("FAIL", StringComparison.Ordinal) && Line("real/leaks").Contains("it leaks: 3", StringComparison.Ordinal), text);
-        Assert.True(Line("real/after").StartsWith("pass", StringComparison.Ordinal) && Line("real/last").StartsWith("pass", StringComparison.Ordinal), text);
-        Assert.True(GC.GetGCMemoryInfo().TotalAvailableMemoryBytes <= 512L << 20, "the collector is told the heap's limit");
-    }
-
-    static byte[]? leaked;
-
-    /// <summary>What a law no longer uses is not what it takes: this one makes 160 MiB and holds nothing of it.</summary>
-    [Law("runner/garbage", Most = 48)]
-    static void Garbage() {
-        for (var made = 0; made < 42; made++) {
-            for (var n = 0; n < 200; n++) {
-                new byte[20_000].AsSpan().Fill(1);  // small, so that only the first generation's budget says when the collector looks by itself
-            }
-            Seen(Meter.Own);
-        }
-    }
-
-    /// <summary>
-    /// A law is measured alike whatever cache the processor has: the collector lets that much garbage lie, and is told here that it is 96 MiB,
-    /// then 4. Both children also hold what they are given, so one that takes too much still fails (<see cref="PeakBound"/>).
-    /// </summary>
-    [Law("runner/any-cache", Slow = true)]
-    static void AnyCache() {
-        foreach (var cache in new[] { "0x6000000", "0x400000" }) {
-            var child = ChildRun.Of(ChildRun.Only("runner/garbage", "runner/peak-bound"), start => start.Environment["DOTNET_GCgen0size"] = cache);
-            Console.WriteLine($"runner/any-cache: told of {cache} bytes, {child.Lines.FirstOrDefault(l => l.StartsWith("memory:", StringComparison.Ordinal))}");
-            Assert.True(child.Held(2), $"with {cache}: {child.Summary}\n{string.Join('\n', child.Failures)}");
-        }
-    }
-
-    /// <summary>Waits until the meter has read twice more, so one whole reading lies inside, however busy the machine is.</summary>
-    static void Seen(Meter meter) {
-        for (var from = meter.Readings; meter.Readings < from + 2;) {
-            Thread.Sleep(1);
-        }
-    }
-
-    /// <summary>
-    /// Memory that is there for a moment as a law ends, such as a background compile's, is gone later. Were the next laws still measured from
-    /// the level it made, so much of what they leak and take would not be seen.
-    /// </summary>
-    [Law("runner/floor-falls")]
-    static void FloorFalls() {
-        const long MiB = 1L << 20;
-        var held = 10 * MiB;
-        var meter = new Meter(() => held, () => 0, () => { });
-        void Holds(long more, long kept) {
-            held += more * MiB;
-            Seen(meter);
-            held -= (more - kept) * MiB;
-        }
-        Law[] laws = [
-            new("a/ends-busy", () => held += 8 * MiB), new("b/idle", () => held -= 8 * MiB), new("c/leaks", () => Holds(26, 26)),
-            new("d/ends-busy", () => held += 8 * MiB), new("e/idle", () => held -= 8 * MiB), new("f/takes", () => Holds(85, 0)),
-        ];
-        using var output = new StringWriter();
-        Runner.Run([], laws, output, meter);
-        var text = output.ToString();
-        Assert.True(text.Contains("FAIL c/leaks", StringComparison.Ordinal) && text.Contains("it leaks: 26 MiB", StringComparison.Ordinal), text);
-        Assert.True(text.Contains("FAIL f/takes", StringComparison.Ordinal) && text.Contains("it took 85 MiB", StringComparison.Ordinal), text);
-    }
-
-    /// <summary>The meter counts what this process has had given to it, so a system short of memory that takes pages away from it changes nothing.</summary>
-    [Law("runner/meter-under-pressure")]
-    static unsafe void Pressure() {
-        const nuint Bytes = 48u << 20;
-        var before = Meter.Own.Settled();
-        var at = Native.Memory.Allocate(Bytes);
-        try {
-            new Span<byte>((void*)at, (int)Bytes).Fill(7);
-            static double MiB(long bytes) => bytes / 1048576.0;
-            var held = Meter.Own.Held - before;
-            Assert.True(Math.Abs(MiB(held) - 48) < 4, $"48 MiB written are held: {MiB(held):0.0}");
-            var resident = Resident();
-            PageOut(at, Bytes);
-            var left = Resident();
-            if (left > resident - (24L << 20)) {
-                throw new LawFailure($"not run: the system took back only {MiB(resident - left):0.0} of 48 MiB when asked to (no swap?)");
-            }
-            Assert.True(Math.Abs(MiB(Meter.Own.Held - before) - 48) < 4, $"and held still, with {MiB(resident - left):0.0} MiB of it out of memory: {MiB(Meter.Own.Held - before):0.0}");
-        } finally {
-            Native.Memory.Free(at, Bytes);
-        }
-    }
-
-    static long Resident() {
-        using var p = Process.GetCurrentProcess();
-        return p.WorkingSet64;
-    }
-
-    /// <summary>Asks the system to put pages out of memory: MADV_PAGEOUT on Linux (madvise(2)), and on Windows the whole working set.</summary>
-    static void PageOut(nint at, nuint bytes) {
-        if (OperatingSystem.IsWindows()) {
-            _ = K32EmptyWorkingSet(-1);
-        } else {
-            _ = madvise(at, bytes, 21);
-        }
-    }
-
-    [System.Runtime.InteropServices.DllImport("kernel32.dll")] static extern int K32EmptyWorkingSet(nint process);
-    [System.Runtime.InteropServices.DllImport("libc")] static extern int madvise(nint at, nuint bytes, int advice);
-
-    /// <summary><c>--memory</c> says what each law and fixture took and kept beside its bounds, of those that ran, and judges nothing by it.</summary>
-    [Law("runner/memory-figures")]
-    static void MemoryFigures() {
-        const long MiB = 1L << 20;
-        string Said(params string[] args) {
-            var (held, peak) = (10 * MiB, 10 * MiB);
-            var meter = new Meter(() => held, () => peak, () => { });
-            void Holds(long more, long kept = 0) {
-                held += more * MiB;
-                Seen(meter);
-                held -= (more - kept) * MiB;
-            }
-            var node = new Shared<int>("the node", () => { Holds(100, 50); return 1; }, most: 112, keeps: 64) { Meter = meter };
-            Law[] laws = [new("a/small", () => Holds(12)), new("b/asks", () => { _ = node.Value; Holds(60, 5); }, Most: 96, Keeps: 32), new("c/greedy", () => Holds(85)), new("d/absent", () => throw new LawFailure("not run: no such thing"))];
-            using var output = new StringWriter();
-            Assert.Equal(1, Runner.Run(args, laws, output, meter), output.ToString());
-            return output.ToString();
-        }
-        static string[] Figures(string text) => [.. text.Split(Environment.NewLine).Where(l => l.StartsWith("memory of ", StringComparison.Ordinal))];
-        var text = Said("--memory");
-        Assert.Equal("memory of a/small: took 12 of 80, keeps 0 of 24\nmemory of b/asks: took 60 of 96, keeps 5 of 32\nmemory of c/greedy: took 85 of 80, keeps 0 of 24\nmemory of the fixture 'the node': took 100 of 112, keeps 50 of 64",
-            string.Join('\n', Figures(text)), text);
-        var plain = Said();
-        Assert.Equal(0, Figures(plain).Length, plain);
-        static string Results(string text) => string.Join('\n', text.Split(Environment.NewLine).Where(l => !l.StartsWith("memory of ", StringComparison.Ordinal)).Select(l => System.Text.RegularExpressions.Regex.Replace(l, @"\([0-9.]+ ms\)|; the machine: .*", "")));
-        Assert.Equal(Results(plain), Results(text), "the same verdicts with it as without");
-    }
-
-    /// <summary>
-    /// A shared fixture's cost is its own: whichever law asks first, each law has the same verdict and took the same, and a fixture past its
-    /// own bounds is named with the law that asked. One made of another is charged for its own part.
-    /// </summary>
-    [Law("runner/fixtures-pay-for-themselves")]
-    static void Fixtures() {
-        const long MiB = 1L << 20;
-        string Run(params string[] order) {
-            var (held, peak) = (10 * MiB, 10 * MiB);
-            var meter = new Meter(() => held, () => peak, () => { });
-            void Holds(long more, long kept = 0) {
-                held += more * MiB;
-                Seen(meter);
-                held -= (more - kept) * MiB;
-            }
-            var node = new Shared<int>("the node", () => { Holds(100, 50); return 1; }, most: 112, keeps: 64) { Meter = meter };
-            var mapped = new Shared<int>("the node, mapped", () => { var n = node.Value; Holds(20, 10); return n + 1; }) { Meter = meter };
-            var huge = new Shared<int>("too much", () => { Holds(90, 0); return 1; }) { Meter = meter };
-            var leaky = new Shared<int>("a leak", () => { Holds(40, 30); return 1; }) { Meter = meter };
-            var broken = new Shared<int>("broken", () => throw new LawFailure("it cannot be made")) { Meter = meter };
-            var laws = new Dictionary<string, Law>(StringComparer.Ordinal) {
-                ["plain"] = new("plain", () => Holds(70)), ["asks"] = new("asks", () => { Holds(30); _ = node.Value; Holds(70); }), ["deeper"] = new("deeper", () => { _ = mapped.Value; Holds(60); _ = node.Value; Holds(70); }),
-                ["greedy"] = new("greedy", () => { _ = node.Value; Holds(85); }), ["leaks"] = new("leaks", () => { _ = node.Value; Holds(30, 26); }),
-                ["huge"] = new("huge", () => _ = huge.Value), ["leaky"] = new("leaky", () => _ = leaky.Value), ["broken"] = new("broken", () => _ = broken.Value),
-            };
-            using var output = new StringWriter();
-            // The runner sorts by name, and a name's first letter is its turn here.
-            Runner.Run([], order.Select((n, i) => laws[n] with { Name = $"{(char)('a' + i)}/{n}" }), output, meter);
-            return output.ToString();
-        }
-        static string Verdicts(string text) => string.Join('\n', text.Split(Environment.NewLine).Where(l => l.Contains('/', StringComparison.Ordinal) && !l.StartsWith("memory", StringComparison.Ordinal))
-            .Select(l => System.Text.RegularExpressions.Regex.Replace(l, @"[a-z]/| \([0-9.]+ ms\)|the [0-9]+ it began |; the machine: .*", "")).Order(StringComparer.Ordinal));
-        string[] names = ["plain", "asks", "deeper", "greedy", "leaks"];
-        const string want = "FAIL greedy: it took 85 MiB above with, and its bound is 80; bound what it makes, or give it a larger Most and say why\n"
-            + "FAIL leaks: it leaks: 26 MiB stay held after it, and its bound is 24; free what it makes, or give it a larger Keeps and say why\npass asks\npass deeper\npass plain";
-        for (var first = 0; first < names.Length; first++) {
-            var text = Run([.. names[first..], .. names[..first]]);
-            Assert.Equal(want, Verdicts(text), $"{names[first]} first:\n{text}");
-        }
-        foreach (var name in names) {
-            var text = Run(name);
-            Assert.Equal(want.Split('\n').Single(l => l.Contains($" {name}", StringComparison.Ordinal)), Verdicts(text), $"{name} alone:\n{text}");
-        }
-        foreach (var (name, why) in new[] {
-            ("huge", "the fixture 'too much', which it was the first to ask for, took 90 MiB to make, and its bound is 80"),
-            ("leaky", "the fixture 'a leak', which it was the first to ask for, keeps 30 MiB, and its bound is 24"), ("broken", "it cannot be made"),
-        }) {
-            var text = Run(name, "plain");
-            Assert.True(text.Contains($"FAIL a/{name}", StringComparison.Ordinal) && text.Contains(why, StringComparison.Ordinal) && text.Contains("pass b/plain", StringComparison.Ordinal), $"{name}: {why} in\n{text}");
-        }
-    }
-
-    /// <summary>
     /// One windowed law at a time has the desktop, whether it runs on Windows or in WSL, whose windows WSLg puts on the same desktop. Another
     /// program holds it here as a law of another checkout would, through Windows' own mutex; killed, it lets go.
     /// </summary>
-    [Law("runner/desktop-turns")]
+    [Law("runner/desktop-turns", Alone = true)]
     static void DesktopTurns() {
         // A thread of this process is another holder like any other, wherever the laws run.
         using (Desktop.Turn()) {
@@ -364,28 +136,28 @@ static class RunnerLaws {
         Refuses("StubCode.Call", () => stub.Call("Map.export_address", 0));
     }
 
-    /// <summary>
-    /// A law that runs on is named while it does, and one that passes its bound fails by name and ends the run, which says how many it did not
-    /// reach. A wait for the desktop another checkout has is not its time.
-    /// </summary>
+    /// <summary>A wait for another checkout stops only its own clock. Each lane still knows its own law.</summary>
     [Law("runner/time-bound")]
     static void TimeBound() {
-        (int Code, string Text, bool Ended) Timed(params Law[] laws) {
-            using var output = new StringWriter();
-            var ended = new ManualResetEventSlim();
-            hung = ended;
-            var code = Runner.Run([], laws, output, null, TimeSpan.FromSeconds(0.1), ended.Set);
-            return (code, output.ToString(), ended.IsSet);
+        using var output = new StringWriter();
+        using var together = new Barrier(2);
+        void Meet(string name) {
+            Assert.True(together.SignalAndWait(3000), "two laws can run together");
+            Assert.Equal(name, Runner.Current, "this lane's law");
         }
-        var (code, text, ended) = Timed(new("a/quick", () => { }), new("b/slow", () => Thread.Sleep(350), Within: 30), new("c/waits", () => { using (Watch.Waiting(() => "nothing")) { Thread.Sleep(600); } }, Within: 0.4));
-        Assert.True(code == 0 && !ended && text.Contains("running: b/slow, 0 s of the 30 it may take", StringComparison.Ordinal), text);
-        Assert.True(!text.Contains("running: a/quick", StringComparison.Ordinal) && !text.Contains("running: c/waits", StringComparison.Ordinal) && text.Contains("3 of 3 laws hold", StringComparison.Ordinal), text);
-        (code, text, ended) = Timed(new("a/holds", () => { }), new("b/hangs", () => hung!.Wait(), Within: 0.3), new("c/after", () => { }), new("d/after", () => { }));
-        Assert.True(code == 1 && ended && text.Contains("FAIL b/hangs", StringComparison.Ordinal) && text.Contains("and its bound is 0.3", StringComparison.Ordinal), text);
-        Assert.True(text.Contains("1 of 4 laws hold, 1 failed, 0 not run, 0 skipped, 2 not reached", StringComparison.Ordinal) && !text.Contains("after (", StringComparison.Ordinal), text);
+        var code = Runner.Run([], [
+            new("a/waits", () => {
+                using var wait = Watch.Waiting(() => "another run");
+                Meet("a/waits");
+                Thread.Sleep(500);
+            }, Within: 0.3),
+            new("b/works", () => { Meet("b/works"); Thread.Sleep(300); }),
+        ], output, notice: TimeSpan.FromMilliseconds(100));
+        var text = output.ToString();
+        Assert.Equal(0, code, text);
+        Assert.True(text.Contains("running: b/works", StringComparison.Ordinal) && !text.Contains("running: a/waits", StringComparison.Ordinal), text);
+        Assert.Equal("runner/time-bound", Runner.Current, "back in the outer law");
     }
-
-    static ManualResetEventSlim? hung;
 
     /// <summary>What a law says beside its name is what the runner holds it to.</summary>
     [Law("runner/attributes-hold")]
@@ -395,7 +167,7 @@ static class RunnerLaws {
         foreach (var law in typeof(Runner).Assembly.GetTypes().SelectMany(t => t.GetMethods(System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic))
             .SelectMany(m => m.GetCustomAttributes(typeof(LawAttribute), false).Cast<LawAttribute>())) {
             var held = laws[law.Name].Single();
-            Assert.Equal((law.Slow, law.Most, law.Keeps, law.Within), (held.Slow, held.Most, held.Keeps, held.Within), $"{law.Name}: Slow, Most, Keeps and Within");
+            Assert.Equal((law.Slow, law.Alone, law.Within), (held.Slow, held.Alone, held.Within), $"{law.Name}: Slow, Alone and Within");
             said += law.Within != Runner.Within ? 1 : 0;
         }
         Assert.True(said > 3, $"some laws name their own time ({said})");
@@ -405,11 +177,13 @@ static class RunnerLaws {
     /// The same of a whole run: a child runner whose law hangs in native code, with a program of its own running, ends by itself with a
     /// failure, and that program ends with it.
     /// </summary>
-    [Law("runner/hang-ends")]
+    [Law("runner/hang-ends", Alone = true)]
     static void HangEnds() {
-        var child = ChildRun.Of(ChildRun.Only("planted/hangs"), start => start.Environment[Plant] = "1");
+        var child = ChildRun.Of(ChildRun.Only("planted/hangs", "planted/later"), start => start.Environment[Plant] = "1");
         Assert.True(child.Exit == 1 && child.Failures.Any(l => l.StartsWith("FAIL planted/hangs", StringComparison.Ordinal)), $"the run ends with its law's failure: exit {child.Exit}, {string.Join(" | ", child.Lines)}");
-        Assert.True(child.Summary.StartsWith("0 of 1 laws hold, 1 failed", StringComparison.Ordinal), child.Summary);
+        Assert.True(child.Summary.StartsWith("1 of 2 laws hold, 1 failed", StringComparison.Ordinal)
+            && Array.FindIndex(child.Lines, l => l.StartsWith("pass planted/later ", StringComparison.Ordinal))
+                > Array.FindIndex(child.Lines, l => l.StartsWith("FAIL planted/hangs", StringComparison.Ordinal)), child.Summary);
         var started = int.Parse(child.Lines.Single(l => l.StartsWith("started ", StringComparison.Ordinal))[8..], System.Globalization.CultureInfo.InvariantCulture);
         for (var i = 0; Running(started); i++) {
             Assert.True(i < 100, $"the program the law started, {started}, ended with the run");
@@ -430,7 +204,7 @@ static class RunnerLaws {
     /// machine, taken where the device is opened. One that waits for it says so, and which run has it; and one whose time is measured, or
     /// that fails, says what else the machine did.
     /// </summary>
-    [Law("runner/card-turns", Slow = true)]
+    [Law("runner/card-turns", Alone = true, Slow = true)]
     static void CardTurns() {
         string? told = null;
         using (Desktop.Turn()) {
@@ -458,7 +232,7 @@ static class RunnerLaws {
             Assert.Equal("holding", run.StandardOutput.ReadLine(), "the other run has the turn");
             using var output = new StringWriter();
             Runner.Run([], [
-                new("a/timed", () => { }, Slow: true), new("b/quick", () => { }), new("c/waits", () => Desktop.Turn(TimeSpan.FromSeconds(3)).Dispose()), new("d/fails", () => throw new LawFailure("its own reason")),
+                new("a/timed", () => { }, Slow: true), new("b/quick", () => { }), new("c/waits", () => Desktop.Turn(TimeSpan.FromSeconds(3)).Dispose(), Alone: true), new("d/fails", () => throw new LawFailure("its own reason")),
             ], output);
             var text = output.ToString();
             string Line(string start) => text.Split(Environment.NewLine).SingleOrDefault(l => l.StartsWith(start, StringComparison.Ordinal)) ?? throw new LawFailure($"a line '{start}' in\n{text}");
@@ -486,11 +260,12 @@ static class RunnerLaws {
             yield break;
         }
         yield return new("planted/waits", () => Thread.Sleep(Timeout.Infinite));
+        yield return new("planted/later", () => { }, Alone: true);
         yield return new("planted/holds", () => {
             using var turn = Desktop.Turn();
             Console.WriteLine("holding");
             Console.In.ReadToEnd();
-        });
+        }, Alone: true);
         yield return new("planted/hangs", () => {
             using var p = Process.Start(new ProcessStartInfo("dotnet", [typeof(RunnerLaws).Assembly.Location, .. ChildRun.Only("planted/waits")]) { UseShellExecute = false })!;
             Console.WriteLine($"started {p.Id}");
@@ -517,5 +292,6 @@ static class RunnerLaws {
         Check(["--require", "--list"], 1, "prefix");
         Check(["--requre", "gpu/"], 1, "--requre");
         Check(["bad/"], 1, "FAIL bad/check", "FAIL bad/error", "2 failed, 0 not run");
+        Check(["--first-failure", "bad/check", "costly/"], 1, "0 of 2 laws hold, 1 failed", "1 not reached", "NOT REACHED: costly/check");
     }
 }

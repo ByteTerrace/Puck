@@ -60,8 +60,6 @@ export enum ImageViewType: i32 { type_1d = 0 type_2d = 1 }
 
 export set MemoryPropertyFlags: u32 { none = 0 device_local = 1 host_visible = 2 host_coherent = 4 }
 
-export set PastPresentationTimingFlagsEXT: u32 { none = 0 allow_partial_results = 1 allow_out_of_order_results = 2 }
-
 export enum PipelineBindPoint: i32 { graphics = 0 }
 
 export set PipelineCreateFlags: u32 { none = 0 capture_statistics_khr = 0x40 }
@@ -74,8 +72,6 @@ export set PipelineStageFlags2: u64 {
 }
 
 export enum PresentModeKHR: i32 { immediate = 0 fifo = 2 }
-
-export set PresentStageFlagsEXT: u32 { none = 0 queue_operations_end = 1 image_first_pixel_out = 4 }
 
 export enum PrimitiveTopology: i32 { point_list = 0 triangle_list = 3 }
 
@@ -100,11 +96,7 @@ export enum StructureType: i32 {
   pipeline_layout_create_info = 30 command_pool_create_info = 39 command_buffer_allocate_info = 40 command_buffer_begin_info = 42
   physical_device_vulkan_1_2_features = 51 physical_device_vulkan_1_3_features = 53 swapchain_create_info_khr = 1000001000
   present_info_khr = 1000001001 rendering_info = 1000044000 rendering_attachment_info = 1000044001 pipeline_rendering_create_info = 1000044002
-  physical_device_surface_info_2_khr = 1000119000 surface_capabilities_2_khr = 1000119001 calibrated_timestamp_info_khr = 1000184000
-  semaphore_type_create_info = 1000207002 physical_device_present_timing_features_ext = 1000208000 swapchain_timing_properties_ext = 1000208001
-  swapchain_time_domain_properties_ext = 1000208002 present_timings_info_ext = 1000208003 present_timing_info_ext = 1000208004
-  past_presentation_timing_info_ext = 1000208005 past_presentation_timing_properties_ext = 1000208006 past_presentation_timing_ext = 1000208007
-  present_timing_surface_capabilities_ext = 1000208008 swapchain_calibrated_timestamp_info_ext = 1000208009
+  physical_device_surface_info_2_khr = 1000119000 surface_capabilities_2_khr = 1000119001 semaphore_type_create_info = 1000207002
   physical_device_pipeline_executable_properties_features_khr = 1000269000 pipeline_info_khr = 1000269001 pipeline_executable_info_khr = 1000269003
   pipeline_executable_statistic_khr = 1000269004 physical_device_swapchain_maintenance_1_features_khr = 1000275000
   swapchain_present_fence_info_khr = 1000275001 memory_barrier_2 = 1000314000 image_memory_barrier_2 = 1000314002 dependency_info = 1000314003
@@ -113,9 +105,7 @@ export enum StructureType: i32 {
   surface_capabilities_present_wait_2_khr = 1000480000 physical_device_present_wait_2_features_khr = 1000480001 present_wait_2_info_khr = 1000480002
 }
 
-export set SwapchainCreateFlagsKHR: u32 { none = 0 present_id_2 = 0x40 present_wait_2 = 0x80 present_timing_ext = 0x200 }
-
-export enum TimeDomainKHR: i32 { device = 0 clock_monotonic = 1 query_performance_counter = 3 present_stage_local_ext = 1000208000 }
+export set SwapchainCreateFlagsKHR: u32 { none = 0 present_id_2 = 0x40 present_wait_2 = 0x80 }
 
 export struct ClearValue { color: ClearColorValue }
 
@@ -164,11 +154,6 @@ export struct SurfaceCapabilitiesPresentId2KHR { sType: StructureType pNext: ptr
 
 export struct SurfaceCapabilitiesPresentWait2KHR { sType: StructureType pNext: ptr presentWait2Supported: u32 }
 
-export struct PresentTimingSurfaceCapabilitiesEXT {
-  sType: StructureType pNext: ptr presentTimingSupported: u32 presentAtAbsoluteTimeSupported: u32 presentAtRelativeTimeSupported: u32
-  presentStageQueries: PresentStageFlagsEXT
-}
-
 export struct DeviceQueueCreateInfo { sType: StructureType pNext: ptr flags: u32 queueFamilyIndex: u32 queueCount: u32 pQueuePriorities: ptr }
 
 export struct DeviceCreateInfo {
@@ -207,10 +192,6 @@ export struct PhysicalDevicePresentWait2FeaturesKHR { sType: StructureType pNext
 export struct PhysicalDeviceSwapchainMaintenance1FeaturesKHR { sType: StructureType pNext: ptr swapchainMaintenance1: u32 }
 
 export struct PhysicalDevicePipelineExecutablePropertiesFeaturesKHR { sType: StructureType pNext: ptr pipelineExecutableInfo: u32 }
-
-export struct PhysicalDevicePresentTimingFeaturesEXT {
-  sType: StructureType pNext: ptr presentTiming: u32 presentAtAbsoluteTime: u32 presentAtRelativeTime: u32
-}
 
 export struct Offset2D { x: i32 y: i32 }
 
@@ -378,36 +359,6 @@ export struct PresentWait2InfoKHR { sType: StructureType pNext: ptr presentId: u
 
 export struct SwapchainPresentFenceInfoKHR { sType: StructureType pNext: ptr swapchainCount: u32 pFences: ptr }
 
-export struct PresentTimingsInfoEXT { sType: StructureType pNext: ptr swapchainCount: u32 pTimingInfos: ptr }
-
-export struct PresentTimingInfoEXT {
-  sType: StructureType pNext: ptr flags: u32 targetTime: u64 timeDomainId: u64 presentStageQueries: PresentStageFlagsEXT
-  targetTimeDomainPresentStage: PresentStageFlagsEXT
-}
-
-export struct SwapchainTimeDomainPropertiesEXT { sType: StructureType pNext: ptr timeDomainCount: u32 pTimeDomains: ptr pTimeDomainIds: ptr }
-
-export struct SwapchainTimingPropertiesEXT { sType: StructureType pNext: ptr refreshDuration: u64 refreshInterval: u64 }
-
-export struct PastPresentationTimingInfoEXT { sType: StructureType pNext: ptr flags: PastPresentationTimingFlagsEXT swapchain: u64 }
-
-export struct PastPresentationTimingPropertiesEXT {
-  sType: StructureType pNext: ptr timingPropertiesCounter: u64 timeDomainsCounter: u64 presentationTimingCount: u32 pPresentationTimings: ptr
-}
-
-export struct PastPresentationTimingEXT {
-  sType: StructureType pNext: ptr presentId: u64 targetTime: u64 presentStageCount: u32 pPresentStages: ptr timeDomain: TimeDomainKHR
-  timeDomainId: u64 reportComplete: u32
-}
-
-export struct PresentStageTimeEXT { stage: PresentStageFlagsEXT time: u64 }
-
-export struct SwapchainCalibratedTimestampInfoEXT {
-  sType: StructureType pNext: ptr swapchain: u64 presentStage: PresentStageFlagsEXT timeDomainId: u64
-}
-
-export struct CalibratedTimestampInfoKHR { sType: StructureType pNext: ptr timeDomain: TimeDomainKHR }
-
 // ---- starting a structure: all of it zero but its type
 
 fn clear(p: ptr, bytes: u64) {
@@ -436,10 +387,6 @@ export fn startSurfaceCapabilitiesPresentId2KHR(s: &SurfaceCapabilitiesPresentId
 export fn startSurfaceCapabilitiesPresentWait2KHR(s: &SurfaceCapabilitiesPresentWait2KHR) {
   clear(&s, size(SurfaceCapabilitiesPresentWait2KHR))
   s.sType = StructureType.surface_capabilities_present_wait_2_khr
-}
-export fn startPresentTimingSurfaceCapabilitiesEXT(s: &PresentTimingSurfaceCapabilitiesEXT) {
-  clear(&s, size(PresentTimingSurfaceCapabilitiesEXT))
-  s.sType = StructureType.present_timing_surface_capabilities_ext
 }
 export fn startDeviceQueueCreateInfo(s: &DeviceQueueCreateInfo) {
   clear(&s, size(DeviceQueueCreateInfo))
@@ -472,10 +419,6 @@ export fn startPhysicalDeviceSwapchainMaintenance1FeaturesKHR(s: &PhysicalDevice
 export fn startPhysicalDevicePipelineExecutablePropertiesFeaturesKHR(s: &PhysicalDevicePipelineExecutablePropertiesFeaturesKHR) {
   clear(&s, size(PhysicalDevicePipelineExecutablePropertiesFeaturesKHR))
   s.sType = StructureType.physical_device_pipeline_executable_properties_features_khr
-}
-export fn startPhysicalDevicePresentTimingFeaturesEXT(s: &PhysicalDevicePresentTimingFeaturesEXT) {
-  clear(&s, size(PhysicalDevicePresentTimingFeaturesEXT))
-  s.sType = StructureType.physical_device_present_timing_features_ext
 }
 export fn startCommandPoolCreateInfo(s: &CommandPoolCreateInfo) {
   clear(&s, size(CommandPoolCreateInfo))
@@ -629,42 +572,6 @@ export fn startSwapchainPresentFenceInfoKHR(s: &SwapchainPresentFenceInfoKHR) {
   clear(&s, size(SwapchainPresentFenceInfoKHR))
   s.sType = StructureType.swapchain_present_fence_info_khr
 }
-export fn startPresentTimingsInfoEXT(s: &PresentTimingsInfoEXT) {
-  clear(&s, size(PresentTimingsInfoEXT))
-  s.sType = StructureType.present_timings_info_ext
-}
-export fn startPresentTimingInfoEXT(s: &PresentTimingInfoEXT) {
-  clear(&s, size(PresentTimingInfoEXT))
-  s.sType = StructureType.present_timing_info_ext
-}
-export fn startSwapchainTimeDomainPropertiesEXT(s: &SwapchainTimeDomainPropertiesEXT) {
-  clear(&s, size(SwapchainTimeDomainPropertiesEXT))
-  s.sType = StructureType.swapchain_time_domain_properties_ext
-}
-export fn startSwapchainTimingPropertiesEXT(s: &SwapchainTimingPropertiesEXT) {
-  clear(&s, size(SwapchainTimingPropertiesEXT))
-  s.sType = StructureType.swapchain_timing_properties_ext
-}
-export fn startPastPresentationTimingInfoEXT(s: &PastPresentationTimingInfoEXT) {
-  clear(&s, size(PastPresentationTimingInfoEXT))
-  s.sType = StructureType.past_presentation_timing_info_ext
-}
-export fn startPastPresentationTimingPropertiesEXT(s: &PastPresentationTimingPropertiesEXT) {
-  clear(&s, size(PastPresentationTimingPropertiesEXT))
-  s.sType = StructureType.past_presentation_timing_properties_ext
-}
-export fn startPastPresentationTimingEXT(s: &PastPresentationTimingEXT) {
-  clear(&s, size(PastPresentationTimingEXT))
-  s.sType = StructureType.past_presentation_timing_ext
-}
-export fn startSwapchainCalibratedTimestampInfoEXT(s: &SwapchainCalibratedTimestampInfoEXT) {
-  clear(&s, size(SwapchainCalibratedTimestampInfoEXT))
-  s.sType = StructureType.swapchain_calibrated_timestamp_info_ext
-}
-export fn startCalibratedTimestampInfoKHR(s: &CalibratedTimestampInfoKHR) {
-  clear(&s, size(CalibratedTimestampInfoKHR))
-  s.sType = StructureType.calibrated_timestamp_info_khr
-}
 
 /// Puts a structure after another in a chain (pNext, which every structure that begins with its type has second), and gives it: the next goes
 /// after it.
@@ -683,8 +590,6 @@ export fn KHR_present_id2() -> ptr { return "VK_KHR_present_id2" }
 export fn KHR_present_wait2() -> ptr { return "VK_KHR_present_wait2" }
 export fn EXT_swapchain_maintenance1() -> ptr { return "VK_EXT_swapchain_maintenance1" }
 export fn KHR_pipeline_executable_properties() -> ptr { return "VK_KHR_pipeline_executable_properties" }
-export fn EXT_present_timing() -> ptr { return "VK_EXT_present_timing" }
-export fn KHR_calibrated_timestamps() -> ptr { return "VK_KHR_calibrated_timestamps" }
 
 // ---- commands
 
@@ -759,11 +664,6 @@ foreign c {
   fn vkCmdCopyImageToBuffer(commandBuffer: ptr, srcImage: u64, srcImageLayout: ImageLayout, dstBuffer: u64, regionCount: u32, pRegions: &BufferImageCopy)
   fn vkDeviceWaitIdle(device: ptr) -> Result
   fn vkGetDeviceQueue(device: ptr, queueFamilyIndex: u32, queueIndex: u32, pQueue: ptr)
-  fn vkSetSwapchainPresentTimingQueueSizeEXT(device: ptr, swapchain: u64, size: u32) -> Result
-  fn vkGetSwapchainTimeDomainPropertiesEXT(device: ptr, swapchain: u64, pSwapchainTimeDomainProperties: &SwapchainTimeDomainPropertiesEXT, pTimeDomainsCounter: ptr) -> Result
-  fn vkGetPastPresentationTimingEXT(device: ptr, pPastPresentationTimingInfo: &PastPresentationTimingInfoEXT, pPastPresentationTimingProperties: &PastPresentationTimingPropertiesEXT) -> Result
-  fn vkGetSwapchainTimingPropertiesEXT(device: ptr, swapchain: u64, pSwapchainTimingProperties: &SwapchainTimingPropertiesEXT, pSwapchainTimingPropertiesCounter: ptr) -> Result
-  fn vkGetCalibratedTimestampsKHR(device: ptr, timestampCount: u32, pTimestampInfos: &CalibratedTimestampInfoKHR, pTimestamps: ptr, pMaxDeviation: ptr) -> Result
 }
 
 /// An instance, and what gives its commands.
@@ -798,8 +698,6 @@ export struct Device {
   getPipelineExecutablePropertiesKHR: ptr getPipelineExecutableStatisticsKHR: ptr getSemaphoreCounterValue: ptr createImage: ptr destroyImage: ptr
   getImageMemoryRequirements: ptr allocateMemory: ptr freeMemory: ptr bindImageMemory: ptr createBuffer: ptr destroyBuffer: ptr
   getBufferMemoryRequirements: ptr bindBufferMemory: ptr mapMemory: ptr cmdCopyImageToBuffer: ptr deviceWaitIdle: ptr getDeviceQueue: ptr
-  setSwapchainPresentTimingQueueSizeEXT: ptr getSwapchainTimeDomainPropertiesEXT: ptr getPastPresentationTimingEXT: ptr
-  getSwapchainTimingPropertiesEXT: ptr getCalibratedTimestampsKHR: ptr
 }
 
 export fn loadDevice(d: &Device, i: &Instance, device: ptr) {
@@ -860,16 +758,6 @@ export fn loadDevice(d: &Device, i: &Instance, device: ptr) {
   d.getDeviceQueue = vkGetProcAddr(get, d.handle, "vkGetDeviceQueue")
 }
 
-/// The commands of VK_EXT_present_timing, for a device that has it enabled.
-export fn loadDevice_EXT_present_timing(d: &Device, i: &Instance) {
-  let get = vkGetProcAddr(i.getInstanceProcAddr, i.handle, "vkGetDeviceProcAddr")
-  d.setSwapchainPresentTimingQueueSizeEXT = vkGetProcAddr(get, d.handle, "vkSetSwapchainPresentTimingQueueSizeEXT")
-  d.getSwapchainTimeDomainPropertiesEXT = vkGetProcAddr(get, d.handle, "vkGetSwapchainTimeDomainPropertiesEXT")
-  d.getPastPresentationTimingEXT = vkGetProcAddr(get, d.handle, "vkGetPastPresentationTimingEXT")
-  d.getSwapchainTimingPropertiesEXT = vkGetProcAddr(get, d.handle, "vkGetSwapchainTimingPropertiesEXT")
-  d.getCalibratedTimestampsKHR = vkGetProcAddr(get, d.handle, "vkGetCalibratedTimestampsKHR")
-}
-
 export fn createSwapchainKHR(d: &Device, pCreateInfo: &SwapchainCreateInfoKHR, pSwapchain: ptr) -> Result { return vkCreateSwapchainKHR(d.createSwapchainKHR, d.handle, &pCreateInfo, null, pSwapchain) }
 export fn destroySwapchainKHR(d: &Device, swapchain: u64) { vkDestroySwapchainKHR(d.destroySwapchainKHR, d.handle, swapchain, null) }
 export fn getSwapchainImagesKHR(d: &Device, swapchain: u64, pSwapchainImageCount: ptr, pSwapchainImages: ptr) -> Result { return vkGetSwapchainImagesKHR(d.getSwapchainImagesKHR, d.handle, swapchain, pSwapchainImageCount, pSwapchainImages) }
@@ -923,8 +811,3 @@ export fn mapMemory(d: &Device, memory: u64, offset: u64, size: u64, flags: u32,
 export fn cmdCopyImageToBuffer(d: &Device, commandBuffer: ptr, srcImage: u64, srcImageLayout: ImageLayout, dstBuffer: u64, regionCount: u32, pRegions: &BufferImageCopy) { vkCmdCopyImageToBuffer(d.cmdCopyImageToBuffer, commandBuffer, srcImage, srcImageLayout, dstBuffer, regionCount, &pRegions) }
 export fn deviceWaitIdle(d: &Device) -> Result { return vkDeviceWaitIdle(d.deviceWaitIdle, d.handle) }
 export fn getDeviceQueue(d: &Device, queueFamilyIndex: u32, queueIndex: u32, pQueue: ptr) { vkGetDeviceQueue(d.getDeviceQueue, d.handle, queueFamilyIndex, queueIndex, pQueue) }
-export fn setSwapchainPresentTimingQueueSizeEXT(d: &Device, swapchain: u64, size: u32) -> Result { return vkSetSwapchainPresentTimingQueueSizeEXT(d.setSwapchainPresentTimingQueueSizeEXT, d.handle, swapchain, size) }
-export fn getSwapchainTimeDomainPropertiesEXT(d: &Device, swapchain: u64, pSwapchainTimeDomainProperties: &SwapchainTimeDomainPropertiesEXT, pTimeDomainsCounter: ptr) -> Result { return vkGetSwapchainTimeDomainPropertiesEXT(d.getSwapchainTimeDomainPropertiesEXT, d.handle, swapchain, &pSwapchainTimeDomainProperties, pTimeDomainsCounter) }
-export fn getPastPresentationTimingEXT(d: &Device, pPastPresentationTimingInfo: &PastPresentationTimingInfoEXT, pPastPresentationTimingProperties: &PastPresentationTimingPropertiesEXT) -> Result { return vkGetPastPresentationTimingEXT(d.getPastPresentationTimingEXT, d.handle, &pPastPresentationTimingInfo, &pPastPresentationTimingProperties) }
-export fn getSwapchainTimingPropertiesEXT(d: &Device, swapchain: u64, pSwapchainTimingProperties: &SwapchainTimingPropertiesEXT, pSwapchainTimingPropertiesCounter: ptr) -> Result { return vkGetSwapchainTimingPropertiesEXT(d.getSwapchainTimingPropertiesEXT, d.handle, swapchain, &pSwapchainTimingProperties, pSwapchainTimingPropertiesCounter) }
-export fn getCalibratedTimestampsKHR(d: &Device, timestampCount: u32, pTimestampInfos: &CalibratedTimestampInfoKHR, pTimestamps: ptr, pMaxDeviation: ptr) -> Result { return vkGetCalibratedTimestampsKHR(d.getCalibratedTimestampsKHR, d.handle, timestampCount, &pTimestampInfos, pTimestamps, pMaxDeviation) }

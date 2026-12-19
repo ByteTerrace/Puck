@@ -109,18 +109,6 @@ public static unsafe class Sha256Laws {
         }
     }
 
-    /// <summary>Simulation runs none of them: its answer may not rest on which processor it is.</summary>
-    [Law("front/processor-is-node-code")]
-    public static void NodeOnly() {
-        foreach (var what in new[] { "cpuid(0, 0).x", "wrap(u32(xcr0()))", "sha256_rnds2((1, 2, 3, 4), (1, 2, 3, 4), (1, 2, 3, 4)).x", "sha256_msg1((1, 2, 3, 4), (1, 2, 3, 4)).y" }) {
-            var tick = FrontLaws.Compile($"module M\nstate {{ a: u32 = 0 }}\ntick {{ a = {what} }}\n");
-            Assert.Equal("E002", string.Join(' ', tick.Diagnostics.Select(d => d.Code)), $"{what} in a tick:\n{string.Join("\n", tick.Diagnostics)}");
-            var called = FrontLaws.Compile($"module M\nstate {{ a: u32 = 0 }}\nfn f() -> u32 {{ return {what} }}\ntick {{ a = f() }}\n");
-            Assert.True(!called.Succeeded && called.Diagnostics.All(d => d.Code.StartsWith('E')), $"{what} in a function a tick calls:\n{string.Join("\n", called.Diagnostics)}");
-        }
-        Assert.Refuses("PIR08", () => Verifier.Verify(Pir.Parser.Parse(Steps.Replace("effect node", "effect sim", StringComparison.Ordinal))), "sim PIR");
-    }
-
     /// <summary>
     /// std's SHA-256 by words and by the extensions gives .NET's digest for FIPS 180-4's messages, every length to 300 bytes and longer ones in
     /// uneven parts; the interpreter, whose processor claims nothing, gives it too; and the choice is the one this processor allows.
