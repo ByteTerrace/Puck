@@ -13,10 +13,8 @@ import Sha256
 cell failed
 
 // Records why the OS refused, its error read before anything else can change it; gives false, for the caller to return.
-fn note(what: ptr, path: ptr) -> bool { return noted(what = what, path = path, code = Os.last_error()) }
-
-// Records a refusal whose OS error was read earlier, when what came after it could change the OS's last error.
-fn noted(what: ptr, path: ptr, code: u32) -> bool {
+fn note(what: ptr, path: ptr) -> bool {
+  let code = Os.last_error()
   let n = note_why(what = what, path = path, why = ": OS error ")
   if n != 0 { Bytes.decimal(to = load(ptr, address(failed)) + min(n, 2100), value = u64(code)) }
   return false
@@ -61,19 +59,6 @@ fn object_path(root: ptr, name: ptr, out: ptr) {
   Bytes.hex(to = out + min(m, 600), from = name, count = 32)
 }
 
-// Set once this process has said that the store's file system has no locks.
-cell said_lockless
-
-// A lock that was asked for: the file, or 0. A file system without locks says so, and the lock counts as held (spec/release.md §4): refusing
-// would lose every session there, and two copies at once on such a disk are rare.
-fn granted(file: u64) -> u64 {
-  if file != 0 and Os.cannot_lock() and exchange(u32, address(said_lockless), 1) == 0 {
-    let line = "the store's file system has no locks, so two copies of the game must not run from it at once\n"
-    Os.out(bytes = line, count = Bytes.length(text = line, limit = 256))
-  }
-  return file
-}
-
 // Set while this process is not among those that hold <root>/open: it may read the store, and must never race a sweep of tmp.
 cell read_only
 
@@ -81,9 +66,9 @@ fn ensure(root: ptr) -> bool {
   let path = stack(1024)
   let n = Bytes.append(to = path, at = 0, text = root)
   if load(u32, address(read_only)) != 0 {
-    // What held the store as this process entered it may be gone: join it now, for a world's checkpoint comes hours later (law stub/open-held).
+    // What held the store as this process entered it may be gone: join it now, for a world's checkpoint comes hours later.
     Bytes.append(to = path, at = u32(min(n, 512)), text = "/open")
-    if granted(file = Os.share_file(path = path)) == 0 { return note(what = "share", path = path) }
+    if Os.share_file(path = path) == 0 { return note(what = "share", path = path) }
     store(u32, address(read_only), 0)
     Bytes.append(to = path, at = 0, text = root)
   }
@@ -106,52 +91,104 @@ fn temporary_name(name: ptr) -> bool {
   return program and Bytes.unhex(to = scratch, from = name + 5, count = 32)
 }
 
-// Where nobody can know to be alone in the store, a live writer's file is told by its age: it was written to within a day. A file made here
-// and now says what the file system's clock shows, which may be a server's.
-fn sweep_old(root: ptr, tmp: ptr) {
-  let path = stack(1024)
-  if not temporary_path(root = root, path = path) { return }
-  let file = Os.open_new(path = path)
-  if file == 0 { return }
-  Os.close(file = file)
-  Os.remove_files(path = tmp, owned = address(temporary_name), beside = path)
-  Os.remove(path = path)
+// Even when another launch holds open, this one must be able to sync the directory. Try it before creating a lock file.
+export fn enter(root: ptr, create: bool) -> bool {
+  let fresh = create and Os.create_dir(path = root)
+  let unsynced = not Os.sync_dir(path = root) and Os.no_directory_sync()
+  if not unsynced and join(root = root) { return true }
+  if fresh { Os.remove_dir(path = root) }
+  let message = if unsynced
+      then "Puck cannot save safely in this folder. A power loss could undo your saves.\nMove the whole game folder to your device's internal storage and start the game there.\n"
+      else "Puck could not lock files to protect your saves. Try again.\nIf this keeps happening, move the whole game folder to your device's internal storage and start the game there.\n"
+  Os.report(text = message, count = Bytes.length(text = message, limit = 1024))
+  return false
 }
 
-// Enters the store at root, for as long as this process runs: what a writer that was killed left under tmp is removed, when nobody else is
-// in the store to be writing there. <root>/open is held for that by one process alone, and then by every one that uses the store together.
-export fn enter(root: ptr) {
+// An exclusive lock must exclude both another exclusive lock and a writer's shared one.
+// An unrelated I/O error on the second open does not prove that the lock worked.
+fn excluded(file: u64) -> bool {
+  if file == 0 { return Os.in_use() }
+  Os.close(file = file)
+  return false
+}
+
+// Sweep a killed writer's files only while alone. Then hold <root>/open shared for life.
+fn join(root: ptr) -> bool {
   let path = stack(1024)
   let n = Bytes.append(to = path, at = 0, text = root)
   Bytes.append(to = path, at = u32(min(n, 512)), text = "/open")
-  let alone = Os.lock_file(path = path)
+  let made = stack(4)
+  let alone = Os.first_lock(path = path, made = made)
+  let unsupported = if alone == 0 then Os.no_locks()
+      else not excluded(file = Os.lock_file(path = path)) or not excluded(file = Os.share_file(path = path))
+  if unsupported {
+    if alone != 0 { Os.close(file = alone) }
+    if load(u32, made) != 0 { Os.remove(path = path) }
+    return false
+  }
   if alone != 0 {
     let tmp = stack(1024)
     Bytes.append(to = tmp, at = 0, text = root)
     Bytes.append(to = tmp, at = u32(min(n, 512)), text = "/tmp")
-    if Os.cannot_lock() {
-      sweep_old(root = root, tmp = tmp)
-    } else {
-      Os.remove_files(path = tmp, owned = address(temporary_name), beside = null)
-    }
+    Os.remove_files(path = tmp, owned = address(temporary_name))
     Os.close(file = alone)
   }
   let from = Os.now_ns()
-  var held = granted(file = Os.share_file(path = path))
+  var held = Os.share_file(path = path)
   while held == 0 and Os.in_use() and wrap(Os.now_ns() - from) < patience bound 4294967295 {
     Os.sleep_ms(milliseconds = 1)
-    held = granted(file = Os.share_file(path = path))
+    held = Os.share_file(path = path)
   }
   if held == 0 {
+    if Os.no_locks() { return false }
     note(what = "share", path = path)
     store(u32, address(read_only), 1)
   }
+  return true
 }
+
+// The worlds that started without a lock. The launcher fills this list, then only the saver uses it.
+// A page holds the count and all worlds_most WorldIds.
+cell unlocked
 
 // Takes the world whose WorldId is at id for this process, for as long as it runs: <root>/worlds/<WorldId>, which the system lets go of when
 // its holder ends, however it ends. 0 taken; 1 when another process runs it, which is waited for until the time given (now_ns); 2 when the
-// store could not be asked, and failure says why.
+// store could not be asked, and failure says why; 3 when there is no room to remember that.
 export fn take_world(root: ptr, id: ptr, until: u64) -> u32 {
+  let result = lock_world(root = root, id = id, until = until)
+  if result != 2 { return result }
+  var list = load(ptr, address(unlocked))
+  if list == null {
+    list = Os.reserve(bytes = 4096)
+    if list == null { return 3 }
+    store(ptr, address(unlocked), list)
+  }
+  let n = load(u32, list)
+  if n >= worlds_most { return 3 }
+  Bytes.copy(to = list + 4 + u64(n) * 32, from = id, count = 32)
+  store(u32, list, n + 1)
+  return 2
+}
+
+// Only a world's sole writer can claim a new play snapshot for later removal. Two copies at the same tick can
+// write the same snapshot under different checkpoints. Retry a missing lock before either can publish it.
+export fn can_save(root: ptr, id: ptr) -> bool {
+  let list = load(ptr, address(unlocked))
+  if list == null { return true }
+  let n = min(load(u32, list), worlds_most)
+  for i in 0..n bound worlds_most {
+    let world = list + 4 + u64(i) * 32
+    if not Bytes.equal(a = world, b = id, count = 32) { continue }
+    if lock_world(root = root, id = id, until = waits_until()) != 0 { return false }
+    let last = wrap(n - 1)
+    Bytes.copy(to = world, from = list + 4 + u64(last) * 32, count = 32)
+    store(u32, list, last)
+    break
+  }
+  return true
+}
+
+fn lock_world(root: ptr, id: ptr, until: u64) -> u32 {
   let path = stack(1024)
   let n = Bytes.append(to = path, at = 0, text = root)
   let m = Bytes.append(to = path, at = u32(min(n, 512)), text = "/worlds")
@@ -162,15 +199,15 @@ export fn take_world(root: ptr, id: ptr, until: u64) -> u32 {
   Bytes.append(to = path, at = u32(min(m, 520)), text = "/")
   Bytes.hex(to = path + min(m, 520) + 1, from = id, count = 32)
   store(u8, path + min(m, 520) + 65, 0)
-  var held = granted(file = Os.lock_file(path = path))
+  var held = Os.lock_file(path = path)
   while held == 0 and Os.in_use() and Os.now_ns() < until bound 4294967295 {
     Os.sleep_ms(milliseconds = 10)
-    held = granted(file = Os.lock_file(path = path))
+    held = Os.lock_file(path = path)
   }
   if held != 0 { return 0 }
-  if Os.in_use() { return 1 }
+  let busy = Os.in_use()
   note(what = "lock", path = path)
-  return 2
+  return if busy then 1 else 2
 }
 
 // Takes the record's trial for one program at a time: <root>/trial, which the system lets go of when its holder ends. The selector holds it
@@ -179,7 +216,7 @@ export fn take_trial(root: ptr) -> u64 {
   let path = stack(1024)
   let n = Bytes.append(to = path, at = 0, text = root)
   Bytes.append(to = path, at = u32(min(n, 512)), text = "/trial")
-  return granted(file = Os.lock_file(path = path))
+  return Os.lock_file(path = path)
 }
 
 // When a wait that begins now ends.
@@ -348,22 +385,15 @@ export fn finish(writer: ptr, root: ptr, name: ptr) -> u32 {
   return install(writer = writer, root = root, digest = digest, name = name)
 }
 
-// Set once this process has said that the store's file system syncs no directory.
-cell said_unsynced
-
-// Whether a power cut may bring back a record this process replaced, for then nothing that only the older one names may go.
-export fn may_come_back() -> bool { return load(u32, address(said_unsynced)) != 0 }
-
-// Makes a rename into the directory at path durable. A file system that has no such operation says so, and the rename counts as done:
-// failing would make nothing safer, and no store could be kept there (spec/channel.md §4).
-fn sync_dir(path: ptr) -> bool {
-  if Os.sync_dir(path = path) { return true }
-  if not Os.cannot_sync_dir() { return note(what = "fsync directory", path = path) }
-  if exchange(u32, address(said_unsynced), 1) == 0 {
-    let line = "the store's file system cannot sync a directory (EINVAL), so a power cut may undo its last writes\n"
-    Os.out(bytes = line, count = Bytes.length(text = line, limit = 256))
+// Renames a synced temporary file to path, over what is there. While another program holds that against it, it tries again until its patience ends.
+fn publish(temporary: ptr, path: ptr) -> bool {
+  let from = Os.now_ns()
+  var renamed = Os.rename(from = temporary, to = path)
+  while not renamed and Os.in_use() and wrap(Os.now_ns() - from) < patience bound 4294967295 {
+    Os.sleep_ms(milliseconds = 10)
+    renamed = Os.rename(from = temporary, to = path)
   }
-  return true
+  return renamed or note(what = "rename to", path = path)
 }
 
 fn install(writer: ptr, root: ptr, digest: ptr, name: ptr) -> u32 {
@@ -382,29 +412,21 @@ fn install(writer: ptr, root: ptr, digest: ptr, name: ptr) -> u32 {
   }
   let path = stack(1024)
   object_path(root = root, name = name, out = path)
-  if Os.rename(from = temporary, to = path, replace = false) {
-    store(u32, writer + 1020, 1)
+  // A name alone cannot satisfy the write: after PKM20 a fresh arena can have the very digest whose bytes were lost. So a whole duplicate is kept,
+  // and what is missing or damaged is replaced. Another copy that puts the same bytes there meanwhile has done as well.
+  let view = stack(8)
+  let length = stack(8)
+  let existing = open_object(root = root, name = name, view = view, count = length)
+  if existing == 0 {
+    drop(view = load(ptr, view))
+    Os.remove(path = temporary)
   } else {
-    // Its error is kept for a note, which only a write that fails makes: a duplicate that verifies is no failure.
-    let refused = Os.last_error()
-    // A name alone cannot satisfy the write. After PKM20 a fresh arena can have the very digest whose bytes
-    // were lost. Keep a verified duplicate, or atomically repair a bad copy with the already synced bytes.
-    let view = stack(8)
-    let length = stack(8)
-    let existing = open_object(root = root, name = name, view = view, count = length)
-    if existing == 0 {
-      drop(view = load(ptr, view))
-      Os.remove(path = temporary)
-    } else if (existing != 1 and existing != 2) or not Os.rename(from = temporary, to = path, replace = true) {
-      // A replacing rename also works where the file system lacks RENAME_NOREPLACE.
-      if existing == 1 or existing == 2 {
-        note(what = if existing == 2 then "replace" else "rename to", path = path)
-      } else {
-        let said = noted(what = "rename to", path = path, code = refused)
-      }
+    // The name can already be ours even when the flush after the rename failed. Reading it back cannot prove durability.
+    if existing == 3 or not publish(temporary = temporary, path = path) {
       Os.remove(path = temporary)
       return 3
     }
+    if existing == 1 { store(u32, writer + 1020, 1) }
   }
   // Even a duplicate may have been renamed by a writer killed before the directory sync.
   return if sync_move(root = root, path = path) then 0 else 3
@@ -417,13 +439,13 @@ fn sync_move(root: ptr, path: ptr) -> bool {
   let tmp = stack(1024)
   Bytes.append(to = tmp, at = 0, text = root)
   Bytes.append(to = tmp, at = u32(min(n, 512)), text = "/tmp")
-  if not sync_dir(path = tmp) { return false }
+  if not Os.sync_dir(path = tmp) { return note(what = "fsync directory", path = tmp) }
   var at = Bytes.length(text = path, limit = 1024)
   while at > n bound 1024 {
     at = wrap(at - 1)
     if load(u8, path + at) == 47 {
       store(u8, path + at, 0)
-      if not sync_dir(path = path) { return false }
+      if not Os.sync_dir(path = path) { return note(what = "fsync directory", path = path) }
     }
   }
   return true
@@ -497,14 +519,7 @@ fn write_named(root: ptr, record: ptr, bytes: ptr, count: u64, program: bool) ->
   let p = Bytes.append(to = path, at = 0, text = root)
   Bytes.append(to = path, at = u32(min(p, 512)), text = "/")
   Bytes.append(to = path, at = u32(min(p, 512) + 1), text = record)
-  let from = Os.now_ns()
-  var renamed = Os.rename(from = temporary, to = path, replace = true)
-  while not renamed and Os.in_use() and wrap(Os.now_ns() - from) < patience bound 4294967295 {
-    Os.sleep_ms(milliseconds = 10)
-    renamed = Os.rename(from = temporary, to = path, replace = true)
-  }
-  if not renamed {
-    note(what = "rename to", path = path)
+  if not publish(temporary = temporary, path = path) {
     Os.remove(path = temporary)
     return false
   }
@@ -608,10 +623,10 @@ export fn replace_install(root: ptr, before: ptr, before_count: u64, after: ptr,
   let p = Bytes.append(to = path, at = 0, text = root)
   Bytes.append(to = path, at = u32(min(p, 512)), text = "/lock")
   let from = Os.now_ns()
-  var lock = granted(file = Os.lock_file(path = path))
+  var lock = Os.lock_file(path = path)
   while lock == 0 and Os.in_use() and wrap(Os.now_ns() - from) < patience bound 4294967295 {
     Os.sleep_ms(milliseconds = 1)
-    lock = granted(file = Os.lock_file(path = path))
+    lock = Os.lock_file(path = path)
   }
   if lock == 0 {
     note(what = "lock", path = path)

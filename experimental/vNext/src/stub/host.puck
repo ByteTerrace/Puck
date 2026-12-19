@@ -677,7 +677,9 @@ fn save(body: ptr, from: ptr, snapshot: ptr, count: u64, wanted: ptr, name: ptr)
   let told = load(u32, address(saves) + 8) != 0
   // A record that will not take it costs no write. A failed write may still have mended a missing object of an earlier save.
   let made = stack(8)
-  var code = keep_checkpoint(world = world, from = from, digest = world, how = Keeping.asked)
+  var code = if Cas.can_save(root = store_root(), id = world)
+      then keep_checkpoint(world = world, from = from, digest = world, how = Keeping.asked)
+      else 1
   if code == 0
       and (not Cas.put_own(root = store_root(), bytes = snapshot, count = count, name = body + 143, made = made + 4)
           or not Cas.put_own(root = store_root(), bytes = body, count = 175, name = name, made = made)) {
@@ -740,7 +742,7 @@ fn note_save(world: ptr, name: ptr, own: bool, snapshot: ptr, snapshot_own: bool
 
 // A synced replacement displaces the old second name. Retry a held file from the step that failed.
 fn forget(world: ptr, older: ptr, names: ptr) {
-  if load(ptr, address(saves)) == null or Cas.may_come_back() { return }
+  if load(ptr, address(saves)) == null { return }
   for i in 0..saves_most {
     let record = saved_at(i = i)
     let stage = load(u32, record)

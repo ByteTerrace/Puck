@@ -140,11 +140,10 @@ entry(start: ptr) -> u32 {
       and (Bytes.equal(a = verb, b = "first", count = 6)
           or Bytes.equal(a = verb, b = "put", count = 4)
           or Bytes.equal(a = verb, b = "fetch", count = 6)) {
-    Os.make_dir(path = a)
-    Cas.enter(root = a)
+    if not Cas.enter(root = a, create = true) { return 1 }
   }
   if has_a and (Bytes.equal(a = verb, b = "plan", count = 5) or Bytes.equal(a = verb, b = "image", count = 6)) {
-    Cas.enter(root = a)
+    if not Cas.enter(root = a, create = false) { return 1 }
   }
   if Bytes.equal(a = verb, b = "run", count = 4) and has_a {
     // run <store> [<server>] [--trial] [--record] [--play <family> <recording> [--switch <tick> <plan>]... [--from <checkpoint>]]...
@@ -231,7 +230,7 @@ entry(start: ptr) -> u32 {
         }
       }
     }
-    Cas.enter(root = a)
+    if not Cas.enter(root = a, create = false) { return 1 }
     // No server given: the record's, if it names one (spec/release.md §4).
     if u64(server) == 0 { server = record_server(root = a, out = b) }
     if u64(server) != 0 {
@@ -1762,7 +1761,11 @@ fn launch_installed(
           elsewhere = true
           continue
         }
-        say_store(text = ": it runs, but another copy of the game would not know of it")
+        if taken == 3 {
+          say(text = ": there is no memory to track its lock\n")
+          return 1
+        }
+        say_store(text = ": it runs, but automatic saves must wait for a lock")
       }
       Bytes.copy(to = address(Row(entry).entry.world), from = id, count = 32)
       Row(entry).entry.length = u32(family)

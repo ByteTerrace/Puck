@@ -23,6 +23,7 @@ foreign win64 "kernel32.dll" {
   fn FindNextFileA(search: ptr, found: ptr) -> i32
   fn FindClose(search: ptr) -> i32
   fn CreateDirectoryA(path: ptr, security: ptr) -> i32
+  fn RemoveDirectoryA(path: ptr) -> i32
   fn GetLastError() -> u32
   fn VirtualAlloc(address: ptr, size: u64, kind: u32, protect: u32) -> ptr
   fn VirtualProtect(address: ptr, size: u64, protect: u32, previous: ptr) -> i32
@@ -169,6 +170,13 @@ export fn lock_file(path: ptr) -> u64 {
   )
 }
 
+// OPEN_ALWAYS leaves the last error zero only when it created the file.
+export fn first_lock(path: ptr, made: ptr) -> u64 {
+  let file = lock_file(path = path)
+  if file != 0 and GetLastError() == 0 { store(u32, made, 1) }
+  return file
+}
+
 // The same, but beside others that open it so: lock_file and share_file refuse each other, and no two share_file do.
 export fn share_file(path: ptr) -> u64 {
   return handle(
@@ -220,17 +228,12 @@ export fn sync(file: u64) -> bool { return FlushFileBuffers(handle = ptr(file)) 
 
 export fn close(file: u64) { CloseHandle(handle = ptr(file)) }
 
-// Renames from to to: replacing an existing to, or refusing to; durable when this returns.
-export fn rename(from: ptr, to: ptr, replace: bool) -> bool {
-  if replace { return replace_file(from = from, to = to) }
-  return MoveFileExA(from = from, to = to, flags = 8) != 0    // MOVEFILE_WRITE_THROUGH
-}
-
 // MoveFileEx refuses to replace a file that any program has open, even one that shares its deletion. A rename with POSIX
 // semantics (FileRenameInfoEx) takes the name from a file open that way, whose reader goes on reading the old bytes; a
 // reader that does not share deletion refuses every way there is (in_use). The flush after it makes the rename durable. A
-// file system without these semantics (FAT) gets MoveFileEx.
-fn replace_file(from: ptr, to: ptr) -> bool {
+// file system that rejects this rename class or its flags gets MoveFileEx with replacement and write-through.
+export fn rename(from: ptr, to: ptr) -> bool {
+  // Ask for write-through on the rename itself too: a writer can die before the explicit flush and leave a duplicate.
   let file = handle(
     h = CreateFileA(
       path = from,
@@ -238,10 +241,10 @@ fn replace_file(from: ptr, to: ptr) -> bool {
       share = 7,
       security = null,
       disposition = 3,
-      flags = 0x80,
+      flags = 0x80000080,
       template = null,
     ),
-  )    // GENERIC_WRITE and DELETE
+  )    // GENERIC_WRITE and DELETE, FILE_FLAG_WRITE_THROUGH
   if file == 0 { return false }
   // FILE_RENAME_INFO: the flags (replace if exists, POSIX semantics), no root, the name's bytes, the name in UTF-16.
   let info = stack(2112)
@@ -280,19 +283,17 @@ export fn absent() -> bool {
 
 // After a rename the directory is durable already on Windows (see rename); Linux syncs it.
 export fn sync_dir(path: ptr) -> bool { return true }
-export fn cannot_sync_dir() -> bool { return false }
+export fn no_directory_sync() -> bool { return false }
 
 // Windows opens a file for one program alone on every file system it has.
-export fn cannot_lock() -> bool { return false }
+export fn no_locks() -> bool { return false }
 
 export fn remove(path: ptr) -> bool { return DeleteFileA(path = path) != 0 }
 
 foreign puck { fn owned_file(name: ptr) -> bool }
 
-// Remove only the store's temporary files, never directories. The directory path is at most 700 bytes. beside is
-// for a file system without locks, which Windows has none of (cannot_lock): with it nothing is removed.
-export fn remove_files(path: ptr, owned: ptr, beside: ptr) {
-  if u64(beside) != 0 { return }
+// Remove only the store's temporary files, never directories. The directory path is at most 700 bytes.
+export fn remove_files(path: ptr, owned: ptr) {
   let name = stack(1024)
   var n: u64 = 0
   while n < 700 and load(u8, path + n) != 0 bound 700 {
@@ -318,11 +319,11 @@ export fn remove_files(path: ptr, owned: ptr, beside: ptr) {
   FindClose(search = search)
 }
 
+export fn create_dir(path: ptr) -> bool { return CreateDirectoryA(path = path, security = null) != 0 }
+export fn remove_dir(path: ptr) -> bool { return RemoveDirectoryA(path = path) != 0 }
+
 // Creates a directory; true if it exists afterwards.
-export fn make_dir(path: ptr) -> bool {
-  if CreateDirectoryA(path = path, security = null) != 0 { return true }
-  return GetLastError() == 183
-}
+export fn make_dir(path: ptr) -> bool { return create_dir(path = path) or GetLastError() == 183 }
 
 // Zeroed, committed, read-write pages.
 export fn reserve(bytes: u64) -> ptr { return VirtualAlloc(address = null, size = bytes, kind = 0x3000, protect = 4) }
