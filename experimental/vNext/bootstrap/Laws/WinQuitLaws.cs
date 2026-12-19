@@ -147,7 +147,9 @@ public static partial class StubLaws {
             var trial = RecordOf(root) with { Active = Digest.Of(a.Bytes), Trial = Digest.Of(b.Bytes), Worlds = old };
             File.WriteAllText(Path.Combine(root, "install"), trial.Text);
             var path = Path.Combine(root, "objects", Hex(Slices.First.Worlds.Single().Plan.Hash));
-            using var withheld = healthy ? null : File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None);
+            if (!healthy) {
+                File.Move(path, path + ".withheld");
+            }
             using var selector = Process.Start(new ProcessStartInfo(Selector) {
                 ArgumentList = { root }, UseShellExecute = false, RedirectStandardOutput = true, CreateNoWindow = true
             })!;
@@ -155,7 +157,9 @@ public static partial class StubLaws {
                 var mark = healthy ? ": accepted 0" : ": refused prepare NOD05 ";
                 var lines = Said(selector, l => l.Contains(mark, StringComparison.Ordinal));
                 Assert.True(lines.Any(l => l.Contains(mark, StringComparison.Ordinal)), $"the trial reaches {mark}; it said:\n{string.Join('\n', lines)}");
-                withheld?.Dispose();
+                if (!healthy) {
+                    File.Move(path + ".withheld", path);
+                }
                 if (healthy) {
                     // The worker can report activation before the tick thread calls ready. Observe promotion before quit.
                     Assert.True(SpinWait.SpinUntil(() => {
