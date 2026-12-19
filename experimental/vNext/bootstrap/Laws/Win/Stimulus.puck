@@ -13,7 +13,10 @@ foreign win64 {
   fn destroy(handle: ptr) -> i32
   fn move(window: ptr, after: i64, x: i32, y: i32, width: i32, height: i32, flags: u32) -> i32
   fn find_at(point: u64) -> ptr
+  fn client_of(window: ptr, rect: ptr) -> i32
   fn to_screen(window: ptr, point: ptr) -> i32
+  fn root_of(window: ptr, which: u32) -> ptr
+  fn text_of(window: ptr, text: ptr, capacity: i32) -> i32
 }
 export fn post(host: Host, window: ptr, message: u32, w: u64, l: u64) -> bool {
   return post_message(host.sym("user32.dll", "PostMessageW"), window, message, w, l) != 0
@@ -40,12 +43,29 @@ export fn pixel(host: Host, window: ptr, x: i32, y: i32) -> u32 {
 export fn exists(host: Host, window: ptr) -> bool {
   return is_window(host.sym("user32.dll", "IsWindow"), window) != 0
 }
-// Only for the pacing measurement. An occluded swapchain may never get a scan-out timestamp.
+// Only for the pacing measurement. An occluded swapchain may never get a scan-out timestamp, and other programs share this
+// desktop: the log names the window that covers ours.
 export fn visible(host: Host, window: ptr, raise: bool) -> bool {
   if raise and move(host.sym("user32.dll", "SetWindowPos"), window, -1, 100, 100, 0, 0, 0x41) == 0 { return false }
+  // The middle and the corners: Windows composes a window that another covers in part, which is another pacing.
+  let client = stack(16)
+  if client_of(host.sym("user32.dll", "GetClientRect"), window, client) == 0 { return false }
+  var there = window
   let pt = stack(8)
-  store(i32, pt, 320)
-  store(i32, pt + 4, 180)
-  if to_screen(host.sym("user32.dll", "ClientToScreen"), window, pt) == 0 { return false }
-  return find_at(host.sym("user32.dll", "WindowFromPoint"), load(u64, pt)) == window
+  for i in 0..5 {
+    let right = load(i32, client + 8)
+    let bottom = load(i32, client + 12)
+    store(i32, pt, if i == 4 then right / 2 else if i & 1 == 0 then 2 else wrap(right - 3))
+    store(i32, pt + 4, if i == 4 then bottom / 2 else if i & 2 == 0 then 2 else wrap(bottom - 3))
+    if to_screen(host.sym("user32.dll", "ClientToScreen"), window, pt) == 0 { return false }
+    let at = find_at(host.sym("user32.dll", "WindowFromPoint"), load(u64, pt))
+    if at != window { there = at }
+  }
+  if there == window { return true }
+  let line = stack(160)
+  store(u64, line, 0x2064657265766F63)                   // "covered "
+  store(u32, line + 8, 0x207962)                         // "by "
+  let n = text_of(host.sym("user32.dll", "GetWindowTextA"), root_of(host.sym("user32.dll", "GetAncestor"), there, 2), line + 11, 128)
+  host.log(line, 11 + u64(clamp(n, 0, 128)))
+  return false
 }
