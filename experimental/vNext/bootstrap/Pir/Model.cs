@@ -39,7 +39,12 @@ public sealed record Binding(string Builtin, int Location = -1) {
     public override string ToString() => Location >= 0 ? $"@location({Location})" : "@" + Builtin;
 }
 
-public enum Effect { Pure, Sim, Present, Gpu, Node }
+/// <summary>
+/// What a function does, as a set, and one may call another whose effect its own holds (spec/pir.md §4): <c>Sim</c> reaches memory
+/// through its parameters, <c>Floats</c> computes in floats, <c>Present</c> does both and <c>Node</c> everything a CPU does.
+/// </summary>
+[Flags]
+public enum Effect { Pure = 0, Sim = 1, Floats = 2, Present = Sim | Floats, Node = 4 | Present, Gpu = 8 | Floats }
 public enum Stage { None, Vertex, Fragment, Compute }
 
 /// <summary>A region: a block with parameters, ending in its terminator (spec/pir.md §2).</summary>

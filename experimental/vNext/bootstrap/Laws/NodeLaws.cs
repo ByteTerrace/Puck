@@ -47,6 +47,8 @@ public static unsafe partial class NodeLaws {
     internal sealed record Seen(ulong Tick, Digest Plan, byte[] Input, Digest Chain, Fingerprint State) {
         public byte[] Before { get; init; } = [];
         public byte[] After { get; init; } = [];
+        /// <summary>The state itself after it, raw: pos, vel, and the spin of a slice that has one.</summary>
+        public long[] Values { get; init; } = [];
     }
 
     static Digest Running(NodeHost h, int world) => h.Digest($"worlds[{world}]/generations[{h.Number($"worlds[{world}]/current")}]/plan");
@@ -131,14 +133,15 @@ public static unsafe partial class NodeLaws {
                 BinaryPrimitives.WriteInt64LittleEndian(shape[(8 * k)..], pos[k]);
                 BinaryPrimitives.WriteInt64LittleEndian(shape[(16 + (8 * k))..], vel[k]);
             }
+            var held = 0L;
             if (leg.Spin is { } turns) {
                 var spin = shape[layouts[plan.Blocks[1].Layout].Locate("spin").Offset..];
-                BinaryPrimitives.WriteInt64LittleEndian(spin, Fixed.Add(FixedType.Fixed, BinaryPrimitives.ReadInt64LittleEndian(spin),
+                BinaryPrimitives.WriteInt64LittleEndian(spin, held = Fixed.Add(FixedType.Fixed, BinaryPrimitives.ReadInt64LittleEndian(spin),
                     Fixed.Mul(FixedType.Fixed, Fixed.FromSnorm16(BinaryPrimitives.ReadInt16LittleEndian(seat)), Fixed.Literal(FixedType.Fixed, turns))));
             }
             var bytes = input.Encode();
             chain = Chain.Next(chain, world, 0, t, plan.Hash, bytes);
-            seen.Add(new Seen(t, plan.Hash, bytes, chain, StateHash.Compute(world, t, plan.SimPlan, arena)) { Before = was, After = Shown() });
+            seen.Add(new Seen(t, plan.Hash, bytes, chain, StateHash.Compute(world, t, plan.SimPlan, arena)) { Before = was, After = Shown(), Values = [.. pos, .. vel, held] });
         }
         return seen;
     }

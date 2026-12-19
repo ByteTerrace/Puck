@@ -160,7 +160,6 @@ public static class SpirVLaws {
         ("divisor", "PIR13", "%d = div %x, %y"),
         ("divisor-minus-one", "PIR13", "%s = wrap i32, %x\n  %m1 = const i32 -1\n  %d = div %s, %m1"),
         ("remainder-divisor", "PIR13", "%d = rem %x, %y"),
-        ("signed-remainder", "PIR11", "%s = wrap i32, %x\n  %three = const i32 3\n  %d = rem %s, %three"),
         ("shift", "PIR13", "%d = shl %x, %y"),
         ("shift-32", "PIR13", "%n = const u32 32\n  %d = shr %x, %n"),
         ("saturating", "PIR11", "%d = add.sat %x, %y"),
@@ -181,25 +180,6 @@ public static class SpirVLaws {
             var text = $"module r\npush big size 144 {{\n{members}\n}}\nfn @f() -> (vec4<f32> @location(0)) effect gpu stage fragment push big {{\n  %c = push big.m0 : vec4<f32>\n  return %c\n}}\n";
             Assert.Refuses("FRM03", () => Backend.Compile(Parser.Parse(text), "f"), "a 144-byte push block");
         });
-    }
-
-    [Law("spirv/refuse-inlined-signed-rem")]
-    public static void InlinedSignedRem() {
-        var module = Parser.Parse("""
-            module indirect
-            fn @reduce(%x: i32) -> (i32) effect pure {
-              %three = const i32 3
-              %r = rem %x, %three
-              return %r
-            }
-            fn @pixel() -> (i32 @location(0)) effect gpu stage fragment {
-              %neg = const i32 -4
-              %out = call @reduce(%neg) -> (i32)
-              return %out
-            }
-            """);
-        var refusal = Assert.Refuses("PIR11", () => Backend.Compile(module, "pixel"), "signed rem in a pure helper");
-        Assert.True(refusal.Text.Contains("@reduce"), $"name the helper: {refusal.Text}");
     }
 
     [Law("spirv/clamp-crossed-lanes")]

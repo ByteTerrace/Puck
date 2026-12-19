@@ -116,15 +116,14 @@ public sealed class FunctionSymbol(string name, Syntax syntax) {
     public bool Exported { get; init; }
     public Convention Inbound { get; set; } = Convention.Puck;
     public Seq<Statement> Body { get; set; } = Seq<Statement>.Empty;
-    /// <summary>Why it is node code, when its own body says so.</summary>
-    public (Span Span, string What)? Node { get; set; }
-    /// <summary>Where its body or signature uses a float, when it does.</summary>
-    public Span? Float { get; set; }
+    /// <summary>Why it is node code, when it is.</summary>
+    public string? Node { get; set; }
     /// <summary>Where it uses a type outside the GPU subset, when it does.</summary>
     public (Span Span, string Type)? OutsideGpu { get; set; }
     public List<(FunctionSymbol Callee, Span Span)> Calls { get; } = [];
     public List<(ExternalSymbol Callee, Span Span)> OutsideCalls { get; } = [];
-    public Effect Effect { get; set; } = Effect.Pure;
+    /// <summary>What its signature, its body and what it calls do.</summary>
+    public Effect Effect { get => Node is null ? field : Effect.Node; set; }
 }
 
 /// <summary>A function this module calls and does not define: an import's export, or a foreign one.</summary>

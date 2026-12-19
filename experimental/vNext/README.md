@@ -97,9 +97,8 @@ Mark a law that takes `Desktop.Turn` or measures performance with `Alone = true`
 These run one at a time after all lanes finish. `Slow` controls `--fast` independently.
 
 Law `m2/replay` plays 10,000 ticks of a recorded stick through the real stub and node, with three hot updates, one of which migrates
-the state, and holds every tick's chain and state to the model. With `PUCK_M2_DIR` set, it and the other replays (`stub/play-trace`,
-`step4/replay`) write what they saw there, named by `PUCK_M2_MACHINE`; a machine's files go in `evidence/m2`, where `m2/agree`
-compares them with the other machines'.
+the state. It holds every tick's chain and state to the model, and the model's state after every tick to one digest that was worked out
+apart from the engine, so machines that pass it agree with each other.
 
 Each law has 60 seconds by default; one that takes over a third of that on an idle machine names more beside its name
 (`Within`) with the reason. A law is named while it runs, every 20 seconds, so a hang is seen while it happens. A timeout fails the law by name and frees

@@ -29,15 +29,15 @@ One verification of a signed 1,329-byte manifest, 400 runs after 20 warm-up, law
 | .NET `ECDsa.VerifyData` (Windows CNG) | 275 µs | 275 µs | 278 µs | 274 µs | 550 µs |
 
 Ratio 9.3: an algorithm gap, not one of code quality, and verification is rare, so the algorithm stays for now; the
-law's 20-times bar guards against regressions. M9's code-quality bar is the language against C of the same algorithm,
-which is to come. Three runs gave medians of 2.48 to 2.60 ms against 275 to 285 µs, a ratio of 8.7 to 9.3. Measured
-2026-12-18 on the 2060: Intel i5-8400 (6 cores, x86-64-v3, no SHA extensions), 16 GB, Windows 11 Pro 10.0.26300,
-.NET 11, CPU load about 10% before and after. The bar the law holds is a median within 20 times .NET's.
+law's 20-times bar guards against regressions. M9's code-quality bar against clang `-O2` on the same C algorithm is in
+`../../bootstrap/Compiler/README.md` (`bootstrap/Laws/M9`). Three runs gave medians of 2.48 to 2.60 ms against 275 to
+285 µs, a ratio of 8.7 to 9.3. Measured 2026-12-18 on the 2060: Intel i5-8400 (6 cores, x86-64-v3, no SHA extensions),
+16 GB, Windows 11 Pro 10.0.26300, .NET 11, CPU load about 10% before and after. The bar the law holds is a median
+within 20 times .NET's.
 
 Where the time goes: two Fermat inversions (about 770 Montgomery squarings), and 384 doublings with about 288 general
 additions, each multiplication a generic six-word CIOS that does not use p's special form. A precomputed table for G,
-windowed scalars, and a reduction for p's special form are the known headroom. A C reference joins the table when clang
-is available.
+windowed scalars, and a reduction for p's special form are the known headroom.
 
 ## Measurement: the state hash, XXH3 in place of SHA-256
 

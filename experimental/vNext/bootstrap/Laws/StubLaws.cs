@@ -1669,12 +1669,10 @@ public static partial class StubLaws {
         }
         string Line(NodeLaws.Seen s) => $"world slice {id}: tick {s.Tick} chain {s.Chain} state {s.State}";
         var plain = Ticks();
-        (string, string)[] made = [("node plan", NodeLaws.Product.Plan.Hash.ToString()), ("stub", Hex(Digest.Of(File.ReadAllBytes(Linked.Value)))), ("recording", Hex(Digest.Of(tape)))];
         List<string> Model(params NodeLaws.Leg[] legs) => [.. NodeLaws.Model(Slice.World, recording, legs).Skip(1).Select(Line)];
-        M2.Held($"slice-{first.Plan.Hash}", "stub/play-trace", Model(new NodeLaws.Leg(0, first, "0.004")), plain, said, [("world plan", first.Plan.Hash.ToString()), .. made]);
+        M2Replay.Same(Model(new NodeLaws.Leg(0, first, "0.004")), plain, said);
         var switched = Ticks("--switch", Trace.SwitchAt.ToString(System.Globalization.CultureInfo.InvariantCulture), Hex(constant.Plan.Hash));
-        M2.Held($"slice-{first.Plan.Hash}-switch{Trace.SwitchAt}-{constant.Plan.Hash}", "stub/play-trace", Model(new NodeLaws.Leg(0, first, "0.004"), new NodeLaws.Leg(Trace.SwitchAt, constant, "0.006")), switched, said,
-            [("world plan", first.Plan.Hash.ToString()), ("switch", $"{Trace.SwitchAt} {constant.Plan.Hash}"), .. made]);
+        M2Replay.Same(Model(new NodeLaws.Leg(0, first, "0.004"), new NodeLaws.Leg(Trace.SwitchAt, constant, "0.006")), switched, said);
     }
 
     /// <summary>Puts a release of a node and the slice's world in a store, and the install record that has it.</summary>

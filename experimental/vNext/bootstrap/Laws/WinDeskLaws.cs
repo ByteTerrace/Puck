@@ -75,9 +75,6 @@ public static class WinDeskLaws {
         using var desk = WinDesk.Watch();
         Assert.True(desk.Wait(() => desk.Log.Any(l => l.StartsWith("display ", StringComparison.Ordinal)), 5000), $"Os answers; the log: {Last(desk)}");
         var cycle = double.Parse(desk.Log.First(l => l.StartsWith("display ", StringComparison.Ordinal)).Split(' ')[1], System.Globalization.CultureInfo.InvariantCulture) / 1e6;
-        if (cycle == 0) {
-            throw new LawFailure("not run: Os.last_refresh does not know on Windows yet");
-        }
         var dwm = WinDesk.Composition();
         Console.WriteLine($"display: {cycle:F4} ms; DWM composes every {dwm:F4} ms; {WinDesk.Monitors} monitor(s)");
         Assert.True(cycle is > 1 and < 100, $"a cycle a display can have: {cycle} ms");

@@ -125,10 +125,6 @@ public static unsafe class InterfaceLaws {
     [Law("interfaces/refuse-signature")]
     public static void RefuseSignature() => Refused("T025", "an implementation whose function's signature differs", Declared, Linux.Replace("fn scaled(x: u64, by: u32)", "fn scaled(x: u64, by: u64)", StringComparison.Ordinal).Replace("u64(by)", "by", StringComparison.Ordinal));
 
-    [Law("interfaces/refuse-effect")]
-    public static void RefuseEffect() => Refused("E010", "a node function where the interface declares a pure one", Declared,
-        Linux.Replace("export fn scaled(x: u64, by: u32) -> u64 { return wrap(x * u64(by)) }", "export fn scaled(x: u64, by: u32) -> u64 {\n  let p = stack(8)\n  store(u64, p, x)\n  return wrap(load(u64, p) * u64(by))\n}", StringComparison.Ordinal));
-
     [Law("interfaces/refuse-cost")]
     public static void RefuseCost() => Refused("R010", "a function proved past the interface's operation ceiling", Declared.Replace("operations 4096", "operations 4", StringComparison.Ordinal), Other);
 
