@@ -181,7 +181,8 @@ fn session(host: Host, arena: ptr, gpu: ptr, window: ptr) -> bool {
   let opened = Gpu.open(host, gpu, gpu + os)
   if opened != 0 { host.log("gpu.open failed", 15) return false }
   store(u32, out + 4, load(u32, gpu + 64))
-  if Gpu.prepare(host, gpu, p, load(u64, length), 16) != 0 { host.log("prepare failed", 14) return false }
+  if Gpu.prepare(host, gpu, p, load(u64, length), 16, address(schema)) != 0 { host.log("prepare failed", 14) return false }
+  for i in 0..32 { store(u8, gpu + region + 80 + i, schema[i]) }
   if test != 3 and not views(host, gpu, p) { host.log("views failed", 12) return false }
   if test == 3 {
     let r = gpu + region
@@ -219,6 +220,18 @@ fn session(host: Host, arena: ptr, gpu: ptr, window: ptr) -> bool {
   }
   if load(u32, arena + 20) == 0 { return false }
   store(u64, out + 24, Gpu.extent(gpu))
+  if load(u32, gpu + 64) & 16 != 0 {
+    let c = gpu + 4096 + u64(load(u32, gpu + 72) & 3) * 256
+    store(u64, out + 168, load(u64, c + 240))
+    store(u32, out + 176, load(u32, c + 236))
+    let props = stack(40)
+    store(u32, props, 1000208002)
+    store(u32, props + 16, 16)
+    store(ptr, props + 24, out + 6208)
+    store(ptr, props + 32, out + 6272)
+    store(i32, out + 180, domains(load(ptr, gpu + 1024 + 54 * 8), load(ptr, gpu + 24), load(u64, c), props, null))
+    store(u32, out + 184, load(u32, props + 16))
+  }
   for i in 0..6 { store(u64, out + 120 + i * 8, load(u64, gpu + 192 + i * 8)) }
   for i in 0..256 { store(u64, out + 4096 + i * 8, load(u64, gpu + 14336 + i * 8)) }
   if test != 3 { store(u32, out + 100, Desktop.pixel(host, window, 400, 222)) }
@@ -262,4 +275,7 @@ fn drive(host: Host, arena: ptr) -> u32 {
   let digest = stack(32)
   if host.store(out, 8192, digest) == 0 { host.log("finished", 8) }
   return 0
+}
+foreign c {
+  fn domains(device: ptr, swapchain: u64, props: ptr, counter: ptr) -> i32
 }

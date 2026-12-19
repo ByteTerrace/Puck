@@ -44,7 +44,7 @@ public static partial class StubLaws {
         Assert.Equal(16u, world.PresentSize, "two fixed coordinates");
         var dir = Path.Combine(Paths.Root, "bootstrap", "Laws", "Win");
         var source = File.ReadAllText(Path.Combine(dir, "Driver.puck")) +
-            $"\nconst test: u32 = {test}\nconst program: [u8; 32] = ({string.Join(", ", world.FrameProgram.Bytes.ToArray())})\n";
+            $"\nconst test: u32 = {test}\nconst program: [u8; 32] = ({Table(world.FrameProgram)})\nconst schema: [u8; 32] = ({Table(world.PresentSchema)})\n";
         var os = SourceFile(Path.Combine(Src, "os", "os.puck"));
         var gpu = SourceFile(Path.Combine(Src, "gpu", "gpu.puck"));
         var win = Path.Combine(Src, "os", "win", "win.puck");
