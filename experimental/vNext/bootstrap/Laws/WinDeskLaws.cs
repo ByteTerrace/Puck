@@ -1,3 +1,5 @@
+using System.Diagnostics;
+
 namespace Puck.Laws;
 
 /// <summary>src/os/win used as a person uses it: real mouse, keys and text, a pad plugged in and out, and the window dragged.</summary>
@@ -44,6 +46,43 @@ public static class WinDeskLaws {
         var seen = string.Join(" ", Seen(desk, from).Split(' ').Where(e => !e.StartsWith("3:231@", StringComparison.Ordinal)));
         Assert.Equal("3:87@0=1 4:1@0=119 3:87@0=0 4:2@0=43459 4:4@0=-2103861264 5:1@0=-120", seen.Replace("4:1@0=87 ", "4:1@0=119 ", StringComparison.Ordinal),
             "a key with its text (Caps Lock or not), two scalars beyond ASCII, then the wheel");
+        desk.Close();
+    }
+
+    // spec/input.md §7 times events in milliseconds. GetTickCount64 moves in steps of 10 to 16.
+    [Law("os-win/times", Slow = true)]
+    public static void Times() {
+        using var desk = WinDesk.Watch();
+        desk.Activate();
+        var from = desk.Events.Length;
+        for (var i = 0; i < 20; i++) {
+            desk.Key('W', i % 2 == 0);
+            for (var until = Stopwatch.GetTimestamp() + (Stopwatch.Frequency * 6 / 1000); Stopwatch.GetTimestamp() < until;) {
+            }
+        }
+        Assert.True(desk.Wait(() => desk.Events.Skip(from).Count(e => e.Kind == 3) == 20, 2000), $"twenty key events; the log: {Last(desk)}");
+        var times = desk.Events.Skip(from).Where(e => e.Kind == 3).Select(e => e.Ms).ToArray();
+        Console.WriteLine($"twenty events at {string.Join(" ", times.Select(t => t - times[0]))} ms");
+        Assert.True(times.Distinct().Count() >= 15, $"events some 6 ms apart have times of their own: {times.Distinct().Count()} of 20");
+        desk.Close();
+    }
+
+    // Windows gives a thread with a window others of its own, for input methods, and posts to them. A pump that asks for its own
+    // window's messages alone leaves theirs in the queue, which holds 10,000: then nothing more can be posted to the thread.
+    [Law("os-win/companions", Slow = true)]
+    public static void Companions() {
+        using var desk = WinDesk.Watch();
+        var others = desk.Companions;
+        if (others.Length == 0) {
+            throw new LawFailure("not run: Windows made this thread no other window");
+        }
+        var posted = 0;
+        for (; posted < 12_000 && WinDesk.Post(others[0].Window, 0); posted++) {
+            if (posted % 200 == 0) {
+                Thread.Sleep(10);
+            }
+        }
+        Assert.Equal(12_000, posted, $"messages posted to {others[0].Class} are dispatched; the companions: {string.Join(" ", others.Select(o => o.Class))}");
         desk.Close();
     }
 
@@ -101,10 +140,11 @@ public static class WinDeskLaws {
             desk.Activate();
             desk.Key(key, true);
             desk.Key(key, false);
-            Thread.Sleep(300);
-            using var pad = new WinDesk.Pad();
-            pad.Set(0x1000);
-            Assert.True(desk.Wait(() => desk.Events.Any(e => e is { Kind: 2, Code: 0x130 }), 3000), $"key 0x{key:x} does not stop the pad; the log: {string.Join(" | ", desk.Log.TakeLast(8))}");
+            int Seconds() => desk.Log.Count(l => l.StartsWith("pumps ", StringComparison.Ordinal));
+            var from = Seconds();
+            Assert.True(desk.Wait(() => Seconds() >= from + 2, 4000), $"the window is pumped on after key 0x{key:x}; the log: {Last(desk)}");
+            var longest = desk.Log.Last(l => l.StartsWith("pumps ", StringComparison.Ordinal)).Split(' ')[^1];
+            Assert.True(int.Parse(longest, System.Globalization.CultureInfo.InvariantCulture) < 200_000, $"and without a stop: the longest was {longest} us");
             desk.Close();
         }
     }

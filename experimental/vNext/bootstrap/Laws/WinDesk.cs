@@ -179,15 +179,24 @@ public sealed unsafe partial class WinDesk : IDisposable {
         Assert.Equal(1u, SendInput(1, &input, sizeof(Input)), "mouse input sent");
     }
 
+    // Keys go to the law's window and to no other program.
+    void Keyboard() {
+        if (!Foreground) {
+            throw new LawFailure($"not run: the foreground went to {Title(GetForegroundWindow())}");
+        }
+    }
+
     public void Key(ushort key, bool down) {
-        Assert.True(!down || Foreground, "keys go to the law's window only");
+        if (down) {
+            Keyboard();
+        }
         var input = new Input { Type = 1, Key = new KeyInput { Key = key, Scan = (ushort)MapVirtualKeyW(key, 0), Flags = down ? 0u : 2u } };
         Assert.Equal(1u, SendInput(1, &input, sizeof(Input)), "key input sent");
     }
 
     /// <summary>Text as an IME or the emoji panel types it: each UTF-16 unit through VK_PACKET.</summary>
     public void Type(string text) {
-        Assert.True(Foreground, "text goes to the law's window only");
+        Keyboard();
         foreach (var c in text) {
             foreach (var flags in new[] { 4u, 6u }) {
                 var input = new Input { Type = 1, Key = new KeyInput { Scan = c, Flags = flags } };
@@ -199,6 +208,23 @@ public sealed unsafe partial class WinDesk : IDisposable {
     public void Resize(int width, int height) => Assert.True(SetWindowPos(Window, 0, 0, 0, width, height, 0x16) != 0, "the window is resized");
     public void Place(int x, int y) => Assert.True(SetWindowPos(Window, -1, x, y, 0, 0, 0x11) != 0, "the window is moved");
     public void Show(int how) => _ = ShowWindow(Window, how);
+
+    /// <summary>The other top-level windows of this window's thread, which Windows made for it: the IME's.</summary>
+    public (nint Window, string Class)[] Companions {
+        get {
+            var found = new List<(nint, string)>();
+            var thread = GetWindowThreadProcessId(Window, null);
+            var name = stackalloc char[64];
+            for (nint at = 0; (at = FindWindowExW(0, at, null, null)) != 0;) {
+                if (at != Window && GetWindowThreadProcessId(at, null) == thread) {
+                    found.Add((at, new string(name, 0, GetClassNameW(at, name, 64))));
+                }
+            }
+            return [.. found];
+        }
+    }
+
+    public static bool Post(nint window, uint message) => PostMessageW(window, message, 0, 0) != 0;
 
     /// <summary>Whether the window's thread answers a message within half a second.</summary>
     public bool Answers => SendMessageTimeoutW(Window, 0, 0, 0, 2, 500, out _) != 0;
@@ -235,6 +261,10 @@ public sealed unsafe partial class WinDesk : IDisposable {
         return n > 0 ? new string(text, 0, n) : "one with no title";
     }
 
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(nint window, uint* process);
+    [DllImport("user32.dll")] static extern nint FindWindowExW(nint parent, nint after, char* kind, char* title);
+    [DllImport("user32.dll")] static extern int GetClassNameW(nint window, char* text, int capacity);
+    [DllImport("user32.dll")] static extern int PostMessageW(nint window, uint message, nuint w, nint l);
     [DllImport("user32.dll")] static extern int GetWindowTextW(nint window, char* text, int capacity);
     [DllImport("user32.dll")] static extern nint GetAncestor(nint window, uint which);
     [StructLayout(LayoutKind.Sequential)] struct Point { public int X, Y; }
