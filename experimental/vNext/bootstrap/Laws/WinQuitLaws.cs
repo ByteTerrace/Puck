@@ -91,7 +91,14 @@ public static partial class StubLaws {
         Run(0);
     }
 
-    // The selector waits on its child. Only signal the stub installed in this law's private directory.
+    [DllImport("kernel32.dll")]
+    static extern uint WaitForSingleObject(SafeProcessHandle process, uint milliseconds);
+
+    [DllImport("kernel32.dll")]
+    static extern bool GetExitCodeProcess(SafeProcessHandle process, out uint code);
+
+    // The selector started the child, so keep its handle and read its exit status as Os.run_program does.
+    // Only signal the stub installed in this law's private directory.
     static void QuitSelected(string exe) {
         var found = false;
         foreach (var p in Process.GetProcessesByName("puck")) {
@@ -105,9 +112,11 @@ public static partial class StubLaws {
                     continue;
                 }
                 found = true;
+                var handle = p.SafeHandle;
                 RequestQuit(p.Id);
-                Assert.True(p.WaitForExit(20_000), $"the selected {exe} exits");
-                Assert.Equal(0, p.ExitCode, $"the selected {exe} exits cleanly even if it never became ready");
+                Assert.Equal(0u, WaitForSingleObject(handle, 20_000), $"the selected {exe} exits");
+                Assert.True(GetExitCodeProcess(handle, out var code), $"read the selected {exe}'s exit code");
+                Assert.Equal(0u, code, $"the selected {exe} exits cleanly even if it never became ready");
             }
         }
         Assert.True(found, $"the selector is running {exe}");
