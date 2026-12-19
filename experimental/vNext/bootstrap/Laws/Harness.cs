@@ -217,8 +217,8 @@ public static class MappedModules {
 }
 
 public static class Slice {
-    // The world that a replay is of (spec/input.md §1): a federation of 32 × 0x01, no maker, the family 'slice', its nonce zero.
-    public static Identity Of { get; } = new(new Digest(Enumerable.Repeat((byte)1, 32).ToArray()), default, "slice", new string('0', 32));
+    // The world that a replay is of (spec/input.md §1): the test root's federation, no maker, the family 'slice', its nonce zero.
+    public static Identity Of { get; } = new(Digest.Of(Convert.FromHexString(Releases.Root)), default, "slice", new string('0', 32));
     public static Digest World { get; } = Of.World;
 
     // shape.tick on the reference evaluator: vel = vel × drag + dir × accel - clamp(vel, -unit, unit), unit one raw step, so
