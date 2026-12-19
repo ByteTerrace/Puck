@@ -277,6 +277,8 @@ public static class Verifier {
                     break;
                 case Binary { Op: Arith.Div or Arith.Rem } b when !b.A.Type.IsFloat: {
                     var (low, high, notZero) = Known(b.B);
+                    Require.That(f.Effect != Effect.Gpu || b.Op != Arith.Rem || !b.A.Type.IsSigned || low > 0 && Known(b.A).Low >= 0, "PIR11",
+                        $"{Where}: a rem below zero is outside the GPU subset (NVIDIA answers it wrongly); prove {b.A} at least 0 and {b.B} above it");
                     Require.That(notZero, "PIR13", $"{Where}: {Name(instr)} {b.Result} divides by {b.B}, which nothing here proves non-zero; divide by a constant, or by a 'prove {b.B}, low, high, nonzero' of it");
                     if (b.A.Type.IsSigned) {
                         var least = Int.MinOf(b.A.Type.Kind);
@@ -315,9 +317,6 @@ public static class Verifier {
             switch (f.Effect) {
                 case Effect.Gpu:
                     Require.That(!memory, "PIR08", $"{Where}: {Name(instr)} is CPU memory access, which gpu code has none of; pass values through parameters or the push block");
-                    if (instr is Binary { Op: Arith.Rem } b) {
-                        Require.That(!b.A.Type.IsSigned, "PIR11", $"{Where}: a signed rem is outside the GPU subset (NVIDIA answers it wrongly for negative operands); prove the operands non-negative and use u32");
-                    }
                     break;
                 case Effect.Pure or Effect.Floats:
                     Require.That(!memory && instr is not PushLoad, "PIR08", $"{Where}: {Name(instr)} reads or writes memory, and a pure function touches none; pass the values as parameters, or give the function an effect");

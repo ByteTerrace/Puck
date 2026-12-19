@@ -232,7 +232,10 @@ public readonly record struct Range(BigInteger Low, BigInteger High, bool NotZer
         Pir.Arith.Div => Quotients(a, b),
         Pir.Arith.Rem => Remainders(a, b),
         Pir.Arith.And when a.Low >= 0 || b.Low >= 0 => new(0, a.Low >= 0 && b.Low >= 0 ? BigInteger.Min(a.High, b.High) : a.Low >= 0 ? a.High : b.High),
-        Pir.Arith.Or or Pir.Arith.Xor when a.Low >= 0 && b.Low >= 0 => new(0, Ones(BigInteger.Max(a.High, b.High))),
+        // A one set in either stays set, so the result is no less than each: and below zero, or not zero, where either is.
+        Pir.Arith.Or => new(a.Low >= 0 && b.Low >= 0 ? BigInteger.Max(a.Low, b.Low) : BigInteger.Min(a.Low, b.Low),
+            a.High < 0 || b.High < 0 ? -1 : Ones(BigInteger.Max(a.High, b.High)), a.ExcludesZero || b.ExcludesZero),
+        Pir.Arith.Xor when a.Low >= 0 && b.Low >= 0 => new(0, Ones(BigInteger.Max(a.High, b.High))),
         Pir.Arith.Shr when b.Low >= 0 && b.High < 128 => Corners(a, b, (x, n) => x >> (int)n),
         Pir.Arith.Shl when a.Low >= 0 && b.Low >= 0 && b.High < 128 => new(a.Low << (int)b.Low, a.High << (int)b.High),
         _ => Any,
