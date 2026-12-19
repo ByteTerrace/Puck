@@ -1,0 +1,11 @@
+machine: 2060
+law: stub/play-trace
+os: Microsoft Windows 10.0.26300
+processor: Intel64 Family 6 Model 158 Stepping 10, GenuineIntel
+commit: fffa1bc0f88f13e4a2340b24470b42208ee391ba
+lines: 600
+sha256: 2df3d1f11d3e5b540e52328ee8b63ab21618396d9df556270f6ac2b053eaf0e8
+world plan: e45127205487fe8e598e3102b12b9ec33ebb27374462fe5f853c39bb2f25c4f9
+node plan: 5a88170f389692ebb6c1706a2f9383c63bb0d4be156786110cb8b550cd081214
+stub: b3389b0868c79a68c0d413b2e8240b6812f9b088c96b2f517bacb23d5fd7b0a8
+recording: ed4dee68104cb593ec088a826bee5a22c451e90afea39811502160b2e0fe4b36

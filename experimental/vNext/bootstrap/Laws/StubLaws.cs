@@ -1415,9 +1415,13 @@ public static partial class StubLaws {
         if (plain.Count == 0) {
             throw new LawFailure($"not run: the node gave no per-tick lines for the recorded world (the node job's side: its per-tick log, and its HostTable hash since entry 27); it said: {(said.Trim().Length == 0 ? "nothing" : said)}");
         }
+        (string, string)[] made = [("node plan", NodeLaws.Product.Plan.Hash.ToString()), ("stub", Hex(Digest.Of(File.ReadAllBytes(Linked.Value)))), ("recording", Hex(Digest.Of(tape)))];
+        M2.Record($"slice-{first.Plan.Hash}", "stub/play-trace", plain, [("world plan", first.Plan.Hash.ToString()), .. made]);
         var model = NodeLaws.Model(Slice.World, recording, new NodeLaws.Leg(0, first, "0.004")).Skip(1).Select(Line).ToList();
         Assert.Equal(string.Join('\n', model), string.Join('\n', plain), "every tick of the replay is the model's, over the real plans");
         var switched = Ticks("--switch", Trace.SwitchAt.ToString(System.Globalization.CultureInfo.InvariantCulture), Hex(constant.Plan.Hash));
+        M2.Record($"slice-{first.Plan.Hash}-switch{Trace.SwitchAt}-{constant.Plan.Hash}", "stub/play-trace", switched,
+            [("world plan", first.Plan.Hash.ToString()), ("switch", $"{Trace.SwitchAt} {constant.Plan.Hash}"), .. made]);
         var withSwitch = NodeLaws.Model(Slice.World, recording, new NodeLaws.Leg(0, first, "0.004"), new NodeLaws.Leg(Trace.SwitchAt, constant, "0.006")).Skip(1).Select(Line).ToList();
         if (switched.Count > (int)Trace.SwitchAt && switched[(int)Trace.SwitchAt - 1] == model[(int)Trace.SwitchAt - 1]) {
             throw new LawFailure("not run: the node does not yet take a boot world's scheduled switches (the node job's side)");
