@@ -300,7 +300,7 @@ export fn launch(target: ptr, host: ptr, arena: ptr, boot: ptr) -> u32 {
 ```
 
 Use `0x` for hexadecimal integers. Pointer offsets count bytes. `address` also accepts a constant table.
-Inside quoted text, `\n`, `\r`, `\t`, `\0`, `\"` and `\\` give newline, carriage return, tab, zero, quote and backslash.
+Inside quoted text, `\n`, `\r`, `\t`, `\0`, `\"` and `\\` give newline, carriage return, tab, zero, quote and backslash, and `\x00` to `\x7f` a byte.
 Extra arguments to a variadic foreign call are integers, bools or pointers. A Linux example uses a versioned import.
 
 ```puck
@@ -641,7 +641,7 @@ For example, `sat(round(old.pos))` rounds a fixed vector to whole numbers and sa
 
 | Codes | About |
 |---|---|
-| `L001` `L002` `L003` | a character outside the language; a number with a suffix; an unclosed string |
+| `L001` `L002` `L003` `L004` | a character outside the language; a number with a suffix; an unclosed string; a backslash before what it gives no meaning |
 | `S001` `S002` `S003` `S004` | a missing token; a stray one; a word of the language as a name; no item or world begins here |
 | `S005` `S006` `S007` `S008` `S009` `S010` | a `while` without `bound`; nesting past 200; `&&` for `and`; chained comparisons; a file past 1,048,576 characters, which is refused whole and has no fix; two operators whose order only parentheses say |
 | `N001` `N002` `N003` `N004` | an unknown name, with the nearest; a name used twice, or a function named `tick` or `migrate` as those blocks are; a second tick, state, pass or stage; an unknown module |

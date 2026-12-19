@@ -604,6 +604,11 @@ public sealed partial class Checker {
                 continue;
             }
             i++;
+            if (text[i] == 'x' && i + 2 < end && byte.TryParse(text.AsSpan(i + 1, 2), System.Globalization.NumberStyles.HexNumber, null, out var one)) {
+                sb.Append((char)one);
+                i += 2;
+                continue;
+            }
             sb.Append(text[i] switch { 'n' => '\n', 'r' => '\r', 't' => '\t', '0' => '\0', var c => c });
         }
         return sb.ToString();
