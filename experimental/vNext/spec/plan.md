@@ -239,7 +239,7 @@ The composer refuses, before anything is published, with the language's diagnost
 | `PLN10` | `no migration from arena {from}; the predecessor was not given to compose, so recompose against the running plan` |
 | `PLN11` | `migration op {i} is {op}, which is not an op or has bytes outside an arena; recompose the plan` |
 | `PLN12` | `import '{name}' of '{module}' is bound to nothing; bind it in the world, or remove the import` |
-| `PLN13` | `'{module}' imports {name}@{want} but the plan binds it to {got}; run 'puckc lock update {name}' or pin the older interface` |
+| `PLN13` | `'{module}' imports {name}@{want} but the plan binds it to {got}; rebuild '{module}' against {got}, or bind the plan to {want}` |
 | `PLN14` | `the export key '{key}' is declared twice; rename one` |
 | `PLN15` | `port '{port}' expects {want} but '{source}' exports {got}; make both sides use the same record type` |
 | `PLN16` | `sampled port '{port}' has capacity {c}; a sampled port holds one record: capacity 1 and max bytes its record's size` |

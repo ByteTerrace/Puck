@@ -246,14 +246,14 @@ The example installs one entry into a HostTable whose header and other slots the
 
 ```puck
 module Launch
-foreign puck { fn run(host: ptr, arena: ptr) -> u32 }
+foreign puck { fn run(host: ptr, arena: ptr, boot: ptr) -> u32 }
 cell last
 fn log(bytes: ptr, count: u64) {
   store(u64, address(last), count)
 }
-export fn launch(target: ptr, host: ptr, arena: ptr) -> u32 {
+export fn launch(target: ptr, host: ptr, arena: ptr, boot: ptr) -> u32 {
   store(ptr, host + 56, address(log))
-  return run(target, host, arena)
+  return run(target, host, arena, boot)
 }
 ```
 

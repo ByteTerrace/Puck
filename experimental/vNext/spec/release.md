@@ -128,7 +128,7 @@ next launch resumes from the last checkpoint kept or, with none, at genesis with
 To start a world of a family for the first time, the stub draws
 its nonce, computes the WorldId, and writes the line before it calls `run`. From then on a restart, a switch or a stub's
 update finds the line and puts the same WorldId in the boot record (`spec/abi.md` §1). A world started from a
-recording or a checkpoint has no line: that record carries its WorldId. The selector keeps the lines as it finds them.
+recording, or resumed from a replay's checkpoint by `--from`, has no world line: that record carries its WorldId. A `checkpoint` line always names a world line. The selector keeps the lines as it finds them.
 
 A replay is a way of running, not installed state, so it is an argument and never a line: `puck run <store> [<server>]
 --play <family> <recording> [--switch <tick> <plan>]... [--from <checkpoint>]`, once per family. The stub checks the recording in the store
@@ -137,7 +137,8 @@ WorldId and the scheduled switches in that family's boot world (`spec/abi.md` §
 world line, so the next plain run is the installed world again. A switch is the authority's decision and not a
 command, so a replay that includes a hot update names it with `--switch`, ticks ascending; every plan it names must be in
 the store, or the run is refused before it starts. Every machine that replays the same arguments switches at the same tick,
-so their hashes agree across the update. `--record` keeps what the seats of the worlds that are not played do, as recordings
+so their hashes agree across the update, provided each scheduled plan is prepared by its tick: a replay does not yet wait
+for a late preparation, which is refused `NOD15` and leaves the old plan running on that machine alone (open). `--record` keeps what the seats of the worlds that are not played do, as recordings
 (`spec/input.md` §2). A replay that ends says its checkpoint in the log and keeps no line; `--from`
 names it, and the replay resumes after its tick with the recording's next tick, the switches it names at or before that
 tick behind it. The checkpoint must be in the store, whole, of the recording's world, with its plan and snapshot in the

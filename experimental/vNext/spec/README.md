@@ -68,7 +68,7 @@ language's one page) is the lead's, from `../design/syntax/form-a.md`.
 | 15 | HTTP/1.1; head long-poll; objects with ranges; compare-and-swap; build associations; reports | channel.md |
 | 16 | Budgets proved by the composer, node pools reserved at boot, commit at prepare, the driver's real requirements, outside memory measured | budget.md |
 | 17 | GPU safety: inlined calls, no signed remainder, disjoint writes, derived barriers, `spirv-val`, register statistics at prepare | frame.md §2, §4; pir.md §4 |
-| 18 | Vulkan 1.3, dynamic rendering, synchronization2, present timing by `present_id`/`present_wait`, a platform thread | frame.md §1, §5, §6 |
+| 18 | Vulkan 1.3, dynamic rendering, synchronization2, present timing by `present_id2`/`present_wait2` and `VK_EXT_present_timing`, a platform thread | frame.md §1, §5, §6 |
 | 19 | A resident compiler, caches by interface hash, PIR as in the core design | pir.md; plan.md §1 |
 | 20 | Effects inferred from blocks; floats only to presentation; references as parameters; no heap; fixes as data; form A | pir.md §4 (effects); layout.md §5 (names carry identity); `lang.md` |
 
@@ -100,7 +100,7 @@ Each is decided by the charter (thin in features, final in shape; determinism; r
 - **The frame program is in our own terms** (formats, usages, accesses), with Vulkan its one executor (frame.md §4).
 - **Form-A triangle** (frame.md §3). The corner order and size match the existing PIR fixture. A scalar source
   program keeps its own field keys and authored push members. Its layout hashes differ from the vector fixtures.
-- **The HostTable v1's 28 entries**, its header with platform, ISA and capabilities (abi.md §5).
+- **The HostTable v1's entries**, its header with platform, ISA and capabilities (abi.md §5).
 - **Text formats for the install record, certificates, build associations and reports**, in the manifest's style
   (release.md, channel.md, input.md).
 

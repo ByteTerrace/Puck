@@ -4,7 +4,7 @@ The channel's interface (choice 15): HTTP/1.1 over plain sockets, with integrity
 the transport. It realises choice 15's endpoints with HTTP's own standard mechanisms wherever one fits (the owner's
 14:36 ruling: reuse before inventing): conditional requests (RFC 9110 §13) for compare-and-swap and for the long-poll,
 `Prefer: wait` (RFC 7240 §4.3) for the long-poll's duration, byte ranges (RFC 9110 §14) for partial fetches, and
-`immutable` (RFC 8246) for objects. Messages follow RFC 9112. The server is P3's C# bootstrap tool, on developer
+`immutable` (RFC 8246) for objects. Messages follow a restricted profile of RFC 9112: no transfer coding, every body sized by `Content-Length` (below). The server is P3's C# bootstrap tool, on developer
 machines, never on players; the node serves its own store once the language holds. The message reader and writer the
 vectors use are `bootstrap/Formats/Http.cs`.
 

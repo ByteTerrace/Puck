@@ -1,4 +1,4 @@
-Outside references for ECDSA P-384 with SHA-384 (law std/p384-verify), retrieved 2026-12-19.
+Outside references for ECDSA P-384 with SHA-384 (law std/p384-references), retrieved 2026-12-19.
 
 cavp-sigver-p384-sha384.rsp
   NIST CAVP, FIPS 186-4 ECDSA test vectors, SigVer.rsp: its header and its [P-384,SHA-384] section (15 cases), as published.

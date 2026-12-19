@@ -12,7 +12,7 @@ import Bytes
 import Http
 import Gates
 
-// SHA-256(tag("puck.host.v1") ‖ the table's text), spec/abi.md §5; law stub/host-hash checks it against Formats.
+// SHA-256(tag("puck.host.v1") ‖ the table's text), spec/abi.md §5; law stub/host-interface checks it against Formats.
 const interface: [u8; 32] = (95, 228, 11, 148, 169, 229, 116, 157, 205, 128, 220, 173, 206, 158, 19, 181, 47, 214, 201, 104, 88, 206, 117, 237, 3, 124, 40, 1, 117, 202, 96, 238)
 
 // state: 0 the store's root (ptr), 8 sealed (u32), 16 the handle table (ptr, 256 entries of 16 bytes), 24 the next

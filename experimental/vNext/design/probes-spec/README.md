@@ -50,19 +50,19 @@ The edit adds `spin: fixed = 0` and updates it by `stick.x * 0.01` after the mot
    (80,80,16) into the fresh defaults. The new spin at [96,104) stays zero. At this point all 4096 bytes
    match the predecessor, which remains untouched. There are no prev copies (plan §§4, 6).
 4. Clear [0,6) and apply the new command. The fixed axes are −65536 and 32769. Raw velocity (262,0)
-   becomes (−26,131), position (262,0) becomes (236,131), and spin becomes −655. The entire arena is
+   becomes (−27,131), position (262,0) becomes (235,131), and spin becomes −655. The entire arena is
    zero except the command and these bytes starting at 64, grouped as x, y, vx, vy, spin.
 
    ```text
-   ec00000000000000 8300000000000000 e6ffffffffffffff 8300000000000000 71fdffffffffffff
+   eb00000000000000 8300000000000000 e5ffffffffffffff 8300000000000000 71fdffffffffffff
    ```
 
 5. Hash the single 4096-byte block. Layout §9 uses the new sim hash and input §3 uses the new full plan
    hash and all 61 input bytes, including the switch. The independently calculated values are pinned in the law.
 
    ```text
-   block  af6df75fdc0458ac78ca2ebf8961a3befd734d840e744267157a4ba6f8c218c1
-   state  d6fb7d672b0ea7eae34528affcd5383331e211e572466ca1fae880b0d2816cf5
+   block  a48f557e47c1a2cd5c96691df5499f6a95abcaa8a54721d69d8a091fd27f4e5a
+   state  b007860b8c3dbe4a8596e66c679812d3a8ae33fea241d8998d3832afafdeb3d4
    chain  1c9199b164c40693f833a09ab4d8255c185398e61030a6d7eb2cd3a4f1267364
    ```
 

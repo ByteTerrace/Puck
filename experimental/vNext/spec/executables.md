@@ -1,7 +1,7 @@
 # Executables
 
-The stub is the only program the OS starts (choice 13, `release.md` §5), so it is the only product written in an OS
-executable format: PE32+ for Windows (P3's writer) and ELF64 for Linux (`bootstrap/Executables/ElfWriter.cs`). Both
+The selector and the stub are the only programs the OS starts (the selector launches the stub, which maps every other
+product as PKM; choice 13, `release.md` §4 and §5), so they are the only products written in an OS executable format: PE32+ for Windows (P3's writer) and ELF64 for Linux (`bootstrap/Executables/ElfWriter.cs`). Both
 writers take one record, `ExecutableImage` (`bootstrap/Executables/ExecutableImage.cs`), which the compiler (P1)
 produces; the record is the definition, and this file says what the writers make of it and what they refuse.
 
