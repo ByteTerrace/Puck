@@ -55,7 +55,8 @@ struct World {
   current: u32     // the running generation
   tick: u64 chain: [u8; 32] hash: [u8; 32]
   marks: [Mark; 64]
-  began: u64 since: u64  // a host time, and the tick that was due then
+  began: u64 since: u64  // a host time, and the tick the world had then: the next was due
+  origin: u64      // when tick 0 would have been due at this rate, for the frame: one word, so never half written
   recording: [u8; 32] played: u64
   generations: [Generation; 3] numbered: u64
   rings: [Ring; 2]
@@ -632,8 +633,7 @@ fn change(host: Host, node: &State, w: &World, a: &Generation, b: &Generation, t
   compute(&w, &b, t, out, length, true, if same then 1 else 0)
   published(host, &node, &w, t)
   if Plans.rate_of(index(&a)) != Plans.rate_of(index(&b)) {
-    w.began = due(&w, &a)
-    w.since = t
+    paced(&w, &b, due(&w, &a), t)
   }
   b.state = 2
   w.current = w.candidate.generation
@@ -671,6 +671,13 @@ fn due(w: &World, g: &Generation) -> u64 {
   return wrap(w.began + (w.tick - w.since) * 1000000000 / max(u64(Plans.rate_of(index(&g))), 1))
 }
 
+// The world's ticks are counted from here on: the one after t is due at the host time at.
+fn paced(w: &World, g: &Generation, at: u64, t: u64) {
+  w.began = at
+  w.since = t
+  w.origin = wrap(at - (t + 1) * 1000000000 / max(u64(Plans.rate_of(index(&g))), 1))
+}
+
 // Runs the ticks a world has due, and gives when its next is. Eight in one turn at most, so a world that fell behind holds
 // back no other; a quarter second behind, it goes on from now.
 fn turn(host: Host, node: &State, w: &World, now: u64) -> u64 {
@@ -686,8 +693,7 @@ fn turn(host: Host, node: &State, w: &World, now: u64) -> u64 {
   if w.state != 2 { return never }
   let next = due(&w, &w.generations[min(w.current, 2)])
   if next < now and wrap(now - next) > 250000000 {
-    w.began = now
-    w.since = w.tick
+    paced(&w, &w.generations[min(w.current, 2)], now, w.tick)
   }
   return next
 }
@@ -697,8 +703,7 @@ fn activate(host: Host, node: &State, w: &World, now: u64) {
   let first = min(w.candidate.generation, 2)
   w.current = first
   w.generations[first].state = 2
-  w.began = now
-  w.since = w.tick
+  paced(&w, &w.generations[first], now, w.tick)
   let was = exchange(u64, address(w.shown), w.generations[first].number << 2 | u64(first))
   w.state = 2
   w.candidate.at = w.tick
@@ -968,7 +973,7 @@ export fn stop(host: Host, node: &State) {
 
 // The frame thread's side. watch, then scene each frame: the number of the plan to draw, 0 for none yet, with what the frame
 // needs at out. After the last use of any older scene, drawn says so, and its memory may go.
-struct Scene { region: ptr schema: ptr frame: ptr present: u32 rate: u32 }
+struct Scene { region: ptr schema: ptr frame: ptr present: u32 rate: u32 origin: u64 }
 
 export fn watch(node: &State, i: u32, on: bool) {
   let was = exchange(u32, address(node.worlds[min(i, worlds_most - 1)].watched), if on then 1 else 0)
@@ -986,6 +991,7 @@ export fn scene(node: &State, i: u32, out: &Scene) -> u64 {
   let shown = node.worlds[w].shown
   if shown == 0 { return 0 }
   draw(&node.worlds[w].generations[min(shown & 3, 2)], &out)
+  out.origin = node.worlds[w].origin
   return shown >> 2
 }
 
@@ -1171,7 +1177,7 @@ export fn frame_thread(host: Host, node: &State, argument: u64) -> u32 {
   var held: u64 = 0
   while node.control == 0 bound 4294967295 {
     let number = scene(&node, 0, &Scene(s))
-    let now = Frames.frame(host, window_area(), number, Scene(s).region, Scene(s).schema, Scene(s).frame, Scene(s).present, Scene(s).rate)
+    let now = Frames.frame(host, window_area(), number, Scene(s).region, Scene(s).schema, Scene(s).frame, Scene(s).present, Scene(s).rate, Scene(s).origin)
     if now != 0 and now != held {
       held = now
       drawn(host, &node, 0, held)

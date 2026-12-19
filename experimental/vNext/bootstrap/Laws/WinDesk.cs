@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
+using Puck.Compiler;
 using Puck.Formats;
 
 namespace Puck.Laws;
@@ -62,6 +63,7 @@ public sealed unsafe partial class WinDesk : IDisposable {
     })];
 
     WinDesk(params string[] args) {
+        _ = SetThreadDpiAwarenessContext(-4);     // per monitor, v2: this thread sees the pixels the window sees
         _ = GetCursorPos(out cursor);
         process = StubLaws.Start(args);
         process.OutputDataReceived += (_, e) => {
@@ -92,13 +94,14 @@ public sealed unsafe partial class WinDesk : IDisposable {
     }
 
     /// <summary>The installed slice, as a player starts it: the Scheduler ticks it and gpu presents it.</summary>
-    public static WinDesk Slice() {
+    public static WinDesk Slice(Compiled? other = null) {
         Needs();
         var node = MappedModules.Node.Value;
         var plan = node.Worlds.Single(w => w.World == "Windows").Plan;
-        var world = Slices.First.Worlds.Single().Plan;
+        var slice = other ?? Slices.First;
+        var world = slice.Worlds.Single().Plan;
         var store = new StoreDirectory();
-        store.Put(node.Products.Concat(Slices.First.Products));
+        store.Put(node.Products.Concat(slice.Products));
         var release = new Manifest("test", 1, default, new[] { new Role("linux", default, 0), new Role("win", default, 0) },
             new[] { new Role("win", plan.Hash, (ulong)plan.Encode().Length) },
             new[] { new Role("slice", world.Hash, (ulong)world.Encode().Length) }, Seq<Product>.Empty, default, P384Signature.PlaceholderHex);
@@ -145,6 +148,25 @@ public sealed unsafe partial class WinDesk : IDisposable {
         }
     }
 
+    /// <summary>Just inside the bottom right corner of the frame, which resizes the window.</summary>
+    public (int X, int Y) Corner {
+        get {
+            _ = GetWindowRect(Window, out var r);
+            var client = default(Rect);
+            _ = GetClientRect(Window, out client);
+            var p = new Point { X = client.Right, Y = client.Bottom };
+            _ = ClientToScreen(Window, ref p);
+            return ((p.X + r.Right) / 2, (p.Y + r.Bottom) / 2);
+        }
+    }
+
+    public (int Width, int Height) Client {
+        get {
+            _ = GetClientRect(Window, out var r);
+            return (r.Right, r.Bottom);
+        }
+    }
+
     public bool Foreground => GetForegroundWindow() == Window;
 
     /// <summary>Clicks the window, which gives it the keyboard, and lets its events pass.</summary>
@@ -177,15 +199,24 @@ public sealed unsafe partial class WinDesk : IDisposable {
         Assert.Equal(1u, SendInput(1, &input, sizeof(Input)), "mouse input sent");
     }
 
+    // Keys go to the law's window and to no other program.
+    void Keyboard() {
+        if (!Foreground) {
+            throw new LawFailure($"not run: the foreground went to {Title(GetForegroundWindow())}");
+        }
+    }
+
     public void Key(ushort key, bool down) {
-        Assert.True(!down || Foreground, "keys go to the law's window only");
+        if (down) {
+            Keyboard();
+        }
         var input = new Input { Type = 1, Key = new KeyInput { Key = key, Scan = (ushort)MapVirtualKeyW(key, 0), Flags = down ? 0u : 2u } };
         Assert.Equal(1u, SendInput(1, &input, sizeof(Input)), "key input sent");
     }
 
     /// <summary>Text as an IME or the emoji panel types it: each UTF-16 unit through VK_PACKET.</summary>
     public void Type(string text) {
-        Assert.True(Foreground, "text goes to the law's window only");
+        Keyboard();
         foreach (var c in text) {
             foreach (var flags in new[] { 4u, 6u }) {
                 var input = new Input { Type = 1, Key = new KeyInput { Scan = c, Flags = flags } };
@@ -197,6 +228,23 @@ public sealed unsafe partial class WinDesk : IDisposable {
     public void Resize(int width, int height) => Assert.True(SetWindowPos(Window, 0, 0, 0, width, height, 0x16) != 0, "the window is resized");
     public void Place(int x, int y) => Assert.True(SetWindowPos(Window, -1, x, y, 0, 0, 0x11) != 0, "the window is moved");
     public void Show(int how) => _ = ShowWindow(Window, how);
+
+    /// <summary>The other top-level windows of this window's thread, which Windows made for it: the IME's.</summary>
+    public (nint Window, string Class)[] Companions {
+        get {
+            var found = new List<(nint, string)>();
+            var thread = GetWindowThreadProcessId(Window, null);
+            var name = stackalloc char[64];
+            for (nint at = 0; (at = FindWindowExW(0, at, null, null)) != 0;) {
+                if (at != Window && GetWindowThreadProcessId(at, null) == thread) {
+                    found.Add((at, new string(name, 0, GetClassNameW(at, name, 64))));
+                }
+            }
+            return [.. found];
+        }
+    }
+
+    public static bool Post(nint window, uint message) => PostMessageW(window, message, 0, 0) != 0;
 
     /// <summary>Whether the window's thread answers a message within half a second.</summary>
     public bool Answers => SendMessageTimeoutW(Window, 0, 0, 0, 2, 500, out _) != 0;
@@ -233,6 +281,10 @@ public sealed unsafe partial class WinDesk : IDisposable {
         return n > 0 ? new string(text, 0, n) : "one with no title";
     }
 
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(nint window, uint* process);
+    [DllImport("user32.dll")] static extern nint FindWindowExW(nint parent, nint after, char* kind, char* title);
+    [DllImport("user32.dll")] static extern int GetClassNameW(nint window, char* text, int capacity);
+    [DllImport("user32.dll")] static extern int PostMessageW(nint window, uint message, nuint w, nint l);
     [DllImport("user32.dll")] static extern int GetWindowTextW(nint window, char* text, int capacity);
     [DllImport("user32.dll")] static extern nint GetAncestor(nint window, uint which);
     [StructLayout(LayoutKind.Sequential)] struct Point { public int X, Y; }
@@ -241,6 +293,7 @@ public sealed unsafe partial class WinDesk : IDisposable {
     [StructLayout(LayoutKind.Sequential)] struct KeyInput { public ushort Key, Scan; public uint Flags, Time; public nuint Extra; }
     [StructLayout(LayoutKind.Explicit)] struct Input { [FieldOffset(0)] public uint Type; [FieldOffset(8)] public MouseInput Mouse; [FieldOffset(8)] public KeyInput Key; }
 
+    [DllImport("user32.dll")] static extern nint SetThreadDpiAwarenessContext(nint context);
     [DllImport("user32.dll")] static extern uint SendInput(uint count, Input* inputs, int size);
     [DllImport("user32.dll")] static extern int SetCursorPos(int x, int y);
     [DllImport("user32.dll")] static extern int GetCursorPos(out Point p);

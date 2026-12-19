@@ -147,7 +147,7 @@ public static unsafe class GpuLinuxLaws {
             byte[] clear = [Srgb(pass.Clear[0]), Srgb(pass.Clear[1]), Srgb(pass.Clear[2])];
             byte[] Draw(nint region, uint alpha) {
                 Assert.Equal(16L, s.Os.Gpu("begin_view", s.Os.Table, s.Gpu), "begin_view");
-                Assert.Equal(0L, s.Os.Gpu("execute", s.Os.Table, s.Gpu, 0, region, alpha, 16), "execute");
+                Assert.Equal(0L, s.Os.Gpu("execute", s.Os.Table, s.Gpu, 0, region, (7 << 16) + alpha, 16), "execute");
                 var px = (nint)s.Os.Gpu("end_view", s.Os.Table, s.Gpu);
                 Assert.True(px != 0, "end_view gives the pixels");
                 return new ReadOnlySpan<byte>((void*)px, 256 * 256 * 4).ToArray();
@@ -174,7 +174,7 @@ public static unsafe class GpuLinuxLaws {
             // a slot of another schema is not read (spec/layout.md §10): FRM09, and no present fields drawn
             var foreign = Region((0, 0), (0.5, 0.5), true, Digest.Of([1, 2, 3]));
             Assert.Equal(16L, s.Os.Gpu("begin_view", s.Os.Table, s.Gpu), "begin_view");
-            Assert.Equal(3L, s.Os.Gpu("execute", s.Os.Table, s.Gpu, 0, foreign, 32768, 16), "execute refuses a slot of another schema (3, FRM09)");
+            Assert.Equal(3L, s.Os.Gpu("execute", s.Os.Table, s.Gpu, 0, foreign, (7 << 16) + 32768, 16), "execute refuses a slot of another schema (3, FRM09)");
             var dpx = (nint)s.Os.Gpu("end_view", s.Os.Table, s.Gpu);
             var d = new ReadOnlySpan<byte>((void*)dpx, 256 * 256 * 4).ToArray();
             Near(d, clear, 0.25, 0.25 - 1 / 60.0, "another schema: no shape");
@@ -247,7 +247,7 @@ public static unsafe class GpuLinuxLaws {
                 Volatile.Write(ref frame, f);
                 var t = (uint)s.Os.Gpu("begin_frame", s.Os.Table, s.Gpu);
                 if (t != 0xFFFFFFFF) {
-                    Assert.Equal(0L, s.Os.Gpu("execute", s.Os.Table, s.Gpu, 0, region, (f * 655) % 65536, t), $"frame {f}: execute");
+                    Assert.Equal(0L, s.Os.Gpu("execute", s.Os.Table, s.Gpu, 0, region, (7 << 16) + ((f * 655) % 65536), t), $"frame {f}: execute");
                     var r = s.Os.Gpu("present", s.Os.Table, s.Gpu);
                     Assert.True(r is 0 or 2, $"frame {f}: present gave {r}");
                     shown++;
@@ -279,7 +279,8 @@ public static unsafe class GpuLinuxLaws {
             // where the surface reports it, else the present observations' median interval. Under variable refresh there is
             // no refresh to miss, so the frame thread's own target, the plan's rate (60).
             var compositorName = Compositor();
-            var (refreshDuration, refreshInterval) = (*(ulong*)(g + 240), *(ulong*)(g + 248));
+            var refreshDuration = (ulong)s.Os.Gpu("display_cycle", g);
+            var refreshInterval = s.Os.Gpu("display_mode", g) switch { 2 => ulong.MaxValue, 1 => refreshDuration, _ => 0UL };
             // VkSwapchainTimingPropertiesEXT: an interval equal to the duration is fixed refresh, UINT64_MAX variable, 0 unknown
             var (variable, how) = refreshInterval == ulong.MaxValue ? (true, "present timing: refreshInterval UINT64_MAX")
                 : refreshInterval != 0 && refreshInterval == refreshDuration ? (false, "present timing: refreshInterval equals refreshDuration")
@@ -424,7 +425,7 @@ public static unsafe class GpuLinuxLaws {
             Assert.Equal(1u, *(uint*)(s.Gpu + 16384 + 24), "one frame allocation, for alias group 0, in program slot 0");
             Assert.Equal(16L, s.Os.Gpu("offscreen", s.Os.Table, s.Gpu, 256, 256), "an offscreen target");
             Assert.Equal(16L, s.Os.Gpu("begin_view", s.Os.Table, s.Gpu), "begin_view");
-            Assert.Equal(0L, s.Os.Gpu("execute", s.Os.Table, s.Gpu, 0, region, 0, 16), "execute");
+            Assert.Equal(0L, s.Os.Gpu("execute", s.Os.Table, s.Gpu, 0, region, 7 << 16, 16), "execute");
             Assert.Equal(0L, s.Os.Gpu("copy_resource", s.Os.Table, s.Gpu, 0, 0, Access.ColorWrite), "copy_resource");
             var px = (nint)s.Os.Gpu("end_view", s.Os.Table, s.Gpu);
             Assert.True(px != 0, "end_view");
@@ -531,7 +532,7 @@ public static unsafe class GpuLinuxLaws {
             for (var f = 0; f < Frames; f++) {
                 var number = 1 + (f / Every);
                 var program = digests + (number % 2 == 1 ? 0 : 32);
-                var now = os.Frames("frame", os.Table, area, number, region, digests + 64, program, 16, 60);
+                var now = os.Frames("frame", os.Table, area, number, region, digests + 64, program, 16, 60, 0);
                 if (now != last) {
                     held.Add((f, now));
                     last = now;

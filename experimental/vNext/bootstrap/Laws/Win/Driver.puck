@@ -83,7 +83,7 @@ export fn run(table: ptr, arena: ptr, boot: ptr) -> u32 {
 // The scratch pool holds a gpu block followed by the os block, a 256-event ring, a present region and a
 // result block. Keep the measured values as one object after the workers stop, never log on the frame thread.
 const report: u64 = 81920
-const report_bytes: u64 = 12288
+const report_bytes: u64 = 53248  // from 12288 what present n cost, 128 bytes each from n = 1 (gpu.puck, costs); at 51200 the display
 const region: u64 = 77824
 const ring: u64 = 69632
 const os: u64 = 65536
@@ -107,31 +107,31 @@ fn frames(host: Host, gpu: ptr, arena: ptr) -> u32 {
   store(u64, out + 256, host.now_ns())
   for f in 0..count bound 300 {
     store(u32, arena + 24, f)
-    let scans = load(u32, gpu + 232)
+    let moment = Gpu.pace(host, gpu)
     let t = Gpu.begin_frame(host, gpu)
     if t != 0xFFFFFFFF {
       let alpha: u32 = if test == 3 then (f * 655) % 65536 else 32768
-      if Gpu.execute(host, gpu, 0, gpu + region, alpha, t) != 0 { return 1 }
+      if Gpu.execute(host, gpu, 0, gpu + region, wrap((load(u64, gpu + region + 72) << 16) + u64(alpha)), t) != 0 { return 1 }
       let r = Gpu.present(host, gpu)
       if r != 0 and r != 2 { return 2 }
       if r == 2 { store(u32, out + 212, wrap(load(u32, out + 212) + 1)) }
-      // Save each new timestamp by present id before the executor's 64-entry ring wraps.
-      // Local clocks cannot be compared across a swapchain handover.
-      let fresh = min(wrap(load(u32, gpu + 232) - scans), 64)
-      for j in 0..fresh bound 64 {
-        let index = u64(wrap(scans + j) & 63)
-        let id = load(u64, gpu + 15360 + index * 16)
-        if id > 0 and id <= 300 {
-          let sample = out + 7168 + wrap(id - 1) * 16
-          store(u64, sample, load(u64, gpu + 21504 + index * 8))
-          store(u64, sample + 8, load(u64, gpu + 15368 + index * 16))
-        }
-      }
+      keep_costs(gpu, 32)
     }
     store(u64, out + 264 + u64(f) * 8, host.now_ns())
     store(u32, out + 2688 + u64(f) * 4, load(u32, gpu + 212))
   }
   return 0
+}
+
+// The rows of the last presents but the newest so many, whose reports are in by then, before the executor's ring wraps.
+fn keep_costs(gpu: ptr, newest: u64) {
+  let id = load(u64, gpu + 136)
+  for i in 0..48 {
+    let n = wrap(id - newest - u64(i))
+    let row = gpu + 22016 + (n & 63) * 128
+    if n == 0 or n > 300 or load(u64, row) != n { continue }
+    for j in 0..16 { store(u64, gpu + report + 12288 + wrap(n - 1) * 128 + j * 8, load(u64, row + j * 8)) }
+  }
 }
 
 fn device_events(host: Host, gpu: ptr, window: ptr) -> bool {
@@ -179,7 +179,7 @@ fn views(host: Host, gpu: ptr) -> bool {
     store(u32, r + 116, if i == 0 then 1 else 0)
     store(i64, r + 144, 32768)
     store(i64, r + 152, 32768)
-    if Gpu.begin_view(host, gpu) != 16 or Gpu.execute(host, gpu, 0, r, 32768, 16) != 0 { return false }
+    if Gpu.begin_view(host, gpu) != 16 or Gpu.execute(host, gpu, 0, r, 7 * 65536 + 32768, 16) != 0 { return false }
     if test == 5 and Gpu.copy_resource(host, gpu, 0, 0, 1) != 0 { return false }
     let pixels = Gpu.end_view(host, gpu)
     if pixels == null { return false }
@@ -287,6 +287,12 @@ fn session(host: Host, arena: ptr, gpu: ptr, window: ptr) -> bool {
   }
   for i in 0..6 { store(u64, out + 120 + i * 8, load(u64, gpu + 192 + i * 8)) }
   for i in 0..128 { store(u64, out + 4096 + i * 8, load(u64, gpu + 14336 + i * 8)) }
+  if test == 3 { keep_costs(gpu, 0) }
+  store(u64, out + 51200, Gpu.display_cycle(gpu))
+  store(u32, out + 51208, Gpu.display_mode(gpu))
+  store(u64, out + 51216, load(u64, gpu + 30464 + 24))
+  store(u32, out + 51224, load(u32, gpu + 30464 + 44))
+  store(u32, out + 51228, load(u32, gpu + 30464 + 68))
   if test != 3 { store(u32, out + 100, Desktop.pixel(host, window, 400, 222)) }
   Gpu.close(host, gpu)
   host.release(p)

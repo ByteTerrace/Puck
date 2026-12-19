@@ -307,6 +307,9 @@ export fn thread(start: ptr, given: ptr, stack: u64) -> bool {
   return true
 }
 
+// A futex ends within about 50 microseconds of its time (prctl(2), PR_SET_TIMERSLACK), so there is nothing to ask for.
+export fn steady_waits() {}
+
 // Waits while the u32 at at holds expected, up to timeout nanoseconds (0xFFFFFFFFFFFFFFFF: no limit): 0 woken, 1 the
 // value differed, 2 timed out (spec/abi.md §5 wait), by futex(2) FUTEX_WAIT_PRIVATE.
 export fn wait_u32(at: ptr, expected: u32, timeout: u64) -> u32 {
