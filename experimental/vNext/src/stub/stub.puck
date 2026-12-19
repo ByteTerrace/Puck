@@ -1351,7 +1351,9 @@ fn launch(root: ptr, given: ptr, manifest: ptr, named: ptr, sequence: u64, first
   }
   let current = stack(32)
   if u64(named) != 0 { Bytes.copy(current, named, 32) }
+  // The arena the first plan declares, for as long as the process runs: a plan swapped in takes it as it is (spec/abi.md §6).
   var arena = null
+  var arena_bytes: u64 = 0
   var retiring = null
   var reason = first_reason
   for ordinal in 0..4294967295 bound 4294967295 {
@@ -1398,9 +1400,24 @@ fn launch(root: ptr, given: ptr, manifest: ptr, named: ptr, sequence: u64, first
       if refusal < 100 { say_refusal("PKM", refusal) }
       return 1
     }
-    if u64(arena) == 0 { arena = Os.reserve(u64(max(Plan.arena_size(bytes), 64))) }
+    if u64(arena) == 0 {
+      arena_bytes = u64(max(Plan.arena_size(bytes), 64))
+      arena = Os.reserve(arena_bytes)
+      if u64(arena) == 0 {
+        say("refused: the OS refused the arena's pages\n")
+        return 1
+      }
+    }
     if not plain {
-      if Plan.entry_offset(bytes) >= max(Plan.arena_size(bytes), 64) {
+      if u64(Plan.arena_size(bytes)) > arena_bytes {
+        say("refused: the next node plan's arena is ")
+        say_number(u64(Plan.arena_size(bytes)))
+        say(" bytes and this process has ")
+        say_number(arena_bytes)
+        say(" for it; restart the stub into that plan\n")
+        return 1
+      }
+      if u64(Plan.entry_offset(bytes)) + u64(Plan.entry_size(bytes)) > u64(Plan.arena_size(bytes)) {
         say("refused: the entry block lies outside the arena\n")
         return 1
       }

@@ -251,6 +251,8 @@ convention is the OS's (Win64 on Windows, System V on Linux). In v1 callbacks ta
 A node swap closes every gate, waits until the generation's pin count is zero (nested callbacks count once each), parks
 every worker, migrates, and the new node re-registers its gates with `gate` before opening them. A callback that arrives
 while a gate is closed gets the closed value (for example 0 from a window procedure that the OS then defaults).
+The new node has the arena the first one declared, at its address and as it was left, so a plan that declares a larger one is refused before it
+runs (law `stub/arena-bounds`).
 
 **Safe points.** A core thread's body is a `worker` export the stub calls in its own loop. Returning 1 (park) is the
 safe point: the thread is back in the stub, with no return address into the node's code. When every worker has parked,

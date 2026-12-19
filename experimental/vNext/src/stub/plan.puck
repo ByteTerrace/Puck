@@ -85,6 +85,13 @@ export fn entry_offset(plan: ptr) -> u32 {
   return load(u32, plan + at + 32)
 }
 
+// The entry block's bytes.
+export fn entry_size(plan: ptr) -> u32 {
+  let at = entry_fields(plan)
+  if at == 0 { return 0 }
+  return load(u32, plan + at + 36)
+}
+
 // The offset of the budget section's pool count: 8 u64s, the time targets, max worlds and max retiring (spec/budget.md §2).
 fn pools_at(plan: ptr) -> u64 {
   var at = wrap(wrap(32 + u64(load(u32, plan + 16))) + u64(load(u32, plan + 20)))
