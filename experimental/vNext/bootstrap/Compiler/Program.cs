@@ -4,12 +4,15 @@ using Puck.Executables;
 
 namespace Puck.Compiler;
 
-/// <summary>The command line: <c>puckc check | convert | format | reference | build | compose | serve | link</c>.</summary>
+/// <summary>The command line: <c>puckc check | convert | format | ask | reference | build | compose | serve | link</c>.</summary>
 public static class Program {
     const string Usage = """
         puckc check <path>... [--fix] [--json]    read and check the sources; --fix applies each fix that keeps your code
         puckc convert <path>...                   write each old form of the language in the sources as it is now
         puckc format <path>... [--check]          write the sources in their one form, or name those that are not in it
+        puckc ask <name> [<path>... [--and <path>...]...]
+                                                  say what a name is, what is said of it, what it calls and what uses it, by line: Bytes.copy, copy, a type, a
+                                                  field, a module; over all of src and worlds where no path is given
         puckc reference <path>... [--and <path>...]... [--out <dir>] [--all]
                                                   write a page for each module of these programs: what it exports, what is said of it and what uses it;
                                                   with --all the file and line of each use
@@ -36,7 +39,7 @@ public static class Program {
                 case "--subsystem" when args[0] == "link" && i + 1 < args.Length: subsystem = args[++i]; break;
                 case "--product" or "--company" or "--version" or "--version-text" or "--description" when args[0] == "link" && i + 1 < args.Length: identity[args[i]] = args[++i]; break;
                 case "--fix" when args[0] == "check": fix = true; break;
-                case "--and" when args[0] == "reference": programs.Add(paths = []); break;
+                case "--and" when args[0] is "reference" or "ask": programs.Add(paths = []); break;
                 case "--all" when args[0] == "reference": fix = true; break;
                 case "--check" when args[0] == "format": fix = false; break;
                 case "--json" when args[0] == "check": json = true; break;
@@ -46,7 +49,15 @@ public static class Program {
                 default: paths.Add(args[i]); break;
             }
         }
-        if (args.Length == 0 || args[0] is not ("check" or "convert" or "format" or "reference" or "build" or "compose" or "serve" or "link") || paths.Count == 0 || (args[0] == "link" && platform is not ("windows" or "linux"))) {
+        var asked = args is ["ask", ..] && paths.Count > 0 ? programs[0][0] : "";
+        if (asked.Length > 0) {
+            ((List<string>)programs[0]).RemoveAt(0);
+            if (programs[0].Count == 0 && Programs.Home() is { } home) {
+                programs = Programs.All(home);
+                paths = [.. programs[0]];
+            }
+        }
+        if (args.Length == 0 || args[0] is not ("ask" or "check" or "convert" or "format" or "reference" or "build" or "compose" or "serve" or "link") || paths.Count == 0 || (args[0] == "link" && platform is not ("windows" or "linux"))) {
             Console.Error.WriteLine(Usage);
             return 2;
         }
@@ -63,6 +74,9 @@ public static class Program {
             return 2;
         }
         try {
+            if (args[0] == "ask") {
+                return Report(ReferencePages.Ask(programs, asked, Console.WriteLine), false);
+            }
             if (args[0] == "reference") {
                 return Report(ReferencePages.Write(programs, output, fix, p => Console.WriteLine($"wrote {p}")), false);
             }
