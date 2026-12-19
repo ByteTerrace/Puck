@@ -239,3 +239,21 @@ in: bootstrap/Laws/Vectors.cs
 - [.. Sources.SelectMany(s => s())]
 + [.. Sources.SelectMany(s => s()).Where(v => v.Dir != "recording")]
 laws: node/recordings
+
+bug: W34 double the size of the code pool
+in: src/stub/pool.puck
+- let pages = min(wrap(min(bytes, 0xFFFFFFFFFF) + 4095) / 4096, 1048576)
++ let pages = min(wrap(min(bytes, 0xFFFFFFFFFF) + 4095) / 2048, 1048576)
+laws: stub/pools-bounded
+
+bug: W35 give the wrong reason for bad rates
+in: src/node/plans.puck
+- if 50400 % max(p.rate, 1) != 0 or p.rate == 0 { return 1004 }
++ if 50400 % max(p.rate, 1) != 0 or p.rate == 0 { return 1003 }
+laws: node/plans-damaged
+
+bug: W36 allow only a tenth of the requested extra wait
+in: src/stub/http.puck
+- u64(wait) * 1000000000
++ u64(wait) * 100000000
+laws: stub/poll-patience
