@@ -91,9 +91,9 @@ stopped, and how much memory each took. The next run at that commit goes on from
 `--jobs 2` tries two at once; with a display and other work on the machine, leave it at one. A bug marked `withheld:` is never planted: three were in
 when a PC hung, and each names the law that is about it.
 
-Laws share one process. The runner starts up to one law per logical processor (two to sixteen lanes), with slow
-laws first. Hold a shared fixture such as a compiled module in a `Lazy<T>` and keep it safe for concurrent readers.
-`System.GC.HeapHardLimit` in `Laws.csproj` bounds the managed heap at 1 GiB for the fixtures and concurrent work.
+Laws share one process. The runner uses the logical processor count (two to eight lanes), starting laws with longer
+deadlines and slow laws first. Hold shared fixtures in a `Lazy<T>` and keep them safe for concurrent readers.
+`System.GC.HeapHardLimit` in `Laws.csproj` bounds the managed heap at 768 MiB for the fixtures and concurrent work.
 
 Mark a law that takes `Desktop.Turn` or measures performance with `Alone = true` (`Alone: true` in a law source).
 These run one at a time after all lanes finish. `Slow` controls `--fast` independently.

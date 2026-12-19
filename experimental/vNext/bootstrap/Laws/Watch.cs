@@ -9,7 +9,7 @@ internal sealed class Watch {
     public static Law? Current => active.Value?.Law;
 
     public Law Law { get; }
-    public Task<Exception?> Result { get; }
+    public Task Work { get; }
     public Circumstances Around { get; }
     readonly Stopwatch clock = new();
     readonly TimeSpan notice;
@@ -22,20 +22,18 @@ internal sealed class Watch {
         Law = law;
         this.notice = next = notice;
         Around = new(law.Slow);
-        Result = Task.Factory.StartNew(Check, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        Work = Task.Factory.StartNew(Check, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
     }
 
-    Exception? Check() {
+    void Check() {
         active.Value = this;
-        clock.Start();
+        lock (this) clock.Start();
         try {
             Law.Check();
-            return Desktop.Mine ? new LawFailure("it still has the desktop; dispose its turn on the thread that took it") : null;
-        } catch (Exception e) {
-            return e;
+            if (Desktop.Mine) throw new LawFailure("it still has the desktop; dispose its turn on the thread that took it");
         } finally {
             if (Desktop.Mine) Desktop.LetGo();
-            clock.Stop();
+            lock (this) clock.Stop();
         }
     }
 
@@ -66,7 +64,7 @@ internal sealed class Watch {
                 output.WriteLine($"waiting: {Law.Name}, {pause.TotalSeconds:0} s for {reason!()}");
                 reportWait = pause + notice;
             }
-            if (took >= next && !Result.IsCompleted) {
+            if (took >= next && !Work.IsCompleted) {
                 output.WriteLine($"running: {Law.Name}, {took.TotalSeconds:0} s of the {Law.Within:0.#} it may take");
                 next = took + notice;
             }

@@ -40,7 +40,7 @@ public static class Runner {
     /// <c>--fast</c> reports and skips slow laws unless a required prefix covers them.
     /// <c>--require prefix</c> demands that selected laws under that prefix exist and run.
     /// <c>--list</c> prints the names only.
-    /// <c>--first-failure</c> ends the run with the first law that fails, which is all that planting asks.
+    /// <c>--first-failure</c> stops starting laws after a failure and lets those already running finish.
     /// <c>--again name seed</c> runs a random law's programs of one seed, and <c>--soak minutes [name ...]</c> new ones until the time is up (Seeds.cs).
     /// <c>--plant [--jobs n] [--retry] [word ...]</c> says which small bugs the laws notice (Planting.cs).
     /// <c>--write-vectors</c> rewrites the generated positive vectors under spec/vectors (see Vectors.cs).
@@ -129,23 +129,23 @@ public static class Runner {
         bool Required(Law law) => required.Any(p => law.Name.StartsWith(p, StringComparison.Ordinal));
         var total = Stopwatch.StartNew();
         var skipped = laws.Where(l => fast && l.Slow && !Required(l)).ToList();
-        foreach (var law in skipped) output.WriteLine($"skip {law.Name} (slow)");
         var pending = new Queue<Law>(laws.Except(skipped).OrderBy(l => l.Alone).ThenByDescending(l => l.Within).ThenByDescending(l => l.Slow));
         var running = new List<Watch>();
         var absent = new List<string>();
         var (passed, failed) = (0, 0);
         var timeout = false;
-        var lanes = Math.Clamp(Environment.ProcessorCount, 2, 16);
+        // Laws also run their own compiler builds, processes and node threads.
+        var lanes = Math.Clamp(Environment.ProcessorCount, 2, 8);
         while (true) {
             while ((!first || failed == 0) && running.Count < lanes && pending.TryPeek(out var next)
                 && (running.Count == 0 || !next.Alone && !running[0].Law.Alone)) {
                 running.Add(new Watch(pending.Dequeue(), notice ?? TimeSpan.FromSeconds(20)));
             }
             if (running.Count == 0) break;
-            Task.WaitAny([.. running.Select(w => w.Result)], 100);
+            Task.WaitAny([.. running.Select(w => w.Work)], 100);
             foreach (var watch in running.ToArray()) {
                 var law = watch.Law;
-                var done = watch.Result.IsCompleted;
+                var done = watch.Work.IsCompleted;
                 var took = watch.Elapsed(output);
                 var late = took.TotalSeconds >= law.Within;
                 if (!done && !late) continue;
@@ -153,7 +153,8 @@ public static class Runner {
                 running.Remove(watch);
                 timeout |= late;
                 var line = $"{law.Name} ({took.TotalMilliseconds:0.0} ms)";
-                var error = late ? new LawFailure($"time limit of {law.Within:0.###} s exceeded") : watch.Result.Result;
+                var error = late ? new LawFailure($"time limit of {law.Within:0.###} s exceeded")
+                    : watch.Work.IsCanceled ? new TaskCanceledException(watch.Work) : watch.Work.Exception?.InnerException;
                 if (error is null) {
                     passed++;
                     output.WriteLine($"pass {line}{(law.Slow ? watch.Around.Said() : "")}");
@@ -166,6 +167,7 @@ public static class Runner {
                 }
             }
         }
+        foreach (var law in skipped) output.WriteLine($"skip {law.Name} (slow)");
         foreach (var line in absent) output.WriteLine(line);
         var missed = pending.Count == 0 ? "" : $", {pending.Count} not reached";
         output.WriteLine($"{passed} of {laws.Count} laws hold, {failed} failed, {absent.Count} not run, {skipped.Count} skipped{missed} ({total.Elapsed.TotalMilliseconds:0} ms)");
@@ -174,7 +176,7 @@ public static class Runner {
             output.WriteLine("FAIL no law left after skipping slow laws; run without --fast");
             return 1;
         }
-        if (timeout) {
+        if (timeout && Current is null) {
             // A native call cannot be interrupted. Only now is it safe to end the programs still running.
             output.Flush();
             Descendants.End();
@@ -196,7 +198,6 @@ public static class Runner {
             }
         }
     }
-
 }
 
 /// <summary>Assertions that fail with the reason in words.</summary>
