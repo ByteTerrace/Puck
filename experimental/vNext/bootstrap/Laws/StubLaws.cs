@@ -106,7 +106,7 @@ public static partial class StubLaws {
 
     sealed record Ran(int Exit, string Output);
 
-    static Process Start(params string[] args) {
+    internal static Process Start(params string[] args) {
         var start = new ProcessStartInfo(Linked.Value) { RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true };
         foreach (var a in args) {
             start.ArgumentList.Add(a);
