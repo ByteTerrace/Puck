@@ -191,6 +191,13 @@ sealed class Lowering {
             case Pir.Select s:
                 env[s.Result.Name] = Emit(s.Result.Type, Ops.Select, Get(s.Cond), Get(s.A), Get(s.B));
                 break;
+            case Shade s:
+                env[s.Result.Name] = s.Op == ShadeOp.Dot ? Emit(s.Result.Type, Ops.Dot, [.. s.Args.Select(Get)]) : Ext(s.Result.Type, s.Op switch {
+                    ShadeOp.Sqrt => Glsl450.Sqrt, ShadeOp.Sin => Glsl450.Sin, ShadeOp.Cos => Glsl450.Cos, ShadeOp.Atan2 => Glsl450.Atan2, ShadeOp.Pow => Glsl450.Pow, ShadeOp.Exp => Glsl450.Exp,
+                    ShadeOp.Fract => Glsl450.Fract, ShadeOp.Mix => Glsl450.FMix, ShadeOp.SmoothStep => Glsl450.SmoothStep, ShadeOp.Cross => Glsl450.Cross, ShadeOp.Length => Glsl450.Length,
+                    ShadeOp.Distance => Glsl450.Distance, _ => Glsl450.Normalize,
+                }, [.. s.Args.Select(Get)]);
+                break;
             case Clamp c:
                 // GLSL.std.450 instructions 43–45 give poison when lo > hi. PIR returns hi in that lane.
                 env[c.Result.Name] = Min(Max(Get(c.X), Get(c.Lo)), Get(c.Hi));
@@ -271,6 +278,13 @@ sealed class Lowering {
         switch (c.Op) {
             case ConvertOp.Convert when from.IsInt && to.IsFloat:
                 return Emit(t, from.IsSigned ? Ops.ConvertSToF : Ops.ConvertUToF, a);
+            case ConvertOp.Round or ConvertOp.Floor when from.Kind == Kind.Float32: {
+                // A float past the integers has no meaning to OpConvertFTo*, so it is first held to the last that fits; NaN goes to the least.
+                Val Every32(float v) => cfg.Constant(c.A.Type, [.. Enumerable.Repeat((ulong)BitConverter.SingleToUInt32Bits(v), t.Lanes)]);
+                var whole = Ext(c.A.Type, c.Op == ConvertOp.Floor ? Glsl450.Floor : Glsl450.RoundEven, a);
+                var held = Ext(c.A.Type, Glsl450.NClamp, whole, Every32(to.IsSigned ? int.MinValue : 0), Every32(to.IsSigned ? 2147483520f : 4294967040f));
+                return Emit(t, to.IsSigned ? Ops.ConvertFToS : Ops.ConvertFToU, held);
+            }
             case ConvertOp.Wrap when from.IsInt && to.IsInt:
                 return Emit(t, Ops.Bitcast, a);
             case ConvertOp.Narrow when from.Kind == Kind.I32 && to.Kind == Kind.U32: {
@@ -365,5 +379,7 @@ sealed class Lowering {
 
 /// <summary>GLSL.std.450's instruction numbers (Khronos, GLSL.std.450 rev. 9, table 1).</summary>
 public static class Glsl450 {
+    public const uint RoundEven = 2, Floor = 8, Fract = 10, Sin = 13, Cos = 14, Atan2 = 25, Pow = 26, Exp = 27, Sqrt = 31, FMix = 46, SmoothStep = 49, Length = 66, Distance = 67, Cross = 68, Normalize = 69,
+        NClamp = 81;
     public const uint FAbs = 4, SAbs = 5, FMin = 37, UMin = 38, SMin = 39, FMax = 40, UMax = 41, SMax = 42, FindILsb = 73, FindUMsb = 75;
 }

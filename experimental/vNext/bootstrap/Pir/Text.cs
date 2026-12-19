@@ -183,6 +183,9 @@ public static class Printer {
             case Select s:
                 sb.Append(s.Result).Append(" = select ").Append(s.Cond).Append(", ").Append(s.A).Append(", ").Append(s.B);
                 break;
+            case Shade s:
+                sb.Append(s.Result).Append(" = shade ").Append(s.Op.ToString().ToLowerInvariant()).Append(" : ").Append(s.Result.Type).Append(' ').AppendJoin(", ", s.Args);
+                break;
             case Clamp c:
                 sb.Append(c.Result).Append(" = clamp ").Append(c.X).Append(", ").Append(c.Lo).Append(", ").Append(c.Hi);
                 break;

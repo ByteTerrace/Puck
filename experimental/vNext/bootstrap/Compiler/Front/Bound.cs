@@ -96,6 +96,8 @@ public sealed record Corner(Expr At) : Expr(new Ty.Plain(PType.Vec(Kind.Float32,
 public sealed record Sampled(Variable Field, int Offset, Seq<(Expr Index, int Stride)> Indices, PType Stored, Ty Type, Span Span) : Expr(Type) {
     public override bool Eager => false;
 }
+/// <summary>What a shader computes over floats by the name that the source has for it.</summary>
+public sealed record Shading(Ty Type, string Name, Seq<Expr> Args) : Expr(Type) { public override bool Eager => Args.All(a => a.Eager); }
 public sealed record Invoke(Callee Callee, Seq<Expr> Args) : Expr(Callee.Result) { public override bool Eager => false; }
 
 /// <summary>What a call reaches.</summary>
@@ -146,6 +148,8 @@ public sealed class FunctionSymbol(string name, Syntax syntax) {
     public string? Node { get; set; }
     /// <summary>What it does that only a machine, a host or another module can answer, when it does: no example has it.</summary>
     public (Span At, string Why)? Beyond { get; set; }
+    /// <summary>Where it computes what only a shader does, when it does: then no other code calls it.</summary>
+    public (Span Span, string Name)? Shades { get; set; }
     /// <summary>Where it uses a type outside the GPU subset, when it does.</summary>
     public (Span Span, string Type)? OutsideGpu { get; set; }
     public List<(FunctionSymbol Callee, Span Span)> Calls { get; } = [];

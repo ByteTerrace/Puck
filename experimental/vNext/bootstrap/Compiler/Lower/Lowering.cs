@@ -750,6 +750,7 @@ public sealed class Lowering {
                     }
                     return [ShownAs(s.Stored, owner.ShownAt(s.Field.Index) + s.Offset, past)];
                 }
+                case Shading s: return [Shaded(s)];
                 case Invoke i: return Call(i);
                 default: throw new InvalidOperationException($"{e.GetType().Name} reached lowering; the checker lets it through only where it has a meaning");
             }
@@ -801,6 +802,27 @@ public sealed class Lowering {
             }
             var lanes = Enumerable.Range(0, t.Lanes).Select(One).ToArray();
             return lanes.Length == 1 ? lanes[0] : Emit(v => new Construct(v, lanes), "shown", PType.Vec(lanes[0].Type.Kind, lanes.Length));
+        }
+
+        /// <summary>What the language names, of what the devices compute: angles in turns, and a meaning where theirs has none.</summary>
+        Value Shaded(Shading s) {
+            var t = s.Type.Held!;
+            var all = Math.Max(t.Lanes, s.Args.Max(a => a.Type.Held!.Lanes));
+            Value Number(float v, int lanes) => Constant(lanes == 1 ? PType.Float32 : PType.Vec(Kind.Float32, lanes), Bits(v));
+            Value Of(ShadeOp op, PType type, params Value[] args) => Emit(v => new Shade(v, op, args), "t", type);
+            Value Two(Arith op, Value a, Value b) => Emit(v => new Binary(v, op, Mode.Proved, a, b), "t", a.Type);
+            Value Wide(Value v) => v.Type.Lanes == all ? v : Emit(x => new Construct(x, Enumerable.Repeat(v, all).ToArray()), "t", PType.Vec(Kind.Float32, all));
+            var args = s.Args.Select(a => Wide(One(a))).ToArray();
+            var x = args[0];
+            Value Unless(Value zero, Value value) => Emit(v => new Pir.Select(v, Emit(c => new Compare(c, Cmp.Gt, Of(ShadeOp.Dot, PType.Float32, zero, zero), Number(0, 1)), "some", PType.Bool), value, Number(0, value.Type.Lanes)), "t", value.Type);
+            switch (s.Name) {
+                case "sqrt": return Of(ShadeOp.Sqrt, t, Two(Arith.Max, x, Number(0, all)));
+                case "sin" or "cos": return Of(s.Name == "sin" ? ShadeOp.Sin : ShadeOp.Cos, t, Two(Arith.Mul, Of(ShadeOp.Fract, t, x), Number(MathF.Tau, all)));
+                case "angle": return Unless(x, Two(Arith.Mul, Of(ShadeOp.Atan2, t, Lane(x, 1), Lane(x, 0)), Number(1 / MathF.Tau, 1)));
+                case "direction": return Unless(x, Of(ShadeOp.Normalize, t, x));
+                case "pow": return Of(ShadeOp.Pow, t, Two(Arith.Max, x, Number(0, all)), args[1]);
+                default: return Of(s.Name switch { "dot" => ShadeOp.Dot, "cross" => ShadeOp.Cross, "length" => ShadeOp.Length, "distance" => ShadeOp.Distance, "mix" => ShadeOp.Mix, "fract" => ShadeOp.Fract, "smooth_step" => ShadeOp.SmoothStep, _ => ShadeOp.Exp }, t, args);
+            }
         }
 
         /// <summary>An address as a base and the constant bytes past it, which a load or a store takes with it.</summary>

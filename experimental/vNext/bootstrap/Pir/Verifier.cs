@@ -409,6 +409,15 @@ public static class Verifier {
                 case Select s:
                     Is(s.Cond.Type == PType.Bool && s.A.Type == s.B.Type && s.Result.Type == s.A.Type, $"needs a bool and two values of one type, not {s.Cond.Type}, {s.A.Type}, {s.B.Type}");
                     break;
+                case Shade s: {
+                    Require.That(f.Effect == Effect.Gpu, "PIR08", $"{Where}: shade {s.Op.ToString().ToLowerInvariant()} is a shader's, and each device rounds it its own way; give the function effect gpu");
+                    var (t, like) = (s.Args[0].Type, s.Args.All(a => a.Type == s.Args[0].Type));
+                    var many = s.Op switch { ShadeOp.Mix or ShadeOp.SmoothStep => 3, ShadeOp.Atan2 or ShadeOp.Pow or ShadeOp.Dot or ShadeOp.Cross or ShadeOp.Distance => 2, _ => 1 };
+                    var one = s.Op is ShadeOp.Dot or ShadeOp.Length or ShadeOp.Distance;
+                    Is(t.Kind == Kind.Float32 && like && s.Args.Count == many && s.Result.Type == (one ? PType.Float32 : t) && (s.Op != ShadeOp.Cross || t.Lanes == 3) && (!one && s.Op != ShadeOp.Normalize || t.IsVector),
+                        $"takes {many} of one float32 type{(one || s.Op == ShadeOp.Normalize ? ", a vector," : "")} and gives {(one ? "a float32" : "the same")}");
+                    break;
+                }
                 case Clamp c:
                     Is(c.Result.Type == c.X.Type, $"must return the clamped type {c.X.Type}");
                     Is(c.X.Type == c.Lo.Type && c.X.Type == c.Hi.Type && c.X.Type.IsNumeric, $"needs three values of one numeric type, not {c.X.Type}, {c.Lo.Type}, {c.Hi.Type}");
@@ -481,7 +490,7 @@ public static class Verifier {
                     || (a.IsInt && b.IsFixed)
                     || (a.Kind, b.Kind) is (Kind.Ptr, Kind.U64) or (Kind.U64, Kind.Ptr)
                     || ((a.IsInt || a.IsFixed || a.IsFloat || a.Kind == Kind.Snorm16) && b.IsFloat)),
-                ConvertOp.Round or ConvertOp.Floor => a.IsFixed && b.IsInt,
+                ConvertOp.Round or ConvertOp.Floor => b.IsInt && (a.IsFixed || a.Kind == Kind.Float32 && b.Width == 32),
                 ConvertOp.Narrow => (a.Kind == Kind.Fixed64 && b.Kind == Kind.Fixed32) || (a.IsInt && b.IsInt && a.Width > b.Width) || (a.IsInt && b.IsInt && a.IsSigned != b.IsSigned),
                 ConvertOp.Wrap => a.IsInt && b.IsInt && a.Kind != b.Kind,
                 _ => false,

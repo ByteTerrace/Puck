@@ -29,6 +29,7 @@ public sealed partial class Checker {
         ["clamp"] = 3, ["min"] = 2, ["max"] = 2, ["abs"] = 1, ["round"] = 1, ["floor"] = 1, ["wrap"] = 1, ["sat"] = 1,
         ["shown"] = 1, ["corner"] = 1, ["load"] = 2, ["store"] = 3, ["stack"] = 1, ["address"] = 1, ["length"] = 1, ["size"] = 1,
         ["exchange"] = 3, ["add"] = 3, ["swap_if"] = 4, ["mul_wide"] = 2, ["clmul"] = 2, ["crc32"] = 2, ["add_carry"] = 3, ["sub_borrow"] = 3,
+        ["sqrt"] = 1, ["sin"] = 1, ["cos"] = 1, ["angle"] = 1, ["dot"] = 2, ["cross"] = 2, ["distance"] = 2, ["direction"] = 1, ["mix"] = 3, ["fract"] = 1, ["smooth_step"] = 3, ["pow"] = 2, ["exp"] = 1,
         ["next"] = 1, ["rotl"] = 2, ["rotr"] = 2, ["bswap"] = 1, ["popcount"] = 1, ["lzcnt"] = 1, ["tzcnt"] = 1,
         ["sha256_rnds2"] = 3, ["sha256_msg1"] = 2, ["sha256_msg2"] = 2, ["cpuid"] = 2, ["xcr0"] = 0, ["claim"] = 3,
     };
@@ -486,6 +487,8 @@ public sealed partial class Checker {
                 return new SymbolAddress(symbol);
             }
             case "length" when first.Kind != SyntaxKind.Text && Lengths(first) is { } counted: return After(counted.First, counted.Length);
+            case "length" when first.Kind != SyntaxKind.Text && Quiet().Bind(first, null).Type is Ty.Plain { Type: { IsVector: true, IsNumeric: true } }: return Shaded(s, name, args, want);
+            case "sqrt" or "sin" or "cos" or "angle" or "dot" or "cross" or "distance" or "direction" or "mix" or "fract" or "smooth_step" or "pow" or "exp": return Shaded(s, name, args, want);
             case "length": return first.Kind != SyntaxKind.Text ? Unsaid(first) ? UnknownValue : Bad("T001", first.Span, "length counts a text's bytes, and this is not a text in quotes", Stand(s.Span, "0"))
                 : Constant(Ty.U64, System.Text.Encoding.UTF8.GetByteCount(Unquote(first.Text)));
             default: return Conversion(s, name, first, wrapping ? Mode.Wrap : Mode.Proved);
@@ -648,6 +651,12 @@ public sealed partial class Checker {
         if (a.Type.IsUnknown) {
             return a;
         }
+        if (a.Type.Pir is { Kind: Kind.Float32 } real) {
+            var whole = want?.Pir is { IsInt: true, Element: var e } && (e == PType.I32 || e == PType.U32) ? e : PType.I32;
+            Shades(s.Span, name);
+            return mode == Mode.Sat ? new Cast(new Ty.Plain(whole with { Lanes = real.Lanes }), name == "round" ? ConvertOp.Round : ConvertOp.Floor, a)
+                : Bad("R007", s.Span, $"a float may lie past every {whole}; write sat(...)", Replace(s.Span, $"sat({s.Text})"));
+        }
         if (a.Type.Pir is not { IsFixed: true } t) {
             return Bad("T001", inner.Span, $"'{name}' takes a fixed64, and this is {a.Type}", Replace(s.Span, inner.Text));
         }
@@ -665,6 +674,41 @@ public sealed partial class Checker {
             return Bad("R007", s.Span, $"this lies from {range.Low} to {range.High}, and {target} holds less; prove it smaller, or write sat(...)", Replace(s.Span, $"sat({s.Text})"));
         }
         return new Cast(new Ty.Plain(target with { Lanes = t.Lanes }), mode == Mode.Sat ? ConvertOp.Narrow : ConvertOp.Wrap, new Cast(wide, op, a) { Range = range });
+    }
+
+    /// <summary>Says that the function being checked is a shader's: what it computes here each device rounds its own way.</summary>
+    void Shades(Span span, string name) {
+        current.Shades ??= (span, name);
+        current.Effect |= Effect.Gpu;
+        current.Beyond ??= (span, $"'{name}' of a float is computed by a shader alone");
+    }
+
+    /// <summary>What a shader computes over a float32 or a vector of them (spec/lang.md §5).</summary>
+    Expr Shaded(Syntax s, string name, List<Argument> args, Ty? want) {
+        // A bare number takes the type that the others have; where all are bare, the one the place wants.
+        var types = args.Select(a => (Type: Unwrapped(() => Quiet().Bind(a.Value, null)).Type, Bare: Flexible(a.Value)))
+            .Select(a => !a.Bare ? a.Type : a.Type.Pir is { IsVector: true } lanes ? new Ty.Plain(lanes with { Kind = Kind.Float32 }) : null).ToList();
+        var real = types.OfType<Ty>().FirstOrDefault() ?? (want?.Pir is { Kind: Kind.Float32 } ? want : Ty.Float32);
+        if (types.Any(t => t is { IsUnknown: true })) {
+            foreach (var a in args) {
+                Bind(a.Value, real);
+            }
+            return UnknownValue;
+        }
+        var widest = types.OfType<Ty>().OrderByDescending(t => t.Pir?.Lanes ?? 0).FirstOrDefault() ?? real;
+        if (widest.Pir is not { Kind: Kind.Float32 } t) {
+            return Bad("T001", s.Span, $"{name} takes float32 and its vectors, as a shader has them, and this is {widest}", Stand(s.Span, "0"));
+        }
+        var (least, most) = name switch { "angle" => (2, 2), "cross" => (3, 3), "dot" or "distance" or "direction" or "length" => (2, 4), _ => (1, 4) };
+        if (t.Lanes < least || t.Lanes > most) {
+            return Bad("T004", s.Span, $"{name} takes a vector of {(least == most ? $"{least}" : $"{least} to {most}")}, and this is {widest}", Stand(s.Span, "0"));
+        }
+        // How far to mix, and the edges of a step, may be one number for every lane.
+        bool Each(int i) => name == "mix" && i == 2 || name == "smooth_step" && i < 2 || name == "pow" && i == 1;
+        var values = args.Select((a, i) => (a, Type: Each(i) && (types[i] is null || types[i] == Ty.Float32) ? Ty.Float32 : widest))
+            .Select(x => Unwrapped(() => Coerce(Bind(x.a.Value, x.Type), x.Type, x.a.Value.Span))).ToArray();
+        Shades(s.Span, name);
+        return values.Any(v => v.Type.IsUnknown) ? UnknownValue : new Shading(name is "angle" or "dot" or "distance" or "length" ? Ty.Float32 : widest, name, values);
     }
 
     /// <summary>A conversion by its type's name: <c>u8(x)</c>, <c>fixed64(n)</c>, <c>float32(i)</c>.</summary>

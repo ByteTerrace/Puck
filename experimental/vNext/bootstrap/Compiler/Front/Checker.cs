@@ -994,6 +994,17 @@ public sealed partial class Checker {
                 Error("E003", span, $"a shader cannot call '{callee.Name}': {why}", Stand(span, Zero(callee.Result)));
             }
         }
+        // What is a shader's is called by shaders, and reads no memory but what they show.
+        foreach (var f in module.Functions.Append(module.Entry).OfType<FunctionSymbol>().Where(f => f.Node is not null || f.Effect.HasFlag(Effect.Sim))) {
+            var calls = f.Calls.Where(c => c.Callee.Effect.HasFlag(Effect.Gpu) && c.Callee.Node is null).Select(c => (c.Callee.Name, c.Callee.Result, c.Span))
+                .Concat(f.OutsideCalls.Where(c => c.Callee.Effect == Effect.Gpu).Select(c => (c.Callee.Name, c.Callee.Result, c.Span))).ToList();
+            foreach (var (name, result, span) in calls) {
+                Error("E003", span, $"'{name}' computes what only a shader does, and '{f.Name}' is none's: {f.Node ?? "it reads memory"}", Stand(span, Zero(result)));
+            }
+            if (calls.Count == 0 && f.Shades is { } own) {
+                Error("E003", own.Span, $"'{own.Name}' of a float is a shader's, and '{f.Name}' is none's: {f.Node ?? "it reads memory"}", Stand(own.Span, "0"));
+            }
+        }
         Recursion();
         foreach (var f in module.Functions.Where(f => f.Exported)) {
             Exportable(f);
