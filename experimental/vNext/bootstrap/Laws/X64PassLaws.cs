@@ -300,6 +300,35 @@ public static unsafe class X64PassLaws {
         }
     }
 
+    /// <summary>A raw index counts from a table, but is not a lookup. Here it counts all the way back to the caller's memory.</summary>
+    [Law("x86/index-beyond-a-table")]
+    public static void BeyondTable() {
+        foreach (var write in new[] { "store %v, %self + 0", "%was = atomic.exchange u64, %self + 0, %v" }) {
+            foreach (var step in new[] { 0, int.MinValue, int.MaxValue }) {
+                var module = Read($$"""
+                    module beyond
+                    table @k u64 [7, 11]
+                    fn @main(%self: ptr, %v: u64) -> (u64) effect node {
+                      %base = address @k
+                      %x = convert u64, %self
+                      %y = convert u64, %base
+                      %delta = sub.wrap %x, %y
+                      %step = const i64 {{step}}
+                      %by = wrap u64, %step
+                      %n = sub.wrap %delta, %by
+                      %p = index %base, %n, 1
+                      %q = offset %p + {{step}}
+                      %old = load u64, %q + 0
+                      {{write}}
+                      %sum = add.wrap %old, %v
+                      return %sum
+                    }
+                    """);
+                Alike(module, "main", BitConverter.GetBytes(23L), $"{write} after reading by index with step {step}", 42);
+            }
+        }
+    }
+
     static readonly string[] Whole = ["u8", "i8", "u16", "i16", "u32", "i32", "u64", "i64"];
 
     /// <summary>
