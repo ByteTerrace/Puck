@@ -76,14 +76,22 @@ public static partial class StubLaws {
         if (test == 5) { Put(store, frame); }
         var (exit, output) = RunProgram(Linked.Value, "plan", store, plan.Hash.ToString());
         Console.Write(output);
+        NotCovered(output.Split('\n'));
         Assert.Equal(0, exit, "GUI stub exit");
         Assert.True(!output.Contains("Validation Error", StringComparison.Ordinal), "Vulkan validation rejected a call");
         Assert.True(output.Contains("finished", StringComparison.Ordinal), "the mapped driver finished");
-        var report = new Report(Directory.EnumerateFiles(objects).Where(f => new FileInfo(f).Length == 32768)
+        var report = new Report(Directory.EnumerateFiles(objects).Where(f => new FileInfo(f).Length == 53248)
             .Select(File.ReadAllBytes).Single(b => BitConverter.ToUInt32(b) == 0x57554B50));
         Assert.Equal((640UL << 32) | 360, report.Long(32), "initial client size");
         Assert.Equal(1u, report.Word(20), "WM_CLOSE delivered before destruction");
         return report;
+    }
+
+    // Another program's window over the law's is the desktop's business, not a defect: the GPU lease does not reserve the screen.
+    static void NotCovered(IEnumerable<string> lines) {
+        if (lines.Select(l => l[(l.IndexOf("covered by ", StringComparison.Ordinal) is var at && at >= 0 ? at : l.Length)..].Trim()).FirstOrDefault(l => l.Length > 0) is { } by) {
+            throw new LawFailure($"not run: window {(by == "covered by" ? "covered by one with no title" : by)}");
+        }
     }
 
     static void Near(uint pixel, bool shape, string what) {
@@ -148,30 +156,61 @@ public static partial class StubLaws {
     /// (VkSwapchainTimingPropertiesEXT): fixed, and a frame is then late by its refreshes, or variable, where a frame is its own
     /// refresh and only steadiness and stalls count. DWM's composition rate is another monitor's on a desk with two.
     /// </summary>
+    /// <remarks>
+    /// The pacing (spec/frame.md §6) must come out clean once in three sessions: no start over 1.5 targets after the last and
+    /// motion even to a millisecond, once start-up and each resize have settled. The GPU lease does not keep other programs off
+    /// the desktop, and one that takes the GPU or the compositor for some milliseconds makes a frame late. What paces wrongly
+    /// does so in every session: the wait for present n - 2, which paced before, stalled five times in each.
+    /// </remarks>
     [Law("gpu-win/present", Slow = true)]
     public static void Present() {
+        var faults = new List<string>();
+        LawFailure? covered = null;
+        for (var session = 0; session < 3; session++) {
+            try {
+                var fault = Presented();
+                if (fault.Length == 0) {
+                    return;
+                }
+                faults.Add(fault);
+            } catch (LawFailure f) when (f.NotRun) {
+                covered = f;
+            }
+        }
+        throw faults.Count == 3 || covered is null ? new LawFailure("no session was paced evenly: " + string.Join("; ", faults)) : covered;
+    }
+
+    static string Presented() {
         var r = Run(3);
-        var (cycle, mode) = (r.Long(31488) / 1e6, r.Word(31496));
-        var gaps = Enumerable.Range(1, 299).Select(i => (Frame: i, Ms: (r.Long(264 + 8 * i) - r.Long(256 + 8 * i)) / 1e6)).ToArray();
+        var fault = "";
+        var (cycle, mode) = (r.Long(51200) / 1e6, r.Word(51208));
+        // present n's row (gpu.puck, costs), in ms; a report that never came leaves 0
+        var frames = Enumerable.Range(1, 300).Select(n => (Id: n, At: 12288 + (n - 1) * 128)).Where(f => r.Long(f.At) == (ulong)f.Id)
+            .Select(f => (f.Id, f.At, Start: r.Long(f.At + 80) / 1e6, Began: r.Long(f.At + 8) / 1e6, Drawn: r.Long(f.At + 48) / 1e6, Seen: r.Long(f.At + 56) / 1e6, Time: r.Long(f.At + 64) / 1e6)).ToArray();
+        Assert.True(frames.Length >= 290, $"frames presented: {frames.Length} of 300");
+        var gaps = frames.Zip(frames.Skip(1)).Select(p => (p.Second.Id, p.First.At, Ms: p.Second.Began - p.First.Began)).ToArray();
         var sorted = gaps.Select(g => g.Ms).Order().ToArray();
-        // the interval the frame thread keeps: the display's cycle where that is fixed, else what it did
-        var target = mode == 1 ? cycle : Math.Max(cycle, sorted[149]);
-        var stalls = gaps.Where(g => g.Ms > target * 1.5).ToArray();
-        var late = gaps.Count(g => g.Ms > target + 1);
-        var changes = Enumerable.Range(0, 300).Where(i => r.Word(2688 + i * 4) != (i == 0 ? 0 : r.Word(2684 + i * 4))).ToArray();
+        double At(double[] a, double part) => a.Length == 0 ? 0 : a[(int)((a.Length - 1) * part)];
+        // what the pacer keeps (spec/frame.md §6)
+        var target = mode == 1 ? cycle : mode == 2 ? cycle + 0.3 : At(sorted, 0.5);
+        var handovers = Enumerable.Range(0, 300).Where(i => r.Word(2688 + i * 4) != (i == 0 ? 0 : r.Word(2684 + i * 4))).Select(i => i + 1).ToArray();
+        // Windows composes a new swapchain's first frames and then gives them to the display itself. The pacer judges its ninth
+        // frame, hears of it a few frames later, and may then skip starts, twice when the first changed nothing.
+        const int Settled = 24;
+        bool Settling(int id) => id <= Settled || handovers.Any(h => id >= h && id <= h + Settled);
         var builds = r.Word(128);
         var extent = r.Long(24);
-        Console.WriteLine($"display {(mode == 1 ? $"fixed, {cycle:F3} ms" : mode == 2 ? $"variable (VRR), at shortest {cycle:F3} ms" : "does not say its refresh")}; " +
-            $"{r.Long(120) - r.Word(212)}/300 presented, {r.Word(136)} skipped, call-to-call median {sorted[149]:F3} ms, p5 {sorted[15]:F3}, p95 {sorted[283]:F3}, max {sorted[^1]:F3} ms, " +
-            $"{stalls.Length} over 1.5 targets of {target:F3} ms{(mode == 1 ? $", {late} over one refresh by 1 ms" : "")}, SUBOPTIMAL acquire {r.Word(148)} present {r.Word(152)}, OUT_OF_DATE {r.Word(156)}, " +
-            $"handovers [{string.Join(" ", changes)}], builds {builds} ({r.Word(112) - r.Word(108)}, {builds - r.Word(112)} per resize), " +
+        Console.WriteLine($"display {(mode == 1 ? $"fixed, {cycle:F3} ms" : mode == 2 ? $"variable (VRR), at shortest {cycle:F3} ms" : "does not say its refresh")}, target {target:F3} ms{(mode == 1 ? $", started {r.Long(51216) / 1e6:F2} ms before a refresh, {r.Word(51228)} too late for theirs, {r.Word(51224)} skips changed nothing" : "")}; " +
+            $"{frames.Length} presented, {r.Word(136)} skipped, SUBOPTIMAL acquire {r.Word(148)} present {r.Word(152)}, OUT_OF_DATE {r.Word(156)}, " +
+            $"handovers at presents [{string.Join(" ", handovers)}], builds {builds} ({r.Word(112) - r.Word(108)}, {builds - r.Word(112)} per resize), " +
             $"retired {r.Word(132)}, extent {extent >> 32}x{(uint)extent}, features 0x{r.Features:x}");
-        // where the frame thread was in each stall (gpu.puck, costs)
+        Console.WriteLine($"starts apart: median {At(sorted, 0.5):F3} ms, p5 {At(sorted, 0.05):F3}, p95 {At(sorted, 0.95):F3}, max {sorted[^1]:F3}; over 1.5 targets: " +
+            $"{gaps.Count(g => g.Ms > target * 1.5 && Settling(g.Id))} within {Settled} frames of the first or a handover, {gaps.Count(g => g.Ms > target * 1.5 && !Settling(g.Id))} elsewhere" +
+            (mode == 1 ? $"; {gaps.Count(g => g.Ms > target + 1)} over one refresh by 1 ms" : ""));
         string[] parts = ["slot fence", "acquire", "record", "submit", "present", "wait for n - 2", "handover"];
-        foreach (var (frame, ms) in stalls) {
-            var at = 12288 + frame * 64;
-            Console.WriteLine($"stall: frame {frame}, {ms:F1} ms: " + string.Join(", ", parts.Select((name, i) => (name, Ms: r.Word(at + 16 + i * 4) / 1e6)).Where(p => p.Ms > 0.5).Select(p => $"{p.name} {p.Ms:F1}")) +
-                (r.Word(at + 44) == 0 ? "" : $" (VkResult {(int)r.Word(at + 44)})"));
+        foreach (var (id, at, ms) in gaps.Where(g => g.Ms > target * 1.5)) {
+            Console.WriteLine($"stall before present {id}, {ms:F1} ms: " + string.Join(", ", parts.Select((name, i) => (name, Ms: r.Word(at + 16 + i * 4) / 1e6)).Where(p => p.Ms > 0.5).Select(p => $"{p.name} {p.Ms:F1}")) +
+                (r.Word(at + 44) == 0 ? "" : $" (VkResult {(int)r.Word(at + 44)})") + (r.Word(12288 + (id - 1) * 128 + 72) is var skips && skips > 0 ? $", the pacer skipped {skips}" : ""));
         }
         if ((r.Features & 1) != 0) {
             var waits = Enumerable.Range(0, (int)Math.Min(r.Word(144), 64)).Select(i => (Id: r.Long(4096 + i * 16), Ns: r.Long(4104 + i * 16))).OrderBy(o => o.Id).ToArray();
@@ -182,31 +221,42 @@ public static partial class StubLaws {
             Assert.True(Enumerable.Range(0, (int)r.Word(184)).Any(i => r.Word(6208 + 4 * i) == r.Word(176) && r.Long(6272 + 8 * i) == r.Long(168)),
                 "the swapchain advertised the chosen timing domain");
             Assert.True(mode != 0 && cycle is > 1 and < 100, $"the surface says what its display does: mode {mode}, {cycle} ms");
-            // frame f is present f + 1; a clock of 0 is now_ns's
-            var shown = Enumerable.Range(0, 300).Select(f => (Frame: f, Began: r.Long(12288 + f * 64 + 8) / 1e6, Pixel: r.Long(7176 + f * 16) / 1e6, Clock: r.Word(7168 + f * 16), Serial: r.Word(7172 + f * 16)))
-                .Where(o => o.Pixel != 0).ToArray();
-            Assert.True(shown.All(o => o.Clock == 0), "scan-outs are in host nanoseconds");
-            var steps = shown.Zip(shown.Skip(1)).Where(p => p.First.Frame + 1 == p.Second.Frame).Select(p => (p.Second.Frame, Pixel: p.Second.Pixel - p.First.Pixel, Call: p.Second.Began - p.First.Began)).ToArray();
-            var latency = shown.Select(o => o.Pixel - o.Began).Order().ToArray();
+            var seen = frames.Where(f => f.Seen != 0).ToArray();
+            var steps = seen.Zip(seen.Skip(1)).Where(p => p.First.Id + 1 == p.Second.Id).Select(p => (p.Second.Id, Pixel: p.Second.Seen - p.First.Seen, Time: p.Second.Time - p.First.Time)).ToArray();
             var pixel = steps.Select(s => s.Pixel).Order().ToArray();
-            // a moving thing is drawn where it is when its frame begins: what the screen shows is uneven by the difference
-            var uneven = steps.Select(s => Math.Abs(s.Pixel - s.Call)).Order().ToArray();
+            var latency = seen.Where(f => !Settling(f.Id)).Select(f => f.Seen - f.Start).Order().ToArray();
+            var cost = frames.Where(f => f.Drawn != 0).Select(f => f.Drawn - f.Start).Order().ToArray();
+            // A moving thing is drawn where it is at its frame's moment, so what the screen shows is uneven by the difference.
+            var uneven = steps.Select(s => (s.Id, Ms: Math.Abs(s.Pixel - s.Time))).ToArray();
+            var settled = uneven.Where(u => !Settling(u.Id)).Select(u => u.Ms).Order().ToArray();
             var offGrid = pixel.Count(ms => Math.Abs(ms / cycle - Math.Round(ms / cycle)) > 0.05);
-            Console.WriteLine($"first pixel: {shown.Length}/300 reported (domain {r.Word(176)}, {r.Word(184)} offered), intervals median {pixel[pixel.Length / 2]:F3} ms, max {pixel[^1]:F3}, " +
-                $"{pixel.Count(ms => ms > target * 1.5)} over 1.5 targets, {offGrid} not whole refreshes; after its call min {latency[0]:F1}, median {latency[latency.Length / 2]:F1}, max {latency[^1]:F1} ms; " +
-                $"motion uneven by median {uneven[uneven.Length / 2]:F2}, max {uneven[^1]:F2} ms, {uneven.Count(ms => ms > cycle / 2)} frames by over half a refresh");
+            Console.WriteLine($"cost, due start to drawn: median {At(cost, 0.5):F3} ms, p95 {At(cost, 0.95):F3}, max {At(cost, 1):F3}; " +
+                $"latency, due start to first pixel: min {At(latency, 0):F2} ms, median {At(latency, 0.5):F2}, worst {At(latency, 1):F2}");
+            Console.WriteLine($"first pixels: {seen.Length} reported (domain {r.Word(176)}, {r.Word(184)} offered), apart median {At(pixel, 0.5):F3} ms, max {pixel[^1]:F3}, {offGrid} not whole refreshes; " +
+                $"motion uneven by median {At(settled, 0.5):F3} ms, worst {At(settled, 1):F3}, and within {Settled} frames of the first or a handover worst {uneven.Max(u => u.Ms):F3} ({string.Join(" ", uneven.Where(u => u.Ms > 1).Select(u => $"{u.Id}:{u.Ms:F1}"))})");
+            foreach (var u in uneven.Where(u => u.Ms > 1 && !Settling(u.Id))) {
+                var f = frames.Single(f => f.Id == u.Id);
+                var skips = r.Word(f.At + 72);
+                Console.WriteLine($"uneven: present {u.Id} by {u.Ms:F1} ms, drawn {f.Drawn - f.Start:F2} ms after its start, seen after {f.Seen - f.Start:F2}, its lead {r.Word(f.At + 76) / 1e6:F2}" +
+                    (skips > 0 ? $"; the pacer skipped {skips} before it" : ""));
+            }
             Assert.True(steps.Length > 250, $"first pixels of consecutive frames: {steps.Length}");
-            Assert.True(latency[0] > 0 && latency[^1] < 500, "a first pixel follows its frame's call");
+            Assert.True(latency[0] > 0 && latency[^1] < 500, "a first pixel follows its frame's start");
             Assert.True(mode != 1 || offGrid == 0, $"a fixed display refreshes by whole cycles ({offGrid} intervals did not)");
+            var stalls = gaps.Count(g => g.Ms > target * 1.5 && !Settling(g.Id));
+            if (stalls > 0 || At(settled, 1) >= 1) {
+                fault = $"{stalls} starts over 1.5 targets after the last, motion uneven by {At(settled, 1):F1} ms at worst";
+            }
         }
         Assert.Equal(r.Word(156), r.Word(212), "no failed present except OUT_OF_DATE on resize");
-        Assert.True(r.Long(120) - r.Word(212) >= 290 && sorted[^1] < 150, "frame session within bounds");
+        Assert.True(sorted[^1] < 150, "frame session within bounds");
         Assert.Equal(2u, r.Word(8), "two size events");
         Assert.Equal((800u << 16) | 450, r.Word(12), "first resize");
         Assert.Equal((960u << 16) | 540, r.Word(16), "second resize");
         Assert.Equal((960UL << 32) | 540, extent, "swapchain follows the last resize");
         Assert.True(r.Word(108) == 1 && r.Word(112) > 1 && builds > r.Word(112) && builds <= 5, "bounded rebuilds for both resizes");
         Assert.Equal(builds - 1, r.Word(132), "all old swapchains retired");
+        return fault;
     }
 
     // The workload of gpu-linux/resource-barriers with the compiled slice's own shaders.
@@ -252,18 +302,19 @@ public static partial class StubLaws {
         using var process = System.Diagnostics.Process.Start(start)!;
         var output = process.StandardOutput.ReadToEndAsync();
         var errors = process.StandardError.ReadToEndAsync();
-        if (!process.WaitForExit(180_000)) {
+        if (!process.WaitForExit(300_000)) {
             process.Kill(true);
-            throw new LawFailure("the validated run did not end in 180 s");
+            throw new LawFailure("the validated run did not end in 300 s");
         }
         var lines = (output.Result + errors.Result).Split('\n');
         var reports = lines.Where(l => l.Contains("Validation Error", StringComparison.Ordinal) ||
             l.Contains("Validation Warning", StringComparison.Ordinal) || l.Contains("Performance Warning", StringComparison.Ordinal) ||
             l.Contains("SYNC-HAZARD-", StringComparison.Ordinal)).ToList();
+        NotCovered(lines);
         Assert.True(reports.Count == 0, $"Khronos reports {reports.Count}: {string.Join(" | ", reports.Distinct().Take(5))}");
         Assert.True(process.ExitCode == 0 && lines.Any(l => l.StartsWith("3 of 3 laws hold", StringComparison.Ordinal)),
             string.Join(" | ", lines.Where(l => l.StartsWith("FAIL", StringComparison.Ordinal))));
-        Assert.True(lines.Count(l => l.Trim() == "- Synchronization") == 3,
+        Assert.True(lines.Count(l => l.Trim() == "- Synchronization") >= 3,
             $"missing confirmation of synchronization validation: {string.Join(" | ", lines.Take(12))}");
         Console.WriteLine("validated: shape, resource barriers and present with synchronization validation, zero reports");
     }

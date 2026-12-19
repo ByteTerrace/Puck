@@ -83,7 +83,7 @@ export fn run(table: ptr, arena: ptr, boot: ptr) -> u32 {
 // The scratch pool holds a gpu block followed by the os block, a 256-event ring, a present region and a
 // result block. Keep the measured values as one object after the workers stop, never log on the frame thread.
 const report: u64 = 81920
-const report_bytes: u64 = 32768  // from 12288 what each frame cost, 64 bytes each (gpu.puck, costs); at 31488 the display
+const report_bytes: u64 = 53248  // from 12288 what present n cost, 128 bytes each from n = 1 (gpu.puck, costs); at 51200 the display
 const region: u64 = 77824
 const ring: u64 = 69632
 const os: u64 = 65536
@@ -107,7 +107,7 @@ fn frames(host: Host, gpu: ptr, arena: ptr) -> u32 {
   store(u64, out + 256, host.now_ns())
   for f in 0..count bound 300 {
     store(u32, arena + 24, f)
-    let scans = load(u32, gpu + 232)
+    let moment = Gpu.pace(host, gpu)
     let t = Gpu.begin_frame(host, gpu)
     if t != 0xFFFFFFFF {
       let alpha: u32 = if test == 3 then (f * 655) % 65536 else 32768
@@ -115,25 +115,23 @@ fn frames(host: Host, gpu: ptr, arena: ptr) -> u32 {
       let r = Gpu.present(host, gpu)
       if r != 0 and r != 2 { return 2 }
       if r == 2 { store(u32, out + 212, wrap(load(u32, out + 212) + 1)) }
-      let costs = gpu + 22016 + u64(wrap(load(u32, gpu + 240) - 1) & 63) * 64
-      for j in 0..8 { store(u64, out + 12288 + u64(f) * 64 + j * 8, load(u64, costs + j * 8)) }
-      // Save each new timestamp by present id before the executor's 64-entry ring wraps.
-      // Local clocks cannot be compared across a swapchain handover.
-      let fresh = min(wrap(load(u32, gpu + 232) - scans), 64)
-      for j in 0..fresh bound 64 {
-        let index = u64(wrap(scans + j) & 63)
-        let id = load(u64, gpu + 15360 + index * 16)
-        if id > 0 and id <= 300 {
-          let sample = out + 7168 + wrap(id - 1) * 16
-          store(u64, sample, load(u64, gpu + 21504 + index * 8))
-          store(u64, sample + 8, load(u64, gpu + 15368 + index * 16))
-        }
-      }
+      keep_costs(gpu, 32)
     }
     store(u64, out + 264 + u64(f) * 8, host.now_ns())
     store(u32, out + 2688 + u64(f) * 4, load(u32, gpu + 212))
   }
   return 0
+}
+
+// The rows of the last presents but the newest so many, whose reports are in by then, before the executor's ring wraps.
+fn keep_costs(gpu: ptr, newest: u64) {
+  let id = load(u64, gpu + 136)
+  for i in 0..48 {
+    let n = wrap(id - newest - u64(i))
+    let row = gpu + 22016 + (n & 63) * 128
+    if n == 0 or n > 300 or load(u64, row) != n { continue }
+    for j in 0..16 { store(u64, gpu + report + 12288 + wrap(n - 1) * 128 + j * 8, load(u64, row + j * 8)) }
+  }
 }
 
 fn device_events(host: Host, gpu: ptr, window: ptr) -> bool {
@@ -251,8 +249,10 @@ fn session(host: Host, arena: ptr, gpu: ptr, window: ptr) -> bool {
   store(ptr, arena, gpu)
   if host.thread(1, 1, 1048576) == 0 or host.thread(1, 2, 1048576) == 0 { return false }
   var step: u32 = 0
+  var covered = false
   while load(u32, arena + 20) == 0 bound 60000 {
     drain(host, gpu)
+    if test == 3 and not covered and not Desktop.visible(host, window, false) { covered = true }
     let f = load(u32, arena + 24)
     if test == 3 and step < 2 and f >= (step + 1) * 90 {
       store(u32, out + 108 + u64(step) * 4, load(u32, gpu + 200))
@@ -287,12 +287,16 @@ fn session(host: Host, arena: ptr, gpu: ptr, window: ptr) -> bool {
   }
   for i in 0..6 { store(u64, out + 120 + i * 8, load(u64, gpu + 192 + i * 8)) }
   for i in 0..128 { store(u64, out + 4096 + i * 8, load(u64, gpu + 14336 + i * 8)) }
-  store(u64, out + 31488, Gpu.display_cycle(gpu))
-  store(u32, out + 31496, Gpu.display_mode(gpu))
+  if test == 3 { keep_costs(gpu, 0) }
+  store(u64, out + 51200, Gpu.display_cycle(gpu))
+  store(u32, out + 51208, Gpu.display_mode(gpu))
+  store(u64, out + 51216, load(u64, gpu + 30464 + 24))
+  store(u32, out + 51224, load(u32, gpu + 30464 + 44))
+  store(u32, out + 51228, load(u32, gpu + 30464 + 68))
   if test != 3 { store(u32, out + 100, Desktop.pixel(host, window, 400, 222)) }
   Gpu.close(host, gpu)
   host.release(p)
-  return true
+  return not covered
 }
 
 fn drive(host: Host, arena: ptr) -> u32 {
@@ -310,7 +314,7 @@ fn drive(host: Host, arena: ptr) -> u32 {
   if Os.open(host, w, 640, 360, "Puck Windows", 12) != 0 { host.log("open failed", 11) return 0 }
   let window = ptr(host.handle_get(load(u32, w)))
   if not Desktop.exists(host, window) { return 0 }
-  if test == 3 and not Desktop.visible(host, window, true) { host.log("occluded before session", 23) return 0 }
+  if test == 3 and not Desktop.visible(host, window, true) { return 0 }
   store(u64, out + 32, Os.size(w))
   Os.pump(host, w, q)
   store(u64, q + 16, load(u64, q + 8))
@@ -319,7 +323,6 @@ fn drive(host: Host, arena: ptr) -> u32 {
   } else {
     if not session(host, arena, gpu, window) { return 0 }
   }
-  if test == 3 and not Desktop.visible(host, window, false) { host.log("occluded after session", 22) return 0 }
   if test == 1 {
     if Os.request_size(host, w, 800, 450) != 0 { return 0 }
     drain(host, gpu)
