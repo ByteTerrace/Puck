@@ -6,6 +6,7 @@
 //   puck run <store> [<server a.b.c.d:port>] [--trial]   the launch, from <store>/install
 //   puck plan <store> <hash>                              maps a node plan from the store and runs it
 //   puck image <store> <hash> [<ordinal>]                 maps one image with no imports and calls export ordinal as run
+//   puck map <store> <hash>                               maps a plan, counts the unwind rows found, unmaps it, counts again
 //   puck put <store> <file>                               stores a file under its SHA-256
 //   puck get <store> <hash>                               reads an object back, verified
 //   puck fetch <store> <server> <hash> [<chunk>]          fetches an object into the store, by ranges of chunk bytes
@@ -20,6 +21,7 @@ import Http
 import Plan
 import Map
 import Host
+import Root
 
 foreign puck { fn run(host: ptr, arena: ptr, boot: ptr) -> u32 }
 
@@ -86,6 +88,7 @@ entry(start: ptr) -> u32 {
   }
   if Bytes.equal(verb, "plan", 5) and has_b { return plan(a, b) }
   if Bytes.equal(verb, "image", 6) and has_b { return image(a, b, if has_c then c else null) }
+  if Bytes.equal(verb, "map", 4) and has_b { return map_check(a, b) }
   if Bytes.equal(verb, "put", 4) and has_b { return put(a, b) }
   if Bytes.equal(verb, "get", 4) and has_b { return get(a, b) }
   if Bytes.equal(verb, "fetch", 6) and has_c { return fetch(a, b, c, if has_d then d else null) }
@@ -95,7 +98,8 @@ entry(start: ptr) -> u32 {
 }
 
 fn usage() -> u32 {
-  say("puck run <store> [<server>] [--trial] | plan <store> <hash> | image <store> <hash> [<ordinal>] | put <store> <file>\n")
+  say("puck run <store> [<server>] [--trial] | plan <store> <hash> | image <store> <hash> [<ordinal>] | map <store> <hash>\n")
+  say("     | put <store> <file>\n")
   say("     | get <store> <hash> | fetch <store> <server> <hash> [<chunk>] | range <server> <hash> <first> <last>\n")
   say("     | head <server> <channel> [<known> <wait>]\n")
   return 2
@@ -273,6 +277,50 @@ fn image(root: ptr, text: ptr, ordinal_text: ptr) -> u32 {
   return launch(root, one, null, null, 0, 1, null, 0)
 }
 
+fn rows_found(pcs: ptr, n: u32) -> u64 {
+  var found: u64 = 0
+  for i in 0..n bound 4096 {
+    if Os.unwind_found(load(ptr, pcs + u64(i) * 8)) { found = wrap(found + 1) }
+  }
+  return found
+}
+
+// Maps a plan (a node plan for this platform or a world plan), counts the unwind rows an unwinder finds for its code,
+// unmaps it, and counts them again: none may remain (spec/image.md §7).
+fn map_check(root: ptr, text: ptr) -> u32 {
+  let digest = stack(32)
+  if not name(text, digest) { return usage() }
+  let view = stack(8)
+  let length = stack(8)
+  if Cas.open_object(root, digest, view, length) != 0 {
+    say("refused PKM20\n")
+    return 1
+  }
+  let bytes = load(ptr, view)
+  if Plan.check(bytes, load(u64, length), Os.platform()) != 0 {
+    say("refused: not a plan this platform maps\n")
+    return 1
+  }
+  let mapping = stack(8)
+  let refusal = Map.map(root, bytes, mapping)
+  if refusal != 0 {
+    say_refusal("PKM", refusal)
+    return 1
+  }
+  let pcs = Os.reserve(32768)
+  let n = Map.unwind_pcs(load(ptr, mapping), pcs, 4096)
+  say("mapped ")
+  say_number(u64(load(u32, load(ptr, mapping))))
+  say(" entries, ")
+  say_number(rows_found(pcs, n))
+  say(" unwind rows found\n")
+  Map.unmap(load(ptr, mapping))
+  say("unmapped, ")
+  say_number(rows_found(pcs, n))
+  say(" unwind rows found\n")
+  return 0
+}
+
 fn plan(root: ptr, text: ptr) -> u32 {
   let digest = stack(32)
   if not name(text, digest) { return usage() }
@@ -289,6 +337,96 @@ fn line_value(text: ptr, count: u64, key: ptr) -> ptr {
     at = wrap(at + 1)
   }
   return null
+}
+
+// Whether one of the first n record lines (128 bytes each: the family's 64 bytes and length, the nonce, the WorldId)
+// is of the family of count bytes at family.
+fn has_family(lines: ptr, n: u32, family: ptr, count: u64) -> bool {
+  for i in 0..n bound 120 {
+    let line = lines + u64(i) * 128
+    if u64(load(u32, line + 64)) == count and Bytes.equal(line, family, min(count, 64)) { return true }
+  }
+  return false
+}
+
+// WorldId = SHA-256(tag("puck.world.v1") ‖ owner ‖ str family ‖ nonce) (spec/input.md §1), owner the SHA-256 of the
+// stub's root key, for the record line at line, into out.
+fn world_id(line: ptr, out: ptr) {
+  let input = stack(160)
+  Bytes.copy(input, "puck.world.v1", 13)
+  store(u8, input + 13, 0)
+  Sha256.hash(Root.point(), 97, input + 14)
+  let length = u64(min(load(u32, line + 64), 64))
+  store(u16, input + 46, u16(length))
+  Bytes.copy(input + 48, line, length)
+  Bytes.copy(input + 48 + length, line + 68, 16)
+  Sha256.hash(input, 64 + length, out)
+}
+
+// Whether record line a sorts before b: by family bytewise, then by nonce (spec/release.md §4).
+fn line_before(a: ptr, b: ptr) -> bool {
+  let la = u64(min(load(u32, a + 64), 64))
+  let lb = u64(min(load(u32, b + 64), 64))
+  for i in 0..64 {
+    if u64(i) >= la or u64(i) >= lb { break }
+    let x = load(u8, a + u64(i))
+    let y = load(u8, b + u64(i))
+    if x != y { return x < y }
+  }
+  if la != lb { return la < lb }
+  for i in 0..16 {
+    let x = load(u8, a + 68 + u64(i))
+    let y = load(u8, b + 68 + u64(i))
+    if x != y { return x < y }
+  }
+  return false
+}
+
+fn sort_lines(lines: ptr, n: u32) {
+  let held = stack(128)
+  for i in 1..min(n, 120) {
+    Bytes.copy(held, lines + u64(i) * 128, 128)
+    var j = i
+    while j > 0 and line_before(held, lines + u64(j - 1) * 128) bound 120 {
+      Bytes.copy(lines + u64(j) * 128, lines + u64(j - 1) * 128, 128)
+      j = j - 1
+    }
+    Bytes.copy(lines + u64(j) * 128, held, 128)
+  }
+}
+
+// Replaces the install record: its lines but the world lines as they were, then every world line, sorted.
+fn rewrite(root: ptr, record: ptr, count: u64, lines: ptr, n: u32) -> bool {
+  let out = Os.reserve(32768)
+  var length: u64 = 0
+  var at: u64 = 0
+  while at < count bound 4096 {
+    var end = at
+    while end < count and load(u8, record + end) != 10 bound 4096 { end = wrap(end + 1) }
+    let line = wrap(wrap(end - at) + 1)
+    let piece = min(line, 4096)
+    if not (line > 6 and Bytes.equal(record + at, "world ", 6)) and length < 12288 {
+      Bytes.copy(out + length, record + at, piece)
+      length = length + piece
+    }
+    at = wrap(end + 1)
+  }
+  for i in 0..n bound 120 {
+    let entry = lines + u64(i) * 128
+    let f = u64(min(load(u32, entry + 64), 64))
+    let to = out + min(length, 16384)
+    Bytes.copy(to, "world ", 6)
+    Bytes.copy(to + 6, entry, f)
+    store(u8, to + 6 + f, 32)
+    Bytes.hex(to + 7 + f, entry + 68, 16)
+    store(u8, to + 39 + f, 32)
+    Bytes.hex(to + 40 + f, entry + 84, 32)
+    store(u8, to + 104 + f, 10)
+    length = min(length, 16384) + 105 + f
+  }
+  let written = Cas.write_record(root, "install", out, length)
+  Os.release(out)
+  return written
 }
 
 // The plan's hash text on the manifest's 'world <family> <hash> <size>' line for the family of count bytes, or null.
@@ -346,29 +484,82 @@ fn launch_installed(root: ptr, server: ptr, trial: bool) -> u32 {
     return 1
   }
   if u64(server) != 0 { Host.set_channel(server) }
-  // The worlds to run, for the boot record: each 'world <family> <WorldId>' line of the install record (the record keeps
-  // a world's identity from its genesis; the stub never draws one), with the plan the manifest's 'world <family> <hash>
-  // <size>' line gives that family.
-  let worlds = Os.reserve(8192)
-  var n: u32 = 0
+  // The worlds to run: each 'world <family> <nonce> <WorldId>' line of the install record keeps a world this machine
+  // created (spec/release.md §4); a family the manifest lists with no line is born here: the stub draws its nonce,
+  // computes its WorldId and writes the line before run. Nothing draws a nonce for a world that has one.
+  let lines = Os.reserve(16384)
+  var kept: u32 = 0
   var at: u64 = 0
-  while at < count and n < 48 bound 4096 {
+  while at < count and kept < 120 bound 4096 {
     if wrap(count - at) > 6 and Bytes.equal(record + at, "world ", 6) {
       var f: u64 = 0
-      while f < 64 and wrap(wrap(at + 6) + f) < count and load(u8, record + at + 6 + f) != 32 bound 64 { f = wrap(f + 1) }
-      let entry = worlds + u64(n) * 168
-      let plan_text = family_plan(text, size, record + at + 6, f)
-      if f > 0 and u64(plan_text) != 0 and Bytes.unhex(entry, plan_text, 32) and Bytes.unhex(entry + 32, record + at + 7 + f, 32) {
-        store(u32, entry + 96, u32(min(f, 64)))
-        Bytes.copy(entry + 100, record + at + 6, f)
-        n = n + 1
+      while f < 65 and wrap(wrap(at + 6) + f) < count and load(u8, record + at + 6 + f) != 32 bound 65 { f = wrap(f + 1) }
+      let rest = wrap(wrap(at + 7) + f)
+      if f == 0 or f > 64 {
+        say("refused REL01: a world line's family is not 1 to 64 bytes\n")
+        return 1
       }
+      let line = lines + u64(kept) * 128
+      if wrap(rest + 32) >= count or load(u8, record + rest + 32) != 32 or not Bytes.unhex(line + 68, record + rest, 16) {
+        say("refused REL03: a world line's nonce is not 32 lowercase hex digits\n")
+        return 1
+      }
+      if wrap(rest + 97) >= count or load(u8, record + rest + 97) != 10 or not Bytes.unhex(line + 84, record + rest + 33, 32) {
+        say("refused REL03: a world line's WorldId is not 64 lowercase hex digits\n")
+        return 1
+      }
+      Bytes.copy(line, record + at + 6, f)
+      store(u32, line + 64, u32(min(f, 64)))
+      kept = kept + 1
     }
     while at < count and load(u8, record + at) != 10 bound 4096 { at = wrap(at + 1) }
     at = wrap(at + 1)
   }
+  let had = kept
+  at = 0
+  while at < size and kept < 120 bound 1048576 {
+    if wrap(size - at) > 6 and Bytes.equal(text + at, "world ", 6) {
+      var f: u64 = 0
+      while f < 64 and wrap(wrap(at + 6) + f) < size and load(u8, text + at + 6 + f) != 32 bound 64 { f = wrap(f + 1) }
+      if f > 0 and not has_family(lines, kept, text + at + 6, f) {
+        let line = lines + u64(kept) * 128
+        Bytes.copy(line, text + at + 6, f)
+        store(u32, line + 64, u32(min(f, 64)))
+        if not Os.random(line + 68, 16) {
+          say("refused: the OS gave no random nonce\n")
+          return 1
+        }
+        world_id(line, line + 84)
+        kept = kept + 1
+      }
+    }
+    while at < size and load(u8, text + at) != 10 bound 1048576 { at = wrap(at + 1) }
+    at = wrap(at + 1)
+  }
+  if kept > had {
+    sort_lines(lines, kept)
+    if not rewrite(root, record, count, lines, kept) {
+      say("refused: the install record could not be written\n")
+      return 1
+    }
+  }
+  // The boot record's worlds: each line whose family the manifest gives a plan.
+  let worlds = Os.reserve(8192)
+  var n: u32 = 0
+  for i in 0..kept bound 120 {
+    let line = lines + u64(i) * 128
+    let family = u64(min(load(u32, line + 64), 64))
+    let plan_text = family_plan(text, size, line, family)
+    let entry = worlds + u64(n) * 168
+    if n < 48 and u64(plan_text) != 0 and Bytes.unhex(entry, plan_text, 32) {
+      Bytes.copy(entry + 32, line + 84, 32)
+      store(u32, entry + 96, u32(family))
+      Bytes.copy(entry + 100, line, family)
+      n = n + 1
+    }
+  }
   sort_worlds(worlds, n)
-  let reason: u32 = if trial or n > 0 then 2 else 1
+  let reason: u32 = if trial or had > 0 then 2 else 1
   let code = launch(root, null, manifest, node, sequence, reason, worlds, n)
   Cas.drop(text)
   return code
@@ -428,6 +619,8 @@ fn sort_worlds(worlds: ptr, n: u32) {
 }
 
 // Maps the plan (given as bytes, or by its name in the store), runs it, and follows swaps; gives the process's exit code.
+// A swap (run gave 1) closes the gates and waits for every worker to park (Host.swap_begin), maps the plan host.next
+// named, makes it the one that runs (Host.swap_end) and only then unmaps the old one.
 fn launch(root: ptr, given: ptr, manifest: ptr, named: ptr, sequence: u64, first_reason: u32, worlds: ptr, n: u32) -> u32 {
   let host = Host.table(root)
   if u64(host) == 0 {
@@ -437,6 +630,7 @@ fn launch(root: ptr, given: ptr, manifest: ptr, named: ptr, sequence: u64, first
   let current = stack(32)
   if u64(named) != 0 { Bytes.copy(current, named, 32) }
   var arena = null
+  var retiring = null
   var reason = first_reason
   for ordinal in 0..4294967295 bound 4294967295 {
     let view = stack(8)
@@ -452,7 +646,7 @@ fn launch(root: ptr, given: ptr, manifest: ptr, named: ptr, sequence: u64, first
       }
       bytes = load(ptr, view)
       size = load(u64, length)
-      let checked = Plan.check(bytes, size, Os.platform())
+      let checked = if load(u32, bytes + 8) != 2 then 2 else Plan.check(bytes, size, Os.platform())
       if checked != 0 {
         say("refused: the node plan is not one this platform runs (")
         say_number(u64(checked))
@@ -468,28 +662,36 @@ fn launch(root: ptr, given: ptr, manifest: ptr, named: ptr, sequence: u64, first
       return 1
     }
     if u64(arena) == 0 { arena = Os.reserve(u64(max(Plan.arena_size(bytes), 64))) }
-    if u64(given) == 0 or ordinal > 0 {
+    let plain = u64(given) != 0 and ordinal == 0
+    if not plain {
       if Plan.entry_offset(bytes) >= max(Plan.arena_size(bytes), 64) {
         say("refused: the entry block lies outside the arena\n")
         return 1
       }
     }
-    let entry_code = if u64(given) != 0 and ordinal == 0 then 0 else Plan.entry_code(bytes)
+    let entry_code = if plain then 0 else Plan.entry_code(bytes)
     let target = Map.export_address(load(ptr, mapping), entry_code, Plan.run_ordinal(bytes))
     if u64(target) == 0 {
       say("refused: the entry block's image has no run export\n")
       return 1
     }
-    let record = boot(manifest, sequence, if u64(given) != 0 and ordinal == 0 then null else current, Plan.run_ordinal(bytes), reason, worlds, n)
+    let block = arena + u64(if plain then 0 else Plan.entry_offset(bytes))
+    if ordinal == 0 {
+      Host.begin(load(ptr, mapping), entry_code, block)
+    } else {
+      Host.swap_end(load(ptr, mapping), entry_code, block)
+      Map.unmap(retiring)
+    }
+    retiring = load(ptr, mapping)
+    let record = boot(manifest, sequence, if plain then null else current, Plan.run_ordinal(bytes), reason, worlds, n)
     if u64(record) == 0 {
       say("refused: the boot record's pages\n")
       return 1
     }
-    let block = if u64(given) != 0 and ordinal == 0 then 0 else Plan.entry_offset(bytes)
-    let result = run(target, host, arena + u64(block), record)
+    let result = run(target, host, block, record)
     Os.release(record)
-    Map.unmap(load(ptr, mapping))
     if result != 1 { return result }
+    Host.swap_begin()
     Bytes.copy(current, Host.next_plan(), 32)
     reason = 3
   }

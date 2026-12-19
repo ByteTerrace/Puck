@@ -85,6 +85,11 @@ public static partial class VectorFiles {
             var world = Digest.Parse(e["in.world"], "LAW", "world");
             return [V("chain", Chain.Next(Chain.Genesis(world, plan), world, 0, 1, plan, b))];
         });
+        Reader("recording", b => {
+            var r = Recording.Decode(b);
+            Assert.Bytes(b, r.Encode(), "recording re-encoded");
+            return [V("world", r.World), V("ticks", r.Inputs.Count), V("commands", r.Inputs.Sum(i => i.Commands.Count))];
+        });
         Reader("lease", (b, e) => {
             if (e.TryGetValue("in.record", out var form) && form == "signed") {
                 var (lease, signer, signature) = Lease.Decode(b);
@@ -191,6 +196,12 @@ public static partial class VectorFiles {
             Values = [V("tick", 9), V("switch", "none"), V("records", "routes 1 commands 1 samples 1 events 1 acks 1")],
         };
         yield return Bad("refuse-trailing", [.. r, 0], "INP10", "slice-right with one byte after its acknowledgements", "one zero byte appended");
+
+        var recording = new Recording(Slice.World, new[] { right, TickInput.Empty(2), buttons with { Tick = 3 } });
+        yield return new Vector("recording", "slice", recording.Encode(), "three ticks of the slice's seat: full right, nothing, then a stick with a button", "accept") { Values = [V("world", Slice.World), V("ticks", 3), V("commands", 2)] };
+        yield return RefusedBytes("recording", "refuse-truncated", recording.Encode()[..^1], "INP01", "a recording cut inside its last tick", "last byte missing");
+        yield return RefusedBytes("recording", "refuse-gap", (recording with { Inputs = new[] { right, buttons with { Tick = 3 } } }).Encode(), "INP11", "tick 3 after tick 1", "tick 2 is missing");
+        yield return RefusedBytes("recording", "refuse-switch", (recording with { Inputs = new[] { right with { Switch = Plans.Constant.Hash } } }).Encode(), "INP21", "a sealed input where a seat's commands belong", "tick 1 carries a switch");
 
         var owner = Digest.Of(Convert.FromHexString(Releases.Root));  // the owner's root, named as a node is: the SHA-256 of its public key
         var genesis = new Lease(Slice.World, 0, owner, 1, Digest.Zero, Digest.Zero);

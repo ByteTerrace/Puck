@@ -9,6 +9,7 @@ import Plan
 import Sha256
 import Bytes
 import Http
+import Gates
 
 // SHA-256(tag("puck.host.v1") ‖ the table's text), spec/abi.md §5; law stub/host-hash checks it against Formats.
 const interface: [u8; 32] = (126, 239, 247, 111, 3, 99, 135, 246, 20, 205, 246, 70, 0, 35, 61, 239, 27, 69, 63, 126, 232, 50, 196, 203, 54, 196, 0, 206, 12, 116, 40, 48)
@@ -16,6 +17,13 @@ const interface: [u8; 32] = (126, 239, 247, 111, 3, 99, 135, 246, 20, 205, 246, 
 // state: 0 the store's root (ptr), 8 sealed (u32), 16 the handle table (ptr, 256 entries of 16 bytes), 24 the next
 // node plan (ptr, 32 bytes), 32 the channel server's a.b.c.d:port (ptr, null if none).
 cell state
+
+// run: 0 the mapping running (ptr), 8 its entry block in the arena (ptr), 16 its entry code index (u32), 20 the generation
+// (u32: one more per swap), 24 the workers (ptr, 64 records of 32 bytes: 0 ordinal u32, 4 state u32 (0 starting,
+// 1 running, 2 parked, 3 ended), 8 argument u64), 32 the worker count (u32), 40 the HostTable (ptr).
+cell run
+
+foreign puck { fn worker(host: ptr, arena: ptr, argument: u64) -> u32 }
 
 export fn table(directory: ptr) -> ptr {
   let t = Os.reserve(4096)
@@ -60,6 +68,12 @@ export fn table(directory: ptr) -> ptr {
   store(u32, address(state) + 8, 0)
   store(ptr, address(state) + 16, Os.reserve(4096))
   store(ptr, address(state) + 24, Os.reserve(4096))
+  let gates = Os.reserve(4096)
+  let workers = Os.reserve(4096)
+  if u64(gates) == 0 or u64(workers) == 0 { return null }
+  Gates.init(gates)
+  store(ptr, address(run) + 24, workers)
+  store(ptr, address(run) + 40, t)
   if not Os.protect(t, 4096, false) { return null }
   return t
 }
@@ -111,17 +125,25 @@ fn keep(bytes: ptr, count: u64, digest: ptr) -> u32 {
 // 6 release: ends a view object gave.
 fn release(view: ptr) { Cas.drop(view) }
 
-// 7 map: maps a plan's code in two phases (spec/image.md §5); 0 with the handle, else the refusal's PKM number.
+// 7 map: maps a world plan (kind 1, os 0) or a node plan for this platform in two phases (spec/image.md §5); 0 with
+// the handle, else the refusal's PKM number.
 fn map(plan: ptr, handle: ptr) -> u32 {
   let view = stack(8)
   let length = stack(8)
   let code = Cas.open_object(store_root(), plan, view, length)
   if code != 0 { return 20 }
   let bytes = load(ptr, view)
-  if Plan.check(bytes, load(u64, length), Os.platform()) != 0 { return 21 }
+  if Plan.check(bytes, load(u64, length), Os.platform()) != 0 {
+    Cas.drop(bytes)
+    return 21
+  }
   let mapping = stack(8)
   let refusal = Map.map(store_root(), bytes, mapping)
-  if refusal != 0 { return refusal }
+  if refusal != 0 {
+    Cas.drop(bytes)
+    return refusal
+  }
+  Map.own(load(ptr, mapping), bytes)
   store(u64, handle, u64(load(ptr, mapping)))
   return 0
 }
@@ -131,49 +153,113 @@ fn unmap(handle: u64) {
   if handle != 0 { Map.unmap(ptr(handle)) }
 }
 
-// 9 export: the address of an instance's export in its mapped binding, or null.
+// 9 export: the address of an instance's export in its mapped binding (the code entry its block names), or null.
 fn exported(handle: u64, instance: u32, ordinal: u32) -> ptr {
   if handle == 0 { return null }
-  return Map.export_address(ptr(handle), instance, ordinal)
+  return Map.export_instance(ptr(handle), instance, ordinal)
 }
 
-// 10 reserve: committed, zeroed pages during node start only (null after seal).
+// 10 reserve: a pool's address space during node start only (null after seal); the node commits pages inside it.
 fn reserve(pool: u32, bytes: u64) -> ptr {
   if load(u32, address(state) + 8) != 0 { return null }
-  return Os.reserve(bytes)
+  return Os.reserve_space(bytes)
 }
 
 // 11 seal: ends node start.
 fn seal() { store(u32, address(state) + 8, 1) }
 
-// 12 commit: reserve already committed the pages, so this succeeds.
-fn commit(at: ptr, bytes: u64) -> u32 { return 0 }
-
-// 13 decommit: the pages stay with their reservation.
-fn decommit(at: ptr, bytes: u64) { }
-
-// 14 thread: not in v1's stub yet: 0, a failure.
-fn thread(ordinal: u32, argument: u64, bytes: u64) -> u32 { return 0 }
-
-// 15 wait: 1 when the value differs; else waits up to timeout_ns in 1 ms steps and answers 0 when it changed, 2 when it did not.
-fn wait(at: ptr, expected: u32, timeout: u64) -> u32 {
-  if load(u32, at) != expected { return 1 }
-  let steps = min(timeout / 1000000, 4294967295)
-  for i in 0..steps bound 4294967295 {
-    Os.sleep_ms(1)
-    if load(u32, at) != expected { return 0 }
-  }
-  return 2
+// 12 commit: commits pages inside a reservation, at prepare (Windows commit charge, Linux touched pages); 0 ok, 1 refused.
+fn commit(at: ptr, bytes: u64) -> u32 {
+  if Os.commit_pages(at, bytes) { return 0 }
+  return 1
 }
 
-// 16 wake: waiters poll, so there is nothing to signal.
-fn wake(at: ptr, count: u32) { }
+// 13 decommit: returns committed pages to their reservation; their contents are gone.
+fn decommit(at: ptr, bytes: u64) { Os.decommit_pages(at, bytes) }
 
-// 17 quiescent: the stub creates no threads yet, so every retirement is immediate.
+fn worker_at(i: u32) -> ptr { return load(ptr, address(run) + 24) + u64(i & 63) * 32 }
+
+// 14 thread: a core thread whose body is the node's worker export ordinal, called by the stub's loop (spec/abi.md §6);
+// its id (1 to 64), or 0.
+fn thread(ordinal: u32, argument: u64, bytes: u64) -> u32 {
+  let n = add(u32, address(run) + 32, 1)
+  if n >= 64 { return 0 }
+  let record = worker_at(n)
+  store(u32, record, ordinal)
+  store(u64, record + 8, argument)
+  exchange(u32, record + 4, 0)
+  if not Os.thread(address(worker_loop), record, max(bytes, 65536)) {
+    exchange(u32, record + 4, 3)
+    return 0
+  }
+  return n + 1
+}
+
+// A core thread's loop: the worker export by its ordinal in the node that runs now; on 1 (park) it waits in the stub,
+// with no return address into the node's code, until a swap ends, then calls the same ordinal in the new node; on 0, or
+// when the node has no such export, the thread ends.
+fn worker_loop(record: ptr) -> u32 {
+  for round in 0..4294967295 bound 4294967295 {
+    let generation = add(u32, address(run) + 20, 0)
+    let target = Map.export_address(load(ptr, address(run)), load(u32, address(run) + 16), load(u32, record))
+    if u64(target) == 0 {
+      exchange(u32, record + 4, 3)
+      return 0
+    }
+    exchange(u32, record + 4, 1)
+    let parked = worker(target, load(ptr, address(run) + 40), load(ptr, address(run) + 8), load(u64, record + 8))
+    if parked != 1 {
+      exchange(u32, record + 4, 3)
+      return 0
+    }
+    exchange(u32, record + 4, 2)
+    while add(u32, address(run) + 20, 0) == generation bound 4294967295 { Os.wait_u32(address(run) + 20, generation, 18446744073709551615) }
+  }
+  return 0
+}
+
+// The plan that runs first: its mapping, entry code and entry block.
+export fn begin(mapping: ptr, code: u32, block: ptr) {
+  store(ptr, address(run), mapping)
+  store(ptr, address(run) + 8, block)
+  store(u32, address(run) + 16, code)
+}
+
+// run returned 1: closes every gate, waits until no callback is inside the node and every worker has parked or ended.
+export fn swap_begin() {
+  Gates.close_all()
+  while Gates.pinned() != 0 bound 4294967295 { Os.sleep_ms(1) }
+  let n = min(add(u32, address(run) + 32, 0), 64)
+  for i in 0..n bound 64 {
+    let record = worker_at(i)
+    while add(u32, record + 4, 0) < 2 bound 4294967295 { Os.sleep_ms(1) }
+  }
+}
+
+// The new plan is mapped: it becomes the one that runs, every gate waits closed for the new node's registrations, and
+// the parked workers go on in it.
+export fn swap_end(mapping: ptr, code: u32, block: ptr) {
+  begin(mapping, code, block)
+  Gates.reset()
+  add(u32, address(run) + 20, 1)
+  Os.wake(address(run) + 20, 0xFFFFFFFF)
+}
+
+// 15 wait: 0 woken, 1 the value differed, 2 timed out; a waiting thread is quiescent.
+fn wait(at: ptr, expected: u32, timeout: u64) -> u32 { return Os.wait_u32(at, expected, timeout) }
+
+// 16 wake: wakes count waiters on the address.
+fn wake(at: ptr, count: u32) { Os.wake(at, count) }
+
+// 17 quiescent: the stub unmaps a plan only once every worker has parked (swap_begin), so there is nothing to record.
 fn quiescent() { }
 
-// 18 gate: not in v1's stub yet: null, which the node must treat as "no gate".
-fn gate(index: u32, class: u32, target: ptr, closed: u64) -> ptr { return null }
+// 18 gate: registers gate index (spec/abi.md §6) and gives the address to hand the OS, or null for an index outside
+// 0..63 (ABI05) or a class of more than six arguments (ABI04).
+fn gate(index: u32, class: u32, target: ptr, closed: u64) -> ptr {
+  if not Gates.set(index, class, target, closed) { return null }
+  return Os.gate_address(index)
+}
 
 fn slot(id: u32) -> ptr { return load(ptr, address(state) + 16) + u64(id & 255) * 16 }
 

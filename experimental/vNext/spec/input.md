@@ -12,9 +12,15 @@ code is `bootstrap/Formats/Input.cs`.
 WorldId = SHA-256(tag("puck.world.v1") ‖ owner[32] ‖ str family ‖ nonce[16])    fixed at genesis; survives every update
 owner   = the SHA-256 of the owner's root public key (97-byte SEC1 point, spec/release.md §2): the key that signs
           the world's epoch-0 lease
+nonce   = 16 random bytes the machine that creates the world draws once, at its genesis
 NodeId  = the SHA-256 of the node's 97-byte public key (ecdsa-p384-sha384), made
           when a node is installed; the public key is a product named by its NodeId, so a verifier fetches it like any object (spec/channel.md §4)
 ```
+
+The WorldId belongs to the world, not to an install. The machine that creates a world keeps its nonce and WorldId in the
+install record (`release.md` §4), so a restart or a switch gives the same one. A world started from a recording (§2) or a
+checkpoint (§4) has the WorldId that record carries, so one recording gives the same hashes on every machine. Nothing
+draws a nonce for a world that has an identity.
 
 A world has one authority at a time (its lease holder, §4), and each node runs each world as authority, replica (it
 applies the authority's stream and reaches the same hashes) or observer (it receives exports only). Each world counts
@@ -44,11 +50,16 @@ Seat and port numbers index the sorted `seats` and `ports` (`spec/plan.md` §2) 
 even if its migration later refuses (§6), and of the running plan otherwise. A switch names the plan by its full
 hash, and the chain names the plan of every tick (the attack on C 1's two readings of index 1 cannot arise).
 
-A **recording** is canonical `TickInput`s back to back, for ticks 1, 2, 3 and on. It is a product, so a boot record can name one
-for a world (`spec/abi.md` §1), and the world's authority then takes tick `t`'s commands from its record `t` where it
-would have read its seats' devices. It seals its own `TickInput_t` from them, with any switch it commits. Such a
-recording holds commands only: a record with a switch, route, sample, event or acknowledgement is refused at prepare.
-The world stops after the last one.
+A **recording** is what a world's seats did, from tick 1:
+
+```
+recording = tag("puck.recording.v1") ‖ world[32] ‖ TickInput_1 ‖ TickInput_2 ‖ …
+```
+
+`world` is the WorldId it was recorded in. Each record is canonical, their ticks have no gap (`INP11`), and each holds commands
+only (`INP21`). It is a product, so a boot record can name one for a world (`spec/abi.md` §1). That world's authority
+then takes tick `t`'s commands from record `t` where it would have read its seats' devices, seals its own `TickInput_t`
+from them with any switch it commits, and stops after the last one.
 
 ## 3. The chain
 
@@ -225,6 +236,7 @@ so replacement characters cannot change the bytes being verified (`INP12`).
 | `INP18` | `the signature does not verify under the named key. Check the signer and fetch the record again` |
 | `INP19` | `the P-384 signature has high S. Fetch the canonical signed bytes` |
 | `INP20` | `the P-384 signature needs r and s in [1, n - 1]` |
+| `INP21` | `the recording's tick {tick} holds {what}; a recording holds commands only, so record the seats and let the authority seal the rest` |
 
 ## Vectors
 
@@ -238,6 +250,7 @@ state hash, across the constant edit's switch at tick 301 (law `chain/slice-trac
 attack on C 1's case (one input under two plans chains differently). `spec/vectors/lease/`,
 `prepare/` and `report/` give signing inputs and records checked by `input/signed-files` under the public test keys
 from `spec/release.md` (Vectors). The node's scalar is `SHA-384(tag("puck.test.node.ecdsa"))`.
+`spec/vectors/recording/`: three ticks of the slice's seat, and refusals for `INP01`, `INP11` and `INP21`.
 `checkpoint/slice` binds the chain and state at tick 300 to the raw arena in `state/slice-tick300`. The transfer example
 branches here, with a successor lease from tick 301. The main trace keeps epoch 0. Short lease and checkpoint records
 give `INP01`. `lease/genesis` and `prepare/ready-signed` carry the complete records (`in.record: signed`) with a
