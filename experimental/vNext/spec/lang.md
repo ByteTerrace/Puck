@@ -150,7 +150,11 @@ tick {
   the bytes in the other order: `bswap(load(u32, p))` reads a big-endian word and `store(u32, p, bswap(x))` writes one.
 - A comment runs from `//` to the end of the line. A `(` or `[` on a new line begins a new value.
 - A field removed from state leaves its name behind: `retired total`. A struct's members take `from` and `retired` too, since state
-  holds them. State holds no pools, handles or streams yet.
+  holds them. State holds no pools or handles yet.
+- **Streams:** Give each generator its own field, as in `state { sea: stream wave: u32 = 0 }`.
+  In `tick { wave = next(sea) }`, each evaluated call advances the field once and returns a `u32` (arithmetic §4).
+  A stream can be nested in a struct but never in a collection. It has no authored default, cannot be copied
+  as a value or shown in a pass, and survives edits by the usual key and lineage rules (layout §5).
 
 No type is wider than 128 bits. A longer number is words in memory, and each word's sum hands the next its carry:
 

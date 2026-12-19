@@ -307,7 +307,7 @@ public static class Composer {
             // A migrate says what becomes of the state's own fields, so it is proposed at one, where the module may have one:
             // a module whose state holds an array has none yet (lang.md §6), and what its structs hold keeps its type.
             var field = symbol.Fields.First(f => f.Variable.Name == path[1]);
-            if (symbol.Fields.Any(f => f.Variable.Type.HoldsArray) && at.Item is { } item && at.Was is { } before) {
+            if (symbol.Fields.Any(f => f.Variable.Type.InPlace) && at.Item is { } item && at.Was is { } before) {
                 diagnostics.Add(r.Code, at.Module.Source, item.Nodes[0].Span, r.Text, new Edit(item.Nodes[0].Span, Spelled(before) ?? "u32", StandIn: true));
             } else {
                 diagnostics.Add(r.Code, symbol.Source, field.Type, r.Text, Checker.SuggestMigration(symbol, running));

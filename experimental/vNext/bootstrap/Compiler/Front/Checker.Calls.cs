@@ -29,7 +29,7 @@ public sealed partial class Checker {
         ["clamp"] = 3, ["min"] = 2, ["max"] = 2, ["abs"] = 1, ["round"] = 1, ["floor"] = 1, ["wrap"] = 1, ["sat"] = 1,
         ["shown"] = 1, ["corner"] = 1, ["load"] = 2, ["store"] = 3, ["stack"] = 1, ["address"] = 1, ["length"] = 1, ["size"] = 1,
         ["exchange"] = 3, ["add"] = 3, ["swap_if"] = 4, ["mul_wide"] = 2, ["clmul"] = 2, ["crc32"] = 2, ["add_carry"] = 3, ["sub_borrow"] = 3,
-        ["rotl"] = 2, ["rotr"] = 2, ["bswap"] = 1, ["popcount"] = 1, ["lzcnt"] = 1, ["tzcnt"] = 1,
+        ["next"] = 1, ["rotl"] = 2, ["rotr"] = 2, ["bswap"] = 1, ["popcount"] = 1, ["lzcnt"] = 1, ["tzcnt"] = 1,
         ["sha256_rnds2"] = 3, ["sha256_msg1"] = 2, ["sha256_msg2"] = 2, ["cpuid"] = 2, ["xcr0"] = 0, ["claim"] = 3,
     };
 
@@ -75,7 +75,7 @@ public sealed partial class Checker {
         if (type is not Ty.Record r) {
             return UnknownValue;
         }
-        if (ArgumentsOf(s) is [var only] && (only.Name is null || r.HoldsArray || r.Find(only.Name) < 0)
+        if (ArgumentsOf(s) is [var only] && (only.Name is null || r.InPlace || r.Find(only.Name) < 0)
             && (only.Name is null ? Unwrapped(() => Bind(only.Value, Ty.Ptr)) : Quietly(only.Value, Ty.Ptr)) is var at
             && (at.Type == Ty.Ptr || only.Name is null && at.Type.IsUnknown)) {
             if (only.Name is not null) {
@@ -272,8 +272,8 @@ public sealed partial class Checker {
 
     Expr RecordValue(Syntax s, Ty.Record r) {
         var args = ArgumentsOf(s);
-        if (r.HoldsArray) {
-            return Bad("T011", s.Span, $"{r} holds an array, so it is no value; name one in memory, {r}(p), and assign its members", Stand(s.Span, $"{r}(null)"));
+        if (r.InPlace) {
+            return Bad("T011", s.Span, $"{r} contains an array or stream, so it is no value; name one in memory, {r}(p), and assign its members", Stand(s.Span, $"{r}(null)"));
         }
         var parts = new Expr?[r.Members.Count];
         var bad = false;
@@ -313,6 +313,15 @@ public sealed partial class Checker {
         var args = ArgumentsOf(s);
         var first = args[0].Value;
         switch (name) {
+            case "next": {
+                if (where != Where.Tick) return Bad("E005", s.Span, "only a tick draws from a stream", Stand(s.Span, "0"));
+                if (RootOf(first) is not { Kind: SyntaxKind.Name } root || Find(root.Text) is not { Kind: VariableKind.State }
+                    || Bind(first, null) is not MemoryRead read || read.Type != Ty.Stream) {
+                    return Bad("T001", first.Span, "next takes a stream field of this instance", Stand(s.Span, "0"));
+                }
+                Turned(first, Uses.Writes);
+                return new Draw(read.At);
+            }
             case "wrap": {
                 var saved = wrapping;
                 wrapping = true;

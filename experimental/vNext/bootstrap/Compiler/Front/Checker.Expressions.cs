@@ -385,7 +385,7 @@ public sealed partial class Checker {
         if (v.Type.IsUnknown) {
             return UnknownValue;
         }
-        if (v.Kind == VariableKind.State && v.Type.HoldsArray && (where == Where.Tick || writing == span)) {
+        if (v.Kind == VariableKind.State && v.Type.InPlace && (where == Where.Tick || writing == span)) {
             Noted(span, "", "state", v.Name, Uses.Reads);
             return Through(v.Type, new StateAddress(v), writing != span);
         }
@@ -430,7 +430,7 @@ public sealed partial class Checker {
             case Where.Migrate when v.Kind == VariableKind.State:
                 return Bad("N009", span, $"a migrate reads the previous state, through 'old', not the state it is making", Insert(span.Start, "old."));
             case Where.Shader when v.Kind == VariableKind.State:
-                return Bad("E005", span, $"a shader reads state only as it was shown; '{v.Name}' is live state", v.Type.HoldsArray ? Stand(span, "0") : Replace(span, $"shown({v.Name})"));
+                return Bad("E005", span, $"a shader reads state only as it was shown; '{v.Name}' is live state", v.Type.InPlace ? Stand(span, "0") : Replace(span, $"shown({v.Name})"));
             case Where.Function: {
                 var name = Fresh(v.Name);
                 var open = current.Syntax.Child(SyntaxKind.Parameters)?.Token(TokenKind.OpenParen);
@@ -528,7 +528,7 @@ public sealed partial class Checker {
         }
         Noted(span, "", "state", name, Uses.Reads);
         var v = new Variable(name, Ty.FromLayout(fields[i].Type), VariableKind.Old, span, i);
-        if (v.Type.HoldsArray) {
+        if (v.Type.InPlace) {
             return Through(v.Type, new StateAddress(v), true);
         }
         return v.Type.IsUnknown ? UnknownValue : ReadPlace(Whole(v));

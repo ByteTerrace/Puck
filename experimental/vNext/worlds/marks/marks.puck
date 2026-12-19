@@ -1,6 +1,6 @@
 module Marks
 import Bits
-import Draws
+import Chance
 
 state {
   rows: [u64; 2]
@@ -10,7 +10,7 @@ state {
 
 // Each word holds pairs of endpoints, one bit per column.
 fn scan(words: [u64; 2], position: u32) -> u64 {
-  let i = Draws.below(draw = position, n = 2) & 1
+  let i = Chance.below(draw = position, n = 2) & 1
   return Bits.between(marks = words[i])
 }
 

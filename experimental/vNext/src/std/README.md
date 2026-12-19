@@ -5,7 +5,7 @@ The standard modules written in the language: no OS, no host, so a stub, a tool 
 | Module | What |
 |---|---|
 | `Bits` | Fermat and every-third-block masks, two- and three-way spreading and gathering, leading-bit comparison, spans between marks and power-of-two capacities |
-| `Draws` | `below(draw, n)` maps a caller's 32-bit draw to one of n buckets, or zero when n is zero |
+| `Chance` | `hash2` and `hash3` key signed lattice coordinates by a seed. Give `below`, `between` or `chance` a word from either hash or a tick's `next(sea)` (spec/arithmetic.md §4). |
 | `Bytes` | copies, fills, comparisons, lengths, hex and decimal |
 | `Texts` | text as views (`spec/lang.md` §11): a cursor that cuts, follows and reads numbers, and a writer that takes text, numbers and hex and says whether all of it fitted |
 | `Presents` | present slots (spec/layout.md §10), written by the tick thread and read by the frame thread |
@@ -17,7 +17,7 @@ The standard modules written in the language: no OS, no host, so a stub, a tool 
 | `Xxh3` | XXH3's 128-bit form (xxHash v0.8.3's `doc/xxhash_spec.md`), seed 0, the same shape: a fingerprint for comparing what our own machines computed (`spec/layout.md` §9), never a name or a signature's digest |
 | `P384` | ECDSA P-384 with SHA-384 verification (FIPS 186-5 §6.4.2): `check_signature`, `check_point`, `on_curve`, `verify` |
 
-The [marks world](../../worlds/marks/marks.puck) calls both `Draws` and `Bits` from a tick. From the vNext root run
+The [marks world](../../worlds/marks/marks.puck) calls both `Chance` and `Bits` from a tick. From the vNext root run
 `puckc compose worlds/marks src/std/bits.puck src/std/draws.puck --out out/marks`. The plan binds imported functions
 without a state block for either library. A tick passes state arrays as read-only views.
 

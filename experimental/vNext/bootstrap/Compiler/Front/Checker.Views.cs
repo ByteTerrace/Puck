@@ -31,6 +31,10 @@ public sealed partial class Checker {
             return null;
         }
         var element = Stored(inner.Nodes[0]);
+        if (element.HoldsStream) {
+            Error("LAY14", inner.Span, "a stream needs its own state field", Stand(inner.Span, "[u32]"));
+            return Ty.Unknown;
+        }
         long? count = null;
         if (inner.Kind == SyntaxKind.ArrayType && inner.Nodes.Count > 1 && (count = Whole(inner.Nodes[1], "a view's length")) is null || element.IsUnknown || element.IsBroken) {
             return Ty.Unknown;
@@ -62,6 +66,10 @@ public sealed partial class Checker {
             return null;
         }
         var element = Stored(s.Nodes[0]);
+        if (element.HoldsStream) {
+            Error("LAY14", s.Span, "a stream needs its own state field", Stand(s.Span, "[u32; 1]"));
+            return null;
+        }
         return element.IsUnknown || element.IsBroken ? null : (element, s.Kind == SyntaxKind.ArrayType && s.Nodes.Count > 1 ? s.Nodes[1] : null);
     }
 
@@ -126,7 +134,7 @@ public sealed partial class Checker {
             }
             return Part(name, maybe.Of, 0, maybe.Of.Leaves.Count(), -1);
         }
-        if (failing is null || e.Eager || e.Type.IsUnknown || e.Type == Ty.None || e.Type.HoldsArray) {
+        if (failing is null || e.Eager || e.Type.IsUnknown || e.Type == Ty.None || e.Type.InPlace) {
             return e;
         }
         var (kept, read) = Keep(e);
