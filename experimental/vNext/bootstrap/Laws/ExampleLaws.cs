@@ -8,8 +8,44 @@ namespace Puck.Laws;
 public static class ExampleLaws {
     const long Most = 10_000_000;
 
+    // An argument with an effect, where the compiler has a use for its value more than once: p counts how often it ran.
+    const string Once = """
+        module Once
+        fn clamped(p: ptr) -> i64 {
+          let zero: fixed64x4 = (0, 0, 0, 0)
+          let v = clamp(zero, fixed64(add(u32, p, 1)), 140737488355327.99998) + clamp((9, 9, 9, 9), 0, max(0, fixed64(add(u32, p, 1))))
+          return round(v.x) * 1000 + round(v.y) * 100 + round(v.z) * 10 + round(v.w)
+        }
+        example {
+          let p = stack(16)
+          clamped(p = p) == 1111
+          load(u32, p) == 2
+        }
+        fn least(p: ptr) -> i64 {
+          let v = min((9, 9, 9, 9), fixed64(add(u32, p, 1))) + max((0, 0, 0, 0), fixed64(add(u32, p, 1))) * fixed64(add(u32, p, 1))
+          return round(v.x) * 1000 + round(v.y) * 100 + round(v.z) * 10 + round(v.w)
+        }
+        example {
+          let p = stack(16)
+          least(p = p) == 2222
+          load(u32, p) == 3
+        }
+        fn held(p: ptr) -> Stick {
+          add(u32, p, 1)
+          return Stick(p + 8)
+        }
+        fn aimed(p: ptr) -> i64 { return round((held(p = p).dir * 2).y) + round((Stick(p + (8 & ~u64(add(u32, p, 1)))).dir * 2).y) }
+        example {
+          let p = stack(16)
+          store(i16, p + 10, 32767)
+          aimed(p = p) == 4
+          load(u32, p) == 2
+        }
+        """;
+
     public static void Hold() {
         Assert.Equal("F.puck:5 F.puck:5", string.Join(' ', Run([new Source("F.puck", "module F\nfn f(x: u32) -> u32 { return x }\nexample {\n  f(x = 1) == 1\n  f(x = 2) == 3\n}\n")], out _, [])), "a line that does not hold is said by both");
+        Assert.Equal("", string.Join(' ', Run([new Source("Once.puck", Once)], out _, [])), "an argument with an effect is evaluated once");
         string[] system = ["src/stub/cas.puck", "src/stub/gates.puck", "src/stub/host.puck", "src/stub/http.puck", "src/stub/map.puck", "src/stub/pkm.puck", "src/stub/plan.puck", "src/stub/pool.puck", "src/stub/release.puck",
             "src/stub/stub.puck", $"src/stub/{(OperatingSystem.IsWindows() ? "win" : "linux")}", "src/stub/test-root", "src/std"];
         var count = 0;
