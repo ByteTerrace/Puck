@@ -228,7 +228,7 @@ public static partial class StubLaws {
         }
     }
 
-    /// <summary>The selector's own rewrite (attempts 1) under a reader: made, and the trial promoted, or refused by REL23 with no stub run.</summary>
+    /// <summary>The selector's own rewrite (attempts 1) under a reader: made, and the trial promoted, or refused by REL23, and the active stub runs as the record stands.</summary>
     [Law("stub/selector-held", Slow = true)]
     public static void SelectorHeld() => SelectorHeldAsync().GetAwaiter().GetResult();
 
@@ -240,8 +240,15 @@ public static partial class StubLaws {
                 using var held = Hold(Path.Combine(store, "install"), share);
                 var ran = Select(store);
                 if (Windows && !share.HasFlag(FileShare.Delete)) {
-                    Assert.True(ran.Exit == 1 && ran.Output.StartsWith("refused REL23: ", StringComparison.Ordinal) && !ran.Output.Contains("ran", StringComparison.Ordinal), $"the selector under {share}: exit {ran.Exit}, {ran.Output}");
-                    Assert.Equal((b.Hex, 0), (Peek(store).Trial.ToString(), Peek(store).Attempts), "the trial keeps its one attempt");
+                    void Active(Ran ran, int attempts, string what) {
+                        Assert.True(ran.Exit == 0 && ran.Output.StartsWith("refused REL23: ", StringComparison.Ordinal) && ran.Output.EndsWith("; running the active stub\nran\n", StringComparison.Ordinal), $"{what}: exit {ran.Exit}, {ran.Output}");
+                        Assert.Equal((a.Hex, b.Hex, attempts), (Peek(store).Active.ToString(), Peek(store).Trial.ToString(), Peek(store).Attempts), $"{what}: the record stays");
+                    }
+                    Active(ran, 0, "a trial not yet made, which keeps its one attempt");
+                    held.Dispose();
+                    File.WriteAllText(Path.Combine(store, "install"), File.ReadAllText(Path.Combine(store, "install")).Replace("attempts 0", "attempts 1", StringComparison.Ordinal));
+                    using var again = Hold(Path.Combine(store, "install"), share);
+                    Active(Select(store), 1, "a trial to roll back");
                 } else {
                     Says(Promoted(ran, b.Hex), 0, "ran\n", $"the selector under {share}");
                     Assert.Equal((b.Hex, 0), (Peek(store).Active.ToString(), Peek(store).Attempts), "the trial is promoted");

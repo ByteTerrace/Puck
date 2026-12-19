@@ -208,6 +208,53 @@ fn setup(dir: ptr, server: ptr, channel: ptr, digest_text: ptr) -> u32 {
   return 0
 }
 
+// A refusal to change the record, and what follows: the active stub runs, for a record that cannot be written (a full disk, another
+// program that holds it) is no reason to run nothing. The trial stays as it is for a launch that can write.
+fn kept_record() -> u32 {
+  say("refused REL23: the install record could not be replaced (")
+  say(Cas.failure())
+  say("); running the active stub\n")
+  return run_active
+}
+
+fn rolled_back(staged: ptr) -> u32 {
+  say("rolled back the trial stub ")
+  Os.out(staged, 64)
+  say("\n")
+  return again
+}
+
+// What a trial leads to: read the record again and go on from it, run the active stub as the record stands, or end with the trial's code.
+const again: u32 = 0
+const run_active: u32 = 1
+const ended: u32 = 2
+
+// The record's trial, the 64 digits at staged: its one launch when it has had none, else the end of it.
+fn try_stub(root: ptr, server: ptr, record: ptr, count: u64, staged: ptr, attempted: bool, code: ptr) -> u32 {
+  if attempted {
+    let cleared = rewrite(root, record, count, false)
+    if cleared == 1 { return kept_record() }
+    if cleared == 2 { return again }
+    return rolled_back(staged)
+  }
+  // attempts 1 first, so a crash cannot loop.
+  let marked = rewrite(root, record, count, true)
+  if marked == 1 { return kept_record() }
+  if marked == 2 { return again }
+  let path = stack(1024)
+  stub_path(root, staged, path)
+  if is_named(path, staged) {
+    store(u32, code, run_stub(path, root, server, true))
+    let after = Cas.read_install(root, record)
+    let now = if after == 18446744073709551615 then null else value_of(record, after, "active ")
+    if u64(now) != 0 and Bytes.equal(now, staged, 64) { return if load(u32, code) == 2 then again else ended }
+  }
+  let left = Cas.read_install(root, record)
+  let cleared = if left == 18446744073709551615 then 1 else rewrite(root, record, left, false)
+  if cleared == 1 { return kept_record() }
+  return rolled_back(staged)
+}
+
 // The launch loop: a trial once, then the active stub; a stub's exit 2 sends it round again.
 fn launch(root: ptr, server: ptr) -> u32 {
   let record = stack(40960)
@@ -225,51 +272,24 @@ fn launch(root: ptr, server: ptr) -> u32 {
       say("refused REL17: the install record lacks its active, trial or attempts line\n")
       return 1
     }
-    let staged = stack(80)
-    Bytes.copy(staged, trial, 64)
+    let named = stack(80)
+    Bytes.copy(named, active, 64)
     if not Bytes.equal(trial, address(zeros), 64) {
-      if load(u8, attempts) == 48 {
-        // The trial's one attempt: attempts 1 first, so a crash cannot loop.
-        let marked = rewrite(root, record, count, true)
-        if marked == 1 { return refused("refused REL23: the install record could not be replaced") }
-        if marked == 2 { continue }
-        stub_path(root, staged, path)
-        var promoted = false
-        var code: u32 = 1
-        if is_named(path, staged) {
-          code = run_stub(path, root, server, true)
-          let again = Cas.read_install(root, record)
-          let now = if again == 18446744073709551615 then null else value_of(record, again, "active ")
-          promoted = u64(now) != 0 and Bytes.equal(now, staged, 64)
-        }
-        if promoted {
-          if code != 2 { return code }
-        } else {
-          say("rolled back the trial stub ")
-          Os.out(staged, 64)
-          say("\n")
-          let after = Cas.read_install(root, record)
-          if after == 18446744073709551615 or rewrite(root, record, after, false) == 1 { return refused("refused REL23: the install record could not be replaced") }
-        }
-      } else {
-        let cleared = rewrite(root, record, count, false)
-        if cleared == 1 { return refused("refused REL23: the install record could not be replaced") }
-        if cleared == 2 { continue }
-        say("rolled back the trial stub ")
-        Os.out(staged, 64)
-        say("\n")
-      }
-    } else {
-      let named = stack(80)
-      Bytes.copy(named, active, 64)
-      stub_path(root, named, path)
-      if not is_named(path, named) {
-        say("refused: the active stub's bytes are not its name\n")
-        return 1
-      }
-      let code = run_stub(path, root, server, false)
-      if code != 2 { return code }
+      let staged = stack(80)
+      Bytes.copy(staged, trial, 64)
+      let code = stack(8)
+      store(u32, code, 1)
+      let next = try_stub(root, server, record, count, staged, load(u8, attempts) != 48, code)
+      if next == ended { return load(u32, code) }
+      if next == again { continue }
     }
+    stub_path(root, named, path)
+    if not is_named(path, named) {
+      say("refused: the active stub's bytes are not its name\n")
+      return 1
+    }
+    let code = run_stub(path, root, server, false)
+    if code != 2 { return code }
   }
   say("refused: sixteen stubs in a row asked for a restart\n")
   return 1
