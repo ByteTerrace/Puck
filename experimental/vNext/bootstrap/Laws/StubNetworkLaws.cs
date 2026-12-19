@@ -204,7 +204,7 @@ public static partial class StubLaws {
     }
 
     /// <summary>
-    /// The longest head there is, 1 MiB of world and object lines under a signature nobody made, is read and refused (REL14) in no more than
+    /// The longest head there is, 1 MiB of object lines and the most worlds a head lists, under a signature nobody made, is read and refused (REL14) in no more than
     /// the time its bytes take, for a stub reads it whole before it can know who signed it; and one whose object is a role's too is refused.
     /// </summary>
     [Law("stub/longest-head", Slow = true)]
@@ -217,10 +217,9 @@ public static partial class StubLaws {
         var store = StoreAt("longest", channel, a);
         var next = channel.Release(2, a.Bytes);
         Digest Name(string kind, int i) => Digest.Of(Encoding.ASCII.GetBytes($"{kind} {i}"));
-        const int each = 6600;
-        var worlds = Enumerable.Range(0, each).Select(i => new Role($"w{i:d5}", Name("world", i), 1)).ToArray();
-        var objects = Enumerable.Range(0, each).Select(i => new Product(Name("object", i), 1)).ToList();
-        foreach (var (what, also, says) in new[] { ("every product once", (Digest?)null, "refused REL14"), ("a world's plan among the objects", worlds[each / 2].Hash, "refused REL06") }) {
+        var worlds = Enumerable.Range(0, Manifest.MostWorlds).Select(i => new Role($"w{i:d5}", Name("world", i), 1)).ToArray();
+        var objects = Enumerable.Range(0, 14_000).Select(i => new Product(Name("object", i), 1)).ToList();
+        foreach (var (what, also, says) in new[] { ("every product once", (Digest?)null, "refused REL14"), ("a world's plan among the objects", worlds[^1].Hash, "refused REL06") }) {
             var listed = also is { } again ? [.. objects, new Product(again, 1)] : objects;
             var head = Encoding.ASCII.GetBytes((next with { Worlds = worlds, Objects = listed.OrderBy(o => o.Hash.ToString(), StringComparer.Ordinal).ToArray() }).Text);
             Assert.True(head.Length is > 1_000_000 and <= 1 << 20, $"a head of {head.Length} bytes");
