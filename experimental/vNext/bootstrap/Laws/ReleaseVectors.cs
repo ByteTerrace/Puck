@@ -137,7 +137,9 @@ public static partial class VectorFiles {
         yield return Bad("refuse-parent", Releases.Second.Text.Replace($"parent {Releases.First.Name}", $"parent {new string('0', 64)}"), "manifest", "REL08", "sequence 2 with a zero parent");
         // CRLF bytes go in a .hex file: git normalizes line endings in .txt files (.gitattributes), which would erase the defect.
         yield return Bad("refuse-crlf", m1.Replace("\n", "\r\n"), "manifest", "REL09", "CRLF line endings") with { Text = false };
+        yield return Ok("install-server", (Releases.Install with { Server = "127.0.0.1:7311" }).Text, "install", "an install record that names its channel server, so the stub and the selector need no argument for it");
         yield return Bad("refuse-install", Releases.Install.Text.Replace("attempts 0", "attempts 2"), "install", "REL17", "attempts 2");
+        yield return Bad("refuse-server", (Releases.Install with { Server = "127.0.0.1:7311" }).Text.Replace("server 127.0.0.1:7311", "server localhost:7311"), "install", "REL17", "a server named by host name, not a.b.c.d:port");
         yield return Bad("refuse-nonce", Releases.Install.Text.Replace("a0000000000000000000000000000001", "a1"), "install", "REL03", "a nonce of one byte");
         yield return Bad("refuse-world-order", Releases.Install with { Worlds = Releases.Install.Worlds.Reverse().ToArray() } is var turned ? turned.Text : "", "install", "REL06", "the worlds out of nonce order");
         yield return Bad("refuse-scheme", m1.Replace($"signature {P384Signature.Scheme} ", "signature ed25519 "), "manifest", "REL18", "a manifest signed with a scheme v1 does not use there");
