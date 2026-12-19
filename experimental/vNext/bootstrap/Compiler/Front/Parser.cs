@@ -149,10 +149,8 @@ public sealed class Parser {
         while (Kind != TokenKind.End) {
             if (Is("module") || StartsRaw) {
                 Module();
-            } else if (Is("world")) {
-                World();
-            } else if (Is("node")) {
-                Node();
+            } else if (Is("world") || Is("node")) {
+                Plan(Is("node"));
             } else if (Is("interface")) {
                 Interface();
             } else if (Items.Contains(Word)) {
@@ -618,10 +616,11 @@ public sealed class Parser {
         Close(m, SyntaxKind.Pass);
     }
 
-    void World() {
+    void Plan(bool node) {
         var m = Mark();
+        var items = node ? NodeItems : WorldItems;
         Take();
-        DeclaredName("the world", "Main");
+        DeclaredName(node ? "the node" : "the world", "Main");
         Expect(TokenKind.OpenBrace, "{");
         while (Kind is not (TokenKind.End or TokenKind.CloseBrace) && !StartsTop) {
             var p = Mark();
@@ -631,14 +630,29 @@ public sealed class Parser {
                     Expect(TokenKind.Number, "60");
                     Close(p, SyntaxKind.Rate);
                     break;
-                case "seat":
+                case "os" when node && !StartsInstance:
+                    Take();
+                    DeclaredName("the platform", "windows");
+                    Close(p, SyntaxKind.Platform);
+                    break;
+                case "worlds" or "retiring" when node && !StartsInstance:
+                    Take();
+                    Expect(TokenKind.Number, "4");
+                    Close(p, SyntaxKind.Limit);
+                    break;
+                case "entry" when node:
+                    Take();
+                    Instance();
+                    Close(p, SyntaxKind.NodeEntry);
+                    break;
+                case "seat" when !node:
                     Take();
                     DeclaredName("the seat", "pad");
                     Expect(TokenKind.Colon, ":");
                     Type();
                     Close(p, SyntaxKind.Seat);
                     break;
-                case "port":
+                case "port" when !node:
                     Take();
                     DeclaredName("the port", "link");
                     Expect(TokenKind.Colon, ":");
@@ -649,7 +663,7 @@ public sealed class Parser {
                     DeclaredName("its export", "intent");
                     Close(p, SyntaxKind.Port);
                     break;
-                case "export":
+                case "export" when !node:
                     Take();
                     DeclaredName("the export", "drive");
                     Expect(TokenKind.Colon, ":");
@@ -665,13 +679,13 @@ public sealed class Parser {
                     if (StartsInstance) {
                         Instance();
                     } else {
-                        Skip("rate, seat, port, export, budget or an instance", WorldItems, () => WorldItems.Contains(Word) || StartsTop || (Kind == TokenKind.Name && KindAt(1) == TokenKind.OpenParen));
+                        Skip($"{string.Join(", ", items)} or an instance", items, () => items.Contains(Word) || StartsTop || StartsInstance);
                     }
                     break;
             }
         }
         Expect(TokenKind.CloseBrace, "}");
-        Close(m, SyntaxKind.World);
+        Close(m, node ? SyntaxKind.Node : SyntaxKind.World);
     }
 
     bool StartsInstance => Kind == TokenKind.Name && KindAt(1) is TokenKind.OpenParen or TokenKind.Colon;
@@ -690,50 +704,6 @@ public sealed class Parser {
             Close(l, SyntaxKind.Lineage);
         }
         Close(m, SyntaxKind.Instance);
-    }
-
-    void Node() {
-        var m = Mark();
-        Take();
-        DeclaredName("the node", "Main");
-        Expect(TokenKind.OpenBrace, "{");
-        while (Kind is not (TokenKind.End or TokenKind.CloseBrace) && !StartsTop) {
-            var p = Mark();
-            switch (Word) {
-                case "os" when !StartsInstance:
-                    Take();
-                    DeclaredName("the platform", "windows");
-                    Close(p, SyntaxKind.Platform);
-                    break;
-                case "rate":
-                    Take();
-                    Expect(TokenKind.Number, "60");
-                    Close(p, SyntaxKind.Rate);
-                    break;
-                case "worlds" or "retiring" when !StartsInstance:
-                    Take();
-                    Expect(TokenKind.Number, "4");
-                    Close(p, SyntaxKind.Limit);
-                    break;
-                case "entry":
-                    Take();
-                    Instance();
-                    Close(p, SyntaxKind.NodeEntry);
-                    break;
-                case "budget":
-                    Budget();
-                    break;
-                default:
-                    if (StartsInstance) {
-                        Instance();
-                    } else {
-                        Skip("os, rate, worlds, retiring, entry, budget or an instance", NodeItems, () => NodeItems.Contains(Word) || StartsTop || (Kind == TokenKind.Name && KindAt(1) == TokenKind.OpenParen));
-                    }
-                    break;
-            }
-        }
-        Expect(TokenKind.CloseBrace, "}");
-        Close(m, SyntaxKind.Node);
     }
 
     void Budget() {
