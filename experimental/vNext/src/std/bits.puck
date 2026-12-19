@@ -60,3 +60,15 @@ example {
   spread3(x = 7) == 73
   spread3(x = 0x200000) == 0
 }
+
+/// Packs bits zero through sixty at intervals of three back into a coordinate.
+export fn gather3(x: u64) -> u32 {
+  var v = x & (triad(k = 0) >> 3)
+  for i in 0..5 { v = (v | (v >> u64(2 << i))) & triad(k = i + 1) }
+  return wrap(u32(v))
+}
+
+example {
+  gather3(x = 127) == 7
+  gather3(x = spread3(x = 42)) == 42
+}
