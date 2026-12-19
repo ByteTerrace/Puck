@@ -68,9 +68,20 @@ public sealed partial class Checker {
             number = number.Type is Ty.Enum other ? Bad("T001", given.Span, $"this is {other}, and {e} takes a {e.Whole}", Replace(given.Span, $"{e.Whole}({given.Text})")) : Coerce(number, e.Number, given.Span);
             return number.Type.IsUnknown ? number : number is Literal l ? new Literal(e, l.Lanes) { Range = l.Range } : new Retyped(e, number) { Range = number.Range };
         }
-        return type is not Ty.Record r ? UnknownValue
-            : ArgumentsOf(s) is [{ Name: null } only] && Unwrapped(() => Bind(only.Value, Ty.Ptr)) is var at && (at.Type == Ty.Ptr || at.Type.IsUnknown)
-            ? at.Type.IsUnknown || r.IsBroken ? UnknownValue : r.HoldsView ? Bad("T031", s.Span, $"{r} holds a view, and nobody made one at this address; claim([{r}], ...) says that somebody did", Stand(s.Span, Zero(r))) : Remembered(r, at, s.Span) : RecordValue(s, r);
+        if (type is not Ty.Record r) {
+            return UnknownValue;
+        }
+        if (ArgumentsOf(s) is [var only] && (only.Name is null || r.HoldsArray || r.Find(only.Name) < 0)
+            && (only.Name is null ? Unwrapped(() => Bind(only.Value, Ty.Ptr)) : Quietly(only.Value, Ty.Ptr)) is var at
+            && (at.Type == Ty.Ptr || only.Name is null && at.Type.IsUnknown)) {
+            if (only.Name is not null) {
+                Error("T033", only.Node.Span, $"'{r}' at an address takes no name", Replace(only.Node.Span, only.Value.Text));
+                at = Unwrapped(() => Bind(only.Value, Ty.Ptr));
+            }
+            return at.Type.IsUnknown || r.IsBroken ? UnknownValue
+                : r.HoldsView ? Bad("T031", s.Span, $"{r} holds a view, and nobody made one at this address; claim([{r}], ...) says that somebody did", Stand(s.Span, Zero(r))) : Remembered(r, at, s.Span);
+        }
+        return RecordValue(s, r);
     }
 
     /// <summary>Checks a count of arguments; a fix adds zeros or cuts what is extra.</summary>
@@ -496,9 +507,11 @@ public sealed partial class Checker {
             if (inner.Kind == SyntaxKind.Invoke && inner.Nodes[0].Kind == SyntaxKind.Name && ArgumentsOf(inner) is [var only]) {
                 var name = inner.Nodes[0].Text;
                 if (name is "round" or "floor") {
+                    ByName(inner, name, null);
                     return Rounded(inner, name, only.Value, want, Mode.Sat);
                 }
                 if (Conversions.Contains(name)) {
+                    ByName(inner, name, null);
                     return Conversion(inner, name, only.Value, Mode.Sat);
                 }
             }
