@@ -46,6 +46,11 @@ export fn failure() -> ptr {
 // A writer is 1,024 bytes the caller owns: at 0 the file (u64), at 8 the count written (u64), at 16 the SHA-256 context
 // (112 bytes), at 128 the temporary file's path.
 
+// Every path of a store is made in 1,024 bytes, its root the first 512 of them: a longer root would be cut there, and name another
+// directory. The stub and the selector ask this of a root before anything else (law stub/store-path-bounds).
+export fn root_fits(root: ptr) -> bool { return Bytes.length(root, 513) <= 512 }
+export fn root_refused() -> ptr { return "refused: the store's path is over 512 bytes; keep the game in a directory nearer the top of its disk\n" }
+
 fn object_path(root: ptr, name: ptr, out: ptr) {
   let n = Bytes.append(out, 0, root)
   let m = Bytes.append(out, u32(min(n, 512)), "/objects/")

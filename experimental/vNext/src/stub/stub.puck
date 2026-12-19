@@ -101,6 +101,10 @@ entry(start: ptr) -> u32 {
   let has_b = argument(start, 3, b)
   let has_c = argument(start, 4, c)
   let has_d = argument(start, 5, d)
+  if has_a and in_store(verb) and not Cas.root_fits(a) {
+    say(Cas.root_refused())
+    return 1
+  }
   if Bytes.equal(verb, "run", 4) and has_a {
     // run <store> [<server>] [--trial] [--record] [--play <family> <recording> [--switch <tick> <plan>]... [--from <checkpoint>]]...
     // A play is 800 bytes: the family's 64 bytes and length (u32 at 64), the recording's name at 68, the switch count
@@ -188,6 +192,12 @@ entry(start: ptr) -> u32 {
   if Bytes.equal(verb, "range", 6) and has_d { return range(a, b, c, d) }
   if Bytes.equal(verb, "head", 5) and has_b { return head(a, b, if has_c then c else null, if has_d then d else null) }
   return usage()
+}
+
+// Whether the verb's first argument is a store.
+fn in_store(verb: ptr) -> bool {
+  return Bytes.equal(verb, "run", 4) or Bytes.equal(verb, "first", 6) or Bytes.equal(verb, "plan", 5) or Bytes.equal(verb, "image", 6)
+    or Bytes.equal(verb, "map", 4) or Bytes.equal(verb, "put", 4) or Bytes.equal(verb, "get", 4) or Bytes.equal(verb, "fetch", 6)
 }
 
 fn usage() -> u32 {
