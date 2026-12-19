@@ -108,7 +108,6 @@ export struct PhysicalDeviceProperties {
 
 export struct QueueFamilyProperties { queueFlags: QueueFlags queueCount: u32 timestampValidBits: u32 minImageTransferGranularity: Extent3D }
 
-// memoryHeaps is a VkMemoryHeap.
 export struct SurfaceFormatKHR { format: Format colorSpace: ColorSpaceKHR }
 
 export struct SurfaceCapabilitiesKHR {
@@ -180,7 +179,6 @@ export struct ImageViewCreateInfo {
   subresourceRange: ImageSubresourceRange
 }
 
-// imageOffset is a VkOffset3D.
 export struct ShaderModuleCreateInfo { sType: StructureType pNext: ptr flags: u32 codeSize: u64 pCode: ptr }
 
 export struct PushConstantRange { stageFlags: ShaderStageFlags offset: u32 size: u32 }
