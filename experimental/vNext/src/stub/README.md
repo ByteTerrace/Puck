@@ -6,13 +6,13 @@ The one program the OS starts (`spec/executables.md`, `spec/release.md` §4 and 
 
 | Module | What |
 |---|---|
-| `Stub` | the entry and its verbs: the launch from the install record, the update from the channel, the first install's acceptance, and verbs a person runs (`put`, `get`, `fetch`, `plan`, `image`, `map`, `manifest`, `certificate`) |
-| `Host` | the HostTable v1 (`spec/abi.md` §5), each entry a Puck function: threads, park, retirement epochs, pools, `ready`, `quit` and `checkpoint` |
+| `Stub` | the entry and its verbs: the launch from the install record, the update from the channel, the first install's acceptance, and verbs a person runs (`put`, `get`, `fetch`, `range`, `head`, `plan`, `image`, `map`, `manifest`, `certificate`) |
+| `Host` | the HostTable v1 (`spec/abi.md` §5), each entry a Puck function: threads, park, retirement epochs, pools, `ready`, `quit` and `checkpoint`. Entries 23 to 25 (`stage_stub`, `spawn`, `install`) are still stand-ins that return failure |
 | `Map`, `Pkm`, `Plan`, `Pool` | the two-phase map (`spec/image.md` §5) into the image pool, the image and plan readers |
 | `Gates` | the 64 gates' table (`spec/abi.md` §6); their bodies are in each os module |
 | `Cas`, `Http` | the store and the channel client (`spec/channel.md`) |
 | `Release` | the manifest and certificate readers (`spec/release.md` §1 and §2) |
-| `Root` | the compiled-in root: `root.puck` for a release, `test-root/root.puck` for the laws |
+| `Root` | the compiled-in root: for a release `root.puck`, the owner's public key as `puck-channel root` prints it, which the owner generates and the repository does not hold; for the laws `test-root/root.puck` |
 
 ## Quit
 
@@ -28,7 +28,7 @@ word rings the bell the node gave, so the node ends at once, checkpointing its w
 ## Measurement (M3)
 
 A long run's whole-process committed bytes stay inside the plan's declared pools plus the stub's fixed overhead (law
-`stub/committed`; private commit on Windows, private resident bytes on Linux). On the 2060 (2026-12-19):
+`stub/committed`; private commit on Windows, private resident bytes on Linux). On the 2060 (2026-12-18):
 
 | Run | Committed |
 |---|---|

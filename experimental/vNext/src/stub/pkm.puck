@@ -33,10 +33,11 @@ fn zeros(at: ptr, count: u64) -> bool {
 
 // 0 if the length bytes at image are a PKM image the stub can map, else the PKM number of the first refusal.
 export fn check(image: ptr, length: u64) -> u32 {
-  if length < 128 { return 1 }
+  if length < 8 { return 1 }
   for i in 0..8 {
     if load(u8, image + i) != magic[i] { return 2 }
   }
+  if length < 128 { return 1 }
   if load(u32, image + 8) != 128 or load(u32, image + 12) != 0 or load(u32, image + 16) != 1 or load(u32, image + 20) != 4096 { return 3 }
   let text = u64(text_size(image))
   let constant = u64(const_size(image))

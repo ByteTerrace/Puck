@@ -1186,7 +1186,7 @@ fn begin(host: Host, node: &State, boot: ptr) -> bool {
   let window = host.thread(wrap(Boots.ordinal(boot) + 3), u64(Boots.ordinal(boot)), 1048576)
   if window == 0 {
     let absent = add(u32, address(node.ended), 1)
-    log(host, "NOD11 the stub gave no thread for the node's window")
+    log(host, "NOD11 the stub gave no thread for the node's window; the node ticks without one")
   }
   host.seal()
   for i in 0..min(Boots.worlds(boot), worlds_most) { enter(&node.worlds[i], Boots.world(boot, i), Boots.manifest(boot)) }
@@ -1319,7 +1319,7 @@ export fn platform_thread(host: Host, node: &State, argument: u64) -> u32 {
         if Frames.platform(host, window_area(), events()) { ring_ticks(host, &node) }
       }
     } else {
-      log(host, "NOD11 the stub gave no thread for the node's window")
+      log(host, "NOD11 the stub gave no thread for the window's swapchain or frame; the node ticks without a window")
     }
     Frames.finish(host, window_area(), events(), helpers)
   }
