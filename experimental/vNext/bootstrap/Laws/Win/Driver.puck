@@ -7,7 +7,6 @@ import Desktop
 
 state {
   gpu_block: u64 = 0
-  frame_program: u64 = 0
   stopping: u32 = 0
   stopped: u32 = 0
   frame_result: u32 = 0
@@ -92,28 +91,27 @@ const os: u64 = 65536
 export fn worker(host: Host, arena: ptr, argument: u64) -> u32 {
   let gpu = load(ptr, arena)
   if argument == 1 {
-    while load(u32, arena + 16) == 0 bound 1000000 { Gpu.work(host, gpu) }
-    store(u32, arena + 20, 1)
+    while load(u32, arena + 8) == 0 bound 1000000 { Gpu.work(host, gpu) }
+    store(u32, arena + 12, 1)
   } else {
     let result = frames(host, gpu, arena)
-    store(u32, arena + 24, result)
-    store(u32, arena + 28, 1)
+    store(u32, arena + 16, result)
+    store(u32, arena + 20, 1)
   }
   return 0
 }
 
 fn frames(host: Host, gpu: ptr, arena: ptr) -> u32 {
   let out = gpu + report
-  let p = load(ptr, arena + 8)
   let count: u32 = if test == 3 then 300 else 8
   store(u64, out + 256, host.now_ns())
   for f in 0..count bound 300 {
-    store(u32, arena + 32, f)
+    store(u32, arena + 24, f)
     let scans = load(u32, gpu + 232)
     let t = Gpu.begin_frame(host, gpu)
     if t != 0xFFFFFFFF {
       let alpha: u32 = if test == 3 then (f * 655) % 65536 else 32768
-      if Gpu.execute(host, gpu, p, gpu + region, alpha, t) != 0 { return 1 }
+      if Gpu.execute(host, gpu, 0, gpu + region, alpha, t) != 0 { return 1 }
       let r = Gpu.present(host, gpu)
       if r != 0 and r != 2 { return 2 }
       if r == 2 { store(u32, out + 212, wrap(load(u32, out + 212) + 1)) }
@@ -125,7 +123,7 @@ fn frames(host: Host, gpu: ptr, arena: ptr) -> u32 {
         let id = load(u64, gpu + 15360 + index * 16)
         if id > 0 and id <= 300 {
           let sample = out + 7168 + wrap(id - 1) * 16
-          store(u64, sample, load(u64, gpu + 16384 + index * 8))
+          store(u64, sample, load(u64, gpu + 21504 + index * 8))
           store(u64, sample + 8, load(u64, gpu + 15368 + index * 16))
         }
       }
@@ -171,7 +169,7 @@ fn device_events(host: Host, gpu: ptr, window: ptr) -> bool {
   return true
 }
 
-fn views(host: Host, gpu: ptr, p: ptr) -> bool {
+fn views(host: Host, gpu: ptr) -> bool {
   if Gpu.offscreen(host, gpu, 256, 256) != 16 { return false }
   let r = gpu + region
   for i in 0..3 {
@@ -181,8 +179,8 @@ fn views(host: Host, gpu: ptr, p: ptr) -> bool {
     store(u32, r + 116, if i == 0 then 1 else 0)
     store(i64, r + 144, 32768)
     store(i64, r + 152, 32768)
-    if Gpu.begin_view(host, gpu) != 16 or Gpu.execute(host, gpu, p, r, 32768, 16) != 0 { return false }
-    if test == 5 and Gpu.copy_resource(host, gpu, p, 0, 1) != 0 { return false }
+    if Gpu.begin_view(host, gpu) != 16 or Gpu.execute(host, gpu, 0, r, 32768, 16) != 0 { return false }
+    if test == 5 and Gpu.copy_resource(host, gpu, 0, 0, 1) != 0 { return false }
     let pixels = Gpu.end_view(host, gpu)
     if pixels == null { return false }
     if test == 5 {
@@ -230,9 +228,9 @@ fn session(host: Host, arena: ptr, gpu: ptr, window: ptr) -> bool {
   let opened = Gpu.open(host, gpu, gpu + os)
   if opened != 0 { host.log("gpu.open failed", 15) return false }
   store(u32, out + 4, load(u32, gpu + 64))
-  if Gpu.prepare(host, gpu, p, load(u64, length), 16, address(schema)) != 0 { host.log("prepare failed", 14) return false }
+  if Gpu.prepare(host, gpu, 0, p, load(u64, length), 16, address(schema)) != 0 { host.log("prepare failed", 14) return false }
   for i in 0..32 { store(u8, gpu + region + 80 + i, schema[i]) }
-  if test != 3 and not views(host, gpu, p) { host.log("views failed", 12) return false }
+  if test != 3 and not views(host, gpu) { host.log("views failed", 12) return false }
   if test == 5 {
     Gpu.close(host, gpu)
     host.release(p)
@@ -249,30 +247,29 @@ fn session(host: Host, arena: ptr, gpu: ptr, window: ptr) -> bool {
     store(i64, r + 152, 13107)
   }
   store(ptr, arena, gpu)
-  store(ptr, arena + 8, p)
   if host.thread(1, 1, 1048576) == 0 or host.thread(1, 2, 1048576) == 0 { return false }
   var step: u32 = 0
-  while load(u32, arena + 28) == 0 bound 60000 {
+  while load(u32, arena + 20) == 0 bound 60000 {
     drain(host, gpu)
-    let f = load(u32, arena + 32)
+    let f = load(u32, arena + 24)
     if test == 3 and step < 2 and f >= (step + 1) * 90 {
       store(u32, out + 108 + u64(step) * 4, load(u32, gpu + 200))
       if Os.request_size(host, gpu + os, 800 + step * 160, 450 + step * 90) != 0 { return false }
       step = step + 1
     }
-    host.wait(arena + 28, 0, 1000000)
-  }
-  if load(u32, arena + 28) == 0 or load(u32, arena + 24) != 0 { return false }
-  for i in 0..20 {
-    drain(host, gpu)
-    host.wait(arena + 16, 0, 10000000)
-  }
-  store(u32, arena + 16, 1)
-  while load(u32, arena + 20) == 0 bound 5000 {
-    drain(host, gpu)
     host.wait(arena + 20, 0, 1000000)
   }
-  if load(u32, arena + 20) == 0 { return false }
+  if load(u32, arena + 20) == 0 or load(u32, arena + 16) != 0 { return false }
+  for i in 0..20 {
+    drain(host, gpu)
+    host.wait(arena + 8, 0, 10000000)
+  }
+  store(u32, arena + 8, 1)
+  while load(u32, arena + 12) == 0 bound 5000 {
+    drain(host, gpu)
+    host.wait(arena + 12, 0, 1000000)
+  }
+  if load(u32, arena + 12) == 0 { return false }
   store(u64, out + 24, Gpu.extent(gpu))
   if load(u32, gpu + 64) & 16 != 0 {
     let c = gpu + 4096 + u64(load(u32, gpu + 72) & 3) * 256
