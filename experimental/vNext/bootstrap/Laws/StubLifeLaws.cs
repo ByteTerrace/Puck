@@ -288,10 +288,12 @@ public static partial class StubLaws {
                     break;
                 }
                 case "worlds that are not free": {
-                    if (random.Next(2) == 0) {
-                        Publish();
+                    var all = random.Next(2) == 0;                          // a trial that finds no world free costs nothing
+                    if (all) {
+                        await Launch();
+                        Publish(trial: true);
                     }
-                    var theirs = worlds.Values.Where(w => w.Id is not null && random.Next(3) > 0).ToList();
+                    var theirs = worlds.Values.Where(w => w.Id is not null && (all || random.Next(3) > 0)).ToList();
                     var holders = theirs.Select(w => new FileStream(Path.Combine(store, "worlds", w.Id!), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None)).ToList();
                     var ran = await RunFaulty("none", store, channel.At);
                     var none = ran.Exit == 3;
