@@ -261,7 +261,6 @@ Of [frame.md](../frame.md): bytes.
 
 | Vector | Expect | Shows |
 |---|---|---|
-| `refuse-kind` | refuse FRM06 | a pass of kind 3 |
 | `refuse-magic` | refuse FRM05 | a frame program of version 9 |
 | `refuse-passes` | refuse FRM06 | a frame of 17 passes |
 | `refuse-push-size` | refuse FRM03 | a push block of 136 bytes |
