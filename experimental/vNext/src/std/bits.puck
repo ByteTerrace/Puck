@@ -25,3 +25,11 @@ example {
   triad(k = 0) == 0x9249249249249249
   triad(k = 4) == 0xFFFF00000000FFFF
 }
+
+/// Places a coordinate in the even bits of a two-axis key by squaring it without carries.
+export fn spread2(x: u32) -> u64 { return wrap(u64(clmul(u64(x), u64(x)))) }
+
+example {
+  spread2(x = 7) == 21
+  spread2(x = 0xFFFFFFFF) == fermat(k = 0)
+}
