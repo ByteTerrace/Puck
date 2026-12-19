@@ -74,6 +74,7 @@ public sealed class Session {
     Compiled Compile(IReadOnlyList<Source> sources, bool compose, Stages? stages, bool checking) {
         stages ??= new Stages();
         var errors = new Diagnostics();
+        var words = new Diagnostics { Rewritten = rewritten };
         var modules = new Dictionary<string, Syntax>(StringComparer.Ordinal);
         var worlds = new Dictionary<string, Syntax>(StringComparer.Ordinal);  // and nodes: each has a plan and a head by its name
         var interfaces = new Dictionary<string, Syntax>(StringComparer.Ordinal);
@@ -89,10 +90,20 @@ public sealed class Session {
                 break;
             }
             var (tree, found) = stages.Run("parse", () => Parse(s));
+            // A complete example has no part in the program. A missing boundary still makes the draft unsafe to publish.
             if (found.Count > 0) {
-                unparsed.Add(s);
+                var blocks = tree.Root.All(SyntaxKind.Module).SelectMany(m => m.All(SyntaxKind.Example))
+                    .Select(e => e.Child(SyntaxKind.Block)).OfType<Syntax>()
+                    .Where(b => b.Token(TokenKind.OpenBrace) != null && b.Token(TokenKind.CloseBrace) != null).ToList();
+                foreach (var error in found) {
+                    if (blocks.Any(b => b.Span.Start < error.Span.Start && error.Span.End <= b.Span.End)) {
+                        words.AddRange([error]);
+                    } else {
+                        unparsed.Add(s);
+                        errors.AddRange([error]);
+                    }
+                }
             }
-            errors.AddRange(found);
             trees.Add(tree);
             foreach (var n in tree.Root.Nodes.Where(n => n.Kind is SyntaxKind.Module or SyntaxKind.World or SyntaxKind.Node or SyntaxKind.Interface)) {
                 // Missing names already have S001 and an insertion. They declare no symbol until repaired.
@@ -146,7 +157,6 @@ public sealed class Session {
         foreach (var (name, i) in declared) {
             faces.TryAdd(name, i.Face);
         }
-        var words = new Diagnostics { Rewritten = rewritten };
         stages.Run("words", () => {
             trees.ForEach(t => Words.Check(t, faces, words));
             foreach (var p in products.Values) {
