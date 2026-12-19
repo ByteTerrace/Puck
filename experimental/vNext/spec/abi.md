@@ -194,7 +194,7 @@ with `PKM25`.
 
 | i | Entry | Signature | Contract |
 |---|---|---|---|
-| 0 | `log` | `fn(ptr,u64)->()` | one UTF-8 line (bytes, length) to the node's log; buffers, never blocks for I/O |
+| 0 | `log` | `fn(ptr,u64)->()` | one UTF-8 line (bytes, length) to the node's log, its newline added: whole beside every other thread's, whatever its length |
 | 1 | `now_ns` | `fn()->u64` | monotonic nanoseconds; for scheduling and presentation only, never simulation |
 | 2 | `sym` | `fn(ptr,ptr)->ptr` | library name, symbol name (NUL-terminated ASCII) → the address, or 0. `LoadLibraryA`/`GetProcAddress` or `dlopen`/`dlsym`; only `os` modules call it |
 | 3 | `object` | `fn(ptr,ptr)->ptr` | digest (32 bytes), out length (`u64*`) → a read-only view of a verified object in the local store, or 0 if absent |

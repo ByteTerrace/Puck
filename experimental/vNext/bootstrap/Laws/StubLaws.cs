@@ -1256,31 +1256,38 @@ public static partial class StubLaws {
     }
 
     /// <summary>
-    /// Two threads of a node log at once, 4,000 lines each, and every line comes out whole, whatever the other writes meanwhile
-    /// (spec/abi.md §5, entry 0). One longer than a page comes out as lines too, none lost.
+    /// Two threads of a node log at once, 4,000 short lines and 100 past a page each, and every line comes out whole, whatever the other
+    /// writes meanwhile (spec/abi.md §5, entry 0).
     /// </summary>
     [Law("stub/log-lines-are-whole", Slow = true)]
     public static void LogLines() {
         const string One = "the platform thread says where it is and what it saw", Two = "a worker counts";
         var talk = ImageOf(Compile($$"""
             module Talk
-            fn say(host: Host, line: ptr, count: u64) {
-              for i in 0..4000 { host.log(line, count) }
+            fn say(host: Host, line: ptr, count: u64, long: ptr) {
+              for i in 0..4000 {
+                host.log(line, count)
+                if i % 40 == 0 { host.log(long, 10000) }
+              }
             }
             export fn run(host: Host, arena: ptr, boot: ptr) -> u32 {
               let long = host.reserve(2, 65536)
               if u64(long) == 0 or host.commit(long, 65536) != 0 { return 9 }
-              for i in 0..10000 { store(u8, long + u64(i), u8(97 + i / 1000)) }
+              for i in 0..10000 {
+                store(u8, long + u64(i), u8(65 + i / 1000))
+                store(u8, long + 32768 + u64(i), u8(97 + i / 1000))
+              }
               host.seal()
-              if host.thread(1, 0, 65536) == 0 { return 8 }
-              say(host, "{{One}}", {{One.Length}})
+              if host.thread(1, u64(long + 32768), 65536) == 0 { return 8 }
+              say(host, "{{One}}", {{One.Length}}, long)
               while load(u32, arena + 16) == 0 bound 100000 { host.wait(arena + 8, 0, 1000000) }
-              host.log(long, 10000)
+              host.log(long, 4095)
+              host.log(long, 4096)
               host.log(long, 0)
               return 0
             }
-            export fn worker(host: Host, arena: ptr, argument: u64) -> u32 {
-              say(host, "{{Two}}", {{Two.Length}})
+            export fn worker(host: Host, arena: ptr, long: u64) -> u32 {
+              say(host, "{{Two}}", {{Two.Length}}, ptr(long))
               exchange(u32, arena + 16, 1)
               return 0
             }
@@ -1292,13 +1299,14 @@ public static partial class StubLaws {
         }
         var ran = Run("plan", store, Hex(Digest.Of(plan)));
         Assert.Equal(0, ran.Exit, ran.Output[..Math.Min(ran.Output.Length, 400)]);
+        static string Long(char first, int length) => string.Concat(Enumerable.Range(0, 10).Select(i => new string((char)(first + i), 1000)))[..length];
+        var want = new Dictionary<string, int>(StringComparer.Ordinal) { [One] = 4000, [Two] = 4000, [Long('A', 10000)] = 100, [Long('a', 10000)] = 100, [Long('A', 4095)] = 1, [Long('A', 4096)] = 1, [""] = 2 };
         var lines = ran.Output.ReplaceLineEndings("\n").Split('\n');
-        var last = Array.FindLastIndex(lines, l => l == One || l == Two);
-        var broken = lines.Take(last + 1).Where(l => l != One && l != Two).ToList();
-        Assert.Equal((0, 4000, 4000), (broken.Count, lines.Count(l => l == One), lines.Count(l => l == Two)), $"broken lines, and each thread's whole ones; the first broken: '{broken.FirstOrDefault()}'");
-        var rest = lines[(last + 1)..];
-        Assert.Equal(string.Concat(Enumerable.Range(0, 10).Select(i => new string((char)('a' + i), 1000))), string.Concat(rest), "the long line's bytes, in order");
-        Assert.True(rest.All(l => l.Length < 4096) && rest[^1] == "" && rest[^2] == "", $"in lines of less than a page, the empty line after them: {string.Join(' ', rest.Select(l => l.Length))}");
+        var broken = lines.Where(l => !want.ContainsKey(l)).ToList();
+        Assert.True(broken.Count == 0, $"{broken.Count} broken lines of {lines.Length}; the first: '{broken.FirstOrDefault()?[..Math.Min(broken[0].Length, 120)]}'");
+        foreach (var (line, count) in want) {
+            Assert.Equal(count, lines.Count(l => l == line), $"lines of {line.Length} bytes that begin '{line[..Math.Min(line.Length, 20)]}'");  // the empty one, and what follows the last newline
+        }
     }
 
     /// <summary>A store with a release whose manifest names the world plan given for family slice, and a node that keeps its boot record.</summary>
