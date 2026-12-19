@@ -29,12 +29,12 @@ public static unsafe partial class NodeLaws {
         }
         var first = Compose(source.Text);
         var wide = Compose(source.Text.Replace("[Fish; 8]", "[Fish; 10]", StringComparison.Ordinal));
-        var back = Compose(source.Text.Replace("pass draw", """
+        var back = Compose(source.Text.Replace("pass sea_floor", """
             migrate {
               for i in 0..8 { fish[i] = old.fish[i] }
               leader = front(school = old.fish[0..8])
             }
-            pass draw
+            pass sea_floor
             """, StringComparison.Ordinal));
         var of = new Identity(Release, default, first.World, new string('2', 32));
         new InstallRecord { Active = Digest.Of("the active stub"u8), Manifest = Release, Sequence = 1, Worlds = new[] { new InstallRecord.World(of) } }.Write(store.Path);

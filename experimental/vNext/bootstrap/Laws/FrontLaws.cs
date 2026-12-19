@@ -258,7 +258,7 @@ public static partial class FrontLaws {
         Assert.True(read.Succeeded, $"the vertex index lies in the sampled array: {string.Join('\n', read.Diagnostics)}");
         var d = new Diagnostics();
         var tree = Parser.Parse(new Source("dots.puck", sampled), d);
-        var pass = Checker.Check(tree.Root.All(SyntaxKind.Module).Single(), d, new Dictionary<string, ModuleInterface>()).Pass!;
+        var pass = Checker.Check(tree.Root.All(SyntaxKind.Module).Single(), d, new Dictionary<string, ModuleInterface>()).Passes.Single();
         var mark = pass.Samples.Single(s => s.Stored.Width == 8);
         Assert.Equal((16, 24, Ty.U32), (mark.Offset, mark.Indices.Single().Stride, mark.Type), "the byte keeps its state offset and stride before extraction");
         Assert.True(Compile(sampled.Replace("draw 3", "draw 4", StringComparison.Ordinal)).Diagnostics.Any(d => d.Code == "R005"), "the fourth vertex would read past the sampled array");
