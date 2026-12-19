@@ -5,6 +5,8 @@
 // The event ring (spec/input.md §7) is where the platform thread puts raw device events for the node to read: a 64-byte
 // header (u32 capacity, a power of two; u32 0; u64 written, the count the platform has written; u64 read, the count the
 // node has read; the rest zero) and capacity events of 16 bytes: u16 kind, u16 code, u32 device, i32 value, u32 milliseconds.
+// environment: the process environment's value of the NUL-terminated name, copied NUL-terminated into out (at most
+// capacity - 1 bytes): its length, or 0xFFFFFFFF when the name is not set.
 interface Os platform {
   fn vulkan(host: Host) -> ptr
   fn surface_extension() -> ptr
@@ -14,5 +16,6 @@ interface Os platform {
   fn size(os: ptr) -> u64
   fn request_size(host: Host, os: ptr, width: u32, height: u32) -> u32
   fn close(host: Host, os: ptr) -> u32
-  cost { operations 1048576, stack 512 KiB }
+  fn environment(host: Host, name: ptr, out: ptr, capacity: u32) -> u32
+  cost { operations 4194304, stack 512 KiB }
 }

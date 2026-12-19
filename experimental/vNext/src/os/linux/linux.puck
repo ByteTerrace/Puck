@@ -25,6 +25,8 @@ foreign sysv {
   fn libc_ioctl(fd: i32, request: u64, arg: ptr) -> i32
   fn libc_read(fd: i32, buf: ptr, count: u64) -> i64
   fn libc_close(fd: i32) -> i32
+  fn libc_getenv(name: ptr) -> ptr
+  fn libc_getpid() -> i32
   fn vk_get_instance_proc_addr(instance: ptr, name: ptr) -> ptr
   fn vk_create_xcb_surface(instance: ptr, info: ptr, alloc: ptr, out: ptr) -> i32
 }
@@ -100,6 +102,15 @@ export fn open(host: Host, os: ptr, width_: u32, height_: u32, title: ptr, lengt
   let list = stack(16)
   store(u32, list, delete)
   xcb_change_property(change, c, 0, wid, protocols, 4, 32, 1, list)     // ATOM, 32-bit
+  // _NET_WM_PID, and under Steam STEAM_GAME from SteamGameId: gamescope picks the game's window by STEAM_GAME, which
+  // Steam's overlay sets by hooking Xlib's window creation, and this window is made with xcb, which it does not see.
+  store(u32, list, wrap(u32(libc_getpid(host.sym("libc.so.6", "getpid")))))
+  xcb_change_property(change, c, 0, wid, atom(host, os, "_NET_WM_PID", 11), 6, 32, 1, list)     // CARDINAL
+  let id = stack(32)
+  if environment(host, "SteamGameId", id, 32) != 0xFFFFFFFF {
+    store(u32, list, wrap(u32(decimal(id) & 0xFFFFFFFF)))
+    xcb_change_property(change, c, 0, wid, atom(host, os, "STEAM_GAME", 10), 6, 32, 1, list)
+  }
   xcb_map_window(host.sym("libxcb.so.1", "xcb_map_window"), c, wid)
   xcb_flush(load(ptr, os + fn_flush), c)
   store(i32, os + pad_fd, -1)
@@ -300,4 +311,29 @@ export fn close(host: Host, os: ptr) -> u32 {
   xcb_disconnect(load(ptr, os + fn_disconnect), c)
   store(ptr, os + conn, null)
   return 0
+}
+
+/// The process environment's value of name (libc's getenv), copied into out: its length, or 0xFFFFFFFF when not set.
+export fn environment(host: Host, name: ptr, out: ptr, capacity: u32) -> u32 {
+  if capacity == 0 { return 0xFFFFFFFF }
+  let value = libc_getenv(host.sym("libc.so.6", "getenv"), name)
+  if value == null { return 0xFFFFFFFF }
+  var n: u32 = 0
+  while n < wrap(capacity - 1) and load(u8, value + u64(n)) != 0 bound 65536 {
+    store(u8, out + u64(n), load(u8, value + u64(n)))
+    n = wrap(n + 1)
+  }
+  store(u8, out + u64(n), 0)
+  return n
+}
+
+/// A decimal's value, up to its first non-digit (wrapping past 2^64).
+fn decimal(text: ptr) -> u64 {
+  var v: u64 = 0
+  for i in 0..20 {
+    let ch = load(u8, text + u64(i))
+    if ch < 48 or ch > 57 { break }
+    v = wrap(v * 10 + u64(ch - 48))
+  }
+  return v
 }
