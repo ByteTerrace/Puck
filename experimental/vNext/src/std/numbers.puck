@@ -1,19 +1,32 @@
-/// Exact roots and angles in turns.
+/// Angles in turns and vectors in world units.
 module Numbers
 
-/// The greatest whole number whose square fits in `n`.
-fn whole_root(n: u64) -> u64 { return isqrt(n) }
-
-example {
-  whole_root(n = 26) == 5
+// Fold to a quarter wave. The argument is in units of 1/16384, coefficients in units of 2^-48.
+fn wave(phase: i64) -> fixed64 {
+  let k = 16384 - abs((phase & 32767) - 16384)
+  let square = k * k
+  var p: i64 = 1708
+  p = wrap(i64(mul_wide(p, square) >> 28) - 188251)
+  p = wrap(i64(mul_wide(p, square) >> 28) + 16022042)
+  p = wrap(i64(mul_wide(p, square) >> 28) - 1012984316)
+  p = wrap(i64(mul_wide(p, square) >> 28) + 45160178751)
+  p = wrap(i64(mul_wide(p, square) >> 28) - 1317796636204)
+  p = wrap(i64(mul_wide(p, square) >> 28) + 22431480116651)
+  p = wrap(i64(mul_wide(p, square) >> 28) - 181822729301491)
+  p = wrap(i64(mul_wide(p, square) >> 28) + 442139859501778)
+  let value = from_raw(wrap(p * k + (1 << 45)) >> 46)
+  return if phase & 32768 == 0 then value else -value
 }
 
-/// The nearest square root after clamping a negative input to zero.
-fn root(x: fixed64) -> fixed64 { return sqrt(max(x, 0)) }
+example {
+  isqrt(26) == 5
+  sqrt(2) == 1.41421
+  sqrt(fixed32(4)) == 2
+}
+
+/// The sine of an angle in turns.
+export fn sin(turns: fixed64) -> fixed64 { return wave(phase = raw(turns)) }
 
 example {
-  root(x = 2) == 1.41421
-  sqrt(fixed32(4)) == 2
-  let lanes = sqrt((0, 9))
-  lanes.y == 3
+  sin(turns = -0.25) == -1
 }

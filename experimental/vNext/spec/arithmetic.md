@@ -54,6 +54,14 @@ broadcasting a scalar operand across lanes; comparisons (`eq` through `ne`) take
 Device axes are quantized to `snorm16` in `[-32767, 32767]` at the tick boundary: `-32768` is never recorded (`INP14`)
 or restored (`LAY10`).
 
+### Turns
+
+A turn is one revolution. Take the low 16 raw bits of a `fixed64` angle as `p`, even for a
+negative angle. `Numbers.sin` returns the nearest integer to `65536 sin(2πp/65536)` as raw
+`fixed64`. The implementation reflects one quarter wave and evaluates the degree-17 Taylor
+polynomial with 48 fractional bits. Every phase rounds to the same integer as the real sine.
+The nearest half-step is more than 0.000005 raw units away.
+
 ## 3. Integers
 
 `i8 i16 i32 i64 i128 u8 u16 u32 u64 u128`, two's complement of width `w` (128 bits is the widest integer), and `bool`
