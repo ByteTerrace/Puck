@@ -4,7 +4,7 @@ The standard modules written in the language: no OS, no host, so a stub, a tool 
 
 | Module | What |
 |---|---|
-| `Numbers` | `sin`, `cos`, `sincos` and `angle` in turns, planar `dot`, `magnitude`, `distance`, `unit`, `mix` and their spatial forms with `3` appended, `cross` in space and `cross2` in the plane. `isqrt` and `sqrt` are built in ([arithmetic](../../spec/arithmetic.md)) |
+| `Numbers` | `sin`, `cos`, `sincos` and `angle` in turns, planar `dot`, `magnitude`, `distance`, `unit`, `mix` and their spatial forms with `3` appended, `cross` in space and `cross2` in the plane. `rotation`, `join`, `inverse`, `rotate` and `between` use unit quaternions. `isqrt` and `sqrt` are built in ([arithmetic](../../spec/arithmetic.md)) |
 | `Bytes` | copies, fills, comparisons, lengths, hex and decimal |
 | `Texts` | text as views (`spec/lang.md` §11): a cursor that cuts, follows and reads numbers, and a writer that takes text, numbers and hex and says whether all of it fitted |
 | `Presents` | present slots (spec/layout.md §10), written by the tick thread and read by the frame thread |

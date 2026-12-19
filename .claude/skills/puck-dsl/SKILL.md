@@ -9,7 +9,7 @@ description: >-
 # The `.puck` authoring language
 
 For `experimental/vNext` use [its language spec](../../../experimental/vNext/spec/lang.md) and
-[bootstrap compiler](../../../experimental/vNext/bootstrap/Compiler/README.md). For roots use `isqrt` on `u64` or `sqrt(max(x, 0))` on fixed values. See [Numbers](../../../experimental/vNext/src/std/numbers.puck) for turns. In a tick, index
+[bootstrap compiler](../../../experimental/vNext/bootstrap/Compiler/README.md). For roots use `isqrt` on `u64` or `sqrt(max(x, 0))` on fixed values. See [Numbers](../../../experimental/vNext/src/std/numbers.puck) for turns, vectors and rotations. `unit`, `angle`, `rotation` and `between` give optional results. Use `let … else { return }` to handle zero directions. In a tick, index
 `[T; N]` state directly and pass `field[..]` to a read-only helper. See
 [shoal](../../../experimental/vNext/worlds/shoal/shoal.puck) and run `front/proofs-hold`,
 `front/refused` and `node/save-life` for indexing, proofs, edits and replay.

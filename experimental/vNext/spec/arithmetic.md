@@ -92,6 +92,27 @@ integer to 65536x/√n where n is the sum of raw squares, even if the length its
 would saturate. For absolute x, choose the smaller of two candidates q and q+1
 iff x² ≤ floor(n(2q+1)²/2^34). Splitting n at bit 34 keeps that comparison exact.
 
+### Rotations
+
+A rotation is a unit `fixed64x4` quaternion (x, y, z, w), w real, right-handed. The
+identity is (0, 0, 0, 1). Use the unit-component rule above for normalization, with
+four squares for quaternions. The following operations take unit quaternions, including
+the rounded results they produce.
+
+- `rotation(axis, turns)` normalizes the axis (none for zero). Reduce the turn to
+  [0, 1) before halving, keeping the extra phase bit. Take sine and cosine as above
+  at this exact half angle. Normalize (unit axis × sine, cosine).
+- `inverse(q)` negates the first three components. `join(a, b)` applies a then b.
+  Normalize the Hamilton product b × a after rounding each four-term sum once.
+- `rotate(q, v)` computes q × (v, 0) × conjugate(q) divided by the sum of squares
+  of q. Round each of the three coordinates only at the end. This division removes
+  the scale error of a rounded unit quaternion.
+- `between(a, b)` normalizes both directions to u and v (none for either zero).
+  For nonnegative dot, normalize (u × v, 1 + dot). Otherwise take the unit axis
+  along u × unit(u + v), and normalize (axis × magnitude(u − v), magnitude(u + v)).
+  Where that axis is undefined, turn halfway about the unit vector along u crossed
+  with its least aligned coordinate axis, breaking ties x then y then z.
+
 ## 3. Integers
 
 `i8 i16 i32 i64 i128 u8 u16 u32 u64 u128`, two's complement of width `w` (128 bits is the widest integer), and `bool`
