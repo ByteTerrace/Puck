@@ -33,7 +33,7 @@ second for one that does not, then refuses (`REL23`, `spec/release.md` §4). `re
 the promoter, a thread of the stub's that makes the trial the active stub and tries again until the node ends, and `settle`
 tries a last time. Laws `stub/record-held`, `stub/promote-held`, `stub/checkpoint-held`, `stub/selector-held`,
 `stub/ready-no-files` (what `ready`, `wait` and `quiescent` can reach, by the stub's calls) and `stub/ready-time`. On the Surface
-(i7-1255U, 2026-12-18) `ready` takes 23 to 29 us, the record held or free.
+(i7-1255U, 2026-12-18) `ready` takes 22 to 42 us, the record held or free.
 
 ## Measurement (M3)
 

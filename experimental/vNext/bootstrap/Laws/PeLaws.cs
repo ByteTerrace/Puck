@@ -251,16 +251,28 @@ public static class PeLaws {
         var efi = Path.Combine(Path.GetDirectoryName(path)!, "efi.efi");
         File.WriteAllBytes(efi, PeWriter.Write(Efi()));
         Assert.Equal(0, Run(path).Exit, "the emitted executable runs");
-        Thread.Sleep(2000);
         var dir = Path.GetDirectoryName(path)!;
+        Undetected(dir, dir, started);
+    }
+
+    /// <summary>Scans a directory's files with Windows Defender, which removes nothing, and asks for its detections and events since a time that name anything under another.</summary>
+    internal static void Undetected(string named, string scanned, DateTime started) {
+        Thread.Sleep(2000);
+        // Event 2050 says Defender sent Microsoft a file it does not know: no detection.
         var script = $$"""
+            $ProgressPreference = 'SilentlyContinue'
             $s = Get-MpComputerStatus
             $since = [datetime]::Parse('{{started:o}}')
-            $dir = '{{dir}}'
+            $dir = '{{named}}'
+            $scan = @(& "$env:ProgramFiles\Windows Defender\MpCmdRun.exe" -Scan -ScanType 3 -File '{{scanned}}' -DisableRemediation)
+            $code = $LASTEXITCODE
             $d = @(Get-MpThreatDetection -ErrorAction SilentlyContinue | Where-Object { ($_.Resources -join ' ') -like "*$dir*" })
             $log = Get-WinEvent -ListLog 'Microsoft-Windows-Windows Defender/Operational'
-            $e = @(Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-Windows Defender/Operational'; StartTime = $since } -ErrorAction SilentlyContinue | Where-Object { $_.Message -like "*$dir*" })
-            "realtime $($s.RealTimeProtectionEnabled) log $($log.IsEnabled) detections $($d.Count) events $($e.Count)"
+            $e = @(Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-Windows Defender/Operational'; StartTime = $since } -ErrorAction SilentlyContinue | Where-Object { $_.Id -ne 2050 -and $_.Message -like "*$dir*" })
+            "realtime $($s.RealTimeProtectionEnabled) log $($log.IsEnabled) detections $($d.Count) events $($e.Count) scan $code"
+            if ($code -ne 0) { $scan }
+            $d | ForEach-Object { "detection $($_.ThreatID) $((Get-MpThreat -ThreatID $_.ThreatID -ErrorAction SilentlyContinue).ThreatName) at $($_.InitialDetectionTime.ToString('o')): $($_.Resources -join '; ')" }
+            $e | Select-Object -First 3 | ForEach-Object { "event $($_.Id) at $($_.TimeCreated.ToString('o')): $($_.Message)" }
             """;
         var info = new ProcessStartInfo("powershell.exe", ["-NoProfile", "-NonInteractive", "-EncodedCommand", Convert.ToBase64String(Encoding.Unicode.GetBytes(script))]) { RedirectStandardOutput = true, RedirectStandardError = true };
         // From a PowerShell 7 shell this names 7's modules first, and Windows PowerShell cannot load them; without it, it finds its own.
@@ -269,7 +281,7 @@ public static class PeLaws {
         var output = p.StandardOutput.ReadToEnd().Trim();
         var errors = p.StandardError.ReadToEnd().Trim();
         p.WaitForExit();
-        Assert.Equal("realtime True log True detections 0 events 0", output, $"Defender on the emitted executables in {dir} (stderr: '{errors}')");
+        Assert.Equal("realtime True log True detections 0 events 0 scan 0", output, $"Defender on the executables in {scanned} (stderr: '{errors}')");
     }
 
     static string Emit(string name, ExecutableImage image) {

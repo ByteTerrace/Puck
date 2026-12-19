@@ -102,7 +102,8 @@ attributes samples to our functions and unwinds the same chain from `.eh_frame`)
 Windows runs `pe/run-hello` (a hand-built image writes through kernel32's `WriteFile`, finds its own function-table
 entry with ntdll's `RtlLookupFunctionEntry`, loads `vulkan-1.dll` with `LoadLibraryW`, reads the instance version
 through `GetProcAddress` and exits 0, printing the version and the base it was loaded at) and `pe/defender` (no
-detection and no Defender event naming the emitted files). `pe/headers` and `pe/headers-efi` read every property of
+detection, no Defender event naming the emitted files but its sending one to Microsoft (2050), and a clean scan of them;
+`stub/defender` asks the same of every stub and selector the laws make). `pe/headers` and `pe/headers-efi` read every property of
 §3 back with a reader written from PE/COFF apart from the writer, and `pe/refusals` exercises `EXE40`–`EXE49`, on
 every host. The EFI check also reads the [PE/COFF](https://learn.microsoft.com/en-us/windows/win32/debug/pe-format)
 headers and entry bytes through .NET's `PEReader`. On Windows, `pe/virtual-unwind` captures a live x64 context inside

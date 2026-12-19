@@ -243,7 +243,7 @@ public static partial class StubLaws {
                     Assert.True(ran.Exit == 1 && ran.Output.StartsWith("refused REL23: ", StringComparison.Ordinal) && !ran.Output.Contains("ran", StringComparison.Ordinal), $"the selector under {share}: exit {ran.Exit}, {ran.Output}");
                     Assert.Equal((b.Hex, 0), (Peek(store).Trial.ToString(), Peek(store).Attempts), "the trial keeps its one attempt");
                 } else {
-                    Says(ran, 0, "ran\n", $"the selector under {share}");
+                    Says(Promoted(ran, b.Hex), 0, "ran\n", $"the selector under {share}");
                     Assert.Equal((b.Hex, 0), (Peek(store).Active.ToString(), Peek(store).Attempts), "the trial is promoted");
                 }
             }

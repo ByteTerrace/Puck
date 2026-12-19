@@ -521,7 +521,13 @@ fn promote() -> bool {
     }
     at = wrap(end + 1)
   }
-  return Cas.write_record(store_root(), "install", out, length)
+  if not Cas.write_record(store_root(), "install", out, length) { return false }
+  let line = stack(96)
+  Bytes.copy(line, "promoted the trial stub ", 24)
+  Bytes.copy(line + 24, trial, 64)
+  store(u8, line + 88, 10)
+  Os.out(line, 89)
+  return true
 }
 
 // 28 quit: the quit cell (Os.quit_cell), its word set by the OS's ways of asking a process to end.

@@ -43,7 +43,7 @@ public static partial class StubLaws {
     }
 
     /// <summary>A root module holding the 97-byte point given, as src/stub/root.puck does.</summary>
-    internal static string RootModule(byte[] point) => $"module Root\nconst key: [u8; 97] = ({string.Join(", ", point)})\nexport fn point() -> ptr {{ return address(key) }}\n";
+    internal static string RootModule(byte[] point) => $"module Root\nconst key: [u8; {point.Length}] = ({string.Join(", ", point)})\nexport fn point() -> ptr {{ return address(key) }}\n";
 
     /// <summary>The laws' stub: a release stub's sources with the public test root.</summary>
     static IEnumerable<string> StubFiles(ExecutablePlatform platform) =>
@@ -53,17 +53,26 @@ public static partial class StubLaws {
     internal static IEnumerable<string> Sources => StubFiles(Windows ? ExecutablePlatform.Windows : ExecutablePlatform.Linux);
 
     /// <summary>The stub for this machine, linked once by 'puckc link' as a person would.</summary>
-    static readonly Lazy<string> Linked = new(() => {
-        var dir = Fresh("program");
+    static readonly Lazy<string> Linked = new(() => Link("program", StubFiles(Windows ? ExecutablePlatform.Windows : ExecutablePlatform.Linux)));
+
+    /// <summary>The release after it: the same root with one more byte compiled in, the release's number, so the two differ inside a section and nowhere else.</summary>
+    static readonly Lazy<string> LinkedNext = new(() => {
+        var root = Path.Combine(Fresh("next-root"), "root.puck");
+        File.WriteAllText(root, RootModule([.. Convert.FromHexString(Releases.Root), 2]));
+        return Link("program-next", ReleaseFiles(Windows ? ExecutablePlatform.Windows : ExecutablePlatform.Linux).Where(f => Path.GetFileName(f) != "root.puck").Append(root));
+    });
+
+    static string Link(string name, IEnumerable<string> files) {
+        var dir = Fresh(name);
         var path = Path.Combine(dir, Windows ? "puck.exe" : "puck");
         var platform = Windows ? ExecutablePlatform.Windows : ExecutablePlatform.Linux;
-        string[] args = ["link", .. StubFiles(platform), "--platform", Windows ? "windows" : "linux", .. (Windows ? new[] { "--subsystem", "gui" } : []), "--out", path];
+        string[] args = ["link", .. files, "--platform", Windows ? "windows" : "linux", .. (Windows ? new[] { "--subsystem", "gui" } : []), "--out", path];
         Assert.Equal(0, Compiler.Program.Main(args), "puckc link of the stub");
         if (!OperatingSystem.IsWindows()) {
             File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         }
         return path;
-    });
+    }
 
     /// <summary>Links a program from the source with std, the gates and this OS's os module, as 'puckc link' does.</summary>
     internal static string LinkProgram(string name, string source, params string[] modules) {
@@ -1021,13 +1030,16 @@ public static partial class StubLaws {
 
     static InstallRecord RecordOf(string store) => InstallRecord.Parse(File.ReadAllText(Path.Combine(store, "install")));
 
-    /// <summary>The stub the laws run, and a second one: its bytes and 16 zeros, another name for the same program.</summary>
+    /// <summary>The stub the laws run, and a second one, the release after it.</summary>
     static (string Hex, byte[] Bytes) StubA => (Hex(Digest.Of(File.ReadAllBytes(Linked.Value))), File.ReadAllBytes(Linked.Value));
-    static (string Hex, byte[] Bytes) StubB {
-        get {
-            byte[] b = [.. File.ReadAllBytes(Linked.Value), .. new byte[16]];
-            return (Hex(Digest.Of(b)), b);
-        }
+    static (string Hex, byte[] Bytes) StubB => (Hex(Digest.Of(File.ReadAllBytes(LinkedNext.Value))), File.ReadAllBytes(LinkedNext.Value));
+
+    static string Promotion(string trial) => $"promoted the trial stub {trial}\n";
+
+    /// <summary>The run without the promotion's line, which the promoter's thread logs beside the node's own; it must be there once.</summary>
+    static Ran Promoted(Ran ran, string trial) {
+        Assert.Equal(2, ran.Output.Split(Promotion(trial)).Length, $"the promotion is logged once:\n{ran.Output}");
+        return ran with { Output = ran.Output.Replace(Promotion(trial), "", StringComparison.Ordinal) };
     }
 
     /// <summary>
@@ -1042,7 +1054,7 @@ public static partial class StubLaws {
         var (a, b) = (StubA, StubB);
         var (store, _, server, _) = await Installed("selector-promote", "  host.ready()\n  host.log(\"release 1, ready\", 16)\n  return 0", a.Hex, b.Hex, a, b);
         await using (server) {
-            Says(Select(store), 0, "release 1, ready\n", "the selector runs the trial, which becomes ready");
+            Says(Promoted(Select(store), b.Hex), 0, "release 1, ready\n", "the selector runs the trial, which becomes ready");
             var r = RecordOf(store);
             Assert.Equal((b.Hex, a.Hex, new string('0', 64), 0), (r.Active.ToString(), r.Previous.ToString(), r.Trial.ToString(), r.Attempts), "the trial is active, the old stub previous");
             Says(Select(store), 0, "release 1, ready\n", "the promoted stub runs as the active one");
@@ -1067,30 +1079,139 @@ public static partial class StubLaws {
     }
 
     /// <summary>
-    /// A trial that crashes before ready is rolled back, and the active stub runs; a node that crashes a second
-    /// after ready has had its stub promoted by the promoter's thread, and that crash is not the stub's to roll back.
+    /// A trial that crashes before ready is rolled back, and the active stub runs; a node that crashes as
+    /// ready returns is promoted or rolled back, whichever of the crash and the promoter's thread comes first, with the record
+    /// whole and the next launch healthy; one that crashes after the promotion's line is promoted, and no crash after it is
+    /// the stub's to roll back.
     /// </summary>
     [Law("stub/selector-crash", Slow = true)]
     public static void SelectorCrash() => SelectorCrashAsync().GetAwaiter().GetResult();
 
     static async Task SelectorCrashAsync() {
-        var a = StubA;
-        var crasher = File.ReadAllBytes(LinkProgram("crasher", "module Crasher\nimport Os\nentry(start: ptr) -> u32 {\n  return load(u32, ptr(u64(8)))\n}\n"));
-        var c = (Hex(Digest.Of(crasher)), crasher);
-        var (store, _, server, _) = await Installed("selector-crash", "  host.log(\"release 1\", 9)\n  return 0", a.Hex, c.Item1, a, c);
+        var (a, b) = (StubA, StubB);
+        var (store, _, server, _) = await Installed("selector-crash", CrashOnce, a.Hex, b.Hex, a, b);
         await using (server) {
-            Says(Select(store), 0, $"rolled back the trial stub {c.Item1}\nrelease 1\n", "the crashed trial is rolled back");
+            Says(Select(store), 0, $"rolled back the trial stub {b.Hex}\nrelease 1\n", "the crashed trial is rolled back");
             var r = RecordOf(store);
             Assert.Equal((a.Hex, new string('0', 64), 0), (r.Active.ToString(), r.Trial.ToString(), r.Attempts), "the record after the crash");
         }
-        var b = StubB;
-        var (late, _, lateServer, _) = await Installed("selector-crash-after-ready", "  host.ready()\n  let word = stack(8)\n  store(u32, word, 0)\n  let woken = host.wait(word, 0, 1000000000)\n  return load(u32, ptr(u64(8)))", a.Hex, b.Hex, a, b);
-        await using (lateServer) {
-            var ran = Select(late);
-            Assert.True(ran.Exit != 0 && ran.Output == "", $"a node that crashes after ready ends the run (exit {ran.Exit}, '{ran.Output}')");
-            Assert.Equal(b.Hex, RecordOf(late).Active.ToString(), "and its stub stays promoted: no stub rollback");
+        foreach (var after in new[] { false, true }) {
+            var name = after ? "after the promotion's line" : "at ready";
+            var (late, _, lateServer, _) = await Installed("selector-crash-ready", CrashAtReady(after), a.Hex, b.Hex, a, b);
+            await using (lateServer) {
+                var before = File.ReadAllText(Path.Combine(late, "install"));
+                Ran ran;
+                if (after) {
+                    var start = new ProcessStartInfo(Selector.Value) { RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true, ArgumentList = { late } };
+                    using var p = Process.Start(start)!;
+                    try {
+                        var said = Said(p, l => l + "\n" == Promotion(b.Hex));
+                        Assert.Equal(Promotion(b.Hex), string.Concat(said.Select(l => l + "\n")), "the promotion's line comes while the node runs");
+                        Appear(late, Crash);
+                        var rest = Said(p, _ => false);
+                        Assert.True(p.WaitForExit(20_000), "the run ends with the node's crash");
+                        ran = new Ran(p.ExitCode, string.Concat(said.Concat(rest).Select(l => l + "\n")));
+                    } finally {
+                        if (!p.HasExited) {
+                            Killed(p);
+                        }
+                    }
+                } else {
+                    ran = Select(late);
+                }
+                Assert.True(ran.Exit != 0, $"a node that crashes {name} ends the run with its code:\n{ran.Output}");
+                var now = File.ReadAllText(Path.Combine(late, "install"));
+                var promoted = now.Contains($"active {b.Hex}\n", StringComparison.Ordinal);
+                Console.WriteLine($"crash {name}: {(promoted ? "promoted" : "rolled back")}");
+                Assert.True(promoted || !after, $"a crash {name} leaves the stub promoted; it said:\n{ran.Output}");
+                Assert.Equal(promoted
+                    ? before.Replace($"active {a.Hex}", $"active {b.Hex}", StringComparison.Ordinal).Replace($"previous {new string('0', 64)}", $"previous {a.Hex}", StringComparison.Ordinal).Replace($"trial {b.Hex}", $"trial {new string('0', 64)}", StringComparison.Ordinal)
+                    : before.Replace($"trial {b.Hex}", $"trial {new string('0', 64)}", StringComparison.Ordinal), now, $"the record after a crash {name}");
+                Assert.Equal(!promoted, ran.Output.Contains($"rolled back the trial stub {b.Hex}\n", StringComparison.Ordinal), $"what the run says of a crash {name}:\n{ran.Output}");
+                Appear(late, Healthy);
+                Says(Select(late), 0, "healthy\n", $"the launch after a crash {name}");
+                Assert.Equal(now, File.ReadAllText(Path.Combine(late, "install")), "and it leaves the record as it is");
+            }
         }
     }
+
+    /// <summary>
+    /// Windows Defender on every stub and selector the laws make: both stubs, the same sources under
+    /// another root as a release links them (a GUI program) and as the release tool's law does (a console one), and the
+    /// selector, each named by its SHA-256, written and run under real-time protection, then scanned as a directory. It names what Defender called the file. A detection by its cloud can come later than this law,
+    /// so it also asks for any of this run's files since the run began.
+    /// </summary>
+    [Law("stub/defender", Slow = true)]
+    public static void Defender() {
+        if (!OperatingSystem.IsWindows()) {
+            throw new LawFailure("not run: Windows Defender exists only on Windows");
+        }
+        var dir = Fresh("defender");
+        var store = Path.Combine(dir, "store");
+        Directory.CreateDirectory(store);
+        var blocked = new List<string>();
+        var ownerRoot = Path.Combine(Fresh("owner-root"), "root.puck");
+        File.WriteAllText(ownerRoot, RootModule(Convert.FromHexString(ReleaseToolLaws.OwnerRoot)));
+        foreach (var (name, bytes, args) in new (string, byte[], string[])[] {
+            ("stub", StubA.Bytes, ["run", store]), ("next stub", StubB.Bytes, ["run", store]),
+            ("release's stub", File.ReadAllBytes(Link("program-release", ReleaseFiles(ExecutablePlatform.Windows).Where(f => Path.GetFileName(f) != "root.puck").Append(ownerRoot))), ["run", store]),
+            ("release tool's stub", StubBytes(ExecutablePlatform.Windows, RootModule(Convert.FromHexString(ReleaseToolLaws.OwnerRoot))), ["run", store]),
+            ("selector", File.ReadAllBytes(Selector.Value), [store]),
+        }) {
+            var path = Path.Combine(dir, $"{Hex(Digest.Of(bytes))}.exe");
+            Console.WriteLine($"{name} {Path.GetFileName(path)}");
+            File.WriteAllBytes(path, bytes);
+            try {
+                var (exit, output) = RunProgram(path, args);
+                Assert.True(exit is > 0 and < 100, $"the {name} refuses an empty store: exit {exit}, {output}");
+            } catch (System.ComponentModel.Win32Exception e) when (e.NativeErrorCode is 225 or 2 or 5) {
+                blocked.Add($"the {name} {Path.GetFileName(path)}: {e.Message}");     // 225 ERROR_VIRUS_INFECTED; 2 or 5 once it is taken away
+            }
+        }
+        blocked.ForEach(Console.WriteLine);
+        PeLaws.Undetected(Scratch, dir, Process.GetCurrentProcess().StartTime);
+        Assert.True(blocked.Count == 0, $"Windows starts every stub and selector: {string.Join("; ", blocked)}");
+    }
+
+    static readonly byte[] Healthy = "the node is healthy"u8.ToArray(), Crash = "the node crashes"u8.ToArray();
+
+    /// <summary>Puts an object in a store a node is watching: whole, by a rename.</summary>
+    static void Appear(string store, byte[] bytes) {
+        var part = Path.Combine(store, "object.part");
+        File.WriteAllBytes(part, bytes);
+        File.Move(part, Path.Combine(store, "objects", Hex(Digest.Of(bytes))));
+    }
+
+    // Crashes before ready, the first time it runs in a store: it keeps an object there first.
+    static readonly string CrashOnce = $$"""
+          let length = stack(8)
+          if u64(host.object(address(crashed), length)) != 0 {
+            host.log("release 1", 9)
+            return 0
+          }
+          let digest = stack(32)
+          if host.store("crashed", 7, digest) != 0 { return 9 }
+          return load(u32, ptr(u64(8)))
+        }
+        const crashed: [u8; 32] = ({{string.Join(", ", Digest.Of("crashed"u8).Bytes.ToArray())}})
+        fn unused() {
+        """;
+
+    // Healthy where the store has that object; else ready, and a crash at once or once the store has the other.
+    static string CrashAtReady(bool waits) => $$"""
+          let length = stack(8)
+          if u64(host.object(address(healthy), length)) != 0 {
+            host.log("healthy", 7)
+            return 0
+          }
+          host.ready()
+          {{(waits ? "while u64(host.object(address(crash), length)) == 0 bound 4294967295 { let woken = host.wait(length, load(u32, length), 1000000) }" : "")}}
+          return load(u32, ptr(u64(8)))
+        }
+        const healthy: [u8; 32] = ({{string.Join(", ", Digest.Of(Healthy).Bytes.ToArray())}})
+        const crash: [u8; 32] = ({{string.Join(", ", Digest.Of(Crash).Bytes.ToArray())}})
+        fn unused() {
+        """;
 
     /// <summary>
     /// The first install (spec/release.md §4): the stub of a digest pinned out of band is fetched and checked, accepts the

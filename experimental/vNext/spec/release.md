@@ -167,7 +167,7 @@ promoter, which makes it. Each try that fails says `REL23`; the promoter rests 0
 twice as long after each next, up to 8 s, until the node ends, and the stub tries a last time once it has returned. One lock
 covers each reading and replacement of the record by the promoter, `host.checkpoint` and that last try. Only a program that
 holds the record through all of that, or a crash before a try succeeds, leaves the stub a trial, which the next launch
-rolls back; the log says so.
+rolls back; the log says so. A try that succeeds says `promoted the trial stub {sha256}`.
 
 With no arguments the selector uses its own directory as the store, and the stub the record's server, so a
 shortcut that carries no launch options starts the game; `selector setup <dir> <server> <channel> <digest>` is a
