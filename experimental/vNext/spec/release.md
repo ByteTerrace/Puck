@@ -145,7 +145,7 @@ Stubs live in immutable directories `stubs/<hash>/puck.exe` (Windows) or `stubs/
 checks the SHA-256 of the stub it launches against the record. With a trial and `attempts 0`, it writes `attempts 1`,
 then launches the trial with `--trial`; a trial that reaches a healthy running node acknowledges by rewriting the record
 (`active` = trial, `previous` = the old active, `trial` zero, `attempts 0`): healthy is the node's judgment, given by
-`host.ready` (`spec/abi.md` §5, entry 27) once its worlds have started and completed their first tick, and a crash after
+`host.ready` (`spec/abi.md` §5, entry 27) once its worlds have started and each has completed a tick, and a crash after
 it is the node's or a plan's, not the stub's, so it is not rolled back. Otherwise (the trial exits, crashes or never
 acknowledges, or `attempts` was already 1) the selector clears the trial and launches `active`. No step leaves the
 machine without a launchable stub (the attack on C 11's two renames).
@@ -160,7 +160,8 @@ inputs since, `spec/input.md` §4): a stub update is a restart, the one update t
 (`bootstrap/Executables`, one `ExecutableImage` for both); the PE writer's **subsystem is a parameter**:
 2 (Windows GUI) for `stub win`, 3 (console) for tools, and 10 (EFI application) for a `stub efi` later.
 
-The root a stub trusts is a link-time module: a release stub links `src/stub/root.puck`, the owner's public key that
+The root a stub trusts is a link-time module: a release stub links `src/stub/root.puck` (the owner generates it from the root key and it is not in the
+repository until then), the owner's public key that
 `puck-channel root` prints, and the laws link the public test root in `src/stub/test-root/`, outside a release link's
 sources. The publishing tool, `puck-channel release`, takes puckc's products (the stubs, the node plans per platform and the world
 plans), computes the closure from the plans (`bootstrap/Formats/Closure.cs`), signs the manifest with the publisher's key
@@ -190,11 +191,11 @@ it: a selector update staged as a trial selector that the old selector launches 
 | `REL15` | `head {sequence} does not reach the last verified manifest {last} through its parents; the channel forked, so refuse it and report` |
 | `REL16` | `head {sequence} is not after the last verified {last}; a channel never goes back, so refuse it` |
 | `REL17` | `install record line {n} is '{line}' but must be '{expected}'; write the record as spec/release.md §4 shows` |
-| `REL22` | `stub {platform} carries the public test root, which trusts anyone who reads spec/release.md; link it with the owner's root, src/stub/root.puck` |
 | `REL18` | `{line} names the scheme '{got}', but v1 uses '{expected}' there; write the scheme spec/release.md names` |
 | `REL19` | `the P-384 signature has high S. Fetch the canonical signed bytes` |
 | `REL20` | `the P-384 signature needs r and s in [1, n - 1]` |
 | `REL21` | `the key must be an uncompressed point on P-384` |
+| `REL22` | `stub {platform} carries the public test root, which trusts anyone who reads spec/release.md; link it with the owner's root, src/stub/root.puck` |
 
 ## Vectors
 

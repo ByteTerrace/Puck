@@ -12,7 +12,7 @@
 
     <ItemGroup>
         <!-- The runner shares its machine. Past this the collector refuses memory instead of taking the machine's;
-             Runner.PeakBound is the lower bound it fails at. -->
+             the runner's bound on each law (Runner.Most) is far below it, and names the law. -->
         <RuntimeHostConfigurationOption Include="System.GC.HeapHardLimit" Value="536870912" />
     </ItemGroup>
 

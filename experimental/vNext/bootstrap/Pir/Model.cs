@@ -173,6 +173,24 @@ public sealed record Atomic(Value Result, AtomicOp Op, Value Address, int Offset
     public static string Name(AtomicOp op) => op switch { AtomicOp.Exchange => "exchange", AtomicOp.Add => "add", _ => "swap_if" };
 }
 
+public enum Sha256Op { Rnds2, Msg1, Msg2 }
+
+/// <summary>
+/// Node code only (spec/pir.md §3.6): one of the processor's SHA-256 steps on <c>vec4&lt;u32&gt;</c>. Not every processor has them, so the
+/// code around one asks <see cref="CpuId"/> first.
+/// </summary>
+public sealed record Sha256Step(Value Result, Sha256Op Op, Seq<Value> Words) : Instr {
+    public override IEnumerable<Value> Defines => [Result];
+    public override IEnumerable<Value> Uses => Words;
+    public static int Takes(Sha256Op op) => op == Sha256Op.Rnds2 ? 3 : 2;
+}
+
+/// <summary>Node code only: what the processor says of itself, as (eax, ebx, ecx, edx) for a leaf and a subleaf.</summary>
+public sealed record CpuId(Value Result, Value Leaf, Value Subleaf) : Instr {
+    public override IEnumerable<Value> Defines => [Result];
+    public override IEnumerable<Value> Uses => [Leaf, Subleaf];
+}
+
 /// <summary>An address a constant number of bytes past another.</summary>
 public sealed record Offset(Value Result, Value Address, int Bytes) : Instr {
     public override IEnumerable<Value> Defines => [Result];

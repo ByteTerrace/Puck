@@ -51,7 +51,12 @@ names one frame program per code target (`spec/plan.md` §2), so it stays one pl
   the new swapchain at its next frame boundary. The old swapchain, its views and semaphores retire by
   `VK_EXT_swapchain_maintenance1`'s present fences where available (each present carries one; the worker destroys
   the old swapchain once every fence of its presents has signalled and the frame thread has waited its last present),
-  else after the timeline passes their last frame. Never `vkDeviceWaitIdle`. Measured on RADV under KWin's XWayland
+  else after the timeline passes their last frame. The worker destroys only while the frame thread is between frames:
+  the frame thread holds a gate word from `begin_frame` to the end of `present`, the worker takes it to destroy and the
+  frame thread waits, bounded by 100 ms, for a destroy under way. Vulkan allows destroying a retired swapchain beside a
+  present to another, but MangoHud's layer frees per-swapchain state in `vkDestroySwapchainKHR` that its acquire and
+  present hooks still use: without the gate it crashed 3 of 8 runs of `gpu-linux/present` (`gpu-linux/mangohud-replace`).
+  Never `vkDeviceWaitIdle`. Measured on RADV under KWin's XWayland
   (`design/probes-p2/wsi`): the handover takes 2.6 ms median, 3.2 ms at most; a frame boundary never misses a
   refresh across four resizes (call-to-call 21.5 ms at most, against 31.9 ms when the frame thread rebuilt behind a
   device wait); old swapchains retire 14 to 50 ms after the switch. Mesa's xcb WSI reports `SUBOPTIMAL` twice per
@@ -110,8 +115,8 @@ shaders, which is not a spill and must not be read as one.
 For the form-A triangle in lang.md §1, `draw 3` draws one triangle list instance, first vertex and first instance
 zero, with culling disabled. Use the full target and a positive-height viewport. Bind `i` to `vertex_index`,
 `position` to clip position and `color0` to location 0. `corner(i)` for 0, 1, 2 gives respectively
-`(-0.05, -0.05)`, `(0, 0.05)`, `(0.05, -0.05)` as f32 pairs. These are the offsets of the vector fixture
-in pir.md §7 at its default size of 0.1. A source push block contains only the members the author wrote.
+`(-0.5, -0.5)`, `(0, 0.5)`, `(0.5, -0.5)` as f32 pairs (`Lower/Lowering.cs`); the slice scales them by its `size` (0.1 by
+default, `worlds/slice/slice.puck`), so the vector fixture in pir.md §7 draws at `±0.05`. A source push block contains only the members the author wrote.
 `shown` uses the interpolated fixed or fixed32 source below. Clear and colour tuples are linear RGBA.
 
 A pass's push block is a struct laid out by the `gpu` rule (`spec/layout.md` §2), which is std430's rule for its types,
@@ -258,6 +263,6 @@ and swapchain only. A local timestamp cannot give a latency relative to `now_ns`
 `spec/vectors/frame/`: the slice's frame program (one graphics pass to the swapchain, clear `(0.05, 0.05, 0.08, 1)`,
 three vertices, the push block of `spec/vectors/layout/push-draw`, `at` interpolated from the present block, `size` and
 `color` constants), the same after the colour edit, and refusals for `FRM03`–`FRM07` and `FRM99`. The slice's two
-shaders as PIR text are in `bootstrap/Pir/fixtures/shape.pir` (`spec/pir.md` §7); their SPIR-V is P2's to emit, so the frame
-program vectors name them by stand-in digests until P2's back end publishes real ones.
+shaders as PIR text are in `bootstrap/Pir/fixtures/shape.pir` (`spec/pir.md` §7); the frame program vectors name them by stand-in
+digests on purpose: the vectors pin the frame program's format, independent of the SPIR-V back end's output.
 P2 checks `FRM01` with modules that violate a named GPU rule and `FRM08` with an invalid module sent to the validator.

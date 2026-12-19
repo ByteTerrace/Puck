@@ -221,6 +221,11 @@ fn line(host: Host) { host.log("ready", length("ready")) }
   there, and is seen by every thread in one order, which no `load` or `store` around it crosses. Plain loads stay in order, and so
   do plain stores: write a block, then `store` the word that says it is ready, and whoever `load`s that word sees the block. Only a
   `load` may be seen before an earlier `store`; where that matters, make the store an `exchange` (`pir.md` §3.4).
+- **Four words at once:** `load(vec4<u32>, p)` and `store(vec4<u32>, p, v)` read and write 16 bytes, lowest lane first, at any address.
+  The operators and `bswap` work by lane, and `(a.y, a.z, a.w, b.x)` puts lanes together. `sha256_rnds2(hgdc, feba, words)`,
+  `sha256_msg1(a, b)` and `sha256_msg2(a, b)` are the processor's SHA-256 steps (`pir.md` §3.6). Not every processor has them: ask
+  `cpuid(leaf, subleaf)`, which gives `(eax, ebx, ecx, edx)`, or the host's `cpu()`, and keep a portable path beside them. A tick runs
+  none of these, so its answer never rests on the processor.
 - `export fn` is what another module's `import` calls as `Words.output()`. An exported function passes numbers, bools and addresses.
 - `host: Host` is the HostTable (`abi.md` §5): its entries are called by name.
 - `host_interface_hash` is a built-in constant table of type `[u8; 32]`, available to node code. The compiler supplies

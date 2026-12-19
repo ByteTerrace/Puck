@@ -10,6 +10,9 @@ namespace Puck.Laws;
 /// and vkGetDeviceProcAddr. When there is no loader or no such device, a GPU law says "not run", never passes.
 /// </summary>
 public sealed unsafe class Gpu : IDisposable {
+    /// <summary>What a law that opens a device may leave behind, in MiB: the driver stays loaded, 44 for NVIDIA's on Windows and 19 for llvmpipe.</summary>
+    public const int Driver = 64;
+
     readonly nint instance;
     readonly nint device;
     readonly delegate* unmanaged<nint, byte*, nint> gipa;
@@ -23,6 +26,8 @@ public sealed unsafe class Gpu : IDisposable {
     public uint Family { get; }
     public string DeviceName { get; } = "";
     public uint DriverId { get; }
+    /// <summary>True when the device is the processor itself (VK_PHYSICAL_DEVICE_TYPE_CPU), as llvmpipe and WARP are.</summary>
+    public bool Software { get; }
     /// <summary>True when the device reports pipeline statistics (VK_KHR_pipeline_executable_properties).</summary>
     public bool Statistics { get; }
 
@@ -71,6 +76,7 @@ public sealed unsafe class Gpu : IDisposable {
             Family = (uint)family;
             DeviceName = Marshal.PtrToStringUTF8((nint)(p2 + 16 + 20))!;
             DriverId = *(uint*)(driver + 16);
+            Software = *(uint*)(p2 + 16 + 16) == 4;
             break;
         }
         if (Physical == 0) {

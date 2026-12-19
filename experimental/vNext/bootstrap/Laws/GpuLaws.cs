@@ -16,7 +16,7 @@ public static unsafe class GpuLaws {
     /// <summary>The push block of spec/vectors/layout/push-draw: at, size, colour.</summary>
     static readonly float[] Push = [0.25f, -0.25f, 0.5f, 0f, 1f, 0.6f, 0.1f, 1f];
 
-    [Law("gpu/draw-readback")]
+    [Law("gpu/draw-readback", Keeps = Gpu.Driver)]
     public static void DrawReadback() {
         var (pixels, device) = Draw(SpirVLaws.Shader("shape", "draw_fragment"));
         static byte[] Unorm(ReadOnlySpan<float> c) => [.. c.ToArray().Select(v => (byte)Math.Round(v * 255))];
@@ -32,7 +32,7 @@ public static unsafe class GpuLaws {
         Near(Unorm(Clear), 40, 40, "the clear colour below the shape");
     }
 
-    [Law("gpu/stripes-readback")]
+    [Law("gpu/stripes-readback", Keeps = Gpu.Driver)]
     public static void StripesReadback() {
         var fragment = SpirVLaws.Shader("stripes", "stripes");
         SpirVLaws.Validate(fragment);
@@ -205,7 +205,7 @@ public static unsafe class GpuLaws {
         return (pixels, gpu.DeviceName);
     }
 
-    [Law("gpu/compute-dispatch")]
+    [Law("gpu/compute-dispatch", Keeps = Gpu.Driver)]
     public static void ComputeDispatch() {
         var fill = SpirVLaws.Shader("control", "fill");
         using var gpu = Gpu.Open();

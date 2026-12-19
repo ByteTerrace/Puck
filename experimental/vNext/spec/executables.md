@@ -90,7 +90,7 @@ The format is Microsoft's PE/COFF specification and its x64 exception handling (
 ## Laws
 
 `elf/image-digests` checks the SHA-256 of both hand-built images on every host. `elf/empty-data` writes an
-exit-only image without a writable data section. `elf/refuse-*` exercises each refusal case on every host.
+exit-only image without a writable data section. `elf/refuse-*` exercises each refusal case but `EXE09` on every host.
 
 Linux also runs
 `elf/hello-runs` (a hand-built image writes through libc, dlopens `libvulkan.so.1` and reads the instance version),

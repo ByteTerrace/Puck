@@ -37,6 +37,11 @@ Every frame begins `push rbp; mov rbp, rsp` and carries Windows unwind data made
 **Bits.** A rotate by a constant is `rorx` with an immediate, and any other `rol` or `ror` by `cl`, whose register is saved around it.
 `bswap` of a word that was just loaded, or that is then stored, is one `movbe` with the memory.
 
+**Four words in a register.** A CPU `vec4<u32>` is one `xmm` register (SSE4.1, below x86-64-v3's floor) and two slots when it is spilled
+(`X64/Packed.cs`); every other vector is still its lanes. Operators have their packed instruction; what has none, such as a
+division, goes lane by lane. Four lanes just read from one or two vectors are one `pshufd`, `shufps` or `palignr`. A call passes the lanes
+as four integers. The SHA extensions' steps read `xmm0`, so a function that packs keeps no value there.
+
 **Inlining.** A call is replaced by its callee's body in the CPU code of an image or a program, after checking, so every range
 the checker proved stands. Sizes are in operations as the budget counts them (`spec/budget.md` §2), each once, however often it runs:
 
@@ -64,7 +69,7 @@ current module count if larger). The managed heap stops at 512 MiB.
 `front/` (the language, one planted error per diagnostic, its fix applied until the program checks, damaged files, references
 and arrays at their descriptor's offsets, proofs put to the interpreter), `pir/slice-lowers-to-shape`, `x86/` (the arithmetic
 vectors, random operands and random programs against the reference evaluator and interpreter, every call watched for a lost
-register, buffers of every size to 256 bytes, 128-bit integers against .NET's, rotates, byte order and bit counts against `BitOperations` and `BinaryPrimitives` (on the GPU too, `gpu/bits-readback`), a four-word product against the instructions one
+register, buffers of every size to 256 bytes, vectors of four words with every choice of lanes, the SHA extensions against the SDM's definitions, 128-bit integers against .NET's, rotates, byte order and bit counts against `BitOperations` and `BinaryPrimitives` (on the GPU too, `gpu/bits-readback`), a four-word product against the instructions one
 would write by hand, calls, thunks, probes, walks, the golden trace from mapped images), `atomic/` (the operations
 against `Interlocked`, under contention, and the store-buffer litmus), `products/` (the
 plan vectors with the model's hashes and counts, world and node, migrations, imports, programs), `inline/` (the model, imports, arms
@@ -112,8 +117,17 @@ three runs; the same PC at 5 to 20% CPU from other work). No source changed betw
 | the same in a linked program | 1,584 us (1,517 to 1,628) | 1,117 us (1,107 to 1,138) | |
 
 `Puck.Laws.exe` runs with a hardware shadow stack, since .NET marks its hosts for one (CET), and there each call and return costs more: run as
-`dotnet Puck.Laws.dll`, the runner gives the linked program's 46 us. A program `puckc link` makes is not marked. The slice's tick and the
-fixed-point vectors make no calls, so inlining left their code, and their times above, as they were.
+`dotnet Puck.Laws.dll`, the runner gives the linked program's 46 us. The slice's tick and the fixed-point vectors make no calls, so
+inlining left their code, and their times above, as they were.
+
+**No shadow stack yet.** A program `puckc link` makes is not marked CET-compatible, so Windows runs it without a hardware shadow stack. The
+code would hold under one: a call's return address is only ever used by its own `ret`. The cost is on calls and returns, on this PC 1.5 times the
+time of code that did little else (the 46 to 70 us above, uninlined) and nothing measurable once the calls are inlined
+(23.3 against 23.5 us). Whether to mark programs is a later decision.
+
+**std's SHA-256 since** (law `measure/std`, the same 4 KiB, medians as above): native rotates and `movbe` took the portable path from 23.4 to
+16.7 us (16.6 to 17.0) for its 64 blocks, and the SHA extensions do them in 1.68 us (1.67 to 1.72). `Sha256.hash` takes 1.79 us (1.78 to 1.80)
+with its padding and bookkeeping, beside .NET's 1.85 (1.84 to 1.86). `Cpu.features()` chooses the path once and keeps the answer in a cell.
 
 **Edit to products** (`puckc serve`, ten saves of the slice's constant, three runs of ten): 3.1 to 3.5 ms in the median and 5.2 ms at
 most from waking to the plan written, against the 100 ms target; 4.4 to 5.2 ms in the median and 12.5 ms at most counted from the

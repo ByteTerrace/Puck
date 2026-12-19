@@ -74,8 +74,10 @@ public static partial class StubLaws {
             File.WriteAllBytes(Path.Combine(objects, id.ToString()), bytes);
         }
         if (test == 5) { Put(store, frame); }
+        using var turn = WinDesk.Turn();
         var (exit, output) = RunProgram(Linked.Value, "plan", store, plan.Hash.ToString());
         Console.Write(output);
+        NotCovered(output.Split('\n'));
         Assert.Equal(0, exit, "GUI stub exit");
         Assert.True(!output.Contains("Validation Error", StringComparison.Ordinal), "Vulkan validation rejected a call");
         Assert.True(output.Contains("finished", StringComparison.Ordinal), "the mapped driver finished");
@@ -84,6 +86,13 @@ public static partial class StubLaws {
         Assert.Equal((640UL << 32) | 360, report.Long(32), "initial client size");
         Assert.Equal(1u, report.Word(20), "WM_CLOSE delivered before destruction");
         return report;
+    }
+
+    // Another program's window over the law's is the desktop's business, not a defect: the GPU lease does not reserve the screen.
+    static void NotCovered(IEnumerable<string> lines) {
+        if (lines.Select(l => l[(l.IndexOf("covered by ", StringComparison.Ordinal) is var at && at >= 0 ? at : l.Length)..].Trim()).FirstOrDefault(l => l.Length > 0) is { } by) {
+            throw new LawFailure($"not run: window {(by == "covered by" ? "covered by one with no title" : by)}");
+        }
     }
 
     static void Near(uint pixel, bool shape, string what) {
@@ -111,7 +120,7 @@ public static partial class StubLaws {
         Assert.Equal((512u << 16) | 288, r.Word(208), "second window resized before first pump");
     }
 
-    [Law("gpu-win/shape", Slow = true)]
+    [Law("gpu-win/shape", Slow = true, Keeps = Gpu.Driver)]
     public static void Shape() {
         var r = Run(2);
         for (var i = 0; i < 3; i++) {
@@ -154,7 +163,7 @@ public static partial class StubLaws {
         return 1000.0 * info[2] / info[1];
     }
 
-    [Law("gpu-win/present", Slow = true)]
+    [Law("gpu-win/present", Slow = true, Keeps = Gpu.Driver)]
     public static void Present() {
         var r = Run(3);
         var refresh = Refresh();
@@ -224,7 +233,7 @@ public static partial class StubLaws {
         };
     }
 
-    [Law("gpu-win/resource-barriers", Slow = true)]
+    [Law("gpu-win/resource-barriers", Slow = true, Keeps = Gpu.Driver)]
     public static void ResourceBarriers() {
         var r = Run(5);
         Assert.Equal(0xff0000ffu, r.Word(192), "red clear");
@@ -232,7 +241,7 @@ public static partial class StubLaws {
         Assert.Equal(0xffff0000u, r.Word(200), "blue second draw");
     }
 
-    [Law("gpu-win/validated", Slow = true)]
+    [Law("gpu-win/validated", Slow = true, Keeps = Gpu.Driver)]
     public static void Validated() {
         if (!OperatingSystem.IsWindows()) {
             throw new LawFailure("not run: Win32 desktop required");
@@ -255,6 +264,7 @@ public static partial class StubLaws {
         var reports = lines.Where(l => l.Contains("Validation Error", StringComparison.Ordinal) ||
             l.Contains("Validation Warning", StringComparison.Ordinal) || l.Contains("Performance Warning", StringComparison.Ordinal) ||
             l.Contains("SYNC-HAZARD-", StringComparison.Ordinal)).ToList();
+        NotCovered(lines);
         Assert.True(reports.Count == 0, $"Khronos reports {reports.Count}: {string.Join(" | ", reports.Distinct().Take(5))}");
         Assert.True(process.ExitCode == 0 && lines.Any(l => l.StartsWith("3 of 3 laws hold", StringComparison.Ordinal)),
             string.Join(" | ", lines.Where(l => l.StartsWith("FAIL", StringComparison.Ordinal))));
