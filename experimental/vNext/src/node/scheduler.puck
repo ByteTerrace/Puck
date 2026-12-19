@@ -73,7 +73,7 @@ state {
   bell: u32 = 0    // rung for the tick thread
   work: u32 = 0    // rung for the worker
   control: u32 = 0 // 0 run, 1 stop
-  ended: u32 = 0   // the worker returned
+  ended: u32 = 0   // worker and platform have each returned, or did not start
 }
 
 // Derived, so not state: 0 the worlds pool and 8 its bytes, 16 the scratch pool and 24 its bytes, 32 the retiring limit.
@@ -965,8 +965,12 @@ fn begin(host: Host, node: &State, boot: ptr) -> bool {
     log(host, "NOD11 the stub gave no thread for the node's worker")
     return false
   }
-  // The window: the swapchain thread opens it and starts the platform and frame threads; with no display it ends at once.
-  let window = host.thread(wrap(Boots.ordinal(boot) + 2), u64(Boots.ordinal(boot)), 1048576)
+  // The platform thread owns the HWND for its entire life, including creation and destruction.
+  let window = host.thread(wrap(Boots.ordinal(boot) + 3), u64(Boots.ordinal(boot)), 1048576)
+  if window == 0 {
+    let absent = add(u32, address(node.ended), 1)
+    log(host, "NOD11 the stub gave no thread for the node's window")
+  }
   host.seal()
   for i in 0..min(Boots.worlds(boot), worlds_most) { enter(&node.worlds[i], Boots.world(boot, i), Boots.manifest(boot)) }
   ring_worker(host, &node)
@@ -997,9 +1001,9 @@ export fn run(host: Host, node: &State, boot: ptr) -> u32 {
     host.quiescent()
     if next > now { let woken = host.wait(address(node.bell), rung, if next == never then never else wrap(next - now)) }
   }
-  while node.ended == 0 bound 4294967295 {
+  while node.ended < 2 bound 4294967295 {
     let rung = node.bell
-    if node.ended == 0 { let woken = host.wait(address(node.bell), rung, never) }
+    if node.ended < 2 { let woken = host.wait(address(node.bell), rung, never) }
   }
   return 0
 }
@@ -1012,38 +1016,46 @@ export fn worker(host: Host, node: &State, argument: u64) -> u32 {
     if node.control != 0 { break }
     let woken = host.wait(address(node.work), rung, never)
   }
-  node.ended = 1
+  let done = add(u32, address(node.ended), 1)
   ring_ticks(host, &node)
   return 0
 }
 
 // ---- the window's threads (frames.puck), after the worker: the stub starts them by these ordinals
 
-// The swapchain thread: it opens the window and gpu, starts the platform and frame threads, then replaces swapchains and
-// prepares frame programs until stop. argument is run's ordinal.
+// The swapchain worker must serve handovers until the frame thread has finished presenting.
 export fn swapchain_thread(host: Host, node: &State, argument: u64) -> u32 {
-  if not Frames.open(host, window_area()) { return 0 }
-  let run_ordinal = u32(argument & 0xffff)
-  if host.thread(wrap(run_ordinal + 3), 0, 1048576) == 0 or host.thread(wrap(run_ordinal + 4), 0, 1048576) == 0 {
-    log(host, "NOD11 the stub gave no thread for the node's window")
-  }
-  while node.control == 0 bound 4294967295 {
+  for i in 0..4294967295 {
     if not Frames.swapchain(host, window_area()) { break }
   }
   Frames.ended(window_area())
   return 0
 }
 
-// The platform thread: the os module's events into the device ring, until stop.
+// The platform thread opens the window and gpu before starting the other two. argument is run's ordinal.
 export fn platform_thread(host: Host, node: &State, argument: u64) -> u32 {
-  while node.control == 0 bound 4294967295 {
-    if not Frames.platform(host, window_area(), events()) { break }
+  if Frames.open(host, window_area()) {
+    let run_ordinal = u32(argument & 0xffff)
+    var helpers: u32 = 0
+    if host.thread(wrap(run_ordinal + 2), 0, 1048576) != 0 {
+      helpers = 1
+      if host.thread(wrap(run_ordinal + 4), 0, 1048576) != 0 { helpers = 2 }
+    }
+    if helpers == 2 {
+      while node.control == 0 bound 4294967295 {
+        if Frames.platform(host, window_area(), events()) { ring_ticks(host, &node) }
+      }
+    } else {
+      log(host, "NOD11 the stub gave no thread for the node's window")
+    }
+    Frames.finish(host, window_area(), events(), helpers)
   }
-  Frames.ended(window_area())
+  let done = add(u32, address(node.ended), 1)
+  ring_ticks(host, &node)
   return 0
 }
 
-// The frame thread: it draws world 0's scene each frame, and says when it holds nothing older; at stop it closes the window.
+// The frame thread draws world 0's scene and says when it holds nothing older.
 export fn frame_thread(host: Host, node: &State, argument: u64) -> u32 {
   watch(&node, 0, true)
   let s = stack(size(Scene))
@@ -1057,7 +1069,7 @@ export fn frame_thread(host: Host, node: &State, argument: u64) -> u32 {
     }
   }
   watch(&node, 0, false)
-  Frames.finish(host, window_area())
+  Frames.ended(window_area())
   return 0
 }
 

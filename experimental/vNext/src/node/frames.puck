@@ -15,8 +15,8 @@ const gpu_block: u64 = 4096
 const own: u64 = 69632
 
 const opened: u64 = 0          // u32: 1 the window and the GPU are open, 2 they could not be
-const quit: u64 = 4            // u32: the frame thread asks the other two to end
-const left: u64 = 8            // u32: how many of the other two have ended
+const quit: u64 = 4            // u32: the platform thread asks the swapchain worker to end
+const left: u64 = 8            // u32: how many of the frame and swapchain threads have ended
 const asked: u64 = 16          // u64: the scene number the frame wants prepared (frame thread)
 const ready: u64 = 24          // u64: the scene number prepared (swapchain thread)
 const program: u64 = 32        // ptr: the prepared frame program's bytes, a view of the store
@@ -54,7 +54,7 @@ fn copy32(to: ptr, from: ptr) {
   }
 }
 
-/// Opens the window and Vulkan on it, on the swapchain thread before the others start. False on a platform with no display.
+/// Opens the window and Vulkan on it, on the platform thread before the others start. False with no display.
 export fn open(host: Host, area: ptr) -> bool {
   store(u64, word(area, title), 0x6B637570)        // "puck"
   if Os.open(host, os(area), 1280, 720, word(area, title), 4) != 0 {
@@ -93,19 +93,16 @@ export fn swapchain(host: Host, area: ptr) -> bool {
 }
 
 /// One step of the platform thread: the window's events and the pads' into the node's ring, and a changed size told to gpu,
-/// then a sleep of 4 ms. False once the frame asks it to end.
+/// then a sleep of 4 ms. True when there are new events for the node, even when no world is ticking.
 export fn platform(host: Host, area: ptr, ring: ptr) -> bool {
-  if load(u32, word(area, quit)) != 0 { return false }
-  if ring != null {
-    let moved = Os.pump(host, os(area), ring)
-  }
+  let moved = ring != null and Os.pump(host, os(area), ring) != 0
   let now = Os.size(os(area))
   if now != load(u64, word(area, size_seen)) {
     store(u64, word(area, size_seen), now)
     let asked_ = Gpu.resized(gpu(area))
   }
   let woken = host.wait(word(area, quit), 0, 4000000)
-  return true
+  return moved
 }
 
 /// One frame of the scene numbered number (0: nothing to draw yet). The frame program is asked of the swapchain thread when
@@ -213,13 +210,15 @@ export fn ended(area: ptr) {
   let was = add(u32, word(area, left), 1)
 }
 
-/// The frame thread's last act: it asks the other two to end, waits for them (bounded), then closes gpu and the window.
-export fn finish(host: Host, area: ptr) {
-  exchange(u32, word(area, quit), 1)
-  host.wake(word(area, quit), 2)
-  for i in 0..100 {
-    if load(u32, word(area, left)) >= 2 { break }
-    let woken = host.wait(word(area, left), load(u32, word(area, left)), 10000000)
+/// Win32 PeekMessage and DestroyWindow require the creating thread. Keep dispatching for WSI
+/// while the last present drains, then stop the swapchain worker before freeing the surface.
+export fn finish(host: Host, area: ptr, ring: ptr, helpers: u32) {
+  for i in 0..4294967295 {
+    let done = load(u32, word(area, left))
+    if done >= helpers { break }
+    if done + 1 == helpers { exchange(u32, word(area, quit), 1) }
+    if ring != null { let moved = Os.pump(host, os(area), ring) }
+    let woken = host.wait(word(area, left), done, 4000000)
   }
   let g = Gpu.close(host, gpu(area))
   let o = Os.close(host, os(area))
