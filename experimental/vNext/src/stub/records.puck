@@ -8,6 +8,7 @@ import Bytes
 import Cas
 import Identities
 import Sha256
+import Terminal
 import Texts
 import Views
 
@@ -139,17 +140,19 @@ export fn may_begin(root: ptr) -> bool {
   return load(u32, address(found)) < u32(Found.unreadable) and not has_saves(root = root)
 }
 
-// Writes count bytes over the start of a copy, and has the disk keep them: kept, refused before a byte changed, or unsure.
-fn write_copy(root: ptr, copy: u32, bytes: ptr, count: u64) -> Replaced {
+// Writes bytes over the start of a copy, and has the disk keep them: kept, refused before a byte changed, or unsure.
+fn write_copy(root: ptr, copy: u32, bytes: [u8]) -> Replaced {
   let path = path_of(root = root, copy = copy, out = stack([u8; 1024]))
   var file = Cas.open_over(path = path)
   // Writing over a longer, damaged copy would leave its tail after the digest. Only that copy needs new space.
-  if file != 0 and count == size(Record) {
-    let length = Os.file_size(file = file)
-    if length > count {
-      if length == 18446744073709551615 { Cas.note(what = "size", path = path) }
+  if file != 0 and length(bytes) == size(Record) {
+    let held = Os.file_size(file = file) else {
+      Cas.note(what = "size", path = path)
       Os.close(file = file)
-      if length == 18446744073709551615 { return Replaced.refused }
+      return Replaced.refused
+    }
+    if held > length(bytes) {
+      Os.close(file = file)
       if not Os.remove(path = path) {
         Cas.note(what = "remove", path = path)
         return Replaced.refused
@@ -161,7 +164,7 @@ fn write_copy(root: ptr, copy: u32, bytes: ptr, count: u64) -> Replaced {
     Cas.note(what = "open", path = path)
     return Replaced.refused
   }
-  let written = Os.write(file = file, bytes = bytes, count = count) and Os.sync(file = file)
+  let written = Os.write(file = file, bytes = bytes) and Os.sync(file = file)
   if not written { Cas.note(what = "write and fsync", path = path) }
   Os.close(file = file)
   if not written { return Replaced.unsure }
@@ -172,9 +175,8 @@ fn write_copy(root: ptr, copy: u32, bytes: ptr, count: u64) -> Replaced {
 
 // What a failed flush leaves can be read back and still not be on the disk, so a copy that was not kept is spoiled, for nobody to take it for whole.
 fn spoil(root: ptr, copy: u32) -> bool {
-  let nothing = stack(16)
-  Bytes.fill(to = nothing, value = 0, count = 16)
-  return write_copy(root = root, copy = copy, bytes = nothing, count = 16) == Replaced.kept
+  let nothing = stack([u8; 16])
+  return write_copy(root = root, copy = copy, bytes = nothing) == Replaced.kept
 }
 
 /// Puts `r` in the place of the record that it was read from, or where there is none for number 0.
@@ -214,11 +216,11 @@ fn write_both(root: ptr, r: &Record, first: u32) -> Replaced {
   Bytes.copy(to = address(r.tag), from = "puck.install.v2", count = 16)
   r.number = sat(r.number + 1)
   Sha256.hash(data = claim([u8], address(r), min(wrap(size(Record) - 32), 4294967295)), out = r.digest)
-  let made = write_copy(root = root, copy = first, bytes = address(r), count = size(Record))
+  let made = write_copy(root = root, copy = first, bytes = claim([u8], address(r), size(Record)))
   if made != Replaced.kept {
     return if made == Replaced.refused or spoil(root = root, copy = first) then Replaced.refused else Replaced.unsure
   }
-  if write_copy(root = root, copy = first ^ 1, bytes = address(r), count = size(Record)) == Replaced.unsure {
+  if write_copy(root = root, copy = first ^ 1, bytes = claim([u8], address(r), size(Record))) == Replaced.unsure {
     spoil(root = root, copy = first ^ 1)
   }
   return Replaced.kept
@@ -242,14 +244,7 @@ export fn has_family(r: &Record, family: [u8; 64]) -> bool {
 
 /// Says that a change was not made, why, and what follows, in one write, for the node logs beside it.
 export fn refuse_change(consequence: [u8]) {
-  let w = stack(Texts.Writer)
-  w.to = stack([u8; 4096])
-  Texts.put(w = &w, text = "refused REL23: the install record could not be replaced (")
-  Texts.put(w = &w, text = Bytes.given(p = Cas.failure()))
-  Texts.put(w = &w, text = "); ")
-  Texts.put(w = &w, text = consequence)
-  Texts.put(w = &w, text = "\n")
-  Os.out(bytes = address(w.to), count = w.used)
+  Terminal.say_failure(text = "refused REL23: the install record could not be replaced", after = consequence)
 }
 
 /// Says why `read` gave no record, in a message box where there is no console, and gives the program's exit code.
@@ -284,7 +279,8 @@ export fn refuse(root: ptr) -> u32 {
     }
     missing, damaged { refuse_lost(root = root, w = &w) }
   }
-  Os.report(text = address(w.to), count = w.used)
+  let text = w.to[0..w.used] else { return 1 }
+  Os.report(text = text)
   return 1
 }
 

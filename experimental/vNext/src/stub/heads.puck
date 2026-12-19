@@ -28,7 +28,7 @@ export enum Verdict: u32 {
 
 /// "linux" or "win", as a manifest writes it.
 export fn platform() -> [u8] {
-  if Os.platform() == 2 { return "linux" }
+  if Os.platform() == Os.Platform.linux { return "linux" }
   return "win"
 }
 

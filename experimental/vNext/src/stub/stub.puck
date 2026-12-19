@@ -451,7 +451,7 @@ fn map_node(l: &Launch, plan: &Plan.Plan) -> ptr {
     )
     return null
   }
-  var read = Plan.read(file = opened.rest, platform = Os.platform(), plan = &plan)
+  var read = Plan.read(file = opened.rest, platform = u32(Os.platform()), plan = &plan)
   if read == Plan.Read.good and not plan.node { read = Plan.Read.elsewhere }
   if read != Plan.Read.good {
     Terminal.say_number(

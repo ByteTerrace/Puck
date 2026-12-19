@@ -1,7 +1,9 @@
-// The stub's operating system on Linux: the console, files, memory, sockets, time, randomness and symbols, through libc
-// (System V). Its exports are the same as stub/win/os.puck's, so one stub links for either platform with one of the two.
-// Handles and sockets are the descriptor plus one, so 0 is "none" as on Windows.
+/// What the launcher and the selector ask of Linux, through libc. stub/win/os.puck exports the same for Windows, and a
+/// program is linked with one of the two. Text and paths are UTF-8 that ends with a zero. A file or a socket is a
+/// number, its descriptor and one more, and 0 is none: what opens one gives 0 when it cannot. Bare addresses, for they
+/// are what the system takes.
 raw module Os
+import Bytes
 import Gates
 
 foreign sysv "libc.so.6" {
@@ -66,10 +68,10 @@ foreign sysv "libc.so.6" {
   fn sys_sigaction(signal: i32, action: ptr, before: ptr) -> i32 as "sigaction" version "GLIBC_2.2.5"
 }
 
-export fn platform() -> u32 { return 2 }
+export enum Platform: u32 { windows = 1 linux = 2 }
 
-// The platform's C convention (spec/abi.md §2): 1 sysv, 2 win64. The Linux stub's is sysv.
-export fn convention() -> u32 { return 1 }
+/// The system that this module is for.
+export fn platform() -> Platform { return Platform.linux }
 
 fn fd(of: u64) -> i32 { return i32(wrap(of - 1) & 0x7FFFFFFF) }
 
@@ -78,79 +80,81 @@ fn handle(descriptor: i32) -> u64 {
   return u64(descriptor) + 1
 }
 
-fn write_all(descriptor: i32, bytes: ptr, count: u64) -> bool {
-  var at: u64 = 0
-  while at < count bound 4294967295 {
-    let done = sys_write(fd = descriptor, bytes = bytes + at, count = min(wrap(count - at), 1048576))
+fn write_all(descriptor: i32, bytes: [u8]) -> bool {
+  var rest = bytes
+  while length(rest) > 0 bound 4294967295 {
+    let done = sys_write(fd = descriptor, bytes = address(rest), count = min(length(rest), 1048576))
     if done <= 0 { return false }
-    at = wrap(at + u64(done))
+    rest = rest[u64(done)..] else { return false }
   }
   return true
 }
 
-// Writes count bytes to standard output; false if the OS refused.
-export fn out(bytes: ptr, count: u64) -> bool { return write_all(descriptor = 1, bytes = bytes, count = count) }
+/// Writes to the standard output; false if the system refused.
+export fn out(text: [u8]) -> bool { return write_all(descriptor = 1, bytes = text) }
 
-export fn report(text: ptr, count: u64) {
-  if not out(bytes = text, count = count) { write_all(descriptor = 2, bytes = text, count = count) }
+/// Says why the program does not start: on the standard output, or on the standard error output where there is none.
+export fn report(text: [u8]) {
+  if not out(text = text) { write_all(descriptor = 2, bytes = text) }
 }
 
-// Opens an existing file for reading.
+/// Opens a file that is there to read it. Others may read, rename or remove it meanwhile.
 export fn open_read(path: ptr) -> u64 { return handle(descriptor = sys_open(path, 0x80000)) }
 
-// Creates a file that must not exist yet, for writing (O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, mode 0644).
+/// Makes a file that must not be there yet, to write it.
 export fn open_new(path: ptr) -> u64 { return handle(descriptor = sys_open(path, 0x800C1, 420)) }
 
-// Opens a file to read and to write over it where it lies, made if it is not there (O_RDWR | O_CREAT | O_CLOEXEC, mode 0644).
+/// Opens a file to read and to write over it where it lies, made if it is not there. Others may go on reading it.
 export fn open_over(path: ptr) -> u64 { return handle(descriptor = sys_open(path, 0x80042, 420)) }
 
-export fn file_size(file: u64) -> u64 {
+/// The file's bytes; none if the system refused.
+export fn file_size(file: u64) -> u64? {
   let end = sys_lseek(fd = fd(of = file), offset = 0, whence = 2)
-  if end < 0 or sys_lseek(fd = fd(of = file), offset = 0, whence = 0) != 0 { return 18446744073709551615 }
+  if end < 0 or sys_lseek(fd = fd(of = file), offset = 0, whence = 0) != 0 { return none }
   return u64(end)
 }
 
-// Reads up to count bytes; gives how many (0 at the end), or 0xFFFFFFFFFFFFFFFF if the OS refused.
-export fn read(file: u64, buffer: ptr, count: u64) -> u64 {
-  let got = sys_read(fd = fd(of = file), bytes = buffer, count = min(count, 1048576))
-  if got < 0 { return 18446744073709551615 }
+/// Reads what comes next, and gives how much; 0 at the end, and none if the system refused.
+export fn read(file: u64, to: &[u8]) -> u64? {
+  let got = sys_read(fd = fd(of = file), bytes = address(to), count = min(length(to), 1048576))
+  if got < 0 { return none }
   return u64(got)
 }
 
-export fn write(file: u64, bytes: ptr, count: u64) -> bool {
-  return write_all(descriptor = fd(of = file), bytes = bytes, count = count)
-}
+/// Writes all the bytes; false if the system refused, when some may have been written.
+export fn write(file: u64, bytes: [u8]) -> bool { return write_all(descriptor = fd(of = file), bytes = bytes) }
 
-// Makes what was written durable.
+/// Has the disk keep what was written to the file.
 export fn sync(file: u64) -> bool { return sys_fsync(fd = fd(of = file)) == 0 }
 
 export fn close(file: u64) { sys_close(fd = fd(of = file)) }
 
-// Renames from to to, over what is there. Linux makes the rename durable only with the directory's fsync, sync_dir.
+/// Gives the file at `from` the name `to`, over what is there. The disk keeps that once `sync_dir` has been asked for
+/// the folder.
 export fn rename(from: ptr, to: ptr) -> bool { return sys_rename(from = from, to = to) == 0 }
 
-// Whether the call that just failed did because another program has the file: lock_file's EWOULDBLOCK. Nothing else fails so here,
-// since a rename replaces a file whoever has it open.
+/// Whether the call that just failed did because another program has the file.
 export fn in_use() -> bool { return load(i32, sys_errno()) == 11 }
 
-// Opens path, made if it is not there, for this process alone until it closes it or ends, however it ends (flock(2), LOCK_EX and
-// LOCK_NB); 0 when it cannot, and in_use then says whether another has it.
+/// Opens a file, made if it is not there, for this process alone until it closes it or ends, however it ends. Where
+/// that gives 0, `in_use` says whether another process has it.
 export fn lock_file(path: ptr) -> u64 { return locked(file = sys_open(path, 0x80042, 420), operation = 6) }
 
-// The first lock of a launch. Only O_EXCL tells us that we made the file and can undo its creation on refusal.
-export fn first_lock(path: ptr, made: ptr) -> u64 {
+/// `lock_file`, and whether this made the file.
+export fn first_lock(path: ptr, made: &[bool; 1]) -> u64 {
+  // Only O_EXCL tells that the file is ours.
   let file = sys_open(path, 0x80002)
   if file >= 0 or not absent() { return locked(file = file, operation = 6) }
   let fresh = sys_open(path, 0x800C2, 420)
   if fresh < 0 and load(i32, sys_errno()) == 17 { return lock_file(path = path) }
-  if fresh >= 0 { store(u32, made, 1) }
+  made[0] = fresh >= 0
   return locked(file = fresh, operation = 6)
 }
 
-// The same, but beside others that open it so: lock_file and share_file refuse each other, and no two share_file do (LOCK_SH).
+/// Opens a file, made if it is not there, beside others that open it so. This and `lock_file` refuse each other.
 export fn share_file(path: ptr) -> u64 { return locked(file = sys_open(path, 0x80042, 420), operation = 5) }
 
-// Locks are unavailable now. ENOLCK can also mean the kernel ran out of lock records.
+/// Whether a lock failed because this disk has none, or the system has none left.
 export fn no_locks() -> bool {
   let code = load(i32, sys_errno())
   return code == 37 or code == 38 or code == 95
@@ -165,13 +169,13 @@ fn locked(file: i32, operation: i32) -> u64 {
   return 0
 }
 
-// Whether the call that just failed did because nothing has that name: ENOENT or ENOTDIR.
+/// Whether the call that just failed did because nothing has that name.
 export fn absent() -> bool {
   let code = load(i32, sys_errno())
   return code == 2 or code == 20
 }
 
-// fsync of the directory itself, after a rename into it (spec/channel.md §4).
+/// Has the disk keep what was renamed and made in a folder.
 export fn sync_dir(path: ptr) -> bool {
   let directory = sys_open(path, 0x90000)
   if directory < 0 { return false }
@@ -182,7 +186,7 @@ export fn sync_dir(path: ptr) -> bool {
   return synced
 }
 
-// EINVAL for a directory without fsync, ENOSYS or EOPNOTSUPP for an unsupported operation.
+/// Whether `sync_dir` failed because this disk cannot do it at all.
 export fn no_directory_sync() -> bool {
   let code = load(i32, sys_errno())
   return code == 22 or code == 38 or code == 95
@@ -192,20 +196,17 @@ export fn remove(path: ptr) -> bool { return sys_unlink(path = path) == 0 }
 
 foreign puck { fn owned_file(name: ptr) -> bool }
 
-// Remove only the store's temporary files, never directories. The directory path is at most 700 bytes.
+/// Removes the files in a folder, given by at most 700 bytes, whose names `owned` takes, a function from a name to a
+/// bool. Folders stay.
 export fn remove_files(path: ptr, owned: ptr) {
   let directory = sys_opendir(path = path)
-  if u64(directory) == 0 { return }
+  if directory == null { return }
   let name = stack(1024)
-  var n: u64 = 0
-  while n < 700 and load(u8, path + n) != 0 bound 700 {
-    store(u8, name + n, load(u8, path + n))
-    n = n + 1
-  }
+  let n = min(Bytes.append(to = name, at = 0, text = path), 700)
   store(u8, name + n, 47)
   for i in 0..4294967295 bound 4294967295 {
     let found = sys_readdir(directory = directory)      // struct dirent: the type at 18 (4 a directory), the name at 19
-    if u64(found) == 0 { break }
+    if found == null { break }
     if load(u8, found + 18) == 4 or not owned_file(at = owned, name = found + 19) { continue }
     for k in 0..256 {
       store(u8, name + n + 1 + u64(k), load(u8, found + 19 + u64(k)))
@@ -217,12 +218,13 @@ export fn remove_files(path: ptr, owned: ptr) {
 }
 
 export fn create_dir(path: ptr) -> bool { return sys_mkdir(path = path, mode = 493) == 0 }
+
 export fn remove_dir(path: ptr) -> bool { return sys_rmdir(path = path) == 0 }
 
-// Creates a directory (mode 0755); true if it exists afterwards.
+/// Makes a folder, or finds it there.
 export fn make_dir(path: ptr) -> bool { return create_dir(path = path) or load(i32, sys_errno()) == 17 }
 
-// Zeroed read-write pages. munmap needs the length, so one page before them keeps it.
+/// Zeroed pages to read and write, until `release`; null when the system gives none.
 export fn reserve(bytes: u64) -> ptr {
   let length = wrap(min(bytes, 0xFFFFFFFFFF) + 4096 + 4095) / 4096 * 4096
   let at = sys_mmap(address = null, length = length, protection = 3, flags = 0x22, fd = -1, offset = 0)
@@ -231,37 +233,35 @@ export fn reserve(bytes: u64) -> ptr {
   return at + 4096
 }
 
-// Makes pages read and execute (executable) or read only; no page is ever writable and executable. x86-64 keeps
-// instruction caches coherent, so there is nothing to flush.
+/// Makes pages ones to run or ones to read only. None can be both written and run.
 export fn protect(at: ptr, bytes: u64, executable: bool) -> bool {
   let protection: i32 = if executable then 5 else 1
   return sys_mprotect(address = at, length = bytes, protection = protection) == 0
 }
 
+/// Gives back what `reserve` or `reserve_space` gave.
 export fn release(at: ptr) {
   let base = ptr(wrap(u64(at) - 4096))
   sys_munmap(address = base, length = load(u64, base))
 }
 
-// Linux unwinds through frame pointers (spec/image.md §2): nothing to register.
+/// Tells the system how to walk the stack through code at `base`, from `count` rows of its own kind.
 export fn add_unwind(rows: ptr, count: u32, base: ptr) -> bool { return true }
 
-// Runs the program at path with the arguments (each a zero-terminated string, n of them, one after another at
-// arguments), its standard streams this process's, and waits for it; its exit code, or 0x100000000 if it could not start.
-// The selector forks before starting any threads. FD_CLOEXEC on the pipe writer distinguishes exec failure from exit 127.
-export fn run_program(path: ptr, arguments: ptr, n: u32) -> u64 {
+/// Runs the program at `path` with this one's standard streams, and waits for it. Each of `arguments` ends with a zero.
+/// Gives what the program ended with, 0xFFFFFFFF after a crash; none when it did not start.
+export fn run_program(path: ptr, arguments: [u8]) -> u32? {
   let argv = stack(528)
   store(ptr, argv, path)
-  var from = arguments
-  for i in 0..n bound 64 {
-    store(ptr, argv + 8 + u64(i) * 8, from)
-    var length: u64 = 0
-    while length < 4096 and load(u8, from + length) != 0 bound 4096 { length = length + 1 }
-    from = from + length + 1
+  var rest = arguments
+  for i in 1..65 {
+    if length(rest) == 0 { break }
+    store(ptr, argv + u64(i) * 8, address(rest))
+    rest = rest[min(Bytes.length(text = address(rest), limit = 4096), 4096) + 1..] else { break }
   }
-  store(ptr, argv + 8 + u64(min(n, 64)) * 8, null)
+  // The selector forks before it starts a thread. The pipe closes by itself when the program starts, and says so when it does not.
   let ends = stack(8)
-  if sys_pipe(fds = ends) != 0 { return 0x100000000 }
+  if sys_pipe(fds = ends) != 0 { return none }
   let reader = load(i32, ends)
   let writer = load(i32, ends + 4)
   let pid = if sys_fcntl(writer, 2, 1) == 0 then sys_fork() else -1
@@ -274,41 +274,40 @@ export fn run_program(path: ptr, arguments: ptr, n: u32) -> u64 {
   sys_close(fd = writer)
   let failed = sys_read(fd = reader, bytes = ends, count = 1) == 1
   sys_close(fd = reader)
-  if pid < 0 { return 0x100000000 }
+  if pid < 0 { return none }
   let status = stack(8)
   var waited = sys_waitpid(pid = pid, status = status, options = 0)
   while waited < 0 and load(i32, sys_errno()) == 4 unbounded {
     waited = sys_waitpid(pid = pid, status = status, options = 0)
   }
-  if failed { return 0x100000000 }
+  if failed { return none }
   let s = load(u32, status)
   if waited != pid or s & 0x7F != 0 { return 0xFFFFFFFF }
-  return u64((s >> 8) & 255)
+  return (s >> 8) & 255
 }
 
-// The running program's own path (/proc/self/exe), with a zero, into buffer of capacity bytes; its length, or 0.
-export fn own_path(buffer: ptr, capacity: u32) -> u64 {
-  if capacity < 2 { return 0 }
-  let n = sys_readlink(path = "/proc/self/exe", buffer = buffer, size = u64(capacity) - 1)
-  if n <= 0 or u64(n) >= u64(capacity) - 1 { return 0 }
-  store(u8, buffer + u64(n), 0)
-  return u64(n)
+/// The path of the program that runs, which lies in `to` with a zero behind it; none where it does not fit.
+export fn own_path(to: &[u8; 1024]) -> [u8]? {
+  let n = sys_readlink(path = "/proc/self/exe", buffer = address(to), size = 1023)
+  if n <= 0 or n >= 1023 { return none }
+  to[u64(n)] = 0
+  return to[0..u64(n)]
 }
 
-// Linux programs carry no Authenticode signature: the manifest alone says what may follow (spec/release.md §5).
-export fn unfit_to_follow(path: ptr) -> u32 { return 0 }
+/// Why the program at `path` may not follow the one that runs (`spec/release.md` §5), as the system's word on its
+/// signature; none where it may.
+export fn unfit_to_follow(path: ptr) -> u32? { return none }
 
-// The OS's error for the call that just failed (errno).
+/// The system's number for why the last call failed.
 export fn last_error() -> u32 { return u32(load(i32, sys_errno()) & 0x7FFFFFFF) }
 
-// Makes a staged stub executable (mode 0755).
+/// Lets a file be run as a program.
 export fn make_executable(path: ptr) -> bool { return sys_chmod(path = path, mode = 493) == 0 }
 
-// Linux registers no rows, so there are none to remove.
+/// Takes those rows back, before the code's pages go.
 export fn remove_unwind(rows: ptr) -> bool { return true }
 
-// Address space only (PROT_NONE, MAP_NORESERVE): a pool the node commits pages inside (spec/budget.md §5). Its first
-// page keeps the length, as reserve's do.
+/// Addresses without memory, for a pool that `commit_pages` gives it in; null when the system gives none.
 export fn reserve_space(bytes: u64) -> ptr {
   let length = wrap(min(bytes, 0xFFFFFFFFFF) + 4096 + 4095) / 4096 * 4096
   let at = sys_mmap(address = null, length = length, protection = 0, flags = 0x4022, fd = -1, offset = 0)
@@ -318,23 +317,23 @@ export fn reserve_space(bytes: u64) -> ptr {
   return at + 4096
 }
 
-// Makes pages inside a reservation read-write; Linux charges them as they are touched.
+/// Gives pages of such a space memory, zeroed, to read and write; false when there is none.
 export fn commit_pages(at: ptr, bytes: u64) -> bool {
   return sys_mprotect(address = at, length = bytes, protection = 3) == 0
 }
 
-// Returns committed pages to their reservation (MADV_DONTNEED, then no access): their contents are gone.
+/// Takes the memory of pages back, and what it held is gone. The space stays.
 export fn decommit_pages(at: ptr, bytes: u64) {
   sys_madvise(address = at, length = bytes, advice = 4)
   sys_mprotect(address = at, length = bytes, protection = 0)
 }
 
-// The socket calls take their caller's patience: the nanoseconds (u64) its pointer names, which their waits use up.
+/// The nanoseconds that a caller still waits for a peer. Each wait uses them up.
+export struct Patience { left: u64 }
 
-// Connects to ipv4:port; the socket, or 0 when it could not, when patience ended or once the process is asked to end. The connect is started
-// non-blocking and waited for in poll slices that read the quit word (ready), so a peer that drops the SYN, which
-// connect(2) would retry for about two minutes, never holds a quit (stub/quit-in-connect); then the socket blocks again.
-export fn connect_tcp(ipv4: u32, port: u32, patience: ptr) -> u64 {
+/// Connects to an IPv4 address, whose first byte is the highest; 0 when it could not, when the patience ended or once
+/// the process is asked to end.
+export fn connect_tcp(ipv4: u32, port: u32, patience: &Patience) -> u64 {
   let s = sys_socket(family = 2, kind = 0x80801, protocol = 6)                // SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC
   if s < 0 { return 0 }
   let to = stack(16)
@@ -352,7 +351,7 @@ export fn connect_tcp(ipv4: u32, port: u32, patience: ptr) -> u64 {
     store(u32, length, 4)
     // EINPROGRESS: done once the socket is writable, then SO_ERROR says how
     if load(i32, sys_errno()) != 115
-        or not ready(s = s, events = 4, patience = patience)
+        or not ready(s = s, events = 4, patience = &patience)
         or sys_getsockopt(s = s, level = 1, name = 4, value = failed, length = length) != 0
         or load(i32, failed) != 0 {
       sys_close(fd = s)
@@ -365,65 +364,60 @@ export fn connect_tcp(ipv4: u32, port: u32, patience: ptr) -> u64 {
 
 // Waits until the socket is ready for events (POLLIN 1, POLLOUT 4) in poll(2) slices of 50 ms or less, reading the quit word
 // between them: true when it is (or the peer is gone, which the call after says), false on a failure, once patience has run
-// out or once the process is asked to end. A slice costs the patience the time it took and at most 100 ms, so a
-// process that was suspended has waited no longer than it ran. SA_RESTART restarts a blocked socket call after the quit's handler, and the kernel may give the signal
-// to another thread, so no socket call here blocks on a peer.
-fn ready(s: i32, events: u16, patience: ptr) -> bool {
+// out or once the process is asked to end. A slice costs the patience the time it took and at most 100 ms, so a process that
+// was suspended has waited no longer than it ran. SA_RESTART restarts a blocked socket call after the quit's handler, and the
+// kernel may give the signal to another thread, so no socket call here blocks on a peer.
+fn ready(s: i32, events: u16, patience: &Patience) -> bool {
   let one = stack(16)
   store(i32, one, s)
   store(u16, one + 4, events)
   for slice in 0..4294967295 bound 4294967295 {
-    if load(u32, address(quitting)) != 0 or load(u64, patience) == 0 { return false }
+    if Quit(address(quitting)).asked != 0 or patience.left == 0 { return false }
     store(u16, one + 6, 0)
     let from = now_ns()
-    let got = sys_poll(fds = one, count = 1, timeout = i32(min(load(u64, patience) / 1000000 + 1, 50)))
-    let after = load(u64, patience)
-    store(u64, patience, wrap(after - min(after, min(wrap(now_ns() - from), 100000000))))
+    let got = sys_poll(fds = one, count = 1, timeout = i32(min(patience.left / 1000000 + 1, 50)))
+    patience.left = sat(patience.left - min(wrap(now_ns() - from), 100000000))
     if got > 0 { return true }
     if got < 0 and load(i32, sys_errno()) != 4 { return false }   // EINTR waits again
   }
   return false
 }
 
-// Sends all count bytes; false on a failure, once patience has run out or once the process is asked to end. Each send is MSG_DONTWAIT (with
-// MSG_NOSIGNAL), and a full socket is waited on with ready, so a peer that stops reading never holds a quit
-// (stub/quit-in-send).
-export fn send_all(s: u64, bytes: ptr, count: u64, patience: ptr) -> bool {
-  var at: u64 = 0
-  while at < count bound 4294967295 {
-    let done = sys_send(s = fd(of = s), bytes = bytes + at, count = min(wrap(count - at), 1048576), flags = 0x4040)
-    if done < 0 and load(i32, sys_errno()) == 11 {    // EAGAIN: wait until it can take more
-      if not ready(s = fd(of = s), events = 4, patience = patience) { return false }
-    } else {
-      if done <= 0 { return false }
-      at = wrap(at + u64(done))
+/// Sends all the bytes; false on a failure, when the patience ended or once the process is asked to end.
+export fn send_all(s: u64, bytes: [u8], patience: &Patience) -> bool {
+  var rest = bytes
+  while length(rest) > 0 bound 4294967295 {
+    // MSG_DONTWAIT and MSG_NOSIGNAL: a peer that stops reading never holds a quit.
+    let done = sys_send(s = fd(of = s), bytes = address(rest), count = min(length(rest), 1048576), flags = 0x4040)
+    if done > 0 {
+      rest = rest[u64(done)..] else { return false }
+    } else if done == 0 or load(i32, sys_errno()) != 11 or not ready(s = fd(of = s), events = 4, patience = &patience) {
+      return false       // EAGAIN waits until it can take more
     }
   }
   return true
 }
 
-// Receives up to count bytes; gives how many, 0 when the peer closed, on failure, once patience has run out or once the process is asked to end. It
-// waits in poll(2) in 50 ms slices and reads the quit word between them: SA_RESTART restarts a blocked recv after the
-// handler, and the kernel may give the signal to another thread, so a recv waiting for a peer that never answers would
-// hold a quit for ever (stub/quit-in-receive).
-export fn receive(s: u64, buffer: ptr, count: u64, patience: ptr) -> u64 {
-  if not ready(s = fd(of = s), events = 1, patience = patience) { return 0 }              // POLLIN
-  let got = sys_recv(s = fd(of = s), bytes = buffer, count = min(count, 1048576), flags = 0)
-  if got <= 0 { return 0 }
-  return u64(got)
+/// Receives what has come, and gives how much; 0 when the peer closed, on a failure, when the patience ended or once
+/// the process is asked to end.
+export fn receive(s: u64, to: &[u8], patience: &Patience) -> u64 {
+  if not ready(s = fd(of = s), events = 1, patience = &patience) { return 0 }
+  let got = sys_recv(s = fd(of = s), bytes = address(to), count = min(length(to), 1048576), flags = 0)
+  return if got > 0 then u64(got) else 0
 }
 
 export fn close_socket(s: u64) { sys_close(fd = fd(of = s)) }
 
-// Monotonic nanoseconds (CLOCK_MONOTONIC), for timing only, never simulation.
+/// Nanoseconds that only go up, for timing and never for a simulation.
 export fn now_ns() -> u64 {
   let time = stack(16)
   sys_clock_gettime(clock = 1, time = time)
   return wrap(u64(load(i64, time) & 0x7FFFFFFFFFFFFFFF) * 1000000000 + u64(load(i64, time + 8) & 0x3FFFFFFF))
 }
 
-export fn random(buffer: ptr, count: u32) -> bool {
-  return sys_getrandom(bytes = buffer, count = u64(count), flags = 0) == i64(count)
+/// Fills it with random bytes that nobody can guess; false if the system gives none.
+export fn random(to: &[u8]) -> bool {
+  return sys_getrandom(bytes = address(to), count = length(to), flags = 0) == i64(length(to))
 }
 
 export fn sleep_ms(milliseconds: u32) {
@@ -433,28 +427,23 @@ export fn sleep_ms(milliseconds: u32) {
   sys_nanosleep(time = time, rest = null)
 }
 
-// The address of symbol in library (dlopen, dlsym), or null.
+/// The address of a name in a library; null where there is none.
 export fn symbol(library: ptr, name: ptr) -> ptr {
   let opened = sys_dlopen(name = library, flags = 2)
-  if u64(opened) == 0 { return null }
+  if opened == null { return null }
   return sys_dlsym(library = opened, name = name)
 }
 
-// The index-th argument (0 is the program), copied with a zero into buffer of capacity bytes; gives its length, or
-// capacity if it does not fit, 0xFFFFFFFFFFFFFFFF if there is none. start is the address of argc, argv follows it.
-export fn argument(start: ptr, index: u32, buffer: ptr, capacity: u64) -> u64 {
-  let count = load(u64, start)
-  if u64(index) >= count { return 18446744073709551615 }
-  if capacity == 0 { return capacity }
+/// Writes the program's argument of that number, with a zero behind it, and gives its bytes; none where there is no
+/// such argument, and 1024 where it does not fit. `start` is what entry was given.
+export fn argument(start: ptr, index: u32, to: &[u8; 1024]) -> u64? {
+  if u64(index) >= load(u64, start) { return none }
   let text = load(ptr, start + 8 + u64(index) * 8)
-  var n: u64 = 0
-  while load(u8, text + n) != 0 and wrap(n + 1) < capacity bound 65536 {
-    store(u8, buffer + n, load(u8, text + n))
-    n = wrap(n + 1)
+  for i in 0..1024 {
+    to[i] = load(u8, text + i)
+    if to[i] == 0 { return u64(i) }
   }
-  if load(u8, text + n) != 0 { return capacity }
-  store(u8, buffer + n, 0)
-  return n
+  return 1024
 }
 
 foreign puck { fn body(argument: ptr) -> u32 }
@@ -467,10 +456,10 @@ foreign sysv {
   }
 }
 
-// Starts a thread running the Puck function start(given) on a stack of stack bytes.
+/// Starts a thread that runs `start`, a function from a pointer to a u32, with `given`, on a stack of as many bytes.
 export fn thread(start: ptr, given: ptr, stack: u64) -> bool {
   let block = reserve(bytes = 16)
-  if u64(block) == 0 { return false }
+  if block == null { return false }
   store(ptr, block, start)
   store(ptr, block + 8, given)
   let attributes = stack(64)
@@ -486,50 +475,57 @@ export fn thread(start: ptr, given: ptr, stack: u64) -> bool {
   return true
 }
 
-// A futex ends within about 50 microseconds of its time (prctl(2), PR_SET_TIMERSLACK), so there is nothing to ask for.
+/// Asks for waits that end within about a millisecond of their time, for the node keeps its ticks and its frames by
+/// them.
 export fn steady_waits() { }
 
-// Waits while the u32 at at holds expected, up to timeout nanoseconds (0xFFFFFFFFFFFFFFFF: no limit): 0 woken, 1 the
-// value differed, 2 timed out (spec/abi.md §5 wait), by futex(2) FUTEX_WAIT_PRIVATE.
-export fn wait_u32(at: ptr, expected: u32, timeout: u64) -> u32 {
-  if load(u32, at) != expected { return 1 }
+export enum Waited: u32 {
+  woken = 0
+  differed = 1         /// the address held something else when the wait began
+  late = 2
+}
+
+/// Waits while the u32 at an address holds `expected`, for `timeout` nanoseconds at most; 0xFFFFFFFFFFFFFFFF for no
+/// end.
+export fn wait_u32(at: ptr, expected: u32, timeout: u64) -> Waited {
+  if load(u32, at) != expected { return Waited.differed }
   let time = stack(16)
   store(i64, time, i64(min(timeout / 1000000000, 0x7FFFFFFF)))
   store(i64, time + 8, i64(timeout % 1000000000))
   let limit = if timeout == 18446744073709551615 then null else time
   let r = sys_syscall(202, at, 128, expected, limit, 0, 0)
-  if r == 0 { return 0 }
+  if r == 0 { return Waited.woken }
   let error = load(i32, sys_errno())
-  if error == 11 { return 1 }
-  if error == 110 { return 2 }
-  return 0
+  if error == 11 { return Waited.differed }
+  return if error == 110 then Waited.late else Waited.woken
 }
 
-// Wall-clock Unix seconds (CLOCK_REALTIME), for a certificate's not-after only, never simulation.
+/// Seconds since 1970 by the clock on the wall, for a certificate's end and never for a simulation.
 export fn unix_seconds() -> u64 {
   let time = stack(16)
   sys_clock_gettime(clock = 0, time = time)
   return u64(load(i64, time) & 0x7FFFFFFFFFFFFFFF)
 }
 
-// The calling thread's OS id (gettid), which the stub finds its thread record by.
+/// The system's number for the thread that calls.
 export fn thread_id() -> u64 { return u64(sys_syscall(186) & 0x7FFFFFFF) }
 
-// Wakes count waiters on at (0xFFFFFFFF: all), by futex(2) FUTEX_WAKE_PRIVATE.
+/// Wakes as many of the threads that wait at an address; 0xFFFFFFFF for all.
 export fn wake(at: ptr, count: u32) { sys_syscall(202, at, 129, min(count, 0x7FFFFFFF)) }
 
-// The quit (spec/abi.md §5, entry 28): 0 the word (u32, 1 once the process is asked to end), 8 the u32 the node rings
-// then (ptr, null for none), 16 whether the stub listens yet (u32), 20 whether its node has returned (u32).
+// The node reads the first two. listens: a listener is there already. ended: the node has returned.
+struct Quit { asked: u32 bell: ptr listens: u32 ended: u32 }
 cell quitting
 
+/// Where the node reads that it is asked to end (`spec/abi.md` §5, entry 28).
 export fn quit_cell() -> ptr { return address(quitting) }
 
 // Sets the word and rings the node's bell, once. It runs in a signal handler, so it only writes memory and makes a
 // system call (futex), which signal(7) allows.
 fn raise_quit() {
-  if exchange(u32, address(quitting), 1) != 0 { return }
-  let bell = load(ptr, address(quitting) + 8)
-  if u64(bell) != 0 {
+  if exchange(u32, address(Quit(address(quitting)).asked), 1) != 0 { return }
+  let bell = Quit(address(quitting)).bell
+  if bell != null {
     add(u32, bell, 1)
     sys_syscall(202, bell, 129, 0x7FFFFFFF)
   }
@@ -550,17 +546,12 @@ foreign sysv {
   }
 }
 
-fn say_fault(text: ptr) {
-  var n: u64 = 0
-  while n < 300 and load(u8, text + n) != 0 bound 300 { n = n + 1 }
-  sys_write(fd = 2, bytes = text, count = n)
-}
+fn say_fault(text: ptr) { sys_write(fd = 2, bytes = text, count = Bytes.length(text = text, limit = 300)) }
 
-// Listens for the quit and for a loop's fault, once per process: SIGTERM (15), SIGINT (2) and SIGHUP (1), by sigaction(2) with glibc's struct
-// sigaction (the handler at 0, an empty mask of 128 bytes at 8, the flags at 136: SA_RESTART, so a call they interrupt
-// goes on), and SIGILL (4) by SA_SIGINFO and SA_RESETHAND, so the second one ends the process.
+/// Listens for what asks the process to end, and for a loop that has more to do than its bound allows; once for each
+/// process.
 export fn listen_quit() {
-  if exchange(u32, address(quitting) + 16, 1) != 0 { return }
+  if exchange(u32, address(Quit(address(quitting)).listens), 1) != 0 { return }
   let action = stack(152)
   for i in 0..19 { store(u64, action + u64(i) * 8, 0) }
   store(ptr, action, address(quit_signal))
@@ -573,8 +564,8 @@ export fn listen_quit() {
   sys_sigaction(signal = 4, action = action, before = null)
 }
 
-// The node has returned to the stub; Linux has no handler that waits on it.
-export fn quit_ended() { exchange(u32, address(quitting) + 20, 1) }
+/// Says that the node has returned, so the process may end.
+export fn quit_ended() { exchange(u32, address(Quit(address(quitting)).ended), 1) }
 
 // The 64 gates' bodies (spec/abi.md §6), entered by the OS in the System V convention with up to six integer or pointer
 // arguments; a class of fewer reads registers its caller left, and the target ignores them.
@@ -773,7 +764,7 @@ foreign sysv {
   }
 }
 
-// The address the OS is given for gate index, or null outside 0..63.
+/// The address that the system is given for a gate; null for an index above 63.
 export fn gate_address(index: u32) -> ptr {
   if index == 0 { return address(gate0) }
   if index == 1 { return address(gate1) }
