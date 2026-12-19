@@ -165,15 +165,22 @@ public sealed partial class Checker {
             Constant(name, constants[name].Span);
         }
         State(items);
+        // Keep fields in Find for out-of-reach diagnostics, but reserve their names only where state is in scope.
+        foreach (var field in module.Fields) {
+            declared.Remove(field.Variable.Name);
+        }
         foreach (var f in module.Functions.ToList()) {
             Function(f);
         }
         if (examples) {
             Examples(items);
         }
+        Once(items, SyntaxKind.Entry, "entry", Entry);
+        foreach (var field in module.Fields) {
+            declared.Add(field.Variable.Name, ("a state field visible", field.Variable.Span));
+        }
         Once(items, SyntaxKind.Tick, "tick", Tick);
         Once(items, SyntaxKind.Migrate, "migrate", Migrate);
-        Once(items, SyntaxKind.Entry, "entry", Entry);
         foreach (var pass in items.Where(i => i.Kind == SyntaxKind.Pass)) {
             Pass(pass);
         }
