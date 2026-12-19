@@ -129,8 +129,16 @@ public sealed partial class Checker {
     }
 
     /// <summary>A value, or the place in memory that a member, an element, an assignment or a reference goes on from.</summary>
-    Expr BindPlace(Syntax s, Ty? want) {
+    Expr BindPlace(Syntax s, Ty? want, bool writable = false) {
+        // Only the state root can acquire write access. Indices and other arguments have their own contexts.
+        var saved = writing;
+        if (where == Where.Tick && (writable || want is Ty.View { Writes: true }) && RootOf(s, slices: true) is { Kind: SyntaxKind.Name } root
+            && Find(root.Text) is { Kind: VariableKind.State, Type.InPlace: true }) {
+            writing = root.Span;
+        }
         var value = Expression(s, want);
+        if (writing != saved) Turned(s, Uses.Writes);
+        writing = saved;
         if (value.Type == Ty.Ptr) {
             NeedsRaw(s.Span);
         }
@@ -229,7 +237,7 @@ public sealed partial class Checker {
     /// <summary>Node code: raw memory, the host, foreign calls. A tick or shader may hold none of it.</summary>
     void Node(Span span, string what, bool beyond = false) {
         if (where is Where.Tick or Where.Migrate) {
-            Error("E002", span, $"{what}, and simulation reaches neither memory, the host nor foreign code", Stand(span, "0"));
+            Error("E002", span, $"{what}, and simulation cannot reach raw memory, the host or foreign code", Stand(span, "0"));
         } else if (where == Where.Shader) {
             Error("E003", span, $"{what}, and shaders reach no memory; show it from state", Stand(span, "0"));
         }
@@ -266,6 +274,13 @@ public sealed partial class Checker {
 
     /// <summary>A tuple: a vector from numbers and shorter vectors, joined in order.</summary>
     Expr Tuple(Syntax s, Ty? want) {
+        if (want is Ty.Record { Name: Given } given) {
+            if (s.Nodes.Count != given.Members.Count) {
+                return Bad("T018", s.Span, $"this vertex gives {string.Join(", ", given.Members.Select(m => $"{m.Name}: {m.Type}"))}, and here are {s.Nodes.Count} values", Stand(s.Span, $"({string.Join(", ", given.Members.Select(m => Zero(m.Type)))})"));
+            }
+            var each = s.Nodes.Zip(given.Members, (n, m) => Unwrapped(() => Coerce(Bind(n, m.Type), m.Type, n.Span))).ToArray();
+            return each.Any(e => e.Type.IsUnknown) ? UnknownValue : new Build(given, each);
+        }
         var target = want?.Pir is { IsVector: true } v ? v : null;
         var element = target is { } t ? new Ty.Plain(t.Element) : null;
         if (element is null) {
@@ -667,9 +682,10 @@ public sealed partial class Checker {
     MemoryRead? PlaceOf(Syntax s) => InMemory(s) && Unwrapped(() => BindPlace(s, null)) is MemoryRead m ? m : null;
 
     /// <summary>The name or expression before all the indices and members.</summary>
-    static Syntax RootOf(Syntax s) {
+    static Syntax RootOf(Syntax s, bool slices = false) {
         var root = s;
-        while (root.Kind is SyntaxKind.Select or SyntaxKind.Element && root.Nodes.Count > 0) {
+        // A slice may give a writable view, but is never itself an assignment target.
+        while ((root.Kind is SyntaxKind.Select or SyntaxKind.Element || slices && root.Kind == SyntaxKind.Part) && root.Nodes.Count > 0) {
             root = root.Nodes[0];
         }
         return root;
@@ -703,11 +719,13 @@ public sealed partial class Checker {
             return b.Type.IsUnknown ? b : b is Literal l ? Constant(Ty.Bool, 1 - (BigInteger)l.Lanes[0]) : new Apply(Ty.Bool, UnaryOp.Not, b);
         }
         if (op.Kind == TokenKind.Ampersand) {
-            if (inner.Kind is SyntaxKind.Name or SyntaxKind.Part or SyntaxKind.Select or SyntaxKind.Element && !(inner.Kind == SyntaxKind.Name && !locals.ContainsKey(inner.Text)) && BindPlace(inner, null) is var passed && See(passed) is { } seen) {
+            // Bound once: an index may call something, which an else has run already when it is bound.
+            var passed = inner.Kind is SyntaxKind.Name or SyntaxKind.Part or SyntaxKind.Select or SyntaxKind.Element && !(inner.Kind == SyntaxKind.Name && !locals.ContainsKey(inner.Text)) ? Unwrapped(() => BindPlace(inner, null, writable: true)) : PlaceOf(inner);
+            if (passed is not null && See(passed) is { } seen) {
                 Turned(inner, Uses.Addresses);
                 return seen.Type.Writes ? passed.Type is Ty.View ? passed : View(seen.Type, After(seen.First, seen.At), seen.Length) : Bad("N011", s.Span, $"{seen.Type} only reads; leave out the '&'", Replace(s.Span, inner.Text));
             }
-            if (PlaceOf(inner) is { Type: Ty.Record target } place) {
+            if (InMemory(inner) && passed is MemoryRead { Type: Ty.Record target } place) {
                 if (place.Only) {
                     return Bad("N011", s.Span, $"'{inner.Text}' was reached through a view that only reads, and a reference writes", Stand(s.Span, inner.Text));
                 }
@@ -777,7 +795,7 @@ public sealed partial class Checker {
         if (Flexible(r) && !Flexible(l)) {
             return (a, a.Type.IsUnknown ? UnknownValue : Bind(r, Hint(a.Type, r)));
         }
-        return (a, Bind(r, want ?? (a.Type.IsUnknown ? null : a.Type)));
+        return (a, Bind(r, want ?? (a.Type.IsUnknown ? null : Entire(a) ?? a.Type)));
     }
 
     Expr Binary(Syntax s, Ty? want, Mode mode) {
@@ -810,6 +828,9 @@ public sealed partial class Checker {
         if (a.Type.IsUnknown || b.Type.IsUnknown) {
             return UnknownValue;
         }
+        if (Entire(a) is not null && cmp is (Cmp.Eq or Cmp.Ne)) {
+            return Alike(cmp == Cmp.Eq, a, b, s);
+        }
         if (a.Type != b.Type) {
             return Mismatch(a.Type, b.Type, l, r);
         }
@@ -820,7 +841,7 @@ public sealed partial class Checker {
             return !showing && a is Literal x1 && b is Literal y1 ? Constant(Ty.Bool, x1.Lanes[0] == y1.Lanes[0] == (cmp == Cmp.Eq) ? 1 : 0) : new Comparison(cmp, a, b);
         }
         if (a.Type.Pir is not { IsVector: false } t) {
-            return Bad("T007", s.Span, $"only single values compare, and these are {a.Type}; compare their members", a.Type.Pir is null ? Stand(s.Span, "false") : Replace(s.Span, $"{Wrap(l)}.x {s.TextOf(s.Operator!.Value)} {Wrap(r)}.x"));
+            return Bad("T007", s.Span, a.Type is Ty.View ? $"views compare whole where both types say one length, and these are {a.Type}; compare their lengths and then their elements" : $"only single values compare, and these are {a.Type}; compare their members", a.Type.Pir is null ? Stand(s.Span, "false") : Replace(s.Span, $"{Wrap(l)}.x {s.TextOf(s.Operator!.Value)} {Wrap(r)}.x"));
         }
         if (t.Kind is Kind.Bool or Kind.Ptr && cmp is not (Cmp.Eq or Cmp.Ne)) {
             return Bad("T007", s.Operator!.Value.Span, $"{a.Type} has no order; compare with == or !=", Replace(s.Operator!.Value.Span, "=="));

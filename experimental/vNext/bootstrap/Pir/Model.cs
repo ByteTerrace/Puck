@@ -95,6 +95,14 @@ public sealed record Carry(Value Result, Value Out, bool Borrow, Value A, Value 
 /// <summary>The last four read a word as bits: its bytes in the other order, its ones, and the zeros above and below them (spec/arithmetic.md §3).</summary>
 public enum UnaryOp { Neg, Abs, Not, Bswap, Popcount, Lzcnt, Tzcnt }
 
+/// <summary>What only a shader computes, over floats: bits that each device may round its own way (spec/pir.md §6). Floor and nearest give the whole number, the last that there is for one past it.</summary>
+public enum ShadeOp { Sqrt, Sin, Cos, Atan2, Pow, Exp, Fract, SmoothStep, Floor, Nearest }
+
+public sealed record Shade(Value Result, ShadeOp Op, Seq<Value> Args) : Instr {
+    public override IEnumerable<Value> Defines => [Result];
+    public override IEnumerable<Value> Uses => Args;
+}
+
 public sealed record Unary(Value Result, UnaryOp Op, Value A) : Instr {
     public override IEnumerable<Value> Defines => [Result];
     public override IEnumerable<Value> Uses => [A];
@@ -211,6 +219,9 @@ public sealed record Offset(Value Result, Value Address, int Bytes) : Instr {
 public sealed record PushLoad(Value Result, string Block, string Member) : Instr {
     public override IEnumerable<Value> Defines => [Result];
 }
+
+/// <summary>Ends a fragment without a colour: the last of an <c>if</c> that gives nothing (spec/pir.md §5).</summary>
+public sealed record Discard : Instr;
 
 /// <summary>The index-th u32 of the buffer that holds what the frame shows (spec/frame.md §3).</summary>
 public sealed record ShownLoad(Value Result, Value Index) : Instr {

@@ -126,7 +126,7 @@ fn store_root() -> ptr { return State(address(state)).root }
 
 /// An object of the store, got from the channel when it is missing or damaged (`Http.open`).
 export fn open(root: ptr, name: [u8; 32], to: &Texts.Cursor) -> Http.Code {
-  let server = Texts.given(p = State(address(state)).server)
+  let server = Bytes.given(p = State(address(state)).server)
   return Http.open(server = server, root = root, name = name, most = Http.object_most, to = &to)
 }
 

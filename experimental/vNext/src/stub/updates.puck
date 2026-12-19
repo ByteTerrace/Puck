@@ -45,8 +45,8 @@ fn trial_waits(root: ptr) -> bool {
 fn update_alone(root: ptr, server: [u8], selected: &[u8; 32], waiting: bool) -> bool {
   let r = stack(Records.Record)
   if not Records.read(root = root, to = &r) { return true }
-  if not Views.blank(of = selected) and not Views.equal(a = selected, b = r.active) { return false }
-  Views.copy(to = selected, from = r.active)
+  if not Views.blank(of = selected) and selected != r.active { return false }
+  selected = r.active
   if not waiting and not Views.blank(of = r.trial) { return true }
   let head = stack(Texts.Cursor)
   let m = stack(Release.Manifest)
@@ -63,7 +63,7 @@ fn update_alone(root: ptr, server: [u8], selected: &[u8; 32], waiting: bool) -> 
     Terminal.say_failure(text = "refused: the store could not keep the head", after = goes_on())
     return true
   }
-  let staged = m.has_stub and not Views.equal(a = r.active, b = m.stub)
+  let staged = m.has_stub and r.active != m.stub
   if staged and not stage(root = root, name = m.stub) { return true }
   return publish(root = root, was = &r, fresh = &fresh, text = head.rest, m = &m, name = name, staged = staged)
 }
@@ -77,7 +77,7 @@ fn next_release(
   m: &Release.Manifest,
   name: &[u8; 32],
 ) -> bool {
-  let channel = Texts.given(p = address(r.channel))
+  let channel = Bytes.given(p = address(r.channel))
   let code = get_head(server = server, channel = channel, known = r.manifest, head = &head)
   if code == Http.Code.unchanged { return false }
   if code != Http.Code.got {
@@ -91,7 +91,7 @@ fn next_release(
   Sha256.hash(data = head.rest, out = name)
   // The next release continues from the last head that was accepted, which after a rollback is not the one that runs.
   let tried = not Views.blank(of = r.tried)
-  if tried and Views.equal(a = r.tried, b = name) {
+  if tried and r.tried == name {
     Terminal.say_number(
       before = "head ",
       number = r.tried_sequence,
@@ -187,24 +187,22 @@ fn publish(
       replaced = Records.Replaced.refused
       break
     }
-    if not Views.equal(a = was.active, b = fresh.active) { return false }
-    if not Views.equal(a = was.trial, b = fresh.trial)
-        or not Views.equal(a = was.manifest, b = fresh.manifest)
-        or not Views.equal(a = was.tried, b = fresh.tried) {
+    if was.active != fresh.active { return false }
+    if was.trial != fresh.trial or was.manifest != fresh.manifest or was.tried != fresh.tried {
       Terminal.say(text = "another copy of the game updated this install meanwhile; running what it installed\n")
       return true
     }
     fresh.attempts = 0
     if staged {
-      Views.copy(to = fresh.trial, from = m.stub)
-      Views.copy(to = fresh.tried, from = name)
+      fresh.trial = m.stub
+      fresh.tried = name
       fresh.tried_sequence = m.sequence
     } else {
       // No trial outlives the release after it: one that never started gives way to none.
       Bytes.fill(to = address(fresh.trial), value = 0, count = 32)
       Bytes.fill(to = address(fresh.tried), value = 0, count = 32)
       fresh.tried_sequence = 0
-      Views.copy(to = fresh.manifest, from = name)
+      fresh.manifest = name
       fresh.sequence = m.sequence
       // A full disk immediately after publication must not strand a release without its new worlds.
       if not give_worlds(r = &fresh, text = text, plays = &unplayed[0..0], after = goes_on()) {
@@ -247,7 +245,7 @@ export fn give_worlds(r: &Records.Record, text: [u8], plays: &[Replays.Play], af
     let born = &r.worlds[i]
     Bytes.fill(to = address(born), value = 0, count = size(Records.World))
     Sha256.hash(data = claim([u8], Root.point(), 97), out = born.identity.federation)
-    Views.copy(to = born.identity.family, from = family)
+    born.identity.family = family
     if not Os.random(buffer = address(born.identity.nonce), count = 16) {
       refuse(text = "refused: the OS gave no random bytes for a new world's name", after = after)
       return false
@@ -284,7 +282,7 @@ export fn install(root: ptr, server: [u8], channel: [u8], own: [u8; 32]) -> bool
   let r = stack(Records.Record)
   Views.copy(to = r.channel, from = channel)
   Views.copy(to = r.server, from = server)
-  Views.copy(to = r.active, from = own)
+  r.active = own
   Sha256.hash(data = head.rest, out = r.manifest)
   r.sequence = m.sequence
   if Cas.put(root = root, name = r.manifest, bytes = head.rest) != Cas.Result.good {

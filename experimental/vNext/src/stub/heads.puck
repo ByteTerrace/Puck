@@ -87,7 +87,7 @@ export fn accept(
   if signer != Verdict.accepted { return signer }
   let name = stack([u8; 32])
   Sha256.hash(data = head, out = name)
-  if Views.equal(a = name, b = last) { return Verdict.known }
+  if name == last { return Verdict.known }
   if not first {
     if m.sequence <= sequence { return Verdict(16) }
     if not follows(root = root, server = server, m = &m, last = last, sequence = sequence) { return Verdict(15) }
@@ -100,11 +100,11 @@ export fn accept(
 fn follows(root: ptr, server: [u8], m: &Release.Manifest, last: [u8; 32], sequence: u64) -> bool {
   let parent = stack([u8; 32])
   for i in 0..32 { parent[i] = m.parent[i] }
-  if m.sequence == sat(sequence + 1) { return Views.equal(a = parent, b = last) }
+  if m.sequence == sat(sequence + 1) { return parent == last }
   let text = stack(Texts.Cursor)
   let older = stack(Release.Manifest)
   for step in 0..65536 {
-    if Views.equal(a = parent, b = last) { return true }
+    if parent == last { return true }
     if present(root = root, server = server, name = parent, most = Http.text_most, to = &text) != Verdict.accepted {
       return false
     }

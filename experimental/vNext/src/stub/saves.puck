@@ -62,8 +62,8 @@ export fn set_boot(boot: ptr) { State(address(state)).boot = boot }
 /// This launcher runs as the trial of `record`.
 export fn mark_trial(record: &Records.Record) {
   State(address(state)).trial = 1
-  Views.copy(to = Trying(address(trying)).stub, from = record.trial)
-  Views.copy(to = Trying(address(trying)).release, from = record.tried)
+  Trying(address(trying)).stub = record.trial
+  Trying(address(trying)).release = record.tried
 }
 
 /// The node is healthy. A trial makes itself the active launcher, once, on a thread of its own, for the node's tick
@@ -149,17 +149,15 @@ fn promote_once() -> Records.Replaced {
   let r = stack(Records.Record)
   if not Records.read(root = root, to = &r) { return Records.Replaced.refused }
   // This stub's trial may be settled, or rolled back and another staged: that one is not this one's to promote.
-  if Views.blank(of = r.trial)
-      or not Views.equal(a = r.trial, b = mine.stub)
-      or not Views.equal(a = r.tried, b = mine.release) {
+  if Views.blank(of = r.trial) or r.trial != mine.stub or r.tried != mine.release {
     return Records.Replaced.kept
   }
-  Views.copy(to = r.previous, from = r.active)
-  Views.copy(to = r.active, from = r.trial)
+  r.previous = r.active
+  r.active = r.trial
   Bytes.fill(to = address(r.trial), value = 0, count = 32)
   r.attempts = 0
   if not Views.blank(of = r.tried) {
-    Views.copy(to = r.manifest, from = r.tried)
+    r.manifest = r.tried
     r.sequence = r.tried_sequence
     Bytes.fill(to = address(r.tried), value = 0, count = 32)
     r.tried_sequence = 0
@@ -183,7 +181,7 @@ fn boot_head(world: [u8; 32], head: [u8; 32]) -> bool {
   for i in 0..Boots.Boot(boot).worlds bound 4294967295 {
     let entry = &Boots.Entry(Boots.world(boot = boot, i = i))
     if Identities.is_world(of = &entry.identity, id = address(world)) {
-      return Views.equal(a = entry.newer, b = head)
+      return entry.newer == head
     }
   }
   return true
@@ -231,7 +229,7 @@ export fn save(body: ptr, from: [u8; 32], snapshot: [u8], wanted: ptr, name: &[u
     s.told = 1
     return code
   }
-  Views.copy(to = name, from = new.name)
+  name = new.name
   if swap_if(u32, at = wanted, expected = 1, value = 2) != 1 {
     discard(new = &new)
     return Kept.unwanted
@@ -255,7 +253,7 @@ export fn save(body: ptr, from: [u8; 32], snapshot: [u8], wanted: ptr, name: &[u
 fn write_pair(root: ptr, body: ptr, snapshot: [u8], new: &Save) -> bool {
   let first = Cas.put_own(root = root, bytes = snapshot, name = new.snapshot)
   if first == Cas.Own.refused { return false }
-  Views.copy(to = Identities.Checkpoint(body).snapshot, from = new.snapshot)
+  Identities.Checkpoint(body).snapshot = new.snapshot
   let second = Cas.put_own(root = root, bytes = claim([u8], body, size(Identities.Checkpoint)), name = new.name)
   new.snapshot_own = first == Cas.Own.made
   new.own = second == Cas.Own.made
@@ -281,9 +279,8 @@ fn place_of(new: &Save) -> Place {
   if not Records.read(root = State(address(state)).root, to = &r) { return Place.unread }
   let i = Records.find(r = &r, id = address(new.world)) else { return Place.none }
   let now = &r.worlds[i] else { return Place.none }
-  if Views.equal(a = now.newer, b = new.name) { return Place.newest }
-  return if Views.equal(a = now.older, b = new.name) or Views.equal(a = now.aside, b = new.name) then Place.behind
-      else Place.none
+  if now.newer == new.name { return Place.newest }
+  return if now.older == new.name or now.aside == new.name then Place.behind else Place.none
 }
 
 // With no place left it is not noted, and so stays in the store.
@@ -306,11 +303,9 @@ fn forget(world: [u8; 32], older: [u8; 32], now: &Records.World) {
   let saves = claim(&[Save], s.saves, most_saves)
   for i in 0..most_saves {
     let one = &saves[i]
-    if one.stage == Stage.free or not Views.equal(a = one.world, b = world) { continue }
-    if one.stage == Stage.kept and not Views.equal(a = one.name, b = older) { continue }
-    if Views.equal(a = one.name, b = now.newer)
-        or Views.equal(a = one.name, b = now.older)
-        or Views.equal(a = one.name, b = now.aside) {
+    if one.stage == Stage.free or one.world != world { continue }
+    if one.stage == Stage.kept and one.name != older { continue }
+    if one.name == now.newer or one.name == now.older or one.name == now.aside {
       continue
     }
     if one.stage != Stage.snapshot_goes {
@@ -326,7 +321,7 @@ fn refused_save() {
   let w = stack(Texts.Writer)
   w.to = stack([u8; 4096])
   Texts.put(w = &w, text = "refused REL35: the play could not be saved now (")
-  Texts.put(w = &w, text = Texts.given(p = Cas.failure()))
+  Texts.put(w = &w, text = Bytes.given(p = Cas.failure()))
   Texts.put(w = &w, text = "); it goes on, and is saved again in a minute\n")
   Os.out(bytes = address(w.to), count = w.used)
 }
@@ -342,11 +337,11 @@ fn keep_checkpoint(world: [u8; 32], from: [u8; 32], name: [u8; 32], how: Keeping
   let i = Records.find(r = &r, id = address(world)) else { return Kept.unknown }
   let now = &r.worlds[i] else { return Kept.unknown }
   let older = stack([u8; 32])
-  Views.copy(to = older, from = now.older)
+  older = now.older
   let dropped = stack([u8; 32])
-  if not Views.equal(a = now.newer, b = from) {
+  if now.newer != from {
     if Views.blank(of = from)
-        or not Views.equal(a = older, b = from)
+        or older != from
         or (how != Keeping.asked and not boot_head(world = world, head = now.newer)) {
       if how == Keeping.said {
         say_checkpoint(
@@ -359,14 +354,14 @@ fn keep_checkpoint(world: [u8; 32], from: [u8; 32], name: [u8; 32], how: Keeping
       return Kept.elsewhere
     }
     // Coming to the very same checkpoint mends it in place.
-    if not Views.equal(a = now.newer, b = name) {
-      Views.copy(to = dropped, from = now.aside)
-      Views.copy(to = now.aside, from = now.newer)
+    if now.newer != name {
+      dropped = now.aside
+      now.aside = now.newer
     }
   }
   if how == Keeping.asked { return Kept.kept }
-  Views.copy(to = now.newer, from = name)
-  Views.copy(to = now.older, from = from)
+  now.newer = name
+  now.older = from
   let set_aside = not Views.blank(of = dropped)
   let whole = set_aside and is_whole(name = dropped, world = world)
   let code = Records.replace(root = root, r = &r)
@@ -396,7 +391,7 @@ fn is_whole(name: [u8; 32], world: [u8; 32]) -> bool {
   let bytes = address(opened.rest)
   let snapshot = stack([u8; 32])
   let whole = Identities.is_checkpoint(bytes = bytes, count = length(opened.rest), id = address(world))
-  if whole { Views.copy(to = snapshot, from = Identities.Checkpoint(bytes).snapshot) }
+  if whole { snapshot = Identities.Checkpoint(bytes).snapshot }
   Cas.drop(view = bytes)
   if not whole or open(name = snapshot, to = &opened) != Cas.Result.good { return false }
   Cas.drop(view = address(opened.rest))

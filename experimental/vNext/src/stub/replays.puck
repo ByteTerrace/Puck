@@ -19,7 +19,7 @@ export struct Play {
 /// Whether one of them is of the family.
 export fn has_family(plays: &[Play], family: [u8; 64]) -> bool {
   for i in 0..length(plays) bound 16 {
-    if Views.equal(a = plays[i].family, b = family) { return true }
+    if plays[i].family == family { return true }
   }
   return false
 }
@@ -41,8 +41,8 @@ export fn world(root: ptr, text: [u8], play: &Play, to: &Boots.Entry) -> bool {
   if good {
     let identity = &Identities.Recorded(address(opened.rest)).identity
     Bytes.copy(to = address(to.identity), from = address(identity), count = size(Identities.Identity))
-    Views.copy(to = to.recording, from = play.recording)
-    Views.copy(to = to.newer, from = play.from)
+    to.recording = play.recording
+    to.newer = play.from
     to.switches = min(play.switches, 16)
   }
   Cas.drop(view = address(opened.rest))
@@ -50,16 +50,16 @@ export fn world(root: ptr, text: [u8], play: &Play, to: &Boots.Entry) -> bool {
 }
 
 fn playable(root: ptr, text: [u8], play: &Play, tape: [u8], plan: &[u8; 32]) -> bool {
-  if not Identities.is_recording(bytes = address(tape), count = length(tape)) {
+  if not Identities.is_recording(bytes = tape) {
     Terminal.say(text = "refused INP01: the recording does not start with its tag, puck.recording.v2\n")
     return false
   }
   let identity = &Identities.Recorded(address(tape)).identity
-  if not Views.equal(a = identity.family, b = play.family) {
+  if identity.family != play.family {
     Terminal.say(text = "refused: the recording is of another family than the one it is to be played as\n")
     return false
   }
-  if not Release.plan_of(text = text, key = "world ", name = Release.family_name(family = play.family), plan = plan) {
+  if not Release.plan_of(text = text, key = "world ", name = Identities.family(of = &identity), plan = plan) {
     Terminal.say(text = "refused: the manifest names no world plan for the played family\n")
     return false
   }

@@ -97,7 +97,7 @@ public sealed class ReferencePages {
     static string First(string words) => words.Split('\n')[0] is var line && line.IndexOf(". ", StringComparison.Ordinal) is >= 0 and var end ? line[..(end + 1)] : line;
 
     static string Does(Effect effect) => effect.HasFlag(Effect.Node) ? "is node code: a tick or a shader cannot call it" : effect.HasFlag(Effect.Floats) ? "computes in floats, so a tick cannot call it"
-        : effect.HasFlag(Effect.Sim) ? "reads only the memory it is given, so a tick may call it" : "only computes, so a tick may call it";
+        : effect.HasFlag(Effect.Sim) ? "uses views or local memory, so a tick may call it" : "only computes, so a tick may call it";
 
     string Text(Page p) {
         var (text, items) = (new StringBuilder($"# {p.Name}\n"), Words.Seen(p.Syntax).ToList());

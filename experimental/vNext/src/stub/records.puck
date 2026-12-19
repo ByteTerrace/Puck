@@ -90,10 +90,7 @@ fn newest(root: ptr, to: &Record) -> u32? {
     store(u32, address(found), worst)
     return none
   }
-  if first == Found.whole
-      and second == Found.whole
-      and to.number == other.number
-      and not Views.equal(a = to.digest, b = other.digest) {
+  if first == Found.whole and second == Found.whole and to.number == other.number and to.digest != other.digest {
     store(u32, address(found), u32(Found.conflict))
     return none
   }
@@ -196,7 +193,7 @@ fn replace_locked(root: ptr, r: &Record) -> Replaced {
         else Replaced.refused
   }
   // A backup or a change seen before a failed flush can have the same number.
-  if now.number != r.number or not Views.equal(a = now.digest, b = r.digest) {
+  if now.number != r.number or now.digest != r.digest {
     return Replaced.changed
   }
   // A writer killed before its flush can have left this copy in memory alone, and the other is about to be written over.
@@ -238,7 +235,7 @@ export fn find(r: &Record, id: ptr) -> u32? {
 /// Whether the record has a world of the family.
 export fn has_family(r: &Record, family: [u8; 64]) -> bool {
   for i in 0..min(r.count, worlds_most) {
-    if Views.equal(a = r.worlds[i].identity.family, b = family) { return true }
+    if r.worlds[i].identity.family == family { return true }
   }
   return false
 }
@@ -248,7 +245,7 @@ export fn refuse_change(consequence: [u8]) {
   let w = stack(Texts.Writer)
   w.to = stack([u8; 4096])
   Texts.put(w = &w, text = "refused REL23: the install record could not be replaced (")
-  Texts.put(w = &w, text = Texts.given(p = Cas.failure()))
+  Texts.put(w = &w, text = Bytes.given(p = Cas.failure()))
   Texts.put(w = &w, text = "); ")
   Texts.put(w = &w, text = consequence)
   Texts.put(w = &w, text = "\n")
@@ -262,7 +259,7 @@ export fn refuse(root: ptr) -> u32 {
   match Found(load(u32, address(found))) {
     unreadable, whole {
       Texts.put(w = &w, text = "refused: cannot read the install record (")
-      Texts.put(w = &w, text = Texts.given(p = Cas.failure()))
+      Texts.put(w = &w, text = Bytes.given(p = Cas.failure()))
       Texts.put(w = &w, text = "). Close any program holding it and try again.\n")
     }
     conflict {
@@ -289,7 +286,7 @@ fn refuse_lost(root: ptr, w: &Texts.Writer) {
       w = &w,
       text = "refused REL17: Puck cannot tell which world each of your saves belongs to, because the files install-a and install-b are missing or damaged. Your saves are still there, in ",
     )
-    Texts.put(w = &w, text = Texts.given(p = root))
+    Texts.put(w = &w, text = Bytes.given(p = root))
     Texts.put(
       w = &w,
       text = "/saves, and nothing was changed. Keep that folder. If you have a copy of the game folder, put install-a or install-b back from it. To play a new game meanwhile, install it in another folder.\n",

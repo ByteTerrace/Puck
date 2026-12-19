@@ -397,8 +397,8 @@ fn pipeline_for(host: Host, d: &Device.Block, w: &Block, pass: &Pass, number: u3
     Vk.destroyPipeline(d = &d.vk, pipeline = load(u64, made))
     return Outcome.spills
   }
-  Bytes.copy(to = address(out.vertex), from = address(pass.vertex), count = 32)
-  Bytes.copy(to = address(out.fragment), from = address(pass.fragment), count = 32)
+  out.vertex = pass.vertex
+  out.fragment = pass.fragment
   out.handle = load(u64, made)
   return Outcome.ready
 }

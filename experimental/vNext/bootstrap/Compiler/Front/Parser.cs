@@ -583,7 +583,19 @@ public sealed class Parser {
                         Parameters();
                     }
                     Expect(TokenKind.Arrow, "->");
-                    DeclaredName("the stage's output", kind == SyntaxKind.Vertex ? "position" : "color0");
+                    if (kind == SyntaxKind.Vertex && Accept(TokenKind.OpenParen)) {
+                        DeclaredName("the vertex's place", "position");
+                        while (Accept(TokenKind.Comma)) {
+                            var given = Mark();
+                            DeclaredName("what the fragment takes", "ink");
+                            Expect(TokenKind.Colon, ":");
+                            Type();
+                            Close(given, SyntaxKind.Parameter);
+                        }
+                        Expect(TokenKind.CloseParen, ")");
+                    } else {
+                        DeclaredName("the stage's output", kind == SyntaxKind.Vertex ? "position" : "color0");
+                    }
                     Block();
                     Close(p, kind);
                     break;
@@ -882,6 +894,11 @@ public sealed class Parser {
                     Expression();
                 }
                 Close(m, SyntaxKind.Return);
+                break;
+            // A function may have this name, so the word alone is the statement.
+            case "discard" when KindAt(1) != TokenKind.OpenParen:
+                Take();
+                Close(m, SyntaxKind.Discard);
                 break;
             case "break" or "continue":
                 var kind = Is("break") ? SyntaxKind.Break : SyntaxKind.Continue;

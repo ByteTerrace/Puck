@@ -14,7 +14,7 @@ export fn lacks() -> bool {
   let w = stack(Texts.Writer)
   w.to = stack([u8; 256])
   Texts.put(w = &w, text = "Puck cannot start. This system lacks ")
-  Texts.put(w = &w, text = Texts.given(p = lacking))
+  Texts.put(w = &w, text = Bytes.given(p = lacking))
   Texts.put(w = &w, text = ".\n")
   Os.report(text = address(w.to), count = w.used)
   return true
@@ -67,7 +67,7 @@ export fn say_number(before: [u8], number: u64, after: [u8]) {
   Texts.put(w = &w, text = before)
   let digits = stack(32)
   Bytes.decimal(to = digits, value = number)
-  Texts.put(w = &w, text = Texts.given(p = digits))
+  Texts.put(w = &w, text = Bytes.given(p = digits))
   Texts.put(w = &w, text = after)
   Os.out(bytes = address(w.to), count = w.used)
 }
@@ -77,7 +77,7 @@ export fn say_failure(text: [u8], after: [u8]) {
   let w = stack(Texts.Writer)
   w.to = stack([u8; 4096])
   Texts.put(w = &w, text = text)
-  let why = Texts.given(p = Cas.failure())
+  let why = Bytes.given(p = Cas.failure())
   if length(why) > 0 {
     Texts.put(w = &w, text = " (")
     Texts.put(w = &w, text = why)

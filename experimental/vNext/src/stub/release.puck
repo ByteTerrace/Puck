@@ -308,14 +308,6 @@ export fn plan_of(text: [u8], key: [u8], name: [u8], plan: &[u8; 32]) -> bool {
   return false
 }
 
-/// The name in a family's 64 bytes.
-export fn family_name(family: [u8; 64]) -> [u8] {
-  for i in 0..64 {
-    if family[i] == 0 { return family[0..i] }
-  }
-  return family[0..64]
-}
-
 /// The size of the next of `Manifest.listed` that a machine of the platform needs, with its name in `hash`; none where
 /// there is no other.
 export fn next_needed(r: &Texts.Cursor, platform: [u8], hash: &[u8; 32]) -> u64? {

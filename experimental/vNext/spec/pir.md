@@ -73,6 +73,7 @@ value or bits; vectors write `(a, b)`.
 | `%x = convert T, %a` | `Conversion` | integer widening, `fixed32 → fixed64`, `snorm16 → fixed64`, saturating integer → fixed, numeric or `snorm16` → float, float → float |
 | `%x = round T, %a`, `floor T, %a` | `Conversion` | fixed → integer `T` (`spec/arithmetic.md` §2) |
 | `%x = narrow T, %a`, `wrap T, %a` | `Conversion` | `narrow` saturates `fixed64` to `fixed32` or integers to smaller or differently signed types. `wrap` reduces an integer modulo the target width. |
+| `%x = shade op : T %a, …` | `Shade` | in `gpu` functions, of `float32` and its vectors: `sqrt sin cos atan2 pow exp fract smoothstep` by `GLSL.std.450`, in radians; `floor` and `nearest` to `i32` or `u32`, held to the last that fits, NaN to the least |
 | `%v = vec TxN, %a, …` | `Construct` | vector from scalar lanes |
 | `%x = extract %v, k` / `%w = insert %v, k, %x` | `Extract` / `Insert` | read or replace lane `k` |
 | `%x = load T, %p + off` / `store %x, %p + off` / `%q = offset %p + off` | `Load` / `Store` / `Offset` | CPU memory at constant byte offset |
@@ -81,6 +82,7 @@ value or bits; vectors write `(a, b)`.
 | `%r = call @f(%a) -> (T)` | `Call` | function call (always inlined on GPU, `spec/frame.md` §2) |
 | `%r = if %c -> (T) { … yield %a } else { … yield %b }` | `If` | The chosen arm yields the results. Only a resultless `if` can omit `else`. |
 | `%r = loop %i bound N carry(%s: T = %init) -> (T) { … next %s2 while %more }` | `Loop` | bounded loop (§3.1) |
+| `discard` | `Discard` | ends a fragment without a colour: alone before the `yield` of an `if` in a fragment entry that has no results and no `else` (`PIR05`) |
 | `yield`, `next`, `return` | terminators | end a region |
 
 ### 3.1 Loops
@@ -111,7 +113,7 @@ Module items appear after push blocks and before functions in this order:
 | `%x = lookup u32, @k, %i` | `Lookup` | all except `gpu` | element `%i` of `@k`, index proved in range |
 | `%q = index %p, %i, s` | `Indexed` | memory effects | `%p + %i × s` modulo 2^64 (`s ≥ 1`) |
 | `%p = address @k` | `AddressOf` | `node`; a table's, memory effects | address of a table, cell or CPU function (inbound thunk when `inbound`) |
-| `%p = stack N` | `Stack` | `node` | `N` zeroed bytes in the frame, 16-aligned, cleared on each execution |
+| `%p = stack N` | `Stack` | memory effects | `N` zeroed bytes in the frame, 16-aligned, cleared on each execution |
 | `%n = convert u64, %p` / `%p = convert ptr, %n` | `Conversion` | `node` | pointer-to-`u64` bit identity and back |
 | `%w = atomic.exchange u64, %p + off, %x`, `atomic.add`, `atomic.swap_if u64, %p + off, %e, %x` | `Atomic` | `node` | atomic read-modify-write (§3.4) |
 | `%r = callptr win64 [variadic] %f(%a) -> (u32)` | `CallPointer` | `node` | indirect call by convention (`puck`, `c`, `sysv`, `win64`) |
@@ -180,7 +182,7 @@ holds**. An export's effect is in its module's interface, so what stands behind 
 | Effect | Holds | Types | Memory |
 |---|---|---|---|
 | `pure` | nothing | no floats | none but `lookup` |
-| `sim` | memory | no floats | `load store offset index lookup` on its `ptr` parameters |
+| `sim` | memory | no floats | `stack`, `lookup`, `load store offset index` on local buffers and `ptr` parameters, reads from tables |
 | `floats` | floats | all | none but `lookup` |
 | `present` | memory and floats | all | as `sim` |
 | `node` | all that a CPU does | all | all |
