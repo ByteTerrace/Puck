@@ -209,6 +209,7 @@ public static unsafe class OsLinuxLaws {
     [UnmanagedCallersOnly] static void Log(nint p, ulong n) {
         lock (Lines) {
             Lines.Add(Encoding.UTF8.GetString((byte*)p, (int)n));
+            if (Environment.GetEnvironmentVariable("PUCK_LOG") == "1") { Console.Error.WriteLine("log: " + Lines[^1]); }
         }
     }
 

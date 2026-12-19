@@ -39,8 +39,14 @@ names one frame program per code target (`spec/plan.md` §2), so it stays one pl
   differs from the swapchain's (the platform thread checks it on a `ConfigureNotify` on xcb, which alone proves nothing:
   under gamescope a fullscreen game's window is resized back to the output at once, so a game never gets a size of its
   choosing), or when the frame thread sees `VK_SUBOPTIMAL_KHR` or `VK_ERROR_OUT_OF_DATE_KHR` from acquire or present;
-  either asks a worker. The worker builds the new swapchain with `oldSwapchain`, its views and its present wait
-  semaphores. `vkCreateSwapchainKHR` needs `oldSwapchain` externally synchronized, so the frame thread hands the
+  either asks a worker. **Who asks decides whether it builds:** a size event from the platform thread rebuilds only when
+  the surface's current extent is not the swapchain's; the driver's `VK_SUBOPTIMAL_KHR` rebuilds once for that
+  swapchain whatever its extent, and never twice for the same swapchain; `VK_ERROR_OUT_OF_DATE_KHR` always rebuilds.
+  Mesa's xcb WSI under KWin's XWayland keeps reporting `SUBOPTIMAL` of the swapchain built for the new size until it
+  is replaced, so with only extent changes rebuilding, the frame thread handed over 206 times in 300 frames (RADV
+  NAVI33, two resizes); with the rule, two builds a resize and 4 handovers. gamescope's WSI layer reports
+  `OUT_OF_DATE` once per resize: one build each (`gpu-linux/present`, `gpu-linux/gamescope`). The worker builds the
+  new swapchain with `oldSwapchain`, its views and its present wait semaphores. `vkCreateSwapchainKHR` needs `oldSwapchain` externally synchronized, so the frame thread hands the
   current swapchain over after that frame's pacing wait and does not touch it until the build is done; it switches to
   the new swapchain at its next frame boundary. The old swapchain, its views and semaphores retire by
   `VK_EXT_swapchain_maintenance1`'s present fences where available (each present carries one; the worker destroys
@@ -211,7 +217,12 @@ surface reports, gives Linux scan-out timestamps. **Under gamescope** (the compo
 Deck and the Steam Machine are played), `VK_LAYER_FROG_gamescope_wsi` wraps the xcb surface into a gamescope Wayland
 surface, which reports `presentTimingSupported = true` with `QUEUE_OPERATIONS_END | IMAGE_FIRST_PIXEL_OUT`, and
 present_id2 and present_wait2: there the slice's xcb path gets scan-out timestamps (nested gamescope 3.16.30.2 on RADV,
-`design/probes-p2/wsi` "Gaming Mode"; gamescope as the session compositor is still to measure).
+`design/probes-p2/wsi` "Gaming Mode"; gamescope as the session compositor is still to measure). The executor uses
+them where the surface reports `IMAGE_FIRST_PIXEL_OUT`: `VK_EXT_present_timing` enabled, the swapchain created with
+`PRESENT_TIMING` and a timing queue of 16, each present asking for `IMAGE_FIRST_PIXEL_OUT` in the swapchain's
+`CLOCK_MONOTONIC` time domain (the clock `now_ns` reads), and the frame thread polling
+`vkGetPastPresentationTimingEXT` with partial results after each present, never waiting on it. Nested in gamescope on
+RADV NAVI33 at 60 Hz, consecutive scan-outs are 16.67 to 16.69 ms apart (`gpu-linux/gamescope`).
 
 ## Refusals
 

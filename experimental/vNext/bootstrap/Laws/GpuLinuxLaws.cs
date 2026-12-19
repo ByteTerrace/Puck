@@ -180,6 +180,8 @@ public static unsafe class GpuLinuxLaws {
             var started = System.Diagnostics.Stopwatch.GetTimestamp();
             var last = started;
             var shown = 0;
+            var handoverFrames = new List<int>();
+            var handed = 0u;
             for (var f = 0; f < Frames; f++) {
                 Volatile.Write(ref frame, f);
                 var t = (uint)s.Os.Gpu("begin_frame", s.Os.Table, s.Gpu);
@@ -192,6 +194,11 @@ public static unsafe class GpuLinuxLaws {
                 var now = System.Diagnostics.Stopwatch.GetTimestamp();
                 gaps.Add((now - last) * 1000.0 / System.Diagnostics.Stopwatch.Frequency);
                 last = now;
+                var h = *(uint*)(s.Gpu + 212);
+                if (h != handed) {
+                    handoverFrames.Add(f);
+                    handed = h;
+                }
             }
             var wall = (last - started) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
             Thread.Sleep(200);          // the worker retires what the last frames released
@@ -205,23 +212,82 @@ public static unsafe class GpuLinuxLaws {
             var observed = Enumerable.Range(0, (int)n).Select(i => (Id: *(ulong*)(g + 14336 + 16 * i), Ns: *(ulong*)(g + 14336 + 16 * i + 8))).OrderBy(o => o.Id).ToList();
             var intervals = observed.Zip(observed.Skip(1)).Where(x => x.Second.Id == x.First.Id + 1).Select(x => (x.Second.Ns - x.First.Ns) / 1e6).Order().ToList();
             var sorted = gaps.Skip(1).Order().ToList();
+            // a frame past one refresh by more than 1 ms, and whether it is a missed vblank (two refreshes) or follows a handover
+            var refresh = 1000.0 / 60;
+            var late = gaps.Select((ms, i) => (ms, i)).Skip(1).Where(x => x.ms > refresh + 1).ToList();
+            var missed = late.Count(x => x.ms > refresh * 1.5);
+            var afterHandover = late.Count(x => handoverFrames.Any(hf => x.i >= hf && x.i <= hf + 2));
+            var ns = Math.Min(*(uint*)(g + 232), 64u);
+            var scans = Enumerable.Range(0, (int)ns).Select(i => (Id: *(ulong*)(g + 15360 + 16 * i), Ns: *(ulong*)(g + 15360 + 16 * i + 8))).OrderBy(o => o.Id).ToList();
+            var scanIntervals = scans.Zip(scans.Skip(1)).Where(x => x.Second.Id == x.First.Id + 1).Select(x => (x.Second.Ns - x.First.Ns) / 1e6).Order().ToList();
+            var nowNs = (ulong)(System.Diagnostics.Stopwatch.GetTimestamp() * (1e9 / System.Diagnostics.Stopwatch.Frequency));
+            var lag = scans.Count > 0 ? (nowNs - scans[^1].Ns) / 1e6 : 0;
             var gamescope = !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("GAMESCOPE_WAYLAND_DISPLAY"));
             Console.WriteLine($"present{(gamescope ? " (under gamescope)" : "")}: {frames} presented of {Frames} in {wall:F0} ms; frame call-to-call median {sorted[sorted.Count / 2]:F2} ms, max {sorted[^1]:F2} ms; " +
-                $"{builds} swapchains built, {retired} retired, {skipped} frames skipped, {handovers} handovers (SUBOPTIMAL from acquire {*(uint*)(g + 220)}, from present {*(uint*)(g + 224)}, OUT_OF_DATE from present {*(uint*)(g + 228)}, size events {sizes.Count}); extent {extent >> 32}x{extent & 0xFFFFFFFF}; " +
-                $"present observations {n}, interval median {(intervals.Count > 0 ? intervals[intervals.Count / 2] : 0):F2} ms; sizes: {string.Join(", ", sizes)}; features 0x{s.Features:x}");
+                $"frames over one refresh by more than 1 ms: {late.Count} [{string.Join(" ", late.Select(x => $"{x.i}:{x.ms:F1}"))}], {missed} of them missed vblanks (over 1.5 refreshes), {afterHandover} within two frames of a handover (handovers at frames {string.Join(" ", handoverFrames)}); {builds} swapchains built, {retired} retired, {skipped} frames skipped, {handovers} handovers (SUBOPTIMAL from acquire {*(uint*)(g + 220)}, from present {*(uint*)(g + 224)}, OUT_OF_DATE from present {*(uint*)(g + 228)}, size events {sizes.Count}); extent {extent >> 32}x{extent & 0xFFFFFFFF}; " +
+                $"present observations {n}, interval median {(intervals.Count > 0 ? intervals[intervals.Count / 2] : 0):F2} ms; scan-out timestamps {ns} (IMAGE_FIRST_PIXEL_OUT), interval median {(scanIntervals.Count > 0 ? scanIntervals[scanIntervals.Count / 2] : 0):F2} ms, min {(scanIntervals.Count > 0 ? scanIntervals[0] : 0):F2}, max {(scanIntervals.Count > 0 ? scanIntervals[^1] : 0):F2}, the last {lag:F0} ms before now; sizes: {string.Join(", ", sizes)}; features 0x{s.Features:x}");
             Assert.True(frames >= Frames - 10, $"frames presented: {frames} of {Frames}");
             Assert.True(sorted[^1] < 150, $"the frame thread never stalls past its bounds: the longest frame took {sorted[^1]:F1} ms");
-            if (!gamescope) {
-                Assert.Equal((960UL, 540UL), (extent >> 32, extent & 0xFFFFFFFF), "the swapchain follows the window to its last size");
-                Assert.True(builds >= 3, $"a swapchain per size (built {builds})");
-                Assert.True(retired >= 2, $"the replaced swapchains retired (retired {retired})");
-            }
+            Assert.Equal(2, sizes.Count, "two size events");
+            Assert.Equal((960UL, 540UL), (extent >> 32, extent & 0xFFFFFFFF), "the swapchain follows the window to its last size");
+            Assert.True(retired >= 2, $"the replaced swapchains retired (retired {retired})");
+            // rebuilds per resize (spec/frame.md §1): a changed extent rebuilds; the driver's SUBOPTIMAL rebuilds once per
+            // swapchain; OUT_OF_DATE always. Mesa's xcb WSI under KWin says SUBOPTIMAL of the swapchain built for the new size
+            // as well, so two builds a resize; gamescope's WSI layer says OUT_OF_DATE once, so one.
+            var perResize = gamescope ? 1u : 2u;
+            Assert.Equal(1 + perResize * 2, builds, $"swapchains built: the first, then {perResize} per resize{(gamescope ? " under gamescope" : " under KWin's XWayland")}");
+            Assert.True(handovers <= 2 * 2, $"the frame thread handed over {handovers} times for 2 resizes: at most twice a resize (the size event's check, the driver's ask), never again for one swapchain's SUBOPTIMAL");
+            Assert.Equal(0, missed, "no missed vblank");
             if ((s.Features & 1) != 0) {
                 Assert.True(intervals.Count > 10, $"present_wait2 observed presents ({intervals.Count} intervals)");
+            }
+            if (gamescope) {
+                Assert.True((s.Features & 16) != 0, "under gamescope the WSI layer gives present timing with IMAGE_FIRST_PIXEL_OUT");
+            }
+            if ((s.Features & 16) != 0) {
+                Assert.True(scanIntervals.All(x => Math.Abs(x - refresh) < 1), $"consecutive scan-outs one refresh apart: {string.Join(" ", scanIntervals.Select(x => x.ToString("F2")))}");
+                Assert.True(scanIntervals.Count > 10, $"scan-out timestamps for consecutive presents ({scanIntervals.Count} intervals)");
+                Assert.True(lag is > 0 and < 2000, $"scan-out timestamps are CLOCK_MONOTONIC, the clock now_ns reads: the last was {lag:F0} ms before now");
             }
         } finally {
             NativeMemory.Free((void*)p);
             NativeMemory.Free((void*)region);
         }
+    }
+
+    /// <summary>
+    /// The window, input and gpu laws again, nested in gamescope (the compositor of SteamOS's Gaming Mode) through its
+    /// Wayland backend, so the xcb surface goes through VK_LAYER_FROG_gamescope_wsi: there the frame session must also get
+    /// scan-out timestamps (VK_EXT_present_timing's IMAGE_FIRST_PIXEL_OUT) and one rebuild per resize.
+    /// </summary>
+    [Law("gpu-linux/gamescope", Slow = true)]
+    public static void Gamescope() {
+        if (!OperatingSystem.IsLinux() || !File.Exists("/usr/bin/gamescope")) {
+            throw new LawFailure("not run: gamescope is not installed");
+        }
+        if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("GAMESCOPE_WAYLAND_DISPLAY"))) {
+            throw new LawFailure("not run: already under gamescope (the other gpu-linux laws are its check here)");
+        }
+        if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("WAYLAND_DISPLAY")) && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY"))) {
+            throw new LawFailure("not run: no session for gamescope to nest in");
+        }
+        var runner = Path.Combine(AppContext.BaseDirectory, "Puck.Laws.dll");
+        var start = new System.Diagnostics.ProcessStartInfo("/usr/bin/gamescope", ["-w", "1280", "-h", "800", "-W", "1280", "-H", "800", "-r", "60", "--", "dotnet", runner, "gpu-linux/present", "gpu-linux/shape", "os-linux/"]) {
+            RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false,
+        };
+        using var p = System.Diagnostics.Process.Start(start)!;
+        var output = p.StandardOutput.ReadToEndAsync();
+        var errors = p.StandardError.ReadToEndAsync();
+        if (!p.WaitForExit(180_000)) {
+            p.Kill(true);
+            throw new LawFailure("the nested run did not end in 180 s");
+        }
+        var lines = (output.Result + errors.Result).Split('\n');
+        var mine = lines.Where(l => l.StartsWith("present", StringComparison.Ordinal) || l.StartsWith("pass ", StringComparison.Ordinal) || l.StartsWith("FAIL ", StringComparison.Ordinal) || l.Contains("laws hold", StringComparison.Ordinal)).ToList();
+        foreach (var l in mine) {
+            Console.WriteLine("gamescope: " + l);
+        }
+        Assert.True(mine.Any(l => l.StartsWith("present (under gamescope)", StringComparison.Ordinal)), "the nested run is under gamescope");
+        Assert.True(mine.Any(l => l.StartsWith("4 of 4 laws hold", StringComparison.Ordinal)), $"under gamescope, every one of the four holds: {string.Join(" | ", mine.Where(l => l.StartsWith("FAIL", StringComparison.Ordinal)))}");
     }
 }

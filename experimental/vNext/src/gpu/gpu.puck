@@ -64,6 +64,9 @@ foreign c {
   fn allocate_memory(device: ptr, info: ptr, alloc: ptr, out: ptr) -> i32
   fn bind_memory(device: ptr, handle: u64, memory: u64, offset: u64) -> i32
   fn map_memory(device: ptr, memory: u64, offset: u64, size: u64, flags: u32, out: ptr) -> i32
+  fn timing_queue_size(device: ptr, swapchain: u64, size: u32) -> i32
+  fn time_domains(device: ptr, swapchain: u64, props: ptr, counter: ptr) -> i32
+  fn past_timing(device: ptr, info: ptr, props: ptr) -> i32
 }
 
 // ---- the gpu block
@@ -77,7 +80,7 @@ const family: u64 = 40
 const format: u64 = 44
 const surface: u64 = 48
 const gdpa: u64 = 56
-const features: u64 = 64       // bit 0 present_id2 and present_wait2, bit 1 swapchain_maintenance1, bit 2 statistics, bit 3 surface_maintenance1
+const features: u64 = 64       // bit 0 present_id2 and present_wait2, bit 1 swapchain_maintenance1, bit 2 statistics, bit 3 surface_maintenance1, bit 4 present_timing with IMAGE_FIRST_PIXEL_OUT
 const present_size: u64 = 68   // P: the plan's present fields' bytes (spec/layout.md §10)
 const current: u64 = 72        // the chain the frame thread presents to
 const pending: u64 = 76        // a chain the worker built, 0xFFFFFFFF none (atomic)
@@ -123,6 +126,8 @@ const p_scratch: u64 = 12288   // program scratch for push bytes: 128
 const observed: u64 = 14336    // 64 present observations, 16 each: present id, now_ns when its wait returned (spec/frame.md §6)
 const observations: u64 = 216  // count of present observations
 const suboptimal: u64 = 220    // SUBOPTIMAL from acquire, then from present, then OUT_OF_DATE from present: 3 counts
+const scanouts: u64 = 232      // count of scan-out timestamps
+const scanned: u64 = 15360     // 64 scan-out timestamps, 16 each: present id, IMAGE_FIRST_PIXEL_OUT in CLOCK_MONOTONIC ns
 
 // a chain
 const c_handle: u64 = 0
@@ -134,6 +139,7 @@ const c_released: u64 = 24     // the frame thread has waited its last present (
 const c_state: u64 = 28        // 0 free, 1 live, 2 retiring
 const c_last: u64 = 32         // its last present's id
 const c_asked: u64 = 36        // the driver has called it SUBOPTIMAL and a rebuild was asked
+const c_domain: u64 = 240      // the present timing time domain id it reports CLOCK_MONOTONIC in
 const c_images: u64 = 40
 const c_views: u64 = 104
 const c_semaphores: u64 = 168
@@ -195,7 +201,10 @@ const e_map: u64 = 49
 const e_copy_to_buffer: u64 = 50
 const e_wait_idle: u64 = 51
 const e_queue: u64 = 52
-const e_count: u32 = 53
+const e_timing_queue: u64 = 53
+const e_time_domains: u64 = 54
+const e_past_timing: u64 = 55
+const e_count: u32 = 56
 
 fn f(gpu: ptr, e: u64) -> ptr { return load(ptr, gpu + vk + (e & 63) * 8) }
 
@@ -361,6 +370,10 @@ fn make_device(host: Host, gpu: ptr, inst: ptr, loader: ptr, s: u64, props: ptr)
     zero(id_caps, 32)
     store(u32, id_caps, 1000479000)
     store(ptr, id_caps + 8, wait_caps)
+    let timing_caps = stack(32)
+    zero(timing_caps, 32)
+    store(u32, timing_caps, 1000208008)
+    store(ptr, wait_caps + 8, timing_caps)
     let caps = stack(80)
     zero(caps, 80)
     store(u32, caps, 1000119001)
@@ -368,6 +381,10 @@ fn make_device(host: Host, gpu: ptr, inst: ptr, loader: ptr, s: u64, props: ptr)
     surface_caps2(get_proc(loader, inst, "vkGetPhysicalDeviceSurfaceCapabilities2KHR"), pd, info, caps)
     if load(u32, id_caps + 16) != 0 and load(u32, wait_caps + 16) != 0 {
       feats = feats | 1
+      // scan-out timestamps: present_timing where the surface reports IMAGE_FIRST_PIXEL_OUT (gamescope's WSI layer)
+      if listed(props, n, "VK_EXT_present_timing") and load(u32, timing_caps + 16) != 0 and (load(u32, timing_caps + 28) & 4) != 0 {
+        feats = feats | 16
+      }
     }
   }
   if (feats & 8) != 0 and listed(props, n, "VK_EXT_swapchain_maintenance1") {
@@ -401,6 +418,10 @@ fn make_device(host: Host, gpu: ptr, inst: ptr, loader: ptr, s: u64, props: ptr)
   zero(exec, 32)
   store(u32, exec, 1000269000)
   store(u32, exec + 16, 1)
+  let timing_ = stack(32)
+  zero(timing_, 32)
+  store(u32, timing_, 1000208000)
+  store(u32, timing_ + 16, 1)
   var tail = v13
   if (feats & 1) != 0 {
     store(ptr, names + k * 8, "VK_KHR_present_id2")
@@ -420,6 +441,16 @@ fn make_device(host: Host, gpu: ptr, inst: ptr, loader: ptr, s: u64, props: ptr)
     store(ptr, names + k * 8, "VK_KHR_pipeline_executable_properties")
     k = k + 1
     store(ptr, tail + 8, exec)
+    tail = exec
+  }
+  if (feats & 16) != 0 {
+    store(ptr, names + k * 8, "VK_EXT_present_timing")
+    k = k + 1
+    if listed(props, n, "VK_KHR_calibrated_timestamps") {
+      store(ptr, names + k * 8, "VK_KHR_calibrated_timestamps")
+      k = k + 1
+    }
+    store(ptr, tail + 8, timing_)
   }
   let priority = stack(16)
   store(u32, priority, 0x3F800000)
@@ -496,6 +527,11 @@ fn make_device(host: Host, gpu: ptr, inst: ptr, loader: ptr, s: u64, props: ptr)
   entry(gpu, gdpa_, d, e_copy_to_buffer, "vkCmdCopyImageToBuffer")
   entry(gpu, gdpa_, d, e_wait_idle, "vkDeviceWaitIdle")
   entry(gpu, gdpa_, d, e_queue, "vkGetDeviceQueue")
+  if (feats & 16) != 0 {
+    entry(gpu, gdpa_, d, e_timing_queue, "vkSetSwapchainPresentTimingQueueSizeEXT")
+    entry(gpu, gdpa_, d, e_time_domains, "vkGetSwapchainTimeDomainPropertiesEXT")
+    entry(gpu, gdpa_, d, e_past_timing, "vkGetPastPresentationTimingEXT")
+  }
   get_queue(f(gpu, e_queue), d, load(u32, gpu + family), 0, out)
   store(ptr, gpu + queue, load(ptr, out))
   // the surface's format: B8G8R8A8_SRGB, else R8G8B8A8_SRGB, else B8G8R8A8_UNORM, in SRGB_NONLINEAR (spec/frame.md §1)
@@ -605,7 +641,7 @@ fn build(host: Host, gpu: ptr, prior: u32, forced: bool) -> u32 {
   zero(sci, 112)
   store(u32, sci, 1000001000)
   if (load(u32, gpu + features) & 1) != 0 {
-    store(u32, sci + 16, (1 << 6) | (1 << 7))     // PRESENT_ID_2 | PRESENT_WAIT_2
+    store(u32, sci + 16, if (load(u32, gpu + features) & 16) != 0 then (1 << 6) | (1 << 7) | 0x200 else (1 << 6) | (1 << 7))  // PRESENT_ID_2 | PRESENT_WAIT_2 | PRESENT_TIMING
   }
   store(u64, sci + 24, load(u64, gpu + surface))
   store(u32, sci + 32, count)
@@ -649,9 +685,66 @@ fn build(host: Host, gpu: ptr, prior: u32, forced: bool) -> u32 {
   store(u32, c + c_released, 0)
   store(u64, c + c_last, 0)
   store(u32, c + c_asked, 0)
+  store(u64, c + c_domain, 0)
+  if (load(u32, gpu + features) & 16) != 0 { timing_domain(gpu, c) }
   store(u32, c + c_state, 1)
   store(u32, gpu + builds, wrap(load(u32, gpu + builds) + 1))
   return k
+}
+
+/// A present timing queue for a new swapchain, and the id of its CLOCK_MONOTONIC time domain (the one now_ns reads).
+fn timing_domain(gpu: ptr, c: ptr) {
+  let d = dev(gpu)
+  timing_queue_size(f(gpu, e_timing_queue), d, load(u64, c + c_handle), 16)
+  let props = stack(48)
+  zero(props, 48)
+  store(u32, props, 1000208002)
+  let domains = stack(64)
+  let ids = stack(128)
+  store(u32, props + 16, 16)
+  store(ptr, props + 24, domains)
+  store(ptr, props + 32, ids)
+  if time_domains(f(gpu, e_time_domains), d, load(u64, c + c_handle), props, null) < 0 { return }
+  let n = min(load(u32, props + 16), 16)
+  for i in 0..n bound 16 {
+    if load(u32, domains + u64(i) * 4) == 1 { store(u64, c + c_domain, load(u64, ids + u64(i) * 8)) }
+  }
+}
+
+/// Polls (never waits for) the presents whose scan-out the surface has reported: each one's IMAGE_FIRST_PIXEL_OUT.
+fn poll_scanout(gpu: ptr, c: ptr) {
+  let info = stack(32)
+  zero(info, 32)
+  store(u32, info, 1000208005)
+  store(u32, info + 16, 1)                         // ALLOW_PARTIAL_RESULTS
+  store(u64, info + 24, load(u64, c + c_handle))
+  let timings = stack(8 * 72)                      // VkPastPresentationTimingEXT is 72 bytes
+  let stages = stack(8 * 16)
+  for i in 0..8 {
+    let t = timings + u64(i) * 72
+    zero(t, 72)
+    store(u32, t, 1000208007)
+    store(u32, t + 32, 1)
+    store(ptr, t + 40, stages + u64(i) * 16)
+  }
+  let props = stack(48)
+  zero(props, 48)
+  store(u32, props, 1000208006)
+  store(u32, props + 32, 8)
+  store(ptr, props + 40, timings)
+  if past_timing(f(gpu, e_past_timing), dev(gpu), info, props) < 0 { return }
+  let n = min(load(u32, props + 32), 8)
+  for i in 0..n bound 8 {
+    let t = timings + u64(i) * 72
+    let st = load(ptr, t + 40)
+    if load(u32, t + 32) > 0 and load(u32, st) == 4 and load(u64, st + 8) != 0 {
+      let o = load(u32, gpu + scanouts)
+      let at = gpu + scanned + u64(o & 63) * 16
+      store(u64, at, load(u64, t + 16))
+      store(u64, at + 8, load(u64, st + 8))
+      store(u32, gpu + scanouts, wrap(o + 1))
+    }
+  }
 }
 
 fn destroy_chain(gpu: ptr, k: u32) {
@@ -881,6 +974,20 @@ export fn present(host: Host, gpu: ptr) -> u32 {
     store(ptr, fence_info + 24, fence)
     next = fence_info
   }
+  let timing_info = stack(48)
+  zero(timing_info, 48)
+  let timings = stack(32)
+  zero(timings, 32)
+  if (feats & 16) != 0 {
+    store(u32, timing_info, 1000208004)
+    store(u64, timing_info + 32, load(u64, c + c_domain))
+    store(u32, timing_info + 40, 4)                // IMAGE_FIRST_PIXEL_OUT
+    store(u32, timings, 1000208003)
+    store(ptr, timings + 8, next)
+    store(u32, timings + 16, 1)
+    store(ptr, timings + 24, timing_info)
+    next = timings
+  }
   if (feats & 1) != 0 {
     store(u32, pid, 1000479001)
     store(ptr, pid + 8, next)
@@ -941,6 +1048,7 @@ export fn present(host: Host, gpu: ptr) -> u32 {
       }
     }
   }
+  if (feats & 16) != 0 { poll_scanout(gpu, c) }
   // a retiring swapchain whose last present has been waited on is the worker's to destroy
   for j in 0..4 {
     let o = chain(gpu, u32(j))
