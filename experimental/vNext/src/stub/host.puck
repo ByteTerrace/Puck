@@ -600,7 +600,7 @@ fn checkpoint(world: ptr, from: ptr, digest: ptr) -> u32 {
   return if code == 4 then 1 else code
 }
 
-// Three for each world the node plays, at the least: a save being written and the two its line names (law stub/save-room).
+// Three for each world the node plays, at the least: a save being written and the two its line names.
 const saves_most: u32 = 32
 fn saved_at(i: u32) -> ptr { return load(ptr, address(saves)) + u64(min(i, saves_most - 1)) * 104 }
 

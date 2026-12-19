@@ -134,7 +134,7 @@ is said with its refusal, and the world resumes after the one it continued, or d
 ## Saved as it plays
 
 A world of devices is saved once a minute (`spec/release.md` §4). The tick thread copies its arena into the saves pool between two ticks (`save_play`; 4 MiB in 0.2 ms
-on a Surface Laptop 5, law `measure/save-copy`), the worker having committed room for the largest arena that plays, and the save thread hands the copy to
+on a Surface Laptop 5), the worker having committed room for the largest arena that plays, and the save thread hands the copy to
 `host.save`. `saver.word` says whose the copy is: 0 free, 1 to be stored, 2 the stub writes the record with it, 3 answered. The tick thread takes the answer, and the world goes
 on from that checkpoint. `run` does not wait for the save thread, which may be in a slow write: it takes back a copy at 1 and waits for one at 2 (`end_saves`).
 

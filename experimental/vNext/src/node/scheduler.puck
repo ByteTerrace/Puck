@@ -154,11 +154,11 @@ const worlds_most: u32 = 4
 const kept_most: u64 = 16777216      // a recording's bytes: 19 a tick at rest and 29 with a stick, so over two and a half hours of play at 60 ticks
 // How long a world's start asks again for what cannot be had now (spec/input.md §4, Resume), and how often: longer than the 10 s that Defender's
 // cloud check holds a file (learn.microsoft.com: configure-cloud-block-timeout-period-microsoft-defender-antivirus).
+const start_patience: u64 = 15000000000
+const start_pause: u64 = 250000000
 // How often a world that plays is saved: what a crash may cost a player.
 const save_every: u64 = 60000000000
 const saved_first: u64 = 64          // where an arena lies in the saves pool; its header ends there
-const start_patience: u64 = 15000000000
-const start_pause: u64 = 250000000
 // How long a node in which no world can start runs before it calls itself healthy (spec/release.md §4).
 const proof: u64 = 5000000000
 const never: u64 = 0xffffffffffffffff
@@ -1508,7 +1508,6 @@ fn checkpointed(host: Host, w: &World, g: &Generation) {
   }
 }
 
-// The worker's thread, until stop. It stays the export after run: run asks for it by that ordinal.
 // ---- a world's play saved as it goes (spec/release.md §4)
 
 fn saves() -> ptr { return load(ptr, address(pools) + 64) }
@@ -1608,6 +1607,7 @@ fn saves_room(host: Host, node: &State) {
   let was = exchange(u64, address(node.saver.room), need)
 }
 
+// The worker's thread, until stop. It stays the export after run: run asks for it by that ordinal.
 export fn worker(host: Host, node: &State, argument: u64) -> u32 {
   while node.control == Control.run bound 4294967295 {
     let rung = node.work

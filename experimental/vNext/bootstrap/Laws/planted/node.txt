@@ -208,3 +208,42 @@ in: src/std/xxh3.puck
 - if count <= 128 {
 + if count < 128 {
 laws: xxh3/ std/ node/
+
+bug: a world is saved every two minutes
+in: src/node/scheduler.puck
+- const save_every: u64 = 60000000000
++ const save_every: u64 = 120000000000
+laws: node/save
+
+bug: a world goes on from the save before its last
+in: src/node/scheduler.puck
+- Bytes.copy(address(w.from), address(node.saver.name), 32)
++ Bytes.copy(address(w.from), address(node.saver.from), 32)
+laws: node/save
+
+bug: a save has the last block of the one before
+in: src/node/scheduler.puck
+- Bytes.copy_wide(saves() + saved_first, arena(&g), u64(g.arena))
++ Bytes.copy_wide(saves() + saved_first, arena(&g), wrap(u64(g.arena) - 4096))
+laws: node/save
+
+bug: a quit waits for a save that is being stored
+in: src/node/scheduler.puck
+- if swap_if(u32, address(node.saver.word), 1, 0) == 1 { return }
+-   while add(u32, address(node.saver.word), 0) == 2 bound
++ while wrap(add(u32, address(node.saver.word), 0) - 1) < 2 bound
+laws: node/save
+
+bug: a replay is saved as if it were played
+in: src/node/scheduler.puck
+- or not Bytes.blank(address(node.worlds[i].recording), 32) { continue }
+-     if node.worlds[i].save_at < at {
++ { continue }
++     if node.worlds[i].save_at < at {
+laws: node/save
+
+bug: a world that cannot be saved says so each minute
+in: src/node/scheduler.puck
+- if answer == 1 and w.save_failed == 0 {
++ if answer == 1 {
+laws: node/save

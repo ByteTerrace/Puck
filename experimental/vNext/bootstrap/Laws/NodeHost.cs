@@ -68,22 +68,32 @@ public static unsafe class DeviceRing {
 /// HostTable, which the laws run the node through.
 /// </summary>
 public sealed unsafe class StubCode : IDisposable {
-    static readonly Shared<IReadOnlyList<Pir.Module>> Modules = new("the stub's modules", () => {
-        var c = new Session().Compile([.. StubLaws.Sources.Select(f => Files.Read(Path.Combine(Paths.Root, "src"), f))], false);
+    static readonly Shared<IReadOnlyList<Pir.Module>> Modules = new("the stub's modules", () => Compiled(f => Files.Read(Path.Combine(Paths.Root, "src"), f)));
+    static readonly Shared<Func<Native>> Plain = new("the stub's code", () => Linked(Modules.Value));
+    /// <summary>The same with each step that changes the disk given to a law first (<see cref="StubLaws.WatchedOs"/>).</summary>
+    static readonly Shared<Func<Native>> Watched = new("the stub's code, watched", () => Linked(Compiled(f => Path.GetFileName(f) == "os.puck" ? new Source("stub/os.puck", StubLaws.WatchedOs()) : Files.Read(Path.Combine(Paths.Root, "src"), f))));
+
+    static IReadOnlyList<Pir.Module> Compiled(Func<string, Source> read) {
+        var c = new Session().Compile([.. StubLaws.Sources.Select(read)], false);
         Assert.True(c.Succeeded, $"the stub compiles:\n{string.Join("\n", c.Diagnostics)}");
         return [c.Modules["Host"].Pir!, .. c.Modules.Values.Where(m => m.Name != "Host" && m.Name != "Stub" && m.Pir is not null).Select(m => m.Pir!)];
-    });
+    }
 
     /// <summary>The stub's modules but its entry, for a law that enters one of them alone.</summary>
     internal static IReadOnlyList<Pir.Module> AllModules => Modules.Value;
 
-    readonly Native code = Native.Link(Modules.Value, ["table", "begin", "Cas.open_object", "Cas.drop", "Cas.keep", "Cas.put", "Cas.failure", "Pool.init", "Map.map", "Map.unmap", "Map.export_address", "Os.release"]);
+    static Func<Native> Linked(IReadOnlyList<Pir.Module> modules) => Native.Linked(modules, ["table", "begin", "Cas.open_object", "Cas.drop", "Cas.keep", "Cas.put", "Cas.failure", "Pool.init", "Map.map", "Map.unmap", "Map.export_address", "Os.release"]);
+    readonly Native code;
     readonly nint directory;
 
     /// <summary>The HostTable as the stub makes it, read-only, over a store directory.</summary>
     public nint Table { get; }
 
-    public StubCode(string store, ulong codePool) {
+    public StubCode(string store, ulong codePool, nint watcher = 0) {
+        code = (watcher == 0 ? Plain : Watched).Value();
+        if (watcher != 0) {
+            *(nint*)code.Cell("Os.watcher") = watcher;
+        }
         directory = Marshal.StringToHGlobalAnsi(store.Replace('\\', '/'));
         Table = (nint)Call("table", directory);
         Assert.True(Table != 0, "the stub makes its HostTable");
@@ -228,7 +238,9 @@ public sealed unsafe class NodeHost : IDisposable {
     static NodeHost? current;
     static readonly Shared<Native> Doors = new("the laws' HostTable entries", MakeDoors);
 
-    public StoreDirectory Store { get; } = new();
+    public StoreDirectory Store { get; }
+    readonly bool lent;
+    readonly Func<string, string, string, uint>? disk;
     readonly StubCode stub;
     readonly Dictionary<Digest, byte[]> aliases = [];
     readonly Dictionary<nint, int> views = [];
@@ -269,11 +281,14 @@ public sealed unsafe class NodeHost : IDisposable {
         }
     }
 
-    public NodeHost(WorldProduct product, IEnumerable<KeyValuePair<Digest, byte[]>> products, bool realTime = false) {
+    /// <param name="store">The store another node had, which stays when this one ends; a new one unless given.</param>
+    /// <param name="disk">Asked before each step of the stub's that changes the disk (<see cref="StubLaws.WatchedOs"/>): what it is, and its paths.</param>
+    public NodeHost(WorldProduct product, IEnumerable<KeyValuePair<Digest, byte[]>> products, bool realTime = false, StoreDirectory? store = null, Func<string, string, string, uint>? disk = null) {
         real = realTime;
+        (Store, lent, this.disk) = (store ?? new(), store is not null, disk);
         plan = product.Plan;
         Store.Put(products);
-        stub = new StubCode(Store.Path, plan.Budget.Pools.Single(p => p.Name == "code").Bytes);
+        stub = new StubCode(Store.Path, plan.Budget.Pools.Single(p => p.Name == "code").Bytes, disk is null ? 0 : Doors.Value.Body("step"));
         var name = Store.Put(plan.Encode()).Bytes.ToArray();
         fixed (byte* n = name) {
             ulong handle = 0, length = 0;
@@ -544,23 +559,21 @@ public sealed unsafe class NodeHost : IDisposable {
         ["thread"] = (nint)(delegate* unmanaged<uint, ulong, ulong, uint>)&OnThread, ["wait"] = (nint)(delegate* unmanaged<nint, uint, ulong, uint>)&OnWait,
         ["wake"] = (nint)(delegate* unmanaged<nint, uint, void>)&OnWake,
         ["sym"] = (nint)(delegate* unmanaged<nint, nint, nint>)&OnSym,
-        ["save"] = (nint)(delegate* unmanaged<nint, nint, nint, ulong, nint, nint, uint>)&OnSave,
+        ["step"] = (nint)(delegate* unmanaged<nint, nint, nint, ulong, uint>)&OnStep,
     });
 
-    /// <summary>Runs on the node's save thread, with a copy to store, before the stub has it.</summary>
-    public Action? Saving { get; set; }
-
+    /// <summary>A step of the stub's watched os module.</summary>
     [UnmanagedCallersOnly]
-    static uint OnSave(nint body, nint from, nint snapshot, ulong count, nint wanted, nint name) => Try(h => {
-        h.Saving?.Invoke();
-        return (uint)h.stub.Host("save", body, from, snapshot, (long)count, wanted, name);
+    static uint OnStep(nint what, nint path, nint to, ulong count) => current is null ? 0 : Try(h => {
+        static string Text(nint p) => p == 0 ? "" : Marshal.PtrToStringUTF8(p)!;
+        return h.disk!(Text(what), count == 0 ? Text(path) : Encoding.UTF8.GetString((byte*)path, (int)count), Text(to));
     }, 1u);
 
-    /// <summary>For each given entry, a Puck function of its signature that calls C# through the platform's convention.</summary>
+    /// <summary>For each given entry, a Puck function of its signature that calls C# through the platform's convention; and for the watcher's step.</summary>
     static Native MakeDoors() {
         var conv = Native.Platform == Convention.Win64 ? "win64" : "sysv";
         var (externs, functions) = (new StringBuilder(), new StringBuilder());
-        foreach (var (name, text) in HostTable.Entries.Where(e => Given.Value.ContainsKey(e.Name))) {
+        foreach (var (name, text) in HostTable.Entries.Where(e => Given.Value.ContainsKey(e.Name)).Append(("step", "fn(ptr,ptr,ptr,u64)->u32"))) {
             var s = Signature.Parse(text);
             var types = s.Args.Select(a => a.ToString().ToLowerInvariant()).ToList();
             var result = s.Result is { } r ? r.ToString().ToLowerInvariant() : "";
@@ -738,6 +751,8 @@ public sealed unsafe class NodeHost : IDisposable {
         stub.Dispose();
         Native.Memory.Free(arena, plan.ArenaSize);
         Native.Memory.Free(table, 4096);
-        Store.Dispose();
+        if (!lent) {
+            Store.Dispose();
+        }
     }
 }
