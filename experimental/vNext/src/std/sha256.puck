@@ -27,7 +27,7 @@ const initial: [u32; 8] = [
 
 /// Takes the whole blocks of 64 bytes that `data` begins with into the hash's words, and gives what is over.
 export fn compress(words: &[u32; 8], data: [u8]) -> [u8] {
-  if Cpu.features() & 1 == 1 { return by_instruction(words = words, data = data) }
+  if Cpu.features() & Cpu.Features.sha != Cpu.Features.none { return by_instruction(words = words, data = data) }
   return by_word(words = words, data = data)
 }
 
@@ -78,7 +78,7 @@ export fn by_word(words: &[u32; 8], data: [u8]) -> [u8] {
   return rest
 }
 
-/// `compress` by the SHA extensions. Only where `Cpu.features` has bit 0: elsewhere it faults.
+/// `compress` by the SHA extensions. Only where `Cpu.features` has `Cpu.Features.sha`: elsewhere it faults.
 export fn by_instruction(words: &[u32; 8], data: [u8]) -> [u8] {
   // They hold the words as (f, e, b, a) and (h, g, d, c), and make two rounds and four words of the schedule at a time (Gulley et al., Intel SHA
   // Extensions, 2013).

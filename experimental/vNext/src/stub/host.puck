@@ -481,7 +481,7 @@ fn spawn(product: ptr, arguments: ptr, length: u64) -> u32 { return 0 }
 fn install(manifest: ptr, sequence: u64) -> u32 { return 1 }
 
 // 26 cpu: what the processor has beyond the x86-64-v3 floor.
-fn cpu() -> u64 { return Cpu.features() }
+fn cpu() -> u64 { return u64(Cpu.features()) }
 
 // This stub runs as the install record's trial (the selector started it with --trial).
 export fn mark_trial(record: ptr, count: u64) {
