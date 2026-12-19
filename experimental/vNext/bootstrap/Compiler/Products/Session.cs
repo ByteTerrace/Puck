@@ -40,6 +40,33 @@ public sealed class Session {
     /// <summary>Compiles the sources; <paramref name="compose"/> also plans their worlds. Nothing is accepted yet.</summary>
     public Compiled Compile(IReadOnlyList<Source> sources, bool compose, Stages? stages = null) => Compile(sources, compose, stages, false);
 
+    /// <summary>
+    /// The sources with each old form of the language written as it is now (<c>puckc convert</c>), and what is wrong with them after that. Only what the
+    /// checker knows is written: an argument's name where it found the function. All of it at once, so a source is read and checked twice, whatever its size.
+    /// </summary>
+    public static (IReadOnlyList<Source> Sources, IReadOnlyList<Diagnostic> Left) Convert(IReadOnlyList<Source> sources) {
+        var rewritten = new Dictionary<(Source Source, Span Of, string Code), Edit[]>();
+        new Session { rewritten = rewritten }.Check(sources);
+        var edits = rewritten.SelectMany(r => r.Value.Select(e => (r.Key.Source, r.Key.Of, Edit: e))).ToLookup(r => r.Source);
+        var now = sources.Select(s => edits[s].Any() ? new Source(s.Path, Rewrite(s.Text, edits[s].Select(e => (e.Of, e.Edit)))) : s).ToList();
+        return (now, new Session().Check(now).Diagnostics);
+    }
+
+    /// <summary>
+    /// A text with every edit made. Where several stand at one place, what ends there closes before anything opens, and of two parts that begin or end
+    /// together the larger is outside: <c>f(a + b ^ c)</c> becomes <c>f(x = (a + b) ^ c)</c>.
+    /// </summary>
+    static string Rewrite(string text, IEnumerable<(Span Of, Edit Edit)> edits) {
+        var (made, at) = (new System.Text.StringBuilder(), 0);
+        foreach (var (_, e) in edits.OrderBy(e => e.Edit.Span.Start).ThenBy(e => e.Edit.Span.Start == e.Of.Start).ThenBy(e => e.Edit.Span.Start == e.Of.Start ? -e.Of.Length : e.Of.Length)) {
+            made.Append(text, at, e.Span.Start - at).Append(e.Text);
+            at = e.Span.End;
+        }
+        return made.Append(text, at, text.Length - at).ToString();
+    }
+
+    Dictionary<(Source, Span, string), Edit[]>? rewritten;
+
     Compiled Compile(IReadOnlyList<Source> sources, bool compose, Stages? stages, bool checking) {
         stages ??= new Stages();
         var errors = new Diagnostics();
@@ -89,7 +116,7 @@ public sealed class Session {
             if (errors.Full) {
                 break;
             }
-            var d = new Diagnostics();
+            var d = new Diagnostics { Rewritten = rewritten };
             string[] failed = [.. modules.Keys.Where(m => !products.ContainsKey(m))];
             // What such a module exports is unknown here, so one that imports it is checked, for mistakes of its own, and not built.
             var unbuilt = broken || Checker.ImportsOf(modules[name]).Any(i => failed.Contains(i.Name));
@@ -121,7 +148,7 @@ public sealed class Session {
 
     (Tree, IReadOnlyList<Diagnostic>) Parse(Source s) {
         if (!parsed.TryGetValue((s.Path, s.Text), out var known)) {
-            var d = new Diagnostics();
+            var d = new Diagnostics { Rewritten = rewritten };
             known = (Parser.Parse(s, d), d.All);
             parsed.Add((s.Path, s.Text), known);
         }

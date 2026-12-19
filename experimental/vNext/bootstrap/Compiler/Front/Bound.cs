@@ -124,6 +124,8 @@ public sealed class FunctionSymbol(string name, Syntax syntax) {
     public Syntax Syntax { get; } = syntax;
     public List<Variable> Parameters { get; } = [];
     public Ty Result { get; set; } = Ty.None;
+    /// <summary>What a call names its arguments, in their order; null where it gives them by their places.</summary>
+    public Seq<string>? Names => Syntax.Positional ? (Seq<string>?)null : Parameters.Select(p => p.Name).ToArray();
     public bool Exported { get; init; }
     public Convention Inbound { get; set; } = Convention.Puck;
     public Seq<Statement> Body { get; set; } = Seq<Statement>.Empty;
@@ -138,7 +140,10 @@ public sealed class FunctionSymbol(string name, Syntax syntax) {
 }
 
 /// <summary>A function this module calls and does not define: an import's export, or a foreign one.</summary>
-public sealed record ExternalSymbol(string Name, Convention Convention, string? Library, string Symbol, string? Version, Seq<Ty> Parameters, Ty Result, bool Variadic, Effect Effect, Span Span);
+public sealed record ExternalSymbol(string Name, Convention Convention, string? Library, string Symbol, string? Version, Seq<Ty> Parameters, Ty Result, bool Variadic, Effect Effect, Span Span) {
+    /// <summary>What a call names its arguments, as <see cref="FunctionSymbol.Names"/> does.</summary>
+    public Seq<string>? Names { get; init; }
+}
 
 public sealed record FieldSymbol(Variable Variable, Seq<string> Was, Seq<UInt128>[] Default, Span Name, Span Type, Span All);
 public sealed record PushMemberSymbol(Variable Variable, Expr Value, Span Span);

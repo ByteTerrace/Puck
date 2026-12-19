@@ -554,6 +554,7 @@ public sealed partial class Checker {
         loops++;
         var statements = Statements(body, result);
         loops--;
+        before.Unsure |= flow.Unsure;
         flow = before;
         return statements;
     }
@@ -692,7 +693,7 @@ public sealed partial class Checker {
             return null;
         }
         if (call.Nodes[0] is { Kind: SyntaxKind.Name, Text: "store" }) {
-            if (!Counted(call, "store", 3)) {
+            if (!Counted(call, "store", 3) || !ByName(call, "store", null)) {
                 return null;
             }
             var args = ArgumentsOf(call);
