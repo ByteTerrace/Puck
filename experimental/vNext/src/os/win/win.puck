@@ -1,6 +1,6 @@
 // Win32 on the platform thread. See Microsoft Learn, Managing Application State (WM_NCCREATE,
 // GWLP_USERDATA), WM_CHAR, XINPUT_STATE and XInputGetCapabilities. Vulkan uses VK_KHR_win32_surface.
-module Win implements Os
+raw module Win implements Os
 
 foreign win64 {
   fn module_handle(name: ptr) -> ptr

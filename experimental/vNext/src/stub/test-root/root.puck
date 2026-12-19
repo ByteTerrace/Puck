@@ -2,7 +2,7 @@
 // link it; a release stub never does. The root a stub trusts without a certificate (spec/release.md §0 and §2) is a
 // link-time module choice: a release link takes src/stub/root.puck, the owner's public key made by 'puck-channel root',
 // and this directory lies outside its sources, so without the owner's root a release link has no Root and is refused.
-module Root
+raw module Root
 
 const key: [u8; 97] = [
   4, 248, 94, 181, 142, 12, 74, 13, 127, 189, 112, 112, 231, 162, 115, 38, 225, 233, 248, 109, 102, 238, 70, 33, 162,

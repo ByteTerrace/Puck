@@ -184,6 +184,7 @@ public sealed class PassSymbol(string name) {
 
 /// <summary>A checked module: everything lowering, the interface and the composer read.</summary>
 public sealed class ModuleSymbol(string name, Syntax syntax) {
+    public bool Raw { get; } = syntax.Child(SyntaxKind.Raw) is not null;
     public string Name { get; } = name;
     public Syntax Syntax { get; } = syntax;
     public Source Source => Syntax.Tree.Source;

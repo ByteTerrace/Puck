@@ -5,7 +5,7 @@
 // refused (FRM02). It also owns a buffer in the machine's memory, with room for a present slot's bytes for each frame in flight: the frame thread
 // copies them as they are, and the shaders take them apart. A frame program is prepared into the slot the frame does not draw and taken at a frame
 // boundary, so nothing the frame thread reads is rewritten under execute.
-module Drawing
+raw module Drawing
 import Bytes
 import Device
 import Presents

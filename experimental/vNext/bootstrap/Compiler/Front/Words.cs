@@ -50,7 +50,7 @@ public sealed partial class Words {
     // ---- the comments
 
     // The last export's trailing words belong to that export. The module ends its own line before its first item.
-    static int AfterHead(Syntax item) => item.Kind == SyntaxKind.Module && item.Nodes.FirstOrDefault() is { Tree: not null } first ? first.First : item.End;
+    static int AfterHead(Syntax item) => item.Kind == SyntaxKind.Module && item.Nodes.FirstOrDefault(n => n.Kind is not (SyntaxKind.Raw or SyntaxKind.Takes)) is { Tree: not null } first ? first.First : item.End;
 
     /// <summary>The lines of <c>///</c> before a token: those that end the line before it, then each run of lines above it.</summary>
     static IEnumerable<(bool Beside, List<Span> Lines)> Comments(Tree tree, int token) {

@@ -1,6 +1,6 @@
 // Which world a saved thing is of (spec/input.md §1), and the two that begin by saying so: a checkpoint and a recording. The stub, the node and
 // the install record have them from here. None of them holds the WorldId beside what it is made of, so none can contradict itself.
-module Identities
+raw module Identities
 import Bytes
 import Sha256
 

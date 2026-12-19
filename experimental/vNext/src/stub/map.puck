@@ -6,7 +6,7 @@
 //   0 the image's verified bytes (ptr)   8 their length (u64)   16 the base (ptr)   24 the extent (u64)
 //   32 the entry's offset in the plan (u64)   40 the data cells' page (ptr, null if none)   48 the plan (ptr)
 //   56 whether its unwind rows are registered (u32)
-module Map
+raw module Map
 import Os
 import Cas
 import Pkm
@@ -17,7 +17,7 @@ import Pool
 fn entry(mapping: ptr, i: u32) -> ptr { return mapping + 64 + u64(i) * 64 }
 
 // Maps the plan's code; 0 with the mapping's address at out, else the refusal's PKM number (20 for bytes that do not
-// hash to their name, 21 to 23 for a slot, 1 to 13 from an image), 100 when the OS gives no pages, or 101 when the code
+// hash to their name, 21 to 23 for a slot, 24 for a raw world image, 1 to 13 from an image), 100 when the OS gives no pages, or 101 when the code
 // pool has no room for an extent (spec/abi.md §5; the node reports it as BUD04).
 export fn map(root: ptr, plan: ptr, out: ptr) -> u32 {
   let n = Plan.code_count(plan = plan)
@@ -38,6 +38,9 @@ export fn map(root: ptr, plan: ptr, out: ptr) -> u32 {
     let image = load(ptr, e)
     let refusal = Pkm.check(image = image, length = load(u64, e + 8))
     if refusal != 0 { return failed(mapping = mapping, opened = i + 1, refusal = refusal) }
+    if load(u32, plan + 8) == 1 and Pkm.raw(image = image) {
+      return failed(mapping = mapping, opened = i + 1, refusal = 24)
+    }
     if Plan.slot_count(plan = plan, entry = at) != Pkm.imports(image = image) {
       return failed(mapping = mapping, opened = i + 1, refusal = 21)
     }

@@ -190,7 +190,7 @@ public sealed class Bindings {
             // A name is the one in C without its Vk, vk or VK_. A value's name leaves out its type's, and is in small letters; one that would begin with a
             // digit keeps the last word before it, as type_2d. A set's none is ours where the registry names no zero. A structure the engine does not read is
             // words of its size, named beside them. A union is the one member the engine uses, which has all of its size.
-            module Vk
+            raw module Vk
 
 
             """);
