@@ -19,34 +19,7 @@ public sealed unsafe partial class WinDesk : IDisposable {
         public override string ToString() => $"{Kind}:{Code}@{Device}={Value}";
     }
 
-    /// <summary>
-    /// This session's desktop, for a law whose program opens a window: laws of several checkouts run at once on one machine, and
-    /// each would cover another's window or take the foreground from it. Held until disposed, on one thread.
-    /// </summary>
-    public static IDisposable Turn() {
-        if (!OperatingSystem.IsWindows()) {
-            return new Held(null);
-        }
-        var desktop = new Mutex(false, "puck-vnext-laws-desktop");
-        try {
-            if (!desktop.WaitOne(TimeSpan.FromMinutes(5))) {
-                desktop.Dispose();
-                throw new LawFailure("not run: the laws of another checkout kept the desktop for five minutes");
-            }
-        } catch (AbandonedMutexException) {
-            // its holder was killed; the desktop is free
-        }
-        return new Held(desktop);
-    }
-
-    sealed class Held(Mutex? desktop) : IDisposable {
-        public void Dispose() {
-            desktop?.ReleaseMutex();
-            desktop?.Dispose();
-        }
-    }
-
-    readonly IDisposable turn = Turn();
+    readonly IDisposable turn = Desktop.Turn();
     readonly Process process;
     readonly ConcurrentQueue<string> lines = new();
     readonly Point cursor;
@@ -94,9 +67,9 @@ public sealed unsafe partial class WinDesk : IDisposable {
     }
 
     /// <summary>The installed slice, as a player starts it: the Scheduler ticks it and gpu presents it.</summary>
-    public static WinDesk Slice(Compiled? other = null) {
+    public static WinDesk Slice(Compiled? other = null, Compiled? through = null, params string[] more) {
         Needs();
-        var node = MappedModules.Node.Value;
+        var node = through ?? MappedModules.Node.Value;
         var plan = node.Worlds.Single(w => w.World == "Windows").Plan;
         var slice = other ?? Slices.First;
         var world = slice.Worlds.Single().Plan;
@@ -108,7 +81,7 @@ public sealed unsafe partial class WinDesk : IDisposable {
         var id = store.Put(Encoding.ASCII.GetBytes(release.Text));
         File.WriteAllText(Path.Combine(store.Path, "install"),
             new InstallRecord("test", Digest.Of("active"u8), default, default, 0, id, 1, Seq<InstalledWorld>.Empty).Text);
-        return new("run", store.Path) { store = store };
+        return new(["run", store.Path, .. more]) { store = store };
     }
 
     static void Needs() {
@@ -168,6 +141,9 @@ public sealed unsafe partial class WinDesk : IDisposable {
     }
 
     public bool Foreground => GetForegroundWindow() == Window;
+
+    /// <summary>The title of the window that has the foreground.</summary>
+    public static string Foremost => Title(GetForegroundWindow());
 
     /// <summary>Clicks the window, which gives it the keyboard, and lets its events pass.</summary>
     public void Activate() {
@@ -244,10 +220,23 @@ public sealed unsafe partial class WinDesk : IDisposable {
         }
     }
 
+    public static int Monitors => GetSystemMetrics(80);     // SM_CMONITORS
+
+    /// <summary>How often DWM composes the desktop, in ms (DWM_TIMING_INFO's rateRefresh).</summary>
+    public static double Composition() {
+        var info = stackalloc uint[73];
+        info[0] = 292;
+        Assert.Equal(0, DwmGetCompositionTimingInfo(0, info), "DWM composition timing");
+        return 1000.0 * info[2] / info[1];
+    }
+
     public static bool Post(nint window, uint message) => PostMessageW(window, message, 0, 0) != 0;
 
     /// <summary>Whether the window's thread answers a message within half a second.</summary>
     public bool Answers => SendMessageTimeoutW(Window, 0, 0, 0, 2, 500, out _) != 0;
+
+    /// <summary>The store the program runs from, until this is disposed.</summary>
+    public StoreDirectory Store => store!;
 
     public void Close() {
         Assert.True(process.CloseMainWindow() && process.WaitForExit(5000), $"a close ends the program; its log: {string.Join(" | ", lines.TakeLast(5))}");
@@ -281,6 +270,8 @@ public sealed unsafe partial class WinDesk : IDisposable {
         return n > 0 ? new string(text, 0, n) : "one with no title";
     }
 
+    [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
+    [DllImport("dwmapi.dll")] static extern int DwmGetCompositionTimingInfo(nint window, uint* timing);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(nint window, uint* process);
     [DllImport("user32.dll")] static extern nint FindWindowExW(nint parent, nint after, char* kind, char* title);
     [DllImport("user32.dll")] static extern int GetClassNameW(nint window, char* text, int capacity);

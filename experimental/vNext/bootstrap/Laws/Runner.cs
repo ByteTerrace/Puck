@@ -53,6 +53,7 @@ public static class Runner {
             Console.WriteLine($"wrote {written} generated vector files under {Paths.Vectors}");
             return 0;
         }
+        _ = Scratch.Run;  // before any law, and before the lists of laws, so nothing finds the machine's temporary directory
         return Run(args, Discover(), Console.Out);
     }
 
@@ -122,6 +123,8 @@ public static class Runner {
             }
             var clock = Stopwatch.StartNew();
             var known = meter.Fixtures.Count;
+            // What was only passing through when the last law ended is gone by now, and the level falls with it.
+            floor = Math.Min(floor, meter.Held);
             var (took, aside, thrown) = meter.Watch(floor, law.Check);
             var left = 0L;
             if (took > largest.Took) {
@@ -135,6 +138,10 @@ public static class Runner {
                 (left, floor) = (settled - floor, settled);
             }
             try {
+                if (Desktop.Mine) {
+                    Desktop.LetGo();
+                    throw new LawFailure($"it still has the desktop; dispose its turn, on the thread that took it{(thrown is null ? "" : $" (and it failed: {thrown.Message})")}");
+                }
                 if (thrown is not null) {
                     System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(thrown);
                 }

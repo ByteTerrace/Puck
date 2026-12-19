@@ -74,7 +74,7 @@ public static partial class StubLaws {
             File.WriteAllBytes(Path.Combine(objects, id.ToString()), bytes);
         }
         if (test == 5) { Put(store, frame); }
-        using var turn = WinDesk.Turn();
+        using var turn = Desktop.Turn();
         var (exit, output) = RunProgram(Linked.Value, "plan", store, plan.Hash.ToString());
         Console.Write(output);
         NotCovered(output.Split('\n'));
@@ -189,7 +189,7 @@ public static partial class StubLaws {
         var (cycle, mode) = (r.Long(51200) / 1e6, r.Word(51208));
         // present n's row (gpu.puck, costs), in ms; a report that never came leaves 0
         var frames = Enumerable.Range(1, 300).Select(n => (Id: n, At: 12288 + (n - 1) * 128)).Where(f => r.Long(f.At) == (ulong)f.Id)
-            .Select(f => (f.Id, f.At, Start: r.Long(f.At + 64) / 1e6, Began: r.Long(f.At + 8) / 1e6, Drawn: r.Long(f.At + 48) / 1e6, Seen: r.Long(f.At + 56) / 1e6)).ToArray();
+            .Select(f => (f.Id, f.At, Start: r.Long(f.At + 64) / 1e6, Began: r.Long(f.At + 8) / 1e6, Drawn: r.Long(f.At + 48) / 1e6, Seen: r.Long(f.At + 56) / 1e6, Source: r.Word(f.At + 80))).ToArray();
         Assert.True(frames.Length >= 290, $"frames presented: {frames.Length} of 300");
         var gaps = frames.Zip(frames.Skip(1)).Select(p => (p.Second.Id, p.First.At, Ms: p.Second.Began - p.First.Began)).ToArray();
         var sorted = gaps.Select(g => g.Ms).Order().ToArray();
@@ -224,31 +224,50 @@ public static partial class StubLaws {
             Assert.True(Enumerable.Range(0, (int)r.Word(184)).Any(i => r.Word(6208 + 4 * i) == r.Word(176) && r.Long(6272 + 8 * i) == r.Long(168)),
                 "the swapchain advertised the chosen timing domain");
             Assert.True(mode != 0 && cycle is > 1 and < 100, $"the surface says what its display does: mode {mode}, {cycle} ms");
+        }
+        // Each frame's first pixel is by the clock the pacer used for it (spec/frame.md §6), which its record names: the surface's
+        // first pixels while they pass the check, else present_wait2's returns. Motion is judged by that clock.
+        if ((r.Features & 17) == 0) {
+            throw new LawFailure("not run: the surface gives neither first pixels (present timing) nor present_wait2, so no clock judges motion");
+        }
+        {
             var seen = frames.Where(f => f.Seen != 0).ToArray();
-            var steps = seen.Zip(seen.Skip(1)).Where(p => p.First.Id + 1 == p.Second.Id).Select(p => (p.Second.Id, Pixel: p.Second.Seen - p.First.Seen, Time: p.Second.Start - p.First.Start)).ToArray();
+            string[] clocks = ["nothing", "IMAGE_FIRST_PIXEL_OUT", "present_wait2's returns"];
+            Console.WriteLine($"clock: {string.Join(", ", seen.GroupBy(f => f.Source).OrderBy(g => g.Key).Select(g => $"{(g.Key < clocks.Length ? clocks[g.Key] : $"source {g.Key}")} for {g.Count()} frames"))}");
+            Assert.True(seen.Length > 0, "the pacer's clock timed frames");
+            var steps = seen.Zip(seen.Skip(1)).Where(p => p.First.Id + 1 == p.Second.Id && p.First.Source == p.Second.Source)
+                .Select(p => (p.Second.Id, Pixel: p.Second.Seen - p.First.Seen, Time: p.Second.Start - p.First.Start, p.Second.Source)).ToArray();
             var pixel = steps.Select(s => s.Pixel).Order().ToArray();
             var latency = seen.Where(f => !Settling(f.Id)).Select(f => f.Seen - f.Start).Order().ToArray();
             var cost = frames.Where(f => f.Drawn != 0).Select(f => f.Drawn - f.Start).Order().ToArray();
             // A moving thing is drawn where it is at its frame's start, so what the screen shows is uneven by the difference.
             var uneven = steps.Select(s => (s.Id, Ms: Math.Abs(s.Pixel - s.Time))).ToArray();
             var settled = uneven.Where(u => !Settling(u.Id)).Select(u => u.Ms).Order().ToArray();
-            var offGrid = pixel.Count(ms => Math.Abs(ms / cycle - Math.Round(ms / cycle)) > 0.05);
+            var offGrid = steps.Where(s => s.Source == 1).Count(s => Math.Abs(s.Pixel / cycle - Math.Round(s.Pixel / cycle)) > 0.05);
             Console.WriteLine($"cost, due start to drawn: median {At(cost, 0.5):F3} ms, p95 {At(cost, 0.95):F3}, max {At(cost, 1):F3}; " +
                 $"latency, due start to first pixel: min {At(latency, 0):F2} ms, median {At(latency, 0.5):F2}, worst {At(latency, 1):F2}");
-            Console.WriteLine($"first pixels: {seen.Length} reported (domain {r.Word(176)}, {r.Word(184)} offered), apart median {At(pixel, 0.5):F3} ms, max {pixel[^1]:F3}, {offGrid} not whole refreshes; " +
-                $"motion uneven by median {At(settled, 0.5):F3} ms, worst {At(settled, 1):F3}, and within {Settled} frames of the first or a handover worst {uneven.Max(u => u.Ms):F3} ({string.Join(" ", uneven.Where(u => u.Ms > 1).Select(u => $"{u.Id}:{u.Ms:F1}"))})");
+            Console.WriteLine($"first pixels: {seen.Length} timed (domain {r.Word(176)}, {r.Word(184)} offered), apart median {At(pixel, 0.5):F3} ms, max {At(pixel, 1):F3}, {offGrid} not whole refreshes; " +
+                $"motion uneven by median {At(settled, 0.5):F3} ms, worst {At(settled, 1):F3}, and within {Settled} frames of the first or a handover worst {(uneven.Length == 0 ? 0 : uneven.Max(u => u.Ms)):F3} ({string.Join(" ", uneven.Where(u => u.Ms > 1).Select(u => $"{u.Id}:{u.Ms:F1}"))})");
             foreach (var u in uneven.Where(u => u.Ms > 1 && !Settling(u.Id))) {
                 var f = frames.Single(f => f.Id == u.Id);
                 var skips = r.Word(f.At + 72);
                 Console.WriteLine($"uneven: present {u.Id} by {u.Ms:F1} ms, drawn {f.Drawn - f.Start:F2} ms after its start, seen after {f.Seen - f.Start:F2}, its lead {r.Word(f.At + 76) / 1e6:F2}" +
                     (skips > 0 ? $"; the pacer skipped {skips} before it" : ""));
             }
-            Assert.True(steps.Length > 250, $"first pixels of consecutive frames: {steps.Length}");
-            Assert.True(latency[0] > 0 && latency[^1] < 500, "a first pixel follows its frame's start");
-            Assert.True(mode != 1 || offGrid == 0, $"a fixed display refreshes by whole cycles ({offGrid} intervals did not)");
             var stalls = gaps.Count(g => g.Ms > target * 1.5 && !Settling(g.Id));
-            if (stalls > 0 || At(settled, 1) >= 1) {
-                fault = $"{stalls} starts over 1.5 targets after the last, motion uneven by {At(settled, 1):F1} ms at worst";
+            if (steps.Length > 250) {
+                Assert.True(latency[0] > 0 && latency[^1] < 500, "a first pixel follows its frame's start");
+                Assert.True(mode != 1 || offGrid == 0, $"a fixed display's trusted first pixels are whole cycles apart ({offGrid} intervals were not)");
+                if (stalls > 0 || At(settled, 1) >= 1) {
+                    fault = $"{stalls} starts over 1.5 targets after the last, motion uneven by {At(settled, 1):F1} ms at worst";
+                }
+            } else {
+                // Neither clock passed its check for most frames (spec/frame.md §6, the third rank): what the screen showed is not
+                // measured, so the starts are judged alone.
+                Console.WriteLine($"motion: not measured, {seen.Length} frames timed by a clock that passed its check; the starts alone are judged");
+                if (stalls > 0) {
+                    fault = $"{stalls} starts over 1.5 targets after the last, with no clock";
+                }
             }
         }
         Assert.Equal(r.Word(156), r.Word(212), "no failed present except OUT_OF_DATE on resize");

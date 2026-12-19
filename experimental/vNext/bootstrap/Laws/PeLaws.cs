@@ -411,6 +411,7 @@ public static partial class PeLaws {
         }
     }
 
+    // Where the machine's owner has Defender pass over the checkout this shows nothing, and Defender tells only an administrator whether it does.
     [Law("pe/defender")]
     public static void Defender() {
         if (!OperatingSystem.IsWindows()) {
@@ -455,8 +456,7 @@ public static partial class PeLaws {
     }
 
     static string Emit(string name, ExecutableImage image) {
-        var dir = Path.Combine(AppContext.BaseDirectory, "pe", name);
-        Directory.CreateDirectory(dir);
+        var dir = Scratch.Fresh(Path.Combine("pe", name));
         var path = Path.Combine(dir, "hello.exe");
         File.WriteAllBytes(path, PeWriter.Write(image));
         return path;

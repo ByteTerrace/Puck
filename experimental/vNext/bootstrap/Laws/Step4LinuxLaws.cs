@@ -16,6 +16,10 @@ public static partial class Step4LinuxLaws {
     [GeneratedRegex(@"^frames: (\d+) in (\d+) ms, call-to-call mean (\d+) us, longest (\d+) us, (\d+) over (?:one refresh by 1 ms|1\.5 targets); shown tick (\d+) pos (-?\d+) (-?\d+); extent (\d+)x(\d+) builds (\d+);")]
     private static partial Regex FrameReport();
 
+    // Up to the target and no further: what follows names the clock the pacer trusts, in as many words as there are clocks.
+    [GeneratedRegex(@"; display \w+ \d+ us, target (\d+) us, ")]
+    private static partial Regex PaceTarget();
+
     sealed record Report(int Frames, int Ms, int MeanUs, int LongestUs, int Late, ulong Tick, long X, long Y, int Width, int Height, int Builds);
 
     /// <summary>Another client of the X server, as a person dragging the window's frame is: it finds the node's window by its
@@ -98,6 +102,7 @@ public static partial class Step4LinuxLaws {
         using var pad = new OsLinuxLaws.Pad("puck step4 Steam Virtual Gamepad", 0x28DE, 0x11FF, 0, 255);
         OsLinuxLaws.Await(pad.Name);
         var lines = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        using var turn = Desktop.Turn();
         using var p = StubLaws.Start("run", store.Path);
         p.OutputDataReceived += (_, e) => { if (e.Data is { } l) { lines.Enqueue(l); } };
         p.BeginOutputReadLine();
@@ -181,37 +186,55 @@ public static partial class Step4LinuxLaws {
         Assert.True(mine.Any(l => l.StartsWith("1 of 1 laws hold", StringComparison.Ordinal)), $"under gamescope, {law} holds: {string.Join(" | ", mine.Where(l => l.StartsWith("FAIL", StringComparison.Ordinal)))}");
     }
     /// <summary>
-    /// The review point's replay on Linux: the golden trace's recording played through the real stub with the window up,
-    /// 'puck run <store> --play slice <recording>' over the Linux node plan and the slice composed by puckc. Every tick
+    /// The review point's replay, on Linux and Windows: the golden trace's recording played through the real stub with the window up,
+    /// 'puck run <store> --play slice <recording> --switch 301 <edit>' over this OS's node plan and the slice composed by puckc. Every tick
     /// line the node logs (world slice <id>: tick <t> chain <hex> state <hex>) is NodeLaws.Model's over the same real plans,
     /// in order and none missing, while the frame thread presents: its frame reports come during the replay at the
     /// display's rate.
     /// </summary>
     [Law("step4/replay", Slow = true)]
-    public static void Replay() {
-        if (!OperatingSystem.IsLinux() || string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY"))) {
-            throw new LawFailure("not run: slice step 4 on Linux needs Linux and an X server");
+    public static void Replay() => Replayed(MappedModules.Node.Value, "step4/replay");
+
+    static void Replayed(Puck.Compiler.Compiled node, string law) {
+        var windows = OperatingSystem.IsWindows();
+        if (!windows && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY"))) {
+            throw new LawFailure("not run: the replay's window needs an X server");
         }
-        var node = MappedModules.Node.Value;
+        using var turn = Desktop.Turn();
         Assert.True(node.Succeeded, string.Join("\n", node.Diagnostics));
-        var product = node.Worlds.Single(w => w.World == "Linux");
-        var first = Slices.First.Worlds.Single();
+        var product = node.Worlds.Single(w => w.World == (windows ? "Windows" : "Linux"));
+        var (first, constant) = (Slices.First.Worlds.Single(), Slices.Constant.Worlds.Single());
         using var store = new StoreDirectory();
-        store.Put(node.Products.Concat(Slices.First.Products));
+        store.Put(node.Products.Concat(Slices.First.Products).Concat(Slices.Constant.Products));
         store.Put(product.Plan.Encode());
         store.Put(first.Plan.Encode());
+        store.Put(constant.Plan.Encode());
         var zero = new string('0', 64);
-        var manifest = store.Put(System.Text.Encoding.ASCII.GetBytes($"puck-release 1\nchannel test\nsequence 1\nparent {zero}\nstub linux {zero} 0\nstub win {zero} 0\nnode linux {product.Plan.Hash} {product.Plan.Encode().Length}\nworld slice {first.Plan.Hash} {first.Plan.Encode().Length}\nsigner {zero}\nsignature ecdsa-p384-sha384 {new string('0', 192)}\n"));
+        var manifest = store.Put(System.Text.Encoding.ASCII.GetBytes($"puck-release 1\nchannel test\nsequence 1\nparent {zero}\nstub linux {zero} 0\nstub win {zero} 0\nnode {(windows ? "win" : "linux")} {product.Plan.Hash} {product.Plan.Encode().Length}\nworld slice {first.Plan.Hash} {first.Plan.Encode().Length}\nsigner {zero}\nsignature ecdsa-p384-sha384 {new string('0', 192)}\n"));
         var install = $"puck-install 1\nchannel test\nactive {Digest.Of("the active stub"u8)}\nprevious {zero}\ntrial {zero}\nattempts 0\nmanifest {manifest}\nsequence 1\n";
         File.WriteAllText(Path.Combine(store.Path, "install"), install);
         var recording = NodeLaws.Record(Slice.World, Trace.Ticks);
         var tape = recording.Encode();
         store.Put(tape);
         var id = Slice.World.ToString()[..8];
-        var model = NodeLaws.Model(Slice.World, recording, new NodeLaws.Leg(0, first, "0.004")).Skip(1).Select(s => $"world slice {id}: tick {s.Tick} chain {s.Chain} state {s.State}").ToList();
+        var seen = NodeLaws.Model(Slice.World, recording, new NodeLaws.Leg(0, first, "0.004"), new NodeLaws.Leg(Trace.SwitchAt, constant, "0.006"));
+        var model = seen.Skip(1).Select(s => $"world slice {id}: tick {s.Tick} chain {s.Chain} state {s.State}").ToList();
+        // The screen is read three times while the shape crosses the window along an edge, twice furthest apart before the switch and
+        // once at its fastest after; and once at the end, where the last tick stands.
+        var path = seen.Select(s => s.Tick == 0 ? (X: 0.0, Y: 0.0) : (X: BitConverter.ToInt64(s.After) / 65536.0, Y: BitConverter.ToInt64(s.After, 8) / 65536.0)).ToArray();
+        bool Crossing(int t) => Math.Min(Math.Abs(path[t].X), Math.Abs(path[t].Y)) < 0.8;
+        double Far(int a, int b) => Math.Max(Math.Abs(path[a].X - path[b].X), Math.Abs(path[a].Y - path[b].Y));
+        var pair = (from a in Enumerable.Range(60, 200) where Crossing(a) from b in Enumerable.Range(a + 1, 290 - a) where Crossing(b) orderby Far(a, b) descending select (a, b)).First();
+        var after = Enumerable.Range(320, 260).Where(Crossing).MaxBy(t => Far(t, t - 1));
+        var shots = new Dictionary<int, Picture?> { [pair.a] = null, [pair.b] = null, [after] = null, [Trace.Ticks] = null };
+        var looks = $"world slice {id}: tick ";
         var lines = new List<string>();
         var clock = Stopwatch.StartNew();
-        using (var p = StubLaws.Start("run", store.Path, "--play", "slice", Digest.Of(tape).ToString())) {
+        using (var p = StubLaws.Start("run", store.Path, "--play", "slice", Digest.Of(tape).ToString(), "--switch", Trace.SwitchAt.ToString(CultureInfo.InvariantCulture), constant.Plan.Hash.ToString())) {
+            Picture? Look() {
+                p.Refresh();
+                return windows ? Picture.OfWindow(p.MainWindowHandle) : Picture.OfProcess(p.Id);
+            }
             try {
                 while (clock.Elapsed < TimeSpan.FromSeconds(90)) {
                     var line = p.StandardOutput.ReadLineAsync();
@@ -219,7 +242,12 @@ public static partial class Step4LinuxLaws {
                         break;
                     }
                     lines.Add(line.Result);
+                    if (line.Result.StartsWith(looks, StringComparison.Ordinal) && int.Parse(line.Result.AsSpan(looks.Length, line.Result.IndexOf(' ', looks.Length) - looks.Length), CultureInfo.InvariantCulture) is var t && t < Trace.Ticks && shots.ContainsKey(t)) {
+                        shots[t] = Look();
+                    }
                     if (line.Result.Contains("its recording is played", StringComparison.Ordinal)) {
+                        Thread.Sleep(300);          // the last tick is on the screen, and nothing follows it
+                        shots[Trace.Ticks] = Look();
                         break;
                     }
                 }
@@ -231,6 +259,7 @@ public static partial class Step4LinuxLaws {
             }
         }
         var ticks = lines.Where(l => l.StartsWith($"world slice {id}: tick ", StringComparison.Ordinal)).ToList();
+        M2.Record($"slice-{first.Plan.Hash}-switch{Trace.SwitchAt}-{constant.Plan.Hash}", law, ticks, ("world plan", first.Plan.Hash.ToString()), ("switch", $"{Trace.SwitchAt} {constant.Plan.Hash}"), ("node plan", product.Plan.Hash.ToString()), ("recording", Digest.Of(tape).ToString()));
         var reports = lines.Select(l => FrameReport().Match(l)).Where(m => m.Success).Select(m => (Frames: int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture), MeanUs: int.Parse(m.Groups[3].Value, CultureInfo.InvariantCulture), LongestUs: int.Parse(m.Groups[4].Value, CultureInfo.InvariantCulture), Tick: ulong.Parse(m.Groups[6].Value, CultureInfo.InvariantCulture))).ToList();
         var device = lines.FirstOrDefault(l => l.Contains("RADV", StringComparison.Ordinal) || l.Contains("NVIDIA", StringComparison.Ordinal) || l.Contains("llvmpipe", StringComparison.Ordinal)) ?? "(no device line)";
         Console.WriteLine($"replay: {ticks.Count} tick lines of {model.Count} in {clock.Elapsed.TotalMilliseconds:F0} ms on {device}; frame reports {string.Join("; ", reports.Select(r => $"{r.Frames} frames to tick {r.Tick}, mean {r.MeanUs} us, longest {r.LongestUs} us"))}");
@@ -238,9 +267,44 @@ public static partial class Step4LinuxLaws {
         Assert.True(firstDiff.x.First is null, $"tick line {firstDiff.i + 1} is the model's: got '{firstDiff.x.First}', the model has '{firstDiff.x.Second}'");
         Assert.Equal(model.Count, ticks.Count, $"every tick of the replay, none missing; it said: {string.Join(" | ", lines.Where(l => !l.StartsWith($"world slice {id}: tick ", StringComparison.Ordinal)).Take(8))}");
         Assert.True(reports.Count >= 1, $"the window is up and presenting through the replay (a frame report every 300 frames); it said: {string.Join(" | ", lines.Where(l => !l.StartsWith($"world slice {id}: tick ", StringComparison.Ordinal)).Take(8))}");
-        Assert.True(reports.All(r => r.MeanUs is > 15_000 and < 18_500), $"frames come at the display's rate while it replays: means {string.Join(" ", reports.Select(r => r.MeanUs))} us");
+        // Each picture is the slice drawn at a moment of the model's: from ten ticks before it was asked for, since a frame shows the
+        // world a tick behind and waits in the driver's queue where nothing paces it, to four after; and at the end exactly the last
+        // tick. The shape moves some ten pixels a tick there, and a pixel and a half is the drawing's.
+        var moments = new List<string>();
+        foreach (var (tick, picture) in shots.OrderBy(s => s.Key)) {
+            Assert.True(picture is not null, $"the window's pixels at tick {tick}");
+            var middle = picture!.Shape;
+            Assert.True(middle is not null, $"the shape is in the picture taken at tick {tick} ({picture.Width}x{picture.Height})");
+            var (x, y) = middle!.Value;
+            var best = (from at in tick == Trace.Ticks ? [(double)tick] : Enumerable.Range(-80, 113).Select(k => tick + (k / 8.0))
+                let low = Math.Min((int)at, Trace.Ticks - 1)
+                let drawn = Picture.Drawn(path[low].X + ((path[low + 1].X - path[low].X) * (at - low)), path[low].Y + ((path[low + 1].Y - path[low].Y) * (at - low)), picture.Width, picture.Height)
+                where drawn is not null
+                select (At: at, Off: Math.Max(Math.Abs(drawn.Value.X - x), Math.Abs(drawn.Value.Y - y)), drawn.Value.X, drawn.Value.Y)).MinBy(m => m.Off);
+            Assert.True(best.Off <= 1.5, $"at tick {tick} the screen shows the shape at pixel {x:F1} {y:F1}, where the model draws it at {best.X:F1} {best.Y:F1} ({best.Off:F1} pixels off) at tick {best.At:F2}");
+            moments.Add($"tick {tick} shows {best.At:F2} at pixel {x:F1} {y:F1}, {best.Off:F2} off");
+        }
+        Console.WriteLine($"replay: the screen, {shots[Trace.Ticks]!.Width}x{shots[Trace.Ticks]!.Height}: {string.Join("; ", moments)}; switched at {Trace.SwitchAt}");
+        if (device.Contains("llvmpipe", StringComparison.Ordinal)) {
+            throw new LawFailure($"not run: {device} is a CPU implementation and nothing paces its frames; the {ticks.Count} ticks are the model's");
+        }
+        // Windows' desktop may be any: the pacer's target is its rate. With none the driver paces, and no frame may stall.
+        var said = lines.Where(l => FrameReport().IsMatch(l)).ToList();
+        Assert.True(said.All(l => PaceTarget().IsMatch(l)), $"each frame report says the pacer's target where this law reads it: {said.FirstOrDefault(l => !PaceTarget().IsMatch(l))}");
+        var targets = said.Select(l => int.Parse(PaceTarget().Match(l).Groups[1].Value, CultureInfo.InvariantCulture)).Where(t => t > 0).ToList();
+        if (windows && targets.Count == 0) {
+            Console.WriteLine("replay: the display says nothing, so the pacer had no target; the frames are judged by their own rate");
+            Assert.True(reports.All(r => r.MeanUs is > 1_000 and < 50_000 && r.LongestUs < 150_000), $"frames keep coming while it replays: means {string.Join(" ", reports.Select(r => r.MeanUs))} us, longest {string.Join(" ", reports.Select(r => r.LongestUs))} us");
+        } else {
+            var rate = windows ? targets[0] : 16_667;
+            Assert.True(reports.All(r => r.MeanUs > rate * 0.9 && r.MeanUs < rate * 1.11), $"frames come at the display's rate, {rate} us, while it replays: means {string.Join(" ", reports.Select(r => r.MeanUs))} us");
+        }
         Assert.Equal(install, File.ReadAllText(Path.Combine(store.Path, "install")), "a replay writes nothing in the install record");
     }
+
+    /// <summary>step4/replay on a gpu that says nothing of the display, as Intel's Windows driver: Os's cycle is the target, and no clock.</summary>
+    [Law("step4/replay-silent", Slow = true, Most = 144)]   // two nodes, the stub and the slice compiled, and the model of every tick
+    public static void ReplaySilent() => Replayed(WinDeskLaws.Silent(), "step4/replay-silent");
 
     /// <summary>step4/replay nested in gamescope, through its WSI layer, as SteamOS's Gaming Mode runs a game.</summary>
     [Law("step4/gamescope-replay", Slow = true)]

@@ -17,7 +17,7 @@ public static partial class StubLaws {
         if (!OperatingSystem.IsWindows()) {
             throw new LawFailure("not run: Windows TerminateProcess required");
         }
-        using var turn = WinDesk.Turn();
+        using var turn = Desktop.Turn();
         var (root, _, _) = NodeStore("kill-write");
         var random = new Random(2060);
         Digest? world = null;
@@ -129,7 +129,7 @@ public static partial class StubLaws {
         if (!OperatingSystem.IsWindows()) {
             throw new LawFailure("not run: Windows quit event required");
         }
-        using var turn = WinDesk.Turn();
+        using var turn = Desktop.Turn();
         var (a, b) = (StubA, StubB);
         foreach (var healthy in new[] { false, true }) {
             var (root, _, _) = NodeStore("quit-trial-" + healthy);

@@ -14,6 +14,9 @@ public static partial class VectorFiles {
         if (b.Worlds.Any(w => w.Switches.Count > 0)) {
             yield return V("switches", string.Join(' ', b.Worlds.Select(w => $"{w.Family}:{string.Join(',', w.Switches.Select(s => $"{s.Tick}@{s.Plan.ToString()[..8]}"))}")));
         }
+        if (b.Record) {
+            yield return V("record", "1");
+        }
         if (b.Worlds.Any(w => !w.Checkpoint.IsZero)) {
             yield return V("checkpoints", string.Join(' ', b.Worlds.Select(w => $"{w.Family}:{(w.Checkpoint.IsZero ? "genesis" : w.Checkpoint.ToString()[..8])}")));
         }
@@ -49,6 +52,8 @@ public static partial class VectorFiles {
         var cut = resumed.Encode()[..^32];
         PutU32(cut, 4, (uint)cut.Length);
         yield return RefusedBytes(D, "refuse-checkpoint-missing", cut, "ABI06", "the resumed slice's boot record without its checkpoint, its size agreeing", "the size is 264: no checkpoint follows the world");
+        yield return Accepted(D, "recording", (first with { Record = true }).Encode(), "the slice's node told to keep what its seat does", ReadBoot);
+        yield return Refused(D, "refuse-flags", bytes, b => PutU32(b, 92, 2), "ABI06", "a flag that is not defined", "the flags are 2");
         yield return Accepted(D, "no-worlds", (first with { Worlds = Seq<BootWorld>.Empty }).Encode(), "a node with no world to run", ReadBoot);
         yield return Refused(D, "refuse-version", bytes, b => PutU32(b, 0, 2), "ABI06", "a boot record of version 2", "the version is 2");
         yield return Refused(D, "refuse-size", bytes, b => PutU32(b, 4, 256), "ABI06", "a size that its one world does not fill", "the size is 256");

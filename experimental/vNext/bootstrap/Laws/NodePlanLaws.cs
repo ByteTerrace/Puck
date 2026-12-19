@@ -70,7 +70,7 @@ public static class NodePlanLaws {
     /// <summary>A node's head is written and read back beside a world's, so the next compose migrates from it.</summary>
     [Law("products/node-resumes")]
     public static void Resumes() {
-        var directory = Directory.CreateTempSubdirectory("puckc-node-").FullName;
+        var directory = Directory.CreateTempSubdirectory("node-").FullName;
         try {
             var made = Compile(new Session(), Fixture);
             Files.Write(directory, made);

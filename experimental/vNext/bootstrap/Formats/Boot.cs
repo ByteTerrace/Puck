@@ -25,11 +25,13 @@ public sealed record BootWorld(string Family, Digest Plan, Digest World, Digest 
 public sealed record Boot(BootReason Reason, uint RunOrdinal, ulong Sequence, Digest Manifest, Digest NodePlan, Seq<BootWorld> Worlds) {
     public const uint Version = 1;
     public const int HeaderSize = 96;
+    /// <summary>Whether each world of devices keeps what its seats do, and stores it as a recording when the node ends.</summary>
+    public bool Record { get; init; }
 
     public byte[] Encode() {
         var switches = Worlds.Sum(x => x.Switches.Count);
         var w = new ByteWriter().U32(Version).U32((uint)(HeaderSize + ((BootWorld.Size + Digest.Size) * Worlds.Count) + (BootSwitch.Size * switches))).U32((uint)Reason).U32(RunOrdinal)
-            .U64(Sequence).D(Manifest).D(NodePlan).U32(Worlds.Count).U32(0);
+            .U64(Sequence).D(Manifest).D(NodePlan).U32(Worlds.Count).U32(Record ? 1u : 0);
         foreach (var x in Worlds) {
             var family = Encoding.UTF8.GetBytes(x.Family);
             w.D(x.Plan).D(x.World).D(x.Recording).U32(family.Length).Bytes(family).Zeros(BootWorld.MostFamily - family.Length).U32((uint)x.Switches.Count);
@@ -63,7 +65,8 @@ public sealed record Boot(BootReason Reason, uint RunOrdinal, ulong Sequence, Di
         var sequence = r.U64("sequence");
         var (manifest, plan) = (r.D("manifest"), r.D("node plan"));
         var n = r.U32("world count");
-        r.Zeros(4, "boot record's reserved word", "ABI06");
+        var flags = r.U32("flags");
+        Require(flags <= 1, "flags", flags, "only bit 0 (record) is defined");
         var worlds = new List<BootWorld>();
         var counts = new List<uint>();
         for (var i = 0; i < n; i++) {
@@ -100,6 +103,6 @@ public sealed record Boot(BootReason Reason, uint RunOrdinal, ulong Sequence, Di
         for (var i = 0; i < n; i++) {
             worlds[i] = worlds[i] with { Checkpoint = r.D("world's checkpoint") };
         }
-        return new Boot((BootReason)reason, ordinal, sequence, manifest, plan, worlds.ToArray());
+        return new Boot((BootReason)reason, ordinal, sequence, manifest, plan, worlds.ToArray()) { Record = flags == 1 };
     }
 }

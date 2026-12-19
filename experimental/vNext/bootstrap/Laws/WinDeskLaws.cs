@@ -1,5 +1,7 @@
 using System.Diagnostics;
 
+using Puck.Formats;
+
 namespace Puck.Laws;
 
 /// <summary>src/os/win used as a person uses it: real mouse, keys and text, a pad plugged in and out, and the window dragged.</summary>
@@ -67,6 +69,28 @@ public static class WinDeskLaws {
         desk.Close();
     }
 
+    /// <summary>
+    /// The refresh of the display the window is on, from Windows, for the drivers whose Vulkan surface says nothing of it (Intel's).
+    /// DWM's own rate is the other witness, where the desk has one monitor. Windows has no call that says whether variable refresh
+    /// is on, so the mode is not known.
+    /// </summary>
+    [Law("os-win/display", Slow = true)]
+    public static void Display() {
+        using var desk = WinDesk.Watch();
+        Assert.True(desk.Wait(() => desk.Log.Any(l => l.StartsWith("display ", StringComparison.Ordinal)), 5000), $"Os answers; the log: {Last(desk)}");
+        var said = desk.Log.First(l => l.StartsWith("display ", StringComparison.Ordinal)).Split(' ');
+        double Number(int i) => double.Parse(said[i], System.Globalization.CultureInfo.InvariantCulture);
+        var cycle = 1000 * Number(2) / Number(1);
+        var dwm = WinDesk.Composition();
+        Console.WriteLine($"display: {said[1]}/{said[2]} a second, {cycle:F4} ms, variable {said[3]}; DWM composes every {dwm:F4} ms; {WinDesk.Monitors} monitor(s)");
+        Assert.True(cycle is > 1 and < 100, $"a cycle a display can have: {cycle} ms");
+        Assert.Equal("0", said[3], "Windows does not say whether variable refresh is on");
+        if (WinDesk.Monitors == 1) {
+            Assert.True(Math.Abs(cycle - dwm) < dwm / 500, $"the cycle is the desktop's to a fifth of a percent: {cycle} ms, and DWM's {dwm} ms");
+        }
+        desk.Close();
+    }
+
     // Windows gives a thread with a window others of its own, for input methods, and posts to them. A pump that asks for its own
     // window's messages alone leaves theirs in the queue, which holds 10,000: then nothing more can be posted to the thread.
     [Law("os-win/companions", Slow = true)]
@@ -93,11 +117,12 @@ public static class WinDeskLaws {
         using var desk = WinDesk.Watch();
         int[] Pumps() => [.. desk.Log.Where(l => l.StartsWith("pumps ", StringComparison.Ordinal)).Select(l => int.Parse(l.Split(' ')[1], System.Globalization.CultureInfo.InvariantCulture))];
         Assert.True(desk.Wait(() => Pumps().Length >= 3, 8000), "three seconds pass");
-        var shown = Pumps()[1..].Min();
+        // The best second of three: a busy machine can take some from any, and a timer left at 64 Hz gives 64 in every one.
+        var shown = Pumps()[1..].Max();
         desk.Show(6);
         var from = Pumps().Length;
         Assert.True(desk.Wait(() => Pumps().Length >= from + 3, 8000), "three more pass");
-        var minimized = Pumps()[(from + 1)..].Min();
+        var minimized = Pumps()[(from + 1)..].Max();
         Console.WriteLine($"pumps a second with 4 ms waits: {shown} shown, {minimized} minimized");
         Assert.True(shown > 150 && minimized > 150, $"a wait of 4 ms ends within about a millisecond of it: {shown} a second shown, {minimized} minimized");
         desk.Show(9);
@@ -193,6 +218,115 @@ public static class WinDeskLaws {
         desk.Close();
     }
 
+    /// <summary>
+    /// Slice step 4 on Windows: the installed slice through the real stub, moved by a seat's stick and seen on the screen. The
+    /// stick comes as raw events in the node's ring, after the arrow keys the law holds (Win/Driven.puck, added to Win), so it needs
+    /// no pad; step4/windows-pad is the same with one that XInput reads, through Win as it is.
+    /// </summary>
+    [Law("step4/windows", Slow = true, Most = 144)]  // two nodes, the stub and the slice compiled
+    public static void Step4() {
+        using var desk = WinDesk.Slice(through: Driven());
+        Moves(desk, () => desk.Key(0x27, true), () => desk.Key(0x27, false));
+    }
+
+    /// <summary>
+    /// The live input path and the deterministic one are the same world. The slice runs with --record while the stick moves it
+    /// (raw ring events, as in step4/windows) and is closed as a person closes it. Its checkpoint then holds the chain and state hash
+    /// of the last tick, and its recording what the seat did in each. The model plays the recording to that very chain and state,
+    /// and so does the stub: 'puck run --play' logs every tick, and each is the model's.
+    /// </summary>
+    [Law("step4/windows-live", Slow = true, Most = 144)]  // two nodes, the stub and the slice compiled
+    public static void Live() {
+        var node = Driven();
+        using var desk = WinDesk.Slice(through: node, more: "--record");
+        Assert.True(desk.Wait(() => desk.Log.Any(l => l.EndsWith(": accepted 0", StringComparison.Ordinal)), 10_000), $"the slice starts; the log: {Last(desk)}");
+        desk.Activate();
+        foreach (var (key, ms) in new (ushort, int)[] { (0x27, 900), (0x26, 500), (0x25, 300) }) {
+            desk.Key(key, true);
+            Thread.Sleep(ms);
+            desk.Key(key, false);
+        }
+        desk.Close();
+        Digest Named(string before) => Digest.Parse(desk.Log.Single(l => l.Contains(before, StringComparison.Ordinal)).Split(before)[1][..64], "PKM01", "a name in the log");
+        Assert.True(desk.Log.Any(l => l.Contains(" ticks as ", StringComparison.Ordinal)), $"the node says the recording it kept; the log: {Last(desk)}");
+        var (tape, checkpoint) = (desk.Store.Get(Named(" ticks as ")), desk.Store.Get(Named(": checkpoint ")));
+        var recording = Recording.Decode(tape);
+        var world = new Digest(checkpoint.AsSpan(19, 32).ToArray());
+        var (ticks, chain, state) = (BitConverter.ToUInt64(checkpoint, 55), new Digest(checkpoint.AsSpan(63, 32).ToArray()), new Digest(checkpoint.AsSpan(127, 32).ToArray()));
+        var moved = recording.Inputs.Count(i => i.Commands.Count > 0);
+        Assert.Equal(world, recording.World, "the recording is of the world that ran");
+        Assert.Equal((int)ticks, recording.Inputs.Count, "a record for every tick, from 1 to the checkpoint's");
+        Assert.True(moved > 60, $"the stick is in it: {moved} of {ticks} ticks have a command");
+        var model = NodeLaws.Model(world, recording, new NodeLaws.Leg(0, Slices.First.Worlds.Single(), "0.004"));
+        Assert.Equal((ticks, chain, state), (model[^1].Tick, model[^1].Chain, model[^1].State), "the live session ended on the model's tick, chain and state");
+        using var replay = StubLaws.Start("run", desk.Store.Path, "--play", "slice", Digest.Of(tape).ToString());
+        var said = new List<string>();
+        try {
+            while (said.Count < (int)ticks + 50 && replay.StandardOutput.ReadLine() is { } line) {
+                said.Add(line);
+                if (line.Contains("its recording is played", StringComparison.Ordinal)) {
+                    break;
+                }
+            }
+        } finally {
+            replay.Kill(true);
+            replay.WaitForExit(10_000);
+        }
+        var id = world.ToString()[..8];
+        Assert.Equal(string.Join('\n', model.Skip(1).Select(s => $"world slice {id}: tick {s.Tick} chain {s.Chain} state {s.State}")),
+            string.Join('\n', said.Where(l => l.StartsWith($"world slice {id}: tick ", StringComparison.Ordinal))), "every tick of the replay is the model's");
+        Console.WriteLine($"live: {ticks} ticks, {moved} with the stick, recorded in {tape.Length} bytes; the session, the model and the replay agree on every tick (state {state.ToString()[..16]})");
+    }
+
+    /// <summary>The node with Win/Driven.puck added to its Win, and nothing else changed.</summary>
+    static Compiler.Compiled Driven() {
+        const string Polled = "  poll_pads(os)\n", After = "  store(ptr, os + events, null)\n";
+        var added = File.ReadAllText(Path.Combine(Paths.Root, "bootstrap", "Laws", "Win", "Driven.puck")).ReplaceLineEndings("\n");
+        var node = new Compiler.Session().Compile([.. MappedModules.Sources("src/node", "src/std", "src/os", "src/gpu")
+            .Select(s => s.Path.EndsWith("win.puck", StringComparison.Ordinal) ? new Compiler.Source(s.Path, s.Text.Replace(Polled + After, Polled + "  driven(os, before)\n" + After, StringComparison.Ordinal) + added) : s)], true);
+        Assert.True(node.Succeeded, string.Join("\n", node.Diagnostics));
+        Assert.True(node.Modules["Win"].Image != MappedModules.Node.Value.Modules["Win"].Image && node.Modules["Gpu"].Image == MappedModules.Node.Value.Modules["Gpu"].Image,
+            "only Win is the law's own");
+        return node;
+    }
+
+    static void Moves(WinDesk desk, Action right, Action let) {
+        (long X, long Y)[] Seen() => [.. desk.Log.Where(l => l.StartsWith("frames: 300 ", StringComparison.Ordinal))
+            .Select(l => l[(l.IndexOf(" pos ", StringComparison.Ordinal) + 5)..l.IndexOf(';', l.IndexOf(" pos ", StringComparison.Ordinal))].Split(' '))
+            .Select(p => (long.Parse(p[0], System.Globalization.CultureInfo.InvariantCulture), long.Parse(p[1], System.Globalization.CultureInfo.InvariantCulture)))];
+        bool Next(int more) {
+            var from = Seen().Length;
+            return desk.Wait(() => Seen().Length >= from + more, 20_000);
+        }
+        Assert.True(Next(1), $"the slice presents; the log: {Last(desk)}");
+        desk.Activate();
+        var still = Seen()[^1];
+        right();
+        Assert.True(Next(2), "frames keep coming");
+        var moved = Seen()[^1];
+        let();
+        Assert.True(Next(3), "and after the stick is let go");
+        var (rest, end) = (Seen()[^2], Seen()[^1]);
+        Console.WriteLine($"pos {string.Join(", ", Seen().Select(p => $"{p.X / 65536.0:F3} {p.Y / 65536.0:F3}"))}");
+        Assert.Equal((0L, 0L), still, "at rest before the stick moves");
+        // a push of 1000 / 32767 moves it 0.0012 a tick, 0.37 between two reports
+        Assert.True(moved.X is > 16384 and < 65536 && moved.Y == 0, $"the shape goes right with the stick: {moved.X / 65536.0:F3} {moved.Y / 65536.0:F3}");
+        Assert.Equal(rest, end, "and it comes to rest once the stick is let go");
+        desk.Close();
+    }
+
+    /// <summary>step4/windows with a pad plugged in, read by XInput, and unplugged with its stick held.</summary>
+    [Law("step4/windows-pad", Slow = true, Most = 128)]  // the node, the stub and the slice compiled
+    public static void Step4Pad() {
+        using var desk = WinDesk.Slice();
+        WinDesk.Pad? pad = null;
+        try {
+            Moves(desk, () => (pad = new WinDesk.Pad()).Set(lx: 1000), () => pad!.Dispose());
+        } finally {
+            pad?.Dispose();
+        }
+    }
+
     /// <summary>The slice's frame dragged by its corner for two seconds: the window follows and frames keep coming.</summary>
     [Law("os-win/resizing", Slow = true, Most = 128)]  // the node, the stub and the slice compiled
     public static void Resizing() {
@@ -204,12 +338,20 @@ public static class WinDeskLaws {
         var from = Reports().Length;
         desk.Move(desk.Corner);
         WinDesk.Mouse(2);
-        for (var i = 0; i < 120; i++) {
+        // Windows ends a drag, and puts the window back, when another window takes the foreground, for however short a time.
+        string? thief = null;
+        for (var i = 0; i < 120 && thief is null; i++) {
             WinDesk.Mouse(1, i < 60 ? -4 : 2, i < 60 ? -2 : 1);
-            Thread.Sleep(16);
+            for (var k = 0; k < 4 && thief is null; k++) {
+                Thread.Sleep(4);
+                thief = desk.Foreground ? null : WinDesk.Foremost;
+            }
         }
         var answers = desk.Answers;
         WinDesk.Mouse(4);
+        if (thief is not null) {
+            throw new LawFailure($"not run: the foreground went to {thief} during the drag, which ends it");
+        }
         Assert.True(desk.Wait(() => Reports().Length >= from + 2, 20_000), $"frames keep coming; the log: {Last(desk)}");
         var now = desk.Client;
         foreach (var l in Reports()) {
@@ -222,9 +364,39 @@ public static class WinDeskLaws {
         desk.Close();
     }
 
+    /// <summary>A report's longest interval, the tries in it that had no image to draw, and what no part accounts for (frames.puck).</summary>
+    static (long Us, int Tries, long Elsewhere) Longest(string report) {
+        long Number(string before, string after) {
+            var end = report.IndexOf(after, report.IndexOf(before, StringComparison.Ordinal) + before.Length, StringComparison.Ordinal);
+            return long.Parse(report[(report.LastIndexOf(' ', end - 1) + 1)..end], System.Globalization.CultureInfo.InvariantCulture);
+        }
+        return (Number(" us, longest ", " us, "), (int)Number(" waiting for ", " starts, ") - 1, Number(" tries with no image, ", " elsewhere"));
+    }
+
+    /// <summary>
+    /// The node on a gpu without present timing or present_wait2, as Intel's Windows driver leaves it: the pacer has the display
+    /// mode's cycle from Os and no clock. With mute Os says nothing either, and the pacer has no target.
+    /// </summary>
+    internal static Compiler.Compiled Silent(bool mute = false) {
+        const string Features = "  store(u32, gpu + features, feats)\n", Told = "  Gpu.mode_cycle(gpu(area), ";
+        var node = new Compiler.Session().Compile([.. MappedModules.Sources("src/node", "src/std", "src/os", "src/gpu")
+            .Select(s => s.Path.EndsWith("gpu.puck", StringComparison.Ordinal) ? new Compiler.Source(s.Path, s.Text.Replace(Features, "  feats = feats & 0xFFFFFFEE\n" + Features, StringComparison.Ordinal))
+                : mute && s.Path.EndsWith("frames.puck", StringComparison.Ordinal) ? new Compiler.Source(s.Path, s.Text.Replace(Told, "  let untold = max(u64(0), ", StringComparison.Ordinal)) : s)], true);
+        Assert.True(node.Succeeded, string.Join("\n", node.Diagnostics));
+        Assert.True(node.Modules["Gpu"].Image != MappedModules.Node.Value.Modules["Gpu"].Image, "gpu is the law's own");
+        Assert.Equal(mute, node.Modules["Frames"].Image != MappedModules.Node.Value.Modules["Frames"].Image, "and Frames where Os is silent too");
+        return node;
+    }
+
     [Law("os-win/minimized", Slow = true, Most = 128)]  // the node, the stub and the slice compiled
-    public static void Minimized() {
-        using var desk = WinDesk.Slice();
+    public static void Minimized() => Minimized(null);
+
+    /// <summary>os-win/minimized where neither Vulkan nor Os says anything of the display, so no target spaces the tries.</summary>
+    [Law("os-win/minimized-silent", Slow = true, Most = 144)]  // two nodes, the stub and the slice compiled
+    public static void MinimizedSilent() => Minimized(Silent(mute: true));
+
+    static void Minimized(Compiler.Compiled? node) {
+        using var desk = WinDesk.Slice(through: node);
         int Reports() => desk.Log.Count(l => l.StartsWith("frames: 300 ", StringComparison.Ordinal));
         double Cores(int ms) {
             var before = desk.Cpu;
@@ -241,6 +413,12 @@ public static class WinDeskLaws {
         var back = desk.Wait(() => Reports() >= from + 2, 15_000);
         Console.WriteLine($"cores: shown {shown:F3}, minimized {hidden:F3}; {string.Join(" | ", desk.Log.Where(l => l.StartsWith("frames", StringComparison.Ordinal)))}");
         Assert.True(back, "a restored window presents again");
+        // Whether a minimized window still gets images is the driver's choice. Either way its longest interval is accounted for, and
+        // no single wait in it is long.
+        var gap = desk.Log.Where(l => l.StartsWith("frames: 300 ", StringComparison.Ordinal)).Skip(1).Select(Longest).MaxBy(g => g.Us);
+        Console.WriteLine(gap.Tries > 10 ? $"the driver gave the minimized window no image: {gap.Tries} tries in {gap.Us / 1000} ms" : $"the driver went on giving the minimized window images: {gap.Us / 1000} ms at most between two");
+        Assert.True(gap.Us / (gap.Tries + 1) < 150_000, $"nothing stalls while it is minimized: {gap}");
+        Assert.True(gap.Elsewhere < 5000, $"and the report leaves nothing of it unnamed: {gap}");
         Assert.True(hidden < 0.1, $"a minimized window costs {hidden:F2} of a core, and {shown:F2} when shown");
         desk.Close();
     }

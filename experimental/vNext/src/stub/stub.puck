@@ -3,7 +3,7 @@
 // name first), gives the node the HostTable and a read-only boot record, and calls the node's run(host, arena, boot);
 // on 1 it swaps to the plan named by host.next, on 2 it exits for the selector to start the staged stub.
 //
-//   puck run <store> [<server a.b.c.d:port>] [--trial] [--play <family> <recording> [--switch <tick> <plan>]... [--from <checkpoint>]]...
+//   puck run <store> [<server a.b.c.d:port>] [--trial] [--record] [--play <family> <recording> [--switch <tick> <plan>]... [--from <checkpoint>]]...
 //                                                         the launch, from <store>/install; each --play starts that family's
 //                                                         world from a recording instead, with its hot updates and the
 //                                                         checkpoint it resumes after (spec/release.md §4)
@@ -102,11 +102,12 @@ entry(start: ptr) -> u32 {
   let has_c = argument(start, 4, c)
   let has_d = argument(start, 5, d)
   if Bytes.equal(verb, "run", 4) and has_a {
-    // run <store> [<server>] [--trial] [--play <family> <recording> [--switch <tick> <plan>]... [--from <checkpoint>]]...
+    // run <store> [<server>] [--trial] [--record] [--play <family> <recording> [--switch <tick> <plan>]... [--from <checkpoint>]]...
     // A play is 800 bytes: the family's 64 bytes and length (u32 at 64), the recording's name at 68, the switch count
     // (u32 at 100), up to 16 switches from 104, 40 bytes each (u64 tick, the plan), and the checkpoint at 744 (zero: none).
     Os.listen_quit()
     var trial = false
+    var record = false
     var server = null
     let plays = stack(12800)
     var played: u32 = 0
@@ -130,6 +131,11 @@ entry(start: ptr) -> u32 {
           played = played + 1
           i = i + 3
         } else {
+          if Bytes.equal(word, "--record", 9) {
+            record = true
+            i = i + 1
+            continue
+          }
           if Bytes.equal(word, "--switch", 9) {
             let tick_text = stack(64)
             let plan_text = stack(1024)
@@ -168,7 +174,7 @@ entry(start: ptr) -> u32 {
       if updated == 2 { return 2 }
     }
     if trial { Host.mark_trial() }
-    return launch_installed(a, server, trial, plays, played)
+    return launch_installed(a, server, trial, record, plays, played)
   }
   if Bytes.equal(verb, "first", 6) and has_d { return first_install(a, b, c, d) }
   if Bytes.equal(verb, "plan", 5) and has_b { return plan(a, b) }
@@ -185,7 +191,7 @@ entry(start: ptr) -> u32 {
 }
 
 fn usage() -> u32 {
-  say("puck run <store> [<server>] [--trial] [--play <family> <recording> [--switch <tick> <plan>]... [--from <checkpoint>]]...\n")
+  say("puck run <store> [<server>] [--trial] [--record] [--play <family> <recording> [--switch <tick> <plan>]... [--from <checkpoint>]]...\n")
   say("     | plan <store> <hash> | image <store> <hash> [<ordinal>] | map <store> <hash>\n")
   say("     | manifest <file> | certificate <file> | put <store> <file>\n")
   say("     | get <store> <hash> | fetch <store> <server> <hash> [<chunk>] | range <server> <hash> <first> <last>\n")
@@ -362,7 +368,7 @@ fn image(root: ptr, text: ptr, ordinal_text: ptr) -> u32 {
   store(u32, sim + 31, 1)
   Bytes.copy(sim + 35, digest, 32)
   store(u32, sim + 67, 0)
-  return launch(root, one, null, null, 0, 1, null, 0, null, 0)
+  return launch(root, one, null, null, 0, 1, null, 0, null, 0, false)
 }
 
 // The whole file at path in fresh pages (at most capacity bytes), its length at count; null if it cannot be read.
@@ -463,7 +469,7 @@ fn map_check(root: ptr, text: ptr) -> u32 {
 fn plan(root: ptr, text: ptr) -> u32 {
   let digest = stack(32)
   if not name(text, digest) { return usage() }
-  return launch(root, null, null, digest, 0, 1, null, 0, null, 0)
+  return launch(root, null, null, digest, 0, 1, null, 0, null, 0, false)
 }
 
 // The value after "key " on a line of the count bytes at text, or null.
@@ -1109,7 +1115,7 @@ fn family_plan(text: ptr, size: u64, family: ptr, length: u64) -> ptr {
 
 // The launch: the install record's manifest (the last one the node verified), its node plan for this platform, and
 // its world plans for the boot record.
-fn launch_installed(root: ptr, server: ptr, trial: bool, plays: ptr, played: u32) -> u32 {
+fn launch_installed(root: ptr, server: ptr, trial: bool, recorded: bool, plays: ptr, played: u32) -> u32 {
   let record = stack(40960)
   let count = Cas.read_install(root, record)
   if count == 18446744073709551615 {
@@ -1240,7 +1246,7 @@ fn launch_installed(root: ptr, server: ptr, trial: bool, plays: ptr, played: u32
   }
   sort_worlds(worlds, n)
   let reason: u32 = if trial or had > 0 then 2 else 1
-  let code = launch(root, null, manifest, node, sequence, reason, worlds, n, plays, played)
+  let code = launch(root, null, manifest, node, sequence, reason, worlds, n, plays, played, recorded)
   Cas.drop(text)
   return code
 }
@@ -1249,7 +1255,7 @@ fn launch_installed(root: ptr, server: ptr, trial: bool, plays: ptr, played: u32
 // entries of 168 bytes (the world plan, the WorldId, the recording or zero, the family's length and its 64 bytes, the
 // switch count), already sorted by family then identity, then each world's switches, then each world's checkpoint.
 // The entries given are 200 bytes: the record's 168, then the checkpoint.
-fn boot(manifest: ptr, sequence: u64, node: ptr, ordinal: u32, reason: u32, worlds: ptr, n: u32, plays: ptr, played: u32) -> ptr {
+fn boot(manifest: ptr, sequence: u64, node: ptr, ordinal: u32, reason: u32, worlds: ptr, n: u32, plays: ptr, played: u32, recorded: bool) -> ptr {
   let count = min(n, 48)
   var total: u64 = 0
   for i in 0..count bound 48 {
@@ -1267,6 +1273,7 @@ fn boot(manifest: ptr, sequence: u64, node: ptr, ordinal: u32, reason: u32, worl
   if u64(manifest) != 0 { Bytes.copy(record + 24, manifest, 32) }
   if u64(node) != 0 { Bytes.copy(record + 56, node, 32) }
   store(u32, record + 88, count)
+  store(u32, record + 92, if recorded then 1 else 0)
   for i in 0..count bound 48 { Bytes.copy(record + 96 + u64(i) * 168, worlds + u64(i) * 200, 168) }
   // Each world's scheduled switches, in the order of the worlds: a played family's, from its play.
   var at = 96 + 168 * u64(count)
@@ -1325,7 +1332,7 @@ fn sort_worlds(worlds: ptr, n: u32) {
 // Maps the plan (given as bytes, or by its name in the store), runs it, and follows swaps; gives the process's exit code.
 // A swap (run gave 1) closes the gates and waits for every worker to park (Host.swap_begin), maps the plan host.next
 // named, makes it the one that runs (Host.swap_end) and only then unmaps the old one.
-fn launch(root: ptr, given: ptr, manifest: ptr, named: ptr, sequence: u64, first_reason: u32, worlds: ptr, n: u32, plays: ptr, played: u32) -> u32 {
+fn launch(root: ptr, given: ptr, manifest: ptr, named: ptr, sequence: u64, first_reason: u32, worlds: ptr, n: u32, plays: ptr, played: u32, recorded: bool) -> u32 {
   Os.listen_quit()
   let host = Host.table(root)
   if u64(host) == 0 {
@@ -1403,7 +1410,7 @@ fn launch(root: ptr, given: ptr, manifest: ptr, named: ptr, sequence: u64, first
       Map.unmap(retiring)
     }
     retiring = load(ptr, mapping)
-    let record = boot(manifest, sequence, if plain then null else current, Plan.run_ordinal(bytes), reason, worlds, n, plays, played)
+    let record = boot(manifest, sequence, if plain then null else current, Plan.run_ordinal(bytes), reason, worlds, n, plays, played, recorded)
     if u64(record) == 0 {
       say("refused: the boot record's pages\n")
       return 1

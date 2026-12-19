@@ -78,7 +78,7 @@ plan vectors with the model's hashes and counts, world and node, migrations, imp
 that constants make dead, the budget's count), `serve/`, `measure/`. Each random program also runs inlined.
 
 `products/plan-*` first checks the compiler's derived tick operations, frame operations and stack bytes
-(23, 12, 32 for the slice, constant and colour edits, 28, 12, 48 with spin). It then compares every byte
+(27, 12, 48 for the slice, constant and colour edits, 32, 12, 64 with spin). It then compares every byte
 using the format model's image and shader names and its counts of 40, 60 and 256 (`spec/budget.md` §2).
 The golden state hashes likewise use the vectors' simulation plan identifiers. `x86/component-tick` checks
 a second spelling of the motion rule directly against the fixed evaluator. `x86/vectors-stream` exercises

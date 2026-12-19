@@ -30,7 +30,7 @@ public static partial class StubLaws {
         var id = store.Put(Encoding.ASCII.GetBytes(release.Text));
         var install = new InstallRecord("test", Digest.Of("active"u8), default, default, 0, id, 1, Seq<InstalledWorld>.Empty);
         File.WriteAllText(Path.Combine(store.Path, "install"), install.Text);
-        using var turn = WinDesk.Turn();
+        using var turn = Desktop.Turn();
         using var p = Start("run", store.Path);
         try {
             var report = Task.Run(async () => {

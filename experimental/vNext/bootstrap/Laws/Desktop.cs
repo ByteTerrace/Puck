@@ -1,0 +1,125 @@
+using System.Diagnostics;
+
+namespace Puck.Laws;
+
+/// <summary>
+/// The machine's desktop, for a law whose program opens a window: laws of several checkouts run at once on one machine, and each would cover
+/// another's window or take the foreground from it. On Windows a named mutex of the session gives the turns, and on Linux one of the machine.
+/// WSLg shows the windows of both on the Windows desktop, so a law in WSL takes Windows' turn too, through a Windows program it starts.
+/// </summary>
+public static class Desktop {
+    const string Name = "puck-vnext-laws-desktop";
+    static readonly TimeSpan Patience = TimeSpan.FromMinutes(5);
+
+    /// <summary>Turns this thread holds, since a law may take the desktop again inside its own, and the first of them.</summary>
+    [ThreadStatic] static int held;
+    [ThreadStatic] static Held? first;
+
+    /// <summary>Whether this thread has the desktop now.</summary>
+    public static bool Mine => held > 0;
+
+    /// <summary>Waits for the desktop and holds it until disposed, on one thread.</summary>
+    public static IDisposable Turn(TimeSpan? wait = null) {
+        if (held > 0) {
+            held++;
+            return new Held(null);
+        }
+        var until = Stopwatch.StartNew();
+        var patience = wait ?? Patience;
+        var own = new Mutex(false, OperatingSystem.IsWindows() ? Name : @"Global\" + Name);
+        var ours = false;
+        try {
+            try {
+                ours = own.WaitOne(patience);
+            } catch (AbandonedMutexException) {
+                ours = true;  // its holder was killed; the desktop is free
+            }
+            if (!ours || (Windows.Beside && !Windows.Take(patience - until.Elapsed))) {
+                throw new LawFailure($"not run: the laws of another checkout kept the desktop for {patience.TotalSeconds:0} seconds");
+            }
+        } catch {
+            if (ours) {
+                own.ReleaseMutex();
+            }
+            own.Dispose();
+            throw;
+        }
+        held = 1;
+        return first = new Held(own);
+    }
+
+    /// <summary>Gives the desktop back for a law that kept it.</summary>
+    internal static void LetGo() {
+        held = 1;
+        first!.Dispose();
+    }
+
+    sealed class Held(Mutex? own) : IDisposable {
+        bool given;
+
+        public void Dispose() {
+            if (given) {
+                return;
+            }
+            given = true;
+            held--;
+            if (own is not null) {
+                first = null;
+                try {
+                    if (Windows.Beside) {
+                        Windows.Give();
+                    }
+                } finally {
+                    own.ReleaseMutex();
+                    own.Dispose();
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Windows' mutex from inside WSL: a PowerShell this process starts once takes it and gives it back when told, a line each. It ends when its
+    /// input does, so however this process dies the desktop is free again.
+    /// </summary>
+    static class Windows {
+        const string Shell = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe";
+        const string Script = """
+            $m = [Threading.Mutex]::new($false, 'puck-vnext-laws-desktop')
+            while ($null -ne ($line = [Console]::In.ReadLine())) {
+              $said = 'free'
+              if ($line -eq 'give') { $m.ReleaseMutex() } else {
+                $said = try { if ($m.WaitOne([int]$line)) { 'held' } else { 'busy' } } catch { 'held' }
+              }
+              [Console]::Out.WriteLine($said)
+              [Console]::Out.Flush()
+            }
+            """;
+        static Process? helper;
+
+        /// <summary>Whether this Linux shares its desktop with a Windows.</summary>
+        public static bool Beside { get; } = OperatingSystem.IsLinux() && Environment.GetEnvironmentVariable("WSL_DISTRO_NAME") is { Length: > 0 };
+
+        public static bool Take(TimeSpan wait) => Ask(((int)Math.Max(0, wait.TotalMilliseconds)).ToString(System.Globalization.CultureInfo.InvariantCulture), wait) == "held";
+        public static void Give() => Ask("give", TimeSpan.Zero);
+
+        static string Ask(string line, TimeSpan wait) {
+            try {
+                if (helper is not { HasExited: false }) {
+                    helper = Process.Start(new ProcessStartInfo(Shell, ["-NoProfile", "-NonInteractive", "-EncodedCommand", Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(Script))]) {
+                        RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false,
+                    })!;
+                    helper.ErrorDataReceived += (_, _) => { };
+                    helper.BeginErrorReadLine();
+                }
+                helper.StandardInput.WriteLine(line);
+                helper.StandardInput.Flush();
+                var said = helper.StandardOutput.ReadLineAsync();
+                return said.Wait(wait + TimeSpan.FromSeconds(30)) && said.Result is { } answer ? answer.Trim() : throw new IOException("it did not answer");
+            } catch (Exception e) when (e is IOException or System.ComponentModel.Win32Exception or InvalidOperationException) {
+                helper?.Dispose();
+                helper = null;
+                throw new LawFailure($"not run: this is WSL, whose windows stand on the Windows desktop, and its turn could not be asked for ({e.Message}); WSL's interop with Windows must be on");
+            }
+        }
+    }
+}

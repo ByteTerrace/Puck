@@ -84,7 +84,8 @@ off       field
 24        D   manifest            its name
 56        D   node plan           the plan that runs: its pools and limits are in its budget section
 88        u32 n                   the worlds to run
-92        u32 0
+92        u32 flags               bit 0 'record': each world of devices that starts at its genesis keeps what its seats do, and the
+                                  node stores it as a recording (spec/input.md §2) when it ends; all other bits zero
 96        n world entries, 168 bytes each, sorted by family (bytewise) then identity, each world once:
   0       D   plan                the world plan a new world starts from: the manifest's for its family
   32      D   world               its WorldId (spec/input.md §1): the install record's, or the recording's
@@ -197,7 +198,7 @@ with `PKM25`.
 
 | i | Entry | Signature | Contract |
 |---|---|---|---|
-| 0 | `log` | `fn(ptr,u64)->()` | one UTF-8 line (bytes, length) to the node's log; buffers, never blocks for I/O |
+| 0 | `log` | `fn(ptr,u64)->()` | one UTF-8 line (bytes, length) to the node's log, its newline added: whole beside every other thread's, whatever its length |
 | 1 | `now_ns` | `fn()->u64` | monotonic nanoseconds; for scheduling and presentation only, never simulation |
 | 2 | `sym` | `fn(ptr,ptr)->ptr` | library name, symbol name (NUL-terminated ASCII) → the address, or 0. `LoadLibraryA`/`GetProcAddress` or `dlopen`/`dlsym`; only `os` modules call it |
 | 3 | `object` | `fn(ptr,ptr)->ptr` | digest (32 bytes), out length (`u64*`) → a read-only view of a verified object in the local store, or 0 if absent |

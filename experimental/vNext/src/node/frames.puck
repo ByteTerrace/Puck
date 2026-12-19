@@ -38,10 +38,13 @@ const late: u64 = 296          // u64: frames more than 1 ms over one refresh, o
 const total: u64 = 304         // u64: their sum
 const uneven: u64 = 312        // u64: the most the world moved more or less than the time between two frames since the last report, ns
 const uneven_count: u64 = 320  // u64: how many frames it did by over 1 ms
-const slowest: u64 = 328       // u64: the present before the longest interval, then its seven parts (frame.md §5), u32 each, 336 to 364
-const slowest_skip: u64 = 364  // u32: the starts the pacer skipped in it
-const slowest_step: u64 = 368  // u64: the swapchain worker's slowest step so far, ns (a pipeline build, on a slow device)
-const line: u64 = 512          // 768 bytes for a report
+const slowest: u64 = 384       // the longest interval: u64 the present before it; 8 u32 ns, that frame's seven parts and its reports;
+                               // at 40 u64 ns, what lay between, then u64 ns in tries with no image; u32 their count, u32 ns at the
+                               // gate, u32 the starts the pacer skipped in it
+const slowest_step: u64 = 456  // u64: the swapchain worker's slowest step ever, ns (a pipeline build, on a slow device); no report clears it
+const refresh_seen: u64 = 464  // u64: Os.display_refresh when the pacer was last told it (platform thread)
+const builds_seen: u64 = 472   // u32: the swapchains built then
+const line: u64 = 512          // 1536 bytes for a report
 const report_every: u64 = 300
 
 const none: u32 = 0xFFFFFFFF
@@ -54,6 +57,11 @@ const r_parts: u64 = 16
 const r_seen: u64 = 56
 const r_start: u64 = 64
 const r_skipped: u64 = 72
+const r_gate: u64 = 80
+const r_reports: u64 = 84
+const r_between: u64 = 96
+const r_lost: u64 = 104
+const r_tries: u64 = 112
 const r_world: u64 = 88
 
 export fn room() -> u64 { return 73728 }
@@ -81,6 +89,7 @@ export fn open(host: Host, area: ptr) -> bool {
     return false
   }
   store(u64, word(area, size_seen), Os.size(os(area)))
+  tell_refresh(host, area)                         // from the first frame, the best cycle known (spec/frame.md §6)
   store(u32, word(area, drawing), none)
   exchange(u32, word(area, spare_free), 1)
   exchange(u32, word(area, opened), 1)
@@ -123,6 +132,7 @@ fn step(host: Host, area: ptr) {
 /// then a sleep of 4 ms. True when there are new events for the node, even when no world is ticking.
 export fn platform(host: Host, area: ptr, ring: ptr) -> bool {
   let moved = ring != null and Os.pump(host, os(area), ring) != 0
+  tell_refresh(host, area)
   let now = Os.size(os(area))
   if now != load(u64, word(area, size_seen)) {
     store(u64, word(area, size_seen), now)
@@ -130,6 +140,19 @@ export fn platform(host: Host, area: ptr, ring: ptr) -> bool {
   }
   let woken = host.wait(word(area, quit), 0, 4000000)
   return moved
+}
+
+/// The display mode's refresh (Os) to gpu's pacer as a cycle in ns, (denominator x 10^9 + numerator / 2) / numerator, when it
+/// changes and for each new swapchain: the best cycle the pacer knows until its own clock measures one (spec/frame.md §6).
+fn tell_refresh(host: Host, area: ptr) {
+  let rate = Os.display_refresh(host, os(area))
+  let built = Gpu.swapchains_built(gpu(area))
+  if rate == load(u64, word(area, refresh_seen)) and built == load(u32, word(area, builds_seen)) { return }
+  store(u64, word(area, refresh_seen), rate)
+  store(u32, word(area, builds_seen), built)
+  let numerator = rate >> 32
+  let denominator = rate & 0xFFFFFFFF
+  Gpu.mode_cycle(gpu(area), if numerator == 0 then 0 else (denominator * 1000000000 + numerator / 2) / numerator)
 }
 
 /// One frame of the scene numbered number (0: nothing to draw yet). The frame program is asked of the swapchain thread when
@@ -177,6 +200,10 @@ export fn frame(host: Host, area: ptr, number: u64, region: ptr, scene_schema: p
         exchange(u32, word(area, spare_free), 1)
       }
     }
+  } else if Gpu.tries(gpu(area)) > 1 and Gpu.pace_target(gpu(area)) == 0 {
+    // A minimized window may give no image, and with no target nothing waits between tries. The first try again is at once,
+    // since a swapchain replaced for a new size has images then.
+    let woken = host.wait(word(area, quit), 0, 16000000)
   }
   return load(u64, word(area, held))
 }
@@ -184,9 +211,11 @@ export fn frame(host: Host, area: ptr, number: u64, region: ptr, scene_schema: p
 /// Counts a presented frame from its record, and every 300 says so in the log:
 ///   frames: <n> in <ms> ms, call-to-call mean <us> us, longest <us> us, <k> over one refresh by 1 ms;
 ///   shown tick <t> pos <x> <y> (the newest slot's first two fixed, raw); extent <w>x<h> builds <n> (the swapchain's);
-///   display <fixed, variable or unknown> <us> us, target <us> us, first pixel <us> us after its start, <n> too late;
-///   world uneven by <us> us, <n> by over 1 ms; longest after present <n>: slot <us> acquire <us> record <us> submit <us>
-///   present <us> wait <us> handover <us> us, skipped <n>
+///   display <fixed, variable or unknown> <us> us, target <us> us, clock <first pixels, present_wait2 or none: acquire alone bounds
+///   the queue>, first pixel <us> us after its start (by that clock), <n> too late;
+///   world uneven by <us> us, <n> by over 1 ms; longest after present <n>: gate <us> slot <us> acquire <us> record <us>
+///   submit <us> present <us> wait <us> reports <us> handover <us> us, then <us> waiting for <n> starts, <us> in <n - 1>
+///   tries with no image, <us> elsewhere; skipped <n>. These add up to the longest, so a wait nobody timed shows as elsewhere.
 /// A variable display has no refresh to be late by, so there the third count is of frames over 1.5 targets, and says so.
 fn counted_frame(host: Host, area: ptr, region: ptr, present: u32, rate: u32) {
   let mine = Gpu.record(gpu(area), 0)
@@ -196,8 +225,8 @@ fn counted_frame(host: Host, area: ptr, region: ptr, present: u32, rate: u32) {
   let tick_time = 1000000000 / u64(max(min(rate, 1000), 1))
   let mode = Gpu.display_mode(gpu(area))
   let target = Gpu.pace_target(gpu(area))
-  // A display that says nothing is taken to refresh at the world's rate.
-  let limit = if mode == 2 then wrap(target + target / 2) else if mode == 1 then wrap(target + 1000000) else wrap(tick_time + 1000000)
+  // A display that says nothing refreshes at the cycle the pacer keeps to, where it knows one, else at the world's rate.
+  let limit = if mode == 2 then wrap(target + target / 2) else if target != 0 then wrap(target + 1000000) else wrap(tick_time + 1000000)
   let world = load(u64, mine + r_world)
   let before = load(u64, last + r_world)
   if world != 0 and before != 0 {
@@ -211,7 +240,12 @@ fn counted_frame(host: Host, area: ptr, region: ptr, present: u32, rate: u32) {
     store(u64, word(area, longest), gap)
     store(u64, word(area, slowest), load(u64, last + r_id))
     for i in 0..7 { store(u32, word(area, slowest + 8 + u64(i) * 4), load(u32, last + r_parts + u64(i) * 4)) }
-    store(u32, word(area, slowest_skip), load(u32, mine + r_skipped))
+    store(u32, word(area, slowest + 36), load(u32, last + r_reports))
+    store(u64, word(area, slowest + 40), load(u64, mine + r_between))
+    store(u64, word(area, slowest + 48), load(u64, mine + r_lost))
+    store(u32, word(area, slowest + 56), load(u32, mine + r_tries))
+    store(u32, word(area, slowest + 60), load(u32, last + r_gate))
+    store(u32, word(area, slowest + 64), load(u32, mine + r_skipped))
   }
   if gap > limit { store(u64, word(area, late), wrap(load(u64, word(area, late)) + 1)) }
   store(u64, word(area, total), wrap(load(u64, word(area, total)) + gap))
@@ -257,7 +291,8 @@ fn counted_frame(host: Host, area: ptr, region: ptr, present: u32, rate: u32) {
   at = digits(out, at, Gpu.display_cycle(gpu(area)) / 1000)
   at = text(out, at, " us, target ")
   at = digits(out, at, target / 1000)
-  at = text(out, at, " us, first pixel ")
+  let clock = Gpu.clock_source(gpu(area))
+  at = text(out, at, if clock == 1 then " us, clock first pixels, first pixel " else if clock == 2 then " us, clock present_wait2, first pixel " else if Gpu.present_waits(gpu(area)) != 0 then " us, clock none: the wait for present n - 2 bounds the queue, first pixel " else " us, clock none: acquire alone bounds the queue, first pixel ")
   // Its report takes some frames to come.
   let seen = Gpu.record(gpu(area), 8)
   at = digits(out, at, sat(load(u64, seen + r_seen) - load(u64, seen + r_start)) / 1000)
@@ -269,26 +304,42 @@ fn counted_frame(host: Host, area: ptr, region: ptr, present: u32, rate: u32) {
   at = digits(out, at, load(u64, word(area, uneven_count)))
   at = text(out, at, " by over 1 ms; longest after present ")
   at = digits(out, at, load(u64, word(area, slowest)))
-  at = part(out, area, at, ": slot ", 0)
+  at = part(out, area, at, ": gate ", 13)
+  at = part(out, area, at, " slot ", 0)
   at = part(out, area, at, " acquire ", 1)
   at = part(out, area, at, " record ", 2)
   at = part(out, area, at, " submit ", 3)
   at = part(out, area, at, " present ", 4)
   at = part(out, area, at, " wait ", 5)
+  at = part(out, area, at, " reports ", 7)
   at = part(out, area, at, " handover ", 6)
-  at = text(out, at, " us, skipped ")
-  at = digits(out, at, u64(load(u32, word(area, slowest_skip))))
-  host.log(out, min(at, 760))
-  for w in 0..12 { store(u64, word(area, longest + u64(w) * 8), 0) }
+  let between = load(u64, word(area, slowest + 40))
+  let lost = load(u64, word(area, slowest + 48))
+  var known = wrap(between + lost + u64(load(u32, word(area, slowest + 60))))
+  for i in 0..8 { known = wrap(known + u64(load(u32, word(area, slowest + 8 + u64(i) * 4)))) }
+  at = text(out, at, " us, then ")
+  at = digits(out, at, between / 1000)
+  at = text(out, at, " waiting for ")
+  at = digits(out, at, u64(load(u32, word(area, slowest + 56))) + 1)
+  at = text(out, at, " starts, ")
+  at = digits(out, at, lost / 1000)
+  at = text(out, at, " in ")
+  at = digits(out, at, u64(load(u32, word(area, slowest + 56))))
+  at = text(out, at, " tries with no image, ")
+  at = digits(out, at, sat(load(u64, word(area, longest)) - known) / 1000)
+  at = text(out, at, " elsewhere; skipped ")
+  at = digits(out, at, u64(load(u32, word(area, slowest + 64))))
+  host.log(out, min(at, 1500))
+  for w in 0..5 { store(u64, word(area, longest + u64(w) * 8), 0) }     // longest to uneven_count
   store(u64, word(area, counted), 0)
 }
 
 fn part(out: ptr, area: ptr, at: u64, name: ptr, which: u64) -> u64 {
-  return digits(out, text(out, at, name), u64(load(u32, word(area, slowest + 8 + (which & 7) * 4))) / 1000)
+  return digits(out, text(out, at, name), u64(load(u32, word(area, slowest + 8 + (which & 15) * 4))) / 1000)
 }
 
-fn text(out: ptr, at: u64, words: ptr) -> u64 { return Bytes.append(out, wrap(u32(min(at, 700))), words) }
-fn digits(out: ptr, at: u64, n: u64) -> u64 { return wrap(min(at, 700) + Bytes.decimal(out + min(at, 700), n)) }
+fn text(out: ptr, at: u64, words: ptr) -> u64 { return Bytes.append(out, wrap(u32(min(at, 1400))), words) }
+fn digits(out: ptr, at: u64, n: u64) -> u64 { return wrap(min(at, 1400) + Bytes.decimal(out + min(at, 1400), n)) }
 
 fn signed(out: ptr, at: u64, x: i64) -> u64 {
   let to = if x < 0 then text(out, at, "-") else at

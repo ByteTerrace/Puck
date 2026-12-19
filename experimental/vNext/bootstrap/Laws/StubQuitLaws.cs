@@ -133,7 +133,7 @@ public static partial class StubLaws {
     /// schedule, including the switch that must happen on the very first tick after a cut.</summary>
     [Law("stub/quit-switch", Slow = true, Most = 112, Keeps = 32)] // cold link of the stub and composition of the node and both releases
     public static void QuitSwitch() {
-        using var turn = WinDesk.Turn();
+        using var turn = Desktop.Turn();
         var (root, _, _) = NodeStore("quit-switch");
         var first = Slices.First.Worlds.Single();
         var edit = Slices.Constant.Worlds.Single();
@@ -244,7 +244,7 @@ public static partial class StubLaws {
     /// and the checkpoint it writes on the next quit must itself restore, even when the snapshot has the same name.</summary>
     [Law("stub/quit-refusals", Slow = true, Most = 112, Keeps = 32)] // cold link of the stub and composition of node and slice
     public static void QuitRefusals() {
-        using var turn = WinDesk.Turn();
+        using var turn = Desktop.Turn();
         var (root, _, _) = NodeStore("quit-refusals");
         string Object(Digest d) => Path.Combine(root, "objects", Hex(d));
         Digest Stored(byte[] bytes) {
@@ -294,7 +294,7 @@ public static partial class StubLaws {
     /// <summary>World identities outlive their release. A new checkpoint crossing 4 KiB must leave the install launchable.</summary>
     [Law("stub/quit-many-worlds", Slow = true, Most = 112)] // compiles the node, slice and GUI stub together on a cold run
     public static void QuitManyWorlds() {
-        using var turn = WinDesk.Turn();
+        using var turn = Desktop.Turn();
         var (root, _, _) = NodeStore("quit-many-worlds");
         var install = Path.Combine(root, "install");
         var owner = Digest.Of(Convert.FromHexString(Releases.Root));

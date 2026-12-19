@@ -104,7 +104,7 @@ public sealed unsafe class StubCode : IDisposable {
 
 /// <summary>A store directory as the stub and bootstrap/Channel lay it out, removed at the end.</summary>
 public sealed class StoreDirectory : IDisposable {
-    public string Path { get; } = Directory.CreateTempSubdirectory("puck-node-").FullName;
+    public string Path { get; } = Directory.CreateTempSubdirectory("node-").FullName;
     string Objects => Directory.CreateDirectory(System.IO.Path.Combine(Path, "objects")).FullName;
 
     public Digest Put(byte[] bytes) {
@@ -144,8 +144,11 @@ public sealed unsafe class MappedModules : IDisposable {
             if (entries.ContainsKey(m.Name)) {
                 return;
             }
+            // An interface (Os) has no code of its own: a root given before names its implementation for this platform.
             foreach (var i in m.Imports) {
-                Add(c.Modules[i]);
+                if (c.Modules.TryGetValue(i, out var dependency)) {
+                    Add(dependency);
+                }
             }
             var slots = m.Code!.Imports.Select(i => i.Kind switch {
                 ImportKind.DataCell => CodeSlot.DataCell, ImportKind.Platform => CodeSlot.PlatformThunk,

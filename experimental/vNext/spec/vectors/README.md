@@ -81,8 +81,10 @@ Of [abi.md](../abi.md): bytes.
 |---|---|---|
 | `no-worlds` | accept | a node with no world to run |
 | `recorded` | accept | a restarted node told to play a recording in the slice's seat |
+| `recording` | accept | the slice's node told to keep what its seat does |
 | `refuse-checkpoint-missing` | refuse ABI06 | the resumed slice's boot record without its checkpoint, its size agreeing |
 | `refuse-family` | refuse ABI06 | a family of 65 bytes |
+| `refuse-flags` | refuse ABI06 | a flag that is not defined |
 | `refuse-order` | refuse ABI06 | worlds out of order |
 | `refuse-padding` | refuse ABI06 | a byte after the family's name |
 | `refuse-reason` | refuse ABI06 | a reason outside 1 to 3 |
@@ -255,6 +257,14 @@ Of [frame.md](../frame.md): bytes.
 | `slice` | accept | the slice's draw pass: clear (0.05, 0.05, 0.08, 1) to the swapchain, 3 vertices, push at &lt;- shown(pos) interpolated, size 0.1 and color (1, 0.6, 0.1, 1) from the constant bytes |
 
 Laws beside one for each file: `frame/color-write-after-write`.
+
+### scanout
+
+Of [frame.md](../frame.md): a recorded table: one device's present timing reports, and the first each swapchain's check must refuse.
+
+| Vector | Expect | Shows |
+|---|---|---|
+| `turing-dwm.txt` | every line | IMAGE_FIRST_PIXEL_OUT reports as an RTX 2060 (Turing, driver 621.47) gave them for a window under DWM, recorded by gpu-win/present's first session at fd31ddd513 on 2026-12-18: Windows 11 Pro 10.0.26300, Dell S2722DGM at 2560x1440 on a 60 Hz desktop (165 Hz panel), NVIDIA's global profile with G-SYNC on for fullscreen and windowed; the surface said fixed. |
 
 ### budget
 

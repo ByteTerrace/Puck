@@ -48,6 +48,14 @@ struct Offer { plan: [u8; 32] release: [u8; 32] at: u64 asked: u32 taken: u32 }
 
 struct Mark { tick: u64 chain: [u8; 32] state: [u8; 32] }
 
+// What a world's seats did from tick 1, as the recording it becomes when the node ends (spec/input.md §2): in the worlds pool.
+struct Kept {
+  memory: u64 bytes: u64
+  length: u64      // the recording's bytes so far, 0 when the world keeps none
+  ticks: u64
+  full: u32        // 1 once a tick did not fit: the recording ends before it
+}
+
 struct World {
   id: [u8; 32] family: [u8; 64] family_length: u32
   state: u32       // 0 none, 1 preparing, 2 active, 3 dormant, 4 retiring
@@ -71,6 +79,7 @@ struct World {
   shown: u64       // number << 2 | generation: what the frame may draw
   seen: u64        // the number the frame draws, and so holds nothing older than
   resumed: u64     // the tick this run began it at: 0, or its checkpoint's
+  kept: Kept
 }
 
 state {
@@ -94,6 +103,7 @@ struct Kit { plan: ptr program: ptr sealed: ptr space: ptr }
 struct Live { tape: ptr length: u64 }
 
 const worlds_most: u32 = 4
+const kept_most: u64 = 16777216      // a recording's bytes: 19 a tick at rest and 29 with a stick, so over two and a half hours of play at 60 ticks
 const never: u64 = 0xffffffffffffffff
 const nowhere: u64 = 0xffffffffffffffff
 
@@ -115,16 +125,18 @@ fn kept(r: &Ring, t: u64) -> ptr { return world_memory(r.memory) + r.envs + wrap
 
 // ---- memory, sub-allocated from the two pools at prepare (spec/budget.md §5): the lowest gap that fits
 
-// The extents of one pool: a world's three generations, and its two rings in the worlds pool. Where it starts, or where it ends.
+// The extents of one pool: a world's three generations, and its two rings and its recording in the worlds pool. Where it starts,
+// or where it ends.
 fn extent(node: &State, scratched: bool, i: u32, end: bool) -> u64 {
-  let w = min(i / 5, worlds_most - 1)
-  let k = i % 5
+  let w = min(i / 6, worlds_most - 1)
+  let k = i % 6
   if k < 3 {
     let start = if scratched then node.worlds[w].generations[k].kit else node.worlds[w].generations[k].memory
     let count = if scratched then node.worlds[w].generations[k].kit_bytes else node.worlds[w].generations[k].memory_bytes
     return if end then wrap(start + count) else start
   }
   if scratched { return 0 }
+  if k == 5 { return if end then wrap(node.worlds[w].kept.memory + node.worlds[w].kept.bytes) else node.worlds[w].kept.memory }
   let start = node.worlds[w].rings[k - 3].memory
   return if end then wrap(start + node.worlds[w].rings[k - 3].bytes) else start
 }
@@ -133,11 +145,11 @@ fn gap(node: &State, scratched: bool, count: u64) -> u64 {
   let first = if scratched then fixed_scratch() else 0
   let limit = load(u64, address(pools) + (if scratched then 24 else 8))
   var best = nowhere
-  for c in 0..21 {
+  for c in 0..25 {
     let at = max(first, if c == 0 then 0 else wrap(extent(&node, scratched, c - 1, true) + 63) & ~63)
     if at >= best or count > limit or at > wrap(limit - count) { continue }
     var free = true
-    for i in 0..20 {
+    for i in 0..24 {
       let start = extent(&node, scratched, i, false)
       let end = extent(&node, scratched, i, true)
       if start < end and start < wrap(at + count) and at < end { free = false }
@@ -163,7 +175,7 @@ fn vacate(host: Host, node: &State, scratched: bool, at: u64, count: u64) {
   var first = at & ~4095
   var end = wrap(at + count + 4095) & ~4095
   if scratched and first < fixed_scratch() { first = wrap(fixed_scratch() + 4095) & ~4095 }
-  for i in 0..20 {
+  for i in 0..24 {
     let low = extent(&node, scratched, i, false)
     let high = extent(&node, scratched, i, true)
     if low == high { continue }
@@ -518,7 +530,62 @@ fn seal(node: &State, w: &World, g: &Generation, out: ptr, t: u64, switched: boo
     end = Devices.commands(address(node.pads), index(&g), list)
   }
   let length = Inputs.finish(out, end)
-  return if Inputs.check(out, length, t, index(&g)) == 0 then length else 0
+  if Inputs.check(out, length, t, index(&g)) != 0 { return 0 }
+  if tape == null and w.kept.length != 0 and w.kept.full == 0 { keep_commands(&w.kept, t, list, wrap(u64(end) - u64(list))) }
+  return length
+}
+
+// Adds a tick's record to the world's recording: its commands alone, whatever switch the tick committed. One that does not fit
+// ends the recording, which is whole up to it.
+fn keep_commands(r: &Kept, t: u64, commands: ptr, count: u64) {
+  if sat(wrap(r.length + 17) + count) > r.bytes {
+    r.full = 1
+    return
+  }
+  let out = world_memory(r.memory) + r.length
+  let list = Inputs.begin(out, t, null)
+  Bytes.copy(list, commands, count)
+  r.length = wrap(r.length + Inputs.finish(out, list + count))
+  r.ticks = t
+}
+
+// A world of devices that the boot record wants recorded gets its recording's memory, whole, before its first tick. Without
+// it, or after a checkpoint, the world runs all the same and says why nothing is kept.
+fn start_keeping(host: Host, node: &State, w: &World, resumed: bool) {
+  if resumed {
+    log_world(host, &w, "its seats are not recorded: it resumes after a checkpoint, and a recording starts at tick 1")
+    return
+  }
+  let at = gap(&node, false, kept_most)
+  let from = u64(world_memory(if at == nowhere then 0 else at))
+  let first = from & ~4095
+  let last = wrap(from + kept_most + 4095) & ~4095
+  // The pages it shares with a neighbour are there already, and the OS gives the others zeroed.
+  if at == nowhere or host.commit(ptr(first), wrap(last - first)) != 0 {
+    log_world(host, &w, "its seats are not recorded: the worlds pool has no room for a recording")
+    return
+  }
+  w.kept.memory = at
+  w.kept.bytes = kept_most
+  Bytes.copy(world_memory(at), "puck.recording.v1", 18)
+  Bytes.copy(world_memory(at) + 18, address(w.id), 32)
+  w.kept.length = Inputs.first()
+}
+
+// The node ends: the recording goes to the store, and the log says its name, for 'puck run --play'.
+fn keep_recording(host: Host, w: &World) {
+  if w.kept.ticks == 0 { return }
+  let line = stack(256)
+  let name = stack(32)
+  if host.store(world_memory(w.kept.memory), w.kept.length, name) != 0 {
+    log_world(host, &w, "its recording could not be stored")
+    return
+  }
+  var at = add_number(line, add_text(line, 0, "recorded "), w.kept.ticks)
+  at = add_hex(line, add_text(line, at, " ticks as "), name)
+  if w.kept.full != 0 { at = add_text(line, at, ", as many as a recording holds") }
+  store(u8, line + at, 0)
+  log_world(host, &w, line)
 }
 
 // Steps 2 to 6: prev, input, schedule, hashes and the present slot. flags 1 says the slot's previous half stands.
@@ -900,6 +967,7 @@ fn started(host: Host, node: &State, w: &World, i: u32, checkpoint: ptr) -> u32 
     }
   }
   settle(&w, &w.rings[0], &Generation(g), true)
+  if Bytes.blank(address(w.recording), 32) and Boots.record(boot) { start_keeping(host, &node, &w, checkpoint != null) }
   mark(&w.marks[t & 63], &w, t)
   // The scheduled switches still ahead of it.
   let total = Boots.switches(Boots.world(boot, i))
@@ -1252,7 +1320,10 @@ export fn run(host: Host, node: &State, boot: ptr) -> u32 {
     let rung = node.bell
     if node.ended < 2 { let woken = host.wait(address(node.bell), rung, never) }
   }
-  for i in 0..worlds_most { keep_world(host, &node.worlds[i]) }
+  for i in 0..worlds_most {
+    keep_recording(host, &node.worlds[i])
+    keep_world(host, &node.worlds[i])
+  }
   store(ptr, quit + 8, null)
   return 0
 }
