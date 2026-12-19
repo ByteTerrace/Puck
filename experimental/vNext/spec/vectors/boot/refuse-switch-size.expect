@@ -1,0 +1,3 @@
+meaning: a switch count the record does not hold
+defect: the world's switch count is 3
+expect: refuse ABI06

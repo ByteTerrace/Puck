@@ -34,3 +34,18 @@ Where the time goes: two Fermat inversions (about 770 Montgomery squarings), and
 additions, each multiplication a generic six-word CIOS that does not use p's special form. A precomputed table for G,
 windowed scalars, and a reduction for p's special form are the known headroom. A C reference joins the table when clang
 is available.
+
+## Measurement: SHA-256 per 4 KiB block
+
+A baseline for the node's hashing budget (a 20 µs tick), before puckc inlines calls. One 4 KiB block, 2,000 runs after
+200 warm-up, law `std/sha256-bench`, the digest checked against .NET's:
+
+| Hasher | Median | p10 | p90 | Min | Max |
+|---|---|---|---|---|---|
+| the language (`Sha256.hash`) | 82.4 µs | 82.3 µs | 83.2 µs | 82.2 µs | 340 µs |
+| .NET `SHA256.HashData` (Windows CNG) | 10.4 µs | 10.3 µs | 10.5 µs | 10.2 µs | 32.6 µs |
+
+Ratio 7.9; three runs gave medians of 82.3 to 82.6 µs against 10.3 to 10.4 µs (ratio 7.9 to 8.0), at 5 to 12% CPU load,
+on the same machine as above, which has no SHA extensions. That is 1.29 µs per 64-byte block, about 78 cycles per round:
+each round calls `rotr` six times and the schedule lives in memory, which inlining and keeping the working variables in
+registers are the known headroom for.

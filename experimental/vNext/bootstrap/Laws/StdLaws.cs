@@ -428,4 +428,66 @@ public static class StdLaws {
         Console.WriteLine($"ratio      {language[language.Length / 2] / net[net.Length / 2]:0.00}");
         Assert.True(language[language.Length / 2] < 20 * net[net.Length / 2], "the language's median is within 20 times .NET's");
     }
+
+    const string Sha256Bench = """
+        module Sha256Bench
+        import Os
+        import Bytes
+        import Sha256
+        entry(start: ptr) -> u32 {
+          let repeat_text = stack(32)
+          let size_text = stack(32)
+          if Os.argument(start, 1, size_text, 32) == 18446744073709551615 or Os.argument(start, 2, repeat_text, 32) == 18446744073709551615 { return 9 }
+          let size = Bytes.number(size_text, Bytes.length(size_text, 20))
+          let repeats = Bytes.number(repeat_text, Bytes.length(repeat_text, 20))
+          let data = Os.reserve(max(min(size, 16777216), 1))
+          for i in 0..min(size, 16777216) bound 16777216 {
+            store(u8, data + i, u8(i & 255))
+          }
+          let out = stack(32)
+          let text = stack(32)
+          for i in 0..min(repeats, 100000) bound 100000 {
+            let before = Os.now_ns()
+            Sha256.hash(data, min(size, 16777216), out)
+            let after = Os.now_ns()
+            Bytes.decimal(text, wrap(after - before))
+            Os.out(text, Bytes.length(text, 30))
+            Os.out("\n", 1)
+          }
+          Bytes.hex(text, out, 8)
+          Os.out(text, 16)
+          Os.out("\n", 1)
+          return 0
+        }
+        """;
+
+    /// <summary>
+    /// A baseline for the node's hashing budget (src/std/README.md): std's SHA-256 of one 4 KiB block, 2,000 runs after
+    /// 200 warm-up, against .NET's SHA256 on the same bytes, printed with its spread; the digest checked against .NET's.
+    /// </summary>
+    [Law("std/sha256-bench", Slow = true)]
+    public static void Sha256BenchLaw() {
+        var program = StubLaws.LinkProgram("sha256-bench", Sha256Bench);
+        var (exit, output) = StubLaws.RunProgram(program, "4096", "2200");
+        Assert.Equal(0, exit, "the bench run's exit code");
+        var lines = output.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        var data = Enumerable.Range(0, 4096).Select(i => (byte)i).ToArray();
+        Assert.Equal(Convert.ToHexStringLower(SHA256.HashData(data))[..16], lines[^1], "the language's digest is .NET's");
+        var language = lines[..^1].Skip(200).Select(s => double.Parse(s, System.Globalization.CultureInfo.InvariantCulture) / 1e3).Order().ToArray();
+        var dotnet = new List<double>();
+        for (var i = 0; i < 2200; i++) {
+            var t = System.Diagnostics.Stopwatch.GetTimestamp();
+            SHA256.HashData(data);
+            var us = System.Diagnostics.Stopwatch.GetElapsedTime(t).TotalMicroseconds;
+            if (i >= 200) {
+                dotnet.Add(us);
+            }
+        }
+        var net = dotnet.Order().ToArray();
+        string Row(string who, double[] v) => $"{who,-10} median {v[v.Length / 2],7:0.00} us   p10 {v[v.Length / 10],7:0.00}   p90 {v[v.Length * 9 / 10],7:0.00}   min {v[0],7:0.00}   max {v[^1],8:0.00}";
+        Console.WriteLine("std/sha256-bench: SHA-256 of one 4 KiB block, 2,000 runs after 200 warm-up");
+        Console.WriteLine(Row("language", language));
+        Console.WriteLine(Row(".NET", net));
+        Console.WriteLine($"ratio      {language[language.Length / 2] / net[net.Length / 2]:0.00}");
+    }
 }

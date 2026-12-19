@@ -11,7 +11,7 @@ namespace Puck.Laws;
 /// threads, pages and time from <see cref="NodeHost"/>.
 /// </summary>
 public static unsafe class NodeLaws {
-    static WorldProduct Product => MappedModules.Node.Value is { } c && c.Succeeded
+    internal static WorldProduct Product => MappedModules.Node.Value is { } c && c.Succeeded
         ? c.Worlds.Single(w => w.World == (OperatingSystem.IsWindows() ? "Windows" : "Linux"))
         : throw new LawFailure($"the node composes:\n{string.Join("\n", MappedModules.Node.Value.Diagnostics)}");
 
@@ -90,6 +90,7 @@ public static unsafe class NodeLaws {
     internal sealed record Leg(ulong From, WorldProduct World, string Accel, bool IsRefused = false);
 
     /// <summary>spec/plan.md §4 and §6 and spec/input.md §3 over the slice, with the reference evaluator for its tick.</summary>
+    /// <remarks>Shared with stub/play-trace, which runs it over the real composed plans to check the real stub's replay.</remarks>
     internal static List<Seen> Model(Digest world, Recording recording, params Leg[] legs) {
         var layouts = legs.SelectMany(l => l.World.Layouts).DistinctBy(l => l.Key).ToDictionary(l => l.Key, l => l.Value);
         var leg = legs[0];
