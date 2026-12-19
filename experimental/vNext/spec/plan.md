@@ -20,7 +20,7 @@ options     = ""   (v1)
   without `.dll`. Take all file bytes, zeroing the COFF timestamp, the 16-byte module ID, the debug directory and
   each range it points to. PDB changes then leave the key alone. A missing assembly prevents identification.
 - **Imports** pair names in source order with resolved interface hashes. Sorting hashes would hide swapped bindings.
-  Append `implements <Interface>` with the declared interface hash for an implementation, then `old` with the
+  Append `implements <Interface>` (or `implements platform <Interface>` for an OS implementation) with the declared interface hash, then `old` with the
   predecessor's layout hash when compiling against old state.
 - [Build associations](channel.md) record image, interface and shader digests. No product embeds `source_hash` or
   `compiler_id`. The cache key identifies the build inputs independently of the resulting bytes.
