@@ -104,6 +104,19 @@ fn wide(text: ptr, to: ptr, room: i32) -> ptr {
       else null
 }
 
+// The store joins paths with '/'. Extended paths (\\?\) require native separators.
+// Return the number of UTF-16 units including the zero, or leave the conversion error intact.
+fn path_units(text: ptr, to: ptr) -> u32 {
+  let units = MultiByteToWideChar(page = 65001, flags = 8, text = text, count = -1, wide = to, room = 1024)
+  if units <= 0 { return 0 }
+  let n = u32(min(units, 1024))
+  for i in 0..n bound 1024 {
+    let at = to + u64(i) * 2
+    if load(u16, at) == 47 { store(u16, at, 92) }
+  }
+  return n
+}
+
 // And back: the bytes it took, their zero included, or 0 on invalid UTF-16 or insufficient room.
 fn narrow(text: ptr, to: ptr, room: i32) -> u64 {
   return u64(max(
@@ -162,8 +175,10 @@ fn opened(path: ptr, access: u32, share: u32, disposition: u32) -> u64 {
 }
 
 fn opened_with(path: ptr, access: u32, share: u32, disposition: u32, flags: u32) -> u64 {
+  let name = stack(2048)
+  if path_units(text = path, to = name) == 0 { return 0 }
   let file = u64(CreateFileW(
-    path = wide(text = path, to = stack(2048), room = 1024),
+    path = name,
     access = access,
     share = share,
     security = null,
@@ -243,23 +258,24 @@ export fn rename(from: ptr, to: ptr) -> bool {
   let info = stack(2112)
   store(u64, info, 3)
   store(u64, info + 8, 0)
-  let units = MultiByteToWideChar(page = 65001, flags = 8, text = to, count = -1, wide = info + 20, room = 1024)
-  var renamed = false
-  if units > 0 {
-    let bytes = u32(units & 2047) * 2
-    store(u32, info + 16, wrap(bytes - 2))
-    renamed = SetFileInformationByHandle(file = ptr(file), kind = 22, information = info, size = 20 + bytes) != 0
+  let units = path_units(text = to, to = info + 20)
+  if units == 0 {
+    let error = GetLastError()
+    CloseHandle(handle = ptr(file))
+    SetLastError(code = error)
+    return false
   }
+  let bytes = min(units, 1024) * 2
+  store(u32, info + 16, wrap(bytes - 2))
+  let renamed = SetFileInformationByHandle(file = ptr(file), kind = 22, information = info, size = 20 + bytes) != 0
   let code = GetLastError()
   let durable = renamed and FlushFileBuffers(handle = ptr(file)) != 0
   let after = GetLastError()
   CloseHandle(handle = ptr(file))
   if not renamed and (code == 1 or code == 50 or code == 87) {
-    return MoveFileExW(
-      from = wide(text = from, to = stack(2048), room = 1024),
-      to = wide(text = to, to = stack(2048), room = 1024),
-      flags = 9,
-    ) != 0
+    let source = stack(2048)
+    if path_units(text = from, to = source) == 0 { return false }
+    return MoveFileExW(from = source, to = info + 20, flags = 9) != 0
   }
   SetLastError(code = if renamed then after else code)
   return durable
@@ -285,7 +301,10 @@ export fn no_directory_sync() -> bool { return false }
 // Windows opens a file for one program alone on every file system it has.
 export fn no_locks() -> bool { return false }
 
-export fn remove(path: ptr) -> bool { return DeleteFileW(path = wide(text = path, to = stack(2048), room = 1024)) != 0 }
+export fn remove(path: ptr) -> bool {
+  let name = stack(2048)
+  return path_units(text = path, to = name) != 0 and DeleteFileW(path = name) != 0
+}
 
 foreign puck { fn owned_file(name: ptr) -> bool }
 
@@ -301,7 +320,9 @@ export fn remove_files(path: ptr, owned: ptr) {
   store(u8, name + n + 1, 42)
   store(u8, name + n + 2, 0)
   let found = stack(592)      // WIN32_FIND_DATAW: the attributes at 0, the name at 44
-  let search = FindFirstFileW(pattern = wide(text = name, to = stack(2048), room = 1024), found = found)
+  let pattern = stack(2048)
+  if path_units(text = name, to = pattern) == 0 { return }
+  let search = FindFirstFileW(pattern = pattern, found = found)
   if u64(search) == 18446744073709551615 { return }
   for i in 0..4294967295 bound 4294967295 {
     if load(u32, found) & 0x10 == 0
@@ -315,10 +336,12 @@ export fn remove_files(path: ptr, owned: ptr) {
 }
 
 export fn create_dir(path: ptr) -> bool {
-  return CreateDirectoryW(path = wide(text = path, to = stack(2048), room = 1024), security = null) != 0
+  let name = stack(2048)
+  return path_units(text = path, to = name) != 0 and CreateDirectoryW(path = name, security = null) != 0
 }
 export fn remove_dir(path: ptr) -> bool {
-  return RemoveDirectoryW(path = wide(text = path, to = stack(2048), room = 1024)) != 0
+  let name = stack(2048)
+  return path_units(text = path, to = name) != 0 and RemoveDirectoryW(path = name) != 0
 }
 
 // Creates a directory; true if it exists afterwards.
@@ -613,9 +636,9 @@ export fn run_program(path: ptr, arguments: ptr, n: u32) -> u64 {
     return 0x100000000
   }
   store(u8, line + at, 0)
-  let application = wide(text = path, to = stack(2048), room = 1024)
-  let command = wide(text = line, to = line + 32768, room = 32767)
-  if application == null or command == null {
+  let application = stack(2048)
+  let command = line + 32768
+  if path_units(text = path, to = application) == 0 or wide(text = line, to = command, room = 32767) == null {
     release(at = line)
     return 0x100000000
   }
@@ -701,8 +724,8 @@ const generic_verify: [u8; 16] = [107, 197, 170, 0, 68, 205, 208, 17, 140, 194, 
 fn signature_of(path: ptr) -> u32 {
   let verify = symbol(library = "wintrust.dll", name = "WinVerifyTrust")
   if u64(verify) == 0 { return 0x800B0001 }                       // TRUST_E_PROVIDER_UNKNOWN
-  let name = wide(text = path, to = stack(2048), room = 1024)
-  if u64(name) == 0 { return 0x800B0003 }
+  let name = stack(2048)
+  if path_units(text = path, to = name) == 0 { return 0x800B0003 }
   let file = stack(32)                                            // WINTRUST_FILE_INFO: its size, the path, no handle, no subject
   store(u64, file, 32)
   store(ptr, file + 8, name)

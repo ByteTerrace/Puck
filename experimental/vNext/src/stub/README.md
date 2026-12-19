@@ -65,7 +65,7 @@ The selector and stub use `Cas.replace_install` for every install record write, 
 The player can still run an existing release from a read-only store. See
 [release §4](../../spec/release.md#4-the-install-record-and-the-selector) and `stub/copies-record`. On Windows
 the os module requests POSIX semantics so a reader sharing deletion can finish on the old file. Where they are
-unavailable it uses `MoveFileExA`. `Cas` waits up to half a second for a blocking reader, then refuses (`REL23`).
+unavailable it uses `MoveFileExW`. `Cas` waits up to half a second for a blocking reader, then refuses (`REL23`).
 The selector passes the chosen digest with `--selected`. A `--trial` launch requires that digest to match
 the marked trial before it records the start or runs the paired release. The `tried` line alone can also
 describe a rolled-back release.
@@ -104,7 +104,7 @@ the bound; a row without one rests on the code named.
 | | an image | its extent in the code pool | `Pkm.check` before any field is used; `Map` gives each a slot count that matches its plan's |
 | | a recording, a checkpoint | the object's bytes | `commands_only` asks before each field; a checkpoint is 175 bytes |
 | the OS | its own path | 1,024 bytes | Windows: a longer one is refused. Linux: `readlink` cuts it at 1,023, and `root_fits` refuses what is left |
-| | a signature's path (Windows) | 1,024 UTF-16 units | `wide` is told so, and gives none |
+| | a Windows file path | 1,024 UTF-16 units | `path_units` rejects invalid or oversized text and converts separators for extended paths |
 | the node | a log line | 4,096 bytes | `Host.log` copies a shorter one and writes a longer one where it lies |
 
 Cut or unasked, and no memory is at risk:
