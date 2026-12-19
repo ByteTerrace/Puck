@@ -15,7 +15,11 @@ fn @tick(%shape: ptr, %env: ptr) -> () effect sim {
   %old = load vec2<fixed>, %shape + 16
   %drag = const fixed 0.9
   %damped = mul %old, %drag
-  %velocity = add %damped, %impulse
+  %pushed = add %damped, %impulse
+  %least = const vec2<fixed> (-0.00002, -0.00002)
+  %most = const vec2<fixed> (0.00002, 0.00002)
+  %rest = clamp %old, %least, %most
+  %velocity = sub %pushed, %rest
   store %velocity, %shape + 16
   %position = load vec2<fixed>, %shape + 0
   %moved = add %position, %velocity

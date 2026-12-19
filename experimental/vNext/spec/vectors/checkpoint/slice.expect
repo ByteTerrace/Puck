@@ -1,5 +1,5 @@
 meaning: the trace at tick 300, naming state/slice-tick300
 expect: accept
-sha256: 6641ab19191a7afbf0271ff1fc75b9361790a79e586506510d2c13d0c57923fb
+sha256: f36067b2a5d5f625fa9447cd5cf3c19046940ae5ba6d4e9f1721d148990d3b84
 tick: 300
-state: b4da9c9dce1206f189dba9bfe1db5c5d4e1a59897e1434323f294b4dd8431c2f
+state: 6f67b80ffcaf66ed7535c30d28d79b377af458af69bd230e01dc4ee0a0cb575f
