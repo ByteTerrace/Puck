@@ -89,14 +89,15 @@ fn run_stub(root: ptr, server: ptr, trial: bool, name: [u8; 32], code: &[u32; 1]
   put_argument(w = &w, text = "--selected")
   Texts.put_hex(w = &w, bytes = name)
   Texts.put(w = &w, text = zero)
-  code[0] = Os.run_program(path = path, arguments = w.to[0..w.used]) else {
+  code[0] = 0xFFFFFFFF
+  let arguments = Texts.written(w = &w) else { return false }
+  code[0] = Os.run_program(path = path, arguments = arguments) else {
     Terminal.say(text = "could not start stub ")
     Terminal.say(text = Bytes.given(p = path))
     Terminal.say(
       text = if Os.platform() == Os.Platform.linux then "; its disk may be mounted noexec, or keep no program's mode\n"
           else "\n",
     )
-    code[0] = 0xFFFFFFFF
     return false
   }
   return true
@@ -353,7 +354,8 @@ fn install(root: ptr, server: ptr, channel: ptr, name: [u8; 32]) -> u32 {
   put_argument(w = &w, text = channel)
   Texts.put_hex(w = &w, bytes = name)
   Texts.put(w = &w, text = zero)
-  let accepted = Os.run_program(path = full, arguments = w.to[0..w.used]) else { return not_accepted(path = full) }
+  let arguments = Texts.written(w = &w) else { return not_accepted(path = full) }
+  let accepted = Os.run_program(path = full, arguments = arguments) else { return not_accepted(path = full) }
   if accepted != 0 { return not_accepted(path = full) }
   if not Cas.place(root = root, name = name, program = program.rest) {
     return refused(text = "refused: the stub could not be kept")
