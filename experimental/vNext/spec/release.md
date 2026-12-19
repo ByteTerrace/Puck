@@ -1,29 +1,33 @@
 # Release
 
-Signed release manifests, publisher certificates, head acceptance, the atomic install record and selector, and Windows
-Authenticode signing (`bootstrap/Formats/Release.cs`).
+`bootstrap/Formats/Release.cs` defines the texts. The selector and stub read the same install record in `src/stub/cas.puck`.
 
 ## 0. Signatures and names
 
-The root, publishers and nodes use separate keys under `ecdsa-p384-sha384` (FIPS 186-5 P-384 with SHA-384):
+The root, publishers and nodes use separate keys under `ecdsa-p384-sha384` (P-384 with SHA-384).
 - A public key is a 97-byte uncompressed SEC1 point `04 ‖ X ‖ Y` (`REL21`); private files store the local 48-byte
   scalar. A key's name (owner, `NodeId`, lease signer) is the SHA-256 of those 97 bytes, while `signer` in a manifest or
   build association is the SHA-256 of the entire signed certificate text.
-- A signature is 96 bytes, IEEE P1363 big-endian `r ‖ s` (192 lowercase hex digits in text, no DER), with
-  `1 ≤ r, s < n` (`REL20`, `INP20`) and canonical low-S `s ≤ floor(n / 2)` (`REL19`, `INP19`, never normalized on
-  verification). Signed product names hash every byte including the signature line. Open: post-quantum scheme rotation.
+- Coordinates and scalars occupy 48 unsigned big-endian bytes each, including leading zeros. A signature is IEEE P1363
+  `r ‖ s` (96 bytes, 192 lowercase hex digits in text). For subgroup order `n`, require `1 ≤ r, s < n` (`REL20`, `INP20`).
+  Signers write `min(s, n − s)`. Readers reject high S before verifying (`REL19`, `INP19`). Names hash the signature too,
+  so accepting both forms would give a head two names and break the next parent link.
+
+Open: scheme rotation must re-establish trust in retained records before retiring the old keys.
 
 ## 1. The manifest
 
-LF-terminated ASCII with no trailing spaces, every line in this order (`REL01`–`REL09`, `REL18`, `REL32`):
+Write printable ASCII, one space between fields, no trailing spaces and LF after every line, in the order below.
+Unexpected syntax is `REL01`, a missing field or final LF `REL02`. Hashes are 64 lowercase hex digits (`REL03`).
+Numbers are decimal u64 without leading zeros and sizes count bytes. Sorted groups have unique keys (`REL06`).
 
 ```
 puck-release 1
 channel <name>                    1 to 32 of [a-z0-9-] (REL05)
 sequence <n>                      decimal without leading zeros, ≥ 1 (REL04)
 parent <hash>                     64 zeros at sequence 1, else previous manifest hash (REL08)
-stub <platform> <hash> <size>     sorted bytewise: linux, win (REL06, REL07)
-node <platform> <hash> <size>     node plan per platform, sorted bytewise
+stub <platform> <hash> <size>     one per supported platform, sorted bytewise: linux, win (REL07)
+node <platform> <hash> <size>     one node plan per supported platform, sorted bytewise
 world <family> <hash> <size>      1..64-byte family, sorted, at most 48 worlds (REL32)
 object <hash> <size>              deduplicated transitive closure of stubs and plans (excluding role lines/cert), sorted
 signer <hash>                     signer certificate hash (§2)
@@ -31,6 +35,8 @@ signature ecdsa-p384-sha384 <192 hex>   over every byte through signer's trailin
 ```
 
 ## 2. The signer certificate
+
+Each publisher has its own key. The owner's root certifies that key for the listed channels.
 
 ```
 puck-cert 1
@@ -47,87 +53,141 @@ platform `stub` line to equal `<digest>`) before keeping `stubs/<hash>/` and wri
 
 ## 3. Accepting a head
 
-Against `(last_name, last_seq)` in the install record (§4), a node accepts head `H` only if:
-1. `H` parses canonically and `H.channel` equals the requested channel (`REL31`).
-2. Certificate `H.signer` verifies under the stub's root, lists `H.channel`, has not expired (`REL11`–`REL13`), and
-   `H.signature` verifies under its key (`REL14`).
-3. If `H` equals `last_name`, the node resumes unchanged; otherwise `H.sequence > last_seq` (`REL16`) and verified
-   `parent` links reach `last_name` (`REL15`, starting from `tried` when present, §4).
-4. Every closure object is fetched and matches its declared SHA-256 and size before mapping (`PKM20`).
+The stub checks a new head before launch, in this order.
 
-The verified head is persisted atomically (`Open:` `host.install` returns failure today; the stub updates the record
-before `run`). Worlds switch only when their authority commits a switch (`spec/input.md` §6).
+1. Parse the canonical manifest and match the requested channel (`REL31`). A key can sign for several channels.
+   On first install also match the pinned stub before fetching dependencies.
+2. Fetch the certificate by hash. Check its root, channel list and `now ≤ not-after` (`REL11`–`REL13`), then verify
+   the certificate under that root and the manifest under the certified key (`REL14`).
+3. First install needs no history. Otherwise start from `tried` if present, else `manifest` and `sequence`.
+   The same name needs no update. Any other head must advance the sequence (`REL16`). Its immediate predecessor
+   must be the recorded name for a one-step advance. Across a gap follow parent hashes back to that name, checking
+   each intervening manifest and signer and requiring its sequence above the recorded one (65,536 loop iterations,
+   `REL15` if the walk fails).
+4. Fetch every `object` and `world` and this platform's `stub` and `node`. Check each hash and exact size (`PKM20`)
+   before mapping. Store the verified head and publish it atomically as active or on trial (§4).
+
+A published head alone cannot switch a running world ([input §6](input.md)).
+Open: in-run installation via `host.install` still returns failure.
 
 ## 4. The install record and the selector
 
-The store path is at most 512 bytes. The install record is at most 53,312 bytes before its trailing `record` line (up to
-10 header lines, 120 `world` lines `REL33`, and 120 `checkpoint` lines, each ≤ 270 bytes). Writers replace it atomically
-via temporary file, flush, and POSIX `FileRenameInfoEx` followed by flush (falling back to
-`MoveFileExA(MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)`) on Windows, or `rename(2)` and directory `fsync` on
-Linux, retrying locked files or writer locks every 10 ms for up to 0.5 s (`REL23`):
+The store path fits in 512 bytes. Before its final seal, `<store>/install` holds at most 53,312 bytes and 250 lines
+(10 header, 120 world and 120 checkpoint lines). Each line fits in 270 bytes plus LF. A family occupies 1–64 UTF-8
+bytes without spaces. Every header appears once except the two optional lines.
 
 ```
 puck-install 1
 channel <name>
 server <a.b.c.d:port>            optional
-active <hash>
+active <hash>                     nonzero digest of the selected stub
 previous <hash>                   64 zeros if none
 trial <hash>                      64 zeros if none
-attempts <0, 1 or 2>
-manifest <hash>
+attempts <0, 1 or 2>              0 without a trial
+manifest <hash>                   verified release paired with active
 sequence <n>
 tried <hash> <n>                  optional: release paired with trial or rolled-back trial
 world <family> <nonce> <WorldId>  sorted by family then 32-hex nonce, unique WorldIds
-checkpoint <WorldId> <newer> [<older> [<aside>]]   sorted by WorldId, unique, matching a world line (trailing zeros omitted)
+checkpoint <WorldId> <newer> [<older> [<aside>]]   sorted by WorldId, unique, matching a world line
 record <hash>                     SHA-256 of every byte before this line (REL17)
 ```
 
-Every reader verifies `record <hash>` and exact line order before using the record (`REL17`); only an absent file
-permits a fresh install, and a damaged or unreadable record never resets a world to genesis.
+Check the seal and exact line order before using any field (`REL17`). Skipping even one line could restart a saved
+world at genesis. Only an absent record permits a fresh install. Restore a known good copy to retain identities.
 
-- **Checkpoints (`host.checkpoint`):** on clean exit, each ticked device world stores its snapshot and checkpoint
-  (`NOD18` on store failure) and updates its `checkpoint` line (`REL23` on replace failure). Resuming from `newer`
-  writes `(new, newer, aside)`; resuming from `older` after a damaged or refused `newer` writes `(new, older, newer)`;
-  genesis with no line writes `(new)`; anything else leaves the line unchanged (`REL34`). Evicted `aside` hashes are
-  re-checked and logged once. First-time families receive a newly drawn `world` line before `run`.
-- **Replays:** `puck run <store> [<server>] --play <family> <recording> [--switch <tick> <plan>]... [--from <checkpoint>]`
-  (with optional `--record` for non-played device worlds) neither reads nor writes `world` or `checkpoint` lines and
-  holds no world locks; all named recordings, plans and checkpoints must exist in the store. Open: replay does not wait
-  for late switch preparation (`NOD15`).
-- **Concurrency and locks:** locks acquire in order `open` (shared) → `trial` (selector, nonblocking) → `lock` (≤ 0.5 s,
-  guarding compare-and-swap record updates; Linux `ENOLCK`, `ENOSYS` or `EOPNOTSUPP` degrades to lockless operation,
-  logged once). After downloading, an update rechecks `active`, `manifest`, `trial` and `tried`, exiting 2 to the
-  selector (`--selected`) if the stub changed. Each installed world holds `<store>/worlds/<WorldId>` (≤ 0.5 s wait;
-  worlds held elsewhere are skipped, or exit 3 restores a trial's attempt when every world is held).
-- **Selector and trial promotion:** `selector setup <dir> <server> <channel> <digest>` installs the selector and store;
-  with no arguments the selector uses its own directory. It verifies `stubs/<hash>/puck[.exe]` by SHA-256, repairing
-  from the store or channel or falling back to `previous`. When `trial` is set with `attempts 0`, it holds
-  `<store>/trial`, writes `attempts 1` and launches `--trial` (using a close-on-exec pipe on Linux so exec failure
-  restores `attempts 0`, and granting an interrupted `attempts 1` one retry), which writes `attempts 2` on entry. Once
-  `host.ready` fires (`spec/abi.md` §5: after every boot world completes a tick, skipping worlds whose `newer` and
-  `older` saves are both missing or damaged by hash, or 5 s after the last verdict when all boot worlds are lost), the
-  stub's promoter thread retries promotion (`0.5 s` doubling to `8 s`, plus a final attempt on exit), moving `trial` to
-  `active`, `active` to `previous`, and `tried` into `manifest`/`sequence`. Unacknowledged trials clear `trial` while
-  retaining `tried` so the failed release is not retried.
+### Replacing the record
+
+1. Take locks in order. Hold `open` shared ([channel §4](channel.md)), then `trial` if needed (nonblocking), then
+   `lock` for a single change. Under `lock`, compare the entire record byte for byte with the copy used to prepare
+   the replacement. On mismatch retry from the new record. Even first install checks absence under this lock.
+2. Flush a temporary file and rename it over the old one. Linux syncs the directories. Windows uses
+   `FileRenameInfoEx` with POSIX semantics so readers sharing deletion can finish on the old bytes, then flushes
+   the file. The fallback is `MoveFileExA(MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)`.
+3. Retry held reads and renames every 10 ms, writer lock contention every 1 ms, each up to 0.5 s.
+   A writer timeout costs the write (`REL23`). A delayed lock holder could still resume and overwrite a save.
+   Release `lock` before waiting for a child. Linux `ENOLCK`, `ENOSYS` or `EOPNOTSUPP` counts as a granted lock
+   with one warning per process. Concurrent launches there can lose changes or try a stub twice.
+
+### Installed worlds and replays
+
+The stub draws a nonce for each new device family and records its WorldId before `run`. A same-stub update writes
+new identities with the release so a full disk cannot separate them. No identity is evicted. At 120 worlds a new
+family blocks the update or, for an already installed release, the launch (`REL33`).
+
+Hold `worlds/<WorldId>` for the process lifetime. Allow 0.5 s total for all worlds, skip those held elsewhere and
+exit 3 if all are held. Other lock errors log a warning and the world runs. Reread checkpoints after acquiring the
+worlds so a previous process's final save reaches the boot record.
+
+On clean exit the node stores a snapshot and checkpoint for each ticked device world (`NOD18` on store failure).
+`host.checkpoint` replaces the three names together (`REL23` on write failure). Missing names are zero hashes.
+Omit trailing zeros and require a nonzero newer name. Boot offers the newer and older names.
+
+| Resumed from | New line after WorldId |
+|---|---|
+| newer | new, newer, aside |
+| older after a damaged or refused newer | new, older, newer |
+| genesis with no line | new |
+| anything else | unchanged (`REL34`), with the new checkpoint only in the store |
+
+Recheck and log a displaced aside, leaving its objects in the store.
+
+Use `puck run <store> [<server>] --play <family> <recording> [--switch <tick> <plan>]... [--from <checkpoint>]`
+once per played family. The stub substitutes the recording's WorldId and commands, takes no lock for that world
+and saves no line for it. Check the recording and named plans in the store before launch. List switches in increasing
+tick order. A checkpoint must match the world and have its plan and snapshot in the store. Resume after its tick,
+skipping earlier and equal switches. `--record` captures device worlds alongside replays.
+
+Open: replay refuses late preparation (`NOD15`) and continues on the old plan instead of waiting.
+
+### Selection and trial
+
+`selector setup <dir> <server> <channel> <digest>` installs the selector and store. With no arguments the selector
+uses its directory and the recorded server. It hashes `stubs/<hash>/puck[.exe]`, repairs from the store or channel,
+falls back from `active` to `previous` and refuses if neither works.
+
+- After downloading, recheck `active`, `manifest`, `trial` and `tried`. Respect any intervening update. A changed
+  selection (`--selected`) or newly staged stub returns 2 to restart selection (at most 16 rounds).
+- Hold `trial` while trying a stub. Other selectors run `active`. An updater holding this lock can supersede an
+  unstarted trial. A trial runs its own `tried` release without checking for a new head.
+- Verify or repair the trial program, mark attempts 1 and launch with `--trial`. On entry the stub writes 2.
+  Finding 1 means an interrupted start. Retry once, marking 2 first. Restore 0 on exit 3 or OS launch failure
+  (a close-on-exec pipe distinguishes Linux exec failure from exit 127). If marking fails, run `active`.
+- The node calls `host.ready` once each boot world completes a tick. Ignore worlds whose available saves are all
+  missing or damaged by hash (checkpoint or snapshot). If all are lost wait 5 s after the last verdict. A held file
+  or a whole but refused save still counts against the trial.
+- The promoter thread retries after 0.5 s, doubling to 8 s, with one final try on exit. Promotion moves `active` to
+  `previous`, `trial` to `active` and `tried` to `manifest` and `sequence`, clearing `tried`, `trial` and attempts.
+- After an unpromoted run or on finding attempts 2, clear the trial and attempts and run `active`. Keep `tried`
+  as the last verified head so a rollback neither retries that release nor cycles between failed ones.
 
 ## 5. The stub's own update and Windows signing
 
-A release with a new platform stub stages `stubs/<hash>/` and `trial`/`tried` (today before `run`; `Open:` in-run
-`host.stage_stub` and `run` returning 2) and restarts via the selector. Release binaries link with PE subsystem `2`
-(`3` for console tools, `10` reserved for EFI) and identity (`puckc link --platform windows --subsystem gui --product
-Puck --company ByteTerrace --version 0.0.0.0`, `spec/executables.md` §3). `puck-channel release` stamps Windows stubs
-with `0.0.{sequence >> 16}.{sequence & 65535}` (`REL25` above `2^32 − 1`) and `sequence {n}, parent {16 hex}`, reuses
-the parent's signed stub when only the version differs (`REL26` if the parent stub cannot be fetched), links production
-stubs against `src/stub/root.puck` (`puck-channel root`), and refuses any stub carrying `src/stub/test-root/` (`REL22`)
-or missing PE identity (`REL24`).
+Before launching the node, the stub stages a changed platform binary in `stubs/<hash>/`, records `trial` and
+`tried` together and returns 2 to the selector. Keep the active stub paired with its manifest until promotion
+because the new node may depend on the new stub.
 
-Windows releases specify `signing={settings}` (`bootstrap/Channel/signing/`: Artifact Signing `/dlib`/`/dmdf`, store
-`thumbprint`, or test `certificate`, signed via `signtool sign /v /fd SHA256 /tr {timestamp} /td SHA256 ...` with RFC
-3161 timestamping `http://timestamp.acs.microsoft.com` and exit code 0 required, `REL28`, `REL29`) or `unsigned` (`REL30`
-refuses `unsigned` after a signed parent; selectors sign via `puck-channel sign program`). `PeSignature.cs` skips only
-directory 4, the attribute certificate table and `CheckSum`. `WinVerifyTrust` (`REL27`) requires full chain and
-revocation trust in `puck-channel`, while a signed selector or stub requires offline cached trust at least matching its
-own (unsigned builds and Linux builds ask nothing). Open: in-band selector updates.
+Open: `host.stage_stub` returns failure. No node requests this restart during `run`. Selector updates require trusted installation.
+
+Link production stubs with the owner's `src/stub/root.puck` (`puck-channel root`). `puck-channel release` refuses
+the public test key anywhere in a stub (`REL22`) or a Windows stub lacking PE identity (`REL24`).
+Use subsystem 2 for Windows GUI releases, 3 for console tools and reserve 10 for EFI ([executables §3](executables.md)).
+
+1. For each parent fetch its Windows stub if listed (`REL26` on failure). Compare after matching version fields and
+   removing the signature. `PeSignature.cs` excludes only CheckSum, directory 4 and the complete certificate table
+   from the end of the program to EOF. Reuse identical parent bytes to avoid restarting every player. A signing
+   release reuses only a signed, trusted parent. `unsigned` cannot replace a signed parent (`REL30`).
+2. Otherwise stamp `0.0.{sequence >> 16}.{sequence & 65535}` (`REL25` above 2³² − 1) and `sequence {n}, parent {16 hex}`.
+   Use the parent prefix because the new manifest will name this stub by the hash of its final signed bytes.
+3. Choose `unsigned` or `signing={file}` (`REL29` for invalid settings). SignTool uses `sign /v /fd SHA256` with
+   Artifact Signing (`/dlib` and `/dmdf`), a store thumbprint or a test certificate. Require RFC 3161 timestamping
+   (`/tr {timestamp} /td SHA256`, optional for test files), exit 0 and the unchanged program under the signature
+   (`REL28`). Require `WinVerifyTrust` success including chain revocation (`REL27`).
+4. Compute the plan closure (`Closure.cs`), sign the manifest and publish it. Repeat on a new parent.
+   Releases carry no selector. Sign it separately with `puck-channel sign program`.
+
+At first install the selector checks the incoming stub, and before staging the running stub checks its successor.
+A signed Windows program accepts offline cached trust success or exactly its own trust status, without querying
+revocation. Failure (`REL27`) leaves the install unchanged. Unsigned programs and Linux skip this check.
 
 ## Refusals
 
@@ -148,12 +208,9 @@ own (unsigned builds and Linux builds ask nothing). Open: in-band selector updat
 | `REL31` | `head {hash} is of channel '{got}', not '{asked}'; the server answers for another channel, so refuse it and report` |
 | `REL32` | `the manifest lists {n} worlds, and one launch takes {most}; release fewer` |
 
-Other release refusal codes (`Release.cs`, `P384Signature.cs`, `puck-channel`, `stub.puck`): `REL01`, `REL02`, `REL03`,
-`REL06`, `REL14`, `REL17`, `REL19`, `REL20`, `REL22`, `REL23`, `REL24`, `REL25`, `REL26`, `REL27`, `REL28`, `REL29`,
-`REL30`, `REL33`, `REL34`.
-
 ## Vectors
 
-[`release/`](vectors/README.md#release) (public test scalars `SHA-384(tag("puck.test.root.ecdsa"))`,
-`SHA-384(tag("puck.test.signer.ecdsa"))` and `SHA-384(tag("puck.test.node.ecdsa"))`, for tests only),
-[`ecdsa-p384-sha384/`](vectors/README.md#ecdsa-p384-sha384) and [`std/`](vectors/README.md#std).
+[`release/`](vectors/README.md#release) gives the SHA-256 of each signing input in its `.expect`. Regeneration retains
+valid signatures on unchanged inputs to keep names stable. The public scalars `SHA-384(tag("puck.test.root.ecdsa"))`,
+`SHA-384(tag("puck.test.signer.ecdsa"))` and `SHA-384(tag("puck.test.node.ecdsa"))` are for tests only.
+See also [signature refusals](vectors/README.md#ecdsa-p384-sha384) and [language checks](vectors/README.md#std).
