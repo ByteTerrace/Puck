@@ -37,6 +37,10 @@ calls `futex`). On Windows the stub is a GUI program with no console, so a launc
 `Local\puck-quit-<pid>`, which a thread of the stub waits on (the window's `WM_ENDSESSION` does not set it yet); a console's Ctrl+C, close, logoff and
 shutdown set it too where there is a console, and that handler holds the process until the node has returned. Setting the
 word rings the bell the node gave, so the node finishes the tick in hand, checkpoints its worlds and exits 0.
+
+On Linux it also hears a loop that has more to do than its bound allows, in its own code and in the node's: it writes
+`fault: ...: Plans.advance loop 1` to the error output, and the process ends by SIGILL all the same.
+
 `stub/quit-switch` replays across the cut and quits again with nothing due. `stub/quit-trial-win` checks that only a
 trial that reached `ready` stays active.
 

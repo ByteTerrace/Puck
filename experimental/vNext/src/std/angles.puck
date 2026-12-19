@@ -56,9 +56,9 @@ export fn cos(turns: float32) -> float32 { return shade_cos(turns) }
 export fn sincos(turns: unit64) -> unit64x2 { return (sin(turns = turns), cos(turns = turns)) }
 
 example {
-  let sc = sincos(turns = 0.25)
-  sc.x == 1
-  sc.y == 0
+  let (s, c) = sincos(turns = 0.25)
+  s == 1
+  c == 0
 }
 
 /// The sine and cosine in a shader.

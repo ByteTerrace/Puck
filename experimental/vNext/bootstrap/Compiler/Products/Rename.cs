@@ -36,7 +36,8 @@ public sealed partial class ReferencePages {
             say($"nothing is named '{asked}', and '{string.Join('.', (string[])[.. path[..^1], now])}' is there: it has that name already, so nothing is to do");
             return 0;
         }
-        if (found.Count != 1) {
+        // A fixed function and its float form are one name with two bodies.
+        if (found.Count == 0 || found.Any(n => n.Text != found[0].Text || n.Page != found[0].Page)) {
             say(found.Count == 0 ? $"nothing is named '{asked}'" : $"'{asked}' is {found.Count} names; say which: {string.Join(", ", found.Take(12).Select(n => $"{n.Text} ({At(n.Page, n.Item.Span)})"))}");
             return 1;
         }
@@ -47,7 +48,7 @@ public sealed partial class ReferencePages {
         }
         // What an interface declares, every module that implements it has by the same name, and the other way round.
         var also = of.Path.Length < 2 ? [] : made.pages.Values.Where(p => p != of.Page && (p.Symbol?.Implements is { } i && (i == of.Page.Name || i == of.Page.Symbol?.Implements) || p.Name == of.Page.Symbol?.Implements)).ToList();
-        made.Renamed(of, now);
+        foreach (var n in found) made.Renamed(n, now);
         if (of.Path.Length == 2) {
             foreach (var n in made.Names().Where(n => also.Contains(n.Page) && n.Path.Length == 2 && n.Path[1] == of.Path[1]).ToList()) made.Renamed(n, now);
         }
@@ -184,6 +185,7 @@ public sealed partial class ReferencePages {
         }, StringComparer.Ordinal);
         var touched = loaded.Where(p => p.Any(s => next.ContainsKey(s.Path))).ToList();
         var why = new string?[touched.Count];
+        Checker.Nameless.Value = true;
         Parallel.For(0, touched.Count, i => {
             var now = new Session().Compile([.. touched[i].Select(s => next.GetValueOrDefault(s.Path, s))], false);
             why[i] = now.All.Count > 0 ? string.Join('\n', now.All.OrderBy(d => d.Code != "N002").Take(6)) : Codes(new Session().Compile(touched[i], false)).Zip(Codes(now)).FirstOrDefault(c => c.First.Code != c.Second.Code) is { First.Name: { } name } ? $"the machine code of {name} would be another" : null;
