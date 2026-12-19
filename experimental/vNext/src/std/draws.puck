@@ -1,0 +1,10 @@
+/// Choices made from words supplied by the caller.
+module Draws
+
+/// Scales a uniform draw into n buckets with counts differing by at most one, giving zero for no buckets.
+export fn below(draw: u32, n: u32) -> u32 { return u32((u64(draw) * u64(n)) >> 32) }
+
+example {
+  below(draw = 0xFFFFFFFF, n = 7) == 6
+  below(draw = 1, n = 0) == 0
+}
