@@ -969,6 +969,10 @@ fn update(root: ptr, server: ptr, trial: bool) -> u32 {
   let staged = load(u32, m + 280) != 0 and u64(running) != 0 and not hex_equal(running, m + 240)
   let out = stack(40960)
   if staged {
+    if not Cas.may_follow(root, m + 240) {
+      say_store("refused REL27: the new stub's signature is not as good as this one's; running the installed release")
+      return 0
+    }
     let hex = stack(80)
     Bytes.hex(hex, m + 240, 32)
     let path = stack(1024)

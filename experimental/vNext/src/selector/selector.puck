@@ -287,6 +287,7 @@ fn install(root: ptr, server: ptr, channel: ptr, digest_text: ptr) -> u32 {
   let view = stack(8)
   let length = stack(8)
   if Cas.open_object(root, digest, view, length) != 0 { return 1 }
+  if not Cas.may_follow(root, digest) { return refused("refused REL27: the stub's signature is not as good as the selector's") }
   // Run it from tmp first; only an accepted install keeps it under stubs/.
   let trying = stack(256)
   let t = Bytes.append(trying, 0, "tmp/")

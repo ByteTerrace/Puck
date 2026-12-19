@@ -390,7 +390,7 @@ Of [release.md](../release.md): text.
 | `refuse-signature-size` | refuse REL03 | a P1363 signature one byte short |
 | `refuse-world-order` | refuse REL06 | the worlds out of nonce order |
 
-Laws beside one for each file: `release/accept`, `release/build-high-s`, `release/canonical-parent`, `release/certificate-high-s`, `release/manifest-high-s`, `release/one-byte`, `release/refuse-signatures`, `release/selector`, `release/signatures`, `release/tool`.
+Laws beside one for each file: `release/accept`, `release/build-high-s`, `release/canonical-parent`, `release/certificate-high-s`, `release/manifest-high-s`, `release/one-byte`, `release/refuse-signatures`, `release/selector`, `release/signature`, `release/signatures`, `release/signed`, `release/signing-settings`, `release/tool`.
 
 ### ecdsa-p384-sha384
 

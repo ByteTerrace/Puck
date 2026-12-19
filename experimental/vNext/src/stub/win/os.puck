@@ -433,6 +433,49 @@ export fn own_path(buffer: ptr, capacity: u32) -> u64 {
   return u64(n)
 }
 
+foreign win64 { fn win_verify_trust(window: ptr, action: ptr, data: ptr) -> u32 }
+
+// WINTRUST_ACTION_GENERIC_VERIFY_V2, the GUID of the policy for a file's embedded signature.
+const generic_verify: [u8; 16] = (107, 197, 170, 0, 68, 205, 208, 17, 140, 194, 0, 192, 79, 194, 149, 238)
+
+// What Windows says of the Authenticode signature of the file at path (WinVerifyTrust): 0 trusted, 0x800B0100 none, else why
+// not. It shows nothing and asks the network for nothing: no revocation (WTD_REVOCATION_CHECK_NONE), and only what is cached.
+fn signature_of(path: ptr) -> u32 {
+  let verify = symbol("wintrust.dll", "WinVerifyTrust")
+  if u64(verify) == 0 { return 0x800B0001 }                       // TRUST_E_PROVIDER_UNKNOWN
+  let wide = stack(2048)
+  if MultiByteToWideChar(0, 0, path, -1, wide, 1024) <= 0 { return 0x800B0003 }
+  let file = stack(32)                                            // WINTRUST_FILE_INFO: its size, the path, no handle, no subject
+  store(u64, file, 32)
+  store(ptr, file + 8, wide)
+  store(u64, file + 16, 0)
+  store(u64, file + 24, 0)
+  let data = stack(88)                                            // WINTRUST_DATA
+  for i in 0..11 { store(u64, data + u64(i) * 8, 0) }
+  store(u32, data, 88)
+  store(u32, data + 24, 2)                                        // WTD_UI_NONE
+  store(u32, data + 32, 1)                                        // WTD_CHOICE_FILE
+  store(ptr, data + 40, file)
+  store(u32, data + 48, 1)                                        // WTD_STATEACTION_VERIFY
+  store(u32, data + 72, 0x1010)                                   // WTD_CACHE_ONLY_URL_RETRIEVAL, WTD_REVOCATION_CHECK_NONE
+  let nobody: u64 = 0xFFFFFFFFFFFFFFFF                           // INVALID_HANDLE_VALUE: no one to ask
+  let status = win_verify_trust(verify, ptr(nobody), address(generic_verify), data)
+  store(u32, data + 48, 2)                                        // WTD_STATEACTION_CLOSE
+  win_verify_trust(verify, ptr(nobody), address(generic_verify), data)
+  return status
+}
+
+// Whether the program at path may follow the running one (spec/release.md §5): 0, or what Windows says of its signature. An
+// unsigned program asks nothing of the next; a signed one, that Windows trust the next or say of it what it says of this one.
+export fn unfit_to_follow(path: ptr) -> u32 {
+  let own = stack(1024)
+  if own_path(own, 1024) == 0 { return 0x800B0003 }               // TRUST_E_SUBJECT_FORM_UNKNOWN
+  let mine = signature_of(own)
+  if mine == 0x800B0100 { return 0 }
+  let its = signature_of(path)
+  return if its == mine then 0 else its
+}
+
 // The OS's error for the call that just failed (GetLastError).
 export fn last_error() -> u32 { return GetLastError() }
 

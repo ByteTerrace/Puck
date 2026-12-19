@@ -214,14 +214,46 @@ and publishes it; it refuses a stub that carries the test root's key (the Vector
 was given (`REL22`), and a Windows stub with no identity (`REL24`), before anything is signed. A release carries no selector (below),
 so the tool checks and stamps none; one that carries a selector will hold it to the same rules.
 
-**Door:** signing the Windows stub. The order is fixed now, and nothing signs yet: `puck-channel release` stamps the stub, the
-signer signs the stamped file, and only then is the manifest composed, for the manifest names the stub by the hash of its
-signed bytes. A new head that changes the stamp needs a new signature. A signature adds the attribute certificate table
-after the last section and its entry, directory 4, whose address is a place in the file
-([PE format](https://learn.microsoft.com/en-us/windows/win32/debug/pe-format#the-attribute-certificate-table-image-only)), and a signer may
-write the header's `CheckSum`. The identity reader and the comparison with the parent release's stub will therefore skip those three,
-and nothing else; today the reader refuses a file with any of them. Two signatures of one file can differ, so an unchanged stub is
-the parent's signed file, never signed again.
+**Signing the Windows programs.** Windows judges a program by its Authenticode signature, so a release's are signed.
+`puck-channel release` stamps the stub, signs the stamped file, asks Windows whether it trusts the result, and only then
+composes the manifest, for the manifest names the stub by the hash of its signed bytes. A new head that changes the stamp
+is signed again. A release with a Windows stub says either `signing={settings file}` or `unsigned`; the second is for a channel
+no player uses, and is refused where the parent's stub is signed (`REL30`). The selector, which no release carries, is signed in
+place by `puck-channel sign program {settings file} {program}`.
+
+The settings name SignTool and one signer (`bootstrap/Channel/signing/` has an example). The signer is
+[Artifact Signing](https://learn.microsoft.com/en-us/azure/artifact-signing/overview), through the call
+[Microsoft documents](https://learn.microsoft.com/en-us/azure/artifact-signing/how-to-signing-integrations): `signtool sign /v /fd SHA256
+/tr {timestamp} /td SHA256 /dlib {library} /dmdf {metadata} {file}`, where the metadata names the region's endpoint, the account and the
+certificate profile. A `thumbprint` names a certificate in the publisher's own store instead, and a `certificate` a file, which only
+the laws use: each makes its own, and Windows must find that signature whole and its root unknown. Artifact Signing's certificates
+[last three days](https://learn.microsoft.com/en-us/azure/artifact-signing/concept-certificate-management), so a signature holds only
+by its RFC 3161 time stamp, from `http://timestamp.acs.microsoft.com`. [SignTool](https://learn.microsoft.com/en-us/windows/win32/seccrypto/signtool)
+ends with 2 where it warns, as it does when the time stamp fails; anything but 0 is refused (`REL28`). These services are the publisher's
+tools: no player's machine asks them anything.
+
+A signature adds the attribute certificate table after the last section and its entry, directory 4, whose address is a place in the file
+([PE format](https://learn.microsoft.com/en-us/windows/win32/debug/pe-format#the-attribute-certificate-table-image-only)), and the
+signer writes the header's `CheckSum`. The identity reader and the comparison with the parent's stub skip those three and nothing
+else (`bootstrap/Executables/PeSignature.cs`): the table must be whole certificates from the end of the program to the end of the file.
+Two signatures of one file differ, so an unchanged stub is the parent's signed file, never signed again, unless
+the parent's is unsigned or Windows no longer trusts it.
+
+**Who checks a signature**, each with
+[WinVerifyTrust](https://learn.microsoft.com/en-us/windows/win32/api/wintrust/nf-wintrust-winverifytrust) and Windows' own policy for a file:
+
+| Where | When | What it asks |
+|---|---|---|
+| `puck-channel` | after it signs, and before it keeps a parent's signed stub | trusted, the chain's revocation included (`REL27`) |
+| The stub | before it stages a new stub (above) | the rule below |
+| The selector | at the first install, before it runs the stub it fetched (§4) | the rule below |
+
+**The rule:** a program with no signature asks nothing of the next. A signed one asks that Windows trust the next, or say of it exactly
+what it says of the running one. So the policy is what was shipped and not a setting, a development build needs no certificate, and a Windows
+that lacks the signer's root still updates. The manifest's own signature decides what may run (§3); this check adds that a
+publisher's mistake does not put a program Windows distrusts in place of one it trusts. It uses no network: revocation is not asked and only
+what Windows has cached is used. A refusal (`REL27`) leaves the record and the installed release as they were. It is asked when a stub
+arrives and not at each launch. Linux programs have no such signature, and nothing is asked.
 
 **Open:** replacing the selector itself in band (it changes only with a trusted install in v1). The test that settles
 it: a selector update staged as a trial selector that the old selector launches once and that rewrites a second record.
@@ -255,6 +287,10 @@ it: a selector update staged as a trial selector that the old selector launches 
 | `REL24` | `stub {platform} does not say what it is: it has no manifest and version as puckc writes them; link it with --product, --company and --version` |
 | `REL25` | `sequence {n} is past 4294967295, the last a Windows version holds; start a new channel` |
 | `REL26` | `the channel does not give the last release's stub {platform} {hash} (it answered {status}), so whether this one changed is unknown; restore it, then release again` |
+| `REL27` | the release tool: `{program}'s signature is not trusted by this Windows (0x{status}: {why}); sign it with a certificate players' Windows trusts`; the stub: `the new stub's signature is not as good as this one's; running the installed release (verify {path}: Windows says 0x{status} of its signature)`; the selector: `the stub's signature is not as good as the selector's (verify …)` |
+| `REL28` | `{program} was not signed: {why}`, with what SignTool said |
+| `REL29` | `the signing settings {path}: {why}` |
+| `REL30` | `stub win is not signed and the last release's is, so every player's stub would refuse it; give signing=<signing settings>` |
 
 ## Vectors
 

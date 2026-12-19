@@ -73,7 +73,7 @@ where `windowsSettings` names it for them.
 `puckc link --platform windows --product {name} --company {name} --version {a.b.c.d} [--version-text {text}]
 [--description {text}]` gives the identity; the file's name is the output's, the description is the product unless given, and
 `FileVersion` and `ProductVersion` read the version's text, its numbers unless given. `bootstrap/Executables/PeIdentity.cs` reads an
-identity back and replaces it, only in a file that is exactly what this writer makes (`pe/stamp`); `puck-channel release` stamps a
+identity back and replaces it, only in a file that is exactly what this writer makes, its Authenticode signature aside (`pe/stamp`); `puck-channel release` stamps a
 release's version with it (`release.md` §5). The writer stamps nothing of its own: no
 toolchain's mark, date or name.
 
