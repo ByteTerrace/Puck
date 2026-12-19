@@ -224,7 +224,7 @@ public static unsafe class NodeLaws {
     /// of the plan, and runs on as if it had never been offered. Then one that only the world's data refuses, at its tick
     /// (PLN20): the tick runs under the old plan with neutral input, and the world goes on.
     /// </summary>
-    [Law("node/refusals")]
+    [Law("node/refusals", Most = 112)]  // a store of every damaged plan
     public static void Refusals() {
         var first = Slices.First.Worlds.Single();
         var spin = Slices.Edit("  vel: vec2 = (0, 0)\n", "  vel: vec2 = (0, 0)\n  spin: fixed = 0.25\n").Worlds.Single();
@@ -502,7 +502,7 @@ public static unsafe class NodeLaws {
     /// record that has no world yet. The stub makes the world's identity, maps the node plan and calls run with its own
     /// HostTable, threads and waits; the node maps the world's plan through it, starts the world and reports it.
     /// </summary>
-    [Law("node/stub-program", Slow = true)]
+    [Law("node/stub-program", Slow = true, Keeps = Gpu.Driver)]
     public static void StubProgram() {
         var slice = Slices.First.Worlds.Single().Plan;
         using var store = new StoreDirectory();
@@ -514,6 +514,7 @@ public static unsafe class NodeLaws {
         var manifest = store.Put(System.Text.Encoding.ASCII.GetBytes($"puck-release 1\nchannel test\nsequence 1\nparent {zero}\nstub linux {zero} 0\nstub win {zero} 0\nnode {platform} {Product.Plan.Hash} {Product.Plan.Encode().Length}\nworld slice {slice.Hash} {slice.Encode().Length}\nsigner {zero}\nsignature ecdsa-p384-sha384 {new string('0', 192)}\n"));
         var install = Path.Combine(store.Path, "install");
         File.WriteAllText(install, $"puck-install 1\nchannel test\nactive {Digest.Of("the active stub"u8)}\nprevious {zero}\ntrial {zero}\nattempts 0\nmanifest {manifest}\nsequence 1\n");
+        using var turn = WinDesk.Turn();
         using var p = StubLaws.Start("run", store.Path);
         try {
             var line = p.StandardOutput.ReadLineAsync();
@@ -540,6 +541,13 @@ public static unsafe class NodeLaws {
             Thread.Sleep(2000);
             _ = Used();
             var busy = (p.TotalProcessorTime - before).TotalMilliseconds / 2000;
+            if (busy >= 0.25) {
+                // Where the device is the processor itself, drawing is processor time too, and how long the node sleeps cannot be told apart.
+                using var gpu = Gpu.Open();
+                if (gpu.Software) {
+                    throw new LawFailure($"not run: the Vulkan device {gpu.DeviceName} is a CPU implementation, so its frames take the processor time this would measure ({busy:0.0%}); the rest held");
+                }
+            }
             Assert.True(busy < 0.25, $"it sleeps between ticks ({busy:0.0%} of a processor)");
         } finally {
             p.Kill(true);
@@ -576,7 +584,7 @@ public static unsafe class NodeLaws {
     /// it, and they never go back. The frame holds a slot for a while now and then, and at last for good, and still every tick runs
     /// and is the model's: publication never waits. A plan the frame may still draw keeps its memory until it says otherwise.
     /// </summary>
-    [Law("node/snapshot")]
+    [Law("node/snapshot", Most = 144)]  // two worlds' worth of snapshots, in the store and beside it
     public static void Snapshot() {
         const int Ticks = 12_000;
         var first = Slices.First.Worlds.Single();

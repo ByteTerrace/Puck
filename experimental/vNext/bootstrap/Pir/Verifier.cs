@@ -323,7 +323,7 @@ public static class Verifier {
 
         void Effects(Instr instr) {
             var memory = instr is Load or Store or Offset or Indexed or Atomic;
-            Require.That(f.Effect == Effect.Node || instr is not (AddressOf or Stack or CallPointer or Atomic or Conversion { A.Type.Kind: Kind.Ptr } or Conversion { Result.Type.Kind: Kind.Ptr }), "PIR08", $"{Where}: {Name(instr)} is node code (spec/pir.md §3.2); only the node reaches raw memory, other threads and foreign code, so give the function effect node");
+            Require.That(f.Effect == Effect.Node || instr is not (AddressOf or Stack or CallPointer or Atomic or Sha256Step or CpuId or Conversion { A.Type.Kind: Kind.Ptr } or Conversion { Result.Type.Kind: Kind.Ptr }), "PIR08", $"{Where}: {Name(instr)} is node code (spec/pir.md §3.2); only the node reaches raw memory, other threads and foreign code, so give the function effect node");
             Require.That(f.Effect != Effect.Gpu || instr is not Lookup, "PIR08", $"{Where}: lookup reads CPU memory, which gpu code has none of; pass values through parameters or the push block");
             switch (f.Effect) {
                 case Effect.Gpu:
@@ -397,10 +397,16 @@ public static class Verifier {
                 case Unary u:
                     Is(u.Result.Type == u.A.Type, $"must return the operand type {u.A.Type}");
                     if (u.Op is UnaryOp.Bswap or UnaryOp.Popcount or UnaryOp.Lzcnt or UnaryOp.Tzcnt) {
-                        Is(!u.A.Type.IsVector && (u.A.Type.Kind is Kind.U32 or Kind.U64 || (u.A.Type.Kind == Kind.U16 && u.Op == UnaryOp.Bswap)), $"reads the bits of a u32 or a u64{(u.Op == UnaryOp.Bswap ? ", or a u16" : "")}, not {u.A.Type}");
+                        Is((u.Op == UnaryOp.Bswap && f.Effect != Effect.Gpu && u.A.Type == PType.Vec(Kind.U32, 4)) || !u.A.Type.IsVector && (u.A.Type.Kind is Kind.U32 or Kind.U64 || (u.A.Type.Kind == Kind.U16 && u.Op == UnaryOp.Bswap)), $"reads the bits of a u32 or a u64{(u.Op == UnaryOp.Bswap ? ", or a u16, or a CPU vec4<u32>" : "")}, not {u.A.Type}");
                         break;
                     }
                     Is(u.Op == UnaryOp.Not ? u.A.Type.Element.IsInt || u.A.Type.Element.Kind == Kind.Bool : u.A.Type.IsNumeric && (u.A.Type.IsSigned || u.A.Type.IsFixed || u.A.Type.IsFloat), $"is not defined on {u.A.Type}");
+                    break;
+                case Sha256Step h:
+                    Is(h.Words.Count == Sha256Step.Takes(h.Op) && h.Words.Append(h.Result).All(w => w.Type == PType.Vec(Kind.U32, 4)), $"takes {Sha256Step.Takes(h.Op)} vec4<u32> and gives one");
+                    break;
+                case CpuId c:
+                    Is(c.Leaf.Type == PType.U32 && c.Subleaf.Type == PType.U32 && c.Result.Type == PType.Vec(Kind.U32, 4), "takes a leaf and a subleaf, each a u32, and gives a vec4<u32>");
                     break;
                 case Compare c:
                     Is(c.Result.Type == PType.Bool, "must return bool");

@@ -21,6 +21,7 @@ foreign sysv "libc.so.6" {
   fn sys_munmap(address: ptr, length: u64) -> i32 as "munmap" version "GLIBC_2.2.5"
   fn sys_madvise(address: ptr, length: u64, advice: i32) -> i32 as "madvise" version "GLIBC_2.2.5"
   fn sys_chmod(path: ptr, mode: u32) -> i32 as "chmod" version "GLIBC_2.2.5"
+  fn sys_readlink(path: ptr, buffer: ptr, size: u64) -> i64 as "readlink" version "GLIBC_2.2.5"
   fn sys_fork() -> i32 as "fork" version "GLIBC_2.2.5"
   fn sys_execv(path: ptr, argv: ptr) -> i32 as "execv" version "GLIBC_2.2.5"
   fn sys_waitpid(pid: i32, status: ptr, options: i32) -> i32 as "waitpid" version "GLIBC_2.2.5"
@@ -165,6 +166,15 @@ export fn run_program(path: ptr, arguments: ptr, n: u32) -> u32 {
   let s = load(u32, status)
   if s & 0x7F != 0 { return 0xFFFFFFFF }
   return (s >> 8) & 255
+}
+
+// The running program's own path (/proc/self/exe), with a zero, into buffer of capacity bytes; its length, or 0.
+export fn own_path(buffer: ptr, capacity: u32) -> u64 {
+  if capacity < 2 { return 0 }
+  let n = sys_readlink("/proc/self/exe", buffer, u64(capacity) - 1)
+  if n <= 0 { return 0 }
+  store(u8, buffer + u64(n), 0)
+  return u64(n)
 }
 
 // The OS's error for the call that just failed (errno).

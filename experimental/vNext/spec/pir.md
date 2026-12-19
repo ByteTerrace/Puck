@@ -76,7 +76,7 @@ in the shortest form that reads back to the same bits (`0.1`, `1e-07`, `inf`); v
 | `%s, %o = add.carry %a, %b, %c` / `%d, %o = sub.borrow %a, %b, %c` | `Carry` | one word of a longer sum or difference: `u64` operands, a `bool` in and a `bool` out (§3.5) |
 | `%x = rotl %a, %n`, `rotr %a, %n` | `Binary` | a `u32` or `u64` turned by a count of its type, modulo the width: no proof is asked |
 | `%x = neg %a`, `abs`, `not` | `Unary` | negation, absolute value, bitwise or logical not |
-| `%x = bswap %a`, `popcount %a`, `lzcnt %a`, `tzcnt %a` | `Unary` | a word's bytes in the other order (`u16` too), and its counts, in the word's type (spec/arithmetic.md §3) |
+| `%x = bswap %a`, `popcount %a`, `lzcnt %a`, `tzcnt %a` | `Unary` | a word's bytes in the other order (`u16` too, and a CPU `vec4<u32>` by lane), and its counts, in the word's type (spec/arithmetic.md §3) |
 | `%c = eq %a, %b` (also `ne lt le gt ge`) | `Compare` | a `bool`, of two scalars of one type |
 | `%x = select %c, %a, %b` | `Select` | `%a` if `%c`, else `%b` |
 | `%x = clamp %v, %lo, %hi` | `Clamp` | `min(max(v, lo), hi)`, per lane |
@@ -185,6 +185,22 @@ the processor's 128-by-64 division once or twice.
 
 The laws `x86/wide-integers` and `x86/wide-floats` run every operation against .NET's `Int128`, `UInt128` and
 `Math.BigMul`. `x86/long-multiply` holds a product of four words by four to the instructions one would write by hand.
+
+### 3.6 Steps not every processor has
+
+Node code only (`PIR08` elsewhere): simulation may not rest on which processor runs it. Lanes are written lowest first.
+
+| Text | Record | Meaning |
+|---|---|---|
+| `%x = sha256.rnds2 %hgdc, %feba, %wk` | `Sha256Step` | two rounds of SHA-256 from `(h, g, d, c)`, `(f, e, b, a)` and the next two words of schedule plus constant, in lanes 0 and 1: the new `(f, e, b, a)`. The new `(h, g, d, c)` is the old `(f, e, b, a)` |
+| `%x = sha256.msg1 %a, %b` | `Sha256Step` | each word of `%a` plus σ0 of the one after it, the last one's being `%b`'s first |
+| `%x = sha256.msg2 %a, %b` | `Sha256Step` | `%a`'s words plus σ1 of the two last of `%b`, and then of the two first just made |
+| `%x = cpuid %leaf, %subleaf` | `CpuId` | a `vec4<u32>`: what the processor says of itself, `(eax, ebx, ecx, edx)` |
+
+The first three are the Intel SDM's `SHA256RNDS2`, `SHA256MSG1` and `SHA256MSG2` (volume 2), and the reference is
+`bootstrap/Formats/Sha256Words.cs`. A processor without the SHA extensions (CPUID leaf 7, `ebx` bit 29) faults on them, so the code around
+them asks first. The interpreter's processor answers zeros to every leaf: it claims nothing, and code that asks takes its portable path.
+Law `x86/sha256-steps` makes FIPS 180-4's digest from the reference and runs the processor against it.
 
 ## 4. Effects and the verifier
 

@@ -110,10 +110,8 @@ Each is decided by the charter (thin in features, final in shape; determinism; r
 |---|---|
 | The input relay's transport (`TickInput` streams, prepare acknowledgements, event deliveries) | channel.md §7: the four-machine M2 run |
 | TLS before a channel leaves the LAN | decide before any internet channel exists |
-| Windows stack walks through our frames (the exact `UNWIND_INFO` the emitter writes) | image.md §2: register `image/hello`'s rows with `RtlAddFunctionTable` and walk them in WPA |
 | Replacing the selector in band | release.md §5 |
 | `std.cross`'s exact messages over event ports | a two-world crossing test on one node, then two |
-| A warm compile under 100 ms; M1 against 1,519 ms | P1's log; step 7 |
 
 ## Doors (built later, not closed now)
 

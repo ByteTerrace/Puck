@@ -16,9 +16,11 @@ build or port it from here.
 - [Independent probes](design/probes-spec/README.md) exercise the wire formats, PIR, form A and an added-field switch.
 - `SpirV` lowers verified PIR to SPIR-V. `Executables` writes the stub's ELF64 and PE32+ programs.
   `Crypto` and `Channel` provide signatures, publishing and the store.
-- `src/` contains the code in the language. The OS starts `stub` and the [node](src/node/README.md) runs the worlds.
-  [Windows](src/os/win/README.md) and [Linux](src/os/linux/linux.puck) implement [Os](src/os/os.puck) for the
-  [GPU executor](src/gpu/gpu.puck) and the node. The modules share `std`. `worlds/slice` is the first world.
+- `src/` contains the code in the language. The OS starts the [selector](src/selector/selector.puck), which runs the
+  [stub](src/stub/README.md), and the [node](src/node/README.md) runs the worlds. [Windows](src/os/win/README.md),
+  [Linux](src/os/linux/linux.puck) and [headless](src/os/headless.puck) implement [Os](src/os/os.puck) for the
+  [GPU executor](src/gpu/gpu.puck) and the node. The modules share [`std`](src/std/README.md). `worlds/slice` is the
+  first world.
 
 ## Build and laws
 
@@ -47,6 +49,10 @@ Mark a costly check with `[Law("group/check", Slow = true)]` or return
 `new Law("group/check", Check, Slow: true)` from a law source. The runner executes these by default.
 `--fast` names each slow law it skips and counts skips separately from missing prerequisites.
 A required prefix overrides the skip. A selection left empty by skipping slow laws exits 1.
+
+Each law's private memory is bounded and fails by its own name: 80 MiB above what was held when it began, and 24 left behind that no
+collection frees. A law that needs more says so beside its name (`Most`, `Keeps`) with the reason. All laws may keep 128 MiB between
+them, and the last lines say what the run held, what it keeps and which law took most. The process's own bound follows from these.
 
 From a repository checkout, any change under `experimental/vNext/` selects this solution in both
 `puck gate --merge-base <base>` and its `--fast` form. Each builds vNext separately in Release with

@@ -49,3 +49,17 @@ Ratio 7.9; three runs gave medians of 82.3 to 82.6 µs against 10.3 to 10.4 µs 
 on the same machine as above, which has no SHA extensions. That is 1.29 µs per 64-byte block, about 78 cycles per round:
 each round calls `rotr` six times and the schedule lives in memory, which inlining and keeping the working variables in
 registers are the known headroom for.
+
+## Measurement: SHA-384 per 4 KiB block
+
+Law `std/sha384-bench`, one 4 KiB block, 2,000 runs after 200 warm-up, the digest checked against .NET's, on the same
+machine, three runs each at 1 to 11% CPU load:
+
+| SHA-384 | Median | p10 | p90 | Ratio to .NET |
+|---|---|---|---|---|
+| shifts and ors, byte-by-byte big-endian words | 27.7 to 28.3 µs | 27.6 µs | 28.4 µs | 3.0 |
+| the `rotr` built-in and `bswap` of a load or a store (`rorx`, `movbe`) | 18.5 µs | 18.5 µs | 18.6 µs | 2.0 |
+| .NET `SHA384.HashData` (Windows CNG) | 9.1 to 9.4 µs | 9.0 µs | 9.6 µs | |
+
+The built-ins make it 1.5 times faster. SHA-256 is the puckc job's, which is moving it onto the same built-ins and
+the SHA instructions together.

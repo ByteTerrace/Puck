@@ -199,7 +199,7 @@ public static partial class StubLaws {
     /// The stub links for both platforms from the same modules but its os, and imports only from what the OS ships: kernel32,
     /// ws2_32, bcrypt and the synchronization API set (WaitOnAddress) on Windows, libc on Linux. No .NET and no other C runtime.
     /// </summary>
-    [Law("stub/links")]
+    [Law("stub/links", Most = 112)]  // both stubs linked and compared
     public static void Links() {
         foreach (var (platform, libraries) in new[] { (ExecutablePlatform.Windows, "api-ms-win-core-synch-l1-2-0.dll bcrypt.dll kernel32.dll ws2_32.dll"), (ExecutablePlatform.Linux, "libc.so.6") }) {
             var root = Src;
@@ -1321,6 +1321,7 @@ public static partial class StubLaws {
         var id = Hex(Slice.World)[..8];
         var said = "";
         List<string> Ticks(params string[] extra) {
+            using var turn = WinDesk.Turn();
             using var p = Start(["run", root, "--play", "slice", Hex(Digest.Of(tape)), .. extra]);
             var lines = new List<string>();
             var watch = Stopwatch.StartNew();
@@ -1356,6 +1357,71 @@ public static partial class StubLaws {
             throw new LawFailure("not run: the node does not yet take a boot world's scheduled switches (the node job's side)");
         }
         Assert.Equal(string.Join('\n', withSwitch), string.Join('\n', switched), "with --switch at 301, every tick is the model's with its switch");
+    }
+
+    static Ran RunExe(string path, params string[] args) {
+        var start = new ProcessStartInfo(path) { RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Path.GetTempPath() };
+        foreach (var a in args) {
+            start.ArgumentList.Add(a);
+        }
+        using var p = Process.Start(start)!;
+        var output = p.StandardOutput.ReadToEndAsync();
+        if (!p.WaitForExit(120_000)) {
+            p.Kill(true);
+            throw new LawFailure($"{path} did not exit within two minutes");
+        }
+        return new Ran(p.ExitCode, output.GetAwaiter().GetResult());
+    }
+
+    /// <summary>
+    /// The selector's defaults for a player's install (spec/release.md §4): with no arguments it takes its own directory as
+    /// the store, and the stub takes the record's server, so a shortcut that carries no launch options updates and runs.
+    /// </summary>
+    [Law("stub/selector-defaults", Slow = true)]
+    public static void SelectorDefaults() => SelectorDefaultsAsync().GetAwaiter().GetResult();
+
+    static async Task SelectorDefaultsAsync() {
+        var a = StubA;
+        var (store, m1, server, at) = await Installed("selector-defaults", "  host.log(\"release 1\", 9)\n  return 0", a.Hex, new string('0', 64), a);
+        await using (server) {
+            var install = Path.Combine(store, "install");
+            File.WriteAllText(install, File.ReadAllText(install).Replace("channel test\n", $"channel test\nserver {at}\n", StringComparison.Ordinal));
+            var placed = Path.Combine(store, Windows ? "selector.exe" : "selector");
+            File.Copy(Selector.Value, placed);
+            if (!OperatingSystem.IsWindows()) {
+                File.SetUnixFileMode(placed, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            }
+            Says(RunExe(placed), 0, "release 1\n", "no arguments, nothing new: the installed release");
+            await using var client = new ChannelClient("127.0.0.1", int.Parse(at.Split(':')[1], System.Globalization.CultureInfo.InvariantCulture));
+            var image = ImageOf(Compile("module Node2\nexport fn run(host: Host, arena: ptr, boot: ptr) -> u32 {\n  host.log(\"release 2\", 9)\n  return 0\n}\n"), "Node2");
+            var m2 = await new Publisher(client, "test", Releases.Cert, Releases.SignerSecret).PublishAsync(new Release(
+                [(Windows ? "win" : "linux", a.Bytes)], [(Windows ? "win" : "linux", NodePlan(new[] { new CodeEntry(Digest.Of(image), Seq<CodeSlot>.Empty) }, 0, Os).Encode())], [], [image]));
+            Says(RunExe(placed), 0, $"accepted head 2 {Hex(m2.Name)}\nrelease 2\n", "no arguments: the record's server gives the next head");
+            var r = RecordOf(store);
+            Assert.Equal((m2.Name, at), (r.Manifest, r.Server), "the record names head 2 and keeps its server");
+        }
+    }
+
+    /// <summary>
+    /// A player's whole install is one command (spec/release.md §4): 'selector setup <dir> <server> <channel> <digest>'
+    /// places the selector in <dir>, runs the first install there with the record naming the server, and the placed
+    /// selector then runs the game with no arguments.
+    /// </summary>
+    [Law("stub/selector-setup", Slow = true)]
+    public static void SelectorSetup() => SelectorSetupAsync().GetAwaiter().GetResult();
+
+    static async Task SelectorSetupAsync() {
+        var a = StubA;
+        var (_, m1, server, at) = await Installed("selector-setup-server", "  host.log(\"release 1\", 9)\n  return 0", "", "", a);
+        await using (server) {
+            var dir = Path.Combine(Fresh("selector-setup"), "game");
+            Says(Select("setup", dir, at, "test", a.Hex), 0, $"installed head 1 {Hex(m1.Name)}\ninstalled stub {a.Hex}\nset up {dir}: run its selector with no arguments\n", "selector setup");
+            var placed = Path.Combine(dir, Windows ? "selector.exe" : "selector");
+            Assert.Bytes(File.ReadAllBytes(Selector.Value), File.ReadAllBytes(placed), "the selector placed in the directory");
+            var r = RecordOf(dir);
+            Assert.Equal((a.Hex, m1.Name, at), (r.Active.ToString(), r.Manifest, r.Server), "the record: the stub, the head and the server");
+            Says(RunExe(placed), 0, "release 1\n", "the placed selector, with no arguments, runs the game");
+        }
     }
 
     /// <summary>

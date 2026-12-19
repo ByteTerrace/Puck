@@ -254,7 +254,7 @@ public static partial class FrontLaws {
     /// What a compile holds is bounded by its sources (driver 9): a file past a mebibyte is refused before it is read into
     /// anything, the largest one compiles inside the stated memory, and a session that meets hundreds of versions keeps few.
     /// </summary>
-    [Law("front/bounds")]
+    [Law("front/bounds", Most = 112)]  // the largest source the compiler takes, as the memory it may take
     public static void Bounds() {
         Assert.Refuses("S009", () => _ = new Source("big.puck", new string(' ', Source.MostCharacters + 1)), "a source past the bound");
         var one = "fn f0(x: i32) -> i32 { return clamp(x, 0, 9) * 2 + missing }\n";
@@ -264,7 +264,6 @@ public static partial class FrontLaws {
         }
         var big = Compile(sb.ToString());
         Assert.Equal(Diagnostics.Most, big.Diagnostics.Count, "a file of errors reports its first ones");
-        Assert.True(Runner.Peak() <= Runner.PeakBound, $"the largest source, {sb.Length} characters, compiles within {Runner.PeakBound >> 20} MiB; it took the peak to {Runner.Peak() >> 20}");
         var session = new Session();
         var text = Fixture("slice");
         for (var i = 1; i <= 300; i++) {

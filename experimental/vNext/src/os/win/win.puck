@@ -27,6 +27,8 @@ foreign win64 {
   fn dispatch(msg: ptr) -> u64
   fn capabilities(index: u32, flags: u32, out: ptr) -> u32
   fn get_state(index: u32, out: ptr) -> u32
+  fn get_environment(name: ptr, buffer: ptr, size: u32) -> u32
+  fn last_error() -> u32
 }
 foreign c {
   fn proc(instance: ptr, name: ptr) -> ptr
@@ -351,4 +353,20 @@ export fn close(host: Host, os: ptr) -> u32 {
   store(u32, os + handle, 0)
   release_class(host)
   return 0
+}
+
+// The process environment's value of variable (GetEnvironmentVariableW), copied as UTF-8 into out: its length, or 0xFFFFFFFF
+// when the name is not set (ERROR_ENVVAR_NOT_FOUND).
+export fn environment(host: Host, variable: ptr, out: ptr, capacity: u32) -> u32 {
+  if capacity == 0 { return 0xFFFFFFFF }
+  let wide_name = stack(1024)
+  if to_wide(host.sym("kernel32.dll", "MultiByteToWideChar"), 65001, 0, variable, -1, wide_name, 512) == 0 { return 0xFFFFFFFF }
+  let wide = stack(8192)
+  let n = get_environment(host.sym("kernel32.dll", "GetEnvironmentVariableW"), wide_name, wide, 4096)
+  if n == 0 and last_error(host.sym("kernel32.dll", "GetLastError")) == 203 { return 0xFFFFFFFF }
+  if n >= 4096 { return 0xFFFFFFFF }
+  let bytes = if n == 0 then 0 else to_bytes(host.sym("kernel32.dll", "WideCharToMultiByte"), 65001, 0, wide, i32(n), out, i32(min(wrap(capacity - 1), 0x7FFFFFFF)), null, null)
+  let length = u32(max(bytes, 0))
+  store(u8, out + u64(min(length, wrap(capacity - 1))), 0)
+  return length
 }

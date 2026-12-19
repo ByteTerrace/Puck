@@ -103,6 +103,7 @@ reads one record, replaced atomically (written to a temporary file, flushed, the
 ```
 puck-install 1
 channel <name>
+server <a.b.c.d:port>            optional: the channel server the stub asks for heads
 active <hash>                     the stub the selector launches
 previous <hash>                   the stub before it (64 zeros if none)
 trial <hash>                      a stub under trial (64 zeros if none)
@@ -127,6 +128,10 @@ command, so a replay that includes a hot update names it with `--switch`, ticks 
 the store, or the run is refused before it starts. Every machine that replays the same arguments switches at the same tick,
 so their hashes agree across the update.
 
+With no arguments the selector uses its own directory as the store, and the stub the record's server, so a
+shortcut that carries no launch options starts the game; `selector setup <dir> <server> <channel> <digest>` is a
+player's whole install: it places the selector in `<dir>` and runs the first install there, the record naming the server.
+
 Stubs live in immutable directories `stubs/<hash>/puck.exe` (Windows) or `stubs/<hash>/puck` (Linux). The selector
 checks the SHA-256 of the stub it launches against the record. With a trial and `attempts 0`, it writes `attempts 1`,
 then launches the trial with `--trial`; a trial that reaches a healthy running node acknowledges by rewriting the record
@@ -146,7 +151,8 @@ inputs since, `spec/input.md` §4): a stub update is a restart, the one update t
 (`bootstrap/Executables`, one `ExecutableImage` for both); the PE writer's **subsystem is a parameter**:
 2 (Windows GUI) for `stub win`, 3 (console) for tools, and 10 (EFI application) for a `stub efi` later.
 
-The root a stub trusts is a link-time module: a release stub links `src/stub/root.puck`, the owner's public key that
+The root a stub trusts is a link-time module: a release stub links `src/stub/root.puck` (the owner generates it from the root key and it is not in the
+repository until then), the owner's public key that
 `puck-channel root` prints, and the laws link the public test root in `src/stub/test-root/`, outside a release link's
 sources. The publishing tool, `puck-channel release`, takes puckc's products (the stubs, the node plans per platform and the world
 plans), computes the closure from the plans (`bootstrap/Formats/Closure.cs`), signs the manifest with the publisher's key
@@ -176,11 +182,11 @@ it: a selector update staged as a trial selector that the old selector launches 
 | `REL15` | `head {sequence} does not reach the last verified manifest {last} through its parents; the channel forked, so refuse it and report` |
 | `REL16` | `head {sequence} is not after the last verified {last}; a channel never goes back, so refuse it` |
 | `REL17` | `install record line {n} is '{line}' but must be '{expected}'; write the record as spec/release.md §4 shows` |
-| `REL22` | `stub {platform} carries the public test root, which trusts anyone who reads spec/release.md; link it with the owner's root, src/stub/root.puck` |
 | `REL18` | `{line} names the scheme '{got}', but v1 uses '{expected}' there; write the scheme spec/release.md names` |
 | `REL19` | `the P-384 signature has high S. Fetch the canonical signed bytes` |
 | `REL20` | `the P-384 signature needs r and s in [1, n - 1]` |
 | `REL21` | `the key must be an uncompressed point on P-384` |
+| `REL22` | `stub {platform} carries the public test root, which trusts anyone who reads spec/release.md; link it with the owner's root, src/stub/root.puck` |
 
 ## Vectors
 

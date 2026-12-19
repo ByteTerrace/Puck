@@ -438,6 +438,24 @@ public sealed class Parser {
                 var a = Use();
                 return new Unary(One(a.Type), Enum.Parse<UnaryOp>(op.Text, true), a);
             }
+            case "sha256": {
+                Expect(".");
+                var m = Take(T.Word, "'rnds2', 'msg1' or 'msg2'");
+                if (!Enum.TryParse<Sha256Op>(m.Text, true, out var step)) {
+                    throw Bad(m.Line, m.Column, "'rnds2', 'msg1' or 'msg2'", m.Text);
+                }
+                var words = new List<Value> { Use() };
+                while (words.Count < Sha256Step.Takes(step)) {
+                    Expect(",");
+                    words.Add(Use());
+                }
+                return new Sha256Step(One(PType.Vec(Kind.U32, 4)), step, words.ToArray());
+            }
+            case "cpuid": {
+                var leaf = Use();
+                Expect(",");
+                return new CpuId(One(PType.Vec(Kind.U32, 4)), leaf, Use());
+            }
             case "eq" or "ne" or "lt" or "le" or "gt" or "ge": {
                 var a = Use();
                 Expect(",");

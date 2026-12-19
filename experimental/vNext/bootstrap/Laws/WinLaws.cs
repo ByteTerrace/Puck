@@ -74,6 +74,7 @@ public static partial class StubLaws {
             File.WriteAllBytes(Path.Combine(objects, id.ToString()), bytes);
         }
         if (test == 5) { Put(store, frame); }
+        using var turn = WinDesk.Turn();
         var (exit, output) = RunProgram(Linked.Value, "plan", store, plan.Hash.ToString());
         Console.Write(output);
         NotCovered(output.Split('\n'));
@@ -119,7 +120,7 @@ public static partial class StubLaws {
         Assert.Equal((512u << 16) | 288, r.Word(208), "second window resized before first pump");
     }
 
-    [Law("gpu-win/shape", Slow = true)]
+    [Law("gpu-win/shape", Slow = true, Keeps = Gpu.Driver)]
     public static void Shape() {
         var r = Run(2);
         for (var i = 0; i < 3; i++) {
@@ -162,7 +163,7 @@ public static partial class StubLaws {
     /// the desktop, and one that takes the GPU or the compositor for some milliseconds makes a frame late. What paces wrongly
     /// does so in every session: the wait for present n - 2, which paced before, stalled five times in each.
     /// </remarks>
-    [Law("gpu-win/present", Slow = true)]
+    [Law("gpu-win/present", Slow = true, Keeps = Gpu.Driver)]
     public static void Present() {
         var faults = new List<string>();
         LawFailure? covered = null;
@@ -279,7 +280,7 @@ public static partial class StubLaws {
         };
     }
 
-    [Law("gpu-win/resource-barriers", Slow = true)]
+    [Law("gpu-win/resource-barriers", Slow = true, Keeps = Gpu.Driver)]
     public static void ResourceBarriers() {
         var r = Run(5);
         Assert.Equal(0xff0000ffu, r.Word(192), "red clear");
@@ -287,7 +288,7 @@ public static partial class StubLaws {
         Assert.Equal(0xffff0000u, r.Word(200), "blue second draw");
     }
 
-    [Law("gpu-win/validated", Slow = true)]
+    [Law("gpu-win/validated", Slow = true, Keeps = Gpu.Driver)]
     public static void Validated() {
         if (!OperatingSystem.IsWindows()) {
             throw new LawFailure("not run: Win32 desktop required");

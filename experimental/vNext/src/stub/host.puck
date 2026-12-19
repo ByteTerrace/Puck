@@ -7,6 +7,7 @@ import Cas
 import Map
 import Plan
 import Sha256
+import Cpu
 import Bytes
 import Http
 import Gates
@@ -395,8 +396,8 @@ fn spawn(product: ptr, arguments: ptr, length: u64) -> u32 { return 0 }
 // 25 install: persists the last verified head in the install record (spec/release.md §4); 0 ok.
 fn install(manifest: ptr, sequence: u64) -> u32 { return 1 }
 
-// 26 cpu: the language cannot run CPUID, so no feature bit beyond the x86-64-v3 baseline is claimed.
-fn cpu() -> u64 { return 0 }
+// 26 cpu: what the processor has beyond the x86-64-v3 floor.
+fn cpu() -> u64 { return Cpu.features() }
 
 // This stub runs as the install record's trial (the selector started it with --trial).
 export fn mark_trial() { store(u32, address(pools) + 16, 1) }

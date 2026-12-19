@@ -19,6 +19,34 @@ public sealed unsafe partial class WinDesk : IDisposable {
         public override string ToString() => $"{Kind}:{Code}@{Device}={Value}";
     }
 
+    /// <summary>
+    /// This session's desktop, for a law whose program opens a window: laws of several checkouts run at once on one machine, and
+    /// each would cover another's window or take the foreground from it. Held until disposed, on one thread.
+    /// </summary>
+    public static IDisposable Turn() {
+        if (!OperatingSystem.IsWindows()) {
+            return new Held(null);
+        }
+        var desktop = new Mutex(false, "puck-vnext-laws-desktop");
+        try {
+            if (!desktop.WaitOne(TimeSpan.FromMinutes(5))) {
+                desktop.Dispose();
+                throw new LawFailure("not run: the laws of another checkout kept the desktop for five minutes");
+            }
+        } catch (AbandonedMutexException) {
+            // its holder was killed; the desktop is free
+        }
+        return new Held(desktop);
+    }
+
+    sealed class Held(Mutex? desktop) : IDisposable {
+        public void Dispose() {
+            desktop?.ReleaseMutex();
+            desktop?.Dispose();
+        }
+    }
+
+    readonly IDisposable turn = Turn();
     readonly Process process;
     readonly ConcurrentQueue<string> lines = new();
     readonly Point cursor;
@@ -43,8 +71,13 @@ public sealed unsafe partial class WinDesk : IDisposable {
             }
         };
         process.BeginOutputReadLine();
-        Assert.True(Wait(() => { process.Refresh(); return (Window = process.MainWindowHandle) != 0; }, 20_000), $"a window opens; the log: {string.Join(" | ", lines)}");
-        Assert.True(SetWindowPos(Window, -1, 120, 120, 0, 0, 0x41) != 0, "the window is topmost while the law uses it");
+        try {
+            Assert.True(Wait(() => { process.Refresh(); return (Window = process.MainWindowHandle) != 0; }, 20_000), $"a window opens; the log: {string.Join(" | ", lines)}");
+            Assert.True(SetWindowPos(Window, -1, 120, 120, 0, 0, 0x41) != 0, "the window is topmost while the law uses it");
+        } catch {
+            Dispose();
+            throw;
+        }
         Thread.Sleep(200);
     }
 
@@ -119,13 +152,17 @@ public sealed unsafe partial class WinDesk : IDisposable {
     /// <summary>Clicks the window, which gives it the keyboard, and lets its events pass.</summary>
     public void Activate() {
         Click(Middle);
-        Assert.True(Wait(() => Foreground, 2000), "a click gives the window the foreground");
+        if (!Wait(() => Foreground, 2000)) {
+            throw new LawFailure($"not run: a click did not give the window the foreground, which is {Title(GetForegroundWindow())}");
+        }
         Thread.Sleep(100);
     }
 
     public void Click((int X, int Y) at) {
         Move(at);
-        Assert.True(WindowFromPoint(new Point { X = at.X, Y = at.Y }) == Window, "nothing covers the window where the law clicks");
+        if (WindowFromPoint(new Point { X = at.X, Y = at.Y }) is var there && there != Window) {
+            throw new LawFailure($"not run: window covered by {Title(GetAncestor(there, 2))}");
+        }
         Mouse(2);
         Mouse(4);
     }
@@ -189,8 +226,17 @@ public sealed unsafe partial class WinDesk : IDisposable {
         process.Dispose();
         store?.Dispose();
         _ = SetCursorPos(cursor.X, cursor.Y);
+        turn.Dispose();
     }
 
+    static string Title(nint window) {
+        var text = stackalloc char[128];
+        var n = GetWindowTextW(window, text, 128);
+        return n > 0 ? new string(text, 0, n) : "one with no title";
+    }
+
+    [DllImport("user32.dll")] static extern int GetWindowTextW(nint window, char* text, int capacity);
+    [DllImport("user32.dll")] static extern nint GetAncestor(nint window, uint which);
     [StructLayout(LayoutKind.Sequential)] struct Point { public int X, Y; }
     [StructLayout(LayoutKind.Sequential)] struct Rect { public int Left, Top, Right, Bottom; }
     [StructLayout(LayoutKind.Sequential)] struct MouseInput { public int Dx, Dy; public uint Data, Flags, Time; public nuint Extra; }
