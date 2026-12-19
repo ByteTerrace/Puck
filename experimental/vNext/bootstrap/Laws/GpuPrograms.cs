@@ -28,8 +28,8 @@ public static class GpuPrograms {
         string last = "";
 
         string Pick(params string[] a) => a[rng.Next(a.Length)];
-        static string Element(string t) => t[0] == 'v' ? t[5..^1] : t;
-        static int Lanes(string t) => t[0] == 'v' ? t[3] - '0' : 1;
+        static string Element(string t) => Formats.Kinds.Parse(t)!.Value.Kind.Name;
+        static int Lanes(string t) => Formats.Kinds.Parse(t)!.Value.Lanes;
         static string Vec(string e, int lanes) => lanes == 1 ? e : $"{e}x{lanes}";
         static bool Whole(string t) => Element(t) is "u32" or "i32";
         string Type() => wanted.Length > 0 && rng.Next(3) != 0 ? wanted[rng.Next(wanted.Length)] : Vec(Kinds[rng.Next(10) switch { < 3 => 0, < 6 => 1, < 9 => 2, _ => 3 }], rng.Next(2) == 0 ? 1 : rng.Next(2, 5));

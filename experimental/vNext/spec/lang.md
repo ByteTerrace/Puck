@@ -115,14 +115,14 @@ tick {
 }
 ```
 
-- **Types:** `bool`, `i8`…`i128`, `u8`…`u128` (each twice the one before), `fixed64`, `fixed32`, `fixed64x2` `fixed64x3` `fixed64x4` (of `fixed64`, or `i32x2`), a `struct`, an `enum` (§10),
-  and in a pass `float32`, `float32x2` `float32x3` `float32x4`. A number nothing else types is `i32` when whole, else `fixed64` (`float32` in a pass).
+- **Types:** `bool`, `i8`…`i128`, `u8`…`u128` (each twice the one before), `fixed64`, `fixed32`, a `struct`, an `enum` (§10), and in a pass `float32`. A name says
+  what a value is, then its bits, then its lanes: `fixed64x2`, `i32x4` and `float32x3` are vectors, of 2 to 4. A number nothing else types is `i32` when whole, else `fixed64` (`float32` in a pass).
 - **Values:** `let` keeps its value, `var` changes. Each needs a type or a first value, and is read only where every path gave
   it one. A struct names its members. Names are distinct, inside a module too, and a
   module's own stand throughout it, whatever their order.
 - **Operators,** loosest first: `or`, `and`, `not`; `== != < <= > >=`, which do not chain; `|`, `^`, `&`, `<< >>`, `+ -`, `* / %`;
   unary `-` and `~`. `if c then a else b` is a value. `and` and `or` run their right side only when it matters.
-- **Functions:** `clamp min max abs wide narrow round floor`, and a type's name converts: `fixed64(n)`, `u8(x)`. `fn` sees its parameters
+- **Functions:** `clamp min max abs round floor`, and a type's name converts: `fixed64(n)`, `fixed32(x)`, which saturates, `u8(n)`. `fn` sees its parameters
   only and ends in `return`; its blocks hold statements, and the last may be a call. A pass's blocks end in their value. No recursion.
 - **Loops** stop: `for i in a..b` counts up to but not including `b`, `while c bound N` asks `c` before each round and runs at
   most `N`, so it never asks more than `N` times, and a `for` whose length is not known to be small states its `bound` too. With `bound N`, `i` stays below `a + N`. `i` has its ends' type; two bare whole
@@ -520,7 +520,7 @@ For example, `sat(round(old.pos))` rounds a fixed vector to whole numbers and sa
 | `T001` `T002` `T003` `T004` | one type where another is needed; a number outside its type; a fraction in a whole type; a vector of the wrong length |
 | `T005` `T006` `T007` `T008` | `fixed32` and `fixed64` mixed; an operator on the wrong kind; values that do not compare; an address in state |
 | `T009` `T010` `T011` `T012` | an input that is no device record; an empty struct or enum; a table or array used whole; a type no foreign call takes |
-| `T013` `T014` `T015` `T016` | a vector of non-numbers; a type not in the language yet; a constant of the wrong kind; a table of the wrong length |
+| `T014` `T015` `T016` | a type not in the language yet; a constant of the wrong kind; a table of the wrong length |
 | `T017` `T018` `T019` `T020` | a type no export passes; the wrong number of arguments; a conversion that changes nothing; an index or a part of what has none |
 | `T021` `T022` `T023` `T024` `T025` | a struct's members; a value nothing takes, or a call that gives none; a push block over 128 bytes; an atomic on no `u32` or `u64`; an implementation's signature that differs from its interface's |
 | `T026` | a reference, `&` or `size` where no struct in memory is named; a place where it could be another (§11) |

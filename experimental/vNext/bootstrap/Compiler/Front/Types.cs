@@ -16,7 +16,7 @@ public abstract record Ty {
     /// <summary>The HostTable (spec/abi.md §5): an address whose members are its entries.</summary>
     public static readonly Ty Host = new Special("Host");
 
-    public sealed record Plain(PType Type) : Ty { public override string ToString() => Spell(Type); }
+    public sealed record Plain(PType Type) : Ty { public override string ToString() => Type.ToString(); }
     public sealed record Special(string Name) : Ty { public override string ToString() => Name; }
     public sealed record Table(Ty Element, int Count) : Ty { public override string ToString() => $"[{Element}; {Count}]"; }
 
@@ -140,10 +140,6 @@ public abstract record Ty {
         Record r => r.Members.SelectMany(m => m.Type.Parts),
         _ => Leaves,
     };
-
-    /// <summary>A type as the source spells it.</summary>
-    public static string Spell(PType t) => !t.IsVector ? t.Kind.Name
-        : t.Kind == Kind.Fixed64 ? $"fixed64x{t.Lanes}" : t.Kind == Kind.Float32 ? $"float32x{t.Lanes}" : $"{t.Kind.Name}x{t.Lanes}";
 
     /// <summary>The layout of a type that state, a command or a push block holds (spec/layout.md §2).</summary>
     public LType ToLayout() => this switch {

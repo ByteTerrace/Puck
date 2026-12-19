@@ -125,7 +125,7 @@ public static class Places {
 public sealed class MachineFunction(string name) {
     public string Name { get; } = name;
     public List<Operation> Operations { get; } = [];
-    /// <summary>Whether each virtual register holds an float32 or four u32 (an xmm) or anything else (a general register).</summary>
+    /// <summary>Whether each virtual register holds a float32 or four u32 (an xmm) or anything else (a general register).</summary>
     public List<bool> IsFloat { get; } = [];
     /// <summary>Whether it holds four u32, which a frame keeps in two slots.</summary>
     public List<bool> IsPacked { get; } = [];

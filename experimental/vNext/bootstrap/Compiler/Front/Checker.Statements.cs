@@ -93,7 +93,7 @@ public sealed partial class Checker {
                 return b.Kind == Kind.I64 ? $"round({read})" : $"sat(round({read}))";
             }
             if (a.IsInt && b.IsInt) {
-                var cast = $"{Ty.Spell(b.Element)}({read})";
+                var cast = $"{b.Element}({read})";
                 return Range.Of(a).Within(Range.Of(b)) ? cast : $"sat({cast})";
             }
         }

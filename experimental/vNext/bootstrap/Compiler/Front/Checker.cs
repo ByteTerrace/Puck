@@ -465,7 +465,7 @@ public sealed partial class Checker {
                 f.Node ??= "it holds an address";
             }
             if (leaf.Kind is not (Kind.Bool or Kind.I32 or Kind.U32 or Kind.Float32 or Kind.Float16)) {
-                f.OutsideGpu ??= (span, Ty.Spell(leaf));
+                f.OutsideGpu ??= (span, leaf.ToString());
             }
         }
     }
@@ -565,11 +565,8 @@ public sealed partial class Checker {
         foreach (var k in Enum.GetValues<Kind>().Where(k => k is not (Kind.Snorm16 or Kind.Float16))) {
             map.Add(k.Name, new Ty.Plain(PType.Of(k)));
             for (var n = 2; n <= 4 && k != Kind.Ptr; n++) {
-                map.TryAdd($"{k.Name}x{n}", new Ty.Plain(PType.Vec(k, n)));
+                map.Add($"{k.Name}x{n}", new Ty.Plain(PType.Vec(k, n)));
             }
-        }
-        for (var n = 2; n <= 4; n++) {
-            map.Add($"fixed64x{n}", new Ty.Plain(PType.Vec(Kind.Fixed64, n)));
         }
         return map;
     }
@@ -652,17 +649,6 @@ public sealed partial class Checker {
             }
             return face.Type(s.TextOf(member)) ?? NotExported(face, s.TextOf(member), member.Span, "type", Stand(s.Span, "ptr")).Type;
         }
-        if (name is "fixed64x2" or "fixed64x3" or "fixed64x4" && s.Token(TokenKind.Less) is not null) {
-            var element = s.Nodes.Count > 0 ? Type(s.Nodes[0]) : Ty.Unknown;
-            if (element.IsUnknown) {
-                return Ty.Unknown;
-            }
-            if (element.Scalar is not { } scalar || scalar.Kind == Kind.Ptr) {
-                Error("T013", s.Nodes[0].Span, $"a vector holds numbers or bools, not {element}", Replace(s.Nodes[0].Span, "fixed64"));
-                return Ty.Unknown;
-            }
-            return new Ty.Plain(PType.Vec(scalar.Kind, name[3] - '0'));
-        }
         if (Plains.TryGetValue(name, out var plain)) {
             return plain;
         }
@@ -673,7 +659,7 @@ public sealed partial class Checker {
             Error("T014", s.Span, $"'{name}' is not in the language yet; the slice's state holds numbers, bools, vectors and structs", Replace(s.Span, "fixed64"));
             return Ty.Unknown;
         }
-        var near = name switch { "int" => "i32", "uint" => "u32", "float" => "fixed64", "byte" => "u8", "vector" => "fixed64x2", _ => Nearest.To(name, Plains.Keys.Concat(types.Keys).Concat(module.Declarations.Keys).Where(k => k != "Host")) };
+        var near = Nearest.To(s.Nodes is [var of] && name is ['v', 'e', 'c', >= '2' and <= '4' and var lanes] ? $"{of.Text}x{lanes}" : name, Plains.Keys.Concat(types.Keys).Concat(module.Declarations.Keys).Where(k => k != "Host"));
         Error("N001", n.Span, $"no type is named '{name}'" + (near is null ? "" : $"; did you mean '{near}'?"), Replace(s.Span, near ?? "fixed64"));
         return Ty.Unknown;
     }

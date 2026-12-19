@@ -195,7 +195,7 @@ public sealed partial class Checker {
             return;
         }
         refused = span;
-        Error(shader ? "E003" : "E001", span, shader ? $"this is {Ty.Spell(leaf)}, and shaders have bool, i32, u32 and float32 only" : Floating, Replace(at, fix(leaf)));
+        Error(shader ? "E003" : "E001", span, shader ? $"this is {leaf}, and shaders have bool, i32, u32 and float32 only" : Floating, Replace(at, fix(leaf)));
     }
 
     const string Floating = "simulation uses no floats: a float may reach only presentation, and a tick presents nothing; use fixed64, or compute it in the pass";
@@ -806,7 +806,7 @@ public sealed partial class Checker {
             (Kind.Fixed64, Kind.Fixed32) => $"fixed32({text})",
             (Kind.Bool, _) when !b.IsVector && b.IsNumeric => $"(if {text} then 1 else 0)",
             (_, Kind.Bool) when !a.IsVector && (a.IsNumeric || a.Kind == Kind.Ptr) => a.Kind == Kind.Ptr ? $"({text}) != null" : $"({text}) != 0",
-            _ when a.IsInt && (b.IsFixed || b.IsInt || b.IsFloat) && !b.IsVector => $"{Ty.Spell(b)}({text})",
+            _ when a.IsInt && (b.IsFixed || b.IsInt || b.IsFloat) && !b.IsVector => $"{b}({text})",
             (Kind.Ptr, Kind.U64) => $"u64({text})",
             (Kind.U64, Kind.Ptr) => $"ptr({text})",
             _ when a.IsFixed && b.IsInt => $"round({text})",

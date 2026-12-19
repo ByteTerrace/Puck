@@ -44,7 +44,7 @@ public static partial class VectorFiles {
         yield return Accepted(D, "rich", Slice.Rich.Encode(), "a pool of 3 structs, a handle into it, a stream, an i16 array, a bool defaulting to true, a fixed defaulting to 0.5 renamed from 'velocity', and a retired key", ReadLayout);
         yield return Accepted(D, "slice-shape-renamed", Slice.ShapeRenamed.Encode(), "the shape block after 'position: fixed64x2 = (0, 0) from pos': key position, was [pos] (form A's lineage)", ReadLayout);
         yield return Accepted(D, "slice-shape-spin", Slice.ShapeWithSpin.Encode(), "the layout edit: shape with spin: fixed64 added, 40 bytes", ReadLayout);
-        yield return Accepted(D, "wide", Slice.Wide.Encode(), "128-bit integers: a u128 at 16 after a bool, an i128 defaulting to -1, a i128x2, and a pool of two u128, 16-aligned like them", ReadLayout);
+        yield return Accepted(D, "wide", Slice.Wide.Encode(), "128-bit integers: a u128 at 16 after a bool, an i128 defaulting to -1, an i128x2, and a pool of two u128, 16-aligned like them", ReadLayout);
         yield return Accepted(D, "ports-world", Plans.PortsWorldBlock.Encode(), "plan/ports: seat, arrivals, departures and visitor, with next_seq initially 1", ReadLayout);
         yield return Accepted(D, "position", Plans.Position.Encode(), "plan/ports: pos exports only the position pair, 16 bytes", ReadLayout);
 
@@ -64,7 +64,7 @@ public static partial class VectorFiles {
         yield return Refused(D, "refuse-size", shape, b => PutU32(b, 12, 40), "LAY05", "a block size that disagrees with its fields", "the size at byte 12 is 40");
         yield return Refused(D, "refuse-forward", shape, b => PutU32(b, 40, 5), "LAY03", "fixed64x2's element points at type 5, which is not earlier in the table", "the u32 at 40 (fixed64x2's element) is 5");
         yield return RefusedBytes(D, "refuse-float-state", LayoutDescriptor.EncodeUnchecked(LayoutRule.State,
-            new StructType(new Field("x", LType.Of(Kind.Float32)))), "LAY04", "a state block holding an float32: state holds no floats", "field x is float32 under the state rule");
+            new StructType(new Field("x", LType.Of(Kind.Float32)))), "LAY04", "a state block holding a float32: state holds no floats", "field x is float32 under the state rule");
         yield return RefusedBytes(D, "refuse-fixed-gpu", LayoutDescriptor.EncodeUnchecked(LayoutRule.Gpu,
             new StructType(new Field("x", LType.Of(Kind.Fixed64)))), "LAY04", "a push block holding a fixed64: GPU blocks hold i32, u32, float32 and float16 only", "field x is fixed64 under the gpu rule");
         yield return RefusedBytes(D, "refuse-duplicate-key", LayoutDescriptor.EncodeUnchecked(LayoutRule.State,

@@ -15,9 +15,9 @@ public sealed partial class Checker {
         return list;
     }
 
-    static readonly string[] Conversions = ["i8", "i16", "i32", "i64", "i128", "u8", "u16", "u32", "u64", "u128", "fixed64", "fixed32", "float32", "ptr"];
+    static readonly string[] Conversions = [.. Enum.GetValues<Kind>().Where(k => k is not (Kind.Bool or Kind.Snorm16 or Kind.Float16)).Select(k => k.Name)];
     static readonly Dictionary<string, int> BuiltIns = new(StringComparer.Ordinal) {
-        ["clamp"] = 3, ["min"] = 2, ["max"] = 2, ["abs"] = 1, ["wide"] = 1, ["narrow"] = 1, ["round"] = 1, ["floor"] = 1, ["wrap"] = 1, ["sat"] = 1,
+        ["clamp"] = 3, ["min"] = 2, ["max"] = 2, ["abs"] = 1, ["round"] = 1, ["floor"] = 1, ["wrap"] = 1, ["sat"] = 1,
         ["shown"] = 1, ["corner"] = 1, ["load"] = 2, ["store"] = 3, ["stack"] = 1, ["address"] = 1, ["length"] = 1, ["size"] = 1,
         ["exchange"] = 3, ["add"] = 3, ["swap_if"] = 4, ["mul_wide"] = 2, ["clmul"] = 2, ["crc32"] = 2, ["add_carry"] = 3, ["sub_borrow"] = 3,
         ["rotl"] = 2, ["rotr"] = 2, ["bswap"] = 1, ["popcount"] = 1, ["lzcnt"] = 1, ["tzcnt"] = 1,
@@ -248,17 +248,6 @@ public sealed partial class Checker {
             case "abs": {
                 var a = Unwrapped(() => Bind(first, want));
                 return Absolute(a, s, first);
-            }
-            case "wide" or "narrow": {
-                var target = name == "wide" ? Kind.Fixed64 : Kind.Fixed32;
-                var a = Unwrapped(() => Bind(first, want?.Pir is { } w ? new Ty.Plain(w with { Kind = name == "wide" ? Kind.Fixed32 : Kind.Fixed64 }) : name == "wide" ? Ty.Fixed32 : Ty.Fixed64));
-                if (a.Type.IsUnknown) {
-                    return a;
-                }
-                if (a.Type.Pir is not { IsFixed: true } t) {
-                    return Bad("T001", first.Span, $"'{name}' takes a {(name == "wide" ? "fixed32" : "fixed64")}, and this is {a.Type}", Convert(s.Span, a.Type, new Ty.Plain((a.Type.Pir ?? PType.Fixed64) with { Kind = target }), first.Text));
-                }
-                return t.Kind == target ? Bad("T019", s.Span, $"this is {a.Type} already", Replace(s.Span, first.Text)) : Converted(new Ty.Plain(t with { Kind = target }), a, Mode.Sat, s.Span, first);
             }
             case "mul_wide": {
                 var (a, b) = Unwrapped(() => Pair(first, args[1].Value, Flexible(first) && Flexible(args[1].Value) ? Ty.U64 : null));
@@ -636,7 +625,7 @@ public sealed partial class Checker {
         return mode switch {
             Mode.Wrap => new Cast(to, ConvertOp.Wrap, a),
             Mode.Sat => new Cast(to, ConvertOp.Narrow, a) { Range = a.Range.Saturate(full) },
-            _ => Bad("R001", span, $"this lies from {a.Range.Low} to {a.Range.High}, and {to} holds {full.Low} to {full.High}; prove it smaller, or write wrap(...) or sat(...)", Replace(span, $"wrap({Ty.Spell(t.Element)}({inner.Text}))")),
+            _ => Bad("R001", span, $"this lies from {a.Range.Low} to {a.Range.High}, and {to} holds {full.Low} to {full.High}; prove it smaller, or write wrap(...) or sat(...)", Replace(span, $"wrap({t.Element}({inner.Text}))")),
         };
     }
 

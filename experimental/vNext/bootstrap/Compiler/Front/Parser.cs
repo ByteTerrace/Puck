@@ -1183,12 +1183,7 @@ public sealed class Parser {
                 Close(a, SyntaxKind.Error);
                 continue;
             }
-            // load(u32x4, p): a vector's type is a type here, and never the start of a comparison.
-            if (Word is "fixed64x2" or "fixed64x3" or "fixed64x4" && KindAt(1) == TokenKind.Less && KindAt(2) == TokenKind.Name && KindAt(3) == TokenKind.Greater) {
-                Type();
-            } else {
-                Expression();
-            }
+            Expression();
             Close(a, SyntaxKind.Argument);
             if (Kind is TokenKind.CloseParen or TokenKind.CloseBrace or TokenKind.OpenBrace or TokenKind.End) {
                 break;

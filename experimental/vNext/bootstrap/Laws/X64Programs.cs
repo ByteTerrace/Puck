@@ -46,9 +46,8 @@ public static class X64Programs {
         }
 
         string Literal(string type) {
-            if (type.StartsWith("vec", StringComparison.Ordinal)) {
-                var e = type[5..^1];
-                return "(" + string.Join(", ", Enumerable.Range(0, type[3] - '0').Select(_ => Literal(e))) + ")";
+            if (Lanes(type) > 1) {
+                return "(" + string.Join(", ", Enumerable.Range(0, Lanes(type)).Select(_ => Literal(Element(type)))) + ")";
             }
             return type switch {
                 "bool" => rng.Next(2) == 0 ? "true" : "false",
@@ -63,7 +62,7 @@ public static class X64Programs {
         static int Buffer(string type) => type.StartsWith("stack", StringComparison.Ordinal) ? int.Parse(type[5..]) : 0;
         static string Spelled(string type) => Buffer(type) > 0 ? "ptr" : type;
 
-        static int Bytes(string type) => Element(type) switch { "bool" or "i8" or "u8" => 1, "i16" or "u16" => 2, "i32" or "u32" or "fixed32" or "float32" => 4, "i128" or "u128" => 16, _ => 8 } * (type == Element(type) ? 1 : type[3] - '0');
+        static int Bytes(string type) => Element(type) switch { "bool" or "i8" or "u8" => 1, "i16" or "u16" => 2, "i32" or "u32" or "fixed32" or "float32" => 4, "i128" or "u128" => 16, _ => 8 } * Lanes(type);
 
         string Value(string type) {
             if (Buffer(type) is > 0 and var least) {
@@ -88,16 +87,17 @@ public static class X64Programs {
                 if (IsScalar(type)) {
                     return Def(type, $"{(IsInt(type) ? "wrap" : "convert")} {type}, %{from}");
                 }
-                return Def(type, $"vec {type}, {string.Join(", ", Enumerable.Range(0, type[3] - '0').Select(_ => "%" + Value(Element(type))).ToArray())}");
+                return Def(type, $"vec {type}, {string.Join(", ", Enumerable.Range(0, Lanes(type)).Select(_ => "%" + Value(Element(type))).ToArray())}");
             }
             var n = Fresh();
             Line($"%{n} = const {type} {Literal(type)}");
             return n;
         }
 
-        static string Element(string type) => type.StartsWith("vec", StringComparison.Ordinal) ? type[5..^1] : type;
+        static string Element(string type) => Kinds.Parse(type)?.Kind.Name ?? type;
+        static int Lanes(string type) => Kinds.Parse(type)?.Lanes ?? 1;
         static bool IsInt(string t) => Element(t)[0] is 'i' or 'u';
-        static bool IsFixed(string t) => Element(t).StartsWith("fixed64", StringComparison.Ordinal);
+        static bool IsFixed(string t) => Element(t) is "fixed64" or "fixed32";
         static bool IsFloat(string t) => Element(t) == "float32";
         static bool IsScalar(string t) => t == Element(t) && Buffer(t) == 0;
 

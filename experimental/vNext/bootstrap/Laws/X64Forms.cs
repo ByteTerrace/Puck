@@ -186,7 +186,7 @@ public static unsafe class X64Forms {
         var none = new HashSet<string>(StringComparer.Ordinal);
         var stands = new List<Form>();
         foreach (var f in All()) {
-            var scalar = System.Text.RegularExpressions.Regex.Replace(f.Name, "vec[2-4]<(\\w+)>", "$1");
+            var scalar = System.Text.RegularExpressions.Regex.Replace(f.Name, "(\\w+)x[2-4]\\b", "$1");
             if (none.Contains(scalar)) {
                 continue;
             }

@@ -129,7 +129,7 @@ public readonly record struct May(bool Known, bool Real, BigInteger Whole, float
     public static May Greatest(May a, May b) => -Least(-a, -b);
     public static May Magnitude(May a) => !a.Known ? Nothing : a.Low >= 0 ? a : a.High <= 0 ? -a : Between(0, Math.Max(-a.Low, a.High));
 
-    /// <summary>A whole number as an float32, correctly rounded either way.</summary>
+    /// <summary>A whole number as a float32, correctly rounded either way.</summary>
     public static May Real32(BigInteger n) {
         var (down, up) = Around((double)n, 0);  // 32 bits are exact in a double
         return Between(down, up);

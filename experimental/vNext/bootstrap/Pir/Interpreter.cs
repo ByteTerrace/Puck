@@ -9,7 +9,7 @@ namespace Puck.Pir;
 /// back end is checked against, alongside the arithmetic vectors. Memory is one byte array; a ptr is an index into it, and
 /// past <see cref="Frames"/> into the functions' own buffers, past <see cref="Statics"/> into the module's tables and cells, and from
 /// <see cref="Entries"/> one of its functions. Values travel as one exact integer per lane: an integer's value, a fixed's raw value, a
-/// bool's 0 or 1, an float32's bits. An float32 operation is IEEE 754's, to the nearest, as .NET's is; min and max give the second operand where
+/// bool's 0 or 1, a float32's bits. A float32 operation is IEEE 754's, to the nearest, as .NET's is; min and max give the second operand where
 /// the two do not order, as minss and maxss do.
 /// </summary>
 public sealed class Interpreter(Module module, byte[] memory) {
