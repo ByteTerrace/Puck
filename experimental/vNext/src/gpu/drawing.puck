@@ -689,8 +689,11 @@ fn read_slot(s: &Prepared, slot: ptr, n: u64, copy: &Slot) -> Read {
   var got = Read.nothing
   if n != 0 and load(u64, slot) == n { got = if digest_equal(slot + 16, address(s.schema)) then Read.whole else Read.mismatched }
   if got == Read.whole {
-    for i in 0..half / 8 bound 128 { store(u64, address(copy.halves) + u64(i) * 8, load(u64, slot + 64 + u64(i) * 8)) }
-    for i in 0..present_bytes(&s) bound 1024 { store(u8, address(copy.halves) + half + u64(i), load(u8, slot + 64 + half + u64(i))) }
+    // The two halves are contiguous, with the first padded to a word. Copy their variable-length bytes in one pass.
+    let bytes = wrap(half + present_bytes(&s))
+    let words = bytes / 8
+    for i in 0..words bound 256 { store(u64, address(copy.halves) + i * 8, load(u64, slot + 64 + i * 8)) }
+    for i in 0..bytes % 8 bound 8 { store(u8, address(copy.halves) + words * 8 + i, load(u8, slot + 64 + words * 8 + i)) }
     copy.previous = load(u32, slot + 52) & 1 != 0
     copy.tick = load(u64, slot + 8)
   }
@@ -791,7 +794,7 @@ fn record(host: Host, d: &Device.Block, w: &Block, s: &Prepared, v: &View, regio
     if into < resource_count(s.program) { target_resource(&d, &s, v.commands, into, drawn & bit == 0, &a.into) }
     if into == screen or into < resource_count(s.program) {
       begin_pass(&d, v.commands, &Pass(pass), &a)
-      for j in 0..16 { a.push[j] = 0 }
+      if i != 0 { for j in 0..16 { a.push[j] = 0 } }   // the first pass has the zeroed stack
       if push_bytes(&s, pass, &copy, alpha, address(a.push)) { draw(&d, &w, v.commands, &Pass(pass), &s.uses[i], &a) }
       Vk.cmdEndRendering(&d.vk, v.commands)
     }

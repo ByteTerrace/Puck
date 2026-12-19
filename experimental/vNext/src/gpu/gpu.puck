@@ -214,7 +214,7 @@ fn acquire(host: Host, g: &Block, r: &Pacer.Record, s: &Slot) -> bool {
     hand_over(host, &g, Swapchains.Ask.rebuild)
     return false
   }
-  if Swapchains.take_built(&g.swapchains) { Pacer.switch_to(&g.pacer, g.swapchains.current) }
+  if g.swapchains.pending != none and Swapchains.take_built(&g.swapchains) { Pacer.switch_to(&g.pacer, g.swapchains.current) }
   collect_fences(&g, &g.device)
   if g.fenced_count == most_fences { return false }    // leave the image with the surface until its present can carry a fence
   Vk.getSemaphoreCounterValue(&g.device.vk, g.timeline, address(g.completed))
@@ -270,7 +270,7 @@ fn collect_fences(g: &Block, d: &Device.Block) {
       g.free[g.free_count & 31] = g.fenced[i].fence
       g.free_count = wrap(g.free_count + 1)
     } else {
-      g.fenced[kept & 31] = g.fenced[i]
+      if kept != i { g.fenced[kept & 31] = g.fenced[i] }
       kept = wrap(kept + 1)
     }
   }
