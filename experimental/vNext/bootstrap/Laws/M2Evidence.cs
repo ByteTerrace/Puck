@@ -42,7 +42,7 @@ internal static class M2 {
         var digest = Digest.Of(Encoding.UTF8.GetBytes(text));
         (string, string)[] facts = [
             ("machine", machine), ("law", law), ("os", RuntimeInformation.OSDescription), ("processor", Processor()),
-            ("commit", Commit()), ("lines", lines.Count.ToString(System.Globalization.CultureInfo.InvariantCulture)), ("sha256", digest.ToString()),
+            ("commit", Commit()), ("compiler", Puck.Compiler.CompilerIdentity.Own.ToString()), ("lines", lines.Count.ToString(System.Globalization.CultureInfo.InvariantCulture)), ("sha256", digest.ToString()),
             .. about,
         ];
         File.WriteAllText(Path.Combine(at, name + ".about"), string.Concat(facts.Select(f => $"{f.Item1}: {f.Item2}\n")), new UTF8Encoding(false));
@@ -77,6 +77,51 @@ internal static class M2 {
 
 /// <summary>The machines' M2 evidence compared with each other (experimental/vNext/evidence/m2, written by M2.Record).</summary>
 public static class M2Laws {
+    /// <summary>
+    /// The evidence of one commit is one compiler's (spec/plan.md §1, compiler_id), whatever machine recorded it: no table holds an
+    /// identity that every edit of the compiler moves, so the machines' records are held to each other. A tree with local changes is no commit.
+    /// </summary>
+    internal static void OneCompiler(string root) {
+        var said = new Dictionary<string, (string File, string Compiler)>(StringComparer.Ordinal);
+        foreach (var file in Directory.Exists(root) ? Directory.GetFiles(root, "*.about", SearchOption.AllDirectories).Order(StringComparer.Ordinal) : Enumerable.Empty<string>()) {
+            var about = File.ReadAllLines(file).Select(l => l.Split(": ", 2)).Where(p => p.Length == 2).ToDictionary(p => p[0], p => p[1], StringComparer.Ordinal);
+            var name = Path.GetRelativePath(root, file).Replace('\\', '/');
+            Assert.True(about.ContainsKey("commit") && about.ContainsKey("compiler"), $"{name} says its commit and its compiler");
+            var (commit, compiler) = (about["commit"], about["compiler"]);
+            if (commit.Contains(' ', StringComparison.Ordinal)) {
+                continue;
+            }
+            if (!said.TryAdd(commit, (name, compiler)) && said[commit] is var first && first.Compiler != compiler) {
+                throw new LawFailure($"{first.File} and {name} are of one commit, {commit}, and two compilers, {first.Compiler} and {compiler}; build both with the SDK global.json names, and find what else differs (CompilerIdentity.Code)");
+            }
+        }
+    }
+
+    [Law("m2/one-compiler")]
+    public static void OneCompilerHolds() {
+        var root = Scratch.Fresh("m2-compiler");
+        M2.Held(root, "run", "m2/planted", ["tick 1"], ["tick 1"], "nothing");
+        var written = Directory.GetFiles(root, "*.about", SearchOption.AllDirectories).Single();
+        Assert.True(File.ReadAllLines(written).Contains($"compiler: {Puck.Compiler.CompilerIdentity.Own}"), "evidence names the compiler that made the plans");
+        File.Delete(written);
+        void About(string machine, string commit, string compiler) => File.WriteAllText(Path.Combine(root, "run", machine + ".planted.about"), $"machine: {machine}\ncommit: {commit}\ncompiler: {compiler}\n");
+        bool Refused() {
+            try {
+                OneCompiler(root);
+                return false;
+            } catch (LawFailure e) when (e.Message.Contains("two compilers", StringComparison.Ordinal)) {
+                return true;
+            }
+        }
+        About("one", "c1", "a");
+        About("two", "c1", "a");
+        About("three", "c2", "b");
+        About("four", "c1 with local changes", "c");
+        Assert.True(!Refused(), "one compiler for each commit, and a tree with local changes is compared with none");
+        About("two", "c1", "b");
+        Assert.True(Refused(), "two compilers at one commit");
+    }
+
     /// <summary>
     /// Evidence is of ticks that were the model's: a replay with a wrong line, a missing one, no lines at all, or the unswitched world's
     /// after a switch fails, never "not run", and leaves no file. One that holds leaves its two.
@@ -115,6 +160,7 @@ public static class M2Laws {
         string[] current = [$"slice-{first.Plan.Hash}", $"slice-{first.Plan.Hash}-switch{Trace.SwitchAt}-{constant.Plan.Hash}"];
         var stale = runs.Except(current).ToArray();
         Assert.True(stale.Length == 0, $"evidence/m2 holds runs of plans that are not the slice's now; replace them: {string.Join(", ", stale)}");
+        OneCompiler(root);
         var compared = 0;
         foreach (var run in runs) {
             var files = Directory.GetFiles(Path.Combine(root, run), "*.lines").Order(StringComparer.Ordinal).ToArray();
