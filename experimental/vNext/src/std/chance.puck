@@ -15,6 +15,16 @@ fn pcg3d(a: u32, b: u32, c: u32) -> u32 {
   return wrap(x + y * z)
 }
 
+/// Hashes a three-dimensional lattice point using the axis salts of Puck's terrain noise.
+export fn hash3(seed: u32, x: i32, y: i32, z: i32) -> u32 {
+  return pcg3d(a = wrap(u32(x)) ^ seed, b = wrap(u32(y)) ^ seed ^ 0x9E3779B9, c = wrap(u32(z)) ^ seed ^ 0x85EBCA77)
+}
+
+example {
+  hash3(seed = 0, x = 0, y = 0, z = 0) == 607769583
+  hash3(seed = 3, x = -1, y = 2, z = 4) == 316431373
+}
+
 /// Gives the same unsigned word at a two-dimensional lattice point for each visit with this seed.
 export fn hash2(seed: u32, x: i32, y: i32) -> u32 {
   return pcg3d(a = wrap(u32(x)), b = wrap(u32(y)), c = seed)
