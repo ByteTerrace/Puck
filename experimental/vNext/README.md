@@ -47,7 +47,7 @@ dotnet run --project experimental/vNext/bootstrap/Laws -c Release -- --plant spi
 ```
 
 Filters are case-sensitive substrings. A match on any one selects a law, once. With no filters all laws run.
-`--law <name>` selects the law of exactly that name. A law that runs others in a child process asks so (`ChildRun`).
+`--law <name>` selects the law of exactly that name, and `--without <prefix>` leaves out those whose names begin so. A law that runs others in a child process asks so (`ChildRun`).
 The runner prints one line per law. Everything a run writes (programs, stores, files) lives in `out/laws/<run>` of the
 checkout running it, ignored by git and removed when the run ends. It is the run's temporary directory too, including
 for programs it starts, so an exclusion of Puck's source from Windows Defender covers it and nothing goes to the
@@ -77,11 +77,11 @@ ends with 1 when any round failed: something for a machine with nothing else to 
 **Planting.** `--plant` takes the small bugs listed in `bootstrap/Laws/planted/`, one at a time, builds a copy of the tree with it, and says which law
 noticed. A bug that none noticed needs a law, or a line in the list that says why it changes nothing that matters (`harmless:`). It needs a clean
 tree whose laws are built, writes only under `out/plant`, and ends where the copy's libraries are not the checkout's byte for byte once
-a bug is out. A law that fails is asked again, and has noticed only when it fails again (`bootstrap/Laws/Planting.cs`; laws `runner/plant*`). On a machine that
-others use, `--lease <who>` takes `puck lease build` for each build and gives it back before the laws run; the list `gpu` wants a `puck lease gpu` around it as well,
-since some of its bugs show only in the windowed laws. All the lists take an hour or two, so they are run now and then. Law `runner/planted-stand` keeps them true to the sources.
+a bug is out. A law that fails is asked again, and has noticed only when it fails again (`bootstrap/Laws/Planting.cs`; laws `runner/plant*`). The list
+`gpu` wants a `puck lease gpu` around it, since some of its bugs show only in the windowed laws. `--without a,b` asks again about each bug that a law whose name
+begins so noticed, without those laws: what they add. All the lists take an hour or two, so they are run now and then. Law `runner/planted-stand` keeps them true to the sources.
 
-Machine code a planted compiler made can do anything, so each build and each run of the laws under a bug is a process of its own with bounds on its
+Machine code a planted compiler made can do anything, so each run of the laws under a bug is a process of its own, with all it starts, and has bounds on its
 time, its processes and what it may commit (3 GiB) and write (4 GiB); one that reaches a bound is ended, and the bug counts as noticed
 (`bootstrap/Laws/Confined.cs`). No bug goes in while the machine has less than 12 GB left to commit: the tool waits and says so once. Each bug is written to `out/plant/journal-<commit>.txt`, on the disk, before it goes in, and its verdict after, so the file
 says what was in when a machine stopped, and how much memory each took. The next run at that commit goes on from there, and tries a bug that was never judged again only with `--retry`.

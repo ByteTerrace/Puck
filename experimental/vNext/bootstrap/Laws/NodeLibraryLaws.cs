@@ -238,6 +238,36 @@ public static unsafe class NodeLibraryLaws {
         }
     }
 
+    /// <summary>
+    /// Each byte of a block by itself, at the values where a type's own end: a bool of 2, the least fixed, the axis nothing gives, a byte of
+    /// padding between two fields and after the last. The node says of each what the C# check does, and here both answers come up.
+    /// </summary>
+    [Law("node/layouts-each-byte")]
+    public static void EachByte() {
+        static LType S(Scalar k) => LType.Of(k);
+        var tailed = new LayoutDescriptor(LayoutRule.State, new StructType(new Field("a", S(Scalar.U64)), new Field("on", S(Scalar.Bool)), new Field("x", S(Scalar.Fixed)), new Field("axis", S(Scalar.Snorm16)), new Field("last", S(Scalar.Bool))));
+        var inner = new StructType(new Field("n", S(Scalar.U32)), new Field("b", S(Scalar.Bool)));
+        var rows = new LayoutDescriptor(LayoutRule.State, new StructType(new Field("rows", new ArrayType(inner, 3)), new Field("f", S(Scalar.Fixed32)), new Field("v", new VecType(Scalar.Fixed, 2)), new Field("end", S(Scalar.U8))));
+        foreach (var d in new[] { tailed, rows, Slice.Shape, Slice.ShapeWithSpin, Slice.WorldBlock }) {
+            Assert.Equal("accept", Name(OpenLayout(d.Encode(), out var from, out var view)), $"{d.Root} opens");
+            using var block = new Room(d.Size);
+            var (taken, refused) = (0, 0);
+            for (var at = 0; at < d.Size; at++) {
+                foreach (var value in new byte[] { 0, 1, 2, 0x7F, 0x80, 0xFF }) {
+                    block.Span.Clear();
+                    block.Span[at] = value;
+                    var want = Told(() => Restore.Check(d, block.Span)) == "accept";
+                    Assert.Equal(want, (Call("Layouts", "holds", view, block) & 1) == 1, $"whether {d.Root} may have {value} at byte {at} of {d.Size}");
+                    (taken, refused) = (taken + (want ? 1 : 0), refused + (want ? 0 : 1));
+                }
+            }
+            Assert.True(taken >= d.Size && (refused > 0 || d == Slice.WorldBlock), $"{d.Root}: {taken} taken and {refused} refused");
+            from.Dispose();
+            view.Dispose();
+        }
+        Assert.True(tailed.Size - tailed.Locate("last").Offset > 1 && rows.Size - rows.Locate("end").Offset > 1, "both have padding after their last field");
+    }
+
     // ---- inputs
 
     /// <summary>A plan, opened, with its seats' layouts: what a TickInput is checked against.</summary>
@@ -416,6 +446,35 @@ public static unsafe class NodeLibraryLaws {
         Assert.Equal(0UL, Call("Plans", "migration_of", spin, world), "no program from an arena the plan does not know");
         bytes.Dispose();
         spin.Dispose();
+    }
+
+    /// <summary>A handle to a slot the new pool has not is set to none, and one to its last slot stays (spec/plan.md §6).</summary>
+    [Law("node/handles-at-the-limit")]
+    public static void HandlesAtTheLimit() {
+        const uint Limit = 70;
+        uint[] slots = [0, 1, Limit - 1, Limit, Limit + 1, uint.MaxValue];
+        var before = new byte[4096];
+        for (var i = 0; i < slots.Length; i++) {
+            BitConverter.TryWriteBytes(before.AsSpan(8 * i), slots[i]);
+            BitConverter.TryWriteBytes(before.AsSpan((8 * i) + 4), 5 + i);  // its generation
+        }
+        var ops = new MigrationOp[] { new MigrationOp.CopyBytes(0, 64, (uint)(8 * slots.Length)), new MigrationOp.NullHandles(64, (uint)slots.Length, 8, Limit) };
+        var next = Plans.Spin with { Migrations = new[] { new MigrationEntry(Plans.Slice.ArenaDigest, ops) } };
+        Assert.Equal("accept", Name(OpenPlan(next.Encode(), out var from, out var kit)), "the plan opens");
+        using var world = new Room(Slice.World.Bytes);
+        using var origin = new Room(Plans.Slice.ArenaDigest.Bytes);
+        using var reason = new Room(256);
+        using var env = new Room(32);
+        (*(ulong*)env.At, *(long*)(env.At + 8), *(long*)(env.At + 16)) = (9, world, reason);
+        var program = (long)Call("Plans", "migration_of", kit, origin);
+        using var old = new Room(before);
+        using var made = new Room(Arena.Defaults(next, Plans.Layouts));
+        Assert.Equal("accept", Name(Call("Migrations", "run", program, (long)Call("Plans", "after", kit, program), old, made, kit, env)), "the program runs");
+        Assert.Bytes(Arena.Migrate(ops, before, next, Plans.Layouts, Slice.World, 9), made.Span.ToArray(), "the arena, by the C# evaluator");
+        var kept = string.Join(' ', slots.Select((_, i) => BitConverter.ToUInt64(made.Span[(64 + (8 * i))..]) == 0 ? "none" : $"{BitConverter.ToUInt32(made.Span[(64 + (8 * i))..])}"));
+        Assert.Equal("0 1 69 none none none", kept, $"the handles to slots {string.Join(' ', slots)} of a pool of {Limit}");
+        from.Dispose();
+        kit.Dispose();
     }
 
     // ---- presents

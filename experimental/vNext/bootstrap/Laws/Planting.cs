@@ -62,7 +62,6 @@ public static class Planting {
     const string Quick = "(quick)";
 
     const string Project = "bootstrap/Laws";
-    static readonly string[] Building = ["build", Project, "-c", "Release", "--nologo", "-v", "q"];
     static string Output(string root) => Path.Combine(root, "bootstrap", "Laws", "bin", "Release", "net11.0");
     static string Lists(string root) => Path.Combine(root, "bootstrap", "Laws", "planted");
 
@@ -119,10 +118,7 @@ public static class Planting {
         return (p.ExitCode, output.Result + errors.Result, late);
     }
 
-    /// <summary>Who takes the machine's build lease (puck lease) for each build, and for nothing else; null to build without.</summary>
-    static string? lease;
-
-    internal static string? Build(string root) => (lease is null ? Start(root, 600, "dotnet", Building) : Start(root, 4 * 3600, "puck", ["lease", "build", "--holder", lease, "--", "dotnet", .. Building])) is { Exit: not 0 } b
+    internal static string? Build(string root) => Start(root, 600, "dotnet", "build", Project, "-c", "Release", "--nologo", "-v", "q") is { Exit: not 0 } b
         ? b.Output.Split('\n').FirstOrDefault(l => l.Contains("error", StringComparison.Ordinal))?.Trim() ?? "the build failed" : null;
 
     /// <summary>What the compiler says against a source of a tree with what it is compiled with, the node or a stub or the selector; null when it checks, or is none of theirs.</summary>
@@ -189,6 +185,8 @@ public static class Planting {
         public void Asks(Bug b, string laws) => Write("asks", Key(b), laws);
         /// <summary>A law failed once and then held, with the same bug in.</summary>
         public void Chance(Bug b, string line) => Write("chance", Key(b), line);
+        /// <summary>What notices it when the laws named with --without are not asked.</summary>
+        public void Else(Bug b, string line) => Write("else", Key(b), line);
         public void Ends(Bug b, string word, string line, long peak) => Write("ends", Key(b), word, line, $"{peak} MiB");
     }
 
@@ -208,7 +206,7 @@ public static class Planting {
     }
 
     internal static int Run(string[] args) {
-        var (jobs, root, retry, room) = (1, Paths.Root, false, 12 * 1024L);
+        var (jobs, root, retry, room, without) = (1, Paths.Root, false, 12 * 1024L, Array.Empty<string>());
         var words = new List<string>();
         for (var i = 0; i < args.Length; i++) {
             if (args[i] == "--jobs") {
@@ -218,8 +216,8 @@ public static class Planting {
                 }
             } else if (args[i] == "--retry") {
                 retry = true;
-            } else if (args[i] == "--lease" && i + 1 < args.Length) {
-                lease = args[++i];
+            } else if (args[i] == "--without" && i + 1 < args.Length) {
+                without = args[++i].Split(',', StringSplitOptions.RemoveEmptyEntries);
             } else if (args[i] == "--room") {
                 if (++i == args.Length || !long.TryParse(args[i], NumberStyles.None, CultureInfo.InvariantCulture, out room)) {
                     Console.WriteLine("FAIL --room takes how much the machine must have left to commit before a bug goes in, in MiB; 12288 without it");
@@ -268,7 +266,7 @@ public static class Planting {
         void Room() => Await(room, Confined.Room, Console.WriteLine, () => Thread.Sleep(5000));
         var threads = Enumerable.Range(0, Math.Min(jobs, queue.Count)).Select(n => new Thread(() => {
             try {
-                var tree = new Tree(root, n) { Journal = journal };
+                var tree = new Tree(root, n) { Journal = journal, Without = without };
                 tree.Ready();
                 Room();
                 if (n == 0) {
@@ -403,8 +401,11 @@ public static class Planting {
         }
 
         /// <summary>The quick ones of the laws named, then all of them, then every quick law there is, until one fails.</summary>
-        string? Noticed(string[] named, int seconds) => (named.Length == 0 ? null : Laws(seconds, ["--first-failure", "--fast", .. named]) ?? Laws(seconds, ["--first-failure", .. named]))
-            ?? Laws(seconds, ["--first-failure", "--fast", .. Everywhere]);
+        string? Noticed(string[] named, int seconds, params string[] more) => (named.Length == 0 ? null : Laws(seconds, ["--first-failure", "--fast", .. more, .. named]) ?? Laws(seconds, ["--first-failure", .. more, .. named]))
+            ?? Laws(seconds, ["--first-failure", "--fast", .. more, .. Everywhere]);
+
+        /// <summary>Laws, by the beginnings of their names, without which a bug that one of them noticed is asked about again: what they add.</summary>
+        public string[] Without { get; init; } = [];
 
         /// <summary>The first law that fails twice, with what it says; null when every one that could run held.</summary>
         string? Laws(int seconds, params string[] args) {
@@ -437,8 +438,8 @@ public static class Planting {
                 return null;
             }
             var failed = output.Split('\n').Where(l => l.StartsWith("FAIL ", StringComparison.Ordinal)).ToList();
-            if (failed is [var none] && none.StartsWith("FAIL no law left", StringComparison.Ordinal)) {
-                return null;  // the laws asked for are all slow, and --fast passed over them
+            if (failed is [var none] && none.StartsWith("FAIL no law ", StringComparison.Ordinal)) {
+                return null;  // the laws asked for are all slow, and --fast passed over them, or all left out
             }
             return failed.Count == 0 ? $"the laws ended with {exit}{(left > 0 ? $", and left {left} programs running" : "")}: {output.Trim().Split('\n')[^1].Trim()}"
                 : failed[0].Length > 260 ? failed[0][5..260] + "..." : failed[0][5..].Trim();
@@ -470,6 +471,11 @@ public static class Planting {
                 return Say(true, none.Word, none.Why);
             }
             var seen = Noticed(b.Laws, 600);
+            if (seen is not null && Without.Any(w => seen.StartsWith(w, StringComparison.Ordinal))) {
+                var others = Noticed(b.Laws, 600, [.. Without.SelectMany(w => new[] { "--without", w })]) ?? "no other law noticed";
+                Journal?.Else(b, others);
+                seen += $" || else: {others}";
+            }
             return b.Harmless is { } reason ? seen is null ? Say(false, "harmless", reason) : Say(true, "NOT SO", $"it is said to change nothing ({reason}), and {seen}")
                 : seen is null ? Say(true, "UNSEEN", "no law noticed") : Say(false, "noticed", seen);
         }
