@@ -144,8 +144,22 @@ public sealed partial class Checker {
 
     /// <summary>Goes to the <c>else</c> where this does not hold, and knows from then on that it does.</summary>
     void Fail(Expr condition) {
-        ahead!.Add(new Branch(condition, Seq<Statement>.Empty, failing!));
         Narrow(condition, true);
+        var steps = ahead!;
+        // A simple exit can be repeated at each check. Give an else that does work one
+        // branch of its own, evaluating intervening values only after earlier checks pass.
+        if (failing is not ([Break or Continue or Leave { Value: null or { Eager: true } }])
+            && steps.FindLastIndex(s => s is Branch) is >= 0 and var i) {
+            var (store, passed) = Keep(((Branch)steps[i]).Condition);
+            var between = steps.GetRange(i + 1, steps.Count - i - 1);
+            steps.RemoveRange(i, steps.Count - i);
+            steps.Add(store);
+            steps.AddRange(between.Cast<Store>().Select(s => new Declare(s.Place.Root)));
+            between.Add(new Store(passed.Place, condition));
+            steps.Add(new Branch(passed, between.ToArray(), Seq<Statement>.Empty));
+            condition = passed;
+        }
+        steps.Add(new Branch(condition, Seq<Statement>.Empty, failing!));
     }
 
     /// <summary>Binds what may not run: behind a condition, or once a turn. What it needs before itself goes with it, and an access in it is proved.</summary>
