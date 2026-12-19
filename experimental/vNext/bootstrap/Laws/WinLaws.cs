@@ -249,7 +249,8 @@ public static partial class StubLaws {
             // A moving thing is drawn where it is at its frame's start, so what the screen shows is uneven by the difference.
             var uneven = steps.Select(s => (s.Id, Ms: Math.Abs(s.Pixel - s.Time))).ToArray();
             var settled = uneven.Where(u => !Settling(u.Id)).Select(u => u.Ms).Order().ToArray();
-            var offGrid = steps.Where(s => s.Source == 1).Count(s => Math.Abs(s.Pixel / cycle - Math.Round(s.Pixel / cycle)) > 0.05);
+            // the check the pacer itself makes of two times of one clock (spec/frame.md §6): a whole number of cycles, one at least, apart
+            var offGrid = steps.Where(s => s.Source == 1).Count(s => Math.Abs(s.Pixel - (Math.Max(1, Math.Round(s.Pixel / cycle)) * cycle)) > Math.Min(0.5 + (s.Pixel / 1000), cycle / 4));
             Console.WriteLine($"cost, due start to drawn: median {At(cost, 0.5):F3} ms, p95 {At(cost, 0.95):F3}, max {At(cost, 1):F3}; " +
                 $"latency, due start to first pixel: min {At(latency, 0):F2} ms, median {At(latency, 0.5):F2}, worst {At(latency, 1):F2}");
             Console.WriteLine($"first pixels: {seen.Length} timed (domain {r.Word(176)}, {r.Word(184)} offered), apart median {At(pixel, 0.5):F3} ms, max {At(pixel, 1):F3}, {offGrid} not whole refreshes; " +
