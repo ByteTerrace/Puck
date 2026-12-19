@@ -27,7 +27,7 @@ public sealed partial class Checker {
     };
     static readonly Dictionary<string, int> BuiltIns = new(StringComparer.Ordinal) {
         ["clamp"] = 3, ["min"] = 2, ["max"] = 2, ["abs"] = 1, ["sqrt"] = 1, ["isqrt"] = 1, ["raw"] = 1, ["from_raw"] = 1, ["unit_raw"] = 1, ["round"] = 1, ["floor"] = 1, ["wrap"] = 1, ["sat"] = 1,
-        ["shown"] = 1, ["corner"] = 1, ["load"] = 2, ["store"] = 3, ["stack"] = 1, ["address"] = 1, ["length"] = 1, ["size"] = 1,
+        ["shown"] = 1, ["shown_now"] = 1, ["shown_before"] = 1, ["corner"] = 1, ["load"] = 2, ["store"] = 3, ["stack"] = 1, ["address"] = 1, ["length"] = 1, ["size"] = 1,
         ["exchange"] = 3, ["add"] = 3, ["swap_if"] = 4, ["mul_wide"] = 2, ["clmul"] = 2, ["crc32"] = 2, ["add_carry"] = 3, ["sub_borrow"] = 3,
         ["sqrt"] = 1, ["shade_sin"] = 1, ["shade_cos"] = 1, ["shade_angle"] = 1, ["fract"] = 1, ["smoothstep"] = 3, ["pow"] = 2, ["exp"] = 1,
         ["next"] = 1, ["rotl"] = 2, ["rotr"] = 2, ["bswap"] = 1, ["popcount"] = 1, ["lzcnt"] = 1, ["tzcnt"] = 1,
@@ -421,7 +421,7 @@ public sealed partial class Checker {
             }
             case "bswap" or "popcount" or "lzcnt" or "tzcnt": return Counted(s, name, Unwrapped(() => Bind(first, Word(want, Flexible(first)))), first);
             case "round" or "floor": return Rounded(s, name, first, want, Mode.Proved);
-            case "shown": return ShownValue(s, first);
+            case "shown" or "shown_now" or "shown_before": return ShownValue(s, name, first);
             case "corner": {
                 var a = Unwrapped(() => Coerce(Bind(first, Ty.I32), Ty.I32, first.Span));
                 return where != Where.Shader ? Bad("E006", s.Span, "corner gives a vertex its place, so only a vertex block uses it", Stand(s.Span, "(0, 0)"))
@@ -850,12 +850,13 @@ public sealed partial class Checker {
         return read;
     }
 
-    Expr ShownValue(Syntax s, Syntax inner) {
+    Expr ShownValue(Syntax s, string name, Syntax inner) {
         if (where != Where.Shader) {
-            return Bad("E001", s.Span, $"shown gives a shader a float, and nothing else shows state; {Floating}", Replace(s.Span, inner.Text));
+            return Bad("E001", s.Span, $"{name} gives a shader a float, and nothing else shows state; {Floating}", Replace(s.Span, inner.Text));
         }
-        Expr One(Syntax place) => RootOf(place) is { Kind: SyntaxKind.Name } root && Find(root.Text) is { Kind: VariableKind.State } field ? Sample(s, place, field)
-            : Bad("E007", place.Span, "shown takes a state field or a part of one, or one less another; compute with what it gives", Stand(s.Span, "0"));
+        Expr One(Syntax place) => RootOf(place) is { Kind: SyntaxKind.Name } root && Find(root.Text) is { Kind: VariableKind.State } field
+            ? Sample(s, place, field) is Sampled read ? read with { At = name switch { "shown_now" => Moment.Now, "shown_before" => Moment.Before, _ => Moment.Between } } : UnknownValue
+            : Bad("E007", place.Span, $"{name} takes a state field or a part of one, or one less another; compute with what it gives", Stand(s.Span, "0"));
         if (inner.Kind != SyntaxKind.Binary || inner.Operator is not { Kind: TokenKind.Minus } || inner.Nodes.Count != 2) {
             return One(inner);
         }
@@ -864,7 +865,7 @@ public sealed partial class Checker {
             return UnknownValue;
         }
         return a.Stored == b.Stored && a.Stored.Kind == Kind.Fixed64 ? a with { Less = b }
-            : Bad("E007", inner.Span, $"shown takes one fixed64 from another, or a vector of them from its like, and these are {new Ty.Plain(a.Stored)} and {new Ty.Plain(b.Stored)}",
-                Replace(s.Span, $"shown({inner.Nodes[0].Text}) - shown({inner.Nodes[1].Text})"));
+            : Bad("E007", inner.Span, $"{name} takes one fixed64 from another, or a vector of them from its like, and these are {new Ty.Plain(a.Stored)} and {new Ty.Plain(b.Stored)}",
+                Replace(s.Span, $"{name}({inner.Nodes[0].Text}) - {name}({inner.Nodes[1].Text})"));
     }
 }
