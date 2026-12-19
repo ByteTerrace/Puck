@@ -117,6 +117,55 @@ static class RunnerLaws {
         }
     }
 
+    /// <summary>
+    /// A law that measures time has no collection forced on it, which would stop its threads, and another has. A child makes as much garbage in
+    /// each, with the collector told to look by itself at none of it. The room a timed law has for that garbage is bounded, and what it keeps is not excused.
+    /// </summary>
+    [Law("runner/timed-undisturbed", Slow = true)]
+    static void TimedUndisturbed() {
+        var child = ChildRun.Of(ChildRun.Only("planted/timed", "planted/untimed"), start => {
+            start.Environment[Plant] = "1";
+            start.Environment["DOTNET_GCgen0size"] = "0x10000000";
+        });
+        Assert.True(child.Held(2), $"{child.Summary}\n{string.Join('\n', child.Failures)}");
+        int Collected(string law) => int.Parse(child.Lines.Single(l => l.StartsWith($"{law} saw ", StringComparison.Ordinal)).Split(' ')[2], System.Globalization.CultureInfo.InvariantCulture);
+        Console.WriteLine($"runner/timed-undisturbed: over {Littered} MiB of garbage the timed law saw {Collected("timed")} collections, the other {Collected("untimed")}");
+        Assert.Equal(0, Collected("timed"), "collections in a law that measures time");
+        Assert.True(Collected("untimed") >= 3, $"collections in a law that does not: {Collected("untimed")}");
+
+        const long MiB = 1L << 20;
+        var held = 10 * MiB;
+        var meter = new Meter(() => held, () => 0, () => { });
+        void Holds(long more, long kept = 0) {
+            held += more * MiB;
+            Seen(meter);
+            held -= (more - kept) * MiB;
+        }
+        Law[] laws = [
+            new("a/plain", () => Holds(90)), new("b/timed", () => Holds(90), Timed: true), new("c/greedy", () => Holds(Runner.Most + Runner.Garbage + 2), Timed: true), new("d/leaks", () => Holds(30, 30), Timed: true),
+        ];
+        using var output = new StringWriter();
+        Runner.Run([], laws, output, meter);
+        var text = output.ToString();
+        foreach (var said in new[] { "FAIL a/plain", "pass b/timed", "FAIL c/greedy", "it took 210 MiB", "its bound is 208", "FAIL d/leaks", "it leaks: 30 MiB" }) {
+            Assert.True(text.Contains(said, StringComparison.Ordinal), $"'{said}' in\n{text}");
+        }
+    }
+
+    /// <summary>How much garbage the planted laws make, in MiB: six of the meter's sweeps.</summary>
+    const int Littered = 48;
+
+    static void Litters(string law) {
+        var before = GC.CollectionCount(0);
+        for (var made = 0; made < Littered; made += 4) {
+            for (var n = 0; n < 200; n++) {
+                new byte[20_000].AsSpan().Fill(1);
+            }
+            Seen(Meter.Own);
+        }
+        Console.WriteLine($"{law} saw {GC.CollectionCount(0) - before} collections");
+    }
+
     /// <summary>Waits until the meter has read twice more, so one whole reading lies inside, however busy the machine is.</summary>
     static void Seen(Meter meter) {
         for (var from = meter.Readings; meter.Readings < from + 2;) {
@@ -395,7 +444,7 @@ static class RunnerLaws {
         foreach (var law in typeof(Runner).Assembly.GetTypes().SelectMany(t => t.GetMethods(System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic))
             .SelectMany(m => m.GetCustomAttributes(typeof(LawAttribute), false).Cast<LawAttribute>())) {
             var held = laws[law.Name].Single();
-            Assert.Equal((law.Slow, law.Most, law.Keeps, law.Within), (held.Slow, held.Most, held.Keeps, held.Within), $"{law.Name}: Slow, Most, Keeps and Within");
+            Assert.Equal((law.Slow, law.Most, law.Keeps, law.Within, law.Timed), (held.Slow, held.Most, held.Keeps, held.Within, held.Timed), $"{law.Name}: Slow, Most, Keeps, Within and Timed");
             said += law.Within != Runner.Within ? 1 : 0;
         }
         Assert.True(said > 3, $"some laws name their own time ({said})");
@@ -486,6 +535,8 @@ static class RunnerLaws {
             yield break;
         }
         yield return new("planted/waits", () => Thread.Sleep(Timeout.Infinite));
+        yield return new("planted/timed", () => Litters("timed"), Timed: true);
+        yield return new("planted/untimed", () => Litters("untimed"));
         yield return new("planted/holds", () => {
             using var turn = Desktop.Turn();
             Console.WriteLine("holding");

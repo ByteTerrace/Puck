@@ -65,18 +65,19 @@ internal sealed partial class Meter(Func<long> now, Func<long> peak, Action coll
     /// Runs something, and gives the most it took above <paramref name="floor"/>, what the fixtures it was the first to ask for keep, which is
     /// neither taken nor kept by it, and what it threw, if it did.
     /// </summary>
-    public (long Took, long Aside, Exception? Thrown) Watch(long floor, Action run) {
+    /// <param name="sweeps">Whether what it no longer uses is collected while it runs. That stops its threads, so not where it measures time.</param>
+    public (long Took, long Aside, Exception? Thrown) Watch(long floor, Action run, bool sweeps = true) {
         Exception? thrown = null;
         var w = new Watched(floor, peak());
         watched.Push(w);
         using var done = new ManualResetEventSlim();
         var sampler = new Thread(() => {
-            var (swept, sweeps) = (made?.Invoke() ?? 0, 0);
+            var (swept, times) = (made?.Invoke() ?? 0, 0);
             do {
                 Read(w);
-                if (made is not null && made() - swept >= Sweep) {
+                if (sweeps && made is not null && made() - swept >= Sweep) {
                     // Most garbage is young, and a whole collection each time makes the laws that compile most take two thirds longer.
-                    GC.Collect(++sweeps % Whole == 0 ? GC.MaxGeneration : 1, GCCollectionMode.Forced, blocking: true, compacting: false);
+                    GC.Collect(++times % Whole == 0 ? GC.MaxGeneration : 1, GCCollectionMode.Forced, blocking: true, compacting: false);
                     swept = made();
                 }
             } while (!done.Wait(1));

@@ -216,7 +216,7 @@ public static unsafe class GpuLinuxLaws {
     /// a busy machine held a frame for up to 20 ms, mostly at frames 16 to 22. So the law runs in a child that compiles each method once, fully
     /// (<see cref="ChildRun"/>), and a short session, which judges nothing, has it all compiled before the one that is measured.
     /// </remarks>
-    [Law("gpu-linux/present", Slow = true)]
+    [Law("gpu-linux/present", Slow = true, Timed = true)]
     public static void Present() {
         if (!OperatingSystem.IsLinux() || string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY"))) {
             throw new LawFailure("not run: the gpu module's Linux laws need an X server");
@@ -663,7 +663,7 @@ public static unsafe class GpuLinuxLaws {
     /// draws the new one; nothing is rewritten under execute (gpu-linux/validated runs this under synchronization
     /// validation).
     /// </summary>
-    [Law("gpu-linux/switch", Slow = true)]
+    [Law("gpu-linux/switch", Slow = true, Timed = true)]
     public static void Switch() {
         if (!OperatingSystem.IsLinux() || string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY"))) {
             throw new LawFailure("not run: the gpu module's Linux laws need an X server");

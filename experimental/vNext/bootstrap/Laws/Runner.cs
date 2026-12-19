@@ -4,7 +4,10 @@ using System.Reflection;
 namespace Puck.Laws;
 
 /// <summary>A law: a named statement about vNext's behaviour that holds, or fails by throwing.</summary>
-public sealed record Law(string Name, Action Check, bool Slow = false, int Most = Runner.Most, int Keeps = Runner.Keeps, double Within = Runner.Within);
+public sealed record Law(string Name, Action Check, bool Slow = false, int Most = Runner.Most, int Keeps = Runner.Keeps, double Within = Runner.Within, bool Timed = false) {
+    /// <summary>What it may take, with room for the garbage that lies while it measures time, in MiB.</summary>
+    public int Bound => Timed ? Most + Runner.Garbage : Most;
+}
 
 /// <summary>Marks a static, parameterless method as a law.</summary>
 [AttributeUsage(AttributeTargets.Method)]
@@ -17,6 +20,11 @@ public sealed class LawAttribute(string name) : Attribute {
     public int Keeps { get; init; } = Runner.Keeps;
     /// <summary>The time it may take, in seconds.</summary>
     public double Within { get; init; } = Runner.Within;
+    /// <summary>
+    /// It measures time in this process, such as frames or the cost of a call. A collection stops every thread, so the runner forces none
+    /// while it runs, and judges its memory with <see cref="Runner.Garbage"/> more. What it keeps is judged as any law's.
+    /// </summary>
+    public bool Timed { get; init; }
 }
 
 /// <summary>Marks a static method returning <c>IEnumerable&lt;Law&gt;</c>: laws made from data, one per vector.</summary>
@@ -39,6 +47,8 @@ public static class Runner {
     public const int Most = 80;
     /// <summary>What one law may leave behind that no collection frees, unless it names more (<see cref="LawAttribute.Keeps"/>), in MiB.</summary>
     public const int Keeps = 24;
+    /// <summary>The garbage that may lie while a law that measures time runs, in MiB: the collector lets up to the processor's last cache lie, 96 on one of our machines.</summary>
+    public const int Garbage = 128;
     /// <summary>What all the laws may leave behind between them, in MiB: compiled fixtures that several share, and code.</summary>
     public const int Kept = 128;
     /// <summary>
@@ -168,14 +178,14 @@ public static class Runner {
                 output.Flush();
                 end();
             });
-            var (took, aside, thrown) = meter.Watch(floor, law.Check);
+            var (took, aside, thrown) = meter.Watch(floor, law.Check, sweeps: !law.Timed);
             watch.Dispose();
             if (watch.Passed) {
                 return 1;
             }
             var left = 0L;
             if (took > largest.Took) {
-                largest = (law.Name, took, law.Most);
+                largest = (law.Name, took, law.Bound);
             }
             // The floor a law is measured from already holds what the fixtures it asked for keep, and they answer for that themselves.
             var began = floor + aside;
@@ -192,8 +202,8 @@ public static class Runner {
                 if (thrown is not null) {
                     System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(thrown);
                 }
-                if (took > (long)law.Most << 20) {
-                    throw new LawFailure($"it took {MiB(took)} MiB above the {MiB(began)} it began with, and its bound is {law.Most}; bound what it makes, or give it a larger Most and say why");
+                if (took > (long)law.Bound << 20) {
+                    throw new LawFailure($"it took {MiB(took)} MiB above the {MiB(began)} it began with, and its bound is {law.Bound}; bound what it makes, or give it a larger Most and say why");
                 }
                 if (left > (long)law.Keeps << 20) {
                     throw new LawFailure($"it leaks: {MiB(left)} MiB stay held after it, and its bound is {law.Keeps}; free what it makes, or give it a larger Keeps and say why");
@@ -220,12 +230,12 @@ public static class Runner {
             }
             // A law that did not run took nothing that says anything of its bound.
             if (figures && thrown is not LawFailure { NotRun: true }) {
-                output.WriteLine($"memory of {law.Name}: took {MiB(took)} of {law.Most}, keeps {MiB(left)} of {law.Keeps}");
+                output.WriteLine($"memory of {law.Name}: took {MiB(took)} of {law.Bound}, keeps {MiB(left)} of {law.Keeps}");
             }
         }
         Current = outer;
         // The process's own bound follows from the others: what it began with, what all may keep, the largest law, and a fixture made while it holds that.
-        var whole = start + ((long)Kept + laws.Max(l => l.Most) + meter.Fixtures.Select(f => f.Most).DefaultIfEmpty(0).Max() << 20);
+        var whole = start + ((long)Kept + laws.Max(l => l.Bound) + meter.Fixtures.Select(f => f.Most).DefaultIfEmpty(0).Max() << 20);
         output.WriteLine($"memory: {MiB(Math.Max(start, meter.Highest))} MiB at most of {MiB(whole)}; began with {MiB(start)}, keeps {MiB(floor - start)} of {Kept}; the largest law took {MiB(largest.Took)} of {largest.Most} ({largest.Name})");
         if (meter.Fixtures.Count > 0) {
             output.WriteLine($"fixtures, as MiB taken and kept: {string.Join(", ", meter.Fixtures.OrderByDescending(f => f.Took).Select(f => $"{f.Name} {MiB(f.Took)} and {MiB(f.Kept)}"))}");
@@ -249,7 +259,7 @@ public static class Runner {
             foreach (var method in type.GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)) {
                 if (method.GetCustomAttribute<LawAttribute>() is { } law) {
                     var m = method;
-                    yield return new Law(law.Name, () => Invoke(m), law.Slow, law.Most, law.Keeps, law.Within);
+                    yield return new Law(law.Name, () => Invoke(m), law.Slow, law.Most, law.Keeps, law.Within, law.Timed);
                 } else if (method.GetCustomAttribute<LawSourceAttribute>() is not null) {
                     foreach (var made in (IEnumerable<Law>)method.Invoke(null, null)!) {
                         yield return made;

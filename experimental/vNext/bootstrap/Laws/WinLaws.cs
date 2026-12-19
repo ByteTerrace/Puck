@@ -165,7 +165,7 @@ public static partial class StubLaws {
     /// Under the validation layer (gpu-win/validated) one session is enough and its pace is printed, not judged: the layer is on
     /// the frame thread's time.
     /// </remarks>
-    [Law("gpu-win/present", Slow = true)]
+    [Law("gpu-win/present", Slow = true, Timed = true)]
     public static void Present() {
         var faults = new List<string>();
         LawFailure? covered = null;

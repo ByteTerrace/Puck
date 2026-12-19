@@ -118,7 +118,7 @@ public static unsafe class CodeQuality {
         return (ns[Trials / 2], ns[Trials / 10], ns[Trials - 1 - (Trials / 10)]);
     }
 
-    [Law("measure/x86-against-ryujit", Slow = true)]
+    [Law("measure/x86-against-ryujit", Slow = true, Timed = true)]
     public static void AgainstRyuJit() {
         var slice = FrontLaws.Compile(FrontLaws.Fixture("slice")).Modules["shape"].Pir!;
         var loops = Parser.Parse($$"""
@@ -190,7 +190,7 @@ public static unsafe class CodeQuality {
     /// The node's state hash (src/node/states.puck) over arenas of 4 KiB and 4 MiB, as a tick takes it: a record of scale, not a bar.
     /// Both sides must agree.
     /// </summary>
-    [Law("measure/state-hash", Slow = true)]
+    [Law("measure/state-hash", Slow = true, Timed = true)]
     public static void StateHashes() {
         var node = MappedModules.Node.Value.Modules;
         var std = StdModules();
@@ -227,7 +227,7 @@ public static unsafe class CodeQuality {
     /// std's SHA-256 and XXH3 over 4 KiB and its P-384 verification, as a program links them, the standard ones beside .NET's (the platform's
     /// own, with the processor's SHA instructions): a record of scale, not a bar. Both sides must agree.
     /// </summary>
-    [Law("measure/std", Slow = true)]
+    [Law("measure/std", Slow = true, Timed = true)]
     public static void Standard() {
         var std = StdModules();
         var data = new byte[4096];

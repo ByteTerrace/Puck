@@ -52,7 +52,7 @@ public static class WinDeskLaws {
     }
 
     // spec/input.md §7 times events in milliseconds. GetTickCount64 moves in steps of 10 to 16.
-    [Law("os-win/times", Slow = true)]
+    [Law("os-win/times", Slow = true, Timed = true)]
     public static void Times() {
         using var desk = WinDesk.Watch();
         desk.Activate();
@@ -112,7 +112,7 @@ public static class WinDeskLaws {
 
     // A wait of 4 ms between pumps, as frames.puck's platform thread makes it. Windows' timer runs at 64 Hz until a program asks
     // for more, and from Windows 11 on it is slowed again for a program whose window is minimized.
-    [Law("os-win/waits", Slow = true)]
+    [Law("os-win/waits", Slow = true, Timed = true)]
     public static void Waits() {
         using var desk = WinDesk.Watch();
         int[] Pumps() => [.. desk.Log.Where(l => l.StartsWith("pumps ", StringComparison.Ordinal)).Select(l => int.Parse(l.Split(' ')[1], System.Globalization.CultureInfo.InvariantCulture))];

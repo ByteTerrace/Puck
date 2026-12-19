@@ -71,6 +71,8 @@ Each law's private memory is bounded and fails by its own name: 80 MiB above wha
 collection frees. A law that needs more says so beside its name (`Most`, `Keeps`) with the reason. All laws may keep 128 MiB between
 them, and the last lines say what the run held, what it keeps and which law took most. The process's own bound follows from these.
 `--memory` also prints each law's and each fixture's own figures beside its bounds, to set them by.
+What a law no longer uses is collected while it runs, which stops its threads. One that measures time in the runner's own process (frames, the cost
+of a call) says `Timed = true`: nothing is forced while it runs, and it may take 128 MiB more, for the garbage that lies then.
 
 Law `m2/replay` plays 10,000 ticks of a recorded stick through the real stub and node, with three hot updates, one of which migrates
 the state, and holds every tick's chain and state to the model. With `PUCK_M2_DIR` set, it and the other replays (`stub/play-trace`,

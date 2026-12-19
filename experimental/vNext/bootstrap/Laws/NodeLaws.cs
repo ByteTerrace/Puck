@@ -527,7 +527,7 @@ public static unsafe partial class NodeLaws {
     /// What a tick of the slice costs the node: its input sealed, the tick, the state hash, the chain and the present slot. Time is
     /// virtual, so each wake has one tick due or eight; the difference of the two over seven is a tick without the wake. A record, not a bar.
     /// </summary>
-    [Law("measure/node-tick", Slow = true)]
+    [Law("measure/node-tick", Slow = true, Timed = true)]
     public static void TickCost() {
         using var h = Host(Slices.First);
         List<double>[] took = [[], []];
@@ -558,7 +558,7 @@ public static unsafe partial class NodeLaws {
         Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"  a tick of the slice in the node: {ticks[ticks.Length / 2]:0.00} us ({ticks[ticks.Length / 10]:0.00} to {ticks[ticks.Length * 9 / 10]:0.00}), from {ticks.Length} wakes of eight ticks and as many of one"));
     }
 
-    [Law("node/real-time", Slow = true)]
+    [Law("node/real-time", Slow = true, Timed = true)]
     public static void RealTime() {
         using var h = new NodeHost(Product, MappedModules.Node.Value.Products.Concat(Slices.First.Products), true);
         h.Start(Boot(new BootWorld("slice", Slices.First.Worlds.Single().Plan.Hash, Slice.World, Digest.Zero)));
