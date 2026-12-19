@@ -150,11 +150,6 @@ fn views(host: Host, gpu: ptr, p: ptr) -> bool {
   }
   if test != 1 { store(u64, r, 4) }
   store(u32, r + 116, 1)
-  if test == 3 {
-    store(i64, r + 128, -32768)
-    store(i64, r + 136, -13107)
-    store(i64, r + 152, 13107)
-  }
   return true
 }
 

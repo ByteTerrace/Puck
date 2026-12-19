@@ -139,7 +139,7 @@ public static class WinLaws {
             last = r.Word(p + 12);
             events.Add($"{kind}:{r.Word(p) >> 16}@{r.Word(p + 4)}={unchecked((int)r.Word(p + 8))}");
         }
-        Assert.Equal("3:119@0=1 4:2@0=43459 4:4@0=-2103992336 3:119@0=0 6:1@0=1 6:1@0=0 " +
+        Assert.Equal("3:119@0=1 4:2@0=43459 4:4@0=-2103861264 3:119@0=0 6:1@0=1 6:1@0=0 " +
             "1:0@2=32767 1:1@2=32767 1:3@2=-1234 2:304@2=1 2:304@2=0 1:0@2=0 1:1@2=0 1:3@2=0",
             string.Join(" ", events), "key, UTF-8, pointer, XInput changes and disconnect");
         Console.WriteLine($"input: {events.Count} ordered events across ring wrap, last at {last} ms");
