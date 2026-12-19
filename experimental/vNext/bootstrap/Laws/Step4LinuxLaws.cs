@@ -190,7 +190,7 @@ public static partial class Step4LinuxLaws {
     /// in order and none missing, while the frame thread presents: its frame reports come during the replay at the
     /// display's rate.
     /// </summary>
-    [Law("step4/replay", Slow = true, Most = 128, Keeps = Gpu.Driver)]   // the node, the stub and the slice compiled, and the model of every tick
+    [Law("step4/replay", Slow = true)]
     public static void Replay() {
         var windows = OperatingSystem.IsWindows();
         if (!windows && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY"))) {
