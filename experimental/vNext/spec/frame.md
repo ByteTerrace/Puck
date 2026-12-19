@@ -89,7 +89,8 @@ array may be a ring, whose slot held something else a tick ago.
 
 Every pipeline has one layout: that set, and 12 pushed bytes {u32 now, u32 before, float32 between}. `now` and `before`
 are the words where the pass's fields begin in the two halves, the same word where the previous half is not valid.
-A fixed field is `before + (now − before) × between`.
+A fixed field is `before + (now − before) × between`. One place less another is taken from the words with a borrow, held to the ends of `fixed64`, and only then
+made a float; that is done at `before` and at `now`, with an array's element the same at both.
 
 ## 4. The frame program
 

@@ -360,6 +360,8 @@ migrate {
 In a shader, `shown(fish[i].pos)` selects a snapshot element with a proved index. Fixed numbers give `float32`, bools stay
 bools and integers and enum numbers up to 32 bits give `i32` or `u32` by signedness, lane by lane. An element is what the
 last tick left: an array may be a ring, whose slot held something else a tick ago. Only fields outside arrays move between ticks.
+A `float32` has 24 bits, so a place 1 km out is known to 0.06 mm and one 10 000 km out only to a metre. `shown(fish[i].pos - eye)` takes one `fixed64` place
+from another, or a vector from its like, in whole numbers first: what is near the eye is drawn as exactly there as at the origin.
 The [shoal world](../worlds/shoal/shoal.puck) draws eight fish and the grid that they mark, an instance each.
 
 Node code keeps its state in its own `state` block, so the composer knows its layout and migrates it as it does a

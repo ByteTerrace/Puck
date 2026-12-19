@@ -94,6 +94,8 @@ public sealed record Corner(Expr At) : Expr(new Ty.Plain(PType.Vec(Kind.Float32,
 /// Stored is the original scalar or vector. Type is the value after extraction. With an index it is what the last tick left; without, a fixed
 /// number lies between the last two.</summary>
 public sealed record Sampled(Variable Field, int Offset, Seq<(Expr Index, int Stride)> Indices, PType Stored, Ty Type, Span Span) : Expr(Type) {
+    /// <summary>The place taken from this one, in whole numbers before either is a float; null where there is none.</summary>
+    public Sampled? Less { get; init; }
     public override bool Eager => false;
 }
 /// <summary>What a shader computes over floats by the name that the source has for it.</summary>
