@@ -140,16 +140,19 @@ public static unsafe partial class NodeLaws {
             using var n = new NodeHost(node, MappedModules.Node.Value.Products.Concat(Slices.First.Products));
             var install = Path.Combine(n.Store.Path, "install");
             File.Copy(Install, install);
+            var fast = n.Store.Put((slice.Plan with { Rate = 1008 }).Encode()); // less than 1 ms between ticks (PLN04)
             var big = n.Store.Put((slice.Plan with { ArenaSize = 8192 }).Encode());
             n.Between = () => {
                 if (n.Now > Minute + 2 * Second) {
+                    n.Between = null;
                     n.Quit();
-                    Assert.True(n.Number("worlds[1]/tick") > 0 && InstallRecord.Parse(File.ReadAllText(install)).Checkpoints.SingleOrDefault()?.World == worlds[0], "a large arena stops the smaller world from saving");
+                    Assert.True(n.Number("worlds[1]/tick") > 0 && n.Number("worlds[0]/tick") > 0, "both worlds ticked");
+                    Assert.True(InstallRecord.Parse(File.ReadAllText(install)).Checkpoints.SingleOrDefault()?.World == worlds[0], "the smaller world saves in a minute even with sub-millisecond ticks");
                 } else if (n.Now == Second && n.Number("worlds[1]/tick") > 0) {
                     n.Delay(Minute);
                 }
             };
-            n.Start(Boot(new BootWorld("slice", slice.Plan.Hash, worlds[0], default), new BootWorld("slice", big, worlds[1], default)) with { NodePlan = node.Plan.Hash });
+            n.Start(Boot(new BootWorld("slice", fast, worlds[0], default), new BootWorld("slice", big, worlds[1], default)) with { NodePlan = node.Plan.Hash });
             Assert.Equal(0u, n.Finish(), "both worlds run");
         }
 
