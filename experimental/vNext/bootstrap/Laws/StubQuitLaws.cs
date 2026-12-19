@@ -121,6 +121,60 @@ public static partial class StubLaws {
         }
     }
 
+    /// <summary>Quit on both sides of a switch and while the replay has no tick due. Every relaunch reuses the full
+    /// schedule, including the switch that must happen on the very first tick after a cut.</summary>
+    [Law("stub/quit-switch", Slow = true, Most = 112, Keeps = 32)] // cold link of the stub and composition of the node and both releases
+    public static void QuitSwitch() {
+        var (root, _, _) = NodeStore("quit-switch");
+        var first = Slices.First.Worlds.Single();
+        var edit = Slices.Constant.Worlds.Single();
+        foreach (var (_, bytes) in Slices.Constant.Products) {
+            Put(root, bytes);
+        }
+        Put(root, edit.Plan.Encode());
+        var recording = NodeLaws.Record(Slice.World, 40);
+        var tape = recording.Encode();
+        Put(root, tape);
+        var head = RecordOf(root).Text;
+        var id = Hex(Slice.World)[..8];
+        var prefix = $"world slice {id}: ";
+        var model = NodeLaws.Model(Slice.World, recording, new NodeLaws.Leg(0, first, "0.004"), new NodeLaws.Leg(25, edit, "0.006"));
+        string Line(NodeLaws.Seen s) => $"{prefix}tick {s.Tick} chain {s.Chain} state {s.State}";
+        string[] play = ["run", root, "--play", "slice", Hex(Digest.Of(tape)), "--switch", "25", Hex(edit.Plan.Hash)];
+        string[] from = [];
+        var start = 0;
+        foreach (var cut in new[] { 1, 24, 25, 40, 40 }) {
+            var until = cut == 40 ? prefix + "its recording is played, and it is dormant" : Line(model[cut]);
+            using var p = Start([.. play, .. from]);
+            try {
+                var lines = Said(p, l => l == until || l.Contains("NOD15", StringComparison.Ordinal));
+                Assert.True(lines.Contains(until), $"the replay reaches {until}; it said:\n{string.Join('\n', lines.TakeLast(5))}");
+                if (cut == 40) {
+                    Thread.Sleep(50); // let the tick thread enter the indefinite wait
+                }
+                lines.AddRange(Quit(p));
+                if (start > 0) {
+                    Assert.True(lines.Contains($"{prefix}resumes after tick {start} from checkpoint {from[1]}"), $"the replay resumes at {start}");
+                }
+                var ticks = lines.Where(l => l.StartsWith(prefix + "tick ", StringComparison.Ordinal));
+                Assert.Equal(string.Join('\n', model.Skip(start + 1).Take(cut - start).Select(Line)), string.Join('\n', ticks), $"every tick from {start + 1} through {cut}");
+                Assert.Equal(head, RecordOf(root).Text, "replays leave the install record alone");
+                if (start == cut) {
+                    Assert.True(!lines.Any(l => l.StartsWith(prefix + "checkpoint ", StringComparison.Ordinal)), "no new tick, no new checkpoint");
+                    continue;
+                }
+                var kept = KeptBy(lines, id);
+                Assert.Equal((ulong)cut, kept.Tick, "the checkpoint is at the cut");
+                var c = Checkpoint.Decode(File.ReadAllBytes(Path.Combine(root, "objects", Hex(kept.Name))));
+                Assert.Equal((model[cut].Plan, model[cut].Chain, model[cut].State), (c.Plan, c.Chain, c.State), $"checkpoint after {cut}");
+                from = ["--from", Hex(kept.Name)];
+                start = cut;
+            } finally {
+                Killed(p);
+            }
+        }
+    }
+
     /// <summary>
     /// An installed world kept across quits (the Deck's "quit, relaunch, state kept"): a quit checkpoints it into the
     /// install record's line; the next launch resumes it from there, its plan accepted at that tick; a kill keeps no new
