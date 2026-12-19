@@ -124,32 +124,70 @@ public sealed partial class Words {
     /// <summary>CAPITALS are the system's.</summary>
     static bool Free(string name) => !name.Any(char.IsAsciiLetterLower);
 
-    bool Known(Place p, string[] path) =>
-        Checker.Language.Contains(path[0])
-        || Parameters(p.Item).FirstOrDefault(x => Checker.NameOf(x, 0) == path[0]) is { Tree: not null } given && (path.Length == 1 || Holds(p.Module, given.Nodes[^1], path[1..]))
-        || Members(p.Holder).Any(m => Checker.NameOf(m, 0) == path[0])
-        || Members(p.Item).Any(m => Checker.NameOf(m, 0) == path[0])
-        || path[0] == Checker.NameOf(p.Module, 1) && (path.Length == 1 || Declares(p.Module, path[1..]))
-        || Declares(p.Module, path)
-        || Checker.ImportsOf(p.Module).Any(i => i.Name == path[0]) && (path.Length == 1 || !faces.TryGetValue(path[0], out var face) || face is null || Exports(face, path[1..]));
+    bool Known(Place p, string[] path) {
+        var first = path[0];
+        if (Parameters(p.Item).Concat(Members(p.Holder)).Concat(Members(p.Item)).FirstOrDefault(x => Checker.NameOf(x, 0) == first) is { Tree: not null } local) {
+            return Holds(p.Module, local, path.AsSpan(1));
+        }
+        if (Checker.ImportsOf(p.Module).Any(i => i.Name == first)) {
+            return path.Length == 1 || !faces.TryGetValue(first, out var face) || face is null
+                || (path.Length == 2 ? face.Names.Contains(path[1]) : Holds(face.Type(path[1]), path.AsSpan(2)));
+        }
+        var at = first == Checker.NameOf(p.Module, 1) ? 1 : 0;
+        if (at == path.Length || path.Length == 1 && Checker.Language.Contains(first)) {
+            return true;
+        }
+        var item = Own(p.Module).FirstOrDefault(o => o.Name == path[at]).Item;
+        return item.Tree is not null && Holds(p.Module, item, path.AsSpan(at + 1));
+    }
 
     static IEnumerable<Syntax> Parameters(Syntax item) => item.Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter) ?? [];
 
     /// <summary>The module's own names, of the items and of what stands in its state and its foreign blocks.</summary>
-    static IEnumerable<(string? Name, Syntax Item)> Own(Syntax module) => module.Nodes.SelectMany(n => n.Kind is SyntaxKind.State or SyntaxKind.Foreign
+    static IEnumerable<(string? Name, Syntax Item)> Own(Syntax module) => module.Nodes.Where(n => n.Kind != SyntaxKind.Import).SelectMany(n => n.Kind is SyntaxKind.State or SyntaxKind.Foreign
         ? n.Nodes.Select(f => (f.Kind == SyntaxKind.Field ? Checker.NameOf(f, 0) : f.Declared is { } d ? f.TextOf(d) : null, f)) : [(n.Declared is { } of ? n.TextOf(of) : null, n)]);
 
-    static bool Declares(Syntax module, string[] path) => Own(module).Any(o => o.Name == path[0] && (path.Length == 1 || Members(o.Item).ToList() is var members && (members.Count == 0 || members.Any(m => Checker.NameOf(m, 0) == path[1]))));
+    /// <summary>Follow each member through local declarations and then, where necessary, the imported type.</summary>
+    bool Holds(Syntax module, Syntax item, ReadOnlySpan<string> path) {
+        while (!path.IsEmpty) {
+            if (item.Kind is SyntaxKind.Parameter or SyntaxKind.Member or SyntaxKind.Field) {
+                var type = item.Nodes.FirstOrDefault();
+                if (type is { Tree: not null, Kind: SyntaxKind.ReferenceType }) {
+                    type = type.Nodes.FirstOrDefault();
+                }
+                if (type.Tree is null || type.Kind != SyntaxKind.NamedType || Checker.NameOf(type, 0) is not { } name) {
+                    return false;
+                }
+                if (Checker.NameOf(type, 1) is { } imported) {
+                    return !faces.TryGetValue(name, out var face) || face is null || Holds(face.Type(imported), path);
+                }
+                if (name == "Host") {
+                    var entry = path[0];
+                    return path.Length == 1 && Puck.Formats.HostTable.Entries.Any(e => e.Name == entry);
+                }
+                item = module.Nodes.FirstOrDefault(n => n.Kind is SyntaxKind.Struct or SyntaxKind.Enum && Checker.NameOf(n, n.Exported ? 2 : 1) == name);
+                if (item.Tree is null && name == "State") {
+                    item = module.Child(SyntaxKind.State) ?? default;
+                }
+                if (item.Tree is null) { return false; }
+            }
+            var member = path[0];
+            item = (item.Kind == SyntaxKind.State ? item.All(SyntaxKind.Field) : Members(item)).FirstOrDefault(m => Checker.NameOf(m, 0) == member);
+            if (item.Tree is null) { return false; }
+            path = path[1..];
+        }
+        return true;
+    }
 
-    /// <summary>Whether a parameter's type has a member, where it is a struct this module or an import declares.</summary>
-    bool Holds(Syntax module, Syntax type, string[] path) => type.Text.TrimStart('&').Split('.') is var of && (of.Length == 1
-        ? of[0] == "Host" ? Puck.Formats.HostTable.Entries.Any(e => e.Name == path[0]) : of[0] == "State" || Declares(module, [of[0], path[0]]) : !faces.TryGetValue(of[0], out var face) || face is null || Exports(face, [of[1], path[0]]));
-
-    static bool Exports(ModuleInterface face, string[] path) => face.Type(path[0]) switch {
-        Ty.Enum e => path.Length == 1 || e.Values.Any(v => v.Name == path[1]),
-        Ty.Record r => path.Length == 1 || r.Find(path[1]) >= 0,
-        _ => face.Names.Contains(path[0]),
-    };
+    static bool Holds(Ty? type, ReadOnlySpan<string> path) {
+        while (!path.IsEmpty) {
+            if (type is Ty.Enum e) { return path.Length == 1 && e.Find(path[0]) != null; }
+            if (type is not Ty.Record r || r.Find(path[0]) is not (>= 0 and var at)) { return false; }
+            type = r.Members[at].Type;
+            path = path[1..];
+        }
+        return true;
+    }
 
     IEnumerable<string> Near(Place p) => Parameters(p.Item).Select(x => Checker.NameOf(x, 0)).Concat(Members(p.Holder).Concat(Members(p.Item)).Select(m => Checker.NameOf(m, 0))).Concat(Own(p.Module).Select(o => o.Name)).OfType<string>()
         .Concat(Checker.ImportsOf(p.Module).SelectMany(i => faces.GetValueOrDefault(i.Name) is { } face ? face.Names.Select(n => $"{i.Name}.{n}").Append(i.Name) : [i.Name]));
