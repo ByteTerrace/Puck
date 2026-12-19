@@ -251,6 +251,7 @@ public static unsafe class GpuLinuxLaws {
             var handed = 0u;
             var sources = new Dictionary<uint, int>();
             var stalls = new List<string>();
+            var presented = new HashSet<string>();
             for (var f = 0; f < Frames; f++) {
                 Volatile.Write(ref frame, f);
                 // the frame thread waits for its start, as the node's does (frames.puck): the pacer, not the wait for n - 2, paces
@@ -260,6 +261,8 @@ public static unsafe class GpuLinuxLaws {
                     Assert.Equal(0L, s.Os.Gpu("execute", s.Os.Table, s.Gpu, 0, region, (7 << 16) + ((f * 655) % 65536), t), $"frame {f}: execute");
                     var r = s.Os.Gpu("present", s.Os.Table, s.Gpu);
                     Assert.True(r is 0 or 2, $"frame {f}: present gave {r}");
+                    var at = (ulong)s.Os.Gpu("extent", s.Gpu);
+                    presented.Add($"{at >> 32}x{at & 0xFFFFFFFF}");
                     shown++;
                 }
                 var now = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -356,15 +359,16 @@ public static unsafe class GpuLinuxLaws {
             if ((s.Features & 1) != 0) {
                 Assert.True(intervals.Count > 10, $"present_wait2 observed presents ({intervals.Count} intervals)");
             }
-            // rebuilds per resize (spec/frame.md §1): a changed extent rebuilds; the driver's SUBOPTIMAL rebuilds once per
-            // swapchain; OUT_OF_DATE always. Mesa's xcb WSI under KWin says SUBOPTIMAL of the swapchain built for the new size
-            // as well, so two builds a resize; gamescope's WSI layer says OUT_OF_DATE once, so one. Another compositor's counts
-            // are not recorded, so they are not asserted.
-            if (compositor is not ("gamescope" or "KWin's XWayland")) {
-                throw new LawFailure($"not run: compositor {compositor} has no recorded rebuild counts (it built {builds} swapchains for 2 resizes); the rest held");
+            // rebuilds per resize (spec/frame.md §1), as correctness and not a compositor's habit: each resize at least one build
+            // and at most two (the size event's check, and the driver's SUBOPTIMAL or OUT_OF_DATE of the swapchain built for it),
+            // every new extent presented, and no frame presented to a swapchain already out of date: present says OUT_OF_DATE of
+            // a swapchain at most once, which is then replaced
+            var outOfDate = *(uint*)(g + 228);
+            Assert.True(builds >= 1 + 2 && builds <= 1 + 2 * 2, $"swapchains built: the first, then one or two per resize ({builds} for 2 resizes under {compositor})");
+            foreach (var size in sizes.Select(z => z.Split(' ')[0])) {
+                Assert.True(presented.Contains(size), $"the new extent {size} was presented (presented: {string.Join(", ", presented)})");
             }
-            var perResize = gamescope ? 1u : 2u;
-            Assert.Equal(1 + perResize * 2, builds, $"swapchains built: the first, then {perResize} per resize under {compositor}");
+            Assert.True(outOfDate <= builds - 1, $"no frame presented to a swapchain already out of date: OUT_OF_DATE from present {outOfDate} times, {builds - 1} swapchains replaced");
         } finally {
             NativeMemory.Free((void*)p);
             NativeMemory.Free((void*)region);

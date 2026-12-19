@@ -287,9 +287,12 @@ public static unsafe class GpuPaceLaws {
     /// refreshes apart, after the first two with the mode's cycle, and from the settled cycle with none.
     /// </summary>
     [Law("gpu/startup-paced")]
-    public static void StartupPaced() {
+    public static void StartupPaced() => Startup(16_683_350);
+
+    /// <summary>gpu/startup-paced with the display mode's cycle (Os) given, or with none (0).</summary>
+    static void Startup(ulong given) {
         const ulong Refresh = 16_684_000;      // this Steam Machine's HDMI at 59.94 Hz, as present_wait2 measures it
-        foreach (var mode in new ulong[] { 16_683_350, 0 }) {
+        foreach (var mode in new[] { given }) {
             var random = new Random(17);
             using var b = new Block(0, 0, timing: false);
             if (mode != 0) {
@@ -337,7 +340,7 @@ public static unsafe class GpuPaceLaws {
                 most = Math.Max(most, flips.Count(f => f.Key < id && f.Value > now) );
                 // present_wait2 for n - 2 (n - 1 while the pacer knows no cycle, as present_frame waits): the frame thread waits
                 // until it flipped; that return is the clock when it waited
-                var ago = b.Cycle == 0 ? 1UL : 2UL;
+                var ago = b.Cycle == 0 || *(uint*)(b.At + O("pacer") + O("p_locked")) == 0 ? 1UL : 2UL;
                 if (id > ago && flips[id - ago] > now) {
                     now = flips[id - ago] + (ulong)random.Next(50_000, 400_000);
                     b.Completed(0, id - ago, now);

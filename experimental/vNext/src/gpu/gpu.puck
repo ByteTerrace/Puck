@@ -1401,13 +1401,13 @@ export fn next_start(gpu: ptr, now: u64) -> u64 {
     // the phase is first locked from a free start the interval may be short, so the lock costs no refresh (gpu/startup-paced)
     let anchor = if clock_source(gpu) == 0 then 0 else load(u64, p + p_anchor)
     store(u32, p + p_locked, if anchor == 0 then 0 else 1)
-    // The first start on the grid keeps the phase the free starts had: its lead is how long the last start was before the
-    // refresh it shows at (the first on the grid a millisecond after it), and lead_step brings that to the goal, so locking
-    // moves no start by more than a step (gpu/startup-paced: no two starts more than 1.5 refreshes apart from settlement).
-    if anchor != 0 and not was_locked and last != 0 {
-      let after = wrap(last + 1000000)
-      let shows = if after >= anchor then wrap(anchor + (after - anchor + cycle - 1) / max(cycle, 1) * cycle) else wrap(anchor - (anchor - after) / max(cycle, 1) * cycle)
-      store(u64, p + p_lead, min(max(sat(shows - last), load(u64, p + p_goal)), cycle))
+    // The first start on the grid has a lead of half a cycle, and lead_step then brings it to the goal: a free start came just
+    // after a flip, so the next refresh but one is at most 2 cycles away, and half a cycle before it keeps the interval within
+    // 1.5 cycles and the frame alone in the queue (gpu/startup-paced, from settlement).
+    if anchor != 0 and not was_locked {
+      store(u64, p + p_lead, min(max(cycle / 2, load(u64, p + p_goal)), cycle))
+      // a newly locked phase is judged as a new swapchain is (settle): from settle_frames on, once the queue has come to it
+      store(u64, p + p_judge, max(load(u64, p + p_judge), wrap(load(u64, gpu + present_id) + settle_frames + 1)))
     }
     at = max(now, if anchor == 0 then wrap(last + cycle) else wrap(last + cycle / 2))
     let start = wrap(anchor - load(u64, p + p_lead))     // one start; the others are whole cycles from it
@@ -1712,7 +1712,7 @@ fn present_frame(host: Host, gpu: ptr) -> u32 {
   // "the non-retired swapchain on which an image was queued"): its presents are bounded by their fences, for the worker.
   // While no cycle is known frames start at once, so present n - 1 bounds it, one deep: the first two returns then give a
   // provisional cycle, and the queue the pacer takes over holds one present, not two to drain (gpu/startup-paced).
-  let ago: u64 = if paced_cycle(gpu) == 0 then 1 else 2
+  let ago: u64 = if paced_cycle(gpu) == 0 or load(u32, gpu + pacer + p_locked) == 0 then 1 else 2
   if (feats & 1) != 0 and id > ago {
     let back = gpu + pacing + (wrap(id - ago) & 15) * 16
     if load(u64, back) == wrap(id - ago) and load(u32, back + 8) == k {
