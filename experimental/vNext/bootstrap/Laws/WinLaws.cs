@@ -20,6 +20,22 @@ public static partial class StubLaws {
         public uint Features => Word(4);
     }
 
+    // Check the real Scheduler plans as well as the isolated GUI workloads. This needs no GPU.
+    [Law("os-win/binding")]
+    public static void PlatformBinding() {
+        var c = Build(MappedModules.Sources("src/node", "src/std", "src/os", "src/gpu"), true);
+        var gpu = c.Modules["Gpu"];
+        foreach (var (name, implementation) in new[] { ("Windows", "Win"), ("Linux", "Linux") }) {
+            var plan = c.Worlds.Single(w => w.World == name).Plan;
+            var os = c.Modules[implementation];
+            Assert.True(plan.Code.Any(e => e.Image == os.Image), $"{name} plan instances {implementation}");
+            var entry = plan.Code.Single(e => e.Image == gpu.Image);
+            var imports = gpu.Code!.Imports.Zip(entry.Slots).Where(p => p.First.Interface == os.Interface.Hash).ToArray();
+            Assert.True(imports.Length > 0 && imports.All(p => plan.Code[(int)p.Second.Target].Image == os.Image),
+                $"the shared GPU image calls {implementation} on {name}");
+        }
+    }
+
     static Report Run(int test) {
         if (!OperatingSystem.IsWindows()) {
             throw new LawFailure("not run: Win32 desktop required");
