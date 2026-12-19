@@ -133,7 +133,7 @@ public static unsafe partial class GpuCallLaws {
         Assert.Equal(0L, w.Prepare(), "prepare");
         w.Driver.Rung = w.Work;
         w.Driver.HoldFences = true;
-        for (var i = 0; i < 3; i++) {
+        for (uint i = 0; i < 3; i++) {
             w.Resize();
             w.Driver.Window = (960 + i, 540);
             w.Frame();
