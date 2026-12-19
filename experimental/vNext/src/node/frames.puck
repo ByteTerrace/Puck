@@ -187,9 +187,13 @@ export fn frame(host: Host, a: &Area, number: u64, region: ptr, scene_schema: pt
   let at = wrap((wrap(since / 1000000000 * ticks) << 16) + since % 1000000000 * ticks * 65536 / 1000000000)
   if Gpu.begin_frame(host, &a.gpu) {
     let drawn = Drawing.execute(host, &a.gpu.device, &a.gpu.drawing, &a.gpu.view, a.drawing, if a.drawing_number == number then region else null, at)
+    let before = a.gpu.pacer.presented
     let presented = Gpu.present(host, &a.gpu)
-    count_frame(host, &a, region, present, rate)
-    hold(&a)
+    // An out-of-date present was submitted. A failed submit leaves the older frames in flight.
+    if a.gpu.pacer.presented != before {
+      count_frame(host, &a, region, present, rate)
+      hold(&a)
+    }
   } else if a.gpu.pacer.tries > 1 and a.gpu.pacer.target == 0 {
     // A minimized window may give no image, and with no target nothing waits between tries. The first try again is at once,
     // since a swapchain replaced for a new size has images then.

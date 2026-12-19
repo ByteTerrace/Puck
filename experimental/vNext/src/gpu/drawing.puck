@@ -66,7 +66,14 @@ export enum Access: u32 {
 // ---- what is kept
 
 /// Where a view is drawn: the command buffer that is being recorded, and the image it draws to.
-export struct View { commands: ptr image: u64 view: u64 width: u32 height: u32 }
+export struct View {
+  commands: ptr
+  image: u64
+  view: u64
+  width: u32
+  height: u32
+  shown: u64                         // the world's time this view showed, in 1/65536ths of a tick, 0 with no slot
+}
 
 export struct Layout { digest: [u8; 32] push_size: u32 handle: u64 }
 export struct Pipeline { vertex: [u8; 32] fragment: [u8; 32] layout: u32 format: Vk.Format handle: u64 }
@@ -94,19 +101,19 @@ export struct Offscreen {
   memory: u64
   buffer: u64
   buffer_memory: u64
+  pending: bool                      // the offscreen submission still owns the commands until its fence is reset
   pixels: ptr                        // the buffer's, mapped
 }
 
 /// The swapchain worker writes layouts, pipelines and a program slot while it prepares, and the slot's number reaches the frame thread last
-/// (src/node/frames.puck). The frame thread reads them, and writes shown and mismatched. The offscreen target is for one caller at a time, never
-/// the frame thread.
+/// (src/node/frames.puck). The frame thread reads those and writes its view and mismatched. Offscreen laws use the same command pool
+/// and queue on the recording thread, serially with any window calls. Opening supplies their command buffer and fence.
 export struct Block {
   layouts: [Layout; most_layouts]
   pipelines: [Pipeline; most_pipelines]
   layout_count: u32
   pipeline_count: u32
   programs: [Prepared; 2]
-  shown: u64                         // the world's time the last view showed, in 1/65536ths of a tick, 0 with no slot
   mismatched: u32                    // how many views met a slot of another schema (FRM09)
   offscreen: Offscreen
 }
@@ -761,7 +768,7 @@ fn record(host: Host, d: &Device.Block, w: &Block, s: &Prepared, v: &View, regio
   // Of the slot this frame read, whatever has been published since.
   let from = wrap(copy.tick << 16)
   let alpha = u32(min(sat(at - from), 65536))
-  w.shown = if copy.read == Read.whole then wrap(from + u64(alpha)) else 0
+  v.shown = if copy.read == Read.whole then wrap(from + u64(alpha)) else 0
   if copy.read == Read.mismatched {
     if w.mismatched == 0 {
       let text = "FRM09: the present slot's schema is not the frame program's plan's; this frame draws no present fields: publish with the plan's present schema, or switch to its plan"
@@ -882,18 +889,20 @@ fn make_readback(d: &Device.Block, o: &Offscreen, width: u32, height: u32) -> bo
 fn pixel_bytes(width: u32, height: u32) -> u64 { return u64(min(width, 16384)) * u64(min(height, 16384)) * 4 }
 
 /// Begins recording a command buffer that is submitted once.
-export fn begin_commands(d: &Device.Block, commands: ptr) {
+export fn begin_commands(d: &Device.Block, commands: ptr) -> bool {
   let info = stack(size(Vk.CommandBufferBeginInfo))
-  Vk.resetCommandBuffer(&d.vk, commands, 0)
+  if Vk.resetCommandBuffer(&d.vk, commands, 0) != Vk.Result.success { return false }
   Vk.startCommandBufferBeginInfo(&Vk.CommandBufferBeginInfo(info))
   Vk.CommandBufferBeginInfo(info).flags = Vk.CommandBufferUsageFlags.one_time_submit
-  Vk.beginCommandBuffer(&d.vk, commands, &Vk.CommandBufferBeginInfo(info))
+  return Vk.beginCommandBuffer(&d.vk, commands, &Vk.CommandBufferBeginInfo(info)) == Vk.Result.success
 }
 
 /// Begins recording a view into the offscreen target (w.offscreen.view), which execute is then given.
 export fn begin_view(d: &Device.Block, w: &Block) {
+  if w.offscreen.pixels == null or w.offscreen.view.commands != null { return }
+  if w.offscreen.pending and not finish_view(&d, &w.offscreen) { return }
+  if not begin_commands(&d, w.offscreen.commands) { return }
   w.offscreen.view.commands = w.offscreen.commands
-  begin_commands(&d, w.offscreen.commands)
   transition(&d, w.offscreen.commands, w.offscreen.view.image, Access.acquired, Access.color_write)
 }
 
@@ -924,13 +933,21 @@ struct ViewSubmission { submit: Vk.SubmitInfo2 commands: Vk.CommandBufferSubmitI
 
 /// Ends the offscreen view: its pixels copied to the target's buffer, submitted and waited for (a second at most); the mapped pixels, or null.
 export fn end_view(d: &Device.Block, w: &Block) -> ptr {
+  if w.offscreen.view.commands == null { return null }
   transition(&d, w.offscreen.commands, w.offscreen.view.image, Access.color_write, Access.copy_read)
   copy_out(&d, &w.offscreen, w.offscreen.view.image, w.offscreen.view.width, w.offscreen.view.height, 0)
-  Vk.endCommandBuffer(&d.vk, w.offscreen.commands)
+  w.offscreen.view.commands = null
+  if Vk.endCommandBuffer(&d.vk, w.offscreen.commands) != Vk.Result.success { return null }
   if not submit_view(&d, w.offscreen.commands, w.offscreen.fence, &ViewSubmission(stack(size(ViewSubmission)))) { return null }
-  if Vk.waitForFences(&d.vk, 1, address(w.offscreen.fence), 1, 1000000000) != Vk.Result.success { return null }
-  Vk.resetFences(&d.vk, 1, address(w.offscreen.fence))
-  return w.offscreen.pixels
+  w.offscreen.pending = true
+  return if finish_view(&d, &w.offscreen) then w.offscreen.pixels else null
+}
+
+fn finish_view(d: &Device.Block, o: &Offscreen) -> bool {
+  if Vk.waitForFences(&d.vk, 1, address(o.fence), 1, 1000000000) != Vk.Result.success { return false }
+  if Vk.resetFences(&d.vk, 1, address(o.fence)) != Vk.Result.success { return false }
+  o.pending = false
+  return true
 }
 
 fn submit_view(d: &Device.Block, commands: ptr, fence: u64, a: &ViewSubmission) -> bool {
