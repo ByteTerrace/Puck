@@ -24,8 +24,8 @@ Open: other executors, code targets and native Wayland surfaces.
   On surface loss check the new surface against queue, format and present features. Keep the old surface until its
   last chain is destroyed. A never-presented chain is released at handover. Otherwise release it once its
   presents are done, which needs no extension. An image that the new swapchain has presented is acquired again and drawn to, and that frame's fence
-  signals: so the new one's first present is done. Presents of one surface are done in order, so the old one's last is too. The second half no
-  specification promises in words; Khronos's own [sample](https://docs.vulkan.org/samples/latest/samples/api/swapchain_recreation/README.html) rests on it.
+  signals: so the new one's first present is done. Presents of one surface are done in order, so the old one's last is too: that half
+  rests on Khronos's own [sample](https://docs.vulkan.org/samples/latest/samples/api/swapchain_recreation/README.html), which does the same.
   Hold the frame gate from `begin_frame` through present and exclusively for destruction
   (100 ms frame wait limit). Layers can otherwise free state inside an acquire or present. Serialize each queue.
 
@@ -92,7 +92,7 @@ Open: check `FRM03`, `FRM07` and `FRM99` at runtime prepare.
 ## 5. The frame thread
 
 The platform thread owns the window. The frame thread waits for its start, then for a frame slot and acquisition
-(100 ms each). Skip on timeout or when all present fences are busy. Record passes using the prepared program and
+(100 ms each). Skip on timeout. Record passes using the prepared program and
 the slot selected in §6. Without a matching slot, skip draws needing present fields (`FRM09` on schema mismatch).
 On recording or submission failure keep the acquired image and signalled semaphore for retry. Only a successful
 submission arms the fence and advances program retirement. Present, bound the queue on this chain via `present_wait2`

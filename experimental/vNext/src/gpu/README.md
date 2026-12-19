@@ -48,11 +48,6 @@ report missing prerequisites separately.
 
 ## Laws
 
-`gpu/calls` runs the node's own window code over a stand-in for the driver (`bootstrap/Laws/GpuStandIn.cs`), on any machine, and compares every
-call and every byte of every structure with [`spec/vectors/calls`](../../spec/vectors/README.md#calls). An edit that should change nothing
-changes no line; where one should, `--write-vectors` writes the recording again and the diff shows a reviewer which calls changed. The
-stand-in also refuses a wait for what nothing will signal, a fence reset while in flight, a second acquire on a signalled semaphore, presenting the wrong acquired image, and anything that
-outlives its device. The failure laws in [GpuFailureLaws](../../bootstrap/Laws/GpuFailureLaws.cs) exercise refused calls, a late
-worker, a lost surface and the full fence pool.
-`gpu/pace*` run the pacer alone beside a model of a display that knows nothing of it, and judge what the model showed.
-`measure/gpu-frame` times a frame of the engine's own code. `gpu-win/` and `played/run` run on the device.
+`gpu/edits` runs the node's own window code over a stand-in for the driver (`bootstrap/Laws/GpuStandIn.cs`) through a session of shader edits.
+The stand-in refuses a wait for what nothing will signal, a fence reset while in flight, a second acquire on a signalled semaphore, presenting
+the wrong acquired image, and anything that outlives its device. `gpu/values` runs random shaders on the device, and `played/run` the slice in its window.
