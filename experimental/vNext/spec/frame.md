@@ -179,7 +179,11 @@ the constant bytes, so editing it changes the frame program and the plan but not
 `src stage = COLOR_ATTACHMENT_OUTPUT`, `src access = 0`, `dst stage = COLOR_ATTACHMENT_OUTPUT`, `dst access =
 COLOR_ATTACHMENT_WRITE` (the acquire semaphore is waited at `COLOR_ATTACHMENT_OUTPUT`; the attack on X 7); after the last
 pass that writes it, `COLOR_ATTACHMENT_OPTIMAL → PRESENT_SRC_KHR` from `COLOR_ATTACHMENT_OUTPUT` /
-`COLOR_ATTACHMENT_WRITE` to `NONE` / `0`.
+`COLOR_ATTACHMENT_WRITE` to `NONE` / `0`, and the semaphore the present waits on is signalled at `ALL_COMMANDS`, so
+the transition is inside its scope (signalled at `COLOR_ATTACHMENT_OUTPUT`, synchronization validation reports
+`SYNC-HAZARD-PRESENT-AFTER-WRITE`). **A frame resource's first use** in a frame is the executor's too: a resource
+holds nothing across frames, so before the first pass that touches it the image goes `UNDEFINED →` that access's
+layout; the program's barriers cover every use after (`gpu-linux/resource-barriers`, `gpu-linux/validated`).
 
 ## 5. The frame thread
 
@@ -236,6 +240,7 @@ RADV NAVI33 at 60 Hz, consecutive scan-outs are 16.67 to 16.69 ms apart (`gpu-li
 | `FRM06` | `pass {i}: {field} is {value}, which is not allowed: {why}; recompose the plan` |
 | `FRM07` | `pass {i}'s push source {k} reads {from}..{end} of a {size}-byte {place} or writes past the push block; recompose the plan` |
 | `FRM08` | `SPIR-V {hash} fails spirv-val: {message}; the back end emitted an invalid module, so fix the emitter, not the shader` |
+| `FRM09` | `the present slot's schema is not the frame program's plan's; this frame draws no present fields: publish with the plan's present schema, or switch to its plan` |
 | `FRM99` | `frame program is not in canonical form at byte {offset}; recompose it` |
 
 ## Vectors
