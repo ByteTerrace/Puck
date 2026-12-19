@@ -103,11 +103,11 @@ public static class StubLaws {
 
     /// <summary>
     /// The stub links for both platforms from the same modules but its os, and imports only from what the OS ships: kernel32,
-    /// ws2_32 and bcrypt on Windows, libc on Linux. No .NET and no other C runtime.
+    /// ws2_32, bcrypt and the synchronization API set (WaitOnAddress) on Windows, libc on Linux. No .NET and no other C runtime.
     /// </summary>
     [Law("stub/links")]
     public static void Links() {
-        foreach (var (platform, libraries) in new[] { (ExecutablePlatform.Windows, "bcrypt.dll kernel32.dll ws2_32.dll"), (ExecutablePlatform.Linux, "libc.so.6") }) {
+        foreach (var (platform, libraries) in new[] { (ExecutablePlatform.Windows, "api-ms-win-core-synch-l1-2-0.dll bcrypt.dll kernel32.dll ws2_32.dll"), (ExecutablePlatform.Linux, "libc.so.6") }) {
             var root = Src;
             var c = new Session().Compile([.. StubFiles(platform).Select(f => new Source(Path.GetRelativePath(root, f).Replace('\\', '/'), File.ReadAllText(f)))], false);
             Assert.True(c.Succeeded, string.Join("\n", c.Diagnostics));
