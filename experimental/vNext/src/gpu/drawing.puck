@@ -725,10 +725,11 @@ fn push_source(s: &Prepared, from: &Source, copy: &Slot, alpha: u32, out: ptr) -
     present_raw { for j in 0..count bound 32 { store(u32, within(to, last, j), load(u32, current + min(at + u64(j) * 4, 1020))) } }
     present_fixed, present_fixed32 {
       let whole = from.kind == Origin.present_fixed
+      let width: u64 = if whole then 8 else 4
       let lerp = from.interpolate == 1 and copy.previous
       let a = f32(min(alpha, 65536)) / 65536.0
       for j in 0..count bound 32 {
-        let place = min(at + u64(j) * (if whole then 8 else 4), 1016)
+        let place = min(at + u64(j) * width, wrap(most_present - width))
         let now = shown_number(current + place, whole)
         let before = shown_number(address(copy.halves) + place, whole)
         store(f32, within(to, last, j), if lerp then before + (now - before) * a else now)
