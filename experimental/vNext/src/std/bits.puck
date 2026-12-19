@@ -72,3 +72,11 @@ example {
   gather3(x = 127) == 7
   gather3(x = spread3(x = 42)) == 42
 }
+
+/// Tests whether y has a higher leading one than x to choose which axis decides the order.
+export fn above(x: u64, y: u64) -> bool { return (y & ~x) > x }
+
+example {
+  above(x = 7, y = 8)
+  not above(x = 4, y = 7)
+}
