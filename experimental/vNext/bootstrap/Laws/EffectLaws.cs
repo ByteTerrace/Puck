@@ -66,8 +66,8 @@ public static class EffectLaws {
     /// <summary>A number from a number, and what it does beside.</summary>
     static readonly (string Of, Fact Does)[] Does = [
         ("$ & 7", Fact.None), ("if float32($) > 0.5 then 1 else 0", Fact.Floats), ("if float32(3) > 0.5 then $ else 0", Fact.Floats), ("i32(i64($) & 1)", Fact.Wide), ("i32(clmul(3, 5) & 1)", Fact.Wide), ("i32(crc32(3, 5) & 1)", Fact.Wide), ("i32(load(u32, four) & 1)", Fact.Views), ("i32(load(u32, null) & 1)", Fact.Node),
-        ("i32(load(u32, stack(16)) & 1)", Fact.Node), ("i32(load(u32x4, null).x & 1)", Fact.Node), ("i32(cpuid(0, 0).x & 1)", Fact.Node), ("i32(wrap(u32(xcr0())) & 1)", Fact.Node),
-        ("i32(sha256_rnds2((1, 2, 3, 4), (1, 2, 3, 4), (1, 2, 3, 4)).x & 1)", Fact.Node), ("i32(sha256_msg1((1, 2, 3, 4), (1, 2, 3, 4)).x & 1)", Fact.Node), ("i32(sha256_msg2((1, 2, 3, 4), (1, 2, 3, 4)).x & 1)", Fact.Node),
+        ("i32(load(u32, stack(16)) & 1)", Fact.Node), ("i32(load(u32x4, null).x & 1)", Fact.Node), ("i32(cpuid(leaf = 0, subleaf = 0).x & 1)", Fact.Node), ("i32(wrap(u32(xcr0())) & 1)", Fact.Node),
+        ("i32(sha256_rnds2(hgdc = (1, 2, 3, 4), feba = (1, 2, 3, 4), words = (1, 2, 3, 4)).x & 1)", Fact.Node), ("i32(sha256_msg1(words = (1, 2, 3, 4), next = (1, 2, 3, 4)).x & 1)", Fact.Node), ("i32(sha256_msg2(words = (1, 2, 3, 4), last = (1, 2, 3, 4)).x & 1)", Fact.Node),
         ("if float32($) > 0.5 then i32(load(u32, null) & 1) else 0", Fact.Floats | Fact.Node),
     ];
 
@@ -108,7 +108,7 @@ public static class EffectLaws {
 
     static string Reached(Hop[] chain, string of, string argument) {
         var last = chain.Length - 1;
-        return last < 0 ? of.Replace("$", argument, StringComparison.Ordinal) : $"{chain[last] switch { Hop.Here => "", Hop.Import => $"M{last}.", _ => $"I{last}." }}f{last}({argument})";
+        return last < 0 ? of.Replace("$", argument, StringComparison.Ordinal) : $"{chain[last] switch { Hop.Here => "", Hop.Import => $"M{last}.", _ => $"I{last}." }}f{last}(a = {argument})";
     }
 
     /// <summary>The functions of a chain, from the one that does something to the module that the caller goes in; what the caller reaches by them, and whether an interface says less.</summary>

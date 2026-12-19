@@ -142,7 +142,7 @@ public static class SourcePrograms {
                 "Pair" => rng.Next(4) == 0 ? $"(if {V("bool")} then {V("Pair")} else {V("Pair")})" : $"Pair(n = {V("i32")}, f = {V("fixed64")}, w = {V("u64")})",
                 "bool" => rng.Next(7) switch {
                     5 => Pick(kit ? ["Hue", "Mask"] : ["Hue", "Phase", "Mask"]) is var e ? $"({V(e)} {Pick("==", "!=")} {V(e)})" : "", 6 => $"({V("Mask")} & {V("Mask")} {Pick("==", "!=")} {Said("Mask")}.none)",
-                    4 => $"add_carry({V("u64")}, {V("u64")}, {V("bool")}).carry",
+                    4 => $"add_carry(a = {V("u64")}, b = {V("u64")}, carry = {V("bool")}).carry",
                     0 => $"({V("bool")} and {V("bool")})", 1 => $"({V("bool")} or {V("bool")})", 2 => $"(not {V("bool")})",
                     _ => Pick([.. Whole, "i32", "u32", "fixed64", "fixed64", "fixed32"]) is var t ? $"({V(t)} {Pick("<", "<=", ">", ">=", "==", "!=")} {V(t)})" : "",
                 },
@@ -165,7 +165,7 @@ public static class SourcePrograms {
                     4 => $"wrap({V(type)} {Pick("+", "-", "*")} {V(type)})", 5 => $"sat({V(type)} {Pick("+", "-", "*")} {V(type)})", 6 => $"{Pick("min", "max")}({V(type)}, {V(type)})",
                     7 => $"(if {V("bool")} then {V(type)} else {V(type)})", 8 when type == "i64" => $"{Pick("round", "floor")}({V("fixed64")})", 8 when type == "u32" => Pick($"primes[{V("u32")}]", $"crc32({V("u32")}, {V("u64")})"),
                     8 when type == "u128" => $"{Pick("mul_wide", "clmul")}({V("u64")}, {V("u64")})", 8 when type == "i128" => $"mul_wide({V("i64")}, {V("i64")})",
-                    8 when type == "u64" => $"sub_borrow({V("u64")}, {V("u64")}, {V("bool")}).difference", 8 => $"sat({Pick("round", "floor")}({V("fixed64")}))",
+                    8 when type == "u64" => $"sub_borrow(a = {V("u64")}, b = {V("u64")}, borrow = {V("bool")}).difference", 8 => $"sat({Pick("round", "floor")}({V("fixed64")}))",
                     9 or 10 => Pick([.. Whole.Where(w => w != type)]) is var from ? Pick($"{type}({V(from)})", $"wrap({type}({V(from)}))", $"sat({type}({V(from)}))") : "",
                     11 => $"clamp({V(type)}, 1, 100)", 12 => $"clamp({V(type)}, {V(type)}, {V(type)})", 13 => type[0] == 'i' ? Pick($"abs({V(type)})", $"(-{V(type)})") : $"(~{V(type)})",
                     _ => $"({V(type)} {Pick("+", "-", "*")} {V(type)})",
@@ -223,7 +223,7 @@ public static class SourcePrograms {
                 var type = Pick("u32", "u32", "i64", "u64", "u8");
                 var to = Element(type)!;
                 Line(rng.Next(5) switch {
-                    0 => $"{to} = wrap({to} {Pick("+", "-", "*")} {Value(type, 1)})", 1 => $"raise(&block.items[{Index(Items)}], {Value("u32", 1)})",
+                    0 => $"{to} = wrap({to} {Pick("+", "-", "*")} {Value(type, 1)})", 1 => $"raise(item = &block.items[{Index(Items)}], by = {Value("u32", 1)})",
                     2 => $"if {Element("u32")} & {Pick("1", "4", "128", "65535")} {Pick("!=", "==")} 0 {{ {to} = {Value(type, 1)} }}", _ => $"{to} = {Value(type, 2)}",
                 });
                 return;
@@ -239,7 +239,7 @@ public static class SourcePrograms {
             if (memory && rng.Next(5) == 0) {
                 Line(rng.Next(6) switch {
                     0 => $"Room(p).seats[{Value("u32", 2)}] = {Value("i64", 2)}", 1 => $"Room(p).pairs[{Value("u32", 2)}].n = {Value("i32", 2)}", 2 => $"Room(p).pairs[{Value("u32", 1)}] = {Value("Pair", 2)}",
-                    3 => $"Room(p).pairs[{Value("u32", 2)}].f = {Value("fixed64", 2)}", 4 => $"{Pick("add", "exchange")}(u64, address(Room(p).pairs[{Value("u32", 1)}].w), {Value("u64", 2)})", _ => $"swap_if(u64, address(Room(p).pairs[{Value("u32", 1)}].w), {Value("u64", 1)}, {Value("u64", 1)})",
+                    3 => $"Room(p).pairs[{Value("u32", 2)}].f = {Value("fixed64", 2)}", 4 => $"{Pick("add", "exchange")}(u64, address(Room(p).pairs[{Value("u32", 1)}].w), {Value("u64", 2)})", _ => $"swap_if(u64, at = address(Room(p).pairs[{Value("u32", 1)}].w), expected = {Value("u64", 1)}, value = {Value("u64", 1)})",
                 });
                 return;
             }
@@ -282,7 +282,7 @@ public static class SourcePrograms {
                     Line($"if {Value("bool", 1)} {{ {Pick("break", "continue", own switch { "" => "return", "m" => "return 0", "f" => walks ? $"return {Value("i64", 1)}" : $"return {Gives()}", "h" => $"return {Value("Hue", 1)}", _ => "return todd" })} }}");
                     break;
                 case 10:
-                    Line($"none({Value("i32", 1)})");
+                    Line($"none(v = {Value("i32", 1)})");
                     break;
                 case 0: {
                     var (n, t) = ($"n{next++}", Pick(kit ? [.. Types.Where(t => t is not ("Pair" or "Phase"))] : Types));
@@ -396,13 +396,13 @@ public static class SourcePrograms {
                 foreach (var f in fields) {
                     Line($"Room(p).{f.Name} = m{f.Name}");
                 }
-                Line($"let gave = step({string.Join(", ", fields.Select(f => "m" + f.Name))})");
+                Line($"let gave = step({string.Join(", ", fields.Select(f => $"p{f.Name} = m{f.Name}"))})");
                 Line("if gave.odd { Room(p).odd = true }");
                 Line("return gave.value");
             } else {
                 sb.Append("}\ntick {\n");
                 Code("");
-                Line($"let gave = step({string.Join(", ", fields.Select(f => f.Name))})");
+                Line($"let gave = step({string.Join(", ", fields.Select(f => $"p{f.Name} = {f.Name}"))})");
                 Line("if gave.odd { odd = true }");
                 Line("d = gave.value");
             }

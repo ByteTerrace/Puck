@@ -14,18 +14,18 @@ namespace Puck.Laws;
 public static partial class StubLaws {
     /// <summary>The os module's calls that change the disk, what each gives when the disk refuses it, and the paths it is given.</summary>
     static readonly (string Head, string Name, string Refused, string Paths)[] Writes = [
-        ("export fn open_new(path: ptr) -> u64 {", "create", "0", "path, null"), ("export fn write(file: u64, bytes: ptr, count: u64) -> bool {", "write", "false", "null, null"),
-        ("export fn sync(file: u64) -> bool {", "sync", "false", "null, null"), ("export fn rename(from: ptr, to: ptr, replace: bool) -> bool {", "rename", "false", "from, to"),
-        ("export fn remove(path: ptr) -> bool {", "remove", "false", "path, null"), ("export fn make_dir(path: ptr) -> bool {", "mkdir", "false", "path, null"),
-        ("export fn sync_dir(path: ptr) -> bool {", "syncdir", "false", "path, null"), ("export fn make_executable(path: ptr) -> bool {", "chmod", "false", "path, null"),
+        ("export fn open_new(path: ptr) -> u64 {", "create", "0", "path = path, to = null"), ("export fn write(file: u64, bytes: ptr, count: u64) -> bool {", "write", "false", "path = null, to = null"),
+        ("export fn sync(file: u64) -> bool {", "sync", "false", "path = null, to = null"), ("export fn rename(from: ptr, to: ptr, replace: bool) -> bool {", "rename", "false", "path = from, to = to"),
+        ("export fn remove(path: ptr) -> bool {", "remove", "false", "path = path, to = null"), ("export fn make_dir(path: ptr) -> bool {", "mkdir", "false", "path = path, to = null"),
+        ("export fn sync_dir(path: ptr) -> bool {", "syncdir", "false", "path = path, to = null"), ("export fn make_executable(path: ptr) -> bool {", "chmod", "false", "path = path, to = null"),
     ];
 
     /// <summary>What the os module lacks to fail: a process ended at once, an error that says the disk is full, and half of a write.</summary>
     static (string Foreign, string Body) Failing => Windows
         ? ("foreign win64 \"kernel32.dll\" {\n  fn GetEnvironmentVariableA(name: ptr, buffer: ptr, size: u32) -> u32\n  fn TerminateProcess(process: ptr, code: u32) -> i32\n",
-            "fn asked(buffer: ptr) -> u32 { return GetEnvironmentVariableA(\"PUCK_FAULT\", buffer, 64) }\nfn end_now() { TerminateProcess(GetCurrentProcess(), 77) }\nfn refuse() { SetLastError(112) }\nfn halved(file: u64, bytes: ptr, count: u64) { WriteFile(ptr(file), bytes, u32(min(count, 1048576)), stack(8), null) }\n")
+            "fn asked(buffer: ptr) -> u32 { return GetEnvironmentVariableA(name = \"PUCK_FAULT\", buffer = buffer, size = 64) }\nfn end_now() { TerminateProcess(process = GetCurrentProcess(), code = 77) }\nfn refuse() { SetLastError(code = 112) }\nfn halved(file: u64, bytes: ptr, count: u64) { WriteFile(file = ptr(file), bytes = bytes, count = u32(min(count, 1048576)), written = stack(8), overlapped = null) }\n")
         : ("foreign sysv \"libc.so.6\" {\n  fn sys_getenv(name: ptr) -> ptr as \"getenv\" version \"GLIBC_2.2.5\"\n",
-            "fn asked(buffer: ptr) -> u32 {\n  let value = sys_getenv(\"PUCK_FAULT\")\n  if u64(value) == 0 { return 0 }\n  var n: u32 = 0\n  while n < 60 and load(u8, value + n) != 0 bound 60 {\n    store(u8, buffer + n, load(u8, value + n))\n    n = n + 1\n  }\n  return n\n}\nfn end_now() { sys_exit_now(77) }\nfn refuse() { store(i32, sys_errno(), 28) }\nfn halved(file: u64, bytes: ptr, count: u64) { sys_write(fd(file), bytes, count) }\n");
+            "fn asked(buffer: ptr) -> u32 {\n  let value = sys_getenv(name = \"PUCK_FAULT\")\n  if u64(value) == 0 { return 0 }\n  var n: u32 = 0\n  while n < 60 and load(u8, value + n) != 0 bound 60 {\n    store(u8, buffer + n, load(u8, value + n))\n    n = n + 1\n  }\n  return n\n}\nfn end_now() { sys_exit_now(code = 77) }\nfn refuse() { store(i32, sys_errno(), 28) }\nfn halved(file: u64, bytes: ptr, count: u64) { sys_write(fd = fd(of = file), bytes = bytes, count = count) }\n");
 
     static string OsText => File.ReadAllText(Path.Combine(Src, "stub", Windows ? "win" : "linux", "os.puck"));
 
@@ -42,10 +42,10 @@ public static partial class StubLaws {
     internal static string WatchedOs() {
         var text = OsText;
         foreach (var (head, name, refused, paths) in Writes) {
-            text = Once(text, head, $"{head}\n  let fate = step(\"{name}\", {paths}, 0){(name == "write" ? "\n  if fate == 3 { halved(file, bytes, count / 2) }" : "")}\n  if fate != 0 {{\n    refuse()\n    return {refused}\n  }}\n ");
+            text = Once(text, head, $"{head}\n  let fate = step(what = \"{name}\", {paths}, count = 0){(name == "write" ? "\n  if fate == 3 { halved(file = file, bytes = bytes, count = count / 2) }" : "")}\n  if fate != 0 {{\n    refuse()\n    return {refused}\n  }}\n ");
         }
-        text = Once(text, "export fn cannot_sync_dir() -> bool {", "export fn cannot_sync_dir() -> bool {\n  if step(\"unsynced\", null, null, 0) != 0 { return true }\n ");
-        text = Once(text, "export fn out(bytes: ptr, count: u64) -> bool {", "export fn out(bytes: ptr, count: u64) -> bool {\n  if step(\"said\", bytes, null, count) != 0 { return true }\n ");
+        text = Once(text, "export fn cannot_sync_dir() -> bool {", "export fn cannot_sync_dir() -> bool {\n  if step(what = \"unsynced\", path = null, to = null, count = 0) != 0 { return true }\n ");
+        text = Once(text, "export fn out(bytes: ptr, count: u64) -> bool {", "export fn out(bytes: ptr, count: u64) -> bool {\n  if step(what = \"said\", path = bytes, to = null, count = count) != 0 { return true }\n ");
         var (foreign, body) = Failing;
         return Once(text, foreign[..(foreign.IndexOf('\n') + 1)], foreign) + $$"""
 
@@ -54,7 +54,7 @@ public static partial class StubLaws {
             foreign puck { fn watched(what: ptr, path: ptr, to: ptr, count: u64) -> u32 }
             fn step(what: ptr, path: ptr, to: ptr, count: u64) -> u32 {
               let door = load(ptr, address(watcher))
-              return if u64(door) == 0 then 0 else watched(door, what, path, to, count)
+              return if u64(door) == 0 then 0 else watched(at = door, what = what, path = path, to = to, count = count)
             }
             {{body}}
             """.ReplaceLineEndings("\n");
@@ -64,17 +64,17 @@ public static partial class StubLaws {
     static string FaultyOs(char who) {
         var text = OsText;
         foreach (var (head, name, refused, _) in Writes) {
-            var half = name == "write" ? "\n  if fate == 3 {\n    halved(file, bytes, count / 2)\n    end_now()\n  }" : "";
-            text = Once(text, head, $"{head}\n  let fate = step(\"{name}\", {(name is "create" or "write" or "mkdir" ? "true" : "false")}){half}\n  if fate == 1 {{ return {refused} }}\n ");
+            var half = name == "write" ? "\n  if fate == 3 {\n    halved(file = file, bytes = bytes, count = count / 2)\n    end_now()\n  }" : "";
+            text = Once(text, head, $"{head}\n  let fate = step(what = \"{name}\", grows = {(name is "create" or "write" or "mkdir" ? "true" : "false")}){half}\n  if fate == 1 {{ return {refused} }}\n ");
         }
         text = Once(text, "export fn unix_seconds() -> u64 {", "export fn unix_seconds() -> u64 {\n  let told = told_clock()\n  if told != 0 { return told }\n ");
         // Independent of the write sweep, pause a replacement or refuse a particular reservation or child start.
         foreach (var (head, condition, action) in new[] {
-            (Writes[3].Head, "replace and special(119)", "refuse() return false"),
-            (Writes[3].Head, "replace and special(112)", "out(\"paused\\n\", 7) sleep_ms(3000)"),
-            ("export fn reserve(bytes: u64) -> ptr {", "bytes == 1048576 and special(109)", "return null"),
-            ("export fn run_program(path: ptr, arguments: ptr, n: u32) -> u64 {", "special(120)", "return 0x100000000 }\n  if special(113) { end_now()"),
-            ("export fn sync_dir(path: ptr) -> bool {", "special(121)", "var i: u64 = 0 while i < 1024 and load(u8, path + i) != 0 bound 1024 { i = i + 1 } out(path, i) out(\"\\n\", 1)"),
+            (Writes[3].Head, "replace and special(mode = 119)", "refuse() return false"),
+            (Writes[3].Head, "replace and special(mode = 112)", "out(bytes = \"paused\\n\", count = 7) sleep_ms(milliseconds = 3000)"),
+            ("export fn reserve(bytes: u64) -> ptr {", "bytes == 1048576 and special(mode = 109)", "return null"),
+            ("export fn run_program(path: ptr, arguments: ptr, n: u32) -> u64 {", "special(mode = 120)", "return 0x100000000 }\n  if special(mode = 113) { end_now()"),
+            ("export fn sync_dir(path: ptr) -> bool {", "special(mode = 121)", "var i: u64 = 0 while i < 1024 and load(u8, path + i) != 0 bound 1024 { i = i + 1 } out(bytes = path, count = i) out(bytes = \"\\n\", count = 1)"),
         }) {
             text = Once(text, head, $"{head}\n  if {condition} {{ {action} }}\n ");
         }
@@ -89,13 +89,13 @@ public static partial class StubLaws {
             cell calls
             fn special(mode: u8) -> bool {
               let text = stack(64)
-              if asked(text) != 3 or load(u8, text) != {{(int)who}} or load(u8, text + 1) != mode { return false }
+              if asked(buffer = text) != 3 or load(u8, text) != {{(int)who}} or load(u8, text + 1) != mode { return false }
               return mode == 121 or wrap(add(u32, address(calls), 1) + 49) == u32(load(u8, text + 2))
             }
             // c: the wall clock says this many seconds, and nothing fails.
             fn told_clock() -> u64 {
               let text = stack(64)
-              let n = asked(text)
+              let n = asked(buffer = text)
               if n < 3 or n > 20 or load(u8, text + 1) != 99 { return 0 }
               var seconds: u64 = 0
               for i in 2..n bound 20 { seconds = wrap(seconds * 10 + u64(load(u8, text + i)) - 48) }
@@ -103,7 +103,7 @@ public static partial class StubLaws {
             }
             fn step(what: ptr, grows: bool) -> u32 {
               let text = stack(64)
-              let n = asked(text)
+              let n = asked(buffer = text)
               if n < 3 or n > 20 or (load(u8, text) != {{(int)who}} and load(u8, text) != 42) { return 0 }
               if load(u8, text + 1) == 99 or load(u8, text + 1) > 107 { return 0 }
               var at: u32 = 0
@@ -112,11 +112,11 @@ public static partial class StubLaws {
               let mode = load(u8, text + 1)
               if now < at or (now > at and mode != 100) { return 0 }
               if now == at {
-                out("FAULT at ", 9)
+                out(bytes = "FAULT at ", count = 9)
                 var length: u64 = 0
                 while length < 16 and load(u8, what + length) != 0 bound 16 { length = length + 1 }
-                out(what, length)
-                out("\n", 1)
+                out(bytes = what, count = length)
+                out(bytes = "\n", count = 1)
               }
               if mode == 107 { end_now() }
               if mode == 104 { return 3 }
@@ -237,24 +237,24 @@ public static partial class StubLaws {
           var genesis = load(u32, boot + 88) == 1
           for i in 0..32 { if load(u8, newer + i) != 0 { genesis = false } }
           if not genesis {
-            if load(u32, boot + 88) != 1 { host.log("release {{k}}", 9)  return 0 }
+            if load(u32, boot + 88) != 1 { host.log(text = "release {{k}}", length = 9)  return 0 }
             let length = stack(8)
             var found = false
             for k in 0..2 {
               from = newer + u64(k) * 32
-              let fetched = host.fetch(from)
-              if fetched == 4 { host.log("the checkpoint is busy", 22)  return 0 }
+              let fetched = host.fetch(digest = from)
+              if fetched == 4 { host.log(text = "the checkpoint is busy", length = 22)  return 0 }
               if fetched == 0 {
-                let bytes = host.object(from, length)
-                if bytes != null and load(u64, length) == 175 and host.fetch(bytes + 143) == 0 {
+                let bytes = host.object(digest = from, length = length)
+                if bytes != null and load(u64, length) == 175 and host.fetch(digest = bytes + 143) == 0 {
                   tick = load(u64, bytes + 55)
                   found = true
                   break
                 }
               }
-              host.log("a checkpoint is refused", 23)
+              host.log(text = "a checkpoint is refused", length = 23)
             }
-            if not found { host.log("the world does not start", 24)  return 0 }
+            if not found { host.log(text = "the world does not start", length = 24)  return 0 }
           }
           let body = stack(176)
           let tag: ptr = "puck.checkpoint.v2"
@@ -263,8 +263,8 @@ public static partial class StubLaws {
           for i in 0..32 { store(u8, body + 19 + i, load(u8, world + i)) }
           store(u64, body + 55, wrap(tick + 1))
           let digest = stack(32)
-          if host.store(body + 55, 8, body + 143) == 0 and host.store(body, 175, digest) == 0 { host.checkpoint(world, from, digest) }
-          host.log("release {{k}}", 9)
+          if host.store(bytes = body + 55, length = 8, digest = body + 143) == 0 and host.store(bytes = body, length = 175, digest = digest) == 0 { host.checkpoint(world = world, from = from, to = digest) }
+          host.log(text = "release {{k}}", length = 9)
           return 0
         """;
 

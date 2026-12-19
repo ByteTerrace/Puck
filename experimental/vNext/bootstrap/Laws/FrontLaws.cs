@@ -129,7 +129,7 @@ public static partial class FrontLaws {
         fn raise(seat: &Seat, by: i64) { seat.score = wrap(seat.score + by) }
         export fn run(desk: &State, at: u32) -> i64 {
           let both = desk.pair
-          raise(&desk.seats[min(at, 2)], i64(both.a))
+          raise(seat = &desk.seats[min(at, 2)], by = i64(both.a))
           desk.rounds = 1
           return desk.seats[0].score
         }
@@ -152,7 +152,7 @@ public static partial class FrontLaws {
             else { return 1 }
           }
           if m.row.phase == Phase.busy { m.count = u32(m.row.uses) & 3 }
-          return Kinds.grow(&p) & Kinds.sizes[1]
+          return Kinds.grow(s = &p) & Kinds.sizes[1]
         }
         module Kinds
         export struct Shape { side: u32 }
@@ -179,8 +179,10 @@ public static partial class FrontLaws {
         ("N011", Lift, "height = clamp", "step = 0 height = clamp"), ("N011", Lift, "height = clamp", "lever.x = 0 height = clamp"), ("N012", Lift, "  draw 3\n", ""), ("N013", Stub, "module Math\n", "module Math\nimport Main\n"),
         ("T001", Lift, "height = clamp", "count = height height = clamp"), ("T002", Lift, "count: i32 = 0", "count: i32 = 3000000000"), ("T002", Lift, "small: fixed32 = 0", "small: fixed32 = 40000"), ("T003", Lift, "count: i32 = 0", "count: i32 = 1.5"),
         ("T004", Lift, "at: fixed64x2 = (0, 0)", "at: fixed64x2 = (0, 0, 0)"), ("T005", Lift, "height = clamp", "small = small + step height = clamp"), ("T006", Lift, "height + step", "height + on"), ("T007", Lift, "height = clamp", "on = at == at height = clamp"),
+        ("T033", Lift, "height + step", "height + twice(step)"), ("T033", Lift, "height + step", "height + twice(y = step)"), ("T033", Lift, "height + step", "height + max(a = step, b = 0)"),
+        ("T033", Desk, "raise(seat = &desk.seats[min(at, 2)], by = i64(both.a))", "raise(by = i64(both.a), seat = &desk.seats[min(at, 2)])"), ("N002", Stub, "fn pointer(x: u32)", "fn pointer(at: u32)"),
         ("T008", Lift, "count: i32 = 0", "count: ptr = 0"), ("T009", Lift, "input lever: Stick", "input lever: fixed64"), ("T009", Lift, "seat pad: Stick", "seat pad: Wheel"), ("T010", Lift, "{ a: i32 b: i32 }", "{ }"),
-        ("T001", Stub, "return sum & 255", "return u32(mul_wide(sum, 2) & 255)"), ("T001", Stub, "return sum & 255", "return u32(add_carry(1, 2, 1).sum & 255)"),
+        ("T001", Stub, "return sum & 255", "return u32(mul_wide(sum, 2) & 255)"), ("T001", Stub, "return sum & 255", "return u32(add_carry(a = 1, b = 2, carry = 1).sum & 255)"),
         ("T011", Lift, "height = clamp", "count = primes height = clamp"), ("T012", Stub, "message: u32", "message: fixed64x2"), ("N001", Lift, "at: fixed64x2 =", "at: vec2 ="), ("N001", Kinds, "uses: Kinds.Use size2: u64 from width", "uses: Kinds.Use size2: vec2<u64> from width"), ("T014", Lift, "count: i32 = 0", "count: pool = 0"),
         ("T015", Lift, "const stride: fixed64 = 0.01", "const stride: Pair = 0.01"), ("T016", Lift, "(2, 3, 5)", "(2, 3)"), ("T017", Stub, "fn add(a: u32,", "fn add(v: fixed64x2, a: u32,"), ("T018", Lift, ", -1, 1)\n", ", -1)\n"),
         ("N001", Lift, "height + step", "wide(height) + step"), ("T019", Stub, "return sum & 255", "return abs(sum) & 255"), ("T020", Lift, "height + step", "height[0] + step"), ("T021", Lift, "height = clamp", "let p = Pair(a = 1) height = clamp"), ("T022", Lift, "height = clamp", "height height = clamp"), ("T022", Lift, "{ return x * 2 }", "{ x * 2 }"), ("T022", Stub, "sum = wrap(sum + table[i]) }", "sum = wrap(sum + table[i]) sum }"),
@@ -193,7 +195,7 @@ public static partial class FrontLaws {
         ("T029", Kinds, "export const most", "enum Tone: u32 { low = 0 }\nexport const tone: Tone = Tone.low\nexport const most"),
         ("T030", Kinds, "match m.row.phase {", "match m.count { idle { } }\n  match m.row.phase {"), ("T030", Kinds, "match m.row.phase {", "match m.row.uses { read { } }\n  match m.row.phase {"), ("A010", Kinds, "    busy { m.row.phase = Phase.idle }\n", ""), ("N010", Kinds, "    busy {", "    bussy {"), ("N002", Kinds, "    busy {", "    idle { } busy {"), ("N003", Kinds, "    else {", "    else { } else {"),
         ("N001", Kinds, "import Kinds\n", ""), ("N010", Kinds, "&Kinds.Shape)", "&Kinds.Shpe)"), ("N010", Kinds, "Kinds.most", "Kinds.mots"), ("N010", Kinds, "Phase.busy }", "Phase.bsy }"), ("N008", Kinds, "Kinds.most", "Kinds.Shape"), ("N008", Kinds, "Kinds.most", "Kinds.grow"), ("N008", Kinds, "Kinds.most", "Kinds.most()"), ("T011", Kinds, "Kinds.most", "Kinds.sizes"), ("R005", Kinds, "sizes[1]", "sizes[2]"),
-        ("N001", Kinds, "&Kinds.Shape)", "&Kind.Shape)"), ("T001", Kinds, "Kinds.grow(&p)", "Kinds.grow(&m.row)"), ("T001", Kinds, "Kinds.grow(&p)", "Kinds.grow(address(p.side))"), ("T001", Kinds, "Kinds.Use.write", "2"), ("T001", Kinds, "== Phase.busy", "== 1"), ("T001", Kinds, "== Phase.busy", "== Kinds.Place.left"), ("T007", Kinds, "== Phase.busy", "> Phase.idle"), ("T006", Kinds, "= Phase.busy }", "= Phase.busy + 1 }"),
+        ("N001", Kinds, "&Kinds.Shape)", "&Kind.Shape)"), ("T001", Kinds, "Kinds.grow(s = &p)", "Kinds.grow(s = &m.row)"), ("T001", Kinds, "Kinds.grow(s = &p)", "Kinds.grow(s = address(p.side))"), ("T001", Kinds, "Kinds.Use.write", "2"), ("T001", Kinds, "== Phase.busy", "== 1"), ("T001", Kinds, "== Phase.busy", "== Kinds.Place.left"), ("T007", Kinds, "== Phase.busy", "> Phase.idle"), ("T006", Kinds, "= Phase.busy }", "= Phase.busy + 1 }"),
         ("N008", Kinds, "p.side = Kinds.most", "store(Kinds.Shape, address(p), 1) p.side = Kinds.most"), ("T024", Kinds, "p.side = Kinds.most", "add(Phase, address(p), Phase.busy) p.side = Kinds.most"), ("S001", Kinds, "match m.row.phase {", "match m.row.phase"), ("S003", Kinds, "const most", "const match"), ("S002", Kinds, "read = 1 write", "read = 1, write"),
         ("W001", NodePlanLaws.Fixture, "  rate 60\n", ""), ("W002", NodePlanLaws.Fixture, "rate 60", "rate 11"), ("N002", NodePlanLaws.Fixture, "node Linux", "node Windows"), ("N003", NodePlanLaws.Fixture, "  rate 60\n", "  rate 60\n  rate 30\n"), ("N004", NodePlanLaws.Fixture, "entry sched()", "entry shced()"),
         ("W009", NodePlanLaws.Fixture, "  os windows\n", ""), ("W009", NodePlanLaws.Fixture, "os windows", "os window"), ("W010", NodePlanLaws.Fixture, "  entry sched()\n", ""), ("W010", NodePlanLaws.Fixture, "entry sched()", "entry os()"),
@@ -202,8 +204,8 @@ public static partial class FrontLaws {
         ("W007", NodePlanLaws.Fixture, "staging 32 MiB", "stagnig 32 MiB"), ("W007", NodePlanLaws.Fixture, "code 16 MiB", "code 16 us @ deck"), ("S004", NodePlanLaws.Fixture, "retiring 2", "retirng 2"), ("S004", NodePlanLaws.Fixture, "node Windows", "nod Windows"),
         ("R005", Desk, "min(at, 2)", "at"), ("T011", Desk, "let both = desk.pair", "let both = desk.pair let seat = desk.seats[0]"), ("T011", Desk, "let both = desk.pair", "let both = desk.pair let all = desk.seats"),
         ("T011", Desk, "seat: &Seat", "other: Seat, seat: &Seat"), ("T014", Desk, "export fn run", "tick { }\nexport fn run"), ("A003", Desk, "seats: [Seat; 3] = 0", "seats: [Seat; 3]"), ("A004", Desk, "seats: [Seat; 3] = 0", "seats: [Seat; 3] = 1"),
-        ("T026", Desk, "raise(&desk.seats[min(at, 2)]", "raise(&both"), ("T026", Desk, "let both = desk.pair", "let both: &Pair = desk.pair"), ("T026", Desk, "rounds: u32 = 0", "rounds: u32 = 0 one: &Pair = 0"), ("T026", Desk, "&desk.seats[min(at, 2)]", "&desk.rounds"),
-        ("T001", Desk, "raise(&desk.seats[min(at, 2)]", "raise(desk.seats[min(at, 2)]"), ("T008", Desk, "name: [u8; 4]", "name: [ptr; 4]"), ("N011", Desk, "desk.rounds = 1", "desk = 1"), ("N001", Desk, "&State", "&Stat"),
+        ("T026", Desk, "raise(seat = &desk.seats[min(at, 2)]", "raise(seat = &both"), ("T026", Desk, "let both = desk.pair", "let both: &Pair = desk.pair"), ("T026", Desk, "rounds: u32 = 0", "rounds: u32 = 0 one: &Pair = 0"), ("T026", Desk, "&desk.seats[min(at, 2)]", "&desk.rounds"),
+        ("T001", Desk, "raise(seat = &desk.seats[min(at, 2)]", "raise(seat = desk.seats[min(at, 2)]"), ("T008", Desk, "name: [u8; 4]", "name: [ptr; 4]"), ("N011", Desk, "desk.rounds = 1", "desk = 1"), ("N001", Desk, "&State", "&Stat"),
         ("E001", Lift, "offset: fixed64", "offset: float32"), ("E001", Lift, "let step =", "let step: float32 ="), ("E001", Lift, "height + step", "shown(height) + step"),
         ("E002", Lift, "height = clamp", "add(u32, null, 1) height = clamp"), ("E004", Lift, "return x * 2", "return twice(x)"),
         ("E005", Lift, "(corner(i) + at2, 0, 1)", "(corner(i) * height + at2, 0, 1)"), ("E006", Lift, "height = clamp", "let c = corner(0) height = clamp"), ("E007", Lift, "shown(height)", "shown(height) * 2"),
@@ -363,7 +365,7 @@ public static partial class FrontLaws {
     /// <summary>A module that did not check is still there: what imports it is told nothing about it, and its own errors still are.</summary>
     [Law("front/broken-import")]
     public static void BrokenImport() {
-        Source[] Files(string words) => [new("main.puck", "module Main\nimport Words\nfn twice(x: u32) -> u32 { return wrap(Words.output(x) + 1) + missing }\n"), new("words.puck", words)];
+        Source[] Files(string words) => [new("main.puck", "module Main\nimport Words\nfn twice(x: u32) -> u32 { return wrap(Words.output(x = x) + 1) + missing }\n"), new("words.puck", words)];
         foreach (var (words, codes) in new[] {
             ("module Words\nexport fn output(x: u32 -> u32 { return x }\n", "N001"), ("module Words\nexport fn output(x: u32) -> u32 { return y }\n", "N001"), ("module Others\n", "N001 N004 N008"),
         }) {
