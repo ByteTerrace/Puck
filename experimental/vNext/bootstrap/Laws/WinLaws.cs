@@ -38,16 +38,19 @@ public static partial class StubLaws {
         var gpu = SourceFile(Path.Combine(Src, "gpu", "gpu.puck"));
         var win = Path.Combine(Src, "os", "win", "win.puck");
         Assert.True(File.Exists(win), "missing Os implementation src/os/win/win.puck");
-        var c = Build([os, gpu, SourceFile(win), new Source("Driver.puck", source),
+        var xcb = SourceFile(Path.Combine(Src, "os", "linux", "linux.puck"));
+        var c = Build([os, gpu, xcb, SourceFile(win), new Source("Driver.puck", source),
             SourceFile(Path.Combine(dir, "Desktop.puck")), SourceFile(Path.Combine(dir, "Stimulus.puck")),
             SourceFile(Path.Combine(dir, "Node.puck"))], true);
         Assert.Equal("Os", c.Modules["Win"].Implements, "Win implements Os");
+        var plan = c.Worlds.Single().Plan;
+        Assert.True(plan.Code.Any(e => e.Image == c.Modules["Win"].Image) &&
+            plan.Code.All(e => e.Image != c.Modules["Linux"].Image), "only the instanced Os is in the Windows plan");
         if (test == 2) {
-            var linux = Build([os, SourceFile(Path.Combine(Src, "os", "linux", "linux.puck")), gpu]);
+            var linux = Build([os, xcb, gpu]);
             Assert.Equal(linux.Modules["Gpu"].Image, c.Modules["Gpu"].Image, "identical GPU image in both compositions");
             Console.WriteLine($"gpu PKM {c.Modules["Gpu"].Image}, frame {world.FrameProgram}");
         }
-        var plan = c.Worlds.Single().Plan;
         var store = Fresh($"win-{test}");
         var objects = Directory.CreateDirectory(Path.Combine(store, "objects")).FullName;
         foreach (var (id, bytes) in c.Products.Concat(slice.Products)) {
