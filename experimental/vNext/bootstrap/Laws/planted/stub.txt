@@ -284,3 +284,161 @@ in: src/stub/host.puck
 -     if load(u32, made) == 0
 + if load(u32, made) == 0
 laws: node/save
+
+bug: a trial that could not start is given up
+in: src/selector/selector.puck
+-     clear = result != 0x100000000 and result != no_world_free
++     clear = result != no_world_free
+laws: stub/life
+
+bug: a trial that found no world free is given up
+in: src/selector/selector.puck
+-     clear = result != 0x100000000 and result != no_world_free
+-     if result == no_world_free {
++     clear = result != 0x100000000
++     if result == 4 {
+laws: stub/life
+
+bug: a start that was cut short costs the trial
+in: src/selector/selector.puck
+- if made == 48 then 49 else 50, false)
++ 50, false)
+laws: stub/life
+
+bug: the selector runs nothing where it cannot write the record
+in: src/selector/selector.puck
+-   say("); running the active stub\n")
+-   return run_active
++   say("); running the active stub\n")
++   return ended
+laws: stub/life
+
+bug: the stub that is launched is not looked at
+in: src/selector/selector.puck
+-   return Bytes.unhex(named, hex, 32) and Bytes.equal(digest, named, 32)
++   return Bytes.unhex(named, hex, 32)
+laws: stub/life
+
+bug: two copies of the game try one trial
+in: src/stub/cas.puck
+-   Bytes.append(path, u32(min(n, 512)), "/trial")
+-   return granted(Os.lock_file(path))
++   Bytes.append(path, u32(min(n, 512)), "/trial")
++   return granted(Os.share_file(path))
+laws: stub/life
+
+bug: a world is played by two copies at once
+in: src/stub/cas.puck
+-   if Os.in_use() { return 1 }
+-   note("lock", path)
++   if Os.in_use() { return 0 }
++   note("lock", path)
+laws: stub/life
+
+bug: a run reads where its worlds were kept before they are its own
+in: src/stub/stub.puck
+-   count = Cas.read_install(root, record)
+-   if count == 18446744073709551615 {
+-     return Cas.refuse_install()
+-   }
+-   for i in 0..n bound Release.worlds_most {
++   for i in 0..n bound Release.worlds_most {
+laws: stub/life
+
+bug: a record that another copy changed is replaced all the same
+in: src/stub/cas.puck
+-       if count == before_count and Bytes.equal(current, before, count) {
++       if count >= before_count {
+laws: stub/life
+
+bug: a change of the record that came second is given up
+in: src/stub/host.puck
+- const tries: u32 = 64
++ const tries: u32 = 1
+laws: stub/life
+
+bug: a new install takes the place of the old record
+in: src/stub/cas.puck
+-     if existing == 0 and Os.absent() {
++     if existing == 0 or existing != 0 {
+laws: stub/life
+
+bug: an update does not see that another copy made it
+in: src/stub/stub.puck
+-     if not same_value(record, count, fresh, now, "active ") { return 2 }
+-     if not same_value(record, count, fresh, now, "manifest ") or not same_value(record, count, fresh, now, "trial ") or not same_value(record, count, fresh, now, "tried ") {
++     if false {
+laws: stub/life
+
+bug: the trial runs the release of the stub before it
+in: src/stub/stub.puck
+-   if u64(tried) != 0 {
+-     manifest_text = tried
++   if u64(tried) == 1 {
++     manifest_text = tried
+laws: stub/life
+
+bug: a trial is not made the active stub
+in: src/stub/host.puck
+-   if exchange(u32, address(pools) + 24, 0) != 0 and not promote() {
++   if exchange(u32, address(pools) + 24, 0) == 7 and not promote() {
+laws: stub/life
+
+bug: a trial holds though it never called itself healthy
+in: src/stub/host.puck
+-   if load(u32, address(pools) + 16) == 0 or load(u32, address(pools) + 20) != 0 { return }
+-   store(u32, address(pools) + 20, 1)
++   if load(u32, address(pools) + 20) != 0 { return }
++   store(u32, address(pools) + 20, 1)
+laws: stub/life
+
+bug: what a killed writer left in tmp stays
+in: src/stub/cas.puck
+-     if Os.cannot_lock() { sweep_old(root, tmp) } else { Os.remove_files(tmp, address(temporary_name), null) }
++     if Os.cannot_lock() { sweep_old(root, tmp) }
+laws: stub/life
+
+bug: a world line of another release is left out
+in: src/stub/stub.puck
+-   store(u32, prior, kept)
+-   at = 0
++   store(u32, prior, kept)
++   kept = min(kept, 2)
++   at = 0
+laws: stub/life
+
+bug: the older save is not told to the node
+in: src/stub/stub.puck
+-       if Cas.checkpoint_line(record + at, wrap(end - at), names) { Bytes.copy(address(out), names, size(Boots.Kept)) }
++       if Cas.checkpoint_line(record + at, wrap(end - at), names) { Bytes.copy(address(out), names, 32) }
+laws: stub/life
+
+bug: a record is not looked at before it is used
+in: src/stub/cas.puck
+-   Sha256.hash(bytes, count, digest)
+-   return Bytes.equal(said, digest, 32)
++   return true
+laws: stub/life
+
+bug: a head is taken when its stub could not be staged
+in: src/stub/stub.puck
+-     if not placed {
+-       say_store("refused: the stub could not be staged; running the installed release")
+-       return 0
+-     }
++     if false { return 0 }
+laws: stub/life
+
+bug: a release that was tried and did not hold is tried again
+in: src/stub/stub.puck
+-   if u64(tried) != 0 and Bytes.equal(last, accepted_name, 32) {
++   if false {
+laws: stub/life
+
+bug: the release after one that did not hold is refused
+in: src/stub/stub.puck
+- if not Bytes.unhex(last, if u64(tried) == 0 then manifest_text else tried, 32) { return 0 }
+-   let number = if u64(tried) == 0 then sequence_text else tried + 65
++ if not Bytes.unhex(last, manifest_text, 32) { return 0 }
++   let number = sequence_text
+laws: stub/life
