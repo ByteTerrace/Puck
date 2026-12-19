@@ -311,9 +311,7 @@ public static class WinDeskLaws {
         Assert.Equal((0L, 0L), still, "at rest before the stick moves");
         // a push of 1000 / 32767 moves it 0.0012 a tick, 0.37 between two reports
         Assert.True(moved.X is > 16384 and < 65536 && moved.Y == 0, $"the shape goes right with the stick: {moved.X / 65536.0:F3} {moved.Y / 65536.0:F3}");
-        // Let go it all but stops: the slice's vel * drag is rounded to the nearest 1/65536, so 4 of them stay 4 and it creeps
-        // 1200 between two reports for ever, where the push moved it 24,000.
-        Assert.True(end.X - rest.X is >= 0 and <= 1500 && end.Y == 0, $"and all but stops once the stick is let go: {rest}, then {end}");
+        Assert.Equal(rest, end, "and it comes to rest once the stick is let go");
         desk.Close();
     }
 
