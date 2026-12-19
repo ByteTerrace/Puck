@@ -682,7 +682,7 @@ public static unsafe partial class NodeLaws {
 
 /// <summary>puckc serve over one file of its own directory, as a person's editor and their compiler are.</summary>
 public sealed class Served : IDisposable {
-    readonly string directory = Directory.CreateTempSubdirectory("puckc-serve-").FullName;
+    readonly string directory = Directory.CreateTempSubdirectory("serve-").FullName;
     readonly BlockingCollection<string> log = [];
     readonly List<string> lines = [];
     readonly CancellationTokenSource stop = new();

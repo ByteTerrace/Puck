@@ -95,32 +95,7 @@ public static partial class StubLaws {
         return (p.ExitCode, output.GetAwaiter().GetResult());
     }
 
-    /// <summary>
-    /// The laws' stores and programs live under the machine's own temporary directory, not the checkout: a store tests the
-    /// stub, not the checkout's filesystem (WSL's drvfs, say). The directory goes when the runner exits.
-    /// </summary>
-    static readonly string Scratch = MakeScratch();
-
-    static string MakeScratch() {
-        var root = Path.Combine(Path.GetTempPath(), $"puck-stub-laws-{Environment.ProcessId}");
-        AppDomain.CurrentDomain.ProcessExit += (_, _) => {
-            try {
-                Directory.Delete(root, recursive: true);
-            } catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
-                // A stub still holding a file leaves it for the OS's own cleaning.
-            }
-        };
-        return root;
-    }
-
-    internal static string Fresh(string name) {
-        var dir = Path.Combine(Scratch, name);
-        if (Directory.Exists(dir)) {
-            Directory.Delete(dir, recursive: true);
-        }
-        Directory.CreateDirectory(dir);
-        return dir;
-    }
+    internal static string Fresh(string name) => Scratch.Fresh(Path.Combine("stub", name));
 
     sealed record Ran(int Exit, string Output);
 

@@ -101,7 +101,7 @@ public sealed unsafe class StubCode : IDisposable {
 
 /// <summary>A store directory as the stub and bootstrap/Channel lay it out, removed at the end.</summary>
 public sealed class StoreDirectory : IDisposable {
-    public string Path { get; } = Directory.CreateTempSubdirectory("puck-node-").FullName;
+    public string Path { get; } = Directory.CreateTempSubdirectory("node-").FullName;
     string Objects => Directory.CreateDirectory(System.IO.Path.Combine(Path, "objects")).FullName;
 
     public Digest Put(byte[] bytes) {

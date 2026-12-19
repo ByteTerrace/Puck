@@ -53,6 +53,7 @@ public static class Runner {
             Console.WriteLine($"wrote {written} generated vector files under {Paths.Vectors}");
             return 0;
         }
+        _ = Scratch.Run;  // before any law, and before the lists of laws, so nothing finds the machine's temporary directory
         return Run(args, Discover(), Console.Out);
     }
 
