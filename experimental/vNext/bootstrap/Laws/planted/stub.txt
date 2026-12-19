@@ -84,8 +84,8 @@ laws: stub/http stub/update channel/
 
 bug: a range that does not start where it was asked to
 in: src/stub/http.puck
-- if load(u32, info + 4) & 8 == 0 or load(u64, info + 16) != first or got_last > last
-+ if load(u32, info + 4) & 8 == 0 or got_last > last
+- if load(u32, info + 4) & 8 == 0 or load(u64, info + 16) != first or got_last < first
++ if load(u32, info + 4) & 8 == 0 or got_last < first
 laws: stub/http stub/update channel/
 
 bug: a chunked body is read as if it had a length
@@ -116,14 +116,14 @@ laws: stub/
 
 bug: a broken copy in the store is not repaired
 in: src/stub/cas.puck
-- if existing != 2 or not Os.rename(temporary, path, true) {
-+ if existing == 2 or not Os.rename(temporary, path, true) {
+- if (existing != 1 and existing != 2) or not Os.rename(temporary, path, true) {
++ if existing != 1 or not Os.rename(temporary, path, true) {
 laws: stub/
 
 bug: a manifest's sequence may stand still
 in: src/stub/stub.puck
 - if sequence <= last_sequence { return 16 }
-+ if sequence < last_sequence { return 16 }
++ if sequence == 18446744073709551615 or sequence < last_sequence { return 16 }
 laws: stub/ release/
 
 bug: a manifest one on need not name its parent
@@ -144,26 +144,22 @@ in: src/stub/stub.puck
 + if u64(pinned) != 0 and load(u32, m + 280) == 0 { return 230 }
 laws: stub/ release/
 
-bug: the record's checkpoint is the line before's
+bug: a world goes on from the checkpoint before its newest
 in: src/stub/stub.puck
-- return Bytes.unhex(out, record + at + 76, 32)
-+ return Bytes.unhex(out, record + at + 11, 32)
+- if good { Bytes.copy(out, names, 64) }
++ if good { Bytes.copy(out, names + 32, 64) }
 laws: stub/ node/
 
 bug: worlds of one family are sorted by nothing
 in: src/stub/stub.puck
--     let x = load(u8, a + 32 + u64(i))
--     let y = load(u8, b + 32 + u64(i))
--     if x != y { return x < y }
-+     let x = load(u8, a + 32 + u64(i))
-+     let y = load(u8, b + 32 + u64(i))
-+     if x != y { return false }
+- return order < 0 or order == 0 and Bytes.order(a + 32, 32, b + 32, 32) < 0
++ return order < 0
 laws: stub/ node/
 
 bug: a manifest's lines may repeat
 in: src/stub/release.puck
-- if not first and order(text + previous, previous_length, name, length) >= 0 { return 6 }
-+ if not first and order(text + previous, previous_length, name, length) > 0 { return 6 }
+- if not first and Bytes.order(text + previous, previous_length, name, length) >= 0 { return 6 }
++ if not first and Bytes.order(text + previous, previous_length, name, length) > 0 { return 6 }
 laws: stub/ release/
 
 bug: a manifest may go on after its signature
@@ -201,8 +197,8 @@ laws: stub/
 
 bug: a trial that failed is tried again
 in: src/selector/selector.puck
-- Bytes.copy(to, if attempted then "attempts 1\n" else "attempts 0\n", 11)
-+ Bytes.copy(to, "attempts 0\n", 11)
+- clear = result != 0x100000000 and result != no_world_free
++ clear = false
 laws: stub/ release/
 
 bug: a decimal of twenty digits wraps
