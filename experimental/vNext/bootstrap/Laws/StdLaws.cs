@@ -109,6 +109,22 @@ public static class StdLaws {
           let size = Os.read(file, bytes, 256)
           if size == 18446744073709551615 { return 7 }
           if Bytes.equal(mode, "signature", 10) { return P384.check_signature(bytes, size) }
+          if Bytes.equal(mode, "curve", 6) { return if P384.on_curve(bytes, size) then 0 else 1 }
+          if Bytes.equal(mode, "verify", 7) {
+            let message_path = stack(1024)
+            let signature_path = stack(1024)
+            if Os.argument(start, 3, message_path, 1024) == 18446744073709551615 or Os.argument(start, 4, signature_path, 1024) == 18446744073709551615 { return 9 }
+            let message_file = Os.open_read(message_path)
+            if message_file == 0 { return 8 }
+            let message = Os.reserve(1048576)
+            let message_size = Os.read(message_file, message, 1048576)
+            let signature_file = Os.open_read(signature_path)
+            if signature_file == 0 { return 8 }
+            let signature = stack(128)
+            let signature_size = Os.read(signature_file, signature, 128)
+            if size != 97 or signature_size != 96 { return 7 }
+            return if P384.verify(message, message_size, signature, bytes) then 0 else 1
+          }
           return P384.check_point(bytes, size)
         }
         """;
@@ -165,5 +181,78 @@ public static class StdLaws {
         }) {
             Assert.Equal(code, Code("point", bytes), $"the stub's check of {what}");
         }
+    }
+
+    /// <summary>
+    /// ECDSA P-384 with SHA-384 in the language (FIPS 186-5 §6.4.2), against .NET's signer: the release vectors' manifest
+    /// and certificate signatures verify, as do 32 random messages under random keys and one under the key d = 1 (Q = G,
+    /// the sum's doubling case); a high-s twin, r or s out of range, another key's signature, one changed byte and r + 1
+    /// do not; the test keys lie on the curve, and the origin and a changed y do not.
+    /// </summary>
+    [Law("std/p384-verify", Slow = true)]
+    public static void P384Verify() {
+        var program = StubLaws.LinkProgram("p384-verify", P384Check);
+        var dir = Path.GetDirectoryName(program)!;
+        int Verify(byte[] key, byte[] message, byte[] signature) {
+            var (k, m, s) = (Path.Combine(dir, "key"), Path.Combine(dir, "message"), Path.Combine(dir, "signature"));
+            File.WriteAllBytes(k, key);
+            File.WriteAllBytes(m, message);
+            File.WriteAllBytes(s, signature);
+            return StubLaws.RunProgram(program, "verify", k, m, s).Exit;
+        }
+        int Curve(byte[] point) {
+            var file = Path.Combine(dir, "point");
+            File.WriteAllBytes(file, point);
+            return StubLaws.RunProgram(program, "curve", file).Exit;
+        }
+        var vectors = Path.Combine(Paths.Vectors, "release");
+        foreach (var (name, key) in new[] { ("manifest-1.txt", Releases.Cert.Key), ("certificate.txt", Releases.Root) }) {
+            var text = File.ReadAllText(Path.Combine(vectors, name));
+            var at = text.IndexOf("signature ", StringComparison.Ordinal);
+            var signature = Convert.FromHexString(text[(at + "signature ecdsa-p384-sha384 ".Length)..].Trim());
+            Assert.Equal(0, Verify(Convert.FromHexString(key), Encoding.ASCII.GetBytes(text[..at]), signature), $"{name}'s signature verifies");
+        }
+        var random = new Random(384);
+        var order = BigInteger.Parse("0FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFC7634D81F4372DDF581A0DB248B0A77AECEC196ACCC52973", System.Globalization.NumberStyles.HexNumber);
+        byte[] Be(BigInteger x) {
+            var b = x.ToByteArray(isUnsigned: true, isBigEndian: true);
+            return [.. new byte[48 - b.Length], .. b];
+        }
+        var one = new byte[48];
+        one[^1] = 1;
+        var secrets = Enumerable.Range(0, 32).Select(_ => Puck.Crypto.EcdsaP384.NewSecretKey()).Append(one).ToList();
+        for (var i = 0; i < secrets.Count; i++) {
+            var message = new byte[random.Next(0, 300)];
+            random.NextBytes(message);
+            var key = Puck.Crypto.EcdsaP384.PublicKey(secrets[i]);
+            var signature = Puck.Crypto.EcdsaP384.Sign(secrets[i], message);
+            Assert.Equal(0, Verify(key, message, signature), $"random signature {i} verifies");
+            if (i < 4) {
+                var s = new BigInteger(signature.AsSpan(48), isUnsigned: true, isBigEndian: true);
+                var r = new BigInteger(signature.AsSpan(0, 48), isUnsigned: true, isBigEndian: true);
+                var changed = (byte[])message.Clone();
+                if (changed.Length == 0) {
+                    changed = [1];
+                } else {
+                    changed[changed.Length / 2] ^= 1;
+                }
+                var other = Puck.Crypto.EcdsaP384.PublicKey(secrets[(i + 1) % secrets.Count]);
+                foreach (var (what, k, m, sig) in new[] {
+                    ("its high-s twin", key, message, [.. signature[..48], .. Be(order - s)]),
+                    ("r = n", key, message, [.. Be(order), .. signature[48..]]),
+                    ("s = 0", key, message, [.. signature[..48], .. new byte[48]]),
+                    ("another key", other, message, signature),
+                    ("one byte changed", key, changed, signature),
+                    ("r + 1", key, message, [.. Be((r + 1) % order), .. signature[48..]]),
+                }) {
+                    Assert.Equal(1, Verify(k, m, sig), $"random signature {i}: {what} does not verify");
+                }
+            }
+        }
+        var root = Convert.FromHexString(Releases.Root);
+        Assert.Equal(0, Curve(root), "the test root lies on the curve");
+        Assert.Equal(0, Curve(Convert.FromHexString(Releases.Cert.Key)), "the test signer lies on the curve");
+        Assert.Equal(1, Curve([0x04, .. new byte[96]]), "the origin does not");
+        Assert.Equal(1, Curve([.. root[..96], (byte)(root[96] ^ 1)]), "nor does the root with y changed");
     }
 }
