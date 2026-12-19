@@ -70,8 +70,11 @@ version is a [VS_VERSIONINFO](https://learn.microsoft.com/en-us/windows/win32/me
 `windowsSettings` is in `asm.v3` and each setting names the settings namespace itself; Windows ignores the settings, silently,
 where `windowsSettings` names it for them.
 
-`puckc link --platform windows --product {name} --company {name} --version {a.b.c.d} [--description {text}]` gives the identity; the
-file's name is the output's, and the description is the product unless given. The writer stamps nothing of its own: no
+`puckc link --platform windows --product {name} --company {name} --version {a.b.c.d} [--version-text {text}]
+[--description {text}]` gives the identity; the file's name is the output's, the description is the product unless given, and
+`FileVersion` and `ProductVersion` read the version's text, its numbers unless given. `bootstrap/Executables/PeIdentity.cs` reads an
+identity back and replaces it, only in a file that is exactly what this writer makes (`pe/stamp`); `puck-channel release` stamps a
+release's version with it (`release.md` §5). The writer stamps nothing of its own: no
 toolchain's mark, date or name.
 
 ## Refusals

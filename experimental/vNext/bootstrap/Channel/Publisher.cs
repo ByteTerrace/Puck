@@ -18,7 +18,10 @@ public sealed record Release(
 /// recomposes on the new head and tries again.
 /// </summary>
 public sealed class Publisher(ChannelClient client, string channel, Certificate certificate, byte[] secret) {
-    public async Task<Manifest> PublishAsync(Release release, CancellationToken cancel = default) {
+    public Task<Manifest> PublishAsync(Release release, CancellationToken cancel = default) => PublishAsync(_ => Task.FromResult(release), cancel);
+
+    /// <summary>Publishes what <paramref name="make"/> gives for the release after a parent (null: the channel's first), asked again for each new head.</summary>
+    public async Task<Manifest> PublishAsync(Func<Manifest?, Task<Release>> make, CancellationToken cancel = default) {
         for (var attempt = 1; attempt <= 8; attempt++) {
             var head = await client.SendAsync("GET", $"/c/{channel}/head", cancel: cancel);
             Manifest? parent = head.Status switch {
@@ -26,6 +29,7 @@ public sealed class Publisher(ChannelClient client, string channel, Certificate 
                 404 => null,
                 _ => throw new InvalidOperationException($"GET /c/{channel}/head answered {head.Head.StartLine}: {head.Text}"),
             };
+            var release = await make(parent);
             var manifest = Signatures.Sign(Compose(release, parent), certificate, secret);
             foreach (var bytes in Products(release).Append(Encoding.ASCII.GetBytes(certificate.Text))) {
                 var name = Digest.Of(bytes);

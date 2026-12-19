@@ -297,6 +297,29 @@ public static partial class PeLaws {
         Assert.Equal("(16, 1, 1033) (24, 1, 1033)", string.Join(' ', found), "RT_VERSION 1 and RT_MANIFEST 1, in English");
     }
 
+    /// <summary>A stamped program is, byte for byte, the one written with that identity, shorter or longer; and only a program this writer gave an identity has one.</summary>
+    [Law("pe/stamp")]
+    public static void Stamp() {
+        var long_ = Named with { Version = "0.0.65535.1", VersionText = "sequence 4294901761, parent 0123456789abcdef", Description = new string('d', 128), Company = new string('c', 128) };
+        var programs = new[] { Named, long_, Named with { VersionText = "a" } }.Select(id => (Identity: id, Bytes: PeWriter.Write(Hello() with { Identity = id }))).ToArray();
+        Assert.True(programs[1].Bytes.Length > programs[0].Bytes.Length, "one needs another file block");
+        foreach (var from in programs) {
+            Assert.Equal(from.Identity, PeIdentity.Read(from.Bytes)!, "the identity read back");
+            foreach (var to in programs) {
+                Assert.Bytes(to.Bytes, PeIdentity.Stamp(from.Bytes, to.Identity), $"{from.Identity.Version} stamped {to.Identity.Version}");
+            }
+        }
+        var edited = programs[0].Bytes.ToArray();
+        edited[edited.AsSpan().IndexOf("asInvoker"u8)] = (byte)'A';
+        foreach (var (bytes, what) in new (byte[], string)[] {
+            (PeWriter.Write(Hello()), "no identity"), (PeWriter.Write(Efi()), "an EFI application"), ([], "no bytes"), ([.. "MZ"u8, .. new byte[600]], "no PE"),
+            (edited, "another manifest"), ([.. programs[0].Bytes, 0], "bytes after the last section"), (programs[0].Bytes[..^512], "a file cut short"),
+        }) {
+            Assert.True(PeIdentity.Read(bytes) is null, $"{what}: no identity of ours");
+        }
+        Assert.Refuses("EXE50", () => PeIdentity.Stamp(programs[0].Bytes, Named with { Version = "1" }), "a stamp is checked as a link is");
+    }
+
     /// <summary>Windows' own readers of both: the version API, and an activation context made from the manifest; and the program starts with them.</summary>
     [Law("pe/resources-windows")]
     public static void ResourcesWindows() {

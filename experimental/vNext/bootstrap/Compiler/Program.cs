@@ -14,7 +14,7 @@ public static class Program {
         puckc link <path>... --platform <p>       link the module with an entry, and what it imports, into a program for
                      [--out <file>]               windows or linux
                      [--subsystem gui|console]    a windows program's kind; console unless given
-                     [--product <name> --company <name> --version <a.b.c.d> [--description <text>]]
+                     [--product <name> --company <name> --version <a.b.c.d> [--version-text <text>] [--description <text>]]
                                                   a windows program's manifest and version; none unless given
         A path is a .puck file or a directory of them; <dir> is 'out' unless given.
         """;
@@ -28,7 +28,7 @@ public static class Program {
                 case "--out" when i + 1 < args.Length: output = args[++i]; break;
                 case "--platform" when args[0] == "link" && i + 1 < args.Length: platform = args[++i]; break;
                 case "--subsystem" when args[0] == "link" && i + 1 < args.Length: subsystem = args[++i]; break;
-                case "--product" or "--company" or "--version" or "--description" when args[0] == "link" && i + 1 < args.Length: identity[args[i]] = args[++i]; break;
+                case "--product" or "--company" or "--version" or "--version-text" or "--description" when args[0] == "link" && i + 1 < args.Length: identity[args[i]] = args[++i]; break;
                 case "--fix" when args[0] == "check": fix = true; break;
                 case "--json" when args[0] == "check": json = true; break;
                 case var option when option.StartsWith("--", StringComparison.Ordinal):
@@ -115,7 +115,7 @@ public static class Program {
             var path = output ?? (windows ? programs[0].Name + ".exe" : programs[0].Name);
             var image = Builder.Executable(programs[0], result.Modules, platform) with {
                 Subsystem = subsystem,
-                Identity = identity.Count == 0 ? null : new ProgramIdentity(identity["--product"], identity["--company"], identity["--version"], identity.GetValueOrDefault("--description", identity["--product"]), Path.GetFileName(path)),
+                Identity = identity.Count == 0 ? null : new ProgramIdentity(identity["--product"], identity["--company"], identity["--version"], identity.GetValueOrDefault("--description", identity["--product"]), Path.GetFileName(path), identity.GetValueOrDefault("--version-text")),
             };
             var bytes = windows ? PeWriter.Write(image) : ElfWriter.Write(image);
             File.WriteAllBytes(path, bytes);

@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using Puck.Crypto;
+using Puck.Executables;
 using Puck.Formats;
 
 namespace Puck.Channel;
@@ -28,7 +29,9 @@ public static class Program {
             publishes puckc's products as the next release: each role is stub:<platform>=<file>, node:<platform>=<plan>
             or world:<family>=<plan>, a plan by its file or its hash in the directory (o/<hash>, as puckc writes it);
             the closure is every product the plans name, read from the directory; a stub that carries the public
-            test root is refused (REL22)
+            test root is refused (REL22), and so is a Windows one with no product and version (REL24). The
+            tool gives the Windows stub the release's version, or keeps the last release's stub where only
+            that differs
         """;
 
     public static async Task<int> Main(string[] args) {
@@ -147,8 +150,35 @@ public static class Program {
     public static byte[] TestRoot { get; } = EcdsaP384.PublicKey(System.Security.Cryptography.SHA384.HashData(Hash.Tag("puck.test.root.ecdsa")));
 
     /// <summary>Refuses a stub that carries the public test root (REL22): a stub trusts the root compiled into it.</summary>
-    public static void CheckStub(string platform, byte[] stub) =>
+    public static void CheckStub(string platform, byte[] stub) {
         Require.That(stub.AsSpan().IndexOf(TestRoot) < 0, "REL22", $"stub {platform} carries the public test root, which trusts anyone who reads spec/release.md; link it with the owner's root, src/stub/root.puck");
+        Require.That(platform != "win" || PeIdentity.Read(stub) is not null, "REL24", $"stub {platform} does not say what it is: it has no manifest and version as puckc writes them; link it with --product, --company and --version");
+    }
+
+    /// <summary>
+    /// The identity a release gives its Windows stub (spec/release.md §5): the version is the sequence's high and low 16 bits
+    /// under 0.0, and its text the sequence and its parent, since a manifest names its stubs and so no stub can name its manifest.
+    /// </summary>
+    public static ProgramIdentity Stamped(ProgramIdentity identity, ulong sequence, Digest parent) {
+        Require.That(sequence <= uint.MaxValue, "REL25", $"sequence {sequence} is past 4294967295, the last a Windows version holds; start a new channel");
+        return identity with { Version = string.Create(CultureInfo.InvariantCulture, $"0.0.{sequence >> 16}.{sequence & 0xFFFF}"), VersionText = string.Create(CultureInfo.InvariantCulture, $"sequence {sequence}, parent {parent.ToString()[..16]}") };
+    }
+
+    /// <summary>
+    /// The Windows stub of the release after <paramref name="parent"/>: the parent's own where only its version differs, for
+    /// a stub that changes restarts every player (spec/release.md §5), else this one with the release's version.
+    /// </summary>
+    static async Task<byte[]> StubFor(ChannelClient client, Manifest? parent, byte[] stub) {
+        var mine = PeIdentity.Read(stub)!;
+        if (parent?.Stubs.FirstOrDefault(s => s.Platform == "win") is { } last) {
+            var held = await client.SendAsync("GET", $"/o/{last.Hash}");
+            Require.That(held.Status == 200 && Digest.Of(held.Body) == last.Hash, "REL26", $"the channel does not give the last release's stub win {last.Hash} (it answered {held.Head.StartLine}), so whether this one changed is unknown; restore it, then release again");
+            if (PeIdentity.Read(held.Body) is { } kept && PeIdentity.Stamp(stub, mine with { Version = kept.Version, VersionText = kept.VersionText }).AsSpan().SequenceEqual(held.Body)) {
+                return held.Body;
+            }
+        }
+        return PeIdentity.Stamp(stub, Stamped(mine, (parent?.Sequence ?? 0) + 1, parent?.Name ?? Digest.Zero));
+    }
 
     static async Task<int> ReleaseVerb(string server, string channel, string secretFile, string certificateFile, string directory, string[] roles) {
         var (host, port) = HostPort(server);
@@ -177,7 +207,13 @@ public static class Program {
         var plans = nodes.Concat(worlds).Select(p => Plan.Decode(p.Item2));
         var objects = Closure.Of(plans, Product).Select(Product).ToList();
         await using var client = new ChannelClient(host, port);
-        var m = await new Publisher(client, channel, certificate, Secret(secretFile)).PublishAsync(new Release(stubs, nodes, worlds, objects));
+        var m = await new Publisher(client, channel, certificate, Secret(secretFile)).PublishAsync(async parent => {
+            List<(string, byte[])> stamped = [];
+            foreach (var (name, stub) in stubs) {
+                stamped.Add((name, name == "win" ? await StubFor(client, parent, stub) : stub));
+            }
+            return new Release(stamped, nodes, worlds, objects);
+        });
         Console.WriteLine($"channel {channel} head {m.Sequence} {m.Name}");
         return 0;
     }

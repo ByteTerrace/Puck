@@ -32,7 +32,7 @@ public static partial class StubLaws {
             .Order(StringComparer.Ordinal);
 
     /// <summary>A stub's executable for a platform, linked in-process from its sources with the root module given.</summary>
-    internal static byte[] StubBytes(ExecutablePlatform platform, string rootSource) {
+    internal static byte[] StubBytes(ExecutablePlatform platform, string rootSource, bool named = true) {
         var root = Src;
         var sources = ReleaseFiles(platform).Where(f => Path.GetFileName(f) != "root.puck")
             .Select(f => new Source(Path.GetRelativePath(root, f).Replace('\\', '/'), File.ReadAllText(f))).Append(new Source("stub/root.puck", rootSource)).ToList();
@@ -40,7 +40,7 @@ public static partial class StubLaws {
         Assert.True(c.Succeeded, string.Join("\n", c.Diagnostics));
         var image = Builder.Executable(c.Modules["Stub"], c.Modules, platform);
         return platform == ExecutablePlatform.Windows
-            ? PeWriter.Write(image with { Subsystem = PeSubsystem.WindowsGui, Identity = new("Puck", "Puck", "0.0.1.0", "Puck", "puck.exe") })
+            ? PeWriter.Write(image with { Subsystem = PeSubsystem.WindowsGui, Identity = named ? new("Puck", "Puck", "0.0.0.0", "Puck", "puck.exe") : null })
             : ElfWriter.Write(image);
     }
 

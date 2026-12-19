@@ -193,7 +193,16 @@ inputs since, `spec/input.md` §4): a stub update is a restart, the one update t
 2 (Windows GUI) for `stub win`, 3 (console) for tools, and 10 (EFI application) for a `stub efi` later.
 
 The stub and the selector of a release are linked with the release's identity (`spec/executables.md` §3): its product and
-company, and its version, `puckc link --subsystem gui --product … --company … --version …`.
+company, and a version, `puckc link --subsystem gui --product … --company … --version 0.0.0.0`. The product and company are
+placeholders, `Puck` and `Puck`, until the owner names them.
+
+Nobody types a release's version: `puck-channel release` stamps it into the Windows stub. It is `0.0.{sequence >> 16}.{sequence &
+65535}`, which keeps every sequence to 4294967295 apart and in order, and its text is `sequence {n}, parent {16 hex}`, the
+start of the parent manifest's name: the manifest names the stub by its hash, so the stub cannot name that manifest. The
+stamp replaces `.rsrc`, the file's last section, so the result is byte for byte what `puckc link` writes with that `--version` and
+`--version-text`. A stub that differs from the parent release's in its version alone is not a new stub: the release keeps the
+parent's, with the version of the release that first shipped it, for otherwise every release would restart every player.
+The tool asks this again for each new head it finds (`spec/channel.md` §3).
 
 The root a stub trusts is a link-time module: a release stub links `src/stub/root.puck` (the owner generates it from the root key and it is not in the
 repository until then), the owner's public key that
@@ -201,7 +210,8 @@ repository until then), the owner's public key that
 sources. The publishing tool, `puck-channel release`, takes puckc's products (the stubs, the node plans per platform and the world
 plans), computes the closure from the plans (`bootstrap/Formats/Closure.cs`), signs the manifest with the publisher's key
 and publishes it; it refuses a stub that carries the test root's key (the Vectors' key below), whatever files its link
-was given (`REL22`).
+was given (`REL22`), and a Windows stub with no identity (`REL24`), before anything is signed. A release carries no selector (below),
+so the tool checks and stamps none.
 
 **Open:** replacing the selector itself in band (it changes only with a trusted install in v1). The test that settles
 it: a selector update staged as a trial selector that the old selector launches once and that rewrites a second record.
@@ -232,6 +242,9 @@ it: a selector update staged as a trial selector that the old selector launches 
 | `REL21` | `the key must be an uncompressed point on P-384` |
 | `REL22` | `stub {platform} carries the public test root, which trusts anyone who reads spec/release.md; link it with the owner's root, src/stub/root.puck` |
 | `REL23` | `the install record could not be replaced ({operation} {path}: OS error {n}); {what follows}`, where error 32 or 5 on Windows means another program holds it open: close that program |
+| `REL24` | `stub {platform} does not say what it is: it has no manifest and version as puckc writes them; link it with --product, --company and --version` |
+| `REL25` | `sequence {n} is past 4294967295, the last a Windows version holds; start a new channel` |
+| `REL26` | `the channel does not give the last release's stub {platform} {hash} (it answered {status}), so whether this one changed is unknown; restore it, then release again` |
 
 ## Vectors
 

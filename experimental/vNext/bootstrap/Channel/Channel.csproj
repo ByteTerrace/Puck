@@ -10,6 +10,7 @@
     <ItemGroup>
         <ProjectReference Include="../Formats/Formats.csproj" />
         <ProjectReference Include="../Crypto/Crypto.csproj" />
+        <ProjectReference Include="../Executables/Executables.csproj" />
     </ItemGroup>
 
 </Project>

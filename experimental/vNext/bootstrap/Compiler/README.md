@@ -12,7 +12,7 @@ puckc serve <path>... [--out dir]         puckc link <path>... --platform linux|
 `link` takes one entry module and its imports. The default output is the module name on Linux (ELF64)
 or the module name with `.exe` on Windows (PE32+). The target follows `--platform` on either host.
 A Windows program is a console one unless `--subsystem gui` says otherwise, as the stub does (`spec/release.md` §5).
-`--product`, `--company` and `--version a.b.c.d` (and `--description`) give a Windows program its manifest and version
+`--product`, `--company` and `--version a.b.c.d` (and `--version-text` and `--description`) give a Windows program its manifest and version
 (`spec/executables.md` §3); without them it has neither.
 An OS import alias belongs to its source module. Calls to the same library and symbol share an import
 slot. ELF also distinguishes symbol versions, and PE compares DLL names without regard to case.

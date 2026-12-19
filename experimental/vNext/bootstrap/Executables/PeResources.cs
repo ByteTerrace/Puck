@@ -12,11 +12,14 @@ static class PeResources {
     const int English = 0x0409, Unicode = 0x04B0, VersionType = 16, ManifestType = 24;
 
     public static void Check(ExecutableImage image) {
-        if (image.Identity is not { } id) {
-            return;
+        if (image.Identity is { } id) {
+            Require.That(image.Subsystem != PeSubsystem.EfiApplication, "EXE51", "an EFI application names a product, but UEFI reads neither a manifest nor a version; leave its identity out");
+            Check(id);
         }
-        Require.That(image.Subsystem != PeSubsystem.EfiApplication, "EXE51", "an EFI application names a product, but UEFI reads neither a manifest nor a version; leave its identity out");
-        foreach (var (what, text) in new[] { ("product", id.Product), ("company", id.Company), ("description", id.Description), ("file name", id.FileName) }) {
+    }
+
+    public static void Check(ProgramIdentity id) {
+        foreach (var (what, text) in new[] { ("product", id.Product), ("company", id.Company), ("description", id.Description), ("file name", id.FileName), ("version text", id.VersionText ?? id.Version) }) {
             Require.That(text.Length is > 0 and <= 128 && text.Trim() == text && !text.Any(c => char.IsControl(c) || char.IsSurrogate(c)), "EXE50",
                 $"the program's {what} '{text}' is not 1 to 128 characters with no control character and no space at an end; give what a player should read in the file's Properties");
         }
@@ -117,9 +120,45 @@ static class PeResources {
             .U32(0x3Fu).U32(0u).U32(0x00040004u).U32(1u).U32(0u).U32(0u).U32(0u).ToArray();                           // every flag valid, none set; VOS_NT_WINDOWS32, VFT_APP; no subtype, no date
         return Block("VS_VERSION_INFO", fixedInfo, false,
             Block("StringFileInfo", [], true, Block($"{English:X4}{Unicode:X4}", [], true,
-                Text("CompanyName", id.Company), Text("FileDescription", id.Description), Text("FileVersion", id.Version),
+                Text("CompanyName", id.Company), Text("FileDescription", id.Description), Text("FileVersion", id.VersionText ?? id.Version),
                 Text("InternalName", Path.GetFileNameWithoutExtension(id.FileName)), Text("OriginalFilename", id.FileName),
-                Text("ProductName", id.Product), Text("ProductVersion", id.Version))),
+                Text("ProductName", id.Product), Text("ProductVersion", id.VersionText ?? id.Version))),
             Block("VarFileInfo", [], true, Block("Translation", new ByteWriter().U16(English).U16(Unicode).ToArray(), false)));
+    }
+
+    /// <summary>The identity a section was written for, or null where it is not exactly what this writer makes of one.</summary>
+    public static ProgramIdentity? Read(ReadOnlySpan<byte> section, uint rva) {
+        // The numbers follow the signature and the structure's version; each string its key, to its terminator. What was found counts only if it writes the same section.
+        var info = section.IndexOf((ReadOnlySpan<byte>)[0xBD, 0x04, 0xEF, 0xFE, 0, 0, 1, 0]);
+        if (info < 0 || info % 4 != 0 || info + 52 > section.Length) {
+            return null;
+        }
+        int Part(ReadOnlySpan<byte> s, int at) => System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(s[(info + at)..]);
+        var version = string.Create(CultureInfo.InvariantCulture, $"{Part(section, 10)}.{Part(section, 8)}.{Part(section, 14)}.{Part(section, 12)}");
+        static string? Value(ReadOnlySpan<byte> section, string key) {
+            var name = Encoding.Unicode.GetBytes(key + "\0");
+            var at = section.IndexOf(name);
+            if (at < 0) {
+                return null;
+            }
+            at += name.Length;
+            at += ByteWriter.Pad(at, 4);
+            var end = at;
+            while (end + 2 <= section.Length && (section[end] | section[end + 1]) != 0) {
+                end += 2;
+            }
+            return end + 2 <= section.Length ? Encoding.Unicode.GetString(section[at..end]) : null;
+        }
+        if (Value(section, "ProductName") is not { } product || Value(section, "CompanyName") is not { } company || Value(section, "FileDescription") is not { } description
+            || Value(section, "OriginalFilename") is not { } file || Value(section, "ProductVersion") is not { } text) {
+            return null;
+        }
+        var id = new ProgramIdentity(product, company, version, description, file, text == version ? null : text);
+        try {
+            Check(id);
+        } catch (Refusal) {
+            return null;
+        }
+        return section.SequenceEqual(Write(id, rva)) ? id : null;
     }
 }
