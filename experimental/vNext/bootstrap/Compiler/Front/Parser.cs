@@ -433,7 +433,7 @@ public sealed class Parser {
 
     /// <summary>An item's word where a block continues: the block's closing brace is missing.</summary>
     bool StartsItem() => Kind == TokenKind.Name && (Items.Contains(Word) || StartsTop)
-        && (KindAt(1) == TokenKind.Name || (KindAt(1) == TokenKind.OpenBrace && Word is "state" or "tick" or "migrate" or "example"));
+        && (KindAt(1) == TokenKind.Name && Word != "example" || (KindAt(1) == TokenKind.OpenBrace && Word is "state" or "tick" or "migrate" or "example"));
 
     void Struct(int m) {
         Take();
