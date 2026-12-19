@@ -357,6 +357,9 @@ public sealed partial class Checker {
         if (s.Nodes[0] is { Kind: SyntaxKind.Name, Text: "old" } && where == Where.Migrate) {
             return Old(name, member.Span);
         }
+        if (making.Count > 0 && s.Nodes[0].Text is var own && making.Contains(own) && module.Declarations[own].Kind == SyntaxKind.Enum) {
+            return Bad("N006", s.Span, $"'{own}' takes a number from itself; state the number", Stand(s.Span, "0"));
+        }
         if (TypeNamed(s.Nodes[0]) is { } type) {
             return ValueOf(type, name, member.Span, s.Span);
         }
@@ -537,7 +540,7 @@ public sealed partial class Checker {
     }
 
     /// <summary>Whether what should be a place or a type rests on something refused, here or in the module it is of: that is told once.</summary>
-    bool Unsaid(Syntax s) => s.Kind != SyntaxKind.Name && Unwrapped(() => Bind(s, null)).Type.IsUnknown;
+    bool Unsaid(Syntax s) => s.Kind == SyntaxKind.Name ? locals.TryGetValue(s.Text, out var v) && v.Type.IsUnknown : Unwrapped(() => Bind(s, null)).Type.IsUnknown;
 
     T Unwrapped<T>(Func<T> bind) {
         var saved = wrapping;

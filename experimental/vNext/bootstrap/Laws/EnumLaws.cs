@@ -106,6 +106,28 @@ public static unsafe class EnumLaws {
         }
     }
 
+    /// <summary>The words that begin an item or a lineage are names like any other where a name stands.</summary>
+    [Law("enums/words-as-names")]
+    public static void WordsAsNames() {
+        var c = Good("""
+            module B
+            export struct Y { state: u32 from: u32 set: u32 retired: u32 enum: u32 }
+            export enum Words: u32 { state = 0 tick = 1 set = 2 from = 3 retired = 4 enum = 5 last = 6 from first }
+            export fn two(w: Words, y: &Y) -> u32 {
+              match w {
+                state { return y.state }
+                tick, set { return 2 }
+                from, last { return y.from }
+                retired, enum { return 4 }
+              }
+              return y.set
+            }
+            """);
+        var words = (Ty.Enum)c.Modules["B"].Interface.Type("Words")!;
+        Assert.Equal("state tick set from retired enum last", string.Join(' ', words.Values.Select(v => v.Name)), "the names");
+        Assert.Equal("first", string.Join(' ', words.Values.SelectMany(v => v.Was)), "and the one lineage");
+    }
+
     /// <summary>The subject of a match is read once: another thread may change the word between two arms.</summary>
     [Law("enums/match-reads-once")]
     public static void ReadsOnce() {

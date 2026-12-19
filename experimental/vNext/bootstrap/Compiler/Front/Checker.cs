@@ -264,15 +264,14 @@ public sealed partial class Checker {
         }
         var retired = new List<(string, Span)>();
         foreach (var r in block.All(SyntaxKind.Retired)) {
-            foreach (var n in item == SyntaxKind.EnumValue ? [(Text: NameOf(r, 1) ?? "", r.Token(TokenKind.Name, 1)?.Span ?? r.Span)] : r.All(SyntaxKind.Name).Select(n => (n.Text, n.Span))) {
-                if (n.Text.Length == 0) {
-                    continue;
-                }
-                if (keys.TryGetValue(n.Text, out var other)) {
-                    Error("F002", n.Item2, $"'{n.Text}' is retired and also {other}; a retired name is never used again", Stand(r.Span, ""));
+            // An enum's retired value stands alone, with its number; fields and members are listed.
+            var gone = item == SyntaxKind.EnumValue ? new[] { r.Token(TokenKind.Name, 1)?.Span ?? default } : r.All(SyntaxKind.Name).Select(n => n.Span);
+            foreach (var span in gone.Where(n => n.Length > 0)) {
+                if (keys.TryGetValue(Text(span), out var other)) {
+                    Error("F002", span, $"'{Text(span)}' is retired and also {other}; a retired name is never used again", Stand(r.Span, ""));
                 } else {
-                    keys.Add(n.Text, "a retired name");
-                    retired.Add((n.Text, n.Item2));
+                    keys.Add(Text(span), "a retired name");
+                    retired.Add((Text(span), span));
                 }
             }
         }

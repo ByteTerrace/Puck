@@ -184,11 +184,28 @@ public static unsafe class TypeLaws {
 
     // ---- images that disagree (spec/image.md §5)
 
-    static void Bound(Compiled importer, string from, Compiled target, string to) {
+    /// <summary>Binds one compile's image to another's, by the stub's own map and by its C# model: what the stub says, 0 or the number of a PKM code.</summary>
+    static uint Bound(StubCode stub, StoreDirectory store, Compiled importer, string from, Compiled target, string to) {
         var slots = importer.Modules[from].Code!.Imports.Select(i => new CodeSlot(1, i.Ordinal)).ToArray();
         var plan = Plans.Slice with { Code = new CodeEntry[] { new(importer.Modules[from].Image, slots), new(target.Modules[to].Image, Seq<CodeSlot>.Empty) } };
+        store.Put(importer.Products.Concat(target.Products));
+        var bytes = plan.Encode();
+        (uint Refusal, nint Mapping) said;
+        fixed (byte* p = bytes) {
+            said = stub.Map((nint)p);
+        }
+        if (said.Refusal == 0) {
+            stub.Unmap(said.Mapping);
+        }
         var objects = ProductLaws.Objects(importer, target);
-        Formats.Binding.Check(plan, d => Pkm.Decode(objects(d)));
+        var model = 0u;
+        try {
+            Formats.Binding.Check(plan, d => Pkm.Decode(objects(d)));
+        } catch (Refusal r) {
+            model = uint.Parse(r.Code[3..], System.Globalization.CultureInfo.InvariantCulture);
+        }
+        Assert.Equal(model, said.Refusal, $"the stub's map and its model on {from} bound to {to}");
+        return said.Refusal;
     }
 
     /// <summary>
@@ -197,22 +214,22 @@ public static unsafe class TypeLaws {
     /// </summary>
     [Law("types/old-interface")]
     public static void OldInterface() {
+        using var store = new StoreDirectory();
+        using var stub = new StubCode(store.Path, 16 << 20);
+        uint Binds(Compiled importer, string from, Compiled target, string to) => Bound(stub, store, importer, from, target, to);
         var grown = Vk.Replace("flags: u32 waits", "flags: u64 more: u64 waits", StringComparison.Ordinal);
         var (old, next) = (Good(Vk, Queue, Drawing), Good(grown, Queue, Drawing));
-        Bound(old, "Drawing", old, "Queue");
-        Bound(next, "Drawing", next, "Queue");
+        Assert.Equal((0u, 0u), (Binds(old, "Drawing", old, "Queue"), Binds(next, "Drawing", next, "Queue")), "images of one build");
         Assert.Equal(old.Modules["Queue"].Code!.Exports[0].Signature, next.Modules["Queue"].Code!.Exports[0].Signature, "the signature alone cannot tell");
-        Assert.Refuses("PKM22", () => Bound(old, "Drawing", next, "Queue"), "an importer built before the struct grew");
-        Assert.Refuses("PKM22", () => Bound(next, "Drawing", old, "Queue"), "an importer built after it");
+        Assert.Equal(22u, Binds(old, "Drawing", next, "Queue"), "an importer built before the struct grew");
+        Assert.Equal(22u, Binds(next, "Drawing", old, "Queue"), "an importer built after it");
         // A struct inside the struct, of a module that neither image calls, and a name of an enum as well.
         const string top = "module Top\nimport Vk\nexport struct Box { one: Vk.Semaphore }\n", keeps = "module Keeps\nimport Top\nexport fn keep(b: &Top.Box) { b.one.value = 1 }\n", uses = "module Uses\nimport Top\nimport Keeps\nexport fn use(b: &Top.Box) { Keeps.keep(&b) }\n";
         var (one, two) = (Good(Vk, top, keeps, uses), Good(Vk.Replace("value: u64 stages", "value: u32 stages", StringComparison.Ordinal), top, keeps, uses));
-        Bound(one, "Uses", one, "Keeps");
-        Assert.Refuses("PKM22", () => Bound(one, "Uses", two, "Keeps"), "a struct two modules away");
+        Assert.Equal((0u, 22u), (Binds(one, "Uses", one, "Keeps"), Binds(one, "Uses", two, "Keeps")), "a struct two modules away");
         const string kind = "module Kinds\nexport enum Kind: u32 { a = 1 b = 2 }\n", gives = "module Gives\nimport Kinds\nexport fn give() -> Kinds.Kind { return Kinds.Kind.b }\n", takes = "module Takes\nimport Gives\nimport Kinds\nexport fn take() -> bool { return Gives.give() == Kinds.Kind.b }\n";
         var (a, b) = (Good(kind, gives, takes), Good(kind.Replace("b = 2", "b = 3", StringComparison.Ordinal), gives, takes));
-        Bound(a, "Takes", a, "Gives");
-        Assert.Refuses("PKM22", () => Bound(a, "Takes", b, "Gives"), "an enum's name with another number");
+        Assert.Equal((0u, 22u), (Binds(a, "Takes", a, "Gives"), Binds(a, "Takes", b, "Gives")), "an enum's name with another number");
     }
 
     // ---- what is refused
@@ -228,7 +245,9 @@ public static unsafe class TypeLaws {
     /// <summary>A module that did not check is told of once: what names its types says nothing more.</summary>
     [Law("types/broken-import")]
     public static void BrokenImport() {
-        var c = Compile(new Session(), false, Vk.Replace("value: u64 stages", "value: u46 stages", StringComparison.Ordinal), Queue, Drawing);
+        const string passes = "module Passes\nimport Vk\nimport Queue\nexport fn go(s: &Vk.Submit) -> u64 { return Queue.signals(&s, 1) }\n";
+        Good(Vk, Queue, passes);
+        var c = Compile(new Session(), false, Vk.Replace("value: u64 stages", "value: u46 stages", StringComparison.Ordinal), Queue, Drawing, passes);
         Assert.Equal("N001 s0.puck", string.Join(' ', c.Diagnostics.Select(d => $"{d.Code} {d.Source.Path}")), "only the module with the slip is refused");
     }
 

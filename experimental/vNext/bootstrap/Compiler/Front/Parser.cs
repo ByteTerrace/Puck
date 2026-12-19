@@ -366,9 +366,9 @@ public sealed class Parser {
         return true;
     }
 
-    /// <summary><c>from a, b</c>: the earlier names of what stands before it. A field named <c>from</c> has its colon after it.</summary>
+    /// <summary><c>from a, b</c>: the earlier names of what stands before it. What is itself named <c>from</c> has a colon or a number after it.</summary>
     void Lineage(string what) {
-        if (!Is("from") || KindAt(1) == TokenKind.Colon) {
+        if (!Is("from") || KindAt(1) is TokenKind.Colon or TokenKind.Assign) {
             return;
         }
         var l = Mark();

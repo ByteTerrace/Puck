@@ -549,7 +549,7 @@ public sealed partial class Checker {
         if (a.Type.IsUnknown) {
             return a;
         }
-        if (a.Type is Ty.Enum e && scalar.IsInt) {
+        if (a.Type is Ty.Enum e && scalar != PType.Ptr) {
             a = a is Literal known ? new Literal(e.Number, known.Lanes) { Range = known.Range } : new Retyped(e.Number, a) { Range = a.Range };
         }
         if (scalar.IsFloat) {

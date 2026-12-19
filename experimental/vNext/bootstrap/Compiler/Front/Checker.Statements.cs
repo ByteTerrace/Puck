@@ -406,6 +406,9 @@ public sealed partial class Checker {
                 if (of!.Find(n.Text) is not { } value) {
                     var near = Nearest.To(n.Text, of.Values.Select(v => v.Name).Where(v => !seen.Contains(v)));
                     Error("N010", n.Span, $"{of} has no '{n.Text}'" + (near is null ? "" : $"; did you mean '{near}'?"), near is null ? Stand(arm.Span, "") : Replace(n.Span, near));
+                    if (near is not null) {
+                        seen.Add(near);  // meant here, so not missed
+                    }
                 } else if (!seen.Add(n.Text)) {
                     Error("N002", n.Span, $"'{n.Text}' has an arm already; each name has one", Stand(arm.Span, ""));
                 } else {
