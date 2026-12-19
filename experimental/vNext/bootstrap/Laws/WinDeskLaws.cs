@@ -193,6 +193,63 @@ public static class WinDeskLaws {
         desk.Close();
     }
 
+    /// <summary>
+    /// Slice step 4 on Windows: the installed slice through the real stub, moved by a seat's stick and seen on the screen. The
+    /// stick comes as raw events in the node's ring, after the arrow keys the law holds (Win/Driven.puck, added to Win), so it needs
+    /// no pad; step4/windows-pad is the same with one that XInput reads, through Win as it is.
+    /// </summary>
+    [Law("step4/windows", Slow = true, Most = 144)]  // two nodes, the stub and the slice compiled
+    public static void Step4() {
+        const string Polled = "  poll_pads(os)\n", After = "  store(ptr, os + events, null)\n";
+        var added = File.ReadAllText(Path.Combine(Paths.Root, "bootstrap", "Laws", "Win", "Driven.puck")).ReplaceLineEndings("\n");
+        var node = new Compiler.Session().Compile([.. MappedModules.Sources("src/node", "src/std", "src/os", "src/gpu")
+            .Select(s => s.Path.EndsWith("win.puck", StringComparison.Ordinal) ? new Compiler.Source(s.Path, s.Text.Replace(Polled + After, Polled + "  driven(os, before)\n" + After, StringComparison.Ordinal) + added) : s)], true);
+        Assert.True(node.Succeeded, string.Join("\n", node.Diagnostics));
+        Assert.True(node.Modules["Win"].Image != MappedModules.Node.Value.Modules["Win"].Image && node.Modules["Gpu"].Image == MappedModules.Node.Value.Modules["Gpu"].Image,
+            "only Win is the law's own");
+        using var desk = WinDesk.Slice(through: node);
+        Moves(desk, () => desk.Key(0x27, true), () => desk.Key(0x27, false));
+    }
+
+    static void Moves(WinDesk desk, Action right, Action let) {
+        (long X, long Y)[] Seen() => [.. desk.Log.Where(l => l.StartsWith("frames: 300 ", StringComparison.Ordinal))
+            .Select(l => l[(l.IndexOf(" pos ", StringComparison.Ordinal) + 5)..l.IndexOf(';', l.IndexOf(" pos ", StringComparison.Ordinal))].Split(' '))
+            .Select(p => (long.Parse(p[0], System.Globalization.CultureInfo.InvariantCulture), long.Parse(p[1], System.Globalization.CultureInfo.InvariantCulture)))];
+        bool Next(int more) {
+            var from = Seen().Length;
+            return desk.Wait(() => Seen().Length >= from + more, 20_000);
+        }
+        Assert.True(Next(1), $"the slice presents; the log: {Last(desk)}");
+        desk.Activate();
+        var still = Seen()[^1];
+        right();
+        Assert.True(Next(2), "frames keep coming");
+        var moved = Seen()[^1];
+        let();
+        Assert.True(Next(3), "and after the stick is let go");
+        var (rest, end) = (Seen()[^2], Seen()[^1]);
+        Console.WriteLine($"pos {string.Join(", ", Seen().Select(p => $"{p.X / 65536.0:F3} {p.Y / 65536.0:F3}"))}");
+        Assert.Equal((0L, 0L), still, "at rest before the stick moves");
+        // a push of 1000 / 32767 moves it 0.0012 a tick, 0.37 between two reports
+        Assert.True(moved.X is > 16384 and < 65536 && moved.Y == 0, $"the shape goes right with the stick: {moved.X / 65536.0:F3} {moved.Y / 65536.0:F3}");
+        // Let go it all but stops: the slice's vel * drag is rounded to the nearest 1/65536, so 4 of them stay 4 and it creeps
+        // 1200 between two reports for ever, where the push moved it 24,000.
+        Assert.True(end.X - rest.X is >= 0 and <= 1500 && end.Y == 0, $"and all but stops once the stick is let go: {rest}, then {end}");
+        desk.Close();
+    }
+
+    /// <summary>step4/windows with a pad plugged in, read by XInput, and unplugged with its stick held.</summary>
+    [Law("step4/windows-pad", Slow = true, Most = 128)]  // the node, the stub and the slice compiled
+    public static void Step4Pad() {
+        using var desk = WinDesk.Slice();
+        WinDesk.Pad? pad = null;
+        try {
+            Moves(desk, () => (pad = new WinDesk.Pad()).Set(lx: 1000), () => pad!.Dispose());
+        } finally {
+            pad?.Dispose();
+        }
+    }
+
     /// <summary>The slice's frame dragged by its corner for two seconds: the window follows and frames keep coming.</summary>
     [Law("os-win/resizing", Slow = true, Most = 128)]  // the node, the stub and the slice compiled
     public static void Resizing() {

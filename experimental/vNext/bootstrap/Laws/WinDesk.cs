@@ -94,9 +94,9 @@ public sealed unsafe partial class WinDesk : IDisposable {
     }
 
     /// <summary>The installed slice, as a player starts it: the Scheduler ticks it and gpu presents it.</summary>
-    public static WinDesk Slice(Compiled? other = null) {
+    public static WinDesk Slice(Compiled? other = null, Compiled? through = null) {
         Needs();
-        var node = MappedModules.Node.Value;
+        var node = through ?? MappedModules.Node.Value;
         var plan = node.Worlds.Single(w => w.World == "Windows").Plan;
         var slice = other ?? Slices.First;
         var world = slice.Worlds.Single().Plan;
