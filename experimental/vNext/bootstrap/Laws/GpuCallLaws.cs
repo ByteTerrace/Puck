@@ -1,0 +1,220 @@
+using System.Globalization;
+using System.Text;
+using Puck.Formats;
+
+namespace Puck.Laws;
+
+/// <summary>
+/// What the GPU modules ask of Vulkan, call for call and byte for byte, over the node's own window code (src/node/frames.puck) and a stand-in for
+/// the driver (GpuStandIn.cs): opening, pacing, two frame programs switched while frames present, resizes, swapchains the driver calls
+/// suboptimal or out of date, a view that is not the screen, and the end. The sessions are recorded in spec/vectors/calls: an edit that should
+/// change nothing changes no line, and one that should shows a reviewer which calls it changed.
+/// </summary>
+public static unsafe class GpuCallLaws {
+    /// <param name="Frames">How many frames the session has.</param>
+    /// <param name="Written">Whether the recording has its calls, or only their count and digest.</param>
+    sealed record Session(string Name, string Shows, GpuStandIn.Machine Machine, int Frames, bool Written) {
+        /// <summary>The window's size from a frame on.</summary>
+        public IReadOnlyDictionary<int, (uint, uint)> Sizes { get; init; } = new Dictionary<int, (uint, uint)>();
+        /// <summary>The frames at which the scene changes, so that its frame program is prepared beside the one drawn.</summary>
+        public int[] Switches { get; init; } = [];
+        /// <summary>Whether it ends with views that are not the screen, read back.</summary>
+        public bool Views { get; init; }
+    }
+
+    static readonly Session[] Sessions = [
+        new("timed", "every extension, and first pixels in a clock of the surface's own that a second swapchain's fail to keep to", new() {
+            Timing = true, Rate = (60000UL << 32) | 1001, OffGridFrom = 4,
+            Acquires = new Dictionary<int, int> { [27] = -1000001004, [31] = 2, [35] = 1000001003 }, Presents = new Dictionary<int, int> { [20] = 1000001003, [21] = 1000001003, [38] = -1000001004 },
+        }, 52, true) { Sizes = new Dictionary<int, (uint, uint)> { [10] = (960, 540) }, Switches = [14, 44], Views = true },
+        new("bare", "no optional extension: no clock, no cycle, and swapchains retired by the timeline", new() { Optional = false, Statistics = false, AnySize = true, Images = 2, Formats = [43], Presents = new Dictionary<int, int> { [6] = -1000001004 } }, 14, true),
+        new("waited", "present_wait2 alone says when presents took effect, and nothing says the cycle", new() { Interval = 0 }, 340, false) { Sizes = new Dictionary<int, (uint, uint)> { [60] = (800, 450), [130] = (1024, 600) }, Switches = [40, 90, 200] },
+        new("moded", "the display mode's cycle (Os), and a driver that calls each swapchain suboptimal until it is replaced", new() {
+            Interval = 0, Rate = (60000UL << 32) | 1001, Acquires = Enumerable.Range(100, 6).ToDictionary(i => i, _ => 1000001003), Presents = Enumerable.Range(100, 6).ToDictionary(i => i, _ => 1000001003),
+        }, 340, false),
+        new("variable", "a variable display whose clock is now_ns's own", new() { Timing = true, Domain = 1, Interval = ulong.MaxValue }, 340, false) { Sizes = new Dictionary<int, (uint, uint)> { [150] = (1600, 900) } },
+        new("fixed", "a fixed display over many frames, its first pixels' clock lost at the third swapchain", new() { Timing = true, OffGridFrom = 2 }, 640, false) {
+            Sizes = new Dictionary<int, (uint, uint)> { [200] = (960, 540), [320] = (1280, 720), [400] = (640, 360) }, Switches = [64, 250],
+        },
+    ];
+
+    const int Area = 0;                          // the os block begins the area Frames is given (src/node/frames.puck)
+
+    /// <summary>The slice's frame program, and one whose first two passes draw a frame resource across a barrier, as the slice's shaders would.</summary>
+    static (byte[] Slice, byte[] Resource, byte[][] Shaders) Programs() {
+        var (vertex, fragment) = (SpirVLaws.Shader("shape", "draw_vertex"), SpirVLaws.Shader("shape", "draw_fragment"));
+        var frame = Laws.Slice.Frame();
+        var slice = frame with { Passes = frame.Passes.Select(p => p with { Vertex = Digest.Of(vertex), Fragment = Digest.Of(fragment) }).ToArray() };
+        var constants = new ByteWriter();
+        foreach (var x in new float[] { 0, 0, .5f, 0, 1, 0, 1, .5f, .5f, .5f, 0, 0, 1, 1 }) {
+            constants.F32(x);
+        }
+        var start = (uint)slice.Constants.Length;
+        PushSource[] From(uint at) => [new(PushSource.Constant, 0, 2, at, 0), new(PushSource.Constant, 8, 1, at + 8, 0), new(PushSource.Constant, 16, 4, at + 12, 0)];
+        var draw = slice.Passes[0];
+        var resource = slice with {
+            Resources = new FrameResource[] {
+                new(1, TexelFormat.Rgba8Unorm, 64, 48, 0, Usage.ColorTarget | Usage.CopySource | Usage.Sampled, 0), new(1, TexelFormat.Depth32Float, 64, 48, 0, Usage.DepthTarget, 1),
+                new(2, 0, 0, 0, 4096, Usage.Storage, 2), new(1, TexelFormat.Rgba16Float, 32, 32, 0, Usage.ColorTarget | Usage.Storage, 0),
+            },
+            Passes = new FramePass[] {
+                draw with { Target = 0, Clear = new float[] { 1, 0, 0, 1 }, Push = From(start) },
+                draw with { Target = 0, Load = 1, Push = From(start + 28), Barriers = new FrameBarrier[] { new(0, Access.ColorWrite, Access.ColorWrite), new(1, Access.None, Access.DepthWrite), new(2, Access.StorageWrite, Access.StorageRead) } },
+                draw with { Load = 2, Barriers = new FrameBarrier[] { new(0, Access.ColorWrite, Access.SampledRead), new(0, Access.SampledRead, Access.CopyRead), new(3, Access.CopyWrite, Access.StorageWrite) } },
+            },
+            Constants = [.. slice.Constants, .. constants.ToArray()],
+        };
+        return (slice.Encode(), resource.Encode(), [vertex, fragment]);
+    }
+
+    /// <summary>Runs a session, and gives what was called and said with the law's marks between.</summary>
+    static GpuStandIn Run(Session session) {
+        var s = new GpuStandIn(session.Machine);
+        try {
+            var (slice, resource, shaders) = Programs();
+            foreach (var shader in shaders) {
+                s.Serve(shader);
+            }
+            nint[] programs = [s.Serve(slice), s.Serve(resource)];
+            var schema = s.Room(Plans.Slice.PresentSchema.Bytes);
+            var area = s.Room((int)s.Call("Frames", "room"));
+            var region = Region(s);
+            s.Rung = () => s.Call("Frames", "swapchain", s.Table, area);
+            void Size((uint Width, uint Height) size) {
+                s.Window = size;
+                *(ulong*)(area + Area) = ((ulong)size.Width << 32) | size.Height;
+            }
+            Size((1280, 720));
+            *(ulong*)(area + Area + 8) = session.Machine.Rate;
+            s.Lines.Add("open");
+            Assert.Equal(1L, s.Call("Frames", "open", s.Table, area) & 1, "the window opens");
+            var number = 1;
+            for (var f = 1; f <= session.Frames; f++) {
+                if (session.Written) {
+                    s.Lines.Add($"frame {f}");
+                }
+                if (session.Sizes.TryGetValue(f, out var size)) {
+                    Size(size);
+                }
+                if (session.Switches.Contains(f)) {
+                    number++;
+                }
+                s.Apart(() => s.Call("Frames", "platform", s.Table, area, 0));
+                Publish(region, (ulong)f);
+                var origin = 1_000_000_000L - 16_666_667;
+                s.Call("Frames", "frame", s.Table, area, number, region, schema, programs[(number - 1) % 2], 16, 60, origin);
+                s.Clock += 300_000;                        // what the node does between
+                s.Apart(() => s.Call("Frames", "swapchain", s.Table, area));
+            }
+            if (session.Views) {
+                Views(s, area, region);
+            }
+            s.Lines.Add("close");
+            s.Call("Frames", "ended", area);
+            s.Call("Frames", "ended", area);
+            Assert.Equal(1L, s.Call("Frames", "finish", s.Table, area, 0, 2) & 1, "the window closes");
+            return s;
+        } catch {
+            s.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>A present region (spec/layout.md §10) of two fixed, its slots' schema the slice's.</summary>
+    static nint Region(GpuStandIn s) {
+        var r = s.Room(64 + (3 * 128));
+        for (var k = 0; k < 3; k++) {
+            Plans.Slice.PresentSchema.Bytes.CopyTo(new Span<byte>((void*)(r + 64 + (128 * k) + 16), 32));
+        }
+        return r;
+    }
+
+    /// <summary>Publishes tick t: the place it moves from, and to.</summary>
+    static void Publish(nint region, ulong t) {
+        var slot = region + 64 + (128 * (nint)(t % 3));
+        (*(ulong*)slot, *(ulong*)(slot + 8), *(uint*)(slot + 52)) = (t, t, t > 1 ? 1u : 0);
+        (*(long*)(slot + 64), *(long*)(slot + 72)) = ((long)(t - 1) * 655, -(long)(t - 1) * 327);
+        (*(long*)(slot + 80), *(long*)(slot + 88)) = ((long)t * 655, -(long)t * 327);
+        *(ulong*)region = (t << 2) | (t % 3);
+    }
+
+    static void Views(GpuStandIn s, nint area, nint region) {
+        var gpu = area + 4096;
+        s.Lines.Add("view");
+        Assert.Equal(16L, s.Call("Gpu", "offscreen", s.Table, gpu, 256, 128), "an offscreen target");
+        Assert.Equal(16L, s.Call("Gpu", "begin_view", s.Table, gpu), "a view begins");
+        Assert.Equal(0L, s.Call("Gpu", "execute", s.Table, gpu, 1, region, (40 << 16) + 32768, 16), "the program with a resource is recorded");
+        Assert.Equal(0L, s.Call("Gpu", "copy_resource", s.Table, gpu, 1, 0, Access.CopyRead), "its resource is copied out");
+        Assert.True(s.Call("Gpu", "end_view", s.Table, gpu) != 0, "the pixels are mapped");
+    }
+
+    /// <summary>
+    /// The recording: a line for each call the first time it is made just so, with a number, and the numbers alone where the same call comes again.
+    /// </summary>
+    static string Text(Session session, GpuStandIn s) {
+        var t = new StringBuilder($"session {session.Name}: {session.Shows}\n");
+        if (!session.Written) {
+            var calls = s.Lines.Where(l => l.StartsWith("vk", StringComparison.Ordinal)).ToList();
+            t.Append(CultureInfo.InvariantCulture, $"{calls.Count} calls, sha256 {Digest.Of(Encoding.UTF8.GetBytes(string.Join('\n', s.Lines)))}\n");
+            foreach (var line in s.Lines.Where(l => l.StartsWith("log ", StringComparison.Ordinal))) {
+                t.Append(line).Append('\n');
+            }
+            return t.ToString();
+        }
+        var numbers = new Dictionary<string, int>(StringComparer.Ordinal);
+        var again = new List<int>();
+        void Again() {
+            if (again.Count > 0) {
+                t.Append("again ").AppendJoin(' ', again).Append('\n');
+                again.Clear();
+            }
+        }
+        foreach (var line in s.Lines) {
+            if (!line.StartsWith("vk", StringComparison.Ordinal)) {
+                Again();
+                t.Append(line).Append('\n');
+            } else if (numbers.TryGetValue(line, out var n)) {
+                again.Add(n);
+            } else {
+                Again();
+                numbers.Add(line, numbers.Count + 1);
+                t.Append(CultureInfo.InvariantCulture, $"{numbers.Count} {line}\n");
+            }
+        }
+        Again();
+        foreach (var who in s.Names.GroupBy(n => n.Split(' ')[0])) {
+            t.Append($"asked of the {who.Key} by name: {string.Join(' ', who.Select(n => n.Split(' ')[1]))}\n");
+        }
+        return t.ToString();
+    }
+
+    public static string Directory => Path.Combine(Paths.Vectors, "calls");
+    const string Header = """
+        # What the engine asks of Vulkan in six sessions over a stand-in for the driver, call for call (src/gpu, src/node/frames.puck).
+        # A call is written the first time it is made just so, with a number, and 'again' gives the numbers of those that come again.
+        # {offset=word} gives each 32-bit word of a structure that is not zero, both in hexadecimal, and #n its size, so every byte
+        # is here; offset: gives what a pointer points to. 'wait' is the frame thread's, in ns, and 'log' a line the node logs. A
+        # session of hundreds of frames has the digest of all its lines. Law: gpu/calls; --write-vectors writes it.
+
+        """;
+
+    public static string Recorded() => Header + string.Concat(Sessions.Select(x => {
+        using var s = Run(x);
+        return "\n" + Text(x, s);
+    }));
+
+    /// <summary>The six sessions against spec/vectors/calls/sessions.txt, at the first line that differs.</summary>
+    [Law("gpu/calls")]
+    public static void Calls() {
+        var (want, got) = (File.ReadAllText(Path.Combine(Directory, "sessions.txt")).ReplaceLineEndings("\n").Split('\n'), Recorded().Split('\n'));
+        for (var i = 0; i < Math.Max(want.Length, got.Length); i++) {
+            var (a, b) = (i < want.Length ? want[i] : "(the end)", i < got.Length ? got[i] : "(the end)");
+            if (a != b) {
+                var session = want.Take(i + 1).LastOrDefault(l => l.StartsWith("session ", StringComparison.Ordinal)) ?? "the header";
+                var at = want.Take(i + 1).LastOrDefault(l => l.StartsWith("frame ", StringComparison.Ordinal) || l is "open" or "view" or "close");
+                throw new LawFailure($"line {i + 1}, in {session.Split(':')[0]}, {at}: recorded '{a}', and now '{b}'; if the change is meant, write it with --write-vectors");
+            }
+        }
+        Console.WriteLine($"calls: {want.Length} lines in {Sessions.Length} sessions");
+    }
+}

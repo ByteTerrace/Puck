@@ -377,6 +377,8 @@ clock is preferred where one is offered.
 
 ## Vectors
 
+[`calls/`](vectors/README.md#calls): what the executor asks of Vulkan, call for call and byte for byte, in six sessions over a stand-in for the
+driver (`gpu/calls`).
 [`frame/`](vectors/README.md#frame): the slice's frame program, the same after the colour edit, and the refusals. The slice's two shaders as PIR text are in
 `bootstrap/Pir/fixtures/shape.pir` (`spec/pir.md` §7); the vectors name their SPIR-V by stand-in digests on purpose: they pin the frame
 program's format, whatever the SPIR-V back end gives. `FRM01` is checked with modules that each

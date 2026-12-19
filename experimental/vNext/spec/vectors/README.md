@@ -279,6 +279,14 @@ Of [frame.md](../frame.md): a recorded table: one device's present timing report
 |---|---|---|
 | `turing-dwm.txt` | every line | IMAGE_FIRST_PIXEL_OUT reports as an RTX 2060 (Turing, driver 621.47) gave them for a window under DWM, recorded by gpu-win/present's first session at fd31ddd513 on 2026-12-18: Windows 11 Pro 10.0.26300, Dell S2722DGM at 2560x1440 on a 60 Hz desktop (165 Hz panel), NVIDIA's global profile with G-SYNC on for fullscreen and windowed; the surface said fixed. |
 
+### calls
+
+Of [frame.md](../frame.md): a recording: what the engine asks of Vulkan over a stand-in for the driver.
+
+| Vector | Expect | Shows |
+|---|---|---|
+| `sessions.txt` | every line | What the engine asks of Vulkan in six sessions over a stand-in for the driver, call for call (src/gpu, src/node/frames.puck). |
+
 ### budget
 
 Of [budget.md](../budget.md): laws alone: the budget section's bytes are in every plan vector.

@@ -143,7 +143,7 @@ public static unsafe class OsLinuxLaws {
 
     static string Conv => Native.Platform == Convention.Win64 ? "win64" : "sysv";
 
-    static string HostPir => $$"""
+    internal static string HostPir => $$"""
         module host
 
         extern @host_log {{Conv}} "test" "host_log" (ptr, u64) -> () effect node
