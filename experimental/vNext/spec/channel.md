@@ -63,6 +63,10 @@ installed release (law `stub/silent-channel`).
 Nor is the server's word for a length taken: an object longer than its manifest line says is refused before a byte of it is kept
 (`PKM20`), and a manifest or certificate, which no line sizes, at 1 MiB (law `stub/lying-length`).
 
+An object already in the store is taken for one only while its bytes hash to its name. A launch that meets one missing or damaged
+fetches it again and replaces it, whether or not the channel has a new head; with no channel to ask it refuses `PKM20` (law
+`stub/damaged-objects`).
+
 The store flushes each temporary file before installing an object or named record. On Linux it also calls
 [fsync(2)](https://man7.org/linux/man-pages/man2/fsync.2.html) on the destination directory and `tmp` after
 the move, and on the parent of each new directory. A failed directory flush fails the write. The Linux law

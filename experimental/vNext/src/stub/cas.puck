@@ -63,7 +63,7 @@ fn ensure(root: ptr) -> bool {
   return true
 }
 
-// Whether the store holds the object named by the 32 bytes at name.
+// Whether the store has a file for the object named by the 32 bytes at name, whole or not: only open_object says it is whole.
 export fn has(root: ptr, name: ptr) -> bool {
   let path = stack(1024)
   object_path(root, name, path)

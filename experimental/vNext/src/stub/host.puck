@@ -101,6 +101,25 @@ export fn set_channel(server: ptr) { store(ptr, address(state) + 32, server) }
 
 fn store_root() -> ptr { return load(ptr, address(state)) }
 
+// An object of the store, fetched again from the channel when it is missing or damaged (Http.open).
+export fn open(root: ptr, digest: ptr, view: ptr, length: ptr) -> u32 {
+  return Http.open(load(ptr, address(state) + 32), root, digest, Http.object_most(), view, length)
+}
+
+// The plan's code mapped (Map.map); an image that is missing or damaged (20) is fetched again first, when the channel has it.
+export fn map_code(root: ptr, plan: ptr, out: ptr) -> u32 {
+  let refusal = Map.map(root, plan, out)
+  if refusal != 20 { return refusal }
+  let view = stack(8)
+  let length = stack(8)
+  for i in 0..Plan.code_count(plan) bound 4096 {
+    let name = Plan.image_of(plan, Plan.entry_at(plan, i))
+    if u64(name) == 0 or open(root, name, view, length) != 0 { return 20 }
+    Cas.drop(load(ptr, view))
+  }
+  return Map.map(root, plan, out)
+}
+
 // 0 log: one line to the node's log, here standard output, and its newline. One thread writes at a time, so a line is whole beside every
 // other, whatever its length and whatever standard output is; a short one is also one write, since a driver may write there too.
 fn log(bytes: ptr, count: u64) {
@@ -139,11 +158,13 @@ fn object(digest: ptr, length: ptr) -> ptr {
 // 4 fetch: makes an object present and verified (0), 1 the channel lacks it (or no server is set), 2 its bytes did
 // not hash to its name, 3 a network failure or a refused response.
 fn fetch(digest: ptr) -> u32 {
-  if Cas.has(store_root(), digest) { return 0 }
-  let server = load(ptr, address(state) + 32)
-  if u64(server) == 0 { return 1 }
-  let code = Http.object(server, store_root(), digest, Http.object_most(), 0)
-  if code == 0 { return 0 }
+  let view = stack(8)
+  let length = stack(8)
+  let code = open(store_root(), digest, view, length)
+  if code == 0 {
+    Cas.drop(load(ptr, view))
+    return 0
+  }
   if code == 404 { return 1 }
   if code == 9 { return 2 }
   return 3
@@ -165,15 +186,14 @@ fn release(view: ptr) { Cas.drop(view) }
 fn map(plan: ptr, handle: ptr) -> u32 {
   let view = stack(8)
   let length = stack(8)
-  let code = Cas.open_object(store_root(), plan, view, length)
-  if code != 0 { return 20 }
+  if open(store_root(), plan, view, length) != 0 { return 20 }
   let bytes = load(ptr, view)
   if Plan.check(bytes, load(u64, length), Os.platform()) != 0 {
     Cas.drop(bytes)
     return 21
   }
   let mapping = stack(8)
-  let refusal = Map.map(store_root(), bytes, mapping)
+  let refusal = map_code(store_root(), bytes, mapping)
   if refusal != 0 {
     Cas.drop(bytes)
     return refusal

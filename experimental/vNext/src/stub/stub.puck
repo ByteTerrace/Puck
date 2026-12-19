@@ -742,11 +742,10 @@ fn rewrite(root: ptr, record: ptr, count: u64, lines: ptr, n: u32) -> bool {
 // SHA-384, std.P384).
 fn verified(signed: ptr, count: u64, signature: ptr, key: ptr) -> bool { return P384.verify(signed, count, signature, key) }
 
-// Fetches an object of at most most bytes into the store unless it is there: 0, 120 for bytes that do not hash to its name or
-// are more (PKM20), 200 when the channel gave none.
-fn present(root: ptr, server: ptr, accepted_name: ptr, most: u64) -> u32 {
-  if Cas.has(root, accepted_name) { return 0 }
-  let code = Http.object(server, root, accepted_name, most, 0)
+// Opens an object of at most most bytes (Http.open), fetched unless the store has it whole: 0 with its bytes at view and their
+// count at length, 120 for bytes that do not hash to its name or are more (PKM20), 200 when the channel gave none.
+fn present(root: ptr, server: ptr, accepted_name: ptr, most: u64, view: ptr, length: ptr) -> u32 {
+  let code = Http.open(server, root, accepted_name, most, view, length)
   if code == 0 { return 0 }
   if code == 9 or code == 12 { return 120 }
   return 200
@@ -755,11 +754,10 @@ fn present(root: ptr, server: ptr, accepted_name: ptr, most: u64) -> u32 {
 // Step 2 of spec/release.md §3 for a parsed manifest m (its text at text): its certificate fetched by its name, signed by
 // the stub's root (REL11), listing the channel (REL12), not expired (REL13), and both signatures verifying (REL14).
 fn check_signer(root: ptr, server: ptr, text: ptr, m: ptr) -> u32 {
-  let fetched = present(root, server, m + 56, Http.text_most())
-  if fetched != 0 { return fetched }
   let view = stack(8)
   let length = stack(8)
-  if Cas.open_object(root, m + 56, view, length) != 0 { return 120 }
+  let fetched = present(root, server, m + 56, Http.text_most(), view, length)
+  if fetched != 0 { return fetched }
   let cert = load(ptr, view)
   let lines = Os.reserve(65536)
   let c = stack(512)
@@ -804,10 +802,9 @@ fn accept(root: ptr, server: ptr, latest: ptr, size: u64, last: ptr, last_sequen
         reached = true
         break
       }
-      if present(root, server, parent, Http.text_most()) != 0 { return 15 }
       let view = stack(8)
       let length = stack(8)
-      if Cas.open_object(root, parent, view, length) != 0 { return 15 }
+      if present(root, server, parent, Http.text_most(), view, length) != 0 { return 15 }
       let text = load(ptr, view)
       let walked = Os.reserve(1048576)
       var refusal = Release.manifest(text, load(u64, length), walked, 65536, platform_name(), older)
@@ -860,11 +857,10 @@ fn closure(root: ptr, server: ptr, latest: ptr, lines: ptr, m: ptr) -> u32 {
       if not Bytes.unhex(digest, latest + at, 32) { return 120 }
       let size_text = wrap(at + 65)
       let bytes = Bytes.number(latest + size_text, wrap(start + length - size_text))
-      let fetched = present(root, server, digest, bytes)
-      if fetched != 0 { return fetched }
       let view = stack(8)
       let got = stack(8)
-      if Cas.open_object(root, digest, view, got) != 0 { return 120 }
+      let fetched = present(root, server, digest, bytes, view, got)
+      if fetched != 0 { return fetched }
       Cas.drop(load(ptr, view))
       if load(u64, got) != bytes { return 120 }
     }
@@ -1140,9 +1136,10 @@ fn launch_installed(root: ptr, server: ptr, trial: bool, recorded: bool, plays: 
     say("refused REL17: the install record's sequence line must be 'sequence <n>'\n")
     return 1
   }
+  if u64(server) != 0 { Host.set_channel(server) }
   let view = stack(8)
   let length = stack(8)
-  if Cas.open_object(root, manifest, view, length) != 0 {
+  if Host.open(root, manifest, view, length) != 0 {
     say("refused PKM20: the accepted manifest is not in the store, verified\n")
     return 1
   }
@@ -1155,7 +1152,6 @@ fn launch_installed(root: ptr, server: ptr, trial: bool, recorded: bool, plays: 
     say("refused: the manifest names no node plan for this platform\n")
     return 1
   }
-  if u64(server) != 0 { Host.set_channel(server) }
   // Each replay, checked before anything is written (spec/release.md §4): a refused one leaves the record as it was.
   let playing = stack(3200)
   for p in 0..played bound 16 {
@@ -1350,7 +1346,7 @@ fn launch(root: ptr, given: ptr, manifest: ptr, named: ptr, sequence: u64, first
     var bytes = given
     var size: u64 = 256
     if u64(given) == 0 or ordinal > 0 {
-      if Cas.open_object(root, current, view, length) != 0 {
+      if Host.open(root, current, view, length) != 0 {
         say("refused PKM20: the node plan ")
         say_hex(current, 32)
         say(" is not in the store, verified\n")
@@ -1375,7 +1371,7 @@ fn launch(root: ptr, given: ptr, manifest: ptr, named: ptr, sequence: u64, first
       return 1
     }
     let mapping = stack(8)
-    let refusal = Map.map(root, bytes, mapping)
+    let refusal = Host.map_code(root, bytes, mapping)
     if refusal != 0 {
       if refusal == 100 { say("refused: the OS refused the map's pages\n") }
       if refusal == 101 {
