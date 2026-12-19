@@ -7,11 +7,12 @@ namespace Puck.Compiler.X64;
 public readonly record struct Home(bool InRegister, int Number);
 
 /// <summary>
-/// Linear-scan register allocation (Poletto and Sarkar, TOPLAS 1999) over intervals from a liveness analysis. A register
-/// is one interval, from its first live point to its last, without splitting; one that lives across a call takes only a
-/// register calls preserve. When none is free, the interval with the least use for its length goes to the frame, where
-/// the emitter reaches it through x86's memory operands and the four scratch registers no interval is given
-/// (rax, rdx, r10, r11; xmm14 and xmm15).
+/// Linear-scan register allocation (Poletto and Sarkar, TOPLAS 1999) over live ranges that have holes (Wimmer and Franz, <i>Linear Scan
+/// Register Allocation on SSA Form</i>, CGO 2010), without splitting: a register lives in one place all its life. First the registers a
+/// move joins become one where they are never alive together, the most often run move first (the coalescing of Chaitin, 1982, on ranges),
+/// so what a loop carries, its next value and what it leaves are one register and no move. One that lives across a call takes only a
+/// register calls preserve. When none is free, what is used least for its length goes to the frame, where the emitter reaches it through
+/// x86's memory operands and the four scratch registers nothing is given (rax, rdx, r10, r11; xmm14 and xmm15).
 /// </summary>
 public static class Allocator {
     static readonly Gpr[] Volatile = [Gpr.Rcx, Gpr.Rsi, Gpr.Rdi, Gpr.R8, Gpr.R9];
@@ -19,80 +20,164 @@ public static class Allocator {
     static readonly Gpr[] Preserved = [Gpr.Rbx, Gpr.R12, Gpr.R13, Gpr.R14, Gpr.R15];
     const int FloatRegisters = 14;
 
+    /// <summary>
+    /// When a register, or several that became one, holds a value: ranges in order, each from a time to the one before another. The
+    /// operation n reads at 2n and writes at 2n + 1, so a result may take the register of an operand that ends there.
+    /// </summary>
     sealed class Interval(int register) {
         public int Register { get; } = register;
-        public int Start { get; set; } = int.MaxValue;
-        public int End { get; set; } = -1;
+        public List<(int From, int To)> Ranges { get; private set; } = [];
+        public int Start => Ranges[0].From;
+        public int End => Ranges[^1].To;
         public double Uses { get; set; }
         public bool CrossesCall { get; set; }
         /// <summary>Registers it would save a move by taking: an argument's place, or the one it is copied from.</summary>
         public List<int> Hints { get; } = [];
         public List<int> Copies { get; } = [];
-        public double Weight => Uses / (End - Start + 1);
-        public void Cover(int at) {
-            Start = Math.Min(Start, at);
-            End = Math.Max(End, at);
+        public double Weight => Uses / (End - Start);
+
+        /// <summary>Adds a range before all the others, or that runs into the first. Until <see cref="Finish"/> they are last first.</summary>
+        public void Open(int from, int to) {
+            if (Ranges.Count > 0 && Ranges[^1].From <= to) {
+                Ranges[^1] = (Math.Min(from, Ranges[^1].From), Math.Max(to, Ranges[^1].To));
+            } else {
+                Ranges.Add((from, to));
+            }
+        }
+
+        /// <summary>The first range begins here, where its value is made; a value nothing reads still needs its place.</summary>
+        public void Begin(int at) {
+            if (Ranges.Count > 0 && Ranges[^1].From <= at && at < Ranges[^1].To) {
+                Ranges[^1] = (at, Ranges[^1].To);
+            } else {
+                Ranges.Add((at, at + 1));
+            }
+        }
+
+        public void Finish() => Ranges.Reverse();
+
+        public bool Covers(int from, int to) => Ranges.Exists(r => r.From <= from && r.To >= to);
+
+        public bool Meets(Interval other) {
+            for (var (i, j) = (0, 0); i < Ranges.Count && j < other.Ranges.Count;) {
+                var (a, b) = (Ranges[i], other.Ranges[j]);
+                if (a.To <= b.From) {
+                    i++;
+                } else if (b.To <= a.From) {
+                    j++;
+                } else {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>Takes in one that is never alive with it.</summary>
+        public void Join(Interval other) {
+            var all = new List<(int From, int To)>();
+            foreach (var r in Ranges.Concat(other.Ranges).OrderBy(r => r.From)) {
+                if (all.Count > 0 && all[^1].To == r.From) {
+                    all[^1] = (all[^1].From, r.To);
+                } else {
+                    all.Add(r);
+                }
+            }
+            Ranges = all;
+            Uses += other.Uses;
+            CrossesCall |= other.CrossesCall;
+            Hints.AddRange(other.Hints);
+            Copies.AddRange(other.Copies);
         }
     }
 
     public sealed record Result(Home[] Homes, int Slots, Gpr[] Saved);
 
     public static Result Allocate(MachineFunction f) {
-        var intervals = Intervals(f);
+        var (intervals, moves) = Intervals(f);
+        var one = Joined(f, intervals, moves);
         var homes = new Home[f.IsFloat.Count];
         var slots = 0;
         var saved = new SortedSet<Gpr>();
         // A SHA round reads xmm0 whatever its operands are, so a function that packs leaves it to the emitter.
-        var floats = f.IsPacked.Contains(true) ? Enumerable.Range(1, FloatRegisters - 1) : Enumerable.Range(0, FloatRegisters);
+        var floats = f.IsPacked.Contains(true) ? Enumerable.Range(1, FloatRegisters - 1).ToArray() : [.. Enumerable.Range(0, FloatRegisters)];
+        int[] preserved = [.. Preserved.Select(r => (int)r)], all = [.. Volatile.Select(r => (int)r), .. preserved];
         Home Spilled(int register) => new(false, (slots += f.IsPacked[register] ? 2 : 1) - 1);
         foreach (var isFloat in new[] { false, true }) {
-            var active = new List<Interval>();
-            var owner = new Dictionary<int, Interval>();
-            foreach (var i in intervals.Where(i => i.End >= 0 && f.IsFloat[i.Register] == isFloat).OrderBy(i => i.Start).ThenBy(i => i.Register)) {
-                foreach (var done in active.Where(a => a.End < i.Start).ToList()) {
-                    active.Remove(done);
-                    owner.Remove(homes[done.Register].Number);
+            // What each register holds now or will hold again, after a hole.
+            var held = new List<Interval>[16];
+            foreach (var r in isFloat ? floats : all) {
+                held[r] = [];
+            }
+            foreach (var i in intervals.Where(i => one[i.Register] == i.Register && i.Ranges.Count > 0 && f.IsFloat[i.Register] == isFloat).OrderBy(i => i.Start).ThenBy(i => i.Register)) {
+                var allowed = isFloat ? i.CrossesCall ? [] : floats : i.CrossesCall ? preserved : all;
+                foreach (var r in allowed) {
+                    held[r].RemoveAll(h => h.End <= i.Start);
                 }
-                IEnumerable<int> Allowed(Interval x) => isFloat ? x.CrossesCall ? [] : floats
-                    : (x.CrossesCall ? Preserved : [.. Volatile, .. Preserved]).Select(r => (int)r);
-                var free = Allowed(i).Where(r => !owner.ContainsKey(r)).ToList();
-                var wanted = i.Hints.Concat(i.Copies.Where(c => homes[c].InRegister && f.IsFloat[c] == isFloat && intervals[c].End >= 0 && intervals[c].Start <= i.Start).Select(c => homes[c].Number)).Where(free.Contains).ToList();
+                var free = allowed.Where(r => !held[r].Exists(i.Meets)).ToList();
                 if (free.Count > 0) {
-                    Take(i, wanted.Count > 0 ? wanted[0] : free[0]);
+                    var wanted = i.Hints.Concat(i.Copies.Select(c => one[c]).Where(c => homes[c].InRegister && f.IsFloat[c] == isFloat && intervals[c].Ranges.Count > 0 && intervals[c].Start <= i.Start).Select(c => homes[c].Number));
+                    Take(wanted.Where(free.Contains).Append(free[0]).First());
                     continue;
                 }
-                var allowed = Allowed(i).ToHashSet();
-                var victim = active.Where(a => allowed.Contains(homes[a.Register].Number)).OrderBy(a => a.Weight).ThenBy(a => a.Register).FirstOrDefault();
-                if (victim is null || victim.Weight >= i.Weight) {
+                // The register whose holders are worth least, all that stand in the way of this one together.
+                var (least, register) = (i.Weight, -1);
+                foreach (var r in allowed) {
+                    var worth = held[r].Where(i.Meets).Sum(h => h.Weight);
+                    if (worth < least) {
+                        (least, register) = (worth, r);
+                    }
+                }
+                if (register < 0) {
                     homes[i.Register] = Spilled(i.Register);
                     continue;
                 }
-                var register = homes[victim.Register].Number;
-                active.Remove(victim);
-                owner.Remove(register);
-                homes[victim.Register] = Spilled(victim.Register);
-                Take(i, register);
-
-                void Take(Interval x, int r) {
-                    homes[x.Register] = new Home(true, r);
-                    owner[r] = x;
-                    active.Add(x);
-                    if (!isFloat && Preserved.Contains((Gpr)r)) {
-                        saved.Add((Gpr)r);
-                    }
+                foreach (var h in held[register].Where(i.Meets).ToList()) {
+                    held[register].Remove(h);
+                    homes[h.Register] = Spilled(h.Register);
                 }
+                Take(register);
+
+                void Take(int r) {
+                    homes[i.Register] = new Home(true, r);
+                    held[r].Add(i);
+                }
+            }
+        }
+        for (var r = 0; r < homes.Length; r++) {
+            homes[r] = homes[one[r]];
+            if (!f.IsFloat[r] && homes[r].InRegister && Preserved.Contains((Gpr)homes[r].Number) && intervals[r].Ranges.Count > 0) {
+                saved.Add((Gpr)homes[r].Number);
             }
         }
         return new Result(homes, slots, [.. saved]);
     }
 
+    /// <summary>Which register each one became: itself, or the one it was joined to.</summary>
+    static int[] Joined(MachineFunction f, Interval[] intervals, List<(int To, int From, double Weight)> moves) {
+        var one = Enumerable.Range(0, intervals.Length).ToArray();
+        int Of(int r) {
+            while (one[r] != r) {
+                r = one[r] = one[one[r]];
+            }
+            return r;
+        }
+        foreach (var (to, from, _) in moves.OrderByDescending(m => m.Weight)) {
+            var (x, y) = (intervals[Of(to)], intervals[Of(from)]);
+            if (x != y && f.IsFloat[x.Register] == f.IsFloat[y.Register] && f.IsPacked[x.Register] == f.IsPacked[y.Register] && !x.Meets(y)) {
+                x.Join(y);
+                one[y.Register] = x.Register;
+            }
+        }
+        for (var r = 0; r < one.Length; r++) {
+            one[r] = Of(r);
+        }
+        return one;
+    }
+
     // ---- liveness
 
-    /// <summary>
-    /// Each register's interval. Operation n reads at 2n and writes at 2n + 1, so a result may take the register of an
-    /// operand that ends there; the emitter reads every operand before it writes a result.
-    /// </summary>
-    static Interval[] Intervals(MachineFunction f) {
+    /// <summary>Each register's interval, and every move from one to another with how often it runs.</summary>
+    static (Interval[] Intervals, List<(int To, int From, double Weight)> Moves) Intervals(MachineFunction f) {
         var ops = f.Operations;
         var count = f.IsFloat.Count;
         var intervals = Enumerable.Range(0, count).Select(i => new Interval(i)).ToArray();
@@ -159,36 +244,47 @@ public static class Allocator {
                 }
             }
         }
-        for (var b = 0; b < blocks; b++) {
+        var moves = new List<(int, int, double)>();
+        for (var b = blocks - 1; b >= 0; b--) {
             var weight = Math.Pow(8, Math.Min(depth[b], 6));
-            for (var r = 0; r < count; r++) {
-                if ((liveIn[b][r / 64] >> r % 64 & 1) != 0) {
-                    intervals[r].Cover(2 * starts[b]);
-                }
-                if ((liveOut[b][r / 64] >> r % 64 & 1) != 0) {
-                    intervals[r].Cover(2 * End(b) - 1);
+            var (from, to) = (2 * starts[b], 2 * End(b));
+            for (var w = 0; w < words; w++) {
+                for (var left = liveOut[b][w]; left != 0; left &= left - 1) {
+                    intervals[64 * w + System.Numerics.BitOperations.TrailingZeroCount(left)].Open(from, to);
                 }
             }
-            for (var i = starts[b]; i < End(b); i++) {
-                foreach (var u in ops[i].Uses.Where(u => u.IsRegister)) {
-                    intervals[u.Register].Cover(2 * i);
-                    intervals[u.Register].Uses += weight;
-                }
+            for (var i = End(b) - 1; i >= starts[b]; i--) {
                 foreach (var d in ops[i].Defines) {
-                    intervals[d].Cover(2 * i + 1);
+                    intervals[d].Begin(2 * i + 1);
                     intervals[d].Uses += weight;
                 }
+                foreach (var u in ops[i].Uses) {
+                    if (u.IsRegister) {
+                        intervals[u.Register].Open(from, 2 * i + 1);
+                        intervals[u.Register].Uses += weight;
+                    }
+                }
                 Hint(ops[i], intervals);
+                if (ops[i].Code == Code.Moves) {
+                    for (var k = 0; k < ops[i].Defines.Length; k++) {
+                        if (ops[i].Uses[k].IsRegister) {
+                            moves.Add((ops[i].Defines[k], ops[i].Uses[k].Register, weight));
+                        }
+                    }
+                }
             }
         }
-        foreach (var (op, i) in ops.Select((o, i) => (o, i)).Where(x => x.o.Code == Code.Call)) {
-            foreach (var v in intervals.Where(v => v.Start < 2 * i && v.End > 2 * i + 1)) {
-                v.CrossesCall = true;
-            }
-            // The address a call goes through is read after its arguments are placed, from r11.
-            _ = op;
+        foreach (var i in intervals) {
+            i.Finish();
         }
-        return intervals;
+        for (var i = 0; i < ops.Count; i++) {
+            if (ops[i].Code == Code.Call) {
+                foreach (var v in intervals) {
+                    v.CrossesCall |= v.Covers(2 * i, 2 * i + 2);
+                }
+            }
+        }
+        return (intervals, moves);
     }
 
     static ulong[][] Sets(int blocks, int words) => [.. Enumerable.Range(0, blocks).Select(_ => new ulong[words])];
