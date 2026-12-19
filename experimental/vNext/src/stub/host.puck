@@ -98,19 +98,9 @@ export fn set_channel(server: ptr) { store(ptr, address(state) + 32, server) }
 fn store_root() -> ptr { return load(ptr, address(state)) }
 
 // 0 log: one line to the node's log, here standard output.
-// The line and its end go out in one write, so two threads' lines never run together: a pipe takes up to 4096 bytes whole
-// (pipe(7), PIPE_BUF). A longer line goes out in parts of that.
 fn log(bytes: ptr, count: u64) {
-  let whole = stack(4096)
-  var at: u64 = 0
-  while sat(count - at) > 4095 bound 1048576 {
-    Os.out(bytes + at, 4096)
-    at = wrap(at + 4096)
-  }
-  let rest = min(sat(count - at), 4095)
-  Bytes.copy(whole, bytes + at, rest)
-  store(u8, whole + rest, 10)
-  Os.out(whole, rest + 1)
+  Os.out(bytes, count)
+  Os.out("\n", 1)
 }
 
 // 1 now_ns: monotonic nanoseconds.
