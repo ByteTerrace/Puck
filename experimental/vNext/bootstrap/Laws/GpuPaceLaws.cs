@@ -42,6 +42,8 @@ public static unsafe class GpuPaceLaws {
             *(uint*)(Chain(k) + O("c_state")) = 1;
             *(uint*)(Chain(k) + O("c_clock")) = timing ? 1000208000u : 0;
             *(uint*)(At + O("current")) = k;
+            // build's settle: the new swapchain's first frames are not judged
+            *(ulong*)(At + O("pacer") + O("p_judge")) = *(ulong*)(At + O("present_id")) + (ulong)O("settle_frames");
         }
 
         public uint Trust(uint k) => *(uint*)(Display(k) + O("d_trust"));
@@ -305,14 +307,17 @@ public static unsafe class GpuPaceLaws {
                 flips[id] = flip;
                 lastFlip = flip;
                 most = Math.Max(most, flips.Count(f => f.Key < id && f.Value > now) );
-                // present_wait2 for n - 2: the frame thread waits until it flipped; that return is the clock when it waited
-                if (id > 2 && flips[id - 2] > now) {
-                    now = flips[id - 2] + (ulong)random.Next(50_000, 400_000);
-                    b.Completed(0, id - 2, now);
+                // present_wait2 for n - 2 (n - 1 while the pacer knows no cycle, as present_frame waits): the frame thread waits
+                // until it flipped; that return is the clock when it waited
+                var ago = b.Cycle == 0 ? 1UL : 2UL;
+                if (id > ago && flips[id - ago] > now) {
+                    now = flips[id - ago] + (ulong)random.Next(50_000, 400_000);
+                    b.Completed(0, id - ago, now);
                 }
             }
             var gaps = starts.Zip(starts.Skip(1)).Select(p => p.Second - p.First).ToList();
             var worst = gaps.Skip(2).Select((g, i) => (g, i: i + 4)).OrderByDescending(x => x.g).First();
+            Console.WriteLine($"startup-paced first gaps: {string.Join(" ", gaps.Take(8).Select(g => $"{g / 1e6:F2}"))}");
             Console.WriteLine($"startup-paced ({(mode == 0 ? "no mode cycle, provisional from the first returns" : $"mode cycle {mode / 1e6:F3} ms")}): starts {gaps.Skip(2).Min() / 1e6:F3} to {worst.g / 1e6:F3} ms apart (the longest before frame {worst.i}), at most {most} waiting behind the screen, paced cycle {b.Cycle / 1e6:F3} ms, clock {b.Clock}");
             Assert.True(worst.g < Refresh * 3 / 2, $"{(mode == 0 ? "no mode cycle" : "with the mode's cycle")}: no start skipped to drain a queue: {worst.g / 1e6:F3} ms before frame {worst.i}");
             Assert.True(most <= 1, $"{(mode == 0 ? "no mode cycle" : "with the mode's cycle")}: at most one present waits behind the one on screen ({most})");

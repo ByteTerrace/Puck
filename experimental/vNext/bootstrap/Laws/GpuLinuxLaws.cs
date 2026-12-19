@@ -243,6 +243,8 @@ public static unsafe class GpuLinuxLaws {
             var shown = 0;
             var handoverFrames = new List<int>();
             var handed = 0u;
+            var diag = new List<string>();
+            var sources = new Dictionary<uint, int>();
             for (var f = 0; f < Frames; f++) {
                 Volatile.Write(ref frame, f);
                 // the frame thread waits for its start, as the node's does (frames.puck): the pacer, not the wait for n - 2, paces
@@ -257,6 +259,16 @@ public static unsafe class GpuLinuxLaws {
                 var now = System.Diagnostics.Stopwatch.GetTimestamp();
                 gaps.Add((now - last) * 1000.0 / System.Diagnostics.Stopwatch.Frequency);
                 last = now;
+                {
+                    var gid = *(ulong*)(s.Gpu + 136);
+                    var row = s.Gpu + 22016 + (nint)((gid & 63) * 128);
+                    var parts = string.Join(" ", Enumerable.Range(0, 7).Select(i => $"{*(uint*)(row + 16 + i * 4) / 1e6:F1}"));
+                    diag.Add($"f{f} id{gid} gap {gaps[^1]:F1} start {(*(ulong*)(row + 64)) / 1e6 % 100000:F3} skipped {*(uint*)(row + 72)} lead {*(uint*)(row + 76) / 1e6:F2} parts[{parts}] trust0x{*(uint*)(s.Gpu + 30208 + 48):x}");
+                    if (gid > 8) {
+                        var old = s.Gpu + 22016 + (nint)(((gid - 8) & 63) * 128);
+                        if (*(ulong*)old == gid - 8) { var src = *(uint*)(old + 80); sources[src] = sources.GetValueOrDefault(src) + 1; }
+                    }
+                }
                 var h = *(uint*)(s.Gpu + 212);
                 if (h != handed) {
                     handoverFrames.Add(f);
@@ -264,6 +276,10 @@ public static unsafe class GpuLinuxLaws {
                 }
             }
             var wall = (last - started) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+            Console.WriteLine("DIAG clock: " + string.Join(", ", sources.OrderBy(k => k.Key).Select(k => $"source {k.Key} for {k.Value} frames")));
+            for (var i = 0; i < diag.Count; i++) {
+                if (i < 16 || diag.Skip(Math.Max(0, i - 2)).Take(5).Any(d => double.Parse(d.Split(" gap ")[1].Split(' ')[0], System.Globalization.CultureInfo.InvariantCulture) > 25)) { Console.WriteLine("DIAG " + diag[i]); }
+            }
             Thread.Sleep(200);          // the worker retires what the last frames released
             Volatile.Write(ref quit, 1);
             worker.Join();

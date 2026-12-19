@@ -198,7 +198,7 @@ const p_clear: u64 = 64        // u32: 1 once a frame of this swapchain waited b
 const p_late: u64 = 68         // u32: how many did
 const p_goal: u64 = 72         // u64: the lead the costs ask for, which p_lead moves to
 const p_done: u64 = 80         // u64: the newest present known to have taken effect (a present_wait2 for it returned)
-const p_measured: u64 = 88     // u64: the cycle present_wait2's returns measure (the median of p_gaps), 0 until 8 are in
+const p_measured: u64 = 88     // u64: the cycle present_wait2's returns measure (the median of p_gaps, provisional from the first), 0 until one is in
 const p_mode: u64 = 96         // u64: the display mode's cycle (Os), where Vulkan says none; 0 not known
 const p_gapped: u64 = 104      // u32: how many intervals p_gaps has had
 const p_prior: u64 = 112       // u64: the present whose return came last
@@ -1072,7 +1072,8 @@ export fn took_effect(gpu: ptr, c: ptr, id: u64, at: u64) -> u32 {
       let n = load(u32, p + p_gapped)
       store(u32, p + p_gaps + u64(n & 15) * 4, u32(gap))
       store(u32, p + p_gapped, wrap(n + 1))
-      if n >= 7 { store(u64, p + p_measured, median_gap(p, min(wrap(n + 1), 16))) }
+      // provisional from the first interval, so the pacer keeps a cycle from the third frame and never fills the queue first
+      store(u64, p + p_measured, median_gap(p, min(wrap(n + 1), 16)))
     }
   }
   store(u64, p + p_prior, id)
@@ -1634,29 +1635,32 @@ fn present_frame(host: Host, gpu: ptr) -> u32 {
   if r == 1000001003 { suboptimal_(gpu, c) }
   // Present n - 2 bounds the queue where pace has not emptied it. A retired swapchain may not be waited on (vkWaitForPresent2KHR:
   // "the non-retired swapchain on which an image was queued"): its presents are bounded by their fences, for the worker.
-  if (feats & 1) != 0 and id > 2 {
-    let back = gpu + pacing + (wrap(id - 2) & 15) * 16
-    if load(u64, back) == wrap(id - 2) and load(u32, back + 8) == k {
+  // While no cycle is known frames start at once, so present n - 1 bounds it, one deep: the first two returns then give a
+  // provisional cycle, and the queue the pacer takes over holds one present, not two to drain (gpu/startup-paced).
+  let ago: u64 = if paced_cycle(gpu) == 0 then 1 else 2
+  if (feats & 1) != 0 and id > ago {
+    let back = gpu + pacing + (wrap(id - ago) & 15) * 16
+    if load(u64, back) == wrap(id - ago) and load(u32, back + 8) == k {
       let info = stack(32)
       zero(info, 32)
       store(u32, info, 1000480002)
-      store(u64, info + 16, wrap(id - 2))
+      store(u64, info + 16, wrap(id - ago))
       store(u64, info + 24, timeout)
       let waited = wait_present2(f(gpu, e_wait_present2), d, load(u64, c + c_handle), info)
       spent(host, gpu, mine + k_wait)
       store(i32, mine + k_waited, waited)
-      // One that waited returned when present n - 2 took effect: a time for the pacer's clock (source b) where it reads them.
+      // One that waited returned when that present took effect: a time for the pacer's clock (source b) where it reads them.
       if waited == 0 {
         if u64(load(u32, mine + k_wait)) >= blocked {
-          let why = took_effect(gpu, c, wrap(id - 2), host.now_ns())
+          let why = took_effect(gpu, c, wrap(id - ago), host.now_ns())
           if why >= 1 and why <= 3 { distrusted(host, gpu, wrap(why + 256)) }
         }
-        else { store(u64, gpu + pacer + p_done, max(load(u64, gpu + pacer + p_done), wrap(id - 2))) }
+        else { store(u64, gpu + pacer + p_done, max(load(u64, gpu + pacer + p_done), wrap(id - ago))) }
       }
       if waited == 0 {
         let o = load(u32, gpu + observations)
         let at = gpu + observed + u64(o & 63) * 16
-        store(u64, at, wrap(id - 2))
+        store(u64, at, wrap(id - ago))
         store(u64, at + 8, host.now_ns())
         store(u32, gpu + observations, wrap(o + 1))
       }
