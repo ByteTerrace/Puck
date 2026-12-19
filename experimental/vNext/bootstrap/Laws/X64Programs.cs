@@ -8,8 +8,9 @@ namespace Puck.Laws;
 /// <summary>
 /// Random programs, run by the reference interpreter and as emitted code over the same memory (differential testing,
 /// McKeeman 1998): structured control, calls, vectors, more values alive than there are registers; and, in the half that is
-/// node code, buffers of 1 to 256 bytes, read and written in place and by the functions they are given to. Each program runs
-/// once as it is and once with every call watched for a register it loses.
+/// node code, buffers of 1 to 256 bytes, read and written in place and by the functions they are given to. A quarter is the shapes a
+/// back end makes something of (<see cref="Generator.Shape"/>). Each program runs once as it is and once with every call watched for a
+/// register it loses.
 /// </summary>
 public static class X64Programs {
     sealed class Generator(Random rng) {
@@ -17,6 +18,9 @@ public static class X64Programs {
         readonly StringBuilder sb = new();
         readonly List<(string Name, string Type)> scope = [];
         readonly List<(string Name, string[] Params, string[] Results)> helpers = [];
+        /// <summary>What was computed and may be computed again, and the greatest value of each counter; both where they are visible.</summary>
+        readonly List<(string Type, string Text)> written = [];
+        readonly List<(string Name, string Type, int Most)> counters = [];
         int next, depth, budget;
         /// <summary>Whether the program is node code, and whether the function being written has <c>%self</c>.</summary>
         readonly bool node = rng.Next(2) == 0;
@@ -30,6 +34,9 @@ public static class X64Programs {
             var n = Fresh();
             Line($"%{n} = {rhs}");
             scope.Add((n, type));
+            if (!rhs.StartsWith("load", StringComparison.Ordinal) && !rhs.StartsWith("stack", StringComparison.Ordinal)) {
+                written.Add((type, rhs));
+            }
             return n;
         }
 
@@ -65,8 +72,216 @@ public static class X64Programs {
         static bool IsInt(string t) => Element(t)[0] is 'i' or 'u';
         static bool IsFixed(string t) => Element(t).StartsWith("fixed", StringComparison.Ordinal);
 
+        /// <summary>
+        /// What code is mostly made of, and random operations seldom make: an address of a base, a scaled count and a constant; the same
+        /// thing computed again; a word of memory that one operation takes, with a write in between that may be of the same place, and
+        /// the result put back; constants that are powers of two or all ones; a loop that walks.
+        /// </summary>
+        void Shape() {
+            switch (rng.Next(9)) {
+                case 0 or 1: Address(); break;
+                case 2 when written.Count > 0: {
+                    var (type, text) = written[rng.Next(written.Count)];
+                    var w = text.Split(' ');
+                    Def(type, w is ["add.wrap" or "mul.wrap" or "and" or "or" or "xor" or "add" or "mul", _, _] && rng.Next(2) == 0 ? $"{w[0]} {w[2]}, {w[1].TrimEnd(',')}" : text);
+                    break;
+                }
+                case 3 or 4: Taken(); break;
+                case 5 or 6: Power(); break;
+                case 7 when depth < 3: Walk(); break;
+                default: Tested(); break;
+            }
+        }
+
+        /// <summary>An address inside memory there is, its count made as the front end makes them; null where no memory is at hand.</summary>
+        string? Address() {
+            var have = scope.Where(v => Buffer(v.Type) >= 16).ToList();
+            if (have.Count == 0) {
+                return null;
+            }
+            var (p, room) = have[rng.Next(have.Count)] is var chosen ? (chosen.Name, Buffer(chosen.Type)) : default;
+            var stride = new[] { 1, 2, 3, 4, 5, 8, 12, 16, 20, 24, 40, 64 }.Where(x => x < room).ToArray() is var fit ? fit[rng.Next(fit.Length)] : 1;
+            string count;
+            int most;
+            string type;
+            var near = counters.Where(c => c.Most * stride < room).ToList();
+            if (near.Count > 0 && rng.Next(4) != 0) {
+                (count, type, most) = near[^(1 + rng.Next(Math.Min(2, near.Count)))];
+            } else {
+                most = new[] { 0, 1, 3, 7, 15, 31 }.Where(m => m * stride < room).ToArray() is var masks ? masks[rng.Next(masks.Length)] : 0;
+                type = Pick("u8", "i32", "u32", "u64", "i64", "i16");
+                count = Def(type, $"and %{Value(type)}, %{Def(type, $"const {type} {most}")}");
+            }
+            switch (rng.Next(6)) {
+                case 0: {
+                    // Wraps past its type and back: only what is the width of an address may be carried past the wrap.
+                    var t = Pick("u8", "u64", "i64");
+                    var narrow = type == t ? count : Def(t, $"wrap {t}, %{count}");
+                    var (least, by) = (Int.Signed(Enum.Parse<IntType>(t, true)) ? Int.MinOf(Enum.Parse<IntType>(t, true)) : Int.MaxOf(Enum.Parse<IntType>(t, true)), rng.Next(1, 6));
+                    var far = Def(t, $"add.wrap %{narrow}, %{Def(t, $"const {t} {(least < 0 ? least : least - by + 1)}")}");
+                    (count, type) = (Def(t, $"add.wrap %{far}, %{Def(t, $"const {t} {(least < 0 ? least : by)}")}"), t);
+                    break;
+                }
+                case 1 when (most + 3) * stride < room: {
+                    var by = rng.Next(1, 4);
+                    var more = Def(type, $"{Pick("add", "add.wrap")} %{count}, %{Def(type, $"const {type} {by}")}");
+                    (count, most) = rng.Next(2) == 0 ? (more, most + by) : (Def(type, $"sub %{more}, %{Def(type, $"const {type} {by}")}"), most);
+                    break;
+                }
+                case 2 when Int.Signed(Enum.Parse<IntType>(type, true)): {
+                    // Counts back from the last one.
+                    p = Def($"stack{room - most * stride}", $"offset %{p} + {most * stride}");
+                    count = Def(type, $"sub %{count}, %{Def(type, $"const {type} {most}")}");
+                    room -= most * stride;
+                    most = 0;
+                    break;
+                }
+                default: break;
+            }
+            if (type is not ("u64" or "i64") && rng.Next(2) == 0) {
+                var wide = type[0] == 'u' ? "u64" : "i64";
+                (count, type) = (Def(wide, $"convert {wide}, %{count}"), wide);
+            }
+            var step = stride;
+            if (type is "u64" or "i64" or "u32" && rng.Next(2) == 0) {
+                // As the source writes it: the count times the size, and an address that many bytes on.
+                step = stride % 4 == 0 && rng.Next(2) == 0 ? 4 : 1;
+                var by = stride / step;
+                count = BitOperations.IsPow2(by) && rng.Next(2) == 0
+                    ? Def(type, $"shl %{count}, %{Def(type, $"const {type} {BitOperations.Log2((uint)by)}")}") : Def(type, $"{Pick("mul", "mul.wrap")} %{count}, %{Def(type, $"const {type} {by}")}");
+            }
+            var rest = room - most * stride;
+            var at = Def($"stack{rest}", $"index %{p}, %{count}, {step}");
+            if (rest > 8 && rng.Next(3) == 0) {
+                var past = rng.Next(1, Math.Min(rest, 17));
+                at = Def($"stack{rest - past}", $"offset %{at} + {past}");
+            }
+            return at;
+        }
+
+        /// <summary>A place in memory for a value of this type, in few enough spots that two often overlap.</summary>
+        (string Name, int At)? Place(string t) {
+            var have = scope.Where(v => Buffer(v.Type) >= Bytes(t)).ToList();
+            if (have.Count == 0) {
+                return null;
+            }
+            var (name, type) = have[^(1 + rng.Next(Math.Min(5, have.Count)))];
+            return (name, Math.Min(Buffer(type) - Bytes(t), 4 * rng.Next(4)));
+        }
+
+        void Taken() {
+            var t = Pick("u32", "u64", "i64", "u32", "u64", "i32", "u8", "u128", "i128", "u16");
+            if (rng.Next(3) == 0) {
+                Address();
+            }
+            if (Place(t) is not { } from) {
+                return;
+            }
+            var v = Def(t, $"load {t}, %{from.Name} + {from.At}");
+            var u = rng.Next(3) == 0 && Place(t) is { } second ? Def(t, $"load {t}, %{second.Name} + {second.At}") : Value(t);
+            switch (rng.Next(5)) {
+                case 0 when Pick("u32", "u8", "i64") is var other && Place(other) is { } to: Line($"store %{Value(other)}, %{to.Name} + {to.At}"); break;
+                case 1: Instruction(); break;
+                default: break;
+            }
+            string r;
+            if (t == "u64" && rng.Next(4) == 0) {
+                r = Def("u128", $"mul.wide %{(rng.Next(2) == 0 ? v : u)}, %{v}");
+                r = Def("u128", $"add.wrap %{r}, %{Def("u128", $"convert u128, %{(rng.Next(2) == 0 ? v : u)}")}");
+                r = Def("u64", $"wrap u64, %{r}");
+            } else if (rng.Next(5) == 0) {
+                var c = Def("bool", $"{Pick("eq", "ne", "lt", "le", "gt", "ge")} {(rng.Next(2) == 0 ? $"%{v}, %{u}" : $"%{u}, %{v}")}");
+                r = Def(t, $"select %{c}, %{u}, %{Value(t)}");
+            } else {
+                var op = Pick("add.wrap", "sub.wrap", "mul.wrap", "and", "or", "xor", "add.wrap", "min");
+                r = Def(t, $"{op} {(rng.Next(2) == 0 ? $"%{v}, %{u}" : $"%{u}, %{v}")}");
+            }
+            if (rng.Next(2) == 0) {
+                var to = rng.Next(3) == 0 && Place(t) is { } other ? other : from;
+                Line($"store %{r}, %{to.Name} + {to.At}");
+            }
+        }
+
+        void Power() {
+            var t = Pick("u32", "u64", "i32", "i64", "u8", "i8", "u16", "u128", "i128", "u64", "u32");
+            var kind = Enum.Parse<IntType>(t, true);
+            var one = BigInteger.One << rng.Next(Int.Width(kind));
+            var c = (rng.Next(5), Int.Signed(kind)) switch { (0, _) => one - 1, (1, _) => one + (one >> rng.Next(1, 4)), (2, true) => -one, (3, _) => (BigInteger.One << Math.Min(32, Int.Width(kind) - 1)) - 1, _ => one };
+            if (c > Int.MaxOf(kind)) {
+                c = Int.MinOf(kind) < 0 ? Int.MinOf(kind) : Int.MaxOf(kind);
+            }
+            var by = Def(t, $"const {t} {c}");
+            var op = Pick("mul.wrap", "mul.wrap", "mul.sat", "and", "div", "rem", "div", "rem", "add.wrap");
+            if (op is "div" or "rem" && (c.IsZero || c == -1)) {
+                op = "mul.wrap";
+            }
+            Def(t, op is "div" or "rem" || rng.Next(2) == 0 ? $"{op} %{Value(t)}, %{by}" : $"{op} %{by}, %{Value(t)}");
+        }
+
+        /// <summary>A branch on bits or a bound of a word, which is in memory when there is any.</summary>
+        void Tested() {
+            var t = Pick("u32", "u64", "u8", "i32", "i64");
+            var v = Place(t) is { } from ? Def(t, $"load {t}, %{from.Name} + {from.At}") : Value(t);
+            if (rng.Next(3) == 0) {
+                Instruction();
+            }
+            var mask = Def(t, $"const {t} {(rng.Next(2) == 0 ? 1 << rng.Next(7) : rng.Next(128))}");
+            var c = rng.Next(3) switch {
+                0 => Def("bool", $"{Pick("eq", "ne", "lt", "ge", "gt")} %{v}, %{mask}"),
+                1 => Def("bool", $"{Pick("eq", "ne", "gt")} %{Def(t, $"and %{v}, %{mask}")}, %{Def(t, $"const {t} 0")}"),
+                _ => Def("bool", $"{Pick("or", "and")} %{Def("bool", $"lt %{v}, %{mask}")}, %{Def("bool", $"{Pick("eq", "gt")} %{Value(t)}, %{v}")}"),
+            };
+            if (depth < 4) {
+                If(c);
+            }
+        }
+
+        /// <summary>A loop that reaches memory by its counter: the index, or a value it carries and steps.</summary>
+        void Walk() {
+            var (bound, name, result) = (rng.Next(1, 9), Fresh(), Fresh());
+            var type = Pick("u32", "u64", "i64");
+            var (carries, step, start) = (rng.Next(2) == 0, rng.Next(1, 3), rng.Next(0, 3));
+            if (carries) {
+                var first = Def(type, $"const {type} {start}");
+                Line($"%{result} = loop bound {bound} carry(%{name}: {type} = %{first}) -> ({type}) {{");
+            } else {
+                (type, step, start) = ("u32", 1, 0);
+                Line($"loop %{name} bound {bound} {{");
+            }
+            Nested(() => {
+                var most = start + (bound - 1) * step;
+                scope.Add((name, type));
+                counters.Add((name, type, most));
+                for (var n = rng.Next(1, 5); n > 0 && budget > 0; n--) {
+                    if (rng.Next(3) != 0) {
+                        Address();
+                    }
+                    Taken();
+                    budget--;
+                }
+                var go = rng.Next(3) == 0 ? $" while %{Value("bool")}" : "";
+                if (carries) {
+                    var next = Def(type, $"{Pick("add", "add.wrap")} %{name}, %{Def(type, $"const {type} {step}")}");
+                    if (rng.Next(3) == 0) {
+                        go = $" while %{Def("bool", $"lt %{next}, %{Def(type, $"const {type} {rng.Next(1, 12)}")}")}";
+                    }
+                    Line($"next %{next}{go}");
+                } else {
+                    Line($"next{go}");
+                }
+            });
+            Line("}");
+            if (carries) {
+                scope.Add((result, type));
+            }
+        }
+
         void Instruction() {
             budget--;
+            if (rng.Next(4) == 0) {
+                Shape();
+                return;
+            }
             var t = Scalar();
             switch (rng.Next(node ? 19 : 16)) {
                 case < 5 when IsFixed(t):
@@ -206,17 +421,19 @@ public static class X64Programs {
         string[] Types(int most) => [.. Enumerable.Range(0, rng.Next(0, most)).Select(_ => Scalar())];
 
         void Nested(Action body) {
-            var kept = scope.Count;
+            var (kept, again, steps) = (scope.Count, written.Count, counters.Count);
             depth++;
             body();
             depth--;
             scope.RemoveRange(kept, scope.Count - kept);
+            written.RemoveRange(again, written.Count - again);
+            counters.RemoveRange(steps, counters.Count - steps);
         }
 
         string End(string word, string[] types) => types.Length == 0 ? word : $"{word} {string.Join(", ", types.Select(t => "%" + Value(t)))}";
 
-        void If() {
-            var c = Value("bool");
+        void If(string? on = null) {
+            var c = on ?? Value("bool");
             var types = Types(4);
             var names = types.Select(_ => Fresh()).ToArray();
             Line($"{(names.Length == 0 ? "" : string.Join(", ", names.Select(n => "%" + n)) + " = ")}if %{c}{(names.Length == 0 ? "" : $" -> ({string.Join(", ", types)})")} {{");
@@ -233,14 +450,15 @@ public static class X64Programs {
             var types = Types(5);
             var inits = types.Select(Value).ToArray();
             var (names, inner) = (types.Select(_ => Fresh()).ToArray(), types.Select(_ => Fresh()).ToArray());
-            var index = rng.Next(2) == 0 ? Fresh() : null;
+            var (index, bound) = (rng.Next(2) == 0 ? Fresh() : null, rng.Next(1, 7));
             var head = names.Length == 0 ? "" : string.Join(", ", names.Select(n => "%" + n)) + " = ";
             var carry = names.Length == 0 ? "" : $" carry({string.Join(", ", inner.Select((n, i) => $"%{n}: {types[i]} = %{inits[i]}"))}) -> ({string.Join(", ", types)})";
-            Line($"{head}loop {(index is null ? "" : $"%{index} ")}bound {rng.Next(1, 7)}{carry} {{");
+            Line($"{head}loop {(index is null ? "" : $"%{index} ")}bound {bound}{carry} {{");
             Nested(() => {
                 scope.AddRange(inner.Zip(types));
                 if (index is not null) {
                     scope.Add((index, "u32"));
+                    counters.Add((index, "u32", bound - 1));
                 }
                 Block(rng.Next(1, 8));
                 Line(End("next", types) + (rng.Next(2) == 0 ? $" while %{Value("bool")}" : ""));
@@ -264,6 +482,11 @@ public static class X64Programs {
         void Function(string name, string[] ps, string[] rs, string effect, bool self) {
             (next, budget, memory) = (0, 60, self);
             scope.Clear();
+            written.Clear();
+            counters.Clear();
+            if (self) {
+                scope.Add(("self", "stack512"));
+            }
             var names = ps.Select(_ => Fresh()).ToArray();
             sb.Append($"\nfn @{name}({(memory ? "%self: ptr, " : "")}{string.Join(", ", names.Select((n, i) => $"%{n}: {Spelled(ps[i])}"))}) -> ({string.Join(", ", rs)}) effect {effect} {{\n");
             scope.AddRange(names.Zip(ps));

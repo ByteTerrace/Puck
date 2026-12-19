@@ -69,6 +69,8 @@ public sealed class Interpreter(Module module, byte[] memory) {
     void Step(Instr instr, Dictionary<string, BigInteger[]> env) {
         BigInteger[] V(Value v) => env[v.Name];
         void Set(Value v, BigInteger[] x) => env[v.Name] = x;
+        // An address is 64 bits and wraps as the processor's do (spec/pir.md §3.2).
+        int At(Value address, int offset) => (int)((V(address)[0] + offset) & ulong.MaxValue);
         switch (instr) {
             case Const c:
                 Set(c.Result, [.. c.Lanes.Select(bits => FromBits(c.Result.Type.Element, bits))]);
@@ -142,14 +144,14 @@ public sealed class Interpreter(Module module, byte[] memory) {
                 break;
             }
             case Load l: {
-                var at = (int)V(l.Address)[0] + l.Offset;
+                var at = At(l.Address, l.Offset);
                 var t = l.Result.Type;
                 var size = Size(t.Element);
                 Set(l.Result, [.. Enumerable.Range(0, t.Lanes).Select(k => Read(t.Element, at + k * size))]);
                 break;
             }
             case Store s: {
-                var at = (int)V(s.Address)[0] + s.Offset;
+                var at = At(s.Address, s.Offset);
                 var t = s.Stored.Type;
                 var size = Size(t.Element);
                 var v = V(s.Stored);
@@ -160,7 +162,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
             }
             case Atomic a: {
                 // One thread runs here, so each step is whole by itself.
-                var at = (int)V(a.Address)[0] + a.Offset;
+                var at = At(a.Address, a.Offset);
                 var (t, x) = (a.Result.Type, V(a.Operand)[0]);
                 var was = Read(t, at);
                 if (a.Op != AtomicOp.SwapIf || was == V(a.Expected!)[0]) {
@@ -192,7 +194,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
                 break;
             }
             case Offset o:
-                Set(o.Result, [V(o.Address)[0] + o.Bytes]);
+                Set(o.Result, [(V(o.Address)[0] + o.Bytes) & ulong.MaxValue]);
                 break;
             case Lookup l: {
                 var table = module.Tables.First(t => t.Name == l.Table);
@@ -200,7 +202,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
                 break;
             }
             case Indexed x:
-                Set(x.Result, [V(x.Address)[0] + V(x.Count)[0] * x.Stride]);
+                Set(x.Result, [(V(x.Address)[0] + V(x.Count)[0] * x.Stride) & ulong.MaxValue]);
                 break;
             case Puck.Pir.Call c: {
                 var results = Call(c.Callee, [.. c.Args.Select(V)]);
