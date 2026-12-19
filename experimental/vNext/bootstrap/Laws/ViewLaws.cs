@@ -64,6 +64,7 @@ public static class ViewLaws {
         ("R011", "export fn f(to: &[u8], at: u64, text: [u8]) { if at <= length(to) { let room = to[at..] for i in 0..length(text) bound 65536 { room[i] = text[i] } } }"),  // what Http.put did
         ("R011", "export fn f(v: &[u8]) { if length(v) >= 3 { store(u32, v, 1) } }"),
         ("R011", "export fn f(p: ptr, n: u64) -> u64 { return length(claim([u8], p, n)) }"), ("R011", "export fn f(p: ptr) -> u64 { return length(claim([u32], p, 1073741824)) }"),  // a view has 2^32 - 1 bytes at most
+        ("R008", "export fn f(v: [u32; 1073741824]) -> u64 { return size(v) }"),
         ("R012", "export fn f(v: [u8], a: u64, b: u64) -> u64 { if a <= length(v) and b <= length(v) { return length(v[a..b]) } return 0 }"),
         // what has no answer, and what leaves
         ("T032", "fn first(v: [u8]) -> u8? { if length(v) == 0 { return none } return v[0] }\nexport fn f(v: [u8]) -> u8 { let c = first(v) return c }"), ("T032", "fn f(n: u64?) -> u64 { return 0 }"),
