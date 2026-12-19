@@ -1033,7 +1033,14 @@ public static partial class StubLaws {
         return (store, m1, server, $"127.0.0.1:{port}");
     }
 
-    static InstallRecord RecordOf(string store) => InstallRecord.Parse(File.ReadAllText(Path.Combine(store, "install")));
+    /// <summary>
+    /// The record as the stub's own readers open it: shared with writers and with its replacement. The stub has a record it put in place open for
+    /// writing until the rename is flushed, so a reader that shares less is refused for that moment.
+    /// </summary>
+    static InstallRecord RecordOf(string store) {
+        using var reader = new StreamReader(Hold(Path.Combine(store, "install"), FileShare.ReadWrite | FileShare.Delete));
+        return InstallRecord.Parse(reader.ReadToEnd());
+    }
 
     /// <summary>The stub the laws run, and a second one, the release after it.</summary>
     static (string Hex, byte[] Bytes) StubA => (Hex(Digest.Of(File.ReadAllBytes(Linked.Value))), File.ReadAllBytes(Linked.Value));
