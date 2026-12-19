@@ -279,6 +279,12 @@ public static class X64Programs {
                 Line($"%{y} = convert u64, %{near}");
                 Line($"%{apart} = sub.wrap %{x}, %{y}");
                 scope.Add((apart, "u64"));
+                // Put where the law looks, or a wrong one is seldom seen.
+                if (memory) {
+                    Line($"store %{apart}, %self + {8 * rng.Next(64)}");
+                } else if (Place("u64") is { } to) {
+                    Line($"store %{apart}, %{to.Name} + {to.At}");
+                }
             }
             if (!ends) {
                 Line($"%{from} = if %{c} -> (ptr) {{\n yield %{one}\n }} else {{\n yield %{two}\n }}");
