@@ -995,7 +995,10 @@ export fn run(host: Host, node: &State, boot: ptr) -> u32 {
   while node.control == 0 bound 4294967295 {
     let rung = node.bell
     let now = host.now_ns()
-    Devices.take(devices(), address(node.pads))
+    if Devices.take(devices(), address(node.pads)) {
+      stop(host, &node)
+      break
+    }
     var next = never
     for i in 0..worlds_most { next = min(next, turn(host, &node, &node.worlds[i], now)) }
     host.quiescent()
