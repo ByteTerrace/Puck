@@ -1,5 +1,7 @@
 using System.Security.Cryptography;
+using System.Numerics;
 using System.Text;
+using Puck.Formats;
 
 namespace Puck.Laws;
 
@@ -90,5 +92,78 @@ public static class StdLaws {
         var big = new byte[3 << 20];
         new Random(7).NextBytes(big);
         Assert.Equal(Hex(big), Whole(big, "3 MiB"), "3 MiB of random bytes");
+    }
+
+    const string P384Check = """
+        module P384Check
+        import Os
+        import Bytes
+        import P384
+        entry(start: ptr) -> u32 {
+          let mode = stack(64)
+          let path = stack(1024)
+          if Os.argument(start, 1, mode, 64) == 18446744073709551615 or Os.argument(start, 2, path, 1024) == 18446744073709551615 { return 9 }
+          let file = Os.open_read(path)
+          if file == 0 { return 8 }
+          let bytes = stack(256)
+          let size = Os.read(file, bytes, 256)
+          if size == 18446744073709551615 { return 7 }
+          if Bytes.equal(mode, "signature", 10) { return P384.check_signature(bytes, size) }
+          return P384.check_point(bytes, size)
+        }
+        """;
+
+    /// <summary>
+    /// P-384's encodings (spec/release.md §0), checked before any arithmetic and against Formats' P384Signature: the
+    /// test fixtures' signature and keys pass; a signature of the wrong length (REL03), with r or s zero, n or all ones
+    /// (REL20), or with high S (REL19), and a key of the wrong length, tag or a coordinate not below p are refused.
+    /// </summary>
+    [Law("std/p384-encodings", Slow = true)]
+    public static void P384Encodings() {
+        var program = StubLaws.LinkProgram("p384", P384Check);
+        var dir = Path.GetDirectoryName(program)!;
+        int Code(string mode, byte[] bytes) {
+            var file = Path.Combine(dir, "input");
+            File.WriteAllBytes(file, bytes);
+            return StubLaws.RunProgram(program, mode, file).Exit;
+        }
+        var order = BigInteger.Parse("0FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFC7634D81F4372DDF581A0DB248B0A77AECEC196ACCC52973", System.Globalization.NumberStyles.HexNumber);
+        byte[] Be(BigInteger x) {
+            var b = x.ToByteArray(isUnsigned: true, isBigEndian: true);
+            return [.. new byte[48 - b.Length], .. b];
+        }
+        var signature = Convert.FromHexString(Releases.First.Signature);
+        var (r, s) = (signature[..48], signature[48..]);
+        var s0 = new BigInteger(s, isUnsigned: true, isBigEndian: true);
+        var zero = new byte[48];
+        var ones = Enumerable.Repeat((byte)0xFF, 48).ToArray();
+        foreach (var (what, bytes, code, refusal) in new (string, byte[], int, string?)[] {
+            ("manifest-1's signature", signature, 0, null),
+            ("r zero", [.. zero, .. s], 2, "REL20"), ("s zero", [.. r, .. zero], 2, "REL20"),
+            ("r = n", [.. Be(order), .. s], 2, "REL20"), ("s = n", [.. r, .. Be(order)], 2, "REL20"),
+            ("r all ones", [.. ones, .. s], 2, "REL20"), ("s all ones", [.. r, .. ones], 2, "REL20"),
+            ("high s (n - s)", [.. r, .. Be(order - s0)], 3, "REL19"),
+            ("s = floor(n / 2) + 1", [.. r, .. Be(order / 2 + 1)], 3, "REL19"),
+            ("s = floor(n / 2)", [.. r, .. Be(order / 2)], 0, null),
+            ("95 bytes", signature[..95], 1, "REL03"), ("97 bytes", [.. signature, 0], 1, "REL03"),
+        }) {
+            Assert.Equal(code, Code("signature", bytes), $"the stub's check of {what}");
+            if (refusal is null) {
+                P384Signature.CheckRelease(bytes);
+            } else {
+                Assert.Refuses(refusal, () => P384Signature.CheckRelease(bytes), $"Formats refuses {what}");
+            }
+        }
+        var prime = (BigInteger.One << 384) - (BigInteger.One << 128) - (BigInteger.One << 96) + (BigInteger.One << 32) - 1;
+        var key = Convert.FromHexString(Releases.Cert.Key);
+        var root = Convert.FromHexString(Releases.Root);
+        foreach (var (what, bytes, code) in new (string, byte[], int)[] {
+            ("the signer's key", key, 0), ("the test root", root, 0),
+            ("96 bytes", key[..96], 1), ("98 bytes", [.. key, 0], 1),
+            ("a compressed tag", [0x02, .. key[1..]], 2),
+            ("X = p", [0x04, .. Be(prime), .. key[49..]], 2), ("Y = p", [.. key[..49], .. Be(prime)], 2),
+        }) {
+            Assert.Equal(code, Code("point", bytes), $"the stub's check of {what}");
+        }
     }
 }

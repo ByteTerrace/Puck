@@ -1,0 +1,64 @@
+// ECDSA P-384 with SHA-384 (FIPS 186-5, spec/release.md §0), the verifier the stub trusts heads with. It checks
+// public data only (keys, signatures, signed texts), so nothing here runs in constant time.
+//
+// Encodings, checked before any curve arithmetic: a public key is the 97-byte SEC1 uncompressed point 04 ‖ X ‖ Y, each
+// coordinate 48 bytes big-endian; a signature is the 96-byte IEEE P1363 r ‖ s, with 1 ≤ r, s < n and low S
+// (s ≤ floor(n / 2)). Received bytes are never normalized.
+module P384
+
+// The field prime p = 2^384 - 2^128 - 2^96 + 2^32 - 1, big-endian (FIPS 186-5's P-384, RFC 5903 §3.2).
+const prime: [u8; 48] = (255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 254, 255, 255, 255, 255, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255)
+
+// The subgroup order n, and floor(n / 2), big-endian.
+const order: [u8; 48] = (255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 199, 99, 77, 129, 244, 55, 45, 223, 88, 26, 13, 178, 72, 176, 167, 122, 236, 236, 25, 106, 204, 197, 41, 115)
+const half: [u8; 48] = (127, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 227, 177, 166, 192, 250, 27, 150, 239, 172, 13, 6, 217, 36, 88, 83, 189, 118, 118, 12, 181, 102, 98, 148, 185)
+
+// -1, 0 or 1 as the 48-byte big-endian number at a is below, equal to or above table t.
+fn compare_order(a: ptr) -> i32 {
+  for i in 0..48 {
+    let x = load(u8, a + u64(i))
+    if x != order[i] { return if x < order[i] then -1 else 1 }
+  }
+  return 0
+}
+
+fn compare_half(a: ptr) -> i32 {
+  for i in 0..48 {
+    let x = load(u8, a + u64(i))
+    if x != half[i] { return if x < half[i] then -1 else 1 }
+  }
+  return 0
+}
+
+fn below_prime(a: ptr) -> bool {
+  for i in 0..48 {
+    let x = load(u8, a + u64(i))
+    if x != prime[i] { return x < prime[i] }
+  }
+  return false
+}
+
+fn zero(a: ptr) -> bool {
+  for i in 0..48 {
+    if load(u8, a + u64(i)) != 0 { return false }
+  }
+  return true
+}
+
+// The signature's encoding: 0 when it may be verified; 1 when it is not 96 bytes (REL03, INP17); 2 when r or s is
+// outside [1, n - 1] (REL20, INP20); 3 when s is high, above floor(n / 2) (REL19, INP19).
+export fn check_signature(signature: ptr, length: u64) -> u32 {
+  if length != 96 { return 1 }
+  let s = signature + 48
+  if zero(signature) or zero(s) or compare_order(signature) >= 0 or compare_order(s) >= 0 { return 2 }
+  if compare_half(s) > 0 { return 3 }
+  return 0
+}
+
+// The public key's encoding: 0 when it may be verified; 1 when it is not 97 bytes (REL03); 2 when it is not an
+// uncompressed point with both coordinates below p (REL21). Whether the point lies on the curve is the arithmetic's.
+export fn check_point(point: ptr, length: u64) -> u32 {
+  if length != 97 { return 1 }
+  if load(u8, point) != 4 or not below_prime(point + 1) or not below_prime(point + 49) { return 2 }
+  return 0
+}

@@ -22,6 +22,7 @@ import Plan
 import Map
 import Host
 import Root
+import Pool
 
 foreign puck { fn run(host: ptr, arena: ptr, boot: ptr) -> u32 }
 
@@ -299,6 +300,10 @@ fn map_check(root: ptr, text: ptr) -> u32 {
   let bytes = load(ptr, view)
   if Plan.check(bytes, load(u64, length), Os.platform()) != 0 {
     say("refused: not a plan this platform maps\n")
+    return 1
+  }
+  if not Pool.init(0x4000000) {
+    say("refused: the OS refused the image pool\n")
     return 1
   }
   let mapping = stack(8)
@@ -654,15 +659,23 @@ fn launch(root: ptr, given: ptr, manifest: ptr, named: ptr, sequence: u64, first
         return 1
       }
     }
+    let plain = u64(given) != 0 and ordinal == 0
+    // The image pool: the first node plan's declared code pool, reserved before anything is mapped (a bare image
+    // gets 64 MiB).
+    let code_pool = if plain then 0x4000000 else Plan.pool_bytes(bytes, Plan.pool_named(bytes, "code", 4))
+    if code_pool == 0 or not Pool.init(code_pool) {
+      say("refused: the node plan declares no code pool, or the OS refused it\n")
+      return 1
+    }
     let mapping = stack(8)
     let refusal = Map.map(root, bytes, mapping)
     if refusal != 0 {
       if refusal == 100 { say("refused: the OS refused the map's pages\n") }
-      if refusal != 100 { say_refusal("PKM", refusal) }
+      if refusal == 101 { say("refused: the code pool has no room for the plan's code\n") }
+      if refusal < 100 { say_refusal("PKM", refusal) }
       return 1
     }
     if u64(arena) == 0 { arena = Os.reserve(u64(max(Plan.arena_size(bytes), 64))) }
-    let plain = u64(given) != 0 and ordinal == 0
     if not plain {
       if Plan.entry_offset(bytes) >= max(Plan.arena_size(bytes), 64) {
         say("refused: the entry block lies outside the arena\n")
@@ -676,10 +689,11 @@ fn launch(root: ptr, given: ptr, manifest: ptr, named: ptr, sequence: u64, first
       return 1
     }
     let block = arena + u64(if plain then 0 else Plan.entry_offset(bytes))
+    let budget = if plain then null else bytes
     if ordinal == 0 {
-      Host.begin(load(ptr, mapping), entry_code, block)
+      Host.begin(budget, load(ptr, mapping), entry_code, block)
     } else {
-      Host.swap_end(load(ptr, mapping), entry_code, block)
+      Host.swap_end(budget, load(ptr, mapping), entry_code, block)
       Map.unmap(retiring)
     }
     retiring = load(ptr, mapping)

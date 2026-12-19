@@ -1,0 +1,89 @@
+// The image pool (spec/image.md §5 and §7, spec/budget.md §5): one region the stub reserves at node start, the node
+// plan's declared code pool, from which every mapped binding takes its pages and to which unmapping returns them,
+// decommitted. Pages are tracked one bit each, first fit, under a lock, since threads reclaim while another maps.
+module Pool
+import Os
+
+// state: 0 the region (ptr), 8 its pages (u64), 16 the lock (u32), 24 the page bitmap (ptr).
+cell state
+
+// Reserves the region (address space only); false if the OS refused. A second init keeps the first region.
+export fn init(bytes: u64) -> bool {
+  if u64(load(ptr, address(state))) != 0 { return true }
+  let pages = min(wrap(min(bytes, 0xFFFFFFFFFF) + 4095) / 4096, 1048576)
+  let region = Os.reserve_space(max(pages, 1) * 4096)
+  let bitmap = Os.reserve(pages / 8 + 8)
+  if u64(region) == 0 or u64(bitmap) == 0 { return false }
+  store(ptr, address(state) + 24, bitmap)
+  store(u64, address(state) + 8, pages)
+  exchange(u64, address(state), u64(region))
+  return true
+}
+
+fn lock() {
+  while swap_if(u32, address(state) + 16, 0, 1) != 0 bound 4294967295 { Os.sleep_ms(0) }
+}
+
+fn unlock() { exchange(u32, address(state) + 16, 0) }
+
+fn used(page: u64) -> bool {
+  let bitmap = load(ptr, address(state) + 24)
+  return (load(u8, bitmap + page / 8) >> u8(page % 8)) & 1 != 0
+}
+
+fn mark(page: u64, on: bool) {
+  let byte = load(ptr, address(state) + 24) + page / 8
+  let bit = u8(1) << u8(page % 8)
+  store(u8, byte, if on then load(u8, byte) | bit else load(u8, byte) & ~bit)
+}
+
+// Committed, read-write, zeroed pages for bytes from the region, or null when it has no run that long.
+export fn take(bytes: u64) -> ptr {
+  let region = load(ptr, address(state))
+  if u64(region) == 0 { return null }
+  let pages = load(u64, address(state) + 8)
+  let want = max(wrap(min(bytes, 0xFFFFFFFFFF) + 4095) / 4096, 1)
+  lock()
+  var run: u64 = 0
+  var start: u64 = 0
+  var found = false
+  for page in 0..pages bound 1048576 {
+    if used(page) {
+      run = 0
+    } else {
+      if run == 0 { start = page }
+      run = wrap(run + 1)
+      if run == want {
+        found = true
+        break
+      }
+    }
+  }
+  if found {
+    for p in 0..want bound 1048576 {
+      mark(wrap(start + p), true)
+    }
+  }
+  unlock()
+  if not found { return null }
+  let at = region + min(start, 1048576) * 4096
+  if not Os.commit_pages(at, want * 4096) {
+    give(at, want * 4096)
+    return null
+  }
+  return at
+}
+
+// Returns pages take gave: decommitted (their contents gone) and free for the next binding.
+export fn give(at: ptr, bytes: u64) {
+  let region = load(ptr, address(state))
+  if u64(at) < u64(region) { return }
+  let want = max(wrap(min(bytes, 0xFFFFFFFFFF) + 4095) / 4096, 1)
+  Os.decommit_pages(at, want * 4096)
+  let first = wrap(u64(at) - u64(region)) / 4096
+  lock()
+  for p in 0..want bound 1048576 {
+    mark(wrap(first + p), false)
+  }
+  unlock()
+}
