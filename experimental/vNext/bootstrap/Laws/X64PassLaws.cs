@@ -274,18 +274,30 @@ public static unsafe class X64PassLaws {
         // Each of these buffers separately fits the language's one MiB limit.
         var many = Read("module deep\nfn @large(%x: u64) -> () effect node {\n"
             + string.Concat(Enumerable.Range(0, 2048).Select(i => $" %p{i} = stack 1048576\n store %x, %p{i} + 0\n")) + " return\n}\n");
-        Assert.Refuses("R008", () => {
-            var f = Emitter.Emit(Selector.Select(many, many.Functions.Single(), true, Native.Platform));
-            throw new LawFailure($"2048 one MiB buffers gave a frame of {f.FrameBytes} bytes");
-        }, "the buffers together do not fit");
+        Assert.Refuses("R008", () => Emitter.Emit(Selector.Select(many, many.Functions.Single(), true, Native.Platform)), "the buffers together do not fit");
         foreach (var (size, step) in new[] { ((1 << 30) + 16, -(1 << 30)), (int.MaxValue - 31, -(1 << 20)) }) {
             var f = Frame(size, step);
             Assert.Equal(size + 16, f.FrameBytes, "the buffer and two frame words");
-            var wrapped = step - size;
-            Assert.True(f.Code.AsSpan().IndexOf(BitConverter.GetBytes(wrapped)) < 0, $"rbp {step} - {size} became rbp + {wrapped}: {Convert.ToHexString(f.Code)}");
+            // The buffer starts at rsp. LEA has a SIB byte of 0x24 for [rsp + disp32].
+            Assert.True(f.Code.AsSpan().IndexOf((ReadOnlySpan<byte>)[0x24, .. BitConverter.GetBytes(step)]) >= 0,
+                $"rbp {step} - {size} should be rsp {step}: {Convert.ToHexString(f.Code)}");
         }
         Assert.Refuses("R008", () => Frame(int.MaxValue - 15, 0), "the frame including its two words exceeds what FrameBytes holds");
         Assert.Refuses("R008", () => Frame(int.MaxValue, 0), "the buffer rounds up past the last displacement");
+
+        // A Win64 inbound thunk saves xmm6 above its outgoing arguments. Count the displacement
+        // the unwinder will read as well as the one the instruction uses (UNWIND_CODE, ops 8 and 9).
+        foreach (var offset in new[] { 0, (1 << 20) - 16, 1 << 20, int.MaxValue - 47 }) {
+            var a = new Assembler();
+            var frame = new Frame(a);
+            frame.Link();
+            frame.Take(offset + 16);
+            frame.Save(Xmm.X6, offset);
+            frame.End();
+            var row = frame.Unwind(a.Finish().Place);
+            var recorded = row[5] switch { 0x68 => BitConverter.ToUInt16(row, 6) * 16, 0x69 => BitConverter.ToInt32(row, 6), _ => -1 };
+            Assert.Equal(offset, recorded, $"unwind xmm6 at rsp + {offset}");
+        }
     }
 
     static readonly string[] Whole = ["u8", "i8", "u16", "i16", "u32", "i32", "u64", "i64"];
