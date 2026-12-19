@@ -262,15 +262,19 @@ public static class WinDeskLaws {
         var from = Reports().Length;
         desk.Move(desk.Corner);
         WinDesk.Mouse(2);
-        for (var i = 0; i < 120; i++) {
+        // Windows ends a drag, and puts the window back, when another window takes the foreground, for however short a time.
+        string? thief = null;
+        for (var i = 0; i < 120 && thief is null; i++) {
             WinDesk.Mouse(1, i < 60 ? -4 : 2, i < 60 ? -2 : 1);
-            Thread.Sleep(16);
+            for (var k = 0; k < 4 && thief is null; k++) {
+                Thread.Sleep(4);
+                thief = desk.Foreground ? null : WinDesk.Foremost;
+            }
         }
         var answers = desk.Answers;
-        var kept = desk.Foreground;
         WinDesk.Mouse(4);
-        if (!kept) {
-            throw new LawFailure($"not run: the foreground went to {WinDesk.Foremost}, which ends a drag");
+        if (thief is not null) {
+            throw new LawFailure($"not run: the foreground went to {thief} during the drag, which ends it");
         }
         Assert.True(desk.Wait(() => Reports().Length >= from + 2, 20_000), $"frames keep coming; the log: {Last(desk)}");
         var now = desk.Client;
