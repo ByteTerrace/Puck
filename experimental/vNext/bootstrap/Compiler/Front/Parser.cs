@@ -848,11 +848,19 @@ public sealed class Parser {
             case "let" or "var":
                 var isLet = Is("let");
                 Take();
-                DeclaredName("the value", "x");
+                var names = Mark();
+                var split = Accept(TokenKind.OpenParen);
+                if (split) {
+                    NameList("a lane");
+                    Expect(TokenKind.CloseParen, ")");
+                    Close(names, SyntaxKind.Bindings);
+                } else {
+                    DeclaredName("the value", "x");
+                }
                 if (Accept(TokenKind.Colon)) {
                     Type();
                 }
-                if (isLet) {
+                if (isLet || split) {
                     Expect(TokenKind.Assign, "=");
                     Expression();
                     Failing();

@@ -23,16 +23,26 @@ public static class Files {
     /// <summary>Reads a source without holding it: an editor may write, replace or delete it meanwhile, so no save ever fails for us.</summary>
     public static Source Read(string root, string file) {
         using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-        using var reader = new StreamReader(stream, Encoding.UTF8);
         var path = Path.GetRelativePath(root, file).Replace('\\', '/');
         var text = new StringBuilder();
+        Span<byte> bytes = stackalloc byte[4096];
         Span<char> chunk = stackalloc char[4096];
-        int read;
-        while ((read = reader.Read(chunk)) != 0) {
-            Source.CheckLength(path, text.Length + read);
-            text.Append(chunk[..read]);
+        var left = 0;
+        while (true) {
+            var read = stream.Read(bytes[left..]);
+            var input = bytes[..(left + read)];
+            var status = System.Text.Unicode.Utf8.ToUtf16(input, chunk, out var used, out var count, replaceInvalidSequences: false, isFinalBlock: read == 0);
+            var start = stream.Position == input.Length && count > 0 && chunk[0] == '\uFEFF' ? 1 : 0;
+            Source.CheckLength(path, text.Length + count - start);
+            text.Append(chunk[start..count]);
+            if (status == System.Buffers.OperationStatus.InvalidData) {
+                var (line, column) = new Source(path, text.ToString()).Position(text.Length);
+                throw new Refusal("L007", $"{path}:{line}:{column}: invalid UTF-8 at byte {stream.Position - input.Length + used + 1}");
+            }
+            if (read == 0) { return new Source(path, text.ToString()); }
+            input[used..].CopyTo(bytes);
+            left = input.Length - used;
         }
-        return new Source(path, text.ToString());
     }
 
     /// <summary>

@@ -70,6 +70,7 @@ foreign win64 "kernel32.dll" {
   fn GetCurrentProcessId() -> u32
   fn CreateEventW(security: ptr, manual: i32, initial: i32, name: ptr) -> ptr
   fn SetConsoleCtrlHandler(handler: ptr, add: i32) -> i32
+  fn AddVectoredExceptionHandler(first: u32, handler: ptr) -> ptr
 }
 foreign win64 "api-ms-win-core-synch-l1-2-0.dll" {
   fn WaitOnAddress(at: ptr, compare: ptr, size: u64, milliseconds: u32) -> i32
@@ -783,6 +784,20 @@ fn raise_quit() {
 }
 
 foreign win64 {
+  // EXCEPTION_ILLEGAL_INSTRUCTION. A loop past its bound is `ud1 eax, [rip + text]`, 0F B9 05 and the distance from its end,
+  // and the text says which loop. The record is first in what is given, with the code at 0 and the address at 16. 0 lets the
+  // system go on to the end.
+  fn fault_raised(given: ptr) -> i32 {
+    let record = load(ptr, given)
+    if load(u32, record) != 0xC000001D { return 0 }
+    let at = load(ptr, record + 16)
+    if load(u16, at) != 0xB90F or load(u8, at + 2) != 5 { return 0 }
+    let text = at + 7 + i64(load(i32, at + 3))
+    say_fault(text = "fault: a loop has more to do than its bound allows: ")
+    say_fault(text = text)
+    say_fault(text = "\n")
+    return 0
+  }
   // A console's Ctrl+C, Ctrl+Break, close, logoff or shutdown (SetConsoleCtrlHandler), on a thread the system starts. The
   // system ends the process when a close, logoff or shutdown handler returns, so this one returns once the node has
   // (quit_ended), or after ten seconds.
@@ -797,6 +812,12 @@ foreign win64 {
   }
 }
 
+fn say_fault(text: ptr) {
+  var n: u64 = 0
+  while n < 300 and load(u8, text + n) != 0 bound 300 { n = n + 1 }
+  write(file = u64(GetStdHandle(which = 4294967284)), bytes = text, count = n)
+}
+
 // The thread that waits for the named event, which a launcher or a law sets.
 fn watch_quit(event: ptr) -> u32 {
   if WaitForSingleObject(handle = event, milliseconds = 0xFFFFFFFF) == 0 { raise_quit() }
@@ -808,8 +829,9 @@ fn watch_quit(event: ptr) -> u32 {
 export fn listen_quit() {
   if exchange(u32, address(quitting) + 16, 1) != 0 { return }
   SetConsoleCtrlHandler(handler = address(console_quit), add = 1)
+  AddVectoredExceptionHandler(first = 1, handler = address(fault_raised))
   let name = stack(64)
-  let prefix = "Local\\puck-quit-"
+  let prefix: ptr = "Local\\puck-quit-"
   var n: u64 = 0
   while n < 32 and load(u8, prefix + n) != 0 bound 32 {
     store(u8, name + n, load(u8, prefix + n))

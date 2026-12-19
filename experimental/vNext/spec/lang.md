@@ -1,13 +1,15 @@
 # The language: one page
 
-The surface of vNext's language for the slice, normative for the compiler's parser (P1). Chosen by a syntax test
-(form A); its semantics are `../design/choice.md` decision 20, field identity is
-`layout.md` §5 (names, with `from` lineage), and every number's exact meaning is `arithmetic.md`. It grows with the
-language, one construct at a time, each with its diagnostic. A diagnostic has a code (one letter, three digits), the
-problem in one sentence and a fix the tools can apply.
+The examples give the grammar. See `../design/choice.md` decision 20 for semantics, `layout.md` §5 for field identity
+and `arithmetic.md` for numbers.
 
+Whitespace is flexible. Names are distinct and case sensitive (ASCII letters, digits and underscore, no leading digit). Built-ins need no imports.
 
-The order and punctuation shown are the grammar; whitespace is flexible. Names are case sensitive (ASCII letters, digits and underscore, no leading digit). Use distinct names. Built-ins need no imports. The slice uses one input, state block, constant, tick and pass per module.
+Source and text are UTF-8. Write direction marks only by escape. In `let s = "鯉"`, `s` is a view `[u8]` of three bytes.
+Only a raw module asking for `ptr` gets an address with a zero after the bytes. Write bytes as `[2, 0, 97]`.
+On one line use `\n`, `\r`, `\t`, `\0`, `\"`, `\\` or a Unicode scalar in hex, `\u{1F41F}`.
+End a line with `"""` to take the following lines literally, joined by LF. The closing `"""` begins a line after
+zero or more spaces. Omit that many leading spaces from each line. Empty lines may stand bare.
 
 ### 1 · Local lift
 
@@ -123,7 +125,10 @@ tick {
   what a value is, then its bits, then its lanes: `fixed64x2`, `i32x4` and `float32x3` are vectors, of 2 to 4. A number nothing else types is `i32` when whole, else `fixed64` (`float32` in a pass).
 - **Values:** `let` keeps its value, `var` changes. Each needs a type or a first value, and is read only where every path gave
   it one. A struct's value names its members, in the order it declares them. Names are distinct, inside a module too, and a
-  module's own stand throughout it, whatever their order.
+  module's own stand throughout it, whatever their order. A function may reuse state field names for parameters and locals
+  because it cannot see those fields by name. A tick, migration or pass still reserves them.
+- `let (s, c) = Angles.sincos(turns = angle)` evaluates once. Give one name per vector lane or struct member in order.
+  Use `_` to skip any of them and `var` for mutable names.
 - **Operators,** loosest first: `or`, `and`, `not`; `== != < <= > >=`, which do not chain; `|`, `^`, `&`, `<< >>`, `+ -`, `* / %`;
   unary `-` and `~`. Parentheses are asked for where an `and` stands in an `or`, and where `| ^ & << >>` meet arithmetic or each other:
   `(a + b) & c`. They group, and make vectors, `(x, y)`. An array is `[1, 2, 3]` or `[x]` for one element. Where a value may also stand,
@@ -165,8 +170,12 @@ tick {
   Arithmetic saturates. Use `wrap(turns + step)` to cross the endpoints without changing phase. A direction times a `fixed64` length gives
   `fixed64` in either order. Convert a length with `unit64(clamp(x, -2, 1.99998))` or prove the range. `fixed64(u)` rounds once.
   `unit64x2`, `unit64x3` and `unit64x4` work lane by lane. In a pass `shown` presents these values as floats.
+  Let an angle run on with `wrap(turns + step)`: the picture follows it over the end. Cut it to 0 to 1 only for a text, since a picture goes back through all that the cut takes off.
 - `raw(x)` gives a `fixed64` in `i64` units of 1/65536. `from_raw(n)` reverses it, saturating `i64` minimum to the least fixed value.
   For `unit64` the scale is 2^62 and `unit_raw(n)` is the exact inverse.
+- **Rates.** For `rest: [i64; 1]` in state, `Rates.step(per_second = speed, hz = 60, rest = rest[..])` adds up to
+  exactly `speed` in 60 ticks from zero. Keep one signed remainder per axis (`step2`, `step3`) or per turn rate (`turn`).
+  Give the same positive tick count each time (zero acts as one). Clear the remainder when resetting the quantity or changing the time base.
 - `sqrt(x)` takes `fixed64`, `fixed32`, `unit64` or `float32` lane by lane. Prove every fixed lane nonnegative, for example with `sqrt(max(x, 0))`. The endpoints follow through the root, so `1 / sqrt(max(x, 1))` needs no further guard.
 - `isqrt(n)` gives the floor square root of a `u64` as a `u64`.
 - **A word's bits.** On `u32` and `u64`: `rotl(x, n)` and `rotr(x, n)` move `x`'s bits `n` places up or down, those that leave one end
@@ -265,8 +274,7 @@ fn line(host: Host) { host.log(text = "ready", length = length("ready")) }
 
 - `ptr` is an address: `load(u32, p + 4)`, `store(u32, p, x)`, `null`, `u64(p)` and `ptr(n)` for a `u64`. `stack(64)` is a zeroed buffer of the
   function's own, at most 1 MiB per buffer. On x86-64 the entire frame including saved registers, return address and outgoing slots
-  must fit a signed 32-bit byte count (`R008`). `"text"` is the address of UTF-8 bytes and a zero, `length("text")` their count without it; `cell context`
-  64 bytes the stub owns (`abi.md` §7), `address(context)` where they are.
+  must fit a signed 32-bit byte count (`R008`). `cell context` gives the stub 64 bytes (`abi.md` §7) at `address(context)`.
 - **Words that threads share:** `exchange(u64, p, x)` writes `x`, `add(u32, p, x)` adds it with wrapping, and
   `swap_if(u64, at = p, expected = e, value = x)` writes it only over `e`. Each reads and writes a `u32` or `u64` at a multiple of its size as one step, gives the word that was
   there, and is seen by every thread in one order, which no `load` or `store` around it crosses. Plain loads stay in order, and so
@@ -316,7 +324,6 @@ export fn launch(target: ptr, host: ptr, arena: ptr, boot: ptr) -> u32 {
 ```
 
 Use `0x` for hexadecimal integers. Pointer offsets count bytes. `address` also accepts a constant table.
-Inside quoted text, `\n`, `\r`, `\t`, `\0`, `\"` and `\\` give newline, carriage return, tab, zero, quote and backslash.
 Extra arguments to a variadic foreign call are integers, bools or pointers. A Linux example uses a versioned import.
 
 ```puck
@@ -325,7 +332,8 @@ foreign sysv "libc.so.6" {
   fn print(format: ptr, ...) -> i32 as "printf" version "GLIBC_2.2.5"
 }
 entry(args: ptr) -> u32 {
-  let n = print("%s %d\n", "ready", 7)
+  let ready: ptr = "ready"
+  let n = print("%s %d\n", ready, 7)
   return u32(n & 255)
 }
 ```
@@ -513,7 +521,7 @@ export fn run(desk: &State, queue: ptr, entry: ptr) -> bool {
 ```
 
 - **Exports.** `export` before a `const`, `struct`, `enum` or `set` lets a module that imports this one name it as `Vk.Submit`, wherever it
-  would name its own: `&Vk.Submit`, `Vk.Submit(p)`, `size(Vk.Submit)`, a member, `Vk.sizes[i]`. A constant or a table comes by value. A
+  would name its own: `&Vk.Submit`, `Vk.Submit(p)`, `size(Vk.Submit)`, `claim(&[Vk.Submit], p, 1)`, a member, `Vk.sizes[i]`. A constant or a table comes by value. A
   type keeps its module: two modules' `Submit` are two types, and a reference to one never passes for the other. What an export
   rests on is exported as well.
 - **Enums.** `enum Phase: u32 { ... }` is a type of its own over `i8`…`i64` or `u8`…`u64`. Each name states its number, which memory and other
@@ -570,8 +578,7 @@ export fn sum(data: [u8], last: &[u8; 4]) -> u32 {
   passes on as `v` or `&v` (unlike `&Cursor`, which needs `&line`). What is reached through a view that only reads only reads, including views
   inside it. `[T; 4]` and `&[T; 4]` have their length in their type: one passes as `[T]` or `&[T]`, and any view proved or checked by `else` to have 4 passes as one.
 - `length(v)` is its elements as a `u64` and `size(v)` its bytes, 2^32 − 1 at most: as many as a loop's `bound` may be.
-- **Where they come from.** Where `[u8]` is asked for (a parameter, a member, or `let s: [u8] = "..."`), text gives one without the zero that ends it
-  (`let s = "..."` alone is a `ptr`); a constant table passes where `[T]` is asked for or is sliced by `table[a..b]`; and an array in state or in a struct in
+- **Where they come from.** A constant table passes where `[T]` is asked for or is sliced by `table[a..b]`. An array in state or in a struct in
   memory gives `[T; N]` or, where writable (§6), `&[T; N]`. `v[..]` gives the whole view.
   `stack([T; N])` gives `&[T; N]`, zeroed each time, up to 1 MiB charged to the stack (in simulation use state element types),
   and `stack(Cursor)` a struct there, as `&Cursor`. `claim([T], p, n)` or `claim(&[T], p, n)` is the author's word that `n` `T` lie at `p`, with `n` proved or
@@ -658,14 +665,14 @@ For example, `sat(round(old.pos))` rounds a fixed vector to whole numbers and sa
 
 | Codes | About |
 |---|---|
-| `L001` `L002` `L003` `L004` | a character outside the language; a number with a suffix; an unclosed string; a backslash before what it gives no meaning |
+| `L001`–`L007` | unknown character, number suffix, unclosed text, bad escape, direction mark, short or tabbed margin, invalid UTF-8 |
 | `S001` `S002` `S003` `S004` | a missing token; a stray one; a word of the language as a name; no item or world begins here |
 | `S005` `S006` `S007` `S008` `S009` `S010` | a `while` without `bound` or `unbounded`; nesting past 200; `&&` for `and`; chained comparisons; a file past 1,048,576 characters, which is refused whole and has no fix; two operators whose order only parentheses say |
 | `N001` `N002` `N003` `N004` | an unknown name, with the nearest; a name used twice, or a function named `tick` or `migrate` as those blocks are; a second tick, state or stage; an unknown module |
 | `N005` `N006` `N007` `N008` | an unknown convention, stage output or input; a constant or struct defined by itself; `old` outside a migrate; a name of the wrong kind |
 | `N009` `N010` `N011` `N012` `N013` | state or an input out of reach; an unknown member, name of an enum or export of a module; an assignment to what keeps its value, or through a view that only reads; a pass without a part; imports in a circle |
 | `N014` `N015` | an implementation missing, adding or reordering an interface's functions; `implements` naming no interface |
-| `T001` `T002` `T003` `T004` | one type where another is needed; a number outside its type; a fraction in a whole type; a vector of the wrong length |
+| `T001` `T002` `T003` `T004` | one type where another is needed; a number outside its type; a fraction in a whole type; a vector or list of names of the wrong length |
 | `T005` `T006` `T007` `T008` | `fixed32` and `fixed64` mixed; an operator on the wrong kind; values that do not compare; an address in state |
 | `T009` `T010` `T011` `T012` | an input that is no device record; an empty struct or enum; a table or array used whole; a type no foreign call takes |
 | `T014` `T015` `T016` | an unsupported type name such as `pool` or `array` (write `[T; N]` for arrays), a constant of the wrong kind, a table of the wrong length or missing brackets |

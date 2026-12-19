@@ -12,6 +12,8 @@ For `experimental/vNext` use [its language spec](../../../experimental/vNext/spe
 [bootstrap compiler](../../../experimental/vNext/bootstrap/Compiler/README.md). For roots use `isqrt` on `u64` or `sqrt(max(x, 0))` on fixed values. See [Angles](../../../experimental/vNext/src/std/angles.puck) for `unit64` turns,
 [Vectors](../../../experimental/vNext/src/std/vectors.puck) for the plane (append `3` for space) and
 [Rotations](../../../experimental/vNext/src/std/rotations.puck) for `unit64x4` quaternions.
+Use `let (s, c) = Angles.sincos(turns = angle)` for both lanes, `_` to skip one.
+For exact per-second motion use [Rates](../../../experimental/vNext/src/std/rates.puck) with a state array of one `i64` remainder per axis and pass `rest[..]`.
 Use `wrap(turns + step)` to accumulate a phase. Multiply a `unit64` direction by a `fixed64` length to get a displacement. Use `Vectors.within` for a radius check without a root.
 `Vectors.unit`, `Angles.of`, `Rotations.about` and `Rotations.between` give optional results. Use `let … else { return }` to handle zero directions.
 
@@ -22,6 +24,8 @@ Draw a u32 in a tick with
 `next(sea)` from `state { sea: stream }`. Streams need individual fields and no defaults. See
 [shoal](../../../experimental/vNext/worlds/shoal/shoal.puck) and run `front/proofs-hold`,
 `front/refused` and `node/save-life` for indexing, proofs, edits and replay.
+Text defaults to a UTF-8 view. Use `\u{1F41F}` for a scalar or triple quotes on separate lines for literal lines.
+In raw code write `let s: ptr = "..."` for a zero-terminated address.
 Worlds have no bare addresses. Use views. When a system module no longer needs `raw`,
 remove it from the entry module's `takes` list too. Check `front/refused` and compose or link
 the entry to check the whole import graph.

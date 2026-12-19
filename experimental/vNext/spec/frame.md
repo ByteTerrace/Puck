@@ -90,7 +90,8 @@ array may be a ring, whose slot held something else a tick ago.
 
 Every pipeline has one layout: that set, and 20 pushed bytes {u32 now, u32 before, float32 between, float32 width, float32 height}, the last two the picture's pixels. `now` and `before`
 are the words where the pass's fields begin in the two halves, the same word where the previous half is not valid.
-A fixed field is `before + (now − before) × between`. One place less another is taken from the words with a borrow, held to the ends of `fixed64`, and only then
+A fixed field is `before + (now − before) × between`. For a `unit64` the difference wraps, as an angle does that runs over the end
+every four turns; where it is 2 either way it goes toward `now` itself. One place less another is taken from the words with a borrow, held to the ends of `fixed64`, and only then
 made a float; that is done at `before` and at `now`, with an array's element the same at both.
 
 ## 4. The frame program

@@ -17,6 +17,7 @@ public sealed class Formatter {
 
     abstract record Doc;
     sealed record Word(string Text) : Doc;
+    sealed record BlockText(string Value) : Doc;
     /// <summary>A comma after the last of several, where they stand one a line.</summary>
     sealed record LastComma : Doc;
     sealed record Run(IReadOnlyList<Doc> Parts) : Doc;
@@ -118,7 +119,9 @@ public sealed class Formatter {
         if (above && Over(token) is { } over) {
             parts.Add(over);
         }
-        parts.Add(new Word(tree.Source.Slice(tree.TokenAt(token).Span)));
+        var t = tree.TokenAt(token);
+        parts.Add(t.Value is { } value && tree.Source.Text.AsSpan(t.Start, t.Length).StartsWith(Lexer.Quotes, StringComparison.Ordinal)
+            ? new BlockText(value) : new Word(tree.Source.Slice(t.Span)));
         if (After(token) is { } note) {
             parts.Add(note);
         }
@@ -296,6 +299,18 @@ public sealed class Formatter {
                 rest.RemoveAt(rest.Count - 1);
                 switch (doc) {
                     case Word w: Write(w.Text, by); break;
+                    case BlockText block:
+                        Write(Lexer.Quotes, by);
+                        foreach (var range in block.Value.AsSpan().Split('\n')) {
+                            var part = block.Value.AsSpan(range);
+                            made.Append('\n');
+                            if (!part.IsEmpty) { made.Append(' ', by).Append(part); }
+                            if (part.EndsWith('\r')) { made.Append('\r'); } // keep a literal CR before the line end
+                        }
+                        made.Append('\n');
+                        (line, column, written) = (made.Length, 0, false);
+                        Write(Lexer.Quotes, by);
+                        break;
                     case LastComma when !flat: Write(",", by); break;
                     case Run r:
                         for (var i = r.Parts.Count - 1; i >= 0; i--) { rest.Add((by, flat, r.Parts[i])); }
@@ -405,6 +420,7 @@ public sealed class Formatter {
                 switch (doc) {
                     case Word w when ended && w.Text != ",": return true;
                     case Word w: left -= w.Text.Length; break;
+                    case BlockText: return false;
                     case Note n when shared && n.Text.StartsWith("///", StringComparison.Ordinal): return left >= n.Gap + n.Text.Length;
                     case Note: ended = true; break;  // only a comma still goes before it
                     case LastComma when !flat: left--; break;

@@ -330,10 +330,45 @@ public sealed partial class Checker {
         }
     }
 
-    Statement? Local(Syntax s, List<Variable> mine) {
-        if (s.Token(TokenKind.Name, 1) is not { } n) {
-            return null;
+    void Unpack(Syntax s, Syntax group, Expr value, List<Variable> mine) {
+        var names = group.Nodes;
+        var vector = value.Type.Pir;
+        var record = value.Type as Ty.Record;
+        var count = vector is { IsVector: true } ? vector.Lanes : record is { InPlace: false } ? record.Members.Count : 0;
+        if (count < 2 || names.Count != count) {
+            if (!value.Type.IsUnknown) {
+                Error("T004", group.Span, count < 2 ? $"a list of names needs several values, and this is {value.Type}"
+                    : $"{value.Type} gives {count} values and there are {names.Count} names; use _ to skip a value",
+                    count > names.Count ? Insert(group.Span.End - 1, string.Concat(Enumerable.Repeat(", _", count - names.Count))) : Stand(group.Span, names[0].Text));
+            }
+            return;
         }
+        // Save even an entirely discarded result: the call may write through a view.
+        var (store, saved) = Keep(value);
+        var stores = ahead ?? (before ??= []);
+        stores.Add(store);
+        // Positional reads name no member in the source. Only the local owns this span for rename.
+        var leaf = 0;
+        for (var i = 0; i < count; i++) {
+            var name = names[i];
+            var type = record is null ? new Ty.Plain(vector!.Element) : record.Members[i].Type;
+            var width = record is null ? 1 : type.Leaves.Count();
+            var part = Part(saved, type, leaf, width, record is null ? i : -1);
+            if (record is not null) {
+                leaf += width;
+            }
+            if (name.Text is "_" or "") {
+                continue;
+            }
+            var local = new Variable(name.Text, part.Type, VariableKind.Local, name.Span) { Mutable = s.Kind == SyntaxKind.Var };
+            Introduce(local);
+            mine.Add(local);
+            flow.Assign(local);
+            stores.Add(Written(Whole(local), part));
+        }
+    }
+
+    Statement? Local(Syntax s, List<Variable> mine) {
         var typed = ResultNode(s);
         var type = typed is { } t ? Type(t) : null;
         if (type is Ty.Table) {
@@ -351,9 +386,6 @@ public sealed partial class Checker {
                 value = Coerce(value, type, v.Span);
             }
         }
-        if (type is null && value is null) {
-            Error("A008", n.Span, $"'{s.TextOf(n)}' needs a type or a first value", Insert(n.End, " = 0"));
-        }
         if (value is { Type: { InPlace: true } whole }) {
             Error("T011", valueNode!.Value.Span, $"{whole} lives in state or memory; use next on a stream or index an array in place", Stand(valueNode!.Value.Span, "0"));
             value = UnknownValue;
@@ -364,6 +396,18 @@ public sealed partial class Checker {
         if (value is { Type: var none } && none == Ty.None) {
             Error("T022", valueNode!.Value.Span, "this call gives no value", Stand(valueNode!.Value.Span, "0"));
             value = UnknownValue;
+        }
+        if (s.Child(SyntaxKind.Bindings) is { } group) {
+            if (value is not null) {
+                Unpack(s, group, value, mine);
+            }
+            return null;
+        }
+        if (s.Token(TokenKind.Name, 1) is not { } n) {
+            return null;
+        }
+        if (type is null && value is null) {
+            Error("A008", n.Span, $"'{s.TextOf(n)}' needs a type or a first value", Insert(n.End, " = 0"));
         }
         var variable = new Variable(s.TextOf(n), type ?? value?.Type ?? Ty.Unknown, VariableKind.Local, n.Span) { Mutable = s.Kind == SyntaxKind.Var };
         if (typed is { } spelled) {
@@ -691,6 +735,9 @@ public sealed partial class Checker {
         return statements;
     }
 
+    /// <summary>Set where two compilations are compared whose functions have other names: no name is in the machine code then.</summary>
+    internal static readonly AsyncLocal<bool> Nameless = new();
+
     /// <summary>
     /// What a loop does that has had its bound of turns and more to do: its else, or a fault that names it. A name and not a line, for
     /// a line moves with the comments above it, which change no product.
@@ -704,7 +751,7 @@ public sealed partial class Checker {
         }
         current.Effect |= Effect.Sim;
         current.OutsideGpu ??= (s.Span, "a loop that its bound may end");
-        return new Statement[] { new Fault(Text($"{module.Name}.{current.Name} loop {nth}")) };
+        return new Statement[] { new Fault(Text(Nameless.Value ? "a loop\0" : $"{module.Name}.{current.Name} loop {nth}\0")) };
     }
 
     Statement? For(Syntax s, Ty result) {
