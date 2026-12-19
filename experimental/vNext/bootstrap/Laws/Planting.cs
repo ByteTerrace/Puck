@@ -19,12 +19,14 @@ namespace Puck.Laws;
 /// run brings the copy back to the checkout;</item>
 /// <item>the copy's build has to give each library that the checkout's has, byte for byte (a build here is the same in every directory),
 /// before the first bug and again after each one is taken out; where one differs the run ends;</item>
-/// <item>a bug in C# has to change some library, or nothing was planted.</item>
+/// <item>a bug in C# has to change some library, or nothing was planted;</item>
+/// <item>a law that fails is asked again, and has noticed only when it fails again: a program the system could not start is no one's bug.</item>
 /// </list>
 /// And it runs wrong machine code, so:
 /// <list type="bullet">
 /// <item>the laws of a planted tree run confined (<see cref="Confined"/>): what they and all they start may commit, write and number is bounded by
 /// the system, and all of it ends with the run;</item>
+/// <item>no bug goes in while the machine has less than 12 GB left to commit (<see cref="Await"/>): what else runs there needs it too;</item>
 /// <item>what is about to be tried is on the disk before it is (<see cref="Journal"/>), so a machine that stops says which bug it stopped in, and the
 /// next run goes on after it.</item>
 /// </list>
@@ -121,7 +123,7 @@ public static class Planting {
     /// said, until <c>--retry</c>.
     /// </summary>
     internal sealed class Journal {
-        readonly FileStream file;
+        FileStream? file;
         readonly Lock gate = new();
         public string Path { get; }
         public Dictionary<string, (string Word, string Line)> Known { get; } = new(StringComparer.Ordinal);
@@ -142,25 +144,42 @@ public static class Planting {
                     Held.UnionWith(held.Split(' '));
                 }
             }
-            file = new FileStream(Path, FileMode.Append, FileAccess.Write, FileShare.ReadWrite);
         }
 
         void Write(params string[] parts) {
             lock (gate) {
+                file ??= new FileStream(Path, FileMode.Append, FileAccess.Write, FileShare.ReadWrite);
                 file.Write(System.Text.Encoding.UTF8.GetBytes($"{DateTime.Now:yyyy-MM-dd HH:mm:ss.f}\t{string.Join('\t', parts.Select(p => p.Replace('\t', ' ').Replace('\n', ' ').Replace('\r', ' ')))}\n"));
                 file.Flush(true);
             }
         }
 
         public void Holds(string[] laws) => Write("holds", string.Join(' ', laws));
-        public void Begins(Bug b) => Write("begins", $"{b.List}: {b.Name}");
+        public void Begins(Bug b) => Write("begins", Key(b));
         /// <summary>The laws about to run on it, so that a stop says which of them it was in.</summary>
-        public void Asks(Bug b, string laws) => Write("asks", $"{b.List}: {b.Name}", laws);
-        public void Ends(Bug b, string word, string line, long peak) => Write("ends", $"{b.List}: {b.Name}", word, line, $"{peak} MiB");
+        public void Asks(Bug b, string laws) => Write("asks", Key(b), laws);
+        /// <summary>A law failed once and then held, with the same bug in.</summary>
+        public void Chance(Bug b, string line) => Write("chance", Key(b), line);
+        public void Ends(Bug b, string word, string line, long peak) => Write("ends", Key(b), word, line, $"{peak} MiB");
+    }
+
+    static string Key(Bug b) => $"{b.List}: {b.Name}";
+
+    /// <summary>
+    /// Waits while the machine has less left to commit than is needed, in MiB, and says so once. A machine that runs out stops everything on
+    /// it, and what planted code takes before its bound ends it comes on top of what the others there hold.
+    /// </summary>
+    internal static void Await(long need, Func<long?> left, Action<string> say, Action pause) {
+        for (var waits = false; left() is { } now && now < need; waits = true) {
+            if (!waits) {
+                say($"waiting: the machine has {now} MiB left to commit, and no bug goes in under {need}");
+            }
+            pause();
+        }
     }
 
     internal static int Run(string[] args) {
-        var (jobs, root, retry) = (1, Paths.Root, false);
+        var (jobs, root, retry, room, lease) = (1, Paths.Root, false, 12 * 1024L, (string?)null);
         var words = new List<string>();
         for (var i = 0; i < args.Length; i++) {
             if (args[i] == "--jobs") {
@@ -170,13 +189,20 @@ public static class Planting {
                 }
             } else if (args[i] == "--retry") {
                 retry = true;
+            } else if (args[i] == "--lease" && i + 1 < args.Length) {
+                lease = args[++i];
+            } else if (args[i] == "--room") {
+                if (++i == args.Length || !long.TryParse(args[i], NumberStyles.None, CultureInfo.InvariantCulture, out room)) {
+                    Console.WriteLine("FAIL --room takes how much the machine must have left to commit before a bug goes in, in MiB; 12288 without it");
+                    return 1;
+                }
             } else if (args[i] == "--in" && ++i < args.Length) {
                 root = Path.GetFullPath(args[i]);  // another tree of this shape: the tool's own law has a small one
             } else {
                 words.Add(args[i]);
             }
         }
-        var bugs = Read(root).Where(b => words.Count == 0 || words.Any(w => $"{b.List} {b.Name} {b.File}".Contains(w, StringComparison.OrdinalIgnoreCase))).ToList();
+        var bugs = Read(root).Where(b => words.Count == 0 || words.Any(w => w == Key(b) || $"{b.List} {b.Name} {b.File}".Contains(w, StringComparison.OrdinalIgnoreCase))).ToList();
         if (bugs.Count == 0) {
             Console.WriteLine($"FAIL no planted bug matches; the lists are in {Lists(root)}");
             return 1;
@@ -196,7 +222,7 @@ public static class Planting {
         var verdicts = new List<Verdict>();
         var queue = new Queue<Bug>();
         foreach (var b in bugs) {
-            var key = $"{b.List}: {b.Name}";
+            var key = Key(b);
             if (journal.Known.TryGetValue(key, out var known)) {
                 verdicts.Add(new(b, known.Word is not ("noticed" or "harmless"), known.Word, known.Line, 0));
             } else if (!retry && journal.Open.Contains(key)) {
@@ -210,10 +236,29 @@ public static class Planting {
         }
         string? unsound = null;
         var clock = Stopwatch.StartNew();
+        void Room() => Await(room, Confined.Room, Console.WriteLine, () => Thread.Sleep(5000));
+        if (lease is not null) {
+            // Each bug is a run of its own under the machine's build lease, so others get their turn between two. The wait for memory is
+            // before the lease: what holds it may need the lease to end.
+            while (unsound is null && queue.TryDequeue(out var b)) {
+                Room();
+                var output = Start(root, 4 * 3600, "puck", ["lease", "build", "--holder", lease, "--", "dotnet", typeof(Planting).Assembly.Location, "--plant", "--in", root, "--room", "0", .. retry ? new[] { "--retry" } : [], Key(b)]).Output;
+                foreach (var line in output.Split('\n').Where(l => l.Contains($" {Key(b)} | ", StringComparison.Ordinal))) {
+                    Console.WriteLine(line.TrimEnd());
+                }
+                if (new Journal(root, commit).Known.TryGetValue(Key(b), out var judged)) {
+                    verdicts.Add(new(b, judged.Word is not ("noticed" or "harmless"), judged.Word, judged.Line, 0));
+                }
+                if (judged.Word is null || output.Split('\n').Any(l => l.StartsWith("FAIL ", StringComparison.Ordinal))) {
+                    unsound = output.Trim().Length == 0 ? "the leased run said nothing" : output.Trim();
+                }
+            }
+        }
         var threads = Enumerable.Range(0, Math.Min(jobs, queue.Count)).Select(n => new Thread(() => {
             try {
                 var tree = new Tree(root, n) { Journal = journal };
                 tree.Ready();
+                Room();
                 if (n == 0) {
                     // Once for a commit: every copy has the same bytes.
                     if (bugs.SelectMany(b => b.Laws).Distinct().Where(l => !journal.Held.Contains(l)).ToArray() is { Length: > 0 } unasked) {
@@ -222,6 +267,7 @@ public static class Planting {
                     }
                 }
                 while (true) {
+                    Room();
                     Bug b;
                     lock (verdicts) {
                         if (unsound is not null || !queue.TryDequeue(out b!)) {
@@ -346,11 +392,28 @@ public static class Planting {
         string? Noticed(string[] named, int seconds) => (named.Length == 0 ? null : Laws(seconds, ["--first-failure", "--fast", .. named]) ?? Laws(seconds, ["--first-failure", .. named]))
             ?? Laws(seconds, ["--first-failure", "--fast", .. Everywhere]);
 
-        /// <summary>The first law that fails, with what it says; null when every one that could run held.</summary>
+        /// <summary>The first law that fails twice, with what it says; null when every one that could run held.</summary>
         string? Laws(int seconds, params string[] args) {
-            if (trying is not null) {
-                Journal?.Asks(trying, string.Join(' ', args));
+            for (var time = 0; time < 3; time++) {
+                if (trying is not null) {
+                    Journal?.Asks(trying, string.Join(' ', args));
+                }
+                if (Failing(seconds, args) is not { } seen) {
+                    return null;
+                }
+                // A run that was stopped, or that ended without a law's name, is not asked again: it may be as bad the next time.
+                if (seen.Split(' ')[0] is var law && (!law.Contains('/') || Failing(seconds, "--law", law) is not null)) {
+                    return seen;
+                }
+                if (trying is not null) {
+                    Journal?.Chance(trying, seen);
+                }
+                Console.WriteLine($"chance    {(trying is null ? "no bug" : Key(trying))} | failed once and then held: {seen}");
             }
+            return null;
+        }
+
+        string? Failing(int seconds, params string[] args) {
             var (exit, output, stopped, peak, _, left) = Confined.Run(new(seconds), Root, new Dictionary<string, string> { [Asked] = "1" }, "dotnet", [Path.Combine(Output(Root), "Puck.Laws.dll"), .. args]);
             Peak = Math.Max(Peak, peak);
             if (stopped is not null) {
