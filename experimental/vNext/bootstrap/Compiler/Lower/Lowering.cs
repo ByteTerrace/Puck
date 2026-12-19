@@ -549,6 +549,17 @@ public sealed class Lowering {
         /// <summary>Whether an expression may be evaluated before its turn, where the beliefs about it are not being checked.</summary>
         bool Early(Expr e) => e.Eager && owner.beliefs is null;
 
+        /// <summary>Whether what is evaluated stands behind a condition that may not hold: then nothing is said of its ranges, which may rest on that.</summary>
+        bool sooner;
+
+        Value[] Sooner(Expr e) {
+            var was = sooner;
+            sooner = true;
+            var values = Eval(e);
+            sooner = was;
+            return values;
+        }
+
         /// <summary>What has been evaluated, while the laws watch for a call, an atomic or a read that the checker uses twice and did not keep.</summary>
         HashSet<Expr>? met = Watched ? new(ReferenceEqualityComparer.Instance) : null;
 
@@ -613,7 +624,7 @@ public sealed class Lowering {
                 case Logic l: {
                     var a = One(l.A);
                     if (Early(l.B)) {
-                        var b = One(l.B);
+                        var b = Sooner(l.B)[0];
                         return [Emit(v => new Binary(v, l.And ? Arith.And : Arith.Or, Mode.Proved, a, b), "t", PType.Bool)];
                     }
                     return Chosen(a, Ty.Bool, () => l.And ? [One(l.B)] : [Constant(PType.Bool, 1)], () => l.And ? [Constant(PType.Bool, 0)] : [One(l.B)]);
@@ -621,7 +632,7 @@ public sealed class Lowering {
                 case Choose c: {
                     var condition = One(c.Condition);
                     if (Early(c.A) && Early(c.B)) {
-                        var (a, b) = (Eval(c.A), Eval(c.B));
+                        var (a, b) = (Sooner(c.A), Sooner(c.B));
                         return [.. a.Zip(b, (x, y) => Emit(v => new Pir.Select(v, condition, x, y), "t", x.Type))];
                     }
                     return Chosen(condition, c.Type, () => Eval(c.A), () => Eval(c.B));
@@ -754,7 +765,7 @@ public sealed class Lowering {
 
         /// <summary>The value with what the checker proved of it; only where it says something, unless it must.</summary>
         Value Proved(Value v, Expr e, bool always) {
-            if (e is Literal || (!always && e.Range.Low <= Range.Of(v.Type.Element).Low && e.Range.High >= Range.Of(v.Type.Element).High)) {
+            if (e is Literal || (!always && (sooner || e.Range.Low <= Range.Of(v.Type.Element).Low && e.Range.High >= Range.Of(v.Type.Element).High))) {
                 return v;
             }
             return Emit(x => new Prove(x, v, e.Range.Low, e.Range.High, e.Range.ExcludesZero && e.Range.Low <= 0 && e.Range.High >= 0), v.Name.Split('.')[0], v.Type);
