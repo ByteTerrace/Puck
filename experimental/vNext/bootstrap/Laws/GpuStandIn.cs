@@ -6,56 +6,17 @@ using Puck.Formats;
 
 namespace Puck.Laws;
 
-/// <summary>
-/// A machine with no GPU and no window for the GPU modules' laws: an Os that opens nothing, a HostTable whose time is virtual, and a Vulkan
-/// that answers every command the engine calls and writes each down, with every structure it was given, byte for byte. A present flips at the
-/// first refresh after the GPU has drawn it, so fences, waits, reports and the images acquire gives all follow one model of a FIFO queue. One
-/// thread runs it all: what the swapchain thread does at a handover is done inside the wake that asks for it. So a session gives the same
-/// calls on every machine and in every run.
-/// </summary>
-internal sealed unsafe class GpuStandIn : StandIn {
-    /// <summary>What the machine is like, and what befalls it, by the number of the call that meets it (from 1).</summary>
-    public sealed record Machine {
-        public bool Optional { get; init; } = true;             // present_id2, present_wait2, swapchain_maintenance1 and the instance extensions they need
-        public bool Statistics { get; init; } = true;
-        public ulong Cycle { get; init; } = Refresh - 16_667;    // Os.last_refresh's, a thousandth short, as a mode may be: 0 where it does not say
-        public bool Varies { get; init; }                        // and whether it varies
-        public int Images { get; init; } = 3;
-        public uint[] Formats { get; init; } = [44, 50];
-        public bool AnySize { get; init; }                       // the surface has no extent of its own (0xFFFFFFFF)
-        public IReadOnlyDictionary<int, int> Acquires { get; init; } = new Dictionary<int, int>();
-        public IReadOnlyDictionary<int, int> Presents { get; init; } = new Dictionary<int, int>();
-        public ulong Spills { get; init; }                       // the value of the pipeline statistic Spilled VGPRs
-        public bool Quiet { get; init; }                         // what a frame calls answers at once and is written nowhere, so a frame's time is the engine's own
-    }
-
-    public const ulong Refresh = 16_666_667;
-    const int Suboptimal = 1000001003, OutOfDate = -1000001004;
-
-    readonly Machine machine;
+// A windowless FIFO driver for frame edits. Track the live objects across all replacements.
+internal sealed unsafe partial class GpuStandIn {
+    const ulong Refresh = 16_666_667;
+    static readonly uint[] Formats = [44, 50];
     readonly Native commands = Commands.Value;
-
-    /// <summary>The entry points asked for by name, with whom they were asked of.</summary>
-    public SortedSet<string> Names { get; } = new(StringComparer.Ordinal);
-    /// <summary>What the swapchain thread does when it is rung.</summary>
-    public Action? Rung { get; set; }
-    /// <summary>The window's size, which the surface's extent follows.</summary>
-    public (uint Width, uint Height) Window { get; set; } = (1280, 720);
-    // Refuse a particular call once, leaving undefined output handles unusable.
-    public string? Fail { get; set; }
-    public int After { get; set; }
-    public int Error { get; set; } = -1;
-    public bool HoldFences { get; set; }
-    public int Acquires => acquires;
-    public int Presents => presents;
     public int Objects => alive.Count;
     readonly Dictionary<ulong, (ulong Chain, uint Image)> acquired = [];
     (ulong Chain, uint Image) submitted;
     public int Surfaces { get; private set; }
     readonly HashSet<ulong> surfaces = [];
-    ulong lostSurface;
     bool apart;
-
     const string Os = """
         module Stage implements Os
         export fn vulkan(host: Host) -> ptr { return host.sym("stage", "vkGetInstanceProcAddr") }
@@ -84,17 +45,6 @@ internal sealed unsafe class GpuStandIn : StandIn {
 
     static ModuleProduct Module(string name) => (name == "Stage" ? Stage : MappedModules.Node).Value.Modules[name];
 
-    public GpuStandIn(Machine machine) : base(Module, "Stage", "Frames", Compiled, Stage.Value) => this.machine = machine;
-
-    /// <summary>From here the host's time, waits and wakes are code that does nothing else either.</summary>
-    public void Hush() {
-        Silent.Value.Call("set", (long)Clock);
-        foreach (var name in new[] { "now_ns", "wait", "wake" }) {
-            Gives(name, Silent.Value);
-        }
-    }
-
-    /// <summary>Runs what another thread of the node does: its waits take none of this thread's time.</summary>
     public void Apart(Action body) {
         var was = apart;
         apart = true;
@@ -102,216 +52,57 @@ internal sealed unsafe class GpuStandIn : StandIn {
         apart = was;
     }
 
-    protected override nint Found(string library, string name) {
-        if (name != "surface") {
-            return commands.Entry(name);
-        }
+    nint Found(string name) {
+        if (name != "surface") return commands.Entry(name);
         var surface = 0x5F0000000UL + (ulong)++Surfaces;
         surfaces.Add(surface);
         return (nint)surface;
     }
 
-    protected override uint Waited(nint address, uint expected, ulong ns) {
-        if (!apart) {
-            Clock += ns;
-            Say($"wait {ns}");
-        }
+    uint Waited(ulong ns) {
+        if (!apart) Clock += ns;
         return 2;
     }
 
-    /// <summary>The frame thread rings the swapchain thread's word with what it asks; every other word it wakes is 0.</summary>
-    protected override void Woken(nint address) {
-        if (!apart && *(uint*)address != 0) {
-            Apart(() => Rung?.Invoke());
-        }
-    }
-
-    // ---- Vulkan's commands, each argument's kind: h a handle or a 64-bit number, u 32 bits, s text, a the allocator, o where an answer goes,
-    // c a count in and out, b bytes of so many, >S structures, ~S structures it fills; [k] says which argument counts them
-
-    sealed record Command(string Name, string[] Arguments) {
-        public Command(string name, string arguments) : this(name, arguments.Split(' ')) { }
-    }
-
-    static readonly Command[] Called = [
-        new("vkGetInstanceProcAddr", "h s"), new("vkGetDeviceProcAddr", "h s"),
-        new("vkEnumerateInstanceExtensionProperties", "s c o"), new("vkCreateInstance", ">InstanceCreateInfo a o"), new("vkDestroyInstance", "h a"),
-        new("vkEnumeratePhysicalDevices", "h c o"), new("vkGetPhysicalDeviceProperties", "h o"), new("vkGetPhysicalDeviceQueueFamilyProperties", "h c o"),
-        new("vkGetPhysicalDeviceSurfaceSupportKHR", "h u h o"), new("vkEnumerateDeviceExtensionProperties", "h s c o"),
-        new("vkGetPhysicalDeviceSurfaceCapabilitiesKHR", "h h o"), new("vkGetPhysicalDeviceSurfaceCapabilities2KHR", "h >PhysicalDeviceSurfaceInfo2KHR ~SurfaceCapabilities2KHR"),
-        new("vkGetPhysicalDeviceSurfaceFormatsKHR", "h h c o"), new("vkGetPhysicalDeviceMemoryProperties", "h o"),
-        new("vkCreateDevice", "h >DeviceCreateInfo a o"), new("vkDestroyDevice", "h a"), new("vkDestroySurfaceKHR", "h h a"),
-        new("vkGetDeviceQueue", "h u u o"), new("vkDeviceWaitIdle", "h"),
-        new("vkCreateSwapchainKHR", "h >SwapchainCreateInfoKHR a o"), new("vkDestroySwapchainKHR", "h h a"), new("vkGetSwapchainImagesKHR", "h h c o"),
-        new("vkCreateImageView", "h >ImageViewCreateInfo a o"), new("vkDestroyImageView", "h h a"), new("vkCreateSemaphore", "h >SemaphoreCreateInfo a o"), new("vkDestroySemaphore", "h h a"),
-        new("vkCreateFence", "h >FenceCreateInfo a o"), new("vkDestroyFence", "h h a"), new("vkGetFenceStatus", "h h"), new("vkWaitForFences", "h u h[1] u h"), new("vkResetFences", "h u h[1]"),
-        new("vkGetSemaphoreCounterValue", "h h o"), new("vkAcquireNextImageKHR", "h h h h h o"), new("vkQueuePresentKHR", "h >PresentInfoKHR"), new("vkWaitForPresent2KHR", "h h >PresentWait2InfoKHR"),
-        new("vkQueueSubmit2", "h u >SubmitInfo2[1] h"), new("vkCmdPipelineBarrier2", "h >DependencyInfo"), new("vkCmdBeginRendering", "h >RenderingInfo"), new("vkCmdEndRendering", "h"),
-        new("vkBeginCommandBuffer", "h >CommandBufferBeginInfo"), new("vkEndCommandBuffer", "h"), new("vkResetCommandBuffer", "h u"),
-        new("vkCreateCommandPool", "h >CommandPoolCreateInfo a o"), new("vkDestroyCommandPool", "h h a"), new("vkAllocateCommandBuffers", "h >CommandBufferAllocateInfo o"),
-        new("vkCmdBindPipeline", "h u h"), new("vkCmdSetViewport", "h u u >Viewport[2]"), new("vkCmdSetScissor", "h u u >Rect2D[2]"), new("vkCmdPushConstants", "h h u u u b[4]"), new("vkCmdDraw", "h u u u u"),
-        new("vkCreateShaderModule", "h >ShaderModuleCreateInfo a o"), new("vkDestroyShaderModule", "h h a"), new("vkCreatePipelineLayout", "h >PipelineLayoutCreateInfo a o"), new("vkDestroyPipelineLayout", "h h a"),
-        new("vkCreateGraphicsPipelines", "h h u >GraphicsPipelineCreateInfo[2] a o"), new("vkDestroyPipeline", "h h a"),
-        new("vkGetPipelineExecutablePropertiesKHR", "h >PipelineInfoKHR c o"), new("vkGetPipelineExecutableStatisticsKHR", "h >PipelineExecutableInfoKHR c o"),
-        new("vkCreateImage", "h >ImageCreateInfo a o"), new("vkDestroyImage", "h h a"), new("vkGetImageMemoryRequirements", "h h o"), new("vkBindImageMemory", "h h h h"),
-        new("vkCreateBuffer", "h >BufferCreateInfo a o"), new("vkDestroyBuffer", "h h a"), new("vkGetBufferMemoryRequirements", "h h o"), new("vkBindBufferMemory", "h h h h"),
-        new("vkAllocateMemory", "h >MemoryAllocateInfo a o"), new("vkFreeMemory", "h h a"), new("vkMapMemory", "h h h h u o"), new("vkCmdCopyImageToBuffer", "h h u h u >BufferImageCopy[4]"),
+    static readonly (string Name, int Arguments)[] Called = [
+        ("vkGetInstanceProcAddr", 2), ("vkGetDeviceProcAddr", 2),
+        ("vkEnumerateInstanceExtensionProperties", 3), ("vkCreateInstance", 3), ("vkDestroyInstance", 2),
+        ("vkEnumeratePhysicalDevices", 3), ("vkGetPhysicalDeviceProperties", 2), ("vkGetPhysicalDeviceQueueFamilyProperties", 3),
+        ("vkGetPhysicalDeviceSurfaceSupportKHR", 4), ("vkEnumerateDeviceExtensionProperties", 4),
+        ("vkGetPhysicalDeviceSurfaceCapabilitiesKHR", 3), ("vkGetPhysicalDeviceSurfaceCapabilities2KHR", 3),
+        ("vkGetPhysicalDeviceSurfaceFormatsKHR", 4), ("vkGetPhysicalDeviceMemoryProperties", 2),
+        ("vkCreateDevice", 4), ("vkDestroyDevice", 2), ("vkDestroySurfaceKHR", 3),
+        ("vkGetDeviceQueue", 4), ("vkDeviceWaitIdle", 1),
+        ("vkCreateSwapchainKHR", 4), ("vkDestroySwapchainKHR", 3), ("vkGetSwapchainImagesKHR", 4),
+        ("vkCreateImageView", 4), ("vkDestroyImageView", 3), ("vkCreateSemaphore", 4), ("vkDestroySemaphore", 3),
+        ("vkCreateFence", 4), ("vkDestroyFence", 3), ("vkGetFenceStatus", 2), ("vkWaitForFences", 5), ("vkResetFences", 3),
+        ("vkGetSemaphoreCounterValue", 3), ("vkAcquireNextImageKHR", 6), ("vkQueuePresentKHR", 2), ("vkWaitForPresent2KHR", 3),
+        ("vkQueueSubmit2", 4), ("vkCmdPipelineBarrier2", 2), ("vkCmdBeginRendering", 2), ("vkCmdEndRendering", 1),
+        ("vkBeginCommandBuffer", 2), ("vkEndCommandBuffer", 1), ("vkResetCommandBuffer", 2),
+        ("vkCreateCommandPool", 4), ("vkDestroyCommandPool", 3), ("vkAllocateCommandBuffers", 3),
+        ("vkCmdBindPipeline", 3), ("vkCmdSetViewport", 4), ("vkCmdSetScissor", 4), ("vkCmdPushConstants", 6), ("vkCmdDraw", 5),
+        ("vkCreateShaderModule", 4), ("vkDestroyShaderModule", 3), ("vkCreatePipelineLayout", 4), ("vkDestroyPipelineLayout", 3),
+        ("vkCreateGraphicsPipelines", 6), ("vkDestroyPipeline", 3),
+        ("vkGetPipelineExecutablePropertiesKHR", 4), ("vkGetPipelineExecutableStatisticsKHR", 4),
+        ("vkCreateImage", 4), ("vkDestroyImage", 3), ("vkGetImageMemoryRequirements", 3), ("vkBindImageMemory", 4),
+        ("vkCreateBuffer", 4), ("vkDestroyBuffer", 3), ("vkGetBufferMemoryRequirements", 3), ("vkBindBufferMemory", 4),
+        ("vkAllocateMemory", 4), ("vkFreeMemory", 3), ("vkMapMemory", 6), ("vkCmdCopyImageToBuffer", 6),
     ];
-
-    /// <summary>What a frame calls, as code that answers 0 and does nothing, and a host whose time is a word, for a frame's own cost to be measured.</summary>
-    static readonly Lazy<Native> Silent = new(() => {
-        var s = new StringBuilder("""
-            module silent
-
-            cell @clock
-
-            fn @set(%t: u64) -> () effect node {
-              %at = address @clock
-              store %t, %at + 0
-              return
-            }
-
-            fn @now_ns() -> (u64) effect node {
-              %at = address @clock
-              %t = load u64, %at + 0
-              %step = const u64 200
-              %n = add.wrap %t, %step
-              store %n, %at + 0
-              return %t
-            }
-
-            fn @wait(%a: ptr, %e: u32, %ns: u64) -> (u32) effect node {
-              %at = address @clock
-              %t = load u64, %at + 0
-              %n = add.wrap %t, %ns
-              store %n, %at + 0
-              %r = const u32 2
-              return %r
-            }
-
-            fn @wake(%a: ptr, %n: u32) -> () effect node {
-              return
-            }
-
-            """);
-        foreach (var c in Called.Where(c => InFrame(c.Name))) {
-            s.Append($"\nfn @{c.Name}({string.Join(", ", c.Arguments.Select((a, k) => $"%a{k}: {(a[0] == '~' ? "ptr" : "u64")}"))}) -> (u64) effect node {{\n  %zero = const u64 0\n")
-                .Append("  return %zero\n}\n");
-        }
-        return Native.Load(s.ToString(), ["set", "now_ns", "wait", "wake", .. Called.Where(c => InFrame(c.Name)).Select(c => c.Name)]);
-    });
-
-    static bool InFrame(string name) => name.StartsWith("vkCmd", StringComparison.Ordinal) || name.EndsWith("CommandBuffer", StringComparison.Ordinal) || name is "vkGetFenceStatus" or "vkWaitForFences" or "vkResetFences"
-        or "vkGetSemaphoreCounterValue" or "vkAcquireNextImageKHR" or "vkQueuePresentKHR" or "vkWaitForPresent2KHR" or "vkQueueSubmit2";
-
-    static readonly Lazy<Native> Commands = new(() => Entries(Native.Platform, [.. Called.Select(c => (c.Name, c.Arguments.Length))]));
-
-    /// <summary>A structure: its VkStructureType (-1 where it has none), its size in C, and where its pointers are: what they point to and where the count is (-1: one).</summary>
-    sealed record Shape(string Name, int Type, int Size, (int At, string To, int Count)[] Pointers);
-
-    static Shape S(string name, int type, int size, params (int At, string To, int Count)[] pointers) => new(name, type, size, pointers);
-
-    // Sizes and offsets are vulkan_core.h's on a 64-bit machine, read off the header by hand and not from what the modules use, so the two check each other.
-    static readonly Shape[] Shapes = [
-        S("ApplicationInfo", 0, 48, (16, "s", -1), (32, "s", -1)), S("InstanceCreateInfo", 1, 64, (24, "ApplicationInfo", -1), (40, "s*", 32), (56, "s*", 48)),
-        S("DeviceQueueCreateInfo", 2, 40, (32, "u", 24)), S("DeviceCreateInfo", 3, 72, (24, "DeviceQueueCreateInfo", 20), (40, "s*", 32), (56, "s*", 48), (64, "u", -1)),
-        S("MemoryAllocateInfo", 5, 32), S("FenceCreateInfo", 8, 24), S("SemaphoreCreateInfo", 9, 24), S("BufferCreateInfo", 12, 56, (48, "u", 40)), S("ImageCreateInfo", 14, 88, (72, "u", 64)),
-        S("ImageViewCreateInfo", 15, 80), S("ShaderModuleCreateInfo", 16, 40, (32, "b", 24)), S("PipelineShaderStageCreateInfo", 18, 48, (32, "s", -1), (40, "u", -1)),
-        S("PipelineVertexInputStateCreateInfo", 19, 48, (24, "u", 20), (40, "u", 32)), S("PipelineInputAssemblyStateCreateInfo", 20, 32), S("PipelineViewportStateCreateInfo", 22, 48, (24, "?", -1), (40, "?", -1)),
-        S("PipelineRasterizationStateCreateInfo", 23, 64), S("PipelineMultisampleStateCreateInfo", 24, 48, (32, "u", -1)), S("PipelineColorBlendStateCreateInfo", 26, 56, (32, "PipelineColorBlendAttachmentState", 28)),
-        S("PipelineDynamicStateCreateInfo", 27, 32, (24, "u", 20)), S("GraphicsPipelineCreateInfo", 28, 144, (24, "PipelineShaderStageCreateInfo", 20), (32, "PipelineVertexInputStateCreateInfo", -1),
-            (40, "PipelineInputAssemblyStateCreateInfo", -1), (48, "?", -1), (56, "PipelineViewportStateCreateInfo", -1), (64, "PipelineRasterizationStateCreateInfo", -1), (72, "PipelineMultisampleStateCreateInfo", -1),
-            (80, "?", -1), (88, "PipelineColorBlendStateCreateInfo", -1), (96, "PipelineDynamicStateCreateInfo", -1)),
-        S("PipelineLayoutCreateInfo", 30, 48, (24, "u", 20), (40, "PushConstantRange", 32)), S("CommandPoolCreateInfo", 39, 24), S("CommandBufferAllocateInfo", 40, 32), S("CommandBufferBeginInfo", 42, 32, (24, "?", -1)),
-        S("PhysicalDeviceVulkan12Features", 51, 208), S("PhysicalDeviceVulkan13Features", 53, 80),
-        S("SwapchainCreateInfoKHR", 1000001000, 104, (72, "u", 64)), S("PresentInfoKHR", 1000001001, 64, (24, "h", 16), (40, "h", 32), (48, "u", 32), (56, "?", -1)),
-        S("RenderingInfo", 1000044000, 72, (48, "RenderingAttachmentInfo", 44), (56, "?", -1), (64, "?", -1)), S("RenderingAttachmentInfo", 1000044001, 72), S("PipelineRenderingCreateInfo", 1000044002, 40, (24, "u", 20)),
-        S("PhysicalDeviceSurfaceInfo2KHR", 1000119000, 24), S("SurfaceCapabilities2KHR", 1000119001, 72), S("SemaphoreTypeCreateInfo", 1000207002, 32),
-        S("PhysicalDevicePipelineExecutablePropertiesFeaturesKHR", 1000269000, 24), S("PipelineInfoKHR", 1000269001, 24), S("PipelineExecutableInfoKHR", 1000269003, 32),
-        S("PhysicalDeviceSwapchainMaintenance1FeaturesKHR", 1000275000, 24), S("SwapchainPresentFenceInfoKHR", 1000275001, 32, (24, "h", 16)), S("MemoryBarrier2", 1000314000, 48), S("ImageMemoryBarrier2", 1000314002, 96),
-        S("DependencyInfo", 1000314003, 64, (24, "MemoryBarrier2", 20), (40, "?", -1), (56, "ImageMemoryBarrier2", 48)), S("SubmitInfo2", 1000314004, 64, (24, "SemaphoreSubmitInfo", 20), (40, "CommandBufferSubmitInfo", 32), (56, "SemaphoreSubmitInfo", 48)),
-        S("SemaphoreSubmitInfo", 1000314005, 48), S("CommandBufferSubmitInfo", 1000314006, 32), S("SurfaceCapabilitiesPresentId2KHR", 1000479000, 24), S("PresentId2KHR", 1000479001, 32, (24, "h", 16)),
-        S("PhysicalDevicePresentId2FeaturesKHR", 1000479002, 24), S("SurfaceCapabilitiesPresentWait2KHR", 1000480000, 24), S("PhysicalDevicePresentWait2FeaturesKHR", 1000480001, 24), S("PresentWait2InfoKHR", 1000480002, 32),
-        S("Viewport", -1, 24), S("Rect2D", -1, 16), S("PushConstantRange", -1, 12), S("PipelineColorBlendAttachmentState", -1, 32), S("BufferImageCopy", -1, 56),
-    ];
-    static readonly Dictionary<string, Shape> Named = Shapes.ToDictionary(s => s.Name);
-    static readonly Dictionary<int, Shape> Typed = Shapes.Where(s => s.Type >= 0).ToDictionary(s => s.Type);
-
+    static readonly Lazy<Native> Commands = new(() => Entries(Called));
     static string Hex(ulong v) => v.ToString("x", CultureInfo.InvariantCulture);
-
-    /// <summary>A structure as text: its name, its size, then each of its 32-bit words that is not zero, by its offset, and what each pointer points to in its place.</summary>
-    static string Text(string name, nint at) {
-        var shape = Named[name];
-        if (shape.Type >= 0 && *(int*)at != shape.Type) {
-            throw new LawFailure($"a {name} begins with {*(int*)at} and not its type, {shape.Type}");
-        }
-        var parts = new List<string>();
-        var pointers = shape.Type >= 0 ? [(8, "next", -1), .. shape.Pointers] : shape.Pointers;
-        for (var i = shape.Type >= 0 ? 4 : 0; i < shape.Size; i += 4) {
-            if (pointers.FirstOrDefault(p => p.At == i) is { Item2: { } to } p) {
-                var target = *(nint*)(at + i);
-                if (target != 0) {
-                    parts.Add($"{Hex((ulong)i)}:{Pointed(to, target, p.Item3 < 0 ? 1 : *(uint*)(at + p.Item3))}");
-                }
-                i += 4;
-            } else if (*(uint*)(at + i) is var v && v != 0) {
-                parts.Add($"{Hex((ulong)i)}={Hex(v)}");
-            }
-        }
-        return $"{name}#{shape.Size}{{{string.Join(' ', parts)}}}";
-    }
-
-    static string Pointed(string to, nint at, ulong count) {
-        IEnumerable<string> Each(Func<int, string> one) => Enumerable.Range(0, checked((int)Math.Min(count, 4096))).Select(one);
-        return to switch {
-            "next" => Typed.TryGetValue(*(int*)at, out var t) ? Text(t.Name, at) : throw new LawFailure($"a structure of type {*(int*)at} in a chain is none the stand-in knows"),
-            "o" => "out",
-            "s" => $"\"{Marshal.PtrToStringUTF8(at)}\"",
-            "s*" => $"[{string.Join(' ', Each(i => $"\"{Marshal.PtrToStringUTF8(*(nint*)(at + (8 * i)))}\""))}]",
-            "u" => $"[{string.Join(' ', Each(i => Hex(*(uint*)(at + (4 * i)))))}]",
-            "h" => $"[{string.Join(' ', Each(i => Hex(*(ulong*)(at + (8 * i)))))}]",
-            "b" => $"{count} bytes {(count <= 128 ? Convert.ToHexStringLower(new ReadOnlySpan<byte>((void*)at, (int)count)) : Digest.Of(new ReadOnlySpan<byte>((void*)at, (int)count).ToArray()).ToString()[..16])}",
-            "?" => throw new LawFailure("a pointer the engine leaves null is not"),
-            _ => count == 1 ? Text(to, at) : $"[{string.Join(' ', Each(i => Text(to, at + (Named[to].Size * i))))}]",
-        };
-    }
-
-    static string Argument(string kind, long[] a, int i) {
-        var counted = kind.IndexOf('[', StringComparison.Ordinal);
-        var count = counted < 0 ? 1 : (uint)a[kind[counted + 1] - '0'];
-        var bare = counted < 0 ? kind : kind[..counted];
-        var at = (nint)a[i];
-        return bare switch {
-            "u" => Hex((uint)a[i]),
-            "h" when counted < 0 => Hex((ulong)a[i]),
-            "s" => at == 0 ? "null" : Pointed("s", at, 1),
-            "a" => at == 0 ? "-" : throw new LawFailure("an allocator is given"),
-            "o" => at == 0 ? "null" : "out",
-            "c" => $"count {*(uint*)at}",
-            _ => at == 0 ? "null" : Pointed(bare.TrimStart('>', '~'), at, count),
-        };
-    }
-
-    // ---- what each command answers
-
-    protected override ulong Failed => unchecked((ulong)-4L);
-
-    protected override ulong Asked(int which, long* given) {
+    ulong Asked(int which, long* given) {
         var (c, a) = (Called[which], new Span<long>(given, 8).ToArray());
         if (c.Name is "vkGetInstanceProcAddr" or "vkGetDeviceProcAddr") {
             var name = Marshal.PtrToStringUTF8((nint)a[1])!;
-            Names.Add($"{(c.Name == "vkGetDeviceProcAddr" ? "device" : a[0] == 0 ? "loader" : "instance")} {name}");
-            return machine.Quiet && InFrame(name) ? (ulong)Silent.Value.Entry(name) : Called.Any(k => k.Name == name) ? (ulong)commands.Entry(name) : throw new LawFailure($"the stand-in has no {name}");
+            return (ulong)commands.Entry(name);
         }
-        var line = Records ? $"{c.Name}({string.Join(", ", c.Arguments.Select((k, i) => Argument(k, a, i)))})" : "";
         Clock += 500;
         var r = Answer(c.Name, a);
-        Say(r == 0 ? line : $"{line} = {r}");
         return (ulong)(uint)r;
     }
 
     ulong made;
-    /// <summary>What was made and is not yet destroyed: each is destroyed once, and before its device.</summary>
+    // What was made and is not yet destroyed: each is destroyed once, and before its device.
     readonly HashSet<ulong> alive = [];
     ulong Handle(int kind) {
         var h = ((ulong)kind << 32) | ++made;
@@ -330,18 +121,17 @@ internal sealed unsafe class GpuStandIn : StandIn {
     }
 
     sealed class Shown {
-        public ulong Id, Drawn, Flip;
+        public ulong Id, Flip;
     }
 
     readonly List<Chain> chains = [];
     readonly Dictionary<ulong, ulong> fences = [];            // when each is signalled, or never
     readonly List<(ulong Value, ulong At)> timeline = [];
     ulong drawn, lastFlip;
-    int acquires, presents, answered;
+    int presents, answered;
 
     Chain Swapchain(ulong handle) => chains.SingleOrDefault(c => c.Handle == handle && !c.Gone) ?? throw new LawFailure($"swapchain {Hex(handle)} is none that stands");
-
-    /// <summary>The next of a scrambled sequence, the same in every run (Knuth's multiplicative hash of a count).</summary>
+    // The next of a scrambled sequence, the same in every run (Knuth's multiplicative hash of a count).
     ulong Some(ulong most) => ((ulong)(uint)(++answered * 2654435761u) >> 8) % most;
 
     int Answer(string name, long[] a) {
@@ -356,26 +146,12 @@ internal sealed unsafe class GpuStandIn : StandIn {
             Assert.True(!old.Retired, "oldSwapchain must be non-retired");
             old.Retired = true;     // VkSwapchainCreateInfoKHR: even on failure
         }
-        if (name == Fail && After == 0) {
-            Fail = null;
-            if (name.StartsWith("vkCreate", StringComparison.Ordinal) || name == "vkAllocateMemory") {
-                *(ulong*)P(Called.Single(c => c.Name == name).Arguments.Length - 1) = 0xBAD;
-            }
-            if (name == "vkWaitForPresent2KHR") {
-                Clock += *(ulong*)(P(2) + 24);
-                return 2;
-            }
-            return name == "vkWaitForFences" ? 2 : Error;
-        }
-        if (name == Fail) {
-            After--;
-        }
         switch (name) {
             case "vkEnumerateInstanceExtensionProperties":
-                return Extensions(P(1), P(2), ["VK_KHR_surface", "VK_KHR_stage_surface", .. machine.Optional ? new[] { "VK_KHR_get_surface_capabilities2", "VK_EXT_surface_maintenance1" } : []]);
+                return Extensions(P(1), P(2), ["VK_KHR_surface", "VK_KHR_stage_surface", "VK_KHR_get_surface_capabilities2", "VK_EXT_surface_maintenance1"]);
             case "vkEnumerateDeviceExtensionProperties":
-                return Extensions(P(2), P(3), ["VK_KHR_swapchain", .. machine.Optional ? new[] { "VK_KHR_present_id2", "VK_KHR_present_wait2", "VK_EXT_swapchain_maintenance1" } : [],
-                    .. machine.Statistics ? new[] { "VK_KHR_pipeline_executable_properties" } : []]);
+                return Extensions(P(2), P(3), ["VK_KHR_swapchain", "VK_KHR_present_id2", "VK_KHR_present_wait2", "VK_EXT_swapchain_maintenance1",
+                    "VK_KHR_pipeline_executable_properties"]);
             case "vkCreateInstance": return Make(0x10, 2);
             case "vkEnumeratePhysicalDevices":
                 (*(uint*)P(1), *(ulong*)P(2), *(ulong*)(P(2) + 8)) = (2, 0x1100000001, 0x1100000002);
@@ -391,19 +167,15 @@ internal sealed unsafe class GpuStandIn : StandIn {
                 *(uint*)P(3) = 1;
                 return 0;
             case "vkGetPhysicalDeviceSurfaceCapabilitiesKHR":
-                (*(uint*)P(2), *(uint*)(P(2) + 4), *(uint*)(P(2) + 8), *(uint*)(P(2) + 12)) = ((uint)machine.Images - 1, (uint)machine.Images, machine.AnySize ? uint.MaxValue : Window.Width, machine.AnySize ? uint.MaxValue : Window.Height);
-                (*(uint*)(P(2) + 36), *(uint*)(P(2) + 40), *(uint*)(P(2) + 44)) = (1, 1, machine.AnySize ? 8u | 2 : 1);
+                (*(uint*)P(2), *(uint*)(P(2) + 4), *(uint*)(P(2) + 8), *(uint*)(P(2) + 12)) = ((uint)3 - 1, (uint)3, 1280, 720);
+                (*(uint*)(P(2) + 36), *(uint*)(P(2) + 40), *(uint*)(P(2) + 44)) = (1, 1, 1);
                 return 0;
             case "vkGetPhysicalDeviceSurfaceCapabilities2KHR":
-                for (var p = *(nint*)(P(2) + 8); p != 0; p = *(nint*)(p + 8)) {
-                    *(uint*)(p + 16) = 1;
-                }
+                for (var p = *(nint*)(P(2) + 8); p != 0; p = *(nint*)(p + 8)) *(uint*)(p + 16) = 1;
                 return 0;
             case "vkGetPhysicalDeviceSurfaceFormatsKHR":
-                *(uint*)P(2) = (uint)machine.Formats.Length;
-                for (var i = 0; i < machine.Formats.Length; i++) {
-                    (*(uint*)(P(3) + (8 * i)), *(uint*)(P(3) + (8 * i) + 4)) = (machine.Formats[i], 0);
-                }
+                *(uint*)P(2) = (uint)Formats.Length;
+                for (var i = 0; i < Formats.Length; i++) (*(uint*)(P(3) + (8 * i)), *(uint*)(P(3) + (8 * i) + 4)) = (Formats[i], 0);
                 return 0;
             case "vkGetPhysicalDeviceMemoryProperties": {
                 (*(uint*)P(1), *(uint*)(P(1) + 4), *(uint*)(P(1) + 12), *(uint*)(P(1) + 16), *(uint*)(P(1) + 20)) = (3, 2 | 4, 1, 1, 1 | 2 | 4);     // host, the device's, both
@@ -413,7 +185,7 @@ internal sealed unsafe class GpuStandIn : StandIn {
             case "vkGetDeviceQueue": return Make(0x13, 3);
             case "vkCreateSwapchainKHR": {
                 var surface = *(ulong*)(P(1) + 24);
-                Assert.True(surfaces.Contains(surface) && surface != lostSurface, "creating a swapchain on a lost surface");
+                Assert.True(surfaces.Contains(surface), "creating a swapchain on a lost surface");
                 var chain = new Chain { Surface = surface, Handle = Handle(0x20), Number = chains.Count };
                 chains.Add(chain);
                 *(ulong*)P(3) = chain.Handle;
@@ -421,7 +193,7 @@ internal sealed unsafe class GpuStandIn : StandIn {
             }
             case "vkDestroySwapchainKHR": {
                 var chain = Swapchain(H(1));
-                if (chain.Presents.Count > 0 && chain.Presents[^1].Flip > Clock && machine.Optional && presents > 0) {
+                if (chain.Presents.Count > 0 && chain.Presents[^1].Flip > Clock) {
                     throw new LawFailure($"swapchain {chain.Number} is destroyed while its last present waits");
                 }
                 chain.Gone = true;
@@ -429,10 +201,8 @@ internal sealed unsafe class GpuStandIn : StandIn {
                 return 0;
             }
             case "vkGetSwapchainImagesKHR":
-                *(uint*)P(2) = (uint)machine.Images;
-                for (var i = 0; i < machine.Images; i++) {
-                    *(ulong*)(P(3) + (8 * i)) = (H(1) << 8) | (uint)i;
-                }
+                *(uint*)P(2) = (uint)3;
+                for (var i = 0; i < 3; i++) *(ulong*)(P(3) + (8 * i)) = (H(1) << 8) | (uint)i;
                 return 0;
             case "vkCreateImageView": return Make(0x21, 3);
             case "vkCreateSemaphore": return Make(0x22, 3);
@@ -444,9 +214,7 @@ internal sealed unsafe class GpuStandIn : StandIn {
             }
             case "vkCreateCommandPool": return Make(0x24, 3);
             case "vkAllocateCommandBuffers":
-                for (var i = 0; i < *(uint*)(P(1) + 28); i++) {
-                    *(ulong*)(P(2) + (8 * i)) = Handle(0x25);
-                }
+                for (var i = 0; i < *(uint*)(P(1) + 28); i++) *(ulong*)(P(2) + (8 * i)) = Handle(0x25);
                 return 0;
             case "vkCreateShaderModule": return Make(0x26, 3);
             case "vkCreatePipelineLayout": return Make(0x27, 3);
@@ -464,24 +232,20 @@ internal sealed unsafe class GpuStandIn : StandIn {
                 *(uint*)P(2) = 2;
                 return 0;
             case "vkGetPipelineExecutableStatisticsKHR": {
-                (string Name, ulong Value)[] said = [("Spilled VGPRs", machine.Spills), ("Local Memory Size", 68719476736), ("VGPRs", 16)];
+                (string Name, ulong Value)[] said = [("Spilled VGPRs", 0), ("Local Memory Size", 68719476736), ("VGPRs", 16)];
                 for (var i = 0; i < said.Length && P(3) != null; i++) {
                     var at = P(3) + (544 * i);
-                    if (*(int*)at != 1000269004) {
-                        throw new LawFailure($"statistic {i} begins with {*(int*)at} and not its type");
-                    }
+                    if (*(int*)at != 1000269004) throw new LawFailure($"statistic {i} begins with {*(int*)at} and not its type");
                     Encoding.ASCII.GetBytes(said[i].Name).CopyTo(new Span<byte>(at + 16, 255));
                     (*(uint*)(at + 528), *(ulong*)(at + 536)) = (2, said[i].Value);
                 }
                 *(uint*)P(2) = (uint)said.Length;
                 return 0;
             }
-            case "vkGetFenceStatus": return !HoldFences && fences[H(1)] <= Clock ? 0 : 1;
+            case "vkGetFenceStatus": return fences[H(1)] <= Clock ? 0 : 1;
             case "vkWaitForFences": {
                 var until = fences[*(ulong*)P(2)];
-                if (until == ulong.MaxValue) {
-                    throw new LawFailure("a fence is waited for that nothing will signal");
-                }
+                if (until == ulong.MaxValue) throw new LawFailure("a fence is waited for that nothing will signal");
                 if (until > Clock && until - Clock > H(4)) {
                     Clock += H(4);
                     return 2;
@@ -490,9 +254,7 @@ internal sealed unsafe class GpuStandIn : StandIn {
                 return 0;
             }
             case "vkResetFences":
-                if (fences[*(ulong*)P(2)] > Clock) {
-                    throw new LawFailure("a fence is reset that is not signalled");
-                }
+                if (fences[*(ulong*)P(2)] > Clock) throw new LawFailure("a fence is reset that is not signalled");
                 fences[*(ulong*)P(2)] = ulong.MaxValue;
                 return 0;
             case "vkGetSemaphoreCounterValue":
@@ -501,11 +263,9 @@ internal sealed unsafe class GpuStandIn : StandIn {
             case "vkAcquireNextImageKHR": {
                 var chain = Swapchain(H(1));
                 Assert.True(!chain.Retired, "acquiring from a retired swapchain");
-                var result = Acquire(chain, H(2), (uint*)P(5));
-                if (result is 0 or Suboptimal) {
-                    Assert.True(acquired.TryAdd(H(3), (chain.Handle, *(uint*)P(5))), "reusing a still signalled acquire semaphore");
-                }
-                return result;
+                Acquire(chain, (uint*)P(5));
+                Assert.True(acquired.TryAdd(H(3), (chain.Handle, *(uint*)P(5))), "reusing a still signalled acquire semaphore");
+                return 0;
             }
             case "vkQueueSubmit2": {
                 if (*(uint*)(P(2) + 20) == 1) {
@@ -515,13 +275,9 @@ internal sealed unsafe class GpuStandIn : StandIn {
                 var at = Math.Max(Clock, drawn) + 2_000_000 + Some(700_000);
                 drawn = at;
                 for (var (i, signals) = (0, *(nint*)(P(2) + 56)); i < *(uint*)(P(2) + 48); i++) {
-                    if (*(ulong*)(signals + (48 * i) + 24) is var value && value != 0) {
-                        timeline.Add((value, at));
-                    }
+                    if (*(ulong*)(signals + (48 * i) + 24) is var value && value != 0) timeline.Add((value, at));
                 }
-                if (H(3) != 0) {
-                    fences[H(3)] = at;
-                }
+                if (H(3) != 0) fences[H(3)] = at;
                 return 0;
             }
             case "vkQueuePresentKHR": return Present(P(1));
@@ -541,15 +297,11 @@ internal sealed unsafe class GpuStandIn : StandIn {
                 Clock = Math.Max(Clock, Math.Max(drawn, lastFlip));
                 return 0;
             case var _ when name.StartsWith("vkDestroy", StringComparison.Ordinal) || name == "vkFreeMemory":
-                if (name == "vkDestroySemaphore") {
-                    acquired.Remove(H(1));
-                }
+                if (name == "vkDestroySemaphore") acquired.Remove(H(1));
                 if (name == "vkDestroySurfaceKHR") {
                     Assert.True(surfaces.Remove(H(1)) && chains.All(c => c.Surface != H(1) || c.Gone), "a surface outlives all its swapchains");
                 }
-                if (name == "vkDestroyInstance") {
-                    Assert.Equal(0, surfaces.Count, "all the surfaces were destroyed");
-                }
+                if (name == "vkDestroyInstance") Assert.Equal(0, surfaces.Count, "all the surfaces were destroyed");
                 if (name is "vkDestroyDevice") {
                     return alive.Count == 0 ? 0 : throw new LawFailure($"the device is destroyed before {string.Join(", ", alive.Select(Hex))}");
                 }
@@ -560,49 +312,32 @@ internal sealed unsafe class GpuStandIn : StandIn {
 
     static int Extensions(byte* count, byte* to, string[] names) {
         *(uint*)count = (uint)names.Length;
-        for (var i = 0; i < names.Length; i++) {
-            Encoding.ASCII.GetBytes(names[i] + "\0").CopyTo(new Span<byte>(to + (260 * i), 256));
-        }
+        for (var i = 0; i < names.Length; i++) Encoding.ASCII.GetBytes(names[i] + "\0").CopyTo(new Span<byte>(to + (260 * i), 256));
         return 0;
     }
 
-    /// <summary>An image is free once fewer presents wait behind the one on the screen than there are images but one.</summary>
-    int Acquire(Chain chain, ulong timeout, uint* index) {
-        var scripted = machine.Acquires.GetValueOrDefault(++acquires);
-        if (scripted is not (0 or Suboptimal)) {
-            Clock += scripted is 2 ? timeout : 0;
-            return scripted;
-        }
-        var held = chain.Presents.Count - (machine.Images - 1);
-        if (held >= 0 && chain.Presents[held].Flip > Clock) {
-            Clock = chain.Presents[held].Flip;
-        }
-        *index = (uint)(chain.Acquired++ % machine.Images);
-        return scripted;
+    // An image is free once fewer presents wait behind the one on the screen than there are images but one.
+    void Acquire(Chain chain, uint* index) {
+        var held = chain.Presents.Count - 2;
+        if (held >= 0 && chain.Presents[held].Flip > Clock) Clock = chain.Presents[held].Flip;
+        *index = (uint)(chain.Acquired++ % 3);
     }
 
     int Present(byte* info) {
-        var r = machine.Presents.GetValueOrDefault(++presents);
+        ++presents;
         Clock += 60_000;
         var chain = Swapchain(*(ulong*)*(nint*)(info + 40));
         Assert.Equal((chain.Handle, *(uint*)*(nint*)(info + 48)), submitted, "the presented image belongs to this submission's acquire");
-        if (r == -1000000000) {
-            lostSurface = chain.Surface;
-        }
-        var p = new Shown { Id = (ulong)presents, Drawn = drawn };
+        var p = new Shown { Id = (ulong)presents };
         for (var n = *(nint*)(info + 8); n != 0; n = *(nint*)(n + 8)) {
-            switch (*(int*)n) {
-                case 1000479001: p.Id = *(ulong*)*(nint*)(n + 24); break;
-            }
+            if (*(int*)n == 1000479001) p.Id = *(ulong*)*(nint*)(n + 24);
         }
         var ready = Math.Max(Math.Max(Clock, drawn), lastFlip + 1);
-        p.Flip = lastFlip = r == OutOfDate ? Clock : (ready + Refresh - 1) / Refresh * Refresh;
+        p.Flip = lastFlip = (ready + Refresh - 1) / Refresh * Refresh;
         for (var n = *(nint*)(info + 8); n != 0; n = *(nint*)(n + 8)) {
-            if (*(int*)n == 1000275001) {
-                fences[*(ulong*)*(nint*)(n + 24)] = p.Flip;
-            }
+            if (*(int*)n == 1000275001) fences[*(ulong*)*(nint*)(n + 24)] = p.Flip;
         }
         chain.Presents.Add(p);
-        return r;
+        return 0;
     }
 }

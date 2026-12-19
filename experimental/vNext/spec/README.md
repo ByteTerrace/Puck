@@ -1,10 +1,9 @@
 # vNext spec
 
-The normative interfaces of Puck vNext, byte-exact where bytes cross. Format readers and writers live in
-`../bootstrap/Formats`, PIR in `../bootstrap/Pir`, and executable writers in `../bootstrap/Executables`; their laws run
-with `dotnet run --project experimental/vNext/bootstrap/Laws` against [`vectors/`](vectors/README.md). Where a file and
-tested code disagree, the laws decide and the disagreement is fixed in the same change. For the twenty architectural
-decisions behind these contracts, see [`../design/choice.md`](../design/choice.md).
+These contracts define the bytes that pass between parts of Puck. Worked examples follow the rules in each file.
+The format readers and writers live in `../bootstrap/Formats`, PIR in `../bootstrap/Pir`, and executable writers in
+`../bootstrap/Executables`. See the [reference tables](vectors/README.md), [build and laws](../README.md#build-and-laws)
+and [architectural decisions](../design/choice.md).
 
 | File | Defines |
 |---|---|
@@ -20,7 +19,7 @@ decisions behind these contracts, see [`../design/choice.md`](../design/choice.m
 | [budget.md](budget.md) | world and node budgets, operation and CPU/GPU need formulas, node pools and admission, outside memory |
 | [release.md](release.md) | P-384 signatures, manifest, certificates, head acceptance, install record, selector, Windows signing |
 | [channel.md](channel.md) | HTTP/1.1 head conditional GET/PUT, immutable objects, build associations, reports |
-| [lang.md](lang.md) | the language definition (see [`../design/probes-spec/README.md`](../design/probes-spec/README.md) for fixtures) |
+| [lang.md](lang.md) | the language definition |
 
 ## Conventions
 

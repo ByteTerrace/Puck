@@ -2,7 +2,7 @@
 // objects under <root>/objects/<hex name>, nothing else ever there. A writer streams into <root>/tmp/puck-<random> while it hashes,
 // keeps the bytes only if they hash to the name, makes them durable, then renames them into place, so a reader never sees
 // a partial or wrong object and an interrupted write leaves none. Named records (the install record) are written the same
-// way and renamed over their old file. Paths are ASCII with '/', which both platforms take. A refusal names the
+// way and renamed over their old file. Paths are UTF-8 with '/', which both platforms take; what is added to the root is ASCII. A refusal names the
 // operation, the path and the OS's error (failure), so a machine on an odd filesystem says why.
 module Cas
 import Os

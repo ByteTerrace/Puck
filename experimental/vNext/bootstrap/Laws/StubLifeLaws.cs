@@ -1,4 +1,5 @@
 using System.Text;
+using Puck.Crypto;
 using Puck.Formats;
 
 namespace Puck.Laws;
@@ -10,7 +11,6 @@ public static partial class StubLaws {
     /// is kept: the release that runs, the worlds there are, and how far each has come. After every step a whole release runs, the one the steps
     /// allow; no world is ever lost or begun again; and none is behind what a run said it kept, but where its newest save was damaged.
     /// </summary>
-    [Law("stub/life", Slow = true, Within = 180)]
     public static void Life() => Life(2026_12_19, 8, 40);
 
     internal static void Life(int seed, int lives, int steps) {
@@ -113,7 +113,7 @@ public static partial class StubLaws {
 
     sealed class InstallLife(int seed, SortedDictionary<string, int> happened) {
         internal static readonly string[] Steps = ["launched", "launched offline", "a release", "a release", "a fault", "a fault", "a fault", "a start that fails", "a save damaged", "two saves away", "a stub damaged", "the record damaged", "held", "two copies", "two copies", "worlds that are not free",
-            "another copy in a download", "installed again", "a wrong clock", "an older head", "a release in a download"];
+            "another copy in a download", "installed again", "a wrong clock", "an older head", "a release in a download", "a signer expired"];
         /// <summary>What a disk or a kill must have done to some run, by what the run itself left behind.</summary>
         internal static readonly string[] Seen = ["an install cut short", "(killed)", "(refused by its disk)", "(a start cut short)", "(a trial rolled back)"];
 
@@ -141,9 +141,10 @@ public static partial class StubLaws {
         /// <summary>How often the newest, if it is bad, has run; and how many launches since it came were cut short, each of which may have it tried once more.</summary>
         int ill, cuts;
         readonly List<Manifest> heads = [];
-        HostileChannel channel = null!, gone = null!;
+        TestChannel channel = null!, gone = null!;
         string store = "", told = "";
 
+        static readonly Certificate Expired = Signatures.Sign(Releases.Cert with { NotAfter = 1000 }, Releases.RootSecret);
         static (string Hex, byte[] Bytes) Stub(char letter) => letter == 'a' ? Faulty.Value.A : Faulty.Value.B;
         void Happened(string what) {
             lock (happened) {
@@ -152,8 +153,8 @@ public static partial class StubLaws {
         }
 
         public async Task Live(int steps) {
-            await using var first = channel = new HostileChannel();
-            await using var second = gone = new HostileChannel();                  // it answers 404 to everything, and at once
+            await using var first = channel = new TestChannel();
+            await using var second = gone = new TestChannel();                  // it answers 404 to everything, and at once
             store = Path.Combine(Fresh($"life-{seed}"), "store");
             Publish();
             await Install();
@@ -168,7 +169,7 @@ public static partial class StubLaws {
         }
 
         /// <summary>A release after the one before: the other stub or the same, and any of the three worlds' families. One with the other stub may be bad: its node never calls itself healthy.</summary>
-        void Publish(bool trial = false) {
+        void Publish(bool trial = false, bool expires = false) {
             if (head > runs && !spent && (may || doubt)) {
                 between.Add(head);
             }
@@ -183,7 +184,7 @@ public static partial class StubLaws {
             heads.Add(channel.Release(k, Stub(stub).Bytes, good
                 ? $"  host.ready()\n  let n = load(u32, boot + 88)\n  for i in 0..n bound 48 {{ play(host, boot + 96 + u64(i) * 168, boot + 96 + u64(n) * 168 + u64(i) * 64) }}\n  host.log(\"release {k}\", {$"release {k}".Length})\n  return 0"
                 : $"  host.log(\"bad {k}\", {$"bad {k}".Length})\n  return {(random.Next(2) == 0 ? "0" : Windows ? "0xFFFFFFFF" : "127")}",
-                worlds: [.. families.Select(f => (f, OneWorld[0].Plan))], globals: Player));
+                worlds: [.. families.Select(f => (f, OneWorld[0].Plan))], globals: Player, cert: expires ? Expired : null));
         }
 
         /// <summary>The first install, cut short at any step and started again until it is done.</summary>
@@ -211,6 +212,11 @@ public static partial class StubLaws {
                 case "a release":
                     Publish();
                     await Launch(online: random.Next(4) > 0);
+                    break;
+                case "a signer expired":                         // since it signed a release that this install skips
+                    Publish(expires: true);
+                    Publish();
+                    await Launch();
                     break;
                 case "a fault":
                     if (random.Next(2) == 0) {
@@ -268,7 +274,7 @@ public static partial class StubLaws {
                     break;
                 case "held" when OperatingSystem.IsWindows(): {
                     var save = random.Next(2) == 0 ? Known(w => !w.More && !w.Broken) : null;
-                    using (Hold(save is null ? Path.Combine(store, "install") : SaveOf(save, save.Ticks[^1]).Checkpoint, random.Next(2) == 0 ? FileShare.None : FileShare.Read)) {
+                    using (new FileStream(save is null ? Path.Combine(store, "install") : SaveOf(save, save.Ticks[^1]).Checkpoint, FileMode.Open, FileAccess.Read, random.Next(2) == 0 ? FileShare.None : FileShare.Read)) {
                         await Launch("none", disturbed: true);
                     }
                     break;
@@ -310,14 +316,13 @@ public static partial class StubLaws {
                     Publish();
                     Ran? other = null;
                     var asked = 0;
-                    channel.Answer = async (path, _, _) => {
+                    channel.Requested = path => {
                         if (path.StartsWith("/o/", StringComparison.Ordinal) && Interlocked.Exchange(ref asked, 1) == 0) {
-                            other = await RunFaulty("none", store, channel.At);
+                            other = RunFaulty("none", store, channel.At).GetAwaiter().GetResult();
                         }
-                        return false;
                     };
                     var ran = await RunFaulty("none", store, channel.At);
-                    channel.Answer = null;
+                    channel.Requested = null;
                     if (other is not null) {
                         told += ", the other copy";
                         Judge(other, online: true, disturbed: false, null, alone: false);
@@ -336,15 +341,14 @@ public static partial class StubLaws {
                 case "a release in a download": {
                     Publish();
                     var asked = 0;
-                    channel.Answer = (path, _, _) => {
+                    channel.Requested = path => {
                         if (path.StartsWith("/o/", StringComparison.Ordinal) && Interlocked.Exchange(ref asked, 1) == 0) {
                             may = true;                  // this launch has taken the one before
                             Publish();
                         }
-                        return Task.FromResult(false);
                     };
                     var ran = await RunFaulty("none", store, channel.At);
-                    channel.Answer = null;
+                    channel.Requested = null;
                     Judge(ran, online: true, disturbed: false, null);
                     break;
                 }

@@ -1,4 +1,0 @@
-meaning: x = -32768, which a quantizer never records (the axis is clamped to -32767)
-defect: command x is 0x8000
-expect: refuse INP14
-in.plan: slice

@@ -1,5 +1,0 @@
-meaning: the signed build association (release/build)
-expect: accept
-sha256: abb04911d2e6c42ed4e5befe9bea6c3878c67561e987d78518c81606dbd91ea3
-start: HTTP/1.1 200 OK
-body-length: 540

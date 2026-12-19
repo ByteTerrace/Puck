@@ -2,16 +2,14 @@ using System.Runtime.InteropServices;
 
 namespace Puck.Laws;
 
-/// <summary>
-/// A page of memory that says whether anything has read or written it. The system gives a process's memory its pages when they are first
-/// reached, and tells which have one: so code that reaches here leaves a trace and no fault, and the law can name it.
-/// </summary>
+// A page of memory that says whether anything has read or written it. The system gives a process's memory its pages when they are first
+// reached, and tells which have one: so code that reaches here leaves a trace and no fault, and the law can name it.
 public sealed unsafe partial class Untouched : IDisposable {
     const int Page = 4096;
 
     public nint At { get; private set; } = Native.Memory.Allocate(Page);
 
-    /// <summary>Whether something has reached the page since it was made.</summary>
+    // Whether something has reached the page since it was made.
     public bool IsReached {
         get {
             if (OperatingSystem.IsWindows()) {
@@ -25,7 +23,7 @@ public sealed unsafe partial class Untouched : IDisposable {
         }
     }
 
-    /// <summary>Another page that nothing has reached.</summary>
+    // Another page that nothing has reached.
     public void Renew() {
         Dispose();
         At = Native.Memory.Allocate(Page);

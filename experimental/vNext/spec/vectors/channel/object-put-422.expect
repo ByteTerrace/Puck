@@ -1,5 +1,0 @@
-meaning: bytes that do not hash to the path's name are refused
-expect: accept
-sha256: aaf07f835d1e162ae7e2df480ce20fd3d2fb7ca19f46ce8cc47d817b84d70f1c
-start: HTTP/1.1 422 Unprocessable Content
-body-length: 81

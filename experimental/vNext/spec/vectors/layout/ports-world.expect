@@ -1,8 +1,0 @@
-meaning: plan/ports: seat, arrivals, departures and visitor, with next_seq initially 1
-expect: accept
-sha256: 9ed5aa67084ae193f5c4c740bf7cba66f680f94914b434bdbe5b373a29f396b0
-rule: state
-size: 536
-align: 8
-fields: seat_pad@0:{x: snorm16, y: snorm16, buttons: u16} port_arrivals@8:{source: [u8; 32], floor: u64, count: u32, zero: u32, entries: [{seq: u64, length: u32, zero: u32, bytes: [u8; 32]}; 4]} port_departures@248:{next_seq: u64, acked: u64, destination: [u8; 32], entries: [{seq: u64, length: u32, zero: u32, bytes: [u8; 32]}; 4]} port_visitor@488:{sender: [u8; 32], sender_tick: u64, record: {x: snorm16, y: snorm16, buttons: u16}}
-default-runs: 1

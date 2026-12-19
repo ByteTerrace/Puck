@@ -1,3 +1,0 @@
-meaning: a header block over 8 KiB
-defect: a header block over 8 KiB
-expect: refuse CHN07

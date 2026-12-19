@@ -5,18 +5,15 @@ using Puck.SpirV;
 
 namespace Puck.Laws;
 
-/// <summary>
-/// Every form an instruction of the GPU subset has: each operation, mode, scalar kind, number of lanes and broadcast that both the verifier
-/// and the back end take, found by asking them. One form is one program of <see cref="GpuPrograms"/>'s shape, so the same laws judge it.
-/// </summary>
+// Every form an instruction of the GPU subset has: each operation, mode, scalar kind, number of lanes and broadcast that both the verifier
+// and the back end take, found by asking them. One form is one program of GpuPrograms's shape, so the same laws judge it.
 public static class GpuForms {
-    /// <summary>A form by its name, and the line of PIR that is it: <c>%r = ...</c> over the operands it names.</summary>
+    // A form by its name, and the line of PIR that is it: %r = ... over the operands it names.
     sealed record Form(string Name, PType Result, string Line, (string Name, PType Type, string How)[] Operands);
 
     static readonly Kind[] Scalars = [.. Enum.GetValues<Kind>().Where(k => k != Kind.Ptr)];
     static string Word(Enum e) => e.ToString().ToLowerInvariant();
-
-    /// <summary>The operand types an operation on this many lanes may have: both whole, or either a scalar.</summary>
+    // The operand types an operation on this many lanes may have: both whole, or either a scalar.
     static IEnumerable<(PType A, PType B)> Shapes(Kind k, int lanes) =>
         lanes == 1 ? [(PType.Of(k), PType.Of(k))] : [(PType.Vec(k, lanes), PType.Vec(k, lanes)), (PType.Vec(k, lanes), PType.Of(k)), (PType.Of(k), PType.Vec(k, lanes))];
 
@@ -63,7 +60,7 @@ public static class GpuForms {
         }
     }
 
-    /// <summary>The form as a program: its operands from the parameters, and its result in the lanes of its kind.</summary>
+    // The form as a program: its operands from the parameters, and its result in the lanes of its kind.
     static string Program(Form f, int number) {
         var sb = new StringBuilder($"\nfn @p{number}({GpuPrograms.Parameters}) -> {GpuPrograms.Results} effect gpu {{\n");
         var next = 0;
@@ -105,8 +102,7 @@ public static class GpuForms {
         sb.Append($"  return {words}, {integers}, {reals}\n");
         return sb.Append("}\n").ToString();
     }
-
-    /// <summary>The forms that stand, as programs numbered from 0, and how many the verifier takes for gpu code that the back end refuses.</summary>
+    // The forms that stand, as programs numbered from 0, and how many the verifier takes for gpu code that the back end refuses.
     public static (IReadOnlyList<(int Number, string Text)> Programs, IReadOnlyList<string> Names, IReadOnlyList<string> Refused) Standing { get; } = Find();
 
     static (IReadOnlyList<(int, string)>, IReadOnlyList<string>, IReadOnlyList<string>) Find() {

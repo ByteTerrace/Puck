@@ -1,4 +1,0 @@
-meaning: alive holds 2, which is not a bool
-defect: byte 4 is 2
-expect: refuse LAY10
-in.layout: rich

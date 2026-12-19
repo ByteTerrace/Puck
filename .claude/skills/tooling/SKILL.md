@@ -79,18 +79,15 @@ independent vNext Release build and law runner. Both `puck gate` and
 `puck gate --fast` build `experimental/vNext/vNext.slnx` under the build
 lease with `-warnaserror`, then run `bootstrap/Laws` with `--no-build` after
 releasing it. Keep vNext out of `Puck.slnx`. Other experimental paths select
-nothing. The fast gate passes `--fast` to the runner to skip laws marked
-`Slow = true`. The full gate runs them. Both show skips and missing
-prerequisites separately. A failed law or empty selection fails the gate.
-`puck gate --gpu` passes `--require gpu/`, so missing GPU coverage fails too.
+nothing. The fast gate passes `--fast`. This runs the same nine quick laws as a run
+without arguments. The full gate with `--gpu` passes `--require gpu/` to run all
+the laws and fail on missing GPU coverage.
 
-For a scoped vNext check, use `dotnet run --project experimental/vNext/bootstrap/Laws -c Release --no-build --`
-followed by the filters. For example, `--fast x86/ pir/ front/` selects the fast compiler laws in those groups.
-Omit `--fast` to include slow matches. A filter such as `clmul` matches a substring across groups,
-and `--law std/processor-probe` selects one exact name. The law runner is a console program.
-After adding or renaming laws, include `vectors/index` in scoped checks. It compares the generated
-index in `spec/vectors/README.md` with the discovered laws in each indexed group. Run the built
-runner with `--write-vectors` alone to refresh it and inspect the diff for changes to vector data.
+The law runner is a console program. After building, run
+`dotnet run --project experimental/vNext/bootstrap/Laws -c Release --no-build --`
+with `--list` for names, `--all` for every law, or names and groups such as
+`front/refused stub/`. A `-new` law prints the seed and its `--again` command.
+See [the vNext README](../../../experimental/vNext/README.md#build-and-laws) for the groups to run.
 
 Help examples live on the commands (`CliHelp.Examples`). Use a real input and
 exercise it from the checkout, including `puck test <path> --plan` for a test

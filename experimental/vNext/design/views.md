@@ -20,18 +20,15 @@ by a function that took no size, and 264 characters of it ran into the path besi
   no lifetime stands in a type or an interface.
 - **No way from bytes to a struct.** `load` takes any address. A typed view of bytes had to ask where they lie, which differs from machine to machine, and nothing used one.
 
-## Who doubts the proofs
+## Refused programs
 
-- `front/view-facts` tells of two numbers and a length in every way there is, and asks every use: 2,175 programs. A use is taken exactly when counting shows that it lies
-  inside, so the facts prove neither too much nor, but for the three things the law names, too little.
-- `front/views-hold` grows random functions, and the interpreter puts every access that was proved to its values: 14,383 of them in 80 programs, 2,199 with nothing to spare.
-  The views lie over one another in a third of the runs, and the emitted code has to give what the interpreter does.
-- `front/wrong-views` is the table of what must not pass, each with its code, and with a fix that checks.
+The [checker table](../bootstrap/Laws/FrontLaws.cs) includes 51 view programs. For example, returning a view
+of a local stack buffer must give `E011`. `front/refused` checks the code and that the proposed fixes compile.
 
 ## The first module: `src/stub/http.puck`
 
 It reads what a network sends. Behind a scripted network and store it answered as the old file did in 600,000 cases of random addresses, names, damaged heads, ranges
-and receive sizes (by the first version of views; the stub's laws ask the same since).
+and receive sizes (with the first version of views).
 
 | | before | as views |
 |---|---|---|

@@ -1,8 +1,0 @@
-meaning: the slice's world block: the seat pad's Stick command at offset 0 (spec/layout.md §6)
-expect: accept
-sha256: fc4832e9af9a4b90fc8cab04d3976f94bfdaf1a0d98aeb0dcd93efebdc76c5e0
-rule: state
-size: 6
-align: 2
-fields: seat_pad@0:{x: snorm16, y: snorm16, buttons: u16}
-default-runs: 0

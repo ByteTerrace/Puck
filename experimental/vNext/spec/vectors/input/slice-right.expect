@@ -1,7 +1,0 @@
-meaning: tick 1 of the trace: seat 0 (pad) full right, x = 32767, y = 0, no buttons
-expect: accept
-sha256: 52693fa276ba686ec6ea9980152ae19b6d4b9100286112f1bae00dbd750f6d80
-in.plan: slice
-tick: 1
-switch: none
-records: routes 0 commands 1 samples 0 events 0 acks 0

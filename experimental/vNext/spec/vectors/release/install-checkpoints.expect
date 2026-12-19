@@ -1,6 +1,0 @@
-meaning: an install record that keeps one world's first checkpoint, and another's with the one it continued
-expect: accept
-sha256: 66fb9908e8f984c6305a44942e962f352e2b11b788e3e324292d86b6c31f7e41
-in.kind: install
-launches: 64116d91 --trial
-worlds: slice:f17b8e06 slice:e8d22dc9

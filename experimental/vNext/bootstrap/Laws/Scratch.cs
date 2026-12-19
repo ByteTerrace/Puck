@@ -1,20 +1,15 @@
 namespace Puck.Laws;
 
-/// <summary>
-/// Where the laws write everything: <c>out/laws/&lt;run&gt;</c> of the checkout that runs them, which git ignores, and which goes when the run ends.
-/// The runner makes it this process's temporary directory before any law runs, so whatever asks the system for one, a library's file or a
-/// program a law starts, lands there too, and a law that needs a directory asks <see cref="Fresh"/>. Nothing goes to the machine's own.
-/// </summary>
+// Where the laws write everything: out/laws/<run> of the checkout that runs them, which git ignores, and which goes when the run ends.
+// The runner makes it this process's temporary directory before any law runs, so whatever asks the system for one, a library's file or a
+// program a law starts, lands there too, and a law that needs a directory asks Fresh. Nothing goes to the machine's own.
 public static class Scratch {
     static int next;
-
-    /// <summary>Every run's directory lies here.</summary>
+    // Every run's directory lies here.
     public static string Runs { get; } = Path.Combine(Paths.Root, "out", "laws");
-
-    /// <summary>This run's. Its name is short, since a store's paths grow from it: the system's letter and the process's number.</summary>
+    // This run's. Its name is short, since a store's paths grow from it: the system's letter and the process's number.
     public static string Run { get; } = Begin();
-
-    /// <summary>An empty directory of this run, by its name.</summary>
+    // An empty directory of this run, by its name.
     public static string Fresh(string name) => Directory.CreateDirectory(Path.Combine(Run, $"{Interlocked.Increment(ref next):x}", name)).FullName;
 
     static string Begin() {
@@ -42,7 +37,7 @@ public static class Scratch {
         }
     }
 
-    /// <summary>Removes a directory. A program that has just ended may hold its file a moment longer.</summary>
+    // Removes a directory. A program that has just ended may hold its file a moment longer.
     static void Remove(string directory, int tries) {
         for (var i = 1; ; i++) {
             try {
