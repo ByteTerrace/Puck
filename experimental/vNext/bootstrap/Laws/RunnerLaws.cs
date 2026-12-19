@@ -26,6 +26,21 @@ static class RunnerLaws {
         Check(["absent"], 1, "no law matches");
     }
 
+    /// <summary>A law that runs another in a child asks for it by its whole name: a filter also takes every law whose name goes on from it.</summary>
+    [Law("runner/names-one-law")]
+    static void NamesOneLaw() {
+        Law[] laws = [new("step/replay", () => { }), new("step/replay-silent", () => throw new LawFailure("not asked for")), new("step/other", () => { })];
+        string Said(int exit, params string[] args) {
+            using var output = new StringWriter();
+            Assert.Equal(exit, Runner.Run(args, laws, output), output.ToString());
+            return output.ToString();
+        }
+        Assert.True(Said(0, "--law", "step/replay").Contains("1 of 1 laws hold, 0 failed", StringComparison.Ordinal), "the law named, alone");
+        Assert.True(Said(0, "--law", "step/replay", "other").Contains("2 of 2 laws hold, 0 failed", StringComparison.Ordinal), "and beside it what a filter selects");
+        Assert.True(Said(1, "--law", "step/repla").Contains("none is 'step/repla'", StringComparison.Ordinal), "a part of a name is no name");
+        Assert.True(Said(1, "--law").Contains("a law's whole name", StringComparison.Ordinal), "an option without its name");
+    }
+
     /// <summary>
     /// Each law's memory is its own: one that takes too much for a moment, one that leaks, and the one that takes what all keep past its
     /// bound fail by name, though each passed on its own terms, and the laws after it are not blamed. One that names a larger bound has it.
@@ -232,7 +247,10 @@ static class RunnerLaws {
                 $"$m = [Threading.Mutex]::new($false, 'puck-vnext-laws-desktop'); $got = try {{ $m.WaitOne({wait}) }} catch {{ $true }}; [Console]::Out.WriteLine($(if ($got) {{ 'held' }} else {{ 'busy' }})); [void][Console]::In.ReadLine(); if ($got) {{ $m.ReleaseMutex() }}"]) {
                 RedirectStandardInput = true, RedirectStandardOutput = true, UseShellExecute = false,
             })!;
-            var said = p.StandardOutput.ReadLine();
+            string? said;
+            using (Watch.Waiting()) {
+                said = p.StandardOutput.ReadLine();
+            }
             if (says == "held" && said == "busy") {
                 throw new LawFailure($"not run: the laws of another checkout kept the desktop for {wait / 1000} seconds");
             }
@@ -260,6 +278,115 @@ static class RunnerLaws {
         holder.Kill(true);
         holder.Dispose();
         using (Desktop.Turn()) { }
+    }
+
+    /// <summary>
+    /// Every door by which a law calls Puck code by name refuses a call of too few arguments, and of too many: a missing one would be
+    /// whatever its register or stack slot held, so the law would check some other call than it says, and differently each time.
+    /// </summary>
+    [Law("runner/argument-count")]
+    static void ArgumentCount() {
+        void Refuses(string door, Action call) {
+            try {
+                call();
+            } catch (LawFailure e) when (e.Message.Contains("arguments", StringComparison.Ordinal)) {
+                return;
+            }
+            throw new LawFailure($"{door} took a call of the wrong count");
+        }
+        using (var two = Native.Load("module t\n\nfn @two(%a: u64, %b: u64) -> (u64) effect node {\n  %r = add.wrap %a, %b\n  return %r\n}\n", ["two"])) {
+            Assert.Equal(7L, two.Call("two", 3, 4), "two arguments for two");
+            Refuses("Native.Call", () => two.Call("two", 3));
+            Refuses("Native.Call", () => two.Call("two", 3, 4, 5));
+            Refuses("Enter.Puck", () => Enter.Puck(two.Body("two"), 1, 2, 3, 4, 5, 6, 7));
+        }
+        var c = new Compiler.Session().Compile([new Compiler.Source("t.puck", "module Sums\nexport fn sum(a: u64, b: u64) -> u64 { return wrap(a + b) }\n")], false);
+        using (var mapped = new MappedModules(c, "Sums")) {
+            Assert.Equal(7UL, mapped.Call("Sums", "sum", 3, 4), "two arguments for two");
+            Refuses("MappedModules.Call", () => mapped.Call("Sums", "sum", 3));
+        }
+        using var store = new StoreDirectory();
+        using var stub = new StubCode(store.Path, 1 << 20);
+        Assert.True(stub.Host("now_ns") != 0, "none for none");
+        Refuses("StubCode.Host", () => stub.Host("now_ns", 1));
+        Refuses("StubCode.Call", () => stub.Call("Map.export_address", 0));
+    }
+
+    /// <summary>
+    /// A law that runs on is named while it does, and one that passes its bound fails by name and ends the run, which says how many it did not
+    /// reach. A wait for the desktop another checkout has is not its time.
+    /// </summary>
+    [Law("runner/time-bound")]
+    static void TimeBound() {
+        (int Code, string Text, bool Ended) Timed(params Law[] laws) {
+            using var output = new StringWriter();
+            var ended = new ManualResetEventSlim();
+            hung = ended;
+            var code = Runner.Run([], laws, output, null, TimeSpan.FromSeconds(0.1), ended.Set);
+            return (code, output.ToString(), ended.IsSet);
+        }
+        var (code, text, ended) = Timed(new("a/quick", () => { }), new("b/slow", () => Thread.Sleep(350), Within: 30), new("c/waits", () => { using (Watch.Waiting()) { Thread.Sleep(600); } }, Within: 0.4));
+        Assert.True(code == 0 && !ended && text.Contains("running: b/slow, 0 s of the 30 it may take", StringComparison.Ordinal), text);
+        Assert.True(!text.Contains("running: a/quick", StringComparison.Ordinal) && !text.Contains("running: c/waits", StringComparison.Ordinal) && text.Contains("3 of 3 laws hold", StringComparison.Ordinal), text);
+        (code, text, ended) = Timed(new("a/holds", () => { }), new("b/hangs", () => hung!.Wait(), Within: 0.3), new("c/after", () => { }), new("d/after", () => { }));
+        Assert.True(code == 1 && ended && text.Contains("FAIL b/hangs", StringComparison.Ordinal) && text.Contains("and its bound is 0.3", StringComparison.Ordinal), text);
+        Assert.True(text.Contains("1 of 4 laws hold, 1 failed, 0 not run, 0 skipped, 2 not reached", StringComparison.Ordinal) && !text.Contains("after (", StringComparison.Ordinal), text);
+    }
+
+    static ManualResetEventSlim? hung;
+
+    /// <summary>What a law says beside its name is what the runner holds it to.</summary>
+    [Law("runner/attributes-hold")]
+    static void AttributesHold() {
+        var laws = Runner.Discover().ToLookup(l => l.Name, StringComparer.Ordinal);
+        var said = 0;
+        foreach (var law in typeof(Runner).Assembly.GetTypes().SelectMany(t => t.GetMethods(System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic))
+            .SelectMany(m => m.GetCustomAttributes(typeof(LawAttribute), false).Cast<LawAttribute>())) {
+            var held = laws[law.Name].Single();
+            Assert.Equal((law.Slow, law.Most, law.Keeps, law.Within), (held.Slow, held.Most, held.Keeps, held.Within), $"{law.Name}: Slow, Most, Keeps and Within");
+            said += law.Within != Runner.Within ? 1 : 0;
+        }
+        Assert.True(said > 3, $"some laws name their own time ({said})");
+    }
+
+    /// <summary>
+    /// The same of a whole run: a child runner whose law hangs in native code, with a program of its own running, ends by itself with a
+    /// failure, and that program ends with it.
+    /// </summary>
+    [Law("runner/hang-ends")]
+    static void HangEnds() {
+        var child = ChildRun.Of(ChildRun.Only("planted/hangs"), start => start.Environment[Plant] = "1");
+        Assert.True(child.Exit == 1 && child.Failures.Any(l => l.StartsWith("FAIL planted/hangs", StringComparison.Ordinal)), $"the run ends with its law's failure: exit {child.Exit}, {string.Join(" | ", child.Lines)}");
+        Assert.True(child.Summary.StartsWith("0 of 1 laws hold, 1 failed", StringComparison.Ordinal), child.Summary);
+        var started = int.Parse(child.Lines.Single(l => l.StartsWith("started ", StringComparison.Ordinal))[8..], System.Globalization.CultureInfo.InvariantCulture);
+        for (var i = 0; Running(started); i++) {
+            Assert.True(i < 100, $"the program the law started, {started}, ended with the run");
+            Thread.Sleep(50);
+        }
+        static bool Running(int id) {
+            try {
+                using var p = Process.GetProcessById(id);
+                return !p.HasExited && p.ProcessName.Contains("dotnet", StringComparison.OrdinalIgnoreCase);
+            } catch (ArgumentException) {
+                return false;
+            }
+        }
+    }
+
+    const string Plant = "PUCK_LAWS_PLANT";
+
+    /// <summary>Laws only a child of runner/hang-ends has.</summary>
+    [LawSource]
+    static IEnumerable<Law> Planted() {
+        if (Environment.GetEnvironmentVariable(Plant) != "1") {
+            yield break;
+        }
+        yield return new("planted/waits", () => Thread.Sleep(Timeout.Infinite));
+        yield return new("planted/hangs", () => {
+            using var p = Process.Start(new ProcessStartInfo("dotnet", [typeof(RunnerLaws).Assembly.Location, .. ChildRun.Only("planted/waits")]) { UseShellExecute = false })!;
+            Console.WriteLine($"started {p.Id}");
+            p.WaitForExit();
+        }, Within: 3);
     }
 
     [Law("runner/fast")]

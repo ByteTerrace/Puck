@@ -53,7 +53,7 @@ public static class CompilerLaws {
     /// comment added, and with a file's line endings changed, though both give libraries of other bytes, by the PDB's checksum, as
     /// another OS does. With one constant changed, or one byte of a table, it is another.
     /// </summary>
-    [Law("compiler/identity-is-code", Slow = true)]
+    [Law("compiler/identity-is-code", Slow = true, Within = 120)]   // builds the compiler five times: 23 s
     public static void IdentityIsCode() {
         Console.WriteLine($"compiler: {CompilerIdentity.Own}");
         var copy = Scratch.Fresh("compiler");
