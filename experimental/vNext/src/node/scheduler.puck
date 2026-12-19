@@ -189,6 +189,7 @@ fn said(code: u32) -> ptr {
   if code == 6012 { return " the OS gave no pages for the plan's code" }
   if code == 6008 { return " the plan's code exports no tick or migrate where it says" }
   if code == 6013 { return " the world went dormant before the switch; offer the plan to a ticking world" }
+  if code == 6014 { return " the prepare acknowledgement could not be stored; check the store before retrying" }
   if code / 1000 == 5 { return " the stub refused the plan's code (spec/image.md)" }
   if code / 1000 == 3 { return " the recording cannot play in this plan's seats (spec/input.md)" }
   return " the plan or a layout is not what its composer writes; recompose it"
@@ -817,7 +818,12 @@ fn next_plan(host: Host, node: &State, w: &World, g: &Generation, k: u32, before
     return
   }
   w.reserved = 1
-  acknowledge(host, &w, &g, address(Generation(before).plan))
+  if not acknowledge(host, &w, &g, address(Generation(before).plan)) {
+    discard(host, &node, &w, &g)
+    let reason = stack(256)
+    write_report(host, &w, name, false, false, 0, reason, explain(reason, 6014))
+    return
+  }
   w.candidate.generation = k
   w.candidate.at = w.offer.at
   w.candidate.reason_length = 0
@@ -848,7 +854,7 @@ fn discard(host: Host, node: &State, w: &World, g: &Generation) {
 
 // The acknowledgement (spec/input.md §6): this node is its world's whole set, so it answers itself. The body is kept in the
 // store; its signature waits for a key the node can sign with.
-fn acknowledge(host: Host, w: &World, g: &Generation, before: ptr) {
+fn acknowledge(host: Host, w: &World, g: &Generation, before: ptr) -> bool {
   let body = stack(192)
   Bytes.copy(body, "puck.prepare.v1", 16)
   Bytes.copy(body + 16, address(w.id), 32)
@@ -856,7 +862,7 @@ fn acknowledge(host: Host, w: &World, g: &Generation, before: ptr) {
   Bytes.copy(body + 84, before, 32)
   Bytes.copy(body + 116, address(g.plan), 32)
   store(u32, body + 148, 1)
-  let kept_at = host.store(body, 154, address(w.prepared))
+  return host.store(body, 154, address(w.prepared)) == 0
 }
 
 // The report of a release (spec/input.md §6), kept in the store for the channel to post, and a line in the log. Its signature

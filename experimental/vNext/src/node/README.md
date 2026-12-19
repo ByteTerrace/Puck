@@ -95,3 +95,4 @@ A report and a log line carry the code of the spec the bytes broke (`PLN`, `LAY`
 | `NOD11` | the stub gave no thread for the worker |
 | `NOD12` | the OS gave no pages for the plan's code |
 | `NOD13` | the world went dormant before the switch |
+| `NOD14` | the store refused the prepare acknowledgement |
