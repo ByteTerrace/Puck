@@ -90,10 +90,36 @@ public static class Composer {
                 return null;
             }
         }
+        // An import of a declared interface binds to the one implementation the plan instances (spec/plan.md §1), never to
+        // whichever implementer the session compiled first; a plain module import binds to that module.
+        var declared = modules.Values.Where(m => m.Implements is not null).GroupBy(m => m.Interface.Hash).ToDictionary(g => g.Key, g => g.ToList());
+        var instanced = world.Instances.Select(i => modules[i.Module]).Where(m => m.Implements is not null).DistinctBy(m => m.Name).GroupBy(m => m.Interface.Hash).ToDictionary(g => g.Key, g => g.ToList());
+        var unbound = false;
+        ModuleProduct Target(ModuleProduct importer, Digest face) {
+            if (!declared.TryGetValue(face, out var implementers)) {
+                return modules.Values.First(x => x.Interface.Hash == face);
+            }
+            var here = instanced.GetValueOrDefault(face) ?? [];
+            if (here.Count == 1) {
+                return here[0];
+            }
+            if (!unbound) {
+                unbound = true;
+                var name = implementers[0].Implements!;
+                var brace = world.Syntax.Token(TokenKind.OpenBrace);
+                var what = world.Node is null ? "world" : "node";
+                diagnostics.Add("W012", world.Source, world.Syntax.Token(TokenKind.Name, 1)?.Span ?? world.Syntax.Span, here.Count == 0
+                    ? $"'{importer.Name}' imports the interface {name}, and this {what} instances none of its implementations ({string.Join(", ", implementers.Select(x => x.Name))}); instance the one for its platform"
+                    : $"this {what} instances {string.Join(" and ", here.Select(x => x.Name))}, two implementations of {name}, so '{importer.Name}' would bind to either; instance one",
+                    here.Count == 0 ? new Edit(Span.At(brace?.End ?? world.Syntax.Span.End), $"\n  {implementers[0].Name}()", StandIn: implementers.Count > 1)
+                        : new Edit(world.Instances.First(i => i.Module == here[1].Name).Span, "", StandIn: true));
+            }
+            return here.Count > 0 ? here[0] : implementers[0];
+        }
         // One mapped binding for each image bound one way: what an image imports comes before it.
         uint Entry(ModuleProduct m) {
             var slots = m.Code!.Imports.Select(i => i.Kind == ImportKind.DataCell ? CodeSlot.DataCell : i.Kind == ImportKind.Platform ? CodeSlot.PlatformThunk
-                : new CodeSlot(Entry(modules.Values.First(x => x.Interface.Hash == i.Interface)), i.Ordinal)).ToArray();
+                : new CodeSlot(Entry(Target(m, i.Interface)), i.Ordinal)).ToArray();
             var entry = new CodeEntry(m.Image, slots);
             var at = code.IndexOf(entry);
             if (at < 0) {
@@ -110,6 +136,9 @@ public static class Composer {
             var offset = Align(end, 64);
             blocks.Add(new Block(i.Key, i.Was, Keep(m.State), offset, (uint)m.State.Size, Entry(m), m.Tick, m.Migrate, i.Inputs.Select(Input).ToArray(), Seq<uint>.Empty));
             end = offset + (uint)m.State.Size;
+        }
+        if (unbound) {
+            return null;
         }
         // Instances read only seats and ports in v1, so the order is the keys' (spec/plan.md §4).
         var schedule = Enumerable.Range(1, blocks.Count - 1).OrderBy(i => blocks[i].Key, StringComparer.Ordinal).Select(i => (uint)i).ToArray();
@@ -159,7 +188,7 @@ public static class Composer {
 
     /// <summary>The module, among these and what they import, that has no image because it imports from the OS.</summary>
     static string? Native(ModuleProduct m, IReadOnlyDictionary<string, ModuleProduct> modules) =>
-        m.Code is null ? m.Name : m.Imports.Select(i => Native(modules[i], modules)).FirstOrDefault(n => n is not null);
+        m.Code is null ? m.Name : m.Imports.Where(modules.ContainsKey).Select(i => Native(modules[i], modules)).FirstOrDefault(n => n is not null);
 
     /// <summary>
     /// The frame's CPU recording operations (spec/budget.md §2): per pass, begin, bind, push, draw and end, one per
