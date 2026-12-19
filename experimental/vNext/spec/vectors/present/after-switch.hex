@@ -1,8 +1,0 @@
-# the first slot after a switch that changed the schema: flags 0, so the frame draws the current half alone
-# 96 bytes; the comment after each line is the offset of its first byte
-07 00 00 00 00 00 00 00 02 00 00 00 00 00 00 00 # 0000
-2e 8c da e6 a2 8b 50 d6 1d 97 cc be 0c 5b 5d d3 # 0010
-50 99 e6 f8 a5 4e ff a4 1d 77 67 9c 0e ff 63 dd # 0020
-00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 0030
-06 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 0040
-06 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 0050

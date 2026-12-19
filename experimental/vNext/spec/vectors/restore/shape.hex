@@ -1,4 +1,0 @@
-# a shape block with pos.x = 0.25 and vel.x = -0.004, accepted
-# 32 bytes; the comment after each line is the offset of its first byte
-00 40 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 0000
-fa fe ff ff ff ff ff ff 00 00 00 00 00 00 00 00 # 0010

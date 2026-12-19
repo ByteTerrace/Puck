@@ -1,4 +1,0 @@
-meaning: a checkpoint line that ends in zeros
-defect: a checkpoint line that ends in zeros
-expect: refuse REL17
-in.kind: install

@@ -6,14 +6,11 @@ using Puck.Formats;
 namespace Puck.Laws;
 
 public static partial class FrontLaws {
-    internal static Compiled Compile(string text, bool compose = false) {
-        Source[] sources = [new("slice.puck", text)];
-        return compose ? new Session().Compile(sources, true) : new Session().Check(sources);
-    }
+    internal static Compiled Compile(string text) => new Session().Check([new Source("slice.puck", text)]);
 }
 
 public static partial class StubLaws {
-    /// <summary>Puts a release of a node and the slice's world in a store, and the install record that has it.</summary>
+    // Puts a release of a node and the slice's world in a store, and the install record that has it.
     internal static void Install(string root, Plan node, Plan world) {
         Put(root, node.Encode());
         Put(root, world.Encode());
@@ -23,39 +20,29 @@ public static partial class StubLaws {
         File.WriteAllText(Path.Combine(root, "install"), InstallRecord.Sealed($"puck-install 1\nchannel test\nactive {Hex(Digest.Of("the active stub"u8.ToArray()))}\nprevious {zero}\ntrial {zero}\nattempts 0\nmanifest {Hex(Digest.Of(manifest))}\nsequence 1\n"));
     }
 
-    /// <summary>
-    /// 'puck run &lt;store&gt; --play slice' with these options, until the node says the recording is played: its tick lines of the world, and the first of what else it said.
-    /// </summary>
+    // 'puck run <store> --play slice' with these options, until the node says the recording is played: its tick lines of the world, and the first of what else it said.
     internal static (List<string> Ticks, string Said) Played(string root, string id, string[] options) {
-        using var p = Start(["run", root, "--play", "slice", .. options]);
+        using var p = Start(Linked.Value, ["run", root, "--play", "slice", .. options]);
         List<string> ticks = [], others = [];
         try {
             while (true) {
                 var line = p.StandardOutput.ReadLineAsync();
-                if (!line.Wait(TimeSpan.FromSeconds(20)) || line.Result is not { } text) {
-                    break;
-                }
+                if (!line.Wait(TimeSpan.FromSeconds(20)) || line.Result is not { } text) break;
                 (text.StartsWith($"world slice {id}: tick ", StringComparison.Ordinal) ? ticks : others).Add(text);
-                if (text.Contains("its recording is played", StringComparison.Ordinal)) {
-                    break;
-                }
+                if (text.Contains("its recording is played", StringComparison.Ordinal)) break;
             }
         } finally {
-            if (p.HasExited) {
-                others.Add($"(the stub exited {p.ExitCode})");
-            }
+            if (p.HasExited) others.Add($"(the stub exited {p.ExitCode})");
             p.Kill(true);
             p.WaitForExit(10_000);
         }
         return (ticks, string.Join(" | ", others.Take(8)));
     }
 
-    /// <summary>A store installed at the channel's head as it is now, with the server in its record and this machine's stub under stubs/.</summary>
-    static string StoreAt(string name, HostileChannel channel, (string Hex, byte[] Bytes) stub, string more = "") {
+    // A store installed at the channel's head as it is now, with the server in its record and this machine's stub under stubs/.
+    static string StoreAt(string name, TestChannel channel, (string Hex, byte[] Bytes) stub, string more = "") {
         var store = Path.Combine(Fresh(name), "store");
-        foreach (var b in channel.Objects) {
-            Put(store, b);
-        }
+        foreach (var b in channel.Objects) Put(store, b);
         PutStub(store, stub);
         var zero = new string('0', 64);
         File.WriteAllText(Path.Combine(store, "install"), InstallRecord.Sealed($"puck-install 1\nchannel test\nserver {channel.At}\nactive {stub.Hex}\nprevious {zero}\ntrial {zero}\nattempts 0\nmanifest {channel.Head!.Name}\nsequence {channel.Head.Sequence}\n{more}"));
@@ -68,20 +55,17 @@ public static partial class StubLaws {
         var path = StubFile(store, stub.Hex);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllBytes(path, stub.Bytes);
-        if (!OperatingSystem.IsWindows()) {
-            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-        }
+        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
     }
 
-    /// <summary>The os module's calls that change the disk, what each gives when the disk refuses it, and the paths it is given.</summary>
+    // The os module's calls that change the disk, what each gives when the disk refuses it, and the paths it is given.
     static readonly (string Head, string Name, string Refused, string Paths)[] Writes = [
         ("export fn open_new(path: ptr) -> u64 {", "create", "0", "path, null"), ("export fn write(file: u64, bytes: ptr, count: u64) -> bool {", "write", "false", "null, null"),
         ("export fn sync(file: u64) -> bool {", "sync", "false", "null, null"), ("export fn rename(from: ptr, to: ptr, replace: bool) -> bool {", "rename", "false", "from, to"),
         ("export fn remove(path: ptr) -> bool {", "remove", "false", "path, null"), ("export fn make_dir(path: ptr) -> bool {", "mkdir", "false", "path, null"),
         ("export fn sync_dir(path: ptr) -> bool {", "syncdir", "false", "path, null"), ("export fn make_executable(path: ptr) -> bool {", "chmod", "false", "path, null"),
     ];
-
-    /// <summary>What the os module lacks to fail: a process ended at once, an error that says the disk is full, and half of a write.</summary>
+    // What the os module lacks to fail: a process ended at once, an error that says the disk is full, and half of a write.
     static (string Foreign, string Body) Failing => Windows
         ? ("foreign win64 \"kernel32.dll\" {\n  fn GetEnvironmentVariableA(name: ptr, buffer: ptr, size: u32) -> u32\n  fn TerminateProcess(process: ptr, code: u32) -> i32\n",
             "fn asked(buffer: ptr) -> u32 { return GetEnvironmentVariableA(\"PUCK_FAULT\", buffer, 64) }\nfn end_now() { TerminateProcess(GetCurrentProcess(), 77) }\nfn refuse() { SetLastError(112) }\nfn halved(file: u64, bytes: ptr, count: u64) { WriteFile(ptr(file), bytes, u32(min(count, 1048576)), stack(8), null) }\n")
@@ -90,16 +74,14 @@ public static partial class StubLaws {
 
     static string OsText => File.ReadAllText(Path.Combine(Src, "stub", Windows ? "win" : "linux", "os.puck"));
 
-    /// <summary>The text with one place in it changed.</summary>
+    // The text with one place in it changed.
     static string Once(string text, string from, string to) {
         Assert.Equal(2, text.Split(from).Length, $"'{from}' is in the module once");
         return text.Replace(from, to, StringComparison.Ordinal);
     }
 
-    /// <summary>
-    /// This machine's os module for a stub in the laws' own process: whoever's address is in the cell 'watcher' is asked before each of those calls, and answers
-    /// 0 to go on, 1 for the disk to refuse it, 3 for half of a write. It hears what the stub says, and decides whether this file system can sync a directory.
-    /// </summary>
+    // This machine's os module for a stub in the laws' own process: whoever's address is in the cell 'watcher' is asked before each of those calls, and answers
+    // 0 to go on, 1 for the disk to refuse it, 3 for half of a write. It hears what the stub says, and decides whether this file system can sync a directory.
     internal static string WatchedOs() {
         var text = OsText;
         foreach (var (head, name, refused, paths) in Writes) {
@@ -109,7 +91,6 @@ public static partial class StubLaws {
         text = Once(text, "export fn out(bytes: ptr, count: u64) -> bool {", "export fn out(bytes: ptr, count: u64) -> bool {\n  if step(\"said\", bytes, null, count) != 0 { return true }\n ");
         var (foreign, body) = Failing;
         return Once(text, foreign[..(foreign.IndexOf('\n') + 1)], foreign) + $$"""
-
 
             cell watcher
             foreign puck { fn watched(what: ptr, path: ptr, to: ptr, count: u64) -> u32 }
@@ -137,57 +118,46 @@ public static unsafe partial class NodeLaws {
         return new Boot(BootReason.Fresh, ordinal, 1, Release, Product.Plan.Hash, worlds);
     }
 
-    /// <summary>Offers a world a plan, as the channel's poller does.</summary>
+    // Offers a world a plan, as the channel's poller does.
     static bool Offer(NodeHost h, int world, Digest plan, ulong at) {
-        using var names = new Room([.. plan.Bytes, .. Release.Bytes]);
-        return h.Call(Entry, "offer", h.Table, h.Block, world, names, names + 32, (long)at) != 0;
+        Span<byte> bytes = stackalloc byte[64];
+        plan.Bytes.CopyTo(bytes);
+        Release.Bytes.CopyTo(bytes[32..]);
+        fixed (byte* names = bytes)
+            return h.Call(Entry, "offer", h.Table, h.Block, world, (long)names, (long)(names + 32), (long)at) != 0;
     }
 
-    /// <summary>One tick of a world as the node leaves it; from the model, also the present fields before and after it.</summary>
-    internal sealed record Seen(ulong Tick, Digest Plan, byte[] Input, Digest Chain, Fingerprint State) {
-        public byte[] Before { get; init; } = [];
-        public byte[] After { get; init; } = [];
-        /// <summary>The state itself after it, raw: pos, vel, and the spin of a slice that has one.</summary>
-        public long[] Values { get; init; } = [];
-    }
+    internal sealed record Seen(ulong Tick, Digest Chain, Fingerprint State, long[] Values);
 
     static Digest Running(NodeHost h, int world) => h.Digest($"worlds[{world}]/generations[{h.Number($"worlds[{world}]/current")}]/plan");
 
-    /// <summary>A plan the world runs from a tick on, with its shape's constant; or one whose switch at that tick its data refuses.</summary>
-    internal sealed record Leg(ulong From, WorldProduct World, string Accel, bool IsRefused = false) {
-        /// <summary>What the shape's spin gains a tick at full stick to the right, where its tick turns it.</summary>
+    // A plan the world runs from a tick on, with its shape's constant.
+    internal sealed record Leg(ulong From, WorldProduct World, string Accel) {
+        // What the shape's spin gains a tick at full stick to the right, where its tick turns it.
         public string? Spin { get; init; }
     }
 
-    /// <summary>spec/plan.md §4 and §6 and spec/input.md §3 over the slice, with the reference evaluator for its tick.</summary>
-    /// <remarks>Shared with stub/play-trace, which runs it over the real composed plans to check the real stub's replay.</remarks>
+    // spec/plan.md §4 and §6 and spec/input.md §3 over the slice, with the reference evaluator for its tick.
     internal static List<Seen> Model(Digest world, Recording recording, params Leg[] legs) {
         var layouts = legs.SelectMany(l => l.World.Layouts).DistinctBy(l => l.Key).ToDictionary(l => l.Key, l => l.Value);
         var leg = legs[0];
         var arena = Arena.Genesis(leg.World.Plan, d => layouts[d], world);
         var chain = Chain.Genesis(world, leg.World.Plan.Hash);
-        var seen = new List<Seen> { new(0, leg.World.Plan.Hash, [], chain, StateHash.Compute(world, 0, leg.World.Plan.SimPlan, arena)) };
+        var seen = new List<Seen>();
         foreach (var played in recording.Inputs) {
             var t = played.Tick;
-            var (input, neutral) = (played, false);
+            var input = played;
             if (legs.Skip(1).FirstOrDefault(l => l.From == t) is { } next) {
                 input = played with { Switch = next.World.Plan.Hash };
-                neutral = next.IsRefused;
-                if (!next.IsRefused) {
-                    if (next.World.Plan.ArenaDigest != leg.World.Plan.ArenaDigest) {
-                        arena = Arena.Migrate(next.World.Plan.MigrationFrom(leg.World.Plan.ArenaDigest)!, arena, next.World.Plan, d => layouts[d], world, t);
-                    }
-                    leg = next;
+                if (next.World.Plan.ArenaDigest != leg.World.Plan.ArenaDigest) {
+                    arena = Arena.Migrate(next.World.Plan.MigrationFrom(leg.World.Plan.ArenaDigest)!, arena, next.World.Plan, d => layouts[d], world, t);
                 }
+                leg = next;
             }
             var plan = leg.World.Plan;
-            byte[] Shown() => [.. plan.PresentFields.OrderBy(f => f.To).SelectMany(f => arena[(int)f.From..(int)(f.From + f.Length)])];
-            var was = Shown();
             var seat = arena.AsSpan((int)plan.Seats[0].Offset, 6);
             seat.Clear();
-            foreach (var c in input.Commands.Where(_ => !neutral)) {
-                c.Bytes.CopyTo(seat);
-            }
+            foreach (var c in input.Commands) c.Bytes.CopyTo(seat);
             var shape = arena.AsSpan((int)plan.Blocks[1].Offset);
             long[] pos = [BinaryPrimitives.ReadInt64LittleEndian(shape), BinaryPrimitives.ReadInt64LittleEndian(shape[8..])];
             long[] vel = [BinaryPrimitives.ReadInt64LittleEndian(shape[16..]), BinaryPrimitives.ReadInt64LittleEndian(shape[24..])];
@@ -204,47 +174,35 @@ public static unsafe partial class NodeLaws {
             }
             var bytes = input.Encode();
             chain = Chain.Next(chain, world, 0, t, plan.Hash, bytes);
-            seen.Add(new Seen(t, plan.Hash, bytes, chain, StateHash.Compute(world, t, plan.SimPlan, arena)) { Before = was, After = Shown(), Values = [.. pos, .. vel, held] });
+            seen.Add(new Seen(t, chain, StateHash.Compute(world, t, plan.SimPlan, arena), [.. pos, .. vel, held]));
         }
         return seen;
     }
 }
 
-/// <summary>The slice (worlds/slice) and its edits, each composed after the first as a session does it.</summary>
+// The slice (worlds/slice) and its edits, each composed after the first as a session does it.
 public static class Slices {
     public static string Text { get; } = File.ReadAllText(Path.Combine(Paths.Root, "worlds", "slice", "slice.puck")).ReplaceLineEndings("\n");
 
-    static readonly Session Session = new();
-    static readonly Lazy<Compiled> Made = new(() => {
-        var c = Compile(Text);
-        Session.Accept(c.Worlds.Single());
-        return c;
-    });
+    public static Compiled First { get; } = Compile(Text);
+    public static Compiled Constant { get; } = Compile(Text.Replace("0.004", "0.006", StringComparison.Ordinal), First);
 
-    static Compiled Compile(string text) {
-        lock (Session) {
-            var c = Session.Compile([new Source("slice.puck", text)], true);
-            Assert.True(c.Succeeded, $"the slice composes:\n{string.Join("\n", c.Diagnostics)}");
-            return c;
+    static Compiled Compile(string text, Compiled? prior = null) {
+        var session = new Session();
+        if (prior is not null) {
+            Assert.True(Text != text, "the edit changed the slice");
+            session.Accept(prior.Worlds.Single());
         }
-    }
-
-    public static Compiled First => Made.Value;
-    static readonly Lazy<Compiled> Edited = new(() => Edit("0.004", "0.006"));
-    public static Compiled Constant => Edited.Value;
-
-    /// <summary>The slice with one text in place of another, composed as the next plan after <see cref="First"/>.</summary>
-    public static Compiled Edit(string from, string to) {
-        Assert.True(First.Succeeded && Text.Contains(from, StringComparison.Ordinal), $"the slice has '{from}'");
-        return Compile(Text.Replace(from, to, StringComparison.Ordinal));
+        var c = session.Compile([new Source("slice.puck", text)], true);
+        Assert.True(c.Succeeded, $"the slice composes:\n{string.Join("\n", c.Diagnostics)}");
+        return c;
     }
 }
 
-public sealed unsafe partial class MappedModules {
-    /// <summary>The node (src/node with src/std) and the slice (worlds/slice), compiled once.</summary>
+public static class MappedModules {
+    // Compile the node once.
     public static Lazy<Compiled> Node { get; } = new(() => new Session().Compile(Sources("src/node", "src/std", "src/os", "src/gpu"), true));
-
-    /// <summary>The installed node with the same scheduler and a platform that never opens a display.</summary>
+    // The installed node with the same scheduler and a platform that never opens a display.
     public static Lazy<(Compiled Node, WorldProduct Product)> Headless { get; } = new(() => {
         var node = new Session().Compile([.. Sources("src/node", "src/std", "src/os", "src/gpu").Select(s => s.Path != "src/node/scheduler.puck" ? s
             : new Source(s.Path, s.Text.Replace("\n  Win()\n", "\n  Headless()\n", StringComparison.Ordinal).Replace("\n  Linux()\n", "\n  Headless()\n", StringComparison.Ordinal)))], true);
@@ -253,27 +211,21 @@ public sealed unsafe partial class MappedModules {
         Assert.True(product.Plan.Code.Any(c => c.Image == node.Modules["Headless"].Image), "its plan has the headless platform");
         return (node, product);
     });
-
-    /// <summary>Every source under directories of vNext, named from its root.</summary>
+    // Every source under directories of vNext, named from its root.
     public static Source[] Sources(params string[] directories) =>
         [.. Files.Find(directories.Select(d => Path.Combine(Paths.Root, d))).Select(f => Files.Read(Paths.Root, f))];
 }
 
-public static partial class Slice {
-    /// <summary>A world id for the vectors: owner key 32 × 0x01, family 'slice', nonce zero (spec/input.md §1).</summary>
+public static class Slice {
+    // The replay world id: owner key 32 × 0x01, family 'slice', nonce zero (spec/input.md §1).
     public static Digest World { get; } = WorldId.Make(new Digest(Enumerable.Repeat((byte)1, 32).ToArray()), "slice", new byte[16]);
 
-    public const string Accel = "0.004";
-    public const string Drag = "0.9";
-
-    /// <summary>
-    /// shape.tick on the reference evaluator: vel = vel × drag + dir × accel - clamp(vel, -unit, unit), unit one raw step, so
-    /// every speed comes to exactly 0 once the stick is still; pos = clamp(pos + vel, -1, 1).
-    /// </summary>
-    public static void Tick(Span<long> pos, Span<long> vel, short stickX, short stickY, string accel = Accel) {
+    // shape.tick on the reference evaluator: vel = vel × drag + dir × accel - clamp(vel, -unit, unit), unit one raw step, so
+    // every speed comes to exactly 0 once the stick is still; pos = clamp(pos + vel, -1, 1).
+    public static void Tick(Span<long> pos, Span<long> vel, short stickX, short stickY, string accel) {
         var f = Kind.Fixed64;
         var a = Fixed.Literal(f, accel);
-        var d = Fixed.Literal(f, Drag);
+        var d = Fixed.Literal(f, "0.9");
         long[] dir = [Fixed.FromSnorm16(stickX), Fixed.FromSnorm16(stickY)];
         for (var i = 0; i < 2; i++) {
             vel[i] = Fixed.Sub(f, Fixed.Add(f, Fixed.Mul(f, vel[i], d), Fixed.Mul(f, dir[i], a)), Fixed.Clamp(f, vel[i], -1, 1));

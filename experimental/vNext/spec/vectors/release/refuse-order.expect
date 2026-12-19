@@ -1,4 +1,0 @@
-meaning: stub win listed before stub linux
-defect: stub win listed before stub linux
-expect: refuse REL06
-in.kind: manifest

@@ -47,11 +47,11 @@ public static class Program {
                 ["certify", var rootSecret, var key, var channels, var notAfter] => Certify(rootSecret, key, channels, notAfter),
                 ["sign", "build", var secret, var body, var cert] => SignBuild(Secret(secret), body, cert),
                 ["sign", "lease" or "prepare" or "report", var secret, var body] => SignInput(args[1], Secret(secret), File.ReadAllBytes(body)),
-                ["sign", "program", var settings, .. var programs] when programs.Length > 0 => SignPrograms(SigningSettings.Read(settings), programs, Authenticode.Trust),
+                ["sign", "program", var settings, .. var programs] when programs.Length > 0 => SignPrograms(SigningSettings.Read(settings), programs),
                 ["publish", var server, var channel, var secret, var certificate, .. var products] when products.Length > 0 =>
                     await Publish(server, channel, secret, certificate, products),
                 ["release", var server, var channel, var secret, var certificate, var directory, .. var roles] when roles.Length > 0 =>
-                    await ReleaseAsync(server, channel, secret, certificate, directory, roles, Authenticode.Trust),
+                    await ReleaseAsync(server, channel, secret, certificate, directory, roles),
                 _ => Fail(Usage, 2),
             };
         } catch (Refusal r) {
@@ -123,12 +123,12 @@ public static class Program {
     }
 
     /// <summary>Signs each program in place, once it is known to say what it is and to carry no test root; one that cannot be signed is left as it was.</summary>
-    public static int SignPrograms(SigningSettings settings, string[] programs, Func<string, uint> trust) {
+    static int SignPrograms(SigningSettings settings, string[] programs) {
         foreach (var path in programs) {
             var bytes = File.ReadAllBytes(path);
             CheckStub("win", bytes);
             var temporary = path + ".signing";
-            File.WriteAllBytes(temporary, Authenticode.Sign(Path.GetFileName(path), PeSignature.Remove(bytes)!, settings, trust));
+            File.WriteAllBytes(temporary, Authenticode.Sign(Path.GetFileName(path), PeSignature.Remove(bytes)!, settings));
             File.Move(temporary, path, overwrite: true);
             Console.WriteLine($"signed {path} {Digest.Of(File.ReadAllBytes(path))}");
         }
@@ -187,24 +187,23 @@ public static class Program {
     /// differ, for a stub that changes restarts every player (spec/release.md §5), else this one with the release's version,
     /// signed. A parent's stub that is unsigned, or whose signature Windows no longer trusts, is not kept by a release that signs.
     /// </summary>
-    static async Task<byte[]> StubFor(ChannelClient client, Manifest? parent, byte[] stub, SigningSettings? signing, Func<string, uint> trust) {
+    static async Task<byte[]> StubFor(ChannelClient client, Manifest? parent, byte[] stub, SigningSettings? signing) {
         var mine = PeIdentity.Read(stub)!;
         if (parent?.Stubs.FirstOrDefault(s => s.Platform == "win") is { } last) {
             var held = await client.SendAsync("GET", $"/o/{last.Hash}");
             Require.That(held.Status == 200 && Digest.Of(held.Body) == last.Hash, "REL26", $"the channel does not give the last release's stub win {last.Hash} (it answered {held.Head.StartLine}), so whether this one changed is unknown; restore it, then release again");
             var signed = PeSignature.Has(held.Body);
             if (PeIdentity.Read(held.Body) is { } kept && PeIdentity.Stamp(stub, mine with { Version = kept.Version, VersionText = kept.VersionText }).AsSpan().SequenceEqual(PeSignature.Remove(held.Body))
-                && (signing is null || signed && Authenticode.Trust(held.Body, trust) == 0)) {
+                && (signing is null || signed && Authenticode.Trust(held.Body) == 0)) {
                 return held.Body;
             }
             Require.That(signing is not null || !signed, "REL30", "stub win is not signed and the last release's is, so every player's stub would refuse it; give signing=<signing settings>");
         }
         var stamped = PeIdentity.Stamp(stub, Stamped(mine, (parent?.Sequence ?? 0) + 1, parent?.Name ?? Digest.Zero));
-        return signing is null ? stamped : Authenticode.Sign("stub win", stamped, signing, trust);
+        return signing is null ? stamped : Authenticode.Sign("stub win", stamped, signing);
     }
 
-    /// <summary>The verb release; <paramref name="trust"/> is what Windows says of a signed file (<see cref="Authenticode.Trust(string)"/>), 0 for trusted.</summary>
-    public static async Task<int> ReleaseAsync(string server, string channel, string secretFile, string certificateFile, string directory, string[] roles, Func<string, uint> trust) {
+    static async Task<int> ReleaseAsync(string server, string channel, string secretFile, string certificateFile, string directory, string[] roles) {
         var (host, port) = HostPort(server);
         var certificate = ReadCertificate(certificateFile);
         byte[] Product(Digest d) => File.ReadAllBytes(Path.Combine(directory, "o", d.ToString()));
@@ -247,7 +246,7 @@ public static class Program {
         var m = await new Publisher(client, channel, certificate, Secret(secretFile)).PublishAsync(async parent => {
             List<(string, byte[])> stamped = [];
             foreach (var (name, stub) in stubs) {
-                stamped.Add((name, name == "win" ? await StubFor(client, parent, stub, signing, trust) : stub));
+                stamped.Add((name, name == "win" ? await StubFor(client, parent, stub, signing) : stub));
             }
             return new Release(stamped, nodes, worlds, objects);
         });

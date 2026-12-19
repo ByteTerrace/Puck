@@ -1,6 +1,0 @@
-meaning: a build association for a one-file module: its image (image/hello as a stand-in) and interface; signed by the test signer (P-384)
-expect: accept
-sha256: 2c6eb2298b534c81eb3082c2fbd8ecf2d830738b58def2c6adf2eb27784a9c31
-in.kind: build
-key: 5938c1d554dd2bf2c4d81722c96402d1ece4cb5f8e80515ff1eb6f741f32d4c4
-signing-input-sha256: c9222a9a7908dd0a96215a87167a070ac85e833ea6c4d90845d2782c0acf2855

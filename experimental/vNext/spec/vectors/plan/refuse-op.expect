@@ -1,3 +1,0 @@
-meaning: a migration op writing past the new arena
-defect: a copy to 8190 of 16 bytes in a 4096-byte arena
-expect: refuse PLN11

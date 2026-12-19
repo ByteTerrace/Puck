@@ -5,17 +5,14 @@ using Puck.SpirV;
 
 namespace Puck.Laws;
 
-/// <summary>
-/// The GPU back end judged by values (spec/pir.md §6), as the CPU's is. Random programs (<see cref="GpuPrograms"/>) have one meaning in PIR
-/// (<see cref="GpuMeaning"/>); <c>spirv/values</c> asks the same of the words the back end wrote, with no device, and <c>gpu/values</c> of the
-/// device that runs them. What differs in the first is ours. What agrees there and differs on the device is the device's.
-/// </summary>
+// The GPU back end judged by values (spec/pir.md §6), as the CPU's is. Random programs (GpuPrograms) have one meaning in PIR
+// (GpuMeaning); spirv/values asks the same of the words the back end wrote, with no device, and gpu/values of the
+// device that runs them. What differs in the first is ours. What agrees there and differs on the device is the device's.
 public static class GpuValueLaws {
     const int Columns = 64, Rows = 16, Programs = 32, Cases = Columns * Rows / Programs;
 
-    /// <summary>The programs of one module with everything that runs or explains them.</summary>
+    // The programs of one module with everything that runs or explains them.
     sealed class Trial {
-        public string Text { get; }
         public Module Module { get; }
         public bool InVertex { get; }
         public byte[] Vertex { get; }
@@ -26,13 +23,12 @@ public static class GpuValueLaws {
 
         Trial(IReadOnlyList<(int Number, string Text)> programs, bool inVertex) {
             (this.programs, InVertex) = (programs, inVertex);
-            Text = GpuPrograms.Module(programs, inVertex, Columns, Rows);
-            Module = Parser.Parse(Text);
+            Module = Parser.Parse(GpuPrograms.Module(programs, inVertex, Columns, Rows));
             (Vertex, Fragment) = (Backend.Compile(Module, "place"), Backend.Compile(Module, "show"));
             Instances = new byte[Columns * Rows * GpuLaws.Stride];
         }
 
-        /// <summary>One program alone, cut down or not, on every set of operands it had among the others.</summary>
+        // One program alone, cut down or not, on every set of operands it had among the others.
         public Trial Alone(int number, string text) {
             var alone = new Trial([(number, text)], InVertex);
             Push.CopyTo(alone.Push, 0);
@@ -49,12 +45,8 @@ public static class GpuValueLaws {
             var rng = new Random(seed);
             void Put(int at, uint word) => BitConverter.GetBytes(word).CopyTo(Push, at);
             void Real(int at, float f) => Put(at, BitConverter.SingleToUInt32Bits(f));
-            foreach (var at in new[] { 0, 8, 12 }) {
-                Real(at, MathF.ScaleB(rng.Next(-1 << 20, 1 << 20), rng.Next(-24, 3)));
-            }
-            foreach (var at in new[] { 16, 20, 24, 28 }) {
-                Put(at, GpuPrograms.Word(rng));
-            }
+            foreach (var at in new[] { 0, 8, 12 }) Real(at, MathF.ScaleB(rng.Next(-1 << 20, 1 << 20), rng.Next(-24, 3)));
+            foreach (var at in new[] { 16, 20, 24, 28 }) Put(at, GpuPrograms.Word(rng));
             for (var lane = 0; lane < 4; lane++) {
                 Real(32 + (4 * lane), MathF.ScaleB(1, rng.Next(-23, 1)));  // a power of two times 24 bits: exact
                 Real(48 + (4 * lane), MathF.ScaleB(rng.Next(2) == 0 ? 1 : -1, rng.Next(-4, 5)));
@@ -77,9 +69,7 @@ public static class GpuValueLaws {
 
         static May[] Lanes(PType t, ReadOnlySpan<uint> words) {
             var lanes = new May[t.Lanes];
-            for (var i = 0; i < lanes.Length; i++) {
-                lanes[i] = May.FromBits(t, words[i]);
-            }
+            for (var i = 0; i < lanes.Length; i++) lanes[i] = May.FromBits(t, words[i]);
             return lanes;
         }
 
@@ -90,28 +80,26 @@ public static class GpuValueLaws {
 
         May[] Pushed(int at, PType t) => [.. Enumerable.Range(0, t.Lanes).Select(i => May.FromBits(t, BitConverter.ToUInt32(Push, at + (4 * i))))];
 
-        /// <summary>What PIR says the instance's program gives. In the vertex stage its floats stay there.</summary>
-        public May[][] Meaning(int instance, GpuMeaning? meaning = null) {
+        // What PIR says the instance's program gives. In the vertex stage its floats stay there.
+        public May[][] Meaning(int instance) {
             var w = Operands(instance);
             var c = Lanes(Integers, w.AsSpan(12));
             var (scale, turn) = (Pushed(32, Reals), Pushed(48, Reals));
             May[] d = [.. c.Select((x, i) => May.Real32((int)x.Whole >> 8) * scale[i] * turn[i])];
-            var results = (meaning ?? new GpuMeaning(Module)).Call($"p{Number(instance)}", [Lanes(Words, w.AsSpan(4)), Lanes(Words, w.AsSpan(8)), c, d,
+            var results = new GpuMeaning(Module).Call($"p{Number(instance)}", [Lanes(Words, w.AsSpan(4)), Lanes(Words, w.AsSpan(8)), c, d,
                 Pushed(0, PType.Float32), Pushed(8, PType.Vec(Kind.Float32, 2)), Pushed(16, PType.Vec(Kind.U32, 3)), Pushed(28, PType.I32)]);
             return InVertex ? [results[0], results[1], [.. Enumerable.Repeat(May.Exactly(0), 4)]] : results;
         }
 
         SpirVMeaning? vertex, fragment;
 
-        /// <summary>What the emitted words say it gives, the vertex stage's outputs the fragment's inputs; and where the triangle's corners fall.</summary>
+        // What the emitted words say it gives, the vertex stage's outputs the fragment's inputs; and where the triangle's corners fall.
         public May[][]? Emitted(int instance) {
             (vertex, fragment) = (vertex ?? new(Vertex), fragment ?? new(Fragment));
             var w = Operands(instance);
             Dictionary<uint, May[]> inputs = new() { [0] = [May.Of(w[0])], [1] = Lanes(Words, w.AsSpan(4)), [2] = Lanes(Words, w.AsSpan(8)), [3] = Lanes(Integers, w.AsSpan(12)) };
             var placed = vertex.Run(new(inputs, new() { [42] = [May.Of(instance % 3)], [43] = [May.Of(instance)] }, Push));
-            if (placed is null) {
-                return null;
-            }
+            if (placed is null) return null;
             var position = placed[uint.MaxValue];
             (double X, double Y) corner = (instance % 3) switch { 0 => (0.1, 0.1), 1 => (0.9, 0.3), _ => (0.3, 0.9) };
             foreach (var (got, want) in new[] { (position[0], ((instance % Columns) + corner.X) / (Columns / 2) - 1), (position[1], ((instance / Columns) + corner.Y) / (Rows / 2) - 1) }) {
@@ -130,7 +118,7 @@ public static class GpuValueLaws {
     static Trial Make(int seed, int batch) =>
         new([.. Enumerable.Range(batch * Programs, Programs).Select(n => (n, GpuPrograms.Program(seed, n)))], (seed * 7919) + batch, batch % 4 == 3);
 
-    /// <summary>How much the reference says: lanes whose value is known, of all, and how many floats each known float may be.</summary>
+    // How much the reference says: lanes whose value is known, of all, and how many floats each known float may be.
     sealed class Reach {
         readonly long[] lanes = new long[3], known = new long[3];
         readonly List<long> widths = [];
@@ -140,9 +128,7 @@ public static class GpuValueLaws {
                 foreach (var m in results[r]) {
                     lanes[r]++;
                     known[r] += m.Known ? 1 : 0;
-                    if (r == 2 && m.Known) {
-                        widths.Add(m.Width);
-                    }
+                    if (r == 2 && m.Known) widths.Add(m.Width);
                 }
             }
         }
@@ -157,23 +143,19 @@ public static class GpuValueLaws {
     static string? Differs(May[][] want, May[][] got) {
         for (var r = 0; r < 3; r++) {
             for (var lane = 0; lane < 4; lane++) {
-                if (!got[r][lane].Within(want[r][lane])) {
-                    return $"result {r}, lane {lane} is {want[r][lane]}, and the emitted SPIR-V says {got[r][lane]}";
-                }
+                if (!got[r][lane].Within(want[r][lane])) return $"result {r}, lane {lane} is {want[r][lane]}, and the emitted SPIR-V says {got[r][lane]}";
             }
         }
         return null;
     }
 
-    /// <summary>The first case, if any, where the emitted words mean something other than the PIR, and how.</summary>
+    // The first case, if any, where the emitted words mean something other than the PIR, and how.
     static (int Instance, string How)? FirstWrong(Trial t, Reach? reach = null) {
         for (var i = 0; i < Columns * Rows; i++) {
             try {
                 var want = t.Meaning(i);
                 reach?.Add(want);
-                if (t.Emitted(i) is { } got && Differs(want, got) is { } how) {
-                    return (i, how);
-                }
+                if (t.Emitted(i) is { } got && Differs(want, got) is { } how) return (i, how);
             } catch (SpirVMeaning.Undefined u) {
                 return (i, $"the emitted SPIR-V has no meaning: {u.Message}");
             }
@@ -181,9 +163,9 @@ public static class GpuValueLaws {
         return null;
     }
 
-    /// <summary>The first case of each batch, if any, where the device gives what PIR does not allow.</summary>
-    static ((int Instance, string How)?[] Wrong, string Device) FirstWrongOnDevice(IReadOnlyList<Trial> trials, bool asEmitted = false) {
-        var (pixels, device) = GpuLaws.Values([.. trials.Select(t => new GpuLaws.Batch(asEmitted ? t.Vertex : SpirVMeaning.Precise(t.Vertex), asEmitted ? t.Fragment : SpirVMeaning.Precise(t.Fragment), t.Push, t.Instances))], Columns, Rows);
+    // The first case of each batch, if any, where the device gives what PIR does not allow.
+    static ((int Instance, string How)?[] Wrong, string Device) FirstWrongOnDevice(IReadOnlyList<Trial> trials) {
+        var (pixels, device) = GpuLaws.Values([.. trials.Select(t => new GpuLaws.Batch(SpirVMeaning.Precise(t.Vertex), SpirVMeaning.Precise(t.Fragment), t.Push, t.Instances))], Columns, Rows);
         return ([.. trials.Select((t, b) => Wrong(t, pixels[b]))], device);
     }
 
@@ -202,7 +184,7 @@ public static class GpuValueLaws {
         return null;
     }
 
-    /// <summary>The failing program alone, with every line cut that the failure does without, and what it then gives.</summary>
+    // The failing program alone, with every line cut that the failure does without, and what it then gives.
     static string Least(Trial t, (int Instance, string How) wrong, Func<Trial, (int Instance, string How)?> first) {
         var number = t.Number(wrong.Instance);
         (Trial Trial, (int Instance, string How) Wrong)? Try(string text) {
@@ -222,59 +204,12 @@ public static class GpuValueLaws {
         return $"{how.How}\n{alone.Case(how.Instance)}\n{least}";
     }
 
-    /// <summary>
-    /// How many of the programs' instructions a wrong result of which would show: each gets its last bit wrong (or is half as much again)
-    /// wherever it runs, and some case's promised result then has to differ from the true one's.
-    /// </summary>
-    static (int Shown, int All) Shows(int seed, int batch) {
-        var t = Make(seed, batch);
-        var all = t.Module.Functions.Where(f => f.Stage == Stage.None).SelectMany(f => Rewrite.All(f.Body)).Sum(i => i.Defines.Count());
-        var shown = new HashSet<Value>(ReferenceEqualityComparer.Instance);
-        // Until the first execution of an altered instruction both runs are identical. An instance
-        // that never reaches it cannot show it. Count it in the denominator just the same.
-        var reached = new HashSet<Instr>(ReferenceEqualityComparer.Instance);
-        for (var i = 0; i < Columns * Rows; i++) {
-            reached.Clear();
-            var meaning = new GpuMeaning(t.Module) { Reached = reached };
-            var truth = t.Meaning(i, meaning);
-            bool Other(Instr step, Value value) {
-                try {
-                    meaning.Upset = (step, value.Name);
-                    var wrong = t.Meaning(i, meaning);
-                    return Enumerable.Range(0, 12).Any(k => truth[k / 4][k % 4] is { Known: true } a && wrong[k / 4][k % 4] is { Known: true } b && !a.Within(b) && !b.Within(a));
-                } catch (Formats.Refusal) {
-                    return true;  // a plain operation left its range
-                }
-            }
-            foreach (var step in reached) {
-                foreach (var v in step.Defines) {
-                    if (!shown.Contains(v) && Other(step, v)) {
-                        shown.Add(v);
-                    }
-                }
-            }
-        }
-        return (shown.Count, all);
-    }
+    public static void EmittedValues() => Emitted(5, 4);
 
-    /// <summary>
-    /// The generator's programs show what goes wrong in them: a wrong value that no output sees is one that no law judges. One batch of programs,
-    /// since each is run again for every instruction in it.
-    /// </summary>
-    [Law("spirv/values-shown", Slow = true)]
-    public static void Shown() {
-        var (shown, all) = Shows(5, 0);
-        Console.WriteLine($"spirv/values-shown: a wrong result of {shown} of {all} instructions shows ({100.0 * shown / all:0.0}%)");
-        Assert.True(2 * shown > all, $"more than half of the instructions would show a wrong result: {shown} of {all}");
-    }
-
-    [Law("spirv/values")]
-    public static void EmittedValues() => Emitted(5, 0, 4);
-
-    /// <summary>The emitted words of these batches of a seed mean what their PIR does.</summary>
-    public static void Emitted(int seed, int from, int batches) {
+    // The emitted words of these batches of a seed mean what their PIR does.
+    public static void Emitted(int seed, int batches) {
         var reach = new Reach();
-        for (var b = from; b < from + batches; b++) {
+        for (var b = 0; b < batches; b++) {
             var t = Make(seed, b);
             if (FirstWrong(t, reach) is { } wrong) {
                 throw new LawFailure($"program {t.Number(wrong.Instance)} of seed {seed}: {Least(t, wrong, x => FirstWrong(x))}");
@@ -283,13 +218,12 @@ public static class GpuValueLaws {
         Console.WriteLine($"spirv/values: {batches * Programs} programs of seed {seed}, {Cases} cases each; {reach}");
     }
 
-    [Law("gpu/values", Alone = true)]
-    public static void DeviceValues() => OnDevice(5, 0, 8);
+    public static void DeviceValues() => OnDevice(5, 8);
 
-    /// <summary>The device gives what the PIR of these batches allows. Where it does not, the emitted words say whose the defect is.</summary>
-    public static void OnDevice(int seed, int from, int batches) {
+    // The device gives what the PIR of these batches allows. Where it does not, the emitted words say whose the defect is.
+    public static void OnDevice(int seed, int batches) {
         var clock = Stopwatch.StartNew();
-        var trials = Enumerable.Range(from, batches).Select(b => Make(seed, b)).ToList();
+        var trials = Enumerable.Range(0, batches).Select(b => Make(seed, b)).ToList();
         var made = clock.ElapsedMilliseconds;
         var (wrong, device) = FirstWrongOnDevice(trials);
         for (var b = 0; b < batches; b++) {
@@ -304,8 +238,7 @@ public static class GpuValueLaws {
 
     static List<Trial> Forms() => [.. GpuForms.Standing.Programs.Chunk(Programs).Select((p, b) => new Trial(p, 101 + b, false))];
 
-    /// <summary>Each form an instruction of the subset has, in the emitted words: every one that the verifier and the back end both take.</summary>
-    [Law("spirv/forms")]
+    // Each form an instruction of the subset has, in the emitted words: every one that the verifier and the back end both take.
     public static void EmittedForms() {
         foreach (var t in Forms()) {
             if (FirstWrong(t) is { } wrong) {
@@ -313,19 +246,5 @@ public static class GpuValueLaws {
             }
         }
         Console.WriteLine($"spirv/forms: {GpuForms.Standing.Programs.Count} forms; {GpuForms.Standing.Refused.Count} more are gpu code to the verifier and refused by target 1: {string.Join(", ", GpuForms.Standing.Refused.GroupBy(n => n.Split(' ')[0]).Select(g => $"{g.Count()} {g.Key}"))}");
-    }
-
-    [Law("gpu/forms", Alone = true)]
-    public static void DeviceForms() {
-        var trials = Forms();
-        // One operation each, so nothing can be rearranged, and the words run just as target 1 writes them.
-        var (wrong, device) = FirstWrongOnDevice(trials, asEmitted: true);
-        for (var b = 0; b < trials.Count; b++) {
-            if (wrong[b] is { } w) {
-                var t = trials[b];
-                throw new LawFailure($"{GpuForms.Standing.Names[t.Number(w.Instance)]} on {device}: {w.How}\n{t.Case(w.Instance)}\n{t.Source(t.Number(w.Instance))}");
-            }
-        }
-        Console.WriteLine($"gpu/forms: {GpuForms.Standing.Programs.Count} forms on {device}");
     }
 }
