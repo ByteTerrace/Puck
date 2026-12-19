@@ -53,6 +53,7 @@ fn equal(a: ptr, b: ptr) -> bool {
   return false
 }
 fn symbols(lib: ptr, name: ptr) -> ptr {
+  if test == 1 { return null }
   if equal(lib, "xinput1_4.dll") {
     if equal(name, "XInputGetCapabilities") { return load(ptr, address(pad) + 8) }
     if equal(name, "XInputGetState") { return load(ptr, address(pad) + 16) }
@@ -60,12 +61,23 @@ fn symbols(lib: ptr, name: ptr) -> ptr {
   return resolve(load(ptr, address(pad)), lib, name)
 }
 
+// The node laws run with no libraries (NodeHost.OnSym). A missing window system must be
+// reported to the caller before any indirect Win32 call. Run this in the child stub too.
+fn no_display(host: Host, block: ptr) -> u32 {
+  return Os.open(host, block, 1280, 720, "puck", 4)
+}
+
 export fn run(table: ptr, arena: ptr, boot: ptr) -> u32 {
-  if test != 4 { return invoke(address(drive), table, arena) }
+  if test != 4 and test != 1 { return invoke(address(drive), table, arena) }
   let copy = stack(272)
   for i in 0..34 { store(u64, copy + i * 8, load(u64, table + i * 8)) }
   store(ptr, address(pad), load(ptr, table + 72))
   store(ptr, copy + 72, address(symbols))
+  if test == 1 {
+    let block = stack(4096)
+    if invoke(address(no_display), copy, block) == 0 or load(u32, block) != 0 { return 0 }
+    return invoke(address(drive), table, arena)
+  }
   return invoke(address(drive), copy, arena)
 }
 
