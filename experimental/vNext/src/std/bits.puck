@@ -12,3 +12,16 @@ example {
   fermat(k = 2) == 0x0F0F0F0F0F0F0F0F
   fermat(k = 5) == 0xFFFFFFFF
 }
+
+// Three blocks do not divide a word, so the last selected block may be short.
+const thirds: [u64; 6] = [
+  0x9249249249249249, 0x30C30C30C30C30C3, 0xF00F00F00F00F00F, 0x00FF0000FF0000FF, 0xFFFF00000000FFFF, 0x00000000FFFFFFFF
+]
+
+/// Selects every third block of 2^k bits from the low end for three lanes, with k capped at five.
+export fn triad(k: u32) -> u64 { return thirds[min(k, 5)] }
+
+example {
+  triad(k = 0) == 0x9249249249249249
+  triad(k = 4) == 0xFFFF00000000FFFF
+}
