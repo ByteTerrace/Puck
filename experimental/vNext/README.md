@@ -29,11 +29,10 @@ vNext has its own build: `Directory.Build.props` and `.targets` here import noth
 `net11.0`, treat warnings as errors, build deterministically on each OS, and take **no NuGet packages at all**: the targets refuse
 any package reference, any project reference and any source file outside `experimental/vNext`.
 
-The same sources give products of the same names on every OS (`spec/plan.md` §1, law `products/names`). Open: the compiler's
-own DLLs differ between Windows and Linux, and with them its identity (`Builder.CompilerId`) and every `build_key`, so one
-OS cannot fetch what the other built. Their code and metadata are equal. Their PDBs are not, and a DLL holds its PDB's checksum:
-the .NET SDK's reference assemblies for the two OSes have other module ids, and MSBuild, the regex generator and the C#
-compiler's default manifest (which an executable embeds) write the OS's line ending.
+The same sources give products of the same names on every OS, and the compiler the same identity (`spec/plan.md` §1, laws
+`products/names` and `compiler/identity-is-code`). The libraries' own bytes do differ between Windows and Linux, by their PDBs
+alone: a DLL holds its PDB's checksum, the .NET SDK's reference assemblies for the two OSes have other module ids, and MSBuild
+and the regex generator write the OS's line ending. `CompilerIdentity` leaves out what follows the PDB.
 
 ```
 dotnet build experimental/vNext/vNext.slnx -c Release
@@ -79,6 +78,8 @@ empty selection fails the gate. Missing prerequisites are allowed unless require
 
 `global.json` here applies when the current
 directory is inside `experimental/vNext`; from the repository root the root's `global.json` picks the same SDK.
+Neither rolls forward: another SDK patch may compile the same source to other code, and so to another compiler
+(`spec/plan.md` §1, law `compiler/one-sdk`).
 
 When exporting the standalone tree, include its `.gitattributes`. This keeps C# and language sources and all text
 vectors LF even on Windows. A changed line ending changes a signed message or a compiler input.
