@@ -43,7 +43,8 @@ internal sealed unsafe class GpuStandIn : IDisposable {
     readonly Dictionary<Digest, (nint At, int Length)> objects = [];
     readonly List<nint> memory = [];
 
-    public Compiled Compiled { get; }
+    /// <summary>The GPU modules and the node's Frames, as the node has them; their Os is the stand-in's.</summary>
+    public static Compiled Compiled => MappedModules.Node.Value;
     public nint Table { get; }
     public ulong Clock { get; set; } = 1_000_000_000;
     /// <summary>What was called and said, a line each; <c>frame n</c> and the like are the law's own marks.</summary>
@@ -74,27 +75,24 @@ internal sealed unsafe class GpuStandIn : IDisposable {
         export fn display_variable(host: Host, os: ptr) -> u32 { return 0 }
         """;
 
-    /// <summary>The GPU modules and the node's Frames over the stand-in Os, each source as an edit leaves it.</summary>
-    public static Compiled Compile(Func<Source, Source>? edit = null) {
-        var c = new Session().Compile([.. MappedModules.Sources("src/gpu").Concat(new[] { "src/os/os.puck", "src/std/bytes.puck", "src/node/frames.puck" }
-            .Select(f => Files.Read(Paths.Root, Path.Combine(Paths.Root, f)))).Append(new Source("stage.puck", Os)).Select(edit ?? (s => s))], false);
-        Assert.True(c.Succeeded, $"the GPU modules compile:\n{string.Join("\n", c.Diagnostics)}");
+    static readonly Shared<Compiled> Stage = new("the stand-in Os", () => {
+        var c = new Session().Compile([Files.Read(Paths.Root, Path.Combine(Paths.Root, "src", "os", "os.puck")), new Source("stage.puck", Os)], false);
+        Assert.True(c.Succeeded, $"the stand-in Os compiles:\n{string.Join("\n", c.Diagnostics)}");
         return c;
-    }
+    });
 
-    public static Shared<Compiled> Sources { get; } = new("the GPU modules over a stand-in Os", () => Compile());
+    static ModuleProduct Module(string name) => (name == "Stage" ? Stage : MappedModules.Node).Value.Modules[name];
 
     public GpuStandIn(Machine machine) {
         this.machine = machine;
-        Compiled = Sources.Value;
         commands = Commands.Value;
-        order = Order(Compiled, "Stage", "Frames");
+        order = Order(Module, "Stage", "Frames");
         CodeSlot Slot(PkmImport i) => i.Kind switch {
             ImportKind.DataCell => CodeSlot.DataCell,
             ImportKind.Platform => CodeSlot.PlatformThunk,
-            _ => new CodeSlot((uint)Array.FindIndex(order, m => Compiled.Modules[m].Interface.Hash == i.Interface), i.Ordinal),
+            _ => new CodeSlot((uint)Array.FindIndex(order, m => Module(m).Interface.Hash == i.Interface), i.Ordinal),
         };
-        code = new(Plans.Slice with { Code = order.Select(m => new CodeEntry(Compiled.Modules[m].Image, Compiled.Modules[m].Code!.Imports.Select(Slot).ToArray())).ToArray() }, ProductLaws.Objects(Compiled));
+        code = new(Plans.Slice with { Code = order.Select(m => new CodeEntry(Module(m).Image, Module(m).Code!.Imports.Select(Slot).ToArray())).ToArray() }, ProductLaws.Objects(Compiled, Stage.Value));
         doors = Native.Load(OsLinuxLaws.HostPir, ["log", "now_ns", "sym", "object", "wait", "wake", "quiescent", .. Enumerable.Range(0, 10).Select(i => $"call{i}")], new Dictionary<string, nint> {
             ["host_log"] = (nint)(delegate* unmanaged<nint, ulong, void>)&Log,
             ["host_now"] = (nint)(delegate* unmanaged<ulong>)&Now,
@@ -112,10 +110,10 @@ internal sealed unsafe class GpuStandIn : IDisposable {
     }
 
     /// <summary>The modules that some rest on, and those, each after what it imports, with the implementation of Os given for the interface.</summary>
-    public static string[] Order(Compiled compiled, string os, params string[] roots) {
+    public static string[] Order(Func<string, ModuleProduct> module, string os, params string[] roots) {
         var found = new List<string>();
         void Add(string name) {
-            foreach (var i in compiled.Modules[name].Imports.Select(i => i == "Os" ? os : i)) {
+            foreach (var i in module(name).Imports.Select(i => i == "Os" ? os : i)) {
                 Add(i);
             }
             if (!found.Contains(name)) {
@@ -153,7 +151,7 @@ internal sealed unsafe class GpuStandIn : IDisposable {
 
     /// <summary>Calls a module's export by name, with what it takes; a fault of the stand-in's is thrown here.</summary>
     public long Call(string module, string export, params long[] args) {
-        var exports = Compiled.Modules[module].Interface.Exports;
+        var exports = Module(module).Interface.Exports;
         var ordinal = Enumerable.Range(0, exports.Count).Single(i => exports[i].Name == export);
         Enter.Fits($"{module}.{export}", exports[ordinal].Signature.Args.Count, args.Length);
         var before = current;
@@ -170,7 +168,7 @@ internal sealed unsafe class GpuStandIn : IDisposable {
     /// This thread's calls reach this stand-in from here on.</summary>
     public (nint Door, long Export) Entered(string module, string export, int arguments) {
         current = this;
-        var exports = Compiled.Modules[module].Interface.Exports;
+        var exports = Module(module).Interface.Exports;
         return (doors.Entry($"call{arguments}"), code.Export((uint)Array.IndexOf(order, module), (uint)Enumerable.Range(0, exports.Count).Single(i => exports[i].Name == export)));
     }
 

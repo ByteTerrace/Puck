@@ -41,7 +41,7 @@ public static unsafe class OsLinuxLaws {
             var linux = Compiled.Modules["Linux"];
             Assert.Equal("Os", linux.Implements, "os.linux implements the Os interface");
             Image = linux.Code!;
-            order = GpuStandIn.Order(Compiled, "Linux", ["Linux", .. gpu ? new[] { "Gpu" } : [], .. frames ? new[] { "Frames" } : []]);
+            order = GpuStandIn.Order(m => Compiled.Modules[m], "Linux", ["Linux", .. gpu ? new[] { "Gpu" } : [], .. frames ? new[] { "Frames" } : []]);
             if (gpu) {
                 Assert.True(Compiled.Modules["Device"].Code!.Imports.Any(i => i.Kind == ImportKind.Function && i.Interface == linux.Interface.Hash), "the device's imports name the Os interface's hash, which os.linux carries");
             }

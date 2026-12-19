@@ -77,7 +77,7 @@ public static unsafe class GpuCallLaws {
             nint[] programs = [s.Serve(slice), s.Serve(resource)];
             var schema = s.Room(Plans.Slice.PresentSchema.Bytes);
             var area = s.Room((int)s.Call("Frames", "room"));
-            var layout = new Layouts(s.Compiled, "Frames", "Area");
+            var layout = new Layouts(GpuStandIn.Compiled, "Frames", "Area");
             var region = Region(s);
             s.Rung = () => s.Call("Frames", "swapchain", s.Table, area);
             void Size((uint Width, uint Height) size) {
@@ -223,12 +223,15 @@ public static unsafe class GpuCallLaws {
     /// </summary>
     [Law("gpu/block")]
     public static void Blocks() {
-        var now = GpuStandIn.Sources.Value;
-        var grown = GpuStandIn.Compile(s => s.Path.EndsWith("timing.puck", StringComparison.Ordinal) ? new Source(s.Path, s.Text.Replace("pixels: [Pixel; 64]", "pixels: [Pixel; 6400]", StringComparison.Ordinal)) : s);
+        var now = GpuStandIn.Compiled;
+        var grown = new Compiler.Session().Compile([.. MappedModules.Sources("src/gpu").Concat(new[] { "src/os/os.puck", "src/os/headless.puck", "src/std/bytes.puck", "src/node/frames.puck" }
+            .Select(f => Files.Read(Paths.Root, Path.Combine(Paths.Root, f))))
+            .Select(s => s.Path.EndsWith("timing.puck", StringComparison.Ordinal) ? new Source(s.Path, s.Text.Replace("pixels: [Pixel; 64]", "pixels: [Pixel; 6400]", StringComparison.Ordinal)) : s)], false);
+        Assert.True(grown.Succeeded, string.Join("\n", grown.Diagnostics));
         var (area, more) = (new Layouts(now, "Frames", "Area"), new Layouts(grown, "Frames", "Area"));
         Assert.Equal(area.Size + (6336 * new Layouts(now, "Timing", "Pixel").Size), more.Size, "the area grows by what a module's block did");
         foreach (var (c, layout) in new[] { (now, area), (grown, more) }) {
-            using var frames = new MappedModules(c, "Stage", "Frames");
+            using var frames = new MappedModules(c, c == now ? (OperatingSystem.IsWindows() ? "Win" : "Linux") : "Headless", "Frames");
             Assert.Equal((ulong)((layout.Size + 4095) / 4096 * 4096), frames.Call("Frames", "room"), "and Frames.room gives the pages that hold it");
         }
         var parts = new Layouts(now, "Gpu", "Block");
@@ -247,7 +250,7 @@ public static unsafe class GpuCallLaws {
             s.Serve(shader);
         }
         var (program, schema, region, area) = (s.Serve(slice), s.Room(Plans.Slice.PresentSchema.Bytes), Region(s), s.Room((int)s.Call("Frames", "room")));
-        *(ulong*)(area + new Layouts(s.Compiled, "Frames", "Area")["os"]) = (1280UL << 32) | 720;
+        *(ulong*)(area + new Layouts(GpuStandIn.Compiled, "Frames", "Area")["os"]) = (1280UL << 32) | 720;
         Publish(region, 1);
         Assert.Equal(1L, s.Call("Frames", "open", s.Table, area) & 1, "the window opens");
         int Refusals() => s.Lines.Count(l => l.StartsWith("log FRM02: pipeline 0 on Stand-in GPU reports Spilled VGPRs = 12: ", StringComparison.Ordinal));
@@ -278,7 +281,7 @@ public static unsafe class GpuCallLaws {
             s.Serve(shader);
         }
         var (program, schema, region, area) = (s.Serve(slice), s.Room(Plans.Slice.PresentSchema.Bytes), Region(s), s.Room((int)s.Call("Frames", "room")));
-        *(ulong*)(area + new Layouts(s.Compiled, "Frames", "Area")["os"]) = (1280UL << 32) | 720;
+        *(ulong*)(area + new Layouts(GpuStandIn.Compiled, "Frames", "Area")["os"]) = (1280UL << 32) | 720;
         Publish(region, 1);
         Assert.Equal(1L, s.Call("Frames", "open", s.Table, area) & 1, "the window opens");
         s.Hush();
