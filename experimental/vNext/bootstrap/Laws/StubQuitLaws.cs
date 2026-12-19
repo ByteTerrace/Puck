@@ -421,6 +421,7 @@ public static partial class StubLaws {
             var ready = p.StandardOutput.ReadLineAsync();
             Assert.True(ready.Wait(TimeSpan.FromSeconds(10)) && ready.Result == "ready", $"the program is ready to {mode}");
             Thread.Sleep(1000);
+            Assert.True(!p.HasExited, $"the program still waits on the network a second in, before it is asked to end (it said '{(p.HasExited ? p.StandardOutput.ReadToEnd().Trim() : "")}')");
             using (var kill = Process.Start(new ProcessStartInfo("kill") { ArgumentList = { "-TERM", p.Id.ToString(CultureInfo.InvariantCulture) }, UseShellExecute = false })!) {
                 kill.WaitForExit();
             }
