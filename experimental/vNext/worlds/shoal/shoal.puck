@@ -39,7 +39,8 @@ pass draw: graphics(screen, clear = (0.01, 0.04, 0.12, 1)) {
   vertex(i: vertex_index, n: instance_index) -> (position, ink: float32x3, place: float32x2) {
     let at = corner(i)
     if n < 8 {
-      let ahead = heading(of = shown(fish[n].speed))
+      // The picture is 16 wide and 9 high, and so is the way a fish takes across it.
+      let ahead = heading(of = shown(fish[n].speed) * (16, 9))
       let across = at.x * 0.6
       let turned = (at.y * ahead.x - across * ahead.y, at.y * ahead.y + across * ahead.x)
       let body = (turned.x * 0.09, turned.y * 0.16)
