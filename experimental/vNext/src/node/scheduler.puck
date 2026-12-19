@@ -13,6 +13,7 @@ import Frames
 import Identities
 import Inputs
 import Layouts
+import Os
 import Migrations
 import Plans
 import Programs
@@ -124,6 +125,7 @@ state {
   bell: u32 = 0    // rung for the tick thread
   work: u32 = 0    // rung for the worker
   control: Control = Control.run
+  unshown: Refusals.Why = Refusals.Why.none  // why the game cannot be shown, for which the node ends
   ended: u32 = 0   // worker and platform have each returned, or did not start
   saver: Saver = 0
 }
@@ -1567,7 +1569,7 @@ fn begin(host: Host, node: &State, boot: ptr) -> bool {
   )
   if window == 0 {
     let absent = add(u32, address(node.ended), 1)
-    log(host = host, text = "NOD11 the stub gave no thread for the node's window; the node ticks without one")
+    if Os.windows() { give_up(host = host, node = &node, why = Refusals.Why.no_thread) }
   }
   if host.thread(ordinal = wrap(Boots.Boot(boot).ordinal + 5), argument = 0, stack = 524288) == 0 {
     log(
@@ -1612,7 +1614,8 @@ fn judged(node: &State, count: u32, now: u64) -> u64 {
   return if ticked then 0 else wrap(now + proof)
 }
 
-/// Runs the worlds of the boot record until the node is to end (spec/abi.md §1).
+/// Runs the worlds of the boot record until the node is to end (spec/abi.md §1). 0, or 4 where the game could not be
+/// shown.
 export fn run(host: Host, node: &State, boot: ptr) -> u32 {
   if not Bytes.equal(a = host, b = address(host_interface_hash), count = 32) { return 0 }  // ABI01: not even its log can be called
   Pools(address(pools)).boot = boot
@@ -1669,7 +1672,13 @@ export fn run(host: Host, node: &State, boot: ptr) -> u32 {
     keep_world(host = host, w = &node.worlds[i])
   }
   store(ptr, quit + 8, null)
-  return 0
+  if node.unshown == Refusals.Why.none { return 0 }
+  // The last line of the log, which the stub shows where nobody sees a log.
+  let line = stack(Texts.Writer)
+  line.to = stack([u8; 512])
+  Refusals.explain(w = &line, why = node.unshown)
+  log(host = host, text = text_of(w = &line))
+  return 4
 }
 
 // A node that ends keeps each world that ticked in this run (spec/input.md §4): its arena's raw bytes and the checkpoint
@@ -1841,6 +1850,12 @@ export fn worker(host: Host, node: &State, argument: u64) -> u32 {
 
 // ---- the window's threads (frames.puck)
 
+// A game that nobody can see ends, with its worlds saved, and says why.
+fn give_up(host: Host, node: &State, why: Refusals.Why) {
+  node.unshown = why
+  stop(host = host, node = &node)
+}
+
 /// The thread that hands swapchains over, until the frame thread has finished presenting.
 export fn swapchain_thread(host: Host, node: &State, argument: u64) -> u32 {
   while Frames.swapchain(host = host, a = window_area()) unbounded { }
@@ -1851,7 +1866,10 @@ export fn swapchain_thread(host: Host, node: &State, argument: u64) -> u32 {
 /// The platform's thread, which has the window from its making to its end and starts the other two. `argument` is the
 /// place of `run` among the exports.
 export fn platform_thread(host: Host, node: &State, argument: u64) -> u32 {
-  if Frames.open(host = host, a = window_area(), ring = events()) {
+  let why = if Os.windows() then Frames.open(host = host, a = window_area(), ring = events()) else Refusals.Why.none
+  if why != Refusals.Why.none {
+    give_up(host = host, node = &node, why = why)
+  } else if Os.windows() {
     let run_ordinal = u32(argument & 0xffff)
     var helpers: u32 = 0
     if host.thread(ordinal = wrap(run_ordinal + 2), argument = 0, stack = 1048576) != 0 {
@@ -1863,10 +1881,7 @@ export fn platform_thread(host: Host, node: &State, argument: u64) -> u32 {
         if Frames.platform(host = host, a = window_area(), ring = events()) { ring_ticks(host = host, node = &node) }
       }
     } else {
-      log(
-        host = host,
-        text = "NOD11 the stub gave no thread for the window's swapchain or frame; the node ticks without a window",
-      )
+      give_up(host = host, node = &node, why = Refusals.Why.no_thread)
     }
     // never past a helper still running: the window's area is the node's, and its code the helpers run
     while not Frames.finish(host = host, a = window_area(), ring = events(), helpers = helpers) unbounded { }
@@ -1895,8 +1910,7 @@ export fn frame_thread(host: Host, node: &State, argument: u64) -> u32 {
       origin = s.origin,
     )
     if Frames.device_lost(a = window_area()) {
-      log(host = host, text = "Vulkan device lost, stopping to save the worlds")
-      stop(host = host, node = &node)
+      give_up(host = host, node = &node, why = Refusals.Why.gpu_lost)
       break
     }
     let now = max(drawing, Frames.refused(a = window_area()))

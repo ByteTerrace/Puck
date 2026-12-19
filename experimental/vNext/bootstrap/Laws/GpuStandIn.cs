@@ -21,6 +21,7 @@ internal sealed unsafe partial class GpuStandIn {
         raw module Stage implements Os
         export fn vulkan(host: Host) -> ptr { return host.sym(library = "stage", symbol = "vkGetInstanceProcAddr") }
         export fn surface_extension() -> ptr { return "VK_KHR_stage_surface" }
+        export fn windows() -> bool { return true }
         export fn open(host: Host, os: ptr, width: u32, height: u32, title: ptr, length: u32) -> u32 { return 0 }
         export fn surface(host: Host, os: ptr, instance: ptr, gipa: ptr) -> u64 { return u64(host.sym(library = "stage", symbol = "surface")) }
         export fn pump(host: Host, os: ptr, ring: ptr) -> u32 { return 0 }

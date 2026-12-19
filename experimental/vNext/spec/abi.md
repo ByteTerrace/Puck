@@ -39,7 +39,7 @@ any bases (`image.md` §5).
 |---|---|---|
 | `tick` | `fn(ptr,ptr)->()` | `tick(self, env)`: `self` is the instance's arena block and `env` is its `TickEnv` |
 | `migrate` | `fn(ptr,ptr,ptr)->u32` | `migrate(old, new, env)`: read-only old block, new block with defaults and derived copies and `MigrateEnv`; returns 0 to accept or 1 with a reason in `env` to refuse |
-| `run` | `fn(ptr,ptr,ptr)->u32` | `run(host, entry_block, boot)` returns 0 to exit. The stub treats 1 as a request for `host.next` and passes 2 back to the selector. The scheduler only returns 0. |
+| `run` | `fn(ptr,ptr,ptr)->u32` | `run(host, entry_block, boot)` returns 0 to exit. The stub treats 1 as a request for `host.next` and passes 2 back to the selector. Any other number is the process's exit code. The scheduler returns 0, or 4 where the game cannot be shown: the last line it logged says why, and the stub shows that where there is no console. |
 | `worker` | `fn(ptr,ptr,u64)->u32` | `worker(host, entry_block, arg)` returns 0 to end or 1 to park in the stub (§6). |
 
 ```
