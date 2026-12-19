@@ -30,7 +30,7 @@ public static unsafe class OsLinuxLaws {
             var root = Path.Combine(Paths.Root, "src");
             var sources = new List<Source> { new("os.puck", File.ReadAllText(Path.Combine(root, "os", "os.puck"))), new("linux.puck", File.ReadAllText(Path.Combine(root, "os", "linux", "linux.puck"))) };
             if (gpu) {
-                sources.Add(new("gpu.puck", File.ReadAllText(Path.Combine(root, "gpu", "gpu.puck"))));
+                sources.AddRange(MappedModules.Sources("src/gpu"));
             }
             if (frames) {
                 sources.Add(new("bytes.puck", File.ReadAllText(Path.Combine(root, "std", "bytes.puck"))));
@@ -41,10 +41,9 @@ public static unsafe class OsLinuxLaws {
             var linux = Compiled.Modules["Linux"];
             Assert.Equal("Os", linux.Implements, "os.linux implements the Os interface");
             Image = linux.Code!;
-            order = ["Linux", .. gpu ? new[] { "Gpu" } : [], .. frames ? new[] { "Bytes", "Frames" } : []];
+            order = GpuStandIn.Order(Compiled, "Linux", ["Linux", .. gpu ? new[] { "Gpu" } : [], .. frames ? new[] { "Frames" } : []]);
             if (gpu) {
-                var g = Compiled.Modules["Gpu"].Code!;
-                Assert.True(g.Imports.Where(i => i.Kind == ImportKind.Function).All(i => i.Interface == linux.Interface.Hash), "gpu's imports name the Os interface's hash, which os.linux carries");
+                Assert.True(Compiled.Modules["Device"].Code!.Imports.Any(i => i.Kind == ImportKind.Function && i.Interface == linux.Interface.Hash), "the device's imports name the Os interface's hash, which os.linux carries");
             }
             var entries = order.Select(m => new CodeEntry(Compiled.Modules[m].Image, Compiled.Modules[m].Code!.Imports.Select(Slot).ToArray())).ToList();
             var plan = Plans.Slice with { Code = entries.ToArray() };
@@ -88,16 +87,14 @@ public static unsafe class OsLinuxLaws {
         };
 
         /// <summary>The export of the Os interface by its name, called with the Puck ABI.</summary>
-        public long Call(string export, params long[] args) => CallIn("Linux", 0, export, args);
+        public long Call(string export, params long[] args) => In("Linux", export, args);
 
         /// <summary>A member's offset in os.linux's block, as the compiler places struct OsBlock.</summary>
         public int Field(string member) => Compiled.Modules["Linux"].Symbol!.Placement("OsBlock").Offsets[member];
 
-        /// <summary>The gpu module's export by its name.</summary>
-        public long Gpu(string export, params long[] args) => CallIn("Gpu", (uint)Array.IndexOf(order, "Gpu"), export, args);
-
-        /// <summary>The node's Frames' export by its name.</summary>
-        public long Frames(string export, params long[] args) => CallIn("Frames", (uint)Array.IndexOf(order, "Frames"), export, args);
+        /// <summary>The export of a GPU module, or of the node's Frames, by its name.</summary>
+        public long In(string module, string export, params long[] args) => CallIn(module, (uint)Array.IndexOf(order, module), export, args);
+        public long Frames(string export, params long[] args) => In("Frames", export, args);
 
         long CallIn(string module, uint entry, string export, long[] args) {
             var ordinal = Compiled.Modules[module].Interface.Exports.Select((e, i) => (e, i)).Single(x => x.e.Name == export).i;

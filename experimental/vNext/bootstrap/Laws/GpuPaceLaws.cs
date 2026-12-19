@@ -1,96 +1,92 @@
 using System.Globalization;
 using System.Text;
-using System.Text.RegularExpressions;
 using Puck.Compiler;
 using Puck.Formats;
 
 namespace Puck.Laws;
 
 /// <summary>
-/// The pacer's clock (spec/frame.md §6), fed through the gpu module's own code with no device: the first pixels a surface
-/// reports (IMAGE_FIRST_PIXEL_OUT) while they pass the check, else present_wait2's returns. Deterministic on any machine.
+/// The pacer (src/gpu/pacer.puck, spec/frame.md §6), compiled and run alone: it is given times and gives times, so no law here needs a device, and
+/// each is the same on every machine. Its clock is the first pixels a surface reports (IMAGE_FIRST_PIXEL_OUT) while they pass the check, else
+/// present_wait2's returns.
 /// </summary>
 public static unsafe class GpuPaceLaws {
-    // The gpu block's layout is gpu.puck's constants, read from the source so the law follows them.
-    static readonly Lazy<Dictionary<string, long>> Offsets = new(() => Regex.Matches(File.ReadAllText(Path.Combine(Paths.Root, "src", "gpu", "gpu.puck")),
-        @"^const (\w+): u(?:64|32) = (\d+)", RegexOptions.Multiline).ToDictionary(m => m.Groups[1].Value, m => long.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture)));
-    internal static long O(string name) => Offsets.Value.TryGetValue(name, out var v) ? v : throw new LawFailure($"gpu.puck has no constant {name}");
-
-    static readonly Lazy<MappedModules> Code = new(() => new MappedModules(MappedModules.Node.Value, OperatingSystem.IsWindows() ? "Win" : "Linux", "Gpu"));
+    static readonly Shared<Compiled> Alone = new("the pacer", () => {
+        var c = new Session().Compile([Files.Read(Paths.Root, Path.Combine(Paths.Root, "src", "gpu", "pacer.puck"))], false);
+        Assert.True(c.Succeeded, $"the pacer compiles with no other module:\n{string.Join("\n", c.Diagnostics)}");
+        return c;
+    });
+    static readonly Shared<MappedModules> Code = new("the pacer's code", () => new(Alone.Value, "Pacer"));
     const ulong Base = 1_000_000_000;      // now_ns is never near 0
 
-    /// <summary>A gpu block with one display and up to four swapchains, as build leaves them, and the calls the law makes.</summary>
+    /// <summary>The pacer's block with one display and up to four swapchains, as the engine leaves them, and the calls the law makes.</summary>
     sealed class Block : IDisposable {
-        readonly Room room = new(65536);
+        static Layouts Layout => new(Alone.Value, "Pacer", "Block");
+        readonly Room room = new(Layout.Size);
+        readonly Places p;
         readonly ulong cycle;
         readonly ulong interval;
         readonly bool timing;
         readonly StringBuilder decided = new();
-        public byte* At => room.At;
-        public uint Current => *(uint*)(At + O("current"));
-        public nint Chain(uint k) => (nint)(At + O("chains") + (k & 3) * 256);
-        byte* Display(uint k) => At + O("displays") + (k & 3) * 64;
+        uint Current => (uint)p["current"];
 
         public Block(ulong cycle, ulong interval, bool timing, bool wait2 = true) {
             (this.cycle, this.interval, this.timing) = (cycle, interval, timing);
-            *(uint*)(At + O("features")) = (wait2 ? 1u : 0) | (timing ? 16u : 0);
+            p = new((nint)room.At, Layout);
+            p["waits"] = wait2 ? 1u : 0;
             Swap(0);
         }
 
-        /// <summary>A new swapchain k becomes the current one, its display what the last one's was (gpu.puck, build).</summary>
+        /// <summary>A new swapchain k becomes the current one, its display what the last one's was, and its first frames are not judged.</summary>
         public void Swap(uint k) {
-            new Span<byte>(Display(k), 64).Clear();
-            *(ulong*)(Display(k) + O("d_cycle")) = cycle;
-            *(ulong*)(Display(k) + O("d_interval")) = interval;
-            *(uint*)(Chain(k) + O("c_state")) = 1;
-            *(uint*)(Chain(k) + O("c_clock")) = timing ? 1000208000u : 0;
-            *(uint*)(At + O("current")) = k;
-            // build's settle: the new swapchain's first frames are not judged
-            *(ulong*)(At + O("pacer") + O("p_judge")) = *(ulong*)(At + O("present_id")) + (ulong)O("settle_frames");
+            p.Clear($"displays[{k & 3}]");
+            p[$"displays[{k & 3}].cycle"] = cycle;
+            p[$"displays[{k & 3}].interval"] = interval;
+            p[$"displays[{k & 3}].reports"] = timing ? 1u : 0;
+            p["current"] = k;
+            p["judge_from"] = p["presented"] + Layouts.Constant(Alone.Value, "Pacer", "settle_frames");
             Wrote($"swapchain {k}");
         }
 
         /// <summary>Adds what was done, what it gave, and everything the pacer then holds, to the law's record of its decisions.</summary>
         ulong Wrote(string what, ulong gave = 0) {
-            ulong P(string name) => *(ulong*)(At + O("pacer") + O(name));
-            uint W(string name) => *(uint*)(At + O("pacer") + O(name));
-            decided.Append(CultureInfo.InvariantCulture, $"{what} = {gave}; clock {Clock} cycle {Cycle} anchor {Anchor} target {P("p_target")} start {P("p_start")} lead {P("p_lead")} goal {P("p_goal")} extra {P("p_extra")} judge {P("p_judge")} ")
-                .Append(CultureInfo.InvariantCulture, $"done {P("p_done")} behind {W("p_behind")} drained {W("p_drained")} failed {W("p_failed")} clear {W("p_clear")} late {W("p_late")} locked {W("p_locked")} trust {Trust(Current):x}\n");
+            decided.Append(CultureInfo.InvariantCulture, $"{what} = {gave}; clock {Clock} cycle {Cycle} anchor {Anchor} target {p["target"]} start {p["start"]} lead {p["lead"]} goal {p["goal"]} extra {p["extra"]} judge {p["judge_from"]} ")
+                .Append(CultureInfo.InvariantCulture, $"done {p["done"]} behind {p["behind"]} drained {p["drained"]} failed {p["failed"]} clear {p["clear"]} late {p["late"]} locked {p["locked"]} trust {Trust(Current):x}\n");
             return gave;
         }
 
         public string Decisions => decided.ToString();
         public void Decided(string recorded) => Recorded(recorded, Decisions);
 
-        public uint Trust(uint k) => *(uint*)(Display(k) + O("d_trust"));
-        byte* Row(ulong id) => At + O("costs") + (long)(id & 63) * 128;
-        public ulong Seen(ulong id) => *(ulong*)(Row(id) + O("k_seen"));
-        public uint Source(ulong id) => *(uint*)(Row(id) + O("k_source"));
+        /// <summary>Why swapchain k's first pixels are not trusted, and above bit 8 why its returns are not.</summary>
+        public uint Trust(uint k) => (uint)(p[$"displays[{k & 3}].pixels"] | (p[$"displays[{k & 3}].returns"] << 8));
+        public ulong Seen(ulong id) => p[$"records[{id & 63}].seen"];
+        public uint Source(ulong id) => (uint)p[$"records[{id & 63}].source"];
+        public bool Locked => p["locked"] != 0;
 
-        /// <summary>Present id, due to start at start, as present_frame leaves its record and the pacing ring.</summary>
+        /// <summary>Present id, due to start at start, as a frame leaves its record.</summary>
         public void Present(ulong id, ulong start) {
-            var row = Row(id);
-            new Span<byte>(row, 128).Clear();
-            *(ulong*)(row + O("k_id")) = id;
-            *(ulong*)(row + O("k_start")) = start;
-            // begin_frame's lead: the pacer's, where a clock placed the start, else 0
-            var pacer = At + O("pacer");
-            *(uint*)(row + O("k_lead")) = *(uint*)(pacer + O("p_locked")) == 0 ? 0 : (uint)Math.Min(*(ulong*)(pacer + O("p_lead")), uint.MaxValue);
-            *(ulong*)(At + O("present_id")) = id;
-            var ring = At + O("pacing") + (long)(id & 15) * 16;
-            *(ulong*)ring = id;
-            *(uint*)(ring + 8) = Current;
+            var r = $"records[{id & 63}]";
+            p.Clear(r);
+            p[$"{r}.id"] = id;
+            p[$"{r}.start"] = start;
+            // the pacer's lead where a clock placed the start, else 0
+            p[$"{r}.lead"] = Locked ? Math.Min(p["lead"], uint.MaxValue) : 0;
+            p["presented"] = id;
             Wrote($"present {id} {start}");
         }
 
-        public uint Scanned(uint k, ulong id, ulong seen) => (uint)Wrote($"first pixel {k} {id} {seen}", (uint)Code.Value.Call("Gpu", "first_pixel", (long)At, Chain(k), (long)id, (long)seen));
-        public uint Completed(uint k, ulong id, ulong at) => (uint)Wrote($"took effect {k} {id} {at}", (uint)Code.Value.Call("Gpu", "took_effect", (long)At, Chain(k), (long)id, (long)at));
-        public ulong Anchor => Code.Value.Call("Gpu", "refresh_anchor", (long)At);
-        public ulong Cycle => Code.Value.Call("Gpu", "paced_cycle", (long)At);
-        public uint Clock => (uint)Code.Value.Call("Gpu", "clock_source", (long)At);
-        public ulong Start(ulong now) => Wrote($"next start {now}", Code.Value.Call("Gpu", "next_start", (long)At, (long)now));
+        ulong Call(string export, params long[] args) => Code.Value.Call("Pacer", export, [room, .. args]);
+        public uint Scanned(uint k, ulong id, ulong seen) => (uint)Wrote($"first pixel {k} {id} {seen}", (uint)Call("first_pixel", k, (long)id, (long)seen));
+        public uint Completed(uint k, ulong id, ulong at) => (uint)Wrote($"took effect {k} {id} {at}", (uint)Call("took_effect", k, (long)id, (long)at));
+        public ulong Anchor => p["anchor"];
+        public ulong Cycle => Call("paced_cycle");
+        public uint Clock => (uint)Call("clock_source");
+        public ulong Start(ulong now) => Wrote($"next start {now}", Call("next_start", (long)now));
+        /// <summary>Which earlier present bounds the queue.</summary>
+        public ulong Depth => Call("queue_depth");
         public void ModeCycle(ulong cycle) {
-            Code.Value.Call("Gpu", "mode_cycle", (long)At, (long)cycle);
+            Call("mode_cycle", (long)cycle);
             Wrote($"mode cycle {cycle}");
         }
         public void Dispose() => room.Dispose();
@@ -372,9 +368,9 @@ public static unsafe class GpuPaceLaws {
                 flips[id] = flip;
                 lastFlip = flip;
                 most = Math.Max(most, flips.Count(f => f.Key < id && f.Value > now) );
-                // present_wait2 for n - 2 (n - 1 while the pacer knows no cycle, as present_frame waits): the frame thread waits
+                // present_wait2 for n - 2 (n - 1 while the pacer knows no cycle or its phase is free): the frame thread waits
                 // until it flipped; that return is the clock when it waited
-                var ago = b.Cycle == 0 || *(uint*)(b.At + O("pacer") + O("p_locked")) == 0 ? 1UL : 2UL;
+                var ago = b.Depth;
                 if (id > ago && flips[id - ago] > now) {
                     now = flips[id - ago] + (ulong)random.Next(50_000, 400_000);
                     b.Completed(0, id - ago, now);
@@ -425,7 +421,7 @@ public static unsafe class GpuPaceLaws {
         Recorded("793aeac68e9ef7cf", all.ToString());
     }
 
-    // The pacer's start arithmetic with no GPU: Gpu.pace on a block a probe node fills, in virtual time (os.win's).
+    // The pacer's start arithmetic, and its sleep until then, on a block a probe node fills, in virtual time (os.win's).
     const long Ms = 1_000_000, Cycle = 16_668_000;
 
     /// <summary>What pace finds: the display, the last start and the newest first pixel, both from now, and the frames to skip.</summary>
@@ -456,32 +452,37 @@ public static unsafe class GpuPaceLaws {
         // The host's clock starts at a second; a moment before it wraps as the block's would.
         var source = $$"""
             module Paced
-            import Gpu
+            import Pacer
             import Bytes
             const cycles: [u64; {{cases.Length}}] = ({{Numbers(c => c.Cycle)}})
             const intervals: [u64; {{cases.Length}}] = ({{Numbers(c => c.Interval)}})
             const lasts: [u64; {{cases.Length}}] = ({{Numbers(c => (ulong)c.Last)}})
             const anchors: [u64; {{cases.Length}}] = ({{Numbers(c => (ulong)(c.Anchor ?? 0))}})
             const skips: [u64; {{cases.Length}}] = ({{Numbers(c => c.Behind)}})
+            const room: u64 = (size(Pacer.Block) + 4095) & 0xFFFFFFFFFFFFF000
             export fn run(host: Host, arena: ptr, boot: ptr) -> u32 {
-              let gpu = host.reserve(2, 4194304)      // scratch, after code and gpu
-              if gpu == null or host.commit(gpu, 65536) != 0 { return 0 }
+              let at = host.reserve(2, 4194304)      // scratch, after code and gpu
+              if at == null or host.commit(at, room) != 0 { return 0 }
               host.seal()
               for i in 0..{{cases.Length}} {
-                Bytes.fill(gpu, 0, 65536)
+                Bytes.fill(at, 0, room)
                 let now = host.now_ns()
-                store(u64, gpu + 136, 1)
-                store(u64, gpu + 30208, cycles[i])
-                store(u64, gpu + 30216, intervals[i])
-                store(u64, gpu + 30464, wrap(now + lasts[i]))
-                store(u64, gpu + 30480, if anchors[i] == 0 then 0 else wrap(now + anchors[i]))
-                store(u32, gpu + 30500, wrap(u32(skips[i])))
-                let at = Gpu.pace(host, gpu)
+                tell(&Pacer.Block(at), now, cycles[i], intervals[i], lasts[i], anchors[i], wrap(u32(skips[i])))
+                let start = Pacer.next_start(&Pacer.Block(at), now)
+                Pacer.sleep(host, &Pacer.Block(at), start)
                 let line = stack(64)
                 host.log(line, Bytes.decimal(line, wrap(host.now_ns() - now)))
-                host.log(line, Bytes.decimal(line, if at > now then wrap(at - now) else 0))
+                host.log(line, Bytes.decimal(line, if start > now then wrap(start - now) else 0))
               }
               return 0
+            }
+            fn tell(p: &Pacer.Block, now: u64, cycle: u64, interval: u64, last: u64, anchor: u64, behind: u32) {
+              p.presented = 1
+              p.displays[0].cycle = cycle
+              p.displays[0].interval = interval
+              p.start = wrap(now + last)
+              p.anchor = if anchor == 0 then 0 else wrap(now + anchor)
+              p.behind = behind
             }
 
             """ + string.Concat(new[] { "Windows", "Linux" }.Select(os => $$"""
@@ -491,13 +492,11 @@ public static unsafe class GpuPaceLaws {
               worlds 1
               retiring 1
               entry Paced()
-              Headless()
               budget { code 16 MiB, gpu 256 MiB, scratch 4 MiB, staging 32 MiB, worlds 64 MiB }
             }
 
             """));
-        var node = new Session().Compile([.. MappedModules.Sources("src/gpu", "src/std").Append(Files.Read(Paths.Root, Path.Combine(Paths.Root, "src", "os", "os.puck")))
-            .Append(Files.Read(Paths.Root, Path.Combine(Paths.Root, "src", "os", "headless.puck"))), new Source("paced.puck", source.ReplaceLineEndings("\n"))], true);
+        var node = new Session().Compile([.. new[] { "src/gpu/pacer.puck", "src/std/bytes.puck" }.Select(f => Files.Read(Paths.Root, Path.Combine(Paths.Root, f))), new Source("paced.puck", source.ReplaceLineEndings("\n"))], true);
         Assert.True(node.Succeeded, string.Join("\n", node.Diagnostics));
         using var h = new NodeHost(node.Worlds.Single(w => w.World == (OperatingSystem.IsWindows() ? "Windows" : "Linux")), node.Products);
         h.Start(new Boot(BootReason.Fresh, 0, 1, default, default, Seq<BootWorld>.Empty));

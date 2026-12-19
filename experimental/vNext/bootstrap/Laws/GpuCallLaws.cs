@@ -38,8 +38,6 @@ public static unsafe class GpuCallLaws {
         },
     ];
 
-    const int Area = 0;                          // the os block begins the area Frames is given (src/node/frames.puck)
-
     /// <summary>The slice's frame program, and one whose first two passes draw a frame resource across a barrier, as the slice's shaders would.</summary>
     static (byte[] Slice, byte[] Resource, byte[][] Shaders) Programs() {
         var (vertex, fragment) = (SpirVLaws.Shader("shape", "draw_vertex"), SpirVLaws.Shader("shape", "draw_fragment"));
@@ -78,14 +76,15 @@ public static unsafe class GpuCallLaws {
             nint[] programs = [s.Serve(slice), s.Serve(resource)];
             var schema = s.Room(Plans.Slice.PresentSchema.Bytes);
             var area = s.Room((int)s.Call("Frames", "room"));
+            var layout = new Layouts(s.Compiled, "Frames", "Area");
             var region = Region(s);
             s.Rung = () => s.Call("Frames", "swapchain", s.Table, area);
             void Size((uint Width, uint Height) size) {
                 s.Window = size;
-                *(ulong*)(area + Area) = ((ulong)size.Width << 32) | size.Height;
+                *(ulong*)(area + layout["os"]) = ((ulong)size.Width << 32) | size.Height;
             }
             Size((1280, 720));
-            *(ulong*)(area + Area + 8) = session.Machine.Rate;
+            *(ulong*)(area + layout["os"] + 8) = session.Machine.Rate;
             s.Lines.Add("open");
             Assert.Equal(1L, s.Call("Frames", "open", s.Table, area) & 1, "the window opens");
             var number = 1;
@@ -107,7 +106,7 @@ public static unsafe class GpuCallLaws {
                 s.Apart(() => s.Call("Frames", "swapchain", s.Table, area));
             }
             if (session.Views) {
-                Views(s, area, region);
+                Views(s, area + layout["gpu.device"], area + layout["gpu.drawing"], area + layout["gpu.drawing.offscreen.view"], region);
             }
             s.Lines.Add("close");
             s.Call("Frames", "ended", area);
@@ -138,14 +137,13 @@ public static unsafe class GpuCallLaws {
         *(ulong*)region = (t << 2) | (t % 3);
     }
 
-    static void Views(GpuStandIn s, nint area, nint region) {
-        var gpu = area + 4096;
+    static void Views(GpuStandIn s, nint device, nint drawing, nint view, nint region) {
         s.Lines.Add("view");
-        Assert.Equal(16L, s.Call("Gpu", "offscreen", s.Table, gpu, 256, 128), "an offscreen target");
-        Assert.Equal(16L, s.Call("Gpu", "begin_view", s.Table, gpu), "a view begins");
-        Assert.Equal(0L, s.Call("Gpu", "execute", s.Table, gpu, 1, region, (40 << 16) + 32768, 16), "the program with a resource is recorded");
-        Assert.Equal(0L, s.Call("Gpu", "copy_resource", s.Table, gpu, 1, 0, Access.CopyRead), "its resource is copied out");
-        Assert.True(s.Call("Gpu", "end_view", s.Table, gpu) != 0, "the pixels are mapped");
+        Assert.Equal(1L, s.Call("Drawing", "offscreen", device, drawing, 256, 128) & 1, "an offscreen target");
+        s.Call("Drawing", "begin_view", device, drawing);
+        Assert.Equal(0L, s.Call("Drawing", "execute", s.Table, device, drawing, view, 1, region, (40 << 16) + 32768), "the program with a resource is recorded");
+        Assert.Equal(1L, s.Call("Drawing", "copy_resource", device, drawing, 1, 0, Access.CopyRead) & 1, "its resource is copied out");
+        Assert.True(s.Call("Drawing", "end_view", device, drawing) != 0, "the pixels are mapped");
     }
 
     /// <summary>
@@ -231,7 +229,7 @@ public static unsafe class GpuCallLaws {
             s.Serve(shader);
         }
         var (program, schema, region, area) = (s.Serve(slice), s.Room(Plans.Slice.PresentSchema.Bytes), Region(s), s.Room((int)s.Call("Frames", "room")));
-        *(ulong*)(area + Area) = (1280UL << 32) | 720;
+        *(ulong*)(area + new Layouts(s.Compiled, "Frames", "Area")["os"]) = (1280UL << 32) | 720;
         Publish(region, 1);
         Assert.Equal(1L, s.Call("Frames", "open", s.Table, area) & 1, "the window opens");
         s.Hush();

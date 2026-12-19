@@ -85,17 +85,7 @@ internal sealed unsafe class GpuStandIn : IDisposable {
         this.machine = machine;
         Compiled = Sources.Value;
         commands = Commands.Value;
-        var found = new List<string>();
-        void Add(string name) {
-            foreach (var i in Compiled.Modules[name].Imports.Select(i => i == "Os" ? "Stage" : i)) {
-                Add(i);
-            }
-            if (!found.Contains(name)) {
-                found.Add(name);
-            }
-        }
-        Add("Frames");
-        order = [.. found];
+        order = Order(Compiled, "Stage", "Frames");
         CodeSlot Slot(PkmImport i) => i.Kind switch {
             ImportKind.DataCell => CodeSlot.DataCell,
             ImportKind.Platform => CodeSlot.PlatformThunk,
@@ -116,6 +106,23 @@ internal sealed unsafe class GpuStandIn : IDisposable {
         foreach (var name in new[] { "log", "now_ns", "sym", "object", "wait", "wake", "quiescent" }) {
             *(nint*)(Table + HostTable.Offset(HostTable.Entries.ToList().FindIndex(e => e.Name == name))) = doors.Body(name);
         }
+    }
+
+    /// <summary>The modules that some rest on, and those, each after what it imports, with the implementation of Os given for the interface.</summary>
+    public static string[] Order(Compiled compiled, string os, params string[] roots) {
+        var found = new List<string>();
+        void Add(string name) {
+            foreach (var i in compiled.Modules[name].Imports.Select(i => i == "Os" ? os : i)) {
+                Add(i);
+            }
+            if (!found.Contains(name)) {
+                found.Add(name);
+            }
+        }
+        foreach (var root in roots) {
+            Add(root);
+        }
+        return [.. found];
     }
 
     /// <summary>64-aligned zeroed memory that lives as long as this does.</summary>
@@ -140,8 +147,6 @@ internal sealed unsafe class GpuStandIn : IDisposable {
         }
         return Room(d.Bytes);
     }
-
-    public bool Has(string module) => order.Contains(module);
 
     /// <summary>Calls a module's export by name, with what it takes; a fault of the stand-in's is thrown here.</summary>
     public long Call(string module, string export, params long[] args) {
@@ -348,7 +353,7 @@ internal sealed unsafe class GpuStandIn : IDisposable {
         S("PresentTimingsInfoEXT", 1000208003, 32, (24, "PresentTimingInfoEXT", 16)), S("PresentTimingInfoEXT", 1000208004, 48), S("PastPresentationTimingInfoEXT", 1000208005, 32),
         S("PastPresentationTimingPropertiesEXT", 1000208006, 48, (40, "PastPresentationTimingEXT", 32)), S("PastPresentationTimingEXT", 1000208007, 72, (40, "o", -1)), S("PresentTimingSurfaceCapabilitiesEXT", 1000208008, 32),
         S("SwapchainCalibratedTimestampInfoEXT", 1000208009, 40), S("PhysicalDevicePipelineExecutablePropertiesFeaturesKHR", 1000269000, 24), S("PipelineInfoKHR", 1000269001, 24), S("PipelineExecutableInfoKHR", 1000269003, 32),
-        S("PhysicalDeviceSwapchainMaintenance1FeaturesKHR", 1000275000, 24), S("SwapchainPresentFenceInfoKHR", 1000275001, 32, (24, "h", 16)), S("MemoryBarrier2", 1000314001, 48), S("ImageMemoryBarrier2", 1000314002, 96),
+        S("PhysicalDeviceSwapchainMaintenance1FeaturesKHR", 1000275000, 24), S("SwapchainPresentFenceInfoKHR", 1000275001, 32, (24, "h", 16)), S("MemoryBarrier2", 1000314000, 48), S("ImageMemoryBarrier2", 1000314002, 96),
         S("DependencyInfo", 1000314003, 64, (24, "MemoryBarrier2", 20), (40, "?", -1), (56, "ImageMemoryBarrier2", 48)), S("SubmitInfo2", 1000314004, 64, (24, "SemaphoreSubmitInfo", 20), (40, "CommandBufferSubmitInfo", 32), (56, "SemaphoreSubmitInfo", 48)),
         S("SemaphoreSubmitInfo", 1000314005, 48), S("CommandBufferSubmitInfo", 1000314006, 32), S("SurfaceCapabilitiesPresentId2KHR", 1000479000, 24), S("PresentId2KHR", 1000479001, 32, (24, "h", 16)),
         S("PhysicalDevicePresentId2FeaturesKHR", 1000479002, 24), S("SurfaceCapabilitiesPresentWait2KHR", 1000480000, 24), S("PhysicalDevicePresentWait2FeaturesKHR", 1000480001, 24), S("PresentWait2InfoKHR", 1000480002, 32),
