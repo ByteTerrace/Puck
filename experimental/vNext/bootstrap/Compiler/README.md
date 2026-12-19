@@ -98,6 +98,20 @@ operation, the median of 41 trials and its 10th to 90th percentile, the middle o
 Under WSL on the same PC the tick's ratio is 0.47. The C# is the plain reading of the rules through `Int128`; a hand-tuned one would
 be closer.
 
+**std, before and after inlining** (law `measure/std`: the median of 41 trials, 10th to 90th percentile in brackets, the middle one of
+three runs; the same PC at 5 to 20% CPU from other work). No source changed between the columns.
+
+| Work | Every call made | Inlined | .NET (the platform's own) |
+|---|---|---|---|
+| SHA-256 of 4 KiB, in the law runner | 70.5 us (70.0 to 71.7) | 23.4 us (23.2 to 23.7) | 1.9 us (1.9 to 2.1), by the SHA instructions |
+| the same in a linked program | 44.5 us (44.4 to 44.6) | 23.4 us (23.2 to 23.7) | |
+| P-384 verification, in the law runner | 2,183 us (2,167 to 2,196) | 1,151 us (1,140 to 1,172) | 206 us (205 to 209) |
+| the same in a linked program | 1,584 us (1,517 to 1,628) | 1,117 us (1,107 to 1,138) | |
+
+`Puck.Laws.exe` runs with a hardware shadow stack, since .NET marks its hosts for one (CET), and there each call and return costs more: run as
+`dotnet Puck.Laws.dll`, the runner gives the linked program's 46 us. A program `puckc link` makes is not marked. The slice's tick and the
+fixed-point vectors make no calls, so inlining left their code, and their times above, as they were.
+
 **Edit to products** (`puckc serve`, ten saves of the slice's constant, three runs of ten): 3.1 to 3.5 ms in the median and 5.2 ms at
 most from waking to the plan written, against the 100 ms target; 4.4 to 5.2 ms in the median and 12.5 ms at most counted from the
 file's write time. By stage, median and worst: read 0.2, 0.3; parse 0.05, 0.13; check 0.3, 0.6; lower 0.4, 2.4; x86-64 0.2, 0.5;
