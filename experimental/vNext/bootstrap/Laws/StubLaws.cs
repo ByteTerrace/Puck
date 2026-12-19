@@ -114,7 +114,12 @@ public static partial class StubLaws {
         return (p.ExitCode, output.GetAwaiter().GetResult());
     }
 
-    internal static string Fresh(string name) => Scratch.Fresh(Path.Combine("stub", name));
+    /// <summary>A folder with letters of two alphabets in its name, and in it files with the names of Windows' libraries that none of our programs may load.</summary>
+    internal static string Fresh(string name) {
+        var dir = Scratch.Fresh(Path.Combine("stub", name, "Ā漢"));
+        foreach (var d in new[] { "winmm", "bcrypt", "wintrust", "user32", "vulkan-1", "xinput1_4" }) File.WriteAllText(Path.Combine(dir, d + ".dll"), "not a library");
+        return dir;
+    }
 
     sealed record Ran(int Exit, string Output);
 
