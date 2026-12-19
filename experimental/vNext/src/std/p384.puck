@@ -1,91 +1,27 @@
-// ECDSA P-384 with SHA-384 (FIPS 186-5, spec/release.md §0), the verifier the stub trusts heads with. It checks
-// public data only (keys, signatures, signed texts), so nothing here runs in constant time.
-//
-// Encodings, checked before any curve arithmetic: a public key is the 97-byte SEC1 uncompressed point 04 ‖ X ‖ Y, each
-// coordinate 48 bytes big-endian; a signature is the 96-byte IEEE P1363 r ‖ s, with 1 ≤ r, s < n and low S
-// (s ≤ floor(n / 2)). Received bytes are never normalized.
+/// ECDSA on P-384 with SHA-384 (FIPS 186-5), as far as it verifies. Everything here is public, so nothing takes the
+/// same time whatever it is. A key is the 97 bytes 04, x and y of SEC1's uncompressed point, and a signature the 96
+/// bytes r and s, each number 48 bytes, the highest first.
 module P384
 import Sha384
-import Bytes
 
-// The field prime p = 2^384 - 2^128 - 2^96 + 2^32 - 1, big-endian (FIPS 186-5's P-384, RFC 5903 §3.2).
-const prime: [u8; 48] = [
-  255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
-  255, 255, 255, 255, 255, 255, 255, 255, 254, 255, 255, 255, 255, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255
-]
-
-// The subgroup order n, and floor(n / 2), big-endian.
-const order: [u8; 48] = [
-  255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
-  255, 199, 99, 77, 129, 244, 55, 45, 223, 88, 26, 13, 178, 72, 176, 167, 122, 236, 236, 25, 106, 204, 197, 41, 115
-]
-const half: [u8; 48] = [
-  127, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
-  255, 227, 177, 166, 192, 250, 27, 150, 239, 172, 13, 6, 217, 36, 88, 83, 189, 118, 118, 12, 181, 102, 98, 148, 185
-]
-
-// -1, 0 or 1 as the 48-byte big-endian number at a is below, equal to or above table t.
-fn compare_order(a: ptr) -> i32 {
-  for i in 0..48 {
-    let x = load(u8, a + u64(i))
-    if x != order[i] { return if x < order[i] then -1 else 1 }
-  }
-  return 0
+/// What is wrong with a signature before any arithmetic.
+export enum Signature: u32 {
+  good = 0
+  outside = 2          /// r or s is zero, or not below the order
+  high = 3             /// s is above half the order, where each signature has a twin that is not
 }
 
-fn compare_half(a: ptr) -> i32 {
-  for i in 0..48 {
-    let x = load(u8, a + u64(i))
-    if x != half[i] { return if x < half[i] then -1 else 1 }
-  }
-  return 0
-}
-
-fn below_prime(a: ptr) -> bool {
-  for i in 0..48 {
-    let x = load(u8, a + u64(i))
-    if x != prime[i] { return x < prime[i] }
-  }
-  return false
-}
-
-fn zero(a: ptr) -> bool {
-  for i in 0..48 {
-    if load(u8, a + u64(i)) != 0 { return false }
-  }
-  return true
-}
-
-// The signature's encoding: 0 when it may be verified; 1 when it is not 96 bytes (REL03, INP17); 2 when r or s is
-// outside [1, n - 1] (REL20, INP20); 3 when s is high, above floor(n / 2) (REL19, INP19).
-export fn check_signature(signature: ptr, length: u64) -> u32 {
-  if length != 96 { return 1 }
-  let s = signature + 48
-  if zero(a = signature) or zero(a = s) or compare_order(a = signature) >= 0 or compare_order(a = s) >= 0 { return 2 }
-  if compare_half(a = s) > 0 { return 3 }
-  return 0
-}
-
-// The public key's encoding: 0 when it may be verified; 1 when it is not 97 bytes (REL03); 2 when it is not an
-// uncompressed point with both coordinates below p (REL21). Whether the point lies on the curve is the arithmetic's.
-export fn check_point(point: ptr, length: u64) -> u32 {
-  if length != 97 { return 1 }
-  if load(u8, point) != 4 or not below_prime(a = point + 1) or not below_prime(a = point + 49) { return 2 }
-  return 0
-}
-
-// The arithmetic: numbers are six u64 words, least significant first. Products use mul_wide and Montgomery
-// multiplication (CIOS) with R = 2^384, the same routine for p and for n; inverses are Fermat's (a^(m-2)). Points are
-// Jacobian (X, Y, Z), 144 bytes, in the field's Montgomery form; Z = 0 is the point at infinity. Verification handles
-// public data only, so none of it runs in constant time.
-
+// Numbers are six words, the lowest first. Those of the curve stand in Montgomery form, times 2^384: one, b, G and 2^768 for the prime p of
+// its field, and one and 2^768 for the order n of its points.
 const p_words: [u64; 6] = [
   0x00000000ffffffff, 0xffffffff00000000, 0xfffffffffffffffe, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff
 ]
 const n_words: [u64; 6] = [
   0xecec196accc52973, 0x581a0db248b0a77a, 0xc7634d81f4372ddf, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff
 ]
-// R^2 mod p and mod n, R mod p and mod n (one in Montgomery form), b, Gx and Gy in Montgomery form, p - 2 and n - 2.
+const n_half: [u64; 6] = [
+  0x76760cb5666294b9, 0xac0d06d9245853bd, 0xe3b1a6c0fa1b96ef, 0xffffffffffffffff, 0xffffffffffffffff, 0x7fffffffffffffff
+]
 const p_r2: [u64; 6] = [
   0xfffffffe00000001, 0x0000000200000000, 0xfffffffe00000000, 0x0000000200000000, 0x0000000000000001, 0x0000000000000000
 ]
@@ -114,339 +50,303 @@ const n_minus2: [u64; 6] = [
   0xecec196accc52971, 0x581a0db248b0a77a, 0xc7634d81f4372ddf, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff
 ]
 const unit: [u64; 6] = [1, 0, 0, 0, 0, 0]
-// -m^-1 mod 2^64 for p and for n.
-const p_inverse: [u64; 1] = [0x100000001]
-const n_inverse: [u64; 1] = [0x6ed46089e88fdc45]
+// What makes the low word of a product zero: -1 over the number, modulo 2^64.
+const p_inverse: u64 = 0x100000001
+const n_inverse: u64 = 0x6ed46089e88fdc45
 
-fn word(a: ptr, i: u32) -> u64 { return load(u64, a + u64(i) * 8) }
-
-fn copy6(to: ptr, from: ptr) {
-  for i in 0..6 {
-    store(u64, to + u64(i) * 8, word(a = from, i = i))
-  }
+fn copy(to: &[u64; 6], from: [u64; 6]) {
+  for i in 0..6 { to[i] = from[i] }
 }
 
-fn zero6(a: ptr) -> bool {
+fn zero(a: [u64; 6]) -> bool { return a[0] | a[1] | a[2] | a[3] | a[4] | a[5] == 0 }
+
+fn equal(a: [u64; 6], b: [u64; 6]) -> bool {
   for i in 0..6 {
-    if word(a = a, i = i) != 0 { return false }
+    if a[i] != b[i] { return false }
   }
   return true
 }
 
-fn equal6(a: ptr, b: ptr) -> bool {
-  for i in 0..6 {
-    if word(a = a, i = i) != word(a = b, i = i) { return false }
-  }
-  return true
-}
-
-// out = t - m when extra is set or t >= m, else t (t below 2m).
-fn reduce(t: ptr, extra: bool, m: ptr, out: ptr) {
-  let d = stack(48)
+// Writes a - b, and gives whether it is below zero.
+fn subtract(a: [u64; 6], b: [u64; 6], out: &[u64; 6]) -> bool {
   var borrow = false
   for i in 0..6 {
-    let s = sub_borrow(a = word(a = t, i = i), b = word(a = m, i = i), borrow = borrow)
-    store(u64, d + u64(i) * 8, s.difference)
+    let s = sub_borrow(a = a[i], b = b[i], borrow = borrow)
+    out[i] = s.difference
     borrow = s.borrow
   }
-  let take = extra or not borrow
-  for i in 0..6 {
-    store(u64, out + u64(i) * 8, if take then word(a = d, i = i) else word(a = t, i = i))
-  }
+  return borrow
 }
 
-// out = a * b * R^-1 mod m, for a, b below m (Montgomery multiplication, CIOS).
-fn mont(a: ptr, b: ptr, out: ptr, m: ptr, inverse: u64) {
-  let t = stack(64)
-  for i in 0..6 {
-    let bi = word(a = b, i = i)
-    var carry: u64 = 0
-    for j in 0..6 {
-      let at = t + u64(j) * 8
-      let part = mul_wide(word(a = a, i = j), bi) + u128(load(u64, at)) + u128(carry)
-      store(u64, at, wrap(u64(part)))
-      carry = u64(part >> 64)
-    }
-    let top = add_carry(a = load(u64, t + 48), b = carry, carry = false)
-    store(u64, t + 48, top.sum)
-    store(u64, t + 56, if top.carry then 1 else 0)
-    let q = wrap(load(u64, t) * inverse)
-    let first = mul_wide(q, word(a = m, i = 0)) + u128(load(u64, t))
-    var c = u64(first >> 64)
-    for j in 1..6 {
-      let part = mul_wide(q, word(a = m, i = j)) + u128(load(u64, t + u64(j) * 8)) + u128(c)
-      store(u64, t + u64(j - 1) * 8, wrap(u64(part)))
-      c = u64(part >> 64)
-    }
-    let last = add_carry(a = load(u64, t + 48), b = c, carry = false)
-    store(u64, t + 40, last.sum)
-    store(u64, t + 48, wrap(load(u64, t + 56) + (if last.carry then 1 else 0)))
-  }
-  reduce(t = t, extra = load(u64, t + 48) != 0, m = m, out = out)
-}
-
-fn add_mod(a: ptr, b: ptr, out: ptr, m: ptr) {
-  let s = stack(48)
+// Writes a + b, and gives whether it is 2^384 or more.
+fn sum(a: [u64; 6], b: [u64; 6], out: &[u64; 6]) -> bool {
   var carry = false
   for i in 0..6 {
-    let w = add_carry(a = word(a = a, i = i), b = word(a = b, i = i), carry = carry)
-    store(u64, s + u64(i) * 8, w.sum)
-    carry = w.carry
+    let s = add_carry(a = a[i], b = b[i], carry = carry)
+    out[i] = s.sum
+    carry = s.carry
   }
-  reduce(t = s, extra = carry, m = m, out = out)
+  return carry
 }
 
-fn sub_mod(a: ptr, b: ptr, out: ptr, m: ptr) {
-  let d = stack(48)
-  var borrow = false
+fn below(a: [u64; 6], b: [u64; 6]) -> bool { return subtract(a = a, b = b, out = stack([u64; 6])) }
+
+// Takes m once from t, or from 2^384 + t, where that is m or more: both are below 2m.
+fn reduce(t: [u64; 6], over: bool, m: [u64; 6], out: &[u64; 6]) {
+  let less = stack([u64; 6])
+  let under = subtract(a = t, b = m, out = less)
+  if over or not under { copy(to = out, from = less) } else { copy(to = out, from = t) }
+}
+
+// a * b / 2^384 modulo m, by a word of b at a time (Montgomery's product, CIOS).
+fn mont(a: [u64; 6], b: [u64; 6], out: &[u64; 6], m: [u64; 6], inverse: u64) {
+  let t = stack([u64; 8])
   for i in 0..6 {
-    let w = sub_borrow(a = word(a = a, i = i), b = word(a = b, i = i), borrow = borrow)
-    store(u64, d + u64(i) * 8, w.difference)
-    borrow = w.borrow
-  }
-  if borrow {
-    var carry = false
-    for i in 0..6 {
-      let w = add_carry(a = word(a = d, i = i), b = word(a = m, i = i), carry = carry)
-      store(u64, d + u64(i) * 8, w.sum)
-      carry = w.carry
+    var carry: u64 = 0
+    for j in 0..6 {
+      let part = mul_wide(a[j], b[i]) + u128(t[j]) + u128(carry)
+      t[j] = wrap(u64(part))
+      carry = u64(part >> 64)
     }
+    let top = add_carry(a = t[6], b = carry, carry = false)
+    t[6] = top.sum
+    t[7] = if top.carry then 1 else 0
+    let q = wrap(t[0] * inverse)
+    let first = mul_wide(q, m[0]) + u128(t[0])
+    carry = u64(first >> 64)
+    for j in 1..6 {
+      let part = mul_wide(q, m[j]) + u128(t[j]) + u128(carry)
+      t[j - 1] = wrap(u64(part))
+      carry = u64(part >> 64)
+    }
+    let last = add_carry(a = t[6], b = carry, carry = false)
+    t[5] = last.sum
+    t[6] = wrap(t[7] + (if last.carry then 1 else 0))
   }
-  copy6(to = out, from = d)
+  reduce(t = t[0..6], over = t[6] != 0, m = m, out = out)
 }
 
-fn fmul(a: ptr, b: ptr, out: ptr) { mont(a = a, b = b, out = out, m = address(p_words), inverse = p_inverse[0]) }
-fn fadd(a: ptr, b: ptr, out: ptr) { add_mod(a = a, b = b, out = out, m = address(p_words)) }
-fn fsub(a: ptr, b: ptr, out: ptr) { sub_mod(a = a, b = b, out = out, m = address(p_words)) }
+fn multiply(a: [u64; 6], b: [u64; 6], out: &[u64; 6]) {
+  mont(a = a, b = b, out = out, m = p_words, inverse = p_inverse)
+}
 
-// out = a^e (Montgomery form in and out), e six words, by squaring and multiplying from the top bit.
-fn power(a: ptr, e: ptr, out: ptr, m: ptr, inverse: u64, one: ptr) {
-  let r = stack(48)
-  copy6(to = r, from = one)
+fn add(a: [u64; 6], b: [u64; 6], out: &[u64; 6]) {
+  let s = stack([u64; 6])
+  let over = sum(a = a, b = b, out = s)
+  reduce(t = s, over = over, m = p_words, out = out)
+}
+
+fn take(a: [u64; 6], b: [u64; 6], out: &[u64; 6]) {
+  if subtract(a = a, b = b, out = out) { sum(a = out, b = p_words, out = out) }
+}
+
+// a to the power e, from its highest bit down.
+fn power(a: [u64; 6], e: [u64; 6], out: &[u64; 6], m: [u64; 6], inverse: u64, one: [u64; 6]) {
+  let r = stack([u64; 6])
+  copy(to = r, from = one)
   for step in 0..384 {
-    let i = 383 - u32(step)
     mont(a = r, b = r, out = r, m = m, inverse = inverse)
-    if (word(a = e, i = i / 64) >> u64(i % 64)) & 1 != 0 { mont(a = r, b = a, out = r, m = m, inverse = inverse) }
+    if bit(k = e, i = 383 - step) { mont(a = r, b = a, out = r, m = m, inverse = inverse) }
   }
-  copy6(to = out, from = r)
+  copy(to = out, from = r)
 }
 
-// 48 big-endian bytes into six words.
-fn words_of(bytes: ptr, out: ptr) {
-  for i in 0..6 {
-    var v: u64 = 0
-    for k in 0..8 {
-      v = (v << 8) | u64(load(u8, bytes + u64(5 - i) * 8 + u64(k)))
+fn bit(k: [u64; 6], i: u32) -> bool { return (k[min(i / 64, 5)] >> u64(i % 64)) & 1 != 0 }
+
+fn read(bytes: [u8; 48], out: &[u64; 6]) {
+  for i in 0..6 { out[5 - i] = bswap(load(u64, bytes[i * 8..])) }
+}
+
+// A point x / z^2, y / z^3, so that adding two divides nothing. Where z is zero it is the point at infinity.
+struct Point { x: [u64; 6] y: [u64; 6] z: [u64; 6] }
+
+fn place(to: &Point, x: [u64; 6], y: [u64; 6], z: [u64; 6]) {
+  copy(to = to.x, from = x)
+  copy(to = to.y, from = y)
+  copy(to = to.z, from = z)
+}
+
+// The formulas dbl-2001-b, for a = -3, and add-2007-bl of Bernstein and Lange's Explicit-Formulas Database. out may be what goes in.
+fn double(p: &Point, out: &Point) {
+  let delta = stack([u64; 6])
+  let gamma = stack([u64; 6])
+  let beta = stack([u64; 6])
+  let alpha = stack([u64; 6])
+  let t1 = stack([u64; 6])
+  let t2 = stack([u64; 6])
+  let r = stack(Point)
+  multiply(a = p.z, b = p.z, out = delta)
+  multiply(a = p.y, b = p.y, out = gamma)
+  multiply(a = p.x, b = gamma, out = beta)
+  take(a = p.x, b = delta, out = t1)
+  add(a = p.x, b = delta, out = t2)
+  multiply(a = t1, b = t2, out = alpha)
+  add(a = alpha, b = alpha, out = t1)
+  add(a = t1, b = alpha, out = alpha)
+  multiply(a = alpha, b = alpha, out = r.x)
+  add(a = beta, b = beta, out = t1)
+  add(a = t1, b = t1, out = t1)
+  add(a = t1, b = t1, out = t2)
+  take(a = r.x, b = t2, out = r.x)
+  add(a = p.y, b = p.z, out = r.z)
+  multiply(a = r.z, b = r.z, out = r.z)
+  take(a = r.z, b = gamma, out = r.z)
+  take(a = r.z, b = delta, out = r.z)
+  take(a = t1, b = r.x, out = t2)
+  multiply(a = alpha, b = t2, out = r.y)
+  multiply(a = gamma, b = gamma, out = t2)
+  add(a = t2, b = t2, out = t2)
+  add(a = t2, b = t2, out = t2)
+  add(a = t2, b = t2, out = t2)
+  take(a = r.y, b = t2, out = r.y)
+  place(to = &out, x = r.x, y = r.y, z = r.z)
+}
+
+fn join(a: &Point, b: &Point, out: &Point) {
+  if zero(a = a.z) {
+    place(to = &out, x = b.x, y = b.y, z = b.z)
+    return
+  }
+  if zero(a = b.z) {
+    place(to = &out, x = a.x, y = a.y, z = a.z)
+    return
+  }
+  let z1z1 = stack([u64; 6])
+  let z2z2 = stack([u64; 6])
+  let u1 = stack([u64; 6])
+  let u2 = stack([u64; 6])
+  let s1 = stack([u64; 6])
+  let s2 = stack([u64; 6])
+  let h = stack([u64; 6])
+  let r = stack([u64; 6])
+  let t = stack([u64; 6])
+  multiply(a = a.z, b = a.z, out = z1z1)
+  multiply(a = b.z, b = b.z, out = z2z2)
+  multiply(a = a.x, b = z2z2, out = u1)
+  multiply(a = b.x, b = z1z1, out = u2)
+  multiply(a = a.y, b = b.z, out = t)
+  multiply(a = t, b = z2z2, out = s1)
+  multiply(a = b.y, b = a.z, out = t)
+  multiply(a = t, b = z1z1, out = s2)
+  take(a = u2, b = u1, out = h)
+  take(a = s2, b = s1, out = r)
+  add(a = r, b = r, out = r)
+  if zero(a = h) {
+    // The formula has no answer for a point and itself, or its opposite.
+    if zero(a = r) {
+      double(p = &a, out = &out)
+    } else {
+      place(to = &out, x = p_one, y = p_one, z = stack([u64; 6]))
     }
-    store(u64, out + u64(i) * 8, v)
-  }
-}
-
-// out = value - n when value >= n (value below 2n).
-fn below_order(value: ptr, out: ptr) { reduce(t = value, extra = false, m = address(n_words), out = out) }
-
-// Point doubling for a = -3 (dbl-2001-b); out may be pt.
-fn double(pt: ptr, out: ptr) {
-  let x = pt
-  let y = pt + 48
-  let z = pt + 96
-  let delta = stack(48)
-  let gamma = stack(48)
-  let beta = stack(48)
-  let alpha = stack(48)
-  let t1 = stack(48)
-  let t2 = stack(48)
-  let x3 = stack(48)
-  let y3 = stack(48)
-  let z3 = stack(48)
-  fmul(a = z, b = z, out = delta)
-  fmul(a = y, b = y, out = gamma)
-  fmul(a = x, b = gamma, out = beta)
-  fsub(a = x, b = delta, out = t1)
-  fadd(a = x, b = delta, out = t2)
-  fmul(a = t1, b = t2, out = alpha)
-  fadd(a = alpha, b = alpha, out = t1)
-  fadd(a = t1, b = alpha, out = alpha)
-  fmul(a = alpha, b = alpha, out = x3)
-  fadd(a = beta, b = beta, out = t1)
-  fadd(a = t1, b = t1, out = t1)
-  fadd(a = t1, b = t1, out = t2)
-  fsub(a = x3, b = t2, out = x3)
-  fadd(a = y, b = z, out = z3)
-  fmul(a = z3, b = z3, out = z3)
-  fsub(a = z3, b = gamma, out = z3)
-  fsub(a = z3, b = delta, out = z3)
-  fsub(a = t1, b = x3, out = t2)
-  fmul(a = alpha, b = t2, out = y3)
-  fmul(a = gamma, b = gamma, out = t2)
-  fadd(a = t2, b = t2, out = t2)
-  fadd(a = t2, b = t2, out = t2)
-  fadd(a = t2, b = t2, out = t2)
-  fsub(a = y3, b = t2, out = y3)
-  copy6(to = out, from = x3)
-  copy6(to = out + 48, from = y3)
-  copy6(to = out + 96, from = z3)
-}
-
-// Point addition (add-2007-bl), with the point at infinity and equal points handled; out may be a or b.
-fn add(a: ptr, b: ptr, out: ptr) {
-  if zero6(a = a + 96) {
-    copy6(to = out, from = b)
-    copy6(to = out + 48, from = b + 48)
-    copy6(to = out + 96, from = b + 96)
     return
   }
-  if zero6(a = b + 96) {
-    copy6(to = out, from = a)
-    copy6(to = out + 48, from = a + 48)
-    copy6(to = out + 96, from = a + 96)
-    return
-  }
-  let z1z1 = stack(48)
-  let z2z2 = stack(48)
-  let u1 = stack(48)
-  let u2 = stack(48)
-  let s1 = stack(48)
-  let s2 = stack(48)
-  let h = stack(48)
-  let r = stack(48)
-  let t = stack(48)
-  fmul(a = a + 96, b = a + 96, out = z1z1)
-  fmul(a = b + 96, b = b + 96, out = z2z2)
-  fmul(a = a, b = z2z2, out = u1)
-  fmul(a = b, b = z1z1, out = u2)
-  fmul(a = a + 48, b = b + 96, out = t)
-  fmul(a = t, b = z2z2, out = s1)
-  fmul(a = b + 48, b = a + 96, out = t)
-  fmul(a = t, b = z1z1, out = s2)
-  fsub(a = u2, b = u1, out = h)
-  fsub(a = s2, b = s1, out = r)
-  fadd(a = r, b = r, out = r)
-  if zero6(a = h) {
-    if zero6(a = r) {
-      double(pt = a, out = out)
-      return
-    }
-    copy6(to = out, from = address(p_one))
-    copy6(to = out + 48, from = address(p_one))
-    Bytes.fill(to = out + 96, value = 0, count = 48)
-    return
-  }
-  let i = stack(48)
-  let j = stack(48)
-  let v = stack(48)
-  let x3 = stack(48)
-  let y3 = stack(48)
-  let z3 = stack(48)
-  fadd(a = h, b = h, out = i)
-  fmul(a = i, b = i, out = i)
-  fmul(a = h, b = i, out = j)
-  fmul(a = u1, b = i, out = v)
-  fmul(a = r, b = r, out = x3)
-  fsub(a = x3, b = j, out = x3)
-  fsub(a = x3, b = v, out = x3)
-  fsub(a = x3, b = v, out = x3)
-  fsub(a = v, b = x3, out = t)
-  fmul(a = r, b = t, out = y3)
-  fmul(a = s1, b = j, out = t)
-  fadd(a = t, b = t, out = t)
-  fsub(a = y3, b = t, out = y3)
-  fadd(a = a + 96, b = b + 96, out = z3)
-  fmul(a = z3, b = z3, out = z3)
-  fsub(a = z3, b = z1z1, out = z3)
-  fsub(a = z3, b = z2z2, out = z3)
-  fmul(a = z3, b = h, out = z3)
-  copy6(to = out, from = x3)
-  copy6(to = out + 48, from = y3)
-  copy6(to = out + 96, from = z3)
+  let i = stack([u64; 6])
+  let j = stack([u64; 6])
+  let v = stack([u64; 6])
+  let q = stack(Point)
+  add(a = h, b = h, out = i)
+  multiply(a = i, b = i, out = i)
+  multiply(a = h, b = i, out = j)
+  multiply(a = u1, b = i, out = v)
+  multiply(a = r, b = r, out = q.x)
+  take(a = q.x, b = j, out = q.x)
+  take(a = q.x, b = v, out = q.x)
+  take(a = q.x, b = v, out = q.x)
+  take(a = v, b = q.x, out = t)
+  multiply(a = r, b = t, out = q.y)
+  multiply(a = s1, b = j, out = t)
+  add(a = t, b = t, out = t)
+  take(a = q.y, b = t, out = q.y)
+  add(a = a.z, b = b.z, out = q.z)
+  multiply(a = q.z, b = q.z, out = q.z)
+  take(a = q.z, b = z1z1, out = q.z)
+  take(a = q.z, b = z2z2, out = q.z)
+  multiply(a = q.z, b = h, out = q.z)
+  place(to = &out, x = q.x, y = q.y, z = q.z)
 }
 
-fn bit(k: ptr, i: u32) -> bool { return (word(a = k, i = i / 64) >> u64(i % 64)) & 1 != 0 }
-
-// Whether the 97-byte point is an uncompressed point on P-384: y^2 = x^3 - 3x + b (mod p).
-export fn on_curve(point: ptr, length: u64) -> bool {
-  if check_point(point = point, length = length) != 0 { return false }
-  let x = stack(48)
-  let y = stack(48)
-  words_of(bytes = point + 1, out = x)
-  words_of(bytes = point + 49, out = y)
-  fmul(a = x, b = address(p_r2), out = x)
-  fmul(a = y, b = address(p_r2), out = y)
-  let lhs = stack(48)
-  let rhs = stack(48)
-  let t = stack(48)
-  fmul(a = y, b = y, out = lhs)
-  fmul(a = x, b = x, out = rhs)
-  fmul(a = rhs, b = x, out = rhs)
-  fadd(a = x, b = x, out = t)
-  fadd(a = t, b = x, out = t)
-  fsub(a = rhs, b = t, out = rhs)
-  fadd(a = rhs, b = address(b_m), out = rhs)
-  return equal6(a = lhs, b = rhs)
+// Reads a key as a point of the curve; false where it is none: y^2 = x^3 - 3x + b.
+fn point(key: [u8; 97], out: &Point) -> bool {
+  read(bytes = key[1..49], out = out.x)
+  read(bytes = key[49..97], out = out.y)
+  if key[0] != 4 or not below(a = out.x, b = p_words) or not below(a = out.y, b = p_words) { return false }
+  multiply(a = out.x, b = p_r2, out = out.x)
+  multiply(a = out.y, b = p_r2, out = out.y)
+  copy(to = out.z, from = p_one)
+  let left = stack([u64; 6])
+  let right = stack([u64; 6])
+  let t = stack([u64; 6])
+  multiply(a = out.y, b = out.y, out = left)
+  multiply(a = out.x, b = out.x, out = right)
+  multiply(a = right, b = out.x, out = right)
+  add(a = out.x, b = out.x, out = t)
+  add(a = t, b = out.x, out = t)
+  take(a = right, b = t, out = right)
+  add(a = right, b = b_m, out = right)
+  return equal(a = left, b = right)
 }
 
-// Whether the 96-byte signature r ‖ s verifies over the count bytes at message under the 97-byte key (FIPS 186-5
-// §6.4.2 with SHA-384): its encoding first (check_signature), the key on the curve, then u1·G + u2·Q's x mod n = r.
-export fn verify(message: ptr, count: u64, signature: ptr, key: ptr) -> bool {
-  if check_signature(signature = signature, length = 96) != 0 or not on_curve(point = key, length = 97) { return false }
-  let digest = stack(48)
-  Sha384.hash(data = message, count = count, out = digest)
-  let e = stack(48)
-  let r = stack(48)
-  let s = stack(48)
-  words_of(bytes = digest, out = e)
-  below_order(value = e, out = e)
-  words_of(bytes = signature, out = r)
-  words_of(bytes = signature + 48, out = s)
-  // w = s^-1 (Montgomery form mod n); u1 = e·w and u2 = r·w come out in plain form.
-  let w = stack(48)
-  mont(a = s, b = address(n_r2), out = w, m = address(n_words), inverse = n_inverse[0])
-  power(a = w, e = address(n_minus2), out = w, m = address(n_words), inverse = n_inverse[0], one = address(n_one))
-  let u1 = stack(48)
-  let u2 = stack(48)
-  mont(a = e, b = w, out = u1, m = address(n_words), inverse = n_inverse[0])
-  mont(a = r, b = w, out = u2, m = address(n_words), inverse = n_inverse[0])
-  // G, Q and G + Q, Jacobian with Z = 1.
-  let g = stack(144)
-  copy6(to = g, from = address(gx_m))
-  copy6(to = g + 48, from = address(gy_m))
-  copy6(to = g + 96, from = address(p_one))
-  let q = stack(144)
-  words_of(bytes = key + 1, out = q)
-  words_of(bytes = key + 49, out = q + 48)
-  fmul(a = q, b = address(p_r2), out = q)
-  fmul(a = q + 48, b = address(p_r2), out = q + 48)
-  copy6(to = q + 96, from = address(p_one))
-  let gq = stack(144)
-  add(a = g, b = q, out = gq)
-  // Shamir's trick: one doubling per bit, then the sum the two bits name.
-  let acc = stack(144)
-  copy6(to = acc, from = address(p_one))
-  copy6(to = acc + 48, from = address(p_one))
+/// Whether a key is a point of the curve, written as a key has to be.
+export fn on_curve(key: [u8; 97]) -> bool { return point(key = key, out = stack(Point)) }
+
+/// What is wrong with a signature whatever it signs.
+export fn check_signature(signature: [u8; 96]) -> Signature {
+  let r = stack([u64; 6])
+  let s = stack([u64; 6])
+  read(bytes = signature[0..48], out = r)
+  read(bytes = signature[48..96], out = s)
+  if zero(a = r) or zero(a = s) or not below(a = r, b = n_words) or not below(a = s, b = n_words) {
+    return Signature.outside
+  }
+  return if below(a = n_half, b = s) then Signature.high else Signature.good
+}
+
+/// Whether the owner of `key` signed `message`. It asks `check_signature` and `on_curve` itself.
+export fn verify(message: [u8], signature: [u8; 96], key: [u8; 97]) -> bool {
+  let q = stack(Point)
+  if check_signature(signature = signature) != Signature.good or not point(key = key, out = &q) { return false }
+  let digest = stack([u8; 48])
+  Sha384.hash(data = message, out = digest)
+  let e = stack([u64; 6])
+  let r = stack([u64; 6])
+  let s = stack([u64; 6])
+  read(bytes = digest, out = e)
+  reduce(t = e, over = false, m = n_words, out = e)
+  read(bytes = signature[0..48], out = r)
+  read(bytes = signature[48..96], out = s)
+  // u1 = e / s and u2 = r / s modulo the order, the quotient by Fermat: s to the power n - 2.
+  let w = stack([u64; 6])
+  let u1 = stack([u64; 6])
+  let u2 = stack([u64; 6])
+  mont(a = s, b = n_r2, out = w, m = n_words, inverse = n_inverse)
+  power(a = w, e = n_minus2, out = w, m = n_words, inverse = n_inverse, one = n_one)
+  mont(a = e, b = w, out = u1, m = n_words, inverse = n_inverse)
+  mont(a = r, b = w, out = u2, m = n_words, inverse = n_inverse)
+  // u1 * G + u2 * Q, both at once: one doubling for each bit, then G, Q or their sum as the two bits say (Shamir's trick).
+  let g = stack(Point)
+  let both = stack(Point)
+  let at = stack(Point)
+  place(to = &g, x = gx_m, y = gy_m, z = p_one)
+  join(a = &g, b = &q, out = &both)
   for step in 0..384 {
-    let i = 383 - u32(step)
-    double(pt = acc, out = acc)
-    let b1 = bit(k = u1, i = i)
-    let b2 = bit(k = u2, i = i)
-    if b1 and b2 { add(a = acc, b = gq, out = acc) }
-    if b1 and not b2 { add(a = acc, b = g, out = acc) }
-    if b2 and not b1 { add(a = acc, b = q, out = acc) }
+    double(p = &at, out = &at)
+    let first = bit(k = u1, i = 383 - step)
+    let second = bit(k = u2, i = 383 - step)
+    if first and second {
+      join(a = &at, b = &both, out = &at)
+    } else if first {
+      join(a = &at, b = &g, out = &at)
+    } else if second {
+      join(a = &at, b = &q, out = &at)
+    }
   }
-  if zero6(a = acc + 96) { return false }
-  // x = X / Z^2, out of Montgomery form, then mod n.
-  let z = stack(48)
-  power(
-    a = acc + 96,
-    e = address(p_minus2),
-    out = z,
-    m = address(p_words),
-    inverse = p_inverse[0],
-    one = address(p_one),
-  )
-  fmul(a = z, b = z, out = z)
-  let x = stack(48)
-  fmul(a = acc, b = z, out = x)
-  fmul(a = x, b = address(unit), out = x)
-  below_order(value = x, out = x)
-  return equal6(a = x, b = r)
+  if zero(a = at.z) { return false }
+  // Its x, out of Montgomery form and modulo the order, has to be r.
+  let x = stack([u64; 6])
+  power(a = at.z, e = p_minus2, out = x, m = p_words, inverse = p_inverse, one = p_one)
+  multiply(a = x, b = x, out = x)
+  multiply(a = at.x, b = x, out = x)
+  multiply(a = x, b = unit, out = x)
+  reduce(t = x, over = false, m = n_words, out = x)
+  return equal(a = x, b = r)
 }

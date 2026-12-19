@@ -164,6 +164,7 @@ public static partial class FrontLaws {
         ("T001", Desk, "raise(seat = &desk.seats[min(at, 2)]", "raise(seat = desk.seats[min(at, 2)]"), ("T008", Desk, "name: [u8; 4]", "name: [ptr; 4]"), ("N011", Desk, "desk.rounds = 1", "desk = 1"), ("N001", Desk, "&State", "&Stat"),
         ("E001", Lift, "offset: fixed64", "offset: float32"), ("E001", Lift, "let step =", "let step: float32 ="), ("E001", Lift, "height + step", "shown(height) + step"),
         ("A009", View, "BODY", "interface Face {\n  fn f(a: u32) -> u32\n  cost { operations 3, stack 256 KiB }\n}"),
+        ("T033", Kinds, "uses = Kinds.Use.read, size2 = 0", "size2 = 0, uses = Kinds.Use.read"), ("T033", Lift, "height = clamp", "let p = Pair(b = 1, a = i32(round(twice(x = step)))) height = clamp"),
         ("X001", Kinds, "export const most", "example { true }\nexport const most"), ("X001", Kinds, "{ return s.side }", "{ return s.side }\nexample { let a = most return }"),
         ("X002", Kinds, "{ return s.side }", "{ return s.side }\ncell box\nfn far() -> ptr { return address(box) }\nexample { far() == null }"),
         ("D001", Kinds, "enum Phase: u32", "/// What a row does.\nenum Phase: u32"), ("D002", Kinds, "export fn grow(s:", "/// The side of `t`.\nexport fn grow(s:"),

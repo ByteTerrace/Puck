@@ -140,14 +140,14 @@ fn shrunk(env: &Env, pool: u32, kept: u32, slot: u32) {
 
 // A new stream (spec/arithmetic.md §4), from the world, the instance's key and the field's path as the plan spells them.
 fn seed(out: ptr, world: ptr, names: ptr, count: u64) {
-  let c = stack(112)
-  let digest = stack(32)
-  Sha256.begin(context = c)
-  Sha256.update(context = c, data = "puck.stream.v1", count = 15)
-  Sha256.update(context = c, data = world, count = 32)
-  Sha256.update(context = c, data = names, count = count)
-  Sha256.finish(context = c, out = digest)
-  let odd = (load(u64, digest + 8) << 1) | 1
+  let digest = stack([u8; 32])
+  let h = stack(Sha256.Hash)
+  Sha256.begin(h = &h)
+  Sha256.update(h = &h, data = "puck.stream.v1\0")
+  Sha256.update(h = &h, data = claim([u8], world, 32))
+  Sha256.update(h = &h, data = claim([u8], names, min(count, 4294967295)))
+  Sha256.finish(h = &h, out = digest)
+  let odd = (load(u64, digest[8..]) << 1) | 1
   let state = wrap((odd + load(u64, digest)) * 6364136223846793005 + odd)
   store(u64, out, state)
   store(u64, out + 8, odd)

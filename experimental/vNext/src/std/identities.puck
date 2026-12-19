@@ -19,11 +19,11 @@ export struct Recorded { tag: [u8; 18] identity: Identity }
 
 // The WorldId: SHA-256 of a tag and the identity's bytes.
 export fn world(of: &Identity, out: ptr) {
-  let context = stack(112)
-  Sha256.begin(context = context)
-  Sha256.update(context = context, data = "puck.world.v2", count = 14)
-  Sha256.update(context = context, data = address(of), count = size(Identity))
-  Sha256.finish(context = context, out = out)
+  let h = stack(Sha256.Hash)
+  Sha256.begin(h = &h)
+  Sha256.update(h = &h, data = "puck.world.v2\0")
+  Sha256.update(h = &h, data = claim([u8], address(of), size(Identity)))
+  Sha256.finish(h = &h, out = claim(&[u8], out, 32))
 }
 
 // Whether the identity is the world's of that WorldId.
