@@ -37,6 +37,10 @@ public static partial class StubLaws {
         }
     }
 
+    /// <summary>The places in gpu's block that Win/Driver.puck reads, which it names <c>g_</c> and the name gpu.puck gives them.</summary>
+    static readonly string[] BlockNames = ["device", "features", "current", "present_id", "frames", "builds", "handovers", "vk", "chains", "observed", "costs", "k_id",
+        "c_clock", "c_domain", "pacer", "p_lead", "p_failed", "p_late"];
+
     static Report Run(int test) {
         if (!OperatingSystem.IsWindows()) {
             throw new LawFailure("not run: Win32 desktop required");
@@ -50,7 +54,8 @@ public static partial class StubLaws {
         }
         var dir = Path.Combine(Paths.Root, "bootstrap", "Laws", "Win");
         var source = File.ReadAllText(Path.Combine(dir, "Driver.puck")) +
-            $"\nconst test: u32 = {test}\nconst program: [u8; 32] = ({Table(Digest.Of(frame))})\nconst schema: [u8; 32] = ({Table(world.PresentSchema)})\n";
+            $"\nconst test: u32 = {test}\nconst program: [u8; 32] = ({Table(Digest.Of(frame))})\nconst schema: [u8; 32] = ({Table(world.PresentSchema)})\n" +
+            string.Concat(BlockNames.Select(n => $"const g_{n}: u64 = {GpuPaceLaws.O(n)}\n"));
         var os = SourceFile(Path.Combine(Src, "os", "os.puck"));
         var gpu = SourceFile(Path.Combine(Src, "gpu", "gpu.puck"));
         var win = Path.Combine(Src, "os", "win", "win.puck");
@@ -186,10 +191,11 @@ public static partial class StubLaws {
     static string Presented() {
         var r = Run(3);
         var fault = "";
+        static int K(string name) => (int)GpuPaceLaws.O(name);
         var (cycle, mode) = (r.Long(51200) / 1e6, r.Word(51208));
         // present n's row (gpu.puck, costs), in ms; a report that never came leaves 0
-        var frames = Enumerable.Range(1, 300).Select(n => (Id: n, At: 12288 + (n - 1) * 128)).Where(f => r.Long(f.At) == (ulong)f.Id)
-            .Select(f => (f.Id, f.At, Start: r.Long(f.At + 64) / 1e6, Began: r.Long(f.At + 8) / 1e6, Drawn: r.Long(f.At + 48) / 1e6, Seen: r.Long(f.At + 56) / 1e6, Source: r.Word(f.At + 80))).ToArray();
+        var frames = Enumerable.Range(1, 300).Select(n => (Id: n, At: 12288 + (n - 1) * 128)).Where(f => r.Long(f.At + K("k_id")) == (ulong)f.Id)
+            .Select(f => (f.Id, f.At, Start: r.Long(f.At + K("k_start")) / 1e6, Began: r.Long(f.At + K("k_began")) / 1e6, Drawn: r.Long(f.At + K("k_done")) / 1e6, Seen: r.Long(f.At + K("k_seen")) / 1e6, Source: r.Word(f.At + K("k_source")))).ToArray();
         Assert.True(frames.Length >= 290, $"frames presented: {frames.Length} of 300");
         var gaps = frames.Zip(frames.Skip(1)).Select(p => (p.Second.Id, p.First.At, Ms: p.Second.Began - p.First.Began)).ToArray();
         var sorted = gaps.Select(g => g.Ms).Order().ToArray();
@@ -210,10 +216,10 @@ public static partial class StubLaws {
         Console.WriteLine($"starts apart: median {At(sorted, 0.5):F3} ms, p5 {At(sorted, 0.05):F3}, p95 {At(sorted, 0.95):F3}, max {sorted[^1]:F3}; over 1.5 targets: " +
             $"{gaps.Count(g => g.Ms > target * 1.5 && Settling(g.Id))} within {Settled} frames of the first or a handover, {gaps.Count(g => g.Ms > target * 1.5 && !Settling(g.Id))} elsewhere" +
             (mode == 1 ? $"; {gaps.Count(g => g.Ms > target + 1)} over one refresh by 1 ms" : ""));
-        string[] parts = ["slot fence", "acquire", "record", "submit", "present", "wait for n - 2", "handover"];
+        (string Name, int At)[] parts = [("slot fence", K("k_slot")), ("acquire", K("k_acquire")), ("record", K("k_record")), ("submit", K("k_submit")), ("present", K("k_present")), ("wait for n - 2", K("k_wait")), ("handover", K("k_handover"))];
         foreach (var (id, at, ms) in gaps.Where(g => g.Ms > target * 1.5)) {
-            Console.WriteLine($"stall before present {id}, {ms:F1} ms: " + string.Join(", ", parts.Select((name, i) => (name, Ms: r.Word(at + 16 + i * 4) / 1e6)).Where(p => p.Ms > 0.5).Select(p => $"{p.name} {p.Ms:F1}")) +
-                (r.Word(at + 44) == 0 ? "" : $" (VkResult {(int)r.Word(at + 44)})") + (r.Word(12288 + (id - 1) * 128 + 72) is var skips && skips > 0 ? $", the pacer skipped {skips}" : ""));
+            Console.WriteLine($"stall before present {id}, {ms:F1} ms: " + string.Join(", ", parts.Select(p => (p.Name, Ms: r.Word(at + p.At) / 1e6)).Where(p => p.Ms > 0.5).Select(p => $"{p.Name} {p.Ms:F1}")) +
+                (r.Word(at + K("k_waited")) == 0 ? "" : $" (VkResult {(int)r.Word(at + K("k_waited"))})") + (r.Word(12288 + (id - 1) * 128 + K("k_skipped")) is var skips && skips > 0 ? $", the pacer skipped {skips}" : ""));
         }
         if ((r.Features & 1) != 0) {
             var waits = Enumerable.Range(0, (int)Math.Min(r.Word(144), 64)).Select(i => (Id: r.Long(4096 + i * 16), Ns: r.Long(4104 + i * 16))).OrderBy(o => o.Id).ToArray();
@@ -250,8 +256,8 @@ public static partial class StubLaws {
                 $"motion uneven by median {At(settled, 0.5):F3} ms, worst {At(settled, 1):F3}, and within {Settled} frames of the first or a handover worst {(uneven.Length == 0 ? 0 : uneven.Max(u => u.Ms)):F3} ({string.Join(" ", uneven.Where(u => u.Ms > 1).Select(u => $"{u.Id}:{u.Ms:F1}"))})");
             foreach (var u in uneven.Where(u => u.Ms > 1 && !Settling(u.Id))) {
                 var f = frames.Single(f => f.Id == u.Id);
-                var skips = r.Word(f.At + 72);
-                Console.WriteLine($"uneven: present {u.Id} by {u.Ms:F1} ms, drawn {f.Drawn - f.Start:F2} ms after its start, seen after {f.Seen - f.Start:F2}, its lead {r.Word(f.At + 76) / 1e6:F2}" +
+                var skips = r.Word(f.At + K("k_skipped"));
+                Console.WriteLine($"uneven: present {u.Id} by {u.Ms:F1} ms, drawn {f.Drawn - f.Start:F2} ms after its start, seen after {f.Seen - f.Start:F2}, its lead {r.Word(f.At + K("k_lead")) / 1e6:F2}" +
                     (skips > 0 ? $"; the pacer skipped {skips} before it" : ""));
             }
             var stalls = gaps.Count(g => g.Ms > target * 1.5 && !Settling(g.Id));
