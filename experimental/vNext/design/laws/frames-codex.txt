@@ -9,7 +9,7 @@ laws: os-win/motion os-win/scheduler step4/windows step4/windows-pad step4/linux
 bug: FC02 give all interpolated pushes the midpoint
 in: src/gpu/gpu.puck
 - let a = f32(min(alpha, 65536)) / 65536.0
-+ let a = 0.5
++ let a: f32 = 0.5
 laws: gpu-win/shape gpu-linux/shape step4/replay step4/replay-silent
 
 bug: FC03 drop the clock label from each frame
