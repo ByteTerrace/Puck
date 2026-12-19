@@ -31,12 +31,13 @@ Open: other executors, code targets and native Wayland surfaces.
   without any extension, as [Khronos's swapchain recreation example](https://docs.vulkan.org/samples/latest/samples/api/swapchain_recreation/README.html) does.
   Wait until a submission has reacquired a previously presented image on a later chain on the same queue,
   waited for its acquire semaphore and signalled its slot fence. Only then destroy the old chains, views and semaphores.
-  Release as soon as the slot fence wait succeeds, even when the next acquire fails.
-  Hold the frame gate from `begin_frame` through present and exclusively for destruction
-  (100 ms frame wait limit). Layers can otherwise free state inside an acquire or present. Serialize each queue.
+  Release as soon as the slot fence wait succeeds, even when the next acquire fails. Reclaim released places
+  before building during handover. Outside handover, destruction requires the frame gate, which the frame holds
+  from `begin_frame` through present (100 ms frame wait limit). Layers can otherwise free state inside an acquire
+  or present. Serialize each queue.
 
 If the native window is still in use after a surface loss, the worker drains the queue during handover and the frame
-releases all chains. The worker destroys them under the gate before retrying. On shutdown wait for any unconsumed acquire
+releases all chains. The worker destroys them before retrying. On shutdown wait for any unconsumed acquire
 and device idle. If a drain fails, keep the resources and retry. Device loss ends the session.
 In these three cases there may never be a later acquire. We trust the driver to have taken its own references
 and finished using the wait semaphores by queue or device idle.

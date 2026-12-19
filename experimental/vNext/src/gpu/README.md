@@ -22,8 +22,8 @@ publishes the next chain before setting `built`. A timeout ends the wait, with t
 The frame thread publishes a retiring chain's last use through `released`. Each slot remembers what its submission
 fence covers: the previous presentation of the image it acquired and waited on, and with it earlier chains on the same queue.
 The frame publishes this as soon as it waits successfully, before trying to acquire again. Aligned reads of those
-words follow [PIR §3.4](../../spec/pir.md). The worker checks before taking the gate to destroy.
-The handover covers building, which may outlast the gate.
+words follow [PIR §3.4](../../spec/pir.md). The worker destroys released chains before building during handover.
+Between handovers it must take the frame gate to destroy. The handover can outlast the gate.
 The worker fills the spare program slot after `Frames.spare_free`. It publishes the slot number before the scene number in
 `Frames.ready`. The frame thread leaves the requested digest, schema and size intact until the worker answers. If a newer
 scene overtakes a prepared program before its first use, the frame returns that slot immediately. After three submissions

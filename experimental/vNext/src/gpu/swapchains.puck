@@ -1,6 +1,6 @@
 // Swapchains (spec/frame.md §1), built and retired by the swapchain worker and never by the frame thread. The worker rebuilds only when the
 // surface's extent is not the swapchain's or the driver asked. A replaced one goes once its presents are done, which needs no extension: an image
-// presented later was acquired again and waited for. It destroys only while the frame thread is between frames (the gate): a layer such as MangoHud
+// presented later was acquired again and waited for. It destroys only during handover or under the gate: a layer such as MangoHud
 // frees a swapchain's state in vkDestroySwapchainKHR while its acquire and present hooks still use it, which Vulkan allows.
 module Swapchains
 import Device
@@ -140,10 +140,8 @@ fn take_oldest(d: &Device.Block, s: &Block) -> u32 {
   }
   if oldest == none { return none }
   // No later acquire can settle this one. A failed drain leaves even its rendering in doubt.
-  if s.chains[oldest & 3].released == 0 {
-    let idle = Vk.deviceWaitIdle(d = &d.vk)
-    if Device.observed(d = &d, result = idle) != Vk.Result.success { return none }
-  }
+  let idle = Vk.deviceWaitIdle(d = &d.vk)
+  if Device.observed(d = &d, result = idle) != Vk.Result.success { return none }
   destroy(d = &d, s = &s, c = &s.chains[oldest & 3])
   s.retired = wrap(s.retired + 1)
   return oldest
@@ -281,38 +279,32 @@ fn lose_surface(d: &Device.Block, s: &Block) {
 
 // ---- the worker
 
-/// One step of the swapchain worker (its thread calls it in a loop): waits up to 2 ms to be asked, builds when the
-/// extent changed or the swapchain is out of date, answers the frame thread, then destroys every replaced swapchain
-/// whose presents are done.
+/// One step of the worker. During handover the frame cannot acquire or present until built, even after a timeout.
+/// Reclaim released places then, before building: in a resize storm the worker can miss every gap between frames.
 export fn work(host: Host, d: &Device.Block, s: &Block) {
   host.wait(word = address(s.go), expected = u32(Ask.nothing), timeout = 2000000)
   let asked = exchange(Ask, address(s.go), Ask.nothing)
-  if asked != Ask.nothing {
-    if asked == Ask.lost { lose_surface(d = &d, s = &s) }
-    if s.detached {
-      s.detached = false
-      for i in 0..4 { if s.chains[i].state != State.free { s.detached = true } }
-    }
-    if not s.detached and (d.surface != 0 or Device.new_surface(host = host, d = &d)) {
-      s.pending = build(d = &d, s = &s, before = s.current, forced = asked != Ask.check)
-    }
-    exchange(u32, address(s.built), 1)
-    host.wake(word = address(s.built), count = 1)
+  retire(host = host, d = &d, s = &s, handed = asked != Ask.nothing)
+  if asked == Ask.nothing { return }
+  if asked == Ask.lost { lose_surface(d = &d, s = &s) }
+  s.detached = false                 // after detach, take_built released every chain before this handover
+  if d.surface != 0 or Device.new_surface(host = host, d = &d) {
+    s.pending = build(d = &d, s = &s, before = s.current, forced = asked != Ask.check)
   }
-  retire(host = host, d = &d, s = &s)
+  exchange(u32, address(s.built), 1)
+  host.wake(word = address(s.built), count = 1)
 }
 
-fn retire(host: Host, d: &Device.Block, s: &Block) {
-  var held = false
+fn retire(host: Host, d: &Device.Block, s: &Block, handed: bool) {
+  var held = handed
   for i in 0..4 {
     if s.chains[i].state != State.retiring or s.chains[i].released != 1 { continue }
-    if not held { held = take_gate(host = host, s = &s) }
-    if held {
-      destroy(d = &d, s = &s, c = &s.chains[i])
-      s.retired = wrap(s.retired + 1)
-    }
+    if not held and not take_gate(host = host, s = &s) { return }
+    held = true
+    destroy(d = &d, s = &s, c = &s.chains[i])
+    s.retired = wrap(s.retired + 1)
   }
-  if held { open_gate(host = host, s = &s) }
+  if held and not handed { open_gate(host = host, s = &s) }
 }
 
 /// The worker takes the gate to destroy: at once when the frame thread is between frames, else once it leaves this
