@@ -11,6 +11,9 @@ public static class Desktop {
     const string Name = "puck-vnext-laws-desktop";
     static readonly TimeSpan Patience = TimeSpan.FromMinutes(5);
 
+    /// <summary>Whether the process that started this one has the desktop for it (<see cref="ChildRun"/>).</summary>
+    static readonly bool given = Environment.GetEnvironmentVariable(ChildRun.HasDesktop) == "1";
+
     /// <summary>Turns this thread holds, since a law may take the desktop again inside its own, and the first of them.</summary>
     [ThreadStatic] static int held;
     [ThreadStatic] static Held? first;
@@ -20,7 +23,7 @@ public static class Desktop {
 
     /// <summary>Waits for the desktop and holds it until disposed, on one thread.</summary>
     public static IDisposable Turn(TimeSpan? wait = null) {
-        if (held > 0) {
+        if (held > 0 || given) {
             held++;
             return new Held(null);
         }
@@ -29,6 +32,7 @@ public static class Desktop {
         var own = new Mutex(false, OperatingSystem.IsWindows() ? Name : @"Global\" + Name);
         var ours = false;
         try {
+            using var waiting = Watch.Waiting();
             try {
                 ours = own.WaitOne(patience);
             } catch (AbandonedMutexException) {
@@ -51,7 +55,7 @@ public static class Desktop {
     /// <summary>Gives the desktop back for a law that kept it.</summary>
     internal static void LetGo() {
         held = 1;
-        first!.Dispose();
+        (first ?? new Held(null)).Dispose();
     }
 
     sealed class Held(Mutex? own) : IDisposable {
