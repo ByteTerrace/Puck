@@ -543,13 +543,13 @@ public static unsafe class OsLinuxLaws {
             var standing = x.Windows.ContainsKey(window) && !x.Broken;
             switch (r.Next(16)) {
                 case 0 or 1 when standing: {
-                    var (wide, high) = One(3) ? (x.Windows[window].Width, x.Windows[window].Height) : One(3) ? (r.Next(1, 16385), r.Next(1, 16385)) : (r.Next(1, 1500), r.Next(1, 1500));      // mostly small, so that its centre is on any of the displays
+                    var (wide, high) = One(3) ? (x.Windows[window].Width, x.Windows[window].Height) : (r.Next(1, 16385), r.Next(1, 16385));
                     steps.Add($"size {wide}x{high}");
                     if (One(2)) {
                         Os("request_size", x.Table, os, wide, high);
                         Assert.Equal((wide, high), (x.Windows[window].Width, x.Windows[window].Height), "the size asked for reaches the server");
                     } else {
-                        x.Configure(window, wide, high, r.Next(-500, 3000), r.Next(-300, 1500));
+                        x.Configure(window, wide, high, r.Next(-200, 3500) - (wide / 2), r.Next(-300, 1500) - (high / 2));      // its centre on any of the displays, or on none
                     }
                     pending.Add((wide, high));
                     changed = true;
