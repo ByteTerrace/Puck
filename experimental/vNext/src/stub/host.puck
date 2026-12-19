@@ -1,6 +1,7 @@
-// The HostTable v1 (spec/abi.md §5): the one table the stub gives the node, its header and its 32 entries, each a Puck
-// function of the stub. Entries v1's slice does not use yet answer as their contracts say for "none" (0, null, a failure
-// code), so a node that calls them sees a refusal, never a crash.
+/// The table of 32 functions that the launcher gives the node (`spec/abi.md` §5), and what they share: the code that
+/// runs, the threads in it, and the plans that wait until no thread is left in them. An entry that nothing uses yet
+/// answers as its contract says for none, so a node that calls it sees a refusal. Bare addresses, for that is what the
+/// node gives and takes.
 raw module Host
 import Os
 import Cas
@@ -8,123 +9,128 @@ import Map
 import Plan
 import Cpu
 import Bytes
-import Boots
-import Identities
-import Records
 import Http
 import Gates
+import Saves
 import Texts
 
-// SHA-256(tag("puck.host.v1") ‖ the table's text), spec/abi.md §5; law stub/host-interface checks it against Formats.
+// SHA-256(tag("puck.host.v1") ‖ the table's text), spec/abi.md §5.
 const interface: [u8; 32] = [
   5, 112, 149, 8, 72, 175, 26, 237, 51, 74, 9, 49, 184, 17, 157, 28, 138, 171, 136, 92, 226, 91, 139, 105, 108, 170,
   142, 185, 65, 29, 48, 149
 ]
 
-// state: 0 the store's root (ptr), 8 sealed (u32), 16 the handle table (ptr, 256 entries of 16 bytes), 24 the next
-// node plan (ptr, 32 bytes), 32 the channel server's a.b.c.d:port (ptr, null if none), 40 the boot during run (ptr).
+struct State {
+  root: ptr
+  server: ptr          // the channel's a.b.c.d:port, null for none
+  next: ptr            // the name of the plan that run swaps to
+  handles: ptr         // 256 times Handle
+  pools: u64           // a bit for each pool that the node has reserved
+  sealed: bool         // the node has started
+  writing: u32         // the lock a thread holds while it writes a line of the log
+}
 cell state
 
-// run: 0 the mapping running (ptr), 8 its entry block in the arena (ptr), 16 its entry code index (u32), 20 the generation
-// (u32: one more per swap), 24 the workers (ptr, 64 records of 32 bytes: 0 ordinal u32, 4 state u32 (0 starting,
-// 1 running, 2 parked, 3 ended, 4 waiting), 8 argument u64, 16 the epoch it last saw (u64), 24 its OS thread id (u64)),
-// 32 the worker count (u32), 36 the plans retired and not yet unmapped (u32, unmap), 40 the HostTable (ptr), 48 the epoch (u64: one more per unmap), 56 the retired plans (ptr,
-// 256 slots of 16 bytes: the mapping, 0 for a free slot and 1 for one being filled or freed, then its epoch).
+struct Run {
+  mapping: ptr         // of the plan that runs, whose entry block lies at
+  block: ptr           // and has its code from
+  code: u32
+  swaps: u32           // what parked workers wait for
+  workers: ptr         // 64 times Worker
+  count: u32           // of the workers
+  retiring: u32        // the plans retired and not yet unmapped (unmap)
+  table: ptr
+  epoch: u64           // one more for each plan retired
+  retired: ptr         // 256 times Retired
+}
 cell run
 
-// writing: 0 the lock a thread holds while it writes a line of the log (u32).
-cell writing
+enum Phase: u32 { starting = 0 running = 1 parked = 2 ended = 3 waiting = 4 }
 
-// pools: 8 the pools reserved (u64, a bit each),
-// 16 whether this stub runs as the record's trial (u32), 20 whether ready was called (u32), 24 the promotion
-// (u32: 0 none to make, 1 the promoter's, 2 settle's, once the node ends), 28 the install record's lock (u32: 0 free).
-cell pools
+// seen is the epoch that the thread last saw, and thread the system's id of it.
+struct Worker { ordinal: u32 phase: u32 argument: u64 seen: u64 thread: u64 }
 
-// trying: the stub on trial when this one started as it, and the release it came with, for promote to promote no other.
-cell trying
-cell trying_head
+// mapping is 0 for a free slot, and 1 for one that is being filled or freed.
+struct Retired { mapping: u64 epoch: u64 }
 
-// saves: 0 this process's saves (ptr, saves_most records of 104 bytes: 0 stage (u32: 0 free, 1 kept, 2 removing checkpoint, 3 removing snapshot),
-// 5 owns the snapshot (u8), 8 the WorldId, 40 the checkpoint, 72 the snapshot), 8 whether the log
-// has said that a save failed, and none has succeeded since (u32).
-cell saves
+// kind is 0 for a free one.
+struct Handle { kind: u32 value: u64 }
 
 foreign puck { fn worker(host: ptr, arena: ptr, argument: u64) -> u32 }
 
+/// Makes the table, over the store at `directory`; null when the system gives no memory.
 export fn table(directory: ptr) -> ptr {
-  let t = Os.reserve(bytes = 4096)
-  if u64(t) == 0 { return null }
-  for i in 0..32 {
-    store(u8, t + i, interface[i])
-  }
+  // The table's own page, then one each for the next plan, the handles, the workers, the retired plans and the gates.
+  let t = Os.reserve(bytes = 24576)
+  if t == null { return null }
+  for i in 0..32 { store(u8, t + i, interface[i]) }
   store(u32, t + 32, 1)
   store(u32, t + 36, Os.platform())
   store(u32, t + 40, 1)
   store(u32, t + 44, 4096)
   store(u32, t + 48, 1)
   store(u32, t + 52, 32)
-  store(ptr, t + 56, address(log))
-  store(ptr, t + 64, address(now_ns))
-  store(ptr, t + 72, address(sym))
-  store(ptr, t + 80, address(object))
-  store(ptr, t + 88, address(fetch))
-  store(ptr, t + 96, address(keep))
-  store(ptr, t + 104, address(release))
-  store(ptr, t + 112, address(map))
-  store(ptr, t + 120, address(unmap))
-  store(ptr, t + 128, address(exported))
-  store(ptr, t + 136, address(reserve))
-  store(ptr, t + 144, address(seal))
-  store(ptr, t + 152, address(commit))
-  store(ptr, t + 160, address(decommit))
-  store(ptr, t + 168, address(thread))
-  store(ptr, t + 176, address(wait))
-  store(ptr, t + 184, address(wake))
-  store(ptr, t + 192, address(quiescent))
-  store(ptr, t + 200, address(gate))
-  store(ptr, t + 208, address(handle_put))
-  store(ptr, t + 216, address(handle_get))
-  store(ptr, t + 224, address(handle_drop))
-  store(ptr, t + 232, address(next))
-  store(ptr, t + 240, address(stage_stub))
-  store(ptr, t + 248, address(spawn))
-  store(ptr, t + 256, address(install))
-  store(ptr, t + 264, address(cpu))
-  store(ptr, t + 272, address(ready))
-  store(ptr, t + 280, address(quit))
-  store(ptr, t + 288, address(checkpoint))
-  store(ptr, t + 296, address(save))
-  store(ptr, t + 304, address(saved))
-  store(ptr, address(state), directory)
-  store(u32, address(state) + 8, 0)
-  store(ptr, address(state) + 16, Os.reserve(bytes = 4096))
-  store(ptr, address(state) + 24, Os.reserve(bytes = 4096))
-  let gates = Os.reserve(bytes = 4096)
-  let workers = Os.reserve(bytes = 4096)
-  if u64(gates) == 0 or u64(workers) == 0 { return null }
-  let retired = Os.reserve(bytes = 4096)
-  if u64(retired) == 0 { return null }
-  Gates.init(table = gates)
-  store(ptr, address(run) + 24, workers)
-  store(ptr, address(run) + 56, retired)
-  store(ptr, address(run) + 40, t)
+  let entries = claim(&[ptr], t + 56, 32)
+  entries[0] = address(log)
+  entries[1] = address(now_ns)
+  entries[2] = address(sym)
+  entries[3] = address(object)
+  entries[4] = address(fetch)
+  entries[5] = address(keep)
+  entries[6] = address(release)
+  entries[7] = address(map)
+  entries[8] = address(unmap)
+  entries[9] = address(exported)
+  entries[10] = address(reserve)
+  entries[11] = address(seal)
+  entries[12] = address(commit)
+  entries[13] = address(decommit)
+  entries[14] = address(thread)
+  entries[15] = address(wait)
+  entries[16] = address(wake)
+  entries[17] = address(quiescent)
+  entries[18] = address(gate)
+  entries[19] = address(handle_put)
+  entries[20] = address(handle_get)
+  entries[21] = address(handle_drop)
+  entries[22] = address(next)
+  entries[23] = address(stage_stub)
+  entries[24] = address(spawn)
+  entries[25] = address(install)
+  entries[26] = address(cpu)
+  entries[27] = address(ready)
+  entries[28] = address(quit)
+  entries[29] = address(checkpoint)
+  entries[30] = address(save)
+  entries[31] = address(saved)
   if not Os.protect(at = t, bytes = 4096, executable = false) { return null }
+  let s = &State(address(state))
+  s.root = directory
+  s.next = t + 4096
+  s.handles = t + 8192
+  s.sealed = false
+  let r = &Run(address(run))
+  r.table = t
+  r.workers = t + 12288
+  r.retired = t + 16384
+  Gates.init(table = t + 20480)
+  Saves.begin(root = directory)
   Os.steady_waits()
   return t
 }
 
-// The channel server fetch reaches, as a.b.c.d:port; until one is set, fetch answers 1 (the channel lacks it).
-export fn set_channel(server: ptr) { store(ptr, address(state) + 32, server) }
+/// The server that objects the store lacks come from; until one is set, the channel has none.
+export fn set_channel(server: ptr) { State(address(state)).server = server }
 
-fn store_root() -> ptr { return load(ptr, address(state)) }
+fn store_root() -> ptr { return State(address(state)).root }
 
-// An object of the store, fetched again from the channel when it is missing or damaged (Http.open).
-export fn open(root: ptr, digest: ptr, to: &Texts.Cursor) -> Http.Code {
-  let server = Bytes.given(p = load(ptr, address(state) + 32))
-  return Http.open(server = server, root = root, name = claim([u8], digest, 32), most = Http.object_most, to = &to)
+/// An object of the store, got from the channel when it is missing or damaged (`Http.open`).
+export fn open(root: ptr, name: [u8; 32], to: &Texts.Cursor) -> Http.Code {
+  let server = Bytes.given(p = State(address(state)).server)
+  return Http.open(server = server, root = root, name = name, most = Http.object_most, to = &to)
 }
 
-// The plan's code mapped (Map.map); an image that is missing or damaged is fetched again first, when the channel has it.
+/// Maps a plan's code (`Map.map`); images that are missing or damaged are got from the channel first.
 export fn map_code(root: ptr, file: [u8], plan: &Plan.Plan, out: ptr) -> Map.Refusal {
   let refused = Map.map(root = root, file = file, plan = &plan, out = out)
   if refused != Map.Refusal.unverified { return refused }
@@ -133,11 +139,9 @@ export fn map_code(root: ptr, file: [u8], plan: &Plan.Plan, out: ptr) -> Map.Ref
   let code = stack(Plan.Code)
   let bytes = stack(Texts.Cursor)
   for i in 0..plan.codes bound 4096 {
-    if not Plan.next_code(r = &codes, code = &code)
-        or length(code.image) != 32
-        or open(root = root, digest = address(code.image), to = &bytes) != Http.Code.got {
-      return refused
-    }
+    if not Plan.next_code(r = &codes, code = &code) { return refused }
+    let name = code.image[0..32] else { return refused }
+    if open(root = root, name = name, to = &bytes) != Http.Code.got { return refused }
     Cas.drop(view = address(bytes.rest))
   }
   return Map.map(root = root, file = file, plan = &plan, out = out)
@@ -152,7 +156,7 @@ fn log(bytes: ptr, count: u64) {
     store(u8, short + count, 10)
   }
   // Drepper's second mutex (Futexes Are Tricky, 2011, section 5): 0 free, 1 held, 2 held and waited for.
-  let held = address(writing)
+  let held = address(State(address(state)).writing)
   if swap_if(u32, at = held, expected = 0, value = 1) != 0 {
     while exchange(u32, held, 2) != 0 bound 4294967295 { Os.wait_u32(at = held, expected = 2, timeout = 1000000000) }
   }
@@ -171,15 +175,11 @@ fn now_ns() -> u64 { return Os.now_ns() }
 // 2 sym: a library's symbol, for os modules.
 fn sym(library: ptr, name: ptr) -> ptr { return Os.symbol(library = library, name = name) }
 
-// 3 object: a view of a verified object of the store, published, and its length, or null.
+// 3 object: a verified object of the store, published, and its length, or null.
 fn object(digest: ptr, length: ptr) -> ptr {
   let opened = stack(Texts.Cursor)
-  if Cas.open_object(
-    root = store_root(),
-    folder = Cas.Folder.objects,
-    name = claim([u8], digest, 32),
-    to = &opened,
-  ) != Cas.Result.good {
+  let name = claim([u8], digest, 32)
+  if Cas.open_object(root = store_root(), folder = Cas.Folder.objects, name = name, to = &opened) != Cas.Result.good {
     return null
   }
   store(u64, length, length(opened.rest))
@@ -191,29 +191,33 @@ fn object(digest: ptr, length: ptr) -> ptr {
 // the object and cannot read it now, or cannot keep it.
 fn fetch(digest: ptr) -> u32 {
   let bytes = stack(Texts.Cursor)
-  let code = open(root = store_root(), digest = digest, to = &bytes)
-  if code == Http.Code.got { Cas.drop(view = address(bytes.rest)) }
+  let code = open(root = store_root(), name = claim([u8], digest, 32), to = &bytes)
+  if code == Http.Code.got {
+    Cas.drop(view = address(bytes.rest))
+    return 0
+  }
   if code == Http.Code.absent { return 1 }
   if code == Http.Code.wrong { return 2 }
-  return if code == Http.Code.got then 0 else if code == Http.Code.store then 4 else 3
+  return if code == Http.Code.store then 4 else 3
 }
 
 // 5 store: the bytes under their SHA-256 among the saves, written durably; 0 ok, 1 failed.
 fn keep(bytes: ptr, count: u64, digest: ptr) -> u32 {
   let all = claim([u8], bytes, count) else { return 1 }
-  return if Cas.put_own(root = store_root(), bytes = all, name = claim(&[u8], digest, 32)) == Cas.Own.refused then 1
-      else 0
+  let kept = Cas.put_own(root = store_root(), bytes = all, name = claim(&[u8], digest, 32))
+  return if kept == Cas.Own.refused then 1 else 0
 }
 
-// 6 release: ends a view object gave.
+// 6 release: ends what object or saved gave.
 fn release(view: ptr) { Cas.drop(view = view) }
 
-// 7 map: maps a world plan (kind 1, os 0) or a node plan for this platform in two phases (spec/image.md §5), its pages
-// from the code pool; 0 with the handle, else a PKM number, 100 when the OS gives no pages, 101 when the code pool has no
-// room (spec/abi.md §5).
+// 7 map: maps a world's plan or a node's for this platform; 0 with the handle, else a PKM number, 100 when the OS gives no pages, 101 when the
+// code pool has no room.
 fn map(plan: ptr, handle: ptr) -> u32 {
   let opened = stack(Texts.Cursor)
-  if open(root = store_root(), digest = plan, to = &opened) != Http.Code.got { return 20 }
+  if open(root = store_root(), name = claim([u8], plan, 32), to = &opened) != Http.Code.got {
+    return u32(Map.Refusal.unverified)
+  }
   let read = stack(Plan.Plan)
   var refused = Map.Refusal.slot
   if Plan.read(file = opened.rest, platform = Os.platform(), plan = &read) == Plan.Read.good {
@@ -233,15 +237,16 @@ fn map(plan: ptr, handle: ptr) -> u32 {
 // the two sees the other's.
 fn unmap(handle: u64) {
   if handle < 2 { return }
-  let epoch = wrap(add(u64, address(run) + 48, 1) + 1)
-  let list = load(ptr, address(run) + 56)
+  let r = &Run(address(run))
+  let epoch = wrap(add(u64, address(r.epoch), 1) + 1)
+  let list = claim(&[Retired], r.retired, 256)
   for attempt in 0..100000 bound 100000 {
     for i in 0..256 {
-      let entry = list + u64(i) * 16
-      if swap_if(u64, at = entry, expected = 0, value = 1) == 0 {
-        store(u64, entry + 8, epoch)
-        add(u32, address(run) + 36, 1)
-        exchange(u64, entry, handle)
+      let slot = &list[i]
+      if swap_if(u64, at = address(slot.mapping), expected = 0, value = 1) == 0 {
+        slot.epoch = epoch
+        add(u32, address(r.retiring), 1)
+        exchange(u64, address(slot.mapping), handle)
         reclaim()
         return
       }
@@ -254,43 +259,50 @@ fn unmap(handle: u64) {
 // Unmaps each retired plan that every running stub thread has seen the epoch of; parked, ended and waiting threads hold
 // no reference into retired code.
 fn reclaim() {
-  if load(u32, address(run) + 36) == 0 { return }
-  let list = load(ptr, address(run) + 56)
-  let n = min(add(u32, address(run) + 32, 0), 64)
+  let r = &Run(address(run))
+  if r.retiring == 0 { return }
+  let list = claim(&[Retired], r.retired, 256)
   for i in 0..256 {
-    let entry = list + u64(i) * 16
-    let handle = add(u64, entry, 0)
-    if handle > 1 {
-      let epoch = load(u64, entry + 8)
-      var quiet = true
-      for w in 0..n bound 64 {
-        let record = worker_at(i = w)
-        let phase = add(u32, record + 4, 0)
-        if phase < 2 and add(u64, record + 16, 0) < epoch { quiet = false }
-      }
-      if quiet and swap_if(u64, at = entry, expected = handle, value = 1) == handle {
-        Map.unmap(mapping = ptr(handle))
-        exchange(u64, entry, 0)
-        add(u32, address(run) + 36, 0xFFFFFFFF)
-      }
+    let slot = &list[i]
+    let handle = add(u64, address(slot.mapping), 0)
+    if handle < 2 or not all_saw(epoch = slot.epoch) { continue }
+    if swap_if(u64, at = address(slot.mapping), expected = handle, value = 1) == handle {
+      Map.unmap(mapping = ptr(handle))
+      exchange(u64, address(slot.mapping), 0)
+      add(u32, address(r.retiring), 0xFFFFFFFF)
     }
   }
 }
 
+fn all_saw(epoch: u64) -> bool {
+  for i in 0..workers() bound 64 {
+    let w = &Worker(worker_at(i = i))
+    if add(u32, address(w.phase), 0) < u32(Phase.parked) and add(u64, address(w.seen), 0) < epoch { return false }
+  }
+  return true
+}
+
+fn workers() -> u32 { return min(add(u32, address(Run(address(run)).count), 0), 64) }
+
+fn worker_at(i: u32) -> ptr { return Run(address(run)).workers + u64(i & 63) * size(Worker) }
+
 // The calling stub thread's record, or null for the thread that runs run.
 fn me() -> ptr {
   let id = Os.thread_id()
-  let n = min(add(u32, address(run) + 32, 0), 64)
-  for w in 0..n bound 64 {
-    let record = worker_at(i = w)
-    if add(u64, record + 24, 0) == id { return record }
+  for i in 0..workers() bound 64 {
+    let record = worker_at(i = i)
+    if add(u64, address(Worker(record).thread), 0) == id { return record }
   }
   return null
 }
 
 // Records that a stub thread has seen the epoch: it holds no reference into code retired before now.
-fn seen(record: ptr) {
-  if u64(record) != 0 { exchange(u64, record + 16, add(u64, address(run) + 48, 0)) }
+fn see(record: ptr) {
+  if record != null { exchange(u64, address(Worker(record).seen), add(u64, address(Run(address(run)).epoch), 0)) }
+}
+
+fn enter_phase(record: ptr, phase: Phase) {
+  if record != null { exchange(u32, address(Worker(record).phase), u32(phase)) }
 }
 
 // 9 export: the address of an instance's export in its mapped binding (the code entry its block names), or null.
@@ -301,45 +313,41 @@ fn exported(handle: u64, instance: u32, ordinal: u32) -> ptr {
 
 // 10 reserve: pool's address space, during node start only (spec/budget.md §5): pool is an index into the node plan's
 // pools, sorted by name; null after seal, for a pool the plan lacks, for more bytes than it declares, for a pool reserved
-// already, and for the code pool, which the stub reserved for the image pool before it mapped the plan.
+// already, and for the code pool, which the stub reserved before it mapped the plan.
 fn reserve(pool: u32, bytes: u64) -> ptr {
-  if load(u32, address(state) + 8) != 0 { return null }
-  if u64(load(ptr, address(run))) == 0 { return null }
-  let most = Map.pool_bytes(mapping = load(ptr, address(run)), pool = pool) else { return null }
-  if bytes > most { return null }
+  let s = &State(address(state))
+  let running = Run(address(run)).mapping
+  if s.sealed or running == null { return null }
+  let most = Map.pool_bytes(mapping = running, pool = pool) else { return null }
   let bit = u64(1) << u64(pool & 63)
-  if load(u64, address(pools) + 8) & bit != 0 { return null }
-  store(u64, address(pools) + 8, load(u64, address(pools) + 8) | bit)
+  if bytes > most or s.pools & bit != 0 { return null }
+  s.pools = s.pools | bit
   return Os.reserve_space(bytes = bytes)
 }
 
 // 11 seal: ends node start.
-fn seal() { store(u32, address(state) + 8, 1) }
+fn seal() { State(address(state)).sealed = true }
 
 // 12 commit: commits pages inside a reservation, at prepare (Windows commit charge, Linux touched pages); 0 ok, 1 refused.
-fn commit(at: ptr, bytes: u64) -> u32 {
-  if Os.commit_pages(at = at, bytes = bytes) { return 0 }
-  return 1
-}
+fn commit(at: ptr, bytes: u64) -> u32 { return if Os.commit_pages(at = at, bytes = bytes) then 0 else 1 }
 
 // 13 decommit: returns committed pages to their reservation; their contents are gone.
 fn decommit(at: ptr, bytes: u64) { Os.decommit_pages(at = at, bytes = bytes) }
 
-fn worker_at(i: u32) -> ptr { return load(ptr, address(run) + 24) + u64(i & 63) * 32 }
-
 // 14 thread: a core thread whose body is the node's worker export ordinal, called by the stub's loop (spec/abi.md §6);
 // its id (1 to 64), or 0.
 fn thread(ordinal: u32, argument: u64, bytes: u64) -> u32 {
-  let n = add(u32, address(run) + 32, 1)
+  let n = add(u32, address(Run(address(run)).count), 1)
   if n >= 64 { return 0 }
   let record = worker_at(i = n)
-  store(u32, record, ordinal)
-  store(u64, record + 8, argument)
-  exchange(u64, record + 16, add(u64, address(run) + 48, 0))
-  exchange(u64, record + 24, 0)
-  exchange(u32, record + 4, 0)
+  let w = &Worker(record)
+  w.ordinal = ordinal
+  w.argument = argument
+  see(record = record)
+  exchange(u64, address(w.thread), 0)
+  enter_phase(record = record, phase = Phase.starting)
   if not Os.thread(start = address(worker_loop), given = record, stack = max(bytes, 65536)) {
-    exchange(u32, record + 4, 3)
+    enter_phase(record = record, phase = Phase.ended)
     return 0
   }
   return n + 1
@@ -349,76 +357,67 @@ fn thread(ordinal: u32, argument: u64, bytes: u64) -> u32 {
 // with no return address into the node's code, until a swap ends, then calls the same ordinal in the new node; on 0, or
 // when the node has no such export, the thread ends.
 fn worker_loop(record: ptr) -> u32 {
-  exchange(u64, record + 24, Os.thread_id())
+  let r = &Run(address(run))
+  let w = &Worker(record)
+  exchange(u64, address(w.thread), Os.thread_id())
   for round in 0..4294967295 bound 4294967295 {
-    seen(record = record)
-    let generation = add(u32, address(run) + 20, 0)
-    let target = Map.export_address(
-      mapping = load(ptr, address(run)),
-      code = load(u32, address(run) + 16),
-      ordinal = load(u32, record),
-    )
-    if u64(target) == 0 {
-      exchange(u32, record + 4, 3)
+    see(record = record)
+    let swaps = add(u32, address(r.swaps), 0)
+    let target = Map.export_address(mapping = r.mapping, code = r.code, ordinal = w.ordinal)
+    if target == null {
+      enter_phase(record = record, phase = Phase.ended)
       return 0
     }
-    exchange(u32, record + 4, 1)
-    let parked = worker(
-      at = target,
-      host = load(ptr, address(run) + 40),
-      arena = load(ptr, address(run) + 8),
-      argument = load(u64, record + 8),
-    )
-    seen(record = record)
-    if parked != 1 {
-      exchange(u32, record + 4, 3)
-      reclaim()
-      return 0
-    }
-    exchange(u32, record + 4, 2)
+    enter_phase(record = record, phase = Phase.running)
+    let parked = worker(at = target, host = r.table, arena = r.block, argument = w.argument) == 1
+    see(record = record)
+    enter_phase(record = record, phase = if parked then Phase.parked else Phase.ended)
     reclaim()
-    while add(u32, address(run) + 20, 0) == generation bound 4294967295 {
-      Os.wait_u32(at = address(run) + 20, expected = generation, timeout = 18446744073709551615)
+    if not parked { return 0 }
+    while add(u32, address(r.swaps), 0) == swaps bound 4294967295 {
+      Os.wait_u32(at = address(r.swaps), expected = swaps, timeout = 18446744073709551615)
     }
   }
   return 0
 }
 
-// The plan that runs first: its mapping, entry code and entry block.
+/// The plan that runs first, and where its entry block lies, with the number of that block's code.
 export fn begin(mapping: ptr, code: u32, block: ptr) {
-  store(ptr, address(run), mapping)
-  store(ptr, address(run) + 8, block)
-  store(u32, address(run) + 16, code)
+  let r = &Run(address(run))
+  r.mapping = mapping
+  r.block = block
+  r.code = code
 }
 
-// run returned 1: closes every gate, waits until no callback is inside the node and every worker has parked or ended.
+/// Before a swap: closes every gate, and waits until no callback is inside the node and every worker has parked or
+/// ended.
 export fn swap_begin() {
   Gates.close_all()
   while Gates.pinned() != 0 bound 4294967295 { Os.sleep_ms(milliseconds = 1) }
-  let n = min(add(u32, address(run) + 32, 0), 64)
-  for i in 0..n bound 64 {
-    let record = worker_at(i = i)
-    while add(u32, record + 4, 0) < 2 bound 4294967295 { Os.sleep_ms(milliseconds = 1) }
+  for i in 0..workers() bound 64 {
+    let w = &Worker(worker_at(i = i))
+    while add(u32, address(w.phase), 0) < u32(Phase.parked) bound 4294967295 { Os.sleep_ms(milliseconds = 1) }
   }
 }
 
-// The new plan is mapped: it becomes the one that runs, every gate waits closed for the new node's registrations, and
-// the parked workers go on in it.
+/// After it: the plan becomes the one that runs, as `begin` has it, every gate waits closed for the new node to
+/// register its own, and the parked workers go on in it.
 export fn swap_end(mapping: ptr, code: u32, block: ptr) {
   begin(mapping = mapping, code = code, block = block)
   Gates.reset()
-  add(u32, address(run) + 20, 1)
-  Os.wake(at = address(run) + 20, count = 0xFFFFFFFF)
+  let swaps = address(Run(address(run)).swaps)
+  add(u32, swaps, 1)
+  Os.wake(at = swaps, count = 0xFFFFFFFF)
 }
 
 // 15 wait: 0 woken, 1 the value differed, 2 timed out; a waiting thread is quiescent, so it never holds up reclamation.
 fn wait(at: ptr, expected: u32, timeout: u64) -> u32 {
   let record = me()
-  seen(record = record)
-  if u64(record) != 0 { exchange(u32, record + 4, 4) }
+  see(record = record)
+  enter_phase(record = record, phase = Phase.waiting)
   reclaim()
   let result = Os.wait_u32(at = at, expected = expected, timeout = timeout)
-  if u64(record) != 0 { exchange(u32, record + 4, 1) }
+  enter_phase(record = record, phase = Phase.running)
   return result
 }
 
@@ -427,7 +426,7 @@ fn wake(at: ptr, count: u32) { Os.wake(at = at, count = count) }
 
 // 17 quiescent: the calling thread holds no reference into retired code or arenas (a tick boundary).
 fn quiescent() {
-  seen(record = me())
+  see(record = me())
   reclaim()
 }
 
@@ -438,14 +437,15 @@ fn gate(index: u32, class: u32, target: ptr, closed: u64) -> ptr {
   return Os.gate_address(index = index)
 }
 
-fn slot(id: u32) -> ptr { return load(ptr, address(state) + 16) + u64(id & 255) * 16 }
+fn handle_at(id: u32) -> ptr { return State(address(state)).handles + u64(id & 255) * size(Handle) }
 
 // 19 handle_put: a stable id (1 to 255) for a native value; 0 when full.
 fn handle_put(kind: u32, value: u64) -> u32 {
   for id in 1..256 {
-    if load(u32, slot(id = id)) == 0 {
-      store(u32, slot(id = id), max(kind, 1))
-      store(u64, slot(id = id) + 8, value)
+    let h = &Handle(handle_at(id = id))
+    if h.kind == 0 {
+      h.kind = max(kind, 1)
+      h.value = value
       return id
     }
   }
@@ -453,20 +453,21 @@ fn handle_put(kind: u32, value: u64) -> u32 {
 }
 
 // 20 handle_get: the native value of an id, or 0.
-fn handle_get(id: u32) -> u64 {
-  if id == 0 or id > 255 { return 0 }
-  return load(u64, slot(id = id) + 8)
-}
+fn handle_get(id: u32) -> u64 { return if id > 255 then 0 else Handle(handle_at(id = id)).value }
 
 // 21 handle_drop: removes an id.
 fn handle_drop(id: u32) {
-  if id > 0 and id < 256 { Bytes.fill(to = slot(id = id), value = 0, count = 16) }
+  if id > 255 { return }
+  let h = &Handle(handle_at(id = id))
+  h.kind = 0
+  h.value = 0
 }
 
 // 22 next: names the node plan run swaps to when it returns 1.
-fn next(plan: ptr) { Bytes.copy(to = load(ptr, address(state) + 24), from = plan, count = 32) }
+fn next(plan: ptr) { Bytes.copy(to = State(address(state)).next, from = plan, count = 32) }
 
-export fn next_plan() -> ptr { return load(ptr, address(state) + 24) }
+/// The 32 bytes of the name of the plan to swap to.
+export fn next_plan() -> ptr { return State(address(state)).next }
 
 // 23 stage_stub: not in v1's stub yet: 1, a failure.
 fn stage_stub(digest: ptr) -> u32 { return 1 }
@@ -474,408 +475,45 @@ fn stage_stub(digest: ptr) -> u32 { return 1 }
 // 24 spawn: not in v1's stub yet: 0, a failure.
 fn spawn(product: ptr, arguments: ptr, length: u64) -> u32 { return 0 }
 
-// 25 install: persists the last verified head in the install record (spec/release.md §4); 0 ok.
+// 25 install: not in v1's stub yet: 1, a failure.
 fn install(manifest: ptr, sequence: u64) -> u32 { return 1 }
 
 // 26 cpu: what the processor has beyond the x86-64-v3 floor.
 fn cpu() -> u64 { return u64(Cpu.features()) }
 
-// This stub runs as the install record's trial (the selector started it with --trial).
-export fn mark_trial(record: &Records.Record) {
-  store(u32, address(pools) + 16, 1)
-  Bytes.copy(to = address(trying_head), from = address(record.tried), count = 32)
-  Bytes.copy(to = address(trying), from = address(record.trial), count = 32)
-}
-
-// 27 ready: the node is healthy, its worlds started and its first tick done. A trial stub promotes itself in the install
-// record (spec/release.md §5): active becomes the trial, previous the old active, the trial and its attempts cleared, and the release
-// it was staged with (tried) becomes the manifest and sequence.
-// Otherwise, and on any later call, it does nothing. The node calls it on its tick thread, which touches no file: a thread
-// of the stub's makes the promotion, and tries again while another program holds the record, for a promotion lost would
-// have the next launch roll a healthy trial back. Where no thread starts, settle makes it.
-fn ready() {
-  if load(u32, address(pools) + 16) == 0 or load(u32, address(pools) + 20) != 0 { return }
-  store(u32, address(pools) + 20, 1)
-  exchange(u32, address(pools) + 24, 1)
-  Os.thread(start = address(promoter), given = address(pools), stack = 262144)      // promote holds three whole records, 88 KiB
-}
-
-// The promoter's thread: each try waits for the record as every writer does (Records.replace), and says REL23 when that
-// was not enough; between tries it rests 0.5 s, then twice as long each time up to 8 s. It ends once the promotion is made
-// or the node has ended.
-fn promoter(given: ptr) -> u32 {
-  var rest: u64 = 500000000
-  while add(u32, address(pools) + 24, 0) == 1 bound 4294967295 {
-    lock_record()
-    if add(u32, address(pools) + 24, 0) == 1 {
-      if promote() {
-        exchange(u32, address(pools) + 24, 0)
-      } else {
-        Records.refuse_change(
-          consequence = "this stub stays a trial until the record can be replaced, and tries again while it runs",
-        )
-      }
-    }
-    unlock_record()
-    Os.wait_u32(at = address(pools) + 24, expected = 1, timeout = rest)
-    rest = min(wrap(rest * 2), 8000000000)
-  }
-  return 0
-}
-
-// One thread at a time reads the install record and replaces it; Records.replace sees to other programs.
-fn lock_record() {
-  while exchange(u32, address(pools) + 28, 1) != 0 bound 4294967295 {
-    Os.wait_u32(at = address(pools) + 28, expected = 1, timeout = 18446744073709551615)
-  }
-}
-
-fn unlock_record() {
-  exchange(u32, address(pools) + 28, 0)
-  Os.wake(at = address(pools) + 28, count = 1)
-}
-
-// The node is ending: a promotion still to be made is settle's from here, so the promoter starts no other try.
-fn stop_promoter() {
-  if exchange(u32, address(pools) + 24, 0) == 0 { return }
-  exchange(u32, address(pools) + 24, 2)
-  Os.wake(at = address(pools) + 24, count = 0xFFFFFFFF)
-}
-
-// The node has returned for good: the promotion's last try.
-export fn settle() {
-  stop_promoter()
-  lock_record()
-  if exchange(u32, address(pools) + 24, 0) != 0 and not promote() {
-    Records.refuse_change(consequence = "this stub is still a trial, so the next launch runs the active stub")
-  }
-  unlock_record()
-}
-
-// How often a change to the record begins again because another copy of the game replaced it meanwhile.
-const tries: u32 = 64
-
-// Makes this trial the active stub in the install record; true once there is nothing left to do.
-fn promote() -> bool {
-  for attempt in 0..tries {
-    let code = promote_once()
-    if code != Records.Replaced.changed { return code == Records.Replaced.kept }
-  }
-  return false
-}
-
-fn promote_once() -> Records.Replaced {
-  let r = stack(Records.Record)
-  if not Records.read(root = store_root(), to = &r) { return Records.Replaced.refused }
-  // This stub's trial may be settled, or rolled back and another staged: that one is not this one's to promote.
-  if Bytes.blank(from = address(r.trial), count = 32)
-      or not Bytes.equal(a = address(r.trial), b = address(trying), count = 32)
-      or not Bytes.equal(a = address(r.tried), b = address(trying_head), count = 32) {
-    return Records.Replaced.kept
-  }
-  Bytes.copy(to = address(r.previous), from = address(r.active), count = 32)
-  Bytes.copy(to = address(r.active), from = address(r.trial), count = 32)
-  Bytes.fill(to = address(r.trial), value = 0, count = 32)
-  r.attempts = 0
-  if not Bytes.blank(from = address(r.tried), count = 32) {
-    Bytes.copy(to = address(r.manifest), from = address(r.tried), count = 32)
-    r.sequence = r.tried_sequence
-    Bytes.fill(to = address(r.tried), value = 0, count = 32)
-    r.tried_sequence = 0
-  }
-  let code = Records.replace(root = store_root(), r = &r)
-  if code != Records.Replaced.kept { return code }
-  let line = stack(96)
-  Bytes.copy(to = line, from = "promoted the trial stub ", count = 24)
-  Bytes.hex(to = line + 24, from = address(r.active), count = 32)
-  store(u8, line + 88, 10)
-  Os.out(bytes = line, count = 89)
-  return code
-}
+// 27 ready: the node is healthy, its worlds started and its first tick done (spec/release.md §5).
+fn ready() { Saves.ready() }
 
 // 28 quit: the quit cell (Os.quit_cell), its word set by the OS's ways of asking a process to end.
 fn quit() -> ptr { return Os.quit_cell() }
 
-// Only a publisher may read this pointer: run waits for it. A cancelled save can outlive run.
-export fn set_boot(boot: ptr) { store(ptr, address(state) + 40, boot) }
-
-// A run can set aside only the head it was given. A new child of the same parent belongs to another copy.
-fn boot_head(world: ptr, head: ptr) -> bool {
-  let boot = load(ptr, address(state) + 40)
-  if boot == null { return true }
-  for i in 0..Boots.Boot(boot).worlds bound 4294967295 {
-    let entry = Boots.world(boot = boot, i = i)
-    if Identities.is_world(of = &Boots.Entry(entry).identity, id = world) {
-      return Bytes.equal(a = address(Boots.Entry(entry).newer), b = head, count = 32)
-    }
-  }
-  return true    // a bare plan can run without boot worlds
-}
-
-// 29 checkpoint: digest, the checkpoint of an installed world whose run resumed after from (zeros: at its genesis), becomes where the install
-// record has the world go on (spec/release.md §4); 0 ok, 1 no record or it could not be written, 2 the record has no such world (a replay's),
-// 3 its world goes on from a checkpoint that this run did not continue, and that stays.
+// 29 checkpoint: digest, the checkpoint of an installed world whose run resumed after from, becomes where the install record has the world go on
+// (spec/release.md §4): Saves.Kept's number.
 fn checkpoint(world: ptr, from: ptr, digest: ptr) -> u32 {
-  stop_promoter()      // the node checkpoints as it ends
-  lock_record()
-  let code = publish(world = world, from = from, digest = digest, how = Keeping.said)
-  unlock_record()
-  return code
+  let name = claim([u8], digest, 32)
+  return u32(Saves.checkpoint(world = claim([u8], world, 32), from = claim([u8], from, 32), name = name))
 }
 
-fn publish(world: ptr, from: ptr, digest: ptr, how: Keeping) -> u32 {
-  for attempt in 0..tries {
-    let code = keep_checkpoint(world = world, from = from, digest = digest, how = how)
-    if code != changed { return code }
-  }
-  if how == Keeping.said { Records.refuse_change(consequence = "the world goes on from the checkpoint it had") }
-  return 1
-}
-
-// Three for each world the node plays, at the least: a save being written and the two its record names.
-const saves_most: u32 = 32
-fn saved_at(i: u32) -> ptr { return load(ptr, address(saves)) + u64(min(i, saves_most - 1)) * 104 }
-
-// 30 save: a checkpoint of a world as it plays (spec/release.md §4). snapshot is its count bytes and body the checkpoint, whose last 32 bytes get the
-// snapshot's name; the checkpoint's goes to name. Both are stored, the world goes on from from as checkpoint has it, and what this process
-// saved so before and the record no longer names is removed. wanted is a word (u32) of the node's: 1 while it wants this save, and 2 from when the
-// record is written, which the node then waits for. 0 ok, 1 it could not be kept (said once, until one is), 2 and 3 as checkpoint, 5 no longer wanted.
+// 30 save: a checkpoint of a world as it plays: body, with the count bytes of its snapshot. Its name goes to name; Saves.Kept's number.
 fn save(body: ptr, from: ptr, snapshot: ptr, count: u64, wanted: ptr, name: ptr) -> u32 {
-  let part = &Identities.Checkpoint(body)
-  let world = stack(32)
-  Identities.world(of = &part.identity, out = world)
-  let snapshot_name = address(part.snapshot)
-  if load(ptr, address(saves)) == null { store(ptr, address(saves), Os.reserve(bytes = 4096)) }
-  if load(ptr, address(saves)) == null { return 1 }
-  let told = load(u32, address(saves) + 8) != 0
-  let all = claim([u8], snapshot, count) else { return 1 }
-  // A record that will not take it costs no write. A failed write may still have mended a missing object of an earlier save.
-  var made = Cas.Own.refused
-  var snapshot_made = Cas.Own.refused
-  var code = if Cas.can_save(root = store_root(), id = claim([u8], world, 32))
-      then keep_checkpoint(world = world, from = from, digest = world, how = Keeping.asked)
-      else 1
-  if code == 0 {
-    snapshot_made = Cas.put_own(root = store_root(), bytes = all, name = part.snapshot)
-    if snapshot_made != Cas.Own.refused {
-      made = Cas.put_own(
-        root = store_root(),
-        bytes = claim([u8], body, size(Identities.Checkpoint)),
-        name = claim(&[u8], name, 32),
-      )
-    }
-    if made == Cas.Own.refused { code = 1 }
-  }
-  if code != 0 {
-    if code == 1 and not told { refused_save() }
-    store(u32, address(saves) + 8, 1)
-    return code
-  }
-  if swap_if(u32, at = wanted, expected = 1, value = 2) != 1 {
-    discard(world = world, name = name, snapshot = snapshot_name, made = made, snapshot_made = snapshot_made)
-    return 5
-  }
-  lock_record()
-  code = publish(world = world, from = from, digest = name, how = if told then Keeping.quiet else Keeping.said)
-  // A change that the disk does not say it kept can be the record already: then the world goes on from this save, whose next change makes the
-  // record durable first or says that it could not. Where nobody can say, the pair stays.
-  if code == unsure {
-    code = if named(world = world, name = name) == 0 then 0 else 1
-  } else if code != 0 {
-    if discard(world = world, name = name, snapshot = snapshot_name, made = made, snapshot_made = snapshot_made) {
-      code = 0
-    }
-  }
-  if code == 0 {
-    note_save(
-      world = world,
-      name = name,
-      own = made == Cas.Own.made,
-      snapshot = snapshot_name,
-      snapshot_own = snapshot_made == Cas.Own.made,
-    )
-  }
-  unlock_record()
-  store(u32, address(saves) + 8, if code == 0 then 0 else 1)
-  return code
-}
-
-// Give back a cancelled or refused pair only when the record rules it out. True if it is the current checkpoint.
-fn discard(world: ptr, name: ptr, snapshot: ptr, made: Cas.Own, snapshot_made: Cas.Own) -> bool {
-  let found = named(world = world, name = name)
-  if found == 2
-      and made == Cas.Own.made
-      and Cas.remove_save(root = store_root(), name = claim([u8], name, 32))
-      and snapshot_made == Cas.Own.made {
-    Cas.remove_save(root = store_root(), name = claim([u8], snapshot, 32))
-  }
-  return found == 0
-}
-
-// What the record says of a checkpoint of the world: 0 it goes on from it, 1 the record cannot be read, 2 it has no such name, 3 it is the older
-// one or the one aside.
-fn named(world: ptr, name: ptr) -> u32 {
-  let r = stack(Records.Record)
-  if not Records.read(root = store_root(), to = &r) { return 1 }
-  let found = Records.find(r = &r, id = world)
-  if found == null { return 2 }
-  let now = &Records.World(found)
-  if Bytes.equal(a = address(now.newer), b = name, count = 32) { return 0 }
-  return if Bytes.equal(a = address(now.older), b = name, count = 32)
-      or Bytes.equal(a = address(now.aside), b = name, count = 32) then 3
-      else 2
-}
-
-// With no place left it is not noted, and so stays in the store.
-fn note_save(world: ptr, name: ptr, own: bool, snapshot: ptr, snapshot_own: bool) {
-  if not own { return }
-  for i in 0..saves_most {
-    let record = saved_at(i = i)
-    if load(u32, record) == 0 {
-      store(u8, record + 5, if snapshot_own then 1 else 0)
-      Bytes.copy(to = record + 8, from = world, count = 32)
-      Bytes.copy(to = record + 40, from = name, count = 32)
-      Bytes.copy(to = record + 72, from = snapshot, count = 32)
-      store(u32, record, 1)
-      return
-    }
-  }
-}
-
-// A kept change displaces the older name. now has the world's three. Retry a held file from the step that failed.
-fn forget(world: ptr, older: ptr, now: &Records.World) {
-  if load(ptr, address(saves)) == null { return }
-  for i in 0..saves_most {
-    let record = saved_at(i = i)
-    let stage = load(u32, record)
-    if stage == 0 or not Bytes.equal(a = record + 8, b = world, count = 32) { continue }
-    let name = record + 40
-    if stage == 1 and not Bytes.equal(a = name, b = older, count = 32) { continue }
-    if Bytes.equal(a = name, b = address(now.newer), count = 32)
-        or Bytes.equal(a = name, b = address(now.older), count = 32)
-        or Bytes.equal(a = name, b = address(now.aside), count = 32) {
-      continue
-    }
-    if stage != 3 {
-      store(u32, record, 2)
-      if not Cas.remove_save(root = store_root(), name = claim([u8], name, 32)) { continue }
-      store(u32, record, 3)
-    }
-    if load(u8, record + 5) == 0 or Cas.remove_save(root = store_root(), name = claim([u8], record + 72, 32)) {
-      store(u32, record, 0)
-    }
-  }
-}
-
-fn refused_save() {
-  let line = stack(4096)
-  var n = Bytes.append(to = line, at = 0, text = "refused REL35: the play could not be saved now (")
-  n = Bytes.append(to = line, at = u32(min(n, 64)), text = Cas.failure())
-  n = Bytes.append(to = line, at = u32(min(n, 2400)), text = "); it goes on, and is saved again in a minute\n")
-  Os.out(bytes = line, count = min(n, 4095))
-}
-
-// Replace loudly or quietly, or ask whether the record would take it.
-enum Keeping: u32 { said = 0 quiet = 1 asked = 2 }
-
-// keep_checkpoint's codes beyond checkpoint's: another copy of the game replaced the record meanwhile, and nobody can say whether the disk kept it.
-const changed: u32 = 4
-const unsure: u32 = 6
-
-// One try: checkpoint's codes, changed or unsure. Rule: a name leaves the world only for one that continues it, but for the place aside, which
-// holds one.
-fn keep_checkpoint(world: ptr, from: ptr, digest: ptr, how: Keeping) -> u32 {
-  let r = stack(Records.Record)
-  if not Records.read(root = store_root(), to = &r) { return 1 }
-  let found = Records.find(r = &r, id = world)
-  if found == null { return 2 }
-  let now = &Records.World(found)
-  let older = stack(32)
-  Bytes.copy(to = older, from = address(now.older), count = 32)
-  let dropped = stack(32)
-  Bytes.fill(to = dropped, value = 0, count = 32)
-  if not Bytes.equal(a = address(now.newer), b = from, count = 32) {
-    if Bytes.blank(from = from, count = 32)
-        or not Bytes.equal(a = older, b = from, count = 32)
-        or (how != Keeping.asked and not boot_head(world = world, head = address(now.newer))) {
-      if how == Keeping.said {
-        say_checkpoint(
-          before = "refused REL34: the install record keeps a checkpoint that this run did not resume from, and it stays; checkpoint ",
-          name = digest,
-          world = world,
-          after = " is in the store alone\n",
-        )
-      }
-      return 3
-    }
-    // Coming to the very same checkpoint mends it in place.
-    if not Bytes.equal(a = address(now.newer), b = digest, count = 32) {
-      Bytes.copy(to = dropped, from = address(now.aside), count = 32)
-      Bytes.copy(to = address(now.aside), from = address(now.newer), count = 32)
-    }
-  }
-  if how == Keeping.asked { return 0 }
-  Bytes.copy(to = address(now.newer), from = digest, count = 32)
-  Bytes.copy(to = address(now.older), from = from, count = 32)
-  let set_aside = not Bytes.blank(from = dropped, count = 32)
-  let whole = set_aside and whole_checkpoint(name = dropped, world = world)
-  let code = Records.replace(root = store_root(), r = &r)
-  if code == Records.Replaced.changed { return changed }
-  if code != Records.Replaced.kept {
-    if how == Keeping.said { Records.refuse_change(consequence = "the world goes on from the checkpoint it had") }
-    return if code == Records.Replaced.unsure then unsure else 1
-  }
-  forget(world = world, older = older, now = &now)
-  if set_aside {
-    say_checkpoint(
-      before = "checkpoint ",
-      name = dropped,
-      world = world,
-      after = if whole
-          then ", set aside earlier, leaves the install record for a newer one, and it is whole after all: the store still has it\n"
-          else ", set aside earlier, leaves the install record for a newer one; it is still damaged or missing\n",
-    )
-  }
-  return 0
-}
-
-// Whether the store has the checkpoint named, of this world, and its snapshot, each with the bytes its name says.
-fn whole_checkpoint(name: ptr, world: ptr) -> bool {
-  let opened = stack(Texts.Cursor)
-  if among_saves(digest = name, to = &opened) != Cas.Result.good { return false }
-  let bytes = address(opened.rest)
-  let snapshot = stack(32)
-  let whole = Identities.is_checkpoint(bytes = bytes, count = length(opened.rest), id = world)
-  if whole { Bytes.copy(to = snapshot, from = address(Identities.Checkpoint(bytes).snapshot), count = 32) }
-  Cas.drop(view = bytes)
-  if not whole or among_saves(digest = snapshot, to = &opened) != Cas.Result.good { return false }
-  Cas.drop(view = address(opened.rest))
-  return true
+  let all = claim([u8], snapshot, count) else { return u32(Saves.Kept.refused) }
+  let parent = claim([u8], from, 32)
+  return u32(Saves.save(body = body, from = parent, snapshot = all, wanted = wanted, name = claim(&[u8], name, 32)))
 }
 
 // 31 saved: a save or a recording of this machine's own, its bytes at view and their count at length, until released; 0 whole, 1 it is not there,
 // 2 its bytes do not hash to its name, 4 it cannot be read now. No network is asked for it.
 fn saved(digest: ptr, view: ptr, length: ptr) -> u32 {
   let opened = stack(Texts.Cursor)
-  let found = among_saves(digest = digest, to = &opened)
-  if found == Cas.Result.good {
-    store(ptr, view, address(opened.rest))
-    store(u64, length, length(opened.rest))
+  match Saves.open(name = claim([u8], digest, 32), to = &opened) {
+    good {
+      store(ptr, view, address(opened.rest))
+      store(u64, length, length(opened.rest))
+      return 0
+    }
+    absent { return 1 }
+    wrong { return 2 }
+    refused, cut { return 4 }
   }
-  return if found == Cas.Result.refused then 4 else u32(found)
-}
-
-fn among_saves(digest: ptr, to: &Texts.Cursor) -> Cas.Result {
-  return Cas.open_object(root = store_root(), folder = Cas.Folder.saves, name = claim([u8], digest, 32), to = &to)
-}
-
-// <before><the checkpoint's name> of world <the start of its id><after>, in one write.
-fn say_checkpoint(before: ptr, name: ptr, world: ptr, after: ptr) {
-  let line = stack(512)
-  var n = min(Bytes.append(to = line, at = 0, text = before), 160)
-  Bytes.hex(to = line + n, from = name, count = 32)
-  n = min(Bytes.append(to = line, at = u32(n + 64), text = " of world "), 240)
-  Bytes.hex(to = line + n, from = world, count = 4)
-  n = Bytes.append(to = line, at = u32(n + 8), text = after)
-  Os.out(bytes = line, count = min(n, 511))
+  return 4
 }
