@@ -202,7 +202,7 @@ export fn add_unwind(rows: ptr, count: u32, base: ptr) -> bool { return true }
 
 // Runs the program at path with the arguments (each a zero-terminated string, n of them, one after another at
 // arguments), its standard streams this process's, and waits for it; its exit code, or 0xFFFFFFFF if it could not start
-// or was killed by a signal (a crash).
+// (127 is reserved for exec failure). A signal is a crash, so it consumes a trial.
 export fn run_program(path: ptr, arguments: ptr, n: u32) -> u32 {
   let argv = stack(528)
   store(ptr, argv, path)
@@ -223,8 +223,9 @@ export fn run_program(path: ptr, arguments: ptr, n: u32) -> u32 {
   let status = stack(8)
   if sys_waitpid(pid, status, 0) != pid { return 0xFFFFFFFF }
   let s = load(u32, status)
-  if s & 0x7F != 0 { return 0xFFFFFFFF }
-  return (s >> 8) & 255
+  if s & 0x7F != 0 { return 0xFFFFFFFE }
+  let code = (s >> 8) & 255
+  return if code == 127 then 0xFFFFFFFF else code
 }
 
 // The running program's own path (/proc/self/exe), with a zero, into buffer of capacity bytes; its length, or 0.

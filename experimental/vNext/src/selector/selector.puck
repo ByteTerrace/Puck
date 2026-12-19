@@ -34,48 +34,16 @@ fn refused(text: ptr) -> u32 {
 
 fn stub_name() -> ptr { return if Os.platform() == 2 then "puck" else "puck.exe" }
 
-// The value after "key " on a line of the record, 64 bytes of it, or null.
-fn value_of(text: ptr, count: u64, key: ptr) -> ptr {
-  let k = Bytes.length(key, 64)
-  var at: u64 = 0
-  while at < count bound 4096 {
-    if wrap(count - at) > wrap(k + 1) and Bytes.equal(text + at, key, k) { return text + at + k }
-    while at < count and load(u8, text + at) != 10 bound 4096 { at = wrap(at + 1) }
-    at = wrap(at + 1)
-  }
-  return null
-}
-
-// Replaces the record read with its trial cleared (trial zero, attempts 0), or with attempts 1 when attempted is set; Cas.replace_install's
-// codes: 2, another copy of the game replaced it meanwhile.
-fn rewrite(root: ptr, record: ptr, count: u64, attempted: bool) -> u32 {
+// Hashes and attempts have fixed widths, checked by Cas.read_install. Leave every other byte as read.
+fn rewrite(root: ptr, record: ptr, count: u64, attempted: bool, clear: bool) -> u32 {
   let out = stack(40960)
-  var length: u64 = 0
-  var at: u64 = 0
-  while at < count and length <= 40960 - 169 bound 250 {
-    var end = at
-    while end < count and load(u8, record + end) != 10 bound 4096 { end = wrap(end + 1) }
-    let line = record + at
-    let size = min(wrap(end - at), 168)
-    let to = out + length
-    if not attempted and size > 6 and Bytes.equal(line, "trial ", 6) {
-      Bytes.copy(to, "trial ", 6)
-      Bytes.copy(to + 6, address(zeros), 64)
-      store(u8, to + 70, 10)
-      length = length + 71
-    } else {
-      if size > 9 and Bytes.equal(line, "attempts ", 9) {
-        Bytes.copy(to, if attempted then "attempts 1\n" else "attempts 0\n", 11)
-        length = length + 11
-      } else {
-        Bytes.copy(to, line, size)
-        store(u8, to + size, 10)
-        length = length + size + 1
-      }
-    }
-    at = wrap(end + 1)
-  }
-  return Cas.replace_install(root, record, count, out, length)
+  Bytes.copy(out, record, count)
+  let attempts = Cas.value(out, count, "attempts ")
+  let trial = Cas.value(out, count, "trial ")
+  if u64(attempts) == 0 or u64(trial) == 0 { return 1 }
+  store(u8, attempts, if attempted then 49 else 48)
+  if clear { Bytes.fill(trial, 48, 64) }
+  return Cas.replace_install(root, record, count, out, count)
 }
 
 // <store>/stubs/<hex>/puck(.exe) into path.
@@ -138,7 +106,7 @@ fn ready_stub(root: ptr, server: ptr, record: ptr, count: u64, hex: ptr, path: p
   if not Bytes.unhex(digest, hex, 32) { return false }
   var from = server
   let own = stack(80)
-  let named = value_of(record, count, "server ")
+  let named = Cas.value(record, count, "server ")
   if u64(from) == 0 and u64(named) != 0 {
     var n: u64 = 0
     while n < 64 and load(u8, named + n) != 10 bound 64 { n = n + 1 }
@@ -172,7 +140,13 @@ fn run_stub(path: ptr, root: ptr, server: ptr, trial: bool) -> u32 {
     Bytes.append(arguments, u32(min(n, 1200)) + 1, "--trial")
     count = count + 1
   }
-  return Os.run_program(path, arguments, count)
+  let code = Os.run_program(path, arguments, count)
+  if code == 0xFFFFFFFF {
+    say("could not start stub ")
+    say(path)
+    say("\n")
+  }
+  return code
 }
 
 fn argument(start: ptr, index: u32, buffer: ptr) -> bool { return Os.argument(start, index, buffer, 1024) != 18446744073709551615 }
@@ -284,27 +258,32 @@ const ended: u32 = 2
 
 // The record's trial, the 64 digits at staged: its one launch when it has had none, else the end of it.
 fn try_stub(root: ptr, server: ptr, record: ptr, count: u64, staged: ptr, attempted: bool, code: ptr) -> u32 {
-  if attempted {
-    let cleared = rewrite(root, record, count, false)
-    if cleared == 1 { return kept_record() }
-    if cleared == 2 { return again }
-    return rolled_back(staged)
+  var left = count
+  var clear = true
+  if not attempted {
+    let path = stack(1024)
+    if not ready_stub(root, server, record, count, staged, path) {
+      say("could not place the trial stub; running the active stub\n")
+      return run_active
+    }
+    // Mark immediately before starting. A crash consumes the attempt, a refusal to start does not.
+    let marked = rewrite(root, record, count, true, false)
+    if marked == 1 { return kept_record() }
+    if marked == 2 { return again }
+    let result = run_stub(path, root, server, true)
+    store(u32, code, result)
+    left = Cas.read_install(root, record)
+    if left == 18446744073709551615 { return kept_record() }
+    let active = Cas.value(record, left, "active ")
+    if u64(active) != 0 and Bytes.equal(active, staged, 64) { return if result == 2 then again else ended }
+    let trial = Cas.value(record, left, "trial ")
+    if u64(trial) == 0 or not Bytes.equal(trial, staged, 64) { return again }
+    clear = result != 0xFFFFFFFF
   }
-  // attempts 1 first, so a crash cannot loop.
-  let marked = rewrite(root, record, count, true)
-  if marked == 1 { return kept_record() }
-  if marked == 2 { return again }
-  let path = stack(1024)
-  if ready_stub(root, server, record, count, staged, path) {
-    store(u32, code, run_stub(path, root, server, true))
-    let after = Cas.read_install(root, record)
-    let now = if after == 18446744073709551615 then null else value_of(record, after, "active ")
-    if u64(now) != 0 and Bytes.equal(now, staged, 64) { return if load(u32, code) == 2 then again else ended }
-  }
-  let left = Cas.read_install(root, record)
-  let cleared = if left == 18446744073709551615 then 1 else rewrite(root, record, left, false)
+  let cleared = rewrite(root, record, left, false, clear)
   if cleared == 1 { return kept_record() }
-  return rolled_back(staged)
+  if cleared == 2 { return again }
+  return if clear then rolled_back(staged) else run_active
 }
 
 // try_stub, by one copy of the game at a time: <store>/trial, which the system lets go of when its holder ends, is held for as long as the
@@ -334,9 +313,9 @@ fn launch(root: ptr, server: ptr) -> u32 {
       say(if Cas.install_present(root) then "refused REL17: the install record is over 37712 bytes, has a line over 168 bytes or more than 250 lines, or does not end in a newline; write the record as spec/release.md §4 shows\n" else "refused: there is no install record\n")
       return 1
     }
-    let active = value_of(record, count, "active ")
-    let trial = value_of(record, count, "trial ")
-    let attempts = value_of(record, count, "attempts ")
+    let active = Cas.value(record, count, "active ")
+    let trial = Cas.value(record, count, "trial ")
+    let attempts = Cas.value(record, count, "attempts ")
     if u64(active) == 0 or u64(trial) == 0 or u64(attempts) == 0 {
       say("refused REL17: the install record lacks its active, trial or attempts line\n")
       return 1
@@ -353,7 +332,7 @@ fn launch(root: ptr, server: ptr) -> u32 {
       if next == again { continue }
     }
     if not ready_stub(root, server, record, count, named, path) {
-      let before = value_of(record, count, "previous ")
+      let before = Cas.value(record, count, "previous ")
       let older = stack(80)
       if u64(before) != 0 { Bytes.copy(older, before, 64) }
       let other = u64(before) != 0 and not Bytes.equal(before, address(zeros), 64) and ready_stub(root, server, record, count, older, path)

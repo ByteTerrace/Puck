@@ -391,6 +391,92 @@ export fn install_present(root: ptr) -> bool {
   return true
 }
 
+// A nonempty value on a complete line. Both programs read the same validated install fields.
+export fn value(text: ptr, count: u64, key: ptr) -> ptr {
+  let k = Bytes.length(key, 64)
+  var at: u64 = 0
+  while at < count bound 1048576 {
+    if wrap(count - at) > wrap(k + 1) and Bytes.equal(text + at, key, k) { return text + at + k }
+    while at < count and load(u8, text + at) != 10 bound 1048576 { at = wrap(at + 1) }
+    at = wrap(at + 1)
+  }
+  return null
+}
+
+// Check field widths before anyone copies a hash, changes attempts or takes a sequence from tried.
+fn fits_line(line: ptr, n: u64) -> bool {
+  let hash = stack(32)
+  if n >= 7 and Bytes.equal(line, "active ", 7) { return n == 71 and Bytes.unhex(hash, line + 7, 32) }
+  if n >= 6 and Bytes.equal(line, "trial ", 6) { return n == 70 and Bytes.unhex(hash, line + 6, 32) }
+  if n >= 9 and (Bytes.equal(line, "previous ", 9) or Bytes.equal(line, "manifest ", 9)) { return n == 73 and Bytes.unhex(hash, line + 9, 32) }
+  if n >= 9 and Bytes.equal(line, "attempts ", 9) { return n == 10 and (load(u8, line + 9) == 48 or load(u8, line + 9) == 49) }
+  if n >= 9 and Bytes.equal(line, "sequence ", 9) { return Bytes.number(line + 9, wrap(n - 9)) != 18446744073709551615 }
+  if n >= 6 and Bytes.equal(line, "tried ", 6) {
+    return n > 71 and Bytes.unhex(hash, line + 6, 32) and load(u8, line + 70) == 32 and Bytes.number(line + 71, wrap(n - 71)) != 18446744073709551615
+  }
+  if n >= 8 and Bytes.equal(line, "channel ", 8) { return n > 8 and n <= 40 }
+  if n >= 7 and Bytes.equal(line, "server ", 7) { return n > 7 and n <= 28 }
+  return true
+}
+
+// A release change leaves the identities and checkpoints byte for byte. The fixed fields are edited in the copy.
+// Only sequence and tried vary in width. Move their suffix once, including the newline after the last number.
+export fn version(record: ptr, count: u64, manifest: ptr, sequence: u64, staged: ptr, promote: bool, out: ptr) -> u64 {
+  let number = value(record, count, "sequence ")
+  let old = value(record, count, "tried ")
+  if u64(number) == 0 or count > install_limit { return 0 }
+  Bytes.copy(out, record, count)
+  let trial = value(out, count, "trial ")
+  let attempts = value(out, count, "attempts ")
+  let current = value(out, count, "manifest ")
+  if u64(trial) == 0 or u64(attempts) == 0 or u64(current) == 0 { return 0 }
+  if promote {
+    let active = value(out, count, "active ")
+    let previous = value(out, count, "previous ")
+    if u64(active) == 0 or u64(previous) == 0 { return 0 }
+    Bytes.copy(previous, active, 64)
+    Bytes.copy(active, trial, 64)
+    Bytes.fill(trial, 48, 64)
+    store(u8, attempts, 48)
+    if u64(old) == 0 { return count }
+  }
+  var at = wrap(u64(number) - u64(record))
+  if at >= count { return 0 }
+  var tail = at
+  while tail < count and load(u8, record + tail) != 10 bound 20 { tail = wrap(tail + 1) }
+  if u64(old) != 0 {
+    if u64(old) != u64(record + tail + 7) { return 0 }
+    tail = wrap(tail + 72)
+    while tail < count and load(u8, record + tail) != 10 bound 20 { tail = wrap(tail + 1) }
+  }
+  if tail >= count { return 0 }
+  if u64(staged) != 0 {
+    Bytes.hex(trial, staged, 32)
+    store(u8, trial + 64, 10)
+    store(u8, attempts, 48)
+    while at < count and load(u8, record + at) != 10 bound 20 { at = wrap(at + 1) }
+    Bytes.copy(out + at, "\ntried ", 7)
+    Bytes.hex(out + at + 7, manifest, 32)
+    store(u8, out + at + 71, 32)
+    at = wrap(at + 72)
+  } else {
+    if promote {
+      Bytes.copy(current, old, 64)
+    } else {
+      Bytes.hex(current, manifest, 32)
+      store(u8, current + 64, 10)
+    }
+  }
+  let n = if promote then wrap(tail - wrap(u64(old + 65) - u64(record))) else Bytes.decimal(out + at, sequence)
+  if n > 19 { return 0 }
+  if promote { Bytes.copy(out + at, old + 65, n) }
+  at = wrap(at + n)
+  let rest = wrap(count - tail)
+  if wrap(at + rest) > install_limit { return 0 }
+  Bytes.copy(out + at, record + tail, rest)
+  return wrap(at + rest)
+}
+
 // Reads install into a 40 KiB buffer. A record outside its line or byte bounds must never be rewritten in part.
 export fn read_install(root: ptr, buffer: ptr) -> u64 {
   let path = stack(1024)
@@ -423,7 +509,7 @@ export fn read_install(root: ptr, buffer: ptr) -> u64 {
     if at == size { break }
     let start = at
     while at < size and wrap(at - start) < 169 and load(u8, buffer + at) != 10 bound 169 { at = wrap(at + 1) }
-    if at >= size or wrap(at - start) >= 169 { break }
+    if at >= size or wrap(at - start) >= 169 or not fits_line(buffer + start, wrap(at - start)) { break }
     at = wrap(at + 1)
   }
   if at != size or size != 0 and load(u8, buffer + wrap(size - 1)) != 10 {

@@ -483,18 +483,6 @@ fn plan(root: ptr, text: ptr) -> u32 {
   return launch(root, null, null, digest, 0, 1, null, 0, null, 0, false)
 }
 
-// The value after "key " on a line of the count bytes at text, or null.
-fn line_value(text: ptr, count: u64, key: ptr) -> ptr {
-  let k = Bytes.length(key, 64)
-  var at: u64 = 0
-  while at < count bound 1048576 {
-    if wrap(count - at) > k and Bytes.equal(text + at, key, k) { return text + at + k }
-    while at < count and load(u8, text + at) != 10 bound 1048576 { at = wrap(at + 1) }
-    at = wrap(at + 1)
-  }
-  return null
-}
-
 // A played world for the boot record (spec/release.md §4): the recording (a play, as run parses it) in the store and
 // verified; its tag; the WorldId it carries; commands only (INP21); the family's plan from the manifest; every plan its
 // scheduled switches name in the store; and the checkpoint it resumes after, if any, its world's, with its plan and
@@ -880,72 +868,12 @@ fn closure(root: ptr, server: ptr, latest: ptr, lines: ptr, m: ptr) -> u32 {
   return 0
 }
 
-// The install record with manifest and sequence the accepted head's; or, when its stub is staged, with that stub as the trial and the
-// head on the line tried, for the manifest stays the release the active stub runs until the trial is promoted. An older tried line goes.
-fn record_with(record: ptr, count: u64, accepted_name: ptr, sequence: u64, trial: ptr, out: ptr) -> u64 {
-  var length: u64 = 0
-  var at: u64 = 0
-  while at < count and length <= 40960 - 169 bound 250 {
-    var end = at
-    while end < count and load(u8, record + end) != 10 bound 4096 { end = wrap(end + 1) }
-    let line = record + at
-    let size = wrap(end - at)
-    let to = out + length
-    if size > 6 and Bytes.equal(line, "tried ", 6) {
-      at = wrap(end + 1)
-      continue
-    }
-    if u64(trial) != 0 and size > 9 and Bytes.equal(line, "sequence ", 9) {
-      Bytes.copy(to, line, min(size, 29))
-      Bytes.copy(to + min(size, 29), "\ntried ", 7)
-      let name_at = to + min(size, 29) + 7
-      Bytes.hex(name_at, accepted_name, 32)
-      store(u8, name_at + 64, 32)
-      let n = Bytes.decimal(name_at + 65, sequence)
-      store(u8, name_at + 65 + min(n, 20), 10)
-      length = length + min(size, 29) + 73 + min(n, 20)
-      at = wrap(end + 1)
-      continue
-    }
-    if u64(trial) == 0 and size > 9 and Bytes.equal(line, "manifest ", 9) {
-      Bytes.copy(to, "manifest ", 9)
-      Bytes.hex(to + 9, accepted_name, 32)
-      store(u8, to + 73, 10)
-      length = length + 74
-    } else {
-      if size > 9 and Bytes.equal(line, "sequence ", 9) {
-        Bytes.copy(to, "sequence ", 9)
-        let n = Bytes.decimal(to + 9, sequence)
-        store(u8, to + 9 + n, 10)
-        length = length + 10 + min(n, 20)
-      } else {
-        if u64(trial) != 0 and size > 6 and Bytes.equal(line, "trial ", 6) {
-          Bytes.copy(to, "trial ", 6)
-          Bytes.hex(to + 6, trial, 32)
-          store(u8, to + 70, 10)
-          length = length + 71
-        } else {
-          if u64(trial) != 0 and size > 9 and Bytes.equal(line, "attempts ", 9) {
-            Bytes.copy(to, "attempts 0\n", 11)
-            length = length + 11
-          } else {
-            Bytes.copy(to, line, min(size, 168))
-            store(u8, to + min(size, 168), 10)
-            length = length + min(size, 168) + 1
-          }
-        }
-      }
-    }
-    at = wrap(end + 1)
-  }
-  return length
-}
-
 // Whether two records have the same 64 digits on the line key begins.
 fn same_value(a: ptr, a_count: u64, b: ptr, b_count: u64, key: ptr) -> bool {
-  let x = line_value(a, a_count, key)
-  let y = line_value(b, b_count, key)
-  return u64(x) != 0 and u64(y) != 0 and Bytes.equal(x, y, 64)
+  let x = Cas.value(a, a_count, key)
+  let y = Cas.value(b, b_count, key)
+  if u64(x) == 0 or u64(y) == 0 { return u64(x) == u64(y) }
+  return Bytes.equal(x, y, 64)
 }
 
 // The update (spec/release.md §3 and §5): the channel's head, accepted, its closure fetched, the install record
@@ -956,11 +884,11 @@ fn update(root: ptr, server: ptr) -> u32 {
   let count = Cas.read_install(root, record)
   if count == 18446744073709551615 { return 0 }
   // Another copy of the game is trying a stub: the record is its to change until that is settled.
-  let staged_text = line_value(record, count, "trial ")
+  let staged_text = Cas.value(record, count, "trial ")
   if u64(staged_text) == 0 or not Bytes.equal(staged_text, "0000000000000000000000000000000000000000000000000000000000000000", 64) { return 0 }
-  let channel_text = line_value(record, count, "channel ")
-  let manifest_text = line_value(record, count, "manifest ")
-  let sequence_text = line_value(record, count, "sequence ")
+  let channel_text = Cas.value(record, count, "channel ")
+  let manifest_text = Cas.value(record, count, "manifest ")
+  let sequence_text = Cas.value(record, count, "sequence ")
   if u64(channel_text) == 0 or u64(manifest_text) == 0 or u64(sequence_text) == 0 { return 0 }
   let channel = stack(40)
   var c: u64 = 0
@@ -972,7 +900,7 @@ fn update(root: ptr, server: ptr) -> u32 {
   if not Bytes.unhex(last, manifest_text, 32) { return 0 }
   var digits: u64 = 0
   while digits < 20 and load(u8, sequence_text + digits) != 10 bound 20 { digits = digits + 1 }
-  let last_sequence = Bytes.number(sequence_text, digits)
+  var last_sequence = Bytes.number(sequence_text, digits)
   let latest = Os.reserve(1048576)
   let info = stack(128)
   let code = Http.head_of(server, channel, known, 0, latest, 1048576, info)
@@ -987,7 +915,7 @@ fn update(root: ptr, server: ptr) -> u32 {
   let m = stack(512)
   let accepted_name = stack(32)
   Sha256.hash(latest, size, accepted_name)
-  let tried = line_value(record, count, "tried ")
+  let tried = Cas.value(record, count, "tried ")
   if u64(tried) != 0 and hex_equal(tried, accepted_name) {
     say("head ")
     var t: u64 = 0
@@ -995,6 +923,13 @@ fn update(root: ptr, server: ptr) -> u32 {
     Os.out(tried + 65, t)
     say(" was tried and rolled back; running the installed release\n")
     return 0
+  }
+  // A rollback changes what runs, not the last verified head. Continue its chain, even when the channel goes back.
+  if u64(tried) != 0 {
+    var n: u64 = 0
+    while n < 20 and load(u8, tried + 65 + n) != 10 bound 20 { n = n + 1 }
+    if not Bytes.unhex(last, tried, 32) { return 0 }
+    last_sequence = Bytes.number(tried + 65, n)
   }
   let verdict = accept(root, server, latest, size, last, last_sequence, m, null)
   if verdict == 255 { return 0 }
@@ -1014,7 +949,7 @@ fn update(root: ptr, server: ptr) -> u32 {
     return 0
   }
   // A new stub for this platform: staged under stubs/<hash>/ and made the record's trial.
-  let running = line_value(record, count, "active ")
+  let running = Cas.value(record, count, "active ")
   let staged = load(u32, m + 280) != 0 and u64(running) != 0 and not hex_equal(running, m + 240)
   let out = stack(40960)
   if staged {
@@ -1057,11 +992,12 @@ fn update(root: ptr, server: ptr) -> u32 {
       replaced = 1
       break
     }
-    if not same_value(record, count, fresh, now, "manifest ") or not same_value(record, count, fresh, now, "active ") or not same_value(record, count, fresh, now, "trial ") {
+    if not same_value(record, count, fresh, now, "manifest ") or not same_value(record, count, fresh, now, "active ") or not same_value(record, count, fresh, now, "trial ") or not same_value(record, count, fresh, now, "tried ") {
       say("another copy of the game updated this install meanwhile; running what it installed\n")
       return 1
     }
-    let length = record_with(fresh, now, accepted_name, load(u64, m + 16), if staged then m + 240 else null, out)
+    let length = Cas.version(fresh, now, accepted_name, load(u64, m + 16), if staged then m + 240 else null, false, out)
+    if length == 0 { return 0 }
     replaced = Cas.replace_install(root, fresh, now, out, length)
     if replaced != 2 { break }
   }
@@ -1159,7 +1095,7 @@ fn record_server(root: ptr, out: ptr) -> ptr {
   let record = stack(40960)
   let count = Cas.read_install(root, record)
   if count == 18446744073709551615 { return null }
-  let value = line_value(record, count, "server ")
+  let value = Cas.value(record, count, "server ")
   if u64(value) == 0 { return null }
   var n: u64 = 0
   while n < 64 and load(u8, value + n) != 10 bound 64 { n = n + 1 }
@@ -1199,11 +1135,11 @@ fn launch_installed(root: ptr, server: ptr, trial: bool, recorded: bool, plays: 
     say("refused REL17: install record line 1 must be 'puck-install 1'\n")
     return 1
   }
-  var manifest_text = line_value(record, count, "manifest ")
-  var sequence_text = line_value(record, count, "sequence ")
+  var manifest_text = Cas.value(record, count, "manifest ")
+  var sequence_text = Cas.value(record, count, "sequence ")
   var after_name: u8 = 10
   // A trial runs the release it was staged with, not the one the active stub runs.
-  let tried = if trial then line_value(record, count, "tried ") else null
+  let tried = if trial then Cas.value(record, count, "tried ") else null
   if u64(tried) != 0 {
     manifest_text = tried
     sequence_text = tried + 65
@@ -1231,7 +1167,7 @@ fn launch_installed(root: ptr, server: ptr, trial: bool, recorded: bool, plays: 
   let text = load(ptr, view)
   let size = load(u64, length)
   let key = if Os.platform() == 2 then "node linux " else "node win "
-  let node_text = line_value(text, size, key)
+  let node_text = Cas.value(text, size, key)
   let node = stack(32)
   if u64(node_text) == 0 or not Bytes.unhex(node, node_text, 32) {
     say("refused: the manifest names no node plan for this platform\n")
