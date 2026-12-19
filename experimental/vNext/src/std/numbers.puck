@@ -236,3 +236,27 @@ example {
   let a = angle(v = (1, -1)) else { return }
   a == 0.875
 }
+
+/// The point a fraction `t` of the way from `a` to `b`, stopping at either end.
+export fn mix(a: fixed64x2, b: fixed64x2, t: fixed64) -> fixed64x2 {
+  let f = clamp(t, 0, 1)
+  let weights = (1 - f, f)
+  return (dot(a = (a.x, b.x), b = weights), dot(a = (a.y, b.y), b = weights))
+}
+
+example {
+  let p = mix(a = (-2, 1), b = (2, 5), t = 0.25)
+  p.x == -1 and p.y == 2
+}
+
+/// The point a fraction `t` along a spatial segment, stopping at either end.
+export fn mix3(a: fixed64x3, b: fixed64x3, t: fixed64) -> fixed64x3 {
+  let xy = mix(a = (a.x, a.y), b = (b.x, b.y), t = t)
+  let f = clamp(t, 0, 1)
+  return (xy, dot(a = (a.z, b.z), b = (1 - f, f)))
+}
+
+example {
+  let p = mix3(a = (1, 1, 1), b = (3, 5, 7), t = 0.5)
+  p.z == 4
+}
