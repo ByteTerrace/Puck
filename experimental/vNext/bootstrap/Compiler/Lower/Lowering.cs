@@ -635,6 +635,7 @@ public sealed class Lowering {
                 }
                 case Cast c: {
                     var x = One(c.A);
+                    if (x.Type.Kind == Kind.Fixed64 && c.Type.Held?.Kind == Kind.Unit64) x = Proved(x, c.A, false);
                     return [Emit(v => new Conversion(v, c.Op, x), "t", c.Type.Held!)];
                 }
                 case Build b when b.Type is Ty.Record or Ty.View or Ty.Maybe:
@@ -783,8 +784,13 @@ public sealed class Lowering {
                         : kind is Kind.U8 or Kind.U16 ? Whole(Arith.And, low, uint.MaxValue >> (int)left)
                         : Of(Arith.Shr, Signed(Whole(Arith.Shl, low, left)), Constant(PType.I32, left), PType.I32);
                 }
+                if (kind == Kind.Unit64) {
+                    // Center the low word around zero so small negative directions survive float conversion.
+                    var high = Of(Arith.Add, Float(Signed(Load(1))), Float(Whole(Arith.Shr, low, 31)), PType.Float32);
+                    return Of(Arith.Add, Scaled(high, 1f / (1 << 30)), Scaled(Float(Signed(low)), 1f / Fixed.Scale(kind)), PType.Float32);
+                }
                 return kind switch {
-                    Kind.Fixed64 or Kind.Unit64 => Of(Arith.Add, Scaled(Float(Signed(Load(1))), 4294967296f / Fixed.Scale(kind)), Scaled(Float(low), 1f / Fixed.Scale(kind)), PType.Float32),
+                    Kind.Fixed64 => Of(Arith.Add, Scaled(Float(Signed(Load(1))), 65536), Scaled(Float(low), 1f / 65536), PType.Float32),
                     Kind.Fixed32 => Scaled(Float(Signed(low)), 1f / 65536),
                     Kind.I32 => Signed(low),
                     _ => low,

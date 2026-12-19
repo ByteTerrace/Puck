@@ -678,7 +678,7 @@ public sealed partial class Checker {
             return a;
         }
         if (a.Type.Pir is not { IsFixed: true } t) {
-            return Bad("T001", inner.Span, $"'{name}' takes a fixed64, and this is {a.Type}", Replace(s.Span, inner.Text));
+            return Bad("T001", inner.Span, $"'{name}' takes a fixed number, and this is {a.Type}", Replace(s.Span, inner.Text));
         }
         var ft = t.Kind;
         BigInteger To(BigInteger raw) => name == "round" ? Formats.Fixed.RoundToInt(ft, (long)raw) : Formats.Fixed.FloorToInt(ft, (long)raw);

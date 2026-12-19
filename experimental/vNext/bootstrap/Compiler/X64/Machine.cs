@@ -691,7 +691,8 @@ public sealed partial class Selector {
             return;
         }
         var d = Define(c.Result);
-        Lanes(c.Result, k => new Operation(Code.Convert, [d[k].Register], [x[k]]) { ConvertOp = c.Op, From = from, Kind = to });
+        var exact = from == Kind.Fixed64 && to == Kind.Unit64 && ranges.TryGetValue(c.A.Name, out var r) && r.Within(new Range(-131072, 131071));
+        Lanes(c.Result, k => new Operation(Code.Convert, [d[k].Register], [x[k]]) { ConvertOp = c.Op, From = from, Kind = to, Fits = exact ? Operation.FixedFit.Result : Operation.FixedFit.Check });
     }
 
     void Call(Pir.Call c) {

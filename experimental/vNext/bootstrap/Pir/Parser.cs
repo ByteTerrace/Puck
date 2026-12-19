@@ -251,7 +251,7 @@ public sealed class Parser {
 
     PType Type() {
         var t = Take(T.Word, "a type");
-        return Kinds.Parse(t.Text) is var (kind, lanes) ? new PType(kind, lanes) : throw Bad(t.Line, t.Column, "a type (bool, i8..u64, fixed64, fixed32, snorm16, float16, float32, ptr, or x2 to x4 after one for a vector)", t.Text);
+        return Kinds.Parse(t.Text) is var (kind, lanes) ? new PType(kind, lanes) : throw Bad(t.Line, t.Column, "a type (bool, i8..u64, fixed64, fixed32, unit64, snorm16, float16, float32, ptr, or x2 to x4 after one for a vector)", t.Text);
     }
 
     PushBlock Push() {

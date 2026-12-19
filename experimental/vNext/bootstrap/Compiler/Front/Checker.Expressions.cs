@@ -184,6 +184,7 @@ public sealed partial class Checker {
             try {
                 return Constant(ty, Formats.Fixed.Literal(ft, text));
             } catch (Refusal) {
+                if (ft == Kind.Unit64) return Bad("T002", s.Span, $"{text} is outside unit64's range, -2 to just below 2", Stand(s.Span, negative ? "2" : "1.9999999999999999998"));
                 var limit = (negative ? "-" : "") + (Formats.Fixed.Max(ft) >> Formats.Fixed.Bits(ft)).ToString(CultureInfo.InvariantCulture);
                 return Bad("T002", s.Span, $"{text} is outside {ty}'s range, ±{Formats.Fixed.Max(ft) >> Formats.Fixed.Bits(ft)}", Stand(s.Span, limit.TrimStart('-')));
             }
@@ -767,8 +768,9 @@ public sealed partial class Checker {
     };
 
     /// <summary>Binds two operands, each number taking its type from the other side.</summary>
-    (Expr A, Expr B) Pair(Syntax l, Syntax r, Ty? want) {
-        static Ty Hint(Ty t, Syntax literal) => literal.Kind != SyntaxKind.Group || literal.Nodes.Count == 1 ? t.Pir is { IsVector: true } v ? new Ty.Plain(v.Element) : t : t;
+    (Expr A, Expr B) Pair(Syntax l, Syntax r, Ty? want, bool product = false) {
+        Ty Hint(Ty t, Syntax literal) => product && t.Pir?.Kind == Kind.Unit64 && want?.Pir?.Kind == Kind.Fixed64 ? Ty.Fixed64
+            : literal.Kind != SyntaxKind.Group || literal.Nodes.Count == 1 ? t.Pir is { IsVector: true } v ? new Ty.Plain(v.Element) : t : t;
         if (Flexible(l) && !Flexible(r)) {
             var b = Bind(r, want);
             return (b.Type.IsUnknown ? UnknownValue : Bind(l, Hint(b.Type, l)), b);
@@ -786,7 +788,7 @@ public sealed partial class Checker {
         }
         var (l, r) = (s.Nodes[0], s.Nodes[^1]);
         if (ArithOf(op.Kind) is { } arith && !(s.Has("and") || s.Has("or")) && !Doubled(s)) {
-            var (a, b) = Pair(l, r, want);
+            var (a, b) = Pair(l, r, want, arith == Arith.Mul);
             return Arithmetic(arith, a, b, l.Span, r.Span, s.Span, mode);
         }
         if (CompareOf(op.Kind) is { } cmp) {
@@ -886,7 +888,8 @@ public sealed partial class Checker {
             return Zero(to);
         }
         return (a.Kind, b.Kind) switch {
-            (Kind.Fixed32, Kind.Fixed64) => $"fixed64({text})",
+            (Kind.Fixed32 or Kind.Unit64, Kind.Fixed64) => $"fixed64({text})",
+            (Kind.Fixed64, Kind.Unit64) => $"unit64(clamp({text}, -2, 1.99998))",
             (Kind.Fixed64, Kind.Fixed32) => $"fixed32({text})",
             (Kind.Bool, _) when !b.IsVector && b.IsNumeric => $"(if {text} then 1 else 0)",
             (_, Kind.Bool) when !a.IsVector && (a.IsNumeric || a.Kind == Kind.Ptr) => a.Kind == Kind.Ptr ? $"({text}) != null" : $"({text}) != 0",

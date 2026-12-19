@@ -1312,6 +1312,10 @@ public sealed partial class Emitter {
             case ConvertOp.Convert when to == Kind.Unit64: {
                 Into(Rax, x);
                 var shift = from == Kind.Fixed64 ? 46 : 62;
+                if (o.Fits == Operation.FixedFit.Result) {
+                    a.Shifted(Shift.Left, Rax, shift);
+                    break;
+                }
                 a.Move(Rdx, Rax);
                 a.Shifted(Shift.Left, Rax, shift);
                 a.Move(R10, MaxFixed);

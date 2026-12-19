@@ -137,7 +137,8 @@ public static class Fixed {
             q = -q;
         }
         if (q < Least(t) || q > Max(t)) {
-            throw new Refusal("FIX03", $"literal {text} is outside {t.Name}'s raw range [{Least(t)}, {Max(t)}]; write a smaller literal or use 'fixed64'");
+            var range = t == Kind.Unit64 ? "[-2, 2)" : $"±{Max(t)}";
+            throw new Refusal("FIX03", $"literal {text} is outside {t.Name}'s range {range}; write a smaller literal or use 'fixed64'");
         }
         return (long)q;
     }
