@@ -159,7 +159,7 @@ public static unsafe partial class NodeLaws {
                     change = ulong.MaxValue;
                     if (fate == "the record gone for a while") {
                         File.Move(Install, away);
-                        back = h.Now + (ulong)(random.NextDouble() * 2 * Minute);
+                        back = h.Now + Minute + (ulong)(random.NextDouble() * 2 * Minute);
                         Happened();
                     } else if (InStore().Where(n => n != from[0] && !bad.Contains(n) && IsCheckpoint(n) && Checkpoint.Decode(store.Get(n)).World == worlds[0] && Stands(n)).OrderBy(n => n.ToString(), StringComparer.Ordinal).ToArray() is { Length: > 0 } others) {
                         line[0] = new(worlds[0], others[random.Next(others.Length)]);
@@ -235,7 +235,7 @@ public static unsafe partial class NodeLaws {
                         return 1;
                     }
                     if (fate == "the disk full for a while") {
-                        fullUntil = h.Now + 1 + (ulong)(random.NextDouble() * 2.5 * Minute);
+                        fullUntil = h.Now + Minute + (ulong)(random.NextDouble() * 2 * Minute);
                     }
                 }
                 if (what is "create" or "write" or "mkdir" && h.Now < fullUntil) {
