@@ -12,11 +12,13 @@ import Cas
 import Pkm
 import Plan
 import Bytes
+import Pool
 
 fn entry(mapping: ptr, i: u32) -> ptr { return mapping + 64 + u64(i) * 64 }
 
-// Maps the node plan's code; 0 with the mapping's address at out, else the refusal's PKM number (20 for bytes that do
-// not hash to their name, 21 to 23 for a slot, 1 to 12 from an image) or 100 when the OS refused.
+// Maps the plan's code; 0 with the mapping's address at out, else the refusal's PKM number (20 for bytes that do not
+// hash to their name, 21 to 23 for a slot, 1 to 13 from an image), 100 when the OS refused, or 101 when the image pool
+// has no room for an extent (spec/budget.md §5: the node admits no more than its code pool holds).
 export fn map(root: ptr, plan: ptr, out: ptr) -> u32 {
   let n = Plan.code_count(plan)
   let mapping = Os.reserve(64 + u64(n) * 64)
@@ -55,8 +57,8 @@ export fn map(root: ptr, plan: ptr, out: ptr) -> u32 {
     let e = entry(mapping, i)
     let image = load(ptr, e)
     let extent = Pkm.extent(image)
-    let base = Os.reserve(extent)
-    if u64(base) == 0 { return unmapped(mapping, 100) }
+    let base = Pool.take(extent)
+    if u64(base) == 0 { return unmapped(mapping, 101) }
     store(ptr, e + 16, base)
     store(u64, e + 24, extent)
     Bytes.copy(base, Pkm.text_at(image), u64(Pkm.text_size(image)))
@@ -186,7 +188,7 @@ fn unmapped(mapping: ptr, refusal: u32) -> u32 {
 }
 
 // Unmaps everything a mapping holds (spec/image.md §7): each binding's unwind rows are deleted first, then its pages
-// released (the image pool's reuse is the node's budget).
+// decommitted and returned to the image pool.
 export fn unmap(mapping: ptr) {
   let n = load(u32, mapping)
   for i in 0..n bound 4096 {
@@ -194,7 +196,7 @@ export fn unmap(mapping: ptr) {
     let base = load(ptr, e + 16)
     if u64(base) != 0 {
       if load(u32, e + 56) != 0 { Os.remove_unwind(base + u64(Pkm.unwind_rva(load(ptr, e)))) }
-      Os.release(base)
+      Pool.give(base, load(u64, e + 24))
     }
     if u64(load(ptr, e + 40)) != 0 { Os.release(load(ptr, e + 40)) }
     if u64(load(ptr, e)) != 0 { Cas.drop(load(ptr, e)) }

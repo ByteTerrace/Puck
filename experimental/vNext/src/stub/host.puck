@@ -25,6 +25,9 @@ cell state
 // 256 slots of 16 bytes: the mapping, 0 for a free slot and 1 for one being filled or freed, then its epoch).
 cell run
 
+// pools: 0 the running node plan's bytes (ptr, null when a bare image runs), 8 the pools reserved (u64, a bit each).
+cell pools
+
 foreign puck { fn worker(host: ptr, arena: ptr, argument: u64) -> u32 }
 
 export fn table(directory: ptr) -> ptr {
@@ -130,8 +133,8 @@ fn keep(bytes: ptr, count: u64, digest: ptr) -> u32 {
 // 6 release: ends a view object gave.
 fn release(view: ptr) { Cas.drop(view) }
 
-// 7 map: maps a world plan (kind 1, os 0) or a node plan for this platform in two phases (spec/image.md §5); 0 with
-// the handle, else the refusal's PKM number.
+// 7 map: maps a world plan (kind 1, os 0) or a node plan for this platform in two phases (spec/image.md §5), its pages
+// from the image pool; 0 with the handle, else the refusal's PKM number, or 101 when the code pool has no room.
 fn map(plan: ptr, handle: ptr) -> u32 {
   let view = stack(8)
   let length = stack(8)
@@ -220,9 +223,17 @@ fn exported(handle: u64, instance: u32, ordinal: u32) -> ptr {
   return Map.export_instance(ptr(handle), instance, ordinal)
 }
 
-// 10 reserve: a pool's address space during node start only (null after seal); the node commits pages inside it.
+// 10 reserve: pool's address space, during node start only (spec/budget.md §5): pool is an index into the node plan's
+// pools, sorted by name; null after seal, for a pool the plan lacks, for more bytes than it declares, for a pool reserved
+// already, and for the code pool, which the stub reserved for the image pool before it mapped the plan.
 fn reserve(pool: u32, bytes: u64) -> ptr {
   if load(u32, address(state) + 8) != 0 { return null }
+  let plan = load(ptr, address(pools))
+  if u64(plan) == 0 or pool >= min(Plan.pool_count(plan), 64) { return null }
+  if pool == Plan.pool_named(plan, "code", 4) or bytes > Plan.pool_bytes(plan, pool) { return null }
+  let bit = u64(1) << u64(pool & 63)
+  if load(u64, address(pools) + 8) & bit != 0 { return null }
+  store(u64, address(pools) + 8, load(u64, address(pools) + 8) | bit)
   return Os.reserve_space(bytes)
 }
 
@@ -286,8 +297,9 @@ fn worker_loop(record: ptr) -> u32 {
   return 0
 }
 
-// The plan that runs first: its mapping, entry code and entry block.
-export fn begin(mapping: ptr, code: u32, block: ptr) {
+// The plan that runs first: its bytes (null for a bare image), mapping, entry code and entry block.
+export fn begin(plan: ptr, mapping: ptr, code: u32, block: ptr) {
+  store(ptr, address(pools), plan)
   store(ptr, address(run), mapping)
   store(ptr, address(run) + 8, block)
   store(u32, address(run) + 16, code)
@@ -306,8 +318,8 @@ export fn swap_begin() {
 
 // The new plan is mapped: it becomes the one that runs, every gate waits closed for the new node's registrations, and
 // the parked workers go on in it.
-export fn swap_end(mapping: ptr, code: u32, block: ptr) {
-  begin(mapping, code, block)
+export fn swap_end(plan: ptr, mapping: ptr, code: u32, block: ptr) {
+  begin(plan, mapping, code, block)
   Gates.reset()
   add(u32, address(run) + 20, 1)
   Os.wake(address(run) + 20, 0xFFFFFFFF)

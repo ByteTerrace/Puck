@@ -564,7 +564,7 @@ public static partial class StubLaws {
         var node = Compile("""
             module PoolNode
             export fn run(host: Host, arena: ptr, boot: ptr) -> u32 {
-              let pool = host.reserve(1, 16777216)
+              let pool = host.reserve(1, 4194304)
               if u64(pool) == 0 { return 9 }
               if host.commit(pool, 65536) != 0 { return 8 }
               store(u64, pool + 4096, 0x1234)
@@ -690,6 +690,61 @@ public static partial class StubLaws {
 
     [System.Runtime.InteropServices.LibraryImport("kernel32")]
     private static partial nuint VirtualQueryEx(nint process, nint address, out MemoryInfo info, nuint length);
+
+    /// <summary>
+    /// The node's pools hold what it may reserve (spec/budget.md §5, image.md §5 and §7): a pool no larger than the plan
+    /// declares, reserved once, the code pool the stub's own; mapped bindings fill the code pool and no further, and 500
+    /// maps and unmaps reuse its pages, so a long run's reservations stay inside the declared pools.
+    /// </summary>
+    [Law("stub/pools-bounded", Slow = true)]
+    public static void PoolsBounded() {
+        var a = Compile("module WorldA\nexport fn seven() -> u32 {\n  let s = stack(64)\n  store(u32, s, 7)\n  return load(u32, s)\n}\n");
+        var b = Compile("module WorldB\nexport fn eight() -> u32 { return 8 }\n");
+        var (imageA, imageB) = (ImageOf(a, "WorldA"), ImageOf(b, "WorldB"));
+        var world = WorldPlan(imageA, imageB);
+        var node = Compile($$"""
+            module PoolsNode
+            const world: [u8; 32] = ({{Table(Digest.Of(world))}})
+            export fn run(host: Host, arena: ptr, boot: ptr) -> u32 {
+              if u64(host.reserve(2, 8388608)) == 0 { host.log("node: no pool is larger than declared", length("node: no pool is larger than declared")) }
+              if u64(host.reserve(2, 4194304)) != 0 { host.log("node: the scratch pool is reserved whole", length("node: the scratch pool is reserved whole")) }
+              if u64(host.reserve(2, 4096)) == 0 { host.log("node: a pool is reserved once", length("node: a pool is reserved once")) }
+              if u64(host.reserve(0, 4096)) == 0 { host.log("node: the code pool is the stub's", length("node: the code pool is the stub's")) }
+              if u64(host.reserve(5, 4096)) == 0 { host.log("node: there is no sixth pool", length("node: there is no sixth pool")) }
+              var held: u32 = 0
+              for i in 0..400 {
+                if host.map(address(world), arena + 64 + u64(i) * 8) != 0 { break }
+                held = wrap(held + 1)
+              }
+              if held > 0 and held < 400 { host.log("node: mapped bindings fill the code pool and no further", length("node: mapped bindings fill the code pool and no further")) }
+              for i in 0..held bound 400 {
+                host.unmap(load(u64, arena + 64 + u64(i) * 8))
+              }
+              var again = true
+              for i in 0..500 {
+                if host.map(address(world), arena + 8) != 0 {
+                  again = false
+                  break
+                }
+                host.unmap(load(u64, arena + 8))
+              }
+              if again { host.log("node: 500 maps and unmaps reuse the code pool", length("node: 500 maps and unmaps reuse the code pool")) }
+              return 0
+            }
+            """);
+        var nodeImage = ImageOf(node, "PoolsNode");
+        var budget = new Budget(0, 0, 0, 0, 0, 0, 64 * 1024, 0, Seq<TimeTarget>.Empty) {
+            MaxWorlds = 16,
+            MaxRetiring = 2,
+            Pools = new NodePool[] { new("code", 1 << 20), new("gpu", 0), new("scratch", 4 << 20), new("staging", 0), new("worlds", 0) },
+        };
+        var plan = (NodePlan(new[] { new CodeEntry(Digest.Of(nodeImage), Seq<CodeSlot>.Empty) }, 0) with { Budget = budget }).Encode();
+        var store = Path.Combine(Fresh("pools-bounded"), "store");
+        foreach (var x in new[] { imageA, imageB, world, nodeImage, plan }) {
+            Put(store, x);
+        }
+        Says(Run("plan", store, Hex(Digest.Of(plan))), 0, "node: no pool is larger than declared\nnode: the scratch pool is reserved whole\nnode: a pool is reserved once\nnode: the code pool is the stub's\nnode: there is no sixth pool\nnode: mapped bindings fill the code pool and no further\nnode: 500 maps and unmaps reuse the code pool\n", "puck plan");
+    }
 
     /// <summary>
     /// The map refuses before anything runs (spec/image.md §5): bytes that are not an image, an object that does not hash to
