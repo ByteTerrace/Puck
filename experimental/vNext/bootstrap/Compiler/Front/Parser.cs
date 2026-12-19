@@ -565,28 +565,6 @@ public sealed class Parser {
         while (Kind is not (TokenKind.End or TokenKind.CloseBrace) && !StartsItem()) {
             var p = Mark();
             switch (Word) {
-                case "push":
-                    Take();
-                    Expect(TokenKind.OpenBrace, "{");
-                    while (Kind is not (TokenKind.End or TokenKind.CloseBrace)) {
-                        if (Kind != TokenKind.Name) {
-                            Stray("a push member (name: type = value)");
-                            continue;
-                        }
-                        var f = Mark();
-                        DeclaredName("the push member", "at");
-                        Expect(TokenKind.Colon, ":");
-                        Type();
-                        Expect(TokenKind.Assign, "=");
-                        Expression();
-                        Close(f, SyntaxKind.PushMember);
-                        if (Kind is not (TokenKind.CloseBrace or TokenKind.End)) {
-                            Expect(TokenKind.Comma, ",");
-                        }
-                    }
-                    Expect(TokenKind.CloseBrace, "}");
-                    Close(p, SyntaxKind.Push);
-                    break;
                 case "vertex" or "fragment":
                     var kind = Is("vertex") ? SyntaxKind.Vertex : SyntaxKind.Fragment;
                     Take();
@@ -601,10 +579,15 @@ public sealed class Parser {
                 case "draw":
                     Take();
                     Expect(TokenKind.Number, "3");
+                    if (Accept(TokenKind.Comma)) {
+                        DeclaredName("how many of it", "instances");
+                        Expect(TokenKind.Assign, "=");
+                        Expect(TokenKind.Number, "8");
+                    }
                     Close(p, SyntaxKind.Draw);
                     break;
                 default:
-                    Skip("push, vertex, fragment or draw", ["push", "vertex", "fragment", "draw"], () => Word is "push" or "vertex" or "fragment" or "draw" || StartsItem());
+                    Skip("vertex, fragment or draw", ["vertex", "fragment", "draw"], () => Word is "vertex" or "fragment" or "draw" || StartsItem());
                     break;
             }
         }

@@ -33,11 +33,8 @@ public sealed class Stages {
     public override string ToString() => string.Join(", ", All.Select(s => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{s.Name} {s.Time.TotalMilliseconds:0.00}")));
 }
 
-/// <summary>One member of a pass's push block, as the composer turns it into push sources (spec/frame.md §4.1).</summary>
-public sealed record PushPart(uint To, uint Count, byte[]? Constant, uint Kind, int Field, int Offset, int Size);
-
-/// <summary>A pass's part of a frame program, before an instance places it: offsets into the state are the block's.</summary>
-public sealed record PassProduct(string Name, float[] Clear, LayoutDescriptor? Push, Seq<PushPart> Parts, uint Vertices, Digest Vertex, Digest Fragment);
+/// <summary>A pass: its shaders, and the state fields it shows with where each lies in the bytes that are copied for it.</summary>
+public sealed record PassProduct(string Name, float[] Clear, Seq<(int Field, int Offset, int Size)> Fields, int Size, uint Vertices, uint Instances, Digest Vertex, Digest Fragment);
 
 /// <summary>
 /// What one module compiles to. The composer reads names and layouts only, never source, so anything that has these
@@ -161,53 +158,8 @@ public static class Builder {
     // ---- the pass
 
     static PassProduct Pass(ModuleSymbol symbol, byte[] vertex, byte[] fragment, Func<byte[], Digest> add) {
-        var pass = symbol.Pass!;
-        LayoutDescriptor? push = null;
-        var parts = new List<PushPart>();
-        if (pass.Push.Count > 0) {
-            push = new LayoutDescriptor(LayoutRule.Gpu, PassSymbol.PushLayout(pass.Push));
-            add(push.Encode());
-            var (_, _, offsets) = Measure.Struct(push.Root, LayoutRule.Gpu);
-            for (var i = 0; i < pass.Push.Count; i++) {
-                parts.AddRange(Parts(symbol, pass.Push[i].Value, (uint)offsets[i]));
-            }
-        }
-        return new PassProduct(pass.Name, pass.Clear, push, parts.ToArray(), (uint)pass.Draw, add(vertex), add(fragment));
-    }
-
-    /// <summary>A push member's value as sources, in order: constants as bytes, shown state as a read; neighbours join.</summary>
-    static List<PushPart> Parts(ModuleSymbol symbol, Expr value, uint to) {
-        var parts = new List<PushPart>();
-        void Walk(Expr e) {
-            switch (e) {
-                case Build b:
-                    foreach (var p in b.Parts) {
-                        Walk(p);
-                    }
-                    return;
-                case Literal l:
-                    Join(new PushPart(to, (uint)l.Lanes.Count, [.. l.Lanes.SelectMany(x => BitConverter.GetBytes((uint)x))], PushSource.Constant, 0, 0, 4));
-                    break;
-                case Shown s: {
-                    var t = s.Place.Root.Type.Leaves.ElementAt(s.Place.Leaf);
-                    var lanes = s.Place.Lane >= 0 ? 1 : t.Lanes;
-                    var size = t.Kind == Kind.Fixed64 ? 8 : 4;
-                    Join(new PushPart(to, (uint)lanes, null, t.Kind switch { Kind.Fixed64 => PushSource.PresentFixed, Kind.Fixed32 => PushSource.PresentFixed32, _ => PushSource.PresentRaw },
-                        s.Place.Root.Index, ModuleSymbol.OffsetOf(symbol.State!, s.Place.Root.Index, s.Place.Leaf, s.Place.Lane >= 0 ? s.Place.Lane : -1), size));
-                    break;
-                }
-            }
-            to = parts[^1].To + (4 * parts[^1].Count);
-        }
-        void Join(PushPart p) {
-            if (parts.Count > 0 && parts[^1] is var last && last.Kind == p.Kind && last.To + (4 * last.Count) == p.To && (p.Constant is not null || last.Offset + (last.Size * last.Count) == p.Offset)) {
-                parts[^1] = last with { Count = last.Count + p.Count, Constant = p.Constant is null ? null : [.. last.Constant!, .. p.Constant] };
-            } else {
-                parts.Add(p);
-            }
-        }
-        Walk(value);
-        return parts;
+        var (fields, size) = symbol.Pass!.Shown(symbol.State);
+        return new PassProduct(symbol.Pass.Name, symbol.Pass.Clear, fields, size, (uint)symbol.Pass.Draw, (uint)symbol.Pass.Instances, add(vertex), add(fragment));
     }
 
     // ---- the stub

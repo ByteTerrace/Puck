@@ -220,6 +220,12 @@ sealed class Lowering {
                 env[p.Result.Name] = v;
                 break;
             }
+            case ShownLoad s: {
+                var v = cfg.NewVal(PType.U32);
+                current.Body.Add(new LoadShown(v, Get(s.Index)));
+                env[s.Result.Name] = v;
+                break;
+            }
             case Call c: {
                 // inlined: the callee's body runs here with its parameters bound to the arguments
                 var g = functions[c.Callee];

@@ -8,7 +8,7 @@ A layout fixes the same bytes on every machine. No block contains a pointer, cod
 Each block's layout is described by a `PUCKLAY` product (§4) whose SHA-256 is its layout hash, under one of two rules:
 - **`state` (1):** CPU state, `_world`, seat commands, export records and present blocks; allows every type except
   `float16` and `float32` (`LAY04`).
-- **`gpu` (2):** push and uniform blocks (`spec/frame.md` §3, std430); allows `i32`, `u32`, `float32`, `float16` and their
+- **`gpu` (2):** push and uniform blocks (std430); allows `i32`, `u32`, `float32`, `float16` and their
   vectors, arrays and structs (`LAY04`).
 
 ## 2. Sizes and alignment

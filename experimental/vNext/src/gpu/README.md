@@ -24,6 +24,8 @@ fence covers: the previous presentation of the image it acquired and waited on, 
 The frame publishes this as soon as it waits successfully, before trying to acquire again. Aligned reads of those
 words follow [PIR §3.4](../../spec/pir.md). The worker destroys released chains before building during handover.
 Between handovers it must take the frame gate to destroy. The handover can outlast the gate.
+A program slot owns the buffer of what it shows, made and freed by the worker while no frame draws from that slot. Each frame in flight has its own
+room in it, which the frame thread writes after the slot's fence.
 The worker fills the spare program slot after `Frames.spare_free`. It publishes the slot number before the scene number in
 `Frames.ready`. The frame thread leaves the requested digest, schema and size intact until the worker answers. If a newer
 scene overtakes a prepared program before its first use, the frame returns that slot immediately. After three submissions
@@ -40,9 +42,8 @@ An open that fails before the first frame has no queue work and destroys its par
 
 **Byte operations.** The driver or host writes output handles, shader sizes and counters through pointers. Vulkan names are C strings.
 The generated code clears complete structures and links their common headers. Drawing compares a 32-byte digest a word at a time,
-reads variable-length frame instructions and copies two variable-sized halves while the slot is pinned. Both threads use
-[the same slot header](../std/presents.puck). Push
-data is a byte range of raw words, fixed-point values or floats. The pacer clears whole records. None of these operations counts out the layout of a Vulkan structure or the GPU block.
+reads the passes of the frame program, and copies a present slot's two halves, of any size, into the program's buffer while the slot is pinned.
+Both threads use [the same slot header](../std/presents.puck). The pacer clears whole records. None of these operations counts out the layout of a Vulkan structure or the GPU block.
 
 **Vulkan's names.** A structure is `Vk.ImageViewCreateInfo`, its members as in C, a value `Vk.Format.b8g8r8a8_srgb`, a command
 `Vk.createImageView(&d.vk, &info, out)`. `Vk.startImageViewCreateInfo(&info)` makes it all zero but its type, and `Vk.append(tail, next)` chains one
