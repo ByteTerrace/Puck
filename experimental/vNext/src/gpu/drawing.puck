@@ -515,7 +515,7 @@ fn prepare_into(host: Host, d: &Device.Block, w: &Block, s: &Prepared, program: 
   release(&d, &s)
   if length < size(Program) { return Outcome.truncated }
   if Program(program).magic != program_magic or Program(program).target != 1 { return Outcome.not_a_program }
-  s.present = present
+  s.present = min(present, u32(most_present))
   Bytes.copy(address(s.schema), schema, 32)
   let n = min(Program(program).passes, most_passes)
   var pass = resource(program, resource_count(program))
@@ -642,8 +642,7 @@ export enum Read: u32 {
   mismatched = 2                     // its schema is not the plan's
 }
 
-fn present_bytes(s: &Prepared) -> u64 { return min(u64(s.present), most_present) }
-fn half_bytes(s: &Prepared) -> u64 { return wrap(present_bytes(&s) + 7) & 0xFFFFFFFFFFFFFFF8 }
+fn half_bytes(s: &Prepared) -> u64 { return (u64(s.present) + 7) & ~7 }
 
 /// Reads the present slot that at, a time of the world's in 1/65536ths of a tick, falls in: tick t's slot holds the world from t - 1 to t and
 /// serves t to t + 1. That is the newest, or the one before it when a tick was published just now.
@@ -651,7 +650,7 @@ fn snapshot(s: &Prepared, region: ptr, at: u64, copy: &Slot) {
   copy.read = Read.nothing
   copy.tick = 0
   if region == null { return }
-  let stride = Presents.stride(u32(present_bytes(&s)))
+  let stride = Presents.stride(s.present)
   for attempt in 0..3 {
     let latest = Presents.Region(region).latest
     let n = latest >> 2
@@ -673,7 +672,7 @@ fn read_slot(s: &Prepared, slot: ptr, n: u64, copy: &Slot) -> Read {
   if n != 0 and Presents.Slot(slot).publication == n { got = if digest_equal(address(Presents.Slot(slot).schema), address(s.schema)) then Read.whole else Read.mismatched }
   if got == Read.whole {
     // The two halves are contiguous, with the first padded to a word. Copy their variable-length bytes in one pass.
-    let bytes = wrap(half + present_bytes(&s))
+    let bytes = wrap(half + u64(s.present))
     let words = bytes / 8
     for i in 0..words bound 256 { store(u64, address(copy.halves) + i * 8, load(u64, slot + size(Presents.Slot) + i * 8)) }
     for i in 0..bytes % 8 bound 8 { store(u8, address(copy.halves) + words * 8 + i, load(u8, slot + size(Presents.Slot) + words * 8 + i)) }
