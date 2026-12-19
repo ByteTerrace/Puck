@@ -116,6 +116,7 @@ export struct Block {
   programs: [Prepared; 2]
   mismatched: u32                    // how many views met a slot of another schema (FRM09)
   offscreen: Offscreen
+  snapshot: Slot                     // recording thread scratch, read only through the bytes pinned and copied for this view
 }
 
 // ---- digests and text
@@ -653,8 +654,8 @@ fn release(d: &Device.Block, s: &Prepared) {
 // ---- execute: the present slot
 
 /// A present slot as read (spec/layout.md §10), both halves one after the other.
-struct Slot { read: Read previous: bool tick: u64 halves: [u8; 2048] }
-enum Read: u32 {
+export struct Slot { read: Read previous: bool tick: u64 halves: [u8; 2048] }
+export enum Read: u32 {
   nothing = 0
   whole = 1
   mismatched = 2                     // its schema is not the plan's
@@ -667,6 +668,7 @@ fn half_bytes(s: &Prepared) -> u64 { return wrap(present_bytes(&s) + 7) & 0xFFFF
 /// serves t to t + 1. That is the newest, or the one before it when a tick was published just now.
 fn snapshot(s: &Prepared, region: ptr, at: u64, copy: &Slot) {
   copy.read = Read.nothing
+  copy.tick = 0
   if region == null { return }
   let stride = wrap(64 + half_bytes(&s) + present_bytes(&s) + 63) & 0xFFFFFFFFFFFFFFC0
   for attempt in 0..3 {
@@ -768,7 +770,7 @@ struct PassCall {
 export fn execute(host: Host, d: &Device.Block, w: &Block, v: &View, which: u32, region: ptr, at: u64) -> Drawn {
   if v.commands == null { return Drawn.no_commands }
   if w.programs[which & 1].program == null { return Drawn.no_program }
-  return record(host, &d, &w, &w.programs[which & 1], &v, region, at, &Slot(stack(size(Slot))), &PassCall(stack(size(PassCall))))
+  return record(host, &d, &w, &w.programs[which & 1], &v, region, at, &w.snapshot, &PassCall(stack(size(PassCall))))
 }
 
 fn record(host: Host, d: &Device.Block, w: &Block, s: &Prepared, v: &View, region: ptr, at: u64, copy: &Slot, a: &PassCall) -> Drawn {
