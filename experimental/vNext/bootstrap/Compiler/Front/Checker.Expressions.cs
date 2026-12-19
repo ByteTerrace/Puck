@@ -521,7 +521,7 @@ public sealed partial class Checker {
         var own = s.Kind == SyntaxKind.Name;
         if (own && s.Text == HostHash) Node(access, "it reads host_interface_hash");
         Noted(own ? s.Span : s.Token(TokenKind.Name)!.Value.Span, own ? s.Text == HostHash ? null : "" : s.Nodes[0].Text, own ? s.Text : s.TextOf(s.Token(TokenKind.Name)!.Value), null, Uses.Reads);
-        return tableTypes.GetValueOrDefault(table.Name) ?? new Ty.Plain(table.Element);
+        return tableTypes.TryGetValue(table.Name, out var type) ? type : new Ty.Plain(table.Element);
     }
 
     /// <summary>Whether an expression is a module's name and nothing this one has.</summary>
