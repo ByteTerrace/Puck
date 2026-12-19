@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Numerics;
 using System.Runtime.InteropServices;
+using Puck.Compiler.X64;
 using Puck.Formats;
 using Puck.Pir;
 
@@ -54,10 +55,10 @@ public static unsafe partial class AgainstClang {
     }
 
     // Optional developer input to llvm-objdump. No tool runs during the comparison.
-    static void Dump(Native image) {
+    static void Dump(string module, Native image) {
         if (Environment.GetEnvironmentVariable("PUCK_M9_DUMP") != "1") { return; }
         foreach (var f in image.Code.Functions.Where(f => !f.Name.Contains(' '))) {
-            Console.WriteLine($"M9 {f.Name} {Convert.ToHexString(image.Code.Text.AsSpan(f.Offset, f.Size))}");
+            Console.WriteLine($"M9 {module}.{f.Name} {Convert.ToHexString(image.Code.Text.AsSpan(f.Offset, f.Size))}");
         }
     }
 
@@ -96,11 +97,36 @@ public static unsafe partial class AgainstClang {
         using var scalar = Native.FromClang("scalar");
         var bench = new Bench(clang, scalar);
         Console.WriteLine($"  {Trials} interleaved trials, median [p10, p90], ns per unit and paired ratios");
-        Console.WriteLine("| Kernel | puckc | clang | puckc/clang | scalar | puckc/scalar |");
         Pinned(() => {
+            Console.WriteLine("| Kernel | puckc | clang | puckc/clang | scalar | puckc/scalar |");
+            Console.WriteLine("|---|---|---|---|---|---|");
             Arithmetic(bench);
-            Engine(bench);
+            Engine(bench, clang, scalar);
             Standard(bench, clang, scalar);
+        });
+    }
+
+    // Calibrate estimates for future passes with work the compiler actually does on this edit.
+    [Law("measure/x86-compile-cost", Slow = true)]
+    public static void CompileCost() {
+        var slice = FrontLaws.Compile(FrontLaws.Fixture("slice")).Modules["shape"].Pir!;
+        var tick = slice.Functions.Single(f => f.Name == "tick");
+        MachineFunction Select() => Selector.Select(slice, tick, true, Native.Platform);
+        var machine = Select();
+        Console.WriteLine($"  slice tick: {machine.Operations.Count} machine operations, {machine.IsFloat.Count} virtual registers");
+        void Report(string stage, Action work) {
+            var us = new double[Trials];
+            for (var i = -32; i < Trials; ++i) {
+                var start = Stopwatch.GetTimestamp();
+                for (var j = 0; j < 4; ++j) { work(); }
+                if (i >= 0) { us[i] = Stopwatch.GetElapsedTime(start).TotalMicroseconds / 4; }
+            }
+            Console.WriteLine($"  {stage} us per tick function, median [p10, p90]: {Stats(us)}");
+        }
+        Pinned(() => {
+            Report("select", () => Select());
+            Report("allocate", () => Allocator.Allocate(machine));
+            Report("emit including allocation", () => Emitter.Emit(machine));
         });
     }
 
@@ -144,7 +170,7 @@ public static unsafe partial class AgainstClang {
 
     static void Arithmetic(Bench bench) {
         using var puck = ArithmeticCode();
-        Dump(puck);
+        Dump("arithmetic", puck);
         var input = new long[3 * Batch];
         var output = new long[Batch];
         var expected = new long[Batch];
@@ -177,12 +203,12 @@ public static unsafe partial class AgainstClang {
         }
     }
 
-    static void Engine(Bench bench) {
+    static void Engine(Bench bench, Native clang, Native scalar) {
         var source = File.ReadAllText(Path.Combine(Clang.Directory, "engine.puck"));
         var c = new Compiler.Session().Compile([new Compiler.Source("engine.puck", source)], false);
         Assert.True(c.Succeeded, string.Join("\n", c.Diagnostics));
         using var puck = Native.Enter([c.Modules["Engine"].Pir!], ["update", "parse", "matrix"]);
-        Dump(puck);
+        Dump("engine", puck);
         var random = new Random(9);
         var input = new byte[12 * Batch];
         var output = new byte[8192];
@@ -200,6 +226,15 @@ public static unsafe partial class AgainstClang {
             }
             bench.Compare(puck, "parse", 64, 768, output.AsSpan(0, 8),
                 f => *(ulong*)dest = ((delegate* unmanaged<nint, ulong, ulong>)f)(data, (ulong)length), BitConverter.GetBytes(sum));
+            foreach (var image in new[] { puck, clang, scalar }) {
+                var parse = (delegate* unmanaged<nint, ulong, ulong>)image.Entry("parse");
+                Assert.Equal(0UL, parse(data, 0), "empty stream");
+                Assert.Equal(ulong.MaxValue, parse(data, (ulong)length - 1), "truncated final record");
+                var first = p[0];
+                p[0] = 1;
+                Assert.Equal(ulong.MaxValue, parse(data, (ulong)length), "record shorter than its tag");
+                p[0] = first;
+            }
             for (var i = 0; i < 2048; ++i) { ((long*)p)[i] = random.Next(-131072, 131073); }
             bench.Compare(puck, "matrix", 48, 256, output, f => ((delegate* unmanaged<nint, nint, void>)f)(data, dest));
         }

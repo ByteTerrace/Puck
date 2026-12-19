@@ -14,7 +14,7 @@ public static unsafe partial class AgainstClang {
         fixed (byte* d = data, s = state) {
             var (input, output) = ((nint)d, (nint)s);
             using var sha = Native.Enter([std["Sha256"], std["Cpu"]], ["by_word", "by_instruction"]);
-            Dump(sha);
+            Dump("Sha256", sha);
             byte[]? words = null;
             foreach (var path in new[] { "by_word", "by_instruction" }) {
                 if (path == "by_instruction" && !Sha256Laws.Supported) {
@@ -31,19 +31,18 @@ public static unsafe partial class AgainstClang {
                     f => ((delegate* unmanaged<nint, nint, ulong, void>)f)(output, input, 64), words);
             }
             using var sha384 = Native.Enter([std["Sha384"]], ["hash"]);
-            Dump(sha384);
+            Dump("Sha384", sha384);
             bench.Compare(sha384, "hash", 16, 1, state,
                 f => ((delegate* unmanaged<nint, ulong, nint, void>)f)(input, 4096, output), SHA384.HashData(data));
         }
 
         using var p384 = Native.Enter([std["P384"], std["Sha384"], std["Bytes"]], ["fmul", "verify"]);
-        Dump(p384);
+        Dump("P384", p384);
         var cert = Certificate.Parse(File.ReadAllText(Path.Combine(Paths.Vectors, "release", "certificate.txt")));
         var manifest = Manifest.Parse(File.ReadAllText(Path.Combine(Paths.Vectors, "release", "manifest-1.txt")));
         var message = Encoding.ASCII.GetBytes(manifest.SigningInput);
         var signature = Convert.FromHexString(manifest.Signature);
         var point = Convert.FromHexString(cert.Key);
-        Console.WriteLine($"  P-384 signed bytes {message.Length}");
 
         // The two coordinates are below p. Treat them as Montgomery residues, in little-endian limb order.
         var a = point[1..49];
