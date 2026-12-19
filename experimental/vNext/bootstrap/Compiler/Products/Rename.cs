@@ -224,7 +224,7 @@ public sealed partial class ReferencePages {
             hash.AppendData(code.Text);
             hash.AppendData(code.Tables);
         }
-        if (m.Pass is { } pass) {
+        foreach (var pass in m.Passes) {
             hash.AppendData(m.Bytes[pass.Vertex]);
             hash.AppendData(m.Bytes[pass.Fragment]);
         }
