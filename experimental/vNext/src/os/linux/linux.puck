@@ -1,0 +1,298 @@
+// os.linux (W2-B): the Os interface on Linux. A window through libxcb (its events on the platform thread), the Vulkan xcb
+// surface, and the gamepad from evdev, chosen by capability (absolute X and Y and a south button), Steam Input's virtual
+// pad first when it is there. Every library is reached through the HostTable's sym (spec/abi.md §5) and called through
+// the System V thunks puckc generates for these declarations.
+module Linux implements Os
+
+foreign sysv {
+  fn xcb_connect(display: ptr, screen: ptr) -> ptr
+  fn xcb_connection_has_error(c: ptr) -> i32
+  fn xcb_get_setup(c: ptr) -> ptr
+  fn xcb_setup_roots_iterator(setup: ptr) -> ptr
+  fn xcb_generate_id(c: ptr) -> u32
+  fn xcb_create_window(c: ptr, depth: u8, wid: u32, parent: u32, x: i16, y: i16, w: u16, h: u16, border: u16, class: u16, visual: u32, mask: u32, values: ptr) -> u32
+  fn xcb_change_property(c: ptr, mode: u8, window: u32, property: u32, type: u32, format: u8, length: u32, data: ptr) -> u32
+  fn xcb_intern_atom(c: ptr, only_if_exists: u8, length: u16, name: ptr) -> u32
+  fn xcb_intern_atom_reply(c: ptr, cookie: u32, e: ptr) -> ptr
+  fn xcb_map_window(c: ptr, window: u32) -> u32
+  fn xcb_flush(c: ptr) -> i32
+  fn xcb_poll_for_event(c: ptr) -> ptr
+  fn xcb_configure_window(c: ptr, window: u32, mask: u16, values: ptr) -> u32
+  fn xcb_destroy_window(c: ptr, window: u32) -> u32
+  fn xcb_disconnect(c: ptr) -> u32
+  fn libc_free(p: ptr) -> u32
+  fn libc_open(path: ptr, flags: i32, mode: u32) -> i32
+  fn libc_ioctl(fd: i32, request: u64, arg: ptr) -> i32
+  fn libc_read(fd: i32, buf: ptr, count: u64) -> i64
+  fn libc_close(fd: i32) -> i32
+  fn vk_get_instance_proc_addr(instance: ptr, name: ptr) -> ptr
+  fn vk_create_xcb_surface(instance: ptr, info: ptr, alloc: ptr, out: ptr) -> i32
+}
+
+// The os block the node gives (zeroed, 4096 bytes).
+const conn: u64 = 0
+const window: u64 = 8
+const delete_atom: u64 = 12
+const width: u64 = 16
+const height: u64 = 20
+const closed: u64 = 24
+const pad_fd: u64 = 28
+const fn_poll: u64 = 32
+const fn_flush: u64 = 40
+const fn_free: u64 = 48
+const fn_configure: u64 = 56
+const fn_read: u64 = 64
+const fn_close: u64 = 72
+const fn_disconnect: u64 = 80
+const fn_destroy: u64 = 88
+const pad_device: u64 = 96
+const started: u64 = 104
+const axis_min: u64 = 128      // i32 min and max for ABS_X, ABS_Y, ABS_RX, ABS_RY: 4 x 8 bytes
+const pad_scan: u64 = 192      // scratch for a device's capability bits and its path
+
+export fn vulkan(host: Host) -> ptr { return host.sym("libvulkan.so.1", "vkGetInstanceProcAddr") }
+
+export fn surface_extension() -> ptr { return "VK_KHR_xcb_surface" }
+
+fn atom(host: Host, os: ptr, name: ptr, count: u32) -> u32 {
+  let cookie = xcb_intern_atom(host.sym("libxcb.so.1", "xcb_intern_atom"), load(ptr, os + conn), 0, u16(count & 0xFFFF), name)
+  let reply = xcb_intern_atom_reply(host.sym("libxcb.so.1", "xcb_intern_atom_reply"), load(ptr, os + conn), cookie, null)
+  if reply == null { return 0 }
+  let a = load(u32, reply + 8)
+  libc_free(load(ptr, os + fn_free), reply)
+  return a
+}
+
+/// Connects to the X server DISPLAY names, maps a width x height window, and opens the gamepad. 0 when the window opened.
+export fn open(host: Host, os: ptr, width_: u32, height_: u32, title: ptr, length: u32) -> u32 {
+  let connect = host.sym("libxcb.so.1", "xcb_connect")
+  if connect == null { return 1 }
+  let c = xcb_connect(connect, null, null)
+  if c == null { return 2 }
+  if xcb_connection_has_error(host.sym("libxcb.so.1", "xcb_connection_has_error"), c) != 0 { return 2 }
+  store(ptr, os + conn, c)
+  store(ptr, os + fn_poll, host.sym("libxcb.so.1", "xcb_poll_for_event"))
+  store(ptr, os + fn_flush, host.sym("libxcb.so.1", "xcb_flush"))
+  store(ptr, os + fn_free, host.sym("libc.so.6", "free"))
+  store(ptr, os + fn_configure, host.sym("libxcb.so.1", "xcb_configure_window"))
+  store(ptr, os + fn_read, host.sym("libc.so.6", "read"))
+  store(ptr, os + fn_close, host.sym("libc.so.6", "close"))
+  store(ptr, os + fn_disconnect, host.sym("libxcb.so.1", "xcb_disconnect"))
+  store(ptr, os + fn_destroy, host.sym("libxcb.so.1", "xcb_destroy_window"))
+  let setup = xcb_get_setup(host.sym("libxcb.so.1", "xcb_get_setup"), c)
+  // xcb_setup_roots_iterator returns {data, rem, index} in rax:rdx; data, the first screen, is rax
+  let screen = xcb_setup_roots_iterator(host.sym("libxcb.so.1", "xcb_setup_roots_iterator"), setup)
+  if screen == null { return 3 }
+  let root = load(u32, screen)
+  let wid = xcb_generate_id(host.sym("libxcb.so.1", "xcb_generate_id"), c)
+  let values = stack(16)
+  store(u32, values, load(u32, screen + 12))       // back pixel: black
+  store(u32, values + 4, 0x20000 | 0x8000)          // StructureNotify | Exposure
+  xcb_create_window(host.sym("libxcb.so.1", "xcb_create_window"), c, 0, wid, root, 0, 0, u16(min(width_, 16384)), u16(min(height_, 16384)), 0, 1, load(u32, screen + 32), 0x2 | 0x800, values)
+  store(u32, os + window, wid)
+  store(u32, os + width, width_)
+  store(u32, os + height, height_)
+  let change = host.sym("libxcb.so.1", "xcb_change_property")
+  xcb_change_property(change, c, 0, wid, 39, 31, 8, length, title)        // WM_NAME, STRING, 8-bit
+  let protocols = atom(host, os, "WM_PROTOCOLS", 12)
+  let delete = atom(host, os, "WM_DELETE_WINDOW", 16)
+  store(u32, os + delete_atom, delete)
+  let list = stack(16)
+  store(u32, list, delete)
+  xcb_change_property(change, c, 0, wid, protocols, 4, 32, 1, list)     // ATOM, 32-bit
+  xcb_map_window(host.sym("libxcb.so.1", "xcb_map_window"), c, wid)
+  xcb_flush(load(ptr, os + fn_flush), c)
+  store(i32, os + pad_fd, -1)
+  store(u64, os + started, host.now_ns())
+  open_pad(host, os)
+  return 0
+}
+
+/// vkCreateXcbSurfaceKHR on the window; the handle, or 0.
+export fn surface(host: Host, os: ptr, instance: ptr, gipa: ptr) -> u64 {
+  let create = vk_get_instance_proc_addr(gipa, instance, "vkCreateXcbSurfaceKHR")
+  if create == null { return 0 }
+  let info = stack(32)
+  store(u32, info, 1000005000)                      // VkXcbSurfaceCreateInfoKHR
+  store(ptr, info + 16, load(ptr, os + conn))
+  store(u32, info + 24, load(u32, os + window))
+  let out = stack(16)
+  if vk_create_xcb_surface(create, instance, info, null, out) != 0 { return 0 }
+  return load(u64, out)
+}
+
+/// One event into the ring; a full ring drops it (the node reads every frame, far faster than devices write).
+fn put(host: Host, os: ptr, ring: ptr, kind: u32, code: u32, device: u32, value: i32) {
+  let capacity = u64(load(u32, ring))
+  let written = load(u64, ring + 8)
+  if capacity == 0 or wrap(written - load(u64, ring + 16)) >= capacity { return }
+  let at = ring + 64 + (written & wrap(capacity - 1)) * 16
+  store(u16, at, u16(kind & 0xFFFF))
+  store(u16, at + 2, u16(code & 0xFFFF))
+  store(u32, at + 4, device)
+  store(i32, at + 8, value)
+  store(u32, at + 12, wrap(u32((wrap(host.now_ns() - load(u64, os + started)) / 1000000) & 0xFFFFFFFF)))
+  store(u64, ring + 8, wrap(written + 1))           // a store releases (pir.md §3.4): the event is whole before it counts
+}
+
+/// The platform thread's work: every queued window event and pad event into the ring. Returns how many it moved.
+/// Kinds: 1 pad axis (code: 0 left x, 1 left y, 3 right x, 4 right y; value -32767..32767), 2 pad button (code: the
+/// evdev key, value 1 down, 0 up), 7 window (code 1 size: value width << 16 | height; code 2 close).
+export fn pump(host: Host, os: ptr, ring: ptr) -> u32 {
+  var moved: u32 = 0
+  let c = load(ptr, os + conn)
+  while moved < 4096 bound 4096 {
+    let e = xcb_poll_for_event(load(ptr, os + fn_poll), c)
+    if e == null { break }
+    let kind = load(u8, e) & 0x7F
+    if kind == 22 {
+      let w = u32(load(u16, e + 20))
+      let h = u32(load(u16, e + 22))
+      if w != load(u32, os + width) or h != load(u32, os + height) {
+        store(u32, os + width, w)
+        store(u32, os + height, h)
+        put(host, os, ring, 7, 1, 0, i32((w & 0x7FFF) << 16 | (h & 0xFFFF)))
+      }
+    }
+    if kind == 33 and load(u32, e + 12) == load(u32, os + delete_atom) {
+      store(u32, os + closed, 1)
+      put(host, os, ring, 7, 2, 0, 0)
+    }
+    libc_free(load(ptr, os + fn_free), e)
+    moved = moved + 1
+  }
+  let fd = load(i32, os + pad_fd)
+  if fd >= 0 {
+    let events = stack(24 * 32)
+    let got = libc_read(load(ptr, os + fn_read), fd, events, 24 * 32)
+    if got > 0 {
+      let n = u32(clamp(got / 24, 0, 32))
+      for k in 0..n bound 32 {
+        let at = events + u64(k) * 24
+        let type_ = u32(load(u16, at + 16))
+        let code = u32(load(u16, at + 18))
+        let value = load(i32, at + 20)
+        if type_ == 3 and code < 5 and code != 2 {
+          put(host, os, ring, 1, code, load(u32, os + pad_device), normalize(os, code, value))
+          moved = wrap(moved + 1)
+        }
+        if type_ == 1 and code >= 0x130 and code < 0x140 {
+          put(host, os, ring, 2, code, load(u32, os + pad_device), value)
+          moved = wrap(moved + 1)
+        }
+      }
+    }
+  }
+  return moved
+}
+
+/// An axis's raw value as -32767..32767 over the device's own range (Vulkan's SNORM rule, spec/arithmetic.md §2).
+fn normalize(os: ptr, code: u32, value: i32) -> i32 {
+  let slot = u64(if code >= 3 then code - 1 else code)
+  let low = i64(load(i32, os + axis_min + slot * 8))
+  let high = i64(load(i32, os + axis_min + slot * 8 + 4))
+  if high <= low { return 0 }
+  let v = min(max(i64(value), low), high)
+  let scaled = (v - low) * 65534 / max(high - low, 1) - 32767
+  return i32(clamp(scaled, -32767, 32767))
+}
+
+/// Opens the first event device that is a gamepad by capability: EV_ABS with ABS_X and ABS_Y, EV_KEY with BTN_SOUTH.
+/// Steam Input's virtual pad (vendor 0x28de) is chosen over any other when present: with Steam running it owns the
+/// physical pad, so one path reads it.
+fn open_pad(host: Host, os: ptr) {
+  let open_ = host.sym("libc.so.6", "open")
+  let ioctl = host.sym("libc.so.6", "ioctl")
+  var chosen: i32 = -1
+  var chosen_index: u32 = 0
+  var steam = false
+  for i in 0..64 {
+    let path = os + pad_scan
+    // "/dev/input/event" then the index in decimal
+    store(u64, path, 0x706E692F7665642F)          // "/dev/inp"
+    store(u64, path + 8, 0x746E6576652F7475)      // "ut/event"
+    var at = path + 16
+    if i >= 10 {
+      store(u8, at, u8(48 + i / 10))
+      at = at + 1
+    }
+    store(u8, at, u8(48 + i % 10))
+    store(u8, at + 1, 0)
+    let fd = libc_open(open_, path, 0x80800, 0)   // O_RDONLY | O_NONBLOCK | O_CLOEXEC
+    if fd < 0 { continue }
+    let bits = os + pad_scan + 32
+    store(u64, bits, 0)
+    store(u64, bits + 8, 0)
+    var pad = false
+    // EVIOCGBIT(0, 8): the event types; EVIOCGBIT(EV_ABS, 8); EVIOCGBIT(EV_KEY, 96)
+    if libc_ioctl(ioctl, fd, 0x80084520, bits) >= 0 {
+      let types = load(u64, bits)
+      if (types & 0x8) != 0 and (types & 0x2) != 0 {
+        store(u64, bits, 0)
+        libc_ioctl(ioctl, fd, 0x80084523, bits)
+        let abs = load(u64, bits)
+        let keys = os + pad_scan + 48
+        for z in 0..12 {
+          store(u64, keys + u64(z) * 8, 0)
+        }
+        libc_ioctl(ioctl, fd, 0x80604521, keys)
+        let south = (load(u64, keys + 0x130 / 64 * 8) >> (0x130 % 64)) & 1
+        pad = (abs & 0x3) == 0x3 and south == 1
+      }
+    }
+    if pad {
+      let id = os + pad_scan + 160
+      libc_ioctl(ioctl, fd, 0x80084502, id)           // EVIOCGID: bus, vendor, product, version
+      let is_steam = load(u16, id + 2) == 0x28DE
+      if chosen < 0 or (is_steam and not steam) {
+        if chosen >= 0 { libc_close(load(ptr, os + fn_close), chosen) }
+        chosen = fd
+        chosen_index = u32(i)
+        steam = is_steam
+        continue
+      }
+    }
+    libc_close(load(ptr, os + fn_close), fd)
+  }
+  if chosen < 0 { return }
+  store(i32, os + pad_fd, chosen)
+  store(u32, os + pad_device, chosen_index)
+  // EVIOCGABS(axis): struct input_absinfo { value, minimum, maximum, ... } for ABS_X, ABS_Y, ABS_RX, ABS_RY
+  let info = os + pad_scan + 176
+  for a in 0..4 {
+    let axis = u64(if a >= 2 then a + 1 else a)
+    store(i32, info + 4, 0)
+    store(i32, info + 8, 0)
+    libc_ioctl(ioctl, chosen, 0x80184540 + axis, info)
+    store(i32, os + axis_min + u64(a) * 8, load(i32, info + 4))
+    store(i32, os + axis_min + u64(a) * 8 + 4, load(i32, info + 8))
+  }
+}
+
+export fn size(os: ptr) -> u64 { return (u64(load(u32, os + width)) << 32) | u64(load(u32, os + height)) }
+
+/// Asks the X server for a new window size, as a person dragging the frame would.
+export fn request_size(host: Host, os: ptr, width_: u32, height_: u32) -> u32 {
+  let values = stack(16)
+  store(u32, values, width_)
+  store(u32, values + 4, height_)
+  xcb_configure_window(load(ptr, os + fn_configure), load(ptr, os + conn), load(u32, os + window), 0x4 | 0x8, values)
+  xcb_flush(load(ptr, os + fn_flush), load(ptr, os + conn))
+  return 0
+}
+
+/// Destroys the window, closes the pad and disconnects.
+export fn close(host: Host, os: ptr) -> u32 {
+  let fd = load(i32, os + pad_fd)
+  if fd >= 0 {
+    libc_close(load(ptr, os + fn_close), fd)
+    store(i32, os + pad_fd, -1)
+  }
+  let c = load(ptr, os + conn)
+  if c == null { return 0 }
+  xcb_destroy_window(load(ptr, os + fn_destroy), c, load(u32, os + window))
+  xcb_flush(load(ptr, os + fn_flush), c)
+  xcb_disconnect(load(ptr, os + fn_disconnect), c)
+  store(ptr, os + conn, null)
+  return 0
+}
