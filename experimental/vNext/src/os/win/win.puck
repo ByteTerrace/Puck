@@ -50,6 +50,10 @@ foreign win64 {
   fn adapter(packet: ptr) -> i32
   fn capabilities(index: u32, flags: u32, out: ptr) -> u32
   fn get_state(index: u32, out: ptr) -> u32
+  fn nvidia_query(id: u32) -> ptr
+  fn nvidia_start() -> i32
+  fn nvidia_display(name: ptr, out: ptr) -> i32
+  fn nvidia_refresh(display: u32, out: ptr) -> i32
 }
 foreign c {
   fn proc(instance: ptr, name: ptr) -> ptr
@@ -92,6 +96,10 @@ const display: u64 = 320          // D3DKMT_GETSCANLINE: the adapter's handle, t
 const lines: u64 = 336         // u32: the lines of a whole refresh, and of them
 const blank: u64 = 340         // u32: those before the first that is shown
 const scan_fn: u64 = 344
+const varies: u64 = 352        // u64: whether that display refreshes when a frame comes, 1 or 0, asked once a second:
+const refresh_fn: u64 = 360    // NvAPI_Disp_GetVRRInfo, null where nobody can say,
+const nvidia: u64 = 368        // u32: the number NVIDIA's driver has for the display,
+const next_ask: u64 = 372      // u32: and when to ask again
 
 export fn vulkan(host: Host) -> ptr { return host.sym(library = "vulkan-1.dll", symbol = "vkGetInstanceProcAddr") }
 export fn surface_extension() -> ptr { return "VK_KHR_win32_surface" }
@@ -158,6 +166,8 @@ fn release_class(host: Host) {
   }
 }
 
+export fn windows() -> bool { return true }
+
 export fn open(host: Host, os: ptr, width: u32, height: u32, title: ptr, length: u32) -> u32 {
   if length > 32767 or load(u32, os + handle) != 0 { return 1 }
   let create = host.sym(library = "user32.dll", symbol = "CreateWindowExW")
@@ -191,6 +201,8 @@ export fn open(host: Host, os: ptr, width: u32, height: u32, title: ptr, length:
   store(ptr, os + monitor, null)
   store(u64, os + cycle, 0)
   store(u32, os + display, 0)
+  store(u64, os + varies, 0)
+  store(ptr, os + refresh_fn, null)
   store(ptr, os + tick, host.sym(library = "winmm.dll", symbol = "timeGetTime"))     // to the millisecond, as the stub's waits are (spec/abi.md §5)
   store(ptr, os + utf8, host.sym(library = "kernel32.dll", symbol = "WideCharToMultiByte"))
   store(ptr, os + get_caps, host.sym(library = "xinput1_4.dll", symbol = "XInputGetCapabilities"))
@@ -523,6 +535,7 @@ export fn pump(host: Host, os: ptr, ring: ptr) -> u32 {
     dispatch(at = load(ptr, os + dispatch_fn), msg = msg)
   }
   follow_display(host = host, os = os)
+  ask_varies(os = os)
   poll_pads(os = os)
   store(ptr, os + events, null)
   return wrap(u32(load(u64, ring + 8) - before))
@@ -659,11 +672,43 @@ fn follow_display(host: Host, os: ptr) {
   }
   store(u32, os + display, load(u32, opened + 64))
   store(u32, os + display + 4, load(u32, opened + 76))
+  find_driver(host = host, os = os, device = info + 40)
   store(u64, os + cycle, longest)
+}
+
+// Whether a display refreshes when a frame comes, only its driver says. With the fifo present mode the driver does that by itself, where the
+// player's settings allow it and nothing lies over the window. NVIDIA's says whether it does so now; Intel's (IGCL) and AMD's (ADL) only
+// whether the monitor could, and frames paced for a display that could and does not would miss a refresh every second or so. So theirs count
+// as fixed. Open: VK_EXT_present_timing has the same word for every driver (refreshInterval), once they offer it.
+fn find_driver(host: Host, os: ptr, device: ptr) {
+  let query = host.sym(library = "nvapi64.dll", symbol = "nvapi_QueryInterface")
+  if query == null { return }
+  let start = nvidia_query(at = query, id = 0x0150E828)            // NvAPI_Initialize
+  let find = nvidia_query(at = query, id = 0xAE457190)             // NvAPI_DISP_GetDisplayIdByDisplayName
+  let text = stack(40)
+  for i in 0..32 { store(u8, text + u64(i), u8(load(u16, device + u64(i) * 2) & 127)) }
+  if start == null or find == null or nvidia_start(at = start) != 0 { return }
+  if nvidia_display(at = find, name = text, out = os + nvidia) != 0 { return }
+  store(u32, os + next_ask, milliseconds(at = load(ptr, os + tick)))
+  store(ptr, os + refresh_fn, nvidia_query(at = query, id = 0xDF8FDA57))
+}
+
+// Once a second, for nothing says when it changes.
+fn ask_varies(os: ptr) {
+  let ask = load(ptr, os + refresh_fn)
+  let time = milliseconds(at = load(ptr, os + tick))
+  if ask == null or wrap(time - load(u32, os + next_ask)) >= 0x80000000 { return }
+  store(u32, os + next_ask, wrap(time + 1000))
+  let said = stack(24)                               // NV_GET_VRR_INFO_V1: its size and version, then bIsVRREnabled in bit 0
+  store(u32, said, 0x10018)
+  let now = nvidia_refresh(at = ask, display = load(u32, os + nvidia), out = said) == 0 and load(u32, said + 4) & 1 != 0
+  store(u64, os + varies, if now then 1 else 0)
 }
 
 fn forget_display(host: Host, os: ptr) {
   store(u64, os + cycle, 0)
+  store(u64, os + varies, 0)
+  store(ptr, os + refresh_fn, null)
   if load(u32, os + display) == 0 { return }
   adapter(at = host.sym(library = "gdi32.dll", symbol = "D3DKMTCloseAdapter"), packet = os + display)
   store(u32, os + display, 0)
@@ -672,7 +717,6 @@ fn forget_display(host: Host, os: ptr) {
 /// From the line the display is at (D3DKMTGetScanLine): a refresh begins with its blank, where images change, and its
 /// lines take equal times. Within the blank no line says how far it is, which is half a millisecond at most. DWM's
 /// timing would not do: on a 60 Hz display its count ran at 63.75 a second and its times lay 9 ms off (2026-12-19).
-/// Open: whether the refresh varies is not asked yet.
 export fn last_refresh(host: Host, os: ptr, out: ptr) -> bool {
   let takes = load(u64, os + cycle)
   let whole = u64(load(u32, os + lines))
@@ -683,6 +727,6 @@ export fn last_refresh(host: Host, os: ptr, out: ptr) -> bool {
   let gone = if load(u8, ask + 8) != 0 then 0 else u64(load(u32, ask + 12)) + u64(load(u32, os + blank))
   store(u64, out, wrap(host.now_ns() - wrap(min(gone, whole) * takes) / whole))
   store(u64, out + 8, takes)
-  store(u64, out + 16, 0)
+  store(u64, out + 16, load(u64, os + varies))
   return true
 }

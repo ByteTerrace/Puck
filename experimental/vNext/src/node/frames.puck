@@ -12,6 +12,7 @@ import Gpu
 import Os
 import Pacer
 import Presents
+import Refusals
 import Swapchains
 import Device
 
@@ -77,26 +78,40 @@ fn copy32(to: ptr, from: ptr) {
   }
 }
 
-/// Opens the window and Vulkan on it, on the platform thread before the others start. False with no display, or no GPU
-/// for it: if that is because the window is gone again, the ring says so, as it does later.
-export fn open(host: Host, a: &Area, ring: ptr) -> bool {
+/// Opens the window and Vulkan on it, on the platform thread before the others start, or says why not. If it is because
+/// the window is gone again, the ring says so, as it does later.
+export fn open(host: Host, a: &Area, ring: ptr) -> Refusals.Why {
   store(u64, address(a.title), 0x6B637570)         // "puck"
   if Os.open(host = host, os = address(a.os), width = 1280, height = 720, title = address(a.title), length = 4) != 0 {
     exchange(Window, address(a.opened), Window.failed)
-    return false
+    return Refusals.Why.no_window
   }
   // A synchronous size change during GPU open must reach the worker on the first pump.
   a.size_seen = Os.size(os = address(a.os))
-  if Gpu.open(host = host, g = &a.gpu, os = address(a.os)) != Device.Opened.ready {
+  let opened = Gpu.open(host = host, g = &a.gpu, os = address(a.os))
+  if opened != Device.Opened.ready {
     if ring != null { let moved = Os.pump(host = host, os = address(a.os), ring = ring) }
     let closed = Os.close(host = host, os = address(a.os))
     exchange(Window, address(a.opened), Window.failed)
-    return false
+    return why_not(opened = opened)
   }
   a.drawing = none
   exchange(u32, address(a.spare_free), 1)
   exchange(Window, address(a.opened), Window.open)
-  return true
+  return Refusals.Why.none
+}
+
+fn why_not(opened: Device.Opened) -> Refusals.Why {
+  match opened {
+    ready { return Refusals.Why.none }
+    no_loader { return Refusals.Why.no_vulkan }
+    no_instance { return Refusals.Why.no_instance }
+    no_surface { return Refusals.Why.no_surface }
+    no_device { return Refusals.Why.no_gpu }
+    no_objects { }
+    no_swapchain { return Refusals.Why.no_swapchain }
+  }
+  return Refusals.Why.gpu_refused
 }
 
 /// One step of the swapchain thread: the swapchains' worker step (it waits up to 2 ms to be asked), then the frame

@@ -7,6 +7,8 @@ interface Os platform {
   fn vulkan(host: Host) -> ptr
   /// The name of Vulkan's extension for a surface on this system.
   fn surface_extension() -> ptr
+  /// Whether the platform has windows at all. A node on one without runs its worlds and draws nothing.
+  fn windows() -> bool
   /// Opens a window with a title of `length` bytes, and the gamepad; 0 when the window opened.
   fn open(host: Host, os: ptr, width: u32, height: u32, title: ptr, length: u32) -> u32
   /// Makes the window's Vulkan surface, with the instance's vkGetInstanceProcAddr; 0 where it cannot be made.
