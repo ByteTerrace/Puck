@@ -25,7 +25,7 @@ their semantics. Regions have explicit merges so the same control flow maps to S
 | `snorm16` | stick axis, Vulkan SNORM (`spec/arithmetic.md` §2) |
 | `float16 float32` | IEEE floats are forbidden in `sim` and any `pure` function it reaches (`PIR08`). PIR accepts `float16`, but the interpreter lacks it, the x86-64 ABI rejects it (`PIR04`) and target 1 refuses it (`PIR11`). |
 | `ptr` | CPU address. Only `sim`, `present` and `node` may access memory through it. State never stores addresses. |
-| `Tx2 Tx3 Tx4` | 2-, 3- or 4-lane vectors of a scalar type |
+| `Tx2 Tx3 Tx4` | 2-, 3- or 4-lane vectors of a scalar type other than `ptr` |
 
 Memory layout follows `spec/layout.md` for `load` and `store`.
 

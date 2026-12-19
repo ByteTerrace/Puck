@@ -7,6 +7,7 @@ import Bytes
 import Cas
 import Identities
 import Records
+import Terminal
 import Texts
 import Views
 
@@ -164,12 +165,7 @@ fn promote_once() -> Records.Replaced {
   }
   let code = Records.replace(root = root, r = &r)
   if code != Records.Replaced.kept { return code }
-  let w = stack(Texts.Writer)
-  w.to = stack([u8; 96])
-  Texts.put(w = &w, text = "promoted the trial stub ")
-  Texts.put_hex(w = &w, bytes = r.active)
-  Texts.put(w = &w, text = "\n")
-  Os.out(bytes = address(w.to), count = w.used)
+  Terminal.say_name(before = "promoted the trial stub ", name = r.active, after = "\n")
   return code
 }
 
@@ -178,11 +174,9 @@ fn promote_once() -> Records.Replaced {
 fn boot_head(world: [u8; 32], head: [u8; 32]) -> bool {
   let boot = State(address(state)).boot
   if boot == null { return true }
-  for i in 0..Boots.Boot(boot).worlds bound 4294967295 {
-    let entry = &Boots.Entry(Boots.world(boot = boot, i = i))
-    if Identities.is_world(of = &entry.identity, id = address(world)) {
-      return entry.newer == head
-    }
+  let worlds = Boots.entries(boot = &Boots.Boot(boot))
+  for i in 0..length(worlds) bound 4294967295 {
+    if Identities.is_world(of = &worlds[i].identity, id = world) { return worlds[i].newer == head }
   }
   return true
 }
@@ -216,7 +210,7 @@ export fn save(body: ptr, from: [u8; 32], snapshot: [u8], wanted: ptr, name: &[u
   if s.saves == null { return Kept.refused }
   let told = s.told != 0
   let new = stack(Save)
-  Identities.world(of = &part.identity, out = address(new.world))
+  Identities.world(of = &part.identity, out = new.world)
   // A record that will not take it costs no write. A failed write may still have mended a missing object of an earlier save.
   var code = if Cas.can_save(root = s.root, id = new.world)
       then keep_checkpoint(world = new.world, from = from, name = new.world, how = Keeping.asked)
@@ -277,7 +271,7 @@ enum Place: u32 { newest = 0 unread = 1 none = 2 behind = 3 }
 fn place_of(new: &Save) -> Place {
   let r = stack(Records.Record)
   if not Records.read(root = State(address(state)).root, to = &r) { return Place.unread }
-  let i = Records.find(r = &r, id = address(new.world)) else { return Place.none }
+  let i = Records.find(r = &r, id = new.world) else { return Place.none }
   let now = &r.worlds[i] else { return Place.none }
   if now.newer == new.name { return Place.newest }
   return if now.older == new.name or now.aside == new.name then Place.behind else Place.none
@@ -323,7 +317,7 @@ fn refused_save() {
   Texts.put(w = &w, text = "refused REL35: the play could not be saved now (")
   Texts.put(w = &w, text = Bytes.given(p = Cas.failure()))
   Texts.put(w = &w, text = "); it goes on, and is saved again in a minute\n")
-  Os.out(bytes = address(w.to), count = w.used)
+  Terminal.written(w = &w)
 }
 
 // Replace loudly or quietly, or ask whether the record would take it.
@@ -334,7 +328,7 @@ fn keep_checkpoint(world: [u8; 32], from: [u8; 32], name: [u8; 32], how: Keeping
   let root = State(address(state)).root
   let r = stack(Records.Record)
   if not Records.read(root = root, to = &r) { return Kept.refused }
-  let i = Records.find(r = &r, id = address(world)) else { return Kept.unknown }
+  let i = Records.find(r = &r, id = world) else { return Kept.unknown }
   let now = &r.worlds[i] else { return Kept.unknown }
   let older = stack([u8; 32])
   older = now.older
@@ -390,7 +384,7 @@ fn is_whole(name: [u8; 32], world: [u8; 32]) -> bool {
   if open(name = name, to = &opened) != Cas.Result.good { return false }
   let bytes = address(opened.rest)
   let snapshot = stack([u8; 32])
-  let whole = Identities.is_checkpoint(bytes = bytes, count = length(opened.rest), id = address(world))
+  let whole = Identities.is_checkpoint(bytes = opened.rest, id = world)
   if whole { snapshot = Identities.Checkpoint(bytes).snapshot }
   Cas.drop(view = bytes)
   if not whole or open(name = snapshot, to = &opened) != Cas.Result.good { return false }
@@ -412,5 +406,5 @@ fn say_checkpoint(before: [u8], name: [u8; 32], world: [u8; 32], after: [u8]) {
   Texts.put(w = &w, text = " of world ")
   Texts.put_hex(w = &w, bytes = world[0..4])
   Texts.put(w = &w, text = after)
-  Os.out(bytes = address(w.to), count = w.used)
+  Terminal.written(w = &w)
 }

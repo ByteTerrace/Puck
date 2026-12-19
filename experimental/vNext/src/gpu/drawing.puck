@@ -90,13 +90,6 @@ export struct Block {
 
 // ---- digests and text
 
-fn digest_equal(a: ptr, b: ptr) -> bool {
-  for i in 0..4 {
-    if load(u64, a + u64(i) * 8) != load(u64, b + u64(i) * 8) { return false }
-  }
-  return true
-}
-
 // Appends a zero-terminated text to the 512-byte line at n; the new length (511 at most).
 fn put(line: ptr, n: u64, text: ptr) -> u64 {
   let at = min(n, 511)
@@ -438,9 +431,8 @@ fn pipeline_for(
 fn find(among: &Pipelines, pass: &Pass, how: u64, out: &Pipeline) -> bool {
   for i in 0..most_passes {
     if among.of[i].handle == 0 or among.of[i].how != how { continue }
-    if digest_equal(a = address(among.of[i].vertex), b = address(pass.vertex))
-        and digest_equal(a = address(among.of[i].fragment), b = address(pass.fragment)) {
-      Bytes.copy(to = address(out.vertex), from = address(among.of[i].vertex), count = size(Pipeline))
+    if among.of[i].vertex == pass.vertex and among.of[i].fragment == pass.fragment {
+      out = among.of[i]
       return true
     }
   }
@@ -818,9 +810,10 @@ fn snapshot(s: &Prepared, region: ptr, at: u64, into: ptr, copy: &Slot) {
 fn read_slot(s: &Prepared, region: ptr, i: u64, n: u64, into: ptr, copy: &Slot) -> Read {
   let slot = Presents.hold(region = region, i = i, n = n, count = s.fields)
   if slot == null { return Read.nothing }
-  let same = digest_equal(a = address(Presents.Slot(slot).schema), b = address(s.schema))
+  let same = Presents.Slot(slot).schema == s.schema
   if same {
-    Bytes.copy(to = into, from = Presents.before(slot = slot), count = shown_bytes(fields = s.fields))
+    let halves = Presents.halves(slot = slot, count = s.fields)
+    Bytes.copy(to = into, from = address(halves), count = length(halves))
     copy.previous = Presents.Slot(slot).flags & 1 != 0
     copy.tick = Presents.Slot(slot).tick
   }

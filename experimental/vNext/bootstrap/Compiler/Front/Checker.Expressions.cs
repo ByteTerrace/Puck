@@ -167,8 +167,40 @@ public sealed partial class Checker {
 
     // ---- literals
 
+    /// <summary>
+    /// Whether a decimal that nothing around it gives a type is a float here: in a pass, in a function that only passes call, and in one that
+    /// takes or gives floats and no fixed number.
+    /// </summary>
+    bool floats;
+
+    bool InFloats(FunctionSymbol f) => ForPasses.Contains(f.Name)
+        || f.Parameters.Select(p => p.Type).Append(f.Result).SelectMany(Numbers).ToList() is var all && all.Contains(Kind.Float32) && !all.Any(k => PType.Of(k).IsFixed);
+
+    static IEnumerable<Kind> Numbers(Ty t) => t switch {
+        Ty.View v => Numbers(v.Element),
+        Ty.Array a => Numbers(a.Element),
+        Ty.Record r => r.Members.SelectMany(m => Numbers(m.Type)),
+        Ty.Maybe m => Numbers(m.Of),
+        _ => t.Pir is { } p ? [p.Kind] : [],
+    };
+
+    HashSet<string>? forPasses;
+    /// <summary>The functions that nothing but a pass reaches, by the names that each item's text has.</summary>
+    HashSet<string> ForPasses => forPasses ??= OnlyPasses(module.Syntax);
+
+    static HashSet<string> OnlyPasses(Syntax module) {
+        static IEnumerable<string> Named(Syntax s) => s.Kind == SyntaxKind.Name ? [s.Text] : s.Nodes.SelectMany(Named);
+        var items = module.Nodes.Select(i => (i.Kind, Own: i.Kind == SyntaxKind.Function && !i.Has("export") && i.Declared is { } n ? i.TextOf(n) : null, Names: Named(i).ToHashSet())).ToList();
+        var reached = items.Where(i => i.Kind == SyntaxKind.Pass).SelectMany(i => i.Names).ToHashSet();
+        var mine = items.Where(i => i.Own is not null).ToList();
+        while (mine.Where(i => reached.Contains(i.Own!)).SelectMany(i => i.Names).Count(reached.Add) > 0) { }
+        reached.IntersectWith(mine.Select(i => i.Own!));
+        while (items.Where(i => i.Kind != SyntaxKind.Pass && (i.Own is null || !reached.Contains(i.Own))).SelectMany(i => i.Names).Count(reached.Remove) > 0) { }
+        return reached;
+    }
+
     /// <summary>The type a number takes when nothing around it says.</summary>
-    Ty Default(bool whole) => whole ? Ty.I32 : where == Where.Shader ? Ty.Float32 : Ty.Fixed64;
+    Ty Default(bool whole) => whole ? Ty.I32 : floats ? Ty.Float32 : Ty.Fixed64;
 
     Expr Number(Syntax s, Ty? want, bool negative) {
         var text = s.Text;
@@ -298,7 +330,7 @@ public sealed partial class Checker {
                     break;
                 }
             }
-            element ??= new Ty.Plain((where == Where.Shader ? Ty.Float32 : Ty.Fixed64).Pir!);
+            element ??= new Ty.Plain((floats ? Ty.Float32 : Ty.Fixed64).Pir!);
         }
         var parts = new List<Expr>();
         var lanes = 0;
@@ -336,7 +368,7 @@ public sealed partial class Checker {
     /// <summary>A checker that knows what this one does and reports to no one.</summary>
     Checker Quiet() {
         var quiet = new Checker(module.Syntax, new Diagnostics(), imports, module.Previous, null, broken, known) {
-            where = where, flow = flow.Clone(), wrapping = wrapping, reachesOs = reachesOs,
+            where = where, floats = floats, flow = flow.Clone(), wrapping = wrapping, reachesOs = reachesOs,
             ahead = failing is null ? null : [], failing = failing,
         };
         foreach (var (k, v) in declared) { quiet.declared[k] = v; }
@@ -716,9 +748,10 @@ public sealed partial class Checker {
     /// <summary>Whether what should be a place or a type rests on something refused, here or in the module it is of: that is told once.</summary>
     bool Unsaid(Syntax s) => s.Kind == SyntaxKind.Name ? locals.TryGetValue(s.Text, out var v) && v.Type.IsUnknown : Unwrapped(() => BindPlace(s, null)).Type.IsUnknown;
 
-    T Unwrapped<T>(Func<T> bind) {
+    T Unwrapped<T>(Func<T> bind) => WithWrapping(false, bind);
+    T WithWrapping<T>(bool wrap, Func<T> bind) {
         var saved = wrapping;
-        wrapping = false;
+        wrapping = wrap;
         var value = bind();
         wrapping = saved;
         return value;
@@ -726,7 +759,7 @@ public sealed partial class Checker {
 
     // ---- operators
 
-    Expr Unary(Syntax s, Ty? want) {
+    Expr Unary(Syntax s, Ty? want, bool saturate = false) {
         if (s.Nodes.Count == 0 || s.Operator is not { } op) {
             return UnknownValue;
         }
@@ -742,7 +775,7 @@ public sealed partial class Checker {
                 Turned(inner, Uses.Addresses);
                 return seen.Type.Writes ? passed.Type is Ty.View ? passed : View(seen.Type, After(seen.First, seen.At), seen.Length) : Bad("N011", s.Span, $"{seen.Type} only reads; leave out the '&'", Replace(s.Span, inner.Text));
             }
-            if (InMemory(inner) && passed is MemoryRead { Type: Ty.Record target } place) {
+            if ((InMemory(inner) || RootOf(inner).Kind == SyntaxKind.Invoke) && passed is MemoryRead { Type: Ty.Record target } place) {
                 if (place.Only) {
                     return Bad("N011", s.Span, $"'{inner.Text}' was reached through a view that only reads, and a reference writes", Stand(s.Span, inner.Text));
                 }
@@ -769,7 +802,9 @@ public sealed partial class Checker {
             return Bad("T006", s.Span, $"'-' takes a number, and this is {a.Type}", Replace(s.Span, inner.Text));
         }
         if (t.IsInt) {
-            return Arithmetic(Arith.Sub, Constant(new Ty.Plain(t.Element), 0), a, inner.Span, inner.Span, s.Span, Mode.Proved);
+            var zero = Constant(new Ty.Plain(t.Element), 0);
+            if (saturate && !t.IsSigned) return Least(s, Arith.Min, a, zero, inner, inner);
+            return Arithmetic(Arith.Sub, zero, saturate ? Symmetric(a, inner) : a, inner.Span, inner.Span, s.Span, Mode.Proved);
         }
         if (a is Literal c && t.IsFixed) {
             return Fixeds(a.Type, c.Lanes.Select(x => Formats.Fixed.Neg(t.Kind, (long)Literals.Value(t.Element, x))));
@@ -846,7 +881,7 @@ public sealed partial class Checker {
         if (a.Type.IsUnknown || b.Type.IsUnknown) {
             return UnknownValue;
         }
-        if (Entire(a) is not null && cmp is (Cmp.Eq or Cmp.Ne)) {
+        if (Lies(a) && cmp is (Cmp.Eq or Cmp.Ne)) {
             return Alike(cmp == Cmp.Eq, a, b, s);
         }
         if (a.Type != b.Type) {

@@ -1,4 +1,5 @@
 /// What this processor has: what all our code is made for (spec/abi.md §1), and what some of it uses where it is there.
+/// Raw for the cell that keeps the answer: asking costs more than hashing a name does, above all in a virtual machine.
 raw module Cpu
 
 /// What a processor may have beyond what all code needs.

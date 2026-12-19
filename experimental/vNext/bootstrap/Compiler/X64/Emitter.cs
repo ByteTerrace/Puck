@@ -270,9 +270,12 @@ public sealed partial class Emitter {
                 if (!Follows(i, o.Number)) {
                     a.Jump(labels[o.Number]);
                 }
-            } else if (o is { Code: Code.JumpUnless } && o.Kind != Kind.Float32 && Next(i) is var j && f.Operations[j].Code == Code.Jump && Follows(j, o.Number)) {
-                // It would jump over a jump: one to there, where the condition holds, does for both.
-                a.Jump(Compared(now = o), labels[f.Operations[j].Number]);
+            } else if (o is { Code: Code.JumpUnless } && o.Kind != Kind.Float32 && Next(i) is var j && f.Operations[j] is { Code: Code.Jump, Number: var there } && (Follows(j, o.Number) || a.Bound(labels[there]))) {
+                // It would jump over a jump: one to there, where the condition holds, does for both. Back to a loop's head it is the one jump of each turn.
+                a.Jump(Compared(now = o), labels[there]);
+                if (!Follows(j, o.Number)) {
+                    a.Jump(labels[o.Number]);
+                }
                 i = j;
             } else {
                 One(o);
@@ -774,6 +777,9 @@ public sealed partial class Emitter {
         if (In(y, d) && !Is(x, d)) {
             if (Commutes(o.Arith)) {
                 (x, y) = (y, x);
+            } else if (o.Arith == Arith.Sub && Is(y, d) && x.IsConstant && Small(x.Constant)) {
+                a.Negate(d);
+                (o, x, y) = (o.With([y, x], arith: Arith.Add), y, x);
             } else {
                 d = Rax;
             }
@@ -931,10 +937,12 @@ public sealed partial class Emitter {
     void Saturate(Operation o) {
         var (x, y, k) = (o.Uses[0], o.Uses[1], o.Kind);
         var (low, high) = Limits(k);
-        Into(Rax, x);
+        // A 128-bit product is made in rdx:rax, and what y still reads is not written first.
+        var d = k == Kind.U64 && o.Arith == Arith.Mul || In(y, Target(o.Defines[0], Rax)) && !Is(x, Target(o.Defines[0], Rax)) ? Rax : Target(o.Defines[0], Rax);
+        Into(d, x);
         if (k.Size == 8 && Selector.Signed(k)) {
             // On overflow the exact result has the sign of x for + and -, and of x × y for ×.
-            a.Move(R10, Rax);
+            a.Move(R10, d);
             if (o.Arith == Arith.Mul) {
                 With(Alu.Xor, R10, y);
             }
@@ -942,34 +950,37 @@ public sealed partial class Emitter {
             a.Move(R11, (ulong)long.MaxValue);
             a.Arith(Alu.Xor, R10, R11);
             if (o.Arith == Arith.Mul) {
-                a.Multiply(Rax, Read(y, R11));
+                a.Multiply(d, Read(y, R11));
             } else {
-                With(o.Arith == Arith.Add ? Alu.Add : Alu.Sub, Rax, y);
+                With(o.Arith == Arith.Add ? Alu.Add : Alu.Sub, d, y);
             }
-            a.Select(Cc.Overflow, Rax, R10);
+            a.Select(Cc.Overflow, d, R10);
+        } else if (o.Arith == Arith.Sub && !Selector.Signed(k) && y is { IsConstant: true, Constant: 1 }) {
+            a.Arith(Alu.Sub, d, 1);
+            a.Arith(Alu.Adc, d, 0);
         } else if (o.Arith == Arith.Sub && !Selector.Signed(k)) {
             a.Zero(R10);
-            With(Alu.Sub, Rax, y);
-            a.Select(Cc.Below, Rax, R10);
+            With(Alu.Sub, d, y);
+            a.Select(Cc.Below, d, R10);
         } else if (k == Kind.U64) {
             a.Move(R10, ulong.MaxValue);
             if (o.Arith == Arith.Mul) {
                 a.MultiplyWide(Read(y, R11), false);
-                a.Select(Cc.Overflow, Rax, R10);
+                a.Select(Cc.Overflow, d, R10);
             } else {
-                With(Alu.Add, Rax, y);
-                a.Select(Cc.Below, Rax, R10);
+                With(Alu.Add, d, y);
+                a.Select(Cc.Below, d, R10);
             }
         } else {
             // 32 bits and less are exact in 64: limit the exact result.
             if (o.Arith == Arith.Mul) {
-                a.Multiply(Rax, Read(y, R10));
+                a.Multiply(d, Read(y, R10));
             } else {
-                With(o.Arith == Arith.Add ? Alu.Add : Alu.Sub, Rax, y);
+                With(o.Arith == Arith.Add ? Alu.Add : Alu.Sub, d, y);
             }
-            Limit(Rax, low, high, Selector.Signed(k));
+            Limit(d, low, high, Selector.Signed(k));
         }
-        Write(o.Defines[0], Rax);
+        Write(o.Defines[0], d);
     }
 
     /// <summary>Holds a register between two bounds, through r10.</summary>
@@ -1068,11 +1079,10 @@ public sealed partial class Emitter {
         }
         var d = Target(o.Defines[0], Rax);
         if (o.UnaryOp == UnaryOp.Abs) {
-            Into(Rax, o.Uses[0]);
-            a.Move(R10, Rax);
+            Into(d, o.Uses[0]);
+            a.Move(R10, d);
             a.Negate(R10);
-            a.Select(Cc.NoSign, Rax, R10);
-            d = Rax;
+            a.Select(Cc.NoSign, d, R10);
         } else if (o.UnaryOp == UnaryOp.Bswap) {
             Into(d, o.Uses[0]);
             a.SwapBytes(d, Math.Max(4, o.Kind.Size));
@@ -1248,19 +1258,11 @@ public sealed partial class Emitter {
             a.Test(Rax, Rax);
             a.Jump(Cc.Sign, over);
         }
-        var keep = a.NewLabel();
-        var up = a.NewLabel();
-        a.Arith(Alu.Add, Rdx, Rdx);                    // twice the remainder: under 2^64, since y's magnitude is at most 2^63
-        a.Arith(Alu.Cmp, Rdx, R11);
-        a.Jump(Cc.Below, keep);
-        a.Jump(Cc.Above, up);
-        a.Move(Rdx, Rax);
-        a.And32(Rdx, 1);
-        a.Arith(Alu.Add, Rax, Rdx);
-        a.Jump(keep);
-        a.Bind(up);
-        a.Arith(Alu.Add, Rax, 1);
-        a.Bind(keep);
+        // Up where twice the remainder, and one more when the quotient is odd, is past y's magnitude. It is under 2^64, since that is at most 2^63.
+        a.BitTest(Rax, 0);
+        a.Arith(Alu.Adc, Rdx, Rdx);
+        a.Arith(Alu.Cmp, R11, Rdx);
+        a.Arith(Alu.Adc, Rax, 0);
         if (narrow) {
             a.Move(Rdx, int.MaxValue);
             a.Arith(Alu.Cmp, Rax, Rdx);
@@ -1292,6 +1294,7 @@ public sealed partial class Emitter {
             ToFloat(o);
             return;
         }
+        var d = o.ConvertOp is ConvertOp.Floor or ConvertOp.Wrap or ConvertOp.Narrow ? Target(o.Defines[0], Rax) : Rax;
         switch (o.ConvertOp) {
             case ConvertOp.Raw:
                 Into(Rax, x);
@@ -1377,29 +1380,32 @@ public sealed partial class Emitter {
                 break;
             }
             case ConvertOp.Floor:
-                Into(Rax, x);
-                a.Shifted(Shift.ArithmeticRight, Rax, Fixed.Bits(from));
+                Into(d, x);
+                a.Shifted(Shift.ArithmeticRight, d, Fixed.Bits(from));
                 break;
             case ConvertOp.Wrap:
-                Into(Rax, x);
-                Normalize(Rax, to);
+                if (to.Size < 8) {
+                    a.Extend(d, Read(x, d), to.Size, Selector.Signed(to));
+                } else {
+                    Into(d, x);
+                }
                 break;
             case ConvertOp.Narrow when to == Kind.Fixed32:
-                Into(Rax, x);
-                Limit(Rax, -int.MaxValue, int.MaxValue, true);
+                Into(d, x);
+                Limit(d, -int.MaxValue, int.MaxValue, true);
                 break;
             default: {
                 var (low, high) = Limits(to);
-                Into(Rax, x);
+                Into(d, x);
                 if (from is Kind.U64) {
-                    Limit(Rax, 0, high, false);
+                    Limit(d, 0, high, false);
                 } else {
-                    Limit(Rax, low, Math.Min(high, long.MaxValue), true);
+                    Limit(d, low, Math.Min(high, long.MaxValue), true);
                 }
                 break;
             }
         }
-        Write(o.Defines[0], Rax);
+        Write(o.Defines[0], d);
     }
 
     void ToFloat(Operation o) {
