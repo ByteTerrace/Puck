@@ -9,6 +9,7 @@ import Plan
 import Sha256
 import Cpu
 import Bytes
+import Boots
 import Http
 import Gates
 
@@ -16,7 +17,7 @@ import Gates
 const interface: [u8; 32] = (35, 178, 160, 81, 211, 24, 15, 225, 194, 146, 188, 209, 107, 53, 165, 245, 156, 87, 229, 213, 188, 128, 101, 27, 68, 26, 55, 88, 105, 51, 32, 85)
 
 // state: 0 the store's root (ptr), 8 sealed (u32), 16 the handle table (ptr, 256 entries of 16 bytes), 24 the next
-// node plan (ptr, 32 bytes), 32 the channel server's a.b.c.d:port (ptr, null if none).
+// node plan (ptr, 32 bytes), 32 the channel server's a.b.c.d:port (ptr, null if none), 40 the boot during run (ptr).
 cell state
 
 // run: 0 the mapping running (ptr), 8 its entry block in the arena (ptr), 16 its entry code index (u32), 20 the generation
@@ -583,6 +584,19 @@ fn promote_once() -> u32 {
 // 28 quit: the quit cell (Os.quit_cell), its word set by the OS's ways of asking a process to end.
 fn quit() -> ptr { return Os.quit_cell() }
 
+// Only a publisher may read this pointer: run waits for it. A cancelled save can outlive run.
+export fn set_boot(boot: ptr) { store(ptr, address(state) + 40, boot) }
+
+// A run can set aside only the head it was given. A new child of the same parent belongs to another copy.
+fn given(world: ptr, head: ptr) -> bool {
+  let boot = load(ptr, address(state) + 40)
+  if boot == null { return true }
+  for i in 0..Boots.worlds(&Boots.Boot(boot)) bound 4294967295 {
+    if Bytes.equal(address(Boots.Entry(Boots.world(boot, i)).world), world, 32) { return Bytes.equal(Boots.checkpoint(boot, i), head, 32) }
+  }
+  return true    // a bare plan can run without boot worlds
+}
+
 // 29 checkpoint: digest, the checkpoint of an installed world whose run resumed after from (zeros: at its genesis), into the world's line of
 // the install record (spec/release.md §4), and the record replaced atomically; 0 ok, 1 no record or it could not be written, 2 no world line
 // has that WorldId (a replay's world keeps none), 3 the line has a checkpoint that this run did not continue, and stays.
@@ -733,14 +747,13 @@ fn keep_checkpoint(world: ptr, from: ptr, digest: ptr, how: Keeping) -> u32 {
       if continues {
         Bytes.copy(names + 32, from, 32)
         Bytes.copy(names + 64, had + 64, 32)
-        if Bytes.equal(had, digest, 32) and not Bytes.equal(had, from, 32) {
-          // The run went on from the older one and came to the very checkpoint that was refused, which the store has mended.
-          continues = Bytes.equal(had + 32, from, 32)
-        } else if not Bytes.equal(had, from, 32) {
-          // The run went on from the older one, for the newer one was refused: that one is set aside.
-          continues = Bytes.equal(had + 32, from, 32)
-          Bytes.copy(dropped, had + 64, 32)
-          Bytes.copy(names + 64, had, 32)
+        if not Bytes.equal(had, from, 32) {
+          continues = Bytes.equal(had + 32, from, 32) and (how == Keeping.asked or given(world, had))
+          // Coming to the very same checkpoint mends it in place.
+          if not Bytes.equal(had, digest, 32) {
+            Bytes.copy(dropped, had + 64, 32)
+            Bytes.copy(names + 64, had, 32)
+          }
         }
       }
     }

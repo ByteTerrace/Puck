@@ -174,11 +174,12 @@ the rule, whatever the node does:
 | The run resumed from | The line becomes |
 |---|---|
 | the newer | the new one, the newer, and what was aside |
-| the older, the newer being damaged or refused | the new one, the older, and the newer set aside |
+| the older, the newer being the one refused at boot | the new one, the older, and the newer set aside |
 | the older, and it came to the very checkpoint that was damaged | as it was: storing it mended it |
 | genesis, and the world has no line | the new one |
 | anything else | as it was: `REL34`, with the new one in the store alone |
 
+A new checkpoint another copy wrote from the same parent was never refused at this boot. It keeps its place (`REL34`).
 The place aside holds one, so a later one takes it. The one that leaves is looked at once more, and the log names it and says whether it was still
 damaged or missing, or whole after all; the store still has it. Laws `stub/checkpoint-continues`,
 `stub/checkpoint-unreadable`, and `stub/world-hundred`: a world resumed a hundred times with failures thrown in.

@@ -82,7 +82,7 @@ public sealed unsafe class StubCode : IDisposable {
     /// <summary>The stub's modules but its entry, for a law that enters one of them alone.</summary>
     internal static IReadOnlyList<Pir.Module> AllModules => Modules.Value;
 
-    static Func<Native> Linked(IReadOnlyList<Pir.Module> modules) => Native.Linked(modules, ["table", "begin", "Cas.open_object", "Cas.drop", "Cas.keep", "Cas.put", "Cas.failure", "Pool.init", "Map.map", "Map.unmap", "Map.export_address", "Os.release"]);
+    static Func<Native> Linked(IReadOnlyList<Pir.Module> modules) => Native.Linked(modules, ["table", "begin", "set_boot", "Cas.open_object", "Cas.drop", "Cas.keep", "Cas.put", "Cas.failure", "Pool.init", "Map.map", "Map.unmap", "Map.export_address", "Os.release"]);
     readonly Native code;
     readonly nint directory;
 
@@ -419,6 +419,7 @@ public sealed unsafe class NodeHost : IDisposable {
         var record = boot.Encode();
         var at = Marshal.AllocHGlobal(record.Length + 8);
         Marshal.Copy(record, 0, at, record.Length);
+        stub.Call("set_boot", at);
         live = 1;
         main = new Thread(() => {
             Guard(() => result = (uint)Enter.Puck(Export(plan.RunOrdinal), table, Block, at));
