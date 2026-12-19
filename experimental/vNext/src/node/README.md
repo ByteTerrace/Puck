@@ -5,8 +5,10 @@ The node runs worlds: it is the plan the stub starts (`spec/abi.md` §1), writte
 while it runs, and publishes what a frame reads.
 
 Before calling any host entry the node compares the HostTable header with `puckc`'s `host_interface_hash`.
-It calls `host.ready()` once after every world requested at boot has completed a tick. An empty boot, a refused
-world or an empty recording leaves a trial unpromoted. The device ring has capacity 1024 before `events()` exposes it.
+It calls `host.ready()` once every world requested at boot has completed a tick, skipping worlds whose saves are both
+missing or damaged by hash (`spec/release.md` §4); when every boot world has lost saves, it waits five seconds after
+the last verdict. An empty boot, any other refused world or an empty recording leaves a trial unpromoted. The device
+ring has capacity 1024 before `events()` exposes it.
 
 | Module | What it does |
 |---|---|
@@ -94,8 +96,8 @@ the same ring. The platform keeps pumping while the frame finishes its last pres
 worker stops. It closes the GPU before destroying the window. The tick thread waits for both the platform
 and the worker to finish before returning to the stub.
 
-On Linux a lost X connection (the server ended it, or died) is a window close too: the log says so in one line, the worlds keep
-their checkpoints and `run` returns 0 (`step4/x-gone`).
+On Linux a window that another client destroys, or whose X connection is lost (the server ended it, or died), even while it opens,
+is a window close too: the log says so in one line, the worlds keep their checkpoints and `run` returns 0 (`step4/x-gone`).
 
 ## What other threads call
 

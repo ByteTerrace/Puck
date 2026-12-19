@@ -100,7 +100,7 @@ public static unsafe partial class GpuCallLaws {
         }
         var (program, schema, region, area) = (s.Serve(slice), s.Room(Plans.Slice.PresentSchema.Bytes), Region(s), s.Room((int)s.Call("Frames", "room")));
         Publish(region, 1);
-        Assert.Equal(1L, s.Call("Frames", "open", s.Table, area) & 1, "open");
+        Assert.Equal(1L, s.Call("Frames", "open", s.Table, area, 0) & 1, "open");
         long Frame() => s.Call("Frames", "frame", s.Table, area, 1, region, schema, program, 16, 60, 0);
         Frame();
         s.Apart(() => s.Call("Frames", "swapchain", s.Table, area));
@@ -372,7 +372,7 @@ public static unsafe partial class GpuCallLaws {
             "vkAllocateCommandBuffers", "vkCreateSemaphore", "vkCreateFence", "vkGetPhysicalDeviceSurfaceCapabilitiesKHR", "vkCreateSwapchainKHR", "vkGetSwapchainImagesKHR", "vkCreateImageView" }) {
             using var s = new GpuStandIn(new()) { Fail = call, After = call == "vkCreateFence" ? 34 : 0 };
             var area = s.Room((int)s.Call("Frames", "room"));
-            Assert.Equal(0L, s.Call("Frames", "open", s.Table, area) & 1, $"opening fails at {call}");
+            Assert.Equal(0L, s.Call("Frames", "open", s.Table, area, 0) & 1, $"opening fails at {call}");
             Assert.Equal(0, s.Objects, $"release everything after {call}");
             int Count(string name) => s.Lines.Count(l => l.StartsWith(name + "(", StringComparison.Ordinal));
             Assert.Equal(call == "vkCreateInstance" ? 0 : 1, Count("vkDestroyInstance"), $"instance after {call}");

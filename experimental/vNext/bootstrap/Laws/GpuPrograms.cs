@@ -264,7 +264,7 @@ public static class GpuPrograms {
             (depth, budget) = (0, most);
             Block(most);
             end();
-            all.Append($"\nfn @{name}({parameters}) -> ({string.Join(", ", results)}) effect {(rng.Next(2) == 0 ? "gpu" : "pure")} {{\n").Append(sb).Append("}\n");
+            all.Append($"\nfn @{name}({parameters}) -> ({string.Join(", ", results)}) effect {(rng.Next(2) == 0 ? "gpu" : "floats")} {{\n").Append(sb).Append("}\n");
         }
 
         /// <summary>The program's results: every value at hand goes into one lane of them, each turned before the next comes in, so that none cancels.</summary>
@@ -294,7 +294,7 @@ public static class GpuPrograms {
         }
 
         public string Program() {
-            // Pure helpers first, for a pure function calls no gpu one.
+            // Helpers of floats first, for one of them calls no gpu function.
             for (var h = rng.Next(3); h > 0; h--) {
                 scope.Clear();
                 var (ps, rs) = (Types(1, 5), Types(1, 3));
@@ -303,7 +303,7 @@ public static class GpuPrograms {
                 Function($"{name}_{h}", string.Join(", ", names.Select((n, i) => $"%{n}: {ps[i]}")), rs, 10, () => Line(End("return", rs)));
                 helpers.Add(($"{name}_{h}", ps, rs));
             }
-            var made = all.ToString().Replace("effect gpu", "effect pure", StringComparison.Ordinal);
+            var made = all.ToString().Replace("effect gpu", "effect floats", StringComparison.Ordinal);
             all.Clear().Append(made);
             scope.Clear();
             scope.AddRange(Parameters.Split(", ").Select(p => p[1..].Split(": ")).Select(p => (p[0], p[1])));

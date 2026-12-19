@@ -207,7 +207,7 @@ public static partial class StubLaws {
     /// The longest head there is, 1 MiB of object lines and the most worlds a head lists, under a signature nobody made, is read and refused (REL14) in no more than
     /// the time its bytes take, for a stub reads it whole before it can know who signed it; and one whose object is a role's too is refused.
     /// </summary>
-    [Law("stub/longest-head", Slow = true)]
+    [Law("stub/longest-head", Alone = true, Slow = true)]
     public static void LongestHead() => LongestHeadAsync().GetAwaiter().GetResult();
 
     static async Task LongestHeadAsync() {

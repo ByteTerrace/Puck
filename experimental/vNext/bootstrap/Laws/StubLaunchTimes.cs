@@ -9,7 +9,7 @@ public static partial class StubLaws {
     /// request, to the node's first line, and to the end. A record, for a channel on this machine; the bar is that a launch with nothing new has
     /// its node running within two seconds, whatever else the machine does.
     /// </summary>
-    [Law("stub/launch-times", Slow = true, Most = 112)]
+    [Law("stub/launch-times", Alone = true, Slow = true)]
     public static void LaunchTimes() => LaunchTimesAsync().GetAwaiter().GetResult();
 
     static async Task LaunchTimesAsync() {

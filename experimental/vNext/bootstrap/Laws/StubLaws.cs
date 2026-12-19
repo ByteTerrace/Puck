@@ -58,22 +58,19 @@ public static partial class StubLaws {
     /// <summary>The laws' stub's sources for this machine, for a law that enters its modules in process.</summary>
     internal static IEnumerable<string> Sources => StubFiles(Windows ? ExecutablePlatform.Windows : ExecutablePlatform.Linux);
 
-    // A cold link compiles std, both store readers and this OS's bindings together: up to 60 MiB, of which it keeps 8.
-    const int LinkMost = 96;
-
     /// <summary>The same unsigned program goes to SignTool, the release tool and Defender.</summary>
-    internal static readonly Shared<byte[]> OwnerStub = new("the release's Windows stub", () =>
-        StubBytes(ExecutablePlatform.Windows, RootModule(Convert.FromHexString(ReleaseToolLaws.OwnerRoot))), LinkMost);
+    internal static readonly Lazy<byte[]> OwnerStub = new(() =>
+        StubBytes(ExecutablePlatform.Windows, RootModule(Convert.FromHexString(ReleaseToolLaws.OwnerRoot))));
 
     /// <summary>The stub for this machine, linked once by 'puckc link' as a person would.</summary>
-    static readonly Shared<string> Linked = new("the stub, linked", () => Link("program", StubFiles(Windows ? ExecutablePlatform.Windows : ExecutablePlatform.Linux)), LinkMost);
+    static readonly Lazy<string> Linked = new(() => Link("program", StubFiles(Windows ? ExecutablePlatform.Windows : ExecutablePlatform.Linux)));
 
     /// <summary>The release after it: the same root with one more byte compiled in, the release's number, and on Windows its version.</summary>
-    static readonly Shared<string> LinkedNext = new("the next release's stub, linked", () => {
+    static readonly Lazy<string> LinkedNext = new(() => {
         var root = Path.Combine(Fresh("next-root"), "root.puck");
         File.WriteAllText(root, RootModule([.. Convert.FromHexString(Releases.Root), 2]));
         return Link("program-next", ReleaseFiles(Windows ? ExecutablePlatform.Windows : ExecutablePlatform.Linux).Where(f => Path.GetFileName(f) != "root.puck").Append(root), "0.0.2.0");
-    }, LinkMost);
+    });
 
     static string Link(string name, IEnumerable<string> files, string version = "0.0.1.0") {
         var dir = Fresh(name);
@@ -200,7 +197,7 @@ public static partial class StubLaws {
     /// ws2_32, bcrypt, the synchronization API set (WaitOnAddress) and winmm (timeBeginPeriod, without which a wait of 4 ms
     /// takes 16: os-win/waits) on Windows, libc on Linux. No .NET and no other C runtime.
     /// </summary>
-    [Law("stub/links", Most = 112)]  // both stubs linked and compared
+    [Law("stub/links")]
     public static void Links() {
         foreach (var (platform, libraries) in new[] { (ExecutablePlatform.Windows, "api-ms-win-core-synch-l1-2-0.dll bcrypt.dll kernel32.dll winmm.dll ws2_32.dll"), (ExecutablePlatform.Linux, "libc.so.6") }) {
             var root = Src;
@@ -710,7 +707,7 @@ public static partial class StubLaws {
     /// still use stays and is counted; the call after that thread was quiescent unmaps it and the count is 0; and so it ends when
     /// plans are retired while other threads are in reclaim, where the count never falls below 0.
     /// </summary>
-    [Law("stub/retired-count")]
+    [Law("stub/retired-count", Alone = true)]
     public static unsafe void RetiredCount() {
         var (a, b) = (Compile("module WorldA\nexport fn seven() -> u32 { return 7 }\n"), Compile("module WorldB\nexport fn eight() -> u32 { return 8 }\n"));
         var (imageA, imageB) = (ImageOf(a, "WorldA"), ImageOf(b, "WorldB"));
@@ -1084,7 +1081,7 @@ public static partial class StubLaws {
     }
 
     /// <summary>The selector for this machine, linked once by 'puckc link' as a person would.</summary>
-    static readonly Shared<string> LinkedSelector = new("the selector, linked", () => {
+    static readonly Lazy<string> LinkedSelector = new(() => {
         var dir = Fresh("selector-program");
         var path = Path.Combine(dir, Windows ? "selector.exe" : "selector");
         string[] args = ["link", Path.Combine(Src, "std"), Path.Combine(Src, "stub", "gates.puck"), Path.Combine(Src, "stub", "cas.puck"), Path.Combine(Src, "stub", "http.puck"),
@@ -1651,7 +1648,7 @@ public static partial class StubLaws {
     /// hash formulas, which node/golden-trace checks in process; real plan hashes move with every compiler change, so the
     /// real stub is checked against the model, and M2 across machines compares the machines with each other and with it.
     /// </summary>
-    [Law("stub/play-trace", Slow = true, Within = 120)]   // 600 ticks at 60 a second, twice: 20 s
+    [Law("stub/play-trace", Alone = true, Slow = true, Within = 120)]   // 600 ticks at 60 a second, twice: 20 s
     public static void PlayTrace() {
         var (first, constant) = (Slices.First.Worlds.Single(), Slices.Constant.Worlds.Single());
         var root = Path.Combine(Fresh("play-trace"), "store");
@@ -1672,12 +1669,10 @@ public static partial class StubLaws {
         }
         string Line(NodeLaws.Seen s) => $"world slice {id}: tick {s.Tick} chain {s.Chain} state {s.State}";
         var plain = Ticks();
-        (string, string)[] made = [("node plan", NodeLaws.Product.Plan.Hash.ToString()), ("stub", Hex(Digest.Of(File.ReadAllBytes(Linked.Value)))), ("recording", Hex(Digest.Of(tape)))];
         List<string> Model(params NodeLaws.Leg[] legs) => [.. NodeLaws.Model(Slice.World, recording, legs).Skip(1).Select(Line)];
-        M2.Held($"slice-{first.Plan.Hash}", "stub/play-trace", Model(new NodeLaws.Leg(0, first, "0.004")), plain, said, [("world plan", first.Plan.Hash.ToString()), .. made]);
+        M2Replay.Same(Model(new NodeLaws.Leg(0, first, "0.004")), plain, said);
         var switched = Ticks("--switch", Trace.SwitchAt.ToString(System.Globalization.CultureInfo.InvariantCulture), Hex(constant.Plan.Hash));
-        M2.Held($"slice-{first.Plan.Hash}-switch{Trace.SwitchAt}-{constant.Plan.Hash}", "stub/play-trace", Model(new NodeLaws.Leg(0, first, "0.004"), new NodeLaws.Leg(Trace.SwitchAt, constant, "0.006")), switched, said,
-            [("world plan", first.Plan.Hash.ToString()), ("switch", $"{Trace.SwitchAt} {constant.Plan.Hash}"), .. made]);
+        M2Replay.Same(Model(new NodeLaws.Leg(0, first, "0.004"), new NodeLaws.Leg(Trace.SwitchAt, constant, "0.006")), switched, said);
     }
 
     /// <summary>Puts a release of a node and the slice's world in a store, and the install record that has it.</summary>

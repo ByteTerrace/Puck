@@ -231,7 +231,7 @@ public static class NodeAdmissionLaws {
         }
     }
 
-    [Law("node/trial", Slow = true)]
+    [Law("node/trial", Alone = true, Slow = true)]
     public static void Trial() {
         using var store = new StoreDirectory();
         store.Put(Node.Products.Concat(Slices.First.Products));

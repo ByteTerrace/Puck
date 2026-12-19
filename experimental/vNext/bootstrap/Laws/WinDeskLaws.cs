@@ -10,7 +10,7 @@ public static class WinDeskLaws {
     static string Seen(WinDesk desk, int from = 0) => string.Join(" ", desk.Events.Skip(from).Where(e => e is not { Kind: 5, Code: 0 } and not { Kind: 7 }));
     static string Last(WinDesk desk) => string.Join(" | ", desk.Log.TakeLast(8));
 
-    [Law("os-win/pad", Slow = true)]
+    [Law("os-win/pad", Alone = true, Slow = true)]
     public static void Pad() {
         using var desk = WinDesk.Watch();
         for (var round = 0; round < 2; round++) {
@@ -34,7 +34,7 @@ public static class WinDeskLaws {
         desk.Close();
     }
 
-    [Law("os-win/keys", Slow = true)]
+    [Law("os-win/keys", Alone = true, Slow = true)]
     public static void Keys() {
         using var desk = WinDesk.Watch();
         desk.Activate();
@@ -52,7 +52,7 @@ public static class WinDeskLaws {
     }
 
     // spec/input.md §7 times events in milliseconds. GetTickCount64 moves in steps of 10 to 16.
-    [Law("os-win/times", Slow = true)]
+    [Law("os-win/times", Alone = true, Slow = true)]
     public static void Times() {
         using var desk = WinDesk.Watch();
         desk.Activate();
@@ -70,7 +70,7 @@ public static class WinDeskLaws {
     }
 
     /// <summary>The cycle of the display the window is on. DWM's own rate is the other witness, where the desk has one monitor.</summary>
-    [Law("os-win/display", Slow = true)]
+    [Law("os-win/display", Alone = true, Slow = true)]
     public static void Display() {
         using var desk = WinDesk.Watch();
         Assert.True(desk.Wait(() => desk.Log.Any(l => l.StartsWith("display ", StringComparison.Ordinal)), 5000), $"Os answers; the log: {Last(desk)}");
@@ -86,7 +86,7 @@ public static class WinDeskLaws {
 
     // Windows gives a thread with a window others of its own, for input methods, and posts to them. A pump that asks for its own
     // window's messages alone leaves theirs in the queue, which holds 10,000: then nothing more can be posted to the thread.
-    [Law("os-win/companions", Slow = true)]
+    [Law("os-win/companions", Alone = true, Slow = true)]
     public static void Companions() {
         using var desk = WinDesk.Watch();
         var others = desk.Companions;
@@ -105,7 +105,7 @@ public static class WinDeskLaws {
 
     // A wait of 4 ms between pumps, as frames.puck's platform thread makes it. Windows' timer runs at 64 Hz until a program asks
     // for more, and from Windows 11 on it is slowed again for a program whose window is minimized.
-    [Law("os-win/waits", Slow = true)]
+    [Law("os-win/waits", Alone = true, Slow = true)]
     public static void Waits() {
         using var desk = WinDesk.Watch();
         int[] Pumps() => [.. desk.Log.Where(l => l.StartsWith("pumps ", StringComparison.Ordinal)).Select(l => int.Parse(l.Split(' ')[1], System.Globalization.CultureInfo.InvariantCulture))];
@@ -122,7 +122,7 @@ public static class WinDeskLaws {
         desk.Close();
     }
 
-    [Law("os-win/focus", Slow = true)]
+    [Law("os-win/focus", Alone = true, Slow = true)]
     public static void Focus() {
         using var desk = WinDesk.Watch();
         using var other = WinDesk.Watch();
@@ -137,7 +137,7 @@ public static class WinDeskLaws {
         desk.Close();
     }
 
-    [Law("os-win/buttons", Slow = true)]
+    [Law("os-win/buttons", Alone = true, Slow = true)]
     public static void Buttons() {
         using var desk = WinDesk.Watch();
         desk.Activate();
@@ -151,7 +151,7 @@ public static class WinDeskLaws {
     }
 
     // DefWindowProc answers Alt and F10 with the window menu's own message loop, which returns only at the next key or click.
-    [Law("os-win/alt", Slow = true)]
+    [Law("os-win/alt", Alone = true, Slow = true)]
     public static void Alt() {
         foreach (var key in new ushort[] { 0x12, 0x79 }) {
             using var desk = WinDesk.Watch();
@@ -168,7 +168,7 @@ public static class WinDeskLaws {
     }
 
     // And a drag of the frame with the mover's loop, until the button is released.
-    [Law("os-win/drag", Slow = true)]
+    [Law("os-win/drag", Alone = true, Slow = true)]
     public static void Drag() {
         using var desk = WinDesk.Watch();
         using var pad = new WinDesk.Pad();
@@ -194,7 +194,7 @@ public static class WinDeskLaws {
     /// enough, since a busy machine may wake the tick thread late. Before ticks had due times the worst was 8.4 ms in every report
     /// and 200 frames in each were over a millisecond out, and while a frame could read the newest slot only, 2.5 ms and 108.
     /// </summary>
-    [Law("os-win/motion", Slow = true)]
+    [Law("os-win/motion", Alone = true, Slow = true)]
     public static void Motion() {
         using var desk = WinDesk.Slice(Slices.Edit("  rate 60\n", "  rate 40\n"));
         string[] Reports() => [.. desk.Log.Where(l => l.StartsWith("frames: 300 ", StringComparison.Ordinal))];
@@ -216,7 +216,7 @@ public static class WinDeskLaws {
     /// stick comes as raw events in the node's ring, after the arrow keys the law holds (Win/Driven.puck, added to Win), so it needs
     /// no pad; step4/windows-pad is the same with one that XInput reads, through Win as it is.
     /// </summary>
-    [Law("step4/windows", Slow = true, Most = 120)]  // it compiles the node anew: 59 to 80 MiB alone
+    [Law("step4/windows", Alone = true, Slow = true)]
     public static void Step4() {
         using var desk = WinDesk.Slice(through: Driven());
         Moves(desk, () => desk.Key(0x27, true), () => desk.Key(0x27, false));
@@ -228,7 +228,7 @@ public static class WinDeskLaws {
     /// of the last tick, and its recording what the seat did in each. The model plays the recording to that very chain and state,
     /// and so does the stub: 'puck run --play' logs every tick, and each is the model's.
     /// </summary>
-    [Law("step4/windows-live", Slow = true, Most = 120)]  // it compiles the node anew: 59 to 80 MiB alone
+    [Law("step4/windows-live", Alone = true, Slow = true)]
     public static void Live() {
         var node = Driven();
         using var desk = WinDesk.Slice(through: node, more: "--record");
@@ -308,7 +308,7 @@ public static class WinDeskLaws {
     }
 
     /// <summary>step4/windows with a pad plugged in, read by XInput, and unplugged with its stick held.</summary>
-    [Law("step4/windows-pad", Slow = true)]
+    [Law("step4/windows-pad", Alone = true, Slow = true)]
     public static void Step4Pad() {
         using var desk = WinDesk.Slice();
         WinDesk.Pad? pad = null;
@@ -320,7 +320,7 @@ public static class WinDeskLaws {
     }
 
     /// <summary>The slice's frame dragged by its corner for two seconds: the window follows and frames keep coming.</summary>
-    [Law("os-win/resizing", Slow = true)]
+    [Law("os-win/resizing", Alone = true, Slow = true)]
     public static void Resizing() {
         using var desk = WinDesk.Slice();
         string[] Reports() => [.. desk.Log.Where(l => l.StartsWith("frames: 300 ", StringComparison.Ordinal))];
@@ -375,11 +375,11 @@ public static class WinDeskLaws {
         return node;
     }
 
-    [Law("os-win/minimized", Slow = true)]
+    [Law("os-win/minimized", Alone = true, Slow = true)]
     public static void Minimized() => Minimized(null);
 
     /// <summary>os-win/minimized where nothing is known of the display, so that nothing spaces the tries.</summary>
-    [Law("os-win/minimized-silent", Slow = true, Most = 120)]  // it compiles the node anew: 59 to 80 MiB alone
+    [Law("os-win/minimized-silent", Alone = true, Slow = true)]
     public static void MinimizedSilent() => Minimized(Silent());
 
     static void Minimized(Compiler.Compiled? node) {
