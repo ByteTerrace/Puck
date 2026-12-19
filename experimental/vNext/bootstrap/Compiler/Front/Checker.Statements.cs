@@ -211,16 +211,22 @@ public sealed partial class Checker {
     List<Statement>? before;
 
     /// <summary>Binds what a let or an assignment keeps. With an else after it, what it reaches is checked there and then, and the else leaves where it is not (spec/lang.md §11).</summary>
-    T Asking<T>(Syntax s, Ty result, Func<T> bind) {
-        if (s.Child(SyntaxKind.Block) is not { } block) {
-            return bind();
+    Statement? Asking(Syntax s, Ty result, List<Variable> mine) {
+        if (s.Child(SyntaxKind.Block) is { } block) {
+            failing = Otherwise(block, result);
+            ahead = [];
+        } else {
+            fallback = Stand(Span.At(s.Span.End), $" else {{ {Exit(result)} }}");
         }
-        var (savedAhead, savedFailing) = (ahead, failing);
-        (ahead, failing) = ([], Otherwise(block, result));
-        var made = bind();
-        (before, ahead, failing) = (ahead, savedAhead, savedFailing);
+        var made = s.Kind == SyntaxKind.Assign ? Assign(s) : Local(s, mine);
+        before ??= ahead;
+        (ahead, failing, fallback) = (null, null, null);
         return made;
     }
+
+    Edit? fallback;
+
+    string Exit(Ty result) => loops > 0 ? "break" : showing || result == Ty.None ? "return" : $"return {Zero(result)}";
 
     /// <summary>What an else does, which leaves.</summary>
     Seq<Statement> Otherwise(Syntax block, Ty result) {
@@ -230,7 +236,7 @@ public sealed partial class Checker {
         var otherwise = Statements(block, result);
         otherwises--;
         if (!flow.Dead) {
-            Error("A011", block.Span, "this else goes on, and what stands before it has no value then; leave by return, break or continue", Insert(block.Span.End - 1, loops > 0 ? " break " : result == Ty.None ? " return " : $" return {Zero(result)} "));
+            Error("A011", block.Span, "this else must leave before the missing value is used; return, break or continue", Stand(Span.At(block.Span.End - 1), $" {Exit(result)} "));
         }
         (flow, ahead, failing) = (saved, savedAhead, savedFailing);
         return otherwise;
@@ -306,8 +312,7 @@ public sealed partial class Checker {
             return null;
         }
         switch (s.Kind) {
-            case SyntaxKind.Let or SyntaxKind.Var: return Asking(s, result, () => Local(s, mine));
-            case SyntaxKind.Assign: return Asking(s, result, () => Assign(s));
+            case SyntaxKind.Let or SyntaxKind.Var or SyntaxKind.Assign: return Asking(s, result, mine);
             case SyntaxKind.If: return If(s, result);
             case SyntaxKind.For: return For(s, result);
             case SyntaxKind.While: return While(s, result);

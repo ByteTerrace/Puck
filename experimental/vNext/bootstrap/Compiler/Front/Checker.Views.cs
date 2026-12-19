@@ -121,7 +121,7 @@ public sealed partial class Checker {
     Expr Settled(Expr e, Span span) {
         if (e.Type is Ty.Maybe maybe) {
             if (failing is null) {
-                return Bad("T032", span, $"this may have no answer, and nothing says what happens then; give the let or the assignment it stands in an else that leaves", Insert(span.End, " else { return }"));
+                return Bad("T032", span, "this call may return none; put it in a let or assignment with an else that leaves", fallback ?? Stand(span, Zero(maybe.Of)));
             }
             var (store, name) = Keep(e);
             ahead!.Add(store);
@@ -150,10 +150,10 @@ public sealed partial class Checker {
 
     /// <summary>Binds what may not run: behind a condition, or once a turn. What it needs before itself goes with it, and an access in it is proved.</summary>
     T Behind<T>(Func<T> bind) {
-        var (savedAhead, savedFailing) = (ahead, failing);
-        (ahead, failing) = (null, null);
+        var saved = (ahead, failing, fallback);
+        (ahead, failing, fallback) = (null, null, null);
         var made = bind();
-        (ahead, failing) = (savedAhead, savedFailing);
+        (ahead, failing, fallback) = saved;
         return made;
     }
 
