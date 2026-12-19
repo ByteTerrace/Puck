@@ -1,6 +1,6 @@
 meaning: an install record that names its channel server, so the stub and the selector need no argument for it
 expect: accept
-sha256: fa86ed9e21b6f3cc55a1a5bae5cf05d5e948161b81929ea307ba5fb690b64a07
+sha256: 74befc3744f95b9c6d536cf1c4b3eaaf1225445ab50a8381cbbfaf53a15334fa
 in.kind: install
 launches: 64116d91 --trial
 worlds: slice:f17b8e06 slice:e8d22dc9

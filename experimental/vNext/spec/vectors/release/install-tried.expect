@@ -1,6 +1,6 @@
 meaning: an install record whose trial stub came with release 2: the active stub's release stays 1 until the trial is promoted
 expect: accept
-sha256: dd02806e021b2515fbae5569b3e5c1828591405cc5a3d097efb5152fe09d63b0
+sha256: 8661430312a39d0b278ac402446d34bb9525315ff19d45f9c609f27bb6f9cc1e
 in.kind: install
 launches: 64116d91 --trial
 worlds: slice:f17b8e06 slice:e8d22dc9

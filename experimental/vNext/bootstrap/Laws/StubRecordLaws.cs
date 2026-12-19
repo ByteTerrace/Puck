@@ -45,7 +45,7 @@ public static partial class StubLaws {
             var (store, _, server, _) = await Installed($"promote-held-{name}", ReadyThenAsleep, a.Hex, b.Hex, a, b);
             await using (server) {
                 var install = Path.Combine(store, "install");
-                var before = File.ReadAllText(install).Replace("attempts 0", "attempts 2", StringComparison.Ordinal);
+                var before = InstallRecord.Sealed(File.ReadAllText(install).Replace("attempts 0", "attempts 2", StringComparison.Ordinal));
                 File.WriteAllText(install, before);
                 using var held = Hold(install, share);
                 using var p = Start("run", store, "--trial");
@@ -179,7 +179,7 @@ public static partial class StubLaws {
             var (store, _, server, _) = await Installed("ready-time", run, a.Hex, b.Hex, a, b);
             await using (server) {
                 var install = Path.Combine(store, "install");
-                File.WriteAllText(install, File.ReadAllText(install).Replace("attempts 0", "attempts 2", StringComparison.Ordinal));
+                File.WriteAllText(install, InstallRecord.Sealed(File.ReadAllText(install).Replace("attempts 0", "attempts 2", StringComparison.Ordinal)));
                 using var reader = held ? Hold(install, FileShare.Read) : null;
                 var ran = Run("run", store, "--trial");
                 Assert.Equal(0, ran.Exit, $"the node ends: {ran.Output[..Math.Min(400, ran.Output.Length)]}");
@@ -214,14 +214,15 @@ public static partial class StubLaws {
             var (store, _, server, _) = await Installed("checkpoint-held", run, a.Hex, new string('0', 64), a);
             await using (server) {
                 var install = Path.Combine(store, "install");
-                File.AppendAllText(install, $"world slice {new string('2', 32)} {id}\n");
-                var before = File.ReadAllText(install);
+                var lines = File.ReadAllText(install)[..^72] + $"world slice {new string('2', 32)} {id}\n";
+                var before = InstallRecord.Sealed(lines);
+                File.WriteAllText(install, before);
                 using var held = Hold(install, share);
                 var ran = Run("run", store);
                 var blocked = Windows && !share.HasFlag(FileShare.Delete);
                 Assert.True(ran.Exit == 0 && ran.Output.Split('\n').Contains(blocked ? "not kept" : "kept") && ran.Output.Contains("refused REL23: ", StringComparison.Ordinal) == blocked,
                     $"the checkpoint under {share}: exit {ran.Exit}, {ran.Output}");
-                Assert.Equal(blocked ? before : before + $"checkpoint {id} {id}\n", new StreamReader(Hold(install, FileShare.ReadWrite | FileShare.Delete)).ReadToEnd(), $"the record under {share}");
+                Assert.Equal(blocked ? before : InstallRecord.Sealed(lines + $"checkpoint {id} {id}\n"), new StreamReader(Hold(install, FileShare.ReadWrite | FileShare.Delete)).ReadToEnd(), $"the record under {share}");
             }
         }
     }
@@ -244,7 +245,7 @@ public static partial class StubLaws {
                     }
                     Active(ran, 0, "a trial not yet made, which keeps its one attempt");
                     held.Dispose();
-                    File.WriteAllText(Path.Combine(store, "install"), File.ReadAllText(Path.Combine(store, "install")).Replace("attempts 0", "attempts 2", StringComparison.Ordinal));
+                    File.WriteAllText(Path.Combine(store, "install"), InstallRecord.Sealed(File.ReadAllText(Path.Combine(store, "install")).Replace("attempts 0", "attempts 2", StringComparison.Ordinal)));
                     using var again = Hold(Path.Combine(store, "install"), share);
                     Active(Select(store), 2, "a trial to roll back");
                 } else {
@@ -316,16 +317,16 @@ public static partial class StubLaws {
         foreach (var (what, text, says) in new[] {
             ("250 lines", string.Concat(Enumerable.Repeat("x\n", 250)), ""), ("the longest line", line, ""),
             ("251 lines", string.Concat(Enumerable.Repeat("x\n", 251)), "/install: its lines are not an install record's"),
-            ("a line too long", "x" + line, "/install: its lines are not an install record's"), ("a last line with no end", "x\nx", "/install: its lines are not an install record's"),
+            ("a line too long", "x" + line, "/install: its lines are not an install record's"), ("a last line with no end", "x\nx", "/install: it is damaged: its last line is not 'record' and the SHA-256 of the lines before it"),
             ("the most bytes", string.Concat(Enumerable.Repeat(line, 196)) + new string('x', 195) + "\n", ""),
             ("one byte more", string.Concat(Enumerable.Repeat(line, 196)) + new string('x', 196) + "\n", "/install: it is larger than an install record may be"),
             ("a write too large", "abc\n", "write install: it would be larger than an install record may be"),
         }) {
-            File.WriteAllText(install, text);
+            File.WriteAllText(install, InstallRecord.Sealed(text));
             var (exit, output) = RunProgram(program);
             Assert.Equal(says.Length == 0 ? 0 : 1, exit, $"{what}: {output}");
             Assert.True(output.EndsWith(says, StringComparison.Ordinal) && (says.Length > 0 || output.Length == 0), $"{what} says why: {output}");
-            Assert.Equal(text, File.ReadAllText(install), $"{what}: the record is as it was");
+            Assert.Equal(InstallRecord.Sealed(text), File.ReadAllText(install), $"{what}: the record is as it was");
         }
     }
 

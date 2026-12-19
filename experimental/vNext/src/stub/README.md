@@ -29,7 +29,9 @@ A kill (SIGKILL, `TerminateProcess`) starts no checkpoint. If it interrupts a qu
 `install` decides which checkpoint the next launch sees. Laws `stub/quit-resume`, `stub/quit-installed`,
 `stub/kill-restart` and `stub/kill-write-win` cover these launches.
 
-The selector and stub read the same install record through `Cas.read_install`. Its bound covers
+The selector and stub read the same install record through `Cas.read_install`, which checks the record's last line, the SHA-256 of
+all before it, and gives the lines without it; `write_install` adds it. A record that does not match is refused (`REL17`), starts nothing and is left as it lies
+(`stub/record-every-byte`). Its bound covers
 the header and all 120 retained identities, each with a 64-byte family and a checkpoint, including families absent from
 the current release; `Cas.replace_install` writes none larger, and both say which bound was passed (`stub/record-bounds`).
 `stub/quit-many-worlds` crosses the first 4 KiB with a checkpoint and relaunches, and `stub/promote-full` promotes a trial with the fullest record.

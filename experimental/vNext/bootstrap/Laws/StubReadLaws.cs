@@ -184,14 +184,14 @@ public static partial class StubLaws {
             }
             serverStore.WriteRecord("heads/test", Encoding.ASCII.GetBytes($"{m2.Name}\n"), replace: true);
 
-            File.WriteAllText(install, Kept(120));
+            File.WriteAllText(install, InstallRecord.Sealed(Kept(120)));
             Says(Run("run", store, at), 0, "refused REL33; running the installed release\nrelease 1\n", "an update with a new world, and no place for it");
             Assert.Equal(Kept(120), File.ReadAllText(install), "the record is as it was");
             var installed = Kept(120).Replace($"manifest {m1.Name}\nsequence 1", $"manifest {m2.Name}\nsequence 2", StringComparison.Ordinal);
-            File.WriteAllText(install, installed);
+            File.WriteAllText(install, InstallRecord.Sealed(installed));
             Says(Run("run", store), 1, "refused REL33\n", "that release already installed");
-            Assert.Equal(installed, File.ReadAllText(install), "and the record is as it was");
-            File.WriteAllText(install, Kept(119));
+            Assert.Equal(InstallRecord.Sealed(installed), File.ReadAllText(install), "and the record is as it was");
+            File.WriteAllText(install, InstallRecord.Sealed(Kept(119)));
             Says(Run("run", store, at), 0, $"accepted head 2 {Hex(m2.Name)}\nrelease 1\n", "with a place for it");
             Assert.Equal((120, 119), (RecordOf(store).Worlds.Count, RecordOf(store).Checkpoints.Count), "which it takes, and every checkpoint stays");
         }

@@ -153,7 +153,7 @@ public static partial class StubLaws {
         var hex = Hex(Digest.Of(other));
         PutStub(store, (hex, other));
         var install = Path.Combine(store, "install");
-        File.WriteAllText(install, File.ReadAllText(install).Replace($"active {a.Hex}", $"active {hex}", StringComparison.Ordinal));
+        File.WriteAllText(install, InstallRecord.Sealed(File.ReadAllText(install).Replace($"active {a.Hex}", $"active {hex}", StringComparison.Ordinal)));
         Says(Select(store), 255, $"could not start stub {StubFile(store, hex)}; its disk may be mounted noexec, or keep no program's mode\n", "a stub that is no program");
     }
 
@@ -206,7 +206,7 @@ public static partial class StubLaws {
         PutStub(store, a);
         var install = Path.Combine(store, "install");
         var zero = new string('0', 64);
-        File.WriteAllText(install, File.ReadAllText(install).Replace($"previous {zero}", $"previous {a.Hex}", StringComparison.Ordinal));
+        File.WriteAllText(install, InstallRecord.Sealed(File.ReadAllText(install).Replace($"previous {zero}", $"previous {a.Hex}", StringComparison.Ordinal)));
         var (placed, kept) = (StubFile(store, b.Hex), Path.Combine(store, "objects", b.Hex));
         void Flip(string file) {
             var bytes = File.ReadAllBytes(file);
@@ -225,7 +225,7 @@ public static partial class StubLaws {
         }
         // A trial whose staged stub was damaged before its launch.
         var record = File.ReadAllText(install);
-        File.WriteAllText(install, record.Replace($"active {b.Hex}", $"active {a.Hex}", StringComparison.Ordinal).Replace($"previous {a.Hex}", $"previous {zero}", StringComparison.Ordinal).Replace($"trial {zero}", $"trial {b.Hex}", StringComparison.Ordinal));
+        File.WriteAllText(install, InstallRecord.Sealed(record.Replace($"active {b.Hex}", $"active {a.Hex}", StringComparison.Ordinal).Replace($"previous {a.Hex}", $"previous {zero}", StringComparison.Ordinal).Replace($"trial {zero}", $"trial {b.Hex}", StringComparison.Ordinal)));
         Flip(placed);
         Says(Promoted(await Task.Run(() => Select(store)), b.Hex), 0, $"{again}release 1\n", "a staged stub");
         Assert.Equal(record, File.ReadAllText(install), "the staged stub is active, the other previous");

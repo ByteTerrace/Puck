@@ -24,7 +24,7 @@ public static partial class StubLaws {
         var platform = Windows ? "win" : "linux";
         var manifest = Encoding.ASCII.GetBytes($"puck-release 1\nchannel test\nsequence 1\nparent {zero}\nstub linux {zero} 0\nstub win {zero} 0\nnode {platform} {NodeLaws.Product.Plan.Hash} {NodeLaws.Product.Plan.Encode().Length}\nworld slice {first.Plan.Hash} {first.Plan.Encode().Length}\nsigner {zero}\nsignature ecdsa-p384-sha384 {new string('0', 192)}\n");
         Put(root, manifest);
-        File.WriteAllText(Path.Combine(root, "install"), $"puck-install 1\nchannel test\nactive {Hex(Digest.Of("the active stub"u8.ToArray()))}\nprevious {zero}\ntrial {zero}\nattempts 0\nmanifest {Hex(Digest.Of(manifest))}\nsequence 1\n");
+        File.WriteAllText(Path.Combine(root, "install"), InstallRecord.Sealed($"puck-install 1\nchannel test\nactive {Hex(Digest.Of("the active stub"u8.ToArray()))}\nprevious {zero}\ntrial {zero}\nattempts 0\nmanifest {Hex(Digest.Of(manifest))}\nsequence 1\n"));
         var recording = NodeLaws.Record(Slice.World, Trace.Ticks);
         var tape = recording.Encode();
         Put(root, tape);
@@ -294,7 +294,7 @@ public static partial class StubLaws {
         var (root, _, _) = NodeStore("quit-many-worlds");
         var install = Path.Combine(root, "install");
         var owner = Digest.Of(Convert.FromHexString(Releases.Root));
-        var old = Enumerable.Range(0, 33).Select(i => {
+        var old = Enumerable.Range(0, 32).Select(i => {
             var family = "old" + i.ToString("D2", CultureInfo.InvariantCulture);
             return new InstalledWorld(family, new string('0', 32), WorldId.Make(owner, family, new byte[16]));
         }).ToArray();
@@ -348,7 +348,7 @@ public static partial class StubLaws {
     }
     /// <summary>
     /// An install record that is there but not one the stub and selector read (Cas.read_install: over its bound, a line over
-    /// 270 bytes, more than 250 lines, or no newline at its end) is refused as REL17 (spec/release.md §4), not called missing.
+    /// 270 bytes, more than 250 lines, or not whole) is refused as REL17 (spec/release.md §4), not called missing.
     /// </summary>
     [Law("stub/install-unreadable", Slow = true)]
     public static void InstallUnreadable() {
@@ -360,7 +360,7 @@ public static partial class StubLaws {
             ("no newline at its end", good.TrimEnd('\n')),
             ("over 53312 bytes", good + string.Concat(Enumerable.Repeat(new string('x', 250) + "\n", 230))),
         }) {
-            File.WriteAllText(install, text);
+            File.WriteAllText(install, InstallRecord.Sealed(text));
             var ran = Run("run", root);
             Assert.True(ran.Exit == 1 && ran.Output.StartsWith("refused REL17: ", StringComparison.Ordinal), $"{what}: the stub refuses it as REL17; it said {ran.Output.Trim()} and exited {ran.Exit}");
             var selected = Select(root);
