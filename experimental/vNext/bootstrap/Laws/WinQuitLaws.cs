@@ -167,7 +167,7 @@ public static partial class StubLaws {
                 var running = RecordOf(root);
                 var world = running.Worlds.Last();
                 Assert.True(world.Family == "slice" && running.Worlds.Take(old.Length).SequenceEqual(old), "every identity survived staging");
-                var expected = (healthy ? trial.Healthy() : trial.Select().Next) with { Worlds = running.Worlds };
+                var expected = (healthy ? trial.Healthy() : trial with { Attempts = 2 }) with { Worlds = running.Worlds };
                 Assert.Equal(expected.Text, running.Text, "record at quit");
                 QuitSelected(Exe(b.Hex));
                 if (!healthy) {
