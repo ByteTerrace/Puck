@@ -14,21 +14,6 @@ public static partial class StubLaws {
         return c;
     }
 
-    // Same node layout as stub/step1-plan. Entry block 1 names Driver, with two worker invocations of ordinal 1.
-    static Plan Node(Compiled c) {
-        var modules = new[] { "Driver", "Win", "Gpu", "Stimulus" }.Select(name => c.Modules[name]).ToArray();
-        CodeSlot Slot(PkmImport i) => i.Kind switch {
-            ImportKind.DataCell => CodeSlot.DataCell,
-            ImportKind.Platform => CodeSlot.PlatformThunk,
-            _ => new CodeSlot((uint)Array.FindIndex(modules, m => m.Interface.Hash == i.Interface), i.Ordinal),
-        };
-        var code = modules.Select(m => new CodeEntry(m.Image, m.Code!.Imports.Select(Slot).ToArray())).ToArray();
-        var template = NodePlan(code, 0);
-        var plan = template with { Budget = template.Budget with { StackBytes = 1048576 } };
-        Binding.Check(plan, d => modules.Single(m => m.Image == d).Code!);
-        return plan;
-    }
-
     sealed class Report(byte[] bytes) {
         public uint Word(int offset) => BitConverter.ToUInt32(bytes, offset);
         public ulong Long(int offset) => BitConverter.ToUInt64(bytes, offset);
@@ -39,7 +24,7 @@ public static partial class StubLaws {
         if (!OperatingSystem.IsWindows()) {
             throw new LawFailure("not run: Win32 desktop required");
         }
-        var slice = Build([new Source("slice.puck", FrontLaws.Fixture("slice"))], true);
+        var slice = Slices.First;
         var world = slice.Worlds.Single().Plan;
         Assert.Equal(16u, world.PresentSize, "two fixed coordinates");
         var frame = slice.Worlds.Single().Bytes[world.FrameProgram];
@@ -54,22 +39,22 @@ public static partial class StubLaws {
         var win = Path.Combine(Src, "os", "win", "win.puck");
         Assert.True(File.Exists(win), "missing Os implementation src/os/win/win.puck");
         var c = Build([os, gpu, SourceFile(win), new Source("Driver.puck", source),
-            SourceFile(Path.Combine(dir, "Desktop.puck")), SourceFile(Path.Combine(dir, "Stimulus.puck"))]);
+            SourceFile(Path.Combine(dir, "Desktop.puck")), SourceFile(Path.Combine(dir, "Stimulus.puck")),
+            SourceFile(Path.Combine(dir, "Node.puck"))], true);
         Assert.Equal("Os", c.Modules["Win"].Implements, "Win implements Os");
         if (test == 2) {
             var linux = Build([os, SourceFile(Path.Combine(Src, "os", "linux", "linux.puck")), gpu]);
             Assert.Equal(linux.Modules["Gpu"].Image, c.Modules["Gpu"].Image, "identical GPU image in both compositions");
             Console.WriteLine($"gpu PKM {c.Modules["Gpu"].Image}, frame {world.FrameProgram}");
         }
-        var plan = Node(c).Encode();
+        var plan = c.Worlds.Single().Plan;
         var store = Fresh($"win-{test}");
         var objects = Directory.CreateDirectory(Path.Combine(store, "objects")).FullName;
         foreach (var (id, bytes) in c.Products.Concat(slice.Products)) {
             File.WriteAllBytes(Path.Combine(objects, id.ToString()), bytes);
         }
-        File.WriteAllBytes(Path.Combine(objects, Digest.Of(plan).ToString()), plan);
         if (test == 5) { Put(store, frame); }
-        var (exit, output) = RunProgram(Linked.Value, "plan", store, Digest.Of(plan).ToString());
+        var (exit, output) = RunProgram(Linked.Value, "plan", store, plan.Hash.ToString());
         Console.Write(output);
         Assert.Equal(0, exit, "GUI stub exit");
         Assert.True(!output.Contains("Validation Error", StringComparison.Ordinal), "Vulkan validation rejected a call");

@@ -5,6 +5,16 @@ import Os
 import Gpu
 import Desktop
 
+state {
+  gpu_block: u64 = 0
+  frame_program: u64 = 0
+  stopping: u32 = 0
+  stopped: u32 = 0
+  result: u32 = 0
+  finished: u32 = 0
+  frame: u32 = 0
+}
+
 // Only the input law supplies XInput packets. Interpose at sym on a private HostTable, leaving the stub's
 // table sealed. Even these two functions are called through gates, with the real XInput argument layouts.
 cell pad
@@ -273,7 +283,7 @@ fn drive(host: Host, arena: ptr) -> u32 {
     store(ptr, address(pad) + 8, host.gate(60, 0x103, address(capabilities), 1167))
     store(ptr, address(pad) + 16, host.gate(61, 0x102, address(state), 1167))
   }
-  let gpu = host.reserve(1, report + report_bytes)
+  let gpu = host.reserve(2, report + report_bytes)  // scratch, after code and gpu
   if gpu == null or host.commit(gpu, report + report_bytes) != 0 { return 0 }
   host.seal()
   let out = gpu + report
