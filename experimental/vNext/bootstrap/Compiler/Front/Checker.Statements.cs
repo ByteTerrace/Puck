@@ -442,7 +442,7 @@ public sealed partial class Checker {
             Error("T011", left.Span, $"{place.Type} lives in place; draw with next or assign individual members", Stand(new Span(left.Span.Start, right.Span.End), ""));
             return null;
         }
-        if (!state) Node(left.Span, "it writes memory");
+        if (!state && !place.Viewed) Node(left.Span, "it writes memory");
         var value = Coerce(Bind(right, place.Type), place.Type, right.Span);
         if (value.Type.IsUnknown) {
             return null;
@@ -807,7 +807,7 @@ public sealed partial class Checker {
                     return null;
                 }
                 var stored = Coerce(Bind(args[2].Value, type), type, args[2].Value.Span);
-                current.Node ??= "it writes memory";
+                current.Effect |= Effect.Sim;
                 return Start(type, bytes, args[1].Value, args[0].Value, Stand(call.Span, "")) && !stored.Type.IsUnknown ? new MemoryWrite(type, After(bytes.First, Vouch(bytes.At)), stored) : null;
             }
             at = Coerce(at, Ty.Ptr, args[1].Value.Span);

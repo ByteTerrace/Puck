@@ -316,8 +316,8 @@ public static class Verifier {
         }
 
         void Effects(Instr instr) {
-            var memory = instr is Load or Store or Offset or Indexed or Atomic;
-            Require.That(f.Effect == Effect.Node || instr is AddressOf table && f.Effect.HasFlag(Effect.Sim) && tables.ContainsKey(table.Symbol) || instr is not (AddressOf or Stack or CallPointer or Atomic or Sha256Step or CpuId or Xcr0 or Conversion { A.Type.Kind: Kind.Ptr } or Conversion { Result.Type.Kind: Kind.Ptr }), "PIR08", $"{Where}: {Name(instr)} is node code (spec/pir.md §3.2); only the node reaches raw memory, other threads and foreign code, so give the function effect node");
+            var memory = instr is Load or Store or Offset or Indexed or Atomic or Stack;
+            Require.That(f.Effect == Effect.Node || instr is AddressOf table && f.Effect.HasFlag(Effect.Sim) && tables.ContainsKey(table.Symbol) || instr is not (AddressOf or CallPointer or Atomic or Sha256Step or CpuId or Xcr0 or Conversion { A.Type.Kind: Kind.Ptr } or Conversion { Result.Type.Kind: Kind.Ptr }), "PIR08", $"{Where}: {Name(instr)} is node code (spec/pir.md §3.2); only the node reaches raw memory, other threads and foreign code, so give the function effect node");
             Require.That(f.Effect != Effect.Gpu || instr is not Lookup, "PIR08", $"{Where}: lookup reads CPU memory, which gpu code has none of; pass values through parameters or the push block");
             switch (f.Effect) {
                 case Effect.Gpu:

@@ -568,8 +568,8 @@ export fn sum(data: [u8], last: &[u8; 4]) -> u32 {
   without `: ...`, as `: [u8; 4]` and `: &Cursor` are written only on parameters) and nowhere else, so it has one origin.
 - **A buffer ends with its function.** No view of one, or of an array in one, is returned, stored in a place that is not the function's own, or given to a call beside such a place that could keep it.
 - Two views may lie over one another: each load sees every store before it, and no pass takes anything else for granted.
-- Views stand in no state, input, constant, cell or foreign call. An export takes them, and gives one view or one number, either with a `?` (`abi.md` §1). A tick may call
-  what only reads through views. Writing through one is node code.
+- Views stand in no state, input, constant, cell or foreign call. An export takes them, and gives one view or one number, either with a `?` (`abi.md` §1). In simulation, `stack([u32; 64])` and other arrays of numbers or vectors give writable scratch.
+  A tick can pass these to helpers that write through views. State and tables still give only read-only views.
 
 The facts are ABCD's inequality graph (Bodík, Gupta and Sarkar, PLDI 2000), asked on demand and without a solver, so every compiler answers alike; that an access is proved or refused and never
 checked in silence is Wuffs'. `let ... else` is Rust's, and `T?` Zig's. Why, and what it costs: `design/views.md`.

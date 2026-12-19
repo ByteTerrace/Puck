@@ -10,7 +10,8 @@ description: >-
 
 For `experimental/vNext` use [its language spec](../../../experimental/vNext/spec/lang.md) and
 [bootstrap compiler](../../../experimental/vNext/bootstrap/Compiler/README.md). In a tick, index
-`[T; N]` state directly and pass `field[..]` to a read-only helper. Draw a u32 in a tick with
+`[T; N]` state directly and pass `field[..]` to a read-only helper. Use `stack([u32; 64])` for local scratch.
+Draw a u32 in a tick with
 `next(sea)` from `state { sea: stream }`. Streams need individual fields and no defaults. See
 [shoal](../../../experimental/vNext/worlds/shoal/shoal.puck) and run `front/proofs-hold`,
 `front/refused` and `node/save-life` for indexing, proofs, edits and replay.
