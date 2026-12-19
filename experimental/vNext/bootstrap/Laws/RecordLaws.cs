@@ -42,20 +42,27 @@ public static partial class StubLaws {
             File.Delete(files[0]); // lose the second write, leaving only the copy flushed first
             Assert.Equal("slice", InstallRecord.Of(store).Worlds.Single().Of.Family, "the first write repaired the overlong copy");
         }
-        if (OperatingSystem.IsWindows()) {
-            await using var channel = new TestChannel();
+        await using (var channel = new TestChannel()) {
             var plan = WorldPlan(Encoding.ASCII.GetBytes("a"), Encoding.ASCII.GetBytes("b"));
             channel.Release(1, a.Bytes, Teller, worlds: [("slice", plan)]);
             var store = StoreAt("copies-held", channel, a);
             var old = InstallRecord.Of(store) with { Server = "", Worlds = new[] { mine } };
             old.Write(store);
             var file = InstallRecord.Files(store)[1];
-            File.WriteAllBytes(file, (old with { Number = old.Number + 1, Worlds = new[] { theirs } }).Encode());
-            using var held = new FileStream(file, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite);
-            held.Lock(16, 1);
-            var ran = Run("run", store);
-            Assert.True(ran.Exit == 1 && ran.Output.Contains("cannot read the install record", StringComparison.Ordinal),
-                $"a lock inside the newer copy must not start the older checkpoint, got {ran.Exit}: {ran.Output}");
+            var other = old with { Worlds = new[] { theirs } };
+            File.WriteAllBytes(file, other.Encode());
+            var split = Run("run", store);
+            Assert.True(split.Exit == 1 && split.Output.Contains("REL17", StringComparison.Ordinal),
+                $"two different records with the same number give no winner, got {split.Exit}: {split.Output}");
+            File.WriteAllBytes(file, (other with { Number = old.Number + 1 }).Encode());
+            if (OperatingSystem.IsWindows()) {
+                using var held = new FileStream(file, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite);
+                held.Lock(16, 1);
+                var ran = Run("run", store);
+                Assert.True(ran.Exit == 1 && ran.Output.Contains("cannot read the install record", StringComparison.Ordinal),
+                    $"a lock inside the newer copy must not start the older checkpoint, got {ran.Exit}: {ran.Output}");
+            }
+            Says(Run("run", store), 0, $"11111111 {Hex(theirs.Newer)[..8]}\n", "the readable newer copy wins");
         }
         await using (var channel = new TestChannel()) {
             channel.Release(1, a.Bytes);

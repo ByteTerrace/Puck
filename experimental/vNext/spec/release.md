@@ -100,7 +100,9 @@ off    field
 ```
 
 The last 32 bytes of every version of the record are that digest, and nothing is believed before it holds. The record is the copy with
-the higher number. A copy that is missing or damaged leaves the other, and the next change writes both again. Where one cannot be read
+the higher number. Equal numbers with different digests leave no way to choose. If they still disagree under the lock,
+refuse both (`REL17`) and ask the player to restore a matching pair. A missing or damaged copy leaves the other,
+and the next change writes both again. Where one cannot be read
 now, or has a whole digest and another version, nothing is read from the other: it says what was true before, and a world that went on
 from there would lose what was played since. With neither copy whole nothing starts (`REL17`), and the message says that the saves are
 still there, and where. Only a store with no whole record and an empty `saves/` is installed into.

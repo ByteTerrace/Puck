@@ -26,7 +26,7 @@ export struct Record {
 
 // What a copy is: whole, not there, bytes that are not one, a file that the OS does not give now, or one that a newer Puck wrote. found is the worst
 // of the two where no record was read.
-enum Found: u32 { whole = 0 missing = 1 damaged = 2 unreadable = 3 newer = 4 }
+enum Found: u32 { whole = 0 missing = 1 damaged = 2 unreadable = 3 newer = 4 conflict = 5 }
 cell found
 
 // What became of a change. unsure: the disk did not say that it was kept, nor let it be taken back.
@@ -105,6 +105,11 @@ fn newest(root: ptr, to: &Record) -> u32? {
   let worst = max(u32(first), u32(second))
   if worst >= u32(Found.unreadable) or (first != Found.whole and second != Found.whole) {
     store(u32, address(found), worst)
+    return none
+  }
+  if first == Found.whole and second == Found.whole and to.number == other.number
+      and not Bytes.equal(a = address(to.digest), b = address(other.digest), count = 32) {
+    store(u32, address(found), u32(Found.conflict))
     return none
   }
   if second != Found.whole or (first == Found.whole and to.number >= other.number) { return 0 }
@@ -281,6 +286,12 @@ export fn refuse(root: ptr) -> u32 {
     n = Bytes.append(to = message, at = 0, text = "refused: cannot read the install record (")
     n = Bytes.append(to = message, at = u32(min(n, 64)), text = Cas.failure())
     n = Bytes.append(to = message, at = u32(min(n, 2400)), text = "). Close any program holding it and try again.\n")
+  } else if why == Found.conflict {
+    n = Bytes.append(
+      to = message,
+      at = 0,
+      text = "refused REL17: install-a and install-b have the same number but disagree. Nothing was changed. Keep a copy of the whole game folder, then restore both files from the same backup.\n",
+    )
   } else if why == Found.newer {
     n = Bytes.append(
       to = message,
