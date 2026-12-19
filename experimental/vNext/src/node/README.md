@@ -29,6 +29,23 @@ If the window cannot open the scheduler continues headless. The Windows plan use
 uses `Linux`. For a recorded world the tick thread logs the chain and state hash after each completed tick,
 including switches and migration refusals.
 
+## Replay and hot update
+
+`puck run <store> --play slice <recording> --switch 301 <plan>` supplies a boot schedule alongside the recorded
+commands. Each world has its own list in tick order. The worker puts the next item through the same prepare,
+retirement reservation and acknowledgement as a channel offer. It holds the offer slot until the last scheduled
+request is admitted or refused. A request for tick one gets its first preparation attempt during startup.
+
+The tick thread seals a scheduled switch only at its named tick. If preparation runs late or a retiring plan still
+holds the space at that tick, the old plan keeps running, the worker reports the refusal and the next request can
+proceed. A live channel offer instead names the earliest tick at which it can switch.
+
+`node/replay-schedule` compares all 600 published lines with the offer path. `stub/play-trace` runs the same replay
+through the stub against the shared model over real plan hashes. `node/golden-trace` uses the stand-in plan hashes
+of `spec/vectors/chain/slice-trace.txt`.
+
+## World and candidate states
+
 | `world.state` | Set by | Then |
 |---|---|---|
 | 1 preparing | `run`, from the boot record | the worker makes the first plan and sets tick 0, or empties the place |
@@ -43,8 +60,9 @@ activation tick without a switch in the input stream.
 
 | `candidate.state` | Set by | Meaning |
 |---|---|---|
-| 1 ready | the worker | a generation is whole, and may switch at tick `at` or the first after it |
+| 1 ready | the worker | a generation is whole and may switch at `at`, or later for a channel offer |
 | 2 switched, 3 refused at its tick | the tick thread | the worker reports it, then sets 0 |
+| 4 missed deadline | the tick thread | the worker reports a late publication and discards the generation |
 
 Before acknowledging an update the worker reserves a retirement place for the running generation. A refusal gives
 the place back. After a switch the old generation keeps it until reclaimed. Each time the worker wakes it reclaims
@@ -63,7 +81,7 @@ one, so the first needs no undoing.
 
 | Export | Caller | |
 |---|---|---|
-| `offer(host, node, world, plan, release, at)` | the channel's poller | a plan to switch to at tick `at` or the first after it is ready; false while the last offer is in hand |
+| `offer(host, node, world, plan, release, at)` | the channel's poller | a plan to switch to at tick `at` or the first after it is ready. Returns false while an offer is pending or the boot schedule owns the slot |
 | `events()` | the os module's platform thread | the ring it puts device events in; null before `run` has begun |
 | `watch` `scene` `drawn` | the frame | below |
 | `stop(host, node)` | anyone | `run` returns 0 after the tick in hand |
@@ -103,3 +121,4 @@ A report and a log line carry the code of the spec the bytes broke (`PLN`, `LAY`
 | `NOD12` | the OS gave no pages for the plan's code |
 | `NOD13` | the world went dormant before the switch |
 | `NOD14` | the store refused the prepare acknowledgement |
+| `NOD15` | a scheduled switch missed its prepare deadline |
