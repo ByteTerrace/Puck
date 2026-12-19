@@ -69,18 +69,6 @@ static class BoundaryLaws {
         Assert.Refuses("PLN01", () => Plan.Decode(bytes), "file does not contain 4294967295 sim bytes");
     }
 
-    [Law("frame/color-write-after-write")]
-    static void Writes() {
-        var f = Slice.Frame();
-        var first = f.Passes[0] with { Target = 0 };
-        var next = first with { Barriers = new[] { new FrameBarrier(0, Access.ColorWrite, Access.ColorWrite) } };
-        var p = f with {
-            Resources = new[] { new FrameResource(1, TexelFormat.Rgba8Unorm, 64, 64, 0, Usage.ColorTarget, 0) },
-            Passes = new[] { first, next }
-        };
-        Assert.Bytes(p.Encode(), FrameProgram.Decode(p.Encode()).Encode(), "same access kind on two overlapping writes");
-    }
-
     [Law("pir/ssa-use-type")]
     static void TypeOfUse() {
         var m = Pir.Parser.Parse("module a\nfn @f(%n: i32) -> (u32) effect pure { return %n }\n");

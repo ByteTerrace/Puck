@@ -12,18 +12,17 @@ public static unsafe partial class GpuCallLaws {
         public nint Device => Gpu.At("device");
         public nint Drawing => Gpu.At("drawing");
 
-        public Window(GpuStandIn.Machine? machine = null, bool fragment = true, bool resources = false) {
+        public Window(GpuStandIn.Machine? machine = null, bool fragment = true) {
             Driver = new(machine ?? new());
             var layout = new Layouts(GpuStandIn.Compiled, "Gpu", "Block");
             block = Driver.Room(layout.Size);
             Gpu = new(block, layout);
             Assert.Equal(0L, Driver.Call("Gpu", "open", Driver.Table, block, Driver.Room(4096)), "open");
-            var (slice, other, shaders) = Programs();
+            var (bytes, _, shaders) = Programs();
             Driver.Serve(shaders[0]);
             if (fragment) {
                 Driver.Serve(shaders[1]);
             }
-            var bytes = resources ? other : slice;
             program = Driver.Room(bytes);
             length = bytes.Length;
             schema = Driver.Room(Plans.Slice.PresentSchema.Bytes);
@@ -352,18 +351,6 @@ public static unsafe partial class GpuCallLaws {
         }
         Assert.True(w.Target(), "one target works after the failures");
         Assert.True(!w.Target(), "a second does not overwrite the first");
-    }
-
-    [Law("gpu/prepare-failed")]
-    public static void PrepareFailed() {
-        using var w = new Window(resources: true);
-        foreach (var call in new[] { "vkCreateImage", "vkAllocateMemory", "vkBindImageMemory", "vkCreateImageView" }) {
-            w.Driver.After = 1;
-            w.Driver.Fail = call;
-            Assert.Equal(8L, w.Prepare(), call);
-            Assert.Equal(0UL, w.Gpu["drawing.programs[0].groups"], $"release partial allocations after {call}");
-        }
-        Assert.Equal(0L, w.Prepare(), "the slot is usable");
     }
 
     [Law("gpu/open-failed")]

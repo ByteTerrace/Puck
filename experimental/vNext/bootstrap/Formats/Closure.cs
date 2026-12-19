@@ -36,7 +36,6 @@ public static class Closure {
                 foreach (var pass in FrameProgram.Decode(product(f.Program)).Passes) {
                     Add(pass.Vertex);
                     Add(pass.Fragment);
-                    Add(pass.Compute);
                     Add(pass.PushLayout);
                 }
             }

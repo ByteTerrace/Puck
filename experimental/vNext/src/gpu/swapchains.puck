@@ -110,7 +110,7 @@ fn make(d: &Device.Block, c: &Chain, said: &Vk.SurfaceCapabilitiesKHR, replaced:
   let semaphore = stack(size(Vk.SemaphoreCreateInfo))
   Vk.startSemaphoreCreateInfo(&Vk.SemaphoreCreateInfo(semaphore))
   for i in 0..min(images, most_images) bound 8 {
-    if not Device.make_view(&d, c.images[i], d.format, Vk.ImageAspectFlags.color, address(c.views[i])) {
+    if not Device.make_view(&d, c.images[i], address(c.views[i])) {
       clear(&d, &c)
       return Vk.Result.not_ready
     }

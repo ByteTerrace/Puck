@@ -51,7 +51,7 @@ public static partial class StubLaws {
         Assert.Equal(16u, world.PresentSize, "two fixed coordinates");
         var frame = slice.Worlds.Single().Bytes[world.FrameProgram];
         if (test == 5) {
-            frame = WithResource(FrameProgram.Decode(frame)).Encode();
+            frame = Slice.Three(FrameProgram.Decode(frame)).Encode();
         }
         var dir = Path.Combine(Paths.Root, "bootstrap", "Laws", "Win");
         var source = File.ReadAllText(Path.Combine(dir, "Driver.puck")) +
@@ -289,32 +289,13 @@ public static partial class StubLaws {
         return fault;
     }
 
-    // The workload of gpu-linux/resource-barriers with the compiled slice's own shaders.
-    static FrameProgram WithResource(FrameProgram slice) {
-        var draw = slice.Passes[0];
-        var constants = new ByteWriter();
-        foreach (var x in new float[] { 0, 0, .5f, 0, 1, 0, 1, .5f, .5f, .5f, 0, 0, 1, 1 }) {
-            constants.F32(x);
-        }
-        var start = (uint)slice.Constants.Length;
-        PushSource[] From(uint at) => [new(PushSource.Constant, 0, 2, at, 0), new(PushSource.Constant, 8, 1, at + 8, 0), new(PushSource.Constant, 16, 4, at + 12, 0)];
-        return slice with {
-            Resources = new FrameResource[] { new(1, TexelFormat.Rgba8Unorm, 64, 64, 0, Usage.ColorTarget | Usage.CopySource, 0) },
-            Passes = new FramePass[] {
-                draw with { Target = 0, Clear = new float[] { 1, 0, 0, 1 }, Push = From(start) },
-                draw with { Target = 0, Load = 1, Push = From(start + 28), Barriers = new FrameBarrier[] { new(0, Access.ColorWrite, Access.ColorWrite) } },
-                draw,
-            },
-            Constants = [.. slice.Constants, .. constants.ToArray()],
-        };
-    }
-
-    [Law("gpu-win/resource-barriers", Alone = true, Slow = true)]
-    public static void ResourceBarriers() {
+    /// <summary>Three passes over each other in one rendering, read back as BGRA.</summary>
+    [Law("gpu-win/passes", Alone = true, Slow = true)]
+    public static void Passes() {
         var r = Run(5);
-        Assert.Equal(0xff0000ffu, r.Word("resource[0]"), "red clear");
-        Assert.Equal(0xff00ff00u, r.Word("resource[1]"), "green first draw survives the second pass");
-        Assert.Equal(0xffff0000u, r.Word("resource[2]"), "blue second draw");
+        Assert.Equal(0xff00ff00u, r.Word("passes[0]"), "the first pass, where nothing is over it");
+        Assert.Equal(0xff0000ffu, r.Word("passes[1]"), "the second pass, over the first");
+        Assert.Equal(0xff0000ffu, r.Word("passes[2]"), "and by itself");
     }
 
     [Law("gpu-win/validated", Alone = true, Slow = true, Within = 180)]   // three laws of frames under validation, in a child
@@ -322,7 +303,7 @@ public static partial class StubLaws {
         if (!OperatingSystem.IsWindows()) {
             throw new LawFailure("not run: Win32 desktop required");
         }
-        string[] laws = ["gpu-win/shape", "gpu-win/resource-barriers", "gpu-win/present"];
+        string[] laws = ["gpu-win/shape", "gpu-win/passes", "gpu-win/present"];
         var child = ChildRun.Of(ChildRun.Only(laws), start => {
             start.Environment["VK_INSTANCE_LAYERS"] = "VK_LAYER_KHRONOS_validation";
             start.Environment["VK_LAYER_VALIDATE_SYNC"] = "1";
@@ -344,6 +325,6 @@ public static partial class StubLaws {
         if (unable.Length > 0) {
             throw new LawFailure($"not run: {string.Join("; ", unable.Select(l => $"{l[..l.IndexOf(' ', StringComparison.Ordinal)]}, since {l[(l.IndexOf("not run: ", StringComparison.Ordinal) + 9)..]}"))}. Under synchronization validation {string.Join(" and ", held)} ran and held, and nothing that ran was reported");
         }
-        Console.WriteLine("validated: shape, resource barriers and present with synchronization validation, zero reports");
+        Console.WriteLine("validated: shape, passes and present with synchronization validation, zero reports");
     }
 }

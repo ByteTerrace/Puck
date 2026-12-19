@@ -179,7 +179,7 @@ in: src/gpu/
 + if lerp then now + (before - now) * a else now)
 laws: gpu/ gpu-win/shape
 
-bug: a pass's barrier waits for nothing
+bug: an image's transition waits for nothing
 in: src/gpu/
 -   Vk.startImageMemoryBarrier2(&a.barrier)
 -   a.barrier.srcStageMask = before.stage

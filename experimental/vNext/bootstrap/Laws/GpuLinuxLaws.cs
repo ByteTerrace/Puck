@@ -182,11 +182,14 @@ public static unsafe class GpuLinuxLaws {
         try {
             Assert.Equal(0L, s.Prepare(p, bytes.Length), "prepare: the pipeline built and checked for spills (0 ready, 2 FRM02)");
             Assert.Equal(1L, s.In("Drawing", "offscreen", s.Device, s.Drawing, 256, 256) & 1, "an offscreen target");
-            var pass = program.Passes[0];
             byte[] shape = [Srgb(1f), Srgb(0.6f), Srgb(0.1f)];
-            byte[] clear = [Srgb(pass.Clear[0]), Srgb(pass.Clear[1]), Srgb(pass.Clear[2])];
+            byte[] clear = [Srgb(program.Clear[0]), Srgb(program.Clear[1]), Srgb(program.Clear[2])];
             byte[] Draw(nint region, uint alpha) {
                 Assert.Equal(0L, s.View(region, (7 << 16) + alpha), "execute");
+                if (Environment.GetEnvironmentVariable(FaultVariable) is { Length: > 0 } fault) {
+                    // Drawing.transition from what the target is not in: after no write of its colour (0, acquired), or in a copy's layout (2)
+                    s.In("Drawing", "transition", s.Device, (long)s.Gpu["drawing.offscreen.view.commands"], (long)s.Gpu["drawing.offscreen.view.image"], fault == "write" ? 0 : 2, 1);
+                }
                 var px = s.EndView();
                 Assert.True(px != 0, "end_view gives the pixels");
                 return new ReadOnlySpan<byte>((void*)px, 256 * 256 * 4).ToArray();
@@ -412,74 +415,7 @@ public static unsafe class GpuLinuxLaws {
     }
 
     /// <summary>
-    /// A frame resource the slice lacks: a 64 x 64 rgba8_unorm colour target, cleared red and drawn green by one pass,
-    /// then drawn blue by a second that loads it after the program's barrier {0, color write, color write}
-    /// (spec/frame.md §4.1, frame/color-write-after-write), then the screen pass as the slice's. Read back after the
-    /// view: the red, the first pass's green (kept by the load) and the second's blue, each within 1 per channel.
-    /// </summary>
-    [Law("gpu-linux/resource-barriers", Alone = true, Slow = true)]
-    public static void ResourceBarriers() {
-        using var s = new Session(320, 180);
-        var program = ResourceProgram();
-        var bytes = program.Encode();
-        Assert.Bytes(bytes, FrameProgram.Decode(bytes).Encode(), "the program round-trips through its reader");
-        ResourceBarriersOn(s, program, bytes);
-    }
-
-    /// <summary>The slice's draw into a 64 x 64 frame resource twice across a barrier, then the screen pass.</summary>
-    static FrameProgram ResourceProgram() {
-        var (slice, _) = SliceProgram();
-        var draw = slice.Passes[0];
-        float[] green = [0, 0, 0.5f, 0, 1, 0, 1], blue = [0.5f, 0.5f, 0.5f, 0, 0, 1, 1];
-        var constants = new ByteWriter();
-        foreach (var x in slice.Constants.Chunk(4).Select(c => BitConverter.ToSingle(c)).Concat(green).Concat(blue)) {
-            constants.F32(x);
-        }
-        var c0 = (uint)slice.Constants.Length;
-        PushSource[] From(uint at) => [new(PushSource.Constant, 0, 2, at, 0), new(PushSource.Constant, 8, 1, at + 8, 0), new(PushSource.Constant, 16, 4, at + 12, 0)];
-        var program = slice with {
-            Resources = new FrameResource[] { new(1, TexelFormat.Rgba8Unorm, 64, 64, 0, Usage.ColorTarget | Usage.CopySource, 0) },
-            Passes = new FramePass[] {
-                draw with { Target = 0, Load = 0, Clear = new float[] { 1, 0, 0, 1 }, Push = From(c0) },
-                draw with { Target = 0, Load = 1, Push = From(c0 + 28), Barriers = new FrameBarrier[] { new(0, Access.ColorWrite, Planted("layout") ? Access.CopyRead : Access.ColorWrite) } },
-                draw,
-            },
-            Constants = constants.ToArray(),
-        };
-        OsLinuxLaws.Loaded.Serve(program.Encode());
-        return program;
-    }
-
-    static void ResourceBarriersOn(Session s, FrameProgram program, byte[] bytes) {
-        var p = (nint)NativeMemory.Alloc((nuint)bytes.Length);
-        bytes.CopyTo(new Span<byte>((void*)p, bytes.Length));
-        var region = Region((0, 0), (0, 0), true);
-        try {
-            Assert.Equal(0L, s.Prepare(p, bytes.Length), "prepare: pipelines for the resource's format and the screen's, the resource allocated in its alias group");
-            Assert.Equal(1UL, s.Gpu["drawing.programs[0].groups"], "one frame allocation, for alias group 0, in program slot 0");
-            Assert.Equal(1L, s.In("Drawing", "offscreen", s.Device, s.Drawing, 256, 256) & 1, "an offscreen target");
-            Assert.Equal(0L, s.View(region, 7 << 16), "execute");
-            Assert.Equal(1L, s.In("Drawing", "copy_resource", s.Device, s.Drawing, 0, 0, Planted("copy") ? Access.None : Access.ColorWrite) & 1, "copy_resource");
-            var px = s.EndView();
-            Assert.True(px != 0, "end_view");
-            var res = new ReadOnlySpan<byte>((void*)(px + 256 * 256 * 4), 64 * 64 * 4).ToArray();
-            void Near(byte[] rgb, double x, double y, string what) {
-                var (ix, iy) = ((int)Math.Round((x + 1) / 2 * 64), (int)Math.Round((y + 1) / 2 * 64));
-                var got = res[((iy * 64 + ix) * 4)..((iy * 64 + ix) * 4 + 3)];
-                Assert.True(rgb.Zip(got).All(c => Math.Abs(c.First - c.Second) <= 1), $"{what} at ({ix}, {iy}) of the resource: expected {Convert.ToHexString(rgb)}, got {Convert.ToHexString(got)}");
-            }
-            Near([255, 0, 0], -0.8, -0.8, "the first pass's clear");
-            Near([0, 255, 0], 0, -1 / 12.0, "the first pass's triangle, kept by the second pass's load");
-            Near([0, 0, 255], 0.5, 0.5 - 1 / 12.0, "the second pass's triangle");
-            Console.WriteLine($"resource-barriers: a 64 x 64 frame resource drawn by two passes across a color-write barrier, read back on {Session.Named}");
-        } finally {
-            NativeMemory.Free((void*)p);
-            NativeMemory.Free((void*)region);
-        }
-    }
-
-    /// <summary>
-    /// The shape, resource-barriers, present and switch laws again under the Khronos validation layer with synchronization
+    /// The shape, present and switch laws again under the Khronos validation layer with synchronization
     /// validation, in a child process: they hold and the layer reports nothing (no hazard, no missing feature). That it would is shown
     /// first, by two planted faults.
     /// </summary>
@@ -494,15 +430,15 @@ public static unsafe class GpuLinuxLaws {
             throw new LawFailure("not run: the Khronos validation layer is not installed");
         }
         // No report says something only of a layer that is there and sees: each planted fault is reported.
-        foreach (var (fault, report) in new[] { ("copy", "SYNC-HAZARD-WRITE-AFTER-WRITE"), ("layout", "VUID-vkCmdBeginRendering-pRenderingInfo-09592") }) {
-            var planted = Validating(fault, "gpu-linux/resource-barriers");
+        foreach (var (fault, report) in new[] { ("write", "SYNC-HAZARD-WRITE-AFTER-WRITE"), ("layout", "VUID-VkImageMemoryBarrier2-oldLayout-01197") }) {
+            var planted = Validating(fault, "gpu-linux/shape");
             Assert.True(planted.Reports.Any(l => l.Contains(report, StringComparison.Ordinal)), $"the layer reports the planted fault '{fault}' as {report}: {planted.Reports.Count} reports; {planted.Run.Summary}");
         }
-        var (child, reports, watched) = Validating(null, "gpu-linux/shape", "gpu-linux/resource-barriers", "gpu-linux/present", "gpu-linux/switch");
+        var (child, reports, watched) = Validating(null, "gpu-linux/shape", "gpu-linux/present", "gpu-linux/switch");
         Assert.True(reports.Count == 0, $"the validation layer reports {reports.Count}: {string.Join(" | ", reports.Distinct().Take(5))}");
         Console.WriteLine($"validated: {child.Summary}; no validation reports, from {watched} instances with synchronization validation; two planted faults are reported");
-        Assert.True(child.Held(4), $"under validation: {child.Summary} {string.Join(" | ", child.Failures)}");
-        Assert.True(watched >= 4, $"each of the four laws' instances has the layer, with synchronization validation on ({watched} say so)");
+        Assert.True(child.Held(3), $"under validation: {child.Summary} {string.Join(" | ", child.Failures)}");
+        Assert.True(watched >= 3, $"each of the three laws' instances has the layer, with synchronization validation on ({watched} say so)");
     }
 
     /// <summary>Laws in a child under the Khronos layer with synchronization validation: what it reports, and how many instances say it watches them.</summary>
@@ -521,18 +457,13 @@ public static unsafe class GpuLinuxLaws {
             child.Lines.Count(l => l.Contains("VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT", StringComparison.Ordinal) || l.Trim() == "- Synchronization"));
     }
 
-    /// <summary>
-    /// Set for a child with a fault planted in resource-barriers' program: "layout", its barrier leaves the target in another access's layout,
-    /// or "copy", the copy after it waits for nothing. A program with no barrier at all between its two passes is not reported: the layer
-    /// takes colour attachment writes as ordered.
-    /// </summary>
+    /// <summary>Set for a child whose gpu-linux/shape plants a fault: "write", a transition that does not wait for what was drawn, or "layout", one from a
+    /// layout that the target is not in.</summary>
     const string FaultVariable = "PUCK_LAWS_FAULT";
-    static bool Planted(string fault) => Environment.GetEnvironmentVariable(FaultVariable) == fault;
 
     /// <summary>
     /// A hot switch of frame programs while frames present, through the node's Frames and its threads: every 60 frames the
-    /// scene's number goes up and its frame program alternates between the slice's and one with a frame resource (two
-    /// passes across a barrier into it, then the screen). Each is prepared on the swapchain thread into the program slot
+    /// scene's number goes up and its frame program alternates between the slice's and one of three passes. Each is prepared on the swapchain thread into the program slot
     /// the frame does not draw and taken at a frame boundary, and the frame says drawn only once every frame in flight
     /// draws the new one; nothing is rewritten under execute (gpu-linux/validated runs this under synchronization
     /// validation).
@@ -550,10 +481,11 @@ public static unsafe class GpuLinuxLaws {
         new Span<byte>((void*)area, (int)os.Frames("room")).Clear();
         var (slice, sliceBytes) = SliceProgram();
         OsLinuxLaws.Loaded.Serve(sliceBytes);
-        var resource = ResourceProgram();
+        var three = Slice.Three(slice).Encode();
+        OsLinuxLaws.Loaded.Serve(three);
         var digests = (nint)NativeMemory.Alloc(96);
         Digest.Of(sliceBytes).Bytes.CopyTo(new Span<byte>((void*)digests, 32));
-        Digest.Of(resource.Encode()).Bytes.CopyTo(new Span<byte>((void*)(digests + 32), 32));
+        Digest.Of(three).Bytes.CopyTo(new Span<byte>((void*)(digests + 32), 32));
         Plans.Slice.PresentSchema.Bytes.CopyTo(new Span<byte>((void*)(digests + 64), 32));
         var region = Region((-0.5, -0.2), (0.5, 0.2), true);
         try {

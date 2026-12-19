@@ -41,42 +41,23 @@ public static unsafe partial class GpuCallLaws {
         },
     ];
 
-    /// <summary>The slice's frame program, and one whose first two passes draw a frame resource across a barrier, as the slice's shaders would.</summary>
-    static (byte[] Slice, byte[] Resource, byte[][] Shaders) Programs() {
+    /// <summary>The slice's frame program, and one of three passes over each other.</summary>
+    static (byte[] Slice, byte[] Three, byte[][] Shaders) Programs() {
         var (vertex, fragment) = (SpirVLaws.Shader("shape", "draw_vertex"), SpirVLaws.Shader("shape", "draw_fragment"));
         var frame = Laws.Slice.Frame();
         var slice = frame with { Passes = frame.Passes.Select(p => p with { Vertex = Digest.Of(vertex), Fragment = Digest.Of(fragment) }).ToArray() };
-        var constants = new ByteWriter();
-        foreach (var x in new float[] { 0, 0, .5f, 0, 1, 0, 1, .5f, .5f, .5f, 0, 0, 1, 1 }) {
-            constants.F32(x);
-        }
-        var start = (uint)slice.Constants.Length;
-        PushSource[] From(uint at) => [new(PushSource.Constant, 0, 2, at, 0), new(PushSource.Constant, 8, 1, at + 8, 0), new(PushSource.Constant, 16, 4, at + 12, 0)];
-        var draw = slice.Passes[0];
-        var resource = slice with {
-            Resources = new FrameResource[] {
-                new(1, TexelFormat.Rgba8Unorm, 64, 48, 0, Usage.ColorTarget | Usage.CopySource | Usage.Sampled, 0), new(1, TexelFormat.Depth32Float, 64, 48, 0, Usage.DepthTarget, 1),
-                new(2, 0, 0, 0, 4096, Usage.Storage, 2), new(1, TexelFormat.Rgba16Float, 32, 32, 0, Usage.ColorTarget | Usage.Storage, 0),
-            },
-            Passes = new FramePass[] {
-                draw with { Target = 0, Clear = new float[] { 1, 0, 0, 1 }, Push = From(start) },
-                draw with { Target = 0, Load = 1, Push = From(start + 28), Barriers = new FrameBarrier[] { new(0, Access.ColorWrite, Access.ColorWrite), new(1, Access.None, Access.DepthWrite), new(2, Access.StorageWrite, Access.StorageRead) } },
-                draw with { Load = 2, Barriers = new FrameBarrier[] { new(0, Access.ColorWrite, Access.SampledRead), new(0, Access.SampledRead, Access.CopyRead), new(3, Access.CopyWrite, Access.StorageWrite) } },
-            },
-            Constants = [.. slice.Constants, .. constants.ToArray()],
-        };
-        return (slice.Encode(), resource.Encode(), [vertex, fragment]);
+        return (slice.Encode(), Laws.Slice.Three(slice).Encode(), [vertex, fragment]);
     }
 
     /// <summary>Runs a session, and gives what was called and said with the law's marks between.</summary>
     static GpuStandIn Run(Session session) {
         var s = new GpuStandIn(session.Machine);
         try {
-            var (slice, resource, shaders) = Programs();
+            var (slice, three, shaders) = Programs();
             foreach (var shader in shaders) {
                 s.Serve(shader);
             }
-            nint[] programs = [s.Serve(slice), s.Serve(resource)];
+            nint[] programs = [s.Serve(slice), s.Serve(three)];
             var schema = s.Room(Plans.Slice.PresentSchema.Bytes);
             var area = s.Room((int)s.Call("Frames", "room"));
             var layout = new Layouts(GpuStandIn.Compiled, "Frames", "Area");
@@ -144,8 +125,7 @@ public static unsafe partial class GpuCallLaws {
         s.Lines.Add("view");
         Assert.Equal(1L, s.Call("Drawing", "offscreen", device, drawing, 256, 128) & 1, "an offscreen target");
         s.Call("Drawing", "begin_view", device, drawing);
-        Assert.Equal(0L, s.Call("Drawing", "execute", s.Table, device, drawing, view, 1, region, (40 << 16) + 32768), "the program with a resource is recorded");
-        Assert.Equal(1L, s.Call("Drawing", "copy_resource", device, drawing, 1, 0, Access.CopyRead) & 1, "its resource is copied out");
+        Assert.Equal(0L, s.Call("Drawing", "execute", s.Table, device, drawing, view, 1, region, (40 << 16) + 32768), "the program of three passes is recorded");
         Assert.True(s.Call("Drawing", "end_view", device, drawing) != 0, "the pixels are mapped");
     }
 

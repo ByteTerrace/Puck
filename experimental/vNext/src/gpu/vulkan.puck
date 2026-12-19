@@ -13,12 +13,9 @@ export const API_VERSION_1_3: u32 = 4206592
 export const QUEUE_FAMILY_IGNORED: u32 = 0xFFFFFFFF
 export const WHOLE_SIZE: u64 = 0xFFFFFFFFFFFFFFFF
 
-export set AccessFlags2: u64 {
-  none = 0 color_attachment_write = 0x100 depth_stencil_attachment_write = 0x400 transfer_read = 0x800 transfer_write = 0x1000
-  shader_sampled_read = 0x100000000 shader_storage_read = 0x200000000 shader_storage_write = 0x400000000
-}
+export set AccessFlags2: u64 { none = 0 color_attachment_write = 0x100 transfer_read = 0x800 }
 
-export enum AttachmentLoadOp: i32 { load = 0 clear = 1 dont_care = 2 }
+export enum AttachmentLoadOp: i32 { load = 0 clear = 1 }
 
 export enum AttachmentStoreOp: i32 { store = 0 }
 
@@ -38,23 +35,15 @@ export enum DynamicState: i32 { viewport = 0 scissor = 1 }
 
 export set FenceCreateFlags: u32 { none = 0 signaled = 1 }
 
-export enum Format: i32 {
-  undefined = 0 r8g8b8a8_unorm = 37 r8g8b8a8_srgb = 43 b8g8r8a8_unorm = 44 b8g8r8a8_srgb = 50 r16g16b16a16_sfloat = 97 r32_sfloat = 100
-  d32_sfloat = 126
-}
+export enum Format: i32 { undefined = 0 r8g8b8a8_srgb = 43 b8g8r8a8_unorm = 44 b8g8r8a8_srgb = 50 }
 
-export set ImageAspectFlags: u32 { none = 0 color = 1 depth = 2 }
+export set ImageAspectFlags: u32 { none = 0 color = 1 }
 
-export enum ImageLayout: i32 {
-  undefined = 0 general = 1 color_attachment_optimal = 2 shader_read_only_optimal = 5 transfer_src_optimal = 6 transfer_dst_optimal = 7
-  present_src_khr = 1000001002 depth_attachment_optimal = 1000241000
-}
+export enum ImageLayout: i32 { undefined = 0 color_attachment_optimal = 2 transfer_src_optimal = 6 present_src_khr = 1000001002 }
 
 export enum ImageType: i32 { type_1d = 0 type_2d = 1 }
 
-export set ImageUsageFlags: u32 {
-  none = 0 transfer_src = 1 transfer_dst = 2 sampled = 4 storage = 8 color_attachment = 0x10 depth_stencil_attachment = 0x20
-}
+export set ImageUsageFlags: u32 { none = 0 transfer_src = 1 color_attachment = 0x10 }
 
 export enum ImageViewType: i32 { type_1d = 0 type_2d = 1 }
 
@@ -66,10 +55,7 @@ export set PipelineCreateFlags: u32 { none = 0 capture_statistics_khr = 0x40 }
 
 export enum PipelineExecutableStatisticFormatKHR: i32 { bool32 = 0 float64 = 3 }
 
-export set PipelineStageFlags2: u64 {
-  none = 0 fragment_shader = 0x80 early_fragment_tests = 0x100 late_fragment_tests = 0x200 color_attachment_output = 0x400 compute_shader = 0x800
-  all_commands = 0x10000 copy = 0x100000000
-}
+export set PipelineStageFlags2: u64 { none = 0 color_attachment_output = 0x400 all_commands = 0x10000 copy = 0x100000000 }
 
 export enum PresentModeKHR: i32 { immediate = 0 fifo = 2 }
 
@@ -99,10 +85,10 @@ export enum StructureType: i32 {
   physical_device_surface_info_2_khr = 1000119000 surface_capabilities_2_khr = 1000119001 semaphore_type_create_info = 1000207002
   physical_device_pipeline_executable_properties_features_khr = 1000269000 pipeline_info_khr = 1000269001 pipeline_executable_info_khr = 1000269003
   pipeline_executable_statistic_khr = 1000269004 physical_device_swapchain_maintenance_1_features_khr = 1000275000
-  swapchain_present_fence_info_khr = 1000275001 memory_barrier_2 = 1000314000 image_memory_barrier_2 = 1000314002 dependency_info = 1000314003
-  submit_info_2 = 1000314004 semaphore_submit_info = 1000314005 command_buffer_submit_info = 1000314006
-  surface_capabilities_present_id_2_khr = 1000479000 present_id_2_khr = 1000479001 physical_device_present_id_2_features_khr = 1000479002
-  surface_capabilities_present_wait_2_khr = 1000480000 physical_device_present_wait_2_features_khr = 1000480001 present_wait_2_info_khr = 1000480002
+  swapchain_present_fence_info_khr = 1000275001 image_memory_barrier_2 = 1000314002 dependency_info = 1000314003 submit_info_2 = 1000314004
+  semaphore_submit_info = 1000314005 command_buffer_submit_info = 1000314006 surface_capabilities_present_id_2_khr = 1000479000
+  present_id_2_khr = 1000479001 physical_device_present_id_2_features_khr = 1000479002 surface_capabilities_present_wait_2_khr = 1000480000
+  physical_device_present_wait_2_features_khr = 1000480001 present_wait_2_info_khr = 1000480002
 }
 
 export set SwapchainCreateFlagsKHR: u32 { none = 0 present_id_2 = 0x40 present_wait_2 = 0x80 }
@@ -314,11 +300,6 @@ export struct PipelineExecutableStatisticKHR {
   value: PipelineExecutableStatisticValueKHR
 }
 
-export struct MemoryBarrier2 {
-  sType: StructureType pNext: ptr srcStageMask: PipelineStageFlags2 srcAccessMask: AccessFlags2 dstStageMask: PipelineStageFlags2
-  dstAccessMask: AccessFlags2
-}
-
 export struct ImageMemoryBarrier2 {
   sType: StructureType pNext: ptr srcStageMask: PipelineStageFlags2 srcAccessMask: AccessFlags2 dstStageMask: PipelineStageFlags2
   dstAccessMask: AccessFlags2 oldLayout: ImageLayout newLayout: ImageLayout srcQueueFamilyIndex: u32 dstQueueFamilyIndex: u32 image: u64
@@ -523,10 +504,6 @@ export fn startPipelineExecutableInfoKHR(s: &PipelineExecutableInfoKHR) {
 export fn startPipelineExecutableStatisticKHR(s: &PipelineExecutableStatisticKHR) {
   clear(&s, size(PipelineExecutableStatisticKHR))
   s.sType = StructureType.pipeline_executable_statistic_khr
-}
-export fn startMemoryBarrier2(s: &MemoryBarrier2) {
-  clear(&s, size(MemoryBarrier2))
-  s.sType = StructureType.memory_barrier_2
 }
 export fn startImageMemoryBarrier2(s: &ImageMemoryBarrier2) {
   clear(&s, size(ImageMemoryBarrier2))

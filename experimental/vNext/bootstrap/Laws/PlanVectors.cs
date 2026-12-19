@@ -198,7 +198,8 @@ public static partial class VectorFiles {
         yield return RefusedBytes(D, "refuse-push-size", (frame with { Passes = new[] { pass with { PushSize = 136 } } }).Encode(), "FRM03", "a push block of 136 bytes", "push size 136");
         yield return RefusedBytes(D, "refuse-truncated", bytes[..30], "FRM04", "the slice's frame program cut inside its first pass", "only the first 30 bytes");
         yield return Refused(D, "refuse-magic", bytes, b => b[7] = 9, "FRM05", "a frame program of version 9", "byte 7 is 09");
-        yield return RefusedBytes(D, "refuse-kind", (frame with { Passes = new[] { pass with { Kind = 3 } } }).Encode(), "FRM06", "a pass of kind 3", "pass kind 3");
+        yield return RefusedBytes(D, "refuse-passes", (frame with { Passes = Enumerable.Repeat(pass, 17).ToArray() }).Encode(), "FRM06", "a frame of 17 passes", "the pass seventeen times");
+        yield return RefusedBytes(D, "refuse-vertices", (frame with { Passes = new[] { pass with { Vertices = 0 } } }).Encode(), "FRM06", "a pass that draws nothing", "0 vertices");
         yield return RefusedBytes(D, "refuse-source", (frame with { Passes = new[] { pass with { Push = new[] { pass.Push[0], pass.Push[1], pass.Push[2] with { Count = 5 } } } } }).Encode(), "FRM07", "the colour source writing 5 floats from offset 16 of a 32-byte block", "push source 2's count is 5");
         yield return RefusedBytes(D, "refuse-trailing", [.. bytes, 1], "FRM99", "the slice's frame program with one byte after its constants", "one byte appended");
     }

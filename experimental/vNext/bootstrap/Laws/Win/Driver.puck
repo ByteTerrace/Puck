@@ -99,7 +99,7 @@ struct Report {
   second: u32                            // the second window's size event
   extent: u64                            // the swapchain's at the end
   samples: [u32; 9]                      // of each of three views, the two centroids and the corner
-  resource: [u32; 3]                     // of the frame resource, the clear and the two draws
+  passes: [u32; 3]                       // of three passes over each other: the first alone, the second over it, and alone
   pixel: u32                             // of the client, as the desktop shows it
   builds_at: [u32; 2]                    // the swapchains built when each resize was asked
   refused: u32                           // presents that failed
@@ -215,14 +215,12 @@ fn views(host: Host, g: &Gpu.Block, r: ptr, out: &Report) -> bool {
     store(i64, r + 152, 32768)
     Drawing.begin_view(&g.device, &g.drawing)
     if Drawing.execute(host, &g.device, &g.drawing, &g.drawing.offscreen.view, 0, r, 7 * 65536 + 32768) != Drawing.Drawn.whole { return false }
-    if test == 5 and not Drawing.copy_resource(&g.device, &g.drawing, 0, 0, Drawing.Access.color_write) { return false }
     let pixels = Drawing.end_view(&g.device, &g.drawing)
     if pixels == null { return false }
     if test == 5 {
-      let image = pixels + 256 * 256 * 4
-      out.resource[0] = load(u32, image + (6 * 64 + 6) * 4)
-      out.resource[1] = load(u32, image + (29 * 64 + 32) * 4)
-      out.resource[2] = load(u32, image + (45 * 64 + 48) * 4)
+      out.passes[0] = load(u32, pixels + (109 * 256 + 128) * 4)
+      out.passes[1] = load(u32, pixels + (132 * 256 + 138) * 4)
+      out.passes[2] = load(u32, pixels + (147 * 256 + 160) * 4)
       return true
     }
     out.samples[i * 3] = load(u32, pixels + (158 * 256 + 160) * 4)

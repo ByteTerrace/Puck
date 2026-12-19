@@ -112,14 +112,25 @@ public static class Slice {
     /// <summary>The draw pass's frame program: at from shown(pos), size 0.1 and the colour as constants.</summary>
     public static FrameProgram Frame(float r = 1f, float g = 0.6f, float b = 0.1f) {
         var constants = new ByteWriter().F32(0.1f).F32(r).F32(g).F32(b).F32(1f).ToArray();
-        var pass = new FramePass(1, FramePass.Swapchain, 0, Clear,
-            StandIn("spirv draw.vertex"), StandIn("spirv draw.fragment"), Digest.Zero, Push.Hash, (uint)Push.Size, 3, 1, new uint[] { 0, 0, 0 },
-            new PushSource[] {
-                new(PushSource.PresentFixed, 0, 2, 0, 1),   // at = shown(pos), interpolated
-                new(PushSource.Constant, 8, 1, 0, 0),       // size = 0.1
-                new(PushSource.Constant, 16, 4, 4, 0),      // color
-            }, Seq<FrameBarrier>.Empty);
-        return new FrameProgram(Seq<FrameResource>.Empty, new[] { pass }, constants);
+        var pass = new FramePass(StandIn("spirv draw.vertex"), StandIn("spirv draw.fragment"), Push.Hash, (uint)Push.Size, 3, new PushSource[] {
+            new(PushSource.PresentFixed, 0, 2, 0, 1),   // at = shown(pos), interpolated
+            new(PushSource.Constant, 8, 1, 0, 0),       // size = 0.1
+            new(PushSource.Constant, 16, 4, 4, 0),      // color
+        });
+        return new FrameProgram(Clear, new[] { pass }, constants);
+    }
+
+    /// <summary>
+    /// The slice's draw in three passes over each other: green in the middle, blue over it up and to the right, then the slice's own where it is.
+    /// </summary>
+    public static FrameProgram Three(FrameProgram slice) {
+        var constants = new ByteWriter();
+        foreach (var x in new float[] { 0, 0, .5f, 0, 1, 0, 1, .25f, .25f, .5f, 0, 0, 1, 1 }) {
+            constants.F32(x);
+        }
+        var (draw, start) = (slice.Passes[0], (uint)slice.Constants.Length);
+        PushSource[] From(uint at) => [new(PushSource.Constant, 0, 2, at, 0), new(PushSource.Constant, 8, 1, at + 8, 0), new(PushSource.Constant, 16, 4, at + 12, 0)];
+        return slice with { Passes = new[] { draw with { Push = From(start) }, draw with { Push = From(start + 28) }, draw }, Constants = [.. slice.Constants, .. constants.ToArray()] };
     }
 
     /// <summary>The declared budget; the composer fills the needs (spec/budget.md §3, §4).</summary>

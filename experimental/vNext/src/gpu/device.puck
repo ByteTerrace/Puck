@@ -302,17 +302,15 @@ fn first_of(a: &Formats, wanted: Vk.Format, other: Vk.Format) -> Vk.Format {
   return other
 }
 
-/// A view of all of a two-dimensional image.
-export fn make_view(d: &Block, image: u64, format: Vk.Format, aspect: Vk.ImageAspectFlags, out: ptr) -> bool {
-  return view_of(&d, &Vk.ImageViewCreateInfo(stack(size(Vk.ImageViewCreateInfo))), image, format, aspect, out)
-}
+/// A view of all of a colour image in the swapchains' format.
+export fn make_view(d: &Block, image: u64, out: ptr) -> bool { return view_of(&d, &Vk.ImageViewCreateInfo(stack(size(Vk.ImageViewCreateInfo))), image, out) }
 
-fn view_of(d: &Block, info: &Vk.ImageViewCreateInfo, image: u64, format: Vk.Format, aspect: Vk.ImageAspectFlags, out: ptr) -> bool {
+fn view_of(d: &Block, info: &Vk.ImageViewCreateInfo, image: u64, out: ptr) -> bool {
   Vk.startImageViewCreateInfo(&info)
   info.image = image
   info.viewType = Vk.ImageViewType.type_2d
-  info.format = format
-  info.subresourceRange.aspectMask = aspect
+  info.format = d.format
+  info.subresourceRange.aspectMask = Vk.ImageAspectFlags.color
   info.subresourceRange.levelCount = 1
   info.subresourceRange.layerCount = 1
   return created(Vk.createImageView(&d.vk, &info, out), out)
