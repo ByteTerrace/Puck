@@ -98,6 +98,7 @@ public static class Builder {
         ulong ImportCost(External e, Func<InterfaceExport, byte> cost) => 1UL << Math.Min(62, (int)cost(imports[e.Library].Exports.First(x => x.Name == e.Symbol)));
         string[] roots = [.. exported, .. symbol.Migrate is null ? Array.Empty<string>() : ["migrate"]];
         var cpu = stages.Run("inline", () => Inliner.Run(pir, roots));
+        Inliner.Refuse(cpu);
         var code = stages.Run("x86-64", () => Linker.Compile(cpu, roots, false, e => ImportCost(e, x => x.Stack)));
         var signatures = cpu.Functions.ToDictionary(f => f.Name, StringComparer.Ordinal);
         ulong Operations(string f) => Cost.Operations(cpu, f, e => ImportCost(e, x => x.Operations));

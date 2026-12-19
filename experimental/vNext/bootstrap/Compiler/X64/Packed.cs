@@ -3,7 +3,7 @@ using Puck.Pir;
 
 namespace Puck.Compiler.X64;
 
-/// <summary>What a <see cref="Code.Packed"/> operation does to four u32 side by side in an xmm register; <see cref="Operation.Number"/> is its immediate.</summary>
+/// <summary>What a <see cref="Code.Packed"/> operation does to four u32 in an xmm register, or four u64 in a ymm; <see cref="Operation.Number"/> is its immediate.</summary>
 public enum PackedOp : byte {
     Constant, Add, Sub, Mul, And, Or, Xor, Min, Max, ShiftLeft, ShiftRight, Not, SwapBytes, Load, Store,
     /// <summary>One lane out, one lane in, one value in all four, and four values in order.</summary>
@@ -16,12 +16,13 @@ public enum PackedOp : byte {
 }
 
 /// <summary>
-/// A CPU <c>u32x4</c> is one xmm register (SSE4.1, below x86-64-v3's floor), since the operations made for it take it
-/// whole; every other vector stays its lanes. An operation the processor has no form of goes lane by lane and comes back.
-/// A vector of four lanes just read from one or two others is a shuffle, and those reads are never made.
+/// A CPU <c>u32x4</c> is one xmm register and a <c>u64x4</c> one ymm (SSE4.1 and AVX2, in x86-64-v3), since the operations
+/// made for them take them whole; every other vector stays its lanes. An operation the processor has no form of goes lane by
+/// lane and comes back; of a <c>u64x4</c> the language asks for none (spec/lang.md §4). A vector of four lanes just read from
+/// one or two others is a shuffle, and those reads are never made.
 /// </summary>
 public sealed partial class Selector {
-    public static bool Packed(PType t) => t is { Kind: Kind.U32, Lanes: 4 };
+    public static bool Packed(PType t) => t is { Kind: Kind.U32 or Kind.U64, Lanes: 4 };
 
     /// <summary>Where each lane that was read from a packed value came from.</summary>
     readonly Dictionary<string, (Value Vector, int Lane)> taken = new(StringComparer.Ordinal);
@@ -33,17 +34,42 @@ public sealed partial class Selector {
             if (i is Extract e && Packed(e.Vector.Type)) {
                 taken.Add(e.Result.Name, (e.Vector, e.Lane));
             }
+            if (i is Binary { B.Type.IsVector: false } b && b.Op is Arith.And or Arith.Shr) {
+                narrowed.Add(b.Result.Name, b);
+            }
         }
         foreach (var c in Rewrite.All(r).OfType<Construct>().Where(c => Packed(c.Result.Type) && ShuffleOf(c) is not null)) {
             foreach (var p in c.Parts) {
                 shuffled[p.Name] = shuffled.GetValueOrDefault(p.Name) + 1;
             }
         }
+        foreach (var b in Rewrite.All(r).OfType<Binary>().Where(IsHalves)) {
+            foreach (var v in b.Uses.Where(v => Low(v) != v)) {
+                var low = Low(v)!;
+                useCounts[low.Name]++;
+                for (var at = v; at.Name != low.Name && --useCounts[at.Name] == 0; at = narrowed[at.Name].A) {
+                    unmade.Add(at.Name);
+                }
+            }
+        }
     }
+
+    /// <summary>What was masked or shifted right by one number, by its name; and those of them that only products read, which read past them.</summary>
+    readonly Dictionary<string, Binary> narrowed = new(StringComparer.Ordinal);
+    readonly HashSet<string> unmade = new(StringComparer.Ordinal);
+
+    /// <summary>A value whose low half of each word is the whole of this one's word, or null where none is known: what a mask masks, or itself.</summary>
+    Value? Low(Value v) => constants.GetValueOrDefault(v.Name) is { } c ? c.All(x => x <= uint.MaxValue) ? v : null
+        : narrowed.GetValueOrDefault(v.Name) is not { } b || Constant(b.B) is not { } by ? null
+        : b.Op == Arith.Shr ? by >= 32 ? v : null
+        : by == uint.MaxValue ? Low(b.A) ?? b.A : by < uint.MaxValue ? v : null;
+
+    /// <summary>A product of four u64 that are each below 2^32, which is one instruction.</summary>
+    bool IsHalves(Binary b) => b is { Op: Arith.Mul, Result.Type: { Kind: Kind.U64, Lanes: 4 } } && b.Mode != Mode.Sat && Low(b.A) is not null && Low(b.B) is not null;
 
     /// <summary>The one instruction that puts these lanes together, or null when it takes more.</summary>
     (PackedOp Op, int Immediate, Value A, Value? B)? ShuffleOf(Construct c) {
-        if (c.Parts.Any(p => !taken.ContainsKey(p.Name))) {
+        if (c.Parts.Any(p => !taken.ContainsKey(p.Name) || taken[p.Name].Vector.Type != c.Result.Type)) {
             return null;
         }
         var from = c.Parts.Select(p => taken[p.Name]).ToArray();
@@ -52,6 +78,9 @@ public sealed partial class Selector {
         if (from.All(x => x.Vector.Name == a.Name)) {
             return (PackedOp.Shuffle, all, a, null);
         }
+        if (c.Result.Type.Kind == Kind.U64) {
+            return null;
+        }
         if (from[1].Vector.Name == a.Name && from[2].Vector.Name == b.Name) {
             return (PackedOp.Halves, all, a, b);
         }
@@ -59,29 +88,30 @@ public sealed partial class Selector {
         return Enumerable.Range(0, 4).All(k => from[k] == (first + k < 4 ? (a, first + k) : (b, first + k - 4))) ? (PackedOp.Align, 4 * first, a, b) : null;
     }
 
-    Operand Pack(PackedOp op, int immediate, params Operand[] uses) {
-        var d = made.NewPacked();
-        Add(new Operation(Code.Packed, [d], uses) { PackedOp = op, Number = immediate, Kind = Kind.U32 });
+    Operand Pack(Kind kind, PackedOp op, int immediate, params Operand[] uses) {
+        var d = made.NewPacked(kind);
+        Add(new Operation(Code.Packed, [d], uses) { PackedOp = op, Number = immediate, Kind = kind });
         return Operand.Reg(d);
     }
 
     // A processor query and reads of its words have to work before we know whether SSE4.1 is available.
     HashSet<int>? cpuResults;
 
-    Operand LaneOf(Operand packed, int lane) {
-        var d = made.New(Kind.U32);
+    Operand LaneOf(Kind kind, Operand packed, int lane) {
+        var d = made.New(kind);
         var op = lane != 0 && cpuResults?.Contains(packed.Register) == true ? PackedOp.CpuLane : PackedOp.Lane;
-        Add(new Operation(Code.Packed, [d], [packed]) { PackedOp = op, Number = lane, Kind = Kind.U32 });
+        Add(new Operation(Code.Packed, [d], [packed]) { PackedOp = op, Number = lane, Kind = kind });
         return Operand.Reg(d);
     }
 
     /// <summary>A value's registers one scalar each: what a call, a return and an operation without a packed form take.</summary>
-    Operand[] Scalars(Value v) => Packed(v.Type) ? [.. Enumerable.Range(0, 4).Select(k => LaneOf(One(v), k))] : Of(v);
+    Operand[] Scalars(Value v) => Packed(v.Type) ? [.. Enumerable.Range(0, 4).Select(k => LaneOf(v.Type.Kind, One(v), k))] : Of(v);
 
     /// <summary>A value as four lanes: its own register, or a scalar in each.</summary>
-    Operand Whole(Value v) => Packed(v.Type) ? One(v) : Pack(PackedOp.Broadcast, 0, One(v));
+    Operand Whole(Value v) => Packed(v.Type) ? One(v) : Pack(v.Type.Kind, PackedOp.Broadcast, 0, One(v));
 
-    static PackedOp? PackedForm(Arith op) => op switch {
+    static PackedOp? PackedForm(Kind kind, Arith op) => op switch {
+        Arith.Sub or Arith.Mul or Arith.Or or Arith.Min or Arith.Max when kind == Kind.U64 => null,
         Arith.Add => PackedOp.Add, Arith.Sub => PackedOp.Sub, Arith.Mul => PackedOp.Mul, Arith.And => PackedOp.And, Arith.Or => PackedOp.Or, Arith.Xor => PackedOp.Xor,
         Arith.Min => PackedOp.Min, Arith.Max => PackedOp.Max, Arith.Shl => PackedOp.ShiftLeft, Arith.Shr => PackedOp.ShiftRight, _ => null,
     };
@@ -89,32 +119,55 @@ public sealed partial class Selector {
     /// <summary>Selects an instruction that takes or gives a packed value; false leaves it to the scalar selection, which then sees no lane of one.</summary>
     bool SelectPacked(Instr instr) {
         void Give(Value v, Operand packed) => values[v.Name] = [packed];
+        // The way of what has no packed form: a scalar operation for each lane, then all four together.
+        Operand[] Each(Func<int, Operation> one) => [.. Enumerable.Range(0, 4).Select(k => {
+            var o = one(k);
+            Add(o);
+            return Operand.Reg(o.Defines[0]);
+        })];
+        void ByLane(Value v, Func<int, Operation> one) => Give(v, Pack(v.Type.Kind, PackedOp.Build, 0, Each(one)));
         switch (instr) {
+            case Binary b when unmade.Contains(b.Result.Name):
+                return true;
+            case Const { Result.Type: { Kind: Kind.U64, Lanes: 4 } } c:
+                Give(c.Result, c.Lanes.All(l => l == c.Lanes[0]) ? Pack(Kind.U64, PackedOp.Broadcast, 0, Operand.Const((ulong)c.Lanes[0])) : Pack(Kind.U64, PackedOp.Build, 0, [.. c.Lanes.Select(l => Operand.Const((ulong)l))]));
+                return true;
             case Const c when Packed(c.Result.Type):
-                Give(c.Result, Pack(PackedOp.Constant, 0, Operand.Const((ulong)(c.Lanes[0] | c.Lanes[1] << 32)), Operand.Const((ulong)(c.Lanes[2] | c.Lanes[3] << 32))));
+                Give(c.Result, Pack(Kind.U32, PackedOp.Constant, 0, Operand.Const((ulong)(c.Lanes[0] | c.Lanes[1] << 32)), Operand.Const((ulong)(c.Lanes[2] | c.Lanes[3] << 32))));
                 return true;
             case Binary b when Packed(b.Result.Type): {
-                var shift = b.Op is Arith.Shl or Arith.Shr;
-                if (b.Mode != Mode.Sat && PackedForm(b.Op) is { } op && (!shift || (!b.B.Type.IsVector && One(b.B).IsConstant))) {
-                    Give(b.Result, shift ? Pack(op, (int)One(b.B).Constant, Whole(b.A)) : Pack(op, 0, Whole(b.A), Whole(b.B)));
+                var (shift, kind) = (b.Op is Arith.Shl or Arith.Shr, b.Result.Type.Kind);
+                if (IsHalves(b)) {
+                    Give(b.Result, Pack(kind, PackedOp.Mul, 0, Whole(Low(b.A)!), Whole(Low(b.B)!)));
+                    return true;
+                }
+                if (b.Mode != Mode.Sat && PackedForm(kind, b.Op) is { } op && (!shift || (!b.B.Type.IsVector && One(b.B).IsConstant))) {
+                    Give(b.Result, shift ? Pack(kind, op, (int)One(b.B).Constant, Whole(b.A)) : Pack(kind, op, 0, Whole(b.A), Whole(b.B)));
                     return true;
                 }
                 var (x, y) = (Scalars(b.A), Scalars(b.B));
-                Give(b.Result, Pack(PackedOp.Build, 0, [.. Enumerable.Range(0, 4).Select(k => {
-                    var d = made.New(Kind.U32);
-                    Add(new Operation(Code.Arith, [d], [Lane(x, k), Lane(y, k)]) { Arith = b.Op, Mode = b.Mode, Kind = Kind.U32 });
-                    return Operand.Reg(d);
-                })]));
+                ByLane(b.Result, k => new(Code.Arith, [made.New(kind)], [Lane(x, k), Lane(y, k)]) { Arith = b.Op, Mode = b.Mode, Kind = kind });
+                return true;
+            }
+            case Unary { A.Type: { Kind: Kind.U64, Lanes: 4 } } u: {
+                var x = Scalars(u.A);
+                ByLane(u.Result, k => new(Code.Unary, [made.New(Kind.U64)], [x[k]]) { UnaryOp = u.Op, Kind = Kind.U64 });
                 return true;
             }
             case Unary u when Packed(u.A.Type):
-                Give(u.Result, Pack(u.Op == UnaryOp.Bswap ? PackedOp.SwapBytes : PackedOp.Not, 0, One(u.A)));
+                Give(u.Result, Pack(Kind.U32, u.Op == UnaryOp.Bswap ? PackedOp.SwapBytes : PackedOp.Not, 0, One(u.A)));
                 return true;
             case Select s when Packed(s.Result.Type):
-                Give(s.Result, Pack(PackedOp.Select, 0, One(s.Cond), One(s.A), One(s.B)));
+                Give(s.Result, Pack(s.Result.Type.Kind, PackedOp.Select, 0, One(s.Cond), One(s.A), One(s.B)));
                 return true;
+            case Clamp { Result.Type.Kind: Kind.U64 } c when Packed(c.Result.Type): {
+                var (x, lo, hi) = (Scalars(c.X), Scalars(c.Lo), Scalars(c.Hi));
+                var raised = Each(k => new(Code.Arith, [made.New(Kind.U64)], [x[k], Lane(lo, k)]) { Arith = Arith.Max, Kind = Kind.U64 });
+                ByLane(c.Result, k => new(Code.Arith, [made.New(Kind.U64)], [raised[k], Lane(hi, k)]) { Arith = Arith.Min, Kind = Kind.U64 });
+                return true;
+            }
             case Clamp c when Packed(c.Result.Type):
-                Give(c.Result, Pack(PackedOp.Min, 0, Pack(PackedOp.Max, 0, One(c.X), One(c.Lo)), One(c.Hi)));
+                Give(c.Result, Pack(Kind.U32, PackedOp.Min, 0, Pack(Kind.U32, PackedOp.Max, 0, One(c.X), One(c.Lo)), One(c.Hi)));
                 return true;
             case Conversion c when Packed(c.A.Type) || Packed(c.Result.Type): {
                 var (x, to) = (Scalars(c.A), c.Result.Type.Element);
@@ -128,32 +181,38 @@ public sealed partial class Selector {
                 } else if (c.Op == ConvertOp.Convert && c.A.Type.IsInt && to.IsInt) {
                     lanes = x;  // A widening keeps its register: it is extended already.
                 }
-                values[c.Result.Name] = Packed(c.Result.Type) ? [Pack(PackedOp.Build, 0, [.. lanes])] : [.. lanes];
+                values[c.Result.Name] = Packed(c.Result.Type) ? [Pack(to.Kind, PackedOp.Build, 0, [.. lanes])] : [.. lanes];
                 return true;
             }
             case Construct c when Packed(c.Result.Type):
-                Give(c.Result, ShuffleOf(c) is not { } how ? Pack(PackedOp.Build, 0, [.. c.Parts.Select(One)])
-                    : how is (PackedOp.Shuffle, 0b11_10_01_00, _, _) ? One(how.A) : how.B is null ? Pack(how.Op, how.Immediate, One(how.A)) : Pack(how.Op, how.Immediate, One(how.A), One(how.B)));
+                Give(c.Result, ShuffleOf(c) is not { } how ? Pack(c.Result.Type.Kind, PackedOp.Build, 0, [.. c.Parts.Select(One)])
+                    : how is (PackedOp.Shuffle, 0b11_10_01_00, _, _) ? One(how.A) : Pack(c.Result.Type.Kind, how.Op, how.Immediate, how.B is null ? [One(how.A)] : [One(how.A), One(how.B)]));
                 return true;
             case Extract e when Packed(e.Vector.Type):
                 if (shuffled.GetValueOrDefault(e.Result.Name) < useCounts.GetValueOrDefault(e.Result.Name)) {
-                    values[e.Result.Name] = [LaneOf(One(e.Vector), e.Lane)];
+                    values[e.Result.Name] = [LaneOf(e.Vector.Type.Kind, One(e.Vector), e.Lane)];
                 }
                 return true;
+            case Insert { Vector.Type: { Kind: Kind.U64, Lanes: 4 } } i: {
+                var lanes = Scalars(i.Vector);
+                lanes[i.Lane] = One(i.Part);
+                Give(i.Result, Pack(Kind.U64, PackedOp.Build, 0, lanes));
+                return true;
+            }
             case Insert i when Packed(i.Vector.Type):
-                Give(i.Result, Pack(PackedOp.Insert, i.Lane, One(i.Vector), One(i.Part)));
+                Give(i.Result, Pack(Kind.U32, PackedOp.Insert, i.Lane, One(i.Vector), One(i.Part)));
                 return true;
             case Load l when Packed(l.Result.Type):
-                Give(l.Result, Pack(PackedOp.Load, 0, Memory(At(l.Address), l.Offset)));
+                Give(l.Result, Pack(l.Result.Type.Kind, PackedOp.Load, 0, Memory(At(l.Address), l.Offset)));
                 return true;
             case Pir.Store s when Packed(s.Stored.Type):
-                Add(new Operation(Code.Packed, [], Memory(At(s.Address), s.Offset, One(s.Stored))) { PackedOp = PackedOp.Store, Kind = Kind.U32 });
+                Add(new Operation(Code.Packed, [], Memory(At(s.Address), s.Offset, One(s.Stored))) { PackedOp = PackedOp.Store, Kind = s.Stored.Type.Kind });
                 return true;
             case Sha256Step h:
-                Give(h.Result, Pack(h.Op switch { Sha256Op.Rnds2 => PackedOp.Rnds2, Sha256Op.Msg1 => PackedOp.Msg1, _ => PackedOp.Msg2 }, 0, [.. h.Words.Select(One)]));
+                Give(h.Result, Pack(Kind.U32, h.Op switch { Sha256Op.Rnds2 => PackedOp.Rnds2, Sha256Op.Msg1 => PackedOp.Msg1, _ => PackedOp.Msg2 }, 0, [.. h.Words.Select(One)]));
                 return true;
             case CpuId c:
-                Give(c.Result, Pack(PackedOp.CpuId, 0, One(c.Leaf), One(c.Subleaf)));
+                Give(c.Result, Pack(Kind.U32, PackedOp.CpuId, 0, One(c.Leaf), One(c.Subleaf)));
                 (cpuResults ??= []).Add(One(c.Result).Register);
                 return true;
             default:
@@ -170,9 +229,59 @@ public sealed partial class Emitter {
     bool In(Operand o, Xmm r) => o.IsRegister && HomeOf(o) is { InRegister: true } h && (Xmm)h.Number == r;
     void Into(Xmm d, Operand o) => ParallelMove.Emit(a, [(Spot.Of(d), SpotOf(o))]);
 
+    /// <summary>One operation on four u64, which takes three operands.</summary>
+    void PackedWords(Operation o) {
+        var u = o.Uses;
+        switch (o.PackedOp) {
+            case PackedOp.Store:
+                a.StoreWhole(At(u[0]), Read(u[1], X14));
+                return;
+            case PackedOp.Lane: {
+                var (d, x) = (Target(o.Defines[0], Rax), Read(u[0], X14));
+                if (o.Number > 1) {
+                    a.UpperHalf(X14, x);
+                    x = X14;
+                }
+                if ((o.Number & 1) == 0) {
+                    a.MoveWord(d, x);
+                } else {
+                    a.HighWord(d, x);
+                }
+                Write(o.Defines[0], d);
+                return;
+            }
+        }
+        var to = TargetPacked(o.Defines[0]);
+        switch (o.PackedOp) {
+            case PackedOp.Load: a.LoadWhole(to, At(u[0])); break;
+            case PackedOp.Broadcast when u[0] is { IsConstant: true, Constant: 0 }: a.Whole(0xEF, to, to, to); break;
+            case PackedOp.Broadcast:
+                a.MoveWord(X14, Read(u[0], Rax));
+                a.Broadcast(to, X14);
+                break;
+            case PackedOp.Build:
+                a.MoveWord(X14, Read(u[0], Rax));
+                a.InsertWord(X14, Read(u[1], Rax));
+                a.MoveWord(X15, Read(u[2], Rax));
+                a.InsertWord(X15, Read(u[3], Rax));
+                a.Join(to, X14, X15);
+                break;
+            case PackedOp.Shuffle: a.ShuffleWords(to, Read(u[0], X14), o.Number); break;
+            case PackedOp.ShiftLeft or PackedOp.ShiftRight: a.ShiftWords(to, Read(u[0], X14), o.Number, o.PackedOp == PackedOp.ShiftLeft); break;
+            default:
+                a.Whole(o.PackedOp switch { PackedOp.Add => 0xD4, PackedOp.And => 0xDB, PackedOp.Xor => 0xEF, _ => 0xF4 }, to, Read(u[0], X14), Read(u[1], X15));
+                break;
+        }
+        Write(o.Defines[0], to);
+    }
+
     /// <summary>One operation on four u32. Each makes its result in the register it lives in, unless an operand it still reads is there.</summary>
     void Packed(Operation o) {
         var u = o.Uses;
+        if (o.Kind == Kind.U64 && o.PackedOp != PackedOp.Select) {
+            PackedWords(o);
+            return;
+        }
         switch (o.PackedOp) {
             case PackedOp.Load: {
                 var d = TargetPacked(o.Defines[0]);

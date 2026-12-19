@@ -1,6 +1,7 @@
 module Pond
 struct Fish { pos: fixed64x2 speed: fixed64x2 }
 state {
+  sea: stream
   fish: [Fish; 8]
   depth: [[u8; 16]; 16]
   leader: fixed64x2 = (0, 0)
@@ -9,7 +10,7 @@ fn front(school: [Fish; 8]) -> fixed64x2 { return school[0].pos }
 tick {
   for i in 0..8 {
     if fish[i].speed.x == 0 {
-      let n = fixed64(i)
+      let n = fixed64(i) + fixed64(next(sea) >> 16) / 65536
       fish[i].speed = (0.013 + n * 0.002, 0.021 - n * 0.001)
     }
     fish[i].pos = fish[i].pos + fish[i].speed

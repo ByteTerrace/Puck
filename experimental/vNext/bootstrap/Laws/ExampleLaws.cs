@@ -69,8 +69,7 @@ public static class ExampleLaws {
         var wrong = new List<string>();
         count = 0;
         foreach (var m in c.Modules.Values.Select(m => m.Examples).OfType<ModuleSymbol>().Where(m => ran.Add($"{m.Source.Path}:{m.Name}"))) {
-            var pir = Lowering.Lower(m);
-            string[] names = [.. pir.Functions.Select(f => f.Name).Where(n => n.EndsWith(".example", StringComparison.Ordinal))];
+            var pir = c.ExampleCode(m, out var names);
             foreach (var name in names) {
                 var report = new byte[ExampleReport.Size];
                 var interpreter = new Interpreter(pir, report) { MemoryBase = 4096, Steps = Most };
