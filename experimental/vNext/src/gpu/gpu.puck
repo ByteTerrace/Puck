@@ -1,2688 +1,447 @@
-// gpu (W2-B): the Vulkan 1.3 executor (spec/frame.md §1), one image for every OS. Everything it needs of the platform comes
-// through the Os interface (the loader, the surface extension, the surface), every Vulkan entry point through
-// vkGetInstanceProcAddr and vkGetDeviceProcAddr, called with the platform's C convention (foreign c).
+// The frame session (spec/frame.md §5): what the frame thread does with a frame, from waiting for its start to presenting it, between opening
+// Vulkan on the window and closing it. One image for every OS: what it needs of the platform comes through the Os interface.
 //
-// Its shape: a frame session the node drives (begin_frame, present) apart from view execution (execute: a frame
-// program, a present snapshot and an output target; the program's screen target, 0xFFFFFFFF, binds to that output, the
-// swapchain image for the slice, an offscreen target for portal views later). Swapchain replacement is the worker's
-// (work), never the frame thread's: it rebuilds only on a changed extent or when the swapchain is out of date, and
-// retires prior swapchains by their present fences (VK_EXT_swapchain_maintenance1), else by the timeline, destroying them
-// only while the frame thread is between frames (the gate word: a layer such as MangoHud frees a swapchain's state in
-// vkDestroySwapchainKHR while its acquire and present hooks still use it, which Vulkan allows). Pipelines are
-// built at prepare, keyed by their layout descriptor, and refused there when the driver reports spills (FRM02). The frame
-// thread creates nothing, destroys nothing and waits only for its own pacing, the bounded handover and a destroy under way.
+// The rest of the GPU's work has a module each, and each keeps its memory in a block that it exports:
+//   Device      Vulkan's instance, the device, its commands and what it can do; only a lost surface changes after open
+//   Swapchains  built and retired by the swapchain worker, handed over at a frame boundary
+//   Timing      what Vulkan says of when frames are seen, told to the pacer
+//   Pacer       when each frame starts; it knows no Vulkan
+//   Drawing     frame programs, prepared by the worker and recorded by the frame thread
+//   Vk          Vulkan's own names, written by bootstrap/Vulkan from Khronos's registry
+// A thread calls the module whose work it does with the blocks that work touches, so a call says what it may write.
 //
-// The gpu block (zeroed, 64 KiB, the node's) holds all of its state at the offsets below.
+// The frame thread creates nothing, destroys nothing, and bounds its waits (frame_bound_ns).
 module Gpu
-import Os
-
-foreign c {
-  fn get_proc(scope: ptr, name: ptr) -> ptr
-  fn create_instance(info: ptr, alloc: ptr, out: ptr) -> i32
-  fn enumerate_instance_extensions(layer: ptr, count: ptr, props: ptr) -> i32
-  fn enumerate_physical(instance: ptr, count: ptr, out: ptr) -> i32
-  fn physical_properties(physical: ptr, out: ptr) -> u32
-  fn physical_memory(physical: ptr, out: ptr) -> u32
-  fn queue_families(physical: ptr, count: ptr, out: ptr) -> u32
-  fn surface_support(physical: ptr, family: u32, surface: u64, out: ptr) -> i32
-  fn enumerate_device_extensions(physical: ptr, layer: ptr, count: ptr, props: ptr) -> i32
-  fn surface_caps(physical: ptr, surface: u64, out: ptr) -> i32
-  fn surface_caps2(physical: ptr, info: ptr, out: ptr) -> i32
-  fn surface_formats(physical: ptr, surface: u64, count: ptr, out: ptr) -> i32
-  fn create_device(physical: ptr, info: ptr, alloc: ptr, out: ptr) -> i32
-  fn get_queue(device: ptr, family: u32, index: u32, out: ptr) -> u32
-  fn destroy_instance(instance: ptr, alloc: ptr) -> u32
-  fn destroy_surface(instance: ptr, surface: u64, alloc: ptr) -> u32
-  fn destroy_device(device: ptr, alloc: ptr) -> u32
-  fn device_wait_idle(device: ptr) -> i32
-  fn create(device: ptr, info: ptr, alloc: ptr, out: ptr) -> i32
-  fn destroy(device: ptr, handle: u64, alloc: ptr) -> u32
-  fn get_images(device: ptr, swapchain: u64, count: ptr, out: ptr) -> i32
-  fn allocate_commands(device: ptr, info: ptr, out: ptr) -> i32
-  fn wait_fences(device: ptr, count: u32, fences: ptr, all: u32, timeout: u64) -> i32
-  fn reset_fences(device: ptr, count: u32, fences: ptr) -> i32
-  fn fence_status(device: ptr, fence: u64) -> i32
-  fn counter_value(device: ptr, semaphore: u64, out: ptr) -> i32
-  fn acquire(device: ptr, swapchain: u64, timeout: u64, semaphore: u64, fence: u64, index: ptr) -> i32
-  fn queue_present(queue: ptr, info: ptr) -> i32
-  fn wait_present2(device: ptr, swapchain: u64, info: ptr) -> i32
-  fn submit2(queue: ptr, count: u32, submits: ptr, fence: u64) -> i32
-  fn begin_commands(cmd: ptr, info: ptr) -> i32
-  fn end_commands(cmd: ptr) -> i32
-  fn reset_commands(cmd: ptr, flags: u32) -> i32
-  fn barrier2(cmd: ptr, dependency: ptr) -> u32
-  fn begin_rendering(cmd: ptr, info: ptr) -> u32
-  fn end_rendering(cmd: ptr) -> u32
-  fn bind_pipeline(cmd: ptr, point: u32, pipeline: u64) -> u32
-  fn set_viewport(cmd: ptr, first: u32, count: u32, viewports: ptr) -> u32
-  fn set_scissor(cmd: ptr, first: u32, count: u32, rects: ptr) -> u32
-  fn push_constants(cmd: ptr, layout: u64, stages: u32, offset: u32, size: u32, values: ptr) -> u32
-  fn draw(cmd: ptr, vertices: u32, instances: u32, first_vertex: u32, first_instance: u32) -> u32
-  fn copy_image_to_buffer(cmd: ptr, image: u64, layout: u32, buffer: u64, count: u32, regions: ptr) -> u32
-  fn create_pipelines(device: ptr, cache: u64, count: u32, infos: ptr, alloc: ptr, out: ptr) -> i32
-  fn executable_properties(device: ptr, info: ptr, count: ptr, out: ptr) -> i32
-  fn executable_statistics(device: ptr, info: ptr, count: ptr, out: ptr) -> i32
-  fn memory_requirements(device: ptr, handle: u64, out: ptr) -> u32
-  fn allocate_memory(device: ptr, info: ptr, alloc: ptr, out: ptr) -> i32
-  fn bind_memory(device: ptr, handle: u64, memory: u64, offset: u64) -> i32
-  fn map_memory(device: ptr, memory: u64, offset: u64, size: u64, flags: u32, out: ptr) -> i32
-  fn timing_queue_size(device: ptr, swapchain: u64, size: u32) -> i32
-  fn time_domains(device: ptr, swapchain: u64, props: ptr, counter: ptr) -> i32
-  fn past_timing(device: ptr, info: ptr, props: ptr) -> i32
-  fn timing_properties(device: ptr, swapchain: u64, props: ptr, counter: ptr) -> i32
-  fn calibrated_timestamps(device: ptr, count: u32, infos: ptr, out: ptr, deviation: ptr) -> i32
-}
-
-// ---- the gpu block
-
-const gipa: u64 = 0
-const instance: u64 = 8
-const physical: u64 = 16
-const device: u64 = 24
-const queue: u64 = 32
-const family: u64 = 40
-const format: u64 = 44
-const surface: u64 = 48
-const gdpa: u64 = 56
-const features: u64 = 64       // bit 0 present_id2 and present_wait2, bit 1 swapchain_maintenance1, bit 2 statistics, bit 3 surface_maintenance1, bit 4 present_timing with IMAGE_FIRST_PIXEL_OUT
-const current: u64 = 72        // the chain the frame thread presents to
-const pending: u64 = 76        // a chain the worker built, 0xFFFFFFFF none (atomic)
-const go: u64 = 80             // the worker's word: 1 check the extent, 2 rebuild (atomic)
-const built: u64 = 84          // the frame thread's word: the worker has answered (atomic)
-const rebuild: u64 = 88        // 1 the platform thread saw a size event (rebuild if the extent changed), 2 the driver said SUBOPTIMAL (rebuild) (atomic)
-const slot: u64 = 92           // the frame slot, 0 or 1
-const image: u64 = 96          // the image acquired this frame
-const recording: u64 = 104     // the command buffer being recorded
-const pool: u64 = 112
-const timeline: u64 = 120
-const completed: u64 = 128     // the timeline's last polled value
-const present_id: u64 = 136    // the last present's id
-const in_use: u64 = 144        // count of present fences in flight
-const free_fences: u64 = 148   // count of free present fences
-const layouts: u64 = 156       // count of pipeline layouts
-const pipelines: u64 = 160     // count of pipelines
-const resident: u64 = 168      // count of residency allocations: the residency part, empty for the slice
-const offscreen_cmd: u64 = 176
-const offscreen_fence: u64 = 184
-const frames: u64 = 192        // the frames presented
-const builds: u64 = 200        // the swapchains built
-const retired_count: u64 = 204 // the swapchains retired
-const skipped: u64 = 208       // frames skipped (an acquire timeout or out of date)
-const handovers: u64 = 212
-const scratch_name: u64 = 256  // 256 bytes for a name
-const refused: u64 = 544       // count of snapshots refused for their schema
-const device_name: u64 = 768   // 256 bytes: the chosen device's name (VkPhysicalDeviceProperties.deviceName)
-
-const vk: u64 = 1024           // device entry points, 8 bytes each (vk + 8 i)
-const slots: u64 = 2048        // 2 frame slots of 64: cmd, acquire semaphore, fence
-const chains: u64 = 4096       // 4 swapchains of 256 (chain below)
-const fence_pool: u64 = 5120   // 32 free present fences
-const fences_out: u64 = 5376   // 32 fences in flight, 16 each: fence, chain
-const pacing: u64 = 5888       // 16 presents, 16 each: id, chain
-const layout_table: u64 = 6400 // 16 layouts, 48 each: push layout digest, push size, handle
-const pipeline_table: u64 = 7168   // 16 pipelines, 112 each: vertex, fragment digests, layout index, format, handle
-const targets: u64 = 9216      // offscreen targets, 64 each: image, view, memory, buffer, buffer memory, mapped, width, height
-// Two program slots, 2560 bytes each: a frame program prepared into the slot the frame does not draw, flipped at a frame
-// boundary, so nothing the frame thread reads is rewritten under execute.
-const programs: u64 = 16384
-const program_slot_bytes: u64 = 2560
-const p_program: u64 = 0       // ptr: the frame program's bytes
-const p_length: u64 = 8
-const p_present: u64 = 16      // u32: the plan's present fields' bytes
-const p_count: u64 = 20        // u32: passes prepared
-const p_memory: u64 = 24       // u32: frame allocations, one per alias group
-const p_schema: u64 = 32       // 32 bytes: the plan's present schema
-const p_passes: u64 = 64       // 16 passes, 16 each: pipeline index, layout index
-const p_images: u64 = 320      // 64 frame resources, 16 each: image, view
-const p_groups: u64 = 1344     // 32 alias groups, 32 each: group, memory, size, type bits
-
-fn program_slot(gpu: ptr, which: u32) -> ptr { return gpu + programs + u64(which & 1) * program_slot_bytes }
-
-const observed: u64 = 14336    // 64 present observations, 16 each: present id, now_ns when its wait returned (spec/frame.md §6)
-const observations: u64 = 216  // count of present observations
-const suboptimal: u64 = 220    // SUBOPTIMAL from acquire, then from present, then OUT_OF_DATE from present: 3 counts
-const scanouts: u64 = 232      // count of scan-out timestamps
-const gate: u64 = 236          // 0 free, 1 the frame thread is in a frame (begin_frame to the end of present), 2 the worker is destroying retired swapchains (atomic)
-const scanned: u64 = 15360     // 64 scan-out timestamps, 16 each: present id, IMAGE_FIRST_PIXEL_OUT in ns of the clock below
-const scan_domains: u64 = 21504 // after the program slots: each one's clock, 0 for now_ns's or else VkTimeDomainKHR, and swapchain serial, u32 each
-
-// What each of the last 64 presented frames cost the frame thread (spec/frame.md §5) and when it was seen, 128 bytes each,
-// present n at n mod 64.
-const costs: u64 = 22016
-const k_id: u64 = 0            // u64: its present id
-const k_began: u64 = 8         // u64: now_ns when begin_frame was called
-const k_slot: u64 = 16         // u32 each, ns: waiting for the frame slot's fence,
-const k_acquire: u64 = 20      // in acquire,
-const k_record: u64 = 24       // from there to present (execute and the caller's),
-const k_submit: u64 = 28       // ending the commands and submitting,
-const k_present: u64 = 32      // in vkQueuePresentKHR,
-const k_wait: u64 = 36         // in the wait for present n - 2,
-const k_handover: u64 = 40     // and in the handover.
-const k_waited: u64 = 44       // i32: that wait's VkResult
-const k_done: u64 = 48         // u64: now_ns when the GPU had drawn it (QUEUE_OPERATIONS_END), 0 until it is reported
-const k_seen: u64 = 56         // u64: now_ns of its first pixel (IMAGE_FIRST_PIXEL_OUT), 0 until it is reported
-const k_start: u64 = 64        // u64: when it was to start, the moment it was drawn for (pace)
-const k_skipped: u64 = 72      // u32: starts the pacer skipped before it, to empty the queue
-const k_lead: u64 = 76         // u32: how long before its refresh it was to start, ns
-const k_gate: u64 = 80         // u32, ns: waiting for the worker to have destroyed a swapchain (gate)
-const k_reports: u64 = 84      // u32, ns: from the end of present and its wait to the handover: polling reports, releasing swapchains
-const k_between: u64 = 96      // u64, ns: outside gpu since the last present, waiting for its start (pace) and the caller's own
-const k_lost: u64 = 104        // u64, ns: in tries since then that had no image to draw (minimized, out of date, a timeout)
-const k_tries: u64 = 112       // u32: how many of them
-const k_source: u64 = 116      // u32: what gave its first pixel: 1 IMAGE_FIRST_PIXEL_OUT, 2 present_wait2's return, 0 nothing yet
-const k_world: u64 = 88        // u64: the world's time it showed, in ticks, 1/65536ths, 0 with no slot
-const now_at: u64 = 248        // u64: scratch, when the part being timed began
-
-// What each chain's surface says of its display, and where its clocks stand against now_ns, 64 bytes each.
-const displays: u64 = 30208
-const d_cycle: u64 = 0         // u64: refreshDuration, ns (variable refresh: the shortest), 0 not known
-const d_interval: u64 = 8      // u64: refreshInterval: refreshDuration on a fixed display, 2^64 - 1 on a variable one, 0 not known
-const d_counter: u64 = 16      // u64: the timing properties' counter when they were read, plus 1
-const d_known: u64 = 24        // u32: 1 when the offsets are measured (or the clock is now_ns's own)
-const d_drawn: u64 = 32        // u64: now_ns less the clock of QUEUE_OPERATIONS_END
-const d_shown: u64 = 40        // u64: now_ns less the clock of IMAGE_FIRST_PIXEL_OUT
-const d_trust: u64 = 48        // u32: why a clock of it failed the check (spec/frame.md §6), its first pixels' in bits 0-7 and
-                               // present_wait2's returns' in bits 8-15: 1 a time before its frame's start, 2 one not later than
-                               // the one before, 3 one off the refresh grid; 0 while each passes
-const d_newest: u64 = 52       // u32: the newest present whose time passed, its id's low 32 bits, of the clock in use
-const d_last: u64 = 56         // u64: that time, which the next is checked against
-
-// The pacer (spec/frame.md §6).
-const pacer: u64 = 30464
-const p_start: u64 = 0         // u64: when the last frame was to start, which is the moment it was drawn for
-const p_target: u64 = 8        // u64: the interval it keeps, ns; 0 when no cycle is known, and frames start at once
-const p_anchor: u64 = 16       // u64: the newest first pixel, which fixes where the refreshes fall
-const p_lead: u64 = 24         // u64: how long before a refresh a frame starts (fixed displays)
-const p_quiet: u64 = 32        // u32: always 0, what the pacer sleeps on
-const p_behind: u64 = 36       // u32: refreshes the newest judged frame waited behind others; the next starts are skipped for them
-const p_drained: u64 = 40      // u32: how many the last skip was for, until a frame after it is seen
-const p_failed: u64 = 44       // u32: skips that changed nothing, so the compositor holds frames that long itself
-const p_judge: u64 = 48        // u64: the first present whose wait is judged
-const p_extra: u64 = 56        // u64: ns added to the lead, for frames that came too late for their refresh
-const p_clear: u64 = 64        // u32: 1 once a frame of this swapchain waited behind none, so one that does came too late
-const p_late: u64 = 68         // u32: how many did
-const p_goal: u64 = 72         // u64: the lead the costs ask for, which p_lead moves to
-const p_done: u64 = 80         // u64: the newest present known to have taken effect (a present_wait2 for it returned)
-const p_measured: u64 = 88     // u64: the cycle present_wait2's returns measure (the median of p_gaps, provisional from the first), 0 until one is in
-const p_mode: u64 = 96         // u64: the display mode's cycle (Os), where Vulkan says none; 0 not known
-const p_gapped: u64 = 104      // u32: how many intervals p_gaps has had
-const p_prior: u64 = 112       // u64: the present whose return came last
-const p_prior_at: u64 = 120    // u64: when it came
-const p_gaps: u64 = 128        // 16 u32 ns: the last intervals between returns of consecutive presents
-const p_left: u64 = 192        // u64: when the last frame or try ended, 0 before the first
-const p_between: u64 = 200     // u64: since the last present, what k_between, k_lost and k_tries will say
-const p_lost: u64 = 208        // u64
-const p_tries: u64 = 216       // u32
-const p_locked: u64 = 220      // u32: 1 when the last start was placed on a clock's refresh grid, 0 when its phase was free
-
-fn display_of(gpu: ptr, c: ptr) -> ptr { return gpu + displays + (wrap(u64(c) - u64(gpu) - chains) / 256 & 3) * 64 }
-
-// a chain
-const c_handle: u64 = 0
-const c_width: u64 = 8
-const c_height: u64 = 12
-const c_count: u64 = 16
-const c_outstanding: u64 = 20  // its presents whose fences have not signalled (atomic)
-const c_released: u64 = 24     // the frame thread has waited its last present (atomic)
-const c_state: u64 = 28        // 0 free, 1 live, 2 retiring
-const c_last: u64 = 32         // its last present's id
-const c_asked: u64 = 232       // the driver has called it SUBOPTIMAL and a rebuild was asked
-const c_clock: u64 = 236       // VkTimeDomainKHR, or 0 when no timing is requested
-const c_domain: u64 = 240      // swapchain-specific time domain id
-const c_serial: u64 = 248      // distinguishes local clocks even when the chain index is reused
-const c_queries: u64 = 252     // slots still owned by outstanding present timing requests
-const timing_slots: u32 = 16
-const c_images: u64 = 40
-const c_views: u64 = 104
-const c_semaphores: u64 = 168
+import Device
+import Drawing
+import Pacer
+import Swapchains
+import Timing
+import Vk
 
 const none: u32 = 0xFFFFFFFF
-const timeout: u64 = 100000000  // spec/frame.md §5: 100 ms
+const most_fences: u32 = 32
 
-// device entry points
-const e_create_swapchain: u64 = 0
-const e_destroy_swapchain: u64 = 1
-const e_get_images: u64 = 2
-const e_create_view: u64 = 3
-const e_destroy_view: u64 = 4
-const e_create_semaphore: u64 = 5
-const e_destroy_semaphore: u64 = 6
-const e_create_fence: u64 = 7
-const e_destroy_fence: u64 = 8
-const e_fence_status: u64 = 9
-const e_wait_fences: u64 = 10
-const e_reset_fences: u64 = 11
-const e_acquire: u64 = 12
-const e_present: u64 = 13
-const e_wait_present2: u64 = 14
-const e_submit2: u64 = 15
-const e_barrier2: u64 = 16
-const e_begin_rendering: u64 = 17
-const e_end_rendering: u64 = 18
-const e_begin: u64 = 19
-const e_end: u64 = 20
-const e_reset: u64 = 21
-const e_create_pool: u64 = 22
-const e_destroy_pool: u64 = 23
-const e_allocate_commands: u64 = 24
-const e_bind_pipeline: u64 = 25
-const e_set_viewport: u64 = 26
-const e_set_scissor: u64 = 27
-const e_push: u64 = 28
-const e_draw: u64 = 29
-const e_create_module: u64 = 30
-const e_destroy_module: u64 = 31
-const e_create_layout: u64 = 32
-const e_destroy_layout: u64 = 33
-const e_create_pipelines: u64 = 34
-const e_destroy_pipeline: u64 = 35
-const e_exec_properties: u64 = 36
-const e_exec_statistics: u64 = 37
-const e_counter: u64 = 38
-const e_create_image: u64 = 39
-const e_destroy_image: u64 = 40
-const e_image_requirements: u64 = 41
-const e_allocate: u64 = 42
-const e_free: u64 = 43
-const e_bind_image: u64 = 44
-const e_create_buffer: u64 = 45
-const e_destroy_buffer: u64 = 46
-const e_buffer_requirements: u64 = 47
-const e_bind_buffer: u64 = 48
-const e_map: u64 = 49
-const e_copy_to_buffer: u64 = 50
-const e_wait_idle: u64 = 51
-const e_queue: u64 = 52
-const e_timing_queue: u64 = 53
-const e_time_domains: u64 = 54
-const e_past_timing: u64 = 55
-const e_timing_properties: u64 = 56
-const e_calibrated: u64 = 57
-const e_count: u32 = 58
+/// How far the frame thread got with the current slot. Only a successful submission consumes the acquire semaphore and arms the fence.
+export enum SlotState: u32 { submitted = 0 acquired = 1 reset = 2 }
 
-fn f(gpu: ptr, e: u64) -> ptr { return load(ptr, gpu + vk + (e & 63) * 8) }
-
-fn dev(gpu: ptr) -> ptr { return load(ptr, gpu + device) }
-
-fn chain(gpu: ptr, k: u32) -> ptr { return gpu + chains + u64(k & 3) * 256 }
-
-/// Two NUL-terminated names, equal up to 256 bytes.
-fn same(a: ptr, b: ptr) -> bool {
-  for i in 0..256 {
-    let x = load(u8, a + u64(i))
-    if x != load(u8, b + u64(i)) { return false }
-    if x == 0 { return true }
-  }
-  return true
+/// A frame slot: the commands of one frame in flight.
+export struct Slot {
+  commands: ptr
+  acquired: u64                      // the semaphore its acquire signals
+  done: u64                          // the fence its submission signals
 }
 
-/// Whether a pipeline statistic's name is one spec/frame.md §2 refuses when non-zero: RADV's Spilled SGPRs, Spilled VGPRs
-/// and Scratch size, NVIDIA's Stack Size. Matched whole: NVIDIA's Local Memory Size is not a spill.
-fn spill_statistic(name: ptr) -> bool {
-  return same(name, "Spilled SGPRs") or same(name, "Spilled VGPRs") or same(name, "Scratch size") or same(name, "Stack Size")
+/// A present fence in flight, and the swapchain its present went to.
+export struct Fenced { fence: u64 chain: u32 }
+
+/// All that the GPU modules keep: zeroed memory of size(Block), the node's. After the parts comes what open makes and then the frame thread
+/// alone writes; the laws and a report read the counts.
+export struct Block {
+  device: Device.Block
+  swapchains: Swapchains.Block
+  timing: Timing.Block
+  pacer: Pacer.Block
+  drawing: Drawing.Block
+  pool: u64                          // of every command buffer
+  timeline: u64                      // the semaphore that counts the presents whose frames the GPU has drawn
+  completed: u64                     // its last polled value
+  slots: [Slot; 2]
+  slot: u32                          // the one this frame uses, 0 or 1
+  state: SlotState                   // of that slot, retained across a failed recording or submit
+  image: u32                         // its acquired image until submit succeeds
+  view: Drawing.View                 // the same, as a view to draw
+  free: [u64; most_fences]           // present fences that wait for nothing
+  free_count: u32
+  fenced: [Fenced; most_fences]      // and those in flight
+  fenced_count: u32
+  part_began: u64                    // when the part of the frame now being timed began
+  frames: u64                        // how many were presented,
+  skipped: u32                       // skipped, for a timeout or no image,
+  handovers: u32                     // and handed a swapchain over
+  suboptimal_acquires: u32           // what the driver said, and to which call
+  suboptimal_presents: u32
+  lost_presents: u32                 // out of date
 }
 
-/// Appends the NUL-terminated text to the 512-byte line at n; the new length (511 at most).
-fn put(line: ptr, n: u64, text: ptr) -> u64 {
-  var k = min(n, 511)
-  for i in 0..256 {
-    let ch = load(u8, text + u64(i))
-    if ch == 0 or k >= 511 { break }
-    store(u8, line + k, ch)
-    k = k + 1
+// ---- open and close: on the thread that opens the window, before the others start and after they end
+
+/// Opens Vulkan on the os module's window, with a first swapchain.
+export fn open(host: Host, g: &Block, os: ptr) -> Device.Opened {
+  let opened = Device.open(host, &g.device, os)
+  if opened != Device.Opened.ready {
+    Device.close(&g.device)
+    return opened
   }
-  return k
+  if not frame_objects(&g, &g.device, &Commands(stack(size(Commands)))) {
+    close(&g)
+    return Device.Opened.no_objects
+  }
+  Timing.open(&g.timing)
+  g.pacer.current = none
+  g.pacer.waits = g.device.features & Device.Features.present_wait != Device.Features.none
+  g.swapchains.current = none
+  g.swapchains.pending = none
+  let k = Swapchains.build(&g.device, &g.swapchains, &g.pacer, none, true)
+  if k == none {
+    close(&g)
+    return Device.Opened.no_swapchain
+  }
+  g.swapchains.current = k
+  g.swapchains.built = 1
+  Pacer.switch_to(&g.pacer, k)
+  return Device.Opened.ready
 }
 
-/// Appends v in decimal to the 512-byte line at n; the new length (511 at most).
-fn put_decimal(line: ptr, n: u64, v: u64) -> u64 {
-  let digits = stack(32)
-  var x = v
-  var d: u64 = 0
-  for i in 0..20 {
-    store(u8, digits + u64(i), u8(48 + x % 10))
-    d = u64(i) + 1
-    x = x / 10
-    if x == 0 { break }
-  }
-  var k = min(n, 511)
-  for i in 0..20 {
-    if u64(i) >= d or k >= 511 { break }
-    store(u8, line + k, load(u8, digits + wrap(d - 1 - u64(i))))
-    k = k + 1
-  }
-  return k
-}
+struct Commands { buffers: [ptr; 3] }
 
-/// Whether a list of n extension properties (260 bytes each) names one.
-fn listed(props: ptr, n: u32, name: ptr) -> bool {
-  for i in 0..n bound 512 {
-    if same(props + u64(i) * 260, name) { return true }
+/// The command pool, two frame slots (a command buffer, an acquire semaphore, a fence), the present fences, the timeline, and what the offscreen
+/// view is recorded in.
+fn frame_objects(g: &Block, d: &Device.Block, commands: &Commands) -> bool {
+  let info = stack(size(Vk.CommandPoolCreateInfo))
+  Vk.startCommandPoolCreateInfo(&Vk.CommandPoolCreateInfo(info))
+  Vk.CommandPoolCreateInfo(info).flags = Vk.CommandPoolCreateFlags.reset_command_buffer
+  Vk.CommandPoolCreateInfo(info).queueFamilyIndex = d.family
+  if not Device.created(Vk.createCommandPool(&d.vk, &Vk.CommandPoolCreateInfo(info), address(g.pool)), address(g.pool)) { return false }
+  let wanted = stack(size(Vk.CommandBufferAllocateInfo))
+  Vk.startCommandBufferAllocateInfo(&Vk.CommandBufferAllocateInfo(wanted))
+  Vk.CommandBufferAllocateInfo(wanted).commandPool = g.pool
+  Vk.CommandBufferAllocateInfo(wanted).commandBufferCount = 3
+  if Vk.allocateCommandBuffers(&d.vk, &Vk.CommandBufferAllocateInfo(wanted), address(commands.buffers)) != Vk.Result.success { return false }
+  for i in 0..2 {
+    g.slots[i].commands = commands.buffers[i]
+    if not make_semaphore(&d, address(g.slots[i].acquired)) { return false }
+    if not make_fence(&d, Vk.FenceCreateFlags.signaled, address(g.slots[i].done)) { return false }
   }
-  return false
-}
-
-fn zero(p: ptr, n: u64) {
-  for i in 0..n / 8 bound 1024 {
-    store(u64, p + u64(i) * 8, 0)
-  }
-}
-
-fn say(host: Host, line: ptr) {
-  var n: u64 = 0
-  while n < 255 and load(u8, line + n) != 0 bound 256 {
-    n = n + 1
-  }
-  host.log(line, n)
-}
-
-// ---- open: the loader, an instance, the surface, a device and the first swapchain
-
-/// Opens Vulkan on the os module's window. 0 when it is ready; 1 no loader, 2 no instance, 3 no surface, 4 no device
-/// of Vulkan 1.3 with a graphics queue that presents, 5 no device, 6 no swapchain.
-export fn open(host: Host, gpu: ptr, os: ptr) -> u32 {
-  let loader = Os.vulkan(host)
-  if loader == null { return 1 }
-  store(ptr, gpu + gipa, loader)
-  let names = stack(256)
-  let props = stack(131072)
-  let count = stack(16)
-  // instance extensions: the surface's, and surface_maintenance1 with get_surface_capabilities2 when there
-  store(ptr, names, "VK_KHR_surface")
-  store(ptr, names + 8, Os.surface_extension())
-  var n_ext: u32 = 2
-  store(u32, count, 500)
-  enumerate_instance_extensions(get_proc(loader, null, "vkEnumerateInstanceExtensionProperties"), null, count, props)
-  let available = min(load(u32, count), 500)
-  if listed(props, available, "VK_KHR_get_surface_capabilities2") and listed(props, available, "VK_EXT_surface_maintenance1") {
-    store(ptr, names + 16, "VK_KHR_get_surface_capabilities2")
-    store(ptr, names + 24, "VK_EXT_surface_maintenance1")
-    n_ext = 4
-    store(u32, gpu + features, 8)
-  }
-  let app = stack(48)
-  zero(app, 48)
-  store(u32, app + 44, (1 << 22) | (3 << 12))
-  let ici = stack(64)
-  zero(ici, 64)
-  store(u32, ici, 1)
-  store(ptr, ici + 24, app)
-  store(u32, ici + 48, n_ext)
-  store(ptr, ici + 56, names)
-  let out = stack(16)
-  if create_instance(get_proc(loader, null, "vkCreateInstance"), ici, null, out) != 0 { return 2 }
-  let inst = load(ptr, out)
-  store(ptr, gpu + instance, inst)
-  let s = Os.surface(host, os, inst, loader)
-  if s == 0 { return 3 }
-  store(u64, gpu + surface, s)
-  if not choose(host, gpu, inst, loader, s, props) { return 4 }
-  if not make_device(host, gpu, inst, loader, s, props) { return 5 }
-  if not frame_objects(gpu) { return 5 }
-  store(u32, gpu + current, none)
-  store(u32, gpu + pending, none)
-  let k = build(host, gpu, none, true)
-  if k == none { return 6 }
-  store(u32, gpu + current, k)
-  settle(gpu)
-  return 0
-}
-
-/// The first physical device of Vulkan 1.3 with a graphics queue family that presents to the surface.
-fn choose(host: Host, gpu: ptr, inst: ptr, loader: ptr, s: u64, scratch: ptr) -> bool {
-  let count = stack(16)
-  let list = stack(64)
-  store(u32, count, 8)
-  enumerate_physical(get_proc(loader, inst, "vkEnumeratePhysicalDevices"), inst, count, list)
-  let n = min(load(u32, count), 8)
-  let props_ = get_proc(loader, inst, "vkGetPhysicalDeviceProperties")
-  let queues = get_proc(loader, inst, "vkGetPhysicalDeviceQueueFamilyProperties")
-  let support = get_proc(loader, inst, "vkGetPhysicalDeviceSurfaceSupportKHR")
-  let ok = stack(16)
-  for d in 0..n bound 8 {
-    let pd = load(ptr, list + u64(d) * 8)
-    physical_properties(props_, pd, scratch)
-    if load(u32, scratch) >= ((1 << 22) | (3 << 12)) {
-      store(u32, count, 16)
-      queue_families(queues, pd, count, scratch + 1024)
-      let qn = min(load(u32, count), 16)
-      for q in 0..qn bound 16 {
-        store(u32, ok, 0)
-        surface_support(support, pd, q, s, ok)
-        if (load(u32, scratch + 1024 + u64(q) * 24) & 1) != 0 and load(u32, ok) != 0 {
-          store(ptr, gpu + physical, pd)
-          store(u32, gpu + family, q)
-          for b in 0..32 {
-            store(u64, gpu + device_name + u64(b) * 8, load(u64, scratch + 20 + u64(b) * 8))
-          }
-          host.log(scratch + 20, length_of(scratch + 20))
-          return true
-        }
-      }
+  g.drawing.offscreen.commands = commands.buffers[2]
+  if not make_fence(&d, Vk.FenceCreateFlags.none, address(g.drawing.offscreen.fence)) { return false }
+  if d.features & Device.Features.maintenance != Device.Features.none {
+    for i in 0..most_fences {
+      if not make_fence(&d, Vk.FenceCreateFlags.none, address(g.free[i])) { return false }
+      g.free_count = i + 1
     }
   }
-  return false
+  return make_timeline(&d, address(g.timeline))
 }
 
-fn length_of(s: ptr) -> u64 {
-  var n: u64 = 0
-  while n < 255 and load(u8, s + n) != 0 bound 256 {
-    n = n + 1
-  }
-  return n
+fn make_semaphore(d: &Device.Block, out: ptr) -> bool {
+  let info = stack(size(Vk.SemaphoreCreateInfo))
+  Vk.startSemaphoreCreateInfo(&Vk.SemaphoreCreateInfo(info))
+  return Device.created(Vk.createSemaphore(&d.vk, &Vk.SemaphoreCreateInfo(info), out), out)
 }
 
-/// The device: Vulkan 1.3 with synchronization2 and dynamic rendering, VK_KHR_swapchain, and when the device and the
-/// surface have them present_id2 with present_wait2, swapchain_maintenance1 and pipeline executable statistics.
-fn make_device(host: Host, gpu: ptr, inst: ptr, loader: ptr, s: u64, props: ptr) -> bool {
-  let pd = load(ptr, gpu + physical)
-  let count = stack(16)
-  store(u32, count, 500)
-  enumerate_device_extensions(get_proc(loader, inst, "vkEnumerateDeviceExtensionProperties"), pd, null, count, props)
-  let n = min(load(u32, count), 500)
-  var feats = load(u32, gpu + features)
-  // present_id2 and present_wait2 only where the surface reports both (VkSurfaceCapabilitiesPresentId2KHR, ...Wait2KHR)
-  if (feats & 8) != 0 and listed(props, n, "VK_KHR_present_id2") and listed(props, n, "VK_KHR_present_wait2") {
-    let info = stack(32)
-    zero(info, 32)
-    store(u32, info, 1000119000)
-    store(u64, info + 16, s)
-    let wait_caps = stack(32)
-    zero(wait_caps, 32)
-    store(u32, wait_caps, 1000480000)
-    let id_caps = stack(32)
-    zero(id_caps, 32)
-    store(u32, id_caps, 1000479000)
-    store(ptr, id_caps + 8, wait_caps)
-    let timing_caps = stack(32)
-    zero(timing_caps, 32)
-    store(u32, timing_caps, 1000208008)
-    store(ptr, wait_caps + 8, timing_caps)
-    let caps = stack(80)
-    zero(caps, 80)
-    store(u32, caps, 1000119001)
-    store(ptr, caps + 8, id_caps)
-    surface_caps2(get_proc(loader, inst, "vkGetPhysicalDeviceSurfaceCapabilities2KHR"), pd, info, caps)
-    if load(u32, id_caps + 16) != 0 and load(u32, wait_caps + 16) != 0 {
-      feats = feats | 1
-      // scan-out timestamps: present_timing where the surface reports IMAGE_FIRST_PIXEL_OUT (gamescope's WSI layer)
-      if listed(props, n, "VK_EXT_present_timing") and load(u32, timing_caps + 16) != 0 and (load(u32, timing_caps + 28) & 4) != 0 {
-        feats = feats | 16
-      }
-    }
-  }
-  if (feats & 8) != 0 and listed(props, n, "VK_EXT_swapchain_maintenance1") {
-    feats = feats | 2
-  }
-  if listed(props, n, "VK_KHR_pipeline_executable_properties") {
-    feats = feats | 4
-  }
-  store(u32, gpu + features, feats)
-  let names = stack(64)
-  store(ptr, names, "VK_KHR_swapchain")
-  var k: u64 = 1
-  let v12 = stack(256)
-  zero(v12, 256)
-  store(u32, v12, 51)
-  store(u32, v12 + 164, 1)      // timelineSemaphore
-  let v13 = stack(80)
-  zero(v13, 80)
-  store(u32, v13, 53)
-  store(ptr, v13 + 8, v12)
-  store(u32, v13 + 52, 1)       // synchronization2
-  store(u32, v13 + 64, 1)       // dynamicRendering
-  let pid = stack(32)
-  zero(pid, 32)
-  store(u32, pid, 1000479002)
-  store(u32, pid + 16, 1)
-  let pwait = stack(32)
-  zero(pwait, 32)
-  store(u32, pwait, 1000480001)
-  store(u32, pwait + 16, 1)
-  let maint = stack(32)
-  zero(maint, 32)
-  store(u32, maint, 1000275000)
-  store(u32, maint + 16, 1)
-  let exec = stack(32)
-  zero(exec, 32)
-  store(u32, exec, 1000269000)
-  store(u32, exec + 16, 1)
-  let timing_ = stack(32)
-  zero(timing_, 32)
-  store(u32, timing_, 1000208000)
-  store(u32, timing_ + 16, 1)
-  var tail = v12
-  if (feats & 1) != 0 {
-    store(ptr, names + k * 8, "VK_KHR_present_id2")
-    store(ptr, names + k * 8 + 8, "VK_KHR_present_wait2")
-    k = k + 2
-    store(ptr, tail + 8, pid)
-    store(ptr, pid + 8, pwait)
-    tail = pwait
-  }
-  if (feats & 2) != 0 {
-    store(ptr, names + k * 8, "VK_EXT_swapchain_maintenance1")
-    k = k + 1
-    store(ptr, tail + 8, maint)
-    tail = maint
-  }
-  if (feats & 4) != 0 {
-    store(ptr, names + k * 8, "VK_KHR_pipeline_executable_properties")
-    k = k + 1
-    store(ptr, tail + 8, exec)
-    tail = exec
-  }
-  if (feats & 16) != 0 {
-    store(ptr, names + k * 8, "VK_EXT_present_timing")
-    k = k + 1
-    if listed(props, n, "VK_KHR_calibrated_timestamps") {
-      store(ptr, names + k * 8, "VK_KHR_calibrated_timestamps")
-      k = k + 1
-    }
-    store(ptr, tail + 8, timing_)
-  }
-  let priority = stack(16)
-  store(u32, priority, 0x3F800000)
-  let qci = stack(48)
-  zero(qci, 48)
-  store(u32, qci, 2)
-  store(u32, qci + 20, load(u32, gpu + family))
-  store(u32, qci + 24, 1)
-  store(ptr, qci + 32, priority)
-  let dci = stack(80)
-  zero(dci, 80)
-  store(u32, dci, 3)
-  store(ptr, dci + 8, v13)
-  store(u32, dci + 20, 1)
-  store(ptr, dci + 24, qci)
-  store(u32, dci + 48, u32(k))
-  store(ptr, dci + 56, names)
-  let out = stack(16)
-  if create_device(get_proc(loader, inst, "vkCreateDevice"), pd, dci, null, out) != 0 { return false }
-  let d = load(ptr, out)
-  store(ptr, gpu + device, d)
-  let gdpa_ = get_proc(loader, inst, "vkGetDeviceProcAddr")
-  store(ptr, gpu + gdpa, gdpa_)
-  entry(gpu, gdpa_, d, e_create_swapchain, "vkCreateSwapchainKHR")
-  entry(gpu, gdpa_, d, e_destroy_swapchain, "vkDestroySwapchainKHR")
-  entry(gpu, gdpa_, d, e_get_images, "vkGetSwapchainImagesKHR")
-  entry(gpu, gdpa_, d, e_create_view, "vkCreateImageView")
-  entry(gpu, gdpa_, d, e_destroy_view, "vkDestroyImageView")
-  entry(gpu, gdpa_, d, e_create_semaphore, "vkCreateSemaphore")
-  entry(gpu, gdpa_, d, e_destroy_semaphore, "vkDestroySemaphore")
-  entry(gpu, gdpa_, d, e_create_fence, "vkCreateFence")
-  entry(gpu, gdpa_, d, e_destroy_fence, "vkDestroyFence")
-  entry(gpu, gdpa_, d, e_fence_status, "vkGetFenceStatus")
-  entry(gpu, gdpa_, d, e_wait_fences, "vkWaitForFences")
-  entry(gpu, gdpa_, d, e_reset_fences, "vkResetFences")
-  entry(gpu, gdpa_, d, e_acquire, "vkAcquireNextImageKHR")
-  entry(gpu, gdpa_, d, e_present, "vkQueuePresentKHR")
-  entry(gpu, gdpa_, d, e_wait_present2, "vkWaitForPresent2KHR")
-  entry(gpu, gdpa_, d, e_submit2, "vkQueueSubmit2")
-  entry(gpu, gdpa_, d, e_barrier2, "vkCmdPipelineBarrier2")
-  entry(gpu, gdpa_, d, e_begin_rendering, "vkCmdBeginRendering")
-  entry(gpu, gdpa_, d, e_end_rendering, "vkCmdEndRendering")
-  entry(gpu, gdpa_, d, e_begin, "vkBeginCommandBuffer")
-  entry(gpu, gdpa_, d, e_end, "vkEndCommandBuffer")
-  entry(gpu, gdpa_, d, e_reset, "vkResetCommandBuffer")
-  entry(gpu, gdpa_, d, e_create_pool, "vkCreateCommandPool")
-  entry(gpu, gdpa_, d, e_destroy_pool, "vkDestroyCommandPool")
-  entry(gpu, gdpa_, d, e_allocate_commands, "vkAllocateCommandBuffers")
-  entry(gpu, gdpa_, d, e_bind_pipeline, "vkCmdBindPipeline")
-  entry(gpu, gdpa_, d, e_set_viewport, "vkCmdSetViewport")
-  entry(gpu, gdpa_, d, e_set_scissor, "vkCmdSetScissor")
-  entry(gpu, gdpa_, d, e_push, "vkCmdPushConstants")
-  entry(gpu, gdpa_, d, e_draw, "vkCmdDraw")
-  entry(gpu, gdpa_, d, e_create_module, "vkCreateShaderModule")
-  entry(gpu, gdpa_, d, e_destroy_module, "vkDestroyShaderModule")
-  entry(gpu, gdpa_, d, e_create_layout, "vkCreatePipelineLayout")
-  entry(gpu, gdpa_, d, e_destroy_layout, "vkDestroyPipelineLayout")
-  entry(gpu, gdpa_, d, e_create_pipelines, "vkCreateGraphicsPipelines")
-  entry(gpu, gdpa_, d, e_destroy_pipeline, "vkDestroyPipeline")
-  entry(gpu, gdpa_, d, e_exec_properties, "vkGetPipelineExecutablePropertiesKHR")
-  entry(gpu, gdpa_, d, e_exec_statistics, "vkGetPipelineExecutableStatisticsKHR")
-  entry(gpu, gdpa_, d, e_counter, "vkGetSemaphoreCounterValue")
-  entry(gpu, gdpa_, d, e_create_image, "vkCreateImage")
-  entry(gpu, gdpa_, d, e_destroy_image, "vkDestroyImage")
-  entry(gpu, gdpa_, d, e_image_requirements, "vkGetImageMemoryRequirements")
-  entry(gpu, gdpa_, d, e_allocate, "vkAllocateMemory")
-  entry(gpu, gdpa_, d, e_free, "vkFreeMemory")
-  entry(gpu, gdpa_, d, e_bind_image, "vkBindImageMemory")
-  entry(gpu, gdpa_, d, e_create_buffer, "vkCreateBuffer")
-  entry(gpu, gdpa_, d, e_destroy_buffer, "vkDestroyBuffer")
-  entry(gpu, gdpa_, d, e_buffer_requirements, "vkGetBufferMemoryRequirements")
-  entry(gpu, gdpa_, d, e_bind_buffer, "vkBindBufferMemory")
-  entry(gpu, gdpa_, d, e_map, "vkMapMemory")
-  entry(gpu, gdpa_, d, e_copy_to_buffer, "vkCmdCopyImageToBuffer")
-  entry(gpu, gdpa_, d, e_wait_idle, "vkDeviceWaitIdle")
-  entry(gpu, gdpa_, d, e_queue, "vkGetDeviceQueue")
-  if (feats & 16) != 0 {
-    entry(gpu, gdpa_, d, e_timing_queue, "vkSetSwapchainPresentTimingQueueSizeEXT")
-    entry(gpu, gdpa_, d, e_time_domains, "vkGetSwapchainTimeDomainPropertiesEXT")
-    entry(gpu, gdpa_, d, e_past_timing, "vkGetPastPresentationTimingEXT")
-    entry(gpu, gdpa_, d, e_timing_properties, "vkGetSwapchainTimingPropertiesEXT")
-    entry(gpu, gdpa_, d, e_calibrated, "vkGetCalibratedTimestampsKHR")
-  }
-  get_queue(f(gpu, e_queue), d, load(u32, gpu + family), 0, out)
-  store(ptr, gpu + queue, load(ptr, out))
-  // the surface's format: B8G8R8A8_SRGB, else R8G8B8A8_SRGB, else B8G8R8A8_UNORM, in SRGB_NONLINEAR (spec/frame.md §1)
-  store(u32, count, 64)
-  surface_formats(get_proc(loader, inst, "vkGetPhysicalDeviceSurfaceFormatsKHR"), pd, s, count, props)
-  let nf = min(load(u32, count), 64)
-  var chosen: u32 = 0
-  for w in 0..3 {
-    let want: u32 = if w == 0 then 50 else if w == 1 then 43 else 44
-    for i in 0..nf bound 64 {
-      if chosen == 0 and load(u32, props + u64(i) * 8) == want and load(u32, props + u64(i) * 8 + 4) == 0 {
-        chosen = want
-      }
-    }
-  }
-  if chosen == 0 { return false }
-  store(u32, gpu + format, chosen)
-  physical_memory(get_proc(loader, inst, "vkGetPhysicalDeviceMemoryProperties"), pd, gpu + 13312)
-  return true
+fn make_timeline(d: &Device.Block, out: ptr) -> bool {
+  let info = stack(size(Vk.SemaphoreCreateInfo))
+  let type = stack(size(Vk.SemaphoreTypeCreateInfo))
+  Vk.startSemaphoreTypeCreateInfo(&Vk.SemaphoreTypeCreateInfo(type))
+  Vk.SemaphoreTypeCreateInfo(type).semaphoreType = Vk.SemaphoreType.timeline
+  Vk.startSemaphoreCreateInfo(&Vk.SemaphoreCreateInfo(info))
+  Vk.SemaphoreCreateInfo(info).pNext = type
+  return Device.created(Vk.createSemaphore(&d.vk, &Vk.SemaphoreCreateInfo(info), out), out)
 }
 
-fn entry(gpu: ptr, gdpa_: ptr, d: ptr, e: u64, name: ptr) {
-  store(ptr, gpu + vk + (e & 63) * 8, get_proc(gdpa_, d, name))
+fn make_fence(d: &Device.Block, flags: Vk.FenceCreateFlags, out: ptr) -> bool {
+  let info = stack(size(Vk.FenceCreateInfo))
+  Vk.startFenceCreateInfo(&Vk.FenceCreateInfo(info))
+  Vk.FenceCreateInfo(info).flags = flags
+  return Device.created(Vk.createFence(&d.vk, &Vk.FenceCreateInfo(info), out), out)
 }
 
-/// The command pool, two frame slots (a command buffer, an acquire semaphore, a fence), the present fences, the
-/// timeline and the offscreen command buffer.
-fn frame_objects(gpu: ptr) -> bool {
-  let d = dev(gpu)
-  let info = stack(32)
-  zero(info, 32)
-  store(u32, info, 39)
-  store(u32, info + 16, 2)
-  store(u32, info + 20, load(u32, gpu + family))
-  if create(f(gpu, e_create_pool), d, info, null, gpu + pool) != 0 { return false }
-  let alloc = stack(32)
-  zero(alloc, 32)
-  store(u32, alloc, 40)
-  store(u64, alloc + 16, load(u64, gpu + pool))
-  store(u32, alloc + 28, 3)
-  let cmds = stack(32)
-  if allocate_commands(f(gpu, e_allocate_commands), d, alloc, cmds) != 0 { return false }
-  store(ptr, gpu + slots, load(ptr, cmds))
-  store(ptr, gpu + slots + 64, load(ptr, cmds + 8))
-  store(ptr, gpu + offscreen_cmd, load(ptr, cmds + 16))
-  let semaphore = stack(32)
-  zero(semaphore, 32)
-  store(u32, semaphore, 9)
-  let signalled = stack(32)
-  zero(signalled, 32)
-  store(u32, signalled, 8)
-  store(u32, signalled + 16, 1)
-  let unsignalled = stack(32)
-  zero(unsignalled, 32)
-  store(u32, unsignalled, 8)
-  for s in 0..2 {
-    create(f(gpu, e_create_semaphore), d, semaphore, null, gpu + slots + u64(s) * 64 + 8)
-    create(f(gpu, e_create_fence), d, signalled, null, gpu + slots + u64(s) * 64 + 16)
-  }
-  create(f(gpu, e_create_fence), d, unsignalled, null, gpu + offscreen_fence)
-  if (load(u32, gpu + features) & 2) != 0 {
-    for i in 0..32 {
-      create(f(gpu, e_create_fence), d, unsignalled, null, gpu + fence_pool + u64(i) * 8)
-    }
-    store(u32, gpu + free_fences, 32)
-  }
-  let kind = stack(32)
-  zero(kind, 32)
-  store(u32, kind, 1000207002)
-  store(u32, kind + 16, 1)        // TIMELINE
-  store(ptr, semaphore + 8, kind)
-  if create(f(gpu, e_create_semaphore), d, semaphore, null, gpu + timeline) != 0 { return false }
-  return true
-}
-
-// ---- swapchains: built by the worker (and by open), never by the frame thread
-
-/// Builds a swapchain for the surface's current extent with prior as oldSwapchain, unless the extent is the prior one's and
-/// it is not forced. Its chain index, or none.
-fn build(host: Host, gpu: ptr, prior: u32, forced: bool) -> u32 {
-  let d = dev(gpu)
-  let caps = stack(64)
-  zero(caps, 64)
-  surface_caps(get_proc(load(ptr, gpu + gipa), load(ptr, gpu + instance), "vkGetPhysicalDeviceSurfaceCapabilitiesKHR"), load(ptr, gpu + physical), load(u64, gpu + surface), caps)
-  var w = load(u32, caps + 8)
-  var h = load(u32, caps + 12)
-  if w == 0xFFFFFFFF {
-    w = 640
-    h = 360
-  }
-  if w == 0 or h == 0 { return none }
-  if prior != none and not forced and load(u32, chain(gpu, prior) + c_width) == w and load(u32, chain(gpu, prior) + c_height) == h {
-    return none
-  }
-  var k: u32 = none
+/// Shuts down: the device idle (only here), then everything destroyed in reverse order.
+export fn close(g: &Block) {
+  if g.device.vk.handle == null { return }
+  Vk.deviceWaitIdle(&g.device.vk)
   for i in 0..4 {
-    if k == none and load(u32, chain(gpu, u32(i)) + c_state) == 0 { k = u32(i) }
+    if g.swapchains.chains[i].state != Swapchains.State.free { Swapchains.destroy(&g.device, &g.swapchains, &g.swapchains.chains[i]) }
   }
-  if k == none { return none }
-  let c = chain(gpu, k)
-  var count = wrap(load(u32, caps) + 1)
-  let most = load(u32, caps + 4)
-  if most != 0 and count > most { count = most }
-  if count > 8 { count = 8 }
-  let alpha_bits = load(u32, caps + 44)
-  let sci = stack(112)
-  zero(sci, 112)
-  store(u32, sci, 1000001000)
-  if (load(u32, gpu + features) & 1) != 0 {
-    store(u32, sci + 16, if (load(u32, gpu + features) & 16) != 0 then (1 << 6) | (1 << 7) | 0x200 else (1 << 6) | (1 << 7))  // PRESENT_ID_2 | PRESENT_WAIT_2 | PRESENT_TIMING
+  Drawing.close_pipelines(&g.device, &g.drawing)
+  for i in 0..2 {
+    Vk.destroySemaphore(&g.device.vk, g.slots[i].acquired)
+    Vk.destroyFence(&g.device.vk, g.slots[i].done)
   }
-  store(u64, sci + 24, load(u64, gpu + surface))
-  store(u32, sci + 32, count)
-  store(u32, sci + 36, load(u32, gpu + format))
-  store(u32, sci + 44, w)
-  store(u32, sci + 48, h)
-  store(u32, sci + 52, 1)
-  store(u32, sci + 56, 0x10)                       // COLOR_ATTACHMENT
-  store(u32, sci + 80, load(u32, caps + 40))
-  store(u32, sci + 84, if (alpha_bits & 1) != 0 then 1 else alpha_bits & wrap(0 - alpha_bits))
-  store(u32, sci + 88, 2)                          // FIFO
-  store(u32, sci + 92, 1)
-  if prior != none {
-    store(u64, sci + 96, load(u64, chain(gpu, prior) + c_handle))
-  }
-  if create(f(gpu, e_create_swapchain), d, sci, null, c + c_handle) != 0 { return none }
-  let n = stack(16)
-  store(u32, n, 8)
-  get_images(f(gpu, e_get_images), d, load(u64, c + c_handle), n, c + c_images)
-  let got = min(load(u32, n), 8)
-  let vci = stack(80)
-  let semaphore = stack(32)
-  zero(semaphore, 32)
-  store(u32, semaphore, 9)
-  for i in 0..got bound 8 {
-    zero(vci, 80)
-    store(u32, vci, 15)
-    store(u64, vci + 24, load(u64, c + c_images + u64(i) * 8))
-    store(u32, vci + 32, 1)
-    store(u32, vci + 36, load(u32, gpu + format))
-    store(u32, vci + 56, 1)
-    store(u32, vci + 64, 1)
-    store(u32, vci + 72, 1)
-    create(f(gpu, e_create_view), d, vci, null, c + c_views + u64(i) * 8)
-    create(f(gpu, e_create_semaphore), d, semaphore, null, c + c_semaphores + u64(i) * 8)
-  }
-  store(u32, c + c_width, w)
-  store(u32, c + c_height, h)
-  store(u32, c + c_count, got)
-  store(u32, c + c_outstanding, 0)
-  store(u32, c + c_released, 0)
-  store(u64, c + c_last, 0)
-  store(u32, c + c_asked, 0)
-  store(u32, c + c_clock, 0)
-  store(u32, c + c_serial, wrap(load(u32, gpu + builds) + 1))
-  store(u32, c + c_queries, 0)
-  store(u64, c + c_domain, 0)
-  // The same window is most likely on the same display: until this swapchain's surface says, it is what the last one's was.
-  let shows = display_of(gpu, c)
-  zero(shows, 64)
-  if prior != none {
-    let before = display_of(gpu, chain(gpu, prior))
-    store(u64, shows + d_cycle, load(u64, before + d_cycle))
-    store(u64, shows + d_interval, load(u64, before + d_interval))
-  }
-  if (load(u32, gpu + features) & 16) != 0 { timing_domain(gpu, c) }
-  if (load(u32, gpu + features) & 16) != 0 { read_display(gpu, c, 0) }
-  store(u32, c + c_state, 1)
-  store(u32, gpu + builds, wrap(load(u32, gpu + builds) + 1))
-  return k
+  Vk.destroyFence(&g.device.vk, g.drawing.offscreen.fence)
+  for i in 0..min(g.free_count, most_fences) bound 32 { Vk.destroyFence(&g.device.vk, g.free[i]) }
+  for i in 0..min(g.fenced_count, most_fences) bound 32 { Vk.destroyFence(&g.device.vk, g.fenced[i].fence) }
+  Vk.destroySemaphore(&g.device.vk, g.timeline)
+  Vk.destroyCommandPool(&g.device.vk, g.pool)
+  Drawing.close_programs(&g.device, &g.drawing)
+  Device.close(&g.device)
 }
 
-/// VkPresentTimingInfoEXT, VUID 12400: use an id this swapchain returned, never a time domain enum.
-/// Prefer CLOCK_MONOTONIC (1) or QUERY_PERFORMANCE_COUNTER (3). PRESENT_STAGE_LOCAL_EXT
-/// is mandatory and gives intervals only within this swapchain's IMAGE_FIRST_PIXEL_OUT stage.
-fn timing_domain(gpu: ptr, c: ptr) {
-  let d = dev(gpu)
-  if timing_queue_size(f(gpu, e_timing_queue), d, load(u64, c + c_handle), timing_slots) != 0 { return }
-  let props = stack(48)
-  zero(props, 48)
-  store(u32, props, 1000208002)
-  let domains = stack(64)
-  let ids = stack(128)
-  store(u32, props + 16, 16)
-  store(ptr, props + 24, domains)
-  store(ptr, props + 32, ids)
-  if time_domains(f(gpu, e_time_domains), d, load(u64, c + c_handle), props, null) < 0 { return }
-  let n = min(load(u32, props + 16), 16)
-  for i in 0..n bound 16 {
-    let clock = load(u32, domains + u64(i) * 4)
-    if clock == 1 or clock == 3 or clock == 1000208000 {
-      store(u64, c + c_domain, load(u64, ids + u64(i) * 8))
-      store(u32, c + c_clock, clock)
-      if clock != 1000208000 { return }
-    }
-  }
-}
+// ---- a frame: pace, begin_frame, Drawing.execute into g.view, present
 
-/// Reads the display's timing (VkSwapchainTimingPropertiesEXT) when the surface says it changed. VK_NOT_READY, which it may
-/// answer before a first present, leaves what is there.
-fn read_display(gpu: ptr, c: ptr, counter: u64) {
-  let o = display_of(gpu, c)
-  if load(u64, o + d_counter) == wrap(counter + 1) { return }
-  let props = stack(32)
-  zero(props, 32)
-  store(u32, props, 1000208001)
-  let at = stack(8)
-  if timing_properties(f(gpu, e_timing_properties), dev(gpu), load(u64, c + c_handle), props, at) != 0 { return }
-  store(u64, o + d_cycle, load(u64, props + 16))
-  store(u64, o + d_interval, load(u64, props + 24))
-  store(u64, o + d_counter, wrap(load(u64, at) + 1))
-}
-
-/// Where a stage's clock stands against now_ns (VkSwapchainCalibratedTimestampInfoEXT), read between two now_ns. False when
-/// the driver does not say.
-fn calibrated(host: Host, gpu: ptr, c: ptr, stage: u32, out: ptr) -> bool {
-  if load(u32, c + c_clock) == 1 {                 // CLOCK_MONOTONIC is now_ns's own
-    store(u64, out, 0)
-    return true
-  }
-  if f(gpu, e_calibrated) == null { return false }
-  let which = stack(40)
-  zero(which, 40)
-  store(u32, which, 1000208009)
-  store(u64, which + 16, load(u64, c + c_handle))
-  store(u32, which + 24, stage)
-  store(u64, which + 32, load(u64, c + c_domain))
-  let info = stack(24)
-  zero(info, 24)
-  store(u32, info, 1000184000)
-  store(ptr, info + 8, which)
-  store(u32, info + 16, load(u32, c + c_clock))
-  let time = stack(8)
-  let deviation = stack(8)
-  let before = host.now_ns()
-  if calibrated_timestamps(f(gpu, e_calibrated), dev(gpu), 1, info, time, deviation) != 0 { return false }
-  store(u64, out, wrap(before + wrap(host.now_ns() - before) / 2 - load(u64, time)))
-  return true
-}
-
-/// A frame on a fixed display should be seen at the first refresh after its lead. One seen whole refreshes later waited behind
-/// others: presents that began a swapchain before it was paced, or one that missed its refresh. The queue does not empty by
-/// itself while a frame comes every refresh, so the pacer skips as many starts, once, and sees what that changed. Where it
-/// changed nothing twice the compositor holds frames that long itself, and the pacer asks again only after twice as many frames.
-/// Each late frame adds to the lead, which then sheds half of that in about 45 seconds at 60 Hz.
-fn judge(gpu: ptr, id: u64, latency: u64) {
-  let p = gpu + pacer
-  // a frame started with the phase free (no clock placed it: its record's lead is 0) was late by its phase, not behind others;
-  // and none is judged by a provisional cycle
-  if load(u32, cost_of(gpu, id) + k_lead) == 0 or not cycle_settled(gpu) { return }
-  let cycle = paced_cycle(gpu)
-  if not refreshes(gpu) or cycle == 0 { return }
-  let behind = u32(min(sat(wrap(latency + cycle / 2) - load(u64, p + p_lead)) / max(cycle, 1), 8))
-  let drained = load(u32, p + p_drained)
-  store(u32, p + p_drained, 0)
-  if drained != 0 and behind >= drained {
-    let failed = min(wrap(load(u32, p + p_failed) + 1), 16)
-    store(u32, p + p_failed, failed)
-    if failed > 1 {
-      store(u64, p + p_judge, wrap(id + (u64(30) << u64(failed))))
-      return
-    }
-  }
-  if behind == 0 { store(u32, p + p_clear, 1) }
-  if behind != 0 and load(u32, p + p_clear) == 1 {
-    store(u32, p + p_late, wrap(load(u32, p + p_late) + 1))
-    store(u64, p + p_extra, min(wrap(load(u64, p + p_extra) + late_step), cycle))
-    store(u32, p + p_clear, 0)
-  }
-  store(u32, p + p_behind, behind)
-}
-
-/// Polls (never waits for) what the surface has reported of a swapchain's presents: when the GPU had drawn each, and its first
-/// pixel.
-fn poll_scanout(host: Host, gpu: ptr, c: ptr) {
-  let info = stack(32)
-  zero(info, 32)
-  store(u32, info, 1000208005)
-  store(u32, info + 16, 3)                         // ALLOW_PARTIAL_RESULTS | ALLOW_OUT_OF_ORDER_RESULTS
-  store(u64, info + 24, load(u64, c + c_handle))
-  let timings = stack(8 * 72)                      // VkPastPresentationTimingEXT is 72 bytes
-  let stages = stack(8 * 32)
-  for i in 0..8 {
-    let t = timings + u64(i) * 72
-    zero(t, 72)
-    store(u32, t, 1000208007)
-    store(u32, t + 32, 2)
-    store(ptr, t + 40, stages + u64(i) * 32)
-  }
-  let props = stack(48)
-  zero(props, 48)
-  store(u32, props, 1000208006)
-  store(u32, props + 32, 8)
-  store(ptr, props + 40, timings)
-  if past_timing(f(gpu, e_past_timing), dev(gpu), info, props) < 0 { return }
-  read_display(gpu, c, load(u64, props + 16))
-  let shows = display_of(gpu, c)
-  let n = min(load(u32, props + 32), 8)
-  if n != 0 and load(u32, shows + d_known) == 0 {
-    if calibrated(host, gpu, c, 1, shows + d_drawn) and calibrated(host, gpu, c, 4, shows + d_shown) { store(u32, shows + d_known, 1) }
-  }
-  let host_time = load(u32, shows + d_known) != 0
-  for i in 0..n bound 8 {
-    let t = timings + u64(i) * 72
-    // vkGetPastPresentationTimingEXT frees a slot only for a complete report. An occluded
-    // surface may keep some reports pending while later ones are already available.
-    if load(u32, t + 64) != 0 {
-      store(u32, c + c_queries, sat(load(u32, c + c_queries) - 1))
-    }
-    let id = load(u64, t + 16)
-    let row = cost_of(gpu, id)
-    for k in 0..min(load(u32, t + 32), 2) bound 2 {
-      let st = load(ptr, t + 40) + u64(k) * 16
-      let time = load(u64, st + 8)
-      if time == 0 { continue }
-      if load(u32, st) == 1 and host_time and load(u64, row + k_id) == id { store(u64, row + k_done, wrap(time + load(u64, shows + d_drawn))) }
-      if load(u32, st) == 4 {
-        let o = load(u32, gpu + scanouts)
-        let at = gpu + scanned + u64(o & 63) * 16
-        let seen = if host_time then wrap(time + load(u64, shows + d_shown)) else time
-        store(u64, at, id)
-        store(u64, at + 8, seen)
-        let source = gpu + scan_domains + u64(o & 63) * 8
-        store(u32, source, if host_time then 0 else load(u32, c + c_clock))
-        store(u32, source + 4, load(u32, c + c_serial))
-        store(u32, gpu + scanouts, wrap(o + 1))
-        if host_time {
-          let why = first_pixel(gpu, c, id, seen)
-          if why >= 1 and why <= 3 { distrusted(host, gpu, why) }
-        }
-      }
-    }
-  }
-}
-
-/// A first pixel (IMAGE_FIRST_PIXEL_OUT, in now_ns) that swapchain c reported for present id: the pacer's clock while each
-/// report is later than its frame's start, later than the report of the present before it and earlier than the one after, and,
-/// on a fixed display, a whole number of cycles from the newest trusted one within the grid's tolerance (spec/frame.md §6).
-/// The first that is not ends the swapchain's trust until it is rebuilt. 0 when it is used, 255 when the swapchain's reports
-/// are not trusted, or why they stop being trusted now: 1 before its frame's start, 2 not later than the one before, 3 off the grid.
-export fn first_pixel(gpu: ptr, c: ptr, id: u64, seen: u64) -> u32 {
-  let o = display_of(gpu, c)
-  if load(u32, o + d_trust) & 0xFF != 0 { return 255 }
-  let why = checked(gpu, c, id, seen)
-  if why == 254 { return 0 }
-  if why != 0 {
-    store(u32, o + d_trust, load(u32, o + d_trust) | why)
-    // present_wait2's returns, if it has them, are checked from their own first
-    store(u64, o + d_last, 0)
-    store(u32, o + d_newest, 0)
-    return why
-  }
-  let row = cost_of(gpu, id)
-  clocked(gpu, id, row, load(u64, row + k_id) == id, seen, 1)
-  return 0
-}
-
-/// The check a clock's time for present id passes (spec/frame.md §6), against the newest of the same clock that passed: later
-/// than its frame's start; later than the time of an earlier present and earlier than a later one's; and, where the display
-/// refreshes by a known cycle, a whole number of cycles from it within the grid's tolerance. 0 when it passes (it is the newest
-/// now if its present is), 254 when it is that present's time again, else why not: 1, 2 or 3.
-fn checked(gpu: ptr, c: ptr, id: u64, at: u64) -> u32 {
-  let o = display_of(gpu, c)
-  let row = cost_of(gpu, id)
-  let last = load(u64, o + d_last)
-  let ahead = wrap(i32(wrap(u32(id & 0xFFFFFFFF) - load(u32, o + d_newest))))   // > 0: a later present than the newest
-  if load(u64, row + k_id) == id and at <= load(u64, row + k_start) { return 1 }
-  if last != 0 and ahead == 0 { return 254 }
-  if last != 0 and (ahead > 0 and at <= last or ahead < 0 and at >= last) { return 2 }
-  let cycle = if refreshes(gpu) then paced_cycle(gpu) else 0
-  if last != 0 and off_grid(cycle, if ahead > 0 then wrap(at - last) else wrap(last - at)) { return 3 }
-  if last == 0 or ahead > 0 {
-    store(u64, o + d_last, at)
-    store(u32, o + d_newest, u32(id & 0xFFFFFFFF))
-  }
-  return 0
-}
-
-/// Whether an interval between two times of a display that refreshes by cycle (0: not known) is off its refreshes: further from
-/// a whole number k >= 1 of cycles than grid_spread, 0.5 ms, plus 0.1 % of the interval, and never within a quarter cycle of the
-/// middle between two refreshes (spec/frame.md §6 derives them).
-fn off_grid(cycle: u64, interval: u64) -> bool {
-  if cycle == 0 { return false }
-  let k = max(wrap(interval + cycle / 2) / cycle, 1)
-  let whole = wrap(k * cycle)
-  let off = if interval > whole then wrap(interval - whole) else wrap(whole - interval)
-  return off > min(wrap(grid_spread + interval / 1000), cycle / 4)
-}
-
-/// A time the pacer's clock gave for present id (source 1 a first pixel, 2 present_wait2's return): its record's, the anchor
-/// that places the refreshes, and the judging of how long its frame waited.
-fn clocked(gpu: ptr, id: u64, row: ptr, mine: bool, seen: u64, source: u32) {
-  if mine {
-    store(u64, row + k_seen, seen)
-    store(u32, row + k_source, source)
-  }
-  store(u64, gpu + pacer + p_anchor, max(load(u64, gpu + pacer + p_anchor), seen))
-  if mine and id >= load(u64, gpu + pacer + p_judge) { judge(gpu, id, sat(seen - load(u64, row + k_start))) }
-}
-
-/// The moment present id of swapchain c took effect: a present_wait2 for it that waited and returned then (spec/frame.md §6). The
-/// pacer's clock where c's first pixels are not reported or not trusted, while its returns pass the same check; those of
-/// consecutive presents also measure the cycle. 0 when it is used, 254 when the first pixels serve, 255 when c's returns are
-/// not trusted, or why they stop being trusted now: 1, 2 or 3.
-export fn took_effect(gpu: ptr, c: ptr, id: u64, at: u64) -> u32 {
-  let p = gpu + pacer
-  let o = display_of(gpu, c)
-  store(u64, p + p_done, max(load(u64, p + p_done), id))
-  if load(u32, c + c_clock) != 0 and load(u32, o + d_trust) & 0xFF == 0 { return 254 }
-  if load(u32, o + d_trust) & 0xFF00 != 0 { return 255 }
-  let why = checked(gpu, c, id, at)
-  if why == 254 { return 0 }
-  if why != 0 {
-    store(u32, o + d_trust, load(u32, o + d_trust) | (why << 8))
-    return why
-  }
-  if id == wrap(load(u64, p + p_prior) + 1) and at > load(u64, p + p_prior_at) {
-    let gap = wrap(at - load(u64, p + p_prior_at))
-    if gap >= 2000000 and gap <= 100000000 {
-      let n = load(u32, p + p_gapped)
-      store(u32, p + p_gaps + u64(n & 15) * 4, u32(gap))
-      store(u32, p + p_gapped, wrap(n + 1))
-      // provisional from the first interval, so the pacer keeps a cycle from the third frame and never fills the queue first
-      store(u64, p + p_measured, median_gap(p, min(wrap(n + 1), 16)))
-    }
-  }
-  store(u64, p + p_prior, id)
-  store(u64, p + p_prior_at, at)
-  let row = cost_of(gpu, id)
-  clocked(gpu, id, row, load(u64, row + k_id) == id, at, 2)
-  return 0
-}
-
-/// The median of the first n intervals in p_gaps.
-fn median_gap(p: ptr, n: u32) -> u64 {
-  var best: u64 = 0
-  var least: u32 = 0xFFFFFFFF
-  for i in 0..n bound 16 {
-    let mine = u64(load(u32, p + p_gaps + u64(i) * 4))
-    var below: u32 = 0
-    for j in 0..n bound 16 { if u64(load(u32, p + p_gaps + u64(j) * 4)) < mine { below = wrap(below + 1) } }
-    let off = max(sat(below - n / 2), sat(n / 2 - below))
-    if off < least {
-      least = off
-      best = mine
-    }
-  }
-  return best
-}
-
-/// Says once, for the swapchain whose clock just failed the check, why, and what the pacer reads instead.
-fn distrusted(host: Host, gpu: ptr, why: u32) {
-  let text = if why == 1 then "gpu: a swapchain's first pixels are not its frames': one came before its frame's start; until it is rebuilt the pacer reads present_wait2's returns, where there are any"
-    else if why == 2 then "gpu: a swapchain's first pixels are not its frames': one was not later than the one before; until it is rebuilt the pacer reads present_wait2's returns, where there are any"
-    else if why == 3 then "gpu: a swapchain's first pixels are not its frames': one was off the refresh grid; until it is rebuilt the pacer reads present_wait2's returns, where there are any"
-    else if why == 257 then "gpu: a swapchain's present_wait2 returns are not its refreshes: one came before its frame's start; until it is rebuilt frames start a cycle apart with no clock"
-    else if why == 258 then "gpu: a swapchain's present_wait2 returns are not its refreshes: one was not later than the one before; until it is rebuilt frames start a cycle apart with no clock"
-    else "gpu: a swapchain's present_wait2 returns are not its refreshes: one was off the refresh grid; until it is rebuilt frames start a cycle apart with no clock"
-  host.log(text, length_of(text))
-}
-
-fn destroy_chain(gpu: ptr, k: u32) {
-  let d = dev(gpu)
-  let c = chain(gpu, k)
-  let n = min(load(u32, c + c_count), 8)
-  for i in 0..n bound 8 {
-    destroy(f(gpu, e_destroy_view), d, load(u64, c + c_views + u64(i) * 8), null)
-    destroy(f(gpu, e_destroy_semaphore), d, load(u64, c + c_semaphores + u64(i) * 8), null)
-  }
-  destroy(f(gpu, e_destroy_swapchain), d, load(u64, c + c_handle), null)
-  store(u32, c + c_state, 0)
-}
-
-/// One step of the swapchain worker (its thread calls it in a loop): waits up to 2 ms to be asked, builds when the
-/// extent changed or the swapchain is out of date, answers the frame thread, then retires every prior swapchain whose
-/// presents are done. 1 when it built one.
-export fn work(host: Host, gpu: ptr) -> u32 {
-  host.wait(gpu + go, 0, 2000000)
-  let asked = exchange(u32, gpu + go, 0)
-  var made: u32 = 0
-  if asked != 0 {
-    let k = build(host, gpu, load(u32, gpu + current), asked == 2)
-    if k != none {
-      exchange(u32, gpu + pending, k)
-      made = 1
-    }
-    exchange(u32, gpu + built, 1)
-    host.wake(gpu + built, 1)
-  }
-  let maintained = (load(u32, gpu + features) & 2) != 0
-  var done: u64 = 0
-  if not maintained {
-    let v = stack(16)
-    counter_value(f(gpu, e_counter), dev(gpu), load(u64, gpu + timeline), v)
-    done = load(u64, v)
-  }
-  var held = false
-  for i in 0..4 {
-    let c = chain(gpu, u32(i))
-    if load(u32, c + c_state) == 2 and load(u32, c + c_released) == 1 {
-      if (maintained and load(u32, c + c_outstanding) == 0) or (not maintained and done >= load(u64, c + c_last)) {
-        if not held { held = take_gate(host, gpu) }
-        if held {
-          destroy_chain(gpu, u32(i))
-          store(u32, gpu + retired_count, wrap(load(u32, gpu + retired_count) + 1))
-        }
-      }
-    }
-  }
-  if held {
-    exchange(u32, gpu + gate, 0)
-    host.wake(gpu + gate, 1)
-  }
-  return made
-}
-
-/// The worker takes the gate to destroy: at once when the frame thread is between frames, else once it leaves this frame
-/// (waiting up to 2 ms). Whether it holds the gate; if not, the retirement waits for a later step.
-fn take_gate(host: Host, gpu: ptr) -> bool {
-  if swap_if(u32, gpu + gate, 0, 2) == 0 { return true }
-  host.wait(gpu + gate, 1, 2000000)
-  return swap_if(u32, gpu + gate, 0, 2) == 0
-}
-
-/// The frame thread enters a frame: it holds the gate from begin_frame to the end of present. A destroy under way is
-/// waited for, bounded by 100 ms; false when it is still under way (the frame is skipped).
-fn enter_frame(host: Host, gpu: ptr) -> bool {
-  for i in 0..50 {
-    if swap_if(u32, gpu + gate, 0, 1) == 0 { return true }
-    host.wait(gpu + gate, 2, 2000000)
-  }
-  return false
-}
-
-/// The frame thread leaves its frame: the worker may destroy retired swapchains until the next begin_frame.
-fn leave_frame(host: Host, gpu: ptr) {
-  exchange(u32, gpu + gate, 0)
-  host.wake(gpu + gate, 1)
-}
-
-/// Asks for a swapchain check at the next frame boundary: the platform thread calls it on a size event. The worker
-/// rebuilds only when the surface's extent is not the swapchain's.
-export fn resized(gpu: ptr) -> u32 {
-  swap_if(u32, gpu + rebuild, 0, 1)
-  return 0
-}
-
-/// The driver called this swapchain SUBOPTIMAL: one rebuild is asked for it, whatever its extent (Mesa's xcb WSI says it
-/// again of the swapchain built for a new size, and keeps saying it until that one is replaced).
-fn suboptimal_(gpu: ptr, c: ptr) {
-  if exchange(u32, c + c_asked, 1) == 0 {
-    exchange(u32, gpu + rebuild, 2)
-  }
-}
-
-/// The frame thread hands the current swapchain to the worker and waits, bounded, for its answer.
-fn handover(host: Host, gpu: ptr, how: u32) {
-  exchange(u32, gpu + built, 0)
-  exchange(u32, gpu + go, how)
-  host.wake(gpu + go, 1)
-  for i in 0..10 {
-    if exchange(u32, gpu + built, 0) == 1 { return }
-    host.wait(gpu + built, 0, timeout)
-  }
-}
-
-// ---- the frame session: begin_frame and present, the node's
-
-fn image_barrier(gpu: ptr, cmd: ptr, img: u64, src_stage: u64, src_access: u64, dst_stage: u64, dst_access: u64, from: u32, to: u32) {
-  image_barrier_aspect(gpu, cmd, img, src_stage, src_access, dst_stage, dst_access, from, to, 1)
-}
-
-fn image_barrier_aspect(gpu: ptr, cmd: ptr, img: u64, src_stage: u64, src_access: u64, dst_stage: u64, dst_access: u64, from: u32, to: u32, aspect: u32) {
-  let b = stack(96)
-  zero(b, 96)
-  store(u32, b, 1000314002)
-  store(u64, b + 16, src_stage)
-  store(u64, b + 24, src_access)
-  store(u64, b + 32, dst_stage)
-  store(u64, b + 40, dst_access)
-  store(u32, b + 48, from)
-  store(u32, b + 52, to)
-  store(u32, b + 56, 0xFFFFFFFF)
-  store(u32, b + 60, 0xFFFFFFFF)
-  store(u64, b + 64, img)
-  store(u32, b + 72, aspect)
-  store(u32, b + 80, 1)
-  store(u32, b + 88, 1)
-  let dep = stack(64)
-  zero(dep, 64)
-  store(u32, dep, 1000314003)
-  store(u32, dep + 48, 1)
-  store(ptr, dep + 56, b)
-  barrier2(f(gpu, e_barrier2), cmd, dep)
-}
-
-fn cost_of(gpu: ptr, id: u64) -> ptr { return gpu + costs + (id & 63) * 128 }
-fn cost(gpu: ptr) -> ptr { return cost_of(gpu, wrap(load(u64, gpu + present_id) + 1)) }
-
-/// Charges the time since the last part ended to a part of this frame.
-fn spent(host: Host, gpu: ptr, part: ptr) {
+/// Ends a part of the frame being timed: what it took, which the frame's record keeps.
+fn spent(host: Host, g: &Block) -> u32 {
   let now = host.now_ns()
-  store(u32, part, u32(min(wrap(now - load(u64, gpu + now_at)), 0xFFFFFFFF)))
-  store(u64, gpu + now_at, now)
+  let took = u32(min(wrap(now - g.part_began), 0xFFFFFFFF))
+  g.part_began = now
+  return took
 }
 
-const wait_slack: u64 = 1000000       // host.wait ends at most this late (spec/abi.md §5)
-const margin: u64 = 4000000           // the lead over the median cost: a late wake-up (1 ms), a dearer frame, and the flip's own 0.3 ms
-const late_step: u64 = 1000000        // and how much more after a frame came too late for its refresh
-const lead_step: u64 = 50000          // how fast the lead follows, ns a frame: the world is drawn for the start, so this is motion too
-const settle_frames: u64 = 8
-const cycle_least: u64 = 1000000      // the cycles a display can have, 1000 Hz to 10 Hz; another is no cycle, and says nothing
-const cycle_most: u64 = 100000000
-const behind_panel: u64 = 300000      // how far over the shortest cycle a variable display's target is
-const blocked: u64 = 100000           // a present_wait2 that returned sooner found its present done: it says when it was asked, not when
-                                      // the present took effect
-const grid_spread: u64 = 500000       // how far a trusted first pixel may lie off its refresh (spec/frame.md §6)
-
-/// The median of the last frames' costs, from the moment each was to start until the GPU had drawn it: of the samples, the one
-/// with nearest half of them below it. A frame may start a little early, so a cost may be 0.
-fn median_cost(gpu: ptr) -> u64 {
-  let costs_ = stack(512)
-  var n: u32 = 0
-  for i in 0..64 {
-    let row = gpu + costs + u64(i) * 128
-    if load(u64, row + k_done) != 0 {
-      store(u64, costs_ + u64(min(n, 63)) * 8, sat(load(u64, row + k_done) - load(u64, row + k_start)))
-      n = wrap(n + 1)
-    }
+/// Waits for the next frame's start and gives it: the moment to draw the frame for (spec/frame.md §6). While it waits, where the current
+/// swapchain's first pixels are not reported or not trusted, it waits for its oldest present that has not taken effect, and that return is the
+/// pacer's clock.
+export fn pace(host: Host, g: &Block) -> u64 {
+  let at = Pacer.next_start(&g.pacer, host.now_ns())
+  let k = g.swapchains.current
+  if g.swapchains.built == 1 and not g.swapchains.replacing and k != none {
+    Timing.observe(host, &g.device, &g.timing, g.swapchains.chains[k & 3].handle, &g.pacer, k, at)
   }
-  var best: u64 = 0
-  var least: u32 = 0xFFFFFFFF
-  for i in 0..min(n, 64) bound 64 {
-    let mine = load(u64, costs_ + u64(i) * 8)
-    var below: u32 = 0
-    for j in 0..min(n, 64) bound 64 { if load(u64, costs_ + u64(j) * 8) < mine { below = wrap(below + 1) } }
-    let off = max(sat(below - n / 2), sat(n / 2 - below))
-    if off < least {
-      least = off
-      best = mine
-    }
-  }
-  return best
-}
-
-/// A new swapchain: Windows composes its first frames and then gives them to the display itself, so they are not judged.
-fn settle(gpu: ptr) {
-  let p = gpu + pacer
-  store(u32, p + p_behind, 0)
-  store(u32, p + p_drained, 0)
-  store(u32, p + p_failed, 0)
-  store(u32, p + p_clear, 0)
-  store(u64, p + p_judge, wrap(load(u64, gpu + present_id) + settle_frames))
-}
-
-/// Waits for the next frame's start and gives it: the moment to draw the frame for (spec/frame.md §6). While it waits, where the
-/// current swapchain's first pixels are not reported or not trusted, it waits for its oldest present that has not taken effect,
-/// and that return is the pacer's clock.
-export fn pace(host: Host, gpu: ptr) -> u64 {
-  let at = next_start(gpu, host.now_ns())
-  observe(host, gpu, at)
-  let p = gpu + pacer
-  for i in 0..4 {
-    let left = sat(at - host.now_ns())
-    if left < wait_slack { break }
-    host.wait(p + p_quiet, 0, min(wrap(left - wait_slack + 1), timeout))
-  }
+  Pacer.sleep(host, &g.pacer, at)
   return at
 }
 
-/// A cycle a display can have, 1000 Hz to 10 Hz, else 0: another is no display's and says nothing (gpu/pace-bounds).
-fn in_range(cycle: u64) -> u64 { return if cycle < cycle_least or cycle > cycle_most then 0 else cycle }
-
-/// The display's mode where the surface gives a cycle a display can have, else 0 (not known).
-fn shown_mode(gpu: ptr) -> u32 { return if in_range(display_cycle(gpu)) == 0 then 0 else display_mode(gpu) }
-
-/// The cycle the pacer keeps to, the best it knows: the display's (its shortest where it is variable); else present_wait2's
-/// measure once eight intervals are in, while its returns pass the check; else the display mode's (Os). A measure of fewer
-/// intervals is no cycle (two intervals' jitter makes it faster or slower than the display, which fills the queue or repeats a
-/// frame), nor is a measure of returns that failed the check. 0 when none is known, and then present n - 1 holds the queue one
-/// deep until a cycle is (present_frame); each only where it is a cycle a display can have.
-export fn paced_cycle(gpu: ptr) -> u64 {
-  if shown_mode(gpu) != 0 { return display_cycle(gpu) }
-  let p = gpu + pacer
-  let measured = if clock_source(gpu) == 2 and load(u32, p + p_gapped) >= 8 then in_range(load(u64, p + p_measured)) else 0
-  return if measured != 0 then measured else in_range(load(u64, p + p_mode))
-}
-
-/// Whether the cycle is known well enough to judge a frame late by it: the display's, the Os mode's, or present_wait2's measure
-/// of eight intervals or more. A provisional measure of fewer paces frames but judges none: its error (two intervals' jitter)
-/// puts a frame a refresh late that was not.
-fn cycle_settled(gpu: ptr) -> bool {
-  let p = gpu + pacer
-  return shown_mode(gpu) != 0 or in_range(load(u64, p + p_mode)) != 0 or clock_source(gpu) == 2 and load(u32, p + p_gapped) >= 8
-}
-
-/// Whether frames are paced to refreshes: a fixed display, or one that says nothing but whose cycle is known otherwise.
-fn refreshes(gpu: ptr) -> bool {
-  let mode = shown_mode(gpu)
-  return mode == 1 or mode == 0 and paced_cycle(gpu) != 0
-}
-
-/// The display mode's refresh cycle, ns (Os, for the window's monitor), where Vulkan says none; 0 not known.
-export fn mode_cycle(gpu: ptr, cycle: u64) { let was = exchange(u64, gpu + pacer + p_mode, cycle) }
-
-/// The next frame's start, given the time now (spec/frame.md §6). Frames start a target apart: the cycle where the display
-/// refreshes by it, each as late before a refresh as its cost allows where the clock places the refreshes, and a cycle after
-/// the last where nothing does; a little over the shortest cycle where the display is variable; at once where no cycle is
-/// known. A start that has passed is not made up: the frame takes the next one. However wrong what it was told, a frame
-/// waits two targets and the starts it skips, and no longer.
-export fn next_start(gpu: ptr, now: u64) -> u64 {
-  let p = gpu + pacer
-  let was_locked = load(u32, p + p_locked) != 0
-  let cycle = paced_cycle(gpu)
-  let mode = shown_mode(gpu)
-  let fixed = refreshes(gpu)
-  let target = if mode == 2 then wrap(cycle + behind_panel) else if fixed then cycle else 0
-  store(u64, p + p_target, target)
-  // The last start is not ahead of now, but for the moment a wait may end early. Whatever else is here counts from now.
-  let last = min(load(u64, p + p_start), wrap(now + target))
-  var at = now
-  if mode == 2 { at = max(now, wrap(last + target)) }
-  var most = wrap(now + 2 * target)
-  store(u32, p + p_locked, 0)
-  if fixed and cycle != 0 {
-    if load(u64, gpu + present_id) & 15 == 0 or load(u64, p + p_goal) == 0 {
-      let extra = load(u64, p + p_extra)
-      store(u64, p + p_extra, sat(extra - extra / 256))
-      store(u64, p + p_goal, min(wrap(median_cost(gpu) + margin + extra), cycle))
-    }
-    let goal = load(u64, p + p_goal)
-    let lead = load(u64, p + p_lead)
-    store(u64, p + p_lead, if lead == 0 then goal else if goal > lead then min(goal, wrap(lead + lead_step)) else max(goal, sat(lead - lead_step)))
-    // where no clock passes its check the phase is free: a cycle after the last start. Where one places the refreshes, the
-    // start is the first on their grid at least half a cycle after the last: on the grid that is a cycle after it, and when
-    // the phase is first locked from a free start the interval may be short, so the lock costs no refresh (gpu/startup-paced)
-    let anchor = if clock_source(gpu) == 0 then 0 else load(u64, p + p_anchor)
-    store(u32, p + p_locked, if anchor == 0 then 0 else 1)
-    // The first start on the grid has a lead of half a cycle, and lead_step then brings it to the goal: a free start came just
-    // after a flip, so the next refresh but one is at most 2 cycles away, and half a cycle before it keeps the interval within
-    // 1.5 cycles and the frame alone in the queue (gpu/startup-paced, from settlement).
-    if anchor != 0 and not was_locked {
-      store(u64, p + p_lead, min(max(cycle / 2, load(u64, p + p_goal)), cycle))
-      // a newly locked phase is judged as a new swapchain is (settle): from settle_frames on, once the queue has come to it
-      store(u64, p + p_judge, max(load(u64, p + p_judge), wrap(load(u64, gpu + present_id) + settle_frames + 1)))
-    }
-    at = max(now, if anchor == 0 then wrap(last + cycle) else wrap(last + cycle / 2))
-    let start = wrap(anchor - load(u64, p + p_lead))     // one start; the others are whole cycles from it
-    if anchor != 0 and start <= at { at = wrap(at + (cycle - 1 - wrap(at - start + cycle - 1) % max(cycle, 1))) }
-    let behind = load(u32, p + p_behind)
-    if behind != 0 {
-      at = wrap(at + u64(min(behind, 8)) * cycle)
-      most = wrap(most + u64(min(behind, 8)) * cycle)
-      store(u32, p + p_behind, 0)
-      store(u32, p + p_drained, behind)
-      store(u64, p + p_judge, wrap(load(u64, gpu + present_id) + 1))
-    }
-  }
-  // However wrong what it was told, a frame waits two targets and the starts it skips, and no longer.
-  at = min(at, most)
-  store(u64, p + p_start, at)
-  return at
-}
-
-/// Source (b) of the pacer's clock (spec/frame.md §6): where the current swapchain's first pixels are not reported or not
-/// trusted and it has present_wait2, waits for its oldest present not known to have taken effect, until a little before the
-/// frame's start. A wait that waited returned when the present took effect; one that did not found it done already.
-fn observe(host: Host, gpu: ptr, until: u64) {
-  if (load(u32, gpu + features) & 1) == 0 { return }
-  let k = load(u32, gpu + current)
-  if k == none { return }
-  let c = chain(gpu, k)
-  if clock_source(gpu) != 2 { return }
-  let p = gpu + pacer
-  for round in 0..4 {
-    let id = wrap(load(u64, p + p_done) + 1)
-    if id > load(u64, gpu + present_id) { return }
-    let ring = gpu + pacing + (id & 15) * 16
-    // a present of another swapchain, retired or never waited on: it may not be waited on here
-    if load(u64, ring) != id or load(u32, ring + 8) != k {
-      store(u64, p + p_done, id)
-      continue
-    }
-    let before = host.now_ns()
-    if wrap(before + 2 * wait_slack) >= until { return }
-    let info = stack(32)
-    zero(info, 32)
-    store(u32, info, 1000480002)
-    store(u64, info + 16, id)
-    store(u64, info + 24, wrap(until - 2 * wait_slack - before))
-    let waited = wait_present2(f(gpu, e_wait_present2), dev(gpu), load(u64, c + c_handle), info)
-    let after = host.now_ns()
-    if waited != 0 { return }
-    if wrap(after - before) >= blocked {
-      let why = took_effect(gpu, c, id, after)
-      if why >= 1 and why <= 3 { distrusted(host, gpu, wrap(why + 256)) }
-    } else {
-      store(u64, p + p_done, max(load(u64, p + p_done), id))
-    }
-  }
-}
-
-/// Begins a frame: takes the worker's new swapchain at this boundary, polls present fences and the timeline (never
-/// waits on them), acquires an image (bounded by 100 ms) and begins its command buffer. The image's target index, or
-/// none when the frame is skipped.
-export fn begin_frame(host: Host, gpu: ptr) -> u32 {
-  let p = gpu + pacer
-  let row = cost(gpu)
+/// Begins a frame: takes the worker's new swapchain at this boundary, polls present fences and the timeline (never waits on them), acquires an
+/// image (bounded by 100 ms) and begins its command buffer: g.view is then what to draw to. False when the frame is skipped.
+export fn begin_frame(host: Host, g: &Block) -> bool {
   let began = host.now_ns()
-  store(u64, gpu + now_at, began)
-  if load(u64, p + p_left) != 0 { store(u64, p + p_between, wrap(load(u64, p + p_between) + sat(began - load(u64, p + p_left)))) }
-  zero(row, 128)
-  store(u64, row + k_began, began)
-  store(u64, row + k_between, load(u64, p + p_between))
-  store(u64, row + k_lost, load(u64, p + p_lost))
-  store(u32, row + k_tries, load(u32, p + p_tries))
-  store(u64, row + k_start, load(u64, p + p_start))
-  // the lead only for a start a clock placed: a frame started with its phase free is not judged (judge)
-  store(u32, row + k_lead, if load(u32, p + p_locked) == 0 then 0 else u32(min(load(u64, p + p_lead), 0xFFFFFFFF)))
-  if load(u64, p + p_judge) == wrap(load(u64, gpu + present_id) + 1) { store(u32, row + k_skipped, load(u32, p + p_drained)) }
-  var i = none
-  let entered = enter_frame(host, gpu)
-  spent(host, gpu, row + k_gate)
-  if entered {
-    i = begin(host, gpu)
-    if i == none { leave_frame(host, gpu) }
-  } else {
-    store(u32, gpu + skipped, wrap(load(u32, gpu + skipped) + 1))
-  }
-  if i == none {
-    let now = host.now_ns()
-    store(u64, p + p_left, now)
-    store(u64, p + p_lost, wrap(load(u64, p + p_lost) + sat(now - began)))
-    store(u32, p + p_tries, wrap(load(u32, p + p_tries) + 1))
-  }
-  return i
+  g.part_began = began
+  Pacer.begin_record(&g.pacer, began)
+  let entered = Swapchains.enter_frame(host, &g.swapchains)
+  g.pacer.records[wrap(g.pacer.presented + 1) & 63].gate = spent(host, &g)
+  if entered and acquire(host, &g, &g.pacer.records[wrap(g.pacer.presented + 1) & 63], &g.slots[g.slot & 1]) { return true }
+  if entered { Swapchains.open_gate(host, &g.swapchains) } else { g.skipped = wrap(g.skipped + 1) }
+  Pacer.no_image(&g.pacer, began, host.now_ns())
+  return false
 }
 
-fn begin(host: Host, gpu: ptr) -> u32 {
-  let d = dev(gpu)
-  let next = exchange(u32, gpu + pending, none)
-  if next != none {
-    let prior = load(u32, gpu + current)
-    if prior != none { store(u32, chain(gpu, prior) + c_state, 2) }
-    store(u32, gpu + current, next)
-    settle(gpu)
+fn acquire(host: Host, g: &Block, r: &Pacer.Record, s: &Slot) -> bool {
+  // A resize only sets rebuild. The two handovers follow a failed acquire or a successful submit, never a held image.
+  // A timed-out handover still owns current until built, so no late answer can overtake a retry.
+  if g.state != SlotState.submitted { return begin_view(&g, &g.swapchains.chains[g.swapchains.current & 3], &s) }
+  if g.swapchains.built == 0 { return false }
+  collect_fences(&g, &g.device)    // even while replacing: a retired chain may hold the last place
+  if g.swapchains.replacing {
+    hand_over(host, &g, Swapchains.Ask.rebuild)
+    return false
   }
-  let held = min(load(u32, gpu + in_use), 32)
+  if g.swapchains.pending != none {
+    Swapchains.take_built(&g.swapchains)
+    Pacer.switch_to(&g.pacer, g.swapchains.current)
+  }
+  if g.fenced_count == most_fences { return false }    // leave the image with the surface until its present can carry a fence
+  Vk.getSemaphoreCounterValue(&g.device.vk, g.timeline, address(g.completed))
+  if Vk.waitForFences(&g.device.vk, 1, address(s.done), 1, Pacer.timeout) != Vk.Result.success { return false }
+  r.slot = spent(host, &g)
+  let k = g.swapchains.current & 3
+  let got = Vk.acquireNextImageKHR(&g.device.vk, g.swapchains.chains[k].handle, Pacer.timeout, s.acquired, 0, address(g.image))
+  r.acquire = spent(host, &g)
+  match got {
+    success { }
+    suboptimal_khr {
+      Swapchains.suboptimal(&g.swapchains, &g.swapchains.chains[k])
+      g.suboptimal_acquires = wrap(g.suboptimal_acquires + 1)
+    }
+    not_ready, timeout {
+      g.skipped = wrap(g.skipped + 1)
+      return false
+    }
+    error_out_of_date_khr, error_surface_lost_khr {
+      g.skipped = wrap(g.skipped + 1)
+      hand_over(host, &g, if got == Vk.Result.error_surface_lost_khr then Swapchains.Ask.lost else Swapchains.Ask.rebuild)
+      return false
+    }
+    else { return false }
+  }
+  g.state = SlotState.acquired
+  return begin_view(&g, &g.swapchains.chains[k], &s)
+}
+
+/// The acquired image as a view being recorded.
+fn begin_view(g: &Block, c: &Swapchains.Chain, s: &Slot) -> bool {
+  if g.state == SlotState.acquired {
+    if Vk.resetFences(&g.device.vk, 1, address(s.done)) != Vk.Result.success { return false }
+    g.state = SlotState.reset
+  }
+  if not Drawing.begin_commands(&g.device, s.commands) { return false }
+  g.view.commands = s.commands
+  g.view.image = c.images[g.image & 7]
+  g.view.view = c.views[g.image & 7]
+  g.view.width = c.width
+  g.view.height = c.height
+  g.view.shown = 0
+  Drawing.transition(&g.device, s.commands, g.view.image, Drawing.Access.acquired, Drawing.Access.color_write)
+  return true
+}
+
+/// Polls the present fences in flight: one that is signalled is free again, and its swapchain has one present fewer to wait for.
+fn collect_fences(g: &Block, d: &Device.Block) {
   var kept: u32 = 0
-  for i in 0..held bound 32 {
-    let at = gpu + fences_out + u64(i) * 16
-    let fence = load(u64, at)
-    if fence_status(f(gpu, e_fence_status), d, fence) == 0 {
-      reset_fences(f(gpu, e_reset_fences), d, 1, at)
-      add(u32, chain(gpu, load(u32, at + 8)) + c_outstanding, 0xFFFFFFFF)
-      let free_at = min(load(u32, gpu + free_fences), 31)
-      store(u64, gpu + fence_pool + u64(free_at) * 8, fence)
-      store(u32, gpu + free_fences, free_at + 1)
+  for i in 0..min(g.fenced_count, most_fences) bound 32 {
+    if Vk.getFenceStatus(&d.vk, g.fenced[i].fence) == Vk.Result.success and Vk.resetFences(&d.vk, 1, address(g.fenced[i].fence)) == Vk.Result.success {
+      add(u32, address(g.swapchains.chains[g.fenced[i].chain & 3].outstanding), 0xFFFFFFFF)
+      g.free[g.free_count & 31] = g.fenced[i].fence
+      g.free_count = wrap(g.free_count + 1)
     } else {
-      let to = gpu + fences_out + u64(kept) * 16
-      store(u64, to, fence)
-      store(u32, to + 8, load(u32, at + 8))
+      if kept != i { g.fenced[kept & 31] = g.fenced[i] }
       kept = wrap(kept + 1)
     }
   }
-  store(u32, gpu + in_use, kept)
-  let v = stack(16)
-  counter_value(f(gpu, e_counter), d, load(u64, gpu + timeline), v)
-  store(u64, gpu + completed, load(u64, v))
-  let s = gpu + slots + u64(load(u32, gpu + slot) & 1) * 64
-  wait_fences(f(gpu, e_wait_fences), d, 1, s + 16, 1, timeout)
-  spent(host, gpu, cost(gpu) + k_slot)
-  let c = chain(gpu, load(u32, gpu + current))
-  let index = stack(16)
-  let r = acquire(f(gpu, e_acquire), d, load(u64, c + c_handle), timeout, load(u64, s + 8), 0, index)
-  spent(host, gpu, cost(gpu) + k_acquire)
-  if r == 1 or r == 2 {
-    store(u32, gpu + skipped, wrap(load(u32, gpu + skipped) + 1))
-    return none
-  }
-  if r == -1000001004 {
-    store(u32, gpu + skipped, wrap(load(u32, gpu + skipped) + 1))
-    handover(host, gpu, 2)
-    store(u32, gpu + handovers, wrap(load(u32, gpu + handovers) + 1))
-    return none
-  }
-  if r != 0 and r != 1000001003 { return none }
-  if r == 1000001003 {
-    suboptimal_(gpu, c)
-    store(u32, gpu + suboptimal, wrap(load(u32, gpu + suboptimal) + 1))
-  }
-  reset_fences(f(gpu, e_reset_fences), d, 1, s + 16)
-  let cmd = load(ptr, s)
-  reset_commands(f(gpu, e_reset), cmd, 0)
-  let bi = stack(32)
-  zero(bi, 32)
-  store(u32, bi, 42)
-  store(u32, bi + 16, 1)
-  begin_commands(f(gpu, e_begin), cmd, bi)
-  store(ptr, gpu + recording, cmd)
-  let i = min(load(u32, index), 7)
-  store(u32, gpu + image, i)
-  image_barrier(gpu, cmd, load(u64, c + c_images + u64(i) * 8), 0x400, 0, 0x400, 0x100, 0, 2)
-  return i
+  g.fenced_count = kept
 }
 
-/// Ends the frame: the image to PRESENT_SRC, submitted after its acquire and signalling its present semaphore and the
-/// timeline, presented with its id and a present fence, then a wait for present n - 2 if that went to this swapchain, which
-/// bounds the queue (100 ms at most); a rebuild asked this frame hands the swapchain to the worker. 0 when presented.
-export fn present(host: Host, gpu: ptr) -> u32 {
-  let r = present_frame(host, gpu)
-  leave_frame(host, gpu)
-  let p = gpu + pacer
-  store(u64, p + p_left, host.now_ns())
-  store(u64, p + p_between, 0)
-  store(u64, p + p_lost, 0)
-  store(u32, p + p_tries, 0)
-  return r
+fn hand_over(host: Host, g: &Block, how: Swapchains.Ask) {
+  Swapchains.handover(host, &g.swapchains, how)
+  g.handovers = wrap(g.handovers + 1)
 }
 
-fn present_frame(host: Host, gpu: ptr) -> u32 {
-  let d = dev(gpu)
-  let k = load(u32, gpu + current)
-  let c = chain(gpu, k)
-  let i = u64(load(u32, gpu + image) & 7)
-  let cmd = load(ptr, gpu + recording)
-  spent(host, gpu, cost(gpu) + k_record)
-  image_barrier(gpu, cmd, load(u64, c + c_images + i * 8), 0x400, 0x100, 0, 0, 2, 1000001002)
-  end_commands(f(gpu, e_end), cmd)
-  let s = gpu + slots + u64(load(u32, gpu + slot) & 1) * 64
-  let id = wrap(load(u64, gpu + present_id) + 1)
-  let waits = stack(48)
-  zero(waits, 48)
-  store(u32, waits, 1000314005)
-  store(u64, waits + 16, load(u64, s + 8))
-  store(u64, waits + 32, 0x400)
-  let signals = stack(96)
-  zero(signals, 96)
-  store(u32, signals, 1000314005)
-  store(u64, signals + 16, load(u64, c + c_semaphores + i * 8))
-  store(u64, signals + 32, 0x10000)                // ALL_COMMANDS: after the image's transition to PRESENT_SRC
-
-  store(u32, signals + 48, 1000314005)
-  store(u64, signals + 64, load(u64, gpu + timeline))
-  store(u64, signals + 72, id)
-  store(u64, signals + 80, 0x400)
-  let cbi = stack(32)
-  zero(cbi, 32)
-  store(u32, cbi, 1000314006)
-  store(ptr, cbi + 16, cmd)
-  let submit = stack(64)
-  zero(submit, 64)
-  store(u32, submit, 1000314004)
-  store(u32, submit + 20, 1)
-  store(ptr, submit + 24, waits)
-  store(u32, submit + 32, 1)
-  store(ptr, submit + 40, cbi)
-  store(u32, submit + 48, 2)
-  store(ptr, submit + 56, signals)
-  if submit2(f(gpu, e_submit2), load(ptr, gpu + queue), 1, submit, load(u64, s + 16)) != 0 { return 1 }
-  spent(host, gpu, cost(gpu) + k_submit)
-  let feats = load(u32, gpu + features)
-  let ids = stack(16)
-  store(u64, ids, id)
-  let fence = stack(16)
-  store(u64, fence, 0)
-  let fence_info = stack(32)
-  zero(fence_info, 32)
-  let pid = stack(32)
-  zero(pid, 32)
-  var next: ptr = null
-  if (feats & 2) != 0 and load(u32, gpu + free_fences) > 0 {
-    let top = wrap(load(u32, gpu + free_fences) - 1)
-    store(u32, gpu + free_fences, top)
-    store(u64, fence, load(u64, gpu + fence_pool + u64(min(top, 31)) * 8))
-    store(u32, fence_info, 1000275001)
-    store(u32, fence_info + 16, 1)
-    store(ptr, fence_info + 24, fence)
-    next = fence_info
-  }
-  let timing_info = stack(48)
-  zero(timing_info, 48)
-  let timings = stack(32)
-  zero(timings, 32)
-  // A timing queue cannot backpressure presentation: asking when it is full fails the
-  // whole present with VK_ERROR_PRESENT_TIMING_QUEUE_FULL_EXT (VkPresentTimingInfoEXT).
-  let timed = load(u32, c + c_clock) != 0 and load(u32, c + c_queries) < timing_slots
-  if timed {
-    store(u32, timing_info, 1000208004)
-    store(u64, timing_info + 32, load(u64, c + c_domain))
-    store(u32, timing_info + 40, 1 | 4)            // QUEUE_OPERATIONS_END, which every surface with timing has, | IMAGE_FIRST_PIXEL_OUT
-    store(u32, timings, 1000208003)
-    store(ptr, timings + 8, next)
-    store(u32, timings + 16, 1)
-    store(ptr, timings + 24, timing_info)
-    next = timings
-  }
-  if (feats & 1) != 0 {
-    store(u32, pid, 1000479001)
-    store(ptr, pid + 8, next)
-    store(u32, pid + 16, 1)
-    store(ptr, pid + 24, ids)
-    next = pid
-  }
-  let sc = stack(16)
-  store(u64, sc, load(u64, c + c_handle))
-  let idx = stack(16)
-  store(u32, idx, u32(i))
-  let sem = stack(16)
-  store(u64, sem, load(u64, c + c_semaphores + i * 8))
-  let pi = stack(64)
-  zero(pi, 64)
-  store(u32, pi, 1000001001)
-  store(ptr, pi + 8, next)
-  store(u32, pi + 16, 1)
-  store(ptr, pi + 24, sem)
-  store(u32, pi + 32, 1)
-  store(ptr, pi + 40, sc)
-  store(ptr, pi + 48, idx)
-  add(u32, c + c_outstanding, 1)
-  let r = queue_present(f(gpu, e_present), load(ptr, gpu + queue), pi)
-  spent(host, gpu, cost(gpu) + k_present)
-  let mine = cost(gpu)
-  store(u64, mine + k_id, id)
-  if timed and (r == 0 or r == 1000001003) {
-    store(u32, c + c_queries, wrap(load(u32, c + c_queries) + 1))
-  }
-  store(u64, gpu + present_id, id)
-  store(u64, c + c_last, id)
-  store(u64, gpu + frames, wrap(load(u64, gpu + frames) + 1))
-  if load(u64, fence) != 0 {
-    let n = min(load(u32, gpu + in_use), 31)
-    store(u64, gpu + fences_out + u64(n) * 16, load(u64, fence))
-    store(u32, gpu + fences_out + u64(n) * 16 + 8, k)
-    store(u32, gpu + in_use, n + 1)
-  } else {
-    add(u32, c + c_outstanding, 0xFFFFFFFF)
-  }
-  let ring = gpu + pacing + (id & 15) * 16
-  store(u64, ring, id)
-  store(u32, ring + 8, k)
-  if r == 1000001003 { store(u32, gpu + suboptimal + 4, wrap(load(u32, gpu + suboptimal + 4) + 1)) }
-  if r == -1000001004 { store(u32, gpu + suboptimal + 8, wrap(load(u32, gpu + suboptimal + 8) + 1)) }
-  if r == -1000001004 { exchange(u32, gpu + rebuild, 2) }
-  if r == 1000001003 { suboptimal_(gpu, c) }
-  // Present n - 2 bounds the queue where pace has not emptied it. A retired swapchain may not be waited on (vkWaitForPresent2KHR:
-  // "the non-retired swapchain on which an image was queued"): its presents are bounded by their fences, for the worker.
-  // While no cycle is known frames start at once, so present n - 1 bounds it, one deep: the first two returns then give a
-  // provisional cycle, and the queue the pacer takes over holds one present, not two to drain (gpu/startup-paced).
-  let ago: u64 = if paced_cycle(gpu) == 0 or load(u32, gpu + pacer + p_locked) == 0 then 1 else 2
-  if (feats & 1) != 0 and id > ago {
-    let back = gpu + pacing + (wrap(id - ago) & 15) * 16
-    if load(u64, back) == wrap(id - ago) and load(u32, back + 8) == k {
-      let info = stack(32)
-      zero(info, 32)
-      store(u32, info, 1000480002)
-      store(u64, info + 16, wrap(id - ago))
-      store(u64, info + 24, timeout)
-      let waited = wait_present2(f(gpu, e_wait_present2), d, load(u64, c + c_handle), info)
-      spent(host, gpu, mine + k_wait)
-      store(i32, mine + k_waited, waited)
-      // One that waited returned when that present took effect: a time for the pacer's clock (source b) where it reads them.
-      if waited == 0 {
-        if u64(load(u32, mine + k_wait)) >= blocked {
-          let why = took_effect(gpu, c, wrap(id - ago), host.now_ns())
-          if why >= 1 and why <= 3 { distrusted(host, gpu, wrap(why + 256)) }
-        }
-        else { store(u64, gpu + pacer + p_done, max(load(u64, gpu + pacer + p_done), wrap(id - ago))) }
-      }
-      if waited == 0 {
-        let o = load(u32, gpu + observations)
-        let at = gpu + observed + u64(o & 63) * 16
-        store(u64, at, wrap(id - ago))
-        store(u64, at + 8, host.now_ns())
-        store(u32, gpu + observations, wrap(o + 1))
-      }
-    }
-  }
-  // A replaced swapchain still reports its last presents, until it is released below.
-  for j in 0..4 {
-    let o = chain(gpu, u32(j))
-    if load(u32, o + c_state) != 0 and load(u32, o + c_released) == 0 and load(u32, o + c_queries) != 0 { poll_scanout(host, gpu, o) }
-  }
-  // a retiring swapchain whose last present has been waited on is the worker's to destroy
-  for j in 0..4 {
-    let o = chain(gpu, u32(j))
-    if load(u32, o + c_state) == 2 and load(u64, o + c_last) <= wrap(id - 2) {
-      exchange(u32, o + c_released, 1)
-    }
-  }
-  spent(host, gpu, mine + k_reports)
-  let asked = exchange(u32, gpu + rebuild, 0)
-  if asked != 0 {
-    handover(host, gpu, asked)
-    spent(host, gpu, mine + k_handover)
-    store(u32, gpu + handovers, wrap(load(u32, gpu + handovers) + 1))
-  }
-  store(u32, gpu + slot, wrap(load(u32, gpu + slot) + 1) & 1)
-  return if r == 0 or r == 1000001003 then 0 else 2
+/// Ends the frame: the image to PRESENT_SRC, submitted after its acquire and signalling its present semaphore and the timeline, presented with its
+/// id and a present fence, then a wait for an earlier present if that went to this swapchain, which bounds the queue (100 ms at most); a rebuild
+/// asked this frame hands the swapchain to the worker. Whether it was presented.
+export fn present(host: Host, g: &Block) -> bool {
+  let shown = finish_frame(host, &g, &g.pacer.records[wrap(g.pacer.presented + 1) & 63], &g.swapchains.chains[g.swapchains.current & 3])
+  Swapchains.open_gate(host, &g.swapchains)
+  Pacer.end_record(&g.pacer, host.now_ns())
+  return shown
 }
 
-// ---- prepare: pipelines keyed by their layout descriptor, checked for spills; the frame part of the allocator
-
-fn digest_equal(a: ptr, b: ptr) -> bool {
-  for i in 0..4 {
-    if load(u64, a + u64(i) * 8) != load(u64, b + u64(i) * 8) { return false }
+fn finish_frame(host: Host, g: &Block, r: &Pacer.Record, c: &Swapchains.Chain) -> bool {
+  let id = wrap(g.pacer.presented + 1)
+  r.record = spent(host, &g)
+  r.world = g.view.shown
+  Drawing.transition(&g.device, g.view.commands, g.view.image, Drawing.Access.color_write, Drawing.Access.present)
+  if Vk.endCommandBuffer(&g.device.vk, g.view.commands) != Vk.Result.success { return false }
+  if not submit(&g, &c, &g.slots[g.slot & 1], id, &Submission(stack(size(Submission)))) { return false }
+  g.state = SlotState.submitted
+  r.submit = spent(host, &g)
+  let shown = present_image(host, &g, &r, &c, id, &Presentation(stack(size(Presentation))))
+  bound_queue(host, &g, &r, &c, id, g.swapchains.current)
+  // A replaced swapchain still reports its last presents, until it is released.
+  for i in 0..4 { poll(host, &g, &g.swapchains.chains[i], i) }
+  Swapchains.release(&g.swapchains, id)
+  r.reports = spent(host, &g)
+  if g.swapchains.rebuild != Swapchains.Ask.nothing {
+    let asked = exchange(Swapchains.Ask, address(g.swapchains.rebuild), Swapchains.Ask.nothing)
+    hand_over(host, &g, asked)
+    r.handover = spent(host, &g)
   }
-  return true
+  g.slot = wrap(g.slot + 1) & 1
+  return shown
 }
 
-fn copy32(to: ptr, from: ptr) {
-  for i in 0..4 {
-    store(u64, to + u64(i) * 8, load(u64, from + u64(i) * 8))
-  }
+struct Submission {
+  submit: Vk.SubmitInfo2
+  wait: Vk.SemaphoreSubmitInfo
+  commands: Vk.CommandBufferSubmitInfo
+  signals: [Vk.SemaphoreSubmitInfo; 2]
 }
 
-/// The pipeline layout for a push layout descriptor and size: one push range, VERTEX | FRAGMENT. Its index, or none.
-fn layout_for(gpu: ptr, digest: ptr, size: u32) -> u32 {
-  let n = min(load(u32, gpu + layouts), 16)
-  for i in 0..n bound 16 {
-    let at = gpu + layout_table + u64(i) * 48
-    if digest_equal(at, digest) and load(u32, at + 32) == size { return u32(i) }
-  }
-  if n == 16 { return none }
-  let at = gpu + layout_table + u64(n) * 48
-  let range = stack(16)
-  store(u32, range, 0x11)
-  store(u32, range + 4, 0)
-  store(u32, range + 8, (min(size, 128) + 3) & 0xFFFFFFFC)
-  let info = stack(48)
-  zero(info, 48)
-  store(u32, info, 30)
-  if size > 0 {
-    store(u32, info + 32, 1)
-    store(ptr, info + 40, range)
-  }
-  if create(f(gpu, e_create_layout), dev(gpu), info, null, at + 40) != 0 { return none }
-  copy32(at, digest)
-  store(u32, at + 32, size)
-  store(u32, gpu + layouts, n + 1)
-  return n
+/// Submits the frame's commands: after its acquire, before its present, and counted on the timeline.
+fn submit(g: &Block, c: &Swapchains.Chain, s: &Slot, id: u64, a: &Submission) -> bool {
+  let output = Vk.PipelineStageFlags2.color_attachment_output
+  semaphore_at(&a.wait, s.acquired, output)
+  semaphore_at(&a.signals[0], c.semaphores[g.image & 7], Vk.PipelineStageFlags2.all_commands)      // after the image's transition to PRESENT_SRC
+  semaphore_at(&a.signals[1], g.timeline, output)
+  a.signals[1].value = id
+  Vk.startCommandBufferSubmitInfo(&a.commands)
+  a.commands.commandBuffer = g.view.commands
+  Vk.startSubmitInfo2(&a.submit)
+  a.submit.waitSemaphoreInfoCount = 1
+  a.submit.pWaitSemaphoreInfos = address(a.wait)
+  a.submit.commandBufferInfoCount = 1
+  a.submit.pCommandBufferInfos = address(a.commands)
+  a.submit.signalSemaphoreInfoCount = 2
+  a.submit.pSignalSemaphoreInfos = address(a.signals)
+  return Vk.queueSubmit2(&g.device.vk, g.device.queue, 1, &a.submit, s.done) == Vk.Result.success
 }
 
-fn shader(host: Host, gpu: ptr, digest: ptr, out: ptr) -> bool {
-  let len = stack(16)
-  store(u64, len, 0)
-  let code = host.object(digest, len)
-  if code == null { return false }
-  let info = stack(48)
-  zero(info, 48)
-  store(u32, info, 16)
-  store(u64, info + 24, load(u64, len))
-  store(ptr, info + 32, code)
-  return create(f(gpu, e_create_module), dev(gpu), info, null, out) == 0
+fn semaphore_at(i: &Vk.SemaphoreSubmitInfo, semaphore: u64, stages: Vk.PipelineStageFlags2) {
+  Vk.startSemaphoreSubmitInfo(&i)
+  i.semaphore = semaphore
+  i.stageMask = stages
 }
 
-/// A graphics pipeline for a pass's shaders, layout and the target format, keyed by them. Its index, or none (logged);
-/// 0xFFFFFFFE when the driver reports that it spills (FRM02).
-fn pipeline_for(host: Host, gpu: ptr, pass: ptr, pass_index: u32, layout: u32, fmt: u32) -> u32 {
-  let n = min(load(u32, gpu + pipelines), 16)
-  for i in 0..n bound 16 {
-    let at = gpu + pipeline_table + u64(i) * 112
-    if digest_equal(at, pass + 28) and digest_equal(at + 32, pass + 60) and load(u32, at + 64) == layout and load(u32, at + 68) == fmt { return u32(i) }
-  }
-  if n == 16 { return none }
-  let at = gpu + pipeline_table + u64(n) * 112
-  let modules = stack(16)
-  if not shader(host, gpu, pass + 28, modules) { return none }
-  if not shader(host, gpu, pass + 60, modules + 8) { return none }
-  let stages = stack(96)
-  zero(stages, 96)
-  store(u32, stages, 18)
-  store(u32, stages + 20, 1)                       // VERTEX
-  store(u64, stages + 24, load(u64, modules))
-  store(ptr, stages + 32, "main")
-  store(u32, stages + 48, 18)
-  store(u32, stages + 68, 16)                      // FRAGMENT
-  store(u64, stages + 72, load(u64, modules + 8))
-  store(ptr, stages + 80, "main")
-  let vertex_input = stack(48)
-  zero(vertex_input, 48)
-  store(u32, vertex_input, 19)
-  let assembly = stack(32)
-  zero(assembly, 32)
-  store(u32, assembly, 20)
-  store(u32, assembly + 20, 3)                     // TRIANGLE_LIST
-  let viewport = stack(48)
-  zero(viewport, 48)
-  store(u32, viewport, 22)
-  store(u32, viewport + 20, 1)
-  store(u32, viewport + 32, 1)
-  let raster = stack(64)
-  zero(raster, 64)
-  store(u32, raster, 23)
-  store(u32, raster + 56, 0x3F800000)              // lineWidth 1
-  let multisample = stack(48)
-  zero(multisample, 48)
-  store(u32, multisample, 24)
-  store(u32, multisample + 20, 1)
-  let attachment = stack(32)
-  zero(attachment, 32)
-  store(u32, attachment + 28, 15)
-  let blend = stack(64)
-  zero(blend, 64)
-  store(u32, blend, 26)
-  store(u32, blend + 28, 1)
-  store(ptr, blend + 32, attachment)
-  let dynamic_states = stack(16)
-  store(u32, dynamic_states, 0)
-  store(u32, dynamic_states + 4, 1)
-  let dynamic = stack(32)
-  zero(dynamic, 32)
-  store(u32, dynamic, 27)
-  store(u32, dynamic + 20, 2)
-  store(ptr, dynamic + 24, dynamic_states)
-  let formats = stack(16)
-  store(u32, formats, fmt)
-  let rendering = stack(48)
-  zero(rendering, 48)
-  store(u32, rendering, 1000044002)
-  store(u32, rendering + 20, 1)
-  store(ptr, rendering + 24, formats)
-  let statistics = (load(u32, gpu + features) & 4) != 0
-  let info = stack(144)
-  zero(info, 144)
-  store(u32, info, 28)
-  store(ptr, info + 8, rendering)
-  store(u32, info + 16, if statistics then 0x40 else 0)   // CAPTURE_STATISTICS
-  store(u32, info + 20, 2)
-  store(ptr, info + 24, stages)
-  store(ptr, info + 32, vertex_input)
-  store(ptr, info + 40, assembly)
-  store(ptr, info + 56, viewport)
-  store(ptr, info + 64, raster)
-  store(ptr, info + 72, multisample)
-  store(ptr, info + 88, blend)
-  store(ptr, info + 96, dynamic)
-  store(u64, info + 104, load(u64, gpu + layout_table + u64(layout) * 48 + 40))
-  store(i32, info + 136, -1)
-  let made = create_pipelines(f(gpu, e_create_pipelines), dev(gpu), 0, 1, info, null, at + 72)
-  destroy(f(gpu, e_destroy_module), dev(gpu), load(u64, modules), null)
-  destroy(f(gpu, e_destroy_module), dev(gpu), load(u64, modules + 8), null)
-  if made != 0 { return none }
-  copy32(at, pass + 28)
-  copy32(at + 32, pass + 60)
-  store(u32, at + 64, layout)
-  store(u32, at + 68, fmt)
-  store(u32, gpu + pipelines, n + 1)
-  if statistics and spilled(host, gpu, load(u64, at + 72), pass_index) { return 0xFFFFFFFE }
-  return n
+struct Presentation {
+  info: Vk.PresentInfoKHR
+  number: Vk.PresentId2KHR
+  request: Timing.Request
+  fence_info: Vk.SwapchainPresentFenceInfoKHR
+  id: u64
+  fence: u64
+  index: u32
 }
 
-/// The driver's statistics for each executable of a pipeline: any named for spills and not zero is FRM02.
-fn spilled(host: Host, gpu: ptr, pipeline: u64, pass: u32) -> bool {
-  let d = dev(gpu)
-  let info = stack(32)
-  zero(info, 32)
-  store(u32, info, 1000269001)
-  store(u64, info + 16, pipeline)
-  let count = stack(16)
-  store(u32, count, 0)
-  executable_properties(f(gpu, e_exec_properties), d, info, count, null)
-  let executables = min(load(u32, count), 4)
-  let stats = stack(544 * 48)
-  let exec = stack(32)
-  var bad = false
-  for x in 0..executables bound 4 {
-    zero(exec, 32)
-    store(u32, exec, 1000269003)
-    store(u64, exec + 16, pipeline)
-    store(u32, exec + 24, x)
-    store(u32, count, 0)
-    executable_statistics(f(gpu, e_exec_statistics), d, exec, count, null)
-    let n = min(load(u32, count), 48)
-    store(u32, count, n)
-    for i in 0..n bound 48 {
-      zero(stats + u64(i) * 544, 544)
-      store(u32, stats + u64(i) * 544, 1000269004)
-    }
-    executable_statistics(f(gpu, e_exec_statistics), d, exec, count, stats)
-    if refused_statistics(host, stats, n, pass, gpu + device_name) != 0 { bad = true }
+/// Presents the image, with its id, a request for its timing and a fence where there are those. Whether it was presented.
+fn present_image(host: Host, g: &Block, r: &Pacer.Record, c: &Swapchains.Chain, id: u64, a: &Presentation) -> bool {
+  Vk.startPresentInfoKHR(&a.info)
+  var tail = address(a.info)
+  if g.pacer.waits {
+    a.id = id
+    Vk.startPresentId2KHR(&a.number)
+    a.number.swapchainCount = 1
+    a.number.pPresentIds = address(a.id)
+    tail = Vk.append(tail, address(a.number))
   }
-  return bad
+  let timed = Timing.ask(&c.timing, &a.request)
+  if timed { tail = Vk.append(tail, address(a.request.timings)) }
+  let fenced = g.free_count != 0
+  if fenced {
+    g.free_count = wrap(g.free_count - 1)
+    a.fence = g.free[g.free_count & 31]
+    Vk.startSwapchainPresentFenceInfoKHR(&a.fence_info)
+    a.fence_info.swapchainCount = 1
+    a.fence_info.pFences = address(a.fence)
+    tail = Vk.append(tail, address(a.fence_info))
+  }
+  a.index = g.image & 7
+  a.info.waitSemaphoreCount = 1
+  a.info.pWaitSemaphores = address(c.semaphores[g.image & 7])
+  a.info.swapchainCount = 1
+  a.info.pSwapchains = address(c.handle)
+  a.info.pImageIndices = address(a.index)
+  let said = Vk.queuePresentKHR(&g.device.vk, g.device.queue, &a.info)
+  r.present = spent(host, &g)
+  r.id = id
+  g.pacer.presented = id
+  c.last = id
+  if fenced {
+    // The worker reads outstanding only after release. The frame thread alone adds and collects fences.
+    c.outstanding = wrap(c.outstanding + 1)
+    g.fenced[g.fenced_count & 31] = Fenced(fence = a.fence, chain = g.swapchains.current)
+    g.fenced_count = wrap(g.fenced_count + 1)
+  }
+  Timing.sent(&g.timing, id, g.swapchains.current)
+  return presented(&g, &c, said, timed)
 }
 
-/// FRM02 over n VkPipelineExecutableStatisticKHR (544 bytes each) of pass on the device named: each spill or scratch
-/// statistic that is not zero is refused and logged with its name and value (spec/frame.md §2). The count refused.
-export fn refused_statistics(host: Host, stats: ptr, n: u32, pass: u32, named: ptr) -> u32 {
-  var refused_: u32 = 0
-  let line = stack(512)
-  for i in 0..min(n, 48) bound 48 {
-    let st = stats + u64(i) * 544
-    let kind = load(u32, st + 528)
-    // The value by its format: BOOL32 (0) a u32, INT64 (1) and UINT64 (2) a u64, FLOAT64 (3) non-zero when any bit but
-    // the sign's is set, logged as its bits.
-    var value = load(u64, st + 536)
-    if kind == 0 { value = u64(load(u32, st + 536)) }
-    if kind == 3 { value = value & 0x7FFFFFFFFFFFFFFF }
-    if spill_statistic(st + 16) and value != 0 {
-      var k = put(line, 0, "FRM02: pipeline ")
-      k = put_decimal(line, k, u64(pass))
-      k = put(line, k, " on ")
-      k = put(line, k, named)
-      k = put(line, k, " reports ")
-      k = put(line, k, st + 16)
-      k = put(line, k, " = ")
-      k = put_decimal(line, k, value)
-      if kind == 3 { k = put(line, k, " (float64 bits)") }
-      k = put(line, k, ": it spills, which ACO has miscompiled; simplify the pass or split it")
-      host.log(line, k)
-      refused_ = wrap(refused_ + 1)
-    }
+/// Counts a present and what the driver said of it. Whether the image is presented.
+fn presented(g: &Block, c: &Swapchains.Chain, said: Vk.Result, timed: bool) -> bool {
+  g.frames = wrap(g.frames + 1)
+  let shown = said == Vk.Result.success or said == Vk.Result.suboptimal_khr
+  if timed and shown { c.timing.queries = wrap(c.timing.queries + 1) }
+  if said == Vk.Result.suboptimal_khr {
+    g.suboptimal_presents = wrap(g.suboptimal_presents + 1)
+    Swapchains.suboptimal(&g.swapchains, &c)
   }
-  return refused_
+  if said == Vk.Result.error_surface_lost_khr { exchange(Swapchains.Ask, address(g.swapchains.rebuild), Swapchains.Ask.lost) }
+  if said == Vk.Result.error_out_of_date_khr {
+    g.lost_presents = wrap(g.lost_presents + 1)
+    Swapchains.out_of_date(&g.swapchains)
+  }
+  return shown
 }
 
-fn pass_size(pass: ptr) -> u64 {
-  let n = u64(min(load(u32, pass + 180), 64))
-  let b = u64(min(load(u32, pass + 184 + n * 20), 64))
-  return 184 + n * 20 + 4 + b * 12
+/// An earlier present bounds the queue where pace has not emptied it: n - 2, or n - 1 while the phase is free (Pacer.queue_depth). One that went to
+/// another swapchain is not waited for. A wait that waited returned when that present took effect: a time for the pacer's clock, where it reads
+/// them.
+fn bound_queue(host: Host, g: &Block, r: &Pacer.Record, c: &Swapchains.Chain, id: u64, k: u32) {
+  let depth = Pacer.queue_depth(&g.pacer)
+  if not g.pacer.waits or id <= depth or not Timing.went_to(&g.timing, wrap(id - depth), k) { return }
+  let waited = Timing.wait_for(&g.device, c.handle, wrap(id - depth), Pacer.timeout)
+  r.wait = spent(host, &g)
+  r.waited = i32(waited)
+  if waited != Vk.Result.success { return }
+  Timing.returned(host, &g.pacer, k, wrap(id - depth), host.now_ns(), u64(r.wait))
+  Timing.note(&g.timing, wrap(id - depth), host.now_ns())
 }
 
-/// Prepares a frame program (spec/frame.md §4) into program slot which (0 or 1), which the frame must not be drawing: the
-/// slot's earlier program, its frame resources and their memory, are released first. For presenting: its pipelines, each keyed by its layout descriptor and
-/// built here, never on the frame thread, and its frame resources, one allocation per alias group. present_bytes and
-/// present_schema are the plan's present fields' size and schema (spec/plan.md §2), which every slot read must match. 0 when ready; 4 truncated, 5 not PUCKFRM 1, 6 a pass this executor cannot run, 2 FRM02,
-/// 7 a pipeline the driver refused, 8 its memory.
-export fn prepare(host: Host, gpu: ptr, which: u32, program: ptr, length: u64, present_bytes: u32, present_schema: ptr) -> u32 {
-  let ps = program_slot(gpu, which)
-  release(gpu, ps)
-  if length < 24 { return 4 }
-  if load(u64, program) != 0x014D52464B435550 or load(u32, program + 8) != 1 { return 5 }
-  store(u32, ps + p_present, present_bytes)
-  copy32(ps + p_schema, present_schema)
-  let r = u64(min(load(u32, program + 12), 64))
-  let n = min(load(u32, program + 16), 16)
-  var off: u64 = 24 + r * 32
-  for p in 0..n bound 16 {
-    let at = program + off
-    if off > length or wrap(length - off) < 184 { return 4 }
-    if load(u32, at) != 1 { return 6 }
-    let layout = layout_for(gpu, at + 124, load(u32, at + 156))
-    if layout == none { return 7 }
-    let target = load(u32, at + 4)
-    var fmt = load(u32, gpu + format)
-    if target != 0xFFFFFFFF {
-      if u64(target) >= r or load(u32, program + 24 + u64(target) * 32) != 1 { return 6 }
-      fmt = vk_format(load(u32, program + 24 + u64(target) * 32 + 4))
-    }
-    let pipe = pipeline_for(host, gpu, at, p, layout, fmt)
-    if pipe == 0xFFFFFFFE { return 2 }
-    if pipe == none { return 7 }
-    store(u32, ps + p_passes + u64(p) * 16, pipe)
-    store(u32, ps + p_passes + u64(p) * 16 + 4, layout)
-    off = wrap(off + pass_size(at))
-  }
-  store(u32, ps + p_count, n)
-  if not allocate_frame(gpu, ps, program, u32(r)) { return 8 }
-  store(ptr, ps + p_program, program)
-  store(u64, ps + p_length, length)
-  return 0
+/// Reads what a swapchain's surface has reported, where its presents asked.
+fn poll(host: Host, g: &Block, c: &Swapchains.Chain, k: u32) {
+  if c.state == Swapchains.State.free or c.released != 0 or c.timing.queries == 0 { return }
+  Timing.poll(host, &g.device, &g.timing, c.handle, &c.timing, &g.pacer, k)
 }
 
-fn memory_type(gpu: ptr, allowed: u32, flags: u32) -> u32 {
-  let count = min(load(u32, gpu + 13312), 32)
-  for i in 0..count bound 32 {
-    let has = load(u32, gpu + 13312 + 4 + u64(i) * 8)
-    if ((allowed >> i) & 1) != 0 and (has & flags) == flags { return u32(i) }
-  }
-  return none
-}
-
-/// The frame part of the allocator: each image resource created at its largest size, then one device-local allocation
-/// per alias group, as large as its largest member, every member bound at offset 0 (resources in one group are never
-/// live in the same pass). The residency part (resources that outlive a frame) has its own count, empty for the slice.
-fn allocate_frame(gpu: ptr, ps: ptr, program: ptr, r: u32) -> bool {
-  let d = dev(gpu)
-  let info = stack(96)
-  let req = stack(32)
-  for i in 0..r bound 64 {
-    let res = program + 24 + u64(i) * 32
-    if load(u32, res) == 1 {
-      zero(info, 96)
-      store(u32, info, 14)
-      store(u32, info + 20, 1)
-      store(u32, info + 24, vk_format(load(u32, res + 4)))
-      store(u32, info + 28, load(u32, res + 8))
-      store(u32, info + 32, load(u32, res + 12))
-      store(u32, info + 36, 1)
-      store(u32, info + 40, 1)
-      store(u32, info + 44, 1)
-      store(u32, info + 48, 1)
-      store(u32, info + 56, vk_usage(load(u32, res + 24)))
-      let img = ps + p_images + u64(i) * 16
-      if create(f(gpu, e_create_image), d, info, null, img) != 0 { return false }
-      memory_requirements(f(gpu, e_image_requirements), d, load(u64, img), req)
-      let g = group(ps, load(u32, res + 28))
-      if g == null { return false }
-      store(u64, g + 16, max(load(u64, g + 16), load(u64, req)))
-      store(u32, g + 24, if load(u32, g + 24) == 0 then load(u32, req + 16) else load(u32, g + 24) & load(u32, req + 16))
-    }
-  }
-  let alloc = stack(32)
-  let groups_n = min(load(u32, ps + p_memory), 32)
-  for k in 0..groups_n bound 32 {
-    let g = ps + p_groups + u64(k) * 32
-    let kind = memory_type(gpu, load(u32, g + 24), 1)
-    if kind == none { return false }
-    zero(alloc, 32)
-    store(u32, alloc, 5)
-    store(u64, alloc + 16, load(u64, g + 16))
-    store(u32, alloc + 24, kind)
-    if allocate_memory(f(gpu, e_allocate), d, alloc, null, g + 8) != 0 { return false }
-  }
-  for i in 0..r bound 64 {
-    let res = program + 24 + u64(i) * 32
-    if load(u32, res) == 1 {
-      let g = group(ps, load(u32, res + 28))
-      if g == null { return false }
-      let img = ps + p_images + u64(i) * 16
-      if bind_memory(f(gpu, e_bind_image), d, load(u64, img), load(u64, g + 8), 0) != 0 { return false }
-      zero(info, 96)
-      store(u32, info, 15)
-      store(u64, info + 24, load(u64, img))
-      store(u32, info + 32, 1)
-      store(u32, info + 36, vk_format(load(u32, res + 4)))
-      store(u32, info + 56, if load(u32, res + 4) == 6 then 2 else 1)    // the depth aspect for depth32_float
-      store(u32, info + 64, 1)
-      store(u32, info + 72, 1)
-      if create(f(gpu, e_create_view), d, info, null, img + 8) != 0 { return false }
-    }
-  }
-  return true
-}
-
-/// The allocation record of an alias group, made on first use.
-fn group(ps: ptr, alias: u32) -> ptr {
-  let n = min(load(u32, ps + p_memory), 32)
-  for k in 0..n bound 32 {
-    let g = ps + p_groups + u64(k) * 32
-    if load(u32, g) == alias { return g }
-  }
-  if n == 32 { return null }
-  let g = ps + p_groups + u64(n) * 32
-  zero(g, 32)
-  store(u32, g, alias)
-  store(u32, ps + p_memory, n + 1)
-  return g
-}
-
-/// A program slot's frame resources destroyed and their memory freed; the slot is then empty.
-fn release(gpu: ptr, ps: ptr) {
-  let d = dev(gpu)
-  for i in 0..64 {
-    let img = ps + p_images + u64(i) * 16
-    if load(u64, img + 8) != 0 { destroy(f(gpu, e_destroy_view), d, load(u64, img + 8), null) }
-    if load(u64, img) != 0 { destroy(f(gpu, e_destroy_image), d, load(u64, img), null) }
-    store(u64, img, 0)
-    store(u64, img + 8, 0)
-  }
-  let groups_n = min(load(u32, ps + p_memory), 32)
-  for k in 0..groups_n bound 32 {
-    destroy(f(gpu, e_free), d, load(u64, ps + p_groups + u64(k) * 32 + 8), null)
-  }
-  store(u32, ps + p_memory, 0)
-  store(u32, ps + p_count, 0)
-  store(ptr, ps + p_program, null)
-}
-
-fn vk_format(ours: u32) -> u32 {
-  return if ours == 1 then 37 else if ours == 2 then 43 else if ours == 3 then 50 else if ours == 4 then 97 else if ours == 5 then 100 else if ours == 6 then 126 else 0
-}
-
-fn vk_usage(ours: u32) -> u32 {
-  var u: u32 = 0
-  if (ours & 1) != 0 { u = u | 0x10 }
-  if (ours & 2) != 0 { u = u | 0x4 }
-  if (ours & 4) != 0 { u = u | 0x8 }
-  if (ours & 8) != 0 { u = u | 0x1 }
-  if (ours & 16) != 0 { u = u | 0x2 }
-  if (ours & 32) != 0 { u = u | 0x20 }
-  return u
-}
-
-// ---- view execution: a frame program, a present snapshot, an output target
-
-/// The target's image, view and extent: below 8 the current swapchain's image, 16 the offscreen target.
-fn target_of(gpu: ptr, t: u32, out: ptr) -> bool {
-  if t < 8 {
-    let c = chain(gpu, load(u32, gpu + current))
-    store(u64, out, load(u64, c + c_images + u64(t) * 8))
-    store(u64, out + 8, load(u64, c + c_views + u64(t) * 8))
-    store(u32, out + 16, load(u32, c + c_width))
-    store(u32, out + 20, load(u32, c + c_height))
-    return true
-  }
-  if t == 16 and load(u64, gpu + targets) != 0 {
-    store(u64, out, load(u64, gpu + targets))
-    store(u64, out + 8, load(u64, gpu + targets + 8))
-    store(u32, out + 16, load(u32, gpu + targets + 48))
-    store(u32, out + 20, load(u32, gpu + targets + 52))
-    return true
-  }
-  return false
-}
-
-/// Reads the present slot (spec/layout.md §10) that at, a time of the world's in 1/65536ths of a tick, falls in: tick t's slot holds
-/// the world from t - 1 to t and serves t to t + 1. That is the newest, or the one before it when a tick was published just now.
-/// The copy's flags (bit 0 previous valid, bit 1 read at all, bit 2 refused: the slot's schema is not the plan's) are at copy,
-/// the previous half at copy + 8, the current after it, the tick at copy + 2056.
-fn snapshot(ps: ptr, region: ptr, at: u64, copy: ptr) {
-  store(u32, copy, 0)
-  if region == null { return }
-  let p = u64(min(load(u32, ps + p_present), 1024))
-  let half = (p + 7) & 0xFFFFFFFFFFFFFFF8
-  let stride = (64 + half + p + 63) & 0xFFFFFFFFFFFFFFC0
-  for attempt in 0..3 {
-    let latest = load(u64, region)
-    let n = latest >> 2
-    if n == 0 { return }
-    let got = read_slot(ps, region + 64 + (latest & 3) * stride, n, copy)
-    if got == 4 { store(u32, copy, 4) }
-    if got == 2 and at >> 16 < load(u64, copy + 2056) {
-      // Of the other two slots one holds the publication before, unless the next tick is being written over it.
-      for k in 1..3 { if read_slot(ps, region + 64 + ((latest & 3) + u64(k)) % 3 * stride, wrap(n - 1), copy) == 2 { break } }
-    }
-    if got != 0 { return }
-  }
-}
-
-/// Copies a slot, pinned while read, if it holds publication n: 2 when it did, 4 when its schema is not the plan's, 0 when it
-/// holds another by now. Nothing is copied but for 2.
-fn read_slot(ps: ptr, s: ptr, n: u64, copy: ptr) -> u32 {
-  let p = u64(min(load(u32, ps + p_present), 1024))
-  let half = (p + 7) & 0xFFFFFFFFFFFFFFF8
-  add(u32, s + 48, 1)
-  var got: u32 = 0
-  if n != 0 and load(u64, s) == n { got = if digest_equal(s + 16, ps + p_schema) then 2 else 4 }
-  if got == 2 {
-    for i in 0..half / 8 bound 128 {
-      store(u64, copy + 8 + u64(i) * 8, load(u64, s + 64 + u64(i) * 8))
-    }
-    for i in 0..p bound 1024 {
-      store(u8, copy + 8 + half + u64(i), load(u8, s + 64 + half + u64(i)))
-    }
-    store(u32, copy, (load(u32, s + 52) & 1) | 2)
-    store(u64, copy + 2056, load(u64, s + 8))
-  }
-  add(u32, s + 48, 0xFFFFFFFF)
-  return got
-}
-
-/// The push bytes of a pass from its sources: constants, and present fields converted (fixed, fixed32) or copied raw,
-/// interpolated by alpha (1/65536ths) from the snapshot's two halves when the slot's previous half is valid.
-fn push_bytes(ps: ptr, program: ptr, pass: ptr, copy: ptr, alpha: u32, out: ptr) -> bool {
-  let r = u64(min(load(u32, program + 12), 64))
-  let n_pass = min(load(u32, program + 16), 16)
-  // the constants follow the last pass
-  var end = program + 24 + r * 32
-  for p in 0..n_pass bound 16 {
-    end = end + pass_size(end)
-  }
-  let p = u64(min(load(u32, ps + p_present), 1024))
-  let half = (p + 7) & 0xFFFFFFFFFFFFFFF8
-  let a = f32(min(alpha, 65536)) / 65536.0
-  let previous_valid = (load(u32, copy) & 1) != 0
-  let read = (load(u32, copy) & 2) != 0
-  let n = u64(min(load(u32, pass + 180), 64))
-  for k in 0..n bound 64 {
-    let src = pass + 184 + k * 20
-    let kind = load(u32, src)
-    let to = u64(min(load(u32, src + 4), 128))
-    let count = u64(min(load(u32, src + 8), 32))
-    let from = u64(min(load(u32, src + 12), 1024))
-    let lerp = load(u32, src + 16) == 1 and previous_valid
-    for j in 0..count bound 32 {
-      let dst = out + min(to + j * 4, 124)
-      if kind == 1 {
-        store(u32, dst, load(u32, end + from + j * 4))
-      }
-      if kind == 2 or kind == 3 {
-        if not read { return false }
-        let step: u64 = if kind == 2 then 8 else 4
-        let cur_at = copy + 8 + half + min(from + j * step, 1016)
-        let prev_at = copy + 8 + min(from + j * step, 1016)
-        let cur = if kind == 2 then f32(load(i64, cur_at)) / 65536.0 else f32(load(i32, cur_at)) / 65536.0
-        let prev = if kind == 2 then f32(load(i64, prev_at)) / 65536.0 else f32(load(i32, prev_at)) / 65536.0
-        store(f32, dst, if lerp then prev + (cur - prev) * a else cur)
-      }
-      if kind == 4 {
-        if not read { return false }
-        store(u32, dst, load(u32, copy + 8 + half + min(from + j * 4, 1020)))
-      }
-    }
-  }
-  return true
-}
-
-/// Records a frame program into the frame's command buffer for an output target: each pass whose target is the screen
-/// (0xFFFFFFFF) draws into that target, cleared or loaded as the pass says, with its pipeline and the push bytes from
-/// its sources and the present snapshot; a pass that reads present fields draws nothing until a slot is published.
-/// Barriers between frame resources follow the program's list. 0 when recorded.
-export fn execute(host: Host, gpu: ptr, which: u32, region: ptr, at_: u64, target: u32) -> u32 {
-  let cmd = load(ptr, gpu + recording)
-  if cmd == null { return 1 }
-  let ps = program_slot(gpu, which)
-  let program = load(ptr, ps + p_program)
-  if program == null { return 4 }
-  let screen = stack(32)
-  if not target_of(gpu, target, screen) { return 2 }
-  let copy = stack(2064)
-  snapshot(ps, region, at_, copy)
-  // Of the slot this frame read, whatever has been published since.
-  let slot_tick = load(u64, copy + 2056)
-  let alpha = u32(min(sat(at_ - wrap(slot_tick << 16)), 65536))
-  if (load(u32, copy) & 2) != 0 { store(u64, cost(gpu) + k_world, wrap((slot_tick << 16) + u64(alpha))) }
-  var result: u32 = 0
-  if (load(u32, copy) & 4) != 0 {
-    let k = load(u32, gpu + refused)
-    store(u32, gpu + refused, wrap(k + 1))
-    if k == 0 {
-      say(host, "FRM09: the present slot's schema is not the frame program's plan's; this frame draws no present fields: publish with the plan's present schema, or switch to its plan")
-    }
-    result = 3
-  }
-  let t = stack(32)
-  var first_use: u64 = 0
-  let push = stack(128)
-  let r = u64(min(load(u32, program + 12), 64))
-  let n = min(load(u32, program + 16), min(load(u32, ps + p_count), 16))
-  var at = program + 24 + r * 32
-  let color = stack(80)
-  let ri = stack(80)
-  let viewport = stack(32)
-  let scissor = stack(16)
-  for p in 0..n bound 16 {
-    let into = load(u32, at + 4)
-    // the program's barriers before the pass (spec/frame.md §4.1), then a frame resource's first use this frame
-    record_barriers(gpu, ps, cmd, program, at)
-    var drawn = false
-    if into == 0xFFFFFFFF {
-      copy32(t, screen)
-      drawn = true
-    }
-    if into != 0xFFFFFFFF and u64(into) < r {
-      let img = ps + p_images + u64(into) * 16
-      let res = program + 24 + u64(into) * 32
-      store(u64, t, load(u64, img))
-      store(u64, t + 8, load(u64, img + 8))
-      store(u32, t + 16, load(u32, res + 8))
-      store(u32, t + 20, load(u32, res + 12))
-      if ((first_use >> u64(into & 63)) & 1) == 0 {
-        first_use = first_use | (1 << u64(into & 63))
-        image_barrier(gpu, cmd, load(u64, img), 0, 0, 0x400, 0x100, 0, 2)
-      }
-      drawn = true
-    }
-    let w = load(u32, t + 16)
-    let h = load(u32, t + 20)
-    if drawn {
-      zero(color, 80)
-      store(u32, color, 1000044001)
-      store(u64, color + 16, load(u64, t + 8))
-      store(u32, color + 24, 2)                    // COLOR_ATTACHMENT_OPTIMAL
-      let load_op = load(u32, at + 8)
-      store(u32, color + 44, if load_op == 0 then 1 else if load_op == 1 then 0 else 2)
-      store(u32, color + 48, 0)                    // STORE
-      for c in 0..4 {
-        store(u32, color + 52 + u64(c) * 4, load(u32, at + 12 + u64(c) * 4))
-      }
-      zero(ri, 80)
-      store(u32, ri, 1000044000)
-      store(u32, ri + 28, w)
-      store(u32, ri + 32, h)
-      store(u32, ri + 36, 1)
-      store(u32, ri + 44, 1)
-      store(ptr, ri + 48, color)
-      begin_rendering(f(gpu, e_begin_rendering), cmd, ri)
-      zero(push, 128)
-      if push_bytes(ps, program, at, copy, alpha, push) {
-        let entry_ = ps + p_passes + u64(p) * 16
-        let pipe = gpu + pipeline_table + u64(min(load(u32, entry_), 15)) * 112
-        let layout = gpu + layout_table + u64(min(load(u32, entry_ + 4), 15)) * 48
-        bind_pipeline(f(gpu, e_bind_pipeline), cmd, 0, load(u64, pipe + 72))
-        store(f32, viewport, 0.0)
-        store(f32, viewport + 4, 0.0)
-        store(f32, viewport + 8, f32(w))
-        store(f32, viewport + 12, f32(h))
-        store(f32, viewport + 16, 0.0)
-        store(f32, viewport + 20, 1.0)
-        set_viewport(f(gpu, e_set_viewport), cmd, 0, 1, viewport)
-        store(u64, scissor, 0)
-        store(u32, scissor + 8, w)
-        store(u32, scissor + 12, h)
-        set_scissor(f(gpu, e_set_scissor), cmd, 0, 1, scissor)
-        let size = load(u32, at + 156)
-        if size > 0 {
-          push_constants(f(gpu, e_push), cmd, load(u64, layout + 40), 0x11, 0, (min(size, 128) + 3) & 0xFC, push)
-        }
-        draw(f(gpu, e_draw), cmd, load(u32, at + 160), load(u32, at + 164), 0, 0)
-      }
-      end_rendering(f(gpu, e_end_rendering), cmd)
-    }
-    at = at + pass_size(at)
-  }
-  return result
-}
-
-/// One access in our terms as Vulkan's synchronization2 stage, access mask and image layout (spec/frame.md §4.1):
-/// stage at out, access at out + 8, layout at out + 16.
-fn access_of(a: u32, out: ptr) {
-  var stage: u64 = 0
-  var mask: u64 = 0
-  var layout: u32 = 0
-  if a == 1 {
-    stage = 0x400                                  // COLOR_ATTACHMENT_OUTPUT
-    mask = 0x100                                   // COLOR_ATTACHMENT_WRITE
-    layout = 2
-  }
-  if a == 2 {
-    stage = 0x80                                   // FRAGMENT_SHADER
-    mask = 0x100000000                             // SHADER_SAMPLED_READ
-    layout = 5
-  }
-  if a == 3 {
-    stage = 0x880                                  // FRAGMENT_SHADER | COMPUTE_SHADER
-    mask = 0x200000000                             // SHADER_STORAGE_READ
-    layout = 1
-  }
-  if a == 4 {
-    stage = 0x880
-    mask = 0x400000000                             // SHADER_STORAGE_WRITE
-    layout = 1
-  }
-  if a == 5 {
-    stage = 0x100000000                            // COPY
-    mask = 0x800                                   // TRANSFER_READ
-    layout = 6
-  }
-  if a == 6 {
-    stage = 0x100000000
-    mask = 0x1000                                  // TRANSFER_WRITE
-    layout = 7
-  }
-  if a == 7 {
-    stage = 0x300                                  // EARLY | LATE_FRAGMENT_TESTS
-    mask = 0x400                                   // DEPTH_STENCIL_ATTACHMENT_WRITE
-    layout = 1000241000                            // DEPTH_ATTACHMENT_OPTIMAL
-  }
-  if a == 8 {
-    layout = 1000001002                            // PRESENT_SRC
-  }
-  store(u64, out, stage)
-  store(u64, out + 8, mask)
-  store(u32, out + 16, layout)
-}
-
-/// A pass's barriers: an image barrier for an image resource (its layout changes with the access), a memory barrier
-/// for a buffer.
-fn record_barriers(gpu: ptr, ps: ptr, cmd: ptr, program: ptr, pass: ptr) {
-  let r = u64(min(load(u32, program + 12), 64))
-  let n = u64(min(load(u32, pass + 180), 64))
-  let list = pass + 184 + n * 20
-  let b = u64(min(load(u32, list), 64))
-  let before = stack(32)
-  let after = stack(32)
-  for i in 0..b bound 64 {
-    let entry_ = list + 4 + i * 12
-    let res = u64(load(u32, entry_))
-    if res < r {
-      access_of(load(u32, entry_ + 4), before)
-      access_of(load(u32, entry_ + 8), after)
-      if load(u32, program + 24 + res * 32) == 1 {
-        let aspect_depth = load(u32, program + 24 + res * 32 + 4) == 6
-        image_barrier_aspect(gpu, cmd, load(u64, ps + p_images + res * 16), load(u64, before), load(u64, before + 8), load(u64, after), load(u64, after + 8), load(u32, before + 16), load(u32, after + 16), if aspect_depth then 2 else 1)
-      } else {
-        let m = stack(48)
-        zero(m, 48)
-        store(u32, m, 1000314001)
-        store(u64, m + 16, load(u64, before))
-        store(u64, m + 24, load(u64, before + 8))
-        store(u64, m + 32, load(u64, after))
-        store(u64, m + 40, load(u64, after + 8))
-        let dep = stack(64)
-        zero(dep, 64)
-        store(u32, dep, 1000314003)
-        store(u32, dep + 20, 1)
-        store(ptr, dep + 24, m)
-        barrier2(f(gpu, e_barrier2), cmd, dep)
-      }
-    }
-  }
-}
-
-// ---- an offscreen target, for views that are not the screen (and the laws' readback)
-
-/// Makes the offscreen target (index 16) of width x height in the swapchain's format, with a host-visible buffer its
-/// pixels are copied to. 16, or none.
-export fn offscreen(host: Host, gpu: ptr, width: u32, height: u32) -> u32 {
-  let d = dev(gpu)
-  let t = gpu + targets
-  let info = stack(96)
-  zero(info, 96)
-  store(u32, info, 14)
-  store(u32, info + 20, 1)
-  store(u32, info + 24, load(u32, gpu + format))
-  store(u32, info + 28, width)
-  store(u32, info + 32, height)
-  store(u32, info + 36, 1)
-  store(u32, info + 40, 1)
-  store(u32, info + 44, 1)
-  store(u32, info + 48, 1)
-  store(u32, info + 56, 0x10 | 0x1)                // COLOR_ATTACHMENT | TRANSFER_SRC
-  if create(f(gpu, e_create_image), d, info, null, t) != 0 { return none }
-  let req = stack(32)
-  memory_requirements(f(gpu, e_image_requirements), d, load(u64, t), req)
-  let alloc = stack(32)
-  zero(alloc, 32)
-  store(u32, alloc, 5)
-  store(u64, alloc + 16, load(u64, req))
-  store(u32, alloc + 24, memory_type(gpu, load(u32, req + 16), 1))
-  if allocate_memory(f(gpu, e_allocate), d, alloc, null, t + 16) != 0 { return none }
-  bind_memory(f(gpu, e_bind_image), d, load(u64, t), load(u64, t + 16), 0)
-  let vci = stack(80)
-  zero(vci, 80)
-  store(u32, vci, 15)
-  store(u64, vci + 24, load(u64, t))
-  store(u32, vci + 32, 1)
-  store(u32, vci + 36, load(u32, gpu + format))
-  store(u32, vci + 56, 1)
-  store(u32, vci + 64, 1)
-  store(u32, vci + 72, 1)
-  if create(f(gpu, e_create_view), d, vci, null, t + 8) != 0 { return none }
-  let bci = stack(64)
-  zero(bci, 64)
-  store(u32, bci, 12)
-  store(u64, bci + 24, u64(min(width, 16384)) * u64(min(height, 16384)) * 8)     // the target's pixels, then a frame resource's (copy_resource)
-  store(u32, bci + 32, 0x2)                        // TRANSFER_DST
-  if create(f(gpu, e_create_buffer), d, bci, null, t + 24) != 0 { return none }
-  memory_requirements(f(gpu, e_buffer_requirements), d, load(u64, t + 24), req)
-  store(u64, alloc + 16, load(u64, req))
-  store(u32, alloc + 24, memory_type(gpu, load(u32, req + 16), 6))   // HOST_VISIBLE | HOST_COHERENT
-  if allocate_memory(f(gpu, e_allocate), d, alloc, null, t + 32) != 0 { return none }
-  bind_memory(f(gpu, e_bind_buffer), d, load(u64, t + 24), load(u64, t + 32), 0)
-  if map_memory(f(gpu, e_map), d, load(u64, t + 32), 0, 0xFFFFFFFFFFFFFFFF, 0, t + 40) != 0 { return none }
-  store(u32, t + 48, width)
-  store(u32, t + 52, height)
-  return 16
-}
-
-/// Begins recording a view into the offscreen target (not the frame thread's: the laws' and later a portal's).
-export fn begin_view(host: Host, gpu: ptr) -> u32 {
-  let cmd = load(ptr, gpu + offscreen_cmd)
-  reset_commands(f(gpu, e_reset), cmd, 0)
-  let bi = stack(32)
-  zero(bi, 32)
-  store(u32, bi, 42)
-  store(u32, bi + 16, 1)
-  begin_commands(f(gpu, e_begin), cmd, bi)
-  store(ptr, gpu + recording, cmd)
-  image_barrier(gpu, cmd, load(u64, gpu + targets), 0x400, 0, 0x400, 0x100, 0, 2)
-  return 16
-}
-
-/// Records a copy of frame resource r (an image last used by the given access) into the offscreen target's buffer, after
-/// the target's own pixels; the laws' and a debugger's (not the frame thread's). 0 when recorded.
-export fn copy_resource(host: Host, gpu: ptr, which: u32, r: u32, last_access: u32) -> u32 {
-  let ps = program_slot(gpu, which)
-  let program = load(ptr, ps + p_program)
-  if program == null { return 1 }
-  let cmd = load(ptr, gpu + recording)
-  if cmd == null or u64(r) >= u64(min(load(u32, program + 12), 64)) { return 1 }
-  let res = program + 24 + u64(r) * 32
-  let img = load(u64, ps + p_images + u64(r) * 16)
-  let before = stack(32)
-  access_of(last_access, before)
-  image_barrier(gpu, cmd, img, load(u64, before), load(u64, before + 8), 0x100000000, 0x800, load(u32, before + 16), 6)
-  let t = gpu + targets
-  let region = stack(64)
-  zero(region, 64)
-  store(u64, region, u64(min(load(u32, t + 48), 16384)) * u64(min(load(u32, t + 52), 16384)) * 4)
-  store(u32, region + 16, 1)
-  store(u32, region + 28, 1)
-  store(u32, region + 44, load(u32, res + 8))
-  store(u32, region + 48, load(u32, res + 12))
-  store(u32, region + 52, 1)
-  copy_image_to_buffer(f(gpu, e_copy_to_buffer), cmd, img, 6, load(u64, t + 24), 1, region)
-  return 0
-}
-
-/// Ends the offscreen view: its pixels copied to the target's buffer, submitted and waited (bounded); the mapped pixels.
-export fn end_view(host: Host, gpu: ptr) -> ptr {
-  let d = dev(gpu)
-  let cmd = load(ptr, gpu + offscreen_cmd)
-  let t = gpu + targets
-  image_barrier(gpu, cmd, load(u64, t), 0x400, 0x100, 0x100000000, 0x800, 2, 6)   // to TRANSFER_SRC for the copy
-  let region = stack(64)
-  zero(region, 64)
-  store(u32, region + 16, 1)
-  store(u32, region + 28, 1)
-  store(u32, region + 44, load(u32, t + 48))
-  store(u32, region + 48, load(u32, t + 52))
-  store(u32, region + 52, 1)
-  copy_image_to_buffer(f(gpu, e_copy_to_buffer), cmd, load(u64, t), 6, load(u64, t + 24), 1, region)
-  end_commands(f(gpu, e_end), cmd)
-  let cbi = stack(32)
-  zero(cbi, 32)
-  store(u32, cbi, 1000314006)
-  store(ptr, cbi + 16, cmd)
-  let submit = stack(64)
-  zero(submit, 64)
-  store(u32, submit, 1000314004)
-  store(u32, submit + 32, 1)
-  store(ptr, submit + 40, cbi)
-  if submit2(f(gpu, e_submit2), load(ptr, gpu + queue), 1, submit, load(u64, gpu + offscreen_fence)) != 0 { return null }
-  if wait_fences(f(gpu, e_wait_fences), d, 1, gpu + offscreen_fence, 1, 1000000000) != 0 { return null }
-  reset_fences(f(gpu, e_reset_fences), d, 1, gpu + offscreen_fence)
-  return load(ptr, t + 40)
-}
-
-/// The swapchain's extent (width << 32 | height), and counters for the laws: frames, builds, retirements, skips.
-export fn extent(gpu: ptr) -> u64 {
-  let k = load(u32, gpu + current)
-  if k == none { return 0 }
-  return (u64(load(u32, chain(gpu, k) + c_width)) << 32) | u64(load(u32, chain(gpu, k) + c_height))
-}
-
-/// What the current swapchain's surface says of its display (VkSwapchainTimingPropertiesEXT): its refresh cycle in ns, the
-/// shortest one where the refresh is variable, or 0 where it does not say.
-export fn display_cycle(gpu: ptr) -> u64 {
-  let k = load(u32, gpu + current)
-  return if k == none then 0 else load(u64, display_of(gpu, chain(gpu, k)) + d_cycle)
-}
-
-/// 0 not known, 1 fixed, 2 variable (VRR): a refreshInterval of 2^64 - 1.
-export fn display_mode(gpu: ptr) -> u32 {
-  let k = load(u32, gpu + current)
-  if k == none { return 0 }
-  let interval = load(u64, display_of(gpu, chain(gpu, k)) + d_interval)
-  return if interval == 0 then 0 else if interval == 0xFFFFFFFFFFFFFFFF then 2 else 1
-}
-
-/// The record (spec/frame.md §5) of the last frame presented, or of one so many presents before it, at most 63.
-export fn record(gpu: ptr, back: u64) -> ptr { return cost_of(gpu, wrap(load(u64, gpu + present_id) - back)) }
-
-/// The interval the pacer keeps, ns; 0 where the display says nothing.
-export fn pace_target(gpu: ptr) -> u64 { return load(u64, gpu + pacer + p_target) }
-/// How many tries since the last present had no image to draw: a minimized window, or a swapchain out of date.
-export fn tries(gpu: ptr) -> u32 { return load(u32, gpu + pacer + p_tries) }
-/// Whether frames wait for present n - 2 (present_wait2), which bounds the queue; else acquire alone does.
-export fn present_waits(gpu: ptr) -> u32 { return load(u32, gpu + features) & 1 }
-/// Where the pacer places the refreshes: the newest time its clock gave, now_ns.
-export fn refresh_anchor(gpu: ptr) -> u64 { return load(u64, gpu + pacer + p_anchor) }
-/// What the pacer's clock is for the current swapchain (spec/frame.md §6): 1 its first pixels (IMAGE_FIRST_PIXEL_OUT), while they
-/// pass the check; else 2 present_wait2's returns, where it has them; else 0, none.
-export fn clock_source(gpu: ptr) -> u32 {
-  let k = load(u32, gpu + current)
-  if k == none { return 0 }
-  let c = chain(gpu, k)
-  let trust = load(u32, display_of(gpu, c) + d_trust)
-  if load(u32, c + c_clock) != 0 and trust & 0xFF == 0 { return 1 }
-  return if (load(u32, gpu + features) & 1) != 0 and trust & 0xFF00 == 0 then 2 else 0
-}
-/// How many frames came too late for the refresh they were started for.
-export fn too_late(gpu: ptr) -> u32 { return load(u32, gpu + pacer + p_late) }
-
-/// How many swapchains have been built, for reports.
-export fn swapchains_built(gpu: ptr) -> u32 { return load(u32, gpu + builds) }
-
-/// What one frame can wait for, pace to the end of present, in ns: pace's wait for the start (four timeouts at most), a
-/// destroy under way (enter_frame, 100 ms), the slot's fence, the acquire and the wait for present n - 2 (one timeout
-/// each) and a handover (ten). Frames.finish's bound.
-export fn frame_bound_ns() -> u64 { return 100000000 + 17 * timeout }
-
-/// Shuts down: the device idle (only here), then everything destroyed in reverse order.
-export fn close(host: Host, gpu: ptr) -> u32 {
-  let d = dev(gpu)
-  if d == null { return 0 }
-  device_wait_idle(f(gpu, e_wait_idle), d)
-  for i in 0..4 {
-    if load(u32, chain(gpu, u32(i)) + c_state) != 0 { destroy_chain(gpu, u32(i)) }
-  }
-  let np = min(load(u32, gpu + pipelines), 16)
-  for i in 0..np bound 16 {
-    destroy(f(gpu, e_destroy_pipeline), d, load(u64, gpu + pipeline_table + u64(i) * 112 + 72), null)
-  }
-  let nl = min(load(u32, gpu + layouts), 16)
-  for i in 0..nl bound 16 {
-    destroy(f(gpu, e_destroy_layout), d, load(u64, gpu + layout_table + u64(i) * 48 + 40), null)
-  }
-  for s in 0..2 {
-    destroy(f(gpu, e_destroy_semaphore), d, load(u64, gpu + slots + u64(s) * 64 + 8), null)
-    destroy(f(gpu, e_destroy_fence), d, load(u64, gpu + slots + u64(s) * 64 + 16), null)
-  }
-  destroy(f(gpu, e_destroy_fence), d, load(u64, gpu + offscreen_fence), null)
-  let free_n = min(load(u32, gpu + free_fences), 32)
-  for i in 0..free_n bound 32 {
-    destroy(f(gpu, e_destroy_fence), d, load(u64, gpu + fence_pool + u64(i) * 8), null)
-  }
-  let held = min(load(u32, gpu + in_use), 32)
-  for i in 0..held bound 32 {
-    destroy(f(gpu, e_destroy_fence), d, load(u64, gpu + fences_out + u64(i) * 16), null)
-  }
-  destroy(f(gpu, e_destroy_semaphore), d, load(u64, gpu + timeline), null)
-  destroy(f(gpu, e_destroy_pool), d, load(u64, gpu + pool), null)
-  release(gpu, program_slot(gpu, 0))
-  release(gpu, program_slot(gpu, 1))
-  let t = gpu + targets
-  if load(u64, t) != 0 {
-    destroy(f(gpu, e_destroy_view), d, load(u64, t + 8), null)
-    destroy(f(gpu, e_destroy_image), d, load(u64, t), null)
-    destroy(f(gpu, e_destroy_buffer), d, load(u64, t + 24), null)
-    destroy(f(gpu, e_free), d, load(u64, t + 16), null)
-    destroy(f(gpu, e_free), d, load(u64, t + 32), null)
-  }
-  let inst = load(ptr, gpu + instance)
-  let loader = load(ptr, gpu + gipa)
-  destroy_device(get_proc(loader, inst, "vkDestroyDevice"), d, null)
-  destroy_surface(get_proc(loader, inst, "vkDestroySurfaceKHR"), inst, load(u64, gpu + surface), null)
-  destroy_instance(get_proc(loader, inst, "vkDestroyInstance"), inst, null)
-  store(ptr, gpu + device, null)
-  return 0
-}
+/// What one frame can wait for, pace to the end of present, in ns: pace's wait for the start (four timeouts at most), a destroy under way
+/// (enter_frame, 100 ms), the slot's fence, the acquire and the wait for an earlier present (one timeout each) and a handover (ten).
+/// Frames.finish's bound.
+export fn frame_bound_ns() -> u64 { return 100000000 + 17 * Pacer.timeout }

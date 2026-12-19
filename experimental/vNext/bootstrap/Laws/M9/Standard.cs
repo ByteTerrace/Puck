@@ -34,6 +34,10 @@ public static unsafe partial class AgainstClang {
             Dump("Sha384", sha384);
             bench.Compare(sha384, "hash", 16, 1, state,
                 f => ((delegate* unmanaged<nint, ulong, nint, void>)f)(input, 4096, output), SHA384.HashData(data));
+            using var xxh3 = Native.Enter([std["Xxh3"]], ["hash"]);
+            Dump("Xxh3", xxh3);
+            bench.Compare(xxh3, "xxh3", 256, 1, state.AsSpan(0, 16),
+                f => ((delegate* unmanaged<nint, ulong, nint, void>)f)(input, 4096, output), Xxh3.Of(data).Bytes, "hash");
         }
 
         using var p384 = Native.Enter([std["P384"], std["Sha384"], std["Bytes"]], ["fmul", "verify"]);

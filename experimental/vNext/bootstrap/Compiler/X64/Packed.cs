@@ -140,10 +140,10 @@ public sealed partial class Selector {
                 Give(i.Result, Pack(PackedOp.Insert, i.Lane, One(i.Vector), One(i.Part)));
                 return true;
             case Load l when Packed(l.Result.Type):
-                Give(l.Result, Pack(PackedOp.Load, l.Offset, One(l.Address)));
+                Give(l.Result, Pack(PackedOp.Load, 0, Memory(At(l.Address), l.Offset)));
                 return true;
             case Pir.Store s when Packed(s.Stored.Type):
-                Add(new Operation(Code.Packed, [], [One(s.Address), One(s.Stored)]) { PackedOp = PackedOp.Store, Number = s.Offset, Kind = Kind.U32 });
+                Add(new Operation(Code.Packed, [], Memory(At(s.Address), s.Offset, One(s.Stored))) { PackedOp = PackedOp.Store, Kind = Kind.U32 });
                 return true;
             case Sha256Step h:
                 Give(h.Result, Pack(h.Op switch { Sha256Op.Rnds2 => PackedOp.Rnds2, Sha256Op.Msg1 => PackedOp.Msg1, _ => PackedOp.Msg2 }, 0, [.. h.Words.Select(One)]));
@@ -162,7 +162,7 @@ public sealed partial class Emitter {
 
     Xmm ReadPacked(Operand o, Xmm scratch) => Read(o, scratch);
     Xmm TargetPacked(int define) => homes.Homes[define].InRegister ? (Xmm)homes.Homes[define].Number : X14;
-    bool In(Operand o, Xmm r) => !o.IsConstant && HomeOf(o) is { InRegister: true } h && (Xmm)h.Number == r;
+    bool In(Operand o, Xmm r) => o.IsRegister && HomeOf(o) is { InRegister: true } h && (Xmm)h.Number == r;
     void Into(Xmm d, Operand o) => ParallelMove.Emit(a, [(Spot.Of(d), SpotOf(o))]);
 
     /// <summary>One operation on four u32. Each makes its result in the register it lives in, unless an operand it still reads is there.</summary>
@@ -171,12 +171,12 @@ public sealed partial class Emitter {
         switch (o.PackedOp) {
             case PackedOp.Load: {
                 var d = TargetPacked(o.Defines[0]);
-                a.LoadAll(d, new Mem(Read(u[0], R11), o.Number));
+                a.LoadAll(d, At(u[0]));
                 Write(o.Defines[0], d);
                 return;
             }
             case PackedOp.Store:
-                a.StoreAll(new Mem(Read(u[0], R11), o.Number), ReadPacked(u[1], X14));
+                a.StoreAll(At(u[0]), ReadPacked(u[1], X14));
                 return;
             case PackedOp.Lane: {
                 var d = Target(o.Defines[0], Rax);

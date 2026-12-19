@@ -6,13 +6,11 @@ using Puck.Formats;
 namespace Puck.Laws;
 
 /// <summary>
-/// The gpu module (src/gpu) as the node drives it on Linux: compiled beside the Os interface and bound to os.linux
+/// The GPU modules (src/gpu) as the node drives them on Linux: compiled beside the Os interface and bound to os.linux
 /// through it (spec/image.md §5, the platform thunks sealed for this platform's C convention), given the same HostTable
 /// the stub gives, and run on this machine's Vulkan device under the X server. "not run" without either.
 /// </summary>
 public static unsafe class GpuLinuxLaws {
-    const int Block = 65536;
-
     /// <summary>
     /// Whether the display refreshes at a variable rate, and how that is known: gamescope's root atoms
     /// (STEAM_GAMESCOPE_VRR_ENABLED, _SUPPORTED), KDE's output report (kscreen-doctor's Vrr line), or not at all (null).
@@ -84,8 +82,9 @@ public static unsafe class GpuLinuxLaws {
 
     sealed class Session : IDisposable {
         public OsLinuxLaws.Loaded Os { get; }
-        public nint Gpu { get; } = (nint)NativeMemory.AllocZeroed(Block);
-        nint title;
+        /// <summary>The GPU modules' block (Gpu.Block), and what is in it by the names the source has.</summary>
+        public Places Gpu { get; private set; } = null!;
+        nint memory, title;
 
         public Session(uint width, uint height) {
             if (!OperatingSystem.IsLinux() || string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY"))) {
@@ -109,31 +108,57 @@ public static unsafe class GpuLinuxLaws {
             title = (nint)NativeMemory.Alloc((nuint)t.Length);
             t.CopyTo(new Span<byte>((void*)title, t.Length));
             Assert.Equal(0L, Os.Call("open", Os.Table, Os.Os, width, height, title, t.Length - 1), "os.linux opens the window");
-            var opened = Os.Gpu("open", Os.Table, Gpu, Os.Os);
+            var layout = new Layouts(Os.Compiled, "Gpu", "Block");
+            memory = (nint)NativeMemory.AllocZeroed((nuint)layout.Size);
+            Gpu = new(memory, layout);
+            var opened = In("Gpu", "open", Os.Table, memory, Os.Os);
             Assert.Equal(0L, opened, "gpu opens Vulkan on the window (0 ready; 1 loader, 2 instance, 3 surface, 4 no device presents to it, 5 device, 6 swapchain)");
             // as the node's Frames does: the display mode's refresh (Os) is the pacer's first cycle
             var rate = (ulong)Os.Call("display_refresh", Os.Table, Os.Os);
             if (rate >> 32 != 0) {
-                Os.Gpu("mode_cycle", Gpu, (long)(((rate & 0xFFFFFFFF) * 1_000_000_000 + (rate >> 32) / 2) / (rate >> 32)));
+                In("Pacer", "mode_cycle", Pacer, (long)(((rate & 0xFFFFFFFF) * 1_000_000_000 + (rate >> 32) / 2) / (rate >> 32)));
             }
         }
 
-        public uint Features => *(uint*)(Gpu + 64);
+        public uint Features => (uint)Gpu["device.features"];
+        public nint Device => Gpu.At("device");
+        public nint Swapchains => Gpu.At("swapchains");
+        public nint Pacer => Gpu.At("pacer");
+        public nint Drawing => Gpu.At("drawing");
+
+        public long In(string module, string export, params long[] args) => Os.In(module, export, args);
+
+        /// <summary>One step of the swapchain worker.</summary>
+        public void Work() => In("Swapchains", "work", Os.Table, Device, Swapchains, Pacer, (long)Gpu["timeline"]);
+        /// <summary>The frame's parts, as the node's frame thread calls them.</summary>
+        public void Pace() => In("Gpu", "pace", Os.Table, memory);
+        public bool Begin() => (In("Gpu", "begin_frame", Os.Table, memory) & 1) != 0;
+        public long Execute(nint region, long at) => In("Drawing", "execute", Os.Table, Device, Drawing, Gpu.At("view"), 0, region, at);
+        public bool Present() => (In("Gpu", "present", Os.Table, memory) & 1) != 0;
+        /// <summary>The swapchain's extent.</summary>
+        public (ulong Width, ulong Height) Extent { get { var c = $"swapchains.chains[{Gpu["swapchains.current"] & 3}]"; return (Gpu[$"{c}.width"], Gpu[$"{c}.height"]); } }
+
+        /// <summary>A view into the offscreen target: begun, the program of slot 0 recorded into it, and what that came to.</summary>
+        public long View(nint region, long at) {
+            In("Drawing", "begin_view", Device, Drawing);
+            return In("Drawing", "execute", Os.Table, Device, Drawing, Gpu.At("drawing.offscreen.view"), 0, region, at);
+        }
+        public nint EndView() => (nint)In("Drawing", "end_view", Device, Drawing);
 
         /// <summary>prepare with the slice plan's present size and schema.</summary>
         public long Prepare(nint program, int length) {
             var schema = (nint)NativeMemory.Alloc(32);
             Plans.Slice.PresentSchema.Bytes.CopyTo(new Span<byte>((void*)schema, 32));
-            var r = Os.Gpu("prepare", Os.Table, Gpu, 0, program, length, 16, schema);
+            var r = In("Drawing", "prepare", Os.Table, Device, Drawing, 0, program, length, 16, schema);
             NativeMemory.Free((void*)schema);
             return r;
         }
-        public string Device => string.Join(" ", OsLinuxLaws.Lines.TakeLast(4));
+        public static string Named => string.Join(" ", OsLinuxLaws.Lines.TakeLast(4));
 
         public void Dispose() {
-            Os.Gpu("close", Os.Table, Gpu);
+            In("Gpu", "close", memory);
             Os.Call("close", Os.Table, Os.Os);
-            NativeMemory.Free((void*)Gpu);
+            NativeMemory.Free((void*)memory);
             NativeMemory.Free((void*)title);
             Os.Dispose();
         }
@@ -154,14 +179,13 @@ public static unsafe class GpuLinuxLaws {
         bytes.CopyTo(new Span<byte>((void*)p, bytes.Length));
         try {
             Assert.Equal(0L, s.Prepare(p, bytes.Length), "prepare: the pipeline built and checked for spills (0 ready, 2 FRM02)");
-            Assert.Equal(16L, s.Os.Gpu("offscreen", s.Os.Table, s.Gpu, 256, 256), "an offscreen target");
+            Assert.Equal(1L, s.In("Drawing", "offscreen", s.Device, s.Drawing, 256, 256) & 1, "an offscreen target");
             var pass = program.Passes[0];
             byte[] shape = [Srgb(1f), Srgb(0.6f), Srgb(0.1f)];
             byte[] clear = [Srgb(pass.Clear[0]), Srgb(pass.Clear[1]), Srgb(pass.Clear[2])];
             byte[] Draw(nint region, uint alpha) {
-                Assert.Equal(16L, s.Os.Gpu("begin_view", s.Os.Table, s.Gpu), "begin_view");
-                Assert.Equal(0L, s.Os.Gpu("execute", s.Os.Table, s.Gpu, 0, region, (7 << 16) + alpha, 16), "execute");
-                var px = (nint)s.Os.Gpu("end_view", s.Os.Table, s.Gpu);
+                Assert.Equal(0L, s.View(region, (7 << 16) + alpha), "execute");
+                var px = s.EndView();
                 Assert.True(px != 0, "end_view gives the pixels");
                 return new ReadOnlySpan<byte>((void*)px, 256 * 256 * 4).ToArray();
             }
@@ -186,15 +210,14 @@ public static unsafe class GpuLinuxLaws {
             Near(c, clear, 0.25, 0.25 - 1 / 60.0, "nothing published: no shape");
             // a slot of another schema is not read (spec/layout.md §10): FRM09, and no present fields drawn
             var foreign = Region((0, 0), (0.5, 0.5), true, Digest.Of([1, 2, 3]));
-            Assert.Equal(16L, s.Os.Gpu("begin_view", s.Os.Table, s.Gpu), "begin_view");
-            Assert.Equal(3L, s.Os.Gpu("execute", s.Os.Table, s.Gpu, 0, foreign, (7 << 16) + 32768, 16), "execute refuses a slot of another schema (3, FRM09)");
-            var dpx = (nint)s.Os.Gpu("end_view", s.Os.Table, s.Gpu);
+            Assert.Equal(3L, s.View(foreign, (7 << 16) + 32768), "execute refuses a slot of another schema (3, FRM09)");
+            var dpx = s.EndView();
             var d = new ReadOnlySpan<byte>((void*)dpx, 256 * 256 * 4).ToArray();
             Near(d, clear, 0.25, 0.25 - 1 / 60.0, "another schema: no shape");
             Near(d, clear, 0.5, 0.5 - 1 / 60.0, "another schema: no shape at the current pos either");
             Assert.True(OsLinuxLaws.Lines.Any(l => l.StartsWith("FRM09", StringComparison.Ordinal)), "FRM09 is logged");
             NativeMemory.Free((void*)foreign);
-            Console.WriteLine($"shape: drawn and read back on {s.Device}; features 0x{s.Features:x}");
+            Console.WriteLine($"shape: drawn and read back on {Session.Named}; features 0x{s.Features:x}");
             NativeMemory.Free((void*)lerped);
             NativeMemory.Free((void*)current);
             NativeMemory.Free((void*)empty);
@@ -242,7 +265,7 @@ public static unsafe class GpuLinuxLaws {
             var sizes = new List<string>();
             var worker = new Thread(() => {
                 while (Volatile.Read(ref quit) == 0) {
-                    s.Os.Gpu("work", s.Os.Table, s.Gpu);
+                    s.Work();
                 }
             }) { Name = "swapchain worker", IsBackground = true };
             var platform = new Thread(() => {
@@ -252,7 +275,7 @@ public static unsafe class GpuLinuxLaws {
                     foreach (var e in s.Os.Drain()) {
                         if (e.Kind == 7 && e.Code == 1) {
                             sizes.Add($"{e.Value >> 16}x{e.Value & 0xFFFF} at frame {Volatile.Read(ref frame)}");
-                            s.Os.Gpu("resized", s.Gpu);
+                            s.In("Swapchains", "resized", s.Swapchains);
                         }
                     }
                     if (step < asks.Length && Volatile.Read(ref frame) >= asks[step].At) {
@@ -264,6 +287,7 @@ public static unsafe class GpuLinuxLaws {
             }) { Name = "platform", IsBackground = true };
             worker.Start();
             platform.Start();
+            var g = s.Gpu;
             var gaps = new List<double>();
             var started = System.Diagnostics.Stopwatch.GetTimestamp();
             var last = started;
@@ -272,79 +296,71 @@ public static unsafe class GpuLinuxLaws {
             var latency = new Dictionary<ulong, double>();                           // a present's first pixel after its start, ms, once its clock says
             var pixels = new Dictionary<ulong, (ulong Ns, int Frame)>();             // and the pixel itself
             var frameOf = new Dictionary<ulong, int>();
-            var waits = new Dictionary<ulong, (ulong Ns, int Frame)>();              // when a present took effect, where the wait for it blocked until then
-            var shown = 0;
+            var waits = new Dictionary<ulong, (ulong Ns, int Frame)>();  // when an earlier present took effect, where the wait blocked
+            var (shown, refused) = (0, 0);
             var handoverFrames = new List<int>();
             var handed = 0u;
             var sources = new Dictionary<uint, int>();
             var stalls = new List<string>();
             var presented = new HashSet<string>();
-            void Seen(int back) {
-                var old = (nint)s.Os.Gpu("record", s.Gpu, back);
-                if (*(ulong*)(old + GpuPaceLaws.O("k_seen")) is > 0 and var pixel) {
-                    var id = *(ulong*)(old + GpuPaceLaws.O("k_id"));
-                    latency[id] = (pixel - (double)*(ulong*)(old + GpuPaceLaws.O("k_start"))) / 1e6;
-                    pixels[id] = (pixel, frameOf.GetValueOrDefault(id, -1));
+            ulong Cost(ulong of, string part) => g[$"pacer.records[{of & 63}].{part}"];
+            void Seen(ulong back) {
+                var of = g["pacer.presented"] - back;
+                if (Cost(of, "seen") is > 0 and var pixel) {
+                    latency[Cost(of, "id")] = (pixel - (double)Cost(of, "start")) / 1e6;
+                    pixels[Cost(of, "id")] = (pixel, frameOf.GetValueOrDefault(Cost(of, "id"), -1));
                 }
             }
             for (var f = 0; f < Frames; f++) {
                 Volatile.Write(ref frame, f);
                 // the frame thread waits for its start, as the node's does (frames.puck): the pacer, not the wait for n - 2, paces
-                s.Os.Gpu("pace", s.Os.Table, s.Gpu);
-                var t = (uint)s.Os.Gpu("begin_frame", s.Os.Table, s.Gpu);
-                if (t != 0xFFFFFFFF) {
-                    Assert.Equal(0L, s.Os.Gpu("execute", s.Os.Table, s.Gpu, 0, region, (7 << 16) + ((f * 655) % 65536), t), $"frame {f}: execute");
-                    var r = s.Os.Gpu("present", s.Os.Table, s.Gpu);
-                    Assert.True(r is 0 or 2, $"frame {f}: present gave {r}");
-                    var at = (ulong)s.Os.Gpu("extent", s.Gpu);
-                    presented.Add($"{at >> 32}x{at & 0xFFFFFFFF}");
+                s.Pace();
+                var began_ = s.Begin();
+                if (began_) {
+                    Assert.Equal(0L, s.Execute(region, (7 << 16) + ((f * 655) % 65536)), $"frame {f}: execute");
+                    refused += s.Present() ? 0 : 1;
+                    presented.Add($"{s.Extent.Width}x{s.Extent.Height}");
                     shown++;
                 }
-                if (t != 0xFFFFFFFF && *(uint*)(s.Gpu + 216) is > 0 and var observations
-                    && *(uint*)((nint)s.Os.Gpu("record", s.Gpu, 0) + GpuPaceLaws.O("k_wait")) >= 100_000) {   // gpu.puck's blocked: one that returned sooner says when it was asked
-                    var newest = s.Gpu + 14336 + 16 * (nint)((observations - 1) & 63);
-                    waits.TryAdd(*(ulong*)newest, (*(ulong*)(newest + 8), frameOf.GetValueOrDefault(*(ulong*)newest, -1)));
+                if (began_ && BlockedReturn(g) is { } observedWait) {
+                    waits.TryAdd(observedWait.Id, (observedWait.At, frameOf.GetValueOrDefault(observedWait.Id, -1)));
                 }
                 last = System.Diagnostics.Stopwatch.GetTimestamp();
                 // A frame's time is from the start of the one before to its own, as the node reports it (spec/frame.md §5): what
                 // follows a queued present, the handover of a new swapchain, is late for no refresh unless it delays the next start.
-                var row = (nint)s.Os.Gpu("record", s.Gpu, 0);
-                var start = t == 0xFFFFFFFF ? 0 : *(ulong*)(row + GpuPaceLaws.O("k_began"));
+                var id = g["pacer.presented"];
+                var start = began_ ? Cost(id, "began") : 0;
                 gaps.Add(start == 0 || began == 0 ? 0 : (start - began) / 1e6);
                 began = start == 0 ? began : start;
-                if (start != 0 && *(uint*)(row + GpuPaceLaws.O("k_skipped")) is > 0 and var count) {
-                    skips.Add((f, *(ulong*)(row + GpuPaceLaws.O("k_id")), count, *(uint*)(s.Gpu + 200)));
+                if (start != 0 && Cost(id, "skipped") is > 0 and var count) {
+                    skips.Add((f, id, (uint)count, (uint)g["swapchains.builds"]));
                 }
-                frameOf[*(ulong*)(row + GpuPaceLaws.O("k_id"))] = f;
+                frameOf[id] = f;
                 Seen(32);
-                if (gaps[^1] > 1.35 * (ulong)s.Os.Gpu("paced_cycle", s.Gpu) / 1e6 && gaps[^1] > 5) {
+                if (gaps[^1] > 1.35 * (ulong)s.In("Pacer", "paced_cycle", s.Pacer) / 1e6 && gaps[^1] > 5) {
                     // where a long one went: the parts of the frame before, then what lay between, the pacer's skips and its clock
-                    var before = (nint)s.Os.Gpu("record", s.Gpu, 1);
-                    string[] parts = ["slot fence", "acquire", "record", "submit", "present", "wait", "handover"];
-                    stalls.Add($"frame {f} took {gaps[^1]:F1} ms: " + string.Join(", ", parts.Select((name, i) => (name, Ms: *(uint*)(before + GpuPaceLaws.O("k_slot") + i * 4) / 1e6)).Where(x => x.Ms > 0.5).Select(x => $"{x.name} {x.Ms:F1}")) +
-                        $"; between {*(ulong*)(row + GpuPaceLaws.O("k_between")) / 1e6:F1}, skipped {*(uint*)(row + GpuPaceLaws.O("k_skipped"))}, lead {*(uint*)(row + GpuPaceLaws.O("k_lead")) / 1e6:F2}, clock {(uint)s.Os.Gpu("clock_source", s.Gpu)}, cycle {(ulong)s.Os.Gpu("paced_cycle", s.Gpu) / 1e6:F3}");
+                    string[] parts = ["slot", "acquire", "record", "submit", "present", "wait", "handover"];
+                    stalls.Add($"frame {f} took {gaps[^1]:F1} ms: " + string.Join(", ", parts.Select(name => (name, Ms: Cost(id - 1, name) / 1e6)).Where(x => x.Ms > 0.5).Select(x => $"{x.name} {x.Ms:F1}")) +
+                        $"; between {Cost(id, "between") / 1e6:F1}, skipped {Cost(id, "skipped")}, lead {Cost(id, "lead") / 1e6:F2}, clock {(uint)s.In("Pacer", "clock_source", s.Pacer)}, cycle {(ulong)s.In("Pacer", "paced_cycle", s.Pacer) / 1e6:F3}");
                 }
                 // the clock that timed each frame, read eight presents later when its first pixel is in (spec/frame.md §5, §6)
-                if (*(ulong*)(s.Gpu + GpuPaceLaws.O("present_id")) is var id && id > 8) {
-                    var old = (nint)s.Os.Gpu("record", s.Gpu, 8);
-                    if (*(ulong*)(old + GpuPaceLaws.O("k_id")) == id - 8) {
-                        var clock = *(uint*)(old + GpuPaceLaws.O("k_source"));
-                        sources[clock] = sources.GetValueOrDefault(clock) + 1;
-                    }
+                if (id > 8 && Cost(id - 8, "id") == id - 8) {
+                    var clock = (uint)Cost(id - 8, "source");
+                    sources[clock] = sources.GetValueOrDefault(clock) + 1;
                 }
-                var h = *(uint*)(s.Gpu + 212);
+                var h = (uint)g["handovers"];
                 if (h != handed) {
                     handoverFrames.Add(f);
                     handed = h;
                 }
             }
-            for (var back = 0; back < 32; back++) {
+            for (var back = 0UL; back < 32; back++) {
                 Seen(back);
             }
             var wall = (last - started) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
             var out_ = judged ? Console.Out : TextWriter.Null;
             string[] clocks = ["nothing", "IMAGE_FIRST_PIXEL_OUT", "present_wait2's returns"];
-            out_.WriteLine($"clock: {string.Join(", ", sources.OrderBy(k => k.Key).Select(k => $"{(k.Key < clocks.Length ? clocks[k.Key] : $"source {k.Key}")} for {k.Value} frames"))}; paced cycle {(ulong)s.Os.Gpu("paced_cycle", s.Gpu) / 1e6:F3} ms");
+            out_.WriteLine($"clock: {string.Join(", ", sources.OrderBy(k => k.Key).Select(k => $"{(k.Key < clocks.Length ? clocks[k.Key] : $"source {k.Key}")} for {k.Value} frames"))}; paced cycle {(ulong)s.In("Pacer", "paced_cycle", s.Pacer) / 1e6:F3} ms");
             foreach (var stall in stalls) {
                 out_.WriteLine("stall: " + stall);
             }
@@ -355,32 +371,28 @@ public static unsafe class GpuLinuxLaws {
             if (!judged) {
                 return;
             }
-            var g = s.Gpu;
-            var (frames, builds, retired, skipped, handovers) = (*(ulong*)(g + 192), *(uint*)(g + 200), *(uint*)(g + 204), *(uint*)(g + 208), *(uint*)(g + 212));
-            var extent = (ulong)s.Os.Gpu("extent", g);
-            var chains = string.Join("; ", Enumerable.Range(0, 4).Select(k => { var c = g + 4096 + 256 * k; return $"chain {k}: state {*(uint*)(c + 28)} outstanding {*(uint*)(c + 20)} released {*(uint*)(c + 24)} last {*(ulong*)(c + 32)} {*(uint*)(c + 8)}x{*(uint*)(c + 12)}"; }));
-            Console.WriteLine("chains at the end: " + chains + $"; current {*(uint*)(g + 72)}; fences in use {*(uint*)(g + 144)}, free {*(uint*)(g + 148)}");
-            var n = Math.Min(*(uint*)(g + 216), 64u);
-            var observed = Enumerable.Range(0, (int)n).Select(i => (Id: *(ulong*)(g + 14336 + 16 * i), Ns: *(ulong*)(g + 14336 + 16 * i + 8))).OrderBy(o => o.Id).ToList();
+            var (frames, builds, retired, skipped, handovers) = (g["frames"], (uint)g["swapchains.builds"], (uint)g["swapchains.retired"], g["skipped"], g["handovers"]);
+            var extent = s.Extent;
+            var chains = string.Join("; ", Enumerable.Range(0, 4).Select(k => { ulong C(string place) => g[$"swapchains.chains[{k}].{place}"]; return $"chain {k}: state {C("state")} outstanding {C("outstanding")} released {C("released")} last {C("last")} {C("width")}x{C("height")}"; }));
+            Console.WriteLine("chains at the end: " + chains + $"; current {g["swapchains.current"]}; fences in use {g["fenced_count"]}, free {g["free_count"]}");
+            var n = (int)Math.Min(g["timing.returned"], 64);
+            var observed = Enumerable.Range(0, n).Select(i => (Id: g[$"timing.returns[{i}].id"], Ns: g[$"timing.returns[{i}].at"])).OrderBy(o => o.Id).ToList();
             var intervals = observed.Zip(observed.Skip(1)).Where(x => x.Second.Id == x.First.Id + 1).Select(x => (x.Second.Ns - x.First.Ns) / 1e6).Order().ToList();
             var sorted = gaps.Skip(1).Order().ToList();
             // The period frames are measured against. A fixed-refresh display's refresh: the swapchain's present timing says it
             // where the surface reports it, else the present observations' median interval. Under variable refresh there is
             // no refresh to miss, so the frame thread's own target, the plan's rate (60).
             var compositorName = Compositor();
-            var refreshDuration = (ulong)s.Os.Gpu("display_cycle", g);
-            var refreshInterval = s.Os.Gpu("display_mode", g) switch { 2 => ulong.MaxValue, 1 => refreshDuration, _ => 0UL };
+            var refreshDuration = (ulong)s.In("Pacer", "display_cycle", s.Pacer);
+            var refreshInterval = s.In("Pacer", "display_mode", s.Pacer) switch { 2 => ulong.MaxValue, 1 => refreshDuration, _ => 0UL };
             // VkSwapchainTimingPropertiesEXT: an interval equal to the duration is fixed refresh, UINT64_MAX variable, 0 unknown
             var (variable, how) = refreshInterval == ulong.MaxValue ? (true, "present timing: refreshInterval UINT64_MAX")
                 : refreshInterval != 0 && refreshInterval == refreshDuration ? (false, "present timing: refreshInterval equals refreshDuration")
                 : Vrr(compositorName);
-            var observedNs = Math.Min(*(uint*)(g + 216), 64u);
-            var observedList = Enumerable.Range(0, (int)observedNs).Select(i => (Id: *(ulong*)(g + 14336 + 16 * i), Ns: *(ulong*)(g + 14336 + 16 * i + 8))).OrderBy(o => o.Id).ToList();
-            var observedIntervals = observedList.Zip(observedList.Skip(1)).Where(x => x.Second.Id == x.First.Id + 1).Select(x => (x.Second.Ns - x.First.Ns) / 1e6).Order().ToList();
             var target = 1000.0 / 60;
             var (refresh, source) = variable == true ? (target, "variable refresh: the frame thread's target, 60 Hz")
                 : refreshDuration > 0 ? (refreshDuration / 1e6, "present timing's refreshDuration")
-                : observedIntervals.Count > 10 ? (observedIntervals[observedIntervals.Count / 2], "present_wait2's median interval")
+                : intervals.Count > 10 ? (intervals[intervals.Count / 2], "present_wait2's median interval")
                 : (target, "nothing measured it: the frame thread's target");
             Console.WriteLine($"display: {(variable is null ? "VRR unknown" : variable.Value ? "variable refresh" : "fixed refresh")} ({how}); frames measured against {refresh:F3} ms ({source}); present timing refreshDuration {refreshDuration} ns, refreshInterval {refreshInterval} ns");
             // a frame past that period by more than 1 ms, and whether it is a stall (1.5 periods, and one more for each start the pacer
@@ -399,20 +411,20 @@ public static unsafe class GpuLinuxLaws {
             var shownLate = pixels.Keys.Order().Where(id => pixels.ContainsKey(id - 1)).Select(id => (pixels[id].Frame, Ms: (pixels[id].Ns - (double)pixels[id - 1].Ns) / 1e6)).Where(x => x.Ms > refresh * 1.5).ToList();
             Console.WriteLine($"presented frames shown more than a refresh after the one before, of {pixels.Count} whose first pixel a clock gave: {(shownLate.Count == 0 ? "none" : string.Join(" ", shownLate.Select(x => $"{x.Frame}:{x.Ms:F1}")))}");
             var afterHandover = late.Count(x => handoverFrames.Any(hf => x.i >= hf && x.i <= hf + 2));
-            var ns = Math.Min(*(uint*)(g + 232), 64u);
-            var scans = Enumerable.Range(0, (int)ns).Select(i => (Id: *(ulong*)(g + 15360 + 16 * i), Ns: *(ulong*)(g + 15360 + 16 * i + 8))).OrderBy(o => o.Id).ToList();
+            var ns = (int)Math.Min(g["timing.reported"], 64);
+            var scans = Enumerable.Range(0, ns).Select(i => (Id: g[$"timing.pixels[{i}].id"], Ns: g[$"timing.pixels[{i}].at"])).OrderBy(o => o.Id).ToList();
             var scanIntervals = scans.Zip(scans.Skip(1)).Where(x => x.Second.Id == x.First.Id + 1).Select(x => (x.Second.Ns - x.First.Ns) / 1e6).Order().ToList();
             var nowNs = (ulong)(System.Diagnostics.Stopwatch.GetTimestamp() * (1e9 / System.Diagnostics.Stopwatch.Frequency));
             var lag = scans.Count > 0 ? (nowNs - scans[^1].Ns) / 1e6 : 0;
             var compositor = compositorName;
             var gamescope = compositor == "gamescope";
             Console.WriteLine($"present{(gamescope ? " (under gamescope)" : $" (under {compositor})")}: {frames} presented of {Frames} in {wall:F0} ms; frame call-to-call median {sorted[sorted.Count / 2]:F2} ms, max {sorted[^1]:F2} ms; " +
-                $"frames over one refresh by more than 1 ms: {late.Count} [{string.Join(" ", late.Select(x => $"{x.i}:{x.ms:F1}"))}], {missed} of them missed vblanks (over 1.5 refreshes), {afterHandover} within two frames of a handover (handovers at frames {string.Join(" ", handoverFrames)}); {builds} swapchains built, {retired} retired, {skipped} frames skipped, {handovers} handovers (SUBOPTIMAL from acquire {*(uint*)(g + 220)}, from present {*(uint*)(g + 224)}, OUT_OF_DATE from present {*(uint*)(g + 228)}, size events {sizes.Count}); extent {extent >> 32}x{extent & 0xFFFFFFFF}; " +
+                $"frames over one refresh by more than 1 ms: {late.Count} [{string.Join(" ", late.Select(x => $"{x.i}:{x.ms:F1}"))}], {missed} of them missed vblanks (over 1.5 refreshes), {afterHandover} within two frames of a handover (handovers at frames {string.Join(" ", handoverFrames)}); {builds} swapchains built, {retired} retired, {skipped} frames skipped, {handovers} handovers (SUBOPTIMAL from acquire {g["suboptimal_acquires"]}, from present {g["suboptimal_presents"]}, OUT_OF_DATE from present {g["lost_presents"]}, size events {sizes.Count}); extent {extent.Width}x{extent.Height}; " +
                 $"present observations {n}, interval median {(intervals.Count > 0 ? intervals[intervals.Count / 2] : 0):F2} ms; scan-out timestamps {ns} (IMAGE_FIRST_PIXEL_OUT), interval median {(scanIntervals.Count > 0 ? scanIntervals[scanIntervals.Count / 2] : 0):F2} ms, min {(scanIntervals.Count > 0 ? scanIntervals[0] : 0):F2}, max {(scanIntervals.Count > 0 ? scanIntervals[^1] : 0):F2}, the last {lag:F0} ms before now; sizes: {string.Join(", ", sizes)}; features 0x{s.Features:x}");
             Assert.True(frames >= (ulong)(Frames - 10), $"frames presented: {frames} of {Frames}");
             Assert.True(sorted[^1] < 150, $"the frame thread never stalls past its bounds: the longest frame took {sorted[^1]:F1} ms");
             Assert.Equal(2, sizes.Count, "two size events");
-            Assert.Equal((960UL, 540UL), (extent >> 32, extent & 0xFFFFFFFF), "the swapchain follows the window to its last size");
+            Assert.Equal((960UL, 540UL), extent, "the swapchain follows the window to its last size");
             Assert.Equal(builds - 1, retired, "every replaced swapchain retired");
             Assert.True(handovers <= 2 * 2, $"the frame thread handed over {handovers} times for 2 resizes: at most twice a resize (the size event's check, the driver's ask), never again for one swapchain's SUBOPTIMAL");
             Assert.Equal(0, missed, "no missed vblank");
@@ -432,7 +444,8 @@ public static unsafe class GpuLinuxLaws {
             // and at most two (the size event's check, and the driver's SUBOPTIMAL or OUT_OF_DATE of the swapchain built for it),
             // every new extent presented, and no frame presented to a swapchain already out of date: present says OUT_OF_DATE of
             // a swapchain at most once, which is then replaced
-            var outOfDate = *(uint*)(g + 228);
+            var outOfDate = g["lost_presents"];
+            Assert.Equal(outOfDate, (ulong)refused, "no present fails but for OUT_OF_DATE");
             Assert.True(builds >= 1 + 2 && builds <= 1 + 2 * 2, $"swapchains built: the first, then one or two per resize ({builds} for 2 resizes under {compositor})");
             foreach (var size in sizes.Select(z => z.Split(' ')[0])) {
                 Assert.True(presented.Contains(size), $"the new extent {size} was presented (presented: {string.Join(", ", presented)})");
@@ -442,6 +455,16 @@ public static unsafe class GpuLinuxLaws {
             NativeMemory.Free((void*)p);
             NativeMemory.Free((void*)region);
         }
+    }
+
+    /// <summary>The newest record measures the wait, the return names the earlier present it waited for (Timing.blocked).</summary>
+    internal static (ulong Id, ulong At)? BlockedReturn(Places g) {
+        var record = $"pacer.records[{g["pacer.presented"] & 63}]";
+        if (g["timing.returned"] is > 0 and var observations && g[$"{record}.wait"] >= 100_000 && g[$"{record}.waited"] == 0) {
+            var newest = $"timing.returns[{(observations - 1) & 63}]";
+            return (g[$"{newest}.id"], g[$"{newest}.at"]);
+        }
+        return null;
     }
 
     /// <summary>Whether the frame's present is known to have taken effect one refresh after the present before it, by times of one source.</summary>
@@ -581,12 +604,11 @@ public static unsafe class GpuLinuxLaws {
         var region = Region((0, 0), (0, 0), true);
         try {
             Assert.Equal(0L, s.Prepare(p, bytes.Length), "prepare: pipelines for the resource's format and the screen's, the resource allocated in its alias group");
-            Assert.Equal(1u, *(uint*)(s.Gpu + 16384 + 24), "one frame allocation, for alias group 0, in program slot 0");
-            Assert.Equal(16L, s.Os.Gpu("offscreen", s.Os.Table, s.Gpu, 256, 256), "an offscreen target");
-            Assert.Equal(16L, s.Os.Gpu("begin_view", s.Os.Table, s.Gpu), "begin_view");
-            Assert.Equal(0L, s.Os.Gpu("execute", s.Os.Table, s.Gpu, 0, region, 7 << 16, 16), "execute");
-            Assert.Equal(0L, s.Os.Gpu("copy_resource", s.Os.Table, s.Gpu, 0, 0, Planted("copy") ? Access.None : Access.ColorWrite), "copy_resource");
-            var px = (nint)s.Os.Gpu("end_view", s.Os.Table, s.Gpu);
+            Assert.Equal(1UL, s.Gpu["drawing.programs[0].groups"], "one frame allocation, for alias group 0, in program slot 0");
+            Assert.Equal(1L, s.In("Drawing", "offscreen", s.Device, s.Drawing, 256, 256) & 1, "an offscreen target");
+            Assert.Equal(0L, s.View(region, 7 << 16), "execute");
+            Assert.Equal(1L, s.In("Drawing", "copy_resource", s.Device, s.Drawing, 0, 0, Planted("copy") ? Access.None : Access.ColorWrite) & 1, "copy_resource");
+            var px = s.EndView();
             Assert.True(px != 0, "end_view");
             var res = new ReadOnlySpan<byte>((void*)(px + 256 * 256 * 4), 64 * 64 * 4).ToArray();
             void Near(byte[] rgb, double x, double y, string what) {
@@ -597,7 +619,7 @@ public static unsafe class GpuLinuxLaws {
             Near([255, 0, 0], -0.8, -0.8, "the first pass's clear");
             Near([0, 255, 0], 0, -1 / 12.0, "the first pass's triangle, kept by the second pass's load");
             Near([0, 0, 255], 0.5, 0.5 - 1 / 12.0, "the second pass's triangle");
-            Console.WriteLine($"resource-barriers: a 64 x 64 frame resource drawn by two passes across a color-write barrier, read back on {s.Device}");
+            Console.WriteLine($"resource-barriers: a 64 x 64 frame resource drawn by two passes across a color-write barrier, read back on {Session.Named}");
         } finally {
             NativeMemory.Free((void*)p);
             NativeMemory.Free((void*)region);
@@ -717,7 +739,7 @@ public static unsafe class GpuLinuxLaws {
                 longest = Math.Max(longest, (t - at) * 1000.0 / Stopwatch.Frequency);
                 at = t;
             }
-            var frames = *(ulong*)(area + 4096 + 192);
+            var frames = new Places(area, new Layouts(os.Compiled, "Frames", "Area"))["gpu.frames"];
             Volatile.Write(ref pumping, false);
             Assert.True(helpers[1].Join(5000), "the platform pump ends");
             os.Frames("ended", area);                     // the frame thread is done
@@ -778,8 +800,9 @@ public static unsafe class GpuLinuxLaws {
             var helpers = new[] {
                 new Thread(() => {
                     var quitAsked = false;
+                    var quit = new Places(area, new Layouts(os.Compiled, "Frames", "Area"));
                     while (true) {
-                        if (!quitAsked && *(uint*)(area + 69632 + 4) != 0) {
+                        if (!quitAsked && quit["quit"] != 0) {
                             quitAsked = true;
                             held.Restart();
                             Thread.Sleep(Hold);          // the hook: a step that outlasts finish's bound
@@ -935,7 +958,7 @@ public static unsafe class GpuLinuxLaws {
     /// handover frame by 40 ms or more, which misses vblanks and is reported, not failed here. MangoHud's
     /// layer frees a swapchain's state in vkDestroySwapchainKHR while its acquire and present hooks on another thread may
     /// still use it, which Vulkan allows; gpu's worker destroys a retired swapchain only while the frame thread is between
-    /// presents (src/gpu/gpu.puck, the gate word).
+    /// presents (src/gpu/swapchains.puck, Gate).
     /// </summary>
     [Law("gpu-linux/mangohud-replace", Slow = true, Within = 180)]   // eight child runs of six seconds each
     public static void MangoHudReplace() {
@@ -961,7 +984,7 @@ public static unsafe class GpuLinuxLaws {
     /// <summary>
     /// FRM02 (spec/frame.md §2): a pipeline whose driver reports a non-zero spill or scratch statistic is refused, the
     /// statistic logged by its name and value. Over a stand-in statistics table (VkPipelineExecutableStatisticKHR, 544
-    /// bytes each) handed to the gpu module's check: the statistic among zeroed others and NVIDIA's spill-free
+    /// bytes each) handed to Drawing's check: the statistic among zeroed others and NVIDIA's spill-free
     /// Local Memory Size is the one refused, and the line names the pass, the device, the statistic and its value.
     /// </summary>
     static void Refuses(string statistic, uint format, ulong value) {
@@ -988,7 +1011,7 @@ public static unsafe class GpuLinuxLaws {
                 *(uint*)(st + 528) = stats[i].Format;
                 *(ulong*)(st + 536) = stats[i].Value;
             }
-            return os.Gpu("refused_statistics", os.Table, table, stats.Length, pass, named);
+            return os.In("Drawing", "refused_statistics", os.Table, table, stats.Length, pass, named);
         } finally {
             NativeMemory.Free((void*)table);
             NativeMemory.Free((void*)named);

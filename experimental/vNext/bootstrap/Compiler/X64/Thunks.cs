@@ -15,10 +15,10 @@ public static class Thunks {
     public static Symbol Outbound(Signature s) => new(SymbolKind.Function, $"out {s.Text}");
     public static Symbol Inbound(string function) => new(SymbolKind.Function, $"in {function}");
 
-    static Spot At(Place p, Mem stack) => p.Kind switch {
+    static Spot At(Place p, bool incoming) => p.Kind switch {
         PlaceKind.Gpr => Spot.Of((Gpr)p.Number),
         PlaceKind.Xmm => Spot.Of((Xmm)p.Number),
-        _ => Spot.At(stack with { Disp = stack.Disp + 8 * p.Number }),
+        _ => Spot.At(Frame.Argument(p.Number, incoming)),
     };
 
     /// <summary>Brings a value a foreign ABI left with unknown upper bits to its 64-bit form.</summary>
@@ -41,11 +41,11 @@ public static class Thunks {
         var win = s.Convention == Convention.Win64;
         // At the call, Win64's fifth argument is at [rsp + 32], above the shadow space it always has; System V's seventh at [rsp].
         var stacked = Places.Stacked(to);
-        var bytes = (8 * (win ? Math.Max(4, stacked) : stacked) + 15) / 16 * 16;
+        var bytes = Frame.Aligned(8L * (win ? Math.Max(4, stacked) : stacked));
         frame.Link();
         frame.Take(bytes);
         frame.End();
-        ParallelMove.Emit(a, s.Args.Select((_, i) => (At(to[i], new Mem(Gpr.Rsp, 0)), At(from[i], new Mem(Gpr.Rbp, 16)))));
+        ParallelMove.Emit(a, s.Args.Select((_, i) => (At(to[i], false), At(from[i], true))));
         a.ZeroUpper();
         if (s.Variadic && !win) {
             a.Move(Gpr.Rax, (ulong)Abi.VectorRegisters(s.Args));
@@ -74,13 +74,14 @@ public static class Thunks {
         var win = convention == Convention.Win64;
         var from = Places.Arguments(convention, args);
         var to = Places.Arguments(Convention.Puck, args);
-        var outgoing = (8 * Places.Stacked(to) + 15) / 16 * 16;
+        var outgoing = Frame.Aligned(8L * Places.Stacked(to));
         frame.Link();
         if (win) {
             frame.Push(Gpr.Rdi);
             frame.Push(Gpr.Rsi);
         }
-        var bytes = outgoing + (win ? 160 : 0) + 16;
+        var saved = win ? 16 : 0;  // rdi and rsi
+        var bytes = Frame.Aligned((long)outgoing + saved + (win ? 160 : 0) + 16) - saved;
         frame.Take(bytes);
         if (win) {
             for (var i = 0; i < 10; i++) {
@@ -92,7 +93,7 @@ public static class Thunks {
         a.SaveControl(control);
         a.Store(control with { Disp = control.Disp + 4 }, (int)Control, 4);
         a.LoadControl(control with { Disp = control.Disp + 4 });
-        ParallelMove.Emit(a, args.Select((_, i) => (At(to[i], new Mem(Gpr.Rsp, 0)), At(from[i], new Mem(Gpr.Rbp, 16)))));
+        ParallelMove.Emit(a, args.Select((_, i) => (At(to[i], false), At(from[i], true))));
         for (var i = 0; i < args.Count; i++) {
             if (args[i] == AbiType.F32) {
                 continue;
@@ -100,9 +101,10 @@ public static class Thunks {
             if (to[i].Kind == PlaceKind.Gpr) {
                 Extend(a, (Gpr)to[i].Number, args[i]);
             } else {
-                a.Load(Gpr.Rax, new Mem(Gpr.Rsp, 8 * to[i].Number));
+                var slot = Frame.Argument(to[i].Number, false);
+                a.Load(Gpr.Rax, slot);
                 Extend(a, Gpr.Rax, args[i]);
-                a.Store(new Mem(Gpr.Rsp, 8 * to[i].Number), Gpr.Rax, 8);
+                a.Store(slot, Gpr.Rax, 8);
             }
         }
         a.Call(new Symbol(SymbolKind.Function, function));
@@ -121,7 +123,7 @@ public static class Thunks {
         a.Pop(Gpr.Rbp);
         var end = a.Position;
         a.Return();
-        return Finish(Inbound(function).Name, a, frame, 16 + (win ? 16 : 0) + bytes, [function], end);
+        return Finish(Inbound(function).Name, a, frame, 16 + saved + bytes, [function], end);
     }
 
     /// <summary>

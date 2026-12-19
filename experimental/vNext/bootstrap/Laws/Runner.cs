@@ -66,6 +66,9 @@ public static class Runner {
     /// <c>--require prefix</c> demands that selected laws under that prefix exist and run.
     /// <c>--memory</c> also prints what each law and fixture took and kept, beside its bounds.
     /// <c>--list</c> prints the names only.
+    /// <c>--first-failure</c> ends the run with the first law that fails, which is all that planting asks.
+    /// <c>--again name seed</c> runs a random law's programs of one seed, and <c>--soak minutes [name ...]</c> new ones until the time is up (Seeds.cs).
+    /// <c>--plant [--jobs n] [--retry] [word ...]</c> says which small bugs the laws notice (Planting.cs).
     /// <c>--write-vectors</c> rewrites the generated positive vectors under spec/vectors (see Vectors.cs).
     /// </summary>
     public static int Main(string[] args) {
@@ -75,6 +78,11 @@ public static class Runner {
             return 0;
         }
         _ = Scratch.Run;  // before any law, and before the lists of laws, so nothing finds the machine's temporary directory
+        switch (args) {
+            case ["--again", var law, var seed]: return Seeds.RunAgain(law, seed);
+            case ["--soak", var minutes, .. var names]: return Seeds.Soak(minutes, names);
+            case ["--plant", .. var what]: return Planting.Run(what);
+        }
         return Run(args, Discover(), Console.Out);
     }
 
@@ -93,16 +101,20 @@ public static class Runner {
         meter ??= Meter.Own;
         var fast = false;
         var list = false;
+        var first = false;
         var figures = false;
         var filters = new List<string>();
         var named = new List<string>();
         var required = new List<string>();
+        var without = new List<string>();
         for (var i = 0; i < args.Length; i++) {
             var arg = args[i];
             if (arg == "--fast") {
                 fast = true;
             } else if (arg == "--list") {
                 list = true;
+            } else if (arg == "--first-failure") {
+                first = true;
             } else if (arg == "--memory") {
                 figures = true;
             } else if (arg == "--require") {
@@ -111,6 +123,8 @@ public static class Runner {
                     return 1;
                 }
                 required.Add(args[i]);
+            } else if (arg == "--without" && i + 1 < args.Length) {
+                without.Add(args[++i]);
             } else if (arg == "--law") {
                 if (++i == args.Length || !discovered.Any(l => l.Name == args[i])) {
                     output.WriteLine($"FAIL --law needs a law's whole name{(i < args.Length ? $", and none is '{args[i]}'" : "")}; run with --list to see the names");
@@ -118,7 +132,7 @@ public static class Runner {
                 }
                 named.Add(args[i]);
             } else if (arg.StartsWith("--", StringComparison.Ordinal)) {
-                output.WriteLine($"FAIL unexpected option {arg}; use --fast, --list, --memory, --law name, --require prefix or --write-vectors alone");
+                output.WriteLine($"FAIL unexpected option {arg}; use --fast, --list, --memory, --first-failure, --law name, --without prefix, --require prefix or --write-vectors alone");
                 return 1;
             } else {
                 filters.Add(arg);
@@ -126,6 +140,7 @@ public static class Runner {
         }
         var laws = discovered
             .Where(l => (filters.Count == 0 && named.Count == 0) || named.Contains(l.Name) || filters.Any(f => l.Name.Contains(f, StringComparison.Ordinal)))
+            .Where(l => !without.Any(w => l.Name.StartsWith(w, StringComparison.Ordinal)))
             .OrderBy(l => l.Name, StringComparer.Ordinal)
             .ToList();
         var duplicate = laws.GroupBy(l => l.Name).FirstOrDefault(g => g.Count() > 1);
@@ -158,6 +173,9 @@ public static class Runner {
         var (floor, largest) = (start, (Name: "none", Took: 0L, Most));
         static long MiB(long bytes) => bytes + (1 << 19) >> 20;
         foreach (var law in laws) {
+            if (first && failed > 0) {
+                break;
+            }
             var mustRun = required.Any(p => law.Name.StartsWith(p, StringComparison.Ordinal));
             if (fast && law.Slow && !mustRun) {
                 skipped++;
@@ -201,6 +219,11 @@ public static class Runner {
                 }
                 if (thrown is not null) {
                     System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(thrown);
+                }
+                // Planting runs several of these at once, and what it asks is what the laws make of a bug, not of the collector.
+                if (Planting.Asks) {
+                    (took, left, aside) = (0, 0, 0);
+                    known = meter.Fixtures.Count;
                 }
                 if (took > (long)law.Bound << 20) {
                     throw new LawFailure($"it took {MiB(took)} MiB above the {MiB(began)} it began with, and its bound is {law.Bound}; bound what it makes, or give it a larger Most and say why");

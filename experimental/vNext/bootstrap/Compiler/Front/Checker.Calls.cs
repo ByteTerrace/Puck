@@ -331,7 +331,7 @@ public sealed partial class Checker {
                 var bytes = Whole(first, "a buffer's size");
                 Node(s.Span, "it takes the address of a buffer");
                 if (bytes > 1 << 20) {
-                    return Bad("R008", first.Span, $"a buffer of {bytes} bytes is over 1048576, the most one function's frame holds; reserve it from a pool", Replace(first.Span, "1048576"));
+                    return Bad("R008", first.Span, $"a buffer of {bytes} bytes is over 1048576, the most one stack buffer holds; reserve it from a pool", Replace(first.Span, "1048576"));
                 }
                 return bytes is null ? UnknownValue : new Buffer((int)bytes.Value);
             }

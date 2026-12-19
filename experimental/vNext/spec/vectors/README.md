@@ -254,7 +254,7 @@ Of [plan.md](../plan.md): a table, and the laws of what the compiler makes.
 |---|---|---|
 | `names.txt` | every line | The names puckc gives its fixtures' products (spec/plan.md §1), the same on every OS and in every checkout. |
 
-Laws beside one for each file: `products/added-field`, `products/budget`, `products/colour-edit`, `products/dispatch`, `products/elf-runs`, `products/executable`, `products/form-a-edits`, `products/host`, `products/image`, `products/import-aliases`, `products/imports`, `products/key-ignores-path`, `products/lineage`, `products/link-subsystem`, `products/link-windows`, `products/migrate-cache-layout`, `products/migrate-needs-predecessor`, `products/migrate-two-layouts`, `products/migrate-unused`, `products/migrate-widens`, `products/names-are-content`, `products/native-module`, `products/node-migrates`, `products/node-names-are-content`, `products/node-resumes`, `products/node-table`, `products/plan-node-linux`, `products/plan-node-win`, `products/plan-slice`, `products/plan-slice-color`, `products/plan-slice-constant`, `products/plan-slice-spin`, `products/rebuilds-one-module`, `products/shaders`, `products/shared-import`, `products/start-name`, `products/type-change`.
+Laws beside one for each file: `products/added-field`, `products/budget`, `products/colour-edit`, `products/dispatch`, `products/elf-runs`, `products/executable`, `products/form-a-edits`, `products/host`, `products/image`, `products/import-aliases`, `products/imports`, `products/key-ignores-path`, `products/lineage`, `products/link-subsystem`, `products/link-windows`, `products/migrate-cache-layout`, `products/migrate-needs-predecessor`, `products/migrate-two-layouts`, `products/migrate-unused`, `products/migrate-widens`, `products/names-are-content`, `products/native-module`, `products/node-migrates`, `products/node-names-are-content`, `products/node-resumes`, `products/node-table`, `products/one-symbol-two-libraries`, `products/plan-node-linux`, `products/plan-node-win`, `products/plan-slice`, `products/plan-slice-color`, `products/plan-slice-constant`, `products/plan-slice-spin`, `products/rebuilds-one-module`, `products/shaders`, `products/shared-import`, `products/start-name`, `products/type-change`.
 
 ### frame
 
@@ -280,6 +280,14 @@ Of [frame.md](../frame.md): a recorded table: one device's present timing report
 | Vector | Expect | Shows |
 |---|---|---|
 | `turing-dwm.txt` | every line | IMAGE_FIRST_PIXEL_OUT reports as an RTX 2060 (Turing, driver 621.47) gave them for a window under DWM, recorded by gpu-win/present's first session at fd31ddd513 on 2026-12-18: Windows 11 Pro 10.0.26300, Dell S2722DGM at 2560x1440 on a 60 Hz desktop (165 Hz panel), NVIDIA's global profile with G-SYNC on for fullscreen and windowed; the surface said fixed. |
+
+### calls
+
+Of [frame.md](../frame.md): a recording: what the engine asks of Vulkan over a stand-in for the driver.
+
+| Vector | Expect | Shows |
+|---|---|---|
+| `sessions.txt` | every line | What the engine asks of Vulkan in six sessions over a stand-in for the driver, call for call (src/gpu, src/node/frames.puck). |
 
 ### budget
 

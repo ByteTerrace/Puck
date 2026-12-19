@@ -90,8 +90,8 @@ public static unsafe class BitLaws {
     }
 
     /// <summary>
-    /// The instructions of a leaf that holds nothing but rorx (C4, map 3, F2, F0 with its immediate), 64-bit xor and mov between
-    /// registers, and ret (Intel SDM); anything else is named by its bytes.
+    /// The instructions of a leaf that holds nothing but rorx (C4, map 3, F2, F0 with its immediate), xor and mov between registers of 64
+    /// bits or of 32, and ret (Intel SDM); anything else is named by its bytes.
     /// </summary>
     static List<string> Instructions(byte[] code) {
         var found = new List<string>();
@@ -100,6 +100,8 @@ public static unsafe class BitLaws {
                 [0xC4, var map, var pre, 0xF0, >= 0xC0, var count, ..] when (map & 31) == 3 && (pre & 0x7F) == 0x7B => ($"rorx {count}", 6),
                 [0x48 or 0x49 or 0x4C or 0x4D, 0x33, >= 0xC0, ..] => ("xor", 3),
                 [0x48 or 0x49 or 0x4C or 0x4D, 0x8B, >= 0xC0, ..] => ("mov", 3),
+                [>= 0x40 and <= 0x47, 0x33, >= 0xC0, ..] => ("xor", 3),
+                [0x33, >= 0xC0, ..] => ("xor", 2),
                 [0xC3] => ("ret", 1),
                 var rest => (Convert.ToHexString(rest), rest.Length),
             };
