@@ -1444,7 +1444,7 @@ export fn run(host: Host, node: &State, boot: ptr) -> u32 {
         starting = 0
       } else { next = min(next, proven) }
     }
-    next = min(next, save_play(host, &node, now, next))
+    next = min(next, save_play(host, &node, now))
     host.quiescent()
     // The turn's ticks took time, so the clock is read again: from the turn's own start, the wait would end late by all of it.
     let done = host.now_ns()
@@ -1515,9 +1515,9 @@ fn ring_saver(host: Host, node: &State) {
 }
 
 // Between ticks copy the world due longest. While the saver owns the copy it also owns saved, unsaved and from.
-fn save_play(host: Host, node: &State, now: u64, next: u64) -> u64 {
+fn save_play(host: Host, node: &State, now: u64) -> u64 {
   if add(u32, address(node.saver.word), 0) != 0 { return never }  // the saver rings when done
-  let room = node.saver.room
+  let room = add(u64, address(node.saver.room), 0)
   if room == 0 { return never }
   var at = never
   var pick: u32 = 0
@@ -1531,8 +1531,6 @@ fn save_play(host: Host, node: &State, now: u64, next: u64) -> u64 {
     }
   }
   if at > now { return at }
-  // A tick that is due next is not late for a copy, unless there is never a moment free.
-  if next != never and next < sat(now + 1000000) and wrap(now - at) < save_every / 4 { return never }
   copied(host, &node, &node.worlds[min(pick, worlds_most - 1)], min(pick, worlds_most - 1), now)
   return never
 }
