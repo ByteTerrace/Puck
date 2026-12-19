@@ -140,9 +140,9 @@ of private bytes on the 4070 through device creation and one pipeline: that is t
 | `BUD03` | `world '{world}''s tick needs {ops} operations, {ns} ns at {ns per op} ns/op on {profile}, over its {target} ns target; simplify the tick or raise the target` |
 | `BUD04` | `node pool '{pool}' has {free} of {size} bytes free and the update needs {need}; retire a plan or raise the node's pool at the next start` |
 | `BUD05` | `on {device}, the driver needs {actual} bytes for the plan's resources at their maximum extents, over the declared {declared}; raise 'budget gpu' or lower an extent` |
-| `BUD06` | `the budget section is {problem}; recompose the plan` |
+| `BUD06` | `the budget section is a world plan's with node pools; recompose the plan` |
 
 ## Vectors
 
-Law `budget/swap`: what stands during a swap between plans whose inputs differ in size. Law `budget/need`: the CPU need and the largest `TickInput` of the slice's plans (first, and after an edit), and
-`BUD01`. The budget section's bytes are in every plan vector (`spec/vectors/plan/`), its needs among their values.
+[Laws](vectors/README.md#budget) alone: the CPU need and the largest `TickInput` of the slice's plans, first and after an edit, what stands during a swap between
+plans whose inputs differ in size, and `BUD01`. The budget section's bytes are in every [plan vector](vectors/README.md#plan), its needs among their values.

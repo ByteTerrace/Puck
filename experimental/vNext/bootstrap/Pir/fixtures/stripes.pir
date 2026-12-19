@@ -1,3 +1,4 @@
+# A loop that ends early in one half of the picture and at its bound in the other, its carried values drawn as colours.
 module stripes
 
 fn @stripe(%limit: u32, %start: u32) -> (vec2<u32>) effect pure {

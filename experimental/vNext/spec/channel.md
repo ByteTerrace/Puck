@@ -110,6 +110,5 @@ The server's refusals are HTTP statuses with the texts above; the message reader
 
 ## Vectors
 
-`spec/vectors/channel/*.hex` (hex, because HTTP lines end in CRLF): each endpoint's request and response, the long-poll
-and its `304`, a range and its `206`, the first head's `201`, the compare-and-swap's `200` and `412`, a build association fetch, a report post and
-a report read; refusals for `CHN01`–`CHN07`. The build association's text is `spec/vectors/release/build.txt`.
+[`channel/`](vectors/README.md#channel): each endpoint's request and response, and the refusals. They are hex because HTTP lines end in CRLF. The build association's text is
+`release/build.txt`.
