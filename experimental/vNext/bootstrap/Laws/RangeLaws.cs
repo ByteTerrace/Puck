@@ -1,0 +1,117 @@
+using System.Numerics;
+using Puck.Compiler;
+using Puck.Formats;
+using Puck.Pir;
+using Range = Puck.Compiler.Range;
+
+namespace Puck.Laws;
+
+/// <summary>
+/// The checker's rules for what a range becomes (spec/lang.md §4), each against every value its operands may have: a rule that leaves one
+/// out would let an index or a sum pass that is not in range. Small intervals are tried whole, so the laws are proofs there.
+/// </summary>
+public static class RangeLaws {
+    const int Least = -5, Most = 6;
+
+    /// <summary>Every interval between the two ends, and again without zero where it holds zero and more.</summary>
+    static IEnumerable<Range> Intervals(int least, int most) =>
+        from low in Enumerable.Range(least, most - least + 1)
+        from high in Enumerable.Range(low, most - low + 1)
+        from bare in low <= 0 && high >= 0 && low < high ? new[] { false, true } : [false]
+        select new Range(low, high, bare);
+
+    static IEnumerable<BigInteger> Members(Range r) {
+        for (var v = r.Low; v <= r.High; v++) {
+            if (!(r.NotZero && v.IsZero)) {
+                yield return v;
+            }
+        }
+    }
+
+    static bool Holds(Range r, BigInteger v) => v >= r.Low && v <= r.High && !(r.NotZero && v.IsZero);
+
+    /// <summary>How many results of a rule hold, and how many of its bounds some value reaches.</summary>
+    sealed class Tally {
+        readonly SortedDictionary<string, (int Rules, int Low, int High)> tallies = new(StringComparer.Ordinal);
+        public void Add(string name, Range made, BigInteger least, BigInteger most) =>
+            tallies[name] = tallies.GetValueOrDefault(name) is var t ? (t.Rules + 1, t.Low + (least == made.Low ? 1 : 0), t.High + (most == made.High ? 1 : 0)) : default;
+        public override string ToString() => string.Join(", ", tallies.Select(t => $"{t.Key} {100 * t.Value.Low / t.Value.Rules}/{100 * t.Value.High / t.Value.Rules}"));
+    }
+
+    [Law("front/ranges-hold")]
+    public static void Integers() {
+        var tally = new Tally();
+        var all = Intervals(Least, Most).ToList();
+        foreach (var op in Enum.GetValues<Arith>().Where(o => o is not (Arith.Rotl or Arith.Rotr))) {
+            var seconds = op is Arith.Shl or Arith.Shr ? [.. Intervals(0, 4)] : all;
+            foreach (var a in all) {
+                foreach (var b in seconds.Where(b => op is not (Arith.Div or Arith.Rem) || b.ExcludesZero)) {
+                    var made = Range.Arith(op, a, b);
+                    BigInteger? least = null, most = null;
+                    foreach (var x in Members(a)) {
+                        foreach (var y in Members(b)) {
+                            var v = op switch {
+                                Arith.Add => x + y, Arith.Sub => x - y, Arith.Mul => x * y, Arith.Div => BigInteger.Divide(x, y), Arith.Rem => BigInteger.Remainder(x, y), Arith.Min => BigInteger.Min(x, y), Arith.Max => BigInteger.Max(x, y),
+                                Arith.And => x & y, Arith.Or => x | y, Arith.Xor => x ^ y, Arith.Shl => x << (int)y, _ => x >> (int)y,
+                            };
+                            if (!Holds(made, v)) {
+                                throw new LawFailure($"{op} of {a} and {b} is believed to be {made}, and {x} and {y} give {v}");
+                            }
+                            (least, most) = (least is { } l && l <= v ? l : v, most is { } m && m >= v ? m : v);
+                        }
+                    }
+                    if (made != Range.Any) {
+                        tally.Add(op.ToString().ToLowerInvariant(), made, least!.Value, most!.Value);
+                    }
+                }
+            }
+        }
+        Console.WriteLine($"front/ranges-hold: {all.Count} intervals by {all.Count}; the share of low and high bounds that some value reaches: {tally}");
+    }
+
+    [Law("front/ranges-join")]
+    public static void Joins() {
+        var all = Intervals(Least, Most).ToList();
+        foreach (var a in all) {
+            Assert.Equal(!Members(a).Contains(0), a.ExcludesZero, $"{a} excludes zero");
+            Assert.True(Members(a).Where(v => v != 0).All(v => Holds(a.Without0(), v)) && a.Without0().ExcludesZero, $"{a} without zero is {a.Without0()}");
+            foreach (var b in all) {
+                Assert.True(Members(a).Concat(Members(b)).All(v => Holds(a.Join(b), v)), $"{a} or {b} is {a.Join(b)}");
+                Assert.True(Members(a).Where(v => Holds(b, v)).All(v => Holds(a.Meet(b), v)), $"{a} and {b} is {a.Meet(b)}");
+                Assert.Equal(a.Low >= b.Low && a.High <= b.High, a.Within(b), $"{a} within {b}");
+                if (b is { NotZero: false } && b.Low <= 0 && b.High > 0) {  // as every type's limits are
+                    Assert.True(Members(a).All(v => Holds(a.Saturate(b), BigInteger.Clamp(v, b.Low, b.High))), $"{a} saturated to {b} is {a.Saturate(b)}");
+                }
+            }
+        }
+    }
+
+    /// <summary>Fixed values by their raw ones: around every place where a result rounds, changes its sign or saturates.</summary>
+    [Law("front/ranges-fixed")]
+    public static void Fixeds() {
+        foreach (var type in new[] { FixedType.Fixed32, FixedType.Fixed }) {
+            var top = Formats.Fixed.Max(type);
+            long[] points = [-top, 1 - top, -(top >> 8), -65537, -65536, -32768, -3, -1, 0, 1, 2, 32768, 65536, 98304, top >> 8, top - 1, top];
+            var all = (from i in Enumerable.Range(0, points.Length) from j in Enumerable.Range(i, points.Length - i) select (Range: new Range(points[i], points[j]), From: i, To: j)).ToList();
+            foreach (var op in new[] { Arith.Add, Arith.Sub, Arith.Mul, Arith.Div, Arith.Min, Arith.Max }) {
+                foreach (var a in all) {
+                    foreach (var b in all.Where(b => op != Arith.Div || b.Range.ExcludesZero)) {
+                        var made = Range.Fixed(op, type, a.Range, b.Range);
+                        for (var i = a.From; i <= a.To; i++) {
+                            for (var j = b.From; j <= b.To; j++) {
+                                var (x, y) = (points[i], points[j]);
+                                var v = op switch {
+                                    Arith.Add => Formats.Fixed.Add(type, x, y), Arith.Sub => Formats.Fixed.Sub(type, x, y), Arith.Mul => Formats.Fixed.Mul(type, x, y), Arith.Div => Formats.Fixed.Div(type, x, y),
+                                    Arith.Min => Math.Min(x, y), _ => Math.Max(x, y),
+                                };
+                                if (!Holds(made, v)) {
+                                    throw new LawFailure($"{op} of {type} {a.Range} and {b.Range} is believed to be {made}, and {x} and {y} give {v}");
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

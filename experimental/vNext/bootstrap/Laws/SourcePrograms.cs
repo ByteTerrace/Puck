@@ -1,3 +1,4 @@
+using System.Numerics;
 using System.Text;
 using Puck.Compiler;
 using Puck.Formats;
@@ -12,7 +13,8 @@ namespace Puck.Laws;
 /// </summary>
 public static class SourcePrograms {
     sealed class Generator(Random rng) {
-        static readonly string[] Types = ["i32", "u32", "u8", "i64", "u64", "i128", "u128", "fixed", "bool"];
+        static readonly string[] Whole = ["i8", "i16", "i32", "i64", "i128", "u8", "u16", "u32", "u64", "u128"];
+        static readonly string[] Types = [.. Whole, "i32", "u32", "i64", "u64", "fixed", "fixed", "fixed32", "bool"];
         readonly StringBuilder sb = new();
         readonly List<(string Name, string Type, bool Mutable)> scope = [];
         int next, depth, loops;
@@ -26,7 +28,8 @@ public static class SourcePrograms {
             var have = scope.Where(v => v.Type == type).Select(v => v.Name).ToList();
             if (deep <= 0 || rng.Next(5) == 0) {
                 return have.Count > 0 && rng.Next(4) != 0 ? have[rng.Next(have.Count)] : type switch {
-                    "bool" => Pick("true", "false"), "fixed" => Pick("0.5", "-2", "0", "3.25", "1000"), "u8" => Pick("0", "1", "7", "255"),
+                    "bool" => Pick("true", "false"), "fixed" or "fixed32" => Pick("0.5", "-2", "0", "3.25", "1000"), "u8" => Pick("0", "1", "7", "255"),
+                    "i8" => Pick("0", "1", "-1", "5", "-128", "127"), "i16" => Pick("0", "1", "-1", "300", "-32768", "32767"), "u16" => Pick("0", "1", "255", "65535"),
                     "u32" => Pick("0", "1", "3", "31", "4000000000"), "u64" => Pick("0", "1", "63", "18446744073709551615"),
                     "u128" => Pick("0", "1", "64", "18446744073709551616", "340282366920938463463374607431768211455"), "i128" => Pick("0", "-1", "64", "-18446744073709551616", "170141183460469231731687303715884105727"), _ => Pick("0", "1", "-1", "5", "-2147483647", "2147483647"),
                 };
@@ -39,19 +42,26 @@ public static class SourcePrograms {
                 "bool" => rng.Next(5) switch {
                     4 => $"add_carry({V("u64")}, {V("u64")}, {V("bool")}).carry",
                     0 => $"({V("bool")} and {V("bool")})", 1 => $"({V("bool")} or {V("bool")})", 2 => $"(not {V("bool")})",
-                    _ => Pick("i32", "u32", "i64", "fixed", "u8", "u128", "i128") is var t ? $"({V(t)} {Pick("<", "<=", ">", ">=", "==", "!=")} {V(t)})" : "",
+                    _ => Pick([.. Whole, "i32", "u32", "fixed", "fixed", "fixed32"]) is var t ? $"({V(t)} {Pick("<", "<=", ">", ">=", "==", "!=")} {V(t)})" : "",
                 },
-                "fixed" => rng.Next(6) switch {
-                    0 => $"clamp({V("fixed")}, -4, 4)", 1 => $"({V("fixed")} / {V("fixed")})", 2 => $"fixed({V(Pick("i32", "u8", "i64", "i128"))})", 3 => $"abs({V("fixed")})",
-                    4 => $"(if {V("bool")} then {V("fixed")} else {V("fixed")})", _ => $"({V("fixed")} {Pick("+", "-", "*")} {V("fixed")})",
+                "fixed" => rng.Next(10) switch {
+                    0 => $"clamp({V("fixed")}, -4, 4)", 1 => $"({V("fixed")} / {V("fixed")})", 2 => $"fixed({V(Pick(Whole))})", 3 => $"abs({V("fixed")})",
+                    4 => $"(if {V("bool")} then {V("fixed")} else {V("fixed")})", 5 => $"{Pick("min", "max")}({V("fixed")}, {V("fixed")})", 6 => $"(-{V("fixed")})", 7 => $"wide({V("fixed32")})",
+                    _ => $"({V("fixed")} {Pick("+", "-", "*")} {V("fixed")})",
                 },
-                _ => rng.Next(13) switch {
+                // Nothing is computed in a fixed32: it is widened first (T005).
+                "fixed32" => rng.Next(6) switch {
+                    0 => $"clamp({V("fixed32")}, -4, 4)", 1 => $"{Pick("min", "max")}({V("fixed32")}, {V("fixed32")})", 2 => $"(if {V("bool")} then {V("fixed32")} else {V("fixed32")})", 3 => $"abs({V("fixed32")})",
+                    _ => $"narrow({V("fixed")})",
+                },
+                _ => rng.Next(16) switch {
                     0 => $"({V(type)} / {V(type)})", 1 => $"({V(type)} % {V(type)})", 2 => $"({V(type)} {Pick("<<", ">>")} {V(type)})", 3 => $"({V(type)} {Pick("&", "|", "^")} {V(type)})",
                     4 => $"wrap({V(type)} {Pick("+", "-", "*")} {V(type)})", 5 => $"sat({V(type)} {Pick("+", "-", "*")} {V(type)})", 6 => $"{Pick("min", "max")}({V(type)}, {V(type)})",
                     7 => $"(if {V("bool")} then {V(type)} else {V(type)})", 8 when type == "i64" => $"{Pick("round", "floor")}({V("fixed")})", 8 when type == "u32" => $"primes[{V("u32")}]",
                     8 when type == "u128" => $"mul_wide({V("u64")}, {V("u64")})", 8 when type == "i128" => $"mul_wide({V("i64")}, {V("i64")})",
-                    8 when type == "u64" => rng.Next(2) == 0 ? $"sub_borrow({V("u64")}, {V("u64")}, {V("bool")}).difference" : $"{Pick("wrap", "sat")}(u64({V("u128")}))",
-                    9 when type != "i32" => $"{type}({V("i32")})", 10 when type != "u32" => $"sat({type}({V("u32")}))", 11 => $"clamp({V(type)}, 1, 100)",
+                    8 when type == "u64" => $"sub_borrow({V("u64")}, {V("u64")}, {V("bool")}).difference", 8 => $"sat({Pick("round", "floor")}({V("fixed")}))",
+                    9 or 10 => Pick([.. Whole.Where(w => w != type)]) is var from ? Pick($"{type}({V(from)})", $"wrap({type}({V(from)}))", $"sat({type}({V(from)}))") : "",
+                    11 => $"clamp({V(type)}, 1, 100)", 12 => $"clamp({V(type)}, {V(type)}, {V(type)})", 13 => type[0] == 'i' ? Pick($"abs({V(type)})", $"(-{V(type)})") : $"(~{V(type)})",
                     _ => $"({V(type)} {Pick("+", "-", "*")} {V(type)})",
                 },
             };
@@ -126,7 +136,7 @@ public static class SourcePrograms {
         }
 
         public string Program() {
-            (string Name, string Type)[] fields = [("a", "i32"), ("b", "u32"), ("c", "u8"), ("d", "i64"), ("x", "fixed"), ("y", "fixed"), ("w", "u128"), ("v", "i128"), ("on", "bool")];
+            var fields = Fields;
             void Code(string name) {
                 own = name;
                 scope.Clear();
@@ -147,6 +157,23 @@ public static class SourcePrograms {
         }
     }
 
+    static readonly (string Name, string Type)[] Fields = [("a", "i32"), ("b", "u32"), ("c", "u8"), ("d", "i64"), ("x", "fixed"), ("y", "fixed"), ("w", "u128"), ("v", "i128"), ("on", "bool"), ("h", "i16"), ("g", "fixed32")];
+
+    /// <summary>
+    /// What a field holds when the tick begins: a number the program itself names, or one beside it, for its conditions and bounds lie there;
+    /// an end of its type; or any.
+    /// </summary>
+    static BigInteger Start(Random rng, PType t, IReadOnlyList<BigInteger> said) {
+        var (low, high) = t.Kind == Kind.Bool ? (0, 1) : t.IsFixed ? (-Formats.Fixed.Max(t.Kind == Kind.Fixed ? FixedType.Fixed : FixedType.Fixed32), Formats.Fixed.Max(t.Kind == Kind.Fixed ? FixedType.Fixed : FixedType.Fixed32))
+            : (Int.MinOf(Enum.Parse<IntType>(t.Kind.ToString())), Int.MaxOf(Enum.Parse<IntType>(t.Kind.ToString())));
+        var v = rng.Next(5) switch {
+            0 => low, 1 => high,
+            2 or 3 when said.Count > 0 => (said[rng.Next(said.Count)] * (t.IsFixed ? 65536 : 1)) + rng.Next(-1, 2),
+            _ => ((new BigInteger(rng.NextInt64()) << 64) + rng.NextInt64()) * (rng.Next(2) == 0 ? 1 : -1) >> rng.Next(128 - Math.Min(127, t.Width), 128),
+        };
+        return BigInteger.Min(BigInteger.Max(v, low), high);
+    }
+
     /// <summary>A fact a condition proves stays in its arm: here the else arm never runs, and its facts are false outside it.</summary>
     [Law("front/facts-stay-in-their-arm")]
     public static void FactsStay() {
@@ -158,9 +185,11 @@ public static class SourcePrograms {
     }
 
     [Law("front/proofs-hold", Slow = true)]
-    public static void ProofsHold() => Check(100, 3);
+    public static void ProofsHold() => Console.WriteLine($"front/proofs-hold: {Check(100, 3)}");
 
-    public static unsafe void Check(int programs, int seed) {
+    /// <summary>The law's body with a count and a seed, so a longer run is one argument away.</summary>
+    public static unsafe Beliefs Check(int programs, int seed) {
+        var tried = new Beliefs();
         for (var p = 0; p < programs; p++) {
             var text = new Generator(new Random((seed * 100_003) + p)).Program();
             var first = text.Length;
@@ -180,19 +209,25 @@ public static class SourcePrograms {
             using var native = Native.Load(product.Pir!, ["tick"]);
             var inlined = Compiler.Inliner.Run(product.Pir!, ["tick"]);
             using var whole = Native.Load(inlined, ["tick"]);
+            // The same module with every range the checker believed put to the value itself (Lowering.Believed).
+            var (believed, beliefs) = Lowering.Believed(product.Symbol!);
             var rng = new Random(p);
+            List<BigInteger> said = [.. System.Text.RegularExpressions.Regex.Matches(text, "(?<![\\w.])-?\\d+(?![\\w.])").Select(m => BigInteger.Parse(m.Value))];
             for (var run = 0; run < 6; run++) {
                 var memory = new byte[(product.State.Size + 15) / 16 * 16];
-                BitConverter.GetBytes(run < 2 ? (UInt128)run : new UInt128((ulong)rng.NextInt64(), (ulong)rng.NextInt64()) >> rng.Next(127)).CopyTo(memory, product.State.Locate("w").Offset);
-                BitConverter.GetBytes(run == 0 ? 0 : run == 1 ? Int128.MinValue : new Int128((ulong)rng.NextInt64() << rng.Next(2), (ulong)rng.NextInt64()) >> rng.Next(127)).CopyTo(memory, product.State.Locate("v").Offset);
-                BitConverter.GetBytes(run < 2 ? run : rng.Next() - rng.Next()).CopyTo(memory, product.State.Locate("a").Offset);
-                BitConverter.GetBytes(run < 2 ? (uint)run : (uint)rng.NextInt64() >> rng.Next(32)).CopyTo(memory, product.State.Locate("b").Offset);
-                memory[product.State.Locate("c").Offset] = (byte)(run == 0 ? 0 : rng.Next(256));
-                BitConverter.GetBytes(run == 0 ? 0 : run == 1 ? long.MinValue : rng.NextInt64() >> rng.Next(64)).CopyTo(memory, product.State.Locate("d").Offset);
-                BitConverter.GetBytes(run == 0 ? 0 : run == 1 ? -long.MaxValue : rng.NextInt64(-1L << 40, 1L << 40)).CopyTo(memory, product.State.Locate("x").Offset);
-                BitConverter.GetBytes(run == 0 ? 0 : rng.NextInt64(-200_000, 200_000)).CopyTo(memory, product.State.Locate("y").Offset);
-                memory[product.State.Locate("on").Offset] = (byte)rng.Next(2);
-                var (machine, other, third) = ((byte[])memory.Clone(), (byte[])memory.Clone(), (byte[])memory.Clone());
+                foreach (var (name, type) in Fields) {
+                    var t = type == "bool" ? PType.Bool : PType.Of(Enum.Parse<Kind>(type, true));
+                    var bits = run == 0 ? 0 : Literals.Bits(t, Start(rng, t, said));
+                    for (var i = 0; i < t.Width / 8; i++) {
+                        memory[product.State.Locate(name).Offset + i] = (byte)(bits >> (8 * i));
+                    }
+                }
+                var (machine, other, third, again) = ((byte[])memory.Clone(), (byte[])memory.Clone(), (byte[])memory.Clone(), (byte[])memory.Clone());
+                try {
+                    new Interpreter(believed, again) { Tried = (f, v) => { if (beliefs.TryGetValue(f, out var e)) { tried.Add(e, v); } } }.Call("tick", [0], [0]);
+                } catch (Refusal r) {
+                    throw new LawFailure($"program {p} of seed {seed}, run {run}: the checker believed a range that the value leaves: {r.Message}\n{text}");
+                }
                 foreach (var (pir, state) in new[] { (product.Pir!, memory), (inlined, other) }) {
                     try {
                         new Interpreter(pir, state).Call("tick", [0], [0]);
@@ -204,10 +239,12 @@ public static class SourcePrograms {
                     native.Call("tick", (nint)m, 0);
                     whole.Call("tick", (nint)w, 0);
                 }
+                Assert.Bytes(memory, again, $"program {p} of seed {seed}, run {run}: the state with every belief checked against without, in the interpreter\n{text}");
                 Assert.Bytes(memory, machine, $"program {p} of seed {seed}, run {run}: the code's state against the interpreter's\n{text}");
                 Assert.Bytes(memory, other, $"program {p} of seed {seed}, run {run}: the state with calls inlined against without, in the interpreter\n{text}");
                 Assert.Bytes(memory, third, $"program {p} of seed {seed}, run {run}: the inlined code's state against the interpreter's\n{text}");
             }
         }
+        return tried;
     }
 }

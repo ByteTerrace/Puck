@@ -45,6 +45,7 @@ public static class Runner {
     /// <c>--fast</c> reports and skips slow laws unless a required prefix covers them.
     /// <c>--require prefix</c> demands that selected laws under that prefix exist and run.
     /// <c>--list</c> prints the names only.
+    /// <c>--again name seed</c> runs a random law's programs of one seed, and <c>--soak minutes [name ...]</c> new ones until the time is up (Seeds.cs).
     /// <c>--write-vectors</c> rewrites the generated positive vectors under spec/vectors (see Vectors.cs).
     /// </summary>
     public static int Main(string[] args) {
@@ -54,6 +55,10 @@ public static class Runner {
             return 0;
         }
         _ = Scratch.Run;  // before any law, and before the lists of laws, so nothing finds the machine's temporary directory
+        switch (args) {
+            case ["--again", var law, var seed]: return Seeds.RunAgain(law, seed);
+            case ["--soak", var minutes, .. var names]: return Seeds.Soak(minutes, names);
+        }
         return Run(args, Discover(), Console.Out);
     }
 
