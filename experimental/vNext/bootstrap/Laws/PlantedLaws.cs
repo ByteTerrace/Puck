@@ -60,6 +60,23 @@ public static class PlantedLaws {
         }
     }
 
+    /// <summary>The last element of a table and of an array in memory is read and written, and the place after it, or one before the first, is refused (R005).</summary>
+    [Law("front/last-element")]
+    public static void LastElement() {
+        foreach (var (what, read) in new[] {
+            ("a table", "fn f(i: u32, j: i32, p: ptr) -> u32 { return small[INDEX] }"),
+            ("another module's table", "fn f(i: u32, j: i32, p: ptr) -> u32 { return Kit.small[INDEX] }"),
+            ("an array read in memory", "fn f(i: u32, j: i32, p: ptr) -> u32 { return Room(p).seats[INDEX] }"),
+            ("an array written in memory", "fn f(i: u32, j: i32, p: ptr) -> u32 {\n  Room(p).seats[INDEX] = 1\n  return 0\n}"),
+            ("an array's struct passed on", "fn g(one: &One) { one.n = 1 }\nfn f(i: u32, j: i32, p: ptr) -> u32 {\n  g(&Room(p).ones[INDEX])\n  return 0\n}"),
+        }) {
+            foreach (var (index, fits) in new[] { ("min(i, 2)", true), ("min(i, 3)", false), ("clamp(j, 0, 2)", true), ("clamp(j, 0, 3)", false), ("clamp(j, -1, 2)", false), ("2", true), ("3", false) }) {
+                var c = FrontLaws.Compile($"module Kit\nexport const small: [u32; 3] = (1, 2, 3)\n\nmodule M\nimport Kit\nconst small: [u32; 3] = (1, 2, 3)\nstruct One {{ n: u32 }}\nstruct Room {{ seats: [u32; 3] ones: [One; 3] }}\n{read.Replace("INDEX", index, StringComparison.Ordinal)}\n");
+                Assert.Equal(fits ? "" : "R005", string.Join(' ', c.Diagnostics.Select(d => d.Code)), $"{what} of three at [{index}]");
+            }
+        }
+    }
+
     /// <summary>
     /// A program that takes functions of one name from two libraries calls each through a slot of its own, and one function under two names
     /// through one. Windows knows a library by its name in any case, and Linux a symbol by its version.
