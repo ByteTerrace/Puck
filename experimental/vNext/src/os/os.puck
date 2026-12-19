@@ -1,0 +1,18 @@
+// The services of an OS (W2-B): what the node and the gpu module need from the platform, implemented once per platform by
+// its os module (src/os/linux, src/os/win). A platform interface: only its implementations declare fixed conventions and
+// load libraries (spec/abi.md §2, spec/lang.md §7).
+//
+// The event ring (spec/input.md §8) is where the platform thread puts raw device events for the node to read: a 64-byte
+// header (u32 capacity, a power of two; u32 0; u64 written, the count the platform has written; u64 read, the count the
+// node has read; the rest zero) and capacity events of 16 bytes: u16 kind, u16 code, u32 device, i32 value, u32 milliseconds.
+interface Os platform {
+  fn vulkan(host: Host) -> ptr
+  fn surface_extension() -> ptr
+  fn open(host: Host, os: ptr, width: u32, height: u32, title: ptr, length: u32) -> u32
+  fn surface(host: Host, os: ptr, instance: ptr, gipa: ptr) -> u64
+  fn pump(host: Host, os: ptr, ring: ptr) -> u32
+  fn size(os: ptr) -> u64
+  fn request_size(host: Host, os: ptr, width: u32, height: u32) -> u32
+  fn close(host: Host, os: ptr) -> u32
+  cost { operations 1048576, stack 512 KiB }
+}
