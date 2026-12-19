@@ -393,3 +393,4 @@ For example, `sat(round(old.pos))` rounds a fixed vector to whole numbers and sa
 | `W001` `W002` `W003` `W004` | a world without a rate; a rate that does not divide 50400; no such seat or port; no such input |
 | `W005` `W006` `W007` `W008` | an input bound to nothing; a budget missing; a budget that cannot be read; a world's or node's module that imports from the OS |
 | `W009` `W010` `W011` | a node without its platform; a node's entry or instance that is none; a node's limit missing, out of range or unlike its table |
+| `W012` | an import of a declared interface that the plan instances no implementation of, or two |
