@@ -7,7 +7,9 @@ foreign win64 {
   fn to_wide(page: u32, flags: u32, text: ptr, n: i32, out: ptr, capacity: i32) -> i32
   fn to_bytes(page: u32, flags: u32, text: ptr, n: i32, out: ptr, capacity: i32, replacement: ptr, used: ptr) -> i32
   fn milliseconds() -> u64
-  fn dpi_context(context: ptr) -> ptr
+  fn process_dpi(context: ptr) -> i32
+  fn thread_dpi() -> ptr
+  fn equal_dpi(a: ptr, b: ptr) -> i32
   fn register_class(info: ptr) -> u16
   fn unregister_class(name: ptr, instance: ptr) -> i32
   fn load_cursor(instance: ptr, name: ptr) -> ptr
@@ -48,7 +50,6 @@ const translate_fn: u64 = 56
 const dispatch_fn: u64 = 64
 const get_caps: u64 = 72
 const read_pad: u64 = 80
-const previous_dpi: u64 = 88
 const high: u64 = 96
 const closing: u64 = 100
 const next_scan: u64 = 104
@@ -62,6 +63,13 @@ fn instance(host: Host) -> ptr { return module_handle(host.sym("kernel32.dll", "
 fn acquire_class(host: Host, app: ptr) -> bool {
   let c = address(callbacks)
   if load(u32, c + 24) == 0 {
+    // Set the process default before any UI. Vulkan queries the HWND on the frame and swapchain
+    // threads too. On reopening the class the default is already set and cannot be set twice.
+    let per_monitor = ptr(u64(0xFFFFFFFFFFFFFFFC))
+    if process_dpi(host.sym("user32.dll", "SetProcessDpiAwarenessContext"), per_monitor) == 0 {
+      let current = thread_dpi(host.sym("user32.dll", "GetThreadDpiAwarenessContext"))
+      if equal_dpi(host.sym("user32.dll", "AreDpiAwarenessContextsEqual"), current, per_monitor) == 0 { return false }
+    }
     store(ptr, c, host.sym("user32.dll", "DefWindowProcW"))
     store(ptr, c + 8, host.sym("user32.dll", "GetWindowLongPtrW"))
     store(ptr, c + 16, host.sym("user32.dll", "SetWindowLongPtrW"))
@@ -108,10 +116,6 @@ export fn open(host: Host, os: ptr, width: u32, height: u32, title: ptr, length:
   store(u64, os + next_scan, 0)
   store(u64, os + high, 0)
   for i in 0..4 { store(u32, os + pads + i * 24, 0) }
-  // Per-monitor aware v2: client dimensions, WM_SIZE and the Vulkan extent are physical pixels.
-  let dpi = host.sym("user32.dll", "SetThreadDpiAwarenessContext")
-  let prior = dpi_context(dpi, ptr(u64(0xFFFFFFFFFFFFFFFC)))
-  store(ptr, os + previous_dpi, prior)
   let hwnd = create_window(host.sym("user32.dll", "CreateWindowExW"), 0, address(name), text, style, -2147483648, 0, 0, 0, null, null, app, os)
   if hwnd != null {
     let id = host.handle_put(1, u64(hwnd))
@@ -126,7 +130,6 @@ export fn open(host: Host, os: ptr, width: u32, height: u32, title: ptr, length:
     }
     destroy_window(host.sym("user32.dll", "DestroyWindow"), hwnd)
   }
-  if prior != null { dpi_context(dpi, prior) }
   release_class(host)
   return 3
 }
@@ -329,8 +332,6 @@ export fn close(host: Host, os: ptr) -> u32 {
   if destroy_window(host.sym("user32.dll", "DestroyWindow"), ptr(host.handle_get(id))) == 0 { return 1 }
   host.handle_drop(id)
   store(u32, os + handle, 0)
-  let prior = load(ptr, os + previous_dpi)
-  if prior != null { dpi_context(host.sym("user32.dll", "SetThreadDpiAwarenessContext"), prior) }
   release_class(host)
   return 0
 }
