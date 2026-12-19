@@ -15,7 +15,7 @@ public static partial class FrontLaws {
           at: fixed64x2 = (0, 0)
         }
         const stride: fixed64 = 0.01
-        const primes: [u32; 3] = (2, 3, 5)
+        const primes: [u32; 3] = [2, 3, 5]
         struct Pair { a: i32 b: i32 }
         fn twice(x: fixed64) -> fixed64 { return x * 2 }
         fn half(x: float32) -> float32 { return x * 0.5 }
@@ -54,7 +54,7 @@ public static partial class FrontLaws {
           fn window(handle: ptr, message: u32) -> i64 { return 0 }
           fn pointer(x: u32) -> u32
         }
-        const table: [u32; 4] = (1, 2, 3, 4)
+        const table: [u32; 4] = [1, 2, 3, 4]
         fn pick(i: u32) -> u32 { return table[i & 3] }
         entry(start: ptr) -> u32 {
           let buffer = stack(64)
@@ -81,7 +81,7 @@ public static partial class FrontLaws {
         fn raise(seat: &Seat, by: i64) { seat.score = wrap(seat.score + by) }
         export fn run(desk: &State, at: u32) -> i64 {
           let both = desk.pair
-          raise(&desk.seats[min(at, 2)], i64(both.a))
+          raise(seat = &desk.seats[min(at, 2)], by = i64(both.a))
           desk.rounds = 1
           return desk.seats[0].score
         }
@@ -104,14 +104,14 @@ public static partial class FrontLaws {
             else { return 1 }
           }
           if m.row.phase == Phase.busy { m.count = u32(m.row.uses) & 3 }
-          return Kinds.grow(&p) & Kinds.sizes[1]
+          return Kinds.grow(s = &p) & Kinds.sizes[1]
         }
         module Kinds
         export struct Shape { side: u32 }
         export set Use: u32 { read = 1 write = 2 }
         export enum Place: u8 { left = 0 right = 1 }
         export const most: u32 = 4
-        export const sizes: [u32; 2] = (3, 7)
+        export const sizes: [u32; 2] = [3, 7]
         export fn grow(s: &Shape) -> u32 { return s.side }
 
         """;
@@ -133,10 +133,12 @@ public static partial class FrontLaws {
         ("N011", Lift, "height = clamp", "step = 0 height = clamp"), ("N011", Lift, "height = clamp", "lever.x = 0 height = clamp"), ("N012", Lift, "  draw 3\n", ""), ("N013", Stub, "module Math\n", "module Math\nimport Main\n"),
         ("T001", Lift, "height = clamp", "count = height height = clamp"), ("T002", Lift, "count: i32 = 0", "count: i32 = 3000000000"), ("T002", Lift, "small: fixed32 = 0", "small: fixed32 = 40000"), ("T003", Lift, "count: i32 = 0", "count: i32 = 1.5"),
         ("T004", Lift, "at: fixed64x2 = (0, 0)", "at: fixed64x2 = (0, 0, 0)"), ("T005", Lift, "height = clamp", "small = small + step height = clamp"), ("T006", Lift, "height + step", "height + on"), ("T007", Lift, "height = clamp", "on = at == at height = clamp"),
+        ("T033", Lift, "height + step", "height + twice(step)"), ("T033", Lift, "height + step", "height + twice(y = step)"), ("T033", Lift, "height + step", "height + max(a = step, b = 0)"),
+        ("T033", Desk, "raise(seat = &desk.seats[min(at, 2)], by = i64(both.a))", "raise(by = i64(both.a), seat = &desk.seats[min(at, 2)])"), ("N002", Stub, "fn pointer(x: u32)", "fn pointer(at: u32)"),
         ("T008", Lift, "count: i32 = 0", "count: ptr = 0"), ("T009", Lift, "input lever: Stick", "input lever: fixed64"), ("T009", Lift, "seat pad: Stick", "seat pad: Wheel"), ("T010", Lift, "{ a: i32 b: i32 }", "{ }"),
-        ("T001", Stub, "return sum & 255", "return u32(mul_wide(sum, 2) & 255)"), ("T001", Stub, "return sum & 255", "return u32(add_carry(1, 2, 1).sum & 255)"),
+        ("T001", Stub, "return sum & 255", "return u32(mul_wide(sum, 2) & 255)"), ("T001", Stub, "return sum & 255", "return u32(add_carry(a = 1, b = 2, carry = 1).sum & 255)"),
         ("T011", Lift, "height = clamp", "count = primes height = clamp"), ("T012", Stub, "message: u32", "message: fixed64x2"), ("N001", Lift, "at: fixed64x2 =", "at: vec2 ="), ("N001", Kinds, "uses: Kinds.Use size2: u64 from width", "uses: Kinds.Use size2: vec2<u64> from width"), ("T014", Lift, "count: i32 = 0", "count: pool = 0"),
-        ("T015", Lift, "const stride: fixed64 = 0.01", "const stride: Pair = 0.01"), ("T016", Lift, "(2, 3, 5)", "(2, 3)"), ("T017", Stub, "fn add(a: u32,", "fn add(v: fixed64x2, a: u32,"), ("T018", Lift, ", -1, 1)\n", ", -1)\n"),
+        ("T015", Lift, "const stride: fixed64 = 0.01", "const stride: Pair = 0.01"), ("T016", Lift, "[2, 3, 5]", "[2, 3]"), ("T016", Lift, "[2, 3, 5]", "(2, 3, 5)"), ("S010", Lift, "height + step", "height + (if on or on and on then step else 0)"), ("T017", Stub, "fn add(a: u32,", "fn add(v: fixed64x2, a: u32,"), ("T018", Lift, ", -1, 1)\n", ", -1)\n"),
         ("N001", Lift, "height + step", "wide(height) + step"), ("T019", Stub, "return sum & 255", "return abs(sum) & 255"), ("T020", Lift, "height + step", "height[0] + step"), ("T021", Lift, "height = clamp", "let p = Pair(a = 1) height = clamp"), ("T022", Lift, "height = clamp", "height height = clamp"), ("T022", Lift, "{ return x * 2 }", "{ x * 2 }"), ("T022", Stub, "sum = wrap(sum + table[i]) }", "sum = wrap(sum + table[i]) sum }"),
         ("T023", Lift, "ink: float32x4 =", "a1: float32x4 = (0, 0, 0, 0), a2: float32x4 = (0, 0, 0, 0), a3: float32x4 = (0, 0, 0, 0), a4: float32x4 = (0, 0, 0, 0), a5: float32x4 = (0, 0, 0, 0), a6: float32x4 = (0, 0, 0, 0), a7: float32x4 = (0, 0, 0, 0), ink: float32x4 ="),
         ("T024", Stub, "store(u32, buffer, 7)", "store(u32, buffer, 7) exchange(i32, buffer, 7)"), ("T018", Stub, "store(u32, buffer, 7)", "store(u32, buffer, 7) swap_if(u32, buffer, 7)"),
@@ -147,7 +149,7 @@ public static partial class FrontLaws {
         ("T029", Kinds, "export const most", "enum Tone: u32 { low = 0 }\nexport const tone: Tone = Tone.low\nexport const most"),
         ("T030", Kinds, "match m.row.phase {", "match m.count { idle { } }\n  match m.row.phase {"), ("T030", Kinds, "match m.row.phase {", "match m.row.uses { read { } }\n  match m.row.phase {"), ("A010", Kinds, "    busy { m.row.phase = Phase.idle }\n", ""), ("N010", Kinds, "    busy {", "    bussy {"), ("N002", Kinds, "    busy {", "    idle { } busy {"), ("N003", Kinds, "    else {", "    else { } else {"),
         ("N001", Kinds, "import Kinds\n", ""), ("N010", Kinds, "&Kinds.Shape)", "&Kinds.Shpe)"), ("N010", Kinds, "Kinds.most", "Kinds.mots"), ("N010", Kinds, "Phase.busy }", "Phase.bsy }"), ("N008", Kinds, "Kinds.most", "Kinds.Shape"), ("N008", Kinds, "Kinds.most", "Kinds.grow"), ("N008", Kinds, "Kinds.most", "Kinds.most()"), ("T011", Kinds, "Kinds.most", "Kinds.sizes"), ("R005", Kinds, "sizes[1]", "sizes[2]"),
-        ("N001", Kinds, "&Kinds.Shape)", "&Kind.Shape)"), ("T001", Kinds, "Kinds.grow(&p)", "Kinds.grow(&m.row)"), ("T001", Kinds, "Kinds.grow(&p)", "Kinds.grow(address(p.side))"), ("T001", Kinds, "Kinds.Use.write", "2"), ("T001", Kinds, "== Phase.busy", "== 1"), ("T001", Kinds, "== Phase.busy", "== Kinds.Place.left"), ("T007", Kinds, "== Phase.busy", "> Phase.idle"), ("T006", Kinds, "= Phase.busy }", "= Phase.busy + 1 }"),
+        ("N001", Kinds, "&Kinds.Shape)", "&Kind.Shape)"), ("T001", Kinds, "Kinds.grow(s = &p)", "Kinds.grow(s = &m.row)"), ("T001", Kinds, "Kinds.grow(s = &p)", "Kinds.grow(s = address(p.side))"), ("T001", Kinds, "Kinds.Use.write", "2"), ("T001", Kinds, "== Phase.busy", "== 1"), ("T001", Kinds, "== Phase.busy", "== Kinds.Place.left"), ("T007", Kinds, "== Phase.busy", "> Phase.idle"), ("T006", Kinds, "= Phase.busy }", "= Phase.busy + 1 }"),
         ("N008", Kinds, "p.side = Kinds.most", "store(Kinds.Shape, address(p), 1) p.side = Kinds.most"), ("T024", Kinds, "p.side = Kinds.most", "add(Phase, address(p), Phase.busy) p.side = Kinds.most"), ("S001", Kinds, "match m.row.phase {", "match m.row.phase"), ("S003", Kinds, "const most", "const match"), ("S002", Kinds, "read = 1 write", "read = 1, write"),
         ("W001", Node, "  rate 60\n", ""), ("W002", Node, "rate 60", "rate 11"), ("N002", Node, "node Linux", "node Windows"), ("N003", Node, "  rate 60\n", "  rate 60\n  rate 30\n"), ("N004", Node, "entry sched()", "entry shced()"),
         ("W009", Node, "  os windows\n", ""), ("W009", Node, "os windows", "os window"), ("W010", Node, "  entry sched()\n", ""), ("W010", Node, "entry sched()", "entry os()"),
@@ -156,8 +158,8 @@ public static partial class FrontLaws {
         ("W007", Node, "staging 32 MiB", "stagnig 32 MiB"), ("W007", Node, "code 16 MiB", "code 16 us @ deck"), ("S004", Node, "retiring 2", "retirng 2"), ("S004", Node, "node Windows", "nod Windows"),
         ("R005", Desk, "min(at, 2)", "at"), ("T011", Desk, "let both = desk.pair", "let both = desk.pair let seat = desk.seats[0]"), ("T011", Desk, "let both = desk.pair", "let both = desk.pair let all = desk.seats"),
         ("T011", Desk, "seat: &Seat", "other: Seat, seat: &Seat"), ("T014", Desk, "export fn run", "tick { }\nexport fn run"), ("A003", Desk, "seats: [Seat; 3] = 0", "seats: [Seat; 3]"), ("A004", Desk, "seats: [Seat; 3] = 0", "seats: [Seat; 3] = 1"),
-        ("T026", Desk, "raise(&desk.seats[min(at, 2)]", "raise(&both"), ("T026", Desk, "let both = desk.pair", "let both: &Pair = desk.pair"), ("T026", Desk, "rounds: u32 = 0", "rounds: u32 = 0 one: &Pair = 0"), ("T026", Desk, "&desk.seats[min(at, 2)]", "&desk.rounds"),
-        ("T001", Desk, "raise(&desk.seats[min(at, 2)]", "raise(desk.seats[min(at, 2)]"), ("T008", Desk, "name: [u8; 4]", "name: [ptr; 4]"), ("N011", Desk, "desk.rounds = 1", "desk = 1"), ("N001", Desk, "&State", "&Stat"),
+        ("T026", Desk, "raise(seat = &desk.seats[min(at, 2)]", "raise(seat = &both"), ("T026", Desk, "let both = desk.pair", "let both: &Pair = desk.pair"), ("T026", Desk, "rounds: u32 = 0", "rounds: u32 = 0 one: &Pair = 0"), ("T026", Desk, "&desk.seats[min(at, 2)]", "&desk.rounds"),
+        ("T001", Desk, "raise(seat = &desk.seats[min(at, 2)]", "raise(seat = desk.seats[min(at, 2)]"), ("T008", Desk, "name: [u8; 4]", "name: [ptr; 4]"), ("N011", Desk, "desk.rounds = 1", "desk = 1"), ("N001", Desk, "&State", "&Stat"),
         ("E001", Lift, "offset: fixed64", "offset: float32"), ("E001", Lift, "let step =", "let step: float32 ="), ("E001", Lift, "height + step", "shown(height) + step"),
         ("E002", Lift, "height = clamp", "add(u32, null, 1) height = clamp"), ("E004", Lift, "return x * 2", "return twice(x)"),
         ("E005", Lift, "(corner(i) + at2, 0, 1)", "(corner(i) * height + at2, 0, 1)"), ("E006", Lift, "height = clamp", "let c = corner(0) height = clamp"), ("E007", Lift, "shown(height)", "shown(height) * 2"),
@@ -190,29 +192,29 @@ public static partial class FrontLaws {
         ("R008", View, "BODY", "struct Giant { a: [[u8; 65536]; 65536] }\nexport fn f(g: &Giant) -> u64 { return size(g.a) }"),
         ("R012", View, "BODY", "export fn f(v: [u8], a: u64, b: u64) -> u64 { if a <= length(v) and b <= length(v) { return length(v[a..b]) } return 0 }"),
         // what has no answer, and what leaves
-        ("T032", View, "BODY", "fn first(v: [u8]) -> u8? { if length(v) == 0 { return none } return v[0] }\nexport fn f(v: [u8]) -> u8 { let c = first(v) return c }"), ("T032", View, "BODY", "fn f(n: u64?) -> u64 { return 0 }"),
+        ("T032", View, "BODY", "fn first(v: [u8]) -> u8? { if length(v) == 0 { return none } return v[0] }\nexport fn f(v: [u8]) -> u8 { let c = first(v = v) return c }"), ("T032", View, "BODY", "fn f(n: u64?) -> u64 { return 0 }"),
         ("A011", View, "BODY", "export fn f(v: [u8], i: u64) -> u8 { let c = v[i] else { let nothing = 0 } return c }"),
         // what bytes are not, and who may write
         ("T031", View, "BODY", "export fn f(v: [u8]) -> bool { if length(v) == 0 { return false } return load(bool, v) }"), ("T031", View, "BODY", "export fn f(v: [u8]) -> i32 { if length(v) < 8 { return 0 } return round(load(fixed64, v)) }"),
         ("T031", View, "BODY", "export fn f(p: ptr) -> u64 { return length(Box(p).view) }"),
         ("N011", View, "BODY", "export fn f(v: [u8]) { if length(v) > 0 { v[0] = 1 } }"), ("N011", View, "BODY", "export fn f(v: [u8]) { if length(v) > 4 { store(u32, v, 1) } }"),
         ("N011", View, "BODY", "export struct Writer { to: &[u8] }\nexport fn f(all: [Writer]) { if length(all) == 0 { return } let to = all[0].to if length(to) > 0 { to[0] = 1 } }"),
-        ("T001", View, "BODY", "fn fill(all: &[[u8]]) { if length(all) > 0 { all[0] = \"constant\" } }\nexport fn f(all: &[&[u8]]) { if length(all) > 0 { fill(&all) let line = all[0] if length(line) > 0 { line[0] = 1 } } }"),
+        ("T001", View, "BODY", "fn fill(all: &[[u8]]) { if length(all) > 0 { all[0] = \"constant\" } }\nexport fn f(all: &[&[u8]]) { if length(all) > 0 { fill(all = &all) let line = all[0] if length(line) > 0 { line[0] = 1 } } }"),
         ("N011", View, "BODY", "export fn f(all: [&[u8]]) { if length(all) > 0 { let to = all[0] if length(to) > 0 { to[0] = 1 } } }"),
         ("N011", View, "BODY", "export struct Writer { to: &[u8] }\nexport fn f(all: [Writer]) { if length(all) > 0 { let copy = all[0] let to = copy.to if length(to) > 0 { to[0] = 1 } } }"),
         // where a view may stand
         ("T026", View, "BODY", "struct Eight { to: &[u64; 8] }\nexport fn f() { let box = stack(Eight) }"), ("T026", View, "BODY", "struct All { boxes: &[Box] }\nfn f(all: &All) -> u64 { return length(all.boxes) }"),
         ("T026", View, "BODY", "fn f(r: &Box) -> u64 { var w = &r return length(w.view) }"),
-        ("T008", View, "BODY", "state { seen: [u8] = \"\" }\nexport fn f(desk: &State, text: [u8]) { desk.seen = text }"), ("T012", View, "BODY", "foreign puck { fn run(text: [u8]) -> u32 }\nexport fn f(entry: ptr, text: [u8]) -> u32 { return run(entry, text) }"),
+        ("T008", View, "BODY", "state { seen: [u8] = \"\" }\nexport fn f(desk: &State, text: [u8]) { desk.seen = text }"), ("T012", View, "BODY", "foreign puck { fn run(text: [u8]) -> u32 }\nexport fn f(entry: ptr, text: [u8]) -> u32 { return run(at = entry, text = text) }"),
         ("T017", View, "BODY", "export struct Two { a: [u8] b: [u8] }\nexport fn f(v: [u8]) -> Two { return Two(a = v, b = v) }"), ("T020", View, "BODY", "export fn f(n: u32) -> u64 { return length(n[1..3]) }"),
         ("T011", View, "BODY", "fn f() -> [u8; 4]? { return none }"), ("T011", View, "BODY", "struct Arr { a: [u8; 4] }\nfn f() -> Arr? { return none }"),
         ("T029", View, "BODY", "struct Hidden { x: u32 }\nexport fn f(v: [Hidden]) -> u64 { return length(v) }"), ("T029", View, "BODY", "enum Hidden: u32 { a = 0 }\nexport fn f() -> Hidden? { return none }"),
         // what outlives the function that its buffer ends with
         ("E011", View, "BODY", "export fn f() -> [u8] { let buffer = stack([u8; 64]) return buffer[0..8] }"), ("E011", View, "BODY", "fn f(box: &Box) { box.view = stack([u8; 64]) }"),
-        ("E011", View, "BODY", "export fn f(all: &[[u8]]) { if length(all) > 0 { all[0] = stack([u8; 64]) } }"), ("E011", View, "BODY", "fn put(box: &Box, text: [u8]) { box.view = text }\nfn f(box: &Box) { put(&box, stack([u8; 64])) }"),
-        ("E011", View, "BODY", "fn pick(a: [u8], b: [u8], first: bool) -> [u8] { if first { return a } return b }\nexport fn f(data: [u8]) -> [u8] { return pick(data, stack([u8; 64]), false) }"),
+        ("E011", View, "BODY", "export fn f(all: &[[u8]]) { if length(all) > 0 { all[0] = stack([u8; 64]) } }"), ("E011", View, "BODY", "fn put(box: &Box, text: [u8]) { box.view = text }\nfn f(box: &Box) { put(box = &box, text = stack([u8; 64])) }"),
+        ("E011", View, "BODY", "fn pick(a: [u8], b: [u8], first: bool) -> [u8] { if first { return a } return b }\nexport fn f(data: [u8]) -> [u8] { return pick(a = data, b = stack([u8; 64]), first = false) }"),
         ("E011", View, "BODY", "export fn f() -> [u8] { let all = stack([[u8]; 2]) all[0] = stack([u8; 64]) return all[0] }"), ("E011", View, "BODY", "export fn f() -> [u8] { let mine = stack(Box) let w = &mine w.view = stack([u8; 64]) return mine.view }"),
-        ("E011", View, "BODY", "struct Named { view: [u8] name: [u8; 64] }\nfn keep(box: &Named) { box.view = box.name }\nexport fn f() -> [u8] { let mine = stack(Named) keep(&mine) return mine.view }"),
+        ("E011", View, "BODY", "struct Named { view: [u8] name: [u8; 64] }\nfn keep(box: &Named) { box.view = box.name }\nexport fn f() -> [u8] { let mine = stack(Named) keep(box = &mine) return mine.view }"),
         ("E011", View, "BODY", "struct Named { name: [u8; 64] }\nfn f(box: &Box) { let mine = stack(Named) box.view = mine.name }"),
     ];
 

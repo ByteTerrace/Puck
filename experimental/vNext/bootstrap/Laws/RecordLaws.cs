@@ -52,10 +52,10 @@ public static partial class StubLaws {
           let n = min(load(u32, boot + 88), 8)
           let line = stack(64)
           for w in 0..n bound 8 {
-            Put8(line, boot + 96 + u64(w) * 168 + 32)
+            Put8(line = line, from = boot + 96 + u64(w) * 168 + 32)
             store(u8, line + 8, 32)
-            Put8(line + 9, boot + 96 + u64(n) * 168 + u64(w) * 64)
-            host.log(line, 17)
+            Put8(line = line + 9, from = boot + 96 + u64(n) * 168 + u64(w) * 64)
+            host.log(text = line, length = 17)
           }
           return 0
         }

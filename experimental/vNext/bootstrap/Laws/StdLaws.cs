@@ -12,46 +12,46 @@ public static class StdLaws {
         import Os
         import Bytes
         import Sha384
-        const pieces: [u64; 6] = (1, 3, 64, 127, 128, 129)
+        const pieces: [u64; 6] = [1, 3, 64, 127, 128, 129]
         entry(start: ptr) -> u32 {
           let mode = stack(64)
           let path = stack(1024)
-          if Os.argument(start, 1, mode, 64) == 18446744073709551615 or Os.argument(start, 2, path, 1024) == 18446744073709551615 { return 2 }
-          let file = Os.open_read(path)
+          if Os.argument(start = start, index = 1, buffer = mode, capacity = 64) == 18446744073709551615 or Os.argument(start = start, index = 2, buffer = path, capacity = 1024) == 18446744073709551615 { return 2 }
+          let file = Os.open_read(path = path)
           if file == 0 { return 3 }
-          let size = Os.file_size(file)
+          let size = Os.file_size(file = file)
           if size > 0x10000000 { return 4 }
-          let data = Os.reserve(max(size, 1))
+          let data = Os.reserve(bytes = max(size, 1))
           var at: u64 = 0
           while at < size bound 4294967295 {
-            let got = Os.read(file, data + at, wrap(size - at))
+            let got = Os.read(file = file, buffer = data + at, count = wrap(size - at))
             if got == 0 or got == 18446744073709551615 { return 5 }
             at = wrap(at + got)
           }
           let out = stack(48)
           let text = stack(112)
-          if Bytes.equal(mode, "whole", 6) {
-            Sha384.hash(data, size, out)
-            Bytes.hex(text, out, 48)
-            Os.out(text, 96)
-            Os.out("\n", 1)
+          if Bytes.equal(a = mode, b = "whole", count = 6) {
+            Sha384.hash(data = data, count = size, out = out)
+            Bytes.hex(to = text, from = out, count = 48)
+            Os.out(bytes = text, count = 96)
+            Os.out(bytes = "\n", count = 1)
             return 0
           }
           let context = stack(208)
           for n in 0..min(size, 4096) + 1 bound 4097 {
-            Sha384.begin(context)
+            Sha384.begin(context = context)
             var done: u64 = 0
             var k: u64 = n % 6
             while done < n bound 4096 {
               let part = min(pieces[k % 6], wrap(n - done))
-              Sha384.update(context, data + done, part)
+              Sha384.update(context = context, data = data + done, count = part)
               done = wrap(done + part)
               k = wrap(k + 1)
             }
-            Sha384.finish(context, out)
-            Bytes.hex(text, out, 48)
-            Os.out(text, 96)
-            Os.out("\n", 1)
+            Sha384.finish(context = context, out = out)
+            Bytes.hex(to = text, from = out, count = 48)
+            Os.out(bytes = text, count = 96)
+            Os.out(bytes = "\n", count = 1)
           }
           return 0
         }
@@ -95,14 +95,14 @@ public static class StdLaws {
         import P384
         entry(start: ptr) -> u32 {
           let path = stack(1024)
-          if Os.argument(start, 1, path, 1024) == 18446744073709551615 { return 9 }
+          if Os.argument(start = start, index = 1, buffer = path, capacity = 1024) == 18446744073709551615 { return 9 }
           // Cases one after another: u32 key length, the key, u32 signature length, the signature, u32 message length,
           // the message; one line each, 1 verified or 0 not.
-          let all = Os.reserve(16777216)
-          let file = Os.open_read(path)
+          let all = Os.reserve(bytes = 16777216)
+          let file = Os.open_read(path = path)
           var total: u64 = 0
           while total < 16777216 bound 4294967295 {
-            let got = Os.read(file, all + total, wrap(16777216 - total))
+            let got = Os.read(file = file, buffer = all + total, count = wrap(16777216 - total))
             if got == 0 or got == 18446744073709551615 { break }
             total = wrap(total + got)
           }
@@ -117,8 +117,8 @@ public static class StdLaws {
             let message_length = u64(load(u32, all + at))
             let message = all + at + 4
             at = wrap(at + 4 + message_length)
-            let ok = key_length == 97 and signature_length == 96 and P384.verify(message, message_length, signature, key)
-            Os.out(if ok then "1\n" else "0\n", 2)
+            let ok = key_length == 97 and signature_length == 96 and P384.verify(message = message, count = message_length, signature = signature, key = key)
+            Os.out(bytes = if ok then "1\n" else "0\n", count = 2)
           }
           return 0
         }

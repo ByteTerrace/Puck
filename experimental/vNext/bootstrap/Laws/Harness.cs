@@ -60,17 +60,17 @@ public static partial class StubLaws {
 
     // The os module's calls that change the disk, what each gives when the disk refuses it, and the paths it is given.
     static readonly (string Head, string Name, string Refused, string Paths)[] Writes = [
-        ("export fn open_new(path: ptr) -> u64 {", "create", "0", "path, null"), ("export fn write(file: u64, bytes: ptr, count: u64) -> bool {", "write", "false", "null, null"),
-        ("export fn sync(file: u64) -> bool {", "sync", "false", "null, null"), ("export fn rename(from: ptr, to: ptr, replace: bool) -> bool {", "rename", "false", "from, to"),
-        ("export fn remove(path: ptr) -> bool {", "remove", "false", "path, null"), ("export fn make_dir(path: ptr) -> bool {", "mkdir", "false", "path, null"),
-        ("export fn sync_dir(path: ptr) -> bool {", "syncdir", "false", "path, null"), ("export fn make_executable(path: ptr) -> bool {", "chmod", "false", "path, null"),
+        ("export fn open_new(path: ptr) -> u64 {", "create", "0", "path = path, to = null"), ("export fn write(file: u64, bytes: ptr, count: u64) -> bool {", "write", "false", "path = null, to = null"),
+        ("export fn sync(file: u64) -> bool {", "sync", "false", "path = null, to = null"), ("export fn rename(from: ptr, to: ptr, replace: bool) -> bool {", "rename", "false", "path = from, to = to"),
+        ("export fn remove(path: ptr) -> bool {", "remove", "false", "path = path, to = null"), ("export fn make_dir(path: ptr) -> bool {", "mkdir", "false", "path = path, to = null"),
+        ("export fn sync_dir(path: ptr) -> bool {", "syncdir", "false", "path = path, to = null"), ("export fn make_executable(path: ptr) -> bool {", "chmod", "false", "path = path, to = null"),
     ];
     // What the os module lacks to fail: a process ended at once, an error that says the disk is full, and half of a write.
     static (string Foreign, string Body) Failing => Windows
         ? ("foreign win64 \"kernel32.dll\" {\n  fn GetEnvironmentVariableA(name: ptr, buffer: ptr, size: u32) -> u32\n  fn TerminateProcess(process: ptr, code: u32) -> i32\n",
-            "fn asked(buffer: ptr) -> u32 { return GetEnvironmentVariableA(\"PUCK_FAULT\", buffer, 64) }\nfn end_now() { TerminateProcess(GetCurrentProcess(), 77) }\nfn refuse() { SetLastError(112) }\nfn halved(file: u64, bytes: ptr, count: u64) { WriteFile(ptr(file), bytes, u32(min(count, 1048576)), stack(8), null) }\n")
+            "fn asked(buffer: ptr) -> u32 { return GetEnvironmentVariableA(name = \"PUCK_FAULT\", buffer = buffer, size = 64) }\nfn end_now() { TerminateProcess(process = GetCurrentProcess(), code = 77) }\nfn refuse() { SetLastError(code = 112) }\nfn halved(file: u64, bytes: ptr, count: u64) { WriteFile(file = ptr(file), bytes = bytes, count = u32(min(count, 1048576)), written = stack(8), overlapped = null) }\n")
         : ("foreign sysv \"libc.so.6\" {\n  fn sys_getenv(name: ptr) -> ptr as \"getenv\" version \"GLIBC_2.2.5\"\n",
-            "fn asked(buffer: ptr) -> u32 {\n  let value = sys_getenv(\"PUCK_FAULT\")\n  if u64(value) == 0 { return 0 }\n  var n: u32 = 0\n  while n < 60 and load(u8, value + n) != 0 bound 60 {\n    store(u8, buffer + n, load(u8, value + n))\n    n = n + 1\n  }\n  return n\n}\nfn end_now() { sys_exit_now(77) }\nfn refuse() { store(i32, sys_errno(), 28) }\nfn halved(file: u64, bytes: ptr, count: u64) { sys_write(fd(file), bytes, count) }\n");
+            "fn asked(buffer: ptr) -> u32 {\n  let value = sys_getenv(name = \"PUCK_FAULT\")\n  if u64(value) == 0 { return 0 }\n  var n: u32 = 0\n  while n < 60 and load(u8, value + n) != 0 bound 60 {\n    store(u8, buffer + n, load(u8, value + n))\n    n = n + 1\n  }\n  return n\n}\nfn end_now() { sys_exit_now(code = 77) }\nfn refuse() { store(i32, sys_errno(), 28) }\nfn halved(file: u64, bytes: ptr, count: u64) { sys_write(fd = fd(of = file), bytes = bytes, count = count) }\n");
 
     static string OsText => File.ReadAllText(Path.Combine(Src, "stub", Windows ? "win" : "linux", "os.puck"));
 
@@ -85,10 +85,10 @@ public static partial class StubLaws {
     internal static string WatchedOs() {
         var text = OsText;
         foreach (var (head, name, refused, paths) in Writes) {
-            text = Once(text, head, $"{head}\n  let fate = step(\"{name}\", {paths}, 0){(name == "write" ? "\n  if fate == 3 { halved(file, bytes, count / 2) }" : "")}\n  if fate != 0 {{\n    refuse()\n    return {refused}\n  }}\n ");
+            text = Once(text, head, $"{head}\n  let fate = step(what = \"{name}\", {paths}, count = 0){(name == "write" ? "\n  if fate == 3 { halved(file = file, bytes = bytes, count = count / 2) }" : "")}\n  if fate != 0 {{\n    refuse()\n    return {refused}\n  }}\n ");
         }
-        text = Once(text, "export fn cannot_sync_dir() -> bool {", "export fn cannot_sync_dir() -> bool {\n  if step(\"unsynced\", null, null, 0) != 0 { return true }\n ");
-        text = Once(text, "export fn out(bytes: ptr, count: u64) -> bool {", "export fn out(bytes: ptr, count: u64) -> bool {\n  if step(\"said\", bytes, null, count) != 0 { return true }\n ");
+        text = Once(text, "export fn cannot_sync_dir() -> bool {", "export fn cannot_sync_dir() -> bool {\n  if step(what = \"unsynced\", path = null, to = null, count = 0) != 0 { return true }\n ");
+        text = Once(text, "export fn out(bytes: ptr, count: u64) -> bool {", "export fn out(bytes: ptr, count: u64) -> bool {\n  if step(what = \"said\", path = bytes, to = null, count = count) != 0 { return true }\n ");
         var (foreign, body) = Failing;
         return Once(text, foreign[..(foreign.IndexOf('\n') + 1)], foreign) + $$"""
 
@@ -96,7 +96,7 @@ public static partial class StubLaws {
             foreign puck { fn watched(what: ptr, path: ptr, to: ptr, count: u64) -> u32 }
             fn step(what: ptr, path: ptr, to: ptr, count: u64) -> u32 {
               let door = load(ptr, address(watcher))
-              return if u64(door) == 0 then 0 else watched(door, what, path, to, count)
+              return if u64(door) == 0 then 0 else watched(at = door, what = what, path = path, to = to, count = count)
             }
             {{body}}
             """.ReplaceLineEndings("\n");
