@@ -457,6 +457,10 @@ public sealed partial class Checker {
     /// <summary>What is copied or compared as a whole where it lies: an array, or a struct that holds one.</summary>
     static bool Lies(Expr e) => Entire(e) is not null || e is MemoryRead { Type: Ty.Record { InPlace: true } };
 
+    /// <summary>The other side of a copy or comparison. No literal stands for a struct that holds arrays, so <paramref name="stand"/> does.</summary>
+    Expr Like(Expr b, Ty type, Span at, Edit stand) =>
+        type is Ty.Record && b.Type.Held is not null ? Bad("T001", at, $"this is {b.Type}, and {type} is needed here", stand) : Coerce(b, type, at);
+
     /// <summary>Over how many bytes a loop takes an array, and not one load after another.</summary>
     const int Unrolled = 128;
 
@@ -505,7 +509,7 @@ public sealed partial class Checker {
             Error("N011", left.Span, $"'{left.Text}' only reads; take &[...] to write", Stand(new Span(left.Span.Start, right.Span.End), ""));
             return null;
         }
-        if (Arrays(target, type => Coerce(Bind(right, type), type, right.Span), new(left.Span.Start, right.Span.End), false) is not var (code, to, from, bytes)) {
+        if (Arrays(target, type => Like(Bind(right, type), type, right.Span, Stand(new Span(left.Span.Start, right.Span.End), "")), new(left.Span.Start, right.Span.End), false) is not var (code, to, from, bytes)) {
             return null;
         }
         var looped = bytes > Unrolled ? bytes & ~15L : 0;
@@ -519,7 +523,7 @@ public sealed partial class Checker {
 
     /// <summary><c>a == b</c> and <c>a != b</c> for arrays, by eight bytes.</summary>
     Expr Alike(bool same, Expr a, Expr b, Syntax s) {
-        if (Arrays(a, type => Coerce(b, type, s.Nodes[^1].Span), s.Span, true) is not var (code, x, y, bytes)) {
+        if (Arrays(a, type => Like(b, type, s.Nodes[^1].Span, Stand(s.Span, "false")), s.Span, true) is not var (code, x, y, bytes)) {
             return UnknownValue;
         }
         Expr? one = null;
