@@ -238,8 +238,8 @@ public static unsafe class X64Forms {
         })];
     }
 
-    [Law("x86/forms")]
-    public static void Forms() => Run(11, 24);
+    [Law("x86/forms", Most = GpuValueLaws.Judging)]  // ten thousand functions, and the reference's values for each
+    public static void Forms() => Run(11, 12);
 
     /// <summary>Every form, with fresh operands from the seed.</summary>
     public static void Run(int seed, int cases) {

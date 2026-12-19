@@ -15,10 +15,10 @@ public static class Seeds {
 
     static readonly Seeded[] All = [
         new("x86/programs", seed => X64Programs.Differ(40, seed)),
-        new("x86/forms", seed => X64Forms.Run(seed, 2)),
+        new("x86/forms", seed => X64Forms.Run(seed, 2), GpuValueLaws.Judging),
         new("front/proofs-hold", seed => SourcePrograms.Check(20, seed)),
-        new("spirv/values", seed => GpuValueLaws.Emitted(seed, 0, 3)),
-        new("gpu/values", seed => GpuValueLaws.OnDevice(seed, 0, 4), 160, 48),
+        new("spirv/values", seed => GpuValueLaws.Emitted(seed, 0, 3), GpuValueLaws.Judging),
+        new("gpu/values", seed => GpuValueLaws.OnDevice(seed, 0, 4), GpuValueLaws.Judging + 48, 48),
     ];
 
     /// <summary>Under a million, so that a person can copy it.</summary>
