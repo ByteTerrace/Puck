@@ -129,4 +129,99 @@ public static unsafe class GpuLinuxLaws {
             NativeMemory.Free((void*)p);
         }
     }
+
+    /// <summary>
+    /// The frame session on the window, as the node runs it, on three threads: the frame thread (begin_frame, execute with
+    /// a fixed present snapshot, present), the platform thread (os.linux's pump; a size event asks gpu for a check) and the
+    /// swapchain worker (work, in a loop). The window is asked for two new sizes along the way. The swapchain follows
+    /// the window where a window manager grants sizes (rebuilt only when the extent changed), old swapchains retire, the
+    /// frame thread never stalls past the 100 ms bound, and present_wait2's observations pace it at the display's rate.
+    /// Under gamescope (GAMESCOPE_WAYLAND_DISPLAY set) the window keeps the output's size, so no rebuild is expected.
+    /// </summary>
+    [Law("gpu-linux/present", Slow = true)]
+    public static void Present() {
+        using var s = new Session(640, 360);
+        var (_, bytes) = SliceProgram();
+        var p = (nint)NativeMemory.Alloc((nuint)bytes.Length);
+        bytes.CopyTo(new Span<byte>((void*)p, bytes.Length));
+        var region = Region((-0.5, -0.2), (0.5, 0.2), true);
+        try {
+            Assert.Equal(0L, s.Os.Gpu("prepare", s.Os.Table, s.Gpu, p, bytes.Length, 16), "prepare");
+            var quit = 0;
+            var frame = 0;
+            var sizes = new List<string>();
+            var worker = new Thread(() => {
+                while (Volatile.Read(ref quit) == 0) {
+                    s.Os.Gpu("work", s.Os.Table, s.Gpu);
+                }
+            }) { Name = "swapchain worker", IsBackground = true };
+            var platform = new Thread(() => {
+                var step = 0;
+                (int At, uint W, uint H)[] asks = [(90, 800, 450), (180, 960, 540)];
+                while (Volatile.Read(ref quit) == 0) {
+                    s.Os.Call("pump", s.Os.Table, s.Os.Os, s.Os.Ring);
+                    foreach (var e in s.Os.Drain()) {
+                        if (e.Kind == 7 && e.Code == 1) {
+                            sizes.Add($"{e.Value >> 16}x{e.Value & 0xFFFF} at frame {Volatile.Read(ref frame)}");
+                            s.Os.Gpu("resized", s.Gpu);
+                        }
+                    }
+                    if (step < asks.Length && Volatile.Read(ref frame) >= asks[step].At) {
+                        s.Os.Call("request_size", s.Os.Table, s.Os.Os, asks[step].W, asks[step].H);
+                        step++;
+                    }
+                    Thread.Sleep(1);
+                }
+            }) { Name = "platform", IsBackground = true };
+            worker.Start();
+            platform.Start();
+            const int Frames = 300;
+            var gaps = new List<double>();
+            var started = System.Diagnostics.Stopwatch.GetTimestamp();
+            var last = started;
+            var shown = 0;
+            for (var f = 0; f < Frames; f++) {
+                Volatile.Write(ref frame, f);
+                var t = (uint)s.Os.Gpu("begin_frame", s.Os.Table, s.Gpu);
+                if (t != 0xFFFFFFFF) {
+                    Assert.Equal(0L, s.Os.Gpu("execute", s.Os.Table, s.Gpu, p, region, (f * 655) % 65536, t), $"frame {f}: execute");
+                    var r = s.Os.Gpu("present", s.Os.Table, s.Gpu);
+                    Assert.True(r is 0 or 2, $"frame {f}: present gave {r}");
+                    shown++;
+                }
+                var now = System.Diagnostics.Stopwatch.GetTimestamp();
+                gaps.Add((now - last) * 1000.0 / System.Diagnostics.Stopwatch.Frequency);
+                last = now;
+            }
+            var wall = (last - started) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+            Thread.Sleep(200);          // the worker retires what the last frames released
+            Volatile.Write(ref quit, 1);
+            worker.Join();
+            platform.Join();
+            var g = s.Gpu;
+            var (frames, builds, retired, skipped, handovers) = (*(ulong*)(g + 192), *(uint*)(g + 200), *(uint*)(g + 204), *(uint*)(g + 208), *(uint*)(g + 212));
+            var extent = (ulong)s.Os.Gpu("extent", g);
+            var n = Math.Min(*(uint*)(g + 216), 64u);
+            var observed = Enumerable.Range(0, (int)n).Select(i => (Id: *(ulong*)(g + 14336 + 16 * i), Ns: *(ulong*)(g + 14336 + 16 * i + 8))).OrderBy(o => o.Id).ToList();
+            var intervals = observed.Zip(observed.Skip(1)).Where(x => x.Second.Id == x.First.Id + 1).Select(x => (x.Second.Ns - x.First.Ns) / 1e6).Order().ToList();
+            var sorted = gaps.Skip(1).Order().ToList();
+            var gamescope = !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("GAMESCOPE_WAYLAND_DISPLAY"));
+            Console.WriteLine($"present{(gamescope ? " (under gamescope)" : "")}: {frames} presented of {Frames} in {wall:F0} ms; frame call-to-call median {sorted[sorted.Count / 2]:F2} ms, max {sorted[^1]:F2} ms; " +
+                $"{builds} swapchains built, {retired} retired, {skipped} frames skipped, {handovers} handovers (SUBOPTIMAL from acquire {*(uint*)(g + 220)}, from present {*(uint*)(g + 224)}, OUT_OF_DATE from present {*(uint*)(g + 228)}, size events {sizes.Count}); extent {extent >> 32}x{extent & 0xFFFFFFFF}; " +
+                $"present observations {n}, interval median {(intervals.Count > 0 ? intervals[intervals.Count / 2] : 0):F2} ms; sizes: {string.Join(", ", sizes)}; features 0x{s.Features:x}");
+            Assert.True(frames >= Frames - 10, $"frames presented: {frames} of {Frames}");
+            Assert.True(sorted[^1] < 150, $"the frame thread never stalls past its bounds: the longest frame took {sorted[^1]:F1} ms");
+            if (!gamescope) {
+                Assert.Equal((960UL, 540UL), (extent >> 32, extent & 0xFFFFFFFF), "the swapchain follows the window to its last size");
+                Assert.True(builds >= 3, $"a swapchain per size (built {builds})");
+                Assert.True(retired >= 2, $"the replaced swapchains retired (retired {retired})");
+            }
+            if ((s.Features & 1) != 0) {
+                Assert.True(intervals.Count > 10, $"present_wait2 observed presents ({intervals.Count} intervals)");
+            }
+        } finally {
+            NativeMemory.Free((void*)p);
+            NativeMemory.Free((void*)region);
+        }
+    }
 }

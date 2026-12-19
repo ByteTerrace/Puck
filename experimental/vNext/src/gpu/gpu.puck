@@ -83,7 +83,7 @@ const current: u64 = 72        // the chain the frame thread presents to
 const pending: u64 = 76        // a chain the worker built, 0xFFFFFFFF none (atomic)
 const go: u64 = 80             // the worker's word: 1 check the extent, 2 rebuild (atomic)
 const built: u64 = 84          // the frame thread's word: the worker has answered (atomic)
-const rebuild: u64 = 88        // asked by the frame thread (SUBOPTIMAL) or the platform thread (a size event) (atomic)
+const rebuild: u64 = 88        // 1 the platform thread saw a size event (rebuild if the extent changed), 2 the driver said SUBOPTIMAL (rebuild) (atomic)
 const slot: u64 = 92           // the frame slot, 0 or 1
 const image: u64 = 96          // the image acquired this frame
 const recording: u64 = 104     // the command buffer being recorded
@@ -120,6 +120,9 @@ const targets: u64 = 9216      // offscreen targets, 64 each: image, view, memor
 const groups: u64 = 9728       // frame allocations by alias group, 32 each: group, memory, size
 const frame_images: u64 = 10240    // frame resources, 16 each: image, memory offset
 const p_scratch: u64 = 12288   // program scratch for push bytes: 128
+const observed: u64 = 14336    // 64 present observations, 16 each: present id, now_ns when its wait returned (spec/frame.md §6)
+const observations: u64 = 216  // count of present observations
+const suboptimal: u64 = 220    // SUBOPTIMAL from acquire, then from present, then OUT_OF_DATE from present: 3 counts
 
 // a chain
 const c_handle: u64 = 0
@@ -130,6 +133,7 @@ const c_outstanding: u64 = 20  // its presents whose fences have not signalled (
 const c_released: u64 = 24     // the frame thread has waited its last present (atomic)
 const c_state: u64 = 28        // 0 free, 1 live, 2 retiring
 const c_last: u64 = 32         // its last present's id
+const c_asked: u64 = 36        // the driver has called it SUBOPTIMAL and a rebuild was asked
 const c_images: u64 = 40
 const c_views: u64 = 104
 const c_semaphores: u64 = 168
@@ -644,6 +648,7 @@ fn build(host: Host, gpu: ptr, prior: u32, forced: bool) -> u32 {
   store(u32, c + c_outstanding, 0)
   store(u32, c + c_released, 0)
   store(u64, c + c_last, 0)
+  store(u32, c + c_asked, 0)
   store(u32, c + c_state, 1)
   store(u32, gpu + builds, wrap(load(u32, gpu + builds) + 1))
   return k
@@ -696,10 +701,19 @@ export fn work(host: Host, gpu: ptr) -> u32 {
   return made
 }
 
-/// Asks for a swapchain check at the next frame boundary: the platform thread calls it on a size event.
+/// Asks for a swapchain check at the next frame boundary: the platform thread calls it on a size event. The worker
+/// rebuilds only when the surface's extent is not the swapchain's.
 export fn resized(gpu: ptr) -> u32 {
-  exchange(u32, gpu + rebuild, 1)
+  swap_if(u32, gpu + rebuild, 0, 1)
   return 0
+}
+
+/// The driver called this swapchain SUBOPTIMAL: one rebuild is asked for it, whatever its extent (Mesa's xcb WSI says it
+/// again of the swapchain built for a new size, and keeps saying it until that one is replaced).
+fn suboptimal_(gpu: ptr, c: ptr) {
+  if exchange(u32, c + c_asked, 1) == 0 {
+    exchange(u32, gpu + rebuild, 2)
+  }
 }
 
 /// The frame thread hands the current swapchain to the worker and waits, bounded, for its answer.
@@ -788,7 +802,10 @@ export fn begin_frame(host: Host, gpu: ptr) -> u32 {
     return none
   }
   if r != 0 and r != 1000001003 { return none }
-  if r == 1000001003 { exchange(u32, gpu + rebuild, 1) }
+  if r == 1000001003 {
+    suboptimal_(gpu, c)
+    store(u32, gpu + suboptimal, wrap(load(u32, gpu + suboptimal) + 1))
+  }
   reset_fences(f(gpu, e_reset_fences), d, 1, s + 16)
   let cmd = load(ptr, s)
   reset_commands(f(gpu, e_reset), cmd, 0)
@@ -902,7 +919,10 @@ export fn present(host: Host, gpu: ptr) -> u32 {
   let ring = gpu + pacing + (id & 15) * 16
   store(u64, ring, id)
   store(u32, ring + 8, k)
-  if r == -1000001004 or r == 1000001003 { exchange(u32, gpu + rebuild, 1) }
+  if r == 1000001003 { store(u32, gpu + suboptimal + 4, wrap(load(u32, gpu + suboptimal + 4) + 1)) }
+  if r == -1000001004 { store(u32, gpu + suboptimal + 8, wrap(load(u32, gpu + suboptimal + 8) + 1)) }
+  if r == -1000001004 { exchange(u32, gpu + rebuild, 2) }
+  if r == 1000001003 { suboptimal_(gpu, c) }
   // pacing: present n - 2 on the swapchain it went to, retired or not (vkWaitForPresent2KHR allows a retired one)
   if (feats & 1) != 0 and id > 2 {
     let back = gpu + pacing + (wrap(id - 2) & 15) * 16
@@ -912,7 +932,13 @@ export fn present(host: Host, gpu: ptr) -> u32 {
       store(u32, info, 1000480002)
       store(u64, info + 16, wrap(id - 2))
       store(u64, info + 24, timeout)
-      wait_present2(f(gpu, e_wait_present2), d, load(u64, chain(gpu, load(u32, back + 8)) + c_handle), info)
+      if wait_present2(f(gpu, e_wait_present2), d, load(u64, chain(gpu, load(u32, back + 8)) + c_handle), info) == 0 {
+        let o = load(u32, gpu + observations)
+        let at = gpu + observed + u64(o & 63) * 16
+        store(u64, at, wrap(id - 2))
+        store(u64, at + 8, host.now_ns())
+        store(u32, gpu + observations, wrap(o + 1))
+      }
     }
   }
   // a retiring swapchain whose last present has been waited on is the worker's to destroy
@@ -922,8 +948,9 @@ export fn present(host: Host, gpu: ptr) -> u32 {
       exchange(u32, o + c_released, 1)
     }
   }
-  if exchange(u32, gpu + rebuild, 0) == 1 {
-    handover(host, gpu, 1)
+  let asked = exchange(u32, gpu + rebuild, 0)
+  if asked != 0 {
+    handover(host, gpu, asked)
     store(u32, gpu + handovers, wrap(load(u32, gpu + handovers) + 1))
   }
   store(u32, gpu + slot, wrap(load(u32, gpu + slot) + 1) & 1)
