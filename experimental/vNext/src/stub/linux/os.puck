@@ -434,16 +434,16 @@ export fn symbol(library: ptr, name: ptr) -> ptr {
   return sys_dlsym(library = opened, name = name)
 }
 
-/// Writes the program's argument of that number, with a zero behind it, and gives its bytes; none where there is no
-/// such argument, and 1024 where it does not fit. `start` is what entry was given.
-export fn argument(start: ptr, index: u32, to: &[u8; 1024]) -> u64? {
+/// The program's argument of that number, which lies in `to` with a zero behind it; none where there is no such
+/// argument. One that does not fit fills all 1,024 bytes instead, with no zero. `start` is what entry was given.
+export fn argument(start: ptr, index: u32, to: &[u8; 1024]) -> [u8]? {
   if u64(index) >= load(u64, start) { return none }
   let text = load(ptr, start + 8 + u64(index) * 8)
   for i in 0..1024 {
     to[i] = load(u8, text + i)
-    if to[i] == 0 { return u64(i) }
+    if to[i] == 0 { return to[0..i] }
   }
-  return 1024
+  return to[..]
 }
 
 foreign puck { fn body(argument: ptr) -> u32 }

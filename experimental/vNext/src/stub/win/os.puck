@@ -495,9 +495,10 @@ export fn symbol(library: ptr, name: ptr) -> ptr {
   return GetProcAddress(library = module_handle, name = name)
 }
 
-/// Writes the program's argument of that number, with a zero behind it, and gives its bytes; none where there is no
-/// such argument, and 1024 where it does not fit or is no text. `start` is what entry was given.
-export fn argument(start: ptr, index: u32, to: &[u8; 1024]) -> u64? {
+/// The program's argument of that number, which lies in `to` with a zero behind it; none where there is no such
+/// argument. One that does not fit, or is no text, fills all 1,024 bytes instead, with no zero. `start` is what entry
+/// was given.
+export fn argument(start: ptr, index: u32, to: &[u8; 1024]) -> [u8]? {
   // As in Microsoft's C argument parser, quotes group spaces and tabs, and only the backslashes right before a quote are paired: an odd one
   // escapes that quote. The program's own path has no escapes.
   let line = GetCommandLineW()
@@ -520,7 +521,7 @@ export fn argument(start: ptr, index: u32, to: &[u8; 1024]) -> u64? {
       let copies = if c == 34 then slashes / 2 else slashes
       if which == index {
         for j in 0..copies bound 32768 {
-          if n >= 1023 { return 1024 }
+          if n >= 1023 { return to[..] }
           store(u16, units + n * 2, 92)
           n = n + 1
         }
@@ -536,7 +537,7 @@ export fn argument(start: ptr, index: u32, to: &[u8; 1024]) -> u64? {
         }
       }
       if which == index {
-        if n >= 1023 { return 1024 }
+        if n >= 1023 { return to[..] }
         store(u16, units + n * 2, c)
         n = n + 1
       }
@@ -544,7 +545,8 @@ export fn argument(start: ptr, index: u32, to: &[u8; 1024]) -> u64? {
     if which == index {
       store(u16, units + min(n, 1023) * 2, 0)
       let bytes = narrow(text = units, to = address(to), room = 1024)
-      return if bytes == 0 then 1024 else bytes - 1
+      if bytes == 0 or bytes > 1024 { return to[..] }
+      return to[0..bytes - 1]
     }
   }
   return none
