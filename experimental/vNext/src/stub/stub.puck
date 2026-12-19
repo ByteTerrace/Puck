@@ -394,7 +394,7 @@ fn resumable(root: ptr, checkpoint: ptr, of: &Identities.Identity) -> u32 {
 // ends past the bytes, 2 when one holds a switch, route, sample, event or acknowledgement (INP21).
 fn commands_only(tape: ptr, bytes: u64) -> u32 {
   var at: u64 = size(Identities.Recorded)
-  while at < bytes bound 1048576 {
+  while at < bytes bound 4294967295 else { return 1 } {
     if wrap(bytes - at) < 9 { return 1 }
     if load(u8, tape + wrap(at + 8)) != 0 { return 2 }
     at = wrap(at + 9)

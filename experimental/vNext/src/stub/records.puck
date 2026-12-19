@@ -125,7 +125,7 @@ fn take_lock(root: ptr) -> u64 {
   let path = Cas.path_of(root = root, after = "/lock", name = "", out = stack([u8; 1024]))
   let until = Cas.waits_until()
   var lock = Os.lock_file(path = path)
-  while lock == 0 and Cas.again(until = until) bound 4294967295 { lock = Os.lock_file(path = path) }
+  while lock == 0 and Cas.again(until = until) unbounded { lock = Os.lock_file(path = path) }
   if lock == 0 { Cas.note(what = "lock", path = path) }
   return lock
 }

@@ -87,7 +87,7 @@ value or bits; vectors write `(a, b)`.
 
 ### 3.1 Loops
 
-A loop body runs **at least once and at most `bound` times** (`1 ≤ bound ≤ 2^32 − 1`, `PIR07`). Parameters are the
+A loop body runs **at least once and at most `bound` times** (`1 ≤ bound ≤ 2^32 − 1`, or `2^32` with `ends`, `PIR07`). Parameters are the
 optional `u32` iteration index from 0 and the carried values starting at `carry`. `next %v…` supplies the next carries;
 `next %v… while %c` continues only while `%c` holds. The loop exits when `while` is false or after `bound` iterations,
 returning that final `next`'s values.
@@ -95,6 +95,8 @@ returning that final `next`'s values.
 An optional `ends` after `bound N` asserts that `next` has a `while` and that its condition is false by the
 Nth turn. The verifier requires the condition and the interpreter refuses a true result on turn N (`PIR07`).
 The back end may then omit the bound test. The bound still determines cost.
+
+`loop unbounded` has an `ends`' condition and nothing else that stops it. It is `node` code, and its cost is `u64.MAX`.
 
 ### 3.2 CPU-only forms
 
@@ -114,6 +116,7 @@ Module items appear after push blocks and before functions in this order:
 | `%q = index %p, %i, s` | `Indexed` | memory effects | `%p + %i × s` modulo 2^64 (`s ≥ 1`) |
 | `%p = address @k` | `AddressOf` | `node`; a table's, memory effects | address of a table, cell or CPU function (inbound thunk when `inbound`) |
 | `%p = stack N` | `Stack` | memory effects | `N` zeroed bytes in the frame, 16-aligned, cleared on each execution |
+| `fault %p` | `Fault` | memory effects | ends the program. `%p` is a text ended by a zero that says where; on x86-64 it is what the operand of a `ud1` addresses |
 | `%n = convert u64, %p` / `%p = convert ptr, %n` | `Conversion` | `node` | pointer-to-`u64` bit identity and back |
 | `%w = atomic.exchange u64, %p + off, %x`, `atomic.add`, `atomic.swap_if u64, %p + off, %e, %x` | `Atomic` | `node` | atomic read-modify-write (§3.4) |
 | `%r = callptr win64 [variadic] %f(%a) -> (u32)` | `CallPointer` | `node` | indirect call by convention (`puck`, `c`, `sysv`, `win64`) |
@@ -201,7 +204,7 @@ reaches keeps to its row at every depth.
 | `PIR04` | operand, result and use types match each instruction and definition |
 | `PIR05` | each region ends with one terminator of the right kind and no trailing instructions |
 | `PIR06` | `yield`, `next`, `return` and calls supply the expected value count and types |
-| `PIR07` | every loop carries a static bound in `[1, 2^32 − 1]` and honors `ends` when present |
+| `PIR07` | every loop carries a static bound as §3.1 says, or is `unbounded` in `node` code, and honors `ends` when present |
 | `PIR08` | the function's effect allows every type and instruction |
 | `PIR09` | calls target defined non-entry, non-inbound functions whose effect the caller's holds, without recursion |
 | `PIR10` | stage entries have effect `gpu`, valid §5 bindings, and std430 push-block offsets and size |

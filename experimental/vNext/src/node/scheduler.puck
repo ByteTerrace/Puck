@@ -1718,7 +1718,7 @@ export fn run(host: Host, node: &State, boot: ptr) -> u32 {
   store(ptr, quit + 8, address(node.bell))
   var proven = never
   var starting = min(Boots.Boot(boot).worlds, worlds_most)
-  while node.control == Control.run bound 4294967295 {
+  while node.control == Control.run unbounded {
     let rung = node.bell
     if add(u32, quit, 0) != 0 {
       stop(host = host, node = &node)
@@ -1754,7 +1754,7 @@ export fn run(host: Host, node: &State, boot: ptr) -> u32 {
       )
     }
   }
-  while node.ended < 2 bound 4294967295 {
+  while node.ended < 2 unbounded {
     let rung = node.bell
     if node.ended < 2 { let woken = host.wait(word = address(node.bell), expected = rung, timeout = never) }
   }
@@ -1906,7 +1906,7 @@ fn store_copy(host: Host, copy: &Saver, w: &World) {
 // As run ends, before it keeps the worlds itself: a save whose record is not being written yet is dropped, and one that is has its answer first.
 fn end_saves(host: Host, node: &State) {
   if swap_if(u32, at = address(node.saver.word), expected = 1, value = 0) == 1 { return }
-  while add(u32, address(node.saver.word), 0) == 2 bound 4294967295 {
+  while add(u32, address(node.saver.word), 0) == 2 unbounded {
     let woken = host.wait(word = address(node.saver.word), expected = 2, timeout = never)
   }
 }
@@ -1931,7 +1931,7 @@ fn saves_room(host: Host, node: &State, w: &World, arena_bytes: u64) {
 
 // The worker's thread, until stop. It stays the export after run: run asks for it by that ordinal.
 export fn worker(host: Host, node: &State, argument: u64) -> u32 {
-  while node.control == Control.run bound 4294967295 {
+  while node.control == Control.run unbounded {
     let rung = node.work
     // A frame leaving the last world can unblock an offer for the first.
     for i in 0..worlds_most { collect(host = host, node = &node, w = &node.worlds[i]) }
@@ -1952,7 +1952,7 @@ export fn worker(host: Host, node: &State, argument: u64) -> u32 {
 
 // The swapchain worker must serve handovers until the frame thread has finished presenting.
 export fn swapchain_thread(host: Host, node: &State, argument: u64) -> u32 {
-  while Frames.swapchain(host = host, a = window_area()) bound 4294967295 { }
+  while Frames.swapchain(host = host, a = window_area()) unbounded { }
   Frames.ended(a = window_area())
   return 0
 }
@@ -1967,7 +1967,7 @@ export fn platform_thread(host: Host, node: &State, argument: u64) -> u32 {
       if host.thread(ordinal = wrap(run_ordinal + 4), argument = 0, stack = 1048576) != 0 { helpers = 2 }
     }
     if helpers == 2 {
-      while node.control == Control.run bound 4294967295 {
+      while node.control == Control.run unbounded {
         if Frames.platform(host = host, a = window_area(), ring = events()) { ring_ticks(host = host, node = &node) }
       }
     } else {
@@ -1977,7 +1977,7 @@ export fn platform_thread(host: Host, node: &State, argument: u64) -> u32 {
       )
     }
     // never past a helper still running: the window's area is the node's, and its code the helpers run
-    while not Frames.finish(host = host, a = window_area(), ring = events(), helpers = helpers) bound 4294967295 { }
+    while not Frames.finish(host = host, a = window_area(), ring = events(), helpers = helpers) unbounded { }
   }
   let done = add(u32, address(node.ended), 1)
   ring_ticks(host = host, node = &node)
@@ -1989,7 +1989,7 @@ export fn frame_thread(host: Host, node: &State, argument: u64) -> u32 {
   watch(node = &node, i = 0, on = true)
   let s = stack(size(Scene))
   var held: u64 = 0
-  while node.control == Control.run bound 4294967295 {
+  while node.control == Control.run unbounded {
     let number = scene(node = &node, i = 0, out = &Scene(s))
     let drawing = Frames.frame(
       host = host,
@@ -2020,7 +2020,7 @@ export fn frame_thread(host: Host, node: &State, argument: u64) -> u32 {
 
 // The save thread stores what the tick thread copied. It may be in a write as run ends, and run does not wait for it (end_saves).
 export fn save_thread(host: Host, node: &State, argument: u64) -> u32 {
-  while node.control == Control.run bound 4294967295 {
+  while node.control == Control.run unbounded {
     let rung = add(u32, address(node.saver.bell), 0)
     let word = address(node.saver.word)
     if add(u32, word, 0) == 1 {

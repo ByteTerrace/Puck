@@ -67,7 +67,7 @@ export fn run(program: ptr, length: u64, before: ptr, after: ptr, plan: ptr, env
     } else if op == 4 {
       let held = Reader.word(r = r)
       let kept = Reader.word(r = r)
-      for slot in kept..held bound 16777216 {
+      for slot in kept..held bound 4294967295 {
         if (load(u64, before + one + u64(slot / 64) * 8) >> u64(slot & 63)) & 1 != 0 {
           shrunk(env = &env, pool = one, kept = kept, slot = slot)
           return 1020

@@ -733,7 +733,7 @@ public sealed partial class Checker {
         long bound;
         if (parts.Count > 2) {
             bound = Whole(parts[2], "a loop's bound") ?? 1;
-            if (end.Range.Low - first.Range.High is var least && least > bound) {
+            if (s.Nodes[^2].Kind != SyntaxKind.Block && end.Range.Low - first.Range.High is var least && least > bound) {
                 Error("R009", parts[2].Span, $"this loop runs {least} times or more, which is past its bound", Replace(parts[2].Span, $"{trips}"));
                 return null;
             }

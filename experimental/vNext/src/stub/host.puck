@@ -154,7 +154,7 @@ fn log(bytes: ptr, count: u64) {
   // Drepper's second mutex (Futexes Are Tricky, 2011, section 5): 0 free, 1 held, 2 held and waited for.
   let held = address(writing)
   if swap_if(u32, at = held, expected = 0, value = 1) != 0 {
-    while exchange(u32, held, 2) != 0 bound 4294967295 { Os.wait_u32(at = held, expected = 2, timeout = 1000000000) }
+    while exchange(u32, held, 2) != 0 unbounded { Os.wait_u32(at = held, expected = 2, timeout = 1000000000) }
   }
   if count < 4096 {
     Os.out(bytes = short, count = count + 1)
@@ -377,7 +377,7 @@ fn worker_loop(record: ptr) -> u32 {
     }
     exchange(u32, record + 4, 2)
     reclaim()
-    while add(u32, address(run) + 20, 0) == generation bound 4294967295 {
+    while add(u32, address(run) + 20, 0) == generation unbounded {
       Os.wait_u32(at = address(run) + 20, expected = generation, timeout = 18446744073709551615)
     }
   }
@@ -394,11 +394,11 @@ export fn begin(mapping: ptr, code: u32, block: ptr) {
 // run returned 1: closes every gate, waits until no callback is inside the node and every worker has parked or ended.
 export fn swap_begin() {
   Gates.close_all()
-  while Gates.pinned() != 0 bound 4294967295 { Os.sleep_ms(milliseconds = 1) }
+  while Gates.pinned() != 0 unbounded { Os.sleep_ms(milliseconds = 1) }
   let n = min(add(u32, address(run) + 32, 0), 64)
   for i in 0..n bound 64 {
     let record = worker_at(i = i)
-    while add(u32, record + 4, 0) < 2 bound 4294967295 { Os.sleep_ms(milliseconds = 1) }
+    while add(u32, record + 4, 0) < 2 unbounded { Os.sleep_ms(milliseconds = 1) }
   }
 }
 
@@ -505,7 +505,7 @@ fn ready() {
 // or the node has ended.
 fn promoter(given: ptr) -> u32 {
   var rest: u64 = 500000000
-  while add(u32, address(pools) + 24, 0) == 1 bound 4294967295 {
+  while add(u32, address(pools) + 24, 0) == 1 unbounded {
     lock_record()
     if add(u32, address(pools) + 24, 0) == 1 {
       if promote() {
@@ -525,7 +525,7 @@ fn promoter(given: ptr) -> u32 {
 
 // One thread at a time reads the install record and replaces it; Records.replace sees to other programs.
 fn lock_record() {
-  while exchange(u32, address(pools) + 28, 1) != 0 bound 4294967295 {
+  while exchange(u32, address(pools) + 28, 1) != 0 unbounded {
     Os.wait_u32(at = address(pools) + 28, expected = 1, timeout = 18446744073709551615)
   }
 }

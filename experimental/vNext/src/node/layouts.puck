@@ -171,7 +171,7 @@ fn walk(v: &View, block: ptr, world: ptr, instance: ptr) -> bool {
   var depth: u32 = 1
   var covered: u64 = 0
   enter(v = &v, i = wrap(v.types - 1), at = 0, level = &Level(levels))
-  while depth > 0 bound 4294967295 {
+  while depth > 0 bound 4294967295 else { return false } {
     let level = levels + u64(wrap(depth - 1)) * size(Level)
     if Level(level).left == 0 {
       depth = wrap(depth - 1)

@@ -30,7 +30,7 @@ export fn open(ring: &Ring) { ring.capacity = most }
 // From the tick thread: update Pads and report whether the window asked to close.
 export fn take(ring: &Ring, state: &Pads) -> bool {
   var closing = false
-  while ring.read != ring.written bound 1024 {
+  while ring.read != ring.written bound 1024 else { return closing } {
     let event = address(ring) + size(Ring) + (ring.read & u64(most - 1)) * size(Event)
     let kind = Event(event).kind
     if kind == 7 and Event(event).code == 2 { closing = true }

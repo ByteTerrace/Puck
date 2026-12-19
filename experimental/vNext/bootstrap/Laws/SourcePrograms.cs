@@ -234,6 +234,8 @@ public static class SourcePrograms {
                 });
                 return;
             }
+            string Out() => own switch { "" => "return", "m" => "return 0", "f" => walks ? $"return {Value("i64", 1)}" : $"return {Gives()}", "h" => $"return {Value("Hue", 1)}", _ => "return todd" };
+            string Bound(int most) => $" bound {most} else {{ {(loops > 0 && rng.Next(2) == 0 ? "break" : Out())} }}";
             switch (rng.Next(depth < 4 ? 12 : 5)) {
                 case 11: Match(); break;
                 case 5 or 6: {
@@ -252,7 +254,7 @@ public static class SourcePrograms {
                     var signed = rng.Next(4) == 0;
                     var (from, to) = signed ? (Pick("-4", "-1", "1 - 3"), Pick("-1", "2", "5")) : (Pick("0", "1", "2", own + "b"), Pick("3", "5", own + "b", own + "c", "(" + own + "b | 15)"));
                     // The fix for a missing bound writes 1024, and two nested loops of that keep the interpreter for minutes.
-                    Line($"for {n} in {from}..{to}{(signed || (char.IsDigit(from[0]) && char.IsDigit(to[0])) ? Pick("", " bound 4", " bound 7") : Pick(" bound 4", " bound 7"))} {{");
+                    Line($"for {n} in {from}..{to}{(signed || (char.IsDigit(from[0]) && char.IsDigit(to[0])) ? Pick("", Bound(4), Bound(7)) : Pick(Bound(4), Bound(7)))} {{");
                     loops++;
                     scope.Add((n, signed ? "i32" : "u32", false));
                     Block(rng.Next(1, 4), n);
@@ -261,14 +263,14 @@ public static class SourcePrograms {
                     break;
                 }
                 case 8:
-                    Line($"while {Value("bool", 2)} bound {rng.Next(1, 6)} {{");
+                    Line($"while {Value("bool", 2)}{Bound(rng.Next(1, 6))} {{");
                     loops++;
                     Block(rng.Next(1, 4));
                     loops--;
                     Line("}");
                     break;
                 case 9 when loops > 0:
-                    Line($"if {Value("bool", 1)} {{ {Pick("break", "continue", own switch { "" => "return", "m" => "return 0", "f" => walks ? $"return {Value("i64", 1)}" : $"return {Gives()}", "h" => $"return {Value("Hue", 1)}", _ => "return todd" })} }}");
+                    Line($"if {Value("bool", 1)} {{ {Pick("break", "continue", Out())} }}");
                     break;
                 case 10: Line($"none(v = {Value("i32", 1)})"); break;
                 case 0: {

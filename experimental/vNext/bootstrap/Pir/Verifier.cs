@@ -243,7 +243,7 @@ public static class Verifier {
                     break;
                 }
                 case Loop l: {
-                    Require.That(l.Bound >= 1 && l.Bound <= 1L << 32 || l.Bound == 0 && l.Ends && f.Effect == Effect.Node, "PIR07", $"{Where}: loop bound {l.Bound} is not between 1 and 2^32; every loop but node code's has a static bound, which gives its cost; write the bound the loop never exceeds");
+                    Require.That(l.Bound >= 1 && l.Bound <= uint.MaxValue + (l.Ends ? 1L : 0) || l.Bound == 0 && l.Ends && f.Effect == Effect.Node, "PIR07", $"{Where}: loop bound {l.Bound} is not between 1 and 2^32 - 1, or 2^32 with 'ends'; every loop but node code's has a static bound, which gives its cost; write the bound the loop never exceeds");
                     var carried = l.Body.Params.Skip(l.Index ? 1 : 0).ToList();
                     Require.That(!l.Index || l.Body.Params[0].Type == PType.U32, "PIR04", $"{Where}: a loop's index is u32");
                     Matches(l.Inits, carried.Select(c => c.Type), "the loop's initial values");
