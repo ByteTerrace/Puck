@@ -178,8 +178,16 @@ read, byte for byte; else another copy of the game has replaced it, and it begin
 `stub/copies-record` and `stub/copies-checkpoint`). `<store>/lock`, a file the system releases when its holder ends, keeps two copies from doing
 that at once. It is held for one replacement, so one that does not come free in half a second belongs to a stuck program: the record is
 then replaced without it, and the program waits for it no more. An update that finds another release installed, or another stub staged,
-since it read the record installs nothing and runs that. Two copies that run one world both keep its checkpoint, and the last to end
-has the line (open: whether a second copy should run a world that is running).
+since it read the record installs nothing and runs that.
+
+**One world, one process.** A world runs in one process of a machine at a time, as the lease (`spec/input.md` §4) lets one holder sequence
+it among machines. The stub holds `<store>/worlds/<WorldId>` for each installed world it gives the node, for as long as the process lives, and
+the system releases it however that ends. Of a world another process holds, after half a second's wait for them all, it says `another copy
+of the game is running it, so it does not start here`, and the node is not given it. The checkpoint line is read only once the world is held,
+so a copy that takes over from one that has just ended resumes after what that one kept (law `stub/copies-ended`). When every world the launch
+would run is held elsewhere the stub ends with exit code 3; a trial that ends so has run nothing, and the selector gives it its one attempt
+back (law `stub/copies-one-world`). A replay keeps no checkpoint and holds nothing (law `stub/copies-replay`). Where the file cannot be made the
+world runs and the log says so.
 
 The acknowledgement of a trial touches no file on the node's thread: `host.ready` only starts a thread of the stub's, the
 promoter, which makes it. Each try that fails says `REL23`; the promoter rests 0.5 s after the first and

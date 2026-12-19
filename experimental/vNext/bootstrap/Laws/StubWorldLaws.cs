@@ -1,0 +1,108 @@
+using System.Diagnostics;
+using System.Text;
+using Puck.Formats;
+
+namespace Puck.Laws;
+
+/// <summary>No failure costs a player their world (spec/release.md §4): who may run one, and what may take the place of its checkpoint.</summary>
+public static partial class StubLaws {
+    static readonly byte[] GoOn = "the worlds may end"u8.ToArray();
+
+    /// <summary>A node that says how many worlds it was given and the start of the first one's checkpoint, is ready, and ends once <see cref="GoOn"/> is in the store.</summary>
+    static string Runner(int k) => $$"""
+          let line = stack(64)
+          let words: ptr = "release {{k}}: worlds 0 from "
+          for i in 0..25 { store(u8, line + i, load(u8, words + i)) }
+          let n = u64(load(u32, boot + 88) & 7)
+          store(u8, line + 18, u8(48 + n))
+          for i in 0..4 {
+            let v = load(u8, boot + 96 + n * 168 + i)
+            let high = v >> 4
+            let low = v & 15
+            store(u8, line + 25 + u64(i) * 2, if high < 10 then 48 + high else 87 + high)
+            store(u8, line + 26 + u64(i) * 2, if low < 10 then 48 + low else 87 + low)
+          }
+          host.log(line, 33)
+          host.ready()
+          let name = stack(32)
+          {{string.Join("\n  ", Digest.Of(GoOn).Bytes.ToArray().Select((v, i) => $"store(u8, name + {i}, {v})"))}}
+          let length = stack(8)
+          let word = stack(8)
+          store(u32, word, 0)
+          while host.object(name, length) == null bound 4294967295 { let woken = host.wait(word, 0, 10000000) }
+          return 0
+        """;
+
+    static Process Started(string store) =>
+        Process.Start(new ProcessStartInfo(Selector) { ArgumentList = { store }, RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true })!;
+
+    /// <summary>
+    /// The game started twice on one store: the world runs in the first copy alone. The second says so, starts nothing and changes nothing,
+    /// and a trial of a new stub that found no world free is neither lost nor counted: the first launch that can run the world makes it.
+    /// </summary>
+    [Law("stub/copies-one-world", Slow = true)]
+    public static void CopiesOneWorld() => CopiesOneWorldAsync().GetAwaiter().GetResult();
+
+    static async Task CopiesOneWorldAsync() {
+        var (a, b) = (StubA, StubB);
+        await using var channel = new HostileChannel();
+        var plan = WorldPlan(Encoding.ASCII.GetBytes("a"), Encoding.ASCII.GetBytes("b"));
+        channel.Release(1, a.Bytes, Runner(1), worlds: [("slice", plan)]);
+        var store = StoreAt("copies-one-world", channel, a);
+        var install = Path.Combine(store, "install");
+        const string fresh = "release 1: worlds 1 from 00000000";
+        using var first = Started(store);
+        try {
+            Assert.True(Said(first, l => l == fresh).Contains(fresh), "the first copy runs the world");
+            var id = Hex(RecordOf(store).Worlds.Single().World)[..8];
+            var busy = $"world slice {id}: another copy of the game is running it, so it does not start here\n";
+            var before = File.ReadAllText(install);
+            Says(await Task.Run(() => Select(store)), 3, busy, "the second copy");
+            Assert.Equal(before, File.ReadAllText(install), "the record after the second copy");
+            var second = channel.Release(2, b.Bytes, Runner(2), worlds: [("slice", plan)]);
+            Says(await Task.Run(() => Select(store)), 3, $"accepted head 2 {second.Name}\nstaged stub {b.Hex}; restarting into it\n{busy}", "a second copy that stages a new stub");
+            var r = RecordOf(store);
+            Assert.Equal((a.Hex, b.Hex, 0), (r.Active.ToString(), r.Trial.ToString(), r.Attempts), "the trial still has its one attempt");
+        } finally {
+            Killed(first);
+        }
+        Put(store, GoOn);
+        Says(Promoted(await Task.Run(() => Select(store)), b.Hex), 0, "release 2: worlds 1 from 00000000\n", "the launch after the first copy was killed makes the trial");
+    }
+
+    /// <summary>A replay keeps no checkpoint, so it takes no world: it runs while another process holds the very world its recording is of.</summary>
+    [Law("stub/copies-replay", Slow = true)]
+    public static void CopiesReplay() {
+        var (store, _, _) = PlayStore("copies-replay", WorldPlan(Encoding.ASCII.GetBytes("a"), Encoding.ASCII.GetBytes("b")));
+        Says(Run("run", store), 0, Ran2, "the first launch makes the world");
+        var world = RecordOf(store).Worlds.Single().World;
+        var recording = Recorded(world, 3);
+        Put(store, recording);
+        using var held = new FileStream(Path.Combine(store, "worlds", Hex(world)), FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        Says(Run("run", store), 3, $"world slice {Hex(world)[..8]}: another copy of the game is running it, so it does not start here\n", "a plain launch while the world is held");
+        Says(Run("run", store, "--play", "slice", Hex(Digest.Of(recording))), 0, Ran2, "a replay of the same world");
+    }
+
+    /// <summary>A world's checkpoint is read once the world is this copy's alone: the one another copy kept as it ended, meanwhile, is the one it resumes after.</summary>
+    [Law("stub/copies-ended", Slow = true)]
+    public static void CopiesEnded() => CopiesEndedAsync().GetAwaiter().GetResult();
+
+    static async Task CopiesEndedAsync() {
+        var a = StubA;
+        await using var channel = new HostileChannel();
+        var plan = WorldPlan(Encoding.ASCII.GetBytes("a"), Encoding.ASCII.GetBytes("b"));
+        channel.Release(1, a.Bytes, Runner(1), worlds: [("slice", plan)]);
+        var (world, old, newer) = (Named("a world"), Named("an old checkpoint"), Named("the newer checkpoint"));
+        var store = StoreAt("copies-ended", channel, a, $"world slice {new string('1', 32)} {world}\ncheckpoint {world} {old}\n");
+        Put(store, GoOn);
+        var install = Path.Combine(store, "install");
+        File.Delete(Path.Combine(store, "objects", channel.Head!.Name.ToString()));           // so this copy asks for it after it read the record
+        channel.Answer = (path, _, _) => {
+            if (path.StartsWith("/o/", StringComparison.Ordinal)) {
+                File.WriteAllText(install, File.ReadAllText(install).Replace(old.ToString(), newer.ToString(), StringComparison.Ordinal));
+            }
+            return Task.FromResult(false);
+        };
+        Says(await Task.Run(() => Run("run", store)), 0, $"release 1: worlds 1 from {Hex(newer)[..8]}\n", "the launch while the other copy ends");
+    }
+}

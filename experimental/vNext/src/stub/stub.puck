@@ -1300,6 +1300,8 @@ fn launch_installed(root: ptr, server: ptr, trial: bool, recorded: bool, plays: 
   // then the checkpoint (zero: none), which boot puts in the record's trailer.
   let worlds = Os.reserve(12288)
   var n: u32 = 0
+  var elsewhere = false
+  let until = Cas.waits_until()
   for i in 0..kept bound 120 {
     let line = lines + u64(i) * 128
     let family = u64(min(load(u32, line + 64), 64))
@@ -1307,12 +1309,35 @@ fn launch_installed(root: ptr, server: ptr, trial: bool, recorded: bool, plays: 
     let plan_text = family_plan(text, size, line, family)
     let entry = worlds + u64(n) * 200
     if n < 48 and u64(plan_text) != 0 and Bytes.unhex(entry, plan_text, 32) {
+      let taken = Cas.take_world(root, line + 84, until)
+      if taken != 0 {
+        say("world ")
+        Os.out(line, family)
+        say(" ")
+        say_hex(line + 84, 4)
+        if taken == 1 {
+          say(": another copy of the game is running it, so it does not start here\n")
+          elsewhere = true
+          continue
+        }
+        say_store(": it runs, but another copy of the game would not know of it")
+      }
       Bytes.copy(entry + 32, line + 84, 32)
       store(u32, entry + 96, u32(family))
       Bytes.copy(entry + 100, line, family)
-      if not kept_checkpoint(record, count, line + 84, entry + 168) { Bytes.fill(entry + 168, 0, 32) }
       n = wrap(n + 1)
     }
+  }
+  if elsewhere and n == 0 and played == 0 { return 3 }
+  // Their checkpoints are read only now that the worlds are this process's: another copy that ran one until a moment ago has kept its own.
+  count = Cas.read_install(root, record)
+  if count == 18446744073709551615 {
+    say_store("refused: the install record cannot be read for the worlds' checkpoints")
+    return 1
+  }
+  for i in 0..n bound 48 {
+    let entry = worlds + u64(i) * 200
+    if not kept_checkpoint(record, count, entry + 32, entry + 168) { Bytes.fill(entry + 168, 0, 32) }
   }
   for p in 0..played bound 16 {
     Bytes.copy(worlds + u64(min(n, 47)) * 200, playing + u64(p) * 200, 200)

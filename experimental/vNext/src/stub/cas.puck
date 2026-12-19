@@ -85,6 +85,34 @@ export fn enter(root: ptr) {
   }
 }
 
+// Takes the world whose WorldId is at id for this process, for as long as it runs: <root>/worlds/<WorldId>, which the system lets go of when
+// its holder ends, however it ends. 0 taken; 1 when another process runs it, which is waited for until the time given (now_ns); 2 when the
+// store could not be asked, and failure says why.
+export fn take_world(root: ptr, id: ptr, until: u64) -> u32 {
+  let path = stack(1024)
+  let n = Bytes.append(path, 0, root)
+  let m = Bytes.append(path, u32(min(n, 512)), "/worlds")
+  if not Os.make_dir(path) {
+    note("mkdir", path)
+    return 2
+  }
+  Bytes.append(path, u32(min(m, 520)), "/")
+  Bytes.hex(path + min(m, 520) + 1, id, 32)
+  store(u8, path + min(m, 520) + 65, 0)
+  var held = Os.lock_file(path)
+  while held == 0 and Os.in_use() and Os.now_ns() < until bound 4294967295 {
+    Os.sleep_ms(10)
+    held = Os.lock_file(path)
+  }
+  if held != 0 { return 0 }
+  if Os.in_use() { return 1 }
+  note("lock", path)
+  return 2
+}
+
+// When a wait that begins now ends.
+export fn waits_until() -> u64 { return sat(Os.now_ns() + patience) }
+
 // How long a record's writer, or any reader, waits for another program to let go of the file (spec/release.md §4 derives it).
 const patience: u64 = 500000000
 
