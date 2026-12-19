@@ -136,8 +136,23 @@ fn narrow(text: ptr, to: ptr, room: i32) -> u64 {
   ))
 }
 
+fn write_all(handle: ptr, bytes: [u8]) -> bool {
+  let written = stack(8)
+  var rest = bytes
+  while length(rest) > 0 bound 4294967295 {
+    let part = u32(min(length(rest), 1048576))
+    if WriteFile(file = handle, bytes = address(rest), count = part, written = written, overlapped = null) == 0 {
+      return false
+    }
+    let done = u64(load(u32, written))
+    if done == 0 { return false }
+    rest = rest[done..] else { return false }
+  }
+  return true
+}
+
 /// Writes to the standard output; false if the system refused.
-export fn out(text: [u8]) -> bool { return write(file = u64(GetStdHandle(which = 4294967285)), bytes = text) }
+export fn out(text: [u8]) -> bool { return write_all(handle = GetStdHandle(which = 4294967285), bytes = text) }
 
 foreign win64 { fn message_box(owner: ptr, text: ptr, caption: ptr, style: u32) -> i32 }
 
@@ -225,20 +240,7 @@ export fn read(file: u64, to: &[u8]) -> u64? {
 }
 
 /// Writes all the bytes; false if the system refused, when some may have been written.
-export fn write(file: u64, bytes: [u8]) -> bool {
-  let written = stack(8)
-  var rest = bytes
-  while length(rest) > 0 bound 4294967295 {
-    let part = u32(min(length(rest), 1048576))
-    if WriteFile(file = ptr(file), bytes = address(rest), count = part, written = written, overlapped = null) == 0 {
-      return false
-    }
-    let done = u64(load(u32, written))
-    if done == 0 { return false }
-    rest = rest[done..] else { return false }
-  }
-  return true
-}
+export fn write(file: u64, bytes: [u8]) -> bool { return write_all(handle = ptr(file), bytes = bytes) }
 
 /// Has the disk keep what was written to the file.
 export fn sync(file: u64) -> bool { return FlushFileBuffers(handle = ptr(file)) != 0 }
@@ -813,7 +815,7 @@ foreign win64 {
 
 fn say_fault(text: ptr) {
   let all = claim([u8], text, min(Bytes.length(text = text, limit = 300), 300))
-  write(file = u64(GetStdHandle(which = 4294967284)), bytes = all)
+  write_all(handle = GetStdHandle(which = 4294967284), bytes = all)
 }
 
 // The thread that waits for the named event, which a launcher or a law sets.
