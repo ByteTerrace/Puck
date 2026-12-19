@@ -1,0 +1,22 @@
+module Fall
+import Rates
+
+// Millimetres make lunar gravity exact. The speed halfway through a tick gives its mean.
+state {
+  height: fixed64 = 81000
+  speed: fixed64 = 0
+  pull: [i64; 1]
+  travel: [i64; 1]
+}
+tick {
+  if height == 0 { return }
+  let gain = Rates.step(per_second = 1620, hz = 60, rest = pull[..])
+  height = height - Rates.step(per_second = speed + gain / 2, hz = 60, rest = travel[..])
+  speed = speed + gain
+}
+
+world moon {
+  rate 60
+  Fall()
+  budget { cpu 64 KiB, gpu 1 MiB }
+}
