@@ -1401,7 +1401,7 @@ public static partial class StubLaws {
         var id = Hex(Slice.World)[..8];
         var said = "";
         List<string> Ticks(params string[] extra) {
-            using var turn = WinDesk.Turn();
+            using var turn = Desktop.Turn();
             using var p = Start(["run", root, "--play", "slice", Hex(Digest.Of(tape)), .. extra]);
             var lines = new List<string>();
             var watch = Stopwatch.StartNew();

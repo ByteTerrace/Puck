@@ -203,7 +203,7 @@ public static class NodeAdmissionLaws {
         var manifest = store.Put(System.Text.Encoding.ASCII.GetBytes($"puck-release 1\nchannel test\nsequence 1\nparent {zero}\nstub linux {zero} 0\nstub win {zero} 0\nnode {platform} {store.Put(node)} {node.Length}\nworld slice {store.Put(slice)} {slice.Length}\nsigner {zero}\nsignature ecdsa-p384-sha384 {new string('0', 192)}\n"));
         var path = Path.Combine(store.Path, "install");
         File.WriteAllText(path, $"puck-install 1\nchannel test\nactive {active}\nprevious {zero}\ntrial {trial}\nattempts 1\nmanifest {manifest}\nsequence 1\n");
-        using var turn = WinDesk.Turn();
+        using var turn = Desktop.Turn();
         using var p = StubLaws.Start("run", store.Path, "--trial");
         try {
             var line = p.StandardOutput.ReadLineAsync();

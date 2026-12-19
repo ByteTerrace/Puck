@@ -1,3 +1,5 @@
+using System.Diagnostics;
+
 namespace Puck.Laws;
 
 static class RunnerLaws {
@@ -125,6 +127,62 @@ static class RunnerLaws {
             var text = Run(name, "plain");
             Assert.True(text.Contains($"FAIL a/{name}", StringComparison.Ordinal) && text.Contains(why, StringComparison.Ordinal) && text.Contains("pass b/plain", StringComparison.Ordinal), $"{name}: {why} in\n{text}");
         }
+    }
+
+    /// <summary>
+    /// One windowed law at a time has the desktop, whether it runs on Windows or in WSL, whose windows WSLg puts on the same desktop. Another
+    /// program holds it here as a law of another checkout would, through Windows' own mutex; killed, it lets go.
+    /// </summary>
+    [Law("runner/desktop-turns")]
+    static void DesktopTurns() {
+        // A thread of this process is another holder like any other, wherever the laws run.
+        using (Desktop.Turn()) {
+            using (Desktop.Turn()) { }
+            string? told = null;
+            var other = new Thread(() => {
+                try {
+                    using var turn = Desktop.Turn(TimeSpan.FromMilliseconds(300));
+                } catch (LawFailure e) {
+                    told = e.Message;
+                }
+            });
+            other.Start();
+            other.Join();
+            Assert.True(told?.StartsWith("not run: ", StringComparison.Ordinal) == true, $"a second taker waits its time and says why it did not run: {told ?? "it took the desktop too"}");
+        }
+        var shell = OperatingSystem.IsWindows() ? "powershell.exe" : "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe";
+        if (!OperatingSystem.IsWindows() && !File.Exists(shell)) {
+            return;  // no Windows beside this one
+        }
+        Process Outsider(int wait, string says) {
+            var p = Process.Start(new ProcessStartInfo(shell, ["-NoProfile", "-NonInteractive", "-Command",
+                $"$m = [Threading.Mutex]::new($false, 'puck-vnext-laws-desktop'); $got = try {{ $m.WaitOne({wait}) }} catch {{ $true }}; [Console]::Out.WriteLine($(if ($got) {{ 'held' }} else {{ 'busy' }})); [void][Console]::In.ReadLine(); if ($got) {{ $m.ReleaseMutex() }}"]) {
+                RedirectStandardInput = true, RedirectStandardOutput = true, UseShellExecute = false,
+            })!;
+            Assert.Equal(says, p.StandardOutput.ReadLine(), $"another program asks for the desktop for {wait} ms");
+            return p;
+        }
+        static void Ends(Process p) {
+            p.StandardInput.Close();
+            Assert.True(p.WaitForExit(20_000), "the other program ends");
+            p.Dispose();
+        }
+        var holder = Outsider(20_000, "held");
+        var taken = true;
+        try {
+            Desktop.Turn(TimeSpan.FromSeconds(1)).Dispose();
+        } catch (LawFailure e) when (e.NotRun) {
+            taken = false;
+        }
+        Assert.True(!taken, "a law does not take the desktop while another program has it");
+        Ends(holder);
+        using (Desktop.Turn(TimeSpan.FromSeconds(20))) {
+            Ends(Outsider(500, "busy"));
+        }
+        holder = Outsider(20_000, "held");
+        holder.Kill(true);
+        holder.Dispose();
+        using (Desktop.Turn(TimeSpan.FromSeconds(20))) { }
     }
 
     [Law("runner/fast")]
