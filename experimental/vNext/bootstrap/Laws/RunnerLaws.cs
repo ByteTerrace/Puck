@@ -106,7 +106,7 @@ static class RunnerLaws {
             return output.ToString();
         }
         static string Verdicts(string text) => string.Join('\n', text.Split(Environment.NewLine).Where(l => l.Contains('/', StringComparison.Ordinal) && !l.StartsWith("memory", StringComparison.Ordinal))
-            .Select(l => System.Text.RegularExpressions.Regex.Replace(l, @"[a-z]/| \([0-9.]+ ms\)|the [0-9]+ it began", "")).Order(StringComparer.Ordinal));
+            .Select(l => System.Text.RegularExpressions.Regex.Replace(l, @"[a-z]/| \([0-9.]+ ms\)|the [0-9]+ it began ", "")).Order(StringComparer.Ordinal));
         string[] names = ["plain", "asks", "deeper", "greedy", "leaks"];
         const string want = "FAIL greedy: it took 85 MiB above with, and its bound is 80; bound what it makes, or give it a larger Most and say why\n"
             + "FAIL leaks: it leaks: 26 MiB stay held after it, and its bound is 24; free what it makes, or give it a larger Keeps and say why\npass asks\npass deeper\npass plain";
