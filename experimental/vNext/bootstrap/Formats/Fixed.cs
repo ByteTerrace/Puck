@@ -4,28 +4,31 @@ using System.Numerics;
 namespace Puck.Formats;
 
 /// <summary>
-/// The reference evaluator for <c>fixed64</c> (Q48.16) and <c>fixed32</c> (Q16.16), spec/arithmetic.md §2. Raw values
-/// travel as <see cref="long"/> for both types; a <c>fixed32</c> raw is in the i32 range.
+/// The reference evaluator for <c>fixed64</c> (Q48.16) <c>fixed32</c> (Q16.16) and <c>unit64</c> (Q2.62), spec/arithmetic.md §2. Raw values
+/// travel as <see cref="long"/> for all three types; a <c>fixed32</c> raw is in the i32 range.
 /// </summary>
 public static class Fixed {
     public const int FractionBits = 16;
     public const long One = 1L << FractionBits;
 
-    public static long Max(Kind t) => t == Kind.Fixed64 ? long.MaxValue : int.MaxValue;
+    public static int Bits(Kind t) => t == Kind.Unit64 ? 62 : FractionBits;
+    public static long Scale(Kind t) => 1L << Bits(t);
+    public static long Max(Kind t) => t == Kind.Fixed32 ? int.MaxValue : long.MaxValue;
+    public static long Least(Kind t) => t == Kind.Unit64 ? long.MinValue : -Max(t);
 
     /// <summary>Requires <paramref name="raw"/> to be a value of <paramref name="t"/> (FIX01).</summary>
     public static long Check(Kind t, long raw) {
         var max = Max(t);
-        if (raw < -max || raw > max) {
+        if (raw < Least(t) || raw > max) {
             throw new Refusal("FIX01", $"{raw} is not a {t.Name} value: the range is symmetric and MIN is excluded; whatever produced it saturated wrongly, so saturate to ±(2^{(t == Kind.Fixed64 ? 63 : 31)} - 1)");
         }
         return raw;
     }
 
-    /// <summary>S_k: saturates an exact integer to the type's symmetric range.</summary>
+    /// <summary>S_k: saturates an exact integer to the type's range.</summary>
     public static long Saturate(Kind t, Int128 n) {
         var max = Max(t);
-        return n > max ? max : n < -max ? -max : (long)n;
+        return n > max ? max : n < Least(t) ? Least(t) : (long)n;
     }
 
     /// <summary>RNE(n / d) for d &gt; 0: the nearest integer to the exact quotient, ties to even.</summary>
@@ -44,13 +47,26 @@ public static class Fixed {
 
     public static long Add(Kind t, long a, long b) => Saturate(t, (Int128)Check(t, a) + Check(t, b));
     public static long Sub(Kind t, long a, long b) => Saturate(t, (Int128)Check(t, a) - Check(t, b));
-    public static long Neg(Kind t, long a) => -Check(t, a);
-    public static long Abs(Kind t, long a) => Math.Abs(Check(t, a));
+    public static long Neg(Kind t, long a) => Saturate(t, -(Int128)Check(t, a));
+    public static long Abs(Kind t, long a) => Saturate(t, Int128.Abs(Check(t, a)));
+    public static long Sqrt(Kind t, long raw) {
+        if (Check(t, raw) < 0) throw new Refusal("FIX05", "sqrt needs a nonnegative argument; use max(x, 0)");
+        var n = (UInt128)raw << Bits(t);
+        var r = Int.Isqrt(n);
+        return (long)(n > (UInt128)r * (r + 1) ? r + 1 : r);
+    }
+
     public static long Min(Kind t, long a, long b) => Math.Min(Check(t, a), Check(t, b));
     public static long MaxOf(Kind t, long a, long b) => Math.Max(Check(t, a), Check(t, b));
 
     public static long Mul(Kind t, long a, long b) =>
-        Saturate(t, RoundDiv((Int128)Check(t, a) * Check(t, b), One));
+        Saturate(t, RoundDiv((Int128)Check(t, a) * Check(t, b), Scale(t)));
+
+    public static long Mixed(long a, long b) =>
+        Saturate(Kind.Fixed64, RoundDiv((Int128)a * b, Scale(Kind.Unit64)));
+
+    public static long Rescale(Kind from, Kind to, long a) =>
+        Saturate(to, RoundDiv((Int128)Check(from, a) * Scale(to), Scale(from)));
 
     internal static Refusal ByZero(string op) => new("FIX02", $"division by zero: the divisor of {op} must be proved non-zero; guard it with 'if b != 0' or divide by a constant");
 
@@ -60,7 +76,7 @@ public static class Fixed {
         if (b == 0) {
             throw ByZero("div");
         }
-        Int128 n = (Int128)a * One;
+        Int128 n = (Int128)a * Scale(t);
         Int128 d = b;
         if (d < 0) {
             n = -n;
@@ -79,11 +95,11 @@ public static class Fixed {
         return Math.Min(Math.Max(x, lo), hi);
     }
 
-    public static long FromInt(Kind t, BigInteger i) => (long)BigInteger.Clamp(i * One, -Max(t), Max(t));
+    public static long FromInt(Kind t, BigInteger i) => (long)BigInteger.Clamp(i * Scale(t), Least(t), Max(t));
     public static long ToFixed32(long fixedRaw) => Saturate(Kind.Fixed32, Check(Kind.Fixed64, fixedRaw));
     public static long ToFixed(long fixed32Raw) => Check(Kind.Fixed32, fixed32Raw);
-    public static long RoundToInt(Kind t, long a) => (long)RoundDiv(Check(t, a), One);
-    public static long FloorToInt(Kind t, long a) => Check(t, a) >> FractionBits;
+    public static long RoundToInt(Kind t, long a) => (long)RoundDiv(Check(t, a), Scale(t));
+    public static long FloorToInt(Kind t, long a) => Check(t, a) >> Bits(t);
 
     /// <summary>
     /// snorm16 to a fixed raw value by Vulkan's SNORM rule (value = max(v / 32767, -1)): RNE(v × 65536 / 32767), so
@@ -112,7 +128,7 @@ public static class Fixed {
         var frac = dot < 0 ? "" : body[(dot + 1)..];
         var numerator = BigInteger.Parse(whole + frac, CultureInfo.InvariantCulture);
         var denominator = BigInteger.Pow(10, frac.Length);
-        var scaled = numerator * One;
+        var scaled = numerator * Scale(t);
         var q = BigInteger.DivRem(scaled, denominator, out var r);
         if (2 * r > denominator || (2 * r == denominator && !q.IsEven)) {
             q += 1;
@@ -120,8 +136,9 @@ public static class Fixed {
         if (negative) {
             q = -q;
         }
-        if (BigInteger.Abs(q) > Max(t)) {
-            throw new Refusal("FIX03", $"literal {text} is outside {t.Name}'s range ±{Max(t)}; write a smaller literal or use 'fixed64'");
+        if (q < Least(t) || q > Max(t)) {
+            var range = t == Kind.Unit64 ? "[-2, 2)" : $"±{Max(t)}";
+            throw new Refusal("FIX03", $"literal {text} is outside {t.Name}'s range {range}; write a smaller literal or use 'fixed64'");
         }
         return (long)q;
     }
@@ -146,17 +163,17 @@ public static class Fixed {
     }
 
     /// <summary>
-    /// The shortest decimal (at most five fraction digits) whose literal value is <paramref name="raw"/>: the PIR
-    /// printer's spelling (spec/pir.md §3). Five digits always suffice, since 10^-5 &lt; 2^-16.
+    /// The shortest decimal (at most 19 fraction digits) whose literal value is <paramref name="raw"/>: the PIR
+    /// printer's spelling (spec/pir.md §3). 19 digits suffice since 10^-19 &lt; 2^-62.
     /// </summary>
     public static string Shortest(Kind t, long raw) {
         Check(t, raw);
-        for (var digits = 0; digits <= 5; digits++) {
+        for (var digits = 0; digits <= (t == Kind.Unit64 ? 19 : 5); digits++) {
             var scale = BigInteger.Pow(10, digits);
-            // nearest multiple of 10^-digits to raw / 2^16, ties away (any candidate that maps back will do)
+            // nearest multiple of 10^-digits to raw / scale, ties away (any candidate that maps back will do)
             var n = (BigInteger)raw * scale;
-            var q = BigInteger.DivRem(BigInteger.Abs(n), One, out var r);
-            if (2 * r >= One) {
+            var q = BigInteger.DivRem(BigInteger.Abs(n), Scale(t), out var r);
+            if (2 * r >= Scale(t)) {
                 q += 1;
             }
             if (n < 0) {
@@ -167,7 +184,7 @@ public static class Fixed {
                 return text;
             }
         }
-        throw new InvalidOperationException($"no decimal of five digits reaches raw {raw}");
+        throw new InvalidOperationException($"no decimal reaches raw {raw}");
     }
 
     static bool Maps(Kind t, string text, long raw) {
@@ -188,8 +205,19 @@ public static class Fixed {
 
 /// <summary>The reference evaluator for integers (spec/arithmetic.md §3). Values travel as <see cref="BigInteger"/>.</summary>
 public static class Int {
+    // Newton from above. Zero is the only input for which the divisor could vanish.
+    public static ulong Isqrt(UInt128 n) {
+        if (n == 0) return 0;
+        var r = (UInt128)1 << (64 - (int)UInt128.LeadingZeroCount(n) / 2);
+        while (true) {
+            var next = (r + n / r) >> 1;
+            if (next >= r) return (ulong)r;
+            r = next;
+        }
+    }
+
     public static int Width(Kind t) => t.Size * 8;
-    public static bool Signed(Kind t) => t.IsSigned;
+    public static bool Signed(Kind t) => t.IsSigned || t.IsFixed;
     public static BigInteger MinOf(Kind t) => Signed(t) ? -((BigInteger)1 << (Width(t) - 1)) : 0;
     public static BigInteger MaxOf(Kind t) => Signed(t) ? ((BigInteger)1 << (Width(t) - 1)) - 1 : ((BigInteger)1 << Width(t)) - 1;
 

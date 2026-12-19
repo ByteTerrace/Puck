@@ -10,7 +10,7 @@ public static class Literals {
     public static string Print(PType t, UInt128 bits) => t.Kind switch {
         Kind.Bool => bits != 0 ? "true" : "false",
         Kind.Ptr => "null",
-        Kind.Fixed64 => Formats.Fixed.Shortest(Kind.Fixed64, (long)bits),
+        Kind.Unit64 or Kind.Fixed64 => Formats.Fixed.Shortest(t.Kind, (long)bits),
         Kind.Fixed32 => Formats.Fixed.Shortest(Kind.Fixed32, (int)bits),
         Kind.Float32 => Float(BitConverter.Int32BitsToSingle((int)bits)),
         Kind.Float16 => Float((float)BitConverter.UInt16BitsToHalf((ushort)bits)),
@@ -41,12 +41,12 @@ public static class Literals {
                 return text == "true" ? UInt128.One : text == "false" ? UInt128.Zero : null;
             case Kind.Ptr:
                 return text == "null" ? UInt128.Zero : null;  // the one address that code may write down, which nothing lies at
-            case Kind.Fixed64 or Kind.Fixed32:
+            case Kind.Unit64 or Kind.Fixed64 or Kind.Fixed32:
                 if (!Formats.Fixed.IsLiteral(text)) {
                     return null;
                 }
-                var raw = Formats.Fixed.Literal(t.Kind == Kind.Fixed64 ? Kind.Fixed64 : Kind.Fixed32, text);
-                return t.Kind == Kind.Fixed64 ? (ulong)raw : (uint)(int)raw;
+                var raw = Formats.Fixed.Literal(t.Kind, text);
+                return t.Width == 64 ? (ulong)raw : (uint)(int)raw;
             case Kind.Float32 or Kind.Float16:
                 float f;
                 if (text == "inf") { f = float.PositiveInfinity; }
