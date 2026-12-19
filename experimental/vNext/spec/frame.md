@@ -147,7 +147,7 @@ connector of the window's monitor, and that crtc's mode and `VRR_ENABLED`, all o
 names no connector, so the only crtc in use is taken. Os does not know where no card may be opened (the seat's user has an ACL) or several
 displays are in use and none has the monitor's name. On Windows the kernel says which line the display is at (`D3DKMTGetScanLine`), and the active
 path's mode how many lines and how long a refresh is. Nothing that a surface says of refreshes or first pixels is read, nor DWM's timing: neither
-kept to the display's refreshes where it was tried. Open: whether the refresh varies, on Windows.
+kept to the display's refreshes where it was tried. Whether the refresh varies, NVIDIA's driver says there; on another it counts as fixed (`src/os/win/README.md`).
 
 **One fact more: when a present took effect.** The clock cannot see that a frame missed its refresh, after which every later one waits behind it
 for good. `vkWaitForPresent2KHR` can. Present ids count from 1 and never start again: one counter serves every swapchain of a surface
