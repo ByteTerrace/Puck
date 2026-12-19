@@ -40,6 +40,7 @@ foreign sysv "libc.so.6" {
   fn sys_pthread_create(thread: ptr, attributes: ptr, start: ptr, argument: ptr) -> i32 as "pthread_create" version "GLIBC_2.34"
   fn sys_pthread_detach(thread: u64) -> i32 as "pthread_detach" version "GLIBC_2.34"
   fn sys_syscall(number: i64, ...) -> i64 as "syscall" version "GLIBC_2.2.5"
+  fn sys_sigaction(signal: i32, action: ptr, before: ptr) -> i32 as "sigaction" version "GLIBC_2.2.5"
 }
 
 export fn platform() -> u32 { return 2 }
@@ -338,6 +339,45 @@ export fn thread_id() -> u64 { return u64(sys_syscall(186) & 0x7FFFFFFF) }
 
 // Wakes count waiters on at (0xFFFFFFFF: all), by futex(2) FUTEX_WAKE_PRIVATE.
 export fn wake(at: ptr, count: u32) { sys_syscall(202, at, 129, min(count, 0x7FFFFFFF)) }
+
+// The quit (spec/abi.md §5, entry 28): 0 the word (u32, 1 once the process is asked to end), 8 the u32 the node rings
+// then (ptr, null for none), 16 whether the stub listens yet (u32), 20 whether its node has returned (u32).
+cell quitting
+
+export fn quit_cell() -> ptr { return address(quitting) }
+
+// Sets the word and rings the node's bell, once. It runs in a signal handler, so it only writes memory and makes a
+// system call (futex), which signal(7) allows.
+fn raise_quit() {
+  if exchange(u32, address(quitting), 1) != 0 { return }
+  let bell = load(ptr, address(quitting) + 8)
+  if u64(bell) != 0 {
+    add(u32, bell, 1)
+    sys_syscall(202, bell, 129, 0x7FFFFFFF)
+  }
+}
+
+foreign sysv {
+  // SIGTERM, SIGINT or SIGHUP, on whichever thread the kernel picks.
+  fn quit_signal(signal: i32) { raise_quit() }
+}
+
+// Listens for the quit, once per process: SIGTERM (15), SIGINT (2) and SIGHUP (1), by sigaction(2) with glibc's struct
+// sigaction (the handler at 0, an empty mask of 128 bytes at 8, the flags at 136: SA_RESTART, so a call they interrupt
+// goes on).
+export fn listen_quit() {
+  if exchange(u32, address(quitting) + 16, 1) != 0 { return }
+  let action = stack(152)
+  for i in 0..19 { store(u64, action + u64(i) * 8, 0) }
+  store(ptr, action, address(quit_signal))
+  store(i32, action + 136, 0x10000000)
+  sys_sigaction(15, action, null)
+  sys_sigaction(2, action, null)
+  sys_sigaction(1, action, null)
+}
+
+// The node has returned to the stub; Linux has no handler that waits on it.
+export fn quit_ended() { exchange(u32, address(quitting) + 20, 1) }
 
 // The 64 gates' bodies (spec/abi.md §6), entered by the OS in the System V convention with up to six integer or pointer
 // arguments; a class of fewer reads registers its caller left, and the target ignores them.

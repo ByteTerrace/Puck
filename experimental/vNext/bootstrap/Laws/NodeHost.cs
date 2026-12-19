@@ -222,6 +222,14 @@ public sealed unsafe class NodeHost : IDisposable {
     public int Mapped { get { lock (gate) { return plans.Count; } } }
     /// <summary>Called with the gate held each time every thread waits, before time moves: where a law looks, or acts as a device or a channel.</summary>
     public Action? Between { get; set; }
+    /// <summary>Observe a line on the thread that wrote it, before the host returns to the node.</summary>
+    public Action<string>? Logged { get; set; }
+
+    /// <summary>Delay the next wake in virtual time, while all threads wait in Between.</summary>
+    public void Delay(ulong nanoseconds) {
+        Assert.True(!real && Monitor.IsEntered(gate), "only delay a virtual wake between turns");
+        clock += nanoseconds;
+    }
 
     public NodeHost(WorldProduct product, IEnumerable<KeyValuePair<Digest, byte[]>> products, bool realTime = false) {
         real = realTime;
@@ -249,6 +257,20 @@ public sealed unsafe class NodeHost : IDisposable {
     }
 
     nint Export(uint ordinal) => (nint)stub.Host("export", (long)mapping, plan.EntryBlock, ordinal);
+
+    /// <summary>
+    /// Asks the node to end as the OS asks the stub (spec/abi.md §5, entry 28): the stub's quit word, then the bell the node
+    /// gave it, rung through the laws' own wake.
+    /// </summary>
+    public void Quit() {
+        var cell = (nint)stub.Host("quit");
+        Volatile.Write(ref *(uint*)cell, 1);
+        var bell = *(nint*)(cell + 8);
+        if (bell != 0) {
+            Interlocked.Increment(ref *(int*)bell);
+            Wake(bell, uint.MaxValue);
+        }
+    }
 
     uint PoolNumber(string name) => (uint)plan.Budget.Pools.ToList().FindIndex(p => p.Name == name);
 
@@ -510,7 +532,12 @@ public sealed unsafe class NodeHost : IDisposable {
     static Digest At(nint p) => new(new ReadOnlySpan<byte>((void*)p, 32));
 
     [UnmanagedCallersOnly]
-    static void OnLog(nint p, ulong n) => Try(h => { h.lines.Enqueue(Encoding.UTF8.GetString((byte*)p, (int)n)); return 0; }, 0);
+    static void OnLog(nint p, ulong n) => Try(h => {
+        var line = Encoding.UTF8.GetString((byte*)p, (int)n);
+        h.lines.Enqueue(line);
+        h.Logged?.Invoke(line);
+        return 0;
+    }, 0);
 
     [UnmanagedCallersOnly]
     static ulong OnNow() => Try(h => h.Now, 0UL);

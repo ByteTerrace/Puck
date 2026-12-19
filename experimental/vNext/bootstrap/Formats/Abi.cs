@@ -175,6 +175,8 @@ public static class HostTable {
         ("install", "fn(ptr,u64)->u32"),
         ("cpu", "fn()->u64"),
         ("ready", "fn()->()"),
+        ("quit", "fn()->ptr"),
+        ("checkpoint", "fn(ptr,ptr)->u32"),
     ];
 
     public static string Text => string.Concat(Entries.Select((e, i) => $"{i} {e.Name} {e.Signature}\n"));

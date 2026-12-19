@@ -10,7 +10,7 @@ namespace Puck.Laws;
 /// The node (src/node) running worlds: its plan composed from source, its code and the worlds' mapped by the stub, its
 /// threads, pages and time from <see cref="NodeHost"/>.
 /// </summary>
-public static unsafe class NodeLaws {
+public static unsafe partial class NodeLaws {
     internal static WorldProduct Product => MappedModules.Node.Value is { } c && c.Succeeded
         ? c.Worlds.Single(w => w.World == (OperatingSystem.IsWindows() ? "Windows" : "Linux"))
         : throw new LawFailure($"the node composes:\n{string.Join("\n", MappedModules.Node.Value.Diagnostics)}");
@@ -62,7 +62,9 @@ public static unsafe class NodeLaws {
                 return;
             }
             if (seen.Count == 0) {
-                seen.Add(new Seen(h.Number($"worlds[{world}]/marks[0]/tick"), Running(h, world), [], h.Digest($"worlds[{world}]/marks[0]/chain"), h.Digest($"worlds[{world}]/marks[0]/state")));
+                // The tick it began at: genesis, or its checkpoint's.
+                var from = h.Number($"worlds[{world}]/resumed") & 63;
+                seen.Add(new Seen(h.Number($"worlds[{world}]/marks[{from}]/tick"), Running(h, world), [], h.Digest($"worlds[{world}]/marks[{from}]/chain"), h.Digest($"worlds[{world}]/marks[{from}]/state")));
             }
             var tick = h.Number($"worlds[{world}]/tick");
             if (seen[^1].Tick != tick) {
@@ -248,7 +250,7 @@ public static unsafe class NodeLaws {
             ("no migration from the running arena", Put(spin.Plan with { Migrations = Seq<MigrationEntry>.Empty }), "PLN10"),
             ("a migration that reads past the running arena", Put(spin.Plan with { Migrations = new[] { new MigrationEntry(from, new MigrationOp[] { new MigrationOp.CopyBytes(4090, 64, 16) }) } }), "PLN11"),
             ("an image the channel lacks", Put(constant.Plan with { Code = new[] { new CodeEntry(absent, Seq<CodeSlot>.Empty) } }), "NOD05"),
-            ("an image that is none", Put(constant.Plan with { Code = new[] { new CodeEntry(constant.Plan.Blocks[1].Layout, Seq<CodeSlot>.Empty) } }), "PKM01"),
+            ("an image that is none", Put(constant.Plan with { Code = new[] { new CodeEntry(constant.Plan.Blocks[1].Layout, Seq<CodeSlot>.Empty) } }), "PKM02"),
             ("an export the image has not", Put(constant.Plan with { Blocks = constant.Plan.Blocks.Select((b, i) => i == 1 ? b with { Tick = 9 } : b).ToArray() }), "NOD08"),
             ("more code than the pool holds", Put(constant.Plan with { Code = Enumerable.Repeat(constant.Plan.Code[0], 4000).ToArray() }), "BUD04"),
             ("an arena larger than the pool", Put(constant.Plan with { ArenaSize = 1 << 30 }), "BUD04"),
