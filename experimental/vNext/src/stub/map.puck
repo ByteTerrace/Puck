@@ -122,7 +122,7 @@ fn binding(mapping: ptr, e: ptr, s: u32, value: ptr) -> u32 {
     return 0
   }
   // 3, a platform import: this image's own thunk for the stub's C convention (Formats' PkmImport.ThunkFor): the
-  // System V thunk at ordinal, the Win64 thunk at alternate.
+  // System V thunk's offset in the first word, the Win64 thunk's in the second.
   let thunk = if Os.convention() == 1 then load(u32, record + 68) else load(u32, record + 72)
   store(ptr, value, load(ptr, e + 16) + u64(thunk))
   return 0
