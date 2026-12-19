@@ -256,10 +256,10 @@ export fn enter_frame(host: Host, s: &Block) -> bool {
 
 /// The frame accepts the worker's published chain. The worker may destroy its predecessor only after release.
 export fn take_built(s: &Block) {
-  let old = s.current & 3
-  exchange(State, address(s.chains[old].state), State.retiring)
+  let prior = s.current & 3
+  exchange(State, address(s.chains[prior].state), State.retiring)
   // Repeated loss before the first acquire can fill every place without any present to call release.
-  if s.chains[old].last == 0 { exchange(u32, address(s.chains[old].released), 1) }
+  if s.chains[prior].last == 0 { exchange(u32, address(s.chains[prior].released), 1) }
   s.current = s.pending
   s.pending = none
 }
