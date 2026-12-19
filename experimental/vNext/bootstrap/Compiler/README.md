@@ -126,8 +126,8 @@ time of code that did little else (the 46 to 70 us above, uninlined) and nothing
 (23.3 against 23.5 us). Whether to mark programs is a later decision.
 
 **std's SHA-256 since** (law `measure/std`, the same 4 KiB, medians as above): native rotates and `movbe` took the portable path from 23.4 to
-16.9 us (16.7 to 19.7) for its 64 blocks, and the SHA extensions do them in 1.7 us (1.7 to 1.9). `Sha256.hash` takes 2.4 to 2.6 us with its
-padding and bookkeeping, beside .NET's 1.9 to 2.1. `Cpu.features()` chooses the path once and keeps the answer in a cell.
+16.7 us (16.6 to 17.0) for its 64 blocks, and the SHA extensions do them in 1.68 us (1.67 to 1.72). `Sha256.hash` takes 1.79 us (1.78 to 1.80)
+with its padding and bookkeeping, beside .NET's 1.85 (1.84 to 1.86). `Cpu.features()` chooses the path once and keeps the answer in a cell.
 
 **Edit to products** (`puckc serve`, ten saves of the slice's constant, three runs of ten): 3.1 to 3.5 ms in the median and 5.2 ms at
 most from waking to the plan written, against the 100 ms target; 4.4 to 5.2 ms in the median and 12.5 ms at most counted from the

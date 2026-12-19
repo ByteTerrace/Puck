@@ -35,9 +35,10 @@ struct Ring { memory: u64 bytes: u64 envs: u64 stride: u64 kept: u64 }
 
 // What the worker hands the tick thread, and gets back.
 struct Candidate {
-  state: u32       // 0 none, 1 ready, 2 switched, 3 refused at its tick
+  state: u32       // 0 none, 1 ready, 2 switched, 3 refused at its tick, 4 missed deadline
   generation: u32
   at: u64          // the tick it may switch at, or the tick it did
+  exact: u32       // the boot schedule fixes the tick, even if preparation finishes late
   reason_length: u32
   reason: [u8; 256]
 }
@@ -60,7 +61,10 @@ struct World {
   rings: [Ring; 2]
   candidate: Candidate
   offer: Offer
+  scheduled: u32   // boot offers still to admit, including the head of the list in offer
   release: [u8; 32]
+  accepted: u64    // tick the current plan began, for later releases that keep it
+  reserved: u32    // worker owns one retirement place from ready to refusal or reclamation
   prepared: [u8; 32] report: [u8; 32] reports: u32
   watched: u32     // whether a frame reads this world
   shown: u64       // number << 2 | generation: what the frame may draw
@@ -76,8 +80,13 @@ state {
   ended: u32 = 0   // worker and platform have each returned, or did not start
 }
 
-// Derived, so not state: 0 the worlds pool and 8 its bytes, 16 the scratch pool and 24 its bytes, 32 the retiring limit.
+// Derived, so not state: 0 the worlds pool and 8 its bytes, 16 the scratch pool and 24 its bytes, 32 the retiring limit,
+// 40 the event ring once initialized, 48 the frame callback's wake function, 56 the read-only boot record.
 cell pools
+
+// watch has no Host argument. Keep the wake callback (HostTable v1 entry 16, spec/abi.md §5) in the binding.
+foreign puck { fn wake(address_word: ptr, count: u32) }
+fn bind_wake(table: ptr) { store(ptr, address(pools) + 48, load(ptr, table + 56 + 16 * 8)) }
 
 struct Kit { plan: ptr program: ptr sealed: ptr }
 struct Live { tape: ptr length: u64 }
@@ -85,9 +94,6 @@ struct Live { tape: ptr length: u64 }
 const worlds_most: u32 = 4
 const never: u64 = 0xffffffffffffffff
 const nowhere: u64 = 0xffffffffffffffff
-
-// SHA-256(tag("puck.host.v1") ‖ the HostTable's text), which this was written against (spec/abi.md §5).
-const interface_hash: [u8; 32] = (126, 239, 247, 111, 3, 99, 135, 246, 20, 205, 246, 70, 0, 35, 61, 239, 27, 69, 63, 126, 232, 50, 196, 203, 54, 196, 0, 206, 12, 116, 40, 48)
 
 // ---- where things lie
 
@@ -184,6 +190,9 @@ fn said(code: u32) -> ptr {
   if code == 6007 { return " the plan is another family's, or no world's" }
   if code == 6012 { return " the OS gave no pages for the plan's code" }
   if code == 6008 { return " the plan's code exports no tick or migrate where it says" }
+  if code == 6013 { return " the world went dormant before the switch; offer the plan to a ticking world" }
+  if code == 6014 { return " the prepare acknowledgement could not be stored; check the store before retrying" }
+  if code == 6015 { return " the scheduled tick passed before the plan was ready; replay with the plan available earlier" }
   if code / 1000 == 5 { return " the stub refused the plan's code (spec/image.md)" }
   if code / 1000 == 3 { return " the recording cannot play in this plan's seats (spec/input.md)" }
   return " the plan or a layout is not what its composer writes; recompose it"
@@ -537,24 +546,32 @@ fn advance(host: Host, node: &State, w: &World) {
   let tape = Live(live(&w, &node)).tape
   if tape != null and w.played >= Live(live(&w, &node)).length {
     w.state = 3
+    ring_worker(host, &node)
     log_world(host, &w, "its recording is played, and it is dormant")
     return
   }
   let t = wrap(w.tick + 1)
   let running = min(w.current, 2)
   if w.candidate.state == 1 and t >= w.candidate.at {
-    change(host, &node, &w, &w.generations[running], &w.generations[min(w.candidate.generation, 2)], t)
-    return
+    if w.candidate.exact == 0 or t == w.candidate.at {
+      change(host, &node, &w, &w.generations[running], &w.generations[min(w.candidate.generation, 2)], t)
+      return
+    }
+    // Publication raced the deadline. Only the tick thread can hand a published candidate back.
+    w.candidate.state = 4
+    ring_worker(host, &node)
   }
   let ring = w.generations[running].ring & 1
   let out = kept(&w.rings[ring], t)
   let length = seal(&node, &w, &w.generations[running], out, t, false)
   if length == 0 {
-    halt(host, &w)
+    halt(host, &node, &w)
     return
   }
   compute(&w, &w.generations[running], t, out, length, true, 1)
   published(host, &node, &w, t)
+  // A held frame can keep an offer waiting. Its deadline still needs a report and the next offer a turn.
+  if w.scheduled != 0 and t == w.offer.at { ring_worker(host, &node) }
 }
 
 // A world that plays a recording says each tick's pair (spec/input.md §3) in the log: a replay is a check, and the log is
@@ -573,8 +590,9 @@ fn published(host: Host, node: &State, w: &World, t: u64) {
 }
 
 // A world whose seats give what its plan cannot take stops before the tick, with its state as it was.
-fn halt(host: Host, w: &World) {
+fn halt(host: Host, node: &State, w: &World) {
   w.state = 3
+  ring_worker(host, &node)
   log_world(host, &w, "its seats' commands do not fit its plan, and it is dormant")
 }
 
@@ -584,7 +602,7 @@ fn change(host: Host, node: &State, w: &World, a: &Generation, b: &Generation, t
   let out = Kit(kit(&b)).sealed
   let length = seal(&node, &w, &b, out, t, true)
   if length == 0 {
-    halt(host, &w)
+    halt(host, &node, &w)
     return
   }
   let program = Kit(kit(&b)).program
@@ -657,6 +675,8 @@ fn due(w: &World, g: &Generation) -> u64 {
 // back no other; a quarter second behind, it goes on from now.
 fn turn(host: Host, node: &State, w: &World, now: u64) -> u64 {
   if w.state == 1 and w.candidate.state == 1 { activate(host, &node, &w, now) }
+  // An offer for the very first tick is part of startup. Give the worker its turn before advancing.
+  if w.tick == 0 and w.scheduled != 0 and w.offer.at == 1 { return never }
   for i in 0..8 {
     if w.state != 2 { return never }
     let next = due(&w, &w.generations[min(w.current, 2)])
@@ -698,44 +718,92 @@ fn ring_ticks(host: Host, node: &State) {
   host.wake(address(node.bell), 1)
 }
 
-fn tend(host: Host, node: &State, w: &World, i: u32) {
+fn collect(host: Host, node: &State, w: &World) {
   if w.state == 0 { return }
-  // What became of the last candidate.
-  if w.candidate.state >= 2 {
+  // Dormancy hands back even a ready candidate: there will be no switch tick.
+  if w.candidate.state == 4 or w.state == 3 and w.candidate.state == 1 {
+    let j = min(w.candidate.generation, 2)
+    refuse_prepare(host, &w, address(w.generations[j].plan), if w.candidate.state == 4 then 6015 else 6013)
+    discard(host, &node, &w, &w.generations[j])
+    w.candidate.state = 0
+  } else if w.candidate.state >= 2 {
     let j = min(w.candidate.generation, 2)
     let good = w.candidate.state == 2
+    if good { w.accepted = w.candidate.at }
     write_report(host, &w, address(w.generations[j].plan), good, true, w.candidate.at, address(w.candidate.reason), u64(w.candidate.reason_length))
-    if not good {
-      let ring = w.generations[j].ring & 1
-      release(host, &node, &w.generations[j], Plans.bytes_of(index(&w.generations[j])))
-      if ring != w.generations[min(w.current, 2)].ring & 1 { drop_ring(host, &node, &w.rings[ring]) }
-    }
+    if not good { discard(host, &node, &w, &w.generations[j]) }
     w.candidate.state = 0
   }
   for k in 0..3 { if w.generations[k].state == 3 { retire(host, &node, &w, &w.generations[k]) } }
-  if w.candidate.state != 0 { return }
+}
+
+fn admit(host: Host, node: &State, w: &World, i: u32) {
+  if w.state == 0 or w.candidate.state != 0 { return }
   if w.state == 1 {
     first_plan(host, &node, &w, i)
+  } else if w.scheduled != 0 {
+    let first = w.offer.at == 1
+    if not consider(host, &node, &w) { return }
+    queue_boot(&w, i, wrap(w.scheduled - 1))
+    if first { ring_ticks(host, &node) }
+    if w.scheduled != 0 and w.candidate.state == 0 { ring_worker(host, &node) }
   } else if w.offer.asked != w.offer.taken {
-    let running = min(w.current, 2)
-    if Bytes.equal(address(w.offer.plan), address(w.generations[running].plan), 32) {
-      w.offer.taken = w.offer.asked  // it runs already
-      return
-    }
-    // One retires at a time in a world, and no more in the node than its plan allows: until then the offer waits.
-    for k in 0..3 { if w.generations[k].state == 0 and not crowded(&node, &w) {
-      next_plan(host, &node, &w, &w.generations[k], k, address(w.generations[running]))
-      w.offer.taken = w.offer.asked
-      return
-    } }
+    if consider(host, &node, &w) { w.offer.taken = w.offer.asked }
   }
 }
 
-fn crowded(node: &State, w: &World) -> bool {
+// The worker owns the offer slot until the last scheduled request has gone through the usual prepare path.
+fn queue_boot(w: &World, i: u32, remaining: u32) {
+  if remaining != 0 {
+    let boot = load(ptr, address(pools) + 56)
+    let item = Boots.scheduled(boot, i, wrap(Boots.switches(Boots.world(boot, i)) - remaining))
+    Bytes.copy(address(w.offer.plan), item + 8, 32)
+    Bytes.copy(address(w.offer.release), Boots.manifest(boot), 32)
+    w.offer.at = load(u64, item)
+  }
+  w.scheduled = remaining
+}
+
+// True once the offer has an outcome or a ready candidate. A frame leaving may let a waiting offer proceed.
+fn consider(host: Host, node: &State, w: &World) -> bool {
+  let running = min(w.current, 2)
+  let plan = address(w.offer.plan)
+  if w.scheduled == 0 and Bytes.equal(plan, address(w.generations[running].plan), 32) {
+    // A release may change another world alone. Report this plan's original activation without sealing a switch.
+    if not Bytes.equal(address(w.offer.release), address(w.release), 32) {
+      Bytes.copy(address(w.release), address(w.offer.release), 32)
+      write_report(host, &w, plan, true, true, w.accepted, null, 0)
+    }
+    return true
+  }
+  Bytes.copy(address(w.release), address(w.offer.release), 32)
+  let busy = w.reserved != 0 or crowded(&node)
+  if w.scheduled != 0 and (w.tick >= w.offer.at or busy and w.offer.at == 1) {
+    refuse_prepare(host, &w, plan, 6015)
+    return true
+  }
+  if w.state == 3 {
+    refuse_prepare(host, &w, plan, 6013)
+    return true
+  }
+  if busy { return false }
+  for k in 0..3 { if w.generations[k].state == 0 {
+    next_plan(host, &node, &w, &w.generations[k], k, address(w.generations[running]))
+    return true
+  } }
+  return false
+}
+
+fn refuse_prepare(host: Host, w: &World, plan: ptr, code: u32) {
+  let reason = stack(256)
+  write_report(host, &w, plan, false, false, 0, reason, explain(reason, code))
+}
+
+// All ready switches can take effect in one turn. Count their claims before the tick thread can commit any of them.
+fn crowded(node: &State) -> bool {
   var retiring: u32 = 0
-  for i in 0..worlds_most { for k in 0..3 { if node.worlds[i].generations[k].state == 3 { retiring = wrap(retiring + 1) } } }
-  for k in 0..3 { if w.generations[k].state == 3 { return true } }
-  return retiring >= max(load(u32, address(pools) + 32), 1)
+  for i in 0..worlds_most { if node.worlds[i].reserved != 0 { retiring = wrap(retiring + 1) } }
+  return retiring >= load(u32, address(pools) + 32)
 }
 
 // A world from the boot record: its first plan, then its recording, then genesis (tick 0).
@@ -756,6 +824,7 @@ fn first_plan(host: Host, node: &State, w: &World, i: u32) {
     if code != 0 { release(host, &node, &w.generations[0], Plans.bytes_of(index(&w.generations[0]))) }
   }
   if code != 0 {
+    drop_ring(host, &node, &w.rings[0])
     let reason = stack(256)
     write_report(host, &w, name, false, false, 0, reason, explain(reason, code))
     w.state = 0
@@ -767,28 +836,38 @@ fn first_plan(host: Host, node: &State, w: &World, i: u32) {
   chain_first(&w, &w.generations[0])
   hash_state(&w, &w.generations[0], 0, address(w.hash))
   mark(&w.marks[0], &w, 0)
+  queue_boot(&w, i, Boots.switches(Boots.world(load(ptr, address(pools) + 56), i)))
   w.candidate.generation = 0
   w.candidate.reason_length = 0
   w.candidate.state = 1
   ring_ticks(host, &node)
 }
 
-// A plan from the channel, made ready beside the running one; the tick thread may then commit the switch.
+// A plan from the channel or boot record, made ready beside the running one.
 fn next_plan(host: Host, node: &State, w: &World, g: &Generation, k: u32, before: ptr) {
   let name = stack(32)
   Bytes.copy(name, address(w.offer.plan), 32)
-  Bytes.copy(address(w.release), address(w.offer.release), 32)
   let code = prepare(host, &node, &w, &g, name, before)
   if code != 0 {
-    let reason = stack(256)
-    write_report(host, &w, name, false, false, 0, reason, explain(reason, code))
+    refuse_prepare(host, &w, name, code)
     let spare = (Generation(before).ring ^ 1) & 1
     drop_ring(host, &node, &w.rings[spare])
     return
   }
-  acknowledge(host, &w, &g, address(Generation(before).plan))
+  w.reserved = 1
+  // A fetch can run past the deadline, and so can the store of the acknowledgement itself.
+  var failure: u32 = 0
+  if w.scheduled != 0 and w.tick >= w.offer.at { failure = 6015 }
+  else if not acknowledge(host, &w, &g, address(Generation(before).plan)) { failure = 6014 }
+  else if w.scheduled != 0 and w.tick >= w.offer.at { failure = 6015 }
+  if failure != 0 {
+    discard(host, &node, &w, &g)
+    refuse_prepare(host, &w, name, failure)
+    return
+  }
   w.candidate.generation = k
   w.candidate.at = w.offer.at
+  w.candidate.exact = if w.scheduled != 0 then 1 else 0
   w.candidate.reason_length = 0
   w.candidate.state = 1
   ring_ticks(host, &node)
@@ -804,14 +883,20 @@ fn drop_ring(host: Host, node: &State, r: &Ring) {
 // Frees a plan that ran, once no frame can read it: none watches, or the one that does has turned to a newer plan.
 fn retire(host: Host, node: &State, w: &World, g: &Generation) {
   if w.watched != 0 and w.seen < w.shown >> 2 { return }
+  discard(host, &node, &w, &g)
+}
+
+// A candidate that never ran or an old plan the frame has left. Its ring may belong to the current plan now.
+fn discard(host: Host, node: &State, w: &World, g: &Generation) {
   let spare = g.ring & 1
   release(host, &node, &g, Plans.bytes_of(index(&g)))
   if spare != w.generations[min(w.current, 2)].ring & 1 { drop_ring(host, &node, &w.rings[spare]) }
+  w.reserved = 0
 }
 
 // The acknowledgement (spec/input.md §6): this node is its world's whole set, so it answers itself. The body is kept in the
 // store; its signature waits for a key the node can sign with.
-fn acknowledge(host: Host, w: &World, g: &Generation, before: ptr) {
+fn acknowledge(host: Host, w: &World, g: &Generation, before: ptr) -> bool {
   let body = stack(192)
   Bytes.copy(body, "puck.prepare.v1", 16)
   Bytes.copy(body + 16, address(w.id), 32)
@@ -819,7 +904,7 @@ fn acknowledge(host: Host, w: &World, g: &Generation, before: ptr) {
   Bytes.copy(body + 84, before, 32)
   Bytes.copy(body + 116, address(g.plan), 32)
   store(u32, body + 148, 1)
-  let kept_at = host.store(body, 154, address(w.prepared))
+  return host.store(body, 154, address(w.prepared)) == 0
 }
 
 // The report of a release (spec/input.md §6), kept in the store for the channel to post, and a line in the log. Its signature
@@ -862,7 +947,7 @@ export fn offer(host: Host, node: &State, i: u32, plan: ptr, from_release: ptr, 
 }
 
 fn offered(host: Host, node: &State, w: &World, plan: ptr, from_release: ptr, at: u64) -> bool {
-  if w.state != 2 or w.offer.asked != w.offer.taken { return false }
+  if w.state != 2 or w.scheduled != 0 or w.offer.asked != w.offer.taken { return false }
   Bytes.copy(address(w.offer.plan), plan, 32)
   Bytes.copy(address(w.offer.release), from_release, 32)
   w.offer.at = at
@@ -872,7 +957,7 @@ fn offered(host: Host, node: &State, w: &World, plan: ptr, from_release: ptr, at
 }
 
 // Where the os module's platform thread puts raw device events (spec/input.md §7), or null before the node has begun.
-export fn events() -> ptr { return if load(ptr, address(pools) + 16) == null then null else devices() }
+export fn events() -> ptr { return load(ptr, address(pools) + 40) }
 
 // Ends the node: run returns 0 once the tick in hand and the worker are done.
 export fn stop(host: Host, node: &State) {
@@ -887,6 +972,13 @@ struct Scene { region: ptr schema: ptr frame: ptr present: u32 rate: u32 }
 
 export fn watch(node: &State, i: u32, on: bool) {
   let was = exchange(u32, address(node.worlds[min(i, worlds_most - 1)].watched), if on then 1 else 0)
+  if was != 0 and not on {
+    let signal = load(ptr, address(pools) + 48)
+    if signal != null {
+      let rung = add(u32, address(node.work), 1)
+      wake(signal, address(node.work), 1)
+    }
+  }
 }
 
 export fn scene(node: &State, i: u32, out: &Scene) -> u64 {
@@ -957,6 +1049,8 @@ fn begin(host: Host, node: &State, boot: ptr) -> bool {
     return false
   }
   Devices.open(devices())
+  bind_wake(host)
+  store(ptr, address(pools) + 40, devices())
   if table != worlds_most or Boots.worlds(boot) > worlds_most {
     log(host, "NOD10 the boot record has more worlds than this node's table; raise 'worlds' in the node and its table")
     return false
@@ -990,8 +1084,11 @@ fn enter(w: &World, entry: ptr, from_release: ptr) {
 
 // spec/abi.md §1.
 export fn run(host: Host, node: &State, boot: ptr) -> u32 {
-  if not Bytes.equal(host, address(interface_hash), 32) { return 0 }  // ABI01: not even its log can be called
+  if not Bytes.equal(host, address(host_interface_hash), 32) { return 0 }  // ABI01: not even its log can be called
+  store(ptr, address(pools) + 56, boot)
   if not begin(host, &node, boot) { return 0 }
+  // A trial becomes active only after every world requested at boot has completed a tick (spec/release.md §5).
+  var starting = min(Boots.worlds(boot), worlds_most)
   while node.control == 0 bound 4294967295 {
     let rung = node.bell
     let now = host.now_ns()
@@ -1001,6 +1098,14 @@ export fn run(host: Host, node: &State, boot: ptr) -> u32 {
     }
     var next = never
     for i in 0..worlds_most { next = min(next, turn(host, &node, &node.worlds[i], now)) }
+    if starting != 0 {
+      var healthy = true
+      for i in 0..worlds_most { if i < starting and node.worlds[i].tick == 0 { healthy = false } }
+      if healthy {
+        host.ready()
+        starting = 0
+      }
+    }
     host.quiescent()
     if next > now { let woken = host.wait(address(node.bell), rung, if next == never then never else wrap(next - now)) }
   }
@@ -1015,7 +1120,9 @@ export fn run(host: Host, node: &State, boot: ptr) -> u32 {
 export fn worker(host: Host, node: &State, argument: u64) -> u32 {
   while node.control == 0 bound 4294967295 {
     let rung = node.work
-    for i in 0..worlds_most { tend(host, &node, &node.worlds[i], i) }
+    // A frame leaving the last world can unblock an offer for the first.
+    for i in 0..worlds_most { collect(host, &node, &node.worlds[i]) }
+    for i in 0..worlds_most { admit(host, &node, &node.worlds[i], i) }
     if node.control != 0 { break }
     let woken = host.wait(address(node.work), rung, never)
   }

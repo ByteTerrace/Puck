@@ -100,7 +100,7 @@ Each is decided by the charter (thin in features, final in shape; determinism; r
 - **The frame program is in our own terms** (formats, usages, accesses), with Vulkan its one executor (frame.md §4).
 - **Form-A triangle** (frame.md §3). The corner order and size match the existing PIR fixture. A scalar source
   program keeps its own field keys and authored push members. Its layout hashes differ from the vector fixtures.
-- **The HostTable v1's 27 entries**, its header with platform, ISA and capabilities (abi.md §5).
+- **The HostTable v1's 28 entries**, its header with platform, ISA and capabilities (abi.md §5).
 - **Text formats for the install record, certificates, build associations and reports**, in the manifest's style
   (release.md, channel.md, input.md).
 
