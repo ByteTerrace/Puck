@@ -198,7 +198,7 @@ with `PKM25`.
 | 4 | `fetch` | `fn(ptr)->u32` | digest → makes the object present and verified: 0 present, 1 the channel lacks it, 2 its bytes did not hash to its name (refused, never stored), 3 network failure. Blocks: never on the frame thread |
 | 5 | `store` | `fn(ptr,u64,ptr)->u32` | bytes, length, out digest → writes the bytes durably into the store under their SHA-256; 0 ok, 1 failed |
 | 6 | `release` | `fn(ptr)->()` | ends a view `object` gave |
-| 7 | `map` | `fn(ptr,ptr)->u32` | plan digest, out handle (`u64*`) → maps a world plan or the node's own plan in two phases (`spec/image.md` §5), its extents from the code pool; 0 ok, else the refusal: `n` for `PKMnn`, `1000 + n` for `BUDnn` (`spec/budget.md` §5) |
+| 7 | `map` | `fn(ptr,ptr)->u32` | plan digest, out handle (`u64*`) → maps the plan's code in two phases (`spec/image.md` §5); 0 ok, else the number of the refusal (`PKM` code) |
 | 8 | `unmap` | `fn(u64)->()` | retires a mapped plan; the stub unmaps it once every thread has been quiescent since (§6) |
 | 9 | `export` | `fn(u64,u32,u32)->ptr` | handle, instance index, export ordinal → the export's address in that instance's mapped binding, or 0 |
 | 10 | `reserve` | `fn(u32,u64)->ptr` | pool number, bytes → a reservation, during node start only; 0 afterwards |

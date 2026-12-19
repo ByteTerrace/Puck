@@ -722,8 +722,8 @@ fn launch(root: ptr, given: ptr, manifest: ptr, named: ptr, sequence: u64, first
     let refusal = Map.map(root, bytes, mapping)
     if refusal != 0 {
       if refusal == 100 { say("refused: the OS refused the map's pages\n") }
-      if refusal == 1007 {
-        say("refused BUD07: the code pool has no room for the plan's code: ")
+      if refusal == 101 {
+        say("refused BUD04: the code pool has no room for the plan's code: ")
         say_number(Pool.in_use())
         say(" of its ")
         say_number(Pool.size())

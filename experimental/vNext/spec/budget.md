@@ -105,8 +105,8 @@ then, never mid-run (`BUD04`).
 
 The `code` pool is the **image pool**: the stub reserves it whole before it maps the node plan, takes every mapped
 binding's extent from it and returns the pages when a retired plan is reclaimed (`spec/image.md` §5 and §7), so the node
-never reserves it itself. A map whose extents do not fit is refused (`BUD07`): the budget is too small, or a retired plan
-has not been reclaimed yet.
+never reserves it itself. A map whose extents do not fit gives 101 (`spec/abi.md` §5), which the node reports as `BUD04`:
+the budget is too small, or a retired plan has not been reclaimed yet.
 
 ## 6. Outside memory
 
@@ -133,7 +133,6 @@ of private bytes on the 4070 through device creation and one pipeline: that is t
 | `BUD04` | `node pool '{pool}' has {free} of {size} bytes free and the update needs {need}; retire a plan or raise the node's pool at the next start` |
 | `BUD05` | `on {device}, the driver needs {actual} bytes for the plan's resources at their maximum extents, over the declared {declared}; raise 'budget gpu' or lower an extent` |
 | `BUD06` | `the budget section is {problem}; recompose the plan` |
-| `BUD07` | `the code pool has no run of {need} bytes for code entry {entry}: {used} of its {size} bytes are in use; retire a plan the node no longer uses and let it be reclaimed, or raise the node's code pool at the next start` |
 
 ## Vectors
 

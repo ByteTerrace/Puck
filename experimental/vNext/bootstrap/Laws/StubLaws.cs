@@ -734,7 +734,7 @@ public static partial class StubLaws {
                 if refusal != 0 { break }
                 held = wrap(held + 1)
               }
-              if held > 0 and held < 400 and refusal == 1007 { host.log("node: mapped bindings fill the code pool and no further (BUD07)", length("node: mapped bindings fill the code pool and no further (BUD07)")) }
+              if held > 0 and held < 400 and refusal == 101 { host.log("node: mapped bindings fill the code pool and no further (101)", length("node: mapped bindings fill the code pool and no further (101)")) }
               for i in 0..held bound 400 {
                 host.unmap(load(u64, arena + 64 + u64(i) * 8))
               }
@@ -761,7 +761,7 @@ public static partial class StubLaws {
         foreach (var x in new[] { imageA, imageB, world, nodeImage, plan }) {
             Put(store, x);
         }
-        Says(Run("plan", store, Hex(Digest.Of(plan))), 0, "node: no pool is larger than declared\nnode: the scratch pool is reserved whole\nnode: a pool is reserved once\nnode: the code pool is the stub's\nnode: there is no sixth pool\nnode: mapped bindings fill the code pool and no further (BUD07)\nnode: 500 maps and unmaps reuse the code pool\n", "puck plan");
+        Says(Run("plan", store, Hex(Digest.Of(plan))), 0, "node: no pool is larger than declared\nnode: the scratch pool is reserved whole\nnode: a pool is reserved once\nnode: the code pool is the stub's\nnode: there is no sixth pool\nnode: mapped bindings fill the code pool and no further (101)\nnode: 500 maps and unmaps reuse the code pool\n", "puck plan");
     }
 
     /// <summary>

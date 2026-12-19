@@ -74,7 +74,7 @@ export fn take(bytes: u64) -> ptr {
   return at
 }
 
-// The region's size and the bytes taken from it now, for BUD07's numbers.
+// The region's size and the bytes taken from it now, for the refusal's numbers.
 export fn size() -> u64 { return min(load(u64, address(state) + 8), 1048576) * 4096 }
 
 export fn in_use() -> u64 {

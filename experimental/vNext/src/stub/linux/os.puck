@@ -275,6 +275,13 @@ export fn wait_u32(at: ptr, expected: u32, timeout: u64) -> u32 {
   return 0
 }
 
+// Wall-clock Unix seconds (CLOCK_REALTIME), for a certificate's not-after only, never simulation.
+export fn unix_seconds() -> u64 {
+  let time = stack(16)
+  sys_clock_gettime(0, time)
+  return u64(load(i64, time) & 0x7FFFFFFFFFFFFFFF)
+}
+
 // The calling thread's OS id (gettid), which the stub finds its thread record by.
 export fn thread_id() -> u64 { return u64(sys_syscall(186) & 0x7FFFFFFF) }
 
