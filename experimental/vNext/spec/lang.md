@@ -501,7 +501,7 @@ export fn sum(data: [u8], last: &[u8; 4]) -> u32 {
 - **What is proved** comes from ranges (§4) and from one kind of fact, `a + k <= b` of two `u64`s that have names, where the length of a view with a name is one
   (`var at = 0` is `i32`, so write `var at: u64 = 0`, and bind a conversion as `let n = u64(count)` before comparing). A comparison teaches both ways;
   `let x = y + k` teaches only `x <= y + k` (so `x <= length(v)` does not prove `y + k <= length(v)`), `let s = v[0..n]` teaches `length(s) <= n` (reach `s` by
-  `length(s)`), and `v[a..b]` keeps a fact for its length only when `a` is a constant. A `for` teaches that its counter is below the end it began with, and what
+  `length(s)`), and `v[a..b]` keeps a fact for its length only when `a` is a constant, or when both ends are the same name and constants: `v[n - 8..n]` has 8. A `for` teaches that its counter is below the end it began with, and what
   is at most `min(y, z)` is at most either. Numbers and views in memory (`r.rest`) have no name; take one out by `let`. What stands in `wrap` or `sat` teaches
   nothing. An assignment forgets what was known of its name, a loop what was known of all that its body assigns, and a loop's end teaches nothing, since its
   `bound` may have ended it.

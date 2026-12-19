@@ -1,10 +1,22 @@
-// XXH3's 128-bit form with seed 0 and the default secret, from its specification (xxHash v0.8.3, doc/xxhash_spec.md): whether two
-// machines of ours hold the same bytes, at memory's pace. It resists no one who chooses the bytes, so what is named, fetched or signed
-// takes Sha256 or Sha384.
-//
-// Streaming, as they are: begin, update, finish over a 408-byte context the caller owns, and hash for one buffer. The 16 bytes are in
-// canonical order, as xxh128sum prints them. Arithmetic is modulo 2^64.
+/// XXH3's 128-bit form with seed 0 and the default secret, from its specification (xxHash v0.8.3, doc/xxhash_spec.md):
+/// whether two machines of ours hold the same bytes, at memory's pace. It resists no one who chooses the bytes, so what
+/// is named, fetched or signed takes Sha256 or Sha384.
+///
+/// `hash` for bytes that lie together, or `begin`, `update` and `finish` for those that come in pieces. The 16 bytes
+/// are in canonical order, as xxh128sum prints them. Arithmetic is modulo 2^64.
 module Xxh3
+
+/// The eight lanes of a long input, and the stripes of 64 bytes its block of sixteen has had.
+export struct Sums { low: u64x4 high: u64x4 taken: u64 }
+
+/// A hash being made.
+export struct Hash {
+  sums: Sums
+  length: u64          /// bytes so far
+  used: u64            /// bytes held back, at most 256
+  /// those from 64 on, and before them what came before them, so that the last 64 always lie together
+  held: [u8; 320]
+}
 
 const secret: [u8; 192] = [
   0xb8, 0xfe, 0x6c, 0x39, 0x23, 0xa4, 0x4b, 0xbe, 0x7c, 0x01, 0x81, 0x2c, 0xf7, 0x21, 0xad, 0x1c, 0xde, 0xd4, 0x6d,
@@ -19,22 +31,16 @@ const secret: [u8; 192] = [
   0xd1, 0x7a, 0xd0, 0x31, 0xce, 0x45, 0xcb, 0x3a, 0x8f, 0x95, 0x16, 0x04, 0x28, 0xaf, 0xd7, 0xfb, 0xca, 0xbb, 0x4b,
   0x40, 0x7e
 ]
-// PRIME32_3, PRIME64_1 to PRIME64_4, PRIME32_2, PRIME64_5 and PRIME32_1: what the eight lanes start from.
-const initial: [u64; 8] = [
-  0xc2b2ae3d, 0x9e3779b185ebca87, 0xc2b2ae3d27d4eb4f, 0x165667b19e3779f9, 0x85ebca77c2b2ae63, 0x85ebca77,
-  0x27d4eb2f165667c5, 0x9e3779b1
-]
 const prime32_1: u64 = 0x9e3779b1
 const prime32_2: u64 = 0x85ebca77
+const prime32_3: u64 = 0xc2b2ae3d
 const prime64_1: u64 = 0x9e3779b185ebca87
 const prime64_2: u64 = 0xc2b2ae3d27d4eb4f
 const prime64_3: u64 = 0x165667b19e3779f9
 const prime64_4: u64 = 0x85ebca77c2b2ae63
+const prime64_5: u64 = 0x27d4eb2f165667c5
 const prime_mx1: u64 = 0x165667919e3779f9
 const prime_mx2: u64 = 0x9fb21c651e98df25
-
-// The secret's word at a byte offset.
-fn key(at: u64) -> u64 { return load(u64, address(secret) + at) }
 
 // A whole product's two halves, one over the other.
 fn fold(a: u64, b: u64) -> u64 {
@@ -54,250 +60,215 @@ fn avalanche_64(value: u64) -> u64 {
   return y ^ (y >> 32)
 }
 
-fn put(out: ptr, low: u64, high: u64) {
-  store(u64, out, bswap(high))
-  store(u64, out + 8, bswap(low))
-}
+fn put(out: &[u8; 16], low: u64, high: u64) { store(u64x2, out, (bswap(high), bswap(low))) }
 
 // ---- 0 to 240 bytes, which lie together
 
-fn short(data: ptr, count: u64, out: ptr) {
+fn short(data: [u8], out: &[u8; 16]) {
+  let count = length(data)
   if count > 16 {
-    middle(data = data, count = count, out = out)
+    middle(data = data, out = out)
   } else if count > 8 {
-    to_16(data = data, count = count, out = out)
-  } else if count > 3 {
-    to_8(data = data, count = count, out = out)
-  } else if count > 0 {
-    to_3(data = data, count = count, out = out)
-  } else {
+    let last = load(u64, data[count - 8..count])
+    let keys = load(u64x4, secret[32..])
+    let one = keys.x ^ keys.y ^ load(u64, data) ^ last
+    let two = keys.z ^ keys.w ^ last
+    let product = mul_wide(one, prime64_1)
+    let high = wrap(u64(product >> 64) + (two & 0xffffffff00000000) + (two & 0xffffffff) * prime32_2)
+    let low = wrap(u64(product) + ((count - 1) << 54)) ^ bswap(high)
+    let again = mul_wide(low, prime64_2)
     put(
       out = out,
-      low = avalanche_64(value = key(at = 64) ^ key(at = 72)),
-      high = avalanche_64(value = key(at = 80) ^ key(at = 88)),
+      low = avalanche(value = wrap(u64(again))),
+      high = avalanche(value = wrap(u64(again >> 64) + high * prime64_2)),
     )
+  } else if count > 3 {
+    let keys = load(u64x2, secret[16..])
+    let value = keys.x ^ keys.y ^ (u64(load(u32, data)) | (u64(load(u32, data[count - 4..count])) << 32))
+    let product = mul_wide(value, wrap(prime64_1 + count * 4))
+    let first = wrap(u64(product))
+    let high = wrap(u64(product >> 64) + first * 2)
+    let low = first ^ (high >> 3)
+    let mixed = wrap((low ^ (low >> 35)) * prime_mx2)
+    put(out = out, low = mixed ^ (mixed >> 28), high = avalanche(value = high))
+  } else if count > 0 {
+    let all = u32(data[count - 1])
+        | (u32(count) << 8)
+        | (u32(data[0]) << 16)
+        | (u32(data[min(count >> 1, count - 1)]) << 24)
+    let keys = load(u32x4, secret)
+    put(
+      out = out,
+      low = avalanche_64(value = u64(keys.x ^ keys.y ^ all)),
+      high = avalanche_64(value = u64(keys.z ^ keys.w ^ rotl(bswap(all), 13))),
+    )
+  } else {
+    let keys = load(u64x4, secret[64..])
+    put(out = out, low = avalanche_64(value = keys.x ^ keys.y), high = avalanche_64(value = keys.z ^ keys.w))
   }
 }
 
-fn to_3(data: ptr, count: u64, out: ptr) {
-  let all = u32(load(u8, data + wrap(count - 1)))
-      | (u32(count & 3) << 8)
-      | (u32(load(u8, data)) << 16)
-      | (u32(load(u8, data + (count >> 1))) << 24)
-  let words = load(u32x4, address(secret))
-  put(
-    out = out,
-    low = avalanche_64(value = u64(words.x ^ words.y ^ all)),
-    high = avalanche_64(value = u64(words.z ^ words.w ^ rotl(bswap(all), 13))),
-  )
+// Two chunks of 16 bytes: each sum mixes one and is crossed with the other.
+fn mix(sums: u64x2, a: [u8; 16], b: [u8; 16], under: [u8; 32]) -> u64x2 {
+  let x = load(u64x2, a)
+  let y = load(u64x2, b)
+  let p = x ^ load(u64x2, under)
+  let q = y ^ load(u64x2, under[16..])
+  return wrap(sums + (fold(a = p.x, b = p.y), fold(a = q.x, b = q.y))) ^ wrap((y.x + y.y, x.x + x.y))
 }
 
-fn to_8(data: ptr, count: u64, out: ptr) {
-  let value = key(at = 16) ^ key(at = 24) ^ (u64(load(u32, data)) | (u64(load(u32, data + wrap(count - 4))) << 32))
-  let product = mul_wide(value, wrap(prime64_1 + count * 4))
-  let first = wrap(u64(product))
-  let high = wrap(u64(product >> 64) + first * 2)
-  let low = first ^ (high >> 3)
-  let mixed = wrap((low ^ (low >> 35)) * prime_mx2)
-  put(out = out, low = mixed ^ (mixed >> 28), high = avalanche(value = high))
-}
-
-fn to_16(data: ptr, count: u64, out: ptr) {
-  let last = load(u64, data + wrap(count - 8))
-  let one = key(at = 32) ^ key(at = 40) ^ load(u64, data) ^ last
-  let two = key(at = 48) ^ key(at = 56) ^ last
-  let product = mul_wide(one, prime64_1)
-  let high = wrap(u64(product >> 64) + (two & 0xffffffff00000000) + (two & 0xffffffff) * prime32_2)
-  let low = wrap(u64(product) + ((count - 1) << 54)) ^ bswap(high)
-  let again = mul_wide(low, prime64_2)
-  put(
-    out = out,
-    low = avalanche(value = wrap(u64(again))),
-    high = avalanche(value = wrap(u64(again >> 64) + high * prime64_2)),
-  )
-}
-
-struct Pair { one: u64 two: u64 }
-
-// Two chunks of 16 bytes under the 32 of secret at k: each lane mixes one and is crossed with the other.
-fn mix(lanes: &Pair, a: ptr, b: ptr, k: ptr) {
-  let a0 = load(u64, a)
-  let a1 = load(u64, a + 8)
-  let b0 = load(u64, b)
-  let b1 = load(u64, b + 8)
-  lanes.one = wrap(lanes.one + fold(a = a0 ^ load(u64, k), b = a1 ^ load(u64, k + 8))) ^ wrap(b0 + b1)
-  lanes.two = wrap(lanes.two + fold(a = b0 ^ load(u64, k + 16), b = b1 ^ load(u64, k + 24))) ^ wrap(a0 + a1)
-}
-
-fn middle(data: ptr, count: u64, out: ptr) {
-  let lanes = stack(16)
-  Pair(lanes).one = wrap(count * prime64_1)
+// 17 to 240.
+fn middle(data: [u8], out: &[u8; 16]) {
+  let count = length(data)
+  if count < 17 { return }
+  var sums: u64x2 = (wrap(count * prime64_1), 0)
   if count <= 128 {
     // Pairs from both ends, the innermost first.
-    let pairs = wrap(count - 1) / 32
-    for n in 0..pairs + 1 bound 4 {
-      let i = wrap(pairs - n) & 3
-      mix(lanes = &Pair(lanes), a = data + i * 16, b = data + wrap(count - i * 16 - 16), k = address(secret) + i * 32)
+    if count > 96 {
+      sums = mix(sums = sums, a = data[48..64], b = data[count - 64..count - 48], under = secret[96..128])
     }
+    if count > 64 {
+      sums = mix(sums = sums, a = data[32..48], b = data[count - 48..count - 32], under = secret[64..96])
+    }
+    if count > 32 {
+      sums = mix(sums = sums, a = data[16..32], b = data[count - 32..count - 16], under = secret[32..64])
+    }
+    sums = mix(sums = sums, a = data[0..16], b = data[count - 16..count], under = secret[0..32])
   } else {
-    for i in 0..4 { mix(lanes = &Pair(lanes), a = data + i * 32, b = data + i * 32 + 16, k = address(secret) + i * 32) }
-    Pair(lanes).one = avalanche(value = Pair(lanes).one)
-    Pair(lanes).two = avalanche(value = Pair(lanes).two)
-    for i in 4..count / 32 bound 4 {
-      mix(lanes = &Pair(lanes), a = data + i * 32, b = data + i * 32 + 16, k = address(secret) + (i * 32 - 125))
+    var rest = data
+    for i in 0..7 {
+      if i == 4 { sums = (avalanche(value = sums.x), avalanche(value = sums.y)) }
+      if length(rest) >= 32 {
+        let at = if i < 4 then u64(i) * 32 else u64(i) * 32 - 125
+        sums = mix(sums = sums, a = rest[0..16], b = rest[16..32], under = secret[at..at + 32])
+        rest = rest[32..]
+      }
     }
-    mix(lanes = &Pair(lanes), a = data + wrap(count - 16), b = data + wrap(count - 32), k = address(secret) + 103)
+    sums = mix(sums = sums, a = data[count - 16..count], b = data[count - 32..count - 16], under = secret[103..135])
   }
-  let one = Pair(lanes).one
-  let two = Pair(lanes).two
-  let high = wrap(one * prime64_1 + two * prime64_4 + count * prime64_2)
-  put(out = out, low = avalanche(value = wrap(one + two)), high = wrap(0 - avalanche(value = high)))
+  let high = wrap(sums.x * prime64_1 + sums.y * prime64_4 + count * prime64_2)
+  put(out = out, low = avalanche(value = wrap(sums.x + sums.y)), high = wrap(0 - avalanche(value = high)))
 }
 
 // ---- more than 240 bytes: eight lanes over stripes of 64 bytes, scrambled after each block of sixteen that more input follows
 
-// The low half of a word times its high half.
-fn cross(v: u64) -> u64 { return (v & 0xffffffff) * (v >> 32) }
-
-// Adds count stripes at data to the lanes, the first under the 64 bytes of secret at under and each next one 8 bytes on.
-fn accumulate(lanes: ptr, data: ptr, under: ptr, count: u64) {
-  var stripe = data
-  var k = under
-  for n in 0..count bound 16 {
-    let d0 = load(u64, stripe)
-    let d1 = load(u64, stripe + 8)
-    store(u64, lanes, wrap(load(u64, lanes) + d1 + cross(v = d0 ^ load(u64, k))))
-    store(u64, lanes + 8, wrap(load(u64, lanes + 8) + d0 + cross(v = d1 ^ load(u64, k + 8))))
-    let d2 = load(u64, stripe + 16)
-    let d3 = load(u64, stripe + 24)
-    store(u64, lanes + 16, wrap(load(u64, lanes + 16) + d3 + cross(v = d2 ^ load(u64, k + 16))))
-    store(u64, lanes + 24, wrap(load(u64, lanes + 24) + d2 + cross(v = d3 ^ load(u64, k + 24))))
-    let d4 = load(u64, stripe + 32)
-    let d5 = load(u64, stripe + 40)
-    store(u64, lanes + 32, wrap(load(u64, lanes + 32) + d5 + cross(v = d4 ^ load(u64, k + 32))))
-    store(u64, lanes + 40, wrap(load(u64, lanes + 40) + d4 + cross(v = d5 ^ load(u64, k + 40))))
-    let d6 = load(u64, stripe + 48)
-    let d7 = load(u64, stripe + 56)
-    store(u64, lanes + 48, wrap(load(u64, lanes + 48) + d7 + cross(v = d6 ^ load(u64, k + 48))))
-    store(u64, lanes + 56, wrap(load(u64, lanes + 56) + d6 + cross(v = d7 ^ load(u64, k + 56))))
-    stripe = stripe + 64
-    k = k + 8
-  }
+fn stir(sum: u64x4, data: u64x4, under: u64x4) -> u64x4 {
+  let m = data ^ under
+  return wrap(sum + (data.y, data.x, data.w, data.z) + (m & 0xffffffff) * (m >> 32))
 }
 
-fn scramble(lanes: ptr) {
-  for i in 0..8 {
-    let at = lanes + u64(i) * 8
-    let x = load(u64, at)
-    store(u64, at, wrap((x ^ (x >> 47) ^ key(at = 128 + u64(i) * 8)) * prime32_1))
-  }
+fn scrambled(sum: u64x4, under: u64x4) -> u64x4 {
+  let x = sum ^ (sum >> 47) ^ under
+  return wrap((x & 0xffffffff) * prime32_1 + (((x >> 32) * prime32_1) << 32))
 }
 
-// Takes count stripes that more input follows. The stripes of the block taken so far stand after the lanes, at 64.
-fn consume(lanes: ptr, data: ptr, count: u64) {
-  var at = data
-  var left = count
-  while left > 0 bound 4294967295 {
-    let taken = load(u64, lanes + 64) & 15
-    let now = min(16 - taken, left)
-    accumulate(lanes = lanes, data = at, under = address(secret) + taken * 8, count = now)
-    if taken + now == 16 { scramble(lanes = lanes) }
-    store(u64, lanes + 64, (taken + now) & 15)
-    at = at + now * 64
-    left = wrap(left - now)
+// Takes stripes while at least `least` bytes are there, and gives what is over.
+fn consume(sums: &Sums, data: [u8], least: u64) -> [u8] {
+  var low = sums.low
+  var high = sums.high
+  var taken = sums.taken
+  var rest = data
+  while length(rest) >= max(least, 64) bound 4294967295 {
+    let at = (taken & 15) * 8
+    let under = secret[at..at + 64]
+    low = stir(sum = low, data = load(u64x4, rest), under = load(u64x4, under))
+    high = stir(sum = high, data = load(u64x4, rest[32..]), under = load(u64x4, under[32..]))
+    taken = (taken & 15) + 1
+    if taken == 16 {
+      low = scrambled(sum = low, under = load(u64x4, secret[128..]))
+      high = scrambled(sum = high, under = load(u64x4, secret[160..]))
+    }
+    rest = rest[64..]
   }
+  sums.low = low
+  sums.high = high
+  sums.taken = taken
+  return rest
 }
 
-fn merge(lanes: ptr, start: u64, k: ptr) -> u64 {
-  var sum = start
-  for i in 0..4 {
-    let a = lanes + i * 16
-    let b = k + i * 16
-    sum = wrap(sum + fold(a = load(u64, a) ^ load(u64, b), b = load(u64, a + 8) ^ load(u64, b + 8)))
-  }
-  return avalanche(value = sum)
+fn merge(low: u64x4, high: u64x4, start: u64, under: [u8; 64]) -> u64 {
+  let a = low ^ load(u64x4, under)
+  let b = high ^ load(u64x4, under[32..])
+  return avalanche(
+    value = wrap(start
+        + fold(a = a.x, b = a.y)
+        + fold(a = a.z, b = a.w)
+        + fold(a = b.x, b = b.y)
+        + fold(a = b.z, b = b.w)),
+  )
 }
 
-// The stripe that ends the input, whatever it shares with the one before it, and the two halves.
-fn close(lanes: ptr, stripe: ptr, count: u64, out: ptr) {
-  accumulate(lanes = lanes, data = stripe, under = address(secret) + 121, count = 1)
+// The last 64 bytes, whatever they share with the stripe before them, and the two halves.
+fn close(sums: &Sums, last: [u8; 64], count: u64, out: &[u8; 16]) {
+  let low = stir(sum = sums.low, data = load(u64x4, last), under = load(u64x4, secret[121..]))
+  let high = stir(sum = sums.high, data = load(u64x4, last[32..]), under = load(u64x4, secret[153..]))
   put(
     out = out,
-    low = merge(lanes = lanes, start = wrap(count * prime64_1), k = address(secret) + 11),
-    high = merge(lanes = lanes, start = ~wrap(count * prime64_2), k = address(secret) + 117),
+    low = merge(low = low, high = high, start = wrap(count * prime64_1), under = secret[11..75]),
+    high = merge(low = low, high = high, start = ~wrap(count * prime64_2), under = secret[117..181]),
   )
+}
+
+fn clear(sums: &Sums) {
+  sums.low = (prime32_3, prime64_1, prime64_2, prime64_3)
+  sums.high = (prime64_4, prime32_2, prime64_5, prime32_1)
+  sums.taken = 0
 }
 
 // ---- whole, and in parts
 
-// One buffer, of at most 2^32 - 1 blocks (4 TiB).
-export fn hash(data: ptr, count: u64, out: ptr) {
+/// Hashes `data` into `out`.
+export fn hash(data: [u8], out: &[u8; 16]) {
+  let count = length(data)
   if count <= 240 {
-    short(data = data, count = count, out = out)
+    short(data = data, out = out)
     return
   }
-  let lanes = stack(72)
-  for i in 0..8 { store(u64, lanes + u64(i) * 8, initial[i]) }
-  consume(lanes = lanes, data = data, count = (count - 1) / 64)
-  close(lanes = lanes, stripe = data + (count - 64), count = count, out = out)
+  let sums = stack(Sums)
+  clear(sums = &sums)
+  let over = consume(sums = &sums, data = data, least = 65)
+  close(sums = &sums, last = data[count - 64..count], count = count, out = out)
 }
 
-// The context: the lanes and the block's stripes, 72 bytes; the bytes so far, at 72; the bytes held, at 80; then at 88 the 64 bytes
-// before them, so that the last stripe always lies together, and at 152 the held ones, at most 256.
-export fn begin(context: ptr) {
-  for i in 0..8 { store(u64, context + u64(i) * 8, initial[i]) }
-  store(u64, context + 64, 0)
-  store(u64, context + 72, 0)
-  store(u64, context + 80, 0)
+/// Makes `h` the hash of nothing yet.
+export fn begin(h: &Hash) {
+  clear(sums = &h.sums)
+  h.length = 0
+  h.used = 0
 }
 
-fn copy(to: ptr, from: ptr, count: u64) {
-  let words = count / 8
-  for i in 0..words bound 32 { store(u64, to + i * 8, load(u64, from + i * 8)) }
-  let done = words * 8
-  for i in 0..count & 7 { store(u8, to + done + i, load(u8, from + done + i)) }
+// As much of `from` as `to` has room for.
+fn copy(to: &[u8], from: [u8]) {
+  for i in 0..min(length(to), length(from)) bound 256 { to[i] = from[i] }
 }
 
-// Adds count bytes at data. What is held is taken only when more follows it, so finish always has the last stripe to take.
-export fn update(context: ptr, data: ptr, count: u64) {
-  let buffer = context + 152
-  let held = min(load(u64, context + 80), 256)
-  store(u64, context + 72, wrap(load(u64, context + 72) + count))
-  if count <= 256 - held {
-    copy(to = buffer + held, from = data, count = count)
-    store(u64, context + 80, held + count)
+/// Adds the next bytes. What is held is taken only when more follows it, so `finish` always has the last to take.
+export fn update(h: &Hash, data: [u8]) {
+  h.length = wrap(h.length + length(data))
+  let used = min(h.used, 256)
+  let room = h.held[64 + used..]
+  copy(to = room, from = data)
+  if length(data) <= length(room) {
+    h.used = used + length(data)
     return
   }
-  var from = data
-  var left = count
-  if held > 0 {
-    let room = 256 - held
-    copy(to = buffer + held, from = data, count = room)
-    consume(lanes = context, data = buffer, count = 4)
-    copy(to = context + 88, from = buffer + 192, count = 64)
-    from = data + room
-    left = wrap(count - room)
-  }
-  if left > 256 {
-    let stripes = (left - 1) / 64
-    consume(lanes = context, data = from, count = stripes)
-    from = from + stripes * 64
-    left = wrap(left - stripes * 64)
-    copy(to = context + 88, from = data + wrap(count - left - 64), count = 64)
-  }
-  let rest = min(left, 256)
-  copy(to = buffer, from = from, count = rest)
-  store(u64, context + 80, rest)
+  let none = consume(sums = &h.sums, data = h.held[64..], least = 64)
+  let over = consume(sums = &h.sums, data = data[length(room)..], least = 65)
+  let left = min(length(over), 64)
+  copy(to = h.held[0..64], from = h.held[256..])
+  copy(to = h.held[64..], from = over)
+  if length(data) >= 64 { copy(to = h.held[left..], from = data[length(data) - 64..]) }
+  h.used = left
 }
 
-export fn finish(context: ptr, out: ptr) {
-  let buffer = context + 152
-  let held = min(load(u64, context + 80), 256)
-  let count = load(u64, context + 72)
-  if count <= 240 {
-    short(data = buffer, count = held, out = out)
+/// Ends the hash: its 16 bytes go to `out`, and `h` is used up.
+export fn finish(h: &Hash, out: &[u8; 16]) {
+  let used = min(h.used, 256)
+  let held = h.held[64..64 + used]
+  if h.length <= 240 {
+    short(data = held, out = out)
     return
   }
-  if held > 64 { consume(lanes = context, data = buffer, count = (held - 1) / 64) }
-  close(lanes = context, stripe = context + 88 + held, count = count, out = out)
+  let over = consume(sums = &h.sums, data = held, least = 65)
+  close(sums = &h.sums, last = h.held[used..used + 64], count = h.length, out = out)
 }
