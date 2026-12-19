@@ -90,6 +90,10 @@ public sealed class Interpreter(Module module, byte[] memory) {
                 Set(u.Result, [.. V(u.A).Select(a => u.Op switch {
                     UnaryOp.Neg => t.IsFixed ? Fixed.Neg(FT(t), (long)a) : Int.Arith(IT(t), "sub", 0, a),
                     UnaryOp.Abs => t.IsFixed ? Fixed.Abs(FT(t), (long)a) : Int.Proved(IT(t), "abs", BigInteger.Abs(a)),
+                    UnaryOp.Bswap => Int.SwapBytes(IT(t), a),
+                    UnaryOp.Popcount => Int.Ones(IT(t), a),
+                    UnaryOp.Lzcnt => Int.LeadingZeros(IT(t), a),
+                    UnaryOp.Tzcnt => Int.TrailingZeros(IT(t), a),
                     _ => t.Kind == Kind.Bool ? (a == 0 ? 1 : 0) : Int.Wrap(IT(t), ~a),
                 })]);
                 break;
@@ -265,6 +269,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
             Pir.Arith.Or => Int.Wrap(it, a | b),
             Pir.Arith.Xor => Int.Wrap(it, a ^ b),
             Pir.Arith.Shl => Int.Shl(it, a, (int)b),
+            Pir.Arith.Rotl or Pir.Arith.Rotr => Int.Rotate(it, a, b, op == Pir.Arith.Rotr),
             _ => Int.Shr(it, a, (int)b),
         };
     }

@@ -32,6 +32,9 @@ public static class SourcePrograms {
                 };
             }
             string V(string t) => Value(t, deep - 1);
+            if (type is "u32" or "u64" && rng.Next(6) == 0) {
+                return rng.Next(2) == 0 ? $"{Pick("rotl", "rotr")}({V(type)}, {V(type)})" : $"{Pick("bswap", "popcount", "lzcnt", "tzcnt")}({V(type)})";
+            }
             return type switch {
                 "bool" => rng.Next(5) switch {
                     4 => $"add_carry({V("u64")}, {V("u64")}, {V("bool")}).carry",

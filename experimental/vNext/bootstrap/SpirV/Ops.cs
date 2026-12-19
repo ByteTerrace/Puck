@@ -36,7 +36,7 @@ public static class Ops {
         SGreaterThan = 173, UGreaterThanEqual = 174, SGreaterThanEqual = 175, ULessThan = 176, SLessThan = 177,
         ULessThanEqual = 178, SLessThanEqual = 179, FOrdEqual = 180, FUnordNotEqual = 183, FOrdLessThan = 184,
         FOrdGreaterThan = 186, FOrdLessThanEqual = 188, FOrdGreaterThanEqual = 190, ShiftRightLogical = 194,
-        ShiftRightArithmetic = 195, ShiftLeftLogical = 196, BitwiseOr = 197, BitwiseXor = 198, BitwiseAnd = 199, Not = 200,
+        ShiftRightArithmetic = 195, ShiftLeftLogical = 196, BitwiseOr = 197, BitwiseXor = 198, BitwiseAnd = 199, Not = 200, BitCount = 205,
         DPdx = 207, DPdy = 208, Phi = 245, LoopMerge = 246, SelectionMerge = 247, Label = 248, Branch = 249,
         BranchConditional = 250, Kill = 252, Return = 253, ReturnValue = 254, Unreachable = 255;
 
@@ -104,7 +104,7 @@ public static class Ops {
         Binary(FOrdLessThanEqual, "OpFOrdLessThanEqual"), Binary(FOrdGreaterThanEqual, "OpFOrdGreaterThanEqual"),
         Binary(ShiftRightLogical, "OpShiftRightLogical"), Binary(ShiftRightArithmetic, "OpShiftRightArithmetic"),
         Binary(ShiftLeftLogical, "OpShiftLeftLogical"), Binary(BitwiseOr, "OpBitwiseOr"), Binary(BitwiseXor, "OpBitwiseXor"),
-        Binary(BitwiseAnd, "OpBitwiseAnd"), Unary(Not, "OpNot"),
+        Binary(BitwiseAnd, "OpBitwiseAnd"), Unary(Not, "OpNot"), Unary(BitCount, "OpBitCount"),
         Unary(DPdx, "OpDPdx", Stages.Fragment), Unary(DPdy, "OpDPdy", Stages.Fragment),
         new(Phi, "OpPhi", TRIds, OpEffect.Value),
         new(LoopMerge, "OpLoopMerge", [Word.Id, Word.Id, Word.Literals], OpEffect.Control),

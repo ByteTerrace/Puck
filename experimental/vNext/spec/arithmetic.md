@@ -88,6 +88,10 @@ language spells them `a + b`, `wrap(a + b)` and `sat(a + b)` (`lang.md` §4), PI
 | `and or xor not` | bitwise |
 | `shl a n` | the low `w` bits of `a × 2^n`; `n` must be in `[0, w - 1]` (`FIX08`, proved by the compiler) |
 | `shr a n` | arithmetic for signed types, logical for unsigned; `n` in `[0, w - 1]` (`FIX08`) |
+| `rotl a n`, `rotr a n` | on `u32` and `u64`, `n` of the same type: with `m = n mod w`, `rotl` is the low `w` bits of `a × 2^m`, plus `floor(a / 2^(w - m))`; `rotr a n` is `rotl a (w - m)`. Any `n` has a meaning |
+| `bswap a` | on `u16`, `u32` and `u64`: the value whose bytes are `a`'s in the other order |
+| `popcount a` | on `u32` and `u64`: the number of one bits |
+| `lzcnt a`, `tzcnt a` | on `u32` and `u64`: the zero bits above the highest one, and below the lowest; `w` when `a = 0` |
 | `eq ne lt le gt ge` | signed or unsigned comparison by the type |
 | `mul.wide a b` | the exact product of two `u64` as a `u128`, or of two `i64` as an `i128`; neither can overflow |
 | `add.carry a b c` | on `u64`, with a `bool` in and a `bool` out: the low 64 bits of `a + b + c`, and whether the sum is 2^64 or more |
