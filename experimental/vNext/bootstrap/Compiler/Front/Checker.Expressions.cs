@@ -419,6 +419,9 @@ public sealed partial class Checker {
         return v.Type.IsUnknown ? UnknownValue : ReadPlace(Whole(v));
     }
 
+    // A reference to a large shared block may be used hundreds of times. Lay out each record once per check.
+    readonly Dictionary<Ty.Record, Dictionary<string, (Ty Type, int Offset)>> placements = new(ReferenceEqualityComparer.Instance);
+
     Expr Member(Expr from, string name, Span span, Span all) {
         if (from.Type.IsUnknown) {
             return from;
@@ -426,6 +429,15 @@ public sealed partial class Checker {
         if (from.Type is Ty.Record r) {
             if (r == Ty.Stick && name == "dir") {
                 return new Build(Ty.Vec2, new[] { Member(from, "x", span, all), Member(from, "y", span, all) });
+            }
+            if (from is MemoryRead place) {
+                if (!placements.TryGetValue(r, out var members)) {
+                    var (_, _, offsets) = Measure.Struct((StructType)r.InMemory(), LayoutRule.State);
+                    placements[r] = members = r.Members.Zip(offsets).ToDictionary(p => p.First.Name, p => (p.First.Type, p.Second), StringComparer.Ordinal);
+                }
+                if (members.TryGetValue(name, out var member)) {
+                    return Remembered(member.Type, Past(place.At, member.Offset), span);
+                }
             }
             var i = r.Find(name);
             if (i < 0) {
@@ -439,10 +451,6 @@ public sealed partial class Checker {
             }
             var leaf = r.Members.Take(i).Sum(m => m.Type.Leaves.Count());
             var type = r.Members[i].Type;
-            if (from is MemoryRead place) {
-                var (_, _, offsets) = Measure.Struct((StructType)r.InMemory(), LayoutRule.State);
-                return Remembered(type, Past(place.At, offsets[i]), span);
-            }
             return Part(from, type, leaf, type.Leaves.Count(), -1);
         }
         if (from.Type.Pir is { IsVector: true } v) {

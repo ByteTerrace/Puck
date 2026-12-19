@@ -59,7 +59,7 @@ public abstract record Ty {
 
     /// <summary>The type as other modules see it: what this module declares has its name for a home.</summary>
     public Ty Homed(string module) => this switch {
-        Record r => r with { Home = r.Home == "" ? module : r.Home, Members = r.Members.Select(m => m with { Type = m.Type.Homed(module) }).ToArray() },
+        Record { Home: "" } r => r with { Home = module, Members = r.Members.Select(m => m with { Type = m.Type.Homed(module) }).ToArray() },
         Enum { Home: "" } e => e with { Home = module },
         Array a => a with { Element = a.Element.Homed(module) },
         Table t => t with { Element = t.Element.Homed(module) },
