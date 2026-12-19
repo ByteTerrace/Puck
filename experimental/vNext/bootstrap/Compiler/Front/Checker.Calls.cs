@@ -417,7 +417,7 @@ public sealed partial class Checker {
                 goto case "size";
             }
             case "size": {
-                var type = TypeNamed(first) is { } named ? named
+                var type = first.Kind == SyntaxKind.ArrayType ? Stored(first) : TypeNamed(first) is { } named ? named
                     : first.Kind == SyntaxKind.Name && Plains.TryGetValue(first.Text, out var plain) && plain != Ty.Host ? plain : PlaceOf(first)?.Type;
                 return type is null || type.IsBroken ? diagnostics.Any || type is not null || Unsaid(first) ? UnknownValue : Bad("T026", first.Span, "size counts the bytes of a type, or of a place in memory", Stand(first.Span, "u32"))
                     : Constant(Ty.U64, Measure.Of(type.InMemory(), LayoutRule.State).Size);

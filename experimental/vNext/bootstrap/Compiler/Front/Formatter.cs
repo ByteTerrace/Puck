@@ -166,6 +166,9 @@ public sealed class Formatter {
             case SyntaxKind.Arguments when parts.Count == 3 && parts[1].Node is { Nodes.Count: 1 } only && only.Token(TokenKind.Assign) is null:
                 return Join(Of(parts[0]), Of(parts[1]), Of(parts[2]));  // wrap(x) and Slot(p) are no calls
             case SyntaxKind.Arguments or SyntaxKind.Parameters: return Several(parts, true, false);
+            // A singleton with a comma cannot turn into a view type in claim.
+            case SyntaxKind.List when parts.Count == 4 && Kind(parts[2].First) == TokenKind.Comma:
+                return new Group(Join(Of(parts[0]), new Inner(2, Join(End, Of(parts[1]), Of(parts[2]))), End, Of(parts[3])), Commented(parts[0].First, parts[3].First));
             case SyntaxKind.List: return Several(parts, false, true);
             case SyntaxKind.Group: return parts.Count == 3 ? Join(Of(parts[0]), Of(parts[1]), Of(parts[2])) : Several(parts, false, false);
         }
