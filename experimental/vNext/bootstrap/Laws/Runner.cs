@@ -34,6 +34,7 @@ public static class Runner {
             new("played/run", PlayedLaws.Played, Alone: true),
             new("gpu/values", GpuValueLaws.DeviceValues, seed => GpuValueLaws.OnDevice(seed, 4), Alone: true),
             new("xxh3/reference", Xxh3Laws.Reference),
+            new("std/chance", ChanceLaws.Sampling),
             new("std/xxh3", Xxh3Laws.Language),
             new("std/sha256-paths", Sha256Laws.Paths),
             new("std/sha384", StdLaws.Sha384),
