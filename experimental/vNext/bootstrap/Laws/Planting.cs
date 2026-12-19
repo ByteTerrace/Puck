@@ -89,6 +89,7 @@ public static class Planting {
 
     internal static (int Exit, string Output, bool Late) Start(string directory, int seconds, string program, params string[] args) {
         var start = new ProcessStartInfo(program, args) { WorkingDirectory = directory, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+        start.Environment[X64Programs.Whole] = "1";
         using var p = Process.Start(start)!;
         var (output, errors) = (p.StandardOutput.ReadToEndAsync(), p.StandardError.ReadToEndAsync());
         var late = !p.WaitForExit(seconds * 1000);
@@ -225,7 +226,7 @@ public static class Planting {
         public void Ready(string[] laws) {
             Copy();
             Same("the copy is not yet changed");
-            var failing = (laws.Length == 0 ? null : Laws(1800, laws)) ?? Laws(1800, ["--fast", .. Everywhere]);
+            var failing = Noticed(laws, 1800);
             if (failing is not null) {
                 throw new Unsound($"the tree as it is does not pass: {failing}");
             }
@@ -243,6 +244,10 @@ public static class Planting {
             }
         }
 
+        /// <summary>The quick ones of the laws named, then all of them, then every quick law there is, until one fails.</summary>
+        string? Noticed(string[] named, int seconds) => (named.Length == 0 ? null : Laws(seconds, ["--first-failure", "--fast", .. named]) ?? Laws(seconds, ["--first-failure", .. named]))
+            ?? Laws(seconds, ["--first-failure", "--fast", .. Everywhere]);
+
         /// <summary>The first law that fails, with what it says; null when every one that could run held.</summary>
         string? Laws(int seconds, params string[] args) {
             var (exit, output, late) = Start(Root, seconds, "dotnet", [Path.Combine(Output(Root), "Puck.Laws.dll"), .. args]);
@@ -253,8 +258,11 @@ public static class Planting {
                 return null;
             }
             var failed = output.Split('\n').Where(l => l.StartsWith("FAIL ", StringComparison.Ordinal)).ToList();
+            if (failed is [var none] && none.StartsWith("FAIL no law left", StringComparison.Ordinal)) {
+                return null;  // the laws asked for are all slow, and --fast passed over them
+            }
             return failed.Count == 0 ? $"the laws ended with {exit}: {output.Trim().Split('\n')[^1].Trim()}"
-                : string.Join(", ", failed.Take(3).Select(l => l.Split(' ')[1])) + (failed.Count > 3 ? $" and {failed.Count - 3} more" : "") + ": " + (failed[0].Length > 260 ? failed[0][..260] + "..." : failed[0].Trim());
+                : failed[0].Length > 260 ? failed[0][5..260] + "..." : failed[0][5..].Trim();
         }
 
         /// <summary>Puts a bug in and, where it is C#, builds it; gives why that is no bug at all, or null.</summary>
@@ -279,7 +287,7 @@ public static class Planting {
             if (Plant(b) is { } none) {
                 return Say(true, none.Word, none.Why);
             }
-            var seen = (b.Laws.Length == 0 ? null : Laws(600, b.Laws)) ?? Laws(600, ["--fast", .. Everywhere]);
+            var seen = Noticed(b.Laws, 600);
             return b.Harmless is { } reason ? seen is null ? Say(false, "harmless", reason) : Say(true, "NOT SO", $"it is said to change nothing ({reason}), and {seen}")
                 : seen is null ? Say(true, "UNSEEN", "no law noticed") : Say(false, "noticed", seen);
         }

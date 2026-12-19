@@ -18,7 +18,7 @@ in: bootstrap/SpirV/Lower.cs
 + Cmp.Gt => Ops.UGreaterThan,
 laws: spirv/
 
-bug: a float's != is false for equal ones alone in order
+bug: a float's <= becomes <
 in: bootstrap/SpirV/Lower.cs
 - Cmp.Le => Ops.FOrdLessThanEqual,
 + Cmp.Le => Ops.FOrdLessThan,

@@ -57,14 +57,14 @@ in: src/node/scheduler.puck
 + if covered < u64(g.arena) and false and not Bytes.blank(
 laws: node/ checkpoint/ restore/
 
-bug: a world's ticks drift by the rounding of one
+bug: a tick is due by a rate rounded to itself
 in: src/node/scheduler.puck
 - return wrap(w.began + (w.tick - w.since) * 1000000000 / max(
 + return wrap(w.began + (w.tick - w.since) * (1000000000 / 1000 * 1000) / max(
 laws: node/
 harmless: 1000000000 / 1000 * 1000 is 1000000000
 
-bug: a world counts its ticks from a rate rounded to the millisecond
+bug: a frame is drawn for a tick early
 in: src/node/scheduler.puck
 - w.origin = wrap(at - (t + 1) * 1000000000 / max(u64(Plans.rate_of(index(&g))), 1))
 + w.origin = wrap(at - t * 1000000000 / max(u64(Plans.rate_of(index(&g))), 1))
