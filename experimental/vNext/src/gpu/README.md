@@ -36,6 +36,7 @@ There is no second acquire, fence wait or handover in between. A failed attempt 
 At close, a wait-only submission consumes any outstanding acquire. A submit reporting device loss may already have
 consumed it, so the node stops without resubmitting. The platform drains the device before destroying the chains,
 semaphores and views. A failed idle wait leaves them intact for retry unless the device is lost.
+An open that fails before the first frame has no queue work and destroys its partial setup directly.
 
 **Byte operations.** The driver or host writes output handles, shader sizes and counters through pointers. Vulkan names are C strings.
 The generated code clears complete structures and links their common headers. Drawing compares a 32-byte digest a word at a time,

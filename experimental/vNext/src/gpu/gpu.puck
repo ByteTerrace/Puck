@@ -64,7 +64,7 @@ export fn open(host: Host, g: &Block, os: ptr) -> Device.Opened {
     return opened
   }
   if not frame_objects(g = &g, d = &g.device, commands = &Commands(stack(size(Commands)))) {
-    close(g = &g)
+    destroy(g = &g)
     return Device.Opened.no_objects
   }
   g.pacer.waits = g.device.waits
@@ -72,7 +72,7 @@ export fn open(host: Host, g: &Block, os: ptr) -> Device.Opened {
   g.swapchains.pending = none
   let k = Swapchains.build(d = &g.device, s = &g.swapchains, before = none, forced = true)
   if k == none and g.swapchains.rebuild == Swapchains.Ask.nothing and g.device.surface != 0 {
-    close(g = &g)
+    destroy(g = &g)
     return Device.Opened.no_swapchain
   }
   g.swapchains.replacing = k == none
@@ -139,10 +139,16 @@ fn make_fence(d: &Device.Block, out: ptr) -> bool {
 }
 
 /// Shuts down after the helpers have left. A failed wait other than device loss leaves everything owned by the caller
-/// for another attempt. A partial open has submitted no work.
+/// for another attempt.
 export fn close(g: &Block) -> bool {
   if g.device.vk.handle == null { return true }
   if not drained(g = &g) { return false }
+  destroy(g = &g)
+  return true
+}
+
+/// After a drain, or during a partial open when there has been no acquire or queue operation to drain.
+fn destroy(g: &Block) {
   for i in 0..4 {
     if g.swapchains.chains[i].state != Swapchains.State.free {
       Swapchains.destroy(d = &g.device, s = &g.swapchains, c = &g.swapchains.chains[i])
@@ -155,7 +161,6 @@ export fn close(g: &Block) -> bool {
   Vk.destroyCommandPool(d = &g.device.vk, commandPool = g.pool)
   Drawing.close(d = &g.device, w = &g.drawing)
   Device.close(d = &g.device)
-  return true
 }
 
 fn drained(g: &Block) -> bool {
