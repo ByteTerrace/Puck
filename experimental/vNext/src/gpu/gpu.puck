@@ -207,11 +207,10 @@ export fn pace(host: Host, g: &Block) -> u64 {
   let at = Pacer.next_start(p = &g.pacer, now = host.now_ns())
   let margin = min(2 * Pacer.wait_slack, g.pacer.display.cycle / 8)
   let whole = g.pacer.display.cycle != 0
-      and g.device.lost == 0
+      and g.state == SlotState.submitted
       and g.swapchains.built == 1
       and not g.swapchains.replacing
       and g.swapchains.pending == none
-      and not g.swapchains.chains[g.swapchains.current & 3].blocked
   for i in 0..3 {
     if not whole or not seen_next(host = host, g = &g, ns = sat(at - wrap(host.now_ns() + margin))) { break }
   }
@@ -224,6 +223,7 @@ export fn pace(host: Host, g: &Block) -> u64 {
 fn seen_next(host: Host, g: &Block, ns: u64) -> bool {
   return g.pacer.waits
       and g.device.lost == 0
+      and not g.swapchains.chains[g.swapchains.current & 3].blocked
       and g.pacer.seen < g.pacer.presented
       and wait_seen(host = host, g = &g, id = wrap(g.pacer.seen + 1), ns = ns) == Vk.Result.success
 }
@@ -241,8 +241,13 @@ fn wait_seen(host: Host, g: &Block, id: u64, ns: u64) -> Vk.Result {
     swapchain = g.swapchains.chains[g.swapchains.current & 3].handle,
     pPresentWait2Info = &Vk.PresentWait2InfoKHR(info),
   )
+  if said == Vk.Result.error_out_of_date_khr or said == Vk.Result.error_surface_lost_khr {
+    block(g = &g, said = said)
+  }
+  let done = said == Vk.Result.success or said == Vk.Result.suboptimal_khr
+  if said == Vk.Result.suboptimal_khr { Swapchains.rebuild(s = &g.swapchains) }
   if id > g.pacer.seen {
-    Pacer.waited(p = &g.pacer, id = id, from = from, now = host.now_ns(), done = said == Vk.Result.success)
+    Pacer.waited(p = &g.pacer, id = id, from = from, now = host.now_ns(), done = done)
   }
   return Device.observed(d = &g.device, result = said)
 }
@@ -329,10 +334,7 @@ fn acquire(host: Host, g: &Block, r: &Pacer.Record, s: &Slot) -> bool {
     }
     error_out_of_date_khr, error_surface_lost_khr {
       g.skipped = wrap(g.skipped + 1)
-      g.swapchains.chains[k].blocked = true
-      if got == Vk.Result.error_surface_lost_khr {
-        exchange(Swapchains.Ask, address(g.swapchains.rebuild), Swapchains.Ask.lost)
-      }
+      block(g = &g, said = got)
       hand_over(host = host, g = &g, required = true)
       return false
     }
@@ -491,11 +493,11 @@ fn present_image(host: Host, g: &Block, r: &Pacer.Record, c: &Swapchains.Chain, 
   r.id = id
   Pacer.presented(p = &g.pacer, id = id, now = g.part_began)
   c.last = id
-  return presented(g = &g, c = &c, said = Device.observed(d = &g.device, result = said))
+  return presented(g = &g, said = Device.observed(d = &g.device, result = said))
 }
 
 /// Counts a present and what the driver said of it. Whether the image is presented.
-fn presented(g: &Block, c: &Swapchains.Chain, said: Vk.Result) -> bool {
+fn presented(g: &Block, said: Vk.Result) -> bool {
   g.frames = wrap(g.frames + 1)
   let shown = said == Vk.Result.success or said == Vk.Result.suboptimal_khr
   if said == Vk.Result.suboptimal_khr {
@@ -503,15 +505,20 @@ fn presented(g: &Block, c: &Swapchains.Chain, said: Vk.Result) -> bool {
     Swapchains.rebuild(s = &g.swapchains)
   }
   if not shown {
-    c.blocked = true
+    block(g = &g, said = said)
     if said == Vk.Result.error_out_of_date_khr { g.lost_presents = wrap(g.lost_presents + 1) }
-    if said == Vk.Result.error_surface_lost_khr {
-      exchange(Swapchains.Ask, address(g.swapchains.rebuild), Swapchains.Ask.lost)
-    } else {
-      Swapchains.rebuild(s = &g.swapchains)
-    }
   }
   return shown
+}
+
+/// Acquire, present and the pacer's waits can all be the first to report a lost surface or an obsolete chain.
+fn block(g: &Block, said: Vk.Result) {
+  g.swapchains.chains[g.swapchains.current & 3].blocked = true
+  if said == Vk.Result.error_surface_lost_khr {
+    exchange(Swapchains.Ask, address(g.swapchains.rebuild), Swapchains.Ask.lost)
+  } else {
+    Swapchains.rebuild(s = &g.swapchains)
+  }
 }
 
 /// What one frame can wait for, pace to the end of present, in ns: pace's wait for the start (four timeouts at most), a

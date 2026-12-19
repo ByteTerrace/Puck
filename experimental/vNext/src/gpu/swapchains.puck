@@ -26,7 +26,7 @@ export struct Chain {
   height: u32
   state: State                       // live and free are the worker's to write, retiring the frame thread's
   released: u32                      // the frame thread publishes it once its presents are done
-  blocked: bool                      // frame thread, after a failed present until replacement
+  blocked: bool                      // frame thread, no more acquire or present waits until replacement
   last: u64                          // its last present's id
 }
 

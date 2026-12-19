@@ -20,7 +20,9 @@ Open: other executors, code targets and native Wayland surfaces.
 - **Swapchain replacement:** always runs on a worker thread, never on the frame thread, and calls
   `vkDeviceWaitIdle` only to free the oldest retired chain, when all four places are taken and the current chain presents nothing more. A platform size event rebuilds only when the surface's current extent differs from the
   swapchain's. Rebuild once per suboptimal chain even if the extent matches (xcb can keep reporting it), and always
-  on `VK_ERROR_OUT_OF_DATE_KHR`. Retry after a failed extent query, zero extent or four occupied places. A size event
+  on `VK_ERROR_OUT_OF_DATE_KHR`. Act on these results and surface loss from acquire, present or
+  [the pacing wait](https://docs.vulkan.org/refpages/latest/refpages/source/vkWaitForPresent2KHR.html).
+  Retry after a failed extent query, zero extent or four occupied places. A size event
   cannot downgrade a forced rebuild. With all places occupied keep presenting until a place comes free if the
   current chain still works. Hand over `oldSwapchain` at frame end and suspend acquisition until the worker answers,
   even if the ten 100 ms waits expire. Creation retires the old chain even on failure, so retry without a predecessor.
