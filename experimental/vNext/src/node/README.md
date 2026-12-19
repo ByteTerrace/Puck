@@ -133,6 +133,15 @@ came while it was away), the world switches to it as from a channel offer, from 
 is said with its refusal, and the world resumes after the one it continued, or does not start: never at genesis
 (`spec/input.md` §4, Resume). One another program holds is asked for again for 15 s.
 
+## Saved as it plays
+
+A world of devices is saved once a minute (`spec/release.md` §4). The tick thread copies its arena into the saves pool between two ticks (`save_play`; 4 MiB in 0.2 ms
+on a Surface Laptop 5), the worker having committed room for the largest arena that plays, and the save thread hands the copy to
+`host.save`. `saver.word` is 0 when the copy is free, 1 while it is stored and 2 once the stub claims the record write.
+The save thread alone reports failures. It updates the world's parent and saved tick on success before returning the word to 0.
+On quit, `end_saves` cancels at 1 or waits at 2. The node then writes its own checkpoint even if the minute save was at that same tick.
+An arena too large for the pool leaves smaller worlds saving as usual.
+
 ## What this node does not do yet
 
 - It refuses a plan with ports or exports (`NOD01`). Ports arrive only as `TickInput` records: no world reads another's arena.

@@ -76,10 +76,14 @@ public sealed unsafe partial class Native : IDisposable {
     /// stub's own code, called without its process. The first module's functions keep their names, another's are
     /// <c>Module.function</c>.
     /// </summary>
-    public static Native Link(IReadOnlyList<Module> modules, string[] roots) {
+    public static Native Link(IReadOnlyList<Module> modules, string[] roots) => Linked(modules, roots)();
+
+    /// <summary>The same, linked once and mapped each time it is called, with cells of its own.</summary>
+    public static Func<Native> Linked(IReadOnlyList<Module> modules, string[] roots) {
         var whole = Linker.Merge(modules);
         var code = Linker.Compile(whole, roots, true);
-        return new Native(Takes(whole), code, code.Imports.ToDictionary(i => i.Name, i => NativeLibrary.GetExport(NativeLibrary.Load(i.Library), i.Symbol)));
+        var takes = Takes(whole);
+        return () => new Native(takes, code, code.Imports.ToDictionary(i => i.Name, i => NativeLibrary.GetExport(NativeLibrary.Load(i.Library), i.Symbol)));
     }
 
     /// <summary>Links modules as <c>puckc link</c> does, calls inlined, and maps them so that this platform's C# can call the first module's named functions.</summary>

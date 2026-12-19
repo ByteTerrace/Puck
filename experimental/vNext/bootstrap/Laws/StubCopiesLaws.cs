@@ -51,7 +51,11 @@ public static partial class StubLaws {
         }
     }
 
-    /// <summary>Two processes that each replace their own world's checkpoint line, over and over at the same time, both find their last one kept.</summary>
+    /// <summary>
+    /// Two processes that each replace their own world's checkpoint line, over and over at the same time, both find their last one kept. A third holds the
+    /// record for longer than anyone waits, so some saves are refused (REL23), as a busy disk refuses them too: a copy goes on from the last save that was
+    /// kept, as the node does, and tries again. A line of the other that went missing would have its next save refused for good (REL34).
+    /// </summary>
     [Law("stub/copies-checkpoint", Slow = true)]
     public static void CopiesCheckpoint() {
         const int rounds = 100;
@@ -74,8 +78,11 @@ public static partial class StubLaws {
                   }
                   for i in 1..{{rounds + 1}} {
                     store(u8, digest, u8(i & 255))
-                    if host.checkpoint(address(world), from, digest) != 0 { host.log("refused", 7) }
-                    store(u8, from, u8(i & 255))
+                    var tries: u32 = 0
+                    while load(u8, from) != u8(i & 255) and tries < 60 bound 60 {
+                      if host.checkpoint(address(world), from, digest) == 0 { store(u8, from, u8(i & 255)) }
+                      tries = tries + 1
+                    }
                   }
                   return 0
                 }
@@ -86,8 +93,24 @@ public static partial class StubLaws {
             return Hex(Digest.Of(plan));
         }).ToArray();
         var copies = plans.Select(p => Task.Run(() => Run("plan", store, p))).ToArray();
+        Assert.True(SpinWait.SpinUntil(() => RecordOf(store).Checkpoints.Count == 2, 20_000), "both copies save");
+        FileStream? held = null;
+        Assert.True(SpinWait.SpinUntil(() => {
+            try {
+                held = new FileStream(Path.Combine(store, "lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            } catch (IOException) {
+                // a copy has it
+            }
+            return held is not null;
+        }, 20_000), "the record's lock is had between two saves");
+        using (held) {
+            Thread.Sleep(1500);
+        }
         foreach (var copy in copies) {
-            Says(copy.GetAwaiter().GetResult(), 0, "", "a copy's checkpoints are all kept");
+            var (exit, said) = copy.GetAwaiter().GetResult();
+            Assert.Equal(0, exit, $"a copy ends well; it said:\n{said}");
+            var lines = said.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+            Assert.True(lines.Length > 0 && lines.All(l => l.StartsWith("refused REL23", StringComparison.Ordinal)), $"it is refused while the record is held, and for that alone; it said:\n{said}");
         }
         var last = $"{rounds:x2}{new string('0', 62)}";
         Assert.Equal($"{last} {last}", string.Join(' ', RecordOf(store).Checkpoints.Select(c => c.Checkpoint)), "each world's last checkpoint");

@@ -12,26 +12,62 @@ namespace Puck.Laws;
 /// from there on as a full one does. Every step is tried in turn, until a run passes its last, and each is followed by an ordinary launch.
 /// </summary>
 public static partial class StubLaws {
-    /// <summary>The os module's calls that change the disk, and what each gives when the disk refuses it.</summary>
-    static readonly (string Head, string Name, string Refused)[] Writes = [
-        ("export fn open_new(path: ptr) -> u64 {", "create", "0"), ("export fn write(file: u64, bytes: ptr, count: u64) -> bool {", "write", "false"),
-        ("export fn sync(file: u64) -> bool {", "sync", "false"), ("export fn rename(from: ptr, to: ptr, replace: bool) -> bool {", "rename", "false"),
-        ("export fn remove(path: ptr) -> bool {", "remove", "false"), ("export fn make_dir(path: ptr) -> bool {", "mkdir", "false"),
-        ("export fn sync_dir(path: ptr) -> bool {", "syncdir", "false"), ("export fn make_executable(path: ptr) -> bool {", "chmod", "false"),
+    /// <summary>The os module's calls that change the disk, what each gives when the disk refuses it, and the paths it is given.</summary>
+    static readonly (string Head, string Name, string Refused, string Paths)[] Writes = [
+        ("export fn open_new(path: ptr) -> u64 {", "create", "0", "path, null"), ("export fn write(file: u64, bytes: ptr, count: u64) -> bool {", "write", "false", "null, null"),
+        ("export fn sync(file: u64) -> bool {", "sync", "false", "null, null"), ("export fn rename(from: ptr, to: ptr, replace: bool) -> bool {", "rename", "false", "from, to"),
+        ("export fn remove(path: ptr) -> bool {", "remove", "false", "path, null"), ("export fn make_dir(path: ptr) -> bool {", "mkdir", "false", "path, null"),
+        ("export fn sync_dir(path: ptr) -> bool {", "syncdir", "false", "path, null"), ("export fn make_executable(path: ptr) -> bool {", "chmod", "false", "path, null"),
     ];
+
+    /// <summary>What the os module lacks to fail: a process ended at once, an error that says the disk is full, and half of a write.</summary>
+    static (string Foreign, string Body) Failing => Windows
+        ? ("foreign win64 \"kernel32.dll\" {\n  fn GetEnvironmentVariableA(name: ptr, buffer: ptr, size: u32) -> u32\n  fn TerminateProcess(process: ptr, code: u32) -> i32\n",
+            "fn asked(buffer: ptr) -> u32 { return GetEnvironmentVariableA(\"PUCK_FAULT\", buffer, 64) }\nfn end_now() { TerminateProcess(GetCurrentProcess(), 77) }\nfn refuse() { SetLastError(112) }\nfn halved(file: u64, bytes: ptr, count: u64) { WriteFile(ptr(file), bytes, u32(min(count, 1048576)), stack(8), null) }\n")
+        : ("foreign sysv \"libc.so.6\" {\n  fn sys_getenv(name: ptr) -> ptr as \"getenv\" version \"GLIBC_2.2.5\"\n",
+            "fn asked(buffer: ptr) -> u32 {\n  let value = sys_getenv(\"PUCK_FAULT\")\n  if u64(value) == 0 { return 0 }\n  var n: u32 = 0\n  while n < 60 and load(u8, value + n) != 0 bound 60 {\n    store(u8, buffer + n, load(u8, value + n))\n    n = n + 1\n  }\n  return n\n}\nfn end_now() { sys_exit_now(77) }\nfn refuse() { store(i32, sys_errno(), 28) }\nfn halved(file: u64, bytes: ptr, count: u64) { sys_write(fd(file), bytes, count) }\n");
+
+    static string OsText => File.ReadAllText(Path.Combine(Src, "stub", Windows ? "win" : "linux", "os.puck"));
+
+    /// <summary>The text with one place in it changed.</summary>
+    static string Once(string text, string from, string to) {
+        Assert.Equal(2, text.Split(from).Length, $"'{from}' is in the module once");
+        return text.Replace(from, to, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// This machine's os module for a stub in the laws' own process: whoever's address is in the cell 'watcher' is asked before each of those calls, and answers
+    /// 0 to go on, 1 for the disk to refuse it, 3 for half of a write. It hears what the stub says, and decides whether this file system can sync a directory.
+    /// </summary>
+    internal static string WatchedOs() {
+        var text = OsText;
+        foreach (var (head, name, refused, paths) in Writes) {
+            text = Once(text, head, $"{head}\n  let fate = step(\"{name}\", {paths}, 0){(name == "write" ? "\n  if fate == 3 { halved(file, bytes, count / 2) }" : "")}\n  if fate != 0 {{\n    refuse()\n    return {refused}\n  }}\n ");
+        }
+        text = Once(text, "export fn cannot_sync_dir() -> bool {", "export fn cannot_sync_dir() -> bool {\n  if step(\"unsynced\", null, null, 0) != 0 { return true }\n ");
+        text = Once(text, "export fn out(bytes: ptr, count: u64) -> bool {", "export fn out(bytes: ptr, count: u64) -> bool {\n  if step(\"said\", bytes, null, count) != 0 { return true }\n ");
+        var (foreign, body) = Failing;
+        return Once(text, foreign[..(foreign.IndexOf('\n') + 1)], foreign) + $$"""
+
+
+            cell watcher
+            foreign puck { fn watched(what: ptr, path: ptr, to: ptr, count: u64) -> u32 }
+            fn step(what: ptr, path: ptr, to: ptr, count: u64) -> u32 {
+              let door = load(ptr, address(watcher))
+              return if u64(door) == 0 then 0 else watched(door, what, path, to, count)
+            }
+            {{body}}
+            """.ReplaceLineEndings("\n");
+    }
 
     /// <summary>This machine's os module with a step before each of those calls. The process called <paramref name="who"/> obeys PUCK_FAULT=&lt;who&gt;&lt;mode&gt;&lt;step&gt;, and every one who *.</summary>
     static string FaultyOs(char who) {
-        var text = File.ReadAllText(Path.Combine(Src, "stub", Windows ? "win" : "linux", "os.puck"));
-        string Once(string from, string to) {
-            Assert.Equal(2, text.Split(from).Length, $"'{from}' is in the os module once");
-            return text.Replace(from, to, StringComparison.Ordinal);
-        }
-        foreach (var (head, name, refused) in Writes) {
+        var text = OsText;
+        foreach (var (head, name, refused, _) in Writes) {
             var half = name == "write" ? "\n  if fate == 3 {\n    halved(file, bytes, count / 2)\n    end_now()\n  }" : "";
-            text = Once(head, $"{head}\n  let fate = step(\"{name}\", {(name is "create" or "write" or "mkdir" ? "true" : "false")}){half}\n  if fate == 1 {{ return {refused} }}\n ");
+            text = Once(text, head, $"{head}\n  let fate = step(\"{name}\", {(name is "create" or "write" or "mkdir" ? "true" : "false")}){half}\n  if fate == 1 {{ return {refused} }}\n ");
         }
-        text = Once("export fn unix_seconds() -> u64 {", "export fn unix_seconds() -> u64 {\n  let told = told_clock()\n  if told != 0 { return told }\n ");
+        text = Once(text, "export fn unix_seconds() -> u64 {", "export fn unix_seconds() -> u64 {\n  let told = told_clock()\n  if told != 0 { return told }\n ");
         // Independent of the write sweep, pause a replacement or refuse a particular reservation or child start.
         foreach (var (head, condition, action) in new[] {
             (Writes[3].Head, "replace and special(119)", "refuse() return false"),
@@ -40,14 +76,10 @@ public static partial class StubLaws {
             ("export fn run_program(path: ptr, arguments: ptr, n: u32) -> u64 {", "special(120)", "return 0x100000000 }\n  if special(113) { end_now()"),
             ("export fn sync_dir(path: ptr) -> bool {", "special(121)", "var i: u64 = 0 while i < 1024 and load(u8, path + i) != 0 bound 1024 { i = i + 1 } out(path, i) out(\"\\n\", 1)"),
         }) {
-            text = Once(head, $"{head}\n  if {condition} {{ {action} }}\n ");
+            text = Once(text, head, $"{head}\n  if {condition} {{ {action} }}\n ");
         }
-        var (foreign, body) = Windows
-            ? ("foreign win64 \"kernel32.dll\" {\n  fn GetEnvironmentVariableA(name: ptr, buffer: ptr, size: u32) -> u32\n  fn TerminateProcess(process: ptr, code: u32) -> i32\n",
-                "fn asked(buffer: ptr) -> u32 { return GetEnvironmentVariableA(\"PUCK_FAULT\", buffer, 64) }\nfn end_now() { TerminateProcess(GetCurrentProcess(), 77) }\nfn refuse() { SetLastError(112) }\nfn halved(file: u64, bytes: ptr, count: u64) { WriteFile(ptr(file), bytes, u32(min(count, 1048576)), stack(8), null) }\n")
-            : ("foreign sysv \"libc.so.6\" {\n  fn sys_getenv(name: ptr) -> ptr as \"getenv\" version \"GLIBC_2.2.5\"\n",
-                "fn asked(buffer: ptr) -> u32 {\n  let value = sys_getenv(\"PUCK_FAULT\")\n  if u64(value) == 0 { return 0 }\n  var n: u32 = 0\n  while n < 60 and load(u8, value + n) != 0 bound 60 {\n    store(u8, buffer + n, load(u8, value + n))\n    n = n + 1\n  }\n  return n\n}\nfn end_now() { sys_exit_now(77) }\nfn refuse() { store(i32, sys_errno(), 28) }\nfn halved(file: u64, bytes: ptr, count: u64) { sys_write(fd(file), bytes, count) }\n");
-        text = Once(foreign[..(foreign.IndexOf('\n') + 1)], foreign);
+        var (foreign, body) = Failing;
+        text = Once(text, foreign[..(foreign.IndexOf('\n') + 1)], foreign);
         // k: killed before the step. h: killed half way through it, when it writes. f: the step fails. d: the disk is full from the step on.
         return text + $$"""
 
@@ -378,8 +410,10 @@ public static partial class StubLaws {
                     break;
                 case "newer damaged" when older > 0:
                     Assert.True(ran.Output.Contains("a checkpoint is refused", StringComparison.Ordinal), $"the log owns up to it: {told}");
-                    Assert.Equal((older + 1, line.Older, line.Checkpoint), (Tick(now.Checkpoint), now.Older, now.Aside), told);
-                    Assert.Equal(!line.Aside.IsZero, ran.Output.Contains("set aside earlier", StringComparison.Ordinal), $"the one that was aside is named as it leaves: {told}");
+                    // A keeper that comes to the very save that was damaged has mended it, and what was aside stays.
+                    var mended = now.Checkpoint == line.Checkpoint;
+                    Assert.Equal((older + 1, line.Older, mended ? line.Aside : line.Checkpoint), (Tick(now.Checkpoint), now.Older, now.Aside), told);
+                    Assert.Equal(!line.Aside.IsZero && !mended, ran.Output.Contains("set aside earlier", StringComparison.Ordinal), $"the one that was aside is named as it leaves: {told}");
                     break;
                 case "newer damaged" or "both damaged" or "held":
                     Assert.Equal(line, now, told);

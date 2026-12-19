@@ -150,7 +150,6 @@ export fn close(g: &Block) {
   for i in 0..4 {
     if g.swapchains.chains[i].state != Swapchains.State.free { Swapchains.destroy(&g.device, &g.swapchains, &g.swapchains.chains[i]) }
   }
-  Drawing.close_pipelines(&g.device, &g.drawing)
   for i in 0..2 {
     Vk.destroySemaphore(&g.device.vk, g.slots[i].acquired)
     Vk.destroyFence(&g.device.vk, g.slots[i].done)
@@ -160,7 +159,7 @@ export fn close(g: &Block) {
   for i in 0..min(g.fenced_count, most_fences) bound 32 { Vk.destroyFence(&g.device.vk, g.fenced[i].fence) }
   Vk.destroySemaphore(&g.device.vk, g.timeline)
   Vk.destroyCommandPool(&g.device.vk, g.pool)
-  Drawing.close_programs(&g.device, &g.drawing)
+  Drawing.close(&g.device, &g.drawing)
   Device.close(&g.device)
 }
 
