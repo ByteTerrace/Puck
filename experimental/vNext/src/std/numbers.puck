@@ -295,10 +295,14 @@ example {
   back.y == -1
 }
 
-fn dot4(a: fixed64x4, b: fixed64x4) -> fixed64 {
+fn sum4(a: fixed64x4, b: fixed64x4) -> i128 {
   let xy = pair(a = (a.x, a.y), b = (b.x, b.y))
   let zw = pair(a = (a.z, a.w), b = (b.z, b.w))
-  return rounded(product = sat(xy + zw))
+  return sat(xy + zw)
+}
+
+fn dot4(a: fixed64x4, b: fixed64x4) -> fixed64 {
+  return rounded(product = sum4(a = a, b = b))
 }
 
 // Hamilton product b*a. Each component rounds once.
@@ -319,4 +323,35 @@ export fn join(a: fixed64x4, b: fixed64x4) -> fixed64x4 {
 example {
   let q = join(a = (1, 0, 0, 0), b = (0, 1, 0, 0))
   q.z == -1
+}
+
+// One row of q v conjugate(q) / dot(q,q). Keep the scale until the last division:
+// a unit quaternion has components at most 65536 raw, so each term uses at most 97 bits.
+fn coordinate(q: fixed64x4, v: fixed64x3, norm: i128) -> fixed64 {
+  let xx = sum4(a = q, b = (q.x, -q.y, -q.z, q.w))
+  let xy = sum4(a = q, b = (q.y, q.x, -q.w, -q.z))
+  let xz = sum4(a = q, b = (q.z, q.w, q.x, q.y))
+  let total = wrap(xx * i128(raw(v.x)) + xy * i128(raw(v.y)) + xz * i128(raw(v.z)))
+  let d = max(norm, 1)
+  let whole = total / d
+  let twice = wrap((total - whole * d) * 2)
+  let limit = wrap(d - (whole & 1))
+  let step: i128 = if twice > limit then 1 else if twice < wrap(0 - limit) then -1 else 0
+  return from_raw(sat(i64(wrap(whole + step))))
+}
+
+/// Rotate `v` by the unit quaternion `q`, rounding once per output coordinate.
+export fn rotate(q: fixed64x4, v: fixed64x3) -> fixed64x3 {
+  let norm = sum4(a = q, b = q)
+  return (
+    coordinate(q = q, v = v, norm = norm),
+    coordinate(q = (q.y, q.z, q.x, q.w), v = (v.y, v.z, v.x), norm = norm),
+    coordinate(q = (q.z, q.x, q.y, q.w), v = (v.z, v.x, v.y), norm = norm)
+  )
+}
+
+example {
+  let q = rotation(axis = (0, 0, 1), turns = 0.25) else { return }
+  let v = rotate(q = q, v = (2, 0, 0))
+  v.x == 0 and v.y == 2
 }
