@@ -63,11 +63,26 @@ fn ensure(root: ptr) -> bool {
   return true
 }
 
+// How long a record's writer, or any reader, waits for another program to let go of the file (spec/release.md §4 derives it).
+const patience: u64 = 500000000
+
+// Opens a file of the store to read, or 0. Another program may have it open to itself for a moment (a scanner, a backup), which says
+// nothing of the file: the reader tries again until its patience ends, as a record's writer does.
+export fn open_file(path: ptr) -> u64 {
+  var file = Os.open_read(path)
+  let from = Os.now_ns()
+  while file == 0 and Os.in_use() and wrap(Os.now_ns() - from) < patience bound 4294967295 {
+    Os.sleep_ms(10)
+    file = Os.open_read(path)
+  }
+  return file
+}
+
 // Whether the store has a file for the object named by the 32 bytes at name, whole or not: only open_object says it is whole.
 export fn has(root: ptr, name: ptr) -> bool {
   let path = stack(1024)
   object_path(root, name, path)
-  let file = Os.open_read(path)
+  let file = open_file(path)
   if file == 0 { return false }
   Os.close(file)
   return true
@@ -78,8 +93,12 @@ export fn has(root: ptr, name: ptr) -> bool {
 export fn open_object(root: ptr, name: ptr, view: ptr, count: ptr) -> u32 {
   let path = stack(1024)
   object_path(root, name, path)
-  let file = Os.open_read(path)
-  if file == 0 { return 1 }
+  let file = open_file(path)
+  if file == 0 {
+    if Os.absent() { return 1 }
+    note("open", path)
+    return 3
+  }
   let size = Os.file_size(file)
   if size > 0x100000000 {
     note("size", path)
@@ -230,9 +249,6 @@ export fn put(root: ptr, name: ptr, bytes: ptr, count: u64) -> u32 {
   return finish(writer, root, name)
 }
 
-// How long a record's writer waits for another program to let go of the old file (spec/release.md §4 derives it).
-const patience: u64 = 500000000
-
 // Replaces the named record <root>/<record> with count bytes: a temporary file, synced, renamed over it, the directory
 // synced (spec/release.md §4). While another program holds the old file against it, it tries again until its patience ends.
 export fn write_record(root: ptr, record: ptr, bytes: ptr, count: u64) -> bool {
@@ -291,7 +307,7 @@ export fn install_present(root: ptr) -> bool {
   let path = stack(1024)
   let p = Bytes.append(path, 0, root)
   Bytes.append(path, u32(min(p, 512)), "/install")
-  let file = Os.open_read(path)
+  let file = open_file(path)
   if file == 0 { return false }
   Os.close(file)
   return true
@@ -303,7 +319,7 @@ export fn read_install(root: ptr, buffer: ptr) -> u64 {
   let p = Bytes.append(path, 0, root)
   Bytes.append(path, u32(min(p, 512)), "/")
   Bytes.append(path, u32(min(p, 512) + 1), "install")
-  let file = Os.open_read(path)
+  let file = open_file(path)
   if file == 0 {
     note("open", path)
     return 18446744073709551615

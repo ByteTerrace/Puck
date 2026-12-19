@@ -89,7 +89,7 @@ fn stub_path(root: ptr, hex: ptr, path: ptr) {
 
 // Whether the file at path hashes to the 64 hex digits at hex.
 fn is_named(path: ptr, hex: ptr) -> bool {
-  let file = Os.open_read(path)
+  let file = Cas.open_file(path)
   if file == 0 { return false }
   let context = stack(112)
   Sha256.begin(context)

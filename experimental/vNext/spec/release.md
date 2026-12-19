@@ -161,7 +161,8 @@ So the store renames with POSIX semantics and then flushes the file: the reader 
 next one to open the name gets the new. `ReplaceFileW` does no more and needs the old file to exist. (`MoveFileEx`
 remains for a file system without those semantics.) Under a reader that does not share deletion nothing works until it
 lets go, so a writer tries again every 10 ms for up to half a second and then refuses with `REL23`, the old record whole.
-Every record and every staged stub is written this way.
+Every record and every staged stub is written this way. A reader waits as long for a file another program has open to itself: the
+record, a stub or an object it holds is neither missing nor damaged (law `stub/held-reads`).
 
 The half second comes from the time a closing program has. Windows ends it 5 s after a console's close, logoff or shutdown
 event (`SPI_GETHUNGAPPTIMEOUT` and `SPI_GETWAITTOKILLTIMEOUT`, 5,000 ms by default:

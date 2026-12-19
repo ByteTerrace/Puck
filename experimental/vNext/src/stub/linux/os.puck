@@ -107,6 +107,12 @@ export fn rename(from: ptr, to: ptr, replace: bool) -> bool {
 // A rename replaces a file whoever has it open, so no failure is another program's doing.
 export fn in_use() -> bool { return false }
 
+// Whether the call that just failed did because nothing has that name: ENOENT or ENOTDIR.
+export fn absent() -> bool {
+  let code = load(i32, sys_errno())
+  return code == 2 or code == 20
+}
+
 // fsync of the directory itself, after a rename into it (spec/channel.md §4).
 export fn sync_dir(path: ptr) -> bool {
   let directory = sys_open(path, 0x90000)

@@ -181,6 +181,12 @@ export fn in_use() -> bool {
   return code == 32 or code == 5
 }
 
+// Whether the call that just failed did because nothing has that name: ERROR_FILE_NOT_FOUND or ERROR_PATH_NOT_FOUND.
+export fn absent() -> bool {
+  let code = GetLastError()
+  return code == 2 or code == 3
+}
+
 // After a rename the directory is durable already on Windows (see rename); Linux syncs it.
 export fn sync_dir(path: ptr) -> bool { return true }
 

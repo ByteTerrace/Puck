@@ -55,4 +55,36 @@ public static partial class StubLaws {
         Says(await Task.Run(() => Run("run", store)), 0, $"accepted head 2 {second.Name}\nrelease 2\n", "the next head over a damaged certificate and stub");
         Assert.True(first.Name != second.Name, "two releases");
     }
+
+    /// <summary>
+    /// A file another program has open to itself for a moment (a scanner, a backup) is waited for, as a record's writers wait: the
+    /// record, the stub, and each object the launch opens. It is neither missing nor damaged, so nothing is fetched or repaired.
+    /// </summary>
+    [Law("stub/held-reads", Slow = true)]
+    public static void HeldReads() => HeldReadsAsync().GetAwaiter().GetResult();
+
+    static async Task HeldReadsAsync() {
+        if (!OperatingSystem.IsWindows()) {
+            throw new LawFailure("not run: a Linux program cannot keep another from reading a file");
+        }
+        var a = StubA;
+        await using var channel = new HostileChannel();
+        channel.Release(1, a.Bytes);
+        var store = StoreAt("held-reads", channel, a);
+        Says(Select(store), 0, "release 1\n", "nothing held");
+        var certificate = Hex(Digest.Of(Encoding.ASCII.GetBytes(Releases.Cert.Text)));
+        var files = Directory.GetFiles(Path.Combine(store, "objects")).Where(f => Path.GetFileName(f) != a.Hex && Path.GetFileName(f) != certificate)
+            .Append(Path.Combine(store, "install")).Append(StubFile(store, a.Hex)).ToArray();
+        Assert.Equal(5, files.Length, "the manifest, the node's plan, its image, the record and the stub");
+        foreach (var file in files) {
+            var before = channel.Requests.Count;
+            using var held = Hold(file, FileShare.None);
+            var run = Task.Run(() => Select(store));
+            await Task.Delay(250);
+            Assert.True(!run.IsCompleted, $"the launch waits for {Path.GetRelativePath(store, file)}: {(run.IsCompleted ? run.Result.Output : "")}");
+            held.Dispose();
+            Says(await run, 0, "release 1\n", $"{Path.GetRelativePath(store, file)} held for 250 ms");
+            Assert.Equal(before + 1, channel.Requests.Count, "only the head is asked for");
+        }
+    }
 }
