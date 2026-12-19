@@ -13,7 +13,7 @@ namespace Puck.Laws;
 // and once with every call watched for a register it loses.
 public static class X64Programs {
     sealed class Generator(Random rng) {
-        static readonly string[] Scalars = ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "i128", "u128", "fixed64", "fixed32", "bool", "fixed64x2", "i32x3", "i128x2", "u32x4", "u32x4"];
+        static readonly string[] Scalars = ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "i128", "u128", "fixed64", "fixed32", "bool", "fixed64x2", "i32x3", "i128x2", "u32x4", "u32x4", "u64x4", "u64x4"];
         // Simulation has no floats.
         static readonly string[] Floats = ["float32", "float32", "float32x2"];
         static readonly string[] Tables = ["i8", "u16", "i32", "u64", "i128", "fixed64", "fixed32", "bool", "u32"];
@@ -457,7 +457,7 @@ public static class X64Programs {
                 return;
             }
             var t = Scalar();
-            switch (rng.Next(node ? 26 : 20)) {
+            switch (rng.Next(node ? 28 : 22) is var which && which >= (node ? 26 : 20) ? 26 : which) {
                 case < 5 when IsFloat(t):
                     Def(t, $"{Pick("add", "sub", "mul", "div", "min", "max")} %{Value(t)}, %{Value(rng.Next(4) == 0 ? "float32" : t)}");
                     break;
@@ -513,10 +513,12 @@ public static class X64Programs {
                 }
                 case 18: {
                     // Four lanes of one or two vectors, which is a shuffle where the processor has one.
-                    var (x, y) = (Value("u32x4"), Value("u32x4"));
-                    var lanes = Enumerable.Range(0, 4).Select(_ => Def("u32", $"extract %{(rng.Next(3) == 0 ? y : x)}, {rng.Next(4)}")).ToArray();
-                    if (rng.Next(4) == 0) lanes[rng.Next(4)] = Value("u32");
-                    Def("u32x4", $"vec u32x4, {string.Join(", ", lanes.Select(l => "%" + l))}");
+                    var (of, v) = Pick("u32", "u64") is var e ? (e, e + "x4") : default;
+                    var (x, y) = (Value(v), Value(v));
+                    var lanes = Enumerable.Range(0, 4).Select(_ => Def(of, $"extract %{(rng.Next(3) == 0 ? y : x)}, {rng.Next(4)}")).ToArray();
+                    if (rng.Next(4) == 0) lanes[rng.Next(4)] = Value(of);
+                    if (rng.Next(3) == 0) lanes = [.. (int[])(rng.Next(2) == 0 ? [1, 0, 3, 2] : [0, 0, 2, 2]) is var order ? order.Select(k => Def(of, $"extract %{x}, {k}")) : []];
+                    Def(v, $"vec {v}, {string.Join(", ", lanes.Select(l => "%" + l))}");
                     break;
                 }
                 case 19: {
@@ -531,6 +533,21 @@ public static class X64Programs {
                         case 1: Def(v, $"{Pick("bswap", "not")} %{Value(v)}"); break;
                         case 2: Def(v, $"insert %{Value(v)}, {rng.Next(4)}, %{Value("u32")}"); break;
                         default: Def(v, $"{Pick("add.wrap", "sub.wrap", "mul.wrap", "and", "xor", "min")} %{Value(rng.Next(2) == 0 ? v : "u32")}, %{Value(v)}"); break;
+                    }
+                    break;
+                }
+                case 26: {
+                    // Four u64: a product of halves however each comes to be one, with the mask or the shift that something else may read too.
+                    const string v = "u64x4";
+                    string Half(string type) => rng.Next(5) switch {
+                        0 => Def(type, $"const {type} {(type == v ? $"({rng.NextInt64(1L << 32)}, 4294967295, {rng.Next(9)}, {rng.NextInt64(1L << 32)})" : rng.NextInt64(1L << 32))}"),
+                        1 => Def(type, $"shr %{Value(type)}, %{Def("u64", $"const u64 {(rng.Next(3) == 0 ? rng.Next(33, 64) : rng.Next(31, 33))}")}"),
+                        var n => Def(type, $"and %{Value(type)}, %{Def("u64", $"const u64 {(n == 2 ? Pick("4294967296", "65535") : "4294967295")}")}"),
+                    };
+                    switch (rng.Next(4)) {
+                        case 0: Def(v, $"{Pick("shl", "shr")} %{Value(v)}, %{Def("u64", $"const u64 {rng.Next(64)}")}"); break;
+                        case 1: Def(v, $"{Pick("add.wrap", "and", "xor")} %{Value(Pick(v, v, "u64"))}, %{Value(v)}"); break;
+                        default: Def(v, $"mul.wrap %{Half(Pick(v, v, "u64"))}, %{Half(v)}"); break;
                     }
                     break;
                 }

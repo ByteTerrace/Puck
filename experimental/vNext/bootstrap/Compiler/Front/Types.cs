@@ -16,6 +16,8 @@ public abstract record Ty {
     /// <summary>The HostTable (spec/abi.md §5): an address whose members are its entries.</summary>
     public static readonly Ty Host = new Special("Host");
 
+    public static readonly Ty Stream = new Special("stream");
+
     public sealed record Plain(PType Type) : Ty { public override string ToString() => Type.ToString(); }
     public sealed record Special(string Name) : Ty { public override string ToString() => Name; }
     public sealed record Table(Ty Element, int Count) : Ty { public override string ToString() => $"[{Element}; {Count}]"; }
@@ -114,8 +116,10 @@ public abstract record Ty {
         _ => [],
     };
 
-    /// <summary>Whether it is or holds an array, so it is no value: PIR's values are scalars and vectors.</summary>
-    public bool HoldsArray => this is Array || (this is Record r && r.Members.Any(m => m.Type.HoldsArray));
+    /// <summary>Arrays and streams live in memory and cannot be copied as values.</summary>
+    public bool InPlace => this == Stream || this is Array || (this is Record r && r.Members.Any(m => m.Type.InPlace));
+
+    public bool HoldsStream => this == Stream || (this is Record r && r.Members.Any(m => m.Type.HoldsStream));
 
     /// <summary>Whether it is or holds a view.</summary>
     public bool HoldsView => this is View || (this is Record r && r.Members.Any(m => m.Type.HoldsView)) || (this is Array a && a.Element.HoldsView);
@@ -143,6 +147,7 @@ public abstract record Ty {
 
     /// <summary>The layout of a type that state or a command holds (spec/layout.md §2).</summary>
     public LType ToLayout() => this switch {
+        _ when this == Stream => new StreamType(),
         Plain p => Verifier.ToLayout(p.Type),
         Enum e => new EnumType(e.Whole.Kind, e.Set, Laid(e.Values), Laid(e.Retired)),
         Record r => new StructType(r.Members.Select(m => new Field(m.Name, m.Name, m.Type.ToLayout(), m.Was)).ToArray(), r.Retired),
@@ -163,6 +168,7 @@ public abstract record Ty {
 
     /// <summary>A predecessor's field type, from its descriptor: what <c>old.name</c> is.</summary>
     public static Ty FromLayout(LType t) => t switch {
+        StreamType => Stream,
         ArrayType a => new Array(FromLayout(a.Element), a.Count),
         ScalarType s => new Plain(PType.Of(s.Kind)),
         VecType v => new Plain(PType.Vec(v.Element, v.Count)),

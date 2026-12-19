@@ -122,6 +122,11 @@ public sealed class Assembler {
 
     /// <summary>One instruction with a register and an address or register operand.</summary>
     void Op(int prefix, bool w, int escape, int opcode, int reg, Gpr rm, bool force = false) {
+        if (Wide && OnVectors(escape, opcode)) {
+            Vex(prefix, w, escape, opcode, reg, opcode is 0x72 or 0x73 ? (int)rm : First(escape, opcode, reg), 0, (int)rm);
+            Direct(reg, (int)rm);
+            return;
+        }
         if (prefix != 0) { Byte(prefix); }
         Rex(w, reg, 0, (int)rm, force);
         Escape(escape);
@@ -130,6 +135,11 @@ public sealed class Assembler {
     }
 
     void Op(int prefix, bool w, int escape, int opcode, int reg, Mem m, int trailing = 0, bool force = false) {
+        if (Wide && OnVectors(escape, opcode)) {
+            Vex(prefix, w, escape, opcode, reg, First(escape, opcode, reg), (int)(m.Index ?? 0), m.Symbol is null ? (int)m.Base : 0);
+            Address(reg, m, trailing);
+            return;
+        }
         if (prefix != 0) { Byte(prefix); }
         Rex(w, reg, m.Index is { } i ? (int)i : 0, m.Symbol is null ? (int)m.Base : 0, force);
         Escape(escape);
@@ -422,7 +432,9 @@ public sealed class Assembler {
     // ---- scalar single precision
 
     public void Move(Xmm d, Xmm s) {
-        if (d != s) {
+        if (d != s && Wide) {
+            Whole(0x6F, d, 0, s);
+        } else if (d != s) {
             Op(0, false, 1, 0x28, (int)d, (Gpr)s);
         }
     }
@@ -478,6 +490,65 @@ public sealed class Assembler {
     public void RestoreAligned(Xmm d, Mem m) => Op(0, false, 1, 0x28, (int)d, m);
     public void SaveControl(Mem m) => Op(0, false, 1, 0xAE, 3, m);
     public void LoadControl(Mem m) => Op(0, false, 1, 0xAE, 2, m);
+
+    // ---- four u64 (AVX2, VEX.256.66: three operands, at any address)
+
+    /// <summary>
+    /// Whether the code holds 32-byte values. A register then moves whole, whatever is in it, and every SSE instruction has its VEX
+    /// form: the old one keeps the upper half of what it writes, at 80 ns each on the Deck's Zen 2.
+    /// </summary>
+    public bool Wide { get; init; }
+
+    /// <summary>An instruction's VEX form: its prefix and escape in three bytes, a further operand, and 16 bytes or 32.</summary>
+    void Vex(int prefix, bool w, int escape, int opcode, int reg, int first, int index, int rm, bool whole = false) {
+        Byte(0xC4);
+        Byte((reg < 8 ? 0x80 : 0) | (index < 8 ? 0x40 : 0) | (rm < 8 ? 0x20 : 0) | escape switch { 1 => 1, 0x38 => 2, _ => 3 });
+        Byte((w ? 0x80 : 0) | (~first & 15) << 3 | (whole ? 4 : 0) | prefix switch { 0 => 0, 0x66 => 1, 0xF3 => 2, _ => 3 });
+        Byte(opcode);
+    }
+
+    /// <summary>Whether an opcode is one of SSE's that has a VEX form; SHA's have none.</summary>
+    static bool OnVectors(int escape, int opcode) => escape switch {
+        1 => opcode is 0x10 or 0x11 or >= 0x28 and <= 0x2F or >= 0x50 and <= 0x7F or 0xC6 or >= 0xD0,
+        0x38 => opcode < 0xC0,
+        0x3A => opcode < 0xC0,
+        _ => false,
+    };
+
+    /// <summary>The first operand of a VEX form, which SSE's takes from where the result goes; 0 where there is none, which is written the same.</summary>
+    static int First(int escape, int opcode, int reg) => (escape, opcode) is (1, 0x10 or 0x11 or 0x28 or 0x29 or >= 0x2C and <= 0x2F or 0x5B or 0x6E or 0x6F or 0x70 or 0x7E or 0x7F or 0xD6) or (0x3A, >= 0x14 and <= 0x17) ? 0 : reg;
+
+    /// <summary>A 0F instruction by its opcode, or a 0F 38 one by 38 and its opcode.</summary>
+    public void Whole(int opcode, Xmm d, Xmm x, Xmm y) {
+        Vex(0x66, false, opcode > 0xFF ? 0x38 : 1, opcode & 0xFF, (int)d, (int)x, 0, (int)y, true);
+        Direct((int)d, (int)y);
+    }
+    void Whole(int opcode, Xmm r, Mem m) {
+        Vex(0x66, false, 1, opcode, (int)r, 0, (int)(m.Index ?? 0), m.Symbol is null ? (int)m.Base : 0, true);
+        Address((int)r, m);
+    }
+    void Whole(int escape, int opcode, int reg, int first, Xmm rm, int immediate, bool w = false) {
+        Vex(0x66, w, escape, opcode, reg, first, 0, (int)rm, true);
+        Direct(reg, (int)rm);
+        Byte(immediate);
+    }
+    public void LoadWhole(Xmm d, Mem m) => Whole(0x10, d, m);
+    public void StoreWhole(Mem m, Xmm s) => Whole(0x11, s, m);
+    public void ShiftWords(Xmm d, Xmm s, int count, bool left) => Whole(1, 0x73, left ? 6 : 2, (int)d, s, count);
+    /// <summary>The four words in any order: by halves of words where each stays in its half of the register, which is sooner done (vpshufd, vpermq).</summary>
+    public void ShuffleWords(Xmm d, Xmm s, int lanes) {
+        var (x, y) = (lanes & 3, lanes >> 2 & 3);
+        if ((x | y) < 2 && lanes >> 4 == (lanes & 15 | 0b1010)) {
+            Whole(1, 0x70, (int)d, 0, s, (x == 0 ? 0b0100 : 0b1110) | (y == 0 ? 0b0100 : 0b1110) << 4);
+        } else {
+            Whole(0x3A, 0x00, (int)d, 0, s, lanes, w: true);
+        }
+    }
+    public void Broadcast(Xmm d, Xmm s) => Whole(0x3859, d, 0, s);
+    public void UpperHalf(Xmm d, Xmm s) => Whole(0x3A, 0x39, (int)s, 0, d, 1);
+    public void Join(Xmm d, Xmm low, Xmm high) => Whole(0x3A, 0x38, (int)d, (int)low, high, 1);
+    /// <summary>vzeroupper: what other code does to 16 bytes is slow on some processors while the upper halves hold anything.</summary>
+    public void ClearUppers() { Byte(0xC5); Byte(0xF8); Byte(0x77); }
 
     // ---- layout
 

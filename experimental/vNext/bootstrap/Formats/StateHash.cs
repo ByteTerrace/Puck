@@ -22,12 +22,12 @@ public static class StateHash {
 
 /// <summary>The restore checks of spec/layout.md §8: bytes from a snapshot or a peer, checked against a descriptor.</summary>
 public static class Restore {
-    public static void Check(LayoutDescriptor d, ReadOnlySpan<byte> block) {
+    public static void Check(LayoutDescriptor d, ReadOnlySpan<byte> block, bool defaults = false) {
         if (block.Length != d.Size) {
             Fail(0, $"the block is {block.Length} bytes, its layout {d.Size}");
         }
         var covered = new bool[block.Length];
-        Walk(d.Rule, d.Root, block, 0, covered, d);
+        Walk(d.Rule, d.Root, block, 0, covered, defaults);
         for (var i = 0; i < block.Length; i++) {
             if (!covered[i] && block[i] != 0) {
                 Fail(i, "a padding byte is not zero");
@@ -38,7 +38,7 @@ public static class Restore {
     static void Fail(int at, string reason) =>
         throw new Refusal("LAY10", $"restored bytes break the layout at offset {at}: {reason}; the snapshot is corrupt or from another layout, so fetch it again by hash");
 
-    static void Walk(LayoutRule rule, LType t, ReadOnlySpan<byte> b, int at, bool[] covered, LayoutDescriptor d) {
+    static void Walk(LayoutRule rule, LType t, ReadOnlySpan<byte> b, int at, bool[] covered, bool defaults) {
         switch (t) {
             case ScalarType s:
                 Value(s.Kind, b, at);
@@ -55,14 +55,14 @@ public static class Restore {
                 var (s, al) = Measure.Of(a.Element, rule);
                 var stride = Measure.Round(s, al);
                 for (var i = 0; i < a.Count; i++) {
-                    Walk(rule, a.Element, b, at + i * stride, covered, d);
+                    Walk(rule, a.Element, b, at + i * stride, covered, defaults);
                 }
                 break;
             }
             case StructType st: {
                 var (_, _, offsets) = Measure.Struct(st, rule);
                 for (var i = 0; i < st.Fields.Count; i++) {
-                    Walk(rule, st.Fields[i].Type, b, at + offsets[i], covered, d);
+                    Walk(rule, st.Fields[i].Type, b, at + offsets[i], covered, defaults);
                 }
                 break;
             }
@@ -75,7 +75,7 @@ public static class Restore {
                     var live = (word >> (i % 64) & 1) != 0;
                     var slot = at + slots + i * stride;
                     if (live) {
-                        Walk(rule, p.Element, b, slot, covered, d);
+                        Walk(rule, p.Element, b, slot, covered, defaults);
                     } else if (b.Slice(slot, stride).IndexOfAnyExcept((byte)0) >= 0) {
                         Fail(slot, $"free pool slot {i} is not zeroed");
                     }
@@ -99,8 +99,8 @@ public static class Restore {
             case StreamType: {
                 var state = BinaryPrimitives.ReadUInt64LittleEndian(b[at..]);
                 var inc = BinaryPrimitives.ReadUInt64LittleEndian(b[(at + 8)..]);
-                if ((inc & 1) == 0 && (state != 0 || inc != 0)) {
-                    Fail(at + 8, "a stream's inc is even");
+                if (defaults ? state != 0 || inc != 0 : (inc & 1) == 0) {
+                    Fail(at + 8, defaults ? "a stream default must be zero" : "a stream's inc is even");
                 }
                 Cover(covered, at, 16);
                 break;
