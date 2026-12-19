@@ -91,3 +91,16 @@ export fn written(w: &Writer) -> [u8]? {
   let text = w.to[0..w.used] else { return none }
   return text
 }
+
+/// The text that begins at `p` and ends before a zero, which lies in its first 65,536 bytes; nothing where `p` is null.
+export fn given(p: ptr) -> [u8] {
+  if u64(p) == 0 { return "" }
+  var n: u64 = 0
+  while n < 65536 and load(u8, p + n) != 0 bound 65536 { n = n + 1 }
+  return claim([u8], p, min(n, 65536))
+}
+
+example {
+  length(given(p = "store")) == 5
+  length(given(p = null)) == 0
+}

@@ -13,6 +13,7 @@ The stub, launched by the [selector](../selector/selector.puck) (the two OS-star
 | `Cas`, `Http` | the store and the channel client (`spec/channel.md`) |
 | `Records` | the install record (`spec/release.md` §4): read, replaced and refused here for the stub and the selector |
 | `Release` | the manifest and certificate readers (`spec/release.md` §1 and §2) |
+| `Heads` | whether a channel's head is taken (`spec/release.md` §3): its signer, its parents, and all it needs fetched |
 | `Root` | the compiled-in root: for a release `root.puck`, the owner's public key as `puck-channel root` prints it, which the owner generates and the repository does not hold; for the laws `test-root/root.puck` |
 
 ## Processor check
@@ -80,14 +81,14 @@ the bound; a row without one rests on the code named.
 | | the store's root | the first 512 of each path's 1,024 | `Cas.root_fits`, before anything else (`stub/store-path-bounds`) |
 | | a hash | 32 bytes | `name`: 64 digits, no more and no fewer |
 | | a played family, its switches, the plays | 64 bytes, 16, 16 | `entry` takes each family once and reads the entire schedule, up to 16 switches for each of 16 plays |
-| | a server | a request's `Host`, 4,096 bytes with the rest | `Cas.endpoint` takes `a.b.c.d:port`, 21 bytes at most, without leading zeros, on the command line and in the record |
-| | a channel | the request path | `Cas.channel_ok` checks 1 to 32 of a-z, 0-9 and - on install and on every read |
+| | a server | a request's `Host`, 4,096 bytes with the rest | `Http.is_server` takes `a.b.c.d:port`, 21 bytes at most, without leading zeros, on the command line and before a request |
+| | a channel | the request path | `Http.is_channel` takes 1 to 32 of a-z, 0-9 and - on install and in a manifest |
 | the selector | the stub's arguments | 2,048 bytes | a root of 512, an optional server of 21, the trial flag, selection flag and digest all fit |
 | the install record | a copy's file | pages of its size | `Records.read_copy`: 48 bytes to 1 MiB, its digest, its version, the struct's exact size and at most 120 worlds (`stub/record-every-byte`) |
 | the network | a response's head | 16,384 bytes | `Http.more` asks for what is left; a head over 8,192 is `CHN07` |
-| | a body | a file, or the caller's buffer | to a file, its `Content-Length`; to a buffer, code 12 when that is larger |
-| | a manifest, a certificate | 65,536 and 4,096 lines of 16 bytes, 8 fields, 512 bytes of results | `Release.split` and `fields` refuse more; keys and signatures have their length checked before `unhex` |
-| | a manifest's worlds | a launch's 48, the record's 120 | `Release.manifest` refuses a 49th and a family over 64 bytes; `worlds_fit` a family the record has no place for (`stub/record-worlds-full`) |
+| | a body | a file, or the caller's buffer | to a file, its `Content-Length`; to a buffer, the view of it, and `Code.large` when that is shorter |
+| | a manifest, a certificate | 1 MiB, read where it lies | `Release` takes it as a view, so each access is proved inside it; keys, hashes and signatures have their length checked before `unhex` |
+| | a manifest's worlds | a launch's 48, the record's 120 | `Release.manifest` refuses a 49th and a family over 64 bytes; `give_worlds` a family the record has no place for (`stub/record-worlds-full`) |
 | the store | an object | pages of its size | `Cas.open_object`: at most 4 GiB, its hash its name |
 | | a plan | the object's bytes | `Plan.check` walks the code, the blocks, the targets and the pools, each inside the plan, and each block inside the arena |
 | | a plan's arena and entry block | the arena's pages | `Plan.check` refuses a block outside it, and a swapped plan's arena is no larger than the first's (`stub/arena-bounds`) |
