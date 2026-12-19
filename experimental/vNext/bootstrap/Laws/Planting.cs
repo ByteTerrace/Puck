@@ -57,6 +57,9 @@ public static class Planting {
     /// <summary>Every quick law but those about the runner itself, the desktop, tools outside the tree and the machine.</summary>
     static readonly string[] Everywhere = ["front/", "pir/", "spirv/", "x86/", "inline/", "products/", "interfaces/", "fixed/", "atomic/", "foreign-c/", "image/", "layout/", "plan/", "vectors/", "elf/", "pe/", "std/", "node/", "stub/", "gpu/", "serve/", "abi/", "frame/", "input/", "boot/", "channel/", "release/", "checkpoint/", "restore/", "chain/"];
 
+    /// <summary>What the journal calls them.</summary>
+    const string Quick = "(quick)";
+
     const string Project = "bootstrap/Laws";
     static string Output(string root) => Path.Combine(root, "bootstrap", "Laws", "bin", "Release", "net11.0");
     static string Lists(string root) => Path.Combine(root, "bootstrap", "Laws", "planted");
@@ -261,9 +264,11 @@ public static class Planting {
                 Room();
                 if (n == 0) {
                     // Once for a commit: every copy has the same bytes.
-                    if (bugs.SelectMany(b => b.Laws).Distinct().Where(l => !journal.Held.Contains(l)).ToArray() is { Length: > 0 } unasked) {
-                        tree.Holds(unasked);
-                        journal.Holds(unasked);
+                    string[] unasked = [.. bugs.SelectMany(b => b.Laws).Distinct().Where(l => !journal.Held.Contains(l))];
+                    var quick = !journal.Held.Contains(Quick);
+                    if (quick || unasked.Length > 0) {
+                        tree.Holds(unasked, quick);
+                        journal.Holds(quick ? [.. unasked, Quick] : unasked);
                     }
                 }
                 while (true) {
@@ -367,9 +372,9 @@ public static class Planting {
             Same("the copy is not yet changed");
         }
 
-        /// <summary>Every law that will be asked about a bug passes without one.</summary>
-        public void Holds(string[] laws) {
-            var failing = Noticed(laws, 1800);
+        /// <summary>The laws named, slow ones too, and with <paramref name="quick"/> every quick law there is, pass without a bug.</summary>
+        public void Holds(string[] laws, bool quick = true) {
+            var failing = (laws.Length == 0 ? null : Laws(1800, ["--first-failure", .. laws])) ?? (quick ? Laws(1800, ["--first-failure", "--fast", .. Everywhere]) : null);
             if (failing is not null) {
                 throw new Unsound($"the tree as it is does not pass: {failing}");
             }
