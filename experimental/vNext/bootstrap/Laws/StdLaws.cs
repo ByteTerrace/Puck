@@ -462,7 +462,7 @@ public static class StdLaws {
         """;
 
     /// <summary>
-    /// A baseline for the node's hashing budget (src/std/README.md): std's SHA-256 of one 4 KiB block, 2,000 runs after
+    /// A record of scale (src/std/README.md): std's SHA-256 of one 4 KiB block, 2,000 runs after
     /// 200 warm-up, against .NET's SHA256 on the same bytes, printed with its spread; the digest checked against .NET's.
     /// </summary>
     [Law("std/sha256-bench", Slow = true)]

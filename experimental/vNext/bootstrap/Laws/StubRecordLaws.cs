@@ -13,12 +13,6 @@ namespace Puck.Laws;
 public static partial class StubLaws {
     static FileStream Hold(string path, FileShare share) => new(path, FileMode.Open, FileAccess.Read, share);
 
-    /// <summary>The record as the stub's own readers open it: shared with writers and with its replacement.</summary>
-    static InstallRecord Peek(string store) {
-        using var reader = new StreamReader(Hold(Path.Combine(store, "install"), FileShare.ReadWrite | FileShare.Delete));
-        return InstallRecord.Parse(reader.ReadToEnd());
-    }
-
     // Ready, then asleep until the quit rings.
     const string ReadyThenAsleep = """
           host.ready()
@@ -60,11 +54,11 @@ public static partial class StubLaws {
                     Assert.True(said.Contains("ready"), $"{name}: the node runs; it said:\n{string.Join('\n', said)}");
                     var blocked = Windows && !share.HasFlag(FileShare.Delete);
                     static bool Refused(string l) => l.StartsWith("refused REL23: ", StringComparison.Ordinal);
-                    void Promoted(string when) => Assert.True(SpinWait.SpinUntil(() => Peek(store).Active.ToString() == b.Hex, 5000), $"{name}: promoted within 5 s {when}");
+                    void Promoted(string when) => Assert.True(SpinWait.SpinUntil(() => RecordOf(store).Active.ToString() == b.Hex, 5000), $"{name}: promoted within 5 s {when}");
                     if (blocked) {
                         said = Said(p, Refused);
                         Assert.True(said.Any(Refused), $"{name}: REL23 is logged; it said:\n{string.Join('\n', said)}");
-                        Assert.Equal(a.Hex, Peek(store).Active.ToString(), $"{name}: the active stub while the record is held");
+                        Assert.Equal(a.Hex, RecordOf(store).Active.ToString(), $"{name}: the active stub while the record is held");
                     } else {
                         Promoted("under the reader");
                     }
@@ -241,10 +235,10 @@ public static partial class StubLaws {
                 var ran = Select(store);
                 if (Windows && !share.HasFlag(FileShare.Delete)) {
                     Assert.True(ran.Exit == 1 && ran.Output.StartsWith("refused REL23: ", StringComparison.Ordinal) && !ran.Output.Contains("ran", StringComparison.Ordinal), $"the selector under {share}: exit {ran.Exit}, {ran.Output}");
-                    Assert.Equal((b.Hex, 0), (Peek(store).Trial.ToString(), Peek(store).Attempts), "the trial keeps its one attempt");
+                    Assert.Equal((b.Hex, 0), (RecordOf(store).Trial.ToString(), RecordOf(store).Attempts), "the trial keeps its one attempt");
                 } else {
                     Says(Promoted(ran, b.Hex), 0, "ran\n", $"the selector under {share}");
-                    Assert.Equal((b.Hex, 0), (Peek(store).Active.ToString(), Peek(store).Attempts), "the trial is promoted");
+                    Assert.Equal((b.Hex, 0), (RecordOf(store).Active.ToString(), RecordOf(store).Attempts), "the trial is promoted");
                 }
             }
         }

@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Security.Cryptography;
 using System.Text;
 using Puck.Compiler.X64;
 using Puck.Executables;
@@ -62,31 +61,11 @@ public sealed record ModuleProduct(string Name, Digest BuildKey, ModuleInterface
 /// <summary>Compiles one checked module to its products.</summary>
 public static class Builder {
     /// <summary>
-    /// The compiler's identity (spec/plan.md §1): the SHA-256 of its deterministic Release build, which is puckc and the
-    /// vNext libraries it runs on, each as its file name and bytes, in name order.
-    /// </summary>
-    public static Digest CompilerId { get; } = Identify();
-
-    static Digest Identify() {
-        var own = typeof(Builder).Assembly;
-        var names = own.GetReferencedAssemblies().Select(a => a.Name!).Where(n => n.StartsWith("Puck.", StringComparison.Ordinal)).Append(own.GetName().Name!).Order(StringComparer.Ordinal);
-        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        foreach (var name in names) {
-            var path = Path.Combine(AppContext.BaseDirectory, name + ".dll");
-            if (File.Exists(path)) {
-                hash.AppendData(Encoding.ASCII.GetBytes(name + "\n"));
-                hash.AppendData(File.ReadAllBytes(path));
-            }
-        }
-        return new Digest(hash.GetHashAndReset());
-    }
-
-    /// <summary>
     /// A module's build key. A module that migrates also imports its predecessor's state layout, named <c>old</c>: its
     /// image depends on it, so its key does (spec/plan.md §1).
     /// </summary>
-    public static Digest Key(Syntax module, string name, IEnumerable<(string Name, Digest Interface)> imports, LayoutDescriptor? previous) =>
-        BuildKey.Of(BuildKey.Source([($"{module.Tree.Source.Path}/{name}", Encoding.UTF8.GetBytes(module.Text))]), CompilerId, BuildKey.Target, "",
+    public static Digest Key(Digest compiler, Syntax module, string name, IEnumerable<(string Name, Digest Interface)> imports, LayoutDescriptor? previous) =>
+        BuildKey.Of(BuildKey.Source(name, Encoding.UTF8.GetBytes(module.Text)), compiler, BuildKey.Target, "",
             previous is null ? imports : imports.Append(("old", previous.Hash)));
 
     public static ModuleProduct Build(ModuleSymbol symbol, Digest key, IReadOnlyDictionary<string, ModuleInterface> imports, Stages stages, DeclaredInterface? implemented = null) {
@@ -120,7 +99,7 @@ public static class Builder {
                 // A migrate stands between two versions of one module, so no importer sees it: it is last, and not in the interface.
                 exports.Add(("migrate", Linker.SignatureOf(signatures["migrate"])));
             }
-            var image = pir.Externals.Any(e => e.Convention != Convention.Puck) ? null : Linker.Image(code, faceHash, CodeKey(cpu, imports), exports, e => {
+            var image = pir.Externals.Any(e => e.Convention != Convention.Puck) ? null : Linker.Image(code, faceHash, exports, e => {
                 var target = imports[e.Library];
                 return (target.Hash, (uint)target.Exports.ToList().FindIndex(x => x.Name == e.Symbol));
             });
@@ -142,20 +121,6 @@ public static class Builder {
     }
 
     static List<string> ExportsOf(ModuleSymbol symbol) => [.. symbol.Tick is null ? Array.Empty<string>() : ["tick"], .. symbol.Functions.Where(f => f.Exported).Select(f => f.Name)];
-
-    /// <summary>
-    /// What an image is made from (spec/plan.md §1): not the source, which also holds the pass, so an edit that changes
-    /// only presentation leaves the image, and with it <c>sim_plan</c> and every state hash, as they were.
-    /// </summary>
-    static Digest CodeKey(Module cpu, IReadOnlyDictionary<string, ModuleInterface> imports) {
-        var used = cpu.Externals.Where(e => e.Convention == Convention.Puck).Select(e => e.Library).Distinct().ToList();
-        var w = new ByteWriter().D(CompilerId).Str(BuildKey.Target).U32(used.Count);
-        foreach (var name in used) {
-            w.Str(name).D(imports[name].Hash);
-        }
-        var text = Encoding.UTF8.GetBytes(Printer.Print(cpu));
-        return Hash.Tagged("puck.code.v1", w.U64((ulong)text.Length).Bytes(text).ToArray());
-    }
 
     // ---- the pass
 

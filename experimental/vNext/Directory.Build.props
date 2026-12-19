@@ -23,10 +23,10 @@
         <InvariantGlobalization>true</InvariantGlobalization>
         <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
         <IsPackable>false</IsPackable>
-        <!-- Deterministic output: the same sources give the same bytes on every machine and in every checkout. The
-             compiler's identity (compiler_id, spec/plan.md) is the SHA-256 of its build, so nothing that varies by
-             commit or path may reach an output: the commit suffix of the informational version and SourceLink's
-             commit-bearing JSON are off, and the checkout path maps to one fixed prefix. -->
+        <!-- Deterministic output: the same sources give the same bytes in every checkout, and between OSes bytes that
+             differ only by their PDBs. The compiler's identity (compiler_id, spec/plan.md) is the SHA-256 of the rest,
+             so nothing that varies by commit, path or OS may reach it: the commit suffix of the informational version
+             and SourceLink's commit-bearing JSON are off, and the checkout path maps to one fixed prefix. -->
         <Deterministic>true</Deterministic>
         <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
         <EnableSourceLink>false</EnableSourceLink>
@@ -35,6 +35,8 @@
         <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
         <EmbedUntrackedSources>false</EmbedUntrackedSources>
         <PathMap>$(VNextRoot)=/vnext/</PathMap>
+        <!-- The C# compiler's default manifest, which it embeds in an executable, has the OS's line ending. -->
+        <NoWin32Manifest>true</NoWin32Manifest>
         <!-- No NuGet packages at all (Directory.Build.targets refuses any). Restore still runs and finds nothing to
              fetch; nuget.config beside this file lists no source, so a package could not be fetched even by accident. -->
         <RestorePackagesWithLockFile>false</RestorePackagesWithLockFile>

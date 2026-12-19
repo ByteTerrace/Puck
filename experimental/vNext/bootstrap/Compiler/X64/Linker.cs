@@ -171,7 +171,7 @@ public static class Linker {
     /// The module's PKM image (spec/image.md §2): text; const holding the tables, then each frame's UNWIND_INFO, then the
     /// RUNTIME_FUNCTION rows; and a binding slot per import, the functions first and the data cells after them.
     /// </summary>
-    public static Pkm Image(MachineCode code, Digest interfaceHash, Digest key, IEnumerable<(string Name, Signature Signature)> exports, Func<External, (Digest Interface, uint Ordinal)> resolve) {
+    public static Pkm Image(MachineCode code, Digest interfaceHash, IEnumerable<(string Name, Signature Signature)> exports, Func<External, (Digest Interface, uint Ordinal)> resolve) {
         var constants = new ByteWriter().Bytes(code.Tables).AlignTo(4);
         var framed = code.Functions.Where(f => f.Unwind is not null).ToList();
         var infos = new List<int>();
@@ -201,7 +201,7 @@ public static class Linker {
             };
             BinaryPrimitives.WriteInt32LittleEndian(text.AsSpan(x.At), (int)((long)target - x.Next));
         }
-        return new Pkm(interfaceHash, key, text, constants.ToArray(), imports,
+        return new Pkm(interfaceHash, text, constants.ToArray(), imports,
             exports.Select((e, i) => code.Function(e.Name) is var f ? new PkmExport((uint)i, (uint)f.Offset, (uint)f.Size, e.Signature.Hash) : null!).ToArray(), rows, (uint)framed.Count);
     }
 

@@ -31,7 +31,7 @@ language's one page) is the lead's, from `../design/syntax/form-a.md`.
 - **`D`** is a 32-byte SHA-256 digest (FIPS 180-4). In text it is 64 lowercase hex digits. A product's **name** is the
   SHA-256 of its exact bytes; nothing embeds its own hash.
 - **`tag("x")`** is the ASCII bytes of `x` followed by one zero byte: every hash over structured data starts with its
-  domain tag, so no two kinds of input can collide (`puck.state.v1`, `puck.chain.v1`, ...).
+  domain tag, so no two kinds of input can collide (`puck.state.v2`, `puck.chain.v1`, ...).
 - **`str`** is a `u16` byte length then UTF-8, no terminator.
 - **Canonical form.** Every binary and text format has exactly one encoding per value; readers refuse anything else
   (decode, re-encode, compare), so a hash names a meaning.
@@ -80,7 +80,7 @@ Each is decided by the charter (thin in features, final in shape; determinism; r
 - **`snorm16` is Vulkan's SNORM** (`v / 32767`), not Q0.15: a full stick is exactly 1, as form A says (arithmetic.md §2).
 - **The plan has three hashes:** the plan hash (switches, chain, manifest), `sim_plan` (the state hash) and the present
   schema, so a colour or shader edit leaves state hashes unchanged (plan.md §2).
-- **An image names its `code_key`,** the PIR it was made from, and not the `build_key`, which covers the pass beside it
+- **An image says nothing of what made it,** neither its source nor its compiler, so its name changes only with its content
   (plan.md §1, image.md §2).
 - **One world plan everywhere:** code entries list an image per ISA and the present section a frame program per GPU code
   target (plan.md §2), following the owner's 14:50 ruling.

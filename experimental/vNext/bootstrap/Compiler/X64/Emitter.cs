@@ -273,16 +273,16 @@ public sealed partial class Emitter {
     void Write(int define, Xmm from) => ParallelMove.Emit(a, [(SpotOf(define), Spot.Of(from))]);
 
     /// <summary>d op= o, through <paramref name="scratch"/> only for a constant too wide to encode.</summary>
-    void With(Alu op, Gpr d, Operand o, Gpr scratch = R11) {
-        if (o.IsConstant && Small(o.Constant)) {
-            a.Arith(op, d, (int)(long)o.Constant);
+    void With(Alu op, Gpr d, Operand o, Gpr scratch = R11, bool wide = true) {
+        if (o.IsConstant && (!wide || Small(o.Constant))) {
+            a.Arith(op, d, (int)(long)o.Constant, wide);
         } else if (o.IsConstant) {
             a.Move(scratch, o.Constant);
             a.Arith(op, d, scratch);
         } else if (HomeOf(o).InRegister) {
-            a.Arith(op, d, (Gpr)HomeOf(o).Number);
+            a.Arith(op, d, (Gpr)HomeOf(o).Number, wide);
         } else {
-            a.Arith(op, d, Slot(HomeOf(o).Number));
+            a.Arith(op, d, Slot(HomeOf(o).Number), wide);
         }
     }
 
@@ -570,18 +570,20 @@ public sealed partial class Emitter {
             Write(o.Defines[0], d);
             return;
         }
+        // A wrapping u32 result is already extended by writing the low 32 bits, including with lea.
+        var wide = k != Kind.U32 || o.Mode != Mode.Wrap;
         if (o.Arith == Arith.Add && !x.IsConstant && HomeOf(x).InRegister && !In(x, d) && (y.IsConstant ? Small(y.Constant) : HomeOf(y).InRegister)) {
             var from = (Gpr)HomeOf(x).Number;
-            a.Address(d, y.IsConstant ? new Mem(from, (int)(long)y.Constant) : new Mem(from, 0, (Gpr)HomeOf(y).Number));
+            a.Address(d, y.IsConstant ? new Mem(from, (int)(long)y.Constant) : new Mem(from, 0, (Gpr)HomeOf(y).Number), wide);
         } else {
             Into(d, x);
             switch (o.Arith) {
-                case Arith.Mul when !y.IsConstant && !HomeOf(y).InRegister: a.Multiply(d, Slot(HomeOf(y).Number)); break;
-                case Arith.Mul: a.Multiply(d, Read(y, R10)); break;
-                default: With(o.Arith switch { Arith.Add => Alu.Add, Arith.Sub => Alu.Sub, Arith.And => Alu.And, Arith.Or => Alu.Or, _ => Alu.Xor }, d, y); break;
+                case Arith.Mul when !y.IsConstant && !HomeOf(y).InRegister: a.Multiply(d, Slot(HomeOf(y).Number), wide); break;
+                case Arith.Mul: a.Multiply(d, Read(y, R10), wide); break;
+                default: With(o.Arith switch { Arith.Add => Alu.Add, Arith.Sub => Alu.Sub, Arith.And => Alu.And, Arith.Or => Alu.Or, _ => Alu.Xor }, d, y, wide: wide); break;
             }
         }
-        if (o.Mode == Mode.Wrap) {
+        if (wide && o.Mode == Mode.Wrap) {
             Normalize(d, k);
         }
         Write(o.Defines[0], d);
@@ -727,6 +729,8 @@ public sealed partial class Emitter {
                 a.Negate(d);
             } else if (o.Kind == Kind.Bool) {
                 a.Arith(Alu.Xor, d, 1);
+            } else if (o.Kind == Kind.U32) {
+                a.Not(d, wide: false);
             } else {
                 a.Not(d);
                 Normalize(d, o.Kind);

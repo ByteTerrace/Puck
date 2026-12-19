@@ -100,7 +100,7 @@ public static partial class Step4LinuxLaws {
         }
     }
 
-    [Law("step4/linux", Slow = true)]
+    [Law("step4/linux", Slow = true, Within = 120)]   // five frame reports of 300 frames each at 60 Hz: 26 s
     public static void Linux() {
         if (!OperatingSystem.IsLinux() || string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY"))) {
             throw new LawFailure("not run: slice step 4 on Linux needs Linux and an X server");
@@ -180,7 +180,7 @@ public static partial class Step4LinuxLaws {
     }
 
     /// <summary>step4/linux nested in gamescope, through its WSI layer, as SteamOS's Gaming Mode runs a game.</summary>
-    [Law("step4/gamescope", Slow = true)]
+    [Law("step4/gamescope", Slow = true, Within = 120)]   // step4/linux in a child: 28 s
     public static void Gamescope() => Nested("step4/linux", "step4:");
 
     /// <summary>A step4 law run nested in gamescope (1280 x 720 at OsLinuxLaws.NestedRate); its lines that start with prefix are echoed.</summary>
@@ -191,23 +191,11 @@ public static partial class Step4LinuxLaws {
         if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("GAMESCOPE_WAYLAND_DISPLAY"))) {
             throw new LawFailure($"not run: already under gamescope ({law} is its check here)");
         }
-        var start = new ProcessStartInfo("/usr/bin/gamescope", ["-w", "1280", "-h", "720", "-W", "1280", "-H", "720", "-r", OsLinuxLaws.NestedRate(), "--", "dotnet", Path.Combine(AppContext.BaseDirectory, "Puck.Laws.dll"), law]) {
-            RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false,
-        };
-        using var p = Process.Start(start)!;
-        var output = p.StandardOutput.ReadToEndAsync();
-        var errors = p.StandardError.ReadToEndAsync();
-        if (!p.WaitForExit(240_000)) {
-            p.Kill(true);
-            throw new LawFailure("the nested run did not end in 240 s");
-        }
-        var lines = (output.Result + errors.Result).Split('\n');
-        var mine = lines.Where(l => l.StartsWith(prefix, StringComparison.Ordinal) || l.StartsWith("FAIL ", StringComparison.Ordinal) || l.Contains("laws hold", StringComparison.Ordinal)).ToList();
-        foreach (var l in mine) {
+        var child = ChildRun.Of(ChildRun.Only(law), under: ["/usr/bin/gamescope", "-w", "1280", "-h", "720", "-W", "1280", "-H", "720", "-r", OsLinuxLaws.NestedRate(), "--"]);
+        foreach (var l in child.Lines.Where(l => l.StartsWith(prefix, StringComparison.Ordinal) || l.StartsWith("FAIL ", StringComparison.Ordinal) || l.Contains("laws hold", StringComparison.Ordinal))) {
             Console.WriteLine("gamescope: " + l);
         }
-        // the name may select others that begin with it (step4/replay-silent): each must hold
-        Assert.True(lines.Any(l => l.StartsWith($"pass {law} (", StringComparison.Ordinal)) && mine.Any(l => l.Contains("laws hold, 0 failed, 0 not run", StringComparison.Ordinal)), $"under gamescope, {law} holds: {string.Join(" | ", mine.Where(l => l.StartsWith("FAIL", StringComparison.Ordinal)))}");
+        Assert.True(child.Summary.StartsWith("1 of 1 laws hold", StringComparison.Ordinal), $"under gamescope, {law} holds: {child.Summary} {string.Join(" | ", child.Failures)}");
     }
     /// <summary>
     /// The review point's replay, on Linux and Windows: the golden trace's recording played through the real stub with the window up,
@@ -253,6 +241,8 @@ public static partial class Step4LinuxLaws {
         var shots = new Dictionary<int, Picture?> { [pair.a] = null, [pair.b] = null, [after] = null, [Trace.Ticks] = null };
         var looks = $"world slice {id}: tick ";
         var lines = new List<string>();
+        string? cover = null;
+        var raised = false;
         var clock = Stopwatch.StartNew();
         using (var p = StubLaws.Start("run", store.Path, "--play", "slice", Digest.Of(tape).ToString(), "--switch", Trace.SwitchAt.ToString(CultureInfo.InvariantCulture), constant.Plan.Hash.ToString())) {
             Picture? Look() {
@@ -266,6 +256,15 @@ public static partial class Step4LinuxLaws {
                         break;
                     }
                     lines.Add(line.Result);
+                    // A window that another covers is shown to nobody: Windows then holds each present back, and few frames come.
+                    if (windows && cover is null && lines.Count % 20 == 0) {
+                        p.Refresh();
+                        if (!raised && p.MainWindowHandle != 0) {
+                            WinDesk.Raise(p.MainWindowHandle);
+                            raised = true;
+                        }
+                        cover = WinDesk.Cover(p.MainWindowHandle);
+                    }
                     if (line.Result.StartsWith(looks, StringComparison.Ordinal) && int.Parse(line.Result.AsSpan(looks.Length, line.Result.IndexOf(' ', looks.Length) - looks.Length), CultureInfo.InvariantCulture) is var t && t < Trace.Ticks && shots.ContainsKey(t)) {
                         shots[t] = Look();
                     }
@@ -283,14 +282,16 @@ public static partial class Step4LinuxLaws {
             }
         }
         var ticks = lines.Where(l => l.StartsWith($"world slice {id}: tick ", StringComparison.Ordinal)).ToList();
-        M2.Record($"slice-{first.Plan.Hash}-switch{Trace.SwitchAt}-{constant.Plan.Hash}", law, ticks, ("world plan", first.Plan.Hash.ToString()), ("switch", $"{Trace.SwitchAt} {constant.Plan.Hash}"), ("node plan", product.Plan.Hash.ToString()), ("recording", Digest.Of(tape).ToString()));
+        var others = string.Join(" | ", lines.Where(l => !l.StartsWith($"world slice {id}: tick ", StringComparison.Ordinal)).Take(8));
         var reports = lines.Select(l => FrameReport().Match(l)).Where(m => m.Success).Select(m => (Frames: int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture), MeanUs: int.Parse(m.Groups[3].Value, CultureInfo.InvariantCulture), LongestUs: int.Parse(m.Groups[4].Value, CultureInfo.InvariantCulture), Tick: ulong.Parse(m.Groups[6].Value, CultureInfo.InvariantCulture))).ToList();
         var device = lines.FirstOrDefault(l => l.Contains("RADV", StringComparison.Ordinal) || l.Contains("NVIDIA", StringComparison.Ordinal) || l.Contains("llvmpipe", StringComparison.Ordinal)) ?? "(no device line)";
         Console.WriteLine($"replay: {ticks.Count} tick lines of {model.Count} in {clock.Elapsed.TotalMilliseconds:F0} ms on {device}; frame reports {string.Join("; ", reports.Select(r => $"{r.Frames} frames to tick {r.Tick}, mean {r.MeanUs} us, longest {r.LongestUs} us"))}");
-        var firstDiff = ticks.Zip(model).Select((x, i) => (x, i)).FirstOrDefault(t => t.x.First != t.x.Second);
-        Assert.True(firstDiff.x.First is null, $"tick line {firstDiff.i + 1} is the model's: got '{firstDiff.x.First}', the model has '{firstDiff.x.Second}'");
-        Assert.Equal(model.Count, ticks.Count, $"every tick of the replay, none missing; it said: {string.Join(" | ", lines.Where(l => !l.StartsWith($"world slice {id}: tick ", StringComparison.Ordinal)).Take(8))}");
-        Assert.True(reports.Count >= 1, $"the window is up and presenting through the replay (a frame report every 300 frames); it said: {string.Join(" | ", lines.Where(l => !l.StartsWith($"world slice {id}: tick ", StringComparison.Ordinal)).Take(8))}");
+        M2.Held($"slice-{first.Plan.Hash}-switch{Trace.SwitchAt}-{constant.Plan.Hash}", law, model, ticks, others,
+            ("world plan", first.Plan.Hash.ToString()), ("switch", $"{Trace.SwitchAt} {constant.Plan.Hash}"), ("node plan", product.Plan.Hash.ToString()), ("recording", Digest.Of(tape).ToString()));
+        if (cover is not null) {
+            throw new LawFailure($"not run: window covered by {cover}, so its frames are not the display's ({reports.Count} reports of 300); the {ticks.Count} ticks are the model's");
+        }
+        Assert.True(reports.Count >= 1, $"the window is up and presenting through the replay (a frame report every 300 frames); it said: {others}");
         // Each picture is the slice drawn at a moment of the model's: from ten ticks before it was asked for, since a frame shows the
         // world a tick behind and waits in the driver's queue where nothing paces it, to four after; and at the end exactly the last
         // tick. The shape moves some ten pixels a tick there, and a pixel and a half is the drawing's.

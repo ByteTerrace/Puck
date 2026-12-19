@@ -11,7 +11,6 @@ internal static class Compare {
     static IEnumerable<string> Image(byte[] bytes) {
         var p = Pkm.Decode(bytes);
         yield return p.Interface.ToString();
-        yield return p.CodeKey.ToString();
         yield return $"{p.ConstRva} {p.BindingRva} {p.Extent} {p.UnwindRva} {p.UnwindCount}";
         foreach (var i in p.Imports) yield return $"import {i.Interface} {i.Signature} {(uint)i.Kind} {i.Ordinal}";
         foreach (var e in p.Exports) yield return $"export {e.Ordinal} {e.Offset} {e.Size} {e.Signature}";

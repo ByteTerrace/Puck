@@ -33,14 +33,13 @@ public sealed record UnwindRow(uint Begin, uint End, uint Info);
 /// <summary>A PKM image (spec/image.md): the bytes are a product; its name is their SHA-256.</summary>
 public sealed record Pkm(
     Digest Interface,
-    Digest CodeKey,
     byte[] Text,
     byte[] Const,
     Seq<PkmImport> Imports,
     Seq<PkmExport> Exports,
     uint UnwindRva,
     uint UnwindCount) {
-    public const int HeaderSize = 128;
+    public const int HeaderSize = 96;
     public const int Page = 4096;
     public const int ImportSize = 80;
     public const int ExportSize = 48;
@@ -53,7 +52,7 @@ public sealed record Pkm(
 
     public byte[] Encode() {
         var w = new ByteWriter().Bytes(Magic).U32(HeaderSize).U32(0).U32(1).U32(Page)
-            .D(Interface).D(CodeKey)
+            .D(Interface)
             .U32(Text.Length).U32(ConstRva).U32(Const.Length).U32(BindingRva)
             .U32(Imports.Count).U32(Exports.Count).U32(UnwindRva).U32(UnwindCount).Zeros(8);
         foreach (var i in Imports) {
@@ -74,7 +73,6 @@ public sealed record Pkm(
         Header(r.U32("isa"), 1, "isa");
         Header(r.U32("page"), Page, "page");
         var iface = r.D("interface hash");
-        var key = r.D("code_key");
         var textSize = r.U32("text size");
         var constRva = r.U32("const RVA");
         var constSize = r.U32("const size");
@@ -83,7 +81,7 @@ public sealed record Pkm(
         var exportCount = r.U32("export count");
         var unwindRva = r.U32("unwind RVA");
         var unwindCount = r.U32("unwind count");
-        r.Zeros(8, "header bytes 120..128", "PKM10");
+        r.Zeros(8, "header bytes 88..96", "PKM10");
         Rva("const RVA", constRva, Pages(textSize));
         Rva("binding RVA", bindRva, constRva + Pages(constSize));
         var extent = bindRva + Pages(8UL * importCount);
@@ -130,7 +128,7 @@ public sealed record Pkm(
         if (r.Remaining > 0) {
             throw new Refusal("PKM11", $"the image has {r.Remaining} bytes after its const section; nothing follows const, so remove them");
         }
-        var pkm = new Pkm(iface, key, text, cnst, imports.ToArray(), exports.ToArray(), unwindRva, unwindCount);
+        var pkm = new Pkm(iface, text, cnst, imports.ToArray(), exports.ToArray(), unwindRva, unwindCount);
         pkm.CheckUnwind();
         return pkm;
     }
