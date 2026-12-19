@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using System.Text.RegularExpressions;
 using Puck.Compiler;
 using Puck.Formats;
@@ -24,6 +25,7 @@ public static unsafe class GpuPaceLaws {
         readonly ulong cycle;
         readonly ulong interval;
         readonly bool timing;
+        readonly StringBuilder decided = new();
         public byte* At => room.At;
         public uint Current => *(uint*)(At + O("current"));
         public nint Chain(uint k) => (nint)(At + O("chains") + (k & 3) * 256);
@@ -45,7 +47,20 @@ public static unsafe class GpuPaceLaws {
             *(uint*)(At + O("current")) = k;
             // build's settle: the new swapchain's first frames are not judged
             *(ulong*)(At + O("pacer") + O("p_judge")) = *(ulong*)(At + O("present_id")) + (ulong)O("settle_frames");
+            Wrote($"swapchain {k}");
         }
+
+        /// <summary>Adds what was done, what it gave, and everything the pacer then holds, to the law's record of its decisions.</summary>
+        ulong Wrote(string what, ulong gave = 0) {
+            ulong P(string name) => *(ulong*)(At + O("pacer") + O(name));
+            uint W(string name) => *(uint*)(At + O("pacer") + O(name));
+            decided.Append(CultureInfo.InvariantCulture, $"{what} = {gave}; clock {Clock} cycle {Cycle} anchor {Anchor} target {P("p_target")} start {P("p_start")} lead {P("p_lead")} goal {P("p_goal")} extra {P("p_extra")} judge {P("p_judge")} ")
+                .Append(CultureInfo.InvariantCulture, $"done {P("p_done")} behind {W("p_behind")} drained {W("p_drained")} failed {W("p_failed")} clear {W("p_clear")} late {W("p_late")} locked {W("p_locked")} trust {Trust(Current):x}\n");
+            return gave;
+        }
+
+        public string Decisions => decided.ToString();
+        public void Decided(string recorded) => Recorded(recorded, Decisions);
 
         public uint Trust(uint k) => *(uint*)(Display(k) + O("d_trust"));
         byte* Row(ulong id) => At + O("costs") + (long)(id & 63) * 128;
@@ -65,16 +80,29 @@ public static unsafe class GpuPaceLaws {
             var ring = At + O("pacing") + (long)(id & 15) * 16;
             *(ulong*)ring = id;
             *(uint*)(ring + 8) = Current;
+            Wrote($"present {id} {start}");
         }
 
-        public uint Scanned(uint k, ulong id, ulong seen) => (uint)Code.Value.Call("Gpu", "first_pixel", (long)At, Chain(k), (long)id, (long)seen);
-        public uint Completed(uint k, ulong id, ulong at) => (uint)Code.Value.Call("Gpu", "took_effect", (long)At, Chain(k), (long)id, (long)at);
+        public uint Scanned(uint k, ulong id, ulong seen) => (uint)Wrote($"first pixel {k} {id} {seen}", (uint)Code.Value.Call("Gpu", "first_pixel", (long)At, Chain(k), (long)id, (long)seen));
+        public uint Completed(uint k, ulong id, ulong at) => (uint)Wrote($"took effect {k} {id} {at}", (uint)Code.Value.Call("Gpu", "took_effect", (long)At, Chain(k), (long)id, (long)at));
         public ulong Anchor => Code.Value.Call("Gpu", "refresh_anchor", (long)At);
         public ulong Cycle => Code.Value.Call("Gpu", "paced_cycle", (long)At);
         public uint Clock => (uint)Code.Value.Call("Gpu", "clock_source", (long)At);
-        public ulong Start(ulong now) => Code.Value.Call("Gpu", "next_start", (long)At, (long)now);
-        public void ModeCycle(ulong cycle) => Code.Value.Call("Gpu", "mode_cycle", (long)At, (long)cycle);
+        public ulong Start(ulong now) => Wrote($"next start {now}", Code.Value.Call("Gpu", "next_start", (long)At, (long)now));
+        public void ModeCycle(ulong cycle) {
+            Code.Value.Call("Gpu", "mode_cycle", (long)At, (long)cycle);
+            Wrote($"mode cycle {cycle}");
+        }
         public void Dispose() => room.Dispose();
+    }
+
+    /// <summary>The pacer's decisions over a law's inputs, all of them, are the recorded ones: an edit that should change none changes no digest.</summary>
+    static void Recorded(string recorded, string decisions) {
+        var digest = Digest.Of(Encoding.UTF8.GetBytes(decisions)).ToString()[..16];
+        if (Environment.GetEnvironmentVariable("PUCK_PACER") is { Length: > 0 } directory) {
+            File.WriteAllText(Path.Combine(directory, digest + ".txt"), decisions);
+        }
+        Assert.Equal(recorded, digest, "the digest of the pacer's decisions (PUCK_PACER=<directory> writes them there, to compare with another revision's)");
     }
 
     static readonly string[] Why = ["", "before-start", "not-later", "off-grid"];
@@ -132,6 +160,7 @@ public static unsafe class GpuPaceLaws {
             Assert.Equal((start + 4_200_000, 2u), (b.Seen(last + i), b.Source(last + i)), $"present {last + i}: its record has present_wait2's return");
             Assert.Equal(start + 4_200_000, b.Anchor, "the anchor follows present_wait2's returns");
         }
+        b.Decided("3777b0ad28428114");
         Console.WriteLine($"scanout-trust: trusted presents {string.Join(" ", used)}; untrusted from {string.Join(", ", expected.Select(e => $"{e.Key} ({e.Value})"))}; the anchor then follows present_wait2");
     }
 
@@ -157,6 +186,7 @@ public static unsafe class GpuPaceLaws {
             b.Present(301, refresh + Cycle - 4_000_000);
             Assert.Equal(254u, b.Completed(0, 301, refresh + Cycle), "a return is not used while the first pixels are trusted");
             Assert.Equal((anchor, 1u), (b.Anchor, b.Clock), "nor does it move the anchor: the clock is the first pixels'");
+            b.Decided("a26e59b8ce09e97f");
         }
         using (var b = new Block(6_944_444, ulong.MaxValue, timing: true)) {
             ulong at = Base;
@@ -165,6 +195,7 @@ public static unsafe class GpuPaceLaws {
                 at += 6_944_444 + 300_000 + (ulong)random.Next(0, 9_000_000);
                 Assert.Equal(0u, b.Scanned(0, id, at - 2_000_000), $"variable display: present {id}'s report is trusted, though off any grid");
             }
+            b.Decided("d23294f823e8d3f0");
         }
     }
 
@@ -195,6 +226,7 @@ public static unsafe class GpuPaceLaws {
         var at = b.Start(Base + (failed + 2) * Cycle);
         var next = b.Start(at + 1_000_000);
         Assert.Equal(at + Cycle, next, "frames start a cycle apart, the phase free");
+        b.Decided("497f535981a4e587");
     }
 
     /// <summary>
@@ -249,6 +281,7 @@ public static unsafe class GpuPaceLaws {
         Assert.True(gaps.Count(g => g == Mode) > 500, $"starts a cycle apart but after a late frame or a held acquire: {gaps.Count(g => g == Mode)} of {gaps.Count}");
         Assert.True(most <= Images - 1, $"the queue stays within the swapchain's images: at most {most} waiting");
         Assert.True(held > 0, "acquire held frames, the queue's only bound");
+        b.Decided("d6b636e73dd92869");
         Console.WriteLine($"no-clock-pace: starts {gaps.Min() / 1e6:F3} to {gaps.Max() / 1e6:F3} ms apart, {gaps.Count(g => g == Mode)} of {gaps.Count} exactly the mode's cycle; at most {most} waiting, acquire held {held} frames");
     }
 
@@ -275,6 +308,7 @@ public static unsafe class GpuPaceLaws {
         Assert.Equal((cycle, anchor), (b.Cycle, b.Anchor), "a new swapchain keeps the cycle and the anchor until its own returns come");
         Assert.Equal(0u, b.Completed(1, 41, refresh + Cycle + 50_000), "the new swapchain's first return is used");
         Assert.Equal(refresh + Cycle + 50_000, b.Anchor, "and places the refreshes");
+        b.Decided("65bbae701532110c");
     }
     /// <summary>
     /// A new swapchain from its first frame on a display that says nothing (KWin's XWayland: no present timing): a FIFO queue
@@ -358,7 +392,37 @@ public static unsafe class GpuPaceLaws {
             Assert.True(worst.g < Refresh * 3 / 2, $"{name}: no start skipped to drain a queue: {worst.g / 1e6:F3} ms before frame {worst.i}");
             Assert.True(held.Count == 0, $"{name}: no refresh shows a frame twice; before frame {(held.Count == 0 ? 0 : held[0].Frame)} one was shown for {(held.Count == 0 ? 0 : held[0].Refreshes)} refreshes");
             Assert.True(most <= 1, $"{name}: at most one present waits behind the one on screen ({most})");
+            b.Decided("05006e03d0444801");
         }
+    }
+
+    /// <summary>
+    /// Anything at all, in any order: presents, first pixels and returns that keep to a display's refreshes, miss some, come twice, late, out of
+    /// order or from before their frames, new swapchains, cycles the display mode gives and no display has. Only that the decisions are the
+    /// recorded ones: what an edit changes that no other law looks at, this says.
+    /// </summary>
+    [Law("gpu/pace-decisions")]
+    public static void Decisions() {
+        ulong[][] displays = [[16_666_667, 16_666_667], [6_944_444, ulong.MaxValue], [0, 0], [10_000_000_000, 10_000_000_000]];
+        var all = new StringBuilder();
+        for (var run = 0; run < 8; run++) {
+            var (random, display) = (new Random(100 + run), displays[run % 4]);
+            using var b = new Block(display[0], display[1], timing: run is 0 or 1 or 3 or 7, wait2: run != 6);
+            var (period, now, id, k) = (run % 4 == 1 ? 6_944_444UL : 16_666_667UL, Base, 0UL, 0u);
+            for (var step = 0; step < 1500; step++) {
+                ulong Seen(ulong of) => (Base + (of * period) + (ulong)random.Next(-4, 60) / 50 * period + (ulong)random.Next(0, 400_000)) + (random.Next(40) == 0 ? period / 3 : 0);
+                switch (random.Next(step < 40 ? 6 : 12)) {
+                    case 0 or 1 or 6 or 7 or 8: now = Math.Max(b.Start(now), now); b.Present(++id, now); now += (ulong)random.Next(500_000, random.Next(30) == 0 ? 40_000_000 : 9_000_000); break;
+                    case 2 or 9 when id > 0: b.Scanned(k, id - (ulong)random.Next(0, (int)Math.Min(id, 3)), Seen(id)); break;
+                    case 3 or 10 when id > 0: b.Completed(k, id - (ulong)random.Next(0, (int)Math.Min(id, 3)), Seen(id)); break;
+                    case 4 when random.Next(12) == 0: b.Swap(k = (k + 1) & 3); break;
+                    case 5 when random.Next(8) == 0: b.ModeCycle((ulong)random.Next(0, 4) * 8_341_675); break;
+                    case 11 when random.Next(8) == 0: now += (ulong)random.Next(0, 300_000_000); break;
+                }
+            }
+            all.Append(b.Decisions);
+        }
+        Recorded("793aeac68e9ef7cf", all.ToString());
     }
 
     // The pacer's start arithmetic with no GPU: Gpu.pace on a block a probe node fills, in virtual time (os.win's).
@@ -447,5 +511,6 @@ public static unsafe class GpuPaceLaws {
             }
         }
         Assert.True(wrong.Count == 0, string.Join("; ", wrong));
+        Recorded("f17577989899856d", string.Join(' ', h.Log));
     }
 }
