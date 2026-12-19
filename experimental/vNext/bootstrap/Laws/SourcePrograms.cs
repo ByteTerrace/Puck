@@ -9,6 +9,7 @@ namespace Puck.Laws;
 /// Random ticks in the language itself, each calling a fn made the same way. Most do not check as written; the compiler's
 /// own fixes make them check, and then every proof it carried into PIR is put to the interpreter, which refuses a false one
 /// (a divisor that is zero, a plain sum past its type, an index past its table), and the emitted code must leave the same state.
+/// Beside each goes node code of the same making, which keeps arrays of structs and numbers and reaches them by index.
 /// </summary>
 public static class SourcePrograms {
     sealed class Generator(Random rng) {
@@ -18,11 +19,34 @@ public static class SourcePrograms {
         int next, depth, loops;
         /// <summary>What the names that stand throughout begin with: a fn's are not the state's.</summary>
         string own = "";
+        /// <summary>Whether the code has the arrays of <see cref="Arrays"/> behind <c>block</c>.</summary>
+        bool arrays;
+        const int Items = 8, Numbers = 16;
+        const string Arrays = "items: [Item; 8] = 0\n  words: [u64; 16] = 0\n  bytes: [u8; 16] = 0";
 
         string Pick(params string[] a) => a[rng.Next(a.Length)];
         void Line(string s) => sb.Append(' ', 2 * (depth + 1)).Append(s).Append('\n');
 
+        /// <summary>An index of an array: a loop's counter as it is or moved, or any number held inside. The fixes hold what a proof does not.</summary>
+        string Index(int count) {
+            var near = scope.Where(v => v.Name[0] == 'i').Select(v => v.Name).ToList();
+            if (near.Count > 0 && rng.Next(5) != 0) {
+                var i = near[^(1 + rng.Next(Math.Min(2, near.Count)))];
+                return rng.Next(6) switch { 0 => $"min({i} + 1, {count - 1})", 1 => $"{i} & {count - 1}", 2 => $"min({i} * 2, {count - 1})", _ => i };
+            }
+            return rng.Next(3) switch { 0 => rng.Next(count).ToString(), 1 => $"{Value("u32", 1)} & {count - 1}", _ => $"min({Value(Pick("u32", "u8"), 1)}, {count - 1})" };
+        }
+
+        /// <summary>An element or a member of one, or null for a type no array has.</summary>
+        string? Element(string type) => type switch {
+            "u32" => $"block.items[{Index(Items)}].{Pick("flags", "value", "step")}", "i64" => $"block.items[{Index(Items)}].score",
+            "u64" => $"block.words[{Index(Numbers)}]", "u8" => rng.Next(2) == 0 ? $"block.bytes[{Index(Numbers)}]" : $"block.items[{Index(Items)}].kind", _ => null,
+        };
+
         string Value(string type, int deep) {
+            if (arrays && rng.Next(4) == 0 && Element(type) is { } element) {
+                return element;
+            }
             var have = scope.Where(v => v.Type == type).Select(v => v.Name).ToList();
             if (deep <= 0 || rng.Next(5) == 0) {
                 return have.Count > 0 && rng.Next(4) != 0 ? have[rng.Next(have.Count)] : type switch {
@@ -58,6 +82,15 @@ public static class SourcePrograms {
         }
 
         void Statement() {
+            if (arrays && rng.Next(3) == 0) {
+                var type = Pick("u32", "u32", "i64", "u64", "u8");
+                var to = Element(type)!;
+                Line(rng.Next(5) switch {
+                    0 => $"{to} = wrap({to} {Pick("+", "-", "*")} {Value(type, 1)})", 1 => $"raise(&block.items[{Index(Items)}], {Value("u32", 1)})",
+                    2 => $"if {Element("u32")} & {Pick("1", "4", "128", "65535")} {Pick("!=", "==")} 0 {{ {to} = {Value(type, 1)} }}", _ => $"{to} = {Value(type, 2)}",
+                });
+                return;
+            }
             switch (rng.Next(depth < 4 ? 11 : 5)) {
                 case 5 or 6: {
                     Line($"if {Value("bool", 2)} {{");
@@ -125,7 +158,8 @@ public static class SourcePrograms {
             }
         }
 
-        public string Program() {
+        /// <summary>A tick; or <paramref name="walks"/>, a node function over a block that holds the same fields and the arrays.</summary>
+        public string Program(bool walks) {
             (string Name, string Type)[] fields = [("a", "i32"), ("b", "u32"), ("c", "u8"), ("d", "i64"), ("x", "fixed"), ("y", "fixed"), ("w", "u128"), ("v", "i128"), ("on", "bool")];
             void Code(string name) {
                 own = name;
@@ -135,8 +169,17 @@ public static class SourcePrograms {
                     Statement();
                 }
             }
-            sb.Append($"module Fuzz\nstate {{\n{string.Concat(fields.Select(f => $"  {f.Name}: {f.Type} = {(f.Type == "bool" ? "false" : "0")}\n"))}}}\nconst primes: [u32; 5] = (2, 3, 5, 7, 11)\n");
+            arrays = walks;
+            sb.Append($"module Fuzz\nstate {{\n{string.Concat(fields.Select(f => $"  {f.Name}: {f.Type} = {(f.Type == "bool" ? "false" : "0")}\n"))}{(walks ? $"  {Arrays}\n" : "")}}}\nconst primes: [u32; 5] = (2, 3, 5, 7, 11)\n");
             sb.Append("fn none(v: i32) { let same = v }\n");
+            if (walks) {
+                sb.Append("struct Item { flags: u32 value: u32 kind: u8 step: u32 score: i64 }\nfn raise(item: &Item, by: u32) { if item.flags & 1 == 0 { item.value = wrap(item.value + by + item.step) } }\n");
+                sb.Append($"export fn run(block: &State) -> i64 {{\n{string.Concat(fields.Select(f => $"  var f{f.Name} = block.{f.Name}\n"))}");
+                Code("f");
+                fields.ToList().ForEach(f => Line($"block.{f.Name} = f{f.Name}"));
+                Line($"return {Value("i64", 2)}");
+                return sb.Append("}\n").ToString();
+            }
             sb.Append($"fn step({string.Join(", ", fields.Select(f => $"p{f.Name}: {f.Type}"))}) -> i64 {{\n{string.Concat(fields.Select(f => $"  var f{f.Name} = p{f.Name}\n"))}");
             Code("f");
             Line($"return {Value("i64", 2)}");
@@ -161,8 +204,10 @@ public static class SourcePrograms {
     public static void ProofsHold() => Check(100, 3);
 
     public static unsafe void Check(int programs, int seed) {
-        for (var p = 0; p < programs; p++) {
-            var text = new Generator(new Random((seed * 100_003) + p)).Program();
+        for (var n = 0; n < 2 * programs; n++) {
+            var (p, walks) = (n / 2, n % 2 != 0);
+            var entry = walks ? "run" : "tick";
+            var text = new Generator(new Random((seed * 100_003) + p)).Program(walks);
             var first = text.Length;
             var c = FrontLaws.Compile(text);
             for (var round = 0; round < 40 && !c.Succeeded; round++) {
@@ -177,12 +222,15 @@ public static class SourcePrograms {
             }
             Assert.True(c.Succeeded, $"program {p} of seed {seed} is brought to check by its fixes:\n{string.Join("\n", c.Diagnostics)}\n{text}");
             var product = c.Modules["Fuzz"];
-            using var native = Native.Load(product.Pir!, ["tick"]);
-            var inlined = Compiler.Inliner.Run(product.Pir!, ["tick"]);
-            using var whole = Native.Load(inlined, ["tick"]);
+            using var native = Native.Load(product.Pir!, [entry]);
+            var inlined = Compiler.Inliner.Run(product.Pir!, [entry]);
+            using var whole = Native.Load(inlined, [entry]);
             var rng = new Random(p);
             for (var run = 0; run < 6; run++) {
                 var memory = new byte[(product.State.Size + 15) / 16 * 16];
+                if (walks) {
+                    rng.NextBytes(memory);
+                }
                 BitConverter.GetBytes(run < 2 ? (UInt128)run : new UInt128((ulong)rng.NextInt64(), (ulong)rng.NextInt64()) >> rng.Next(127)).CopyTo(memory, product.State.Locate("w").Offset);
                 BitConverter.GetBytes(run == 0 ? 0 : run == 1 ? Int128.MinValue : new Int128((ulong)rng.NextInt64() << rng.Next(2), (ulong)rng.NextInt64()) >> rng.Next(127)).CopyTo(memory, product.State.Locate("v").Offset);
                 BitConverter.GetBytes(run < 2 ? run : rng.Next() - rng.Next()).CopyTo(memory, product.State.Locate("a").Offset);
@@ -193,17 +241,18 @@ public static class SourcePrograms {
                 BitConverter.GetBytes(run == 0 ? 0 : rng.NextInt64(-200_000, 200_000)).CopyTo(memory, product.State.Locate("y").Offset);
                 memory[product.State.Locate("on").Offset] = (byte)rng.Next(2);
                 var (machine, other, third) = ((byte[])memory.Clone(), (byte[])memory.Clone(), (byte[])memory.Clone());
+                var gives = new List<long>();
                 foreach (var (pir, state) in new[] { (product.Pir!, memory), (inlined, other) }) {
                     try {
-                        new Interpreter(pir, state).Call("tick", [0], [0]);
+                        gives.AddRange(new Interpreter(pir, state).Call(entry, [0], [0]).Select(r => (long)r[0]));
                     } catch (Refusal r) {
                         throw new LawFailure($"program {p} of seed {seed}, run {run}: a proof does not hold: {r.Message}\n{text}\n{Printer.Print(pir)}");
                     }
                 }
                 fixed (byte* m = machine, w = third) {
-                    native.Call("tick", (nint)m, 0);
-                    whole.Call("tick", (nint)w, 0);
+                    gives.AddRange([native.Call(entry, (nint)m, 0), whole.Call(entry, (nint)w, 0)]);
                 }
+                Assert.True(!walks || gives.TrueForAll(g => g == gives[0]), $"program {p} of seed {seed}, run {run}: it gives {string.Join(", ", gives)}: the interpreter, inlined in it, the code, inlined\n{text}");
                 Assert.Bytes(memory, machine, $"program {p} of seed {seed}, run {run}: the code's state against the interpreter's\n{text}");
                 Assert.Bytes(memory, other, $"program {p} of seed {seed}, run {run}: the state with calls inlined against without, in the interpreter\n{text}");
                 Assert.Bytes(memory, third, $"program {p} of seed {seed}, run {run}: the inlined code's state against the interpreter's\n{text}");
