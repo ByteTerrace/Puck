@@ -36,6 +36,8 @@ Each rebuild logs the stages and elapsed milliseconds from the write.
 
 Every frame begins `push rbp; mov rbp, rsp` and carries Windows unwind data made by the code that makes the prologue
 (`X64/Emitter.cs`, `Frame`); law `x86/walk` walks emitted frames by `RtlVirtualUnwind` and by the `rbp` chain.
+Windows thunks save xmm registers above the outgoing arguments. From 1 MiB on the displacement is in bytes in
+[`UWOP_SAVE_XMM128_FAR`](https://learn.microsoft.com/en-us/cpp/build/exception-handling-x64#struct-unwind_code) (`x86/last-word-over-the-edge`).
 
 **Bits.** A rotate by a constant is `rorx` with an immediate, and any other `rol` or `ror` by `cl`, whose register is saved around it.
 `bswap` of a word that was just loaded, or that is then stored, is one `movbe` with the memory.

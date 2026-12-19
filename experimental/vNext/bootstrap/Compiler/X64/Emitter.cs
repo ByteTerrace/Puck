@@ -85,7 +85,13 @@ public sealed class Frame(Assembler a) {
 
     public void Save(Xmm r, int offset) {
         a.SaveAligned(new Mem(Gpr.Rsp, offset), r);
-        Record(8, (int)r, (ushort)(offset / 16));
+        // Microsoft x64 exception handling, UNWIND_CODE: SAVE_XMM128 counts
+        // 16-byte slots, SAVE_XMM128_FAR counts bytes in two little-endian words.
+        if (offset / 16 <= ushort.MaxValue) {
+            Record(8, (int)r, (ushort)(offset / 16));
+        } else {
+            Record(9, (int)r, (ushort)offset, (ushort)(offset >> 16));
+        }
     }
 
     public void End() => PrologueSize = a.Position;
