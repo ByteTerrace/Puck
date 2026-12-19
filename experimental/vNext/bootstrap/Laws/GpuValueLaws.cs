@@ -249,7 +249,7 @@ public static class GpuValueLaws {
     }
 
     /// <summary>The generator's programs show what goes wrong in them: a wrong value that no output sees is one that no law judges.</summary>
-    [Law("spirv/values-shown", Slow = true, Most = Judging)]
+    [Law("spirv/values-shown", Slow = true, Most = Judging, Within = 120)]   // 26,207 instructions made wrong one at a time, on one thread: 60 s on an i5-8400
     public static void Shown() {
         var (shown, all) = Enumerable.Range(0, 4).Select(b => Shows(5, b)).Aggregate((a, b) => (a.Shown + b.Shown, a.All + b.All));
         Console.WriteLine($"spirv/values-shown: a wrong result of {shown} of {all} instructions shows ({100.0 * shown / all:0.0}%)");
