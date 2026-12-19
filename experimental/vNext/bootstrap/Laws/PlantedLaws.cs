@@ -154,6 +154,27 @@ public static class PlantedLaws {
     }
 
     /// <summary>
+    /// The stack a function is said to take covers the deepest thing under it, by whichever of its calls that is (spec/image.md): a thread's
+    /// stack is checked against that number. Each function here gives the lowest address anything under it was given a buffer at.
+    /// </summary>
+    [Law("x86/stack-of-calls")]
+    public static void StackOfCalls() {
+        static string Leaf(string name, int size) => $"fn @{name}() -> (u64) effect node {{\n  %p = stack {size}\n  %a = convert u64, %p\n  return %a\n}}\n";
+        static string Calls(string name, params string[] callees) => $"fn @{name}() -> (u64) effect node {{\n  %p = stack 32\n  %a0 = convert u64, %p\n" +
+            string.Concat(callees.Select((c, i) => $"  %c{i} = call @{c}() -> (u64)\n  %a{i + 1} = min %a{i}, %c{i}\n")) + $"  return %a{callees.Length}\n}}\n";
+        static string Reach(string name) => $"fn @reach_{name}() -> (u64) effect node {{\n  %p = stack 16\n  %top = convert u64, %p\n  %low = call @{name}() -> (u64)\n  %d = sub.wrap %top, %low\n  return %d\n}}\n";
+        string[] names = ["small", "large", "first", "last", "between", "under", "shallow"];
+        var module = Parser.Parse("module s\n" + Leaf("small", 16) + Leaf("large", 12000) + Calls("first", "large", "small") + Calls("last", "small", "large") + Calls("between", "small", "large", "small")
+            + Calls("under", "small", "last") + Calls("shallow", "small", "small") + string.Concat(names.Select(Reach)));
+        Verifier.Verify(module);
+        using var native = Native.Load(module, [.. names.Select(n => "reach_" + n)]);
+        foreach (var f in names) {
+            var (reaches, says) = (native.Call("reach_" + f), (long)native.Code.Function("reach_" + f).Stack);
+            Assert.True(reaches > (f is "small" or "shallow" ? 0 : 12000) && reaches <= says && says < reaches + 256, $"under @{f} the code reaches {reaches} bytes down, and its cost says {says}");
+        }
+    }
+
+    /// <summary>
     /// A program that takes functions of one name from two libraries calls each through a slot of its own, and one function under two names
     /// through one. Windows knows a library by its name in any case, and Linux a symbol by its version.
     /// </summary>
