@@ -373,4 +373,31 @@ public static partial class StubLaws {
         File.Delete(install);
         Assert.Equal("refused: there is no install record in the store\n", Run("run", root).Output, "a missing record is said missing");
     }
+    /// <summary>
+    /// A put of bytes the store has already (Cas.put, spec/channel.md §4) verifies the copy there and leaves no failure noted, so
+    /// a later refusal names its own cause; a copy that no longer hashes to its name is replaced, and notes nothing either.
+    /// </summary>
+    [Law("stub/duplicate-put")]
+    public static unsafe void DuplicatePut() {
+        using var store = new StoreDirectory();
+        using var stub = new StubCode(store.Path, 1 << 20);
+        var root = System.Runtime.InteropServices.Marshal.StringToHGlobalAnsi(store.Path.Replace('\\', '/'));
+        try {
+            var bytes = "an object put twice"u8.ToArray();
+            var name = Digest.Of(bytes);
+            using var at = new Room(bytes);
+            using var named = new Room(name.Bytes);
+            string Failure() => System.Runtime.InteropServices.Marshal.PtrToStringAnsi((nint)stub.Call("Cas.failure")) ?? "";
+            Assert.Equal(0UL, stub.Call("Cas.put", root, named, at, bytes.Length), "the first put");
+            Assert.Equal("", Failure(), "no failure after the first put");
+            Assert.Equal(0UL, stub.Call("Cas.put", root, named, at, bytes.Length), "the second put, the copy there verified");
+            Assert.Equal("", Failure(), "a duplicate that verifies notes no failure");
+            store.Corrupt(name, bytes);
+            Assert.Equal(0UL, stub.Call("Cas.put", root, named, at, bytes.Length), "a put over a corrupt copy");
+            Assert.Bytes(bytes, store.Get(name), "the corrupt copy is replaced by the verified bytes");
+            Assert.Equal("", Failure(), "a repair notes no failure");
+        } finally {
+            System.Runtime.InteropServices.Marshal.FreeHGlobal(root);
+        }
+    }
 }
