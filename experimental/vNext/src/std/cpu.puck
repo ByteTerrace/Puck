@@ -1,0 +1,16 @@
+// What this processor has beyond x86-64-v3 (spec/abi.md §5, entry 26): the HostTable's cpu() and std's own choices ask here.
+module Cpu
+
+cell known
+
+// Bit 0: the SHA extensions (CPUID leaf 7, ebx bit 29). Bit 1, AVX-512F, also needs the OS's word (XGETBV), so it is not claimed.
+// Asked once: CPUID leaves a virtual machine each time, and its answer does not change.
+export fn features() -> u64 {
+  let at = address(known)
+  if load(u32, at) == 0 {
+    let sha = cpuid(0, 0).x >= 7 and (cpuid(7, 0).y >> 29) & 1 == 1
+    store(u64, at + 8, if sha then 1 else 0)
+    store(u32, at, 1)
+  }
+  return load(u64, at + 8)
+}

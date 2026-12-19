@@ -11,6 +11,8 @@ public enum PackedOp : byte {
     /// <summary>Any lanes of one register; the lanes a run apart across two; two lanes of each of two.</summary>
     Shuffle, Align, Halves,
     Select,
+    /// <summary>The SHA extensions' three, and what cpuid leaves in its four registers.</summary>
+    Rnds2, Msg1, Msg2, CpuId,
 }
 
 /// <summary>
@@ -143,6 +145,12 @@ public sealed partial class Selector {
             case Pir.Store s when Packed(s.Stored.Type):
                 Add(new Operation(Code.Packed, [], [One(s.Address), One(s.Stored)]) { PackedOp = PackedOp.Store, Number = s.Offset, Kind = Kind.U32 });
                 return true;
+            case Sha256Step h:
+                Give(h.Result, Pack(h.Op switch { Sha256Op.Rnds2 => PackedOp.Rnds2, Sha256Op.Msg1 => PackedOp.Msg1, _ => PackedOp.Msg2 }, 0, [.. h.Words.Select(One)]));
+                return true;
+            case CpuId c:
+                Give(c.Result, Pack(PackedOp.CpuId, 0, One(c.Leaf), One(c.Subleaf)));
+                return true;
             default:
                 return false;
         }
@@ -211,6 +219,28 @@ public sealed partial class Emitter {
                 Write(o.Defines[0], d);
                 return;
             }
+            case PackedOp.Rnds2: {
+                // It reads its words from xmm0, which no value here lives in.
+                Into(Xmm.X0, u[2]);
+                Into(X14, u[0]);
+                a.Sha256(0xCB, X14, ReadPacked(u[1], X15));
+                Write(o.Defines[0], X14);
+                return;
+            }
+            case PackedOp.CpuId:
+                // It writes four registers: two are scratch, and the owners of the other two get them back.
+                a.Move(R10, Gpr.Rbx);
+                a.Move(R11, Gpr.Rcx);
+                ParallelMove.Emit(a, [(Spot.Of(Rax), SpotOf(u[0])), (Spot.Of(Gpr.Rcx), SpotOf(u[1]))]);
+                a.CpuId();
+                a.Move(X14, Rax);
+                a.Insert(X14, Gpr.Rbx, 1);
+                a.Insert(X14, Gpr.Rcx, 2);
+                a.Insert(X14, Rdx, 3);
+                a.Move(Gpr.Rbx, R10);
+                a.Move(Gpr.Rcx, R11);
+                Write(o.Defines[0], X14);
+                return;
             case PackedOp.Select: {
                 var (other, done) = (a.NewLabel(), a.NewLabel());
                 var c = Read(u[0], Rax);
@@ -251,6 +281,8 @@ public sealed partial class Emitter {
                 a.Packed(0x3800, to, X15);
                 break;
             case PackedOp.Insert: a.Insert(to, Read(u[1], Rax), o.Number); break;
+            case PackedOp.Msg1: a.Sha256(0xCC, to, ReadPacked(y, X15)); break;
+            case PackedOp.Msg2: a.Sha256(0xCD, to, ReadPacked(y, X15)); break;
             case PackedOp.Align: a.Align(to, ReadPacked(y, X15), o.Number); break;
             case PackedOp.Halves: a.Halves(to, ReadPacked(y, X15), o.Number); break;
             default:

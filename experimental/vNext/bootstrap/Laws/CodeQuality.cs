@@ -208,10 +208,18 @@ public static unsafe class CodeQuality {
         var (ours, theirs) = (new byte[32], new byte[32]);
         fixed (byte* d = data, o = ours) {
             var (at, to) = ((nint)d, (nint)o);
-            using (var native = Native.Enter([std["Sha256"]], ["hash"])) {
+            var state = stackalloc uint[8];
+            var words = (nint)state;
+            using (var native = Native.Enter([std["Sha256"], std["Cpu"]], ["hash", "by_word", "by_instruction"])) {
                 var hash = (delegate* unmanaged<nint, ulong, nint, void>)native.Entry("hash");
-                Console.WriteLine($"  SHA-256 of 4 KiB: emitted {N(Each(50, () => hash(at, 4096, to)))}, .NET {N(Each(500, () => System.Security.Cryptography.SHA256.HashData(data, theirs)))}");
+                Console.WriteLine($"  SHA-256 of 4 KiB: emitted {N(Each(500, () => hash(at, 4096, to)))}, .NET {N(Each(500, () => System.Security.Cryptography.SHA256.HashData(data, theirs)))}");
                 Assert.Bytes(theirs, ours, "both give the same digest");
+                var byWord = (delegate* unmanaged<nint, nint, ulong, void>)native.Entry("by_word");
+                Console.WriteLine($"  its 64 blocks by word: {N(Each(50, () => byWord(words, at, 64)))}");
+                if (Sha256Laws.Supported) {
+                    var byInstruction = (delegate* unmanaged<nint, nint, ulong, void>)native.Entry("by_instruction");
+                    Console.WriteLine($"  its 64 blocks by the SHA extensions: {N(Each(500, () => byInstruction(words, at, 64)))}");
+                }
             }
             var cert = Certificate.Parse(File.ReadAllText(Path.Combine(Paths.Vectors, "release", "certificate.txt")));
             var manifest = Manifest.Parse(File.ReadAllText(Path.Combine(Paths.Vectors, "release", "manifest-1.txt")));

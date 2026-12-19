@@ -595,6 +595,14 @@ public sealed class Lowering {
                     var (a, b) = (One(p.A), One(p.B));
                     return [Emit(v => new MultiplyWide(v, a, b), "t", p.Type.Pir!)];
                 }
+                case ShaStep h: {
+                    var words = h.Words.Select(One).ToArray();
+                    return [Emit(v => new Sha256Step(v, h.Op, words), "t", h.Type.Pir!)];
+                }
+                case ProcessorQuery q: {
+                    var (leaf, subleaf) = (One(q.Leaf), One(q.Subleaf));
+                    return [Emit(v => new CpuId(v, leaf, subleaf), "cpu", q.Type.Pir!)];
+                }
                 case CarryStep c: {
                     var (a, b, into) = (One(c.A), One(c.B), One(c.In));
                     var (word, over) = (new Value(Fresh("t"), PType.Of(Kind.U64)), new Value(Fresh(c.Borrow ? "borrow" : "carry"), PType.Bool));
