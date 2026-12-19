@@ -2,8 +2,6 @@ using System.Numerics;
 using Puck.Formats;
 using Puck.Pir;
 
-        } else if (s.Nodes[^2].Kind == SyntaxKind.Block) {
-            Otherwise(s.Nodes[^2], result);
 namespace Puck.Compiler;
 
 public sealed partial class Checker {
@@ -814,6 +812,8 @@ public sealed partial class Checker {
             Expr As(Expr e) => wide ? new Cast(Ty.I64, ConvertOp.Convert, e) : e;
             asked = [one, other];
             asked.Add(new Branch(new Comparison(Cmp.Gt, As(end), new Operate(As(first).Type, Arith.Add, Mode.Sat, As(first), Constant(As(first).Type, bound))), Past(s, nth, result), Seq<Statement>.Empty));
+        } else if (s.Nodes[^2].Kind == SyntaxKind.Block) {
+            Otherwise(s.Nodes[^2], result);
         }
         // It counts between two numbers that were made once, before it, whatever its body does to the names they were made of.
         var stop = new Variable("stop", end.Type, VariableKind.Local, n.Span);
