@@ -846,7 +846,7 @@ public sealed partial class Checker {
         if (a.Type.IsUnknown || b.Type.IsUnknown) {
             return UnknownValue;
         }
-        if (Entire(a) is not null && cmp is (Cmp.Eq or Cmp.Ne)) {
+        if (Lies(a) && cmp is (Cmp.Eq or Cmp.Ne)) {
             return Alike(cmp == Cmp.Eq, a, b, s);
         }
         if (a.Type != b.Type) {

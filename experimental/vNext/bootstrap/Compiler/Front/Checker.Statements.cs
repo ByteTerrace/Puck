@@ -473,7 +473,7 @@ public sealed partial class Checker {
             Bind(right, null);
             return null;  // what is wrong with the place is told, and it is not that it cannot be assigned
         }
-        if (left.Kind == SyntaxKind.Name && locals.TryGetValue(left.Text, out var buffer) && buffer.Type is Ty.View { Count: not null }) {
+        if (left.Kind == SyntaxKind.Name && locals.TryGetValue(left.Text, out var buffer) && buffer.Type is Ty.View { Count: not null } or Ty.Ref { Target.InPlace: true }) {
             Node(left.Span, "it writes memory");
             return Copied(Bind(left, null), left, right);
         }
@@ -508,12 +508,12 @@ public sealed partial class Checker {
             Error("N011", left.Span, $"'{left.Text}' was reached through a view that only reads; take &[...] to write", Stand(new Span(left.Span.Start, right.Span.End), ""));
             return null;
         }
-        if (place.Type.InPlace && place.Type is not Ty.Array) {
+        if (place.Type == Ty.Stream) {
             Error("T011", left.Span, $"{place.Type} lives in place; draw with next or assign individual members", Stand(new Span(left.Span.Start, right.Span.End), ""));
             return null;
         }
         if (!place.Viewed) Node(left.Span, "it writes memory");
-        if (place.Type is Ty.Array) {
+        if (Lies(place)) {
             return Copied(place, left, right);
         }
         var value = Coerce(Bind(right, place.Type), place.Type, right.Span);
