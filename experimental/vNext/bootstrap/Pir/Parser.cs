@@ -537,6 +537,8 @@ public sealed class Parser {
                 Expect("+");
                 return new Load(One(type), a, Int("a byte offset"));
             }
+            case "discard":
+                return new Discard();
             case "store": {
                 None();
                 var v = Use();

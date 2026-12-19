@@ -274,6 +274,13 @@ public sealed partial class Checker {
 
     /// <summary>A tuple: a vector from numbers and shorter vectors, joined in order.</summary>
     Expr Tuple(Syntax s, Ty? want) {
+        if (want is Ty.Record { Name: Given } given) {
+            if (s.Nodes.Count != given.Members.Count) {
+                return Bad("T018", s.Span, $"this vertex gives {string.Join(", ", given.Members.Select(m => $"{m.Name}: {m.Type}"))}, and here are {s.Nodes.Count} values", Stand(s.Span, $"({string.Join(", ", given.Members.Select(m => Zero(m.Type)))})"));
+            }
+            var each = s.Nodes.Zip(given.Members, (n, m) => Unwrapped(() => Coerce(Bind(n, m.Type), m.Type, n.Span))).ToArray();
+            return each.Any(e => e.Type.IsUnknown) ? UnknownValue : new Build(given, each);
+        }
         var target = want?.Pir is { IsVector: true } v ? v : null;
         var element = target is { } t ? new Ty.Plain(t.Element) : null;
         if (element is null) {

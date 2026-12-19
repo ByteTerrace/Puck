@@ -215,6 +215,8 @@ public static class Verifier {
             return end;
         }
 
+        bool discards;
+
         static string Name(Instr i) => i.GetType().Name.ToLowerInvariant();
 
         void Instruction(Instr instr) {
@@ -225,7 +227,11 @@ public static class Verifier {
             Typecheck(instr);
             Facts(instr);
             switch (instr) {
+                case Discard:
+                    Require.That(discards, "PIR05", $"{Where}: discard ends a fragment, so it stands alone in the arm of an if that gives nothing");
+                    break;
                 case If i: {
+                    discards = f.Stage == Stage.Fragment && i.Results.Count == 0 && i.Else is null && i.Then.Body is [Discard, Yield];
                     Require.That(i.Cond.Type == PType.Bool, "PIR04", $"{Where}: if needs a bool condition; compare {i.Cond} with a value first");
                     Require.That(i.Else is not null || i.Results.Count == 0, "PIR05", $"{Where}: an if with results needs an else region that yields them; add 'else {{ yield ... }}'");
                     foreach (var r in i.Regions) {
