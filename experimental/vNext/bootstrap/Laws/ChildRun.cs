@@ -22,7 +22,7 @@ internal sealed record ChildRun(string[] Lines, string Summary, int Exit, int Id
         var start = new ProcessStartInfo(command[0], command[1..]) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
         if (turn is not null) start.Environment[HasDesktop] = Environment.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture);
         else start.Environment.Remove(HasDesktop);
-        // Most children measure time, and tiered compilation stops their threads to replace what has run a while (gpu-linux/present).
+        // Most children measure time, and tiered compilation stops their threads to replace what has run a while.
         start.Environment["DOTNET_TieredCompilation"] = "0";
         prepare?.Invoke(start);
         using var p = Process.Start(start)!;

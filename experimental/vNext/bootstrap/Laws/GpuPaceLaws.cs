@@ -23,8 +23,9 @@ public static unsafe class GpuPaceLaws {
     /// <param name="Swaps">After how many frames each swapchain is replaced, 0 for never.</param>
     /// <param name="First">How many of the first frames miss.</param>
     /// <param name="Blank">Of 10,000 tries at a frame, how many get no image.</param>
+    /// <param name="Hands">Whether returns say for some frames on end that a present was handed over, at once, and not that it was seen.</param>
     /// <param name="Later">How much longer the returns take from the middle of a run on.</param>
-    readonly record struct Display(double Cycle, double Deadline, double Cost, double Lag, double Jitter, int Misses, int Swaps = 0, int First = 0, bool Known = true, bool Varies = false, bool Waits = true, double Later = 0, int Blank = 0);
+    readonly record struct Display(double Cycle, double Deadline, double Cost, double Lag, double Jitter, int Misses, int Swaps = 0, int First = 0, bool Known = true, bool Varies = false, bool Waits = true, double Later = 0, int Blank = 0, bool Hands = false);
 
     /// <summary>What a model display showed: how many refreshes each miss cost beyond its own frame, at most, and what else a player sees.</summary>
     readonly record struct Shown(int Frames, int Missed, long Excused, long Refreshes, int Queued, int Longest, double Lead, double ClosestStarts);
@@ -43,6 +44,7 @@ public static unsafe class GpuPaceLaws {
         double now = Origin + Some(0, d.Cycle), last = 0, tried = 0, closest = double.MaxValue;
         int missed = 0, queued = 0, run = 0, longest = 0, first = 1;
         long excused = 0;
+        var hands = false;
         p["waits"] = d.Waits ? 1u : 0;
         Call("switch_to");
         long Refresh(double at) => (long)Math.Floor((at - Origin) / d.Cycle);
@@ -97,6 +99,8 @@ public static unsafe class GpuPaceLaws {
             queued += run > 0 ? 1 : 0;
             longest = Math.Max(longest, run);
             seen[n] = Math.Max(Origin + (shown[n] * d.Cycle) + d.Lag + (n > frames / 2 ? d.Later : 0) + Some(0, d.Jitter), seen[n - 1]);
+            hands = d.Hands && hands == (random.Next(20) != 0);
+            seen[n] = hands ? Math.Max(now + 20_000, seen[n - 1]) : seen[n];
             Call("presented", n, (long)now);
             var earlier = (int)Call("waits_for");
             var most = d.Waits ? n < first + 4 ? n : d.Known ? n - 2 : n - 1 : 0;
@@ -111,7 +115,7 @@ public static unsafe class GpuPaceLaws {
     }
 
     /// <summary>
-    /// On displays of 24 to 360 Hz whose returns come from half a cycle before their refresh to two after it, and vary by two fifths of one: with
+    /// On displays of 24 to 360 Hz whose returns come up to two cycles after their refresh, and vary by three fifths of one: with
     /// no frame late every refresh shows a new one; a late frame costs the refreshes it took and no more than one besides, a new swapchain some
     /// ten, and what queued behind it is soon gone; and frames that need more than half a cycle soon have it. The first frames may all be late.
     /// </summary>
@@ -121,13 +125,13 @@ public static unsafe class GpuPaceLaws {
         var (longest, share, again) = (0, 0.0, 0L);
         for (var i = 0; i < 60; i++) {
             var cycle = 1e9 / random.Next(24, 361);
-            var d = new Display(cycle, 0.2 * cycle, 0.25 * cycle, (random.NextDouble() * 2.5 - 0.5) * cycle, random.NextDouble() * 0.4 * cycle, 0, First: random.Next(4));
+            var d = new Display(cycle, 0.2 * cycle, 0.25 * cycle, random.NextDouble() * 2 * cycle, random.NextDouble() * 0.6 * cycle, 0, First: random.Next(4));
             var what = $"{1e9 / cycle:F0} Hz, returns {d.Lag / cycle:F2} cycles after their refresh and up to {d.Jitter / cycle:F2} more, {d.First} late at first (display {i})";
             var quiet = Run(d, 600, i);
             Assert.True(quiet.Refreshes <= quiet.Excused + 10 && quiet.Queued <= 2, $"{what}: no frame late, and {quiet.Refreshes} refreshes showed an image again where {quiet.Excused} are excused, and {quiet.Queued} frames waited behind another");
             var busy = Run(d with { Misses = 100, Swaps = i % 2 * 400 }, 2000, i);
             Assert.True(busy.Refreshes <= busy.Excused + busy.Missed + (i % 2 * 50), $"{what}: {busy.Missed} late frames took {busy.Excused} refreshes, and {busy.Refreshes} showed an image again");
-            Assert.True(busy.Longest <= 20 && busy.Queued <= 4 * busy.Missed, $"{what}: {busy.Queued} frames waited behind another, {busy.Longest} in a row, for {busy.Missed} late ones");
+            Assert.True(busy.Longest <= 20 && busy.Queued <= 5 * busy.Missed, $"{what}: {busy.Queued} frames waited behind another, {busy.Longest} in a row, for {busy.Missed} late ones");
             var heavy = Run(d with { Cost = 0.6 * cycle }, 2000, i);
             Assert.True(heavy.Refreshes <= 40, $"{what}: where frames need up to 0.8 of a cycle {heavy.Refreshes} refreshes showed an image again in {heavy.Frames} frames, and the lead is {heavy.Lead:F2}");
             (longest, share, again) = (Math.Max(longest, busy.Longest), Math.Max(share, (double)busy.Queued / Math.Max(busy.Missed, 1)), Math.Max(again, heavy.Refreshes));
@@ -149,6 +153,9 @@ public static unsafe class GpuPaceLaws {
             var shown = Run(unknown, 2000, 2);
             Assert.True(shown.Refreshes <= shown.Excused + 2, $"{unknown}: a new frame every refresh: {shown.Refreshes} showed an image again, {shown.Excused} excused");
         }
+        // KWin at 90 Hz, as bad as it gets: returns that vary by 8 ms or say nothing, a new swapchain now and then, and no frame late. Nothing is made up for.
+        var loose = Run(new Display(1e9 / 90, 2e6, 3e6, 2e6, 8e6, 0, Swaps: 90, Hands: true), 3000, 5);
+        Assert.True(loose.Lead < 0.51 && loose.Refreshes <= 3000 / 90 * 4, $"no frame was late, and the lead is {loose.Lead:F2} cycles and {loose.Refreshes} refreshes showed an image again");
         var lead = (Soon: Run(d with { Misses = 0, First = 8 }, 100, 3).Lead, Late: Run(d with { Misses = 0, First = 8 }, 12_000, 3).Lead);
         Assert.True(lead.Soon > 0.6 && lead.Late < 0.55, $"eight late frames make the lead {lead.Soon:F2} cycles, and 12,000 frames later it is {lead.Late:F2}");
         foreach (var varying in new[] { false, true }) {

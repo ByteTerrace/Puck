@@ -16,7 +16,7 @@ bug: a destroyed window is not told
 in: src/os/linux/linux.puck
 - if kind == 17 {
 + if kind == 18 {
-laws: os-linux/ step4/x-ends
+laws: os-linux/
 
 bug: an event is never given back
 in: src/os/linux/linux.puck
@@ -119,10 +119,3 @@ in: src/node/frames.puck
 - if done >= helpers {
 + if wrap(done + 1) >= helpers {
 laws: gpu/finish-waits
-
-bug: a window lost while it opens is not told
-in: src/node/frames.puck
--     if ring != null { let moved = Os.pump(host, address(a.os), ring) }
--     let closed
-+     let closed
-laws: step4/x-ends

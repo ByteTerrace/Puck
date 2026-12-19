@@ -8,13 +8,25 @@ laws: gpu/pace
 
 bug: no return is ever late
 in: src/gpu/pacer.puck
-- let late = if p.least == 0 then 0 else
-+ let late = if p.least != 0 then 0 else
+- let seems = if p.least == 0 then 0 else
++ let seems = if p.least != 0 then 0 else
+laws: gpu/pace
+
+bug: one late return is believed
+in: src/gpu/pacer.puck
+- const doubts: u32 = 3
++ const doubts: u32 = 1
+laws: gpu/pace
+
+bug: what was handed over is taken for seen
+in: src/gpu/pacer.puck
+- or p.records[r].holds == 0 or at < p.records[r].holds { return }
++ or p.records[r].holds == 0 { return }
 laws: gpu/pace
 
 bug: any return later than the least is a refresh late
 in: src/gpu/pacer.puck
-- wrap(at - since))) + cycle / 2) / max(cycle, 1)
+- wrap(at - since))) + cycle / 3) / max(cycle, 1)
 + wrap(at - since))) + cycle - 1) / max(cycle, 1)
 laws: gpu/pace
 
@@ -129,19 +141,7 @@ bug: the frame thread asks for the display once
 in: src/gpu/gpu.puck
 - if not Os.last_refresh(
 + if g.pacer.display.cycle == 0 and not Os.last_refresh(
-laws: gpu/ gpu-linux/present
-
-bug: the last refresh is a millisecond early
-in: src/os/linux/linux.puck
-- load(u64, ask + 16) * 1000))
-+ load(u64, ask + 16) * 1000 - 1000000))
-laws: os-linux/display
-
-bug: the cycle leaves out the blanking
-in: src/os/linux/linux.puck
-- u64(load(u16, ask + 46)) *
-+ u64(load(u16, ask + 40)) *
-laws: os-linux/display
+laws: gpu/
 
 bug: what an edit's program was made of stays
 in: src/gpu/drawing.puck

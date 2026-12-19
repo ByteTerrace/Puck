@@ -292,7 +292,7 @@ public static partial class StubLaws {
         return fault;
     }
 
-    // The workload of gpu-linux/resource-barriers with the compiled slice's own shaders.
+    // A workload of copies and barriers with the compiled slice's own shaders.
     static FrameProgram WithResource(FrameProgram slice) {
         var draw = slice.Passes[0];
         var constants = new ByteWriter();
