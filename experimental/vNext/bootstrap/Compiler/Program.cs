@@ -13,16 +13,18 @@ public static class Program {
         puckc serve <path>... [--out <dir>]       stay, watch the sources, and compose on every save
         puckc link <path>... --platform <p>       link the module with an entry, and what it imports, into a program for
                      [--out <file>]               windows or linux
+                     [--subsystem gui|console]    a windows program's kind; console unless given
         A path is a .puck file or a directory of them; <dir> is 'out' unless given.
         """;
 
     public static int Main(string[] args) {
         var paths = new List<string>();
-        var (output, platform, fix, json) = ("out", "", false, false);
+        var (output, platform, subsystem, fix, json) = ("out", "", "", false, false);
         for (var i = 1; i < args.Length; i++) {
             switch (args[i]) {
                 case "--out" when i + 1 < args.Length: output = args[++i]; break;
                 case "--platform" when args[0] == "link" && i + 1 < args.Length: platform = args[++i]; break;
+                case "--subsystem" when args[0] == "link" && i + 1 < args.Length: subsystem = args[++i]; break;
                 case "--fix" when args[0] == "check": fix = true; break;
                 case "--json" when args[0] == "check": json = true; break;
                 case var option when option.StartsWith("--", StringComparison.Ordinal):
@@ -33,6 +35,10 @@ public static class Program {
         }
         if (args.Length == 0 || args[0] is not ("check" or "build" or "compose" or "serve" or "link") || paths.Count == 0 || (args[0] == "link" && platform is not ("windows" or "linux"))) {
             Console.Error.WriteLine(Usage);
+            return 2;
+        }
+        if (subsystem != "" && (platform != "windows" || subsystem is not ("gui" or "console"))) {
+            Console.Error.WriteLine(platform != "windows" ? $"puckc: --subsystem is for --platform windows; a {platform} program has none, so leave it out" : $"puckc: --subsystem is gui or console, not '{subsystem}'");
             return 2;
         }
         if (paths.FirstOrDefault(p => !File.Exists(p) && !Directory.Exists(p)) is { } missing) {
@@ -49,14 +55,14 @@ public static class Program {
                 new Serve(paths, output, Console.WriteLine).Run(stop.Token);
                 return 0;
             }
-            return Compile(args[0], paths, output, platform, fix, json);
+            return Compile(args[0], paths, output, platform, subsystem == "gui" ? PeSubsystem.WindowsGui : PeSubsystem.WindowsConsole, fix, json);
         } catch (Exception r) when (r is Formats.Refusal or IOException) {
             Console.Error.WriteLine($"puckc: {r.Message}");
             return 1;
         }
     }
 
-    static int Compile(string verb, List<string> paths, string output, string platform, bool fix, bool json) {
+    static int Compile(string verb, List<string> paths, string output, string platform, PeSubsystem subsystem, bool fix, bool json) {
         var files = Files.Find(paths);
         var root = Files.Root(files);
         var sources = files.Select(f => Files.Read(root, f)).ToList();
@@ -64,7 +70,7 @@ public static class Program {
             return Check(sources, root, fix, json);
         }
         if (verb == "link") {
-            return Link(sources, platform == "windows" ? ExecutablePlatform.Windows : ExecutablePlatform.Linux, output == "out" ? null : output);
+            return Link(sources, platform == "windows" ? ExecutablePlatform.Windows : ExecutablePlatform.Linux, subsystem, output == "out" ? null : output);
         }
         var session = Files.Resume(output);
         var result = session.Compile(sources, verb == "compose");
@@ -86,7 +92,7 @@ public static class Program {
         return 0;
     }
 
-    static int Link(List<Source> sources, ExecutablePlatform platform, string? output) {
+    static int Link(List<Source> sources, ExecutablePlatform platform, PeSubsystem subsystem, string? output) {
         var result = new Session().Compile(sources, false);
         if (!result.Succeeded) {
             return Report(result.Diagnostics, false);
@@ -97,7 +103,7 @@ public static class Program {
             return 1;
         }
         try {
-            var image = Builder.Executable(programs[0], result.Modules, platform);
+            var image = Builder.Executable(programs[0], result.Modules, platform) with { Subsystem = subsystem };
             var windows = platform == ExecutablePlatform.Windows;
             var bytes = windows ? PeWriter.Write(image) : ElfWriter.Write(image);
             var path = output ?? (windows ? programs[0].Name + ".exe" : programs[0].Name);

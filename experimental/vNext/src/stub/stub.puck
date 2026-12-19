@@ -428,6 +428,8 @@ fn sort_worlds(worlds: ptr, n: u32) {
 }
 
 // Maps the plan (given as bytes, or by its name in the store), runs it, and follows swaps; gives the process's exit code.
+// A swap (run gave 1) closes the gates and waits for every worker to park (Host.swap_begin), maps the plan host.next
+// named, makes it the one that runs (Host.swap_end) and only then unmaps the old one.
 fn launch(root: ptr, given: ptr, manifest: ptr, named: ptr, sequence: u64, first_reason: u32, worlds: ptr, n: u32) -> u32 {
   let host = Host.table(root)
   if u64(host) == 0 {
@@ -437,6 +439,7 @@ fn launch(root: ptr, given: ptr, manifest: ptr, named: ptr, sequence: u64, first
   let current = stack(32)
   if u64(named) != 0 { Bytes.copy(current, named, 32) }
   var arena = null
+  var retiring = null
   var reason = first_reason
   for ordinal in 0..4294967295 bound 4294967295 {
     let view = stack(8)
@@ -468,28 +471,36 @@ fn launch(root: ptr, given: ptr, manifest: ptr, named: ptr, sequence: u64, first
       return 1
     }
     if u64(arena) == 0 { arena = Os.reserve(u64(max(Plan.arena_size(bytes), 64))) }
-    if u64(given) == 0 or ordinal > 0 {
+    let plain = u64(given) != 0 and ordinal == 0
+    if not plain {
       if Plan.entry_offset(bytes) >= max(Plan.arena_size(bytes), 64) {
         say("refused: the entry block lies outside the arena\n")
         return 1
       }
     }
-    let entry_code = if u64(given) != 0 and ordinal == 0 then 0 else Plan.entry_code(bytes)
+    let entry_code = if plain then 0 else Plan.entry_code(bytes)
     let target = Map.export_address(load(ptr, mapping), entry_code, Plan.run_ordinal(bytes))
     if u64(target) == 0 {
       say("refused: the entry block's image has no run export\n")
       return 1
     }
-    let record = boot(manifest, sequence, if u64(given) != 0 and ordinal == 0 then null else current, Plan.run_ordinal(bytes), reason, worlds, n)
+    let block = arena + u64(if plain then 0 else Plan.entry_offset(bytes))
+    if ordinal == 0 {
+      Host.begin(load(ptr, mapping), entry_code, block)
+    } else {
+      Host.swap_end(load(ptr, mapping), entry_code, block)
+      Map.unmap(retiring)
+    }
+    retiring = load(ptr, mapping)
+    let record = boot(manifest, sequence, if plain then null else current, Plan.run_ordinal(bytes), reason, worlds, n)
     if u64(record) == 0 {
       say("refused: the boot record's pages\n")
       return 1
     }
-    let block = if u64(given) != 0 and ordinal == 0 then 0 else Plan.entry_offset(bytes)
-    let result = run(target, host, arena + u64(block), record)
+    let result = run(target, host, block, record)
     Os.release(record)
-    Map.unmap(load(ptr, mapping))
     if result != 1 { return result }
+    Host.swap_begin()
     Bytes.copy(current, Host.next_plan(), 32)
     reason = 3
   }

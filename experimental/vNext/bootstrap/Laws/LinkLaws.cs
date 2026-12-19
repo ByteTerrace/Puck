@@ -1,0 +1,67 @@
+using System.Diagnostics;
+using System.Reflection.PortableExecutable;
+
+namespace Puck.Laws;
+
+/// <summary><c>puckc link</c>'s own options, through its command line.</summary>
+public static class LinkLaws {
+    static (int Exit, string Error) Run(params string[] args) {
+        var (stdout, stderr) = (Console.Out, Console.Error);
+        using var error = new StringWriter();
+        try {
+            Console.SetOut(TextWriter.Null);
+            Console.SetError(error);
+            return (Compiler.Program.Main(args), error.ToString().ReplaceLineEndings("\n"));
+        } finally {
+            Console.SetOut(stdout);
+            Console.SetError(stderr);
+        }
+    }
+
+    /// <summary>
+    /// A Windows program is a console one unless <c>--subsystem gui</c> says otherwise (the stub, spec/release.md §5), read back
+    /// by the SDK's own reader; the choice changes that field alone, and elsewhere there is none to make.
+    /// </summary>
+    [Law("products/link-subsystem")]
+    public static void SubsystemOption() {
+        var folder = Directory.CreateTempSubdirectory("puckc-link-");
+        try {
+            var source = Path.Combine(folder.FullName, "quit.puck");
+            File.WriteAllText(source, "module Quit\nentry(start: ptr) -> u32 { return 7 }\n");
+            byte[] Linked(string name, Subsystem expected, params string[] option) {
+                var path = Path.Combine(folder.FullName, name);
+                Assert.Equal((0, ""), Run(["link", source, "--platform", "windows", "--out", path, .. option]), $"puckc link {string.Join(' ', option)}");
+                using (var reader = new PEReader(File.OpenRead(path))) {
+                    Assert.Equal(expected, reader.PEHeaders.PEHeader!.Subsystem, $"the subsystem of puckc link {string.Join(' ', option)}");
+                }
+                if (OperatingSystem.IsWindows()) {
+                    using var p = Process.Start(new ProcessStartInfo(path) { UseShellExecute = false, CreateNoWindow = true })!;
+                    if (!p.WaitForExit(10_000)) {
+                        p.Kill();
+                        throw new LawFailure($"{name} did not exit");
+                    }
+                    Assert.Equal(7, p.ExitCode, $"{name} runs");
+                }
+                return File.ReadAllBytes(path);
+            }
+            var plain = Linked("plain.exe", Subsystem.WindowsCui);
+            Assert.Bytes(plain, Linked("console.exe", Subsystem.WindowsCui, "--subsystem", "console"), "console is what it is without the option");
+            var gui = Linked("gui.exe", Subsystem.WindowsGui, "--subsystem", "gui");
+            Assert.Equal((plain.Length, 1), (gui.Length, plain.Zip(gui).Count(b => b.First != b.Second)), "only the subsystem differs");
+
+            var elf = Path.Combine(folder.FullName, "quit");
+            foreach (var (args, says) in new (string[], string)[] {
+                (["--platform", "linux", "--subsystem", "gui"], "--subsystem is for --platform windows"),
+                (["--platform", "linux", "--subsystem", "console"], "--subsystem is for --platform windows"),
+                (["--platform", "windows", "--subsystem", "efi"], "--subsystem is gui or console, not 'efi'"),
+            }) {
+                var (exit, error) = Run(["link", source, "--out", elf, .. args]);
+                Assert.True(exit == 2 && error.StartsWith($"puckc: {says}", StringComparison.Ordinal), $"puckc link {string.Join(' ', args)} exits {exit} and says: {error}");
+                Assert.True(!File.Exists(elf), "and writes nothing");
+            }
+            Assert.Equal(2, Run("check", source, "--subsystem", "gui").Exit, "only link takes it");
+        } finally {
+            folder.Delete(true);
+        }
+    }
+}
