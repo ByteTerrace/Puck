@@ -168,13 +168,13 @@ public static partial class StubLaws {
         }
 
         /// <summary>A release after the one before: the other stub or the same, and any of the three worlds' families. One with the other stub may be bad: its node never calls itself healthy.</summary>
-        void Publish() {
+        void Publish(bool trial = false) {
             if (head > runs && !spent && (may || doubt)) {
                 between.Add(head);
             }
             var before = head == 0 ? "ab"[random.Next(2)] : versions[runs].Stub;
-            var stub = random.Next(3) == 0 ? before : before == 'a' ? 'b' : 'a';
-            var good = head == 0 || stub == before || doubt || may || random.Next(4) > 0;
+            var stub = !trial && random.Next(3) == 0 ? before : before == 'a' ? 'b' : 'a';
+            var good = trial || head == 0 || stub == before || doubt || may || random.Next(4) > 0;
             var families = worlds.Keys.Where(_ => random.Next(2) == 0).DefaultIfEmpty("slice").ToArray();
             versions.Add(new(stub, good, families));
             var k = ++head;
@@ -220,9 +220,11 @@ public static partial class StubLaws {
                     await Launch($"{who}{(random.Next(6) == 0 && who != 's' ? $"w{random.Next(1, 5)}" : $"{"khfd"[random.Next(4)]}{1 + (int)(70 * Math.Pow(random.NextDouble(), 2))}")}");
                     break;
                 case "a start that fails":
-                    Publish();
-                    for (var again = random.Next(1, 3); again > 0; again--) {
-                        await Launch($"s{"xq"[random.Next(2)]}{random.Next(1, 3)}");
+                    await Launch();
+                    Publish(trial: true);
+                    await Launch($"s{"xq"[random.Next(2)]}2");              // the first start is the active stub's, which stages the trial
+                    if (random.Next(2) == 0) {
+                        await Launch($"s{"xq"[random.Next(2)]}1");
                     }
                     await Launch();
                     break;
@@ -292,10 +294,14 @@ public static partial class StubLaws {
                     var theirs = worlds.Values.Where(w => w.Id is not null && random.Next(3) > 0).ToList();
                     var holders = theirs.Select(w => new FileStream(Path.Combine(store, "worlds", w.Id!), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None)).ToList();
                     var ran = await RunFaulty("none", store, channel.At);
+                    var none = ran.Exit == 3;
                     holders.ForEach(h => h.Dispose());
                     Assert.True(Lines(ran).All(l => theirs.All(w => w.Id != l.Id)), $"{told}: what another copy runs is not played; {ran.Output}");
                     Assert.True(ran.Exit == 0 || (ran.Exit == 3 && Lines(ran).Count == 0), $"{told}: exit {ran.Exit}: {ran.Output}");
-                    Judge(ran, online: true, disturbed: true, null, harmless: ran.Exit == 3);
+                    Judge(ran, online: true, disturbed: true, null, harmless: none);
+                    if (none) {
+                        await Launch();
+                    }
                     break;
                 }
                 case "another copy in a download": {
