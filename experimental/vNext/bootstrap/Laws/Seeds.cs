@@ -85,7 +85,6 @@ public static class Seeds {
                     console.WriteLine($"FAIL {s.Name}: {f.Message}");
                 } finally {
                     Console.SetOut(console);
-                    quiet.GetStringBuilder().Clear();
                 }
             }
             if (clock.Elapsed.TotalMinutes >= told + 1 || clock.Elapsed.TotalMinutes >= most) {

@@ -402,8 +402,8 @@ public static partial class FrontLaws {
         var file = Path.GetTempFileName();
         try {
             File.WriteAllText(file, "module M state { height: fixed = 0 } tick { height = hieght + strength }");
-            var (exit, output, error) = LinkLaws.Puckc("check", file, "--json", "--fix");
-            Assert.Equal(1, exit, $"a stand-in remains: {error}");
+            var (exit, output, stderr) = LinkLaws.Puckc("check", file, "--json", "--fix");
+            Assert.Equal(1, exit, $"a stand-in remains: {stderr}");
             using var json = System.Text.Json.JsonDocument.Parse(output);
             var error = json.RootElement;
             Assert.Equal("N001", error.GetProperty("code").GetString(), "unknown name");
