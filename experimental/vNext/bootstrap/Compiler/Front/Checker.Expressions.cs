@@ -742,7 +742,7 @@ public sealed partial class Checker {
                 Turned(inner, Uses.Addresses);
                 return seen.Type.Writes ? passed.Type is Ty.View ? passed : View(seen.Type, After(seen.First, seen.At), seen.Length) : Bad("N011", s.Span, $"{seen.Type} only reads; leave out the '&'", Replace(s.Span, inner.Text));
             }
-            if (InMemory(inner) && passed is MemoryRead { Type: Ty.Record target } place) {
+            if ((InMemory(inner) || RootOf(inner).Kind == SyntaxKind.Invoke) && passed is MemoryRead { Type: Ty.Record target } place) {
                 if (place.Only) {
                     return Bad("N011", s.Span, $"'{inner.Text}' was reached through a view that only reads, and a reference writes", Stand(s.Span, inner.Text));
                 }
@@ -846,7 +846,7 @@ public sealed partial class Checker {
         if (a.Type.IsUnknown || b.Type.IsUnknown) {
             return UnknownValue;
         }
-        if (Entire(a) is not null && cmp is (Cmp.Eq or Cmp.Ne)) {
+        if (Lies(a) && cmp is (Cmp.Eq or Cmp.Ne)) {
             return Alike(cmp == Cmp.Eq, a, b, s);
         }
         if (a.Type != b.Type) {

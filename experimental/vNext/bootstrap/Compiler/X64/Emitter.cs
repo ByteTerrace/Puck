@@ -1258,19 +1258,11 @@ public sealed partial class Emitter {
             a.Test(Rax, Rax);
             a.Jump(Cc.Sign, over);
         }
-        var keep = a.NewLabel();
-        var up = a.NewLabel();
-        a.Arith(Alu.Add, Rdx, Rdx);                    // twice the remainder: under 2^64, since y's magnitude is at most 2^63
-        a.Arith(Alu.Cmp, Rdx, R11);
-        a.Jump(Cc.Below, keep);
-        a.Jump(Cc.Above, up);
-        a.Move(Rdx, Rax);
-        a.And32(Rdx, 1);
-        a.Arith(Alu.Add, Rax, Rdx);
-        a.Jump(keep);
-        a.Bind(up);
-        a.Arith(Alu.Add, Rax, 1);
-        a.Bind(keep);
+        // Up where twice the remainder, and one more when the quotient is odd, is past y's magnitude. It is under 2^64, since that is at most 2^63.
+        a.BitTest(Rax, 0);
+        a.Arith(Alu.Adc, Rdx, Rdx);
+        a.Arith(Alu.Cmp, R11, Rdx);
+        a.Arith(Alu.Adc, Rax, 0);
         if (narrow) {
             a.Move(Rdx, int.MaxValue);
             a.Arith(Alu.Cmp, Rax, Rdx);

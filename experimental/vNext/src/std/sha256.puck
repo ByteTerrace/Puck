@@ -1,6 +1,6 @@
 /// SHA-256 (FIPS 180-4): `hash` for bytes that lie together, or `begin`, `update` and `finish` for those that come in
 /// pieces.
-raw module Sha256
+module Sha256
 import Cpu
 import Views
 
@@ -93,7 +93,7 @@ export fn by_instruction(words: &[u32; 8], data: [u8]) -> [u8] {
     let first = feba
     let second = hgdc
     for i in 0..16 {
-      let part = wrap(w0 + load(u32x4, address(k) + u64(i) * 16))
+      let part = wrap(w0 + load(u32x4, k[i * 4..]))
       let middle = sha256_rnds2(hgdc = hgdc, feba = feba, words = part)
       feba = sha256_rnds2(hgdc = feba, feba = middle, words = (part.z, part.w, part.z, part.w))
       hgdc = middle
