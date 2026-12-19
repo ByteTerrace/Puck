@@ -1,0 +1,73 @@
+# Functions into a text, an image or a program (bootstrap/Compiler/X64/Linker.cs, bootstrap/Executables).
+
+bug: a call inside the text lands four bytes off
+in: bootstrap/Compiler/X64/Linker.cs
+- offsets[x.Target.Name] - x.Next);
++ offsets[x.Target.Name] - x.At);
+laws: x86/ products/
+
+bug: a table's wide elements are written short
+in: bootstrap/Compiler/X64/Linker.cs
+- BitConverter.GetBytes(v).AsSpan(0, Selector.Size(t.Element.Kind))
++ BitConverter.GetBytes(v).AsSpan(0, Math.Min(8, Selector.Size(t.Element.Kind)))
+laws: x86/
+
+bug: tables are not aligned
+in: bootstrap/Compiler/X64/Linker.cs
+- while (tables.Count % 16 != 0) {
++ while (tables.Count % 4 != 0) {
+laws: x86/ products/
+
+bug: a cell's slot is the platform slot before it
+in: bootstrap/Compiler/X64/Linker.cs
+- _ => bindingRva + 8 * (uint)(code.Imports.Count + platformSlots.Count + code.Cells
++ _ => bindingRva + 8 * (uint)(code.Imports.Count + code.Cells
+laws: x86/ products/ foreign-c/ stub/
+
+bug: the two platforms' thunks change places
+in: bootstrap/Compiler/X64/Linker.cs
+- (uint)code.Function(Thunks.Outbound(c.On(Convention.SysV)).Name).Offset, (uint)code.Function(Thunks.Outbound(c.On(Convention.Win64)).Name).Offset
++ (uint)code.Function(Thunks.Outbound(c.On(Convention.Win64)).Name).Offset, (uint)code.Function(Thunks.Outbound(c.On(Convention.SysV)).Name).Offset
+laws: foreign-c/ products/ x86/
+
+bug: a deep callee's stack is not counted
+in: bootstrap/Compiler/X64/Linker.cs
+- .Select(StackOf).DefaultIfEmpty(0UL).Max();
++ .Select(StackOf).DefaultIfEmpty(0UL).Min();
+laws: x86/ products/
+
+bug: two imports of one symbol share the slot of another library's
+in: bootstrap/Compiler/X64/Linker.cs
+- new ExecutableImport(e.Library.ToLowerInvariant(), e.Symbol) : import;
++ new ExecutableImport("", e.Symbol) : import;
+laws: front/ products/ pe/ elf/
+
+bug: a module's own names win over its imports' in a program
+in: bootstrap/Compiler/X64/Linker.cs
+- string Symbol(string name) => exports.GetValueOrDefault(name) ?? Named(name);
++ string Symbol(string name) => Named(name);
+laws: products/ std/ x86/
+
+bug: an unwind row ends a byte late
+in: bootstrap/Compiler/X64/Linker.cs
+- constants.U32(framed[i].Offset).U32(framed[i].Offset + framed[i].Size)
++ constants.U32(framed[i].Offset).U32(framed[i].Offset + framed[i].Size + 1)
+laws: x86/ products/ image/ stub/
+
+bug: an export names the function after it
+in: bootstrap/Compiler/X64/Linker.cs
+- new PkmExport((uint)i, (uint)f.Offset, (uint)f.Size, e.Signature.Hash)
++ new PkmExport((uint)i, (uint)f.Offset + 16, (uint)f.Size, e.Signature.Hash)
+laws: x86/ products/ image/ stub/
+
+bug: a table an importer took by value is named for the importer
+in: bootstrap/Compiler/X64/Linker.cs
+- string Shared(string table) => table.Contains('.', StringComparison.Ordinal) ? table : Named(table);
++ string Shared(string table) => Named(table);
+laws: types/ products/ x86/
+
+bug: modules linked into one program each keep a copy of a shared table
+in: bootstrap/Compiler/X64/Linker.cs
+- own.SelectMany(m => m.Tables).DistinctBy(t => t.Name).ToArray()
++ own.SelectMany(m => m.Tables).ToArray()
+laws: types/ products/ x86/

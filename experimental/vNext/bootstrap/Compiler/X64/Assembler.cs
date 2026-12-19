@@ -18,15 +18,15 @@ public enum SymbolKind : byte { Function, Table, Import, Cell }
 public readonly record struct Symbol(SymbolKind Kind, string Name);
 
 /// <summary>
-/// An address: <c>[base + index × scale + disp]</c>, or a symbol by <c>rip</c>. There is no absolute form, so code
-/// cannot hold an address (spec/image.md §3).
+/// An address: <c>[base + index × scale + disp]</c>, or a place <c>disp</c> past a symbol by <c>rip</c>. There is no absolute form,
+/// so code cannot hold an address (spec/image.md §3).
 /// </summary>
 public readonly record struct Mem(Gpr Base, int Disp, Gpr? Index = null, byte Scale = 1, Symbol? Symbol = null) {
     public static Mem Of(Symbol s) => new(Gpr.Rax, 0, null, 1, s);
 }
 
-/// <summary>A 32-bit displacement to patch once the sections are placed: at <see cref="At"/>, counted from <see cref="Next"/>.</summary>
-public readonly record struct Fixup(int At, int Next, Symbol Target);
+/// <summary>A 32-bit displacement to patch once the sections are placed: at <see cref="At"/>, counted from <see cref="Next"/>, to the byte <see cref="Past"/> into the target.</summary>
+public readonly record struct Fixup(int At, int Next, Symbol Target, int Past = 0);
 
 public readonly record struct Label(int Id);
 
@@ -40,8 +40,12 @@ public sealed class Assembler {
     readonly List<byte> code = [];
     readonly List<Fixup> fixups = [];
     readonly List<int> labels = [];
-    /// <summary>Branches in order: where the bytes so far stand, the condition (null: jmp), and the target.</summary>
+    /// <summary>
+    /// What has no size yet, in order: where the bytes so far stand, and a branch's condition (null: jmp) and target; or, with no target,
+    /// the room up to the next 16-byte line.
+    /// </summary>
     readonly List<(int At, Cc? Condition, int Target)> branches = [];
+    const int ToLine = -1;
 
     /// <summary>Bytes so far, without the branches, whose size is not yet known.</summary>
     public int Position => code.Count;
@@ -58,6 +62,9 @@ public sealed class Assembler {
         labels[l.Id] = code.Count;
         branchesBefore[l.Id] = branches.Count;
     }
+
+    /// <summary>What follows begins on a 16-byte line, as a function does: where a loop starts is how well the processor fetches all of it.</summary>
+    public void Align() => branches.Add((code.Count, null, ToLine));
 
     public void Jump(Label l) => branches.Add((code.Count, null, l.Id));
     public void Jump(Cc c, Label l) => branches.Add((code.Count, c, l.Id));
@@ -88,7 +95,7 @@ public sealed class Assembler {
         reg = (reg & 7) << 3;
         if (m.Symbol is { } s) {
             Byte(reg | 5);
-            fixups.Add(new Fixup(code.Count, code.Count + 4 + trailing, s));
+            fixups.Add(new Fixup(code.Count, code.Count + 4 + trailing, s, m.Disp));
             Int32(0);
             return;
         }
@@ -240,9 +247,10 @@ public sealed class Assembler {
         }
     }
 
-    public void Arith(Alu op, Mem d, int v) {
-        var small = v is >= -128 and <= 127;
-        Op(0, true, 0, small ? 0x83 : 0x81, (int)op, d, small ? 1 : 4);
+    /// <summary>A word of 1, 4 or 8 bytes in memory op= a constant, which an 8-byte one takes extended from 32 bits; a compare only reads it.</summary>
+    public void Arith(Alu op, Mem d, int v, int size = 8) {
+        var small = size == 1 || v is >= -128 and <= 127;
+        Op(0, size == 8, 0, size == 1 ? 0x80 : small ? 0x83 : 0x81, (int)op, d, small ? 1 : 4);
         if (small) {
             Byte(v);
         } else {
@@ -250,14 +258,47 @@ public sealed class Assembler {
         }
     }
 
+    /// <summary>The same with a register.</summary>
+    public void Arith(Alu op, Mem d, Gpr s, int size) => Op(0, size == 8, 0, (int)op << 3 | (size == 1 ? 0 : 1), (int)s, d, 0, size == 1 && s >= Gpr.Rsp);
+
     public void And32(Gpr d, int v) => Arith(Alu.And, d, v, wide: false);
 
-    public void Test(Gpr a, Gpr b) => Op(0, true, 0, 0x85, (int)b, a);
+    public void Test(Gpr a, Gpr b, bool wide = true) => Op(0, wide, 0, 0x85, (int)b, a);
+    public void Test(Mem a, Gpr b, int size) => Op(0, size == 8, 0, size == 1 ? 0x84 : 0x85, (int)b, a, 0, size == 1 && b >= Gpr.Rsp);
+
+    /// <summary>The bits a word in memory shares with a constant, which an 8-byte word takes extended from 32 bits.</summary>
+    public void Test(Mem a, int bits, int size) {
+        Op(0, size == 8, 0, size == 1 ? 0xF6 : 0xF7, 0, a, size == 1 ? 1 : 4);
+        if (size == 1) {
+            Byte(bits);
+        } else {
+            Int32(bits);
+        }
+    }
+
+    /// <summary>The same of a register: its low byte, its low half, or all of it with the constant extended.</summary>
+    public void Test(Gpr a, int bits, int size) {
+        Op(0, size == 8, 0, size == 1 ? 0xF6 : 0xF7, 0, a, size == 1 && a >= Gpr.Rsp);
+        if (size == 1) {
+            Byte(bits);
+        } else {
+            Int32(bits);
+        }
+    }
     /// <summary>Reads four bytes and sets flags: a stack probe's touch.</summary>
     public void Touch(Mem m) => Op(0, false, 0, 0x85, 0, m);
     public void Zero(Gpr d) => Op(0, false, 0, 0x33, (int)d, d);
     public void Multiply(Gpr d, Gpr s, bool wide = true) => Op(0, wide, 1, 0xAF, (int)d, s);
     public void Multiply(Gpr d, Mem s, bool wide = true) => Op(0, wide, 1, 0xAF, (int)d, s);
+    public void Multiply(Gpr d, Gpr s, int v, bool wide = true) {
+        var small = v is >= -128 and <= 127;
+        Op(0, wide, 0, small ? 0x6B : 0x69, (int)d, s);
+        if (small) {
+            Byte(v);
+        } else {
+            Int32(v);
+        }
+    }
     /// <summary>rdx:rax = rax × s.</summary>
     public void MultiplyWide(Gpr s, bool signed) => Op(0, true, 0, 0xF7, signed ? 5 : 4, s);
     public void MultiplyWide(Mem s, bool signed) => Op(0, true, 0, 0xF7, signed ? 5 : 4, s);
@@ -273,18 +314,18 @@ public sealed class Assembler {
         Byte(0x99);
     }
 
-    public void Shifted(Shift op, Gpr d, int count) {
+    public void Shifted(Shift op, Gpr d, int count, bool wide = true) {
         if (count != 0) {
-            Op(0, true, 0, 0xC1, (int)op, d);
+            Op(0, wide, 0, 0xC1, (int)op, d);
             Byte(count);
         }
     }
 
     /// <summary>Shifts by a register without touching flags or rcx (BMI2: shlx, shrx, sarx).</summary>
-    public void Shifted(Shift op, Gpr d, Gpr s, Gpr count) {
+    public void Shifted(Shift op, Gpr d, Gpr s, Gpr count, bool wide = true) {
         Byte(0xC4);
         Byte((d < Gpr.R8 ? 0x80 : 0) | 0x40 | (s < Gpr.R8 ? 0x20 : 0) | 2);
-        Byte(0x80 | (~(int)count & 15) << 3 | op switch { Shift.Left => 1, Shift.Right => 3, _ => 2 });
+        Byte((wide ? 0x80 : 0) | (~(int)count & 15) << 3 | op switch { Shift.Left => 1, Shift.Right => 3, _ => 2 });
         Byte(0xF7);
         Direct((int)d, (int)s);
     }
@@ -308,6 +349,14 @@ public sealed class Assembler {
         Byte(0x80 | (~(int)low & 15) << 3 | 3);
         Byte(0xF6);
         Direct((int)high, (int)s);
+    }
+
+    public void MultiplyWide(Gpr high, Gpr low, Mem s) {
+        Byte(0xC4);
+        Byte((high < Gpr.R8 ? 0x80 : 0) | (s.Index is null or < Gpr.R8 ? 0x40 : 0) | (s.Symbol is not null || s.Base < Gpr.R8 ? 0x20 : 0) | 2);
+        Byte(0x80 | (~(int)low & 15) << 3 | 3);
+        Byte(0xF6);
+        Address((int)high, s);
     }
 
     /// <summary>The zeros above a word's highest one, its width for zero (lzcnt).</summary>
@@ -425,18 +474,24 @@ public sealed class Assembler {
 
     // ---- layout
 
+    /// <summary>One instruction that does nothing, of 1 to 8 bytes (Intel SDM vol. 2, "NOP").</summary>
+    static readonly byte[][] Nothing = [
+        [0x90], [0x66, 0x90], [0x0F, 0x1F, 0x00], [0x0F, 0x1F, 0x40, 0x00], [0x0F, 0x1F, 0x44, 0x00, 0x00], [0x66, 0x0F, 0x1F, 0x44, 0x00, 0x00],
+        [0x0F, 0x1F, 0x80, 0x00, 0x00, 0x00, 0x00], [0x0F, 0x1F, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00],
+    ];
+
     /// <summary>Sizes the branches and gives the bytes, with the fixups moved to where their bytes now lie.</summary>
     public (byte[] Code, List<Fixup> Fixups, Func<int, int> Place) Finish() {
         var longForm = new bool[branches.Count];
         var starts = new int[branches.Count + 1];  // how many branch bytes come before branch i
-        int Size(int i) => longForm[i] ? branches[i].Condition is null ? 5 : 6 : 2;
+        int Size(int i) => branches[i].Target == ToLine ? 15 & -(branches[i].At + starts[i]) : longForm[i] ? branches[i].Condition is null ? 5 : 6 : 2;
         for (var grown = true; grown;) {
             for (var i = 0; i < branches.Count; i++) {
                 starts[i + 1] = starts[i] + Size(i);
             }
             grown = false;
             for (var i = 0; i < branches.Count; i++) {
-                if (longForm[i]) {
+                if (longForm[i] || branches[i].Target == ToLine) {
                     continue;
                 }
                 var distance = Target(i) - (branches[i].At + starts[i] + 2);
@@ -456,6 +511,12 @@ public sealed class Assembler {
             var (position, condition, _) = branches[i];
             output.AddRange(code.GetRange(at, position - at));
             at = position;
+            if (branches[i].Target == ToLine) {
+                for (var left = Size(i); left > 0; left -= Math.Min(left, 8)) {
+                    output.AddRange(Nothing[Math.Min(left, 8) - 1]);
+                }
+                continue;
+            }
             var distance = Target(i) - (output.Count + Size(i));
             if (!longForm[i]) {
                 output.Add((byte)(condition is { } c ? 0x70 | (int)c : 0xEB));
@@ -486,6 +547,6 @@ public sealed class Assembler {
             }
             return p + starts[n];
         }
-        return ([.. output], [.. fixups.Select(f => new Fixup(PlaceInside(f.At), PlaceInside(f.At) + (f.Next - f.At), f.Target))], Place);
+        return ([.. output], [.. fixups.Select(f => f with { At = PlaceInside(f.At), Next = PlaceInside(f.At) + (f.Next - f.At) })], Place);
     }
 }

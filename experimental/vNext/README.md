@@ -43,6 +43,9 @@ dotnet run --project experimental/vNext/bootstrap/Laws -c Release              #
 dotnet run --project experimental/vNext/bootstrap/Laws -c Release -- --list
 dotnet run --project experimental/vNext/bootstrap/Laws -c Release -- gpu/ spirv/ --require gpu/
 dotnet run --project experimental/vNext/bootstrap/Laws -c Release -- --write-vectors   # rewrite the generated vectors
+dotnet run --project experimental/vNext/bootstrap/Laws -c Release -- --again x86/programs 7   # a random law's programs of one seed
+dotnet run --project experimental/vNext/bootstrap/Laws -c Release -- --soak 60                # new ones for an hour; law names may follow
+dotnet run --project experimental/vNext/bootstrap/Laws -c Release -- --plant spirv/           # which small bugs the laws notice; words select
 ```
 
 Filters are case-sensitive substrings. A match on any one selects a law, once. With no filters all laws run.
@@ -68,6 +71,22 @@ Mark a costly check with `[Law("group/check", Slow = true)]` or return
 `new Law("group/check", Check, Slow: true)` from a law source. The runner executes these by default.
 `--fast` names each slow law it skips and counts skips separately from missing prerequisites.
 A required prefix overrides the skip. A selection left empty by skipping slow laws exits 1.
+
+**Seeds.** A law that tries random programs has one seed for everybody, and a second law, `<name>-new`, that takes a new seed in every run,
+prints it and, when it fails, gives the `--again` command that repeats it. `--soak` goes on with new seeds for the minutes it is given and
+ends with 1 when any round failed: something for a machine with nothing else to do.
+
+**Planting.** `--plant` takes the small bugs listed in `bootstrap/Laws/planted/`, one at a time, builds a copy of the tree with it, and says which law
+noticed. A bug that none noticed needs a law, or a line in the list that says why it changes nothing that matters (`harmless:`). It needs a clean
+tree whose laws are built, writes only under `out/plant`, and ends where the copy's libraries are not the checkout's byte for byte once
+a bug is out (`bootstrap/Laws/Planting.cs`; laws `runner/plant*`). For a run of all the lists, hold a `puck lease gpu`: some of `gpu`'s bugs show
+only in the windowed laws. It takes hours, so it is run now and then. Law `runner/planted-stand` keeps the lists true to the sources.
+
+Machine code a planted compiler made can do anything, so each build and each run of the laws under a bug is a process of its own with bounds on its
+time, its processes and what it may commit (3 GiB) and write (4 GiB); one that reaches a bound is ended, and the bug counts as noticed
+(`bootstrap/Laws/Confined.cs`). Each bug is written to `out/plant/journal-<commit>.txt`, on the disk, before it goes in, and its verdict after, so the file
+says what was in when a machine stopped. The next run at that commit goes on from there, and tries a bug that was never judged again only with `--retry`.
+`--jobs 2` tries two at once; with a display and other work on the machine, leave it at one.
 
 Each law's private memory is bounded and fails by its own name: 80 MiB above what was held when it began, and 24 left behind that no
 collection frees. A law that needs more says so beside its name (`Most`, `Keeps`) with the reason. All laws may keep 128 MiB between

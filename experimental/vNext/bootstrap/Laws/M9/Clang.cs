@@ -92,7 +92,7 @@ public sealed unsafe partial class Native {
             // The only C signatures here have full-width integer/pointer arguments. Reuse exactly
             // the same Windows or System V to Puck adapter as Native.Load on the other side.
             var count = function switch {
-                "update" => 1, "by_word" or "by_instruction" or "hash" or "fmul" => 3, "verify" => 4, _ => 2,
+                "update" => 1, "by_word" or "by_instruction" or "hash" or "fmul" or "xxh3" => 3, "verify" => 4, _ => 2,
             };
             takes.Add(function, count);
             var thunk = Thunks.MakeInbound(function, Platform, Enumerable.Repeat(AbiType.U64, count).ToArray(),

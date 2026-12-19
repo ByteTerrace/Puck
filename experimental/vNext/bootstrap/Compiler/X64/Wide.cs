@@ -169,7 +169,7 @@ static class Flags {
             return;
         }
         var uses = new int[f.IsFloat.Count];
-        foreach (var u in ops.SelectMany(o => o.Uses).Where(u => !u.IsConstant)) {
+        foreach (var u in ops.SelectMany(o => o.Uses).Where(u => u.IsRegister)) {
             uses[u.Register]++;
         }
         for (var i = 0; i < ops.Count; i++) {
@@ -182,20 +182,19 @@ static class Flags {
                 j++;
             }
             if (j < ops.Count && ops[j] is { Code: Code.Carry } next && next.Uses[2] == Operand.Reg(carried)) {
-                ops[j] = new Operation(Code.Carry, next.Defines, next.Uses[..2]) { Arith = next.Arith, ByFlag = true };
+                ops[j] = new Operation(Code.Carry, next.Defines, [.. next.Uses[..2], Operand.Const(0), .. next.Uses[3..]]) { Arith = next.Arith, ByFlag = true, Kind = Kind.U64 };
                 uses[carried]--;
             }
             if (uses[carried] == 0) {
-                ops[i] = new Operation(Code.Carry, step.Defines[..1], step.Uses) { Arith = step.Arith, ByFlag = step.ByFlag };
+                ops[i] = new Operation(Code.Carry, step.Defines[..1], step.Uses) { Arith = step.Arith, ByFlag = step.ByFlag, Kind = Kind.U64 };
             }
         }
     }
 
     /// <summary>Whether the emitter makes an operation without an instruction that writes the flags.</summary>
     static bool Keeps(Operation o) => o.Code switch {
-        Code.Load or Code.Store or Code.Moves or Code.AddressOf or Code.Table => true,
+        Code.Load or Code.Store or Code.Moves or Code.AddressOf or Code.Address => true,
         Code.MultiplyWide => o.Kind == Kind.U64,
-        Code.Advance => Emitter.ByAddress(o),
         _ => false,
     };
 }
@@ -213,7 +212,7 @@ public sealed partial class Emitter {
             carried = true;
         }
         var d = Target(o.Defines[0], Rax);
-        if (In(y, d) && !In(x, d)) {
+        if (In(y, d) && !Is(x, d)) {
             if (add) {
                 (x, y) = (y, x);
             } else {
@@ -235,7 +234,11 @@ public sealed partial class Emitter {
         var (x, y) = (o.Uses[0], o.Uses[1]);
         if (Selector.Signed(o.Kind)) {
             Into(Rax, x);
-            a.MultiplyWide(Read(y, R11), true);
+            if (y.IsMemory) {
+                a.MultiplyWide(At(y), true);
+            } else {
+                a.MultiplyWide(Read(y, R11), true);
+            }
             WritePair(o, Rax, Rdx);
             return;
         }
@@ -244,7 +247,11 @@ public sealed partial class Emitter {
         }
         Into(Rdx, x);
         var (low, high) = (Target(o.Defines[0], Rax), Target(o.Defines[1], R10));
-        a.MultiplyWide(high, low, Read(y, R11));
+        if (y.IsMemory) {
+            a.MultiplyWide(high, low, At(y));
+        } else {
+            a.MultiplyWide(high, low, Read(y, R11));
+        }
         WritePair(o, low, high);
     }
 
@@ -260,8 +267,8 @@ public sealed partial class Emitter {
                 if (o.Mode != Mode.Sat) {
                     // Each word may be made in its own register unless that still holds a word to be read.
                     var (d, e) = (Target(o.Defines[0], Rax), Target(o.Defines[1], Rdx));
-                    low = In(xh, d) || In(yh, d) || (In(yl, d) && !In(xl, d)) ? Rax : d;
-                    high = In(yh, e) && !In(xh, e) ? Rdx : e;
+                    low = In(xh, d) || In(yh, d) || (In(yl, d) && !Is(xl, d)) ? Rax : d;
+                    high = In(yh, e) && !Is(xh, e) ? Rdx : e;
                 }
                 Into(low, xl);
                 With(add ? Alu.Add : Alu.Sub, low, yl);
@@ -316,7 +323,7 @@ public sealed partial class Emitter {
         var (over, done) = (a.NewLabel(), a.NewLabel());
         a.Jump(signed ? Cc.Overflow : Cc.Below, over);
         a.Bind(done);
-        cold.Add(() => {
+        Later(() => {
             a.Bind(over);
             if (signed) {
                 a.Shifted(Shift.ArithmeticRight, Rdx, 63);
