@@ -1,0 +1,77 @@
+# Copy into bootstrap/Laws/planted for --plant. Use one ID at a time.
+# A named law's pass matters here even where another law notices.
+bug: FC01 draw only clears by withholding the present slot
+in: src/node/frames.puck
+- if load(u64, word(area, drawing_number)) == number then region else null, at, target)
++ null, at, target)
+laws: os-win/motion os-win/scheduler step4/windows step4/windows-pad step4/linux gpu-linux/switch
+
+bug: FC02 give all interpolated pushes the midpoint
+in: src/gpu/gpu.puck
+- let a = f32(min(alpha, 65536)) / 65536.0
++ let a = 0.5
+laws: gpu-win/shape gpu-linux/shape step4/replay step4/replay-silent
+
+bug: FC03 drop the clock label from each frame
+in: src/gpu/gpu.puck
+- store(u32, row + k_source, source)
++ store(u32, row + k_source, 0)
+laws: gpu-win/present gpu/scanout-good gpu/completions-pace
+
+bug: FC04 save only the first pixel time of present two
+in: src/gpu/gpu.puck
+- store(u64, row + k_seen, seen)
++ if id == 2 { store(u64, row + k_seen, seen) }
+laws: gpu-win/present
+
+bug: FC05 discard all GPU completion times
+in: src/gpu/gpu.puck
+- store(u64, row + k_done, wrap(time + load(u64, shows + d_drawn)))
++ store(u64, row + k_done, 0)
+laws: gpu-win/present
+
+bug: FC06 wait two frames back even before startup lock
+in: src/gpu/gpu.puck
+- let ago: u64 = if paced_cycle(gpu) == 0 or load(u32, gpu + pacer + p_locked) == 0 then 1 else 2
++ let ago: u64 = 2
+laws: gpu/startup-paced
+
+bug: FC07 swap the two input axes before making commands
+in: src/node/devices.puck
+- if code == 0 { pad.x = axis } else { pad.y = axis }
++ if code == 0 { pad.y = axis } else { pad.x = axis }
+laws: step4/windows-live
+
+bug: FC08 timestamp every Windows event in microseconds
+in: src/os/win/win.puck
+- store(u32, at + 12, since_open(os))
++ store(u32, at + 12, wrap(since_open(os) * 1000))
+laws: os-win/times os-win/input
+
+bug: FC09 drop every button down event while still capturing the pointer
+in: src/os/win/win.puck
+- put(os, 6, u16(n & 7), 0, if down then 1 else 0)
++ if not down { put(os, 6, u16(n & 7), 0, 0) }
+laws: os-win/buttons
+
+bug: FC10 count completions from the first interval instead of eight
+in: src/gpu/gpu.puck
+- let measured = if clock_source(gpu) == 2 and load(u32, p + p_gapped) >= 8 then in_range(load(u64, p + p_measured)) else 0
++ let measured = if clock_source(gpu) == 2 and load(u32, p + p_gapped) >= 1 then in_range(load(u64, p + p_measured)) else 0
+laws: gpu/completions-pace gpu/startup-paced
+
+bug: FC11 never check a first pixel against its own start
+in: src/gpu/gpu.puck
+- if load(u64, row + k_id) == id and at <= load(u64, row + k_start) { return 1 }
++ if load(u64, row + k_id) == id and at == 0 { return 1 }
+laws: gpu/scanout-trust
+
+bug: FC12 never dispatch the thread's other messages
+in: src/os/win/win.puck
+-     translate(load(ptr, os + translate_fn), msg)
+-     dispatch(load(ptr, os + dispatch_fn), msg)
+-   }
+-   poll_pads(os)
++   }
++   poll_pads(os)
+laws: os-win/companions
