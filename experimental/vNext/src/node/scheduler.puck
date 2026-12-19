@@ -60,6 +60,7 @@ struct World {
   candidate: Candidate
   offer: Offer
   release: [u8; 32]
+  accepted: u64    // tick the current plan began, for later releases that keep it
   prepared: [u8; 32] report: [u8; 32] reports: u32
   watched: u32     // whether a frame reads this world
   shown: u64       // number << 2 | generation: what the frame may draw
@@ -684,6 +685,7 @@ fn tend(host: Host, node: &State, w: &World, i: u32) {
   if w.candidate.state >= 2 {
     let j = min(w.candidate.generation, 2)
     let good = w.candidate.state == 2
+    if good { w.accepted = w.candidate.at }
     write_report(host, &w, address(w.generations[j].plan), good, true, w.candidate.at, address(w.candidate.reason), u64(w.candidate.reason_length))
     if not good {
       let ring = w.generations[j].ring & 1
@@ -699,6 +701,11 @@ fn tend(host: Host, node: &State, w: &World, i: u32) {
   } else if w.offer.asked != w.offer.taken {
     let running = min(w.current, 2)
     if Bytes.equal(address(w.offer.plan), address(w.generations[running].plan), 32) {
+      // A release may change another world alone. Report this plan's original activation without sealing a switch.
+      if not Bytes.equal(address(w.offer.release), address(w.release), 32) {
+        Bytes.copy(address(w.release), address(w.offer.release), 32)
+        write_report(host, &w, address(w.offer.plan), true, true, w.accepted, null, 0)
+      }
       w.offer.taken = w.offer.asked  // it runs already
       return
     }
