@@ -26,7 +26,6 @@ export struct Chain {
   height: u32
   state: State                       // live and free are the worker's to write, retiring the frame thread's
   released: u32                      // the frame thread publishes it once its presents are done
-  asked: bool                        // frame thread, once per chain on SUBOPTIMAL
   blocked: bool                      // frame thread, after a failed present until replacement
   last: u64                          // its last present's id
 }
@@ -55,7 +54,7 @@ export struct Block {
   built: u32                         // frame clears before go, worker sets to return ownership (even after a timeout)
   replacing: bool                    // worker, between retiring oldSwapchain and completing its replacement
   detached: bool                     // worker drained the queue: retire even current before attempting another build
-  rebuild: Ask                       // platform sets check only if empty, frame overrides on driver errors and takes the request
+  rebuild: Ask                       // platform sets check only if empty, frame takes it, worker restores a deferred request
   gate: Gate                         // frame and worker exclude one another by compare-exchange, the holder opens it
   builds: u32                        // worker publishes the count to the platform and frame threads
   retired: u32                       // and how many destroyed; the worker's
@@ -73,12 +72,15 @@ export fn build(d: &Device.Block, s: &Block, before: u32, forced: bool) -> u32 {
     surface = d.surface,
     pSurfaceCapabilities = &Vk.SurfaceCapabilitiesKHR(said),
   )
-  if result == Vk.Result.error_surface_lost_khr { lose_surface(d = &d, s = &s) }
-  if result != Vk.Result.success { return none }
+  if result == Vk.Result.error_surface_lost_khr {
+    lose_surface(d = &d, s = &s)
+    return none
+  }
+  if result != Vk.Result.success { return retry(s = &s, forced = forced) }
   let own = Vk.SurfaceCapabilitiesKHR(said).currentExtent.width != 0xFFFFFFFF      // else the surface takes the swapchain's
   let width = if own then Vk.SurfaceCapabilitiesKHR(said).currentExtent.width else 640
   let height = if own then Vk.SurfaceCapabilitiesKHR(said).currentExtent.height else 360
-  if width == 0 or height == 0 { return none }
+  if width == 0 or height == 0 { return retry(s = &s, forced = forced) }
   if before != none and not forced and s.chains[before & 3].width == width and s.chains[before & 3].height == height {
     return none
   }
@@ -86,8 +88,7 @@ export fn build(d: &Device.Block, s: &Block, before: u32, forced: bool) -> u32 {
   if k == none {
     // A swapchain that still presents soon gives a place back, so the size is looked at again after the next frame.
     if not s.replacing and not s.chains[before & 3].blocked {
-      swap_if(Ask, at = address(s.rebuild), expected = Ask.nothing, value = if forced then Ask.rebuild else Ask.check)
-      return none
+      return retry(s = &s, forced = forced)
     }
     k = take_oldest(d = &d, s = &s)
     if k == none { return none }
@@ -209,7 +210,6 @@ fn make(
   c.width = width
   c.height = height
   c.released = 0
-  c.asked = false
   c.blocked = false
   c.last = 0
   return Vk.Result.success
@@ -355,17 +355,15 @@ export fn take_built(s: &Block) {
   if s.detached { release(s = &s, through = 0xFFFFFFFFFFFFFFFF) }
 }
 
-/// The driver called this swapchain suboptimal: one rebuild is asked for it, whatever its extent (Mesa's xcb WSI says
-/// it again of the swapchain built for a new size, and keeps saying it until that one is replaced).
-export fn suboptimal(s: &Block, c: &Chain) {
-  if not c.asked {
-    c.asked = true
-    out_of_date(s = &s)
-  }
+/// Until built the only competing writer is the platform. A resize during the query must not turn a forced rebuild into
+/// a size check, even if the driver reports SUBOPTIMAL only once.
+fn retry(s: &Block, forced: bool) -> u32 {
+  if forced { rebuild(s = &s) } else { resized(s = &s) }
+  return none
 }
 
-/// The driver will present nothing more to the current swapchain: a rebuild is asked.
-export fn out_of_date(s: &Block) { exchange(Ask, address(s.rebuild), Ask.rebuild) }
+/// Replace this swapchain even if its extent matches. Repeated SUBOPTIMAL reports coalesce until handover.
+export fn rebuild(s: &Block) { exchange(Ask, address(s.rebuild), Ask.rebuild) }
 
 /// The frame thread hands the current swapchain to the worker and waits, bounded, for its answer.
 export fn handover(host: Host, s: &Block, how: Ask) {

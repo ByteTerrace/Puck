@@ -278,7 +278,7 @@ fn acquire(host: Host, g: &Block, r: &Pacer.Record, s: &Slot) -> bool {
   if g.swapchains.built == 0 { return false }
   if g.swapchains.replacing {
     if g.swapchains.detached and g.swapchains.current != none { Swapchains.take_built(s = &g.swapchains) }
-    hand_over(host = host, g = &g, how = Swapchains.Ask.rebuild)
+    hand_over(host = host, g = &g, required = true)
     return false
   }
   if g.swapchains.pending != none {
@@ -288,7 +288,7 @@ fn acquire(host: Host, g: &Block, r: &Pacer.Record, s: &Slot) -> bool {
   // A failed present may have left its image acquired. Even if the worker found zero extent or no
   // free place, never acquire another image or ask for the failed present's id on this chain.
   if g.swapchains.chains[g.swapchains.current & 3].blocked {
-    hand_over(host = host, g = &g, how = Swapchains.Ask.rebuild)
+    hand_over(host = host, g = &g, required = true)
     return false
   }
   let done = Vk.waitForFences(
@@ -313,7 +313,7 @@ fn acquire(host: Host, g: &Block, r: &Pacer.Record, s: &Slot) -> bool {
   match Device.observed(d = &g.device, result = got) {
     success { }
     suboptimal_khr {
-      Swapchains.suboptimal(s = &g.swapchains, c = &g.swapchains.chains[k])
+      Swapchains.rebuild(s = &g.swapchains)
       g.suboptimal_acquires = wrap(g.suboptimal_acquires + 1)
     }
     not_ready, timeout, error_device_lost {
@@ -323,11 +323,10 @@ fn acquire(host: Host, g: &Block, r: &Pacer.Record, s: &Slot) -> bool {
     error_out_of_date_khr, error_surface_lost_khr {
       g.skipped = wrap(g.skipped + 1)
       g.swapchains.chains[k].blocked = true
-      hand_over(
-        host = host,
-        g = &g,
-        how = if got == Vk.Result.error_surface_lost_khr then Swapchains.Ask.lost else Swapchains.Ask.rebuild,
-      )
+      if got == Vk.Result.error_surface_lost_khr {
+        exchange(Swapchains.Ask, address(g.swapchains.rebuild), Swapchains.Ask.lost)
+      }
+      hand_over(host = host, g = &g, required = true)
       return false
     }
     error_native_window_in_use_khr { return false }
@@ -360,7 +359,10 @@ fn begin_view(g: &Block, c: &Swapchains.Chain, s: &Slot) -> bool {
   return true
 }
 
-fn hand_over(host: Host, g: &Block, how: Swapchains.Ask) {
+/// Every handover takes the outstanding request, including a retry left for a chain that since stopped presenting.
+fn hand_over(host: Host, g: &Block, required: bool) {
+  let asked = exchange(Swapchains.Ask, address(g.swapchains.rebuild), Swapchains.Ask.nothing)
+  let how = if required and asked != Swapchains.Ask.lost then Swapchains.Ask.rebuild else asked
   Swapchains.handover(host = host, s = &g.swapchains, how = how)
   g.handovers = wrap(g.handovers + 1)
 }
@@ -408,8 +410,7 @@ fn finish_frame(host: Host, g: &Block, r: &Pacer.Record, c: &Swapchains.Chain) -
   if shown { c.presented[image] = id }
   r.release = spent(host = host, g = &g)
   if g.device.lost == 0 and g.swapchains.rebuild != Swapchains.Ask.nothing {
-    let asked = exchange(Swapchains.Ask, address(g.swapchains.rebuild), Swapchains.Ask.nothing)
-    hand_over(host = host, g = &g, how = asked)
+    hand_over(host = host, g = &g, required = false)
     r.handover = spent(host = host, g = &g)
   }
   g.slot = wrap(g.slot + 1) & 1
@@ -492,7 +493,7 @@ fn presented(g: &Block, c: &Swapchains.Chain, said: Vk.Result) -> bool {
   let shown = said == Vk.Result.success or said == Vk.Result.suboptimal_khr
   if said == Vk.Result.suboptimal_khr {
     g.suboptimal_presents = wrap(g.suboptimal_presents + 1)
-    Swapchains.suboptimal(s = &g.swapchains, c = &c)
+    Swapchains.rebuild(s = &g.swapchains)
   }
   if not shown {
     c.blocked = true
@@ -500,7 +501,7 @@ fn presented(g: &Block, c: &Swapchains.Chain, said: Vk.Result) -> bool {
     if said == Vk.Result.error_surface_lost_khr {
       exchange(Swapchains.Ask, address(g.swapchains.rebuild), Swapchains.Ask.lost)
     } else {
-      Swapchains.out_of_date(s = &g.swapchains)
+      Swapchains.rebuild(s = &g.swapchains)
     }
   }
   return shown
