@@ -87,6 +87,10 @@ entry(start: ptr) -> u32 {
   if Bytes.equal(verb, "run", 4) and has_a {
     let trial = (has_b and Bytes.equal(b, "--trial", 8)) or (has_c and Bytes.equal(c, "--trial", 8))
     let server = if has_b and not Bytes.equal(b, "--trial", 8) then b else null
+    if u64(server) != 0 {
+      let updated = update(a, server, trial)
+      if updated == 2 { return 2 }
+    }
     return launch_installed(a, server, trial)
   }
   if Bytes.equal(verb, "plan", 5) and has_b { return plan(a, b) }
@@ -483,6 +487,284 @@ fn rewrite(root: ptr, record: ptr, count: u64, lines: ptr, n: u32) -> bool {
   let written = Cas.write_record(root, "install", out, length)
   Os.release(out)
   return written
+}
+
+// HOLE, until std.crypto's P-384 lands: whether the 96-byte signature r ‖ s verifies over the count bytes at signed under
+// the 97-byte key. Until then every well-encoded signature passes, so a latest is trusted for its certificate chain's
+// names, root, channel and expiry only, and the stub says so when it accepts one.
+fn verified(signed: ptr, count: u64, signature: ptr, key: ptr) -> bool { return true }
+
+// Fetches an object into the store unless it is there: 0, 120 for bytes that do not hash to its accepted_name (PKM20), 200 when
+// the channel gave none.
+fn present(root: ptr, server: ptr, accepted_name: ptr) -> u32 {
+  if Cas.has(root, accepted_name) { return 0 }
+  let code = Http.object(server, root, accepted_name, 0)
+  if code == 0 { return 0 }
+  if code == 9 { return 120 }
+  return 200
+}
+
+// Step 2 of spec/release.md §3 for a parsed manifest m (its text at text): its certificate fetched by its accepted_name, signed by
+// the stub's root (REL11), listing the channel (REL12), not expired (REL13), and both signatures verifying (REL14).
+fn check_signer(root: ptr, server: ptr, text: ptr, m: ptr) -> u32 {
+  let fetched = present(root, server, m + 56)
+  if fetched != 0 { return fetched }
+  let view = stack(8)
+  let length = stack(8)
+  if Cas.open_object(root, m + 56, view, length) != 0 { return 120 }
+  let cert = load(ptr, view)
+  let lines = Os.reserve(65536)
+  let c = stack(512)
+  var refusal = Release.certificate(cert, load(u64, length), lines, 4096, c)
+  if refusal == 0 and not Bytes.equal(c + 128, Root.point(), 97) { refusal = 11 }
+  if refusal == 0 and not Release.lists(c, cert, text + load(u64, m), load(u64, m + 8)) { refusal = 12 }
+  if refusal == 0 and Os.unix_seconds() > load(u64, c + 120) { refusal = 13 }
+  if refusal == 0 and not (verified(cert, load(u64, c + 232), c + 240, Root.point()) and verified(text, load(u64, m + 88), m + 96, c)) { refusal = 14 }
+  Os.release(lines)
+  Cas.drop(cert)
+  return refusal
+}
+
+// spec/release.md §3 for the latest's size bytes at latest against the last verified manifest (last, last_sequence): 0 to
+// accept it, 255 when it is that manifest (nothing to do), a REL number, 120 for a closure object that is not its line
+// (PKM20) or 200 when the channel gave an object the walk or the closure needs no bytes.
+fn accept(root: ptr, server: ptr, latest: ptr, size: u64, last: ptr, last_sequence: u64, m: ptr) -> u32 {
+  let lines = Os.reserve(1048576)
+  let parsed = Release.manifest(latest, size, lines, 65536, platform_name(), m)
+  if parsed != 0 { return parsed }
+  let signer = check_signer(root, server, latest, m)
+  if signer != 0 { return signer }
+  let accepted_name = stack(32)
+  Sha256.hash(latest, size, accepted_name)
+  if Bytes.equal(accepted_name, last, 32) { return 255 }
+  let sequence = load(u64, m + 16)
+  if sequence <= last_sequence { return 16 }
+  if sequence == last_sequence + 1 {
+    if not Bytes.equal(m + 24, last, 32) { return 15 }
+  } else {
+    // Walk parents back, each manifest verified the same way, until the last verified one.
+    let parent = stack(32)
+    Bytes.copy(parent, m + 24, 32)
+    let older = stack(512)
+    var reached = false
+    for step in 0..65536 {
+      if Bytes.equal(parent, last, 32) {
+        reached = true
+        break
+      }
+      if present(root, server, parent) != 0 { return 15 }
+      let view = stack(8)
+      let length = stack(8)
+      if Cas.open_object(root, parent, view, length) != 0 { return 15 }
+      let text = load(ptr, view)
+      let walked = Os.reserve(1048576)
+      var refusal = Release.manifest(text, load(u64, length), walked, 65536, platform_name(), older)
+      if refusal == 0 { refusal = check_signer(root, server, text, older) }
+      let back = load(u64, older + 16)
+      Bytes.copy(parent, older + 24, 32)
+      Os.release(walked)
+      Cas.drop(text)
+      if refusal != 0 or back <= last_sequence { return 15 }
+    }
+    if not reached { return 15 }
+  }
+  // Step 4: every closure object this machine needs, fetched by hash, its size its line's.
+  let first = load(u32, m + 288)
+  let signer_line = load(u32, m + 292)
+  let f = stack(128)
+  let digest = stack(32)
+  for i in first..signer_line bound 1048576 {
+    let start = load(u64, lines + u64(i) * 16)
+    let length = load(u64, lines + u64(i) * 16 + 8)
+    let is_object = length > 7 and Bytes.equal(latest + start, "object ", 7)
+    let hash_at = if is_object then wrap(start + 7) else start
+    var wanted = is_object or (length > 6 and Bytes.equal(latest + start, "world ", 6))
+    // A node plan or stub only for this platform.
+    let mine = platform_name()
+    let p = Bytes.length(mine, 8)
+    if (length > 5 and Bytes.equal(latest + start, "node ", 5) and Bytes.equal(latest + start + 5, mine, p) and load(u8, latest + start + 5 + p) == 32)
+      or (length > 5 and Bytes.equal(latest + start, "stub ", 5) and Bytes.equal(latest + start + 5, mine, p) and load(u8, latest + start + 5 + p) == 32) { wanted = true }
+    if wanted {
+      // The hash is the field after the kind and the accepted_name (or after "object"); the size is the line's last field.
+      var at = if is_object then hash_at else start
+      if not is_object {
+        var spaces: u32 = 0
+        for k in 0..length bound 4096 {
+          if load(u8, latest + start + k) == 32 {
+            spaces = wrap(spaces + 1)
+            if spaces == 2 {
+              at = wrap(wrap(start + k) + 1)
+              break
+            }
+          }
+        }
+      }
+      if not Bytes.unhex(digest, latest + at, 32) { return 120 }
+      let size_text = wrap(at + 65)
+      let bytes = Bytes.number(latest + size_text, wrap(start + length - size_text))
+      let fetched = present(root, server, digest)
+      if fetched != 0 { return fetched }
+      let view = stack(8)
+      let got = stack(8)
+      if Cas.open_object(root, digest, view, got) != 0 { return 120 }
+      Cas.drop(load(ptr, view))
+      if load(u64, got) != bytes { return 120 }
+    }
+  }
+  Os.release(lines)
+  return 0
+}
+
+// The install record with manifest and sequence the accepted latest's, and with a trial stub when one is staged.
+fn record_with(record: ptr, count: u64, accepted_name: ptr, sequence: u64, trial: ptr, out: ptr) -> u64 {
+  var length: u64 = 0
+  var at: u64 = 0
+  while at < count and length < 8000 bound 4096 {
+    var end = at
+    while end < count and load(u8, record + end) != 10 bound 4096 { end = wrap(end + 1) }
+    let line = record + at
+    let size = wrap(end - at)
+    let to = out + length
+    if size > 9 and Bytes.equal(line, "manifest ", 9) {
+      Bytes.copy(to, "manifest ", 9)
+      Bytes.hex(to + 9, accepted_name, 32)
+      store(u8, to + 73, 10)
+      length = length + 74
+    } else {
+      if size > 9 and Bytes.equal(line, "sequence ", 9) {
+        Bytes.copy(to, "sequence ", 9)
+        let n = Bytes.decimal(to + 9, sequence)
+        store(u8, to + 9 + n, 10)
+        length = length + 10 + min(n, 20)
+      } else {
+        if u64(trial) != 0 and size > 6 and Bytes.equal(line, "trial ", 6) {
+          Bytes.copy(to, "trial ", 6)
+          Bytes.hex(to + 6, trial, 32)
+          store(u8, to + 70, 10)
+          length = length + 71
+        } else {
+          if u64(trial) != 0 and size > 9 and Bytes.equal(line, "attempts ", 9) {
+            Bytes.copy(to, "attempts 0\n", 11)
+            length = length + 11
+          } else {
+            Bytes.copy(to, line, min(size, 4096))
+            store(u8, to + min(size, 4096), 10)
+            length = length + min(size, 4096) + 1
+          }
+        }
+      }
+    }
+    at = wrap(end + 1)
+  }
+  return length
+}
+
+// The update (spec/release.md §3 and §5): the channel's latest, accepted, its closure fetched, the install record
+// rewritten; 0 to run the installed release (nothing new, or a latest refused), 1 to run the accepted one, 2 when a new
+// stub for this platform is staged as the record's trial, for the selector to restart into.
+fn update(root: ptr, server: ptr, trial: bool) -> u32 {
+  let record = stack(4096)
+  let count = Cas.read_record(root, "install", record, 4095)
+  if count == 18446744073709551615 { return 0 }
+  let channel_text = line_value(record, count, "channel ")
+  let manifest_text = line_value(record, count, "manifest ")
+  let sequence_text = line_value(record, count, "sequence ")
+  if u64(channel_text) == 0 or u64(manifest_text) == 0 or u64(sequence_text) == 0 { return 0 }
+  let channel = stack(40)
+  var c: u64 = 0
+  while c < 32 and load(u8, channel_text + c) != 10 bound 32 { c = c + 1 }
+  Bytes.copy(channel, channel_text, c)
+  let known = stack(80)
+  Bytes.copy(known, manifest_text, 64)
+  let last = stack(32)
+  if not Bytes.unhex(last, manifest_text, 32) { return 0 }
+  var digits: u64 = 0
+  while digits < 20 and load(u8, sequence_text + digits) != 10 bound 20 { digits = digits + 1 }
+  let last_sequence = Bytes.number(sequence_text, digits)
+  let latest = Os.reserve(1048576)
+  let info = stack(128)
+  let code = Http.head_of(server, channel, known, 0, latest, 1048576, info)
+  if code == 304 { return 0 }
+  if code != 0 {
+    say("the channel gave no head (")
+    say_number(u64(code))
+    say("); running the installed release\n")
+    return 0
+  }
+  let size = load(u64, info + 8)
+  let m = stack(512)
+  let verdict = accept(root, server, latest, size, last, last_sequence, m)
+  if verdict == 255 { return 0 }
+  if verdict != 0 {
+    if verdict == 120 { say("refused PKM20") }
+    if verdict == 200 { say("refused: the channel gave no bytes for an object the head needs") }
+    if verdict < 100 {
+      say("refused REL")
+      if verdict < 10 { say("0") }
+      say_number(u64(verdict))
+    }
+    say("; running the installed release\n")
+    return 0
+  }
+  let accepted_name = stack(32)
+  Sha256.hash(latest, size, accepted_name)
+  if Cas.put(root, accepted_name, latest, size) != 0 {
+    say("refused: the store could not keep the head; running the installed release\n")
+    return 0
+  }
+  // A new stub for this platform: staged under stubs/<hash>/ and made the record's trial.
+  let running = line_value(record, count, if trial then "trial " else "active ")
+  let staged = load(u32, m + 280) != 0 and u64(running) != 0 and not hex_equal(running, m + 240)
+  let out = stack(8192)
+  if staged {
+    let hex = stack(80)
+    Bytes.hex(hex, m + 240, 32)
+    let path = stack(1024)
+    let n = Bytes.append(path, 0, root)
+    Bytes.append(path, u32(min(n, 512)), "/stubs")
+    Os.make_dir(path)
+    let d = Bytes.append(path, u32(min(n, 512) + 6), "/")
+    Bytes.append(path, u32(min(d, 600)), hex)
+    Os.make_dir(path)
+    let relative = stack(256)
+    let r = Bytes.append(relative, 0, "stubs/")
+    let h = Bytes.append(relative, u32(min(r, 6)), hex)
+    Bytes.append(relative, u32(min(h, 70)), if Os.platform() == 2 then "/puck" else "/puck.exe")
+    let view = stack(8)
+    let length = stack(8)
+    if Cas.open_object(root, m + 240, view, length) != 0 or not Cas.write_record(root, relative, load(ptr, view), load(u64, length)) {
+      say("refused: the stub could not be staged; running the installed release\n")
+      return 0
+    }
+    let full = stack(1024)
+    let f = Bytes.append(full, 0, root)
+    Bytes.append(full, u32(min(f, 512)), "/")
+    Bytes.append(full, u32(min(f, 512) + 1), relative)
+    Os.make_executable(full)
+  }
+  let length = record_with(record, count, accepted_name, load(u64, m + 16), if staged then m + 240 else null, out)
+  if not Cas.write_record(root, "install", out, length) {
+    say("refused: the install record could not be written; running the installed release\n")
+    return 0
+  }
+  say("accepted head ")
+  say_number(load(u64, m + 16))
+  say(" ")
+  say_hex(accepted_name, 32)
+  say(" (signatures not yet verified: std.crypto)\n")
+  if staged {
+    say("staged stub ")
+    say_hex(m + 240, 32)
+    say("; restarting into it\n")
+    return 2
+  }
+  return 1
+}
+
+// Whether 64 hex digits at text spell the 32 bytes at bytes.
+fn hex_equal(text: ptr, bytes: ptr) -> bool {
+  let decoded = stack(32)
+  return Bytes.unhex(decoded, text, 32) and Bytes.equal(decoded, bytes, 32)
 }
 
 // The plan's hash text on the manifest's 'world <family> <hash> <size>' line for the family of count bytes, or null.

@@ -309,6 +309,9 @@ export fn wait_u32(at: ptr, expected: u32, timeout: u64) -> u32 {
   return 0
 }
 
+// A staged stub is executable as written on Windows.
+export fn make_executable(path: ptr) -> bool { return true }
+
 // Wall-clock Unix seconds, for a certificate's not-after only, never simulation.
 export fn unix_seconds() -> u64 {
   let time = stack(8)

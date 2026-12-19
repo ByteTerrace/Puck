@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using Puck.Channel;
 using Puck.Compiler;
+using Puck.Crypto;
 using Puck.Executables;
 using Puck.Formats;
 
@@ -816,6 +817,99 @@ public static partial class StubLaws {
             var got = Run(certificate ? "certificate" : "manifest", file);
             Assert.Equal(want, got.Output, $"{name}: the stub's verdict is Formats'");
         }
+    }
+
+    /// <summary>
+    /// The stub's update (spec/release.md §3 to §5) against ChannelServer: 'puck run <store> <server>' accepts the next
+    /// head, resumes an unchanged one, walks back two heads to the last verified, and refuses a head that goes back
+    /// (REL16), a fork one or two ahead (REL15), a certificate of another root (REL11), another channel (REL12) or past
+    /// its time (REL13), and a closure object whose bytes are not its line (PKM20), each time running the installed
+    /// release with the record unchanged; a new stub for this platform is staged as the record's trial and the stub
+    /// exits 2 for the selector. Signatures are the marked hole until std.crypto.
+    /// </summary>
+    [Law("stub/update", Slow = true)]
+    public static void Update() => UpdateAsync().GetAwaiter().GetResult();
+
+    static async Task UpdateAsync() {
+        var dir = Fresh("update");
+        var serverStore = new Channel.Store(Path.Combine(dir, "server"));
+        await using var server = new ChannelServer(serverStore, Releases.Root, () => 1_800_000_000);
+        var port = server.Start(new IPEndPoint(IPAddress.Loopback, 0)).Port;
+        var at = $"127.0.0.1:{port}";
+        await using var client = new ChannelClient("127.0.0.1", port);
+        var publisher = new Publisher(client, "test", Releases.Cert, Releases.SignerSecret);
+        var (mine, other) = Windows ? ("win", "linux") : ("linux", "win");
+        var stub = Encoding.ASCII.GetBytes("the running stub");
+        Release R(int k, byte[] myStub) {
+            var image = ImageOf(Compile($"module Rel{k}\nexport fn run(host: Host, arena: ptr, boot: ptr) -> u32 {{\n  host.log(\"release {k}\", {("release " + k).Length})\n  return 0\n}}\n"), $"Rel{k}");
+            var code = new[] { new CodeEntry(Digest.Of(image), Seq<CodeSlot>.Empty) };
+            return new Release([(mine, myStub), (other, Encoding.ASCII.GetBytes("another platform's stub"))],
+                [(mine, NodePlan(code, 0, Os).Encode()), (other, NodePlan(code, 0, Windows ? PlanOs.Linux : PlanOs.Windows).Encode())], [], [image]);
+        }
+        var m1 = await publisher.PublishAsync(R(1, stub));
+        var store = Path.Combine(dir, "store");
+        foreach (var f in Directory.GetFiles(Path.Combine(dir, "server", "objects"))) {
+            Put(store, File.ReadAllBytes(f));
+        }
+        var zero = new string('0', 64);
+        File.WriteAllText(Path.Combine(store, "install"), $"puck-install 1\nchannel test\nactive {Hex(Digest.Of(stub))}\nprevious {zero}\ntrial {zero}\nattempts 0\nmanifest {Hex(m1.Name)}\nsequence 1\n");
+        InstallRecord Record() => InstallRecord.Parse(File.ReadAllText(Path.Combine(store, "install")));
+        Says(Run("run", store), 0, "release 1\n", "the installed release, offline");
+
+        var m2 = await publisher.PublishAsync(R(2, stub));
+        Says(Run("run", store, at), 0, $"accepted head 2 {Hex(m2.Name)} (signatures not yet verified: std.crypto)\nrelease 2\n", "the next head");
+        Assert.Equal((m2.Name, 2ul), (Record().Manifest, Record().Sequence), "the record names the accepted head");
+        Says(Run("run", store, at), 0, "release 2\n", "an unchanged head: nothing to do");
+        var m3 = await publisher.PublishAsync(R(3, stub));
+        var m4 = await publisher.PublishAsync(R(4, stub));
+        Says(Run("run", store, at), 0, $"accepted head 4 {Hex(m4.Name)} (signatures not yet verified: std.crypto)\nrelease 4\n", "two heads ahead: the walk back to 2");
+        Assert.Equal((m4.Name, 4ul), (Record().Manifest, Record().Sequence), "the record names head 4");
+
+        async Task Head(Manifest m) {
+            await serverStore.PutAsync(Encoding.ASCII.GetBytes(m.Text));
+            serverStore.WriteRecord("heads/test", Encoding.ASCII.GetBytes($"{m.Name}\n"), replace: true);
+        }
+        async Task Refused(string code, Manifest forged, string what) {
+            await Head(forged);
+            Says(Run("run", store, at), 0, $"refused {code}; running the installed release\nrelease 4\n", what);
+            Assert.Equal((m4.Name, 4ul), (Record().Manifest, Record().Sequence), $"{what}: the record unchanged");
+        }
+        Manifest Signed(Release r, Manifest parent, Certificate cert, byte[] secret) {
+            foreach (var p in r.Nodes.Select(n => n.Bytes).Concat(r.Objects).Append(Encoding.ASCII.GetBytes(cert.Text))) {
+                serverStore.PutAsync(p).GetAwaiter().GetResult();
+            }
+            return Signatures.Sign(new Publisher(client, "test", cert, secret).Compose(r, parent), cert, secret);
+        }
+        await Refused("REL16", m3, "a head that goes back");
+        var side = Signed(R(41, stub), m3, Releases.Cert, Releases.SignerSecret);
+        var fork = Signed(R(5, stub), side, Releases.Cert, Releases.SignerSecret);
+        await serverStore.PutAsync(Encoding.ASCII.GetBytes(side.Text));
+        await Refused("REL15", fork, "a fork one ahead");
+        await Refused("REL15", Signed(R(6, stub), fork, Releases.Cert, Releases.SignerSecret), "a fork two ahead");
+        await Refused("REL11", Signed(R(5, stub), m4, ReleaseToolLaws.OwnerCert, Releases.SignerSecret), "a certificate of another root");
+        Certificate Cert(string[] channels, ulong notAfter) => Certificate.Parse(Signatures.Sign(Certificate.Parse(
+            new Certificate(Signatures.PublicKey(Releases.SignerSecret), channels, notAfter, Releases.Root, P384Signature.PlaceholderHex).Text), Releases.RootSecret).Text);
+        await Refused("REL12", Signed(R(5, stub), m4, Cert(["main"], 1830297600), Releases.SignerSecret), "a certificate for another channel");
+        await Refused("REL13", Signed(R(5, stub), m4, Cert(["test"], 1000), Releases.SignerSecret), "a certificate past its time");
+        var r5 = R(5, stub);
+        var m5 = Signed(r5, m4, Releases.Cert, Releases.SignerSecret);
+        var image5 = Path.Combine(dir, "server", "objects", Hex(Digest.Of(r5.Objects[0])));
+        var good = File.ReadAllBytes(image5);
+        File.WriteAllBytes(image5, [.. good[..^1], (byte)(good[^1] ^ 1)]);
+        await Refused("PKM20", m5, "a closure object whose bytes are not its line");
+        File.WriteAllBytes(image5, good);
+        await Head(m5);
+
+        var newer = Encoding.ASCII.GetBytes("the next stub");
+        var m6 = Signed(R(6, newer), m5, Releases.Cert, Releases.SignerSecret);
+        foreach (var p in R(6, newer).Stubs.Select(s => s.Bytes)) {
+            await serverStore.PutAsync(p);
+        }
+        await Head(m6);
+        Says(Run("run", store, at), 2, $"accepted head 6 {Hex(m6.Name)} (signatures not yet verified: std.crypto)\nstaged stub {Hex(Digest.Of(newer))}; restarting into it\n", "a new stub for this platform");
+        Assert.Bytes(newer, File.ReadAllBytes(Path.Combine(store, "stubs", Hex(Digest.Of(newer)), Windows ? "puck.exe" : "puck")), "the staged stub");
+        var staged = Record();
+        Assert.Equal((m6.Name, 6ul, Digest.Of(newer), 0), (staged.Manifest, staged.Sequence, staged.Trial, staged.Attempts), "the record: the head, and the new stub as its trial");
     }
 
     /// <summary>
