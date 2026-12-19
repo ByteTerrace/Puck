@@ -375,9 +375,25 @@ public static class WinDeskLaws {
         return (Number(" us, longest ", " us, "), (int)Number(" waiting for ", " starts, ") - 1, Number(" tries with no image, ", " elsewhere"));
     }
 
+    /// <summary>The node on a gpu without present timing or present_wait2, as Intel's Windows driver leaves it.</summary>
+    internal static Compiler.Compiled Silent() {
+        const string Features = "  store(u32, gpu + features, feats)\n";
+        var node = new Compiler.Session().Compile([.. MappedModules.Sources("src/node", "src/std", "src/os", "src/gpu")
+            .Select(s => s.Path.EndsWith("gpu.puck", StringComparison.Ordinal) ? new Compiler.Source(s.Path, s.Text.Replace(Features, "  feats = feats & 0xFFFFFFEE\n" + Features, StringComparison.Ordinal)) : s)], true);
+        Assert.True(node.Succeeded, string.Join("\n", node.Diagnostics));
+        Assert.True(node.Modules["Gpu"].Image != MappedModules.Node.Value.Modules["Gpu"].Image, "gpu is the law's own");
+        return node;
+    }
+
     [Law("os-win/minimized", Slow = true, Most = 128)]  // the node, the stub and the slice compiled
-    public static void Minimized() {
-        using var desk = WinDesk.Slice();
+    public static void Minimized() => Minimized(null);
+
+    /// <summary>os-win/minimized where Vulkan says nothing of the display.</summary>
+    [Law("os-win/minimized-silent", Slow = true, Most = 144)]  // two nodes, the stub and the slice compiled
+    public static void MinimizedSilent() => Minimized(Silent());
+
+    static void Minimized(Compiler.Compiled? node) {
+        using var desk = WinDesk.Slice(through: node);
         int Reports() => desk.Log.Count(l => l.StartsWith("frames: 300 ", StringComparison.Ordinal));
         double Cores(int ms) {
             var before = desk.Cpu;
@@ -394,10 +410,12 @@ public static class WinDeskLaws {
         var back = desk.Wait(() => Reports() >= from + 2, 15_000);
         Console.WriteLine($"cores: shown {shown:F3}, minimized {hidden:F3}; {string.Join(" | ", desk.Log.Where(l => l.StartsWith("frames", StringComparison.Ordinal)))}");
         Assert.True(back, "a restored window presents again");
-        // The frame thread presented nothing meanwhile, and its report says where it was: every microsecond is accounted for.
-        var gap = desk.Log.Where(l => l.StartsWith("frames: 300 ", StringComparison.Ordinal)).Select(Longest).MaxBy(g => g.Us);
-        Assert.True(gap.Us > 3_000_000 && gap.Tries > 10, $"the report names the minimized time: {gap}");
-        Assert.True(gap.Elsewhere < 5000, $"and leaves nothing of it unnamed: {gap}");
+        // Whether a minimized window still gets images is the driver's choice. Either way its longest interval is accounted for, and
+        // no single wait in it is long.
+        var gap = desk.Log.Where(l => l.StartsWith("frames: 300 ", StringComparison.Ordinal)).Skip(1).Select(Longest).MaxBy(g => g.Us);
+        Console.WriteLine(gap.Tries > 10 ? $"the driver gave the minimized window no image: {gap.Tries} tries in {gap.Us / 1000} ms" : $"the driver went on giving the minimized window images: {gap.Us / 1000} ms at most between two");
+        Assert.True(gap.Us / (gap.Tries + 1) < 150_000, $"nothing stalls while it is minimized: {gap}");
+        Assert.True(gap.Elsewhere < 5000, $"and the report leaves nothing of it unnamed: {gap}");
         Assert.True(hidden < 0.1, $"a minimized window costs {hidden:F2} of a core, and {shown:F2} when shown");
         desk.Close();
     }

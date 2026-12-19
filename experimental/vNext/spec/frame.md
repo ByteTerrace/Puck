@@ -265,6 +265,8 @@ within 0.2 µs of it), so `QUEUE_OPERATIONS_END` and `IMAGE_FIRST_PIXEL_OUT` are
 - **Not known:** there is no target. Frames start at once and the wait for `n - 2` holds them back, as it does under KWin's XWayland.
 - **Bounds:** a frame waits for its start two targets at most, and the starts it skips (eight at most), whatever a report or a clock
   said. A cycle under 1 ms or over 100 ms is no display's and counts as not known (`gpu/pace-bounds`).
+- **No image:** a driver may give a minimized window no image (NVIDIA on Windows) or go on giving them (Intel). Without one the
+  frame thread tries again at its next start or, where there is no target, every 16 ms after the first (`os-win/minimized-silent`).
 - A start that has passed is not made up: the frame takes the next one. The tick rate plays no part: frames show the world
   between ticks.
 - **The queue.** A frame on a fixed display that is seen a refresh or more after its lead waited behind others, from before the

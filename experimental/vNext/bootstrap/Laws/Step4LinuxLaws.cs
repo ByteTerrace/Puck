@@ -191,13 +191,14 @@ public static partial class Step4LinuxLaws {
     /// display's rate.
     /// </summary>
     [Law("step4/replay", Slow = true)]
-    public static void Replay() {
+    public static void Replay() => Replayed(MappedModules.Node.Value);
+
+    static void Replayed(Puck.Compiler.Compiled node) {
         var windows = OperatingSystem.IsWindows();
         if (!windows && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY"))) {
             throw new LawFailure("not run: the replay's window needs an X server");
         }
         using var turn = WinDesk.Turn();
-        var node = MappedModules.Node.Value;
         Assert.True(node.Succeeded, string.Join("\n", node.Diagnostics));
         var product = node.Worlds.Single(w => w.World == (windows ? "Windows" : "Linux"));
         var first = Slices.First.Worlds.Single();
@@ -246,11 +247,21 @@ public static partial class Step4LinuxLaws {
         if (device.Contains("llvmpipe", StringComparison.Ordinal)) {
             throw new LawFailure($"not run: {device} is a CPU implementation and nothing paces its frames; the {ticks.Count} ticks are the model's");
         }
-        // Windows' desktop may be any: what the report says of the display is its rate.
-        var rate = windows ? lines.Where(l => FrameReport().IsMatch(l)).Select(l => int.Parse(PaceTarget().Match(l).Groups[1].Value, CultureInfo.InvariantCulture)).First(t => t > 0) : 16_667;
-        Assert.True(reports.All(r => r.MeanUs > rate * 0.9 && r.MeanUs < rate * 1.11), $"frames come at the display's rate, {rate} us, while it replays: means {string.Join(" ", reports.Select(r => r.MeanUs))} us");
+        // Windows' desktop may be any: the pacer's target is its rate. With none the driver paces, and no frame may stall.
+        var targets = lines.Where(l => FrameReport().IsMatch(l)).Select(l => PaceTarget().Match(l)).Where(m => m.Success).Select(m => int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture)).Where(t => t > 0).ToList();
+        if (windows && targets.Count == 0) {
+            Console.WriteLine("replay: the display says nothing, so the pacer had no target; the frames are judged by their own rate");
+            Assert.True(reports.All(r => r.MeanUs is > 1_000 and < 50_000 && r.LongestUs < 150_000), $"frames keep coming while it replays: means {string.Join(" ", reports.Select(r => r.MeanUs))} us, longest {string.Join(" ", reports.Select(r => r.LongestUs))} us");
+        } else {
+            var rate = windows ? targets[0] : 16_667;
+            Assert.True(reports.All(r => r.MeanUs > rate * 0.9 && r.MeanUs < rate * 1.11), $"frames come at the display's rate, {rate} us, while it replays: means {string.Join(" ", reports.Select(r => r.MeanUs))} us");
+        }
         Assert.Equal(install, File.ReadAllText(Path.Combine(store.Path, "install")), "a replay writes nothing in the install record");
     }
+
+    /// <summary>step4/replay on a gpu that says nothing of the display, as Intel's Windows driver: no target to pace to.</summary>
+    [Law("step4/replay-silent", Slow = true, Most = 144)]   // two nodes, the stub and the slice compiled, and the model of every tick
+    public static void ReplaySilent() => Replayed(WinDeskLaws.Silent());
 
     /// <summary>step4/replay nested in gamescope, through its WSI layer, as SteamOS's Gaming Mode runs a game.</summary>
     [Law("step4/gamescope-replay", Slow = true)]

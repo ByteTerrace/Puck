@@ -2355,6 +2355,8 @@ export fn record(gpu: ptr, back: u64) -> ptr { return cost_of(gpu, wrap(load(u64
 
 /// The interval the pacer keeps, ns; 0 where the display says nothing.
 export fn pace_target(gpu: ptr) -> u64 { return load(u64, gpu + pacer + p_target) }
+/// How many tries since the last present had no image to draw: a minimized window, or a swapchain out of date.
+export fn tries(gpu: ptr) -> u32 { return load(u32, gpu + pacer + p_tries) }
 /// How many frames came too late for the refresh they were started for.
 export fn too_late(gpu: ptr) -> u32 { return load(u32, gpu + pacer + p_late) }
 

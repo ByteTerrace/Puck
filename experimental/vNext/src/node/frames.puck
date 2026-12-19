@@ -183,6 +183,10 @@ export fn frame(host: Host, area: ptr, number: u64, region: ptr, scene_schema: p
         exchange(u32, word(area, spare_free), 1)
       }
     }
+  } else if Gpu.tries(gpu(area)) > 1 and Gpu.pace_target(gpu(area)) == 0 {
+    // A minimized window may give no image, and with no target nothing waits between tries. The first try again is at once,
+    // since a swapchain replaced for a new size has images then.
+    let woken = host.wait(word(area, quit), 0, 16000000)
   }
   return load(u64, word(area, held))
 }
