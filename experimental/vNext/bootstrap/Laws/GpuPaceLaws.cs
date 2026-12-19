@@ -13,7 +13,7 @@ public static unsafe class GpuPaceLaws {
     // The gpu block's layout is gpu.puck's constants, read from the source so the law follows them.
     static readonly Lazy<Dictionary<string, long>> Offsets = new(() => Regex.Matches(File.ReadAllText(Path.Combine(Paths.Root, "src", "gpu", "gpu.puck")),
         @"^const (\w+): u(?:64|32) = (\d+)", RegexOptions.Multiline).ToDictionary(m => m.Groups[1].Value, m => long.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture)));
-    static long O(string name) => Offsets.Value.TryGetValue(name, out var v) ? v : throw new LawFailure($"gpu.puck has no constant {name}");
+    internal static long O(string name) => Offsets.Value.TryGetValue(name, out var v) ? v : throw new LawFailure($"gpu.puck has no constant {name}");
 
     static readonly Lazy<MappedModules> Code = new(() => new MappedModules(MappedModules.Node.Value, OperatingSystem.IsWindows() ? "Win" : "Linux", "Gpu"));
     const ulong Base = 1_000_000_000;      // now_ns is never near 0

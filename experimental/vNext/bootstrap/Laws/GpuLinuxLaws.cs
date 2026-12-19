@@ -104,6 +104,11 @@ public static unsafe class GpuLinuxLaws {
                 throw new LawFailure("not run: no Vulkan 1.3 device with a graphics queue that presents to the window");
             }
             Assert.Equal(0L, opened, "gpu opens Vulkan on the window (0 ready; 1 loader, 2 instance, 3 surface, 4 device, 5 device, 6 swapchain)");
+            // as the node's Frames does: the display mode's refresh (Os) is the pacer's first cycle
+            var rate = (ulong)Os.Call("display_refresh", Os.Table, Os.Os);
+            if (rate >> 32 != 0) {
+                Os.Gpu("mode_cycle", Gpu, (long)(((rate & 0xFFFFFFFF) * 1_000_000_000 + (rate >> 32) / 2) / (rate >> 32)));
+            }
         }
 
         public uint Features => *(uint*)(Gpu + 64);
@@ -244,8 +249,8 @@ public static unsafe class GpuLinuxLaws {
             var shown = 0;
             var handoverFrames = new List<int>();
             var handed = 0u;
-            var diag = new List<string>();
             var sources = new Dictionary<uint, int>();
+            var stalls = new List<string>();
             for (var f = 0; f < Frames; f++) {
                 Volatile.Write(ref frame, f);
                 // the frame thread waits for its start, as the node's does (frames.puck): the pacer, not the wait for n - 2, paces
@@ -260,14 +265,19 @@ public static unsafe class GpuLinuxLaws {
                 var now = System.Diagnostics.Stopwatch.GetTimestamp();
                 gaps.Add((now - last) * 1000.0 / System.Diagnostics.Stopwatch.Frequency);
                 last = now;
-                {
-                    var gid = *(ulong*)(s.Gpu + 136);
-                    var row = s.Gpu + 22016 + (nint)((gid & 63) * 128);
-                    var parts = string.Join(" ", Enumerable.Range(0, 7).Select(i => $"{*(uint*)(row + 16 + i * 4) / 1e6:F1}"));
-                    diag.Add($"f{f} id{gid} gap {gaps[^1]:F1} start {(*(ulong*)(row + 64)) / 1e6 % 100000:F3} skipped {*(uint*)(row + 72)} lead {*(uint*)(row + 76) / 1e6:F2} parts[{parts}] trust0x{*(uint*)(s.Gpu + 30208 + 48):x}");
-                    if (gid > 8) {
-                        var old = s.Gpu + 22016 + (nint)(((gid - 8) & 63) * 128);
-                        if (*(ulong*)old == gid - 8) { var src = *(uint*)(old + 80); sources[src] = sources.GetValueOrDefault(src) + 1; }
+                if (gaps[^1] > 25 && t != 0xFFFFFFFF) {
+                    // where a long frame's time went (spec/frame.md §5): its record's parts, the pacer's skips and its clock
+                    var row = (nint)s.Os.Gpu("record", s.Gpu, 0);
+                    string[] parts = ["slot fence", "acquire", "record", "submit", "present", "wait", "handover"];
+                    stalls.Add($"frame {f} took {gaps[^1]:F1} ms: " + string.Join(", ", parts.Select((name, i) => (name, Ms: *(uint*)(row + GpuPaceLaws.O("k_slot") + i * 4) / 1e6)).Where(x => x.Ms > 0.5).Select(x => $"{x.name} {x.Ms:F1}")) +
+                        $"; between {*(ulong*)(row + GpuPaceLaws.O("k_between")) / 1e6:F1}, skipped {*(uint*)(row + GpuPaceLaws.O("k_skipped"))}, lead {*(uint*)(row + GpuPaceLaws.O("k_lead")) / 1e6:F2}, clock {(uint)s.Os.Gpu("clock_source", s.Gpu)}, cycle {(ulong)s.Os.Gpu("paced_cycle", s.Gpu) / 1e6:F3}");
+                }
+                // the clock that timed each frame, read eight presents later when its first pixel is in (spec/frame.md §5, §6)
+                if (*(ulong*)(s.Gpu + GpuPaceLaws.O("present_id")) is var id && id > 8) {
+                    var old = (nint)s.Os.Gpu("record", s.Gpu, 8);
+                    if (*(ulong*)(old + GpuPaceLaws.O("k_id")) == id - 8) {
+                        var clock = *(uint*)(old + GpuPaceLaws.O("k_source"));
+                        sources[clock] = sources.GetValueOrDefault(clock) + 1;
                     }
                 }
                 var h = *(uint*)(s.Gpu + 212);
@@ -277,9 +287,10 @@ public static unsafe class GpuLinuxLaws {
                 }
             }
             var wall = (last - started) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
-            Console.WriteLine("DIAG clock: " + string.Join(", ", sources.OrderBy(k => k.Key).Select(k => $"source {k.Key} for {k.Value} frames")));
-            for (var i = 0; i < diag.Count; i++) {
-                if (i < 16 || diag.Skip(Math.Max(0, i - 2)).Take(5).Any(d => double.Parse(d.Split(" gap ")[1].Split(' ')[0], System.Globalization.CultureInfo.InvariantCulture) > 25)) { Console.WriteLine("DIAG " + diag[i]); }
+            string[] clocks = ["nothing", "IMAGE_FIRST_PIXEL_OUT", "present_wait2's returns"];
+            Console.WriteLine($"clock: {string.Join(", ", sources.OrderBy(k => k.Key).Select(k => $"{(k.Key < clocks.Length ? clocks[k.Key] : $"source {k.Key}")} for {k.Value} frames"))}; paced cycle {(ulong)s.Os.Gpu("paced_cycle", s.Gpu) / 1e6:F3} ms");
+            foreach (var stall in stalls) {
+                Console.WriteLine("stall: " + stall);
             }
             Thread.Sleep(200);          // the worker retires what the last frames released
             Volatile.Write(ref quit, 1);

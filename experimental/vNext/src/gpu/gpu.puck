@@ -1335,12 +1335,18 @@ fn in_range(cycle: u64) -> u64 { return if cycle < cycle_least or cycle > cycle_
 /// The display's mode where the surface gives a cycle a display can have, else 0 (not known).
 fn shown_mode(gpu: ptr) -> u32 { return if in_range(display_cycle(gpu)) == 0 then 0 else display_mode(gpu) }
 
-/// The cycle the pacer keeps to: the display's (its shortest where it is variable), else present_wait2's measure of it, else the
-/// display mode's (Os); 0 when none is known. Each only where it is a cycle a display can have.
+/// The cycle the pacer keeps to, the best it knows: the display's (its shortest where it is variable); else present_wait2's
+/// measure once eight intervals are in, while its returns pass the check; else the display mode's (Os); else the provisional
+/// measure of fewer intervals, while the returns pass. A measure of returns that failed the check is no one's cycle. 0 when
+/// none is known; each only where it is a cycle a display can have.
 export fn paced_cycle(gpu: ptr) -> u64 {
   if shown_mode(gpu) != 0 { return display_cycle(gpu) }
-  let measured = in_range(load(u64, gpu + pacer + p_measured))
-  return if measured != 0 then measured else in_range(load(u64, gpu + pacer + p_mode))
+  let p = gpu + pacer
+  let trusted = clock_source(gpu) == 2
+  let measured = if trusted then in_range(load(u64, p + p_measured)) else 0
+  if measured != 0 and load(u32, p + p_gapped) >= 8 { return measured }
+  let mode = in_range(load(u64, p + p_mode))
+  return if mode != 0 then mode else measured
 }
 
 /// Whether frames are paced to refreshes: a fixed display, or one that says nothing but whose cycle is known otherwise.
@@ -1350,7 +1356,7 @@ fn refreshes(gpu: ptr) -> bool {
 }
 
 /// The display mode's refresh cycle, ns (Os, for the window's monitor), where Vulkan says none; 0 not known.
-export fn mode_cycle(gpu: ptr, cycle: u64) { store(u64, gpu + pacer + p_mode, cycle) }
+export fn mode_cycle(gpu: ptr, cycle: u64) { let was = exchange(u64, gpu + pacer + p_mode, cycle) }
 
 /// The next frame's start, given the time now (spec/frame.md §6). Frames start a target apart: the cycle where the display
 /// refreshes by it, each as late before a refresh as its cost allows where the clock places the refreshes, and a cycle after
