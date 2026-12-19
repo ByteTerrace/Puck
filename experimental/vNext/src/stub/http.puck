@@ -299,7 +299,7 @@ export fn object(server: ptr, root: ptr, name: ptr, most: u64, chunk: u64) -> u3
       if load(u32, info) != 206 { return done(c, writer, load(u32, info)) }
       let got_last = load(u64, info + 24)
       total = load(u64, info + 32)
-      if load(u32, info + 4) & 8 == 0 or load(u64, info + 16) != first or got_last > last or got_last >= total or load(u64, info + 8) != wrap(wrap(got_last - first) + 1) { return done(c, writer, 10) }
+      if load(u32, info + 4) & 8 == 0 or load(u64, info + 16) != first or got_last < first or got_last > last or got_last >= total or load(u64, info + 8) != wrap(wrap(got_last - first) + 1) { return done(c, writer, 10) }
       if total > most { return done(c, writer, 12) }
       let read = body(c, info, writer, null, most)
       close(c)
