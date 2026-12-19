@@ -366,7 +366,7 @@ sealed class Lowering {
         // continue target: i + 1 < bound (&& while)
         current = cont;
         var one = cfg.Constant(PType.U32, [1]);
-        var bound = cfg.Constant(PType.U32, [(ulong)l.Bound]);
+        var bound = cfg.Constant(PType.U32, [(ulong)Math.Min(l.Bound, uint.MaxValue)]);
         var i1 = Emit(PType.U32, Ops.IAdd, index.Result, one);
         var inBound = Emit(PType.Bool, Ops.ULessThan, i1, bound);
         var go = more is null ? inBound : Emit(PType.Bool, Ops.LogicalAnd, inBound, more);

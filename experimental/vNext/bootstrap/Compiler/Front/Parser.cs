@@ -8,7 +8,7 @@ namespace Puck.Compiler;
 public sealed class Parser {
     /// <summary>Words no declaration may take, since an expression or statement starts or continues with them.</summary>
     public static readonly HashSet<string> Reserved = new(StringComparer.Ordinal) {
-        "let", "var", "if", "then", "else", "for", "in", "while", "bound", "return", "break", "continue",
+        "let", "var", "if", "then", "else", "for", "in", "while", "bound", "unbounded", "return", "break", "continue",
         "true", "false", "null", "not", "and", "or", "old", "match",
     };
 
@@ -814,6 +814,16 @@ public sealed class Parser {
 
     // ---- statements
 
+    /// <summary><c>bound N</c>, and what happens where that is not enough.</summary>
+    void Bound() {
+        Take();
+        Expression();
+        if (Is("else")) {
+            Take();
+            Block();
+        }
+    }
+
     void Block() {
         var m = Mark();
         if (!Expect(TokenKind.OpenBrace, "{")) {
@@ -874,8 +884,7 @@ public sealed class Parser {
                 Expect(TokenKind.Range, "..");
                 Expression();
                 if (Is("bound")) {
-                    Take();
-                    Expression();
+                    Bound();
                 }
                 Block();
                 Close(m, SyntaxKind.For);
@@ -884,10 +893,13 @@ public sealed class Parser {
                 Take();
                 Expression();
                 if (Is("bound")) {
+                    Bound();
+                } else if (Is("unbounded")) {
+                    var word = Mark();
                     Take();
-                    Expression();
+                    Close(word, SyntaxKind.Name);
                 } else {
-                    Report("S005", tokens[at].Span, "a while loop states the most times it runs, with 'bound'", new Edit(Span.At(AfterPrevious), " bound 64"));
+                    Report("S005", tokens[at].Span, "a while loop states the most times it runs, with 'bound'; one that runs as long as the program is 'unbounded'", new Edit(Span.At(AfterPrevious), " bound 64"));
                     Close(Mark(), SyntaxKind.Missing);
                 }
                 Block();

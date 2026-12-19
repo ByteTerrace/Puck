@@ -668,7 +668,7 @@ export fn run_program(path: ptr, arguments: ptr, n: u32) -> u64 {
 
 fn Bytes_length(text: ptr) -> u64 {
   var n: u64 = 0
-  while load(u8, text + n) != 0 and n < 4096 bound 4096 { n = n + 1 }
+  while n < 4096 and load(u8, text + n) != 0 bound 4096 { n = n + 1 }
   return n
 }
 
@@ -811,7 +811,7 @@ export fn listen_quit() {
   let name = stack(64)
   let prefix = "Local\\puck-quit-"
   var n: u64 = 0
-  while load(u8, prefix + n) != 0 and n < 32 bound 32 {
+  while n < 32 and load(u8, prefix + n) != 0 bound 32 {
     store(u8, name + n, load(u8, prefix + n))
     n = n + 1
   }

@@ -21,6 +21,8 @@ The standard modules written in the language: no OS, no host, so a stub, a tool 
 | `Xxh3` | XXH3's 128-bit form (xxHash v0.8.3's `doc/xxhash_spec.md`), seed 0, the same shape: a fingerprint for comparing what our own machines computed (`spec/layout.md` §9), never a name or a signature's digest |
 | `P384` | ECDSA P-384 with SHA-384 verification (FIPS 186-5 §6.4.2): `check_signature`, `check_point`, `on_curve`, `verify` |
 
+In a shader the same names of Angles, Vectors and Rotations take and give `float32`, but for `raw_dot4`. Each device rounds them its own way.
+
 The [marks world](../../worlds/marks/marks.puck) calls both `Chance` and `Bits` from a tick. From the vNext root run
 `puckc compose worlds/marks src/std/bits.puck src/std/draws.puck --out out/marks`. The plan binds imported functions
 without a state block for either library. A tick passes state arrays as read-only views.

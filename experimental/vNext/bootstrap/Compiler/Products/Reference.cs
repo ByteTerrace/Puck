@@ -15,6 +15,8 @@ public sealed partial class ReferencePages {
         public string Name { get; } = Checker.NameOf(syntax, 1) ?? "";
         public ModuleInterface? Face { get; set; }
         public ModuleSymbol? Symbol { get; set; }
+        /// <summary>Every name in it as it was resolved, its locals among them.</summary>
+        public HashSet<Reference> Notes { get; } = [];
         /// <summary>What its code uses of other items, and what uses its own: the module at the other end, and the name as it stands.</summary>
         public HashSet<(Page To, Reference Name)> Out { get; } = [];
         public HashSet<(Page From, Reference Name)> In { get; } = [];
@@ -24,6 +26,9 @@ public sealed partial class ReferencePages {
 
     readonly Dictionary<(string File, string Name), Page> pages = [];
     readonly bool places;
+    /// <summary>The sources of each program, and all that stands at their top.</summary>
+    List<List<Source>> loaded = [];
+    readonly List<Syntax> tops = [];
 
     /// <summary>Writes the pages of programs that check, or gives what is wrong. With <paramref name="places"/> each use has its file and line.</summary>
     public static IReadOnlyList<Diagnostic> Write(IReadOnlyList<IReadOnlyList<string>> programs, string directory, bool places, Action<string> wrote) {
@@ -54,6 +59,7 @@ public sealed partial class ReferencePages {
         if (read.FirstOrDefault(r => r.Made.All.Count > 0) is { Made: { } wrong }) {
             return wrong.All;
         }
+        loaded = [.. read.Select(r => r.Sources)];
         foreach (var (page, name, names) in read.SelectMany(r => Read(r.Sources, r.Made)).ToList()) {
             Join(page, name, names);
         }
@@ -65,6 +71,7 @@ public sealed partial class ReferencePages {
         var (names, told) = (new Dictionary<string, List<Page>>(StringComparer.Ordinal), new List<(Page, Reference, Dictionary<string, List<Page>>)>());
         var faces = c.Modules.ToDictionary(m => m.Key, m => (ModuleInterface?)m.Value.Interface, StringComparer.Ordinal);
         foreach (var top in sources.SelectMany(s => Parser.Parse(s, new Diagnostics()).Root.Nodes)) {
+            tops.Add(top);
             if (top.Kind is SyntaxKind.Module or SyntaxKind.Interface) {
                 var key = (top.Tree.Source.Path, Checker.NameOf(top, 1)!);
                 if (!pages.TryGetValue(key, out var page)) {
@@ -75,7 +82,9 @@ public sealed partial class ReferencePages {
                 names[page.Name].Add(page);
                 if (c.Modules.GetValueOrDefault(page.Name)?.Symbol is { } symbol) {
                     page.Symbol ??= symbol;
-                    told.AddRange(symbol.References.Select(r => (page, r, names)));
+                    var notes = symbol.References.Concat(c.Modules[page.Name].Examples?.References ?? []).ToHashSet();
+                    page.Notes.UnionWith(notes);
+                    told.AddRange(notes.Where(r => r.Module != "local").Select(r => (page, r, names)));
                     if (symbol.Implements is { } face) {
                         names.TryAdd(face, []);
                         names[face].Add(page);

@@ -137,8 +137,12 @@ tick {
 - **Calls** name every argument, in the order the function declares them: `Bytes.copy(to = p, from = q, count = 8)`. A function whose
   arguments need no telling apart is declared `positional fn`, and then takes no names; a variadic foreign one is always so. What the language
   has itself goes by place, but for `swap_if`, `add_carry`, `sub_borrow`, `cpuid` and the SHA-256 steps. A type stands first and has no name.
-- **Loops** stop: `for i in a..b` counts up to but not including `b`, `while c bound N` asks `c` before each round and runs at
-  most `N`, so it never asks more than `N` times, and a `for` whose length is not known to be small states its `bound` too. With `bound N`, `i` stays below `a + N`. `i` has its ends' type; two bare whole
+- **Loops** stop: `for i in a..b` counts up to but not including `b`, and `while c bound N` asks `c` before each round. `bound N` says that there are
+  never more than `N` rounds; a `for` whose length is not known to be small states it too. One that comes to its bound with more to do does not go on
+  as if it were done: the program ends there by a fault that names the loop, as in `Http.parse loop 1`. A `for` asks before its first round, and not
+  at all where its length is proved. Where data from outside may be longer, an `else` says what happens then, and leaves by `return`, `break` or
+  `continue`, which are those of the code around the loop: `for i in 0..n bound 64 else { return none } { ... }`. A loop that runs as long as the program, or
+  waits for another thread, is `while c unbounded`; that is node code, which no tick, shader or example has. `i` has its ends' type; two bare whole
   numbers make it `u32`, or `i32` when either is negative: `for i in -8..8`. `for i: i8 in -8..8` names another.
 - **Whole numbers are proved.** `+ - *` must fit their type, a divisor must not be zero, a shift must be below the width, an index
   inside its table. Ranges come from loops, comparisons, `clamp`, `min`, `max`, `&` and `%`. Where a range is not enough, `wrap(a + b)` keeps the
@@ -593,8 +597,7 @@ export fn sum(data: [u8], last: &[u8; 4]) -> u32 {
   `let x = y + k` teaches only `x <= y + k` (so `x <= length(v)` does not prove `y + k <= length(v)`), `let s = v[0..n]` teaches `length(s) <= n` (reach `s` by
   `length(s)`), and `v[a..b]` keeps a fact for its length only when `a` is a constant, or when both ends are the same name and constants: `v[n - 8..n]` has 8. A `for` teaches that its counter is below the end it began with, and what
   is at most `min(y, z)` is at most either. Numbers and views in memory (`r.rest`) have no name; take one out by `let`. What stands in `wrap` or `sat` teaches
-  nothing. An assignment forgets what was known of its name, a loop what was known of all that its body assigns, and a loop's end teaches nothing, since its
-  `bound` may have ended it.
+  nothing. An assignment forgets what was known of its name, a loop what was known of all that its body assigns, and a loop's end teaches nothing.
 - **A place** is a reference, a view whose type says its length, or one whose elements hold views, `&[[u8]]`. It stands in a parameter or a `let` (inferred
   without `: ...`, as `: [u8; 4]` and `: &Cursor` are written only on parameters) and nowhere else, so it has one origin.
 - **A buffer ends with its function.** No view of one, or of an array in one, is returned, stored in a place that is not the function's own, or given to a call beside such a place that could keep it.
@@ -663,7 +666,7 @@ For example, `sat(round(old.pos))` rounds a fixed vector to whole numbers and sa
 |---|---|
 | `L001` `L002` `L003` `L004` | a character outside the language; a number with a suffix; an unclosed string; a backslash before what it gives no meaning |
 | `S001` `S002` `S003` `S004` | a missing token; a stray one; a word of the language as a name; no item or world begins here |
-| `S005` `S006` `S007` `S008` `S009` `S010` | a `while` without `bound`; nesting past 200; `&&` for `and`; chained comparisons; a file past 1,048,576 characters, which is refused whole and has no fix; two operators whose order only parentheses say |
+| `S005` `S006` `S007` `S008` `S009` `S010` | a `while` without `bound` or `unbounded`; nesting past 200; `&&` for `and`; chained comparisons; a file past 1,048,576 characters, which is refused whole and has no fix; two operators whose order only parentheses say |
 | `N001` `N002` `N003` `N004` | an unknown name, with the nearest; a name used twice, or a function named `tick` or `migrate` as those blocks are; a second tick, state or stage; an unknown module |
 | `N005` `N006` `N007` `N008` | an unknown convention, stage output or input; a constant or struct defined by itself; `old` outside a migrate; a name of the wrong kind |
 | `N009` `N010` `N011` `N012` `N013` | state or an input out of reach; an unknown member, name of an enum or export of a module; an assignment to what keeps its value, or through a view that only reads; a pass without a part; imports in a circle |
@@ -687,7 +690,7 @@ For example, `sat(round(old.pos))` rounds a fixed vector to whole numbers and sa
 | `E011` | a view of a buffer that outlives its function |
 | `E012` `E013` | a bare address or a raw operation outside a raw module; `discard` outside a fragment |
 | `R001` `R002` `R003` `R004` | a result that may not fit; a divisor that may be zero; the least value over -1; a shift past the width |
-| `R005` `R006` `R007` `R008` `R009` `R010` | an index past the table; `clamp`'s bounds crossed; a rounding that may not fit; a count that is no whole constant; a loop without a small bound; a cost over its interface's bound |
+| `R005` `R006` `R007` `R008` `R009` `R010` | an index past the table; `clamp`'s bounds crossed; a rounding that may not fit; a count that is no whole constant; a loop without a small bound, or always longer than it; a cost over its interface's bound |
 | `R011` `R012` `R013` | an access not proved to lie in a view; a part that may end before it begins; a call that would take a `u64x4` apart |
 | `R014` | a fixed square root whose argument may be negative |
 | `A001` `A002` `A003` `A004` | a value read before it has one; a migrate that misses or repeats a field; a field without a default, or a name of an enum without its number; a constant that is not one |
